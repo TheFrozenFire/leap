@@ -5675,77 +5675,6 @@ private theorem inductive_declare_src {own : Option InputId} {s out : parse.Inpu
   rw [stepEq, bind_ok]
   exact inductive_declare_loop_src hnames hmap hdecls hlocal hclosures legal run
 
-private theorem has_recursive_ctor_src {own : Option InputId} {t : term.Terms} {ev : env.Environment}
-    {ctors : Slice inductive.Ctor} {names : Slice U32} {b : Bool} {q rest : Cursor pureSignature}
-    (ht : TermStoreWF t.scope)
-    (hnm : ∀ fm, (alloc.sync.Arc.deref ev.name_map).flat = some fm →
-      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.inductive.has_recursive_ctor t ev ctors names).eval
-      (Twin.Body.Kernel.inductive.has_recursive_ctor t ev ctors names).entry q = .ok (b, rest)) :
-    inductive.has_recursive_ctor t ev ctors names = .ok b := by
-  rw [Twin.Body.Kernel.inductive.has_recursive_ctor.eq_body] at run
-  unfold inductive.has_recursive_ctor
-  obtain ⟨iter, hiter, run⟩ := body_bind_lift_ok run
-  rw [hiter, bind_ok]
-  obtain ⟨todo, mid0, todoRun, run⟩ := body_bind_ok run
-  have htodo := inductive.has_recursive_ctor_loop0_src ht.packed.base ht.extra.base legal todoRun
-  rw [htodo, bind_ok]
-  obtain ⟨_, pre0⟩ := body_prefix _ _ todoRun
-  have legal0 := allReplies_suffix (pre0 ▸ legal)
-  obtain ⟨emp, hemp, run⟩ := body_bind_lift_ok run
-  rw [hemp, bind_ok]
-  by_cases hE : emp = true
-  · rw [ite_eq_left hE]
-    exact (body_lift_ok ((body_dite_pos hE).symm.trans run)).1
-  · rw [ite_eq_right hE]
-    replace run := (body_dite_neg hE).symm.trans run
-    obtain ⟨seen, hseen, run⟩ := body_bind_lift_ok run
-    rw [hseen, bind_ok]
-    obtain ⟨⟨b1, todo', seen'⟩, _, wRun, run⟩ := body_bind_ok run
-    rw [Twin.Body.Kernel.inductive.has_occ_walk.eq_body] at wRun
-    have hwSrc : inductive.has_occ_walk t ev todo seen names = .ok (b1, todo', seen') := by
-      unfold inductive.has_occ_walk
-      obtain ⟨s0, hs0, wRun⟩ := body_bind_lift_ok wRun
-      obtain ⟨nl, _, nlRun, wRun⟩ := body_bind_ok wRun
-      obtain ⟨_, pre1⟩ := body_prefix _ _ nlRun
-      have hnl := inductive.literal_has_occ_src hnm legal0 nlRun
-      have legal1 := allReplies_suffix (pre1 ▸ legal0)
-      obtain ⟨s1, hs1, wRun⟩ := body_bind_lift_ok wRun
-      obtain ⟨sl, _, slRun, wRun⟩ := body_bind_ok wRun
-      obtain ⟨_, pre2⟩ := body_prefix _ _ slRun
-      have hsl := inductive.literal_has_occ_src hnm legal1 slRun
-      have legal2 := allReplies_suffix (pre2 ▸ legal1)
-      have hlp := inductive.has_occ_walk_loop_src ht.packed.base ht.extra.base legal2 wRun
-      rw [hs0, bind_ok, hnl, bind_ok, hs1, bind_ok, hsl, bind_ok]
-      exact hlp
-    rw [hwSrc, bind_ok]
-    exact (body_lift_ok run).1
-
-private theorem fresh_universe_src {own : Option InputId} {ev ev' : env.Environment} {ps : Slice U32} {n : U32}
-    {q rest : Cursor pureSignature}
-    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ev.names.base)
-    (hkeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord ev.name_keys.base)
-    (hintern : ∀ fm, ev.name_intern.flat = some fm →
-      FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hmap : ∀ fm, ev.name_map.flat = some fm →
-      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.inductive.fresh_universe ev ps).eval
-      (Twin.Body.Kernel.inductive.fresh_universe ev ps).entry q = .ok ((n, ev'), rest)) :
-    inductive.fresh_universe ev ps = .ok (n, ev') ∧ nameBacking ev' = nameBacking ev ∧
-      (ArenaWF ev.names → ArenaWF ev'.names) := by
-  rw [Twin.Body.Kernel.inductive.fresh_universe.eq_body] at run
-  unfold inductive.fresh_universe
-  obtain ⟨s0, hs0, run⟩ := body_bind_lift_ok run
-  obtain ⟨s1, _, lRun, run⟩ := body_bind_ok run
-  have hl := inductive.fresh_universe_loop_src hnames legal lRun
-  obtain ⟨_, pre⟩ := body_prefix _ _ lRun
-  have legal1 := allReplies_suffix (pre ▸ legal)
-  obtain ⟨s2, hs2, run⟩ := body_bind_lift_ok run
-  obtain ⟨hname, hback⟩ := env.Environment.name_src hnames hkeys hintern hmap legal1 run
-  exact ⟨bind_ok_of hs0 (bind_ok_of hl (bind_ok_of hs2 hname)), hback, fun hw => (name_keep hname hw).1⟩
-
 private theorem GenInnerInputs.of_fresh_universe_level {input : parse.Input} {checks : nbe.Store}
     {ev' : env.Environment} {t' : term.Terms} {n elim : U32}
     (wf : GenInnerInputs input checks)
@@ -5878,7 +5807,7 @@ private theorem stage3_elim_src {own : Option InputId} {input2 : parse.Input} {c
   · rw [ite_eq_right hv2]
     replace run := (body_dite_neg hv2).symm.trans run
     obtain ⟨⟨n, e1⟩, midU, fuRun, run⟩ := body_bind_ok run
-    obtain ⟨hfu, hback, hnames'⟩ := fresh_universe_src wf3.names.base wf3.nameKeys wf3.nameIntern wf3.nameMap
+    obtain ⟨hfu, hback, hnames'⟩ := inductive.fresh_universe_src wf3.names.base wf3.nameKeys wf3.nameIntern wf3.nameMap
       legal fuRun
     obtain ⟨_, preU⟩ := body_prefix _ _ fuRun
     have legalU := allReplies_suffix (preU ▸ legal)
@@ -6421,7 +6350,8 @@ theorem inductive_generate_inner_accepted {own : Option InputId} {input out : pa
   obtain ⟨_, pre1⟩ := body_prefix _ _ sec1Run
   have legal2 := allReplies_suffix (pre1 ▸ legalS0)
   obtain ⟨rec1, midR, recRun, run⟩ := body_bind_ok run
-  have hrec := has_recursive_ctor_src wf2.terms.storeWF wf2.nameMap legal2 recRun
+  have hrec := inductive.has_recursive_ctor_src wf2.terms.storeWF.packed.base wf2.terms.storeWF.extra.base
+    wf2.nameMap legal2 recRun
   obtain ⟨_, preR⟩ := body_prefix _ _ recRun
   have legal3 := allReplies_suffix (preR ▸ legal2)
   obtain ⟨⟨r1, input1⟩, midD1, d1Run, run⟩ := body_bind_ok run
