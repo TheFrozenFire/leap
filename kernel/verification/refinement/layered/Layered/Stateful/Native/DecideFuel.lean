@@ -1,3 +1,4 @@
+import Model.ProofParts
 import Layered.Stateful.Native.PrimRec
 
 /-!
@@ -22,6 +23,8 @@ open Layered.Nbe Layered.Nbe.Physical
 open Model.Native
 
 namespace Layered.Stateful.Native
+
+open scoped Model.ProofParts
 
 /-! ### 0. Generic `VRead` weakening and `MBody` stepping helpers -/
 
@@ -120,7 +123,7 @@ theorem VRead.wkVar {L : LogicalWorld} {v : native.Verifier} {S_drop : U32 → B
     eq_of_heq ((by simp [eq_mpr_eq_cast] : HEq _ (Γ.snoc D)).trans hΓ.symm)
   have hwkV : (Model.Native.v (ζ := L.ζ) (k := ps.length) i (hi := hi)).wk =
       Model.Native.v (ζ := L.ζ) (k := ps.length + 1) i (hi := by omega) := by
-    simp [Model.Native.v, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom, hi]
+    exact Expr.var_wk ⟨i, hi⟩
   have h1 : ∀ {m : Nat} (hm : ps.length + 1 = m),
       HEq (Model.Native.v (ζ := L.ζ) (k := ps.length + 1) i (hi := by omega))
         (Model.Native.v (ζ := L.ζ) (k := m) i (hi := by omega)) := by
@@ -885,7 +888,7 @@ theorem v_mod_branchP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     (hrP.mono ((hx2.trans hx3).trans hx4)) (hrD.mono (hx3.trans hx4)) (hrT.mono hx4) hrE legal4 hcall
   exact ⟨hst5, hx14.trans hx5, hn5.trans (hn4.trans (hn3.trans (hn2.trans hn1))), hrB⟩
 
-theorem v_fuel_contextP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+start_proof v_fuel_contextP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {f : native.Fuel} {Fh : FuelHeads L.E}
@@ -955,6 +958,11 @@ theorem v_fuel_contextP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ct
       (D := Fh.ltApp P (Model.Native.v (k := 4) 3) (P.S (Model.Native.v (k := 4) 2))) hst6
       ⟨hnd4, fun q hq => by simp at hq; rcases hq with rfl | rfl | rfl | rfl <;> assumption⟩
       (by rw [hn6, hn5, hn4, hn3, hn2, hn1]; omega) legal6 hh5
+  revert nat one py y phy hy pf fuel px x ph h v7 legal7 hy_ty v8 hhy legal8 hsf legal9 h_ty v10 hht hx1 hn1
+    hrN hx2 hn2 hrOne hx3 hn3 hrY hx4 hf2 hn4 hrHy hnd2 hx5 hf3 hn5 hrFu hnd3 hx6 hf4 hn6 hlt4 hrX hlt1_6
+    hlt2_6 hlt3_6 hst7 hx7 hf5 hn7 hlt5 hrH hF
+
+finish_proof v_fuel_contextP_parts := by
   have hx17 := (((((hx1.trans hx2).trans hx3).trans hx4).trans hx5).trans hx6).trans hx7
   have hlt1_7 : py.val < v7.next.val := Nat.lt_of_lt_of_le hlt1_6 hx7.nextLe
   have hlt2_7 : phy.val < v7.next.val := Nat.lt_of_lt_of_le hlt2_6 hx7.nextLe
@@ -1012,9 +1020,32 @@ theorem v_fuel_contextP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ct
   exact ⟨hst10, hx1_10, by rw [hn10, hn9, hn8, hn7, hn6, hn5, hn4, hn3, hn2, hn1],
     py, y, phy, hy, pf, fuel, px, x, ph, h, hy_ty, h_ty, nat, rfl, rfl, htele, hrY5, hrHy5, hrFu5, hrX5, hrH5⟩
 
+theorem v_fuel_contextP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {f : native.Fuel} {Fh : FuelHeads L.E}
+    {ctx : Array (U32 × U32) 5#usize} {args : Array U32 5#usize}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl) (hF : FuelMatch v S_drop g K₀ L f Fh)
+    (hnext : v.next.val + 5 < 2 ^ 32)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.fuel_context v f).eval
+      (Twin.Body.Kernel.native.Verifier.fuel_context v f).entry q = .ok (((ctx, args), w), rest)) :
+    VState G Δ w ∧ VExt v w ∧ w.next.val = v.next.val + 5 ∧
+    ∃ py y phy hy pf fuel px x ph h hy_ty h_ty nat,
+      ctx = Array.make 5#usize ([(py, nat), (phy, hy_ty), (pf, nat), (px, nat), (ph, h_ty)]) ∧
+      args = Array.make 5#usize ([y, hy, fuel, x, h]) ∧
+      VTeles L w S_drop g K₀ ([(py, nat), (phy, hy_ty), (pf, nat), (px, nat), (ph, h_ty)]) (Fh.stepTele P) ∧
+      VRead L w S_drop g K₀ ([py, phy, pf, px, ph]) (Fh.stepTele P) y (Model.Native.v (k := 5) 0) ∧
+      VRead L w S_drop g K₀ ([py, phy, pf, px, ph]) (Fh.stepTele P) hy (Model.Native.v (k := 5) 1) ∧
+      VRead L w S_drop g K₀ ([py, phy, pf, px, ph]) (Fh.stepTele P) fuel (Model.Native.v (k := 5) 2) ∧
+      VRead L w S_drop g K₀ ([py, phy, pf, px, ph]) (Fh.stepTele P) x (Model.Native.v (k := 5) 3) ∧
+      VRead L w S_drop g K₀ ([py, phy, pf, px, ph]) (Fh.stepTele P) h (Model.Native.v (k := 5) 4) :=
+  v_fuel_contextP_parts hst hW hF hnext legal hcall
+
 /-! ### 4. Logic / decidability schema verifiers (`dite_schemas`, `decides`, `decides_bool`, `decides_le`) -/
 
-private theorem dite_schemas_stepP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+start_proof dite_schemas_stepP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {B : Bools L.E}
     {l : native.Logic} {Lh : LogicHeads L.E}
@@ -1129,6 +1160,11 @@ private theorem dite_schemas_stepP {v w : native.Verifier} {G : Ghost} {Δ : Lay
   have hlt1_5 : pp.val < v5.next.val := Nat.lt_of_lt_of_le hlt1_4 hx5.nextLe
   have hlt2_5 : pr.val < v5.next.val := Nat.lt_of_lt_of_le hlt2_4 hx5.nextLe
   have hlt3_5 : pt.val < v5.next.val := Nat.lt_of_lt_of_le hlt3 hx5.nextLe
+  revert legal5 legal6 legal7 legal8 legal9 legal10 legal11 legal12 legal13 legal14 legal15 hn1 hrB1 hx2 hn2
+    hrP hx3 hf2 hn3 hrR hnd2 hx4 hf3 hn4 hrT hnd3 hst5 hx5 hf4 hn5 hlt4 hrE hx15 hlt1_5 hlt2_5 hlt3_5 hL hrN
+    hrProp ht1 hrhs1 hholds2
+
+resume_proof dite_schemas_stepP := by
   have hrP1_5 : VRead L v5 S_drop g K₀ ([pp]) (tele1 Model.Native.prop) p (Model.Native.v (k := 1) 0) :=
     hrP.mono ((hx3.trans hx4).trans hx5)
   have hrB1_1_5 : VRead L v5 S_drop g K₀ ([pp]) (tele1 Model.Native.prop) b1 (B.BL val) :=
@@ -1180,6 +1216,10 @@ private theorem dite_schemas_stepP {v w : native.Verifier} {G : Ghost} {Δ : Lay
   have hrB1_4_9 : VRead L v9 S_drop g K₀ ([pp, pr, pt, pe]) Γ4 b1 (B.BL val) :=
     (hrB1.mono ((((hx2.trans hx3).trans hx4).trans hx5).trans hx69)).wkClosed (ps := [pp, pr, pt, pe]) Γ4 hnd4
       fun q hq => by simp at hq; rcases hq with rfl | rfl | rfl | rfl <;> assumption
+  revert hn6 hrRT hx7 hn7 hrTT hx8 hn8 hst9 hx9 hn9 hrET hx69 hx19 hlt1_9 hlt2_9 hlt3_9 hlt4_9 hnd4 hrP4_9
+    hrR4_9 hrT4_9 hrE4_9 hrB1_4_9
+
+resume_proof dite_schemas_stepP := by
   obtain ⟨hst10, hx10, hn10, hrD⟩ := v_introP hst9 (hL.of_vext hx19) hrP4_9 hrB1_4_9 hrR4_9 legal9 hint
   have hx1_10 := hx19.trans hx10
   obtain ⟨hst11, hx11, hn11, hrLhs⟩ := v_diteP hst10 (hst.vworld_mono hW hx1_10) (hL.of_vext hx1_10)
@@ -1205,9 +1245,15 @@ private theorem dite_schemas_stepP {v w : native.Verifier} {G : Ghost} {Δ : Lay
       (by simpa using hf4) hlt4_12 (hrET.mono hx9_12)
   have hrN4_12 : VRead L v12 S_drop g K₀ ([pp, pr, pt, pe]) Γ4 nat P.N :=
     (hrN.mono hx1_12).wkClosed (ps := [pp, pr, pt, pe]) Γ4 hnd4 fun q hq => by simp at hq; rcases hq with rfl | rfl | rfl | rfl <;> assumption
-  obtain ⟨G13, hst13, hx13, hn13, hLit⟩ := holds_closedCheckP (Γ := Γ4) (T := P.N)
-    hst12 (hst.vworld_mono hW hx1_12) (by exact htele4) (by exact hrN4_12)
-    (by exact hrLhs.mono hx12) (by exact hrRhs) legal12 hholds1
+  revert hn10 hn11 hrLhs hst12 hx12 hn12 hrRhs hx9_12 hx1_12 htele4 hrN4_12
+
+resume_proof dite_schemas_stepP := by
+  obtain ⟨G13, hst13, hx13, hn13, hLit⟩ := holds_listCheck (Γ := Γ4) (T := P.N)
+    hst12 (hst.vworld_mono hW hx1_12) (by rfl) (by rfl) (htele4) (by exact hrN4_12)
+    (by exact hrLhs.mono hx12) (by exact hrRhs) legal12 hholds1 rfl
+  revert G13 hst13 hx13 hn13 hLit
+
+finish_proof dite_schemas_stepP := by
   have hx1_13 := hx1_12.trans hx13
   obtain ⟨hst14, hx14, -, -, hn14, hlt5, hrP1⟩ :=
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := List.nil) (Γ := .nil) (D := Model.Native.prop) hst13 ⟨List.nodup_nil, by simp⟩
@@ -1218,7 +1264,7 @@ private theorem dite_schemas_stepP {v w : native.Verifier} {G : Ghost} {Δ : Lay
       _ (List.nodup_singleton _) (by simpa using hlt5)
   obtain ⟨hst15, hx15, hn15, hrLhs1⟩ := v_reflectsP hst14 (hL.of_vext hx1_14) hrB1_14 hrP1 legal14 hlhs1
   have hx1_15 := hx1_14.trans hx15
-  have hStep2 : ∃ (hx16 : VExt v15 v16), VState G13 Δ v16 ∧ v16.next = v15.next ∧
+  have hStep2 : VExt v15 v16 ∧ VState G13 Δ v16 ∧ v16.next = v15.next ∧
       AllReplies (LegalReply pureClosures o) q16 ∧
       VRead L v16 S_drop g K₀ ([pp1]) (tele1 Model.Native.prop) rhs1
         (if val then Model.Native.v (k := 1) 0 else Lh.not (Model.Native.v (k := 1) 0)) := by
@@ -1238,14 +1284,14 @@ private theorem dite_schemas_stepP {v w : native.Verifier} {G : Ghost} {Δ : Lay
     VTeles.snoc VTeles.nil (by simp) hlt5_16 (hrProp.mono hx1_16)
   have hrProp1 : VRead L v16 S_drop g K₀ ([pp1]) (tele1 Model.Native.prop) prop Model.Native.prop :=
     (hrProp.mono hx1_16).wkClosed _ (List.nodup_singleton _) (by simpa using hlt5_16)
-  obtain ⟨G17, hst17, hx17, hn17, hReflLit⟩ := holds_closedCheckP (Γ := tele1 Model.Native.prop) (T := Model.Native.prop)
-    hst16 (hst.vworld_mono hW hx1_16) (by exact htele1) (by exact hrProp1)
-    (by exact hrLhs1.mono hx16) (by exact hrRhs1) legal16 hholds2
+  obtain ⟨G17, hst17, hx17, hn17, hReflLit⟩ := holds_listCheck (Γ := tele1 Model.Native.prop) (T := Model.Native.prop)
+    hst16 (hst.vworld_mono hW hx1_16) (by rfl) (by rfl) (htele1) (by exact hrProp1)
+    (by exact hrLhs1.mono hx16) (by exact hrRhs1) legal16 hholds2 rfl
   exact ⟨G17, hst17, hx1_16.trans hx17,
     by rw [hn17, hn16, hn15, hn14, hn13, hn12, hn11, hn10, hn9, hn8, hn7, hn6, hn5, hn4, hn3, hn2, hn1],
     hLit, hReflLit⟩
 
-private theorem dite_schemas_loop_soundP {v : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+start_proof dite_schemas_loop_soundP {v : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {B : Bools L.E}
     {l : native.Logic} {Lh : LogicHeads L.E} {nat prop : U32}
@@ -1274,11 +1320,11 @@ private theorem dite_schemas_loop_soundP {v : native.Verifier} {G : Ghost} {Δ :
   rw [dite_eq_left (by decide : 0#i32 < 2#i32)] at hloop0
   obtain ⟨⟨ob0, a1⟩, _, hb0, la1, hloop0⟩ := mbody_bind_legal legal hloop0
   rw [show decide (0#i32 = 1#i32) = false by decide] at hb0
-  cases ob0 with
-  | none =>
+  cases ob0
+  case none =>
     obtain ⟨f0, _⟩ := MBody.evalWith_lift_ok hloop0
     exact absurd (Result.ok_injective f0).symm (hnotFail a1)
-  | some b0 =>
+  rename_i b0
   obtain ⟨⟨⟨ap1, a_p⟩, a2⟩, _, ah1, la2, hloop0⟩ := mbody_bind_legal la1 hloop0
   obtain ⟨⟨⟨ap2, a_r⟩, a3⟩, _, ah2, la3, hloop0⟩ := mbody_bind_legal la2 hloop0
   obtain ⟨⟨⟨ap3, a_t⟩, a4⟩, _, ah3, la4, hloop0⟩ := mbody_bind_legal la3 hloop0
@@ -1299,11 +1345,10 @@ private theorem dite_schemas_loop_soundP {v : native.Verifier} {G : Ghost} {Δ :
   obtain ⟨as1, has1, hloop0⟩ := mbody_bind_lift_ok hloop0
   simp only [lift] at has1; cases Result.ok_injective has1
   obtain ⟨⟨ao1, a13⟩, _, ah12, la13, hloop0⟩ := mbody_bind_legal la12 hloop0
-  cases ao1 with
-  | none =>
+  cases ao1
+  case none =>
     obtain ⟨f0, _⟩ := MBody.evalWith_lift_ok hloop0
     exact absurd (Result.ok_injective f0).symm (hnotFail a13)
-  | some _ =>
   obtain ⟨⟨⟨ap5, a_p1⟩, a14⟩, _, ah13, la14, hloop0⟩ := mbody_bind_legal la13 hloop0
   obtain ⟨⟨a_lhs1, a15⟩, _, ah14, la15, hloop0⟩ := mbody_bind_legal la14 hloop0
   rw [dite_eq_right (by decide : ¬ (0#i32 = 1#i32))] at hloop0
@@ -1314,11 +1359,15 @@ private theorem dite_schemas_loop_soundP {v : native.Verifier} {G : Ghost} {Δ :
   obtain ⟨as2, has2, hloop0⟩ := mbody_bind_lift_ok hloop0
   simp only [lift] at has2; cases Result.ok_injective has2
   obtain ⟨⟨ao2, a17⟩, _, ah16, la17, hloop0⟩ := mbody_bind_legal la16 hloop0
-  cases ao2 with
-  | none =>
+  cases ao2
+  case none =>
     obtain ⟨f0, _⟩ := MBody.evalWith_lift_ok hloop0
     exact absurd (Result.ok_injective f0).symm (hnotFail a17)
-  | some _ =>
+  revert hcalls0 hb0 ah1 ah2 ah3 ah4 ah5 ah6 ah7 ah8 ah9 ah10 hat1Eq ah11 ah12 ah13 ah14 ah15 ah16 la17 hst hW
+    hL hrN hrProp hnext hloop0
+
+resume_proof dite_schemas_loop_soundP := by
+  dsimp only at ah1 ah2 ah3 ah4 ah5 ah6 ah7 ah8 ah9 ah10 ah11 ah12 ah13 ah14 ah15 ah16
   obtain ⟨G_a, hst_a, hx_a, hn_a, hLitF, hReflF⟩ :=
     dite_schemas_stepP (val := false) hst hW hL hrN hrProp (by omega) legal
       hb0 ah1 ah2 ah3 ah4 ah5 ah6 ah7 ah8 ah9 ah10 hat1Eq ah11 ah12 ah13 ah14 ah15 ah16 rfl
@@ -1326,6 +1375,9 @@ private theorem dite_schemas_loop_soundP {v : native.Verifier} {G : Ghost} {Δ :
   have hi1Eq : i1 = 1#i32 :=
     (by simpa [lift] using (Result.ok_injective hi1).symm : i1 = I32.wrapping_add 0#i32 1#i32).trans (by decide)
   subst hi1Eq
+  revert hloop0 hn_a hst_a hx_a hLitF hReflF
+
+resume_proof dite_schemas_loop_soundP := by
   have hloop1_raw := hcalls0 () _ _ _ _ (MBody.evalWith_call_ok hloop0)
   -- Iteration 1 (i = 1#i32, val = true)
   obtain ⟨calls1, hcalls1, hloop1⟩ := Body.mutual_local_run _ hloop1_raw
@@ -1333,11 +1385,11 @@ private theorem dite_schemas_loop_soundP {v : native.Verifier} {G : Ghost} {Δ :
   rw [dite_eq_left (by decide : 1#i32 < 2#i32)] at hloop1
   obtain ⟨⟨ob1, b1⟩, _, hb1, lb1, hloop1⟩ := mbody_bind_legal la17 hloop1
   rw [show decide (1#i32 = 1#i32) = true by decide] at hb1
-  cases ob1 with
-  | none =>
+  cases ob1
+  case none =>
     obtain ⟨f0, _⟩ := MBody.evalWith_lift_ok hloop1
     exact absurd (Result.ok_injective f0).symm (hnotFail b1)
-  | some bv1 =>
+  rename_i bv1
   obtain ⟨⟨⟨bp1, b_p⟩, b2⟩, _, bh1, lb2, hloop1⟩ := mbody_bind_legal lb1 hloop1
   obtain ⟨⟨⟨bp2, b_r⟩, b3⟩, _, bh2, lb3, hloop1⟩ := mbody_bind_legal lb2 hloop1
   obtain ⟨⟨⟨bp3, b_t⟩, b4⟩, _, bh3, lb4, hloop1⟩ := mbody_bind_legal lb3 hloop1
@@ -1358,11 +1410,10 @@ private theorem dite_schemas_loop_soundP {v : native.Verifier} {G : Ghost} {Δ :
   obtain ⟨bs1, hbs1, hloop1⟩ := mbody_bind_lift_ok hloop1
   simp only [lift] at hbs1; cases Result.ok_injective hbs1
   obtain ⟨⟨bo1, b13⟩, _, bh12, lb13, hloop1⟩ := mbody_bind_legal lb12 hloop1
-  cases bo1 with
-  | none =>
+  cases bo1
+  case none =>
     obtain ⟨f0, _⟩ := MBody.evalWith_lift_ok hloop1
     exact absurd (Result.ok_injective f0).symm (hnotFail b13)
-  | some _ =>
   obtain ⟨⟨⟨bp5, b_p1⟩, b14⟩, _, bh13, lb14, hloop1⟩ := mbody_bind_legal lb13 hloop1
   obtain ⟨⟨b_lhs1, b15⟩, _, bh14, lb15, hloop1⟩ := mbody_bind_legal lb14 hloop1
   rw [dite_eq_left (by rfl : 1#i32 = 1#i32)] at hloop1
@@ -1370,16 +1421,19 @@ private theorem dite_schemas_loop_soundP {v : native.Verifier} {G : Ghost} {Δ :
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hbr1)
   obtain ⟨bs2, hbs2, hloop1⟩ := mbody_bind_lift_ok hloop1
   simp only [lift] at hbs2; cases Result.ok_injective hbs2
-  obtain ⟨⟨bo2, b17⟩, _, bh16, lb17, hloop1⟩ := mbody_bind_legal lb15 hloop1
-  cases bo2 with
-  | none =>
+  obtain ⟨⟨bo2, b17⟩, _, bh16, -, hloop1⟩ := mbody_bind_legal lb15 hloop1
+  cases bo2
+  case none =>
     obtain ⟨f0, _⟩ := MBody.evalWith_lift_ok hloop1
     exact absurd (Result.ok_injective f0).symm (hnotFail b17)
-  | some _ =>
   obtain ⟨i2, hi2, hloop1⟩ := mbody_bind_lift_ok hloop1
   have hi2Eq : i2 = 2#i32 :=
     (by simpa [lift] using (Result.ok_injective hi2).symm : i2 = I32.wrapping_add 1#i32 1#i32).trans (by decide)
   subst hi2Eq
+  revert hcalls1 hb1 bh1 bh2 bh3 bh4 bh5 bh6 bh7 bh8 bh9 bh10 hbt1Eq bh11 bh12 bh13 bh14 b17 bh16 hloop1
+
+finish_proof dite_schemas_loop_soundP := by
+  dsimp only at bh1 bh2 bh3 bh4 bh5 bh6 bh7 bh8 bh9 bh10 bh11 bh12 bh13 bh14 bh16
   have hloop2_raw := hcalls1 () _ _ _ _ (MBody.evalWith_call_ok hloop1)
   -- Exit (i = 2#i32)
   obtain ⟨_, _, hloop2⟩ := Body.mutual_local_run _ hloop2_raw
@@ -1395,7 +1449,7 @@ private theorem dite_schemas_loop_soundP {v : native.Verifier} {G : Ghost} {Δ :
     fun b => by cases b; exact hLitF; exact hLitT,
     fun b => by cases b; exact hReflF; exact hReflT⟩
 
-private theorem dite_schemas_introP {v13 v14 v15 v16 v17 v18 v19 v20 v21 v22 v23 v24 v25 : native.Verifier}
+start_proof dite_schemas_introP {v13 v14 v15 v16 v17 v18 v19 v20 v21 v22 v23 v24 v25 : native.Verifier}
     {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {B : Bools L.E}
@@ -1526,6 +1580,11 @@ private theorem dite_schemas_introP {v13 v14 v15 v16 v17 v18 v19 v20 v21 v22 v23
   have hnd5' : ([pp1, pb, pr, pt1, pe1] : List U32).Nodup :=
     List.nodup_append.mpr ⟨hnd4', List.nodup_singleton pe1, fun a ha b hb => by
       simp at hb; subst hb; intro hEq; exact hf5' (hEq ▸ ha)⟩
+  revert hn14 hf2' hn15 hf3' hn16 hrR1 hx17 hf4' hn17 hrT1 hx18 hf5' hn18 hrE1 hrBeta2_18 hn19 hrRT hx20 hn20
+    hrTT2 hrP4_20 hx21 hn21 hst22 hx22 hn22 hrET1 hx19_22 hx13_22 hl1_22 hl2_22 hl3_22 hl4_22 hl5_22 hnd5' hW
+    hrProp hrB legal22 legal23 legal24 hint1 hdite2
+
+resume_proof dite_schemas_introP := by
   let Γ2 := tele5 Model.Native.prop B.B (Lh.reflApp (Model.Native.v 1) (Model.Native.v 0))
     (arrow (Model.Native.v 0) P.N) (arrow (Lh.not (Model.Native.v 0)) P.N)
   have hrP5_22 : VRead L v22 S_drop g K₀ ([pp1, pb, pr, pt1, pe1]) Γ2 p1 (Model.Native.v (k := 5) 0) :=
@@ -1561,15 +1620,17 @@ private theorem dite_schemas_introP {v13 v14 v15 v16 v17 v18 v19 v20 v21 v22 v23
       (by simpa using hf3') hl3_24 (hrRT.mono (((hx20.trans hx21).trans hx22).trans hx22_24)))
       (by simpa using hf4') hl4_24 (hrTT2.mono ((hx21.trans hx22).trans hx22_24)))
       (by simpa using hf5') hl5_24 (hrET1.mono hx22_24)
-  obtain ⟨G25, hst25, hx25, hn25, hIntro⟩ := typed_closedCheckP (Γ := Γ2) (T := P.N)
-    hst24 (hst13.vworld_mono hW hx13_24) (by exact htele2)
+  revert hn23 hst24 hn24 hrX1 hx13_24 hrN24 htele2
+
+finish_proof dite_schemas_introP := by
+  obtain ⟨G25, hst25, hx25, hn25, hIntro⟩ := typed_listCheck (Γ := Γ2) (T := P.N)
+    hst24 (hst13.vworld_mono hW hx13_24) (by rfl) (by rfl) (htele2)
     (by exact hrN24.wkClosed (ps := [pp1, pb, pr, pt1, pe1]) Γ2 hnd5' fun q hq => by simp at hq; rcases hq with rfl | rfl | rfl | rfl | rfl <;> assumption)
-    (by exact hrX1) legal24 hty2
+    (by exact hrX1) legal24 hty2 rfl
   exact ⟨G25, hst25, hx13_24.trans hx25,
     by rw [hn25, hn24, hn23, hn22, hn21, hn20, hn19, hn18, hn17, hn16, hn15, hn14], hIntro⟩
 
-/-- Twin `Verifier.dite_schemas` yields `DiteSchC P B Lh`. Consumes 21 hole IDs. -/
-theorem verifier_dite_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+start_proof verifier_dite_schemas_soundP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {l : native.Logic} {Lh : LogicHeads L.E}
@@ -1584,9 +1645,9 @@ theorem verifier_dite_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
   obtain ⟨⟨nat, v1⟩, _, hnat, legal1, hcall⟩ := body_bind_legal legal hcall
   obtain ⟨⟨prop, v2⟩, _, hprop, legal2, hcall⟩ := body_bind_legal legal1 hcall
   obtain ⟨o0, hbt, hcall⟩ := body_bind_lift_ok hcall
-  cases o0 with
-  | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  | some bty =>
+  cases o0
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
+  rename_i bty
   obtain ⟨hst1, hx1, hn1, hrN⟩ := v_natP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hnat
   have hW1 := hst.vworld_mono hW hx1
   obtain ⟨hst2, hx2, hn2, hrProp⟩ := v_propP (ps := List.nil) (Γ := .nil) hst1 hW1 ⟨List.nodup_nil, by simp⟩ legal1 hprop
@@ -1610,9 +1671,8 @@ theorem verifier_dite_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
   obtain ⟨s0, hs0, hcall⟩ := body_bind_lift_ok hcall
   simp only [lift] at hs0; cases Result.ok_injective hs0
   obtain ⟨⟨o1, v13⟩, _, hty1, legal13, hcall⟩ := body_bind_legal legal12 hcall
-  cases o1 with
-  | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  | some _ =>
+  cases o1
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst4, hx4, -, -, hn4, hlt1, hrP⟩ :=
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := List.nil) (Γ := .nil) (D := Model.Native.prop) hst3 ⟨List.nodup_nil, by simp⟩
       (by rw [hn3, hn2, hn1]; omega) legal3 hh1
@@ -1621,6 +1681,11 @@ theorem verifier_dite_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
       ⟨by simp, by simpa using hlt1⟩ (by rw [hn4, hn3, hn2, hn1]; omega) legal4 hh2
   have hlt1_5 : pp.val < v5.next.val := Nat.lt_of_lt_of_le hlt1 hx5.nextLe
   have hnd2 : ([pp, pd] : List U32).Nodup := List.nodup_cons.mpr ⟨by simpa [eq_comm] using hf2, List.nodup_singleton _⟩
+  revert nat prop hn1 hrN hx2 hn2 hrProp B b hb hx3 hn3 hrB hx13 pp p pd d legal5 pt t v6 hh3 legal6 pe v7 hh4
+    legal7 dp v8 hdp legal8 tt1 v9 htt legal9 v10 hnp legal10 et v11 het legal11 v12 hdite1 legal12 v13 hty1
+    legal13 hx4 hn4 hrP hst5 hx5 hf2 hn5 hlt2 hrD hlt1_5 hnd2 hL
+
+resume_proof verifier_dite_schemas_soundP_parts := by
   obtain ⟨hst6, hx6, -, hf3, hn6, hlt3, hrT⟩ :=
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := [pp, pd]) (Γ := tele2 Model.Native.prop (Lh.dec (Model.Native.v 0)))
       (D := arrow (Model.Native.v (k := 2) 0) P.N) hst5
@@ -1651,6 +1716,10 @@ theorem verifier_dite_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
     (hrN.mono ((((hx2.trans hx3).trans hx4).trans ((hx5.trans hx6).trans hx7)).trans hx8)).wkClosed (ps := [pp, pd])
       (tele2 Model.Native.prop (Lh.dec (Model.Native.v 0))) hnd2
       (fun q hq => by simp at hq; rcases hq with rfl | rfl <;> assumption)
+  revert hx6 hf3 hn6 hrT hnd3 hx7 hf4 hn7 hlt4 hrE hx17 hlt1_7 hlt2_7 hlt3_7 hst8 hx8 hn8 hrDP hlt1_8 hlt2_8
+    hrP2_8 hrN2_8
+
+resume_proof verifier_dite_schemas_soundP_parts := by
   obtain ⟨hst9, hx9, hn9, hrTT⟩ := v_arrowP hst8 hrP2_8 hrN2_8 legal8 htt
   have hlt1_9 : pp.val < v9.next.val := Nat.lt_of_lt_of_le hlt1_8 hx9.nextLe
   have hlt2_9 : pd.val < v9.next.val := Nat.lt_of_lt_of_le hlt2_8 hx9.nextLe
@@ -1677,6 +1746,9 @@ theorem verifier_dite_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
   have hnd4 : ([pp, pd, pt, pe] : List U32).Nodup :=
     List.nodup_append.mpr ⟨hnd3, List.nodup_singleton pe, fun a ha b hb => by
       simp at hb; subst hb; intro hEq; exact hf4 (hEq ▸ ha)⟩
+  revert hx9 hn9 hrTT hrP3_9 hx10 hn10 hst11 hx11 hn11 hrET hx8_11 hx1_11 hlt1_11 hlt2_11 hlt3_11 hlt4_11 hnd4
+
+resume_proof verifier_dite_schemas_soundP_parts := by
   let Γ1 := tele4 Model.Native.prop (Lh.dec (Model.Native.v 0))
     (arrow (Model.Native.v 0) P.N) (arrow (Lh.not (Model.Native.v 0)) P.N)
   have hrP4_11 : VRead L v11 S_drop g K₀ ([pp, pd, pt, pe]) Γ1 p (Model.Native.v (k := 4) 0) :=
@@ -1701,13 +1773,19 @@ theorem verifier_dite_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
       (by simpa using hf4) hlt4_12 (hrET.mono hx12)
   have hrN12 : VRead L v12 S_drop g K₀ List.nil .nil nat P.N :=
     hrN.mono ((((hx2.trans hx3).trans hx4).trans ((hx5.trans hx6).trans hx7)).trans (hx8_11.trans hx12))
-  obtain ⟨G13, hst13, hx13, hn13, hCongr⟩ := typed_closedCheckP (Γ := Γ1) (T := P.N)
-    hst12 (hst.vworld_mono hW hx1_12) (by exact htele1)
+  revert hst12 hx12 hn12 hrX hx1_12 htele1 hrN12
+
+resume_proof verifier_dite_schemas_soundP_parts := by
+  obtain ⟨G13, hst13, hx13, hn13, hCongr⟩ := typed_listCheck (Γ := Γ1) (T := P.N)
+    hst12 (hst.vworld_mono hW hx1_12) (by rfl) (by rfl) (htele1)
     (by exact hrN12.wkClosed (ps := [pp, pd, pt, pe]) Γ1 hnd4 fun q hq => by simp at hq; rcases hq with rfl | rfl | rfl | rfl <;> assumption)
-    (by exact hrX) legal12 hty1
+    (by exact hrX) legal12 hty1 rfl
   have hx1_13 := hx1_12.trans hx13
   -- Schema 2: dite intro (5 holes)
   obtain ⟨⟨⟨pp1, p1⟩, v14⟩, _, hh5, legal14, hcall⟩ := body_bind_legal legal13 hcall
+  revert hst13 hx13 hn13 hCongr hx1_13 hh5 legal14 hcall
+
+resume_proof verifier_dite_schemas_soundP_parts := by
   obtain ⟨⟨⟨pb, beta⟩, v15⟩, _, hh6, legal15, hcall⟩ := body_bind_legal legal14 hcall
   obtain ⟨⟨⟨pr, r⟩, v16⟩, _, hh7, legal16, hcall⟩ := body_bind_legal legal15 hcall
   obtain ⟨⟨⟨pt1, t1⟩, v17⟩, _, hh8, legal17, hcall⟩ := body_bind_legal legal16 hcall
@@ -1721,15 +1799,19 @@ theorem verifier_dite_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
   obtain ⟨s1, hs1, hcall⟩ := body_bind_lift_ok hcall
   simp only [lift] at hs1; cases Result.ok_injective hs1
   obtain ⟨⟨o2, v25⟩, _, hty2, legal25, hcall⟩ := body_bind_legal legal24 hcall
-  cases o2 with
-  | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  | some _ =>
+  cases o2
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   have hn13' : v13.next.val = v.next.val + 4 := by
     rw [hn13, hn12, hn11, hn10, hn9, hn8, hn7, hn6, hn5, hn4, hn3, hn2, hn1]
   have hrProp13 : VRead L v13 S_drop g K₀ List.nil .nil prop Model.Native.prop :=
     hrProp.mono (((((hx3.trans hx4).trans ((hx5.trans hx6).trans hx7)).trans hx8_11).trans hx12).trans hx13)
   have hrB13 : VRead L v13 S_drop g K₀ List.nil .nil b B.B :=
     hrB.mono ((((hx4.trans ((hx5.trans hx6).trans hx7)).trans hx8_11).trans hx12).trans hx13)
+  revert hh6 legal15 hh7 legal16 hh8 legal17 hh9 legal18 hrt legal19 htt2 legal20 hnp1 legal21 het1 legal22
+    hint1 legal23 hdite2 legal24 v25 hty2 legal25 hn13' hrProp13 hrB13
+
+resume_proof verifier_dite_schemas_soundP_parts := by
+  dsimp only at hh5 hh6 hh7 hh8 hh9 hrt htt2 hnp1 het1 hint1 hdite2 hty2
   obtain ⟨G25, hst25, hx13_25, hn25, hIntro⟩ := dite_schemas_introP hst13
     (hst.vworld_mono hW hx1_13) (hL.of_vext hx1_13) (hrN12.mono hx13) hrProp13 hrB13 (by omega)
     legal13 legal14 legal15 legal16 legal17 legal18 legal19 legal20 legal21 legal22 legal23 legal24
@@ -1737,14 +1819,16 @@ theorem verifier_dite_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
   have hx1_25 := hx1_13.trans hx13_25
   -- Schema 3: reflects congruence (2 holes)
   obtain ⟨⟨⟨pp2, p2⟩, v26⟩, _, hh10, legal26, hcall⟩ := body_bind_legal legal25 hcall
+  revert hx1_25 pp2 hh10 legal26 hst25 hn25 hIntro
+
+finish_proof verifier_dite_schemas_soundP_parts := by
   obtain ⟨⟨⟨pb1, beta1⟩, v27⟩, _, hh11, legal27, hcall⟩ := body_bind_legal legal26 hcall
   obtain ⟨⟨x2, v28⟩, _, hrefl, legal28, hcall⟩ := body_bind_legal legal27 hcall
   obtain ⟨s2, hs2, hcall⟩ := body_bind_lift_ok hcall
   simp only [lift] at hs2; cases Result.ok_injective hs2
   obtain ⟨⟨o3, v29⟩, _, hty3, legal29, hcall⟩ := body_bind_legal legal28 hcall
-  cases o3 with
-  | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  | some _ =>
+  cases o3
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   have hn25' : v25.next.val = v.next.val + 9 := by rw [hn25, hn13']
   obtain ⟨hst26, hx26, -, -, hn26, hm1, hrP2⟩ :=
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := List.nil) (Γ := .nil) (D := Model.Native.prop) hst25 ⟨List.nodup_nil, by simp⟩ (by omega) legal25 hh10
@@ -1765,10 +1849,10 @@ theorem verifier_dite_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
   have htele3 : VTeles L v28 S_drop g K₀ ([(pp2, prop), (pb1, b)] : List (U32 × U32)) (tele2 Model.Native.prop B.B) :=
     VTeles.snoc (VTeles.snoc VTeles.nil (by simp) hm1_28 hrProp28)
       (by simpa using hf2'') hm2_28 (hrB28.wkClosed _ (List.nodup_singleton _) (by simpa using hm1_28))
-  obtain ⟨G29, hst29, hx29, hn29, hReflCongr⟩ := typed_closedCheckP (Γ := tele2 Model.Native.prop B.B)
-    (T := Model.Native.prop) hst28 (hst.vworld_mono hW hx1_28) (by exact htele3)
+  obtain ⟨G29, hst29, hx29, hn29, hReflCongr⟩ := typed_listCheck (Γ := tele2 Model.Native.prop B.B)
+    (T := Model.Native.prop) hst28 (hst.vworld_mono hW hx1_28) (by rfl) (by rfl) (htele3)
     (by exact hrProp28.wkClosed _ hnd2'' fun q hq => by simp at hq; rcases hq with rfl | rfl <;> assumption)
-    (by exact hrX2) legal28 hty3
+    (by exact hrX2) legal28 hty3 rfl
   have hx1_29 := hx1_28.trans hx29
   have hn29' : v29.next.val = v.next.val + 11 := by rw [hn29, hn28, hn27, hn26, hn25']
   -- Loop: 2 iterations (i = 0#i32 => false, i = 1#i32 => true, i = 2#i32 => exit) via `dite_schemas_loop_soundP`
@@ -1786,8 +1870,21 @@ theorem verifier_dite_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
   exact ⟨G_b, B, rfl, hst_b, hx1_29.trans hx_b, by rw [hn_b, hn29'], ⟨hCongr, hIntro, hReflCongr, hLit, hRefl⟩⟩
 
-/-- Twin `Verifier.decides` yields `DecSchC P Lh relE dH opH`. Consumes 6 hole IDs. -/
-theorem verifier_decides_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+/-- Twin `Verifier.dite_schemas` yields `DiteSchC P B Lh`. Consumes 21 hole IDs. -/
+theorem verifier_dite_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {l : native.Logic} {Lh : LogicHeads L.E}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl) (hL : LogicMatch v S_drop g K₀ L l Lh)
+    (hnext : v.next.val + 21 < 2 ^ 32)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.dite_schemas v l).eval
+      (Twin.Body.Kernel.native.Verifier.dite_schemas v l).entry q = .ok ((some (), w), rest)) :
+    ∃ G' B, Bl = some B ∧ VState G' Δ w ∧ VExt v w ∧ w.next.val = v.next.val + 21 ∧ DiteSchC P B Lh :=
+  verifier_dite_schemas_soundP_parts hst hW hL hnext legal hcall
+
+start_proof verifier_decides_soundP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {l : native.Logic} {Lh : LogicHeads L.E} {rel : native.Relation} {d op : U32}
@@ -1817,9 +1914,8 @@ theorem verifier_decides_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layere
   obtain ⟨s0, hs0, hcall⟩ := body_bind_lift_ok hcall
   simp only [lift] at hs0; cases Result.ok_injective hs0
   obtain ⟨⟨o0, v6⟩, _, hty1, legal6, hcall⟩ := body_bind_legal legal5 hcall
-  cases o0 with
-  | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  | some _ =>
+  cases o0
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst1, hx1, hn1, hrN⟩ := v_natP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hnat
   obtain ⟨hst2, hx2, hn2, hrProp⟩ := v_propP (ps := List.nil) (Γ := .nil) hst1 (hst.vworld_mono hW hx1) ⟨List.nodup_nil, by simp⟩ legal1 hprop
   obtain ⟨hst3, hx3, -, -, hn3, hl1, hrY⟩ :=
@@ -1827,6 +1923,10 @@ theorem verifier_decides_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layere
   obtain ⟨hst4, hx4, -, hf2, hn4, hl2, hrX⟩ :=
     v_holeP (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := [py]) (Γ := tele1 P.N) (D := P.N) hst3 ⟨by simp, by simpa using hl1⟩ (by rw [hn3, hn2, hn1]; omega) legal3 hh2
   have hx14 := ((hx1.trans hx2).trans hx3).trans hx4
+  revert nat prop py px legal4 v5 hr1 legal5 v6 hty1 legal6 hn1 hrN hx2 hn2 hrProp hx3 hn3 hl1 hrY hst4 hx4
+    hf2 hn4 hl2 hrX hx14 hL hrel hfootD hkeptD hfootOp hkeptOp hheadD hheadOp
+
+resume_proof verifier_decides_soundP_parts := by
   have hrY4 := VRead.wkVar (hrY.mono hx4) hf2 hl2 (tele2 P.N P.N)
   obtain ⟨hst5, hx5, hn5, hrE1⟩ := hrel hx14 hst4 hrY4 hrX legal4 hr1
   have hx15 := hx14.trans hx5
@@ -1840,9 +1940,12 @@ theorem verifier_decides_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layere
   have hrProp2 : VRead L v5 S_drop g K₀ ([py, px]) (tele2 P.N P.N) prop Model.Native.prop :=
     (hrProp.mono ((hx3.trans hx4).trans hx5)).wkClosed _ hnd2
       (fun q hq => by simp at hq; rcases hq with rfl | rfl <;> assumption)
-  obtain ⟨G6, hst6, hx6, hn6, hPropType⟩ := typed_closedCheckP (Γ := tele2 P.N P.N) (T := Model.Native.prop)
-    hst5 (hst.vworld_mono hW hx15) (by exact htele1) (by exact hrProp2) (by exact hrE1) legal5 hty1
+  obtain ⟨G6, hst6, hx6, hn6, hPropType⟩ := typed_listCheck (Γ := tele2 P.N P.N) (T := Model.Native.prop)
+    hst5 (hst.vworld_mono hW hx15) (by rfl) (by rfl) (htele1) (by exact hrProp2) (by exact hrE1) legal5 hty1 rfl
   have hx16 := hx15.trans hx6
+  revert hn5 hx15 hrN5 hst6 hx6 hn6 hPropType hx16
+
+resume_proof verifier_decides_soundP_parts := by
   have hn6' : v6.next.val = v.next.val + 2 := by rw [hn6, hn5, hn4, hn3, hn2, hn1]
   -- Check 2: unfold (2 holes)
   obtain ⟨⟨⟨py1, y1⟩, v7⟩, _, hh3, legal7, hcall⟩ := body_bind_legal legal6 hcall
@@ -1856,9 +1959,8 @@ theorem verifier_decides_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layere
   obtain ⟨s1, hs1, hcall⟩ := body_bind_lift_ok hcall
   simp only [lift] at hs1; cases Result.ok_injective hs1
   obtain ⟨⟨o1, v15⟩, _, hholds, legal15, hcall⟩ := body_bind_legal legal14 hcall
-  cases o1 with
-  | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  | some _ =>
+  cases o1
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst7, hx7, -, -, hn7, hm1, hrY1⟩ :=
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := List.nil) (Γ := .nil) (D := P.N) hst6 ⟨List.nodup_nil, by simp⟩ (by omega) legal6 hh3
   obtain ⟨hst8, hx8, -, hf2', hn8, hm2, hrX1⟩ :=
@@ -1877,6 +1979,10 @@ theorem verifier_decides_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layere
   obtain ⟨hst12, hx12, hn12, hrR⟩ :=
     v_reflects_decideP hst11 (hL.of_vext hx1_11) (hrPropYX.mono (hx10.trans hx11)) (hrDyx.mono hx11) legal11 hrd
   have hx1_12 := hx1_11.trans hx12
+  revert hn6' py1 px1 legal12 hint legal13 v14 hdec legal14 v15 hholds legal15 hx7 hn7 hm1 hx8 hf2' hn8 hm2
+    hx18 hx9 hn9 hrPropYX hx19 hx10 hn10 hrDyx hx11 hn11 hrB hst12 hx12 hn12 hrR hx1_12
+
+resume_proof verifier_decides_soundP_parts := by
   obtain ⟨hst13, hx13, hn13, hrRhs⟩ :=
     v_introP hst12 (hL.of_vext hx1_12) (hrPropYX.mono ((hx10.trans hx11).trans hx12)) (hrB.mono hx12) hrR legal12 hint
   have hx1_13 := hx1_12.trans hx13
@@ -1890,9 +1996,12 @@ theorem verifier_decides_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layere
   have htele2 : VTeles L v14 S_drop g K₀ ([(py1, nat), (px1, nat)] : List (U32 × U32)) (tele2 P.N P.N) :=
     VTeles.snoc (VTeles.snoc VTeles.nil (by simp) hm1_14 hrN14)
       (by simpa using hf2') hm2_14 (hrN14.wkClosed _ (List.nodup_singleton _) (by simpa using hm1_14))
-  obtain ⟨G15, hst15, hx15, hn15, hUnfold⟩ := holds_closedCheckP (Γ := tele2 P.N P.N)
-    hst14 (hst.vworld_mono hW hx1_14) (by exact htele2) (by exact hrTy)
-    (by exact hrDyx.mono (((hx11.trans hx12).trans hx13).trans hx14)) (by exact hrRhs.mono hx14) legal14 hholds
+  obtain ⟨G15, hst15, hx15, hn15, hUnfold⟩ := holds_listCheck (Γ := tele2 P.N P.N)
+    hst14 (hst.vworld_mono hW hx1_14) (by rfl) (by rfl) (htele2) (by exact hrTy)
+    (by exact hrDyx.mono (((hx11.trans hx12).trans hx13).trans hx14)) (by exact hrRhs.mono hx14) legal14 hholds rfl
+  revert hn13 hn14 hx1_14 hrN14 hst15 hx15 hn15 hUnfold
+
+finish_proof verifier_decides_soundP_parts := by
   have hx1_15 := hx1_14.trans hx15
   have hn15' : v15.next.val = v.next.val + 4 := by
     rw [hn15, hn14, hn13, hn12, hn11, hn10, hn9, hn8, hn7, hn6']
@@ -1934,11 +2043,35 @@ theorem verifier_decides_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layere
   have htele3 : VTeles L v22 S_drop g K₀ ([(py2, nat), (px2, nat)] : List (U32 × U32)) (tele2 P.N P.N) :=
     VTeles.snoc (VTeles.snoc VTeles.nil (by simp) hk1_22 hrN22)
       (by simpa using hf2'') hk2_22 (hrN22.wkClosed _ (List.nodup_singleton _) (by simpa using hk1_22))
-  obtain ⟨G23, hst23, hx23, hn23, hRefl⟩ := typed_closedCheckP (Γ := tele2 P.N P.N)
-    hst22 (hst.vworld_mono hW hx1_22) (by exact htele3) (by exact hrTy1) (by exact hrR1.mono hx22) legal22 hcall
+  obtain ⟨G23, hst23, hx23, hn23, hRefl⟩ := typed_listCheck (Γ := tele2 P.N P.N)
+    hst22 (hst.vworld_mono hW hx1_22) (by rfl) (by rfl) (htele3) (by exact hrTy1) (by exact hrR1.mono hx22) legal22 hcall rfl
   exact ⟨G23, hst23, hx1_22.trans hx23,
     by rw [hn23, hn22, hn21, hn20, hn19, hn18, hn17, hn16, hn15'],
     ⟨hPropType, hUnfold, hRefl⟩⟩
+
+/-- Twin `Verifier.decides` yields `DecSchC P Lh relE dH opH`. Consumes 6 hole IDs. -/
+theorem verifier_decides_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {l : native.Logic} {Lh : LogicHeads L.E} {rel : native.Relation} {d op : U32}
+    {relE : ∀ {n}, Expr L.ζ 0 n → Expr L.ζ 0 n → Expr L.ζ 0 n} {dH opH : Expr L.ζ 0 0}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl) (hL : LogicMatch v S_drop g K₀ L l Lh)
+    (hrel : ∀ {G₀ : Ghost} {v' w' ps Γ a b i aE bE q' r'}, VExt v v' → VState G₀ Δ v' →
+      VRead L v' S_drop g K₀ ps Γ a aE → VRead L v' S_drop g K₀ ps Γ b bE →
+      AllReplies (LegalReply pureClosures o) q' →
+      (Twin.Body.Kernel.native.Verifier.relation v' rel a b).eval
+        (Twin.Body.Kernel.native.Verifier.relation v' rel a b).entry q' = .ok ((i, w'), r') →
+      VState G₀ Δ w' ∧ VExt v' w' ∧ w'.next = v'.next ∧ VRead L w' S_drop g K₀ ps Γ i (relE aE bE))
+    (hfootD : CFootprint (maskedNatFree v S_drop) g K₀ d) (hkeptD : S_drop d = false)
+    (hfootOp : CFootprint (maskedNatFree v S_drop) g K₀ op) (hkeptOp : S_drop op = false)
+    (hheadD : DenotesHead L d 0 dH) (hheadOp : DenotesHead L op 0 opH)
+    (hnext : v.next.val + 6 < 2 ^ 32)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.decides v l rel d op).eval
+      (Twin.Body.Kernel.native.Verifier.decides v l rel d op).entry q = .ok ((some (), w), rest)) :
+    ∃ G', VState G' Δ w ∧ VExt v w ∧ w.next.val = v.next.val + 6 ∧ DecSchC P Lh relE dH opH :=
+  verifier_decides_soundP_parts hst hW hL hrel hfootD hkeptD hfootOp hkeptOp hheadD hheadOp hnext legal hcall
 
 private theorem decides_bool_stepP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
@@ -2052,8 +2185,7 @@ private theorem decides_bool_stepP {v w : native.Verifier} {G : Ghost} {Δ : Lay
     by rw [hn12, hn11, hn10, hn9, hn8, hn7, hn6, hn5, hn4, hn3, hn2, hn1],
     hPropTy, hUnf, hRefl⟩
 
-/-- Twin `Verifier.decides_bool` yields `DecBoolSchC B Lh eqH decH`. Consumes 0 hole IDs. -/
-theorem verifier_decides_bool_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+start_proof verifier_decides_bool_soundP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {l : native.Logic} {Lh : LogicHeads L.E} {eq decEqBool : U32} {eqH decH : Expr L.ζ 0 0}
@@ -2069,9 +2201,9 @@ theorem verifier_decides_bool_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
   rw [Twin.Body.Kernel.native.Verifier.decides_bool.eq_body] at hcall
   obtain ⟨⟨prop, v1⟩, _, hprop, legal1, hcall⟩ := body_bind_legal legal hcall
   obtain ⟨o0, hbt, hcall⟩ := body_bind_lift_ok hcall
-  cases o0 with
-  | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  | some bty =>
+  cases o0
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
+  rename_i bty
   obtain ⟨hst1, hx1, hn1, hrProp⟩ := v_propP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hprop
   have hW1 := hst.vworld_mono hW hx1
   obtain ⟨B, ff, tt, hBl, -, hBM⟩ := v_bool_type hW1 hbt
@@ -2083,9 +2215,9 @@ theorem verifier_decides_bool_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
   obtain ⟨s, _, hloop, _, hfin⟩ := body_bind_legal legal2 hcall
   -- Prove the 4-iteration + 2-iteration loop invariant via Body.mutual_local_run
   have htail : ∀ {vt wt : native.Verifier} {Gt : Ghost} {qt rt : Cursor pureSignature}
-      (hstT : VState Gt Δ vt) (hxT : VExt v2 vt)
-      (lT : AllReplies (LegalReply pureClosures o) qt)
-      (hcallT : (Twin.Body.Kernel.native.Verifier.decides_bool_loop0_loop0 vt b1 0#i32).eval
+      (_ : VState Gt Δ vt) (_ : VExt v2 vt)
+      (_ : AllReplies (LegalReply pureClosures o) qt)
+      (_ : (Twin.Body.Kernel.native.Verifier.decides_bool_loop0_loop0 vt b1 0#i32).eval
         (Twin.Body.Kernel.native.Verifier.decides_bool_loop0_loop0 vt b1 0#i32).entry qt = .ok (s, rt)),
       (∀ p, s ≠ Sum.inl (some (), p)) ∧
       (s = Sum.inr wt → ∃ G', VState G' Δ wt ∧ VExt vt wt ∧ wt.next = vt.next ∧
@@ -2127,7 +2259,7 @@ theorem verifier_decides_bool_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
       exact ⟨(fun p hp => by rw [hp] at hEq; cases Sum.inl.inj hEq), (fun h => by rw [h] at hEq; cases hEq)⟩
     | some val1 =>
     obtain ⟨s1, hs1, h1⟩ := mbody_bind_lift_ok h1; simp only [lift] at hs1; cases Result.ok_injective hs1
-    obtain ⟨⟨ot1, u4⟩, _, ht1, lu4, h1⟩ := mbody_bind_legal lu3 h1
+    obtain ⟨⟨ot1, u4⟩, _, ht1, -, h1⟩ := mbody_bind_legal lu3 h1
     cases ot1 with
     | none =>
       obtain ⟨f0, _⟩ := MBody.evalWith_lift_ok h1
@@ -2163,11 +2295,15 @@ theorem verifier_decides_bool_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
     exact ⟨GU4, hstU4, ((hxU1.trans hxU2).trans hxU3).trans hxU4, by rw [hnU4, hnU3, hnU2, hnU1],
       fun bv => by cases bv; exact hCheckF; exact hCheckT⟩
   -- Unroll one step of decides_bool_loop0
+  revert prop v1 hn1 hrProp B b1 v2 legal2 hst2 hx2 hn2 hrB hx12 s hloop hfin htail hL hfootEq hkeptEq
+    hfootDec hkeptDec hheadEq hheadDec
+
+resume_proof verifier_decides_bool_soundP_parts := by
   have hstepLoop : ∀ {vi : native.Verifier} {Gi : Ghost} {qi ri : Cursor pureSignature} {i : I32} {u bv : Bool}
-      (hi : i < 4#i32) (hu : decide (i >= 2#i32) = u) (hbv : ∀ i1, i % 2#i32 = Result.ok i1 → decide (i1 = 1#i32) = bv)
-      (hstI : VState Gi Δ vi) (hxI : VExt v2 vi)
-      (lI : AllReplies (LegalReply pureClosures o) qi)
-      (hcallI : (Twin.Body.Kernel.native.Verifier.decides_bool_loop0 vi l eq decEqBool prop bty b1 i
+      (_ : i < 4#i32) (_ : decide (i >= 2#i32) = u) (_ : ∀ i1, i % 2#i32 = Result.ok i1 → decide (i1 = 1#i32) = bv)
+      (_ : VState Gi Δ vi) (_ : VExt v2 vi)
+      (_ : AllReplies (LegalReply pureClosures o) qi)
+      (_ : (Twin.Body.Kernel.native.Verifier.decides_bool_loop0 vi l eq decEqBool prop bty b1 i
           v1.en.packed v1.en.extra v1.en.decl_meta v1.en.env v1.en.context).eval
         (Twin.Body.Kernel.native.Verifier.decides_bool_loop0 vi l eq decEqBool prop bty b1 i
           v1.en.packed v1.en.extra v1.en.decl_meta v1.en.env v1.en.context).entry qi = .ok (s, ri)),
@@ -2272,6 +2408,9 @@ theorem verifier_decides_bool_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
           hb0 hb1 hb2 hp ht3 hd hr hrhs hty ht4 hty1 ht5 rfl
       exact .inl ⟨G', a12, _, hst', hx', hn', la12, ⟨hC1, hC2, hC3⟩, hnextRun⟩
   -- Unroll the 4 concrete steps i = 0, 1, 2, 3!
+  revert hstepLoop
+
+finish_proof verifier_decides_bool_soundP_parts := by
   have hnotFail : ∀ vFail, s ≠ Sum.inl (none, vFail) := by
     intro vFail hs
     rw [hs] at hfin
@@ -2334,9 +2473,23 @@ theorem verifier_decides_bool_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
     · exact absurd hvf (hnotFail vf)
   · exact absurd hvf (hnotFail vf)
 
-/-- Twin `Verifier.decides_le`: looks up `"Nat.ble"` in `c` and combines `decides` + `dite_schemas`.
-Consumes 27 hole IDs. -/
-theorem verifier_decides_le_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+/-- Twin `Verifier.decides_bool` yields `DecBoolSchC B Lh eqH decH`. Consumes 0 hole IDs. -/
+theorem verifier_decides_bool_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {l : native.Logic} {Lh : LogicHeads L.E} {eq decEqBool : U32} {eqH decH : Expr L.ζ 0 0}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl) (hL : LogicMatch v S_drop g K₀ L l Lh)
+    (hfootEq : CFootprint (maskedNatFree v S_drop) g K₀ eq) (hkeptEq : S_drop eq = false)
+    (hfootDec : CFootprint (maskedNatFree v S_drop) g K₀ decEqBool) (hkeptDec : S_drop decEqBool = false)
+    (hheadEq : DenotesHead L eq 1 eqH) (hheadDec : DenotesHead L decEqBool 0 decH)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.decides_bool v l eq decEqBool).eval
+      (Twin.Body.Kernel.native.Verifier.decides_bool v l eq decEqBool).entry q = .ok ((some (), w), rest)) :
+    ∃ G' B, Bl = some B ∧ VState G' Δ w ∧ VExt v w ∧ w.next = v.next ∧ DecBoolSchC B Lh eqH decH :=
+  verifier_decides_bool_soundP_parts hst hW hL hfootEq hkeptEq hfootDec hkeptDec hheadEq hheadDec legal hcall
+
+start_proof verifier_decides_le_soundP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {l : native.Logic} {Lh : LogicHeads L.E} {f : native.Fuel} {Fh : FuelHeads L.E}
@@ -2357,14 +2510,13 @@ theorem verifier_decides_le_soundP {v w : native.Verifier} {G : Ghost} {Δ : Lay
       DiteSchC P B Lh ∧ DecSchC P Lh (fun a b => Fh.leApp a b) Fh.decLe bleH := by
   rw [Twin.Body.Kernel.native.Verifier.decides_le.eq_body] at hcall
   obtain ⟨o0, hget, hcall⟩ := body_bind_lift_ok hcall
-  cases o0 with
-  | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  | some ble =>
+  cases o0
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
+  rename_i ble
   obtain ⟨hfBle, hkBle⟩ := hclos _ _ hget
   obtain ⟨⟨o1, v1⟩, _, hdec, legal1, hcall⟩ := body_bind_legal legal hcall
-  cases o1 with
-  | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  | some _ =>
+  cases o1
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   -- Extract DenotesHead L ble 0 bleH from hdec check 2 (b = app2 ble y1 x1 inside rhs = intro prop b r)
   have hbleHead : ∃ bleH, DenotesHead L ble 0 bleH := by
     rw [Twin.Body.Kernel.native.Verifier.decides.eq_body] at hdec
@@ -2434,9 +2586,9 @@ theorem verifier_decides_le_soundP {v w : native.Verifier} {G : Ghost} {Δ : Lay
     rw [Twin.Body.Kernel.native.Verifier.decidable.eq_body] at hdecd
     obtain ⟨⟨cd, u13a⟩, _, hcd, lu13a, hdecd⟩ := body_bind_legal lu13 hdecd
     obtain ⟨sd, hsd, hdecd⟩ := body_bind_lift_ok hdecd; simp only [lift] at hsd; cases Result.ok_injective hsd
-    obtain ⟨hst13a, hx13a, hn13a, hcdB, -⟩ := v_c_rawP hst13 lu13 hcd
+    obtain ⟨hst13a, hx13a, -, hcdB, -⟩ := v_c_rawP hst13 lu13 hcd
     have hpyx13a := termLen_mono_of_vext hst12a hst13a (hx13.trans hx13a) hpyx12a
-    obtain ⟨hst14, hx14, hn14, htyB, -⟩ := v_app_rawP hst13a hcdB (fun a ha => by
+    obtain ⟨hst14, hx14, -, htyB, -⟩ := v_app_rawP hst13a hcdB (fun a ha => by
       have h1 : a = prop_yx := by simpa [Array.to_slice, Array.make] using ha
       subst h1; exact hpyx13a) lu13a hdecd
     have hx1_14 := ((((((((((((hx1.trans hx2).trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans (hx12a.trans hx13)).trans (hx13a.trans hx14)
@@ -2451,6 +2603,9 @@ theorem verifier_decides_le_soundP {v w : native.Verifier} {G : Ghost} {Δ : Lay
                         rcases h1 with rfl | rfl <;> exact hN14)
       (.inr (.inr (.inl (schemaConstArity_mono (fun j z hz => (hx13a.trans hx14).cells j.val z hz) hscBle13))))
       lu14 hhold
+  revert hget hfBle hkBle hdec legal1 hbleHead hL hF hfootDecLe hkeptDecLe hdecLe
+
+finish_proof verifier_decides_le_soundP_parts := by
   obtain ⟨bleH, hbleH⟩ := hbleHead
   obtain ⟨G1, hst1, hx1, hn1, hDec⟩ :=
     verifier_decides_soundP hst hW hL (rel := native.Relation.Le f) (relE := fun a b => Fh.leApp a b)
@@ -2461,6 +2616,29 @@ theorem verifier_decides_le_soundP {v w : native.Verifier} {G : Ghost} {Δ : Lay
   obtain ⟨G2, B, hBl, hst2, hx2, hn2, hDite⟩ :=
     verifier_dite_schemas_soundP hst1 (hst.vworld_mono hW hx1) (hL.of_vext hx1) (by omega) legal1 hcall
   exact ⟨G2, B, ble, bleH, hBl, hst2, hx1.trans hx2, by rw [hn2, hn1], hget, hbleH, hDite, hDec⟩
+
+/-- Twin `Verifier.decides_le`: looks up `"Nat.ble"` in `c` and combines `decides` + `dite_schemas`.
+Consumes 27 hole IDs. -/
+theorem verifier_decides_le_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {l : native.Logic} {Lh : LogicHeads L.E} {f : native.Fuel} {Fh : FuelHeads L.E}
+    {c : native.Closure} {o : Option InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
+    (hL : LogicMatch v S_drop g K₀ L l Lh) (hF : FuelMatch v S_drop g K₀ L f Fh)
+    (hfootDecLe : CFootprint (maskedNatFree v S_drop) g K₀ f.dec_le) (hkeptDecLe : S_drop f.dec_le = false)
+    (hdecLe : DenotesHead L f.dec_le 0 Fh.decLe)
+    (hclos : ClosureInFootprint v S_drop g K₀ c)
+    (hnext : v.next.val + 27 < 2 ^ 32)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.decides_le v l f c).eval
+      (Twin.Body.Kernel.native.Verifier.decides_le v l f c).entry q = .ok ((some (), w), rest)) :
+    ∃ G' B ble bleH,
+      Bl = some B ∧ VState G' Δ w ∧ VExt v w ∧ w.next.val = v.next.val + 27 ∧
+      native.Closure.get c (toStr "Nat.ble") = Result.ok (some ble) ∧
+      DenotesHead L ble 0 bleH ∧
+      DiteSchC P B Lh ∧ DecSchC P Lh (fun a b => Fh.leApp a b) Fh.decLe bleH :=
+  verifier_decides_le_soundP_parts hst hW hL hF hfootDecLe hkeptDecLe hdecLe hclos hnext legal hcall
 
 /-! ### 5. Pure closure lookups and lightweight `DenotesHead` extractors -/
 
@@ -2620,9 +2798,7 @@ theorem v_relation_rawP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ct
       rcases h1 with rfl | rfl | rfl <;> assumption) legal2 hcall
     exact ⟨hst3, hx12.trans hx3, by rw [hn3, hn2, hn1], hiB⟩
 
-/-- Extract `DenotesHead` witnesses for `f.le`, `f.lt_succ_self`, `f.lemma`, `f.sub` (all arity 0)
-from a successful Twin `Verifier.fuel_schemas` run (reused in `FixOps.lean`). -/
-theorem fuel_schemas_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+start_proof fuel_schemas_headsP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {f : native.Fuel} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -2647,7 +2823,8 @@ theorem fuel_schemas_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nb
   obtain ⟨⟨e, v5⟩, _, hlt1, l5, hcall⟩ := body_bind_legal l4 hcall
   obtain ⟨s0, hs0, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs0; cases Result.ok_injective hs0
   obtain ⟨⟨o0, v6⟩, _, hty1, l6, hcall⟩ := body_bind_legal l5 hcall
-  cases o0 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o0
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst1, hx1, hn1, hrN⟩ := v_natP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hnat
   obtain ⟨hst2, hx2, hn2, hrP⟩ := v_propP (ps := List.nil) (Γ := .nil) hst1 (hst.vworld_mono hW hx1) ⟨List.nodup_nil, by simp⟩ l1 hprop
   obtain ⟨hst3, hx3, hn3, hxB⟩ := v_hole_rawP hst2 (by rw [hn2, hn1]; omega) l2 hh1
@@ -2671,7 +2848,8 @@ theorem fuel_schemas_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nb
   obtain ⟨⟨ty, v10⟩, _, hle2, l10, hcall⟩ := body_bind_legal l9 hcall
   obtain ⟨s1, hs1, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs1; cases Result.ok_injective hs1
   obtain ⟨⟨o1, v11⟩, _, hty2, l11, hcall⟩ := body_bind_legal l10 hcall
-  cases o1 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o1
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst7, hx7, hn7, hx1B⟩ := v_hole_rawP hst6 (by omega) l6 hh3
   obtain ⟨hst8, hx8, hn8, he1B, hscLt⟩ : VState G6 Δ v8 ∧ VExt v7 v8 ∧ v8.next = v7.next ∧
       e1.val < Leap.Refinement.Terms.termLen v8.en.t.scope ∧
@@ -2687,6 +2865,10 @@ theorem fuel_schemas_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nb
   obtain ⟨hst9, hx9, hn9, hsxB⟩ := v_succ_rawP hst8 (termLen_mono_of_vext hst7 hst8 hx8 hx1B) l8 hsx
   obtain ⟨hst10, hx10, hn10, htyB, -, -⟩ := v_le_rawP hst9 hsxB hsxB l9 hle2
   have hx6_10 := ((hx7.trans hx8).trans hx9).trans hx10
+  revert nat hst1 hrN hx2 hx3 hx4 hx5 hx15 leH hleH hx6 hx16 hn6' px1 l10 v11 hty2 l11 hn7 hx9 hn9 hst10 hx10
+    hn10 htyB hx6_10 hfLt hkLt hfLem hkLem hfSub hkSub hn8 he1B hscLt
+
+resume_proof fuel_schemas_headsP_parts := by
   have hx1_10 := hx16.trans hx6_10
   have hN10 := termLen_mono_of_vext' hst1 hst10 (((((hx2.trans hx3).trans hx4).trans hx5).trans hx6).trans hx6_10) (hrN.lt hst1)
   have he1_10 := termLen_mono_of_vext hst8 hst10 (hx9.trans hx10) he1B
@@ -2737,6 +2919,12 @@ theorem fuel_schemas_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nb
   have hx2_22 := termLen_mono_of_vext hst21 hst22 hx22 hx2_21
   have hy22 := termLen_mono_of_vext hst21 hst22 hx22 hy21
   have hfu22 := termLen_mono_of_vext hst19 hst22 ((hx20.trans hx21).trans hx22) hfu19
+  revert ltSuccH hltSuccH G11 hx11 hx1_11 hn11' py y phy hy pf1 fuel1 px2 x2 ph h phle hle hy_ty h_ty hle_ty
+    v22 l22 e2 v23 hfl l23 hsub l24 v25 hlt2 l25 hn12 hst13 hn13 hhyB hx14 hn14 hx15 hn15 hst16 hx16 hn16 hhB
+    hst17 hx17 hn17 hhleB hx11_17 hx18 hn18 hst19 hn19 hhyTyB hx20 hn20 hst21 hx21 hn21 hhTyB hst22 hx22 hn22
+    hleTyB hx18_22 hx2_22 hy22 hfu22
+
+finish_proof fuel_schemas_headsP_parts := by
   have hhy22 := termLen_mono_of_vext hst13 hst22 (((((hx14.trans hx15).trans hx16).trans hx17).trans hx18).trans hx18_22) hhyB
   have hhle22 := termLen_mono_of_vext hst17 hst22 (hx18.trans hx18_22) hhleB
   have hh22 := termLen_mono_of_vext hst16 hst22 ((hx17.trans hx18).trans hx18_22) hhB
@@ -2781,9 +2969,28 @@ theorem fuel_schemas_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nb
     by rw [hn26, hn25, hn24, hn23, hn22, hn21, hn20, hn19, hn18, hn17, hn16, hn15, hn14, hn13, hn12, hn11'],
     hleH, hltSuccH, hlemH, hsubH⟩
 
-/-- Extract `DenotesHead` witnesses for `d`, `op`, `l.decidable`, `l.intro`, `l.reflects_decide`,
-and `l.reflects` (all arity 0) from a successful Twin `Verifier.decides` run (reused in `FixOps.lean`). -/
-theorem decides_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+/-- Extract `DenotesHead` witnesses for `f.le`, `f.lt_succ_self`, `f.lemma`, `f.sub` (all arity 0)
+from a successful Twin `Verifier.fuel_schemas` run (reused in `FixOps.lean`). -/
+theorem fuel_schemas_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {f : native.Fuel} {o : Option InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
+    (hfLe : CFootprint (maskedNatFree v S_drop) g K₀ f.le) (hkLe : S_drop f.le = false)
+    (hfLt : CFootprint (maskedNatFree v S_drop) g K₀ f.lt_succ_self) (hkLt : S_drop f.lt_succ_self = false)
+    (hfLem : CFootprint (maskedNatFree v S_drop) g K₀ f.«lemma») (hkLem : S_drop f.«lemma» = false)
+    (hfSub : CFootprint (maskedNatFree v S_drop) g K₀ f.sub) (hkSub : S_drop f.sub = false)
+    (hnext : v.next.val + 9 < 2 ^ 32)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.fuel_schemas v f).eval
+      (Twin.Body.Kernel.native.Verifier.fuel_schemas v f).entry q = .ok ((some (), w), rest)) :
+    ∃ G' leH ltSuccH lemH subH,
+      VState G' Δ w ∧ VExt v w ∧ w.next.val = v.next.val + 9 ∧
+      DenotesHead L f.le 0 leH ∧ DenotesHead L f.lt_succ_self 0 ltSuccH ∧
+      DenotesHead L f.«lemma» 0 lemH ∧ DenotesHead L f.sub 0 subH :=
+  fuel_schemas_headsP_parts hst hW hfLe hkLe hfLt hkLt hfLem hkLem hfSub hkSub hnext legal hcall
+
+start_proof decides_headsP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {l : native.Logic} {rel : native.Relation} {d op : U32}
@@ -2812,7 +3019,8 @@ theorem decides_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx
   obtain ⟨⟨e, u5⟩, _, hrel1, lu5, hcall⟩ := body_bind_legal lu4 hcall
   obtain ⟨s0, hs0, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs0; cases Result.ok_injective hs0
   obtain ⟨⟨ot0, u6⟩, _, hty1, lu6, hcall⟩ := body_bind_legal lu5 hcall
-  cases ot0 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases ot0
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨⟨⟨py1, y1⟩, u7⟩, _, hh3, lu7, hcall⟩ := body_bind_legal lu6 hcall
   obtain ⟨⟨⟨px1, x1⟩, u8⟩, _, hh4, lu8, hcall⟩ := body_bind_legal lu7 hcall
   obtain ⟨⟨prop_yx, u9⟩, _, hrel2, lu9, hcall⟩ := body_bind_legal lu8 hcall
@@ -2823,7 +3031,8 @@ theorem decides_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx
   obtain ⟨⟨ty, u14⟩, _, hdecd, lu14, hcall⟩ := body_bind_legal lu13 hcall
   obtain ⟨s1, hs1, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs1; cases Result.ok_injective hs1
   obtain ⟨⟨ot1, u15⟩, _, hhold, lu15, hcall⟩ := body_bind_legal lu14 hcall
-  cases ot1 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases ot1
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst1, hx1, hn1, hrN⟩ := v_natP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hnat
   obtain ⟨hst2, hx2, hn2, hrP⟩ := v_propP (ps := List.nil) (Γ := .nil) hst1 (hst.vworld_mono hW hx1) ⟨List.nodup_nil, by simp⟩ lu1 hprop
   obtain ⟨hst3, hx3, hn3, hyB⟩ := v_hole_rawP hst2 (by rw [hn2, hn1]; omega) lu2 hh1
@@ -2855,6 +3064,11 @@ theorem decides_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx
   have hpyx12a := termLen_mono_of_vext hst9 hst12a (((hx10.trans hx11).trans hx12).trans hx12a) hpyxB
   have hb12a := termLen_mono_of_vext hst11 hst12a (hx12.trans hx12a) hbB
   have hr12a := termLen_mono_of_vext hst12 hst12a hx12a hrB
+  revert nat py1 px1 prop_yx b r rhs u13 hint lu13 u14 hdecd lu14 u15 hhold lu15 hst1 hx1 hrN hx2 hx3 hx4 hx5
+    hx6 hn6' hx7 hn7 hx8 hn8 hx9 hn9 hst10 hx10 hn10 hdyxB hscD hx11 hn11 hscOp hx12 hn12 hscRd lu12a hst12a
+    hx12a hn12a hciB hscIntC hpyx12a hfD hkD hfOp hkOp hfDec hkDec hfInt hkInt hfRd hkRd hfRefl hkRefl
+
+finish_proof decides_headsP_parts := by
   obtain ⟨hst13, hx13, hn13, hrhsB, hscIntro⟩ := v_app_rawP hst12a hciB (fun a ha => by
     have h1 : a = prop_yx ∨ a = b ∨ a = r := by simpa [Array.to_slice, Array.make] using ha
     rcases h1 with rfl | rfl | rfl <;> assumption) lu12a hint
@@ -2941,9 +3155,32 @@ theorem decides_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx
     by rw [hn23, hn22, hn21, hn20, hn19, hn18, hn17, hn16, hn15'],
     hdH, hopH, hdecH, hintroH, hrdH, hreflH⟩
 
-/-- Extract `DenotesHead` witnesses for `l.dite` (arity **1**) and `l.false_` (arity **0**)
-from Check 1 of a successful Twin `Verifier.dite_schemas` run (reused in `FixOps.lean`). -/
-theorem dite_schemas_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+/-- Extract `DenotesHead` witnesses for `d`, `op`, `l.decidable`, `l.intro`, `l.reflects_decide`,
+and `l.reflects` (all arity 0) from a successful Twin `Verifier.decides` run (reused in `FixOps.lean`). -/
+theorem decides_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {l : native.Logic} {rel : native.Relation} {d op : U32}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
+    (hfD : CFootprint (maskedNatFree v S_drop) g K₀ d) (hkD : S_drop d = false)
+    (hfOp : CFootprint (maskedNatFree v S_drop) g K₀ op) (hkOp : S_drop op = false)
+    (hfDec : CFootprint (maskedNatFree v S_drop) g K₀ l.decidable) (hkDec : S_drop l.decidable = false)
+    (hfInt : CFootprint (maskedNatFree v S_drop) g K₀ l.intro) (hkInt : S_drop l.intro = false)
+    (hfRd : CFootprint (maskedNatFree v S_drop) g K₀ l.reflects_decide) (hkRd : S_drop l.reflects_decide = false)
+    (hfRefl : CFootprint (maskedNatFree v S_drop) g K₀ l.reflects) (hkRefl : S_drop l.reflects = false)
+    (hnext : v.next.val + 6 < 2 ^ 32)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.decides v l rel d op).eval
+      (Twin.Body.Kernel.native.Verifier.decides v l rel d op).entry q = .ok ((some (), w), rest)) :
+    ∃ G' dH opH decH introH rdH reflH,
+      VState G' Δ w ∧ VExt v w ∧ w.next.val = v.next.val + 6 ∧
+      DenotesHead L d 0 dH ∧ DenotesHead L op 0 opH ∧
+      DenotesHead L l.decidable 0 decH ∧ DenotesHead L l.intro 0 introH ∧
+      DenotesHead L l.reflects_decide 0 rdH ∧ DenotesHead L l.reflects 0 reflH :=
+  decides_headsP_parts hst hW hfD hkD hfOp hkOp hfDec hkDec hfInt hkInt hfRd hkRd hfRefl hkRefl hnext legal hcall
+
+start_proof dite_schemas_headsP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {l : native.Logic} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -2959,7 +3196,9 @@ theorem dite_schemas_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nb
   obtain ⟨⟨nat, v1⟩, _, hnat, l1, hcall⟩ := body_bind_legal legal hcall
   obtain ⟨⟨prop, v2⟩, _, hprop, l2, hcall⟩ := body_bind_legal l1 hcall
   obtain ⟨o0, hbt, hcall⟩ := body_bind_lift_ok hcall
-  cases o0 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some bty =>
+  cases o0
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
+  rename_i bty
   obtain ⟨⟨b, v3⟩, _, hb, l3, hcall⟩ := body_bind_legal l2 hcall
   obtain ⟨⟨⟨pp, p⟩, v4⟩, _, hh1, l4, hcall⟩ := body_bind_legal l3 hcall
   obtain ⟨⟨⟨pd, d⟩, v5⟩, _, hh2, l5, hcall⟩ := body_bind_legal l4 hcall
@@ -2972,7 +3211,8 @@ theorem dite_schemas_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nb
   obtain ⟨⟨x, v12⟩, _, hdite, l12, hcall⟩ := body_bind_legal l11 hcall
   obtain ⟨s0, hs0, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs0; cases Result.ok_injective hs0
   obtain ⟨⟨o1, v13⟩, _, hty1, _, hcall⟩ := body_bind_legal l12 hcall
-  cases o1 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o1
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst1, hx1, hn1, hrN⟩ := v_natP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hnat
   obtain ⟨hst2, hx2, hn2, hrP⟩ := v_propP (ps := List.nil) (Γ := .nil) hst1 (hst.vworld_mono hW hx1) ⟨List.nodup_nil, by simp⟩ l1 hprop
   obtain ⟨hst3, hx3, hn3, -, -⟩ := v_c_rawP hst2 l2 hb
@@ -2993,6 +3233,11 @@ theorem dite_schemas_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nb
       have h1 : z = p := by simpa [Array.to_slice, Array.make] using hz
       subst h1; exact termLen_mono_of_vext hst7 hsta hxa hp7) la hdp
     exact ⟨hstb, hxa.trans hxb, hnb.trans hna, hdpB⟩
+  revert nat prop pp p pd d pt t pe e dp l8 tt1 v9 htt l9 np v10 hnp l10 et v11 het l11 x v12 hdite l12 hty1
+    hst1 hrN hst2 hx2 hrP hx3 hx4 hst5 hx5 hdB hst6 hx6 htB hst7 hx7 heB hx17 hp7 hfDite hkDite hfFalse
+    hkFalse hst8 hx8 hn8
+
+resume_proof dite_schemas_headsP_parts := by
   have hN8 := termLen_mono_of_vext hst1 hst8 ((((((hx2.trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8) (hrN.lt hst1)
   obtain ⟨hst9, hx9, hn9, httB, -⟩ := v_arrow_rawP hst8 (termLen_mono_of_vext hst7 hst8 hx8 hp7) hN8 l8 htt
   -- np = not p = arrow p (c l.false_)
@@ -3009,6 +3254,9 @@ theorem dite_schemas_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nb
     v_arrow_rawP hst10 hnpB (termLen_mono_of_vext hst8 hst10 (hx9.trans hx10) hN8) l10 het
   have hscF11 : SchemaConstArity (fun z => termCell v11.en.t.scope z.val) l.false_ 0 et := hscEt _ 0 (.inl hscF10)
   -- x = dite p d t e = app (c1 l.dite 1) [nat, p, d, t, e]
+  revert hN8 hst9 hx9 httB hst11 hx11 hetB hscF11 hn10 hn11
+
+resume_proof dite_schemas_headsP_parts := by
   obtain ⟨hst12, hx12, hn12, hxB, hscDite⟩ : VState G Δ v12 ∧ VExt v11 v12 ∧ v12.next = v11.next ∧
       x.val < Leap.Refinement.Terms.termLen v12.en.t.scope ∧
       SchemaConstArity (fun z => termCell v12.en.t.scope z.val) l.dite 1 x := by
@@ -3031,6 +3279,9 @@ theorem dite_schemas_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nb
       · exact termLen_mono_of_vext hst7 hstb (hx7_11.trans hxab) heB) lb hdite
     exact ⟨hstc, hxab.trans hxc, by rw [hnc, hnb, hna], hxB,
       hscApp _ 1 (.inl (schemaConstArity_mono (fun j z hz => hxb.cells j.val z hz) hscC1))⟩
+  revert hst12 hx12 hn12 hxB hscDite
+
+finish_proof dite_schemas_headsP_parts := by
   have hx1_12 := hx17.trans ((((hx8.trans hx9).trans hx10).trans hx11).trans hx12)
   have hN12 := termLen_mono_of_vext hst8 hst12 (((hx9.trans hx10).trans hx11).trans hx12) hN8
   have hP12 := termLen_mono_of_vext hst2 hst12
@@ -3052,9 +3303,23 @@ theorem dite_schemas_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nb
       schemaConstArity_mono (fun j z hz => hx12.cells j.val z hz) hscF11⟩)) l12 hty1
   exact ⟨diteH, falseH, hditeH, hfalseH⟩
 
-/-- Extract `DenotesHead` witnesses for `r.entry` and `r.go` (both arity 0) from Check 1 of
-a successful Twin `Verifier.fuel_entry_schemas` run. -/
-theorem fuel_entry_schemas_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+/-- Extract `DenotesHead` witnesses for `l.dite` (arity **1**) and `l.false_` (arity **0**)
+from Check 1 of a successful Twin `Verifier.dite_schemas` run (reused in `FixOps.lean`). -/
+theorem dite_schemas_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {l : native.Logic} {o : Option InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
+    (hfDite : CFootprint (maskedNatFree v S_drop) g K₀ l.dite) (hkDite : S_drop l.dite = false)
+    (hfFalse : CFootprint (maskedNatFree v S_drop) g K₀ l.false_) (hkFalse : S_drop l.false_ = false)
+    (hnext : v.next.val + 4 < 2 ^ 32)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.dite_schemas v l).eval
+      (Twin.Body.Kernel.native.Verifier.dite_schemas v l).entry q = .ok ((some (), w), rest)) :
+    ∃ diteH falseH, DenotesHead L l.dite 1 diteH ∧ DenotesHead L l.false_ 0 falseH :=
+  dite_schemas_headsP_parts hst hW hfDite hkDite hfFalse hkFalse hnext legal hcall
+
+start_proof fuel_entry_schemas_headsP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {f : native.Fuel} {l : native.Logic} {r : native.Recursion}
@@ -3080,7 +3345,8 @@ theorem fuel_entry_schemas_headsP {v w : native.Verifier} {G : Ghost} {Δ : Laye
   obtain ⟨⟨rhs, v10⟩, _, hdite, l10, hcall⟩ := body_bind_legal l9 hcall
   obtain ⟨s0, hs0, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs0; cases Result.ok_injective hs0
   obtain ⟨⟨o0, v11⟩, _, hhold, _, hcall⟩ := body_bind_legal l10 hcall
-  cases o0 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o0
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst1, hx1, hn1, hrN⟩ := v_natP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hnat
   obtain ⟨hst2, hx2, hn2, hrOne⟩ := v_litP (ps := List.nil) (Γ := .nil) hst1 (hst.vworld_mono hW hx1) ⟨List.nodup_nil, by simp⟩ l1 hone
   obtain ⟨hst3, hx3, hn3, hxB⟩ := v_hole_rawP hst2 (by rw [hn2, hn1]; omega) l2 hh1
@@ -3141,6 +3407,10 @@ theorem fuel_entry_schemas_headsP {v w : native.Verifier} {G : Ghost} {Δ : Laye
     exact ⟨hst8, (((((hxa.trans hxb).trans hxc).trans hxd).trans hxe).trans hxf).trans hx8,
       by rw [hn8, hnf, hne, hnd, hnc, hnb, hna], htB, hscLam _ 0 hscGoF⟩
   -- e = on_zero x y
+  revert nat px py p d t v8 l8 e v9 he l9 rhs v10 hdite l10 hhold hst1 hrN hx2 hx3 hst4 hx4 hx4B hst5 hx5
+    hlhsB hscEntry hy5 hst6 hx6 hpB hst7 hx7 hdB hx17 hfEntry hkEntry hfGo hkGo
+
+resume_proof fuel_entry_schemas_headsP_parts := by
   obtain ⟨hst9, hx9, hn9, heB⟩ : VState G Δ v9 ∧ VExt v8 v9 ∧ v9.next = v8.next ∧
       e.val < Leap.Refinement.Terms.termLen v9.en.t.scope := by
     rw [Twin.Body.Kernel.native.Verifier.on_zero.eq_body] at he
@@ -3176,7 +3446,10 @@ theorem fuel_entry_schemas_headsP {v w : native.Verifier} {G : Ghost} {Δ : Laye
     obtain ⟨hst9, hx9, hn9, heB, -⟩ := v_konst_rawP hstd (termLen_mono_of_vext hstc hstd hxd hdom1B) hbodyB ld he
     exact ⟨hst9, (((hxa.trans hxb).trans hxc).trans hxd).trans hx9, by rw [hn9, hnd, hnc, hnb, hna], heB⟩
   -- rhs = dite p d t e (contains t, hence r.go!)
-  obtain ⟨hst10, hx10, hn10, hrhsB, hscGo10⟩ : VState G Δ v10 ∧ VExt v9 v10 ∧ v10.next = v9.next ∧
+  revert hst9 hx9 hn9 heB
+
+finish_proof fuel_entry_schemas_headsP_parts := by
+  obtain ⟨hst10, hx10, -, hrhsB, hscGo10⟩ : VState G Δ v10 ∧ VExt v9 v10 ∧ v10.next = v9.next ∧
       rhs.val < Leap.Refinement.Terms.termLen v10.en.t.scope ∧
       SchemaConstArity (fun z => termCell v10.en.t.scope z.val) r.go 0 rhs := by
     rw [Twin.Body.Kernel.native.Verifier.dite.eq_body] at hdite
@@ -3215,10 +3488,26 @@ theorem fuel_entry_schemas_headsP {v w : native.Verifier} {G : Ghost} {Δ : Laye
     hN10 hlhs10 hrhsB hctx10 (.inr (.inr (.inl hscGo10))) l10 hhold
   exact ⟨entryH, goH, hentryH, hgoH⟩
 
+/-- Extract `DenotesHead` witnesses for `r.entry` and `r.go` (both arity 0) from Check 1 of
+a successful Twin `Verifier.fuel_entry_schemas` run. -/
+theorem fuel_entry_schemas_headsP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {f : native.Fuel} {l : native.Logic} {r : native.Recursion}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
+    (hfEntry : CFootprint (maskedNatFree v S_drop) g K₀ r.entry) (hkEntry : S_drop r.entry = false)
+    (hfGo : CFootprint (maskedNatFree v S_drop) g K₀ r.go) (hkGo : S_drop r.go = false)
+    (hnext : v.next.val + 3 < 2 ^ 32)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.fuel_entry_schemas v f l r).eval
+      (Twin.Body.Kernel.native.Verifier.fuel_entry_schemas v f l r).entry q = .ok ((some (), w), rest)) :
+    ∃ entryH goH, DenotesHead L r.entry 0 entryH ∧ DenotesHead L r.go 0 goH :=
+  fuel_entry_schemas_headsP_parts hst hW hfEntry hkEntry hfGo hkGo hnext legal hcall
+
 /-! ### 6. Fuel-recursion and modulo schema verifiers -/
 
-/-- Twin `Verifier.fuel_schemas` yields `FuelSchC P Fh`. Consumes 9 hole IDs. -/
-theorem verifier_fuel_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+start_proof verifier_fuel_schemas_soundP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {f : native.Fuel} {Fh : FuelHeads L.E}
@@ -3237,7 +3526,8 @@ theorem verifier_fuel_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
   obtain ⟨⟨e, v5⟩, _, hlt1, l5, hcall⟩ := body_bind_legal l4 hcall
   obtain ⟨s0, hs0, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs0; cases Result.ok_injective hs0
   obtain ⟨⟨o0, v6⟩, _, hty1, l6, hcall⟩ := body_bind_legal l5 hcall
-  cases o0 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o0
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst1, hx1, hn1, hrN⟩ := v_natP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hnat
   obtain ⟨hst2, hx2, hn2, hrP⟩ := v_propP (ps := List.nil) (Γ := .nil) hst1 (hst.vworld_mono hW hx1) ⟨List.nodup_nil, by simp⟩ l1 hprop
   obtain ⟨hst3, hx3, -, -, hn3, hl1, hrX⟩ :=
@@ -3250,6 +3540,10 @@ theorem verifier_fuel_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
   have hx15 := hx14.trans hx5
   have hl1_5 : px.val < v5.next.val := Nat.lt_of_lt_of_le hl1 (hx4.trans hx5).nextLe
   have hl2_5 : pf.val < v5.next.val := Nat.lt_of_lt_of_le hl2 hx5.nextLe
+  revert nat prop px pf v5 l5 v6 hty1 l6 hn1 hrN hx2 hn2 hrP hx3 hn3 hx4 hf2 hn4 hx14 hst5 hx5 hn5 hrE hx15
+    hl1_5 hl2_5
+
+resume_proof verifier_fuel_schemas_soundP_parts := by
   have hnd2 : ([px, pf] : List U32).Nodup := List.nodup_cons.mpr ⟨by simpa [eq_comm] using hf2, List.nodup_singleton _⟩
   have hrN5 := hrN.mono (((hx2.trans hx3).trans hx4).trans hx5)
   have htele1 : VTeles L v5 S_drop g K₀ ([(px, nat), (pf, nat)] : List (U32 × U32)) (tele2 P.N P.N) :=
@@ -3257,18 +3551,22 @@ theorem verifier_fuel_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
       (by simpa using hf2) hl2_5 (hrN5.wkClosed _ (List.nodup_singleton _) (by simpa using hl1_5))
   have hrP5 : VRead L v5 S_drop g K₀ ([px, pf]) (tele2 P.N P.N) prop Model.Native.prop :=
     (hrP.mono ((hx3.trans hx4).trans hx5)).wkClosed _ hnd2 (fun q hq => by simp at hq; rcases hq with rfl | rfl <;> assumption)
-  obtain ⟨G6, hst6, hx6, hn6, hLtCongr⟩ := typed_closedCheckP (Γ := tele2 P.N P.N) (T := Model.Native.prop)
-    hst5 (hst.vworld_mono hW hx15) (by exact htele1) (by exact hrP5) (by exact hrE) l5 hty1
+  obtain ⟨G6, hst6, hx6, hn6, hLtCongr⟩ := typed_listCheck (Γ := tele2 P.N P.N) (T := Model.Native.prop)
+    hst5 (hst.vworld_mono hW hx15) (by rfl) (by rfl) (htele1) (by exact hrP5) (by exact hrE) l5 hty1 rfl
   have hx16 := hx15.trans hx6
   have hn6' : v6.next.val = v.next.val + 2 := by rw [hn6, hn5, hn4, hn3, hn2, hn1]
   -- Check 2: lt_succ_self (1 hole)
+  revert hrN5 hst6 hx6 hLtCongr hx16 hn6'
+
+resume_proof verifier_fuel_schemas_soundP_parts := by
   obtain ⟨⟨⟨px1, x1⟩, v7⟩, _, hh3, l7, hcall⟩ := body_bind_legal l6 hcall
   obtain ⟨⟨e1, v8⟩, _, hlts, l8, hcall⟩ := body_bind_legal l7 hcall
   obtain ⟨⟨sx, v9⟩, _, hsx, l9, hcall⟩ := body_bind_legal l8 hcall
   obtain ⟨⟨ty, v10⟩, _, hle2, l10, hcall⟩ := body_bind_legal l9 hcall
   obtain ⟨s1, hs1, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs1; cases Result.ok_injective hs1
   obtain ⟨⟨o1, v11⟩, _, hty2, l11, hcall⟩ := body_bind_legal l10 hcall
-  cases o1 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o1
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst7, hx7, -, -, hn7, hm1, hrX1⟩ :=
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := List.nil) (Γ := .nil) (D := P.N) hst6 ⟨List.nodup_nil, by simp⟩ (by omega) l6 hh3
   obtain ⟨hst8, hx8, hn8, hrE1⟩ := v_lt_succ_selfP hst7 (hF.of_vext (hx16.trans hx7)) hrX1 l7 hlts
@@ -3280,9 +3578,12 @@ theorem verifier_fuel_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
   have hrN10 := hrN5.mono (hx6.trans hx6_10)
   have htele2 : VTeles L v10 S_drop g K₀ ([(px1, nat)] : List (U32 × U32)) (tele1 P.N) :=
     VTeles.snoc VTeles.nil (by simp) hm1_10 hrN10
-  obtain ⟨G11, hst11, hx11, hn11, hLtSucc⟩ := typed_closedCheckP (Γ := tele1 P.N)
-    hst10 (hst.vworld_mono hW hx1_10) (by exact htele2) (by exact hrTy) (by exact hrE1.mono (hx9.trans hx10)) l10 hty2
+  obtain ⟨G11, hst11, hx11, hn11, hLtSucc⟩ := typed_listCheck (Γ := tele1 P.N)
+    hst10 (hst.vworld_mono hW hx1_10) (by rfl) (by rfl) (htele2) (by exact hrTy) (by exact hrE1.mono (hx9.trans hx10)) l10 hty2 rfl
   have hx1_11 := hx1_10.trans hx11
+  revert v11 l11 hn7 hn8 hn9 hn10 hrN10 hst11 hx11 hn11 hLtSucc hx1_11
+
+resume_proof verifier_fuel_schemas_soundP_parts := by
   have hn11' : v11.next.val = v.next.val + 3 := by rw [hn11, hn10, hn9, hn8, hn7, hn6']
   -- Check 3: fuel_lemma (6 holes)
   obtain ⟨⟨⟨py, y⟩, v12⟩, _, hh4, l12, hcall⟩ := body_bind_legal l11 hcall
@@ -3299,6 +3600,11 @@ theorem verifier_fuel_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
   obtain ⟨⟨e2, v23⟩, _, hfl, l23, hcall⟩ := body_bind_legal l22 hcall
   obtain ⟨⟨xy, v24⟩, _, hsub, l24, hcall⟩ := body_bind_legal l23 hcall
   obtain ⟨⟨ty1, v25⟩, _, hlt2, l25, hcall⟩ := body_bind_legal l24 hcall
+  revert hn11' py y hh4 l12 phy v13 hh5 l13 pf1 fuel1 v14 hh6 l14 px2 x2 v15 hh7 l15 ph v16 hh8 l16 phle hle
+    hh9 l17 one v18 hone l18 hy_ty v19 hhy l19 hsf l20 h_ty v21 hht l21 hle_ty v22 hlet l22 hfl l23 hsub l24
+    v25 hlt2 l25
+
+resume_proof verifier_fuel_schemas_soundP_parts := by
   obtain ⟨s2, hs2, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs2; cases Result.ok_injective hs2
   obtain ⟨hst12, hx12, -, -, hn12, hk1, hrY⟩ :=
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := List.nil) (Γ := .nil) (D := P.N) hst11 ⟨List.nodup_nil, by simp⟩ (by omega) l11 hh4
@@ -3337,6 +3643,10 @@ theorem verifier_fuel_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := [py, phy, pf1, px2, ph])
       (Γ := Fh.stepTele P) (D := Fh.leApp (Model.Native.v (k := 5) 0) (Model.Native.v (k := 5) 3)) hst16
       ⟨knd5, fun q hq => by simp at hq; rcases hq with rfl | rfl | rfl | rfl | rfl <;> assumption⟩ (by omega) l16 hh9
+  revert hx12 hn12 hrY hx13 kf2 hn13 hrHy knd2 hx14 kf3 hn14 hrFu1 knd3 hx15 kf4 hn15 hrX2 hx16 kf5 hn16 hk5
+    hrH hk1_16 hk2_16 hk3_16 hk4_16 hst17 hx17 kf6 hn17 hk6 hrHle
+
+resume_proof verifier_fuel_schemas_soundP_parts := by
   have hx11_17 := ((((hx12.trans hx13).trans hx14).trans hx15).trans hx16).trans hx17
   have hx1_17 := hx1_11.trans hx11_17
   obtain ⟨hst18, hx18, hn18, hrOne⟩ := v_litP (ps := List.nil) (Γ := .nil) hst17 (hst.vworld_mono hW hx1_17) ⟨List.nodup_nil, by simp⟩ l17 hone
@@ -3356,6 +3666,10 @@ theorem verifier_fuel_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
     VRead.wkVar (hrFu1.mono ((((hx15.trans hx16).trans hx17).trans hx18).trans hx19)) kf4 hk4_19
       (tele4 P.N (Fh.leApp (P.L 1) (Model.Native.v 0)) P.N P.N)
   obtain ⟨hst20, hx20, hn20, hrSF⟩ := v_succP hst19 (hst.vworld_mono hW ((hx1_17.trans hx18).trans hx19)) hrFu4 l19 hsf
+  revert hx11_17 hx1_17 hx18 hn18 hk1_18 hk2_18 hk3_18 hk4_18 hk5_18 hk6_18 hrY1_18 hx19 hn19 hrHyTy hrFu4
+    hst20 hx20 hn20 hrSF
+
+resume_proof verifier_fuel_schemas_soundP_parts := by
   have hx18_20 := hx19.trans hx20
   obtain ⟨hst21, hx21, hn21, hrHTy⟩ :=
     v_ltP hst20 (hst.vworld_mono hW ((hx1_17.trans hx18).trans hx18_20)) (hF.of_vext ((hx1_17.trans hx18).trans hx18_20))
@@ -3395,6 +3709,10 @@ theorem verifier_fuel_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
   obtain ⟨hst23, hx23, hn23, hrE2⟩ := v_fuel_lemmaP hst22 (hF.of_vext hx1_22) hrX6 hrY6 hrFu6 hrHy6 hrHle6 hrH6 l22 hfl
   have hx1_23 := hx1_22.trans hx23
   obtain ⟨hst24, hx24, hn24, hrXY⟩ := v_app2P hst23 (cfootprint_of_vext hF.footSub hx1_23) hF.keptSub hF.sub (hrX6.mono hx23) (hrY6.mono hx23) l23 hsub
+  revert hx21 hn21 hrHTy hk2_21 hx22 hn22 hrHleTy hx18_22 hx1_22 hk3_22 hk4_22 hk5_22 hk6_22 hrFu6 hx23 hn23
+    hrE2 hx1_23 hst24 hx24 hn24 hrXY
+
+finish_proof verifier_fuel_schemas_soundP_parts := by
   have hx1_24 := hx1_23.trans hx24
   obtain ⟨hst25, hx25, hn25, hrTy1⟩ := v_ltP hst24 (hst.vworld_mono hW hx1_24) (hF.of_vext hx1_24) hrXY (hrFu6.mono (hx23.trans hx24)) l24 hlt2
   have hx22_25 := (hx23.trans hx24).trans hx25
@@ -3415,14 +3733,27 @@ theorem verifier_fuel_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
       (by simpa using kf4) hk4_25 (hrN25.wkClosed _ knd3 fun q hq => by simp at hq; rcases hq with rfl | rfl | rfl <;> assumption))
       (by simpa using kf5) hk5_25 (hrHTy.mono (hx22.trans hx22_25)))
       (by simpa using kf6) hk6_25 (hrHleTy.mono hx22_25)
-  obtain ⟨G26, hst26, hx26, hn26, hFuelLem⟩ := typed_closedCheckP (Γ := Γ6)
-    hst25 (hst.vworld_mono hW hx1_25) (by exact htele3) (by exact hrTy1) (by exact hrE2.mono (hx24.trans hx25)) l25 hcall
+  obtain ⟨G26, hst26, hx26, hn26, hFuelLem⟩ := typed_listCheck (Γ := Γ6)
+    hst25 (hst.vworld_mono hW hx1_25) (by rfl) (by rfl) (htele3) (by exact hrTy1) (by exact hrE2.mono (hx24.trans hx25)) l25 hcall rfl
   exact ⟨G26, hst26, hx1_25.trans hx26,
     by rw [hn26, hn25, hn24, hn23, hn22, hn21, hn20, hn19, hn18, hn17, hn16, hn15, hn14, hn13, hn12, hn11'],
     ⟨hLtCongr, hLtSucc, hFuelLem⟩⟩
 
-/-- Twin `Verifier.fuel_entry_schemas` yields `unfold`, `onTrueType`, `onFalseType`. Consumes 8 hole IDs. -/
-theorem verifier_fuel_entry_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+/-- Twin `Verifier.fuel_schemas` yields `FuelSchC P Fh`. Consumes 9 hole IDs. -/
+theorem verifier_fuel_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {f : native.Fuel} {Fh : FuelHeads L.E}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl) (hF : FuelMatch v S_drop g K₀ L f Fh)
+    (hnext : v.next.val + 9 < 2 ^ 32)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.fuel_schemas v f).eval
+      (Twin.Body.Kernel.native.Verifier.fuel_schemas v f).entry q = .ok ((some (), w), rest)) :
+    ∃ G', VState G' Δ w ∧ VExt v w ∧ w.next.val = v.next.val + 9 ∧ FuelSchC P Fh :=
+  verifier_fuel_schemas_soundP_parts hst hW hF hnext legal hcall
+
+start_proof verifier_fuel_entry_schemas_soundP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {f : native.Fuel} {Fh : FuelHeads L.E} {l : native.Logic} {Lh : LogicHeads L.E}
@@ -3459,7 +3790,8 @@ theorem verifier_fuel_entry_schemas_soundP {v w : native.Verifier} {G : Ghost} {
   obtain ⟨⟨rhs, v10⟩, _, hdite, l10, hcall⟩ := body_bind_legal l9 hcall
   obtain ⟨s0, hs0, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs0; cases Result.ok_injective hs0
   obtain ⟨⟨o0, v11⟩, _, hhold, l11, hcall⟩ := body_bind_legal l10 hcall
-  cases o0 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o0
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst1, hx1, hn1, hrN⟩ := v_natP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hnat
   obtain ⟨hst2, hx2, hn2, hrOne⟩ := v_litP (ps := List.nil) (Γ := .nil) hst1 (hst.vworld_mono hW hx1) ⟨List.nodup_nil, by simp⟩ l1 hone
   obtain ⟨hst3, hx3, -, -, hn3, hl1, hrX⟩ :=
@@ -3480,6 +3812,11 @@ theorem verifier_fuel_entry_schemas_soundP {v w : native.Verifier} {G : Ghost} {
   have hx16 := hx15.trans hx6
   obtain ⟨hst7, hx7, hn7, hrD⟩ :=
     v_app2P hst6 (cfootprint_of_vext hfootDecLe hx16) hkeptDecLe hdecLe (hrOne5.mono hx6) (hrY.mono (hx5.trans hx6)) l6 hd
+  revert nat one px py l7 ht l8 he l9 v10 hdite l10 v11 hhold l11 hn1 hrN hx2 hn2 hrOne hx3 hn3 hx4 hf2 hn4
+    hrY hx14 hnd2 hrX4 hx5 hn5 hrLhs hx15 hl1_5 hl2_5 hx6 hn6 hrP hx16 hst7 hx7 hn7 hrD hfootDecLe hkeptDecLe
+    hdecLe hL hR hF
+
+resume_proof verifier_fuel_entry_schemas_soundP_parts := by
   have hx17 := hx16.trans hx7
   have hx47 := (hx5.trans hx6).trans hx7
   obtain ⟨hst8, hx8, hn8, hrT⟩ := v_on_positiveP hst7 (hst.vworld_mono hW hx17) (hF.of_vext hx17) (hR.of_vext hx17)
@@ -3500,9 +3837,15 @@ theorem verifier_fuel_entry_schemas_soundP {v w : native.Verifier} {G : Ghost} {
       (by simpa using hf2) hl2_10 (hrN10.wkClosed _ (List.nodup_singleton _) (by simpa using hl1_10))
   have hrN2_10 : VRead L v10 S_drop g K₀ ([px, py]) (tele2 P.N P.N) nat P.N :=
     hrN10.wkClosed _ hnd2 (fun q hq => by simp at hq; rcases hq with rfl | rfl <;> assumption)
-  obtain ⟨G11, hst11, hx11, hn11, hUnfold⟩ := holds_closedCheckP (Γ := tele2 P.N P.N) (T := P.N)
-    hst10 (hst.vworld_mono hW hx1_10) (by exact htele1) (by exact hrN2_10) (by exact hrLhs.mono hx5_10) (by exact hrRhs) l10 hhold
+  revert hx17 hn8 hx18 hn9 hx19 hst10 hn10 hrRhs hx5_10 hx1_10 hrN10 htele1 hrN2_10
+
+resume_proof verifier_fuel_entry_schemas_soundP_parts := by
+  obtain ⟨G11, hst11, hx11, hn11, hUnfold⟩ := holds_listCheck (Γ := tele2 P.N P.N) (T := P.N)
+    hst10 (hst.vworld_mono hW hx1_10) (by rfl) (by rfl) (htele1) (by exact hrN2_10) (by exact hrLhs.mono hx5_10) (by exact hrRhs) l10 hhold rfl
   have hx1_11 := hx1_10.trans hx11
+  revert hst11 hx11 hn11 hUnfold hx1_11
+
+resume_proof verifier_fuel_entry_schemas_soundP_parts := by
   have hn11' : v11.next.val = v.next.val + 3 := by rw [hn11, hn10, hn9, hn8, hn7, hn6, hn5, hn4, hn3, hn2, hn1]
   -- Check 2: onTrueType (2 + 1 holes)
   obtain ⟨⟨⟨px1, x1⟩, v12⟩, _, hh3, l12, hcall⟩ := body_bind_legal l11 hcall
@@ -3512,7 +3855,8 @@ theorem verifier_fuel_entry_schemas_soundP {v w : native.Verifier} {G : Ghost} {
   obtain ⟨⟨ty, v16⟩, _, harr1, l16, hcall⟩ := body_bind_legal l15 hcall
   obtain ⟨s1, hs1, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs1; cases Result.ok_injective hs1
   obtain ⟨⟨o1, v17⟩, _, hty1, l17, hcall⟩ := body_bind_legal l16 hcall
-  cases o1 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o1
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst12, hx12, -, -, hn12, hm1, hrX1⟩ :=
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := List.nil) (Γ := .nil) (D := P.N) hst11 ⟨List.nodup_nil, by simp⟩ (by omega) l11 hh3
   obtain ⟨hst13, hx13, -, mf2, hn13, hm2, hrY1⟩ :=
@@ -3540,14 +3884,21 @@ theorem verifier_fuel_entry_schemas_soundP {v w : native.Verifier} {G : Ghost} {
   have hm1_16 : px1.val < v16.next.val := Nat.lt_of_lt_of_le hm1_15 hx16.nextLe
   have hm2_16 : py1.val < v16.next.val := Nat.lt_of_lt_of_le hm2_15 hx16.nextLe
   have hrN16 := hrN15.mono hx16
+  revert hn11' px1 py1 v16 l16 v17 hty1 l17 hn12 mf2 hn13 hn14 hrT1 hx15 hn15 hx11_15 hst16 hx16 hn16 hrTy1
+    hx1_16 hm1_16 hm2_16 hrN16
+
+resume_proof verifier_fuel_entry_schemas_soundP_parts := by
   have htele2 : VTeles L v16 S_drop g K₀ ([(px1, nat), (py1, nat)] : List (U32 × U32)) (tele2 P.N P.N) :=
     VTeles.snoc (VTeles.snoc VTeles.nil (by simp) hm1_16 hrN16)
       (by simpa using mf2) hm2_16 (hrN16.wkClosed _ (List.nodup_singleton _) (by simpa using hm1_16))
-  obtain ⟨G17, hst17, hx17, hn17, hOnTrueTy⟩ := typed_closedCheckP (Γ := tele2 P.N P.N)
-    hst16 (hst.vworld_mono hW hx1_16) (by exact htele2) (by exact hrTy1) (by exact hrT1.mono (hx15.trans hx16)) l16 hty1
+  obtain ⟨G17, hst17, hx17, hn17, hOnTrueTy⟩ := typed_listCheck (Γ := tele2 P.N P.N)
+    hst16 (hst.vworld_mono hW hx1_16) (by rfl) (by rfl) (htele2) (by exact hrTy1) (by exact hrT1.mono (hx15.trans hx16)) l16 hty1 rfl
   have hx1_17 := hx1_16.trans hx17
   have hn17' : v17.next.val = v.next.val + 6 := by rw [hn17, hn16, hn15, hn14, hn13, hn12, hn11']
   -- Check 3: onFalseType (2 holes)
+  revert hst17 hx17 hOnTrueTy hx1_17 hn17'
+
+resume_proof verifier_fuel_entry_schemas_soundP_parts := by
   obtain ⟨⟨⟨px2, x2⟩, v18⟩, _, hh5, l18, hcall⟩ := body_bind_legal l17 hcall
   obtain ⟨⟨⟨py2, y2⟩, v19⟩, _, hh6, l19, hcall⟩ := body_bind_legal l18 hcall
   obtain ⟨⟨e1, v20⟩, _, he1, l20, hcall⟩ := body_bind_legal l19 hcall
@@ -3556,7 +3907,8 @@ theorem verifier_fuel_entry_schemas_soundP {v w : native.Verifier} {G : Ghost} {
   obtain ⟨⟨ty1, v23⟩, _, harr2, l23, hcall⟩ := body_bind_legal l22 hcall
   obtain ⟨s2, hs2, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs2; cases Result.ok_injective hs2
   obtain ⟨⟨o2, v24⟩, _, hty2, _, hcall⟩ := body_bind_legal l23 hcall
-  cases o2 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o2
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨fin, _⟩ := body_lift_ok hcall
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
   obtain ⟨hst18, hx18, -, -, hn18, hk1, hrX2⟩ :=
@@ -3572,6 +3924,10 @@ theorem verifier_fuel_entry_schemas_soundP {v w : native.Verifier} {G : Ghost} {
   have hx1_20 := hx1_19.trans hx20
   have hk1_20 : px2.val < v20.next.val := Nat.lt_of_lt_of_le hk1_19 hx20.nextLe
   have hk2_20 : py2.val < v20.next.val := Nat.lt_of_lt_of_le hk2 hx20.nextLe
+  revert px2 py2 v20 l20 hp2 l21 v22 hnp l22 v23 harr2 l23 hty2 hx18 hn18 hx19 kf2 hn19 hrY2 knd2 hst20 hx20
+    hn20 hrE1 hx1_20 hk1_20 hk2_20
+
+finish_proof verifier_fuel_entry_schemas_soundP_parts := by
   have hrOne20 : VRead L v20 S_drop g K₀ ([px2, py2]) (tele2 P.N P.N) one (P.L 1) :=
     (hrOne.mono (((((((hx3.trans hx4).trans hx5).trans hx5_10).trans hx11).trans ((hx11_15.trans hx16).trans hx17)).trans ((hx18.trans hx19).trans hx20)))).wkClosed
       _ knd2 (fun q hq => by simp at hq; rcases hq with rfl | rfl <;> assumption)
@@ -3590,14 +3946,40 @@ theorem verifier_fuel_entry_schemas_soundP {v w : native.Verifier} {G : Ghost} {
   have htele3 : VTeles L v23 S_drop g K₀ ([(px2, nat), (py2, nat)] : List (U32 × U32)) (tele2 P.N P.N) :=
     VTeles.snoc (VTeles.snoc VTeles.nil (by simp) hk1_23 hrN23)
       (by simpa using kf2) hk2_23 (hrN23.wkClosed _ (List.nodup_singleton _) (by simpa using hk1_23))
-  obtain ⟨G24, hst24, hx24, hn24, hOnFalseTy⟩ := typed_closedCheckP (Γ := tele2 P.N P.N)
-    hst23 (hst.vworld_mono hW hx1_23) (by exact htele3) (by exact hrTy2) (by exact hrE1.mono ((hx21.trans hx22).trans hx23)) l23 hty2
+  obtain ⟨G24, hst24, hx24, hn24, hOnFalseTy⟩ := typed_listCheck (Γ := tele2 P.N P.N)
+    hst23 (hst.vworld_mono hW hx1_23) (by rfl) (by rfl) (htele3) (by exact hrTy2) (by exact hrE1.mono ((hx21.trans hx22).trans hx23)) l23 hty2 rfl
   exact ⟨G24, hst24, hx1_23.trans hx24,
     by rw [hn24, hn23, hn22, hn21, hn20, hn19, hn18, hn17'],
     hUnfold, hOnTrueTy, hOnFalseTy⟩
 
-/-- Twin `Verifier.fuel_entry_branch_schemas` yields `onTrueBeta` and `onFalseBeta`. Consumes 7 hole IDs. -/
-theorem verifier_fuel_entry_branch_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+/-- Twin `Verifier.fuel_entry_schemas` yields `unfold`, `onTrueType`, `onFalseType`. Consumes 8 hole IDs. -/
+theorem verifier_fuel_entry_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {f : native.Fuel} {Fh : FuelHeads L.E} {l : native.Logic} {Lh : LogicHeads L.E}
+    {r : native.Recursion} {Rh : RecHeads L.E}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
+    (hF : FuelMatch v S_drop g K₀ L f Fh)
+    (hfootDecLe : CFootprint (maskedNatFree v S_drop) g K₀ f.dec_le) (hkeptDecLe : S_drop f.dec_le = false)
+    (hdecLe : DenotesHead L f.dec_le 0 Fh.decLe)
+    (hL : LogicMatch v S_drop g K₀ L l Lh)
+    (hR : RecMatch v S_drop g K₀ L r Rh)
+    (hnext : v.next.val + 8 < 2 ^ 32)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.fuel_entry_schemas v f l r).eval
+      (Twin.Body.Kernel.native.Verifier.fuel_entry_schemas v f l r).entry q = .ok ((some (), w), rest)) :
+    ∃ G', VState G' Δ w ∧ VExt v w ∧ w.next.val = v.next.val + 8 ∧
+      ClosedCheck L.E (tele2 P.N P.N) P.N (ap₂ (Model.Native.w Rh.entry) (Model.Native.v 0) (Model.Native.v 1))
+        (Lh.diteNat P (Fh.leApp (P.L 1) (Model.Native.v 1)) (ap₂ (Model.Native.w Fh.decLe) (P.L 1) (Model.Native.v 1))
+          (Fh.onPositive P Rh (Model.Native.v 0) (Model.Native.v 1)) (Fh.onZero P Lh Rh (Model.Native.v 0) (Model.Native.v 1))) ∧
+      ClosedCheck L.E (tele2 P.N P.N) (arrow (Fh.leApp (P.L 1) (Model.Native.v 1)) P.N)
+        (Fh.onPositive P Rh (Model.Native.v 0) (Model.Native.v 1)) (Fh.onPositive P Rh (Model.Native.v 0) (Model.Native.v 1)) ∧
+      ClosedCheck L.E (tele2 P.N P.N) (arrow (Lh.not (Fh.leApp (P.L 1) (Model.Native.v 1))) P.N)
+        (Fh.onZero P Lh Rh (Model.Native.v 0) (Model.Native.v 1)) (Fh.onZero P Lh Rh (Model.Native.v 0) (Model.Native.v 1)) :=
+  verifier_fuel_entry_schemas_soundP_parts hst hW hF hfootDecLe hkeptDecLe hdecLe hL hR hnext legal hcall
+
+start_proof verifier_fuel_entry_branch_schemas_soundP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {f : native.Fuel} {Fh : FuelHeads L.E} {l : native.Logic} {Lh : LogicHeads L.E}
@@ -3632,7 +4014,8 @@ theorem verifier_fuel_entry_branch_schemas_soundP {v w : native.Verifier} {G : G
   obtain ⟨⟨p_ty, v11⟩, _, hpty, l11, hcall⟩ := body_bind_legal l10 hcall
   obtain ⟨s1, hs1, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs1; cases Result.ok_injective hs1
   obtain ⟨⟨o0, v12⟩, _, hhold1, l12, hcall⟩ := body_bind_legal l11 hcall
-  cases o0 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o0
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst1, hx1, hn1, hrN⟩ := v_natP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hnat
   obtain ⟨hst2, hx2, hn2, hrOne⟩ := v_litP (ps := List.nil) (Γ := .nil) hst1 (hst.vworld_mono hW hx1) ⟨List.nodup_nil, by simp⟩ l1 hone
   obtain ⟨hst3, hx3, -, -, hn3, hl1, hrX⟩ :=
@@ -3660,6 +4043,11 @@ theorem verifier_fuel_entry_branch_schemas_soundP {v w : native.Verifier} {G : G
     hrX3_5 hrY3_5 (by rw [hn5, hn4, hn3, hn2, hn1]; omega) l5 ht
   obtain ⟨hst7, hx7, hn7, hrLhs⟩ := v_app1P hst6 hrT (hrP_3.mono hx6) l6 hlhs
   have hx57 := hx6.trans hx7
+  revert nat one px py pp l7 hsx l8 hlt l9 v10 hgo l10 p_ty v11 hpty l11 v12 hhold1 l12 hn1 hrN hx2 hn2 hrOne
+    hx3 hn3 hx4 hf2 hn4 hrY hnd2 hx5 hf3 hn5 hl3 hx15 hl1_5 hl2_5 hnd3 hrX3_5 hrY3_5 hrP_3 hn6 hst7 hn7 hrLhs
+    hx57 hL hR
+
+resume_proof verifier_fuel_entry_branch_schemas_soundP_parts := by
   obtain ⟨hst8, hx8, hn8, hrSX⟩ := v_succP hst7 (hst.vworld_mono hW (hx15.trans hx57)) (hrX3_5.mono hx57) l7 hsx
   obtain ⟨hst9, hx9, hn9, hrLt⟩ := v_lt_succ_selfP hst8 (hF.of_vext ((hx15.trans hx57).trans hx8)) (hrX3_5.mono (hx57.trans hx8)) l8 hlt
   have hx59 := (hx57.trans hx8).trans hx9
@@ -3685,9 +4073,15 @@ theorem verifier_fuel_entry_branch_schemas_soundP {v w : native.Verifier} {G : G
       (by simpa using hf3) hl3_11 hrPTy
   have hrN3_11 : VRead L v11 S_drop g K₀ ([px, py, pp]) Γ3a nat P.N :=
     hrN11.wkClosed (ps := [px, py, pp]) Γ3a hnd3 (fun q hq => by simp at hq; rcases hq with rfl | rfl | rfl <;> assumption)
-  obtain ⟨G12, hst12, hx12, hn12, hTrueBeta⟩ := holds_closedCheckP (Γ := Γ3a) (T := P.N)
-    hst11 (hst.vworld_mono hW hx1_11) (by exact htele1) (by exact hrN3_11)
-    (by exact hrLhs.mono (((hx8.trans hx9).trans hx10).trans hx11)) (by exact hrRhs.mono hx11) l11 hhold1
+  revert hx8 hn8 hx9 hn9 hx10 hn10 hrRhs hx5_10 hst11 hx11 hn11 hx1_11 hrN11 htele1 hrN3_11
+
+resume_proof verifier_fuel_entry_branch_schemas_soundP_parts := by
+  obtain ⟨G12, hst12, hx12, hn12, hTrueBeta⟩ := holds_listCheck (Γ := Γ3a) (T := P.N)
+    hst11 (hst.vworld_mono hW hx1_11) (by rfl) (by rfl) (htele1) (by exact hrN3_11)
+    (by exact hrLhs.mono (((hx8.trans hx9).trans hx10).trans hx11)) (by exact hrRhs.mono hx11) l11 hhold1 rfl
+  revert hst12 hx12 hn12 hTrueBeta
+
+resume_proof verifier_fuel_entry_branch_schemas_soundP_parts := by
   have hx1_12 := hx1_11.trans hx12
   have hn12' : v12.next.val = v.next.val + 4 := by rw [hn12, hn11, hn10, hn9, hn8, hn7, hn6, hn5, hn4, hn3, hn2, hn1]
   -- Check 2: onFalseBeta (3 holes)
@@ -3702,7 +4096,8 @@ theorem verifier_fuel_entry_branch_schemas_soundP {v w : native.Verifier} {G : G
   obtain ⟨⟨p_ty2, v20⟩, _, hpty2, l20, hcall⟩ := body_bind_legal l19 hcall
   obtain ⟨s3, hs3, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs3; cases Result.ok_injective hs3
   obtain ⟨⟨o1, v21⟩, _, hhold2, _, hcall⟩ := body_bind_legal l20 hcall
-  cases o1 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o1
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨fin, _⟩ := body_lift_ok hcall
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
   obtain ⟨hst13, hx13, -, -, hn13, hm1, hrX1⟩ :=
@@ -3711,6 +4106,10 @@ theorem verifier_fuel_entry_branch_schemas_soundP {v w : native.Verifier} {G : G
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := [px1]) (Γ := tele1 P.N) (D := P.N) hst13 ⟨by simp, by simpa using hm1⟩ (by omega) l13 hh5
   have hm1_14 : px1.val < v14.next.val := Nat.lt_of_lt_of_le hm1 hx14.nextLe
   have mnd2 : ([px1, py1] : List U32).Nodup := List.nodup_cons.mpr ⟨by simpa [eq_comm] using mf2, List.nodup_singleton _⟩
+  revert hx1_12 hn12' px1 x1 py1 y1 l14 pp1 p1 v15 hh6 l15 he l16 hlhs1 l17 v18 hrhs1 l18 hpty1 l19 p_ty2 v20
+    hpty2 l20 hhold2 hx13 hn13 hrX1 hst14 hx14 mf2 hn14 hm2 hrY1 hm1_14 mnd2
+
+resume_proof verifier_fuel_entry_branch_schemas_soundP_parts := by
   let Γ3b := tele3 P.N P.N (Lh.not (Fh.leApp (P.L 1) (Model.Native.v 1)))
   obtain ⟨hst15, hx15, -, mf3, hn15, hm3, hrP1⟩ :=
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := [px1, py1]) (Γ := tele2 P.N P.N)
@@ -3742,6 +4141,10 @@ theorem verifier_fuel_entry_branch_schemas_soundP {v w : native.Verifier} {G : G
   obtain ⟨hst19, hx19, hn19, hrPTy1⟩ := v_leP hst18 (hF.of_vext hx1_18) hrOne18 (hrY1.mono (hx15.trans hx15_18)) l18 hpty1
   obtain ⟨hst20, hx20, hn20, hrPTy2⟩ := v_notP hst19 (hL.of_vext (hx1_18.trans hx19)) hrPTy1 l19 hpty2
   have hx1_20 := (hx1_18.trans hx19).trans hx20
+  revert hx15 mf3 hn15 hm3 mnd3 hn16 hn17 hrLhs1 hx18 hn18 hrRhs1 hx15_18 hm1_18 hm2_18 hx19 hn19 hst20 hx20
+    hn20 hrPTy2 hx1_20
+
+finish_proof verifier_fuel_entry_branch_schemas_soundP_parts := by
   have hm1_20 : px1.val < v20.next.val := Nat.lt_of_lt_of_le hm1_18 (hx19.trans hx20).nextLe
   have hm2_20 : py1.val < v20.next.val := Nat.lt_of_lt_of_le hm2_18 (hx19.trans hx20).nextLe
   have hm3_20 : pp1.val < v20.next.val := Nat.lt_of_lt_of_le hm3 ((hx15_18.trans hx19).trans hx20).nextLe
@@ -3753,15 +4156,37 @@ theorem verifier_fuel_entry_branch_schemas_soundP {v w : native.Verifier} {G : G
       (by simpa using mf3) hm3_20 hrPTy2
   have hrN3_20 : VRead L v20 S_drop g K₀ ([px1, py1, pp1]) Γ3b nat P.N :=
     hrN20.wkClosed (ps := [px1, py1, pp1]) Γ3b mnd3 (fun q hq => by simp at hq; rcases hq with rfl | rfl | rfl <;> assumption)
-  obtain ⟨G21, hst21, hx21, hn21, hFalseBeta⟩ := holds_closedCheckP (Γ := Γ3b) (T := P.N)
-    hst20 (hst.vworld_mono hW hx1_20) (by exact htele2) (by exact hrN3_20)
-    (by exact hrLhs1.mono ((hx18.trans hx19).trans hx20)) (by exact hrRhs1.mono (hx19.trans hx20)) l20 hhold2
+  obtain ⟨G21, hst21, hx21, hn21, hFalseBeta⟩ := holds_listCheck (Γ := Γ3b) (T := P.N)
+    hst20 (hst.vworld_mono hW hx1_20) (by rfl) (by rfl) (htele2) (by exact hrN3_20)
+    (by exact hrLhs1.mono ((hx18.trans hx19).trans hx20)) (by exact hrRhs1.mono (hx19.trans hx20)) l20 hhold2 rfl
   exact ⟨G21, hst21, hx1_20.trans hx21,
     by rw [hn21, hn20, hn19, hn18, hn17, hn16, hn15, hn14, hn13, hn12'],
     hTrueBeta, hFalseBeta⟩
 
-/-- Twin `Verifier.fuel_step_schemas` yields `step`, `stepTrueType`, `stepFalseType`. Consumes 14 hole IDs. -/
-theorem verifier_fuel_step_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+/-- Twin `Verifier.fuel_entry_branch_schemas` yields `onTrueBeta` and `onFalseBeta`. Consumes 7 hole IDs. -/
+theorem verifier_fuel_entry_branch_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {f : native.Fuel} {Fh : FuelHeads L.E} {l : native.Logic} {Lh : LogicHeads L.E}
+    {r : native.Recursion} {Rh : RecHeads L.E}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
+    (hF : FuelMatch v S_drop g K₀ L f Fh) (hL : LogicMatch v S_drop g K₀ L l Lh)
+    (hR : RecMatch v S_drop g K₀ L r Rh)
+    (hnext : v.next.val + 7 < 2 ^ 32)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.fuel_entry_branch_schemas v f l r).eval
+      (Twin.Body.Kernel.native.Verifier.fuel_entry_branch_schemas v f l r).entry q = .ok ((some (), w), rest)) :
+    ∃ G', VState G' Δ w ∧ VExt v w ∧ w.next.val = v.next.val + 7 ∧
+      ClosedCheck L.E (tele3 P.N P.N (Fh.leApp (P.L 1) (Model.Native.v 1))) P.N
+        (.app (Fh.onPositive P Rh (Model.Native.v 0) (Model.Native.v 1)) (Model.Native.v 2))
+        (Rh.goApp (Model.Native.v 1) (Model.Native.v 2) (P.S (Model.Native.v 0)) (Model.Native.v 0) (Fh.ltSuccApp (Model.Native.v 0))) ∧
+      ClosedCheck L.E (tele3 P.N P.N (Lh.not (Fh.leApp (P.L 1) (Model.Native.v 1)))) P.N
+        (.app (Fh.onZero P Lh Rh (Model.Native.v 0) (Model.Native.v 1)) (Model.Native.v 2))
+        (Rh.baseApp P (Model.Native.v 0)) :=
+  verifier_fuel_entry_branch_schemas_soundP_parts hst hW hF hL hR hnext legal hcall
+
+start_proof verifier_fuel_step_schemas_soundP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {f : native.Fuel} {Fh : FuelHeads L.E} {l : native.Logic} {Lh : LogicHeads L.E}
@@ -3806,7 +4231,8 @@ theorem verifier_fuel_step_schemas_soundP {v w : native.Verifier} {G : Ghost} {�
   obtain ⟨⟨rhs, v9⟩, _, hdite, l9, hcall14⟩ := body_bind_legal l8 hcall13
   obtain ⟨s0, hs0, hcall15⟩ := body_bind_lift_ok hcall14; simp only [lift] at hs0; cases Result.ok_injective hs0
   obtain ⟨⟨o0, v10⟩, _, hhold, l10, hcall16⟩ := body_bind_legal l9 hcall15
-  cases o0 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall16; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o0
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall16; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst1, hx1, hn1, hrN⟩ := v_natP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hnat
   obtain ⟨hst2, hx2, hn2, py, y', phy, hy', pf, fuel', px, x', ph, h', hy_ty, h_ty, nat', hctxEq, haEq, htele1,
     hrY, hrHy, hrFu, hrX, hrH⟩ :=
@@ -3818,6 +4244,10 @@ theorem verifier_fuel_step_schemas_soundP {v w : native.Verifier} {G : Ghost} {�
   have hxEq : x = x' := (by simpa [Array.index_usize, Array.make] using hxIdx : x' = x).symm
   have hhEq : h = h' := (by simpa [Array.index_usize, Array.make] using hhIdx : h' = h).symm
   subst hyEq; subst hhyEq; subst hfuEq; subst hxEq; subst hhEq
+  revert nat l2 hsf l3 hlhs l4 hp l5 hd l6 ht l7 he l8 v9 hdite l9 v10 hhold l10 hcall16 hx1 hn1 hrN
+    hfootDecLe hkeptDecLe hdecLe hL hR hst2 hx2 hn2 htele1 hF
+
+resume_proof verifier_fuel_step_schemas_soundP_parts := by
   have hx12 := hx1.trans hx2
   obtain ⟨hst3, hx3, hn3, hrSF⟩ := v_succP hst2 (hst.vworld_mono hW hx12) hrFu l2 hsf
   have hx13 := hx12.trans hx3
@@ -3847,9 +4277,16 @@ theorem verifier_fuel_step_schemas_soundP {v w : native.Verifier} {G : Ghost} {�
   have hrY9 := hrY.mono hx29
   have hrN9 : VRead L v9 S_drop g K₀ ([py, phy, pf, px, ph]) (Fh.stepTele P) nat P.N :=
     (hrN.mono (hx2.trans hx29)).wkClosed (ps := [py, phy, pf, px, ph]) (Fh.stepTele P) hrY9.1 hrY9.2.1
-  obtain ⟨G10, hst10, hx10, hn10, hStep⟩ := holds_closedCheckP (Γ := Fh.stepTele P) (T := P.N)
-    hst9 (hst.vworld_mono hW hx19) (by exact htele1.mono hx29)
-    (by exact hrN9) (by exact hrLhs.mono ((((hx5.trans hx6).trans hx7).trans hx8).trans hx9)) (by exact hrRhs) l9 hhold
+  revert hx12 hn3 hx13 hn4 hrLhs hx14 hx5 hn5 hx15 hx6 hn6 hx16 hx7 hn7 hx17 hx8 hn8 hx18 hst9 hx9 hn9 hrRhs
+    hx29 hx19 hrN9
+
+resume_proof verifier_fuel_step_schemas_soundP_parts := by
+  obtain ⟨G10, hst10, hx10, hn10, hStep⟩ := holds_listCheck (Γ := Fh.stepTele P) (T := P.N)
+    hst9 (hst.vworld_mono hW hx19) (by rfl) (by rfl) (htele1.mono hx29)
+    (by exact hrN9) (by exact hrLhs.mono ((((hx5.trans hx6).trans hx7).trans hx8).trans hx9)) (by exact hrRhs) l9 hhold rfl
+  revert hst10 hx10 hn10 hStep
+
+resume_proof verifier_fuel_step_schemas_soundP_parts := by
   have hx1_10 := hx19.trans hx10
   have hn10' : v10.next.val = v.next.val + 6 := by rw [hn10, hn9, hn8, hn7, hn6, hn5, hn4, hn3, hn2, hn1]
   -- Check 2: stepTrueType (5 + 1 holes)
@@ -3861,7 +4298,8 @@ theorem verifier_fuel_step_schemas_soundP {v w : native.Verifier} {G : Ghost} {�
   obtain ⟨⟨ty, v14⟩, _, harr1, l14, hcall22⟩ := body_bind_legal l13 hcall21
   obtain ⟨s1, hs1, hcall23⟩ := body_bind_lift_ok hcall22; simp only [lift] at hs1; cases Result.ok_injective hs1
   obtain ⟨⟨o1, v15⟩, _, hty1, l15, hcall24⟩ := body_bind_legal l14 hcall23
-  cases o1 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall24; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o1
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall24; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst11, hx11, hn11, py1, y1, phy1, hy1, pf1, fuel1, px1, x1, ph1, h1, hy_ty1, h_ty1, nat1, hctx1Eq, hargs1Eq, htele2,
     hrY1, hrHy1, hrFu1, hrX1, hrH1⟩ :=
     v_fuel_contextP hst10 (hst.vworld_mono hW hx1_10) (hF.of_vext hx1_10) (by omega) l10 hfc2
@@ -3870,6 +4308,10 @@ theorem verifier_fuel_step_schemas_soundP {v w : native.Verifier} {G : Ghost} {�
   have hi1Eq : i1 = x1 := (by simpa [Array.index_usize, Array.make] using hi1 : x1 = i1).symm
   subst hi0Eq; subst hi1Eq
   have hx1_11 := hx1_10.trans hx11
+  revert hn10' l11 ht1 l12 v13 hp1 l13 harr1 l14 v15 hty1 l15 hcall24 hx1_11 hst11 hn11 htele2 hrHy1 hrFu1
+    hrH1
+
+resume_proof verifier_fuel_step_schemas_soundP_parts := by
   obtain ⟨hst12, hx12, hn12, hrT1⟩ := v_on_fitsP hst11 (hst.vworld_mono hW hx1_11) (hF.of_vext hx1_11) (hR.of_vext hx1_11)
     hrY1 hrHy1 hrFu1 hrX1 hrH1 (by rw [hn11, hn10']; omega) l11 ht1
   have hx1_12 := hx1_11.trans hx12
@@ -3880,13 +4322,16 @@ theorem verifier_fuel_step_schemas_soundP {v w : native.Verifier} {G : Ghost} {�
   obtain ⟨hst14, hx14, hn14, hrTy1⟩ := v_arrowP hst13 hrP1 hrN13 l13 harr1
   have hx11_14 := (hx12.trans hx13).trans hx14
   have hx1_14 := hx1_11.trans hx11_14
-  obtain ⟨G15, hst15, hx15, hn15, hStepTrueTy⟩ := typed_closedCheckP (Γ := Fh.stepTele P)
-    hst14 (hst.vworld_mono hW hx1_14) (by exact htele2.mono hx11_14)
-    (by exact hrTy1) (by exact hrT1.mono (hx13.trans hx14)) l14 hty1
+  obtain ⟨G15, hst15, hx15, hn15, hStepTrueTy⟩ := typed_listCheck (Γ := Fh.stepTele P)
+    hst14 (hst.vworld_mono hW hx1_14) (by rfl) (by rfl) (htele2.mono hx11_14)
+    (by exact hrTy1) (by exact hrT1.mono (hx13.trans hx14)) l14 hty1 rfl
   have hx1_15 := hx1_14.trans hx15
   have hn15' : v15.next.val = v.next.val + 12 := by rw [hn15, hn14, hn13, hn12, hn11, hn10']
   -- Check 3: stepFalseType (2 holes)
   obtain ⟨⟨⟨py2, y2⟩, v16⟩, _, hh1, l16, hcall25⟩ := body_bind_legal l15 hcall24
+  revert hx11_14 hst15 hx15 hStepTrueTy hx1_15 hn15' py2 hh1 l16 hcall25
+
+resume_proof verifier_fuel_step_schemas_soundP_parts := by
   obtain ⟨⟨⟨px2, x2⟩, v17⟩, _, hh2, l17, hcall26⟩ := body_bind_legal l16 hcall25
   obtain ⟨⟨e1, v18⟩, _, he1, l18, hcall27⟩ := body_bind_legal l17 hcall26
   obtain ⟨⟨p2, v19⟩, _, hp2, l19, hcall28⟩ := body_bind_legal l18 hcall27
@@ -3894,7 +4339,8 @@ theorem verifier_fuel_step_schemas_soundP {v w : native.Verifier} {G : Ghost} {�
   obtain ⟨⟨ty1, v21⟩, _, harr2, l21, hcall30⟩ := body_bind_legal l20 hcall29
   obtain ⟨s2, hs2, hcall31⟩ := body_bind_lift_ok hcall30; simp only [lift] at hs2; cases Result.ok_injective hs2
   obtain ⟨⟨o2, v22⟩, _, hty2, _, hcall32⟩ := body_bind_legal l21 hcall31
-  cases o2 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall32; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o2
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall32; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨fin, _⟩ := body_lift_ok hcall32
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
   obtain ⟨hst16, hx16, -, -, hn16, hk1, hrY2⟩ :=
@@ -3912,6 +4358,10 @@ theorem verifier_fuel_step_schemas_soundP {v w : native.Verifier} {G : Ghost} {�
   obtain ⟨hst20, hx20, hn20, hrNP⟩ := v_notP hst19 (hL.of_vext (hx1_18.trans hx19)) hrP2 l19 hnp
   have hx15_20 := (((hx16.trans hx17).trans hx18).trans hx19).trans hx20
   have hk1_20 : py2.val < v20.next.val := Nat.lt_of_lt_of_le hk1_17 ((hx18.trans hx19).trans hx20).nextLe
+  revert px2 v20 l20 v21 harr2 l21 hty2 hn16 kf2 hn17 hk2 knd2 hx18 hn18 hrE1 hx19 hn19 hst20 hx20 hn20 hrNP
+    hx15_20 hk1_20
+
+finish_proof verifier_fuel_step_schemas_soundP_parts := by
   have hk2_20 : px2.val < v20.next.val := Nat.lt_of_lt_of_le hk2 ((hx18.trans hx19).trans hx20).nextLe
   have hrN20 := hrN.mono (((((hx2.trans (hx29.trans hx10)).trans hx11).trans (hx11_14.trans hx15)).trans hx15_20))
   obtain ⟨hst21, hx21, hn21, hrTy2⟩ := v_arrowP hst20 hrNP
@@ -3923,13 +4373,44 @@ theorem verifier_fuel_step_schemas_soundP {v w : native.Verifier} {G : Ghost} {�
   have htele3 : VTeles L v21 S_drop g K₀ ([(py2, nat), (px2, nat)] : List (U32 × U32)) (tele2 P.N P.N) :=
     VTeles.snoc (VTeles.snoc VTeles.nil (by simp) hk1_21 hrN21)
       (by simpa using kf2) hk2_21 (hrN21.wkClosed _ (List.nodup_singleton _) (by simpa using hk1_21))
-  obtain ⟨G22, hst22, hx22, hn22, hStepFalseTy⟩ := typed_closedCheckP (Γ := tele2 P.N P.N)
-    hst21 (hst.vworld_mono hW hx1_21) (by exact htele3) (by exact hrTy2) (by exact hrE1.mono ((hx19.trans hx20).trans hx21)) l21 hty2
+  obtain ⟨G22, hst22, hx22, hn22, hStepFalseTy⟩ := typed_listCheck (Γ := tele2 P.N P.N)
+    hst21 (hst.vworld_mono hW hx1_21) (by rfl) (by rfl) (htele3) (by exact hrTy2) (by exact hrE1.mono ((hx19.trans hx20).trans hx21)) l21 hty2 rfl
   exact ⟨G22, hst22, hx1_21.trans hx22,
     by rw [hn22, hn21, hn20, hn19, hn18, hn17, hn16, hn15'],
     hStep, hStepTrueTy, hStepFalseTy⟩
 
-private theorem fuel_step_go_congrP {v21 v22 v23 v24 v25 v26 v27 v28 v29 v30 : native.Verifier}
+/-- Twin `Verifier.fuel_step_schemas` yields `step`, `stepTrueType`, `stepFalseType`. Consumes 14 hole IDs. -/
+theorem verifier_fuel_step_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {f : native.Fuel} {Fh : FuelHeads L.E} {l : native.Logic} {Lh : LogicHeads L.E}
+    {r : native.Recursion} {Rh : RecHeads L.E}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
+    (hF : FuelMatch v S_drop g K₀ L f Fh)
+    (hfootDecLe : CFootprint (maskedNatFree v S_drop) g K₀ f.dec_le) (hkeptDecLe : S_drop f.dec_le = false)
+    (hdecLe : DenotesHead L f.dec_le 0 Fh.decLe)
+    (hL : LogicMatch v S_drop g K₀ L l Lh)
+    (hR : RecMatch v S_drop g K₀ L r Rh)
+    (hnext : v.next.val + 14 < 2 ^ 32)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.fuel_step_schemas v f l r).eval
+      (Twin.Body.Kernel.native.Verifier.fuel_step_schemas v f l r).entry q = .ok ((some (), w), rest)) :
+    ∃ G', VState G' Δ w ∧ VExt v w ∧ w.next.val = v.next.val + 14 ∧
+      ClosedCheck L.E (Fh.stepTele P) P.N
+        (Rh.goApp (Model.Native.v 0) (Model.Native.v 1) (P.S (Model.Native.v 2)) (Model.Native.v 3) (Model.Native.v 4))
+        (Lh.diteNat P (Fh.leApp (Model.Native.v 0) (Model.Native.v 3)) (ap₂ (Model.Native.w Fh.decLe) (Model.Native.v 0) (Model.Native.v 3))
+          (Fh.onFits P Rh (Model.Native.v 0) (Model.Native.v 1) (Model.Native.v 2) (Model.Native.v 3) (Model.Native.v 4))
+          (Fh.onShort P Lh Rh (Model.Native.v 0) (Model.Native.v 3))) ∧
+      ClosedCheck L.E (Fh.stepTele P) (arrow (Fh.leApp (Model.Native.v 0) (Model.Native.v 3)) P.N)
+        (Fh.onFits P Rh (Model.Native.v 0) (Model.Native.v 1) (Model.Native.v 2) (Model.Native.v 3) (Model.Native.v 4))
+        (Fh.onFits P Rh (Model.Native.v 0) (Model.Native.v 1) (Model.Native.v 2) (Model.Native.v 3) (Model.Native.v 4)) ∧
+      ClosedCheck L.E (tele2 P.N P.N) (arrow (Lh.not (Fh.leApp (Model.Native.v 0) (Model.Native.v 1))) P.N)
+        (Fh.onShort P Lh Rh (Model.Native.v 0) (Model.Native.v 1))
+        (Fh.onShort P Lh Rh (Model.Native.v 0) (Model.Native.v 1)) :=
+  verifier_fuel_step_schemas_soundP_parts hst hW hF hfootDecLe hkeptDecLe hdecLe hL hR hnext legal hcall
+
+start_proof fuel_step_go_congrP {v21 v22 v23 v24 v25 v26 v27 v28 v29 v30 : native.Verifier}
     {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
@@ -3990,7 +4471,6 @@ private theorem fuel_step_go_congrP {v21 v22 v23 v24 v25 v26 v27 v28 v29 v30 : n
   have hk3_25 : pf1.val < v25.next.val := Nat.lt_of_lt_of_le hk3 hx25.nextLe
   have knd4 : ([py2, phy1, pf1, px2] : List U32).Nodup :=
     List.nodup_append.mpr ⟨knd3, List.nodup_singleton px2, fun a ha b hb => by simp at hb; subst hb; intro hEq; exact kf4 (hEq ▸ ha)⟩
-  let Γ5 := tele5 P.N (Fh.leApp (P.L 1) (Model.Native.v 0)) P.N P.N (Fh.ltApp P (Model.Native.v 3) (Model.Native.v 2))
   obtain ⟨hst26, hx26, -, kf5, hn26, hk5, hrH1⟩ :=
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := [py2, phy1, pf1, px2])
       (Γ := tele4 P.N (Fh.leApp (P.L 1) (Model.Native.v 0)) P.N P.N)
@@ -4020,6 +4500,12 @@ private theorem fuel_step_go_congrP {v21 v22 v23 v24 v25 v26 v27 v28 v29 v30 : n
   have hk3_28 : pf1.val < v28.next.val := Nat.lt_of_lt_of_le hk3_26 hx26_28.nextLe
   have hk4_28 : px2.val < v28.next.val := Nat.lt_of_lt_of_le hk4_26 hx26_28.nextLe
   have hk5_28 : ph1.val < v28.next.val := Nat.lt_of_lt_of_le hk5 hx26_28.nextLe
+  revert hn22 kf2 hn23 hrHy1 knd2 hx24 kf3 hn24 knd3 hx25 kf4 hn25 hrX2 hx26 kf5 hn26 hrH1 hk1_26 knd5 hrY2_1
+    hn27 hrHyTy1 hrFu1_4 hst28 hx28 hn28 hrHTy1 hx26_28 hx21_28 hk2_28 hk3_28 hk4_28 hk5_28 hR hrN l28 l29
+    hgo1
+
+resume_proof fuel_step_go_congrP := by
+  let Γ5 := tele5 P.N (Fh.leApp (P.L 1) (Model.Native.v 0)) P.N P.N (Fh.ltApp P (Model.Native.v 3) (Model.Native.v 2))
   have hrY2_5 : VRead L v28 S_drop g K₀ ([py2, phy1, pf1, px2, ph1]) Γ5 y2 (Model.Native.v (k := 5) 0) :=
     VRead.wkVar (VRead.wkVar (VRead.wkVar (VRead.wkVar (hrY2_1.mono hx26_28) kf2 hk2_28
       (tele2 P.N (Fh.leApp (P.L 1) (Model.Native.v 0)))) kf3 hk3_28
@@ -4044,6 +4530,9 @@ private theorem fuel_step_go_congrP {v21 v22 v23 v24 v25 v26 v27 v28 v29 v30 : n
   have hk4_29 : px2.val < v29.next.val := Nat.lt_of_lt_of_le hk4_28 hx29.nextLe
   have hk5_29 : ph1.val < v29.next.val := Nat.lt_of_lt_of_le hk5_28 hx29.nextLe
   have hrN29 := hrN.mono hx21_29
+  revert hst29 hx29 hn29 hrGo1 hx21_29 hk1_29 hk2_29 hk3_29 hk4_29 hk5_29 hrN29
+
+finish_proof fuel_step_go_congrP := by
   have htele3 : VTeles L v29 S_drop g K₀
       ([(py2, nat), (phy1, hy_ty1), (pf1, nat), (px2, nat), (ph1, h_ty1)] : List (U32 × U32)) Γ5 :=
     VTeles.snoc (VTeles.snoc (VTeles.snoc (VTeles.snoc (VTeles.snoc VTeles.nil
@@ -4054,12 +4543,11 @@ private theorem fuel_step_go_congrP {v21 v22 v23 v24 v25 v26 v27 v28 v29 v30 : n
       (by simpa using kf5) hk5_29 (hrHTy1.mono hx29)
   have hrN5_29 : VRead L v29 S_drop g K₀ ([py2, phy1, pf1, px2, ph1]) Γ5 nat P.N :=
     hrN29.wkClosed (ps := [py2, phy1, pf1, px2, ph1]) Γ5 knd5 (fun q hq => by simp at hq; rcases hq with rfl | rfl | rfl | rfl | rfl <;> assumption)
-  obtain ⟨G30, hst30, hx30, hn30, hGoCongr⟩ := typed_closedCheckP (Γ := Γ5) (T := P.N)
-    hst29 (hst21.vworld_mono hW hx21_29) (by exact htele3) (by exact hrN5_29) (by exact hrGo1) l29 hty1
+  obtain ⟨G30, hst30, hx30, hn30, hGoCongr⟩ := typed_listCheck (Γ := Γ5) (T := P.N)
+    hst29 (hst21.vworld_mono hW hx21_29) (by rfl) (by rfl) (htele3) (by exact hrN5_29) (by exact hrGo1) l29 hty1 rfl
   exact ⟨G30, hst30, hx21_29.trans hx30, by rw [hn30, hn29, hn28, hn27, hn26, hn25, hn24, hn23, hn22], hGoCongr⟩
 
-/-- Twin `Verifier.fuel_step_branch_schemas` yields `stepTrueBeta`, `stepFalseBeta`, `goCongr`, `stepCongr`. Consumes 16 hole IDs. -/
-theorem verifier_fuel_step_branch_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+start_proof verifier_fuel_step_branch_schemas_soundP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {f : native.Fuel} {Fh : FuelHeads L.E} {l : native.Logic} {Lh : LogicHeads L.E}
@@ -4109,7 +4597,8 @@ theorem verifier_fuel_step_branch_schemas_soundP {v w : native.Verifier} {G : Gh
   obtain ⟨p5, hp5Idx, hcall22⟩ := body_bind_lift_ok hcall21
   obtain ⟨s1, hs1, hcall23⟩ := body_bind_lift_ok hcall22; simp only [lift] at hs1; cases Result.ok_injective hs1
   obtain ⟨⟨o0, v12⟩, _, hhold1, l12, hcall24⟩ := body_bind_legal l11 hcall23
-  cases o0 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall24; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o0
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall24; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst1, hx1, hn1, hrN⟩ := v_natP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hnat
   obtain ⟨hst2, hx2, hn2, hrOne⟩ := v_litP (ps := List.nil) (Γ := .nil) hst1 (hst.vworld_mono hW hx1) ⟨List.nodup_nil, by simp⟩ l1 hone
   obtain ⟨hst3, hx3, hn3, py, y', phy, hy', pf, fuel', px, x', ph, h', hy_ty, h_ty, nat', hctxEq, haEq, htele0,
@@ -4128,6 +4617,10 @@ theorem verifier_fuel_step_branch_schemas_soundP {v w : native.Verifier} {G : Gh
   have hp5Eq : p5 = (ph, h_ty) := (by simpa [Array.index_usize, Array.make] using hp5Idx : (ph, h_ty) = p5).symm
   subst hyEq; subst hhyEq; subst hfuEq; subst hxEq; subst hhEq
   subst hp1Eq; subst hp2Eq; subst hp3Eq; subst hp4Eq; subst hp5Eq
+  revert nat l3 pp p v4 hh1 l4 ht l5 hlhs l6 hsub l7 hlem l8 hgo l9 hstep l10 p_ty v11 hpty l11 v12 hhold1 l12
+    hcall24 hx1 hn1 hrN hst2 hx2 hn2 hrOne hL hR hst3 hx3 hn3 htele0 hrY hrHy hrFu hrX hrH
+
+resume_proof verifier_fuel_step_branch_schemas_soundP_parts := by
   have hx13 := (hx1.trans hx2).trans hx3
   let Γ6 := (Fh.stepTele P).snoc (Fh.leApp (Model.Native.v (k := 5) 0) (Model.Native.v (k := 5) 3))
   obtain ⟨hst4, hx4, -, hf6, hn4, hl6, hrP⟩ :=
@@ -4149,6 +4642,9 @@ theorem verifier_fuel_step_branch_schemas_soundP {v w : native.Verifier} {G : Gh
     hrY6 hrHy6 hrFu6 hrX6 hrH6 (by rw [hn4, hn3, hn2, hn1]; omega) l4 ht
   obtain ⟨hst6, hx6, hn6, hrLhs⟩ := v_app1P hst5 hrT (hrP_6.mono hx5) l5 hlhs
   have hx46 := hx5.trans hx6
+  revert hx13 hx4 hf6 hn4 hl6 hx14 hrY6 hrHy6 hrFu6 hrX6 hrH6 hrP_6 hn5 hst6 hn6 hrLhs hx46
+
+resume_proof verifier_fuel_step_branch_schemas_soundP_parts := by
   have hx16 := hx14.trans hx46
   obtain ⟨hst7, hx7, hn7, hrXY⟩ := v_app2P hst6 (cfootprint_of_vext hF.footSub hx16) hF.keptSub hF.sub (hrX6.mono hx46) (hrY6.mono hx46) l6 hsub
   have hx47 := hx46.trans hx7
@@ -4173,10 +4669,17 @@ theorem verifier_fuel_step_branch_schemas_soundP {v w : native.Verifier} {G : Gh
     VTeles.snoc (htele0.mono (hx3_10.trans hx11)) (by simpa using hf6) hl6_11 hrPTy
   have hrN6_11 : VRead L v11 S_drop g K₀ ([py, phy, pf, px, ph, pp]) Γ6 nat P.N :=
     (hrN.mono ((hx2.trans hx3).trans (hx3_10.trans hx11))).wkClosed (ps := [py, phy, pf, px, ph, pp]) Γ6 hrY6_11.1 hrY6_11.2.1
-  obtain ⟨G12, hst12, hx12, hn12, hStepTrueBeta⟩ := holds_closedCheckP (Γ := Γ6) (T := P.N)
-    hst11 (hst.vworld_mono hW hx1_11) (by exact htele1) (by exact hrN6_11)
-    (by exact hrLhs.mono ((((hx7.trans hx8).trans hx9).trans hx10).trans hx11)) (by exact hrRhs.mono hx11) l11 hhold1
+  revert hx16 hx7 hn7 hx17 hx8 hn8 hx18 hx9 hn9 hx19 hx10 hn10 hrRhs hx3_10 hst11 hx11 hn11 hx1_11 htele1
+    hrN6_11
+
+resume_proof verifier_fuel_step_branch_schemas_soundP_parts := by
+  obtain ⟨G12, hst12, hx12, hn12, hStepTrueBeta⟩ := holds_listCheck (Γ := Γ6) (T := P.N)
+    hst11 (hst.vworld_mono hW hx1_11) (by rfl) (by rfl) (htele1) (by exact hrN6_11)
+    (by exact hrLhs.mono ((((hx7.trans hx8).trans hx9).trans hx10).trans hx11)) (by exact hrRhs.mono hx11) l11 hhold1 rfl
   have hx1_12 := hx1_11.trans hx12
+  revert hst12 hx12 hn12 hStepTrueBeta hx1_12
+
+resume_proof verifier_fuel_step_branch_schemas_soundP_parts := by
   have hn12' : v12.next.val = v.next.val + 7 := by rw [hn12, hn11, hn10, hn9, hn8, hn7, hn6, hn5, hn4, hn3, hn2, hn1]
   -- Check 2: stepFalseBeta (3 holes)
   obtain ⟨⟨⟨py1, y1⟩, v13⟩, _, hh2, l13, hcall25⟩ := body_bind_legal l12 hcall24
@@ -4190,13 +4693,18 @@ theorem verifier_fuel_step_branch_schemas_soundP {v w : native.Verifier} {G : Gh
   obtain ⟨⟨p_ty2, v20⟩, _, hpty2, l20, hcall33⟩ := body_bind_legal l19 hcall32
   obtain ⟨s3, hs3, hcall34⟩ := body_bind_lift_ok hcall33; simp only [lift] at hs3; cases Result.ok_injective hs3
   obtain ⟨⟨o1, v21⟩, _, hhold2, l21, hcall35⟩ := body_bind_legal l20 hcall34
-  cases o1 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall35; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o1
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall35; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst13, hx13, -, -, hn13, hm1, hrY1⟩ :=
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := List.nil) (Γ := .nil) (D := P.N) hst12 ⟨List.nodup_nil, by simp⟩ (by omega) l12 hh2
   obtain ⟨hst14, hx14, -, mf2, hn14, hm2, hrX1⟩ :=
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := [py1]) (Γ := tele1 P.N) (D := P.N) hst13 ⟨by simp, by simpa using hm1⟩ (by omega) l13 hh3
   have hm1_14 : py1.val < v14.next.val := Nat.lt_of_lt_of_le hm1 hx14.nextLe
   have mnd2 : ([py1, px1] : List U32).Nodup := List.nodup_cons.mpr ⟨by simpa [eq_comm] using mf2, List.nodup_singleton _⟩
+  revert hn12' py1 y1 px1 x1 l14 pp1 p6 v15 hh4 l15 he l16 hlhs1 l17 hrhs1 l18 hpty1 l19 p_ty2 v20 hpty2 l20
+    v21 hhold2 l21 hcall35 hx13 hn13 hrY1 hst14 hx14 mf2 hn14 hm2 hrX1 hm1_14 mnd2
+
+resume_proof verifier_fuel_step_branch_schemas_soundP_parts := by
   let Γ3 := tele3 P.N P.N (Lh.not (Fh.leApp (Model.Native.v 0) (Model.Native.v 1)))
   obtain ⟨hst15, hx15, -, mf3, hn15, hm3, hrP6⟩ :=
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := [py1, px1]) (Γ := tele2 P.N P.N)
@@ -4226,6 +4734,10 @@ theorem verifier_fuel_step_branch_schemas_soundP {v w : native.Verifier} {G : Gh
   obtain ⟨hst20, hx20, hn20, hrPTy2⟩ := v_notP hst19 (hL.of_vext (hx1_18.trans hx19)) hrPTy1 l19 hpty2
   have hx12_20 := (((hx13.trans hx14).trans hx15).trans hx15_18).trans (hx19.trans hx20)
   have hx1_20 := hx1_12.trans hx12_20
+  revert mf3 hn15 hm3 hm1_15 hm2_15 mnd3 hn16 hn17 hrLhs1 hx18 hn18 hrRhs1 hx15_18 hx19 hn19 hst20 hx20 hn20
+    hrPTy2 hx12_20 hx1_20
+
+resume_proof verifier_fuel_step_branch_schemas_soundP_parts := by
   have hm1_20 : py1.val < v20.next.val := Nat.lt_of_lt_of_le hm1_15 ((hx15_18.trans hx19).trans hx20).nextLe
   have hm2_20 : px1.val < v20.next.val := Nat.lt_of_lt_of_le hm2_15 ((hx15_18.trans hx19).trans hx20).nextLe
   have hm3_20 : pp1.val < v20.next.val := Nat.lt_of_lt_of_le hm3 ((hx15_18.trans hx19).trans hx20).nextLe
@@ -4237,12 +4749,15 @@ theorem verifier_fuel_step_branch_schemas_soundP {v w : native.Verifier} {G : Gh
       (by simpa using mf3) hm3_20 hrPTy2
   have hrN3_20 : VRead L v20 S_drop g K₀ ([py1, px1, pp1]) Γ3 nat P.N :=
     hrN20.wkClosed (ps := [py1, px1, pp1]) Γ3 mnd3 (fun q hq => by simp at hq; rcases hq with rfl | rfl | rfl <;> assumption)
-  obtain ⟨G21, hst21, hx21, hn21, hStepFalseBeta⟩ := holds_closedCheckP (Γ := Γ3) (T := P.N)
-    hst20 (hst.vworld_mono hW hx1_20) (by exact htele2) (by exact hrN3_20)
-    (by exact hrLhs1.mono ((hx18.trans hx19).trans hx20)) (by exact hrRhs1.mono (hx19.trans hx20)) l20 hhold2
+  obtain ⟨G21, hst21, hx21, hn21, hStepFalseBeta⟩ := holds_listCheck (Γ := Γ3) (T := P.N)
+    hst20 (hst.vworld_mono hW hx1_20) (by rfl) (by rfl) (htele2) (by exact hrN3_20)
+    (by exact hrLhs1.mono ((hx18.trans hx19).trans hx20)) (by exact hrRhs1.mono (hx19.trans hx20)) l20 hhold2 rfl
   have hx1_21 := hx1_20.trans hx21
   have hn21' : v21.next.val = v.next.val + 10 := by rw [hn21, hn20, hn19, hn18, hn17, hn16, hn15, hn14, hn13, hn12']
   -- Check 3: goCongr (5 holes) via `fuel_step_go_congrP`
+  revert hrN20 hst21 hx21 hStepFalseBeta hx1_21 hn21'
+
+resume_proof verifier_fuel_step_branch_schemas_soundP_parts := by
   obtain ⟨⟨⟨py2, y2⟩, v22⟩, _, hh5, l22, hcall36⟩ := body_bind_legal l21 hcall35
   obtain ⟨⟨⟨phy1, hy1⟩, v23⟩, _, hh6, l23, hcall37⟩ := body_bind_legal l22 hcall36
   obtain ⟨⟨⟨pf1, fuel1⟩, v24⟩, _, hh7, l24, hcall38⟩ := body_bind_legal l23 hcall37
@@ -4253,7 +4768,8 @@ theorem verifier_fuel_step_branch_schemas_soundP {v w : native.Verifier} {G : Gh
   obtain ⟨⟨e1, v29⟩, _, hgo1, l29, hcall43⟩ := body_bind_legal l28 hcall42
   obtain ⟨s4, hs4, hcall44⟩ := body_bind_lift_ok hcall43; simp only [lift] at hs4; cases Result.ok_injective hs4
   obtain ⟨⟨o2, v30⟩, _, hty1, l30, hcall45⟩ := body_bind_legal l29 hcall44
-  cases o2 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall45; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o2
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall45; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨G30, hst30, hx21_30, hn30, hGoCongr⟩ := fuel_step_go_congrP hst21
     (hst.vworld_mono hW hx1_21) (hF.of_vext hx1_21) (hR.of_vext hx1_21)
     (hrN20.mono hx21) (hrOne.mono ((hx3.trans ((hx3_10.trans hx11).trans hx12)).trans (hx12_20.trans hx21)))
@@ -4261,11 +4777,15 @@ theorem verifier_fuel_step_branch_schemas_soundP {v w : native.Verifier} {G : Gh
   have hx1_30 := hx1_21.trans hx21_30
   have hn30' : v30.next.val = v.next.val + 15 := by omega
   -- Check 4: stepCongr (1 hole)
+  revert l30 hcall45 hst30 hx21_30 hGoCongr hx1_30 hn30'
+
+finish_proof verifier_fuel_step_branch_schemas_soundP_parts := by
   obtain ⟨⟨⟨pr, rr⟩, v31⟩, _, hh10, l31, hcall46⟩ := body_bind_legal l30 hcall45
   obtain ⟨⟨e2, v32⟩, _, hst2, l32, hcall47⟩ := body_bind_legal l31 hcall46
   obtain ⟨s5, hs5, hcall48⟩ := body_bind_lift_ok hcall47; simp only [lift] at hs5; cases Result.ok_injective hs5
   obtain ⟨⟨o3, v33⟩, _, hty2, _, hcall49⟩ := body_bind_legal l32 hcall48
-  cases o3 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall49; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o3
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall49; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨fin, _⟩ := body_lift_ok hcall49
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
   obtain ⟨hst31, hx31, -, -, hn31, hrl, hrRR⟩ :=
@@ -4278,10 +4798,38 @@ theorem verifier_fuel_step_branch_schemas_soundP {v w : native.Verifier} {G : Gh
     VTeles.snoc VTeles.nil (by simp) hrl_32 hrN32
   have hrN1_32 : VRead L v32 S_drop g K₀ ([pr]) (tele1 P.N) nat P.N :=
     hrN32.wkClosed _ (List.nodup_singleton _) (by simpa using hrl_32)
-  obtain ⟨G33, hst33, hx33, hn33, hStepCongr⟩ := typed_closedCheckP (Γ := tele1 P.N) (T := P.N)
-    hst32 (hst.vworld_mono hW hx1_32) (by exact htele4) (by exact hrN1_32) (by exact hrE2) l32 hty2
+  obtain ⟨G33, hst33, hx33, hn33, hStepCongr⟩ := typed_listCheck (Γ := tele1 P.N) (T := P.N)
+    hst32 (hst.vworld_mono hW hx1_32) (by rfl) (by rfl) (htele4) (by exact hrN1_32) (by exact hrE2) l32 hty2 rfl
   exact ⟨G33, hst33, hx1_32.trans hx33, by rw [hn33, hn32, hn31, hn30'],
     hStepTrueBeta, hStepFalseBeta, hGoCongr, hStepCongr⟩
+
+/-- Twin `Verifier.fuel_step_branch_schemas` yields `stepTrueBeta`, `stepFalseBeta`, `goCongr`, `stepCongr`. Consumes 16 hole IDs. -/
+theorem verifier_fuel_step_branch_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {f : native.Fuel} {Fh : FuelHeads L.E} {l : native.Logic} {Lh : LogicHeads L.E}
+    {r : native.Recursion} {Rh : RecHeads L.E}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
+    (hF : FuelMatch v S_drop g K₀ L f Fh) (hL : LogicMatch v S_drop g K₀ L l Lh)
+    (hR : RecMatch v S_drop g K₀ L r Rh)
+    (hnext : v.next.val + 16 < 2 ^ 32)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.fuel_step_branch_schemas v f l r).eval
+      (Twin.Body.Kernel.native.Verifier.fuel_step_branch_schemas v f l r).entry q = .ok ((some (), w), rest)) :
+    ∃ G', VState G' Δ w ∧ VExt v w ∧ w.next.val = v.next.val + 16 ∧
+      ClosedCheck L.E ((Fh.stepTele P).snoc (Fh.leApp (Model.Native.v 0) (Model.Native.v 3))) P.N
+        (.app (Fh.onFits P Rh (Model.Native.v 0) (Model.Native.v 1) (Model.Native.v 2) (Model.Native.v 3) (Model.Native.v 4)) (Model.Native.v 5))
+        (Rh.stepApp P (Rh.goApp (Model.Native.v 0) (Model.Native.v 1) (Model.Native.v 2)
+          (ap₂ (Model.Native.w Fh.sub) (Model.Native.v 3) (Model.Native.v 0))
+          (Fh.lemmaApp (Model.Native.v 3) (Model.Native.v 0) (Model.Native.v 2) (Model.Native.v 1) (Model.Native.v 5) (Model.Native.v 4)))) ∧
+      ClosedCheck L.E (tele3 P.N P.N (Lh.not (Fh.leApp (Model.Native.v 0) (Model.Native.v 1)))) P.N
+        (.app (Fh.onShort P Lh Rh (Model.Native.v 0) (Model.Native.v 1)) (Model.Native.v 2)) (Rh.baseApp P (Model.Native.v 1)) ∧
+      ClosedCheck L.E (tele5 P.N (Fh.leApp (P.L 1) (Model.Native.v 0)) P.N P.N (Fh.ltApp P (Model.Native.v 3) (Model.Native.v 2))) P.N
+        (Rh.goApp (Model.Native.v 0) (Model.Native.v 1) (Model.Native.v 2) (Model.Native.v 3) (Model.Native.v 4))
+        (Rh.goApp (Model.Native.v 0) (Model.Native.v 1) (Model.Native.v 2) (Model.Native.v 3) (Model.Native.v 4)) ∧
+      ClosedCheck L.E (tele1 P.N) P.N (Rh.stepApp P (Model.Native.v 0)) (Rh.stepApp P (Model.Native.v 0)) :=
+  verifier_fuel_step_branch_schemas_soundP_parts hst hW hF hL hR hnext legal hcall
 
 /-- Twin `Verifier.fuel_recursion` yields `FuelSchC`, `DiteSchC`, `DecSchC`, and `RecSchC`
 (plus `LogicMatch`, `FuelMatch`, and `Nat.sub`/`Nat.ble` lookup equations). Consumes 81 hole IDs. -/
@@ -4404,8 +4952,7 @@ theorem verifier_fuel_recursion_soundP {v w : native.Verifier} {G : Ghost} {Δ :
     ⟨hUnf, hOnTrueTy, hOnFalseTy, hOnTrueBeta, hOnFalseBeta, hStep, hStepTrueTy, hStepFalseTy,
       hStepTrueBeta, hStepFalseBeta, hGoCongr, hStepCongr⟩⟩
 
-/-- Twin `Verifier.mod_unfold_schemas` yields `zeroUnfold`, `succUnfold`, `diteCongr`. Consumes 5 hole IDs. -/
-theorem verifier_mod_unfold_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+start_proof verifier_mod_unfold_schemas_soundP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {f : native.Fuel} {Fh : FuelHeads L.E} {l : native.Logic} {Lh : LogicHeads L.E}
@@ -4438,7 +4985,8 @@ theorem verifier_mod_unfold_schemas_soundP {v w : native.Verifier} {G : Ghost} {
   obtain ⟨⟨lhs, v4⟩, _, hlhs, l4, hcall⟩ := body_bind_legal l3 hcall
   obtain ⟨s0, hs0, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs0; cases Result.ok_injective hs0
   obtain ⟨⟨o0, v5⟩, _, hhold1, l5, hcall⟩ := body_bind_legal l4 hcall
-  cases o0 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o0
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst1, hx1, hn1, hrN⟩ := v_natP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hnat
   obtain ⟨hst2, hx2, -, -, hn2, hl1, hrY⟩ :=
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := List.nil) (Γ := .nil) (D := P.N) hst1 ⟨List.nodup_nil, by simp⟩ (by rw [hn1]; omega) l1 hh1
@@ -4448,16 +4996,23 @@ theorem verifier_mod_unfold_schemas_soundP {v w : native.Verifier} {G : Ghost} {
   obtain ⟨hst4, hx4, hn4, hrLhs⟩ := v_app2P hst3 (cfootprint_of_vext hfOp hx13) hkOp hOpH hrZ (hrY.mono hx3) l3 hlhs
   have hx14 := hx13.trans hx4
   have hl1_4 : py.val < v4.next.val := Nat.lt_of_lt_of_le hl1 (hx3.trans hx4).nextLe
+  revert nat py v4 l4 v5 hhold1 l5 hn1 hrN hx2 hn2 hx12 hx3 hn3 hrZ hx13 hst4 hx4 hn4 hrLhs hx14 hl1_4
+    hfootDecLe hkeptDecLe hdecLe hfOp hkOp hL hF hfCore hkCore hCoreH
+
+resume_proof verifier_mod_unfold_schemas_soundP_parts := by
   have hrN4 := hrN.mono ((hx2.trans hx3).trans hx4)
   have htele1 : VTeles L v4 S_drop g K₀ ([(py, nat)] : List (U32 × U32)) (tele1 P.N) :=
     VTeles.snoc VTeles.nil (by simp) hl1_4 hrN4
   have hrN1_4 : VRead L v4 S_drop g K₀ ([py]) (tele1 P.N) nat P.N :=
     hrN4.wkClosed _ (List.nodup_singleton _) (by simpa using hl1_4)
-  obtain ⟨G5, hst5, hx5, hn5, hZeroUnf⟩ := holds_closedCheckP (Γ := tele1 P.N) (T := P.N)
-    hst4 (hst.vworld_mono hW hx14) (by exact htele1) (by exact hrN1_4) (by exact hrLhs) (by exact hrZ.mono hx4) l4 hhold1
+  obtain ⟨G5, hst5, hx5, hn5, hZeroUnf⟩ := holds_listCheck (Γ := tele1 P.N) (T := P.N)
+    hst4 (hst.vworld_mono hW hx14) (by rfl) (by rfl) (htele1) (by exact hrN1_4) (by exact hrLhs) (by exact hrZ.mono hx4) l4 hhold1 rfl
   have hx15 := hx14.trans hx5
   have hn5' : v5.next.val = v.next.val + 1 := by rw [hn5, hn4, hn3, hn2, hn1]
   -- Check 2: succUnfold (2 holes)
+  revert hrN4 hst5 hx5 hZeroUnf hx15 hn5'
+
+resume_proof verifier_mod_unfold_schemas_soundP_parts := by
   obtain ⟨⟨⟨pn, n⟩, v6⟩, _, hh2, l6, hcall⟩ := body_bind_legal l5 hcall
   obtain ⟨⟨⟨py1, y1⟩, v7⟩, _, hh3, l7, hcall⟩ := body_bind_legal l6 hcall
   obtain ⟨⟨sn, v8⟩, _, hsn, l8, hcall⟩ := body_bind_legal l7 hcall
@@ -4465,7 +5020,8 @@ theorem verifier_mod_unfold_schemas_soundP {v w : native.Verifier} {G : Ghost} {
   obtain ⟨⟨rhs, v10⟩, _, hmb, l10, hcall⟩ := body_bind_legal l9 hcall
   obtain ⟨s1, hs1, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs1; cases Result.ok_injective hs1
   obtain ⟨⟨o1, v11⟩, _, hhold2, l11, hcall⟩ := body_bind_legal l10 hcall
-  cases o1 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o1
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst6, hx6, -, -, hn6, hm1, hrNvar⟩ :=
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := List.nil) (Γ := .nil) (D := P.N) hst5 ⟨List.nodup_nil, by simp⟩ (by omega) l5 hh2
   obtain ⟨hst7, hx7, -, mf2, hn7, hm2, hrY1⟩ :=
@@ -4491,8 +5047,11 @@ theorem verifier_mod_unfold_schemas_soundP {v w : native.Verifier} {G : Ghost} {
       (by simpa using mf2) hm2_10 (hrN10.wkClosed _ (List.nodup_singleton _) (by simpa using hm1_10))
   have hrN2_10 : VRead L v10 S_drop g K₀ ([pn, py1]) (tele2 P.N P.N) nat P.N :=
     hrN10.wkClosed _ mnd2 (fun q hq => by simp at hq; rcases hq with rfl | rfl <;> assumption)
-  obtain ⟨G11, hst11, hx11, hn11, hSuccUnf⟩ := holds_closedCheckP (Γ := tele2 P.N P.N) (T := P.N)
-    hst10 (hst.vworld_mono hW hx1_10) (by exact htele2) (by exact hrN2_10) (by exact hrLhs1.mono hx10) (by exact hrRhs) l10 hhold2
+  obtain ⟨G11, hst11, hx11, hn11, hSuccUnf⟩ := holds_listCheck (Γ := tele2 P.N P.N) (T := P.N)
+    hst10 (hst.vworld_mono hW hx1_10) (by rfl) (by rfl) (htele2) (by exact hrN2_10) (by exact hrLhs1.mono hx10) (by exact hrRhs) l10 hhold2 rfl
+  revert v11 l11 hn6 hn7 hn8 hn9 hn10 hx1_10 hrN10 hst11 hx11 hn11 hSuccUnf
+
+finish_proof verifier_mod_unfold_schemas_soundP_parts := by
   have hx1_11 := hx1_10.trans hx11
   have hn11' : v11.next.val = v.next.val + 3 := by rw [hn11, hn10, hn9, hn8, hn7, hn6, hn5']
   -- Check 3: diteCongr (2 holes)
@@ -4501,7 +5060,8 @@ theorem verifier_mod_unfold_schemas_soundP {v w : native.Verifier} {G : Ghost} {
   obtain ⟨⟨e, v14⟩, _, hmb2, l14, hcall⟩ := body_bind_legal l13 hcall
   obtain ⟨s2, hs2, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs2; cases Result.ok_injective hs2
   obtain ⟨⟨o2, v15⟩, _, hty, _, hcall⟩ := body_bind_legal l14 hcall
-  cases o2 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o2
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨fin, _⟩ := body_lift_ok hcall
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
   obtain ⟨hst12, hx12, -, -, hn12, hk1, hrX⟩ :=
@@ -4524,13 +5084,41 @@ theorem verifier_mod_unfold_schemas_soundP {v w : native.Verifier} {G : Ghost} {
       (by simpa using kf2) hk2_14 (hrN14.wkClosed _ (List.nodup_singleton _) (by simpa using hk1_14))
   have hrN2_14 : VRead L v14 S_drop g K₀ ([px, py2]) (tele2 P.N P.N) nat P.N :=
     hrN14.wkClosed _ knd2 (fun q hq => by simp at hq; rcases hq with rfl | rfl <;> assumption)
-  obtain ⟨G15, hst15, hx15, hn15, hDiteCongr⟩ := typed_closedCheckP (Γ := tele2 P.N P.N) (T := P.N)
-    hst14 (hst.vworld_mono hW hx1_14) (by exact htele3) (by exact hrN2_14) (by exact hrE) l14 hty
+  obtain ⟨G15, hst15, hx15, hn15, hDiteCongr⟩ := typed_listCheck (Γ := tele2 P.N P.N) (T := P.N)
+    hst14 (hst.vworld_mono hW hx1_14) (by rfl) (by rfl) (htele3) (by exact hrN2_14) (by exact hrE) l14 hty rfl
   exact ⟨G15, hst15, hx1_14.trans hx15, by rw [hn15, hn14, hn13, hn12, hn11'],
     hZeroUnf, hSuccUnf, hDiteCongr⟩
 
-/-- Twin `Verifier.mod_branch_schemas` yields `onTrueType`, `onFalseType`, `onTrueBeta`, `onFalseBeta`. Consumes 10 hole IDs. -/
-theorem verifier_mod_branch_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+/-- Twin `Verifier.mod_unfold_schemas` yields `zeroUnfold`, `succUnfold`, `diteCongr`. Consumes 5 hole IDs. -/
+theorem verifier_mod_unfold_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {f : native.Fuel} {Fh : FuelHeads L.E} {l : native.Logic} {Lh : LogicHeads L.E}
+    {core1 op : U32} {hCore hOp : Expr L.ζ 0 0}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
+    (hF : FuelMatch v S_drop g K₀ L f Fh)
+    (hfootDecLe : CFootprint (maskedNatFree v S_drop) g K₀ f.dec_le) (hkeptDecLe : S_drop f.dec_le = false)
+    (hdecLe : DenotesHead L f.dec_le 0 Fh.decLe)
+    (hL : LogicMatch v S_drop g K₀ L l Lh)
+    (hfCore : CFootprint (maskedNatFree v S_drop) g K₀ core1) (hkCore : S_drop core1 = false)
+    (hCoreH : DenotesHead L core1 0 hCore)
+    (hfOp : CFootprint (maskedNatFree v S_drop) g K₀ op) (hkOp : S_drop op = false)
+    (hOpH : DenotesHead L op 0 hOp)
+    (hnext : v.next.val + 5 < 2 ^ 32)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.mod_unfold_schemas v f l core1 op).eval
+      (Twin.Body.Kernel.native.Verifier.mod_unfold_schemas v f l core1 op).entry q = .ok ((some (), w), rest)) :
+    ∃ G', VState G' Δ w ∧ VExt v w ∧ w.next.val = v.next.val + 5 ∧
+      ClosedCheck L.E (tele1 P.N) P.N (ap₂ (Model.Native.w hOp) P.Z (Model.Native.v 0)) P.Z ∧
+      ClosedCheck L.E (tele2 P.N P.N) P.N (ap₂ (Model.Native.w hOp) (P.S (Model.Native.v 0)) (Model.Native.v 1))
+        (ModHeads.modBranch P Lh Fh hCore (P.S (Model.Native.v 0)) (Model.Native.v 1)) ∧
+      ClosedCheck L.E (tele2 P.N P.N) P.N
+        (ModHeads.modBranch P Lh Fh hCore (Model.Native.v 0) (Model.Native.v 1))
+        (ModHeads.modBranch P Lh Fh hCore (Model.Native.v 0) (Model.Native.v 1)) :=
+  verifier_mod_unfold_schemas_soundP_parts hst hW hF hfootDecLe hkeptDecLe hdecLe hL hfCore hkCore hCoreH hfOp hkOp hOpH hnext legal hcall
+
+start_proof verifier_mod_branch_schemas_soundP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {f : native.Fuel} {Fh : FuelHeads L.E} {l : native.Logic} {Lh : LogicHeads L.E}
@@ -4568,7 +5156,8 @@ theorem verifier_mod_branch_schemas_soundP {v w : native.Verifier} {G : Ghost} {
   obtain ⟨⟨ty, v6⟩, _, harr1, l6, hcall⟩ := body_bind_legal l5 hcall
   obtain ⟨s0, hs0, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs0; cases Result.ok_injective hs0
   obtain ⟨⟨o0, v7⟩, _, hty1, l7, hcall⟩ := body_bind_legal l6 hcall
-  cases o0 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o0
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst1, hx1, hn1, hrN⟩ := v_natP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hnat
   obtain ⟨hst2, hx2, -, -, hn2, hl1, hrX⟩ :=
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := List.nil) (Γ := .nil) (D := P.N) hst1 ⟨List.nodup_nil, by simp⟩ (by rw [hn1]; omega) l1 hh1
@@ -4579,6 +5168,10 @@ theorem verifier_mod_branch_schemas_soundP {v w : native.Verifier} {G : Ghost} {
   have hnd2 : ([px, py] : List U32).Nodup := List.nodup_cons.mpr ⟨by simpa [eq_comm] using hf2, List.nodup_singleton _⟩
   have hrX3 := VRead.wkVar (hrX.mono hx3) hf2 hl2 (tele2 P.N P.N)
   obtain ⟨hst4, hx4, hn4, hrT⟩ := v_mod_fitsP hst3 (hF.of_vext hx13) (cfootprint_of_vext hfCore hx13) hkCore hCoreH hrX3 hrY l3 ht
+  revert nat px py l4 v5 hp l5 v6 harr1 l6 v7 hty1 l7 hn1 hrN hx2 hn2 hx3 hf2 hn3 hl2 hrY hx13 hl1_3 hnd2 hrX3
+    hst4 hx4 hn4 hrT hL hF hfCore hkCore hCoreH
+
+resume_proof verifier_mod_branch_schemas_soundP_parts := by
   obtain ⟨hst5, hx5, hn5, hrP⟩ := v_leP hst4 (hF.of_vext (hx13.trans hx4)) (hrY.mono hx4) (hrX3.mono hx4) l4 hp
   have hx35 := hx4.trans hx5
   have hl1_5 : px.val < v5.next.val := Nat.lt_of_lt_of_le hl1_3 hx35.nextLe
@@ -4593,9 +5186,12 @@ theorem verifier_mod_branch_schemas_soundP {v w : native.Verifier} {G : Ghost} {
   have htele1 : VTeles L v6 S_drop g K₀ ([(px, nat), (py, nat)] : List (U32 × U32)) (tele2 P.N P.N) :=
     VTeles.snoc (VTeles.snoc VTeles.nil (by simp) hl1_6 hrN6)
       (by simpa using hf2) hl2_6 (hrN6.wkClosed _ (List.nodup_singleton _) (by simpa using hl1_6))
-  obtain ⟨G7, hst7, hx7, hn7, hTrueTy⟩ := typed_closedCheckP (Γ := tele2 P.N P.N)
-    hst6 (hst.vworld_mono hW hx16) (by exact htele1) (by exact hrTy) (by exact hrT.mono (hx5.trans hx6)) l6 hty1
+  obtain ⟨G7, hst7, hx7, hn7, hTrueTy⟩ := typed_listCheck (Γ := tele2 P.N P.N)
+    hst6 (hst.vworld_mono hW hx16) (by rfl) (by rfl) (htele1) (by exact hrTy) (by exact hrT.mono (hx5.trans hx6)) l6 hty1 rfl
   have hx17 := hx16.trans hx7
+  revert hn5 hn6 hx16 hrN6 hst7 hx7 hn7 hTrueTy hx17
+
+resume_proof verifier_mod_branch_schemas_soundP_parts := by
   have hn7' : v7.next.val = v.next.val + 2 := by rw [hn7, hn6, hn5, hn4, hn3, hn2, hn1]
   -- Check 2: onFalseType (2 holes)
   obtain ⟨⟨⟨px1, x1⟩, v8⟩, _, hh3, l8, hcall⟩ := body_bind_legal l7 hcall
@@ -4606,7 +5202,8 @@ theorem verifier_mod_branch_schemas_soundP {v w : native.Verifier} {G : Ghost} {
   obtain ⟨⟨ty1, v13⟩, _, harr2, l13, hcall⟩ := body_bind_legal l12 hcall
   obtain ⟨s1, hs1, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs1; cases Result.ok_injective hs1
   obtain ⟨⟨o1, v14⟩, _, hty2, l14, hcall⟩ := body_bind_legal l13 hcall
-  cases o1 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o1
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst8, hx8, -, -, hn8, hm1, hrX1⟩ :=
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := List.nil) (Γ := .nil) (D := P.N) hst7 ⟨List.nodup_nil, by simp⟩ (by omega) l7 hh3
   obtain ⟨hst9, hx9, -, mf2, hn9, hm2, hrY1⟩ :=
@@ -4631,8 +5228,11 @@ theorem verifier_mod_branch_schemas_soundP {v w : native.Verifier} {G : Ghost} {
   have htele2 : VTeles L v13 S_drop g K₀ ([(px1, nat), (py1, nat)] : List (U32 × U32)) (tele2 P.N P.N) :=
     VTeles.snoc (VTeles.snoc VTeles.nil (by simp) hm1_13 hrN13)
       (by simpa using mf2) hm2_13 (hrN13.wkClosed _ (List.nodup_singleton _) (by simpa using hm1_13))
-  obtain ⟨G14, hst14, hx14, hn14, hFalseTy⟩ := typed_closedCheckP (Γ := tele2 P.N P.N)
-    hst13 (hst.vworld_mono hW hx1_13) (by exact htele2) (by exact hrTy1) (by exact hrE.mono ((hx11.trans hx12).trans hx13)) l13 hty2
+  obtain ⟨G14, hst14, hx14, hn14, hFalseTy⟩ := typed_listCheck (Γ := tele2 P.N P.N)
+    hst13 (hst.vworld_mono hW hx1_13) (by rfl) (by rfl) (htele2) (by exact hrTy1) (by exact hrE.mono ((hx11.trans hx12).trans hx13)) l13 hty2 rfl
+  revert hn7' v14 l14 hn8 hn9 hx19 hn10 hn11 hn12 hn13 hx1_13 hrN13 hst14 hx14 hn14 hFalseTy
+
+resume_proof verifier_mod_branch_schemas_soundP_parts := by
   have hx1_14 := hx1_13.trans hx14
   have hn14' : v14.next.val = v.next.val + 4 := by rw [hn14, hn13, hn12, hn11, hn10, hn9, hn8, hn7']
   -- Check 3: onTrueBeta (3 holes)
@@ -4644,9 +5244,14 @@ theorem verifier_mod_branch_schemas_soundP {v w : native.Verifier} {G : Ghost} {
   obtain ⟨⟨lhs, v19⟩, _, hlhs, l19, hcall⟩ := body_bind_legal l18 hcall
   obtain ⟨⟨rhs, v20⟩, _, hrhs, l20, hcall⟩ := body_bind_legal l19 hcall
   obtain ⟨⟨p_ty, v21⟩, _, hpty, l21, hcall⟩ := body_bind_legal l20 hcall
+  revert hx1_14 hn14' px2 x2 hh5 l15 py2 y2 v16 hh6 l16 pp p2 v17 hh7 l17 ht1 l18 hlhs l19 hrhs l20 p_ty v21
+    hpty l21
+
+resume_proof verifier_mod_branch_schemas_soundP_parts := by
   obtain ⟨s3, hs3, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs3; cases Result.ok_injective hs3
   obtain ⟨⟨o2, v22⟩, _, hhold1, l22, hcall⟩ := body_bind_legal l21 hcall
-  cases o2 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o2
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst15, hx15, -, -, hn15, hk1, hrX2⟩ :=
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := List.nil) (Γ := .nil) (D := P.N) hst14 ⟨List.nodup_nil, by simp⟩ (by omega) l14 hh5
   obtain ⟨hst16, hx16, -, kf2, hn16, hk2, hrY2⟩ :=
@@ -4670,6 +5275,10 @@ theorem verifier_mod_branch_schemas_soundP {v w : native.Verifier} {G : Ghost} {
   have hrY2_3 : VRead L v17 S_drop g K₀ ([px2, py2, pp]) Γ3a y2 (Model.Native.v (k := 3) 1) :=
     VRead.wkVar (hrY2.mono hx17) kf3 hk3 Γ3a
   have hrP2_3 : VRead L v17 S_drop g K₀ ([px2, py2, pp]) Γ3a p2 (Model.Native.v (k := 3) 2) := hrP2
+  revert v22 hhold1 l22 hx15 hn15 hx16 kf2 hn16 hrY2 hst17 hx17 kf3 hn17 hk3 hx1_17 hk1_17 hk2_17 knd3 hrX2_2
+    hrX2_3 hrY2_3 hrP2_3
+
+resume_proof verifier_mod_branch_schemas_soundP_parts := by
   obtain ⟨hst18, hx18, hn18, hrT1⟩ := v_mod_fitsP hst17 (hF.of_vext hx1_17) (cfootprint_of_vext hfCore hx1_17) hkCore hCoreH hrX2_3 hrY2_3 l17 ht1
   obtain ⟨hst19, hx19, hn19, hrLhs⟩ := v_app1P hst18 hrT1 (hrP2_3.mono hx18) l18 hlhs
   have hx17_19 := hx18.trans hx19
@@ -4691,12 +5300,15 @@ theorem verifier_mod_branch_schemas_soundP {v w : native.Verifier} {G : Ghost} {
       (by simpa using kf3) hk3_21 hrPTy
   have hrN3_21 : VRead L v21 S_drop g K₀ ([px2, py2, pp]) Γ3a nat P.N :=
     hrN21.wkClosed (ps := [px2, py2, pp]) Γ3a knd3 (fun q hq => by simp at hq; rcases hq with rfl | rfl | rfl <;> assumption)
-  obtain ⟨G22, hst22, hx22, hn22, hTrueBeta⟩ := holds_closedCheckP (Γ := Γ3a) (T := P.N)
-    hst21 (hst.vworld_mono hW hx1_21) (by exact htele3) (by exact hrN3_21) (by exact hrLhs.mono (hx20.trans hx21)) (by exact hrRhs.mono hx21) l21 hhold1
+  obtain ⟨G22, hst22, hx22, hn22, hTrueBeta⟩ := holds_listCheck (Γ := Γ3a) (T := P.N)
+    hst21 (hst.vworld_mono hW hx1_21) (by rfl) (by rfl) (htele3) (by exact hrN3_21) (by exact hrLhs.mono (hx20.trans hx21)) (by exact hrRhs.mono hx21) l21 hhold1 rfl
   have hx1_22 := hx1_21.trans hx22
   have hn22' : v22.next.val = v.next.val + 7 := by rw [hn22, hn21, hn20, hn19, hn18, hn17, hn16, hn15, hn14']
   -- Check 4: onFalseBeta (3 holes)
   obtain ⟨⟨⟨px3, x3⟩, v23⟩, _, hh8, l23, hcall⟩ := body_bind_legal l22 hcall
+  revert hrN21 hst22 hx22 hTrueBeta hx1_22 hn22' px3 x3 hh8 l23
+
+resume_proof verifier_mod_branch_schemas_soundP_parts := by
   obtain ⟨⟨⟨py3, y3⟩, v24⟩, _, hh9, l24, hcall⟩ := body_bind_legal l23 hcall
   obtain ⟨⟨⟨pp1, p3⟩, v25⟩, _, hh10, l25, hcall⟩ := body_bind_legal l24 hcall
   obtain ⟨⟨e1, v26⟩, _, he1, l26, hcall⟩ := body_bind_legal l25 hcall
@@ -4706,7 +5318,8 @@ theorem verifier_mod_branch_schemas_soundP {v w : native.Verifier} {G : Ghost} {
   obtain ⟨⟨p_ty2, v29⟩, _, hpty2, l29, hcall⟩ := body_bind_legal l28 hcall
   obtain ⟨s5, hs5, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs5; cases Result.ok_injective hs5
   obtain ⟨⟨o3, v30⟩, _, hhold2, _, hcall⟩ := body_bind_legal l29 hcall
-  cases o3 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some _ =>
+  cases o3
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨fin, _⟩ := body_lift_ok hcall
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
   obtain ⟨hst23, hx23, -, -, hn23, hj1, hrX3⟩ :=
@@ -4731,6 +5344,10 @@ theorem verifier_mod_branch_schemas_soundP {v w : native.Verifier} {G : Ghost} {
     VRead.wkVar hrX3_2 jf3 hj3 Γ3b
   have hrY3_3 : VRead L v25 S_drop g K₀ ([px3, py3, pp1]) Γ3b y3 (Model.Native.v (k := 3) 1) :=
     VRead.wkVar (hrY3.mono hx25) jf3 hj3 Γ3b
+  revert py3 pp1 p3 v25 l25 he1 l26 hlhs1 l27 hpty1 l28 p_ty2 v29 hpty2 l29 hhold2 hx23 hn23 hx24 jf2 hn24
+    hrY3 hst25 hx25 jf3 hn25 hj3 hrP3 hx1_25 hj1_25 hj2_25 jnd3 hrX3_2 hrX3_3 hrY3_3
+
+finish_proof verifier_mod_branch_schemas_soundP_parts := by
   have hrP3_3 : VRead L v25 S_drop g K₀ ([px3, py3, pp1]) Γ3b p3 (Model.Native.v (k := 3) 2) := hrP3
   obtain ⟨hst26, hx26, hn26, hrE1⟩ := v_mod_shortP hst25 (hL.of_vext hx1_25) (hF.of_vext hx1_25) hrX3_3 hrY3_3 l25 he1
   obtain ⟨hst27, hx27, hn27, hrLhs1⟩ := v_app1P hst26 hrE1 (hrP3_3.mono hx26) l26 hlhs1
@@ -4751,11 +5368,42 @@ theorem verifier_mod_branch_schemas_soundP {v w : native.Verifier} {G : Ghost} {
       (by simpa using jf3) hj3_29 hrPTy2
   have hrN3_29 : VRead L v29 S_drop g K₀ ([px3, py3, pp1]) Γ3b nat P.N :=
     hrN29.wkClosed (ps := [px3, py3, pp1]) Γ3b jnd3 (fun q hq => by simp at hq; rcases hq with rfl | rfl | rfl <;> assumption)
-  obtain ⟨G30, hst30, hx30, hn30, hFalseBeta⟩ := holds_closedCheckP (Γ := Γ3b) (T := P.N)
-    hst29 (hst.vworld_mono hW hx1_29) (by exact htele4) (by exact hrN3_29)
-    (by exact hrLhs1.mono (hx28.trans hx29)) (by exact hrX3_3.mono hx25_29) l29 hhold2
+  obtain ⟨G30, hst30, hx30, hn30, hFalseBeta⟩ := holds_listCheck (Γ := Γ3b) (T := P.N)
+    hst29 (hst.vworld_mono hW hx1_29) (by rfl) (by rfl) (htele4) (by exact hrN3_29)
+    (by exact hrLhs1.mono (hx28.trans hx29)) (by exact hrX3_3.mono hx25_29) l29 hhold2 rfl
   exact ⟨G30, hst30, hx1_29.trans hx30, by rw [hn30, hn29, hn28, hn27, hn26, hn25, hn24, hn23, hn22'],
     hTrueTy, hFalseTy, hTrueBeta, hFalseBeta⟩
+
+/-- Twin `Verifier.mod_branch_schemas` yields `onTrueType`, `onFalseType`, `onTrueBeta`, `onFalseBeta`. Consumes 10 hole IDs. -/
+theorem verifier_mod_branch_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {f : native.Fuel} {Fh : FuelHeads L.E} {l : native.Logic} {Lh : LogicHeads L.E}
+    {core1 : U32} {hCore : Expr L.ζ 0 0}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
+    (hF : FuelMatch v S_drop g K₀ L f Fh)
+    (hL : LogicMatch v S_drop g K₀ L l Lh)
+    (hfCore : CFootprint (maskedNatFree v S_drop) g K₀ core1) (hkCore : S_drop core1 = false)
+    (hCoreH : DenotesHead L core1 0 hCore)
+    (hnext : v.next.val + 10 < 2 ^ 32)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.mod_branch_schemas v f l core1).eval
+      (Twin.Body.Kernel.native.Verifier.mod_branch_schemas v f l core1).entry q = .ok ((some (), w), rest)) :
+    ∃ G', VState G' Δ w ∧ VExt v w ∧ w.next.val = v.next.val + 10 ∧
+      ClosedCheck L.E (tele2 P.N P.N) (arrow (Fh.leApp (Model.Native.v 1) (Model.Native.v 0)) P.N)
+        (ModHeads.modFits Fh hCore (Model.Native.v 0) (Model.Native.v 1))
+        (ModHeads.modFits Fh hCore (Model.Native.v 0) (Model.Native.v 1)) ∧
+      ClosedCheck L.E (tele2 P.N P.N) (arrow (Lh.not (Fh.leApp (Model.Native.v 1) (Model.Native.v 0))) P.N)
+        (ModHeads.modShort Lh Fh (Model.Native.v 0) (Model.Native.v 1))
+        (ModHeads.modShort Lh Fh (Model.Native.v 0) (Model.Native.v 1)) ∧
+      ClosedCheck L.E (tele3 P.N P.N (Fh.leApp (Model.Native.v 1) (Model.Native.v 0))) P.N
+        (.app (ModHeads.modFits Fh hCore (Model.Native.v 0) (Model.Native.v 1)) (Model.Native.v 2))
+        (ap₂ (Model.Native.w hCore) (Model.Native.v 0) (Model.Native.v 1)) ∧
+      ClosedCheck L.E (tele3 P.N P.N (Lh.not (Fh.leApp (Model.Native.v 1) (Model.Native.v 0)))) P.N
+        (.app (ModHeads.modShort Lh Fh (Model.Native.v 0) (Model.Native.v 1)) (Model.Native.v 2))
+        (Model.Native.v 0) :=
+  verifier_mod_branch_schemas_soundP_parts hst hW hF hL hfCore hkCore hCoreH hnext legal hcall
 
 /-- Twin `Verifier.modulo` yields `FuelSchC`, `DiteSchC`, `DecSchC`, `RecSchC`, and `ModSchC`. Consumes 98 hole IDs. -/
 theorem verifier_modulo_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}

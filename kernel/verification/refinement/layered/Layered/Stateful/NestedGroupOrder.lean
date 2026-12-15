@@ -348,7 +348,8 @@ private theorem group_scan_ctor (n : inductive.Nested) (input : parse.Input)
     | (apply ih _ _ _ _ _ _ _ _ run
        apply groupCounters_add counters
        all_goals first | assumption | exact Result.ok_injective (by assumption))
-    | (cases Result.ok_injective run; all_goals exact counters)
+    | cases Result.ok_injective run
+  exact counters
 
 private theorem group_order_emit (n : inductive.Nested) (input : parse.Input) (ngroups : Usize)
     (groupOf : GroupIndexMap) (ordinary : alloc.vec.Vec Bool) (ownPrefix : Bool) (g : Usize)
@@ -380,10 +381,9 @@ private theorem group_order_ctors (ngroups : Usize) (groupOf : GroupIndexMap)
   cases next with
   | none =>
     unwind run
-    all_goals
-      cases Result.ok_injective run
-      all_goals exact (group_order_emit n input ngroups groupOf ordinary ownPrefix g waiting users counters
-        (by assumption) (by assumption))
+    all_goals cases Result.ok_injective run
+    exact (group_order_emit n input ngroups groupOf ordinary ownPrefix g waiting users counters
+      (by assumption) (by assumption))
   | some ctor =>
     unwind run
     all_goals try subst_vars

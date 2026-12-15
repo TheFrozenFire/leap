@@ -670,20 +670,6 @@ theorem MNeverOk.result_cases {I : Type} {In Out : I → Type}
   | Ok a => exact hf a
   | Err b => exact hg b
 
-theorem NeverOk.ok_err {α β : Type} (e : β) :
-    NeverOk (Body.lift (σ := pureSignature) (ok (core.result.Result.Err (T := α) e))) resOk := by
-  intro _ _ _ hev
-  obtain ⟨hv, _⟩ := FinePages.glift_ok hev
-  cases Result.ok_injective hv
-  exact id
-
-theorem NeverOk.ok_err_prod {α β γ : Type} (e : β) (w : γ) :
-    NeverOk (Body.lift (σ := pureSignature) (ok (core.result.Result.Err (T := α) e, w))) (fun r => resOk r.1) := by
-  intro _ _ _ hev
-  obtain ⟨hv, _⟩ := FinePages.glift_ok hev
-  cases Result.ok_injective hv
-  exact id
-
 end Leap.Host.FilePublication
 
 namespace Leap.Host.FilePublication
@@ -741,29 +727,6 @@ theorem MNeverOk.sum_cases_of_not_ok_inr {I : Type} {In Out : I → Type}
     (hs : ¬ Sum.casesOn (motive := fun _ => Prop) s (fun _ => True) (fun r => resOk r.1))
     (hg : ∀ r, ¬ resOk r.1 → MNeverOk spec (g r) Q) :
     MNeverOk spec (Sum.casesOn (motive := fun _ => MBody pureSignature I In Out γ') s f g) Q := by
-  cases s with
-  | inl _ => exact absurd trivial hs
-  | inr r => exact hg r hs
-
-
-theorem notOk_sum_cases_inl {α β δ γ γ' : Type}
-    {s : (core.result.Result α β × δ) ⊕ γ}
-    {f : core.result.Result α β × δ → Result γ'}
-    {g : γ → Result γ'} {Q : γ' → Prop}
-    (hs : ¬ Sum.casesOn (motive := fun _ => Prop) s (fun r => resOk r.1) (fun _ => True))
-    (hf : ∀ r, ¬ resOk r.1 → ∀ a, f r = ok a → ¬ Q a) :
-    ∀ a, (Sum.casesOn (motive := fun _ => Result γ') s f g) = ok a → ¬ Q a := by
-  cases s with
-  | inl r => exact hf r hs
-  | inr _ => exact absurd trivial hs
-
-theorem notOk_sum_cases_inr {α β δ γ γ' : Type}
-    {s : γ ⊕ (core.result.Result α β × δ)}
-    {f : γ → Result γ'}
-    {g : core.result.Result α β × δ → Result γ'} {Q : γ' → Prop}
-    (hs : ¬ Sum.casesOn (motive := fun _ => Prop) s (fun _ => True) (fun r => resOk r.1))
-    (hg : ∀ r, ¬ resOk r.1 → ∀ a, g r = ok a → ¬ Q a) :
-    ∀ a, (Sum.casesOn (motive := fun _ => Result γ') s f g) = ok a → ¬ Q a := by
   cases s with
   | inl _ => exact absurd trivial hs
   | inr r => exact hg r hs
