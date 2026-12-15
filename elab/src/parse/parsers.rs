@@ -901,8 +901,8 @@ impl Parsers {
 
     /// The scope a file importing `imports` starts from: the builtin state and the global entries of the
     /// modules it sees, in import order, with their scoped entries ready to activate.
-    pub fn scope(&mut self, src: &mut Src, export: &Export, imports: &[Import]) -> Scope {
-        let order = export.parser_sources(imports);
+    pub fn scope(&mut self, src: &mut Src, export: &Export, imports: &[Import], is_module: bool) -> Scope {
+        let order = export.parser_sources(imports, is_module);
         let split = order.iter().position(|m| !self.bases_dependency(m)).unwrap_or(order.len());
         let prefix: Vec<String> = order[..split].iter().map(|m| m.to_string()).collect();
         if self.lane_mode {

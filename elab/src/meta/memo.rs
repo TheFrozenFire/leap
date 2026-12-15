@@ -165,6 +165,11 @@ impl<V: Copy + Default> IdMemo<V> {
     }
 }
 
+/// High bit of `ImvSlot::uep`: the memoized instantiation required pass 2 (delayed-assignment resolution),
+/// so pass 1 must not reuse it as a direct-only normalization.
+const IMV_DELAYED_BIT: u32 = 1 << 31;
+const IMV_UEP_MASK: u32 = IMV_DELAYED_BIT - 1;
+
 /// A compact 16-byte entry of [`ImvMemo`]: `ep < min_ep` marks an empty slot.
 #[derive(Clone, Copy, Default)]
 struct ImvSlot {
@@ -255,7 +260,7 @@ impl ImvMemo {
         (k.wrapping_mul(0x9E37_79B9) >> self.shift) as usize
     }
     #[inline]
-    pub(crate) fn get(&self, k: u32) -> Option<(u32, u64, u64)> {
+    pub(crate) fn get(&self, k: u32) -> Option<(u32, u64, u64, bool)> {
         if self.slots.is_empty() {
             return None;
         }
@@ -265,12 +270,17 @@ impl ImvMemo {
             return None;
         }
         if s.k == k {
-            return Some((s.v, self.base_ep + s.ep as u64, self.base_uep + s.uep as u64));
+            return Some((
+                s.v,
+                self.base_ep + s.ep as u64,
+                self.base_uep + (s.uep & IMV_UEP_MASK) as u64,
+                (s.uep & IMV_DELAYED_BIT) != 0,
+            ));
         }
         self.get_after(i, k)
     }
     #[inline(never)]
-    fn get_after(&self, mut i: usize, k: u32) -> Option<(u32, u64, u64)> {
+    fn get_after(&self, mut i: usize, k: u32) -> Option<(u32, u64, u64, bool)> {
         let mask = self.slots.len() - 1;
         let min_ep = self.min_ep;
         loop {
@@ -280,7 +290,12 @@ impl ImvMemo {
                 return None;
             }
             if s.k == k {
-                return Some((s.v, self.base_ep + s.ep as u64, self.base_uep + s.uep as u64));
+                return Some((
+                    s.v,
+                    self.base_ep + s.ep as u64,
+                    self.base_uep + (s.uep & IMV_UEP_MASK) as u64,
+                    (s.uep & IMV_DELAYED_BIT) != 0,
+                ));
             }
         }
     }
@@ -296,24 +311,24 @@ impl ImvMemo {
         self.max_ep = 0;
     }
     #[inline]
-    pub(crate) fn put(&mut self, k: u32, v: u32, assign_epoch: u64, undo_epoch: u64) {
+    pub(crate) fn put(&mut self, k: u32, v: u32, assign_epoch: u64, undo_epoch: u64, used_delayed: bool) {
         let Some(ep_off) = assign_epoch.checked_sub(self.base_ep) else {
             self.reset_base(assign_epoch, undo_epoch);
-            return self.put(k, v, assign_epoch, undo_epoch);
+            return self.put(k, v, assign_epoch, undo_epoch, used_delayed);
         };
         let Some(uep_off) = undo_epoch.checked_sub(self.base_uep) else {
             self.reset_base(assign_epoch, undo_epoch);
-            return self.put(k, v, assign_epoch, undo_epoch);
+            return self.put(k, v, assign_epoch, undo_epoch, used_delayed);
         };
-        if ep_off < self.min_ep as u64 || ep_off >= u32::MAX as u64 || uep_off >= u32::MAX as u64 {
+        if ep_off < self.min_ep as u64 || ep_off >= u32::MAX as u64 || uep_off >= IMV_DELAYED_BIT as u64 {
             self.reset_base(assign_epoch, undo_epoch);
-            return self.put(k, v, assign_epoch, undo_epoch);
+            return self.put(k, v, assign_epoch, undo_epoch, used_delayed);
         }
         if self.slots.is_empty() {
             self.alloc_slots(IMV_MIN_BITS);
         }
         let ep = ep_off as u32;
-        let uep = uep_off as u32;
+        let uep = (uep_off as u32) | if used_delayed { IMV_DELAYED_BIT } else { 0 };
         let i = self.slot(k);
         let s = self.slots[i];
         if s.ep < self.min_ep {
@@ -436,24 +451,24 @@ mod tests {
     fn imv_memo_keeps_clears_and_bounds() {
         let mut m = ImvMemo::new();
         for k in 0..500u32 {
-            m.put(k * 7, k + 1, 10, 3);
+            m.put(k * 7, k + 1, 10, 3, k % 2 == 1);
         }
-        assert!((0..500u32).all(|k| m.get(k * 7) == Some((k + 1, 10, 3))));
+        assert!((0..500u32).all(|k| m.get(k * 7) == Some((k + 1, 10, 3, k % 2 == 1))));
         let ptr = m.slots_ptr();
         m.clear(11, 4);
         assert_eq!(m.slots_ptr(), ptr);
         assert_eq!(m.get(0), None);
-        m.put(0, 99, 11, 4);
-        assert_eq!(m.get(0), Some((99, 11, 4)));
+        m.put(0, 99, 11, 4, true);
+        assert_eq!(m.get(0), Some((99, 11, 4, true)));
         // Same-epoch clear falls back to zeroing slots.
         m.clear(11, 4);
         assert_eq!(m.get(0), None);
         for k in 0..MAX_ENTRIES as u32 {
-            m.put(k, k, 12, 4);
+            m.put(k, k, 12, 4, false);
         }
-        assert_eq!(m.get(0), Some((0, 12, 4)));
-        m.put(u32::MAX, 42, 12, 4);
-        assert_eq!((m.get(0), m.get(u32::MAX)), (None, Some((42, 12, 4))));
+        assert_eq!(m.get(0), Some((0, 12, 4, false)));
+        m.put(u32::MAX, 42, 12, 4, true);
+        assert_eq!((m.get(0), m.get(u32::MAX)), (None, Some((42, 12, 4, true))));
         assert_eq!(m.slots.len(), 2 * MAX_ENTRIES);
         m.clear(13, 5);
         assert_eq!(m.slots.len(), 0);
