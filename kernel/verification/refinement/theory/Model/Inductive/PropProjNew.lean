@@ -8250,8 +8250,7 @@ private theorem blockOf_supportConvT_mentions (P : Pred) (b : BlockDecl) (syn : 
     let incl : Ren (bev.fe.np + L.length) (bev.fe.np + g.val) :=
       supportInclPrefix bev.fe.np g'.val L.length g'.val L (Nat.le_refl _) (fun i _ => (L.get i).isLt)
     let perm := (blockDecor P b syn bev).ctorPerm (.inl s) c
-    ∀ (q' : Nat) (hq' : q' < (perm.toMeta g).val)
-      (hqNf : q' < (blockSig P b syn bev).allCtorNfields (.inl s) c),
+    ∀ (q' : Nat) (hq' : q' < (perm.toMeta g).val),
       (((E₁.get .here).block.params ++ posFields E₁ .here (.inl s) c).entry
         (p := bev.fe.np + (perm.toMeta g).val) (Nat.zero_le _)
         (by have hnp : (blockSig P b syn bev).nparams = bev.fe.np := rfl; have := (perm.toMeta g).isLt; omega)).mentions
@@ -8264,7 +8263,7 @@ private theorem blockOf_supportConvT_mentions (P : Pred) (b : BlockDecl) (syn : 
       ∃ v : Var (bev.fe.np + L.length),
         (incl v).val = bev.fe.np + (perm.toLean ⟨q', by have := (perm.toMeta g).isLt; omega⟩).val ∧
         τ ⟨bev.fe.np + q', by dsimp only [perm] at hq'; omega⟩ = .var v := by
-  intro I E₁ ev g' L incl perm q' hq' hqNf hmen
+  intro I E₁ ev g' L incl perm q' hq' hmen
   let emb := Ren.comp (Fin.castLE (ordBefore_le_toMeta P b syn bev s c g'))
     (supportOrdEmb P b syn bev s c g' L.length)
   rw [support_posEntry_eq P b syn bev s c hq g'] at hmen
@@ -8440,7 +8439,7 @@ theorem blockOf_supportConvT (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev 
   · exact supportTeleW_get_subst_incl P b syn bev s c hq g
   · exact blockOf_supportConvT_entry P b syn bev s c hq g
   · intro v hv; dsimp only [τ]; rw [dite_eq_left_of_eq_true (eq_true hv)]
-  · exact blockOf_supportConvT_mentions P b syn bev hlay s c hq g τ hτEmb
+  · exact fun q' hq' _ => blockOf_supportConvT_mentions P b syn bev hlay s c hq g τ hτEmb q' hq'
   · exact blockOf_supportConvT_conv P b syn bev hlay s c hq g τ hτEmb
 
 private theorem blockOf_writtenCtorTeleT_shape (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
