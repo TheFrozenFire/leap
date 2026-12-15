@@ -1186,7 +1186,7 @@ private theorem declaration_resolving_spec {s : parse.Input} {rows : U32 → Opt
     · cases Result.ok_injective h; exact ⟨⟨rfl, rfl, rfl⟩, hinv2⟩
   | Axiom | Opaque =>
     rw [hk] at h
-    try dsimp only at h
+    dsimp only at h
     cases Result.ok_injective h
     exact ⟨⟨rfl, rfl, rfl⟩, hinv1⟩
 
