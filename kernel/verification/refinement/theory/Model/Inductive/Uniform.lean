@@ -1501,8 +1501,8 @@ private theorem uniformOccs_primMap_occ_body
     {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {bev : BlockEv P b syn}
     (s : Fin b.types.length)
     (hΓall : (P.E.snoc (.inductive (blockOf P b syn bev)))[
-      (blockOf P b syn bev).params.map (.step .refl) ++
-      ((blockOf P b syn bev).indices s).map (.step .refl)] ⊢[.noRec] ok) :
+      (blockOf P b syn bev).params.map (.step .refl : P.ζ ⟶ P.ζ.snoc (.inductive (blockSig P b syn bev))) ++
+      ((blockOf P b syn bev).indices s).map (.step .refl : P.ζ ⟶ P.ζ.snoc (.inductive (blockSig P b syn bev)))] ⊢[.noRec] ok) :
     let I := blockOf P b syn bev
     let ι := blockSig P b syn bev
     (P.E.snoc (.inductive I))[(I.params.map (.step .refl : P.ζ ⟶ P.ζ.snoc (.inductive ι))) ++
