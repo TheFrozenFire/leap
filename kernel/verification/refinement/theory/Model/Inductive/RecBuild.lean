@@ -3946,18 +3946,6 @@ theorem ren_liftN_natAdd_rb {a b : Nat} (ρ : Ren a b) :
       have h2 : Fin.natAdd b w.castSucc = (Fin.natAdd b w).castSucc := Fin.ext (by simp)
       rw [h1, h2, Ren.lift_castSucc, ren_liftN_natAdd_rb ρ k w]
 
-theorem ren_liftN_comp_rb {a b c : Nat} (ρ₂ : Ren b c) (ρ₁ : Ren a b) :
-    ∀ (k : Nat), (ρ₂.comp ρ₁).liftN k = (ρ₂.liftN k).comp (ρ₁.liftN k)
-  | 0 => rfl
-  | k + 1 => by
-    funext v
-    rw [Ren.liftN, Ren.liftN, Ren.liftN]
-    cases v using Fin.lastCases with
-    | last => simp [Ren.comp]
-    | cast w =>
-      simp only [Ren.comp, Ren.lift_castSucc]
-      exact congrArg Fin.castSucc (congrFun (ren_liftN_comp_rb ρ₂ ρ₁ k) w)
-
 private theorem ctx_renameN_renameN_rb {ζ : Sigs} {ℓ a b c k : Nat}
     (ρ₁ : Ren a b) (ρ₂ : Ren b c) (Δ : Ctx ζ ℓ a (a + k)) :
     Ctx.renameN ρ₂ (Ctx.renameN ρ₁ Δ) = Ctx.renameN (ρ₂.comp ρ₁) Δ := by
@@ -3966,7 +3954,7 @@ private theorem ctx_renameN_renameN_rb {ζ : Sigs} {ℓ a b c k : Nat}
   | snoc m Δ' A ih =>
     change (Ctx.renameN ρ₂ (Ctx.renameN ρ₁ Δ')).snoc ((A.rename (ρ₁.liftN m)).rename (ρ₂.liftN m)) =
       (Ctx.renameN (ρ₂.comp ρ₁) Δ').snoc (A.rename ((ρ₂.comp ρ₁).liftN m))
-    rw [ih, Expr.rename_rename, ren_liftN_comp_rb]
+    rw [ih, Expr.rename_rename, Ren.liftN_comp]
 
 private theorem ctx_renameN_instL_rb {ζ : Sigs} {ℓ ℓ' a b k : Nat}
     (ρ : Ren a b) (ls : Param ℓ → Level ℓ') (Δ : Ctx ζ ℓ a (a + k)) :
@@ -4638,7 +4626,7 @@ resume_proof restore_ih_tele_and_indices_parts := by
         (r_pub.liftN m₂).comp ((Fin.cast (congrArg (ι.nparams + arity + ·) hm)).comp (wkG.liftN m₁)) =
         (r_g.liftN m₂).comp (Fin.cast (congrArg (bev.fe.np + g.val + ·) hm)) := by
       intro _ _ hm; subst hm
-      exact (ren_liftN_comp_rb r_pub wkG _).symm
+      exact (Ren.liftN_comp r_pub wkG _).symm
     exact hgo6 hrecArityEq
   clear * - hLhsEq hcl_i ht_i hrd_i_ren hconv_i_ren hStageIdx hSubPubLift hlsEq hpsEq hfdsEq hrecFdsEq
     hCE_toStage hE₁ hΓΔargsWF wkG

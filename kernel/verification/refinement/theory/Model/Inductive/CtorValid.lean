@@ -4802,7 +4802,7 @@ private theorem specOrigin_of_dexprUnif
       obtain ⟨u1, ⟨⟨u', r⟩, huc, rfl⟩, rest', hrest', rfl⟩ := hls'
       refine .cons ?_ (ih rest' hrest')
       intro φ
-      have heq := univCopy_lvlEq hndK hlenK.symm huc φ
+      have heq := univCopy_lvlEq hlenK.symm huc φ
       rw [hus]; exact heq.symm
   | app _ _ ihf iha =>
     simp only [DExpr.copyLevels, Bind.bind, Option.bind_eq_some_iff, Option.some.injEq] at hcopy
@@ -4910,7 +4910,7 @@ private theorem specOrigin_of_dexprUnif
     obtain ⟨⟨u', r⟩, huc, rfl⟩ := hcopy
     simp only [DExpr.instTerms, dexprToOpen, OpenTerm.ofDExpr, openAtDepth, OpenTermH.mapVars]
     refine .sort fun φ => ?_
-    have heq := univCopy_lvlEq hndK hlenK.symm huc φ
+    have heq := univCopy_lvlEq hlenK.symm huc φ
     rw [hus]; exact heq.symm
   | natLit _ =>
     simp only [DExpr.copyLevels, Option.some.injEq] at hcopy; subst hcopy; exact .natLit
