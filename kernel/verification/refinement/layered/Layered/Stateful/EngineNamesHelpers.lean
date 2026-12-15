@@ -4,7 +4,6 @@ import Layered.Check.Iter
 /-! Name frames for diagnostic, rollback, and sparse-environment helpers. -/
 
 set_option autoImplicit false
-set_option maxRecDepth 20000
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
 open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Fixpoint

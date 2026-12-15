@@ -13,7 +13,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Layered.Check
 
 set_option autoImplicit false
-set_option maxRecDepth 20000
 
 namespace Layered.Stateful
 
