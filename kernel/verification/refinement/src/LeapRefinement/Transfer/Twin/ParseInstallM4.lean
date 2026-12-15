@@ -264,7 +264,7 @@ private theorem arenaIndex_NameKey_agree {own : Option InputId}
       ((Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i2810137615.LeapRefinement.Host.Twin.Bodies.L000_1 a i).eval
         (Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i2810137615.LeapRefinement.Host.Twin.Bodies.L000_1 a i).entry) := by
   rw [Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i2810137615.LeapRefinement.Host.Twin.Bodies.L000_1.eq_body,
-    Twin.Body.Kernel.verified_arena.Arena.get.i3747521414.LeapRefinement.Host.Twin.Bodies.L000_4.eq_body]
+    Twin.Body.Kernel.verified_arena.Arena.get.i3747521414.LeapRefinement.Host.Twin.Bodies.L000_1.eq_body]
   refine PrefixAgreement.bind PrefixAgreement.lift fun b _ _ hlift => ?_
   have hbEq : b = a.base.deref := (Result.ok_injective (body_lift_ok hlift).1).symm
   subst b
