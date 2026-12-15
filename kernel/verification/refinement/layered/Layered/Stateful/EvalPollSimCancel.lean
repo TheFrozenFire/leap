@@ -3560,8 +3560,86 @@ private theorem l014_cancel_infer_loop_step (own : Option InputId) (x : In Engin
         cases Result.ok_injective finish
         exact argPost
 
+private theorem eager_eval_no_poll (view : nbe.View) (a : U32) :
+    (Twin.Body.Kernel.nbe.View.is_eager_argument view a).ReadsWithin
+      (fun site : PureSite => site ≠ .cancelPoll) := by
+  reads_within
+
+private theorem l014_cancel_check_argument_step (own : Option InputId) (x : In Engine.check_argument.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.check_argument.index x)
+      (members Engine.check_argument.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  intro legal ready
+  rw [show members Engine.check_argument.index = Engine.check_argument.member from
+    member_eq% Engine.check_argument.index] at run
+  rcases x with ⟨en, e, env₁, a, dom, fnTy, remaining⟩
+  change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
+  unfold Engine.check_argument.member at run
+  obtain ⟨vw, _, run⟩ := bind_lift_ok run
+  obtain ⟨eager, start, read, run⟩ := bind_body_ok run
+  obtain ⟨_, initial, _⟩ := (eager_eval_no_poll vw a).eval_consumed read
+  refine quiet_read_then_member (eager_eval_no_poll vw a) read (member_prefix consumed _ _ run) ?_
+  obtain ⟨⟨r, next⟩, mid, step, run⟩ := bind_call_ok run
+  have post : CancelMemberPost (cancelExit (resultFailed r) next) start mid :=
+    (ih Engine.infer.index ({ en with eager := en.eager || eager }, true, env₁, a)
+      start (r, next) mid step).2 (allReplies_suffix (initial ▸ legal)) ready
+  have suffix := member_prefix consumed _ _ run
+  obtain ⟨⟨live, verdict⟩, after, compareRun, tail⟩ := MBody.evalWith_bind_ok run
+  cases r with
+  | Err _ =>
+    obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok compareRun
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+    obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok tail
+    cases Result.ok_injective finish
+    exact post
+  | Ok ty =>
+    obtain ⟨pre, cut⟩ := consumed _ _ _ _ _ step
+    refine cancel_compose_after_false cut (post.false_of_success cut rfl) suffix ?_
+    have legal' := allReplies_suffix (cut ▸ allReplies_suffix (initial ▸ legal))
+    obtain ⟨⟨r₂, next₂⟩, cursor, call, compareRun⟩ := bind_call_ok compareRun
+    obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok compareRun
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+    have conv : CancelMemberPost (cancelExit (resultFailed r₂) next₂) mid after :=
+      (ih Engine.conv_types.index (next, dom, ty) mid (r₂, next₂) after call).2 legal' (post.1 rfl)
+    cases r₂ with
+    | Err _ =>
+      obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok tail
+      cases Result.ok_injective finish
+      exact conv
+    | Ok same =>
+      cases same with
+      | true =>
+        obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok tail
+        cases Result.ok_injective finish
+        exact conv
+      | false =>
+        obtain ⟨_, cut₂⟩ := consumed _ _ _ _ _ call
+        refine cancel_compose_after_false cut₂ (conv.false_of_success cut₂ rfl)
+          (member_prefix consumed _ _ tail) ?_
+        obtain ⟨⟨r₃, next₃⟩, last, retry, tail⟩ := bind_call_ok tail
+        have retried : CancelMemberPost (cancelExit (resultFailed r₃) next₃) after last :=
+          (ih Engine.infer.index ({ next₂ with eager := en.eager }, true, env₁, a)
+            after (r₃, next₃) last retry).2 (allReplies_suffix (cut₂ ▸ legal')) (conv.1 rfl)
+        obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok tail
+        cases r₃ with
+        | Err _ =>
+          cases Result.ok_injective finish
+          exact retried
+        | Ok _ =>
+          obtain ⟨⟨_, _⟩, _, finish⟩ := bind_eq_ok finish
+          cases Result.ok_injective finish
+          obtain ⟨_, cut₃⟩ := consumed _ _ _ _ _ retry
+          exact cancel_compose_after_false cut₃ (retried.false_of_success cut₃ rfl)
+            ⟨[], rfl⟩ (.noReads (fun impossible => by cases impossible) rfl)
+
 private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x : In i) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
+  by_cases member : i = Engine.check_argument.index
+  · subst i
+    exact l014_cancel_check_argument_step own x
   by_cases member : i = Engine.infer_compound_loop0.index
   · subst i
     exact l014_cancel_infer_loop_step own x
