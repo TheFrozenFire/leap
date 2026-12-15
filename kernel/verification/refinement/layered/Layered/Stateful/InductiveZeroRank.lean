@@ -228,6 +228,103 @@ inductive PeelsPiDomains (sc : scope_backend.Storage) : List U32 → U32 → Pro
       PeelsPiDomains sc doms body →
       PeelsPiDomains sc (dom :: doms) cur
 
+private theorem peelDomainsLoop0Terms (arity_msg : Str) (t : term.Terms) :
+    ∀ (iter : core.ops.range.Range Usize) (cur : U32)
+      (out : Sum U32 (error_ast.Error error.Diagnostic)),
+      inductive.zero_rank_peel_domains_loop0 arity_msg iter t cur = .ok out →
+      TermsPhysOK t → cur.val < termLen t.scope →
+      match out with
+      | Sum.inl cur' =>
+          cur'.val < termLen t.scope ∧
+          PeelsPis t.scope (iter.«end».val - iter.start.val) cur cur'
+      | Sum.inr _ => True := by
+  partial_induct inductive.zero_rank_peel_domains_loop0
+  intro loop ih iter cur out run ht hcur
+  dsimp only at run
+  obtain ⟨⟨step, iter1⟩, nextCall, run⟩ := bind_eq_ok run
+  rcases range_next_cases nextCall with ⟨endReached, rfl, _⟩ | ⟨valid, rfl, bumped, endEq⟩
+  · cases Result.ok_injective run
+    refine ⟨hcur, ?_⟩
+    rw [Nat.sub_eq_zero_of_le endReached]
+    exact PeelsPis.zero
+  · simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at run
+    obtain ⟨view, read, run⟩ := bind_eq_ok run
+    have shape := view_node_spec read
+    cases view with
+    | Pi dom body =>
+      have cell : termCell t.scope cur.val = some (.Pi dom body) := by simpa using shape
+      obtain ⟨_, bodyIn⟩ := children_lt_of_storeOK ht.store shape
+      have hrec := ih iter1 body out run ht bodyIn
+      cases out with
+      | inr _ => trivial
+      | inl cur' =>
+        obtain ⟨bound, peels⟩ := hrec
+        refine ⟨bound, ?_⟩
+        have hend : iter1.«end» = iter.«end» := endEq
+        have hk : iter.«end».val - iter.start.val =
+            (iter1.«end».val - iter1.start.val) + 1 := by
+          rw [hend]
+          omega
+        rw [hk]
+        exact PeelsPis.succ cell peels
+    | _ =>
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      cases Result.ok_injective run
+      trivial
+
+private theorem peelDomainsLoop1Terms (field_msg : Str) (t : term.Terms) :
+    ∀ (iter : core.ops.range.Range Usize) (cur : U32) (domains : alloc.vec.Vec U32)
+      (out : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)),
+      inductive.zero_rank_peel_domains_loop1 field_msg iter t cur domains = .ok out →
+      TermsPhysOK t → cur.val < termLen t.scope →
+      (∀ d ∈ domains.val, d.val < termLen t.scope) →
+      match out with
+      | .Ok outDoms =>
+          (∀ d ∈ outDoms.val, d.val < termLen t.scope) ∧
+          outDoms.val.length = domains.val.length + (iter.«end».val - iter.start.val) ∧
+          ∃ added, outDoms.val = domains.val ++ added ∧
+            PeelsPiDomains t.scope added cur
+      | .Err _ => True := by
+  partial_induct inductive.zero_rank_peel_domains_loop1
+  intro loop ih iter cur domains out run ht hcur hdoms
+  dsimp only at run
+  obtain ⟨⟨step, iter1⟩, nextCall, run⟩ := bind_eq_ok run
+  rcases range_next_cases nextCall with ⟨endReached, rfl, _⟩ | ⟨valid, rfl, bumped, endEq⟩
+  · cases Result.ok_injective run
+    refine ⟨hdoms, ?_, [], ?_, PeelsPiDomains.nil⟩
+    · rw [Nat.sub_eq_zero_of_le endReached, Nat.add_zero]
+    · simp
+  · simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at run
+    obtain ⟨view, read, run⟩ := bind_eq_ok run
+    have shape := view_node_spec read
+    cases view with
+    | Pi dom body =>
+      have cell : termCell t.scope cur.val = some (.Pi dom body) := by simpa using shape
+      obtain ⟨domIn, bodyIn⟩ := children_lt_of_storeOK ht.store shape
+      obtain ⟨domains1, push, run⟩ := bind_eq_ok run
+      have hdomains1 : ∀ d ∈ domains1.val, d.val < termLen t.scope := by
+        intro d mem
+        rw [Layered.Nbe.vec_push push, List.mem_append, List.mem_singleton] at mem
+        rcases mem with old | rfl
+        · exact hdoms d old
+        · exact domIn
+      have hrec := ih iter1 body domains1 out run ht bodyIn hdomains1
+      cases out with
+      | Err _ => trivial
+      | Ok outDoms =>
+        obtain ⟨outBounds, lenEq, added, outEq, peels⟩ := hrec
+        refine ⟨outBounds, ?_, dom :: added, ?_, ?_⟩
+        · rw [lenEq, Layered.Nbe.vec_push push, List.length_append, List.length_singleton]
+          have hend : iter1.«end».val = iter.«end».val := by rw [endEq]
+          omega
+        · rw [outEq, Layered.Nbe.vec_push push]
+          simp only [List.append_assoc, List.singleton_append]
+        · exact PeelsPiDomains.cons cell peels
+    | _ =>
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      cases Result.ok_injective run
+      trivial
+
 /-- `zero_rank_peel_domains`: skips `skip` leading `Pi`s and collects the next `fields` `Pi`
 domains, all in range of `t.scope`. -/
 theorem zero_rank_peel_domains_spec {t : term.Terms} {cur : U32} {skip fields : Usize}
@@ -239,7 +336,28 @@ theorem zero_rank_peel_domains_spec {t : term.Terms} {cur : U32} {skip fields : 
     (∀ d ∈ doms.val, d.val < termLen t.scope) ∧
     ∃ mid, mid.val < termLen t.scope ∧
       PeelsPis t.scope skip.val cur mid ∧ PeelsPiDomains t.scope doms.val mid := by
-  sorry
+  unfold inductive.zero_rank_peel_domains at hcall
+  obtain ⟨stage, loop0Call, hcall⟩ := bind_eq_ok hcall
+  cases stage with
+  | inr err =>
+    cases Result.ok_injective hcall
+  | inl cur1 =>
+    obtain ⟨cur1Bound, peelsPis⟩ :=
+      peelDomainsLoop0Terms arity_msg t { start := 0#usize, «end» := skip } cur
+        (Sum.inl cur1) loop0Call ht hcur
+    have peelsPis' : PeelsPis t.scope skip.val cur cur1 := by simpa using peelsPis
+    simp only at hcall
+    obtain ⟨domsBound, lenEq, added, domsEq, peelsDoms⟩ :=
+      peelDomainsLoop1Terms field_msg t { start := 0#usize, «end» := fields } cur1
+        (alloc.vec.Vec.with_capacity U32 fields) (.Ok doms) hcall ht cur1Bound
+        (by simp [alloc.vec.Vec.with_capacity])
+    have lenDoms : doms.val.length = fields.val := by
+      simpa [alloc.vec.Vec.with_capacity] using lenEq
+    have domsEq' : doms.val = added := by
+      simpa [alloc.vec.Vec.with_capacity] using domsEq
+    refine ⟨lenDoms, domsBound, ⟨cur1, cur1Bound, peelsPis', ?_⟩⟩
+    rw [domsEq']
+    exact peelsDoms
 
 /-- Syntactic constant-mention reachability in `sc` matching `zero_rank_scan_field`'s DFS
 (`inductive.rs:3508-3535`, following `App`/`Pi`/`Lam`/`Let`/`Proj` children). -/
