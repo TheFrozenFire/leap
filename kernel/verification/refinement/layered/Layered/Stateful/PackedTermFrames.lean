@@ -127,6 +127,30 @@ theorem extendingBase_of_arena_growth {s s' : parse.Input} {img : alloc.sync.Arc
     exact old.prefixStrs i bound p
       (arenaCell_of_extension_read ht.strs nodes.strs (bound.trans_le old.strsLe) read)
 
+/-- Changing only the declaration table over the same flat base keeps the arenas and the packed storage. -/
+theorem BlockPackedFrame.of_decl_table {inp inp' : parse.Input} (wf : TermStoreWF inp.t.scope)
+    (termsEq : inp'.t = inp.t) (names : inp'.env.names = inp.env.names)
+    (nameKeys : inp'.env.name_keys = inp.env.name_keys) (nameMap : inp'.env.name_map = inp.env.name_map)
+    (intern : inp'.env.name_intern = inp.env.name_intern) (declFlat : inp'.env.decls.flat = inp.env.decls.flat) :
+    ArenasExtend inp inp' ∧ BlockPackedFrame inp inp' := by
+  have grow : ArenasExtend inp inp' := by
+    refine ⟨termsEq.symm ▸ Check.TermsPrefix.refl inp.t, ⟨by rw [names], by rw [nameKeys]⟩, ?_⟩
+    rw [termsEq, names, nameKeys]
+    exact (ArenasExtend.refl inp).2.2
+  have same := BlockPackedFrame.refl inp
+  refine ⟨grow, termsEq.symm ▸ same.terms, termsEq.symm ▸ same.termBases, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · exact ⟨by rw [names], by rw [nameKeys], by rw [nameMap], by rw [intern], declFlat⟩
+  · rw [termsEq]; exact id
+  · unfold DisplaysUtf8
+    rw [names]
+    exact id
+  · rw [termsEq, names]; exact id
+  · rw [termsEq]; exact id
+  · intro img
+    exact extendingBase_of_arena_growth wf (termsEq.symm ▸ wf)
+      grow.2.2.1 grow.2.2.2.1 grow.2.2.2.2.1 grow.2.2.2.2.2
+      (by rw [termsEq]) (by rw [names]) declFlat
+
 /-- Updating the declaration table preserves the terms and name storage and keeps the declaration base. -/
 theorem RepStoreCore.of_decl_update {inp inp' : parse.Input}
     {rows : U32 → Option env.Decl} {d : env.Decl} (phys : RepStoreCore inp rows)
@@ -140,24 +164,8 @@ theorem RepStoreCore.of_decl_update {inp inp' : parse.Input}
     (quotValid : ∀ q, d.kind = .Quot q → (quotKindOfStr? q).isSome) :
     ArenasExtend inp inp' ∧ RepStoreCore inp' (Function.update rows d.name (some d)) ∧
       BlockPackedFrame inp inp' := by
-  have grow : ArenasExtend inp inp' := by
-    refine ⟨terms.symm ▸ Check.TermsPrefix.refl inp.t, ⟨by rw [names], by rw [nameKeys]⟩, ?_⟩
-    rw [terms, names, nameKeys]
-    exact (ArenasExtend.refl inp).2.2
-  have packed : BlockPackedFrame inp inp' := by
-    have same := BlockPackedFrame.refl inp
-    refine ⟨terms.symm ▸ same.terms, terms.symm ▸ same.termBases, ?_, ?_, ?_, ?_, ?_, ?_⟩
-    · exact ⟨by rw [names], by rw [nameKeys], by rw [nameMap], by rw [intern], declFlat⟩
-    · rw [terms]; exact id
-    · unfold DisplaysUtf8
-      rw [names]
-      exact id
-    · rw [terms, names]; exact id
-    · rw [terms]; exact id
-    · intro img
-      exact extendingBase_of_arena_growth phys.terms.store.terms.store (terms.symm ▸ phys.terms.store.terms.store)
-        grow.2.2.1 grow.2.2.2.1 grow.2.2.2.2.1 grow.2.2.2.2.2
-        (by rw [terms]) (by rw [names]) declFlat
+  obtain ⟨grow, packed⟩ :=
+    BlockPackedFrame.of_decl_table phys.terms.store.terms.store terms names nameKeys nameMap intern declFlat
   refine ⟨grow, {
     envRows := envRows
     keys := Layered.Session.NameKeysOK.congr_names phys.keys names nameMap nameKeys intern

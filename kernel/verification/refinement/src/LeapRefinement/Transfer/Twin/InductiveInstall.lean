@@ -3,6 +3,7 @@ module
 public import LeapRefinement.Image.Install
 public import LeapRefinement.Transfer.Twin.EnvInstallM4
 public import LeapRefinement.Transfer.Twin.NbeStore
+public import LeapRefinement.Transfer.Twin.Storage
 
 /-! Source equations for the metadata install of an inductive block (m3-inductive §1.7, S7). -/
 
@@ -226,5 +227,112 @@ theorem inductive.install_rules_src {input out : parse.Input} {checks checks' : 
   rw [iterRun, bind_ok, inductive.install_rules_loop_src declMap legal rulesRun, bind_ok,
     resetEq, bind_ok]
   exact (body_lift_ok finish).1
+
+/-- `verify_recs_loop1` (`inductive.rs:2141-2143`) removes each omitted recursor name from the declaration map;
+`storage.Map.remove` preserves the flat backing map across iterations. -/
+theorem inductive.verify_recs_loop1_src {iter : core.slice.iter.Iter U32}
+    {decls out : storage.Map U32 (alloc.sync.Arc env.Decl)}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    (declMap : ∀ fm, decls.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.verify_recs_loop1 iter decls).eval
+      (Twin.Body.Kernel.inductive.verify_recs_loop1 iter decls).entry q = .ok (out, rest)) :
+    inductive.verify_recs_loop1 iter decls = .ok out := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.verify_recs_loop1.eq_body] at run
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit)
+      (p : core.slice.iter.Iter U32 × storage.Map U32 (alloc.sync.Arc env.Decl))
+      (q : Cursor pureSignature) (w : storage.Map U32 (alloc.sync.Arc env.Decl)) (_ : Cursor pureSignature) =>
+      ((∀ fm, p.2.flat = some fm →
+        FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries) →
+        AllReplies (LegalReply pureClosures own) q →
+        inductive.verify_recs_loop1 p.1 p.2 = .ok w))
+    _ ?_ () (iter, decls) q out rest run declMap legal
+  intro _ ⟨it, m⟩ callCore ih cursor out0 tail0 run0 flat legal0
+  rw [inductive.verify_recs_loop1]
+  obtain ⟨⟨o, it1⟩, nextRun, run0⟩ := bind_lift_ok run0
+  rw [nextRun, bind_ok]
+  cases o with
+  | none => exact (MBody.evalWith_lift_ok run0).1
+  | some n =>
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    obtain ⟨⟨found, m1⟩, mid1, remRun, run0⟩ := bind_body_ok run0
+    have remEq := storage.Map.remove.i3613161407_src flat legal0 remRun
+    rw [remEq, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    have flat1 : ∀ fm, m1.flat = some fm →
+        FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries := by
+      intro fm hf
+      rw [storage.Map.remove_flat remEq] at hf
+      exact flat fm hf
+    obtain ⟨_, pre⟩ := body_prefix _ _ remRun
+    exact ih () (it1, m1) _ _ _ (MBody.evalWith_call_ok run0) flat1 (allReplies_suffix (pre ▸ legal0))
+
+/-- `declare_supplied_loop` (`inductive.rs:2161-2170`) replaces each supplied recursor after copying its `induct`
+field (the eliminated inductive) from the generated recursor of the same name; `inductive.replace` preserves
+`env.decls.flat`. -/
+theorem inductive.declare_supplied_loop_src {generated : Slice env.Decl}
+    {iter : core.slice.iter.Iter inductive.Rec} {input out : parse.Input}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    (declMap : ∀ fm, input.env.decls.deref.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.declare_supplied_loop generated iter input).eval
+      (Twin.Body.Kernel.inductive.declare_supplied_loop generated iter input).entry q = .ok (out, rest)) :
+    inductive.declare_supplied_loop generated iter input = .ok out := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.declare_supplied_loop.eq_body] at run
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit)
+      (p : Slice env.Decl × core.slice.iter.Iter inductive.Rec × parse.Input)
+      (q : Cursor pureSignature) (w : parse.Input) (_ : Cursor pureSignature) =>
+      ((∀ fm, p.2.2.env.decls.deref.flat = some fm →
+        FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries) →
+        AllReplies (LegalReply pureClosures own) q →
+        inductive.declare_supplied_loop p.1 p.2.1 p.2.2 = .ok w))
+    _ ?_ () (generated, iter, input) q out rest run declMap legal
+  intro _ ⟨gen, it, inp⟩ callCore ih cursor out0 tail0 run0 flat legal0
+  dsimp only at flat run0 ⊢
+  rw [inductive.declare_supplied_loop]
+  obtain ⟨⟨o, it1⟩, nextRun, run0⟩ := bind_lift_ok run0
+  rw [nextRun, bind_ok]
+  cases o with
+  | none => exact (MBody.evalWith_lift_ok run0).1
+  | some actual =>
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    obtain ⟨d, hd, run0⟩ := bind_lift_ok run0
+    obtain ⟨i, hi, run0⟩ := bind_lift_ok run0
+    obtain ⟨⟨o1, _⟩, hfind, run0⟩ := bind_lift_ok run0
+    obtain ⟨gen1, hgen1, run0⟩ := bind_lift_ok run0
+    obtain ⟨k, hk, run0⟩ := bind_lift_ok run0
+    obtain ⟨inp1, mid1, repRun, run0⟩ := bind_body_ok run0
+    have repEq := inductive.replace_src flat legal0 repRun
+    rw [hd, bind_ok, hi, bind_ok, hfind, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    rw [hgen1, bind_ok, hk, bind_ok, repEq, bind_ok]
+    have flat1 : ∀ fm, inp1.env.decls.deref.flat = some fm →
+        FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries := by
+      intro fm hf
+      change inp1.env.decls.flat = some fm at hf
+      rw [replace_decls_flat repEq] at hf
+      exact flat fm hf
+    obtain ⟨_, pre⟩ := body_prefix _ _ repRun
+    exact ih () (gen, it1, inp1) _ _ _ (MBody.evalWith_call_ok run0) flat1 (allReplies_suffix (pre ▸ legal0))
+
+/-- `declare_supplied` (`inductive.rs:2160-2171`): a legal twin run gives the source's result. -/
+theorem inductive.declare_supplied_src {input out : parse.Input}
+    {recs : Slice inductive.Rec} {generated : Slice env.Decl}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    (declMap : ∀ fm, input.env.decls.deref.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.declare_supplied input recs generated).eval
+      (Twin.Body.Kernel.inductive.declare_supplied input recs generated).entry q = .ok (out, rest)) :
+    inductive.declare_supplied input recs generated = .ok out := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.declare_supplied.eq_body] at run
+  unfold inductive.declare_supplied
+  obtain ⟨iter, hiter, run⟩ := body_bind_lift_ok run
+  rw [hiter, bind_ok]
+  exact inductive.declare_supplied_loop_src declMap legal run
 
 end Leap.Host.Transfer

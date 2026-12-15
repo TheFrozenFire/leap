@@ -27,7 +27,8 @@ import Layered.Check.QuotientCalls
 import Layered.Session.TermsGrow
 import Layered.Stateful.Declare
 import Layered.Stateful.DeclareMutualP
-import Layered.Stateful.EvalPollSimRun
+import Layered.Stateful.EvalPollSimCancel
+import Layered.Stateful.EvalPollSimTermFrame
 import Layered.Stateful.WorkerPhysWiringP
 import Layered.Stateful.EvalPollSimEntry
 import Layered.Stateful.DeclareSignatureP
@@ -2050,10 +2051,12 @@ private theorem artifactMatches_grow {s s' : parse.Input} {raw : parse.artifact.
     obtain ⟨l, hl, hclosed⟩ := closed e mem zero
     exact ⟨l, hl, hclosed.mono grow.2.2.2.1⟩
 
-theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
+/-- Transport the view relation when the handle arenas grow and declaration reads stay equal. -/
+theorem RepViews.tables_grow_of_reads {s s' : parse.Input} {k : Model.KM}
     {rows : U32 → Option env.Decl} (h : RepViews s k rows) (grow : ArenasExtend s s')
     (views : s'.views = s.views) (root : s'.root = s.root) (rootView : s'.root_view = s.root_view)
-    (decls : s'.env.decls = s.env.decls)
+    (decls : ∀ n, lookupDeclInMap s'.env.decls n = lookupDeclInMap s.env.decls n)
+    (declCount : Layered.Session.mapLen s'.env.decls = Layered.Session.mapLen s.env.decls)
     (nameKeep : ∀ q n, nameGet s.env q = .ok (some n) → nameGet s'.env q = .ok (some n))
     (rowNames : ∀ h raw, rows h = some raw → raw.«name» = h)
     (names : arenaLen s.env.names ≤ arenaLen s'.env.names)
@@ -2179,7 +2182,7 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
       (fun x _ ox' hox => ⟨ox', by rwa [views] at hox, rfl⟩)
     copyRoutesDistinct := by rw [views]; exact h.copyRoutesDistinct
     activeIdentity := by simpa only [views] using h.activeIdentity
-    declarationCounts := by simpa only [views, decls] using h.declarationCounts
+    declarationCounts := by simpa only [views, declCount] using h.declarationCounts
     ownerSupport := by simpa only [views] using h.ownerSupport
     eqMintedLocal := by
       intro c disp route den
@@ -2193,7 +2196,7 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
     maskedDeclOK := fun d hd => by
       rw [views] at hd
       refine (h.maskedDeclOK d hd).mono grow (fun _ x => x) (fun nm ⟨i, d0, hng, hnk, hld⟩ => ?_)
-      exact ⟨i, d0, nameKeep _ i hng, NameKeyDenotes.mono grow.2.2.2.2.2 hnk, by rw [decls]; exact hld⟩
+      exact ⟨i, d0, nameKeep _ i hng, NameKeyDenotes.mono grow.2.2.2.2.2 hnk, (decls i).trans hld⟩
     nativesValid := fun idx raw hraw => by
       unfold parse.views.Input.native_module_name at hraw
       rw [views] at hraw
@@ -2241,7 +2244,7 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
   · rw [views]
     exact h.registryMatch
   · refine ⟨?_, ?_⟩
-    · simpa only [parse.views.Input.has_unowned_declarations, env.Environment.impl.decls, decls,
+    · simpa only [parse.views.Input.has_unowned_declarations, env.Environment.impl.decls, bind_ok, alloc.sync.Arc.deref, declCount,
         views] using h.ownersMatch.1
     · intro hd raw r row dr
       obtain ⟨r₀, _, d₀⟩ := h.effectiveBackward hd raw row
@@ -2307,6 +2310,18 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
       (nameBefore x nm (by simp [atRow]) dn) owned fn fixed copy
     exact ⟨d, by rwa [views], display.mono grow⟩
 
+
+theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
+    {rows : U32 → Option env.Decl} (h : RepViews s k rows) (grow : ArenasExtend s s')
+    (views : s'.views = s.views) (root : s'.root = s.root) (rootView : s'.root_view = s.root_view)
+    (decls : s'.env.decls = s.env.decls)
+    (nameKeep : ∀ q n, nameGet s.env q = .ok (some n) → nameGet s'.env q = .ok (some n))
+    (rowNames : ∀ h raw, rows h = some raw → raw.«name» = h)
+    (names : arenaLen s.env.names ≤ arenaLen s'.env.names)
+    (levels : arenaLen s.t.u.levels ≤ arenaLen s'.t.u.levels) :
+    RepViews s' k rows :=
+  h.tables_grow_of_reads grow views root rootView (fun n => congrArg (lookupDeclInMap · n) decls)
+    (congrArg Layered.Session.mapLen decls) nameKeep rowNames names levels
 
 /-! #### Denotation of decoded structural records -/
 
@@ -9015,17 +9030,11 @@ private theorem quotient_type_verdict_packed
       rw [accepted] at refused
       cases refused
     | Ok lv =>
-      rcases allFalsePolls_or_hasTruePoll used with hfalse | htrue
-      · have falseRun := checker_infer_sort_false_poll_sim_gen tok stageWF inferLegal
-          (fun front cut => by
-            have same : used = front := by simpa only [List.append_nil] using cut
-            exact same ▸ hfalse) infer
-        rw [falseRun.1, bind_ok]
-        rw [accepted]
-        rfl
-      · obtain ⟨_, denied⟩ :=
-          (checker_infer_sort_true_poll_refusal stageWF stageReady.1 inferLegal infer htrue).1
-        cases denied
+      have falseRun := checker_infer_sort_false_poll_sim_gen tok stageWF inferLegal
+        (fun _ cut => checker_infer_sort_success_false_polls stageReady.1 inferLegal infer cut) infer
+      rw [falseRun.1, bind_ok]
+      rw [accepted]
+      rfl
   · replace run := (body_dite_neg matching).symm.trans run
     obtain ⟨finish, _⟩ := body_lift_ok run
     obtain ⟨_, _, finish⟩ := Leap.Refinement.Fixpoint.bind_eq_ok finish
