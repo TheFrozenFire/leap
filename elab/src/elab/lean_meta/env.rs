@@ -5762,6 +5762,30 @@ pub fn warm_restored_module_caches<C: Core>(rt: &mut Rt<H<C>>, module: &str) {
     }
 }
 
+/// Compile and cache the native `.so` for precompiled build module `module` inside the lane that produced it,
+/// so the single-threaded zygote and downstream importers hit the cached `.so` instead of stalling on `opt`/`llc`.
+pub fn warm_precompiled_module<C: Core>(rt: &mut Rt<H<C>>, module: &str) {
+    if !super::precompiled::is_precompiled(module) {
+        return;
+    }
+    let mut native = Name::ANON;
+    for part in module.split('.') {
+        let Some(next) = rt.elab().m.st_ref().names.find_str(native, part) else {
+            return;
+        };
+        native = next;
+    }
+    if let Some(decls) = module_ir_entries(rt, module, "Lean.IR.declMapExt")
+        && let Some(&content) = rt.host.exts.module_names.ids.get(module)
+            .and_then(|id| rt.host.exts.module_entries_content.get(id))
+        && let Ok(decls) = decls.downcast::<lean_rt::view::Array<Any>>()
+    {
+        let n = super::syntax::lean_name_owned(&mut rt.host, native);
+        let exports = super::precompiled::exports(module_private_entries(rt, module, "Lean.exportAttr"));
+        super::precompiled::load(rt, module, n.borrow(), decls, &exports, content);
+    }
+}
+
 /// External objects standing for an artifact image's `ModuleData` at a level ([`artifact_module_data`]).
 pub const K_MODULE_DATA: usize = 13;
 

@@ -2495,14 +2495,53 @@ impl<'a> Zygote<'a> {
     /// `lane`'s next process: the abstract socket the session listens on and its endpoint; none when the build has no
     /// kernel. An error when the kernel process could not open it (it ended while answering, after `with_live_kernel`
     /// found it alive): no lane can check its module, and the build ends.
-    pub(super) fn fork_kernel(&mut self, lane: usize) -> Result<Option<(String, crate::kernel::worker::EndpointId)>, String> {
+    /// Whether module `k` has an up-to-date stock `.olean` candidate to convert instead of elaborating from source.
+    pub(super) fn has_olean(&self, k: usize) -> bool {
+        self.layout.oleans.get(k).is_some_and(Option::is_some)
+    }
+
+    pub(super) fn claim_olean(&mut self, lane: usize, skip: impl Fn(usize) -> bool) -> bool {
+        let oleans = &self.layout.oleans;
+        let prefer_dep_end = if self.defer_workspace_kernel()
+            && self.lane_module.iter().flatten().any(|&k| k >= self.layout.dep_end)
+        {
+            self.layout.dep_end
+        } else {
+            0
+        };
+        loop {
+            let settled = &self.settled;
+            let Some(k) = self.lane.best_filtered(&self.stripe, |j| settled[j], |k| skip(k) || oleans.get(k).is_none_or(Option::is_none), prefer_dep_end).0 else { return false };
+            self.lane.claimed[k] = true;
+            if self.stripe.claim_for(k, lane) {
+                self.lane_module[lane] = Some(k);
+                return true;
+            }
+        }
+    }
+
+    /// How many selected unpublished unclaimed modules currently have all imports settled and are not skipped.
+    pub(super) fn ready_count(&self, skip: impl Fn(usize) -> bool) -> usize {
+        (self.layout.deps..self.layout.names.len())
+            .filter(|&k| {
+                self.lane.selected[k]
+                    && !self.lane.local[k]
+                    && !self.lane.is_published(k)
+                    && !self.lane.is_claimed(k)
+                    && !skip(k)
+                    && self.lane.imports[k].iter().all(|&j| self.settled[j])
+            })
+            .count()
+    }
+
+    pub(super) fn fork_kernel(&mut self, lane: usize, threads: usize) -> Result<Option<(String, crate::kernel::worker::EndpointId)>, String> {
         if self.pending_kernel_restage.is_some() && std::env::var_os("LEAP_KERNEL_RESTAGE_BYTES").is_some() {
             self.wait_pending_kernel_restage();
         }
         self.cx.e.m.kernel_lane_extra.clear();
         self.kernels += 1;
         let name = format!("leap-kernel-{}-{lane}-{}", std::process::id(), self.kernels);
-        let Some(forked) = self.cx.e.m.with_live_kernel(|kernel| kernel.fork_async(&name)) else { return Ok(None) };
+        let Some(forked) = self.cx.e.m.with_live_kernel(|kernel| kernel.fork_async(&name, threads)) else { return Ok(None) };
         let (session, frozen_count) = forked.map_err(|e| format!("open a kernel session for lane {lane}: {e}"))?;
         let tail = &self.cx.e.m.kernel_replayed[frozen_count.min(self.cx.e.m.kernel_replayed.len())..];
         let deferred = &self.cx.e.m.kernel_deferred;
@@ -4034,12 +4073,12 @@ pub(super) fn save_parser_report(dir: &Path, module: &str, report: &str) {
 
 /// The bytes of kernel sections a zygote's kernel worker replays before it restages ([`Zygote::restage_kernel`]):
 /// `LEAP_KERNEL_RESTAGE_BYTES`, which `bench/restage-check.sh` and the fixture build tests set small to restage every few
-/// modules, or by default 32 MiB when more than one module remains unpublished.
+/// modules, or by default 128 MiB when more than one module remains unpublished.
 fn restage_threshold(remaining: usize) -> Option<u64> {
     if let Ok(v) = std::env::var("LEAP_KERNEL_RESTAGE_BYTES") {
         Some(v.parse().expect("LEAP_KERNEL_RESTAGE_BYTES is a number of bytes"))
     } else if remaining > 1 {
-        Some(32 << 20)
+        Some(128 << 20)
     } else {
         None
     }

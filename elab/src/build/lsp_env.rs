@@ -809,7 +809,7 @@ impl LspBase {
     /// Open a session of the base's kernel at the abstract socket `name`, for the worker about to be forked.
     pub(crate) fn fork_kernel(&mut self, name: &str) -> Result<(), String> {
         match self.cx.e.m.kernel.as_mut() {
-            Some(kernel) => kernel.fork(name).map(drop),
+            Some(kernel) => kernel.fork(name, 1).map(drop),
             None => Ok(()),
         }
     }

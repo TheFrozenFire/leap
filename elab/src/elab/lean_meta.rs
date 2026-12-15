@@ -2983,6 +2983,15 @@ pub fn warm_restored_module_caches<C: Core>(e: &mut Elab<C>, module: &str) {
     }
 }
 
+pub fn warm_precompiled_module<C: Core>(e: &mut Elab<C>, module: &str) {
+    if !precompiled::is_precompiled(module) {
+        return;
+    }
+    if let Some(mut m) = Meta::enter(e) {
+        env::warm_precompiled_module(&mut m.rt, module);
+    }
+}
+
 /// Read an imported `partial_fixpoint` / `inductive_fixpoint` / `coinductive_fixpoint` clique's
 /// `EqnInfo` directly from `Lean.Elab.PartialFixpoint.eqnInfoExt`.
 pub fn partial_fixpoint_eqn_info<C: Core>(

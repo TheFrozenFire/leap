@@ -211,8 +211,8 @@ enum Request {
     KernelQuery(#[serde(with = "bytes")] Vec<u8>, u32, super::Op),
     Declared(WireName),
     /// Open a session of this kernel for another client, which connects to the abstract unix socket of the name: outside
-    /// any module. Answers the session's [`EndpointId`].
-    Fork(String),
+    /// any module, thawed with the requested number of checking threads. Answers the session's [`EndpointId`].
+    Fork(String, usize),
     /// Write this kernel's input as a dependency image at the path, of the sections `(index, hash)` it installed, in
     /// order: outside any module ([`BuildKernel::restage`]).
     WriteImage(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>),
@@ -557,14 +557,14 @@ impl BuildKernel {
     /// Have this kernel's worker open a session for another process, which takes it with [`BuildKernel::connect`] at
     /// the abstract socket `name`: the session's endpoint. It forks outside a module, where the kernel holds no declaration its environment lacks (`Worker::absent` is
     /// empty): the session's client starts knowing none.
-    pub fn fork(&mut self, name: &str) -> Result<EndpointId, String> {
+    pub fn fork(&mut self, name: &str, threads: usize) -> Result<EndpointId, String> {
         match self {
             Self::Background(w) => {
                 w.finish()?;
                 if !w.absent.is_empty() {
                     return Err(format!("{} declarations the selected environment does not have are still in the kernel", w.absent.len()));
                 }
-                w.request(&Request::Fork(name.to_owned()));
+                w.request(&Request::Fork(name.to_owned(), threads.max(1)));
                 EndpointId::from_bytes(&w.answer()??)
             }
             #[cfg(test)]
@@ -573,9 +573,9 @@ impl BuildKernel {
     }
 
     /// Open a session for another process on this worker's latest frozen snapshot without draining pipelined
-    /// `import_section_async` replies. Returns the session's endpoint and the count of sections replayed since
-    /// `load_bootstrap_image` that are already included in the session's frozen snapshot.
-    pub fn fork_async(&mut self, name: &str) -> Result<(EndpointId, usize), String> {
+    /// `import_section_async` replies, thawed with `threads` checking threads. Returns the session's endpoint and
+    /// the count of sections replayed since `load_bootstrap_image` that are already included in the frozen snapshot.
+    pub fn fork_async(&mut self, name: &str, threads: usize) -> Result<(EndpointId, usize), String> {
         use std::os::linux::net::SocketAddrExt;
         let Self::Background(w) = self else { unreachable!("file builds use the kernel process") };
         w.drain_ready()?;
@@ -584,9 +584,11 @@ impl BuildKernel {
         let mut stream = std::os::unix::net::UnixStream::connect_addr(&addr)
             .map_err(|e| format!("connect to kernel fork socket: {e}"))?;
         let name_bytes = name.as_bytes();
+        let threads = (threads.max(1).min(u32::MAX as usize)) as u32;
         stream.write_all(&[CTRL_FORK_FROZEN]).map_err(|e| format!("kernel fork write: {e}"))?;
         stream.write_all(&(name_bytes.len() as u32).to_le_bytes()).map_err(|e| format!("kernel fork write: {e}"))?;
         stream.write_all(name_bytes).map_err(|e| format!("kernel fork write: {e}"))?;
+        stream.write_all(&threads.to_le_bytes()).map_err(|e| format!("kernel fork write: {e}"))?;
         stream.flush().map_err(|e| format!("kernel fork flush: {e}"))?;
         let mut tag = [0u8; 1];
         stream.read_exact(&mut tag).map_err(|e| format!("kernel fork read: {e}"))?;
@@ -2166,7 +2168,7 @@ impl Kept {
 fn settles(request: &Request) -> bool {
     matches!(request, Request::RegisterModule { .. } | Request::RegisterModules(..) | Request::ImportSection(..) | Request::ImportCachedSection(..)
         | Request::AllowPreexisting(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..)
-        | Request::LoadRootImage(..) | Request::NewRoot | Request::EnterRoot { .. } | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Fork(_)
+        | Request::LoadRootImage(..) | Request::NewRoot | Request::EnterRoot { .. } | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Fork(..)
         | Request::WriteImage(..) | Request::StartWriteImage(..) | Request::PublishFrozen | Request::Retire | Request::Quit)
 }
 
@@ -2330,8 +2332,8 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
     send(&mut output, &endpoint.response(Ok(endpoint.id.bytes()), None, false))?;
     loop {
         match requests(kernel.as_mut().unwrap(), &mut input, &mut output, &mut endpoint, &mut frozen, process_trust())? {
-            Stop::Fork(name) => {
-                let session = open_session(kernel.as_mut().unwrap(), &mut frozen, &mut endpoint.changed, &name);
+            Stop::Fork(name, threads) => {
+                let session = open_session(kernel.as_mut().unwrap(), &mut frozen, &mut endpoint.changed, &name, threads);
                 send(&mut output, &endpoint.response(session.map(|id| id.bytes()), None, false))?;
             }
             Stop::StartWriteImage(path, sections) => {
@@ -2752,6 +2754,7 @@ struct Session {
     listener: std::os::unix::net::UnixListener,
     frozen: Option<std::sync::Arc<leap_kernel::snapshot::Frozen>>,
     id: EndpointId,
+    threads: std::num::NonZeroUsize,
 }
 
 /// The kernel process's slots, the idle sessions' among them, and the sessions not yet ended.
@@ -2853,27 +2856,32 @@ fn publish_frozen(
     }
 }
 
-fn open_session_slot(frozen: Option<std::sync::Arc<leap_kernel::snapshot::Frozen>>, name: &str) -> Result<EndpointId, String> {
+fn open_session_slot(frozen: Option<std::sync::Arc<leap_kernel::snapshot::Frozen>>, name: &str, threads: usize) -> Result<EndpointId, String> {
     use std::os::linux::net::SocketAddrExt;
     let address = std::os::unix::net::SocketAddr::from_abstract_name(name).map_err(|e| e.to_string())?;
     let listener = std::os::unix::net::UnixListener::bind_addr(&address).map_err(|e| format!("{name}: {e}"))?;
     let mut host = HOST.lock().unwrap();
-    let slot = match host.idle.pop() {
-        Some(index) => host.slots[index as usize],
-        None => session_thread(&mut host)?,
+    // Prefer the lowest-indexed idle slot so low-concurrency multi-threaded sessions concentrate on the
+    // lowest slots instead of expanding per-slot checking thread pools across every slot.
+    let slot = if let Some((pos, _)) = host.idle.iter().enumerate().min_by_key(|&(_, &idx)| idx) {
+        let index = host.idle.swap_remove(pos);
+        host.slots[index as usize]
+    } else {
+        session_thread(&mut host)?
     };
     host.serial += 1;
     let id = EndpointId { pid: std::process::id(), slot: slot.index, serial: host.serial };
     *slot.session.lock().unwrap() = (id.serial, Some(name.to_owned()));
     slot.cancel.store(false, std::sync::atomic::Ordering::Relaxed);
     host.live += 1;
-    let session = Session { listener, frozen, id };
+    let threads = std::num::NonZeroUsize::new(threads.max(1)).unwrap();
+    let session = Session { listener, frozen, id, threads };
     slot.queue.as_ref().expect("a session slot").send(session).map_err(|_| "a kernel session thread ended".to_string())?;
     Ok(id)
 }
 
-fn open_session_from_frozen(frozen: std::sync::Arc<leap_kernel::snapshot::Frozen>, name: &str) -> Result<EndpointId, String> {
-    open_session_slot(Some(frozen), name)
+fn open_session_from_frozen(frozen: std::sync::Arc<leap_kernel::snapshot::Frozen>, name: &str, threads: usize) -> Result<EndpointId, String> {
+    open_session_slot(Some(frozen), name, threads)
 }
 
 fn write_ctrl_err(stream: &mut std::os::unix::net::UnixStream, msg: &str) {
@@ -2902,13 +2910,16 @@ fn listen_for_forks() -> Result<(), String> {
                     if stream.read_exact(&mut len_buf).is_err() { continue; }
                     let mut name_buf = vec![0u8; u32::from_le_bytes(len_buf) as usize];
                     if stream.read_exact(&mut name_buf).is_err() { continue; }
+                    let mut threads_buf = [0u8; 4];
+                    if stream.read_exact(&mut threads_buf).is_err() { continue; }
+                    let threads = (u32::from_le_bytes(threads_buf) as usize).max(1);
                     let res = String::from_utf8(name_buf)
                         .map_err(|e| format!("kernel fork name: {e}"))
                         .and_then(|sock_name| {
                             let snap = LATEST_FROZEN.lock().unwrap().clone()
                                 .ok_or_else(|| "kernel worker has no frozen snapshot".to_string())?;
                             process_trust().lock().unwrap().mark_started();
-                            let id = open_session_from_frozen(snap.0, &sock_name)?;
+                            let id = open_session_from_frozen(snap.0, &sock_name, threads)?;
                             Ok((id, snap.1))
                         });
                     match res {
@@ -2929,7 +2940,7 @@ fn listen_for_forks() -> Result<(), String> {
                     if stream.read_exact(&mut name_buf).is_err() { continue; }
                     let res = String::from_utf8(name_buf)
                         .map_err(|e| format!("kernel root name: {e}"))
-                        .and_then(|sock_name| open_session_slot(None, &sock_name));
+                        .and_then(|sock_name| open_session_slot(None, &sock_name, 1));
                     match res {
                         Ok(id) => {
                             let mut reply = [0u8; 17];
@@ -3072,12 +3083,12 @@ fn start_write_image(
 
 /// Open a session for a client that connects at the abstract socket `name`, from the base's input as it is now: frozen
 /// again when a request changed it since the last freeze, the base going on with a thaw of it.
-fn open_session(kernel: &mut Kernel, frozen: &mut Option<std::sync::Arc<leap_kernel::snapshot::Frozen>>, changed: &mut bool, name: &str) -> Result<EndpointId, String> {
+fn open_session(kernel: &mut Kernel, frozen: &mut Option<std::sync::Arc<leap_kernel::snapshot::Frozen>>, changed: &mut bool, name: &str, threads: usize) -> Result<EndpointId, String> {
     if *changed || frozen.is_none() {
         let count = LATEST_FROZEN.lock().unwrap().as_ref().map_or(0, |(_, c)| *c);
         publish_frozen(kernel, frozen, changed, count)?;
     }
-    open_session_from_frozen(frozen.clone().expect("the frozen base"), name)
+    open_session_from_frozen(frozen.clone().expect("the frozen base"), name, threads)
 }
 
 /// A new session slot and its thread, which serves the sessions it is handed one after another.
@@ -3137,13 +3148,13 @@ fn start_uncounted(name: String, body: Box<dyn FnOnce() + Send>) -> std::io::Res
 /// Serve a session's client from a thaw of the base it was opened on, with counters from zero, until it closes the
 /// connection or quits.
 fn serve_session(slot: &'static Slot, session: Session) -> Result<(), String> {
-    let Session { listener, frozen, id } = session;
+    let Session { listener, frozen, id, threads } = session;
     let (stream, _) = listener.accept().map_err(|e| format!("accept a kernel session's client: {e}"))?;
     slot.session.lock().unwrap().1 = None;
     drop(listener);
     let mut kernel = match frozen {
-        Some(frozen) => Kernel { input: leap_kernel::snapshot::thaw(&frozen, std::num::NonZeroUsize::MIN), to: super::ToKernel::new() },
-        None => Kernel::empty(std::num::NonZeroUsize::MIN),
+        Some(frozen) => Kernel { input: leap_kernel::snapshot::thaw(&frozen, threads), to: super::ToKernel::new() },
+        None => Kernel::empty(threads),
     };
     let mut input = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
     let mut output = BufWriter::new(stream);
@@ -3153,7 +3164,7 @@ fn serve_session(slot: &'static Slot, session: Session) -> Result<(), String> {
     let res = match requests(&mut kernel, &mut input, &mut output, &mut endpoint, &mut no_frozen, process_trust())? {
         Stop::Closed => Ok(()),
         Stop::Quit => send(&mut output, &endpoint.response(Ok(Vec::new()), None, true)),
-        Stop::Fork(_) | Stop::StartWriteImage(_, _) | Stop::Retire => Err("a session opens no sessions and is not retired".into()),
+        Stop::Fork(..) | Stop::StartWriteImage(_, _) | Stop::Retire => Err("a session opens no sessions and is not retired".into()),
     };
     drop(kernel);
     if let Some(map) = endpoint.image.take() {
@@ -3230,7 +3241,7 @@ impl Endpoint {
 
 #[derive(Debug, PartialEq, Eq)]
 enum Stop {
-    Fork(String),
+    Fork(String, usize),
     StartWriteImage(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>),
     Quit,
     Retire,
@@ -3270,7 +3281,7 @@ fn requests(
         // Whatever input an earlier request installed checks on the slot's own threads.
         kernel.input.bind_checkers(SLOT.get().expect("a kernel endpoint's thread").checkers.clone());
         if settles(&request) { tentative.settle(kernel)?; }
-        if !matches!(request, Request::Fork(_) | Request::StartWriteImage(..)) { endpoint.changed = true; }
+        if !matches!(request, Request::Fork(..) | Request::StartWriteImage(..)) { endpoint.changed = true; }
         let sample_cpu = matches!(
             request,
             Request::BeginModule(_)
@@ -3517,7 +3528,7 @@ fn requests(
                 let st = store.as_mut().unwrap();
                 tentative.layer(kernel, |kernel| kernel.inductive(st, &block)).map(|out| Writer::transport(st, &out.iter().collect::<Vec<_>>()))
             }
-            Request::Fork(name) => {
+            Request::Fork(name, threads) => {
                 if module.0.is_some() { return Err("opening a kernel session inside a module".into()); }
                 trust.lock().unwrap().mark_started();
                 if imports_since_trim > 0 {
@@ -3525,7 +3536,7 @@ fn requests(
                     // `ImportSection` runs the full `release_checking_memory` (including `mi_collect(true)`) every 32 imports.
                     kernel.input.release_checking_memory().map_err(|e| e.to_string())?;
                 }
-                return Ok(Stop::Fork(name));
+                return Ok(Stop::Fork(name, threads));
             }
             Request::WriteImage(path, sections) => if module.0.is_some() {
                 Err("restaging a kernel worker inside a module".into())
@@ -4969,13 +4980,13 @@ mod tests {
         let mut kernel = BuildKernel::start_bin(&bin).unwrap();
         kernel.publish_frozen().unwrap();
         let name = |n: &str| format!("leap-test-fork-{}-{n}", std::process::id());
-        let (session, _) = kernel.fork_async(&name("alive")).unwrap();
+        let (session, _) = kernel.fork_async(&name("alive"), 4).unwrap();
         session.cancel();
         let pid = kernel.worker_pid().unwrap();
         leap_sys::process::kill(pid as i32, false).unwrap();
         while kernel.alive() { std::thread::sleep(std::time::Duration::from_millis(10)); }
         // No process answers at the fork socket.
-        let err = kernel.fork_async(&name("gone")).unwrap_err();
+        let err = kernel.fork_async(&name("gone"), 1).unwrap_err();
         assert!(!err.is_empty());
         // One that takes the request and hangs up, as a kernel process that ends while answering does.
         use std::os::linux::net::SocketAddrExt;
@@ -4986,7 +4997,7 @@ mod tests {
             let mut op = [0u8; 1];
             stream.read_exact(&mut op).unwrap();
         });
-        let err = kernel.fork_async(&name("hung-up")).unwrap_err();
+        let err = kernel.fork_async(&name("hung-up"), 1).unwrap_err();
         hang_up.join().unwrap();
         assert!(err.starts_with("kernel fork"), "{err}");
     }

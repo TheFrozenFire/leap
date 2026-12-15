@@ -3227,6 +3227,9 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::
             olean_error_fault("post-commit-entries", m)
                 .and_then(|()| crate::elab::lean_meta::install_stand_in_entries(&mut cx.e, m, &artifact, cold_entries_immutable, cold_entries_exts, ir_immutable, ir_exts, ir_decls))
                 .map_err(|reason| OleanError::irreversible(None, reason))?;
+            if recovery::in_lane() {
+                crate::elab::lean_meta::warm_precompiled_module(&mut cx.e, m);
+            }
         }
         cx.export.add(m.to_string(), parse);
         Ok(())
@@ -3560,9 +3563,13 @@ fn write_artifact(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate
     // A forked lane without a stock comparison builds this single module and exits immediately; skip
     // re-opening the artifact, installing its entries, and updating root-kernel sources that die with the lane.
     let terminal_lane = recovery::in_lane() && cx.reference.is_none();
-    let artifact = store_artifact_opt(cx, k, crate::artifact::Origin::Built, consts, records, &data, regions.as_ref(), kernel, !terminal_lane)?;
+    let precompiled = crate::elab::lean_meta::precompiled::is_precompiled(m);
+    let artifact = store_artifact_opt(cx, k, crate::artifact::Origin::Built, consts, records, &data, regions.as_ref(), kernel, !terminal_lane || precompiled)?;
     if let Some(artifact) = artifact && regions.is_some() {
         crate::elab::lean_meta::install_module_entries(&mut cx.e, m, &artifact, entries_immutable, cold_entries_immutable, cold_entries_exts, ir_immutable, ir_exts, ir_decls)?;
+        if recovery::in_lane() && precompiled {
+            crate::elab::lean_meta::warm_precompiled_module(&mut cx.e, m);
+        }
     } else if terminal_lane {
         crate::elab::lean_meta::finish_terminal_lane_write(&mut cx.e, m);
     }
