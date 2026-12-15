@@ -180,29 +180,39 @@ fn oom_kills() -> Option<u64> {
         .find_map(|line| line.strip_prefix("oom_kill ")?.parse().ok())
 }
 
-fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
+fn run_worker_loop(worker: &mut Command, out: &Path, work: &Path, striped: bool) -> std::io::Result<i32> {
     let mut failures = Failures::new();
+    let mut outside_kernel_losses = 0u32;
     let active_file = work.join("active.json");
     let panic_file = work.join("panic.txt");
-    let mut worker = Command::new(std::env::current_exe()?);
-    worker.arg("build-worker").args(args).env(RECOVERY, work);
-    // The worker owns a live kernel process, so it must stop when its supervisor dies.
-    leap_sys::process::die_with_parent_cmd(&mut worker);
-    let striped = std::env::var_os("LEAP_BUILD_STRIPE").is_some();
     loop {
         remove_if_present(&active_file)?;
         remove_if_present(&panic_file)?;
         fs::write(work.join("skips.json"), serde_json::to_vec(&failures)?)?;
         let oom_before = if striped { oom_kills() } else { None };
-        let (result, timed_out) = wait_for_worker(&mut worker, &active_file)?;
-        if let Some(code) = replay_after(result, timed_out, oom_before, &panic_file, &active_file, &mut failures, out)? {
-            if code != 0 && let Some(stripe) = super::checkpoint::Stripe::from_env() {
-                let (_, layout) = super::Inputs::parse(args).0.layout();
-                abandon_lane(&stripe, &layout.names, &active_file, code);
-            }
+        let (result, timed_out) = wait_for_worker(worker, &active_file)?;
+        if let Some(code) = replay_after(
+            result, timed_out, oom_before, &panic_file, &active_file, &mut failures, &mut outside_kernel_losses, out,
+        )? {
             return Ok(code);
         }
     }
+}
+
+fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
+    let active_file = work.join("active.json");
+    let mut worker = Command::new(std::env::current_exe()?);
+    worker.arg("build-worker").args(args).env(RECOVERY, work);
+    // The worker owns a live kernel process, so it must stop when its supervisor dies.
+    leap_sys::process::die_with_parent_cmd(&mut worker);
+    let striped = std::env::var_os("LEAP_BUILD_STRIPE").is_some();
+    let code = run_worker_loop(&mut worker, out, work, striped)?;
+    if code != 0 && let Some(stripe) = super::checkpoint::Stripe::from_env() {
+        let (_, layout) = super::Inputs::parse(args).0.layout();
+        let fallback_module = std::env::var("LEAP_BUILD_MODULE").ok().and_then(|s| s.parse().ok());
+        abandon_lane(&stripe, &layout.names, &active_file, fallback_module, code);
+    }
+    Ok(code)
 }
 
 /// The status row of `module`, which no lane built, for `reason`.
@@ -212,22 +222,34 @@ fn unbuilt_row(module: &str, reason: String) -> serde_json::Value {
 }
 
 /// A lane's supervisor, once the lane ended for good with `code`: it abandons its work ([`Stripe::abandon`]), the module
-/// it was in (`active_file`'s position, by its index in `names`) failing, so that no lane waits for it.
-fn abandon_lane(stripe: &super::checkpoint::Stripe, names: &[String], active_file: &Path, code: i32) {
+/// it was in (`active_file`'s position, or `fallback_module` if `active_file` was absent) failing, so that no lane waits
+/// for it.
+fn abandon_lane(
+    stripe: &super::checkpoint::Stripe,
+    names: &[String],
+    active_file: &Path,
+    fallback_module: Option<usize>,
+    code: i32,
+) {
     let i = stripe.index();
     let position = fs::read(active_file).ok().and_then(|bytes| serde_json::from_slice::<Position>(&bytes).ok());
     let failed = position.and_then(|Position { module, .. }| {
         let k = names.iter().position(|n| *n == module)?;
         Some((k, unbuilt_row(&module, format!("lane {i} ended for good in this module, with exit code {code}"))))
+    }).or_else(|| {
+        let k = fallback_module?;
+        let module = names.get(k)?;
+        Some((k, unbuilt_row(module, format!("lane {i} ended for good in this module, with exit code {code}"))))
     });
     eprintln!("lane {i} ended for good with exit code {code}: the other lanes take its modules");
     stripe.abandon(failed);
 }
 
 /// After a build process ended: its exit code when the build ends with it, or none when the module it faulted in is
-/// recorded and the build replays without it.
+/// recorded and the build replays without it. `outside_kernel_losses` bounds replays when the kernel is lost while
+/// `active_file` is absent so persistent startup/reconstruction loss exits finitely instead of looping indefinitely.
 fn replay_after(result: ExitStatus, timed_out: bool, oom_before: Option<u64>, panic_file: &Path, active_file: &Path,
-    failures: &mut Failures, out: &Path) -> std::io::Result<Option<i32>> {
+    failures: &mut Failures, outside_kernel_losses: &mut u32, out: &Path) -> std::io::Result<Option<i32>> {
     let code = result.code().unwrap_or_else(|| 128 + result.signal().unwrap_or(0));
     // A cancellation or an external kill still terminates the entire build.
     let cause = if timed_out { Cause::Timeout } else { match (result.signal(), result.code()) {
@@ -249,8 +271,20 @@ fn replay_after(result: ExitStatus, timed_out: bool, oom_before: Option<u64>, pa
     let bytes = match fs::read(active_file) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound && lost.is_some() => {
-            eprintln!("file build worker lost its kernel outside an active module: {}", cause.reason());
-            return Ok(None);
+            if *outside_kernel_losses < KERNEL_LOSSES {
+                *outside_kernel_losses += 1;
+                eprintln!(
+                    "file build worker lost its kernel outside an active module ({}/{KERNEL_LOSSES}), replaying: {}",
+                    *outside_kernel_losses,
+                    cause.reason(),
+                );
+                return Ok(None);
+            }
+            eprintln!(
+                "file build worker lost its kernel outside an active module after {KERNEL_LOSSES} retries, stopping: {}",
+                cause.reason(),
+            );
+            return Ok(Some(code));
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             if timed_out {
@@ -400,6 +434,7 @@ static LANE_DONE: std::sync::Mutex<Option<std::io::PipeWriter>> = std::sync::Mut
 /// pipe readable once it is done with its module (a byte) or ends otherwise (none), until read.
 struct LaneProcess {
     lane: usize,
+    module: usize,
     pidfd: std::os::fd::OwnedFd,
     done: Option<std::io::PipeReader>,
 }
@@ -439,6 +474,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
     let mut idle: std::collections::BTreeSet<usize> = (0..lanes.count).collect();
     let mut lane_dirty = vec![true; lanes.count];
     let mut lane_externs_len = vec![usize::MAX; lanes.count];
+    let mut outside_kernel_losses = vec![0u32; lanes.count];
     // In the lane: its index; in the parent: none, with the lane running.
     let fork = |i: usize, module: usize, kernel: Option<(String, crate::kernel::worker::EndpointId)>, failures: &Failures,
                 dirty: &mut bool, externs_stale: bool, oom_before: Option<u64>,
@@ -479,7 +515,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             }
             Forked::Parent(pid, pidfd) => {
                 drop(done_write);
-                running.insert(pid, LaneProcess { lane: i, pidfd, done: Some(done_read) });
+                running.insert(pid, LaneProcess { lane: i, module, pidfd, done: Some(done_read) });
                 None
             }
         }
@@ -488,7 +524,9 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
         leap_sys::process::try_wait(pid)
             .unwrap_or_else(|e| panic!("wait for lane {pid}: {}", std::io::Error::from_raw_os_error(e)))
     };
-    let reap_leaving = |leaving: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>, idle: &mut std::collections::BTreeSet<usize>| -> bool {
+    let reap_leaving = |leaving: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>,
+                        idle: &mut std::collections::BTreeSet<usize>,
+                        outside_kernel_losses: &mut [u32]| -> bool {
         if leaving.is_empty() { return false; }
         let done_pids: Vec<(libc::pid_t, libc::c_int)> = leaving.keys().filter_map(|&pid| Some((pid, try_wait_pid(pid)?))).collect();
         let any = !done_pids.is_empty();
@@ -497,6 +535,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             if !(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == NEXT_MODULE) {
                 eprintln!("lane {}'s process ended after its module with status {status:#x}", process.lane);
             }
+            outside_kernel_losses[process.lane] = 0;
             idle.insert(process.lane);
         }
         any
@@ -514,12 +553,12 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
         zygote.poll_restages();
         zygote.emit_progress();
         zygote.absorb();
-        reap_leaving(&mut leaving, &mut idle);
+        reap_leaving(&mut leaving, &mut idle, &mut outside_kernel_losses);
         let mut install_paused = false;
         let mut oom_batch: Option<Option<u64>> = None;
         for round in 0..2 {
             if round == 1 {
-                install_paused = zygote.install(&mut || reap_leaving(&mut leaving, &mut idle));
+                install_paused = zygote.install(&mut || reap_leaving(&mut leaving, &mut idle, &mut outside_kernel_losses));
                 if let Some(path) = &census {
                     if installs % 1000 == 0 { zygote.census(path, installs); }
                     installs += 1;
@@ -527,9 +566,9 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 // The modules the user's cache has, the zygote publishes itself: only the modules to build fork a lane.
                 while zygote.publish_cached() {
                     zygote.emit_progress();
-                    install_paused |= zygote.install(&mut || reap_leaving(&mut leaving, &mut idle));
+                    install_paused |= zygote.install(&mut || reap_leaving(&mut leaving, &mut idle, &mut outside_kernel_losses));
                 }
-                reap_leaving(&mut leaving, &mut idle);
+                reap_leaving(&mut leaving, &mut idle, &mut outside_kernel_losses);
             }
             while let Some(&i) = idle.first() {
                 if !super::checkpoint::admits_another(running.len()) {
@@ -638,23 +677,35 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 if !(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == NEXT_MODULE) {
                     eprintln!("lane {}'s process ended after its module with status {status:#x}", process.lane);
                 }
+                outside_kernel_losses[process.lane] = 0;
                 idle.insert(process.lane);
                 continue;
             }
-            let i = running.remove(&pid).expect("a lane process").lane;
+            let process = running.remove(&pid).expect("a lane process");
+            let i = process.lane;
+            let k = process.module;
             lane_dirty[i] = true;
             zygote.lane_ended(i);
             watch[i].kill_kernel();
             let result = leap_sys::process::wait_status(status);
-            let replay = replay_after(result, watch[i].stopped, watch[i].oom_before, &works[i].join("panic.txt"), &works[i].join("active.json"),
-                &mut failures[i], &lanes.root.join(i.to_string())).expect("supervise a lane");
+            let replay = replay_after(
+                result,
+                watch[i].stopped,
+                watch[i].oom_before,
+                &works[i].join("panic.txt"),
+                &works[i].join("active.json"),
+                &mut failures[i],
+                &mut outside_kernel_losses[i],
+                &lanes.root.join(i.to_string()),
+            ).expect("supervise a lane");
             match replay {
-                Some(NEXT_MODULE) => { zygote.lane_free(i); idle.insert(i); }
+                Some(NEXT_MODULE) => { outside_kernel_losses[i] = 0; zygote.lane_free(i); idle.insert(i); }
                 Some(code) => {
                     zygote.lane_free(i);
                     if code != 0 {
+                        let _ = remove_outputs(&lanes.root.join(i.to_string()), &lanes.names[k]);
                         let stripe = super::checkpoint::Stripe::lane(lanes.checkpoints.clone(), i, lanes.count);
-                        abandon_lane(&stripe, &lanes.names, &works[i].join("active.json"), code);
+                        abandon_lane(&stripe, &lanes.names, &works[i].join("active.json"), Some(k), code);
                     }
                     codes[i] = Some(code);
                 }
@@ -697,7 +748,7 @@ fn end_without_kernel(why: &str, oom_before: Option<u64>, lanes: &Lanes, works: 
         std::mem::take(&mut watch[process.lane]).kill_kernel();
         leap_sys::process::kill_and_reap(pid);
         let stripe = super::checkpoint::Stripe::lane(lanes.checkpoints.clone(), process.lane, lanes.count);
-        abandon_lane(&stripe, &lanes.names, &works[process.lane].join("active.json"), KERNEL_SESSION_LOST);
+        abandon_lane(&stripe, &lanes.names, &works[process.lane].join("active.json"), Some(process.module), KERNEL_SESSION_LOST);
     }
     for (pid, _) in leaving.drain() {
         leap_sys::process::kill_and_reap(pid);
@@ -930,7 +981,7 @@ mod tests {
         }).collect();
         fs::write(works[0].join("active.json"), serde_json::to_vec(&Position { module: "B".into(), phase: Phase::Build }).unwrap()).unwrap();
         let child = || std::process::Command::new("sleep").arg("600").spawn().unwrap().id() as libc::pid_t;
-        let process = |lane| LaneProcess { lane, pidfd: fs::File::open("/dev/null").unwrap().into(), done: None };
+        let process = |lane| LaneProcess { lane, module: 1, pidfd: fs::File::open("/dev/null").unwrap().into(), done: None };
         let (building, ending) = (child(), child());
         let mut running = rustc_hash::FxHashMap::default();
         running.insert(building, process(0));
@@ -949,5 +1000,210 @@ mod tests {
         assert_eq!(row["status"], "failed");
         assert!(lanes.checkpoints.join("gone-0").is_file());
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Persistent kernel loss (`LOST_IN_REQUEST` or `LOST_IDLE`) with missing `active.json` retries up to
+    /// `KERNEL_LOSSES` times and then exits finitely, while active-module reconstruction and second-active losses
+    /// stay module-attributed without looping.
+    #[test]
+    fn replay_after_bounds_missing_active_kernel_loss_and_preserves_active_retry_and_second_failure() {
+        let dir = std::env::temp_dir().join(format!("leap-missing-active-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let out = dir.join("out");
+        fs::create_dir_all(&out).unwrap();
+        let panic_file = dir.join("panic.txt");
+        let active_file = dir.join("active.json");
+        let abort_status = leap_sys::process::wait_status(libc::SIGABRT);
+
+        // 1. Persistent LOST_IN_REQUEST with missing active.json (reproducing LoadBootstrapImage EOF outside
+        //    recovery.enter) retries exactly KERNEL_LOSSES times and then terminates with nonzero exit code.
+        let mut failures = Failures::new();
+        let mut outside = 0u32;
+        fs::write(&panic_file, format!("M: a kernel process of its own: {LOST_IN_REQUEST} (LoadBootstrapImage EOF)")).unwrap();
+        for expected in 1..=KERNEL_LOSSES {
+            assert_eq!(
+                replay_after(abort_status, false, None, &panic_file, &active_file, &mut failures, &mut outside, &out).unwrap(),
+                None,
+            );
+            assert_eq!(outside, expected);
+            assert!(failures.is_empty());
+        }
+        assert_eq!(
+            replay_after(abort_status, false, None, &panic_file, &active_file, &mut failures, &mut outside, &out).unwrap(),
+            Some(128 + libc::SIGABRT),
+        );
+        assert_eq!(outside, KERNEL_LOSSES);
+
+        // 2. Persistent LOST_IDLE with missing active.json is bounded identically.
+        let mut outside_idle = 0u32;
+        fs::write(&panic_file, format!("worker lost: {LOST_IDLE}")).unwrap();
+        for expected in 1..=KERNEL_LOSSES {
+            assert_eq!(
+                replay_after(abort_status, false, None, &panic_file, &active_file, &mut failures, &mut outside_idle, &out).unwrap(),
+                None,
+            );
+            assert_eq!(outside_idle, expected);
+        }
+        assert_eq!(
+            replay_after(abort_status, false, None, &panic_file, &active_file, &mut failures, &mut outside_idle, &out).unwrap(),
+            Some(128 + libc::SIGABRT),
+        );
+
+        // 3. Active module: first LOST_IN_REQUEST triggers dedicated-kernel retry; second LOST_IN_REQUEST
+        //    (whether during dedicated kernel reconstruction under recovery.enter or during Build) records
+        //    a permanent build failure instead of retrying again.
+        fs::write(&active_file, serde_json::to_vec(&Position { module: "M".into(), phase: Phase::Build }).unwrap()).unwrap();
+        fs::write(&panic_file, format!("M: {LOST_IN_REQUEST}")).unwrap();
+        let mut active_failures = Failures::new();
+        let mut active_outside = 0u32;
+        assert_eq!(
+            replay_after(abort_status, false, None, &panic_file, &active_file, &mut active_failures, &mut active_outside, &out).unwrap(),
+            None,
+        );
+        assert_eq!(active_outside, 0);
+        assert!(active_failures["M"].kernel_lost);
+        assert_eq!(active_failures["M"].kernel_losses, 1);
+        assert!(active_failures["M"].build.is_none());
+
+        // Second LOST_IN_REQUEST records permanent build failure (next replay emits Status::Failed).
+        fs::write(&panic_file, format!("M: a kernel process of its own: {LOST_IN_REQUEST}")).unwrap();
+        assert_eq!(
+            replay_after(abort_status, false, None, &panic_file, &active_file, &mut active_failures, &mut active_outside, &out).unwrap(),
+            None,
+        );
+        assert!(active_failures["M"].build.is_some());
+        assert_eq!(active_failures["M"].kernel_losses, 1);
+
+        // A third fault in the same phase terminates rather than looping.
+        assert_eq!(
+            replay_after(abort_status, false, None, &panic_file, &active_file, &mut active_failures, &mut active_outside, &out).unwrap(),
+            Some(128 + libc::SIGABRT),
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Exercises the `run()` supervisor loop end-to-end: transient missing-`active.json` kernel loss recovers on
+    /// retry, while persistent missing-`active.json` kernel loss exits finitely after `KERNEL_LOSSES` retries.
+    #[test]
+    fn run_worker_loop_bounds_persistent_missing_active_loss_and_preserves_transient_retry() {
+        let dir = std::env::temp_dir().join(format!("leap-run-loop-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let out = dir.join("out");
+        let work = dir.join("work");
+        fs::create_dir_all(&out).unwrap();
+        fs::create_dir_all(&work).unwrap();
+
+        // Transient: fails once with LOST_IN_REQUEST and no active.json, succeeds on attempt 2.
+        let count_ok = dir.join("count_ok");
+        let mut cmd_ok = Command::new("sh");
+        cmd_ok
+            .arg("-c")
+            .arg(format!(
+                "n=$(cat '{c}' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '{c}'; \
+                 if [ $n -eq 1 ]; then printf '%s' '{msg}' > \"$LEAP_BUILD_RECOVERY/panic.txt\"; exit 101; fi; exit 0",
+                c = count_ok.display(),
+                msg = LOST_IN_REQUEST,
+            ))
+            .env(RECOVERY, &work);
+        assert_eq!(run_worker_loop(&mut cmd_ok, &out, &work, false).unwrap(), 0);
+        assert_eq!(fs::read_to_string(&count_ok).unwrap().trim(), "2");
+
+        // Persistent: always fails with LOST_IN_REQUEST and no active.json -> exits finitely with 101 after
+        // KERNEL_LOSSES + 1 total runs, without writing any built artifact or cache entry.
+        let count_fail = dir.join("count_fail");
+        let mut cmd_fail = Command::new("sh");
+        cmd_fail
+            .arg("-c")
+            .arg(format!(
+                "n=$(cat '{c}' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '{c}'; \
+                 printf '%s' 'M: a kernel process of its own: {msg}' > \"$LEAP_BUILD_RECOVERY/panic.txt\"; exit 101",
+                c = count_fail.display(),
+                msg = LOST_IN_REQUEST,
+            ))
+            .env(RECOVERY, &work);
+        assert_eq!(run_worker_loop(&mut cmd_fail, &out, &work, false).unwrap(), 101);
+        assert_eq!(fs::read_to_string(&count_fail).unwrap().trim(), (KERNEL_LOSSES + 1).to_string());
+        assert!(fs::read_dir(&out).unwrap().next().is_none());
+
+        // Active-module dedicated-kernel reconstruction failure (attempt 1: Build LOST_IN_REQUEST -> attempt 2:
+        // dedicated kernel_from_sources under recovery.enter hits LOST_IN_REQUEST -> attempt 3: skips.json has
+        // build=Some(...) so driver skips reconstruction and emits failed row without publishing any artifact).
+        let count_recon = dir.join("count_recon");
+        let work_recon = dir.join("work_recon");
+        fs::create_dir_all(&work_recon).unwrap();
+        let mut cmd_recon = Command::new("sh");
+        cmd_recon
+            .arg("-c")
+            .arg(format!(
+                "n=$(cat '{c}' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '{c}'; \
+                 if grep -q '\"build\":{{' \"$LEAP_BUILD_RECOVERY/skips.json\"; then exit 0; fi; \
+                 printf '{{\"module\":\"M\",\"phase\":\"Build\"}}' > \"$LEAP_BUILD_RECOVERY/active.json\"; \
+                 printf '%s' 'M: a kernel process of its own: {msg}' > \"$LEAP_BUILD_RECOVERY/panic.txt\"; exit 101",
+                c = count_recon.display(),
+                msg = LOST_IN_REQUEST,
+            ))
+            .env(RECOVERY, &work_recon);
+        assert_eq!(run_worker_loop(&mut cmd_recon, &out, &work_recon, false).unwrap(), 0);
+        assert_eq!(fs::read_to_string(&count_recon).unwrap().trim(), "3");
+        let skips: Failures = serde_json::from_slice(&fs::read(work_recon.join("skips.json")).unwrap()).unwrap();
+        assert!(skips["M"].kernel_lost && skips["M"].build.is_some());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// When a lane ends permanently with `active.json` absent (e.g. after bounded missing-`active.json` kernel loss),
+    /// `abandon_lane` uses `fallback_module` to publish a failed status row (no artifact), release the module claim,
+    /// and retire the lane (`gone-<i>`).
+    #[test]
+    fn abandon_lane_without_active_uses_fallback_module_and_releases_claim() {
+        let dir = std::env::temp_dir().join(format!("leap-abandon-fallback-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let checkpoints = dir.join("checkpoints");
+        fs::create_dir_all(&checkpoints).unwrap();
+        let stripe = super::super::checkpoint::Stripe::lane(checkpoints.clone(), 0, 2);
+        fs::write(checkpoints.join("claim-1"), b"0").unwrap();
+        fs::write(checkpoints.join("claim-2"), b"0").unwrap();
+        let names = vec!["A".into(), "B".into(), "C".into()];
+        let missing_active = dir.join("active.json");
+
+        // With active.json absent and fallback_module = Some(1): publishes failed status row for B (no artifact),
+        // releases unpublished claim-2 for other lanes, and retires lane 0 (`gone-0`).
+        abandon_lane(&stripe, &names, &missing_active, Some(1), 101);
+
+        let row: serde_json::Value = serde_json::from_slice(&fs::read(checkpoints.join("1/status.json")).unwrap()).unwrap();
+        assert_eq!(row["module"], "B");
+        assert_eq!(row["status"], "failed");
+        assert_eq!(row["stage"], "lane");
+        assert!(row.get("artifact").is_none());
+        assert!(!checkpoints.join("claim-2").exists(), "unpublished claim must be released");
+        assert!(checkpoints.join("gone-0").is_file(), "lane must be retired");
+
+        // With active.json absent and no fallback module: releases unpublished claim cleanly.
+        let cp2 = dir.join("checkpoints2");
+        fs::create_dir_all(&cp2).unwrap();
+        let stripe2 = super::super::checkpoint::Stripe::lane(cp2.clone(), 1, 2);
+        fs::write(cp2.join("claim-0"), b"1").unwrap();
+        abandon_lane(&stripe2, &names, &missing_active, None, 101);
+        assert!(!cp2.join("0/status.json").exists());
+        assert!(!cp2.join("claim-0").exists(), "unpublished claim must be released");
+        assert!(cp2.join("gone-1").is_file(), "lane must be retired");
+
+        // When active.json IS present, it takes precedence over fallback_module.
+        let cp3 = dir.join("checkpoints3");
+        fs::create_dir_all(&cp3).unwrap();
+        let stripe3 = super::super::checkpoint::Stripe::lane(cp3.clone(), 0, 2);
+        fs::write(cp3.join("claim-0"), b"0").unwrap();
+        fs::write(cp3.join("claim-1"), b"0").unwrap();
+        let active = dir.join("active-present.json");
+        fs::write(&active, serde_json::to_vec(&Position { module: "A".into(), phase: Phase::Build }).unwrap()).unwrap();
+        abandon_lane(&stripe3, &names, &active, Some(1), 101);
+        let row0: serde_json::Value = serde_json::from_slice(&fs::read(cp3.join("0/status.json")).unwrap()).unwrap();
+        assert_eq!(row0["module"], "A");
+        assert_eq!(row0["status"], "failed");
+        assert!(!cp3.join("1/status.json").exists());
+        assert!(!cp3.join("claim-1").exists(), "fallback claim must be released when active.json names another module");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
