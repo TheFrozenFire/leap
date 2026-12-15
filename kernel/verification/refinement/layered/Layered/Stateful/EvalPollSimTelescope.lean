@@ -974,7 +974,7 @@ resume_proof inductive_positive_false_poll_sim_gen := by
         have hC : RecordedModeOK ck1.en → RecordedModeOK _ := id
         have finT := (MBody.evalWith_lift_ok run).1
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
-        exact ⟨by simp only [bind_ok] <;> rfl, evalTransferWF_withBudget hwf1, hfr1.trans hB, fun h => hC (hrec1 h)⟩
+        exact ⟨by simp only [bind_ok]; rfl, evalTransferWF_withBudget hwf1, hfr1.trans hB, fun h => hC (hrec1 h)⟩
     case' none =>
       dsimp only at s2Run ⊢
       obtain ⟨sc, hsc, s2Run⟩ := bind_lift_ok s2Run
@@ -986,6 +986,7 @@ resume_proof inductive_positive_false_poll_sim_gen := by
       have hfalseA := allFalsePolls_split_right hfalseS2 preA
       rw [show term.Terms.Insts.CoreOpsDerefDerefStorage.deref (withTokenChecker tok₀ ck1).en.t = Result.ok ck1.en.t.scope from rfl, bind_ok,
         hv, bind_ok]
+      clear * - tok₀ e0 arg0 ih finish run consumed resV ckV ck1 hwf1 hfr1 hrec1 mid4 s2Run hleg4 hfalse4 nv hlegA hfalseA
 
 resume_proof inductive_positive_false_poll_sim_gen := by
   cases nv
@@ -1026,7 +1027,7 @@ resume_proof inductive_positive_false_poll_sim_gen := by
       have hC : RecordedModeOK ck1.en → RecordedModeOK _ := id
       have finT := (MBody.evalWith_lift_ok run).1
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
-      exact ⟨by simp only [bind_ok] <;> rfl, hwf1, hfr1.trans hB, fun h => hC (hrec1 h)⟩
+      exact ⟨by simp only [bind_ok], hwf1, hfr1.trans hB, fun h => hC (hrec1 h)⟩
     · rw [ite_eq_right hb1]
       replace s2Run := (evalWith_dite_neg hb1).symm.trans s2Run
       obtain ⟨r0, midC, indRun, s2Run⟩ := bind_body_ok s2Run
@@ -1043,7 +1044,7 @@ resume_proof inductive_positive_false_poll_sim_gen := by
         have hC : RecordedModeOK ck1.en → RecordedModeOK _ := id
         have finT := (MBody.evalWith_lift_ok run).1
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
-        exact ⟨by simp only [bind_ok] <;> rfl, hwf1, hfr1.trans hB, fun h => hC (hrec1 h)⟩
+        exact ⟨by simp only [bind_ok], hwf1, hfr1.trans hB, fun h => hC (hrec1 h)⟩
       | Ok _ =>
         dsimp only at s2Run ⊢
         obtain ⟨⟨a1, ck2⟩, midD, uRun, s2Run⟩ := bind_body_ok s2Run
@@ -1071,7 +1072,7 @@ resume_proof inductive_positive_false_poll_sim_gen := by
           have hC : RecordedModeOK ck1.en → RecordedModeOK _ := hck2en ▸ hrec3
           have finT := (MBody.evalWith_lift_ok run).1
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
-          exact ⟨by simp only [bind_ok] <;> rfl, hwf3, hfr1.trans hB, fun h => hC (hrec1 h)⟩
+          exact ⟨by simp only [bind_ok], hwf3, hfr1.trans hB, fun h => hC (hrec1 h)⟩
         | Ok val =>
           dsimp only at s2Run ⊢
           obtain ⟨xs1, hxs1, s2Run⟩ := bind_lift_ok s2Run
@@ -1092,8 +1093,25 @@ resume_proof inductive_positive_false_poll_sim_gen := by
             (hfr1.trans (hfr3'.trans (stepFrame_withTerms hpre2))).trans hfrEnd,
             fun h => hrecEnd (hrec3' (hrec1 h))⟩
 
-finish_proof inductive_positive_false_poll_sim_gen := by
-  dsimp only at s2Run ⊢
+  all_goals
+    dsimp only at s2Run ⊢
+    revert s2Run
+    clear * - tok₀ e0 arg0 run ck1 hwf1 hfr1 hrec1 hlegA
+  -- Outside the Pi case, both generated matches reduce to the same loop body.
+  run_tac
+    let goal :: pending ← Lean.Elab.Tactic.getGoals | throwError "expected a non-Pi loop goal"
+    let target ← goal.getType
+    let context ← goal.getDecl
+    for other in pending do
+      other.withContext do
+        let otherContext ← other.getDecl
+        unless context.lctx.getFVarIds == otherContext.lctx.getFVarIds && target == (← other.getType) do
+          throwError "non-Pi loop goals differ"
+        other.assign (Lean.mkMVar goal)
+    Lean.Elab.Tactic.setGoals [goal]
+
+resume_proof inductive_positive_false_poll_sim_gen := by
+  intro s2Run
   obtain ⟨⟨o1, ck2⟩, midB, iaRun, s2Run⟩ := bind_body_ok s2Run
   obtain ⟨uB, preB⟩ := body_prefix _ _ iaRun
   obtain ⟨hiaSrc, hck2eq⟩ := inductive_ind_app_flat_src tok₀ hwf1 hlegA iaRun
@@ -1102,7 +1120,8 @@ finish_proof inductive_positive_false_poll_sim_gen := by
   rw [hiaSrc, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair]
   by_cases his : core.option.Option.is_some o1 = true
-  · rw [ite_eq_left his]
+  case' pos =>
+    rw [ite_eq_left his]
     replace s2Run := (evalWith_dite_pos his).symm.trans s2Run
     obtain ⟨r0, _, indRun, s2Run⟩ := bind_body_ok s2Run
     have hind := inductive_independent_flat_src hwf2.storeWF hlegB indRun
@@ -1123,7 +1142,8 @@ finish_proof inductive_positive_false_poll_sim_gen := by
       have finT := (MBody.evalWith_lift_ok run).1
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
       exact ⟨by simp only [bind_ok] <;> rfl, hwf2, hfr1.trans hB, fun h => hC (hrec1 h)⟩
-  · rw [ite_eq_right his]
+  case' neg =>
+    rw [ite_eq_right his]
     replace s2Run := (evalWith_dite_neg his).symm.trans s2Run
     obtain ⟨b1, midC, chRun, s2Run⟩ := bind_body_ok s2Run
     obtain ⟨uC, preC⟩ := body_prefix _ _ chRun
@@ -1131,8 +1151,11 @@ finish_proof inductive_positive_false_poll_sim_gen := by
     have hlegC := allReplies_suffix (preC ▸ hlegB)
     have hchTok : inductive.computed_head (withTokenChecker tok₀ ck2) e0 = Result.ok b1 := hch
     rw [hchTok, bind_ok]
+
+resume_proof inductive_positive_false_poll_sim_gen := by
     by_cases hb1 : b1 = true
-    · rw [ite_eq_left hb1]
+    case' pos =>
+      rw [ite_eq_left hb1]
       replace s2Run := (evalWith_dite_pos hb1).symm.trans s2Run
       obtain ⟨i2, hi2, s2Q1a⟩ := bind_lift_ok s2Run
       obtain ⟨a0, ha0, s2Q1b⟩ := bind_lift_ok s2Q1a
@@ -1162,8 +1185,11 @@ finish_proof inductive_positive_false_poll_sim_gen := by
       have finT := (MBody.evalWith_lift_ok run).1
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
       exact ⟨by simp only [bind_ok] <;> rfl, hwf2, hfr1.trans hB, fun h => hC (hrec1 h)⟩
-    · rw [ite_eq_right hb1]
+    case' neg =>
+      rw [ite_eq_right hb1]
       replace s2Run := (evalWith_dite_neg hb1).symm.trans s2Run
+
+finish_proof inductive_positive_false_poll_sim_gen := by
       by_cases hoc2 : occurs = true
       · rw [ite_eq_left hoc2]
         replace s2Run := (evalWith_dite_pos hoc2).symm.trans s2Run
@@ -1502,17 +1528,21 @@ resume_proof check_ctor_cb_false_poll_sim := by
 
 resume_proof check_ctor_cb_false_poll_sim := by
     by_cases hb2 : levelOK = true
-    · rw [ite_eq_left hb2]
+    case' pos =>
+      rw [ite_eq_left hb2]
       have fin := (body_lift_ok ((body_dite_pos hb2).symm.trans s4Run)).1
       cases Result.ok_injective fin
       exact ⟨rfl, trivial⟩
-    · rw [ite_eq_right hb2]
+    case' neg =>
+      rw [ite_eq_right hb2]
       replace s4Run := (body_dite_neg hb2).symm.trans s4Run
       obtain ⟨i2, hi2, s4Run⟩ := body_bind_lift_ok s4Run
       obtain ⟨a1, ha1, s4Run⟩ := body_bind_lift_ok s4Run
       have ha1' : env.Environment.impl.names ck1.en.env = Result.ok a1 := ha1
       unfold env.Environment.impl.names at ha1'; cases Result.ok_injective ha1'
       obtain ⟨i3, hi3, s4Run⟩ := body_bind_lift_ok s4Run
+
+resume_proof check_ctor_cb_false_poll_sim := by
       obtain ⟨a2, _, ixRun, s4Run⟩ := body_bind_ok s4Run
       have hix := arena_index_transfer .ArcStr hwf1.namesWF.base hlegA ixRun
       have fin := (body_lift_ok s4Run).1
