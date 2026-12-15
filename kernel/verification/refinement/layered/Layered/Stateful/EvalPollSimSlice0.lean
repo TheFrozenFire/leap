@@ -1,121 +1,167 @@
 import Layered.Stateful.EvalPollSimSolver
 
 set_option autoImplicit false
-set_option synthInstance.maxSize 2048
-set_option maxRecDepth 4000
 
 namespace Layered.Stateful.EvalPollSim.L014
 
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 0.
-derive_l014_step 0
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 1.
-derive_l014_step 1
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 2.
-derive_l014_step 2
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 3.
-derive_l014_step 3
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 4.
-derive_l014_step 4
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 5.
-derive_l014_step 5
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 6.
-derive_l014_step 6
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 7.
-derive_l014_step 7
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 8.
-derive_l014_step 8
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 9.
-derive_l014_step 9
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 10.
-derive_l014_step 10
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 11.
-derive_l014_step 11
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 12.
-derive_l014_step 12
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 13.
-derive_l014_step 13
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 14.
-derive_l014_step 14
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 15.
-derive_l014_step 15
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 16.
-derive_l014_step 16
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 17.
-derive_l014_step 17
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 18.
-derive_l014_step 18
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 19.
-derive_l014_step 19
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 20.
-derive_l014_step 20
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 21.
-derive_l014_step 21
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 22.
-derive_l014_step 22
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 23.
-derive_l014_step 23
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 24.
-derive_l014_step 24
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 25.
-derive_l014_step 25
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 26.
-derive_l014_step 26
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 27.
-derive_l014_step 27
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 28.
-derive_l014_step 28
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 29.
-derive_l014_step 29
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 30.
-derive_l014_step 30
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 31.
-derive_l014_step 31
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 32.
-derive_l014_step 32
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 33.
-derive_l014_step 33
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 34.
-derive_l014_step 34
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 35.
-derive_l014_step 35
-set_option maxHeartbeats 2000000 in
--- Automated false-poll simulation step proof for L014_0 member 36.
-derive_l014_step 36
+derive_l014_step reduction.Engine.scoped_whnf
+derive_l014_step Engine.whnf_walk
+derive_l014_step Engine.whnf_walk_loop0
+split_l014_step Engine.step 4
+split_l014_step Engine.step 2
+split_l014_step Engine.step 2
+split_l014_step Engine.step 2
+derive_l014_step Engine.step
+derive_l014_step Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once
+split_l014_step Engine.quot 16
+split_l014_step Engine.quot 8
+split_l014_step Engine.quot 16
+split_l014_step Engine.quot 8
+split_l014_step Engine.quot 16
+split_l014_step Engine.quot 8
+split_l014_step Engine.quot 16
+split_l014_step Engine.quot 8
+derive_l014_step Engine.quot
+derive_l014_step Engine.apply_many
+split_l014_step Engine.apply_many_loop0 16
+split_l014_step Engine.apply_many_loop0 8
+split_l014_step Engine.apply_many_loop0 16
+derive_l014_step Engine.apply_many_loop0
+derive_l014_step Engine.apply
+derive_l014_step Engine.eval_under_args
+derive_l014_step Engine.eval_under_args_mut
+derive_l014_step Engine.eval_memo
+derive_l014_step Engine.eval_memo_keyed
+derive_l014_step Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
+derive_l014_step Engine.eval_compound
+split_l014_step Engine.project 16
+split_l014_step Engine.project 8
+split_l014_step Engine.project 16
+split_l014_step Engine.project 8
+split_l014_step Engine.project 16
+split_l014_step Engine.project 8
+derive_l014_step Engine.project
+split_l014_step Engine.projection_type 16
+split_l014_step Engine.projection_type 8
+split_l014_step Engine.projection_type 16
+split_l014_step Engine.projection_type 8
+split_l014_step Engine.projection_type 16
+split_l014_step Engine.projection_type 8
+split_l014_step Engine.projection_type 16
+derive_l014_step Engine.projection_type
+split_l014_step Engine.projection_type_loop0 2
+split_l014_step Engine.projection_type_loop0 2
+split_l014_step Engine.projection_type_loop0 2
+split_l014_step Engine.projection_type_loop0 2
+split_l014_step Engine.projection_type_loop0 2
+split_l014_step Engine.projection_type_loop0 2
+split_l014_step Engine.projection_type_loop0 2
+split_l014_step Engine.projection_type_loop0 1
+split_l014_step Engine.projection_type_loop0 1
+derive_l014_step Engine.projection_type_loop0
+split_l014_step Engine.pi_apply 4
+derive_l014_step Engine.pi_apply
+derive_l014_step Engine.instantiate
+split_l014_step Engine.infer 8
+split_l014_step Engine.infer 3
+split_l014_step Engine.infer 2
+split_l014_step Engine.infer 8
+split_l014_step Engine.infer 16
+split_l014_step Engine.infer 8
+split_l014_step Engine.infer 16
+split_l014_step Engine.infer 8
+split_l014_step Engine.infer 16
+split_l014_step Engine.infer 8
+split_l014_step Engine.infer 16
+split_l014_step Engine.infer 8
+split_l014_step Engine.infer 16
+split_l014_step Engine.infer 8
+split_l014_step Engine.infer 16
+split_l014_step Engine.infer 8
+split_l014_step Engine.infer 16
+split_l014_step Engine.infer 8
+split_l014_step Engine.infer 16
+split_l014_step Engine.infer 8
+split_l014_step Engine.infer 16
+split_l014_step Engine.infer 8
+split_l014_step Engine.infer 16
+split_l014_step Engine.infer 8
+split_l014_step Engine.infer 16
+split_l014_step Engine.infer 8
+split_l014_step Engine.infer 16
+split_l014_step Engine.infer 8
+split_l014_step Engine.infer 16
+split_l014_step Engine.infer 8
+split_l014_step Engine.infer 16
+split_l014_step Engine.infer 8
+split_l014_step Engine.infer 16
+split_l014_step Engine.infer 8
+derive_l014_step Engine.infer
+derive_l014_step Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once
+split_l014_step Engine.infer_compound 16
+split_l014_step Engine.infer_compound 8
+split_l014_step Engine.infer_compound 16
+split_l014_step Engine.infer_compound 8
+split_l014_step Engine.infer_compound 16
+split_l014_step Engine.infer_compound 8
+split_l014_step Engine.infer_compound 16
+split_l014_step Engine.infer_compound 8
+split_l014_step Engine.infer_compound 16
+split_l014_step Engine.infer_compound 8
+split_l014_step Engine.infer_compound 16
+split_l014_step Engine.infer_compound 8
+split_l014_step Engine.infer_compound 16
+split_l014_step Engine.infer_compound 8
+split_l014_step Engine.infer_compound 16
+split_l014_step Engine.infer_compound 8
+split_l014_step Engine.infer_compound 16
+derive_l014_step Engine.infer_compound
+derive_l014_step Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once
+derive_l014_step Engine.source_sort_level
+derive_l014_step Engine.sort_level
+split_l014_step Engine.whnf 16
+split_l014_step Engine.whnf 8
+split_l014_step Engine.whnf 16
+split_l014_step Engine.whnf 8
+split_l014_step Engine.whnf 16
+split_l014_step Engine.whnf 8
+derive_l014_step Engine.whnf
+derive_l014_step Engine.observe_whnf
+derive_l014_step Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
+split_l014_step Engine.infer_compound_loop1 16
+split_l014_step Engine.infer_compound_loop1 8
+split_l014_step Engine.infer_compound_loop1 16
+split_l014_step Engine.infer_compound_loop1 8
+split_l014_step Engine.infer_compound_loop1 16
+split_l014_step Engine.infer_compound_loop1 8
+split_l014_step Engine.infer_compound_loop1 16
+split_l014_step Engine.infer_compound_loop1 8
+split_l014_step Engine.infer_compound_loop1 16
+split_l014_step Engine.infer_compound_loop1 8
+split_l014_step Engine.infer_compound_loop1 16
+derive_l014_step Engine.infer_compound_loop1
+derive_l014_step Engine.ty_value
+derive_l014_step Engine.eval
+derive_l014_step Engine.eval_leaf
+derive_l014_step Engine.local
+derive_l014_step Engine.make_local
+derive_l014_step Engine.lam_domain
+split_l014_step Engine.infer_compound_loop1_loop2 16 including_lifts
+split_l014_step Engine.infer_compound_loop1_loop2 16 including_lifts
+split_l014_step Engine.infer_compound_loop1_loop2 16 including_lifts
+split_l014_step Engine.infer_compound_loop1_loop2 16 including_lifts
+split_l014_step Engine.infer_compound_loop1_loop2 16 including_lifts
+split_l014_step Engine.infer_compound_loop1_loop2 16 including_lifts
+split_l014_step Engine.infer_compound_loop1_loop2 16 including_lifts
+split_l014_step Engine.infer_compound_loop1_loop2 16 including_lifts
+split_l014_step Engine.infer_compound_loop1_loop2 16 including_lifts
+split_l014_step Engine.infer_compound_loop1_loop2 16 including_lifts
+split_l014_step Engine.infer_compound_loop1_loop2 16 including_lifts
+split_l014_step Engine.infer_compound_loop1_loop2 16 including_lifts
+split_l014_step Engine.infer_compound_loop1_loop2 16 including_lifts
+split_l014_step Engine.infer_compound_loop1_loop2 16 including_lifts
+split_l014_step Engine.infer_compound_loop1_loop2 16 including_lifts
+split_l014_step Engine.infer_compound_loop1_loop2 11 including_lifts
+derive_l014_step Engine.infer_compound_loop1_loop2
 
 end Layered.Stateful.EvalPollSim.L014

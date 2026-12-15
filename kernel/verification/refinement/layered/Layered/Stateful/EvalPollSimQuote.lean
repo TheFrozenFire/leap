@@ -1,3 +1,4 @@
+import Model.ProofParts
 import Layered.Stateful.EvalPollSimSubst
 import Layered.Stateful.EvalPollSimMutual
 import Layered.Stateful.EvalPollSimRecMutual
@@ -16,11 +17,11 @@ import LeapRefinement.Host.Twin.Bodies.L021_1
 `nbe.Engine.*` verdict wrappers (`L021_1`). -/
 
 set_option autoImplicit false
-set_option maxRecDepth 4000
 
 namespace Layered.Stateful.EvalPollSim
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Leap.Host.Twin.Body.Kernel.nbe
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer Leap.Host.Accessors
 open Leap.Statement Leap.EndStatement Leap.Refinement.Terms
 open Layered.Stateful Layered.Check
@@ -30,6 +31,7 @@ open Layered.Stateful.EvalPollSim.WF
 open Layered.Stateful.EvalPollSim.Rec
 open Layered.Stateful.EvalPollSim.L014
 open Layered.Stateful.EvalPollSim.RecL014
+open scoped Model.ProofParts
 
 /-! ### 1. Token / `EvalTransferWF` / `HasRecMode` bridge helpers -/
 
@@ -107,12 +109,6 @@ theorem allFalsePolls_split {q₁ q₂ rest : Cursor pureSignature}
     subst this; exact hsp.1
   · have : u₂' = u₂ := List.append_cancel_right (hu₂'.symm.trans hu₂)
     subst this; exact hsp.2
-
-private theorem hasRecMode_of_teuc_fields {strict : Bool} {en en' : nbe.Engine}
-    (h : HasRecMode strict en) (hn : en'.native = en.native) (hw : en'.wanted = en.wanted)
-    (ha : en'.aborted = en.aborted) (hp : en'.probe = en.probe) :
-    HasRecMode strict en' :=
-  h.of_eq hn hw ha hp
 
 private theorem bind_ok_and {α β : Type} {f : Result α} {g : α → Result β}
     {a : α} {b : β} {P : α → Prop} {Q : Prop}
@@ -219,9 +215,9 @@ theorem l014_eval_false_poll_gen
   rw [Twin.Body.Kernel.nbe.Engine.eval.eq_body] at run
   have hst := staticTransferWF_of_evalTransferWF hwf
   have hte := teuc_of_evalTransferWF hwf
-  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst (31 : Fin 147) (en, env1, e)
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.eval.index (en, env1, e)
     q rest (res, en') hleg hfalse ⟨hte, trivial, trivial⟩ run
-  have hrec := (l014_rec_uncond own en.t en.env en.context hst (31 : Fin 147) (en, env1, e)
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.eval.index (en, env1, e)
     q (res, en') rest run).2 hleg ⟨hte, trivial, trivial⟩
   exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
     fun strict hr => (hrec strict ⟨hr, trivial, trivial⟩).2.2⟩
@@ -241,9 +237,9 @@ theorem l014_whnf_false_poll_gen
   rw [Twin.Body.Kernel.nbe.Engine.whnf.eq_body] at run
   have hst := staticTransferWF_of_evalTransferWF hwf
   have hte := teuc_of_evalTransferWF hwf
-  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst (26 : Fin 147) (en, v)
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.whnf.index (en, v)
     q rest (res, en') hleg hfalse ⟨hte, trivial⟩ run
-  have hrec := (l014_rec_uncond own en.t en.env en.context hst (26 : Fin 147) (en, v)
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.whnf.index (en, v)
     q (res, en') rest run).2 hleg ⟨hte, trivial⟩
   exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
     fun strict hr => (hrec strict ⟨hr, trivial⟩).2.2⟩
@@ -263,9 +259,9 @@ private theorem l014_infer_false_poll_gen
   rw [Twin.Body.Kernel.nbe.Engine.infer.eq_body] at run
   have hst := staticTransferWF_of_evalTransferWF hwf
   have hte := teuc_of_evalTransferWF hwf
-  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst (20 : Fin 147) (en, check1, env1, e)
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.infer.index (en, check1, env1, e)
     q rest (res, en') hleg hfalse ⟨hte, trivial, trivial, trivial⟩ run
-  have hrec := (l014_rec_uncond own en.t en.env en.context hst (20 : Fin 147) (en, check1, env1, e)
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.infer.index (en, check1, env1, e)
     q (res, en') rest run).2 hleg ⟨hte, trivial, trivial, trivial⟩
   exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
     fun strict hr => (hrec strict ⟨hr, trivial, trivial, trivial⟩).2.2⟩
@@ -285,9 +281,9 @@ private theorem l014_conv_types_false_poll_gen
   rw [Twin.Body.Kernel.nbe.Engine.conv_types.eq_body] at run
   have hst := staticTransferWF_of_evalTransferWF hwf
   have hte := teuc_of_evalTransferWF hwf
-  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst (37 : Fin 147) (en, x, y)
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.conv_types.index (en, x, y)
     q rest (res, en') hleg hfalse ⟨hte, trivial, trivial⟩ run
-  have hrec := (l014_rec_uncond own en.t en.env en.context hst (37 : Fin 147) (en, x, y)
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.conv_types.index (en, x, y)
     q (res, en') rest run).2 hleg ⟨hte, trivial, trivial⟩
   exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
     fun strict hr => (hrec strict ⟨hr, trivial, trivial⟩).2.2⟩
@@ -307,9 +303,9 @@ private theorem l014_sort_level_false_poll_gen
   rw [Twin.Body.Kernel.nbe.Engine.sort_level.eq_body] at run
   have hst := staticTransferWF_of_evalTransferWF hwf
   have hte := teuc_of_evalTransferWF hwf
-  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst (25 : Fin 147) (en, v)
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.sort_level.index (en, v)
     q rest (res, en') hleg hfalse ⟨hte, trivial⟩ run
-  have hrec := (l014_rec_uncond own en.t en.env en.context hst (25 : Fin 147) (en, v)
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.sort_level.index (en, v)
     q (res, en') rest run).2 hleg ⟨hte, trivial⟩
   exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
     fun strict hr => (hrec strict ⟨hr, trivial⟩).2.2⟩
@@ -329,9 +325,9 @@ private theorem l014_lam_domain_false_poll_gen
   rw [Twin.Body.Kernel.nbe.Engine.lam_domain.eq_body] at run
   have hst := staticTransferWF_of_evalTransferWF hwf
   have hte := teuc_of_evalTransferWF hwf
-  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst (35 : Fin 147) (en, v)
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.lam_domain.index (en, v)
     q rest (res, en') hleg hfalse ⟨hte, trivial⟩ run
-  have hrec := (l014_rec_uncond own en.t en.env en.context hst (35 : Fin 147) (en, v)
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.lam_domain.index (en, v)
     q (res, en') rest run).2 hleg ⟨hte, trivial⟩
   exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
     fun strict hr => (hrec strict ⟨hr, trivial⟩).2.2⟩
@@ -351,9 +347,9 @@ private theorem l014_apply_false_poll_gen
   rw [Twin.Body.Kernel.nbe.Engine.apply.eq_body] at run
   have hst := staticTransferWF_of_evalTransferWF hwf
   have hte := teuc_of_evalTransferWF hwf
-  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst (8 : Fin 147) (en, f, a)
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.apply.index (en, f, a)
     q rest (res, en') hleg hfalse ⟨hte, trivial, trivial⟩ run
-  have hrec := (l014_rec_uncond own en.t en.env en.context hst (8 : Fin 147) (en, f, a)
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.apply.index (en, f, a)
     q (res, en') rest run).2 hleg ⟨hte, trivial, trivial⟩
   exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
     fun strict hr => (hrec strict ⟨hr, trivial, trivial⟩).2.2⟩
@@ -373,9 +369,9 @@ private theorem l014_instantiate_false_poll_gen
   rw [Twin.Body.Kernel.nbe.Engine.instantiate.eq_body] at run
   have hst := staticTransferWF_of_evalTransferWF hwf
   have hte := teuc_of_evalTransferWF hwf
-  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst (19 : Fin 147) (en, p, a)
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.instantiate.index (en, p, a)
     q rest (res, en') hleg hfalse ⟨hte, trivial, trivial⟩ run
-  have hrec := (l014_rec_uncond own en.t en.env en.context hst (19 : Fin 147) (en, p, a)
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.instantiate.index (en, p, a)
     q (res, en') rest run).2 hleg ⟨hte, trivial, trivial⟩
   exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
     fun strict hr => (hrec strict ⟨hr, trivial, trivial⟩).2.2⟩
@@ -395,9 +391,9 @@ private theorem l014_ty_value_false_poll_gen
   rw [Twin.Body.Kernel.nbe.Engine.ty_value.eq_body] at run
   have hst := staticTransferWF_of_evalTransferWF hwf
   have hte := teuc_of_evalTransferWF hwf
-  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst (30 : Fin 147) (en, ty)
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.ty_value.index (en, ty)
     q rest (res, en') hleg hfalse ⟨hte, trivial⟩ run
-  have hrec := (l014_rec_uncond own en.t en.env en.context hst (30 : Fin 147) (en, ty)
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.ty_value.index (en, ty)
     q (res, en') rest run).2 hleg ⟨hte, trivial⟩
   exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
     fun strict hr => (hrec strict ⟨hr, trivial⟩).2.2⟩
@@ -1691,7 +1687,7 @@ private abbrev DiagExprLoop0Out :=
      (core.iter.adapters.rev.Rev (core.ops.range.Range U32) →
       core.iter.adapters.rev.Rev (core.ops.range.Range U32)))
 
-private theorem diagnostic_expr_loop0_false_poll_sim
+start_proof diagnostic_expr_loop0_false_poll_sim
     {own : Option InputId} {q rest : Cursor pureSignature}
     {it : core.iter.adapters.rev.Rev (core.ops.range.Range U32)} {e : nbe.Engine}
     {i e1 len : U32} {vars : alloc.vec.Vec U32} {ment : Usize} {vals : alloc.vec.Vec U32}
@@ -1741,263 +1737,272 @@ private theorem diagnostic_expr_loop0_false_poll_sim
               Result.ok (Sum.inr (r, withToken tok₀ en', it', bk')) ∧
             EvalTransferWF en' ∧ EngineStepFrame p.2.1 en' ∧
             (∀ strict, HasRecMode strict p.2.1 → HasRecMode strict en'))
-  have hmain : spec () (it, e, i, e1, len, vars, ment, vals, s, s1, s2, e2, c) q res rest := by
-    refine Body.mutual_spec (spec := spec) _ ?_ ()
-      (it, e, i, e1, len, vars, ment, vals, s, s1, s2, e2, c) q res rest run
-    intro _ p calls ih start value finish run
-    rcases p with ⟨it, e, i, e1, len, vars, ment, vals, s, s1, s2, e2, c⟩
-    have consumed := fun j x q w mid c => (ih j x q w mid c).1
-    refine ⟨member_prefix consumed _ _ run, ?_⟩
-    intro hwf hleg hfalse
-    dsimp only at run ⊢
-    rw [nbe.diagnostic.diagnostic_expr_loop0.eq_def]
-    obtain ⟨⟨o, it1⟩, ho, run⟩ := bind_lift_ok run
-    rw [ho, bind_ok]
-    simp only [Aeneas.Std.uncurry_apply_pair]
-    cases o with
-    | none =>
-      dsimp only
-      obtain ⟨i1, hi1, run⟩ := bind_lift_ok run
-      obtain ⟨envn, henvn, run⟩ := bind_lift_ok run
-      have henvn' : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.EnvNode)
-          (withToken tok₀ e).s.envs i1 = Result.ok envn := henvn
-      rw [hi1, bind_ok, henvn', bind_ok]
-      obtain ⟨⟨e3, e4⟩, mid1, subStep, run⟩ := MBody.evalWith_bind_ok run
-      have hp1 := member_prefix consumed _ _ subStep
-      obtain ⟨_, pre1⟩ := hp1
-      have hleg1 := allReplies_suffix (pre1 ▸ hleg)
-      have hSub : (if envn.subst = nbe.NONE then Result.ok (withToken tok₀ e, e1) else do
-          let i2 ← lift (UScalar.cast .Usize envn.subst)
-          let s3 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.Subst) e.s.substs i2
-          let params ← lift (alloc.sync.Arc.clone s3.params)
-          let v ← nbe.Engine.view (withToken tok₀ e)
-          let i3 ← lift (UScalar.cast .Usize envn.subst)
-          let s4 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.Subst) e.s.substs i3
-          let s5 ← nbe.View.levels v s4.levels
-          let levels ← alloc.slice.Slice.to_vec core.clone.CloneU32 s5
-          let (iter2, into_iter_back) ← MutAVec.Insts.CoreIterTraitsCollectIntoIteratorMutATIterMut.into_iter
-            alloc.alloc.Global levels
-          let (e5, im, back) ← nbe.diagnostic.diagnostic_expr_loop0_loop0 iter2 (fun im1 => im1)
-            (withToken tok₀ e) i e1 len vars ment vals envn.subst params nbe.NONE s s1 s2 e2 c
-            e.packed e.extra e.decl_meta e.env e.context
-          let s6 ← lift (alloc.sync.Arc.deref params)
-          let im1 := back im
-          let levels1 := into_iter_back im1
-          let s7 := alloc.vec.Vec.deref levels1
-          let (e6, t) ← term.Terms.instantiate_levels e5.t e1 s6 s7
-          Result.ok ({ e5 with t }, e6)) = Result.ok (withToken tok₀ e3, e4) ∧
-          EvalTransferWF e3 ∧ EngineStepFrame e e3 ∧ (∀ st, HasRecMode st e → HasRecMode st e3) := by
-        by_cases hnone : envn.subst = nbe.NONE
-        · rw [ite_eq_left hnone]
-          have fin := (MBody.evalWith_lift_ok ((evalWith_dite_pos hnone).symm.trans subStep)).1
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-          exact ⟨rfl, hwf, EngineStepFrame.refl _, fun _ hr => hr⟩
-        · rw [ite_eq_right hnone]
-          replace subStep := (evalWith_dite_neg hnone).symm.trans subStep
-          obtain ⟨i2, hi2, subStep⟩ := bind_lift_ok subStep
-          obtain ⟨s3, hs3, subStep⟩ := bind_lift_ok subStep
-          obtain ⟨ps, hps, subStep⟩ := bind_lift_ok subStep
-          obtain ⟨vw, hvw, subStep⟩ := bind_lift_ok subStep
-          obtain ⟨i3, hi3, subStep⟩ := bind_lift_ok subStep
-          obtain ⟨s4, hs4, subStep⟩ := bind_lift_ok subStep
-          cases Result.ok_injective (hi2.symm.trans hi3)
-          cases Result.ok_injective (hs3.symm.trans hs4)
-          obtain ⟨s5, hs5, subStep⟩ := bind_lift_ok subStep
-          obtain ⟨lvs, hlvs, subStep⟩ := bind_lift_ok subStep
-          obtain ⟨⟨it2, iib⟩, hit2, subStep⟩ := bind_lift_ok subStep
-          have hvw' : nbe.Engine.view (withToken tok₀ e) = Result.ok vw := by rw [engine_view_tok]; exact hvw
-          rw [hi2, bind_ok, hs3, bind_ok, hps, bind_ok, hvw', bind_ok, bind_ok, hs3, bind_ok,
-            hs5, bind_ok, hlvs, bind_ok, hit2, bind_ok]
-          simp only [Aeneas.Std.uncurry_apply_pair]
-          obtain ⟨⟨e5, im, bk⟩, mid2, l00Run, subStep⟩ := bind_body_ok subStep
-          obtain ⟨l00Src, hwf5, hfr5, hrec5⟩ := diagnostic_expr_loop0_loop0_flat_sim
-            (p := (it2, fun im1 => im1, e, i, e1, len, vars, ment, vals, envn.subst, ps, nbe.NONE,
-              s, s1, s2, e2, c, e.packed, e.extra, e.decl_meta, e.env, e.context))
-            tok₀ hwf hleg l00Run
-          rw [l00Src, bind_ok]
-          simp only [Aeneas.Std.uncurry_apply_pair]
-          obtain ⟨_, pre2⟩ := body_prefix _ _ l00Run
-          obtain ⟨s6, hs6, subStep⟩ := bind_lift_ok subStep
-          rw [hs6, bind_ok]
-          obtain ⟨⟨e6, t'⟩, _, ilRun, subStep⟩ := bind_body_ok subStep
-          obtain ⟨ilSrc, ht', hlm', hpre'⟩ := terms_instantiate_levels_flat_src
-            (TermsFlatWF.of_evalTransferWF hwf5) hwf5.termLevelMapFlat (allReplies_suffix (pre2 ▸ hleg)) ilRun
-          erw [ilSrc, bind_ok]
-          have fin := (MBody.evalWith_lift_ok subStep).1
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-          exact ⟨rfl, evalTransferWF_withTerms_levels hwf5 ht' hlm', hfr5.trans ⟨rfl, rfl, hpre'⟩, hrec5⟩
-      erw [hSub.1, bind_ok]
+  suffices hmain : spec () (it, e, i, e1, len, vars, ment, vals, s, s1, s2, e2, c) q res rest by
+    have hres := hmain.2 hwf hleg hfalse
+    cases res with
+    | inl pv => rcases pv with ⟨out, en'⟩; exact hres
+    | inr pv => rcases pv with ⟨r', en', it', bk'⟩; exact hres
+  refine Body.mutual_spec (spec := spec) _ ?_ ()
+    (it, e, i, e1, len, vars, ment, vals, s, s1, s2, e2, c) q res rest run
+  intro _ p calls ih start value finish run
+  rcases p with ⟨it, e, i, e1, len, vars, ment, vals, s, s1, s2, e2, c⟩
+  have consumed := fun j x q w mid c => (ih j x q w mid c).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  intro hwf hleg hfalse
+  dsimp only at run ⊢
+  rw [nbe.diagnostic.diagnostic_expr_loop0.eq_def]
+  obtain ⟨⟨o, it1⟩, ho, run⟩ := bind_lift_ok run
+  rw [ho, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  cases o
+  case' some i1 =>
+    dsimp only
+    clear * - hwf hleg hfalse consumed ih run tok₀ e i e1 len vars ment vals s s1 s2 e2 c it1 i1 value finish
+  case' none =>
+    dsimp only
+    clear * - hwf hleg consumed run tok₀ e i e1 len vars ment vals s s1 s2 e2 c
+
+resume_proof diagnostic_expr_loop0_false_poll_sim := by
+  obtain ⟨i1, hi1, run⟩ := bind_lift_ok run
+  obtain ⟨envn, henvn, run⟩ := bind_lift_ok run
+  have henvn' : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.EnvNode)
+      (withToken tok₀ e).s.envs i1 = Result.ok envn := henvn
+  rw [hi1, bind_ok, henvn', bind_ok]
+  obtain ⟨⟨e3, e4⟩, mid1, subStep, run⟩ := MBody.evalWith_bind_ok run
+  have hp1 := member_prefix consumed _ _ subStep
+  obtain ⟨_, pre1⟩ := hp1
+  have hleg1 := allReplies_suffix (pre1 ▸ hleg)
+  have hSub : (if envn.subst = nbe.NONE then Result.ok (withToken tok₀ e, e1) else do
+      let i2 ← lift (UScalar.cast .Usize envn.subst)
+      let s3 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.Subst) e.s.substs i2
+      let params ← lift (alloc.sync.Arc.clone s3.params)
+      let v ← nbe.Engine.view (withToken tok₀ e)
+      let i3 ← lift (UScalar.cast .Usize envn.subst)
+      let s4 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.Subst) e.s.substs i3
+      let s5 ← nbe.View.levels v s4.levels
+      let levels ← alloc.slice.Slice.to_vec core.clone.CloneU32 s5
+      let (iter2, into_iter_back) ← MutAVec.Insts.CoreIterTraitsCollectIntoIteratorMutATIterMut.into_iter
+        alloc.alloc.Global levels
+      let (e5, im, back) ← nbe.diagnostic.diagnostic_expr_loop0_loop0 iter2 (fun im1 => im1)
+        (withToken tok₀ e) i e1 len vars ment vals envn.subst params nbe.NONE s s1 s2 e2 c
+        e.packed e.extra e.decl_meta e.env e.context
+      let s6 ← lift (alloc.sync.Arc.deref params)
+      let im1 := back im
+      let levels1 := into_iter_back im1
+      let s7 := alloc.vec.Vec.deref levels1
+      let (e6, t) ← term.Terms.instantiate_levels e5.t e1 s6 s7
+      Result.ok ({ e5 with t }, e6)) = Result.ok (withToken tok₀ e3, e4) ∧
+      EvalTransferWF e3 ∧ EngineStepFrame e e3 ∧ (∀ st, HasRecMode st e → HasRecMode st e3) := by
+    by_cases hnone : envn.subst = nbe.NONE
+    · rw [ite_eq_left hnone]
+      have fin := (MBody.evalWith_lift_ok ((evalWith_dite_pos hnone).symm.trans subStep)).1
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+      exact ⟨rfl, hwf, EngineStepFrame.refl _, fun _ hr => hr⟩
+    · rw [ite_eq_right hnone]
+      replace subStep := (evalWith_dite_neg hnone).symm.trans subStep
+      obtain ⟨i2, hi2, subStep⟩ := bind_lift_ok subStep
+      obtain ⟨s3, hs3, subStep⟩ := bind_lift_ok subStep
+      obtain ⟨ps, hps, subStep⟩ := bind_lift_ok subStep
+      obtain ⟨vw, hvw, subStep⟩ := bind_lift_ok subStep
+      obtain ⟨i3, hi3, subStep⟩ := bind_lift_ok subStep
+      obtain ⟨s4, hs4, subStep⟩ := bind_lift_ok subStep
+      cases Result.ok_injective (hi2.symm.trans hi3)
+      cases Result.ok_injective (hs3.symm.trans hs4)
+      obtain ⟨s5, hs5, subStep⟩ := bind_lift_ok subStep
+      obtain ⟨lvs, hlvs, subStep⟩ := bind_lift_ok subStep
+      obtain ⟨⟨it2, iib⟩, hit2, subStep⟩ := bind_lift_ok subStep
+      have hvw' : nbe.Engine.view (withToken tok₀ e) = Result.ok vw := by rw [engine_view_tok]; exact hvw
+      rw [hi2, bind_ok, hs3, bind_ok, hps, bind_ok, hvw', bind_ok, bind_ok, hs3, bind_ok,
+        hs5, bind_ok, hlvs, bind_ok, hit2, bind_ok]
       simp only [Aeneas.Std.uncurry_apply_pair]
-      obtain ⟨hwf3, hfr3, hrec3⟩ := hSub.2
-      obtain ⟨⟨i2, t'⟩, _, smRun, run⟩ := bind_body_ok run
-      obtain ⟨smSrc, ht', hu', hpre'⟩ := terms_subst_many_flat_src (TermsFlatWF.of_evalTransferWF hwf3) hleg1 smRun
-      erw [smSrc, bind_ok]
-      have fin := (MBody.evalWith_lift_ok run).1
-      cases Result.ok_injective fin
-      exact ⟨rfl, EvalTransferWF.withTerms hwf3 ht' hu', hfr3.trans ⟨rfl, rfl, hpre'⟩, hrec3⟩
-    | some i1 =>
-      dsimp only
-      obtain ⟨s3, mid1, step3, run⟩ := MBody.evalWith_bind_ok run
-      have hp1 := member_prefix consumed _ _ step3
-      have hp2 := member_prefix consumed _ _ run
-      have hsp1 := allFalsePolls_split hfalse hp1 hp2
-      obtain ⟨_, pre1⟩ := hp1
-      have hleg1 := allReplies_suffix (pre1 ▸ hleg)
-      have hS3 : (if ment > 0#usize then do
-          let i2 ← lift (Usize.wrapping_sub ment 1#usize)
-          let i3 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) vars i2
-          if i3 = i1 then do
-            let ment1 ← lift (Usize.wrapping_sub ment 1#usize)
-            let (r, eng) ← nbe.Engine.lookup (withToken tok₀ e) i i1
-            match r with
-            | core.result.Result.Ok val => do
-              let (r1, eng1) ← nbe.Engine.quote eng val
-              match r1 with
-              | core.result.Result.Ok val1 => Result.ok (Sum.inr (Sum.inl (eng1, ment1, it1, val1)))
-              | core.result.Result.Err _ => Result.ok (Sum.inr (Sum.inr (r1, eng1, it1, fun r2 => r2)))
-            | core.result.Result.Err e3 =>
-              Result.ok (Sum.inr (Sum.inr (core.result.Result.Err e3, eng, it1, fun r1 => r1)))
-          else Result.ok (Sum.inl it1)
-        else Result.ok (Sum.inl it1)) =
-        Result.ok (match s3 with
-          | Sum.inl r => Sum.inl r
-          | Sum.inr (Sum.inl (eng, m1, it2, v1)) => Sum.inr (Sum.inl (withToken tok₀ eng, m1, it2, v1))
-          | Sum.inr (Sum.inr (r1, eng, it2, bk)) => Sum.inr (Sum.inr (r1, withToken tok₀ eng, it2, bk))) ∧
-        (match s3 with
-         | Sum.inl _ => True
-         | Sum.inr (Sum.inl (eng, _, _, _)) =>
-           EvalTransferWF eng ∧ EngineStepFrame e eng ∧ (∀ st, HasRecMode st e → HasRecMode st eng)
-         | Sum.inr (Sum.inr (_, eng, _, _)) =>
-           EvalTransferWF eng ∧ EngineStepFrame e eng ∧ (∀ st, HasRecMode st e → HasRecMode st eng)) := by
-        by_cases hgt : ment > 0#usize
-        · replace step3 := (evalWith_dite_pos hgt).symm.trans step3
-          obtain ⟨i2, hi2, step3⟩ := bind_lift_ok step3
-          obtain ⟨i3, hi3, step3⟩ := bind_lift_ok step3
-          by_cases heq : i3 = i1
-          · replace step3 := (evalWith_dite_pos heq).symm.trans step3
-            obtain ⟨ment1, hment1, step3⟩ := bind_lift_ok step3
-            cases Result.ok_injective (hi2.symm.trans hment1)
-            obtain ⟨⟨r0, eng0⟩, hlk, step3⟩ := bind_lift_ok step3
-            obtain ⟨hwf0, hfr0, hrec0⟩ := lookup_frame hwf hlk
-            cases r0 with
-            | Err err =>
-              have fin := (MBody.evalWith_lift_ok step3).1
-              cases Result.ok_injective fin
-              refine ⟨?_, hwf0, hfr0, hrec0⟩
-              rw [ite_eq_left hgt, hi2, bind_ok, hi3, bind_ok, ite_eq_left heq, bind_ok,
-                lookup_tok tok₀ e i i1 (core.result.Result.Err err, eng0) hlk, bind_ok]
-              simp only [Aeneas.Std.uncurry_apply_pair]
-            | Ok val0 =>
-              obtain ⟨⟨r1, eng1⟩, midQ, qRun, step3⟩ := bind_body_ok step3
-              obtain ⟨_, preQ⟩ := body_prefix _ _ qRun
-              have hspQ := allFalsePolls_split hsp1.1 ⟨_, preQ⟩ (member_prefix consumed _ _ step3)
-              obtain ⟨qSrc, hwf1, hfr1, hrec1⟩ := engine_quote_false_poll_sim_gen tok₀ hwf0 hleg hspQ.1 qRun
-              have fin := (MBody.evalWith_lift_ok step3).1
-              cases r1 with
-              | Ok v1 =>
-                cases Result.ok_injective fin
-                refine ⟨?_, hwf1, hfr0.trans hfr1, fun st hr => hrec1 st (hrec0 st hr)⟩
-                rw [ite_eq_left hgt, hi2, bind_ok, hi3, bind_ok, ite_eq_left heq, bind_ok,
-                  lookup_tok tok₀ e i i1 (core.result.Result.Ok val0, eng0) hlk, bind_ok]
-                simp only [Aeneas.Std.uncurry_apply_pair]
-                rw [qSrc, bind_ok]
-                simp only [Aeneas.Std.uncurry_apply_pair]
-              | Err e3 =>
-                cases Result.ok_injective fin
-                refine ⟨?_, hwf1, hfr0.trans hfr1, fun st hr => hrec1 st (hrec0 st hr)⟩
-                rw [ite_eq_left hgt, hi2, bind_ok, hi3, bind_ok, ite_eq_left heq, bind_ok,
-                  lookup_tok tok₀ e i i1 (core.result.Result.Ok val0, eng0) hlk, bind_ok]
-                simp only [Aeneas.Std.uncurry_apply_pair]
-                rw [qSrc, bind_ok]
-                simp only [Aeneas.Std.uncurry_apply_pair]
-          · have fin := (MBody.evalWith_lift_ok ((evalWith_dite_neg heq).symm.trans step3)).1
+      obtain ⟨⟨e5, im, bk⟩, mid2, l00Run, subStep⟩ := bind_body_ok subStep
+      obtain ⟨l00Src, hwf5, hfr5, hrec5⟩ := diagnostic_expr_loop0_loop0_flat_sim
+        (p := (it2, fun im1 => im1, e, i, e1, len, vars, ment, vals, envn.subst, ps, nbe.NONE,
+          s, s1, s2, e2, c, e.packed, e.extra, e.decl_meta, e.env, e.context))
+        tok₀ hwf hleg l00Run
+      rw [l00Src, bind_ok]
+      simp only [Aeneas.Std.uncurry_apply_pair]
+      obtain ⟨_, pre2⟩ := body_prefix _ _ l00Run
+      obtain ⟨s6, hs6, subStep⟩ := bind_lift_ok subStep
+      rw [hs6, bind_ok]
+      obtain ⟨⟨e6, t'⟩, _, ilRun, subStep⟩ := bind_body_ok subStep
+      obtain ⟨ilSrc, ht', hlm', hpre'⟩ := terms_instantiate_levels_flat_src
+        (TermsFlatWF.of_evalTransferWF hwf5) hwf5.termLevelMapFlat (allReplies_suffix (pre2 ▸ hleg)) ilRun
+      erw [ilSrc, bind_ok]
+      have fin := (MBody.evalWith_lift_ok subStep).1
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+      exact ⟨rfl, evalTransferWF_withTerms_levels hwf5 ht' hlm', hfr5.trans ⟨rfl, rfl, hpre'⟩, hrec5⟩
+  erw [hSub.1, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨hwf3, hfr3, hrec3⟩ := hSub.2
+  obtain ⟨⟨i2, t'⟩, _, smRun, run⟩ := bind_body_ok run
+  obtain ⟨smSrc, ht', hu', hpre'⟩ := terms_subst_many_flat_src (TermsFlatWF.of_evalTransferWF hwf3) hleg1 smRun
+  erw [smSrc, bind_ok]
+  have fin := (MBody.evalWith_lift_ok run).1
+  cases Result.ok_injective fin
+  exact ⟨rfl, EvalTransferWF.withTerms hwf3 ht' hu', hfr3.trans ⟨rfl, rfl, hpre'⟩, hrec3⟩
+
+resume_proof diagnostic_expr_loop0_false_poll_sim := by
+  obtain ⟨s3, mid1, step3, run⟩ := MBody.evalWith_bind_ok run
+  have hp1 := member_prefix consumed _ _ step3
+  have hp2 := member_prefix consumed _ _ run
+  have hsp1 := allFalsePolls_split hfalse hp1 hp2
+  obtain ⟨_, pre1⟩ := hp1
+  have hleg1 := allReplies_suffix (pre1 ▸ hleg)
+  have hS3 : (if ment > 0#usize then do
+      let i2 ← lift (Usize.wrapping_sub ment 1#usize)
+      let i3 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) vars i2
+      if i3 = i1 then do
+        let ment1 ← lift (Usize.wrapping_sub ment 1#usize)
+        let (r, eng) ← nbe.Engine.lookup (withToken tok₀ e) i i1
+        match r with
+        | core.result.Result.Ok val => do
+          let (r1, eng1) ← nbe.Engine.quote eng val
+          match r1 with
+          | core.result.Result.Ok val1 => Result.ok (Sum.inr (Sum.inl (eng1, ment1, it1, val1)))
+          | core.result.Result.Err _ => Result.ok (Sum.inr (Sum.inr (r1, eng1, it1, fun r2 => r2)))
+        | core.result.Result.Err e3 =>
+          Result.ok (Sum.inr (Sum.inr (core.result.Result.Err e3, eng, it1, fun r1 => r1)))
+      else Result.ok (Sum.inl it1)
+    else Result.ok (Sum.inl it1)) =
+    Result.ok (match s3 with
+      | Sum.inl r => Sum.inl r
+      | Sum.inr (Sum.inl (eng, m1, it2, v1)) => Sum.inr (Sum.inl (withToken tok₀ eng, m1, it2, v1))
+      | Sum.inr (Sum.inr (r1, eng, it2, bk)) => Sum.inr (Sum.inr (r1, withToken tok₀ eng, it2, bk))) ∧
+    (match s3 with
+     | Sum.inl _ => True
+     | Sum.inr (Sum.inl (eng, _, _, _)) =>
+       EvalTransferWF eng ∧ EngineStepFrame e eng ∧ (∀ st, HasRecMode st e → HasRecMode st eng)
+     | Sum.inr (Sum.inr (_, eng, _, _)) =>
+       EvalTransferWF eng ∧ EngineStepFrame e eng ∧ (∀ st, HasRecMode st e → HasRecMode st eng)) := by
+    by_cases hgt : ment > 0#usize
+    · replace step3 := (evalWith_dite_pos hgt).symm.trans step3
+      obtain ⟨i2, hi2, step3⟩ := bind_lift_ok step3
+      obtain ⟨i3, hi3, step3⟩ := bind_lift_ok step3
+      by_cases heq : i3 = i1
+      · replace step3 := (evalWith_dite_pos heq).symm.trans step3
+        obtain ⟨ment1, hment1, step3⟩ := bind_lift_ok step3
+        cases Result.ok_injective (hi2.symm.trans hment1)
+        obtain ⟨⟨r0, eng0⟩, hlk, step3⟩ := bind_lift_ok step3
+        obtain ⟨hwf0, hfr0, hrec0⟩ := lookup_frame hwf hlk
+        cases r0 with
+        | Err err =>
+          have fin := (MBody.evalWith_lift_ok step3).1
+          cases Result.ok_injective fin
+          refine ⟨?_, hwf0, hfr0, hrec0⟩
+          rw [ite_eq_left hgt, hi2, bind_ok, hi3, bind_ok, ite_eq_left heq, bind_ok,
+            lookup_tok tok₀ e i i1 (core.result.Result.Err err, eng0) hlk, bind_ok]
+          simp only [Aeneas.Std.uncurry_apply_pair]
+        | Ok val0 =>
+          obtain ⟨⟨r1, eng1⟩, midQ, qRun, step3⟩ := bind_body_ok step3
+          obtain ⟨_, preQ⟩ := body_prefix _ _ qRun
+          have hspQ := allFalsePolls_split hsp1.1 ⟨_, preQ⟩ (member_prefix consumed _ _ step3)
+          obtain ⟨qSrc, hwf1, hfr1, hrec1⟩ := engine_quote_false_poll_sim_gen tok₀ hwf0 hleg hspQ.1 qRun
+          have fin := (MBody.evalWith_lift_ok step3).1
+          cases r1 with
+          | Ok v1 =>
             cases Result.ok_injective fin
-            refine ⟨?_, trivial⟩
-            rw [ite_eq_left hgt, hi2, bind_ok, hi3, bind_ok, ite_eq_right heq]
-        · have fin := (MBody.evalWith_lift_ok ((evalWith_dite_neg hgt).symm.trans step3)).1
-          cases Result.ok_injective fin
-          exact ⟨by rw [ite_eq_right hgt], trivial⟩
-      erw [hS3.1, bind_ok]
-      obtain ⟨s4, mid2, step4, run⟩ := MBody.evalWith_bind_ok run
-      have hp3 := member_prefix consumed _ _ step4
-      have hp4 := member_prefix consumed _ _ run
-      have hsp2 := allFalsePolls_split hsp1.2 hp3 hp4
-      obtain ⟨_, pre3⟩ := hp3
-      have hleg2 := allReplies_suffix (pre3 ▸ hleg1)
-      cases s3 with
-      | inl r =>
-        dsimp only
-        obtain ⟨⟨t1, t'⟩, _, nRun, step4⟩ := bind_body_ok step4
-        obtain ⟨nSrc, ht', hu', hpre'⟩ := term_node_flat_src (TermsFlatWF.of_evalTransferWF hwf) hleg1 nRun
-        have fin := (MBody.evalWith_lift_ok step4).1
+            refine ⟨?_, hwf1, hfr0.trans hfr1, fun st hr => hrec1 st (hrec0 st hr)⟩
+            rw [ite_eq_left hgt, hi2, bind_ok, hi3, bind_ok, ite_eq_left heq, bind_ok,
+              lookup_tok tok₀ e i i1 (core.result.Result.Ok val0, eng0) hlk, bind_ok]
+            simp only [Aeneas.Std.uncurry_apply_pair]
+            rw [qSrc, bind_ok]
+            simp only [Aeneas.Std.uncurry_apply_pair]
+          | Err e3 =>
+            cases Result.ok_injective fin
+            refine ⟨?_, hwf1, hfr0.trans hfr1, fun st hr => hrec1 st (hrec0 st hr)⟩
+            rw [ite_eq_left hgt, hi2, bind_ok, hi3, bind_ok, ite_eq_left heq, bind_ok,
+              lookup_tok tok₀ e i i1 (core.result.Result.Ok val0, eng0) hlk, bind_ok]
+            simp only [Aeneas.Std.uncurry_apply_pair]
+            rw [qSrc, bind_ok]
+            simp only [Aeneas.Std.uncurry_apply_pair]
+      · have fin := (MBody.evalWith_lift_ok ((evalWith_dite_neg heq).symm.trans step3)).1
         cases Result.ok_injective fin
-        have hwf4 : EvalTransferWF { e with t := t' } := EvalTransferWF.withTerms hwf ht' hu'
-        have hfr4 : EngineStepFrame e { e with t := t' } := ⟨rfl, rfl, hpre'⟩
-        obtain ⟨vals1, hvals1, run⟩ := bind_lift_ok run
-        have hih2 := (ih () (r, { e with t := t' }, i, e1, len, vars, ment, vals1, s, s1, s2, e2, c) mid2 value finish
-          (MBody.evalWith_call_ok run)).2 hwf4 hleg2 hsp2.2
-        cases value with
-        | inl pv =>
-          rcases pv with ⟨out, en'⟩
-          dsimp only at hih2 ⊢
-          refine ⟨?_, hih2.2.1, hfr4.trans hih2.2.2.1, hih2.2.2.2⟩
-          erw [nSrc, bind_ok]
-          simp only [Aeneas.Std.uncurry_apply_pair]
-          rw [bind_ok]
-          change Aeneas.Std.bind (vals.push t1) (fun values1 =>
-            nbe.diagnostic.diagnostic_expr_loop0 r { withToken tok₀ e with t := t' } i e1 len vars ment values1 s s1 s2 e2 c) = _
-          rw [hvals1, bind_ok]
-          exact hih2.1
-        | inr pv =>
-          rcases pv with ⟨r', en', it', bk'⟩
-          dsimp only at hih2 ⊢
-          refine ⟨?_, hih2.2.1, hfr4.trans hih2.2.2.1, hih2.2.2.2⟩
-          erw [nSrc, bind_ok]
-          simp only [Aeneas.Std.uncurry_apply_pair]
-          rw [bind_ok]
-          change Aeneas.Std.bind (vals.push t1) (fun values1 =>
-            nbe.diagnostic.diagnostic_expr_loop0 r { withToken tok₀ e with t := t' } i e1 len vars ment values1 s s1 s2 e2 c) = _
-          rw [hvals1, bind_ok]
-          exact hih2.1
-      | inr s5 =>
-        rcases s5 with ⟨eng, m1, it2, v1⟩ | ⟨r1, eng, it2, bk⟩
-        · dsimp only
-          have fin := (MBody.evalWith_lift_ok step4).1
-          cases Result.ok_injective fin
-          obtain ⟨hwf4, hfr4, hrec4⟩ := hS3.2
-          obtain ⟨vals1, hvals1, run⟩ := bind_lift_ok run
-          have hih2 := (ih () (it2, eng, i, e1, len, vars, m1, vals1, s, s1, s2, e2, c) mid2 value finish
-            (MBody.evalWith_call_ok run)).2 hwf4 hleg2 hsp2.2
-          cases value with
-          | inl pv =>
-            rcases pv with ⟨out, en'⟩
-            dsimp only at hih2 ⊢
-            refine ⟨?_, hih2.2.1, hfr4.trans hih2.2.2.1, fun st hr => hih2.2.2.2 st (hrec4 st hr)⟩
-            rw [bind_ok]
-            change Aeneas.Std.bind (vals.push v1) (fun values1 =>
-              nbe.diagnostic.diagnostic_expr_loop0 it2 (withToken tok₀ eng) i e1 len vars m1 values1 s s1 s2 e2 c) = _
-            rw [hvals1, bind_ok]
-            exact hih2.1
-          | inr pv =>
-            rcases pv with ⟨r', en', it', bk'⟩
-            dsimp only at hih2 ⊢
-            refine ⟨?_, hih2.2.1, hfr4.trans hih2.2.2.1, fun st hr => hih2.2.2.2 st (hrec4 st hr)⟩
-            rw [bind_ok]
-            change Aeneas.Std.bind (vals.push v1) (fun values1 =>
-              nbe.diagnostic.diagnostic_expr_loop0 it2 (withToken tok₀ eng) i e1 len vars m1 values1 s s1 s2 e2 c) = _
-            rw [hvals1, bind_ok]
-            exact hih2.1
-        · dsimp only
-          have fin := (MBody.evalWith_lift_ok step4).1
-          cases Result.ok_injective fin
-          have fin2 := (MBody.evalWith_lift_ok run).1
-          cases Result.ok_injective fin2
-          refine ⟨?_, hS3.2⟩
-          rw [bind_ok]
-  have hres := hmain.2 hwf hleg hfalse
-  cases res with
-  | inl pv => rcases pv with ⟨out, en'⟩; exact hres
-  | inr pv => rcases pv with ⟨r', en', it', bk'⟩; exact hres
+        refine ⟨?_, trivial⟩
+        rw [ite_eq_left hgt, hi2, bind_ok, hi3, bind_ok, ite_eq_right heq]
+    · have fin := (MBody.evalWith_lift_ok ((evalWith_dite_neg hgt).symm.trans step3)).1
+      cases Result.ok_injective fin
+      exact ⟨by rw [ite_eq_right hgt], trivial⟩
+  erw [hS3.1, bind_ok]
+  obtain ⟨s4, mid2, step4, run⟩ := MBody.evalWith_bind_ok run
+  have hp3 := member_prefix consumed _ _ step4
+  have hp4 := member_prefix consumed _ _ run
+  have hsp2 := allFalsePolls_split hsp1.2 hp3 hp4
+  obtain ⟨_, pre3⟩ := hp3
+  have hleg2 := allReplies_suffix (pre3 ▸ hleg1)
+  clear * - hwf hleg1 hleg2 hsp2 ih run step4 s3 hS3 mid2 value finish tok₀ e i e1 len vars ment vals s s1 s2 e2 c
+
+finish_proof diagnostic_expr_loop0_false_poll_sim := by
+  cases s3 with
+  | inl r =>
+    dsimp only
+    obtain ⟨⟨t1, t'⟩, _, nRun, step4⟩ := bind_body_ok step4
+    obtain ⟨nSrc, ht', hu', hpre'⟩ := term_node_flat_src (TermsFlatWF.of_evalTransferWF hwf) hleg1 nRun
+    have fin := (MBody.evalWith_lift_ok step4).1
+    cases Result.ok_injective fin
+    have hwf4 : EvalTransferWF { e with t := t' } := EvalTransferWF.withTerms hwf ht' hu'
+    have hfr4 : EngineStepFrame e { e with t := t' } := ⟨rfl, rfl, hpre'⟩
+    obtain ⟨vals1, hvals1, run⟩ := bind_lift_ok run
+    have hih2 := (ih () (r, { e with t := t' }, i, e1, len, vars, ment, vals1, s, s1, s2, e2, c) mid2 value finish
+      (MBody.evalWith_call_ok run)).2 hwf4 hleg2 hsp2.2
+    cases value with
+    | inl pv =>
+      rcases pv with ⟨out, en'⟩
+      dsimp only at hih2 ⊢
+      refine ⟨?_, hih2.2.1, hfr4.trans hih2.2.2.1, hih2.2.2.2⟩
+      erw [nSrc, bind_ok]
+      simp only [Aeneas.Std.uncurry_apply_pair]
+      rw [bind_ok]
+      change Aeneas.Std.bind (vals.push t1) (fun values1 =>
+        nbe.diagnostic.diagnostic_expr_loop0 r { withToken tok₀ e with t := t' } i e1 len vars ment values1 s s1 s2 e2 c) = _
+      rw [hvals1, bind_ok]
+      exact hih2.1
+    | inr pv =>
+      rcases pv with ⟨r', en', it', bk'⟩
+      dsimp only at hih2 ⊢
+      refine ⟨?_, hih2.2.1, hfr4.trans hih2.2.2.1, hih2.2.2.2⟩
+      erw [nSrc, bind_ok]
+      simp only [Aeneas.Std.uncurry_apply_pair]
+      rw [bind_ok]
+      change Aeneas.Std.bind (vals.push t1) (fun values1 =>
+        nbe.diagnostic.diagnostic_expr_loop0 r { withToken tok₀ e with t := t' } i e1 len vars ment values1 s s1 s2 e2 c) = _
+      rw [hvals1, bind_ok]
+      exact hih2.1
+  | inr s5 =>
+    rcases s5 with ⟨eng, m1, it2, v1⟩ | ⟨r1, eng, it2, bk⟩
+    · dsimp only
+      have fin := (MBody.evalWith_lift_ok step4).1
+      cases Result.ok_injective fin
+      obtain ⟨hwf4, hfr4, hrec4⟩ := hS3.2
+      obtain ⟨vals1, hvals1, run⟩ := bind_lift_ok run
+      have hih2 := (ih () (it2, eng, i, e1, len, vars, m1, vals1, s, s1, s2, e2, c) mid2 value finish
+        (MBody.evalWith_call_ok run)).2 hwf4 hleg2 hsp2.2
+      cases value with
+      | inl pv =>
+        rcases pv with ⟨out, en'⟩
+        dsimp only at hih2 ⊢
+        refine ⟨?_, hih2.2.1, hfr4.trans hih2.2.2.1, fun st hr => hih2.2.2.2 st (hrec4 st hr)⟩
+        rw [bind_ok]
+        change Aeneas.Std.bind (vals.push v1) (fun values1 =>
+          nbe.diagnostic.diagnostic_expr_loop0 it2 (withToken tok₀ eng) i e1 len vars m1 values1 s s1 s2 e2 c) = _
+        rw [hvals1, bind_ok]
+        exact hih2.1
+      | inr pv =>
+        rcases pv with ⟨r', en', it', bk'⟩
+        dsimp only at hih2 ⊢
+        refine ⟨?_, hih2.2.1, hfr4.trans hih2.2.2.1, fun st hr => hih2.2.2.2 st (hrec4 st hr)⟩
+        rw [bind_ok]
+        change Aeneas.Std.bind (vals.push v1) (fun values1 =>
+          nbe.diagnostic.diagnostic_expr_loop0 it2 (withToken tok₀ eng) i e1 len vars m1 values1 s s1 s2 e2 c) = _
+        rw [hvals1, bind_ok]
+        exact hih2.1
+    · dsimp only
+      have fin := (MBody.evalWith_lift_ok step4).1
+      cases Result.ok_injective fin
+      have fin2 := (MBody.evalWith_lift_ok run).1
+      cases Result.ok_injective fin2
+      refine ⟨?_, hS3.2⟩
+      rw [bind_ok]
 
 private theorem diagnostic_expr_false_poll_sim
     {own : Option InputId} {q rest : Cursor pureSignature}

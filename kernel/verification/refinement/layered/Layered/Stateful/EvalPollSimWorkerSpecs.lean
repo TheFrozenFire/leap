@@ -10,9 +10,8 @@ import LeapRefinement.Transfer.Twin.NbeViewImpl
 # Step 4 Worker Pre-Verdict Physical Run Theorems (`EvalPollSimWorkerSpecs`)
 
 Open public theorem heads and proved run-bound helper for the eight pre-verdict `nbe.Engine`
-calls made by `WorkerTypedP` (`nbe.rs:6650-6858`), `nbe.diagnostic.exception_loop0`
-(`Funs.lean:49034, 49121`), and `Checker.reduce` → `weak_head` (`query_loop_simP`), called
-directly by M4 worker and query proofs:
+calls made by `WorkerTypedP`, `nbe.diagnostic.exception_loop0`, and `Checker.reduce` through
+`weak_head`. The M4 worker and query proofs apply these theorems directly.
 
 1. `nbe.Engine.eval` (`engine_eval_worker_phys_runP` — expression bound recovered from the run)
 2. `nbe.Engine.infer` (`engine_infer_worker_phys_runP` — expression bound premise)
@@ -26,7 +25,7 @@ directly by M4 worker and query proofs:
 8. `nbe.Engine.whnf` (`engine_whnf_worker_phys_runP` — weak-head reduction for `Checker.reduce`)
 
 Design invariants:
-- **Interner-free worker names (`WorkerEngineNamesOK`)**: mirrors `EngineNamesOK` (`EngineFrame.lean:51-61`)
+- **Interner-free worker names (`WorkerEngineNamesOK`)**: mirrors `EngineNamesOK`
   except `keys : FlushNameKeysOK en.env` (`Flush.lean:23-34`) in place of `NameKeysOK en.env`,
   because checking snapshots leave `name_intern` empty. Signed `EnginePhysRunPost` is preserved
   unchanged alongside the interner-free implication, `EvalTransferWF en'`, and `NamesKey.of en' = NamesKey.of en`.
@@ -93,10 +92,8 @@ def WorkerEnginePhysRunPost (rows : U32 → Option env.Decl) (en en' : nbe.Engin
 
 /-! ### 2. Proved run-form expression bound supplier for `eval` -/
 
-/-- Run-form port of `evalBound` (`EngineFrame.lean:1549-1556`): any returning run of
-`nbe.Engine.eval en env1 e` on a legal cursor `q` evaluates `Engine.view` and `View.impl.packed`
-before any cancellation poll, so `e.val < termLen en.t.scope` holds on both `.Ok` and `.Err`
-with no caller premise and no assumption on later polls. -/
+/-- A returning run of `nbe.Engine.eval en env1 e` on a legal cursor reads the packed node for `e`
+before polling. The node read gives the expression bound on both success and failure. -/
 theorem engine_eval_bound_of_run {own : Option InputId} {q rest : Cursor pureSignature}
     {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32} {res : core.result.Result nbe.V nbe.Fail}
     (hp : EngineTermsPhysOK en)
@@ -120,8 +117,7 @@ theorem engine_eval_bound_of_run {own : Option InputId} {q rest : Cursor pureSig
 /-! ### 3. The eight pre-verdict worker physical run theorems -/
 
 /-- Worker pre-verdict physical run frame for `nbe.Engine.eval en env1 e` (`stateful-layer-plan.md` §4 row 4–5).
-Drops the `e.val < termLen en.t.scope` premise (supplied unconditionally from any returning run
-by `engine_eval_bound_of_run`). Leaves `en.t` unchanged; makes no blanket `nbe.V` slot claim. -/
+A returning run reads the packed node for `e` before polling. The output preserves `en.t`. -/
 theorem engine_eval_worker_phys_runP {own : Option InputId} {used : Cursor pureSignature}
     {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32}
     {res : core.result.Result nbe.V nbe.Fail}
@@ -202,7 +198,7 @@ theorem engine_check_value_worker_phys_runP {own : Option InputId} {used : Curso
   sorry
 
 /-- Worker pre-verdict physical run frame for `nbe.Engine.ty_value en ty` (`stateful-layer-plan.md` §4 row 4–5,
-called by `nbe.diagnostic.exception_loop0`, `Funs.lean:49034, 49121`).
+called by `nbe.diagnostic.exception_loop0`).
 Splits `.Value` (identity) vs `.Term`, delegating `.Term` directly to
 `engine_eval_worker_phys_runP` with no caller expression-bound premise and no change to `TyAt`.
 Leaves `en.t` unchanged; makes no blanket `nbe.V` slot claim. -/
@@ -236,7 +232,8 @@ theorem engine_ty_value_worker_phys_runP {own : Option InputId} {used : Cursor p
       .ok ((res, en'), []) at hstep
     unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.ty_value.member at hstep
     dsimp only at hstep
-    have hcall := hcalls 31 (en, env1, e) _ _ _ (MBody.evalWith_call_ok hstep)
+    have hcall := hcalls Twin.Body.Kernel.nbe.Engine.eval.index (en, env1, e) _ _ _
+      (MBody.evalWith_call_ok hstep)
     obtain ⟨hpost, ht⟩ := engine_eval_worker_phys_runP (rows := rows) hwf hp hleg
       (by rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.eq_body]; exact hcall)
     exact ⟨hpost, ht, fun _ hv => by cases hv⟩
