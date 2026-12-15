@@ -1,7 +1,5 @@
 import TransferProofs
 import Layered.Stateful.EvalPollSimBind
-import Layered.Stateful.DagSim
-import Layered.Theorem
 import Lean.Util.CollectAxioms
 import Lean.Util.FoldConsts
 import Lean.Util.ForEachExpr
@@ -38,8 +36,8 @@ private partial def exportHalves (env : Environment) (proof : Expr) :
   else if proof.isAppOfArity ``And.intro 4 then
     some (proof.getArg! 2, proof.getArg! 3)
   else
-    let name ← proof.getAppFn.constName?
-    let some (.thmInfo info) := env.find? name | none
+    let declName ← proof.getAppFn.constName?
+    let some (.thmInfo info) := env.find? declName | none
     exportHalves env info.value
 
 private def programOfExport (env : Environment) (exportName universal program : Name) :
@@ -111,7 +109,7 @@ private def startBodies (env : Environment) (program : Name) (exportName : Optio
   for root in roots do
     match exportName with
     | none => logInfo m!"ROOT\t{root}"
-    | some name => logInfo m!"EXPORT_ROOT\t{name}\t{root}"
+    | some exportDecl => logInfo m!"EXPORT_ROOT\t{exportDecl}\t{root}"
   return roots
 
 private def emitBodyBatch (env : Environment) (work : BodyWalk) : MetaM BodyWalk := do
@@ -235,8 +233,8 @@ private def proofShape (env : Environment) (type : Expr) :
     return (sources, bodies, covers)
 
 private def proofNames (env : Environment) : Array Name :=
-  env.constants.toList.filterMap (fun (name, info) =>
-    if (isReplayNamespace name || isAccessor name) && info.isTheorem then some name else none) |>.toArray
+  env.constants.toList.filterMap (fun (declName, info) =>
+    if (isReplayNamespace declName || isAccessor declName) && info.isTheorem then some declName else none) |>.toArray
 
 private def emitProofBatch (env : Environment) (names : Array Name) : MetaM Unit := do
   for declName in names do

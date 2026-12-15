@@ -15,16 +15,16 @@ of each declaration. Candidate totals include the recorded instances.
 """
 
 import argparse
-import os
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 import re
-import subprocess
 import sys
+import tempfile
 
 
+from run_contracts import run_lean
 from transfer_borrows import check_borrow_mapping
 
 
@@ -343,18 +343,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="fail on missing transfers, invalid borrow records, or wholly unreached proofs")
     args = parser.parse_args()
-    build = subprocess.run(
-        ["lake", "env", "lean", "-DmaxHeartbeats=20000", str(HERE / "TransferInventory.lean")],
-        cwd=HERE.parent, text=True, stdout=subprocess.PIPE,
-        env={**os.environ, "LEAP_TRANSFER_EXPORTS": "both"},
-    )
-    if build.returncode:
-        sys.stderr.write(build.stdout)
-        return build.returncode
-    roots, raw_bodies, aliases, equations, export_roots = read_inventory(build.stdout)
+    with tempfile.TemporaryDirectory(prefix="leap-transfer-inventory-") as directory:
+        probe = Path(directory) / "ExportInventory.lean"
+        probe.write_text(
+            "import Layered.Stateful.DagSim\nimport Layered.Theorem\n"
+            + (HERE / "TransferInventory.lean").read_text()
+        )
+        output = run_lean(probe, {"LEAP_TRANSFER_EXPORTS": "both"})
+    roots, raw_bodies, aliases, equations, export_roots = read_inventory(output)
     if len(export_roots) != 2:
         raise ValueError("the Lean inventory did not enumerate both exports")
-    for line in build.stdout.splitlines():
+    for line in output.splitlines():
         if line.startswith("EXPORT\t"):
             print(line)
     roots, bodies, instance = identify_instances(roots, raw_bodies, aliases)
