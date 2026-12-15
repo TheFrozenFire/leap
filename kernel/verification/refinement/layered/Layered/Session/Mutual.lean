@@ -56,13 +56,13 @@ theorem mutual_insert_reach (names : alloc.vec.Vec U32) (scope : alloc.vec.Vec (
   partial_induct parse.Input.mutual_definitions_loop0_loop0
   intro loop ih iter self out h hk rows k hc
   obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   rcases intoIter_next hn with ⟨rfl, -⟩ | ⟨⟨d, v⟩, rfl, he⟩
   · cases Result.ok_injective h
     exact ⟨rows, hc⟩
   · simp only at h
     obtain ⟨⟨r, e⟩, hins, h⟩ := bind_eq_ok h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨hframe, -⟩ := insert_decl_frame hins
     cases r with
     | Err x =>
@@ -92,7 +92,7 @@ theorem mutual_check_reach :
   intro loop ih self decls names scope iter out h hfl hk rows k hc
   obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
   obtain ⟨ho, hrest⟩ := slice_next_rest hn
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases o with
   | none =>
     unwind h
@@ -152,7 +152,7 @@ theorem mutual_block_reach :
   partial_induct declaration.Input.mutual_definition_block_loop
   intro loop ih iter self safety u p decls out h hup hm r s hout rows k hc
   obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   rcases intoIter_next hn with ⟨rfl, -⟩ | ⟨m, rfl, -⟩
   · simp only at h
     obtain ⟨⟨r1, s1⟩, hmd, h⟩ := bind_eq_ok h

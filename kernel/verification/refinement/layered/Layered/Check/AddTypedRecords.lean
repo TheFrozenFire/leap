@@ -29,7 +29,7 @@ theorem add_typed_ctors_records (input : parse.Input) (i : U32) (names : alloc.v
   partial_induct inductive.add_typed_loop0_loop0
   intro loop ih iter ctors ctors' h
   obtain ⟨⟨o, iter2⟩, hn, h1⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   rcases enumIntoIter_next_count hn with ⟨rfl, hnil⟩ | ⟨cb, rfl, he, hcount⟩
   · simp only at h1
     cases Result.ok_injective h1
