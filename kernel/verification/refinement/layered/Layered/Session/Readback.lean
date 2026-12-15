@@ -65,8 +65,8 @@ theorem diag_levels_frame (i e len : U32) (vars : alloc.vec.Vec U32) (mentioned 
   dsimp only at h
   split at h
   · rename_i hlt
-    try simp only [bind_ok] at h
-    try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+    simp only [bind_ok] at h
+    dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
     obtain ⟨⟨level1, engine1⟩, hex, h⟩ := bind_eq_ok h
     have hlt' : iter.i < iter.slice.val.length := by simpa [Slice.len] using hlt
     rw [List.drop_eq_getElem_cons hlt'] at hus
@@ -94,7 +94,7 @@ theorem diag_levels_frame (i e len : U32) (vars : alloc.vec.Vec U32) (mentioned 
         have := hfin j (by simpa using hj)
         rwa [show iter.i + 1 + j = iter.i + (j + 1) by omega] at this
   · rename_i hge
-    try simp only [bind_ok] at h
+    simp only [bind_ok] at h
     cases Result.ok_injective h
     have hnil : iter.slice.val.drop iter.i = [] := List.drop_eq_nil_of_le (by simpa [Slice.len] using hge)
     rw [hnil] at hus
@@ -645,7 +645,7 @@ theorem exception_binders_frame {Δ : Ctx}
   rcases intoIter_next hn with ⟨rfl, -⟩ | ⟨⟨st, dom, binder⟩, rfl, he⟩
   · cases Result.ok_injective h
     exact ⟨G, hqp, hres⟩
-  · try simp only at h
+  · simp only at h
     obtain ⟨engine1, hr1, h⟩ := bind_eq_ok h
     cases restore_eq hr1
     have hb0 : ValAt G Δ (EngineRd engine) st.d dom := hbs (st, dom, binder) (by rw [he]; exact .head _)
@@ -717,7 +717,7 @@ theorem exception_frame {Δ : Ctx} :
     cases Result.ok_injective h
     exact ⟨G, .refl hinv ho⟩
   | Diagnostic p =>
-    try simp only at hsres
+    simp only at hsres
     obtain ⟨saved, hsv, hsres⟩ := bind_eq_ok hsres
     cases state_eq hsv
     obtain ⟨engine, hre, hsres⟩ := bind_eq_ok hsres
@@ -761,7 +761,7 @@ theorem verdict_frameIn {G : Ghost} {Δ : Ctx}
   obtain ⟨hsome, rfl⟩ := take_failure_ok htf
   have hp0 := ReadbackPostIn.of_engine ho (EnginePost.of_failure (o := none) hinv)
   obtain ⟨o, -, h⟩ := bind_eq_ok h
-  try dsimp only at h
+  dsimp only at h
   split at h
   · obtain ⟨_, -, h⟩ := bind_eq_ok h
     cases Result.ok_injective h

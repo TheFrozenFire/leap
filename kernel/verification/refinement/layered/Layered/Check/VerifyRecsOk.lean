@@ -221,7 +221,7 @@ theorem has_occ_any_false {names exprs : Slice U32} {t : term.Terms} {ev : env.E
       simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
         std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hseen
       unwind hseen
-      all_goals (cases Result.ok_injective hseen; simp [SetMem, KernelModel.FiniteMap.empty])
+      cases Result.ok_injective hseen; simp [SetMem, KernelModel.FiniteMap.empty]
     have hloop := hwalk
     unfold inductive.has_occ_walk at hloop
     simp only [lift, bind_ok] at hloop
@@ -258,7 +258,7 @@ theorem reject_omitted_loop_ok (omitted : Slice U32) (input : parse.Input)
       exact (List.cons_head?_tail ho.symm).symm
     simp only [Aeneas.Std.uncurry_apply_pair] at h
     generalize hk : head.d.kind = kind at h
-    cases kind <;> try dsimp only at h
+    cases kind <;> dsimp only at h
     all_goals try (simp at h; done)
     case Recursor np ni nm nmin rules k ind =>
       obtain ⟨i, hi, h⟩ := bind_eq_ok h
@@ -320,7 +320,7 @@ theorem declare_supplied_loop_ok (generated : Slice env.Decl) :
   intro loop ih iter input out rows h hrows
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
   obtain ⟨ho, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none =>
     cases Result.ok_injective h1
@@ -337,7 +337,7 @@ theorem declare_supplied_loop_ok (generated : Slice env.Decl) :
     unfold core.slice.Slice.iter at hi
     cases Result.ok_injective hi
     obtain ⟨⟨o1, it1⟩, hfind, h4⟩ := bind_eq_ok h3
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h4
+    simp only [Aeneas.Std.uncurry_apply_pair] at h4
     obtain ⟨g, hg, h5⟩ := bind_eq_ok h4
     cases o1 with
     | none =>
@@ -375,13 +375,13 @@ theorem verify_recs_loop0_inr (generated : Slice env.Decl) (names : Slice U32) :
   partial_induct inductive.verify_recs_loop0
   intro loop ih iter input p h
   obtain ⟨⟨o, iter1⟩, -, h1⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none => cases Result.ok_injective h1
   | some actual =>
     simp only at h1
     obtain ⟨⟨r, input1⟩, -, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     cases r with
     | Ok _ => exact ih iter1 input1 p h2
     | Err e =>
@@ -398,7 +398,7 @@ theorem verify_recs_loop1_get :
   intro loop ih iter decls out h n
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
   obtain ⟨ho, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none =>
     cases Result.ok_injective h1
@@ -409,7 +409,7 @@ theorem verify_recs_loop1_get :
     have hcons : sliceRest iter = x :: sliceRest iter1 := by
       rw [hrest]; exact (List.cons_head?_tail ho.symm).symm
     obtain ⟨⟨b, decls1⟩, hrm, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     have hget := map_get_remove U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
       core.clone.CloneU32 ⟨lawfulEq_u32, fun _ => rfl⟩ hrm n
     rw [ih iter1 decls1 out h2 n, hcons]
@@ -482,7 +482,7 @@ theorem verify_recs_ok {input out : parse.Input} {recs : Slice inductive.Rec} {g
   simp only at h
   obtain ⟨input2, hds, h⟩ := bind_eq_ok h
   obtain ⟨⟨decls, back⟩, hdm, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨iter1, hit1, h⟩ := bind_eq_ok h
   simp only [SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter, core.slice.Slice.iter]
     at hit1

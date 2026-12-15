@@ -112,7 +112,7 @@ theorem decides_bool_loop0_loop0_ind {rows Δ} {b : Std.U32} (hF : HoldsRefusalF
   partial_induct native.Verifier.decides_bool_loop0_loop0
   intro rec ih self i res h hv h_b
   have g0 := Step.refl hv
-  try dsimp only at h
+  dsimp only at h
   vrun
 
 theorem decides_bool_loop0_loop0 {rows Δ} {self : native.Verifier} {b : Std.U32} {i : Std.I32} {res : _root_.Sum (Option Unit × native.Verifier) native.Verifier}
@@ -128,7 +128,7 @@ theorem decides_bool_loop0_ind {rows Δ} (hF : HoldsRefusalFrame rows) :
   partial_induct native.Verifier.decides_bool_loop0
   intro rec ih self l eq dec_eq_bool prop b b1 i s s_x s_m e c res h hv h_prop h_b1
   have g0 := Step.refl hv
-  try dsimp only at h
+  dsimp only at h
   vrun
 
 theorem decides_bool_loop0 {rows Δ} {self : native.Verifier} {l : native.Logic} {eq : Std.U32} {dec_eq_bool : Std.U32} {prop : Std.U32} {b : Std.U32} {b1 : Std.U32} {i : Std.I32} {s : Slice scope_backend.PackedNode} {s_x : ExtraSlice} {s_m : Slice env.DeclMeta} {e : env.Environment} {c : synthetic.Context} {res : _root_.Sum (Option Unit × native.Verifier) native.Verifier}
@@ -144,7 +144,7 @@ theorem dite_schemas_loop_ind {rows Δ} {l : native.Logic} {nat : Std.U32} {prop
   partial_induct native.Verifier.dite_schemas_loop
   intro rec ih self i res h hv h_nat h_prop
   have g0 := Step.refl hv
-  try dsimp only at h
+  dsimp only at h
   vrun
 
 theorem dite_schemas_loop {rows Δ} {self : native.Verifier} {l : native.Logic} {nat : Std.U32} {prop : Std.U32} {i : Std.I32} {res : _root_.Sum (Option Unit × native.Verifier) native.Verifier}

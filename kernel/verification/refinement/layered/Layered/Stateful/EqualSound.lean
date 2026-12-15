@@ -1,3 +1,4 @@
+import Model.ProofParts
 import Layered.Stateful.Rep
 import Layered.Check.SameTerm
 import Layered.Check.MapJournal
@@ -30,6 +31,8 @@ open Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refin
 open Layered.Terms Layered.Check Layered.Session Layered.Sim
 
 namespace Layered.Stateful
+
+open scoped Model.ProofParts
 
 /-! ### 1. Bisimulation invariant on `declaration.identical.Equal` -/
 
@@ -384,13 +387,11 @@ private theorem equal_level_loop_checked :
       obtain ⟨_, repeated, inserted⟩ := hashset_insert_mem _ _ _ lawfulEq_pair_u32 insert
       cases fresh with
       | false =>
-        try dsimp only at h
-        try simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at h
+        simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at h
         obtain ⟨he, walk⟩ := ih _ _ _ _ _ _ h
         exact ⟨he, walk.visit inserted (fun _ hq => hq) (.inl (repeated rfl))⟩
       | true =>
-        try dsimp only at h
-        try simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte] at h
+        simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte] at h
         peel h as ⟨na, readA⟩
         peel h as ⟨nb, readB⟩
         cases na <;> cases nb <;> unwind h using [pair_push]
@@ -401,12 +402,14 @@ private theorem equal_level_loop_checked :
              · intro q hq
                simp only [*, List.mem_append, List.mem_singleton, true_or]
              · refine .inr ⟨_, _, level_read readA, level_read readB, ?_⟩
-               dsimp only <;> first
-               | exact True.intro
-               | assumption
-               | exact walk.settled (_, _) (by simp only [*, List.mem_append, List.mem_singleton, or_true])
-               | (refine And.intro ?_ ?_ <;>
-                  exact walk.settled (_, _) (by simp only [*, List.mem_append, List.mem_singleton, or_true, true_or])))
+               first
+               | (solve | dsimp only)
+               | (dsimp only
+                  first
+                  | assumption
+                  | exact walk.settled (_, _) (by simp only [*, List.mem_append, List.mem_singleton, or_true])
+                  | (refine And.intro ?_ ?_ <;>
+                     exact walk.settled (_, _) (by simp only [*, List.mem_append, List.mem_singleton, or_true, true_or]))))
 
 private def LevelMemoOK (t : term.Terms) (eq : declaration.identical.Equal) : Prop :=
   ∀ x y, SetMem eq.levels (x, y) → LevelPairOK t (fun a b => SetMem eq.levels (a, b)) x y
@@ -588,153 +591,201 @@ private def ExprWalk (t : term.Terms) (todo : List (U32 × U32)) (before after :
     (fun p => ExprPairOK t (fun x y => SetMem after.levels (x, y))
       (fun x y => SetMem after.exprs (x, y)) p.1 p.2)
 
-private theorem equal_expr_loop_checked :
+local macro "close_equal_pair " h:ident ih:ident wf:ident hinv:ident inserted:ident
+    viewA:ident viewB:ident push:ident : tactic => `(tactic| (
+    all_goals split at $h:ident
+    all_goals subst_vars
+    all_goals unwind $h:ident using [$push:ident]
+    all_goals first
+      | (cases Result.ok_injective $h:ident)
+      | (obtain ⟨hl, hm, walk⟩ := $ih:ident _ _ _ _ _ _ $h:ident $wf:ident $hinv:ident
+         refine ⟨hl, hm, walk.visit $inserted:ident ?_ (.inr ?_)⟩
+         · intro q hq
+           simp only [*, List.mem_append, List.mem_singleton, true_or]
+         · first
+           | refine .inr ⟨_, _, view_node_scalar_cell $viewA:ident, view_node_scalar_cell $viewB:ident, ?_⟩
+           | refine .inr ⟨_, _, view_node_spec $viewA:ident, view_node_spec $viewB:ident, ?_⟩
+           dsimp only <;> repeat' first
+             | assumption
+             | exact walk.settled (_, _) (by simp only [*, List.mem_append, List.mem_singleton, or_true, true_or])
+             | apply And.intro)))
+
+start_proof equal_expr_loop_checked :
     ∀ todo eq (t : term.Terms) a b eq', declaration.identical.Equal.expr_loop0 todo eq t a b = .ok (.inl eq') →
       TermStoreWF t.scope → LevelMemoOK t eq → ExprWalk t todo.val eq eq' := by
   partial_induct declaration.identical.Equal.expr_loop0
   intro loop ih todo eq t src dst eq' h wf hinv
   peel h as ⟨step, hpop⟩
   obtain ⟨next, rest⟩ := step
-  cases next with
-  | none =>
+  cases next
+  case none =>
     cases Result.ok_injective h
     rw [pop_none hpop]
     exact ⟨hinv, fun _ _ h => h, .done _ _⟩
-  | some p =>
+  case' some p =>
     obtain ⟨a, b⟩ := p
     rw [pop_some hpop]
     simp only [Aeneas.Std.uncurry_apply_pair] at h
     by_cases same : a = b
-    · rw [ite_eq_left same] at h
+    case pos =>
+      rw [ite_eq_left same] at h
       obtain ⟨hl, hm, walk⟩ := ih _ _ _ _ _ _ h wf hinv
       exact ⟨hl, hm, walk.skip (p := (a,b)) same⟩
-    · rw [ite_eq_right same] at h
+    case' neg =>
+      rw [ite_eq_right same] at h
       peel h as ⟨step, insert⟩
       obtain ⟨fresh, seen⟩ := step
       obtain ⟨_, repeated, inserted⟩ := hashset_insert_mem _ _ _ lawfulEq_pair_u32 insert
-      cases fresh with
-      | false =>
+      cases fresh
+      case false =>
         simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at h
         obtain ⟨hl, hm, walk⟩ := ih _ _ _ _ _ _ h wf hinv
         exact ⟨hl, hm, walk.visit inserted (fun _ hq => hq) (.inl (repeated rfl))⟩
-      | true =>
+      case' true =>
         simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte,
           term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
-        peel h as ⟨oa, readA⟩
-        peel h as ⟨ob, readB⟩
-        cases oa with
-        | none => unwind h; cases Result.ok_injective h
-        | some va =>
-          cases ob with
-          | none => unwind h; cases Result.ok_injective h
-          | some vb =>
+        obtain ⟨oa, readA, runA⟩ := bind_eq_ok h
+        clear h
+        obtain ⟨ob, readB, h⟩ := bind_eq_ok runA
+        clear runA
+        cases oa
+        case none => unwind h; cases Result.ok_injective h
+        case' some va =>
+          cases ob
+          case none => unwind h; cases Result.ok_injective h
+          case' some vb =>
             have viewA := equal_try_view readA
             have viewB := equal_try_view readB
-            cases va <;> cases vb
-            case Sort.Sort =>
-              peel h as ⟨step, compared⟩
-              obtain ⟨yes, mid⟩ := step
-              cases yes with
-              | false =>
-                simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at h
-                unwind h
-                cases Result.ok_injective h
-              | true =>
-                simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte] at h
-                unwind h
-                obtain ⟨certified, exprs, grew, pair⟩ := equal_level_memos (eq := { eq with exprs := seen }) hinv compared
-                obtain ⟨hl, hm, walk⟩ := ih _ _ _ _ _ _ h wf certified
-                refine ⟨hl, fun x y h => hm x y (grew x y h), ?_⟩
-                refine walk.visit (by simpa only [exprs] using inserted) (fun _ hq => hq) (.inr ?_)
-                exact .inr ⟨_, _, view_node_scalar_cell viewA, view_node_scalar_cell viewB, pair.imp id (hm _ _)⟩
-            case Const.Const na ea prior nb eb =>
-              by_cases hn : na = nb
-              · subst nb
-                simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at h
-                by_cases he : ea = eb
-                · subst eb
-                  simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at h
-                  cases ea with
-                  | true =>
-                    simp only [↓reduceIte] at h
-                    unwind h
-                    obtain ⟨hl, hm, walk⟩ := ih _ _ _ _ _ _ h wf hinv
-                    exact ⟨hl, hm, walk.visit inserted (fun _ hq => hq) (.inr (.inr
-                      ⟨_, _, const_view_empty viewA, const_view_empty viewB, rfl, List.Forall₂.nil⟩))⟩
-                  | false =>
-                    simp only [Bool.false_eq_true, ↓reduceIte] at h
-                    peel h as ⟨us, argsA⟩
-                    peel h as ⟨vs, argsB⟩
-                    simp only [Leap.Refinement.Models.smallvec_len_spec, bind_ok] at h
-                    by_cases len : us.data.len = vs.data.len
-                    · simp only [len, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at h
-                      peel h as ⟨step, checked⟩
-                      cases step with
-                      | inl bad => unwind h; cases Result.ok_injective h
-                      | inr mid =>
-                        unwind h
-                        have leng : us.data.val.length = vs.data.val.length := congrArg UScalar.val len
-                        obtain ⟨certified, exprs, grew, pairs⟩ :=
-                          equal_args_loop_start leng (eq := { eq with exprs := seen }) hinv checked
-                        obtain ⟨hl, hm, walk⟩ := ih _ _ _ _ _ _ h wf certified
-                        obtain ⟨as₁, ca, la⟩ := const_view_args wf viewA argsA
-                        obtain ⟨as₂, cb, lb⟩ := const_view_args wf viewB argsB
-                        refine ⟨hl, fun x y h => hm x y (grew x y h), ?_⟩
-                        refine walk.visit (by simpa only [exprs] using inserted) (fun _ he => he) (.inr ?_)
-                        refine .inr ⟨_, _, ca, cb, rfl, ?_⟩
-                        rw [la, lb]
-                        exact pairs.imp fun x y pair => pair.imp id (hm x y)
-                    · rw [ite_eq_left (bne_iff_ne.mpr len)] at h
-                      unwind h
-                      cases Result.ok_injective h
-                · simp only [bne_iff_ne.mpr he, ↓reduceIte] at h
-                  unwind h
-                  cases Result.ok_injective h
-              · simp only [bne_iff_ne.mpr hn, ↓reduceIte] at h
-                unwind h
-                cases Result.ok_injective h
-            case Nat.Nat =>
-              peel h as ⟨na, readNa⟩
-              peel h as ⟨nb, readNb⟩
-              simp only [num_bigint.biguint.BigUint.Insts.CoreCmpPartialEqBigUint.eq_spec, bind_ok] at h
-              by_cases yes : na.val = nb.val
-              · simp only [yes, decide_true, ↓reduceIte] at h
-                unwind h
-                obtain ⟨hl, hm, walk⟩ := ih _ _ _ _ _ _ h wf hinv
-                exact ⟨hl, hm, walk.visit inserted (fun _ hq => hq) (.inr (.inr
-                  ⟨_, _, equal_nat_view viewA readNa, equal_nat_view viewB readNb, yes⟩))⟩
-              · simp only [yes, decide_false, Bool.false_eq_true, ↓reduceIte] at h
-                unwind h
-                cases Result.ok_injective h
-            case Str.Str =>
-              peel h as ⟨sa, readSa⟩
-              peel h as ⟨sb, readSb⟩
-              rw [Leap.Refinement.Models.str_partialEq_spec] at h
-              by_cases yes : sa = sb
-              · simp only [yes, decide_true, bind_ok, ↓reduceIte] at h
-                unwind h
-                obtain ⟨hl, hm, walk⟩ := ih _ _ _ _ _ _ h wf hinv
-                obtain ⟨ta, ca, ha⟩ := equal_str_view viewA readSa
-                obtain ⟨tb, cb, hb⟩ := equal_str_view viewB readSb
-                have textEq := equal_str_deref_injective ha (yes.symm ▸ hb)
-                exact ⟨hl, hm, walk.visit inserted (fun _ hq => hq) (.inr (.inr ⟨_, _, ca, cb, textEq⟩))⟩
-              · simp only [yes, decide_false, bind_ok, Bool.false_eq_true, ↓reduceIte] at h
-                unwind h
-                cases Result.ok_injective h
-            all_goals unwind h using [pair_push]
-            all_goals first
-              | (cases Result.ok_injective h)
-              | (obtain ⟨hl, hm, walk⟩ := ih _ _ _ _ _ _ h wf hinv
-                 refine ⟨hl, hm, walk.visit inserted ?_ (.inr ?_)⟩
-                 · intro q hq
-                   simp only [*, List.mem_append, List.mem_singleton, true_or]
-                 · first
-                   | refine .inr ⟨_, _, view_node_scalar_cell viewA, view_node_scalar_cell viewB, ?_⟩
-                   | refine .inr ⟨_, _, view_node_spec viewA, view_node_spec viewB, ?_⟩
-                   dsimp only <;> repeat' first
-                     | assumption
-                     | exact walk.settled (_, _) (by simp only [*, List.mem_append, List.mem_singleton, or_true, true_or])
-                     | apply And.intro)
+            clear * - h ih viewA viewB a b eq eq' seen rest inserted wf hinv t va vb
+            simp only at h
+            cases va <;> simp only at h
+
+resume_proof equal_expr_loop_checked := by
+  close_equal_pair h ih wf hinv inserted viewA viewB pair_push
+
+resume_proof equal_expr_loop_checked := by
+  close_equal_pair h ih wf hinv inserted viewA viewB pair_push
+
+resume_proof equal_expr_loop_checked := by
+  split at h
+  · peel h as ⟨step, compared⟩
+    obtain ⟨yes, mid⟩ := step
+    cases yes with
+    | false =>
+      simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at h
+      unwind h
+      cases Result.ok_injective h
+    | true =>
+      simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte] at h
+      unwind h
+      obtain ⟨certified, exprs, grew, pair⟩ := equal_level_memos (eq := { eq with exprs := seen }) hinv compared
+      obtain ⟨hl, hm, walk⟩ := ih _ _ _ _ _ _ h wf certified
+      refine ⟨hl, fun x y h => hm x y (grew x y h), ?_⟩
+      refine walk.visit (by simpa only [exprs] using inserted) (fun _ hq => hq) (.inr ?_)
+      exact .inr ⟨_, _, view_node_scalar_cell viewA, view_node_scalar_cell viewB, pair.imp id (hm _ _)⟩
+  · unwind h
+    cases Result.ok_injective h
+
+resume_proof equal_expr_loop_checked := by
+  split at h
+  · rename_i na ea _ nb eb
+    by_cases hn : na = nb
+    · subst nb
+      simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at h
+      by_cases he : ea = eb
+      · subst eb
+        simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at h
+        cases ea with
+        | true =>
+          simp only [↓reduceIte] at h
+          unwind h
+          obtain ⟨hl, hm, walk⟩ := ih _ _ _ _ _ _ h wf hinv
+          exact ⟨hl, hm, walk.visit inserted (fun _ hq => hq) (.inr (.inr
+            ⟨_, _, const_view_empty viewA, const_view_empty viewB, rfl, List.Forall₂.nil⟩))⟩
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at h
+          peel h as ⟨us, argsA⟩
+          peel h as ⟨vs, argsB⟩
+          simp only [Leap.Refinement.Models.smallvec_len_spec, bind_ok] at h
+          by_cases len : us.data.len = vs.data.len
+          · simp only [len, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at h
+            peel h as ⟨step, checked⟩
+            cases step with
+            | inl bad => unwind h; cases Result.ok_injective h
+            | inr mid =>
+              unwind h
+              have leng : us.data.val.length = vs.data.val.length := congrArg UScalar.val len
+              obtain ⟨certified, exprs, grew, pairs⟩ :=
+                equal_args_loop_start leng (eq := { eq with exprs := seen }) hinv checked
+              obtain ⟨hl, hm, walk⟩ := ih _ _ _ _ _ _ h wf certified
+              obtain ⟨as₁, ca, la⟩ := const_view_args wf viewA argsA
+              obtain ⟨as₂, cb, lb⟩ := const_view_args wf viewB argsB
+              refine ⟨hl, fun x y h => hm x y (grew x y h), ?_⟩
+              refine walk.visit (by simpa only [exprs] using inserted) (fun _ he => he) (.inr ?_)
+              refine .inr ⟨_, _, ca, cb, rfl, ?_⟩
+              rw [la, lb]
+              exact pairs.imp fun x y pair => pair.imp id (hm x y)
+          · rw [ite_eq_left (bne_iff_ne.mpr len)] at h
+            unwind h
+            cases Result.ok_injective h
+      · simp only [bne_iff_ne.mpr he, ↓reduceIte] at h
+        unwind h
+        cases Result.ok_injective h
+    · simp only [bne_iff_ne.mpr hn, ↓reduceIte] at h
+      unwind h
+      cases Result.ok_injective h
+  · unwind h
+    cases Result.ok_injective h
+
+resume_proof equal_expr_loop_checked := by
+  close_equal_pair h ih wf hinv inserted viewA viewB pair_push
+
+resume_proof equal_expr_loop_checked := by
+  close_equal_pair h ih wf hinv inserted viewA viewB pair_push
+
+resume_proof equal_expr_loop_checked := by
+  close_equal_pair h ih wf hinv inserted viewA viewB pair_push
+
+resume_proof equal_expr_loop_checked := by
+  close_equal_pair h ih wf hinv inserted viewA viewB pair_push
+
+resume_proof equal_expr_loop_checked := by
+  close_equal_pair h ih wf hinv inserted viewA viewB pair_push
+
+resume_proof equal_expr_loop_checked := by
+  split at h
+  · peel h as ⟨na, readNa⟩
+    peel h as ⟨nb, readNb⟩
+    simp only [num_bigint.biguint.BigUint.Insts.CoreCmpPartialEqBigUint.eq_spec, bind_ok] at h
+    by_cases yes : na.val = nb.val
+    · simp only [yes, decide_true, ↓reduceIte] at h
+      unwind h
+      obtain ⟨hl, hm, walk⟩ := ih _ _ _ _ _ _ h wf hinv
+      exact ⟨hl, hm, walk.visit inserted (fun _ hq => hq) (.inr (.inr
+        ⟨_, _, equal_nat_view viewA readNa, equal_nat_view viewB readNb, yes⟩))⟩
+    · simp only [yes, decide_false, Bool.false_eq_true, ↓reduceIte] at h
+      unwind h
+      cases Result.ok_injective h
+  · unwind h
+    cases Result.ok_injective h
+
+finish_proof equal_expr_loop_checked := by
+  split at h
+  · peel h as ⟨sa, readSa⟩
+    peel h as ⟨sb, readSb⟩
+    rw [Leap.Refinement.Models.str_partialEq_spec] at h
+    by_cases yes : sa = sb
+    · simp only [yes, decide_true, bind_ok, ↓reduceIte] at h
+      unwind h
+      obtain ⟨hl, hm, walk⟩ := ih _ _ _ _ _ _ h wf hinv
+      obtain ⟨ta, ca, ha⟩ := equal_str_view viewA readSa
+      obtain ⟨tb, cb, hb⟩ := equal_str_view viewB readSb
+      have textEq := equal_str_deref_injective ha (yes.symm ▸ hb)
+      exact ⟨hl, hm, walk.visit inserted (fun _ hq => hq) (.inr (.inr ⟨_, _, ca, cb, textEq⟩))⟩
+    · simp only [yes, decide_false, bind_ok, Bool.false_eq_true, ↓reduceIte] at h
+      cases Result.ok_injective h
+  · unwind h
+    cases Result.ok_injective h
 
 /-- `Equal.expr` returning `true` extends `EqualInv` monotonically and certifies
 `a = b ∨ SetMem eq'.exprs (a, b)`. -/
@@ -974,7 +1025,6 @@ theorem identical_constructor_sound_of_facts {s : parse.Input} {k : Model.K} {g 
         simp only [core.option.Option.as_deref, alloc.sync.Arc.deref, bind_ok] at hcall
         cases hIdentity : old.identity <;> simp only [hIdentity, bind_ok] at hcall identOK
         all_goals unwind hcall
-        all_goals subst_vars
         all_goals cases Result.ok_injective hcall
         all_goals
           have verified : old.kind = .Constructor parent (UScalar.cast .Usize blockParams)
@@ -1159,7 +1209,7 @@ theorem identical_type_sound_of_facts {s : parse.Input} {k : Model.K} {g : RepGh
             all_goals try (cases Result.ok_injective hcall; done)
             all_goals
               cases Result.ok_injective hcall
-              refine ⟨_, by rw [hid]; assumption, ?_, equal_guard (by assumption), equal_guard (by assumption),
+              refine ⟨_, by rwa [hid], ?_, equal_guard (by assumption), equal_guard (by assumption),
                 ?_, equal_guard (by assumption), ?_⟩
               · first | exact .inl rfl | exact .inr rfl
               · apply equal_vec_ne_false
@@ -1286,8 +1336,8 @@ private theorem equal_types_pass (s : parse.Input) (block : declaration.Inductiv
     | Err e =>
       cases Result.ok_injective h
       rcases accepted with bad | bad <;> cases bad
-    | Ok unit =>
-      cases unit
+    | Ok trivialResult =>
+      cases trivialResult
       rw [equal_next_cons read]
       exact .cons call (ih _ _ _ h accepted)
 
@@ -1602,7 +1652,7 @@ private theorem count_mutual_present {rows : U32 → Option env.Decl} {s : parse
     {it : core.slice.iter.Iter declaration.MutualDefinition} {out : Usize} (hrows : EnvRows s.env rows)
     (h : core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.count
       (core.iter.traits.iterator.IteratorSliceIter declaration.MutualDefinition) MutualPredicate
-      { iter := it, predicate := s } = .ok out) :
+      { source := it, predicate := s } = .ok out) :
     out.val = ((sliceRest it).filter (mutualPresent rows)).length := by
   have pops := filter_pops (it := core.iter.traits.iterator.IteratorSliceIter declaration.MutualDefinition)
     (rest := sliceRest) (p := MutualPredicate) (q := mutualPresentPhysical) slice_pops mutual_keep
@@ -1685,8 +1735,8 @@ private theorem equal_present_definition {s : parse.Input} {k : Model.K} {g : Re
       all_goals unwind decideCall
       all_goals cases (Prod.mk.inj (Result.ok_injective decideCall)).2
       all_goals subst_vars
-      all_goals exact ⟨_, _, _, rfl, by assumption, by first | assumption | rfl,
-        by first | assumption | rfl, by assumption, by assumption⟩
+      all_goals exact ⟨_, _, _, rfl, by assumption, by assumption,
+        by assumption, by assumption, by assumption⟩
     obtain ⟨value, hints, other, same, kind, unsafeEq, partialEq, hintEq, compare⟩ := success
     obtain ⟨r, found, den⟩ := equal_model_row hrows hp.keys slot
     obtain ⟨valid, _, _, transfer⟩ := equal_signature_sound_of_arenas hp (equal_default_inv fresh) (same ▸ signature)
@@ -1780,7 +1830,7 @@ private theorem identical_mutual_definitions_checked {s : parse.Input} {k : Mode
       unfold core.iter.traits.iterator.Iterator.filter.default at filterRead
       exact (Result.ok_injective filterRead).symm
     subst filtered
-    try simp only [counted, bind_ok] at hcall
+    simp only [counted, bind_ok] at hcall
     have rep := hrep
     obtain ⟨hp, hrows⟩ := hrep
     have size := count_mutual_present hrows.envRows counted

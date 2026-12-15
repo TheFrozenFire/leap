@@ -550,7 +550,7 @@ private theorem term.Terms.instantiate_levels.go_src_with_wf
             obtain ⟨source, htNew, huNew, hpreNew⟩ := term_node_flat_src
               ⟨wf.1, wf.2.2.1.1, wf.2.1⟩ (allReplies_suffix (pre ▸ legal)) made
             rw [source, bind_ok]
-            try simp only [Aeneas.Std.uncurry_apply_pair]
+            simp only [Aeneas.Std.uncurry_apply_pair]
             have result := (MBody.evalWith_lift_ok run).1
             refine ⟨result, ?_⟩
             obtain ⟨_, _, result⟩ := bind_eq_ok result
@@ -911,11 +911,12 @@ private theorem verified_scope_engine.subst_src_with_wf
           cases result with
           | none => scope_return run
           | some index =>
-            have source := (MBody.evalWith_lift_ok run).1
-            refine ⟨source, ?_⟩
-            obtain ⟨_, saved, source⟩ := bind_eq_ok source
-            cases Result.ok_injective source
-            exact scope_save_subst_wf (value := argument) wf saved
+            dsimp only at run ⊢
+            obtain ⟨_, saved, run⟩ := bind_lift_ok run
+            rw [saved, bind_ok]
+            have done := (MBody.evalWith_lift_ok run).1
+            cases Result.ok_injective done
+            exact ⟨rfl, scope_save_subst_wf wf saved⟩
 
 -- The traversal carries the returned storage through recursive calls and the cache write.
 private theorem verified_scope_engine.block_src_with_wf
@@ -992,11 +993,12 @@ private theorem verified_scope_engine.block_src_with_wf
           cases result with
           | none => scope_return run
           | some index =>
-            have source := (MBody.evalWith_lift_ok run).1
-            refine ⟨source, ?_⟩
-            obtain ⟨_, saved, source⟩ := bind_eq_ok source
-            cases Result.ok_injective source
-            exact scope_save_block_wf wf saved
+            dsimp only at run ⊢
+            obtain ⟨_, saved, run⟩ := bind_lift_ok run
+            rw [saved, bind_ok]
+            have done := (MBody.evalWith_lift_ok run).1
+            cases Result.ok_injective done
+            exact ⟨rfl, scope_save_block_wf wf saved⟩
 
 private theorem scope_set_arguments_wf {s₀ s s' : scope_backend.Storage} {values : alloc.vec.Vec U32}
     (wf : ScopeReplayOK s₀ s) (source : s.set_arguments values = Result.ok s') :

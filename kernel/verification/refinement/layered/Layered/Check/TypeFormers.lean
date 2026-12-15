@@ -283,9 +283,8 @@ theorem ensure_sort_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U3
       obtain ⟨n, hn⟩ := rawTermDenotes_cell hraw
       exact ⟨G1, w, hq, hck, (view_node_cell hview hn) ▸ hn, hwc, hlt, hclean⟩
     | _ =>
-      all_goals
-        unwind h
-        cases (Prod.mk.inj (Result.ok_injective h)).1
+      unwind h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
 
 /-- `Checker::local` (`check.rs`): appending a checker local writes its free variable; the engine
 invariant moves to the world of the written engine. -/
@@ -503,7 +502,7 @@ theorem annotation_ok {ck : check.Checker} {p pt : U32}
   unfold check.Checker.free at hi
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hi
   peel hi as ⟨nv, hview⟩
-  cases nv <;> try simp at hi
+  cases nv <;> simp at hi
   case Free v =>
     subst v
     unfold scope_backend.Storage.view_node scope_backend.Storage.view_packed
@@ -1416,12 +1415,11 @@ theorem former_tele_loop_ok :
             · exact hq0L
             · exact hqs'L q hq
   | _ =>
-    all_goals
-      have hnotPi : ∀ a b, n ≠ .Pi a b := by
-        intro a b hp
-        rw [hp] at hnv
-        simp at hnv
-      exact former_tele_stop (np := np) (first := first) hinv ho hcell hnotPi hparams hil hgI hC
+    have hnotPi : ∀ a b, n ≠ .Pi a b := by
+      intro a b hp
+      rw [hp] at hnv
+      simp at hnv
+    exact former_tele_stop (np := np) (first := first) hinv ho hcell hnotPi hparams hil hgI hC
 
 /-- The locals a former's telescope binds are opened in order: binders at or past the parameters are
 ordered after every earlier binder, and the parameter binders are the parameters' locals, which are

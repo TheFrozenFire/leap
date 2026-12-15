@@ -22,6 +22,7 @@ open Leap.Statement Leap.EndStatement Leap.Refinement.Terms
 open Layered.Stateful.EvalPollSim Layered.Stateful.EvalPollSim.Ext
 open Layered.Stateful.EvalPollSim.Pure Layered.Stateful.EvalPollSim.WF
 open Layered.Stateful.EvalPollSim.Mutual Layered.Stateful.EvalPollSim.L014
+open Model.ProofParts
 open Layered.Stateful.EvalPollSim.Rec
 
 namespace Layered.Stateful.EvalPollSim.RecL014

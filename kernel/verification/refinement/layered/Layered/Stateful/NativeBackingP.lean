@@ -13,7 +13,6 @@ open Leap.EndStatement Leap.Host Leap.Host.Accessors Leap.Statement Leap.Host.Pu
 open Leap.Host.Occurrence (Body MBody)
 open Layered.Check Layered.Stateful Layered.Session Layered.Stateful.BackingKey
 
-set_option maxRecDepth 20000
 set_option autoImplicit false
 
 noncomputable section

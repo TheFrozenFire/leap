@@ -1,3 +1,4 @@
+import Model.ProofParts
 import Layered.Stateful.EvalPollSim
 import Layered.Stateful.DeclareNodeP
 import Layered.Stateful.CallFrames
@@ -13,6 +14,7 @@ namespace Layered.Stateful.EvalPollSim
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
 open Leap.Refinement.Terms Leap.Host.Accessors Leap.Host.Transfer Layered.Stateful Layered.Check
+open scoped Model.ProofParts
 
 /-- Flat-base well-formedness on the two mutable hint interners of `scope_backend.TermHints`. -/
 structure HintBasesFlatOK (th : scope_backend.TermHints) : Prop where
@@ -574,7 +576,10 @@ private theorem intern_bound_loop0_loop0_same (s : scope_backend.Storage) (i : U
   wind_using h []
   all_goals first
     | exact ih _ _ h id s' heq
-    | (subst heq; cases Result.ok_injective h; try rfl)
+    | (subst heq
+       first
+       | (solve | cases Result.ok_injective h)
+       | (cases Result.ok_injective h; rfl))
 
 private theorem intern_binary_loop0_loop0_same (s : scope_backend.Storage)
     (kind : scope_backend.PackedKind) (binder : Bool) (tw : U64) (a b : U32) (len : Usize)
@@ -587,7 +592,10 @@ private theorem intern_binary_loop0_loop0_same (s : scope_backend.Storage)
   wind_using h []
   all_goals first
     | exact ih _ _ h id s' heq
-    | (subst heq; cases Result.ok_injective h; try rfl)
+    | (subst heq
+       first
+       | (solve | cases Result.ok_injective h)
+       | (cases Result.ok_injective h; rfl))
 
 -- Replay covers candidate scans and all three bound-node write paths.
 private theorem intern_bound_loop_flat_src {s : scope_backend.Storage} {next : Option U32}
@@ -872,7 +880,9 @@ private theorem intern_binary_loop_flat_src {s : scope_backend.Storage} {kind : 
     | inr p =>
       have hp : p.2 = s := by
         wind_using cmp []
-        all_goals (cases Result.ok_injective cmp; try rfl)
+        all_goals first
+          | (solve | cases Result.ok_injective cmp)
+          | (cases Result.ok_injective cmp; rfl)
       dsimp only at work ⊢
       obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok work
       rw [eq, bind_ok]
@@ -1571,7 +1581,7 @@ private theorem checker_consecutive_flat_src {ck : check.Checker} {vars : Slice 
     exact (MBody.evalWith_lift_ok ((evalWith_dite_neg inRange).symm.trans run)).1
 
 -- Loop replay over contiguous binder range.
-private theorem checker_bind_loop0_flat_src
+start_proof checker_bind_loop0_flat_src
     {self : check.Checker} {iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32)} {t : term.Terms}
     {ev : env.Environment} {ctx : synthetic.Context} {st : nbe.Store} {params : alloc.vec.Vec U32}
     {locals : alloc.vec.Vec (U32 × Option U32)} {binders : alloc.vec.Vec (U32 × U32)}
@@ -1612,69 +1622,74 @@ private theorem checker_bind_loop0_flat_src
         native wanted diagnostic depth depthLimit budget admission whnf trial trials probe aborted failure
         gadgets body lam first last firstRaw lastRaw lo = Result.ok out ∧
           TermsFlatWF out.1 ∧ out.1.u = t.u ∧ TermsPrefix t out.1)
-  exact (Body.mutual_spec (spec := spec) _ (by
-    intro _ ⟨self, iter, t, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag, known,
-    strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
-    probe, aborted, failure, gadgets, body, lam, first, last, firstRaw, lastRaw, lo⟩ callCore ih cursor out rest run
-    refine ⟨member_prefix (fun i a q v m call => (ih i a q v m call).1) _ _ run, ?_⟩
-    intro pre legal
-    dsimp only at run pre ⊢
-    rw [check.Checker.bind_loop0.eq_def]
-    obtain ⟨⟨next, iter'⟩, pop, run⟩ := bind_lift_ok run
-    rw [pop, bind_ok]
-    simp only [Aeneas.Std.uncurry_apply_pair]
-    cases next with
-    | none =>
-      have finish := (MBody.evalWith_lift_ok run).1
-      cases Result.ok_injective finish
-      exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
-    | some i =>
-      obtain ⟨_, localsRun, run⟩ := bind_lift_ok run
-      obtain ⟨_, cast, run⟩ := bind_lift_ok run
-      obtain ⟨⟨ty, _⟩, index, run⟩ := bind_lift_ok run
-      simp only [localsRun, cast, index, bind_ok, Aeneas.Std.uncurry_apply_pair]
-      obtain ⟨⟨domainTerms, domain⟩, mid, openDomain, run⟩ := MBody.evalWith_bind_ok run
-      have ⟨domainSource, opened, hu1, hpre1⟩ :
-          (if i > lo then do
-            let hi ← lift (U32.wrapping_sub i 1#u32)
-            let (ty', t') ← t.abstract_range ty lo hi
-            Result.ok (t', ty')
-          else Result.ok (t, ty)) = Result.ok (domainTerms, domain) ∧
-          TermsFlatWF domainTerms ∧ domainTerms.u = t.u ∧ TermsPrefix t domainTerms := by
-        by_cases needsOpening : i > lo
-        · rw [ite_eq_left needsOpening]
-          replace openDomain := (evalWith_dite_pos needsOpening).symm.trans openDomain
-          obtain ⟨_, upper, openDomain⟩ := bind_lift_ok openDomain
-          rw [upper, bind_ok]
-          obtain ⟨⟨_, _⟩, _, abstract, openDomain⟩ := bind_body_ok openDomain
-          have ⟨source, post, hu, hpre⟩ := terms_abstract_range_flat_src pre legal abstract
-          simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
-          have finish := (MBody.evalWith_lift_ok openDomain).1
-          cases Result.ok_injective finish
-          exact ⟨rfl, post, hu, hpre⟩
-        · rw [ite_eq_right needsOpening]
-          have finish := (MBody.evalWith_lift_ok ((evalWith_dite_neg needsOpening).symm.trans openDomain)).1
-          cases Result.ok_injective finish
-          exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
-      simp only [domainSource, bind_ok, Aeneas.Std.uncurry_apply_pair]
-      obtain ⟨_, beforeDomain⟩ := member_prefix
-        (fun i a q v m call => (ih i a q v m call).1) _ _ openDomain
-      replace legal := allReplies_suffix (beforeDomain ▸ legal)
-      obtain ⟨_, shape, run⟩ := bind_lift_ok run
-      rw [shape, bind_ok]
-      obtain ⟨⟨nextBody, nextTerms⟩, _, node, run⟩ := bind_body_ok run
-      have ⟨source, post, hu2, hpre2⟩ := term_node_flat_src opened legal node
-      simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
-      obtain ⟨_, beforeNode⟩ := body_prefix _ _ node
-      have ⟨hrec, hwfRec, huRec, hpreRec⟩ :=
-        (ih () (self, iter', nextTerms, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag,
-        known, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial,
-        trials, probe, aborted, failure, gadgets, nextBody, lam, first, last, firstRaw, lastRaw, lo) _ _ _
-        (MBody.evalWith_call_ok run)).2 post (allReplies_suffix (beforeNode ▸ legal))
-      exact ⟨hrec, hwfRec, huRec.trans (hu2.trans hu1), TermsPrefix.trans (TermsPrefix.trans hpre1 hpre2) hpreRec⟩) ()
+  refine (Body.mutual_spec (spec := spec) _ ?_ ()
       (self, iter, t, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag, known,
       strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
       probe, aborted, failure, gadgets, body, lam, first, last, firstRaw, lastRaw, lo) q out rest run).2 pre legal
+  intro _ ⟨self, iter, t, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag, known,
+    strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
+    probe, aborted, failure, gadgets, body, lam, first, last, firstRaw, lastRaw, lo⟩ callCore ih cursor out rest run
+  refine ⟨member_prefix (fun i a q v m call => (ih i a q v m call).1) _ _ run, ?_⟩
+  intro pre legal
+  dsimp only at run pre ⊢
+  rw [check.Checker.bind_loop0.eq_def]
+  obtain ⟨⟨next, iter'⟩, pop, run⟩ := bind_lift_ok run
+  rw [pop, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  cases next
+  case none =>
+    have finish := (MBody.evalWith_lift_ok run).1
+    cases Result.ok_injective finish
+    exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
+  case' some i =>
+    obtain ⟨_, localsRun, run⟩ := bind_lift_ok run
+    obtain ⟨_, cast, run⟩ := bind_lift_ok run
+    obtain ⟨⟨ty, _⟩, index, run⟩ := bind_lift_ok run
+    simp only [localsRun, cast, index, bind_ok, Aeneas.Std.uncurry_apply_pair]
+    obtain ⟨⟨domainTerms, domain⟩, mid, openDomain, run⟩ := MBody.evalWith_bind_ok run
+    have ⟨domainSource, opened, hu1, hpre1⟩ :
+        (if i > lo then do
+          let hi ← lift (U32.wrapping_sub i 1#u32)
+          let (ty', t') ← t.abstract_range ty lo hi
+          Result.ok (t', ty')
+        else Result.ok (t, ty)) = Result.ok (domainTerms, domain) ∧
+        TermsFlatWF domainTerms ∧ domainTerms.u = t.u ∧ TermsPrefix t domainTerms := by
+      by_cases needsOpening : i > lo
+      · rw [ite_eq_left needsOpening]
+        replace openDomain := (evalWith_dite_pos needsOpening).symm.trans openDomain
+        obtain ⟨_, upper, openDomain⟩ := bind_lift_ok openDomain
+        rw [upper, bind_ok]
+        obtain ⟨⟨_, _⟩, _, abstract, openDomain⟩ := bind_body_ok openDomain
+        have ⟨source, post, hu, hpre⟩ := terms_abstract_range_flat_src pre legal abstract
+        simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
+        have finish := (MBody.evalWith_lift_ok openDomain).1
+        cases Result.ok_injective finish
+        exact ⟨rfl, post, hu, hpre⟩
+      · rw [ite_eq_right needsOpening]
+        have finish := (MBody.evalWith_lift_ok ((evalWith_dite_neg needsOpening).symm.trans openDomain)).1
+        cases Result.ok_injective finish
+        exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
+    simp only [domainSource, bind_ok, Aeneas.Std.uncurry_apply_pair]
+    obtain ⟨_, beforeDomain⟩ := member_prefix
+      (fun i a q v m call => (ih i a q v m call).1) _ _ openDomain
+    replace legal := allReplies_suffix (beforeDomain ▸ legal)
+    clear * - ih run legal opened hu1 hpre1 self iter' ev ctx st params locals binders infer evCache values scope
+      unsafeFlag known strings eager native wanted diagnostic depth depthLimit budget admission whnf trial trials
+      probe aborted failure gadgets lam first last firstRaw lastRaw lo
+
+finish_proof checker_bind_loop0_flat_src := by
+  obtain ⟨_, shape, run⟩ := bind_lift_ok run
+  rw [shape, bind_ok]
+  obtain ⟨⟨nextBody, nextTerms⟩, _, node, run⟩ := bind_body_ok run
+  have ⟨source, post, hu2, hpre2⟩ := term_node_flat_src opened legal node
+  simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨_, beforeNode⟩ := body_prefix _ _ node
+  have ⟨hrec, hwfRec, huRec, hpreRec⟩ :=
+    (ih () (self, iter', nextTerms, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag,
+      known, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial,
+      trials, probe, aborted, failure, gadgets, nextBody, lam, first, last, firstRaw, lastRaw, lo) _ _ _
+      (MBody.evalWith_call_ok run)).2 post (allReplies_suffix (beforeNode ▸ legal))
+  exact ⟨hrec, hwfRec, huRec.trans (hu2.trans hu1), TermsPrefix.trans (TermsPrefix.trans hpre1 hpre2) hpreRec⟩
 
 -- Loop replay over arbitrary binder slice.
 private theorem checker_bind_loop1_flat_src

@@ -402,7 +402,7 @@ theorem params_within_levelsOK {t : term.Terms} {e : U32} {ps : Slice U32} {raw 
     simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
       std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hseen
     unwind hseen
-    all_goals (cases Result.ok_injective hseen; simp [SetMem, KernelModel.FiniteMap.empty])
+    cases Result.ok_injective hseen; simp [SetMem, KernelModel.FiniteMap.empty]
   obtain ⟨F, -, hF2, -, hF4⟩ :=
     params_within_loop_ok ps hnd _ _ _ _ h rfl hok hlw (fun x hx => absurd hx (hnone x))
   refine scopeClosed_levelsOK hok (fun l hl => ?_) hF4 hr (hF2 e ?_)

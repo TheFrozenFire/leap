@@ -152,7 +152,7 @@ theorem reserve_names_sound {inp : parse.Input} {inds : Slice inductive.Ind} {ct
     simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
       std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hu0
     unwind hu0
-    all_goals (cases Result.ok_injective hu0; simp [SetMem, KernelModel.FiniteMap.empty])
+    cases Result.ok_injective hu0; simp [SetMem, KernelModel.FiniteMap.empty]
   simp only [core.slice.Slice.iter, core.iter.traits.iterator.Iterator.map.default,
     core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.chain,
     core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.chain',
@@ -275,21 +275,21 @@ theorem check_ind_metadata_sound {inds : Slice inductive.Ind} {np : Usize} {ps n
         dsimp only at h
         split at h
         · unwind h
-          all_goals (cases Result.ok_injective h; cases hr)
+          cases Result.ok_injective h; cases hr
         rename_i hun
         split at h
         · unwind h
-          all_goals (cases Result.ok_injective h; cases hr)
+          cases Result.ok_injective h; cases hr
         rename_i hnp
         obtain ⟨b, hb, h⟩ := bind_eq_ok h
         split at h
         · unwind h
-          all_goals (cases Result.ok_injective h; cases hr)
+          cases Result.ok_injective h; cases hr
         rename_i hbf
         obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
         split at h
         · unwind h
-          all_goals (cases Result.ok_injective h; cases hr)
+          cases Result.ok_injective h; cases hr
         rename_i hb1f
         rcases List.mem_cons.mp hi with rfl | hi
         · refine ⟨by simpa using hun, UScalar.eq_of_val_eq (by simpa using hnp), ?_, ?_⟩
