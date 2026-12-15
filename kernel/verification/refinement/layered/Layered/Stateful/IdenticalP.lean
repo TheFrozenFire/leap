@@ -713,33 +713,4 @@ theorem identical_redeclaration_src {s : parse.Input} {raw : declaration.Declara
       (fun fm flat => by rw [noFlat] at flat; cases flat),
       (fun legal run => declaration_identity_idle_src hrep.2.2.2.2.1.views noFlat legal run)⟩ hq h
 
-
-/-- The theorem fingerprint updates the fingerprint cache after replaying the source reads. -/
-theorem fingerprint_of_src {s : parse.Input} {e : U32}
-    {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {o : Option InputId} {q rest : Cursor pureSignature}
-    {out : core.result.Result U128 (error_ast.Error error.Diagnostic) × parse.Input}
-    (hrep : Rep s k g ctr) (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.declaration.identical.fingerprint_of s e).eval
-      (Twin.Body.Kernel.declaration.identical.fingerprint_of s e).entry q = .ok (out, rest)) :
-    declaration.identical.fingerprint_of s e = .ok out := by
-  rw [Twin.Body.Kernel.declaration.identical.fingerprint_of.eq_body] at run
-  rw [declaration.identical.fingerprint_of.eq_def]
-  obtain ⟨⟨fp, empty⟩, takeRun, afterTake⟩ := body_bind_lift_ok run
-  obtain ⟨_, _, exprRun, finish⟩ := body_bind_ok afterTake
-  let cleared := { s with fingerprints := empty }
-  have phys := hrep.2.2.1.core
-  have views := hrep.2.2.2.2.1.views
-  have unpacked : s.env.decls.flat = none := by
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, unpacked⟩ := phys.unpacked
-    exact unpacked
-  have idle : ViewsIdle cleared g.marks.length := views.congr rfl rfl
-  have source := declaration.identical.Fingerprints.expr_src
-    (input := cleared) phys.terms.levels.mem phys.terms.store.terms.store phys.keys.tables.2.1 phys.keys.tables.1
-    (declaration_identity_idle_src idle unpacked) hq exprRun
-  rw [takeRun, bind_ok]
-  simp only [Aeneas.Std.uncurry_apply_pair]
-  rw [show fp.expr { s with fingerprints := empty } e = _ from source, bind_ok]
-  exact (body_lift_ok finish).1
-
 end Layered.Stateful
