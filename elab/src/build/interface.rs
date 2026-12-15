@@ -450,8 +450,10 @@ mod tests {
             kind: Kind::Thm { value: LazyExpr::ready(st.nat_lit(2)), all: Block::Alone },
             unsafe_: false,
         };
+        let priv_prefix = st.names.num(st.names.str(st.names.of("_private"), "M"), 0);
+        let priv_name = st.names.str(st.names.str(priv_prefix, "M"), "helper");
         let priv_thm = Const {
-            name: st.names.of("_private.M.0.M.helper"),
+            name: priv_name,
             lparams: vec![],
             ty: prop,
             kind: Kind::Thm { value: LazyExpr::ready(prop), all: Block::Alone },
