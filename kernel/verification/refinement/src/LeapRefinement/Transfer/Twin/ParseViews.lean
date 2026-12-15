@@ -350,7 +350,7 @@ theorem parse.views.Input.display.closure.Insts.CoreOpsFunctionFnOnceTupleOption
   exact Leap.Host.Accessors.mapGet_U32_EqU32_Blanket_PairU32U32 hfm hq h
 
 /-- A returning run of `quotient.prerequisite_of` gives the source equation: it reads the environment's
-name map, and when the name is the root of the local view, resolves it through `visible_constant`. -/
+name map, and on a hit, a root input resolves the name through `visible_constant`. -/
 theorem quotient.prerequisite_of_src {input : parse.Input} {text : Str}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : Option U32}
     (hnm : ∀ fm, (alloc.sync.Arc.deref input.env.name_map).flat = some fm →
@@ -467,12 +467,9 @@ theorem inductive.dependencies.DependencyWalk.declaration_resolving_src
         by_cases hb1' : b1 = true
         · replace h := (body_dite_pos hb1').symm.trans h
           rw [ite_eq_left hb1']
-          obtain ⟨o1, mid2, ho1, h⟩ := body_bind_ok h
+          obtain ⟨o1, _, ho1, h⟩ := body_bind_ok h
           have ho1' : quotient.prerequisite_of input (toStr "Quot.mk") = ok o1 :=
             quotient.prerequisite_of_src hnm hloc hq1 ho1
-          obtain ⟨pre2, hpre2⟩ := body_prefix _ _ ho1
-          have hq2 : AllReplies (LegalReply pureClosures own) mid2 := by
-            rw [hpre2] at hq1; exact allReplies_suffix hq1
           rw [ho1', bind_ok]
           cases o1 with
           | none =>
@@ -506,12 +503,9 @@ theorem inductive.dependencies.DependencyWalk.declaration_resolving_src
         by_cases hb1' : b1 = true
         · replace h := (body_dite_pos hb1').symm.trans h
           rw [ite_eq_left hb1']
-          obtain ⟨o1, mid2, ho1, h⟩ := body_bind_ok h
+          obtain ⟨o1, _, ho1, h⟩ := body_bind_ok h
           have ho1' : quotient.prerequisite_of input (toStr "Quot.mk") = ok o1 :=
             quotient.prerequisite_of_src hnm hloc hq1 ho1
-          obtain ⟨pre2, hpre2⟩ := body_prefix _ _ ho1
-          have hq2 : AllReplies (LegalReply pureClosures own) mid2 := by
-            rw [hpre2] at hq1; exact allReplies_suffix hq1
           rw [ho1', bind_ok]
           cases o1 with
           | none =>
