@@ -715,10 +715,8 @@ theorem kernelException_import_exprs_ok {names : verified_arena.Arena (alloc.syn
     exact exprSt ha hi
   all_goals
     unwind h using [exprSt, lctxSt]
-    first
-      | (cases Result.ok_injective h; solve_by_elim (config := { maxDepth := 12 }))
-      | (cases Result.ok_injective h; exact hi)
-      | simp at h
+    cases Result.ok_injective h
+    assumption
 
 /-- `Error::import`'s loop over the provisional constants keeps `ImporterOK`. Route:
 `partial_induct error.ErrorDiagnostic.import_loop` with `importer_expr_ok`. -/
