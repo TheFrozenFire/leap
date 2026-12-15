@@ -3999,21 +3999,12 @@ pub(crate) fn install_module_entries<C: Core>(
     let has_cold_split = cold_entries_exts.is_some() || artifact.has_section(crate::artifact::Section::ColdEntries);
     let pending_cold = pending_cold_of(artifact, cold_entries_immutable, cold_entries_exts);
     let pending_ir = pending_ir_of(artifact, ir_immutable, ir_exts, ir_decls);
+    // A module imported in a lane and the same module in a packed dependency image
+    // must identify its native code by the same artifact (see artifact_ir_hash).
+    let content = artifact.hash;
     if pending_ir.is_some() {
         let (offset, len, entries_hash) = artifact.place(crate::artifact::Section::Entries)
             .map_err(|e| format!("{module}: {e}"))?;
-        let mut content = entries_hash;
-        if pending_cold.is_some() || pending_ir.is_some() {
-            let mut h = blake3::Hasher::new();
-            h.update(&content);
-            if let Some(cold) = &pending_cold {
-                h.update(&cold.hash);
-            }
-            if let Some(ir) = &pending_ir {
-                h.update(&ir.hash);
-            }
-            content = *h.finalize().as_bytes();
-        }
         // In a multi-module build zygote, pack immutable `Section::Entries` directly into the single shared
         // `ZygotePack` VMA and index it once so forked lanes inherit it without per-lane open/mmap/index churn.
         if !meta.rt.host.exts.in_lane_mode()
@@ -4034,7 +4025,7 @@ pub(crate) fn install_module_entries<C: Core>(
         env::install_pending_module_entries(&mut meta.rt, module, pending_entries, content, pending_cold, has_cold_split, pending_ir);
         return Ok(());
     }
-    let (region, content) = map_region(module, crate::artifact::Section::Entries, &artifact.path, &artifact.file, artifact.directory())?;
+    let (region, _) = map_region(module, crate::artifact::Section::Entries, &artifact.path, &artifact.file, artifact.directory())?;
     let immutable = entries_immutable.unwrap_or_else(|| !lean_rt::region::holds_mutable_cells(&region));
     env::install_module_entries(&mut meta.rt, module, region, content, immutable, pending_cold, has_cold_split, None);
     Ok(())
@@ -4294,11 +4285,32 @@ pub fn native_env(args: &[String]) {
 /// (`lean_rt::prims::io::Observed`) once it returns.
 pub(crate) fn run_main<C: Core>(e: &mut Elab<C>, args: &[String], app_path: &str, observed: &std::path::Path) -> Result<u32, String> {
     let mut meta = Meta::enter(e).ok_or("running `main` needs the meta layer")?;
+    let redirect = match (std::env::var_os("LEAP_LAKE_CONFIG_FROM"), std::env::var_os("LEAP_LAKE_CONFIG_TO")) {
+        (Some(from), Some(to)) if !from.is_empty() && !to.is_empty() => {
+            let from = std::path::PathBuf::from(from);
+            let to = std::path::PathBuf::from(to);
+            let mut froms = vec![from.clone()];
+            if let Some(ws) = from.parent().and_then(|p| p.parent()) {
+                if let Ok(canon) = std::fs::canonicalize(ws) {
+                    froms.push(canon.join(".lake/config"));
+                }
+            }
+            if let Ok(cwd) = std::env::current_dir() {
+                froms.push(cwd.join(".lake/config"));
+            }
+            Some((froms, to))
+        }
+        _ => None,
+    };
+    if let Some((froms, to)) = redirect {
+        meta.rt.io.set_path_redirect(froms, to);
+    }
     let until = std::env::var_os("LEAP_OBSERVED_UNTIL").map(std::path::PathBuf::from);
     let after_rename = std::env::var_os("LEAP_OBSERVED_AFTER_RENAME").map(std::path::PathBuf::from);
     let after_out = std::env::var_os("LEAP_OBSERVED_AFTER_OUT").map(std::path::PathBuf::from);
     meta.rt.io.start_observing_with_after(until, after_rename);
     let result = env::run_module_main(&mut meta.rt, args, app_path).map_err(|lean_rt::interp::Trap(msg)| msg);
+    meta.rt.io.clear_path_redirect();
     let record = meta.rt.io.take_observed().expect("the program's observations");
     let after_record = meta.rt.io.take_observed_after();
     let code = result?;
