@@ -11295,8 +11295,25 @@ private theorem serve_loop_cursorEval_one_task
 
 /-! #### Parametric caller `flush` cursor evaluation (shared between good and bad runs) -/
 
-/-- Evaluates `Body.Kernel.parse.Input.flush` on a 1-job, 1-thread input whose terms and env freeze
-cleanly, for any concrete channel/mutex/spawn replies and worker outcome `workerRes`. -/
+private def flushDispCursor
+    (resTx : std.sync.mpsc.Sender WorkerValue)
+    (resRx : std.sync.mpsc.Receiver WorkerValue)
+    (taskTx : std.sync.mpsc.Sender parse.checkers.Task)
+    (taskRx : std.sync.mpsc.Receiver parse.checkers.Task)
+    (idleEmpty : std.sync.poison.mutex.Mutex (alloc.vec.Vec parse.checkers.Thread))
+    (handleM : parse.checkers.Handle WorkerValue)
+    (taskVal : parse.checkers.Task) (start : ThreadStart) (workerLaneId : Nat) :
+    Cursor Generated.signature :=
+  List.cons ⟨.channelNew .result, (), (resTx, resRx), 0⟩
+  (List.cons ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩
+  (List.cons ⟨.mutexLock .idle, idleEmpty, .Ok ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, 0⟩
+  (List.cons ⟨.mutexUnlock .idle, ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, (), 0⟩
+  (List.cons ⟨.channelNew .task, (), (taskTx, taskRx), 0⟩
+  (List.cons ⟨.send .task, (taskTx, taskVal), .Ok (), 0⟩
+  (List.cons ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩
+  (List.cons ⟨.spawn, (witnessBuilder, start), .Ok ⟨workerLaneId⟩, 0⟩
+  (List.cons ⟨.mutexNew .handle, resRx, handleM, 0⟩ List.nil))))))))
+
 private theorem cursorEval_checkers_run_one
     (resTx : std.sync.mpsc.Sender WorkerValue)
     (resRx : std.sync.mpsc.Receiver WorkerValue)
@@ -11306,15 +11323,8 @@ private theorem cursorEval_checkers_run_one
     (handleM : std.sync.poison.mutex.Mutex (std.sync.mpsc.Receiver WorkerValue))
     (work : parse.Work) (workerLaneId : Nat) :
     let qDisp : Cursor Generated.signature :=
-      [⟨.channelNew .result, (), (resTx, resRx), 0⟩,
-        ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩,
-        ⟨.mutexLock .idle, idleEmpty, .Ok ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, 0⟩,
-        ⟨.mutexUnlock .idle, ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, (), 0⟩,
-        ⟨.channelNew .task, (), (taskTx, taskRx), 0⟩,
-        ⟨.send .task, (taskTx, parse.checkers.Task.Check work resTx), .Ok (), 0⟩,
-        ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩,
-        ⟨.spawn, (witnessBuilder, (taskRx, taskTx), parse.checkers.Checkers.Process), .Ok ⟨workerLaneId⟩, 0⟩,
-        ⟨.mutexNew .handle, resRx, handleM, 0⟩ ]
+      flushDispCursor resTx resRx taskTx taskRx idleEmpty handleM
+        (parse.checkers.Task.Check work resTx) ((taskRx, taskTx), parse.checkers.Checkers.Process) workerLaneId
     CursorEval (Body.Kernel.parse.checkers.Checkers.run parse.checkers.Checkers.Process work)
       qDisp (.Ok handleM) := by
   intro qDisp
@@ -11576,19 +11586,13 @@ private theorem cursorEval_dispatch_batch_one
       stream_memo := { param_ok := alloc.vec.Vec.new U16, deps_ok := alloc.vec.Vec.new U64 },
       transaction_failed := true })
     (hqDisp : qDisp =
-      [⟨.channelNew .result, (), (resTx, resRx), 0⟩,
-        ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩,
-        ⟨.mutexLock .idle, idleEmpty, .Ok ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, 0⟩,
-        ⟨.mutexUnlock .idle, ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, (), 0⟩,
-        ⟨.channelNew .task, (), (taskTx, taskRx), 0⟩,
-        ⟨.send .task, (taskTx, parse.checkers.Task.Check {
+      flushDispCursor resTx resRx taskTx taskRx idleEmpty handleM
+        (parse.checkers.Task.Check {
           terms := tw, env := envW, store := s0,
           jobs := alloc.sync.Arc.new (alloc.vec.Vec.from [job] (by scalar_tac)),
           order := alloc.sync.Arc.new (alloc.vec.Vec.from [0#usize] (by scalar_tac)),
-          share := .Whole, budget := (4194304#usize, 226492416#usize) } resTx), .Ok (), 0⟩,
-        ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩,
-        ⟨.spawn, (witnessBuilder, (taskRx, taskTx), parse.checkers.Checkers.Process), .Ok ⟨workerLaneId⟩, 0⟩,
-        ⟨.mutexNew .handle, resRx, handleM, 0⟩ ]) :
+          share := .Whole, budget := (4194304#usize, 226492416#usize) } resTx)
+        ((taskRx, taskTx), parse.checkers.Checkers.Process) workerLaneId) :
     let jobsArc := alloc.sync.Arc.new (alloc.vec.Vec.from [job] (by scalar_tac))
     let orderArc := alloc.sync.Arc.new (alloc.vec.Vec.from [0#usize] (by scalar_tac))
     let batch : parse.Batch := {
@@ -11759,6 +11763,8 @@ private theorem cursorEval_flush_wrap_one
 private theorem singleton_len_le_usize {α : Type} (x : α) : [x].length ≤ Usize.max := by
   simp; scalar_tac
 
+/-- Evaluates `Body.Kernel.parse.Input.flush` on a 1-job, 1-thread input whose terms and env freeze
+cleanly, for any concrete channel/mutex/spawn replies and worker outcome `workerRes`. -/
 private theorem flush_cursorEval_gen {p : Nat} {tls : ThreadLocal p}
     (inp : parse.Input) (tyId : U32) (tFrozen : term.Terms)
     (ht_freeze : QuietEval tls (Body.Kernel.term.Terms.freeze inp.t) tFrozen)
@@ -11845,15 +11851,8 @@ private theorem flush_cursorEval_gen {p : Nat} {tls : ThreadLocal p}
           ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩
         let handleM : parse.checkers.Handle _ := ⟨handleCellId, resRx⟩
         let qDisp : Cursor Generated.signature :=
-          [⟨.channelNew .result, (), (resTx, resRx), 0⟩,
-            ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩,
-            ⟨.mutexLock .idle, idleEmpty, .Ok ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, 0⟩,
-            ⟨.mutexUnlock .idle, ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, (), 0⟩,
-            ⟨.channelNew .task, (), (taskTx, taskRx), 0⟩,
-            ⟨.send .task, (taskTx, parse.checkers.Task.Check work resTx), .Ok (), 0⟩,
-            ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩,
-            ⟨.spawn, (witnessBuilder, (taskRx, taskTx), parse.checkers.Checkers.Process), .Ok ⟨workerLaneId⟩, 0⟩,
-            ⟨.mutexNew .handle, resRx, handleM, 0⟩ ]
+          flushDispCursor resTx resRx taskTx taskRx idleEmpty handleM
+            (parse.checkers.Task.Check work resTx) ((taskRx, taskTx), parse.checkers.Checkers.Process) workerLaneId
         let qWait : Cursor Generated.signature :=
           [⟨.mutexIntoInner, handleM, .Ok resRx, 0⟩,
             ⟨.recv .result, resRx, .Ok workerRes, 0⟩ ]
@@ -12549,15 +12548,7 @@ private theorem flush_oneWorker_phase1_disp {p : Nat} {code : CodeTable sessionA
     (hatDisp : ∀ k, k < 18 → atom'.event (base + k) = some ⟨lane₀, [], .other⟩)
     (qDisp : Cursor Generated.signature)
     (hqDisp : qDisp =
-      List.cons ⟨.channelNew .result, (), (resTx, resRx), 0⟩
-      (List.cons ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩
-      (List.cons ⟨.mutexLock .idle, idleEmpty, .Ok ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, 0⟩
-      (List.cons ⟨.mutexUnlock .idle, ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, (), 0⟩
-      (List.cons ⟨.channelNew .task, (), (taskTx, taskRx), 0⟩
-      (List.cons ⟨.send .task, (taskTx, taskVal), .Ok (), 0⟩
-      (List.cons ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩
-      (List.cons ⟨.spawn, (witnessBuilder, start), .Ok ⟨h2.next .lane⟩, 0⟩
-      (List.cons ⟨.mutexNew .handle, resRx, handleM, 0⟩ List.nil)))))))))
+      flushDispCursor resTx resRx taskTx taskRx idleEmpty handleM taskVal start (h2.next .lane))
     (hprefC_disp0 : BodyPrefix (code (.abi (.flush 0) inp)).body sC_pre'
       (cursorEvents (reticket id j2 qDisp)) sC_disp) :
     ∃ (labsDisp : List (Label sessionABI p)) (sD9 : CursorState (code (.abi (.flush 0) inp)).body.Frame),
@@ -12572,7 +12563,7 @@ private theorem flush_oneWorker_phase1_disp {p : Nat} {code : CodeTable sessionA
   dsimp only at howner; subst howner
   dsimp only at hm2 hm2_e
   subst hqDisp hidle hresTx hresRx htaskTx htaskRx hcs1 hcs2 hcs3 hcs4 hcs5 hcs6 hcs7 hcs8
-  dsimp only [reticket, id_eq, cursorEvents, List.flatMap_cons, List.flatMap_nil, List.cons_append, List.nil_append] at hprefC_disp0
+  dsimp only [flushDispCursor, reticket, id_eq, cursorEvents, List.flatMap_cons, List.flatMap_nil, List.cons_append, List.nil_append] at hprefC_disp0
   obtain ⟨lD0, sD1, hlenD0, hpropD0, hprefD1, hrepD0⟩ := prim_pair_replay (atom := atom') (owner := ⟨ol, ot⟩) (tls := tls₀)
     (e := .abi (.flush 0) inp) rfl siteCode (pub := pub) (cells := cs0) (cells' := { cs0 with heap := h1 })
     (st := st0) (parent := none) (restStack := []) (pdrops := []) (pdrops' := [])
@@ -13223,15 +13214,7 @@ private theorem flush_oneWorker_replay {b : BuildIdentity} {pref : RustPrefix} {
     (hqPost : QuietCursorOK hs.tls₀ qPost)
     (hevalW : CursorEval (Body.SiteSource.catchWorkerCursor ws prog0 ()) qW ((r1, store1, covered1), prog1))
     (hqDisp : qDisp =
-      List.cons ⟨.channelNew .result, (), (resTx, resRx), 0⟩
-      (List.cons ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩
-      (List.cons ⟨.mutexLock .idle, idleEmpty, .Ok ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, 0⟩
-      (List.cons ⟨.mutexUnlock .idle, ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, (), 0⟩
-      (List.cons ⟨.channelNew .task, (), (taskTx, taskRx), 0⟩
-      (List.cons ⟨.send .task, (taskTx, taskVal), .Ok (), 0⟩
-      (List.cons ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩
-      (List.cons ⟨.spawn, (witnessBuilder, start), .Ok ⟨h2.next .lane⟩, 0⟩
-      (List.cons ⟨.mutexNew .handle, resRx, handleM, 0⟩ List.nil)))))))))
+      flushDispCursor resTx resRx taskTx taskRx idleEmpty handleM taskVal start (h2.next .lane))
     (hqWait : qWait =
       List.cons ⟨.mutexIntoInner, handleM, .Ok resRx, 0⟩
       (List.cons ⟨.recv .result, resRx, .Ok workerRes, 0⟩ List.nil))
@@ -13755,15 +13738,7 @@ private theorem execPinnedConcurrent_snoc_flush_oneWorker {b : BuildIdentity} {p
     ⟨0, alloc.vec.Vec.from [taskTxClone] (singleton_len_le_usize taskTxClone)⟩
   let start : ThreadStart := ((taskRx, taskTx), parse.checkers.Checkers.Process)
   let qDisp : Cursor Generated.signature :=
-    [⟨.channelNew .result, (), (resTx, resRx), 0⟩,
-      ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩,
-      ⟨.mutexLock .idle, idleEmpty, .Ok ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, 0⟩,
-      ⟨.mutexUnlock .idle, ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, (), 0⟩,
-      ⟨.channelNew .task, (), (taskTx, taskRx), 0⟩,
-      ⟨.send .task, (taskTx, taskVal), .Ok (), 0⟩,
-      ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩,
-      ⟨.spawn, (witnessBuilder, start), .Ok ⟨h2.next .lane⟩, 0⟩,
-      ⟨.mutexNew .handle, resRx, handleM, 0⟩ ]
+    flushDispCursor resTx resRx taskTx taskRx idleEmpty handleM taskVal start (h2.next .lane)
   let qWait : Cursor Generated.signature :=
     [⟨.mutexIntoInner, handleM, .Ok resRx, 0⟩,
       ⟨.recv .result, resRx, .Ok workerRes, 0⟩ ]
