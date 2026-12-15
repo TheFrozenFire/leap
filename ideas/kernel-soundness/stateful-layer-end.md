@@ -21,7 +21,7 @@ The universal statement is `SoundTranscript tr` ([kernel-end-statement-leap.md](
 
 ### 1.3 The three layers
 
-The session proof separates the semantics of simple runs from the refinement of concurrent runs.
+The universal claims of `kernel_sound` and `kernel_sound_dag` are assembled with the same open dependencies in layer (A). [Plan §4](stateful-layer-plan.md#4-state-per-milestone) lists the two checked-block proofs in M3 and the three evaluator proofs in M4. The refinement in (B) and the witnesses in §3 do not discharge them. Applying either theorem to a release also requires [deployment coverage](stateful-layer-plan.md#deployment-coverage).
 
 **The simple host.** `SimpleHost.RunsOf prog tr` (`Statement/PureHost.lean`) is a sequence of `SimpleStep`s from the empty state, with the caller free to drop handles between calls. In a step the call's pure entry core `prog.entry call args` runs on a reply cursor `q`, the cursor obeys the reply rules `SimpleReplies prog.closures`, and the state after the call is `simpleLeaveState`. The rules constrain the replies. For example, `FreshDraw` requires a nonzero identity distinct from every prior draw and greater than all earlier draws for that input. A successful wait returns the outcome of the work submitted with that handle. A wait can also fail. The multi-process form is `SimpleSystem.RunsOf prog F W` (`Layered/Host/PureM6.lean`): every process's transcript is a simple run relative to the writes it relies on.
 
@@ -95,7 +95,7 @@ The worker pool has a separate invariant. In `Layered/Check/StorePool.lean`, `St
 
 ## 4. The multi-process export
 
-`kernel_sound_dag` applies `pure_kernel_sound_multi_process` to `runsM6_to_simpleSystem W hruns`. It uses `CallM6` and a `RunsM6` proof for each process. Its simulation is independent of the session export. See [milestone 6](stateful-layer-m6.md) §§4–5 and 8.
+`kernel_sound_dag` applies `pure_kernel_sound_multi_process` to `runsM6_to_simpleSystem W hruns`. It uses `CallM6` and a `RunsM6` proof for each process. Its simulation uses the shared M3 and M4 lemmas directly, without invoking `kernel_sound`. See [milestone 6](stateful-layer-m6.md) §§4–5 and 8.
 
 **Host refinement (B).** For each process `k`, `runsM6_to_simpleHost` applies `execToConcurrentM6_to_simpleHost` to the concurrent execution at `ReliedWrite W k`. The proof folds the calls in return order and depends on the reply and draw proofs in [M6 §8](stateful-layer-m6.md#8-steps). The ordinary `SimpleStepM6.intro` needs a complete entry run with empty remainder, legal replies from the preceding draws to the next draws with no outstanding work handles at either end, and the matching writeback. For page reads, `m6_pagesGet_replyOK` uses the full replay and membership in the reading activation’s cursor ([M6 §8.1](stateful-layer-m6.md#81-page-reads-of-a-created-cache-layer-b)). On a relied write, `m6_writeBootstrap_relied_replies` identifies the publication with `ev.published`. Reliance comes from a successful snapshot load, independently of module import wiring.
 

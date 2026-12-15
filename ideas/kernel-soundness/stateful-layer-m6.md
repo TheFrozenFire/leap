@@ -4,7 +4,7 @@ This file is the reconciled paper plan of milestone 6 of the [stateful layer pla
 
 The kernel sources under `kernel/src` correspond to the extraction identified by `kernel/verification/refinement/generated/Kernel/Generated.stamp`. The Lean definitions and proofs live under `kernel/verification/refinement`. The elaborator call sites in §1 describe the consumer under `elab/src`. A kernel source match alone cannot establish which calls a deployed executable makes.
 
-State and Lean location: [stateful-layer-plan.md](stateful-layer-plan.md) §4.
+The proof of `kernel_sound_dag` depends on the shared M3 checked-block and M4 evaluator proofs in [plan §4](stateful-layer-plan.md#4-state-per-milestone). Neither export reaches an additional admission in the module, snapshot or DAG proofs. [Production applicability](stateful-layer-plan.md#deployment-coverage) remains open for all deployed modes, including the clients of the kernel worker.
 
 ---
 
