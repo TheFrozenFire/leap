@@ -1696,41 +1696,6 @@ private theorem arc_exclusive_mut_eq {T : Type} {a : alloc.sync.Arc T} {t : T}
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   exact ⟨rfl, fun _ => rfl⟩
 
-private theorem interner_insert_flat {K V : Type}
-    {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K}
-    {C : core.clone.Clone K} {P : storage.PageRecord (K × V)}
-    {self next : verified_interner.Interner K V} {key : K} {value : V}
-    (h : verified_interner.Interner.insert H E S C P self key value = ok next) :
-    (alloc.sync.Arc.deref next.base).flat = (alloc.sync.Arc.deref self.base).flat := by
-  unfold verified_interner.Interner.insert at h
-  by_cases hp : self.private = true
-  · rw [ite_eq_left hp] at h
-    obtain ⟨⟨_, hm⟩, _, h⟩ := bind_eq_ok h
-    have hnext : next = { self with tail := hm } := (Result.ok_injective h).symm
-    rw [hnext]
-  · rw [ite_eq_right hp] at h
-    obtain ⟨b, _, h⟩ := bind_eq_ok h
-    by_cases hb : b = true
-    · rw [ite_eq_left hb] at h
-      by_cases hl : self.leases > 0#usize
-      · rw [ite_eq_left hl] at h
-        obtain ⟨⟨_, hm⟩, _, h⟩ := bind_eq_ok h
-        have hnext : next = { self with tail := hm } := (Result.ok_injective h).symm
-        rw [hnext]
-      · rw [ite_eq_right hl] at h
-        obtain ⟨⟨m, back⟩, hex, h⟩ := bind_eq_ok h
-        obtain ⟨m1, hins, h⟩ := bind_eq_ok h
-        have hnext : next = { self with base := back m1 } := (Result.ok_injective h).symm
-        obtain ⟨hfst, hsnd⟩ := arc_exclusive_mut_eq hex
-        rw [hnext]
-        change (alloc.sync.Arc.deref (back m1)).flat = (alloc.sync.Arc.deref self.base).flat
-        rw [hsnd m1, ← hfst]
-        exact storage.Map.insert_flat hins
-    · rw [ite_eq_right hb] at h
-      obtain ⟨⟨_, hm⟩, _, h⟩ := bind_eq_ok h
-      have hnext : next = { self with tail := hm } := (Result.ok_injective h).symm
-      rw [hnext]
-
 private theorem interner_remove_exact_flat {K V : Type}
     {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K}
     {C : core.clone.Clone K} {P : storage.PageRecord (K × V)}
@@ -1810,7 +1775,7 @@ private theorem termHints_pop_flat {hints : scope_backend.TermHints} {tag id : U
       have hout : out = (b1, { hints with heads := i, previous := i1 }) :=
         (Result.ok_injective h).symm
       rw [hout]
-      exact ⟨interner_insert_flat hins, interner_remove_exact_flat hrem⟩
+      exact ⟨verified_interner.Interner.insert_flat hins, interner_remove_exact_flat hrem⟩
 
 /-- A returning pure run of `TermHints::pop` gives the source equation. -/
 theorem scope_backend.TermHints.pop_src {hints : scope_backend.TermHints} {tag id : U32}
