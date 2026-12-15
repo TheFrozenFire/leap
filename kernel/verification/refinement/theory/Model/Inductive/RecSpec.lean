@@ -12,9 +12,8 @@ For any well-formed inductive block `η` (with arbitrary `ι.nnested`) whose con
   auxiliary constructors),
 - `publicRecrTele_wf`, `recrHeadSpecWithPerm_wf`, `recrHeadSpecWithPerm_term_hasType`,
   `recrHeadSpecWithPerm_type_isType`,
-- `publicRuleRedexCtx_wf`, `publicRuleSaturatedRedex_typed`,
-- `publicRule_iota_sound_primary`, `publicRule_iota_sound_aux`, and `publicRule_beta_iota`
-  (reducing `publicRuleSaturatedRedex` directly to `(minorVar.apps pubFieldVars).apps coreIhs`),
+- `publicRuleRedexCtx_wf` and `publicRule_beta_iota` (typing `publicRuleSaturatedRedex` and reducing it
+  directly to `(minorVar.apps pubFieldVars).apps coreIhs`),
 - `extAuxTerm_apps_defeq_indHead` (for `blockOf`, converting `extAuxTerm` applied to parameters
   to the container's `indHeadSpec` applied to `auxParams`).
 -/
@@ -323,9 +322,6 @@ def fieldToPubSubst {n nf nr : Nat} (p : Perm (nf + nr)) : Subst ζ ℓ (n + (nf
       let pub : Fin (nf + nr) := ⟨v.val - n, by omega⟩
       .var ⟨n + (p.toMeta pub).val, by have := (p.toMeta pub).isLt; omega⟩
 
-private theorem expr_rename_var {n k : Nat} (ρ : Ren n k) (x : Var n) :
-    (Expr.var x : Expr ζ ℓ n).rename ρ = .var (ρ x) := rfl
-
 theorem posFields_instL_substN {E : Env ζ} {ι : IndSig} {η : Head ζ (.inductive ι)} {n : Nat}
     (ls : Fin ι.nlevels → Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ n)
     (s : ι.SortIdx) (c : Fin (ι.allNctors s)) :
@@ -379,7 +375,7 @@ theorem posFields_instL_substN {E : Env ζ} {ι : IndSig} {η : Head ζ (.induct
               rw [hvA, Subst.liftN_var]
               conv_rhs => rw [hvB, Subst.liftN_castAdd, Subst.liftN_var]
               rw [Expr.wkN_eq_rename, Expr.rename_rename]
-              simp only [expr_rename_var]
+              simp only [Expr.rename.var]
               apply congrArg Expr.var; ext; simp [Ren.comp, Ren.wkN]
             · have hvA : Fin.cast (Nat.add_assoc a nf r) v = Fin.natAdd a ⟨v.val - a, by have := v.isLt; omega⟩ :=
                 Fin.ext (by simp; omega)
@@ -387,7 +383,7 @@ theorem posFields_instL_substN {E : Env ζ} {ι : IndSig} {η : Head ζ (.induct
                 Fin.ext (by simp; omega)
               rw [hvA, Subst.liftN_var]
               conv_rhs => rw [hvB, Subst.liftN_var]
-              simp only [expr_rename_var]
+              simp only [Expr.rename.var]
               apply congrArg Expr.var; ext; simp; omega
     exact hgo' nr Δ
   rw [hgo ps (E.allFieldTele η ls .var s c), Env.allFieldTele_subst]
@@ -485,13 +481,13 @@ theorem rowFieldExchange_subst {E : Env ζ} {ι : IndSig} {η : Head ζ (.induct
     convert h2 using 1
     funext v; dsimp only [fieldToPubSubst]
     by_cases hv : v.val < n
-    · simp only [hv, ↓reduceDIte, expr_rename_var]; rfl
+    · simp only [hv, ↓reduceDIte, Expr.rename.var]; rfl
     · simp only [hv, ↓reduceDIte, show ¬ (ι.nparams + (v.val - n) < ι.nparams) by omega,
         Nat.add_sub_cancel_left]
       have hidx : (⟨ι.nparams + ((d.ctorPerm s c).toMeta ⟨v.val - n, by have := v.isLt; dsimp [arity, IndSig.allCtorArity] at *; omega⟩).val,
           by have := ((d.ctorPerm s c).toMeta ⟨v.val - n, by have := v.isLt; dsimp [arity, IndSig.allCtorArity] at *; omega⟩).isLt; omega⟩ : Var (ι.nparams + arity)) =
           Fin.natAdd ι.nparams ((d.ctorPerm s c).toMeta ⟨v.val - n, by have := v.isLt; dsimp [arity, IndSig.allCtorArity] at *; omega⟩) := Fin.ext rfl
-      rw [hidx, Expr.subst_var, Subst.liftN_var, expr_rename_var]; rfl
+      rw [hidx, Expr.subst_var, Subst.liftN_var, Expr.rename.var]; rfl
 
 end Helpers
 
@@ -962,7 +958,7 @@ theorem publicMinor_adapt_typed {E : Env ζ} {ι : IndSig} {η : Head ζ (.induc
           Expr.wkN_eq_rename, Expr.wkN_eq_rename, Expr.rename_subst, Expr.rename_subst, Expr.subst_rename]
         have h1 : Subst.rename (Ren.wkN nIhs) (Subst.precomp (Subst.precomp (fieldToPubSubst (n := n) p) (Fin.castLE (Nat.add_le_add_left j.isLt.le n))) (Ren.wkN j.val)) = caseWk := by
           funext u; dsimp only [Subst.rename, Subst.precomp]
-          rw [fieldToPubSubst_lt p _ u.isLt, expr_rename_var]
+          rw [fieldToPubSubst_lt p _ u.isLt, Expr.rename.var]
           exact congrArg Expr.var (Fin.ext rfl)
         have h2 : Subst.precomp (Fin.append Subst.id fun prev : Fin j.val => pubFieldArgs (prev.castLE j.isLt.le)) (Ren.wkN j.val) = Subst.id := by
           funext u; simp only [Subst.precomp, Ren.wkN, Fin.append_left, Subst.id]
@@ -973,7 +969,7 @@ theorem publicMinor_adapt_typed {E : Env ζ} {ι : IndSig} {η : Head ζ (.induc
         rw [hw1, Subst.liftN_var, Subst.liftN_var, Expr.subst_var, Expr.subst_var, Fin.append_right]
         dsimp only [Subst.precomp]
         rw [fieldToPubSubst_ge p _ (Fin.castLE j.isLt.le ⟨w.val - ι.nparams, hwf⟩) (by simp only [Fin.val_castLE, Fin.val_natAdd]),
-          expr_rename_var]
+          Expr.rename.var]
         exact congrArg Expr.var (Fin.ext rfl)
     rwa [htyEq] at hv0
   have hstep1 := pi_apps_typed_open hΓCase hmw hxs1
@@ -1551,13 +1547,6 @@ def allCoreIotaIH {E : Env ζ} {ι : IndSig} (η : Head ζ (.inductive ι))
   | .inl s, c, fds, recFds, f => ((E.get η).block.ctors s c).iotaIH η ls l ps ms mins fds recFds f
   | .inr a, c, fds, recFds, f => (((E.get η).block.auxSorts a).ctors c).iotaIH η ls l ps ms mins fds recFds f
 
-private theorem expr_subst_var {n k : Nat} (σ : Subst ζ ℓ n k) (x : Var n) :
-    (Expr.var x : Expr ζ ℓ n).subst σ = σ x := rfl
-
-private theorem fieldPermSubst_of_lt {n nf nr : Nat} (p : Perm (nf + nr)) (v : Var (n + nf + nr))
-    (h : v.val < n) : fieldPermSubst (ζ := ζ) (ℓ := ℓ) (n := n) p v = .var ⟨v.val, by omega⟩ := by
-  unfold fieldPermSubst; simp only [h, ↓reduceDIte]
-
 private theorem fieldPermSubst_of_ge {n nf nr : Nat} (p : Perm (nf + nr)) (v : Var (n + nf + nr))
     (h : ¬ v.val < n) : fieldPermSubst (ζ := ζ) (ℓ := ℓ) (n := n) p v =
       .var ⟨n + (p.toLean ⟨v.val - n, by omega⟩).val, by have := (p.toLean ⟨v.val - n, by omega⟩).isLt; omega⟩ := by
@@ -1687,25 +1676,6 @@ private theorem publicRecr_adapt_subst {E : Env ζ} {ι : IndSig} {η : Head ζ 
   rw [Env.allCaseFnType_subst] at h
   exact h
 
-private theorem expr_subst_ind {m n : Nat} {ι : IndSig} (σ : Subst ζ ℓ m n) (η : Head ζ (.inductive ι))
-    (s : Fin ι.nsorts) (ls : Fin ι.nlevels → Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ m)
-    (is : Fin (ι.nindices s) → Expr ζ ℓ m) :
-    (Expr.ind η s ls ps is).subst σ = .ind η s ls (fun i => (ps i).subst σ) (fun i => (is i).subst σ) := rfl
-
-private theorem expr_subst_ctor {m n : Nat} {ι : IndSig} (σ : Subst ζ ℓ m n) (η : Head ζ (.inductive ι))
-    (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (ls : Fin ι.nlevels → Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ m)
-    (fds : Fin (ι.ctors s c).nfields → Expr ζ ℓ m) (recFds : Fin (ι.ctors s c).nrecFields → Expr ζ ℓ m) :
-    (Expr.ctor η s c ls ps fds recFds).subst σ =
-      .ctor η s c ls (fun i => (ps i).subst σ) (fun i => (fds i).subst σ) (fun i => (recFds i).subst σ) := rfl
-
-private theorem expr_subst_recr {m n : Nat} {ι : IndSig} (σ : Subst ζ ℓ m n) (η : Head ζ (.inductive ι))
-    (s : ι.SortIdx) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ m)
-    (ms : ι.SortIdx → Expr ζ ℓ m) (mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ m)
-    (is : Fin (ι.allNindices s) → Expr ζ ℓ m) (maj : Expr ζ ℓ m) :
-    (Expr.recr η s ls l ps ms mins is maj).subst σ =
-      .recr η s ls l (fun i => (ps i).subst σ) (fun t => (ms t).subst σ) (fun t c => (mins t c).subst σ)
-        (fun i => (is i).subst σ) (maj.subst σ) := rfl
-
 /-- Typed parameters and ordinary fields of a primary constructor form a substitution into its parameter and
 ordinary-field telescope. -/
 private theorem ordinary_substWF_inl {E : Env ζ} {ι : IndSig} {η : Head ζ (.inductive ι)}
@@ -1820,8 +1790,8 @@ private theorem publicRule_psToPos {E : Env ζ} {ι : IndSig} {η : Head ζ (.in
   intro arity ps'
   funext q
   have hq : q.val < ι.casesEnd := by have := q.isLt; dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega
-  rw [Expr.wkN_eq_rename, Expr.wkN_eq_rename, expr_rename_var, expr_rename_var, expr_subst_var,
-    fieldPermSubst_of_lt]
+  rw [Expr.wkN_eq_rename, Expr.wkN_eq_rename, Expr.rename.var, Expr.rename.var, Expr.subst_var,
+    fieldPermSubst_lt]
   · rfl
   · exact hq
 
@@ -1836,7 +1806,7 @@ private theorem publicRule_fieldOrd {E : Env ζ} {ι : IndSig} {η : Head ζ (.i
       ((Expr.var (Fin.natAdd ι.casesEnd f)).wkN (ι.allCtorNrecFields t c)).subst
         (fieldPermSubst (n := ι.casesEnd) (d.ctorPerm t c)) = fds f := by
   intro arity p fds f
-  rw [Expr.wkN_eq_rename, expr_rename_var, expr_subst_var, fieldPermSubst_of_ge]
+  rw [Expr.wkN_eq_rename, Expr.rename.var, Expr.subst_var, fieldPermSubst_of_ge]
   · simp only [fds, p, Ren.wkN, Fin.val_castAdd, Fin.val_natAdd, Nat.add_sub_cancel_left]
   · simp only [Ren.wkN, Fin.val_castAdd, Fin.val_natAdd]; omega
 
@@ -1852,7 +1822,7 @@ private theorem publicRule_fieldRec {E : Env ζ} {ι : IndSig} {η : Head ζ (.i
         (fieldPermSubst (n := ι.casesEnd) (d.ctorPerm t c)) = recFds r := by
   intro arity p recFds r
   have hsub : ι.casesEnd + ι.allCtorNfields t c + r.val - ι.casesEnd = ι.allCtorNfields t c + r.val := by omega
-  rw [expr_subst_var, fieldPermSubst_of_ge]
+  rw [Expr.subst_var, fieldPermSubst_of_ge]
   · simp only [recFds, p, Fin.val_natAdd, hsub]
   · simp only [Fin.val_natAdd]; omega
 
@@ -2163,7 +2133,7 @@ private theorem publicRule_ctor_typed_inl {E : Env ζ} {ι : IndSig} {η : Head 
     change ((E.get η).block.ctors s₀ c).targetIndex ls _ _ j = ((E.get η).block.ctors s₀ c).targetIndex ls ps' fds j
     rw [h1]; congr 1
   change E[prefixCtx ++ Ctx.substN psPref (ι.allCtorArity (.inl s₀) c) ((d.srcFields (.inl s₀) c){ls})] ⊢ _ : _
-  simpa [Inductive.sortType, expr_subst_ctor, expr_subst_ind, hps'Eq, hfd'Eq, hrfd'Eq, htiWk, ctorApp] using hmaj
+  simpa [Inductive.sortType, Expr.subst_ctor, Expr.subst_ind, hps'Eq, hfd'Eq, hrfd'Eq, htiWk, ctorApp] using hmaj
 
 private theorem publicRule_ctor_typed_inr {E : Env ζ} {ι : IndSig} {η : Head ζ (.inductive ι)}
     (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ) (d : IndBlockDecor E η)
@@ -2240,7 +2210,7 @@ private theorem publicRule_ctor_typed_inr {E : Env ζ} {ι : IndSig} {η : Head 
       fun r => recFds (r.cast (((E.get η).block.auxSorts a).ctorArity_eq c).2) :=
     funext fun r => hfieldRec (r.cast _)
   change E[prefixCtx ++ Ctx.substN psPref (ι.allCtorArity (.inr a) c) ((d.srcFields (.inr a) c){ls})] ⊢ _ : _
-  simpa [Inductive.sortType, expr_subst_ctor, expr_subst_ind, Inductive.auxParams_subst, Env.allTargetIndex,
+  simpa [Inductive.sortType, Expr.subst_ctor, Expr.subst_ind, Inductive.auxParams_subst, Env.allTargetIndex,
     Ctor.targetIndex_subst, hps'Eq, hfd'Eq, hrfd'Eq, ctorApp, is] using hmaj
 
 private theorem publicRule_ctor_typed {E : Env ζ} {ι : IndSig} {η : Head ζ (.inductive ι)}
@@ -2464,7 +2434,7 @@ private theorem publicRule_adapt_eval {E : Env ζ} {ι : IndSig} {η : Head ζ (
           Var (ι.recrEnd t + ι.allCtorNfields t c + ι.allCtorNrecFields t c + nIhs)) =
           Fin.castAdd nIhs (Fin.castAdd (ι.allCtorNrecFields t c) (Fin.castAdd (ι.allCtorNfields t c)
             (IndSig.RecrBinder.case (s := t) t c).resolve)) := Fin.ext rfl
-      rw [hv1, expr_subst_var, Subst.liftN_castAdd, Subst.liftN_castAdd, Subst.liftN_castAdd,
+      rw [hv1, Expr.subst_var, Subst.liftN_castAdd, Subst.liftN_castAdd, Subst.liftN_castAdd,
         Expr.wkN_eq_rename, Expr.wkN_eq_rename, Expr.wkN_eq_rename, Expr.rename_rename, Expr.rename_rename,
         Expr.rename_subst]
       have hlt : (IndSig.RecrBinder.case (s := t) t c).resolve.val < ι.casesEnd := recrBinder_case_lt t t c
@@ -2474,7 +2444,7 @@ private theorem publicRule_adapt_eval {E : Env ζ} {ι : IndSig} {η : Head ζ (
         rw [h1]; dsimp only [args]; rw [Fin.snoc_castSucc, Fin.append_left]
       rw [hargC]
       change Expr.subst _ (Expr.var _) = _
-      rw [expr_subst_var]
+      rw [Expr.subst_var]
       simp only [Subst.precomp, Ren.comp, Ren.wkN]
       have hc : (Fin.cast hmCase (Fin.castAdd nIhs (Fin.castAdd (ι.allCtorNrecFields t c) (Fin.castAdd (ι.allCtorNfields t c)
           ⟨(IndSig.RecrBinder.case (s := t) t c).resolve.val, by omega⟩)))) =
@@ -2487,8 +2457,8 @@ private theorem publicRule_adapt_eval {E : Env ζ} {ι : IndSig} {η : Head ζ (
       · have hv1 : (⟨ι.recrEnd t + (p.toMeta j).val, by have := (p.toMeta j).isLt; dsimp [arity, IndSig.allCtorArity] at *; omega⟩ :
             Var (ι.recrEnd t + ι.allCtorNfields t c + ι.allCtorNrecFields t c + nIhs)) =
             Fin.castAdd nIhs (Fin.castAdd (ι.allCtorNrecFields t c) (Fin.natAdd (ι.recrEnd t) ⟨(p.toMeta j).val, hpos⟩)) := Fin.ext rfl
-        rw [hv1, expr_subst_var, Subst.liftN_castAdd, Subst.liftN_castAdd, Subst.liftN_var,
-          Expr.wkN_eq_rename, Expr.wkN_eq_rename, Expr.rename_rename, expr_rename_var, expr_subst_var]
+        rw [hv1, Expr.subst_var, Subst.liftN_castAdd, Subst.liftN_castAdd, Subst.liftN_var,
+          Expr.wkN_eq_rename, Expr.wkN_eq_rename, Expr.rename_rename, Expr.rename.var, Expr.subst_var]
         simp only [Subst.precomp]
         have hna : Fin.cast hmCase (Ren.comp (Ren.wkN nIhs) (Ren.wkN (ι.allCtorNrecFields t c))
             (Fin.natAdd (ι.casesEnd + arity) ⟨(p.toMeta j).val, hpos⟩)) =
@@ -2504,7 +2474,7 @@ private theorem publicRule_adapt_eval {E : Env ζ} {ι : IndSig} {η : Head ζ (
             Fin.castAdd nIhs (Fin.natAdd (ι.recrEnd t + ι.allCtorNfields t c)
               ⟨(p.toMeta j).val - ι.allCtorNfields t c, by have := (p.toMeta j).isLt; dsimp [arity, IndSig.allCtorArity] at *; omega⟩) := by
           ext; simp; omega
-        rw [hv1, expr_subst_var, Subst.liftN_castAdd, Subst.liftN_var, Expr.wkN_eq_rename, expr_rename_var, expr_subst_var]
+        rw [hv1, Expr.subst_var, Subst.liftN_castAdd, Subst.liftN_var, Expr.wkN_eq_rename, Expr.rename.var, Expr.subst_var]
         simp only [Subst.precomp]
         have hna : Fin.cast hmCase (Ren.wkN nIhs (Fin.natAdd (ι.casesEnd + arity + ι.allCtorNfields t c)
             ⟨(p.toMeta j).val - ι.allCtorNfields t c, by have := (p.toMeta j).isLt; dsimp [arity, IndSig.allCtorArity] at *; omega⟩)) =
@@ -2523,7 +2493,7 @@ private theorem publicRule_adapt_eval {E : Env ζ} {ι : IndSig} {η : Head ζ (
         by have := (publicIhCoreIdx d t c k).isLt; omega⟩ :
         Var (ι.recrEnd t + ι.allCtorNfields t c + ι.allCtorNrecFields t c + nIhs)) =
         Fin.natAdd (ι.recrEnd t + ι.allCtorNfields t c + ι.allCtorNrecFields t c) (publicIhCoreIdx d t c k) := Fin.ext rfl
-    rw [hv1, expr_subst_var, Subst.liftN_var, expr_subst_var]
+    rw [hv1, Expr.subst_var, Subst.liftN_var, Expr.subst_var]
     simp only [Subst.precomp]
     have hna : Fin.cast hmCase (Fin.natAdd (ι.casesEnd + arity + ι.allCtorNfields t c + ι.allCtorNrecFields t c) (publicIhCoreIdx d t c k)) =
         Fin.natAdd (ι.casesEnd + arity) (Fin.natAdd (ι.allCtorNfields t c + ι.allCtorNrecFields t c) (publicIhCoreIdx d t c k)) := by
@@ -2824,7 +2794,7 @@ private theorem publicRule_iota_inl {E : Env ζ} {ι : IndSig} {η : Head ζ (.i
   have hBodyEq : (recrHeadSpecWithPerm E η (.inl s₀) ls l d).body.subst args =
       (E.get η).block.iotaLhs η ls l ps' ms' adaptMins s₀ c fds recFds := by
     change Expr.subst args (Expr.recr _ _ _ _ _ _ _ _ _) = _
-    rw [expr_subst_recr]
+    rw [Expr.subst_recr]
     unfold Inductive.iotaLhs
     congr 1
     funext i; exact hI i
@@ -2923,7 +2893,7 @@ private theorem publicRule_iota_inr {E : Env ζ} {ι : IndSig} {η : Head ζ (.i
   have hBodyEq : (recrHeadSpecWithPerm E η (.inr a) ls l d).body.subst args =
       E.auxIotaLhs η ls l ps' ms' adaptMins a c fds recFds := by
     change Expr.subst args (Expr.recr _ _ _ _ _ _ _ _ _) = _
-    rw [expr_subst_recr]
+    rw [Expr.subst_recr]
     unfold Env.auxIotaLhs
     congr 1
     funext i; exact hI i
@@ -3146,24 +3116,6 @@ private theorem ctx_lam_congr_ctxEquiv' {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) 
               exact hgoL Δ₁' hwf₁' hlam₁
             exact hlamDiff.trans hstep2
 
-private theorem auxHead_subst_var {ζ : Sigs} {ℓ m n : Nat} (σ : Subst ζ ℓ m n) (x : Var m) :
-    (Expr.var x).subst σ = σ x := rfl
-
-private theorem auxHead_subst_ind {ζ : Sigs} {ℓ m n : Nat} {ι : IndSig} (σ : Subst ζ ℓ m n)
-    (η : Head ζ (.inductive ι)) (s : Fin ι.nsorts) (ls : Fin ι.nlevels → Level ℓ)
-    (ps : Fin ι.nparams → Expr ζ ℓ m) (is : Fin (ι.nindices s) → Expr ζ ℓ m) :
-    (Expr.ind η s ls ps is).subst σ = .ind η s ls (fun i => (ps i).subst σ) (fun i => (is i).subst σ) :=
-  rfl
-
-private theorem auxHead_rename_ind {ζ : Sigs} {ℓ m n : Nat} {ι : IndSig} (ρ : Ren m n)
-    (η : Head ζ (.inductive ι)) (s : Fin ι.nsorts) (ls : Fin ι.nlevels → Level ℓ)
-    (ps : Fin ι.nparams → Expr ζ ℓ m) (is : Fin (ι.nindices s) → Expr ζ ℓ m) :
-    (Expr.ind η s ls ps is).rename ρ = .ind η s ls (fun i => (ps i).rename ρ) (fun i => (is i).rename ρ) :=
-  rfl
-
-private theorem auxHead_rename_sort {ζ : Sigs} {ℓ m n : Nat} (ρ : Ren m n) (u : Level ℓ) :
-    (Expr.sort u : Expr ζ ℓ m).rename ρ = .sort u := rfl
-
 private theorem auxHead_ctxEquiv_instL {ζ : Sigs} {E : Env ζ} {u ℓ : Nat} (ls : Fin u → Level ℓ) :
     ∀ {m : Nat} {G₁ G₂ : Ctx ζ u 0 m}, CtxEquiv E G₁ G₂ → CtxEquiv E G₁{ls} G₂{ls} := by
   intro m G₁ G₂ h; induction h with
@@ -3237,47 +3189,11 @@ private theorem auxHead_substN_comp {ζ : Sigs} {ℓ a b c k : Nat} (σ₁ : Sub
     rw [ih]
     exact congrArg (Tele.snoc _) (by rw [Expr.subst_subst, Subst.liftN_comp])
 
-private theorem auxHead_lam_castEnd {ζ : Sigs} {ℓ n m₁ m₂ : Nat} (hm : m₁ = m₂)
-    (Θ : Ctx ζ ℓ n m₁) (B : Expr ζ ℓ m₁) :
-    Ctx.lam (B.rename (Fin.cast hm)) (Θ.castEnd hm) = Ctx.lam B Θ := by
-  subst hm
-  rw [show Fin.cast (rfl : _ = _) = Ren.id from rfl, Expr.rename_id]; rfl
-
 private theorem auxHead_pi_castEnd {ζ : Sigs} {ℓ n m₁ m₂ : Nat} (hm : m₁ = m₂)
     (Θ : Ctx ζ ℓ n m₁) (B : Expr ζ ℓ m₁) :
     Ctx.pi (B.rename (Fin.cast hm)) (Θ.castEnd hm) = Ctx.pi B Θ := by
   subst hm
   rw [show Fin.cast (rfl : _ = _) = Ren.id from rfl, Expr.rename_id]; rfl
-
-private theorem auxHead_liftN_castAdd {ζ : Sigs} {ℓ a b : Nat} (σ : Subst ζ ℓ a b) (k : Nat) :
-    ∀ v : Fin a, σ.liftN k (v.castAdd k) = (σ v).rename (Fin.castAdd k) := by
-  induction k with
-  | zero => intro v; change σ v = (σ v).rename Ren.id; exact (Expr.rename_id _).symm
-  | succ k ih =>
-    intro v
-    change (σ.liftN k).lift (v.castAdd k).castSucc = _
-    rw [Subst.lift_castSucc, ih v]
-    simp only [Expr.wk, Expr.wkFrom, Expr.rename_rename]
-    congr 1; funext w; ext; simp [Ren.comp, Ren.wkFrom, show w.val < b + k by omega]
-
-private theorem auxHead_liftN_natAdd {ζ : Sigs} {ℓ a b : Nat} (σ : Subst ζ ℓ a b) (k : Nat) :
-    ∀ j : Fin k, σ.liftN k (Fin.natAdd a j) = .var (Fin.natAdd b j) := by
-  induction k with
-  | zero => intro j; exact Fin.elim0 j
-  | succ k ih =>
-    intro j; cases j using Fin.lastCases with
-    | last =>
-      have h1 : Fin.natAdd a (Fin.last k) = Fin.last (a + k) := Fin.ext rfl
-      have h2 : Fin.natAdd b (Fin.last k) = Fin.last (b + k) := Fin.ext rfl
-      change (σ.liftN k).lift (Fin.natAdd a (Fin.last k)) = _
-      rw [h1, h2, Subst.lift_last]
-    | cast j =>
-      have h1 : Fin.natAdd a j.castSucc = (Fin.natAdd a j).castSucc := Fin.ext rfl
-      change (σ.liftN k).lift (Fin.natAdd a j.castSucc) = _
-      rw [h1, Subst.lift_castSucc, ih j]
-      change Expr.var (Ren.wkFrom (b + k) (Fin.natAdd b j)) = _
-      rw [Ren.wkFrom_of_lt _ (Fin.natAdd b j).isLt]
-      exact congrArg Expr.var (Fin.ext rfl)
 
 /-- Π-types over `CtxEquiv` binder telescopes with identical body are definitionally equal types. -/
 private theorem auxHead_pi_congr_ctxEquiv {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat}
@@ -3402,26 +3318,26 @@ private theorem auxHead_lam_ind_subst {ζ : Sigs} {ℓ n np ni : Nat} {ι : IndS
       Ctx.lam ((Expr.ind η s lsc
         (fun q => .var ⟨q.val, by have := q.isLt; omega⟩) (fun i => .var ⟨ι.nparams + i.val, by have := i.isLt; omega⟩)).subst
       (Subst.liftN (fun q => (aux q).subst ps) (ι.nindices s))) Θ := by
-  rw [← auxHead_lam_castEnd (congrArg (n + ·) hJ) Θ]
+  rw [← ctx_lam_castEnd (congrArg (n + ·) hJ) Θ]
   congr 1
-  rw [auxHead_subst_ind, auxHead_subst_ind, auxHead_rename_ind]
+  rw [Expr.subst_ind, Expr.subst_ind, Expr.rename.ind]
   congr 1
   · funext q
-    rw [auxHead_subst_var, Expr.subst_subst]
+    rw [Expr.subst_var, Expr.subst_subst]
     have hv1 : (⟨q.val, by have := q.isLt; omega⟩ : Var (ι.nparams + ι.nindices s)) = Fin.castAdd (ι.nindices s) q := Fin.ext rfl
-    rw [hv1, auxHead_liftN_castAdd, Expr.rename_rename, Expr.subst_rename]
+    rw [hv1, subst_liftN_castAdd_rename, Expr.rename_rename, Expr.subst_rename]
     congr 1; funext u
     simp only [Subst.comp, Subst.rename]
     have hu1 : (⟨u.val, by have := u.isLt; omega⟩ : Var (np + ni)) = Fin.castAdd ni u := Fin.ext rfl
-    rw [hu1, auxHead_subst_var, auxHead_liftN_castAdd]
+    rw [hu1, Expr.subst_var, subst_liftN_castAdd_rename]
     congr 1
   · funext i
     have hv1 : (⟨np + (i.cast hJ).val, by have := (i.cast hJ).isLt; omega⟩ : Var (np + ni)) =
         Fin.natAdd np (i.cast hJ) := Fin.ext rfl
     have hv2 : (⟨ι.nparams + i.val, by have := i.isLt; omega⟩ : Var (ι.nparams + ι.nindices s)) =
         Fin.natAdd ι.nparams i := Fin.ext rfl
-    rw [auxHead_subst_var, auxHead_subst_var, hv1, hv2, auxHead_liftN_natAdd, auxHead_liftN_natAdd,
-      expr_rename_var]
+    rw [Expr.subst_var, Expr.subst_var, hv1, hv2, Subst.liftN_var, Subst.liftN_var,
+      Expr.rename.var]
     exact congrArg Expr.var (Fin.ext rfl)
 
 /-- In `E₁ = P.E.snoc (.inductive (blockOf P b syn bev))`, applying `extAuxTerm a ls` to typed
@@ -3621,7 +3537,7 @@ theorem extAuxTerm_apps_defeq_indHead (P : Pred) (b : BlockDecl) (syn : BlockSyn
   have hPiEq : E₁[Γ] ⊢ ΔR_raw.pi (.sort bev.fe.level{ls}) ≡ ΔL.pi (.sort bev.fe.level{ls}) typ := by
     have h1 : ΔR.pi (.sort bev.fe.level{ls}) = ΔR_raw.pi (.sort bev.fe.level{ls}) := by
       have h := auxHead_pi_castEnd (congrArg (n + ·) e.nidx_eq) ΔR_raw (.sort bev.fe.level{ls})
-      rwa [auxHead_rename_sort] at h
+      rwa [Expr.rename.sort] at h
     rw [← h1]
     exact auxHead_pi_congr_ctxEquiv hE₁ ΔR ΔL (.sort bev.fe.level{ls}) (ctxEquiv_symm hCtxEqΓ) hΔRwf .sortDF
   have hBetaR_retyped : E₁[Γ] ⊢
