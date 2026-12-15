@@ -1,3 +1,4 @@
+import Model.ProofParts
 import LeapRefinement.Host.Twin.Program
 import Layered.Stateful.EnginePhysFrame
 import Layered.Stateful.DeclareNodeP
@@ -19,6 +20,8 @@ and backing, so the diagnostic can be imported without losing the caller’s are
 set_option autoImplicit false
 
 namespace Layered.Stateful
+
+open scoped Model.ProofParts
 
 open Aeneas Aeneas.Std Result Kernel
 open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
@@ -503,7 +506,7 @@ private theorem importLevels_frame
       mid result tail (MBody.evalWith_call_ok run) frame' (allReplies_suffix (cut ▸ legal))
 
 -- The importer loop unfolds the generated expression dispatch.
-private theorem importExpressionLoop_frame
+start_proof importExpressionLoop_frame
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {src base : term.Terms}
     {o : Option InputId} {q rest : Cursor pureSignature}
     {todo : alloc.vec.Vec (U32 × Bool)} {i out : error.Importer} {root : U32} {t : term.Terms}
@@ -525,119 +528,130 @@ private theorem importExpressionLoop_frame
     _ ?_ () _ q out rest run hi legal
   intro _ ⟨pending, imp, root, t⟩ calls ih start result tail run frame legal
   dsimp only at frame run
-  obtain ⟨⟨entry, todo⟩, _, run⟩ := bind_lift_ok run
-  cases entry with
-  | none =>
+  obtain ⟨⟨entry, todo⟩, pop, run⟩ := bind_lift_ok run
+  clear pop
+  cases entry
+  case none =>
     have done := (MBody.evalWith_lift_ok run).1
     cases Result.ok_injective done
     exact frame
-  | some entry =>
+  case' some entry =>
     rcases entry with ⟨e, ready⟩
     obtain ⟨cached, _, run⟩ := bind_lift_ok run
     obtain ⟨next, mid, step, run⟩ := MBody.evalWith_bind_ok run
-    have post : (match next with
+    suffices post : (match next with
       | .inl (imp, _) => DiagnosticImportOK names src base imp
       | .inr (imp, _, _, _) => DiagnosticImportOK names src base imp) ∧
-        AllReplies (LegalReply pureSessionProgram.closures o) mid := by
-      by_cases hit : cached = true
-      · replace step := (evalWith_dite_pos hit).symm.trans step
-        obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok step
-        cases Result.ok_injective done
-        exact ⟨frame, legal⟩
-      · replace step := (evalWith_dite_neg hit).symm.trans step
-        obtain ⟨scope, deref, step⟩ := bind_lift_ok step
-        change Result.ok imp.source.scope = _ at deref
-        cases Result.ok_injective deref
-        have wf : TermStoreWF imp.source.scope := by rw [frame.1.source]; exact srcOK.store.terms.store
-        obtain ⟨node, readTail, read, step⟩ := bind_body_ok step
-        have readEq := Leap.Host.Transfer.scope_backend.Storage.unpack_src
-          wf.packed wf.extra wf.level_args wf.nats wf.strs legal read
-        have cell := unpack_cellNames srcOK.store (allCellNames_of_termNamesIn srcNames)
-          (show scope_backend.Storage.unpack src.scope e = .ok node by simpa only [frame.1.source] using readEq)
-        obtain ⟨pref, cut⟩ := body_prefix _ _ read
-        have legal := allReplies_suffix (cut ▸ legal)
-        obtain ⟨selected, after, select, finish⟩ := MBody.evalWith_bind_ok step
-        obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok finish
-        have same : selected = next := by
-          cases selected <;> exact Result.ok_injective done
-        subst next
-        by_cases children : ready = true
-        · replace select := (evalWith_dite_pos children).symm.trans select
-          obtain ⟨nodeResult, nodeTail, rebuild, write⟩ := MBody.evalWith_bind_ok select
-          have rebuilt : (match nodeResult with
-            | .inl (i, _, nd) => DiagnosticImportOK names src base i ∧ NodeNamesIn (arenaLen names) nd
-            | .inr (i, _) => DiagnosticImportOK names src base i) ∧
-              AllReplies (LegalReply pureSessionProgram.closures o) nodeTail := by
-            cases node <;> dsimp only at rebuild cell
-            case «Sort» l =>
-              obtain ⟨⟨l', i'⟩, mid, levelRun, done⟩ := bind_body_ok rebuild
-              obtain ⟨out, rfl⟩ := MBody.evalWith_lift_ok done
-              cases Result.ok_injective out
-              obtain ⟨pref, cut⟩ := body_prefix _ _ levelRun
-              exact ⟨⟨importLevel_frame srcOK srcNames flat frame legal levelRun, trivial⟩,
-                allReplies_suffix (cut ▸ legal)⟩
-            case Const nm us =>
-              obtain ⟨s₁, _, rebuild⟩ := bind_lift_ok rebuild
-              obtain ⟨s₂, _, rebuild⟩ := bind_lift_ok rebuild
-              obtain ⟨iter, _, rebuild⟩ := bind_lift_ok rebuild
-              obtain ⟨⟨i', args⟩, argsTail, levelsRun, rebuild⟩ := bind_body_ok rebuild
-              have readyFrame := importLevels_frame srcOK srcNames flat frame legal levelsRun
-              obtain ⟨pref, cut⟩ := body_prefix _ _ levelsRun
-              have legalArgs := allReplies_suffix (cut ▸ legal)
-              obtain ⟨⟨id, terms⟩, termTail, constRun, done⟩ := bind_body_ok rebuild
-              have constEq := Leap.Host.Transfer.term.Terms.constant_src
-                readyFrame.1.target.store.terms.store readyFrame.1.target.levels.mem
-                readyFrame.1.target.store.hints.hintBasesUnpacked legalArgs constRun
-              obtain ⟨pref, cut⟩ := body_prefix _ _ constRun
-              obtain ⟨out, rfl⟩ := MBody.evalWith_lift_ok done
-              obtain ⟨⟨_, memo⟩, _, out⟩ := bind_eq_ok out
-              cases Result.ok_injective out
-              have writeFrame : DiagnosticTermsFrame i'.target terms := by
-                unfold term.Terms.constant at constEq
-                obtain ⟨_, _, write⟩ := bind_eq_ok constEq
-                exact .node readyFrame.1.target.store.terms.store write
-              exact ⟨⟨importer_write_constant_ok readyFrame.1 cell constEq memo, readyFrame.2.trans writeFrame⟩,
-                allReplies_suffix (cut ▸ legalArgs)⟩
-            all_goals
-              obtain ⟨out, rfl⟩ := MBody.evalWith_lift_ok rebuild
-              repeat
-                first
-                | (cases Result.ok_injective out; exact ⟨⟨frame, cell⟩, legal⟩)
-                | obtain ⟨_, _, out⟩ := bind_eq_ok out
-          cases nodeResult with
-          | inl payload =>
-            obtain ⟨i', todo', nd⟩ := payload
-            have frame := rebuilt.1.1
-            obtain ⟨⟨id, terms⟩, outTail, nodeRun, done⟩ := bind_body_ok write
-            have nodeEq := Leap.Host.Transfer.term.Terms.node_src
-              frame.1.target.store.terms.store frame.1.target.levels.mem
-              frame.1.target.store.hints.hintBasesUnpacked rebuilt.2 nodeRun
-            obtain ⟨pref, cut⟩ := body_prefix _ _ nodeRun
-            obtain ⟨out, rfl⟩ := MBody.evalWith_lift_ok done
-            obtain ⟨⟨_, memo⟩, _, out⟩ := bind_eq_ok out
-            cases Result.ok_injective out
-            exact ⟨⟨importer_write_node_ok frame.1 rebuilt.1.2 nodeEq memo,
-                frame.2.trans (.node frame.1.target.store.terms.store nodeEq)⟩,
-              allReplies_suffix (cut ▸ rebuilt.2)⟩
-          | inr payload =>
-            obtain ⟨out, rfl⟩ := MBody.evalWith_lift_ok write
-            cases Result.ok_injective out
-            exact rebuilt
-        · replace select := (evalWith_dite_neg children).symm.trans select
-          obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok select
-          obtain ⟨_, _, done⟩ := bind_eq_ok done
-          obtain ⟨_, _, done⟩ := bind_eq_ok done
-          obtain ⟨_, _, done⟩ := bind_eq_ok done
-          cases Result.ok_injective done
-          exact ⟨frame, legal⟩
-    cases next with
-    | inl next =>
-      exact ih () (next.2, next.1, root, t) mid result tail
-        (MBody.evalWith_call_ok run) post.1 post.2
-    | inr next =>
-      exact ih () (next.2.2.1, next.1, next.2.1, next.2.2.2) mid result tail
-        (MBody.evalWith_call_ok run) post.1 post.2
+        AllReplies (LegalReply pureSessionProgram.closures o) mid by
+      cases next with
+      | inl next =>
+        exact ih () (next.2, next.1, root, t) mid result tail
+          (MBody.evalWith_call_ok run) post.1 post.2
+      | inr next =>
+        exact ih () (next.2.2.1, next.1, next.2.1, next.2.2.2) mid result tail
+          (MBody.evalWith_call_ok run) post.1 post.2
+    clear * - step cached frame legal srcOK srcNames flat e ready
 
+resume_proof importExpressionLoop_frame := by
+  by_cases hit : cached = true
+  · replace step := (evalWith_dite_pos hit).symm.trans step
+    obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok step
+    cases Result.ok_injective done
+    exact ⟨frame, legal⟩
+
+resume_proof importExpressionLoop_frame := by
+  replace step := (evalWith_dite_neg hit).symm.trans step
+  obtain ⟨scope, deref, step⟩ := bind_lift_ok step
+  change Result.ok imp.source.scope = _ at deref
+  cases Result.ok_injective deref
+  have wf : TermStoreWF imp.source.scope := by rw [frame.1.source]; exact srcOK.store.terms.store
+  obtain ⟨node, readTail, read, step⟩ := bind_body_ok step
+  have readEq := Leap.Host.Transfer.scope_backend.Storage.unpack_src
+    wf.packed wf.extra wf.level_args wf.nats wf.strs legal read
+  have cell := unpack_cellNames srcOK.store (allCellNames_of_termNamesIn srcNames)
+    (show scope_backend.Storage.unpack src.scope e = .ok node by simpa only [frame.1.source] using readEq)
+  obtain ⟨pref, cut⟩ := body_prefix _ _ read
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨selected, after, select, finish⟩ := MBody.evalWith_bind_ok step
+  obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok finish
+  have same : selected = next := by
+    cases selected <;> exact Result.ok_injective done
+  subst next
+  by_cases children : ready = true
+  case neg =>
+    replace select := (evalWith_dite_neg children).symm.trans select
+    obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok select
+    obtain ⟨_, _, done⟩ := bind_eq_ok done
+    obtain ⟨_, _, done⟩ := bind_eq_ok done
+    obtain ⟨_, _, done⟩ := bind_eq_ok done
+    cases Result.ok_injective done
+    exact ⟨frame, legal⟩
+  clear * - children select frame legal srcOK srcNames flat cell
+
+resume_proof importExpressionLoop_frame := by
+  replace select := (evalWith_dite_pos children).symm.trans select
+  obtain ⟨nodeResult, nodeTail, rebuild, write⟩ := MBody.evalWith_bind_ok select
+  suffices rebuilt : (match nodeResult with
+    | .inl (i, _, nd) => DiagnosticImportOK names src base i ∧ NodeNamesIn (arenaLen names) nd
+    | .inr (i, _) => DiagnosticImportOK names src base i) ∧
+      AllReplies (LegalReply pureSessionProgram.closures o) nodeTail by
+    cases nodeResult with
+    | inl payload =>
+      obtain ⟨i', todo', nd⟩ := payload
+      have frame := rebuilt.1.1
+      obtain ⟨⟨id, terms⟩, outTail, nodeRun, done⟩ := bind_body_ok write
+      have nodeEq := Leap.Host.Transfer.term.Terms.node_src
+        frame.1.target.store.terms.store frame.1.target.levels.mem
+        frame.1.target.store.hints.hintBasesUnpacked rebuilt.2 nodeRun
+      obtain ⟨pref, cut⟩ := body_prefix _ _ nodeRun
+      obtain ⟨out, rfl⟩ := MBody.evalWith_lift_ok done
+      obtain ⟨⟨_, memo⟩, _, out⟩ := bind_eq_ok out
+      cases Result.ok_injective out
+      exact ⟨⟨importer_write_node_ok frame.1 rebuilt.1.2 nodeEq memo,
+          frame.2.trans (.node frame.1.target.store.terms.store nodeEq)⟩,
+        allReplies_suffix (cut ▸ rebuilt.2)⟩
+    | inr payload =>
+      obtain ⟨out, rfl⟩ := MBody.evalWith_lift_ok write
+      cases Result.ok_injective out
+      exact rebuilt
+
+finish_proof importExpressionLoop_frame := by
+  cases node <;> dsimp only at rebuild cell
+  case «Sort» l =>
+    obtain ⟨⟨l', i'⟩, mid, levelRun, done⟩ := bind_body_ok rebuild
+    obtain ⟨out, rfl⟩ := MBody.evalWith_lift_ok done
+    cases Result.ok_injective out
+    obtain ⟨pref, cut⟩ := body_prefix _ _ levelRun
+    exact ⟨⟨importLevel_frame srcOK srcNames flat frame legal levelRun, trivial⟩,
+      allReplies_suffix (cut ▸ legal)⟩
+  case Const nm us =>
+    obtain ⟨s₁, _, rebuild⟩ := bind_lift_ok rebuild
+    obtain ⟨s₂, _, rebuild⟩ := bind_lift_ok rebuild
+    obtain ⟨iter, _, rebuild⟩ := bind_lift_ok rebuild
+    obtain ⟨⟨i', args⟩, argsTail, levelsRun, rebuild⟩ := bind_body_ok rebuild
+    have readyFrame := importLevels_frame srcOK srcNames flat frame legal levelsRun
+    obtain ⟨pref, cut⟩ := body_prefix _ _ levelsRun
+    have legalArgs := allReplies_suffix (cut ▸ legal)
+    obtain ⟨⟨id, terms⟩, termTail, constRun, done⟩ := bind_body_ok rebuild
+    have constEq := Leap.Host.Transfer.term.Terms.constant_src
+      readyFrame.1.target.store.terms.store readyFrame.1.target.levels.mem
+      readyFrame.1.target.store.hints.hintBasesUnpacked legalArgs constRun
+    obtain ⟨pref, cut⟩ := body_prefix _ _ constRun
+    obtain ⟨out, rfl⟩ := MBody.evalWith_lift_ok done
+    obtain ⟨⟨_, memo⟩, _, out⟩ := bind_eq_ok out
+    cases Result.ok_injective out
+    have writeFrame : DiagnosticTermsFrame i'.target terms := by
+      unfold term.Terms.constant at constEq
+      obtain ⟨_, _, write⟩ := bind_eq_ok constEq
+      exact .node readyFrame.1.target.store.terms.store write
+    exact ⟨⟨importer_write_constant_ok readyFrame.1 cell constEq memo, readyFrame.2.trans writeFrame⟩,
+      allReplies_suffix (cut ▸ legalArgs)⟩
+  all_goals
+    obtain ⟨out, rfl⟩ := MBody.evalWith_lift_ok rebuild
+    repeat
+      first
+      | (cases Result.ok_injective out; exact ⟨⟨frame, cell⟩, legal⟩)
+      | obtain ⟨_, _, out⟩ := bind_eq_ok out
 
 private theorem importExpression_frame
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {src base : term.Terms}
@@ -893,7 +907,7 @@ theorem error_import_phys_frameP
     {o : Option InputId} {q rest : Cursor pureSignature}
     {err err' : error_ast.Error error.Diagnostic}
     (baseOK : TermsPhysOK base) (baseNames : TermNamesIn base names)
-    (flat : base.u.map.base.flat = none) (packed : base.scope.hints.packed = none)
+    (flat : base.u.map.base.flat = none)
     (errOK : ErrorPhysOK err names)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let b := Twin.Body.Kernel.error.ErrorDiagnostic.import err base
