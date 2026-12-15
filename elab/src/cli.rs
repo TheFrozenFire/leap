@@ -2080,7 +2080,7 @@ fn run_exe(ws: &Workspace, name: &str, rest: &[String], cfg: BuildCfg) -> i32 {
     let (plan, exe) = if let Some(mut cached) = ws.try_cached_plan(&[], cfg)
         && let Some(exe) = find_cached_exe_target(&cached, name).cloned()
     {
-        restrict_plan_to_module(&mut cached, &exe.root);
+        restrict_plan_to_module(&mut cached, &exe.root, true);
         (cached, exe)
     } else {
         let plan = ws.plan(&[name.to_string()], cfg);
@@ -2260,9 +2260,10 @@ fn find_cached_exe_target<'a>(plan: &'a Plan, name: &str) -> Option<&'a crate::b
     })
 }
 
-/// Restrict `plan.modules` to all external dependency modules (preserving the workspace's shared
-/// dependency set) plus the transitive import closure of `target_name`.
-fn restrict_plan_to_module(plan: &mut Plan, target_name: &str) {
+/// Restrict `plan.modules` to the transitive import closure of `target_name`, also keeping all
+/// external dependency modules when `keep_external_deps` is true (preserving the workspace's shared
+/// dependency set).
+fn restrict_plan_to_module(plan: &mut Plan, target_name: &str, keep_external_deps: bool) {
     let by_name: rustc_hash::FxHashMap<&str, usize> = plan
         .modules
         .iter()
@@ -2270,7 +2271,11 @@ fn restrict_plan_to_module(plan: &mut Plan, target_name: &str) {
         .map(|(i, m)| (m.name.as_str(), i))
         .collect();
     let Some(&root_idx) = by_name.get(target_name) else { return };
-    let mut keep: Vec<bool> = plan.modules.iter().map(|m| m.package != plan.root).collect();
+    let mut keep: Vec<bool> = plan
+        .modules
+        .iter()
+        .map(|m| keep_external_deps && m.package != plan.root)
+        .collect();
     let mut stack = vec![root_idx];
     while let Some(i) = stack.pop() {
         if keep[i] {
@@ -2315,7 +2320,8 @@ fn run_leap_lean(
                 })
             {
                 let target_name = m.name.clone();
-                restrict_plan_to_module(&mut plan, &target_name);
+                let keep_external_deps = defines.is_empty() || m.package == plan.root;
+                restrict_plan_to_module(&mut plan, &target_name, keep_external_deps);
                 if !defines.is_empty()
                     && let Some(target_mod) = plan.modules.iter_mut().find(|m| m.name == target_name)
                 {
@@ -2861,7 +2867,8 @@ impl Workspace {
         if modules.is_empty() {
             return finish_report(&[], cfg);
         }
-        let dependencies: Vec<&crate::build::plan::Module> = plan.modules.iter().filter(|m| m.package != plan.root && m.cli_defines.is_empty()).collect();
+        let has_cli_defines = plan.modules.iter().any(|m| !m.cli_defines.is_empty());
+        let dependencies = plan.dependencies();
         let mut failed: Vec<String> = Vec::new();
         let mut base = self.dependency_set(plan, &native_keys, cfg.no_olean, true);
         if !cfg.no_cache && !cfg.olean_only {
@@ -2904,14 +2911,14 @@ impl Workspace {
             }
             failed = self.run(plan, &native_files, &native_keys, &self.base, &run_out, &all_targets, &all_wanted, cfg, true);
             base = self.dependency_set(plan, &native_keys, cfg.no_olean, true);
-            if base.is_some() { self.keep(&dependencies); }
+            if base.is_some() && !has_cli_defines { self.keep(&dependencies); }
         } else {
             if !dependencies.is_empty() {
                 let n = dependencies.len();
                 let noun = if n == 1 { "module" } else { "modules" };
                 log_progress(cfg, &format!("Dependencies cached ({n} {noun})."));
             }
-            if base.is_some() || dependencies.is_empty() { self.keep(&dependencies); }
+            if !has_cli_defines && (base.is_some() || dependencies.is_empty()) { self.keep(&dependencies); }
             let base_dir = base.as_deref().unwrap_or(self.base.as_path());
             let own_failed = self.run(plan, &native_files, &native_keys, base_dir, &run_out, modules, &all_wanted, cfg, false);
             for m in own_failed {
@@ -3697,7 +3704,9 @@ impl Workspace {
             crate::build::deps::DependencySet::write(&dir, &base, cache.store(), &modules, &self.base.join("head.jsonl"),
                 Some(crate::build::deps::Layers::over(&base)));
         }
-        if let Some(stamps) = stamps {
+        if plan.modules.iter().all(|m| m.cli_defines.is_empty())
+            && let Some(stamps) = stamps
+        {
             let m = Memo { inputs, set: dir.clone(), taken, files: files.into_iter().zip(stamps).collect() };
             let staging = memo.with_extension(format!("tmp-{}", unique_suffix()));
             std::fs::write(&staging, serde_json::to_vec(&m).expect("the memo as JSON")).expect("write the dependency set's memo");
@@ -6912,7 +6921,7 @@ mod tests {
             custom_targets: Vec::new(),
             native_files: None,
         };
-        super::restrict_plan_to_module(&mut plan, "Foo.Basic");
+        super::restrict_plan_to_module(&mut plan, "Foo.Basic", true);
         let names: Vec<&str> = plan.modules.iter().map(|m| m.name.as_str()).collect();
         assert_eq!(names, vec!["Mathlib.Dep", "Foo.Util", "Foo.Basic"]);
     }
@@ -7131,47 +7140,51 @@ mod tests {
     }
 
     #[test]
-    fn apply_cli_defines_precedence_and_cache_key_isolation() {
-        let mk_mod = |name: &str, settings: &str| crate::build::plan::Module {
+    fn apply_cli_defines_isolates_cache_keys_and_excludes_overridden_deps() {
+        let mk_mod = |name: &str, pkg: &str, imports: &[&str], settings: &str| crate::build::plan::Module {
             name: name.into(),
             file: std::path::PathBuf::from(format!("{name}.lean")),
-            package: Some("pkg".into()),
+            package: Some(pkg.into()),
             module: false,
-            imports: Vec::new(),
+            imports: imports
+                .iter()
+                .map(|m| crate::build::plan::Import {
+                    module: (*m).into(),
+                    import_all: false,
+                    is_exported: true,
+                    is_meta: false,
+                })
+                .collect(),
             settings: serde_json::value::RawValue::from_string(settings.into()).unwrap(),
             precompile: false,
             warnings: Vec::new(),
             olean: None,
             cli_defines: Vec::new(),
         };
-        let lake_settings = r#"[{"name":"autoImplicit","value":false,"frontend":true}]"#;
-        let dep = mk_mod("Dep", lake_settings);
-        let target_default = mk_mod("Target", lake_settings);
-        let mut target_override = mk_mod("Target", lake_settings);
+        let lake_settings = r#"[{"name":"weak.maxHeartbeats","value":20000,"frontend":true}]"#;
+        let dep_base = mk_mod("Dep.Base", "dep", &[], lake_settings);
+        let mut dep_override = mk_mod("Dep.Mid", "dep", &["Dep.Base"], lake_settings);
+        let dep_downstream = mk_mod("Dep.Top", "dep", &["Dep.Mid"], lake_settings);
+        let root_mod = mk_mod("Root", "app", &["Dep.Top"], lake_settings);
 
-        // CLI sets maxHeartbeats=1 then weak.maxHeartbeats=20000 (non-weak wins -> "1"),
-        // plus autoImplicit=true (Lake setup's autoImplicit=false wins).
         let defines = vec![
-            ("maxHeartbeats".to_string(), "1".to_string()),
-            ("weak.maxHeartbeats".to_string(), "20000".to_string()),
-            ("autoImplicit".to_string(), "true".to_string()),
+            ("maxHeartbeats".to_string(), "12345".to_string()),
+            ("weak.maxHeartbeats".to_string(), "bad".to_string()),
         ];
-        crate::build::plan::apply_cli_defines(&mut target_override, &defines);
-
-        let arr: Vec<serde_json::Value> = serde_json::from_str(target_override.settings.get()).unwrap();
-        let names: Vec<&str> = arr.iter().map(|v| v["name"].as_str().unwrap()).collect();
-        // weak.maxHeartbeats comes before maxHeartbeats (so non-weak wins in reparseOptions),
-        // and CLI's autoImplicit is dropped because Lake's setup.options defines it.
-        assert_eq!(names, vec!["weak.maxHeartbeats", "maxHeartbeats", "autoImplicit"]);
-        assert_eq!(arr[0]["value"], serde_json::json!("20000"));
-        assert_eq!(arr[1]["value"], serde_json::json!("1"));
-        assert_eq!(arr[2]["value"], serde_json::json!(false));
-        assert_eq!(target_override.cli_defines, defines);
+        crate::build::plan::apply_cli_defines(&mut dep_override, &defines);
+        // Lake's raw settings stay untouched for phase-1/1.5 resolution in `options::prepare_import`.
+        assert_eq!(dep_override.settings.get(), lake_settings);
+        assert_eq!(dep_override.cli_defines, defines);
 
         let plan_default = super::Plan {
-            root: Some("pkg".into()),
+            root: Some("app".into()),
             targets: Vec::new(),
-            modules: vec![dep, target_default],
+            modules: vec![
+                mk_mod("Dep.Base", "dep", &[], lake_settings),
+                mk_mod("Dep.Mid", "dep", &["Dep.Base"], lake_settings),
+                mk_mod("Dep.Top", "dep", &["Dep.Mid"], lake_settings),
+                mk_mod("Root", "app", &["Dep.Top"], lake_settings),
+            ],
             env: Vec::new(),
             natives: Vec::new(),
             native_files: None,
@@ -7180,9 +7193,9 @@ mod tests {
             custom_targets: Vec::new(),
         };
         let plan_override = super::Plan {
-            root: Some("pkg".into()),
+            root: Some("app".into()),
             targets: Vec::new(),
-            modules: vec![mk_mod("Dep", lake_settings), target_override],
+            modules: vec![dep_base, dep_override, dep_downstream, root_mod],
             env: Vec::new(),
             natives: Vec::new(),
             native_files: None,
@@ -7190,12 +7203,19 @@ mod tests {
             olean_only: false,
             custom_targets: Vec::new(),
         };
+
+        // Plan::dependencies() excludes the overridden external module and any external module importing it.
+        let def_deps: Vec<&str> = plan_default.dependencies().iter().map(|m| m.name.as_str()).collect();
+        let ovr_deps: Vec<&str> = plan_override.dependencies().iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(def_deps, vec!["Dep.Base", "Dep.Mid", "Dep.Top"]);
+        assert_eq!(ovr_deps, vec!["Dep.Base"]);
+
+        // Untouched dependency settings are byte-for-byte identical; overridden target settings differ.
         let s_def = plan_default.settings();
         let s_ovr = plan_override.settings();
-        // Dependency settings are byte-for-byte unchanged; target settings differ.
-        assert_eq!(s_def["Dep"].get(), s_ovr["Dep"].get());
-        assert_ne!(s_def["Target"].get(), s_ovr["Target"].get());
-        assert!(!s_def["Target"].get().contains("cliDefines"));
-        assert!(s_ovr["Target"].get().contains("cliDefines"));
+        assert_eq!(s_def["Dep.Base"].get(), s_ovr["Dep.Base"].get());
+        assert_ne!(s_def["Dep.Mid"].get(), s_ovr["Dep.Mid"].get());
+        assert!(!s_def["Dep.Mid"].get().contains("cliDefines"));
+        assert!(s_ovr["Dep.Mid"].get().contains("cliDefines"));
     }
 }

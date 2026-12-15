@@ -315,6 +315,9 @@ pub struct MetaHost<C: Core> {
     forwarding_parser_entries: bool,
     /// Lake's module settings and raw import options, keyed by the resolved configuration.
     file_setup: Option<(String, Obj<lean_rt::views::LeapLakeSetup>)>,
+    /// Lean's built-in frontend `OptionDecls` captured after startup initializers (before any user module
+    /// initializers run), matching stock `Lean/Shell.lean:271` phase-1 lookup and `LakeOptions.lean:53`.
+    frontend_option_decls: Option<Obj<lean_rt::views::TreeImpl<lean_rt::views::Name, Any>>>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
     options_memo: FxHashMap<(Vec<(String, String)>, Vec<(String, String)>), Obj<lean_rt::views::Options>>,
     /// The environment's native library, when Lean code runs from native code (`native_mode`).
@@ -2028,6 +2031,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         lean_commands: 0,
         forwarding_parser_entries: false,
         file_setup: None,
+        frontend_option_decls: None,
         options_memo: FxHashMap::default(),
         native_lib: None,
         native_stale: Vec::new(),
@@ -2329,6 +2333,8 @@ impl<C: Core> Meta<C> {
         if file_build() {
             let attr = lean_rt::calls::macro_attribute(&mut rt).expect("the macro attribute");
             rt.host.macro_extension = Some(env::State::of(attr.borrow().ext().ext().to_env_extension().erase()));
+            let decls = lean_rt::calls::get_option_decls(&mut rt, lean_rt::typed::Erased).expect("frontend option declarations");
+            rt.host.frontend_option_decls = Some(io_value(&mut rt, decls, "frontend option declarations").expect("frontend option declarations"));
         }
         let builtins = lean_rt::calls::do_elem_builtin_table(&mut rt, lean_rt::typed::Erased).expect("builtin do elaborator table");
         rt.host.do_builtins = Some(io_value(&mut rt, builtins, "builtin do elaborators").expect("builtin do elaborators"));

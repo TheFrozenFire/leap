@@ -1409,3 +1409,225 @@ else
   row concurrent-plans 0 "lake build of conc fixture failed"
 fi
 rm -rf "$w/conc" "$w/home-conc"
+
+# CLI `-Dname=value` support for `leap lean` (standalone, scratch, declared target, declared dependency under
+# `.lake/packages`), matching stock Lean 4.36 two-phase validation (`Shell.lean:264-276`), exact-key setup merge
+# (`Elab/Frontend.lean:306`), `reparseOptions`, stock `.olean` isolation, and dependency-set isolation.
+dashd_dir="$w/dashd"
+dashd_home="$w/home-dashd"
+mkdir -p "$dashd_dir" "$dashd_home/.cache/leap/toolchains" "$dashd_dir/bin"
+ln -sfn "$set" "$dashd_home/.cache/leap/toolchains/$LEAN_ELAN"
+for shared_cache in native prepared image-hashes; do
+  [ -e "$HOME/.cache/leap/$shared_cache" ] && ln -sfn "$HOME/.cache/leap/$shared_cache" "$dashd_home/.cache/leap/$shared_cache"
+done
+ln -sfn "$BIN" "$dashd_dir/bin/leap"
+ln -sfn "$BIN" "$dashd_dir/bin/lake"
+ln -sfn "$BIN" "$dashd_dir/bin/lean"
+
+dashd_detail=$(
+  set -euo pipefail
+  LEAP="$dashd_dir/bin/leap"
+  LAKE="$dashd_dir/bin/lake"
+  LEAN="$dashd_dir/bin/lean"
+  run_in() {
+    local d=$1; shift
+    (cd "$d" && HOME="$dashd_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" "$@") 2>&1
+  }
+  expect_ok_has() {
+    local d=$1 needle=$2; shift 2
+    local txt
+    txt=$(run_in "$d" "$@") || { echo "unexpected fail ($*): ${txt: -300}"; exit 1; }
+    printf '%s\n' "$txt" | grep -qF -- "$needle" || { echo "missing '$needle' in ($*): ${txt: -300}"; exit 1; }
+  }
+  expect_fail_has() {
+    local d=$1 needle=$2; shift 2
+    local txt rc=0
+    txt=$(run_in "$d" "$@") || rc=$?
+    [ "$rc" -ne 0 ] || { echo "expected fail ($*) got 0: ${txt: -300}"; exit 1; }
+    printf '%s\n' "$txt" | grep -qF -- "$needle" || { echo "missing '$needle' in fail ($*): ${txt: -300}"; exit 1; }
+  }
+
+  # 1. Standalone (`import Lean` + Init-only) + shims + two-phase validation + `weak.Elab.async=false`
+  mkdir -p "$dashd_dir/standalone"
+  cat > "$dashd_dir/standalone/Check.lean" <<'LEAN'
+import Lean
+open Lean
+run_meta do
+  logInfo m!"A:{Lean.maxHeartbeats.get (← getOptions)}/{(← readThe Core.Context).maxHeartbeats}/async={Lean.Elab.async.get (← getOptions)}"
+set_option maxHeartbeats 31415 in
+run_meta do
+  logInfo m!"B:{Lean.maxHeartbeats.get (← getOptions)}/{(← readThe Core.Context).maxHeartbeats}"
+run_meta do
+  logInfo m!"C:{Lean.maxHeartbeats.get (← getOptions)}/{(← readThe Core.Context).maxHeartbeats}"
+LEAN
+  cat > "$dashd_dir/standalone/InitOnly.lean" <<'LEAN'
+def sumTo : Nat → Nat | 0 => 0 | n + 1 => (n + 1) + sumTo n
+theorem heavy : sumTo 15 = 120 ∧ (∀ a b c d : Nat, a + b + c + d = d + c + b + a) := by
+  constructor
+  · decide
+  · intro a b c d; omega
+LEAN
+  expect_ok_has "$dashd_dir/standalone" "A:200000/200000000/async=true" "$LEAP" lean Check.lean
+  expect_fail_has "$dashd_dir/standalone" "heartbeats" "$LEAP" lean -DmaxHeartbeats=1 Check.lean
+  txt=$(run_in "$dashd_dir/standalone" "$LEAP" lean -DmaxHeartbeats=20000 Check.lean)
+  printf '%s\n' "$txt" | grep -qF "A:20000/20000000/async=true"
+  printf '%s\n' "$txt" | grep -qF "B:31415/31415000"
+  printf '%s\n' "$txt" | grep -qF "C:20000/20000000"
+  expect_ok_has "$dashd_dir/standalone" "A:20000/20000000/async=true" "$LEAP" lean -D maxHeartbeats=20000 Check.lean
+  expect_ok_has "$dashd_dir/standalone" "A:20000/20000000/async=true" "$LEAP" lean -Dweak.maxHeartbeats=bad -Dweak.maxHeartbeats=20000 Check.lean
+  expect_fail_has "$dashd_dir/standalone" "must be a natural number" "$LEAP" lean -DmaxHeartbeats=bad -DmaxHeartbeats=20000 Check.lean
+  expect_ok_has "$dashd_dir/standalone" "A:200000/200000000/async=false" "$LEAP" lean -Dweak.Elab.async=false Check.lean
+  expect_fail_has "$dashd_dir/standalone" "argument must contain '='" "$LEAP" lean -Dfoo Check.lean
+  expect_fail_has "$dashd_dir/standalone" "unknown configuration option 'noSuchOpt'" "$LEAP" lean -DnoSuchOpt=1 Check.lean
+  expect_fail_has "$dashd_dir/standalone" "unknown option" "$LEAP" build -DmaxHeartbeats=20000
+  expect_ok_has "$dashd_dir/standalone" "A:200000/200000000/async=true" "$LEAP" lean Check.lean
+  expect_ok_has "$dashd_dir/standalone" "A:20000/20000000/async=true" "$LAKE" env lean -DmaxHeartbeats=20000 Check.lean
+  expect_ok_has "$dashd_dir/standalone" "A:20000/20000000/async=true" "$LEAN" -DmaxHeartbeats=20000 Check.lean
+  expect_ok_has "$dashd_dir/standalone" "Built InitOnly" "$LEAP" lean -DmaxHeartbeats=20000 InitOnly.lean
+  expect_fail_has "$dashd_dir/standalone" "heartbeats" "$LEAP" lean -DmaxHeartbeats=1 InitOnly.lean
+
+  # 2. Workspace with external dependency under `.lake/packages/extdep`:
+  #    - custom option visibility (`extdep.flag` invalid->valid when imported, rejected when unimported, weak ignored)
+  #    - prebuilt stock `.olean` + warm default cache + cached-plan Path A & `--reconfigure` Path B
+  #    - overridden declared dependency target `.lake/packages/extdep/ExtDep/Mid.lean` excluded from dependency_set
+  #    - scratch file importing `ExtDep.Mid`
+  mkdir -p "$dashd_dir/ws/App" "$dashd_dir/ws/.lake/packages/extdep/ExtDep"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dashd_dir/ws/lean-toolchain"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dashd_dir/ws/.lake/packages/extdep/lean-toolchain"
+  cat > "$dashd_dir/ws/.lake/packages/extdep/lakefile.toml" <<'TOML'
+name = "extdep"
+defaultTargets = ["ExtDep"]
+[[lean_lib]]
+name = "ExtDep"
+TOML
+  cat > "$dashd_dir/ws/.lake/packages/extdep/ExtDep/Base.lean" <<'LEAN'
+import Lean
+register_option extdep.flag : Bool := { defValue := false, descr := "custom option" }
+open Lean
+run_meta do logInfo m!"BASE:{Lean.maxHeartbeats.get (← getOptions)}"
+LEAN
+  cat > "$dashd_dir/ws/.lake/packages/extdep/ExtDep/Mid.lean" <<'LEAN'
+import Lean
+import ExtDep.Base
+open Lean
+run_meta do
+  logInfo m!"MID:{Lean.maxHeartbeats.get (← getOptions)}/{(← readThe Core.Context).maxHeartbeats}/flag={extdep.flag.get (← getOptions)}"
+LEAN
+  cat > "$dashd_dir/ws/.lake/packages/extdep/ExtDep/Top.lean" <<'LEAN'
+import ExtDep.Mid
+def extTop : Nat := 1
+LEAN
+  cat > "$dashd_dir/ws/.lake/packages/extdep/ExtDep.lean" <<'LEAN'
+import ExtDep.Top
+LEAN
+  cat > "$dashd_dir/ws/lakefile.toml" <<'TOML'
+name = "app"
+defaultTargets = ["App"]
+[[require]]
+name = "extdep"
+path = ".lake/packages/extdep"
+[[lean_lib]]
+name = "App"
+TOML
+  cat > "$dashd_dir/ws/App/Main.lean" <<'LEAN'
+import Lean
+import ExtDep.Mid
+open Lean
+run_meta do
+  logInfo m!"MAIN:{Lean.maxHeartbeats.get (← getOptions)}/{(← readThe Core.Context).maxHeartbeats}/flag={extdep.flag.get (← getOptions)}"
+LEAN
+  cat > "$dashd_dir/ws/App/NoDep.lean" <<'LEAN'
+import Lean
+open Lean
+run_meta do logInfo m!"NODEP:{Lean.maxHeartbeats.get (← getOptions)}"
+LEAN
+  cat > "$dashd_dir/ws/App.lean" <<'LEAN'
+import App.Main
+import App.NoDep
+LEAN
+  cat > "$dashd_dir/ws/Scratch.lean" <<'LEAN'
+import Lean
+import ExtDep.Mid
+open Lean
+run_meta do logInfo m!"SCR:{Lean.maxHeartbeats.get (← getOptions)}/{(← readThe Core.Context).maxHeartbeats}"
+LEAN
+
+  # Cold overridden run on declared dependency target under `.lake/packages/extdep`
+  txt=$(run_in "$dashd_dir/ws" "$LEAP" lean -DmaxHeartbeats=20000 .lake/packages/extdep/ExtDep/Mid.lean)
+  printf '%s\n' "$txt" | grep -qF "BASE:200000"
+  printf '%s\n' "$txt" | grep -qF "MID:20000/20000000/flag=false"
+  [ ! -d "$dashd_dir/ws/.lake/leap/set" ]
+
+  # Prebuild stock `.olean`s and prime default workspace build
+  (cd "$dashd_dir/ws" && "$TC/lake" build) >/dev/null 2>&1
+  run_in "$dashd_dir/ws" "$LEAP" build >/dev/null
+  set_before=$(cd "$dashd_dir/ws/.lake/leap" && sha256sum dependency-set.json set/modules.txt set/artifacts/* | sha256sum)
+
+  # Overridden dependency target under warm workspace: must NOT vanish as present in dependency_set!
+  expect_fail_has "$dashd_dir/ws" "heartbeats" "$LEAP" lean -DmaxHeartbeats=1 .lake/packages/extdep/ExtDep/Mid.lean
+  expect_ok_has "$dashd_dir/ws" "MID:20000/20000000/flag=false" "$LEAP" lean -DmaxHeartbeats=20000 .lake/packages/extdep/ExtDep/Mid.lean
+  expect_ok_has "$dashd_dir/ws" "MID:200000/200000000/flag=true" "$LEAP" lean -Dextdep.flag=bad -Dextdep.flag=true .lake/packages/extdep/ExtDep/Mid.lean
+  run_in "$dashd_dir/ws" "$LEAP" lean .lake/packages/extdep/ExtDep/Mid.lean >/dev/null
+
+  # Declared root target with prebuilt stock `.olean` + warm cache (Path A cached plan & Path B --reconfigure)
+  expect_ok_has "$dashd_dir/ws" "MAIN:200000/200000000/flag=false" "$LEAP" lean App/Main.lean
+  expect_fail_has "$dashd_dir/ws" "heartbeats" "$LEAP" lean -DmaxHeartbeats=1 App/Main.lean
+  expect_fail_has "$dashd_dir/ws" "heartbeats" "$LEAP" lean --reconfigure -DmaxHeartbeats=1 App/Main.lean
+  expect_ok_has "$dashd_dir/ws" "MAIN:20000/20000000/flag=true" "$LEAP" lean -DmaxHeartbeats=20000 -Dextdep.flag=bad -Dextdep.flag=true App/Main.lean
+  expect_ok_has "$dashd_dir/ws" "MAIN:200000/200000000/flag=false" "$LEAP" lean App/Main.lean
+
+  # Option visibility: unimported custom option fails unless weak-prefixed
+  expect_fail_has "$dashd_dir/ws" "unknown configuration option 'extdep.flag'" "$LEAP" lean -Dextdep.flag=true App/NoDep.lean
+  expect_ok_has "$dashd_dir/ws" "NODEP:200000" "$LEAP" lean -Dweak.extdep.flag=true App/NoDep.lean
+
+  # Scratch file inside workspace
+  expect_fail_has "$dashd_dir/ws" "heartbeats" "$LEAP" lean -DmaxHeartbeats=1 Scratch.lean
+  expect_ok_has "$dashd_dir/ws" "SCR:20000/20000000" "$LEAP" lean -DmaxHeartbeats=20000 Scratch.lean
+  expect_ok_has "$dashd_dir/ws" "SCR:200000/200000000" "$LEAP" lean Scratch.lean
+
+  # Default workspace set and dependency-set.json memo stayed byte-for-byte unchanged
+  set_after=$(cd "$dashd_dir/ws/.lake/leap" && sha256sum dependency-set.json set/modules.txt set/artifacts/* | sha256sum)
+  [ "$set_before" = "$set_after" ] || { echo "default workspace set or dependency-set.json changed"; exit 1; }
+
+  # 3. Exact-key setup merge: strong CLI vs weak Lake setup AND weak CLI vs strong/weak Lake setup
+  mkdir -p "$dashd_dir/ws-weak" "$dashd_dir/ws-strong"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dashd_dir/ws-weak/lean-toolchain"
+  cat > "$dashd_dir/ws-weak/lakefile.toml" <<'TOML'
+name = "wsweak"
+defaultTargets = ["WsWeak"]
+[leanOptions]
+weak.maxHeartbeats = 20000
+[[lean_lib]]
+name = "WsWeak"
+TOML
+  cat > "$dashd_dir/ws-weak/WsWeak.lean" <<'LEAN'
+import Lean
+open Lean
+run_meta do logInfo m!"WEAK:{Lean.maxHeartbeats.get (← getOptions)}"
+LEAN
+  expect_ok_has "$dashd_dir/ws-weak" "WEAK:12345" "$LEAP" lean -DmaxHeartbeats=12345 WsWeak.lean
+  expect_ok_has "$dashd_dir/ws-weak" "WEAK:20000" "$LEAP" lean -Dweak.maxHeartbeats=bad WsWeak.lean
+
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dashd_dir/ws-strong/lean-toolchain"
+  cat > "$dashd_dir/ws-strong/lakefile.toml" <<'TOML'
+name = "wsstrong"
+defaultTargets = ["WsStrong"]
+[leanOptions]
+maxHeartbeats = 20000
+[[lean_lib]]
+name = "WsStrong"
+TOML
+  cat > "$dashd_dir/ws-strong/WsStrong.lean" <<'LEAN'
+import Lean
+open Lean
+run_meta do logInfo m!"STRONG:{Lean.maxHeartbeats.get (← getOptions)}/pp={Lean.pp.all.get (← getOptions)}"
+LEAN
+  expect_ok_has "$dashd_dir/ws-strong" "STRONG:20000/pp=true" "$LEAP" lean -DmaxHeartbeats=1 -Dpp.all=true WsStrong.lean
+  expect_fail_has "$dashd_dir/ws-strong" "must be a natural number" "$LEAP" lean -Dweak.maxHeartbeats=bad WsStrong.lean
+  expect_fail_has "$dashd_dir/ws-strong" "must be a natural number" "$LEAP" lean -DmaxHeartbeats=bad WsStrong.lean
+
+  echo "ok (standalone, Init-only, shims, two-phase weak/strong setup merge, dep package target, unchanged default set)"
+) 2>&1
+dashd_rc=$?
+row lean-dash-d $(( dashd_rc == 0 )) "$dashd_detail"
+rm -rf "$dashd_dir" "$dashd_home"
