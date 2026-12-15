@@ -37,7 +37,7 @@ The simple `pagesIsShared` rule admits either Boolean. The Rust call to `Arc::st
 
 **Witnesses.** `non_vacuous_of_host host` supplies the first conjunct using the target size law. Section 3 constructs the two session runs independently of (A) and (B). The existential host quantifier in each witness allows both examples to use the reference host.
 
-**Several processes.** In `KernelSoundDagConclusion b`, the first conjunct `NonVacuous (Runs b)` holds independently of the collision alternative. `kernel_sound_dag` proves it by `non_vacuous_of_host host`. For the second conjunct it applies `pure_kernel_sound_multi_process host.toStdLibraryLaws W` to `runsM6_to_simpleSystem W hruns`, where `hruns` supplies the concurrent run of each process. The mapped bootstrap proof uses library laws from `host.toStdLibraryLaws`.
+**Several processes.** In `KernelSoundDagConclusion b`, the first conjunct `NonVacuous (Runs b)` holds independently of the collision alternative. `kernel_sound_dag` proves it by `non_vacuous_of_host host`. For the second conjunct it applies `pure_kernel_sound_multi_process host.toStdLibraryLaws W` to `runsM6_to_simpleSystem W hruns`, where `hruns` supplies the concurrent run of each process. For mapped bootstrap, `load_bootstrap_mapped_sim` takes `platform64`, `sizeOfTotal`, `sizeOfUsize`, `sortUnstableByKeyLaw` and `sortUnstableByLaw` from `StdLibraryLaws`.
 
 ## 2. Proof structure
 
