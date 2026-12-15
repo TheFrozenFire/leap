@@ -475,10 +475,11 @@ theorem inductive.check_block_closed_loop1_loop0_src
   rw [inductive.check_block_closed_loop1_loop0]
   obtain ⟨⟨o1, it2⟩, hnext, hrun⟩ := bind_lift_ok hrun
   rw [hnext, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
   cases o1 with
   | none => exact (MBody.evalWith_lift_ok hrun).1
   | some rule =>
-    dsimp only at hrun
+    dsimp only at hrun ⊢
     obtain ⟨res, mid1, closedRun, hrun⟩ := bind_body_ok hrun
     have closedEq := parse.Input.check_closed_src names0 packed0 hq0 closedRun
     obtain ⟨pre1, hpre1⟩ := body_prefix _ _ closedRun
@@ -519,10 +520,11 @@ theorem inductive.check_block_closed_loop1_src
   rw [inductive.check_block_closed_loop1]
   obtain ⟨⟨o, it1⟩, hnext, hrun⟩ := bind_lift_ok hrun
   rw [hnext, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
   cases o with
   | none => exact (MBody.evalWith_lift_ok hrun).1
   | some rec =>
-    dsimp only at hrun
+    dsimp only at hrun ⊢
     obtain ⟨r1, mid1, closedRun, hrun⟩ := bind_body_ok hrun
     have closedEq := parse.Input.check_closed_src names0 packed0 hq0 closedRun
     obtain ⟨pre1, hpre1⟩ := body_prefix _ _ closedRun
@@ -554,6 +556,7 @@ theorem inductive.check_block_closed_loop1_src
           obtain ⟨hs, hmid⟩ := MBody.evalWith_lift_ok sRun
           cases Result.ok_injective hs
           rw [bind_ok]
+          simp only [Aeneas.Std.uncurry_apply_pair]
           exact hcall () (it1, inp, rcs) _ _ _ (MBody.evalWith_call_ok hrun) names0 packed0 (hmid ▸ hq2)
         | inr r2 =>
           dsimp only at sRun ⊢
@@ -561,12 +564,13 @@ theorem inductive.check_block_closed_loop1_src
           cases Result.ok_injective hs
           rw [bind_ok]
           exact (MBody.evalWith_lift_ok hrun).1
-      | Axiom | Definition _ _ | Opaque _ | Quot _ | Inductive _ _ _ _ _ _ _ _ _ | Constructor _ _ _ =>
+      | Axiom | Definition _ _ | Opaque | Quot _ | Inductive _ _ _ _ _ _ _ _ _ | Constructor _ _ _ =>
         rw [hk] at sRun
         dsimp only at sRun ⊢
         obtain ⟨hs, hmid⟩ := MBody.evalWith_lift_ok sRun
         cases Result.ok_injective hs
         rw [bind_ok]
+        simp only [Aeneas.Std.uncurry_apply_pair]
         exact hcall () (it1, inp, rcs) _ _ _ (MBody.evalWith_call_ok hrun) names0 packed0 (hmid ▸ hq1)
 
 /-- `check_block_closed` (`inductive.rs:821-836`): a legal twin run on either `.Generated` or `.Export`
