@@ -5907,6 +5907,58 @@ private theorem Worker.Engine.probe_spines_loop (own : Option InputId) (t : term
     cases Result.ok_injective (MBody.evalWith_lift_ok run).1
     exact worker_probe_stop x first _ _ kept
 
+set_option hygiene false in
+local macro "worker_app_buffer " children:num " then " writes:num : tactic => `(tactic| (
+  let en := x.1
+  by_cases more : x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 > 0#usize
+  · as_aux_lemma =>
+      replace run := (evalWith_dite_pos more).symm.trans run
+      obtain ⟨_, _, run⟩ := bind_lift_ok run
+      obtain ⟨_, _, run⟩ := bind_lift_ok run
+      have fixed := ready.1
+      have kept := WorkerKept.refl en
+      iterate $children worker_frame_child (exact ⟨fun t ht h _ _ _ _ _ _ => ⟨trivial, kept.1 t ht h⟩,
+        fun ctx ht hk h => by intros; exact ⟨trivial, kept.2.1 ctx ht hk h⟩,
+        fun k h _ _ _ _ _ _ => ⟨trivial, kept.2.2.trans h⟩⟩)
+      iterate $writes obtain ⟨_, _, run⟩ := bind_lift_ok run
+      have post := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ⟨fixed, ready.2⟩
+      exact ⟨fun t ht h => post.2.1 t ht (kept.1 t ht h),
+        fun ctx ht hk h => post.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h),
+        fun k h => post.2.2.2 k (kept.2.2.trans h)⟩))
+
+private theorem Worker.Engine.eval_app_loop0 (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.eval_app_loop0.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.eval_app_loop0.index x)
+      (members Engine.eval_app_loop0.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.eval_app_loop0 own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rw [show members Engine.eval_app_loop0.index = Engine.eval_app_loop0.member from member_eq% Engine.eval_app_loop0.index] at run
+  unfold Engine.eval_app_loop0.member at run
+  worker_app_buffer 1 then 1
+  as_aux_lemma =>
+    have ret := (MBody.evalWith_lift_ok ((evalWith_dite_neg more).symm.trans run)).1
+    obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    obtain ⟨⟨_, _⟩, head, ret⟩ := bind_eq_ok ret
+    cases Result.ok_injective ret
+    exact ⟨fun t ht h _ _ _ _ _ _ => ⟨trivial, (nbe.Engine.neutral_apply_head.phys_kept t _ _ _ _ head ht h).2⟩,
+      fun c ht hk h _ _ _ _ _ _ _ _ _ hn => ⟨trivial, (nbe.Engine.neutral_apply_head.names_kept c _ _ _ _ head ht hk h hn).2⟩,
+      fun k h _ _ _ _ _ _ => ⟨trivial, (nbe.Engine.neutral_apply_head.key_kept k _ _ _ _ head h).2⟩⟩
+
+private theorem Worker.Engine.eval_app_loop1 (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.eval_app_loop1.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.eval_app_loop1.index x)
+      (members Engine.eval_app_loop1.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.eval_app_loop1 own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rw [show members Engine.eval_app_loop1.index = Engine.eval_app_loop1.member from member_eq% Engine.eval_app_loop1.index] at run
+  unfold Engine.eval_app_loop1.member at run
+  worker_app_buffer 2 then 0
+  as_aux_lemma =>
+    have ret := (MBody.evalWith_lift_ok ((evalWith_dite_neg more).symm.trans run)).1
+    cases Result.ok_injective ret
+    exact ⟨fun _ _ h _ _ _ _ _ _ => ⟨trivial, h⟩, fun _ _ _ h _ _ _ _ _ _ _ _ _ => ⟨trivial, h⟩,
+      fun _ h _ _ _ _ _ _ => ⟨trivial, h⟩⟩
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -6150,6 +6202,12 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.probe_spines_loop.index
   · subst i
     exact Worker.Engine.probe_spines_loop own t e c hst x
+  by_cases member : i = Engine.eval_app_loop0.index
+  · subst i
+    exact Worker.Engine.eval_app_loop0 own t e c hst x
+  by_cases member : i = Engine.eval_app_loop1.index
+  · subst i
+    exact Worker.Engine.eval_app_loop1 own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
