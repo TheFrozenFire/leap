@@ -1090,7 +1090,7 @@ theorem
 
 
 /-- `check_ctor`'s formatting closure (`inductive.rs:1602-1604`): the captured environment's names arena holds the
-inductive's name at the closure's captured index; the rest is pure formatting. -/
+constructor's name at the closure's captured index; the rest is pure formatting. -/
 theorem inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticString.call_once_src
     {c : inductive.check_ctor.closure_1} {u : error_ast.Error error.Diagnostic}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : String}
