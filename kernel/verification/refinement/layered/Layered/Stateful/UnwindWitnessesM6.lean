@@ -1931,25 +1931,29 @@ theorem witness_prod_writeBootstrap_unwind_then_resumed_call
 
 section PoolHandleLifetimeCases
 
+open Leap.Statement
+
 /-- Case 1 (live/drop): dropping a live pool handle removes it from `pools`. -/
-theorem m6Pool_live_drop {p : Nat} (act : Activation p) (st : HostStateM6) (pid : PoolId)
-    (ch : parse.checkers.Checkers) (hlive : st.pools pid = some ch) :
-    (m6PublicOps p).drop act 0 (.pool pid) st = some (st.dropPool pid) ∧
+theorem m6Pool_live_drop {p : Nat} (history : List (Label m6ABI p)) (act : Activation p)
+    (st : HostStateM6) (pid : PoolId) (ch : parse.checkers.Checkers) (hlive : st.pools pid = some ch) :
+    (m6PublicOps p).drop history act (.pool pid) st = some (st.dropPool pid) ∧
       (st.dropPool pid).pools pid = none := by
   simp [m6PublicOps, hlive, HostStateM6.dropPool, setFnM6]
 
 /-- Case 2 (double drop): dropping an already-dropped pool handle is rejected (`none`). -/
-theorem m6Pool_double_drop_rejected {p : Nat} (act : Activation p) (st : HostStateM6) (pid : PoolId) :
-    (m6PublicOps p).drop act 0 (.pool pid) (st.dropPool pid) = none := by
+theorem m6Pool_double_drop_rejected {p : Nat} (history : List (Label m6ABI p)) (act : Activation p)
+    (st : HostStateM6) (pid : PoolId) :
+    (m6PublicOps p).drop history act (.pool pid) (st.dropPool pid) = none := by
   simp [m6PublicOps, HostStateM6.dropPool, setFnM6]
 
 /-- Case 3 (moved/drop): after `bindCheckers iid pid` returns normally, dropping `pid` is rejected. -/
-theorem m6Pool_moved_drop_rejected {p : Nat} (act : Activation p) (st : HostStateM6)
-    (iid : InputId) (pid : PoolId) (args : ArgsM6 (.bindCheckers iid pid)) (inp' : parse.Input) :
+theorem m6Pool_moved_drop_rejected {p : Nat} (history : List (Label m6ABI p)) (act : Activation p)
+    (st : HostStateM6) (iid : InputId) (pid : PoolId)
+    (args : ArgsM6 (.bindCheckers iid pid)) (inp' : parse.Input) :
     ∃ post,
       m6LeaveState st (.bindCheckers iid pid) args () inp' = some post ∧
       post.pools pid = none ∧
-      (m6PublicOps p).drop act 0 (.pool pid) post = none := by
+      (m6PublicOps p).drop history act (.pool pid) post = none := by
   refine ⟨(st.updateInput iid inp').dropPool pid, rfl, ?_, ?_⟩
   · simp [HostStateM6.dropPool, setFnM6]
   · simp [m6PublicOps, HostStateM6.dropPool, setFnM6]
@@ -1991,13 +1995,17 @@ theorem m6Pool_unwound_clone_reusable {p : Nat} (act : Activation p) (pid : Pool
     cases pre' with
     | nil =>
       cases heq
-      rcases hl' with h1 | h2 <;> simp [h1, h2] at hobs
-    | cons _ _ => cases heq
+      rcases hl' with h1 | h2
+      · simp [h1] at hobs
+      · simp [h2] at hobs
+    | cons _ _ =>
+      have hlen := congrArg List.length heq
+      simp at hlen
 
 /-- Case 5 (two overlapping clones): two distinct lanes may concurrently enter `cloneCheckers pid`
 under `DisjointLivePublicM6`, while a concurrent `bindCheckers` or `dropPublic (.pool pid)` is excluded. -/
 theorem m6Pool_overlapping_clones_admitted {p : Nat}
-    (lane1 lane2 : Lane p) (hne : lane1 ≠ lane2) (t1 t2 : ResourceId p .invocation)
+    (lane1 lane2 : ResourceId p .lane) (hne : lane1 ≠ lane2) (t1 t2 : ResourceId p .invocation)
     (pid : PoolId) (ch : parse.checkers.Checkers) :
     let l1 : Label m6ABI p := ⟨⟨lane1, t1⟩, .enterABI (.cloneCheckers pid) ⟨ch⟩⟩
     let l2 : Label m6ABI p := ⟨⟨lane2, t2⟩, .enterABI (.cloneCheckers pid) ⟨ch⟩⟩
@@ -2012,7 +2020,7 @@ theorem m6Pool_overlapping_clones_admitted {p : Nat}
     · intro pre l hpref c args hobs
       cases pre with
       | nil =>
-        obtain ⟨_, heq⟩ := hpref; cases heq
+        obtain ⟨_, heq⟩ := hpref; cases heq; cases hobs
         simp [OpenPublicM6, OpenPublicPoolM6, receiverAccessM6, poolAccessM6]
       | cons x pre' =>
         cases pre' with
@@ -2027,8 +2035,8 @@ theorem m6Pool_overlapping_clones_admitted {p : Nat}
             simp [OpenPublicPoolM6, openPublicPoolStepM6, l1, poolAccessM6] at hmem
         | cons _ _ =>
           obtain ⟨tail, heq⟩ := hpref
-          have := congrArg List.length heq
-          simp at this; omega
+          have hlen := congrArg List.length heq
+          simp at hlen
     · intro pre l hpref id hobs
       cases pre with
       | nil => obtain ⟨_, heq⟩ := hpref; cases heq; cases hobs
@@ -2036,7 +2044,7 @@ theorem m6Pool_overlapping_clones_admitted {p : Nat}
         cases pre' with
         | nil => obtain ⟨_, heq⟩ := hpref; cases heq; cases hobs
         | cons _ _ =>
-          obtain ⟨tail, heq⟩ := hpref; have := congrArg List.length heq; simp at this; omega
+          obtain ⟨tail, heq⟩ := hpref; have hlen := congrArg List.length heq; simp at hlen
     · intro pre l hpref pid' hobs
       cases pre with
       | nil => obtain ⟨_, heq⟩ := hpref; cases heq; cases hobs
@@ -2044,7 +2052,7 @@ theorem m6Pool_overlapping_clones_admitted {p : Nat}
         cases pre' with
         | nil => obtain ⟨_, heq⟩ := hpref; cases heq; cases hobs
         | cons _ _ =>
-          obtain ⟨tail, heq⟩ := hpref; have := congrArg List.length heq; simp at this; omega
+          obtain ⟨tail, heq⟩ := hpref; have hlen := congrArg List.length heq; simp at hlen
   · intro act3 hdisj
     have h := hdisj.2.2 [l1] ⟨act3, .dropPublic (.pool pid)⟩ ⟨[], rfl⟩ pid rfl ⟨lane1, t1⟩
     exact h.2 (by simp [OpenPublicPoolM6, openPublicPoolStepM6, l1, poolAccessM6])
