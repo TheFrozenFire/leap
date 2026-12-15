@@ -1686,4 +1686,261 @@ theorem scope_backend.Storage.try_push_inline_src
     (Twin.Body.Kernel.scope_backend.Storage.try_push_inline.recovers s node leaf) ?_ run legal
   cases node <;> rw [Twin.Body.Kernel.scope_backend.Storage.try_push_inline.eq_body] <;> inline_agreement
 
+private theorem arc_exclusive_mut_eq {T : Type} {a : alloc.sync.Arc T} {t : T}
+    {back : T → alloc.sync.Arc T}
+    (h : verified_exclusive.arc_exclusive_mut a = ok (t, back)) : t = a ∧ ∀ y, back y = y := by
+  unfold verified_exclusive.arc_exclusive_mut at h
+  rw [alloc.sync.Arc.get_mut.eq_source] at h
+  simp only [alloc.sync.Arc.get_mut.source, bind_ok, core.option.Option.expect0Mut1T0,
+    core.option.Option.unwrapMut0T0, Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  exact ⟨rfl, fun _ => rfl⟩
+
+private theorem interner_insert_flat {K V : Type}
+    {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K}
+    {C : core.clone.Clone K} {P : storage.PageRecord (K × V)}
+    {self next : verified_interner.Interner K V} {key : K} {value : V}
+    (h : verified_interner.Interner.insert H E S C P self key value = ok next) :
+    (alloc.sync.Arc.deref next.base).flat = (alloc.sync.Arc.deref self.base).flat := by
+  unfold verified_interner.Interner.insert at h
+  by_cases hp : self.private = true
+  · rw [ite_eq_left hp] at h
+    obtain ⟨⟨_, hm⟩, _, h⟩ := bind_eq_ok h
+    have hnext : next = { self with tail := hm } := (Result.ok_injective h).symm
+    rw [hnext]
+  · rw [ite_eq_right hp] at h
+    obtain ⟨b, _, h⟩ := bind_eq_ok h
+    by_cases hb : b = true
+    · rw [ite_eq_left hb] at h
+      by_cases hl : self.leases > 0#usize
+      · rw [ite_eq_left hl] at h
+        obtain ⟨⟨_, hm⟩, _, h⟩ := bind_eq_ok h
+        have hnext : next = { self with tail := hm } := (Result.ok_injective h).symm
+        rw [hnext]
+      · rw [ite_eq_right hl] at h
+        obtain ⟨⟨m, back⟩, hex, h⟩ := bind_eq_ok h
+        obtain ⟨m1, hins, h⟩ := bind_eq_ok h
+        have hnext : next = { self with base := back m1 } := (Result.ok_injective h).symm
+        obtain ⟨hfst, hsnd⟩ := arc_exclusive_mut_eq hex
+        rw [hnext]
+        change (alloc.sync.Arc.deref (back m1)).flat = (alloc.sync.Arc.deref self.base).flat
+        rw [hsnd m1, ← hfst]
+        exact storage.Map.insert_flat hins
+    · rw [ite_eq_right hb] at h
+      obtain ⟨⟨_, hm⟩, _, h⟩ := bind_eq_ok h
+      have hnext : next = { self with tail := hm } := (Result.ok_injective h).symm
+      rw [hnext]
+
+private theorem interner_remove_exact_flat {K V : Type}
+    {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K}
+    {C : core.clone.Clone K} {P : storage.PageRecord (K × V)}
+    {self next : verified_interner.Interner K V} {key : K} {found : Bool}
+    (h : verified_interner.Interner.remove_exact H E S C P self key = ok (found, next)) :
+    (alloc.sync.Arc.deref next.base).flat = (alloc.sync.Arc.deref self.base).flat := by
+  unfold verified_interner.Interner.remove_exact at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases s with
+  | inl u =>
+    dsimp only at h
+    obtain ⟨m, _, h⟩ := bind_eq_ok h
+    obtain ⟨o, _, h⟩ := bind_eq_ok h
+    by_cases hb : core.option.Option.is_some o = true
+    · rw [ite_eq_left hb] at h
+      have hnext : next = self := congrArg Prod.snd (Result.ok_injective h).symm
+      rw [hnext]
+    · rw [ite_eq_right hb] at h
+      obtain ⟨⟨o1, hm⟩, _, h⟩ := bind_eq_ok h
+      have hnext : next = { self with tail := hm } := congrArg Prod.snd (Result.ok_injective h).symm
+      rw [hnext]
+  | inr p =>
+    dsimp only at h
+    by_cases hp : self.private = true
+    · rw [ite_eq_left hp] at hs
+      cases Result.ok_injective hs
+    · rw [ite_eq_right hp] at hs
+      by_cases hl : self.leases = 0#usize
+      · rw [ite_eq_left hl] at hs
+        obtain ⟨⟨_, hm⟩, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨⟨m, back⟩, hex, hs⟩ := bind_eq_ok hs
+        obtain ⟨⟨_, m1⟩, hrem, hs⟩ := bind_eq_ok hs
+        have hpEq : p = (true, { self with base := back m1, tail := hm }) := by
+          have hsum := Result.ok_injective hs
+          injection hsum with hval
+          exact hval.symm
+        have hnext : next = { self with base := back m1, tail := hm } := by
+          have hpn : p = (found, next) := Result.ok_injective h
+          rw [hpEq] at hpn
+          exact (Prod.mk.inj hpn).2.symm
+        obtain ⟨hfst, hsnd⟩ := arc_exclusive_mut_eq hex
+        rw [hnext]
+        change (alloc.sync.Arc.deref (back m1)).flat = (alloc.sync.Arc.deref self.base).flat
+        rw [hsnd m1, ← hfst]
+        exact storage.Map.remove_flat hrem
+      · rw [ite_eq_right hl] at hs
+        cases Result.ok_injective hs
+
+private theorem termHints_pop_flat {hints : scope_backend.TermHints} {tag id : U32}
+    {out : Bool × scope_backend.TermHints}
+    (h : scope_backend.TermHints.pop hints tag id = ok out) :
+    (alloc.sync.Arc.deref out.2.heads.base).flat = (alloc.sync.Arc.deref hints.heads.base).flat ∧
+    (alloc.sync.Arc.deref out.2.previous.base).flat =
+      (alloc.sync.Arc.deref hints.previous.base).flat := by
+  unfold scope_backend.TermHints.pop at h
+  obtain ⟨o, _, h⟩ := bind_eq_ok h
+  obtain ⟨b, _, h⟩ := bind_eq_ok h
+  by_cases hb : b = true
+  · rw [ite_eq_left hb] at h
+    have hout : out = (true, hints) := (Result.ok_injective h).symm
+    rw [hout]
+    exact ⟨rfl, rfl⟩
+  · rw [ite_eq_right hb] at h
+    obtain ⟨o1, _, h⟩ := bind_eq_ok h
+    cases o1 with
+    | none =>
+      dsimp only at h
+      obtain ⟨⟨b1, i⟩, hrem, h⟩ := bind_eq_ok h
+      have hout : out = (b1, { hints with heads := i }) :=
+        (Result.ok_injective h).symm
+      rw [hout]
+      exact ⟨interner_remove_exact_flat hrem, rfl⟩
+    | some older =>
+      dsimp only at h
+      obtain ⟨i, hins, h⟩ := bind_eq_ok h
+      obtain ⟨⟨b1, i1⟩, hrem, h⟩ := bind_eq_ok h
+      have hout : out = (b1, { hints with heads := i, previous := i1 }) :=
+        (Result.ok_injective h).symm
+      rw [hout]
+      exact ⟨interner_insert_flat hins, interner_remove_exact_flat hrem⟩
+
+/-- A returning pure run of `TermHints::pop` gives the source equation. -/
+theorem scope_backend.TermHints.pop_src {hints : scope_backend.TermHints} {tag id : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {out : Bool × scope_backend.TermHints}
+    (hheads : ∀ fm, (alloc.sync.Arc.deref hints.heads.base).flat = some fm →
+      FlatBaseOK PageRecordKind.PairU32U32.record (alloc.sync.Arc.deref fm).entries)
+    (hprev : ∀ fm, (alloc.sync.Arc.deref hints.previous.base).flat = some fm →
+      FlatBaseOK PageRecordKind.PairU32U32.record (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.TermHints.pop hints tag id).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.TermHints.pop hints tag id).entry q =
+        ok (out, rest)) :
+    scope_backend.TermHints.pop hints tag id = ok out := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.TermHints.pop.eq_body] at h
+  unfold scope_backend.TermHints.pop
+  obtain ⟨_, _, headRead, h⟩ := body_bind_ok h
+  rw [verified_interner.Interner.get_U32_src (self := hints.heads) (key := tag)
+    hheads hq headRead, bind_ok]
+  obtain ⟨same, compare, h⟩ := body_bind_lift_ok h
+  rw [compare, bind_ok]
+  by_cases different : same = true
+  · rw [ite_eq_left different]
+    exact (body_lift_ok ((body_dite_pos different).symm.trans h)).1
+  rw [ite_eq_right different]
+  replace h := (body_dite_neg different).symm.trans h
+  obtain ⟨_, before⟩ := body_prefix _ _ headRead
+  replace hq := allReplies_suffix (before ▸ hq)
+  obtain ⟨older, _, olderRead, h⟩ := body_bind_ok h
+  rw [verified_interner.Interner.get_U32_src (self := hints.previous) (key := id)
+    hprev hq olderRead, bind_ok]
+  obtain ⟨_, before⟩ := body_prefix _ _ olderRead
+  replace hq := allReplies_suffix (before ▸ hq)
+  cases older with
+  | none =>
+    dsimp only
+    obtain ⟨⟨_, _⟩, _, removed, h⟩ := body_bind_ok h
+    have source := verified_interner.Interner.remove_exact.i1859673287_src
+      (self := hints.heads) (key := tag) hheads hq removed
+    simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
+    exact (body_lift_ok h).1
+  | some older =>
+    dsimp only
+    obtain ⟨_, _, insert, h⟩ := body_bind_ok h
+    erw [verified_interner.Interner.insert_U32_src (self := hints.heads)
+      (key := tag) (value := older) hheads hq insert, bind_ok]
+    obtain ⟨_, before⟩ := body_prefix _ _ insert
+    replace hq := allReplies_suffix (before ▸ hq)
+    obtain ⟨⟨_, _⟩, _, removed, h⟩ := body_bind_ok h
+    have source := verified_interner.Interner.remove_exact.i1859673287_src
+      (self := hints.previous) (key := id) hprev hq removed
+    simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
+    exact (body_lift_ok h).1
+
+/-- Replay the newest-first hint removals in `rewind_loop`. -/
+theorem scope_backend.Storage.rewind_loop_src
+    {s : scope_backend.Storage} {sc : scope_backend.StorageCheckpoint} {keep id : Usize}
+    {out : Sum scope_backend.Storage scope_backend.Storage}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    (hpacked : ArenaWF s.packed) (hextra : ArenaWF s.extra) (hlevels : ArenaWF s.level_args)
+    (hnats : ArenaWF s.nats) (hstrs : ArenaWF s.strs)
+    (hheads : ∀ fm, (alloc.sync.Arc.deref s.hints.heads.base).flat = some fm →
+      FlatBaseOK PageRecordKind.PairU32U32.record (alloc.sync.Arc.deref fm).entries)
+    (hprev : ∀ fm, (alloc.sync.Arc.deref s.hints.previous.base).flat = some fm →
+      FlatBaseOK PageRecordKind.PairU32U32.record (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.rewind_loop s sc keep id).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.rewind_loop s sc keep id).entry q =
+        ok (out, rest)) :
+    scope_backend.Storage.rewind_loop s sc keep id = ok out := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.rewind_loop.eq_body] at h
+  let spec (_ : Unit)
+      (p : scope_backend.Storage × scope_backend.StorageCheckpoint × Usize × Usize)
+      (q : Cursor pureSignature) (out : Sum scope_backend.Storage scope_backend.Storage)
+      (_ : Cursor pureSignature) : Prop :=
+    let (s, sc, keep, id) := p
+    ArenaWF s.packed → ArenaWF s.extra → ArenaWF s.level_args → ArenaWF s.nats →
+      ArenaWF s.strs →
+      (∀ fm, (alloc.sync.Arc.deref s.hints.heads.base).flat = some fm →
+        FlatBaseOK PageRecordKind.PairU32U32.record (alloc.sync.Arc.deref fm).entries) →
+      (∀ fm, (alloc.sync.Arc.deref s.hints.previous.base).flat = some fm →
+        FlatBaseOK PageRecordKind.PairU32U32.record (alloc.sync.Arc.deref fm).entries) →
+      AllReplies (LegalReply pureClosures own) q →
+      s.rewind_loop sc keep id = ok out
+  refine Body.mutual_spec (σ := pureSignature) (I := Unit)
+    (In := fun _ => scope_backend.Storage × scope_backend.StorageCheckpoint × Usize × Usize)
+    (Out := fun _ => Sum scope_backend.Storage scope_backend.Storage)
+    (spec := spec) _ ?_ () (s, sc, keep, id) q out rest h
+    hpacked hextra hlevels hnats hstrs hheads hprev hq
+  intro _ ⟨s, sc, keep, id⟩ cc ih q out rest run
+    hpacked hextra hlevels hnats hstrs hheads hprev hq
+  rw [scope_backend.Storage.rewind_loop.eq_def]
+  by_cases removing : id > sc.packed
+  · rw [ite_eq_left removing]
+    replace run := (evalWith_dite_pos removing).symm.trans run
+    obtain ⟨next, sub, run⟩ := bind_lift_ok run
+    rw [sub, bind_ok]
+    obtain ⟨index, castIndex, run⟩ := bind_lift_ok run
+    rw [castIndex, bind_ok]
+    obtain ⟨_, _, fingerprint, run⟩ := bind_body_ok run
+    rw [scope_backend.Storage.fingerprint_packed_src hpacked hextra hlevels hnats hstrs hq
+      fingerprint, bind_ok]
+    obtain ⟨_, before⟩ := body_prefix _ _ fingerprint
+    replace hq := allReplies_suffix (before ▸ hq)
+    obtain ⟨_, castTag, run⟩ := bind_lift_ok run
+    rw [castTag, bind_ok]
+    obtain ⟨index', castAgain, run⟩ := bind_lift_ok run
+    have sameIndex : index' = index := Result.ok_injective (castAgain.symm.trans castIndex)
+    subst index'
+    obtain ⟨⟨good, hints'⟩, _, pop, run⟩ := bind_body_ok run
+    have popped := scope_backend.TermHints.pop_src hheads hprev hq pop
+    have hflat := termHints_pop_flat popped
+    have hheads' : ∀ fm, (alloc.sync.Arc.deref hints'.heads.base).flat = some fm →
+        FlatBaseOK PageRecordKind.PairU32U32.record (alloc.sync.Arc.deref fm).entries := by
+      intro fm hf
+      exact hheads fm (by rw [hflat.1] at hf; exact hf)
+    have hprev' : ∀ fm, (alloc.sync.Arc.deref hints'.previous.base).flat = some fm →
+        FlatBaseOK PageRecordKind.PairU32U32.record (alloc.sync.Arc.deref fm).entries := by
+      intro fm hf
+      exact hprev fm (by rw [hflat.2] at hf; exact hf)
+    simp only [popped, bind_ok, Aeneas.Std.uncurry_apply_pair]
+    by_cases removed : good = true
+    · rw [ite_eq_left removed]
+      replace run := (evalWith_dite_pos removed).symm.trans run
+      obtain ⟨_, before⟩ := body_prefix _ _ pop
+      exact ih () ({ s with hints := hints' }, sc, keep, next) _ _ _ (MBody.evalWith_call_ok run)
+        hpacked hextra hlevels hnats hstrs hheads' hprev' (allReplies_suffix (before ▸ hq))
+    · rw [ite_eq_right removed]
+      exact (MBody.evalWith_lift_ok ((evalWith_dite_neg removed).symm.trans run)).1
+  · rw [ite_eq_right removing]
+    exact (MBody.evalWith_lift_ok ((evalWith_dite_neg removing).symm.trans run)).1
+
 end Leap.Host.Transfer
