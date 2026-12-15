@@ -501,6 +501,106 @@ private theorem worker_fixed_post {rows : U32 → Option env.Decl} {en en' : nbe
   exact ⟨w.tNames, w.storeNames, w.envRows, w.envNames, frame.1.symm ▸ full.keys,
     w.known, w.ctxNames, w.params, w.failureNames⟩
 
+local macro "forward_capture " ih:ident legal:ident ready:ident run:ident : tactic =>
+  `(tactic| (
+    have p := ($ih _ _ _ _ _ (MBody.evalWith_call_ok $run)).2 $legal (by
+      repeat' first | exact ($ready).2 | exact trivial | constructor)
+    refine ⟨?_, ?_, fun k h => p.2.2.2 k h⟩
+    · first | exact fun t ht h => p.2.1 t ht h
+            | exact fun t ht cap h => p.2.1 t ht h cap
+            | exact fun t ht cap h => p.2.1 t ht h cap.2 cap.1
+    · first | exact fun c ht hk h => p.2.2.1 c ht hk h
+            | exact fun c ht hk cap h => p.2.2.1 c ht hk h cap))
+
+worker_member Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
+    (capture, en) ih legal ready run =>
+  forward_capture ih legal ready run
+
+worker_member Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
+    (capture, en) ih legal ready run =>
+  forward_capture ih legal ready run
+
+worker_member Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
+    (capture, en) ih legal ready run =>
+  forward_capture ih legal ready run
+
+worker_member Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
+    (capture, en) ih legal ready run =>
+  forward_capture ih legal ready run
+
+worker_member Engine.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once
+    (capture, en) ih legal ready run =>
+  forward_capture ih legal ready run
+
+worker_member Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once
+    (capture, en) ih legal ready run =>
+  forward_capture ih legal ready run
+
+worker_member Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once
+    (capture, en) ih legal ready run =>
+  forward_capture ih legal ready run
+
+worker_member Engine.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once
+    (capture, en) ih legal ready run =>
+  forward_capture ih legal ready run
+
+worker_member reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once
+    (capture, en) ih legal ready run =>
+  forward_capture ih legal ready run
+
+local macro "worker_array_done " more:ident run:ident : tactic =>
+  `(tactic| (
+    obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg $more).symm.trans $run)
+    first
+    | obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+      obtain ⟨⟨_, _⟩, head, finish⟩ := bind_eq_ok finish
+    | obtain ⟨⟨_, _⟩, head, finish⟩ := bind_eq_ok finish
+    cases Result.ok_injective finish
+    exact ⟨fun t ht h => ⟨trivial, (nbe.Engine.neutral_apply_head.phys_kept t _ _ _ _ head ht h).2⟩,
+      fun c ht hk h hn => ⟨trivial, (nbe.Engine.neutral_apply_head.names_kept c _ _ _ _ head ht hk h hn).2⟩,
+      fun k h => ⟨trivial, (nbe.Engine.neutral_apply_head.key_kept k _ _ _ _ head h).2⟩⟩))
+
+local macro "worker_array_tail " ih:ident legal:ident start:ident post:ident run:ident : tactic =>
+  `(tactic| (
+    have p₀ := $post
+    obtain ⟨_, cut⟩ := ($start).1
+    obtain ⟨_, _, run⟩ := bind_lift_ok $run
+    try obtain ⟨_, _, run⟩ := bind_lift_ok run
+    have tail := $ih _ _ _ _ _ (MBody.evalWith_call_ok run)
+    have s := tail.2 (allReplies_suffix (cut ▸ $legal))
+      (by repeat' first | exact p₀.1.2 | exact trivial | constructor)
+    exact ⟨fun t ht h => s.2.1 t ht (p₀.2.1 t ht h).2,
+      fun c ht hk h hn => s.2.2.1 c ht hk (p₀.2.2.1 c ht hk h).2 hn,
+      fun k h => s.2.2.2 k (p₀.2.2.2 k h).2⟩))
+
+local macro "worker_array " i:ident ih:ident legal:ident ready:ident run:ident : tactic =>
+  `(tactic| (
+    by_cases more : $i > 0#usize
+    · replace run₀ := (evalWith_dite_pos more).symm.trans $run
+      obtain ⟨_, _, run⟩ := bind_lift_ok run₀
+      obtain ⟨_, _, run⟩ := bind_lift_ok run
+      obtain ⟨⟨r, next⟩, mid, step, run⟩ := bind_call_ok run
+      have first := $ih _ _ _ _ _ step
+      have p := first.2 $legal ⟨($ready).1, trivial, trivial⟩
+      cases r with
+      | Err _ =>
+        obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
+        cases Result.ok_injective finish
+        exact ⟨fun t ht h => p.2.1 t ht h, fun c ht hk h _ => p.2.2.1 c ht hk h,
+          fun k h => p.2.2.2 k h⟩
+      | Ok _ =>
+        worker_array_tail $ih $legal first p run
+    · worker_array_done more $run))
+
+worker_member Engine.eval_app_loop2 (en, env1, args, n, levels, cls, i, buf, k) ih legal ready run =>
+  worker_array i ih legal ready run
+
+worker_member Engine.eval_app_loop3 (en, env1, args, n, levels, cls, i, buf, k) ih legal ready run =>
+  worker_array i ih legal ready run
+
+worker_member Engine.eval_app_loop4 (en, env1, args, n, levels, cls, i, buf) ih legal ready run =>
+  worker_array i ih legal ready run
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -546,6 +646,42 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.whnf.index
   · subst i
     exact Worker.Engine.whnf own t e c hst x
+  by_cases member : i = Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.index
+  · subst i
+    exact Worker.Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once own t e c hst x
+  by_cases member : i = Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.index
+  · subst i
+    exact Worker.Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once own t e c hst x
+  by_cases member : i = Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.index
+  · subst i
+    exact Worker.Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once own t e c hst x
+  by_cases member : i = Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.index
+  · subst i
+    exact Worker.Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once own t e c hst x
+  by_cases member : i = Engine.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.index
+  · subst i
+    exact Worker.Engine.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once own t e c hst x
+  by_cases member : i = Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once.index
+  · subst i
+    exact Worker.Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once own t e c hst x
+  by_cases member : i = Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once.index
+  · subst i
+    exact Worker.Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once own t e c hst x
+  by_cases member : i = Engine.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index
+  · subst i
+    exact Worker.Engine.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once own t e c hst x
+  by_cases member : i = reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.index
+  · subst i
+    exact Worker.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once own t e c hst x
+  by_cases member : i = Engine.eval_app_loop2.index
+  · subst i
+    exact Worker.Engine.eval_app_loop2 own t e c hst x
+  by_cases member : i = Engine.eval_app_loop3.index
+  · subst i
+    exact Worker.Engine.eval_app_loop3 own t e c hst x
+  by_cases member : i = Engine.eval_app_loop4.index
+  · subst i
+    exact Worker.Engine.eval_app_loop4 own t e c hst x
   sorry
 
 private theorem worker_run (own : Option InputId) (t : term.Terms) (e : env.Environment) (c : synthetic.Context)
