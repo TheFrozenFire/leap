@@ -29,10 +29,10 @@ theorem levelMap_insert_flatP {m m' : LevelMap} {key : level_ast.Univ} {value : 
   cases s with
   | inl _ =>
     obtain ⟨_, _, _, run⟩ := body_bind_ok run
+    obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+    obtain ⟨_, _, run⟩ := body_bind_lift_ok run
     obtain ⟨fin, _⟩ := body_lift_ok run
     dsimp only at fin
-    obtain ⟨_, _, fin⟩ := bind_eq_ok fin
-    obtain ⟨_, _, fin⟩ := bind_eq_ok fin
     obtain ⟨⟨_, _⟩, _, fin⟩ := bind_eq_ok fin
     split at fin
     · obtain ⟨⟨_, _⟩, _, fin⟩ := bind_eq_ok fin
