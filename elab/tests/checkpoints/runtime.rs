@@ -369,7 +369,7 @@ fn held_terms_follow_restored_metavariable_contexts() {
 /// A scoped declaration budget reaches the kernel and expires before the next theorem.
 #[test]
 fn native_declaration_limits_follow_the_scope() {
-    let module = "CompPoly";
+    let module = "CompPoly.Data.Classes.LawfulBEq";
     let project = fixture_on_stock(&[(module, include_str!("../fixtures/native_declaration_limits.lean"))], &[module]);
     let out = project.0.join("out");
     let stderr = run_build(&project, &out, module, &[]);
