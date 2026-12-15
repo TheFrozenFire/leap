@@ -81,31 +81,90 @@ unsafe def options (ws : Workspace) (targets : String) : IO Unit := do
     rows := rows.push (name, Json.mkObj fields)
   IO.println (Json.mkObj rows.toList).compress
 
-/-- Resolve one target name within package `pkg` (executable, library, custom target, or module). -/
-def resolveTargetInPkg (pkg : Package) (spec : String) (name : Name)
+/-- Validate a module target and optional `:facet` against Lake's facet configs and Leap's module artifacts. -/
+def resolveModuleFacet (ws : Workspace) (mod : Lake.Module) (facet : Name)
     : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
-  let row (mods : Array Lake.Module) (exe : Json) :=
-    (Json.mkObj [("target", name.toString), ("modules", toJson (mods.map (·.name))), ("exe", exe)], mods)
+  if !facet.isAnonymous then
+    let some cfg := ws.findModuleFacetConfig? (Module.facetKind ++ facet) |
+      throw <| IO.userError s!"unknown module facet `{facet.toString false}`"
+    unless cfg.buildable do
+      throw <| IO.userError s!"'{mod.pkg.baseName}/{mod.name}:{facet.toString false}' is not a build target (perhaps you meant 'lake query'?)"
+    unless facet == `olean || facet == `leanArts || facet == `elabArts || facet == `irArts do
+      throw <| IO.userError s!"unsupported module facet `{facet.toString false}` in leap (leap builds Lean module artifacts: olean, leanArts, elabArts, irArts)"
+  let row := (Json.mkObj [("target", mod.name.toString), ("modules", toJson #[mod.name]), ("exe", Json.null)], #[mod])
+  return (#[row], #[])
+
+/-- Validate a library target and optional `:facet` against Lake's facet configs and Leap's library artifacts. -/
+def resolveLibFacet (ws : Workspace) (lib : LeanLib) (facet : Name)
+    : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
+  if !facet.isAnonymous then
+    let some cfg := ws.findFacetConfig? (LeanLib.facetKind ++ facet) |
+      throw <| IO.userError s!"unknown {LeanLib.facetKind} facet `{facet.toString false}`"
+    unless cfg.buildable do
+      throw <| IO.userError s!"'{lib.pkg.baseName}/{lib.name}:{facet.toString false}' is not a build target (perhaps you meant 'lake query'?)"
+    unless facet == `default || facet == `leanArts || facet == `elabArts || facet == `irArts do
+      throw <| IO.userError s!"unsupported {LeanLib.facetKind} facet `{facet.toString false}` in leap (leap builds Lean library artifacts: default, leanArts, elabArts, irArts)"
+  let mods ← lib.getModuleArray
+  let row := (Json.mkObj [("target", lib.name.toString), ("modules", toJson (mods.map (·.name))), ("exe", Json.null)], mods)
+  return (#[row], #[])
+
+/-- Validate an executable target and optional `:facet` against Lake's facet configs. -/
+def resolveExeFacet (ws : Workspace) (exe : LeanExe) (facet : Name)
+    : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
+  if !facet.isAnonymous then
+    let some cfg := ws.findFacetConfig? (LeanExe.facetKind ++ facet) |
+      throw <| IO.userError s!"unknown {LeanExe.facetKind} facet `{facet.toString false}`"
+    unless cfg.buildable do
+      throw <| IO.userError s!"'{exe.pkg.baseName}/{exe.name}:{facet.toString false}' is not a build target (perhaps you meant 'lake query'?)"
+    unless facet == `default || facet == `exe do
+      throw <| IO.userError s!"unsupported {LeanExe.facetKind} facet `{facet.toString false}` in leap (supported: default, exe)"
+  let row := (Json.mkObj [("target", exe.name.toString), ("modules", toJson #[exe.root.name]),
+    ("exe", Json.mkObj [("root", toJson exe.root.name), ("file", toJson exe.file.toString)])], #[exe.root])
+  return (#[row], #[])
+
+/-- Resolve one target name and optional `:facet` within package `pkg` (executable, library, custom target, or module). -/
+def resolveTargetInPkg (ws : Workspace) (pkg : Package) (spec : String) (name facet : Name)
+    : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
   if let some exe := pkg.findLeanExe? name then
-    return (#[row #[exe.root] (Json.mkObj [("root", toJson exe.root.name), ("file", toJson exe.file.toString)])], #[])
+    return (← resolveExeFacet ws exe facet)
   if let some lib := pkg.findLeanLib? name then
-    return (#[row (← lib.getModuleArray) Json.null], #[])
+    return (← resolveLibFacet ws lib facet)
   if let some decl := pkg.findTargetDecl? name then
     if decl.kind.isAnonymous then
-      return (#[row #[] Json.null], #[(pkg.baseName, decl.name)])
+      if !facet.isAnonymous then
+        throw <| IO.userError s!"invalid facet `{facet.toString false}`; target {decl.name.toString false} has no facets"
+      let row := (Json.mkObj [("target", name.toString), ("modules", toJson (#[] : Array Name)), ("exe", Json.null)], #[])
+      return (#[row], #[(pkg.baseName, decl.name)])
+    if !facet.isAnonymous then
+      let some cfg := ws.findFacetConfig? (decl.kind ++ facet) |
+        throw <| IO.userError s!"unknown {decl.kind} facet `{facet.toString false}`"
+      unless cfg.buildable do
+        throw <| IO.userError s!"'{pkg.baseName}/{decl.name}:{facet.toString false}' is not a build target (perhaps you meant 'lake query'?)"
+      throw <| IO.userError s!"unsupported {decl.kind} facet `{facet.toString false}` in leap"
   if let some mod := pkg.findTargetModule? name then
-    return (#[row #[mod] Json.null], #[])
+    return (← resolveModuleFacet ws mod facet)
   throw <| IO.userError s!"unknown target `{spec}` in {pkg.dir}"
 
 /-- Resolve a package's default targets. -/
-def resolvePkgDefaults (pkg : Package) : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
+def resolvePkgDefaults (ws : Workspace) (pkg : Package) : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
   let mut rows := #[]
   let mut custom := #[]
   for name in pkg.defaultTargets do
-    let (r, c) ← resolveTargetInPkg pkg name.toString name
+    let (r, c) ← resolveTargetInPkg ws pkg name.toString name .anonymous
     rows := rows ++ r
     custom := custom ++ c
   return (rows, custom)
+
+/-- Resolve a package target with an optional `:facet`. -/
+def resolvePkgTarget (ws : Workspace) (pkg : Package) (facet : Name)
+    : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
+  if facet.isAnonymous then
+    return (← resolvePkgDefaults ws pkg)
+  let some cfg := ws.findPackageFacetConfig? (Package.facetKind ++ facet) |
+    throw <| IO.userError s!"unknown package facet `{facet.toString false}`"
+  unless cfg.buildable do
+    throw <| IO.userError s!"'{pkg.baseName}:{facet.toString false}' is not a build target (perhaps you meant 'lake query'?)"
+  throw <| IO.userError s!"unsupported package facet `{facet.toString false}` in leap"
 
 /-- Resolve a package specifier (`""` means root package). -/
 def resolvePkgSpec (ws : Workspace) (pkgSpec : String) : IO Package := do
@@ -116,86 +175,137 @@ def resolvePkgSpec (ws : Workspace) (pkgSpec : String) : IO Package := do
     return pkg
   throw <| IO.userError s!"unknown package `{pkgSpec}` in {ws.dir}"
 
-/-- Resolve a target name across the workspace (exe, lib, custom target, package defaults, or module). -/
-def resolveTargetInWs (ws : Workspace) (spec : String) (name : Name)
+/-- Resolve a target name and optional `:facet` across the workspace (exe, lib, custom target, package, or module). -/
+def resolveTargetInWs (ws : Workspace) (spec : String) (name facet : Name)
     : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
-  let row (mods : Array Lake.Module) (exe : Json) :=
-    (Json.mkObj [("target", name.toString), ("modules", toJson (mods.map (·.name))), ("exe", exe)], mods)
   if let some exe := ws.findLeanExe? name then
-    return (#[row #[exe.root] (Json.mkObj [("root", toJson exe.root.name), ("file", toJson exe.file.toString)])], #[])
+    return (← resolveExeFacet ws exe facet)
   if let some lib := ws.findLeanLib? name then
-    return (#[row (← lib.getModuleArray) Json.null], #[])
+    return (← resolveLibFacet ws lib facet)
   if let some ⟨pkg, decl⟩ := ws.findTargetDecl? name then
     if decl.kind.isAnonymous then
-      return (#[row #[] Json.null], #[(pkg.baseName, decl.name)])
+      if !facet.isAnonymous then
+        throw <| IO.userError s!"invalid facet `{facet.toString false}`; target {decl.name.toString false} has no facets"
+      let row := (Json.mkObj [("target", name.toString), ("modules", toJson (#[] : Array Name)), ("exe", Json.null)], #[])
+      return (#[row], #[(pkg.baseName, decl.name)])
+    if !facet.isAnonymous then
+      let some cfg := ws.findFacetConfig? (decl.kind ++ facet) |
+        throw <| IO.userError s!"unknown {decl.kind} facet `{facet.toString false}`"
+      unless cfg.buildable do
+        throw <| IO.userError s!"'{pkg.baseName}/{decl.name}:{facet.toString false}' is not a build target (perhaps you meant 'lake query'?)"
+      throw <| IO.userError s!"unsupported {decl.kind} facet `{facet.toString false}` in leap"
   if let some pkg := ws.findPackageByName? name then
-    return (← resolvePkgDefaults pkg)
+    return (← resolvePkgTarget ws pkg facet)
   if let some mod := ws.findTargetModule? name then
-    return (#[row #[mod] Json.null], #[])
+    return (← resolveModuleFacet ws mod facet)
   throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
 
-/-- Resolve one CLI target spec following `Lake/CLI/Build.lean` (`+Mod`, `.lean` file paths, `@pkg[/target]`,
-`pkg/target`, executables, libraries, custom targets, packages, or modules). -/
-def resolveSpec (ws : Workspace) (spec : String)
-    : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
-  let modRow (mod : Lake.Module) :=
-    (#[((Json.mkObj [("target", mod.name.toString), ("modules", toJson #[mod.name]), ("exe", Json.null)]), #[mod])], #[])
-  if spec.startsWith "+" then
-    let modName := (spec.drop 1).toString.toName
-    if let some mod := ws.findTargetModule? modName then
-      return modRow mod
-    throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
-  if spec.startsWith "@" then
-    let rest := (spec.drop 1).toString
-    match rest.splitOn "/" with
-    | [pkgSpec] =>
-      let pkg ← resolvePkgSpec ws pkgSpec
-      return (← resolvePkgDefaults pkg)
-    | [pkgSpec, targetSpec] =>
-      let pkg ← resolvePkgSpec ws pkgSpec
-      if targetSpec.isEmpty then
-        return (← resolvePkgDefaults pkg)
-      if targetSpec.startsWith "+" then
-        let modName := (targetSpec.drop 1).toString.toName
-        if let some mod := pkg.findTargetModule? modName then
-          return modRow mod
-        throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
-      return (← resolveTargetInPkg pkg spec (stringToLegalOrSimpleName targetSpec))
-    | _ =>
-      throw <| IO.userError s!"invalid target spec `{spec}`"
-  -- Existing file path (e.g. `Main.lean`, `src/Foo/Bar.lean`, `/abs/path/Foo.lean`).
-  -- Try the lexical path under `ws.dir` first so individual symlinked `.lean` files and symlinked
-  -- subdirectories resolve to their own library/module (including non-default libraries and nontrivial `srcDir`)
-  -- rather than being canonicalized away by `resolvePath?`.
-  let rawPath := System.FilePath.mk spec
+/-- Try resolving `pathSpec` as an existing `.lean` source file belonging to a workspace module.
+Tries the lexical path under `ws.dir` first so individual symlinked `.lean` files and symlinked
+subdirectories resolve to their own library/module rather than being canonicalized away by `resolvePath?`. -/
+def resolveFileModule? (ws : Workspace) (pathSpec : String) : IO (Option Lake.Module) := do
+  if pathSpec.isEmpty then
+    return none
+  let rawPath := System.FilePath.mk pathSpec
   let lexPath := (if rawPath.isAbsolute then rawPath else ws.dir / rawPath).normalize
   if (← lexPath.pathExists) && !(← lexPath.isDir) then
     if let some mod := ws.findModuleBySrc? lexPath then
-      return modRow mod
+      return some mod
   -- Only fall back to canonical `resolvePath?` when the lexical path is outside `ws.dir` (e.g. via a symlinked
   -- workspace root), so a symlinked file inside `ws.dir` that belongs to no library is not hijacked to another module.
   if !lexPath.toString.startsWith (ws.dir.toString ++ "/") then
-    if let some path ← resolvePath? spec then
+    if let some path ← resolvePath? pathSpec then
       if !(← path.isDir) then
         if let some mod := ws.findModuleBySrc? path then
-          return modRow mod
-  -- `pkg/target` form when not a file path.
-  match spec.splitOn "/" with
-  | [pkgSpec, targetSpec] =>
-    if let some pkg := (if pkgSpec.isEmpty then some ws.root else ws.findPackageByName? (stringToLegalOrSimpleName pkgSpec)) then
+          return some mod
+  return none
+
+/-- Whether `pathSpec` names an existing non-directory file (relative to `ws.dir` or absolute). -/
+def isExistingFile (ws : Workspace) (pathSpec : String) : IO Bool := do
+  if pathSpec.isEmpty then
+    return false
+  let rawPath := System.FilePath.mk pathSpec
+  let lexPath := (if rawPath.isAbsolute then rawPath else ws.dir / rawPath).normalize
+  if (← lexPath.pathExists) && !(← lexPath.isDir) then
+    return true
+  if !lexPath.toString.startsWith (ws.dir.toString ++ "/") then
+    if let some path ← resolvePath? pathSpec then
+      if !(← path.isDir) then
+        return true
+  return false
+
+/-- Resolve the base target specifier `base` (after stripping any `:facet`) with `facet`. -/
+def resolveTargetBaseSpec (ws : Workspace) (spec base : String) (facet : Name)
+    : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
+  if base.startsWith "+" then
+    let modName := (base.drop 1).toString.toName
+    if let some mod := ws.findTargetModule? modName then
+      return (← resolveModuleFacet ws mod facet)
+    throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
+  if base.startsWith "@" then
+    let rest := (base.drop 1).toString
+    match rest.splitOn "/" with
+    | [pkgSpec] =>
+      let pkg ← resolvePkgSpec ws pkgSpec
+      return (← resolvePkgTarget ws pkg facet)
+    | [pkgSpec, targetSpec] =>
+      let pkg ← resolvePkgSpec ws pkgSpec
       if targetSpec.isEmpty then
-        return (← resolvePkgDefaults pkg)
+        return (← resolvePkgTarget ws pkg facet)
       if targetSpec.startsWith "+" then
         let modName := (targetSpec.drop 1).toString.toName
         if let some mod := pkg.findTargetModule? modName then
-          return modRow mod
+          return (← resolveModuleFacet ws mod facet)
         throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
-      return (← resolveTargetInPkg pkg spec (stringToLegalOrSimpleName targetSpec))
+      return (← resolveTargetInPkg ws pkg spec (stringToLegalOrSimpleName targetSpec) facet)
+    | _ =>
+      throw <| IO.userError s!"invalid target spec `{spec}`"
+  if let some mod ← resolveFileModule? ws base then
+    return (← resolveModuleFacet ws mod facet)
+  -- `pkg/target` form when not a file path.
+  match base.splitOn "/" with
+  | [pkgSpec, targetSpec] =>
+    if let some pkg := (if pkgSpec.isEmpty then some ws.root else ws.findPackageByName? (stringToLegalOrSimpleName pkgSpec)) then
+      if targetSpec.isEmpty then
+        return (← resolvePkgTarget ws pkg facet)
+      if targetSpec.startsWith "+" then
+        let modName := (targetSpec.drop 1).toString.toName
+        if let some mod := pkg.findTargetModule? modName then
+          return (← resolveModuleFacet ws mod facet)
+        throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
+      return (← resolveTargetInPkg ws pkg spec (stringToLegalOrSimpleName targetSpec) facet)
     throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
-  | [_] =>
-    return (← resolveTargetInWs ws spec (stringToLegalOrSimpleName spec))
+  | [single] =>
+    if single.isEmpty then
+      return (← resolvePkgTarget ws ws.root facet)
+    return (← resolveTargetInWs ws spec (stringToLegalOrSimpleName single) facet)
   | _ =>
     throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
+
+/-- Resolve one CLI target spec following `Lake/CLI/Build.lean` (`+Mod`, `.lean` file paths including paths containing
+`:`, `@pkg[/target]`, `pkg/target`, executables, libraries, custom targets, packages, or modules, each with optional
+`:facet`). -/
+def resolveSpec (ws : Workspace) (spec : String)
+    : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
+  -- Check whole-spec file paths first so filenames/directories containing `:` resolve without splitting on `:`.
+  if !spec.startsWith "+" && !spec.startsWith "@" then
+    if let some mod ← resolveFileModule? ws spec then
+      return (← resolveModuleFacet ws mod .anonymous)
+    if spec.contains ':' && (← isExistingFile ws spec) then
+      throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
+  match spec.splitOn ":" with
+  | [base] =>
+    return (← resolveTargetBaseSpec ws spec base .anonymous)
+  | [base, facetStr] =>
+    return (← resolveTargetBaseSpec ws spec base facetStr.toName)
+  | parts =>
+    -- Support `<path-with-colon>:<facet>` when the prefix before the last `:` names a workspace module file.
+    let pathPrefix := String.intercalate ":" parts.dropLast
+    let facetStr := parts.getLast!
+    if !pathPrefix.startsWith "+" && !pathPrefix.startsWith "@" then
+      if let some mod ← resolveFileModule? ws pathPrefix then
+        return (← resolveModuleFacet ws mod facetStr.toName)
+    throw <| IO.userError s!"invalid target specifier '{spec}' (too many ':')"
 
 /-- The Lake targets `specs` (the root package's default targets when there are none), as `lake build` resolves a
 target spec: an executable (its root module, and its file), a library (its modules: roots and globs), a custom Lake
@@ -203,7 +313,7 @@ target spec: an executable (its root module, and its file), a library (its modul
 def resolveTargets (ws : Workspace) (specs : List String)
     : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
   if specs.isEmpty then
-    return (← resolvePkgDefaults ws.root)
+    return (← resolvePkgDefaults ws ws.root)
   let mut rows := #[]
   let mut custom := #[]
   for spec in specs do
