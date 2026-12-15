@@ -15,8 +15,7 @@ meta import LeapRefinement.Host.DerivePagesRel
 # Polymorphic page-cache operation lemmas and `Body.RelOK` expansion bridge
 
 Provides:
-1. `Body.stepsTo_to_eval`, `StepsTo.expand_relOK`, and `SameHistories` bridges connecting
-   realized `Generated` executions to expanded coarse `Body.RelOK` invariants.
+1. `Body.stepsTo_to_eval` connecting realized `StepsTo` runs to `Body.eval`.
 2. Polymorphic `Body` templates for the 7 page-cache `Twin.fineOp` operations and 2 `OnceLock`
    initializers over `k : PageRecordKind` (zero monomorphization hashes), with definitional
    equalities `Twin.fineOp ... = ...Body` and `onceLockInitCode ... = ...Body`.
@@ -52,213 +51,6 @@ theorem Body.stepsTo_to_eval {σ : Signature} {α : Type} (b : Body σ α) :
     change repeatCore b.step f q = ok (v, mid)
     rw [repeatCore]
     simpa [h1, Body.eval] using ih hd
-
-/-- A `StepsTo` from `f` to a `.done` frame is deterministic when consuming the same prefix. -/
-theorem stepsTo_done_unique {σ : Signature} {α : Type} {b : Body σ α} :
-    ∀ {f f₁ f₂ : b.Frame} {pre suf₁ suf₂ : Cursor σ} {v₁ v₂ : α},
-      StepsTo b.step f (pre ++ suf₁) f₁ suf₁ → b.next f₁ = .done v₁ →
-      StepsTo b.step f (pre ++ suf₂) f₂ suf₂ → b.next f₂ = .done v₂ →
-      v₁ = v₂ := by
-  intro f f₁ f₂ pre suf₁ suf₂ v₁ v₂ h₁ hd₁ h₂ hd₂
-  have hev₁ := Body.stepsTo_to_eval b h₁ hd₁
-  have hev₂ := Body.stepsTo_to_eval b h₂ hd₂
-  obtain ⟨p₁, hp₁, he₁⟩ := Body.eval_truncate b hev₁
-  obtain ⟨p₂, hp₂, he₂⟩ := Body.eval_truncate b hev₂
-  have h1 : p₁ = pre := List.append_cancel_right hp₁.symm
-  have h2 : p₂ = pre := List.append_cancel_right hp₂.symm
-  subst h1; subst h2
-  rw [he₁] at he₂
-  exact (Prod.mk.inj (Result.ok_injective he₂)).1
-
-private theorem StepsTo.expand_relOK_aux {σ τ : Signature} {α : Type} {b : Body σ α}
-    {op : (k : σ.Site) → σ.Arg k → Body τ (σ.Reply k)}
-    {A : (k : σ.Site) → σ.Arg k → Prop}
-    {R : (k : σ.Site) → σ.Arg k → σ.Reply k → Prop}
-    {Q : α → Prop}
-    (hrel : Body.RelOK A R Q b)
-    {q_orig : Cursor τ}
-    (hop : ∀ (k : σ.Site) (a : σ.Arg k) (pre_op : Cursor τ) (v : σ.Reply k),
-      (∃ u w, q_orig = u ++ pre_op ++ w) → A k a →
-      (op k a).eval (op k a).entry pre_op = ok (v, []) → R k a v) :
-    ∀ {fr₀ fr : (b.expand op).Frame} {q mid : Cursor τ},
-      StepsTo (b.expand op).step fr₀ q fr mid →
-      q <:+ q_orig →
-      (match fr₀ with
-       | .caller f₀ => Body.ReachesWith R b f₀
-       | .inOp k a res g₀ =>
-           ∃ f₀ q_op, Body.ReachesWith R b f₀ ∧ b.next f₀ = .read k a res ∧
-             q_op <:+ q_orig ∧ StepsTo (op k a).step (op k a).entry q_op g₀ q) →
-      match fr with
-      | .caller f => Body.ReachesWith R b f
-      | .inOp k a res g =>
-          ∃ f₀ q_op, Body.ReachesWith R b f₀ ∧ b.next f₀ = .read k a res ∧
-            q_op <:+ q_orig ∧ StepsTo (op k a).step (op k a).entry q_op g mid := by
-  intro fr₀ fr q mid h
-  induction h with
-  | refl _ _ =>
-    intro _ hinv; exact hinv
-  | @step fr₀ fr₁ fr q q₁ mid hs _ ih =>
-    intro hq_suf hinv
-    have hq₁_suf : q₁ <:+ q_orig := (Body.step_suffix (b.expand op) _ hs).trans hq_suf
-    cases fr₀ with
-    | caller f₀ =>
-      unfold Body.step at hs
-      simp only [Body.expand] at hs
-      cases hn : b.next f₀ with
-      | reduce f' =>
-        simp only [hn, pureCore] at hs
-        obtain ⟨hfr, rfl⟩ := Prod.mk.inj (Result.ok_injective hs)
-        cases Sum.inr.inj hfr
-        exact ih hq₁_suf (Body.ReachesWith.reduce hinv hn)
-      | read k a res =>
-        simp only [hn, pureCore] at hs
-        obtain ⟨hfr, rfl⟩ := Prod.mk.inj (Result.ok_injective hs)
-        cases Sum.inr.inj hfr
-        exact ih hq₁_suf ⟨f₀, q, hinv, hn, hq_suf, .refl _ _⟩
-      | done _ => simp [hn, pureCore] at hs
-      | fail _ => simp [hn] at hs
-      | diverge => simp [hn] at hs
-      | unwind _ => simp [hn] at hs
-      | abort _ => simp [hn] at hs
-    | inOp k a res g₀ =>
-      obtain ⟨f₀, q_op, hf₀, hread, hqop_suf, hst⟩ := hinv
-      unfold Body.step at hs
-      simp only [Body.expand] at hs
-      cases hn : (op k a).next g₀ with
-      | reduce g' =>
-        simp only [hn, pureCore] at hs
-        obtain ⟨hfr, rfl⟩ := Prod.mk.inj (Result.ok_injective hs)
-        cases Sum.inr.inj hfr
-        exact ih hq₁_suf ⟨f₀, q_op, hf₀, hread, hqop_suf,
-          hst.trans (.step (by simp [Body.step, hn, pureCore]) (.refl _ _))⟩
-      | read k' a' res' =>
-        simp only [hn, bindCore] at hs
-        obtain ⟨⟨v, r'⟩, htr, hpc⟩ := bind_eq_ok hs
-        obtain ⟨hfr, rfl⟩ := Prod.mk.inj (Result.ok_injective hpc)
-        cases Sum.inr.inj hfr
-        exact ih hq₁_suf ⟨f₀, q_op, hf₀, hread, hqop_suf,
-          hst.trans (.step (by simp [Body.step, hn, bindCore, htr, pureCore]) (.refl _ _))⟩
-      | done v =>
-        simp only [hn, pureCore] at hs
-        obtain ⟨hfr, rfl⟩ := Prod.mk.inj (Result.ok_injective hs)
-        cases Sum.inr.inj hfr
-        have hev_full := Body.stepsTo_to_eval (op k a) hst hn
-        obtain ⟨pre_op, hqop_eq, hev_pre⟩ := Body.eval_truncate (op k a) hev_full
-        obtain ⟨u, hu⟩ := hqop_suf
-        have hslice : ∃ u w, q_orig = u ++ pre_op ++ w :=
-          ⟨u, q, by rw [← hu, hqop_eq, List.append_assoc]⟩
-        have hA : A k a := hrel.1 f₀ k a res hf₀ hread
-        have hR : R k a v := hop k a pre_op v hslice hA hev_pre
-        exact ih hq₁_suf (Body.ReachesWith.read hf₀ hread hR)
-      | fail _ => simp [hn] at hs
-      | diverge => simp [hn] at hs
-      | unwind _ => simp [hn] at hs
-      | abort _ => simp [hn] at hs
-
-/-- Connecting `Body.RelOK A R Q b` with any realized execution `StepsTo (b.expand op).step` from
-entry: every `.caller` frame satisfies `Body.ReachesWith R b f`, and every `.inOp k a res g`
-frame satisfies `A k a` with a realized sub-execution `StepsTo (op k a).step` on a suffix of `q`. -/
-theorem StepsTo.expand_relOK {σ τ : Signature} {α : Type} {b : Body σ α}
-    {op : (k : σ.Site) → σ.Arg k → Body τ (σ.Reply k)}
-    {A : (k : σ.Site) → σ.Arg k → Prop}
-    {R : (k : σ.Site) → σ.Arg k → σ.Reply k → Prop}
-    {Q : α → Prop}
-    (hrel : Body.RelOK A R Q b)
-    {q mid : Cursor τ} {fr : (b.expand op).Frame}
-    (hop : ∀ (k : σ.Site) (a : σ.Arg k) (pre_op : Cursor τ) (v : σ.Reply k),
-      (∃ u w, q = u ++ pre_op ++ w) → A k a →
-      (op k a).eval (op k a).entry pre_op = ok (v, []) → R k a v)
-    (h : StepsTo (b.expand op).step (.caller b.entry) q fr mid) :
-    match fr with
-    | .caller f => Body.ReachesWith R b f
-    | .inOp k a _ g =>
-        A k a ∧ ∃ q_op, q_op <:+ q ∧ StepsTo (op k a).step (op k a).entry q_op g mid := by
-  have haux := StepsTo.expand_relOK_aux hrel hop h (List.suffix_refl q) .entry
-  cases fr with
-  | caller f => exact haux
-  | inOp k a res g =>
-    obtain ⟨f₀, q_op, hf₀, hread, hsuf, hst⟩ := haux
-    exact ⟨hrel.1 f₀ k a res hf₀ hread, q_op, hsuf, hst⟩
-
-/-- Transport a `BodyPrefix` ending at a `.read` along `Body.SameHistories` into a `StepsTo` on
-the target body. -/
-theorem sameHistories_prefix_read {α : Type} {b b' : Body Generated.signature α}
-    (hsame : Body.SameHistories b b')
-    {evs : List BindEvent} {f : b.Frame} {k : Generated.Site} {a : Generated.Arg k} {res}
-    (hpref : BodyPrefix b (.running b.entry) evs (.running f))
-    (hread : b.next f = .read k a res) :
-    ∃ g res', StepsTo b'.step b'.entry (evs.filterMap BindEvent.reply) g [] ∧
-      b'.next g = .read k a res' := by
-  have hsh : b.Shows evs (.read k a) :=
-    ⟨f, hpref, .inl ⟨0, f, .refl f, by simp [hread, Next.shown]⟩⟩
-  obtain ⟨f', hpf', hrest⟩ := (hsame evs (.read k a)).mp hsh
-  rcases hrest with ⟨n, g, hred, hshown⟩ | ⟨hne, -⟩
-  · cases hgn : b'.next g with
-    | read k' a' res' =>
-      simp only [hgn, Next.shown, Option.some.injEq] at hshown
-      cases hshown
-      have htot : BodyPrefix b' (.running b'.entry) evs (.running g) :=
-        (hpf'.append hred.toPrefix).congr_events (by simp)
-      have hst := BodyPrefix.to_stepsTo htot []
-      simp only [CursorState.frame, List.append_nil] at hst
-      exact ⟨g, res', hst, hgn⟩
-    | _ => simp [hgn, Next.shown] at hshown
-  · cases hne
-
-/-- Transport a `FinishedFrom` along `Body.SameHistories` into `b'.eval = ok (v, [])`. -/
-theorem sameHistories_finished_eval {α : Type} {b b' : Body Generated.signature α}
-    (hsame : Body.SameHistories b b')
-    {evs : List BindEvent} {s : CursorState b.Frame} {v : α}
-    (hpref : BodyPrefix b (.running b.entry) evs s)
-    (hfin : FinishedFrom b s [] v) :
-    b'.eval b'.entry (evs.filterMap BindEvent.reply) = ok (v, []) := by
-  obtain ⟨f, hpf2, hd⟩ := hfin
-  have hfin_b : b.finished evs v :=
-    ⟨f, (hpref.append hpf2).congr_events (by simp), hd⟩
-  obtain ⟨g, hpf', hdg⟩ := hsame.finished_iff.mp hfin_b
-  have hst := BodyPrefix.to_stepsTo hpf' []
-  simp only [CursorState.frame, List.append_nil] at hst
-  exact Body.stepsTo_to_eval b' hst hdg
-
-/-- Any `.read` frame of `b.expand op` is an `.inOp` frame reading the same site inside `op`. -/
-theorem expand_next_read {σ τ : Signature} {α : Type} {b : Body σ α}
-    {op : (k : σ.Site) → σ.Arg k → Body τ (σ.Reply k)}
-    {fr : (b.expand op).Frame} {k' : τ.Site} {a' : τ.Arg k'} {res'}
-    (h : (b.expand op).next fr = .read k' a' res') :
-    ∃ (k : σ.Site) (a : σ.Arg k) (res : σ.Reply k → b.Frame) (g : (op k a).Frame)
-      (res_g : τ.Reply k' → (op k a).Frame),
-      fr = .inOp k a res g ∧ (op k a).next g = .read k' a' res_g := by
-  cases fr with
-  | caller f =>
-    simp only [Body.expand] at h
-    cases hn : b.next f <;> simp [hn] at h
-  | inOp k a res g =>
-    simp only [Body.expand] at h
-    cases hn : (op k a).next g with
-    | read k1 a1 r1 =>
-      simp only [hn] at h
-      cases h
-      exact ⟨k, a, res, g, r1, rfl, hn⟩
-    | _ => simp [hn] at h
-
-/-- Any `.done v` frame of `b.expand op` is a `.caller f` frame with `b.next f = .done v`. -/
-theorem expand_next_done {σ τ : Signature} {α : Type} {b : Body σ α}
-    {op : (k : σ.Site) → σ.Arg k → Body τ (σ.Reply k)}
-    {fr : (b.expand op).Frame} {v : α}
-    (h : (b.expand op).next fr = .done v) :
-    ∃ f, fr = .caller f ∧ b.next f = .done v := by
-  cases fr with
-  | caller f =>
-    simp only [Body.expand] at h
-    cases hn : b.next f with
-    | done v' =>
-      simp only [hn] at h
-      cases h
-      exact ⟨f, rfl, hn⟩
-    | _ => simp [hn] at h
-  | inOp k a res g =>
-    simp only [Body.expand] at h
-    cases hn : (op k a).next g <;> simp [hn] at h
 
 /-! ### 2. Polymorphic templates for page-cache, `catchWorker`, and `arcGetMut` fine bodies -/
 
@@ -306,12 +98,6 @@ theorem twin_fineOp_catchWorker_recheck_eq (s : parse.RecheckState)
     (o : parse.Progress) (f : Unit) :
     Twin.fineOp (.catchWorker .recheck) (s, o, f) =
       Body.read (σ := Generated.signature) .catchWorker_parse_Input_recheck_0 (s, o, f) := rfl
-
-theorem twin_fineOp_arcGetMut_eval (k : PureArcKind) (a : PureSite.Arg (.arcGetMut k))
-    {q rest : Cursor Generated.signature} {r : PureSite.Reply (.arcGetMut k)}
-    (h : (Twin.fineOp (.arcGetMut k) a).eval (Twin.fineOp (.arcGetMut k) a).entry q = ok (r, rest)) :
-    ∃ t, q = ⟨.exclusive (pureArcOpening k), (by cases k <;> exact a), (by cases k <;> exact r), t⟩ :: rest := by
-  cases k <;> exact FinePages.gread_ok h
 
 /-- Shared `OnceLock::new` collection loop used by `pagesNew`, `pagesRenewed`, and
 `onceLockInitCode k .super`. -/
@@ -1166,24 +952,6 @@ theorem stagedDrop_noTrackedPageSite (path : std.path.PathBuf) :
     (stagedDropEntryCode (A := sessionABI) path).body.ReadsWithin
       (fun s => isTrackedPageSite s = false) := by
   reads_within
-
-theorem nonBodySite_readsOnly {A : ABI} (k : Generated.Site) (a : Generated.Arg k)
-    (hk : bodySite k = false) :
-    (siteEntryCode (A := A) k a).body.ReadsWithin (fun s => s = k) := by
-  cases k with
-  | localKeyGet =>
-    intro f k' a' res _ hn
-    cases f with
-    | false =>
-      simp only [siteEntryCode, leafEntryCode, Bool.false_eq_true, ↓reduceIte] at hn
-      cases hn
-      rfl
-    | true => simp [siteEntryCode, leafEntryCode] at hn
-  | atomicUpdate | catchWorker_parse_worker_entry_0 | catchWorker_parse_worker_entry_1
-  | catchWorker_parse_Input_recheck_0 | onceLockGetOrInit _ _ => cases hk
-  | _ =>
-    intro f k' a' res _ hn
-    exact absurd hn (by cases f; simp [siteEntryCode, primitiveEntryCode])
 
 theorem atomicUpdate_noTrackedPageSite {A : ABI} (a : Generated.Arg .atomicUpdate) :
     (siteEntryCode (A := A) .atomicUpdate a).body.ReadsWithin
@@ -2155,45 +1923,6 @@ private theorem decodePageLoopM_tailRec (k : PageRecordKind) (p) :
 private theorem result_div_ne_ok {α : Type} {v : α} (h : (Result.div : Result α) = ok v) : False := by
   simp at h
 
-private theorem StepsTo.reaches {σ : Signature} {α : Type} {b : Body σ α} :
-    ∀ {f g : b.Frame} {q mid : Cursor σ},
-      b.Reaches f → StepsTo b.step f q g mid → b.Reaches g := by
-  intro f g q mid hr h
-  induction h with
-  | refl _ _ => exact hr
-  | @step f f₁ g q q₁ mid hs _ ih =>
-    unfold Body.step at hs
-    cases hnf : b.next f with
-    | reduce next =>
-      rw [hnf] at hs
-      simp only [pureCore] at hs
-      obtain ⟨hsum, _⟩ := Prod.mk.inj (Result.ok_injective hs)
-      cases Sum.inr.inj hsum
-      exact ih (Body.Reaches.reduce hr hnf)
-    | read k a res =>
-      rw [hnf] at hs
-      obtain ⟨⟨v, q'⟩, _, hok⟩ := bind_eq_ok hs
-      simp only [pureCore] at hok
-      obtain ⟨hsum, _⟩ := Prod.mk.inj (Result.ok_injective hok)
-      cases Sum.inr.inj hsum
-      exact ih (Body.Reaches.read v hr hnf)
-    | done _ =>
-      rw [hnf] at hs
-      simp only [pureCore] at hs
-      obtain ⟨hsum, _⟩ := Prod.mk.inj (Result.ok_injective hs)
-      cases hsum
-    | fail _ => rw [hnf] at hs; exact (result_fail_ne_ok hs).elim
-    | unwind _ => rw [hnf] at hs; exact (result_fail_ne_ok hs).elim
-    | abort _ => rw [hnf] at hs; exact (result_fail_ne_ok hs).elim
-    | diverge => rw [hnf] at hs; exact (result_div_ne_ok hs).elim
-
-private theorem stepsTo_readsWithin {σ : Signature} {α : Type} {P : σ.Site → Prop} {b : Body σ α}
-    (hrw : b.ReadsWithin P) {f : b.Frame} {q mid : Cursor σ}
-    {site : σ.Site} {arg : σ.Arg site} {res}
-    (h : StepsTo b.step b.entry q f mid) (hr : b.next f = .read site arg res) :
-    P site :=
-  hrw f site arg res (StepsTo.reaches .entry h) hr
-
 private theorem StepsTo.eq_cursor_of_noRead {σ : Signature} {α : Type} {b : Body σ α}
     (hrw : b.ReadsWithin (fun _ => False)) :
     ∀ {f g : b.Frame} {q mid : Cursor σ},
@@ -2211,54 +1940,6 @@ private theorem StepsTo.eq_cursor_of_noRead {σ : Signature} {α : Type} {b : Bo
       cases Sum.inr.inj hsum
       exact hq.trans (ih (Body.Reaches.reduce hr hnf))
     | read k a res => exact (hrw f k a res hr hnf).elim
-    | done _ =>
-      rw [hnf] at hs
-      simp only [pureCore] at hs
-      obtain ⟨hsum, _⟩ := Prod.mk.inj (Result.ok_injective hs)
-      cases hsum
-    | fail _ => rw [hnf] at hs; exact (result_fail_ne_ok hs).elim
-    | unwind _ => rw [hnf] at hs; exact (result_fail_ne_ok hs).elim
-    | abort _ => rw [hnf] at hs; exact (result_fail_ne_ok hs).elim
-    | diverge => rw [hnf] at hs; exact (result_div_ne_ok hs).elim
-
-private theorem StepsTo.suffix {σ : Signature} {α : Type} {b : Body σ α} :
-    ∀ {f g : b.Frame} {q mid : Cursor σ},
-      StepsTo b.step f q g mid → mid <:+ q := by
-  intro f g q mid h
-  induction h with
-  | refl _ _ => exact List.suffix_refl _
-  | @step f f₁ g q q₁ mid hs _ ih =>
-    unfold Body.step at hs
-    cases hnf : b.next f with
-    | reduce _ =>
-      rw [hnf] at hs
-      simp only [pureCore] at hs
-      obtain ⟨_, hq⟩ := Prod.mk.inj (Result.ok_injective hs)
-      exact hq ▸ ih
-    | read k a res =>
-      rw [hnf] at hs
-      obtain ⟨⟨v, q'⟩, htk, hok⟩ := bind_eq_ok hs
-      simp only [pureCore] at hok
-      obtain ⟨_, hq⟩ := Prod.mk.inj (Result.ok_injective hok)
-      subst hq
-      unfold takeReply at htk
-      cases q with
-      | nil => exact (result_fail_ne_ok htk).elim
-      | cons e qs =>
-        cases e with
-        | mk k' a' v' t' =>
-          dsimp only at htk
-          by_cases hkeq : k' = k
-          · subst hkeq
-            simp only [↓reduceDIte] at htk
-            by_cases haeq : a' = a
-            · subst haeq
-              simp only [↓reduceIte] at htk
-              obtain ⟨_, hq'⟩ := Prod.mk.inj (Result.ok_injective htk)
-              subst hq'
-              exact ih.trans (List.suffix_cons _ qs)
-            · simp only [haeq, ↓reduceIte] at htk; exact (result_fail_ne_ok htk).elim
-          · simp only [hkeq, ↓reduceDIte] at htk; exact (result_fail_ne_ok htk).elim
     | done _ =>
       rw [hnf] at hs
       simp only [pureCore] at hs
@@ -2512,7 +2193,7 @@ private theorem decodePageBranch_noRead (k : PageRecordKind) (c : storage.page_c
     cases isPureDecodeLoop k with
     | true => exact .lift _
     | false => exact decodePageLoopM_noRead k _ _ _
-  exact stepsTo_readsWithin hrw h hr
+  exact StepsTo.readsWithin hrw h hr
 
 private theorem body_bind_inl_read {σ : Signature} {α β : Type}
     {m : Body σ α} {g : α → Body σ β} {f : m.Frame}
@@ -3544,7 +3225,7 @@ theorem pagesTrim_stepsTo_unlock (tags : PageTags) (k : PageRecordKind)
             .bind (.block (fun _ p0 => trimLoop0M_readsWithin k p0) () _) fun _ =>
               .bind (.lift _) fun _ =>
                 .block (fun _ p1 => trimLoop1M_readsWithin k p1) () _
-          have hs := stepsTo_readsWithin hrw_both hfL hrL
+          have hs := StepsTo.readsWithin hrw_both hfL hrL
           rcases hs with h | h | h <;> cases h
         · obtain ⟨_, hrU⟩ := body_bind_inr_read hrf3
           obtain ⟨a0, q3, hev0, hev1⟩ := gbind_ok hevL

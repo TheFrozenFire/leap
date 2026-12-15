@@ -4,13 +4,12 @@ public import LeapRefinement.Host.PageCacheReplies
 public import LeapRefinement.Host.Concurrent
 
 /-!
-# Session ABI instantiation of `PagesABI` and `session_pagesGet_replyOK`
+# Session-call `PagesRel` components for M6 (`SessionPagesABI`)
 
-Instantiates `Leap.Host.PageCacheReplies.PagesABI` for `sessionABI` / `sessionPublicOps` /
-`sessionEntryCode` using `TwinPagesRel` and `EntrySameHistories.sessionEntry_sameHistories`,
-discharging the session-surface `.pagesGet` reply rule with zero new premises and exporting the
-per-call `sessionArgsOK`, `sessionRetOK`, and `sessionEntry_relOK` lemmas for direct reuse in
-`m6PagesABI`.
+Exports the per-call argument predicate (`sessionArgsOK`), return predicate (`sessionRetOK`),
+and coarse `Body.RelOK` preservation (`sessionEntry_relOK`) over `sessionABI` for direct reuse
+by the M6 `PagesABI` instance in `Layered.Host.M6Refinement`. Session-surface exclusion of
+page-cache creation remains separate via `EntryReadsWithin.noSuperAlloc` (§8.1).
 -/
 
 @[expose] public section
@@ -20,18 +19,6 @@ namespace Leap.Host.SessionPagesABI
 open Aeneas Aeneas.Std Result Kernel
 open Leap.Statement Leap.EndStatement Leap.Host Leap.Host.Generated Leap.Host.Occurrence
 open Leap.Host.PagesRel Leap.Host.PageCacheReplies
-
-/-- Every live `parse.Input` handle stored in `HostState` satisfies `InputOK P`. -/
-def sessionHostStateOK (P : PagesPred) (st : HostState) : Prop :=
-  ∀ iid inp, st.inputs iid = some inp → InputOK P inp
-
-theorem sessionHostStateOK_empty (P : PagesPred) : sessionHostStateOK P HostState.empty := by
-  intro iid inp h
-  cases h
-
-theorem sessionHostStateOK_mono {P Q : PagesPred} (h : PagesPred.Le P Q) {st : HostState}
-    (hs : sessionHostStateOK P st) : sessionHostStateOK Q st :=
-  fun iid inp hi => InputOK.mono h (hs iid inp hi)
 
 /-- Per-call argument validity for `sessionABI`: every input operand carries `InputOK P`. -/
 def sessionArgsOK (P : PagesPred) : (c : Call) → SessionArgs c → Prop
@@ -183,172 +170,5 @@ theorem sessionEntry_relOK (P : PagesPred) (c : Call) (args : SessionArgs c)
         (Leap.Host.PagesRel.Body.Kernel.parse.views.Input.display_name P args ha n)
   | takeRelease _ =>
     exact Body.RelOK.lift (fun _ hv => takeLargeCheckingRelease_inputOK ha hv)
-
-private theorem setKey_inputs_ok {P : PagesPred} {st : HostState}
-    (hs : sessionHostStateOK P st) {iid : InputId} {inp : parse.Input} (hi : InputOK P inp) :
-    ∀ j x, setKey st.inputs iid (some inp) j = some x → InputOK P x := by
-  intro j x hj
-  unfold setKey at hj
-  by_cases hje : j = iid
-  · simp only [hje, ↓reduceIte] at hj; cases Option.some.inj hj; exact hi
-  · simp only [hje, ↓reduceIte] at hj; exact hs j x hj
-
-private theorem setKey_inputs_none_ok {P : PagesPred} {st : HostState}
-    (hs : sessionHostStateOK P st) {iid : InputId} :
-    ∀ j x, setKey st.inputs iid none j = some x → InputOK P x := by
-  intro j x hj
-  unfold setKey at hj
-  by_cases hje : j = iid
-  · simp only [hje, ↓reduceIte] at hj; cases hj
-  · simp only [hje, ↓reduceIte] at hj; exact hs j x hj
-
-theorem sessionEnter_ok (P : PagesPred) {st : HostState} {c : Call} {args : SessionArgs c}
-    (hs : sessionHostStateOK P st) (hat : sessionArgsAt st c = some args) :
-    sessionArgsOK P c args := by
-  cases c with
-  | newInput _ => trivial
-  | strName iid _ s =>
-    simp only [sessionArgsAt, Option.bind_eq_bind, Option.bind_eq_some_iff] at hat
-    obtain ⟨x, hx, hsub⟩ := hat
-    split at hsub
-    · cases Option.some.inj hsub; exact hs iid x hx
-    · cases hsub
-  | whnfUnder iid ps _ _ | inferUnder iid ps _ _ | defEqUnder iid ps _ _ _ =>
-    simp only [sessionArgsAt, Option.bind_eq_bind, Option.bind_eq_some_iff] at hat
-    obtain ⟨x, hx, hsub⟩ := hat
-    split at hsub
-    · cases Option.some.inj hsub; exact hs iid x hx
-    · cases hsub
-  | commitCp iid _ | rollbackCp iid _ =>
-    simp only [sessionArgsAt, Option.bind_eq_bind, Option.bind_eq_some_iff] at hat
-    obtain ⟨x, hx, _, _, hpair⟩ := hat
-    cases Option.some.inj hpair
-    exact hs iid x hx
-  | numName iid _ _ | level iid _ | node iid _ | declare iid _ | flush iid
-  | checkpoint iid | releaseMem iid | inspect iid _ | viewOp iid _ | takeRelease iid =>
-    exact hs iid args hat
-
-theorem sessionLeave_ok (P : PagesPred) {st st' : HostState} {c : Call} {args : SessionArgs c}
-    {ret : CallReturn c} {out : SessionWriteback c args ret}
-    (hs : sessionHostStateOK P st)
-    (hret : sessionRetOK P c args ((sessionEntryCode c args).pack ⟨ret, out⟩))
-    (hlv : sessionLeaveState st c args ret out = some st') :
-    sessionHostStateOK P st' := by
-  cases c with
-  | newInput _ =>
-    dsimp only [sessionLeaveState] at hlv
-    split at hlv
-    · cases Option.some.inj hlv
-      exact setKey_inputs_ok hs hret
-    · cases hlv
-  | inspect _ _ =>
-    cases Option.some.inj hlv; exact hs
-  | checkpoint iid =>
-    cases ret with
-    | Ok tid =>
-      rcases out with ⟨inp', raw⟩
-      cases raw with
-      | Ok cp =>
-        dsimp only [sessionLeaveState] at hlv
-        split at hlv
-        · cases Option.some.inj hlv
-          exact setKey_inputs_ok hs hret
-        · cases hlv
-      | Err _ => cases hlv
-    | Err e₁ =>
-      rcases out with ⟨inp', raw⟩
-      cases raw with
-      | Ok _ => cases hlv
-      | Err e₂ =>
-        dsimp only [sessionLeaveState] at hlv
-        split at hlv
-        · cases Option.some.inj hlv
-          exact setKey_inputs_ok hs hret
-        · cases hlv
-  | commitCp iid tid =>
-    cases ret with
-    | Ok u =>
-      cases u
-      dsimp only [sessionLeaveState] at hlv
-      split at hlv
-      · split at hlv
-        · cases Option.some.inj hlv
-          exact setKey_inputs_ok hs hret
-        · cases hlv
-      · cases hlv
-    | Err _ =>
-      cases Option.some.inj hlv
-      exact setKey_inputs_ok hs hret
-  | rollbackCp iid tid =>
-    cases ret with
-    | Ok u =>
-      cases u
-      dsimp only [sessionLeaveState] at hlv
-      split at hlv
-      · split at hlv
-        · cases Option.some.inj hlv
-          exact setKey_inputs_ok hs hret
-        · cases hlv
-      · cases hlv
-    | Err _ =>
-      cases Option.some.inj hlv
-      exact setKey_inputs_ok hs hret
-  | viewOp iid op =>
-    cases op with
-    | declarationName _ | displayName _ =>
-      cases Option.some.inj hlv
-      exact setKey_inputs_ok hs hret
-  | strName _ _ _ | numName _ _ _ | level _ _ | node _ _ | declare _ _ | flush _
-  | whnfUnder _ _ _ _ | inferUnder _ _ _ _ | defEqUnder _ _ _ _ _ | releaseMem _ | takeRelease _ =>
-    cases Option.some.inj hlv
-    exact setKey_inputs_ok hs hret
-
-theorem sessionDrop_ok (P : PagesPred) {st st' : HostState} {d : SessionDrop}
-    (hs : sessionHostStateOK P st) (hd : sessionDropState st d = some st') :
-    sessionHostStateOK P st' := by
-  cases d with
-  | input iid =>
-    cases Option.some.inj hd
-    exact setKey_inputs_none_ok hs
-  | token _ =>
-    cases Option.some.inj hd
-    exact hs
-
-/-- Concrete `PagesABI` instance for `sessionABI` / `sessionPublicOps` / `sessionEntryCode`. -/
-noncomputable def sessionPagesABI (p : Nat) :
-    PagesABI sessionABI p (sessionPublicOps p) sessionEntryCode where
-  StateOK := sessionHostStateOK
-  stateOK_mono := fun h hs => sessionHostStateOK_mono h hs
-  ArgsOK := sessionArgsOK
-  argsOK_mono := fun h ha => sessionArgsOK_mono h ha
-  RetOK := sessionRetOK
-  coarseBody c args := (coarseEntry c args).body
-  sameHistories c args := sessionEntry_sameHistories c args
-  relOK P c args ha := sessionEntry_relOK P c args ha
-  enter_ok P _ _ _ c args s t hs hent := by
-    dsimp only [sessionPublicOps] at hent
-    split at hent
-    · rename_i hat
-      cases Option.some.inj hent
-      exact ⟨hs, sessionEnter_ok P hs hat⟩
-    · cases hent
-  leave_ok P _ _ c args ret out s t hs _ hret hlv :=
-    sessionLeave_ok P hs hret hlv
-  drop_ok P _ _ d s t hs hd :=
-    sessionDrop_ok P hs hd
-
-/-- Session-surface `.pagesGet` reply rule: any realized `.pagesGet k` fine run along any
-activation of a `ConcurrentRuntime` obeys `ReplyOK pureClosures`. -/
-theorem session_pagesGet_replyOK (r : ConcurrentRuntime) {p_start p_end : Nat}
-    {owner : Activation r.p} {k : PageRecordKind}
-    {arg : PureSite.Arg (.pagesGet k)} {reply : PureSite.Reply (.pagesGet k)} {tk : Nat}
-    {pre_op : Cursor Generated.signature}
-    (hcur : cursorFor owner (r.log.take p_end) = cursorFor owner (r.log.take p_start) ++ pre_op)
-    (hrun : (Twin.fineOp (.pagesGet k) arg).eval (Twin.fineOp (.pagesGet k) arg).entry pre_op =
-      .ok (reply, List.nil))
-    (own : Option InputId) (rs : ReplyState) :
-    ReplyOK pureClosures own rs ⟨.pagesGet k, arg, reply, tk⟩ rs :=
-  pagesGet_replyOK_of_replay (sessionPagesABI r.p) r.start
-    (sessionHostStateOK_empty (PagesValid PageTags.empty)) r.pinned r.replay hcur hrun own rs
 
 end Leap.Host.SessionPagesABI

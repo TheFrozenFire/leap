@@ -1144,44 +1144,6 @@ theorem PageCellsInv.step_mutexUnlock_residents {p : Nat} {tags : PageTags} {s t
       · exact hh_eq ▸ hs.heapMsgs
     · cases hrel
 
-/-- Unwinding a non-`.residents` mutex preserves `PageCellsInv`. -/
-theorem PageCellsInv.step_unwindMutex_other {p : Nat} {tags : PageTags} {s t : CellState p}
-    {m : MutexKind} (hm_not : ∀ k, m ≠ .residents k)
-    {cellId : Nat} {val : m.Value} {lane : ResourceId p .lane} {ticket : ResourceId p .invocation}
-    {pos : Nat}
-    (hs : PageCellsInv tags s)
-    (heff : ∃ cell cell', s.stdMutexes.entries m cellId = some cell ∧
-      cell.release (lane, ticket) pos true val = some cell' ∧
-      t = { s with draws := t.draws, stdMutexes := s.stdMutexes.set m cellId (some cell') }) :
-    PageCellsInv tags t := by
-  obtain ⟨cell, cell', _, _, ht⟩ := heff
-  have hm_eq : t.stdMutexes = s.stdMutexes.set m cellId (some cell') := by rw [ht]
-  have ho_eq : t.onceLocks = s.onceLocks := by rw [ht]
-  have hh_eq : t.heap = s.heap := by rw [ht]
-  have hne : ∀ k, MutexKind.residents k ≠ m := fun k h => hm_not k h.symm
-  constructor
-  · exact (by rw [hm_eq]; rfl : t.stdMutexes.nextId = s.stdMutexes.nextId) ▸ hs.resFresh
-  · exact ho_eq ▸ hs.superFresh
-  · exact ho_eq ▸ hs.pageFresh
-  · intro k id hid
-    rw [hm_eq] at hid ⊢
-    rw [StdMutexState.set_entries_ne (.inl (hne k))]
-    exact hs.resEntryFresh k id hid
-  · exact ho_eq ▸ hs.olEntryFresh
-  · intro k id c' h'
-    rw [hm_eq] at h'
-    rw [StdMutexState.set_entries_ne (.inl (hne k))] at h'
-    exact hs.resAlloc k id c' h'
-  · intro k id c' img' h' hpois htag
-    rw [hm_eq] at h'
-    rw [StdMutexState.set_entries_ne (.inl (hne k))] at h'
-    exact hs.resInv k id c' img' h' hpois htag
-  · exact ho_eq ▸ hs.superAlloc
-  · exact ho_eq ▸ hs.superInv
-  · exact ho_eq ▸ hs.pageAlloc
-  · exact ho_eq ▸ hs.pageInv
-  · exact hh_eq ▸ hs.heapMsgs
-
 /-- Every live `.residents` mutex holder was acquired with `onEntry = false`, so `.unwindMutex`
 poisons it unconditionally. -/
 def ResidentsHolderNormal {p : Nat} (s : CellState p) : Prop :=

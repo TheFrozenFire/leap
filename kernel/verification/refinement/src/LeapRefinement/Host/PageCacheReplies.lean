@@ -19,7 +19,7 @@ Proves that along any ABI-polymorphic `BoundaryReplay` starting from `ProcessSta
 `ReplyOK pureClosures own s ⟨.pagesGet k, arg, reply, tk⟩ s`, with no new premises.
 
 Structure:
-1. Determinism of `Body.step`, `StepsTo`, and `RealizedBy` prefixes, plus `BodyPrefix.stepsTo`,
+1. Determinism of `Body.step`, `StepsTo`, and `RealizedBy` prefixes, plus `BodyPrefix.to_stepsTo`,
    `StepsTo.to_bodyPrefix`, and `SameHistories` bridges.
 2. Fine cursor contracts (`ReplyPageOK`, `CursorPageOK`), allocation tag consistency
    (`ExpandAllocAt`, `ExpandAllocOK`, `ThreadAllocOK`, `SuperInitAllocOK`), `fineOp_eval_R_coarse`,
@@ -37,29 +37,12 @@ open Leap.Host.PagesRel Leap.EndStatement Leap.Statement
 
 namespace Leap.Host.PageCacheReplies
 
-/-! ### 1. Determinism, `BodyPrefix.stepsTo`, and `SameHistories` bridges -/
+/-! ### 1. Determinism, `BodyPrefix.to_stepsTo`, and `SameHistories` bridges -/
 
 private theorem body_step_reduce {σ : Signature} {α : Type} {b : Body σ α}
     {f g : b.Frame} (hn : b.next f = .reduce g) {q : Cursor σ} :
     b.step f q = ok (.inr g, q) := by
   simp [Body.step, hn, pureCore]
-
-theorem BodyPrefix.stepsTo {α : Type} {b : Body Generated.signature α}
-    {i j : CursorState b.Frame} {events : List BindEvent}
-    (h : BodyPrefix b i events j) (suffix : Cursor Generated.signature) :
-    StepsTo b.step i.frame (events.filterMap BindEvent.reply ++ suffix) j.frame suffix := by
-  induction h with
-  | stop => exact .refl _ _
-  | @reduce f g xs final atBind tail ih =>
-    exact .step (body_step_reduce atBind) ih
-  | enter _ _ ih => exact ih
-  | @leave f k a resume t v xs final atBind tail ih =>
-    let rest := xs.filterMap BindEvent.reply ++ suffix
-    have hread : takeReply (σ := Generated.signature) k a (⟨k, a, v, t⟩ :: rest) = ok (v, rest) :=
-      (takeReply_ok_iff ..).2 ⟨t, rfl⟩
-    have hst : b.step f (⟨k, a, v, t⟩ :: rest) = ok (.inr (resume v), rest) := by
-      simp [Body.step, atBind, bindCore, hread, pureCore]
-    exact .step hst ih
 
 private theorem body_step_read_inv {σ : Signature} {α : Type} {b : Body σ α}
     {f f₁ : b.Frame} {k : σ.Site} {a : σ.Arg k} {res} {q q₁ : Cursor σ}
@@ -139,7 +122,7 @@ theorem Body.SameHistories.stepsTo_read {α : Type} {b b' : Body Generated.signa
       cases hsh
       have hpf : BodyPrefix b' (.running b'.entry) evs (.running g') :=
         (hp'.append hred.toPrefix).congr_events (by simp)
-      have hst := BodyPrefix.stepsTo hpf []
+      have hst := BodyPrefix.to_stepsTo hpf []
       simp only [List.append_nil] at hst
       exact ⟨g', r', hst, hnx⟩
     | _ => simp [hnx, Next.shown] at hsh
@@ -161,7 +144,7 @@ theorem Body.SameHistories.finished_eval_eq {α : Type} {b b' : Body Generated.s
     (hfin : b.finished evs v) :
     b'.eval b'.entry (evs.filterMap BindEvent.reply) = ok (v, []) := by
   obtain ⟨f', hp', hdn'⟩ := (hsame.finished_iff).mp hfin
-  have hst' := BodyPrefix.stepsTo hp' []
+  have hst' := BodyPrefix.to_stepsTo hp' []
   simp only [List.append_nil] at hst'
   exact Body.stepsTo_to_eval b' hst' hdn'
 
@@ -206,46 +189,6 @@ theorem StepsTo.det_read_done {σ : Signature} {α : Type} {b : Body σ α}
     (h₁ : StepsTo b.step f q g₁ []) (hr₁ : b.next g₁ = .read site arg res)
     (h₂ : StepsTo b.step f q g₂ m₂) (hd₂ : b.next g₂ = .done v) : False :=
   det_read_done_aux h₁ rfl hr₁ h₂ hd₂
-
-private theorem det_read_aux {σ : Signature} {α : Type} {b : Body σ α} :
-    ∀ {f g₁ : b.Frame} {q m₁ : Cursor σ},
-      StepsTo b.step f q g₁ m₁ → m₁ = [] →
-      ∀ {g₂ : b.Frame} {s₁ : σ.Site} {a₁ : σ.Arg s₁} {r₁}
-      {s₂ : σ.Site} {a₂ : σ.Arg s₂} {r₂},
-      b.next g₁ = .read s₁ a₁ r₁ →
-      StepsTo b.step f q g₂ [] → b.next g₂ = .read s₂ a₂ r₂ →
-      g₁ = g₂ := by
-  intro f g₁ q m₁ h₁
-  induction h₁ with
-  | refl f q =>
-    intro hmid g₂ s₁ a₁ r₁ s₂ a₂ r₂ hr₁ h₂ hr₂
-    subst hmid
-    cases h₂ with
-    | refl => rfl
-    | @step f f₂ g₂ q q₂ _ hs₂ _ =>
-      obtain ⟨_, _, hq, _⟩ := body_step_read_inv hr₁ hs₂
-      cases hq
-  | @step f f₁ g₁ q q₁ _ hs₁ h₁' ih =>
-    intro hmid g₂ s₁ a₁ r₁ s₂ a₂ r₂ hr₁ h₂ hr₂
-    cases h₂ with
-    | refl =>
-      obtain ⟨_, _, hq, _⟩ := body_step_read_inv hr₂ hs₁
-      cases hq
-    | @step _ f₂ _ _ q₂ _ hs₂ h₂' =>
-      have heq := hs₁.symm.trans hs₂
-      obtain ⟨hsum, hq⟩ := Prod.mk.inj (Result.ok_injective heq)
-      cases Sum.inr.inj hsum
-      subst hq
-      exact ih hmid hr₁ h₂' hr₂
-
-theorem StepsTo.det_read {σ : Signature} {α : Type} {b : Body σ α}
-    {f g₁ g₂ : b.Frame} {q : Cursor σ}
-    {s₁ : σ.Site} {a₁ : σ.Arg s₁} {r₁}
-    {s₂ : σ.Site} {a₂ : σ.Arg s₂} {r₂}
-    (h₁ : StepsTo b.step f q g₁ []) (hr₁ : b.next g₁ = .read s₁ a₁ r₁)
-    (h₂ : StepsTo b.step f q g₂ []) (hr₂ : b.next g₂ = .read s₂ a₂ r₂) :
-    g₁ = g₂ :=
-  det_read_aux h₁ rfl hr₁ h₂ hr₂
 
 private theorem det_prefix_aux {σ τ : Signature} {R : Type}
     {b : Body σ R} {op : (k : σ.Site) → σ.Arg k → Body τ (σ.Reply k)} :
@@ -346,62 +289,6 @@ theorem RealizedBy.det_prefix {σ τ : Signature} {R : Type}
     f₁ = f₂ ∧ used₁ = used₂ ∧ k₁ = k₂ ∧ HEq a₁ a₂ :=
   det_prefix_aux hst₁ rfl hn₁ hreal₁ hop₁ hnr₁ hst₂ hn₂ hreal₂ hop₂ hnr₂
 
-/-- Every `StepsTo` that consumes `q` down to `mid` only uses a prefix of `q`. -/
-private theorem StepsTo.eval_prefix_split {σ : Signature} {α : Type} {b : Body σ α}
-    {q mid : Cursor σ} {v : α} (hev : b.eval b.entry q = ok (v, mid)) :
-    ∃ pre, q = pre ++ mid ∧ b.eval b.entry pre = ok (v, []) :=
-  Body.eval_truncate _ hev
-
-private theorem StepsTo.append_suffix {σ : Signature} {α : Type} {b : Body σ α} :
-    ∀ {f g : b.Frame} {q mid suf : Cursor σ},
-      StepsTo b.step f q g mid → StepsTo b.step f (q ++ suf) g (mid ++ suf) := by
-  intro f g q mid suf h
-  induction h with
-  | refl f q => exact .refl f (q ++ suf)
-  | @step f f₁ g q q₁ mid hs _ ih =>
-    cases hnf : b.next f with
-    | reduce fn =>
-      have heq := (body_step_reduce hnf).symm.trans hs
-      obtain ⟨hsum, hq1⟩ := Prod.mk.inj (Result.ok_injective heq)
-      cases Sum.inr.inj hsum; subst hq1
-      exact .step (body_step_reduce hnf) ih
-    | read k a res =>
-      obtain ⟨v, t, rfl, rfl⟩ := body_step_read_inv hnf hs
-      have hst : b.step f (⟨k, a, v, t⟩ :: (q₁ ++ suf)) = ok (.inr (res v), q₁ ++ suf) := by
-        simp [Body.step, hnf, bindCore, (takeReply_ok_iff ..).2 ⟨t, rfl⟩, pureCore]
-      exact .step hst ih
-    | done _ => exact (body_step_done_ne_inr hnf hs).elim
-    | fail e => exact ((body_step_stuck hs).1 e hnf).elim
-    | unwind e => exact ((body_step_stuck hs).2.1 e hnf).elim
-    | abort e => exact ((body_step_stuck hs).2.2.1 e hnf).elim
-    | diverge => exact ((body_step_stuck hs).2.2.2 hnf).elim
-
-private theorem StepsTo.split_prefix {σ : Signature} {α : Type} {b : Body σ α} :
-    ∀ {f g : b.Frame} {q mid : Cursor σ},
-      StepsTo b.step f q g mid →
-      ∃ pre, q = pre ++ mid ∧ StepsTo b.step f pre g [] := by
-  intro f g q mid h
-  induction h with
-  | refl f q => exact ⟨[], rfl, .refl f []⟩
-  | @step f f₁ g q q₁ mid hs _ ih =>
-    obtain ⟨pre, hq1, hst⟩ := ih
-    cases hnf : b.next f with
-    | reduce fn =>
-      have heq := (body_step_reduce hnf).symm.trans hs
-      obtain ⟨hsum, hq⟩ := Prod.mk.inj (Result.ok_injective heq)
-      cases Sum.inr.inj hsum; subst hq
-      exact ⟨pre, hq1, .step (body_step_reduce hnf) hst⟩
-    | read k a res =>
-      obtain ⟨v, t, rfl, rfl⟩ := body_step_read_inv hnf hs
-      have hst0 : b.step f (⟨k, a, v, t⟩ :: pre) = ok (.inr (res v), pre) := by
-        simp [Body.step, hnf, bindCore, (takeReply_ok_iff ..).2 ⟨t, rfl⟩, pureCore]
-      exact ⟨⟨k, a, v, t⟩ :: pre, by rw [hq1]; rfl, .step hst0 hst⟩
-    | done _ => exact (body_step_done_ne_inr hnf hs).elim
-    | fail e => exact ((body_step_stuck hs).1 e hnf).elim
-    | unwind e => exact ((body_step_stuck hs).2.1 e hnf).elim
-    | abort e => exact ((body_step_stuck hs).2.2.1 e hnf).elim
-    | diverge => exact ((body_step_stuck hs).2.2.2 hnf).elim
-
 private theorem RealizedBy.truncate_suffix {σ τ : Signature}
     {op : (k : σ.Site) → σ.Arg k → Body τ (σ.Reply k)} :
     ∀ {q mid suf : Cursor τ} {cs : Cursor σ},
@@ -415,7 +302,7 @@ private theorem RealizedBy.truncate_suffix {σ τ : Signature}
     obtain ⟨pre₂, hm1, hreal₂⟩ := ih
     have hev₁' : (op k a).eval (op k a).entry (pre₁ ++ (pre₂ ++ suf)) = ok (v, pre₂ ++ suf) := by
       obtain ⟨g, hst, hdn⟩ := Body.eval_to_stepsTo _ _ _ _ _ hev₁
-      have hst' := StepsTo.append_suffix (suf := pre₂ ++ suf) hst
+      have hst' := StepsTo.append_right hst (pre₂ ++ suf)
       simp only [List.nil_append] at hst'
       exact Body.stepsTo_to_eval _ hst' hdn
     exact ⟨pre₁ ++ pre₂, by rw [hq1, hm1, List.append_assoc],
@@ -481,9 +368,8 @@ def ReplyPageOK (tags : PageTags) (r : ReplyAt Generated.signature) : Prop :=
   | ⟨.onceLockGetOrInit k .super, (ol, _), sub, _⟩ =>
       ∃ img si, tags.superTag ol.cell = some (k, img, si) ∧
         ∀ j (hj : j < sub.val.length), tags.pageTag sub.val[j].cell = some (k, img, si * 64 + j)
-  | ⟨.onceLockGetOrInit k .page, (ol, (c, page)), vals, _⟩ =>
-      DecodedPageOK k c.image page.val vals ∧
-      ∃ img pg, tags.pageTag ol.cell = some (k, img, pg) ∧ DecodedPageOK k img pg vals
+  | ⟨.onceLockGetOrInit k .page, (_, (c, page)), vals, _⟩ =>
+      DecodedPageOK k c.image page.val vals
   | ⟨.onceLockGetMut k, ol, (opt, back), _⟩ =>
       back = (fun _ => ol) ∧
       ∃ img si, tags.superTag ol.cell = some (k, img, si) ∧
@@ -517,8 +403,7 @@ theorem ReplyPageOK.mono {t₁ t₂ : PageTags} (hle : t₁.Le t₂) :
   | ⟨.mutexLock .staging, _, _, _⟩, _ => trivial
   | ⟨.onceLockGetOrInit _ .super, _, _, _⟩, ⟨img, si, ht, hsub⟩ =>
       ⟨img, si, hle.2.1 _ _ ht, fun j hj => hle.2.2 _ _ (hsub j hj)⟩
-  | ⟨.onceLockGetOrInit _ .page, _, _, _⟩, ⟨hdec, img, pg, ht, hdec'⟩ =>
-      ⟨hdec, img, pg, hle.2.2 _ _ ht, hdec'⟩
+  | ⟨.onceLockGetOrInit _ .page, _, _, _⟩, h => h
   | ⟨.onceLockGetMut _, _, _, _⟩, ⟨hb, img, si, ht, hsub⟩ =>
       ⟨hb, img, si, hle.2.1 _ _ ht, fun sub hopt j hj => hle.2.2 _ _ (hsub sub hopt j hj)⟩
   | ⟨.onceLockTake _, _, _, _⟩, ⟨hol, img, pg, ht, hdec⟩ =>
@@ -601,18 +486,6 @@ theorem CursorPageOK.toTrimCursorOK {tags : PageTags} {k : PageRecordKind}
 theorem CursorPageOK.toSendTaskReplyOK {tags : PageTags} {q : Cursor Generated.signature}
     (h : CursorPageOK tags q) : SendTaskReplyOK q :=
   fun _ _ _ _ hmem => h _ hmem
-
-theorem CursorPageOK.mutexLock_ok {tags : PageTags} {k : PageRecordKind}
-    {q : Cursor Generated.signature} (h : CursorPageOK tags q)
-    {m : std.sync.poison.mutex.Mutex (storage.page_cache.Residents k.Elem)}
-    {img : alloc.sync.Arc flat.Image} (htag : tags.resTag m.cell = some (k, img)) :
-    ∀ g₀ t, ⟨.mutexLock (.residents k), m, .Ok g₀, t⟩ ∈ q →
-      g₀.cell = m.cell ∧ ResidentsParkedOK k img g₀.val := by
-  intro g₀ t hmem
-  obtain ⟨hcell, img', htag', hok⟩ := h _ hmem
-  rw [htag] at htag'
-  cases (Prod.mk.inj (Option.some.inj htag')).2
-  exact ⟨hcell, hok⟩
 
 theorem CursorPageOK.mutexLock_of_cache {tags : PageTags} {k : PageRecordKind}
     {q : Cursor Generated.signature} (h : CursorPageOK tags q)
@@ -801,14 +674,6 @@ theorem ExpandAllocOK.snoc {tags : PageTags} {α : Type} {b : Body pureSignature
     obtain ⟨hq_eq, _⟩ := append_singleton_eq_append_cons heq
     exact hq q_pre r' xs.reverse hq_eq
 
-private theorem StepsTo.trans {σ : Signature} {α : Type} {b : Body σ α} :
-    ∀ {f g h : b.Frame} {q₁ q₂ q₃ : Cursor σ},
-      StepsTo b.step f q₁ g q₂ → StepsTo b.step g q₂ h q₃ → StepsTo b.step f q₁ h q₃ := by
-  intro f g h q₁ q₂ q₃ h₁ h₂
-  induction h₁ with
-  | refl _ _ => exact h₂
-  | step hs _ ih => exact .step hs (ih h₂)
-
 private theorem RealizedBy.append {σ τ : Signature}
     {op : (k : σ.Site) → σ.Arg k → Body τ (σ.Reply k)} :
     ∀ {q m₁ m₂ : Cursor τ} {cs₁ cs₂ : Cursor σ},
@@ -918,7 +783,7 @@ private theorem stepsTo_realized_reachesWith_aux {tags : PageTags} {α : Type} {
         have hst_step : b.step f [⟨k, a, v, t⟩] = ok (.inr (res v), []) := by
           simp [Body.step, hnf, bindCore, (takeReply_ok_iff ..).2 ⟨t, rfl⟩, pureCore]
         have hst_b' : StepsTo b.step b.entry (cs_before ++ [⟨k, a, v, t⟩]) (res v) [] :=
-          StepsTo.trans (StepsTo.append_suffix (suf := [⟨k, a, v, t⟩]) hst_b) (.step hst_step (.refl _ []))
+          StepsTo.trans (StepsTo.append_right hst_b [⟨k, a, v, t⟩]) (.step hst_step (.refl _ []))
         have hreal_b' : RealizedBy Twin.fineOp (q_before ++ q_op) (cs_before ++ [⟨k, a, v, t⟩]) [] := by
           obtain ⟨pre0, hq0, hr0⟩ := RealizedBy.truncate_suffix (suf := q_op) hreal_b
           rw [List.append_nil] at hq0
@@ -1008,23 +873,6 @@ theorem expand_eval_relOK {tags : PageTags} {α : Type} {Q : α → Prop}
 /-- No element of `q` is a `.recv .task` reply. -/
 def noRecvTask (q : Cursor Generated.signature) : Prop :=
   ∀ r ∈ q, r.site ≠ .recv .task
-
-theorem fineOp_noRecvTask (key : PureSite) (arg : PureSite.Arg key) :
-    (Twin.fineOp key arg).ReadsWithin (fun (s : Generated.Site) => s ≠ .recv .task) := by
-  cases key with
-  | vecCapacity k => cases k <;> reads_within
-  | mapCapacity k => cases k <;> reads_within
-  | catchWorker k => cases k <;> reads_within
-  | arcGetMut k => cases k <;> reads_within
-  | arcStrongCount k => cases k <;> reads_within
-  | pagesNew k => cases k <;> reads_within
-  | pagesGet k => cases k <;> reads_within
-  | pagesTrim k => cases k <;> reads_within
-  | pagesShare k => cases k <;> reads_within
-  | pagesRenewed k => cases k <;> reads_within
-  | pagesBytes k => cases k <;> reads_within
-  | pagesIsShared k => cases k <;> reads_within
-  | _ => reads_within
 
 theorem workRun_noRecvTask (w : parse.Work) :
     (Leap.Host.Generated.Body.Kernel.parse.Work.run w).ReadsWithin
@@ -1681,28 +1529,6 @@ private theorem parent_beginSite_read {A p} {code : CodeTable A} {history : List
     subst hpair
     exact ⟨res', hp0, hnr⟩
 
-private theorem parent_returnSite_read {A p} {code : CodeTable A} {history : List (Label A p)}
-    {owner : Activation p} {ancestor : Option (Activation p)} {e : Entry A}
-    {fp : (code e).body.Frame} {g : CursorState (code e).body.Frame}
-    {r : ReplyAt Generated.signature} {drops : List DropItem}
-    (hnotLeaf : e.resourceLeaf = false)
-    (hsusp : SuspendedAt ⟨owner, ancestor, e, .waiting fp r.ticket, false, drops⟩ history)
-    (hresume : BodyPrefix (code e).body (.waiting fp r.ticket) [.leave r] g) :
-    ∃ evs0 res,
-      evs0.filterMap BindEvent.reply = cursorFor owner history ∧
-      BodyPrefix (code e).body (.running (code e).body.entry) evs0 (.running fp) ∧
-      (code e).body.next fp = .read r.site r.arg res := by
-  obtain ⟨res, hnr⟩ := bodyPrefix_waiting_leave_read hresume
-  rcases hsusp.waiting_split fp r.ticket rfl with ⟨he, _⟩ | ⟨evs0, k', a', _, hevs, hp0, _⟩
-  · cases he
-  · have hcur : evs0.filterMap BindEvent.reply = cursorFor owner history := by
-      have h1 := bindEvents_replies owner history
-      have h2 : e.events owner history = bindEvents owner history := by
-        simp [Entry.events, hnotLeaf]
-      rw [← h2, hevs, List.filterMap_append] at h1
-      simpa [List.filterMap, BindEvent.reply] using h1
-    exact ⟨evs0, res, hcur, hp0, hnr⟩
-
 /-- Sites tracked by the page-cache replay invariant (excluded from `stagedDrop`, `nonBodySite`,
 and `atomicUpdate`). -/
 def isTrackedSite : Generated.Site → Bool
@@ -1739,11 +1565,6 @@ private theorem isTrackedSite_not_deliverTail {s : Generated.Site}
 private theorem isTrackedSite_ne_recvTask {s : Generated.Site} (h : isTrackedSite s = true) :
     s ≠ .recv .task := by
   intro heq; subst heq; cases h
-
-private theorem isTrackedSite_not_stagedDrop {s : Generated.Site}
-    (ht : isTrackedSite s = true) :
-    ¬ (s = .removeFile) := by
-  intro h; subst h; cases ht
 
 /-- Origin of a tracked site read emitted by a live parent frame `sf`: either inside a `Twin.fineOp`
 of a coarse body (`abi`, `thread`/`Work.run`, or `catchWorker`), or inside a `OnceLock` initializer
@@ -1848,7 +1669,7 @@ private theorem parent_read_origin {A : ABI} {p : Nat} {code : CodeTable A} {ops
   | thread start =>
     have hcode := hpinned.thread start
     revert fp res hpref hnext; rw [hcode]; intro fp res hpref hnext
-    have hst0 := BodyPrefix.stepsTo hpref []
+    have hst0 := BodyPrefix.to_stepsTo hpref []
     rw [List.append_nil, hevs_cur] at hst0
     by_cases hsr : site = .send .result
     · subst hsr
@@ -1886,14 +1707,14 @@ private theorem parent_read_origin {A : ABI} {p : Nat} {code : CodeTable A} {ops
   | stagedDrop path =>
     have hcode := hpinned.stagedDrop path
     revert fp res hpref hnext; rw [hcode]; intro fp res hpref hnext
-    have hst0 := BodyPrefix.stepsTo hpref []
+    have hst0 := BodyPrefix.to_stepsTo hpref []
     rw [List.append_nil, hevs_cur] at hst0
     have hr := hst0.readsWithin (stagedDrop_noTrackedPageSite path) hnext
     exact absurd (isTrackedSite_imp_pageSite htracked) (by rw [hr]; decide)
   | site k a =>
     have hcode := hpinned.site k a
     revert fp res hpref hnext; rw [hcode]; intro fp res hpref hnext
-    have hst0 := BodyPrefix.stepsTo hpref []
+    have hst0 := BodyPrefix.to_stepsTo hpref []
     rw [List.append_nil, hevs_cur] at hst0
     cases k with
     | catchWorker_parse_worker_entry_0 =>
@@ -1984,7 +1805,7 @@ private theorem not_resourceLeaf_of_tracked_read {A : ABI} {code : CodeTable A}
     | atomicUpdate =>
       have hcode := hpinned.site .atomicUpdate a
       revert g res hpref hnr; rw [hcode]; intro g res hpref hnr
-      have hst := BodyPrefix.stepsTo hpref []
+      have hst := BodyPrefix.to_stepsTo hpref []
       have hbad := hst.readsWithin (atomicUpdate_noTrackedPageSite (A := A) a) hnr
       exact absurd (isTrackedSite_imp_pageSite htracked) (by rw [hbad]; decide)
     | _ => rfl
@@ -2739,9 +2560,7 @@ private theorem step_returnSite_sameTags {A : ABI} {p : Nat} {code : CodeTable A
       exact ⟨hcells', img, si, htag, inv.cells.superInv k sarg.1.cell _ img si sval hent htag rfl⟩
     | page =>
       obtain ⟨ol1, c, pg⟩ := sarg
-      obtain ⟨img, pg', htag⟩ := inv.cells.pageAlloc k ol1.cell _ hent
-      have hdec_img := inv.cells.pageInv k ol1.cell _ img pg' sval hent htag rfl
-      -- Also extract `tags.pageTag ol1.cell = some (k, c.image, pg.val)` from the returning child frame on top of stack!
+      -- Match the returning child frame's tag to the occupied cell via `SiteEffect` (even on hit/lost race).
       have hact := hstep.stack.current
       change BracketStep code owner _ _ (some (.returnSite ⟨.onceLockGetOrInit k .page, (ol1, (c, pg)), sval, stk⟩)) _ _ at hact
       generalize hs_eq : s.activations.stack owner.lane = stack at hact
@@ -2755,7 +2574,7 @@ private theorem step_returnSite_sameTags {A : ABI} {p : Nat} {code : CodeTable A
             s.activations.stack owner.lane := by rw [hs_eq]; exact List.mem_cons_self
         have hpg_tag := (inv.stackOK owner.lane _ hchild).1.2
         have hdec_c := inv.cells.pageInv k ol1.cell _ c.image pg.val sval hent hpg_tag rfl
-        exact ⟨hcells', hdec_c, img, pg', htag, hdec_img⟩
+        exact ⟨hcells', hdec_c⟩
   | onceLockGetMut k =>
     obtain ⟨hback, ⟨img, si, htag⟩, hsub, hcells'⟩ := inv.cells.step_onceLockGetMut heff
     exact ⟨hcells', hback, img, si, htag, fun sub hopt => hsub sub img si hopt htag⟩
@@ -3421,18 +3240,11 @@ theorem pagesGet_replyOK_of_replay {A : ABI} {p : Nat} {code : CodeTable A}
     exact List.mem_append_right _ (List.mem_cons_of_mem _ List.mem_cons_self)
   unfold cursorFor at hmem_cur
   obtain ⟨l, hl_take, hdir⟩ := List.mem_filterMap.mp hmem_cur
-  have hl_log : l ∈ log := List.mem_of_mem_take hl_take
-  have hl_ok := inv.logOK l hl_log
-  unfold directReply at hdir
-  by_cases ha : l.activation = owner
-  · simp only [ha, ↓reduceIte] at hdir
-    cases ho : l.observation with
-    | returnSite r' =>
-      rw [ho] at hdir hl_ok
-      cases Option.some.inj hdir
-      have hdec : DecodedPageOK k pg_p.cache.image page.val values := hl_ok.1
-      exact decodedPageOK_replyOK (decodedPageOK_get (hpg_v ▸ hdec) hrem_v hidx_ok) own rs tk
-    | _ => rw [ho] at hdir; cases hdir
-  · simp only [ha, ↓reduceIte] at hdir; cases hobs : l.observation <;> rw [hobs] at hdir <;> cases hdir
+  have hmem_log : ⟨.onceLockGetOrInit k .page, (ol1, (pg_p.cache, page)), values, t₂⟩ ∈
+      cursorFor owner log :=
+    List.mem_filterMap.mpr ⟨l, List.mem_of_mem_take hl_take, hdir⟩
+  have hdec : DecodedPageOK k pg_p.cache.image page.val values :=
+    inv.cursorPageOK owner _ hmem_log
+  exact decodedPageOK_replyOK (decodedPageOK_get (hpg_v ▸ hdec) hrem_v hidx_ok) own rs tk
 
 end Leap.Host.PageCacheReplies

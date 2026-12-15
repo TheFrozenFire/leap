@@ -219,14 +219,6 @@ theorem Body.RelOK.ite {A : ∀ (k : σ.Site), σ.Arg k → Prop}
   · simp only [h, ↓reduceIte]; exact ht h
   · simp only [h, ↓reduceIte]; exact he h
 
-theorem Body.RelOK.done_const {A : ∀ (k : σ.Site), σ.Arg k → Prop}
-    {R : ∀ (k : σ.Site), σ.Arg k → σ.Reply k → Prop}
-    {Q : α → Prop} {v : α} (hv : Q v) :
-    Body.RelOK A R Q (Body.mk (σ := σ) Unit () fun _ => .done v) := by
-  constructor
-  · intro _ _ _ _ _ hn; cases hn
-  · intro _ _ _ hn; cases hn; exact hv
-
 end RelRules
 
 /-! ### 2. Mutual blocks (`MBody.ReachesWith`, `MBody.RelOK`, `Body.RelOK.mutual`) -/
@@ -844,30 +836,6 @@ def WorkerValueOK (P : PagesPred) (x : WorkerValue) : Prop :=
 def MsgOK (P : PagesPred) : (k : MessageKind) → k.Msg → Prop
   | .task, t => TaskOK P t
   | .result, r => WorkerValueOK P r
-
-def OpeningArcValOK (P : PagesPred) : (k : OpeningArc) → k.Value → Prop
-  | .levelInterner, m => MapOK P m
-  | .levelBase, b => BaseOK P b
-  | .nameBase, b => BaseOK P b
-  | .nameKeyBase, b => BaseOK P b
-  | .declMap, m => MapOK P m
-  | .nameMap, m => MapOK P m
-  | .packedBase, b => BaseOK P b
-  | .pairBase, b => BaseOK P b
-  | .levelArgsBase, b => BaseOK P b
-  | .wideMasksBase, b => BaseOK P b
-  | .natsBase, b => BaseOK P b
-  | .strsBase, b => BaseOK P b
-  | .hintMap, m => MapOK P m
-  | .pageCache _, c => P ⟨c⟩
-  | .flatLevel, f => FlatMapOK P f
-  | .flatDecl, f => FlatMapOK P f
-  | .flatName, f => FlatMapOK P f
-  | .flatU32, f => FlatMapOK P f
-  | .flatNameKey, f => FlatMapOK P f
-  | .flatNativeModule, f => FlatMapOK P f
-  | .flatArtifact, f => FlatMapOK P f
-  | .flatCopies, f => FlatMapOK P f
 
 /-! ### 5. Monotonicity in `PagesPred` -/
 

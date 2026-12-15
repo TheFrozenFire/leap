@@ -268,12 +268,6 @@ theorem ResultOK.ite_intro.{u} {α : Type u} {p : Prop} [Decidable p]
   · rw [ite_eq_left hp]; exact ht hp
   · rw [ite_eq_right hp]; exact he hp
 
-theorem ResultOK.uncurry_intro {α β γ : Type} {Q₁ : α → Prop} {Q₂ : β → Prop} {Q₃ : γ → Prop}
-    {f : α → β → Result γ} {p : α × β} (hp : ProdOK Q₁ Q₂ p)
-    (hf : ∀ a b, Q₁ a → Q₂ b → ResultOK Q₃ (f a b)) :
-    ResultOK Q₃ (Aeneas.Std.uncurry f p) :=
-  hf p.1 p.2 hp.1 hp.2
-
 unseal Result in
 /-- Admissibility of `ResultOK Q` in the flat `Result` CCPO for `partial_fixpoint` induction. -/
 theorem admissible_ResultOK.{u} {α : Type u} (Q : α → Prop) :
