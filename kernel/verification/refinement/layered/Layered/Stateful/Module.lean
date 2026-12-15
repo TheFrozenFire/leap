@@ -873,7 +873,7 @@ module registry, `native_modules`/`native_indices`, `artifacts`, `owners`, activ
 Installed rows match `k.effectiveRows`, while safe rows match `Model.logical k.toK.entries`
 (`effectiveRows_safe_eq`). Step-level `Eq`-route immutability while a view stays open is stated on
 the mutating view/declaration steps (`view_declaration_name_sim`, `declaration_name_repM_sim`,
-`declare_repM_body_sim`). -/
+`declare_repM_runP`). -/
 structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.Decl) : Prop where
   rootEq : s.root = k.isRoot
   nativesByIdx : ∀ idx : U32,
