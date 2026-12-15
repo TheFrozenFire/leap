@@ -8,7 +8,7 @@ public import Kernel.Types
 open Aeneas Aeneas.Std Result ControlFlow Error
 
 /- You can set the `maxRecDepth` value with the `-max-recdepth` CLI option -/
-set_option maxRecDepth 2048
+set_option maxRecDepth 512
 open Kernel
 
 /-- [core::alloc::layout::{core::alloc::layout::Layout}::from_size_alignment_unchecked]:
