@@ -816,7 +816,7 @@ private theorem check_block_with_store_run_frame {s taken checked : parse.Input}
     exact exit stage1
   | Ok _ =>
   obtain ⟨s4, q₃, front, hrun⟩ := body_bind_ok hrun
-  obtain ⟨recs, hrecs, front⟩ := body_bind_lift_ok front
+  obtain ⟨_, -, front⟩ := body_bind_lift_ok front
   obtain ⟨rNames, q₃', names, front⟩ := body_bind_ok front
   obtain ⟨hs4, hq₃⟩ := body_lift_ok front
   subst hq₃
@@ -833,12 +833,7 @@ private theorem check_block_with_store_run_frame {s taken checked : parse.Input}
   dsimp only at hrun
   have namesSrc := Leap.Host.Transfer.inductive.reserve_names_src stage1.store.declMap
     stage1.store.keys.tables.2.1.base stage1.store.keys.tables.1.base hq₂ names
-  have recsNil : recs.val = List.nil := by
-    unfold lift at hrecs
-    cases Result.ok_injective hrecs
-    rfl
   obtain ⟨formersFresh, ctorsFresh, baseFresh⟩ := stage1.reserve_names_fresh namesSrc
-  obtain ⟨_, -, usedMem⟩ := reserve_names_sound namesSrc
   obtain ⟨first, hfirst, hrun⟩ := body_bind_lift_ok hrun
   obtain ⟨rMeta, hmeta, hrun⟩ := body_bind_lift_ok hrun
   cases rMeta with
@@ -904,12 +899,12 @@ private theorem check_block_with_store_run_frame {s taken checked : parse.Input}
   | Ok package =>
   obtain ⟨generated, recursive, reflexive, nested, result, idx⟩ := package
   dsimp only at hrun
-  obtain ⟨track4, present4, kept4, generatedBounds, resultBound, idxBound⟩ := accepted _ _ _ _ _ _ rfl
+  obtain ⟨track4, present4, kept4, -, resultBound, idxBound⟩ := accepted _ _ _ _ _ _ rfl
   obtain ⟨_, store4, _⟩ := core4.table
   obtain ⟨iter, startIter, hrun⟩ := body_bind_lift_ok hrun
   unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter core.slice.Slice.iter at startIter
   cases Result.ok_injective startIter
-  obtain ⟨used', extend, hrun⟩ := body_bind_lift_ok hrun
+  obtain ⟨_, -, hrun⟩ := body_bind_lift_ok hrun
   obtain ⟨input5, q₉, install, hrun⟩ := body_bind_ok hrun
   obtain ⟨_, cut₉⟩ := body_prefix _ _ install
   have hq₉ : AllReplies (LegalReply pureClosures o) q₉ := allReplies_suffix (cut₉ ▸ hq₈)
@@ -928,25 +923,7 @@ private theorem check_block_with_store_run_frame {s taken checked : parse.Input}
       same ▸ entry.views.copyMapsUnpacked⟩
   obtain ⟨⟨answer, out⟩, q₁₀, validate, hrun⟩ := body_bind_ok hrun
   have validateSrc := Leap.Host.Transfer.inductive.validate_all_src store5 views5.localMap views5.closures hq₉ validate
-  have namesLe : arenaLen taken.env.names ≤ arenaLen input5.env.names :=
-    arenaLen_le_of_extends entry.store.keys.tables.1 store5.keys.tables.1 core5.grow.2.2.2.2.1
-  have used5 : ∀ n, (used'.map.contents.lookup n).isSome → n.val < arenaLen input5.env.names := by
-    intro n hit
-    have member : SetMem used' n := by
-      simpa only [SetMem, KernelModel.FiniteMap.lookup, Option.isSome_map, List.find?_isSome,
-        decide_eq_true_eq, List.mem_map] using hit
-    rcases (check_block_with_store_loop_mem _ _ _ extend n).mp member with old | made
-    · have block := (usedMem n).mp old
-      simp only [blockNames, recsNil, List.mem_append, List.mem_map] at block
-      rcases block with (⟨ind, mem, rfl⟩ | ⟨c, mem, rfl⟩) | ⟨_, mem, -⟩
-      · exact ((wf0.1 ind mem).2.1.1).trans_le namesLe
-      · exact ((wf0.2 c mem).2.1.1).trans_le namesLe
-      · cases mem
-    · simp only [sliceRest, List.drop_zero, List.mem_map] at made
-      obtain ⟨d, mem, rfl⟩ := made
-      exact ((generatedBounds d mem).1.1).trans_le
-        (arenaLen_le_of_extends store4.keys.tables.1 store5.keys.tables.1 grow5.2.2.2.2.1)
-  obtain ⟨-, -, core6, packed6⟩ := validate_all_neutral_frame core5 track5 used5 validateSrc
+  obtain ⟨-, -, core6, packed6⟩ := validate_all_neutral_frame core5 track5 validateSrc
   obtain ⟨mapped, q₁₁, map, hrun⟩ := body_bind_ok hrun
   obtain ⟨h, -⟩ := body_lift_ok hrun
   cases Result.ok_injective h

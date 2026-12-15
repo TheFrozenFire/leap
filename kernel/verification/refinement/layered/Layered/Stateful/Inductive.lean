@@ -9201,6 +9201,328 @@ theorem install_inductive_metadata_frame {s s' : parse.Input} {rows : U32 → Op
     install_metadata_loop_phys recursive reflexive nested result _ s s' hcall rows hp
       (by simpa [sliceRest] using hinds) hres (by simpa [sliceRest] using hidx)
 
+section ExpectedTypeBuild
+
+open Leap.Refinement.Fixpoint
+
+/-! ### The names of the canonical reserved signatures
+
+`builtins::expected_type` builds each reserved signature out of sorts, locals, binders, applications and constants
+named through `named_const`. Every handle it writes is one it built, so the build keeps the physical engine invariant
+and its names. -/
+
+open Layered.Session.ValidateHelpers
+
+/-- Show that every variable of a binder is a root of the build. -/
+local macro "qb_vars" : tactic => `(tactic| (
+  simp only [to_slice_make_val, List.forall_mem_cons, List.forall_mem_nil, and_true]
+  repeat' (first | apply And.intro | (qmem <;> fail) | (intro _ nomem; cases nomem))))
+
+open scoped Model.ProofParts
+
+start_proof expected_type_build_proof {rows : U32 → Option env.Decl} {start ck ck' : check.Checker}
+    {roots : List U32} {nm : Str} {u : U32} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (pre : QuotBuild rows start ck roots)
+    (h : builtins.expected_type ck nm u = .ok (r, ck')) : ∃ roots', QuotBuild rows start ck' roots' := by
+  unfold builtins.expected_type at h
+  obtain ⟨⟨one, t⟩, h0, h⟩ := bind_eq_ok h
+  obtain ⟨⟨prop, t1⟩, h1', h⟩ := bind_eq_ok h
+  obtain ⟨⟨type_, t2⟩, h2', h⟩ := bind_eq_ok h
+  obtain ⟨⟨sort_u, t3⟩, h3', h⟩ := bind_eq_ok h
+  have ht3 := (((pre.succ h0).sort h1').sort h2').sort h3'
+  by_cases h1 : nm = toStr "False"
+  · subst h1; have h := peel_str_eq h; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨_, ht3⟩
+  have h := peel_str_ne h1 h
+  by_cases h2 : nm = toStr "True"
+  · subst h2; have h := peel_str_eq h; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨_, ht3⟩
+  have h := peel_str_ne h2 h
+  by_cases h3 : nm = toStr "Nat"
+  · subst h3; have h := peel_str_eq h; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨_, ht3⟩
+  have h := peel_str_ne h3 h
+  by_cases h4 : nm = toStr "Bool"
+  · subst h4; have h := peel_str_eq h; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨_, ht3⟩
+  have h := peel_str_ne h4 h
+  by_cases h5 : nm = toStr "True.intro"
+  · subst h5; have h := peel_str_eq h; obtain ⟨_, hsl, h⟩ := bind_eq_ok h; cases Result.ok_injective hsl; exact QuotBuild.named_const_any ht3 h
+  have h := peel_str_ne h5 h
+  by_cases h6 : nm = toStr "Nat.zero"
+  · subst h6; have h := peel_str_eq h; obtain ⟨_, hsl, h⟩ := bind_eq_ok h; cases Result.ok_injective hsl; exact QuotBuild.named_const_any ht3 h
+  have h := peel_str_ne h6 h
+  by_cases h7 : nm = toStr "Nat.succ"
+  · subst h7; have h := peel_str_eq h
+    obtain ⟨_, hsl, h⟩ := bind_eq_ok h; cases Result.ok_injective hsl
+    obtain ⟨⟨r0, ck1⟩, hnc, h⟩ := bind_eq_ok h
+    have hck1_pre := ht3
+    have hck1 := hck1_pre.named_const hnc
+    cases r0 with
+    | Err _ => obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨_, hck1.2 _ rfl ▸ hck1_pre⟩
+    | Ok val =>
+      obtain ⟨⟨_, ck2⟩, hl, h⟩ := bind_eq_ok h
+      obtain ⟨_, hsl, h⟩ := bind_eq_ok h; cases Result.ok_injective hsl
+      obtain ⟨⟨_, ck3⟩, hb, h⟩ := bind_eq_ok h
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨_, (((hck1.1 _ rfl).local_ (by qmem) hl).bind (by qmem) (by qb_vars) hb)⟩
+  clear * - ht3 h h7
+
+resume_proof expected_type_build_proof := by
+  have h := peel_str_ne h7 h
+  by_cases h8 : nm = toStr "Bool.false"
+  · subst h8; have h := peel_str_sum_eq h; rw [bind_ok] at h
+    obtain ⟨_, hsl, h⟩ := bind_eq_ok h; cases Result.ok_injective hsl; exact QuotBuild.named_const_any ht3 h
+  have h := peel_str_sum_ne h8 h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  by_cases h9 : nm = toStr "Bool.true"
+  · subst h9; have hs := peel_str_eq hs; cases Result.ok_injective hs
+    obtain ⟨_, hsl, h⟩ := bind_eq_ok h; cases Result.ok_injective hsl; exact QuotBuild.named_const_any ht3 h
+  have hs := peel_str_ne h9 hs
+  by_cases h10 : nm = toStr "Eq"
+  · subst h10; have hs := peel_str_sum_eq hs; rw [bind_ok] at hs
+    obtain ⟨⟨_, ck1⟩, hl1, hs⟩ := bind_eq_ok hs
+    obtain ⟨⟨_, ck2⟩, hl2, hs⟩ := bind_eq_ok hs
+    have hs := peel_str_eq hs
+    obtain ⟨⟨_, ck3⟩, hl3, hs⟩ := bind_eq_ok hs
+    obtain ⟨_, hsl, hs⟩ := bind_eq_ok hs; cases Result.ok_injective hsl
+    obtain ⟨⟨_, ck4⟩, hb, hs⟩ := bind_eq_ok hs
+    cases Result.ok_injective hs
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨_, ((((ht3.local_ (by qmem) hl1).local_ (by qmem) hl2).local_ (by qmem) hl3).bind (by qmem) (by qb_vars) hb)⟩
+  have hs := peel_str_sum_ne h10 hs
+  obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
+  by_cases h11 : nm = toStr "Eq.refl"
+  · subst h11; have hs1 := peel_str_eq hs1; cases Result.ok_injective hs1
+    obtain ⟨⟨_, ck1⟩, hl1, hs⟩ := bind_eq_ok hs
+    obtain ⟨⟨_, ck2⟩, hl2, hs⟩ := bind_eq_ok hs
+    have hs := peel_str_ne h10 hs
+    obtain ⟨_, hsl, hs⟩ := bind_eq_ok hs; cases Result.ok_injective hsl
+    obtain ⟨⟨r0, ck3⟩, hnc, hs⟩ := bind_eq_ok hs
+    have hck3_pre := ((ht3.local_ (by qmem) hl1).local_ (by qmem) hl2)
+    have hck3 := hck3_pre.named_const hnc
+    cases r0 with
+    | Err _ =>
+      cases Result.ok_injective hs; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨_, hck3.2 _ rfl ▸ hck3_pre⟩
+    | Ok val =>
+      obtain ⟨_, hsl, hs⟩ := bind_eq_ok hs; cases Result.ok_injective hsl
+      obtain ⟨⟨_, t5⟩, happs, hs⟩ := bind_eq_ok hs
+      obtain ⟨_, hsl, hs⟩ := bind_eq_ok hs; cases Result.ok_injective hsl
+      obtain ⟨⟨_, ck4⟩, hb, hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨_, (((hck3.1 _ rfl).apps (by qmem) happs).bind (by qmem) (by qb_vars) hb)⟩
+  clear * - ht3 h hs hs1 h11
+
+resume_proof expected_type_build_proof := by
+  have hs1 := peel_str_ne h11 hs1
+  by_cases h12 : nm = toStr "Nonempty"
+  · subst h12; have hs1 := peel_str_sum_eq hs1; rw [bind_ok] at hs1
+    obtain ⟨⟨_, ck1⟩, hl1, hs1⟩ := bind_eq_ok hs1
+    have hs1 := peel_str_eq hs1
+    obtain ⟨_, hsl, hs1⟩ := bind_eq_ok hs1; cases Result.ok_injective hsl
+    obtain ⟨⟨_, ck2⟩, hb, hs1⟩ := bind_eq_ok hs1
+    cases Result.ok_injective hs1; cases Result.ok_injective hs
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨_, ((ht3.local_ (by qmem) hl1).bind (by qmem) (by qb_vars) hb)⟩
+  have hs1 := peel_str_sum_ne h12 hs1
+  obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+  by_cases h13 : nm = toStr "Nonempty.intro"
+  · subst h13; have hs2 := peel_str_eq hs2; cases Result.ok_injective hs2
+    obtain ⟨⟨_, ck1⟩, hl1, hs1⟩ := bind_eq_ok hs1
+    have hs1 := peel_str_ne h12 hs1
+    obtain ⟨_, hsl, hs1⟩ := bind_eq_ok hs1; cases Result.ok_injective hsl
+    obtain ⟨⟨r0, ck2⟩, hnc, hs1⟩ := bind_eq_ok hs1
+    have hck2_pre := (ht3.local_ (by qmem) hl1)
+    have hck2 := hck2_pre.named_const hnc
+    cases r0 with
+    | Err _ =>
+      cases Result.ok_injective hs1; cases Result.ok_injective hs
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨_, hck2.2 _ rfl ▸ hck2_pre⟩
+    | Ok val =>
+      obtain ⟨⟨_, t5⟩, happ, hs1⟩ := bind_eq_ok hs1
+      have hs1 := peel_str_eq hs1
+      obtain ⟨⟨_, ck3⟩, hl3, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨_, hsl, hs1⟩ := bind_eq_ok hs1; cases Result.ok_injective hsl
+      obtain ⟨⟨_, ck4⟩, hb, hs1⟩ := bind_eq_ok hs1
+      cases Result.ok_injective hs1; cases Result.ok_injective hs
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨_, ((((hck2.1 _ rfl).app happ).local_ (by qmem) hl3).bind (by qmem) (by qb_vars) hb)⟩
+  have hs2 := peel_str_ne h13 hs2
+  by_cases h14 : nm = toStr "Classical.choice"
+  · subst h14; have hs2 := peel_str_eq hs2; cases Result.ok_injective hs2
+    obtain ⟨⟨_, ck1⟩, hl1, hs1⟩ := bind_eq_ok hs1
+    have hs1 := peel_str_ne h12 hs1
+    obtain ⟨_, hsl, hs1⟩ := bind_eq_ok hs1; cases Result.ok_injective hsl
+    obtain ⟨⟨r0, ck2⟩, hnc, hs1⟩ := bind_eq_ok hs1
+    have hck2_pre := (ht3.local_ (by qmem) hl1)
+    have hck2 := hck2_pre.named_const hnc
+    cases r0 with
+    | Err _ =>
+      cases Result.ok_injective hs1; cases Result.ok_injective hs
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨_, hck2.2 _ rfl ▸ hck2_pre⟩
+    | Ok val =>
+      obtain ⟨⟨_, t5⟩, happ, hs1⟩ := bind_eq_ok hs1
+      have hs1 := peel_str_ne h13 hs1
+      obtain ⟨⟨_, ck3⟩, hl3, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨_, hsl, hs1⟩ := bind_eq_ok hs1; cases Result.ok_injective hsl
+      obtain ⟨⟨_, ck4⟩, hb, hs1⟩ := bind_eq_ok hs1
+      cases Result.ok_injective hs1; cases Result.ok_injective hs
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨_, ((((hck2.1 _ rfl).app happ).local_ (by qmem) hl3).bind (by qmem) (by qb_vars) hb)⟩
+  clear * - ht3 h hs hs1 hs2 h14
+
+resume_proof expected_type_build_proof := by
+  have hs2 := peel_str_ne h14 hs2
+  by_cases h15 : nm = toStr "Iff"
+  · subst h15; have hs2 := peel_str_sum_eq hs2; rw [bind_ok] at hs2
+    obtain ⟨⟨_, ck1⟩, hl1, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨⟨_, ck2⟩, hl2, hs2⟩ := bind_eq_ok hs2
+    have hs2 := peel_str_eq hs2
+    obtain ⟨_, hsl, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hsl
+    obtain ⟨⟨_, ck3⟩, hb, hs2⟩ := bind_eq_ok hs2
+    cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨_, (((ht3.local_ (by qmem) hl1).local_ (by qmem) hl2).bind (by qmem) (by qb_vars) hb)⟩
+  have hs2 := peel_str_sum_ne h15 hs2
+  obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
+  by_cases h16 : nm = toStr "Iff.intro"
+  · subst h16; have hs3 := peel_str_eq hs3; cases Result.ok_injective hs3
+    obtain ⟨⟨_, ck1⟩, hl1, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨⟨_, ck2⟩, hl2, hs2⟩ := bind_eq_ok hs2
+    have hs2 := peel_str_ne h15 hs2
+    obtain ⟨_, hsl, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hsl
+    obtain ⟨⟨r0, ck3⟩, hnc, hs2⟩ := bind_eq_ok hs2
+    have hck3_pre := ((ht3.local_ (by qmem) hl1).local_ (by qmem) hl2)
+    have hck3 := hck3_pre.named_const hnc
+    cases r0 with
+    | Err _ =>
+      cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨_, hck3.2 _ rfl ▸ hck3_pre⟩
+    | Ok val =>
+      obtain ⟨_, hsl, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hsl
+      obtain ⟨⟨_, t5⟩, happs, hs2⟩ := bind_eq_ok hs2
+      have hs2 := peel_str_eq hs2
+      obtain ⟨⟨_, ck4⟩, hl4, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨_, hsl, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hsl
+      obtain ⟨⟨_, ck5⟩, hb5, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨⟨_, ck6⟩, hl6, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨_, hsl, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hsl
+      obtain ⟨⟨_, ck7⟩, hb7, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨⟨_, ck8⟩, hl8, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨⟨_, ck9⟩, hl9, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨_, hsl, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hsl
+      obtain ⟨⟨_, ck10⟩, hb10, hs2⟩ := bind_eq_ok hs2
+      cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨_, (((((((((hck3.1 _ rfl).apps (by qmem) happs).local_ (by qmem) hl4).bind (by qmem) (by qb_vars) hb5).local_ (by qmem) hl6).bind (by qmem) (by qb_vars) hb7).local_ (by qmem) hl8).local_ (by qmem) hl9).bind (by qmem) (by qb_vars) hb10)⟩
+  have hs3 := peel_str_ne h16 hs3
+  by_cases h17 : nm = toStr "propext"
+  · subst h17; have hs3 := peel_str_eq hs3; cases Result.ok_injective hs3
+    obtain ⟨⟨_, ck1⟩, hl1, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨⟨_, ck2⟩, hl2, hs2⟩ := bind_eq_ok hs2
+    have hs2 := peel_str_ne h15 hs2
+    obtain ⟨_, hsl, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hsl
+    obtain ⟨⟨r0, ck3⟩, hnc, hs2⟩ := bind_eq_ok hs2
+    have hck3_pre := ((ht3.local_ (by qmem) hl1).local_ (by qmem) hl2)
+    have hck3 := hck3_pre.named_const hnc
+    cases r0 with
+    | Err _ =>
+      cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨_, hck3.2 _ rfl ▸ hck3_pre⟩
+    | Ok val =>
+      obtain ⟨_, hsl, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hsl
+      obtain ⟨⟨_, t5⟩, happs, hs2⟩ := bind_eq_ok hs2
+      have hs2 := peel_str_ne h16 hs2
+      obtain ⟨⟨_, ck4⟩, hl4, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨_, hsl, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hsl
+      obtain ⟨⟨r1, ck5⟩, hnc1, hs2⟩ := bind_eq_ok hs2
+      have hck5_pre := (((hck3.1 _ rfl).apps (by qmem) happs).local_ (by qmem) hl4)
+      have hck5 := hck5_pre.named_const hnc1
+      cases r1 with
+      | Err _ =>
+        cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨_, hck5.2 _ rfl ▸ hck5_pre⟩
+      | Ok val1 =>
+        obtain ⟨_, hsl, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hsl
+        obtain ⟨⟨_, t6⟩, happs1, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨_, hsl, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hsl
+        obtain ⟨⟨_, ck6⟩, hb6, hs2⟩ := bind_eq_ok hs2
+        cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨_, (((hck5.1 _ rfl).apps (by qmem) happs1).bind (by qmem) (by qb_vars) hb6)⟩
+  clear * - ht3 h hs hs1 hs2 hs3 h17
+
+finish_proof expected_type_build_proof := by
+  have hs3 := peel_str_ne h17 hs3
+  by_cases h18 : nm = toStr "Quot.sound"
+  · subst h18
+    have hs3 := peel_str_eq hs3
+    obtain ⟨⟨_, ck1⟩, hl1, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨⟨_, ck2⟩, hl2, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨⟨_, ck3⟩, hl3, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨_, hsl, hs3⟩ := bind_eq_ok hs3; cases Result.ok_injective hsl
+    obtain ⟨⟨_, ck4⟩, hb4, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨⟨_, ck5⟩, hl5, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨_, hsl, hs3⟩ := bind_eq_ok hs3; cases Result.ok_injective hsl
+    obtain ⟨⟨_, t4⟩, ha4, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨⟨_, ck6⟩, hl6, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨_, hsl, hs3⟩ := bind_eq_ok hs3; cases Result.ok_injective hsl
+    obtain ⟨⟨r0, ck7⟩, hnc7, hs3⟩ := bind_eq_ok hs3
+    have hck7_pre := (((((((ht3.local_ (by qmem) hl1).local_ (by qmem) hl2).local_ (by qmem) hl3).bind (by qmem) (by qb_vars) hb4).local_ (by qmem) hl5).apps (by qmem) ha4).local_ (by qmem) hl6)
+    have hck7 := hck7_pre.named_const hnc7
+    cases r0 with
+    | Err _ =>
+      cases Result.ok_injective hs3; cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨_, hck7.2 _ rfl ▸ hck7_pre⟩
+    | Ok val =>
+      obtain ⟨_, hsl, hs3⟩ := bind_eq_ok hs3; cases Result.ok_injective hsl
+      obtain ⟨⟨_, t5⟩, ha5, hs3⟩ := bind_eq_ok hs3
+      obtain ⟨_, hsl, hs3⟩ := bind_eq_ok hs3; cases Result.ok_injective hsl
+      obtain ⟨⟨r1, ck8⟩, hnc8, hs3⟩ := bind_eq_ok hs3
+      have hck8_pre := ((hck7.1 _ rfl).apps (by qmem) ha5)
+      have hck8 := hck8_pre.named_const hnc8
+      cases r1 with
+      | Err _ =>
+        cases Result.ok_injective hs3; cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨_, hck8.2 _ rfl ▸ hck8_pre⟩
+      | Ok val1 =>
+        obtain ⟨_, hsl, hs3⟩ := bind_eq_ok hs3; cases Result.ok_injective hsl
+        obtain ⟨⟨_, t6⟩, ha6, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨_, hsl, hs3⟩ := bind_eq_ok hs3; cases Result.ok_injective hsl
+        obtain ⟨⟨_, t7⟩, ha7, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨_, hsl, hs3⟩ := bind_eq_ok hs3; cases Result.ok_injective hsl
+        obtain ⟨⟨r2, ck9⟩, hnc9, hs3⟩ := bind_eq_ok hs3
+        have hck9_pre := (((hck8.1 _ rfl).apps (by qmem) ha6).apps (by qmem) ha7)
+        have hck9 := hck9_pre.named_const hnc9
+        cases r2 with
+        | Err _ =>
+          cases Result.ok_injective hs3; cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+          obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨_, hck9.2 _ rfl ▸ hck9_pre⟩
+        | Ok val2 =>
+          obtain ⟨_, hsl, hs3⟩ := bind_eq_ok hs3; cases Result.ok_injective hsl
+          obtain ⟨⟨_, t8⟩, ha8, hs3⟩ := bind_eq_ok hs3
+          obtain ⟨_, hsl, hs3⟩ := bind_eq_ok hs3; cases Result.ok_injective hsl
+          obtain ⟨⟨_, ck10⟩, hb10, hs3⟩ := bind_eq_ok hs3
+          cases Result.ok_injective hs3; cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+          obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact ⟨_, (((hck9.1 _ rfl).apps (by qmem) ha8).bind (by qmem) (by qb_vars) hb10)⟩
+  · have hs3 := peel_str_ne h18 hs3
+    obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨p, hnc, hs3⟩ := bind_eq_ok hs3
+    cases Result.ok_injective hs3; cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact QuotBuild.named_const_any ht3 hnc
+
+
+
+/-- `builtins::expected_type` keeps a build: on both verdicts it writes only handles it built itself. -/
+theorem expected_type_build {rows : U32 → Option env.Decl} {start ck ck' : check.Checker} {roots : List U32}
+    {nm : Str} {u : U32} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (pre : QuotBuild rows start ck roots) (h : builtins.expected_type ck nm u = .ok (r, ck')) :
+    ∃ roots', QuotBuild rows start ck' roots' :=
+  expected_type_build_proof pre h
+
+end ExpectedTypeBuild
+
 private theorem validate_param_mem {s : Slice U32} {i : Usize} {x : U32}
     (h : Slice.index_usize s i = Result.ok x) : x ∈ s.val := by
   unfold Slice.index_usize at h
@@ -9399,18 +9721,6 @@ theorem builtins_validate_names {t t' : term.Terms} {ev : env.Environment} {ctx 
         obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact names
     | some p =>
       exact validate_someShape_names phys names envRows envNames keys context params h
-
-/-- S7.2 `validate_all` (`inductive.rs:1038-1055`): walks the dependencies of the type and rule right-hand sides of
-each used row and validates the row against the reserved signatures, keeping the environment, the neutral failed core
-and the packed storage on both verdicts. -/
-theorem validate_all_neutral_frame {s₀ s s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
-    {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hcore : NeutralFailCore s₀ s g rows) (htrack : CacheTracked s)
-    (hused : ∀ n, (used.map.contents.lookup n).isSome → n.val < arenaLen s.env.names)
-    (hcall : inductive.validate_all s used = .ok (r, s')) :
-    ArenasExtend s s' ∧ s'.env = s.env ∧ NeutralFailCore s₀ s' g rows ∧ BlockPackedFrame s s' := by
-  sorry
 
 /-! ### §2.3 Fast-path routing (`may_have_nested`) -/
 
@@ -13092,6 +13402,274 @@ theorem NeutralFailCore.of_terms_growth {s₀ s s' : parse.Input} {g : RepGhost}
       outermost := hcore.marks.outermost }, hcore.kept, hcore.frame⟩
   obtain ⟨n, raw, present, den⟩ := forward r hr
   exact ⟨n, raw, present, den.mono grow⟩
+
+section ValidateAllNeutral
+
+open Leap.Refinement.Fixpoint
+
+/-- A step that keeps the terms and the environment keeps the base image witness. -/
+private theorem extendingBaseOK_of_stores {s s' : parse.Input} {img : alloc.sync.Arc flat.Image}
+    (ht : s'.t = s.t) (he : s'.env = s.env) (h : ExtendingBaseOK s img) : ExtendingBaseOK s' img := by
+  obtain ⟨w⟩ := h
+  exact ⟨{ w with
+    packedLe := by rw [ht]; exact w.packedLe
+    extraLe := by rw [ht]; exact w.extraLe
+    levelArgsLe := by rw [ht]; exact w.levelArgsLe
+    wideMasksLe := by rw [ht]; exact w.wideMasksLe
+    natsLe := by rw [ht]; exact w.natsLe
+    strsLe := by rw [ht]; exact w.strsLe
+    levelsLe := by rw [ht]; exact w.levelsLe
+    namesLe := by rw [he]; exact w.namesLe
+    prefixKeys := by rw [he]; exact w.prefixKeys
+    prefixDisplay := by rw [he]; exact w.prefixDisplay
+    prefixLevels := by rw [ht]; exact w.prefixLevels
+    prefixNodes := by rw [ht]; exact w.prefixNodes
+    prefixPacked := by rw [ht]; exact w.prefixPacked
+    prefixExtra := by rw [ht]; exact w.prefixExtra
+    prefixLevelArgs := by rw [ht]; exact w.prefixLevelArgs
+    prefixWideMasks := by rw [ht]; exact w.prefixWideMasks
+    prefixNats := by rw [ht]; exact w.prefixNats
+    prefixStrs := by rw [ht]; exact w.prefixStrs
+    declsFlat := by rw [he]; exact w.declsFlat }⟩
+
+/-- A step that keeps the terms and the environment keeps the packed storage. -/
+private theorem BlockPackedFrame.of_stores {s s' : parse.Input} (ht : s'.t = s.t) (he : s'.env = s.env) :
+    BlockPackedFrame s s' := by
+  have r := BlockPackedFrame.refl s
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ w => extendingBaseOK_of_stores ht he w⟩
+  · rw [ht]; exact r.terms
+  · rw [ht]; exact r.termBases
+  · rw [he]; exact r.envBases
+  · rw [ht]; exact r.strsUtf8
+  · rw [he]; exact r.displayUtf8
+  · rw [ht, he]; exact r.hintIndex
+  · rw [ht]; exact r.hintChains
+
+/-- A step that keeps the terms and the environment, and keeps the dependency memo tail clear, keeps the common
+core. -/
+private theorem RepStoreCore.of_stores {s s' : parse.Input} {rows : U32 → Option env.Decl}
+    (store : RepStoreCore s rows) (ht : s'.t = s.t) (he : s'.env = s.env)
+    (tail : MemoTailClear s'.dependencies) : RepStoreCore s' rows := by
+  obtain ⟨envRows, keys, terms, termNames, envNames, envHandles, quotValid, unleased, compactNone, -,
+    hintBases, declMap, nameMap, nameIntern, levelMap⟩ := store
+  exact
+    { envRows := by rw [he]; exact envRows
+      keys := by rw [he]; exact keys
+      terms := by rw [ht]; exact terms
+      termNames := by rw [ht, he]; exact termNames
+      envNames := by rw [he]; exact envNames
+      envHandles := by rw [ht]; exact envHandles
+      quotValid := quotValid
+      unleased := by unfold Unleased; rw [ht, he]; exact unleased
+      compactNone := by rw [he]; exact compactNone
+      depsTail := tail
+      hintBasesUnpacked := by rw [ht]; exact hintBases
+      declMap := by rw [he]; exact declMap
+      nameMap := by rw [he]; exact nameMap
+      nameIntern := by rw [he]; exact nameIntern
+      levelMap := by rw [ht]; exact levelMap }
+
+/-- `check_dependencies` (`parse.rs`, non-recording) keeps the neutral failed core, the packed storage and the
+context track on both verdicts. -/
+private theorem NeutralFailCore.check_dependencies {s₀ s s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
+    {e : U32} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hcore : NeutralFailCore s₀ s g rows) (htrack : CacheTracked s)
+    (hcall : parse.Input.check_dependencies s e = .ok (r, s')) :
+    ArenasExtend s s' ∧ s'.env = s.env ∧ NeutralFailCore s₀ s' g rows ∧ BlockPackedFrame s s' ∧
+      CacheTracked s' := by
+  have plain := hcore.caches.constant.1
+  obtain ⟨rowsFn, store, forward⟩ := hcore.table
+  obtain ⟨ht, he, hn, hl, hx, th, -, plain', -, -, base, ctx, gen, tx, tf, -, views, fp, rt, tail, undo⟩ :=
+    check_dependencies_rep_fields plain store.depsTail hcall
+  have rv := Layered.Check.check_dependencies_root_view hcall
+  have grow : ArenasExtend s s' := by
+    unfold ArenasExtend
+    rw [ht, he]
+    exact ArenasExtend.refl s
+  refine ⟨grow, he, ⟨tf.trans hcore.unpoisoned, hcore.grow.trans grow,
+    ⟨rowsFn, store.of_stores ht he tail, fun row mem => ?_⟩, ?_, ?_, ?_, ?_⟩,
+    BlockPackedFrame.of_stores ht he, htrack.congr he ctx views gen⟩
+  · obtain ⟨n, raw, present, den⟩ := forward row mem
+    exact ⟨n, raw, present, den.mono grow⟩
+  · refine ⟨?_, plain', by rw [he]; exact hcore.caches.constant.2⟩
+    rw [ht, he, base]
+    exact hcore.caches.baseHolder
+  · refine ⟨by rw [he]; exact hcore.marks.holders, by rw [he]; exact hcore.marks.savedUndo,
+      by rw [he]; exact hcore.marks.journaled, by rw [hn, hl, hx]; exact hcore.marks.readers,
+      tx.trans hcore.marks.transaction, fun m mem => ?_, fun empty => ?_⟩
+    · have present : s.transaction.isSome = true := by
+        rw [hcore.marks.transaction]
+        cases hs : g.marks with
+        | nil => rw [hs] at mem; cases mem
+        | cons _ _ => rfl
+      exact depUndoAt_check_dependencies plain present (hcore.marks.depUndo m mem) hcall
+    · have htx : s.transaction = none := by rw [hcore.marks.transaction, empty]; rfl
+      rw [undo htx]
+      exact hcore.marks.outermost empty
+  · exact ⟨base.trans hcore.kept.1, th.trans hcore.kept.2⟩
+  · exact ⟨views.trans hcore.frame.1, rt.trans hcore.frame.2.1, rv.trans hcore.frame.2.2.1,
+      tx.trans hcore.frame.2.2.2.1, fp.trans hcore.frame.2.2.2.2⟩
+
+/-- `builtins::validate` (`builtins.rs:68-137`) of a present row against the cached context keeps the neutral failed
+core, the packed storage and the context track on both verdicts, with the returned terms. -/
+private theorem NeutralFailCore.builtins_validate {s₀ s : parse.Input} {g : RepGhost} {rows : List Model.Row}
+    {n : U32} {d : env.Decl} {t' : term.Terms} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hcore : NeutralFailCore s₀ s g rows) (htrack : CacheTracked s)
+    (hrow : lookupDeclInMap s.env.decls n = .ok (some d))
+    (hcall : builtins.validate s.t s.env s.context d = .ok (r, t')) :
+    ArenasExtend s { s with t := t' } ∧ NeutralFailCore s₀ { s with t := t' } g rows ∧
+      BlockPackedFrame s { s with t := t' } ∧ CacheTracked { s with t := t' } := by
+  obtain ⟨rowsFn, store, -⟩ := hcore.table
+  have row : rowsFn n = some d := Result.ok_injective ((store.envRows.map n).symm.trans hrow)
+  have params := (store.envNames n d row).2.1
+  have context := cached_context_names_in htrack.cached store.envRows store.keys.tables htrack.total htrack.route
+  have entry := store.terms
+  have grow := builtins_validate_priv_ext entry.store entry.levels entry.inst hcall
+  have terms : TermsPhysOK t' := ⟨grow.1, grow.2.1, grow.2.2.1⟩
+  have w := entry.store.terms.store
+  have w' := terms.store.terms.store
+  have pre : TermsPrefix s.t t' :=
+    ⟨arenaVals_prefix_of_extends w.packed w'.packed grow.nodesExt.packed,
+     arenaVals_prefix_of_extends w.extra w'.extra grow.nodesExt.extra,
+     arenaVals_prefix_of_extends w.level_args w'.level_args grow.nodesExt.level_args,
+     arenaVals_prefix_of_extends w.wide_masks w'.wide_masks grow.nodesExt.wide_masks,
+     arenaVals_prefix_of_extends w.nats w'.nats grow.nodesExt.nats,
+     arenaVals_prefix_of_extends w.strs w'.strs grow.nodesExt.strs,
+     arenaVals_prefix_of_extends entry.levels.mem terms.levels.mem grow.levelsExt⟩
+  have names := builtins_validate_names entry store.termNames store.envRows store.envNames store.keys context
+    params hcall
+  have backing := builtins_validate_backing hcall
+  have packed := builtins_validate_packed hcall
+  have store' := store.of_terms_growth terms names pre backing (Layered.Session.validate_mapKeep hcall)
+  have arenas := arenasExtend_terms_of_prefix entry terms pre
+  exact ⟨arenas, hcore.of_terms_growth store' rfl rfl arenas,
+    BlockPackedFrame.of_terms_growth entry terms pre backing packed.1 packed.2, htrack.congr rfl rfl rfl rfl⟩
+
+/-- The rule walk of `validate_all` (`inductive.rs:1046-1050`) keeps the neutral failed core, the packed storage and
+the context track at the state it returns on both exits. -/
+private theorem validate_rules_neutral {s₀ : parse.Input} {g : RepGhost} {rows : List Model.Row} {n0 : U32}
+    {iter1 : std.collections.hash.set.IntoIter U32 alloc.alloc.Global}
+    {n1 : U32} {decl : alloc.sync.Arc env.Decl} {i i1 i2 i3 : Usize} {rules : alloc.vec.Vec env.Rule} {b : Bool}
+    {i4 i5 : U32} {v : alloc.vec.Vec U32} {i6 : U32} {b1 b2 : Bool} {o : Option (alloc.sync.Arc env.Identity)} :
+    ∀ (iter : core.slice.iter.Iter env.Rule) (input : parse.Input) res,
+      inductive.validate_all_loop0_loop0 iter input n0 iter1 n1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o =
+        .ok res → NeutralFailCore s₀ input g rows → CacheTracked input →
+        ArenasExtend input (res.elim id Prod.snd) ∧ (res.elim id Prod.snd).env = input.env ∧
+          NeutralFailCore s₀ (res.elim id Prod.snd) g rows ∧ BlockPackedFrame input (res.elim id Prod.snd) ∧
+          CacheTracked (res.elim id Prod.snd) := by
+  partial_induct inductive.validate_all_loop0_loop0
+  intro loop ih iter input res h hcore htrack
+  obtain ⟨⟨o1, iter2⟩, -, h⟩ := bind_eq_ok h
+  cases o1 with
+  | none =>
+    cases Result.ok_injective h
+    exact ⟨ArenasExtend.refl _, rfl, hcore, BlockPackedFrame.refl _, htrack⟩
+  | some rule =>
+    obtain ⟨⟨r, input1⟩, hdep, h⟩ := bind_eq_ok h
+    obtain ⟨g1, e1, c1, p1, t1⟩ := NeutralFailCore.check_dependencies hcore htrack hdep
+    cases r with
+    | Ok _ =>
+      obtain ⟨g2, e2, c2, p2, t2⟩ := ih _ _ _ h c1 t1
+      exact ⟨g1.trans g2, e2.trans e1, c2, p1.trans p2, t2⟩
+    | Err _ =>
+      cases Result.ok_injective h
+      exact ⟨g1, e1, c1, p1, t1⟩
+
+/-- The walk of `validate_all` (`inductive.rs:1039-1055`) over the used names keeps the neutral failed core and the
+packed storage at the state it returns. -/
+private theorem validate_all_loop_neutral {s₀ : parse.Input} {g : RepGhost} {rows : List Model.Row} :
+    ∀ (it : std.collections.hash.set.IntoIter U32 alloc.alloc.Global) (input : parse.Input) res,
+      inductive.validate_all_loop0 it input = .ok res → NeutralFailCore s₀ input g rows → CacheTracked input →
+      ArenasExtend input res.2 ∧ res.2.env = input.env ∧ NeutralFailCore s₀ res.2 g rows ∧
+        BlockPackedFrame input res.2 := by
+  partial_induct inductive.validate_all_loop0
+  intro loop ih it input res h hcore htrack
+  obtain ⟨⟨o, it1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    exact ⟨ArenasExtend.refl _, rfl, hcore, BlockPackedFrame.refl _⟩
+  | some nm =>
+  simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, lift, bind_ok] at h
+  obtain ⟨o1, ho1, h⟩ := bind_eq_ok h
+  obtain ⟨rowsFn, store, -⟩ := hcore.table
+  have hx0 := store.envRows.map nm
+  have hx := hx0
+  unfold lookupDeclInMap at hx
+  rw [hx] at ho1
+  cases Result.ok_injective ho1
+  cases hrx : rowsFn nm with
+  | none =>
+    simp only [hrx, core.option.Option.ok_or_else] at h
+    unwind h
+    cases Result.ok_injective h
+    exact ⟨ArenasExtend.refl _, rfl, hcore, BlockPackedFrame.refl _⟩
+  | some val =>
+  simp only [hrx, core.option.Option.ok_or_else, bind_ok, alloc.sync.Arc.clone] at h
+  obtain ⟨⟨r1, input1⟩, hdep, h⟩ := bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨g1, e1, c1, p1, t1⟩ := NeutralFailCore.check_dependencies hcore htrack hdep
+  cases r1 with
+  | Err _ =>
+    cases Result.ok_injective h
+    exact ⟨g1, e1, c1, p1⟩
+  | Ok _ =>
+  dsimp only at h
+  obtain ⟨sk, hsk, h⟩ := bind_eq_ok h
+  have walk : ArenasExtend input1 (sk.elim Prod.fst Prod.snd) ∧ (sk.elim Prod.fst Prod.snd).env = input1.env ∧
+      NeutralFailCore s₀ (sk.elim Prod.fst Prod.snd) g rows ∧ BlockPackedFrame input1 (sk.elim Prod.fst Prod.snd) ∧
+      CacheTracked (sk.elim Prod.fst Prod.snd) := by
+    split at hsk
+    · obtain ⟨_, -, hsk⟩ := bind_eq_ok hsk
+      obtain ⟨s1, hs1, hsk⟩ := bind_eq_ok hsk
+      have st := validate_rules_neutral _ _ _ hs1 c1 t1
+      rcases s1 with i5 | q
+      · cases Result.ok_injective hsk
+        exact st
+      · cases Result.ok_injective hsk
+        exact st
+    · cases Result.ok_injective hsk
+      exact ⟨ArenasExtend.refl _, rfl, c1, BlockPackedFrame.refl _, t1⟩
+  obtain ⟨g2, e2, c2, p2, t2⟩ := walk
+  split at h
+  · rename_i p
+    obtain ⟨input2, iter2⟩ := p
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨ctx, hctx, h⟩ := bind_eq_ok h
+    have ctxEq : ctx = input2.context := by
+      unfold parse.views.Input.context at hctx
+      exact (Result.ok_injective hctx).symm
+    subst ctx
+    obtain ⟨⟨r2, t'⟩, hval, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    have hrow : lookupDeclInMap input2.env.decls nm = .ok (some val) := by
+      rw [show input2.env = input.env from e2.trans e1, hx0, hrx]
+    obtain ⟨g3, c3, p3, t3⟩ := NeutralFailCore.builtins_validate c2 t2 hrow hval
+    cases r2 with
+    | Err _ =>
+      cases Result.ok_injective h
+      exact ⟨g1.trans (g2.trans g3), e2.trans e1, c3, p1.trans (p2.trans p3)⟩
+    | Ok _ =>
+      obtain ⟨g4, e4, c4, p4⟩ := ih _ _ _ h c3 t3
+      exact ⟨g1.trans (g2.trans (g3.trans g4)), e4.trans (e2.trans e1), c4,
+        p1.trans (p2.trans (p3.trans p4))⟩
+  · cases Result.ok_injective h
+    exact ⟨g1.trans g2, e2.trans e1, c2, p1.trans p2⟩
+
+/-- S7.2 `validate_all` (`inductive.rs:1038-1055`): walks the dependencies of the type and rule right-hand sides of
+each used row and validates the row against the reserved signatures, keeping the environment, the neutral failed core
+and the packed storage on both verdicts. -/
+theorem validate_all_neutral_frame {s₀ s s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
+    {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hcore : NeutralFailCore s₀ s g rows) (htrack : CacheTracked s)
+    (hcall : inductive.validate_all s used = .ok (r, s')) :
+    ArenasExtend s s' ∧ s'.env = s.env ∧ NeutralFailCore s₀ s' g rows ∧ BlockPackedFrame s s' := by
+  unfold inductive.validate_all at hcall
+  obtain ⟨_, -, hcall⟩ := bind_eq_ok hcall
+  exact validate_all_loop_neutral _ _ _ hcall hcore htrack
+
+end ValidateAllNeutral
 
 theorem BlockInputsWF.grow_bounds {s s' : parse.Input}
     {inds : List inductive.Ind} {ctors : List inductive.Ctor}

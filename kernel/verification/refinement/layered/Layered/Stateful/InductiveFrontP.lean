@@ -799,7 +799,7 @@ theorem inductive.validate_all_src {s out : parse.Input} {rows : U32 → Option 
           exact (MBody.evalWith_lift_ok run0).1
         | inl i5 =>
           obtain rfl : Sum.inl (i5, it1) = sv := Result.ok_injective svEq
-          obtain ⟨env5, t5, -, views5⟩ := (Layered.Check.validate_rules_frame _ _ _ innerSrc).1 _ rfl
+          obtain ⟨env5, t5, -, views5, -⟩ := (Layered.Check.validate_rules_frame _ _ _ innerSrc).1 _ rfl
           refine (?_ : Aeneas.Std.bind (Result.ok (Sum.inl (i5, it1))) _ = _)
           rw [bind_ok]
           have envX : i5.env = s.env := env5.trans (env1.trans env0)
