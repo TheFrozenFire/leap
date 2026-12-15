@@ -3382,6 +3382,13 @@ worker_member Engine.string_list_loop (en, chars, ofNat, list, cons, i) ih legal
     fun ctx ht hk h => tail.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h),
     fun k h => tail.2.2.2 k (kept.2.2.trans h)⟩
 
+local macro "worker_result_frame " en:ident out:ident : tactic =>
+  `(tactic| (
+  suffices kept : WorkerKept $en ($out).2 by
+    exact ⟨fun t ht h => ⟨by cases ($out).1 <;> first | exact trivial | exact fun _ _ => trivial, kept.1 t ht h⟩,
+      fun ctx ht hk h => ⟨by cases ($out).1 <;> first | exact trivial | exact fun _ _ => trivial, kept.2.1 ctx ht hk h⟩,
+      fun k h => ⟨trivial, kept.2.2.trans h⟩⟩))
+
 private theorem Worker.Engine.nat_from_whnf_loop (own : Option InputId) (t : term.Terms) (ev : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.nat_from_whnf_loop.index) :
     MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.nat_from_whnf_loop.index x)
@@ -3392,14 +3399,7 @@ private theorem Worker.Engine.nat_from_whnf_loop (own : Option InputId) (t : ter
   rw [show members Engine.nat_from_whnf_loop.index = Engine.nat_from_whnf_loop.member from
     member_eq% Engine.nat_from_whnf_loop.index] at run
   unfold Engine.nat_from_whnf_loop.member at run
-  suffices kept : WorkerKept en out.2 by
-    exact ⟨fun t ht h => ⟨by cases out.1 with
-                           | Ok _ => exact fun _ _ => trivial
-                           | Err _ => exact trivial, kept.1 t ht h⟩,
-      fun ctx ht hk h => ⟨by cases out.1 with
-                           | Ok _ => exact fun _ _ => trivial
-                           | Err _ => exact trivial, kept.2.1 ctx ht hk h⟩,
-      fun k h => ⟨trivial, kept.2.2.trans h⟩⟩
+  worker_result_frame en out
   have same := WorkerKept.refl en
   obtain ⟨_, _, run⟩ := bind_lift_ok run
   obtain ⟨hit, _, run⟩ := bind_lift_ok run
@@ -3491,13 +3491,6 @@ private theorem worker_neutral_slice (en : nbe.Engine) (h : nbe.Head) (sp : U32)
     fun ctx ht hk h => (nbe.Engine.neutral_apply_slice.names_kept ctx _ _ _ _ _ step ht hk h
       (view_names_val_fact ctx read (nbe.Engine.view.names_kept ctx en view observe ht hk h))).2,
     (nbe.Engine.neutral_apply_slice.key_kept _ _ _ _ _ _ step rfl).2⟩
-
-local macro "worker_result_frame " en:ident out:ident : tactic =>
-  `(tactic| (
-  suffices kept : WorkerKept $en ($out).2 by
-    exact ⟨fun t ht h => ⟨by cases ($out).1 <;> first | exact trivial | exact fun _ _ => trivial, kept.1 t ht h⟩,
-      fun ctx ht hk h => ⟨by cases ($out).1 <;> first | exact trivial | exact fun _ _ => trivial, kept.2.1 ctx ht hk h⟩,
-      fun k h => ⟨trivial, kept.2.2.trans h⟩⟩))
 
 private theorem Worker.Engine.apply (own : Option InputId) (t : term.Terms) (ev : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.apply.index) :
@@ -5355,6 +5348,56 @@ private theorem Worker.Engine.signature (own : Option InputId) (t : term.Terms) 
       fun ctx ht hk h => (nbe.Engine.absent_arguments.names_kept ctx _ _ _ src ht hk (kept.2.1 ctx ht hk h)).2,
       (nbe.Engine.absent_arguments.key_kept _ _ _ _ src kept.2.2).2⟩
 
+private theorem Worker.Engine.declared_signature (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.declared_signature.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.declared_signature.index x)
+      (members Engine.declared_signature.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.declared_signature own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rcases x with ⟨en, n⟩
+  rw [show members Engine.declared_signature.index = Engine.declared_signature.member from member_eq% Engine.declared_signature.index] at run
+  unfold Engine.declared_signature.member at run
+  worker_result_frame en out
+  obtain ⟨⟨r, first⟩, _, decl, run⟩ := bind_body_ok run
+  have src := Ext.decl_src (evalTransferWF_of_teuc hst ready.1) legal decl
+  have found : WorkerKept en first :=
+    ⟨fun t ht h => (nbe.Engine.decl.phys_kept t _ _ _ src ht h).2,
+      fun ctx ht hk h => (nbe.Engine.decl.names_kept ctx _ _ _ src ht hk h).2,
+      (nbe.Engine.decl.key_kept _ _ _ _ src rfl).2⟩
+  cases r
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact found
+  rename_i d
+  obtain ⟨_, cut⟩ := body_prefix _ _ decl
+  have legal := allReplies_suffix (cut ▸ legal)
+  have fixed := (WF.nbe.Engine.decl.teuc_wf t ev c _ _ _ ready.1 src).2
+  have wf := evalTransferWF_of_teuc hst fixed
+  obtain ⟨⟨levels, u⟩, _, params, run⟩ := bind_body_ok run
+  have ps := Ext.universes_param_levels_src wf legal params
+  obtain ⟨_, cut⟩ := body_prefix _ _ params
+  have legal := allReplies_suffix (cut ▸ legal)
+  let seeded := { first with s := { first.s with u } }
+  have front : WorkerKept en seeded := by
+    refine ⟨found.1, ?_, found.2.2⟩
+    intro ctx ht hk h
+    obtain ⟨decl, same, env, packed, extra, ⟨old, slots⟩, fail⟩ := nbe.Engine.decl.names_kept ctx _ _ _ src ht hk h
+    have hu := term.Universes.param_levels.names_kept ctx _ _ _ ps ht hk old
+      (by simpa [SliceIn, alloc.vec.Vec.deref, alloc.vec.Vec.val, Slice.from_val] using decl.2.1)
+    exact ⟨same, env, packed, extra, ⟨hu.2, slots⟩, fail⟩
+  obtain ⟨⟨_, listed⟩, step, run⟩ := bind_lift_ok run
+  have kept : WorkerKept en listed :=
+    ⟨fun t ht h => (nbe.Engine.list.phys_kept t _ _ _ step ht (front.1 t ht h)).2,
+      fun ctx ht hk h => (nbe.Engine.list.names_kept ctx _ _ _ step ht hk (front.2.1 ctx ht hk h)).2,
+      (nbe.Engine.list.key_kept _ _ _ _ step front.2.2).2⟩
+  have fixed : TEUCFrame.holds t ev c seeded :=
+    ⟨fixed.1, fixed.2.1, fixed.2.2.1, Ext.universes_param_levels_wf wf.storeLevelsWF wf.storeLevelMapFlat ps⟩
+  have fixed := (WF.nbe.Engine.list.teuc_wf t ev c seeded _ _ fixed step).2
+  worker_frame_child (exact kept)
+  have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ⟨fixed, trivial, trivial⟩
+  exact kept.trans ⟨fun t ht h => (tail.2.1 t ht h).2,
+    fun ctx ht hk h => (tail.2.2.1 ctx ht hk h).2, (tail.2.2.2 _ rfl).2⟩
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -5571,6 +5614,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.signature.index
   · subst i
     exact Worker.Engine.signature own t e c hst x
+  by_cases member : i = Engine.declared_signature.index
+  · subst i
+    exact Worker.Engine.declared_signature own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
