@@ -11,7 +11,7 @@ Output (TSV on stdout): `ASSEMBLED_VISITED n SORRIES k`, `DAG_VISITED n SORRIES 
 `SORRY which module name` (`which` is `assembled`, `dag` or `both`), `FRONTIER module count` per module of the reached
 sorried declarations, and `UNREACHED_SORRIES n`.
 
-Run: `lake env lean scripts/end_walk.lean > walk.tsv`.
+Run: `lake env lean -DmaxHeartbeats=20000 scripts/end_walk.lean > walk.tsv`.
 -/
 
 open Lean
