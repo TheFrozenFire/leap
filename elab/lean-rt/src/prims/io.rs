@@ -703,12 +703,22 @@ fn system_time(sec: i64, nsec: i64) -> Obj {
 }
 /// `IO.FS.Metadata` { accessed, modified : SystemTime; byteSize, numLinks : UInt64; type : FileType } of `path`,
 /// following a final symbolic link or not.
-fn metadata_of(path: Ref, follow: bool) -> R<Obj> {
+fn metadata_of<H: Host>(rt: &mut Rt<H>, path: Ref, follow: bool) -> R<Obj> {
     use std::os::unix::fs::MetadataExt;
     let p = fs_path!(path);
     let st = match if follow { std::fs::metadata(p) } else { std::fs::symlink_metadata(p) } {
         Ok(st) => st,
         Err(e) => {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                // `IO.FS.readFile` / `readBinFile` calls `metadata` before `Handle.mk`, so a missing file
+                // fails here before `handle_mk` ever runs; record it in `read_details` as an observed absence.
+                let raw = std::path::PathBuf::from(path.str());
+                let abs = absolute(path.str());
+                let source_relative = rt.io.source_relative_read;
+                observe(rt, |o| {
+                    o.read_details.insert(ObservedRead { raw, abs, source_relative });
+                });
+            }
             let e = os_code(&e);
             return fail(uv_error(-e, e, Some(path)));
         }
@@ -726,14 +736,14 @@ crate::prim! {
     /// `System.FilePath.metadata (path : @&)`.
     pub(crate) fn metadata(rt, path: Ref, _w: Erased) -> Obj {
         observe(rt, |o| { o.stat.insert(absolute(path.str())); });
-        metadata_of(path, true)
+        metadata_of(rt, path, true)
     }
 }
 crate::prim! {
     /// `System.FilePath.symlinkMetadata (path : @&)`.
     pub(crate) fn symlink_metadata(rt, path: Ref, _w: Erased) -> Obj {
         observe(rt, |o| { o.lstat.insert(absolute(path.str())); });
-        metadata_of(path, false)
+        metadata_of(rt, path, false)
     }
 }
 crate::prim! {
