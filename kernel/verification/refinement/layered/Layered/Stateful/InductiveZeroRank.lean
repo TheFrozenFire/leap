@@ -416,6 +416,899 @@ def ZeroRankFieldScanRoots (sc : scope_backend.Storage) (target_map : U32 → Op
       | _, _ => false
     roots = if matched then bDoms ++ bArgs else [bi]
 
+private theorem lawfulEq_pair_usize :
+    Layered.Check.LawfulEq (Pair.Insts.CoreCmpEq core.cmp.EqUsize core.cmp.EqUsize) := by
+  intro a b
+  obtain ⟨a1, a2⟩ := a
+  obtain ⟨b1, b2⟩ := b
+  change Pair.Insts.CoreCmpPartialEqPair.eq _ _ (a1, a2) (b1, b2) = _
+  unfold Pair.Insts.CoreCmpPartialEqPair.eq
+  rw [Leap.Refinement.Models.eqSpec_usize a1 b1]
+  by_cases h1 : a1 = b1
+  · subst h1
+    simp only [decide_true, bind_ok, ↓reduceIte]
+    by_cases h2 : a2 = b2 <;> simp [liftFun2, core.cmp.impls.PartialEqUsize.eq, h2]
+  · simp [h1]
+
+private theorem setMem_iff_hashSetMem {K S A : Type}
+    {st : std.collections.hash.set.HashSet K S A} {k : K} :
+    Layered.Check.SetMem st k ↔ Leap.Refinement.Models.hashSetMem st k := by
+  simp [Layered.Check.SetMem, Leap.Refinement.Models.hashSetMem, KernelModel.FiniteMap.lookup,
+    List.find?_isSome]
+
+private theorem view_node_pi_eq {sc : scope_backend.Storage} {e : U32} {nv : scope_backend.NodeView}
+    (hview : scope_backend.Storage.view_node sc e = .ok nv) {d b : U32}
+    (hcell : termCell sc e.val = some (.Pi d b)) : nv = .Pi d b := by
+  have hcg := view_node_cell hview hcell
+  cases nv with
+  | Pi x y =>
+    dsimp only at hcg
+    cases hcg
+    rfl
+  | _ => simp at hcg
+
+private theorem view_node_app_eq {sc : scope_backend.Storage} {e : U32} {nv : scope_backend.NodeView}
+    (hview : scope_backend.Storage.view_node sc e = .ok nv) {f a : U32}
+    (hcell : termCell sc e.val = some (.App f a)) : nv = .App f a := by
+  have hcg := view_node_cell hview hcell
+  cases nv with
+  | App x y =>
+    dsimp only at hcg
+    cases hcg
+    rfl
+  | _ => simp at hcg
+
+private theorem peelAllPis_unique {sc : scope_backend.Storage} {e : U32}
+    {doms₁ doms₂ : List U32} {tail₁ tail₂ : U32}
+    (h₁ : PeelAllPis sc e doms₁ tail₁) (h₂ : PeelAllPis sc e doms₂ tail₂) :
+    doms₁ = doms₂ ∧ tail₁ = tail₂ := by
+  induction h₁ generalizing doms₂ tail₂ with
+  | done hnot =>
+    cases h₂ with
+    | done _ => exact ⟨rfl, rfl⟩
+    | step hcell _ => exact absurd hcell (hnot _ _)
+  | step hcell hrest ih =>
+    cases h₂ with
+    | done hnot => exact absurd hcell (hnot _ _)
+    | step hcell₂ hrest₂ =>
+      rw [hcell] at hcell₂
+      cases hcell₂
+      obtain ⟨hd, ht⟩ := ih hrest₂
+      exact ⟨by rw [hd], ht⟩
+
+private theorem spineOf_unique {sc : scope_backend.Storage} {e : U32}
+    {hd₁ hd₂ : U32} {args₁ args₂ : List U32}
+    (h₁ : SpineOf sc e hd₁ args₁) (h₂ : SpineOf sc e hd₂ args₂) :
+    hd₁ = hd₂ ∧ args₁ = args₂ := by
+  induction h₁ generalizing hd₂ args₂ with
+  | head hnot =>
+    cases h₂ with
+    | head _ => exact ⟨rfl, rfl⟩
+    | app hcell _ => exact absurd hcell (hnot _ _)
+  | app hcell hrest ih =>
+    cases h₂ with
+    | head hnot => exact absurd hcell (hnot _ _)
+    | app hcell₂ hrest₂ =>
+      rw [hcell] at hcell₂
+      cases hcell₂
+      obtain ⟨hh, ha⟩ := ih hrest₂
+      exact ⟨hh, by rw [ha]⟩
+
+private theorem spineLoopOf (sc : scope_backend.Storage) :
+    ∀ (head : U32) (args : small_args.Arguments) (out : U32 × small_args.Arguments),
+      verified_structural.spine_loop head sc args = .ok out →
+      ArgsOK args →
+      ∃ extra, ArgsOK out.2 ∧ SpineOf sc head out.1 extra ∧
+        argsVal out.2 = argsVal args ++ extra.reverse := by
+  partial_induct verified_structural.spine_loop
+  intro loop ih head args out run hok
+  dsimp only at run
+  obtain ⟨view, read, run⟩ := bind_eq_ok run
+  cases view with
+  | App f a =>
+    obtain ⟨args1, pushCall, run⟩ := bind_eq_ok run
+    obtain ⟨hok1, hv1⟩ := args_push hok pushCall
+    obtain ⟨extra, hokOut, hspine, hval⟩ := ih f args1 out run hok1
+    have hcell : termCell sc head.val = some (.App f a) := by simpa using view_node_spec read
+    refine ⟨extra ++ [a], hokOut, SpineOf.app hcell hspine, ?_⟩
+    rw [hval, hv1, List.append_assoc, List.reverse_append, List.reverse_singleton]
+  | _ =>
+    cases Result.ok_injective run
+    refine ⟨[], hok, SpineOf.head ?_, by simp⟩
+    intro f a hcell
+    have hview := view_node_app_eq read hcell
+    cases hview
+
+private theorem terms_spine_SpineOf {t : term.Terms} {e h : U32} {args : small_args.Arguments}
+    (hs : term.Terms.spine t e = .ok (h, args)) :
+    SpineOf t.scope e h (argsVal args) := by
+  unfold term.Terms.spine verified_structural.spine at hs
+  obtain ⟨a0, hnew, hs⟩ := bind_eq_ok hs
+  obtain ⟨hok0, hv0⟩ := args_new hnew
+  obtain ⟨⟨head1, a1⟩, hloop, hs⟩ := bind_eq_ok hs
+  obtain ⟨a2, hrev, hs⟩ := bind_eq_ok hs
+  obtain ⟨hEq, argsEq⟩ := Prod.mk.inj (Result.ok_injective hs)
+  obtain ⟨extra, hok1, hspine, hval⟩ :=
+    spineLoopOf t.scope e a0 (head1, a1) hloop hok0
+  obtain ⟨_, hv2⟩ := args_reverse hok1 hrev
+  have hva2 : argsVal a2 = extra := by
+    rw [hv2, hval, hv0]
+    simp
+  rw [← hEq, ← argsEq]
+  simpa [hva2] using hspine
+
+private theorem scanFieldLoop0Terms (t : term.Terms) :
+    ∀ (cur out : U32),
+      inductive.zero_rank_scan_field_loop0 t cur = .ok out →
+      TermsPhysOK t → cur.val < termLen t.scope →
+      out.val < termLen t.scope ∧ ∃ doms, PeelAllPis t.scope cur doms out := by
+  partial_induct inductive.zero_rank_scan_field_loop0
+  intro loop ih cur out run ht hcur
+  dsimp only at run
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at run
+  obtain ⟨view, read, run⟩ := bind_eq_ok run
+  cases view with
+  | Pi dom body =>
+    have shape := view_node_spec read
+    have hcell : termCell t.scope cur.val = some (.Pi dom body) := by simpa using shape
+    obtain ⟨_, bodyIn⟩ := children_lt_of_storeOK ht.store shape
+    obtain ⟨bound, doms, peels⟩ := ih body out run ht bodyIn
+    exact ⟨bound, dom :: doms, PeelAllPis.step hcell peels⟩
+  | _ =>
+    cases Result.ok_injective run
+    refine ⟨hcur, [], PeelAllPis.done ?_⟩
+    intro d b hcell
+    have hview := view_node_pi_eq read hcell
+    cases hview
+
+private theorem scanFieldLoop1Terms (t : term.Terms) :
+    ∀ (acc : alloc.vec.Vec U32) (cur : U32) (out : alloc.vec.Vec U32 × U32),
+      inductive.zero_rank_scan_field_loop1 t acc cur = .ok out →
+      TermsPhysOK t → cur.val < termLen t.scope →
+      ∃ extra, out.1.val = acc.val ++ extra ∧
+        PeelAllPis t.scope cur extra out.2 ∧
+        out.2.val < termLen t.scope ∧ ∀ d ∈ extra, d.val < termLen t.scope := by
+  partial_induct inductive.zero_rank_scan_field_loop1
+  intro loop ih acc cur out run ht hcur
+  dsimp only at run
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at run
+  obtain ⟨view, read, run⟩ := bind_eq_ok run
+  cases view with
+  | Pi dom body =>
+    have shape := view_node_spec read
+    have hcell : termCell t.scope cur.val = some (.Pi dom body) := by simpa using shape
+    obtain ⟨domIn, bodyIn⟩ := children_lt_of_storeOK ht.store shape
+    obtain ⟨acc1, pushCall, run⟩ := bind_eq_ok run
+    obtain ⟨extra, hv, peels, bound, bounds⟩ := ih acc1 body out run ht bodyIn
+    refine ⟨dom :: extra, ?_, PeelAllPis.step hcell peels, bound, ?_⟩
+    · rw [hv, Layered.Nbe.vec_push pushCall]
+      simp
+    · intro d hd
+      rcases List.mem_cons.mp hd with rfl | hd
+      · exact domIn
+      · exact bounds d hd
+  | _ =>
+    cases Result.ok_injective run
+    refine ⟨[], by simp, PeelAllPis.done ?_, hcur, by simp⟩
+    intro d b hcell
+    have hview := view_node_pi_eq read hcell
+    cases hview
+
+private def ScanEdgeGood
+    (group_of : std.collections.hash.map.HashMap U32 Usize rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (g : Usize) (e : Usize × Usize) : Prop :=
+  e.2 = g ∧ e.1 ≠ g ∧ ∃ n, group_of.contents.lookup n = some e.1
+
+private theorem walkOK_step {sc : scope_backend.Storage}
+    {seen seenNext : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {todo todo1 todoNext : alloc.vec.Vec U32} {e : U32}
+    (hwalk : WalkOK (termCell sc) (fun _ => True) seen todo.val)
+    (htodo : todo.val = todo1.val ++ [e])
+    (hseen : ∀ q, SetMem seenNext q ↔ q = e ∨ SetMem seen q)
+    (hnew : ∃ nd, termCell sc e.val = some nd ∧
+      ∀ c ∈ nodeChildren nd, SetMem seenNext c ∨ c ∈ todoNext.val)
+    (hpush : ∀ q, q ∈ todo1.val → q ∈ todoNext.val) :
+    WalkOK (termCell sc) (fun _ => True) seenNext todoNext.val := by
+  intro x hx
+  rcases (hseen x).1 hx with rfl | hxOld
+  · rcases hnew with ⟨nd, hcell, hkids⟩
+    exact ⟨nd, hcell, trivial, hkids⟩
+  · obtain ⟨nd, hcell, _, hkids⟩ := hwalk x hxOld
+    refine ⟨nd, hcell, trivial, fun c hc => ?_⟩
+    rcases hkids c hc with hsc | htc
+    · exact Or.inl ((hseen c).2 (Or.inr hsc))
+    · rw [htodo, List.mem_append, List.mem_singleton] at htc
+      rcases htc with h1 | rfl
+      · exact Or.inr (hpush c h1)
+      · exact Or.inl ((hseen c).2 (Or.inl rfl))
+
+private theorem seenConst_step {sc : scope_backend.Storage}
+    {group_of : std.collections.hash.map.HashMap U32 Usize rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {g : Usize}
+    {seen seenNext : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {edges edgesNext : std.collections.hash.set.HashSet (Usize × Usize)
+      rustc_hash.FxBuildHasher alloc.alloc.Global} {e : U32}
+    (hseen : ∀ q, SetMem seenNext q ↔ q = e ∨ SetMem seen q)
+    (hmono : ∀ q, SetMem edges q → SetMem edgesNext q)
+    (hcons : ∀ x n ls, SetMem seen x → termCell sc x.val = some (.Const n ls) →
+      ∀ g', group_of.contents.lookup n = some g' → g' ≠ g ∧ SetMem edges (g', g))
+    (hnewE : ∀ n ls, termCell sc e.val = some (.Const n ls) →
+      ∀ g', group_of.contents.lookup n = some g' → g' ≠ g ∧ SetMem edgesNext (g', g)) :
+    ∀ x n ls, SetMem seenNext x → termCell sc x.val = some (.Const n ls) →
+      ∀ g', group_of.contents.lookup n = some g' → g' ≠ g ∧ SetMem edgesNext (g', g) := by
+  intro x n ls hx hcell g' hgroup
+  rcases (hseen x).1 hx with rfl | hxOld
+  · exact hnewE n ls hcell g' hgroup
+  · obtain ⟨hne, hed⟩ := hcons x n ls hxOld hcell g' hgroup
+    exact ⟨hne, hmono (g', g) hed⟩
+
+private theorem zeroRankNodeReaches_of_walkOK {sc : scope_backend.Storage}
+    {seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {todo : List U32}
+    (hwalk : WalkOK (termCell sc) (fun _ => True) seen todo)
+    (htodo : todo = []) :
+    ∀ {r x : U32}, SetMem seen r → ZeroRankNodeReaches sc r x → SetMem seen x := by
+  have childrenSeen : ∀ {e nd c}, SetMem seen e → termCell sc e.val = some nd →
+      c ∈ nodeChildren nd → SetMem seen c := by
+    intro e nd c hse hcell hmem
+    obtain ⟨nd', hnd', _, hkids⟩ := hwalk e hse
+    rw [hcell] at hnd'
+    cases hnd'
+    rcases hkids c hmem with hs | htd
+    · exact hs
+    · simp [htodo] at htd
+  have main : ∀ {r x : U32}, ZeroRankNodeReaches sc r x →
+      SetMem seen r → SetMem seen x := by
+    intro r x hreach
+    induction hreach with
+    | refl =>
+      intro hsr
+      exact hsr
+    | appL hcell _ ih =>
+      intro hsr
+      exact ih (childrenSeen hsr hcell (by simp [nodeChildren]))
+    | appR hcell _ ih =>
+      intro hsr
+      exact ih (childrenSeen hsr hcell (by simp [nodeChildren]))
+    | piL hcell _ ih =>
+      intro hsr
+      exact ih (childrenSeen hsr hcell (by simp [nodeChildren]))
+    | piR hcell _ ih =>
+      intro hsr
+      exact ih (childrenSeen hsr hcell (by simp [nodeChildren]))
+    | lamL hcell _ ih =>
+      intro hsr
+      exact ih (childrenSeen hsr hcell (by simp [nodeChildren]))
+    | lamR hcell _ ih =>
+      intro hsr
+      exact ih (childrenSeen hsr hcell (by simp [nodeChildren]))
+    | letTy hcell _ ih =>
+      intro hsr
+      exact ih (childrenSeen hsr hcell (by simp [nodeChildren]))
+    | letVal hcell _ ih =>
+      intro hsr
+      exact ih (childrenSeen hsr hcell (by simp [nodeChildren]))
+    | letBody hcell _ ih =>
+      intro hsr
+      exact ih (childrenSeen hsr hcell (by simp [nodeChildren]))
+    | proj hcell _ ih =>
+      intro hsr
+      exact ih (childrenSeen hsr hcell (by simp [nodeChildren]))
+  intro r x hsr hreach
+  exact main hreach hsr
+
+private theorem scanFieldLoop2Finish
+    {group_of : std.collections.hash.map.HashMap U32 Usize rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {t : term.Terms} {g : Usize}
+    {seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {todo todo1 todoNext : alloc.vec.Vec U32} {e : U32}
+    {edges edgesNext : std.collections.hash.set.HashSet (Usize × Usize)
+      rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {seenNext : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {outEdges : std.collections.hash.set.HashSet (Usize × Usize)
+      rustc_hash.FxBuildHasher alloc.alloc.Global}
+    (htodoEq : todo.val = todo1.val ++ [e])
+    (hrec :
+      (∀ q, SetMem edgesNext q → SetMem outEdges q) ∧
+      (∀ q, SetMem outEdges q → SetMem edgesNext q ∨ ScanEdgeGood group_of g q) ∧
+      (∀ roots : List U32, (∀ r ∈ roots, SetMem seenNext r ∨ r ∈ todoNext.val) →
+        ∀ r ∈ roots, ∀ x n ls, ZeroRankNodeReaches t.scope r x →
+          termCell t.scope x.val = some (.Const n ls) →
+          ∀ g', group_of.contents.lookup n = some g' →
+            g' ≠ g ∧ SetMem outEdges (g', g)))
+    (hseenOld : ∀ x, SetMem seen x → SetMem seenNext x)
+    (holdTodo : ∀ x, x ∈ todo1.val → SetMem seenNext x ∨ x ∈ todoNext.val)
+    (hnewSeenE : SetMem seenNext e)
+    (hedgesIn : ∀ q, SetMem edges q → SetMem edgesNext q)
+    (hedgesOut : ∀ q, SetMem edgesNext q → SetMem edges q ∨ ScanEdgeGood group_of g q) :
+    (∀ q, SetMem edges q → SetMem outEdges q) ∧
+    (∀ q, SetMem outEdges q → SetMem edges q ∨ ScanEdgeGood group_of g q) ∧
+    (∀ roots : List U32, (∀ r ∈ roots, SetMem seen r ∨ r ∈ todo.val) →
+      ∀ r ∈ roots, ∀ x n ls, ZeroRankNodeReaches t.scope r x →
+        termCell t.scope x.val = some (.Const n ls) →
+        ∀ g', group_of.contents.lookup n = some g' →
+          g' ≠ g ∧ SetMem outEdges (g', g)) := by
+  obtain ⟨hrecMono, hrecNew, hrecRoots⟩ := hrec
+  refine ⟨?_, ?_, ?_⟩
+  · intro q hq
+    exact hrecMono q (hedgesIn q hq)
+  · intro q hq
+    rcases hrecNew q hq with hNext | hgood
+    · rcases hedgesOut q hNext with hOrig | hgood2
+      · exact Or.inl hOrig
+      · exact Or.inr hgood2
+    · exact Or.inr hgood
+  · intro roots hroots r hr x n ls hreach hcell g' hgroup
+    have hrootsNext : ∀ q ∈ roots, SetMem seenNext q ∨ q ∈ todoNext.val := by
+      intro q hq
+      rcases hroots q hq with hsq | htq
+      · exact Or.inl (hseenOld q hsq)
+      · rw [htodoEq, List.mem_append, List.mem_singleton] at htq
+        rcases htq with h1 | rfl
+        · exact holdTodo q h1
+        · exact Or.inl hnewSeenE
+    exact hrecRoots roots hrootsNext r hr x n ls hreach hcell g' hgroup
+
+private theorem scanFieldLoop2Terms
+    (group_of : std.collections.hash.map.HashMap U32 Usize rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (t : term.Terms) (g : Usize) :
+    ∀ (todo : alloc.vec.Vec U32)
+      (edges : std.collections.hash.set.HashSet (Usize × Usize) rustc_hash.FxBuildHasher alloc.alloc.Global)
+      (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+      (out : (core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+        std.collections.hash.set.HashSet (Usize × Usize) rustc_hash.FxBuildHasher alloc.alloc.Global),
+      inductive.zero_rank_scan_field_loop2 group_of todo t g edges seen = .ok out →
+      TermsPhysOK t →
+      (∀ x ∈ todo.val, x.val < termLen t.scope) →
+      WalkOK (termCell t.scope) (fun _ => True) seen todo.val →
+      (∀ x n ls, SetMem seen x → termCell t.scope x.val = some (.Const n ls) →
+        ∀ g', group_of.contents.lookup n = some g' →
+          g' ≠ g ∧ SetMem edges (g', g)) →
+      out.1 = .Ok () →
+          (∀ e, SetMem edges e → SetMem out.2 e) ∧
+          (∀ e, SetMem out.2 e → SetMem edges e ∨ ScanEdgeGood group_of g e) ∧
+          (∀ (roots : List U32), (∀ r ∈ roots, SetMem seen r ∨ r ∈ todo.val) →
+            ∀ r ∈ roots, ∀ x n ls, ZeroRankNodeReaches t.scope r x →
+              termCell t.scope x.val = some (.Const n ls) →
+              ∀ g', group_of.contents.lookup n = some g' →
+                g' ≠ g ∧ SetMem out.2 (g', g)) := by
+  partial_induct inductive.zero_rank_scan_field_loop2
+  intro loop ih todo edges seen out run ht htodo hwalk hseen hresOk
+  obtain ⟨res, outEdges⟩ := out
+  dsimp only at run hresOk ⊢
+  subst res
+  peel run as ⟨p, popCall⟩
+  obtain ⟨o, todo1⟩ := p
+  rcases Layered.Check.vec_pop_spec popCall with ⟨rfl, htodoNil⟩ | ⟨e, rfl, htodoEq⟩
+  · obtain ⟨_, houtEq⟩ := Prod.mk.inj (Result.ok_injective run)
+    rw [← houtEq]
+    refine ⟨?_, ?_, ?_⟩
+    · intro q hq; exact hq
+    · intro q hq; exact Or.inl hq
+    · intro roots hroots r hr x n ls hreach hcell g' hgroup
+      have hseenR : SetMem seen r := by
+        rcases hroots r hr with h | ht
+        · exact h
+        · rw [htodoNil] at ht; simp at ht
+      have hwalkNil := hwalk
+      rw [htodoNil] at hwalkNil
+      have hxSeen := zeroRankNodeReaches_of_walkOK hwalkNil rfl hseenR hreach
+      exact hseen x n ls hxSeen hcell g' hgroup
+  · peel run as ⟨p, insSeen⟩
+    obtain ⟨b, seen1⟩ := p
+    obtain ⟨_, hmFalse, hmEq⟩ :=
+      Layered.Check.hashset_insert_mem _ _ _ Layered.Check.lawfulEq_u32 insSeen
+    have hseen1E : SetMem seen1 e := (hmEq e).2 (Or.inl rfl)
+    have hseen1Old : ∀ x, SetMem seen x → SetMem seen1 x :=
+      fun x hx => (hmEq x).2 (Or.inr hx)
+    have htodoBound1 : ∀ x ∈ todo1.val, x.val < termLen t.scope := by
+      intro x hx
+      exact htodo x (by rw [htodoEq]; exact List.mem_append_left _ hx)
+    have finish {edgesNext : std.collections.hash.set.HashSet (Usize × Usize)
+          rustc_hash.FxBuildHasher alloc.alloc.Global}
+        {todoNext : alloc.vec.Vec U32}
+        {seenNext : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+        (runNext : loop todoNext edgesNext seenNext = .ok (core.result.Result.Ok (), outEdges))
+        (htodoBoundNext : ∀ x ∈ todoNext.val, x.val < termLen t.scope)
+        (hwalkNext : WalkOK (termCell t.scope) (fun _ => True) seenNext todoNext.val)
+        (hseenConstNext : ∀ x n ls, SetMem seenNext x →
+          termCell t.scope x.val = some (.Const n ls) →
+          ∀ g', group_of.contents.lookup n = some g' →
+            g' ≠ g ∧ SetMem edgesNext (g', g))
+        (hseenOld : ∀ x, SetMem seen x → SetMem seenNext x)
+        (holdTodo : ∀ x, x ∈ todo1.val → SetMem seenNext x ∨ x ∈ todoNext.val)
+        (hnewSeenE : SetMem seenNext e)
+        (hedgesIn : ∀ q, SetMem edges q → SetMem edgesNext q)
+        (hedgesOut : ∀ q, SetMem edgesNext q → SetMem edges q ∨ ScanEdgeGood group_of g q) :
+        (∀ q, SetMem edges q → SetMem outEdges q) ∧
+        (∀ q, SetMem outEdges q → SetMem edges q ∨ ScanEdgeGood group_of g q) ∧
+        (∀ (roots : List U32), (∀ r ∈ roots, SetMem seen r ∨ r ∈ todo.val) →
+          ∀ r ∈ roots, ∀ x n ls, ZeroRankNodeReaches t.scope r x →
+            termCell t.scope x.val = some (.Const n ls) →
+            ∀ g', group_of.contents.lookup n = some g' →
+              g' ≠ g ∧ SetMem outEdges (g', g)) := by
+      have hrec := ih todoNext edgesNext seenNext (core.result.Result.Ok (), outEdges) runNext ht
+        htodoBoundNext hwalkNext hseenConstNext rfl
+      exact scanFieldLoop2Finish htodoEq hrec hseenOld holdTodo hnewSeenE hedgesIn hedgesOut
+    cases b with
+    | true =>
+      simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at run
+      obtain ⟨view, read, run⟩ := bind_eq_ok run
+      have heMem : e ∈ todo.val := by rw [htodoEq]; simp
+      have heBound : e.val < termLen t.scope := htodo e heMem
+      obtain ⟨raw, hraw⟩ := ht.store.terms.decodes e heBound
+      obtain ⟨nd, hcell⟩ := rawTermDenotes_cell hraw
+      have viewOK := view_node_cell read hcell
+      cases view <;> simp only [bind_ok, Aeneas.Std.uncurry_apply_pair] at viewOK run
+      case App a b1 | Lam a b1 | Pi a b1 =>
+        subst nd
+        peel run as ⟨todo2, pushA⟩
+        peel run as ⟨todo3, pushB⟩
+        simp only [Aeneas.Std.uncurry_apply_pair] at run
+        have hnext : todo3.val = todo1.val ++ [a, b1] := by
+          rw [Layered.Nbe.vec_push pushB, Layered.Nbe.vec_push pushA]
+          simp [List.append_assoc]
+        obtain ⟨haBound, hbBound⟩ := children_lt_of_storeOK ht.store hcell
+        have htodoBoundNext : ∀ x ∈ todo3.val, x.val < termLen t.scope := by
+          intro x hx
+          rw [Layered.Nbe.vec_push pushB, Layered.Nbe.vec_push pushA] at hx
+          simp only [List.mem_append, List.mem_singleton] at hx
+          rcases hx with (h1 | rfl) | rfl
+          · exact htodoBound1 x h1
+          · exact haBound
+          · exact hbBound
+        have hwalkNext := walkOK_step hwalk htodoEq hmEq
+          (by
+            refine ⟨_, hcell, fun c hc => ?_⟩
+            have hcmem : c ∈ [a, b1] := by simpa [nodeChildren] using hc
+            exact Or.inr (by rw [hnext]; exact List.mem_append_right _ hcmem))
+          (fun q hq => hnext ▸ List.mem_append_left _ hq)
+        have hseenConstNext := seenConst_step hmEq (fun q hq => hq) hseen
+          (fun n ls hcellC g' hgroup => by
+            rw [hcell] at hcellC
+            cases hcellC)
+        exact finish run htodoBoundNext hwalkNext hseenConstNext hseen1Old
+          (fun x hx => Or.inr (hnext ▸ List.mem_append_left _ hx)) hseen1E
+          (fun q hq => hq) (fun q hq => Or.inl hq)
+      case Let a b1 c0 =>
+        subst nd
+        peel run as ⟨todo2, pushA⟩
+        peel run as ⟨todo3, pushB⟩
+        peel run as ⟨todo4, pushC⟩
+        simp only [Aeneas.Std.uncurry_apply_pair] at run
+        have hnext : todo4.val = todo1.val ++ [a, b1, c0] := by
+          rw [Layered.Nbe.vec_push pushC, Layered.Nbe.vec_push pushB, Layered.Nbe.vec_push pushA]
+          simp [List.append_assoc]
+        obtain ⟨haBound, hbBound, hcBound⟩ := children_lt_of_storeOK ht.store hcell
+        have htodoBoundNext : ∀ x ∈ todo4.val, x.val < termLen t.scope := by
+          intro x hx
+          rw [Layered.Nbe.vec_push pushC, Layered.Nbe.vec_push pushB, Layered.Nbe.vec_push pushA] at hx
+          simp only [List.mem_append, List.mem_singleton] at hx
+          rcases hx with ((h1 | rfl) | rfl) | rfl
+          · exact htodoBound1 x h1
+          · exact haBound
+          · exact hbBound
+          · exact hcBound
+        have hwalkNext := walkOK_step hwalk htodoEq hmEq
+          (by
+            refine ⟨_, hcell, fun c hc => ?_⟩
+            have hcmem : c ∈ [a, b1, c0] := by simpa [nodeChildren] using hc
+            exact Or.inr (by rw [hnext]; exact List.mem_append_right _ hcmem))
+          (fun q hq => hnext ▸ List.mem_append_left _ hq)
+        have hseenConstNext := seenConst_step hmEq (fun q hq => hq) hseen
+          (fun n ls hcellC g' hgroup => by
+            rw [hcell] at hcellC
+            cases hcellC)
+        exact finish run htodoBoundNext hwalkNext hseenConstNext hseen1Old
+          (fun x hx => Or.inr (hnext ▸ List.mem_append_left _ hx)) hseen1E
+          (fun q hq => hq) (fun q hq => Or.inl hq)
+      case Proj owner idx a =>
+        subst nd
+        peel run as ⟨todo2, pushA⟩
+        simp only [Aeneas.Std.uncurry_apply_pair] at run
+        have hnext : todo2.val = todo1.val ++ [a] := by
+          rw [Layered.Nbe.vec_push pushA]
+        have haBound := children_lt_of_storeOK ht.store hcell
+        have htodoBoundNext : ∀ x ∈ todo2.val, x.val < termLen t.scope := by
+          intro x hx
+          rw [Layered.Nbe.vec_push pushA] at hx
+          simp only [List.mem_append, List.mem_singleton] at hx
+          rcases hx with h1 | rfl
+          · exact htodoBound1 x h1
+          · exact haBound
+        have hwalkNext := walkOK_step hwalk htodoEq hmEq
+          (by
+            refine ⟨_, hcell, fun c hc => ?_⟩
+            have hcmem : c ∈ [a] := by simpa [nodeChildren] using hc
+            exact Or.inr (by rw [hnext]; exact List.mem_append_right _ hcmem))
+          (fun q hq => hnext ▸ List.mem_append_left _ hq)
+        have hseenConstNext := seenConst_step hmEq (fun q hq => hq) hseen
+          (fun n ls hcellC g' hgroup => by
+            rw [hcell] at hcellC
+            cases hcellC)
+        exact finish run htodoBoundNext hwalkNext hseenConstNext hseen1Old
+          (fun x hx => Or.inr (hnext ▸ List.mem_append_left _ hx)) hseen1E
+          (fun q hq => hq) (fun q hq => Or.inl hq)
+      case Const n empty =>
+        obtain ⟨_, _, us, _, _, _, rfl, _⟩ := viewOK
+        peel run as ⟨o1, getCall⟩
+        have hgetEq : std.collections.hash.map.HashMap.get core.cmp.EqU32
+            U32.Insts.CoreHashHash
+            rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+            (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
+            core.cmp.EqU32 group_of n = .ok (group_of.contents.lookup n) := by
+          rw [Leap.Refinement.Models.hashMap_get_borrow_spec
+            (eqK := core.cmp.EqU32) (hashK := U32.Insts.CoreHashHash)
+            (build := rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher)
+            (borrow := core.borrow.Borrow.Blanket Std.U32)
+            (hashQ := U32.Insts.CoreHashHash) (eqQ := core.cmp.EqU32)
+            (view := id) (hB := ⟨fun _ => rfl, Leap.Refinement.Models.eqSpec_u32⟩)]
+          rfl
+        have ho1 : o1 = group_of.contents.lookup n :=
+          Result.ok_injective (getCall.symm.trans hgetEq)
+        rw [ho1] at run
+        cases hlu : group_of.contents.lookup n with
+        | none =>
+          rw [hlu] at run
+          dsimp only at run
+          simp only [bind_ok, Aeneas.Std.uncurry_apply_pair] at run
+          have hwalkNext := walkOK_step hwalk htodoEq hmEq
+            (by
+              refine ⟨_, hcell, fun c hc => ?_⟩
+              simp [nodeChildren] at hc)
+            (fun q hq => hq)
+          have hseenConstNext := seenConst_step hmEq (fun q hq => hq) hseen
+            (fun m ls hcellC g'' hgroup => by
+              rw [hcell] at hcellC
+              cases hcellC
+              rw [hlu] at hgroup
+              cases hgroup)
+          exact finish run htodoBound1 hwalkNext hseenConstNext hseen1Old
+            (fun x hx => Or.inr hx) hseen1E
+            (fun q hq => hq) (fun q hq => Or.inl hq)
+        | some g' =>
+          rw [hlu] at run
+          dsimp only at run
+          by_cases hgg : g' = g
+          · rw [ite_eq_left hgg] at run
+            peel run as ⟨e1, convCall⟩
+            obtain ⟨hfirst, _⟩ := Prod.mk.inj (Result.ok_injective run)
+            cases hfirst
+          · rw [ite_eq_right hgg] at run
+            peel run as ⟨p, insEdge⟩
+            obtain ⟨bEdge, edges1⟩ := p
+            simp only [bind_ok, Aeneas.Std.uncurry_apply_pair] at run
+            obtain ⟨_, _, hmEdge⟩ :=
+              Layered.Check.hashset_insert_mem _ _ _ lawfulEq_pair_usize insEdge
+            have hwalkNext := walkOK_step hwalk htodoEq hmEq
+              (by
+                refine ⟨_, hcell, fun c hc => ?_⟩
+                simp [nodeChildren] at hc)
+              (fun q hq => hq)
+            have hseenConstNext := seenConst_step hmEq
+              (fun q hq => (hmEdge q).2 (Or.inr hq)) hseen
+              (fun m ls hcellC g'' hgroup => by
+                rw [hcell] at hcellC
+                cases hcellC
+                have hg'' : g'' = g' := by
+                  have hs := hgroup.symm.trans hlu
+                  exact Option.some.inj hs
+                subst g''
+                refine ⟨hgg, ?_⟩
+                exact (hmEdge (g', g)).2 (Or.inl rfl))
+            have hedgesOut : ∀ q, SetMem edges1 q →
+                SetMem edges q ∨ ScanEdgeGood group_of g q := by
+              intro q hq
+              rcases (hmEdge q).1 hq with rfl | hqOld
+              · exact Or.inr ⟨rfl, hgg, ⟨n, hlu⟩⟩
+              · exact Or.inl hqOld
+            exact finish run htodoBound1 hwalkNext hseenConstNext hseen1Old
+              (fun x hx => Or.inr hx) hseen1E
+              (fun q hq => (hmEdge q).2 (Or.inr hq)) hedgesOut
+      case Bound | Free | «Sort» =>
+        subst nd
+        have hwalkNext := walkOK_step hwalk htodoEq hmEq
+          (by
+            refine ⟨_, hcell, fun c hc => ?_⟩
+            simp [nodeChildren] at hc)
+          (fun q hq => hq)
+        have hseenConstNext := seenConst_step hmEq (fun q hq => hq) hseen
+          (fun n ls hcellC g' hgroup => by
+            rw [hcell] at hcellC
+            cases hcellC)
+        exact finish run htodoBound1 hwalkNext hseenConstNext hseen1Old
+          (fun x hx => Or.inr hx) hseen1E
+          (fun q hq => hq) (fun q hq => Or.inl hq)
+      case Nat =>
+        obtain ⟨_, rfl⟩ := viewOK
+        have hwalkNext := walkOK_step hwalk htodoEq hmEq
+          (by
+            refine ⟨_, hcell, fun c hc => ?_⟩
+            simp [nodeChildren] at hc)
+          (fun q hq => hq)
+        have hseenConstNext := seenConst_step hmEq (fun q hq => hq) hseen
+          (fun n ls hcellC g' hgroup => by
+            rw [hcell] at hcellC
+            cases hcellC)
+        exact finish run htodoBound1 hwalkNext hseenConstNext hseen1Old
+          (fun x hx => Or.inr hx) hseen1E
+          (fun q hq => hq) (fun q hq => Or.inl hq)
+      case Str =>
+        obtain ⟨_, rfl⟩ := viewOK
+        have hwalkNext := walkOK_step hwalk htodoEq hmEq
+          (by
+            refine ⟨_, hcell, fun c hc => ?_⟩
+            simp [nodeChildren] at hc)
+          (fun q hq => hq)
+        have hseenConstNext := seenConst_step hmEq (fun q hq => hq) hseen
+          (fun n ls hcellC g' hgroup => by
+            rw [hcell] at hcellC
+            cases hcellC)
+        exact finish run htodoBound1 hwalkNext hseenConstNext hseen1Old
+          (fun x hx => Or.inr hx) hseen1E
+          (fun q hq => hq) (fun q hq => Or.inl hq)
+    | false =>
+      simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at run
+      have hnewNode : ∃ nd, termCell t.scope e.val = some nd ∧
+          ∀ c ∈ nodeChildren nd, SetMem seen1 c ∨ c ∈ todo1.val := by
+        obtain ⟨nd, hcell, _, hkids⟩ := hwalk e (hmFalse rfl)
+        refine ⟨nd, hcell, fun c hc => ?_⟩
+        rcases hkids c hc with hsc | htc
+        · exact Or.inl ((hmEq c).2 (Or.inr hsc))
+        · rw [htodoEq, List.mem_append, List.mem_singleton] at htc
+          rcases htc with h1 | rfl
+          · exact Or.inr h1
+          · exact Or.inl ((hmEq c).2 (Or.inl rfl))
+      have hwalkNext := walkOK_step hwalk htodoEq hmEq hnewNode (fun _ hx => hx)
+      have hseenConstNext := seenConst_step hmEq (fun q hq => hq) hseen
+        (fun n ls hcellC g' hgroup =>
+          hseen e n ls (hmFalse rfl) hcellC g' hgroup)
+      exact finish run htodoBound1 hwalkNext hseenConstNext hseen1Old
+        (fun x hx => Or.inr hx) hseen1E
+        (fun q hq => hq) (fun q hq => Or.inl hq)
+
+private theorem terms_spine_bounds {t : term.Terms} (ht : TermsPhysOK t)
+    {e h : U32} {args : small_args.Arguments}
+    (he : e.val < termLen t.scope)
+    (hs : term.Terms.spine t e = .ok (h, args)) :
+    h.val < termLen t.scope ∧ ArgsOK args ∧
+      ∀ a ∈ argsVal args, a.val < termLen t.scope := by
+  obtain ⟨raw, hraw⟩ := ht.store.terms.decodes e he
+  obtain ⟨argsOK, hhead, hargs⟩ := terms_spine_spec hraw hs
+  refine ⟨rawTermDenotes_lt ht.store.terms.store hhead, argsOK, ?_⟩
+  intro a ha
+  obtain ⟨_, harg⟩ := forall₂_mem_left hargs ha
+  exact rawTermDenotes_lt ht.store.terms.store harg
+
+private theorem view_node_const_of_cell {sc : scope_backend.Storage} {e : U32}
+    {nv : scope_backend.NodeView}
+    (hview : scope_backend.Storage.view_node sc e = .ok nv)
+    {tau : U32} {us : expr_ast.universe_args.UniverseArgs}
+    (hcell : termCell sc e.val = some (.Const tau us)) :
+    ∃ empty, nv = .Const tau empty := by
+  have hc := view_node_cell hview hcell
+  cases nv with
+  | Const tau' empty =>
+    obtain ⟨p, ls, us', _, _, _, heq, _⟩ := hc
+    cases heq
+    exact ⟨empty, rfl⟩
+  | _ => simp_all
+
+private theorem match_nv_const_eq {nv : scope_backend.NodeView} {tau : U32} {empty : Bool}
+    {f : U32 → Result (Option U32)}
+    (h : nv = .Const tau empty) :
+    (match nv with
+      | .Const tau _ => f tau
+      | _ => Result.ok none) = f tau := by
+  subst h
+  rfl
+
+private theorem match_nv_none_of_not_const {nv : scope_backend.NodeView}
+    {f : U32 → Result (Option U32)}
+    (h : ∀ tau empty, nv ≠ .Const tau empty) :
+    (match nv with
+      | .Const tau _ => f tau
+      | _ => Result.ok none) = Result.ok none := by
+  cases nv with
+  | Const tau empty => exact (h tau empty rfl).elim
+  | _ => rfl
+
+private theorem option_match_const_none {nd : expr_ast.Node}
+    (lookup : U32 → Option U32)
+    (h : ∀ tau us, nd ≠ .Const tau us) :
+    (match (some nd : Option expr_ast.Node) with
+      | some (.Const tau _) => lookup tau
+      | _ => none) = none := by
+  cases nd with
+  | Const tau us => exact (h tau us rfl).elim
+  | _ => rfl
+
+private noncomputable def expectedAuxOfView
+    (target_map : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (nv : scope_backend.NodeView) : Option U32 :=
+  match nv with
+  | .Const tau _ => target_map.contents.lookup tau
+  | _ => none
+
+private theorem expectedAuxOfView_const
+    {target_map : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {nv : scope_backend.NodeView} {tau : U32} {empty : Bool}
+    (h : nv = .Const tau empty) :
+    expectedAuxOfView target_map nv = target_map.contents.lookup tau := by
+  rw [h]
+  rfl
+
+private theorem expectedAuxOfView_none_of_not_const
+    {target_map : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {nv : scope_backend.NodeView}
+    (h : ∀ tau empty, nv ≠ .Const tau empty) :
+    expectedAuxOfView target_map nv = none := by
+  cases nv with
+  | Const tau empty => exact (h tau empty rfl).elim
+  | _ => rfl
+
+private theorem scanExpectedAux_run
+    (target_map : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (nv : scope_backend.NodeView) :
+    ∃ expAux : Option U32,
+      (match nv with
+        | .Const tau _ =>
+            (do
+              let o ← std.collections.hash.map.HashMap.get core.cmp.EqU32
+                U32.Insts.CoreHashHash
+                rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
+                core.cmp.EqU32 target_map tau
+              core.option.OptionShared0T.copied core.marker.CopyU32 o)
+        | _ => Result.ok none) = Result.ok expAux ∧
+      expAux = expectedAuxOfView target_map nv := by
+  have hcopied : ∀ o : Option U32,
+      core.option.OptionShared0T.copied core.marker.CopyU32 o = Result.ok o :=
+    fun o => rfl
+  cases nv with
+  | Const tau empty =>
+    have hgetEq : std.collections.hash.map.HashMap.get core.cmp.EqU32
+        U32.Insts.CoreHashHash
+        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+        (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
+        core.cmp.EqU32 target_map tau = .ok (target_map.contents.lookup tau) := by
+      rw [Leap.Refinement.Models.hashMap_get_borrow_spec
+        (eqK := core.cmp.EqU32) (hashK := U32.Insts.CoreHashHash)
+        (build := rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher)
+        (borrow := core.borrow.Borrow.Blanket Std.U32)
+        (hashQ := U32.Insts.CoreHashHash) (eqQ := core.cmp.EqU32)
+        (view := id) (hB := ⟨fun _ => rfl, Leap.Refinement.Models.eqSpec_u32⟩)]
+      rfl
+    refine ⟨target_map.contents.lookup tau, ?_, rfl⟩
+    dsimp only
+    rw [hgetEq]
+    simp [hcopied]
+  | _ =>
+    exact ⟨none, rfl, rfl⟩
+
+private theorem expectedAuxOfView_eq_cell {t : term.Terms} (ht : TermsPhysOK t)
+    {th : U32} (hth : th.val < termLen t.scope)
+    {nv : scope_backend.NodeView}
+    (hview : scope_backend.Storage.view_node t.scope th = .ok nv)
+    (target_map : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global) :
+    expectedAuxOfView target_map nv =
+      (match termCell t.scope th.val with
+        | some (.Const tau _) => target_map.contents.lookup tau
+        | _ => none) := by
+  obtain ⟨raw, hraw⟩ := ht.store.terms.decodes th hth
+  obtain ⟨nd, hcell⟩ := rawTermDenotes_cell hraw
+  by_cases hconst : ∃ tau us, termCell t.scope th.val = some (.Const tau us)
+  · obtain ⟨tau, us, hcellC⟩ := hconst
+    obtain ⟨empty, hnv⟩ := view_node_const_of_cell hview hcellC
+    rw [expectedAuxOfView_const hnv, hcellC]
+  · have hnvNot : ∀ tau empty, nv ≠ .Const tau empty := by
+      intro tau empty hnv
+      have hv' := hview
+      rw [hnv] at hv'
+      have hcv := view_node_cell hv' hcell
+      obtain ⟨_, _, us, _, _, _, hnd, _⟩ := hcv
+      exact hconst ⟨tau, us, by rw [hcell, hnd]⟩
+    have hndNot : ∀ tau us, nd ≠ .Const tau us := by
+      intro tau us hnd
+      exact hconst ⟨tau, us, by rw [hcell, hnd]⟩
+    rw [expectedAuxOfView_none_of_not_const hnvNot, hcell]
+    exact (option_match_const_none target_map.contents.lookup hndNot).symm
+
+private noncomputable def matchedOf (expAux : Option U32) (node : Option expr_ast.Node) : Bool :=
+  match expAux, node with
+  | some exp, some (.Const h _) => h == exp
+  | _, _ => false
+
+private noncomputable def matchedOfView (expAux : Option U32) (nv : scope_backend.NodeView) : Bool :=
+  match expAux with
+  | none => false
+  | some exp =>
+    match nv with
+    | .Const h _ => h == exp
+    | _ => false
+
+private theorem matchedOfView_none_of_not_const {expAux : Option U32}
+    {nv : scope_backend.NodeView}
+    (h : ∀ tau empty, nv ≠ .Const tau empty) :
+    matchedOfView expAux nv = false := by
+  cases expAux with
+  | none => rfl
+  | some exp =>
+    cases nv with
+    | Const tau empty => exact (h tau empty rfl).elim
+    | _ => rfl
+
+private theorem matchedOf_some_none {exp : U32} {nd : expr_ast.Node}
+    (h : ∀ tau us, nd ≠ .Const tau us) :
+    matchedOf (some exp) (some nd) = false := by
+  cases nd with
+  | Const tau us => exact (h tau us rfl).elim
+  | _ => rfl
+
+private theorem scanMatched_run (expAux : Option U32) (nv1 : scope_backend.NodeView) :
+    ∃ matched : Bool,
+      (match expAux with
+        | none => Result.ok false
+        | some exp =>
+          match nv1 with
+          | .Const h _ => if h = exp then Result.ok true else Result.ok false
+          | _ => Result.ok false) = Result.ok matched ∧
+      matched = matchedOfView expAux nv1 := by
+  cases expAux with
+  | none => exact ⟨false, rfl, rfl⟩
+  | some exp =>
+    cases nv1 with
+    | Const h empty =>
+      by_cases hh : h = exp
+      · refine ⟨true, ?_, ?_⟩
+        · simp [hh]
+        · simp [matchedOfView, hh]
+      · refine ⟨false, ?_, ?_⟩
+        · simp [hh]
+        · simp [matchedOfView, hh]
+    | _ => exact ⟨false, rfl, rfl⟩
+
+private theorem matchedOfView_eq_cell {t : term.Terms} (ht : TermsPhysOK t)
+    {bh : U32} (hbh : bh.val < termLen t.scope)
+    {nv : scope_backend.NodeView}
+    (hview : scope_backend.Storage.view_node t.scope bh = .ok nv)
+    (expAux : Option U32) :
+    matchedOfView expAux nv = matchedOf expAux (termCell t.scope bh.val) := by
+  obtain ⟨raw, hraw⟩ := ht.store.terms.decodes bh hbh
+  obtain ⟨nd, hcell⟩ := rawTermDenotes_cell hraw
+  cases expAux with
+  | none => rfl
+  | some exp =>
+    by_cases hconst : ∃ tau us, termCell t.scope bh.val = some (.Const tau us)
+    · obtain ⟨tau, us, hcellC⟩ := hconst
+      obtain ⟨empty, hnv⟩ := view_node_const_of_cell hview hcellC
+      rw [hnv, hcellC]
+      rfl
+    · have hnvNot : ∀ tau empty, nv ≠ .Const tau empty := by
+        intro tau empty hnv
+        have hv' := hview
+        rw [hnv] at hv'
+        have hcv := view_node_cell hv' hcell
+        obtain ⟨_, _, us, _, _, _, hnd, _⟩ := hcv
+        exact hconst ⟨tau, us, by rw [hcell, hnd]⟩
+      have hndNot : ∀ tau us, nd ≠ .Const tau us := by
+        intro tau us hnd
+        exact hconst ⟨tau, us, by rw [hcell, hnd]⟩
+      rw [matchedOfView_none_of_not_const hnvNot, hcell]
+      exact (matchedOf_some_none hndNot).symm
+
+private theorem scanTodo_true_spec {v : alloc.vec.Vec U32}
+    {bArgs : small_args.Arguments} {todo : alloc.vec.Vec U32}
+    (hArgsOK : ArgsOK bArgs)
+    (h : (do
+      let s2 ← small_args.Arguments.as_slice bArgs
+      alloc.vec.Vec.extend_from_slice core.clone.CloneU32 v s2) = Result.ok todo) :
+    todo.val = v.val ++ argsVal bArgs := by
+  peel h as ⟨s2, asSliceCall⟩
+  have hs := args_as_slice hArgsOK asSliceCall
+  have hext := Layered.Check.vec_extend_from_slice_u32 h
+  rw [hext, hs]
+
 /-- `zero_rank_scan_field`: R3/R4 edge collection for one field pair `(ti, bi)`.
 On `.Ok ()`, `edges` grows monotonically, no scanned constant maps to `g` in `group_of`, and every
 scanned constant mapping to `g' ≠ g` inserts `(g', g)` into `edges'`. -/
@@ -434,7 +1327,133 @@ theorem zero_rank_scan_field_spec {t : term.Terms} {g : Usize} {ti bi : U32}
     (∀ roots, ZeroRankFieldScanRoots t.scope target_map.contents.lookup ti bi roots →
       ∀ n g', ZeroRankMentionsConst t.scope roots n → group_of.contents.lookup n = some g' →
         g' ≠ g ∧ (edges'.map.contents.lookup (g', g)).isSome) := by
-  sorry
+  unfold inductive.zero_rank_scan_field at hcall
+  peel hcall as ⟨tTail, loop0Call⟩
+  obtain ⟨tTailBound, tPis, peelT⟩ := scanFieldLoop0Terms t ti tTail loop0Call ht hti
+  peel hcall as ⟨pT, spineT⟩
+  obtain ⟨th, tArgs⟩ := pT
+  have spineTSpec : SpineOf t.scope tTail th (argsVal tArgs) := terms_spine_SpineOf spineT
+  obtain ⟨thBound, _, tArgsBound⟩ := terms_spine_bounds ht tTailBound spineT
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hcall
+  peel hcall as ⟨nvTh, readTh⟩
+  obtain ⟨expAux, expCall, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨expAux0, expRun, expEqView⟩ := scanExpectedAux_run target_map nvTh
+  have hExpAuxView : expAux = expectedAuxOfView target_map nvTh := by
+    have h0 : expAux0 = expAux := Result.ok_injective (expRun.symm.trans expCall)
+    exact h0.symm.trans expEqView
+  have hExpCell : expAux = (match termCell t.scope th.val with
+      | some (.Const tau _) => target_map.contents.lookup tau
+      | _ => none) :=
+    hExpAuxView.trans (expectedAuxOfView_eq_cell ht thBound readTh target_map)
+  peel hcall as ⟨p1, loop1Call⟩
+  obtain ⟨v, bTail⟩ := p1
+  obtain ⟨extra, hv, peelB, bTailBound, bExtraBound⟩ :=
+    scanFieldLoop1Terms t (alloc.vec.Vec.new U32) bi (v, bTail) loop1Call ht hbi
+  have hvExtra : v.val = extra := by simpa [alloc.vec.Vec.new] using hv
+  peel hcall as ⟨pB, spineB⟩
+  obtain ⟨bh, bArgs⟩ := pB
+  have spineBSpec : SpineOf t.scope bTail bh (argsVal bArgs) := terms_spine_SpineOf spineB
+  obtain ⟨bhBound, bArgsOK, bArgsBound⟩ := terms_spine_bounds ht bTailBound spineB
+  peel hcall as ⟨nvBh, readBh⟩
+  obtain ⟨matched, matchedCall, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨matched0, matchedRun, matchedView0⟩ := scanMatched_run expAux nvBh
+  have matchedView : matched = matchedOfView expAux nvBh := by
+    have h0 : matched0 = matched := Result.ok_injective (matchedRun.symm.trans matchedCall)
+    exact h0.symm.trans matchedView0
+  have matchedCell : matched = matchedOf expAux (termCell t.scope bh.val) := by
+    rw [matchedView]
+    exact matchedOfView_eq_cell ht bhBound readBh expAux
+  obtain ⟨todo, todoCall, hcall⟩ := bind_eq_ok hcall
+  have htodoValEq : todo.val = if matched then v.val ++ argsVal bArgs else [bi] := by
+    by_cases hm : matched = true
+    · have htrue := todoCall
+      rw [ite_eq_left hm] at htrue
+      rw [ite_eq_left hm]
+      exact scanTodo_true_spec bArgsOK htrue
+    · have hmf : matched = false := by
+        cases matched with
+        | false => rfl
+        | true => exact (hm rfl).elim
+      have hfalse := todoCall
+      rw [ite_eq_right hm] at hfalse
+      have hfalseEq := (Result.ok_injective hfalse).symm
+      rw [ite_eq_right hm]
+      rw [hfalseEq]
+      rfl
+  obtain ⟨seen, seenCall, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨s0, hs0, hemp0⟩ := Leap.Refinement.Models.hashSet_default_spec
+    (T := U32) rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault (by rfl)
+  have hsame : s0 = seen := Result.ok_injective (hs0.symm.trans seenCall)
+  subst s0
+  have hempty : ∀ x, ¬ SetMem seen x := fun x hx =>
+    hemp0 x ((setMem_iff_hashSetMem).1 hx)
+  have htodoBound : ∀ x ∈ todo.val, x.val < termLen t.scope := by
+    intro x hx
+    rw [htodoValEq] at hx
+    by_cases hm : matched = true
+    · rw [ite_eq_left hm, List.mem_append] at hx
+      rcases hx with h1 | h2
+      · have h1' : x ∈ extra := by rwa [hvExtra] at h1
+        exact bExtraBound x h1'
+      · exact bArgsBound x h2
+    · have hmf : matched = false := by
+        cases matched with
+        | false => rfl
+        | true => exact (hm rfl).elim
+      rw [ite_eq_right hm, List.mem_singleton] at hx
+      rw [hx]
+      exact hbi
+  have hwalk : WalkOK (termCell t.scope) (fun _ => True) seen todo.val :=
+    fun x hx => absurd hx (hempty x)
+  have hseenConst : ∀ x n ls, SetMem seen x →
+      termCell t.scope x.val = some (.Const n ls) →
+      ∀ g', group_of.contents.lookup n = some g' →
+        g' ≠ g ∧ SetMem edges (g', g) :=
+    fun x n ls hx _ _ _ => absurd hx (hempty x)
+  have hloop := scanFieldLoop2Terms group_of t g todo edges seen
+    (core.result.Result.Ok (), edges') hcall ht htodoBound hwalk hseenConst rfl
+  dsimp only at hloop
+  obtain ⟨hloopMono, hloopNew, hloopRoots⟩ := hloop
+  refine ⟨?_, ?_, ?_⟩
+  · intro e he
+    have hem : SetMem edges e := (setMem_iff_hashSetMem).mpr he
+    exact (setMem_iff_hashSetMem).mp (hloopMono e hem)
+  · intro e he
+    have hem : SetMem edges' e := (setMem_iff_hashSetMem).mpr he
+    rcases hloopNew e hem with hOld | hGood
+    · exact Or.inl ((setMem_iff_hashSetMem).mp hOld)
+    · exact Or.inr (by simpa [ScanEdgeGood] using hGood)
+  · intro roots hroots n g' hmention hgroup
+    rw [ZeroRankFieldScanRoots] at hroots
+    obtain ⟨tPisW, tTailW, thW, tArgsW, bDomsW, bTailW, bhW, bArgsW,
+      hpeelTW, hspineTW, hpeelBW, hspineBW, hrootsEq⟩ := hroots
+    obtain ⟨_, hTailW⟩ := peelAllPis_unique peelT hpeelTW
+    rw [← hTailW] at hspineTW
+    obtain ⟨hthW, _⟩ := spineOf_unique spineTSpec hspineTW
+    have hpeelV : PeelAllPis t.scope bi v.val bTail := by
+      rw [hvExtra]
+      exact peelB
+    obtain ⟨hBdoms, hBtail⟩ := peelAllPis_unique hpeelV hpeelBW
+    rw [← hBtail] at hspineBW
+    obtain ⟨hbhW, hArgsBW⟩ := spineOf_unique spineBSpec hspineBW
+    dsimp only at hrootsEq
+    rw [← hthW, ← hbhW, ← hBdoms, ← hArgsBW] at hrootsEq
+    have hmatchedEq : matched =
+        (match (match termCell t.scope th.val with
+          | some (.Const tau _) => target_map.contents.lookup tau
+          | _ => none), termCell t.scope bh.val with
+          | some exp, some (.Const h _) => h == exp
+          | _, _ => false) := by
+      rw [matchedCell, hExpCell]
+      rfl
+    rw [← hmatchedEq] at hrootsEq
+    have hrootsEq' : roots = todo.val := hrootsEq.trans htodoValEq.symm
+    have hrootsPre : ∀ r ∈ roots, SetMem seen r ∨ r ∈ todo.val := by
+      intro r hr
+      exact Or.inr (by rwa [hrootsEq'] at hr)
+    obtain ⟨r, hr, e0, ls0, hreach, hcell0⟩ := hmention
+    have hres := hloopRoots roots hrootsPre r hr e0 n ls0 hreach hcell0 g' hgroup
+    exact ⟨hres.1, (setMem_iff_hashSetMem).mp hres.2⟩
 
 private theorem scanCtorLoopTerms
     (target_map : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
