@@ -2514,6 +2514,51 @@ worker_member Engine.instantiate (en, p, a) ih legal ready run =>
       fun k h => post.2.2.2 k (nbe.Engine.extend.key_kept k _ _ _ _ grow h).2⟩
   | _ => exact (vis_not_ok (MBody.evalWith_lift_ok run).1).elim
 
+worker_member Engine.is_prop_type (en, ty) ih legal ready run =>
+  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+  have step := ih _ _ _ _ _ call
+  have post := step.2 legal ⟨ready.1, trivial⟩
+  have front : WorkerKept en first :=
+    ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+      (post.2.2.2 _ rfl).2⟩
+  cases r
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    return_worker_kept front
+  obtain ⟨hit, _, run⟩ := bind_lift_ok run
+  cases hit
+  case some =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    return_worker_kept front
+  obtain ⟨_, cut⟩ := step.1
+  have valid := allReplies_suffix (cut ▸ legal)
+  obtain ⟨⟨answer, last⟩, _, guardRun, run⟩ := MBody.evalWith_bind_ok run
+  have done : WorkerKept en last := by
+    obtain ⟨depth, _, guardRun⟩ := bind_lift_ok guardRun
+    by_cases over : depth > first.depth_limit
+    · have ret := (MBody.evalWith_lift_ok ((evalWith_dite_pos over).symm.trans guardRun)).1
+      obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+      obtain ⟨⟨_, _⟩, failRun, ret⟩ := bind_eq_ok ret
+      cases Result.ok_injective ret
+      exact front.trans ⟨fun t ht h => (nbe.Engine.fail_depth_limit.phys_kept t _ _ failRun ht h).2,
+        fun ctx ht hk h => (nbe.Engine.fail_depth_limit.names_kept ctx _ _ failRun ht hk h).2,
+        (nbe.Engine.fail_depth_limit.key_kept _ _ _ failRun rfl).2⟩
+    replace guardRun := (evalWith_dite_neg over).symm.trans guardRun
+    obtain ⟨⟨_, _⟩, _, child, guardRun⟩ := bind_call_ok guardRun
+    have tail := (ih _ _ _ _ _ child).2 valid ⟨trivial, post.1.2⟩
+    obtain ⟨_, _, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok guardRun).1
+    cases Result.ok_injective ret
+    exact front.trans ⟨fun t ht h => (tail.2.1 t ht h).2, fun ctx ht hk h => (tail.2.2.1 ctx ht hk h).2,
+      (tail.2.2.2 _ rfl).2⟩
+  have ret := (MBody.evalWith_lift_ok run).1
+  cases answer
+  case Err =>
+    cases Result.ok_injective ret
+    return_worker_kept done
+  obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+  cases Result.ok_injective ret
+  return_worker_kept done
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -2541,6 +2586,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.instantiate.index
   · subst i
     exact Worker.Engine.instantiate own t e c hst x
+  by_cases member : i = Engine.is_prop_type.index
+  · subst i
+    exact Worker.Engine.is_prop_type own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
