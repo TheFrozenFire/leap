@@ -3181,7 +3181,6 @@ end
 (extending `TraceSim.ModelEventSim` to M6 module, bootstrap, and freeze/thaw events, keeping
 existing rows and sticky failure across every non-rollback, non-allocating step). -/
 def ModelEventSimM6 (tr : TranscriptM6) (ms : Nat → Nat → InputId → Meaning)
-    (importRen : Model.DagSite → Model.Renaming)
     (runIdx i : Nat) (iid : InputId) (ev : EventM6)
     (k k' : Model.KM) : Prop :=
   if ev.input? ≠ some iid then
@@ -3246,10 +3245,10 @@ def ModelEventSimM6 (tr : TranscriptM6) (ms : Nat → Nat → InputId → Meanin
 
 /-- The accepted-declaration fold tracks both successful installs and effective-row redeclarations. -/
 theorem acceptedSyncM6_declare_ok {tr : TranscriptM6} {ms : Nat → Nat → InputId → Meaning}
-    {importRen : Model.DagSite → Model.Renaming} {runIdx i : Nat} {iid : InputId}
+    {runIdx i : Nat} {iid : InputId}
     {raw : declaration.Declaration} {k k' : Model.KM} {st : AcceptedStateM6}
     (inv : Model.KM.Inv k) (sync : AcceptedSyncM6 k st)
-    (event : ModelEventSimM6 tr ms importRen runIdx i iid ⟨.session (.declare iid raw), .Ok ()⟩ k k') :
+    (event : ModelEventSimM6 tr ms runIdx i iid ⟨.session (.declare iid raw), .Ok ()⟩ k k') :
     AcceptedSyncM6 k' (stepOwn (ms runIdx i iid) ⟨.session (.declare iid raw), .Ok ()⟩ st) := by
   simp only [ModelEventSimM6, EventM6.input?, CallM6.targetInput, Call.targetInput,
     ne_eq, not_true_eq_false, ↓reduceIte] at event
@@ -3777,7 +3776,7 @@ def DagTraceSimAt (F : List TranscriptM6) (W : DagWiring F) (ms : Nat → Nat �
     Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) (kAt k i iid) ∧
     AcceptedSyncM6 (kAt k i iid) (acceptedDagState F W ms importRen k i iid) ∧
     (∀ ev, tr[i]? = some ev →
-      ModelEventSimM6 tr ms importRen k i iid ev (kAt k i iid) (kAt k (i + 1) iid)) ∧
+      ModelEventSimM6 tr ms k i iid ev (kAt k i iid) (kAt k (i + 1) iid)) ∧
     (∀ i₀, i₀ ≤ i → NoRollbackBetweenM6 tr iid i₀ i →
       let sc := settledCount (acceptedDagState F W ms importRen k i₀ iid).decls
       sc ≤ settledCount (acceptedDagState F W ms importRen k i iid).decls ∧
@@ -3866,7 +3865,7 @@ def DagStepPost (F : List TranscriptM6) (W : DagWiring F)
     HostSimM6 (emittedSectionsM6 F) post draws' kPost gPost cpStackPost ctrPost fmPost fmsPost ∧
     (∀ iid, cpStackPost iid = cpStep iid ev (cpStackPre iid)) ∧
     (∀ iid, AcceptedSyncM6 (kPost iid) (acceptedDagState F W ms ren' k (i + 1) iid)) ∧
-    (∀ iid, ModelEventSimM6 tr ms ren' k i iid ev (kPre iid) (kPost iid)) ∧
+    (∀ iid, ModelEventSimM6 tr ms k i iid ev (kPre iid) (kPost iid)) ∧
     StepReadableM6 F W ms k i tr ev ∧
     MarksMatchTranscriptM6 tr (ms k) gPost cpStackPost (i + 1) ∧
     FrozensMatchTranscriptM6 F W ms ren' k tr post fmPost fmsPost (i + 1) ∧
@@ -8644,7 +8643,7 @@ private theorem dag_step_local_session_declare {F : List TranscriptM6} {W : DagW
       intro x hne; conv_lhs => rw [acceptedDagState]
       simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
         ne_eq, Option.some.injEq, hne.symm, not_false_eq_true, ↓reduceIte]
-    have hmodelJ : ModelEventSimM6 tr ms ren k i j ⟨.session (.declare j raw), ret⟩ (kPre j) k' := by
+    have hmodelJ : ModelEventSimM6 tr ms k i j ⟨.session (.declare j raw), ret⟩ (kPre j) k' := by
       unfold ModelEventSimM6
       simp only [EventM6.input?, CallM6.targetInput, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
       cases ret with
@@ -13239,12 +13238,6 @@ private theorem acceptedDagState_succ_congr {F : List TranscriptM6} {W : DagWiri
       | .loadBootstrapMappedRoot .., .Err _ | .freeze _, _ =>
         dsimp only; rw [ihStep]
 
-private theorem modelEventSimM6_congr_ren {tr : TranscriptM6} {ms : Nat → Nat → InputId → Meaning}
-    {ren₁ ren₂ : Model.DagSite → Model.Renaming} {runIdx i : Nat} {iid : InputId}
-    {ev : EventM6} {k k' : Model.KM}
-    (h : ModelEventSimM6 tr ms ren₁ runIdx i iid ev k k') :
-    ModelEventSimM6 tr ms ren₂ runIdx i iid ev k k' := h
-
 private theorem maxRankOf (F : List TranscriptM6) (W : DagWiring F) :
     ∃ R : Nat, ∀ k tr, F[k]? = some tr → ∀ i < tr.length, W.rank ⟨k, i⟩ < R := by
   have hrun : ∀ (k n : Nat), ∃ R : Nat, ∀ i < n, W.rank ⟨k, i⟩ < R := by
@@ -14212,7 +14205,7 @@ private def DagSiteOK (F : List TranscriptM6) (W : DagWiring F)
     (cpStackPost ⟨k, i⟩) (ctrPost ⟨k, i⟩) (fmPost ⟨k, i⟩) (fmsPost ⟨k, i⟩) ∧
   (∀ iid, cpStackPost ⟨k, i⟩ iid = cpStackAt tr (i + 1) iid) ∧
   (∀ iid, AcceptedSyncM6 (kPost ⟨k, i⟩ iid) (acceptedDagState F W ms ren k (i + 1) iid)) ∧
-  (∀ iid, ModelEventSimM6 tr ms ren k i iid ev (kPre iid) (kPost ⟨k, i⟩ iid)) ∧
+  (∀ iid, ModelEventSimM6 tr ms k i iid ev (kPre iid) (kPost ⟨k, i⟩ iid)) ∧
   StepReadableM6 F W ms k i tr ev ∧
   MarksMatchTranscriptM6 tr (ms k) (gPost ⟨k, i⟩) (cpStackPost ⟨k, i⟩) (i + 1) ∧
   FrozensMatchTranscriptM6 F W ms ren k tr (stOf k (i + 1)) (fmPost ⟨k, i⟩) (fmsPost ⟨k, i⟩) (i + 1) ∧
@@ -14262,7 +14255,7 @@ private theorem dagSiteOK_congr {F : List TranscriptM6} {W : DagWiring F}
   · rwa [← hkPost, ← hgPost, ← hcpPost, ← hctrPost, ← hfmPost, ← hfmsPost]
   · intro iid; rw [← hcpPost]; exact h2 iid
   · intro iid; rw [← hkPost, ← haccS iid]; exact h3 iid
-  · intro iid; rw [← hkPre, ← hkPost]; exact modelEventSimM6_congr_ren (h4 iid)
+  · intro iid; rw [← hkPre, ← hkPost]; exact h4 iid
   · rwa [← hgPost, ← hcpPost]
   · intro fid fr hfr
     obtain ⟨j, hj, iidF, htrJ, hfmsJ, hsyncJ⟩ := h7 fid fr hfr
@@ -14481,7 +14474,7 @@ theorem dag_trace_sim {F : List TranscriptM6} (W : DagWiring F)
                   cases s; rfl
                 refine ⟨by simpa using hsimP, by simpa using hcpStackS, by simpa [hrenEqS] using hsyncP,
                   ?_, hreadP, by simpa using hmkP, by simpa [hrenEqS] using hfrP, ?_, ?_, ?_, hmsP⟩
-                · intro iid; simp only [ite_true, hkPreEq]; exact modelEventSimM6_congr_ren (hmesP iid)
+                · intro iid; simp only [ite_true, hkPreEq]; exact hmesP iid
                 · intro iid hcond
                   simp only [ite_true, hkPreEq, haccIEq iid, hrenEqS]
                   exact hsettleP iid hcond
@@ -15369,9 +15362,9 @@ private theorem AcceptedSyncM6.accepted_eq {k : Model.KM} {st : AcceptedStateM6}
     List.map_take, hs.declsEq, ← List.map_take]
 
 private theorem modelEventSimM6_allRows {tr : TranscriptM6} {ms : Nat → Nat → InputId → Meaning}
-    {importRen : Model.DagSite → Model.Renaming} {runIdx i : Nat} {iid : InputId}
+    {runIdx i : Nat} {iid : InputId}
     {ev : EventM6} {k k' : Model.KM}
-    (hsim : ModelEventSimM6 tr ms importRen runIdx i iid ev k k')
+    (hsim : ModelEventSimM6 tr ms runIdx i iid ev k k')
     (hnr : ¬ IsRollbackAtM6 tr i) (hna : ¬ IsAllocEventM6 ev)
     (hev : tr[i]? = some ev) :
     ∀ r ∈ Model.allRows k.toK.entries, r ∈ Model.allRows k'.toK.entries := by
@@ -15469,9 +15462,9 @@ private theorem modelEventSimM6_allRows {tr : TranscriptM6} {ms : Nat → Nat �
       · rw [h, Model.allRows_flushed]; exact fun _ h => h
 
 private theorem modelEventSimM6_failed_frozen {tr : TranscriptM6} {ms : Nat → Nat → InputId → Meaning}
-    {importRen : Model.DagSite → Model.Renaming} {runIdx i : Nat} {iid : InputId}
+    {runIdx i : Nat} {iid : InputId}
     {ev : EventM6} {k k' : Model.KM}
-    (hsim : ModelEventSimM6 tr ms importRen runIdx i iid ev k k')
+    (hsim : ModelEventSimM6 tr ms runIdx i iid ev k k')
     (hnr : ¬ IsRollbackAtM6 tr i) (hna : ¬ IsAllocEventM6 ev)
     (hev : tr[i]? = some ev) (hf : k.failed = true) :
     k'.failed = true ∧ k'.toK.entries = k.toK.entries := by
