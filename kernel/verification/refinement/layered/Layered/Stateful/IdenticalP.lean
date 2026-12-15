@@ -115,7 +115,7 @@ private theorem mutual_predicate_src {o : Option InputId} {s : parse.Input}
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (h : (mutualPredicateBody s d).eval (mutualPredicateBody s d).entry q = .ok (out, rest)) :
-    mutualPredicate.call_mut s d = .ok out := by
+    declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut s d = .ok out := by
   dsimp only [mutualPredicateBody] at h
   rw [Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut.eq_body] at h
   obtain ⟨m, mapRun, afterMap⟩ := body_bind_lift_ok h
@@ -124,7 +124,6 @@ private theorem mutual_predicate_src {o : Option InputId} {s : parse.Input}
   have declMap : ∀ fm, m.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
     sameMap.symm ▸ hdecl
-  change declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut s d = _
   unfold declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut
   rw [mapRun, bind_ok, mapContainsKey_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl declMap hq found, bind_ok]
   exact (body_lift_ok finish).1
@@ -159,7 +158,6 @@ private theorem mutual_filter_next_src {o : Option InputId} {self : MutualFilter
   | some d =>
     obtain ⟨⟨keep, p'⟩, mid, predRun, run⟩ := bind_body_ok run
     have source := mutual_predicate_src hdecl legal predRun
-    change declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut _ _ = _ at source
     have same : p' = f.predicate := by
       unfold declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut at source
       obtain ⟨_, _, source⟩ := bind_eq_ok source
