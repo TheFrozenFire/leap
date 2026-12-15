@@ -409,34 +409,43 @@ unsafe def nativesCheckLines (ws : Workspace) (lines : Array String) (out : Syst
     let some p := ws.packages.find? (·.baseName.toString == pkg) | throw <| IO.userError s!"no package {pkg} in {ws.dir}"
     let some l := p.leanLibs.find? (·.name.toString == lib) | throw <| IO.userError s!"no library {lib} in package {pkg}"
     return l
-  let rows ← ws.runBuild (cfg := { noBuild := true, verbosity := .quiet }) do
-    let jobs ← libs.mapM fun lib => unmonitored do
-      let job ← withCurrPackage lib.pkg do
-        let dep ← lib.extraDep.fetch
-        let objs ← lib.moreLinkObjs.mapM (·.fetchIn lib.pkg)
-        let externs ← lib.pkg.externLibs.mapM (·.static.fetch)
-        let dynlibs ← lib.moreLinkLibs.mapM (·.fetchIn lib.pkg)
-        let objs := Job.collectArray (objs ++ externs) "natives-check:objects"
-        let dynlibs := Job.collectArray dynlibs "natives-check:libraries"
-        dep.bindM (sync := true) fun _ => objs.bindM (sync := true) fun (os : Array System.FilePath) =>
-          dynlibs.mapM (sync := true) fun (ls : Array Lake.Dynlib) =>
-            pure (os.map (·.toString), ls.map (·.path.toString))
-      return job.mapResult (sync := true) fun
-        | .ok (os, ls) s =>
-          .ok (Json.mkObj [
-            ("package", toJson lib.pkg.baseName),
-            ("library", toJson lib.name),
-            ("upToDate", toJson true),
-            ("objects", toJson os),
-            ("libraries", toJson ls)]) { s with log := {} }
-        | .error _ s =>
-          .ok (Json.mkObj [
-            ("package", toJson lib.pkg.baseName),
-            ("library", toJson lib.name),
-            ("upToDate", toJson false),
-            ("objects", Json.arr #[]),
-            ("libraries", Json.arr #[])]) { s with log := {}, wantsRebuild := false }
-    return Job.collectArray jobs "natives-check"
+  let sepTmp := System.FilePath.mk (out.toString ++ ".sep.tmp")
+  let sep := System.FilePath.mk (out.toString ++ ".sep")
+  let mut rows : Array Json := Array.mkEmpty libs.size
+  for lib in libs do
+    -- Each library runs in its own fresh BuildStore so shared dependencies are observed by every
+    -- library that uses them while exclusive inputs stay isolated to that library's segment.
+    let row ← ws.runBuild (cfg := { noBuild := true, verbosity := .quiet }) do
+      unmonitored do
+        let job ← withCurrPackage lib.pkg do
+          let dep ← lib.extraDep.fetch
+          let objs ← lib.moreLinkObjs.mapM (·.fetchIn lib.pkg)
+          let externs ← lib.pkg.externLibs.mapM (·.static.fetch)
+          let dynlibs ← lib.moreLinkLibs.mapM (·.fetchIn lib.pkg)
+          let objs := Job.collectArray (objs ++ externs) "natives-check:objects"
+          let dynlibs := Job.collectArray dynlibs "natives-check:libraries"
+          dep.bindM (sync := true) fun _ => objs.bindM (sync := true) fun (os : Array System.FilePath) =>
+            dynlibs.mapM (sync := true) fun (ls : Array Lake.Dynlib) =>
+              pure (os.map (·.toString), ls.map (·.path.toString))
+        return job.mapResult (sync := true) fun
+          | .ok (os, ls) s =>
+            .ok (Json.mkObj [
+              ("package", toJson lib.pkg.baseName),
+              ("library", toJson lib.name),
+              ("upToDate", toJson true),
+              ("objects", toJson os),
+              ("libraries", toJson ls)]) { s with log := {} }
+          | .error _ s =>
+            .ok (Json.mkObj [
+              ("package", toJson lib.pkg.baseName),
+              ("library", toJson lib.name),
+              ("upToDate", toJson false),
+              ("objects", Json.arr #[]),
+              ("libraries", Json.arr #[])]) { s with log := {}, wantsRebuild := false }
+    rows := rows.push row
+    IO.FS.writeFile sepTmp ""
+    IO.FS.rename sepTmp sep
+  try IO.FS.removeFile sep catch _ => pure ()
   let tmp := System.FilePath.mk (out.toString ++ ".tmp")
   IO.FS.writeFile tmp (Json.arr rows).compress
   IO.FS.rename tmp out
@@ -572,6 +581,10 @@ unsafe def natives (ws : Workspace) (libraries out : System.FilePath) : IO Unit 
 "libraries"}]` atomically to `out`. -/
 unsafe def nativesCheck (ws : Workspace) (libraries out : System.FilePath) : IO Unit := do
   let lines := (← IO.FS.lines libraries).map (fun s => s.trimAscii.toString) |>.filter (!·.isEmpty)
+  let readyTmp := System.FilePath.mk (out.toString ++ ".ready.tmp")
+  let ready := System.FilePath.mk (out.toString ++ ".ready")
+  IO.FS.writeFile readyTmp ""
+  IO.FS.rename readyTmp ready
   nativesCheckLines ws lines out
 
 /-- The modules the file `modules` lists whose `.olean` files Lake's build would take as they are: its no-build check of
