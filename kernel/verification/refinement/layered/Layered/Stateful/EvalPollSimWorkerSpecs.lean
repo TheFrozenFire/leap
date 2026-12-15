@@ -3475,6 +3475,80 @@ private theorem Worker.Engine.nat_from_whnf_loop (own : Option InputId) (t : ter
     all_goals cases Result.ok_injective (MBody.evalWith_lift_ok run).1; exact same
   all_goals cases Result.ok_injective (MBody.evalWith_lift_ok run).1; exact same
 
+private theorem worker_neutral_slice (en : nbe.Engine) (h : nbe.Head) (sp : U32) (a : nbe.V)
+    {view : nbe.View} {f : nbe.V} (observe : en.view = .ok view)
+    (read : view.val f = .ok (.Neutral h sp))
+    (out : core.result.Result nbe.V nbe.Fail × nbe.Engine)
+    (run : (do
+      let s ← lift (Array.to_slice (Array.make 1#usize (List.cons a List.nil)))
+      let (v, next) ← nbe.Engine.neutral_apply_slice en h sp s
+      Result.ok (core.result.Result.Ok v, next)) = Result.ok out) :
+    WorkerKept en out.2 := by
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨⟨_, _⟩, step, done⟩ := bind_eq_ok run
+  cases Result.ok_injective done
+  exact ⟨fun t ht h => (nbe.Engine.neutral_apply_slice.phys_kept t _ _ _ _ _ step ht h).2,
+    fun ctx ht hk h => (nbe.Engine.neutral_apply_slice.names_kept ctx _ _ _ _ _ step ht hk h
+      (view_names_val_fact ctx read (nbe.Engine.view.names_kept ctx en view observe ht hk h))).2,
+    (nbe.Engine.neutral_apply_slice.key_kept _ _ _ _ _ _ step rfl).2⟩
+
+private theorem Worker.Engine.apply (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.apply.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.apply.index x)
+      (members Engine.apply.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.apply own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rcases x with ⟨en, f, a⟩
+  rw [show members Engine.apply.index = Engine.apply.member from
+    member_eq% Engine.apply.index] at run
+  unfold Engine.apply.member at run
+  suffices kept : WorkerKept en out.2 by
+    exact ⟨fun t ht h => ⟨by cases out.1 <;> exact trivial, kept.1 t ht h⟩,
+      fun ctx ht hk h => ⟨by cases out.1 <;> exact trivial, kept.2.1 ctx ht hk h⟩,
+      fun k h => ⟨trivial, kept.2.2.trans h⟩⟩
+  obtain ⟨view, observe, run⟩ := bind_lift_ok run
+  obtain ⟨v, read, run⟩ := bind_lift_ok run
+  cases v with
+  | Lam _ _ _ =>
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    have post := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ⟨ready.1, trivial, trivial, trivial⟩
+    exact ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+      (post.2.2.2 _ rfl).2⟩
+  | Neutral h sp =>
+    have ret := (MBody.evalWith_lift_ok run).1
+    cases h with
+    | Const n ls cls =>
+      dsimp only at ret
+      split at ret
+      · cases cls with
+        | Constructor =>
+          obtain ⟨isSucc, _, ret⟩ := bind_eq_ok ret
+          by_cases succ : isSucc = true
+          · rw [ite_eq_left succ] at ret
+            obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+            obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+            split at ret
+            · iterate 5 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+              obtain ⟨⟨_, _⟩, step, done⟩ := bind_eq_ok ret
+              cases Result.ok_injective done
+              exact ⟨fun t ht h => (nbe.Engine.nat.phys_kept t _ _ _ step ht h).2,
+                fun ctx ht hk h => (nbe.Engine.nat.names_kept ctx _ _ _ step ht hk h).2,
+                (nbe.Engine.nat.key_kept _ _ _ _ step rfl).2⟩
+            · exact worker_neutral_slice en _ _ a observe read out ret
+          · rw [ite_eq_right succ] at ret
+            exact worker_neutral_slice en _ _ a observe read out ret
+        | _ => exact worker_neutral_slice en _ _ a observe read out ret
+      · exact worker_neutral_slice en _ _ a observe read out ret
+    | _ => exact worker_neutral_slice en _ _ a observe read out ret
+  | _ =>
+    obtain ⟨_, msg, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
+    obtain ⟨⟨_, _⟩, diag, ret⟩ := bind_eq_ok ret
+    cases Result.ok_injective ret
+    exact ⟨fun t ht h => (nbe.diagnostic.Engine.diagnostic'.phys_kept t _ _ _ diag ht h
+        ⟨trivial, error_str_fact t msg⟩).2,
+      fun ctx ht hk h => (nbe.diagnostic.Engine.diagnostic'.names_kept ctx _ _ _ diag ht hk h trivial).2,
+      (nbe.diagnostic.Engine.diagnostic'.key_kept _ _ _ _ diag rfl).2⟩
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -3565,6 +3639,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.nat_from_whnf_loop.index
   · subst i
     exact Worker.Engine.nat_from_whnf_loop own t e c hst x
+  by_cases member : i = Engine.apply.index
+  · subst i
+    exact Worker.Engine.apply own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
