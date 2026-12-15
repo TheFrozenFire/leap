@@ -5665,6 +5665,89 @@ worker_member Engine.check_argument (en, e, env₁, a, dom, fnTy, remaining) ih 
       (nbe.diagnostic.Engine.diagnostic'.names_kept ctx _ _ _ diag ht hk (kept.2.1 ctx ht hk h) trivial).2⟩,
     fun k h => ⟨trivial, (nbe.diagnostic.Engine.diagnostic'.key_kept k _ _ _ diag (kept.2.2.trans h)).2⟩⟩
 
+private theorem Worker.Engine.conv_spines (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.conv_spines.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.conv_spines.index x)
+      (members Engine.conv_spines.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.conv_spines own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rcases x with ⟨en, x, y⟩
+  rw [show members Engine.conv_spines.index = Engine.conv_spines.member from member_eq% Engine.conv_spines.index] at run
+  unfold Engine.conv_spines.member at run
+  worker_result_frame en out
+  have fixed := ready.1
+  have kept := WorkerKept.refl en
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨left, _, run⟩ := bind_lift_ok run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨right, _, run⟩ := bind_lift_ok run
+  by_cases same : left.2 = right.2
+  · replace run := (evalWith_dite_pos same).symm.trans run
+    worker_family_exit
+  replace run := (evalWith_dite_neg same).symm.trans run
+  iterate 3 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨len, _, run⟩ := bind_lift_ok run
+  iterate 3 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨len', _, run⟩ := bind_lift_ok run
+  by_cases mismatch : (len != len') = true
+  · replace run := (evalWith_dite_pos mismatch).symm.trans run
+    worker_family_exit
+  replace run := (evalWith_dite_neg mismatch).symm.trans run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨node, read, run⟩ := bind_lift_ok run
+  clear read
+  obtain ⟨route, mid, step, run⟩ := MBody.evalWith_bind_ok run
+  have post : route.elim (fun p => WorkerKept en p.1 ∧ TEUCFrame.holds t ev c p.1)
+      (fun p => WorkerKept en p.2) := by
+    cases node
+    case Neutral =>
+      rename_i head _
+      cases head
+      case Const =>
+        obtain ⟨⟨r, first⟩, _, call, step⟩ := bind_call_ok step
+        have child := (ih _ _ _ _ _ call).2 legal ⟨fixed, trivial⟩
+        have kept : WorkerKept en first :=
+          ⟨fun t ht h => (child.2.1 t ht h).2, fun ctx ht hk h => (child.2.2.1 ctx ht hk h).2,
+            (child.2.2.2 _ rfl).2⟩
+        obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok step
+        cases r
+        case Err =>
+          cases Result.ok_injective ret
+          exact kept
+        obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+        cases Result.ok_injective ret
+        exact ⟨kept, child.1.2⟩
+      all_goals
+        cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+        exact ⟨kept, fixed⟩
+    all_goals
+      cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+      exact ⟨kept, fixed⟩
+  cases route
+  case inr =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact post
+  obtain ⟨_, cut⟩ := member_prefix (fun i y a w b call => (ih i y a w b call).1) _ _ step
+  obtain ⟨kept, fixed⟩ := post
+  obtain ⟨res, _, loop, run⟩ := bind_call_ok run
+  have tail := (ih _ _ _ _ _ loop).2 (allReplies_suffix (cut ▸ legal))
+    ⟨trivial, fixed, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial,
+      ready.1.2.1, ready.1.2.2.1, trivial, trivial, trivial, fixed.2.1, fixed.2.2.1⟩
+  have phys := fun t ht h =>
+    let h1 := kept.1 t ht h
+    tail.2.1 t ht h1 h1.2.2.2.1 h1.2.2.2.2.1
+  have names := fun ctx ht hk h =>
+    let h1 := kept.2.1 ctx ht hk h
+    tail.2.2.1 ctx ht hk h1 h.2.1 h1.2.2.1 h1.2.2.2.1 h1.2.1
+  have key := tail.2.2.2 _ kept.2.2 rfl rfl (congrArg Prod.fst kept.2.2)
+    (congrArg (fun x => x.2.2.1) kept.2.2)
+  cases res
+  case inl =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨phys, names, key⟩
+  cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+  exact ⟨fun t ht h => (phys t ht h).2.1, fun ctx ht hk h => (names ctx ht hk h).2.1, key.2.1⟩
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -5899,6 +5982,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.check_argument.index
   · subst i
     exact Worker.Engine.check_argument own t e c hst x
+  by_cases member : i = Engine.conv_spines.index
+  · subst i
+    exact Worker.Engine.conv_spines own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
