@@ -434,4 +434,153 @@ theorem inductive.Nested.constructor_origin_src
   rw [Twin.Body.Kernel.inductive.Nested.constructor_origin.eq_body] at run
   exact inductive.Nested.constructor_origin_loop_src flat legal run
 
+private abbrev SourceErrorState :=
+  inductive.Nested × parse.Input ×
+    (std.collections.hash.map.HashMap U32 (Option U32) rustc_hash.FxBuildHasher alloc.alloc.Global) ×
+    error.LocalContext × Usize
+
+/-- A returning `source_error_loop2` run agrees with the source walk over `context.locals`: it rewrites each
+declaration's binder origin through `constructor_origin` and its binder through the recorded `origins`, and
+recurses on the updated context at the next index, returning the context at exhaustion. -/
+theorem inductive.Nested.source_error_loop2_src
+    {n : inductive.Nested} {input : parse.Input}
+    {origins : std.collections.hash.map.HashMap U32 (Option U32) rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {context : error.LocalContext} {index : Usize}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : error.LocalContext}
+    (flat : ∀ fm, input.env.decls.deref.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.Nested.source_error_loop2 n input origins context index).eval
+      (Twin.Body.Kernel.inductive.Nested.source_error_loop2 n input origins context index).entry q =
+        ok (out, rest)) :
+    inductive.Nested.source_error_loop2 n input origins context index = ok out := by
+  rw [Twin.Body.Kernel.inductive.Nested.source_error_loop2.eq_body] at run
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (p : SourceErrorState) q (out : error.LocalContext) (_ : Cursor pureSignature) =>
+      (∀ fm, p.2.1.env.decls.deref.flat = some fm →
+        FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries) →
+      AllReplies (LegalReply pureClosures own) q →
+      inductive.Nested.source_error_loop2 p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2 = ok out)
+    _ ?_ () (n, input, origins, context, index) q out rest run flat legal
+  intro _ ⟨n, input, origins, context, index⟩ calls ih cursor out tail run flat legal
+  rw [inductive.Nested.source_error_loop2.eq_def]
+  dsimp only
+  by_cases inRange : index < context.locals.len
+  · replace run := (evalWith_dite_pos inRange).symm.trans run
+    rw [ite_eq_left inRange]
+    obtain ⟨ld, hld, run⟩ := bind_lift_ok run
+    rw [hld, bind_ok]
+    dsimp only at run ⊢
+    cases hbo : ld.binder_origin with
+    | none =>
+      rw [hbo] at run
+      dsimp only at ⊢
+      obtain ⟨v, hv, run⟩ := bind_lift_ok run
+      rw [hv, bind_ok]
+      obtain ⟨ld1, hld1, run⟩ := bind_lift_ok run
+      rw [hld1, bind_ok]
+      obtain ⟨v1, hv1, run⟩ := bind_lift_ok run
+      rw [hv1, bind_ok]
+      obtain ⟨index1, hidx, run⟩ := bind_lift_ok run
+      rw [hidx, bind_ok]
+      exact ih () (n, input, origins, { context with locals := v1 }, index1) _ _ _
+        (MBody.evalWith_call_ok run) flat legal
+    | some val =>
+      rw [hbo] at run
+      dsimp only at ⊢
+      obtain ⟨s', midS, sRun, run⟩ := MBody.evalWith_bind_ok run
+      obtain ⟨p_1, midP, hp, sRun⟩ := bind_body_ok sRun
+      have hp' : inductive.Nested.constructor_origin n input val = ok p_1 :=
+        inductive.Nested.constructor_origin_src flat legal hp
+      obtain ⟨pre, hpre⟩ := body_prefix _ _ hp
+      have legalAfter : AllReplies (LegalReply pureClosures own) midP := by
+        rw [hpre] at legal; exact allReplies_suffix legal
+      obtain ⟨hv, hmid⟩ := MBody.evalWith_lift_ok sRun
+      have legalS : AllReplies (LegalReply pureClosures own) midS := hmid ▸ legalAfter
+      rw [hp', bind_ok]
+      rw [hv, bind_ok]
+      obtain ⟨ld1, hld1, run⟩ := bind_lift_ok run
+      rw [hld1, bind_ok]
+      obtain ⟨v1, hv1, run⟩ := bind_lift_ok run
+      rw [hv1, bind_ok]
+      obtain ⟨index1, hidx, run⟩ := bind_lift_ok run
+      rw [hidx, bind_ok]
+      exact ih () (n, input, origins, { context with locals := v1 }, index1) _ _ _
+        (MBody.evalWith_call_ok run) flat legalS
+  · replace run := (evalWith_dite_neg inRange).symm.trans run
+    rw [ite_eq_right inRange]
+    exact (MBody.evalWith_lift_ok run).1
+
+/-- A returning `source_error_loop3` run agrees with the source walk over `lc.bound`: it rewrites each
+declaration's binder origin through `constructor_origin` and its binder through the recorded `origins`, and
+recurses on the updated context at the next index, returning the context at exhaustion. -/
+theorem inductive.Nested.source_error_loop3_src
+    {n : inductive.Nested} {input : parse.Input}
+    {origins : std.collections.hash.map.HashMap U32 (Option U32) rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {lc : error.LocalContext} {index : Usize}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : error.LocalContext}
+    (flat : ∀ fm, input.env.decls.deref.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.Nested.source_error_loop3 n input origins lc index).eval
+      (Twin.Body.Kernel.inductive.Nested.source_error_loop3 n input origins lc index).entry q =
+        ok (out, rest)) :
+    inductive.Nested.source_error_loop3 n input origins lc index = ok out := by
+  rw [Twin.Body.Kernel.inductive.Nested.source_error_loop3.eq_body] at run
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (p : SourceErrorState) q (out : error.LocalContext) (_ : Cursor pureSignature) =>
+      (∀ fm, p.2.1.env.decls.deref.flat = some fm →
+        FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries) →
+      AllReplies (LegalReply pureClosures own) q →
+      inductive.Nested.source_error_loop3 p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2 = ok out)
+    _ ?_ () (n, input, origins, lc, index) q out rest run flat legal
+  intro _ ⟨n, input, origins, lc, index⟩ calls ih cursor out tail run flat legal
+  rw [inductive.Nested.source_error_loop3.eq_def]
+  dsimp only
+  by_cases inRange : index < lc.bound.len
+  · replace run := (evalWith_dite_pos inRange).symm.trans run
+    rw [ite_eq_left inRange]
+    obtain ⟨ld, hld, run⟩ := bind_lift_ok run
+    rw [hld, bind_ok]
+    dsimp only at run ⊢
+    cases hbo : ld.binder_origin with
+    | none =>
+      rw [hbo] at run
+      dsimp only at ⊢
+      obtain ⟨v, hv, run⟩ := bind_lift_ok run
+      rw [hv, bind_ok]
+      obtain ⟨ld1, hld1, run⟩ := bind_lift_ok run
+      rw [hld1, bind_ok]
+      obtain ⟨v1, hv1, run⟩ := bind_lift_ok run
+      rw [hv1, bind_ok]
+      obtain ⟨index1, hidx, run⟩ := bind_lift_ok run
+      rw [hidx, bind_ok]
+      exact ih () (n, input, origins, { lc with bound := v1 }, index1) _ _ _
+        (MBody.evalWith_call_ok run) flat legal
+    | some val =>
+      rw [hbo] at run
+      dsimp only at ⊢
+      obtain ⟨s', midS, sRun, run⟩ := MBody.evalWith_bind_ok run
+      obtain ⟨p_1, midP, hp, sRun⟩ := bind_body_ok sRun
+      have hp' : inductive.Nested.constructor_origin n input val = ok p_1 :=
+        inductive.Nested.constructor_origin_src flat legal hp
+      obtain ⟨pre, hpre⟩ := body_prefix _ _ hp
+      have legalAfter : AllReplies (LegalReply pureClosures own) midP := by
+        rw [hpre] at legal; exact allReplies_suffix legal
+      obtain ⟨hv, hmid⟩ := MBody.evalWith_lift_ok sRun
+      have legalS : AllReplies (LegalReply pureClosures own) midS := hmid ▸ legalAfter
+      rw [hp', bind_ok]
+      rw [hv, bind_ok]
+      obtain ⟨ld1, hld1, run⟩ := bind_lift_ok run
+      rw [hld1, bind_ok]
+      obtain ⟨v1, hv1, run⟩ := bind_lift_ok run
+      rw [hv1, bind_ok]
+      obtain ⟨index1, hidx, run⟩ := bind_lift_ok run
+      rw [hidx, bind_ok]
+      exact ih () (n, input, origins, { lc with bound := v1 }, index1) _ _ _
+        (MBody.evalWith_call_ok run) flat legalS
+  · replace run := (evalWith_dite_neg inRange).symm.trans run
+    rw [ite_eq_right inRange]
+    exact (MBody.evalWith_lift_ok run).1
+
 end Leap.Host.Transfer

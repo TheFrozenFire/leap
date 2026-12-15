@@ -233,7 +233,8 @@ mod tests {
         }
         assert_eq!(restored.builtin, original.builtin);
         let imports = vec![super::super::state::Import { module: "Project".into(), exported: true, all: false }];
-        assert_eq!(restored.parser_sources(&imports), original.parser_sources(&imports));
+        assert_eq!(restored.parser_sources(&imports, true), original.parser_sources(&imports, true));
+        assert_eq!(restored.parser_sources(&imports, false), original.parser_sources(&imports, false));
         for (module, entries) in original.modules {
             assert_eq!(bincode::serialize(&restored.modules[&module]).unwrap(), bincode::serialize(&entries).unwrap());
         }

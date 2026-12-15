@@ -4602,7 +4602,27 @@ fn emit_status_row_with_messages(
     is_deps: bool,
     scope: &ReportScope<'_>,
 ) -> Option<String> {
-    use std::io::Write;
+    let mut w: Box<dyn std::io::Write> = match cfg.stream {
+        LogStream::Build => Box::new(std::io::stdout().lock()),
+        LogStream::Other => Box::new(std::io::stderr().lock()),
+    };
+    emit_status_row_to_writer(display_root, files, plan_warnings, row, messages, index, total, cfg, is_deps, scope, &mut *w)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_status_row_to_writer(
+    display_root: &Path,
+    files: &rustc_hash::FxHashMap<&str, &Path>,
+    plan_warnings: &rustc_hash::FxHashMap<&str, &[String]>,
+    row: &serde_json::Value,
+    messages: &str,
+    index: usize,
+    total: usize,
+    cfg: BuildCfg,
+    is_deps: bool,
+    scope: &ReportScope<'_>,
+    w: &mut dyn std::io::Write,
+) -> Option<String> {
     let status = row["status"].as_str();
     if status == Some("blocked") {
         return None;
@@ -4659,10 +4679,6 @@ fn emit_status_row_with_messages(
     } else {
         String::new()
     };
-    let mut w: Box<dyn Write> = match cfg.stream {
-        LogStream::Build => Box::new(std::io::stdout().lock()),
-        LogStream::Other => Box::new(std::io::stderr().lock()),
-    };
     let failed = row_failed.then(|| m.to_owned());
     let header = match status {
         Some("built") if cached && !has_output => format!("{icon} {progress} Cached {m}"),
@@ -4678,7 +4694,7 @@ fn emit_status_row_with_messages(
         let _ = w.flush();
         return failed;
     }
-    clear_transient_on(cfg.stream, &mut *w);
+    clear_transient_on(cfg.stream, w);
     writeln!(w, "{styled_header}").expect("write the build's log");
     if has_output {
         let min_msg_lv = if row_failed { LogLevel::Trace } else { cfg.out_level };
@@ -8446,7 +8462,8 @@ package dep
         assert!(closure_b.contains("Ext.CleanB"));
         assert!(!closure_b.contains("Ext.WarnA"));
 
-        // Verify emit_status_row_with_messages honors replay_deps and fail_level (--wfail).
+        // Verify emit_status_row_to_writer honors replay_deps and fail_level (--wfail) using a
+        // captured buffer so test output never interleaves with libtest stderr.
         let files: rustc_hash::FxHashMap<&str, &std::path::Path> =
             plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
         let plan_warnings: rustc_hash::FxHashMap<&str, &[String]> = Default::default();
@@ -8458,83 +8475,63 @@ package dep
         let req_b = vec!["App.UsesB".to_owned()];
         let scope_a = super::ReportScope::new(&plan, &req_a);
         let scope_b = super::ReportScope::new(&plan, &req_b);
+        let emit_captured = |row, msg, idx, total, cfg, is_deps, scope| -> (Option<String>, String) {
+            let mut buf = Vec::new();
+            let res = super::emit_status_row_to_writer(
+                std::path::Path::new("."), &files, &plan_warnings, row, msg, idx, total, cfg, is_deps, scope, &mut buf,
+            );
+            (res, String::from_utf8(buf).expect("utf-8 status output"))
+        };
 
         // LakeSetup / leap build with default fail_level (Error): in-closure warning replayed, does not fail.
         let mut opts_default = super::CliOptions::default();
         opts_default.verbosity = super::Verbosity::Quiet;
         let cfg_default = super::BuildCfg::new(super::LogStream::Other, &opts_default);
         assert!(cfg_default.replay_deps);
-        assert_eq!(
-            super::emit_status_row_with_messages(
-                std::path::Path::new("."), &files, &plan_warnings, &row_warn_cached, warn_msg, 1, 2, cfg_default, false, &scope_a
-            ),
-            None
-        );
+        let (failed, out) = emit_captured(&row_warn_cached, warn_msg, 1, 2, cfg_default, false, &scope_a);
+        assert_eq!(failed, None);
+        assert!(out.contains("Replayed Ext.WarnA") && out.contains("Variable name `x`"), "got: {out}");
 
         // LakeSetup / leap build with --wfail (fail_level = Warning): in-closure warning fails `App.UsesA`.
         let mut opts_wfail = super::CliOptions::default();
         opts_wfail.fail_level = super::LogLevel::Warning;
         opts_wfail.verbosity = super::Verbosity::Quiet;
         let cfg_wfail = super::BuildCfg::new(super::LogStream::Other, &opts_wfail);
-        assert_eq!(
-            super::emit_status_row_with_messages(
-                std::path::Path::new("."), &files, &plan_warnings, &row_warn_cached, warn_msg, 1, 2, cfg_wfail, false, &scope_a
-            ),
-            Some("Ext.WarnA".to_owned())
-        );
+        let (failed, out) = emit_captured(&row_warn_cached, warn_msg, 1, 2, cfg_wfail, false, &scope_a);
+        assert_eq!(failed, Some("Ext.WarnA".to_owned()));
+        assert!(out.contains("Replayed Ext.WarnA"), "got: {out}");
 
         // Unrelated scheduled-only dependency (`Ext.WarnA` during dep-miss build of `App.UsesB`):
         // must NEVER fail `--wfail` or leak into raw lean whether cached or fresh.
-        assert_eq!(
-            super::emit_status_row_with_messages(
-                std::path::Path::new("."), &files, &plan_warnings, &row_warn_cached, warn_msg, 1, 3, cfg_wfail, true, &scope_b
-            ),
-            None
-        );
-        assert_eq!(
-            super::emit_status_row_with_messages(
-                std::path::Path::new("."), &files, &plan_warnings, &row_warn_fresh, warn_msg, 1, 3, cfg_wfail, true, &scope_b
-            ),
-            None
-        );
+        let (failed, out) = emit_captured(&row_warn_cached, warn_msg, 1, 3, cfg_wfail, true, &scope_b);
+        assert_eq!(failed, None);
+        assert!(out.is_empty(), "unrelated dep must not emit output: {out}");
+        let (failed, out) = emit_captured(&row_warn_fresh, warn_msg, 1, 3, cfg_wfail, true, &scope_b);
+        assert_eq!(failed, None);
+        assert!(out.is_empty(), "unrelated fresh dep must not emit output: {out}");
 
         // RawLean (replay_deps = false): non-target dep warning does not fail (cached or fresh).
         let mut cfg_raw = cfg_wfail;
         cfg_raw.replay_deps = false;
-        assert_eq!(
-            super::emit_status_row_with_messages(
-                std::path::Path::new("."), &files, &plan_warnings, &row_warn_cached, warn_msg, 1, 2, cfg_raw, false, &scope_a
-            ),
-            None
-        );
-        assert_eq!(
-            super::emit_status_row_with_messages(
-                std::path::Path::new("."), &files, &plan_warnings, &row_warn_fresh, warn_msg, 1, 2, cfg_raw, true, &scope_a
-            ),
-            None
-        );
+        let (failed, out) = emit_captured(&row_warn_cached, warn_msg, 1, 2, cfg_raw, false, &scope_a);
+        assert_eq!(failed, None);
+        assert!(out.is_empty(), "raw lean must suppress cached dep warning: {out}");
+        let (failed, out) = emit_captured(&row_warn_fresh, warn_msg, 1, 2, cfg_raw, true, &scope_a);
+        assert_eq!(failed, None);
+        assert!(out.contains("Built Ext.WarnA"), "got: {out}");
         // RawLean still fails on in-closure dependency compile errors and on target diagnostics/errors.
         let row_dep_err = serde_json::json!({"module": "Ext.CleanB", "status": "failed", "cached": false});
-        assert_eq!(
-            super::emit_status_row_with_messages(
-                std::path::Path::new("."), &files, &plan_warnings, &row_dep_err, err_msg, 1, 2, cfg_raw, true, &scope_b
-            ),
-            Some("Ext.CleanB".to_owned())
-        );
+        let (failed, out) = emit_captured(&row_dep_err, err_msg, 1, 2, cfg_raw, true, &scope_b);
+        assert_eq!(failed, Some("Ext.CleanB".to_owned()));
+        assert!(out.contains("unknown identifier `bad`"), "got: {out}");
         let target_row = serde_json::json!({"module": "App.UsesA", "status": "built", "cached": true});
-        assert_eq!(
-            super::emit_status_row_with_messages(
-                std::path::Path::new("."), &files, &plan_warnings, &target_row, warn_msg, 1, 1, cfg_raw, false, &scope_a
-            ),
-            Some("App.UsesA".to_owned())
-        );
+        let (failed, out) = emit_captured(&target_row, warn_msg, 1, 1, cfg_raw, false, &scope_a);
+        assert_eq!(failed, Some("App.UsesA".to_owned()));
+        assert!(out.contains("Replayed App.UsesA"), "got: {out}");
         let target_err_row = serde_json::json!({"module": "App.UsesB", "status": "failed", "cached": false});
-        assert_eq!(
-            super::emit_status_row_with_messages(
-                std::path::Path::new("."), &files, &plan_warnings, &target_err_row, err_msg, 2, 2, cfg_raw, true, &scope_b
-            ),
-            Some("App.UsesB".to_owned())
-        );
+        let (failed, out) = emit_captured(&target_err_row, err_msg, 2, 2, cfg_raw, true, &scope_b);
+        assert_eq!(failed, Some("App.UsesB".to_owned()));
+        assert!(out.contains("unknown identifier `bad`"), "got: {out}");
     }
 
     #[test]

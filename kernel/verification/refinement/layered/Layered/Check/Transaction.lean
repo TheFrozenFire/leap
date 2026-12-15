@@ -9,7 +9,7 @@ import Layered.Stateful.Phys
 /-!
 # Input Transactions (`parse/transaction.rs`)
 
-`Terms::rewind` (`term.rs:174-180`) to the mark of an earlier `Terms` whose arenas are prefixes of
+`Terms::rewind` (`term.rs:181-191`) to the mark of an earlier `Terms` whose arenas are prefixes of
 the current ones gives back exactly those arenas, with the free-name cache restricted to them and
 the other caches emptied, so the term-store invariants of the earlier `Terms` hold again.
 `Input::checkpoint`, `Input::commit_checkpoint` and `Input::rollback` are described by their frames:
@@ -114,267 +114,6 @@ theorem arena_drain_from_vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a 
           · cases (Prod.mk.inj (Result.ok_injective h)).1
       · cases Result.ok_injective h
 
-/-- `Storage::rewind_loop` only pops term hints. -/
-private theorem rewind_loop_frame_aux : ∀ (n : Nat) (s : scope_backend.Storage)
-    (sc : scope_backend.StorageCheckpoint) (keep id : Usize) out,
-    id.val ≤ n →
-    scope_backend.Storage.rewind_loop s sc keep id = Result.ok out →
-    ∀ s', (out = .inl s' ∨ out = .inr s') → s' = { s with hints := s'.hints } := by
-  intro n
-  induction n with
-  | zero =>
-    intro s sc keep id out hle h s' hs'
-    rw [scope_backend.Storage.rewind_loop] at h
-    have hngt : ¬ id > sc.packed := fun hgt => by
-      have : sc.packed.val < id.val := hgt; omega
-    simp only [hngt, ↓reduceIte] at h
-    rcases hs' with rfl | rfl
-    · cases Result.ok_injective h
-    · cases Sum.inr.inj (Result.ok_injective h); rfl
-  | succ n ih =>
-    intro s sc keep id out hle h s' hs'
-    rw [scope_backend.Storage.rewind_loop] at h
-    by_cases hgt : id > sc.packed
-    · simp only [hgt, ↓reduceIte, lift, bind_ok] at h
-      have hgtv : sc.packed.val < id.val := hgt
-      have hsub : (id.wrapping_sub 1#usize).val = id.val - 1 :=
-        Leap.Refinement.Models.uscalar_wrapping_sub_val id 1#usize (by change 1 ≤ id.val; omega)
-      obtain ⟨hash, -, h⟩ := bind_eq_ok h
-      obtain ⟨⟨b, th⟩, -, h⟩ := bind_eq_ok h
-      simp only [Aeneas.Std.uncurry_apply_pair] at h
-      cases b with
-      | true =>
-        rw [ite_eq_left rfl] at h
-        have eq := ih { s with hints := th } sc keep (id.wrapping_sub 1#usize) out (by omega) h s' hs'
-        rw [eq]
-      | false =>
-        rw [ite_eq_right Bool.false_ne_true] at h
-        rcases hs' with rfl | rfl
-        · cases Sum.inl.inj (Result.ok_injective h); rfl
-        · cases Result.ok_injective h
-    · simp only [hgt, ↓reduceIte] at h
-      rcases hs' with rfl | rfl
-      · cases Result.ok_injective h
-      · cases Sum.inr.inj (Result.ok_injective h); rfl
-
-theorem rewind_loop_frame : ∀ (s : scope_backend.Storage) (sc : scope_backend.StorageCheckpoint) (keep id : Usize) out,
-    scope_backend.Storage.rewind_loop s sc keep id = Result.ok out →
-    ∀ s', (out = .inl s' ∨ out = .inr s') → s' = { s with hints := s'.hints } :=
-  fun s sc keep id out h => rewind_loop_frame_aux id.val s sc keep id out le_rfl h
-
-/-- `Storage::rewind` to the checkpoint `sc` keeps each node arena's first cells up to its checkpoint length,
-restricts the free-name cache below the packed length and empties the other caches. -/
-private theorem storage_rewind_trunc_ok {s : scope_backend.Storage} {sc : scope_backend.StorageCheckpoint}
-    {keep : Usize} {b7 : Bool} {a a1 a2 a3 a4 a5 a6}
-    (h0 : verified_arena.Arena.truncate s.packed sc.packed = Result.ok (b7, a))
-    (hchain : (if b7 then do
-      let (b8, a7) ← verified_arena.Arena.truncate s.extra sc.extra
-      if b8 then
-        let (b9, a8) ← verified_arena.Arena.truncate s.level_args sc.level_args
-        if b9 then
-          let (b10, a9) ← verified_arena.Arena.truncate s.wide_masks sc.wide_masks
-          if b10 then
-            let (b11, a10) ← verified_arena.Arena.truncate s.nats sc.nats
-            if b11 then
-              let (b12, a11) ← verified_arena.Arena.truncate s.strs sc.strs
-              if b12 then
-                let (ok2, a12) ← verified_arena.Arena.truncate s.free_bounds keep
-                Result.ok (a7, a8, a9, a10, a11, a12, ok2)
-              else Result.ok (a7, a8, a9, a10, a11, s.free_bounds, false)
-            else Result.ok (a7, a8, a9, a10, s.strs, s.free_bounds, false)
-          else Result.ok (a7, a8, a9, s.nats, s.strs, s.free_bounds, false)
-        else Result.ok (a7, a8, s.wide_masks, s.nats, s.strs, s.free_bounds, false)
-      else Result.ok (a7, s.level_args, s.wide_masks, s.nats, s.strs, s.free_bounds, false)
-      else Result.ok (s.extra, s.level_args, s.wide_masks, s.nats, s.strs, s.free_bounds, false))
-      = Result.ok (a1, a2, a3, a4, a5, a6, true)) :
-    verified_arena.Arena.truncate s.packed sc.packed = Result.ok (true, a) ∧
-    verified_arena.Arena.truncate s.extra sc.extra = Result.ok (true, a1) ∧
-    verified_arena.Arena.truncate s.level_args sc.level_args = Result.ok (true, a2) ∧
-    verified_arena.Arena.truncate s.wide_masks sc.wide_masks = Result.ok (true, a3) ∧
-    verified_arena.Arena.truncate s.nats sc.nats = Result.ok (true, a4) ∧
-    verified_arena.Arena.truncate s.strs sc.strs = Result.ok (true, a5) ∧
-    verified_arena.Arena.truncate s.free_bounds keep = Result.ok (true, a6) := by
-  cases b7
-  case false =>
-    rw [ite_eq_right Bool.false_ne_true] at hchain
-    cases (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hchain)).2).2).2).2).2).2
-  rw [ite_eq_left rfl] at hchain
-  obtain ⟨⟨b8, a7⟩, h1, hchain⟩ := bind_eq_ok hchain
-  simp only [Aeneas.Std.uncurry_apply_pair] at hchain
-  cases b8
-  case false =>
-    rw [ite_eq_right Bool.false_ne_true] at hchain
-    cases (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hchain)).2).2).2).2).2).2
-  rw [ite_eq_left rfl] at hchain
-  obtain ⟨⟨b9, a8⟩, h2, hchain⟩ := bind_eq_ok hchain
-  simp only [Aeneas.Std.uncurry_apply_pair] at hchain
-  cases b9
-  case false =>
-    rw [ite_eq_right Bool.false_ne_true] at hchain
-    cases (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hchain)).2).2).2).2).2).2
-  rw [ite_eq_left rfl] at hchain
-  obtain ⟨⟨b10, a9⟩, h3, hchain⟩ := bind_eq_ok hchain
-  simp only [Aeneas.Std.uncurry_apply_pair] at hchain
-  cases b10
-  case false =>
-    rw [ite_eq_right Bool.false_ne_true] at hchain
-    cases (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hchain)).2).2).2).2).2).2
-  rw [ite_eq_left rfl] at hchain
-  obtain ⟨⟨b11, a10⟩, h4, hchain⟩ := bind_eq_ok hchain
-  simp only [Aeneas.Std.uncurry_apply_pair] at hchain
-  cases b11
-  case false =>
-    rw [ite_eq_right Bool.false_ne_true] at hchain
-    cases (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hchain)).2).2).2).2).2).2
-  rw [ite_eq_left rfl] at hchain
-  obtain ⟨⟨b12, a11⟩, h5, hchain⟩ := bind_eq_ok hchain
-  simp only [Aeneas.Std.uncurry_apply_pair] at hchain
-  cases b12
-  case false =>
-    rw [ite_eq_right Bool.false_ne_true] at hchain
-    cases (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hchain)).2).2).2).2).2).2
-  rw [ite_eq_left rfl] at hchain
-  obtain ⟨⟨ok2, a12⟩, h6, hchain⟩ := bind_eq_ok hchain
-  have hinj : a7 = a1 ∧ a8 = a2 ∧ a9 = a3 ∧ a10 = a4 ∧ a11 = a5 ∧ a12 = a6 ∧ ok2 = true := by
-    simpa only [Prod.mk.injEq] using Result.ok_injective hchain
-  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hinj
-  exact ⟨h0, h1, h2, h3, h4, h5, h6⟩
-
-private theorem storage_rewind_wf_of_truncs {s s' : scope_backend.Storage} {sc : scope_backend.StorageCheckpoint}
-    {keep : Usize} (hw : TermStoreWF s)
-    (he : sc.extra.val ≤ sc.packed.val) (hn : sc.nats.val ≤ sc.packed.val) (hs : sc.strs.val ≤ sc.packed.val)
-    (h0 : verified_arena.Arena.truncate s.packed sc.packed = Result.ok (true, s'.packed))
-    (h1 : verified_arena.Arena.truncate s.extra sc.extra = Result.ok (true, s'.extra))
-    (h2 : verified_arena.Arena.truncate s.level_args sc.level_args = Result.ok (true, s'.level_args))
-    (h3 : verified_arena.Arena.truncate s.wide_masks sc.wide_masks = Result.ok (true, s'.wide_masks))
-    (h4 : verified_arena.Arena.truncate s.nats sc.nats = Result.ok (true, s'.nats))
-    (h5 : verified_arena.Arena.truncate s.strs sc.strs = Result.ok (true, s'.strs))
-    (h6 : verified_arena.Arena.truncate s.free_bounds keep = Result.ok (true, s'.free_bounds)) :
-    TermStoreWF s' ∧ arenaVals s'.packed = (arenaVals s.packed).take sc.packed.val ∧
-      arenaVals s'.extra = (arenaVals s.extra).take sc.extra.val ∧
-      arenaVals s'.level_args = (arenaVals s.level_args).take sc.level_args.val ∧
-      arenaVals s'.wide_masks = (arenaVals s.wide_masks).take sc.wide_masks.val ∧
-      arenaVals s'.nats = (arenaVals s.nats).take sc.nats.val ∧
-      arenaVals s'.strs = (arenaVals s.strs).take sc.strs.val := by
-  obtain ⟨wp, vp⟩ := arena_truncate_vals hw.packed h0
-  obtain ⟨we, ve⟩ := arena_truncate_vals hw.extra h1
-  obtain ⟨wl, vl⟩ := arena_truncate_vals hw.level_args h2
-  obtain ⟨ww, vw⟩ := arena_truncate_vals hw.wide_masks h3
-  obtain ⟨wn, vn⟩ := arena_truncate_vals hw.nats h4
-  obtain ⟨ws, vs⟩ := arena_truncate_vals hw.strs h5
-  obtain ⟨wf, _⟩ := arena_truncate_vals hw.free_bounds h6
-  have lp : arenaLen s'.packed = min sc.packed.val (arenaLen s.packed) := by
-    rw [← arenaVals_length wp, vp, List.length_take, arenaVals_length hw.packed]
-  have le_ : arenaLen s'.extra = min sc.extra.val (arenaLen s.extra) := by
-    rw [← arenaVals_length we, ve, List.length_take, arenaVals_length hw.extra]
-  have ll : arenaLen s'.level_args = min sc.level_args.val (arenaLen s.level_args) := by
-    rw [← arenaVals_length wl, vl, List.length_take, arenaVals_length hw.level_args]
-  have lw : arenaLen s'.wide_masks = min sc.wide_masks.val (arenaLen s.wide_masks) := by
-    rw [← arenaVals_length ww, vw, List.length_take, arenaVals_length hw.wide_masks]
-  have ln : arenaLen s'.nats = min sc.nats.val (arenaLen s.nats) := by
-    rw [← arenaVals_length wn, vn, List.length_take, arenaVals_length hw.nats]
-  have ls : arenaLen s'.strs = min sc.strs.val (arenaLen s.strs) := by
-    rw [← arenaVals_length ws, vs, List.length_take, arenaVals_length hw.strs]
-  have hpb := hw.packedBound; have hel := hw.extraLe; have hnl := hw.natsLe
-  have hsl := hw.strsLe; have hlb := hw.levelArgsBound; have hwb := hw.wideMasksBound
-  exact ⟨⟨wp, we, wl, ww, wn, ws, wf, by omega, by omega, by omega, by omega, by omega, by omega⟩,
-    vp, ve, vl, vw, vn, vs⟩
-
-theorem storage_rewind_vals {s s' : scope_backend.Storage} {sc : scope_backend.StorageCheckpoint}
-    (hw : TermStoreWF s)
-    (he : sc.extra.val ≤ sc.packed.val) (hn : sc.nats.val ≤ sc.packed.val) (hs : sc.strs.val ≤ sc.packed.val)
-    (h : scope_backend.Storage.rewind s sc = Result.ok (true, s')) :
-    TermStoreWF s' ∧ arenaVals s'.packed = (arenaVals s.packed).take sc.packed.val ∧
-      arenaVals s'.extra = (arenaVals s.extra).take sc.extra.val ∧
-      arenaVals s'.level_args = (arenaVals s.level_args).take sc.level_args.val ∧
-      arenaVals s'.wide_masks = (arenaVals s.wide_masks).take sc.wide_masks.val ∧
-      arenaVals s'.nats = (arenaVals s.nats).take sc.nats.val ∧
-      arenaVals s'.strs = (arenaVals s.strs).take sc.strs.val ∧
-      s'.subst_cache.data.contents.entries = [] ∧ s'.abstract_cache.data.contents.entries = [] ∧
-      s'.block_cache.data.contents.entries = [] ∧ s'.values.val = [] ∧
-      verified_cache.Cache.retain_below s.free_names sc.packed = Result.ok s'.free_names := by
-  rw [Layered.Terms.RewindS.split] at h
-  obtain ⟨c, hc, h⟩ := bind_eq_ok h
-  obtain ⟨c1, hc1, h⟩ := bind_eq_ok h
-  obtain ⟨c2, hc2, h⟩ := bind_eq_ok h
-  obtain ⟨v, hv, h⟩ := bind_eq_ok h
-  obtain ⟨keep, -, h⟩ := bind_eq_ok h
-  have hce := cache_release_empty hc
-  have hc1e := cache_release_empty hc1
-  have hc2e := cache_release_empty hc2
-  have hve : v.val = [] := by simp [alloc.vec.Vec.clear] at hv; cases hv; rfl
-  iterate 7
-    obtain ⟨b, -, h⟩ := bind_eq_ok h
-    cases b
-    case false =>
-      rw [ite_eq_right Bool.false_ne_true] at h
-      cases (Prod.mk.inj (Result.ok_injective h)).1
-    rw [ite_eq_left rfl] at h
-  obtain ⟨sv, hsv, h⟩ := bind_eq_ok h
-  cases sv with
-  | inr p =>
-    cases Result.ok_injective h
-    split at hsv
-    swap
-    · cases Result.ok_injective hsv
-    obtain ⟨s1, hs1, hsv⟩ := bind_eq_ok hsv
-    cases s1 with
-    | inl u => cases Result.ok_injective hsv
-    | inr p1 =>
-      cases Sum.inr.inj (Result.ok_injective hsv)
-      split at hs1
-      swap
-      · cases Result.ok_injective hs1
-      obtain ⟨i, -, hs1⟩ := bind_eq_ok hs1
-      split at hs1
-      swap
-      · cases Result.ok_injective hs1
-      obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨⟨b7, a⟩, ht0, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨⟨a1, a2, a3, a4, a5, a6, ok1⟩, hch, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨c3, hret, hs1⟩ := bind_eq_ok hs1
-      have hinj := Sum.inr.inj (Result.ok_injective hs1)
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj hinj
-      obtain ⟨t0, t1, t2, t3, t4, t5, t6⟩ := storage_rewind_trunc_ok ht0 hch
-      obtain ⟨hw', vp, ve, vl, vw, vn, vs⟩ :=
-        storage_rewind_wf_of_truncs
-          (s' := { s with packed := a, extra := a1, level_args := a2, wide_masks := a3, nats := a4, strs := a5, free_bounds := a6 })
-          hw he hn hs t0 t1 t2 t3 t4 t5 t6
-      exact ⟨⟨hw'.packed, hw'.extra, hw'.level_args, hw'.wide_masks, hw'.nats, hw'.strs, hw'.free_bounds,
-        hw'.packedBound, hw'.extraLe, hw'.natsLe, hw'.strsLe, hw'.levelArgsBound, hw'.wideMasksBound⟩,
-        vp, ve, vl, vw, vn, vs, hce, hc1e, hc2e, hve, hret⟩
-  | inl u =>
-    obtain ⟨⟨b7, th⟩, -, h⟩ := bind_eq_ok h
-    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-    cases s1 with
-    | inr p =>
-      cases Result.ok_injective h
-      split at hs1
-      · cases Result.ok_injective hs1
-      · obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨s2, -, hs1⟩ := bind_eq_ok hs1
-        cases s2 with
-        | inl s3 => cases (Prod.mk.inj (Sum.inr.inj (Result.ok_injective hs1))).1
-        | inr s3 => cases Result.ok_injective hs1
-    | inl th1 =>
-      obtain ⟨⟨v1, i⟩, -, h⟩ := bind_eq_ok h
-      obtain ⟨⟨b8, a⟩, ht0, h⟩ := bind_eq_ok h
-      obtain ⟨⟨a1, a2, a3, a4, a5, a6, ok1⟩, hch, h⟩ := bind_eq_ok h
-      obtain ⟨c3, hret, h⟩ := bind_eq_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨t0, t1, t2, t3, t4, t5, t6⟩ := storage_rewind_trunc_ok ht0 hch
-      obtain ⟨hw', vp, ve, vl, vw, vn, vs⟩ :=
-        storage_rewind_wf_of_truncs
-          (s' := { s with packed := a, extra := a1, level_args := a2, wide_masks := a3, nats := a4, strs := a5, free_bounds := a6 })
-          hw he hn hs t0 t1 t2 t3 t4 t5 t6
-      exact ⟨⟨hw'.packed, hw'.extra, hw'.level_args, hw'.wide_masks, hw'.nats, hw'.strs, hw'.free_bounds,
-        hw'.packedBound, hw'.extraLe, hw'.natsLe, hw'.strsLe, hw'.levelArgsBound, hw'.wideMasksBound⟩,
-        vp, ve, vl, vw, vn, vs, hce, hc1e, hc2e, hve, hret⟩
-
-/-- `Terms::rewind` to the checkpoint of a `Terms` whose arenas are prefixes of the current ones restores
-its arenas and its term-store invariants, with emptied instantiation memos. -/
 private theorem arenaReads_of_vals {α : Type} [Leap.EndStatement.ArenaRecord α]
     {a b : verified_arena.Arena α} (hwa : ArenaWF a) (hwb : ArenaWF b)
     (hv : arenaVals b = arenaVals a) : Layered.Stateful.ArenaReads a b := by
@@ -382,6 +121,8 @@ private theorem arenaReads_of_vals {α : Type} [Leap.EndStatement.ArenaRecord α
   · rw [arenaCell_eq_vals hwb, arenaCell_eq_vals hwa, hv]
   · rw [← arenaVals_length hwb, ← arenaVals_length hwa, hv]
 
+/-- `Terms::rewind` to the checkpoint of a `Terms` whose arenas are prefixes of the current ones restores
+its arenas and its term-store invariants, with emptied instantiation memos. -/
 theorem terms_rewind_restores {t0 t t' : term.Terms} {cp : term.TermsCheckpoint}
     (hok0 : StoreOK t0.u.levels t0.scope) (hlw0 : LevelArenaWF t0.u.levels)
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels)
@@ -507,9 +248,6 @@ theorem flush_idle
 
 #print axioms flush_idle
 
-/-- `Input::rollback` (`parse/transaction.rs:558-588`) with no batch in flight, to a checkpoint
-whose terms `t0` and environment `e0` the current ones extend, restores `t0`'s arenas and term-store
-invariants and an environment that agrees with `e0`, closing the checkpoint. -/
 private theorem terms_freeze_arenas_base {t t' : term.Terms}
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels)
     (h : term.Terms.freeze t = Result.ok t') :
@@ -660,6 +398,9 @@ private theorem forget_fingerprints_fields {a b : parse.Input}
   cases Result.ok_injective h
   exact ⟨rfl, rfl, rfl, rfl⟩
 
+/-- `Input::rollback` (`parse/transaction.rs:579-613`) with no batch in flight, to a checkpoint
+whose terms `t0` and environment `e0` the current ones extend, restores `t0`'s arenas and term-store
+invariants and an environment that agrees with `e0`, closing the checkpoint. -/
 theorem input_rollback_restores {inp inp' : parse.Input}
     {cp : parse.transaction.Checkpoint} {t0 : term.Terms} {e0 : env.Environment}
     {snaps : List env.Environment}
@@ -896,7 +637,7 @@ theorem checkpoint_after_flush_frame {inp inp' : parse.Input} {cp : parse.transa
       cases hinp'
       exact ⟨hown, hfr, hbeg, htc, hvb, hrep'.1, hrep'.2, rfl, rfl⟩
 
-/-- `Input::checkpoint` (`parse/transaction.rs:495-516`) flushes, freezes the terms, begins the
+/-- `Input::checkpoint` (`parse/transaction.rs:508-533`) flushes, freezes the terms, begins the
 environment's transaction and the module views' journal, and records the terms' mark, the name-arena
 length and the enclosing transaction. -/
 theorem input_checkpoint_frame {inp inp' : parse.Input} {cp : parse.transaction.Checkpoint}
@@ -919,9 +660,6 @@ theorem input_checkpoint_frame {inp inp' : parse.Input} {cp : parse.transaction.
     obtain ⟨-, hfr, hbeg, htc, hvb, hpar, htr, htf, hj⟩ := checkpoint_after_flush_frame h
     exact ⟨inp1, hfl, hfr, hbeg, htc, hvb, hpar, htr, htf, hj⟩
 
-/-- `Input::commit_checkpoint` (`parse/transaction.rs:529-550`) flushes, restores the partial
-definitions exactly when it closes a module, commits the environment's transaction and the module
-views' journal, and reopens the enclosing transaction. -/
 private theorem clear_dependencies_fields {a b : parse.Input}
     (h : parse.Input.clear_dependencies a = Result.ok b) :
     b.t = a.t ∧ b.env = a.env ∧ b.views = a.views ∧ b.jobs = a.jobs := by
@@ -930,6 +668,9 @@ private theorem clear_dependencies_fields {a b : parse.Input}
   cases Result.ok_injective h
   exact ⟨rfl, rfl, rfl, rfl⟩
 
+/-- `Input::commit_checkpoint` (`parse/transaction.rs:546-571`) flushes, restores the partial
+definitions exactly when it closes a module, commits the environment's transaction and the module
+views' journal, and reopens the enclosing transaction. -/
 theorem input_commit_frame {inp inp' : parse.Input} {cp : parse.transaction.Checkpoint}
     (h : parse.transaction.Input.commit_checkpoint inp cp = Result.ok (.Ok (), inp')) :
     ∃ (inp1 inp2 : parse.Input) (closes : Bool), parse.Input.flush inp = Result.ok (.Ok (), inp1) ∧
@@ -1357,10 +1098,6 @@ theorem staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment}
 #print axioms EnvOK.agree
 #print axioms NameTablesOK.agree
 
-/-- `Input::rollback` with no batch in flight, to the checkpoint taken at `inpC`, gives back `inpC`'s
-static world, environment invariant, name tables and term-store invariants, with the checkpoint closed
-(`parse/transaction.rs:558-588`). The checkpoint's journal entry `e0` agrees with `inpC`'s environment,
-as `env_begin_journaled` gives. -/
 private theorem known_new_agree {ev ev' : env.Environment} (hE : EnvAgrees ev' ev)
     (ctx : synthetic.Context) : nbe.Known.new ev' ctx = nbe.Known.new ev ctx := by
   unfold nbe.Known.new synthetic.known
@@ -1377,6 +1114,10 @@ private theorem known_new_agree {ev ev' : env.Environment} (hE : EnvAgrees ev' e
     simp only [hcall]
   · rfl
 
+/-- `Input::rollback` with no batch in flight, to the checkpoint taken at `inpC`, gives back `inpC`'s
+static world, environment invariant, name tables and term-store invariants, with the checkpoint closed
+(`parse/transaction.rs:579-613`). The checkpoint's journal entry `e0` agrees with `inpC`'s environment,
+as `env_begin_journaled` gives. -/
 theorem input_rollback_world
     {inp inpC inp' : parse.Input} {cp : parse.transaction.Checkpoint} {e0 : env.Environment}
     {snaps : List env.Environment} {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
@@ -1427,7 +1168,6 @@ theorem input_rollback_world
 #print axioms terms_checkpoint_spec
 #print axioms EnvRows.agree
 #print axioms arena_drain_from_vals
-#print axioms storage_rewind_vals
 #print axioms clear_view_current
 #print axioms views_begin_current
 #print axioms views_commit_current
@@ -1448,8 +1188,6 @@ inductive BuilderRun : parse.Input → parse.Input → Prop
       (hraw : RawOfNode (termCell inp.t.scope) nd raw)
       (h : parse.Input.node inp nd = Result.ok (idx, inp1)) (r : BuilderRun inp1 inp') : BuilderRun inp inp'
 
-/-- Builder calls keep the term-store, environment and name-table invariants and the environment's
-journal, extend the term arenas and change nothing but the terms and the environment. -/
 private theorem record_new_name_compact_none {ev ev' : env.Environment} {n m : U32}
     {key : env.NameKey} {display : alloc.sync.Arc Str} {track : Bool}
     (hc : ev.compact_name_intern = none)
@@ -1569,6 +1307,8 @@ private theorem num_name_compact_none {ev ev' : env.Environment} {pre n : U32}
   simp only [hc, core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at hrun
   exact intern_name_compact_none rfl hrun
 
+/-- Builder calls keep the term-store, environment and name-table invariants and the environment's
+journal, extend the term arenas and change nothing but the terms and the environment. -/
 theorem builderRun_inv {rows : U32 → Option env.Decl} {inp inp' : parse.Input} {snaps : List env.Environment}
     (hr : BuilderRun inp inp') (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hinst : InstOK inp.t) (hE : EnvOK inp.t inp.env synthetic.Context.LIVE rows) (hnt : NameTablesOK inp.env)
@@ -1642,11 +1382,6 @@ theorem input_new_env {threads : core.num.nonzero.NonZero Usize core.num.niche_t
   cases Result.ok_injective h2
   exact he
 
-/-- A nested transaction over a fresh input, on the path with no batch in flight
-(`parse.rs`, `parse/transaction.rs:495-588`): after `Input::new`, a checkpoint, builder calls, an inner
-checkpoint, builder calls, the inner commit, builder calls and the rollback of the outer checkpoint, the
-input reads the static world it read right after the outer checkpoint, keeps its invariants and is
-outside any transaction again. -/
 private theorem env_begin_compact_none {ev ev' : env.Environment} {n : Usize}
     (h : env.Environment.begin_transaction ev = Result.ok (.Ok n, ev')) :
     ev'.compact_name_intern = none := by
@@ -1840,6 +1575,11 @@ private theorem termsPrefix_of_eq {t1 t2 : term.Terms}
    ha.level_args ▸ List.prefix_refl _, ha.wide_masks ▸ List.prefix_refl _,
    ha.nats ▸ List.prefix_refl _, ha.strs ▸ List.prefix_refl _, hl ▸ List.prefix_refl _⟩
 
+/-- A nested transaction over a fresh input, on the path with no batch in flight
+(`parse.rs`, `parse/transaction.rs:508-613`): after `Input::new`, a checkpoint, builder calls, an inner
+checkpoint, builder calls, the inner commit, builder calls and the rollback of the outer checkpoint, the
+input reads the static world it read right after the outer checkpoint, keeps its invariants and is
+outside any transaction again. -/
 theorem nested_transaction_trace
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
     {i0 i1 i2 i3 i4 i5 i6 i7 : parse.Input} {cp cq : parse.transaction.Checkpoint} {kn0 kn : nbe.Known}

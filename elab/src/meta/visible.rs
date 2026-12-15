@@ -613,7 +613,7 @@ impl Meta {
     /// `modules.current`, `loaded`, `visible`, and warms `info.views.project_views` for forked lanes,
     /// while skipping elaboration-only work (`import_rank`, repeated-constant resolution, `import_all_modules`,
     /// `set_instance_view`, `initialize_instance_view`, and `synth`).
-    pub fn enter_module_for_restore(&mut self, module: Name) {
+    pub fn enter_module_for_restore(&mut self, module: Name, warm_views: bool) {
         self.settle_record_layers();
         self.root_kernels.close();
         self.entries_changed();
@@ -624,17 +624,38 @@ impl Meta {
         self.xcache.clear_answers();
         self.xcands.clear();
         self.lasting.begin_module();
-        let visible = modules.visible(m);
         self.import_revision = Some((self.env.revision(), self.env.len()));
-        self.loaded = Some(modules.loaded(m));
         self.clear_local_instance_suffix();
-        let modules = self.modules.as_ref().expect("modules");
-        self.info.module_view_with_rank(&self.st.names, modules, &visible, None, false);
-        self.xcache.red_version = self.info.red.version();
         self.environment_generation += 1;
+        self.restore_view_only = true;
+        if warm_views {
+            let modules = self.modules.as_mut().expect("enter_module_for_restore without the snapshot's modules");
+            let visible = modules.visible(m);
+            self.loaded = Some(modules.loaded(m));
+            let modules = self.modules.as_ref().expect("modules");
+            self.info.module_view_with_rank(&self.st.names, modules, &visible, None, false);
+            self.xcache.red_version = self.info.red.version();
+            self.visible_constants = Some(visible.clone());
+            self.visible = Some(visible);
+        } else {
+            self.loaded = None;
+            self.visible_constants = None;
+            self.visible = None;
+        }
+    }
+
+    /// Populate `loaded` and `visible` lazily during a lightweight restore (`warm_views == false`)
+    /// when a restored constant name already exists in `self.env`.
+    pub(crate) fn ensure_restore_visibility(&mut self) {
+        if self.loaded.is_some() && self.visible.is_some() {
+            return;
+        }
+        let modules = self.modules.as_mut().expect("ensure_restore_visibility without the snapshot's modules");
+        let m = modules.current.expect("ensure_restore_visibility outside a module");
+        let visible = modules.visible(m);
+        self.loaded = Some(modules.loaded(m));
         self.visible_constants = Some(visible.clone());
         self.visible = Some(visible);
-        self.restore_view_only = true;
     }
 
     /// The view of the current module's stand-in (`Modules::stand_in`, current), entered after its module: the module's
