@@ -8274,4 +8274,167 @@ theorem checker_telescope_whnf_fields_success_control
     cases Result.ok_injective eq
     exact front.thenRun (quiet_clear tail live (by reads_within))
 
+/-- A successful callback of `minor_premise` copies an opened value or polls only inside `checked_local`. -/
+private theorem minor_premise_cb_clear {own : Option InputId} {q rest : Cursor pureSignature}
+    {cl cl' : inductive.minor_premise.closure}
+    {ck ck' : check.Checker} {idx : Usize} {a binder : U32} {opt : Option U32}
+    (ready : ck.en.aborted = false) (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut cl (ck, idx, a, binder)).eval
+      (Twin.Body.Kernel.inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut cl (ck, idx, a, binder)).entry q = .ok ((.Ok opt, ck', cl'), rest)) :
+    ClearRun q rest ck'.en := by
+  rw [Twin.Body.Kernel.inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut.eq_body] at run
+  by_cases lt : idx < alloc.vec.Vec.len cl
+  · obtain ⟨ret, rfl⟩ := body_lift_ok ((body_dite_pos lt).symm.trans run)
+    obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    cases Result.ok_injective ret
+    exact .nil _ _ ready
+  · replace run := (body_dite_neg lt).symm.trans run
+    obtain ⟨⟨_, _⟩, _, un, run⟩ := body_bind_ok run
+    have plain := ctor_unannotated_clear ready un
+    obtain ⟨⟨r, _⟩, _, loc, run⟩ := body_bind_ok run
+    cases r with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)).1
+    | Ok _ =>
+      obtain ⟨pre, split⟩ := body_prefix _ _ loc
+      have ctrl := checker_checked_local_success_control plain.1 (plain.legal legal) loc split
+      obtain ⟨ret, rfl⟩ := body_lift_ok run
+      cases Result.ok_injective ret
+      exact plain.thenRun ⟨ctrl.2, pre, split, ctrl.1⟩
+
+/-- The binder telescope of a minor premise polls only inside `checked_local` and keeps the checker ready on success. -/
+theorem checker_telescope_minor_premise_success_control
+    {own : Option InputId} {q rest used : Cursor pureSignature} {ck ck' : check.Checker} {e : U32}
+    {opened : inductive.minor_premise.closure} {v : alloc.vec.Vec U32 × U32}
+    (ready : ck.en.aborted = false) (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).eval
+      (Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).entry q =
+        .ok ((.Ok v, ck'), rest))
+    (cut : q = used ++ rest) : AllFalsePolls used ∧ ck'.en.aborted = false := by
+  suffices clear : ClearRun q rest ck'.en by
+    obtain ⟨clean, pre, eq, quiet⟩ := clear
+    rw [List.append_cancel_right (cut.symm.trans eq)]
+    exact ⟨quiet, clean⟩
+  rw [Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0.eq_body] at run
+  rw [Twin.Body.Kernel.check.Checker.telescope_loop.i2093396745.LeapRefinement.Host.Twin.Bodies.L025_0.eq_body] at run
+  let spec (_ : Unit) (p : check.Checker × inductive.minor_premise.closure × alloc.vec.Vec U32 × U32)
+      (start : Cursor pureSignature)
+      (out : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker)
+      (finish : Cursor pureSignature) :=
+    p.1.en.aborted = false → AllReplies (LegalReply pureClosures own) start →
+      ∀ value, out.1 = .Ok value → ClearRun start finish out.2.en
+  apply Body.mutual_spec (spec := spec) _ ?_ () (ck, opened, alloc.vec.Vec.new U32, e) q (.Ok v, ck') rest run
+    ready legal v rfl
+  intro _ ⟨c0, nxt0, vals0, body0⟩ calls ih start out finish step live allowed value success
+  rcases out with ⟨r, final⟩
+  change r = .Ok value at success
+  subst r
+  dsimp only at step ⊢
+  obtain ⟨_, _, step⟩ := bind_lift_ok step
+  obtain ⟨nv, mid, view, step⟩ := bind_body_ok step
+  have front : ClearRun start mid c0.en := quiet_clear view live (by reads_within)
+  cases nv with
+  | Pi a b =>
+    dsimp only at step
+    obtain ⟨⟨_, t1⟩, after, sub, step⟩ := bind_body_ok step
+    have before : ClearRun start after c0.en := front.thenRun (quiet_clear sub live (by reads_within))
+    obtain ⟨cbOut, mid2, cbWrap, step⟩ := MBody.evalWith_bind_ok step
+    rcases cbOut with ⟨⟨r1, c1⟩, nxt1⟩
+    obtain ⟨cbOut', mid2', cbRun, cbFin⟩ := bind_body_ok cbWrap
+    rcases cbOut' with ⟨r1', c1', nxt1'⟩
+    obtain ⟨cbRet, rfl⟩ := MBody.evalWith_lift_ok cbFin
+    obtain ⟨same, rfl⟩ := Prod.mk.inj (Result.ok_injective cbRet).symm
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj same
+    cases r1 with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok step).1)).1
+    | Ok opt =>
+      have post : ClearRun start mid2 c1.en :=
+        before.thenRun (minor_premise_cb_clear (run := cbRun) (by exact before.1) (before.legal allowed))
+      cases opt with
+      | none =>
+        dsimp only at step
+        obtain ⟨⟨_, _⟩, _, tail, step⟩ := bind_body_ok step
+        obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok step
+        cases Result.ok_injective eq
+        exact post.thenRun (quiet_clear tail post.1 (by reads_within))
+      | some _ =>
+        dsimp only at step
+        obtain ⟨_, _, step⟩ := bind_lift_ok step
+        exact post.thenRun (ih () _ _ (.Ok value, final) finish (MBody.evalWith_call_ok step) post.1 (post.legal allowed)
+          value rfl)
+  | _ =>
+    dsimp only at step
+    obtain ⟨⟨_, _⟩, _, tail, step⟩ := bind_body_ok step
+    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok step
+    cases Result.ok_injective eq
+    exact front.thenRun (quiet_clear tail live (by reads_within))
+
+/-- The argument telescope of `RecursorApp::check_rule` never polls and keeps the checker ready. -/
+theorem checker_telescope_check_rule_success_control
+    {q rest used : Cursor pureSignature} {ck ck' : check.Checker} {e : U32}
+    {cl : inductive.RecursorApp.check_rule.closure} {v : alloc.vec.Vec U32 × U32}
+    (ready : ck.en.aborted = false)
+    (run : (Twin.Body.Kernel.check.Checker.telescope.i3487728966.LeapRefinement.Host.Twin.Bodies.L027_0 ck e cl).eval
+      (Twin.Body.Kernel.check.Checker.telescope.i3487728966.LeapRefinement.Host.Twin.Bodies.L027_0 ck e cl).entry q =
+        .ok ((.Ok v, ck'), rest))
+    (cut : q = used ++ rest) : AllFalsePolls used ∧ ck'.en.aborted = false := by
+  suffices clear : ClearRun q rest ck'.en by
+    obtain ⟨clean, pre, eq, quiet⟩ := clear
+    rw [List.append_cancel_right (cut.symm.trans eq)]
+    exact ⟨quiet, clean⟩
+  rw [Twin.Body.Kernel.check.Checker.telescope.i3487728966.LeapRefinement.Host.Twin.Bodies.L027_0.eq_body] at run
+  rw [Twin.Body.Kernel.check.Checker.telescope_loop.i2911446506.LeapRefinement.Host.Twin.Bodies.L027_0.eq_body] at run
+  let spec (_ : Unit) (p : check.Checker × inductive.RecursorApp.check_rule.closure × alloc.vec.Vec U32 × U32)
+      (start : Cursor pureSignature)
+      (out : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker)
+      (finish : Cursor pureSignature) :=
+    p.1.en.aborted = false → ∀ value, out.1 = .Ok value → ClearRun start finish out.2.en
+  apply Body.mutual_spec (spec := spec) _ ?_ () (ck, cl, alloc.vec.Vec.new U32, e) q (.Ok v, ck') rest run
+    ready v rfl
+  intro _ ⟨c0, ⟨args0, n0⟩, vals0, body0⟩ calls ih start out finish step live value success
+  rcases out with ⟨r, final⟩
+  change r = .Ok value at success
+  subst r
+  dsimp only at step ⊢
+  obtain ⟨_, _, step⟩ := bind_lift_ok step
+  obtain ⟨nv, mid, view, step⟩ := bind_body_ok step
+  have front : ClearRun start mid c0.en := quiet_clear view live (by reads_within)
+  cases nv with
+  | Pi a b =>
+    dsimp only at step
+    obtain ⟨⟨_, t1⟩, after, sub, step⟩ := bind_body_ok step
+    have before : ClearRun start after c0.en := front.thenRun (quiet_clear sub live (by reads_within))
+    obtain ⟨cbOut, mid2, cbWrap, step⟩ := MBody.evalWith_bind_ok step
+    rcases cbOut with ⟨⟨r1, c1⟩, nxt1⟩
+    obtain ⟨cbRet, rfl⟩ := MBody.evalWith_lift_ok cbWrap
+    obtain ⟨x, hx, cbRet⟩ := bind_eq_ok cbRet
+    unfold inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnMutTupleMut5CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at hx
+    obtain ⟨_, _, hx⟩ := bind_eq_ok hx
+    obtain ⟨_, _, hx⟩ := bind_eq_ok hx
+    obtain ⟨_, _, hx⟩ := bind_eq_ok hx
+    cases Result.ok_injective hx
+    have keep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective cbRet)).1).2
+    subst keep
+    have post := before
+    cases r1 with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok step).1)).1
+    | Ok opt =>
+      cases opt with
+      | none =>
+        dsimp only at step
+        obtain ⟨⟨_, _⟩, _, tail, step⟩ := bind_body_ok step
+        obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok step
+        cases Result.ok_injective eq
+        exact post.thenRun (quiet_clear tail post.1 (by reads_within))
+      | some _ =>
+        dsimp only at step
+        obtain ⟨_, _, step⟩ := bind_lift_ok step
+        exact post.thenRun (ih () _ _ (.Ok value, final) finish (MBody.evalWith_call_ok step) post.1
+          value rfl)
+  | _ =>
+    dsimp only at step
+    obtain ⟨⟨_, _⟩, _, tail, step⟩ := bind_body_ok step
+    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok step
+    cases Result.ok_injective eq
+    exact front.thenRun (quiet_clear tail live (by reads_within))
+
 end Layered.Stateful.EvalPollSim
