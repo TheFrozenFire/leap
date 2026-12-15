@@ -167,7 +167,7 @@ private theorem rawTermDenotes_proj_inv {nodes : Nat → Option expr_ast.Node} {
   | proj hc' hrs => rw [hc] at hc'; cases hc'; exact ⟨_, rfl, hrs⟩
   | _ => rw [hc] at *; simp_all only [Option.some.injEq, reduceCtorEq]
 
-private theorem exprProjTeleOK_app_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+theorem exprProjTeleOK_app_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {ℓ n : Nat}
     {e f a : U32} {f' a' : Expr ζ ℓ n}
     (hc : nodes e.val = some (.App f a)) (hpt : ExprProjTeleOK E B nodes e (.app f' a')) :
@@ -176,7 +176,7 @@ private theorem exprProjTeleOK_app_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.
   | app hcp hpf hpa => rw [hc] at hcp; cases hcp; exact ⟨hpf, hpa⟩
   | _ => rw [hc] at *; simp_all only [Option.some.injEq, reduceCtorEq]
 
-private theorem exprProjTeleOK_lam_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+theorem exprProjTeleOK_lam_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {ℓ n : Nat}
     {e t b : U32} {t' : Expr ζ ℓ n} {b' : Expr ζ ℓ (n + 1)}
     (hc : nodes e.val = some (.Lam t b)) (hpt : ExprProjTeleOK E B nodes e (.lam t' b')) :
@@ -185,7 +185,7 @@ private theorem exprProjTeleOK_lam_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.
   | lam hcp hpt' hpb => rw [hc] at hcp; cases hcp; exact ⟨hpt', hpb⟩
   | _ => rw [hc] at *; simp_all only [Option.some.injEq, reduceCtorEq]
 
-private theorem exprProjTeleOK_pi_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+theorem exprProjTeleOK_pi_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {ℓ n : Nat}
     {e t b : U32} {t' : Expr ζ ℓ n} {b' : Expr ζ ℓ (n + 1)}
     (hc : nodes e.val = some (.Pi t b)) (hpt : ExprProjTeleOK E B nodes e (.forallE t' b')) :
@@ -194,7 +194,7 @@ private theorem exprProjTeleOK_pi_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.a
   | pi hcp hpt' hpb => rw [hc] at hcp; cases hcp; exact ⟨hpt', hpb⟩
   | _ => rw [hc] at *; simp_all only [Option.some.injEq, reduceCtorEq]
 
-private theorem exprProjTeleOK_letE_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+theorem exprProjTeleOK_letE_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {ℓ n : Nat}
     {e t v b : U32} {t' v' : Expr ζ ℓ n} {b' : Expr ζ ℓ (n + 1)}
     (hc : nodes e.val = some (.Let t v b)) (hpt : ExprProjTeleOK E B nodes e (.letE t' v' b')) :

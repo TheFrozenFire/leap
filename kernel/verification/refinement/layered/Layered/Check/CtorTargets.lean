@@ -217,14 +217,6 @@ theorem ctorStep_locals {rows : U32 → Option env.Decl} {W : World} {T : LocalT
   obtain ⟨_, q, _, _, h1, _⟩ := h
   rw [h1]; simp
 
-/-- A raw Π node's reading decomposes into its domain's and body's readings. -/
-theorem rawTermDenotes_pi_inv {nodes : Nat → Option expr_ast.Node} {e a b : U32} {r : RawTerm}
-    (hr : RawTermDenotes nodes e r) (hc : nodes e.val = some (.Pi a b)) :
-    ∃ ra rb, r = .pi ra rb ∧ RawTermDenotes nodes a ra ∧ RawTermDenotes nodes b rb := by
-  cases hr with
-  | pi hc' ha hb => rw [hc] at hc'; cases hc'; exact ⟨_, _, rfl, ha, hb⟩
-  | _ => rename_i hc'; rw [hc] at hc'; cases hc'
-
 /-- The parameters of a constructor walk end at the recast parameter telescope of `I`. -/
 theorem params_end_ctxEquiv {ζ : Sigs} {E : Env ζ} {ι : IndSig} {ℓ np m : Nat} (hnl : ι.nlevels = ℓ)
     (hnp : ι.nparams = np) (P : Metalean.Ctx ζ ι.nlevels 0 ι.nparams) (hm : m = np)
