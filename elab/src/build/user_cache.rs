@@ -488,7 +488,7 @@ fn key_for_path(key: &Hash, source: &Path, real_source: &Path) -> Hash {
 }
 
 fn stand_in_key(key: &Hash, workspace: &Path, source: &Path, real_source: &Path) -> Hash {
-    let mut h = blake3::Hasher::new_derive_key("leap module cache v3: stand-in");
+    let mut h = blake3::Hasher::new_derive_key("leap module cache v4: stand-in");
     h.update(key);
     for part in [
         workspace.as_os_str().as_encoded_bytes(),

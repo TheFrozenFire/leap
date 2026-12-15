@@ -1181,6 +1181,23 @@ impl<'a> ConstSection<'a> {
         id == 0 || matches!(self.level_node(id).tag, 2 | 3)
     }
 
+    /// Canonical structural key of name `id` for duplicate-name detection without interning into `Names`.
+    pub(crate) fn name_key(&self, id: u32) -> Vec<(bool, u64, &[u8])> {
+        let mut chain = Vec::new();
+        let mut cur = id;
+        while cur != 0 {
+            let ln = self.name_node(cur);
+            if ln.num == 0 {
+                chain.push((false, 0, self.sym_str(ln.val as u32).as_bytes()));
+            } else {
+                chain.push((true, ln.val, &[][..]));
+            }
+            cur = ln.pre;
+        }
+        chain.reverse();
+        chain
+    }
+
     /// Look up already-interned name node `id` in `names` without mutating `names`.
     pub(crate) fn find_name(&self, id: u32, names: &crate::name::Names) -> Option<Name> {
         if id == 0 { return Some(Name::ANON); }

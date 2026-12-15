@@ -92,7 +92,7 @@ STOCK_OLEAN_CASES = ['convert', 'edit', 'no-olean', 'mix-taken', 'mix-run', 'mix
                      'fault-install', 'mathlib', 'lsp-never', 'lsp-always', 'path-olean', 'path-source', 'path-symlink',
                      'native-olean-only', 'lsp-native-never-always', 'concurrent-plans', 'lean-dash-d', 'lake-lean-args',
                      'lake-config-coexistence', 'dep-warning-replay', 'metadata-cache-invalidation', 'lake-target-facets',
-                     'olean-limits', 'legacy-private-parser-import', 'delayed-mvar-let-preserve']
+                     'olean-limits', 'legacy-private-parser-import', 'delayed-mvar-let-preserve', 'olean-adoption']
 
 
 def stock_olean(out, failures):
