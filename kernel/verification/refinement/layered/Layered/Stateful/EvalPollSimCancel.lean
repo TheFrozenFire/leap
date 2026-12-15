@@ -6045,6 +6045,77 @@ private theorem l014_cancel_string_constructor_step (own : Option InputId)
     cases Result.ok_injective mapRun
     exact post
 
+-- A buffered neutral spine evaluates one argument at a time. The final
+-- buffer conversion and neutral application are pure.
+local macro "cancel_buffered_spine " input:ident " via " callee:ident " writes " writes:num : tactic =>
+  `(tactic| (
+    rcases ($input) with ⟨en, _, _, _, _, _, _, _, _, _, _, i, _tail⟩
+    intro calls ih q out rest run
+    have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+    refine ⟨member_prefix consumed _ _ run, ?_⟩
+    intro legal ready
+    change en.aborted = false at ready
+    change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
+    by_cases more : i > 0#usize
+    · replace run := (evalWith_dite_pos more).symm.trans run
+      iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+      obtain ⟨⟨r, next⟩, mid, step, run⟩ := bind_call_ok run
+      have post : CancelMemberPost (cancelExit (resultFailed r) next) q mid :=
+        (ih _ _ _ _ _ step).2 legal ready
+      cases r with
+      | Err _ =>
+        obtain ⟨ret, same⟩ := MBody.evalWith_lift_ok run
+        subst mid
+        cases Result.ok_injective ret
+        exact post
+      | Ok _ =>
+        obtain ⟨_, cut⟩ := consumed _ _ _ _ _ step
+        iterate $writes obtain ⟨_, _, run⟩ := bind_lift_ok run
+        have tail := ih $callee _ _ _ _ (MBody.evalWith_call_ok run)
+        exact cancel_compose_after_false cut (post.false_of_success cut rfl) tail.1
+          (tail.2 (allReplies_suffix (cut ▸ legal)) (post.1 rfl))
+    obtain ⟨finish, stop⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg more).symm.trans run)
+    rcases out with ⟨r, last⟩
+    have mode : Rec.RecModeFrame.holds en.native en.wanted en.aborted en.probe
+        (r, last) := by cancel_mode finish
+    exact .noReads (fun _ => mode.2.2.2.1.trans ready) stop.symm))
+
+private theorem l014_cancel_eval_app_loop5_loop0_step (own : Option InputId)
+    (x : In Engine.eval_app_loop5_loop0.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.eval_app_loop5_loop0.index x)
+      (members Engine.eval_app_loop5_loop0.index x) := by
+  rw [show members Engine.eval_app_loop5_loop0.index = Engine.eval_app_loop5_loop0.member from
+    member_eq% Engine.eval_app_loop5_loop0.index]
+  unfold Engine.eval_app_loop5_loop0.member
+  cancel_buffered_spine x via Engine.eval_app_loop5_loop0.index writes 1
+
+private theorem l014_cancel_eval_app_loop5_loop1_step (own : Option InputId)
+    (x : In Engine.eval_app_loop5_loop1.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.eval_app_loop5_loop1.index x)
+      (members Engine.eval_app_loop5_loop1.index x) := by
+  rw [show members Engine.eval_app_loop5_loop1.index = Engine.eval_app_loop5_loop1.member from
+    member_eq% Engine.eval_app_loop5_loop1.index]
+  unfold Engine.eval_app_loop5_loop1.member
+  cancel_buffered_spine x via Engine.eval_app_loop5_loop1.index writes 2
+
+private theorem l014_cancel_eval_app_loop5_loop2_step (own : Option InputId)
+    (x : In Engine.eval_app_loop5_loop2.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.eval_app_loop5_loop2.index x)
+      (members Engine.eval_app_loop5_loop2.index x) := by
+  rw [show members Engine.eval_app_loop5_loop2.index = Engine.eval_app_loop5_loop2.member from
+    member_eq% Engine.eval_app_loop5_loop2.index]
+  unfold Engine.eval_app_loop5_loop2.member
+  cancel_buffered_spine x via Engine.eval_app_loop5_loop2.index writes 2
+
+private theorem l014_cancel_eval_app_loop5_loop3_step (own : Option InputId)
+    (x : In Engine.eval_app_loop5_loop3.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.eval_app_loop5_loop3.index x)
+      (members Engine.eval_app_loop5_loop3.index x) := by
+  rw [show members Engine.eval_app_loop5_loop3.index = Engine.eval_app_loop5_loop3.member from
+    member_eq% Engine.eval_app_loop5_loop3.index]
+  unfold Engine.eval_app_loop5_loop3.member
+  cancel_buffered_spine x via Engine.eval_app_loop5_loop3.index writes 1
+
 private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x : In i) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
   by_cases member : i = Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index
@@ -6200,6 +6271,18 @@ private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x
   by_cases member : i = Engine.string_constructor.index
   · subst i
     exact l014_cancel_string_constructor_step own x
+  by_cases member : i = Engine.eval_app_loop5_loop0.index
+  · subst i
+    exact l014_cancel_eval_app_loop5_loop0_step own x
+  by_cases member : i = Engine.eval_app_loop5_loop1.index
+  · subst i
+    exact l014_cancel_eval_app_loop5_loop1_step own x
+  by_cases member : i = Engine.eval_app_loop5_loop2.index
+  · subst i
+    exact l014_cancel_eval_app_loop5_loop2_step own x
+  by_cases member : i = Engine.eval_app_loop5_loop3.index
+  · subst i
+    exact l014_cancel_eval_app_loop5_loop3_step own x
   by_cases member : i = Engine.eval_app.index
   · subst i
     exact l014_cancel_eval_app_step own x
