@@ -4479,6 +4479,13 @@ private theorem new_root_body_src {threads : NonZeroUsize} {s' : parse.Input}
   rw [hsrc, bind_ok]
   exact hinto
 
+private theorem bodyRun_of_eval_nil {β : Type} {b : Leap.Host.Occurrence.Body pureSignature β}
+    {used : Cursor pureSignature} {out : β}
+    (h : b.eval b.entry used = .ok (out, List.nil)) :
+    BodyRun b used List.nil out := by
+  unfold BodyRun
+  rwa [List.append_nil]
+
 open Layered.Host in
 private theorem import_step_run {relied : Prop} {j : InputId} {arg : AbiModuleArg}
     {bs : List UInt8} {h : Model.Digest} {p : Model.Provenance}
@@ -4498,17 +4505,11 @@ private theorem import_step_run {relied : Prop} {j : InputId} {arg : AbiModuleAr
   classical
   cases step with
   | intro args used out staged published input run replies _ leave =>
-    let s := args.down.1
-    let rawMod := args.down.2.1.val
-    let hat := args.down.2.1.property
-    let hbs := args.down.2.2.down
+    rcases args with ⟨⟨s, ⟨rawMod, hat⟩, ⟨hbs⟩⟩⟩
     obtain ⟨s', raw⟩ := out
-    have body : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
-        s rawMod (abiBytes bs hbs) (abiDigest h)) used List.nil (raw, s') := by
-      change (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
-        s rawMod (abiBytes bs hbs) (abiDigest h)).eval _ (used ++ []) = .ok ((raw, s'), [])
-      rw [List.append_nil]
-      exact run
+    dsimp only [pureM6Program, pureM6Impl, Leap.Host.Occurrence.BodyImplementation.implementation,
+      simplePackM6] at run
+    have body := bodyRun_of_eval_nil run
     cases raw with
     | Err _ => simp [simpleLeaveStateM6] at leave
     | Ok rp =>
@@ -4536,17 +4537,11 @@ private theorem import_err_step_run {relied : Prop} {j : InputId} {arg : AbiModu
   classical
   cases step with
   | intro args used out staged published input run replies _ leave =>
-    let s := args.down.1
-    let rawMod := args.down.2.1.val
-    let hat := args.down.2.1.property
-    let hbs := args.down.2.2.down
+    rcases args with ⟨⟨s, ⟨rawMod, hat⟩, ⟨hbs⟩⟩⟩
     obtain ⟨s', raw⟩ := out
-    have body : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
-        s rawMod (abiBytes bs hbs) (abiDigest h)) used List.nil (raw, s') := by
-      change (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
-        s rawMod (abiBytes bs hbs) (abiDigest h)).eval _ (used ++ []) = .ok ((raw, s'), [])
-      rw [List.append_nil]
-      exact run
+    dsimp only [pureM6Program, pureM6Impl, Leap.Host.Occurrence.BodyImplementation.implementation,
+      simplePackM6] at run
+    have body := bodyRun_of_eval_nil run
     cases raw with
     | Ok _ => simp [simpleLeaveStateM6] at leave
     | Err err' =>
@@ -5519,13 +5514,12 @@ private theorem dag_step_local_nameNative {F : List TranscriptM6} {W : DagWiring
   cases hstep with
   | writeBootstrapUnrelied _ _ _ _ hcall _ _ _ _ _ => cases hcall
   | intro args used out staged published live run replies _ leave =>
+    rcases args with ⟨⟨s, hn⟩⟩
     dsimp only [Layered.Host.simpleArgsAtM6] at live
     have hpost : post = pre.updateInput j out := (Option.some.inj leave).symm
-    let s : parse.Input := args.down.val
-    have hn : nm.toUTF8.size ≤ Usize.max := args.down.property
-    have hrun' : (Leap.Host.Twin.Body.Kernel.parse.views.Input.name_native_module s idx (stringToStr nm hn)).eval
-        (Leap.Host.Twin.Body.Kernel.parse.views.Input.name_native_module s idx (stringToStr nm hn)).entry used =
-        .ok ((ret, out), []) := run
+    dsimp only [pureM6Program, pureM6Impl, Leap.Host.Occurrence.BodyImplementation.implementation,
+      Layered.Host.simplePackM6] at run
+    have hrun' := run
     have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := simpleReplies_draws_sub replies
     have hstepCore : ∃ k',
         k'.entries = (kPre j).entries ∧ k'.marks = (kPre j).marks ∧
@@ -5541,7 +5535,7 @@ private theorem dag_step_local_nameNative {F : List TranscriptM6} {W : DagWiring
       | true =>
         simp only [hf, ↓reduceIte] at hl
         have ⟨_, houtEq⟩ := name_native_module_failed_twin hl.failed.1 hrun'
-        subst houtEq
+        rw [houtEq]
         exact ⟨kPre j, rfl, rfl, rfl, hf, (hsim.allModelInv j).1, (hsim.allModelInv j).2.1,
           (hsim.allModelInv j).2.2, hsim.modOuterBound j, ArenasExtend.refl s,
           by simpa only [hf, ↓reduceIte] using hl⟩
@@ -5732,17 +5726,12 @@ private theorem dag_step_local_enterRootView {F : List TranscriptM6} {W : DagWir
   cases hstep with
   | writeBootstrapUnrelied _ _ _ _ hcall _ _ _ _ _ => cases hcall
   | intro args used out staged published live run replies _ leave =>
+    rcases args with ⟨⟨s, hn, hi, hm⟩⟩
     dsimp only [Layered.Host.simpleArgsAtM6] at live
     have hpost : post = pre.updateInput j out := (Option.some.inj leave).symm
-    let s : parse.Input := args.down.val
-    have hn : nm.toUTF8.size ≤ Usize.max := args.down.property.1
-    have hi : imports.length ≤ Usize.max := args.down.property.2.1
-    have hm : mask.length ≤ Usize.max := args.down.property.2.2
-    have hrun' : (Leap.Host.Twin.Body.Kernel.parse.views.Input.enter_root_view s idx
-        (stringToStr nm hn) (abiSlice imports hi) (abiSlice mask hm)).eval
-        (Leap.Host.Twin.Body.Kernel.parse.views.Input.enter_root_view s idx
-          (stringToStr nm hn) (abiSlice imports hi) (abiSlice mask hm)).entry used =
-        .ok ((ret, out), []) := run
+    dsimp only [pureM6Program, pureM6Impl, Leap.Host.Occurrence.BodyImplementation.implementation,
+      Layered.Host.simplePackM6] at run
+    have hrun' := run
     have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := simpleReplies_draws_sub replies
     obtain ⟨k', g', axioms, hExtF, _, hgMarksRel, hstepK, hrep'⟩ :=
       enter_root_view_twin_sim (blake3 := blake3M6) (hsim.liveInv j s live) (hsim.allModelInv j).1
@@ -6052,16 +6041,12 @@ private theorem dag_step_local_rollbackModule {F : List TranscriptM6} {W : DagWi
   cases hstep with
   | writeBootstrapUnrelied _ _ _ _ hcall _ _ _ _ _ => cases hcall
   | intro args used out staged published hargs run replies _ leave =>
+    rcases args with ⟨⟨s, mcp⟩⟩
     obtain ⟨live, hmodTok⟩ := hargs
     have hpost : post = (pre.updateInput j out).dropModToken cp := (Option.some.inj leave).symm
-    let s : parse.Input := args.down.1
-    let mcp : parse.artifact.ModuleCheckpoint := args.down.2
-    have hrun' : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.rollback_module_artifact s mcp)
-        used List.nil (ret, out) := by
-      change (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.rollback_module_artifact s mcp).eval
-        (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.rollback_module_artifact s mcp).entry (used ++ List.nil) =
-        .ok ((ret, out), List.nil)
-      rw [List.append_nil]; exact run
+    dsimp only [pureM6Program, pureM6Impl, Leap.Host.Occurrence.BodyImplementation.implementation,
+      Layered.Host.simplePackM6] at run
+    have hrun' := bodyRun_of_eval_nil run
     have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := simpleReplies_draws_sub replies
     have hkind : s.transaction = some mcp.module.owner →
         ∃ mIn mOut ms0 smIn smOut srest,
@@ -6108,7 +6093,7 @@ private theorem dag_step_local_rollbackModule {F : List TranscriptM6} {W : DagWi
       obtain ⟨_, _, _, herr⟩ := rollback_module_artifact_sim (blake3 := blake3M6)
         (hsim.liveInv j s live) (hsim.allModelInv j).1 hkind hcall
       obtain ⟨_, houtEq⟩ := herr e rfl
-      subst houtEq
+      rw [houtEq] at hpost hmsJ hmodDrop hheldDrop
       have hcpEq : ∀ x, cpStep x ⟨.rollbackModuleArtifact j cp, .Err e⟩ (cpStackPre x) = cpStackPre x := by
         intro x; unfold cpStep; split <;> rfl
       have haccEq : ∀ x, acceptedDagState F W ms ren k (i + 1) x = acceptedDagState F W ms ren k i x := by
@@ -6470,17 +6455,12 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
   cases hstep with
   | writeBootstrapUnrelied _ _ _ _ hcall _ _ _ _ _ => cases hcall
   | intro args used out staged published live run replies _ leave =>
+    rcases args with ⟨⟨s, ⟨rawMod, hat⟩⟩⟩
     dsimp only [Layered.Host.simpleArgsAtM6] at live
     rcases out with ⟨s', raw⟩
-    let s : parse.Input := args.down.1
-    let rawMod : parse.artifact.Module := args.down.2.val
-    have hat : arg.AtABI rawMod := args.down.2.property
-    have hrun' : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.begin_module_artifact s rawMod)
-        used List.nil (raw, s') := by
-      change (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.begin_module_artifact s rawMod).eval
-        (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.begin_module_artifact s rawMod).entry (used ++ List.nil) =
-        .ok ((raw, s'), List.nil)
-      rw [List.append_nil]; exact run
+    dsimp only [pureM6Program, pureM6Impl, Leap.Host.Occurrence.BodyImplementation.implementation,
+      Layered.Host.simplePackM6] at run
+    have hrun' := bodyRun_of_eval_nil run
     have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := simpleReplies_draws_sub replies
     have hrenEq : (fun site => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
       funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
@@ -6514,7 +6494,7 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
             | true =>
               simp only [hf, ↓reduceIte] at hl
               have ⟨_, hs'Eq⟩ := begin_module_artifact_failed_twin hl.failed.1 hrun'
-              subst hs'Eq
+              rw [hs'Eq]
               exact ⟨kPre j, gPre j, (hsim.allModelInv j).1, (hsim.allModelInv j).2.1,
                 (hsim.allModelInv j).2.2, hsim.modOuterBound j, hsync j,
                 .inl rfl, fun _ => ⟨hf, rfl⟩, rfl, ArenasExtend.refl s, .inl rfl,
