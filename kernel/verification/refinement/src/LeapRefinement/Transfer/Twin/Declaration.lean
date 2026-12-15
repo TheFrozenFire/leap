@@ -40,14 +40,13 @@ theorem declaration.Input.valid_name_src {self : parse.Input} {nm : U32} {own : 
   rw [ht', bind_ok]
   exact (body_lift_ok h).1
 
-
 /-- A returning pure run of `declaration::Input::declare`'s `call_mut` closure on a cursor of legal replies
-gives the source equation: the captured declaration map is looked up at the argument, and the pair returned
-is the answer with the closure itself, so the returned pair already carries the writeback. -/
+gives the source equation. The closure looks up the argument in the captured declaration map and returns
+the answer with the captured closure. -/
 theorem declaration.Input.declare.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut_src
     {c : declaration.Input.declare.closure} {tupled_args : U32} {own : Option InputId}
     {q rest : Cursor pureSignature} {r : Bool × declaration.Input.declare.closure}
-    (hfm : forall m, env.Environment.impl.decls c = ok m -> forall fm, m.flat = some fm ->
+    (hfm : ∀ m, env.Environment.impl.decls c = ok m → ∀ fm, m.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.declaration.Input.declare.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut c tupled_args).eval
@@ -57,11 +56,9 @@ theorem declaration.Input.declare.closure.Insts.CoreOpsFunctionFnMutTupleShared0
   unfold declaration.Input.declare.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
   obtain ⟨m1, hm, h⟩ := body_bind_lift_ok h
   rw [hm, bind_ok]
-  obtain ⟨b1, mid, hc, h⟩ := body_bind_ok h
-  have hc' := Leap.Host.Accessors.mapContainsKey_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl (m := m1) (key := tupled_args) (hfm m1 hm) hq hc
-  obtain ⟨p0, hp0⟩ := body_prefix _ _ hc
-  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hp0 ▸ hq)
-  rw [hc', bind_ok]
+  obtain ⟨_, _, hc, h⟩ := body_bind_ok h
+  rw [Leap.Host.Accessors.mapContainsKey_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl
+    (hfm m1 hm) hq hc, bind_ok]
   exact (body_lift_ok h).1
 
 end Leap.Host.Transfer
