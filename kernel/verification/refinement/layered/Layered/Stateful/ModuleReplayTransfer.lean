@@ -129,102 +129,6 @@ private theorem replay_level_loop_src {owner : Option InputId}
     simp only [more, ↓reduceIte]
     exact (MBody.evalWith_lift_ok run).1
 
-private theorem record_new_name_backing {before after : env.Environment} {n found : U32}
-    {key : env.NameKey} {display : alloc.sync.Arc Str}
-    (h : env.Environment.record_new_name before n key display true = Result.ok (found, after)) :
-    nameBacking after = nameBacking before := by
-  obtain ⟨_, _, _, _, _, rfl, _, hn, _, hk, hm, _⟩ := Layered.Check.record_new_name_frame h
-  simp only [nameBacking, hn, hk, hm]
-
-private theorem intern_name_in_backing {before after : env.Environment} {key : env.NameKey}
-    {n : U32} {buf buf' : String} (nonroot : key ≠ .Root)
-    (h : env.Environment.intern_name_in before key buf true = Result.ok (n, after, buf')) :
-    nameBacking after = nameBacking before := by
-  obtain ⟨_, _, _, _, _, _, _, rfl, _, _, hn, _, hk, hm, hi, _⟩ := Layered.Check.intern_name_in_frame nonroot h
-  simp only [nameBacking, hn, hk, hm, hi]
-
-private theorem str_probe_backing (part : Str) (put : Option env.CompactNameIntern → Option env.CompactNameIntern) :
-    ∀ (decls : alloc.sync.Arc (storage.Map U32 (alloc.sync.Arc env.Decl)))
-      (names : verified_arena.Arena (alloc.sync.Arc Str))
-      (nm : alloc.sync.Arc (storage.Map (alloc.sync.Arc Str) U32))
-      (keys : verified_arena.Arena env.NameKey) (ni : storage.Map env.NameKey U32)
-      (cache : Option (alloc.sync.Arc env.CheckingCache)) (dl nl : env.MapLedger)
-      (label : U64) (undo : Usize) (written : Option (alloc.vec.Vec U32))
-      (pre : U32) (buffer : String) (track : Bool) (compact : env.CompactNameIntern)
-      (code : U32) (filter slot : Usize) (tail : Slice env.NameKey) (out : U32 × env.Environment × String),
-      env.Environment.str_name_in_loop part put decls names nm keys ni cache dl nl label undo written
-        pre buffer track compact code filter slot tail = Result.ok out →
-        track = true → nameBacking out.2.1 = (names.base, keys.base, nm.flat, ni.flat, decls) := by
-  partial_induct env.Environment.str_name_in_loop
-  intro recur ih decls names nm keys ni cache dl nl label undo written pre buffer track compact code filter slot tail out h trackEq
-  subst track
-  unwind h
-  all_goals first
-  | (cases Result.ok_injective h; rfl)
-  | (cases Result.ok_injective h; exact record_new_name_backing (by assumption))
-  | exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h rfl
-
-private theorem replay_str_name_backing {before after : env.Environment} {pre r : U32} {part : Str}
-    (h : env.Environment.str_name before pre part = Result.ok (r, after)) :
-    nameBacking after = nameBacking before := by
-  unfold env.Environment.str_name at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨_, _, _⟩, run, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  unfold env.Environment.str_name_in at run
-  obtain ⟨⟨table, put⟩, _, run⟩ := bind_eq_ok run
-  cases table with
-  | none =>
-    obtain ⟨text, _, run⟩ := bind_eq_ok run
-    exact intern_name_in_backing (before := { before with compact_name_intern := put none })
-      (key := .Str pre text) (by intro h; cases h) run
-  | some compact =>
-    obtain ⟨_, _, run⟩ := bind_eq_ok run
-    simp only [lift, bind_ok] at run
-    obtain ⟨_, _, run⟩ := bind_eq_ok run
-    exact str_probe_backing _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ run rfl
-
-private theorem num_probe_backing (put : Option env.CompactNameIntern → Option env.CompactNameIntern) :
-    ∀ (decls : alloc.sync.Arc (storage.Map U32 (alloc.sync.Arc env.Decl)))
-      (names : verified_arena.Arena (alloc.sync.Arc Str))
-      (nm : alloc.sync.Arc (storage.Map (alloc.sync.Arc Str) U32))
-      (keys : verified_arena.Arena env.NameKey) (ni : storage.Map env.NameKey U32)
-      (cache : Option (alloc.sync.Arc env.CheckingCache)) (dl nl : env.MapLedger)
-      (label : U64) (undo : Usize) (written : Option (alloc.vec.Vec U32))
-      (pre : U32) (num : num_bigint.biguint.BigUint) (buffer : String) (track : Bool) (compact : env.CompactNameIntern)
-      (code : U32) (filter slot : Usize) (tail : Slice env.NameKey) (out : U32 × env.Environment × String),
-      env.Environment.num_name_in_loop put decls names nm keys ni cache dl nl label undo written
-        pre num buffer track compact code filter slot tail = Result.ok out →
-        track = true → nameBacking out.2.1 = (names.base, keys.base, nm.flat, ni.flat, decls) := by
-  partial_induct env.Environment.num_name_in_loop
-  intro recur ih decls names nm keys ni cache dl nl label undo written pre num buffer track compact code filter slot tail out h trackEq
-  subst track
-  unwind h
-  all_goals first
-  | (cases Result.ok_injective h; rfl)
-  | (cases Result.ok_injective h; exact record_new_name_backing (by assumption))
-  | exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h rfl
-
-private theorem num_name_backing {before after : env.Environment} {pre r : U32}
-    {num : num_bigint.biguint.BigUint} (h : env.Environment.num_name before pre num = Result.ok (r, after)) :
-    nameBacking after = nameBacking before := by
-  unfold env.Environment.num_name at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨_, _, _⟩, run, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  unfold env.Environment.num_name_in at run
-  obtain ⟨⟨table, put⟩, _, run⟩ := bind_eq_ok run
-  cases table with
-  | none =>
-    exact intern_name_in_backing (before := { before with compact_name_intern := put none })
-      (key := .Num pre num) (by intro h; cases h) run
-  | some compact =>
-    obtain ⟨_, _, run⟩ := bind_eq_ok run
-    simp only [lift, bind_ok] at run
-    obtain ⟨_, _, run⟩ := bind_eq_ok run
-    exact num_probe_backing _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ run rfl
-
-
 private theorem replay_name_bases_frame {before after : env.Environment}
     (phys : NameBasesOK before)
     (frame : nameBacking after = nameBacking before) : NameBasesOK after :=
@@ -364,7 +268,7 @@ private theorem replay_name_loop_src {owner : Option InputId}
                           intro named h
                           have same := Sum.inl.inj (Result.ok_injective (resultAt.trans (congrArg Result.ok h)))
                           cases same
-                          exact replay_name_bases_frame phys.1 (replay_str_name_backing atName)
+                          exact replay_name_bases_frame phys.1 (str_name_backing atName)
                       · intro preserve
                         refine ⟨finished, ?_⟩
                         intro named h

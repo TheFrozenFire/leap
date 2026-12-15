@@ -105,7 +105,7 @@ theorem str_name_backing {before after : env.Environment} {pre r : U32} {part : 
     obtain ⟨_, _, run⟩ := bind_eq_ok run
     exact str_probe_backing _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ run rfl
 
-private theorem num_name_backing {before after : env.Environment} {pre r : U32}
+theorem num_name_backing {before after : env.Environment} {pre r : U32}
     {num : num_bigint.biguint.BigUint} (h : env.Environment.num_name before pre num = ok (r, after)) :
     nameBacking after = nameBacking before := by
   unfold env.Environment.num_name at h
