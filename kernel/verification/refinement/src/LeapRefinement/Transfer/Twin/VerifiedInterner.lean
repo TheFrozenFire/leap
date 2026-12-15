@@ -869,4 +869,147 @@ theorem term.Universes.rewind_src {self : term.Universes} {len : Usize}
   rw [verified_level_store.rewind_src hfm hq hrew, bind_ok]
   exact (body_lift_ok h).1
 
+/-- A returning pure run of `Interner::freeze_loop` at the `U32`/`U32` hint-interner instantiation gives the
+source equation. Each iteration inserts one entry from the tail map into `base` while preserving `base.flat`
+via `storage.Map.insert_flat`. -/
+theorem verified_interner.Interner.freeze_loop.i3348346675_src
+    {hm : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {b : Bool} {i : Usize} {base : storage.Map U32 U32} {remaining : Usize}
+    {entries : std.collections.hash.map.Iter U32 U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : storage.Map U32 U32}
+    (hfm : ∀ fm, base.flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.verified_interner.Interner.freeze_loop.i3348346675.LeapRefinement.Host.Twin.Bodies.L002_6
+        hm b i base remaining entries).eval
+      (Leap.Host.Twin.Body.Kernel.verified_interner.Interner.freeze_loop.i3348346675.LeapRefinement.Host.Twin.Bodies.L002_6
+        hm b i base remaining entries).entry q = ok (r, rest)) :
+    verified_interner.Interner.freeze_loop U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.marker.CopyU32 core.clone.CloneU32
+      PairU32U32.Insts.Leap_kernelStoragePageRecord hm b i base remaining entries = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.verified_interner.Interner.freeze_loop.i3348346675.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body] at h
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit)
+      (p : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global ×
+        Bool × Usize × storage.Map U32 U32 × Usize × std.collections.hash.map.Iter U32 U32)
+      (q' : Cursor pureSignature) (r' : storage.Map U32 U32) _ =>
+      (∀ fm, p.2.2.2.1.flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
+      AllReplies (LegalReply pureClosures own) q' →
+      verified_interner.Interner.freeze_loop U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash core.marker.CopyU32 core.clone.CloneU32
+        PairU32U32.Insts.Leap_kernelStoragePageRecord p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1
+        p.2.2.2.2.2 = ok r')
+    _ ?_ () (hm, b, i, base, remaining, entries) q r rest h hfm hq
+  intro _ ⟨hm', b', i', base', rem', ent'⟩ _ ih q' r' mid' hrun hfm' hq'
+  rw [verified_interner.Interner.freeze_loop.eq_def]
+  obtain ⟨s, mid1, hs, hrun⟩ := MBody.evalWith_bind_ok hrun
+  dsimp only at hs hrun hfm' ⊢
+  by_cases hrem : rem' > 0#usize
+  · rw [ite_eq_left hrem]
+    replace hs := (evalWith_dite_pos hrem).symm.trans hs
+    obtain ⟨⟨o, ent1⟩, hnext, hs⟩ := bind_lift_ok hs
+    rw [hnext, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    dsimp only at hs ⊢
+    cases o with
+    | none =>
+      have hs' := (MBody.evalWith_lift_ok hs).1
+      rw [hs', bind_ok]
+      have hsVal : s = Sum.inl () := (Result.ok_injective hs').symm
+      subst hsVal
+      exact (MBody.evalWith_lift_ok hrun).1
+    | some val =>
+      obtain ⟨key, value⟩ := val
+      simp only [Aeneas.Std.uncurry_apply_pair]
+      dsimp only at hs ⊢
+      obtain ⟨t, ht, hs⟩ := bind_lift_ok hs
+      rw [ht, bind_ok]
+      obtain ⟨base1, mid2, hins, hs⟩ := bind_body_ok hs
+      have hins' : storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
+          U32.Insts.Leap_kernelStorageStableHash core.marker.CopyU32.cloneInst
+          PairU32U32.Insts.Leap_kernelStoragePageRecord base' key t = ok base1 :=
+        mapInsert_U32_EqU32_cloneInst_CopyU32_PairU32U32 hfm' hq' hins
+      rw [hins', bind_ok]
+      have hs' := (MBody.evalWith_lift_ok hs).1
+      rw [hs', bind_ok]
+      obtain ⟨rem1, hsub, hsEq⟩ := bind_eq_ok hs'
+      have hsVal : s = Sum.inr (hm', b', i', base1, rem1, ent1) := (Result.ok_injective hsEq).symm
+      subst hsVal
+      dsimp only at hrun ⊢
+      have hflat1 : base1.flat = base'.flat := storage.Map.insert_flat hins'
+      have hfm1 : ∀ fm, base1.flat = some fm →
+          FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
+        fun fm hf => hfm' fm (hflat1 ▸ hf)
+      obtain ⟨u2, hu2⟩ := body_prefix _ _ hins
+      have hmidEq : mid1 = mid2 := (MBody.evalWith_lift_ok hs).2
+      have hq1 : AllReplies (LegalReply pureClosures own) mid1 := by
+        rw [hmidEq]
+        exact allReplies_suffix (hu2 ▸ hq')
+      exact ih () (hm', b', i', base1, rem1, ent1) mid1 r' mid' (MBody.evalWith_call_ok hrun) hfm1 hq1
+  · rw [ite_eq_right hrem]
+    replace hs := (evalWith_dite_neg hrem).symm.trans hs
+    have hs' := (MBody.evalWith_lift_ok hs).1
+    rw [hs', bind_ok]
+    have hsVal : s = Sum.inl () := (Result.ok_injective hs').symm
+    subst hsVal
+    exact (MBody.evalWith_lift_ok hrun).1
+
+/-- A returning pure run of `Interner::freeze` at the `U32`/`U32` hint-interner instantiation gives the source
+equation: on a non-empty, non-private, unleased interner it borrows `self.base` exclusively, drains `self.tail`
+into it via `freeze_loop`, and restores the base while resetting `tail`. -/
+theorem verified_interner.Interner.freeze.i1696678116_src
+    {self : verified_interner.Interner U32 U32}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : Bool × verified_interner.Interner U32 U32}
+    (hfm : ∀ fm, (alloc.sync.Arc.deref self.base).flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.verified_interner.Interner.freeze.i1696678116.LeapRefinement.Host.Twin.Bodies.L002_6
+        self).eval
+      (Leap.Host.Twin.Body.Kernel.verified_interner.Interner.freeze.i1696678116.LeapRefinement.Host.Twin.Bodies.L002_6
+        self).entry q = ok (r, rest)) :
+    verified_interner.Interner.freeze U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.marker.CopyU32 core.clone.CloneU32
+      PairU32U32.Insts.Leap_kernelStoragePageRecord self = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.verified_interner.Interner.freeze.i1696678116.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body] at h
+  unfold verified_interner.Interner.freeze
+  obtain ⟨b, hb, h⟩ := body_bind_lift_ok h
+  rw [hb, bind_ok]
+  by_cases hemp : b = true
+  · rw [ite_eq_left hemp]
+    exact (body_lift_ok ((body_dite_pos hemp).symm.trans h)).1
+  · rw [ite_eq_right hemp]
+    replace h := (body_dite_neg hemp).symm.trans h
+    by_cases hp : self.private = true
+    · rw [ite_eq_left hp]
+      exact (body_lift_ok ((body_dite_pos hp).symm.trans h)).1
+    · rw [ite_eq_right hp]
+      replace h := (body_dite_neg hp).symm.trans h
+      by_cases hl : self.leases > 0#usize
+      · rw [ite_eq_left hl]
+        exact (body_lift_ok ((body_dite_pos hl).symm.trans h)).1
+      · rw [ite_eq_right hl]
+        replace h := (body_dite_neg hl).symm.trans h
+        obtain ⟨⟨base, back⟩, mid1, hex, h⟩ := body_bind_ok h
+        have hex' : verified_exclusive.arc_exclusive_mut self.base = ok (base, back) :=
+          arc_exclusive_mut_transfer .hintMap hq hex
+        rw [hex', bind_ok]
+        simp only [Aeneas.Std.uncurry_apply_pair]
+        dsimp only at h ⊢
+        obtain ⟨u1, hu1⟩ := body_prefix _ _ hex
+        have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu1 ▸ hq)
+        have hfm' : ∀ fm, base.flat = some fm →
+            FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+          have hfst : base = self.base := arc_exclusive_mut_fst hex'
+          rw [hfst]
+          exact hfm
+        obtain ⟨rem, hrem, h⟩ := body_bind_lift_ok h
+        rw [hrem, bind_ok]
+        obtain ⟨ent, hent, h⟩ := body_bind_lift_ok h
+        rw [hent, bind_ok]
+        obtain ⟨base1, _, hloop, h⟩ := body_bind_ok h
+        rw [verified_interner.Interner.freeze_loop.i3348346675_src hfm' hq1 hloop, bind_ok]
+        exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
