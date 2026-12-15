@@ -5990,7 +5990,7 @@ mod tests {
     fn portable_pack_indices_omits_path_dependent_and_transitive_importers() {
         let mk_mod = |name: &str, imports: &[&str]| crate::build::plan::Module {
             name: name.into(),
-            file: PathBuf::from(format!("/tmp/{name}.lean")),
+            file: std::path::PathBuf::from(format!("/tmp/{name}.lean")),
             package: Some("dep".into()),
             module: false,
             imports: imports.iter().map(|m| crate::build::plan::Import {

@@ -3638,22 +3638,22 @@ mod tests {
         let canon = src.canonicalize().unwrap();
 
         let missing_hash = [0xAA; 32];
-        assert_eq!(classify_path_dependence(None, &store, &missing_hash, "", &src), None);
-        assert_eq!(classify_path_dependence(Some(false), &store, &missing_hash, "", &src), None);
-        assert_eq!(classify_path_dependence(Some(true), &store, &missing_hash, "", &src), Some(true));
+        assert_eq!(super::classify_path_dependence(None, &store, &missing_hash, "", &src), None);
+        assert_eq!(super::classify_path_dependence(Some(false), &store, &missing_hash, "", &src), None);
+        assert_eq!(super::classify_path_dependence(Some(true), &store, &missing_hash, "", &src), Some(true));
 
         let hdr = Header { module: "Mod".into(), origin: Origin::Built, base: [1; 32], direct: Vec::new() };
         let pure_hash = crate::artifact::store(&store, &hdr, &[], &[(Section::Constants, b"pure body")]).unwrap();
-        assert_eq!(classify_path_dependence(None, &store, &pure_hash, "", &src), None);
-        assert_eq!(classify_path_dependence(Some(false), &store, &pure_hash, "", &src), Some(false));
+        assert_eq!(super::classify_path_dependence(None, &store, &pure_hash, "", &src), None);
+        assert_eq!(super::classify_path_dependence(Some(false), &store, &pure_hash, "", &src), Some(false));
         assert_eq!(
-            classify_path_dependence(Some(false), &store, &pure_hash, &format!("1:0: info: {}\n", canon.display()), &src),
+            super::classify_path_dependence(Some(false), &store, &pure_hash, &format!("1:0: info: {}\n", canon.display()), &src),
             Some(true),
         );
 
         let embedded = format!("prefix {} suffix", canon.display());
         let embed_hash = crate::artifact::store(&store, &hdr, &[], &[(Section::Constants, embedded.as_bytes())]).unwrap();
-        assert_eq!(classify_path_dependence(Some(false), &store, &embed_hash, "", &src), Some(true));
+        assert_eq!(super::classify_path_dependence(Some(false), &store, &embed_hash, "", &src), Some(true));
 
         let _ = std::fs::remove_dir_all(&root);
     }
