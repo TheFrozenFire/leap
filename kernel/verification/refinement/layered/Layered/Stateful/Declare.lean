@@ -1,3 +1,4 @@
+import Model.ProofParts
 import Layered.Stateful.PackedTermFrames
 import LeapRefinement.Transfer.Twin.EnvInstallM4
 import LeapRefinement.Transfer.Twin.ParseInstallM4
@@ -549,7 +550,7 @@ local macro "finish_redecl " hp:ident inv:ident den:ident submitted:ident found:
   `(tactic| (
       all_goals first
       | exact redeclAxiom $den $submitted $found (by assumption) (by first | rfl | assumption)
-          (Bool.eq_false_of_not_eq_true (by assumption))
+          (by simpa using $check)
       | exact redeclDefinition $hp $inv $den $submitted $found (by assumption)
           (by first | assumption | exact redecl_unsafe_flag (by assumption) (by assumption))
           (by first | assumption | exact redecl_partial_flag (by assumption) (by assumption))
@@ -4985,24 +4986,24 @@ private theorem mutual_build_loop {s : parse.Input}
     cases v with
     | Err _ =>
       cases Result.ok_injective prep
-      try simp only at call
+      simp only at call
       cases Result.ok_injective call
       cases accepted
     | Ok uv =>
       cases uv
-      try simp only at prep
+      simp only at prep
       obtain ⟨r, buildRow, prep⟩ := bind_eq_ok prep
       cases r with
       | Err _ =>
         cases Result.ok_injective prep
-        try simp only at call
+        simp only at call
         cases Result.ok_injective call
         cases accepted
       | Ok row =>
-        try simp only at prep
+        simp only at prep
         obtain ⟨ds1, push, prep⟩ := bind_eq_ok prep
         cases Result.ok_injective prep
-        try simp only at call
+        simp only at call
         obtain ⟨built, more, defs, grown, align, sizes, run⟩ := ih _ _ _ call verdict finish accepted
         obtain ⟨sig, rawSig, denSig, params, kind, uEq, pEq, ident⟩ := into_decl_denotes_of_arenas arenas buildRow
         obtain ⟨value, read⟩ := valid_expr_denotes_of_arenas arenas checkValue
@@ -5974,8 +5975,7 @@ private theorem quotientSortFrame {rows : U32 → Option env.Decl} {en out : nbe
     {v : nbe.V} {r : core.result.Result U32 nbe.Fail} (pre : EnginePhysOK rows en)
     (run : nbe.Engine.sort_level en v = .ok (r, out)) : EnginePhysOK rows out := by
   rw [nbe.Engine.sort_level.eq_def] at run
-  peel run as ⟨step, call⟩
-  obtain ⟨val, next⟩ := step
+  obtain ⟨⟨val, next⟩, call, run⟩ := bind_eq_ok run
   have h := (engine_whnf_phys_frame pre call).1
   cases val with
   | Err err =>
@@ -6127,7 +6127,9 @@ local macro "quot_vars" : tactic => `(tactic|
    exact fun _ h => nomatch h))
 
 -- The quotient signatures share a prefix and then build distinct binders for their four sorts.
-theorem quotientTypePhysical {rows : U32 → Option env.Decl} {ck ck' : check.Checker} {d : env.Decl}
+open scoped Model.ProofParts
+
+start_proof quotientTypePhysicalFrame {rows : U32 → Option env.Decl} {ck ck' : check.Checker} {d : env.Decl}
     {kind : Str} {quot mk eq u v : U32} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (pre : EnginePhysOK rows ck.en) (ty : d.ty.val < termLen ck.en.t.scope)
     (quotBound : quot.val < arenaLen ck.en.env.names) (mkBound : mk.val < arenaLen ck.en.env.names)
@@ -6156,7 +6158,7 @@ theorem quotientTypePhysical {rows : U32 → Option env.Decl} {ck ck' : check.Ch
   have bq := bRel.constant quotBound hq
   obtain ⟨⟨q1,t3⟩, hq1, run⟩ := bind_eq_ok run
   have bq1 := bq.apps (by qmem) hq1
-  obtain ⟨isType, hType, run⟩ := bind_eq_ok run
+  obtain ⟨isType, -, run⟩ := bind_eq_ok run
   obtain ⟨⟨ck6, expected⟩, build, run⟩ := bind_eq_ok run
   have ready : ∃ roots, QuotBuild rows ck ck6 roots ∧ d.ty ∈ roots := by
     by_cases atType : isType = true
@@ -6165,7 +6167,7 @@ theorem quotientTypePhysical {rows : U32 → Option env.Decl} {ck ck' : check.Ch
       cases Result.ok_injective build
       exact ⟨_, bq1.bind (by qmem) (by quot_vars) h, by qmem⟩
     · simp only [atType] at build
-      obtain ⟨isCtor, hCtor, build⟩ := bind_eq_ok build
+      obtain ⟨isCtor, -, build⟩ := bind_eq_ok build
       by_cases atCtor : isCtor = true
       · simp only [atCtor, ↓reduceIte] at build
         obtain ⟨⟨_,_⟩, h, build⟩ := bind_eq_ok build
@@ -6231,6 +6233,9 @@ theorem quotientTypePhysical {rows : U32 → Option env.Decl} {ck ck' : check.Ch
           obtain ⟨⟨_,_⟩, h, build⟩ := bind_eq_ok build
           cases Result.ok_injective build
           exact ⟨_, bBx.bind (by qmem) (by quot_vars) h, by qmem⟩
+  clear * - ready run
+
+finish_proof quotientTypePhysicalFrame := by
   obtain ⟨roots, ready, -⟩ := ready
   obtain ⟨sameShape, _, run⟩ := bind_eq_ok run
   cases sameShape with
@@ -6244,6 +6249,16 @@ theorem quotientTypePhysical {rows : U32 → Option env.Decl} {ck ck' : check.Ch
     obtain ⟨⟨res, ck7⟩, infer, run⟩ := bind_eq_ok run
     have ⟨out, pref, env, backing⟩ := quotientInferSortFrame ready.phys infer
     cases res <;> cases Result.ok_injective run <;> exact ⟨out, ready.pref.trans pref, env.trans ready.env, ready.backing.trans backing⟩
+
+theorem quotientTypePhysical {rows : U32 → Option env.Decl} {ck ck' : check.Checker} {d : env.Decl}
+    {kind : Str} {quot mk eq u v : U32} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (pre : EnginePhysOK rows ck.en) (ty : d.ty.val < termLen ck.en.t.scope)
+    (quotBound : quot.val < arenaLen ck.en.env.names) (mkBound : mk.val < arenaLen ck.en.env.names)
+    (eqBound : kind = toStr "lift" → eq.val < arenaLen ck.en.env.names)
+    (run : quotient.check_quotient_type ck d kind quot mk eq u v = .ok (r,ck')) :
+    EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
+      TermsBackingKept ck.en.t ck'.en.t := by
+  exact quotientTypePhysicalFrame pre ty quotBound mkBound eqBound run
 
 private theorem quotientWireString {s : String} (short : s.length ≤ 1000)
     (ascii : (s.toList.all fun c => decide (c.toNat < 128)) = true) : strToUTF8? (toStr s) = some s := by
@@ -8305,7 +8320,7 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
     cases Result.ok_injective hcall
     unwind gate
     all_goals cases Result.ok_injective gate
-    all_goals exact reject (growQ.trans growMk) repMk
+    exact reject (growQ.trans growMk) repMk
   | inl atMk =>
   have sameMk : atMk = { selected with env := evMk } := by
     unwind gate
@@ -8319,7 +8334,7 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
     cases Result.ok_injective hcall
     unwind gate
     all_goals cases Result.ok_injective gate
-    all_goals exact reject (growQ.trans growMk) repMk
+    exact reject (growQ.trans growMk) repMk
   | inl _ =>
   obtain ⟨⟨eq, atEq⟩, eqCall, hcall⟩ := bind_eq_ok hcall
   obtain ⟨evEq, namedEq, rfl⟩ := quotient_prerequisite_nonroot repMk.2.2.2.2.1.views.root eqCall
@@ -8339,7 +8354,7 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
     cases Result.ok_injective hcall
     unwind gate
     all_goals cases Result.ok_injective gate
-    all_goals exact reject growNames repEq
+    exact reject growNames repEq
   | inl _ =>
   let before := { selected with env := evEq }
   change Rep before k g ctr at repEq
@@ -8383,7 +8398,7 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
     cases Result.ok_injective hcall
     unwind gate
     all_goals cases Result.ok_injective gate
-    all_goals exact reject growth checkedRep
+    exact reject growth checkedRep
   | inl ready =>
   have sameReady : ready = checked := by
     unwind gate
