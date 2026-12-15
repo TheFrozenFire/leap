@@ -9,7 +9,6 @@ public import KernelModel.CollectionsTypes
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 
-set_option maxRecDepth 2048
 
 /-! ### Remaining external types -/
 
