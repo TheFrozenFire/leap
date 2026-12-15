@@ -3778,6 +3778,22 @@ worker_member Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMu
   worker_after_instantiate ih legal ready run
 
 set_option hygiene false in
+local macro "worker_binder_restore" : tactic => `(tactic| (
+  have restored : WorkerKept en { inner with d := decr } := frames
+  by_cases err : failed = true
+  · rw [ite_eq_left err] at ret
+    obtain ⟨⟨_, last⟩, failure, ret⟩ := bind_eq_ok ret
+    cases Result.ok_injective ret
+    have done : WorkerKept en last := restored.trans
+      ⟨fun t ht h => (nbe.diagnostic.Engine.binder_failure.phys_kept t _ _ _ failure ht h).2,
+        fun ctx ht hk h => (nbe.diagnostic.Engine.binder_failure.names_kept ctx _ _ _ failure ht hk h).2,
+        (nbe.diagnostic.Engine.binder_failure.key_kept _ _ _ _ failure rfl).2⟩
+    exact done
+  rw [ite_eq_right err] at ret
+  cases Result.ok_injective ret
+  exact restored))
+
+set_option hygiene false in
 local macro "worker_binder_tail" : tactic => `(tactic| (
   obtain ⟨⟨arg, fresh⟩, make, run⟩ := bind_lift_ok ((evalWith_dite_pos yes).symm.trans run)
   have freshReady := (WF.nbe.Engine.fresh.teuc_wf t ev c _ _ _ _ fixed make).2
@@ -3795,19 +3811,7 @@ local macro "worker_binder_tail" : tactic => `(tactic| (
   obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok run
   obtain ⟨decr, _, ret⟩ := bind_eq_ok ret
   obtain ⟨failed, _, ret⟩ := bind_eq_ok ret
-  have restored : WorkerKept en { inner with d := decr } := frames
-  by_cases err : failed = true
-  · rw [ite_eq_left err] at ret
-    obtain ⟨⟨_, last⟩, failure, ret⟩ := bind_eq_ok ret
-    cases Result.ok_injective ret
-    have done : WorkerKept en last := restored.trans
-      ⟨fun t ht h => (nbe.diagnostic.Engine.binder_failure.phys_kept t _ _ _ failure ht h).2,
-        fun ctx ht hk h => (nbe.diagnostic.Engine.binder_failure.names_kept ctx _ _ _ failure ht hk h).2,
-        (nbe.diagnostic.Engine.binder_failure.key_kept _ _ _ _ failure rfl).2⟩
-    exact done
-  rw [ite_eq_right err] at ret
-  cases Result.ok_injective ret
-  exact restored))
+  worker_binder_restore))
 
 private theorem Worker.Engine.fields_are_proofs (own : Option InputId) (t : term.Terms) (ev : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.fields_are_proofs.index) :
@@ -4290,6 +4294,72 @@ worker_member Engine.congruent_step_loop (iter, en, x, y, budget, args) ih legal
     exact ⟨fun t ht h _ _ => post.2.1 t ht h, fun ctx ht hk h => by intros; exact post.2.2.1 ctx ht hk h,
       fun k h _ _ _ _ => post.2.2.2 k h⟩
 
+private theorem Worker.Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once.index x)
+      (members Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rcases x with ⟨⟨flag, left, right, depth⟩, en, arg⟩
+  rw [show members Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once.index = Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once.member from member_eq% Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once.index] at run
+  unfold Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once.member at run
+  suffices kept : WorkerKept en out.2.1 by
+    exact ⟨fun t ht h => ⟨by cases out.1 <;> exact trivial, kept.1 t ht h.1, trivial⟩,
+      fun ctx ht hk h => ⟨by cases out.1 <;> exact trivial, kept.2.1 ctx ht hk h.1, trivial⟩,
+      fun k h => ⟨trivial, kept.2.2.trans h.1, trivial⟩⟩
+  have fixed := ready.2.1
+  have kept := WorkerKept.refl en
+  obtain ⟨s, _, pair, finish⟩ := MBody.evalWith_bind_ok run
+  by_cases kind : flag = true
+  case' pos => have run := (evalWith_dite_pos kind).symm.trans pair
+  case' neg => have run := (evalWith_dite_neg kind).symm.trans pair
+  all_goals
+    iterate 2 worker_frame_child (cases Result.ok_injective (MBody.evalWith_lift_ok finish).1; exact kept)
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective ret
+    first
+    | replace finish := (evalWith_dite_pos kind).symm.trans finish
+    | replace finish := (evalWith_dite_neg kind).symm.trans finish
+    obtain ⟨⟨_, last, _⟩, _, call, finish⟩ := bind_call_ok finish
+    have post := (ih _ _ _ _ _ call).2 legal ⟨fixed, trivial, trivial, trivial⟩
+    cases Result.ok_injective (MBody.evalWith_lift_ok finish).1
+    exact kept.trans ⟨fun t ht h => (post.2.1 t ht h).2.1, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2.1,
+      (post.2.2.2 _ rfl).2.1⟩
+
+private theorem Worker.Engine.under01Boolcongruent_stepclosure (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.under01Boolcongruent_stepclosure.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.under01Boolcongruent_stepclosure.index x)
+      (members Engine.under01Boolcongruent_stepclosure.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.under01Boolcongruent_stepclosure own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rcases x with ⟨en, dom, flag, left, right, depth⟩
+  rw [show members Engine.under01Boolcongruent_stepclosure.index = Engine.under01Boolcongruent_stepclosure.member from member_eq% Engine.under01Boolcongruent_stepclosure.index] at run
+  unfold Engine.under01Boolcongruent_stepclosure.member at run
+  suffices kept : WorkerKept en out.2.1 by
+    exact ⟨fun t ht h => ⟨by cases out.1 <;> exact trivial, kept.1 t ht h, trivial⟩,
+      fun ctx ht hk h => ⟨by cases out.1 <;> exact trivial, kept.2.1 ctx ht hk h, trivial⟩,
+      fun k h => ⟨trivial, kept.2.2.trans h, trivial⟩⟩
+  have kept := WorkerKept.refl en
+  have fixed := ready.1
+  obtain ⟨⟨arg, fresh⟩, make, run⟩ := bind_lift_ok run
+  have freshReady := (WF.nbe.Engine.fresh.teuc_wf t ev c _ _ _ _ fixed make).2
+  have front : WorkerKept en fresh := kept.trans
+    ⟨fun t ht h => (nbe.Engine.fresh.phys_kept t _ _ _ _ make ht h).2,
+      fun ctx ht hk h => (nbe.Engine.fresh.names_kept ctx _ _ _ _ make ht hk h).2,
+      (nbe.Engine.fresh.key_kept _ _ _ _ _ make rfl).2⟩
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨r, inner, cap⟩, _, call, run⟩ := bind_call_ok run
+  have inside := (ih _ _ _ _ _ call).2 legal ⟨trivial, freshReady, trivial⟩
+  have frames : WorkerKept en inner := front.trans
+    ⟨fun t ht h => (inside.2.1 t ht ⟨h, trivial⟩).2.1,
+      fun ctx ht hk h => (inside.2.2.1 ctx ht hk ⟨h, trivial⟩).2.1,
+      (inside.2.2.2 _ ⟨rfl, trivial⟩).2.1⟩
+  obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok run
+  obtain ⟨decr, _, ret⟩ := bind_eq_ok ret
+  obtain ⟨failed, _, ret⟩ := bind_eq_ok ret
+  rcases cap with ⟨_, _, _, _⟩
+  worker_binder_restore
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -4440,6 +4510,12 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.congruent_step_loop.index
   · subst i
     exact Worker.Engine.congruent_step_loop own t e c hst x
+  by_cases member : i = Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once.index
+  · subst i
+    exact Worker.Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once own t e c hst x
+  by_cases member : i = Engine.under01Boolcongruent_stepclosure.index
+  · subst i
+    exact Worker.Engine.under01Boolcongruent_stepclosure own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
