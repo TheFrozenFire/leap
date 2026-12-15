@@ -96,14 +96,6 @@ derive_body_backing Leap.Host.Twin.Body.Kernel.nbe.Engine.fast_key_env_slow
 derive_body_backing Leap.Host.Twin.Body.Kernel.nbe.Engine.fast_key_env_inline
 derive_body_backing Leap.Host.Twin.Body.Kernel.nbe.Engine.levels_eq
 
-/-- Select the concrete member body from the generated table by kernel reflexivity. -/
-local elab "backing_member_eq% " group:ident idx:ident body:ident : term => do
-  let groupName ← realizeGlobalConstNoOverloadWithInfo group
-  let idxName ← realizeGlobalConstNoOverloadWithInfo idx
-  let bodyName ← realizeGlobalConstNoOverloadWithInfo body
-  let rhs := mkConst bodyName
-  mkAuxTheorem (← mkEq (mkApp (mkConst groupName) (mkConst idxName)) rhs) (← mkEqRefl rhs)
-
 elab "derive_backing_members " membersName:ident specName:ident inputName:ident count:num : command => do
   let group ← liftTermElabM (realizeGlobalConstNoOverloadWithInfo membersName)
   let names ← liftTermElabM do
@@ -121,7 +113,7 @@ elab "derive_backing_members " membersName:ident specName:ident inputName:ident 
         intro cc ih q out rest run
         refine ⟨mbody_evalWith_prefix (fun i x q' o' r' h => (ih i x q' o' r' h).1) _ _ run,
           fun legal k held => ?_⟩
-        rw [backing_member_eq% $membersName $idxIdent $body] at run
+        rw [key_member_eq% $membersName $idxIdent $body] at run
         key_member_run run $body x
         keep_backing_member run ih legal k))
 

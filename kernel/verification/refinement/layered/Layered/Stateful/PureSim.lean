@@ -502,7 +502,7 @@ theorem commit_transaction_twin_src {e e' : env.Environment} {own : Option Input
   change Std.bind (storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m) _ =
     Result.ok e'
   rw [hm1]
-  first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+  rw [bind_ok]
   simp only [hb1, hu1, hs2, bind_ok]
   exact hv
 
@@ -599,11 +599,8 @@ theorem commit_checkpoint_owned_simP {o : Option InputId} {used rest : Cursor pu
       dsimp only
       rw [hclMod1, bind_ok]
       simp only [Bool.false_eq_true, ↓reduceIte, bind_ok, hfl1]
-      first
-        | change Std.bind (env.Environment.commit_transaction s1.env) _ = Result.ok (r, s')
-        | show Bind.bind (env.Environment.commit_transaction s1.env) _ = Result.ok (r, s')
-      rw [hct']
-      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+      change Std.bind (env.Environment.commit_transaction s1.env) _ = Result.ok (r, s')
+      rw [hct', bind_ok]
       simp only [hn1, hl1, hx1, hv1, bind_ok]
       exact hfin
     have hrOk : r = .Ok () := by
