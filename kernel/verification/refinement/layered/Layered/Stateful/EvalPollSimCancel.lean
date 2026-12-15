@@ -5237,6 +5237,98 @@ private theorem l014_cancel_eval_leaf_step (own : Option InputId)
       exact .noReads (fun _ => live) stop.symm
   all_goals exact (vis_not_ok (MBody.evalWith_lift_ok run).1).elim
 
+private theorem l014_cancel_local_step (own : Option InputId)
+    (x : In Engine.local.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.local.index x)
+      (members Engine.local.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  rcases x with ⟨en, i⟩
+  intro legal ready
+  change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
+  rw [show members Engine.local.index = Engine.local.member from
+    member_eq% Engine.local.index] at run
+  unfold Engine.local.member at run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨s, branch, run⟩ := bind_lift_ok run
+  cases s with
+  | inr ans =>
+    obtain ⟨ret, stop⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective ret
+    split at branch <;> try split at branch
+    all_goals cases Result.ok_injective branch
+    exact .noReads (fun _ => ready) stop.symm
+  | inl u =>
+    cases u
+    obtain ⟨⟨r, next⟩, mid, step, run⟩ := bind_call_ok run
+    have post : CancelMemberPost (cancelExit (resultFailed r) next) q mid :=
+      (ih Engine.make_local.index (en, i) q (r, next) mid step).2 legal ready
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective ret
+      exact post
+    | Ok _ =>
+      rcases out with ⟨answer, last⟩
+      have mode : Rec.RecModeFrame.holds next.native next.wanted next.aborted next.probe
+          (answer, last) := by cancel_mode ret
+      refine ⟨fun _ => mode.2.2.2.1.trans (post.1 rfl), ?_⟩
+      intro used cut polled
+      exact False.elim ((allFalsePolls_iff_not_hasTruePoll _).mp (post.false_of_success cut rfl) polled)
+
+private theorem l014_cancel_make_local_step (own : Option InputId)
+    (x : In Engine.make_local.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.make_local.index x)
+      (members Engine.make_local.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  rcases x with ⟨en, i⟩
+  intro legal ready
+  change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
+  rw [show members Engine.make_local.index = Engine.make_local.member from
+    member_eq% Engine.make_local.index] at run
+  unfold Engine.make_local.member at run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨entry, _, run⟩ := bind_lift_ok run
+  cases entry with
+  | none =>
+    obtain ⟨ret, stop⟩ := MBody.evalWith_lift_ok run
+    obtain ⟨⟨_, _⟩, _, ret⟩ := bind_eq_ok ret
+    cases Result.ok_injective ret
+    exact .noReads (fun impossible => by cases impossible) stop.symm
+  | some pair =>
+    obtain ⟨hit, mid, lookup, run⟩ := bind_body_ok run
+    refine quiet_read_then_member ?_ lookup (member_prefix consumed _ _ run) ?_
+    · reads_within
+    cases hit with
+    | some _ =>
+      obtain ⟨ret, stop⟩ := MBody.evalWith_lift_ok run
+      cases Result.ok_injective ret
+      exact .noReads (fun _ => ready) stop.symm
+    | none =>
+      obtain ⟨_, cut⟩ := body_prefix _ _ lookup
+      obtain ⟨⟨r, next⟩, pos, step, run⟩ := bind_call_ok run
+      have post : CancelMemberPost (cancelExit (resultFailed r) next) mid pos :=
+        (ih Engine.eval.index (en, nbe.ROOT, pair.1) mid (r, next) pos step).2
+          (allReplies_suffix (cut ▸ legal)) ready
+      obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+      cases r with
+      | Err _ =>
+        cases Result.ok_injective ret
+        exact post
+      | Ok _ =>
+        rcases out with ⟨answer, last⟩
+        have mode : Rec.RecModeFrame.holds next.native next.wanted next.aborted next.probe
+            (answer, last) := by cancel_mode ret
+        refine ⟨fun _ => mode.2.2.2.1.trans (post.1 rfl), ?_⟩
+        intro used cut polled
+        exact False.elim ((allFalsePolls_iff_not_hasTruePoll _).mp (post.false_of_success cut rfl) polled)
+
 private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x : In i) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
   by_cases member : i = Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index
@@ -5374,6 +5466,12 @@ private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x
   by_cases member : i = Engine.eval_leaf.index
   · subst i
     exact l014_cancel_eval_leaf_step own x
+  by_cases member : i = Engine.local.index
+  · subst i
+    exact l014_cancel_local_step own x
+  by_cases member : i = Engine.make_local.index
+  · subst i
+    exact l014_cancel_make_local_step own x
   by_cases member : i = Engine.eval_under_args.index
   · subst i
     exact l014_cancel_eval_under_args_step own x
