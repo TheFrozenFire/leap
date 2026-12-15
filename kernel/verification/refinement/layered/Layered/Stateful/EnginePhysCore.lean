@@ -11,7 +11,6 @@ range given that every component it calls does. Callbacks run through `Engine::g
 -/
 
 set_option autoImplicit false
-set_option maxRecDepth 20000
 
 open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint
 open Leap.EndStatement Leap.Refinement.Terms Layered.Terms Layered.Check Layered.Stateful

@@ -5,7 +5,6 @@ import Layered.Stateful.EnginePhysCore
 /-! Carrier predicates and helper frames for the evaluator's name-preservation induction. -/
 
 set_option autoImplicit false
-set_option maxRecDepth 20000
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
 open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Fixpoint
