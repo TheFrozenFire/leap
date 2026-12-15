@@ -26,6 +26,8 @@ pub(super) struct Artifacts {
     present: Vec<Option<(Hash, bool)>>,
     /// The hash of each installed module's kernel section.
     kernel: Vec<Option<Hash>>,
+    /// Per-module self and transitive interface digests (in build order).
+    digests: Vec<Option<super::interface::ModuleDigests>>,
     /// Partial definitions that their declaring module exports as axioms.
     partial_axioms: Vec<(u32, WireName)>,
 }
@@ -42,8 +44,12 @@ impl Artifacts {
         for (i, k) in order.into_iter().enumerate() { rank[k] = i; }
         let n = layout.names.len();
         let dep_artifacts = set.modules[..layout.deps].iter().map(|m| (m.hash, m.header.origin == Origin::StandIn)).collect();
+        let mut digests = vec![None; n];
+        for (k, d) in super::interface::dep_set_digests(set).into_iter().take(layout.deps).enumerate() {
+            digests[k] = Some(d);
+        }
         Artifacts { dir, base: set.toolchain_key(), names: layout.names.clone(), deps: layout.deps, toolchain: set.toolchain_len(),
-            dep_artifacts, direct, rank, present: vec![None; n], kernel: vec![None; n], partial_axioms }
+            dep_artifacts, direct, rank, present: vec![None; n], kernel: vec![None; n], digests, partial_axioms }
     }
 
     /// Drop the per-module graph tables (`names`, `direct`, `rank`, `dep_artifacts`) in a template before forking:
@@ -63,12 +69,37 @@ impl Artifacts {
         let mut a = Artifacts::new(self.dir.clone(), set, layout, self.partial_axioms.clone());
         a.present[..self.deps].clone_from_slice(&self.present[..self.deps]);
         a.kernel[..self.deps].clone_from_slice(&self.kernel[..self.deps]);
+        a.digests[..self.deps].clone_from_slice(&self.digests[..self.deps]);
         a
     }
 
     /// Module `k` is in the environment, from the artifact `hash` of origin `origin`.
     pub(super) fn set(&mut self, k: usize, hash: Hash, origin: Origin) {
         self.present[k] = Some((hash, origin == Origin::StandIn));
+    }
+
+    /// Record module `k`'s self interface digests and derive its transitive digests from its direct imports.
+    pub(super) fn set_digests(&mut self, k: usize, is_module: bool, self_d: super::interface::SelfDigests) {
+        let Some(edges) = self.direct[k].iter().map(|(j, d)| {
+            let dep = self.digests[*j]?;
+            Some((super::interface::ImportEdge { module: &d.module, public: d.public, all: d.all, meta: d.meta }, dep))
+        }).collect::<Option<Vec<_>>>() else { return };
+        let (_, trans_d) = super::interface::compute_import_and_trans(is_module, edges);
+        self.digests[k] = Some(super::interface::ModuleDigests { self_d, trans_d });
+    }
+
+    pub(super) fn self_digests(&self, k: usize) -> Option<super::interface::SelfDigests> {
+        self.digests[k].map(|d| d.self_d)
+    }
+
+    /// Compute module `k`'s interface-keyed `UserCache` key from its module key and its direct imports' digests.
+    pub(super) fn interface_cache_key(&self, k: usize, module_key: &Hash, is_module: bool) -> Option<Hash> {
+        let edges: Vec<_> = self.direct[k].iter().map(|(j, d)| {
+            let dep = self.digests[*j]?;
+            Some((super::interface::ImportEdge { module: &d.module, public: d.public, all: d.all, meta: d.meta }, dep))
+        }).collect::<Option<_>>()?;
+        let (import_trace, _) = super::interface::compute_import_and_trans(is_module, edges);
+        Some(super::user_cache::UserCache::interface_key(module_key, is_module, &import_trace))
     }
 
     /// Module `k`'s kernel section, of hash `hash`, is installed in the kernel.
@@ -121,6 +152,10 @@ impl Artifacts {
     /// The partial definitions the build's modules export as axioms, by module.
     pub(super) fn partial_axioms(&self) -> &[(u32, WireName)] {
         &self.partial_axioms
+    }
+
+    pub(super) fn truncate_partial_axioms(&mut self, len: usize) {
+        self.partial_axioms.truncate(len);
     }
 
     pub(super) fn name(&self, k: usize) -> &str {

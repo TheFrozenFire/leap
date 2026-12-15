@@ -13,6 +13,7 @@ pub mod driver;
 pub mod equiv;
 #[cfg(test)]
 mod format_fixtures;
+pub(crate) mod interface;
 pub mod layout;
 pub(crate) mod lsp_env;
 pub(crate) mod module_data;

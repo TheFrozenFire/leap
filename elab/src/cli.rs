@@ -3545,7 +3545,7 @@ impl Workspace {
 
         let cache = crate::build::user_cache::UserCache::open();
         let settings = plan.settings();
-        let hits = cached_prefix(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir, cfg.no_olean, true);
+        let hits = cached_prefix(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir, cfg.no_olean, true, !is_deps);
         if hits.len() == unbuilt.len() {
             let hits: Vec<(String, crate::build::user_cache::Entry)> = hits.into_iter().map(|(m, _, entry)| (m, entry)).collect();
             cached_build(&cache, out, &hits);
@@ -5469,7 +5469,7 @@ fn cached_entries(cache: &crate::build::user_cache::UserCache, base: &crate::bui
     native_keys: &std::collections::HashMap<String, String>,
     workspace: &Path, leap_only: bool, check_stock_oleans: bool) -> Option<Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>>
 {
-    let entries = cached_prefix(cache, base, modules, settings, native_keys, workspace, leap_only, check_stock_oleans);
+    let entries = cached_prefix(cache, base, modules, settings, native_keys, workspace, leap_only, check_stock_oleans, false);
     (entries.len() == modules.len()).then_some(entries)
 }
 
@@ -5477,10 +5477,13 @@ fn cached_entries(cache: &crate::build::user_cache::UserCache, base: &crate::bui
 /// artifact the set's or an entry's before it ([`cached_entries`] of each): a module whose import it lacks, it lacks.
 /// Hashes module sources in parallel, resolves candidate index entries in topological order, and validates all
 /// `stock_files`/`reads` in parallel (falling back sequentially only on any invalidated module and its dependents).
+/// When `allow_interface` is true, misses on exact direct-import hashes fall back to Lake-5.0-compatible interface
+/// keys so private edits to a `module` file do not invalidate downstream `module` files.
+#[allow(clippy::too_many_arguments)]
 fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::build::deps::DependencySet,
     modules: &[&crate::build::plan::Module], settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
     native_keys: &std::collections::HashMap<String, String>,
-    workspace: &Path, leap_only: bool, check_stock_oleans: bool) -> Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>
+    workspace: &Path, leap_only: bool, check_stock_oleans: bool, allow_interface: bool) -> Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>
 {
     if modules.is_empty() {
         return Vec::new();
@@ -5508,6 +5511,13 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
     // Phase 2: topological index walk to collect candidate entries without reading/hashing `stock_files` or `reads`.
     let mut hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
         base.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
+    let mut digests: rustc_hash::FxHashMap<&str, crate::build::interface::ModuleDigests> = if allow_interface {
+        base.modules.iter().zip(crate::build::interface::dep_set_digests(base))
+            .map(|(m, d)| (m.header.module.as_str(), d))
+            .collect()
+    } else {
+        Default::default()
+    };
     let mut candidates: Vec<Option<(crate::artifact::Hash, crate::build::user_cache::CandidateEntry)>> =
         Vec::with_capacity(modules.len());
     for (m, pre_m) in modules.iter().zip(&pre) {
@@ -5519,8 +5529,25 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
             candidates.push(None);
             continue;
         };
-        let cache_key = crate::build::user_cache::UserCache::key(mk, &imports);
-        let Some(cand) = cache.read_candidate(&cache_key, norm_src, real_src, &canon_ws, leap_only) else {
+        let exact_key = crate::build::user_cache::UserCache::key(mk, &imports);
+        let trans_info = if allow_interface {
+            m.imports.iter().map(|i| {
+                let d = digests.get(i.module.as_str()).copied()?;
+                Some((crate::build::interface::ImportEdge { module: &i.module, public: i.public, all: i.all, meta: i.meta }, d))
+            }).collect::<Option<Vec<_>>>().map(|edges| crate::build::interface::compute_import_and_trans(m.module, edges))
+        } else {
+            None
+        };
+        let (cache_key, cand) = if let Some(c) = cache.read_candidate(&exact_key, norm_src, real_src, &canon_ws, leap_only) {
+            (exact_key, c)
+        } else if let Some((trace, _)) = trans_info.as_ref() {
+            let ik = crate::build::user_cache::UserCache::interface_key(mk, m.module, trace);
+            let Some(c) = cache.read_candidate(&ik, norm_src, real_src, &canon_ws, leap_only) else {
+                candidates.push(None);
+                continue;
+            };
+            (ik, c)
+        } else {
             candidates.push(None);
             continue;
         };
@@ -5533,6 +5560,10 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
             continue;
         }
         hashes.insert(&m.name, cand.artifact);
+        if allow_interface && let Some((_, trans_d)) = trans_info {
+            let self_d = cand.self_digests.unwrap_or_else(|| crate::build::interface::SelfDigests::opaque(cand.artifact));
+            digests.insert(&m.name, crate::build::interface::ModuleDigests { self_d, trans_d });
+        }
         candidates.push(Some((cache_key, cand)));
     }
 
@@ -5577,6 +5608,13 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
     // transitive dependents sequentially with exact `lookup_in_precomputed` (handling source->stand-in fallback).
     let mut final_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
         base.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
+    let mut final_digests: rustc_hash::FxHashMap<&str, crate::build::interface::ModuleDigests> = if allow_interface {
+        base.modules.iter().zip(crate::build::interface::dep_set_digests(base))
+            .map(|(m, d)| (m.header.module.as_str(), d))
+            .collect()
+    } else {
+        Default::default()
+    };
     let mut tainted: rustc_hash::FxHashSet<&str> = Default::default();
     let mut entries = Vec::with_capacity(modules.len());
     for (i, ((m, pre_m), slot)) in modules.iter().zip(&pre).zip(validated).enumerate() {
@@ -5586,14 +5624,33 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         }
         if !dep_tainted && let Some((ck, e)) = slot {
             final_hashes.insert(&m.name, e.artifact);
+            if allow_interface && let Some(&md) = digests.get(m.name.as_str()) {
+                final_digests.insert(&m.name, md);
+            }
             entries.push((m.name.clone(), ck, e));
             continue;
         }
         tainted.insert(&m.name);
         let Some((mk, norm_src, real_src)) = pre_m else { continue };
         let Some(imports) = m.imports.iter().map(|imp| final_hashes.get(imp.module.as_str()).copied()).collect::<Option<Vec<_>>>() else { continue };
-        let ck = crate::build::user_cache::UserCache::key(mk, &imports);
-        let Some(entry) = cache.lookup_in_precomputed(&ck, norm_src, real_src, &canon_ws, leap_only) else { continue };
+        let exact_ck = crate::build::user_cache::UserCache::key(mk, &imports);
+        let trans_info = if allow_interface {
+            m.imports.iter().map(|imp| {
+                let d = final_digests.get(imp.module.as_str()).copied()?;
+                Some((crate::build::interface::ImportEdge { module: &imp.module, public: imp.public, all: imp.all, meta: imp.meta }, d))
+            }).collect::<Option<Vec<_>>>().map(|edges| crate::build::interface::compute_import_and_trans(m.module, edges))
+        } else {
+            None
+        };
+        let (ck, entry) = if let Some(e) = cache.lookup_in_precomputed(&exact_ck, norm_src, real_src, &canon_ws, leap_only) {
+            (exact_ck, e)
+        } else if let Some((trace, _)) = trans_info.as_ref() {
+            let ik = crate::build::user_cache::UserCache::interface_key(mk, m.module, trace);
+            let Some(e) = cache.lookup_in_precomputed(&ik, norm_src, real_src, &canon_ws, leap_only) else { continue };
+            (ik, e)
+        } else {
+            continue;
+        };
         if check_stock_oleans
             && native_keys.get(&m.name).is_some_and(|k| k.starts_with("u:"))
             && m.olean.is_none()
@@ -5602,6 +5659,10 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
             continue;
         }
         final_hashes.insert(&m.name, entry.artifact);
+        if allow_interface && let Some((_, trans_d)) = trans_info {
+            let self_d = entry.self_digests.unwrap_or_else(|| crate::build::interface::SelfDigests::opaque(entry.artifact));
+            final_digests.insert(&m.name, crate::build::interface::ModuleDigests { self_d, trans_d });
+        }
         entries.push((m.name.clone(), ck, entry));
     }
     entries
