@@ -108,6 +108,60 @@ theorem MarksBelow.of_dep {self self' : parse.Input} {root : U32} {a : scope_bac
 private theorem InputFrame.stream_memo {a b : parse.Input} (h : InputFrame a b) : b.stream_memo = a.stream_memo :=
   h.2.2.2.1.2.2.2
 
+#decompose parse.Input.check_dependencies_loop_loop DepMemoC.split
+  afterLets (branch 1 (letAt 4 (full))) => DepMemoC.next
+  afterLets (branch 1 (letAt 3 (full))) => DepMemoC.node
+
+private theorem dep_node_memo_continue {self : parse.Input} {todo : alloc.vec.Vec U32} {tr : Bool}
+    {nv : scope_backend.NodeView} {p : parse.Input × alloc.vec.Vec U32}
+    (h : DepMemoC.node self todo tr nv = Result.ok (.inr (.inl p))) :
+    p.1.stream_memo = self.stream_memo := by
+  unfold DepMemoC.node at h
+  unwind h
+  all_goals cases Result.ok_injective h
+  all_goals first | rfl | exact InputFrame.stream_memo (string_literal_support_input ‹_›)
+
+private theorem dep_node_memo_stop {self : parse.Input} {todo : alloc.vec.Vec U32} {tr : Bool}
+    {nv : scope_backend.NodeView}
+    {q : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
+    (h : DepMemoC.node self todo tr nv = Result.ok (.inr (.inr q))) :
+    q.2.1.stream_memo = self.stream_memo := by
+  unfold DepMemoC.node at h
+  unwind h
+  all_goals cases Result.ok_injective h
+  all_goals first | rfl | exact InputFrame.stream_memo (string_literal_support_input ‹_›)
+
+private theorem dep_next_memo_continue {self : parse.Input} {todo : alloc.vec.Vec U32} {tr : Bool}
+    {nv : scope_backend.NodeView}
+    {s1 : alloc.vec.Vec U32 × U32 × U32 ⊕ (parse.Input × alloc.vec.Vec U32) ⊕
+      (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32)}
+    {p : parse.Input × alloc.vec.Vec U32}
+    (node : DepMemoC.node self todo tr nv = Result.ok s1) (h : DepMemoC.next self tr s1 = Result.ok (.inl p)) :
+    p.1.stream_memo = self.stream_memo := by
+  unfold DepMemoC.next at h
+  rcases s1 with s1 | s1 | s1
+  · unwind h
+    all_goals cases Result.ok_injective h
+    all_goals rfl
+  · cases Result.ok_injective h
+    exact dep_node_memo_continue node
+  · cases Result.ok_injective h
+
+private theorem dep_next_memo_stop {self : parse.Input} {todo : alloc.vec.Vec U32} {tr : Bool}
+    {nv : scope_backend.NodeView}
+    {s1 : alloc.vec.Vec U32 × U32 × U32 ⊕ (parse.Input × alloc.vec.Vec U32) ⊕
+      (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32)}
+    {q : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
+    (node : DepMemoC.node self todo tr nv = Result.ok s1) (h : DepMemoC.next self tr s1 = Result.ok (.inr q)) :
+    q.2.1.stream_memo = self.stream_memo := by
+  unfold DepMemoC.next at h
+  rcases s1 with s1 | s1 | s1
+  · unwind h
+    all_goals cases Result.ok_injective h
+  · cases Result.ok_injective h
+  · cases Result.ok_injective h
+    exact dep_node_memo_stop node
+
 /-- Outside recording mode the plain dependency walk only marks `dependencies` and `dep_todo`: the stream memo
 stays, and so does the rest of the input's frame at the string-literal step. -/
 private theorem check_dependencies_loop_memo :
@@ -116,16 +170,19 @@ private theorem check_dependencies_loop_memo :
       res.2.1.stream_memo = self.stream_memo := by
   partial_induct parse.Input.check_dependencies_loop_loop
   intro loop ih todo self res h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h
-       first
-         | rfl
-         | exact InputFrame.stream_memo (string_literal_support_input ‹_›))
-    | (have h1 := ih _ _ _ h
-       first
-         | exact h1
-         | exact h1.trans (InputFrame.stream_memo (string_literal_support_input ‹_›)))
+  simp only [← DepMemoC.node.eq_def, ← DepMemoC.next.eq_def] at h
+  obtain ⟨⟨o, todo1⟩, _, h⟩ := bind_eq_ok h
+  rcases o with _ | e
+  · cases Result.ok_injective h
+    rfl
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨s1, node, h⟩ := bind_eq_ok h
+  obtain ⟨s2, next, h⟩ := bind_eq_ok h
+  rcases s2 with ⟨self1, todo2⟩ | q
+  · exact (ih _ _ _ h).trans (dep_next_memo_continue node next)
+  · cases Result.ok_injective h
+    exact dep_next_memo_stop node next
 
 private theorem mark_dependency_memo {a b : parse.Input} {e : U32} {flag : Bool}
     (call : parse.Input.mark_dependency a e = Result.ok (flag, b)) : b.stream_memo = a.stream_memo := by
