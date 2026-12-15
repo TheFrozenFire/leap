@@ -4543,6 +4543,18 @@ theorem checker_local_success_control {q rest used : Cursor pureSignature}
   subst same
   exact ⟨(allFalsePolls_iff_not_hasTruePoll _).mpr (no_true_poll_of_no_poll noPoll), local_abort run⟩
 
+/-- `inductive.unannotated` keeps the checker's engine. -/
+theorem inductive_unannotated_en {ck : check.Checker} {ty : U32} {r : U32 × check.Checker}
+    {q rest : Cursor pureSignature}
+    (run : (Twin.Body.Kernel.inductive.unannotated ck ty).eval
+      (Twin.Body.Kernel.inductive.unannotated ck ty).entry q = .ok (r, rest)) :
+    r.2.en = ck.en := by
+  rw [Twin.Body.Kernel.inductive.unannotated.eq_body] at run
+  obtain ⟨⟨g, gadgets⟩, _, _, run⟩ := body_bind_ok run
+  obtain ⟨eOut, _, _, run⟩ := body_bind_ok run
+  cases Result.ok_injective (body_lift_ok run).1
+  rfl
+
 /-- Only the inference prefix of a successful local declaration can poll. -/
 theorem checker_checked_local_success_control
     {own : Option InputId} {q rest used : Cursor pureSignature}

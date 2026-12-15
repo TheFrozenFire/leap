@@ -745,18 +745,6 @@ theorem refuses_lift {β : Type} {v : Result β} {accept : β → Prop} (h : ∀
 
 end Success
 
-/-- `inductive.unannotated` keeps the checker's engine. -/
-theorem inductive_unannotated_en {ck : check.Checker} {ty : U32} {r : U32 × check.Checker}
-    {q rest : Cursor pureSignature}
-    (run : (Twin.Body.Kernel.inductive.unannotated ck ty).eval
-      (Twin.Body.Kernel.inductive.unannotated ck ty).entry q = .ok (r, rest)) :
-    r.2.en = ck.en := by
-  rw [Twin.Body.Kernel.inductive.unannotated.eq_body] at run
-  obtain ⟨⟨g, gadgets⟩, _, _, run⟩ := body_bind_ok run
-  obtain ⟨eOut, _, _, run⟩ := body_bind_ok run
-  cases Result.ok_injective (body_lift_ok run).1
-  rfl
-
 /-- An accepted `type_former_telescope_loop` step ends the telescope or returns an `Ok` result. -/
 private def typeFormerAccept : TypeFormerOut → Prop := Sum.elim (fun _ => True) okResult
 
