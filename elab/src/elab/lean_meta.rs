@@ -4288,12 +4288,18 @@ pub(crate) fn run_main<C: Core>(e: &mut Elab<C>, args: &[String], app_path: &str
         meta.rt.io.set_path_redirect(froms, to);
     }
     let until = std::env::var_os("LEAP_OBSERVED_UNTIL").map(std::path::PathBuf::from);
-    meta.rt.io.start_observing(until);
+    let after_rename = std::env::var_os("LEAP_OBSERVED_AFTER_RENAME").map(std::path::PathBuf::from);
+    let after_out = std::env::var_os("LEAP_OBSERVED_AFTER_OUT").map(std::path::PathBuf::from);
+    meta.rt.io.start_observing_with_after(until, after_rename);
     let result = env::run_module_main(&mut meta.rt, args, app_path).map_err(|lean_rt::interp::Trap(msg)| msg);
     meta.rt.io.clear_path_redirect();
     let record = meta.rt.io.take_observed().expect("the program's observations");
+    let after_record = meta.rt.io.take_observed_after();
     let code = result?;
     std::fs::write(observed, serde_json::to_vec(&record).expect("observations as JSON")).expect("write the program's observations");
+    if let (Some(path), Some(after)) = (after_out, after_record) {
+        let _ = std::fs::write(&path, serde_json::to_vec(&after).expect("post-build observations as JSON"));
+    }
     Ok(code)
 }
 

@@ -10,7 +10,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  BASE: ${{ github.event.pull_request.base.sha }}
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_RELEASE_DEBUG: "0"
   CARGO_TERM_COLOR: always
@@ -25,6 +24,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      # The event's base SHA can differ from the merge GitHub actually checked out.
+      - name: Identify the tested base revision
+        run: |
+          base=$(git rev-parse --verify HEAD^1)
+          echo "BASE=$base" >> "$GITHUB_ENV"
       - name: Check for unintended reversions
         run: git show "$BASE:bench/remote/reverts.py" | python3 - "$BASE" HEAD
         shell: bash
@@ -80,6 +84,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      - name: Identify the tested base revision
+        run: |
+          base=$(git rev-parse --verify HEAD^1)
+          echo "BASE=$base" >> "$GITHUB_ENV"
       - name: Install pinned Lean and Rust
         run: bash bench/gate/pr-toolchains.sh
       - name: Build both revisions against the same published toolchain
