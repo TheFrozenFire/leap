@@ -653,9 +653,40 @@ worker_member Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultB
   cases unitArg
   worker_capture_back ih legal ready run
 
+worker_member Engine.eval (en, env1, expr) ih legal ready run =>
+  obtain ⟨view, observe, run⟩ := bind_lift_ok run
+  obtain ⟨packed, _, read, run⟩ := bind_body_ok run
+  obtain ⟨_, cut⟩ := body_prefix _ _ read
+  have valid := allReplies_suffix (cut ▸ legal)
+  obtain ⟨kind, _, run⟩ := bind_lift_ok run
+  cases kind <;> dsimp only at run
+  case Bound =>
+    obtain ⟨_, _, lookup⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
+    exact ⟨fun t ht h => nbe.Engine.lookup.phys_kept t _ _ _ _ lookup ht h,
+      fun c ht hk h => nbe.Engine.lookup.names_kept c _ _ _ _ lookup ht hk h,
+      fun k h => nbe.Engine.lookup.key_kept k _ _ _ _ lookup h⟩
+
+  all_goals
+    have post := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 valid
+      ⟨ready.1, trivial, trivial, trivial⟩
+    refine ⟨?_, ?_, fun k h => post.2.2.2 k h⟩
+    · intro t ht h
+      have hv := nbe.Engine.view.phys_kept t en view observe ht h
+      have readAt := Leap.Host.Transfer.nbe.View.impl.packed_src
+        (hv.1 ▸ ht.store.terms.store.packed) legal read
+      exact post.2.1 t ht h (view_packed_fact t readAt hv ht).2
+    · intro c ht hk h
+      have hv := nbe.Engine.view.names_kept c en view observe ht hk h
+      have readAt := Leap.Host.Transfer.nbe.View.impl.packed_src
+        (hv.1 ▸ ht.store.terms.store.packed) legal read
+      exact post.2.2.1 c ht hk h (view_names_packed_cell readAt hv ht)
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
+  by_cases member : i = Engine.eval.index
+  · subst i
+    exact Worker.Engine.eval own t e c hst x
   by_cases member : i = Engine.eval_let.index
   · subst i
     exact Worker.Engine.eval_let own t e c hst x
