@@ -896,29 +896,34 @@ resume_proof inductive_positive_false_poll_sim_gen := by
         | Sum.inr (rOut, cOut) => Sum.inr (rOut, withTokenChecker tok₀ cOut)) ∧
     (match s1 with
       | Sum.inl _ => True
-      | Sum.inr (_, cOut) => cOut = c0) := by
+      | Sum.inr (_, cOut) => cOut = c0) := ?independentStep
+  case' independentStep =>
     by_cases hoc : occurs = true
-    · rw [ite_eq_left hoc]
+    case' pos =>
+      rw [ite_eq_left hoc]
       have fin := (MBody.evalWith_lift_ok ((evalWith_dite_pos hoc).symm.trans s1Run)).1
       cases Result.ok_injective fin
       exact ⟨rfl, trivial⟩
-    · rw [ite_eq_right hoc]
+    case' neg =>
+      rw [ite_eq_right hoc]
       replace s1Run := (evalWith_dite_neg hoc).symm.trans s1Run
       obtain ⟨r0, _, indRun, s1Run⟩ := bind_body_ok s1Run
       have hind := inductive_independent_flat_src hwf0.storeWF hleg1 indRun
       have fin := (MBody.evalWith_lift_ok s1Run).1
       obtain ⟨b0, hb0, fin⟩ := bind_eq_ok fin
       erw [hind, bind_ok, hb0, bind_ok]
-      cases b0 with
-      | true =>
-        simp only [↓reduceIte] at fin ⊢
-        cases Result.ok_injective fin
-        exact ⟨rfl, rfl⟩
-      | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte] at fin ⊢
-        cases Result.ok_injective fin
-        exact ⟨rfl, trivial⟩
-  clear * - tok₀ c0 e0 arg0 ih finish run consumed resV ckV hwf0 s1 hs1 hleg2 hfalse2
+      clear * - b0 fin
+
+resume_proof inductive_positive_false_poll_sim_gen := by
+  cases b0 with
+  | true =>
+    simp only [↓reduceIte] at fin ⊢
+    cases Result.ok_injective fin
+    exact ⟨rfl, rfl⟩
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at fin ⊢
+    cases Result.ok_injective fin
+    exact ⟨rfl, trivial⟩
 
 finish_proof inductive_positive_false_poll_sim_gen := by
   rw [hs1.1, bind_ok]
@@ -1258,6 +1263,7 @@ start_proof check_ctor_cb_false_poll_sim
   dsimp only at run ⊢
   conv => arg 1; lhs; change if count < i then _ else _
   by_cases hlt : count < i
+  all_goals clear * - tok₀ hwf hleg hfalse hlt run ck count a binder i s c1 v i1 f s1 s2 v1 s3 b v2
 
 resume_proof check_ctor_cb_false_poll_sim := by
     rw [ite_eq_left hlt]
@@ -1387,7 +1393,7 @@ resume_proof check_ctor_cb_false_poll_sim := by
           rw [ha3, bind_ok, ha4, bind_ok, ha5, bind_ok, hs5, bind_ok, hs6, bind_ok, he2, bind_ok]
           exact ⟨rfl, hwf2, hfr1.trans hfr2, fun h => hrec2 (hrec1 h)⟩
 
-finish_proof check_ctor_cb_false_poll_sim := by
+resume_proof check_ctor_cb_false_poll_sim := by
     rw [ite_eq_right hlt]
     replace run := (body_dite_neg hlt).symm.trans run
     obtain ⟨⟨r1, ck1⟩, mid1, isRun, run⟩ := body_bind_ok run
@@ -1400,12 +1406,12 @@ finish_proof check_ctor_cb_false_poll_sim := by
     have hfalse1 := allFalsePolls_split_right hfalse pre1
     rw [hisSrc, bind_ok]
     simp only [Aeneas.Std.uncurry_apply_pair]
-    cases r1 with
-    | Err e1 =>
+    cases r1
+    case' Err e1 =>
       have fin := (body_lift_ok run).1
       cases Result.ok_injective fin
       exact ⟨rfl, hwf1, hfr1, hrec1⟩
-    | Ok val =>
+    case' Ok val =>
       dsimp only at run ⊢
       obtain ⟨bEq, mid2, eqRun, run⟩ := body_bind_ok run
       obtain ⟨u2, pre2⟩ := body_prefix _ _ eqRun
@@ -1468,47 +1474,55 @@ finish_proof check_ctor_cb_false_poll_sim := by
               Sum.inr (r0, withTokenChecker tok₀ ck0, cl0, k0, k1, k2, k3)) ∧
         (match s4 with
           | Sum.inl _ => True
-          | Sum.inr (_, ck0, _, _, _, _, _) => ck0 = ck1) := by
+          | Sum.inr (_, ck0, _, _, _, _, _) => ck0 = ck1) := ?levelCheck
+      case' levelCheck =>
         by_cases hbEq : bEq = true
-        · rw [ite_eq_left hbEq]
+        case' pos =>
+          rw [ite_eq_left hbEq]
           have fin := (body_lift_ok ((body_dite_pos hbEq).symm.trans s4Run)).1
           cases Result.ok_injective fin
           exact ⟨rfl, trivial⟩
-        · rw [ite_eq_right hbEq]
+        case' neg =>
+          rw [ite_eq_right hbEq]
           replace s4Run := (body_dite_neg hbEq).symm.trans s4Run
           obtain ⟨b2, midA, leRun, s4Run⟩ := body_bind_ok s4Run
           obtain ⟨uA, preA⟩ := body_prefix _ _ leRun
           have hle := universe.Terms.level_le_src hwf1.termLevelsWF.base hleg2 leRun
           have hlegA := allReplies_suffix (preA ▸ hleg2)
           erw [hle, bind_ok]
-          by_cases hb2 : b2 = true
-          · rw [ite_eq_left hb2]
-            have fin := (body_lift_ok ((body_dite_pos hb2).symm.trans s4Run)).1
-            cases Result.ok_injective fin
-            exact ⟨rfl, trivial⟩
-          · rw [ite_eq_right hb2]
-            replace s4Run := (body_dite_neg hb2).symm.trans s4Run
-            obtain ⟨i2, hi2, s4Run⟩ := body_bind_lift_ok s4Run
-            obtain ⟨a1, ha1, s4Run⟩ := body_bind_lift_ok s4Run
-            have ha1' : env.Environment.impl.names ck1.en.env = Result.ok a1 := ha1
-            unfold env.Environment.impl.names at ha1'; cases Result.ok_injective ha1'
-            obtain ⟨i3, hi3, s4Run⟩ := body_bind_lift_ok s4Run
-            obtain ⟨a2, _, ixRun, s4Run⟩ := body_bind_ok s4Run
-            have hix := arena_index_transfer .ArcStr hwf1.namesWF.base hlegA ixRun
-            have fin := (body_lift_ok s4Run).1
-            obtain ⟨a3, ha3, fin⟩ := bind_eq_ok fin
-            obtain ⟨a4, ha4, fin⟩ := bind_eq_ok fin
-            obtain ⟨a5, ha5, fin⟩ := bind_eq_ok fin
-            obtain ⟨s5, hs5, fin⟩ := bind_eq_ok fin
-            obtain ⟨s6, hs6, fin⟩ := bind_eq_ok fin
-            obtain ⟨e2, he2, fin⟩ := bind_eq_ok fin
-            cases Result.ok_injective fin
-            refine ⟨?_, rfl⟩
-            rw [hi2, bind_ok]
-            erw [show env.Environment.impl.names (withTokenChecker tok₀ ck1).en.env = Result.ok ck1.en.env.names from rfl,
-              bind_ok, hi3, bind_ok, hix, bind_ok]
-            rw [ha3, bind_ok, ha4, bind_ok, ha5, bind_ok, hs5, bind_ok, hs6, bind_ok, he2, bind_ok]
-            rfl
+          clear * - tok₀ run s4Run b2 ck1 count c1 i s v i1 f s1 s2 v1 s3 b v2 hwf1 hlegA
+
+resume_proof check_ctor_cb_false_poll_sim := by
+    by_cases hb2 : b2 = true
+    · rw [ite_eq_left hb2]
+      have fin := (body_lift_ok ((body_dite_pos hb2).symm.trans s4Run)).1
+      cases Result.ok_injective fin
+      exact ⟨rfl, trivial⟩
+    · rw [ite_eq_right hb2]
+      replace s4Run := (body_dite_neg hb2).symm.trans s4Run
+      obtain ⟨i2, hi2, s4Run⟩ := body_bind_lift_ok s4Run
+      obtain ⟨a1, ha1, s4Run⟩ := body_bind_lift_ok s4Run
+      have ha1' : env.Environment.impl.names ck1.en.env = Result.ok a1 := ha1
+      unfold env.Environment.impl.names at ha1'; cases Result.ok_injective ha1'
+      obtain ⟨i3, hi3, s4Run⟩ := body_bind_lift_ok s4Run
+      obtain ⟨a2, _, ixRun, s4Run⟩ := body_bind_ok s4Run
+      have hix := arena_index_transfer .ArcStr hwf1.namesWF.base hlegA ixRun
+      have fin := (body_lift_ok s4Run).1
+      obtain ⟨a3, ha3, fin⟩ := bind_eq_ok fin
+      obtain ⟨a4, ha4, fin⟩ := bind_eq_ok fin
+      obtain ⟨a5, ha5, fin⟩ := bind_eq_ok fin
+      obtain ⟨s5, hs5, fin⟩ := bind_eq_ok fin
+      obtain ⟨s6, hs6, fin⟩ := bind_eq_ok fin
+      obtain ⟨e2, he2, fin⟩ := bind_eq_ok fin
+      cases Result.ok_injective fin
+      refine ⟨?_, rfl⟩
+      rw [hi2, bind_ok]
+      erw [show env.Environment.impl.names (withTokenChecker tok₀ ck1).en.env = Result.ok ck1.en.env.names from rfl,
+        bind_ok, hi3, bind_ok, hix, bind_ok]
+      rw [ha3, bind_ok, ha4, bind_ok, ha5, bind_ok, hs5, bind_ok, hs6, bind_ok, he2, bind_ok]
+      rfl
+
+finish_proof check_ctor_cb_false_poll_sim := by
       erw [hs4.1, bind_ok]
       cases s4 with
       | inr t0 =>
