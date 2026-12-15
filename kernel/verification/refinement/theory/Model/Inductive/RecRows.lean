@@ -9,11 +9,9 @@ Builds on `RecGen` (`genCtor_reads_spec`, `restoreExpr_reads_conv`, `auxTemplate
 and `RecSpec` (`recrHeadSpecWithPerm_wf`, `publicRule_beta_iota`) to establish:
 - Section 1: `pi_apps_typed_closed`, `ctorHeadSpec_wf_of_rfe`, `auxTemplate_reads_ctor`,
   `syn_ctor_avoidsPriv`, `genCtor_avoidsPriv`, and `restoreViewsT_unify`.
-- Section 2: Shared recursor-prefix builders (`restore_genP_ctx`, `restore_indices_ctx`,
-  `restore_major_term`, `restore_M_ctx`, `restore_ctor_fields_ctx`, `restore_minor_term`,
-  `restore_pre_ctx`).
-- Section 3: **G1 + G5 (`genRec_type_reads`)** and **G2 + G4 + G5 (`genRec_rules_reads`)**.
-- Section 4: **`blockOf_recursor_rowReadsT`** (`RowReadsT` for every installed recursor row).
+- Section 2: `TeleReads`, `restoreBindersT_decompose`, and the stage-to-public bridges
+  (`blockOf_stage_fields_ctxEquiv`, `blockOf_stage_targetIndex_defeq`,
+  `blockOf_stage_recField_inv_aux`, `blockOf_stage_recField_inv_prim`).
 -/
 
 @[expose] public section
@@ -2918,11 +2916,6 @@ theorem blockOf_stage_recField_inv_aux (P : Pred) (b : BlockDecl) (syn : BlockSy
   have hWkSub : E₁[pubCtx ++ stageRecTele] ⊢ (fun v => .var (Ren.liftN wkG recArity v)) ⊣
       ((I.params.map stepSig ++ teleTake (extMapCtx P b syn bev ev.Φ) g.val g.isLt.le) ++
         extMapCtx P b syn bev (ev.recTele k)) := by
-    have h1 := teleWFR_to_all (extMap_teleWF P b syn bev hlay hΔexp)
-    have hctx : extMapCtx P b syn bev (bev.fe.paramsUp (b.types.length + syn.registry.length) ++ teleTake ev.Φ g.val g.isLt.le) =
-        I.params.map stepSig ++ teleTake (extMapCtx P b syn bev ev.Φ) g.val g.isLt.le :=
-      extMapCtx_paramsUp_teleTake_rr P b syn bev ev.Φ g.val g.isLt.le
-    rw [hctx] at h1
     have hlift := substWF_liftN_rr hWkBase (by rw [ctx_substN_vars_rr]; exact hBlockWF)
     rw [ctx_substN_vars_rr] at hlift
     rwa [Subst.liftN_vars] at hlift
