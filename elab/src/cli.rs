@@ -2184,6 +2184,10 @@ fn byte_pos_to_line_col(source: &str, pos: usize) -> (usize, usize) {
     (line, col)
 }
 
+/// Sentinel target spec for `LakeOptions meta` to load root workspace metadata (`rootLeanOptions`,
+/// `rootLeanArgs`, `rootServerOptions`, `moreGlobalServerArgs`) without scanning default targets.
+const NO_TARGETS_SPEC: &str = "--no-targets";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LeanInvocationMode {
     /// `leap lean` / `lake lean`: match stock `lake lean` (Lake `--setup` options + CLI `-D`).
@@ -2209,19 +2213,28 @@ fn build_standalone_file(
     cfg: BuildCfg,
     defines: &[(String, String)],
     mode: LeanInvocationMode,
+    root_lean_options: Option<&serde_json::value::RawValue>,
+    root_lean_args: &[String],
 ) -> i32 {
     let temp = TempDir::new("leap-lean");
     let module_name = cli_standalone_module_name(file_abs, &[]);
+    let settings = root_lean_options
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| serde_json::value::RawValue::from_string("[]".to_owned()).expect("empty settings"));
     let mut module = crate::build::plan::Module {
         name: module_name.clone(),
         file: file_abs.to_path_buf(),
         package: None,
         module: is_module,
         imports: imports.to_vec(),
-        settings: serde_json::value::RawValue::from_string("[]".to_owned()).expect("empty settings"),
+        settings,
         precompile: false,
         warnings: Vec::new(),
         olean: None,
+        lean_args: root_lean_args.to_vec(),
+        weak_lean_args: Vec::new(),
+        server_options: None,
+        skip_stock_olean: false,
         cli_defines: Vec::new(),
         raw_lean: false,
     };
@@ -2236,6 +2249,10 @@ fn build_standalone_file(
         leap_only: cfg.no_olean,
         olean_only: cfg.olean_only,
         native_files: None,
+        root_lean_options: None,
+        root_lean_args: Vec::new(),
+        more_global_server_args: Vec::new(),
+        root_server_options: None,
     };
     let plan_path = temp.path().join("plan.json");
     let json = serde_json::to_string(&plan).expect("serialize standalone plan");
@@ -2353,23 +2370,31 @@ fn run_leap_lean(
         check_lean_toolchain(&ws_abs);
         let ws = Workspace::new(ws_abs.clone());
         let mut announced_resolving = false;
+        let mut cached_default_plan: Option<Plan> = None;
         if file_in_ws.starts_with(&ws_abs) || file_canon.starts_with(&ws_abs) {
             // Only hit the cached default plan on an exact lexical match; never fall back to canonical
             // matching here, or a non-default library file symlinked to a default library's target would be hijacked.
-            if let Some(mut plan) = ws.try_cached_plan(&[], cfg)
-                && let Some((target_name, target_is_root)) = plan
+            if let Some(mut plan) = ws.try_cached_plan(&[], cfg) {
+                if let Some((target_name, target_is_root)) = plan
                     .modules
                     .iter()
                     .find(|m| m.file == file_in_ws)
                     .map(|m| (m.name.clone(), m.package == plan.root))
-            {
-                let keep_external_deps = !is_ad_hoc || target_is_root;
-                restrict_plan_to_module(&mut plan, &target_name, keep_external_deps);
-                if let Some(target_mod) = plan.modules.iter_mut().find(|m| m.name == target_name) {
-                    apply_lean_invocation(target_mod, mode, defines);
+                {
+                    let stripped_weak = if mode == LeanInvocationMode::LakeSetup {
+                        plan.strip_target_weak_lean_args(&target_name)
+                    } else {
+                        false
+                    };
+                    let keep_external_deps = (!is_ad_hoc && !stripped_weak) || target_is_root;
+                    restrict_plan_to_module(&mut plan, &target_name, keep_external_deps);
+                    if let Some(target_mod) = plan.modules.iter_mut().find(|m| m.name == target_name) {
+                        apply_lean_invocation(target_mod, mode, defines);
+                    }
+                    log_progress(cfg, "Using cached workspace plan.");
+                    return if ws.build(&plan, std::slice::from_ref(&target_name), cfg, update_set && !stripped_weak) { 1 } else { 0 };
                 }
-                log_progress(cfg, "Using cached workspace plan.");
-                return if ws.build(&plan, std::slice::from_ref(&target_name), cfg, update_set) { 1 } else { 0 };
+                cached_default_plan = Some(plan);
             }
             // Resolve by the workspace-rebased lexical path so `LakeOptions` resolves default/non-default libraries,
             // nontrivial `srcDir`, and individual symlinked `.lean` files to their own lexical module.
@@ -2377,12 +2402,17 @@ fn run_leap_lean(
             match ws.try_plan_inner(std::slice::from_ref(&file_spec), cfg, &mut announced_resolving) {
                 Ok(mut plan) => {
                     let modules = plan_modules(&plan);
+                    let stripped_weak = if mode == LeanInvocationMode::LakeSetup {
+                        modules.iter().fold(false, |acc, m| plan.strip_target_weak_lean_args(m) || acc)
+                    } else {
+                        false
+                    };
                     for m in &mut plan.modules {
                         if modules.iter().any(|name| name == &m.name) {
                             apply_lean_invocation(m, mode, defines);
                         }
                     }
-                    return if ws.build(&plan, &modules, cfg, update_set) { 1 } else { 0 };
+                    return if ws.build(&plan, &modules, cfg, update_set && !stripped_weak) { 1 } else { 0 };
                 }
                 Err(PlanError::UnknownTarget) => {
                     // Standalone scratch file (or file outside declared library roots): build against workspace imports below.
@@ -2410,20 +2440,49 @@ fn run_leap_lean(
             imports.iter().map(|i| i.module.clone()).filter(|m| !base_names.contains(m.as_str())).collect()
         };
         if ws_imports.is_empty() {
-            return build_standalone_file(&ws.base, &file_in_ws, &ws.dir, is_module, &imports, cfg, defines, mode);
+            if mode == LeanInvocationMode::RawLean {
+                return build_standalone_file(&ws.base, &file_in_ws, &ws.dir, is_module, &imports, cfg, defines, mode, None, &[]);
+            }
+            // Match stock `Lake/Build/Module.lean:1736-1738` (`prepareLeanCommand` for files outside declared libs):
+            // pass `ws.leanOptions` (`root.leanOptions`) and `ws.leanArgs` (`root.moreLeanArgs`), excluding
+            // `weakLeanArgs` and server-only options.
+            let root_plan = cached_default_plan
+                .or_else(|| ws.try_cached_plan(&[], cfg))
+                .unwrap_or_else(|| ws.plan_with_state(&[String::from(NO_TARGETS_SPEC)], cfg, &mut announced_resolving));
+            return build_standalone_file(
+                &ws.base,
+                &file_in_ws,
+                &ws.dir,
+                is_module,
+                &imports,
+                cfg,
+                defines,
+                mode,
+                root_plan.root_lean_options.as_deref(),
+                &root_plan.root_lean_args,
+            );
         }
         let mut plan = ws.plan_with_state(&ws_imports, cfg, &mut announced_resolving);
         let synth_name = cli_standalone_module_name(&file_in_ws, &plan.modules);
+        let settings = plan
+            .root_lean_options
+            .clone()
+            .unwrap_or_else(|| serde_json::value::RawValue::from_string("[]".to_owned()).expect("empty settings"));
+        let lean_args = plan.root_lean_args.clone();
         let mut synth_mod = crate::build::plan::Module {
             name: synth_name.clone(),
             file: file_in_ws,
             package: plan.root.clone(),
             module: is_module,
             imports,
-            settings: serde_json::value::RawValue::from_string("[]".to_owned()).expect("empty settings"),
+            settings,
             precompile: false,
             warnings: Vec::new(),
             olean: None,
+            lean_args,
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
             cli_defines: Vec::new(),
             raw_lean: false,
         };
@@ -2454,7 +2513,7 @@ fn run_leap_lean(
             workspace.display()
         ));
     }
-    build_standalone_file(&base, &file_lex, &ws_lex, is_module, &imports, cfg, defines, mode)
+    build_standalone_file(&base, &file_lex, &ws_lex, is_module, &imports, cfg, defines, mode, None, &[])
 }
 
 enum PlanError {
@@ -2701,9 +2760,12 @@ impl Workspace {
         self.cached_plan.set(cached.is_some());
         *self.inline_natives.borrow_mut() = None;
         *self.plan_entry.borrow_mut() = cached.is_some().then(|| entry.clone());
+        let is_no_targets = targets == [NO_TARGETS_SPEC];
         if let Some(plan) = cached {
             // Write-only diagnostic snapshot for external scripts (`plan-cache.sh`, `mathlib-cold.sh`); never read back.
-            if let Ok(json) = serde_json::to_vec(&plan) {
+            if !is_no_targets
+                && let Ok(json) = serde_json::to_vec(&plan)
+            {
                 let _ = write_atomic(&diag_plan_path, &json);
             }
             if !*announced_resolving {
@@ -2716,8 +2778,8 @@ impl Workspace {
             *announced_resolving = true;
         }
         let run_tag = unique_suffix();
-        // Under `--olean-only`, never prepare a native sysroot or trigger inline native builds in `LakeOptions meta`.
-        let (natives_sysroot_arg, natives_out_opt) = if cfg.olean_only {
+        // Under `--olean-only` or `--no-targets`, never prepare a native sysroot or trigger inline native builds in `LakeOptions meta`.
+        let (natives_sysroot_arg, natives_out_opt) = if cfg.olean_only || is_no_targets {
             (String::new(), None)
         } else {
             let (sysroot, _) = self.prepare_lake_sysroot(&leap);
@@ -2784,7 +2846,9 @@ impl Workspace {
                         });
                     let _ = std::fs::remove_file(&meta_out);
                     if let Ok((ref plan, ref json, _)) = res {
-                        let _ = write_atomic(&diag_plan_path, json);
+                        if !is_no_targets {
+                            let _ = write_atomic(&diag_plan_path, json);
+                        }
                         if let Some(mut pipe) = stdin.take() {
                             if !cfg.olean_only && !plan.natives.is_empty() {
                                 if !again {
@@ -3167,7 +3231,7 @@ impl Workspace {
             Default::default()
         } else {
             // Never convert a prebuilt stock `.olean` for a module with ad-hoc CLI overrides
-            // (`rawLean` or `-D`): stock's `.olean` was built under Lake's defaults and would bypass them.
+            // (`rawLean`, `-D`, or stripped `weakLeanArgs`): stock's `.olean` was built under Lake's defaults and would bypass them.
             let eligible: Vec<_> = modules.iter().copied().filter(|m| !m.is_ad_hoc_override()).collect();
             self.stock_oleans(&eligible, cached)
         };
@@ -6131,7 +6195,6 @@ pub(crate) fn resolve_lsp_document_with_progress(
     };
 
     crate::build::lsp_env::lsp_phase("setup: workspace plan");
-    let settings_map = plan.settings();
     let plan_mod = plan
         .modules
         .iter()
@@ -6149,9 +6212,12 @@ pub(crate) fn resolve_lsp_document_with_progress(
         .map(|m| m.name.clone())
         .or(rel_mod)
         .unwrap_or_else(|| standalone_module_name(&file_path));
-    let module_settings = settings_map
-        .get(&module_name)
-        .map(|raw| raw.get().to_owned());
+    let module_settings = if plan_mod.is_some() {
+        plan.server_settings(&module_name)
+    } else {
+        plan.external_server_settings()
+    }
+    .map(|raw| raw.get().to_owned());
     let precompiled: Vec<String> = plan
         .modules
         .iter()
@@ -7103,6 +7169,10 @@ mod tests {
             precompile: false,
             warnings: Vec::new(),
             olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
             cli_defines: Vec::new(),
             raw_lean: false,
         };
@@ -7121,6 +7191,10 @@ mod tests {
             olean_only: false,
             custom_targets: Vec::new(),
             native_files: None,
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
+            more_global_server_args: Vec::new(),
+            root_server_options: None,
         };
         super::restrict_plan_to_module(&mut plan, "Foo.Basic", true);
         let names: Vec<&str> = plan.modules.iter().map(|m| m.name.as_str()).collect();
@@ -7154,6 +7228,10 @@ mod tests {
             olean_only: false,
             custom_targets: Vec::new(),
             native_files: None,
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
+            more_global_server_args: Vec::new(),
+            root_server_options: None,
         };
         assert_eq!(super::find_cached_exe_target(&plan, "cli-test"), Some(&exe));
         assert_eq!(super::find_cached_exe_target(&plan, "«cli-test»"), Some(&exe));
@@ -7178,6 +7256,10 @@ mod tests {
             precompile: false,
             warnings: Vec::new(),
             olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
             cli_defines: Vec::new(),
             raw_lean: false,
         };
@@ -7245,6 +7327,10 @@ mod tests {
             precompile: false,
             warnings: Vec::new(),
             olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
             cli_defines: Vec::new(),
             raw_lean: false,
         };
@@ -7363,6 +7449,10 @@ mod tests {
             precompile: false,
             warnings: Vec::new(),
             olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
             cli_defines: Vec::new(),
             raw_lean: false,
         };
@@ -7396,6 +7486,10 @@ mod tests {
             leap_only: false,
             olean_only: false,
             custom_targets: Vec::new(),
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
+            more_global_server_args: Vec::new(),
+            root_server_options: None,
         };
         let plan_override = super::Plan {
             root: Some("app".into()),
@@ -7407,6 +7501,10 @@ mod tests {
             leap_only: false,
             olean_only: false,
             custom_targets: Vec::new(),
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
+            more_global_server_args: Vec::new(),
+            root_server_options: None,
         };
 
         // Plan::dependencies() excludes the overridden external module and any external module importing it.
@@ -7444,21 +7542,33 @@ mod tests {
             precompile: true,
             warnings: vec!["warning: lake setup warning".into()],
             olean: None,
+            lean_args: vec!["-Dpp.all=true".into()],
+            weak_lean_args: vec!["-Dpp.explicit=true".into()],
+            server_options: Some(serde_json::value::RawValue::from_string(r#"[{"name":"pp.raw","value":true,"frontend":true}]"#.into()).unwrap()),
+            skip_stock_olean: false,
             cli_defines: Vec::new(),
             raw_lean: false,
         };
         let strict_settings = r#"[{"name":"maxHeartbeats","value":20000,"frontend":true},{"name":"warningAsError","value":true,"frontend":true}]"#;
 
-        // 1. Empty Lake settings + no `-D`: rawLean still produces a disjoint cache key from LakeSetup.
-        let root_default = mk_mod("Root", "app", &["Dep.Mid"], "[]");
+        // 1. Empty Lake settings + no `-D`: rawLean still produces a disjoint cache key from LakeSetup
+        //    and clears Lake lean_args/weak_lean_args/server_options.
+        let mut root_default = mk_mod("Root", "app", &["Dep.Mid"], "[]");
+        root_default.lean_args.clear();
+        root_default.weak_lean_args.clear();
+        root_default.server_options = None;
         let mut root_raw_empty = mk_mod("Root", "app", &["Dep.Mid"], "[]");
         crate::build::plan::apply_raw_lean(&mut root_raw_empty, &[]);
         assert!(root_raw_empty.raw_lean);
+        assert!(root_raw_empty.skip_stock_olean);
         assert!(root_raw_empty.is_ad_hoc_override());
         assert_eq!(root_raw_empty.package.as_deref(), Some("app"));
         assert_eq!(root_raw_empty.settings.get(), "[]");
         assert!(!root_raw_empty.precompile);
         assert!(root_raw_empty.warnings.is_empty());
+        assert!(root_raw_empty.lean_args.is_empty());
+        assert!(root_raw_empty.weak_lean_args.is_empty());
+        assert!(root_raw_empty.server_options.is_none());
 
         let plan_empty_def = super::Plan {
             root: Some("app".into()),
@@ -7470,6 +7580,10 @@ mod tests {
             leap_only: false,
             olean_only: false,
             custom_targets: Vec::new(),
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
+            more_global_server_args: Vec::new(),
+            root_server_options: None,
         };
         let plan_empty_raw = super::Plan {
             root: Some("app".into()),
@@ -7481,6 +7595,10 @@ mod tests {
             leap_only: false,
             olean_only: false,
             custom_targets: Vec::new(),
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
+            more_global_server_args: Vec::new(),
+            root_server_options: None,
         };
         let sd = plan_empty_def.settings();
         let sr = plan_empty_raw.settings();
@@ -7518,6 +7636,10 @@ mod tests {
             leap_only: false,
             olean_only: false,
             custom_targets: Vec::new(),
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
+            more_global_server_args: Vec::new(),
+            root_server_options: None,
         };
         let deps: Vec<&str> = plan_dep_raw.dependencies().iter().map(|m| m.name.as_str()).collect();
         assert_eq!(deps, vec!["Dep.Base"]);

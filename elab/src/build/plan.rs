@@ -33,6 +33,18 @@ pub struct Plan {
     /// absent or stale.
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "nativeFiles")]
     pub native_files: Option<Vec<NativeFile>>,
+    /// Lake's `ws.leanOptions` (`ws.root.leanOptions`) for files outside declared libraries (`lake lean`).
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "rootLeanOptions")]
+    pub root_lean_options: Option<Box<RawValue>>,
+    /// Lake's `ws.leanArgs` (`ws.root.moreLeanArgs`) for files outside declared libraries (`lake lean`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "rootLeanArgs")]
+    pub root_lean_args: Vec<String>,
+    /// Lake's `ws.root.moreGlobalServerArgs` (passed by `lake serve` to `lean --server`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "moreGlobalServerArgs")]
+    pub more_global_server_args: Vec<String>,
+    /// Lake's `ws.serverOptions` (`ws.root.moreServerOptions`) for files outside declared libs.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "rootServerOptions")]
+    pub root_server_options: Option<Box<RawValue>>,
 }
 
 /// One library's linked native inputs, persisted in `.lake/leap/natives.json` and embedded in a build's plan.
@@ -146,6 +158,20 @@ pub struct Module {
     /// (`cli`'s stock check) unless the build uses leap's own artifacts alone.
     #[serde(default)]
     pub olean: Option<PathBuf>,
+    /// Lake's `mod.leanArgs` (`buildType.leanArgs ++ pkg.moreLeanArgs ++ lib.moreLeanArgs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "leanArgs")]
+    pub lean_args: Vec<String>,
+    /// Lake's `mod.weakLeanArgs` (`pkg.weakLeanArgs ++ lib.weakLeanArgs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "weakLeanArgs")]
+    pub weak_lean_args: Vec<String>,
+    /// Lake's `mod.serverOptions` (`leanOptions ++ moreServerOptions`) when distinct from `settings`.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "serverOptions")]
+    pub server_options: Option<Box<RawValue>>,
+    /// Set on the target module of `leap lean` when `weakLeanArgs` `-D`s were stripped to match stock `lake lean`
+    /// (`prepareLeanCommand` passes `mod.leanArgs` only), or on `rawLean` invocations: prevents reusing a
+    /// `weakLeanArgs`-built / default stock `.olean` or polluting `dependency_set`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not", rename = "skipStockOlean")]
+    pub skip_stock_olean: bool,
     /// Raw CLI `-D name=value` overrides passed to `leap lean` / `lake env lean` / `lean` for this module,
     /// in command-line order. Kept empty on normal plans; when non-empty, every entry is validated against
     /// Lean's option registry and hashed into [`Plan::settings`] so default and overridden cache keys stay disjoint.
@@ -162,10 +188,10 @@ fn is_false(b: &bool) -> bool {
 }
 
 impl Module {
-    /// Whether this module has an ad-hoc CLI invocation override (`rawLean` or `-D`) that must stay
-    /// isolated from default workspace builds, stock `.olean` reuse, and shared dependency sets.
+    /// Whether this module has an ad-hoc CLI invocation override (`rawLean`, `-D`, or stripped `weakLeanArgs`)
+    /// that must stay isolated from default workspace builds, stock `.olean` reuse, and shared dependency sets.
     pub fn is_ad_hoc_override(&self) -> bool {
-        self.raw_lean || !self.cli_defines.is_empty()
+        self.raw_lean || !self.cli_defines.is_empty() || self.skip_stock_olean
     }
 }
 
@@ -441,13 +467,14 @@ impl Plan {
     }
 
     /// Each module's Lake settings, as the meta layer reads a module's (`lean_meta::begin_module`): its options, its
-    /// package and whether Lake precompiles it; in the heartbeat report's synchronous pass ([`synchronous`]) the root
-    /// package's with `Elab.async` false.
+    /// package, whether Lake precompiles it, and any `-D` defines extracted from `mod.weakLeanArgs ++ mod.leanArgs`
+    /// (`Lake/Build/Module.lean:1107`); in the heartbeat report's synchronous pass ([`synchronous`]) the root package's
+    /// with `Elab.async` false.
     pub fn settings(&self) -> std::collections::HashMap<String, Box<RawValue>> {
         let sync = synchronous_pass();
         self.modules.iter().map(|m| {
             let row = if m.raw_lean {
-                if m.cli_defines.is_empty() {
+                let val = if m.cli_defines.is_empty() {
                     serde_json::json!({
                         "settings": [],
                         "package": serde_json::Value::Null,
@@ -462,20 +489,214 @@ impl Plan {
                         "rawLean": true,
                         "cliDefines": &m.cli_defines,
                     })
-                }
-            } else if m.cli_defines.is_empty() {
-                serde_json::json!({"settings": &m.settings, "package": &m.package, "precompile": m.precompile})
+                };
+                RawValue::from_string(val.to_string()).expect("a module's settings")
             } else {
-                serde_json::json!({
-                    "settings": &m.settings,
-                    "package": &m.package,
-                    "precompile": m.precompile,
-                    "cliDefines": &m.cli_defines,
-                })
+                let defines = if m.weak_lean_args.is_empty() && m.lean_args.is_empty() {
+                    Ok(m.cli_defines.clone())
+                } else {
+                    let mut combined = Vec::with_capacity(m.weak_lean_args.len() + m.lean_args.len());
+                    combined.extend_from_slice(&m.weak_lean_args);
+                    combined.extend_from_slice(&m.lean_args);
+                    extract_lean_arg_defines(&combined, true).map(|mut defs| {
+                        defs.extend(m.cli_defines.iter().cloned());
+                        defs
+                    })
+                };
+                settings_row_json(&m.settings, m.package.as_deref(), m.precompile, defines)
             };
-            let row = RawValue::from_string(row.to_string()).expect("a module's settings");
             (m.name.clone(), if sync && !m.raw_lean && m.package == self.root { synchronous(Some(&row)) } else { row })
         }).collect()
+    }
+
+    /// Effective language-server settings for a declared module (`setupEditedModule` + `Lake/CLI/Serve.lean:95`):
+    /// `mod.serverOptions` (`leanOptions ++ moreServerOptions`) merged over `ws.root.moreGlobalServerArgs` `-D`s,
+    /// without `mod.leanArgs` or `mod.weakLeanArgs`.
+    pub fn server_settings(&self, module: &str) -> Option<Box<RawValue>> {
+        let m = self.modules.iter().find(|m| m.name == module)?;
+        let opts = m.server_options.as_deref().unwrap_or(&m.settings);
+        let defines = extract_lean_arg_defines(&self.more_global_server_args, false);
+        Some(settings_row_json(opts, m.package.as_deref(), m.precompile, defines))
+    }
+
+    /// Effective language-server settings for a workspace file outside declared libraries (`setupExternalModule` +
+    /// `Lake/CLI/Serve.lean:95`): `ws.serverOptions` merged over `ws.root.moreGlobalServerArgs` `-D`s.
+    pub fn external_server_settings(&self) -> Option<Box<RawValue>> {
+        let defines = extract_lean_arg_defines(&self.more_global_server_args, false);
+        let has_defines = !matches!(&defines, Ok(v) if v.is_empty());
+        let has_opts = self.root_server_options.as_deref().is_some_and(|raw| raw.get() != "[]");
+        if !has_defines && !has_opts {
+            return None;
+        }
+        let empty = RawValue::from_string("[]".to_owned()).expect("empty JSON array");
+        let opts = self.root_server_options.as_deref().unwrap_or(&empty);
+        Some(settings_row_json(opts, None, false, defines))
+    }
+
+    /// Match stock `lake lean` (`Lake/Build/Module.lean:1733`, `prepareLeanCommand`) for the target module: pass
+    /// `mod.leanArgs` without `mod.weakLeanArgs` (while keeping `weakLeanArgs` on imported dependencies).
+    /// Returns `true` iff `weakLeanArgs` contained `-D` options (or a malformed `-D`), in which case `skip_stock_olean`
+    /// is also set on the target module so it is elaborated cleanly rather than reusing a `weakLeanArgs` `.olean`.
+    pub fn strip_target_weak_lean_args(&mut self, module: &str) -> bool {
+        let Some(m) = self.modules.iter_mut().find(|m| m.name == module) else {
+            return false;
+        };
+        if m.weak_lean_args.is_empty() {
+            return false;
+        }
+        let had_defines = !matches!(extract_lean_arg_defines(&m.weak_lean_args, true), Ok(ref v) if v.is_empty());
+        m.weak_lean_args.clear();
+        if had_defines {
+            m.skip_stock_olean = true;
+        }
+        had_defines
+    }
+}
+
+/// Extract `-D name=value` defines from a Lean CLI argv list (`moreLeanArgs`, `weakLeanArgs`, `moreGlobalServerArgs`)
+/// following Lean 4.36's `getopt_long` flag arities (`Lean/Shell.lean`):
+/// - Handles `-Dname=val`, `-D` + `name=val`, and clustered short options like `-qDname=val`.
+/// - Skips required arguments of other Lean flags (`-R`, `-o`, `-j`, `--root`, etc.) so `-R -Dfoo=bar` is not misparsed.
+/// - Stops scanning at `--`.
+/// - Reports stock's `"invalid -D parameter, argument must contain '='"` on `-D` without `=` (and on a trailing `-D`
+///   when `trailing_missing_eq` is true, as `compileLeanModule` / `prepareLeanCommand` follow `args` with `<leanFile>`;
+///   or `"argument missing for option '-D'"` when `trailing_missing_eq` is false, as in `lake serve`).
+pub fn extract_lean_arg_defines(args: &[String], trailing_missing_eq: bool) -> Result<Vec<(String, String)>, String> {
+    const MISSING_EQ: &str = "invalid -D parameter, argument must contain '='";
+    const MISSING_ARG: &str = "argument missing for option '-D'";
+    fn takes_long_arg(flag: &str) -> bool {
+        matches!(
+            flag,
+            "--root"
+                | "--o"
+                | "--i"
+                | "--c"
+                | "--bc"
+                | "--trust"
+                | "--memory"
+                | "--timeout"
+                | "--threads"
+                | "--tstack"
+                | "--plugin"
+                | "--load-dynlib"
+                | "--setup"
+                | "--error"
+                | "--debug"
+                | "--incr-save"
+                | "--incr-load"
+                | "--incr-header-save"
+        )
+    }
+    fn is_no_arg_short(c: char) -> bool {
+        matches!(c, 'h' | 'v' | 'V' | 'g' | 'q' | 'd' | 'O' | 'N' | 'J' | 'a' | 'x' | 'L' | 'S' | 'W' | 'P' | 'e')
+    }
+    fn is_other_arg_short(c: char) -> bool {
+        matches!(c, 'R' | 'o' | 'i' | 'c' | 'b' | 't' | 'M' | 'T' | 'j' | 's' | 'p' | 'l' | 'u' | 'E' | 'B' | 'Y' | 'Z' | 'H')
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--" {
+            break;
+        }
+        if let Some(rest) = arg.strip_prefix("--") {
+            if !rest.contains('=') && takes_long_arg(arg) {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(shorts) = arg.strip_prefix('-')
+            && !shorts.is_empty()
+        {
+            let mut chars = shorts.char_indices();
+            while let Some((pos, c)) = chars.next() {
+                if c == 'D' {
+                    let tail = &shorts[pos + c.len_utf8()..];
+                    let raw = if !tail.is_empty() {
+                        tail
+                    } else if i + 1 < args.len() {
+                        i += 1;
+                        args[i].as_str()
+                    } else {
+                        return Err(if trailing_missing_eq { MISSING_EQ } else { MISSING_ARG }.to_owned());
+                    };
+                    let Some((name, value)) = raw.split_once('=') else {
+                        return Err(MISSING_EQ.to_owned());
+                    };
+                    out.push((name.to_owned(), value.to_owned()));
+                    break;
+                } else if is_other_arg_short(c) {
+                    let tail = &shorts[pos + c.len_utf8()..];
+                    if tail.is_empty() {
+                        i += 1;
+                    }
+                    break;
+                } else if !is_no_arg_short(c) {
+                    break;
+                }
+            }
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+fn settings_row_json(
+    settings: &RawValue,
+    package: Option<&str>,
+    precompile: bool,
+    defines: Result<Vec<(String, String)>, String>,
+) -> Box<RawValue> {
+    let row = match defines {
+        Ok(defs) if defs.is_empty() => serde_json::json!({
+            "settings": settings,
+            "package": package,
+            "precompile": precompile,
+        }),
+        Ok(defs) => serde_json::json!({
+            "settings": settings,
+            "package": package,
+            "precompile": precompile,
+            "cliDefines": defs,
+        }),
+        Err(err) => serde_json::json!({
+            "settings": settings,
+            "package": package,
+            "precompile": precompile,
+            "cliDefineError": err,
+        }),
+    };
+    RawValue::from_string(row.to_string()).expect("a module's settings")
+}
+
+/// Normalize a `LakeOptions options` JSON row (used by `build::options::resolve`) by folding its `weakLeanArgs` and
+/// `leanArgs` `-D` entries into `cliDefines` / `cliDefineError`, matching [`Plan::settings`].
+pub(crate) fn apply_lake_args_to_options_row(row: &mut serde_json::Value) {
+    let Some(obj) = row.as_object_mut() else { return };
+    let weak: Vec<String> = obj
+        .remove("weakLeanArgs")
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    let lean: Vec<String> = obj
+        .remove("leanArgs")
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    if weak.is_empty() && lean.is_empty() {
+        return;
+    }
+    let mut combined = Vec::with_capacity(weak.len() + lean.len());
+    combined.extend(weak);
+    combined.extend(lean);
+    match extract_lean_arg_defines(&combined, true) {
+        Ok(defs) if defs.is_empty() => {}
+        Ok(defs) => {
+            obj.insert("cliDefines".into(), serde_json::json!(defs));
+        }
+        Err(err) => {
+            obj.insert("cliDefineError".into(), serde_json::json!(err));
+        }
     }
 }
 
@@ -498,6 +719,10 @@ pub fn apply_raw_lean(module: &mut Module, defines: &[(String, String)]) {
     module.settings = RawValue::from_string("[]".to_owned()).expect("empty settings");
     module.precompile = false;
     module.warnings.clear();
+    module.lean_args.clear();
+    module.weak_lean_args.clear();
+    module.server_options = None;
+    module.skip_stock_olean = true;
     module.cli_defines = defines.to_vec();
 }
 
@@ -773,6 +998,14 @@ pub struct WorkspaceMeta {
     pub env: Vec<(String, Option<String>)>,
     #[serde(default)]
     pub custom_targets: Vec<CustomTarget>,
+    #[serde(default)]
+    pub root_lean_options: Option<Box<RawValue>>,
+    #[serde(default)]
+    pub root_lean_args: Vec<String>,
+    #[serde(default)]
+    pub more_global_server_args: Vec<String>,
+    #[serde(default)]
+    pub root_server_options: Option<Box<RawValue>>,
 }
 
 /// Metadata for a target or root module resolved directly by Lake (`resolveTargets` / `rootModules`), covering both
@@ -789,6 +1022,12 @@ pub struct SeedModuleMeta {
     pub pkg_pretty_name: String,
     pub lib_name: String,
     pub settings: Box<RawValue>,
+    #[serde(default)]
+    pub lean_args: Vec<String>,
+    #[serde(default)]
+    pub weak_lean_args: Vec<String>,
+    #[serde(default)]
+    pub server_options: Option<Box<RawValue>>,
     pub precompile: bool,
     pub allow_non_modules: bool,
     pub requires_module_system: bool,
@@ -809,6 +1048,12 @@ pub struct LibMeta {
     pub roots: Vec<String>,
     pub globs: Vec<GlobMeta>,
     pub settings: Box<RawValue>,
+    #[serde(default)]
+    pub lean_args: Vec<String>,
+    #[serde(default)]
+    pub weak_lean_args: Vec<String>,
+    #[serde(default)]
+    pub server_options: Option<Box<RawValue>>,
     pub precompile: bool,
     pub allow_non_modules: bool,
     pub requires_module_system: bool,
@@ -1143,17 +1388,39 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
             None => return Err(format!("missing header scan for {name}")),
         };
 
-        let (pkg_id, pkg_key_name, rel_file, settings, precompile, allow_non_modules) = match mref {
+        let (pkg_id, pkg_key_name, rel_file, settings, lean_args, weak_lean_args, server_options, precompile, allow_non_modules) = match mref {
             ModRef::Seed(i) => {
                 let s = &meta.seed_modules[i];
-                (s.pkg_id.clone(), s.pkg_key_name.as_str(), s.rel_file.clone(), s.settings.clone(), s.precompile, s.allow_non_modules)
+                let server_options = s.server_options.as_ref().filter(|so| so.get() != s.settings.get()).cloned();
+                (
+                    s.pkg_id.clone(),
+                    s.pkg_key_name.as_str(),
+                    s.rel_file.clone(),
+                    s.settings.clone(),
+                    s.lean_args.clone(),
+                    s.weak_lean_args.clone(),
+                    server_options,
+                    s.precompile,
+                    s.allow_non_modules,
+                )
             }
             ModRef::Lib(i) => {
                 let lib = &meta.libs[i];
                 let parts = split_lean_name(name);
                 let lean_file = mod_to_file_path(&lib.src_dir, &parts);
                 let rel_file = rel_path_from(&lib.pkg_dir, &lean_file);
-                (lib.pkg_id.clone(), lib.pkg_key_name.as_str(), rel_file, lib.settings.clone(), lib.precompile, lib.allow_non_modules)
+                let server_options = lib.server_options.as_ref().filter(|so| so.get() != lib.settings.get()).cloned();
+                (
+                    lib.pkg_id.clone(),
+                    lib.pkg_key_name.as_str(),
+                    rel_file,
+                    lib.settings.clone(),
+                    lib.lean_args.clone(),
+                    lib.weak_lean_args.clone(),
+                    server_options,
+                    lib.precompile,
+                    lib.allow_non_modules,
+                )
             }
         };
 
@@ -1188,6 +1455,10 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
             precompile,
             warnings,
             olean: None,
+            lean_args,
+            weak_lean_args,
+            server_options,
+            skip_stock_olean: false,
             cli_defines: Vec::new(),
             raw_lean: false,
         });
@@ -1243,6 +1514,10 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
         olean_only: false,
         custom_targets: meta.custom_targets,
         native_files: None,
+        root_lean_options: meta.root_lean_options.filter(|o| o.get() != "[]"),
+        root_lean_args: meta.root_lean_args,
+        more_global_server_args: meta.more_global_server_args,
+        root_server_options: meta.root_server_options.filter(|so| so.get() != "[]"),
     };
     Ok((plan, read_files))
 }
@@ -1524,6 +1799,10 @@ mod tests {
             precompile,
             warnings: Vec::new(),
             olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
             cli_defines: Vec::new(),
             raw_lean: false,
         };
@@ -1549,6 +1828,10 @@ mod tests {
             olean_only: true,
             custom_targets: Vec::new(),
             native_files: None,
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
+            more_global_server_args: Vec::new(),
+            root_server_options: None,
         };
         let r_unv = plan.resolve_natives_for_run(&plan_path);
         assert!(r_unv.files.is_empty());
@@ -1656,6 +1939,10 @@ mod tests {
             precompile: false,
             warnings: Vec::new(),
             olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
             cli_defines: Vec::new(),
             raw_lean: false,
         };
@@ -1691,6 +1978,10 @@ mod tests {
             leap_only: false,
             olean_only: false,
             native_files: None,
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
+            more_global_server_args: Vec::new(),
+            root_server_options: None,
         };
         let rows = vec![mk_row("Base", "h_base_1"), mk_row("Left", "h_left_1"), mk_row("Right", "h_right_1")];
         let mut verified: rustc_hash::FxHashSet<(String, String)> = Default::default();
@@ -1744,6 +2035,10 @@ mod tests {
             leap_only: false,
             olean_only: false,
             native_files: None,
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
+            more_global_server_args: Vec::new(),
+            root_server_options: None,
         };
         let mut big_ver = rustc_hash::FxHashSet::default();
         big_ver.insert(("r".into(), "N0".into()));
@@ -1755,5 +2050,198 @@ mod tests {
         assert_eq!(big_fp["N0"], big_fp["N1999"]);
         assert!(!big_fp.contains_key("P0"));
         assert!(!big_fp.contains_key("P999"));
+    }
+
+    #[test]
+    fn extract_lean_arg_defines_and_plan_settings_precedence() {
+        use super::*;
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
+
+        // Attached, split, clustered, non-D arg-taking flags, `--` stop, and `=` inside values.
+        assert_eq!(
+            extract_lean_arg_defines(
+                &s(&[
+                    "-j1",
+                    "-R", "-Dignored=1",
+                    "--root", "-DalsoIgnored=2",
+                    "--root=-DstillIgnored=3",
+                    "-DmaxHeartbeats=20000",
+                    "-D", "weak.foo=a=b",
+                    "-qDbar=true",
+                    "-qD", "baz=",
+                    "--",
+                    "-DafterDashDash=99",
+                ]),
+                true,
+            ),
+            Ok(vec![
+                ("maxHeartbeats".into(), "20000".into()),
+                ("weak.foo".into(), "a=b".into()),
+                ("bar".into(), "true".into()),
+                ("baz".into(), "".into()),
+            ]),
+        );
+
+        // Missing `=` and trailing `-D` errors match stock build/lean vs serve.
+        assert_eq!(
+            extract_lean_arg_defines(&s(&["-Dfoo"]), true),
+            Err("invalid -D parameter, argument must contain '='".into()),
+        );
+        assert_eq!(
+            extract_lean_arg_defines(&s(&["-D"]), true),
+            Err("invalid -D parameter, argument must contain '='".into()),
+        );
+        assert_eq!(
+            extract_lean_arg_defines(&s(&["-D"]), false),
+            Err("argument missing for option '-D'".into()),
+        );
+        assert_eq!(extract_lean_arg_defines(&s(&["-j1", "-q", "--profile"]), true), Ok(vec![]));
+
+        // Plan::settings(), Plan::server_settings(), and strip_target_weak_lean_args() scoping.
+        let empty = RawValue::from_string("[]".into()).unwrap();
+        let server_opts = RawValue::from_string(
+            r#"[{"name":"pp.explicit","value":true,"frontend":true}]"#.into(),
+        )
+        .unwrap();
+        let mut plan = Plan {
+            root: Some("r".into()),
+            targets: Vec::new(),
+            modules: vec![
+                Module {
+                    name: "Dep".into(),
+                    file: PathBuf::from("/tmp/Dep.lean"),
+                    package: Some("dep".into()),
+                    module: false,
+                    imports: Vec::new(),
+                    settings: empty.clone(),
+                    precompile: false,
+                    warnings: Vec::new(),
+                    olean: None,
+                    lean_args: s(&["-DmaxHeartbeats=88888"]),
+                    weak_lean_args: s(&["-DmaxHeartbeats=11111"]),
+                    server_options: None,
+                    skip_stock_olean: false,
+                    cli_defines: Vec::new(),
+                    raw_lean: false,
+                },
+                Module {
+                    name: "Root".into(),
+                    file: PathBuf::from("/tmp/Root.lean"),
+                    package: Some("r".into()),
+                    module: false,
+                    imports: Vec::new(),
+                    settings: empty.clone(),
+                    precompile: false,
+                    warnings: Vec::new(),
+                    olean: None,
+                    lean_args: s(&["-D", "maxHeartbeats=44444"]),
+                    weak_lean_args: s(&["-DmaxHeartbeats=33333"]),
+                    server_options: Some(server_opts.clone()),
+                    skip_stock_olean: false,
+                    cli_defines: Vec::new(),
+                    raw_lean: false,
+                },
+                Module {
+                    name: "Plain".into(),
+                    file: PathBuf::from("/tmp/Plain.lean"),
+                    package: Some("r".into()),
+                    module: false,
+                    imports: Vec::new(),
+                    settings: empty,
+                    precompile: false,
+                    warnings: Vec::new(),
+                    olean: None,
+                    lean_args: s(&["-j1"]),
+                    weak_lean_args: Vec::new(),
+                    server_options: None,
+                    skip_stock_olean: false,
+                    cli_defines: Vec::new(),
+                    raw_lean: false,
+                },
+            ],
+            env: Vec::new(),
+            natives: Vec::new(),
+            leap_only: false,
+            olean_only: false,
+            custom_targets: Vec::new(),
+            native_files: None,
+            root_lean_options: Some(RawValue::from_string(
+                r#"[{"name":"pp.proofs","value":true,"frontend":true}]"#.into(),
+            ).unwrap()),
+            root_lean_args: s(&["-DmaxHeartbeats=33333"]),
+            more_global_server_args: s(&["-DmaxHeartbeats=15000"]),
+            root_server_options: Some(server_opts),
+        };
+
+        let settings = plan.settings();
+        let dep_v: serde_json::Value = serde_json::from_str(settings["Dep"].get()).unwrap();
+        assert_eq!(
+            dep_v["cliDefines"],
+            serde_json::json!([["maxHeartbeats", "11111"], ["maxHeartbeats", "88888"]]),
+        );
+        let root_v: serde_json::Value = serde_json::from_str(settings["Root"].get()).unwrap();
+        assert_eq!(
+            root_v["cliDefines"],
+            serde_json::json!([["maxHeartbeats", "33333"], ["maxHeartbeats", "44444"]]),
+        );
+        // Non-`-D` flags produce byte-for-byte identical settings (no cliDefines key).
+        let plain_v: serde_json::Value = serde_json::from_str(settings["Plain"].get()).unwrap();
+        assert!(plain_v.get("cliDefines").is_none() && plain_v.get("cliDefineError").is_none());
+
+        // Editor uses serverOptions + moreGlobalServerArgs, NOT leanArgs/weakLeanArgs.
+        let srv_v: serde_json::Value = serde_json::from_str(plan.server_settings("Root").unwrap().get()).unwrap();
+        assert_eq!(srv_v["cliDefines"], serde_json::json!([["maxHeartbeats", "15000"]]));
+        assert_eq!(srv_v["settings"][0]["name"], "pp.explicit");
+
+        // `leap lean` strips weak_lean_args only on the target module and marks skip_stock_olean.
+        assert!(plan.strip_target_weak_lean_args("Root"));
+        assert!(!plan.strip_target_weak_lean_args("Plain"));
+        assert!(plan.modules[1].skip_stock_olean);
+        assert!(!plan.modules[0].skip_stock_olean);
+        let settings_after = plan.settings();
+        let root_after: serde_json::Value = serde_json::from_str(settings_after["Root"].get()).unwrap();
+        assert_eq!(root_after["cliDefines"], serde_json::json!([["maxHeartbeats", "44444"]]));
+        let dep_after: serde_json::Value = serde_json::from_str(settings_after["Dep"].get()).unwrap();
+        assert_eq!(
+            dep_after["cliDefines"],
+            serde_json::json!([["maxHeartbeats", "11111"], ["maxHeartbeats", "88888"]]),
+        );
+
+        // Explicit CLI `-D` appends after Lake's `lean_args` in `cliDefines`.
+        apply_cli_defines(&mut plan.modules[1], &[("maxHeartbeats".into(), "99999".into())]);
+        let settings_cli = plan.settings();
+        let root_cli: serde_json::Value = serde_json::from_str(settings_cli["Root"].get()).unwrap();
+        assert_eq!(
+            root_cli["cliDefines"],
+            serde_json::json!([["maxHeartbeats", "44444"], ["maxHeartbeats", "99999"]]),
+        );
+
+        // `resolve_from_meta` carries `rootLeanOptions` / `rootLeanArgs` and omits empty `"[]"`.
+        let tmp = std::env::temp_dir().join(format!("leap-root-opts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let meta: WorkspaceMeta = serde_json::from_value(serde_json::json!({
+            "root": "ws",
+            "rootBaseName": "ws",
+            "targets": [],
+            "seedModules": [],
+            "rootModules": [],
+            "libs": [],
+            "env": [],
+            "customTargets": [],
+            "rootLeanOptions": [{"name": "maxHeartbeats", "value": 20000, "frontend": true}],
+            "rootLeanArgs": ["-Dpp.all=true"],
+            "moreGlobalServerArgs": ["-Dpp.notation=false"],
+            "rootServerOptions": []
+        }))
+        .unwrap();
+        let (ws_plan, _) = resolve_from_meta(meta, &tmp.join("missing.txt"), &tmp).unwrap();
+        let root_opts_v: serde_json::Value =
+            serde_json::from_str(ws_plan.root_lean_options.as_deref().unwrap().get()).unwrap();
+        assert_eq!(root_opts_v[0]["name"], "maxHeartbeats");
+        assert_eq!(root_opts_v[0]["value"], 20000);
+        assert_eq!(ws_plan.root_lean_args, vec!["-Dpp.all=true"]);
+        assert!(ws_plan.root_server_options.is_none(), "empty [] rootServerOptions must normalize to None");
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
