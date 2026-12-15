@@ -316,7 +316,7 @@ private theorem interner_insert_leases {K V : Type} {hoh : core.hash.Hash K} {he
     I'.leases = self.leases := by
   unfold verified_interner.Interner.insert at h
   unwind h
-  all_goals (cases Result.ok_injective h <;> rfl)
+  all_goals (cases Result.ok_injective h ; rfl)
 
 /-- `Arena.push` only replaces the `tail` vector, keeping `leases`. -/
 private theorem arena_push_leases {T : Type} {self : verified_arena.Arena T} {value : T}
@@ -341,7 +341,6 @@ private theorem intern_leases {src : verified_arena.Arena level_ast.Univ}
   all_goals (cases Result.ok_injective h)
   all_goals first
     | exact ⟨rfl, rfl⟩
-    | exact ⟨rfl, interner_insert_leases (by assumption)⟩
     | exact ⟨arena_push_leases (by assumption), interner_insert_leases (by assumption)⟩
 
 /-- A default arena has nothing leased. -/
@@ -1081,7 +1080,7 @@ private theorem indexMap_begin_ok {P : U32 → Prop} {m m' : parse.IndexMap}
   split at h
   · obtain ⟨iu, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     cases Result.ok_injective h; exact hm
-  · try dsimp only at h
+  · dsimp only at h
     obtain ⟨v, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     cases Result.ok_injective h; exact hm
 
@@ -1361,8 +1360,7 @@ theorem flush_quiescent_eq {s s' : parse.Input} (hq : s.jobs.val = [])
     obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     obtain ⟨⟨r1, s1⟩, hq1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
-    try dsimp only at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     unfold parse.Input.check_queued_with_order alloc.vec.Vec.is_empty at hq1
     simp only [hq, List.isEmpty_nil, bind_ok, ↓reduceIte] at hq1
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hq1)
@@ -1566,15 +1564,15 @@ theorem rep_phys_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest
   have hTB : TermsBackingKept s1.t s1.t := by simp [TermsBackingKept]
   have hphys : RepPhys { s1 with env := e, names := im, levels := im1, exprs := im2, views := mv, transaction := m.cp.parent, dependency_undo := undo, transaction_failed := false } rows :=
     ⟨⟨hrF hp.core.envRows, hkF hp.core.keys, hp.core.terms,
-      by change TermNamesIn s1.t e.names; rw [hnames]; try exact hp.core.termNames,
-      by change EnvNamesIn rows (arenaLen e.names); rw [hnames]; try exact hp.core.envNames,
+      by change TermNamesIn s1.t e.names; rw [hnames]; exact hp.core.termNames,
+      by change EnvNamesIn rows (arenaLen e.names); rw [hnames]; exact hp.core.envNames,
       hp.core.envHandles, hp.core.quotValid, InputUnpacked.of_backing hp.core.unpacked hbk hTB,
       hp.core.freshBase, hbk.2.2.2.2.2.2.2.2.2.1.trans hp.core.compactNone,
       Unleased.of_backing hp.core.unleased hbk hTB, hp.core.depsTail, hp.core.hintBasesUnpacked⟩,
       hpsF hp.partialShape, heF _ _ hp.live⟩
   exact ⟨hphys, arenasExtend_of_prefix_wf hp.core hphys.core (Layered.Check.TermsPrefix.refl _)
-    ⟨by change arenaVals s1.env.names <+: arenaVals e.names; rw [hnames]; try exact List.prefix_refl _,
-      by change arenaVals s1.env.name_keys <+: arenaVals e.name_keys; rw [hkeys]; try exact List.prefix_refl _⟩⟩
+    ⟨by change arenaVals s1.env.names <+: arenaVals e.names; rw [hnames],
+      by change arenaVals s1.env.name_keys <+: arenaVals e.name_keys; rw [hkeys]⟩⟩
 
 /-- `ModuleViews::commit` to a mark saved with no view current, while no view is current, keeps the
 local views, the current view and the closures. -/
@@ -1613,11 +1611,11 @@ private theorem indexMap_commit_ok {P : U32 → Prop} {m m' : parse.IndexMap}
     (h : parse.IndexMap.commit m = Result.ok m') (hm : IndexMapOK P m) : IndexMapOK P m' := by
   unfold parse.IndexMap.commit at h
   iterate 3 obtain ⟨⟨_, _⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   split at h
-  · cases Result.ok_injective h; exact hm
-  · try dsimp only at h
-    cases Result.ok_injective h; exact hm
+  all_goals
+    cases Result.ok_injective h
+    exact hm
 
 /-- With no view current on either side, owners are absent and spelling reads only the environment's tables. -/
 private theorem owner_idle {a : parse.Input} {k : Nat} (hv : ViewsIdle a k) (n : U32) :
@@ -2119,11 +2117,13 @@ theorem depUndoAt_rollback_outer {s : parse.Input} {m m' : SavedMark}
         have hlt : j < s.dependencies.len.val := by omega
         have hiff := hN j
         rw [hrem] at hiff
-        cases hnm : memoFlag nm j <;>
-          cases hA : memoFlag s.dependencies j <;>
-          cases hany : (s.dependency_undo.val.drop m.cp.dependency_undo.val).any
-            (fun e => e.val == j) <;>
-          simp_all [List.any_eq_true, beq_iff_eq, not_exists, not_forall] <;> grind
+        apply Bool.eq_iff_iff.mpr
+        rw [hiff]
+        simp only [Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false, beq_iff_eq,
+          hj, hlt, true_and]
+        exact and_congr_right fun _ => ⟨
+          fun absent e he hev => absent ⟨e, he, hev⟩,
+          fun absent ⟨e, he, hev⟩ => absent e he hev⟩
       rw [hboth, hsplit j, bool_and_not_or]
     · -- beyond `nm`'s length both flags are clear
       have hlen : s.dependencies.len.val ≤ j := by omega
@@ -2906,55 +2906,54 @@ private theorem query_loop0_failed {s : parse.Input} {ps : alloc.vec.Vec U32} {q
   partial_induct parse.query.Input.query_loop0
   intro rec ih iter r s' h
   obtain ⟨⟨o, iter1⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases o with
   | some param =>
-    try dsimp only at h
+    dsimp only at h
     obtain ⟨rv, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     cases rv with
     | Ok _ => exact ih _ _ _ h
     | Err e =>
-      try dsimp only at h
+      dsimp only at h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact ⟨⟨_, rfl⟩, rfl⟩
   | none =>
-    try dsimp only at h
+    dsimp only at h
     obtain ⟨s0, hs0, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     obtain ⟨s1, hs1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     have hA : (∃ p, s0 = Sum.inl p) ∨ (∃ q', s0 = Sum.inr (Sum.inl q')) ∨
         ∃ e, s0 = Sum.inr (Sum.inr (.Err e, s)) := by
       cases q with
-      | Whnf e => try dsimp only at hs0; exact .inl ⟨_, (Result.ok_injective hs0).symm⟩
-      | Infer e => try dsimp only at hs0; exact .inl ⟨_, (Result.ok_injective hs0).symm⟩
+      | Whnf e => dsimp only at hs0; exact .inl ⟨_, (Result.ok_injective hs0).symm⟩
+      | Infer e => dsimp only at hs0; exact .inl ⟨_, (Result.ok_injective hs0).symm⟩
       | DefEq a b =>
-        try dsimp only at hs0
+        dsimp only at hs0
         obtain ⟨ra, -, hs0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs0
         cases ra with
-        | Err e => try dsimp only at hs0; exact .inr (.inr ⟨e, (Result.ok_injective hs0).symm⟩)
+        | Err e => dsimp only at hs0; exact .inr (.inr ⟨e, (Result.ok_injective hs0).symm⟩)
         | Ok _ =>
-          try dsimp only at hs0
+          dsimp only at hs0
           obtain ⟨rb, -, hs0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs0
           cases rb with
-          | Err e => try dsimp only at hs0; exact .inr (.inr ⟨e, (Result.ok_injective hs0).symm⟩)
-          | Ok _ => try dsimp only at hs0; exact .inr (.inl ⟨_, (Result.ok_injective hs0).symm⟩)
+          | Err e => dsimp only at hs0; exact .inr (.inr ⟨e, (Result.ok_injective hs0).symm⟩)
+          | Ok _ => dsimp only at hs0; exact .inr (.inl ⟨_, (Result.ok_injective hs0).symm⟩)
     have hB : (∃ q', s1 = Sum.inl q') ∨ ∃ e, s1 = Sum.inr (.Err e, s) := by
       rcases hA with ⟨⟨q1, e⟩, rfl⟩ | ⟨q', rfl⟩ | ⟨e, rfl⟩
-      · try dsimp only at hs1
+      · dsimp only at hs1
         obtain ⟨rv, -, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
         cases rv with
-        | Ok _ => try dsimp only at hs1; exact .inl ⟨_, (Result.ok_injective hs1).symm⟩
-        | Err e1 => try dsimp only at hs1; exact .inr ⟨e1, (Result.ok_injective hs1).symm⟩
-      · try dsimp only at hs1; exact .inl ⟨_, (Result.ok_injective hs1).symm⟩
-      · try dsimp only at hs1; exact .inr ⟨e, (Result.ok_injective hs1).symm⟩
+        | Ok _ => dsimp only at hs1; exact .inl ⟨_, (Result.ok_injective hs1).symm⟩
+        | Err e1 => dsimp only at hs1; exact .inr ⟨e1, (Result.ok_injective hs1).symm⟩
+      · dsimp only at hs1; exact .inl ⟨_, (Result.ok_injective hs1).symm⟩
+      · dsimp only at hs1; exact .inr ⟨e, (Result.ok_injective hs1).symm⟩
     rcases hB with ⟨q1, rfl⟩ | ⟨e, rfl⟩
-    · try dsimp only at h
+    · dsimp only at h
       obtain ⟨⟨rf, sf⟩, hfl, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
       obtain ⟨⟨e, rfl⟩, rfl⟩ := flush_failed hfail hfl
-      try simp only [Aeneas.Std.uncurry_apply_pair] at run
-      try dsimp only at run
+      simp only [Aeneas.Std.uncurry_apply_pair] at run
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
       exact ⟨⟨_, rfl⟩, rfl⟩
-    · try dsimp only at h
+    · dsimp only at h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact ⟨⟨_, rfl⟩, rfl⟩
 
@@ -3000,16 +2999,16 @@ theorem rep_failed_refuses_mutators {s s' : parse.Input} (hfail : s.transaction_
     obtain ⟨o, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     cases o with
     | Err e =>
-      try simp only at h
+      simp only at h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact ⟨⟨e, rfl⟩, rfl⟩
     | Ok _ =>
-      try simp only at h
+      simp only at h
       obtain ⟨cm, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
       obtain ⟨sm, hsm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
       cases sm with
       | inr p =>
-        try simp only at h
+        simp only at h
         cases Result.ok_injective h
         split at hsm
         · obtain ⟨b1, -, hsm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsm
@@ -3020,7 +3019,7 @@ theorem rep_failed_refuses_mutators {s s' : parse.Input} (hfail : s.transaction_
           · cases Result.ok_injective hsm
         · cases Result.ok_injective hsm
       | inl _ =>
-        try simp only at h
+        simp only at h
         obtain ⟨⟨r1, s1⟩, hfl, hk⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
         obtain ⟨⟨e, rfl⟩, rfl⟩ := flush_failed hfail hfl
         have hk' : (Result.ok (core.result.Result.Err _, _) : Result _) = Result.ok (_, _) := hk
