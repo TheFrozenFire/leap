@@ -7,7 +7,7 @@ public import LeapRefinement.Statement.KernelAPI
 /-!
 # End Statement §1: Build Identity, Concrete M1–M3 Call Alphabet, Host State, `StepPinned`, `ExecPinned`, and `Live`
 
-Lean 4.36.0-rc2 transcription of `ideas/kernel-end-statement.md` §§1.1–1.2 and §6 for the
+Lean 4.36.0 transcription of `ideas/kernel-end-statement.md` §§1.1–1.2 and §6 for the
 M1–M3 alphabets (`tier ≤ 3`). M4 calls (views, artifacts, snapshots, inspections, memory
 release) remain specified on the page and are omitted from Lean until M4 roots are extracted.
 
@@ -644,8 +644,8 @@ def extractedImage : KernelImage where
   sourceDigest := "9f78fe3bbdb7fdf6a80aa81874cd909ef20061c0be91cbb88f903c131ee9e5d7"
   generatedDigest := "8d096cd01e7da80d3ec29212a2c442dcd36e10425784cbab0587e7957c6efb67"
   charon := "0.1.308 (90d3f8dc4cce1bfc0be93af508ead6afee833492)"
-  aeneas := "755b4921"
-  lean := "leanprover/lean4:v4.36.0-rc2"
+  aeneas := "9197b3f6"
+  lean := "leanprover/lean4:v4.36.0"
   overflowChecks := false
 
 /-- Identity of a deployed executable and its build (§5): source pin, executable digest, Cargo
