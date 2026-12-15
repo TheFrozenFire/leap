@@ -1596,6 +1596,238 @@ theorem zero_rank_scan_ctor_spec {t : term.Terms} {np_tmpl block_np g : Usize}
         rw [he] at hloopOk
         cases hloopOk
 
+private theorem scanFamilyInnerLoop
+    (target_map : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (group_of : std.collections.hash.map.HashMap U32 Usize rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (t : term.Terms) (block_np g np_tmpl : Usize)
+    (tmpl_tys : alloc.vec.Vec U32) (block_ctors : alloc.vec.Vec inductive.Ctor) :
+    ∀ (iter : core.ops.range.Range Usize)
+      (edges : std.collections.hash.set.HashSet (Usize × Usize) rustc_hash.FxBuildHasher alloc.alloc.Global)
+      (out : Sum
+        (std.collections.hash.set.HashSet (Usize × Usize) rustc_hash.FxBuildHasher alloc.alloc.Global)
+        ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+          std.collections.hash.set.HashSet (Usize × Usize) rustc_hash.FxBuildHasher alloc.alloc.Global)),
+      inductive.zero_rank_scan_family_loop0_loop0 target_map group_of iter t block_np g edges
+        np_tmpl tmpl_tys block_ctors = .ok out →
+      TermsPhysOK t →
+      (∀ ty ∈ tmpl_tys.val, ty.val < termLen t.scope) →
+      (∀ c ∈ block_ctors.val, CtorHandlesIn t c) →
+      match out with
+      | Sum.inl outEdges =>
+          (∀ e, SetMem edges e → SetMem outEdges e) ∧
+          (∀ e, SetMem outEdges e → SetMem edges e ∨ ScanEdgeGood group_of g e) ∧
+          (∀ (cidx : Nat), iter.start.val ≤ cidx → cidx < iter.«end».val →
+            ∀ tmpl_ty b_ctor, tmpl_tys.val[cidx]? = some tmpl_ty →
+              block_ctors.val[cidx]? = some b_ctor →
+              ∃ tDoms bDoms tMid bMid,
+                tDoms.length = b_ctor.fields.val ∧ bDoms.length = b_ctor.fields.val ∧
+                PeelsPis t.scope np_tmpl.val tmpl_ty tMid ∧ PeelsPiDomains t.scope tDoms tMid ∧
+                PeelsPis t.scope block_np.val b_ctor.d.ty bMid ∧ PeelsPiDomains t.scope bDoms bMid ∧
+                ∀ (fidx : Nat) ti bi, tDoms[fidx]? = some ti → bDoms[fidx]? = some bi →
+                  ∀ roots, ZeroRankFieldScanRoots t.scope target_map.contents.lookup ti bi roots →
+                    ∀ n g', ZeroRankMentionsConst t.scope roots n →
+                      group_of.contents.lookup n = some g' →
+                      g' ≠ g ∧ (outEdges.map.contents.lookup (g', g)).isSome)
+      | Sum.inr p => ∃ err, p.1 = .Err err := by
+  partial_induct inductive.zero_rank_scan_family_loop0_loop0
+  intro loop ih iter edges out run ht hty hctor
+  dsimp only at run
+  obtain ⟨⟨step, iter1⟩, nextCall, run⟩ := bind_eq_ok run
+  rcases range_next_cases nextCall with ⟨endReached, rfl, _⟩ | ⟨valid, rfl, bumped, endEq⟩
+  · cases Result.ok_injective run
+    refine ⟨?_, ?_, ?_⟩
+    · intro e he; exact he
+    · intro e he; exact Or.inl he
+    · intro cidx hle hlt; omega
+  · obtain ⟨ti, idxTi, run⟩ := bind_eq_ok run
+    obtain ⟨bi, idxBi, run⟩ := bind_eq_ok run
+    obtain ⟨⟨r, edges1⟩, scanCall, run⟩ := bind_eq_ok run
+    have tiEq : tmpl_tys.val[iter.start.val]? = some ti := Layered.Nbe.vec_index idxTi
+    have biEq : block_ctors.val[iter.start.val]? = some bi := Layered.Nbe.vec_index idxBi
+    have tiBound : ti.val < termLen t.scope := hty ti (List.mem_of_getElem? tiEq)
+    have biHandle : CtorHandlesIn t bi := hctor bi (List.mem_of_getElem? biEq)
+    cases r with
+    | Err e =>
+      cases Result.ok_injective run
+      exact ⟨e, rfl⟩
+    | Ok u =>
+      cases u
+      have hscan := zero_rank_scan_ctor_spec ht tiBound biHandle scanCall
+      obtain ⟨cmono, cnew, cprop⟩ := hscan
+      have hrec := ih iter1 edges1 out run ht hty hctor
+      cases out with
+      | inr p => exact hrec
+      | inl outEdges =>
+        obtain ⟨hrecMono, hrecNew, hrecField⟩ := hrec
+        refine ⟨?_, ?_, ?_⟩
+        · intro q hq
+          have hq1 : SetMem edges1 q :=
+            (setMem_iff_hashSetMem).mpr (cmono q ((setMem_iff_hashSetMem).mp hq))
+          exact hrecMono q hq1
+        · intro q hq
+          rcases hrecNew q hq with hOld | hGood
+          · rcases cnew q ((setMem_iff_hashSetMem).mp hOld) with hOrig | hGood2
+            · exact Or.inl ((setMem_iff_hashSetMem).mpr hOrig)
+            · exact Or.inr hGood2
+          · exact Or.inr hGood
+        · intro cidx hle hlt tmpl_ty b_ctor hti hbi
+          by_cases hEq : cidx = iter.start.val
+          · subst cidx
+            have htyEq : tmpl_ty = ti := by
+              rw [tiEq] at hti
+              exact (Option.some.inj hti).symm
+            have hctorEq : b_ctor = bi := by
+              rw [biEq] at hbi
+              exact (Option.some.inj hbi).symm
+            subst tmpl_ty
+            subst b_ctor
+            obtain ⟨tDoms, bDoms, tMid, bMid, lenT, lenB, peelT, peelTD, peelB, peelBD, field1⟩ :=
+              cprop
+            refine ⟨tDoms, bDoms, tMid, bMid, lenT, lenB, peelT, peelTD, peelB, peelBD, ?_⟩
+            intro fidx ti' bi' hti' hbi' roots hroots n g' hmention hgroup
+            obtain ⟨hne, hedge1⟩ :=
+              field1 fidx ti' bi' hti' hbi' roots hroots n g' hmention hgroup
+            have hMemOut : SetMem outEdges (g', g) :=
+              hrecMono (g', g) ((setMem_iff_hashSetMem).mpr hedge1)
+            exact ⟨hne, (setMem_iff_hashSetMem).mp hMemOut⟩
+          · have hle1 : iter1.start.val ≤ cidx := by
+              rw [bumped]
+              omega
+            have hlt1 : cidx < iter1.«end».val := by
+              rw [endEq]
+              exact hlt
+            exact hrecField cidx hle1 hlt1 tmpl_ty b_ctor hti hbi
+
+private theorem scanFamilyOuterLoop
+    (target_map : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (group_of : std.collections.hash.map.HashMap U32 Usize rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (t : term.Terms) (block_np g : Usize) :
+    ∀ (it : core.slice.iter.Iter
+        (Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor))
+      (edges : std.collections.hash.set.HashSet (Usize × Usize) rustc_hash.FxBuildHasher alloc.alloc.Global)
+      (out : (core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+        std.collections.hash.set.HashSet (Usize × Usize) rustc_hash.FxBuildHasher alloc.alloc.Global),
+      inductive.zero_rank_scan_family_loop0 target_map group_of it t block_np g edges
+        = .ok out →
+      TermsPhysOK t →
+      (∀ entry ∈ sliceRest it,
+        (∀ ty ∈ entry.2.1.val, ty.val < termLen t.scope) ∧
+        (∀ c ∈ entry.2.2.val, CtorHandlesIn t c)) →
+      out.1 = .Ok () →
+      (∀ e, SetMem edges e → SetMem out.2 e) ∧
+      (∀ e, SetMem out.2 e → SetMem edges e ∨ ScanEdgeGood group_of g e) ∧
+      ∀ entry ∈ sliceRest it,
+        entry.2.1.val.length = entry.2.2.val.length ∧
+        ∀ (cidx : Nat) tmpl_ty b_ctor,
+          entry.2.1.val[cidx]? = some tmpl_ty → entry.2.2.val[cidx]? = some b_ctor →
+          ∃ tDoms bDoms tMid bMid,
+            tDoms.length = b_ctor.fields.val ∧ bDoms.length = b_ctor.fields.val ∧
+            PeelsPis t.scope entry.1.val tmpl_ty tMid ∧ PeelsPiDomains t.scope tDoms tMid ∧
+            PeelsPis t.scope block_np.val b_ctor.d.ty bMid ∧ PeelsPiDomains t.scope bDoms bMid ∧
+            ∀ (fidx : Nat) ti bi, tDoms[fidx]? = some ti → bDoms[fidx]? = some bi →
+              ∀ roots, ZeroRankFieldScanRoots t.scope target_map.contents.lookup ti bi roots →
+                ∀ n g', ZeroRankMentionsConst t.scope roots n →
+                  group_of.contents.lookup n = some g' →
+                  g' ≠ g ∧ (out.2.map.contents.lookup (g', g)).isSome := by
+  partial_induct inductive.zero_rank_scan_family_loop0
+  intro loop ih it edges out run ht hfam hOk
+  obtain ⟨res, outEdges⟩ := out
+  dsimp only at run hOk ⊢
+  subst res
+  obtain ⟨⟨step, it1⟩, nextCall, run⟩ := bind_eq_ok run
+  obtain ⟨head, tail⟩ := slice_next_rest nextCall
+  cases src : sliceRest it with
+  | nil =>
+    simp only [src, List.head?_nil] at head
+    subst step
+    simp only [Aeneas.Std.uncurry_apply_pair] at run
+    obtain ⟨_, houtEq⟩ := Prod.mk.inj (Result.ok_injective run)
+    rw [← houtEq]
+    refine ⟨?_, ?_, ?_⟩
+    · intro e he; exact he
+    · intro e he; exact Or.inl he
+    · intro entry hentry
+      simp at hentry
+  | cons entry rest =>
+    rcases entry with ⟨np_tmpl, tmpl_tys, block_ctors⟩
+    simp only [src, List.head?_cons, List.tail_cons] at head tail
+    subst step
+    simp only [Aeneas.Std.uncurry_apply_pair] at run
+    have hentryMem : (np_tmpl, tmpl_tys, block_ctors) ∈ sliceRest it := by
+      rw [src]
+      simp
+    obtain ⟨hty, hctor⟩ := hfam (np_tmpl, tmpl_tys, block_ctors) hentryMem
+    have hfamTail : ∀ entry ∈ sliceRest it1,
+        (∀ ty ∈ entry.2.1.val, ty.val < termLen t.scope) ∧
+        (∀ c ∈ entry.2.2.val, CtorHandlesIn t c) := by
+      intro entry he
+      rw [tail] at he
+      apply hfam entry
+      rw [src, List.mem_cons]
+      exact Or.inr he
+    by_cases hlen : (alloc.vec.Vec.len tmpl_tys != alloc.vec.Vec.len block_ctors) = true
+    · rw [ite_eq_left hlen] at run
+      obtain ⟨e, convCall, run⟩ := bind_eq_ok run
+      obtain ⟨hfirst, _⟩ := Prod.mk.inj (Result.ok_injective run)
+      cases hfirst
+    · rw [ite_eq_right hlen] at run
+      have hlenEq : alloc.vec.Vec.len tmpl_tys = alloc.vec.Vec.len block_ctors := by
+        by_contra hne
+        exact hlen (bne_iff_ne.mpr hne)
+      have hlenVal : tmpl_tys.val.length = block_ctors.val.length := by
+        have h := congrArg (fun u : Usize => u.val) hlenEq
+        simpa only [alloc.vec.Vec.len_val] using h
+      peel run as ⟨s, innerCall⟩
+      have hinner := scanFamilyInnerLoop target_map group_of t block_np g np_tmpl
+        tmpl_tys block_ctors { start := 0#usize, «end» := alloc.vec.Vec.len block_ctors }
+        edges s innerCall ht hty hctor
+      cases s with
+      | inl edges1 =>
+        dsimp only at hinner run
+        have hrec := ih it1 edges1 (core.result.Result.Ok (), outEdges) run ht hfamTail rfl
+        dsimp only at hrec
+        obtain ⟨hrecMono, hrecNew, hrecAll⟩ := hrec
+        obtain ⟨hinnerMono, hinnerNew, hinnerField⟩ := hinner
+        refine ⟨?_, ?_, ?_⟩
+        · intro e he
+          exact hrecMono e (hinnerMono e he)
+        · intro e he
+          rcases hrecNew e he with hOld | hGood
+          · rcases hinnerNew e hOld with hOrig | hGood2
+            · exact Or.inl hOrig
+            · exact Or.inr hGood2
+          · exact Or.inr hGood
+        · intro entry' hentry'
+          simp only [List.mem_cons] at hentry'
+          rcases hentry' with rfl | hmemRest
+          · refine ⟨hlenVal, ?_⟩
+            intro cidx tmpl_ty b_ctor hti hbi
+            have hcidxBound : cidx < (alloc.vec.Vec.len block_ctors).val := by
+              rw [alloc.vec.Vec.len_val]
+              exact (List.getElem?_eq_some_iff.mp hbi).1
+            have hres := hinnerField cidx (by change 0 ≤ cidx; omega) hcidxBound
+              tmpl_ty b_ctor hti hbi
+            obtain ⟨tDoms, bDoms, tMid, bMid, lenT, lenB, peelT, peelTD, peelB, peelBD, field1⟩ :=
+              hres
+            refine ⟨tDoms, bDoms, tMid, bMid, lenT, lenB, peelT, peelTD, peelB, peelBD, ?_⟩
+            intro fidx ti bi hti' hbi' roots hroots n g' hmention hgroup
+            obtain ⟨hne, hedge1⟩ :=
+              field1 fidx ti bi hti' hbi' roots hroots n g' hmention hgroup
+            have hMemOut : SetMem outEdges (g', g) :=
+              hrecMono (g', g) ((setMem_iff_hashSetMem).mpr hedge1)
+            exact ⟨hne, (setMem_iff_hashSetMem).mp hMemOut⟩
+          · have hmemTail : entry' ∈ sliceRest it1 := by
+              rw [tail]
+              exact hmemRest
+            exact hrecAll entry' hmemTail
+      | inr p =>
+        dsimp only at hinner run
+        obtain ⟨err, herr⟩ := hinner
+        have hpEq := Result.ok_injective run
+        have hfirst := congrArg Prod.fst hpEq
+        rw [herr] at hfirst
+        cases hfirst
+
 /-- `zero_rank_scan_family`: iterates `zero_rank_scan_ctor_spec` across every family member
 `(np_tmpl, tmpl_tys, block_ctors)` in `family`. -/
 theorem zero_rank_scan_family_spec {t : term.Terms} {block_np g : Usize}
@@ -1624,7 +1856,38 @@ theorem zero_rank_scan_family_spec {t : term.Terms} {block_np g : Usize}
               ∀ n g', ZeroRankMentionsConst t.scope roots n →
                 group_of.contents.lookup n = some g' →
                 g' ≠ g ∧ (edges'.map.contents.lookup (g', g)).isSome := by
-  sorry
+  unfold inductive.zero_rank_scan_family at hcall
+  obtain ⟨it, iterCall, hcall⟩ := bind_eq_ok hcall
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at iterCall
+  have hit : ({ slice := family, i := 0 } : core.slice.iter.Iter _) = it :=
+    Result.ok_injective iterCall
+  have hrestEq : sliceRest it = family.val := by
+    rw [← hit]
+    simp [sliceRest]
+  have hfamRest : ∀ entry ∈ sliceRest it,
+      (∀ ty ∈ entry.2.1.val, ty.val < termLen t.scope) ∧
+      (∀ c ∈ entry.2.2.val, CtorHandlesIn t c) := by
+    intro entry he
+    apply hfam entry
+    rwa [hrestEq] at he
+  have hloop := scanFamilyOuterLoop target_map group_of t block_np g
+    it edges (core.result.Result.Ok (), edges') hcall ht hfamRest rfl
+  dsimp only at hloop
+  obtain ⟨hloopMono, hloopNew, hloopEntries⟩ := hloop
+  refine ⟨?_, ?_, ?_⟩
+  · intro e he
+    have hem : SetMem edges e := (setMem_iff_hashSetMem).mpr he
+    exact (setMem_iff_hashSetMem).mp (hloopMono e hem)
+  · intro e he
+    have hem : SetMem edges' e := (setMem_iff_hashSetMem).mpr he
+    rcases hloopNew e hem with hOld | hGood
+    · exact Or.inl ((setMem_iff_hashSetMem).mp hOld)
+    · exact Or.inr (by simpa [ScanEdgeGood] using hGood)
+  · intro entry hentry
+    have hentryRest : entry ∈ sliceRest it := by
+      rw [hrestEq]
+      exact hentry
+    exact hloopEntries entry hentryRest
 
 /-- N4.2: Kahn topological sort soundness for R4 (`check_zero_rank_inner` and `group_order`):
 if `edges` over `0..ngroups` has no self-edge and Kahn's queue emits all `ngroups` vertices,
