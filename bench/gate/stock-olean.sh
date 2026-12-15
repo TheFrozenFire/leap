@@ -4536,19 +4536,30 @@ LEAN
   nat_ws="$scp_dir/nat-ws"
   mkdir -p "$nat_ws/c" "$nat_ws/NatA" "$nat_ws/NatB" "$nat_ws/App"
   printf '%s\n' "$LEAN_TOOLCHAIN" > "$nat_ws/lean-toolchain"
+  cat > "$nat_ws/c/shared.c" <<'C'
+#include <stdint.h>
+uint32_t scp_shared(void) { return 1000 * SCP_FLAG + 1; }
+C
   cat > "$nat_ws/c/a.c" <<'C'
 #include <stdint.h>
-uint32_t scp_nat_a(uint32_t x) { return x + 10; }
+extern uint32_t scp_shared(void);
+uint32_t scp_nat_a(uint32_t x) { return x + 10 + scp_shared(); }
 C
   cat > "$nat_ws/c/b.c" <<'C'
 #include <stdint.h>
-uint32_t scp_nat_b(uint32_t x) { return x + 20; }
+extern uint32_t scp_shared(void);
+uint32_t scp_nat_b(uint32_t x) { return x + 20 + scp_shared(); }
 C
   cat > "$nat_ws/lakefile.lean" <<'LEAN'
 import Lake
 open Lake DSL
 
 package scpnat
+
+target shared.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "shared.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "shared.c"
+  buildO oFile srcJob #[] #["-fPIC", "-O2", "-DSCP_FLAG=1"] "cc"
 
 target a.o pkg : System.FilePath := do
   let oFile := pkg.buildDir / "c" / "a.o"
@@ -4562,11 +4573,11 @@ target b.o pkg : System.FilePath := do
 
 lean_lib NatA where
   precompileModules := true
-  moreLinkObjs := #[a.o]
+  moreLinkObjs := #[shared.o, a.o]
 
 lean_lib NatB where
   precompileModules := true
-  moreLinkObjs := #[b.o]
+  moreLinkObjs := #[shared.o, b.o]
 
 @[default_target]
 lean_lib App
@@ -4602,7 +4613,7 @@ import NatB.Core
 LEAN
 
   out_both=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/Both.lean)
-  printf '%s\n' "$out_both" | grep -qF "BOTH=11,22"
+  printf '%s\n' "$out_both" | grep -qF "BOTH=1012,1023"
   nc_count=$(find "$nat_ws/.lake/leap/natives-check" -mindepth 1 -maxdepth 1 -type d | wc -l)
   [ "$nc_count" -eq 1 ] || { echo "expected 1 context-keyed natives-check dir after priming Both, got $nc_count"; exit 1; }
   nc_rows=$(python3 -c 'import glob, json, sys; t = glob.glob(sys.argv[1] + "/*/table.json"); assert len(t) == 1; print(len(json.load(open(t[0]))["rows"]))' "$nat_ws/.lake/leap/natives-check")
@@ -4610,43 +4621,83 @@ LEAN
   pre_count0=$(find "$scp_home/.cache/leap/native/precompiled" -name '*.so' | wc -l)
   [ "$pre_count0" -eq 2 ] || { echo "expected 2 precompiled .so files after priming Both, got $pre_count0"; exit 1; }
 
-  # Subset sibling switches hit both WorkspaceCatalog and per-library natives-check (no new nc entries, no rebuild).
+  # Subset sibling switches hit both WorkspaceCatalog and per-library natives-check (no new nc dirs, no rebuild).
   out_a1=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyA1.lean)
   printf '%s\n' "$out_a1" | grep -qF "Using cached workspace plan."
-  printf '%s\n' "$out_a1" | grep -qF "A1=13"
+  printf '%s\n' "$out_a1" | grep -qF "A1=1014"
   ! printf '%s\n' "$out_a1" | grep -qF "Building native libraries..." || { echo "OnlyA1 rebuilt natives: $out_a1"; exit 1; }
   out_b=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyB.lean)
   printf '%s\n' "$out_b" | grep -qF "Using cached workspace plan."
-  printf '%s\n' "$out_b" | grep -qF "B=25"
+  printf '%s\n' "$out_b" | grep -qF "B=1026"
   ! printf '%s\n' "$out_b" | grep -qF "Building native libraries..." || { echo "OnlyB rebuilt natives: $out_b"; exit 1; }
   nc_count2=$(find "$nat_ws/.lake/leap/natives-check" -mindepth 1 -maxdepth 1 -type d | wc -l)
   [ "$nc_count2" -eq 1 ] || { echo "subset switches unexpectedly created extra natives-check dirs: $nc_count2"; exit 1; }
 
   # `:facet` fallback skips inline native build when NatA is already verified.
   out_facet=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyA1.lean:olean)
-  printf '%s\n' "$out_facet" | grep -qF "A1=13"
+  printf '%s\n' "$out_facet" | grep -qF "A1=1014"
   ! printf '%s\n' "$out_facet" | grep -qF "Building native libraries..." || { echo ":facet fallback rebuilt fresh natives: $out_facet"; exit 1; }
 
-  # C edit to a.c rebuilds ONLY NatA (leaving b.o untouched) and seeds NatA's natives-check inline for sibling OnlyA2.
+  # Exclusive C edit #1 to a.c leaves unaffected OnlyB warm directly AND after switching through OnlyA.
   st_b0=$(stat -c '%Y:%i' "$nat_ws/.lake/build/c/b.o")
+  st_sh0=$(stat -c '%Y:%i' "$nat_ws/.lake/build/c/shared.o")
   sed -i 's/x + 10/x + 100/' "$nat_ws/c/a.c"
+  out_b_direct=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyB.lean)
+  printf '%s\n' "$out_b_direct" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out_b_direct" | grep -qF "B=1026"
+  ! printf '%s\n' "$out_b_direct" | grep -qF "Building native libraries..." || { echo "exclusive edit to a.c invalidated OnlyB directly: $out_b_direct"; exit 1; }
+
   out_a1_new=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyA1.lean)
   printf '%s\n' "$out_a1_new" | grep -qF "Building native libraries..."
-  printf '%s\n' "$out_a1_new" | grep -qF "A1=103"
+  printf '%s\n' "$out_a1_new" | grep -qF "A1=1104"
   st_b1=$(stat -c '%Y:%i' "$nat_ws/.lake/build/c/b.o")
+  st_sh1=$(stat -c '%Y:%i' "$nat_ws/.lake/build/c/shared.o")
   [ "$st_b0" = "$st_b1" ] || { echo "editing a.c unexpectedly rebuilt b.o"; exit 1; }
+  [ "$st_sh0" = "$st_sh1" ] || { echo "editing a.c unexpectedly rebuilt shared.o"; exit 1; }
 
-  # Sibling OnlyA2 right after build_natives hits seeded natives-check without rebuilding natives.
+  # Sibling OnlyA2 right after build_natives hits seeded natives-check; OnlyB stays warm after switching through OnlyA.
   out_a2=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyA2.lean)
   printf '%s\n' "$out_a2" | grep -qF "Using cached workspace plan."
-  printf '%s\n' "$out_a2" | grep -qF "A2=104"
+  printf '%s\n' "$out_a2" | grep -qF "A2=1105"
   ! printf '%s\n' "$out_a2" | grep -qF "Building native libraries..." || { echo "OnlyA2 after build_natives rebuilt natives: $out_a2"; exit 1; }
+  out_b_after_a=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyB.lean)
+  printf '%s\n' "$out_b_after_a" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out_b_after_a" | grep -qF "B=1026"
+  ! printf '%s\n' "$out_b_after_a" | grep -qF "Building native libraries..." || { echo "OnlyB after OnlyA rebuilt natives: $out_b_after_a"; exit 1; }
+
+  # Repeated exclusive edit #2 to a.c: rebuilds OnlyA1 and still leaves OnlyB warm.
+  sed -i 's/x + 100/x + 200/' "$nat_ws/c/a.c"
+  out_a1_r2=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyA1.lean)
+  printf '%s\n' "$out_a1_r2" | grep -qF "Building native libraries..."
+  printf '%s\n' "$out_a1_r2" | grep -qF "A1=1204"
+  out_b_r2=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyB.lean)
+  printf '%s\n' "$out_b_r2" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out_b_r2" | grep -qF "B=1026"
+  ! printf '%s\n' "$out_b_r2" | grep -qF "Building native libraries..." || { echo "repeated edit to a.c invalidated OnlyB: $out_b_r2"; exit 1; }
+
+  # Real shared-input edit (c/shared.c) MUST invalidate BOTH NatB and NatA.
+  sed -i 's/+ 1;/+ 5;/' "$nat_ws/c/shared.c"
+  out_b_sh=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyB.lean)
+  printf '%s\n' "$out_b_sh" | grep -qF "Building native libraries..."
+  printf '%s\n' "$out_b_sh" | grep -qF "B=1030"
+  out_a1_sh=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyA1.lean)
+  printf '%s\n' "$out_a1_sh" | grep -qF "Building native libraries..."
+  printf '%s\n' "$out_a1_sh" | grep -qF "A1=1208"
+
+  # Compiler-flag edit in lakefile.lean (-DSCP_FLAG=1 -> -DSCP_FLAG=2) MUST invalidate BOTH NatB and NatA.
+  sed -i 's/-DSCP_FLAG=1/-DSCP_FLAG=2/' "$nat_ws/lakefile.lean"
+  out_b_flag=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyB.lean)
+  printf '%s\n' "$out_b_flag" | grep -qF "Building native libraries..."
+  printf '%s\n' "$out_b_flag" | grep -qF "B=2030"
+  out_a1_flag=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyA1.lean)
+  printf '%s\n' "$out_a1_flag" | grep -qF "Building native libraries..."
+  printf '%s\n' "$out_a1_flag" | grep -qF "A1=2208"
 
   # Deleting b.o while NatA stays fresh rebuilds ONLY NatB on App/Both.lean (leaving a.o untouched).
   st_a0=$(stat -c '%Y:%i' "$nat_ws/.lake/build/c/a.o")
   rm -f "$nat_ws/.lake/build/c/b.o"
   out_both2=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/Both.lean)
-  printf '%s\n' "$out_both2" | grep -qF "BOTH=101,22"
+  printf '%s\n' "$out_both2" | grep -qF "BOTH=2206,2027"
   st_a1=$(stat -c '%Y:%i' "$nat_ws/.lake/build/c/a.o")
   [ "$st_a0" = "$st_a1" ] || { echo "rebuilding missing b.o unexpectedly rebuilt a.o"; exit 1; }
 
