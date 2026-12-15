@@ -1,5 +1,5 @@
 import Layered.Stateful.EvalPollSimL014
-import Layered.Stateful.ProofParts
+import Model.ProofParts
 import Lean
 
 /-!
@@ -21,6 +21,7 @@ open Leap.Statement Leap.EndStatement Leap.Refinement.Terms
 open Layered.Stateful.EvalPollSim Layered.Stateful.EvalPollSim.Ext
 open Layered.Stateful.EvalPollSim.Pure Layered.Stateful.EvalPollSim.WF
 open Layered.Stateful.EvalPollSim.Mutual Layered.Stateful.EvalPollSim.L014
+open Model.ProofParts
 
 /-! ### 1. Register `view` & `deref` for `solveTEUC` -/
 
