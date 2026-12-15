@@ -2430,6 +2430,34 @@ worker_member Engine.lam_domain (en, v) ih legal ready run =>
     obtain ⟨ht', env, packed, extra, ⟨levels, slots⟩, fail⟩ := (post.2.2.1 ctx ht hk h).2
     exact ⟨trivial, ht', env, packed, extra, ⟨levels, SlotNamesIn.update slots update rfl⟩, fail⟩
 
+worker_member Engine.head_type (en, head) ih legal ready run =>
+  cases head with
+  | Var _ _ =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun _ _ h => ⟨trivial, h⟩, fun _ _ _ h _ => ⟨trivial, h⟩, fun _ h => ⟨trivial, h⟩⟩
+  | Local _ =>
+    have ret := (MBody.evalWith_lift_ok run).1
+    iterate 2 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    cases Result.ok_injective ret
+    exact ⟨fun _ _ h => ⟨trivial, h⟩, fun _ _ _ h _ => ⟨trivial, h⟩, fun _ h => ⟨trivial, h⟩⟩
+  | Const _ _ _ =>
+    have post := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ⟨ready.1, trivial, trivial⟩
+    exact ⟨post.2.1, fun ctx ht hk h _ => post.2.2.1 ctx ht hk h, post.2.2.2⟩
+  | Proj _ _ _ =>
+    obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+    have step := ih _ _ _ _ _ call
+    have post := step.2 legal ⟨ready.1, trivial⟩
+    cases r
+    case Err =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+      exact ⟨post.2.1, fun ctx ht hk h _ => post.2.2.1 ctx ht hk h, post.2.2.2⟩
+    obtain ⟨_, cut⟩ := step.1
+    have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 (allReplies_suffix (cut ▸ legal))
+      ⟨post.1.2, trivial, trivial, trivial, trivial, trivial⟩
+    exact ⟨fun t ht h => tail.2.1 t ht (post.2.1 t ht h).2,
+      fun ctx ht hk h hn => tail.2.2.1 ctx ht hk (post.2.2.1 ctx ht hk h).2 hn,
+      fun k h => tail.2.2.2 k (post.2.2.2 k h).2⟩
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -2445,6 +2473,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.lam_domain.index
   · subst i
     exact Worker.Engine.lam_domain own t e c hst x
+  by_cases member : i = Engine.head_type.index
+  · subst i
+    exact Worker.Engine.head_type own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
