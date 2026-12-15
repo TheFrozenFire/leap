@@ -760,11 +760,7 @@ derive_transfer_source Leap.Host.Transfer.StdModel.any.i2557791095_src
   from Leap.Host.Twin.Body.StdModel.any.i2557791095.LeapRefinement.Host.Twin.Bodies.L015_0
   with "1.0.0.0.0" "1.0.0.1.0" "1.0.0.2.0" "1.0.1.0.0"
 
--- The three level-1 generation-error loops look each iterated element up in the inputs
-
--- The three level-1 generation-error loops look each iterated element up in the input's
--- declaration map; that map is the only host-bearing callee, so each takes its guarded
--- flat-base invariant and a legal cursor.
+-- The generation-error loops use the guarded flat backing of the input's declaration map.
 derive_transfer_source Leap.Host.Transfer.ReadOnlyLoopReplay.inductive.generation_error_loop1_src
   from Leap.Host.Twin.Body.Kernel.inductive.generation_error_loop1
   with "1.1.0"
