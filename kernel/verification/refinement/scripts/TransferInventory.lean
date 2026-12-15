@@ -1,5 +1,7 @@
 import TransferProofs
 import Layered.Stateful.EvalPollSimBind
+import Layered.Stateful.DagSim
+import Layered.Theorem
 import Lean.Util.CollectAxioms
 import Lean.Util.FoldConsts
 import Lean.Util.ForEachExpr
@@ -21,8 +23,38 @@ private def isTransfer (n : Name) : Bool :=
   let s := n.toString
   s.startsWith "Leap.Host.Transfer." && s.endsWith "_src"
 
-private def bodyRoots (env : Environment) : Array Name := Id.run do
-  let mut pending := #[`Leap.Statement.pureSessionProgram]
+-- Both exports publish the same non-vacuity theorem. Their universal halves
+-- select different pure programs whose actual generated entry bodies we walk.
+private partial def exportHalves (env : Environment) (proof : Expr) :
+    Option (Expr × Expr) := do
+  let proof := proof.consumeMData
+  if proof.isLambda then
+    exportHalves env proof.bindingBody!
+  else if proof.isAppOfArity ``And.intro 4 then
+    some (proof.getArg! 2, proof.getArg! 3)
+  else
+    let name ← proof.getAppFn.constName?
+    let some (.thmInfo info) := env.find? name | none
+    exportHalves env info.value
+
+private def programOfExport (env : Environment) (exportName universal program : Name) :
+    CoreM Name := do
+  let some proof := (env.find? exportName).bind ConstantInfo.value?
+    | throwError "missing export {exportName}"
+  let some (witness, soundness) := exportHalves env proof
+    | throwError "{exportName} does not expose a witness and a universal proof"
+  unless witness.isAppOf `Leap.Statement.non_vacuous_of_host &&
+      soundness.getUsedConstants.contains universal do
+    throwError "{exportName} has a different witness or universal proof"
+  let some type := (env.find? universal).map ConstantInfo.type
+    | throwError "missing universal proof {universal}"
+  unless type.getUsedConstants.contains program do
+    throwError "the type of {universal} does not refer to {program}"
+  logInfo m!"EXPORT\t{exportName}\t{universal}\t{program}\tLeap.Statement.non_vacuous_of_host"
+  return program
+
+private def bodyRoots (env : Environment) (program : Name) : Array Name := Id.run do
+  let mut pending := #[program]
   let mut seen : NameSet := {}
   let mut roots := #[]
   while let some declName := pending.back? do
@@ -62,14 +94,29 @@ private def mutualCallees (env : Environment) (code : Expr) : MetaM (Array Name)
     targets.modify (·.push target)
   targets.get
 
-private def emitBodies (env : Environment) : MetaM Unit := do
-  let roots := bodyRoots env
+private structure BodyWalk where
+  pending : Array Name := #[]
+  seen : NameSet := {}
+
+private initialize bodyWalk : IO.Ref BodyWalk ← IO.mkRef {}
+
+private def startBodies (env : Environment) (program : Name) (exportName : Option Name) :
+    CoreM Unit := do
+  let roots := bodyRoots env program
   if roots.isEmpty then
-    throwError "pureSessionProgram has no Twin entry bodies"
-  for root in roots do logInfo m!"ROOT\t{root}"
-  let mut pending := roots
-  let mut seen : NameSet := {}
-  while let some declName := pending.back? do
+    throwError "{program} has no Twin entry bodies"
+  for root in roots do
+    match exportName with
+    | none => logInfo m!"ROOT\t{root}"
+    | some name => logInfo m!"EXPORT_ROOT\t{name}\t{root}"
+  bodyWalk.modify fun work => { work with pending := work.pending ++ roots }
+
+private def emitBodyBatch (env : Environment) : MetaM Unit := do
+  let work ← bodyWalk.get
+  let mut pending := work.pending
+  let mut seen := work.seen
+  for _ in [:64] do
+    let some declName := pending.back? | break
     pending := pending.pop
     if seen.contains declName then continue
     seen := seen.insert declName
@@ -90,8 +137,11 @@ private def emitBodies (env : Environment) : MetaM Unit := do
         (used.contains `Leap.Host.Occurrence.Body.read || used.contains `Leap.Host.Occurrence.MBody.read) then
       throwError "unidentified host site in {declName}"
     logInfo m!"BODY\t{declName}\t{recursive}\t{auxiliary}\t{words sites}\t{words deps}"
-    -- A local call also reaches the source function's returning entry.
-    pending := pending ++ deps ++ members.map (·.getPrefix)
+    -- Returning entries count toward coverage without adding a call edge.
+    let entries := members.map (·.getPrefix)
+    for entry in entries do logInfo m!"ENTRY\t{declName}\t{entry}"
+    pending := pending ++ deps ++ entries
+  bodyWalk.set { pending, seen }
 where
   words (names : Array Name) : String := String.intercalate " " (names.toList.map Name.toString)
 
@@ -181,10 +231,20 @@ private def proofShape (env : Environment) (type : Expr) :
     let covers := !extraPremise && runCursors.size == 1 && runCursors.all legalCursors.contains
     return (sources, bodies, covers)
 
-private def emitProofs (env : Environment) : MetaM Unit := do
-  for (declName, info) in env.constants.toList do
-    if !isTransfer declName && !isAccessor declName then continue
-    let .thmInfo theoremInfo := info | continue
+private initialize proofTodo : IO.Ref (Array Name) ← IO.mkRef #[]
+
+private def startProofs (env : Environment) : CoreM Unit := do
+  let names := env.constants.toList.filterMap fun (name, info) =>
+    if (isTransfer name || isAccessor name) && info.isTheorem then some name else none
+  proofTodo.set names.toArray
+
+private def emitProofBatch (env : Environment) : MetaM Unit := do
+  let mut pending ← proofTodo.get
+  for _ in [:32] do
+    let some declName := pending.back? | break
+    pending := pending.pop
+    let some (.thmInfo theoremInfo) := env.find? declName
+      | throwError "missing transfer theorem {declName}"
     let (sources, bodies, covers) ← proofShape env theoremInfo.type
     if bodies.isEmpty then continue
     let axioms ← collectAxioms declName
@@ -193,12 +253,43 @@ private def emitProofs (env : Environment) : MetaM Unit := do
     let names := String.intercalate " " (sources.toList.map Name.toString)
     let codes := String.intercalate " " (bodies.toList.map Name.toString)
     logInfo m!"PROOF\t{declName}\t{kind}\t{status}\t{names}\t{codes}"
+  proofTodo.set pending
+
+-- Elaborate separate commands so a large reachable set does not share the budget
+-- of a single run_cmd. Each batch removes entries from its own work list.
+elab "emit_transfer_inventory" : command => do
+  while !(← bodyWalk.get).pending.isEmpty do
+    Elab.Command.elabCommand (← `(run_cmd do
+      let env ← getEnv
+      Elab.Command.liftTermElabM (emitBodyBatch env)))
+    if (← get).messages.hasErrors then return
+  Elab.Command.elabCommand (← `(run_cmd do
+    let env ← getEnv
+    Elab.Command.liftCoreM (emitAliases env)
+    Elab.Command.liftCoreM (startProofs env)))
+  if (← get).messages.hasErrors then return
+  while !(← proofTodo.get).isEmpty do
+    Elab.Command.elabCommand (← `(run_cmd do
+      let env ← getEnv
+      Elab.Command.liftTermElabM (emitProofBatch env)))
+    if (← get).messages.hasErrors then return
 
 end TransferInventory
 
 -- The Python driver classifies sites, deduplicates instances, and checks coverage.
 run_cmd do
   let env ← getEnv
-  Elab.Command.liftTermElabM (TransferInventory.emitBodies env)
-  Elab.Command.liftCoreM (TransferInventory.emitAliases env)
-  Elab.Command.liftTermElabM (TransferInventory.emitProofs env)
+  Elab.Command.liftCoreM do
+    if (← IO.getEnv "LEAP_TRANSFER_EXPORTS") == some "both" then
+      let session := `Leap.Statement.kernel_sound
+      let dag := `Layered.Stateful.kernel_sound_dag
+      let sessionProgram ← TransferInventory.programOfExport env session
+        `Layered.Stateful.pure_kernel_sound `Leap.Statement.pureSessionProgram
+      let dagProgram ← TransferInventory.programOfExport env dag
+        `Layered.Stateful.pure_kernel_sound_multi_process `Leap.Statement.pureM6Program
+      TransferInventory.startBodies env sessionProgram (some session)
+      TransferInventory.startBodies env dagProgram (some dag)
+    else
+      TransferInventory.startBodies env `Leap.Statement.pureSessionProgram none
+
+emit_transfer_inventory
