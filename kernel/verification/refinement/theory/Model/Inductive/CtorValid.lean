@@ -13,7 +13,7 @@ Milestone 1c §5 (`ctor-valid.md`):
 - §1: `wr`, `wrRec`, `auxIsChild`, `defAuxOrdCtx`, `defAuxOrdCtx_to_ctorOrdCtx`, `auxEntry_not_seed`,
   `nonChildBefore`, `ordBefore_ordCut`, `ordToDefAuxRen`, `ordBefore_wrRec`,
   `ordToDefAuxRen_avoids`, `ordCtx_ren_wf`.
-- §2: `aux_ord_spec_setup`, Subcase A / Subcase B walk comparison, `pi_tele_levels_noRec`,
+- §2: `aux_ord_walk_setup`, Subcase A / Subcase B walk comparison, `pi_tele_levels_noRec`,
   `aux_ordChild_teleSmall`, `evPos`, `aux_ordNonChild_defAux`, `aux_ordNonChild`, `aux_ordChild`,
   `aux_targetNoHere`.
 - §3: `SpecOrigin`, `abstractParam_copyLevels_instTerms`, `specOrigin_hitData`, `specOrigin_init`,

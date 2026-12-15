@@ -6781,22 +6781,6 @@ private theorem primMap_unfoldDefAux_apps_cv {P : Pred} {b : BlockDecl} {syn : B
     rw [primMap_unfoldDefAux_apps_cv f (fun i => xs i.castSucc)]
     rfl
 
-private theorem classifyDefAuxHead_aux_cv {ζ : Sigs} {ℓ : Nat} :
-    ∀ (r : Nat) (a : Fin r),
-      classifyDefAuxHead (ζ := ζ) (ℓ := ℓ) r (defAuxHeadAux ζ ℓ r a) = .inr ⟨a, rfl⟩ := by
-  intro r; induction r with
-    | zero => intro a; exact Fin.elim0 a
-    | succ r' ih =>
-      intro a
-      unfold defAuxHeadAux
-      by_cases he : a.val = r'
-      · simp only [he, ↓reduceDIte]
-        rcases a with ⟨av, hlt⟩; simp only at he; subst he
-        rfl
-      · simp only [he, ↓reduceDIte, classifyDefAuxHead]
-        rw [ih ⟨a.val, by omega⟩]
-        rfl
-
 private theorem unfoldDefAux_const_aux_cv {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     {bev : BlockEv P b syn} {ℓ n : Nat} {a : Fin syn.registry.length}
     (η : Head (defAuxSigs P b syn) (.const .def syn.universes.length))
@@ -6813,7 +6797,7 @@ start_proof primMap_unfoldDefAux_auxHead_cv {P : Pred} {b : BlockDecl} {syn : Bl
     primMap P b syn bev
         (unfoldDefAux P b syn bev (.const (defAuxHead P b syn a) Level.param : Expr _ _ n)) =
       (extTerm P b syn bev (Fin.natAdd b.types.length a) Level.param).wkClosed := by
-  rw [unfoldDefAux_const_aux_cv (defAuxHead P b syn a) (classifyDefAuxHead_aux_cv _ a)]
+  rw [unfoldDefAux_const_aux_cv (defAuxHead P b syn a) (classifyDefAuxHead_aux _ a)]
 
 finish_proof primMap_unfoldDefAux_auxHead_cv := by
   have hwk := primMap_restoreMap_eq_extMap P b syn bev
