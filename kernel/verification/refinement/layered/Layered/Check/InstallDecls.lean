@@ -5,7 +5,6 @@ import Layered.Check.DeclInsertDeps
 import Layered.Check.DepForLiterals
 import Layered.Check.InstallUninterpreted
 import Layered.Check.CommitRewind
-import Layered.Check.NdjsonInstall
 import Layered.Check.FlushFields
 import Layered.Session.Declare
 import LeapRefinement.Models.Host
