@@ -928,24 +928,9 @@ local macro "replay_scope_freeze_packed" transfer:term : tactic => `(tactic| (
   rw [ite_eq_left ready]
   replace run := (body_dite_pos ready).symm.trans run))
 
-set_option hygiene false in
-local macro "replay_scope_freeze_hint" transfer:term " with " backing:term : tactic => `(tactic| (
-  obtain ⟨frozen, _, freeze, run⟩ := body_bind_ok run
-  have same := $transfer $backing legal freeze
-  have legal := cursor_after legal freeze
-  obtain ⟨flag, arena⟩ := frozen
-  simp only [same, bind_ok, Aeneas.Std.uncurry_apply_pair]
-  by_cases ready : flag = true
-  case neg =>
-    rw [ite_eq_right ready]
-    exact (body_lift_ok ((body_dite_neg ready).symm.trans run)).1
-  rw [ite_eq_left ready]
-  replace run := (body_dite_pos ready).symm.trans run))
-
 private theorem scope_freeze_packed_src {o : Option InputId} {q rest : Cursor pureSignature}
     {s : scope_backend.Storage} {out : Bool × scope_backend.Storage}
     (packed : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed.base)
-    (hints : s.hints.heads.base.flat = none ∧ s.hints.previous.base.flat = none)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let b := Twin.Body.Kernel.scope_backend.Storage.freeze s
       b.eval b.entry q = .ok (out, rest)) :
@@ -960,14 +945,6 @@ private theorem scope_freeze_packed_src {o : Option InputId} {q rest : Cursor pu
   have flushed := free_tail_src packed legal flush
   rw [flushed, bind_ok]
   have legal := cursor_after legal flush
-  obtain ⟨_, _, _, _, _, shape⟩ := Layered.Stateful.flush_free_tail_backing flushed
-  obtain ⟨heads, prev⟩ := hints
-  have headsFlat : ∀ fm, (alloc.sync.Arc.deref s'.hints.heads.base).flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-    intro fm hfm; change s'.hints.heads.base.flat = some fm at hfm; rw [shape] at hfm; rw [heads] at hfm; cases hfm
-  have prevFlat : ∀ fm, (alloc.sync.Arc.deref s'.hints.previous.base).flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-    intro fm hfm; change s'.hints.previous.base.flat = some fm at hfm; rw [shape] at hfm; rw [prev] at hfm; cases hfm
   obtain ⟨packedOut, _, packedFreeze, run⟩ := body_bind_ok run
   rw [arena_freeze_packed_src legal packedFreeze, bind_ok]
   have legal := cursor_after legal packedFreeze
@@ -984,9 +961,9 @@ private theorem scope_freeze_packed_src {o : Option InputId} {q rest : Cursor pu
       replay_scope_freeze_packed arena_freeze_nats_src
       replay_scope_freeze_packed arena_freeze_strs_src
       replay_scope_freeze_packed arena_freeze_pair_src
-      replay_scope_freeze_hint Leap.Host.Transfer.verified_interner.Interner.freeze.i1696678116_src with headsFlat
+      replay_scope_freeze_packed Leap.Host.Transfer.verified_interner.Interner.freeze.i1696678116_src
       obtain ⟨last, _, hz, run⟩ := body_bind_ok run
-      rw [Leap.Host.Transfer.verified_interner.Interner.freeze.i1696678116_src prevFlat legal hz, bind_ok]
+      rw [Leap.Host.Transfer.verified_interner.Interner.freeze.i1696678116_src legal hz, bind_ok]
       exact (body_lift_ok run).1
     · rw [ite_eq_right hasPacked]
       exact (body_lift_ok ((body_dite_neg hasPacked).symm.trans run)).1
@@ -1005,7 +982,7 @@ private theorem terms_freeze_packed_src {o : Option InputId} {q rest : Cursor pu
   rw [Twin.Body.Kernel.term.Terms.freeze.eq_body] at run
   unfold term.Terms.freeze
   obtain ⟨frozen, _, froz, run⟩ := body_bind_ok run
-  rw [scope_freeze_packed_src hp.packedNodesBase hp.hintBasesUnpacked legal froz, bind_ok]
+  rw [scope_freeze_packed_src hp.packedNodesBase legal froz, bind_ok]
   have legal := cursor_after legal froz
   rcases frozen with ⟨ready, scope⟩
   obtain ⟨_, readyRun, run⟩ := body_bind_lift_ok run
