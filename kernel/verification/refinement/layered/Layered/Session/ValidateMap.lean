@@ -83,7 +83,9 @@ private theorem str_eq_true {a : Str} :
     Str.Insts.CoreCmpPartialEqStr.eq a a = Result.ok true := by
   simp [Str.Insts.CoreCmpPartialEqStr.eq]
 
-private theorem peel_str_ne {α : Type} {nm s : Str} {t f : Result α} {v : α}
+namespace ValidateHelpers
+
+theorem peel_str_ne {α : Type} {nm s : Str} {t f : Result α} {v : α}
     (hne : nm ≠ s)
     (h : (do let b ← Str.Insts.CoreCmpPartialEqStr.eq nm s; if b then t else f) = Result.ok v) :
     f = Result.ok v := by
@@ -93,7 +95,7 @@ private theorem peel_str_ne {α : Type} {nm s : Str} {t f : Result α} {v : α}
   rw [ite_eq_right Bool.false_ne_true] at h
   exact h
 
-private theorem peel_str_eq {α : Type} {nm : Str} {t f : Result α} {v : α}
+theorem peel_str_eq {α : Type} {nm : Str} {t f : Result α} {v : α}
     (h : (do let b ← Str.Insts.CoreCmpPartialEqStr.eq nm nm; if b then t else f) = Result.ok v) :
     t = Result.ok v := by
   obtain ⟨b, hb, h⟩ := bind_eq_ok h
@@ -102,7 +104,7 @@ private theorem peel_str_eq {α : Type} {nm : Str} {t f : Result α} {v : α}
   rw [ite_eq_left rfl] at h
   exact h
 
-private theorem peel_str_sum_ne {α β : Type} {nm s : Str} {t f : Result α} {k : α → Result β} {v : β}
+theorem peel_str_sum_ne {α β : Type} {nm s : Str} {t f : Result α} {k : α → Result β} {v : β}
     (hne : nm ≠ s)
     (h : (do let b ← Str.Insts.CoreCmpPartialEqStr.eq nm s; let x ← (if b then t else f); k x) = Result.ok v) :
     (do let x ← f; k x) = Result.ok v := by
@@ -114,7 +116,7 @@ private theorem peel_str_sum_ne {α β : Type} {nm s : Str} {t f : Result α} {k
   rw [hx, bind_ok]
   exact hk
 
-private theorem peel_str_sum_eq {α β : Type} {nm : Str} {t f : Result α} {k : α → Result β} {v : β}
+theorem peel_str_sum_eq {α β : Type} {nm : Str} {t f : Result α} {k : α → Result β} {v : β}
     (h : (do let b ← Str.Insts.CoreCmpPartialEqStr.eq nm nm; let x ← (if b then t else f); k x) = Result.ok v) :
     (do let x ← t; k x) = Result.ok v := by
   obtain ⟨b, hb, h⟩ := bind_eq_ok h
@@ -124,6 +126,29 @@ private theorem peel_str_sum_eq {α β : Type} {nm : Str} {t f : Result α} {k :
   rw [ite_eq_left rfl] at hx
   rw [hx, bind_ok]
   exact hk
+
+theorem ite_of_ok {c : Prop} [Decidable c] {α : Type} {t f : Result α} {v : α}
+    (h : (if c then t else f) = Result.ok v) : (c ∧ t = Result.ok v) ∨ (¬c ∧ f = Result.ok v) := by
+  by_cases hc : c
+  · rw [ite_eq_left hc] at h; exact .inl ⟨hc, h⟩
+  · rw [ite_eq_right hc] at h; exact .inr ⟨hc, h⟩
+
+theorem err5_eq {α₁ α₂ α₃ α₄ E T R : Type} {f₁ : Result α₁}
+    {f₂ : α₁ → Result α₂} {f₃ : α₂ → Result α₃} {f₄ : α₃ → Result α₄} {f₅ : α₄ → Result E}
+    {t t' : T} {r : core.result.Result R E}
+    (h : (f₁ >>= fun a => f₂ a >>= fun b => f₃ b >>= fun c => f₄ c >>= fun d => f₅ d >>= fun e =>
+          Result.ok (Sum.inr (α := Unit) (core.result.Result.Err e, t))) = Result.ok (Sum.inr (r, t'))) :
+    t = t' := by
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  exact (Prod.mk.inj (Sum.inr.inj (Result.ok_injective h))).2
+
+end ValidateHelpers
+
+open ValidateHelpers
 
 private theorem expected_type_head_mapKeep {ck ck' : check.Checker} {nm : Str} {u : U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
@@ -539,25 +564,6 @@ theorem check_signature_mapKeep {ck ck' : check.Checker} {nm : Str} {u ty : U32}
     · cases Result.ok_injective h; exact hk
     · iterate 5 obtain ⟨_, -, h⟩ := bind_eq_ok h
       cases Result.ok_injective h; exact hk
-
-private theorem ite_of_ok {c : Prop} [Decidable c] {α : Type} {t f : Result α} {v : α}
-    (h : (if c then t else f) = Result.ok v) : (c ∧ t = Result.ok v) ∨ (¬c ∧ f = Result.ok v) := by
-  by_cases hc : c
-  · rw [ite_eq_left hc] at h; exact .inl ⟨hc, h⟩
-  · rw [ite_eq_right hc] at h; exact .inr ⟨hc, h⟩
-
-private theorem err5_eq {α₁ α₂ α₃ α₄ E T R : Type} {f₁ : Result α₁}
-    {f₂ : α₁ → Result α₂} {f₃ : α₂ → Result α₃} {f₄ : α₃ → Result α₄} {f₅ : α₄ → Result E}
-    {t t' : T} {r : core.result.Result R E}
-    (h : (f₁ >>= fun a => f₂ a >>= fun b => f₃ b >>= fun c => f₄ c >>= fun d => f₅ d >>= fun e =>
-          Result.ok (Sum.inr (α := Unit) (core.result.Result.Err e, t))) = Result.ok (Sum.inr (r, t'))) :
-    t = t' := by
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  exact (Prod.mk.inj (Sum.inr.inj (Result.ok_injective h))).2
 
 /-- `builtins.validate` keeps the level map unpacked on every verdict. -/
 theorem validate_mapKeep {t t' : term.Terms} {ev : env.Environment}
