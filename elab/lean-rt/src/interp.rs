@@ -1750,6 +1750,13 @@ impl<H: Host> Rt<H> {
                 b
             });
         }
+        if let Some(fold) = self.find_str("Lean.Expr.FoldConstsImpl.fold._redArg")
+            && decoded.contains(&fold)
+            && let Some(result) = self.find_str("Leap.foldConstsResult._redArg")
+            && f != result
+        {
+            crate::ir::project_constant_folds(&mut tree, fold, result);
+        }
         let lits = if self.prepared.is_some() { crate::prepared::literals(&tree) } else { Vec::new() };
         let bi = |g: u32| self.builtin(g);
         let c: &'static Prog = Box::leak(Box::new(flatten(f, tree, &bi)));

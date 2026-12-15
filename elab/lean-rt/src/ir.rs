@@ -668,6 +668,29 @@ impl<R: Resolve> Dec<'_, R> {
     }
 }
 
+/// Fuse a fold with taking its first projection. The immediate release of the unique pair
+/// proves that no caller can observe the visited expressions or constant set.
+pub fn project_constant_folds(code: &mut Code, fold: u32, result: u32) {
+    fn visit(b: &mut Block, fold: u32, result: u32) {
+        let mut i = 0;
+        while i + 4 <= b.instrs.len() {
+            if let [Instr::VDecl(pair, _, Expr::Fap(g, args)), Instr::VDecl(x, ty, Expr::Proj(0, p)),
+                    Instr::Inc(y, 1, _), Instr::Dec(q, 1, _)] = &b.instrs[i..i+4]
+                && *g == fold && args.len() == 4 && pair == p && p == q && x == y
+            {
+                let ins = Instr::VDecl(*x, *ty, Expr::Fap(result, args.clone()));
+                b.instrs.splice(i..i+4, [ins]);
+            }
+            i += 1;
+        }
+        if let Term::Case(_, _, _, alts) = &mut *b.term {
+            for (_, _, alt) in alts { visit(alt, fold, result); }
+        }
+    }
+    visit(&mut code.body, fold, result);
+    for jp in &mut code.jps { visit(&mut jp.body, fold, result); }
+}
+
 /// The body of `head`, a declaration Lean defines, with its function names resolved by `r`.
 pub fn decode_code<R: Resolve>(head: &DeclHead, r: &mut R) -> Code {
     let mut d = Dec { r, jps: Vec::new(), scope: Vec::new(), nvars: 0 };

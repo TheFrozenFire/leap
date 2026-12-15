@@ -1112,6 +1112,32 @@ impl<'a> ConstSection<'a> {
         kv
     }
 
+    /// Lean.Expr.foldConsts in first-occurrence order, reading local edges without interning the expression.
+    pub(crate) fn used_constants(&self, root: u32, sink: &mut impl InternSink, memo: &mut DecodeMemo) -> Vec<Name> {
+        let mut nodes = rustc_hash::FxHashSet::default();
+        let mut names = rustc_hash::FxHashSet::default();
+        let mut out = Vec::new();
+        let mut stack = vec![root];
+        while let Some(i) = stack.pop() {
+            if !nodes.insert(i) { continue; }
+            let n = match self.expr_node(i).view() {
+                E::Const(n, _) => n,
+                E::Proj(n, _, b) => { stack.push(b.0); n }
+                E::App(f, a) | E::Lam(_, _, f, a) | E::Pi(_, _, f, a) => {
+                    stack.extend([a.0, f.0]);
+                    continue;
+                }
+                E::Let(_, t, v, b, _) => { stack.extend([b.0, v.0, t.0]); continue; }
+                E::MData(_, b) => { stack.push(b.0); continue; }
+                E::BVar(_) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) => continue,
+                E::MVar(_) | E::FVar(_) => panic!("a variable in an imported expression"),
+            };
+            let name = self.decode_decl_name(n.0, sink, memo);
+            if names.insert(name) { out.push(name); }
+        }
+        out
+    }
+
     pub(crate) fn decode_expr(&self, id: u32, sink: &mut impl InternSink, memo: &mut DecodeMemo) -> Expr {
         if let Some(&e) = memo.exprs.get(&id) { return e; }
         let mut stack = vec![(id, false)];
