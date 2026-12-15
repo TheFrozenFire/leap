@@ -940,7 +940,7 @@ def CheckerInferSortPhysRunSpec : Prop :=
   ∀ {rows : U32 → Option env.Decl} {own : Option InputId} {used : Cursor pureSignature}
     {ck ck' : check.Checker} {e : U32} {check1 : Bool}
     {res : core.result.Result U32 (error_ast.Error error.Diagnostic)},
-    EvalTransferWF ck.en → EngineTermsPhysOK ck.en → e.val < termLen ck.en.t.scope →
+    EvalTransferWF ck.en → EngineTermsPhysOK ck.en →
     AllReplies (LegalReply pureClosures own) used →
     (Leap.Host.Twin.Body.Kernel.check.Checker.infer_sort ck e check1).eval
       (Leap.Host.Twin.Body.Kernel.check.Checker.infer_sort ck e check1).entry used = .ok ((res, ck'), []) →

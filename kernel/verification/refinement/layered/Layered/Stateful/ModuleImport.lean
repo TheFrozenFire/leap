@@ -8985,7 +8985,7 @@ private theorem quotient_type_verdict_packed
     (startTerms : ck.en.t = input.t) (startEnv : ck.en.env = input.env)
     (stageWF : EvalTransferWF stage.en) (stageReady : RecordedModeOK stage.en)
     (built : QuotientReplayBuild rows (withTokenChecker tok ck) (withTokenChecker tok stage) roots)
-    (typeMem : ty ∈ roots) (legal : AllReplies (LegalReply pureClosures owner) q)
+    (legal : AllReplies (LegalReply pureClosures owner) q)
     (run : (quotientTypeVerdictBody stage ty expected).eval
       (quotientTypeVerdictBody stage ty expected).entry q = .ok ((status, out), rest)) :
     (status = .Ok () → quotientTypeVerdict (withTokenChecker tok stage) ty expected =
@@ -9011,7 +9011,7 @@ private theorem quotient_type_verdict_packed
       built.phys.phys.of_eqModToken (engineEqModToken_withToken tok stage.en)
     obtain ⟨⟨checkedPhys, pref, keptEnv, _, names⟩, _⟩ :=
       checker_infer_sort_phys_run (rows := rows) stageWF stagePhys.terms
-        (built.phys.inRange _ typeMem) inferLegal infer
+        inferLegal infer
     have hints := built.phys.backing.hintBasesUnpacked (startTerms.symm ▸ packed.hintBasesUnpacked)
     have recorded := (HasRecMode.ofRecordedModeOK stageReady).weaken
     have layout := checker_infer_sort_term_frame_run replayTermLayout stageWF recorded hints inferLegal infer
@@ -9246,10 +9246,10 @@ private theorem quotientCheckTypeRunPacked
       (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem)
       (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem)
       mkBound eqBound legal build
-  · intro ⟨stageWF, stageReady, roots, built, typeMem⟩
+  · intro ⟨stageWF, stageReady, roots, built, _⟩
     simp only [Aeneas.Std.uncurry_apply_pair]
     exact quotient_type_verdict_packed tok packed startTerms startEnv stageWF stageReady
-      built typeMem checkLegal run
+      built checkLegal run
 
 private theorem quotientCheckerNewRun
     {s : parse.Input} {rows : U32 → Option env.Decl} {params : alloc.vec.Vec U32}

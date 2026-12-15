@@ -1436,7 +1436,7 @@ local macro "frame_finish " slices:term : tactic => `(tactic| (
   frame_bind $slices
   obtain ⟨endEq, consumed⟩ := body_lift_ok run
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective endEq)
-  exact ⟨_, build, by qmem, wf, ready⟩
+  exact ⟨_, build, wf, ready⟩
 ))
 
 -- The frame walks every term operation of the four signature shapes.
@@ -1481,8 +1481,8 @@ start_proof quotientCheckTypeFrame {rows : U32 → Option env.Decl}
   intro stage expected cursor build_run run
   have checkLegal := quotientSourceRest legal build_run
   suffices staged : ∃ roots, QuotBuild rows ck stage roots ∧
-      d.ty ∈ roots ∧ EvalTransferWF stage.en ∧ RecordedModeOK stage.en by
-    obtain ⟨roots, built, tyRoot, stageWF, stageReady⟩ := staged
+      EvalTransferWF stage.en ∧ RecordedModeOK stage.en by
+    obtain ⟨roots, built, stageWF, stageReady⟩ := staged
     have stagePhys : EnginePhysOK rows stage.en := built.phys
     have legal := checkLegal
     refine runStep run ?_
@@ -1498,7 +1498,7 @@ start_proof quotientCheckTypeFrame {rows : U32 → Option env.Decl}
       subst outEq
       obtain ⟨used, -, usedLegal, exactRun⟩ := eval_to_consumed _ legal infer
       obtain ⟨⟨termsPhys, termsPrefix, environment, -, names⟩, -⟩ :=
-        checker_infer_sort_phys_run (rows := rows) stageWF stagePhys.terms (built.inRange _ tyRoot) usedLegal exactRun
+        checker_infer_sort_phys_run (rows := rows) stageWF stagePhys.terms usedLegal exactRun
       have stageHints : HintBasesUnpacked stage.en.t.scope.hints := built.backing.hintBasesUnpacked startHints
       have backing := (checker_infer_sort_term_frame_run checkerBackingFrame stageWF
         (Rec.HasRecMode.ofRecordedModeOK stageReady).weaken stageHints usedLegal exactRun).backing
