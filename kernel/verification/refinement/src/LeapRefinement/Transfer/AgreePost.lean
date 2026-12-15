@@ -8,6 +8,7 @@ public import LeapRefinement.Transfer.ReplyAgreement
 
 open Aeneas Aeneas.Std Result Kernel
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
+open Leap.Refinement.Terms Leap.Host.Accessors Leap.Host.Generated
 
 namespace Leap.Host.Transfer
 
@@ -152,5 +153,113 @@ theorem AgreePost.mutualUnit {In Out : Type} {own : Option InputId}
     AgreePost own ((Body.mutual bodies () initial).eval (Body.mutual bodies () initial).entry) Q :=
   AgreePost.mutual (fun _ => Inv) (fun _ _ => Q) (fun idx st calls oracle hinv => by
     cases idx; exact members st calls (fun st' => oracle () st') hinv) hstart
+
+/-! ### Unconditional `PrefixAgreement` for panic-decoded view maps -/
+
+-- Unconditional `PureReplyAgreement` for a layer-specialized `Base.index` whose `PageRecord`
+-- `decode` always panics.
+macro "prove_baseIndex_agree_panic" idx:ident packedEqFn:ident getEqFn:ident indexEqFn:ident : tactic =>
+  `(tactic| (
+    rw [$indexEqFn:ident]
+    refine PrefixAgreement.bind ?_ fun _ _ _ _ => PrefixAgreement.lift
+    rw [$getEqFn:ident]
+    refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
+    cases vo with
+    | some _ => exact PrefixAgreement.lift
+    | none =>
+      refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
+      intro q v rest h hq
+      rw [$packedEqFn:ident] at h
+      obtain ⟨fo, _, h⟩ := body_bind_lift_ok h
+      cases fo with
+      | none => exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
+      | some fl =>
+        dsimp only at h
+        by_cases hs : $idx:ident ≥ fl.sealed_len
+        · replace h := (body_dite_pos hs).symm.trans h
+          exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
+        · replace h := (body_dite_neg hs).symm.trans h
+          by_cases hp : $idx:ident < fl.prefix_len
+          · replace h := (body_dite_pos hp).symm.trans h
+            obtain ⟨po, _, h⟩ := body_bind_lift_ok h
+            cases po with
+            | none => exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
+            | some pg =>
+              dsimp only at h
+              obtain ⟨_, _, hr, _⟩ := body_bind_ok h
+              obtain ⟨_, hqe⟩ := body_read_ok hr
+              have hdec := Leap.Host.Accessors.pagesGet_decode (hq _ (by rw [hqe]; exact List.mem_cons_self))
+              exact absurd (show Result.fail .panic = Result.ok _ from hdec) (by simp)
+          · replace h := (body_dite_neg hp).symm.trans h
+            first
+            | exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
+            | (obtain ⟨_, _, h⟩ := body_bind_lift_ok h
+               exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩)))
+
+macro "prove_mapGet_agree_panic" hidx:ident loopFn:ident loopEq:ident baseFn:ident baseEqFn:ident getEqFn:ident : tactic =>
+  `(tactic| (
+    have hloop : ∀ own m key val slots hash s remaining b slots1,
+        PureReplyAgreement own
+          (($loopFn m key val slots hash s remaining b slots1).eval
+            ($loopFn m key val slots hash s remaining b slots1).entry) := by
+      intro own m key val slots hash s remaining b slots1
+      rw [$loopEq:ident]
+      refine PrefixAgreement.mutual (fun _ _ => True) ?_ trivial
+      intro i state; cases i; intro calls oracle
+      refine MemberAgreement.introCore fun _ => ?_
+      refine PrefixAgreement.mdite (fun _ => ?_) (fun _ => PrefixAgreement.mlift)
+      refine PrefixAgreement.mbind PrefixAgreement.mlift fun entry _ _ _ _ => ?_
+      refine PrefixAgreement.mbind ?_ fun step _ _ _ _ => ?_
+      · refine PrefixAgreement.mdite (fun _ => PrefixAgreement.mlift) fun _ => ?_
+        refine PrefixAgreement.mbind PrefixAgreement.mlift fun _ _ _ _ _ => ?_
+        refine PrefixAgreement.mbind PrefixAgreement.mlift fun i1 _ _ _ _ => ?_
+        refine PrefixAgreement.mbind ?_ fun _ _ _ _ _ => PrefixAgreement.mlift
+        refine PrefixAgreement.mdite (fun _ => ?_) (fun _ => PrefixAgreement.mlift)
+        refine PrefixAgreement.mbind PrefixAgreement.mlift fun _ _ _ _ _ => ?_
+        refine PrefixAgreement.mbind PrefixAgreement.mlift fun _ _ _ _ _ => ?_
+        refine PrefixAgreement.mbind PrefixAgreement.mlift fun _ _ _ _ _ => ?_
+        refine PrefixAgreement.mbind PrefixAgreement.mlift fun _ _ _ _ _ => ?_
+        refine PrefixAgreement.mbind PrefixAgreement.mlift fun _ _ _ _ _ => ?_
+        refine PrefixAgreement.mbind (PrefixAgreement.membed $hidx) fun _ _ _ _ _ => PrefixAgreement.mlift
+      · cases step with
+        | inl _ => exact PrefixAgreement.mlift
+        | inr next => exact PrefixAgreement.mcall (oracle () next) trivial
+    have hbase : ∀ own m key, PureReplyAgreement own (($baseFn m key).eval ($baseFn m key).entry) := by
+      intro own m key
+      rw [$baseEqFn:ident]
+      refine PrefixAgreement.bind PrefixAgreement.lift fun fo _ _ _ => ?_
+      cases fo with
+      | none => exact PrefixAgreement.lift
+      | some val =>
+        refine PrefixAgreement.bind PrefixAgreement.lift fun fm _ _ _ => ?_
+        cases fm.lookup with
+        | MappedHash slots =>
+          refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+          refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+          refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+          refine PrefixAgreement.bind (hloop _ _ _ _ _ _ _ _ _ _) fun _ _ _ _ => PrefixAgreement.lift
+        | MappedDense index =>
+          refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+          refine PrefixAgreement.bind PrefixAgreement.lift fun d _ _ _ => ?_
+          cases d with
+          | none => exact PrefixAgreement.lift
+          | some _ =>
+            refine PrefixAgreement.bind PrefixAgreement.lift fun g _ _ _ => ?_
+            cases g with
+            | none => exact PrefixAgreement.lift
+            | some _ =>
+              refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
+              refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+              refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+              refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+              exact PrefixAgreement.bind $hidx fun _ _ _ _ => PrefixAgreement.lift
+    rw [$getEqFn:ident]
+    refine PrefixAgreement.bind PrefixAgreement.lift fun lo _ _ _ => ?_
+    cases lo with
+    | some _ => exact PrefixAgreement.lift
+    | none =>
+      refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
+      refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+      exact PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => hbase _ _ _))
 
 end Leap.Host.Transfer
