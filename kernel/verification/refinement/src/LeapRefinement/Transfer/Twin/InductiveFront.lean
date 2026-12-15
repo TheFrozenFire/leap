@@ -1560,7 +1560,9 @@ theorem inductive.dependencies.check_loop8_src
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hnm : ∀ fm, (alloc.sync.Arc.deref i.env.name_map).flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hloc : ∀ fm, i.views.local.flat = some fm →
+    (hloc : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash i.views.local = ok len → len ≠ 0#usize →
+      ∀ fm, i.views.local.flat = some fm →
       FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hpacked : FlatBaseOK PageRecordKind.PackedNode.record dw.terms.scope.packed.base)
     (hextra : FlatBaseOK PageRecordKind.ArrayU322.record dw.terms.scope.extra.base)
@@ -1707,5 +1709,198 @@ theorem inductive.dependencies.check_loop8_src
     cases Result.ok_injective hs1Eq
     rw [bind_ok]
     exact (MBody.evalWith_lift_ok hrun).1
+
+private theorem recursor_syntax_loop_terms (rules : alloc.vec.Vec env.Rule) :
+    ∀ dw i out,
+      inductive.dependencies.DependencyWalk.recursor_syntax_loop dw rules i = ok out →
+      out.terms = dw.terms := by
+  partial_induct inductive.dependencies.DependencyWalk.recursor_syntax_loop
+  intro loop ih dw i out h
+  dsimp only at h
+  split at h
+  · obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    have hrec := ih _ _ _ h
+    exact hrec
+  · cases Result.ok_injective h
+    rfl
+
+private theorem recursor_syntax_terms
+    {self out : inductive.dependencies.DependencyWalk} {d : env.Decl}
+    (h : inductive.dependencies.DependencyWalk.recursor_syntax self d = ok out) :
+    out.terms = self.terms := by
+  unfold inductive.dependencies.DependencyWalk.recursor_syntax at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases hk : d.kind with
+  | Recursor _ _ _ _ rules _ _ =>
+    rw [hk] at h
+    have hrec := recursor_syntax_loop_terms rules _ _ _ h
+    exact hrec
+  | Axiom | Definition _ _ | Opaque | Quot _ | Inductive _ _ _ _ _ _ _ _ _ | Constructor _ _ _ =>
+    rw [hk] at h
+    cases Result.ok_injective h
+    rfl
+
+private theorem check_loop0_terms (recursors : Slice env.Decl) :
+    ∀ dw i out,
+      inductive.dependencies.check_loop0 recursors dw i = ok out →
+      out.terms = dw.terms := by
+  partial_induct inductive.dependencies.check_loop0
+  intro loop ih dw i out h
+  dsimp only at h
+  split at h
+  · obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨walk, hwalk, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    have hrec := ih _ _ _ h
+    exact hrec.trans (recursor_syntax_terms hwalk)
+  · cases Result.ok_injective h
+    rfl
+
+private theorem expressions_loop_terms :
+    ∀ dw out,
+      inductive.dependencies.DependencyWalk.expressions_loop dw = ok out →
+      out.terms = dw.terms := by
+  partial_induct inductive.dependencies.DependencyWalk.expressions_loop
+  intro loop ih dw out h
+  obtain ⟨⟨o, _⟩, _, h⟩ := bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    rfl
+  | some _ =>
+    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    split at h
+    · obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨⟨_, _, _⟩, _, h⟩ := bind_eq_ok h
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
+      have hrec := ih _ _ h
+      exact hrec
+    · have hrec := ih _ _ h
+      exact hrec
+
+private theorem check_loop6_terms (inds : Slice inductive.Ind) :
+    ∀ dw i seen out,
+      inductive.dependencies.check_loop6 inds dw i seen = ok out →
+      out.1.terms = dw.terms := by
+  partial_induct inductive.dependencies.check_loop6
+  intro loop ih dw i seen out h
+  dsimp only at h
+  split at h
+  · obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    have hrec := ih _ _ _ _ h
+    exact hrec
+  · cases Result.ok_injective h
+    rfl
+
+private theorem check_loop7_terms (ctors : Slice inductive.Ctor) :
+    ∀ dw i seen out,
+      inductive.dependencies.check_loop7 ctors dw i seen = ok out →
+      out.1.terms = dw.terms := by
+  partial_induct inductive.dependencies.check_loop7
+  intro loop ih dw i seen out h
+  dsimp only at h
+  split at h
+  · obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    have hrec := ih _ _ _ _ h
+    exact hrec
+  · cases Result.ok_injective h
+    rfl
+
+/-- `dependencies::check` (`inductive/dependencies.rs:220-311`): collects recursor term dependencies via
+`check_loop0` and `DependencyWalk.expressions`, resolves direct block/native dependencies, and if any remain
+unresolved runs `check_loop6`, `check_loop7`, and `check_loop8`, carrying `dw.terms = input.t` throughout. -/
+theorem inductive.dependencies.check_src
+    {input : parse.Input} {known : nbe.Known}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recursors : Slice env.Decl}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord input.env.names.base)
+    (hdecls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hnm : ∀ fm, (alloc.sync.Arc.deref input.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hloc : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash input.views.local = ok len → len ≠ 0#usize →
+      ∀ fm, input.views.local.flat = some fm →
+      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hpacked : FlatBaseOK PageRecordKind.PackedNode.record input.t.scope.packed.base)
+    (hextra : FlatBaseOK PageRecordKind.ArrayU322.record input.t.scope.extra.base)
+    (hstrs : FlatBaseOK PageRecordKind.ArcString.record input.t.scope.strs.base)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.dependencies.check input known inds ctors recursors).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.dependencies.check input known inds ctors recursors).entry q =
+        ok (r, rest)) :
+    inductive.dependencies.check input known inds ctors recursors = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.dependencies.check.eq_body] at h
+  unfold inductive.dependencies.check
+  obtain ⟨⟨natives, sn, cn⟩, hdep, h⟩ := body_bind_lift_ok h
+  obtain ⟨hs, hhs, h⟩ := body_bind_lift_ok h
+  obtain ⟨dw, hdw, h⟩ := body_bind_lift_ok h
+  have hdwT : dw.terms = input.t := check_loop0_terms _ _ _ _ hdw
+  obtain ⟨walk, mid1, hexpr, h⟩ := body_bind_ok h
+  have hexpr' : inductive.dependencies.DependencyWalk.expressions dw = ok walk :=
+    inductive.dependencies.DependencyWalk.expressions_src
+      (by simpa [hdwT] using hpacked) (by simpa [hdwT] using hextra)
+      (by simpa [hdwT] using hstrs) hq hexpr
+  have hwalkT : walk.terms = input.t := (expressions_loop_terms _ _ hexpr').trans hdwT
+  obtain ⟨p1, hp1⟩ := body_prefix _ _ hexpr
+  have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hp1 ▸ hq)
+  obtain ⟨needed, hneeded, h⟩ := body_bind_lift_ok h
+  have hneededEq : needed = hs := Result.ok_injective (hneeded.symm.trans hhs)
+  obtain ⟨⟨names, v⟩, htake, h⟩ := body_bind_lift_ok h
+  obtain ⟨⟨needed1, missing⟩, hl1, h⟩ := body_bind_lift_ok h
+  obtain ⟨⟨needed2, missing1⟩, hl2, h⟩ := body_bind_lift_ok h
+  obtain ⟨⟨needed3, missing2⟩, hl3, h⟩ := body_bind_lift_ok h
+  obtain ⟨⟨needed4, missing3⟩, hl4, h⟩ := body_bind_lift_ok h
+  obtain ⟨⟨needed5, missing4⟩, hl5, h⟩ := body_bind_lift_ok h
+  rw [hdep, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  rw [hhs, bind_ok, hdw, bind_ok, hexpr', bind_ok, bind_ok, htake, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  rw [← hneededEq, hl1, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  rw [hl2, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  rw [hl3, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  rw [hl4, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  rw [hl5, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  by_cases hzero : missing4 = 0#usize
+  · rw [ite_eq_left hzero]
+    exact (body_lift_ok ((body_dite_pos hzero).symm.trans h)).1
+  · rw [ite_eq_right hzero]
+    replace h := (body_dite_neg hzero).symm.trans h
+    obtain ⟨hs1, hhs1, h⟩ := body_bind_lift_ok h
+    obtain ⟨seen0, hseen0, h⟩ := body_bind_lift_ok h
+    have hseen0Eq : seen0 = needed := Result.ok_injective (hseen0.symm.trans hneeded)
+    obtain ⟨⟨dw1, seen1⟩, hl6, h⟩ := body_bind_lift_ok h
+    have hdw1T : dw1.terms = input.t := (check_loop6_terms _ _ _ _ _ hl6).trans hwalkT
+    obtain ⟨⟨dw2, idx, seen2⟩, hl7, h⟩ := body_bind_lift_ok h
+    have hdw2T : dw2.terms = input.t := (check_loop7_terms _ _ _ _ _ hl7).trans hdw1T
+    obtain ⟨s, _, hl8, h⟩ := body_bind_ok h
+    have hl8' := inductive.dependencies.check_loop8_src hnames hdecls hnm hloc
+      (hdw2T.symm ▸ hpacked) (hdw2T.symm ▸ hextra) (hdw2T.symm ▸ hstrs) hq1 hl8
+    rw [hhs1, bind_ok, bind_ok, ← hseen0Eq, hl6, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    rw [hl7, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    rw [hl8', bind_ok]
+    exact (body_lift_ok h).1
 
 end Leap.Host.Transfer
