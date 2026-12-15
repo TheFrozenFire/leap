@@ -15,9 +15,9 @@ use crate::build::plan_cache::Stamp;
 use lean_rt::prims::io::ObservedRead;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock, atomic::{AtomicU64, Ordering}};
+use std::sync::{Mutex, RwLock, atomic::{AtomicU64, Ordering}};
 
-const STAMP_MAGIC: &[u8; 8] = b"LFSC0001";
+const STAMP_MAGIC: &[u8; 8] = b"LFSC0002";
 const MAX_STAMP_ENTRIES: usize = 65_536;
 const MAX_STAMP_WORKSPACES: usize = 16;
 static STAMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -29,27 +29,53 @@ struct VerifiedFile {
     hash: Hash,
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq)]
+struct StampEntry {
+    path_hash: Hash,
+    file: VerifiedFile,
+}
+
+fn path_stamp_key(path: &Path) -> Hash {
+    *blake3::hash(path.as_os_str().as_encoded_bytes()).as_bytes()
+}
+
 /// Settled `(lstat, stat) -> blake3` verification cache persisted per workspace under
-/// `~/.cache/leap/file-stamps/<ws_hash>.bin`. Only files already older than `plan_cache::RACY`
+/// `~/.cache/leap/file-stamps/<ws_hash>.bin`. Keys are BLAKE3 hashes of paths stored in a single
+/// sorted flat `Vec<StampEntry>` (zero per-entry heap allocations) so loading, binary search, and
+/// releasing before `fork()` keep memory minimal. Only files already older than `plan_cache::RACY`
 /// whose `(lstat, stat)` held unchanged across the read are ever persisted, so a warm repeat
 /// edit validates unchanged `.olean`/`.ir`/`.trace` and read files via `lstat`+`stat` alone
 /// while any edit, truncation, atomic replace, deletion, or symlink retargeting forces re-hashing.
 struct FileStampStore {
     path: PathBuf,
-    loaded: FxHashMap<PathBuf, VerifiedFile>,
-    dirty: Mutex<FxHashMap<PathBuf, VerifiedFile>>,
+    loaded: Vec<StampEntry>,
+    dirty: Mutex<FxHashMap<Hash, VerifiedFile>>,
 }
 
 impl FileStampStore {
     fn open(stamps_dir: &Path, canon_ws: &Path) -> Self {
         let ws_hash = blake3::hash(canon_ws.as_os_str().as_encoded_bytes()).to_hex();
         let path = stamps_dir.join(format!("{}.bin", &ws_hash[..32]));
-        let loaded = std::fs::read(&path)
+        let mut loaded: Vec<StampEntry> = std::fs::read(&path)
             .ok()
-            .and_then(|bytes| bytes.strip_prefix(STAMP_MAGIC).and_then(|rest| bincode::deserialize::<Vec<(PathBuf, VerifiedFile)>>(rest).ok()))
-            .map(|items| items.into_iter().take(MAX_STAMP_ENTRIES).collect())
+            .and_then(|bytes| bytes.strip_prefix(STAMP_MAGIC).and_then(|rest| bincode::deserialize::<Vec<StampEntry>>(rest).ok()))
+            .map(|mut items| {
+                items.truncate(MAX_STAMP_ENTRIES);
+                items
+            })
             .unwrap_or_default();
+        if !loaded.is_sorted_by_key(|e| e.path_hash) {
+            loaded.sort_unstable_by_key(|e| e.path_hash);
+            loaded.dedup_by_key(|e| e.path_hash);
+        }
         Self { path, loaded, dirty: Mutex::new(FxHashMap::default()) }
+    }
+
+    fn lookup_loaded(&self, key: &Hash) -> Option<VerifiedFile> {
+        self.loaded
+            .binary_search_by_key(key, |e| e.path_hash)
+            .ok()
+            .map(|idx| self.loaded[idx].file)
     }
 
     fn verify_blake3(&self, path: &Path, expected_hex: &str) -> bool {
@@ -57,14 +83,15 @@ impl FileStampStore {
         let Some((cur_lstat, cur_stat)) = crate::build::plan_cache::file_stamps(path) else {
             return false;
         };
-        if let Some(rec) = self.loaded.get(path)
+        let key = path_stamp_key(path);
+        if let Some(rec) = self.lookup_loaded(&key)
             && rec.lstat == cur_lstat
             && rec.stat == cur_stat
         {
             return rec.hash == expected;
         }
         if let Ok(dirty) = self.dirty.lock()
-            && let Some(rec) = dirty.get(path)
+            && let Some(rec) = dirty.get(&key)
             && rec.lstat == cur_lstat
             && rec.stat == cur_stat
         {
@@ -79,7 +106,7 @@ impl FileStampStore {
             && let Ok(mut dirty) = self.dirty.lock()
             && dirty.len() < MAX_STAMP_ENTRIES
         {
-            dirty.insert(path.to_path_buf(), VerifiedFile { stat: cur_stat, lstat: cur_lstat, hash: actual });
+            dirty.insert(key, VerifiedFile { stat: cur_stat, lstat: cur_lstat, hash: actual });
         }
         actual == expected
     }
@@ -91,17 +118,18 @@ impl FileStampStore {
         }
         let dirty = std::mem::take(&mut *dirty_guard);
         drop(dirty_guard);
-        let mut merged: Vec<(PathBuf, VerifiedFile)> = Vec::with_capacity((self.loaded.len() + dirty.len()).min(MAX_STAMP_ENTRIES));
-        for (p, v) in &dirty {
+        let mut merged: Vec<StampEntry> = Vec::with_capacity((self.loaded.len() + dirty.len()).min(MAX_STAMP_ENTRIES));
+        for (&path_hash, &file) in &dirty {
             if merged.len() >= MAX_STAMP_ENTRIES { break; }
-            merged.push((p.clone(), *v));
+            merged.push(StampEntry { path_hash, file });
         }
-        for (p, v) in &self.loaded {
+        for &entry in &self.loaded {
             if merged.len() >= MAX_STAMP_ENTRIES { break; }
-            if !dirty.contains_key(p) {
-                merged.push((p.clone(), *v));
+            if !dirty.contains_key(&entry.path_hash) {
+                merged.push(entry);
             }
         }
+        merged.sort_unstable_by_key(|e| e.path_hash);
         let Some(dir) = self.path.parent() else { return };
         if std::fs::create_dir_all(dir).is_err() {
             return;
@@ -143,14 +171,12 @@ pub(crate) struct UserCache {
     index: PathBuf,
     modules: PathBuf,
     stamps_dir: Option<PathBuf>,
-    file_stamps: OnceLock<FileStampStore>,
+    file_stamps: RwLock<Option<FileStampStore>>,
 }
 
 impl Drop for UserCache {
     fn drop(&mut self) {
-        if let Some(store) = self.file_stamps.get() {
-            store.flush();
-        }
+        self.flush_and_release_stamps();
     }
 }
 
@@ -201,20 +227,49 @@ impl UserCache {
         for dir in [&store, &index, &modules] {
             std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
         }
-        UserCache { store, index, modules, stamps_dir: Some(stamps_dir), file_stamps: OnceLock::new() }
+        UserCache { store, index, modules, stamps_dir: Some(stamps_dir), file_stamps: RwLock::new(None) }
     }
 
     /// Preload the workspace's settled file-stamp cache before a parallel lookup batch.
     pub(crate) fn preload_stamps(&self, canon_ws: &Path) {
-        if let Some(dir) = &self.stamps_dir {
-            let _ = self.file_stamps.get_or_init(|| FileStampStore::open(dir, canon_ws));
+        if let Some(dir) = &self.stamps_dir
+            && let Ok(guard) = self.file_stamps.read()
+            && guard.is_none()
+        {
+            drop(guard);
+            if let Ok(mut w) = self.file_stamps.write()
+                && w.is_none()
+            {
+                *w = Some(FileStampStore::open(dir, canon_ws));
+            }
+        }
+    }
+
+    /// Persist any newly verified settled stamps and drop the in-memory stamp table (e.g. before `fork()`).
+    pub(crate) fn flush_and_release_stamps(&self) {
+        let store = self.file_stamps.write().ok().and_then(|mut w| w.take());
+        if let Some(store) = store {
+            store.flush();
         }
     }
 
     fn verify_blake3(&self, path: &Path, expected_hex: &str, canon_ws: Option<&Path>) -> bool {
         if let (Some(dir), Some(ws)) = (&self.stamps_dir, canon_ws) {
-            let store = self.file_stamps.get_or_init(|| FileStampStore::open(dir, ws));
-            return store.verify_blake3(path, expected_hex);
+            if let Ok(guard) = self.file_stamps.read()
+                && let Some(store) = guard.as_ref()
+            {
+                return store.verify_blake3(path, expected_hex);
+            }
+            if let Ok(mut w) = self.file_stamps.write()
+                && w.is_none()
+            {
+                *w = Some(FileStampStore::open(dir, ws));
+            }
+            if let Ok(guard) = self.file_stamps.read()
+                && let Some(store) = guard.as_ref()
+            {
+                return store.verify_blake3(path, expected_hex);
+            }
         }
         std::fs::metadata(path).is_ok_and(|m| m.is_file())
             && std::fs::read(path).is_ok_and(|bytes| blake3::hash(&bytes).to_hex().as_str() == expected_hex)
@@ -987,7 +1042,7 @@ mod tests {
     fn another_binarys_entry_misses() {
         let root = std::env::temp_dir().join(format!("leap-user-cache-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::OnceLock::new() };
+        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
         let build = root.join("build");
         for dir in [&cache.store, &cache.index, &cache.modules, &build] { std::fs::create_dir_all(dir).unwrap(); }
         let artifact = *blake3::hash(b"an artifact").as_bytes();
@@ -1019,7 +1074,7 @@ mod tests {
     fn reads_follow_the_checkout() {
         let root = std::env::temp_dir().join(format!("leap-user-cache-reads-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::OnceLock::new() };
+        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
         let build = root.join("build");
         for dir in [&cache.store, &cache.index, &cache.modules, &build, &root.join("a/pkg/Src"), &root.join("a/pkg/js"), &root.join("b/pkg/Src"), &root.join("b/pkg/js")] {
             std::fs::create_dir_all(dir).unwrap();
@@ -1045,7 +1100,7 @@ mod tests {
     fn path_dependent_entries_isolate_checkouts_without_thrashing() {
         let root = std::env::temp_dir().join(format!("leap-user-cache-pathdep-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::OnceLock::new() };
+        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
         let build = root.join("build");
         for dir in [&cache.store, &cache.index, &cache.modules, &build, &root.join("checkout-a/Src"), &root.join("checkout-b/Src")] {
             std::fs::create_dir_all(dir).unwrap();
@@ -1113,7 +1168,7 @@ mod tests {
         use crate::artifact::{Header, Origin, Section};
         let root = std::env::temp_dir().join(format!("leap-user-cache-standin-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::OnceLock::new() };
+        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
         let build = root.join("build");
         let (ws_a, ws_b, shared) = (root.join("ws-a"), root.join("ws-checkout-b"), root.join("shared"));
         for dir in [&cache.store, &cache.index, &cache.modules, &build, &ws_a, &ws_b, &shared] {
@@ -1206,7 +1261,7 @@ mod tests {
         use crate::artifact::{Header, Origin, Section};
         let root = std::env::temp_dir().join(format!("leap-user-cache-symlink-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::OnceLock::new() };
+        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
         let build = root.join("build");
         let (ws1, ws2, ws3, shared, targets) = (
             root.join("ws-1"),
@@ -1325,7 +1380,7 @@ mod tests {
         use crate::artifact::{Header, Origin, Section};
         let root = std::env::temp_dir().join(format!("leap-user-cache-symdir-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::OnceLock::new() };
+        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
         let build = root.join("build");
         let (ws_sym, external, ws_real, ws_decoy) = (
             root.join("ws-sym"),
@@ -1568,10 +1623,28 @@ mod tests {
             store.flush();
         }
         let reloaded = FileStampStore::open(&stamps_dir, &ws);
-        assert!(reloaded.loaded.contains_key(&regular), "settled regular file must persist");
-        assert!(reloaded.loaded.contains_key(&via_link_dir), "settled file under symlinked dir must persist");
+        assert!(reloaded.lookup_loaded(&super::path_stamp_key(&regular)).is_some(), "settled regular file must persist");
+        assert!(reloaded.lookup_loaded(&super::path_stamp_key(&via_link_dir)).is_some(), "settled file under symlinked dir must persist");
         assert!(reloaded.verify_blake3(&regular, &h_v1));
         assert!(reloaded.verify_blake3(&via_link_dir, &h_v1));
+
+        // 2b. `UserCache::flush_and_release_stamps` drops the in-memory table and lazily reloads it on demand.
+        {
+            let uc = UserCache {
+                store: root.join("artifacts"),
+                index: root.join("index"),
+                modules: root.join("modules"),
+                stamps_dir: Some(stamps_dir.clone()),
+                file_stamps: std::sync::RwLock::new(None),
+            };
+            uc.preload_stamps(&ws);
+            assert!(uc.file_stamps.read().unwrap().is_some());
+            assert!(uc.verify_blake3(&regular, &h_v1, Some(&ws)));
+            uc.flush_and_release_stamps();
+            assert!(uc.file_stamps.read().unwrap().is_none(), "stamp table must be released before fork");
+            assert!(uc.verify_blake3(&regular, &h_v1, Some(&ws)), "released stamp table must reload lazily");
+            uc.flush_and_release_stamps();
+        }
 
         // 3. In-place overwrite invalidates cached stamp.
         std::fs::write(&regular, b"overwritten-bytes").unwrap();
@@ -1621,7 +1694,7 @@ mod tests {
             index: root.join("index"),
             modules: root.join("modules"),
             stamps_dir: None,
-            file_stamps: std::sync::OnceLock::new(),
+            file_stamps: std::sync::RwLock::new(None),
         };
         let build = root.join("build");
         let ws = root.join("ws");
@@ -1691,7 +1764,7 @@ mod tests {
             index: root.join("index"),
             modules: root.join("modules"),
             stamps_dir: None,
-            file_stamps: std::sync::OnceLock::new(),
+            file_stamps: std::sync::RwLock::new(None),
         };
         let build = root.join("build");
         let ws_a = root.join("checkout-a");

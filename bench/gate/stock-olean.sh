@@ -1715,7 +1715,7 @@ import pathlib, sys
 state = pathlib.Path(sys.argv[1])
 leaked = [p.name for p in state.iterdir()
           if ".tmp-" in p.name or p.name.startswith((
-              "plan-run-", "meta-", "stock-modules-", "stock-oleans-", "build-", "natives-check-", "natives-list-", "natives-built", "build-old-"))]
+              "plan-run-", "meta-", "stock-modules-", "stock-oleans-", "build-", "natives-check-", "natives-list-", "natives-built", "natives-after-obs-", "build-old-"))]
 assert not leaked, f"leaked temps: {leaked}"
 for sub in ("natives-check", "stock-check"):
     nc = state / sub
@@ -2077,7 +2077,7 @@ for p in entries:
         json.loads((p / f).read_text())
 leaked = [p.name for p in state.iterdir()
           if ".tmp-" in p.name or p.name.startswith((
-              "plan-run-", "meta-", "stock-modules-", "stock-oleans-", "build-", "natives-check-", "natives-list-", "natives-built", "build-old-"))]
+              "plan-run-", "meta-", "stock-modules-", "stock-oleans-", "build-", "natives-check-", "natives-list-", "natives-built", "natives-after-obs-", "build-old-"))]
 assert not leaked, f"leaked temps: {leaked}"
 print(f"ok ({len(entries)} plan entries, wave2 replacement ok, 0 leaks)")
 PY
@@ -4489,13 +4489,19 @@ LEAN
   # 6. Valid `:facet` target succeeds cleanly through catalog fallback.
   run_scp "$LEAP" build --no-olean Lib/B.lean:olean >/dev/null
 
-  # 7. Native workspace: priming SibA seeds `natives-check` inline so sibling SibB hits both catalog and natives-check.
+  # 7. Multi-native-library workspace: per-library `natives-check` cache serves subset sibling switches without
+  #    respawning LakeOptions, `:facet` fallbacks skip already-verified natives, C edits rebuild only the affected
+  #    library and seed `natives-check` inline, and precompiled `.so` count never duplicates across edits/switches.
   nat_ws="$scp_dir/nat-ws"
-  mkdir -p "$nat_ws/c" "$nat_ws/NatLib"
+  mkdir -p "$nat_ws/c" "$nat_ws/NatA" "$nat_ws/NatB" "$nat_ws/App"
   printf '%s\n' "$LEAN_TOOLCHAIN" > "$nat_ws/lean-toolchain"
-  cat > "$nat_ws/c/add.c" <<'C'
+  cat > "$nat_ws/c/a.c" <<'C'
 #include <stdint.h>
-uint32_t scp_nat_add(uint32_t a, uint32_t b) { return a + b + 10; }
+uint32_t scp_nat_a(uint32_t x) { return x + 10; }
+C
+  cat > "$nat_ws/c/b.c" <<'C'
+#include <stdint.h>
+uint32_t scp_nat_b(uint32_t x) { return x + 20; }
 C
   cat > "$nat_ws/lakefile.lean" <<'LEAN'
 import Lake
@@ -4503,46 +4509,418 @@ open Lake DSL
 
 package scpnat
 
-target add.o pkg : System.FilePath := do
-  let oFile := pkg.buildDir / "c" / "add.o"
-  let srcJob ← inputTextFile <| pkg.dir / "c" / "add.c"
+target a.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "a.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "a.c"
   buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"
 
-@[default_target]
-lean_lib NatLib where
-  precompileModules := true
-  moreLinkObjs := #[add.o]
-LEAN
-  cat > "$nat_ws/NatLib/Basic.lean" <<'LEAN'
-namespace NatLib
-@[extern "scp_nat_add"]
-opaque add (a b : UInt32) : UInt32
-end NatLib
-LEAN
-  cat > "$nat_ws/NatLib/SibA.lean" <<'LEAN'
-import NatLib.Basic
-#eval s!"SIBA={NatLib.add 1 2}"
-LEAN
-  cat > "$nat_ws/NatLib/SibB.lean" <<'LEAN'
-import NatLib.Basic
-#eval s!"SIBB={NatLib.add 2 3}"
-LEAN
-  out_na=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean NatLib/SibA.lean)
-  printf '%s\n' "$out_na" | grep -qF "SIBA=13"
-  [ -d "$nat_ws/.lake/leap/natives-check" ] && [ -n "$(ls -A "$nat_ws/.lake/leap/natives-check")" ] || {
-    echo "expected inline natives-check cache entry after priming SibA"
-    exit 1
-  }
-  out_nb=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean NatLib/SibB.lean)
-  printf '%s\n' "$out_nb" | grep -qF "Using cached workspace plan."
-  printf '%s\n' "$out_nb" | grep -qF "SIBB=15"
-  if printf '%s\n' "$out_nb" | grep -qF "Building native libraries..."; then
-    echo "sibling NatLib/SibB.lean unexpectedly rebuilt natives: $out_nb"
-    exit 1
-  fi
+target b.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "b.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "b.c"
+  buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"
 
-  echo "ok (sibling catalog hit, lexical symlink + external ws_link, primed-vs-reconfigure parity on .. / . / // / stray symlink / facets, inline natives-check seeding)"
+lean_lib NatA where
+  precompileModules := true
+  moreLinkObjs := #[a.o]
+
+lean_lib NatB where
+  precompileModules := true
+  moreLinkObjs := #[b.o]
+
+@[default_target]
+lean_lib App
+LEAN
+  cat > "$nat_ws/NatA/Core.lean" <<'LEAN'
+namespace NatA
+@[extern "scp_nat_a"]
+opaque f (x : UInt32) : UInt32
+end NatA
+LEAN
+  cat > "$nat_ws/NatB/Core.lean" <<'LEAN'
+namespace NatB
+@[extern "scp_nat_b"]
+opaque g (x : UInt32) : UInt32
+end NatB
+LEAN
+  cat > "$nat_ws/App/Both.lean" <<'LEAN'
+import NatA.Core
+import NatB.Core
+#eval s!"BOTH={NatA.f 1},{NatB.g 2}"
+LEAN
+  cat > "$nat_ws/App/OnlyA1.lean" <<'LEAN'
+import NatA.Core
+#eval s!"A1={NatA.f 3}"
+LEAN
+  cat > "$nat_ws/App/OnlyA2.lean" <<'LEAN'
+import NatA.Core
+#eval s!"A2={NatA.f 4}"
+LEAN
+  cat > "$nat_ws/App/OnlyB.lean" <<'LEAN'
+import NatB.Core
+#eval s!"B={NatB.g 5}"
+LEAN
+
+  out_both=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/Both.lean)
+  printf '%s\n' "$out_both" | grep -qF "BOTH=11,22"
+  nc_count=$(find "$nat_ws/.lake/leap/natives-check" -mindepth 1 -maxdepth 1 -type d | wc -l)
+  [ "$nc_count" -eq 1 ] || { echo "expected 1 context-keyed natives-check dir after priming Both, got $nc_count"; exit 1; }
+  nc_rows=$(python3 -c 'import glob, json, sys; t = glob.glob(sys.argv[1] + "/*/table.json"); assert len(t) == 1; print(len(json.load(open(t[0]))["rows"]))' "$nat_ws/.lake/leap/natives-check")
+  [ "$nc_rows" -eq 2 ] || { echo "expected 2 rows in natives-check table.json, got $nc_rows"; exit 1; }
+  pre_count0=$(find "$scp_home/.cache/leap/native/precompiled" -name '*.so' | wc -l)
+  [ "$pre_count0" -eq 2 ] || { echo "expected 2 precompiled .so files after priming Both, got $pre_count0"; exit 1; }
+
+  # Subset sibling switches hit both WorkspaceCatalog and per-library natives-check (no new nc entries, no rebuild).
+  out_a1=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyA1.lean)
+  printf '%s\n' "$out_a1" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out_a1" | grep -qF "A1=13"
+  ! printf '%s\n' "$out_a1" | grep -qF "Building native libraries..." || { echo "OnlyA1 rebuilt natives: $out_a1"; exit 1; }
+  out_b=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyB.lean)
+  printf '%s\n' "$out_b" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out_b" | grep -qF "B=25"
+  ! printf '%s\n' "$out_b" | grep -qF "Building native libraries..." || { echo "OnlyB rebuilt natives: $out_b"; exit 1; }
+  nc_count2=$(find "$nat_ws/.lake/leap/natives-check" -mindepth 1 -maxdepth 1 -type d | wc -l)
+  [ "$nc_count2" -eq 1 ] || { echo "subset switches unexpectedly created extra natives-check dirs: $nc_count2"; exit 1; }
+
+  # `:facet` fallback skips inline native build when NatA is already verified.
+  out_facet=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyA1.lean:olean)
+  printf '%s\n' "$out_facet" | grep -qF "A1=13"
+  ! printf '%s\n' "$out_facet" | grep -qF "Building native libraries..." || { echo ":facet fallback rebuilt fresh natives: $out_facet"; exit 1; }
+
+  # C edit to a.c rebuilds ONLY NatA (leaving b.o untouched) and seeds NatA's natives-check inline for sibling OnlyA2.
+  st_b0=$(stat -c '%Y:%i' "$nat_ws/.lake/build/c/b.o")
+  sed -i 's/x + 10/x + 100/' "$nat_ws/c/a.c"
+  out_a1_new=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyA1.lean)
+  printf '%s\n' "$out_a1_new" | grep -qF "Building native libraries..."
+  printf '%s\n' "$out_a1_new" | grep -qF "A1=103"
+  st_b1=$(stat -c '%Y:%i' "$nat_ws/.lake/build/c/b.o")
+  [ "$st_b0" = "$st_b1" ] || { echo "editing a.c unexpectedly rebuilt b.o"; exit 1; }
+
+  # Sibling OnlyA2 right after build_natives hits seeded natives-check without rebuilding natives.
+  out_a2=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyA2.lean)
+  printf '%s\n' "$out_a2" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out_a2" | grep -qF "A2=104"
+  ! printf '%s\n' "$out_a2" | grep -qF "Building native libraries..." || { echo "OnlyA2 after build_natives rebuilt natives: $out_a2"; exit 1; }
+
+  # Deleting b.o while NatA stays fresh rebuilds ONLY NatB on App/Both.lean (leaving a.o untouched).
+  st_a0=$(stat -c '%Y:%i' "$nat_ws/.lake/build/c/a.o")
+  rm -f "$nat_ws/.lake/build/c/b.o"
+  out_both2=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/Both.lean)
+  printf '%s\n' "$out_both2" | grep -qF "BOTH=101,22"
+  st_a1=$(stat -c '%Y:%i' "$nat_ws/.lake/build/c/a.o")
+  [ "$st_a0" = "$st_a1" ] || { echo "rebuilding missing b.o unexpectedly rebuilt a.o"; exit 1; }
+
+  pre_count1=$(find "$scp_home/.cache/leap/native/precompiled" -name '*.so' | wc -l)
+  [ "$pre_count1" -eq 2 ] || { echo "precompiled .so count duplicated ($pre_count0 -> $pre_count1)"; exit 1; }
+  check_state_clean "$nat_ws/.lake/leap"
+
+  # Step 8: 9-library workspace (> plan_cache KEEP=8) must retain all 9 rows without self-eviction,
+  # hit warm with zero native rebuilds, and still invalidate when any C input changes.
+  nat9_ws="$scp_dir/nat9-ws"
+  mkdir -p "$nat9_ws/c" "$nat9_ws/App"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$nat9_ws/lean-toolchain"
+  {
+    printf 'import Lake\nopen Lake DSL\npackage scp_nat9\n'
+    for i in 1 2 3 4 5 6 7 8 9; do
+      mkdir -p "$nat9_ws/Nat$i"
+      printf '#include <stdint.h>\nuint32_t scp9_%d(uint32_t x) { return x + %d; }\n' "$i" "$i" > "$nat9_ws/c/lib$i.c"
+      printf 'target lib%d.o pkg : System.FilePath := do\n  let oFile := pkg.buildDir / "c" / "lib%d.o"\n  let srcJob ← inputTextFile <| pkg.dir / "c" / "lib%d.c"\n  buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"\n' "$i" "$i" "$i"
+      printf 'lean_lib Nat%d where\n  precompileModules := true\n  moreLinkObjs := #[lib%d.o]\n' "$i" "$i"
+      printf 'namespace Nat%d\n@[extern "scp9_%d"]\nopaque f (x : UInt32) : UInt32\nend Nat%d\n' "$i" "$i" "$i" > "$nat9_ws/Nat$i/Core.lean"
+    done
+    printf '@[default_target]\nlean_lib App\n'
+  } > "$nat9_ws/lakefile.lean"
+  {
+    for i in 1 2 3 4 5 6 7 8 9; do printf 'import Nat%d.Core\n' "$i"; done
+    printf '#eval s!"SUM9={Nat1.f 0 + Nat2.f 0 + Nat3.f 0 + Nat4.f 0 + Nat5.f 0 + Nat6.f 0 + Nat7.f 0 + Nat8.f 0 + Nat9.f 0}"\n'
+  } > "$nat9_ws/App/All9.lean"
+  printf 'import Nat1.Core\n#eval s!"ONE9={Nat1.f 0}"\n' > "$nat9_ws/App/Only1.lean"
+
+  out9_cold=$(run_scp_in "$nat9_ws" "$LEAP" build --no-olean App/All9.lean)
+  printf '%s\n' "$out9_cold" | grep -qF "SUM9=45"
+  nc9_rows=$(python3 -c 'import glob, json, sys; t = glob.glob(sys.argv[1] + "/*/table.json"); assert len(t) == 1; print(len(json.load(open(t[0]))["rows"]))' "$nat9_ws/.lake/leap/natives-check")
+  [ "$nc9_rows" -eq 9 ] || { echo "expected 9 rows in 9-lib natives-check table.json, got $nc9_rows"; exit 1; }
+  out9_warm=$(run_scp_in "$nat9_ws" "$LEAP" build --no-olean App/All9.lean)
+  printf '%s\n' "$out9_warm" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out9_warm" | grep -qF "SUM9=45"
+  ! printf '%s\n' "$out9_warm" | grep -qF "Building native libraries..." || { echo "9-lib warm hit self-evicted: $out9_warm"; exit 1; }
+  out9_one=$(run_scp_in "$nat9_ws" "$LEAP" build --no-olean App/Only1.lean)
+  printf '%s\n' "$out9_one" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out9_one" | grep -qF "ONE9=1"
+  ! printf '%s\n' "$out9_one" | grep -qF "Building native libraries..." || { echo "9-lib Only1 rebuilt natives: $out9_one"; exit 1; }
+  sed -i 's/x + 1/x + 101/' "$nat9_ws/c/lib1.c"
+  out9_edit=$(run_scp_in "$nat9_ws" "$LEAP" build --no-olean App/All9.lean)
+  printf '%s\n' "$out9_edit" | grep -qF "Building native libraries..."
+  printf '%s\n' "$out9_edit" | grep -qF "SUM9=145"
+  check_state_clean "$nat9_ws/.lake/leap"
+
+  echo "ok (sibling catalog hit, lexical symlink + external ws_link, primed-vs-reconfigure parity on .. / . / // / stray symlink / facets, per-library natives-check + 9-lib retention + inline build_natives seeding + partial native rebuild)"
 ) 2>&1
 scp_rc=$?
 row sibling-catalog-parity $(( scp_rc == 0 )) "$scp_detail"
 rm -rf "$scp_dir" "$scp_home"
+
+# staged-query-shim-replay: staged-query fixture (caughtLow 100 immediate, pendingLow 100 deferred,
+# restoredHigh 20000 deferred, explicitZero 0 deferred) in a 20k-heartbeat workspace with a
+# warning-producing dependency across `leap lean`, `leap env lean`, `lake env lean`, and raw `lean`
+# shim (cold/warm diagnostic behavior, dep warning replay vs raw isolation, explicit `-DwarningAsError=true`
+# promotion, and `--wfail` vs target-only WAE).
+sqs_dir="$w/staged-query-shim-replay"
+sqs_home="$w/home-staged-query-shim-replay"
+rm -rf "$sqs_dir" "$sqs_home"
+mkdir -p "$sqs_dir/ws/App" "$sqs_dir/ws/.lake/packages/warndep/WarnDep" "$sqs_dir/bin" "$sqs_home/.cache/leap/toolchains"
+ln -sfn "$set" "$sqs_home/.cache/leap/toolchains/$LEAN_ELAN"
+for shared_cache in native prepared image-hashes; do
+  [ -e "$HOME/.cache/leap/$shared_cache" ] && ln -sfn "$HOME/.cache/leap/$shared_cache" "$sqs_home/.cache/leap/$shared_cache"
+done
+ln -sfn "$BIN" "$sqs_dir/bin/leap"
+ln -sfn "$BIN" "$sqs_dir/bin/lake"
+ln -sfn "$BIN" "$sqs_dir/bin/lean"
+
+sqs_detail=$(
+  set -euo pipefail
+  LEAP="$sqs_dir/bin/leap"
+  LAKE="$sqs_dir/bin/lake"
+  LEAN="$sqs_dir/bin/lean"
+  ws="$sqs_dir/ws"
+  run_sqs() {
+    (cd "$ws" && HOME="$sqs_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" "$@") 2>&1
+  }
+  expect_ok_count_eq() {
+    local want=$1 needle=$2; shift 2
+    local txt mcnt
+    txt=$(run_sqs "$@") || { echo "unexpected fail ($*): ${txt: -400}"; exit 1; }
+    mcnt=$(printf '%s\n' "$txt" | grep -cF -- "$needle" || true)
+    [ "$mcnt" -eq "$want" ] || { echo "expected $want matches of '$needle' (got $mcnt) in ($*): ${txt: -400}"; exit 1; }
+  }
+  expect_ok_lacks() {
+    local needle=$1; shift
+    local txt
+    txt=$(run_sqs "$@") || { echo "unexpected fail ($*): ${txt: -400}"; exit 1; }
+    if printf '%s\n' "$txt" | grep -qF -- "$needle"; then
+      echo "unexpected '$needle' in ($*): ${txt: -400}"; exit 1
+    fi
+  }
+  expect_fail_has_lacks() {
+    local want_has=$1 want_lacks=$2; shift 2
+    local txt rc=0
+    txt=$(run_sqs "$@") || rc=$?
+    [ "$rc" -ne 0 ] || { echo "expected fail ($*) got 0: ${txt: -400}"; exit 1; }
+    printf '%s\n' "$txt" | grep -qF -- "$want_has" || { echo "missing '$want_has' in fail ($*): ${txt: -400}"; exit 1; }
+    if [ -n "$want_lacks" ] && printf '%s\n' "$txt" | grep -qF -- "$want_lacks"; then
+      echo "unexpected '$want_lacks' in fail ($*): ${txt: -400}"; exit 1
+    fi
+  }
+  expect_ok_has_lacks() {
+    local want_has=$1 want_lacks=$2; shift 2
+    local txt
+    txt=$(run_sqs "$@") || { echo "unexpected fail ($*): ${txt: -400}"; exit 1; }
+    printf '%s\n' "$txt" | grep -qF -- "$want_has" || { echo "missing '$want_has' in ($*): ${txt: -400}"; exit 1; }
+    if [ -n "$want_lacks" ] && printf '%s\n' "$txt" | grep -qF -- "$want_lacks"; then
+      echo "unexpected '$want_lacks' in ($*): ${txt: -400}"; exit 1
+    fi
+  }
+
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$ws/lean-toolchain"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$ws/.lake/packages/warndep/lean-toolchain"
+  cat > "$ws/.lake/packages/warndep/lakefile.toml" <<'TOML'
+name = "warndep"
+defaultTargets = ["WarnDep"]
+[[lean_lib]]
+name = "WarnDep"
+TOML
+  cat > "$ws/.lake/packages/warndep/WarnDep/Warn.lean" <<'LEAN'
+def warnDepFn (unusedDepVar : Nat) : Nat := 0
+LEAN
+  cat > "$ws/.lake/packages/warndep/WarnDep.lean" <<'LEAN'
+import WarnDep.Warn
+LEAN
+  cat > "$ws/lakefile.toml" <<'TOML'
+name = "sqsapp"
+defaultTargets = ["App"]
+[leanOptions]
+maxHeartbeats = 20000
+[[require]]
+name = "warndep"
+path = ".lake/packages/warndep"
+[[lean_lib]]
+name = "App"
+TOML
+
+  cat > "$ws/App/StagedQuery.lean" <<'LEAN'
+import WarnDep.Warn
+import Lean.Elab.Tactic.Basic
+import Lean.Elab.Command
+import Lean.AddDecl
+
+open Lean Meta Elab Tactic
+
+def sqUseDep : Nat := warnDepFn 0
+
+def queryCountdown : Nat → Nat
+  | 0 => 0
+  | n+1 => queryCountdown n
+
+elab "stageQuery " n:num mode:ident : tactic => do
+  let some parent ← Term.getDeclName? | throwError "expected declaration"
+  let name := parent ++ `auxiliary
+  let ty ← mkEq (mkApp (mkConst ``queryCountdown) (mkNatLit 30000)) (mkNatLit 0)
+  let proof ← mkEqRefl (mkNatLit 0)
+  let deferred := mode.getId == `deferred
+  let action : CoreM Bool := do
+    try
+      withOptions (fun o => Elab.async.set (maxHeartbeats.set o n.getNat) deferred) do
+        addDecl (.thmDecl { name, levelParams := [], type := ty, value := proof })
+      return true
+    catch _ => return false
+  let returned ← liftM action
+  let expected := n.getNat != 100
+  unless returned == (deferred || expected) do throwError "unexpected addDecl result"
+  let _ ← getConstInfo name
+  let env ← getEnv
+  unless (Kernel.check env {} (mkConst name)).isOk == expected do
+    throwError "first kernel query disagrees for {name}"
+  unless (env.toKernelEnv.find? name).isSome == expected do
+    throwError "checked environment disagrees for {name}"
+  (← getMainGoal).assign (mkConst ``True.intro)
+  replaceMainGoal []
+
+theorem caughtLow : True := by stageQuery 100 immediate
+theorem restoredHigh : True := by stageQuery 20000 deferred
+theorem explicitZero : True := by stageQuery 0 deferred
+
+run_meta do
+  let env ← getEnv
+  for (name, expected) in [(`caughtLow.auxiliary, false), (`restoredHigh.auxiliary, true), (`explicitZero.auxiliary, true)] do
+    unless (env.toKernelEnv.find? name).isSome == expected && (Kernel.check env {} (mkConst name)).isOk == expected do
+      throwError "wrong published declaration {name}"
+LEAN
+
+  cat > "$ws/App/StagedQueryPendingLow.lean" <<'LEAN'
+import WarnDep.Warn
+import Lean.Elab.Tactic.Basic
+import Lean.Elab.Command
+import Lean.AddDecl
+
+open Lean Meta Elab Tactic
+
+def sqPendingUseDep : Nat := warnDepFn 0
+
+def queryCountdownP : Nat → Nat
+  | 0 => 0
+  | n+1 => queryCountdownP n
+
+elab "stageQueryP " n:num mode:ident : tactic => do
+  let some parent ← Term.getDeclName? | throwError "expected declaration"
+  let name := parent ++ `auxiliary
+  let ty ← mkEq (mkApp (mkConst ``queryCountdownP) (mkNatLit 30000)) (mkNatLit 0)
+  let proof ← mkEqRefl (mkNatLit 0)
+  let deferred := mode.getId == `deferred
+  let action : CoreM Bool := do
+    try
+      withOptions (fun o => Elab.async.set (maxHeartbeats.set o n.getNat) deferred) do
+        addDecl (.thmDecl { name, levelParams := [], type := ty, value := proof })
+      return true
+    catch _ => return false
+  let returned ← liftM action
+  let expected := n.getNat != 100
+  unless returned == (deferred || expected) do throwError "unexpected addDecl result"
+  let _ ← getConstInfo name
+  let env ← getEnv
+  unless (Kernel.check env {} (mkConst name)).isOk == expected do
+    throwError "first kernel query disagrees for {name}"
+  unless (env.toKernelEnv.find? name).isSome == expected do
+    throwError "checked environment disagrees for {name}"
+  (← getMainGoal).assign (mkConst ``True.intro)
+  replaceMainGoal []
+
+theorem caughtLowP : True := by stageQueryP 100 immediate
+theorem pendingLowP : True := by stageQueryP 100 deferred
+theorem restoredHighP : True := by stageQueryP 20000 deferred
+theorem explicitZeroP : True := by stageQueryP 0 deferred
+
+run_meta do
+  let env ← getEnv
+  for (name, expected) in [
+    (`caughtLowP.auxiliary, false),
+    (`pendingLowP.auxiliary, false),
+    (`restoredHighP.auxiliary, true),
+    (`explicitZeroP.auxiliary, true)
+  ] do
+    unless (env.toKernelEnv.find? name).isSome == expected && (Kernel.check env {} (mkConst name)).isOk == expected do
+      throwError "wrong published declaration {name}"
+LEAN
+
+  cat > "$ws/App/StagedQueryWarn.lean" <<'LEAN'
+import App.StagedQuery
+
+def targetOwnWarn (unusedTargetVar : Nat) : Nat := sqUseDep
+LEAN
+
+  cat > "$ws/App.lean" <<'LEAN'
+import App.StagedQuery
+LEAN
+
+  # 1. Prebuild stock `.olean`s and warm `leap build App` (20k workspace + warning dep).
+  (cd "$ws" && PATH="$TC:$PATH" "$TC/lake" build App) >/dev/null 2>&1
+  expect_ok_count_eq 1 'Variable name `unusedDepVar`' "$LEAP" build App
+  expect_ok_count_eq 1 'Variable name `unusedDepVar`' "$LEAP" build App
+
+  # 2. Clean staged-query target (`caughtLow`, `restoredHigh`, `explicitZero`) across all entrypoints (cold & warm).
+  expect_ok_count_eq 1 'Variable name `unusedDepVar`' "$LEAP" lean App/StagedQuery.lean
+  expect_ok_count_eq 1 'Variable name `unusedDepVar`' "$LEAP" lean App/StagedQuery.lean
+  # Target-only -DwarningAsError=true on `leap lean` does not promote upstream dep warning; `--wfail` does.
+  expect_ok_count_eq 1 'Variable name `unusedDepVar`' "$LEAP" lean -DwarningAsError=true App/StagedQuery.lean
+  expect_fail_has_lacks 'Variable name `unusedDepVar`' "" "$LEAP" lean --wfail App/StagedQuery.lean
+  # Raw shim entrypoints (`leap env lean`, `lake env lean`, raw `lean` shim) never replay upstream dep warnings (cold & warm).
+  expect_ok_lacks "unusedDepVar" "$LEAP" env lean -DmaxHeartbeats=20000 App/StagedQuery.lean
+  expect_ok_lacks "unusedDepVar" "$LEAP" env lean -DmaxHeartbeats=20000 App/StagedQuery.lean
+  expect_ok_lacks "unusedDepVar" "$LAKE" env lean -DmaxHeartbeats=20000 App/StagedQuery.lean
+  expect_ok_lacks "unusedDepVar" "$LAKE" env lean -DmaxHeartbeats=20000 App/StagedQuery.lean
+  expect_ok_lacks "unusedDepVar" "$LEAN" -DmaxHeartbeats=20000 App/StagedQuery.lean
+  expect_ok_lacks "unusedDepVar" "$LEAN" -DmaxHeartbeats=20000 App/StagedQuery.lean
+
+  # 3. Deferred low-budget publication (`pendingLowP` 100 deferred): `addDecl` returns true, declaration stays unpublished,
+  #    and deferred kernel timeout fails consistently across stock, `leap lean`, `leap env lean`, `lake env lean`, and raw `lean` shim (cold & warm).
+  stock_pend_rc=0
+  stock_pend_out=$(cd "$ws" && PATH="$TC:$PATH" "$TC/lake" env "$TC/lean" -DmaxHeartbeats=20000 App/StagedQueryPendingLow.lean 2>&1) || stock_pend_rc=$?
+  [ "$stock_pend_rc" -ne 0 ] || { echo "stock StagedQueryPendingLow unexpectedly succeeded"; exit 1; }
+  printf '%s\n' "$stock_pend_out" | grep -qF "(kernel) deterministic timeout" || { echo "stock missing kernel timeout: $stock_pend_out"; exit 1; }
+  ! printf '%s\n' "$stock_pend_out" | grep -qF "wrong published declaration" || { echo "stock publication check failed: $stock_pend_out"; exit 1; }
+
+  for run_idx in 1 2; do
+    txt_lp=""
+    rc_lp=0
+    txt_lp=$(run_sqs "$LEAP" lean App/StagedQueryPendingLow.lean) || rc_lp=$?
+    [ "$rc_lp" -ne 0 ] || { echo "leap lean StagedQueryPendingLow run $run_idx unexpectedly passed"; exit 1; }
+    printf '%s\n' "$txt_lp" | grep -qF "(kernel) deterministic timeout" || { echo "leap lean missing kernel timeout (run $run_idx): ${txt_lp: -400}"; exit 1; }
+    ! printf '%s\n' "$txt_lp" | grep -qF "wrong published declaration" || { echo "leap lean publication mismatch (run $run_idx): ${txt_lp: -400}"; exit 1; }
+    dep_cnt=$(printf '%s\n' "$txt_lp" | grep -cF 'Variable name `unusedDepVar`' || true)
+    [ "$dep_cnt" -eq 1 ] || { echo "leap lean StagedQueryPendingLow expected 1 unusedDepVar (got $dep_cnt, run $run_idx): ${txt_lp: -400}"; exit 1; }
+
+    expect_fail_has_lacks "(kernel) deterministic timeout" "unusedDepVar" "$LEAP" env lean -DmaxHeartbeats=20000 App/StagedQueryPendingLow.lean
+    expect_fail_has_lacks "(kernel) deterministic timeout" "wrong published declaration" "$LEAP" env lean -DmaxHeartbeats=20000 App/StagedQueryPendingLow.lean
+    expect_fail_has_lacks "(kernel) deterministic timeout" "unusedDepVar" "$LAKE" env lean -DmaxHeartbeats=20000 App/StagedQueryPendingLow.lean
+    expect_fail_has_lacks "(kernel) deterministic timeout" "unusedDepVar" "$LEAN" -DmaxHeartbeats=20000 App/StagedQueryPendingLow.lean
+  done
+
+  # 4. Target-own warning cold/warm diagnostic behavior & explicit `-DwarningAsError=true` promotion across all entrypoints.
+  for run_idx in 1 2; do
+    expect_ok_has_lacks 'Variable name `unusedTargetVar`' "unusedDepVar" "$LEAP" env lean -DmaxHeartbeats=20000 App/StagedQueryWarn.lean
+    expect_ok_has_lacks 'Variable name `unusedTargetVar`' "unusedDepVar" "$LAKE" env lean -DmaxHeartbeats=20000 App/StagedQueryWarn.lean
+    expect_ok_has_lacks 'Variable name `unusedTargetVar`' "unusedDepVar" "$LEAN" -DmaxHeartbeats=20000 App/StagedQueryWarn.lean
+
+    expect_fail_has_lacks 'Variable name `unusedTargetVar`' "unusedDepVar" "$LEAP" env lean -DmaxHeartbeats=20000 -DwarningAsError=true App/StagedQueryWarn.lean
+    expect_fail_has_lacks 'Variable name `unusedTargetVar`' "unusedDepVar" "$LAKE" env lean -DmaxHeartbeats=20000 -DwarningAsError=true App/StagedQueryWarn.lean
+    expect_fail_has_lacks 'Variable name `unusedTargetVar`' "unusedDepVar" "$LEAN" -DmaxHeartbeats=20000 -DwarningAsError=true App/StagedQueryWarn.lean
+
+    txt_lw=$(run_sqs "$LEAP" lean App/StagedQueryWarn.lean) || { echo "leap lean StagedQueryWarn failed (run $run_idx): ${txt_lw: -400}"; exit 1; }
+    [ "$(printf '%s\n' "$txt_lw" | grep -cF 'Variable name `unusedDepVar`' || true)" -eq 1 ] || { echo "leap lean StagedQueryWarn dep warn count != 1 (run $run_idx): ${txt_lw: -400}"; exit 1; }
+    [ "$(printf '%s\n' "$txt_lw" | grep -cF 'Variable name `unusedTargetVar`' || true)" -eq 1 ] || { echo "leap lean StagedQueryWarn target warn count != 1 (run $run_idx): ${txt_lw: -400}"; exit 1; }
+    expect_fail_has_lacks 'Variable name `unusedTargetVar`' "" "$LEAP" lean -DwarningAsError=true App/StagedQueryWarn.lean
+  done
+
+  echo "ok (20k workspace + warning dep: staged-query caughtLow/pendingLow/restoredHigh/explicitZero, cold/warm leap lean + leap env lean + lake env lean + raw lean shim, explicit -DwarningAsError=true and --wfail)"
+) 2>&1
+sqs_rc=$?
+row staged-query-shim-replay $(( sqs_rc == 0 )) "$sqs_detail"
+rm -rf "$sqs_dir" "$sqs_home"

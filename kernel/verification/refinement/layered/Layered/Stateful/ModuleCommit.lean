@@ -4526,32 +4526,6 @@ private theorem blake3M6_section_hash (bs : Slice Std.U8) (h : Array Std.U8 32#u
     rw [UScalar.ofNatCore_val_eq, UInt8.toNat_ofNat', Nat.mod_eq_of_lt hb]
   simp only [Function.comp_def, hrt, List.map_id]
 
-private theorem committed_display_name_twin_src {s : parse.Input} {nm res : U32}
-    {q rest : Cursor pureSignature}
-    (hflat : s.views.copy_of.flat = none)
-    (h : (Twin.Body.Kernel.parse.views.Input.committed_display_name s nm).eval
-      (Twin.Body.Kernel.parse.views.Input.committed_display_name s nm).entry q = .ok (res, rest)) :
-    parse.views.Input.committed_display_name s nm = .ok res := by
-  rw [Twin.Body.Kernel.parse.views.Input.committed_display_name.eq_body] at h
-  obtain ⟨o, _, hget, h⟩ := body_bind_ok h
-  have hgetSrc : lookupModU32 s.views.copy_of nm = .ok o := by
-    rw [Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body] at hget
-    unfold lookupModU32 storage.Map.get
-    obtain ⟨o0, ho0, hget⟩ := body_bind_lift_ok hget
-    rw [ho0, bind_ok]
-    cases o0 with
-    | some val => exact (body_lift_ok hget).1
-    | none =>
-      have hisn : core.option.Option.is_none s.views.copy_of.flat = true := by rw [hflat]; rfl
-      replace hget := (body_dite_pos hisn).symm.trans hget
-      have hnone := (body_lift_ok hget).1
-      simp only [hisn, ↓reduceIte]
-      exact hnone
-  unfold parse.views.Input.committed_display_name
-  unfold lookupModU32 at hgetSrc
-  rw [hgetSrc, bind_ok]
-  exact (body_lift_ok h).1
-
 private theorem committed_display_name_lookup {s : parse.Input} {nm disp : U32}
     (h : parse.views.Input.committed_display_name s nm = .ok disp) :
     ∃ od, lookupModU32 s.views.copy_of nm = .ok od ∧ od.getD nm = disp := by
@@ -4569,51 +4543,6 @@ private theorem committed_display_name_lookup {s : parse.Input} {nm disp : U32}
     simp only [core.option.OptionShared0T.copied] at ho1
     cases Result.ok_injective ho1
     exact hdisp
-
-private theorem installedRows_from_owned_loop_twin_src {s : parse.Input}
-    {rows : parse.artifact.arena.Rows} (hflat : s.views.copy_of.flat = none) :
-    ∀ {disp disp' : alloc.vec.Vec U32} {i : Usize} {q rest : Cursor pureSignature},
-      (Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned_loop s rows disp i).eval
-        (Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned_loop s rows disp i).entry q =
-        .ok (disp', rest) →
-      parse.artifact.InstalledRows.from_owned_loop s rows disp i = .ok disp' := by
-  intro disp disp' i q rest h
-  rw [Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned_loop.eq_body] at h
-  refine Body.mutual_spec (spec := fun _ (p : parse.Input × parse.artifact.arena.Rows × alloc.vec.Vec U32 × Usize) _ out _ =>
-    p.1.views.copy_of.flat = none → parse.artifact.InstalledRows.from_owned_loop p.1 p.2.1 p.2.2.1 p.2.2.2 = .ok out)
-    _ ?_ () (s, rows, disp, i) q disp' rest h hflat
-  intro _ ⟨s0, r0, d0, i0⟩ cc hcc q0 out0 rest0 run hf0
-  rw [parse.artifact.InstalledRows.from_owned_loop]
-  dsimp only at run ⊢
-  by_cases hlt : i0 < alloc.vec.Vec.len r0.declarations
-  · rw [dite_eq_left hlt] at run; rw [ite_eq_left hlt]
-    obtain ⟨i2, hi2, run⟩ := bind_lift_ok run
-    obtain ⟨i3, mid, hi3, run⟩ := bind_body_ok run
-    have hi3Src := committed_display_name_twin_src hf0 hi3
-    obtain ⟨d1, hd1, run⟩ := bind_lift_ok run
-    obtain ⟨i4, hi4, run⟩ := bind_lift_ok run
-    rw [hi2, bind_ok, hi3Src, bind_ok, hd1, bind_ok, hi4, bind_ok]
-    exact hcc () (s0, r0, d1, i4) mid out0 rest0 (MBody.evalWith_call_ok run) hf0
-  · rw [dite_eq_right hlt] at run; rw [ite_eq_right hlt]
-    exact (MBody.evalWith_lift_ok run).1
-
-theorem installedRows_from_owned_twin_src {s : parse.Input}
-    {rows : parse.artifact.arena.Rows} {addrs : Slice (Array Std.U8 32#usize × U32)}
-    {used rest : Cursor pureSignature} {installed : parse.artifact.InstalledRows}
-    (hflat : s.views.copy_of.flat = none)
-    (h : BodyRun (Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned s rows addrs)
-      used rest installed) :
-    parse.artifact.InstalledRows.from_owned s rows addrs = .ok installed := by
-  change (Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned s rows addrs).eval
-    (Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned s rows addrs).entry (used ++ rest) =
-    .ok (installed, rest) at h
-  rw [Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned.eq_body] at h
-  unfold parse.artifact.InstalledRows.from_owned
-  dsimp only
-  obtain ⟨disp1, _, hloop, h⟩ := body_bind_ok h
-  have hloopSrc := installedRows_from_owned_loop_twin_src hflat hloop
-  rw [hloopSrc, bind_ok]
-  exact (body_lift_ok h).1
 
 private theorem installed_rows_pack_local {input : parse.Input} {rows : parse.artifact.arena.Rows}
     {addresses : Slice (Array U8 32#usize × U32)} {installed : parse.artifact.InstalledRows}
@@ -7464,27 +7393,6 @@ private theorem commit_checkpoint_failed_twin {s0 sMid : parse.Input}
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
       exact ⟨⟨eFl, rfl⟩, rfl⟩
 
-private theorem encodeReads_of_prepublish {s : parse.Input} {k : Model.KM}
-    {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
-    (rep : RepMPrePublish s k M g ctr) : Leap.Host.Transfer.EncodeReads s := by
-  let terms := rep.packed.terms.phys.store.terms.store
-  exact {
-    packed := terms.packed.base
-    extra := terms.extra.base
-    levelArgs := terms.level_args.base
-    wideMasks := terms.wide_masks.base
-    nats := terms.nats.base
-    strs := terms.strs.base
-    levels := rep.packed.terms.phys.levels.mem.base
-    decls := fun fm found => (rep.packed.declsFlat.flatOK fm found).1
-    names := rep.packed.keys.keys.tables.1.base
-    nameMap := fun fm found => (rep.packed.nameMapFlat.flatOK fm found).1
-    nameKeys := rep.packed.keys.keys.tables.2.1.base
-    closures := rep.views.viewsBases.2
-    identities := rep.views.identitiesFlatOK
-    nativeIndicesNone := rep.views.nativeIndicesFlatNone
-    copyOfNone := rep.views.copyMapsUnpacked.2 }
-
 private theorem no_fixed_copy_at_publication
     {s s1 : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {v : Model.View} {M : Model.ModuleArg} {rows : parse.artifact.arena.Rows}
@@ -7590,6 +7498,39 @@ private theorem failed_outer_rollback
         rw [List.append_nil]; exact BodyRun.truncate hrb2Run)
   unfold parse.artifact.Input.rollback_module_artifact
   rw [hrb1Src, bind_ok]; exact hrb2Src
+
+private theorem encode_of_prepublish
+    {o : Option Leap.EndStatement.InputId}
+    {s : parse.Input} {k : Model.KM} {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
+    {rawMod : parse.artifact.Module} {rawProv : parse.artifact.manifest.Provenance}
+    {imports : parse.artifact.ResolvedImports}
+    {blocks : Slice (alloc.vec.Vec U32)}
+    {q : Leap.Host.Cursor Leap.Statement.pureSignature}
+    {rEnc : core.result.Result
+      (parse.artifact.Section × parse.artifact.arena.Rows ×
+        alloc.vec.Vec (Array Std.U8 32#usize × U32))
+      (error_ast.Error error.Diagnostic)}
+    (hrep : RepMPrePublish s k M g ctr)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hrun :
+      (Twin.Body.Kernel.parse.artifact.encode.i3339980759.LeapRefinement.Host.Twin.Bodies.L046_0
+        s rawMod rawProv imports blocks ()).eval
+      (Twin.Body.Kernel.parse.artifact.encode.i3339980759.LeapRefinement.Host.Twin.Bodies.L046_0
+        s rawMod rawProv imports blocks ()).entry q = .ok (rEnc, [])) :
+    parse.artifact.encode
+      parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher
+      s rawMod rawProv imports blocks () = .ok rEnc :=
+  let terms := hrep.packed.terms.phys.store.terms.store
+  Leap.Host.Transfer.parse.artifact.encode_src
+    terms.packed.base terms.extra.base terms.level_args.base
+    terms.wide_masks.base terms.nats.base terms.strs.base
+    hrep.packed.terms.phys.levels.mem.base
+    (fun fm found => (hrep.packed.declsFlat.flatOK fm found).1)
+    hrep.packed.keys.keys.tables.1.base
+    (fun fm found => (hrep.packed.nameMapFlat.flatOK fm found).1)
+    hrep.packed.keys.keys.tables.2.1.base
+    (fun _ found => by rw [hrep.views.nativeIndicesFlatNone] at found; cases found)
+    hq hrun
 
 /-- Writer lemma W (`commit_encodes`, `stateful-layer-m6.md` §5.2): simulates the generated
 `commit_module_artifact` body over `BodyRun` and `SimpleReplies` (`ensure_publishes`, owns-check,
@@ -7822,8 +7763,7 @@ theorem commit_encodes
               have hencSrc : parse.artifact.encode
                   parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher
                   s1 rawMod rawProv imports (alloc.vec.Vec.deref s.views.installed_blocks) () = .ok rEnc :=
-                Leap.Host.Transfer.parse.artifact.encode_src (encodeReads_of_prepublish hrep1)
-                  (SimpleReplies.allLegal hqEnc) (BodyRun.truncate hencRun)
+                encode_of_prepublish hrep1 (SimpleReplies.allLegal hqEnc) (BodyRun.truncate hencRun)
               cases rEnc with
               | Err errEnc =>
                 obtain ⟨⟨rRb, sFinal⟩, hrbRun, hfin⟩ := BodyRun.bind_lift hrun
@@ -7889,7 +7829,8 @@ theorem commit_encodes
                 obtain ⟨rsPack, hqPack, hqAfterPack⟩ := SimpleReplies.split hqAfterEnc
                 have hpackSrc : parse.artifact.InstalledRows.from_owned s1 rows (alloc.vec.Vec.deref addrs) =
                     .ok installedRows :=
-                  installedRows_from_owned_twin_src hrep1.views.copyMapsUnpacked.2 hpackRun
+                  Leap.Host.Transfer.parse.artifact.InstalledRows.from_owned_src
+                    (SimpleReplies.allLegal hqPack) (BodyRun.truncate hpackRun)
                 -- Step 8: Build `parse.artifact.Installed` & `storage.Map.insert` into `s1.views.artifacts`
                 obtain ⟨rawName, hrawName, hrun⟩ := BodyRun.lift_bind hrun
                 obtain ⟨rawArc, hrawArc, hrun⟩ := BodyRun.lift_bind hrun

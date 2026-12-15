@@ -5123,146 +5123,6 @@ private theorem pooled_store_handles_eq {o : Option InputId} {used rest : Cursor
 
 section FreezeReplay
 
-local notation "hintFreezeLoop" =>
-  Twin.Body.Kernel.verified_interner.Interner.freeze_loop.i3348346675.LeapRefinement.Host.Twin.Bodies.L002_6
-
-local notation "hintFreezeLoopSource" =>
-  verified_interner.Interner.freeze_loop U32.Insts.CoreHashHash core.cmp.EqU32
-    U32.Insts.Leap_kernelStorageStableHash core.marker.CopyU32 core.clone.CloneU32
-    PairU32U32.Insts.Leap_kernelStoragePageRecord
-
-private abbrev HintFreezeArgs :=
-    std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global ×
-    Bool × Usize × storage.Map U32 U32 × Usize × std.collections.hash.map.Iter U32 U32
-
-private theorem hint_freeze_loop_src {o : Option InputId} {q rest : Cursor pureSignature}
-    {args : HintFreezeArgs} {out : storage.Map U32 U32}
-    (flat : args.2.2.2.1.flat = none)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := hintFreezeLoop args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2.1 args.2.2.2.2.2
-      b.eval b.entry q = .ok (out, rest)) :
-    hintFreezeLoopSource args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2.1 args.2.2.2.2.2 = .ok out := by
-  dsimp only at run
-  rw [Twin.Body.Kernel.verified_interner.Interner.freeze_loop.i3348346675.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body] at run
-  refine Body.mutual_spec
-    (spec := fun (_ : Unit) (args : HintFreezeArgs) qc result _ =>
-      args.2.2.2.1.flat = none →
-      AllReplies (LegalReply pureSessionProgram.closures o) qc →
-      hintFreezeLoopSource args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2.1 args.2.2.2.2.2 = .ok result)
-    _ ?_ () _ q out rest run flat legal
-  intro _ args calls ih start result tail run hf legal
-  obtain ⟨hm, privateMap, leases, base, remaining, iter⟩ := args
-  dsimp only at run ⊢ hf
-  rw [verified_interner.Interner.freeze_loop]
-  dsimp only
-  obtain ⟨step, mid, stepRun, tailRun⟩ := MBody.evalWith_bind_ok run
-  by_cases positive : remaining > 0#usize
-  · replace stepRun := (evalWith_dite_pos positive).symm.trans stepRun
-    obtain ⟨⟨entry, iter'⟩, popRun, stepRun⟩ := bind_lift_ok stepRun
-    simp only [positive, ↓reduceIte, popRun, bind_ok]
-    cases entry with
-    | none =>
-      obtain ⟨eq, eqMid⟩ := MBody.evalWith_lift_ok stepRun
-      cases Result.ok_injective eq
-      simp only [Aeneas.Std.uncurry_apply_pair, bind_ok]
-      exact (MBody.evalWith_lift_ok tailRun).1
-    | some candidate =>
-      rcases candidate with ⟨key, value⟩
-      obtain ⟨copy, cloneRun, stepRun⟩ := bind_lift_ok stepRun
-      obtain ⟨base', nextCursor, insert, stepRun⟩ := bind_body_ok stepRun
-      have insertSource := Leap.Host.Accessors.mapInsert_U32_EqU32_CloneU32_PairU32U32
-        (m := base) (key := key) (value := copy) (by intro fm hfm; rw [hf] at hfm; cases hfm) legal insert
-      have hflat : base'.flat = none := (Leap.Image.map_insert_flat insertSource).trans hf
-      obtain ⟨front, eq⟩ := body_prefix _ _ insert
-      have afterInsert : AllReplies (LegalReply pureSessionProgram.closures o) nextCursor := by
-        rw [eq] at legal
-        exact allReplies_suffix legal
-      obtain ⟨stepValue, midEq⟩ := MBody.evalWith_lift_ok stepRun
-      obtain ⟨after, arithmetic, stepEq⟩ := bind_eq_ok stepValue
-      cases Result.ok_injective stepEq
-      subst mid
-      have sameCopy : copy = value := (Result.ok_injective cloneRun).symm
-      subst copy
-      simp only [Aeneas.Std.uncurry_apply_pair, insertSource, arithmetic, bind_ok]
-      exact ih () _ _ _ _ (MBody.evalWith_call_ok tailRun) hflat afterInsert
-  · replace stepRun := (evalWith_dite_neg positive).symm.trans stepRun
-    obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok stepRun
-    cases Result.ok_injective eq
-    simpa only [positive, ↓reduceIte, bind_ok] using (MBody.evalWith_lift_ok tailRun).1
-
-local notation "levelFreezeLoop" =>
-  Twin.Body.Kernel.verified_interner.Interner.freeze_loop.i3739530747.LeapRefinement.Host.Twin.Bodies.L000_11
-
-local notation "levelFreezeLoopSource" =>
-  verified_interner.Interner.freeze_loop level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
-    level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreMarkerCopy core.clone.CloneU32
-    PairUnivU32.Insts.Leap_kernelStoragePageRecord
-
-private abbrev LevelFreezeArgs :=
-    std.collections.hash.map.HashMap level_ast.Univ U32 rustc_hash.FxBuildHasher alloc.alloc.Global ×
-    Bool × Usize × storage.Map level_ast.Univ U32 × Usize × std.collections.hash.map.Iter level_ast.Univ U32
-
-private theorem level_freeze_loop_src {o : Option InputId} {q rest : Cursor pureSignature}
-    {args : LevelFreezeArgs} {out : storage.Map level_ast.Univ U32}
-    (flatOK : ∀ fm, args.2.2.2.1.flat = some fm →
-      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := levelFreezeLoop args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2.1 args.2.2.2.2.2
-      b.eval b.entry q = .ok (out, rest)) :
-    levelFreezeLoopSource args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2.1 args.2.2.2.2.2 = .ok out := by
-  dsimp only at run
-  rw [Twin.Body.Kernel.verified_interner.Interner.freeze_loop.i3739530747.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body] at run
-  refine Body.mutual_spec
-    (spec := fun (_ : Unit) (args : LevelFreezeArgs) qc result _ =>
-      (∀ fm, args.2.2.2.1.flat = some fm →
-        FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
-      AllReplies (LegalReply pureSessionProgram.closures o) qc →
-      levelFreezeLoopSource args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2.1 args.2.2.2.2.2 = .ok result)
-    _ ?_ () _ q out rest run flatOK legal
-  intro _ args calls ih start result tail run hf legal
-  obtain ⟨hm, privateMap, leases, base, remaining, iter⟩ := args
-  dsimp only at run ⊢ hf
-  rw [verified_interner.Interner.freeze_loop]
-  dsimp only
-  obtain ⟨step, mid, stepRun, tailRun⟩ := MBody.evalWith_bind_ok run
-  by_cases positive : remaining > 0#usize
-  · replace stepRun := (evalWith_dite_pos positive).symm.trans stepRun
-    obtain ⟨⟨entry, iter'⟩, popRun, stepRun⟩ := bind_lift_ok stepRun
-    simp only [positive, ↓reduceIte, popRun, bind_ok]
-    cases entry with
-    | none =>
-      obtain ⟨eq, eqMid⟩ := MBody.evalWith_lift_ok stepRun
-      cases Result.ok_injective eq
-      simp only [Aeneas.Std.uncurry_apply_pair, bind_ok]
-      exact (MBody.evalWith_lift_ok tailRun).1
-    | some candidate =>
-      rcases candidate with ⟨key, value⟩
-      obtain ⟨copy, cloneRun, stepRun⟩ := bind_lift_ok stepRun
-      obtain ⟨base', nextCursor, insert, stepRun⟩ := bind_body_ok stepRun
-      have insertSource := Leap.Host.Accessors.mapInsert_Univ_U32_PairUnivU32
-        (m := base) (key := key) (value := copy) hf legal insert
-      have hflat : ∀ fm, base'.flat = some fm →
-          FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-        intro fm hfm
-        rw [Leap.Image.map_insert_flat insertSource] at hfm
-        exact hf fm hfm
-      obtain ⟨front, eq⟩ := body_prefix _ _ insert
-      have afterInsert : AllReplies (LegalReply pureSessionProgram.closures o) nextCursor := by
-        rw [eq] at legal
-        exact allReplies_suffix legal
-      obtain ⟨stepValue, midEq⟩ := MBody.evalWith_lift_ok stepRun
-      obtain ⟨after, arithmetic, stepEq⟩ := bind_eq_ok stepValue
-      cases Result.ok_injective stepEq
-      subst mid
-      have sameCopy : copy = value := (Result.ok_injective cloneRun).symm
-      subst copy
-      simp only [Aeneas.Std.uncurry_apply_pair, insertSource, arithmetic, bind_ok]
-      exact ih () _ _ _ _ (MBody.evalWith_call_ok tailRun) hflat afterInsert
-  · replace stepRun := (evalWith_dite_neg positive).symm.trans stepRun
-    obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok stepRun
-    cases Result.ok_injective eq
-    simpa only [positive, ↓reduceIte, bind_ok] using (MBody.evalWith_lift_ok tailRun).1
-
 private theorem exclusive_source {α : Type} (a : alloc.sync.Arc α) :
     verified_exclusive.arc_exclusive_mut a = .ok (a, id) := by
   unfold verified_exclusive.arc_exclusive_mut
@@ -5278,96 +5138,6 @@ private theorem cursor_after {o : Option InputId} {α : Type} {q rest : Cursor p
   obtain ⟨_, rfl⟩ := body_prefix _ _ run
   exact allReplies_suffix legal
 
-
-private theorem hint_freeze_src {o : Option InputId} {q rest : Cursor pureSignature}
-    {s : verified_interner.Interner U32 U32} {out : Bool × verified_interner.Interner U32 U32}
-    (flat : s.base.flat = none)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := Twin.Body.Kernel.verified_interner.Interner.freeze.i1696678116.LeapRefinement.Host.Twin.Bodies.L002_6 s
-      b.eval b.entry q = .ok (out, rest)) :
-    verified_interner.Interner.freeze U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.marker.CopyU32 core.clone.CloneU32
-      PairU32U32.Insts.Leap_kernelStoragePageRecord s = .ok out := by
-  dsimp only at run
-  rw [Twin.Body.Kernel.verified_interner.Interner.freeze.i1696678116.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body] at run
-  obtain ⟨empty, hEmpty, run⟩ := body_bind_lift_ok run
-  unfold verified_interner.Interner.freeze
-  rw [hEmpty, bind_ok]
-  by_cases h : empty = true
-  · rw [ite_eq_left h]
-    exact (body_lift_ok ((body_dite_pos h).symm.trans run)).1
-  · rw [ite_eq_right h]
-    replace run := (body_dite_neg h).symm.trans run
-    by_cases privateBase : s.private = true
-    · rw [ite_eq_left privateBase]
-      exact (body_lift_ok ((body_dite_pos privateBase).symm.trans run)).1
-    · rw [ite_eq_right privateBase]
-      replace run := (body_dite_neg privateBase).symm.trans run
-      by_cases leased : s.leases > 0#usize
-      · rw [ite_eq_left leased]
-        exact (body_lift_ok ((body_dite_pos leased).symm.trans run)).1
-      · rw [ite_eq_right leased]
-        replace run := (body_dite_neg leased).symm.trans run
-        obtain ⟨view, _, borrow, run⟩ := body_bind_ok run
-        rw [Leap.Host.Accessors.arc_exclusive_mut_transfer .hintMap legal borrow, bind_ok]
-        have borrowed := Leap.Host.Accessors.arc_exclusive_mut_transfer .hintMap legal borrow
-        have hview := Result.ok_injective (borrowed.symm.trans (exclusive_source _))
-        have legal := cursor_after legal borrow
-        subst view
-        obtain ⟨len, hlen, run⟩ := body_bind_lift_ok run
-        obtain ⟨iter, hiter, run⟩ := body_bind_lift_ok run
-        obtain ⟨updated, _, recurse, run⟩ := body_bind_ok run
-        have eq := hint_freeze_loop_src (args := (s.tail, s.private, s.leases, s.base, len, iter))
-          flat legal recurse
-        simp only [Aeneas.Std.uncurry_apply_pair, hlen, hiter, bind_ok]
-        rw [eq, bind_ok]
-        exact (body_lift_ok run).1
-
-
-private theorem level_freeze_src {o : Option InputId} {q rest : Cursor pureSignature}
-    {s : verified_interner.Interner level_ast.Univ U32} {out : Bool × verified_interner.Interner level_ast.Univ U32}
-    (flat : ∀ fm, s.base.flat = some fm →
-      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := Twin.Body.Kernel.verified_interner.Interner.freeze.i1455831908.LeapRefinement.Host.Twin.Bodies.L000_11 s
-      b.eval b.entry q = .ok (out, rest)) :
-    verified_interner.Interner.freeze level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
-      level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreMarkerCopy core.clone.CloneU32
-      PairUnivU32.Insts.Leap_kernelStoragePageRecord s = .ok out := by
-  dsimp only at run
-  rw [Twin.Body.Kernel.verified_interner.Interner.freeze.i1455831908.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body] at run
-  obtain ⟨empty, hEmpty, run⟩ := body_bind_lift_ok run
-  unfold verified_interner.Interner.freeze
-  rw [hEmpty, bind_ok]
-  by_cases h : empty = true
-  · rw [ite_eq_left h]
-    exact (body_lift_ok ((body_dite_pos h).symm.trans run)).1
-  · rw [ite_eq_right h]
-    replace run := (body_dite_neg h).symm.trans run
-    by_cases privateBase : s.private = true
-    · rw [ite_eq_left privateBase]
-      exact (body_lift_ok ((body_dite_pos privateBase).symm.trans run)).1
-    · rw [ite_eq_right privateBase]
-      replace run := (body_dite_neg privateBase).symm.trans run
-      by_cases leased : s.leases > 0#usize
-      · rw [ite_eq_left leased]
-        exact (body_lift_ok ((body_dite_pos leased).symm.trans run)).1
-      · rw [ite_eq_right leased]
-        replace run := (body_dite_neg leased).symm.trans run
-        obtain ⟨view, _, borrow, run⟩ := body_bind_ok run
-        rw [Leap.Host.Accessors.arc_exclusive_mut_transfer .levelInterner legal borrow, bind_ok]
-        have borrowed := Leap.Host.Accessors.arc_exclusive_mut_transfer .levelInterner legal borrow
-        have hview := Result.ok_injective (borrowed.symm.trans (exclusive_source _))
-        have legal := cursor_after legal borrow
-        subst view
-        obtain ⟨len, hlen, run⟩ := body_bind_lift_ok run
-        obtain ⟨iter, hiter, run⟩ := body_bind_lift_ok run
-        obtain ⟨updated, _, recurse, run⟩ := body_bind_ok run
-        have eq := level_freeze_loop_src (args := (s.tail, s.private, s.leases, s.base, len, iter))
-          flat legal recurse
-        simp only [Aeneas.Std.uncurry_apply_pair, hlen, hiter, bind_ok]
-        rw [eq, bind_ok]
-        exact (body_lift_ok run).1
 
 private theorem append_to_empty {A : Type} {α : Type} {dst tail : alloc.vec.Vec α}
     (empty : dst.val = []) : alloc.vec.Vec.append A dst tail = .ok (tail, dst) := by
@@ -5620,7 +5390,7 @@ private theorem universes_freeze_src {o : Option InputId} {q rest : Cursor pureS
   change (massert (ready = true) >>= _) = .ok out
   rw [readyRun, bind_tc_ok]
   obtain ⟨mapOut, _, interner, run⟩ := body_bind_ok run
-  rw [level_freeze_src map legal interner, bind_ok]
+  rw [Leap.Host.Transfer.verified_interner.Interner.freeze.i1455831908_src map legal interner, bind_ok]
   exact (body_lift_ok run).1
 
 private theorem base_append_packed_src {base : storage.Base (scope_backend.PackedNode)}
@@ -5847,8 +5617,12 @@ private theorem scope_freeze_src {o : Option InputId} {q rest : Cursor pureSigna
   have legal := cursor_after legal flush
   obtain ⟨_, _, _, _, _, shape⟩ := Layered.Stateful.flush_free_tail_backing flushed
   obtain ⟨heads, prev⟩ := hints
-  have headsFlat : s'.hints.heads.base.flat = none := by rw [shape]; exact heads
-  have prevFlat : s'.hints.previous.base.flat = none := by rw [shape]; exact prev
+  have headsFlat : ∀ fm, (alloc.sync.Arc.deref s'.hints.heads.base).flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+    intro fm hfm; change s'.hints.heads.base.flat = some fm at hfm; rw [shape] at hfm; rw [heads] at hfm; cases hfm
+  have prevFlat : ∀ fm, (alloc.sync.Arc.deref s'.hints.previous.base).flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+    intro fm hfm; change s'.hints.previous.base.flat = some fm at hfm; rw [shape] at hfm; rw [prev] at hfm; cases hfm
   obtain ⟨packedOut, _, packedFreeze, run⟩ := body_bind_ok run
   rw [arena_freeze_packed_src legal packedFreeze, bind_ok]
   have legal := cursor_after legal packedFreeze
@@ -5865,9 +5639,9 @@ private theorem scope_freeze_src {o : Option InputId} {q rest : Cursor pureSigna
       replay_scope_freeze_packed arena_freeze_nats_src
       replay_scope_freeze_packed arena_freeze_strs_src
       replay_scope_freeze_packed arena_freeze_pair_src
-      replay_scope_freeze hint_freeze_src with headsFlat
+      replay_scope_freeze Leap.Host.Transfer.verified_interner.Interner.freeze.i1696678116_src with headsFlat
       obtain ⟨last, _, hz, run⟩ := body_bind_ok run
-      rw [hint_freeze_src prevFlat legal hz, bind_ok]
+      rw [Leap.Host.Transfer.verified_interner.Interner.freeze.i1696678116_src prevFlat legal hz, bind_ok]
       exact (body_lift_ok run).1
     · rw [ite_eq_right hasPacked]
       exact (body_lift_ok ((body_dite_neg hasPacked).symm.trans run)).1

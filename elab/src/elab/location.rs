@@ -102,21 +102,21 @@ impl<C: Core> Elab<C> {
                 }
             }
             Location::Wildcard => {
-                let mut attempt = |el: &mut Self, x: Option<u32>, gs: &mut Goals| {
-                    el.backtracking(gs, |el, gs| el.with_save_info_context(|el| {
+                let mut attempt = |el: &mut Self, x: Option<u32>, gs: &mut Goals| -> R<bool> {
+                    Ok(el.backtracking(gs, |el, gs| el.with_save_info_context(|el| {
                         let g = el.main_goal(gs)?;
                         el.enter_goal(g);
                         if x.is_some_and(|id| !el.m.ctx_contains(el.m.lctx(), id)) {
                             return err("hypothesis is no longer in the goal");
                         }
                         apply(el, x, gs)
-                    })).is_ok()
+                    }))?.is_ok())
                 };
-                let mut worked = attempt(self, None, goals);
+                let mut worked = attempt(self, None, goals)?;
                 let Ok(g) = self.main_goal(goals) else { return Ok(()) };
                 self.enter_goal(g);
                 for x in self.local_hyps().into_iter().rev() {
-                    worked |= attempt(self, Some(x), goals);
+                    worked |= attempt(self, Some(x), goals)?;
                 }
                 if !worked {
                     let g = self.main_goal(goals)?;

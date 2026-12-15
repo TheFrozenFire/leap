@@ -2664,6 +2664,7 @@ impl<C: Core> Meta<C> {
         let spec = frame::spec(rt, frame::FrameIn { lctx: crate::meta::Ctx(0), roots: &[], ref_stx, command: true }).map_err(tr)?;
         rt.host.command = true;
         let queued = rt.elab().aux_decls.len();
+        let commits_before = rt.elab().command_aux_commits.len();
         let parser_before = rt.elab().effects.parser.len();
         let applied_before = rt.host.applied_parser_effects.len();
         let aux = std::mem::replace(&mut rt.host.command_aux, queued);
@@ -2676,6 +2677,7 @@ impl<C: Core> Meta<C> {
         rt.host.exts.frames_epoch = frames0;
         rt.host.command_aux = aux;
         rt.host.command = false;
+        rt.elab().command_aux_commits.truncate(commits_before);
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()));
         if rt.elab().reset_generation == generation {
             state::restore_base(rt);
@@ -7392,14 +7394,16 @@ impl<C: Core> Elab<C> {
         if kind == "choice" {
             // Lean's `evalChoice`: the first alternative that does not reject its syntax as unsupported.
             for (i, alt) in stx.args().to_vec().into_iter().enumerate() {
-                let r = self.backtracking(goals, |e, g| e.eval_tactic(&alt, g));
-                match &r {
-                    Err(ex) if ex.error_msg().and_then(|m| m.formatted()).is_some_and(|m| m.starts_with("unsupported syntax")) => continue,
-                    Ok(()) => {
+                match self.backtracking(goals, |e, g| e.eval_tactic(&alt, g)) {
+                    Err(ex) => return Some(Err(ex)),
+                    Ok(Err(crate::meta::Caught::Error(ref msg)))
+                        if msg.formatted().is_some_and(|m| m.starts_with("unsupported syntax")) => continue,
+                    Ok(Err(crate::meta::Caught::UnsupportedSyntax)) => continue,
+                    Ok(Ok(())) => {
                         self.push_info_leaf(super::info_tree::Info::ChoiceResolution { stx: stx.clone(), chosen_alt_idx: i });
-                        return Some(r);
+                        return Some(Ok(()));
                     }
-                    _ => return Some(r),
+                    Ok(Err(caught)) => return Some(Err(caught.raise())),
                 }
             }
             return Some(err("unsupported syntax choice"));

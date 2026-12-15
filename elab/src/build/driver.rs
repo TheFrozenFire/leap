@@ -896,8 +896,8 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
         if !already_warmed && zygote.remaining_unpublished() > 1 {
             zygote.warm_for_multi_lane(&settings);
             zygote.build_image_caches();
-            crate::elab::return_freed_memory();
         }
+        crate::elab::return_freed_memory();
         if !already_warmed {
             crate::elab::lean_meta::freeze_import_layers();
         }

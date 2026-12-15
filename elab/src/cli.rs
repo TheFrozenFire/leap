@@ -2843,6 +2843,48 @@ impl Workspace {
         ))
     }
 
+    fn native_check_entry_in(
+        state: &Path,
+        resolver: &Path,
+        leap: &Path,
+        dir: &Path,
+        prefix: &Path,
+    ) -> PathBuf {
+        state
+            .join("natives-check")
+            .join(plan_cache::context_key(resolver, leap, dir, prefix))
+    }
+
+    fn store_native_check_rows(
+        state: &Path,
+        resolver: &Path,
+        leap: &Path,
+        dir: &Path,
+        prefix: &Path,
+        rows: &[CheckedNative],
+        obs: &lean_rt::prims::io::Observed,
+        given: &[(&str, String)],
+    ) {
+        if !plan_cache::can_cache(obs) {
+            return;
+        }
+        let encoded: Vec<(String, Vec<u8>)> = rows
+            .iter()
+            .filter(|r| r.up_to_date)
+            .filter_map(|r| {
+                let spec = format!("{} {}", r.package, r.library);
+                let bytes = serde_json::to_vec(r).ok()?;
+                Some((spec, bytes))
+            })
+            .collect();
+        if encoded.is_empty() {
+            return;
+        }
+        let entry = Self::native_check_entry_in(state, resolver, leap, dir, prefix);
+        let pairs: Vec<(&str, &[u8])> = encoded.iter().map(|(k, b)| (k.as_str(), b.as_slice())).collect();
+        let _ = plan_cache::store_keyed_values(&entry, &pairs, obs, given);
+    }
+
     /// Resolve `targets` in pure Rust from the cached target-independent [`WorkspaceCatalog`] when valid,
     /// avoiding a `LakeOptions meta` subprocess on sibling `.lean` files and named target switches.
     #[allow(clippy::too_many_arguments)]
@@ -3008,7 +3050,7 @@ impl Workspace {
         let githash = resolver_githash(&resolver);
         self.seed_lake_configs(&githash);
         self.start_pack_prewarm();
-        let mut saved_natives_check: Option<(Vec<u8>, lean_rt::prims::io::Observed)> = None;
+        let mut saved_natives_check: Option<(Vec<CheckedNative>, lean_rt::prims::io::Observed)> = None;
         for again in [false, true] {
             let _ = std::fs::remove_file(&meta_out);
             let _ = std::fs::remove_file(format!("{}.tmp", meta_out.display()));
@@ -3057,18 +3099,27 @@ impl Workspace {
                             let _ = write_atomic(&diag_plan_path, json);
                         }
                         if let Some(mut pipe) = stdin.take() {
-                            let natives_already_fresh = !cfg.reconfigure && !plan.natives.is_empty() && {
-                                let (_, verified) = self.available_natives_inner(plan, true);
-                                plan.natives.iter().all(|n| verified.contains(&(n.package.clone(), n.library.clone())))
-                            };
-                            if !cfg.olean_only && !plan.natives.is_empty() && !natives_already_fresh && !again {
-                                log_progress(cfg, "Building native libraries...");
-                                let lines: String = plan.natives.iter()
-                                    .map(|n| format!("{} {}\n", n.package, n.library))
+                            if !cfg.olean_only && !plan.natives.is_empty() && !again {
+                                let verified = if cfg.reconfigure {
+                                    rustc_hash::FxHashSet::default()
+                                } else {
+                                    self.available_natives_inner(plan, true).1
+                                };
+                                let unverified: Vec<&crate::build::plan::Natives> = plan
+                                    .natives
+                                    .iter()
+                                    .filter(|n| !verified.contains(&(n.package.clone(), n.library.clone())))
                                     .collect();
-                                let _ = std::io::Write::write_all(&mut pipe, lines.as_bytes());
-                                let _ = std::io::Write::flush(&mut pipe);
-                                inline_natives_sent = true;
+                                if !unverified.is_empty() {
+                                    log_progress(cfg, "Building native libraries...");
+                                    let lines: String = unverified
+                                        .iter()
+                                        .map(|n| format!("{} {}\n", n.package, n.library))
+                                        .collect();
+                                    let _ = std::io::Write::write_all(&mut pipe, lines.as_bytes());
+                                    let _ = std::io::Write::flush(&mut pipe);
+                                    inline_natives_sent = true;
+                                }
                             }
                             drop(pipe);
                         }
@@ -3135,31 +3186,21 @@ impl Workspace {
                 && let (Some(check_out), Some(after_obs_path)) = (&natives_check_out_opt, &natives_after_obs_opt)
                 && let Ok(nc_bytes) = std::fs::read(check_out)
                 && let Ok(nc_rows) = serde_json::from_slice::<Vec<CheckedNative>>(&nc_bytes)
-                && nc_rows.iter().all(|r| r.up_to_date)
                 && let Ok(after_bytes) = std::fs::read(after_obs_path)
                 && let Ok(after_obs) = serde_json::from_slice::<lean_rt::prims::io::Observed>(&after_bytes)
             {
-                saved_natives_check = Some((nc_bytes, after_obs));
+                let ok_rows: Vec<CheckedNative> = nc_rows.into_iter().filter(|r| r.up_to_date).collect();
+                if !ok_rows.is_empty() {
+                    saved_natives_check = Some((ok_rows, after_obs));
+                }
             }
-            let natives_check_payload = if let (Some((nc_bytes, after_obs)), Some(search)) =
+            let natives_check_payload = if let (Some((ok_rows, after_obs)), Some(search)) =
                 (saved_natives_check.as_ref(), &natives_search_opt)
             {
                 let mut nc_obs = catalog_obs.clone();
                 nc_obs.extend_from(after_obs.clone());
                 Self::strip_observed_paths(&mut nc_obs, &strip_refs);
                 if plan_cache::can_cache(&nc_obs) {
-                    let nc_bytes = nc_bytes.clone();
-                    let mut specs: Vec<String> = plan
-                        .natives
-                        .iter()
-                        .map(|n| format!("{} {}", n.package, n.library))
-                        .collect();
-                    specs.sort();
-                    specs.dedup();
-                    let nc_entry = self
-                        .state
-                        .join("natives-check")
-                        .join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, &specs));
                     let mut nc_given: Vec<(String, String)> = resolver_given(&resolver)
                         .into_iter()
                         .map(|(k, v)| (k.to_owned(), v))
@@ -3167,7 +3208,16 @@ impl Workspace {
                     nc_given.push(("LEAP_TOOLCHAIN".to_owned(), self.base.display().to_string()));
                     nc_given.push(("LAKE_NO_CACHE".to_owned(), "1".to_owned()));
                     nc_given.push(("PATH".to_owned(), search.clone()));
-                    Some((nc_entry, nc_bytes, nc_obs, nc_given))
+                    Some((
+                        self.state.clone(),
+                        resolver.clone(),
+                        leap.clone(),
+                        self.dir.clone(),
+                        self.prefix.clone(),
+                        ok_rows.clone(),
+                        nc_obs,
+                        nc_given,
+                    ))
                 } else {
                     None
                 }
@@ -3194,9 +3244,9 @@ impl Workspace {
                     {
                         let _ = plan_cache::store_value(&catalog_entry_bg, &cat_bytes, &catalog_obs, &given_ref);
                     }
-                    if let Some((nc_entry, nc_bytes, nc_obs, nc_given)) = natives_check_payload {
+                    if let Some((state_bg, res_bg, leap_bg, dir_bg, prefix_bg, ok_rows, nc_obs, nc_given)) = natives_check_payload {
                         let nc_given_ref: Vec<(&str, String)> = nc_given.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-                        let _ = plan_cache::store_value(&nc_entry, &nc_bytes, &nc_obs, &nc_given_ref);
+                        Self::store_native_check_rows(&state_bg, &res_bg, &leap_bg, &dir_bg, &prefix_bg, &ok_rows, &nc_obs, &nc_given_ref);
                     }
                 }));
                 *self.plan_entry.borrow_mut() = Some(entry);
@@ -3793,16 +3843,13 @@ impl Workspace {
         Some(rows)
     }
 
-    /// Read-only Lake check (`LakeOptions natives-check`, `noBuild := true`) of whether `plan.natives` are up to
-    /// date with their sources, Lakefiles (`moreLinkObjs`/`moreLinkLibs`/`extern_lib`), and dependency packages,
-    /// cached under `.lake/leap/natives-check/` by `plan_cache` observations so warm checks take <1ms without
-    /// spawning Lake and any C source or lakefile edit immediately invalidates the cache without running any compiler.
-    fn check_natives_up_to_date(&self, plan: &Plan) -> Option<Vec<CheckedNative>> {
-        self.check_natives_up_to_date_inner(plan, false)
-    }
-
-    fn check_natives_up_to_date_inner(&self, plan: &Plan, cached_only: bool) -> Option<Vec<CheckedNative>> {
-        if plan.natives.is_empty() {
+    /// Read-only Lake check (`LakeOptions natives-check`, `noBuild := true`) of whether each `(package, library)` in
+    /// `libs` is up to date with its sources, Lakefiles (`moreLinkObjs`/`moreLinkLibs`/`extern_lib`), and dependency
+    /// packages. Cached per library under `.lake/leap/natives-check/` by `plan_cache` observations so subset sibling
+    /// switches and single-file plans hit in <1ms without spawning Lake, while any C source or lakefile edit
+    /// immediately invalidates the cache without running any compiler.
+    fn check_natives_up_to_date_for(&self, libs: &[(&str, &str)], cached_only: bool) -> Option<Vec<CheckedNative>> {
+        if libs.is_empty() {
             return Some(Vec::new());
         }
         // Read-only: never create or mutate `.lake/leap/bin/lean` or headers here. If the Lake sysroot does not
@@ -3817,29 +3864,35 @@ impl Workspace {
         let leap = std::env::current_exe().ok()?;
         let on = ("LEAP_TOOLCHAIN", self.base.display().to_string());
         let res = resolver(&self.base, std::slice::from_ref(&on));
-        let mut specs: Vec<String> = plan
-            .natives
-            .iter()
-            .map(|n| format!("{} {}", n.package, n.library))
-            .collect();
-        specs.sort();
+        let mut specs: Vec<(&str, &str)> = libs.to_vec();
+        specs.sort_unstable();
         specs.dedup();
         let search = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
         let mut given = resolver_given(&res).to_vec();
         given.push(on);
         given.push(("LAKE_NO_CACHE", "1".into()));
         given.push(("PATH", search.clone()));
-        let entry = self
-            .state
-            .join("natives-check")
-            .join(plan_cache::key(&res, &leap, &self.dir, &self.prefix, &specs));
-        if let Some(bytes) = plan_cache::lookup_value(&entry, &given)
-            && let Ok(rows) = serde_json::from_slice::<Vec<CheckedNative>>(&bytes)
-        {
-            return Some(rows);
+        let entry = Self::native_check_entry_in(&self.state, &res, &leap, &self.dir, &self.prefix);
+        let spec_keys: Vec<String> = specs.iter().map(|(pkg, lib)| format!("{pkg} {lib}")).collect();
+        let key_refs: Vec<&str> = spec_keys.iter().map(String::as_str).collect();
+        let cached: std::collections::HashMap<String, Vec<u8>> =
+            plan_cache::lookup_keyed_values(&entry, &key_refs, &given).into_iter().collect();
+        let mut found: Vec<CheckedNative> = Vec::new();
+        let mut missing: Vec<String> = Vec::new();
+        for (&(pkg, lib), key) in specs.iter().zip(&spec_keys) {
+            if let Some(bytes) = cached.get(key)
+                && let Ok(row) = serde_json::from_slice::<CheckedNative>(bytes)
+                && row.up_to_date
+                && row.package == pkg
+                && row.library == lib
+            {
+                found.push(row);
+            } else {
+                missing.push(key.clone());
+            }
         }
-        if cached_only {
-            return None;
+        if missing.is_empty() || cached_only {
+            return Some(found);
         }
         let tag = unique_suffix();
         let list = self.state.join(format!("natives-check-list-{tag}.txt"));
@@ -3848,7 +3901,7 @@ impl Workspace {
         let _list_guard = TempPath::new(list.clone());
         let _out_guard = TempPath::new(out.clone());
         let _out_tmp_guard = TempPath::new(out_tmp.clone());
-        std::fs::write(&list, format!("{}\n", specs.join("\n"))).ok()?;
+        std::fs::write(&list, format!("{}\n", missing.join("\n"))).ok()?;
         let args = [
             String::from("natives-check"),
             list.display().to_string(),
@@ -3857,26 +3910,16 @@ impl Workspace {
         ];
         let (code, observed, _) = run_resolver(&res, &args, &leap, &self.dir, &given);
         if code != 0 {
-            return None;
+            return (!found.is_empty()).then_some(found);
         }
         let bytes = std::fs::read(&out).ok()?;
-        let rows: Vec<CheckedNative> = serde_json::from_slice(&bytes).ok()?;
-        if rows.iter().all(|r| r.up_to_date)
-            && let Some(mut obs) = observed
-            && plan_cache::can_cache(&obs)
-        {
-            for temp in [&list, &out, &out_tmp] {
-                let canon = std::path::absolute(temp).unwrap_or_else(|_| temp.clone());
-                for p in [temp, &canon] {
-                    obs.read.remove(p);
-                    obs.stat.remove(p);
-                    obs.lstat.remove(p);
-                    obs.real.remove(p);
-                }
-            }
-            let _ = plan_cache::store_value(&entry, &bytes, &obs, &given);
+        let fresh_rows: Vec<CheckedNative> = serde_json::from_slice(&bytes).ok()?;
+        if let Some(mut obs) = observed {
+            Self::strip_observed_paths(&mut obs, &[list.as_path(), out.as_path(), out_tmp.as_path()]);
+            Self::store_native_check_rows(&self.state, &res, &leap, &self.dir, &self.prefix, &fresh_rows, &obs, &given);
         }
-        Some(rows)
+        found.extend(fresh_rows);
+        Some(found)
     }
 
     /// Already-built, verified native mappings in `.lake/leap/natives.json` matching `plan.natives` whose linked
@@ -3886,7 +3929,11 @@ impl Workspace {
         self.available_natives_inner(plan, false)
     }
 
-    fn available_natives_inner(&self, plan: &Plan, cached_only: bool) -> (Vec<crate::build::plan::NativeFile>, rustc_hash::FxHashSet<(String, String)>) {
+    fn available_natives_inner(
+        &self,
+        plan: &Plan,
+        cached_only: bool,
+    ) -> (Vec<crate::build::plan::NativeFile>, rustc_hash::FxHashSet<(String, String)>) {
         if plan.natives.is_empty() {
             return (Vec::new(), Default::default());
         }
@@ -3904,15 +3951,21 @@ impl Workspace {
             rows
         };
         let (candidates, _) = plan.match_native_rows(&rows);
-        if candidates.is_empty() {
+        let fresh_candidates: Vec<crate::build::plan::NativeFile> =
+            candidates.into_iter().filter(|r| r.is_fresh()).collect();
+        if fresh_candidates.is_empty() {
             return (Vec::new(), Default::default());
         }
-        let Some(checked) = self.check_natives_up_to_date_inner(plan, cached_only) else {
+        let candidate_specs: Vec<(&str, &str)> = fresh_candidates
+            .iter()
+            .map(|r| (r.package.as_str(), r.library.as_str()))
+            .collect();
+        let Some(checked) = self.check_natives_up_to_date_for(&candidate_specs, cached_only) else {
             return (Vec::new(), Default::default());
         };
         let mut matched = Vec::new();
         let mut verified = rustc_hash::FxHashSet::default();
-        for row in candidates {
+        for row in fresh_candidates {
             let Some(c) = checked.iter().find(|c| c.package == row.package && c.library == row.library && c.up_to_date) else {
                 continue;
             };
@@ -3922,7 +3975,7 @@ impl Workspace {
                 .chain(&c.libraries)
                 .map(|p| self.dir.join(p))
                 .collect();
-            if row.matches_input_paths(&expected_inputs) && row.is_fresh() {
+            if row.matches_input_paths(&expected_inputs) {
                 verified.insert((row.package.clone(), row.library.clone()));
                 matched.push(row);
             }
@@ -3930,19 +3983,17 @@ impl Workspace {
         (matched, verified)
     }
 
-    /// The native inputs of the plan's libraries that take more than their modules ([`Plan::natives`]), built by Lake's
-    /// build of the workspace (`LakeOptions`' `natives`, the [`resolver`] run in the workspace with Lake's release
-    /// caches off and leap as the `lean` the targets' programs find: [`lean_main`]): each library's extra dependency
-    /// targets, and its link objects and libraries linked coherently into one shared library ([`link_natives_coherent`]),
-    /// recorded in `.lake/leap/natives.json` (keyed by `(package, library)`, never deleting unrelated libraries) and
-    /// returned for embedding into this invocation's build plan.
+    /// The native inputs of the plan's libraries that take more than their modules ([`Plan::natives`]), reusing
+    /// already-verified libraries from `.lake/leap/natives.json` + per-library `natives-check` cache and building
+    /// only the unverified subset via Lake (`LakeOptions natives`), linking coherently into one shared library per
+    /// library and merging results into `.lake/leap/natives.json`.
     fn natives(&self, plan: &Plan, cfg: BuildCfg) -> Vec<crate::build::plan::NativeFile> {
         if plan.natives.is_empty() {
             return Vec::new();
         }
         let inline = self.inline_natives.borrow_mut().take();
-        let covers_all = |rows: &[BuiltNative]| {
-            plan.natives.iter().all(|n| {
+        let has_inline_for = |n: &crate::build::plan::Natives| {
+            inline.as_ref().is_some_and(|rows| {
                 rows.iter().any(|b| {
                     b.package == n.package
                         && b.library == n.library
@@ -3950,18 +4001,48 @@ impl Workspace {
                 })
             })
         };
-        if let Some(rows) = inline.filter(|rows| covers_all(rows)) {
-            return self.link_natives_of(plan, &rows);
-        }
-        if !cfg.reconfigure {
-            let (avail, verified) = self.available_natives(plan);
-            if plan.natives.iter().all(|n| verified.contains(&(n.package.clone(), n.library.clone()))) {
-                return avail;
+        let (avail, verified) = if cfg.reconfigure {
+            (Vec::new(), rustc_hash::FxHashSet::default())
+        } else {
+            self.available_natives_inner(plan, true)
+        };
+        let mut inline_targets: Vec<&crate::build::plan::Natives> = Vec::new();
+        let mut to_build: Vec<&crate::build::plan::Natives> = Vec::new();
+        for n in &plan.natives {
+            if has_inline_for(n) {
+                inline_targets.push(n);
+            } else if !cfg.reconfigure && verified.contains(&(n.package.clone(), n.library.clone())) {
+                // Reused directly from `avail` without spawning Lake or relinking.
+            } else {
+                to_build.push(n);
             }
         }
-        log_progress(cfg, "Building native libraries...");
-        let rows = self.build_natives(plan, cfg);
-        self.link_natives_of(plan, &rows)
+        let mut resolved: std::collections::HashMap<(String, String), crate::build::plan::NativeFile> = avail
+            .into_iter()
+            .map(|r| ((r.package.clone(), r.library.clone()), r))
+            .collect();
+        if !inline_targets.is_empty()
+            && let Some(rows) = inline.as_deref()
+        {
+            for r in self.link_natives_of_targets(&inline_targets, rows) {
+                resolved.insert((r.package.clone(), r.library.clone()), r);
+            }
+        }
+        if !to_build.is_empty() {
+            log_progress(cfg, "Building native libraries...");
+            let built = self.build_natives(&to_build, cfg);
+            for r in self.link_natives_of_targets(&to_build, &built) {
+                resolved.insert((r.package.clone(), r.library.clone()), r);
+            }
+        }
+        plan.natives
+            .iter()
+            .map(|n| {
+                resolved
+                    .remove(&(n.package.clone(), n.library.clone()))
+                    .unwrap_or_else(|| fail(&format!("missing native mapping for {} {}", n.package, n.library)))
+            })
+            .collect()
     }
 
     /// Prepare a Lake sysroot under `.lake/leap` (`bin/lean` -> leap, `include/lean` headers) atomically and return
@@ -4048,15 +4129,28 @@ impl Workspace {
         if code != 0 { exit_clean(1); }
     }
 
-    /// Lake's build of the libraries of `plan.natives` ([`Workspace::natives`]), using per-invocation temp files.
-    fn build_natives(&self, plan: &Plan, cfg: BuildCfg) -> Vec<BuiltNative> {
+    /// Lake's build of the libraries in `targets` ([`Workspace::natives`]), using per-invocation temp files and
+    /// immediately seeding per-library `.lake/leap/natives-check/` entries inline so the next edit or sibling switch
+    /// avoids spawning a separate `LakeOptions natives-check` process.
+    fn build_natives(&self, targets: &[&crate::build::plan::Natives], cfg: BuildCfg) -> Vec<BuiltNative> {
         let tag = unique_suffix();
         let list = self.state.join(format!("natives-list-{tag}.txt"));
         let built = self.state.join(format!("natives-built-{tag}.json"));
+        let built_tmp = PathBuf::from(format!("{}.tmp", built.display()));
+        let ready = PathBuf::from(format!("{}.ready", built.display()));
+        let ready_tmp = PathBuf::from(format!("{}.ready.tmp", built.display()));
+        let check_out = PathBuf::from(format!("{}.check", built.display()));
+        let check_tmp = PathBuf::from(format!("{}.check.tmp", built.display()));
+        let after_obs_path = self.state.join(format!("natives-after-obs-{tag}.json"));
         let _list_guard = TempPath::new(list.clone());
         let _built_guard = TempPath::new(built.clone());
-        let _built_tmp_guard = TempPath::new(PathBuf::from(format!("{}.tmp", built.display())));
-        let lines: String = plan.natives.iter().map(|n| format!("{} {}\n", n.package, n.library)).collect();
+        let _built_tmp_guard = TempPath::new(built_tmp.clone());
+        let _ready_guard = TempPath::new(ready.clone());
+        let _ready_tmp_guard = TempPath::new(ready_tmp.clone());
+        let _check_guard = TempPath::new(check_out.clone());
+        let _check_tmp_guard = TempPath::new(check_tmp.clone());
+        let _after_obs_guard = TempPath::new(after_obs_path.clone());
+        let lines: String = targets.iter().map(|n| format!("{} {}\n", n.package, n.library)).collect();
         std::fs::write(&list, &lines).unwrap_or_else(|e| fail(&format!("{}: {e}", list.display())));
         // The Lean installation the resolver's Lake runs with (`loadWorkspaceHere`'s install path): `bin/lean`, leap, and
         // `include/lean`, Lean's C headers, which a package's `buildO` compiles against (`getLeanIncludeDir`), as stock's
@@ -4067,9 +4161,19 @@ impl Workspace {
         let res = resolver(&self.base, &[]);
         let githash = resolver_githash(&res);
         self.seed_lake_configs(&githash);
+        let ready_abs = std::path::absolute(&ready).unwrap_or_else(|_| ready.clone());
+        let built_abs = std::path::absolute(&built).unwrap_or_else(|_| built.clone());
+        let after_obs_abs = std::path::absolute(&after_obs_path).unwrap_or_else(|_| after_obs_path.clone());
         let args = [String::from("natives"), list.display().to_string(), built.display().to_string(), sysroot.display().to_string()];
-        let (code, _, output) = run_resolver(&res, &args, &leap, &self.dir,
-            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search), ("LEAN_GITHASH", githash.clone())]);
+        let run_env = [
+            ("LAKE_NO_CACHE", "1".into()),
+            ("PATH", search.clone()),
+            ("LEAN_GITHASH", githash.clone()),
+            ("LEAP_OBSERVED_UNTIL", ready_abs.display().to_string()),
+            ("LEAP_OBSERVED_AFTER_RENAME", built_abs.display().to_string()),
+            ("LEAP_OBSERVED_AFTER_OUT", after_obs_abs.display().to_string()),
+        ];
+        let (code, observed, output) = run_resolver(&res, &args, &leap, &self.dir, &run_env);
         if code == 0 { self.store_lake_configs(&githash); }
         if !output.is_empty() && (code != 0 || cfg.show_info()) {
             let formatted = format_resolver_output(&output);
@@ -4079,15 +4183,45 @@ impl Workspace {
             }
         }
         if code != 0 { exit_clean(1); }
+        if let Some(mut ws_obs) = observed
+            && let Ok(nc_bytes) = std::fs::read(&check_out)
+            && let Ok(nc_rows) = serde_json::from_slice::<Vec<CheckedNative>>(&nc_bytes)
+            && let Ok(after_bytes) = std::fs::read(&after_obs_path)
+            && let Ok(after_obs) = serde_json::from_slice::<lean_rt::prims::io::Observed>(&after_bytes)
+        {
+            ws_obs.extend_from(after_obs);
+            Self::strip_observed_paths(
+                &mut ws_obs,
+                &[
+                    list.as_path(),
+                    built.as_path(),
+                    built_tmp.as_path(),
+                    ready.as_path(),
+                    ready_tmp.as_path(),
+                    check_out.as_path(),
+                    check_tmp.as_path(),
+                    after_obs_path.as_path(),
+                ],
+            );
+            let mut nc_given = resolver_given(&res).to_vec();
+            nc_given.push(("LEAP_TOOLCHAIN", self.base.display().to_string()));
+            nc_given.push(("LAKE_NO_CACHE", "1".into()));
+            nc_given.push(("PATH", search));
+            Self::store_native_check_rows(&self.state, &res, &leap, &self.dir, &self.prefix, &nc_rows, &ws_obs, &nc_given);
+        }
         serde_json::from_str(&std::fs::read_to_string(&built).unwrap_or_else(|e| fail(&format!("{}: {e}", built.display()))))
             .unwrap_or_else(|e| fail(&format!("{}: {e}", built.display())))
     }
 
-    /// Link each library of `plan.natives` from `built` with coherent input verification through publication,
+    /// Link each library in `targets` from `built` with coherent input verification through publication,
     /// atomically merge the resulting [`NativeFile`] rows into `.lake/leap/natives.json` keyed by `(package, library)`,
-    /// and return this plan's rows.
-    fn link_natives_of(&self, plan: &Plan, built: &[BuiltNative]) -> Vec<crate::build::plan::NativeFile> {
-        let rows: Vec<crate::build::plan::NativeFile> = plan.natives.iter().map(|n| {
+    /// and return those rows.
+    fn link_natives_of_targets(
+        &self,
+        targets: &[&crate::build::plan::Natives],
+        built: &[BuiltNative],
+    ) -> Vec<crate::build::plan::NativeFile> {
+        let rows: Vec<crate::build::plan::NativeFile> = targets.iter().map(|n| {
             let b = built.iter().find(|b| b.package == n.package && b.library == n.library)
                 .unwrap_or_else(|| fail(&format!("the resolver built no natives of {} {}", n.package, n.library)));
             let objects: Vec<PathBuf> = b.objects.iter().map(|p| self.dir.join(p)).collect();
