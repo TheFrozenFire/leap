@@ -7108,6 +7108,75 @@ private theorem l014_cancel_is_prop_type_step (own : Option InputId) (x : In Eng
   cases Result.ok_injective ret
   exact guardPost
 
+private theorem level_eq_abort {en next : nbe.Engine} {a b : U32}
+    {q rest : Cursor pureSignature} {answer : Bool}
+    (run : (Engine.level_eq en a b).eval (Engine.level_eq en a b).entry q =
+      .ok ((answer, next), rest)) : next.aborted = en.aborted := by
+  rw [Engine.level_eq.eq_body] at run
+  by_cases same : a = b
+  · cases Result.ok_injective (body_lift_ok ((body_dite_pos same).symm.trans run)).1
+    rfl
+  replace run := (body_dite_neg same).symm.trans run
+  iterate 2 obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨hit, _, run⟩ := body_bind_lift_ok run
+  cases hit
+  case some =>
+    cases Result.ok_injective (body_lift_ok run).1
+    rfl
+  obtain ⟨_, _, _, run⟩ := body_bind_ok run
+  obtain ⟨_, _, ret⟩ := bind_eq_ok (body_lift_ok run).1
+  cases Result.ok_injective ret
+  rfl
+
+private theorem l014_cancel_is_prop_closure_step (own : Option InputId) (x : In Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once.index x) (members Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  rcases x with ⟨v, en⟩
+  intro legal ready
+  change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
+  rw [show members Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once.index = Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once.member from
+    member_eq% Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once.index] at run
+  unfold Twin.Body.Kernel.nbe.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once.member at run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨node, _, run⟩ := bind_lift_ok run
+  cases node
+  case Neutral =>
+    iterate 2 checked_child
+    obtain ⟨⟨_, _⟩, _, eq, run⟩ := bind_body_ok run
+    refine quiet_read_then_member ?_ eq (member_prefix consumed _ _ run) ?_
+    · reads_within
+    obtain ⟨ret, stop⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective ret
+    exact .noReads (fun _ => (level_eq_abort eq).trans ready) stop.symm
+  case «Sort» =>
+    obtain ⟨ret, stop⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective ret
+    exact .noReads (fun _ => ready) stop.symm
+  case Pi | LamType =>
+    checked_child
+    obtain ⟨⟨arg, fresh⟩, make, run⟩ := bind_lift_ok run
+    have mode := Rec.nbe.Engine.fresh.rec_mode next.native next.wanted next.aborted next.probe
+      next next.d _ (arg, fresh) ⟨rfl, rfl, rfl, rfl⟩ make
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨⟨r, inner⟩, _, call, run⟩ := bind_call_ok run
+    have innerPost : CancelMemberPost (cancelExit (resultFailed r) inner) mid _ :=
+      (ih _ _ _ _ _ call).2 legal (mode.2.2.2.1.trans ready)
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+    obtain ⟨decr, _, ret⟩ := bind_eq_ok ret
+    obtain ⟨failed, _, ret⟩ := bind_eq_ok ret
+    by_cases err : failed = true
+    · rw [ite_eq_left err] at ret
+      obtain ⟨⟨_, _⟩, failure, ret⟩ := bind_eq_ok ret
+      cases Result.ok_injective ret
+      exact binder_failure_cancel_post (en := { inner with d := decr }) innerPost failure
+    rw [ite_eq_right err] at ret
+    cases Result.ok_injective ret
+    exact innerPost
+  all_goals reject_lifted_error
+
 private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x : In i) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
   by_cases member : i = Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index
@@ -7302,6 +7371,9 @@ private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x
   by_cases member : i = Engine.is_prop_type.index
   · subst i
     exact l014_cancel_is_prop_type_step own x
+  by_cases member : i = Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once.index
+  · subst i
+    exact l014_cancel_is_prop_closure_step own x
   by_cases member : i = Engine.eval_under_args.index
   · subst i
     exact l014_cancel_eval_under_args_step own x
