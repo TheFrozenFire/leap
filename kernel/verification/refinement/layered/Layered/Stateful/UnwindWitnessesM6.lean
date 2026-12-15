@@ -1286,7 +1286,7 @@ private theorem c2Log_props
         exact (List.cons.inj (List.append_cancel_left h1)).2
       rw [hpost] at hl'
       simp only [c2Call2Seg, wbErrSiteSeg, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hl'
-      rcases hl' with (rfl | (rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl)) | rfl <;> try cases hobs'
+      rcases hl' with (rfl | (rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl)) | rfl <;> cases hobs'
       simp [retiredOnUnwindM6, receiverAccessM6] at hu ⊢
       subst hu; intro hm; cases hm
     · cases hobs
