@@ -24,11 +24,11 @@ import Layered.Terms.Hints
 import Layered.Check.ModuleDeclarationReads
 import Layered.Check.ModulePublicationCursor
 import Layered.Check.QuotientCalls
-import Layered.Stateful.EvalPollSimCancel
-import Layered.Stateful.EvalPollSimTermFrame
+import Layered.Session.TermsGrow
 import Layered.Stateful.Declare
 import Layered.Stateful.DeclareMutualP
-import Layered.Stateful.EvalPollSimRun
+import Layered.Stateful.EvalPollSimCancel
+import Layered.Stateful.EvalPollSimTermFrame
 import Layered.Stateful.WorkerPhysWiringP
 import Layered.Stateful.EvalPollSimEntry
 import Layered.Stateful.DeclareSignatureP
