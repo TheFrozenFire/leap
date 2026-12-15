@@ -334,3 +334,179 @@ reached_arm(
     rangeless_listed_omitted, [statement_error],
 )
 
+
+
+# Canonicalization controls for audit/contracts/manifest.py:
+# verify generated-auxiliary renaming/cache-dedup invariance and fail-closed structural sensitivity.
+import importlib.util
+import json
+
+manifest_path = fixtures.parents[1] / "refinement/audit/contracts/manifest.py"
+spec = importlib.util.spec_from_file_location("audit_manifest", manifest_path)
+audit_manifest = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(audit_manifest)
+
+
+def run_manifest(registry, rows):
+    with tempfile.TemporaryDirectory() as td:
+        src = Path(td) / "in.jsonl"
+        dst = Path(td) / "out.tsv"
+        with src.open("w") as f:
+            f.write(json.dumps(registry) + "\n")
+            for r in rows:
+                f.write(json.dumps(r) + "\n")
+        audit_manifest.summarize(src, dst)
+        return dst.read_text()
+
+
+def mk_row(mod, name, levels, shape, roots_idx, nodes):
+    return [mod, [name, [levels, [shape, [roots_idx, nodes]]]]]
+
+
+def base_aux_fixture(
+    proof_a="Foo.Bar._proof_1",
+    proof_b="Foo.Bar._proof_1",
+    match_name="Foo.f.match_85",
+    sparse_name="Foo.f._sparseCasesOn_85",
+    simp_name="Foo.f._simp_1_7",
+    nested_proof="Foo.f.match_85._proof_2",
+    lib_proof="Init.Data.String.Decode.assemble._proof_3",
+    helper_name="Foo.helper",
+    auto_name="Foo._auto_1",
+    proof_binder_mode="Lean.BinderInfo.implicit",
+    match_val_lit="OfNat.ofNat",
+    lib_proof_concl="Or",
+    duplicate_proof_b=False,
+    extra_orphan=False,
+    cyclic_match=False,
+):
+    registry = [["Foo.claim", False]]
+    # Primary root referencing Foo.f, Foo.g, helper, _auto_1, and library decl
+    claim_nodes = [
+        ["const", ["Foo.f", []]],
+        ["const", ["Foo.g", []]],
+        ["app", [0, 1]],
+        ["const", [helper_name, []]],
+        ["app", [2, 3]],
+        ["const", [auto_name, []]],
+        ["app", [4, 5]],
+        ["const", ["Init.Data.String.Decode.assemble", []]],
+        ["app", [6, 7]],
+    ]
+    rows = [
+        mk_row("LeapRefinement.Foo", "Foo.claim", [], "theorem", [8], claim_nodes),
+        mk_row("LeapRefinement.Foo", helper_name, [], "definition", [0, 0], [["sort", "0"]]),
+        mk_row("LeapRefinement.Foo", auto_name, [], "definition", [0, 0], [["sort", "0"]]),
+        mk_row(
+            "LeapRefinement.Foo", "Foo.f", [], "definition", [0, 5],
+            [
+                ["sort", "0"],
+                ["const", [proof_a, []]],
+                ["const", [match_name, []]],
+                ["app", [1, 2]],
+                ["const", [sparse_name, []]],
+                ["app", [3, 4]],
+            ],
+        ),
+        mk_row(
+            "LeapRefinement.Foo", "Foo.g", [], "definition", [0, 3],
+            [["sort", "0"], ["const", [proof_b, []]], ["const", [simp_name, []]], ["app", [1, 2]]],
+        ),
+        mk_row(
+            "LeapRefinement.Foo", proof_a, [], "theorem", [2],
+            [["sort", "0"], ["var", 0], ["pi", ["ps", [proof_binder_mode, [0, 1]]]]],
+        ),
+        mk_row(
+            "LeapRefinement.Foo", nested_proof, [], "theorem", [0],
+            [["const", ["True", []]]],
+        ),
+        mk_row(
+            "LeapRefinement.Foo", match_name, [], "definition", [0, 3],
+            [
+                ["sort", "0"],
+                ["const", [nested_proof if not cyclic_match else sparse_name, []]],
+                ["const", [match_val_lit, []]],
+                ["app", [1, 2]],
+            ],
+        ),
+        mk_row(
+            "LeapRefinement.Foo", sparse_name, [], "definition", [0, 1],
+            [["sort", "0"], ["const", [match_name if cyclic_match else "Nat", []]]],
+        ),
+        mk_row(
+            "LeapRefinement.Foo", simp_name, [], "theorem", [0],
+            [["const", ["True", []]]],
+        ),
+        mk_row(
+            "Init.Data.String.Decode", "Init.Data.String.Decode.assemble", [], "definition", [0, 1],
+            [["sort", "0"], ["const", [lib_proof, []]]],
+        ),
+        mk_row(
+            "Init.Data.String.Decode", lib_proof, [], "theorem", [0],
+            [["const", [lib_proof_concl, []]]],
+        ),
+    ]
+    if duplicate_proof_b:
+        rows.append(
+            mk_row(
+                "LeapRefinement.Foo", proof_b, [], "theorem", [2],
+                [["sort", "0"], ["var", 0], ["pi", ["ps", [proof_binder_mode, [0, 1]]]]],
+            )
+        )
+    if extra_orphan:
+        rows.append(
+            mk_row("LeapRefinement.Foo", "Foo._proof_99", [], "theorem", [0], [["const", ["True", []]]])
+        )
+    return registry, rows
+
+
+base_manifest = run_manifest(*base_aux_fixture())
+
+# Positive control: renaming _proof_*, _simp_*, match_*, _sparseCasesOn_*, crossing public/_private,
+# and duplicating an identical-type _proof_* across parents must yield a byte-identical manifest.
+renamed_manifest = run_manifest(*base_aux_fixture(
+    proof_a="_private.LeapRefinement.Foo.0.Foo.f._proof_5",
+    proof_b="_private.LeapRefinement.Foo.0.Foo.g._proof_9",
+    match_name="Foo.f.match_75",
+    sparse_name="Foo.f._sparseCasesOn_75",
+    simp_name="_private.LeapRefinement.Foo.0.Foo.g._simp_1_8",
+    nested_proof="Foo.f.match_75._proof_5",
+    lib_proof="Init.Data.String.Decode.assemble._proof_1",
+    duplicate_proof_b=True,
+))
+if renamed_manifest != base_manifest:
+    raise SystemExit("manifest-aux-positive: aux renaming/dedup changed the manifest")
+
+# Negative control 1: binder info diff inside generated _proof_* must change the manifest.
+if run_manifest(*base_aux_fixture(proof_binder_mode="Lean.BinderInfo.default")) == base_manifest:
+    raise SystemExit("manifest-aux-binder: binder info change in _proof_* was not caught")
+
+# Negative control 2: body diff inside generated match_* must change the manifest.
+if run_manifest(*base_aux_fixture(match_val_lit="nat_lit")) == base_manifest:
+    raise SystemExit("manifest-aux-match-body: term change in match_* body was not caught")
+
+# Negative control 3: conclusion diff inside library module _proof_* must change the manifest.
+if run_manifest(*base_aux_fixture(lib_proof_concl="UInt32.isValidChar")) == base_manifest:
+    raise SystemExit("manifest-aux-lib-proof: conclusion change in library _proof_* was not caught")
+
+# Negative control 4: renaming non-auxiliary declarations (or _auto_1) must change the manifest.
+if run_manifest(*base_aux_fixture(helper_name="Foo.helper2")) == base_manifest:
+    raise SystemExit("manifest-non-aux-rename: primary declaration rename was not caught")
+if run_manifest(*base_aux_fixture(auto_name="Foo._auto_2")) == base_manifest:
+    raise SystemExit("manifest-auto-rename: _auto_1 rename was not caught")
+
+# Negative control 5: cyclic generated auxiliaries must fail closed.
+try:
+    run_manifest(*base_aux_fixture(cyclic_match=True))
+except ValueError:
+    pass
+else:
+    raise SystemExit("manifest-aux-cycle: cyclic generated auxiliaries did not fail closed")
+
+# Negative control 6: unreferenced generated auxiliary must fail closed.
+try:
+    run_manifest(*base_aux_fixture(extra_orphan=True))
+except ValueError:
+    pass
+else:
+    raise SystemExit("manifest-aux-orphan: unreferenced generated auxiliary did not fail closed")
