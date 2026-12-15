@@ -914,40 +914,84 @@ local macro "strs_return " h:ident : tactic => `(tactic| (
   cases Result.ok_injective $h:ident
   simp_all only))
 
--- Unfolds all AST node constructors in `abstract_range.go`.
+local macro "range_strs_call " run:ident ih:ident " as "
+    id:ident state:ident cache:ident keep:ident : tactic => `(tactic| (
+  obtain ⟨⟨$id, $state, $cache⟩, step, $run⟩ := bind_eq_ok $run
+  have $keep := $ih _ _ _ _ _ step
+))
+
+local macro "range_strs_finish " run:ident before:term : tactic => `(tactic| (
+  obtain ⟨⟨result, next⟩, make, $run⟩ := bind_eq_ok $run
+  have keep := terms_node_strs_eq (fun str impossible => by cases impossible) make
+  obtain ⟨cacheUpdate, -, $run⟩ := bind_eq_ok $run
+  cases Result.ok_injective $run
+  exact keep.trans $before
+))
+
 private theorem terms_abstract_range_go_strs (bounds : U32 × U32) :
     ∀ (t : term.Terms) (e depth : U32)
       (cache : std.collections.hash.map.HashMap (U32 × U32) U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
       (out : U32 × term.Terms × std.collections.hash.map.HashMap (U32 × U32) U32 rustc_hash.FxBuildHasher alloc.alloc.Global),
       term.Terms.abstract_range.go t e bounds depth cache = .ok out →
       out.2.1.scope.strs = t.scope.strs := by
+  obtain ⟨lo, hi⟩ := bounds
   partial_induct term.Terms.abstract_range.go
-  intro go ih t e depth cache out h
-  have hBound : ∀ {t : term.Terms} {k : U32} {out : U32 × term.Terms},
-      t.node (.Bound k) = .ok out → out.2.scope.strs = t.scope.strs :=
-    fun c => terms_node_strs_eq (fun _ heq => by cases heq) c
-  have hApp : ∀ {t : term.Terms} {f a : U32} {out : U32 × term.Terms},
-      t.node (.App f a) = .ok out → out.2.scope.strs = t.scope.strs :=
-    fun c => terms_node_strs_eq (fun _ heq => by cases heq) c
-  have hLam : ∀ {t : term.Terms} {ty b : U32} {out : U32 × term.Terms},
-      t.node (.Lam ty b) = .ok out → out.2.scope.strs = t.scope.strs :=
-    fun c => terms_node_strs_eq (fun _ heq => by cases heq) c
-  have hPi : ∀ {t : term.Terms} {ty b : U32} {out : U32 × term.Terms},
-      t.node (.Pi ty b) = .ok out → out.2.scope.strs = t.scope.strs :=
-    fun c => terms_node_strs_eq (fun _ heq => by cases heq) c
-  have hLet : ∀ {t : term.Terms} {ty v b : U32} {out : U32 × term.Terms},
-      t.node (.Let ty v b) = .ok out → out.2.scope.strs = t.scope.strs :=
-    fun c => terms_node_strs_eq (fun _ heq => by cases heq) c
-  have hProj : ∀ {t : term.Terms} {nm idx s : U32} {out : U32 × term.Terms},
-      t.node (.Proj nm idx s) = .ok out → out.2.scope.strs = t.scope.strs :=
-    fun c => terms_node_strs_eq (fun _ heq => by cases heq) c
-  wind_using h [hBound, hApp, hLam, hPi, hLet, hProj]
-  all_goals steps_with (ih _ _ _ _ _)
-  all_goals
-    try (obtain ⟨⟨_, t1⟩, hn, h⟩ := bind_eq_ok h
-         have hsn := terms_node_strs_eq (fun _ heq => by cases heq) hn
-         obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h)
-  all_goals strs_return h
+  intro go ih t e depth cache result run
+  obtain ⟨store, deref, run⟩ := bind_eq_ok run
+  obtain ⟨free, readFree, run⟩ := bind_eq_ok run
+  by_cases outside : free ≤ lo
+  · rw [ite_eq_left outside] at run
+    cases Result.ok_injective run
+    rfl
+  · rw [ite_eq_right outside] at run
+    obtain ⟨found, lookup, run⟩ := bind_eq_ok run
+    cases found with
+    | some index =>
+      cases Result.ok_injective run
+      rfl
+    | none =>
+      obtain ⟨store, deref, run⟩ := bind_eq_ok run
+      obtain ⟨view, read, run⟩ := bind_eq_ok run
+      cases view <;> dsimp only at run
+      case Free index =>
+        by_cases inside : index ≤ hi
+        · rw [ite_eq_left inside] at run
+          obtain ⟨offset, sub, run⟩ := bind_eq_ok run
+          obtain ⟨sum, add, run⟩ := bind_eq_ok run
+          obtain ⟨bound, expect, run⟩ := bind_eq_ok run
+          range_strs_finish run rfl
+        · rw [ite_eq_right inside] at run
+          cases Result.ok_injective run
+          rfl
+      case App lhs rhs =>
+        range_strs_call run ih as left afterLeft leftCache leftKept
+        range_strs_call run ih as right afterRight rightCache rightKept
+        range_strs_finish run (rightKept.trans leftKept)
+      case Lam ty body =>
+        range_strs_call run ih as domain afterDomain domainCache domainKept
+        obtain ⟨succ, nextDepth, run⟩ := bind_eq_ok run
+        obtain ⟨depth, expect, run⟩ := bind_eq_ok run
+        range_strs_call run ih as codomain afterBody bodyCache bodyKept
+        range_strs_finish run (bodyKept.trans domainKept)
+      case Pi ty body =>
+        range_strs_call run ih as domain afterDomain domainCache domainKept
+        obtain ⟨succ, nextDepth, run⟩ := bind_eq_ok run
+        obtain ⟨depth, expect, run⟩ := bind_eq_ok run
+        range_strs_call run ih as codomain afterBody bodyCache bodyKept
+        range_strs_finish run (bodyKept.trans domainKept)
+      case Let ty value body =>
+        range_strs_call run ih as domain afterDomain domainCache domainKept
+        range_strs_call run ih as val afterValue valueCache valueKept
+        obtain ⟨succ, nextDepth, run⟩ := bind_eq_ok run
+        obtain ⟨depth, expect, run⟩ := bind_eq_ok run
+        range_strs_call run ih as rebuilt afterBody bodyCache bodyKept
+        range_strs_finish run (bodyKept.trans (valueKept.trans domainKept))
+      case Proj fieldName index subject =>
+        range_strs_call run ih as rebuilt afterSubject subjectCache subjectKept
+        range_strs_finish run subjectKept
+      all_goals
+        cases Result.ok_injective run
+        rfl
 
 private theorem terms_abstract_range_strs_eq {t t' : term.Terms} {e lo hi r : U32}
     (h : term.Terms.abstract_range t e lo hi = .ok (r, t')) :
@@ -963,18 +1007,95 @@ private theorem save_abstract_strs_eq {s s' : scope_backend.Storage} {e target d
     s'.strs = s.strs := by
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract at h
   wind_using h []
-  all_goals strs_return h
+  strs_return h
 
--- Abstraction unfolds each node shape and its memo updates.
+private def closeStageStorage
+    (stage : (scope_backend.Storage × scope_store.Shape) ⊕ (Option U32 × scope_backend.Storage)) :
+    scope_backend.Storage :=
+  match stage with
+  | .inl rebuilt => rebuilt.1
+  | .inr finished => finished.2
+
+local macro "close_strs_call " choose:ident ih:ident " as "
+    found:ident store:ident keep:ident : tactic => `(tactic| (
+  obtain ⟨⟨$found, $store⟩, step, $choose⟩ := bind_eq_ok $choose
+  have $keep := $ih _ _ _ _ step
+))
+
+local macro "close_stage_return " run:ident keep:term : tactic => `(tactic| (
+  cases Result.ok_injective $run:ident
+  exact $keep
+))
+
 private theorem scope_close_strs_eq (target : U32) :
     ∀ (s : scope_backend.Storage) (e depth : U32) (out : Option U32 × scope_backend.Storage),
       verified_scope_engine.close_atom scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e target depth = .ok out →
       out.2.strs = s.strs := by
   partial_induct verified_scope_engine.close_atom
-  intro go ih s e depth out h
-  wind_using h [storageIntern_strs, save_abstract_strs_eq]
-  all_goals steps_with (ih _ _ _ _)
-  all_goals strs_return h
+  intro go ih s e depth out run
+  obtain ⟨mayContain, inspect, run⟩ := bind_eq_ok run
+  cases mayContain with
+  | false => close_stage_return run rfl
+  | true =>
+    obtain ⟨cached, lookup, run⟩ := bind_eq_ok run
+    cases cached with
+    | some index => close_stage_return run rfl
+    | none =>
+      obtain ⟨shape, read, run⟩ := bind_eq_ok run
+      obtain ⟨stage, choose, finish⟩ := bind_eq_ok run
+      have walked : (closeStageStorage stage).strs = s.strs := by
+        cases shape <;> dsimp only at choose
+        case Bound index => close_stage_return choose rfl
+        case Rigid atom =>
+          split at choose <;> close_stage_return choose rfl
+        case App lhs rhs =>
+          close_strs_call choose ih as left afterLeft leftKept
+          cases left with
+          | none => close_stage_return choose leftKept
+          | some f =>
+            close_strs_call choose ih as right afterRight rightKept
+            cases right <;> close_stage_return choose (rightKept.trans leftKept)
+        case Bind kind ty body =>
+          obtain ⟨nextDepth, inc, choose⟩ := bind_eq_ok choose
+          cases nextDepth with
+          | none => close_stage_return choose rfl
+          | some deeper =>
+            close_strs_call choose ih as domain afterDomain domainKept
+            cases domain with
+            | none => close_stage_return choose domainKept
+            | some a =>
+              close_strs_call choose ih as codomain afterBody bodyKept
+              cases codomain <;> close_stage_return choose (bodyKept.trans domainKept)
+        case Let ty value body =>
+          obtain ⟨nextDepth, inc, choose⟩ := bind_eq_ok choose
+          cases nextDepth with
+          | none => close_stage_return choose rfl
+          | some deeper =>
+            close_strs_call choose ih as domain afterDomain domainKept
+            cases domain with
+            | none => close_stage_return choose domainKept
+            | some a =>
+              close_strs_call choose ih as val afterValue valueKept
+              cases val with
+              | none => close_stage_return choose (valueKept.trans domainKept)
+              | some v =>
+                close_strs_call choose ih as closed afterBody bodyKept
+                cases closed <;> close_stage_return choose (bodyKept.trans (valueKept.trans domainKept))
+        case Proj fieldName index subject =>
+          close_strs_call choose ih as closed afterSubject subjectKept
+          cases closed <;> close_stage_return choose subjectKept
+      clear run choose
+      cases stage with
+      | inr stopped => close_stage_return finish walked
+      | inl selected =>
+        obtain ⟨state, rebuilt⟩ := selected
+        obtain ⟨⟨written, next⟩, write, finish⟩ := bind_eq_ok finish
+        have writeKept := storageIntern_strs write
+        cases written with
+        | none => close_stage_return finish (writeKept.trans walked)
+        | some index =>
+          obtain ⟨afterSave, save, finish⟩ := bind_eq_ok finish
+          close_stage_return finish ((save_abstract_strs_eq save).trans (writeKept.trans walked))
 
 private theorem terms_abstract_free_strs_eq {t t' : term.Terms} {e var depth r : U32}
     (h : term.Terms.abstract_free t e var depth = .ok (r, t')) :
@@ -1302,7 +1423,60 @@ private theorem parse_query_open_extra {ck ck' : check.Checker} {args : Slice U3
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   exact outer n _ ck _ _ _ h
 
--- Unfolding `Engine.weak_head` with `scopeBacking` and `quoteBacking`, mirroring `EngineBackingKeyP`.
+private theorem weak_head_whnf_backing {o : Option InputId} {q rest : Cursor pureSignature}
+    {key : BackingKey.TermsBackingKey} {en en' : nbe.Engine} {v : nbe.V}
+    {result : core.result.Result nbe.V nbe.Fail}
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.nbe.Engine.whnf en v).eval
+      (Twin.Body.Kernel.nbe.Engine.whnf en v).entry q = .ok ((result, en'), rest))
+    (kept : BackingKey.TermsFit key en.t) : BackingKey.TermsFit key en'.t := by
+  rw [Twin.Body.Kernel.nbe.Engine.whnf.eq_body] at run
+  have fit : True ∧ BackingKey.TermsFit key en'.t :=
+    (BackingKey.scopeBackingFrame o run).2 legal key ⟨kept, trivial⟩
+  exact fit.2
+
+private theorem verdict_attach_keeps_engine
+    {first : Body pureSignature (error_ast.Error error.Diagnostic)}
+    {en en' : nbe.Engine} {q rest : Cursor pureSignature}
+    {result : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
+    (run : let body := first.bind fun err => Body.lift (.ok (.Err err, en))
+      body.eval body.entry q = .ok ((result, en'), rest)) : en = en' := by
+  obtain ⟨err, mid, attach, finish⟩ := body_bind_ok run
+  exact (Prod.mk.inj (Result.ok_injective (body_lift_ok finish).1)).2
+
+private theorem weak_head_verdict_backing {o : Option InputId} {q rest : Cursor pureSignature}
+    {key : BackingKey.TermsBackingKey} {en en' : nbe.Engine}
+    {value : core.result.Result nbe.V nbe.Fail}
+    {out : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : let body :=
+        Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L021_1 en value
+      body.eval body.entry q = .ok ((out, en'), rest))
+    (kept : BackingKey.TermsFit key en.t) : BackingKey.TermsFit key en'.t := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body] at run
+  cases value with
+  | Ok val =>
+    exact (Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)).2 ▸ kept
+  | Err err =>
+    obtain ⟨⟨failure, stopped⟩, take, run⟩ := body_bind_lift_ok run
+    have stoppedFit : BackingKey.TermsFit key stopped.t := (nbe.Engine.take_failure.terms_kept _ _ take).2.symm ▸ kept
+    obtain ⟨wanted, -, run⟩ := body_bind_lift_ok run
+    cases wanted with
+    | some token =>
+      obtain ⟨diagnostic, -, finish⟩ := bind_eq_ok (body_lift_ok run).1
+      exact (Prod.mk.inj (Result.ok_injective finish)).2 ▸ stoppedFit
+    | none =>
+      obtain ⟨⟨diagnostic, next⟩, mid, exceptionRun, run⟩ := body_bind_ok run
+      have exceptionFit := (BackingKey.Leap.Host.Twin.Body.Kernel.nbe.diagnostic.exception.backing_body_frame
+        o key stopped failure q mid (diagnostic, next) legal exceptionRun stoppedFit).2
+      obtain ⟨⟨context, attach⟩, -, run⟩ := body_bind_lift_ok run
+      cases context with
+      | none => exact verdict_attach_keeps_engine run ▸ exceptionFit
+      | some found =>
+        obtain ⟨ctx, -, run⟩ := body_bind_lift_ok run
+        exact verdict_attach_keeps_engine run ▸ exceptionFit
+
 private theorem weak_head_backingP {o : Option InputId} {q rest : Cursor pureSignature}
     {en en' : nbe.Engine} {v : nbe.V}
     {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
@@ -1310,13 +1484,12 @@ private theorem weak_head_backingP {o : Option InputId} {q rest : Cursor pureSig
     (run : (Twin.Body.Kernel.nbe.Engine.weak_head en v).eval
       (Twin.Body.Kernel.nbe.Engine.weak_head en v).entry q = .ok ((r, en'), rest)) :
     TermsBackingKept en.t en'.t ∧ Layered.Session.MapKeep en.t en'.t := by
-  have hfit : BackingKey.Fits.fits (BackingKey.termsBackingKey en.t) (r, en') := by
-    have key := BackingKey.termsBackingKey en.t
-    have held : BackingKey.Fits.fits (BackingKey.termsBackingKey en.t) en := BackingKey.TermsFit.self en.t
-    have scopeBacking : BackingKey.ScopeBacking o := BackingKey.scopeBackingFrame o
-    have quoteBacking : BackingKey.QuoteBacking o := BackingKey.quoteBackingFromScope o scopeBacking
-    keep_backing_body run legal
-  exact BackingKey.TermsFit.to_kept_map hfit.2
+  rw [Twin.Body.Kernel.nbe.Engine.weak_head.eq_body] at run
+  obtain ⟨⟨value, next⟩, mid, front, back⟩ := body_bind_ok run
+  have frontFit := weak_head_whnf_backing legal front (BackingKey.TermsFit.self en.t)
+  obtain ⟨used, pre⟩ := body_prefix _ _ front
+  have midLegal := allReplies_suffix (pre ▸ legal)
+  exact BackingKey.TermsFit.to_kept_map (weak_head_verdict_backing midLegal back frontFit)
 
 private theorem workerReduce_stepP {o : Option InputId} {rows : U32 → Option env.Decl}
     {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e : U32}

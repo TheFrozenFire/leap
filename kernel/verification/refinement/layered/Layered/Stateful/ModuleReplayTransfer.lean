@@ -328,7 +328,7 @@ private theorem replay_name_loop_src {owner : Option InputId}
                     cases Result.ok_injective (resultAt.trans (congrArg Result.ok h))⟩
                 | Ok wireName =>
                   obtain ⟨key, keyAt, resolvedRun⟩ := bind_lift_ok resolvedRun
-                  try dsimp only
+                  dsimp only
                   rw [keyAt, bind_ok]
                   cases key with
                   | Err err =>
@@ -339,7 +339,7 @@ private theorem replay_name_loop_src {owner : Option InputId}
                     obtain ⟨pool, poolAt, resolvedRun⟩ := bind_lift_ok resolvedRun
                     obtain ⟨count, countAt, resolvedRun⟩ := bind_lift_ok resolvedRun
                     obtain ⟨accept, acceptAt, resolvedRun⟩ := bind_lift_ok resolvedRun
-                    try dsimp only
+                    dsimp only
                     rw [poolAt, bind_ok, countAt, bind_ok, acceptAt, bind_ok]
                     cases accept with
                     | Err err =>
@@ -429,7 +429,7 @@ private theorem replay_name_loop_src {owner : Option InputId}
                       cases Result.ok_injective (resultAt.trans (congrArg Result.ok h))⟩
                   | Ok wireName =>
                     obtain ⟨key, keyAt, resolvedRun⟩ := bind_lift_ok resolvedRun
-                    try dsimp only
+                    dsimp only
                     rw [keyAt, bind_ok]
                     cases key with
                     | Err err =>
@@ -440,7 +440,7 @@ private theorem replay_name_loop_src {owner : Option InputId}
                       obtain ⟨pool, poolAt, resolvedRun⟩ := bind_lift_ok resolvedRun
                       obtain ⟨count, countAt, resolvedRun⟩ := bind_lift_ok resolvedRun
                       obtain ⟨accept, acceptAt, resolvedRun⟩ := bind_lift_ok resolvedRun
-                      try dsimp only
+                      dsimp only
                       rw [poolAt, bind_ok, countAt, bind_ok, acceptAt, bind_ok]
                       cases accept with
                       | Err err =>
@@ -2349,7 +2349,7 @@ private theorem replay_universe_term_scan_src {owner : Option InputId}
         refine Layered.Check.bind_ok_of (a := tag) ?_ ?_
         · cases node <;> try exact (MBody.evalWith_lift_ok step).1
           case Const key isMono =>
-            try dsimp! only
+            dsimp! only
             by_cases mono : isMono = true
             · rw [ite_eq_left mono]
               exact (MBody.evalWith_lift_ok ((evalWith_dite_pos mono).symm.trans step)).1

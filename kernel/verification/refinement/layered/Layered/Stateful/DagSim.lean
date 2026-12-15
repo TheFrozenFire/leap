@@ -271,7 +271,6 @@ def heldOwners (st : HostStateM6) (o : U64) : Prop :=
 
 section HeldOwnersDistinctSection
 set_option autoImplicit false
-set_option maxRecDepth 20000
 namespace HeldOwnersDistinctProof
 
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Statement Layered.Sim Layered.Check Layered.Session Leap.Refinement.Fixpoint
@@ -11941,7 +11940,7 @@ private theorem dag_step_local_session_viewOp {F : List TranscriptM6} {W : DagWi
             (fun fm hf => (hpacked.nameInternFlat.flatOK fm hf).1)
             (fun fm hf => (hpacked.nameMapFlat.flatOK fm hf).1)
             (Leap.Host.PureRun.SimpleReplies.allLegal replies) hrun'
-        obtain ⟨hr', he'⟩ := display_name_repM_sim (hsim.liveInv j s hlive) (hsim.allModelInv j).1 hop
+        obtain ⟨hr', he'⟩ := display_name_repM_sim (hsim.liveInv j s hlive) hop
         exact ⟨hr', he', fun hn => display_name_ret_bound (hsim.liveInv j s hlive) hn hop⟩
     have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := simpleReplies_draws_sub replies
     have hrenEq : (fun site => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by

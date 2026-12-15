@@ -13,6 +13,7 @@ import LeapRefinement.Host.SessionPoolBody
 import LeapRefinement.Host.SessionPoolHandles
 import LeapRefinement.Host.SameCores
 import LeapRefinement.Host.ReadsCores
+import LeapRefinement.Host.WriteBootstrapPublication
 
 /-!
 # Multi-process host refinement (`Layered.Host.M6Refinement`)
@@ -26,7 +27,7 @@ Components:
   `hostObsM6_apply_afterCallerOps`, `m6ArgsAt_toSimple`, `m6LeaveState_toSimple`).
 - Coarse M6 entry bodies (`m6CoarseBody`), `SameHistories` across all 13 `CallM6` arms
   (`m6Entry_sameHistories`), non-file and no-draw read-site bounds (`m6CoarseBody_nonFile`,
-  `m6CoarseBody_noTarget_noDraw`, `writeBootstrap_coarseSites`, `writeBootstrap_noAtomicUpdate`),
+  `m6CoarseBody_noTarget_noDraw`, `writeBootstrap_noAtomicUpdate`),
   and the `write_bootstrap` quiescence guard (`writeBootstrap_ok_quiescent`).
 - Replayed `ConcurrentRuntimeM6` states, activation history, realized coarse cursor, `FineRowOK`,
   mutex-cell monotonicity (`m6Handle_cells_ne`), and live-handle provenance (`M6LiveHandle`,
@@ -152,7 +153,7 @@ private theorem m6SessionLeaveState_toSimple {st st' : HostStateM6} {c : Call} {
   | _ =>
     simp only [m6SessionLeaveState] at h
     repeat' split at h
-    all_goals try cases h
+    all_goals cases h
     all_goals simp_all [simpleLeaveState, HostStateM6.toSimple, HostStateM6.allocInput,
       HostStateM6.updateInput, HostStateM6.allocToken, HostStateM6.dropToken,
       SimpleStateM6.toSession, SimpleStateM6.withSession, SimpleState.allocInput,
@@ -244,8 +245,196 @@ noncomputable def m6CoarseBody (c : CallM6) (args : ArgsM6 c) :
   | .thaw _ threads, args =>
       Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw' args.down threads
 
-set_option maxHeartbeats 2000000 in
--- Unfolding `pureM6Program.entry` across all 13 `CallM6` arms mirrors `CoarseEntry.lean`.
+private theorem m6CoarseBody_pure_newRoot (threads : NonZeroUsize)
+    (args : ArgsM6 (.newRoot threads)) (cs : Cursor pureSignature)
+    (ret : CallReturnM6 (.newRoot threads)) (out : WritebackM6 (.newRoot threads) args ret)
+    (h : (m6CoarseBody (.newRoot threads) args).eval (m6CoarseBody (.newRoot threads) args).entry cs =
+      .ok ((m6EntryCode (.newRoot threads) args).pack ⟨ret, out⟩, List.nil)) :
+    pureM6Program.entry (.newRoot threads) (argsM6ToSimple (.newRoot threads) args) cs =
+      .ok (simplePackM6 (.newRoot threads) (argsM6ToSimple (.newRoot threads) args) ret
+        (writebackM6ToSimple (.newRoot threads) args ret out), List.nil) := by
+  dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
+    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+  exact h
+
+private theorem m6CoarseBody_pure_nameNativeModule (iid : InputId) (idx : U32) (nm : String)
+    (args : ArgsM6 (.nameNativeModule iid idx nm)) (cs : Cursor pureSignature)
+    (ret : CallReturnM6 (.nameNativeModule iid idx nm)) (out : WritebackM6 (.nameNativeModule iid idx nm) args ret)
+    (h : (m6CoarseBody (.nameNativeModule iid idx nm) args).eval (m6CoarseBody (.nameNativeModule iid idx nm) args).entry cs =
+      .ok ((m6EntryCode (.nameNativeModule iid idx nm) args).pack ⟨ret, out⟩, List.nil)) :
+    pureM6Program.entry (.nameNativeModule iid idx nm) (argsM6ToSimple (.nameNativeModule iid idx nm) args) cs =
+      .ok (simplePackM6 (.nameNativeModule iid idx nm) (argsM6ToSimple (.nameNativeModule iid idx nm) args) ret
+        (writebackM6ToSimple (.nameNativeModule iid idx nm) args ret out), List.nil) := by
+  dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
+    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+  exact h
+
+private theorem m6CoarseBody_pure_enterRootView (iid : InputId) (idx : U32) (nm : String) (imports : List U32) (mask : List (U32 × U32))
+    (args : ArgsM6 (.enterRootView iid idx nm imports mask)) (cs : Cursor pureSignature)
+    (ret : CallReturnM6 (.enterRootView iid idx nm imports mask)) (out : WritebackM6 (.enterRootView iid idx nm imports mask) args ret)
+    (h : (m6CoarseBody (.enterRootView iid idx nm imports mask) args).eval (m6CoarseBody (.enterRootView iid idx nm imports mask) args).entry cs =
+      .ok ((m6EntryCode (.enterRootView iid idx nm imports mask) args).pack ⟨ret, out⟩, List.nil)) :
+    pureM6Program.entry (.enterRootView iid idx nm imports mask) (argsM6ToSimple (.enterRootView iid idx nm imports mask) args) cs =
+      .ok (simplePackM6 (.enterRootView iid idx nm imports mask) (argsM6ToSimple (.enterRootView iid idx nm imports mask) args) ret
+        (writebackM6ToSimple (.enterRootView iid idx nm imports mask) args ret out), List.nil) := by
+  dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
+    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+  exact h
+
+private theorem m6CoarseBody_pure_beginModuleArtifact (iid : InputId) (arg : AbiModuleArg)
+    (args : ArgsM6 (.beginModuleArtifact iid arg)) (cs : Cursor pureSignature)
+    (ret : CallReturnM6 (.beginModuleArtifact iid arg)) (out : WritebackM6 (.beginModuleArtifact iid arg) args ret)
+    (h : (m6CoarseBody (.beginModuleArtifact iid arg) args).eval (m6CoarseBody (.beginModuleArtifact iid arg) args).entry cs =
+      .ok ((m6EntryCode (.beginModuleArtifact iid arg) args).pack ⟨ret, out⟩, List.nil)) :
+    pureM6Program.entry (.beginModuleArtifact iid arg) (argsM6ToSimple (.beginModuleArtifact iid arg) args) cs =
+      .ok (simplePackM6 (.beginModuleArtifact iid arg) (argsM6ToSimple (.beginModuleArtifact iid arg) args) ret
+        (writebackM6ToSimple (.beginModuleArtifact iid arg) args ret out), List.nil) := by
+  dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
+    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+  exact h
+
+private theorem m6CoarseBody_pure_commitModuleArtifact_source (iid : InputId) (cp : ModuleTokenId) (arg : AbiModuleArg)
+    (args : ArgsM6 (.commitModuleArtifact iid cp arg .source)) (cs : Cursor pureSignature)
+    (ret : CallReturnM6 (.commitModuleArtifact iid cp arg .source)) (out : WritebackM6 (.commitModuleArtifact iid cp arg .source) args ret)
+    (h : (m6CoarseBody (.commitModuleArtifact iid cp arg .source) args).eval (m6CoarseBody (.commitModuleArtifact iid cp arg .source) args).entry cs =
+      .ok ((m6EntryCode (.commitModuleArtifact iid cp arg .source) args).pack ⟨ret, out⟩, List.nil)) :
+    pureM6Program.entry (.commitModuleArtifact iid cp arg .source) (argsM6ToSimple (.commitModuleArtifact iid cp arg .source) args) cs =
+      .ok (simplePackM6 (.commitModuleArtifact iid cp arg .source) (argsM6ToSimple (.commitModuleArtifact iid cp arg .source) args) ret
+        (writebackM6ToSimple (.commitModuleArtifact iid cp arg .source) args ret out), List.nil) := by
+  rcases args with ⟨⟨inp, mcp, rawMod⟩⟩
+  rcases out with ⟨inp', raw⟩
+  dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
+    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6, SimpleOutputM6,
+    Layered.Stateful.abiProvenance, Leap.EndStatement.abiProvenance] at h ⊢
+  exact h
+
+private theorem m6CoarseBody_pure_commitModuleArtifact_standIn (iid : InputId) (cp : ModuleTokenId) (arg : AbiModuleArg)
+    (args : ArgsM6 (.commitModuleArtifact iid cp arg .standIn)) (cs : Cursor pureSignature)
+    (ret : CallReturnM6 (.commitModuleArtifact iid cp arg .standIn)) (out : WritebackM6 (.commitModuleArtifact iid cp arg .standIn) args ret)
+    (h : (m6CoarseBody (.commitModuleArtifact iid cp arg .standIn) args).eval (m6CoarseBody (.commitModuleArtifact iid cp arg .standIn) args).entry cs =
+      .ok ((m6EntryCode (.commitModuleArtifact iid cp arg .standIn) args).pack ⟨ret, out⟩, List.nil)) :
+    pureM6Program.entry (.commitModuleArtifact iid cp arg .standIn) (argsM6ToSimple (.commitModuleArtifact iid cp arg .standIn) args) cs =
+      .ok (simplePackM6 (.commitModuleArtifact iid cp arg .standIn) (argsM6ToSimple (.commitModuleArtifact iid cp arg .standIn) args) ret
+        (writebackM6ToSimple (.commitModuleArtifact iid cp arg .standIn) args ret out), List.nil) := by
+  rcases args with ⟨⟨inp, mcp, rawMod⟩⟩
+  rcases out with ⟨inp', raw⟩
+  dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
+    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6, SimpleOutputM6,
+    Layered.Stateful.abiProvenance, Leap.EndStatement.abiProvenance] at h ⊢
+  exact h
+
+private theorem m6CoarseBody_pure_commitModuleArtifact_stockBootstrap (iid : InputId) (cp : ModuleTokenId) (arg : AbiModuleArg)
+    (args : ArgsM6 (.commitModuleArtifact iid cp arg .stockBootstrap)) (cs : Cursor pureSignature)
+    (ret : CallReturnM6 (.commitModuleArtifact iid cp arg .stockBootstrap)) (out : WritebackM6 (.commitModuleArtifact iid cp arg .stockBootstrap) args ret)
+    (h : (m6CoarseBody (.commitModuleArtifact iid cp arg .stockBootstrap) args).eval (m6CoarseBody (.commitModuleArtifact iid cp arg .stockBootstrap) args).entry cs =
+      .ok ((m6EntryCode (.commitModuleArtifact iid cp arg .stockBootstrap) args).pack ⟨ret, out⟩, List.nil)) :
+    pureM6Program.entry (.commitModuleArtifact iid cp arg .stockBootstrap) (argsM6ToSimple (.commitModuleArtifact iid cp arg .stockBootstrap) args) cs =
+      .ok (simplePackM6 (.commitModuleArtifact iid cp arg .stockBootstrap) (argsM6ToSimple (.commitModuleArtifact iid cp arg .stockBootstrap) args) ret
+        (writebackM6ToSimple (.commitModuleArtifact iid cp arg .stockBootstrap) args ret out), List.nil) := by
+  rcases args with ⟨⟨inp, mcp, rawMod⟩⟩
+  rcases out with ⟨inp', raw⟩
+  dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
+    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6, SimpleOutputM6,
+    Layered.Stateful.abiProvenance, Leap.EndStatement.abiProvenance] at h ⊢
+  exact h
+
+private theorem m6CoarseBody_pure_commitModuleArtifact (iid : InputId) (cp : ModuleTokenId) (arg : AbiModuleArg) (prov : Model.Provenance)
+    (args : ArgsM6 (.commitModuleArtifact iid cp arg prov)) (cs : Cursor pureSignature)
+    (ret : CallReturnM6 (.commitModuleArtifact iid cp arg prov)) (out : WritebackM6 (.commitModuleArtifact iid cp arg prov) args ret)
+    (h : (m6CoarseBody (.commitModuleArtifact iid cp arg prov) args).eval (m6CoarseBody (.commitModuleArtifact iid cp arg prov) args).entry cs =
+      .ok ((m6EntryCode (.commitModuleArtifact iid cp arg prov) args).pack ⟨ret, out⟩, List.nil)) :
+    pureM6Program.entry (.commitModuleArtifact iid cp arg prov) (argsM6ToSimple (.commitModuleArtifact iid cp arg prov) args) cs =
+      .ok (simplePackM6 (.commitModuleArtifact iid cp arg prov) (argsM6ToSimple (.commitModuleArtifact iid cp arg prov) args) ret
+        (writebackM6ToSimple (.commitModuleArtifact iid cp arg prov) args ret out), List.nil) := by
+  cases prov with
+  | source => exact m6CoarseBody_pure_commitModuleArtifact_source iid cp arg args cs ret out h
+  | standIn => exact m6CoarseBody_pure_commitModuleArtifact_standIn iid cp arg args cs ret out h
+  | stockBootstrap => exact m6CoarseBody_pure_commitModuleArtifact_stockBootstrap iid cp arg args cs ret out h
+
+private theorem m6CoarseBody_pure_rollbackModuleArtifact (iid : InputId) (cp : ModuleTokenId)
+    (args : ArgsM6 (.rollbackModuleArtifact iid cp)) (cs : Cursor pureSignature)
+    (ret : CallReturnM6 (.rollbackModuleArtifact iid cp)) (out : WritebackM6 (.rollbackModuleArtifact iid cp) args ret)
+    (h : (m6CoarseBody (.rollbackModuleArtifact iid cp) args).eval (m6CoarseBody (.rollbackModuleArtifact iid cp) args).entry cs =
+      .ok ((m6EntryCode (.rollbackModuleArtifact iid cp) args).pack ⟨ret, out⟩, List.nil)) :
+    pureM6Program.entry (.rollbackModuleArtifact iid cp) (argsM6ToSimple (.rollbackModuleArtifact iid cp) args) cs =
+      .ok (simplePackM6 (.rollbackModuleArtifact iid cp) (argsM6ToSimple (.rollbackModuleArtifact iid cp) args) ret
+        (writebackM6ToSimple (.rollbackModuleArtifact iid cp) args ret out), List.nil) := by
+  dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
+    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+  exact h
+
+private theorem m6CoarseBody_pure_importModuleArtifact (iid : InputId) (arg : AbiModuleArg) (bytes : List UInt8) (hash : Model.Digest)
+    (args : ArgsM6 (.importModuleArtifact iid arg bytes hash)) (cs : Cursor pureSignature)
+    (ret : CallReturnM6 (.importModuleArtifact iid arg bytes hash)) (out : WritebackM6 (.importModuleArtifact iid arg bytes hash) args ret)
+    (h : (m6CoarseBody (.importModuleArtifact iid arg bytes hash) args).eval (m6CoarseBody (.importModuleArtifact iid arg bytes hash) args).entry cs =
+      .ok ((m6EntryCode (.importModuleArtifact iid arg bytes hash) args).pack ⟨ret, out⟩, List.nil)) :
+    pureM6Program.entry (.importModuleArtifact iid arg bytes hash) (argsM6ToSimple (.importModuleArtifact iid arg bytes hash) args) cs =
+      .ok (simplePackM6 (.importModuleArtifact iid arg bytes hash) (argsM6ToSimple (.importModuleArtifact iid arg bytes hash) args) ret
+        (writebackM6ToSimple (.importModuleArtifact iid arg bytes hash) args ret out), List.nil) := by
+  dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
+    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+  exact h
+
+private theorem m6CoarseBody_pure_writeBootstrap (iid : InputId) (path : String) (secs : List (U32 × Model.Digest)) (tc : Model.Digest)
+    (args : ArgsM6 (.writeBootstrap iid path secs tc)) (cs : Cursor pureSignature)
+    (ret : CallReturnM6 (.writeBootstrap iid path secs tc)) (out : WritebackM6 (.writeBootstrap iid path secs tc) args ret)
+    (h : (m6CoarseBody (.writeBootstrap iid path secs tc) args).eval (m6CoarseBody (.writeBootstrap iid path secs tc) args).entry cs =
+      .ok ((m6EntryCode (.writeBootstrap iid path secs tc) args).pack ⟨ret, out⟩, List.nil)) :
+    pureM6Program.entry (.writeBootstrap iid path secs tc) (argsM6ToSimple (.writeBootstrap iid path secs tc) args) cs =
+      .ok (simplePackM6 (.writeBootstrap iid path secs tc) (argsM6ToSimple (.writeBootstrap iid path secs tc) args) ret
+        (writebackM6ToSimple (.writeBootstrap iid path secs tc) args ret out), List.nil) := by
+  dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
+    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+  exact h
+
+private theorem m6CoarseBody_pure_loadBootstrapMapped (bytes : List UInt8) (secs : List (U32 × Model.Digest)) (tc : Model.Digest) (threads : NonZeroUsize)
+    (args : ArgsM6 (.loadBootstrapMapped bytes secs tc threads)) (cs : Cursor pureSignature)
+    (ret : CallReturnM6 (.loadBootstrapMapped bytes secs tc threads)) (out : WritebackM6 (.loadBootstrapMapped bytes secs tc threads) args ret)
+    (h : (m6CoarseBody (.loadBootstrapMapped bytes secs tc threads) args).eval (m6CoarseBody (.loadBootstrapMapped bytes secs tc threads) args).entry cs =
+      .ok ((m6EntryCode (.loadBootstrapMapped bytes secs tc threads) args).pack ⟨ret, out⟩, List.nil)) :
+    pureM6Program.entry (.loadBootstrapMapped bytes secs tc threads) (argsM6ToSimple (.loadBootstrapMapped bytes secs tc threads) args) cs =
+      .ok (simplePackM6 (.loadBootstrapMapped bytes secs tc threads) (argsM6ToSimple (.loadBootstrapMapped bytes secs tc threads) args) ret
+        (writebackM6ToSimple (.loadBootstrapMapped bytes secs tc threads) args ret out), List.nil) := by
+  dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
+    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+  exact h
+
+private theorem m6CoarseBody_pure_loadBootstrapMappedRoot (bytes : List UInt8) (secs : List (U32 × Model.Digest)) (tc : Model.Digest) (threads : NonZeroUsize)
+    (args : ArgsM6 (.loadBootstrapMappedRoot bytes secs tc threads)) (cs : Cursor pureSignature)
+    (ret : CallReturnM6 (.loadBootstrapMappedRoot bytes secs tc threads)) (out : WritebackM6 (.loadBootstrapMappedRoot bytes secs tc threads) args ret)
+    (h : (m6CoarseBody (.loadBootstrapMappedRoot bytes secs tc threads) args).eval (m6CoarseBody (.loadBootstrapMappedRoot bytes secs tc threads) args).entry cs =
+      .ok ((m6EntryCode (.loadBootstrapMappedRoot bytes secs tc threads) args).pack ⟨ret, out⟩, List.nil)) :
+    pureM6Program.entry (.loadBootstrapMappedRoot bytes secs tc threads) (argsM6ToSimple (.loadBootstrapMappedRoot bytes secs tc threads) args) cs =
+      .ok (simplePackM6 (.loadBootstrapMappedRoot bytes secs tc threads) (argsM6ToSimple (.loadBootstrapMappedRoot bytes secs tc threads) args) ret
+        (writebackM6ToSimple (.loadBootstrapMappedRoot bytes secs tc threads) args ret out), List.nil) := by
+  dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
+    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+  exact h
+
+private theorem m6CoarseBody_pure_freeze (iid : InputId)
+    (args : ArgsM6 (.freeze iid)) (cs : Cursor pureSignature)
+    (ret : CallReturnM6 (.freeze iid)) (out : WritebackM6 (.freeze iid) args ret)
+    (h : (m6CoarseBody (.freeze iid) args).eval (m6CoarseBody (.freeze iid) args).entry cs =
+      .ok ((m6EntryCode (.freeze iid) args).pack ⟨ret, out⟩, List.nil)) :
+    pureM6Program.entry (.freeze iid) (argsM6ToSimple (.freeze iid) args) cs =
+      .ok (simplePackM6 (.freeze iid) (argsM6ToSimple (.freeze iid) args) ret
+        (writebackM6ToSimple (.freeze iid) args ret out), List.nil) := by
+  dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
+    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+  exact h
+
+private theorem m6CoarseBody_pure_thaw (fid : FrozenId) (threads : NonZeroUsize)
+    (args : ArgsM6 (.thaw fid threads)) (cs : Cursor pureSignature)
+    (ret : CallReturnM6 (.thaw fid threads)) (out : WritebackM6 (.thaw fid threads) args ret)
+    (h : (m6CoarseBody (.thaw fid threads) args).eval (m6CoarseBody (.thaw fid threads) args).entry cs =
+      .ok ((m6EntryCode (.thaw fid threads) args).pack ⟨ret, out⟩, List.nil)) :
+    pureM6Program.entry (.thaw fid threads) (argsM6ToSimple (.thaw fid threads) args) cs =
+      .ok (simplePackM6 (.thaw fid threads) (argsM6ToSimple (.thaw fid threads) args) ret
+        (writebackM6ToSimple (.thaw fid threads) args ret out), List.nil) := by
+  dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
+    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+  exact h
+
 /-- Evaluating `m6CoarseBody` yields an evaluation of `pureM6Program.entry`. -/
 theorem m6CoarseBody_pure (c : CallM6) (args : ArgsM6 c) (cs : Cursor pureSignature)
     (ret : CallReturnM6 c) (out : WritebackM6 c args ret)
@@ -255,18 +444,18 @@ theorem m6CoarseBody_pure (c : CallM6) (args : ArgsM6 c) (cs : Cursor pureSignat
       .ok (simplePackM6 c (argsM6ToSimple c args) ret (writebackM6ToSimple c args ret out), List.nil) := by
   cases c with
   | session sc => exact (coarseEntry sc args.down).pure cs ret out h
-  | newRoot _ => exact h
-  | nameNativeModule _ _ _ => exact h
-  | enterRootView _ _ _ _ _ => exact h
-  | beginModuleArtifact _ _ => exact h
-  | commitModuleArtifact _ _ _ _ => exact h
-  | rollbackModuleArtifact _ _ => exact h
-  | importModuleArtifact _ _ _ _ => exact h
-  | writeBootstrap _ _ _ _ => exact h
-  | loadBootstrapMapped _ _ _ _ => exact h
-  | loadBootstrapMappedRoot _ _ _ _ => exact h
-  | freeze _ => exact h
-  | thaw _ _ => exact h
+  | newRoot threads => exact m6CoarseBody_pure_newRoot threads args cs ret out h
+  | nameNativeModule iid idx nm => exact m6CoarseBody_pure_nameNativeModule iid idx nm args cs ret out h
+  | enterRootView iid idx nm imports mask => exact m6CoarseBody_pure_enterRootView iid idx nm imports mask args cs ret out h
+  | beginModuleArtifact iid arg => exact m6CoarseBody_pure_beginModuleArtifact iid arg args cs ret out h
+  | commitModuleArtifact iid cp arg prov => exact m6CoarseBody_pure_commitModuleArtifact iid cp arg prov args cs ret out h
+  | rollbackModuleArtifact iid cp => exact m6CoarseBody_pure_rollbackModuleArtifact iid cp args cs ret out h
+  | importModuleArtifact iid arg bytes hash => exact m6CoarseBody_pure_importModuleArtifact iid arg bytes hash args cs ret out h
+  | writeBootstrap iid path secs tc => exact m6CoarseBody_pure_writeBootstrap iid path secs tc args cs ret out h
+  | loadBootstrapMapped bytes secs tc threads => exact m6CoarseBody_pure_loadBootstrapMapped bytes secs tc threads args cs ret out h
+  | loadBootstrapMappedRoot bytes secs tc threads => exact m6CoarseBody_pure_loadBootstrapMappedRoot bytes secs tc threads args cs ret out h
+  | freeze iid => exact m6CoarseBody_pure_freeze iid args cs ret out h
+  | thaw fid threads => exact m6CoarseBody_pure_thaw fid threads args cs ret out h
 
 /-- Every M6 entry body admits the same histories as its expanded coarse body. -/
 theorem m6Entry_sameHistories (c : CallM6) (args : ArgsM6 c) :
@@ -279,11 +468,6 @@ theorem m6Entry_sameHistories (c : CallM6) (args : ArgsM6 c) :
 def m6NonFileSite : PureSite → Bool
   | .stagedCreate | .bufWriteAll | .bufStreamPosition | .bufSeek | .bufFlush
   | .bufIntoInner | .fileSyncAll | .fsRename | .fsRemoveFile => false
-  | _ => true
-
-/-- Pure sites reachable in `writeBootstrap` (no checkpoint draws, worker pool, or catch closures). -/
-def m6WriteBootstrapSite : PureSite → Bool
-  | .nextCheckpoint | .checkersRun | .handleWait | .catchWorker _ => false
   | _ => true
 
 /-- Every M6 entry other than `writeBootstrap` reads no file-staging or rename sites. -/
@@ -305,21 +489,14 @@ theorem m6CoarseBody_noTarget_noDraw (c : CallM6) (args : ArgsM6 c)
     (m6CoarseBody c args).ReadsWithin (fun (s : PureSite) => s ≠ .nextCheckpoint) := by
   cases c with
   | session sc =>
-    cases sc <;> simp only [CallM6.targetInput, Leap.Statement.Call.targetInput] at h <;>
-      try cases h
-    reads_within
+    cases sc with
+    | newInput _ => reads_within
+    | _ => simp only [CallM6.targetInput, Leap.Statement.Call.targetInput] at h; cases h
   | newRoot _ => reads_within
   | loadBootstrapMapped _ _ _ _ => reads_within
   | loadBootstrapMappedRoot _ _ _ _ => reads_within
   | thaw _ _ => reads_within
   | _ => simp [CallM6.targetInput] at h
-
-/-- `write_bootstrap`'s coarse body reads no draw, pool, or catch sites. -/
-theorem writeBootstrap_coarseSites (inp : parse.Input) (dest : std.path.Path)
-    (secs : Slice (Std.U32 × Array Std.U8 32#usize)) (tc : Array Std.U8 32#usize) :
-    (Leap.Host.Twin.Body.Kernel.snapshot.write_bootstrap inp dest secs tc).ReadsWithin
-      (fun s => m6WriteBootstrapSite s = true) := by
-  reads_within
 
 /-- `write_bootstrap`'s fine body reads no `.atomicUpdate` site. -/
 theorem writeBootstrap_noAtomicUpdate (inp : parse.Input) (dest : std.path.Path)
@@ -538,8 +715,10 @@ private theorem projectLeaveReturnsM6_length {p : Nat} (log : List (Label m6ABI 
       rw [List.getElem?_append_left (List.mem_range.mp hj)]
     rw [hcongr, List.length_append, ← ih, projectLeaveReturnsM6_append, List.length_append]
     congr 1
+    simp only [List.filter_cons, List.filter_nil]
+    rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self, List.getElem?_cons_zero]
     obtain ⟨act, obs⟩ := x
-    cases obs <;> simp [isLeaveM6, projectLeaveReturnsM6]
+    cases obs <;> rfl
 
 /-- If `σ.log = pre ++ [l] ++ post` with `isLeaveM6 (some l) = true` and `(projectLeaveReturnsM6 pre).length = k`,
 then `m6LeavePos σ k = pre.length`. -/
@@ -894,8 +1073,88 @@ theorem m6_pagesGet_replyOK (σ : ConcurrentRuntimeM6) {p_start p_end : Nat}
     ReplyOK pureM6Program.closures own s ⟨.pagesGet k, arg, reply, tk⟩ s := by
   sorry
 
+private theorem sessionEntry_noFileSite (c : Call) (args : SessionArgs c) :
+    (sessionEntryCode c args).body.ReadsWithin
+      (fun (s : Generated.Site) => Leap.Host.WriteBootstrapPublication.isFileGenSite s = false) := by
+  cases c with
+  | inspect _ op => cases op <;> reads_within
+  | viewOp _ op => cases op <;> reads_within
+  | _ => reads_within
+
+private theorem threadEntry_noFileSite (start : ThreadStart) :
+    (threadEntryCode (A := m6ABI) start).body.ReadsWithin
+      (fun (s : Generated.Site) => Leap.Host.WriteBootstrapPublication.isFileGenSite s = false) := by
+  reads_within
+
+private theorem siteEntry_noFileSite (k : Generated.Site) (a : Generated.Arg k) :
+    (siteEntryCode (A := m6ABI) k a).body.ReadsWithin
+      (fun (s : Generated.Site) => Leap.Host.WriteBootstrapPublication.isFileGenSite s = false) := by
+  cases k with
+  | onceLockGetOrInit rk lv => cases rk <;> cases lv <;> reads_within
+  | _ => reads_within
+
+private theorem m6NonWriteBootstrap_noFileSite (c : CallM6) (args : ArgsM6 c)
+    (h : ∀ iid p secs tc, c ≠ .writeBootstrap iid p secs tc) :
+    (m6EntryCode c args).body.ReadsWithin
+      (fun (s : Generated.Site) => Leap.Host.WriteBootstrapPublication.isFileGenSite s = false) := by
+  cases c with
+  | session sc => exact sessionEntry_noFileSite sc args.down
+  | writeBootstrap iid p secs tc => exact (h iid p secs tc rfl).elim
+  | _ => reads_within
+
+private theorem m6Code_fileDisciplined (σ : ConcurrentRuntimeM6) :
+    Leap.Host.WriteBootstrapPublication.FileDisciplinedCode σ.code := by
+  constructor
+  · intro e hnot
+    cases e with
+    | stagedDrop path => exact (hnot path rfl).elim
+    | thread start =>
+      rw [σ.pinned.thread]
+      intro evs rep final hpref hfile
+      exact Leap.Host.WriteBootstrapPublication.fileDisciplined_of_readsWithin
+        (threadEntry_noFileSite start) hpref hfile
+    | site k a =>
+      rw [σ.pinned.site]
+      intro evs rep final hpref hfile
+      exact Leap.Host.WriteBootstrapPublication.fileDisciplined_of_readsWithin
+        (siteEntry_noFileSite k a) hpref hfile
+    | abi c args =>
+      rw [σ.pinned.abi]
+      intro evs rep final hpref hfile
+      by_cases hwb : ∃ iid path secs tc, c = .writeBootstrap iid path secs tc
+      · obtain ⟨iid, path, secs, tc, rfl⟩ := hwb
+        exact (Leap.Host.WriteBootstrapPublication.write_bootstrap_gen_prefix hpref).1 hfile
+      · exact Leap.Host.WriteBootstrapPublication.fileDisciplined_of_readsWithin
+          (m6NonWriteBootstrap_noFileSite c args (fun iid path secs tc heq => hwb ⟨iid, path, secs, tc, heq⟩))
+          hpref hfile
+  · intro path
+    rw [σ.pinned.stagedDrop]
+    intro evs rep final hpref
+    have hrem := ((stagedDropEntry_readsWithin (A := m6ABI) path).prefix hpref).2 rep (by simp)
+    constructor <;> (intro h; rw [hrem] at h; cases h)
+
+private theorem envFilePreservesStaging_to_envFilePreserves {code : CodeTable m6ABI} {p : Nat}
+    {atom : AtomicExecution p} {src : List U8} {i : Nat}
+    {history : List (Label m6ABI p)} {r : Resources code p}
+    {steps : List (Label m6ABI p)} {rEnd : Resources code p}
+    (h : EnvFilePreservesStaging atom src i history r steps rEnd) :
+    Leap.Host.WriteBootstrapPublication.EnvFilePreserves (m6PublicOps p) atom src i history r steps rEnd := by
+  induction h with
+  | nil history r => exact .nil history r
+  | cons head pres _ ih => exact .cons head pres ih
+
+private theorem bytesOfU8List_map_u8OfUInt8 (bs : List U8) :
+    (bytesOfU8List bs).map u8OfUInt8 = bs := by
+  induction bs with
+  | nil => rfl
+  | cons b tl ih =>
+    refine congrArg₂ List.cons ?_ ih
+    apply UScalar.eq_of_val_eq
+    have hb : b.val < 256 := b.hBounds
+    simp only [u8OfUInt8, UScalar.ofNatCore_val_eq, UInt8.toNat_ofNat', Nat.mod_eq_of_lt hb]
+
 /-- M6 §4.1 relied `writeBootstrap` publication (`stateful-layer-m6.md` §4.1):
-given the coarse evaluation `hcs`, fine realization `hreal`, site bound `hsites`, and
+given the coarse evaluation `hcs`, fine realization `hreal`, and
 `RenamedContentM6` for a relied `.Ok bytes` `writeBootstrap` call, its coarse cursor obeys
 `SimpleReplies` from `⟨draws, [], none, none⟩` to a state with `published = some (bytes.map u8OfUInt8)`. -/
 theorem m6_writeBootstrap_relied_replies (σ : ConcurrentRuntimeM6)
@@ -912,14 +1171,63 @@ theorem m6_writeBootstrap_relied_replies (σ : ConcurrentRuntimeM6)
       .ok ((m6EntryCode (.writeBootstrap iid path secs tc) args).pack ⟨.Ok bytes, out⟩, List.nil))
     (hreal : RealizedBy Twin.fineOp
       (cursorFor owner (σ.log.take (prior.length + 1 + inner.length))) cs List.nil)
-    (hsites : AllReplies (fun x => m6WriteBootstrapSite x.site = true) cs)
     (hrenamed : RenamedContentM6 σ owner (prior ++ [⟨owner, .enterABI (.writeBootstrap iid path secs tc) args⟩])
       inner (⟨owner, .leaveABI (.writeBootstrap iid path secs tc) args (.Ok bytes) out⟩ :: later)
       (pathOfString path) bytes True) :
     ∃ staged',
       SimpleReplies pureM6Program.closures (some iid) ⟨draws, [], none, none⟩ cs
         ⟨draws, [], staged', some (bytes.map u8OfUInt8)⟩ := by
-  sorry
+  have hout : out = .Ok () := by
+    have hlog_eq : σ.log = (prior ++ ⟨owner, .enterABI (.writeBootstrap iid path secs tc) args⟩ :: inner) ++
+        ⟨owner, .leaveABI (.writeBootstrap iid path secs tc) args (.Ok bytes) out⟩ :: later := by
+      simpa [List.append_assoc] using hsplit
+    have hrep := σ.replay
+    rw [hlog_eq] at hrep
+    obtain ⟨_, _, _, hstep, _⟩ := hrep.stepAt
+    have hpub := hstep.publicEffect
+    cases out with
+    | Ok u => cases u; rfl
+    | Err _ => simp [PublicStep, m6PublicOps, m6LeaveState] at hpub
+  subst hout
+  have htake : σ.log.take (prior.length + 1 + inner.length) =
+      prior ++ ⟨owner, .enterABI (.writeBootstrap iid path secs tc) args⟩ :: inner := by
+    rw [hsplit]
+    have h1 : prior ++ ⟨owner, .enterABI (.writeBootstrap iid path secs tc) args⟩ ::
+        (inner ++ ⟨owner, .leaveABI (.writeBootstrap iid path secs tc) args (.Ok bytes) (.Ok ())⟩ :: later) =
+        (prior ++ ⟨owner, .enterABI (.writeBootstrap iid path secs tc) args⟩ :: inner) ++
+        (⟨owner, .leaveABI (.writeBootstrap iid path secs tc) args (.Ok bytes) (.Ok ())⟩ :: later) := by
+      simp [List.append_assoc]
+    rw [h1, List.take_left']
+    simp [List.length_append]; omega
+  rw [htake] at hreal
+  obtain ⟨before, after, src, tRen, rRen, iRen, content, hinner_split, -, -, hpaths_ren, hinodes_ren, hbytes_eq, hstag⟩ := hrenamed
+  obtain ⟨preOpen, mid, opts, fOpen, tOpen, r0, rPre, iSrc, hbefore_split, hcreate_new,
+    hrep0, hpath_src0, henv_mid, hstep_ren, hrep_tail⟩ := hstag trivial
+  have hbytes_map : bytes.map u8OfUInt8 = content := by
+    rw [hbytes_eq]
+    exact bytesOfU8List_map_u8OfUInt8 content
+  rw [hbytes_map]
+  refine Leap.Host.WriteBootstrapPublication.writeBootstrap_relied_replies (A := m6ABI)
+    (ops := m6PublicOps σ.p) (atom := σ.atom) (H0 := HostStateM6.empty)
+    (closures := pureM6Program.closures) (own := some iid)
+    (draws := draws) σ.start (m6Code_fileDisciplined σ) hcs hreal
+    hinner_split hpaths_ren hinodes_ren hbefore_split hcreate_new
+    hrep0 hpath_src0 (envFilePreservesStaging_to_envFilePreserves henv_mid) hstep_ren hrep_tail ?_
+  intro k arg reply tk pre_op l1 seg' l2 hlog_seg hcur_seg hrun_seg s0
+  have hlog_eq' : σ.log = l1 ++ seg' ++ l2 := hsplit.trans hlog_seg
+  have hle : l1.length ≤ l1.length + seg'.length := Nat.le_add_right _ _
+  have hp : l1.length + seg'.length ≤ σ.log.length := by
+    rw [hlog_eq', List.length_append, List.length_append]
+    exact Nat.le_add_right _ _
+  have htake1 : σ.log.take l1.length = l1 := by
+    rw [hlog_eq', List.append_assoc, List.take_left]
+  have htake2 : σ.log.take (l1.length + seg'.length) = l1 ++ seg' := by
+    rw [hlog_eq', List.take_left']
+    simp [List.length_append]
+  have hcur_eq : cursorFor owner (σ.log.take (l1.length + seg'.length)) =
+      cursorFor owner (σ.log.take l1.length) ++ pre_op := by
+    rw [htake2, htake1, ← hcur_seg, Leap.Host.WriteBootstrapPublication.cursorFor_append_eq]
+  exact m6_pagesGet_replyOK σ hle hp hcur_eq hrun_seg (some iid) s0
 
 /-! #### 7a. M6 handle balance -/
 
@@ -1652,7 +1960,7 @@ private theorem m6TargetInput_of_receiverAccess_exclusive {c : CallM6} {iid : In
     (h : receiverAccessM6 c = .exclusive iid) : CallM6.targetInput c = some iid := by
   cases c with
   | session sc => exact targetInput_of_receiverAccess_exclusive h
-  | _ => simp [receiverAccessM6, CallM6.targetInput] at h ⊢; try (cases h; rfl)
+  | _ => simp_all [receiverAccessM6, CallM6.targetInput]
 
 private theorem m6DrawEvent_returned_label {p : Nat} {l : Label m6ABI p} {rec : DrawRecord p}
     (h : l.drawEvent = some (.returned rec)) :
@@ -1908,8 +2216,7 @@ theorem m6_fineDraws_cursorFor (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ
     | _ =>
       simp only [directReply, callDrawOf, Label.drawEvent]
       split <;> rfl
-  | _ =>
-    simp [directReply, callDrawOf, Label.drawEvent]
+  | _ => rfl
 
 /-- M6 counterpart of `Run.callDraws_fresh` (`Host/SessionDraws.lean`): every draw in `m6CallDraws`
 at leave `k` is fresh against earlier draws of this call and all draws of calls returning before `k`. -/
@@ -2892,12 +3199,8 @@ theorem execToConcurrentM6_simpleStep {b : BuildIdentity} {relied : Nat → Prop
           (pathOfString path) bytes True := by
         obtain ⟨bef, aft, src, tk, r, i, cont, h1, h2, h3, h4, h5, h6, h7⟩ := hrenamed
         exact ⟨bef, aft, src, tk, r, i, cont, h1, h2, h3, h4, h5, h6, fun _ => h7 hrel⟩
-      have hsites : AllReplies (fun x => m6WriteBootstrapSite x.site = true) cs := by
-        obtain ⟨pre_r, hpre_r_eq, hpre_r⟩ := (writeBootstrap_coarseSites args.down.1 (pathOfString path)
-          (abiSections secs args.down.2.down) (Layered.Stateful.abiDigest tc)).eval_consumed hcs
-        rw [List.append_nil] at hpre_r_eq; subst hpre_r_eq; exact hpre_r
       obtain ⟨staged', hreplies⟩ :=
-        m6_writeBootstrap_relied_replies σ (m6DrawsBefore σ k) hsplit hcs hreal hsites hrenTrue
+        m6_writeBootstrap_relied_replies σ (m6DrawsBefore σ k) hsplit hcs hreal hrenTrue
       exact SimpleStepM6.intro (argsM6ToSimple _ args) cs (writebackM6ToSimple _ args _ out)
         staged' (some (bytes.map u8OfUInt8)) hargs hpure hreplies (fun _ => rfl) hleave
     · have hcase : ¬ relied k ∨ (⟨.writeBootstrap iid path secs tc, ret⟩ : EventM6).published = none := by

@@ -12,7 +12,7 @@ meta import LeapRefinement.Host.NoBufErr
 meta import LeapRefinement.Host.ReadsCores
 
 /-! ABI-polymorphic publication proof for relied `.Ok ()` calls of `snapshot::write_bootstrap`:
-1. Derives `NoBufErrOn` across all 41 monomorphized `write_staged` / `encode'` / `flat.writer.*`
+1. Derives `NoBufErrOn` across the monomorphized `write_staged` / `encode'` / `flat.writer.*`
    bodies without hardcoding monomorphization suffixes.
 2. Decomposes a returning `.Ok ()` coarse evaluation of `snapshot::write_bootstrap` into its
    10 segments (`encode_bootstrap_registry`, `stagingLockNew`, `stagingLock`, `stagedCreate`,
@@ -2893,37 +2893,6 @@ theorem EnvFilePreserves.split {A : ABI} {p : Nat} {code : CodeTable A}
     | cons head pres tail =>
       obtain ⟨rMid, h1, h2⟩ := ih tail
       exact ⟨rMid, .cons head pres h1, by simpa [List.append_assoc] using h2⟩
-
-/-- Splitting a `List` at its first/unique element satisfying `P`. -/
-theorem list_unique_split {α : Type} {P : α → Prop} {a₁ b₁ a₂ b₂ : List α} {x y : α}
-    (heq : a₁ ++ x :: b₁ = a₂ ++ y :: b₂)
-    (hx : P x) (hy : P y)
-    (ha₁ : ∀ z ∈ a₁, ¬ P z) (ha₂ : ∀ z ∈ a₂, ¬ P z) :
-    a₁ = a₂ ∧ x = y ∧ b₁ = b₂ := by
-  induction a₁ generalizing a₂ with
-  | nil =>
-    cases a₂ with
-    | nil =>
-      simp only [List.nil_append] at heq
-      obtain ⟨hxy, hb⟩ := List.cons.inj heq
-      exact ⟨rfl, hxy, hb⟩
-    | cons z a₂' =>
-      simp only [List.nil_append, List.cons_append] at heq
-      obtain ⟨hxz, _⟩ := List.cons.inj heq
-      exact absurd (hxz ▸ hx) (ha₂ z List.mem_cons_self)
-  | cons z a₁' ih =>
-    cases a₂ with
-    | nil =>
-      simp only [List.nil_append, List.cons_append] at heq
-      obtain ⟨hzy, _⟩ := List.cons.inj heq
-      exact absurd (hzy.symm ▸ hy) (ha₁ z List.mem_cons_self)
-    | cons w a₂' =>
-      simp only [List.cons_append] at heq
-      obtain ⟨hzw, htail⟩ := List.cons.inj heq
-      subst hzw
-      obtain ⟨h1, h2, h3⟩ := ih htail (fun u hu => ha₁ u (List.mem_cons_of_mem _ hu))
-        (fun u hu => ha₂ u (List.mem_cons_of_mem _ hu))
-      exact ⟨congrArg (z :: ·) h1, h2, h3⟩
 
 /-- `RealizedBy` distributes over list append on the coarse cursor. -/
 theorem realizedBy_append_split {σ τ : Signature}

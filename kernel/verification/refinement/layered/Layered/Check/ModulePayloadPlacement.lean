@@ -228,7 +228,7 @@ theorem written_payload_identity_reloc {ρ : Reloc}
 the same decoded `PayloadRec` yields every non-cell field of `RowPlaced` on `artifactRow`. -/
 theorem written_payload_row_fields {ρ : Reloc}
     {rows : parse.artifact.arena.Rows} {imports : Slice parse.artifact.InstalledRows}
-    {encoder : Encoder} {record : PayloadRec} {src tgt : env.Decl}
+    {encoder final : Encoder} {record : PayloadRec} {src tgt : env.Decl}
     (hName : ∀ (e e' : Encoder) (src : U32) (wRef : parse.artifact.wire.Row) (tgt : U32),
       e.name src = Result.ok (.Ok wRef, e') →
       WireRefResolves rows imports .Names (wireRow wRef) tgt →
@@ -246,7 +246,7 @@ theorem written_payload_row_fields {ρ : Reloc}
       WireRefResolves rows imports .Terms (wireRow wRef) tgt →
       tgt.val = ρ.node src.val)
     (hRowName : tgt.name.val = ρ.decl src.name.val)
-    (hWrite : PayloadFieldsWritten encoder src record)
+    (hWrite : PayloadFieldsWritten encoder final src record)
     (hRead : PayloadFieldsRead rows imports record tgt) :
     (artifactRow tgt).name = ρ.decl (artifactRow src).name ∧
     (artifactRow tgt).params = (artifactRow src).params.map ρ.name ∧
@@ -256,7 +256,7 @@ theorem written_payload_row_fields {ρ : Reloc}
     (artifactRow tgt).partialFlag = (artifactRow src).partialFlag ∧
     (artifactRow tgt).identity = (artifactRow src).identity.map (IdentityView.reloc ρ) := by
   obtain ⟨hUnsW, hPartW, _, _, _, _, paramsW, tyRef, hParamsW, hTyW, hParamsEq, hTyEq,
-    _, _, hKindW, hIdW⟩ := hWrite
+    _, hKindW, hIdW⟩ := hWrite
   obtain ⟨hUnsR, hPartR, hParamsR, hTyR, hKindR, hIdR⟩ := hRead
   rw [hParamsEq] at hParamsR
   rw [hTyEq] at hTyR
@@ -270,7 +270,7 @@ theorem written_payload_row_fields {ρ : Reloc}
 `PayloadFieldsRead`, and cell placement on the row's term and level roots. -/
 theorem written_payload_row_placed {a b : Cells Nat} {ρ : Reloc}
     {rows : parse.artifact.arena.Rows} {imports : Slice parse.artifact.InstalledRows}
-    {encoder : Encoder} {record : PayloadRec} {src tgt : env.Decl}
+    {encoder final : Encoder} {record : PayloadRec} {src tgt : env.Decl}
     (hName : ∀ (e e' : Encoder) (src : U32) (wRef : parse.artifact.wire.Row) (tgt : U32),
       e.name src = Result.ok (.Ok wRef, e') →
       WireRefResolves rows imports .Names (wireRow wRef) tgt →
@@ -288,7 +288,7 @@ theorem written_payload_row_placed {a b : Cells Nat} {ρ : Reloc}
       WireRefResolves rows imports .Terms (wireRow wRef) tgt →
       tgt.val = ρ.node src.val)
     (hRowName : tgt.name.val = ρ.decl src.name.val)
-    (hWrite : PayloadFieldsWritten encoder src record)
+    (hWrite : PayloadFieldsWritten encoder final src record)
     (hRead : PayloadFieldsRead rows imports record tgt)
     (hTrees : ∀ root ∈ RowView.termRoots (artifactRow src), TreePlaced a b ρ root)
     (hLevels : ∀ root ∈ RowView.levelRoots (artifactRow src), LevelsPlaced a b ρ root) :

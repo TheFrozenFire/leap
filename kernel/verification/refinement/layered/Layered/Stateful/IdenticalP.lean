@@ -498,7 +498,7 @@ private theorem identical_redeclaration_roundP {o : Option InputId} {s : parse.I
             subst old'
             rw [bind_ok]
             generalize hkind : old.kind = kind at kindRun ⊢
-            cases kind <;> (try dsimp only at kindRun ⊢)
+            cases kind <;> dsimp only at kindRun ⊢
             all_goals try exact (MBody.evalWith_lift_ok kindRun).1
             case Definition rhs hints =>
               obtain ⟨old', oldRun, afterDeref⟩ := bind_lift_ok kindRun
@@ -557,49 +557,47 @@ private theorem identical_redeclaration_roundP {o : Option InputId} {s : parse.I
                 | rename_i hs
                   replace safetyRun := (evalWith_dite_neg hs).symm.trans safetyRun
               all_goals try exact (MBody.evalWith_lift_ok safetyRun).1
-              all_goals
-                obtain ⟨old', oldRun, partialRun⟩ := bind_lift_ok safetyRun
+              obtain ⟨old', oldRun, partialRun⟩ := bind_lift_ok safetyRun
+              have oldEq : old' = old := Result.ok_injective (oldRun.symm.trans derefRun)
+              subst old'
+              rw [bind_ok]
+              by_cases partialRow : old.partial = true
+              · replace partialRun := (evalWith_dite_pos partialRow).symm.trans partialRun
+                rw [ite_eq_left partialRow]
+                exact (MBody.evalWith_lift_ok partialRun).1
+              · replace partialRun := (evalWith_dite_neg partialRow).symm.trans partialRun
+                rw [ite_eq_right partialRow, bind_ok]
+                obtain ⟨old', oldRun, readIdentity⟩ := bind_lift_ok partialRun
                 have oldEq : old' = old := Result.ok_injective (oldRun.symm.trans derefRun)
                 subst old'
-                rw [bind_ok]
-                by_cases partialRow : old.partial = true
-                · replace partialRun := (evalWith_dite_pos partialRow).symm.trans partialRun
-                  rw [ite_eq_left partialRow]
-                  exact (MBody.evalWith_lift_ok partialRun).1
-                · replace partialRun := (evalWith_dite_neg partialRow).symm.trans partialRun
-                  rw [ite_eq_right partialRow, bind_ok]
-                  obtain ⟨old', oldRun, readIdentity⟩ := bind_lift_ok partialRun
-                  have oldEq : old' = old := Result.ok_injective (oldRun.symm.trans derefRun)
-                  subst old'
-                  obtain ⟨identity, identityRun, compareIdentity⟩ := bind_lift_ok readIdentity
-                  rw [identityRun, bind_ok]
-                  cases identity with
-                  | none => exact (MBody.evalWith_lift_ok compareIdentity).1
-                  | some identity =>
-                    cases identity <;> try exact (MBody.evalWith_lift_ok compareIdentity).1
-                    all_goals
-                      first
-                      | -- The fingerprint arm reads the new value and compares the stored hash.
-                        dsimp only
-                        obtain ⟨_, initialFp, afterFp⟩ := bind_lift_ok compareIdentity
-                        obtain ⟨_, _, exprRun, finish⟩ := bind_body_ok afterFp
-                        rw [initialFp, bind_ok, fingerprint legalSig exprRun, bind_ok]
-                        exact (MBody.evalWith_lift_ok finish).1
-                      | -- An expression identity compares the bodies with the signature's equality state.
-                        dsimp only
-                        split
-                        all_goals
-                          first
-                          | rename_i hp
-                            replace compareIdentity := (evalWith_dite_pos hp).symm.trans compareIdentity
-                          | rename_i hp
-                            replace compareIdentity := (evalWith_dite_neg hp).symm.trans compareIdentity
-                        all_goals try exact (MBody.evalWith_lift_ok compareIdentity).1
-                        all_goals
-                          obtain ⟨_, _, exprRun, finish⟩ := bind_body_ok compareIdentity
-                          rw [declaration.identical.Equal.expr_src scope.packed.base scope.extra.base
-                              scope.level_args.base scope.nats.base scope.strs.base levels.base legalSig exprRun, bind_ok]
-                          exact (MBody.evalWith_lift_ok finish).1
+                obtain ⟨identity, identityRun, compareIdentity⟩ := bind_lift_ok readIdentity
+                rw [identityRun, bind_ok]
+                cases identity with
+                | none => exact (MBody.evalWith_lift_ok compareIdentity).1
+                | some identity =>
+                  cases identity <;> try exact (MBody.evalWith_lift_ok compareIdentity).1
+                  all_goals
+                    first
+                    | -- The fingerprint arm reads the new value and compares the stored hash.
+                      dsimp only
+                      obtain ⟨_, initialFp, afterFp⟩ := bind_lift_ok compareIdentity
+                      obtain ⟨_, _, exprRun, finish⟩ := bind_body_ok afterFp
+                      rw [initialFp, bind_ok, fingerprint legalSig exprRun, bind_ok]
+                      exact (MBody.evalWith_lift_ok finish).1
+                    | -- An expression identity compares the bodies with the signature's equality state.
+                      dsimp only
+                      split
+                      all_goals
+                        first
+                        | rename_i hp
+                          replace compareIdentity := (evalWith_dite_pos hp).symm.trans compareIdentity
+                        | rename_i hp
+                          replace compareIdentity := (evalWith_dite_neg hp).symm.trans compareIdentity
+                      all_goals try exact (MBody.evalWith_lift_ok compareIdentity).1
+                      obtain ⟨_, _, exprRun, finish⟩ := bind_body_ok compareIdentity
+                      rw [declaration.identical.Equal.expr_src scope.packed.base scope.extra.base
+                          scope.level_args.base scope.nats.base scope.strs.base levels.base legalSig exprRun, bind_ok]
+                      exact (MBody.evalWith_lift_ok finish).1
             · replace afterKind := (evalWith_dite_neg opaqueRow).symm.trans afterKind
               rw [ite_eq_right opaqueRow]
               exact (MBody.evalWith_lift_ok afterKind).1
