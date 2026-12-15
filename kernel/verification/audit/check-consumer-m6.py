@@ -35,14 +35,21 @@ Design:
        against `generated/Kernel/Funs.lean` / `FunsExternal_Template.lean` and
        `capture/leap-kernel/typed.tsv` `body` rows (rejects missing or ambiguous joins).
   4. Mode-manifest, root, site-index, reference, and closed-world completeness checks:
-     - Requires both `elaborator-worker.json` and `cli.json` with non-empty `roots`,
-       verified `siteIndex.sha256`, non-empty `operationsWithReferences`, empty
-       `otherCompiledOperations`, `coverage == "established"`, and in-range,
-       callee-matching `typedSites` & `compiledSites` indices.
+     - Requires both `elaborator-worker.json` and `cli.json` with exact sorted unique `roots`
+       (`cli`: `leap`, `lake`, `lean`, `Some("run-program")`; `elaborator-worker`: all internal
+       modes including `Some("run-program")`), verified `siteIndex.sha256`, mandatory
+       `modeSummary` / `processHandoffModes` / `unresolvedByMode` (exact integer counts; any
+       nonzero per-mode `withoutCandidates` blocks acceptance unless zero), non-empty
+       `operationsWithReferences`, `coverage == "established"`, and in-range, callee-matching
+       `typedSites` & `compiledSites` indices.
+     - `elaborator-worker.json` requires empty `otherCompiledOperations`; `cli.json` allows
+       `otherCompiledOperations` only when every deferred op is covered by
+       `elaborator-worker.json`, has zero references from `cli`'s own `roots`, and is
+       attributed to at least one declared `processHandoffModes` target.
      - Verifies direct-inventory closed-world completeness directly over `mono.tsv`:
-       every consumer -> `leap_kernel[...]` edge in `leap-elab/mono.tsv` and
-       `leap-elab-lib/mono.tsv` must appear in `operationsWithReferences` (which is what
-       covers non-kernel indirect candidates that transitively reach `leap_kernel`).
+       every consumer -> `leap_kernel[...]` edge in `leap-elab/mono.tsv`,
+       `leap-elab-lib/mono.tsv`, and `lean-rt/mono.tsv` must appear in `elaborator-worker`
+       `operationsWithReferences` and in `cli` `operationsWithReferences ∪ otherCompiledOperations`.
      - Classifies `hostRegistrations` as explicit **roots**.
   5. Reviewed non-ABI tables (pinned to `AUDITED_KERNEL_TREE`, reported separately):
      - Every reviewed non-ABI table is pinned to `AUDITED_KERNEL_TREE` (`9366c448b9...`);
@@ -677,7 +684,8 @@ def verify_direct_inventory_completeness(
 ) -> None:
     """N2 closed-world check over compiled Rust: every consumer (non-leap_kernel) ->
     leap_kernel[...] edge in leap-elab, leap-elab-lib, and lean-rt mono.tsv must appear in
-    operationsWithReferences (for both modes)."""
+    elaborator-worker operationsWithReferences and (for cli) either cli operationsWithReferences
+    or cli otherCompiledOperations when same-address-space processHandoffModes is present."""
     errs: list[str] = []
     checked_targets: list[str] = []
     direct_kernel_targets: set[str] = set()
@@ -696,17 +704,42 @@ def verify_direct_inventory_completeness(
                 if tdef.startswith("leap_kernel["):
                     direct_kernel_targets.add(tdef)
     if checked_targets:
-        for mode in ("elaborator-worker", "cli"):
-            ops = set(manifests.get(mode, {}).get("operationsWithReferences", {}).keys())
-            missing = sorted(direct_kernel_targets - ops)
-            if missing:
-                errs.append(f"{mode}: {len(missing)} consumer->leap_kernel mono.tsv edges absent from operationsWithReferences: {missing[:5]}")
+        elab_ops = set(manifests.get("elaborator-worker", {}).get("operationsWithReferences", {}).keys())
+        missing_elab = sorted(direct_kernel_targets - elab_ops)
+        if missing_elab:
+            errs.append(
+                f"elaborator-worker: {len(missing_elab)} consumer->leap_kernel mono.tsv edges "
+                f"absent from operationsWithReferences: {missing_elab[:5]}"
+            )
+        cli_manifest = manifests.get("cli", {})
+        cli_ops = set(cli_manifest.get("operationsWithReferences", {}).keys())
+        if "processHandoffModes" in cli_manifest:
+            cli_other = set(cli_manifest.get("otherCompiledOperations", []))
+            missing_cli = sorted(direct_kernel_targets - (cli_ops | cli_other))
+            if missing_cli:
+                errs.append(
+                    f"cli: {len(missing_cli)} consumer->leap_kernel mono.tsv edges absent from "
+                    f"operationsWithReferences U otherCompiledOperations: {missing_cli[:5]}"
+                )
+            unbacked_other = sorted(cli_other - elab_ops)
+            if unbacked_other:
+                errs.append(
+                    f"cli: {len(unbacked_other)} otherCompiledOperations absent from "
+                    f"elaborator-worker operationsWithReferences: {unbacked_other[:5]}"
+                )
+        else:
+            missing_cli = sorted(direct_kernel_targets - cli_ops)
+            if missing_cli:
+                errs.append(
+                    f"cli: {len(missing_cli)} consumer->leap_kernel mono.tsv edges "
+                    f"absent from operationsWithReferences: {missing_cli[:5]}"
+                )
     components.append({
         "name": "n2_direct_inventory_completeness_over_mono",
         "status": "FAILED" if errs else "RAN_PASSED",
         "inputs": {"targets": checked_targets, "direct_kernel_targets": len(direct_kernel_targets)},
         "errors": errs,
-        "note": "N2 closed-world check: every non-kernel -> leap_kernel edge in consumer mono.tsv is in operationsWithReferences.",
+        "note": "N2 closed-world check: every non-kernel -> leap_kernel edge in consumer mono.tsv is inventoried.",
     })
     blockers.extend(errs)
 
@@ -787,14 +820,23 @@ def verify_inlined_state_reads(
     blockers.extend(errs)
 
 
-def verify_completion_queue_empty(mono_graphs: dict) -> tuple[bool, list[str], int]:
-    """Build-specific DIAGNOSTIC check of ALL compiled mono.tsv instantiations parameterized by
+def verify_completion_queue_empty(mono_graphs: dict) -> tuple[bool, list[str], dict]:
+    """Build-specific DIAGNOSTIC check of ALL compiled mono.tsv instantiations related to
     `tasks::blocking::Completion` across leap-elab, leap-elab-lib, and lean-rt.
-    Fails closed on zero matching instances and verifies reverse callers of `set_len`,
-    `as_mut_ptr`, `ptr::copy`, and `intrinsics::copy` belong strictly to `Vec::try_remove` /
-    `Vec::drop` / `ptr::copy`."""
+    Explicitly separates compiled call sites (`run_completed` / `boxed::call_once` on
+    `dyn FnOnce(&mut Rt<...>)`) from compiled producers (`CompilerWorker::submit`,
+    `tasks::blocking::background_task`, `Completion::publish`, and non-readonly queue ops).
+    Fails closed on zero matching instances or any compiled producer instantiation."""
     bad: list[str] = []
     total_nodes = 0
+    compiled_call_sites: list[str] = []
+    compiled_producers: list[str] = []
+    producer_markers = (
+        "tasks::blocking::background_task",
+        "Completion::publish",
+        "CompilerWorker::submit",
+        "compiler_worker::{impl#",
+    )
     caller_restricted = {
         "alloc::vec::{impl#1}::set_len": {"alloc::vec::{impl#1}::try_remove", "alloc::vec::{impl#1}::remove"},
         "alloc::vec::{impl#1}::as_mut_ptr": {
@@ -806,14 +848,26 @@ def verify_completion_queue_empty(mono_graphs: dict) -> tuple[bool, list[str], i
     }
     for tgt in ("leap-elab", "leap-elab-lib", "lean-rt"):
         if tgt not in mono_graphs:
-            return False, [f"missing {tgt}/mono.tsv for Completion queue instantiation audit"], 0
+            return False, [f"missing {tgt}/mono.tsv for Completion queue instantiation audit"], {}
         nd, node_full, _, rev, _ = mono_graphs[tgt]
         for nid, (def_name, path, inst_str) in node_full.items():
+            cdef = strip_disambig(def_name)
+            if cdef == "lean_rt::tasks::blocking::run_completed" or (
+                cdef == "alloc::boxed::{impl#31}::call_once" and "Rt<" in inst_str
+            ):
+                compiled_call_sites.append(f"{tgt}[{nid}]: {cdef}")
+            if any(m in cdef or m in path for m in producer_markers) and (
+                "submit" in cdef or "submit" in path or "background_task" in cdef or "publish" in cdef
+            ):
+                hit = f"{tgt}[{nid}]: {cdef} ({path})"
+                compiled_producers.append(hit)
+                bad.append(f"compiled Completion producer present: {hit}")
             if "tasks::blocking::Completion" in inst_str or "tasks::blocking::Completion" in path:
                 total_nodes += 1
-                cdef = strip_disambig(def_name)
                 if cdef not in COMPLETION_QUEUE_READONLY_DEFS:
-                    bad.append(f"{tgt}[{nid}]: {cdef} ({path})")
+                    hit = f"{tgt}[{nid}]: {cdef} ({path})"
+                    compiled_producers.append(hit)
+                    bad.append(hit)
                 elif cdef in caller_restricted:
                     allowed_callers = caller_restricted[cdef]
                     callers = [strip_disambig(nd.get(cid, cid)) for cid, _, _ in rev.get(nid, [])]
@@ -822,9 +876,105 @@ def verify_completion_queue_empty(mono_graphs: dict) -> tuple[bool, list[str], i
                     for cl in callers:
                         if cl not in allowed_callers:
                             bad.append(f"{tgt}[{nid}]: {cdef} called by unexpected caller {cl} (allowed: {sorted(allowed_callers)})")
+    stats = {
+        "completion_readonly_nodes": total_nodes,
+        "compiled_call_sites": sorted(set(compiled_call_sites)),
+        "compiled_call_site_count": len(set(compiled_call_sites)),
+        "compiled_producers": sorted(set(compiled_producers)),
+        "compiled_producer_count": len(set(compiled_producers)),
+    }
     if total_nodes == 0:
-        return False, ["zero tasks::blocking::Completion instantiations found across mono.tsv (fail-closed)"], 0
-    return (len(bad) == 0), bad, total_nodes
+        return False, ["zero tasks::blocking::Completion instantiations found across mono.tsv (fail-closed)"], stats
+    return (len(bad) == 0), bad, stats
+
+
+def audit_arc_weak_and_remaining_heartbeats(
+    mono_graphs: dict,
+    manifests: dict[str, dict],
+    components: list[dict],
+    blockers: list[str],
+) -> dict:
+    """Report per-crate Arc/Weak monomorphized node counts and fail closed if any consumer
+    crate or manifest references `leap_kernel::*::remaining_heartbeats`."""
+    arc_weak_by_crate: dict[str, dict[str, int]] = {}
+    rh_consumer_hits: list[str] = []
+    rh_kernel_internal: list[str] = []
+
+    for tgt in ("leap-elab", "leap-elab-lib", "leap-kernel", "lean-rt"):
+        if tgt not in mono_graphs:
+            continue
+        nd, node_full, fwd, _, _ = mono_graphs[tgt]
+        arc_nodes = 0
+        weak_nodes = 0
+        kernel_arc = 0
+        kernel_weak = 0
+        for nid, (def_name, path, inst_str) in node_full.items():
+            blob = f"{def_name} {path} {inst_str}"
+            has_arc = ("alloc::sync::Arc" in blob) or ("std::sync::Arc" in blob) or ("::sync::Arc<" in blob)
+            has_weak = ("alloc::sync::Weak" in blob) or ("std::sync::Weak" in blob) or ("::sync::Weak<" in blob)
+            if has_arc:
+                arc_nodes += 1
+                if def_name.startswith("leap_kernel["):
+                    kernel_arc += 1
+            if has_weak:
+                weak_nodes += 1
+                if def_name.startswith("leap_kernel["):
+                    kernel_weak += 1
+            if def_name.startswith("leap_kernel[") and def_name.endswith("::remaining_heartbeats"):
+                if tgt == "leap-kernel":
+                    rh_kernel_internal.append(f"{tgt}[{nid}]: {canon_op(def_name)}")
+                else:
+                    rh_consumer_hits.append(f"{tgt}[{nid}]: node {canon_op(def_name)}")
+        if tgt != "leap-kernel":
+            for caller, edges in fwd.items():
+                cdef = nd.get(caller, "")
+                if cdef.startswith("leap_kernel["):
+                    continue
+                for callee, kind, site in edges:
+                    tdef = nd.get(callee, "")
+                    if tdef.startswith("leap_kernel[") and tdef.endswith("::remaining_heartbeats"):
+                        rh_consumer_hits.append(f"{tgt}: {cdef} -[{kind} @ {site}]-> {canon_op(tdef)}")
+        arc_weak_by_crate[tgt] = {
+            "arc_nodes": arc_nodes,
+            "weak_nodes": weak_nodes,
+            "kernel_arc_nodes": kernel_arc,
+            "kernel_weak_nodes": kernel_weak,
+        }
+
+    for mode in ("elaborator-worker", "cli"):
+        m = manifests.get(mode, {})
+        for bucket_name, keys in (
+            ("operationsWithReferences", list(m.get("operationsWithReferences", {}).keys())),
+            ("otherCompiledOperations", list(m.get("otherCompiledOperations", []))),
+        ):
+            for op in keys:
+                if op.endswith("::remaining_heartbeats"):
+                    rh_consumer_hits.append(f"{mode}.{bucket_name}: {canon_op(op)}")
+
+    rh_consumer_hits = sorted(set(rh_consumer_hits))
+    rh_errs = [f"consumer references remaining_heartbeats (fail-closed): {rh_consumer_hits[:5]}"] if rh_consumer_hits else []
+    components.append({
+        "name": "per_crate_arc_weak_inventory",
+        "status": "DIAGNOSTIC_ONLY",
+        "inputs": {"by_crate": arc_weak_by_crate},
+        "errors": [],
+        "note": "Per-crate Arc/Weak monomorphized node counts across captured targets.",
+    })
+    components.append({
+        "name": "remaining_heartbeats_absence",
+        "status": "FAILED" if rh_errs else "RAN_PASSED",
+        "inputs": {
+            "consumer_hits": len(rh_consumer_hits),
+            "kernel_internal_nodes": len(rh_kernel_internal),
+        },
+        "errors": rh_errs,
+    })
+    blockers.extend(rh_errs)
+    return {
+        "arc_weak_by_crate": arc_weak_by_crate,
+        "remaining_heartbeats_consumer_hits": rh_consumer_hits,
+        "remaining_heartbeats_kernel_internal": sorted(set(rh_kernel_internal)),
+    }
 
 
 def verify_kernel_checker_spawn_candidate(
@@ -1063,6 +1213,7 @@ def verify_indirect_sites(
         "host_registration_roots": [],
         "unchecked_decl_roots": [],
         "completion_queue_build_specific": None,
+        "completion_queue_stats": None,
         "verified_kernel_thread_spawn_candidates": [],
     }
     errs: list[str] = []
@@ -1100,13 +1251,18 @@ def verify_indirect_sites(
                         {"target": target, "caller": caller, "site": site, "signature": sig_str, "kind": kind}
                     )
                     if "boxed" in caller and "FnOnce" in sig_str and "Rt<" in sig_str:
-                        q_ok, q_bad, q_cnt = verify_completion_queue_empty(mono_graphs)
+                        q_ok, q_bad, q_stats = verify_completion_queue_empty(mono_graphs)
+                        report["completion_queue_stats"] = q_stats
                         if not q_ok:
                             errs.append(f"boxed FnOnce Completion queue has producer/unexpected instantiations: {q_bad[:5]}")
                         else:
                             report["completion_queue_build_specific"] = (
-                                f"BUILD-SPECIFIC: all {q_cnt} mono.tsv instantiations of tasks::blocking::Completion "
-                                f"are strictly read-only/remove/drop (0 push/extend/insert/grow/constructor instantiations)"
+                                f"BUILD-SPECIFIC (compiled call-site vs producer separation): "
+                                f"{q_stats['compiled_call_site_count']} compiled call-site node(s) "
+                                f"({q_stats['compiled_call_sites'][:4]}), "
+                                f"{q_stats['compiled_producer_count']} compiled producer instantiation(s) "
+                                f"(CompilerWorker::submit/background_task/Completion::publish absent), "
+                                f"{q_stats['completion_readonly_nodes']} read-only/remove/drop Completion node(s)"
                             )
                     elif "native::abi" in caller and ("n_apply" in caller or "call_native" in caller):
                         errs.append(
@@ -1562,6 +1718,12 @@ def analyze_worker_and_client_processes(
             contam.append(f"all {len(tsites)} typedKernelSites carry identical kernel-worker attribution")
         if csites and all(_has_kw(s.get("referencedFrom") or []) for s in csites):
             contam.append(f"all {len(csites)} monoBoundary rows carry kernel-worker attribution")
+    if elab_si is not None and isinstance(elab_si.get("modeSummary"), dict):
+        ms = elab_si["modeSummary"]
+        summary["mode_summary_per_process"] = {
+            k: ms[k] for k in ('Some("kernel-worker")', 'Some("build")', 'Some("build-worker")', 'Some("run-program")', "leap", "lake", "lean")
+            if k in ms
+        }
     summary["summarize_py_cross_process_contamination"] = contam
 
     # 2. Direct same-process BFS in leap-elab/mono.tsv from kernel::worker::serve vs main.
@@ -1608,7 +1770,9 @@ def analyze_worker_and_client_processes(
             w_n1_edges = 0
             w_n2_missing: list[str] = []
             elab_ops = set(manifests.get("elaborator-worker", {}).get("operationsWithReferences", {}).keys())
-            cli_ops = set(manifests.get("cli", {}).get("operationsWithReferences", {}).keys())
+            cli_manifest = manifests.get("cli", {})
+            cli_ops = set(cli_manifest.get("operationsWithReferences", {}).keys())
+            cli_covered = cli_ops | (set(cli_manifest.get("otherCompiledOperations", [])) if "processHandoffModes" in cli_manifest else set())
 
             ra_all = watched_ids["route_a.n_apply"] | watched_ids["route_a.call_native"] | watched_ids["route_a.load_native"]
             rb_all = (
@@ -1635,7 +1799,7 @@ def analyze_worker_and_client_processes(
                             w_n1_edges += 1
                         if elab_ops and vp not in elab_ops:
                             w_n2_missing.append(f"elaborator-worker missing worker edge {p} -> {vp} [{kind}]")
-                        if cli_ops and vp not in cli_ops:
+                        if cli_covered and vp not in cli_covered:
                             w_n2_missing.append(f"cli missing worker edge {p} -> {vp} [{kind}]")
                     if v not in seen_w:
                         seen_w.add(v)
@@ -1850,6 +2014,7 @@ def validate_and_classify_mode(
     op_to_abi: dict[str, tuple[str, str, str]],
     components: list[dict],
     blockers: list[str],
+    peer_ops: set[str] | None = None,
 ) -> tuple[list[str], dict[str, list[str]], dict | None, bool]:
     mode_errs: list[str] = []
     if not isinstance(manifest, dict) or not manifest:
@@ -1862,8 +2027,11 @@ def validate_and_classify_mode(
         mode_errs.append(f"{mode_name}: manifest consumer {manifest.get('consumer')!r} != expected {mode_name!r}")
 
     roots = manifest.get("roots")
-    if not isinstance(roots, list) or len(roots) == 0:
-        mode_errs.append(f"{mode_name}: missing or empty roots list")
+    if not isinstance(roots, list) or not all(isinstance(r, str) for r in roots) or len(roots) == 0 or roots != sorted(set(roots)):
+        mode_errs.append(f"{mode_name}: missing, empty, or non-sorted/duplicate roots list")
+        roots_set: set[str] = set()
+    else:
+        roots_set = set(roots)
 
     si_meta = manifest.get("siteIndex")
     site_index = None
@@ -1888,15 +2056,131 @@ def validate_and_classify_mode(
         return [], {}, site_index, False
     ops = manifest["operationsWithReferences"]
 
+    tsites = site_index.get("typedKernelSites", []) if site_index else []
+    csites = site_index.get("monoBoundary", []) if site_index else []
+
+    cli_dispatchers = {"leap", "lake", "lean"}
+    run_program = 'Some("run-program")'
+    kernel_worker = 'Some("kernel-worker")'
+    handoff_schema_valid = False
+    if site_index is not None:
+        dispatch_list = site_index.get("dispatch")
+        rm_list = site_index.get("rootModes")
+        ms = site_index.get("modeSummary")
+        if not isinstance(dispatch_list, list) or len(dispatch_list) == 0:
+            mode_errs.append(f"{mode_name}: siteIndex.dispatch missing or empty")
+            cmd_patterns: set[str] = set()
+        else:
+            cmd_patterns = {
+                arm["pattern"]
+                for arm in dispatch_list
+                if isinstance(arm, dict)
+                and isinstance(arm.get("owner"), str)
+                and isinstance(arm.get("pattern"), str)
+                and arm["owner"].split("::", 1)[1:] == ["command"]
+            }
+            if run_program not in cmd_patterns or kernel_worker not in cmd_patterns:
+                mode_errs.append(f"{mode_name}: siteIndex.dispatch::command missing required run-program or kernel-worker arm")
+        expected_root_modes = sorted(cli_dispatchers | cmd_patterns) if cmd_patterns else []
+        if (
+            not isinstance(rm_list, list)
+            or not all(isinstance(m, str) for m in rm_list)
+            or rm_list != sorted(set(rm_list))
+        ):
+            mode_errs.append(f"{mode_name}: siteIndex.rootModes missing or not a sorted unique list")
+            rm_set: set[str] = set()
+        else:
+            rm_set = set(rm_list)
+            if expected_root_modes and rm_list != expected_root_modes:
+                mode_errs.append(
+                    f"{mode_name}: siteIndex.rootModes differs from CLI dispatchers union dispatch::command arms "
+                    f"(missing={sorted(set(expected_root_modes) - rm_set)}, extra={sorted(rm_set - set(expected_root_modes))})"
+                )
+            if not (cli_dispatchers | {run_program, kernel_worker}).issubset(rm_set):
+                mode_errs.append(f"{mode_name}: siteIndex.rootModes missing required CLI, run-program, or kernel-worker mode")
+            internal_modes = rm_set - cli_dispatchers
+            expected_roots = (
+                sorted(cli_dispatchers | {run_program})
+                if mode_name == "cli"
+                else sorted(internal_modes | {run_program})
+            )
+            if roots != expected_roots:
+                mode_errs.append(f"{mode_name}: roots {roots} != exact required mode set {expected_roots}")
+
+        if not isinstance(ms, dict) or (rm_set and set(ms.keys()) != rm_set):
+            mode_errs.append(f"{mode_name}: siteIndex.modeSummary missing or keys differ from rootModes")
+        else:
+            ms_ok = True
+            for mn, info in ms.items():
+                if not (
+                    isinstance(info, dict)
+                    and type(info.get("reachedNodes")) is int and info["reachedNodes"] >= 0
+                    and type(info.get("indirectSites")) is int and info["indirectSites"] >= 0
+                    and type(info.get("withoutCandidates")) is int
+                    and 0 <= info["withoutCandidates"] <= info["indirectSites"]
+                    and isinstance(info.get("processHandoffs"), list)
+                    and all(isinstance(h, str) for h in info["processHandoffs"])
+                    and info["processHandoffs"] == sorted(set(info["processHandoffs"]))
+                    and set(info["processHandoffs"]).issubset(rm_set)
+                ):
+                    mode_errs.append(f"{mode_name}: invalid siteIndex.modeSummary entry for {mn}")
+                    ms_ok = False
+            handoff_modes = manifest.get("processHandoffModes")
+            unres_by_mode = manifest.get("unresolvedByMode")
+            if not isinstance(handoff_modes, list) or not all(isinstance(h, str) for h in handoff_modes):
+                mode_errs.append(f"{mode_name}: missing or invalid processHandoffModes")
+            if not isinstance(unres_by_mode, dict) or not all(type(v) is int for v in unres_by_mode.values()):
+                mode_errs.append(f"{mode_name}: missing or non-int unresolvedByMode")
+            elif ms_ok and roots_set and roots_set.issubset(ms.keys()):
+                exp_handoffs = sorted({h for m in roots_set for h in ms[m]["processHandoffs"]})
+                exp_unres = {m: ms[m]["withoutCandidates"] for m in sorted(roots_set)}
+                if isinstance(handoff_modes, list) and handoff_modes != exp_handoffs:
+                    mode_errs.append(f"{mode_name}: processHandoffModes {handoff_modes} != expected {exp_handoffs}")
+                if unres_by_mode != exp_unres:
+                    mode_errs.append(f"{mode_name}: unresolvedByMode {unres_by_mode} != expected {exp_unres}")
+                else:
+                    handoff_schema_valid = isinstance(handoff_modes, list) and (handoff_modes == exp_handoffs)
+                    nonzero_unres = {m: c for m, c in unres_by_mode.items() if c > 0}
+                    if nonzero_unres:
+                        mode_errs.append(
+                            f"{mode_name}: unresolved same-address-space indirect/virtual site(s) without per-mode disposition: {nonzero_unres}"
+                        )
+
     other = manifest.get("otherCompiledOperations")
-    if other is None or not isinstance(other, list) or len(other) > 0:
-        mode_errs.append(f"{mode_name}: missing or non-empty otherCompiledOperations: {other}")
+    if other is None or not isinstance(other, list):
+        mode_errs.append(f"{mode_name}: missing or non-list otherCompiledOperations: {other}")
+    elif len(other) > 0:
+        if mode_name != "cli" or not handoff_schema_valid or not manifest.get("processHandoffModes"):
+            mode_errs.append(f"{mode_name}: non-empty otherCompiledOperations: {other}")
+        elif site_index is None or not peer_ops:
+            mode_errs.append(f"{mode_name}: cannot verify handoff-deferred otherCompiledOperations without siteIndex and elaborator-worker ops")
+        else:
+            handoff_set = set(manifest["processHandoffModes"])
+            other_set = set(other)
+            unbacked = sorted(other_set - peer_ops)
+            if unbacked:
+                mode_errs.append(f"{mode_name}: otherCompiledOperations not covered by elaborator-worker: {unbacked[:5]}")
+            op_refs: dict[str, set[str]] = collections.defaultdict(set)
+            for s in tsites:
+                c = s.get("callee", "")
+                if c in other_set:
+                    op_refs[c].update(s.get("referencedFrom") or [])
+            for s in csites:
+                c = s.get("callee", "")
+                if c in other_set:
+                    op_refs[c].update(s.get("referencedFrom") or [])
+            for op in sorted(other_set):
+                refs = op_refs.get(op, set())
+                if roots_set.intersection(refs):
+                    mode_errs.append(f"{mode_name}: otherCompiledOperations entry {op} actually referenced from {mode_name} roots")
+                elif not handoff_set.intersection(refs):
+                    mode_errs.append(
+                        f"{mode_name}: otherCompiledOperations entry {op} not attributed to any declared processHandoffModes "
+                        f"(refs={sorted(refs)[:5]}, handoffs={sorted(handoff_set)})"
+                    )
 
     if manifest.get("coverage") != "established":
         mode_errs.append(f"{mode_name}: coverage is {manifest.get('coverage')!r} (must be 'established')")
-
-    tsites = site_index.get("typedKernelSites", []) if site_index else []
-    csites = site_index.get("monoBoundary", []) if site_index else []
 
     buckets: dict[str, list[str]] = collections.defaultdict(list)
     translated_abi: list[str] = []
@@ -2215,10 +2499,13 @@ def evaluate_capture(
         manifests[mode] = json.loads(mpath.read_text()) if mpath.exists() else {}
 
     elab_abi, elab_buckets, elab_si, elab_complete = validate_and_classify_mode(
-        "elaborator-worker", manifests["elaborator-worker"], capture_root, op_to_abi, components, blockers
+        "elaborator-worker", manifests["elaborator-worker"], capture_root, op_to_abi, components, blockers,
+        peer_ops=set(),
     )
+    elab_op_keys = set(manifests.get("elaborator-worker", {}).get("operationsWithReferences", {}).keys())
     cli_abi, cli_buckets, cli_si, cli_complete = validate_and_classify_mode(
-        "cli", manifests["cli"], capture_root, op_to_abi, components, blockers
+        "cli", manifests["cli"], capture_root, op_to_abi, components, blockers,
+        peer_ops=elab_op_keys,
     )
     mapping_complete = elab_complete and cli_complete
 
@@ -2250,6 +2537,7 @@ def evaluate_capture(
         components.append({"name": "mono_graph_load", "status": "RAN_PASSED", "inputs": {"targets": list(mono_graphs.keys())}, "errors": []})
 
     verify_direct_inventory_completeness(manifests, mono_graphs, components, blockers)
+    arc_rh_report = audit_arc_weak_and_remaining_heartbeats(manifests=manifests, mono_graphs=mono_graphs, components=components, blockers=blockers)
     verify_inlined_state_reads(
         manifests.get("elaborator-worker", {}).get("operationsWithReferences", {}),
         elab_si, mono_graphs, op_to_abi, kernel_src_files, components, blockers,
@@ -2308,6 +2596,7 @@ def evaluate_capture(
         "inlined_state_read": elab_buckets.get("inlined_state_read", []),
         "verified_kernel_thread_spawn_candidates": indirect_report.get("verified_kernel_thread_spawn_candidates", []),
         "completion_queue_build_specific": indirect_report.get("completion_queue_build_specific"),
+        "completion_queue_stats": indirect_report.get("completion_queue_stats"),
         "host_registration_roots": indirect_report.get("host_registration_roots", []),
         "unchecked_decl_roots": indirect_report.get("unchecked_decl_roots", []),
     }
@@ -2325,6 +2614,7 @@ def evaluate_capture(
         "mapping_complete": mapping_complete,
         "components": components,
         "accepted_by_reviewed_table_not_checked_in_lean": reviewed_non_abi_section,
+        "arc_weak_and_remaining_heartbeats": arc_rh_report,
         "blockers": blockers,
         "process_assessment": process_report,
         "elaborator_buckets": {k: len(v) for k, v in elab_buckets.items()},
@@ -2349,23 +2639,37 @@ def run_self_test(repo: Path) -> int:
             (root / d).mkdir(parents=True)
 
         si = {
+            "dispatch": [
+                {"owner": "leap_elab[8e78]::command", "pattern": 'Some("build")', "body": "src/main.rs:60:1: 60:20"},
+                {"owner": "leap_elab[8e78]::command", "pattern": 'Some("kernel-worker")', "body": "src/main.rs:64:1: 64:20"},
+                {"owner": "leap_elab[8e78]::command", "pattern": 'Some("run-program")', "body": "src/main.rs:68:1: 68:20"},
+            ],
+            "rootModes": ['Some("build")', 'Some("kernel-worker")', 'Some("run-program")', "lake", "lean", "leap"],
+            "modeSummary": {
+                'Some("build")': {"reachedNodes": 20, "indirectSites": 2, "withoutCandidates": 0, "processHandoffs": ['Some("kernel-worker")']},
+                'Some("kernel-worker")': {"reachedNodes": 10, "indirectSites": 1, "withoutCandidates": 0, "processHandoffs": []},
+                'Some("run-program")': {"reachedNodes": 5, "indirectSites": 0, "withoutCandidates": 0, "processHandoffs": []},
+                "lake": {"reachedNodes": 15, "indirectSites": 1, "withoutCandidates": 0, "processHandoffs": ['Some("kernel-worker")']},
+                "lean": {"reachedNodes": 15, "indirectSites": 1, "withoutCandidates": 0, "processHandoffs": ['Some("kernel-worker")']},
+                "leap": {"reachedNodes": 15, "indirectSites": 1, "withoutCandidates": 0, "processHandoffs": ['Some("kernel-worker")']},
+            },
             "typedKernelSites": [
-                {"callee": "leap_kernel[435e]::parse::{impl#5}::new", "caller": "c", "site": "s:1", "args": []},
-                {"callee": "leap_kernel[435e]::snapshot::path", "caller": "c", "site": "s:2", "args": []},
-                {"callee": "leap_kernel[435e]::parse::{impl#5}::count", "caller": "c", "site": "s:3", "args": []},
-                {"callee": "leap_kernel[435e]::is_special_name", "caller": "c", "site": "s:4", "args": [{"type": "&'{erased} leap_kernel::parse::Input"}]},
-                {"callee": "leap_kernel[435e]::parse::checkers::pool", "caller": "c", "site": "s:5", "args": []},
-                {"callee": "leap_kernel[435e]::parse::{impl#5}::bind_checkers", "caller": "c", "site": "s:6", "args": []},
+                {"callee": "leap_kernel[435e]::parse::{impl#5}::new", "caller": "c", "site": "s:1", "args": [], "referencedFrom": ['Some("kernel-worker")']},
+                {"callee": "leap_kernel[435e]::snapshot::path", "caller": "c", "site": "s:2", "args": [], "referencedFrom": ['Some("build")', "leap", "lake", "lean"]},
+                {"callee": "leap_kernel[435e]::parse::{impl#5}::count", "caller": "c", "site": "s:3", "args": [], "referencedFrom": ['Some("kernel-worker")']},
+                {"callee": "leap_kernel[435e]::is_special_name", "caller": "c", "site": "s:4", "args": [{"type": "&'{erased} leap_kernel::parse::Input"}], "referencedFrom": ['Some("kernel-worker")']},
+                {"callee": "leap_kernel[435e]::parse::checkers::pool", "caller": "c", "site": "s:5", "args": [], "referencedFrom": ['Some("kernel-worker")']},
+                {"callee": "leap_kernel[435e]::parse::{impl#5}::bind_checkers", "caller": "c", "site": "s:6", "args": [], "referencedFrom": ['Some("kernel-worker")']},
             ],
             "monoBoundary": [
-                {"callee": "leap_kernel[435e]::parse::{impl#5}::new", "path": "leap_kernel::parse::Input::new"},
-                {"callee": "leap_kernel[435e]::snapshot::path", "path": "leap_kernel::snapshot::path"},
-                {"callee": "leap_kernel[435e]::parse::{impl#5}::count", "path": "leap_kernel::parse::Input::count"},
-                {"callee": "leap_kernel[435e]::env::{impl#4}::clone", "path": "<leap_kernel::env::WRONG as std::clone::Clone>::clone"},
-                {"callee": "leap_kernel[435e]::parse::checkers::pool", "path": "leap_kernel::parse::pool"},
-                {"callee": "leap_kernel[435e]::parse::checkers::{impl#4}::clone", "path": "<leap_kernel::parse::Checkers as std::clone::Clone>::clone"},
-                {"callee": "leap_kernel[435e]::parse::{impl#5}::bind_checkers", "path": "leap_kernel::parse::Input::bind_checkers"},
-                {"callee": "leap_kernel[435e]::parse::checkers::{impl#4}::clone", "path": "<leap_kernel::parse::WRONG as std::clone::Clone>::clone"},
+                {"callee": "leap_kernel[435e]::parse::{impl#5}::new", "path": "leap_kernel::parse::Input::new", "referencedFrom": ['Some("kernel-worker")']},
+                {"callee": "leap_kernel[435e]::snapshot::path", "path": "leap_kernel::snapshot::path", "referencedFrom": ['Some("build")', "leap", "lake", "lean"]},
+                {"callee": "leap_kernel[435e]::parse::{impl#5}::count", "path": "leap_kernel::parse::Input::count", "referencedFrom": ['Some("kernel-worker")']},
+                {"callee": "leap_kernel[435e]::env::{impl#4}::clone", "path": "<leap_kernel::env::WRONG as std::clone::Clone>::clone", "referencedFrom": ['Some("kernel-worker")']},
+                {"callee": "leap_kernel[435e]::parse::checkers::pool", "path": "leap_kernel::parse::pool", "referencedFrom": ['Some("kernel-worker")']},
+                {"callee": "leap_kernel[435e]::parse::checkers::{impl#4}::clone", "path": "<leap_kernel::parse::Checkers as std::clone::Clone>::clone", "referencedFrom": ['Some("kernel-worker")']},
+                {"callee": "leap_kernel[435e]::parse::{impl#5}::bind_checkers", "path": "leap_kernel::parse::Input::bind_checkers", "referencedFrom": ['Some("kernel-worker")']},
+                {"callee": "leap_kernel[435e]::parse::checkers::{impl#4}::clone", "path": "<leap_kernel::parse::WRONG as std::clone::Clone>::clone", "referencedFrom": ['Some("kernel-worker")']},
             ],
             "hostRegistrations": [],
         }
@@ -2385,7 +2689,9 @@ def run_self_test(repo: Path) -> int:
         base_manifest = {
             "consumer": "elaborator-worker",
             "coverage": "established",
-            "roots": ["build"],
+            "roots": ['Some("build")', 'Some("kernel-worker")', 'Some("run-program")'],
+            "processHandoffModes": ['Some("kernel-worker")'],
+            "unresolvedByMode": {'Some("build")': 0, 'Some("kernel-worker")': 0, 'Some("run-program")': 0},
             "siteIndex": {"path": "summary/leap-elab/sites.json", "sha256": si_sha},
             "otherCompiledOperations": [],
             "operationsWithReferences": {
@@ -2395,6 +2701,16 @@ def run_self_test(repo: Path) -> int:
                 "leap_kernel[435e]::parse::checkers::{impl#4}::clone": {"typedSites": [], "compiledSites": [5]},
                 "leap_kernel[435e]::parse::{impl#5}::bind_checkers": {"typedSites": [5], "compiledSites": [6]},
             },
+        }
+        base_cli_manifest = {
+            "consumer": "cli",
+            "coverage": "established",
+            "roots": ['Some("run-program")', "lake", "lean", "leap"],
+            "processHandoffModes": ['Some("kernel-worker")'],
+            "unresolvedByMode": {'Some("run-program")': 0, "lake": 0, "lean": 0, "leap": 0},
+            "siteIndex": {"path": "summary/leap-elab/sites.json", "sha256": si_sha},
+            "otherCompiledOperations": [],
+            "operationsWithReferences": copy.deepcopy(base_manifest["operationsWithReferences"]),
         }
 
         # 1. Clean synthetic (including all 3 private checking pool ops) passes mode check
@@ -2423,27 +2739,31 @@ def run_self_test(repo: Path) -> int:
             ("empty_ops", lambda m: m.__setitem__("operationsWithReferences", {}), "missing or empty operationsWithReferences"),
             ("other_compiled", lambda m: m.__setitem__("otherCompiledOperations", ["x"]), "otherCompiledOperations"),
             ("empty_roots", lambda m: m.__setitem__("roots", []), "roots"),
+            ("dropped_lean_root", lambda m: (m.__setitem__("roots", ['Some("run-program")', "lake", "leap"]), m["unresolvedByMode"].pop("lean")), "exact required mode set"),
+            ("dup_root", lambda m: m.__setitem__("roots", ['Some("run-program")', "lake", "lake", "lean", "leap"]), "duplicate roots"),
+            ("omitted_handoff_and_unres", lambda m: (m.pop("processHandoffModes"), m.pop("unresolvedByMode")), "missing or invalid processHandoffModes"),
+            ("bool_false_as_zero", lambda m: m["unresolvedByMode"].__setitem__("leap", False), "missing or non-int unresolvedByMode"),
             ("coverage", lambda m: m.__setitem__("coverage", "unestablished"), "coverage"),
             ("bad_checkers_clone_path", lambda m: m["operationsWithReferences"].__setitem__("leap_kernel[435e]::parse::checkers::{impl#4}::clone", {"typedSites": [], "compiledSites": [7]}), "AbiEntry.checkersClone"),
         ]:
-            mm = copy.deepcopy(base_manifest)
-            mm["consumer"] = "cli"
+            mm = copy.deepcopy(base_cli_manifest)
             mut(mm)
             c, b = [], []
             _, _, _, comp = validate_and_classify_mode("cli", mm, root, op_to_abi, c, b)
             assert (not comp) and any(needle in x for x in b), f"3/{name} failed: comp={comp} b={b}"
 
-        # 4. Completion queue check rejects zero instances, Vec::push, and untraced set_len caller
+        # 4. Completion queue check rejects zero instances, Vec::push, CompilerWorker::submit, and untraced set_len caller;
+        #    also separates compiled call sites (run_completed / boxed::call_once) from compiled producers (0).
         empty_mono = {"leap-elab": ({}, {}, {}, {}, []), "leap-elab-lib": ({}, {}, {}, {}, []), "lean-rt": ({}, {}, {}, {}, [])}
-        q_ok, q_bad, _ = verify_completion_queue_empty(empty_mono)
-        assert (not q_ok) and any("zero" in x for x in q_bad), f"4a failed: {q_ok}, {q_bad}"
+        q_ok, q_bad, q_stats = verify_completion_queue_empty(empty_mono)
+        assert (not q_ok) and any("zero" in x for x in q_bad) and q_stats["compiled_producer_count"] == 0, f"4a failed: {q_ok}, {q_bad}"
         fake_push_mono = {
             "leap-elab": ({"1": "alloc[2a0a]::vec::{impl#1}::push"}, {"1": ("alloc[2a0a]::vec::{impl#1}::push", "Vec::push", "args: [tasks::blocking::Completion<H>]")}, {}, {}, []),
             "leap-elab-lib": ({}, {}, {}, {}, []),
             "lean-rt": ({}, {}, {}, {}, []),
         }
-        q_ok, q_bad, _ = verify_completion_queue_empty(fake_push_mono)
-        assert (not q_ok) and any("vec::{impl#1}::push" in x for x in q_bad), f"4b failed: {q_ok}, {q_bad}"
+        q_ok, q_bad, q_stats = verify_completion_queue_empty(fake_push_mono)
+        assert (not q_ok) and any("vec::{impl#1}::push" in x for x in q_bad) and q_stats["compiled_producer_count"] == 1, f"4b failed: {q_ok}, {q_bad}"
         bad_setlen_mono = {
             "leap-elab": (
                 {"1": "alloc[2a0a]::vec::{impl#1}::set_len", "2": "evil::push_wrapper"},
@@ -2457,6 +2777,133 @@ def run_self_test(repo: Path) -> int:
         }
         q_ok, q_bad, _ = verify_completion_queue_empty(bad_setlen_mono)
         assert (not q_ok) and any("unexpected caller evil::push_wrapper" in x for x in q_bad), f"4c failed: {q_ok}, {q_bad}"
+        fake_submit_mono = {
+            "leap-elab": (
+                {"1": "alloc[2a0a]::vec::{impl#0}::new", "2": "leap_elab[8e78]::env::compiler_worker::{impl#0}::submit"},
+                {
+                    "1": ("alloc[2a0a]::vec::{impl#0}::new", "Vec::new", "args: [tasks::blocking::Completion<H>]"),
+                    "2": ("leap_elab[8e78]::env::compiler_worker::{impl#0}::submit", "CompilerWorker::submit", "Fn(submit)"),
+                },
+                {}, {}, [],
+            ),
+            "leap-elab-lib": ({}, {}, {}, {}, []),
+            "lean-rt": ({}, {}, {}, {}, []),
+        }
+        q_ok, q_bad, q_stats = verify_completion_queue_empty(fake_submit_mono)
+        assert (not q_ok) and q_stats["compiled_producer_count"] == 1 and any("CompilerWorker::submit" in x for x in q_bad), f"4d failed: {q_ok}, {q_bad}"
+        callsite_only_mono = {
+            "leap-elab": (
+                {"1": "alloc[2a0a]::vec::{impl#0}::new", "2": "alloc[2a0a]::boxed::{impl#31}::call_once"},
+                {
+                    "1": ("alloc[2a0a]::vec::{impl#0}::new", "Vec::new", "args: [tasks::blocking::Completion<H>]"),
+                    "2": ("alloc[2a0a]::boxed::{impl#31}::call_once", "Box::call_once", "args: [dyn FnOnce(&mut Rt<MetaHost>)]"),
+                },
+                {}, {}, [],
+            ),
+            "leap-elab-lib": ({}, {}, {}, {}, []),
+            "lean-rt": ({"3": "lean_rt[9321]::tasks::blocking::run_completed"}, {"3": ("lean_rt[9321]::tasks::blocking::run_completed", "run_completed", "")}, {}, {}, []),
+        }
+        q_ok, q_bad, q_stats = verify_completion_queue_empty(callsite_only_mono)
+        assert q_ok and q_stats["compiled_call_site_count"] == 2 and q_stats["compiled_producer_count"] == 0, f"4e failed: {q_ok}, {q_bad}, {q_stats}"
+
+        # 4f. Per-crate Arc/Weak inventory and fail-closed remaining_heartbeats absence check
+        ar_mono = {
+            "leap-elab": (
+                {"1": "leap_elab[8e78]::f", "2": "leap_kernel[0624]::limits::remaining_heartbeats"},
+                {
+                    "1": ("leap_elab[8e78]::f", "f", "alloc::sync::Arc<Foo>"),
+                    "2": ("leap_kernel[0624]::limits::remaining_heartbeats", "remaining_heartbeats", ""),
+                },
+                {"1": [("2", "call", "worker.rs:1")]}, {}, [],
+            ),
+            "leap-kernel": (
+                {"3": "leap_kernel[0624]::storage::x"},
+                {"3": ("leap_kernel[0624]::storage::x", "x", "alloc::sync::Arc<Base> alloc::sync::Weak<Bar>")},
+                {}, {}, [],
+            ),
+        }
+        c_ar, b_ar = [], []
+        ar_rep = audit_arc_weak_and_remaining_heartbeats(ar_mono, {}, c_ar, b_ar)
+        assert ar_rep["arc_weak_by_crate"]["leap-elab"]["arc_nodes"] == 1
+        assert ar_rep["arc_weak_by_crate"]["leap-kernel"]["kernel_arc_nodes"] == 1 and ar_rep["arc_weak_by_crate"]["leap-kernel"]["kernel_weak_nodes"] == 1
+        assert any("remaining_heartbeats" in x for x in b_ar), f"4f failed: {b_ar}"
+
+        # 4g. Same-address-space cli otherCompiledOperations handoff check (accepts 0-unresolved backed handoff;
+        #     rejects unbacked op, nonzero per-mode unresolved site, mismatched unresolvedByMode, and dropped root)
+        cli_clean = {
+            "consumer": "cli",
+            "coverage": "established",
+            "roots": ['Some("run-program")', "lake", "lean", "leap"],
+            "processHandoffModes": ['Some("kernel-worker")'],
+            "unresolvedByMode": {'Some("run-program")': 0, "lake": 0, "lean": 0, "leap": 0},
+            "siteIndex": {"path": "summary/leap-elab/sites.json", "sha256": si_sha},
+            "operationsWithReferences": {
+                "leap_kernel[435e]::snapshot::path": {"typedSites": [1], "compiledSites": [1]},
+            },
+            "otherCompiledOperations": ["leap_kernel[435e]::parse::{impl#5}::new"],
+        }
+        c_cl, b_cl = [], []
+        _, _, _, comp_cl = validate_and_classify_mode(
+            "cli", cli_clean, root, op_to_abi, c_cl, b_cl,
+            peer_ops={"leap_kernel[435e]::parse::{impl#5}::new", "leap_kernel[435e]::snapshot::path"},
+        )
+        assert comp_cl and not b_cl, f"4g valid cli handoff failed: {b_cl}"
+        c_cl2, b_cl2 = [], []
+        _, _, _, comp_cl2 = validate_and_classify_mode("cli", cli_clean, root, op_to_abi, c_cl2, b_cl2, peer_ops=set())
+        assert (not comp_cl2) and any("otherCompiledOperations" in x for x in b_cl2), f"4g unbacked cli handoff accepted: {b_cl2}"
+        bad_unres_cli = copy.deepcopy(cli_clean)
+        bad_unres_cli["unresolvedByMode"]["leap"] = 1
+        c_cl3, b_cl3 = [], []
+        _, _, _, comp_cl3 = validate_and_classify_mode(
+            "cli", bad_unres_cli, root, op_to_abi, c_cl3, b_cl3,
+            peer_ops={"leap_kernel[435e]::parse::{impl#5}::new"},
+        )
+        assert (not comp_cl3) and any("unresolvedByMode" in x for x in b_cl3), f"4g bad unresolvedByMode accepted: {b_cl3}"
+
+        # 4h. Nonzero per-mode withoutCandidates MUST fail closed even when modeSummary and unresolvedByMode agree
+        si_unres = copy.deepcopy(si)
+        si_unres["modeSummary"]["leap"]["withoutCandidates"] = 1
+        si_unres_path = root / "summary/leap-elab/sites_unres.json"
+        si_unres_path.write_text(json.dumps(si_unres))
+        si_unres_sha = sha256_file(si_unres_path)
+        cli_unres = copy.deepcopy(cli_clean)
+        cli_unres["siteIndex"] = {"path": "summary/leap-elab/sites_unres.json", "sha256": si_unres_sha}
+        cli_unres["unresolvedByMode"]["leap"] = 1
+        c_cl4, b_cl4 = [], []
+        _, _, _, comp_cl4 = validate_and_classify_mode(
+            "cli", cli_unres, root, op_to_abi, c_cl4, b_cl4,
+            peer_ops={"leap_kernel[435e]::parse::{impl#5}::new", "leap_kernel[435e]::snapshot::path"},
+        )
+        assert (not comp_cl4) and any("without per-mode disposition" in x for x in b_cl4), f"4h nonzero per-mode unresolved accepted: {b_cl4}"
+
+        # 4i. Consistently omitting a dispatch::command arm (kernel-worker or build) from rootModes,
+        #     modeSummary, and worker roots/counts MUST fail closed even when mode tables are mutually consistent
+        for omitted in ('Some("kernel-worker")', 'Some("build")'):
+            si_omit = copy.deepcopy(si)
+            si_omit["rootModes"] = [m for m in si_omit["rootModes"] if m != omitted]
+            si_omit["modeSummary"].pop(omitted)
+            for info in si_omit["modeSummary"].values():
+                info["processHandoffs"] = []
+            si_omit["typedKernelSites"][1]["referencedFrom"] = ['Some("run-program")']
+            si_omit["monoBoundary"][1]["referencedFrom"] = ['Some("run-program")']
+            si_omit_path = root / f"summary/leap-elab/sites_omit_{omitted[6:10]}.json"
+            si_omit_path.write_text(json.dumps(si_omit))
+            si_omit_sha = sha256_file(si_omit_path)
+            ew_omit = {
+                "consumer": "elaborator-worker",
+                "coverage": "established",
+                "roots": sorted(set(si_omit["rootModes"]) - {"lake", "lean", "leap"}),
+                "processHandoffModes": [],
+                "unresolvedByMode": {m: 0 for m in sorted(set(si_omit["rootModes"]) - {"lake", "lean", "leap"})},
+                "siteIndex": {"path": f"summary/leap-elab/{si_omit_path.name}", "sha256": si_omit_sha},
+                "otherCompiledOperations": [],
+                "operationsWithReferences": {
+                    "leap_kernel[435e]::snapshot::path": {"typedSites": [1], "compiledSites": [1]},
+                },
+            }
+            c_om, b_om = [], []
+            _, _, _, comp_om = validate_and_classify_mode("elaborator-worker", ew_omit, root, op_to_abi, c_om, b_om)
+            assert (not comp_om) and any("dispatch::command arms" in x for x in b_om), f"4i omitted {omitted} accepted: {b_om}"
 
         # 5. Corrupted archive.sha256, tampered files.json, wrong kernelTree, wrong KERNEL_BASE_ABI
         arch = root / "fake.tar.zst"
@@ -2779,6 +3226,9 @@ def main() -> int:
         print(f"  kernel_thread_spawn ({len(rsec['verified_kernel_thread_spawn_candidates'])}): {rsec['verified_kernel_thread_spawn_candidates']}")
         print(f"  completion_queue:         {rsec['completion_queue_build_specific']}")
         print(f"  hostRegistration ROOTS:   {len(rsec['host_registration_roots'])} total ({len(rsec['unchecked_decl_roots'])} unchecked elaborator-table roots)")
+        ar = result.get("arc_weak_and_remaining_heartbeats") or {}
+        print(f"  per-crate Arc/Weak:       {ar.get('arc_weak_by_crate')}")
+        print(f"  remaining_heartbeats:     consumer_hits={len(ar.get('remaining_heartbeats_consumer_hits') or [])}, kernel_internal={len(ar.get('remaining_heartbeats_kernel_internal') or [])}")
         pa = result["process_assessment"]
         print("\nPer-process worker verdict obligations (5 blocking lines; stateful-layer-m6.md §1):")
         for ob in pa["worker_obligations"]:
