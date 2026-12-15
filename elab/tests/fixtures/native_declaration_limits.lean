@@ -17,3 +17,26 @@ set_option maxHeartbeats 100 in
 theorem bounded : countDown 30000 = 0 := by proveZero
 
 theorem restored : countDown 30000 = 0 := by proveZero
+
+-- A tactic's addDecl reads its local options. The proof's command publishes
+-- the staged declarations after withOptions has returned.
+elab "stageZero " n:num mode:ident : tactic => do
+  let some parent ← Term.getDeclName? | throwError "expected declaration"
+  let ty ← mkEq (mkApp (mkConst ``countDown) (mkNatLit 30000)) (mkNatLit 0)
+  let proof ← mkEqRefl (mkNatLit 0)
+  let name := parent ++ `staged
+  withOptions (fun o => Elab.async.set (maxRecDepth.set (maxHeartbeats.set o n.getNat) 811) (mode.getId == `deferred)) do
+    addDecl (.thmDecl { name, levelParams := [], type := ty, value := proof })
+  if n.getNat == 0 then
+    withOptions (fun o => Elab.async.set (maxRecDepth.set (maxHeartbeats.set o 31789) 812) false) do
+      addDecl (.thmDecl { name := parent ++ `dependent, levelParams := [], type := ty, value := mkConst name })
+    addDecl (.thmDecl { name := parent ++ `sibling, levelParams := [], type := mkConst ``True, value := mkConst ``True.intro })
+  (← getMainGoal).assign (mkConst ``True.intro)
+  replaceMainGoal []
+
+theorem lowSync : True := by stageZero 100 immediate
+theorem lowAsync : True := by stageZero 100 deferred
+theorem unlimited : True := by stageZero 0 deferred
+
+set_option maxHeartbeats 100 in
+theorem unlimitedInLowScope : True := by stageZero 0 deferred

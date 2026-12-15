@@ -334,6 +334,8 @@ pub struct AuxDecl {
     pub unsafe_: bool,
     /// A definition of Lean's `DefinitionSafety.partial` (a `partial` definition's `_unsafe_rec`).
     pub partial: bool,
+    /// Lean's addDecl options can go out of scope before this auxiliary is published.
+    pub check_limit: Option<crate::kernel::worker::CheckLimit>,
     /// The synchronous kernel's checked axiom when elaboration keeps the refused constant.
     pub kernel_replacement: Option<Box<crate::env::Const>>,
     /// The mutual block (Lean's `all`).
@@ -738,22 +740,24 @@ impl<C: Core> Elab<C> {
         }
         let mut reached: Vec<_> = reached.into_iter().collect();
         reached.sort_unstable();
+        let native = crate::kernel::worker::Limits::from_options(self.m.opts()).check_limit();
         let prefix: Vec<_> = reached.into_iter().map(|i| {
             let d = &self.aux_decls[i];
+            let limit = d.check_limit.unwrap_or(native);
             if let Some(axiom) = &d.kernel_replacement {
-                return (**axiom).clone();
+                return ((**axiom).clone(), limit);
             }
             let c = d.constant();
             let val = self.m.const_value(&c);
             let st = self.m.st_ref();
-            if std::iter::once(c.ty).chain(val).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e)) {
+            let c = if std::iter::once(c.ty).chain(val).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e)) {
                 let (preliminary, _, axiom) = self.provisional_malformed_const(&c);
                 axiom.unwrap_or(preliminary)
             } else {
                 c
-            }
+            };
+            (c, limit)
         }).collect();
-        let prefix: Vec<_> = prefix.iter().collect();
         self.m.check_staged_declaration_batch(&prefix, cs, mutual, limits)
     }
 
@@ -1392,9 +1396,10 @@ impl<C: Core> Elab<C> {
             let kind = a.const_kind(a.value);
             let c = crate::env::Const { name: a.name, lparams: a.lparams, ty: a.ty, kind, unsafe_: a.unsafe_ };
             if let Some(axiom) = a.kernel_replacement {
-                self.publish_decl(c, a.exported, Some(*axiom))?;
+                self.publish_decl(c, a.exported, Some(*axiom), a.check_limit)?;
             } else {
                 self.add_derived(c, a.exported, &[])?;
+                self.apply_aux_limit(a.name, a.check_limit);
             }
         }
         Ok(())

@@ -236,9 +236,22 @@ pub(crate) struct Budget { prefix: Vec<CheckLimit>, candidates: CheckLimit }
 
 /// Per-declaration limits paired with the declarations in transport order.
 #[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Eq, Debug)]
-struct CheckLimit { heartbeats: u64, max_rec_depth: u32 }
+pub(crate) struct CheckLimit { pub heartbeats: u64, pub max_rec_depth: u32 }
 
 impl Budget {
+    fn apply_staged(prefix: &mut [CheckLimit], written: &[&Const], staged: &[(Const, CheckLimit)]) {
+        // An auxiliary isn't installed yet. Match the exact declaration emitted by
+        // transport, even if a different installation has the same name.
+        if !staged.is_empty() {
+            let limits: rustc_hash::FxHashMap<_, _> = staged.iter().map(|(c, limit)| (std::ptr::from_ref(c), *limit)).collect();
+            for (c, bound) in written.iter().zip(prefix) {
+                if let Some(limit) = limits.get(&std::ptr::from_ref(*c)) {
+                    *bound = *limit;
+                }
+            }
+        }
+    }
+
     #[cfg(test)]
     const NONE: Self = Budget { prefix: Vec::new(), candidates: CheckLimit { heartbeats: 0, max_rec_depth: 0 } };
 }
@@ -253,7 +266,7 @@ pub struct Limits<'a> {
 }
 
 impl Limits<'_> {
-    fn check_limit(&self) -> CheckLimit {
+    pub(crate) fn check_limit(&self) -> CheckLimit {
         CheckLimit { heartbeats: self.heartbeats, max_rec_depth: self.max_rec_depth }
     }
 }
@@ -625,7 +638,7 @@ impl BuildKernel {
                 if batch.is_empty() {
                     return Ok(());
                 }
-                let (packet, budget) = w.budgeted_packet(st, env, &batch, candidates, limits);
+                let (packet, budget) = w.budgeted_packet(st, env, &batch, &[], candidates, limits);
                 w.request(&Request::Tentative(packet, mutual, budget));
                 w.done_unless(limits.cancelled)?;
                 w.kept.remove_replayed(env, &pending);
@@ -644,33 +657,37 @@ impl BuildKernel {
 
     /// Check staged declarations within a temporary kernel branch. A predecessor awaiting asynchronous
     /// checking contributes the same kernel form it would publish on success or recovery.
-    pub fn probe_declarations(
-        &mut self, st: &mut Store, env: &Env, pending: &[&Const], staged: &[&Const],
+    pub(crate) fn probe_declarations(
+        &mut self, st: &mut Store, env: &Env, pending: &[&Const], staged: &[(Const, CheckLimit)],
         candidates: &[&Const], mutual: bool, limits: &Limits,
     ) -> Result<(), String> {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                w.settle_absent(st, env, &[pending, staged, candidates].concat(), &[]);
+                if !w.absent.is_empty() {
+                    let all = pending.iter().copied().chain(staged.iter().map(|(c, _)| c)).chain(candidates.iter().copied());
+                    w.settle_absent(st, env, &all.collect::<Vec<_>>(), &[]);
+                }
                 let env = Declarations::branch(env, w.branch.as_ref(), w.own_from);
                 w.kept.resolve(env);
                 let pending = w.kept.with_parked(st, env, pending);
                 let forms = w.kernel_forms(st, env, &pending);
                 let pending: Vec<_> = pending.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
                 let mut batch = w.kept.unchecked(st, &pending, env);
-                batch.extend_from_slice(staged);
+                batch.extend(staged.iter().map(|(c, _)| c));
                 batch.extend_from_slice(candidates);
-                let (packet, budget) = w.budgeted_packet(st, env, &batch, candidates, limits);
+                let (packet, budget) = w.budgeted_packet(st, env, &batch, staged, candidates, limits);
                 w.request(&Request::Probe(packet, budget, mutual));
                 w.done().map(|_| ())
             }
             #[cfg(test)]
             Self::Local(k) => {
                 let mut batch = pending.to_vec();
-                batch.extend_from_slice(staged);
-                let prefix = batch.len();
+                batch.extend(staged.iter().map(|(c, _)| c));
+                let mut prefix = vec![CheckLimit::default(); pending.len()];
+                prefix.extend(staged.iter().map(|(_, limit)| *limit));
                 batch.extend_from_slice(candidates);
-                let budget = Budget { prefix: vec![CheckLimit::default(); prefix], candidates: limits.check_limit() };
+                let budget = Budget { prefix, candidates: limits.check_limit() };
                 probe_declarations(k, st, &batch, budget, mutual)
             }
         }
@@ -1556,14 +1573,15 @@ impl Worker {
         }).collect()
     }
 
-    fn budgeted_packet(&self, st: &Store, env: Declarations<'_>, batch: &[&Const], candidates: &[&Const], limits: &Limits) -> (Vec<u8>, Budget) {
+    fn budgeted_packet(&self, st: &Store, env: Declarations<'_>, batch: &[&Const], staged: &[(Const, CheckLimit)], candidates: &[&Const], limits: &Limits) -> (Vec<u8>, Budget) {
         if candidates.len() == batch.len() {
             return (Writer::transport_in(st, env.env, batch), Budget { prefix: Vec::new(), candidates: limits.check_limit() });
         }
         let (packet, written) = Writer::transport_ordered_in(st, env.env, batch);
         // Transport deduplicates declarations and keeps inductive blocks together.
         let prefix = written.len() - candidates.len();
-        let prefix = self.check_limits(st, env, &written[..prefix]);
+        let mut prefix = self.check_limits(st, env, &written[..prefix]);
+        Budget::apply_staged(&mut prefix, &written, staged);
         (packet, Budget { prefix, candidates: limits.check_limit() })
     }
 
@@ -3859,6 +3877,23 @@ mod tests {
 
     fn check(packet: Vec<u8>) -> Request {
         Request::Check(packet, Vec::new())
+    }
+
+    #[test]
+    fn staged_limits_follow_the_written_declaration() {
+        let mut st = Store::empty();
+        let a = Const { name: st.names.of("a"), lparams: vec![], ty: st.prop(), kind: Kind::Axiom, unsafe_: false };
+        let b = Const { name: st.names.of("b"), ..a.clone() };
+        let zero = CheckLimit { heartbeats: 0, max_rec_depth: 811 };
+        let local = CheckLimit { heartbeats: 31_789_000, max_rec_depth: 812 };
+        let staged = [(a.clone(), zero), (b, local)];
+        let outer = CheckLimit { heartbeats: 20_000_000, max_rec_depth: 647 };
+        let mut prefix = [outer, outer];
+        let (_, written) = Writer::transport_ordered(&st, &[&a, &staged[0].0, &staged[1].0]);
+        Budget::apply_staged(&mut prefix, &written, &staged);
+        assert_eq!(prefix, [outer, local]);
+        Budget::apply_staged(&mut prefix, &[&staged[1].0, &staged[0].0], &staged);
+        assert_eq!(prefix, [local, zero]);
     }
 
     #[test]

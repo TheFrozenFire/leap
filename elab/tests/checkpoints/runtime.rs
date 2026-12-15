@@ -375,5 +375,8 @@ fn native_declaration_limits_follow_the_scope() {
     let stderr = run_build(&project, &out, module, &[]);
     let messages = std::fs::read_to_string(out.join(format!("{module}.messages"))).unwrap_or_default();
     assert!(messages.contains("17:8-17:15: error: (kernel) deterministic timeout"), "{messages}\n{stderr}");
-    assert_eq!(messages.matches("error:").count(), 1, "{messages}");
+    for line in ["37:", "38:"] {
+        assert!(messages.lines().any(|m| m.starts_with(line) && m.ends_with("error: (kernel) deterministic timeout")), "{messages}");
+    }
+    assert_eq!(messages.matches("error:").count(), 3, "{messages}");
 }

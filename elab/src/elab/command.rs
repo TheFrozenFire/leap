@@ -1089,7 +1089,7 @@ impl<C: Core> Elab<C> {
             el.exported
         };
         let private_proof = async_theorem && export == crate::modules::Exported::Absent;
-        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.arg(5).nargs() > 0 }, export, None);
+        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.arg(5).nargs() > 0 }, export, None, None);
         let mut consts = Vec::new();
         let aux = self.aux_decls.take();
         for (i, a) in aux.iter().enumerate() {
@@ -1105,7 +1105,7 @@ impl<C: Core> Elab<C> {
             } else {
                 a.exported
             };
-            consts.push((crate::env::Const { name: a.name, lparams: a.lparams.clone(), ty, kind, unsafe_: a.unsafe_ }, export, a.kernel_replacement.as_deref().cloned()));
+            consts.push((crate::env::Const { name: a.name, lparams: a.lparams.clone(), ty, kind, unsafe_: a.unsafe_ }, export, a.kernel_replacement.as_deref().cloned(), a.check_limit));
         }
         if el.aux_before >= aux.len() {
             consts.push(main);
@@ -1114,7 +1114,7 @@ impl<C: Core> Elab<C> {
         // the auxiliary declarations made on the branch, with itself.
         if let Some(start) = self.proof_branch_starts.remove(&name) && self.branch_decls.contains(&name) {
             let published = self.effects.consts.get(start..).unwrap_or_default().iter().map(|c| c.name);
-            let made = consts.iter().map(|(c, _, _)| c.name).filter(|&n| n == name || self.branch_decls.contains(&n));
+            let made = consts.iter().map(|(c, _, _, _)| c.name).filter(|&n| n == name || self.branch_decls.contains(&n));
             self.proof_branches.insert(name, published.chain(made).collect());
         }
         self.commit_aux_info();
@@ -1125,13 +1125,13 @@ impl<C: Core> Elab<C> {
             if d.kind() == me.k.instance { d.arg(3).arg(0) } else if d.kind() == me.k.example { d.arg(0) } else { d.arg(1) }
         };
         let main_id = decl_id(self, &commands[0]);
-        for (c, e, replacement) in consts {
+        for (c, e, replacement, limit) in consts {
             // A declaration of the block at its identifier, an auxiliary one where it was made.
             let reference = match names.iter().position(|&n| n == c.name) {
                 Some(i) => decl_id(self, &commands[i]),
                 None => self.decl_refs.get(&c.name).cloned().unwrap_or_else(|| main_id.clone()),
             };
-            self.with_ref(&reference, |me| me.publish_decl(c, e, replacement))?;
+            self.with_ref(&reference, |me| me.publish_decl(c, e, replacement, limit))?;
         }
         // Attributes run on the main branch, without the realizations known only on the proof branch.
         self.branch_realized.retain(|n| !self.async_realized.contains(n));
@@ -2385,11 +2385,17 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    pub(super) fn apply_aux_limit(&mut self, name: Name, limit: Option<crate::kernel::worker::CheckLimit>) {
+        if let Some(limit) = limit {
+            self.m.limit_pending_declarations(&[name], limit.heartbeats, limit.max_rec_depth);
+        }
+    }
+
     /// Commit a declaration or a pending auxiliary in dependency order. A realization queued with
     /// local auxiliaries has the same import and namespace behavior as one published immediately.
     pub(super) fn publish_decl(
         &mut self, mut c: crate::env::Const, exported: crate::modules::Exported,
-        replacement: Option<crate::env::Const>,
+        replacement: Option<crate::env::Const>, limit: Option<crate::kernel::worker::CheckLimit>,
     ) -> R<()> {
         let name = c.name;
         let branch = self.branch_decls.remove(&name);
@@ -2414,6 +2420,7 @@ impl<C: Core> Elab<C> {
             let added = self.m.env_get(name).cloned().expect("a constant add_const added");
             self.effects.consts.push(added);
         }
+        self.apply_aux_limit(name, limit);
         if !branch {
             self.register_name_prefixes(name)?;
         }
@@ -2458,7 +2465,7 @@ impl<C: Core> Elab<C> {
             let kind = a.const_kind(value);
             let name = a.name;
             let c = crate::env::Const { name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ };
-            self.publish_decl(c, a.exported, a.kernel_replacement.map(|axiom| *axiom))?;
+            self.publish_decl(c, a.exported, a.kernel_replacement.map(|axiom| *axiom), a.check_limit)?;
         }
         Ok(())
     }
