@@ -1721,14 +1721,6 @@ private theorem checker_infer_sort_step_frame_run
     (fun h => by cases h) legal run
   exact ⟨p.wf, p.stable.1, p.stable.2, arenaGrowth_prefix wf p.wf p.kept⟩
 
-/-- The returning checker run combines the cancellation control and basic frame. -/
-theorem checker_infer_sort_true_poll_refusal : CheckerInferSortTruePollRefusalSpec := by
-  intro own used ck ck' e check1 res wf ready legal run polled
-  have frame := checker_infer_sort_step_frame_run wf legal run
-  obtain ⟨_, refused, ready', reached, recorded⟩ :=
-    checker_infer_sort_cancel_control wf ready legal run used (List.append_nil _).symm polled
-  exact ⟨refused, ready', reached, recorded, frame.1, frame.2⟩
-
 /-- An accepting inference from a recorded checker replays with the source token, preserving the checker postcondition. -/
 theorem checker_infer_sort_accepted_replay
     {ck source ck' : check.Checker} {e level : U32} {checked : Bool}
