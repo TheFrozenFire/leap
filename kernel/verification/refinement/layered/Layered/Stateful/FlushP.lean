@@ -665,7 +665,8 @@ theorem check_job_verdict_knownP
   change Result.ok job.context.live = .ok live at liveEq
   cases Result.ok_injective liveEq
   obtain ⟨_, asserted, run⟩ := body_bind_lift_ok run
-  have dead : job.context.live = false := Bool.eq_false_iff.mpr (massert_ok asserted)
+  have dead : job.context.live = false := by
+    simpa using (Layered.Terms.massert_ok (b := (!job.context.live) = true) asserted)
   obtain ⟨⟨mid, checked, verdict⟩, _, check, run⟩ := body_bind_ok run
   have key := (workerDeclarationLoop_key dead selectedKey legal check).trans selectedKey
   obtain ⟨_, _, _, run⟩ := body_bind_ok run
@@ -1643,7 +1644,8 @@ theorem check_declaration_soundP
   change Result.ok job.context.live = .ok live at liveEq
   cases Result.ok_injective liveEq
   obtain ⟨_, asserted, run⟩ := body_bind_lift_ok run
-  have dead : job.context.live = false := Bool.eq_false_iff.mpr (massert_ok asserted)
+  have dead : job.context.live = false := by
+    simpa using (Layered.Terms.massert_ok (b := (!job.context.live) = true) asserted)
   obtain ⟨⟨mid, checked, r⟩, _, loop, run⟩ := body_bind_ok run
   obtain ⟨final, _, formatted, run⟩ := body_bind_ok run
   obtain ⟨done, _⟩ := body_lift_ok run
@@ -2127,7 +2129,8 @@ theorem check_job_phys_frameP
   change Result.ok job.context.live = .ok live at liveEq
   cases Result.ok_injective liveEq
   obtain ⟨_, asserted, run⟩ := body_bind_lift_ok run
-  have dead : job.context.live = false := Bool.eq_false_iff.mpr (massert_ok asserted)
+  have dead : job.context.live = false := by
+    simpa using (Layered.Terms.massert_ok (b := (!job.context.live) = true) asserted)
   obtain ⟨⟨mid, after, verdict⟩, _, check, run⟩ := body_bind_ok run
   obtain ⟨_, _, _, run⟩ := body_bind_ok run
   obtain ⟨ret, _⟩ := body_lift_ok run
@@ -6389,7 +6392,7 @@ private theorem finiteMap_search_u32 (k : U32) (xs : List (U32 × U32)) :
   induction xs with
   | nil => rfl
   | cons p ps ih =>
-    simp only [KernelModel.FiniteMap.search, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow,
+    simp only [KernelModel.FiniteMap.search, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow',
       core.cmp.EqU32, core.cmp.PartialEqU32, liftFun2, core.cmp.impls.PartialEqU32.eq,
       bind_ok, List.find?]
     by_cases hpk : p.1 = k
@@ -6537,37 +6540,37 @@ private theorem terms_freeze_unpack {t t' : term.Terms}
   case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
   simp only [↓reduceIte] at hif
   obtain ⟨⟨b4, a7⟩, ha7, hif⟩ := bind_eq_ok hif
-  try simp only [Aeneas.Std.uncurry_apply_pair] at hif
+  simp only [Aeneas.Std.uncurry_apply_pair] at hif
   cases b4
   case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
   simp only [↓reduceIte] at hif
   obtain ⟨⟨b5, a8⟩, ha8, hif⟩ := bind_eq_ok hif
-  try simp only [Aeneas.Std.uncurry_apply_pair] at hif
+  simp only [Aeneas.Std.uncurry_apply_pair] at hif
   cases b5
   case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
   simp only [↓reduceIte] at hif
   obtain ⟨⟨b6, a9⟩, ha9, hif⟩ := bind_eq_ok hif
-  try simp only [Aeneas.Std.uncurry_apply_pair] at hif
+  simp only [Aeneas.Std.uncurry_apply_pair] at hif
   cases b6
   case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
   simp only [↓reduceIte] at hif
   obtain ⟨⟨b7, a10⟩, ha10, hif⟩ := bind_eq_ok hif
-  try simp only [Aeneas.Std.uncurry_apply_pair] at hif
+  simp only [Aeneas.Std.uncurry_apply_pair] at hif
   cases b7
   case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
   simp only [↓reduceIte] at hif
   obtain ⟨⟨b8, a11⟩, ha11, hif⟩ := bind_eq_ok hif
-  try simp only [Aeneas.Std.uncurry_apply_pair] at hif
+  simp only [Aeneas.Std.uncurry_apply_pair] at hif
   cases b8
   case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
   simp only [↓reduceIte] at hif
   obtain ⟨⟨b9, a12⟩, ha12, hif⟩ := bind_eq_ok hif
-  try simp only [Aeneas.Std.uncurry_apply_pair] at hif
+  simp only [Aeneas.Std.uncurry_apply_pair] at hif
   cases b9
   case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
   simp only [↓reduceIte] at hif
   obtain ⟨⟨b10, i⟩, hi, hif⟩ := bind_eq_ok hif
-  try simp only [Aeneas.Std.uncurry_apply_pair] at hif
+  simp only [Aeneas.Std.uncurry_apply_pair] at hif
   cases b10
   case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
   simp only [↓reduceIte] at hif
