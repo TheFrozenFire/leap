@@ -300,12 +300,12 @@ private theorem mutual_uninterpreted_src {s out : parse.Input} {e : U32}
       (Twin.Body.Kernel.parse.Input.check_uninterpreted_expr s e params scope reject).entry q =
         Result.ok ((r, out), rest)) :
     s.check_uninterpreted_expr e params scope reject = Result.ok (r, out) ∧
-      MutualReads out ∧ out.views = s.views := by
+      MutualReads out := by
   have source := parse.Input.check_uninterpreted_expr_src reads.terms reads.levels reads.names
     reads.nameMap reads.declMap reads.localMap reads.closures legal run
   have frame := check_uninterpreted_expr_install_core source
   have views := frame.2.2.2.2.2.2.2.1
-  exact ⟨source, reads.congr frame.1 frame.2.1 views, views⟩
+  exact ⟨source, reads.congr frame.1 frame.2.1 views⟩
 
 private theorem scan_members {iter iter' : ScanIter} {decls : DeclRows} {head : env.Decl × U32}
     (call : core.slice.iter.IteratorSliceIter.next iter = .ok (some head, iter'))
@@ -430,7 +430,7 @@ private theorem mutual_scan_src {s : parse.Input}
           obtain ⟨_, slicing, run⟩ := bind_lift_ok run
           rw [slicing, bind_ok]
           obtain ⟨⟨checked, mid⟩, _, checkedRun, run⟩ := bind_body_ok run
-          obtain ⟨checkedSource, midReads, _⟩ := mutual_uninterpreted_src reads legal checkedRun
+          obtain ⟨checkedSource, midReads⟩ := mutual_uninterpreted_src reads legal checkedRun
           rw [checkedSource, bind_ok]
           obtain ⟨_, front⟩ := body_prefix _ _ checkedRun
           replace legal := allReplies_suffix (front ▸ legal)
@@ -454,7 +454,7 @@ private theorem mutual_scan_src {s : parse.Input}
             cases Result.ok_injective eq
             simp only [core.result.Result.map_err, bind_ok]
             obtain ⟨⟨checked, final⟩, _, checkedRun, run⟩ := bind_body_ok run
-            obtain ⟨checkedSource, finalReads, _⟩ := mutual_uninterpreted_src midReads legal checkedRun
+            obtain ⟨checkedSource, finalReads⟩ := mutual_uninterpreted_src midReads legal checkedRun
             erw [checkedSource, bind_ok]
             obtain ⟨_, front⟩ := body_prefix _ _ checkedRun
             replace legal := allReplies_suffix (front ▸ legal)

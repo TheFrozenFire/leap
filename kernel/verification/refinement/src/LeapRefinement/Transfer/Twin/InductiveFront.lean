@@ -695,12 +695,6 @@ theorem inductive.literal_has_occ_src {env1 : env.Environment} {literals : Slice
     inductive.literal_has_occ env1 literals names = ok r :=
   InductiveFront.literal_has_occ_src hmap hq h
 
-/-- The reads of `reject_nested_names`: the packed and extra arenas of the terms' scope, the name keys and the
-names. -/
-def NestedReadsOK (input : parse.Input) : Prop :=
-  ArenaWF input.t.scope.packed ∧ ArenaWF input.t.scope.extra ∧ ArenaWF input.env.name_keys ∧
-  ArenaWF input.env.names
-
 derive_transfer_source Leap.Host.Transfer.InductiveFront.reject_nested_names_loop_src
   from Leap.Host.Twin.Body.Kernel.inductive.reject_nested_names_loop
   with "1.0.0.0.0" "1.0.0.1.0" "1.1.3.0" "1.1.1.0"
@@ -732,7 +726,6 @@ theorem inductive.reject_nested_names_src {input : parse.Input} {nm e : U32}
     (h : (Leap.Host.Twin.Body.Kernel.inductive.reject_nested_names input nm e seen todo).eval
       (Leap.Host.Twin.Body.Kernel.inductive.reject_nested_names input nm e seen todo).entry q = ok (r, rest)) :
     inductive.reject_nested_names input nm e seen todo = ok r := by
-  have hn : NestedReadsOK input := ⟨hpacked, hextra, hkeys, hnames⟩
   rw [Leap.Host.Twin.Body.Kernel.inductive.reject_nested_names.eq_body] at h
   obtain ⟨t1, ht1, h⟩ := body_bind_lift_ok h
   obtain ⟨t2, ht2, h⟩ := body_bind_lift_ok h
@@ -751,13 +744,13 @@ theorem inductive.reject_block_nested_names_loop_src
     {seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {todo : alloc.vec.Vec U32} {own : Option InputId} {q rest : Cursor pureSignature}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hn : NestedReadsOK input)
+    (packed : ArenaWF input.t.scope.packed) (extra : ArenaWF input.t.scope.extra)
+    (keys : ArenaWF input.env.name_keys) (names : ArenaWF input.env.names)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.inductive.reject_block_nested_names_loop iter input seen todo).eval
       (Leap.Host.Twin.Body.Kernel.inductive.reject_block_nested_names_loop iter input seen todo).entry q =
         ok (r, rest)) :
     inductive.reject_block_nested_names_loop iter input seen todo = ok r := by
-  obtain ⟨packed, extra, keys, names⟩ := hn
   rw [Leap.Host.Twin.Body.Kernel.inductive.reject_block_nested_names_loop.eq_body] at h
   refine (Body.mutual_spec
     (spec := fun (_ : Unit)
@@ -835,7 +828,8 @@ theorem inductive.reject_block_nested_names_loop_src
 theorem inductive.reject_block_nested_names_src {input : parse.Input} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {own : Option InputId} {q rest : Cursor pureSignature}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hn : NestedReadsOK input)
+    (hpacked : ArenaWF input.t.scope.packed) (hextra : ArenaWF input.t.scope.extra)
+    (hkeys : ArenaWF input.env.name_keys) (hnames : ArenaWF input.env.names)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.inductive.reject_block_nested_names input inds ctors).eval
       (Leap.Host.Twin.Body.Kernel.inductive.reject_block_nested_names input inds ctors).entry q = ok (r, rest)) :
@@ -849,7 +843,7 @@ theorem inductive.reject_block_nested_names_src {input : parse.Input} {inds : Sl
   obtain ⟨c, hc, h⟩ := body_bind_lift_ok h
   unfold inductive.reject_block_nested_names
   rw [hsn, bind_ok, hi, bind_ok, hm, bind_ok, hi1, bind_ok, hm1, bind_ok, hc, bind_ok]
-  exact inductive.reject_block_nested_names_loop_src hn hq h
+  exact inductive.reject_block_nested_names_loop_src hpacked hextra hkeys hnames hq h
 
 /-- The state of `uniform_loop`. -/
 abbrev UniformLoopState :=

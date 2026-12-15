@@ -743,19 +743,17 @@ private structure ReplayViewBacking (s : parse.Input) : Prop where
   closures : FlatBaseOK GetKind.VecU64.kind.record s.views.closures
   localFlat : s.views.«local».flat = none
   copyOfFlat : s.views.copy_of.flat = none
-  mintedFlat : s.views.minted.flat = none
 
 private theorem views_register_backing {before after : parse.views.ModuleViews}
     {key display : U32} {ev : env.Environment} {changed : Bool}
     (call : before.register key display ev = .ok (changed, after)) :
     after.identities = before.identities ∧ after.closures = before.closures ∧
-      after.«local».flat = before.«local».flat ∧ after.copy_of.flat = before.copy_of.flat ∧
-      after.minted = before.minted := by
+      after.«local».flat = before.«local».flat ∧ after.copy_of.flat = before.copy_of.flat := by
   unfold parse.views.ModuleViews.register at call
   unwind call
   all_goals
     cases Result.ok_injective call
-    refine ⟨rfl, rfl, ?_, ?_, rfl⟩
+    refine ⟨rfl, rfl, ?_, ?_⟩
     all_goals first | rfl | exact map_insert_flat (by assumption)
 
 private theorem register_artifact_src {owner : Option InputId} {s out : parse.Input}
@@ -772,10 +770,10 @@ private theorem register_artifact_src {owner : Option InputId} {s out : parse.In
   obtain ⟨⟨changed, ready⟩, _, registered, finish⟩ := body_bind_ok run
   have source := views_register_src backing.identities
     (fun fm hf => (packed.declsFlat.flatOK fm hf).1) backing.localFlat backing.copyOfFlat legal registered
-  have ⟨ids, cls, loc, copies, minted⟩ := views_register_backing source
+  have ⟨ids, cls, loc, copies⟩ := views_register_backing source
   have staged : ReplayViewBacking { s with views := ready } :=
     ⟨ids.symm ▸ backing.identities, cls.symm ▸ backing.closures, loc.trans backing.localFlat,
-      copies.trans backing.copyOfFlat, minted.symm ▸ backing.mintedFlat⟩
+      copies.trans backing.copyOfFlat⟩
   have continued : AllReplies (LegalReply pureClosures owner) _ := registration_replies legal registered
   have tail : (if changed = true then parse.views.Input.refresh_context { s with views := ready } false
       else .ok { s with views := ready }) = .ok out ∧ ReplayViewBacking out := by
@@ -796,7 +794,7 @@ private theorem register_artifact_src {owner : Option InputId} {s out : parse.In
           exact (packed.declsFlat.flatOK fm hf).1
       refine ⟨transfer, ?_⟩
       rw [(refresh_context_progress transfer).1]
-      exact ⟨staged.identities, staged.closures, staged.localFlat, staged.copyOfFlat, staged.mintedFlat⟩
+      exact ⟨staged.identities, staged.closures, staged.localFlat, staged.copyOfFlat⟩
     · rw [ite_eq_right refresh]
       have returned := (body_lift_ok ((body_dite_neg refresh).symm.trans finish)).1
       cases Result.ok_injective returned
@@ -806,7 +804,7 @@ private theorem register_artifact_src {owner : Option InputId} {s out : parse.In
 private theorem ReplayViewBacking.congr {s out : parse.Input}
     (prior : ReplayViewBacking s) (views : out.views = s.views) : ReplayViewBacking out :=
   ⟨views.symm ▸ prior.identities, views.symm ▸ prior.closures, views.symm ▸ prior.localFlat,
-    views.symm ▸ prior.copyOfFlat, views.symm ▸ prior.mintedFlat⟩
+    views.symm ▸ prior.copyOfFlat⟩
 
 private theorem replay_register_rechecked_src {owner : Option InputId}
     {br : parse.artifact.decls.BlockReader}
@@ -14806,7 +14804,7 @@ private theorem replay_prefix_refusal_or_block_continuation {owner : Option Inpu
       exact .inl ⟨returned, congrArg (·.2.views.«local».flat) (Result.ok_injective returned) ▸ loc⟩
     | Ok done =>
       obtain ⟨⟨read, afterDir, dirTail, dirRows⟩, _, dirRun, run⟩ := body_bind_ok run
-      obtain ⟨dirAt, localDir, mintedDir, copyDir, closureDir⟩ :=
+      obtain ⟨dirAt, localDir, _, copyDir, closureDir⟩ :=
         ImportTransfer.read_directory_src packedTables loc mint copies closures legal dirRun
       have legal := replay_source_replies legal dirRun
       refine replay_prefix_bind dirAt ?_
@@ -14904,7 +14902,7 @@ private theorem replay_prefix_refusal_or_block_continuation {owner : Option Inpu
             rw [viewTerms, dirIdentities, viewTables]
             exact rep.views.identitiesFlatOK
           have backing : ImportAccess.ReplayViewBacking afterTerms :=
-            ⟨identities, viewTerms ▸ closureDir, viewTerms ▸ localDir, viewTerms ▸ copyDir, viewTerms ▸ mintedDir⟩
+            ⟨identities, viewTerms ▸ closureDir, viewTerms ▸ localDir, viewTerms ▸ copyDir⟩
           obtain ⟨⟨read, afterBlocks, blockTail⟩, _, blocksRun, run⟩ := body_bind_ok run
           exact .inr ⟨afterTerms, afterBlocks, termTail, blockTail, imported.deref, termRows, d,
             needs.deref, required, _, _, read, packedTerms, initial, backing, blockBounds, legal, blocksRun,
@@ -15836,7 +15834,7 @@ theorem import_replay_success_src {owner : Option InputId}
         exact ⟨rep.views.localFlatNone, rep.views.copyMapsUnpacked.1, rep.views.copyMapsUnpacked.2,
           rep.views.viewsBases.2⟩
       obtain ⟨⟨read, afterDir, dirTail, dirRows⟩, _, dirRun, run⟩ := body_bind_ok run
-      obtain ⟨dirAt, localDir, mintedDir, copyDir, closureDir⟩ :=
+      obtain ⟨dirAt, localDir, _, copyDir, closureDir⟩ :=
         ImportTransfer.read_directory_src packedTables loc mint copies closures legal dirRun
       have legal := replay_source_replies legal dirRun
       apply And.imp (Layered.Check.bind_ok_of dirAt) id
@@ -15904,7 +15902,7 @@ theorem import_replay_success_src {owner : Option InputId}
             rw [viewTerms, dirIdentities, viewTables]
             exact rep.views.identitiesFlatOK
           have blockViews : ImportAccess.ReplayViewBacking afterTerms :=
-            ⟨identities, viewTerms ▸ closureDir, viewTerms ▸ localDir, viewTerms ▸ copyDir, viewTerms ▸ mintedDir⟩
+            ⟨identities, viewTerms ▸ closureDir, viewTerms ▸ localDir, viewTerms ▸ copyDir⟩
           cases read with
           | Err _ =>
             cases Result.ok_injective (body_lift_ok run).1

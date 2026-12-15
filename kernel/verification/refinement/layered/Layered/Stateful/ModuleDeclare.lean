@@ -9393,8 +9393,6 @@ theorem declare_wrapper_repM_P {s s' : parse.Input} {k : Model.KM} {g : RepGhost
     have hq3 := allReplies_suffix (hu3 ▸ hq2)
     have hscrSrc := DeclareTransfer.screen_copy_names_src
       hrep.packed.keys.keys.tables.1.base hrep.packed.keys.keys.tables.2.1.base
-      (fun fm hf => by change s.views.copy_of.flat = some fm at hf; rw [hrep.views.copyMapsUnpacked.2] at hf; cases hf)
-      (fun fm hf => by change s.views.minted.flat = some fm at hf; rw [hrep.views.copyMapsUnpacked.1] at hf; cases hf)
       hq2 hscrRun
     obtain ⟨⟨answer, outC⟩, mid4, hdisp, h⟩ := body_bind_ok h
     obtain ⟨u4, hu4⟩ := body_prefix _ _ hdisp
