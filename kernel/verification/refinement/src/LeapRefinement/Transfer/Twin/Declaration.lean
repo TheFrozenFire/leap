@@ -63,7 +63,8 @@ theorem declaration.Input.declare.closure.Insts.CoreOpsFunctionFnMutTupleShared0
   exact (body_lift_ok h).1
 
 /-- A returning pure run of `root_declaration`'s `call_mut` closure on a cursor of legal replies gives the
-source equation. The closure tests the argument in the captured environment's names arena. -/
+source equation. The closure tests whether the argument is a protected synthetic name in the captured
+environment via `synthetic.is_protected`. -/
 theorem
     declaration.Input.root_declaration.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0U32Bool.call_mut_src
     {c : declaration.Input.root_declaration.closure} {tupled_args : U32} {own : Option InputId}
