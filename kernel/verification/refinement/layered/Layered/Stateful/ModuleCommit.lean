@@ -7464,27 +7464,6 @@ private theorem commit_checkpoint_failed_twin {s0 sMid : parse.Input}
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
       exact ⟨⟨eFl, rfl⟩, rfl⟩
 
-private theorem encodeReads_of_prepublish {s : parse.Input} {k : Model.KM}
-    {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
-    (rep : RepMPrePublish s k M g ctr) : Leap.Host.Transfer.EncodeReads s := by
-  let terms := rep.packed.terms.phys.store.terms.store
-  exact {
-    packed := terms.packed.base
-    extra := terms.extra.base
-    levelArgs := terms.level_args.base
-    wideMasks := terms.wide_masks.base
-    nats := terms.nats.base
-    strs := terms.strs.base
-    levels := rep.packed.terms.phys.levels.mem.base
-    decls := fun fm found => (rep.packed.declsFlat.flatOK fm found).1
-    names := rep.packed.keys.keys.tables.1.base
-    nameMap := fun fm found => (rep.packed.nameMapFlat.flatOK fm found).1
-    nameKeys := rep.packed.keys.keys.tables.2.1.base
-    closures := rep.views.viewsBases.2
-    identities := rep.views.identitiesFlatOK
-    nativeIndicesNone := rep.views.nativeIndicesFlatNone
-    copyOfNone := rep.views.copyMapsUnpacked.2 }
-
 private theorem no_fixed_copy_at_publication
     {s s1 : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {v : Model.View} {M : Model.ModuleArg} {rows : parse.artifact.arena.Rows}
@@ -7590,6 +7569,41 @@ private theorem failed_outer_rollback
         rw [List.append_nil]; exact BodyRun.truncate hrb2Run)
   unfold parse.artifact.Input.rollback_module_artifact
   rw [hrb1Src, bind_ok]; exact hrb2Src
+
+private theorem encode_of_prepublish
+    {o : Option Leap.EndStatement.InputId}
+    {s : parse.Input} {k : Model.KM} {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
+    {rawMod : parse.artifact.Module} {rawProv : parse.artifact.manifest.Provenance}
+    {imports : parse.artifact.ResolvedImports}
+    {blocks : Slice (alloc.vec.Vec U32)}
+    {q : Leap.Host.Cursor Leap.Statement.pureSignature}
+    {rEnc : core.result.Result
+      (parse.artifact.Section × parse.artifact.arena.Rows ×
+        alloc.vec.Vec (Array Std.U8 32#usize × U32))
+      (error_ast.Error error.Diagnostic)}
+    (hrep : RepMPrePublish s k M g ctr)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hrun :
+      (Twin.Body.Kernel.parse.artifact.encode.i3339980759.LeapRefinement.Host.Twin.Bodies.L046_0
+        s rawMod rawProv imports blocks ()).eval
+      (Twin.Body.Kernel.parse.artifact.encode.i3339980759.LeapRefinement.Host.Twin.Bodies.L046_0
+        s rawMod rawProv imports blocks ()).entry q = .ok (rEnc, [])) :
+    parse.artifact.encode
+      parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher
+      s rawMod rawProv imports blocks () = .ok rEnc :=
+  let terms := hrep.packed.terms.phys.store.terms.store
+  Leap.Host.Transfer.parse.artifact.encode_src
+    terms.packed.base terms.extra.base terms.level_args.base
+    terms.wide_masks.base terms.nats.base terms.strs.base
+    hrep.packed.terms.phys.levels.mem.base
+    (fun fm found => (hrep.packed.declsFlat.flatOK fm found).1)
+    hrep.packed.keys.keys.tables.1.base
+    (fun fm found => (hrep.packed.nameMapFlat.flatOK fm found).1)
+    hrep.packed.keys.keys.tables.2.1.base
+    hrep.views.viewsBases.2 hrep.views.identitiesFlatOK
+    (fun _ found => by rw [hrep.views.nativeIndicesFlatNone] at found; cases found)
+    (fun _ found => by rw [hrep.views.copyMapsUnpacked.2] at found; cases found)
+    hq hrun
 
 /-- Writer lemma W (`commit_encodes`, `stateful-layer-m6.md` §5.2): simulates the generated
 `commit_module_artifact` body over `BodyRun` and `SimpleReplies` (`ensure_publishes`, owns-check,
@@ -7822,8 +7836,7 @@ theorem commit_encodes
               have hencSrc : parse.artifact.encode
                   parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher
                   s1 rawMod rawProv imports (alloc.vec.Vec.deref s.views.installed_blocks) () = .ok rEnc :=
-                Leap.Host.Transfer.parse.artifact.encode_src (encodeReads_of_prepublish hrep1)
-                  (SimpleReplies.allLegal hqEnc) (BodyRun.truncate hencRun)
+                encode_of_prepublish hrep1 (SimpleReplies.allLegal hqEnc) (BodyRun.truncate hencRun)
               cases rEnc with
               | Err errEnc =>
                 obtain ⟨⟨rRb, sFinal⟩, hrbRun, hfin⟩ := BodyRun.bind_lift hrun
