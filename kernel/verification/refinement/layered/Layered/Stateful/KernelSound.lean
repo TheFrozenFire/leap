@@ -21,6 +21,6 @@ theorem kernel_sound_assembled (b : BuildIdentity) (host : ExtractionAndHostPrem
     NonVacuous (Runs b) ∧ ∀ (tr : Transcript), Runs b tr → SoundTranscript tr := by
   refine ⟨non_vacuous_of_host host, ?_⟩
   rintro tr ⟨H, hH, r, -, hc, rfl⟩
-  exact pure_kernel_sound host.toStdLibraryLaws (kernel_refines_simple hH r hc)
+  exact pure_kernel_sound (kernel_refines_simple hH r hc)
 
 end Layered.Stateful

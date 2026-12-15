@@ -842,8 +842,9 @@ def SortUnstableByLaw : Prop :=
     out.val.Perm s.val ∧ out.val.Pairwise (fun a b => cmp a b ≠ .gt)
 
 /-- The standard-library and target laws (`ideas/kernel-end-statement.md` §5): the operational laws of
-the Rust standard library and the 64-bit target that the fixed Aeneas translation calls into. They name
-no build and no kernel; pure soundness (`pure_kernel_sound`) is proved under them.
+the Rust standard library and the 64-bit target that the fixed Aeneas translation calls into.
+Host non-vacuity uses the target size law, and mapped bootstrap uses library laws.
+The pure session soundness theorem takes a run of the simple generated session program.
 
 Every field is lawful against real Rust and contains **no** typing, `EnvWF`, or batch-validity
 premise. Pure deterministic stdlib externals are additionally linked as concrete Lean definitions
