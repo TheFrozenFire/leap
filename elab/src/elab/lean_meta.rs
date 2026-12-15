@@ -130,6 +130,8 @@ pub struct HostFns {
     realization_state: [u32; 4],
     never_extract_attr: u32,
     has_tag: u32,
+    string_to_name: u32,
+    language_set_option: u32,
     /// `Simp.preDefault`, whose closures carry the simprocs `Simp.mkMethods` runs.
     simp_pre_default: Option<lean_rt::typed::IrFn<lean_rt::overrides::SimpPreDefaultBoxed>>,
 }
@@ -315,6 +317,9 @@ pub struct MetaHost<C: Core> {
     forwarding_parser_entries: bool,
     /// Lake's module settings and raw import options, keyed by the resolved configuration.
     file_setup: Option<(String, Obj<lean_rt::views::LeapLakeSetup>)>,
+    /// Snapshot of `Lean.getOptionDecls` right after startup initializers (before any user module initializers run),
+    /// used to validate `-D` options with Lean 4.36 two-phase semantics (`Lean/Shell.lean:264-276`).
+    frontend_option_decls: Option<Obj<lean_rt::views::TreeImpl<lean_rt::views::Name, Any>>>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
     options_memo: FxHashMap<(Vec<(String, String)>, Vec<(String, String)>), Obj<lean_rt::views::Options>>,
     /// The environment's native library, when Lean code runs from native code (`native_mode`).
@@ -2028,6 +2033,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         lean_commands: 0,
         forwarding_parser_entries: false,
         file_setup: None,
+        frontend_option_decls: None,
         options_memo: FxHashMap::default(),
         native_lib: None,
         native_stale: Vec::new(),
@@ -2261,6 +2267,8 @@ impl<C: Core> Meta<C> {
             never_extract_attr: fun(&mut rt, "Lean.neverExtractAttr"),
            
             has_tag: fun(&mut rt, "Lean.TagAttribute.hasTag"),
+            string_to_name: fun(&mut rt, "String.toName"),
+            language_set_option: fun(&mut rt, "Lean.Language.Lean.setOption"),
             simp_pre_default: Some(rt.ir_fn().unwrap_or_else(|e| panic!("meta layer: {}", e.0))),
         };
         // The functions the host calls through `lean_rt::calls`, each as its stub passes it.
@@ -2326,6 +2334,9 @@ impl<C: Core> Meta<C> {
             io_value(&mut rt, out, "the import runtime").unwrap_or_else(|t| panic!("meta layer: {}", t.0));
         }
         log_meta("resolve_and_inits");
+        rt.host.frontend_option_decls = lean_rt::calls::get_option_decls(&mut rt, lean_rt::typed::Erased)
+            .ok()
+            .and_then(|out| out.into_result().ok());
         if file_build() {
             let attr = lean_rt::calls::macro_attribute(&mut rt).expect("the macro attribute");
             rt.host.macro_extension = Some(env::State::of(attr.borrow().ext().ext().to_env_extension().erase()));

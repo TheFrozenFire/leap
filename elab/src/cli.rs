@@ -2101,6 +2101,10 @@ fn build_standalone_file(
             precompile: false,
             warnings: Vec::new(),
             olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
         }],
         env: Vec::new(),
         natives: Vec::new(),
@@ -2108,6 +2112,8 @@ fn build_standalone_file(
         leap_only: cfg.no_olean,
         olean_only: cfg.olean_only,
         native_files: None,
+        more_global_server_args: Vec::new(),
+        root_server_options: None,
     };
     let plan_path = temp.path().join("plan.json");
     let json = serde_json::to_string(&plan).expect("serialize standalone plan");
@@ -2222,16 +2228,18 @@ fn run_leap_lean(workspace: &Path, workspace_explicit: bool, file: &str, cfg: Bu
                     .map(|m| m.name.clone())
             {
                 restrict_plan_to_module(&mut plan, &target_name);
+                let stripped_weak = plan.strip_target_weak_lean_args(&target_name);
                 log_progress(cfg, "Using cached workspace plan.");
-                return if ws.build(&plan, std::slice::from_ref(&target_name), cfg, true) { 1 } else { 0 };
+                return if ws.build(&plan, std::slice::from_ref(&target_name), cfg, !stripped_weak) { 1 } else { 0 };
             }
             // Resolve by the workspace-rebased lexical path so `LakeOptions` resolves default/non-default libraries,
             // nontrivial `srcDir`, and individual symlinked `.lean` files to their own lexical module.
             let file_spec = file_in_ws.display().to_string();
             match ws.try_plan_inner(std::slice::from_ref(&file_spec), cfg, &mut announced_resolving) {
-                Ok(plan) => {
+                Ok(mut plan) => {
                     let modules = plan_modules(&plan);
-                    return if ws.build(&plan, &modules, cfg, true) { 1 } else { 0 };
+                    let stripped_weak = modules.iter().fold(false, |acc, m| plan.strip_target_weak_lean_args(m) || acc);
+                    return if ws.build(&plan, &modules, cfg, !stripped_weak) { 1 } else { 0 };
                 }
                 Err(PlanError::UnknownTarget) => {
                     // Standalone scratch file (or file outside declared library roots): build against workspace imports below.
@@ -2273,6 +2281,10 @@ fn run_leap_lean(workspace: &Path, workspace_explicit: bool, file: &str, cfg: Bu
             precompile: false,
             warnings: Vec::new(),
             olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
         });
         return if ws.build(&plan, &[synth_name], cfg, false) { 1 } else { 0 };
     }
@@ -3007,10 +3019,11 @@ impl Workspace {
         run_plan.leap_only = cfg.no_olean;
         run_plan.olean_only = cfg.olean_only;
         run_plan.native_files = Some(native_files.to_vec());
+        let eligible: Vec<&crate::build::plan::Module> = modules.iter().copied().filter(|m| !m.skip_stock_olean).collect();
         let oleans = if cfg.no_olean {
             Default::default()
         } else {
-            self.stock_oleans(modules, cached)
+            self.stock_oleans(&eligible, cached)
         };
         if !oleans.is_empty() {
             // Each conversion is checked by leap's kernel and kept in the user's cache: the first build over existing
@@ -5941,7 +5954,6 @@ pub(crate) fn resolve_lsp_document_with_progress(
     };
 
     crate::build::lsp_env::lsp_phase("setup: workspace plan");
-    let settings_map = plan.settings();
     let plan_mod = plan
         .modules
         .iter()
@@ -5959,9 +5971,12 @@ pub(crate) fn resolve_lsp_document_with_progress(
         .map(|m| m.name.clone())
         .or(rel_mod)
         .unwrap_or_else(|| standalone_module_name(&file_path));
-    let module_settings = settings_map
-        .get(&module_name)
-        .map(|raw| raw.get().to_owned());
+    let module_settings = if plan_mod.is_some() {
+        plan.server_settings(&module_name)
+    } else {
+        plan.external_server_settings()
+    }
+    .map(|raw| raw.get().to_owned());
     let precompiled: Vec<String> = plan
         .modules
         .iter()
@@ -6818,6 +6833,10 @@ mod tests {
             precompile: false,
             warnings: Vec::new(),
             olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
         };
         let mut plan = super::Plan {
             root: Some("foo".into()),
@@ -6834,6 +6853,8 @@ mod tests {
             olean_only: false,
             custom_targets: Vec::new(),
             native_files: None,
+            more_global_server_args: Vec::new(),
+            root_server_options: None,
         };
         super::restrict_plan_to_module(&mut plan, "Foo.Basic");
         let names: Vec<&str> = plan.modules.iter().map(|m| m.name.as_str()).collect();
@@ -6867,6 +6888,8 @@ mod tests {
             olean_only: false,
             custom_targets: Vec::new(),
             native_files: None,
+            more_global_server_args: Vec::new(),
+            root_server_options: None,
         };
         assert_eq!(super::find_cached_exe_target(&plan, "cli-test"), Some(&exe));
         assert_eq!(super::find_cached_exe_target(&plan, "«cli-test»"), Some(&exe));
@@ -6891,6 +6914,10 @@ mod tests {
             precompile: false,
             warnings: Vec::new(),
             olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
         };
         super::write_kept_dependencies(&path, &[&dep]);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "Dep.Basic\n");
@@ -6956,6 +6983,10 @@ mod tests {
             precompile: false,
             warnings: Vec::new(),
             olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
         };
         let mk_entry = |name: &str, id: u8, path_dependent: bool| (
             name.to_string(),
