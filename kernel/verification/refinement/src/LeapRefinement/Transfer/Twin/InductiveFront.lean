@@ -695,12 +695,6 @@ theorem inductive.literal_has_occ_src {env1 : env.Environment} {literals : Slice
     inductive.literal_has_occ env1 literals names = ok r :=
   InductiveFront.literal_has_occ_src hmap hq h
 
-/-- The reads of `reject_nested_names`: the packed and extra arenas of the terms' scope, the name keys and the
-names. -/
-def NestedReadsOK (input : parse.Input) : Prop :=
-  ArenaWF input.t.scope.packed ∧ ArenaWF input.t.scope.extra ∧ ArenaWF input.env.name_keys ∧
-  ArenaWF input.env.names
-
 derive_transfer_source Leap.Host.Transfer.InductiveFront.reject_nested_names_loop_src
   from Leap.Host.Twin.Body.Kernel.inductive.reject_nested_names_loop
   with "1.0.0.0.0" "1.0.0.1.0" "1.1.3.0" "1.1.1.0"
@@ -732,18 +726,12 @@ theorem inductive.reject_nested_names_src {input : parse.Input} {nm e : U32}
     (h : (Leap.Host.Twin.Body.Kernel.inductive.reject_nested_names input nm e seen todo).eval
       (Leap.Host.Twin.Body.Kernel.inductive.reject_nested_names input nm e seen todo).entry q = ok (r, rest)) :
     inductive.reject_nested_names input nm e seen todo = ok r := by
-  have hn : NestedReadsOK input := ⟨hpacked, hextra, hkeys, hnames⟩
   rw [Leap.Host.Twin.Body.Kernel.inductive.reject_nested_names.eq_body] at h
   obtain ⟨t1, ht1, h⟩ := body_bind_lift_ok h
   obtain ⟨t2, ht2, h⟩ := body_bind_lift_ok h
   unfold inductive.reject_nested_names
   rw [ht1, bind_ok, ht2, bind_ok]
   exact inductive.reject_nested_names_loop_src hpacked hextra hkeys hnames hq h
-
-/-- The reads of `reject_block_nested_names`: those of `reject_nested_names` and the idle copy and minted views
-`reject_copy_name` reads. -/
-def BlockNestedReadsOK (input : parse.Input) : Prop :=
-  NestedReadsOK input ∧ input.views.minted.flat = none ∧ input.views.copy_of.flat = none
 
 /-- `reject_block_nested_names_loop` refuses a former or constructor named under `_nested`, a copy name, or a
 type mentioning a `_nested` constant; a legal twin run is the source's result. -/
@@ -756,14 +744,13 @@ theorem inductive.reject_block_nested_names_loop_src
     {seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {todo : alloc.vec.Vec U32} {own : Option InputId} {q rest : Cursor pureSignature}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hn : BlockNestedReadsOK input)
+    (packed : ArenaWF input.t.scope.packed) (extra : ArenaWF input.t.scope.extra)
+    (keys : ArenaWF input.env.name_keys) (names : ArenaWF input.env.names)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.inductive.reject_block_nested_names_loop iter input seen todo).eval
       (Leap.Host.Twin.Body.Kernel.inductive.reject_block_nested_names_loop iter input seen todo).entry q =
         ok (r, rest)) :
     inductive.reject_block_nested_names_loop iter input seen todo = ok r := by
-  obtain ⟨hnest, minted, copyOf⟩ := hn
-  obtain ⟨packed, extra, keys, names⟩ := id hnest
   rw [Leap.Host.Twin.Body.Kernel.inductive.reject_block_nested_names_loop.eq_body] at h
   refine (Body.mutual_spec
     (spec := fun (_ : Unit)
@@ -813,7 +800,7 @@ theorem inductive.reject_block_nested_names_loop_src
       exact done
     · replace hrun := (evalWith_dite_neg hr).symm.trans hrun
       obtain ⟨copy, mid2, copyRun, hrun⟩ := bind_body_ok hrun
-      have copyEq := parse.views.Input.reject_copy_name_src keys names minted copyOf hq1 copyRun
+      have copyEq := parse.views.Input.reject_copy_name_src keys.base names.base hq1 copyRun
       obtain ⟨pre2, hpre2⟩ := body_prefix _ _ copyRun
       have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hpre2 ▸ hq1)
       cases copy with
@@ -824,7 +811,7 @@ theorem inductive.reject_block_nested_names_loop_src
       | Ok u =>
         dsimp only at hrun
         obtain ⟨⟨r1, sn1, td1⟩, mid3, nestRun, hrun⟩ := bind_body_ok hrun
-        have nestEq := inductive.reject_nested_names_src hnest.1 hnest.2.1 hnest.2.2.1 hnest.2.2.2 hq2 nestRun
+        have nestEq := inductive.reject_nested_names_src packed extra keys names hq2 nestRun
         obtain ⟨pre3, hpre3⟩ := body_prefix _ _ nestRun
         have hq3 : AllReplies (LegalReply pureClosures own) mid3 := allReplies_suffix (hpre3 ▸ hq2)
         cases r1 with
@@ -841,7 +828,8 @@ theorem inductive.reject_block_nested_names_loop_src
 theorem inductive.reject_block_nested_names_src {input : parse.Input} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {own : Option InputId} {q rest : Cursor pureSignature}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hn : BlockNestedReadsOK input)
+    (hpacked : ArenaWF input.t.scope.packed) (hextra : ArenaWF input.t.scope.extra)
+    (hkeys : ArenaWF input.env.name_keys) (hnames : ArenaWF input.env.names)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.inductive.reject_block_nested_names input inds ctors).eval
       (Leap.Host.Twin.Body.Kernel.inductive.reject_block_nested_names input inds ctors).entry q = ok (r, rest)) :
@@ -855,7 +843,7 @@ theorem inductive.reject_block_nested_names_src {input : parse.Input} {inds : Sl
   obtain ⟨c, hc, h⟩ := body_bind_lift_ok h
   unfold inductive.reject_block_nested_names
   rw [hsn, bind_ok, hi, bind_ok, hm, bind_ok, hi1, bind_ok, hm1, bind_ok, hc, bind_ok]
-  exact inductive.reject_block_nested_names_loop_src hn hq h
+  exact inductive.reject_block_nested_names_loop_src hpacked hextra hkeys hnames hq h
 
 /-- The state of `uniform_loop`. -/
 abbrev UniformLoopState :=
@@ -1902,5 +1890,172 @@ theorem inductive.dependencies.check_src
     simp only [Aeneas.Std.uncurry_apply_pair]
     rw [hl8', bind_ok]
     exact (body_lift_ok h).1
+
+/-- A returning pure run of the `Gadgets.find` predicate closure on a cursor of legal replies gives the source
+equation. The closure resolves a name, reads its declaration and inspects the body node view. -/
+theorem
+    inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call_src
+    {c : inductive.Gadgets.find.closure} {tupled_args : Str × Bool} {r : Option U32}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    (hpacked : ArenaWF c.2.2.scope.packed) (hextra : ArenaWF c.2.2.scope.extra)
+    (hlevels : ArenaWF c.2.2.u.levels)
+    (hdecls : ∀ fm, (alloc.sync.Arc.deref c.1.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hnm : ∀ fm, (alloc.sync.Arc.deref c.1.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (hrun : (Leap.Host.Twin.Body.Kernel.inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call
+        c tupled_args).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call
+        c tupled_args).entry q = ok (r, rest)) :
+    inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call
+      c tupled_args = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call.eq_body] at hrun
+  unfold inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call
+  rcases c with ⟨ev, ctx, t⟩
+  rcases tupled_args with ⟨nm, bin⟩
+  dsimp! (config := {zeta := true, iota := true, proj := true}) only at hrun hpacked hextra hlevels hdecls hnm ⊢
+  obtain ⟨o, _, rRun, hrun⟩ := body_bind_ok hrun
+  have hnm' : ∀ m, env.Environment.impl.name_map ev = ok m → ∀ fm, m.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+    intro m hm; unfold env.Environment.impl.name_map at hm; cases Result.ok_injective hm; exact hnm
+  rw [synthetic.resolve_src hnm' hq rRun, bind_ok]
+  obtain ⟨_, pre0⟩ := body_prefix _ _ rRun
+  replace hq := allReplies_suffix (pre0 ▸ hq)
+  cases o with
+  | none => exact (body_lift_ok hrun).1
+  | some val =>
+    dsimp only at hrun ⊢
+    obtain ⟨m, hm, hrun⟩ := body_bind_lift_ok hrun
+    rw [hm, bind_ok]
+    obtain ⟨o1, _, gRun, hrun⟩ := body_bind_ok hrun
+    have hm' : env.Environment.impl.decls ev = ok m := hm
+    unfold env.Environment.impl.decls at hm'
+    cases Result.ok_injective hm'
+    rw [mapGet_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl hdecls hq gRun, bind_ok]
+    obtain ⟨_, pre1⟩ := body_prefix _ _ gRun
+    replace hq := allReplies_suffix (pre1 ▸ hq)
+    cases o1 with
+    | none => exact (body_lift_ok hrun).1
+    | some val1 =>
+      dsimp only at hrun ⊢
+      obtain ⟨d, hd, hrun⟩ := body_bind_lift_ok hrun
+      rw [hd, bind_ok]
+      generalize hk : d.kind = k at hrun ⊢
+      cases k with
+      | Definition value _ =>
+        dsimp only at hrun ⊢
+        obtain ⟨d1, hd1, hrun⟩ := body_bind_lift_ok hrun
+        cases Result.ok_injective (hd.symm.trans hd1)
+        rw [bind_ok]
+        by_cases hu : d.unsafe_ = true
+        · rw [ite_eq_left hu]; exact (body_lift_ok ((body_dite_pos hu).symm.trans hrun)).1
+        · rw [ite_eq_right hu]; replace hrun := (body_dite_neg hu).symm.trans hrun
+          obtain ⟨d2, hd2, hrun⟩ := body_bind_lift_ok hrun
+          cases Result.ok_injective (hd.symm.trans hd2)
+          rw [bind_ok]
+          by_cases hp : d.partial = true
+          · rw [ite_eq_left hp]; exact (body_lift_ok ((body_dite_pos hp).symm.trans hrun)).1
+          · rw [ite_eq_right hp]; replace hrun := (body_dite_neg hp).symm.trans hrun
+            obtain ⟨d3, hd3, hrun⟩ := body_bind_lift_ok hrun
+            cases Result.ok_injective (hd.symm.trans hd3)
+            rw [bind_ok]
+            by_cases hlen : d.params.len != 1#usize
+            · rw [ite_eq_left hlen]; exact (body_lift_ok ((body_dite_pos hlen).symm.trans hrun)).1
+            · rw [ite_eq_right hlen]; replace hrun := (body_dite_neg hlen).symm.trans hrun
+              obtain ⟨sc, hsc, hrun⟩ := body_bind_lift_ok hrun
+              change Result.ok t.scope = Result.ok sc at hsc; cases Result.ok_injective hsc
+              rw [show term.Terms.Insts.CoreOpsDerefDerefStorage.deref t = Result.ok t.scope from rfl, bind_ok]
+              obtain ⟨nv, _, vRun, hrun⟩ := body_bind_ok hrun
+              rw [scope_backend.Storage.view_node_src hpacked hextra hq vRun, bind_ok]
+              obtain ⟨_, pre2⟩ := body_prefix _ _ vRun
+              replace hq := allReplies_suffix (pre2 ▸ hq)
+              cases nv with
+              | Lam sort body =>
+                dsimp only at hrun ⊢
+                obtain ⟨sc1, hsc1, hrun⟩ := body_bind_lift_ok hrun
+                change Result.ok t.scope = Result.ok sc1 at hsc1; cases Result.ok_injective hsc1
+                rw [bind_ok]
+                obtain ⟨nv1, _, v1Run, hrun⟩ := body_bind_ok hrun
+                rw [scope_backend.Storage.view_node_src hpacked hextra hq v1Run, bind_ok]
+                obtain ⟨_, pre3⟩ := body_prefix _ _ v1Run
+                replace hq := allReplies_suffix (pre3 ▸ hq)
+                cases nv1 with
+                | «Sort» l =>
+                  dsimp only at hrun ⊢
+                  obtain ⟨i1, hi1, hrun⟩ := body_bind_lift_ok hrun
+                  rw [hi1, bind_ok]
+                  obtain ⟨u, _, uRun, hrun⟩ := body_bind_ok hrun
+                  erw [arena_index_transfer .Univ hlevels.base hq uRun, bind_ok]
+                  obtain ⟨_, pre4⟩ := body_prefix _ _ uRun
+                  replace hq := allReplies_suffix (pre4 ▸ hq)
+                  obtain ⟨b, hb, hrun⟩ := body_bind_lift_ok hrun
+                  rw [hd] at hb
+                  rw [hb, bind_ok]
+                  by_cases hb1 : b = true
+                  · rw [ite_eq_left hb1]; replace hrun := (body_dite_pos hb1).symm.trans hrun
+                    obtain ⟨s2, _, s2Run, hrun⟩ := body_bind_ok hrun
+                    have hs2 : (if bin = true then do
+                        let s3 ← Result.ok t.scope
+                        let nv2 ← scope_backend.Storage.view_node s3 body
+                        match nv2 with
+                        | scope_backend.NodeView.Lam _ b1 => Result.ok (Sum.inl b1)
+                        | _ => Result.ok (Sum.inr none)
+                      else Result.ok (Sum.inl body)) = Result.ok s2 := by
+                      by_cases hbin : bin = true
+                      · rw [ite_eq_left hbin]
+                        replace s2Run := (body_dite_pos hbin).symm.trans s2Run
+                        obtain ⟨s3, hs3, s2Run⟩ := body_bind_lift_ok s2Run
+                        change Result.ok t.scope = Result.ok s3 at hs3; cases Result.ok_injective hs3
+                        rw [bind_ok]
+                        obtain ⟨nv2, _, v2Run, s2Run⟩ := body_bind_ok s2Run
+                        rw [scope_backend.Storage.view_node_src hpacked hextra hq v2Run, bind_ok]
+                        exact (body_lift_ok s2Run).1
+                      · rw [ite_eq_right hbin]
+                        exact (body_lift_ok ((body_dite_neg hbin).symm.trans s2Run)).1
+                    erw [hs2, bind_ok]
+                    obtain ⟨_, pre5⟩ := body_prefix _ _ s2Run
+                    replace hq := allReplies_suffix (pre5 ▸ hq)
+                    cases s2 with
+                    | inr o2 => exact (body_lift_ok hrun).1
+                    | inl body1 =>
+                      dsimp only at hrun ⊢
+                      obtain ⟨first, hfirst, hrun⟩ := body_bind_lift_ok hrun
+                      rw [hfirst, bind_ok]
+                      obtain ⟨s3, hs3, hrun⟩ := body_bind_lift_ok hrun
+                      change Result.ok t.scope = Result.ok s3 at hs3; cases Result.ok_injective hs3
+                      rw [bind_ok]
+                      obtain ⟨nv2, _, v2Run, hrun⟩ := body_bind_ok hrun
+                      rw [scope_backend.Storage.view_node_src hpacked hextra hq v2Run, bind_ok]
+                      exact (body_lift_ok hrun).1
+                  · rw [ite_eq_right hb1]; exact (body_lift_ok ((body_dite_neg hb1).symm.trans hrun)).1
+                | _ => exact (body_lift_ok hrun).1
+              | _ => exact (body_lift_ok hrun).1
+      | _ => exact (body_lift_ok hrun).1
+
+/-- A returning pure run of `inductive::Gadgets::find` on a cursor of legal replies gives the source equation.
+It calls the predicate closure four times with the gadget names. -/
+theorem inductive.Gadgets.find_src {t : term.Terms} {env1 : env.Environment}
+    {context : synthetic.Context} {r : inductive.Gadgets}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    (hpacked : ArenaWF t.scope.packed) (hextra : ArenaWF t.scope.extra)
+    (hlevels : ArenaWF t.u.levels)
+    (hdecls : ∀ fm, (alloc.sync.Arc.deref env1.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hnm : ∀ fm, (alloc.sync.Arc.deref env1.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (hrun : (Leap.Host.Twin.Body.Kernel.inductive.Gadgets.find t env1 context).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.Gadgets.find t env1 context).entry q = ok (r, rest)) :
+    inductive.Gadgets.find t env1 context = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.Gadgets.find.eq_body] at hrun
+  unfold inductive.Gadgets.find
+  repeat' (
+    obtain ⟨_, _, cRun, hrun⟩ := body_bind_ok hrun
+    rw [inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call_src
+      hpacked hextra hlevels hdecls hnm hq cRun, bind_ok]
+    obtain ⟨_, pre⟩ := body_prefix _ _ cRun
+    replace hq := allReplies_suffix (pre ▸ hq))
+  exact (body_lift_ok hrun).1
 
 end Leap.Host.Transfer
