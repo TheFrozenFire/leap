@@ -4786,12 +4786,10 @@ mod tests {
 
     #[test]
     fn fork_async_reports_a_kernel_process_that_ended() {
-        // Locate the compiled `leap-elab` binary next to `target/<profile>/deps/<test-bin>`.
-        let bin = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent()?.parent().map(|d| d.join("leap-elab")))
-            .filter(|p| p.is_file());
-        let Some(bin) = bin else { return };
+        // The compiled `leap-elab` binary, in `target/<profile>/`, which holds the test binary at some depth.
+        let exe = std::env::current_exe().unwrap();
+        let bin = exe.ancestors().map(|d| d.join("leap-elab")).find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("no leap-elab binary above {}", exe.display()));
         let mut kernel = BuildKernel::start_bin(&bin).unwrap();
         kernel.publish_frozen().unwrap();
         let name = |n: &str| format!("leap-test-fork-{}-{n}", std::process::id());
