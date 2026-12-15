@@ -197,7 +197,7 @@ impl UserCache {
                 };
                 let resolved = match kind {
                     "cwd" => canon_ws?.join(raw_path),
-                    "source" => dir.join(raw_path),
+                    "source_rel" => dir.join(raw_path),
                     "parent_rel" => {
                         let rel = Path::new(raw_path);
                         let up = leading_parents(rel);
@@ -288,7 +288,7 @@ impl UserCache {
             } else if read.source_relative {
                 let clean_raw = normalize_source(&read.raw);
                 if let Ok(rel) = clean_raw.strip_prefix(dir) {
-                    ("source", rel.to_path_buf(), clean_raw)
+                    ("source_rel", rel.to_path_buf(), clean_raw)
                 } else {
                     let abs = normalize_source(&read.abs);
                     let rel = relative(dir, &abs);
