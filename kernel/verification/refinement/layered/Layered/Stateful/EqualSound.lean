@@ -1209,7 +1209,7 @@ theorem identical_type_sound_of_facts {s : parse.Input} {k : Model.K} {g : RepGh
             all_goals try (cases Result.ok_injective hcall; done)
             all_goals
               cases Result.ok_injective hcall
-              refine ⟨_, by rw [hid]; assumption, ?_, equal_guard (by assumption), equal_guard (by assumption),
+              refine ⟨_, by rwa [hid], ?_, equal_guard (by assumption), equal_guard (by assumption),
                 ?_, equal_guard (by assumption), ?_⟩
               · first | exact .inl rfl | exact .inr rfl
               · apply equal_vec_ne_false
