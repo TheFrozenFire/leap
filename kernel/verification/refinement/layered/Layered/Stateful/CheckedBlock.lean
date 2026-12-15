@@ -586,7 +586,7 @@ private theorem check_block_with_store_accepted_runs {s s' : parse.Input} {check
 
 /-- m3-inductive §1.8, §2.3: a generated `generate_nested` run (`.Generated`) on a legal cursor, from the block stage,
 keeps the neutral failed core and the packed storage on every result, cancellation included. On success it also keeps
-every lookup of the entry table and the bounds of the generated rows and levels. -/
+the cache track, every lookup of the entry table and a row for every former, and bounds the generated rows and levels. -/
 theorem generate_nested_run_frame {s₀ s s' : parse.Input} {checks checks' : nbe.Store} {g : RepGhost}
     {rows : List Model.Row} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {recnames : Slice U32}
@@ -604,6 +604,7 @@ theorem generate_nested_run_frame {s₀ s s' : parse.Input} {checks checks' : nb
       body.eval body.entry q = .ok ((r, s', checks'), rest)) :
     ArenasExtend s s' ∧ NeutralFailCore s₀ s' g rows ∧ BlockPackedFrame s₀ s' ∧
     (∀ recs rec refl nst res idx, r = .Ok (recs, rec, refl, nst, res, idx) →
+      CacheTracked s' ∧ (∀ ind ∈ inds.val, ∃ x, lookupDeclInMap s'.env.decls ind.d.«name» = .ok (some x)) ∧
       (∀ n d, g.rows n = some d → lookupDeclInMap s'.env.decls n = .ok (some d)) ∧
       (∀ d ∈ recs.val, DeclNamesIn (arenaLen s'.env.names) d ∧ DeclHandlesIn s'.t d) ∧
       res.val < arenaLen s'.t.u.levels ∧ ∀ lv ∈ idx.val, lv.val < arenaLen s'.t.u.levels) := by
@@ -903,7 +904,7 @@ private theorem check_block_with_store_run_frame {s taken checked : parse.Input}
   | Ok package =>
   obtain ⟨generated, recursive, reflexive, nested, result, idx⟩ := package
   dsimp only at hrun
-  obtain ⟨kept4, generatedBounds, resultBound, idxBound⟩ := accepted _ _ _ _ _ _ rfl
+  obtain ⟨track4, present4, kept4, generatedBounds, resultBound, idxBound⟩ := accepted _ _ _ _ _ _ rfl
   obtain ⟨_, store4, _⟩ := core4.table
   obtain ⟨iter, startIter, hrun⟩ := body_bind_lift_ok hrun
   unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter core.slice.Slice.iter at startIter
@@ -920,6 +921,7 @@ private theorem check_block_with_store_run_frame {s taken checked : parse.Input}
     (fun ind mem => fresh_names_extend (formers3 ind mem) stage3.store.keys ((wf3.1 ind mem).2.1.1) grow4)
     installSrc
   obtain ⟨_, store5, _⟩ := core5.table
+  have track5 := install_inductive_metadata_trackP cacheTracked_trackPred installSrc track4 present4
   have views5 : BlockViewReads input5 := by
     have same : input5.views = taken.views := core5.frame.1
     exact ⟨fun len => same ▸ entry.views.localMap len, fun current => same ▸ entry.views.closures current,
@@ -944,7 +946,7 @@ private theorem check_block_with_store_run_frame {s taken checked : parse.Input}
       obtain ⟨d, mem, rfl⟩ := made
       exact ((generatedBounds d mem).1.1).trans_le
         (arenaLen_le_of_extends store4.keys.tables.1 store5.keys.tables.1 grow5.2.2.2.2.1)
-  obtain ⟨-, -, core6, packed6⟩ := validate_all_neutral_frame core5 used5 validateSrc
+  obtain ⟨-, -, core6, packed6⟩ := validate_all_neutral_frame core5 track5 used5 validateSrc
   obtain ⟨mapped, q₁₁, map, hrun⟩ := body_bind_ok hrun
   obtain ⟨h, -⟩ := body_lift_ok hrun
   cases Result.ok_injective h

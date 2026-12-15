@@ -9201,13 +9201,212 @@ theorem install_inductive_metadata_frame {s s' : parse.Input} {rows : U32 → Op
     install_metadata_loop_phys recursive reflexive nested result _ s s' hcall rows hp
       (by simpa [sliceRest] using hinds) hres (by simpa [sliceRest] using hidx)
 
+private theorem validate_param_mem {s : Slice U32} {i : Usize} {x : U32}
+    (h : Slice.index_usize s i = Result.ok x) : x ∈ s.val := by
+  unfold Slice.index_usize at h
+  cases hg : s[i]? with
+  | none => rw [hg] at h; exact absurd h (by simp)
+  | some y =>
+    rw [hg] at h
+    cases Result.ok_injective h
+    exact List.mem_of_getElem? hg
+
+private theorem validate_someShape_names {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {d : env.Decl} {rows : U32 → Option env.Decl} {nm : Str} {p : Usize × builtins.Shape}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (phys : TermsPhysOK t) (names : TermNamesIn t ev.names) (envRows : EnvRows ev rows)
+    (envNames : EnvNamesIn rows (arenaLen ev.names)) (keys : NameKeysOK ev)
+    (context : ContextNamesIn ctx ev.names)
+    (params : ∀ p ∈ d.params.val, p.val < arenaLen ev.names)
+    (h : ValC.someShape t ev ctx d nm p = Result.ok (r, t')) : TermNamesIn t' ev.names := by
+  unfold ValC.someShape at h
+  rcases p with ⟨arity, shape2⟩
+  change (if (d.params.len != arity) = true then _ else _) = _ at h
+  split at h
+  · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h; obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h; obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact names
+  obtain ⟨s1, hs1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases s1 with
+  | inr p1 =>
+    have hErr : ∀ r1 t1', p1 = (r1, t1') → t1' = t := by
+      intro r1 t1' hEq
+      cases shape2 with
+      | Inductive np ni expected =>
+        dsimp only at hs1
+        split at hs1
+        · split at hs1
+          · iterate 5 obtain ⟨_, _, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
+            rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); rfl
+          split at hs1
+          · iterate 5 obtain ⟨_, _, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
+            rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); rfl
+          obtain ⟨_, _, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
+          obtain ⟨_, _, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
+          split at hs1
+          · iterate 5 obtain ⟨_, _, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
+            rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); rfl
+          obtain ⟨bAll, _, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
+          cases bAll with
+          | true => rw [ite_eq_left rfl] at hs1; rw [hEq] at hs1; cases Result.ok_injective hs1
+          | false =>
+            rw [ite_eq_right Bool.false_ne_true] at hs1
+            iterate 5 obtain ⟨_, _, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
+            rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); rfl
+        · iterate 5 obtain ⟨_, _, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
+          rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); rfl
+      | Constructor parent np nf =>
+        dsimp only at hs1
+        split at hs1
+        · iterate 5 obtain ⟨_, _, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
+          split at hs1
+          · iterate 5 obtain ⟨_, _, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
+            rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); rfl
+          split at hs1
+          · iterate 5 obtain ⟨_, _, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
+            rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); rfl
+          split at hs1
+          · iterate 5 obtain ⟨_, _, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
+            rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); rfl
+          · rw [hEq] at hs1; cases Result.ok_injective hs1
+        · iterate 5 obtain ⟨_, _, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
+          rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); rfl
+      | Axiom =>
+        dsimp only at hs1
+        split at hs1
+        · rw [hEq] at hs1; cases Result.ok_injective hs1
+        · iterate 5 obtain ⟨_, _, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
+          rw [hEq] at hs1; cases Sum.inr.inj (Result.ok_injective hs1); rfl
+    have same : p1.2 = t := hErr p1.1 p1.2 rfl
+    cases Result.ok_injective h
+    have same' : t' = t := same
+    rw [same']
+    exact names
+  | inl _ =>
+    obtain ⟨⟨t1, u⟩, ht1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    have level : TermsPhysOK t1 ∧ TermNamesIn t1 ev.names := by
+      split at ht1
+      · obtain ⟨param, indexed, ht1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht1
+        obtain ⟨⟨_, t2⟩, hlv, ht1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht1
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective ht1)
+        obtain ⟨phys', names', -⟩ := terms_level_phys_frame (u := .Param param) phys names
+          (params param (validate_param_mem indexed)) hlv
+        exact ⟨phys', names'⟩
+      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective ht1)
+        exact ⟨phys, names⟩
+    obtain ⟨⟨t2, _⟩, htake, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    unfold core.mem.take at htake
+    obtain ⟨_, _, htake⟩ := Leap.Refinement.Fixpoint.bind_eq_ok htake
+    obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective htake)
+    obtain ⟨st, fresh, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨ps, cloned, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    rw [vec_clone_ok (fun _ => rfl)] at cloned
+    cases Result.ok_injective cloned
+    obtain ⟨ck, hck, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨r1, ck1⟩, hsig, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨t3, _⟩, hparts, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    unfold check.Checker.into_parts nbe.Engine.into_parts at hparts
+    obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective hparts)
+    unfold check.Checker.new at hck
+    have physCk : EnginePhysOK rows ck.en :=
+      checker_with_safety_phys (context := ctx) level.1 level.2 envRows envNames keys context
+        (storePhysOK_default fresh) params hck
+    have sameEnv := (checker_with_safety_fields hck).2.1
+    have start : QuotBuild rows ck ck List.nil :=
+      ⟨physCk, Layered.Check.TermsPrefix.refl _, rfl, by simp [TermsBackingKept], fun _ hit => by cases hit⟩
+    unfold builtins.check_signature at hsig
+    obtain ⟨⟨rExp, ckExp⟩, hexp, hsig⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsig
+    obtain ⟨_, built⟩ := expected_type_build start hexp
+    have result : ck1 = ckExp := by
+      cases rExp with
+      | Err _ => exact (Prod.mk.inj (Result.ok_injective hsig)).2.symm
+      | Ok val =>
+        obtain ⟨b, _, hsig⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsig
+        cases b with
+        | true =>
+          rw [ite_eq_left rfl] at hsig
+          exact (Prod.mk.inj (Result.ok_injective hsig)).2.symm
+        | false =>
+          rw [ite_eq_right Bool.false_ne_true] at hsig
+          iterate 5 obtain ⟨_, _, hsig⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsig
+          exact (Prod.mk.inj (Result.ok_injective hsig)).2.symm
+    subst result
+    rw [← sameEnv, ← built.env]
+    exact built.phys.names.tNames
+
+/-- `builtins::validate` (`builtins.rs:68-137`) writes only the universe parameter it reads from the declaration and the
+canonical signature `expected_type` builds, out of sorts, locals, binders, applications and constants that
+`named_const` resolves to present rows. So on both verdicts every name handle of the returned terms is a name of the
+environment. -/
+theorem builtins_validate_names {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {d : env.Decl} {rows : U32 → Option env.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (phys : TermsPhysOK t) (names : TermNamesIn t ev.names) (envRows : EnvRows ev rows)
+    (envNames : EnvNamesIn rows (arenaLen ev.names)) (keys : NameKeysOK ev)
+    (context : ContextNamesIn ctx ev.names)
+    (params : ∀ p ∈ d.params.val, p.val < arenaLen ev.names)
+    (h : builtins.validate t ev ctx d = .ok (r, t')) : TermNamesIn t' ev.names := by
+  rw [ValC.split] at h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨quotient1, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨shape, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨s, hs, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases s with
+  | inr p =>
+    have same : p.2 = t := by
+      cases quotient1 with
+      | true => rw [ite_eq_left rfl] at hs; cases Result.ok_injective hs
+      | false =>
+        cases shape with
+        | none =>
+          simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hs
+          cases Sum.inr.inj (Result.ok_injective hs); rfl
+        | some sh =>
+          simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hs
+          cases Result.ok_injective hs
+    cases Result.ok_injective h
+    have same' : t' = t := same
+    rw [same']
+    exact names
+  | inl shape1 =>
+    cases hdu : d.unsafe_ with
+    | true =>
+      simp only [hdu, ↓reduceIte] at h
+      obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h; obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h; obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact names
+    | false =>
+    simp only [hdu, Bool.false_eq_true, ↓reduceIte] at h
+    cases hdp : d.partial with
+    | true =>
+      simp only [hdp, ↓reduceIte] at h
+      obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h; obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h; obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact names
+    | false =>
+    simp only [hdp, Bool.false_eq_true, ↓reduceIte] at h
+    cases shape1 with
+    | none =>
+      obtain ⟨b, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      cases b with
+      | true => rw [ite_eq_left rfl] at h; cases Result.ok_injective h; exact names
+      | false =>
+        rw [ite_eq_right Bool.false_ne_true] at h
+        obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact names
+    | some p =>
+      exact validate_someShape_names phys names envRows envNames keys context params h
+
 /-- S7.2 `validate_all` (`inductive.rs:1038-1055`): walks the dependencies of the type and rule right-hand sides of
 each used row and validates the row against the reserved signatures, keeping the environment, the neutral failed core
 and the packed storage on both verdicts. -/
 theorem validate_all_neutral_frame {s₀ s s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hcore : NeutralFailCore s₀ s g rows)
+    (hcore : NeutralFailCore s₀ s g rows) (htrack : CacheTracked s)
     (hused : ∀ n, (used.map.contents.lookup n).isSome → n.val < arenaLen s.env.names)
     (hcall : inductive.validate_all s used = .ok (r, s')) :
     ArenasExtend s s' ∧ s'.env = s.env ∧ NeutralFailCore s₀ s' g rows ∧ BlockPackedFrame s s' := by
