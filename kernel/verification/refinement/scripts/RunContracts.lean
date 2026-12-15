@@ -86,20 +86,139 @@ private partial def fromPremise (fuel : Nat) (premise : Expr) : MetaM (Array (Na
     unless unfolded.isAppOf ``And do return ← fromPremise (fuel - 1) unfolded
   return #[]
 
+private def indexedMembersCallback (family index : Expr) : MetaM (Array (Name × String)) := do
+  let some declName := family.constName? | return #[(``Lean.Name.anonymous, "indexed-unresolved")]
+  unless declName.toString.startsWith twinPrefix && declName.getString! == "members" do
+    return #[(declName, "indexed-unresolved")]
+  let some value := ((← getEnv).find? declName).bind ConstantInfo.value?
+    | return #[(declName, "indexed-unresolved")]
+  let members := familyMembers value
+  if members.isEmpty then return #[(declName, "indexed-unresolved")]
+  let value ← whnf (mkProj ``Fin 0 index)
+  if let some i ← getNatValue? value then
+    if let some member := members[i]? then
+      return #[(member, "indexed-callback")]
+    return #[(declName, "indexed-unresolved")]
+  return members.map (·, "indexed-callback")
+
+private partial def bodiesOfCallback (fuel : Nat) (body : Expr) : MetaM (Array (Name × String)) := do
+  if fuel == 0 then return #[]
+  let body := body.consumeMData.headBeta
+  if let .letE _ _ value body _ := body then
+    return ← bodiesOfCallback (fuel - 1) (body.instantiate1 value)
+  let head := body.getAppFn.constName?.getD .anonymous
+  let args := body.getAppArgs
+  if head.toString.startsWith twinPrefix then return #[(head, "callback")]
+  if head == `Leap.Host.Occurrence.Body.mutual && args.size == 7 then
+    return ← indexedMembersCallback args[4]! args[5]!
+  if head == `Leap.Host.Occurrence.MBody.ofBody then
+    return ← bodiesOfCallback (fuel - 1) body.appArg!
+  if head == `Leap.Host.Occurrence.Body.bind || head == `Leap.Host.Occurrence.MBody.bind then
+    return #[]
+  if let some next ← unfoldDefinition? body then
+    return ← bodiesOfCallback (fuel - 1) next
+  return #[]
+
+private partial def returningBodyCallback (fuel : Nat) (run : Expr) : MetaM (Array (Name × String)) := do
+  if fuel == 0 then return #[]
+  let run := run.consumeMData.headBeta
+  if let .letE _ _ value body _ := run then
+    return ← returningBodyCallback (fuel - 1) (body.instantiate1 value)
+  let head := run.getAppFn.constName?.getD .anonymous
+  let args := run.getAppArgs
+  let bodyPosition :=
+    if head == `Leap.Host.Occurrence.Body.eval then some 2
+    else if head == `Leap.Host.PureRun.bodyAt then some 1
+    else if head == `Leap.Host.Occurrence.MBody.evalWith then some 6
+    else none
+  if let some position := bodyPosition then
+    let some body := args[position]? | return #[]
+    return ← bodiesOfCallback 16 body
+  if head == `Aeneas.Std.bind || head == `Leap.Host.bindCore then return #[]
+  if let some next ← unfoldDefinition? run then
+    return ← returningBodyCallback (fuel - 1) next
+  return #[]
+
+private partial def scanRunsInCallback (fuel : Nat) (expr : Expr) : MetaM (Array (Name × String)) := do
+  if fuel == 0 then return #[]
+  let expr := expr.consumeMData.headBeta
+  if let .letE _ _ value body _ := expr then
+    return ← scanRunsInCallback (fuel - 1) (body.instantiate1 value)
+  if expr.isForall then
+    return ← forallTelescope expr fun args body => do
+      let mut out := #[]
+      for arg in args do
+        out := out ++ (← scanRunsInCallback (fuel - 1) (← inferType arg))
+      return out ++ (← scanRunsInCallback (fuel - 1) body)
+  if expr.isAppOfArity ``Exists 2 then
+    return ← lambdaTelescope (expr.getArg! 1) fun xs body => do
+      let mut out := #[]
+      for x in xs do
+        out := out ++ (← scanRunsInCallback (fuel - 1) (← inferType x))
+      return out ++ (← scanRunsInCallback (fuel - 1) body)
+  if expr.isAppOfArity ``And 2 then
+    return (← scanRunsInCallback (fuel - 1) (expr.getArg! 0)) ++
+      (← scanRunsInCallback (fuel - 1) (expr.getArg! 1))
+  if let some (_, lhs, rhs) := expr.eq? then
+    if rhs.isAppOf `Aeneas.Std.Result.ok then
+      return ← returningBodyCallback 16 lhs
+    if lhs.isAppOf `Aeneas.Std.Result.ok then
+      return ← returningBodyCallback 16 rhs
+    return #[]
+  if let some unfolded ← withTransparency .all (unfoldDefinition? expr) then
+    unless unfolded.isAppOf ``And do
+      return ← scanRunsInCallback (fuel - 1) unfolded
+  return #[]
+
+private partial def callbacksFromPremise (unfoldFuel : Nat) (inStruct : Bool) (premise : Expr) :
+    MetaM (Array (Name × String)) := do
+  let premise := premise.consumeMData.headBeta
+  if let .letE _ _ value body _ := premise then
+    return ← callbacksFromPremise unfoldFuel inStruct (body.instantiate1 value)
+  if premise.isForall then
+    return ← scanRunsInCallback 12 premise
+  if premise.isAppOfArity ``And 2 then
+    return (← callbacksFromPremise unfoldFuel inStruct (premise.getArg! 0)) ++
+      (← callbacksFromPremise unfoldFuel inStruct (premise.getArg! 1))
+  let fn := premise.getAppFn
+  if !inStruct && (← isProp premise) then
+    if let some fnName := fn.constName? then
+      let env ← getEnv
+      if isStructure env fnName && fnName != ``And && fnName != ``Exists && fnName != ``Prod then
+        let ctor := getStructureCtor env fnName
+        let args := premise.getAppArgs
+        if ctor.numParams ≤ args.size then
+          let ctorHead := mkAppN (mkConst ctor.name fn.constLevels!) (args.extract 0 ctor.numParams)
+          let ctorType ← inferType ctorHead
+          return ← forallTelescope ctorType fun fields _ => do
+            let mut out := #[]
+            for field in fields do
+              out := out ++ (← callbacksFromPremise unfoldFuel true (← inferType field))
+            return out
+  if unfoldFuel > 0 then
+    if let some unfolded ← withTransparency .all (unfoldDefinition? premise) then
+      if unfolded.isForall || unfolded.isAppOf ``And || unfolded.isLet then
+        return ← callbacksFromPremise (unfoldFuel - 1) inStruct unfolded
+      else if !inStruct then
+        return ← callbacksFromPremise (unfoldFuel - 1) inStruct unfolded
+  return #[]
+
 private def emitDeclaration (env : Environment) (declName : Name) : MetaM Unit := do
   let some info := env.find? declName
-    | logInfo m!"CONTRACT\t{(Json.arr #[.str declName.toString, .str "missing", .arr #[], .arr #[]]).compress}"
+    | logInfo m!"CONTRACT\t{(Json.arr #[.str declName.toString, .str "missing", .arr #[], .arr #[], .arr #[]]).compress}"
       return
   let .thmInfo thm := info
-    | logInfo m!"CONTRACT\t{(Json.arr #[.str declName.toString, .str "not-theorem", .arr #[], .arr #[]]).compress}"
+    | logInfo m!"CONTRACT\t{(Json.arr #[.str declName.toString, .str "not-theorem", .arr #[], .arr #[], .arr #[]]).compress}"
       return
   let axioms ← collectAxioms declName
-  let runs ← forallTelescope thm.type fun premises _ => do
+  let (runs, callbacks) ← forallTelescope thm.type fun premises _ => do
     let runs ← premises.mapM fun premise => do fromPremise 12 (← inferType premise)
-    return runs.flatten
+    let callbacks ← premises.mapM fun premise => do callbacksFromPremise 2 false (← inferType premise)
+    return (runs.flatten, callbacks.flatten)
   let runs := runs.map fun (body, mode) => Json.arr #[.str body.toString, .str mode]
+  let callbacks := callbacks.map fun (body, mode) => Json.arr #[.str body.toString, .str mode]
   let status := if axioms.contains `sorryAx then "open" else "checked"
-  logInfo m!"CONTRACT\t{(Json.arr #[.str declName.toString, .str status, toJson (axioms.map Name.toString), .arr runs]).compress}"
+  logInfo m!"CONTRACT\t{(Json.arr #[.str declName.toString, .str status, toJson (axioms.map Name.toString), .arr runs, .arr callbacks]).compress}"
 
 end RunContracts
 
