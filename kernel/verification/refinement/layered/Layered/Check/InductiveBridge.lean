@@ -5979,54 +5979,6 @@ private theorem rtd_free_node {nodes : Nat → Option expr_ast.Node} {e fv : U32
   match read with
   | .free node => node
 
-private theorem rtd_app_at {nodes : Nat → Option expr_ast.Node} {e f a : U32}
-    {r : RawTerm} (node : nodes e.val = some (.App f a)) (read : RawTermDenotes nodes e r) :
-    ∃ rf ra, r = .app rf ra ∧ RawTermDenotes nodes f rf ∧ RawTermDenotes nodes a ra := by
-  cases read with
-  | app hc hrf hra =>
-    rw [node] at hc
-    cases hc
-    exact ⟨_, _, rfl, hrf, hra⟩
-  | _ => simp_all only [Option.some.injEq, reduceCtorEq]
-
-private theorem rtd_lam_at {nodes : Nat → Option expr_ast.Node} {e t b : U32}
-    {r : RawTerm} (node : nodes e.val = some (.Lam t b)) (read : RawTermDenotes nodes e r) :
-    ∃ rt rb, r = .lam rt rb ∧ RawTermDenotes nodes t rt ∧ RawTermDenotes nodes b rb := by
-  cases read with
-  | lam hc hrt hrb =>
-    rw [node] at hc
-    cases hc
-    exact ⟨_, _, rfl, hrt, hrb⟩
-  | _ => simp_all only [Option.some.injEq, reduceCtorEq]
-
-private theorem rtd_letE_at {nodes : Nat → Option expr_ast.Node} {e t v b : U32}
-    {r : RawTerm} (node : nodes e.val = some (.Let t v b)) (read : RawTermDenotes nodes e r) :
-    ∃ rt rv rb, r = .letE rt rv rb ∧ RawTermDenotes nodes t rt ∧ RawTermDenotes nodes v rv ∧ RawTermDenotes nodes b rb := by
-  cases read with
-  | letE hc hrt hrv' hrb =>
-    rw [node] at hc
-    cases hc
-    exact ⟨_, _, _, rfl, hrt, hrv', hrb⟩
-  | _ => simp_all only [Option.some.injEq, reduceCtorEq]
-
-private theorem rtd_bound_at {nodes : Nat → Option expr_ast.Node} {e idx : U32}
-    {r : RawTerm} (node : nodes e.val = some (.Bound idx)) (read : RawTermDenotes nodes e r) :
-    r = .bound idx.val := by
-  cases read with
-  | bound hc =>
-    rw [node] at hc
-    cases hc
-    rfl
-  | _ => simp_all only [Option.some.injEq, reduceCtorEq]
-
-/-- A raw Π node's reading decomposes into its domain's and body's readings. -/
-theorem rawTermDenotes_pi_inv {nodes : Nat → Option expr_ast.Node} {e a b : U32} {r : RawTerm}
-    (hr : RawTermDenotes nodes e r) (hc : nodes e.val = some (.Pi a b)) :
-    ∃ ra rb, r = .pi ra rb ∧ RawTermDenotes nodes a ra ∧ RawTermDenotes nodes b rb := by
-  cases hr with
-  | pi hc' ha hb => rw [hc] at hc'; cases hc'; exact ⟨_, _, rfl, ha, hb⟩
-  | _ => rename_i hc'; rw [hc] at hc'; cases hc'
-
 private theorem rtd_free_at {nodes : Nat → Option expr_ast.Node} {e fv : U32}
     {r : RawTerm} (node : nodes e.val = some (.Free fv)) (read : RawTermDenotes nodes e r) :
     r = .free fv := by
@@ -6085,7 +6037,7 @@ private theorem substOneRead_app {ζ : Sigs} {E : Env ζ}
     SubstOneRead B nodes levels hnodup e_v r_v Ξ₁ φ₁ e (.app f' a') := by
   intro hpt n₂ m₂ Ξ₂ φ₂ σ σ_ctx v_d d r e2 hn hd hr hmb he2 hdv hpv hTyv hσlt hσeq hφ hComm hσWF hok₁ hok₂ ⟨T, hTy⟩
   change E[Ξ₁.toCtx] ⊢ Expr.app (f'.subst Ξ₁.letSubst) (a'.subst Ξ₁.letSubst) : T at hTy
-  obtain ⟨rf, ra, rawEq, hrf, hra⟩ := rtd_app_at hc hr
+  obtain ⟨rf, ra, rawEq, hrf, hra⟩ := rawTermDenotes_app_inv hc hr
   obtain ⟨hpf, hpa⟩ := exprProjTeleOK_app_inv hc hpt
   have bounds := Nat.max_le.mp (rawEq ▸ hmb : (RawTerm.app rf ra).maxBound ≤ d + 1)
   have substituted : RawTermDenotes nodes e2 (.app (rf.substOne r_v d) (ra.substOne r_v d)) :=
@@ -6144,7 +6096,7 @@ private theorem substOneRead_lam {ζ : Sigs} {E : Env ζ}
     SubstOneRead B nodes levels hnodup e_v r_v Ξ₁ φ₁ e (.lam t' b') := by
   intro hpt n₂ m₂ Ξ₂ φ₂ σ σ_ctx v_d d r e2 hn hd hr hmb he2 hdv hpv hTyv hσlt hσeq hφ hComm hσWF hok₁ hok₂ ⟨T, hTy⟩
   change E[Ξ₁.toCtx] ⊢ Expr.lam (t'.subst Ξ₁.letSubst) (b'.subst Ξ₁.letSubst.lift) : T at hTy
-  obtain ⟨rt, rb, rawEq, hrt, hrb⟩ := rtd_lam_at hc hr
+  obtain ⟨rt, rb, rawEq, hrt, hrb⟩ := rawTermDenotes_lam_inv hc hr
   obtain ⟨hpt', hpb⟩ := exprProjTeleOK_lam_inv hc hpt
   have bounds := Nat.max_le.mp (rawEq ▸ hmb : (RawTerm.lam rt rb).maxBound ≤ d + 1)
   have substituted : RawTermDenotes nodes e2 (.lam (rt.substOne r_v d) (rb.substOne r_v (d + 1))) :=
@@ -6283,7 +6235,7 @@ private theorem substOneRead_letE {ζ : Sigs} {E : Env ζ}
     SubstOneRead B nodes levels hnodup e_v r_v Ξ₁ φ₁ e (.letE t' v' b') := by
   intro hpt n₂ m₂ Ξ₂ φ₂ σ σ_ctx v_d d r e2 hn hd hr hmb he2 hdv hpv hTyv hσlt hσeq hφ hComm hσWF hok₁ hok₂ ⟨T, hTy⟩
   change E[Ξ₁.toCtx] ⊢ Expr.letE (t'.subst Ξ₁.letSubst) (v'.subst Ξ₁.letSubst) (b'.subst Ξ₁.letSubst.lift) : T at hTy
-  obtain ⟨rt, rv, rb, rawEq, hrt, hrv', hrb⟩ := rtd_letE_at hc hr
+  obtain ⟨rt, rv, rb, rawEq, hrt, hrv', hrb⟩ := rawTermDenotes_letE_inv hc hr
   obtain ⟨hpt', hpv', hpb⟩ := exprProjTeleOK_letE_inv hc hpt
   have bounds := (rawEq ▸ hmb : (RawTerm.letE rt rv rb).maxBound ≤ d + 1)
   have domainBound := (Nat.max_le.mp bounds).1
@@ -6339,7 +6291,7 @@ private theorem exprDenotes_substOne_raw_aux {ζ : Sigs} {E : Env ζ}
   induction hden with
   | @bound n₁ m₁ Ξ₁ φ₁ e idx hlt hc =>
     intro _ n₂ m₂ Ξ₂ φ₂ σ _ v_d d r e2 hn hd hr hmb he2 hdv hpv _ hσlt hσeq _ _ _ _ _ _
-    have rawEq := rtd_bound_at hc hr
+    have rawEq := rawTermDenotes_bound_inv hc hr
     have rawBound : (RawTerm.bound idx.val).maxBound ≤ d + 1 := rawEq ▸ hmb
     change idx.val + 1 ≤ d + 1 at rawBound
     have substituted : RawTermDenotes nodes e2 ((RawTerm.bound idx.val).substOne r_v d) :=
