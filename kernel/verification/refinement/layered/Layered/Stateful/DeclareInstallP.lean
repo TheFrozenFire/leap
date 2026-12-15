@@ -1448,7 +1448,6 @@ start_proof quotientCheckTypeFrame {rows : U32 → Option env.Decl}
     {ck out : check.Checker} {d : env.Decl} {kind : Str} {quot mk eq u v : U32} {r : QuotVerdict}
     (wf : EvalTransferWF ck.en) (ready : RecordedModeOK ck.en)
     (phys : EnginePhysOK rows ck.en) (replay : TermReplayOK ck.en.t)
-    (ty : d.ty.val < termLen ck.en.t.scope)
     (quotBound : quot.val < arenaLen ck.en.env.names) (mkBound : mk.val < arenaLen ck.en.env.names)
     (eqBound : kind = toStr "lift" → eq.val < arenaLen ck.en.env.names)
     (legal : AllReplies (LegalReply pureClosures owner) q)
@@ -1458,8 +1457,8 @@ start_proof quotientCheckTypeFrame {rows : U32 → Option env.Decl}
     EnginePhysOK rows out.en ∧ TermsPrefix ck.en.t out.en.t ∧ out.en.env = ck.en.env ∧
       TermsBackingKept ck.en.t out.en.t := by
   have startHints := replay.hints
-  have build : QuotBuild rows ck ck ([d.ty]) :=
-    ⟨phys, Layered.Check.TermsPrefix.refl _, rfl, by simp [TermsBackingKept], by simpa⟩
+  have build : QuotBuild rows ck ck ([]) :=
+    ⟨phys, Layered.Check.TermsPrefix.refl _, rfl, by simp [TermsBackingKept], by simp⟩
   rw [Twin.Body.Kernel.quotient.check_quotient_type.eq_body] at run
   frame_term term_node_flat_src, TermReplayOK.node_src, build.sort eq
   frame_term term_node_flat_src, TermReplayOK.node_src, build.sort eq
@@ -1751,7 +1750,6 @@ private theorem quotientPrimitiveTailFrame
     {d : env.Decl} {kind : Str} {quot mk u v : U32} {eq : Option U32} {r : QuotVerdict}
     {owner : Option InputId} {q rest : Cursor pureSignature}
     (hrep : Rep s k g ctr) (state : QuotTerms s t)
-    (ty : d.ty.val < termLen s.t.scope)
     (quotBound : quot.val < arenaLen s.env.names) (mkBound : mk.val < arenaLen s.env.names)
     (eqBound : ∀ e, eq = some e → e.val < arenaLen s.env.names)
     (paramsBound : ∀ p ∈ d.params.val, p.val < arenaLen s.env.names)
@@ -1789,10 +1787,6 @@ private theorem quotientPrimitiveTailFrame
   simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at finish
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
   have replay : TermReplayOK ck.en.t := ckTerms ▸ TermReplayOK.fromPhys phys
-  have tyIn : d.ty.val < termLen ck.en.t.scope := by
-    rw [ckTerms]
-    exact ty.trans_le (termLen_le_of_prefix hrep.2.2.1.core.terms.store.terms.store
-      state.terms.store.terms.store state.pref)
   have eqIn : kind = toStr "lift" → eqKey.val < arenaLen ck.en.env.names := by
     intro isLift
     rw [ckEnv]
@@ -1803,7 +1797,7 @@ private theorem quotientPrimitiveTailFrame
     | some e =>
       have same : eqKey = e := (Result.ok_injective optionAt).symm
       exact same ▸ eqBound e rfl
-  obtain ⟨checkedPhys, pref, keptEnv, backing⟩ := quotientCheckTypeFrame wf ready ckPhys replay tyIn
+  obtain ⟨checkedPhys, pref, keptEnv, backing⟩ := quotientCheckTypeFrame wf ready ckPhys replay
     (ckEnv ▸ quotBound) (ckEnv ▸ mkBound) eqIn legal' check
   refine ⟨rfl, state.advance checkedPhys.terms.terms ?_ (ckTerms ▸ pref) (ckTerms ▸ backing)⟩
   have named := checkedPhys.names.tNames
@@ -2216,7 +2210,7 @@ private theorem quotientPrimitiveRun {s s' : parse.Input} {k : Model.K} {g : Rep
         cases accepted
         exact .inl (compose _ _ (quotientPrimitiveTailAcceptedSrc (state.phys hrep) legal' tail))
       | Err err =>
-        exact .inr ⟨⟨err, rfl⟩, quotientPrimitiveTailFrame hrep state hdH.1.1 (quotientNameBound keys hquot)
+        exact .inr ⟨⟨err, rfl⟩, quotientPrimitiveTailFrame hrep state (quotientNameBound keys hquot)
           (quotientNameBound keys hmk) heq hdH.2.2.1 legal' tail⟩
   rcases replayed with source | ⟨⟨err, refusal⟩, shape, state⟩
   · obtain ⟨grow, envEq, accepted, refused⟩ :=

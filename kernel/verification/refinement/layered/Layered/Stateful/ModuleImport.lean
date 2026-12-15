@@ -8724,16 +8724,15 @@ local macro "quotient_binders " made:term : tactic => `(tactic| (
 
 private theorem quotientBuildReturned
     {rows : U32 → Option env.Decl} {tok : limits.CancelToken}
-    {start stage valid : check.Checker} {ty expected : U32} {roots : List U32} {checked : U32}
+    {start stage valid : check.Checker} {ty expected : U32} {roots : List U32}
     (returned : (valid, ty) = (stage, expected))
     (wf : EvalTransferWF valid.en) (ready : RecordedModeOK valid.en)
-    (built : QuotientReplayBuild rows (withTokenChecker tok start) (withTokenChecker tok valid) roots)
-    (known : checked ∈ roots) :
+    (built : QuotientReplayBuild rows (withTokenChecker tok start) (withTokenChecker tok valid) roots) :
     Result.ok (withTokenChecker tok valid, ty) = .ok (withTokenChecker tok stage, expected) ∧
       EvalTransferWF stage.en ∧ RecordedModeOK stage.en ∧
-      ∃ roots, QuotientReplayBuild rows (withTokenChecker tok start) (withTokenChecker tok stage) roots ∧ checked ∈ roots := by
+      ∃ roots, QuotientReplayBuild rows (withTokenChecker tok start) (withTokenChecker tok stage) roots := by
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj returned
-  exact ⟨rfl, wf, ready, roots, built, known⟩
+  exact ⟨rfl, wf, ready, roots, built⟩
 
 set_option hygiene false in
 local macro "quotient_finish_build_packed " made:term : tactic => `(tactic| (
@@ -8746,7 +8745,7 @@ local macro "quotient_finish_build_packed " made:term : tactic => `(tactic| (
     ⟨frame, built.layout.trans (replayBindLayout source), built.support.trans (bindSupport' source)⟩
   have returned : (stage₁, ty) = (stage, expected) :=
     Result.ok_injective (body_lift_ok finish).1
-  exact quotientBuildReturned returned stageWF (stageReady ready) built (by quotient_replay_mem)
+  exact quotientBuildReturned returned stageWF (stageReady ready) built
 ))
 
 private theorem quotientBindAcceptingPostFrame {α β : Type} {x : Result α} {f : α → Result β} {a : α} {b : β}
@@ -8814,13 +8813,13 @@ private noncomputable def quotientIndExpectedBody
 private theorem quotientLiftExpectedTailPacked
     {owner : Option InputId} {q rest : Cursor pureSignature}
     {rows : U32 → Option env.Decl} {start current stage : check.Checker} {roots : List U32}
-    {alpha rel a qTy b v key expected checked : U32}
+    {alpha rel a qTy b v key expected : U32}
     {beta f h : U32}
     (tok : limits.CancelToken)
     (wf : EvalTransferWF current.en) (ready : RecordedModeOK current.en)
     (built : QuotientReplayBuild rows (withTokenChecker tok start) (withTokenChecker tok current) roots)
     (alphaAt : alpha ∈ roots) (relAt : rel ∈ roots) (aAt : a ∈ roots)
-    (qAt : qTy ∈ roots) (bAt : b ∈ roots) (checkedAt : checked ∈ roots)
+    (qAt : qTy ∈ roots) (bAt : b ∈ roots)
     (keyBound : key.val < arenaLen start.en.env.names)
     (betaAt : beta ∈ roots) (fAt : f ∈ roots) (hAt : h ∈ roots)
     (legal : AllReplies (LegalReply pureClosures owner) q)
@@ -8828,7 +8827,7 @@ private theorem quotientLiftExpectedTailPacked
       body.eval body.entry q = .ok ((stage, expected), rest)) :
     quotientLiftExpectedTail (withTokenChecker tok current) alpha rel a b qTy v key beta f h = .ok (withTokenChecker tok stage, expected) ∧
       EvalTransferWF stage.en ∧ RecordedModeOK stage.en ∧
-      ∃ roots, QuotientReplayBuild rows (withTokenChecker tok start) (withTokenChecker tok stage) roots ∧ checked ∈ roots := by
+      ∃ roots, QuotientReplayBuild rows (withTokenChecker tok start) (withTokenChecker tok stage) roots := by
   dsimp only at run
   unfold quotientLiftExpectedTailBody at run
   unfold quotientLiftExpectedTail
@@ -8850,19 +8849,19 @@ private theorem quotientLiftExpectedTailPacked
 private theorem quotientLiftExpectedPacked
     {owner : Option InputId} {q rest : Cursor pureSignature}
     {rows : U32 → Option env.Decl} {start current stage : check.Checker} {roots : List U32}
-    {alpha rel a qTy b v key expected checked : U32}
+    {alpha rel a qTy b v key expected : U32}
     (tok : limits.CancelToken)
     (wf : EvalTransferWF current.en) (ready : RecordedModeOK current.en)
     (built : QuotientReplayBuild rows (withTokenChecker tok start) (withTokenChecker tok current) roots)
     (alphaAt : alpha ∈ roots) (relAt : rel ∈ roots) (aAt : a ∈ roots)
-    (qAt : qTy ∈ roots) (bAt : b ∈ roots) (checkedAt : checked ∈ roots)
+    (qAt : qTy ∈ roots) (bAt : b ∈ roots)
     (keyBound : key.val < arenaLen start.en.env.names)
     (legal : AllReplies (LegalReply pureClosures owner) q)
     (run : let body := quotientLiftExpectedBody current alpha rel a b qTy v key
       body.eval body.entry q = .ok ((stage, expected), rest)) :
     quotientLiftExpected (withTokenChecker tok current) alpha rel a b qTy v key = .ok (withTokenChecker tok stage, expected) ∧
       EvalTransferWF stage.en ∧ RecordedModeOK stage.en ∧
-      ∃ roots, QuotientReplayBuild rows (withTokenChecker tok start) (withTokenChecker tok stage) roots ∧ checked ∈ roots := by
+      ∃ roots, QuotientReplayBuild rows (withTokenChecker tok start) (withTokenChecker tok stage) roots := by
   dsimp only at run
   unfold quotientLiftExpectedBody at run
   unfold quotientLiftExpected
@@ -8878,27 +8877,27 @@ private theorem quotientLiftExpectedPacked
   quotient_checker_build checker_local_flat_sim_gen, QuotBuild.local_ built.phys (by quotient_replay_mem), replayLocalLayout, localSupport'
   let h := result
   exact quotientLiftExpectedTailPacked (beta := beta) (f := f) (h := h)
-    tok wf ready built (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem)
+    tok wf ready built (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem)
     keyBound (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem) legal run
 
 -- Replay each expected-type construction on its own consumed replies.
 private theorem quotientIndExpectedTailPacked
     {owner : Option InputId} {q rest : Cursor pureSignature}
     {rows : U32 → Option env.Decl} {start current stage : check.Checker} {roots : List U32}
-    {alpha rel a qTy expected checked : U32}
+    {alpha rel a qTy expected : U32}
     {beta ctorApplied : U32}
     (tok : limits.CancelToken)
     (wf : EvalTransferWF current.en) (ready : RecordedModeOK current.en)
     (built : QuotientReplayBuild rows (withTokenChecker tok start) (withTokenChecker tok current) roots)
     (alphaAt : alpha ∈ roots) (relAt : rel ∈ roots) (aAt : a ∈ roots)
-    (qAt : qTy ∈ roots) (checkedAt : checked ∈ roots)
+    (qAt : qTy ∈ roots)
     (betaAt : beta ∈ roots)
     (legal : AllReplies (LegalReply pureClosures owner) q)
     (run : let body := quotientIndExpectedTailBody current alpha rel a qTy beta ctorApplied
       body.eval body.entry q = .ok ((stage, expected), rest)) :
     quotientIndExpectedTail (withTokenChecker tok current) alpha rel a qTy beta ctorApplied = .ok (withTokenChecker tok stage, expected) ∧
       EvalTransferWF stage.en ∧ RecordedModeOK stage.en ∧
-      ∃ roots, QuotientReplayBuild rows (withTokenChecker tok start) (withTokenChecker tok stage) roots ∧ checked ∈ roots := by
+      ∃ roots, QuotientReplayBuild rows (withTokenChecker tok start) (withTokenChecker tok stage) roots := by
   dsimp only at run
   unfold quotientIndExpectedTailBody at run
   unfold quotientIndExpectedTail
@@ -8915,19 +8914,19 @@ private theorem quotientIndExpectedTailPacked
 private theorem quotientIndExpectedPacked
     {owner : Option InputId} {q rest : Cursor pureSignature}
     {rows : U32 → Option env.Decl} {start current stage : check.Checker} {roots : List U32}
-    {alpha rel a qTy prop u key expected checked : U32} {kind : Str}
+    {alpha rel a qTy prop u key expected : U32} {kind : Str}
     (tok : limits.CancelToken)
     (wf : EvalTransferWF current.en) (ready : RecordedModeOK current.en)
     (built : QuotientReplayBuild rows (withTokenChecker tok start) (withTokenChecker tok current) roots)
     (alphaAt : alpha ∈ roots) (relAt : rel ∈ roots) (aAt : a ∈ roots)
-    (qAt : qTy ∈ roots) (propAt : prop ∈ roots) (checkedAt : checked ∈ roots)
+    (qAt : qTy ∈ roots) (propAt : prop ∈ roots)
     (keyBound : key.val < arenaLen start.en.env.names)
     (legal : AllReplies (LegalReply pureClosures owner) q)
     (run : let body := quotientIndExpectedBody current kind alpha rel a qTy prop u key
       body.eval body.entry q = .ok ((stage, expected), rest)) :
     quotientIndExpected (withTokenChecker tok current) kind alpha rel a qTy prop u key = .ok (withTokenChecker tok stage, expected) ∧
       EvalTransferWF stage.en ∧ RecordedModeOK stage.en ∧
-      ∃ roots, QuotientReplayBuild rows (withTokenChecker tok start) (withTokenChecker tok stage) roots ∧ checked ∈ roots := by
+      ∃ roots, QuotientReplayBuild rows (withTokenChecker tok start) (withTokenChecker tok stage) roots := by
   dsimp only at run
   unfold quotientIndExpectedBody at run
   unfold quotientIndExpected
@@ -8947,7 +8946,7 @@ private theorem quotientIndExpectedPacked
   let ctorApplied := result
   exact quotientIndExpectedTailPacked (beta := beta) (ctorApplied := ctorApplied)
     (current := { afterBeta with en := { afterBeta.en with t := state } })
-    tok wf ready built (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem)
+    tok wf ready built (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem)
     (by quotient_replay_mem) legal run
 
 private noncomputable def quotientTypeVerdict (stage : check.Checker) (ty expected : U32) :
@@ -9084,11 +9083,11 @@ private noncomputable def quotientExpectedBranchBody (ck : check.Checker) (kind 
 private theorem quotient_expected_branch_packed
     {owner : Option InputId} {q rest : Cursor pureSignature}
     {rows : U32 → Option env.Decl} {start current stage : check.Checker} {roots : List U32}
-    {alpha rel a b qTy prop sortU u v mk eq expected checked : U32} {kind : Str} {isType : Bool}
+    {alpha rel a b qTy prop sortU u v mk eq expected : U32} {kind : Str} {isType : Bool}
     (tok : limits.CancelToken) (wf : EvalTransferWF current.en) (ready : RecordedModeOK current.en)
     (built : QuotientReplayBuild rows (withTokenChecker tok start) (withTokenChecker tok current) roots)
     (alphaAt : alpha ∈ roots) (relAt : rel ∈ roots) (aAt : a ∈ roots) (bAt : b ∈ roots)
-    (qAt : qTy ∈ roots) (propAt : prop ∈ roots) (sortAt : sortU ∈ roots) (checkedAt : checked ∈ roots)
+    (qAt : qTy ∈ roots) (propAt : prop ∈ roots) (sortAt : sortU ∈ roots)
     (mkBound : mk.val < arenaLen start.en.env.names) (eqBound : eq.val < arenaLen start.en.env.names)
     (legal : AllReplies (LegalReply pureClosures owner) q)
     (build : (quotientExpectedBranchBody current kind isType alpha rel a b qTy prop sortU u v mk eq).eval
@@ -9096,7 +9095,7 @@ private theorem quotient_expected_branch_packed
         .ok ((stage, expected), rest)) :
     quotientExpectedBranch (withTokenChecker tok current) kind isType alpha rel a b qTy prop sortU u v mk eq =
       .ok (withTokenChecker tok stage, expected) ∧ EvalTransferWF stage.en ∧ RecordedModeOK stage.en ∧
-        ∃ roots, QuotientReplayBuild rows (withTokenChecker tok start) (withTokenChecker tok stage) roots ∧ checked ∈ roots := by
+        ∃ roots, QuotientReplayBuild rows (withTokenChecker tok start) (withTokenChecker tok stage) roots := by
   unfold quotientExpectedBranchBody at build
   unfold quotientExpectedBranch
   by_cases typeKind : isType = true
@@ -9122,10 +9121,10 @@ private theorem quotient_expected_branch_packed
       by_cases liftKind : isLift = true
       · rw [ite_eq_left liftKind]
         replace run := (body_dite_pos liftKind).symm.trans run
-        exact quotientLiftExpectedPacked tok wf ready built alphaAt relAt aAt qAt bAt checkedAt eqBound legal run
+        exact quotientLiftExpectedPacked tok wf ready built alphaAt relAt aAt qAt bAt eqBound legal run
       · rw [ite_eq_right liftKind]
         replace run := (body_dite_neg liftKind).symm.trans run
-        exact quotientIndExpectedPacked tok wf ready built alphaAt relAt aAt qAt propAt checkedAt mkBound legal run
+        exact quotientIndExpectedPacked tok wf ready built alphaAt relAt aAt qAt propAt mkBound legal run
 
 private noncomputable def quotientCheckTypeBody (ck : check.Checker) (d : env.Decl) (kind : Str)
     (quot mk eq u v : U32) : Body pureSignature (BlockVerdict × check.Checker) :=
@@ -9184,7 +9183,6 @@ private theorem quotientCheckTypeRunPacked
     (tok : limits.CancelToken) (packed : RepPacked input rows)
     (phys : EnginePhysOK rows (withTokenChecker tok ck).en)
     (startTerms : ck.en.t = input.t) (startEnv : ck.en.env = input.env)
-    (typeBound : d.ty.val < termLen ck.en.t.scope)
     (quotBound : quot.val < arenaLen ck.en.env.names) (mkBound : mk.val < arenaLen ck.en.env.names)
     (eqBound : eqName.val < arenaLen ck.en.env.names)
     (wf : EvalTransferWF ck.en) (ready : RecordedModeOK ck.en)
@@ -9196,9 +9194,9 @@ private theorem quotientCheckTypeRunPacked
       .ok (status, withTokenChecker tok out)) ∧
     ArenasExtend input { input with t := out.en.t } ∧ RepPacked { input with t := out.en.t } rows ∧
       ReplayTermBacking input.t out.en.t := by
-  have built : QuotientReplayBuild rows (withTokenChecker tok ck) (withTokenChecker tok ck) ([d.ty]) :=
+  have built : QuotientReplayBuild rows (withTokenChecker tok ck) (withTokenChecker tok ck) ([]) :=
     ⟨QuotBuild.mk phys (Layered.Check.TermsPrefix.refl _) rfl
-      (by simp [TermsBackingKept]) (by simpa), .refl _, .refl _⟩
+      (by simp [TermsBackingKept]) (by simp), .refl _, .refl _⟩
   rw [quotient_check_type_body_eq] at run
   unfold quotientCheckTypeBody at run
   rw [quotient_check_type_source_eq]
@@ -9234,19 +9232,18 @@ private theorem quotientCheckTypeRunPacked
   have checkLegal := quotientSourceRest legal build
   refine quotientBindAcceptingPostFrame (a := (withTokenChecker tok stage, expected))
     (P := EvalTransferWF stage.en ∧ RecordedModeOK stage.en ∧
-      ∃ roots, QuotientReplayBuild rows (withTokenChecker tok ck) (withTokenChecker tok stage) roots ∧
-        d.ty ∈ roots) ?_ ?_
+      ∃ roots, QuotientReplayBuild rows (withTokenChecker tok ck) (withTokenChecker tok stage) roots) ?_ ?_
   · change (quotientExpectedBranchBody current kind isType alpha rel a b qTy prop sortU u v mk eqName).eval
       (quotientExpectedBranchBody current kind isType alpha rel a b qTy prop sortU u v mk eqName).entry _ =
         .ok ((stage, expected), _) at build
     exact quotient_expected_branch_packed (start := ck) (current := current) (stage := stage)
       (alpha := alpha) (rel := rel) (a := a) (b := b) (qTy := qTy) (prop := prop) (sortU := sortU)
-      (u := u) (v := v) (mk := mk) (eq := eqName) (checked := d.ty) (expected := expected)
+      (u := u) (v := v) (mk := mk) (eq := eqName) (expected := expected)
       (kind := kind) (isType := isType) tok wf ready built
       (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem)
-      (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem)
+      (by quotient_replay_mem) (by quotient_replay_mem) (by quotient_replay_mem)
       mkBound eqBound legal build
-  · intro ⟨stageWF, stageReady, roots, built, _⟩
+  · intro ⟨stageWF, stageReady, roots, built⟩
     simp only [Aeneas.Std.uncurry_apply_pair]
     exact quotient_type_verdict_packed tok packed startTerms startEnv stageWF stageReady
       built checkLegal run
@@ -9357,7 +9354,7 @@ private theorem quotientPrimitiveTailRunPacked
     | none => exact rep.keys.keys.tables.1.some_lt rep.keys.keys.tables.2.2.2.2.1
     | some key => exact eqBound key rfl
   obtain ⟨typeAt, growth, after, backing⟩ := quotientCheckTypeRunPacked ck₀.en.budget.cancel rep phys termsAt envAt
-    (termsAt.symm ▸ decl.handles.1) (envAt.symm ▸ quotBound) (envAt.symm ▸ mkBound)
+    (envAt.symm ▸ quotBound) (envAt.symm ▸ mkBound)
     (envAt.symm ▸ selected) wf ready legal' check
   refine ⟨fun accepted => ?_, growth, after, backing, rfl⟩
   rw [sourceEq, typeAt accepted, bind_ok]
