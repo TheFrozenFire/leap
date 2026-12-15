@@ -740,11 +740,19 @@ fn lake_options_reads_cached_script_named_update() {
         assert!(parsed.get("TestLib").is_some(), "{label}: missing TestLib in {parsed}");
     };
     run_once("cold (writes lakefile.olean)");
-    let has_olean = std::fs::read_dir(workspace.join(".lake/config"))
+    assert!(
+        !workspace.join(".lake/config").exists(),
+        "cold lake-options run must not create or touch stock .lake/config",
+    );
+    let has_olean = std::fs::read_dir(workspace.join(".lake/leap/config"))
         .into_iter().flatten().flatten()
         .any(|e| e.path().join("lakefile.olean").is_file());
-    assert!(has_olean, "expected cold lake-options run to write a cached lakefile.olean");
+    assert!(has_olean, "expected cold lake-options run to write a cached lakefile.olean under .lake/leap/config");
     run_once("warm (reads cached lakefile.olean)");
+    assert!(
+        !workspace.join(".lake/config").exists(),
+        "warm lake-options run must not create or touch stock .lake/config",
+    );
 }
 
 #[test]
