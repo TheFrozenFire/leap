@@ -5329,6 +5329,51 @@ private theorem l014_cancel_make_local_step (own : Option InputId)
         intro used cut polled
         exact False.elim ((allFalsePolls_iff_not_hasTruePoll _).mp (post.false_of_success cut rfl) polled)
 
+private theorem l014_cancel_congruent_step_loop_step (own : Option InputId)
+    (x : In Engine.congruent_step_loop.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.congruent_step_loop.index x)
+      (members Engine.congruent_step_loop.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  rcases x with ⟨iter, en, tail⟩
+  intro legal ready
+  change en.aborted = false at ready
+  rw [show members Engine.congruent_step_loop.index = Engine.congruent_step_loop.member from
+    member_eq% Engine.congruent_step_loop.index] at run
+  unfold Engine.congruent_step_loop.member at run
+  obtain ⟨⟨item, _⟩, _, run⟩ := bind_lift_ok run
+  cases item with
+  | none =>
+    obtain ⟨ret, stop⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective ret
+    exact .noReads (fun _ => ready) stop.symm
+  | some _ =>
+    iterate 4 obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨⟨r, next, budget⟩, mid, step, run⟩ := bind_call_ok run
+    have post : CancelMemberPost (cancelExit (resultFailed r) next) q mid :=
+      (ih _ _ _ _ _ step).2 legal ready
+    obtain ⟨s, branch, run⟩ := bind_lift_ok run
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective branch
+      obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+      cases Result.ok_injective ret
+      exact post
+    | Ok val =>
+      cases val with
+      | true =>
+        cases Result.ok_injective branch
+        obtain ⟨_, cut⟩ := consumed _ _ _ _ _ step
+        have child := ih _ _ _ _ _ (MBody.evalWith_call_ok run)
+        exact cancel_compose_after_false cut (post.false_of_success cut rfl) child.1
+          (child.2 (allReplies_suffix (cut ▸ legal)) (post.1 rfl))
+      | false =>
+        cases Result.ok_injective branch
+        obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+        cases Result.ok_injective ret
+        exact post
+
 private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x : In i) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
   by_cases member : i = Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index
@@ -5472,6 +5517,9 @@ private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x
   by_cases member : i = Engine.make_local.index
   · subst i
     exact l014_cancel_make_local_step own x
+  by_cases member : i = Engine.congruent_step_loop.index
+  · subst i
+    exact l014_cancel_congruent_step_loop_step own x
   by_cases member : i = Engine.eval_under_args.index
   · subst i
     exact l014_cancel_eval_under_args_step own x
