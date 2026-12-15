@@ -46,8 +46,22 @@ def check(record, data, binaries):
         require(checksum(native / f"{name}.jsonl") == lib["recordsSha256"], f"native descriptors differ: {name}")
     operations = {s["callee"] for s in sites["typedKernelSites"]}
     operations.update(s["callee"] for s in sites["monoBoundary"] if s["callee"].startswith("leap_kernel["))
-    root_modes = set(sites["rootModes"])
-    mode_summary = sites["modeSummary"]
+    root_modes_list = sites.get("rootModes")
+    require(isinstance(root_modes_list, list) and all(isinstance(m, str) for m in root_modes_list)
+            and root_modes_list == sorted(set(root_modes_list)),
+            "rootModes must be a sorted unique list of mode names")
+    root_modes = set(root_modes_list)
+    cli_dispatchers = {"leap", "lake", "lean"}
+    run_program = 'Some("run-program")'
+    require((cli_dispatchers | {run_program}).issubset(root_modes),
+            "rootModes missing required CLI dispatchers or run-program mode")
+    internal_modes = root_modes - cli_dispatchers
+    require(bool(internal_modes - {run_program}), "rootModes missing internal modes")
+    expected_roots_by_consumer = {
+        "cli": sorted(cli_dispatchers | {run_program}),
+        "elaborator-worker": sorted(internal_modes | {run_program}),
+    }
+    mode_summary = sites.get("modeSummary")
     require(isinstance(mode_summary, dict) and set(mode_summary) == root_modes,
             "modeSummary keys differ from rootModes")
     for mode_name, info in mode_summary.items():
@@ -58,6 +72,7 @@ def check(record, data, binaries):
             and type(info.get("withoutCandidates")) is int
             and 0 <= info["withoutCandidates"] <= info["indirectSites"]
             and isinstance(info.get("processHandoffs"), list)
+            and all(isinstance(h, str) for h in info["processHandoffs"])
             and info["processHandoffs"] == sorted(set(info["processHandoffs"]))
             and set(info["processHandoffs"]).issubset(root_modes),
             f"invalid modeSummary entry for {mode_name}",
@@ -70,12 +85,20 @@ def check(record, data, binaries):
                 and manifest["sourceCommit"] == build["sourceCommit"], f"{name}: build identity differs")
         require(checksum(data / manifest["siteIndex"]["path"]) == manifest["siteIndex"]["sha256"],
                 f"{name}: site dictionary differs")
-        roots = set(manifest["roots"])
-        require(roots.issubset(root_modes), f"{name}: roots contain unknown mode")
+        expected_roots = expected_roots_by_consumer[name]
+        require(isinstance(manifest.get("roots"), list) and manifest["roots"] == expected_roots,
+                f"{name}: roots differ from exact required mode set")
+        roots = set(expected_roots)
         expected_handoffs = sorted({h for m in roots for h in mode_summary[m]["processHandoffs"]})
-        require(manifest["processHandoffModes"] == expected_handoffs, f"{name}: processHandoffModes differs")
-        expected_unresolved = {m: mode_summary[m]["withoutCandidates"] for m in sorted(roots)}
-        require(manifest["unresolvedByMode"] == expected_unresolved, f"{name}: unresolvedByMode differs")
+        require(isinstance(manifest.get("processHandoffModes"), list)
+                and manifest["processHandoffModes"] == expected_handoffs,
+                f"{name}: processHandoffModes differs")
+        expected_unresolved = {m: mode_summary[m]["withoutCandidates"] for m in expected_roots}
+        actual_unresolved = manifest.get("unresolvedByMode")
+        require(isinstance(actual_unresolved, dict)
+                and all(type(v) is int for v in actual_unresolved.values())
+                and actual_unresolved == expected_unresolved,
+                f"{name}: unresolvedByMode differs")
         listed = manifest["operationsWithReferences"]
         require(set(listed).isdisjoint(manifest["otherCompiledOperations"])
                 and operations == set(listed).union(manifest["otherCompiledOperations"]),

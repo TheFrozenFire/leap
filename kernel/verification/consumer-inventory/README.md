@@ -4,13 +4,13 @@ The elaborator, kernel worker and CLI run in the same `leap-elab` executable. Th
 
 ## Read the data
 
-The compressed compiler data lives in `~/artifacts/kernel-consumers/TAG/`. On a Boat worker, unpack the matching published release into `dist` and its inventory archive into `data`. Check the archive and both deployed executables before using the manifests. For v0.1.5, with `tools` set to this directory and `archives` to the artifact directory for the tag, run
+The compressed compiler data lives in `~/artifacts/kernel-consumers/TAG/`. On a Boat worker, unpack the matching published release into `dist` and its inventory archive into `data`. Check the archive and both deployed executables with the `check-data.py` matching that release's manifest schema (for a historical archive such as `v0.1.5`, run `check-data.py` from that release's commit/archive; current captures produced by this `summarize.py` include `modeSummary`, `processHandoffModes`, and `unresolvedByMode` and are checked with this `check-data.py`). With `tools` set to the matching inventory directory, `record` to the release record, and `archives` to the artifact directory for `TAG`, run
 
 ```bash
-(cd "$archives" && sha256sum -c "$tools/releases/v0.1.5/archive.sha256")
+(cd "$archives" && sha256sum -c "$record/archive.sha256")
 mkdir data
-tar -I zstd -xf "$archives/v0.1.5-compiler-inventory.tar.zst" -C data
-python3 "$tools/check-data.py" "$tools/releases/v0.1.5" data dist/bin
+tar -I zstd -xf "$archives/$TAG-compiler-inventory.tar.zst" -C data
+python3 "$tools/check-data.py" "$record" data dist/bin
 ```
 
 Each operation in a manifest names a rustc definition. Its site numbers index the typed source sites and monomorphic MIR boundary rows in `summary/leap-elab/sites.json`. These include inferred methods, value accessors, formatting and drop glue. Kernel callbacks retain the types and spans of their arguments. The dictionary also records dispatcher arms, process arguments, forks, signal sites and registrations from the meta host's extern table. `otherCompiledOperations` retains definitions for which that mode has no reference in the collected graph.
