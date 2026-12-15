@@ -1,6 +1,7 @@
 import Layered.Stateful.PackedTermFrames
-import Layered.Stateful.InductiveZeroRank
 import Layered.Stateful.CheckerFrames
+import Layered.Stateful.Query
+import Layered.Session.ValidateMap
 import Layered.Check.Declarations
 import Layered.Check.BuiltinsValidateFrame
 import Layered.Check.NestedRestore

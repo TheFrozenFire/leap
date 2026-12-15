@@ -4448,8 +4448,8 @@ theorem IdenticalReads.of_repM {o : Option InputId} {s : parse.Input} {k : Model
   names := hrep.packed.keys.keys.tables.1
   declMap := fun fm hfm => (hrep.packed.declsFlat.flatOK fm hfm).1
   identity := fun hq hrun =>
-    declaration_identity_src (fun fm hfm => (hrep.packed.declsFlat.flatOK fm hfm).1)
-      hrep.views.identitiesFlatOK hq hrun
+    Leap.Host.Transfer.parse.views.Input.declaration_identity_encode_src
+      (fun fm hfm => (hrep.packed.declsFlat.flatOK fm hfm).1) hq hrun
 
 /-- Transport `RepMarksM` across the view-neutral checked-block frame when only `rows` and
 `k.failed` change (refusal path). -/

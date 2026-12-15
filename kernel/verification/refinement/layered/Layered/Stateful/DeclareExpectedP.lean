@@ -175,13 +175,9 @@ theorem TermReplayOK.succ_src {t : term.Terms} {u : U32}
     (run : (Twin.Body.Kernel.term.Terms.succ t u).eval
       (Twin.Body.Kernel.term.Terms.succ t u).entry q = Result.ok (out, rest)) :
     t.succ u = Result.ok out ∧ TermReplayOK out.2 := by
-  have source : t.succ u = Result.ok out := by
-    rw [Twin.Body.Kernel.term.Terms.succ.eq_body] at run
-    rw [term.Terms.succ.eq_def]
-    obtain ⟨⟨_, _⟩, _, succ, run⟩ := body_bind_ok run
-    rw [term.Universes.succ_src pre.phys.levels.mem
-      (fun _ flat => by rw [pre.universeMap] at flat; cases flat) legal succ, bind_ok]
-    exact (body_lift_ok run).1
+  have source : t.succ u = Result.ok out :=
+    term.Terms.succ_src pre.phys.levels.mem
+      (fun _ flat => by rw [pre.universeMap] at flat; cases flat) legal run
   exact ⟨source, pre.level (u := .Succ u) source⟩
 
 theorem TermReplayOK.app_src {t : term.Terms} {f a : U32}

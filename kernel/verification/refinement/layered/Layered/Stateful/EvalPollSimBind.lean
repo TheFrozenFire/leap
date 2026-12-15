@@ -61,32 +61,6 @@ theorem termsPrefix_of_extend {t t' : term.Terms}
 
 /-! ### Hint-base `.flat` preservation across storage writes -/
 
-private theorem interner_insert_flat_eq {K V : Type} {hH : core.hash.Hash K} {hE : core.cmp.Eq K}
-    {hS : storage.StableHash K} {hC : core.clone.Clone K} {P : storage.PageRecord (K × V)}
-    {m m' : verified_interner.Interner K V} {k : K} {v : V}
-    (h : verified_interner.Interner.insert hH hE hS hC P m k v = Result.ok m') :
-    m'.base.flat = m.base.flat := by
-  unfold verified_interner.Interner.insert at h
-  split at h
-  · obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h; rfl
-  · obtain ⟨b, _, h⟩ := bind_eq_ok h
-    split at h
-    · split at h
-      · obtain ⟨_, _, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h; rfl
-      · obtain ⟨⟨m0, back⟩, hex, h⟩ := bind_eq_ok h
-        obtain ⟨m1, hm1, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h
-        unfold verified_exclusive.arc_exclusive_mut at hex
-        rw [alloc.sync.Arc.get_mut.eq_source] at hex
-        simp [alloc.sync.Arc.get_mut.source, core.option.Option.expect0Mut1T0,
-          core.option.Option.unwrapMut0T0] at hex
-        obtain ⟨rfl, rfl⟩ := hex
-        exact Leap.Image.map_insert_flat hm1
-    · obtain ⟨_, _, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h; rfl
-
 private theorem termHints_insert_flat_eq {th th' : scope_backend.TermHints} {tag id : U32}
     (h : scope_backend.TermHints.insert th tag id = Result.ok th') :
     th'.heads.base.flat = th.heads.base.flat ∧
@@ -97,11 +71,11 @@ private theorem termHints_insert_flat_eq {th th' : scope_backend.TermHints} {tag
   split at h
   · obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨interner_insert_flat_eq hi1, rfl⟩
+    exact ⟨verified_interner.Interner.insert_flat hi1, rfl⟩
   · obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
     obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨interner_insert_flat_eq hi2, interner_insert_flat_eq hi1⟩
+    exact ⟨verified_interner.Interner.insert_flat hi2, verified_interner.Interner.insert_flat hi1⟩
 
 private theorem HintBasesFlatOK.of_eq {th th' : scope_backend.TermHints}
     (h1 : th'.heads.base.flat = th.heads.base.flat)
