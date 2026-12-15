@@ -4529,6 +4529,66 @@ private theorem Worker.reduction.Engine.scoped_eval (own : Option InputId) (t : 
     exact ⟨fun _ _ h _ => ⟨trivial, h⟩, fun _ _ _ h _ => ⟨trivial, h⟩, fun _ h => ⟨trivial, h⟩⟩
   exact miss (Result.ok_injective branch).symm
 
+local macro "worker_walk_stop " kept:ident : tactic => `(tactic| (
+  exact ⟨fun t ht h => ⟨$kept.1 t ht h, trivial, trivial, trivial⟩,
+    fun ctx ht hk h _ => ⟨$kept.2.1 ctx ht hk h, trivial, trivial, trivial⟩,
+    fun k h _ _ => ⟨$kept.2.2.trans h, trivial, trivial, trivial⟩⟩))
+
+worker_member Engine.whnf_walk_loop0 (en, v, cur, trail, ev, ctx) ih legal ready run =>
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨slot, _, run⟩ := bind_lift_ok run
+  obtain ⟨s, after, walk, tail⟩ := MBody.evalWith_bind_ok run
+  by_cases cached : (slot.whnf_or_domain != nbe.NONE) = true
+  · obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos cached).symm.trans walk)
+    iterate 2 obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+    cases Result.ok_injective finish
+    obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok tail
+    cases Result.ok_injective finish
+    have kept := WorkerKept.refl en
+    worker_walk_stop kept
+  obtain ⟨⟨r, next⟩, mid, step, walk⟩ := bind_call_ok ((evalWith_dite_neg cached).symm.trans walk)
+  have child := ih _ _ _ _ _ step
+  have post := child.2 legal ⟨ready.1, trivial, trivial⟩
+  have kept : WorkerKept en next :=
+    ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+      (post.2.2.2 _ rfl).2⟩
+  obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok walk
+  cases r with
+  | Err _ =>
+    cases Result.ok_injective finish
+    obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok tail
+    cases Result.ok_injective finish
+    exact ⟨fun t ht h => ⟨trivial, kept.1 t ht h⟩, fun ctx ht hk h _ => ⟨trivial, kept.2.1 ctx ht hk h⟩,
+      fun k h _ _ => ⟨trivial, kept.2.2.trans h⟩⟩
+  | Ok value =>
+    obtain ⟨_, cut⟩ := child.1
+    obtain ⟨choice, selected, finish⟩ := bind_eq_ok finish
+    cases value with
+    | none =>
+      obtain ⟨_, _, selected⟩ := bind_eq_ok selected
+      cases Result.ok_injective selected
+      cases Result.ok_injective finish
+      obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok tail
+      cases Result.ok_injective finish
+      worker_walk_stop kept
+    | some val =>
+      iterate 3 obtain ⟨_, _, selected⟩ := bind_eq_ok selected
+      split at selected
+      · obtain ⟨trail', _, selected⟩ := bind_eq_ok selected
+        cases Result.ok_injective selected
+        cases Result.ok_injective finish
+        have recPost := (ih _ _ _ _ _ (MBody.evalWith_call_ok tail)).2 (allReplies_suffix (cut ▸ legal))
+          ⟨post.1.2, ready.2⟩
+        exact ⟨fun t ht h => recPost.2.1 t ht (kept.1 t ht h),
+          fun ctx ht hk h => recPost.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h),
+          fun k h => recPost.2.2.2 k (kept.2.2.trans h)⟩
+      · obtain ⟨_, _, selected⟩ := bind_eq_ok selected
+        cases Result.ok_injective selected
+        cases Result.ok_injective finish
+        obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok tail
+        cases Result.ok_injective finish
+        worker_walk_stop kept
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -4694,6 +4754,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = reduction.Engine.scoped_eval.index
   · subst i
     exact Worker.reduction.Engine.scoped_eval own t e c hst x
+  by_cases member : i = Engine.whnf_walk_loop0.index
+  · subst i
+    exact Worker.Engine.whnf_walk_loop0 own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
