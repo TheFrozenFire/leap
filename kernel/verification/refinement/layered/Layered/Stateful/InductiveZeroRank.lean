@@ -1583,6 +1583,110 @@ theorem nested_add_auxiliary_ctor_terms_frame {nst nst' : inductive.Nested} {s s
                 · exact ⟨ctyBound, trivial⟩
               · simpa using midSome
 
+private theorem input_shape_step {s a b : parse.Input}
+    (ha : a = { s with t := a.t }) (hb : b = { a with t := b.t }) :
+    b = { s with t := b.t } := by
+  rw [hb, ha]
+
+private theorem input_shape_update {s a : parse.Input} {t : term.Terms}
+    (ha : a = { s with t := a.t }) :
+    ({ a with t := t } : parse.Input) = { s with t := t } := by
+  rw [ha]
+
+private theorem auxiliaryNameTermsFrame {nst nst' : inductive.Nested} {s s' : parse.Input}
+    {j : U32} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (ht : TermsPhysOK s.t) (hnst : NestedTermsWF nst s.t) (hloc : nst.local_names.isSome)
+    (hcall : inductive.Nested.auxiliary_name nst s j = .ok (r, nst', s')) :
+    s' = { s with t := s'.t } ∧ TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧
+    TermsMetaKept s.t s'.t ∧ NestedTermsWF nst' s'.t ∧ nst'.local_names.isSome := by
+  unfold inductive.Nested.auxiliary_name at hcall
+  iterate 2 obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨⟨answer, mid⟩, fresh, hcall⟩ := bind_eq_ok hcall
+  cases mode : nst.local_names with
+  | none => simp [mode] at hloc
+  | some next =>
+    cases answer with
+    | Err err =>
+      obtain ⟨midShape, midLoc⟩ := freshLocalNameSomeErr fresh hloc
+      obtain ⟨_, hrest⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      obtain ⟨hn0, hs0⟩ := Prod.mk.inj hrest
+      have hnstEq : nst' = mid := hn0.symm
+      have hsEq : s' = s := hs0.symm
+      subst nst'
+      subst s'
+      have wfMid := nestedTermsWF_of_eq_update hnst midShape
+      exact ⟨rfl, ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, wfMid, midLoc⟩
+    | Ok res =>
+      obtain ⟨midShape, _, hres⟩ := nested_fresh_local_name_spec fresh
+      obtain ⟨resEq, nonzero, bound, next', midLoc, decVal⟩ := hres next mode
+      subst res
+      have midSome : mid.local_names.isSome := by rw [midLoc]; rfl
+      have wfMid0 := nestedTermsWF_of_eq_update hnst midShape
+      change Result.ok (core.result.Result.Ok next, mid, s) = Result.ok (r, nst', s') at hcall
+      obtain ⟨_, hrest⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      obtain ⟨hn0, hs0⟩ := Prod.mk.inj hrest
+      have hnstEq : nst' = mid := hn0.symm
+      have hsEq : s' = s := hs0.symm
+      subst nst'
+      subst s'
+      exact ⟨rfl, ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, wfMid0, midSome⟩
+
+private theorem addAuxiliaryLoopTermsFrame
+    (us params : Slice U32) (j aux : U32) (rows : U32 → Option env.Decl) :
+    ∀ (it : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter U32))
+      (self : inductive.Nested) (input : parse.Input) (auxctors : alloc.vec.Vec U32)
+      (out : Sum (inductive.Nested × parse.Input × alloc.vec.Vec U32)
+        (core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input)),
+      inductive.Nested.add_auxiliary_loop us params it self input j aux auxctors = .ok out →
+      TermsPhysOK input.t → EnvRows input.env rows → EnvHandlesIn input.t rows →
+      NestedTermsWF self input.t → self.local_names.isSome →
+      (∀ l ∈ us.val, l.val < arenaLen input.t.u.levels) →
+      (∀ p ∈ params.val, p.val < termLen input.t.scope) →
+      match out with
+      | Sum.inl success =>
+        success.2.1 = { input with t := success.2.1.t } ∧ TermsPhysOK success.2.1.t ∧
+        TermsPrefix input.t success.2.1.t ∧ TermsMetaKept input.t success.2.1.t ∧
+        NestedTermsWF success.1 success.2.1.t ∧ success.1.local_names.isSome
+      | Sum.inr failure =>
+        failure.2.2 = { input with t := failure.2.2.t } ∧ TermsPhysOK failure.2.2.t ∧
+        TermsPrefix input.t failure.2.2.t ∧ TermsMetaKept input.t failure.2.2.t ∧
+        NestedTermsWF failure.2.1 failure.2.2.t ∧ failure.2.1.local_names.isSome := by
+  partial_induct inductive.Nested.add_auxiliary_loop
+  intro loop ih it self input auxctors out run ht her heh wf hloc hus hps
+  obtain ⟨⟨step, it1⟩, _, run⟩ := bind_eq_ok run
+  cases step with
+  | none =>
+    cases Result.ok_injective run
+    exact ⟨rfl, ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, wf, hloc⟩
+  | some p =>
+    obtain ⟨idx, cn⟩ := p
+    obtain ⟨⟨verdict, mid, sin⟩, ctorRun, run⟩ := bind_eq_ok run
+    obtain ⟨shapeC, physC, preC, metaC, wfC, locC⟩ :=
+      nested_add_auxiliary_ctor_terms_frame ht her heh wf hloc hus hps ctorRun
+    cases verdict with
+    | Err err =>
+      cases Result.ok_injective run
+      exact ⟨shapeC, physC, preC, metaC, wfC, locC⟩
+    | Ok slot =>
+      obtain ⟨auxctors1, push, run⟩ := bind_eq_ok run
+      have termsLe := termLen_le_of_termsPrefix ht physC preC
+      have levelsLe := levelLen_le_of_termsPrefix ht physC preC
+      have herC : EnvRows sin.env rows := by rw [shapeC]; exact her
+      have hehC : EnvHandlesIn sin.t rows :=
+        envHandlesIn_mono_terms ht.store.terms.store physC.store.terms.store
+          ht.levels.mem physC.levels.mem heh preC
+      cases out with
+      | inl success =>
+        obtain ⟨shR, pR, prR, mR, wfR, lR⟩ := ih it1 mid sin auxctors1 (Sum.inl success) run physC herC hehC
+          wfC locC (fun l hl => (hus l hl).trans_le levelsLe)
+          (fun p hp => (hps p hp).trans_le termsLe)
+        exact ⟨by rw [shR, shapeC], pR, preC.trans prR, metaC.trans mR, wfR, lR⟩
+      | inr failure =>
+        obtain ⟨shR, pR, prR, mR, wfR, lR⟩ := ih it1 mid sin auxctors1 (Sum.inr failure) run physC herC hehC
+          wfC locC (fun l hl => (hus l hl).trans_le levelsLe)
+          (fun p hp => (hps p hp).trans_le termsLe)
+        exact ⟨by rw [shR, shapeC], pR, preC.trans prR, metaC.trans mR, wfR, lR⟩
+
 /-- Name-blind `Nested.add_auxiliary` frame when `nst.local_names.isSome` (template run):
 never touches `s.env` and preserves `TermsPhysOK`, `TermsPrefix`, `TermsMetaKept`, and `NestedTermsWF`. -/
 theorem nested_add_auxiliary_terms_frame {nst nst' : inductive.Nested} {s s' : parse.Input}
@@ -1596,7 +1700,169 @@ theorem nested_add_auxiliary_terms_frame {nst nst' : inductive.Nested} {s s' : p
     s' = { s with t := s'.t } ∧
     TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ TermsMetaKept s.t s'.t ∧
     NestedTermsWF nst' s'.t ∧ nst'.local_names.isSome := by
-  sorry
+  unfold inductive.Nested.add_auxiliary at hcall
+  obtain ⟨entry, fetched, hcall⟩ := bind_eq_ok hcall
+  cases entry with
+  | Err err =>
+    cases Result.ok_injective hcall
+    exact ⟨rfl, ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, hnst, hloc⟩
+  | Ok raw =>
+    have hit := (env_get_rows her j raw).mp fetched
+    have rawTyIn : raw.ty.val < termLen s.t.scope := (heh j raw hit).1
+    obtain ⟨jd, cloned, hcall⟩ := bind_eq_ok hcall
+    have jdEq := decl_clone_eq cloned
+    subst jd
+    cases kind : raw.kind <;> rw [kind] at hcall
+    all_goals try
+      (obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+       cases Result.ok_injective hcall
+       exact ⟨rfl, ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, hnst, hloc⟩)
+    · obtain ⟨⟨r1, self1, input1⟩, nameCall, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨shapeName, physN, preN, metaN, wf1, loc1⟩ :=
+        auxiliaryNameTermsFrame ht hnst hloc nameCall
+      have termsLeN := termLen_le_of_termsPrefix ht physN preN
+      cases r1 with
+      | Err err =>
+        obtain ⟨_, hrest⟩ := Prod.mk.inj (Result.ok_injective hcall)
+        obtain ⟨hn0, hs0⟩ := Prod.mk.inj hrest
+        have hnstEq : nst' = self1 := hn0.symm
+        have hsEq : s' = input1 := hs0.symm
+        subst nst'
+        subst s'
+        exact ⟨shapeName, physN, preN, metaN, wf1, loc1⟩
+      | Ok val1 =>
+        obtain ⟨⟨jf, tC⟩, constCall, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨physC, preC, metaC, jfBound⟩ := terms_constant_terms_frame physN constCall
+        obtain ⟨⟨nested, t1⟩, appsCall, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨physA, preA, metaA, nestedBound⟩ := terms_apps_terms_frame physC appsCall
+        have nestedIn : nested.val < termLen t1.scope := nestedBound jfBound
+        obtain ⟨mappingPush, pushMap, hcall⟩ := bind_eq_ok hcall
+        have preCA := preC.trans preA
+        have preToT1 := preN.trans preCA
+        have termsLeT1 := termLen_le_of_termsPrefix ht physA preToT1
+        have wf1t1 : NestedTermsWF self1 t1 := nestedTermsWF_grow wf1 physN physA preCA
+        let selfM : inductive.Nested := { self1 with mapping := mappingPush }
+        have wfM : NestedTermsWF selfM t1 := by
+          refine { wf1t1 with mapping := ?_, groups := ?_ }
+          · intro p hp
+            rw [Layered.Nbe.vec_push pushMap, List.mem_append, List.mem_singleton] at hp
+            rcases hp with old | rfl
+            · exact wf1t1.mapping p old
+            · exact nestedIn
+          · intro g hg
+            have hLen : self1.mapping.val.length ≤ mappingPush.val.length := by
+              rw [Layered.Nbe.vec_push pushMap, List.length_append, List.length_singleton]
+              exact Nat.le_succ _
+            exact (wf1t1.groups g hg).trans hLen
+        obtain ⟨⟨r2, t2⟩, copyCall, hcall⟩ := bind_eq_ok hcall
+        have tyIn1 : raw.ty.val < termLen t1.scope := rawTyIn.trans_le termsLeT1
+        obtain ⟨phys2, pre2, meta2, r2Bound⟩ := copy_levels_terms_frame physA tyIn1 copyCall
+        have preToT2 := preToT1.trans pre2
+        have metaToT2 := metaN.trans (metaC.trans (metaA.trans meta2))
+        have termsLeT2 := termLen_le_of_termsPrefix ht phys2 preToT2
+        cases r2 with
+        | Err err =>
+          obtain ⟨_, hrest⟩ := Prod.mk.inj (Result.ok_injective hcall)
+          obtain ⟨hn0, hs0⟩ := Prod.mk.inj hrest
+          have hnstEq : nst' = selfM := hn0.symm
+          have hsEq : s' = { input1 with t := t2 } := hs0.symm
+          subst nst'
+          have wfM2 : NestedTermsWF selfM ({ input1 with t := t2 } : parse.Input).t :=
+            nestedTermsWF_grow wfM physA phys2 pre2
+          have shape : ({ input1 with t := t2 } : parse.Input) = { s with t := t2 } :=
+            input_shape_update (t := t2) shapeName
+          subst s'
+          exact ⟨shape, phys2, preToT2, metaToT2, wfM2, loc1⟩
+        | Ok val2 =>
+          have val2In : val2.val < termLen t2.scope := r2Bound val2 rfl
+          have paramsIn : ∀ p ∈ params.val, p.val < termLen t2.scope :=
+            fun p hp => (hps p hp).trans_le termsLeT2
+          obtain ⟨⟨r3, input2⟩, instCall, hcall⟩ := bind_eq_ok hcall
+          have shapeT2 : ({ input1 with t := t2 } : parse.Input) = { s with t := t2 } :=
+            input_shape_update (t := t2) shapeName
+          obtain ⟨instShape, phys3, pre3, meta3, r3Bound⟩ :=
+            nested_instantiate_params_frame (s := { input1 with t := t2 }) phys2 val2In paramsIn instCall
+          have shapeInput2 : input2 = { s with t := input2.t } :=
+            input_shape_step shapeT2 instShape
+          have preToInput2 := preToT2.trans pre3
+          have metaToInput2 := metaToT2.trans meta3
+          have wfM2 : NestedTermsWF selfM ({ input1 with t := t2 } : parse.Input).t :=
+            nestedTermsWF_grow wfM physA phys2 pre2
+          have wfInst : NestedTermsWF selfM input2.t := nestedTermsWF_grow wfM2 phys2 phys3 pre3
+          cases r3 with
+          | Err err =>
+            obtain ⟨_, hrest⟩ := Prod.mk.inj (Result.ok_injective hcall)
+            obtain ⟨hn0, hs0⟩ := Prod.mk.inj hrest
+            have hnstEq : nst' = selfM := hn0.symm
+            have hsEq : s' = input2 := hs0.symm
+            subst nst'
+            subst s'
+            exact ⟨shapeInput2, phys3, preToInput2, metaToInput2, wfInst, loc1⟩
+          | Ok val3 =>
+            have val3In : val3.val < termLen input2.t.scope := r3Bound val3 rfl
+            obtain ⟨⟨ty, input3⟩, bindCall, hcall⟩ := bind_eq_ok hcall
+            obtain ⟨bindShape, phys4, pre4, meta4, tyBound⟩ :=
+              nested_bind_terms_frame phys3 wfInst val3In bindCall
+            have shapeInput3 : input3 = { s with t := input3.t } :=
+              input_shape_step shapeInput2 bindShape
+            have preToInput3 := preToInput2.trans pre4
+            have metaToInput3 := metaToInput2.trans meta4
+            have wf3 : NestedTermsWF selfM input3.t := nestedTermsWF_grow wfInst phys3 phys4 pre4
+            have termsLeInput3 := termLen_le_of_termsPrefix ht phys4 preToInput3
+            have levelsLeInput3 := levelLen_le_of_termsPrefix ht phys4 preToInput3
+            have her3 : EnvRows input3.env rows := by rw [shapeInput3]; exact her
+            have heh3 : EnvHandlesIn input3.t rows :=
+              envHandlesIn_mono_terms ht.store.terms.store phys4.store.terms.store
+                ht.levels.mem phys4.levels.mem heh preToInput3
+            have hus3 : ∀ l ∈ us.val, l.val < arenaLen input3.t.u.levels :=
+              fun l hl => (hus l hl).trans_le levelsLeInput3
+            have hps3 : ∀ p ∈ params.val, p.val < termLen input3.t.scope :=
+              fun p hp => (hps p hp).trans_le termsLeInput3
+            obtain ⟨iterSlice, _, hcall⟩ := bind_eq_ok hcall
+            obtain ⟨iterEnum, _, hcall⟩ := bind_eq_ok hcall
+            obtain ⟨s2, loopCall, hcall⟩ := bind_eq_ok hcall
+            have loopFacts := addAuxiliaryLoopTermsFrame us params j val1 rows iterEnum selfM input3
+              (alloc.vec.Vec.new U32) s2 loopCall phys4 her3 heh3 wf3 (by simpa using loc1) hus3 hps3
+            cases s2 with
+            | inr failure =>
+              simp only at hcall
+              obtain ⟨shL, physL, preL, metaL, wfL, locL⟩ := loopFacts
+              obtain ⟨_, hrest⟩ := Prod.mk.inj (Result.ok_injective hcall)
+              obtain ⟨hn0, hs0⟩ := Prod.mk.inj hrest
+              have hnstEq : nst' = failure.2.1 := hn0.symm
+              have hsEq : s' = failure.2.2 := hs0.symm
+              subst nst'
+              subst s'
+              have shapeF := input_shape_step shapeInput3 shL
+              exact ⟨shapeF, physL, preToInput3.trans preL, metaToInput3.trans metaL, wfL, locL⟩
+            | inl success =>
+              obtain ⟨shL, physL, preL, metaL, wfL, locL⟩ := loopFacts
+              have termsLeL := termLen_le_of_termsPrefix phys4 physL preL
+              have tyInL : ty.val < termLen success.2.1.t.scope := by
+                have h := tyBound.trans_le termsLeL
+                simpa using h
+              obtain ⟨indNamesPush, pushNames, hcall⟩ := bind_eq_ok hcall
+              obtain ⟨psCloned, cloneCall, hcall⟩ := bind_eq_ok hcall
+              rw [Layered.Check.vec_clone_ok (fun _ => rfl)] at cloneCall
+              cases Result.ok_injective cloneCall
+              obtain ⟨indsPush, pushInd, hcall⟩ := bind_eq_ok hcall
+              obtain ⟨_, hrest⟩ := Prod.mk.inj (Result.ok_injective hcall)
+              obtain ⟨hn0, hs0⟩ := Prod.mk.inj hrest
+              have hnstEq : nst' = { success.1 with inds := indsPush, ind_names := indNamesPush } := hn0.symm
+              have hsEq : s' = success.2.1 := hs0.symm
+              subst nst'
+              subst s'
+              have wfFinal : NestedTermsWF
+                  { success.1 with inds := indsPush, ind_names := indNamesPush } success.2.1.t := by
+                refine { wfL with inds := ?_ }
+                intro ind hind
+                rw [Layered.Nbe.vec_push pushInd, List.mem_append, List.mem_singleton] at hind
+                rcases hind with old | rfl
+                · exact wfL.inds ind old
+                · exact ⟨tyInL, trivial⟩
+              have shapeF := input_shape_step shapeInput3 shL
+              refine ⟨shapeF, physL, preToInput3.trans preL, metaToInput3.trans metaL, wfFinal, ?_⟩
+              simpa using locL
 
 /-- Name-blind `Nested.replace_uncached` frame when `nst.local_names.isSome` (template run). -/
 theorem nested_replace_uncached_terms_frame {nst nst' : inductive.Nested} {s s' : parse.Input}
