@@ -73,11 +73,9 @@ theorem slotsSound_family {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {K : HeadR
 
 variable {N : Nat} (sl : Slot ι ℓ → Expr ζ₀ ℓ N)
 
-private theorem expr_map_var {ζ₁ ζ₂ : Sigs} {ℓ n : Nat} (pre : ζ₁ ⟶ ζ₂) (v : Var n) :
-    (Expr.var v : Expr ζ₁ ℓ n).map pre = .var v := rfl
 private theorem slotInterp_var {n : Nat} (v : Var n) :
     slotInterp Level.param sl (.var v) = .var (Fin.natAdd N v) := rfl
-private theorem slotInterp_sort {n : Nat} (u : Level ℓ) :
+theorem slotInterp_sort {n : Nat} (u : Level ℓ) :
     slotInterp Level.param sl (.sort u : Expr (ζ₀.snoc (.inductive ι)) ℓ n) = .sort u :=
   congrArg Expr.sort (Level.inst_id u)
 private theorem slotInterp_const_there {kind : ConstKind} {nlevels n : Nat}
@@ -391,7 +389,7 @@ theorem slotInterp_rebuildTerm {I₁ : Inductive (ζ₀.snoc (.inductive ι)) ι
       ((h₀.rebuildTerm η₀ ls (fun q => (.var q.castSucc : Expr ζ₀ ℓ (ι'.nparams + 1))) (.var (Fin.last _))).map
         (.step .refl)).subst (Fin.snoc ps maj) := by
     rw [Inductive.IsStructure.rebuildTerm_map, Inductive.IsStructure.rebuildTerm_subst]
-    simp only [expr_map_var, Expr.subst_var, Fin.snoc_castSucc, Fin.snoc_last]
+    simp only [Expr.map.var, Expr.subst_var, Fin.snoc_castSucc, Fin.snoc_last]
     rfl
   rw [key, slotInterp_map_subst, Inductive.IsStructure.rebuildTerm_subst]
   simp only [Expr.subst_var, Fin.snoc_castSucc, Fin.snoc_last]
@@ -478,7 +476,7 @@ theorem slotInterp_iotaRhs (η₀ : Head ζ₀ (.inductive ι')) (l : Level ℓ)
       ((B.iotaRhs η₀ ls l (argPs (.inl s) _ _) (argMs (.inl s) _ _) (argMins (.inl s) _ _) s c (argFds (.inl s) _ _)
         (argRecFds (.inl s) _ _)).map (.step .refl)).subst (argSubst (.inl s) ps ms mins fds recFds) := by
     rw [Inductive.iotaRhs_map, Inductive.iotaRhs_subst]
-    simp only [argPs, argMs, argMins, argFds, argRecFds, expr_map_var, Expr.subst_var, argSubst_param, argSubst_motive,
+    simp only [argPs, argMs, argMins, argFds, argRecFds, Expr.map.var, Expr.subst_var, argSubst_param, argSubst_motive,
       argSubst_case, argSubst_field, argSubst_recField]
     rfl
   rw [key, slotInterp_map_subst, Inductive.iotaRhs_subst]
@@ -541,10 +539,10 @@ theorem slotInterp_instantiatedType {ιa : IndSig} (Ba : Inductive ζ₀ ιa) (h
       ((fd.instantiatedType Ba h₀ lvs (fun p => (Expr.var (Fin.castAdd _ p) : Expr ζ₀ ℓ (ιa.nparams + (ιa.nparams + nf))))
         (fun v => .var (Fin.natAdd _ v))).map (.step .refl)).subst (Fin.append ps' σ) := by
     rw [RecField.instantiatedType_map, RecField.instantiatedType_subst]
-    simp only [expr_map_var, Expr.subst_var, Fin.append_left]
+    simp only [Expr.map.var, Expr.subst_var, Fin.append_left]
     congr 1
     funext v
-    simp only [Subst.comp, Subst.map, expr_map_var, Expr.subst_var, Fin.append_right]
+    simp only [Subst.comp, Subst.map, Expr.map.var, Expr.subst_var, Fin.append_right]
   rw [key, slotInterp_map_subst, RecField.instantiatedType_subst]
   simp only [Expr.subst_var, Fin.append_left]
   congr 1
@@ -565,7 +563,7 @@ theorem slotInterp_auxIotaType (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) (η�
         (argRecFds (.inr a) _ _)).map (.step .refl)).subst
           (argSubst (.inr a) ps ms (fun _ _ => .sort .zero) fds recFds) := by
     erw [Env.auxIotaType_map (E₁ := E₀) (E₂ := E₀.snoc (.inductive I)) (pre := .step .refl), Env.auxIotaType_subst]
-    simp only [argPs, argMs, argFds, argRecFds, expr_map_var, Expr.subst_var, argSubst_param, argSubst_motive,
+    simp only [argPs, argMs, argFds, argRecFds, Expr.map.var, Expr.subst_var, argSubst_param, argSubst_motive,
       argSubst_field, argSubst_recField]
     rfl
   rw [key, slotInterp_map_subst, Env.auxIotaType_subst]
@@ -586,7 +584,7 @@ theorem slotInterp_auxIotaLhs (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) (η₀
         (argFds (.inr a) _ _) (argRecFds (.inr a) _ _)).map (.step .refl)).subst
           (argSubst (.inr a) ps ms mins fds recFds) := by
     erw [Env.auxIotaLhs_map (E₁ := E₀) (E₂ := E₀.snoc (.inductive I)) (pre := .step .refl), Env.auxIotaLhs_subst]
-    simp only [argPs, argMs, argMins, argFds, argRecFds, expr_map_var, Expr.subst_var, argSubst_param, argSubst_motive,
+    simp only [argPs, argMs, argMins, argFds, argRecFds, Expr.map.var, Expr.subst_var, argSubst_param, argSubst_motive,
       argSubst_case, argSubst_field, argSubst_recField]
     rfl
   rw [key, slotInterp_map_subst, Env.auxIotaLhs_subst]
@@ -607,7 +605,7 @@ theorem slotInterp_auxIotaRhs (η₀ : Head ζ₀ (.inductive ι')) (l : Level �
         (argFds (.inr a) _ _) (argRecFds (.inr a) _ _)).map (.step .refl)).subst
           (argSubst (.inr a) ps ms mins fds recFds) := by
     rw [Inductive.auxIotaRhs_map, Inductive.auxIotaRhs_subst]
-    simp only [argPs, argMs, argMins, argFds, argRecFds, expr_map_var, Expr.subst_var, argSubst_param, argSubst_motive,
+    simp only [argPs, argMs, argMins, argFds, argRecFds, Expr.map.var, Expr.subst_var, argSubst_param, argSubst_motive,
       argSubst_case, argSubst_field, argSubst_recField]
     rfl
   rw [key, slotInterp_map_subst, Inductive.auxIotaRhs_subst]
@@ -645,7 +643,7 @@ theorem allRecrTele_map' {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ�
   change Tele.snoc (Ctx.map pre.sigs _) _ = Tele.snoc _ _
   simp only [Ctx.map_append, Ctx.map_instL, Ctx.ofTypes_map,
     Env.allMotiveType_map, Env.allCaseFnType_map, Env.allIndexTele_map,
-    Inductive.sortType_map, Expr.map_wkN, expr_map_var, Env.get_map pre, Entry.block_map,
+    Inductive.sortType_map, Expr.map_wkN, Expr.map.var, Env.get_map pre, Entry.block_map,
     Inductive.map]
   refine congrArg (fun x => Tele.snoc x _) (congrArg (fun x => x ++ _) ?_)
   refine congrArg₂ (· ++ ·) (congrArg (fun x => _ ++ x) ?_) ?_

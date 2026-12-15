@@ -374,7 +374,6 @@ private theorem applySpine_head_typed {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ
 
 private theorem apps_congr_defeq {ζ : Sigs} {E : Env ζ} {ℓ n m : Nat} {Γ : Ctx ζ ℓ 0 n}
     {f₁ f₂ t : Expr ζ ℓ n} {as₁ as₂ : Fin m → Expr ζ ℓ n}
-    (_hE : EnvWF E) (_hΓ : E[Γ] ⊢ ok)
     (hf : ∀ {T}, E[Γ] ⊢ f₁ : T → E[Γ] ⊢ f₁ ≡ f₂ : T)
     (ha : ∀ (i : Fin m) {T}, E[Γ] ⊢ as₁ i : T → E[Γ] ⊢ as₁ i ≡ as₂ i : T)
     (ht : E[Γ] ⊢ f₁.apps as₁ : t) :
@@ -1736,7 +1735,7 @@ private theorem eval_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
           simpa only [hidx] using hrargs ⟨args.size - 1 - i, by omega⟩
         · have h1 := hdefE hΓ ht
           rw [← apps_eq_applySpine_reverse] at h1
-          exact h1.trans (apps_congr_defeq hE hΓ (fun h => h) (fun i {_} h => hdefArgs i _ h) h1.right)
+          exact h1.trans (apps_congr_defeq (fun h => h) (fun i {_} h => hdefArgs i _ h) h1.right)
     cases hden with
     | @bvar _ idx hlt =>
       simp only [StoreM.ofOption] at hev
@@ -2292,10 +2291,10 @@ private theorem whnf_recr_primary_whnf {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
       have h1 := (Frame.recr η (.inl s₀) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is').plug_defeq hE hΓ
         (fun hm => (hdefmaj _ hm).trans (hrmajCtor _ (hdefmaj _ hm).right)) hT
       have h2 := WHRed.iota_defeq hE hΓ h1.right
-      have h3 := apps_congr_defeq hE hΓ
-        (fun h => apps_congr_defeq hE hΓ (fun h' => hdef1 _ h') (fun _ {_} h' => h') h)
+      have h3 := apps_congr_defeq
+        (fun h => apps_congr_defeq (fun h' => hdef1 _ h') (fun _ {_} h' => h') h)
         (fun i {_} h => hdefihs i _ h) h2.right
-      have h4 := apps_congr_defeq hE hΓ (fun h => hdef2 _ h) (fun _ {_} h => h) h3.right
+      have h4 := apps_congr_defeq (fun h => hdef2 _ h) (fun _ {_} h => h) h3.right
       exact h1.trans (h2.trans (h3.trans (h4.trans (hdef3 T h4.right))))
     have hstep1 : ∀ T, E[Γ] ⊢ applySpine (.recr η (.inl s₀) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj') sp' : T →
         E[Γ] ⊢ applySpine (.recr η (.inl s₀) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj') sp' ≡ r' : T := fun T hT =>
@@ -3327,9 +3326,9 @@ private theorem whnf_recr_aux_struct {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : 
       unfold Inductive.auxIotaRhs Inductive.auxIotaIHs
       rw [expr_apps_zero_eq hnr0]
     rw [hiota_eq] at h2
-    have h3 := apps_congr_defeq hE hΓ
+    have h3 := apps_congr_defeq
       (fun h =>
-        have h' := apps_congr_defeq hE hΓ (fun h₀ => h₀) (fun f {_} hf => hprojCongr f hf) h
+        have h' := apps_congr_defeq (fun h₀ => h₀) (fun f {_} hf => hprojCongr f hf) h
         h'.trans (hdef1 _ h'.right))
       (fun r {_} hr =>
         have h' := hihCongr r hr
@@ -3754,10 +3753,10 @@ private theorem whnf_recr_aux_whnf {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
         intro sA hsEq; subst hsEq; intro hcA fds0 rec0 hcs; rfl
       rw [hctor_eq ⟨(kI.auxSorts[a.val]'ha_lt).sort, hs'⟩ hsortEq hc' fdsC0 recC0 hcsig_eq] at h1
       have h2 := WHRed.auxIota_defeq (c := c₀) hE hΓ h1.right
-      have h3 := apps_congr_defeq hE hΓ
-        (fun h => apps_congr_defeq hE hΓ (fun h' => hdef1 _ h') (fun _ {_} h' => h') h)
+      have h3 := apps_congr_defeq
+        (fun h => apps_congr_defeq (fun h' => hdef1 _ h') (fun _ {_} h' => h') h)
         (fun i {_} h => hdefihs i _ h) h2.right
-      have h4 := apps_congr_defeq hE hΓ (fun h => hdef2 _ h) (fun _ {_} h => h) h3.right
+      have h4 := apps_congr_defeq (fun h => hdef2 _ h) (fun _ {_} h => h) h3.right
       exact h1.trans (h2.trans (h3.trans (h4.trans (hdef3 T h4.right))))
     have hstep1 : ∀ T, E[Γ] ⊢ applySpine (.recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj') sp' : T →
         E[Γ] ⊢ applySpine (.recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj') sp' ≡ r' : T := fun T hT =>
@@ -8743,7 +8742,7 @@ private theorem quote_array_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env
 private theorem foldrSpineM_quote_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
     {vctx : VCtx} {Γ : Ctx ζ ℓ 0 vctx.size} {qh ke : KExpr} {h' rh : Expr ζ ℓ vctx.size}
     {vsp : List Val} {sp' : List (Expr ζ ℓ vctx.size)} {T0 : Expr ζ ℓ vctx.size} {st st' : Store}
-    (_hE : EnvWF E) (ih : FuelSound kE ka E ℓ fuel) (hst : StoreInv E ℓ st)
+    (ih : FuelSound kE ka E ℓ fuel) (hst : StoreInv E ℓ st)
     (hΓ : E[Γ] ⊢ ok) (hctx : VCtxRep E Γ vctx)
     (hqh : KExpr.Denotes E ℓ vctx.size qh rh)
     (hdefh : ∀ Th, E[Γ] ⊢ h' : Th → E[Γ] ⊢ h' ≡ rh : Th)
@@ -8899,7 +8898,7 @@ private theorem quote_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
         ∃ r : Expr ζ ℓ vctx.size,
           KExpr.Denotes E ℓ vctx.size ke r ∧
           ∀ T, E[Γ] ⊢ applySpine _ _ : T → E[Γ] ⊢ applySpine _ _ ≡ r : T :=
-      fun hsH hrh hdefh => (foldrSpineM_quote_sound hE ih hsH hΓ hctx hrh hdefh hlen hsp hT0 hfold).2
+      fun hsH hrh hdefh => (foldrSpineM_quote_sound ih hsH hΓ hctx hrh hdefh hlen hsp hT0 hfold).2
     cases hhd with
     | @var lvl hlt =>
       simp only [hlt, ↓reduceIte] at hH
