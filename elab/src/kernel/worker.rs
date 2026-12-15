@@ -765,8 +765,10 @@ impl BuildKernel {
     }
 
     pub fn limit_pending(&mut self, index: usize, heartbeats: u64, max_rec_depth: u32) {
-        if let Self::Background(w) = self {
-            w.limits.insert(index, CheckLimit { heartbeats, max_rec_depth });
+        match self {
+            Self::Background(w) => { w.limits.insert(index, CheckLimit { heartbeats, max_rec_depth }); }
+            #[cfg(test)]
+            Self::Local(_) => {}
         }
     }
 
@@ -1555,6 +1557,9 @@ impl Worker {
     }
 
     fn budgeted_packet(&self, st: &Store, env: Declarations<'_>, batch: &[&Const], candidates: &[&Const], limits: &Limits) -> (Vec<u8>, Budget) {
+        if candidates.len() == batch.len() {
+            return (Writer::transport_in(st, env.env, batch), Budget { prefix: Vec::new(), candidates: limits.check_limit() });
+        }
         let (packet, written) = Writer::transport_ordered_in(st, env.env, batch);
         // Transport deduplicates declarations and keeps inductive blocks together.
         let prefix = written.len() - candidates.len();
@@ -3498,7 +3503,7 @@ fn units<'a>(st: &Store, cs: &[&'a Const]) -> Vec<Vec<(usize, &'a Const)>> {
 /// its structured exception (read before the rollback invalidates its terms).
 fn attempt(kernel: &mut Kernel, st: &Store, cs: &[&Const], budget: CheckLimit) -> Result<Result<(), (String, Option<super::report::Report>)>, String> {
     let checkpoint = ModuleCheckpoint::new(kernel)?;
-    let result = budget.check(kernel, st, cs, None);
+    let result = leap_kernel::limits::with_limits(budget.heartbeats, budget.max_rec_depth, cancel_flag(), || kernel.check_finished(st, cs));
     match result {
         Ok(()) => {
             kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| e.to_string())?;
