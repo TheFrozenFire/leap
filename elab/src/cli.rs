@@ -2272,7 +2272,8 @@ fn build_standalone_file(
         .arg(&out)
         .arg(&module_name)
         .env("LEAP_BUILD_LANES", cfg.jobs.unwrap_or(1).to_string());
-    let target_set: rustc_hash::FxHashSet<&str> = std::iter::once(module_name.as_str()).collect();
+    let requested = std::slice::from_ref(&module_name);
+    let scope = ReportScope::new(&plan, requested);
     let failed = run_build_streaming(
         build.current_dir(display_root).stdin(Stdio::null()),
         &out,
@@ -2283,7 +2284,7 @@ fn build_standalone_file(
         1,
         cfg,
         false,
-        &target_set,
+        &scope,
     );
     if failed.is_empty() { 0 } else { 1 }
 }
@@ -3025,7 +3026,7 @@ impl Workspace {
                     all_targets.push(m.clone());
                 }
             }
-            failed = self.run(plan, &native_files, &native_keys, &self.base, &[], &run_out, &all_targets, &all_wanted, cfg, true);
+            failed = self.run(plan, &native_files, &native_keys, &self.base, &[], &run_out, &all_targets, modules, &all_wanted, cfg, true);
             base = self.dependency_set(plan, &native_keys, cfg.no_olean, true);
             if base.is_some() && !has_ad_hoc { self.keep(&dependencies); }
         } else {
@@ -3039,7 +3040,7 @@ impl Workspace {
                 Some(p) => (p.dir.as_path(), p.messages.as_slice()),
                 None => (self.base.as_path(), &[]),
             };
-            let own_failed = self.run(plan, &native_files, &native_keys, base_dir, packed_msgs, &run_out, modules, &all_wanted, cfg, false);
+            let own_failed = self.run(plan, &native_files, &native_keys, base_dir, packed_msgs, &run_out, modules, modules, &all_wanted, cfg, false);
             for m in own_failed {
                 if !failed.contains(&m) {
                     failed.push(m);
@@ -3143,7 +3144,8 @@ impl Workspace {
         base: &Path,
         packed_msgs: &[(String, String)],
         out: &Path,
-        modules: &[String],
+        scheduled: &[String],
+        requested: &[String],
         wanted: &[&crate::build::plan::Module],
         cfg: BuildCfg,
         is_deps: bool,
@@ -3153,22 +3155,21 @@ impl Workspace {
         let _ = std::fs::remove_file(out.with_extension("log"));
         let base_set = load_set(base);
         let present: rustc_hash::FxHashSet<&str> = base_set.names().collect();
-        let target_set: rustc_hash::FxHashSet<&str> = modules.iter().map(String::as_str).collect();
+        let scope = ReportScope::new(plan, requested);
         let unbuilt: Vec<_> = wanted.iter().copied().filter(|m| !present.contains(m.name.as_str())).collect();
 
         // Replay diagnostics and Lake plan warnings for packed dependency-set modules in the transitive
-        // import closure of `modules`, matching stock Lake's per-command trace replay without re-reading
+        // import closure of `requested`, matching stock Lake's per-command trace replay without re-reading
         // every dependency from `UserCache`.
         let mut dep_failed: Vec<String> = Vec::new();
         let mut replayed_count: usize = 0;
         if cfg.replay_deps && (!packed_msgs.is_empty() || wanted.iter().any(|m| !m.warnings.is_empty())) {
-            let needed = transitive_module_closure(plan, modules);
             let msg_map: rustc_hash::FxHashMap<&str, &str> =
                 packed_msgs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
             let to_replay: Vec<(&crate::build::plan::Module, &str)> = wanted
                 .iter()
                 .copied()
-                .filter(|m| present.contains(m.name.as_str()) && needed.contains(m.name.as_str()))
+                .filter(|m| present.contains(m.name.as_str()) && scope.needed.contains(m.name.as_str()))
                 .filter_map(|m| {
                     let raw = msg_map.get(m.name.as_str()).copied().unwrap_or("");
                     (!raw.is_empty() || !m.warnings.is_empty()).then_some((m, raw))
@@ -3197,7 +3198,7 @@ impl Workspace {
                         total,
                         cfg,
                         is_deps,
-                        &target_set,
+                        &scope,
                     ) {
                         dep_failed.push(failed_mod);
                     }
@@ -3217,7 +3218,7 @@ impl Workspace {
                 log_progress(cfg, &format!("Workspace modules up to date ({n} {noun} cached)."));
             }
             let total = replayed_count + unbuilt.len();
-            let own_failed = report_build_rows(&self.dir, plan, out, replayed_count, total, cfg, is_deps, &target_set);
+            let own_failed = report_build_rows(&self.dir, plan, out, replayed_count, total, cfg, is_deps, &scope);
             for m in own_failed {
                 if !dep_failed.contains(&m) {
                     dep_failed.push(m);
@@ -3231,7 +3232,7 @@ impl Workspace {
                 std::fs::create_dir_all(out).expect("create the build directory");
                 std::fs::write(out.join("status.jsonl"), "").expect("write empty status");
                 for m in &unbuilt {
-                    if !dep_failed.contains(&m.name) {
+                    if scope.needed.contains(m.name.as_str()) && !dep_failed.contains(&m.name) {
                         dep_failed.push(m.name.clone());
                     }
                 }
@@ -3244,7 +3245,7 @@ impl Workspace {
             }
             let mut build = Command::new(std::env::current_exe().expect("this executable"));
             own_build(&mut build);
-            let targets: Vec<&str> = modules.iter().filter(|m| !present.contains(m.as_str())).map(String::as_str).collect();
+            let targets: Vec<&str> = scheduled.iter().filter(|m| !present.contains(m.as_str())).map(String::as_str).collect();
             build.arg("build").arg("--plan").arg(run_plan_guard.path()).arg(base).arg(out);
             if targets.len() > 16 {
                 let targets_file = out.with_extension("targets");
@@ -3279,7 +3280,7 @@ impl Workspace {
                 total,
                 cfg,
                 is_deps,
-                &target_set,
+                &scope,
             );
             drop(run_plan_guard);
             // The modules the build took from the user's cache, which it lists only when verbose.
@@ -4330,8 +4331,24 @@ struct PackedDeps {
     messages: Vec<(String, String)>,
 }
 
-/// Transitive import closure of `roots` within `plan.modules`, used to scope upstream dependency
-/// warning replay to modules actually imported by (or equal to) the requested targets.
+/// User-requested target scope for diagnostic reporting and failure gating, kept distinct from
+/// opportunistic build scheduling (such as rebuilding unrelated kept dependencies to pack the
+/// shared dependency set on a dependency-set miss).
+struct ReportScope<'a> {
+    targets: rustc_hash::FxHashSet<&'a str>,
+    needed: rustc_hash::FxHashSet<&'a str>,
+}
+
+impl<'a> ReportScope<'a> {
+    fn new(plan: &'a Plan, requested_targets: &'a [String]) -> Self {
+        let targets = requested_targets.iter().map(String::as_str).collect();
+        let needed = transitive_module_closure(plan, requested_targets);
+        Self { targets, needed }
+    }
+}
+
+/// Transitive import closure of `roots` within `plan.modules`, used to scope diagnostic replay and
+/// failure gating to modules actually imported by (or equal to) the user-requested targets.
 fn transitive_module_closure<'a>(plan: &'a Plan, roots: &[String]) -> rustc_hash::FxHashSet<&'a str> {
     let by_name: rustc_hash::FxHashMap<&'a str, usize> = plan
         .modules
@@ -4344,6 +4361,11 @@ fn transitive_module_closure<'a>(plan: &'a Plan, roots: &[String]) -> rustc_hash
     for root in roots {
         if let Some(&idx) = by_name.get(root.as_str()) {
             stack.push(idx);
+        } else {
+            let unescaped = root.replace(['«', '»'], "");
+            if let Some(&idx) = by_name.get(unescaped.as_str()) {
+                stack.push(idx);
+            }
         }
     }
     while let Some(i) = stack.pop() {
@@ -4376,11 +4398,11 @@ fn emit_status_row(
     total: usize,
     cfg: BuildCfg,
     is_deps: bool,
-    targets: &rustc_hash::FxHashSet<&str>,
+    scope: &ReportScope<'_>,
 ) -> Option<String> {
     let m = row["module"].as_str()?;
     let messages = std::fs::read_to_string(out.join(format!("{m}.messages"))).unwrap_or_default();
-    emit_status_row_with_messages(display_root, files, plan_warnings, row, &messages, index, total, cfg, is_deps, targets)
+    emit_status_row_with_messages(display_root, files, plan_warnings, row, &messages, index, total, cfg, is_deps, scope)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4394,7 +4416,7 @@ fn emit_status_row_with_messages(
     total: usize,
     cfg: BuildCfg,
     is_deps: bool,
-    targets: &rustc_hash::FxHashSet<&str>,
+    scope: &ReportScope<'_>,
 ) -> Option<String> {
     use std::io::Write;
     let status = row["status"].as_str();
@@ -4402,9 +4424,14 @@ fn emit_status_row_with_messages(
         return None;
     }
     let m = row["module"].as_str().expect("a status row's module");
+    let stripped = m.replace(['«', '»'], "");
+    let in_needed = scope.needed.contains(m) || scope.needed.contains(stripped.as_str());
+    if !in_needed {
+        return None;
+    }
+    let is_target = scope.targets.contains(m) || scope.targets.contains(stripped.as_str());
     let denom = total.max(index);
     let progress = format!("[{index}/{denom}]");
-    let stripped = m.replace(['«', '»'], "");
     let file = files
         .get(stripped.as_str())
         .map(|f| f.strip_prefix(display_root).unwrap_or(f).display().to_string())
@@ -4417,11 +4444,10 @@ fn emit_status_row_with_messages(
     let max_lv = lines.iter().map(|(severity, _)| LogLevel::of_severity(severity)).max();
     let has_error = max_lv == Some(LogLevel::Error);
     let cached = row["cached"] == true;
-    let is_target = targets.contains(m) || targets.contains(stripped.as_str());
     if !cfg.replay_deps && cached && status == Some("built") && !has_error && !is_target {
         return None;
     }
-    let log_failed = max_lv.is_some_and(|lv| lv >= cfg.fail_level);
+    let log_failed = (cfg.replay_deps || is_target) && max_lv.is_some_and(|lv| lv >= cfg.fail_level);
     let row_failed = status != Some("built") || has_error || log_failed;
     let has_output = row_failed || max_lv.is_some_and(|lv| lv >= cfg.out_level);
     let show_cached = cfg.is_verbose();
@@ -4521,7 +4547,7 @@ fn report_build_rows(
     total: usize,
     cfg: BuildCfg,
     is_deps: bool,
-    targets: &rustc_hash::FxHashSet<&str>,
+    scope: &ReportScope<'_>,
 ) -> Vec<String> {
     let files: rustc_hash::FxHashMap<&str, &Path> = plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
     let plan_warnings: rustc_hash::FxHashMap<&str, &[String]> = plan
@@ -4537,7 +4563,7 @@ fn report_build_rows(
     let total = total.max(index_offset + rows.len());
     let mut failed = Vec::new();
     for (i, row) in rows.iter().enumerate() {
-        if let Some(m) = emit_status_row(display_root, &files, &plan_warnings, out, row, index_offset + i + 1, total, cfg, is_deps, targets) {
+        if let Some(m) = emit_status_row(display_root, &files, &plan_warnings, out, row, index_offset + i + 1, total, cfg, is_deps, scope) {
             failed.push(m);
         }
     }
@@ -4557,7 +4583,7 @@ fn run_build_streaming(
     total: usize,
     cfg: BuildCfg,
     is_deps: bool,
-    targets: &rustc_hash::FxHashSet<&str>,
+    scope: &ReportScope<'_>,
 ) -> Vec<String> {
     use std::io::{Read, Seek, SeekFrom};
     check_received_signal();
@@ -4602,7 +4628,7 @@ fn run_build_streaming(
                 let Some(module) = row["module"].as_str() else { continue };
                 if !seen_modules.insert(module.to_owned()) { continue; }
                 *seen += 1;
-                if let Some(m) = emit_status_row(display_root, &files, &plan_warnings, out, &row, index_offset + *seen, total, cfg, is_deps, targets) {
+                if let Some(m) = emit_status_row(display_root, &files, &plan_warnings, out, &row, index_offset + *seen, total, cfg, is_deps, scope) {
                     failed.push(m);
                 }
             }
@@ -7887,49 +7913,89 @@ mod tests {
             plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
         let plan_warnings: rustc_hash::FxHashMap<&str, &[String]> = Default::default();
         let warn_msg = "1:14: warning: Variable name `x` is not explicitly referenced.";
-        let row = serde_json::json!({"module": "Ext.WarnA", "status": "built", "cached": true});
-        let targets: rustc_hash::FxHashSet<&str> = std::iter::once("App.UsesA").collect();
+        let err_msg = "1:0: error: unknown identifier `bad`";
+        let row_warn_cached = serde_json::json!({"module": "Ext.WarnA", "status": "built", "cached": true});
+        let row_warn_fresh = serde_json::json!({"module": "Ext.WarnA", "status": "built", "cached": false});
+        let req_a = vec!["App.UsesA".to_owned()];
+        let req_b = vec!["App.UsesB".to_owned()];
+        let scope_a = super::ReportScope::new(&plan, &req_a);
+        let scope_b = super::ReportScope::new(&plan, &req_b);
 
-        // LakeSetup / leap build with default fail_level (Error): warning replayed, does not fail.
+        // LakeSetup / leap build with default fail_level (Error): in-closure warning replayed, does not fail.
         let mut opts_default = super::CliOptions::default();
         opts_default.verbosity = super::Verbosity::Quiet;
         let cfg_default = super::BuildCfg::new(super::LogStream::Other, &opts_default);
         assert!(cfg_default.replay_deps);
         assert_eq!(
             super::emit_status_row_with_messages(
-                std::path::Path::new("."), &files, &plan_warnings, &row, warn_msg, 1, 2, cfg_default, false, &targets
+                std::path::Path::new("."), &files, &plan_warnings, &row_warn_cached, warn_msg, 1, 2, cfg_default, false, &scope_a
             ),
             None
         );
 
-        // LakeSetup / leap build with --wfail (fail_level = Warning): warning fails the module.
+        // LakeSetup / leap build with --wfail (fail_level = Warning): in-closure warning fails `App.UsesA`.
         let mut opts_wfail = super::CliOptions::default();
         opts_wfail.fail_level = super::LogLevel::Warning;
         opts_wfail.verbosity = super::Verbosity::Quiet;
         let cfg_wfail = super::BuildCfg::new(super::LogStream::Other, &opts_wfail);
         assert_eq!(
             super::emit_status_row_with_messages(
-                std::path::Path::new("."), &files, &plan_warnings, &row, warn_msg, 1, 2, cfg_wfail, false, &targets
+                std::path::Path::new("."), &files, &plan_warnings, &row_warn_cached, warn_msg, 1, 2, cfg_wfail, false, &scope_a
             ),
             Some("Ext.WarnA".to_owned())
         );
 
-        // RawLean (replay_deps = false): cached non-target dep warning is skipped even under --wfail.
+        // Unrelated scheduled-only dependency (`Ext.WarnA` during dep-miss build of `App.UsesB`):
+        // must NEVER fail `--wfail` or leak into raw lean whether cached or fresh.
+        assert_eq!(
+            super::emit_status_row_with_messages(
+                std::path::Path::new("."), &files, &plan_warnings, &row_warn_cached, warn_msg, 1, 3, cfg_wfail, true, &scope_b
+            ),
+            None
+        );
+        assert_eq!(
+            super::emit_status_row_with_messages(
+                std::path::Path::new("."), &files, &plan_warnings, &row_warn_fresh, warn_msg, 1, 3, cfg_wfail, true, &scope_b
+            ),
+            None
+        );
+
+        // RawLean (replay_deps = false): non-target dep warning does not fail (cached or fresh).
         let mut cfg_raw = cfg_wfail;
         cfg_raw.replay_deps = false;
         assert_eq!(
             super::emit_status_row_with_messages(
-                std::path::Path::new("."), &files, &plan_warnings, &row, warn_msg, 1, 2, cfg_raw, false, &targets
+                std::path::Path::new("."), &files, &plan_warnings, &row_warn_cached, warn_msg, 1, 2, cfg_raw, false, &scope_a
             ),
             None
         );
-        // RawLean still reports diagnostics on the target module itself.
+        assert_eq!(
+            super::emit_status_row_with_messages(
+                std::path::Path::new("."), &files, &plan_warnings, &row_warn_fresh, warn_msg, 1, 2, cfg_raw, true, &scope_a
+            ),
+            None
+        );
+        // RawLean still fails on in-closure dependency compile errors and on target diagnostics/errors.
+        let row_dep_err = serde_json::json!({"module": "Ext.CleanB", "status": "failed", "cached": false});
+        assert_eq!(
+            super::emit_status_row_with_messages(
+                std::path::Path::new("."), &files, &plan_warnings, &row_dep_err, err_msg, 1, 2, cfg_raw, true, &scope_b
+            ),
+            Some("Ext.CleanB".to_owned())
+        );
         let target_row = serde_json::json!({"module": "App.UsesA", "status": "built", "cached": true});
         assert_eq!(
             super::emit_status_row_with_messages(
-                std::path::Path::new("."), &files, &plan_warnings, &target_row, warn_msg, 1, 1, cfg_raw, false, &targets
+                std::path::Path::new("."), &files, &plan_warnings, &target_row, warn_msg, 1, 1, cfg_raw, false, &scope_a
             ),
             Some("App.UsesA".to_owned())
+        );
+        let target_err_row = serde_json::json!({"module": "App.UsesB", "status": "failed", "cached": false});
+        assert_eq!(
+            super::emit_status_row_with_messages(
+                std::path::Path::new("."), &files, &plan_warnings, &target_err_row, err_msg, 2, 2, cfg_raw, true, &scope_b
+            ),
+            Some("App.UsesB".to_owned())
         );
     }
 }
