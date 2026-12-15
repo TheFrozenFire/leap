@@ -282,6 +282,37 @@ theorem storage.Map.Insts.CoreOpsIndexIndexShared0QV.index_src (k : MapIndexKind
     rw [Leap.Host.Accessors.mapGet_U32_Vec_EqU32_Blanket_PairU32VecU32 hfm hq hget, bind_ok]
     exact (body_lift_ok h).1
 
+/-- `Map::insert` never writes `.flat`: every return is a record update of `local`, `removed`, `len` or `undo`. -/
+theorem storage.Map.insert_flat {K V : Type} {hash : core.hash.Hash K} {eq : core.cmp.Eq K}
+    {sh : storage.StableHash K} {cl : core.clone.Clone K} {rec : storage.PageRecord (K × V)}
+    {m m' : storage.Map K V} {k : K} {v : V}
+    (h : storage.Map.insert hash eq sh cl rec m k v = ok m') : m'.flat = m.flat := by
+  unfold storage.Map.insert at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases s with
+  | inr mm =>
+    cases Result.ok_injective h
+    split at hs
+    · dsimp only at hs
+      split at hs
+      · obtain ⟨⟨_, hm⟩, -, hs⟩ := bind_eq_ok hs
+        cases Result.ok_injective hs; rfl
+      · simp at hs
+    · simp at hs
+  | inl u =>
+    obtain ⟨i, -, h⟩ := bind_eq_ok h
+    obtain ⟨o, -, h⟩ := bind_eq_ok h
+    obtain ⟨uk, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨removed, hs'⟩, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨old, hm⟩, -, h⟩ := bind_eq_ok h
+    cases uk with
+    | none => cases Result.ok_injective h; rfl
+    | some key1 =>
+      obtain ⟨⟨o1, amb⟩, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨mu, ub⟩, -, h⟩ := bind_eq_ok h
+      obtain ⟨w, -, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h; rfl
+
 /-- `storage.Map.remove` never alters the flat backing map, whether the key is present or absent and whether an
 undo log is active or not. -/
 theorem storage.Map.remove_flat {K V : Type}
@@ -441,6 +472,44 @@ theorem storage.Map.remove.i3869475355_src
       rw [hrem, bind_ok]
       obtain ⟨o, _, hgb, h⟩ := body_bind_ok h
       rw [Leap.Host.Accessors.mapGetBase_Univ_U32_Blanket_PairUnivU32 hfm hq1 hgb, bind_ok]
+      exact (body_lift_ok h).1
+    · rw [ite_eq_right hb1]
+      exact (body_lift_ok ((body_dite_neg hb1).symm.trans h)).1
+
+/-- A returning pure run of `storage.Map.remove` on `Map U32 U32` gives the source equation. -/
+theorem storage.Map.remove.i457470440_src
+    {m : storage.Map U32 U32} {key : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : Bool × storage.Map U32 U32}
+    (hfm : ∀ fm, m.flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.storage.Map.remove.i457470440.LeapRefinement.Host.Twin.Bodies.L000_11 m key).eval
+      (Leap.Host.Twin.Body.Kernel.storage.Map.remove.i457470440.LeapRefinement.Host.Twin.Bodies.L000_11 m key).entry q =
+        ok (r, rest)) :
+    storage.Map.remove U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
+      PairU32U32.Insts.Leap_kernelStoragePageRecord m key = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.storage.Map.remove.i457470440.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body] at h
+  unfold storage.Map.remove
+  dsimp only
+  obtain ⟨s, hs, h⟩ := body_bind_lift_ok h
+  rw [hs, bind_ok]
+  cases s with
+  | inr val => exact (body_lift_ok h).1
+  | inl _ =>
+    dsimp only
+    obtain ⟨b1, mid1, hck, h⟩ := body_bind_ok h
+    rw [Leap.Host.Accessors.mapContainsKey_U32_EqU32_Blanket_PairU32U32 hfm hq hck, bind_ok]
+    obtain ⟨p1, hp1⟩ := body_prefix _ _ hck
+    have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hp1 ▸ hq)
+    by_cases hb1 : b1 = true
+    · rw [ite_eq_left hb1]
+      replace h := (body_dite_pos hb1).symm.trans h
+      obtain ⟨rem, hrem, h⟩ := body_bind_lift_ok h
+      rw [hrem, bind_ok]
+      obtain ⟨o, _, hgb, h⟩ := body_bind_ok h
+      rw [Leap.Host.Accessors.mapGetBase_U32_EqU32_Blanket_PairU32U32 hfm hq1 hgb, bind_ok]
       exact (body_lift_ok h).1
     · rw [ite_eq_right hb1]
       exact (body_lift_ok ((body_dite_neg hb1).symm.trans h)).1
