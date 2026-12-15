@@ -57,3 +57,26 @@ run_meta do
     let use := mkApp (mkLambda `x .default heavy (mkConst ``True.intro)) (mkConst name)
     let accepted := (Kernel.check (← getEnv) {} use).isOk
     unless accepted == (n != 100) do throwError "wrong fallback for {name}"
+    let env ← getEnv
+    unless (env.toKernelEnv.find? name).isSome == (n != 100) && (Kernel.check env {} (mkConst name)).isOk == (n != 100) do
+      throwError "wrong checked presence for {name}"
+
+-- Exhaustion belongs to an installation. A checked sibling can reuse its name.
+run_meta do
+  let before ← getEnv
+  let name := `timeoutBranch
+  let ty ← mkEq (mkApp (mkConst ``countDown) (mkNatLit 30000)) (mkNatLit 0)
+  let proof ← mkEqRefl (mkNatLit 0)
+  try
+    withOptions (fun o => Elab.async.set (maxHeartbeats.set o 100) false) do
+      addDecl (.thmDecl { name, levelParams := [], type := ty, value := proof })
+  catch _ => pure ()
+  let _ ← getConstInfo name
+  let exhausted ← getEnv
+  setEnv before
+  withOptions (Elab.async.set · false) do
+    addDecl (.thmDecl { name, levelParams := [], type := mkConst ``True, value := mkConst ``True.intro })
+  let sibling ← getEnv
+  for (env, expected) in [(exhausted, false), (sibling, true), (exhausted, false), (sibling, true)] do
+    unless (Kernel.check env {} (mkConst name)).isOk == expected && (env.toKernelEnv.find? name).isSome == expected do
+      throwError "wrong declaration after restoration"
