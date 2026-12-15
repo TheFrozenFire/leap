@@ -335,6 +335,15 @@ theorem BodySuccess.lift_bind {α β : Type} {v : Result α} {g : α → Body pu
   obtain ⟨a, hv, back⟩ := body_bind_lift_ok run
   exact h a hv q y rest back
 
+/-- A conditional body is accepted when each branch is. -/
+theorem BodySuccess.dite {β : Type} {p : Prop} [Decidable p] {t : p → Body pureSignature β}
+    {e : ¬p → Body pureSignature β} {accept ready : β → Prop}
+    (ht : ∀ hp, BodySuccess own (t hp) accept ready) (he : ∀ hp, BodySuccess own (e hp) accept ready) :
+    BodySuccess own (_root_.dite p t e) accept ready := by
+  by_cases hp : p
+  · rw [dite_eq_left hp]; exact ht hp
+  · rw [dite_eq_right hp]; exact he hp
+
 /-- A lifted step rejects when its value does. -/
 theorem BodyRefuses.lift {β : Type} {v : Result β} {accept : β → Prop} (h : ∀ y, v = .ok y → ¬ accept y) :
     BodyRefuses (Body.lift v) accept :=
