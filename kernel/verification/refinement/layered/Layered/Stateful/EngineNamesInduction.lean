@@ -18,7 +18,6 @@ import Layered.Stateful.EngineNamesSlice15
 /-! Name-handle preservation for the evaluator's mutual fixpoint and its callers. -/
 
 set_option autoImplicit false
-set_option maxRecDepth 20000
 
 open Lean Elab Meta Command Tactic
 open Aeneas Aeneas.Std Result Kernel
