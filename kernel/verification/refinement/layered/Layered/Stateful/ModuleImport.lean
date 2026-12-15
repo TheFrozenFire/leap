@@ -15373,7 +15373,9 @@ private theorem replay_quotient_run_frame {owner : Option InputId}
         · rw [ite_eq_left required]
           replace memberRun := (body_dite_pos required).symm.trans memberRun
           obtain ⟨⟨key, ev⟩, _, nameRun, memberRun⟩ := body_bind_ok memberRun
-          have nameAt := ImportTransfer.env_name_src packed _ _ _ legal nameRun
+          have nameAt := (Leap.Host.Transfer.env.Environment.name_src packed.keys.keys.tables.1.base
+            packed.keys.keys.tables.2.1.base (fun fm hf => (packed.nameInternFlat.flatOK fm hf).1)
+            (fun fm hf => (packed.nameMapFlat.flatOK fm hf).1) legal nameRun).1
           have legalName := replay_source_replies legal nameRun
           obtain ⟨grow, phys⟩ := replayQuotMkNamePacked packed nameAt
           obtain ⟨selectedMember, _, read, memberRun⟩ := body_bind_ok memberRun

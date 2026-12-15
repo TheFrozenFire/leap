@@ -15,6 +15,7 @@ import Layered.Stateful.EvalPollSimRun
 import Layered.Stateful.WorkerPhysWiringP
 import Layered.Stateful.EvalPollSimEntry
 import Layered.Stateful.EvalPollSimTermFrame
+import LeapRefinement.Transfer.Twin.ParseViewNames
 
 /-! Lower single constant declarations to the installation body, and replay quotient declarations, on a legal reply
 cursor. -/
@@ -2236,108 +2237,6 @@ theorem QuotNameBasesOK.of_phys {s : parse.Input} {rows : U32 → Option env.Dec
     rw [mapNone] at flat
     cases flat
 
-private theorem quotient_name_loop_src {owner : Option InputId}
-    {ev : env.Environment} {text : Str} {bytes : Slice U8} {pre : U32}
-    {start index : Usize} {q rest : Cursor pureSignature} {out : U32 × env.Environment}
-    (backing : QuotNameBasesOK ev) (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.env.Environment.name_loop text ev bytes pre start index).eval
-      (Twin.Body.Kernel.env.Environment.name_loop text ev bytes pre start index).entry q = .ok (out, rest)) :
-    env.Environment.name_loop text ev bytes pre start index = .ok out := by
-  rw [Twin.Body.Kernel.env.Environment.name_loop.eq_body] at run
-  refine (Body.mutual_spec
-    (spec := fun index (a : Str × env.Environment × Slice U8 × U32 × Usize × Usize) q result rest =>
-      (∃ front, q = front ++ rest) ∧ (QuotNameBasesOK a.2.1 →
-      AllReplies (LegalReply pureClosures owner) q →
-      env.Environment.name_loop a.1 a.2.1 a.2.2.1 a.2.2.2.1 a.2.2.2.2.1 a.2.2.2.2.2 = .ok result))
-    _ ?_ () (text, ev, bytes, pre, start, index) q out rest run).2 backing legal
-  intro index ⟨text, ev, bytes, pre, start, index⟩ calls ih q out rest run
-  have prefixOf := fun c a q r rest run => (ih c a q r rest run).1
-  refine ⟨member_prefix prefixOf _ _ run, ?_⟩
-  intro backing legal
-  rw [env.Environment.name_loop.eq_def]
-  dsimp only at run ⊢
-  by_cases more : index ≤ bytes.len
-  · rw [ite_eq_left more]
-    replace run := (evalWith_dite_pos more).symm.trans run
-    obtain ⟨part, partAt, run⟩ := bind_lift_ok run
-    refine Layered.Check.bind_ok_of partAt ?_
-    obtain ⟨⟨next, key, start'⟩, mid, step, run⟩ := MBody.evalWith_bind_ok run
-    obtain ⟨consumedPrefix, split⟩ := member_prefix prefixOf _ _ step
-    have later := allReplies_suffix (split ▸ legal)
-    refine Layered.Check.bind_ok_step (P := fun step => QuotNameBasesOK step.1) (a := (next, key, start')) ?_ ?_
-    · cases part with
-      | inr saved =>
-        have result := (MBody.evalWith_lift_ok step).1
-        refine ⟨result, ?_⟩
-        split at partAt
-        · cases Result.ok_injective partAt
-        · obtain ⟨value, step, partAt⟩ := bind_eq_ok partAt
-          split at partAt
-          · cases Result.ok_injective partAt
-          · cases Result.ok_injective partAt
-            cases Result.ok_injective result
-            exact backing
-      | inl complete =>
-        cases complete
-        obtain ⟨⟨mid, key⟩, cursor, place, step⟩ := MBody.evalWith_bind_ok step
-        change Aeneas.Std.bind
-          (if index > start then do
-            let part ← Str.Insts.CoreOpsIndexIndex.index
-              core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr text { start, «end» := index }
-            let (n, env) ← ev.str_name pre part
-            .ok (env, n)
-          else .ok (ev, pre)) _ = .ok (next, _, start') ∧ QuotNameBasesOK next
-        refine Layered.Check.bind_ok_path (P := fun p : env.Environment × U32 => QuotNameBasesOK p.1)
-          (Q := fun p : env.Environment × U32 × Usize => QuotNameBasesOK p.1) (a := (mid, key)) ?_ ?_
-        · by_cases nonempty : index > start
-          · rw [ite_eq_left nonempty]
-            replace place := (evalWith_dite_pos nonempty).symm.trans place
-            obtain ⟨value, sliceAt, place⟩ := bind_lift_ok place
-            obtain ⟨⟨key', interned⟩, cursor, intern, place⟩ := bind_body_ok place
-            have source := env.Environment.str_name_src backing.1 backing.2.1 backing.2.2.1
-              backing.2.2.2 legal intern
-            have result := (MBody.evalWith_lift_ok place).1
-            cases Result.ok_injective result
-            exact ⟨Layered.Check.bind_ok_of sliceAt (Layered.Check.bind_ok_of source rfl),
-              nameBacking_reads (str_name_backing source) backing.1 backing.2.1 backing.2.2.1 backing.2.2.2⟩
-          · rw [ite_eq_right nonempty]
-            have result := (MBody.evalWith_lift_ok ((evalWith_dite_neg nonempty).symm.trans place)).1
-            cases Result.ok_injective result
-            exact ⟨rfl, backing⟩
-        · intro midBacking
-          have result := (MBody.evalWith_lift_ok step).1
-          refine ⟨result, ?_⟩
-          obtain ⟨value, step, result⟩ := bind_eq_ok result
-          cases Result.ok_injective result
-          exact midBacking
-    · intro nextBacking
-      obtain ⟨value, advance, run⟩ := bind_lift_ok run
-      exact Layered.Check.bind_ok_of advance ((ih () _ _ _ _ (MBody.evalWith_call_ok run)).2 nextBacking later)
-  · rw [ite_eq_right more]
-    exact (MBody.evalWith_lift_ok ((evalWith_dite_neg more).symm.trans run)).1
-
-/-- Transfer a spelling lookup and name interning on unpacked name tables. -/
-theorem quotient_env_name_src {owner : Option InputId} {ev : env.Environment} {text : Str}
-    {q rest : Cursor pureSignature} {out : U32 × env.Environment}
-    (backing : QuotNameBasesOK ev) (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.env.Environment.name ev text).eval
-      (Twin.Body.Kernel.env.Environment.name ev text).entry q = .ok (out, rest)) :
-    env.Environment.name ev text = .ok out := by
-  rw [Twin.Body.Kernel.env.Environment.name.eq_body] at run
-  unfold env.Environment.name
-  obtain ⟨m, mapAt, run⟩ := body_bind_lift_ok run
-  have mapEq : m = ev.name_map.deref := (Result.ok_injective mapAt).symm
-  subst m
-  obtain ⟨found, cursor, read, run⟩ := body_bind_ok run
-  have source := Leap.Host.Accessors.mapGet_Arc_Str_U32_Global_ArcStr_BorrowArc_PairArcStrU32 backing.2.2.2 legal read
-  have legal := quotientSourceRest legal read
-  refine Layered.Check.bind_ok_of mapAt (Layered.Check.bind_ok_of source ?_)
-  cases found with
-  | none =>
-    obtain ⟨value, bytes, run⟩ := body_bind_lift_ok run
-    exact Layered.Check.bind_ok_of bytes (quotient_name_loop_src backing legal run)
-  | some found => exact (body_lift_ok run).1
-
 /-- A prerequisite of a non-root input interns its name and keeps everything else. -/
 private theorem quotient_prerequisite_src {owner : Option InputId} {s : parse.Input} {text : Str}
     {q rest : Cursor pureSignature} {key : U32} {out : parse.Input}
@@ -2349,7 +2248,7 @@ private theorem quotient_prerequisite_src {owner : Option InputId} {s : parse.In
   rw [Twin.Body.Kernel.quotient.prerequisite.eq_body] at run
   unfold quotient.prerequisite
   obtain ⟨⟨named, ev⟩, cursor, nameRun, run⟩ := body_bind_ok run
-  rw [quotient_env_name_src backing legal nameRun, bind_ok]
+  rw [(env.Environment.name_src backing.1 backing.2.1 backing.2.2.1 backing.2.2.2 legal nameRun).1, bind_ok]
   obtain ⟨isRoot, rootAt, run⟩ := body_bind_lift_ok run
   simp only [Aeneas.Std.uncurry_apply_pair]
   rw [rootAt, bind_ok]

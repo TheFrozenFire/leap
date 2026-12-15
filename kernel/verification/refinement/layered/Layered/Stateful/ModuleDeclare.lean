@@ -431,7 +431,8 @@ private theorem quotient_prerequisite_twin_src {owner : Option InputId} {s : par
   rw [Twin.Body.Kernel.quotient.prerequisite.eq_body] at run
   unfold quotient.prerequisite
   obtain ⟨⟨named, ev⟩, cursor, nameRun, run⟩ := body_bind_ok run
-  rw [quotient_env_name_src rep.quotientNameBases legal nameRun, bind_ok]
+  have hb := rep.quotientNameBases
+  rw [(Leap.Host.Transfer.env.Environment.name_src hb.1 hb.2.1 hb.2.2.1 hb.2.2.2 legal nameRun).1, bind_ok]
   have legal := quotientSourceRest legal nameRun
   obtain ⟨isRoot, rootAt, run⟩ := body_bind_lift_ok run
   simp only [Aeneas.Std.uncurry_apply_pair]

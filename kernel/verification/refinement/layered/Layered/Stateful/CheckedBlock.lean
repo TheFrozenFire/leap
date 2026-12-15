@@ -613,7 +613,7 @@ theorem generate_nested_run_frame {s₀ s s' : parse.Input} {checks checks' : nb
 
 /-- m3-inductive §1.8: an accepted legal generated `generate_nested` run on the flat branch (`may_have_nested = false`)
 replays to `generateNestedReply deviceReply`, using only the §6.1 stage and store invariants. -/
-theorem generate_nested_accepted_replay_flat {s₀ s s' : parse.Input} {checks checks' : nbe.Store} {g : RepGhost}
+private theorem generate_nested_accepted_replay_flat {s₀ s s' : parse.Input} {checks checks' : nbe.Store} {g : RepGhost}
     {rows : List Model.Row} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
     {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {nested : Usize} {result : U32}
     {idx : alloc.vec.Vec U32} {o : Option InputId} {q rest : Cursor pureSignature}
