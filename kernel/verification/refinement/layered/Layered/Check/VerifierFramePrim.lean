@@ -447,7 +447,8 @@ private def resumeVerifierFrame (run : TacticM Bool → TacticM Unit) (prev : Na
 /-- Check and save one segment of a verifier frame traversal. -/
 def addVerifierFramePart (run : TacticM Bool → TacticM Unit) (decl : Name) (steps : Nat)
     (initial : Option (TSyntax `term × (MVarId → TacticM Unit))) : TermElabM Unit := do
-  if steps == 0 then throwError "verifier frame segments must advance at least one step"
+  if steps == 0 && initial.isNone then
+    throwError "verifier frame segments must advance at least one step"
   let (partName, part) ← verifierFrameParts decl
   let remaining ← some <$> IO.mkRef steps
   let pending ← IO.mkRef #[]
@@ -457,6 +458,8 @@ def addVerifierFramePart (run : TacticM Bool → TacticM Unit) (decl : Name) (st
       let ty ← Term.elabTermEnsuringType syntaxType (mkSort .zero)
       Term.synthesizeSyntheticMVarsNoPostponing
       let ty ← instantiateMVars ty
+      if ty.isForall && ty.bindingName! == `continuation then
+        throwError "verifier frame target cannot begin with a binder named continuation"
       let p ← mkFreshExprMVar ty
       verifierFrameSegment run p.mvarId! remaining pending do
         setup p.mvarId!
