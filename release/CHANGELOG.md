@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `leap lean` accepts `-Dname=value` and `-D name=value` for the requested file. Changing these flags keeps the project's default build cache separate.
+- Kernel checks retain each declaration's heartbeat and recursion limits through deferred checks and replay. Kernel queries use the checked declarations from the requested environment.
+- Workspace builds and the editor track changes to native libraries, symlinked sources and files read during elaboration. Cached stock modules are tied to the workspace and the artifacts used to build them.
+- `lean --run` distinguishes scripts by module name and Leap build, including when two scripts have identical contents.
+
 ## 4.36-0.6
 
 - Lean 4.36.0 toolchain support alongside Lean 4.35.0: `leap` picks each project's toolchain from `lean-toolchain` and installs it on first use.
