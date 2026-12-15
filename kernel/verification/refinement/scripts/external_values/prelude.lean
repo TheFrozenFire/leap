@@ -2,8 +2,6 @@ import Kernel.FunsExternal
 import LeapRefinement.Models.Host
 open Aeneas Aeneas.Std Result Kernel
 
-set_option maxRecDepth 8192
-
 #guard System.Platform.numBits == 64
 
 private def returns (r : Result α) (test : α → Bool) : Bool :=
