@@ -545,7 +545,7 @@ private theorem LoweredBlock.inputsWF {s₀ s : parse.Input} {block : declaratio
   · rw [env]; exact psBound p (by simpa [vec_deref_val] using mem)
 
 /-- m3-inductive §1.7, §2.1: an accepting generated `check_block_with_store` run (`.Generated`) splits into the
-actual sub-runs of its stages, on consecutive segments of the cursor, in the order of `inductive.rs:788-853`. The
+actual sub-runs of its stages, on consecutive segments of the cursor, in the order of `inductive.rs:774-819`. The
 stage bodies are kept as runs: the front stages are source calls through their row T transfers, while
 `generate_nested` and `validate_all` reach the cancellation poll. -/
 private theorem check_block_with_store_accepted_runs {s s' : parse.Input} {checks checks' : nbe.Store}
