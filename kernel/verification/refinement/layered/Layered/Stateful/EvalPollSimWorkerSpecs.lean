@@ -3979,6 +3979,48 @@ worker_member Engine.conv_spines_loop (iter, en, args) ih legal ready run =>
     ⟨trivial, post.1.2, ready.2.2⟩
   exact worker_spine_next (iter, en, args) first _ _ kept tail.2
 
+worker_member Engine.structure_eta_loop (iter, en, induct, major, args) ih legal ready run =>
+  obtain ⟨⟨item, _⟩, _, run⟩ := bind_lift_ok run
+  cases item
+  case none =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun _ _ h => ⟨h, trivial⟩, fun _ _ _ h _ => ⟨h, trivial⟩, fun _ h => ⟨h, trivial⟩⟩
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+  have step := ih _ _ _ _ _ call
+  have post := step.2 legal ⟨ready.2.1, trivial, trivial, trivial⟩
+  cases r
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun t ht h => post.2.1 t ht h, fun ctx ht hk h hn => post.2.2.1 ctx ht hk h hn,
+      fun k h => post.2.2.2 k h⟩
+  obtain ⟨_, cut⟩ := step.1
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 (allReplies_suffix (cut ▸ legal))
+    ⟨trivial, post.1.2, trivial, trivial, trivial⟩
+  exact ⟨fun t ht h => tail.2.1 t ht (post.2.1 t ht h).2,
+    fun ctx ht hk h hn => tail.2.2.1 ctx ht hk (post.2.2.1 ctx ht hk h hn).2 hn,
+    fun k h => tail.2.2.2 k (post.2.2.2 k h).2⟩
+
+worker_member Engine.major_premise (en, n, levels, args) ih legal ready run =>
+  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+  have step := ih _ _ _ _ _ call
+  have post := step.2 legal ⟨ready.1, trivial, trivial⟩
+  cases r
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun t ht h => post.2.1 t ht h, fun ctx ht hk h _ => post.2.2.1 ctx ht hk h,
+      fun k h => post.2.2.2 k h⟩
+  obtain ⟨_, cut⟩ := step.1
+  iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨res, _, loop, run⟩ := bind_call_ok run
+  have tail := (ih _ _ _ _ _ loop).2 (allReplies_suffix (cut ▸ legal))
+    ⟨trivial, trivial, post.1.2, trivial, trivial, trivial⟩
+  cases res <;> cases Result.ok_injective (MBody.evalWith_lift_ok run).1 <;>
+    exact ⟨fun t ht h => tail.2.1 t ht (post.2.1 t ht h).2,
+      fun ctx ht hk h => tail.2.2.1 ctx ht hk (post.2.2.1 ctx ht hk h).2,
+      fun k h => tail.2.2.2 k (post.2.2.2 k h).2⟩
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -4108,6 +4150,12 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.conv_spines_loop.index
   · subst i
     exact Worker.Engine.conv_spines_loop own t e c hst x
+  by_cases member : i = Engine.structure_eta_loop.index
+  · subst i
+    exact Worker.Engine.structure_eta_loop own t e c hst x
+  by_cases member : i = Engine.major_premise.index
+  · subst i
+    exact Worker.Engine.major_premise own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
