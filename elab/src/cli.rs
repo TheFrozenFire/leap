@@ -2214,20 +2214,18 @@ fn run_leap_lean(workspace: &Path, workspace_explicit: bool, file: &str, cfg: Bu
         let ws = Workspace::new(ws_abs.clone());
         let mut announced_resolving = false;
         if file_in_ws.starts_with(&ws_abs) || file_canon.starts_with(&ws_abs) {
-            let match_plan_mod = |p: &Plan| {
-                p.modules
+            if let Some(mut plan) = ws.try_cached_plan(&[], cfg)
+                && let Some(target_name) = plan
+                    .modules
                     .iter()
                     .find(|m| m.file == file_in_ws)
                     .or_else(|| {
-                        p.modules
+                        plan.modules
                             .iter()
                             .find(|m| std::fs::canonicalize(&m.file).unwrap_or_else(|_| m.file.clone()) == file_canon)
                     })
-            };
-            if let Some(mut plan) = ws.try_cached_plan(&[], cfg)
-                && let Some(m) = match_plan_mod(&plan)
+                    .map(|m| m.name.clone())
             {
-                let target_name = m.name.clone();
                 restrict_plan_to_module(&mut plan, &target_name);
                 let plan_path = ws.state.join("plan.json");
                 let json = serde_json::to_string(&plan).expect("serialize targeted workspace plan");
