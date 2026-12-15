@@ -348,7 +348,7 @@ private theorem quotient_declare_refusal_trace {s out : parse.Input}
       cases Result.ok_injective call
       unwind gate
       all_goals cases Result.ok_injective gate
-      all_goals exact .names mkTrace
+      exact .names mkTrace
     | inl proceed =>
     have same : proceed = atMk := by
       unwind gate
@@ -362,7 +362,7 @@ private theorem quotient_declare_refusal_trace {s out : parse.Input}
       cases Result.ok_injective call
       unwind gate
       all_goals cases Result.ok_injective gate
-      all_goals exact .names mkTrace
+      exact .names mkTrace
     | inl _ =>
     obtain ⟨⟨eq, atEq⟩, nameEq, call⟩ := bind_eq_ok call
     have named := mkTrace.prerequisite (.inr (.inr rfl)) nameEq
@@ -379,7 +379,7 @@ private theorem quotient_declare_refusal_trace {s out : parse.Input}
       cases Result.ok_injective call
       unwind gate
       all_goals cases Result.ok_injective gate
-      all_goals exact .names named
+      exact .names named
     | inl _ =>
     obtain ⟨⟨result, checked⟩, primitiveCheck, call⟩ := bind_eq_ok call
     have checkedTrace : QuotientRefusalTrace s d tag checked :=
@@ -396,7 +396,7 @@ private theorem quotient_declare_refusal_trace {s out : parse.Input}
       cases Result.ok_injective call
       unwind gate
       all_goals cases Result.ok_injective gate
-      all_goals exact checkedTrace
+      exact checkedTrace
     | inl ready =>
     have same : ready = checked := by
       unwind gate
@@ -2107,7 +2107,7 @@ private theorem quotient_family_readback {s : parse.Input} {rows : U32 → Optio
         rw [cell] at found
         cases Option.some.inj found
         simp [nodeConsts] at mem
-      all_goals exact notHit ⟨_, by rw [mem]⟩
+      exact notHit ⟨_, by rw [mem]⟩
     | child cell member below ih =>
       intro eTm den good visited
       obtain ⟨node, read, _, children⟩ := step _ visited
@@ -2696,16 +2696,15 @@ private theorem quotient_bucket_scan_reads_families
               cases Option.some.inj (Result.ok_injective read)
               exact ⟨family, familyRead, yes⟩
         | _ =>
-          all_goals
-            simp only [hk] at checked
-            cases Result.ok_injective checked
-            simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at selected
-            refine ⟨(Result.ok_injective selected).symm, ?_⟩
-            intro dd text read kindEq comparison
-            rw [found] at read
-            cases Option.some.inj (Result.ok_injective read)
-            rw [hk] at kindEq
-            cases kindEq
+          simp only [hk] at checked
+          cases Result.ok_injective checked
+          simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at selected
+          refine ⟨(Result.ok_injective selected).symm, ?_⟩
+          intro dd text read kindEq comparison
+          rw [found] at read
+          cases Option.some.inj (Result.ok_injective read)
+          rw [hk] at kindEq
+          cases kindEq
     rw [result.1] at call
     simp only [lift, bind_ok] at call
     obtain ⟨lt, eq⟩ := Leap.Refinement.Models.slice_index_val indexed
@@ -4875,7 +4874,7 @@ private theorem push_decimal_eq_toString :
   intro text
   partial_induct env.push_decimal
   intro decimal ih n out run
-  try dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
+  dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
   have hcast : ∀ r : U64, r.val < 10 → (UScalar.cast .Usize r).val = r.val := fun r hr => by
     rw [UScalar.cast_val_mod_pow_of_inBounds_eq]
     cases System.Platform.numBits_eq <;> simp_all [UScalarTy.numBits] <;> omega
@@ -4959,7 +4958,7 @@ private theorem IsRecSuffix.not_fixedSupport {dn : Model.Name} {suf : String} (h
   simp only [fixedSupportNames, List.mem_cons, List.not_mem_nil, or_false] at hmem
   rcases hmem with heq | heq | heq | heq | heq | heq | heq | heq | heq | heq | heq | heq | heq | heq | heq | heq | heq | heq | heq | heq | heq | heq | heq | heq | heq | heq | heq | heq | heq | heq <;>
     (try cases heq) <;>
-    (try exact h.ne_of_take3 (by decide) rfl)
+    (exact h.ne_of_take3 (by decide) rfl)
 
 private theorem IsRecSuffix.not_isCopyOf {cn fn : Model.Name} {suf : String} :
     ¬ Model.IsCopyOf fn (.str cn suf) := by
@@ -5499,7 +5498,7 @@ private theorem inductive_register_installed_trace {before out : parse.Input}
   obtain ⟨first, firstAt, hcall⟩ := bind_eq_ok hcall
   obtain ⟨⟨prepared, installed⟩, auxiliaries, hcall⟩ := bind_eq_ok hcall
   obtain ⟨⟨registered, changed⟩, written, hcall⟩ := bind_eq_ok hcall
-  try simp only [Aeneas.Std.uncurry_apply_pair] at hcall
+  simp only [Aeneas.Std.uncurry_apply_pair] at hcall
   obtain ⟨ready, refreshed, afterRefresh⟩ := bind_eq_ok hcall
   have hinitVal : initial.val = names.val := by
     have hs := alloc.slice.Slice.to_vec_spec core.clone.CloneU32 names.deref (fun _ _ => rfl)
@@ -7519,6 +7518,25 @@ private theorem registered_fixedSupportLocal
     rintro ⟨par, suf, hPar, hnmEq, hne', hnamed, hpres, hseen⟩
     exact ⟨par, suf, hPar, hnmEq, hne', hnamed.mono hgrowOut, hkeepPres hpres, (hvisOut hPar).trans hseen⟩
 
+private theorem registered_old_route_names {s : parse.Input} {k : Model.KM}
+    {g : RepGhost} {ctr : Nat} (rep : RepM s k g ctr) {disp actual : U32}
+    (route : lookupModU32 s.views.«local» disp = .ok (some actual) ∨
+      lookupModU32 s.views.minted actual = .ok (some disp) ∨
+      lookupModU32 s.views.copy_of actual = .ok (some disp))
+    (hne : actual ≠ disp) :
+    ∃ an dn, DenotesName s actual an ∧ DenotesName s disp dn := by
+  have sources : lookupModU32 s.views.copy_of actual = .ok (some disp) ∨
+      lookupModU32 s.views.minted actual = .ok (some disp) := by
+    rcases route with loc | minted | copy
+    · exact (rep.views.displayRouting.2.1 disp actual loc).2.1.resolve_left hne
+    · exact .inr minted
+    · exact .inl copy
+  rcases sources with copy | minted
+  · obtain ⟨_, _, an, dn, ha, hd, _⟩ := rep.views.displayRouting.1 actual disp copy
+    exact ⟨an, dn, ha, hd⟩
+  · obtain ⟨_, _, an, dn, ha, hd, _⟩ := rep.views.displayRouting.2.2.1 actual disp minted
+    exact ⟨an, dn, ha, hd⟩
+
 private theorem registered_active_views
     {s : parse.Input}
     {before : parse.Input}
@@ -7597,10 +7615,10 @@ private theorem registered_active_views
   obtain ⟨ordinal, index, current, moduleAt, mapped, inclusions, imported, nativeClosure, hnativeBlocks⟩ :=
     rep.views.viewMatch.2.2.1 v view
   have beforeActive : before.views.current = some ordinal := sameViews.symm ▸ current
-  obtain ⟨nst, hneB, hnodupRs, hmodelFresh, hlenRs, hformRs, hctorsRs, hprimRs, hauxRs⟩ :=
+  obtain ⟨_, _, hnodupRs, hmodelFresh, hlenRs, hformRs, hctorsRs, _, _⟩ :=
     inductive_rowsOf_structure hrowsOf
-  obtain ⟨hrsPos, hnoQuot⟩ := inductive_rowsOf_no_quotient_and_nonempty hrowsOf
-  obtain ⟨hnamesVal, htypesVal⟩ := Layered.Check.declaration_inductive_names hnamesCall
+  obtain ⟨_, hnoQuot⟩ := inductive_rowsOf_no_quotient_and_nonempty hrowsOf
+  obtain ⟨hnamesVal, _⟩ := Layered.Check.declaration_inductive_names hnamesCall
   have htableRaws : ∀ raw ∈ raws, rows' raw.name = some raw :=
     fun raw hr => (lookup raw.name raw).mpr (.inr ⟨hr, rfl⟩)
   have hprepActive : prepared.views.current = some ordinal := hprepViews.symm ▸ current
@@ -7618,7 +7636,7 @@ private theorem registered_active_views
     fun r hr => maskRow_of_fresh_name inv view (hmodelFresh r hr).2
   have hvisModel := append_active_block_visibility (entry := entry) rep.views rep.packed.envRows inv view hvisOut hgrowOut
     fresh horderedOut hmodelFreshOut lookup rfl
-  obtain ⟨curW, mintedW, namesW, parentsW, idsW, baseW, ordinalsW, importsW, localFlatW, copyFlatW⟩ :=
+  obtain ⟨curW, mintedW, namesW, parentsW, idsW, _, ordinalsW, importsW, localFlatW, copyFlatW⟩ :=
     registered_block_columns hownerTrace current
   obtain ⟨scopeW, registryW⟩ := hownerTrace.viewFields
   have hcopyCol : out.views.copy_of = registered.views.copy_of := congrArg (·.copy_of) houtViews
@@ -7637,7 +7655,6 @@ private theorem registered_active_views
   have hnamesCol' : out.views.names = s.views.names := (congrArg (·.names) houtViews).trans namesW
   have hparents' : out.views.parents = s.views.parents := (congrArg (·.parents) houtViews).trans parentsW
   have hids' : out.views.identities = s.views.identities := (congrArg (·.identities) houtViews).trans idsW
-  have hbase' : out.views.base = s.views.base := (congrArg (·.base) houtViews).trans baseW
   have hordinals' : out.views.ordinals_by_name = s.views.ordinals_by_name := (congrArg (·.ordinals_by_name) houtViews).trans ordinalsW
   have hpartials : out.views.partial_definitions = s.views.partial_definitions := (congrArg (·.partial_definitions) houtViews).trans (congrArg Prod.fst scopeW)
   have hincFrame : ∀ a b, out.views.includes a b = s.views.includes a b := fun a b => by
@@ -7668,7 +7685,7 @@ private theorem registered_active_views
       c.val < arenaLen out.env.names ∧ d.val < arenaLen out.env.names ∧
         ∃ cn dn, DenotesName out c cn ∧ DenotesName out d dn ∧ ViewNamePlacement dn cn := by
     intro c d hco
-    rcases hcopyNewOut c d hco with hcoS | ⟨hcMem, hmiS | hrecR⟩
+    rcases hcopyNewOut c d hco with hcoS | ⟨_, hmiS | hrecR⟩
     · obtain ⟨cb, db, cn, dn, hcn, hdn, hvp⟩ := rep.views.displayRouting.1 c d hcoS
       exact ⟨Nat.lt_of_lt_of_le cb hnamesLeOut, Nat.lt_of_lt_of_le db hnamesLeOut,
         cn, dn, hcn.mono hgrowOut, hdn.mono hgrowOut, hvp⟩
@@ -7827,41 +7844,22 @@ private theorem registered_active_views
       · exact .inl (.inr (.inr hcoS))
       · exact .inl (.inr (.inl hmiS))
       · exact .inr hrecR
-  -- Helper: if `(disp, actual)` has an old route in `s.views` with `actual ≠ disp`, then `disp` already denotes in `s`
   have hdispOldDenS : ∀ {disp actual nm},
       (lookupModU32 s.views.«local» disp = .ok (some actual) ∨
         lookupModU32 s.views.minted actual = .ok (some disp) ∨
         lookupModU32 s.views.copy_of actual = .ok (some disp)) →
       actual ≠ disp → DenotesName out disp nm → DenotesName s disp nm := by
     intro disp actual nm hrt hne hdn
-    rcases hrt with hloc | hmi | hco
-    · rcases (rep.views.displayRouting.2.1 disp actual hloc).2.1 with rfl | hco | hmi
-      · exact (hne rfl).elim
-      · obtain ⟨_, _, _, dn0, _, hdn0, _⟩ := rep.views.displayRouting.1 actual disp hco
-        exact (hdn0.mono hgrowOut).functional hdn ▸ hdn0
-      · obtain ⟨_, _, _, dn0, _, hdn0, _⟩ := rep.views.displayRouting.2.2.1 actual disp hmi
-        exact (hdn0.mono hgrowOut).functional hdn ▸ hdn0
-    · obtain ⟨_, _, _, dn0, _, hdn0, _⟩ := rep.views.displayRouting.2.2.1 actual disp hmi
-      exact (hdn0.mono hgrowOut).functional hdn ▸ hdn0
-    · obtain ⟨_, _, _, dn0, _, hdn0, _⟩ := rep.views.displayRouting.1 actual disp hco
-      exact (hdn0.mono hgrowOut).functional hdn ▸ hdn0
+    obtain ⟨_, _, _, old⟩ := registered_old_route_names rep hrt hne
+    exact (old.mono hgrowOut).functional hdn ▸ old
   have hactOldDenS : ∀ {disp actual nm},
       (lookupModU32 s.views.«local» disp = .ok (some actual) ∨
         lookupModU32 s.views.minted actual = .ok (some disp) ∨
         lookupModU32 s.views.copy_of actual = .ok (some disp)) →
       actual ≠ disp → DenotesName out actual nm → DenotesName s actual nm := by
     intro disp actual nm hrt hne hdn
-    rcases hrt with hloc | hmi | hco
-    · rcases (rep.views.displayRouting.2.1 disp actual hloc).2.1 with rfl | hco | hmi
-      · exact (hne rfl).elim
-      · obtain ⟨_, _, an0, _, han0, _, _⟩ := rep.views.displayRouting.1 actual disp hco
-        exact (han0.mono hgrowOut).functional hdn ▸ han0
-      · obtain ⟨_, _, an0, _, han0, _, _⟩ := rep.views.displayRouting.2.2.1 actual disp hmi
-        exact (han0.mono hgrowOut).functional hdn ▸ han0
-    · obtain ⟨_, _, an0, _, han0, _, _⟩ := rep.views.displayRouting.2.2.1 actual disp hmi
-      exact (han0.mono hgrowOut).functional hdn ▸ han0
-    · obtain ⟨_, _, an0, _, han0, _, _⟩ := rep.views.displayRouting.1 actual disp hco
-      exact (han0.mono hgrowOut).functional hdn ▸ han0
+    obtain ⟨_, _, old, _⟩ := registered_old_route_names rep hrt hne
+    exact (old.mono hgrowOut).functional hdn ▸ old
   have hviewsOut : RepViews out k' rows' := by
     refine {
       rootEq := houtRoot.trans rep.views.rootEq
@@ -8828,7 +8826,7 @@ private theorem root_declaration_src {s : parse.Input} {names : Slice U32} {fres
       have hq1 := allReplies_suffix (hu1 ▸ hq)
       rw [root_declaration_find_src hnames hq hfind, bind_ok]
       dsimp only at h
-      try simp only [Aeneas.Std.uncurry_apply_pair]
+      simp only [Aeneas.Std.uncurry_apply_pair]
       cases foundVal with
       | none => exact (body_lift_ok h).1
       | some val =>
@@ -8876,7 +8874,7 @@ private theorem moduleViews_register_src {mv : parse.views.ModuleViews} {n displ
     rw [hmass, bind_ok]
     obtain ⟨⟨i1, row⟩, hnr, h⟩ := body_bind_lift_ok h
     rw [hnr, bind_ok]
-    try simp only [Aeneas.Std.uncurry_apply_pair]
+    simp only [Aeneas.Std.uncurry_apply_pair]
     obtain ⟨om, hom, h⟩ := body_bind_lift_ok h
     rw [hom, bind_ok]
     by_cases hsame : display = n
@@ -8936,7 +8934,7 @@ private theorem moduleViews_register_src {mv : parse.views.ModuleViews} {n displ
           rw [hb2, bind_ok, hdm, bind_ok,
             DeclareTransfer.decls_contains_key_L000_7_src (hdmEq ▸ hdecls) hq2 hb3, bind_ok]
           exact (body_lift_ok hprep).1
-      · try simp only [Aeneas.Std.uncurry_apply_pair]
+      · simp only [Aeneas.Std.uncurry_apply_pair]
         obtain ⟨c1, hc1, h⟩ := body_bind_lift_ok h
         rw [hc1, bind_ok]
         obtain ⟨m, mid4, hm, h⟩ := body_bind_ok h
@@ -9003,7 +9001,7 @@ private theorem register_installed_loop0_src {types : Slice U32} {s : parse.Inpu
     obtain ⟨inst1, hinst1, hrun⟩ := bind_lift_ok hrun
     obtain ⟨j1, hj1, hrun⟩ := bind_lift_ok hrun
     rw [hpar, bind_ok, hstr', bind_ok]
-    try simp only [Aeneas.Std.uncurry_apply_pair]
+    simp only [Aeneas.Std.uncurry_apply_pair]
     rw [hinst1, bind_ok, hj1, bind_ok]
     exact ih () (ts, { s0 with env := ev' }, inst1, j1) mid1 r' mid' (MBody.evalWith_call_ok hrun)
       (hb0.of_str_name hstr') hq1
@@ -9045,7 +9043,7 @@ private theorem register_installed_loop1_src {s : parse.Input} {inst : alloc.vec
     have hstr' := env.Environment.str_name_src hb0.names hb0.keys hb0.intern hb0.nameMap hq0 hstr
     obtain ⟨inst1, hinst1, hrun⟩ := bind_lift_ok hrun
     rw [hk1, bind_ok, hsuf, bind_ok, hi2, bind_ok, hsuf1, bind_ok, hst, bind_ok, hstr', bind_ok]
-    try simp only [Aeneas.Std.uncurry_apply_pair]
+    simp only [Aeneas.Std.uncurry_apply_pair]
     rw [hinst1, bind_ok]
     exact ih () ({ s0 with env := ev' }, inst1, i1', f', f1', nest', k1) mid1 r' mid'
       (MBody.evalWith_call_ok hrun) (hb0.of_str_name hstr') hq1
@@ -9161,9 +9159,9 @@ private theorem register_installed_loop2_src {s : parse.Input} {inst : alloc.vec
       exact ⟨hb1.names, hb1.keys, hb1.intern, hb1.nameMap, hb1.decls,
         hflat.1, hflat.2.1, hflat.2.2.1, hflat.2.2.2.1.symm ▸ hb1.closures, hflat.2.2.2.2.symm ▸ hb1.identities⟩
     rw [hn, bind_ok, hj1, bind_ok, hdisp', bind_ok]
-    try simp only [Aeneas.Std.uncurry_apply_pair]
+    simp only [Aeneas.Std.uncurry_apply_pair]
     rw [hreg', bind_ok]
-    try simp only [Aeneas.Std.uncurry_apply_pair]
+    simp only [Aeneas.Std.uncurry_apply_pair]
     exact ih () ({ s1 with views := mv }, inst0, chg0 || b, j1) mid2 r' mid' (MBody.evalWith_call_ok hrun) hb2 hq2
   · replace hrun := (evalWith_dite_neg hlt).symm.trans hrun
     simp only [hlt, ↓reduceIte]
@@ -9186,7 +9184,7 @@ private theorem register_installed_src {s out : parse.Input} {names types : Slic
   have hq1 := allReplies_suffix (hu1 ▸ hq)
   obtain ⟨hl0', hb1⟩ := register_installed_loop0_src hb hq hl0
   rw [hl0', bind_ok]
-  try simp only [Aeneas.Std.uncurry_apply_pair]
+  simp only [Aeneas.Std.uncurry_apply_pair]
   obtain ⟨firstOpt, hfirst, h⟩ := body_bind_lift_ok h
   rw [hfirst, bind_ok]
   obtain ⟨⟨s2, inst2⟩, mid2, hl1, h⟩ := body_bind_ok h
@@ -9233,13 +9231,13 @@ private theorem register_installed_src {s out : parse.Input} {names types : Slic
           rw [hk] at hl1; dsimp only at hl1
           exact (vis_not_ok (body_lift_ok hl1).1).elim
   · intro hb2
-    try simp only [Aeneas.Std.uncurry_apply_pair]
+    simp only [Aeneas.Std.uncurry_apply_pair]
     obtain ⟨⟨s3, chg⟩, mid3, hl2, h⟩ := body_bind_ok h
     obtain ⟨u3, hu3⟩ := body_prefix _ _ hl2
     have hq3 := allReplies_suffix (hu3 ▸ hq2)
     obtain ⟨hl2', hb3⟩ := register_installed_loop2_src hb2 hq2 hl2
     rw [hl2', bind_ok]
-    try simp only [Aeneas.Std.uncurry_apply_pair]
+    simp only [Aeneas.Std.uncurry_apply_pair]
     obtain ⟨s4, mid4, href, h⟩ := body_bind_ok h
     obtain ⟨u4, hu4⟩ := body_prefix _ _ href
     have hq4 := allReplies_suffix (hu4 ▸ hq3)
@@ -9407,8 +9405,6 @@ theorem declare_wrapper_repM_P {s s' : parse.Input} {k : Model.KM} {g : RepGhost
       replace hgate := (body_dite_pos hrt).symm.trans hgate
       obtain ⟨r1, _, hrtRun, hgate⟩ := body_bind_ok hgate
       have hrtSrc := root_declaration_src hrep.packed.keys.keys.tables.1.base hq1 hrtRun
-      have hdec : decide (¬ taken = true) = !taken := by cases taken <;> rfl
-      rw [hdec] at hrtSrc
       cases r1 with
       | Ok u => cases u; exact hrtSrc
       | Err _ => cases (Sum.inr_ne_inl (Result.ok_injective (body_lift_ok hgate).1))
@@ -9472,14 +9468,14 @@ theorem declare_wrapper_repM_P {s s' : parse.Input} {k : Model.KM} {g : RepGhost
           replace h := (body_dite_pos (show (true : Bool) = true from rfl)).symm.trans h
           cases taken with
           | true =>
-            replace h := (body_dite_neg (by decide : ¬ (¬ (true : Bool) = true))).symm.trans h
+            replace h := (body_dite_neg (by decide : ¬ (!(true : Bool)) = true)).symm.trans h
             have htr : parse.transaction.Input.transaction_result outC.2.2.1 (.Ok ()) = .ok (r, s') :=
               (body_lift_ok h).1
             exact .inr ⟨names, types, true, .Ok (), outC.2.2.1, outC.2.2.1,
               u1 ++ u2 ++ u3 ++ preD, q₁, hnames, htakenIff, hrootOk, hscrMem, hqEq, hinner,
               (fun _ h => by cases h), (fun _ => rfl), htr⟩
           | false =>
-            replace h := (body_dite_pos (show ¬ (false : Bool) = true from Bool.false_ne_true)).symm.trans h
+            replace h := (body_dite_pos (show (!(false : Bool)) = true from rfl)).symm.trans h
             obtain ⟨inMod, hinMod, h⟩ := body_bind_lift_ok h
             have hinModEq : inMod = outC.2.2.1.views.current.isSome := by
               unfold parse.views.Input.in_module core.option.Option.is_some at hinMod

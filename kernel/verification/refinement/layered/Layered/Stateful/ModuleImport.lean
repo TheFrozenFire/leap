@@ -317,7 +317,7 @@ private theorem get_transfer_of_panic (g : Leap.Host.Accessors.GetKind)
       dsimp only at h ⊢
       exact (body_lift_ok h).1
 
-private theorem baseIndex_of_panic (g : Leap.Host.Accessors.GetKind)
+theorem baseIndex_of_panic (g : Leap.Host.Accessors.GetKind)
     (hpanic : ∀ img i, g.kind.record.decode img i = .fail .panic)
     {b : storage.Base g.kind.Elem} {i : Usize} {own : Option InputId}
     {q rest : Cursor pureSignature} {v : g.kind.Elem}

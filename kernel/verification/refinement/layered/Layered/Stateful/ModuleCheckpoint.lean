@@ -4594,6 +4594,26 @@ private theorem recheck_transaction {s s' : parse.Input} {b : parse.Batch}
     cases (Prod.mk.inj (Result.ok_injective hfin)).2
     exact htx2
 
+private theorem release_batch_tail_transaction {s s' : parse.Input} {b : parse.Batch}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {rest : Cursor pureSignature} :
+    ∀ {st0 : parse.Input} {q0 : Cursor pureSignature}
+    {r0 : core.result.Result Unit (error_ast.Error error.Diagnostic)},
+    st0.transaction = s.transaction →
+    let tail := (Body.lift (st0.release_batch b)).bind fun a =>
+      (Twin.Body.Kernel.core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1.i355998548.LeapRefinement.Host.Twin.Bodies.L039_0
+        r0 a.t).bind fun a_4 =>
+        Body.lift (let (r1, c) := a_4; Result.ok (r1, { a with t := c }))
+    tail.eval tail.entry q0 = .ok ((r, s'), rest) →
+    s'.transaction = s.transaction := by
+  intro st0 q0 r0 htx0 tail ht
+  unfold tail at ht
+  obtain ⟨sRel, hrel, ht⟩ := body_bind_lift_ok ht
+  obtain ⟨⟨_, _⟩, _, _, ht⟩ := body_bind_ok ht
+  obtain ⟨hfin, -⟩ := body_lift_ok ht
+  cases (Prod.mk.inj (Result.ok_injective hfin)).2
+  exact (release_batch_transaction hrel).trans htx0
+
 private theorem settle_batch_transaction {s s' : parse.Input}
     {dispatched : alloc.vec.Vec parse.Dispatched} {b : parse.Batch}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -4609,28 +4629,10 @@ private theorem settle_batch_transaction {s s' : parse.Input}
   have htx1 : resLoop.1.transaction = s.transaction := settle_batch_loop_transaction hloop
   rcases resLoop with ⟨stL, seenL, covL, okL, earliestL, panicL⟩
   dsimp only at htx1 h
-  have finishTail : ∀ {st0 : parse.Input} {q0 : Cursor pureSignature}
-      {r0 : core.result.Result Unit (error_ast.Error error.Diagnostic)},
-      st0.transaction = s.transaction →
-      ((Body.lift (st0.release_batch b)).bind fun a =>
-        (Twin.Body.Kernel.core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1.i355998548.LeapRefinement.Host.Twin.Bodies.L039_0
-          r0 a.t).bind fun a_4 =>
-          Body.lift (let (r1, c) := a_4; Result.ok (r1, { a with t := c }))).eval
-      ((Body.lift (st0.release_batch b)).bind fun a =>
-        (Twin.Body.Kernel.core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1.i355998548.LeapRefinement.Host.Twin.Bodies.L039_0
-          r0 a.t).bind fun a_4 =>
-          Body.lift (let (r1, c) := a_4; Result.ok (r1, { a with t := c }))).entry q0 = .ok ((r, s'), rest) →
-      s'.transaction = s.transaction := by
-    intro st0 q0 r0 htx0 ht
-    obtain ⟨sRel, hrel, ht⟩ := body_bind_lift_ok ht
-    obtain ⟨⟨_, _⟩, _, _, ht⟩ := body_bind_ok ht
-    obtain ⟨hfin, -⟩ := body_lift_ok ht
-    cases (Prod.mk.inj (Result.ok_injective hfin)).2
-    exact (release_batch_transaction hrel).trans htx0
   cases panicL with
   | some p =>
     dsimp only at h
-    exact finishTail htx1 h
+    exact release_batch_tail_transaction htx1 h
   | none =>
     dsimp only at h
     cases earliestL with
@@ -4643,11 +4645,11 @@ private theorem settle_batch_transaction {s s' : parse.Input}
           obtain ⟨⟨_, stR⟩, _, hrec, h⟩ := body_bind_ok h
           have htxR : stR.transaction = s.transaction := (recheck_transaction hrec).trans htx1
           obtain ⟨_, _, h⟩ := body_bind_lift_ok h
-          exact finishTail htxR h
+          exact release_batch_tail_transaction htxR h
         · rw [dite_eq_right hpos] at h
-          exact finishTail htx1 h
+          exact release_batch_tail_transaction htx1 h
       · rw [dite_eq_right hreord] at h
-        exact finishTail htx1 h
+        exact release_batch_tail_transaction htx1 h
     | none =>
       dsimp only at h
       by_cases hcovOk : okL = true
@@ -4658,16 +4660,16 @@ private theorem settle_batch_transaction {s s' : parse.Input}
           obtain ⟨aAll, _, h⟩ := body_bind_lift_ok h
           by_cases ha1 : aAll.1 = true
           · rw [dite_eq_left ha1] at h
-            exact finishTail htx1 h
+            exact release_batch_tail_transaction htx1 h
           · rw [dite_eq_right ha1] at h
             obtain ⟨_, _, h⟩ := body_bind_lift_ok h
-            exact finishTail htx1 h
+            exact release_batch_tail_transaction htx1 h
         · rw [dite_eq_right hcovLen] at h
           obtain ⟨_, _, h⟩ := body_bind_lift_ok h
-          exact finishTail htx1 h
+          exact release_batch_tail_transaction htx1 h
       · rw [dite_eq_right hcovOk] at h
         obtain ⟨_, _, h⟩ := body_bind_lift_ok h
-        exact finishTail htx1 h
+        exact release_batch_tail_transaction htx1 h
 
 private theorem guarded_check_queued_transaction {s s' : parse.Input}
     {f : parse.Input.check_queued_with_order.closure}
