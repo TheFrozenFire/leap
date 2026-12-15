@@ -55,7 +55,7 @@ theorem head_eq_true {a b : nbe.Head}
     (h : nbe.Head.Insts.CoreCmpPartialEqHead.eq a b = ok true) : a = b := by
   cases a <;> cases b <;>
     simp only [nbe.Head.Insts.CoreCmpPartialEqHead.eq, nbe.Head.read_discriminant] at h
-  all_goals try (simp at h)
+  all_goals (simp at h)
   · simp only [lift, bind_ok] at h
     split at h
     · rename_i h1

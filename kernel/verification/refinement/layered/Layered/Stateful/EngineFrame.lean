@@ -2791,14 +2791,14 @@ private theorem sourceBinderNames {rows : U32 → Option env.Decl} {en out : nbe
     exact hp.withFailure (fun _ impossible => by cases impossible)
   · rw [hf] at h
     simp only [bind_ok] at h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     cases pending with
     | Error _ =>
-      try dsimp only at h
+      dsimp only at h
       cases Result.ok_injective h
       exact hp.withFailure (fun f hf' => hp.failureNames f (hf.trans hf'))
     | Diagnostic d =>
-      try dsimp only at h
+      dsimp only at h
       split at h
       · simp only [lift, bind_ok] at h
         obtain ⟨⟨⟨_, _, _⟩, _⟩, -, h⟩ := bind_eq_ok h
@@ -4040,7 +4040,9 @@ theorem storePhysOK_mono {st : nbe.Store} {t₀ t : term.Terms} {e₀ e : env.En
     all_goals first
       | trivial
       | (rename_i hd _
-         cases hd <;> (try dsimp only at h ⊢) <;> omega)
+         cases hd with
+         | Const | Proj => dsimp only at h ⊢; omega
+         | _ => trivial)
 
 /-- `Store::clear` resets all value and level arenas to empty/sentinel slots, establishing `StorePhysOK`. -/
 theorem storePhysOK_clear {st st' : nbe.Store}

@@ -290,7 +290,8 @@ theorem intern_name_map_flat {ev ev' : env.Environment} {key : env.NameKey} {n :
     | inr t =>
       cases Result.ok_injective h
       unwind hs
-      all_goals (cases Result.ok_injective hs; try rfl)
+      all_goals cases Result.ok_injective hs
+      rfl
     | inl t =>
       dsimp only at h
       obtain ⟨_, -, h⟩ := bind_eq_ok h

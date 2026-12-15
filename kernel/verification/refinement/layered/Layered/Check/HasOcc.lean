@@ -289,7 +289,7 @@ theorem has_occ_walk_false {t : term.Terms} {ev : env.Environment} {names : Slic
     simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
       std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hs
     unwind hs
-    all_goals (cases Result.ok_injective hs; simp [SetMem, KernelModel.FiniteMap.empty])
+    cases Result.ok_injective hs; simp [SetMem, KernelModel.FiniteMap.empty]
   unfold inductive.has_occ_walk at h
   simp only [lift, bind_ok] at h
   peel h as ⟨natLit, hnat⟩

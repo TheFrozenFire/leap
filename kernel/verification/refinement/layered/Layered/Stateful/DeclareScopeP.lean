@@ -25,7 +25,7 @@ private theorem fast_mask_call_src {f : FastMaskClosure} {us : Slice U32} {out :
   rw [Twin.Body.Kernel.parse.Input.params_within_fast.closure.Insts.CoreOpsFunctionFnOnceTupleShared4SliceU32TupleBoolBoolU128.call_once.eq_body] at run
   rcases f with ⟨arena, ids, masks, mask⟩
   erw [parse.Input.params_within_fast.closure.Insts.CoreOpsFunctionFnOnceTupleShared4SliceU32TupleBoolBoolU128.call_once.eq_def]
-  try dsimp only at run
+  dsimp only at run
   change (Aeneas.Std.bind (parse.check_level_masks us arena masks ids mask) _) = _
   obtain ⟨⟨_, _, _⟩, _, scan, run⟩ := body_bind_ok run
   erw [parse.check_level_masks_src wf.base legal scan, bind_ok]
@@ -41,7 +41,7 @@ private theorem fast_mask_packed_src {s : scope_backend.Storage} {p : scope_back
   rw [Twin.Body.Kernel.scope_backend.Storage.with_const_universe_args_from_packed0TupleBoolBoolU128params_within_fastclosure.eq_body] at run
   rcases f with ⟨arena, ids, masks, mask⟩
   erw [scope_backend.Storage.with_const_universe_args_from_packed0TupleBoolBoolU128params_within_fastclosure.eq_def]
-  try dsimp only at run
+  dsimp only at run
   change (Aeneas.Std.bind (p.decode_const_levels) _) = _
   obtain ⟨tag, decode, run⟩ := body_bind_lift_ok run
   erw [decode, bind_ok]
@@ -69,7 +69,7 @@ theorem fast_mask_view_src {s : scope_backend.StorageView} {e : U32}
   rw [Twin.Body.Kernel.scope_backend.StorageView.with_const_universe_args0TupleBoolBoolU128params_within_fastclosure.eq_body] at run
   rcases f with ⟨arena, ids, masks, mask⟩
   erw [scope_backend.StorageView.with_const_universe_args0TupleBoolBoolU128params_within_fastclosure.eq_def]
-  try dsimp only at run
+  dsimp only at run
   change (Aeneas.Std.bind (scope_backend.StorageView.packed_ref s e) _) = _
   obtain ⟨_, _, read, run⟩ := body_bind_ok run
   erw [scope_backend.StorageView.packed_ref_src packed legal read, bind_ok]
@@ -371,26 +371,28 @@ private theorem FastScan.sourceSort_terms {i dm dm1 lli idx v1 v2 hm sid nm l X}
     (h : FastScan.sourceSort i dm dm1 lli idx v1 v2 hm sid nm l = ok (Sum.inr (Sum.inr X))) : X.1 = i.t := by
   unfold FastScan.sourceSort at h
   repeat' (scope_step h)
-  all_goals (cases Result.ok_injective h; try rfl)
+  all_goals cases Result.ok_injective h
+  all_goals rfl
 
 private theorem FastScan.sourceConst_terms {i dm sv dm1 lli e idx v1 v2 hm sid nm empty X}
     (h : FastScan.sourceConst i dm sv dm1 lli e idx v1 v2 hm sid nm empty = ok (Sum.inr (Sum.inr X))) :
     X.1 = i.t := by
   unfold FastScan.sourceConst at h
   repeat' (scope_step h)
-  all_goals (cases Result.ok_injective h; try rfl)
+  all_goals cases Result.ok_injective h
+  all_goals rfl
 
 private theorem FastScan.sourceLet_terms {i sv dm1 lli v1 v2 hm nm x y z X}
     (h : FastScan.sourceLet i sv dm1 lli v1 v2 hm nm x y z = ok (Sum.inr (Sum.inr X))) : X.1 = i.t := by
   unfold FastScan.sourceLet at h
   repeat' (scope_step h)
-  all_goals (cases Result.ok_injective h; try rfl)
+  all_goals (cases Result.ok_injective h; rfl)
 
 private theorem FastScan.sourceProj_terms {i sv dm1 lli v1 v2 hm nm z X}
     (h : FastScan.sourceProj i sv dm1 lli v1 v2 hm nm z = ok (Sum.inr (Sum.inr X))) : X.1 = i.t := by
   unfold FastScan.sourceProj at h
   repeat' (scope_step h)
-  all_goals (cases Result.ok_injective h; try rfl)
+  all_goals (cases Result.ok_injective h; rfl)
 
 private theorem FastScan.sourcePair_terms {i sv dm1 lli v1 v2 hm t r}
     (h : FastScan.sourcePair i sv dm1 lli v1 v2 hm t = ok r) :
@@ -426,7 +428,8 @@ private theorem FastScan.sourcePending_frame {i root dm mid flat n sv lp li dm1 
   case Const => exact FastScan.sourceConst_terms arm
   case Let => exact FastScan.sourceLet_terms arm
   case Proj => exact FastScan.sourceProj_terms arm
-  all_goals (cases Result.ok_injective arm; try rfl)
+  all_goals cases Result.ok_injective arm
+  all_goals rfl
 
 private theorem FastScan.sourceSome_frame {i root dm mid flat n sv lp li dm1 lli s v e t}
     (h : FastScan.sourceSome i root dm mid flat n sv lp li dm1 lli s v e = ok (Sum.inr t)) :
@@ -439,7 +442,8 @@ private theorem FastScan.sourceSome_frame {i root dm mid flat n sv lp li dm1 lli
   · exact FastScan.sourcePending_frame h
   · cases Result.ok_injective h
     unwind gateEq
-    all_goals (cases Result.ok_injective gateEq; try exact ⟨rfl, rfl⟩)
+    all_goals cases Result.ok_injective gateEq
+    all_goals exact ⟨rfl, rfl⟩
 
 private theorem params_within_fast_idle_loop_src
     {s : parse.Input} {root : U32} {mask : U128} {maskId : U16} {flat : Bool}

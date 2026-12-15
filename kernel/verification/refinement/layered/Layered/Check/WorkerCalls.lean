@@ -21,7 +21,7 @@ private theorem chain_ne {A B C D E F G : Prop} [Decidable A] [Decidable B] [Dec
           if b = true then ok (decide G) else ok false
         ok (decide ¬lift = true) : Result Bool) = ok r) :
     r = true ↔ ¬(A ∧ B ∧ C ∧ D ∧ E ∧ F ∧ G) := by
-  split_ifs at h <;> simp only [bind_ok] at h <;> (try split_ifs at h) <;> cases r <;> simp_all
+  split_ifs at h <;> simp only [bind_ok] at h <;> (split_ifs at h) <;> cases r <;> simp_all
 
 /-- The inequality test of two terms checkpoints decides their equality. -/
 theorem terms_checkpoint_ne {a b : term.TermsCheckpoint} {r : Bool}

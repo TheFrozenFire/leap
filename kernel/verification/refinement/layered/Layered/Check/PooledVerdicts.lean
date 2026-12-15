@@ -136,7 +136,7 @@ private theorem query_loop0_entry {inp : parse.Input} {params : alloc.vec.Vec U3
   partial_induct parse.query.Input.query_loop0
   intro rec ih iter out run
   obtain ⟨⟨o, iter1⟩, -, run⟩ := bind_eq_ok run
-  try simp only [Aeneas.Std.uncurry_apply_pair] at run
+  simp only [Aeneas.Std.uncurry_apply_pair] at run
   cases o with
   | some param =>
     dsimp only at run
@@ -176,7 +176,7 @@ private theorem query_loop0_entry {inp : parse.Input} {params : alloc.vec.Vec U3
     rcases hB with rfl | ⟨e, rfl⟩
     · dsimp only at run
       obtain ⟨⟨r, flushed⟩, hf, run⟩ := bind_eq_ok run
-      try simp only [Aeneas.Std.uncurry_apply_pair] at run
+      simp only [Aeneas.Std.uncurry_apply_pair] at run
       cases r with
       | Err err => dsimp only at run; cases (Prod.mk.inj (Result.ok_injective run)).1
       | Ok u =>

@@ -11,12 +11,10 @@ Provides:
    and `∀ used, q = used ++ rest → AllFalsePolls used`.
 2. `MBody` lockstep simulation combinators and the `solveMBodySim` / `derive_l014_step` metaprogram.
 3. Concrete `L014Spec` for `Body.mutual_spec` over all 147 members of `L014_0` (handling members
-   65 & 94 `conv_{lambdas,pis}.call_mut` via their `back2`-preserving existential postcondition).
+   `conv_lambdas` and `conv_pis` closure writebacks via their `back2`-preserving existential postcondition).
 -/
 
 set_option autoImplicit false
-set_option synthInstance.maxSize 2048
-set_option maxRecDepth 4000
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer
@@ -77,10 +75,10 @@ variable {t₀ : term.Terms} {env₀ : env.Environment} {ctx₀ : synthetic.Cont
 
 -- 1-2. Polling externals: `heartbeat` and `charge_probe`
 theorem nbe.Engine.heartbeat.ext_sim
-    (_hst : StaticTransferWF t₀ env₀) (tok₀ : limits.CancelToken)
+    (_ : StaticTransferWF t₀ env₀) (tok₀ : limits.CancelToken)
     {en : nbe.Engine} {r : core.result.Result Unit nbe.Fail × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
-    (_hleg : AllReplies (LegalReply pureClosures own) q)
+    (_ : AllReplies (LegalReply pureClosures own) q)
     (hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.heartbeat en).eval
       (Twin.Body.Kernel.nbe.Engine.heartbeat en).entry q = Result.ok (r, rest)) :
@@ -92,10 +90,10 @@ theorem nbe.Engine.heartbeat.ext_sim
     hs ▸ he.2.2.2.1, hs ▸ he.2.2.2.2⟩
 
 theorem nbe.Engine.charge_probe.ext_sim
-    (_hst : StaticTransferWF t₀ env₀) (tok₀ : limits.CancelToken)
+    (_ : StaticTransferWF t₀ env₀) (tok₀ : limits.CancelToken)
     {en : nbe.Engine} {r : core.result.Result Unit nbe.Fail × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
-    (_hleg : AllReplies (LegalReply pureClosures own) q)
+    (_ : AllReplies (LegalReply pureClosures own) q)
     (hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.charge_probe en).eval
       (Twin.Body.Kernel.nbe.Engine.charge_probe en).entry q = Result.ok (r, rest)) :
@@ -112,7 +110,7 @@ theorem nbe.Engine.absent_arguments.ext_sim
     {en : nbe.Engine} {n : U32} {r : U64 × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.absent_arguments en n).eval
       (Twin.Body.Kernel.nbe.Engine.absent_arguments en n).entry q = Result.ok (r, rest)) :
     nbe.Engine.absent_arguments (HasWithToken.setTok tok₀ en) n = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -129,7 +127,7 @@ theorem nbe.Engine.apply_many_loop0_loop0.ext_sim
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en) (he1 : TEUCFrame.holds t₀ env₀ ctx₀ e1)
     (hc : TEUCFrame.holds t₀ env₀ ctx₀ c)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.apply_many_loop0_loop0 args en f i i1 env1 body env2 body1 i2 body2 e1 c).eval
       (Twin.Body.Kernel.nbe.Engine.apply_many_loop0_loop0 args en f i i1 env1 body env2 body1 i2 body2 e1 c).entry q = Result.ok (r, rest)) :
     nbe.Engine.apply_many_loop0_loop0 args (HasWithToken.setTok tok₀ en) f i i1 env1 body env2 body1 i2 body2 e1 c =
@@ -143,7 +141,7 @@ theorem nbe.Engine.binds_unused.ext_sim
     {en : nbe.Engine} {p : nbe.V} {r : Bool × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.binds_unused en p).eval
       (Twin.Body.Kernel.nbe.Engine.binds_unused en p).entry q = Result.ok (r, rest)) :
     nbe.Engine.binds_unused (HasWithToken.setTok tok₀ en) p = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -157,7 +155,7 @@ theorem nbe.Engine.check_constant.ext_sim
     {en : nbe.Engine} {n : U32} {levels : nbe.List} {r : core.result.Result Unit nbe.Fail × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.check_constant en n levels).eval
       (Twin.Body.Kernel.nbe.Engine.check_constant en n levels).entry q = Result.ok (r, rest)) :
     nbe.Engine.check_constant (HasWithToken.setTok tok₀ en) n levels = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -171,7 +169,7 @@ theorem nbe.Engine.const_levels.ext_sim
     {en : nbe.Engine} {e : U32} {r : nbe.List × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.const_levels en e).eval
       (Twin.Body.Kernel.nbe.Engine.const_levels en e).entry q = Result.ok (r, rest)) :
     nbe.Engine.const_levels (HasWithToken.setTok tok₀ en) e = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -185,7 +183,7 @@ theorem nbe.Engine.constant.ext_sim
     {en : nbe.Engine} {n : U32} {levels : nbe.List} {r : nbe.V × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.constant en n levels).eval
       (Twin.Body.Kernel.nbe.Engine.constant en n levels).entry q = Result.ok (r, rest)) :
     nbe.Engine.constant (HasWithToken.setTok tok₀ en) n levels = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -199,7 +197,7 @@ theorem nbe.Engine.decl.ext_sim
     {en : nbe.Engine} {n : U32} {r : core.result.Result env.Decl nbe.Fail × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.decl en n).eval
       (Twin.Body.Kernel.nbe.Engine.decl en n).entry q = Result.ok (r, rest)) :
     nbe.Engine.decl (HasWithToken.setTok tok₀ en) n = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -214,7 +212,7 @@ theorem nbe.Engine.eval_const_head.ext_sim
     {r : nbe.Head × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.eval_const_head en env1 head hp_node).eval
       (Twin.Body.Kernel.nbe.Engine.eval_const_head en env1 head hp_node).entry q = Result.ok (r, rest)) :
     nbe.Engine.eval_const_head (HasWithToken.setTok tok₀ en) env1 head hp_node = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -229,7 +227,7 @@ theorem nbe.Engine.fast_key_env_inline.ext_sim
     {r : core.result.Result nbe.EnvId nbe.Fail × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.fast_key_env_inline en env1 e m).eval
       (Twin.Body.Kernel.nbe.Engine.fast_key_env_inline en env1 e m).entry q = Result.ok (r, rest)) :
     nbe.Engine.fast_key_env_inline (HasWithToken.setTok tok₀ en) env1 e m = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -243,7 +241,7 @@ theorem nbe.Engine.impl.known.ext_sim
     {en : nbe.Engine} {k : Option U32} {what : Str} {r : core.result.Result U32 nbe.Fail × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.impl.known en k what).eval
       (Twin.Body.Kernel.nbe.Engine.impl.known en k what).entry q = Result.ok (r, rest)) :
     nbe.Engine.impl.known (HasWithToken.setTok tok₀ en) k what = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -257,7 +255,7 @@ theorem nbe.Engine.impl.string_expansion_supported.ext_sim
     {en : nbe.Engine} {r : Bool × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.impl.string_expansion_supported en).eval
       (Twin.Body.Kernel.nbe.Engine.impl.string_expansion_supported en).entry q = Result.ok (r, rest)) :
     nbe.Engine.impl.string_expansion_supported (HasWithToken.setTok tok₀ en) = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -271,7 +269,7 @@ theorem nbe.Engine.import_level.ext_sim
     {en : nbe.Engine} {l : U32} {r : U32 × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.import_level en l).eval
       (Twin.Body.Kernel.nbe.Engine.import_level en l).entry q = Result.ok (r, rest)) :
     nbe.Engine.import_level (HasWithToken.setTok tok₀ en) l = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -297,7 +295,7 @@ theorem nbe.Engine.infer_compound_loop1_loop0.ext_sim
     (he2 : TEUCFrame.holds t₀ env₀ ctx₀ e2) (hc1 : TEUCFrame.holds t₀ env₀ ctx₀ c1)
     (he3 : TEUCFrame.holds t₀ env₀ ctx₀ e3) (hc2 : TEUCFrame.holds t₀ env₀ ctx₀ c2)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.infer_compound_loop1_loop0 iter en check1 env1 e p
         first_f first_a head hp_node args head_env args_len t idx function i e1 c args1
         s s1 s2 e2 c1 s3 s4 s5 e3 c2).eval
@@ -321,7 +319,7 @@ theorem nbe.Engine.level_eq.ext_sim
     {en : nbe.Engine} {a b : U32} {r : Bool × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.level_eq en a b).eval
       (Twin.Body.Kernel.nbe.Engine.level_eq en a b).entry q = Result.ok (r, rest)) :
     nbe.Engine.level_eq (HasWithToken.setTok tok₀ en) a b = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -335,7 +333,7 @@ theorem nbe.Engine.levels_eq.ext_sim
     {en : nbe.Engine} {a b : nbe.List} {r : Bool × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.levels_eq en a b).eval
       (Twin.Body.Kernel.nbe.Engine.levels_eq en a b).entry q = Result.ok (r, rest)) :
     nbe.Engine.levels_eq (HasWithToken.setTok tok₀ en) a b = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -349,7 +347,7 @@ theorem nbe.Engine.literal.ext_sim
     {en : nbe.Engine} {e : U32} {r : nbe.V × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.literal en e).eval
       (Twin.Body.Kernel.nbe.Engine.literal en e).entry q = Result.ok (r, rest)) :
     nbe.Engine.literal (HasWithToken.setTok tok₀ en) e = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -364,7 +362,7 @@ theorem nbe.Engine.major_function_expected.ext_sim
     {r : nbe.Fail × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.major_function_expected en n levels args).eval
       (Twin.Body.Kernel.nbe.Engine.major_function_expected en n levels args).entry q = Result.ok (r, rest)) :
     nbe.Engine.major_function_expected (HasWithToken.setTok tok₀ en) n levels args =
@@ -378,7 +376,7 @@ theorem nbe.Engine.named.ext_sim
     {en : nbe.Engine} {n : U32} {levels : Slice U32} {r : nbe.V × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.named en n levels).eval
       (Twin.Body.Kernel.nbe.Engine.named en n levels).entry q = Result.ok (r, rest)) :
     nbe.Engine.named (HasWithToken.setTok tok₀ en) n levels = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -392,7 +390,7 @@ theorem nbe.Engine.nat_constructor.ext_sim
     {en : nbe.Engine} {v : nbe.V} {r : core.result.Result nbe.V nbe.Fail × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.nat_constructor en v).eval
       (Twin.Body.Kernel.nbe.Engine.nat_constructor en v).entry q = Result.ok (r, rest)) :
     nbe.Engine.nat_constructor (HasWithToken.setTok tok₀ en) v = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -406,7 +404,7 @@ theorem nbe.Engine.never_zero.ext_sim
     {en : nbe.Engine} {n : U32} {r : core.result.Result Bool nbe.Fail × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.never_zero en n).eval
       (Twin.Body.Kernel.nbe.Engine.never_zero en n).entry q = Result.ok (r, rest)) :
     nbe.Engine.never_zero (HasWithToken.setTok tok₀ en) n = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -420,7 +418,7 @@ theorem nbe.Engine.pi_uses_binder.ext_sim
     {en : nbe.Engine} {pi : nbe.Pi} {r : Bool × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.pi_uses_binder en pi).eval
       (Twin.Body.Kernel.nbe.Engine.pi_uses_binder en pi).entry q = Result.ok (r, rest)) :
     nbe.Engine.pi_uses_binder (HasWithToken.setTok tok₀ en) pi = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -434,7 +432,7 @@ theorem nbe.Engine.positive_instance.ext_sim
     {en : nbe.Engine} {l : U32} {params : Slice U32} {levels : nbe.List} {r : Bool}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.positive_instance en l params levels).eval
       (Twin.Body.Kernel.nbe.Engine.positive_instance en l params levels).entry q = Result.ok (r, rest)) :
     nbe.Engine.positive_instance (HasWithToken.setTok tok₀ en) l params levels = Result.ok r ∧
@@ -447,7 +445,7 @@ theorem nbe.Engine.same_closure.ext_sim
     {en : nbe.Engine} {x y : nbe.V} {r : core.result.Result Bool nbe.Fail × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.same_closure en x y).eval
       (Twin.Body.Kernel.nbe.Engine.same_closure en x y).entry q = Result.ok (r, rest)) :
     nbe.Engine.same_closure (HasWithToken.setTok tok₀ en) x y = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -461,7 +459,7 @@ theorem nbe.Engine.same_head.ext_sim
     {en : nbe.Engine} {x y : nbe.V} {r : Bool × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.same_head en x y).eval
       (Twin.Body.Kernel.nbe.Engine.same_head en x y).entry q = Result.ok (r, rest)) :
     nbe.Engine.same_head (HasWithToken.setTok tok₀ en) x y = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -475,7 +473,7 @@ theorem nbe.Engine.string_parts.ext_sim
     {en : nbe.Engine} {r : core.result.Result (U32 × U32 × U32 × U32 × U32) nbe.Fail × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.string_parts en).eval
       (Twin.Body.Kernel.nbe.Engine.string_parts en).entry q = Result.ok (r, rest)) :
     nbe.Engine.string_parts (HasWithToken.setTok tok₀ en) = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -489,7 +487,7 @@ theorem nbe.Engine.string_type.ext_sim
     {en : nbe.Engine} {r : core.result.Result nbe.V nbe.Fail × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.string_type en).eval
       (Twin.Body.Kernel.nbe.Engine.string_type en).entry q = Result.ok (r, rest)) :
     nbe.Engine.string_type (HasWithToken.setTok tok₀ en) = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -503,7 +501,7 @@ theorem nbe.Engine.subst_level.ext_sim
     {en : nbe.Engine} {envId : nbe.EnvId} {l : U32} {r : U32 × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.subst_level en envId l).eval
       (Twin.Body.Kernel.nbe.Engine.subst_level en envId l).entry q = Result.ok (r, rest)) :
     nbe.Engine.subst_level (HasWithToken.setTok tok₀ en) envId l = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -517,7 +515,7 @@ theorem nbe.Engine.subst_list.ext_sim
     {en : nbe.Engine} {envId : nbe.EnvId} {list : nbe.List} {r : nbe.List × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.subst_list en envId list).eval
       (Twin.Body.Kernel.nbe.Engine.subst_list en envId list).entry q = Result.ok (r, rest)) :
     nbe.Engine.subst_list (HasWithToken.setTok tok₀ en) envId list = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -531,7 +529,7 @@ theorem nbe.Engine.subst_root.ext_sim
     {en : nbe.Engine} {n : U32} {levels : nbe.List} {r : core.result.Result nbe.EnvId nbe.Fail × nbe.Engine}
     (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.Engine.subst_root en n levels).eval
       (Twin.Body.Kernel.nbe.Engine.subst_root en n levels).entry q = Result.ok (r, rest)) :
     nbe.Engine.subst_root (HasWithToken.setTok tok₀ en) n levels = Result.ok (HasWithToken.setTok tok₀ r) ∧
@@ -542,45 +540,45 @@ theorem nbe.Engine.subst_root.ext_sim
 
 -- 32-53. 22 non-Engine external Twin adapters (directly from `StaticTransferWF` + `TEUCFrame`!)
 theorem env.Environment.contains_decl.ext_sim
-    (hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {ev : env.Environment} {n : U32} {r : Bool}
     (hev : TEUCFrame.holds t₀ env₀ ctx₀ ev)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.env.Environment.contains_decl ev n).eval
       (Twin.Body.Kernel.env.Environment.contains_decl ev n).entry q = Result.ok (r, rest)) :
     env.Environment.contains_decl ev n = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
   ⟨env.Environment.contains_decl_src (hev ▸ hst.declsFlat) hleg run, trivial⟩
 
 theorem error.universe_arity.ext_sim
-    (hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {ev : env.Environment} {n : U32} {i i' : Usize} {r : error_ast.Error error.Diagnostic}
     (hev : TEUCFrame.holds t₀ env₀ ctx₀ ev)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.error.universe_arity ev n i i').eval
       (Twin.Body.Kernel.error.universe_arity ev n i i').entry q = Result.ok (r, rest)) :
     error.universe_arity ev n i i' = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
   ⟨error.universe_arity_src (hev ▸ hst.namesWF) hleg run, trivial⟩
 
 theorem error.undefined_universe.ext_sim
-    (hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {ev : env.Environment} {levels : verified_arena.Arena level_ast.Univ} {level : U32}
     {params : Slice U32} {r : error_ast.Error error.Diagnostic}
     (hev : TEUCFrame.holds t₀ env₀ ctx₀ ev) (hlv : TEUCFrame.holds t₀ env₀ ctx₀ levels)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.error.undefined_universe ev levels level params).eval
       (Twin.Body.Kernel.error.undefined_universe ev levels level params).entry q = Result.ok (r, rest)) :
     error.undefined_universe ev levels level params = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
   ⟨error.undefined_universe_src (hev ▸ hst.namesWF) hlv hleg run, trivial⟩
 
 theorem nbe.View.class.ext_sim
-    (hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {vw : nbe.View} {n : U32} {r : nbe.Class}
     (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.View.class vw n).eval
       (Twin.Body.Kernel.nbe.View.class vw n).entry q = Result.ok (r, rest)) :
     nbe.View.class vw n = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
@@ -589,55 +587,55 @@ theorem nbe.View.class.ext_sim
       rw [hm', hvw.2] at hfm; exact hst.declsFlat fm hfm) hleg run, trivial⟩
 
 theorem nbe.View.impl.extra.ext_sim
-    (hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {vw : nbe.View} {idx : U32} {r : Array U32 2#usize}
     (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.View.impl.extra vw idx).eval
       (Twin.Body.Kernel.nbe.View.impl.extra vw idx).entry q = Result.ok (r, rest)) :
     nbe.View.impl.extra vw idx = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
   ⟨nbe.View.impl.extra_src (hvw.1 ▸ hst.storeWF.extra) hleg run, trivial⟩
 
 theorem nbe.View.impl.packed.ext_sim
-    (hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {vw : nbe.View} {e : U32} {r : scope_backend.PackedNode}
     (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.View.impl.packed vw e).eval
       (Twin.Body.Kernel.nbe.View.impl.packed vw e).entry q = Result.ok (r, rest)) :
     nbe.View.impl.packed vw e = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
   ⟨nbe.View.impl.packed_src (hvw.1 ▸ hst.storeWF.packed) hleg run, trivial⟩
 
 theorem nbe.View.mask.ext_sim
-    (hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {vw : nbe.View} {e : U32} {r : U64}
     (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.View.mask vw e).eval
       (Twin.Body.Kernel.nbe.View.mask vw e).entry q = Result.ok (r, rest)) :
     nbe.View.mask vw e = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
   ⟨nbe.View.mask_src (hvw.1 ▸ hst.storeWF.packed) (hvw.1 ▸ hst.storeWF.wide_masks) hleg run, trivial⟩
 
 theorem nbe.View.name.ext_sim
-    (hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {vw : nbe.View} {n : U32} {r : Str}
     (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.View.name vw n).eval
       (Twin.Body.Kernel.nbe.View.name vw n).entry q = Result.ok (r, rest)) :
     nbe.View.name vw n = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
   ⟨nbe.View.name_src (hvw.2 ▸ hst.namesWF) hleg run, trivial⟩
 
 theorem nbe.View.nonrec_structure.ext_sim
-    (hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {vw : nbe.View} {n : U32} {r : Bool}
     (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.View.nonrec_structure vw n).eval
       (Twin.Body.Kernel.nbe.View.nonrec_structure vw n).entry q = Result.ok (r, rest)) :
     nbe.View.nonrec_structure vw n = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
@@ -646,12 +644,12 @@ theorem nbe.View.nonrec_structure.ext_sim
       rw [hm', hvw.2] at hfm; exact hst.declsFlat fm hfm) hleg run, trivial⟩
 
 theorem nbe.View.peel_apps_from.ext_sim
-    (hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {vw : nbe.View} {e : U32} {n : Usize} {buf : Array U32 16#usize} {spill : alloc.vec.Vec U32}
     {r : (U32 × scope_backend.PackedNode × Slice U32) × (Array U32 16#usize × alloc.vec.Vec U32)}
     (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.View.peel_apps_from vw e n buf spill).eval
       (Twin.Body.Kernel.nbe.View.peel_apps_from vw e n buf spill).entry q = Result.ok (r, rest)) :
     nbe.View.peel_apps_from vw e n buf spill = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
@@ -659,11 +657,11 @@ theorem nbe.View.peel_apps_from.ext_sim
     ⟨⟨trivial, trivial, trivial⟩, ⟨trivial, trivial⟩⟩⟩
 
 theorem nbe.View.str_literal.ext_sim
-    (hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {vw : nbe.View} {e : U32} {r : Str}
     (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.View.str_literal vw e).eval
       (Twin.Body.Kernel.nbe.View.str_literal vw e).entry q = Result.ok (r, rest)) :
     nbe.View.str_literal vw e = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
@@ -673,22 +671,22 @@ theorem nbe.View.str_literal.ext_sim
         rw [← Result.ok_injective hd, hvw.1]; exact hst.storeWF.strs) hleg run, trivial⟩
 
 theorem nbe.View.is_eager_argument.ext_sim
-    (hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {vw : nbe.View} {e : U32} {r : Bool}
     (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.View.is_eager_argument vw e).eval
       (Twin.Body.Kernel.nbe.View.is_eager_argument vw e).entry q = Result.ok (r, rest)) :
     nbe.View.is_eager_argument vw e = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
   ⟨nbe.View.is_eager_argument_src (by change FlatBaseOK _ vw.t.scope.packed.base; rw [hvw.1]; exact hst.storeWF.packed.base) hleg run, trivial⟩
 
 theorem nbe.View.delta_rank.ext_sim
-    (hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {vw : nbe.View} {v : nbe.V} {r : U8 × U32}
     (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.View.delta_rank vw v).eval
       (Twin.Body.Kernel.nbe.View.delta_rank vw v).entry q = Result.ok (r, rest)) :
     nbe.View.delta_rank vw v = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r := by
@@ -725,11 +723,11 @@ theorem nbe.View.delta_rank.ext_sim
   | _ => exact (body_lift_ok run).1
 
 theorem nbe.View.quot_family.ext_sim
-    (hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {vw : nbe.View} {n : U32} {binders : Usize} {domain : Bool} {r : Option U32}
     (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.View.quot_family vw n binders domain).eval
       (Twin.Body.Kernel.nbe.View.quot_family vw n binders domain).entry q = Result.ok (r, rest)) :
     nbe.View.quot_family vw n binders domain = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r := by
@@ -790,33 +788,33 @@ theorem nbe.View.quot_family.ext_sim
         exact (body_lift_ok run).1
 
 theorem scope_backend.Storage.mask_from_packed.ext_sim
-    (hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {st : scope_backend.Storage} {p : scope_backend.PackedNode} {r : U64}
     (hstr : TEUCFrame.holds t₀ env₀ ctx₀ st)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.scope_backend.Storage.mask_from_packed st p).eval
       (Twin.Body.Kernel.scope_backend.Storage.mask_from_packed st p).entry q = Result.ok (r, rest)) :
     scope_backend.Storage.mask_from_packed st p = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
   ⟨scope_backend.Storage.mask_from_packed_src (hstr ▸ hst.storeWF.wide_masks) hleg run, trivial⟩
 
 theorem term.Terms.positive.ext_sim
-    (hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {t : term.Terms} {a : U32} {r : Bool}
     (ht : TEUCFrame.holds t₀ env₀ ctx₀ t)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.term.Terms.positive t a).eval
       (Twin.Body.Kernel.term.Terms.positive t a).entry q = Result.ok (r, rest)) :
     term.Terms.positive t a = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
   ⟨term.Terms.positive_src (ht ▸ hst.termLevelsWF) hleg run, trivial⟩
 
 theorem term.Universes.imax.ext_sim
-    (_hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (_ : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {u : term.Universes} {a b : U32} {r : U32 × term.Universes}
     (hu : TEUCFrame.holds t₀ env₀ ctx₀ u)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.term.Universes.imax u a b).eval
       (Twin.Body.Kernel.term.Universes.imax u a b).entry q = Result.ok (r, rest)) :
     term.Universes.imax u a b = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r := by
@@ -824,22 +822,22 @@ theorem term.Universes.imax.ext_sim
   exact ⟨hsrc, trivial, universes_imax_wf_pair hu.1 hu.2 hsrc⟩
 
 theorem term.Universes.level_allowed.ext_sim
-    (_hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (_ : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {u : term.Universes} {l : U32} {params : Slice U32} {r : Bool}
     (hu : TEUCFrame.holds t₀ env₀ ctx₀ u)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.term.Universes.level_allowed u l params).eval
       (Twin.Body.Kernel.term.Universes.level_allowed u l params).entry q = Result.ok (r, rest)) :
     term.Universes.level_allowed u l params = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
   ⟨term.Universes.level_allowed_src hu.1 hleg run, trivial⟩
 
 theorem term.Universes.param_levels.ext_sim
-    (_hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (_ : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {u : term.Universes} {ps : Slice U32} {r : alloc.vec.Vec U32 × term.Universes}
     (hu : TEUCFrame.holds t₀ env₀ ctx₀ u)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.term.Universes.param_levels u ps).eval
       (Twin.Body.Kernel.term.Universes.param_levels u ps).entry q = Result.ok (r, rest)) :
     term.Universes.param_levels u ps = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r := by
@@ -847,22 +845,22 @@ theorem term.Universes.param_levels.ext_sim
   exact ⟨hsrc, trivial, universes_param_levels_wf_pair hu.1 hu.2 hsrc⟩
 
 theorem term.Universes.positive.ext_sim
-    (_hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (_ : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {u : term.Universes} {a : U32} {r : Bool}
     (hu : TEUCFrame.holds t₀ env₀ ctx₀ u)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.term.Universes.positive u a).eval
       (Twin.Body.Kernel.term.Universes.positive u a).entry q = Result.ok (r, rest)) :
     term.Universes.positive u a = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
   ⟨term.Universes.positive_src hu.1 hleg run, trivial⟩
 
 theorem term.Universes.succ.ext_sim
-    (_hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (_ : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {u : term.Universes} {a : U32} {r : U32 × term.Universes}
     (hu : TEUCFrame.holds t₀ env₀ ctx₀ u)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.term.Universes.succ u a).eval
       (Twin.Body.Kernel.term.Universes.succ u a).entry q = Result.ok (r, rest)) :
     term.Universes.succ u a = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r := by
@@ -870,11 +868,11 @@ theorem term.Universes.succ.ext_sim
   exact ⟨hsrc, trivial, universes_succ_wf_pair hu.1 hu.2 hsrc⟩
 
 theorem universe.Terms.level_eq.ext_sim
-    (hst : StaticTransferWF t₀ env₀) (_tok₀ : limits.CancelToken)
+    (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {t : term.Terms} {av bv : U32} {r : Bool}
     (ht : TEUCFrame.holds t₀ env₀ ctx₀ t)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (_hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.universe.Terms.level_eq t av bv).eval
       (Twin.Body.Kernel.universe.Terms.level_eq t av bv).entry q = Result.ok (r, rest)) :
     universe.Terms.level_eq t av bv = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=

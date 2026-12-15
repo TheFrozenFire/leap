@@ -1784,43 +1784,43 @@ theorem terms_freeze_phys_frame {t t' : term.Terms}
         U32.Insts.Leap_kernelStorageStableHash core.marker.CopyU32 core.clone.CloneU32
         PairU32U32.Insts.Leap_kernelStoragePageRecord t.scope.hints.previous = .ok (true, th.previous) ∧
       th.min_id = t.scope.hints.min_id ∧ th.private = t.scope.hints.private := by
-    try simp only at hif
+    simp only at hif
     cases hb3 : b3
     case false => rw [hb3] at hif; simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
     rw [hb3] at hif
     simp only [↓reduceIte] at hif
     obtain ⟨⟨b4, a7⟩, ha7, hif⟩ := bind_eq_ok hif
-    try simp only [Aeneas.Std.uncurry_apply_pair] at hif
+    simp only [Aeneas.Std.uncurry_apply_pair] at hif
     cases b4
     case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
     simp only [↓reduceIte] at hif
     obtain ⟨⟨b5, a8⟩, ha8, hif⟩ := bind_eq_ok hif
-    try simp only [Aeneas.Std.uncurry_apply_pair] at hif
+    simp only [Aeneas.Std.uncurry_apply_pair] at hif
     cases b5
     case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
     simp only [↓reduceIte] at hif
     obtain ⟨⟨b6, a9⟩, ha9, hif⟩ := bind_eq_ok hif
-    try simp only [Aeneas.Std.uncurry_apply_pair] at hif
+    simp only [Aeneas.Std.uncurry_apply_pair] at hif
     cases b6
     case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
     simp only [↓reduceIte] at hif
     obtain ⟨⟨b7, a10⟩, ha10, hif⟩ := bind_eq_ok hif
-    try simp only [Aeneas.Std.uncurry_apply_pair] at hif
+    simp only [Aeneas.Std.uncurry_apply_pair] at hif
     cases b7
     case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
     simp only [↓reduceIte] at hif
     obtain ⟨⟨b8, a11⟩, ha11, hif⟩ := bind_eq_ok hif
-    try simp only [Aeneas.Std.uncurry_apply_pair] at hif
+    simp only [Aeneas.Std.uncurry_apply_pair] at hif
     cases b8
     case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
     simp only [↓reduceIte] at hif
     obtain ⟨⟨b9, a12⟩, ha12, hif⟩ := bind_eq_ok hif
-    try simp only [Aeneas.Std.uncurry_apply_pair] at hif
+    simp only [Aeneas.Std.uncurry_apply_pair] at hif
     cases b9
     case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
     simp only [↓reduceIte] at hif
     obtain ⟨⟨b10, im0⟩, him0, hif⟩ := bind_eq_ok hif
-    try simp only [Aeneas.Std.uncurry_apply_pair] at hif
+    simp only [Aeneas.Std.uncurry_apply_pair] at hif
     cases b10
     case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
     simp only [↓reduceIte] at hif

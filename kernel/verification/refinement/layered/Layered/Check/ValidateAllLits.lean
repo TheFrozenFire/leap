@@ -56,7 +56,7 @@ theorem validate_rules_lits {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
   intro loop ih iter input res h inp' hres hwf hcells hnt hdc hlit
   obtain ⟨⟨o1, iter2⟩, hnext, h1⟩ := bind_eq_ok h
   obtain ⟨ho, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o1 with
   | none =>
     cases Result.ok_injective h1
@@ -68,7 +68,7 @@ theorem validate_rules_lits {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
     have hcons : sliceRest iter = rule :: sliceRest iter2 := by
       rw [hrest]; exact (List.cons_head?_tail ho.symm).symm
     obtain ⟨⟨r, input1⟩, hcd, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     cases r with
     | Err _ =>
       cases Result.ok_injective h2
@@ -121,7 +121,7 @@ theorem validate_all_loop_lits {rows : U32 → Option env.Decl} :
   | none =>
     simp only [hrx, core.option.Option.ok_or_else] at h
     unwind h
-    all_goals (cases Result.ok_injective h; cases hok)
+    cases Result.ok_injective h; cases hok
   | some val =>
   simp only [hrx, core.option.Option.ok_or_else, bind_ok, alloc.sync.Arc.clone] at h
   obtain ⟨⟨r1, input1⟩, hdep, h⟩ := bind_eq_ok h
@@ -132,7 +132,7 @@ theorem validate_all_loop_lits {rows : U32 → Option env.Decl} :
   cases u
   obtain ⟨h1t, h1e, h1v, -, hdc1, -, -⟩ := dep_ok hsok.terms.store hsok.cellsDecode hdc hdep
   obtain ⟨hlit1, hroot1⟩ := dep_literals hnt hsok.terms.store hsok.cellsDecode hdc hlit hdep
-  try dsimp only at h
+  dsimp only at h
   obtain ⟨sk, hsk, h⟩ := bind_eq_ok h
   have hskr : ∀ q, sk = Sum.inr q → q.1 ≠ .Ok () := by
     intro q hq
@@ -186,7 +186,7 @@ theorem validate_all_loop_lits {rows : U32 → Option env.Decl} :
     cases r2 with
     | Err e => cases Result.ok_injective h; cases hok
     | Ok _ =>
-    try dsimp only at h
+    dsimp only at h
     obtain ⟨hok3, hlw3, hinst3, hxN3, -⟩ :=
       builtinsValidateFrame _ _ _ _ _ _ hval (by rw [ht2]; exact hsok) (by rw [ht2]; exact hlw) (by rw [ht2]; exact hinst)
     have hsok2 : StoreOK input2.t.u.levels input2.t.scope := by rw [ht2]; exact hsok

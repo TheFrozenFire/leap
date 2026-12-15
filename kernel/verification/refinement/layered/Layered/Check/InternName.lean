@@ -226,7 +226,7 @@ theorem keyDisplay_lit {ev : env.Environment} {pre : U32} {p : String} {d : allo
       rfl
   simp only [keyDisplay] at h
   obtain ⟨⟨d', b'⟩, hd, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain rfl : d' = d := Option.some.inj (Result.ok_injective h)
   unfold env.format_str_display at hd
   simp only [lift, alloc.sync.Arc.deref, alloc.sync.Arc.clone, alloc.string.String.clear,
@@ -676,7 +676,7 @@ private theorem intern_name_in_peel {ev ev' : env.Environment} {key : env.NameKe
     obtain ⟨⟨⟨key1, entry1⟩, wkb⟩, hwk, h⟩ := bind_eq_ok h
     have hkk : key1 = key := map_entry_with_key (hC := nameKey_clone) (he := hent) (hwk := hwk)
     have hnone : internGet ev key = Result.ok none := map_get_entry_vacant_none (hE := lawfulEq_nameKey) (he := hent)
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨(s : Sum (String × env.NameKey × alloc.sync.Arc Str) (U32 × env.Environment × String)), hs, h⟩ :=
       bind_eq_ok h
     cases s with
@@ -689,11 +689,11 @@ private theorem intern_name_in_peel {ev ev' : env.Environment} {key : env.NameKe
         simp at hm
       | Str pre part =>
         obtain ⟨⟨_, _⟩, -, hs⟩ := bind_eq_ok hs
-        try simp only [Aeneas.Std.uncurry_apply_pair] at hs
+        simp only [Aeneas.Std.uncurry_apply_pair] at hs
         cases Result.ok_injective hs
       | Num pre i1 =>
         obtain ⟨⟨_, _⟩, -, hs⟩ := bind_eq_ok hs
-        try simp only [Aeneas.Std.uncurry_apply_pair] at hs
+        simp only [Aeneas.Std.uncurry_apply_pair] at hs
         cases Result.ok_injective hs
     | inl t =>
       obtain ⟨buf1, key2, display⟩ := t
@@ -702,21 +702,21 @@ private theorem intern_name_in_peel {ev ev' : env.Environment} {key : env.NameKe
         | Root => cases Result.ok_injective hs
         | Str pre part =>
           obtain ⟨⟨d, b1⟩, hfmt, hs⟩ := bind_eq_ok hs
-          try simp only [Aeneas.Std.uncurry_apply_pair] at hs
+          simp only [Aeneas.Std.uncurry_apply_pair] at hs
           cases Result.ok_injective hs
           obtain ⟨b, hb⟩ := format_str_display_buf hfmt
           exact ⟨by simp [keyDisplay, hb], rfl⟩
         | Num pre i1 =>
           obtain ⟨⟨d, b1⟩, hfmt, hs⟩ := bind_eq_ok hs
-          try simp only [Aeneas.Std.uncurry_apply_pair] at hs
+          simp only [Aeneas.Std.uncurry_apply_pair] at hs
           cases Result.ok_injective hs
           rw [format_num_display_buf] at hfmt
           exact ⟨by simp [keyDisplay, hfmt], rfl⟩
       obtain ⟨hkd1, hkey⟩ := hkd
       rw [hkk] at hkd1
-      try simp only [Aeneas.Std.uncurry_apply_pair] at h
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
       obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
-      try simp only [lift] at hi1
+      simp only [lift] at hi1
       cases Result.ok_injective hi1
       obtain ⟨⟨⟩, hguard, h⟩ := bind_eq_ok h
       have hb : arenaLen ev.names < Usize.max := hfresh ▸ name_index_room (Layered.Terms.massert_ok hguard)

@@ -558,7 +558,7 @@ theorem utf8Error_char (c : Char) (l1 l2 : List U8)
       simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true, reduceCtorEq, and_false] at h
     have ha := u8_ofNat_eq (by omega) h
     rw [List.cons_append, List.nil_append, StdModel.utf8Error.eq_def]
-    try simp only
+    simp only
     rw [ite_eq_left (by omega)]
     rfl
   split at h
@@ -568,7 +568,7 @@ theorem utf8Error_char (c : Char) (l1 l2 : List U8)
     have ha := u8_ofNat_eq (by omega) h1
     have hb := u8_ofNat_eq (by omega) h2
     rw [List.cons_append, List.cons_append, List.nil_append, StdModel.utf8Error.eq_def]
-    try simp only
+    simp only
     rw [ite_eq_right (by omega), ite_eq_left (by omega)]
     rw [ite_eq_left (by omega)]
     rfl
@@ -581,7 +581,7 @@ theorem utf8Error_char (c : Char) (l1 l2 : List U8)
     have he := u8_ofNat_eq (by omega) h3
     rw [List.cons_append, List.cons_append, List.cons_append, List.nil_append,
       StdModel.utf8Error.eq_def]
-    try simp only
+    simp only
     rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left (by omega)]
     rw [ite_eq_left (by split_ifs <;> omega)]
     rw [ite_eq_left (by omega)]
@@ -595,7 +595,7 @@ theorem utf8Error_char (c : Char) (l1 l2 : List U8)
     have hf := u8_ofNat_eq (by omega) h4
     rw [List.cons_append, List.cons_append, List.cons_append, List.cons_append, List.nil_append,
       StdModel.utf8Error.eq_def]
-    try simp only
+    simp only
     rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left (by omega)]
     rw [ite_eq_left (by split_ifs <;> omega)]
     rw [ite_eq_left (by omega)]

@@ -1548,7 +1548,8 @@ private theorem check_restored_name_map {inp out : parse.Input} {checks checks' 
     out.env.name_map = inp.env.name_map := by
   unfold inductive.check_restored at h
   unwind h
-  all_goals (cases Result.ok_injective h; rfl)
+  cases Result.ok_injective h
+  rfl
 
 private theorem check_all_restored_name_map {inp out : parse.Input} {checks checks' : nbe.Store}
     {ds : Slice env.Decl} {r} (h : inductive.check_all_restored inp checks ds = Result.ok (r, out, checks')) :
@@ -1581,9 +1582,8 @@ private theorem check_occurrences_name_map {ns : inductive.Nested} {inp out : pa
       | (have next := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ run; exact next)
   unfold inductive.Nested.check_occurrences at h
   unwind h
-  all_goals
-    cases Result.ok_injective h
-    exact loopKeeps _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (by assumption)
+  cases Result.ok_injective h
+  exact loopKeeps _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (by assumption)
 
 private theorem generate_nested_total {inp out : parse.Input} {checks checksOut : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}

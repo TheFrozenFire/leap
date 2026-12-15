@@ -316,7 +316,8 @@ theorem check_levels_sound {ck : check.Checker} {root : U32}
     simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
       std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hseen
     unwind hseen
-    all_goals (cases Result.ok_injective hseen; simp [SetMem, KernelModel.FiniteMap.empty])
+    cases Result.ok_injective hseen
+    simp [SetMem, KernelModel.FiniteMap.empty]
   obtain ⟨F, _, pending, closed⟩ := check_levels_loop_ok _ _ _ _ h rfl hok.terms
     (fun x hx => absurd hx (empty x))
   have hr := pending root (by change root ∈ [root]; simp)

@@ -368,7 +368,7 @@ theorem instOK_terms_new {t : term.Terms} (ht : term.Terms.new = Result.ok t) : 
   unfold alloc.vec.Vec.Insts.CoreDefaultDefault.default at hv1
   cases Result.ok_injective hv1
   unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
-  try peel hhm as ⟨h1, hh1⟩
+  peel hhm as ⟨h1, hh1⟩
   cases Result.ok_injective hhm
   cases Result.ok_injective ht
   unfold InstOK

@@ -263,7 +263,7 @@ theorem validate_all_loop_safe {rows : U32 → Option env.Decl} :
   | none =>
     simp only [hrx, core.option.Option.ok_or_else] at h
     unwind h
-    all_goals (cases Result.ok_injective h; cases hok)
+    cases Result.ok_injective h; cases hok
   | some val =>
   simp only [hrx, core.option.Option.ok_or_else, bind_ok, alloc.sync.Arc.clone] at h
   obtain ⟨⟨r1, input1⟩, hdep, h⟩ := bind_eq_ok h
@@ -272,7 +272,7 @@ theorem validate_all_loop_safe {rows : U32 → Option env.Decl} :
   cases r1 with
   | Err e => cases Result.ok_injective h; cases hok
   | Ok _ =>
-  try dsimp only at h
+  dsimp only at h
   obtain ⟨sk, hsk, h⟩ := bind_eq_ok h
   have hskr : ∀ q, sk = Sum.inr q → q.1 ≠ .Ok () := by
     intro q hq
@@ -309,7 +309,7 @@ theorem validate_all_loop_safe {rows : U32 → Option env.Decl} :
     cases r2 with
     | Err e => cases Result.ok_injective h; cases hok
     | Ok _ =>
-    try dsimp only at h
+    dsimp only at h
     have hiter : iter2 = ⟨xs⟩ := by
       split at hsk
       · obtain ⟨_, _, hsk⟩ := bind_eq_ok hsk

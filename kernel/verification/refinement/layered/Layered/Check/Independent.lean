@@ -371,7 +371,7 @@ theorem independent_sound {L : verified_arena.Arena level_ast.Univ} {t : term.Te
         | Free i1 =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hc)
           exact ⟨(fieldIndex_of (independent_free_view hn)).symm, rfl⟩
-        | _ => all_goals simp at hc)) _ _ _ hl
+        | _ => simp at hc)) _ _ _ hl
     split at hind
     · cases Result.ok_injective hind
       rw [alloc.vec.Vec.from_val, hl']
@@ -416,7 +416,7 @@ theorem independent_sound {L : verified_arena.Arena level_ast.Univ} {t : term.Te
       simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
         std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hs
       unwind hs
-      all_goals (cases Result.ok_injective hs; simp [SetMem, KernelModel.FiniteMap.empty])
+      cases Result.ok_injective hs; simp [SetMem, KernelModel.FiniteMap.empty]
     obtain ⟨s1, hloop, h⟩ := bind_eq_ok h
     cases s1 with
     | inr e1 => simp at h

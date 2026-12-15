@@ -1552,11 +1552,10 @@ private theorem nestedReplaceNames : NestedNamesSpec inductive.Nested.replace :=
               cases Result.ok_injective run
               exact ⟨((pass1.trans pass2).trans pass3).moreTerms, local3⟩
       | _ =>
-        all_goals
-          obtain ⟨_, _, run⟩ := bind_eq_ok run
-          obtain ⟨_, _, run⟩ := bind_eq_ok run
-          cases Result.ok_injective run
-          exact ⟨.onlyTerms tables compact rfl, localNames⟩
+        obtain ⟨_, _, run⟩ := bind_eq_ok run
+        obtain ⟨_, _, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        exact ⟨.onlyTerms tables compact rfl, localNames⟩
     | some hit =>
       unwind run
       all_goals first
@@ -1790,7 +1789,8 @@ private theorem checkerLocalBase {a b : check.Checker} {ty result : U32}
   have keep : en.t = a.en.t := by
     unfold nbe.Engine.push_local at push
     unwind push
-    all_goals (cases Result.ok_injective push; rfl)
+    cases Result.ok_injective push
+    rfl
   unwind call using [terms_node_base_len]
   all_goals
     cases Result.ok_injective call
@@ -1841,7 +1841,7 @@ private theorem paramLocalsScopedFrame {rows : U32 → Option env.Decl} :
   intro loop ih iter ck ty params out h params' ck' hout G Δ hi ho hg qs hty hopened hfree teleScoped
   subst hout
   obtain ⟨⟨item, it⟩, -, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases item with
   | none =>
     obtain ⟨hparams, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -2167,8 +2167,8 @@ private theorem setNestedCountLoop (nested : Usize) (orig : List inductive.Ind) 
   split at h
   · rename_i hlt
     have indexed : it.i < orig.length := by rw [← same]; simpa [Slice.len] using hlt
-    try simp only [bind_ok] at h
-    try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+    simp only [bind_ok] at h
+    dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
     refine ih _ _ _ h same expected fun final length values => ?_
     apply mk _ (by simp [Slice.setAtNat, Slice.from_val, length])
     intro j hj before
@@ -2181,7 +2181,7 @@ private theorem setNestedCountLoop (nested : Usize) (orig : List inductive.Ind) 
     · rw [List.getElem?_set_ne atJ]
       exact values j hj (show it.i + 1 ≤ j by omega)
   · rename_i exhausted
-    try simp only [bind_ok] at h
+    simp only [bind_ok] at h
     cases Result.ok_injective h
     apply mk it (by rw [same])
     intro j hj before
@@ -2195,7 +2195,7 @@ theorem setNestedCount {before after : inductive.Nested} {nested : Usize}
   unfold inductive.Nested.set_nested_count at h
   simp only [MutAVec.Insts.CoreIterTraitsCollectIntoIteratorMutATIterMut.into_iter,
     core.slice.Slice.iter_mut, bind_ok] at h
-  try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+  dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
   simp only [bind_ok] at h
   obtain ⟨res, loop, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
@@ -2256,10 +2256,9 @@ private theorem nestedInstantiateScoped {self : inductive.Nested} {inp out : par
           (fun q hq => (scopedParams q (sliceRest_tail_mem rest hq)).mono extend (fun _ x => x))
         exact ⟨(RestoreStep.terms ⟨hok1, extend, same⟩).trans fields, scopedOut⟩
       | _ =>
-        all_goals
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          cases Result.ok_injective h
-          cases success
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        cases success
   unfold inductive.Nested.instantiate_params at h
   obtain ⟨it, hit, h⟩ := bind_eq_ok h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hit
@@ -2816,9 +2815,8 @@ private theorem copyExprScoped (F : Nat → Prop) : CopyExprCallable inductive.c
         obtain ⟨ra1, ha1, fa1⟩ := rawScoped
         exact ⟨grow, keep, memoValid, _, ⟨_, rfl, ha1⟩, fa1⟩
       | _ =>
-        all_goals
-          cases Result.ok_injective select
-          exact ⟨.refl _, tracked, memoOK, raw, decoded, freeness⟩
+        cases Result.ok_injective select
+        exact ⟨.refl _, tracked, memoOK, raw, decoded, freeness⟩
     cases stage with
     | inr reused =>
       cases Result.ok_injective run
@@ -2909,9 +2907,8 @@ private theorem piArityLoopBound (t : term.Terms) :
       rw [one] at count le
       omega
   | _ =>
-    all_goals
-      cases Result.ok_injective run
-      exact ⟨[], .nil, by simp, by simp⟩
+    cases Result.ok_injective run
+    exact ⟨[], .nil, by simp, by simp⟩
 
 private theorem piArityBound {t : term.Terms} {e : U32} {arity : Usize} {F : Nat → Prop}
     (hok : StoreOK t.u.levels t.scope) (source : RawScoped t.scope e F)
@@ -3277,13 +3274,12 @@ private theorem nestedHitScoped {T : Type} {check : core.ops.function.FnOnce T (
   obtain ⟨view, read, h⟩ := bind_eq_ok h
   unwind h
   all_goals cases Result.ok_injective h
-  all_goals
-    obtain ⟨raw, readTerm, free⟩ := source
-    obtain ⟨argsOK, readHead, readArgs⟩ := terms_spine_spec readTerm spine
-    refine ⟨⟨_, readHead, fun j occ => free j (freeIn_spine_head occ)⟩, read, argsOK, ?_⟩
-    intro p mem
-    obtain ⟨r, mr, hr⟩ := forall₂_exists_left readArgs.flip p mem
-    exact ⟨r, hr, fun j occ => free j (freeIn_spine_arg mr occ)⟩
+  obtain ⟨raw, readTerm, free⟩ := source
+  obtain ⟨argsOK, readHead, readArgs⟩ := terms_spine_spec readTerm spine
+  refine ⟨⟨_, readHead, fun j occ => free j (freeIn_spine_head occ)⟩, read, argsOK, ?_⟩
+  intro p mem
+  obtain ⟨r, mr, hr⟩ := forall₂_exists_left readArgs.flip p mem
+  exact ⟨r, hr, fun j occ => free j (freeIn_spine_arg mr occ)⟩
 
 private theorem NestedRestoreAt.paramsScoped {nodes : scope_backend.Storage} {self : inductive.Nested}
     {pqs : List (U32 × RawTerm)} (restore : NestedRestoreAt nodes self pqs) :
@@ -3624,13 +3620,12 @@ private theorem nestedReplacePrepared (rows : U32 → Option env.Decl) (pqs : Li
                 (fun j occ => occ.elim (fa1 j) (fun x => x.elim (fb1 j) (fc1 j))) build
               exact ((p1.trans p2).trans p3).trans finish
       | _ =>
-        all_goals
-          obtain ⟨n, unpack, run⟩ := bind_eq_ok run
-          obtain ⟨⟨v, t1⟩, build, run⟩ := bind_eq_ok run
-          cases Result.ok_injective run
-          cases core.result.Result.Ok.inj success
-          obtain ⟨raw, decoded, freeness⟩ := source
-          exact prior.node (raw_inv (termCell_of_unpack_wf prior.store.terms.store unpack) decoded) freeness build
+        obtain ⟨n, unpack, run⟩ := bind_eq_ok run
+        obtain ⟨⟨v, t1⟩, build, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        cases core.result.Result.Ok.inj success
+        obtain ⟨raw, decoded, freeness⟩ := source
+        exact prior.node (raw_inv (termCell_of_unpack_wf prior.store.terms.store unpack) decoded) freeness build
     | some hit =>
       obtain ⟨f, n, empty, d, np, args⟩ := hit
       obtain ⟨headScope, headRead, argsOK, scopedArgs⟩ := nestedHitScoped source hhit
@@ -4997,13 +4992,12 @@ private theorem nestedReplaceTemplatePrepared (rows : U32 → Option env.Decl) (
                 (fun j occ => occ.elim (fa1 j) (fun x => x.elim (fb1 j) (fc1 j))) build
               exact ((p1.trans p2).trans p3).trans finish
       | _ =>
-        all_goals
-          obtain ⟨n, unpack, run⟩ := bind_eq_ok run
-          obtain ⟨⟨v, t1⟩, build, run⟩ := bind_eq_ok run
-          cases Result.ok_injective run
-          cases core.result.Result.Ok.inj success
-          obtain ⟨raw, decoded, freeness⟩ := source
-          exact prior.node (raw_inv (termCell_of_unpack_wf prior.store.terms.store unpack) decoded) freeness build
+        obtain ⟨n, unpack, run⟩ := bind_eq_ok run
+        obtain ⟨⟨v, t1⟩, build, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        cases core.result.Result.Ok.inj success
+        obtain ⟨raw, decoded, freeness⟩ := source
+        exact prior.node (raw_inv (termCell_of_unpack_wf prior.store.terms.store unpack) decoded) freeness build
     | some hit =>
       obtain ⟨f, n, empty, d, np, args⟩ := hit
       obtain ⟨headScope, headRead, argsOK, scopedArgs⟩ := nestedHitScoped source hhit
@@ -5303,7 +5297,8 @@ private theorem zeroRankCollectError (kAll gAux us args : Slice U32) (np : Usize
   subst out
   unwind run
   all_goals first
-    | (cases Result.ok_injective run; try cases success)
+    | (cases Result.ok_injective run; done)
+    | (cases Result.ok_injective run; cases success)
     | exact ih _ _ _ _ _ _ run _ _ _ rfl _ success
 
 private theorem zeroRankIndexError (kAll : Slice U32)
@@ -5322,7 +5317,8 @@ private theorem zeroRankIndexError (kAll : Slice U32)
   subst out
   unwind run
   all_goals first
-    | (cases Result.ok_injective run; try cases success)
+    | (cases Result.ok_injective run; done)
+    | (cases Result.ok_injective run; cases success)
     | exact ih _ _ _ _ _ run _ _ rfl _ success
 
 

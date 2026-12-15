@@ -131,22 +131,22 @@ private theorem read_level_prefix (imported : Slice parse.artifact.InstalledRows
             cases reference with
             | Err error =>
               dsimp! only at decoded
-              try simp only [bind_ok] at decoded
+              simp only [bind_ok] at decoded
               cases Result.ok_injective decoded
               trivial
             | Ok row =>
               dsimp! only at decoded
-              try simp only [Aeneas.Std.bind_assoc] at decoded
+              simp only [Aeneas.Std.bind_assoc] at decoded
               obtain ⟨resolved, found, decoded⟩ := bind_eq_ok decoded
               cases resolved with
               | Err error =>
                 dsimp! only at decoded
-                try simp only [bind_ok] at decoded
+                simp only [bind_ok] at decoded
                 cases Result.ok_injective decoded
                 trivial
               | Ok nameId =>
                 dsimp! only at decoded
-                try simp only [bind_ok] at decoded
+                simp only [bind_ok] at decoded
                 cases Result.ok_injective decoded
                 exact .param read found
           · obtain ⟨⟨child, next⟩, read, decoded⟩ := bind_eq_ok decoded
@@ -207,13 +207,13 @@ private theorem read_level_prefix (imported : Slice parse.artifact.InstalledRows
             trivial
         rcases candidate with ⟨after, node, flag⟩ | ⟨failure, stop⟩
         · dsimp! only at call
-          try simp only [Aeneas.Std.bind_assoc] at call
+          simp only [Aeneas.Std.bind_assoc] at call
           obtain ⟨⟨id, arena, map⟩, interned, call⟩ := bind_eq_ok call
           cases id with
           | none =>
             simp only [core.option.Option.ok_or] at call
-            try dsimp! only at call
-            try simp only [bind_ok, Aeneas.Std.bind_assoc] at call
+            dsimp! only at call
+            simp only [bind_ok, Aeneas.Std.bind_assoc] at call
             obtain ⟨_, _, failure⟩ := bind_eq_ok call
             rw [← Result.ok_injective failure] at completed
             obtain ⟨rfl, rfl⟩ := intern_refused interned
@@ -221,8 +221,8 @@ private theorem read_level_prefix (imported : Slice parse.artifact.InstalledRows
             exact ⟨[], reader, .nil, by intro impossible; cases impossible⟩
           | some level =>
             simp only [core.option.Option.ok_or] at call
-            try dsimp! only at call
-            try simp only [bind_ok, Aeneas.Std.bind_assoc] at call
+            dsimp! only at call
+            simp only [bind_ok, Aeneas.Std.bind_assoc] at call
             obtain ⟨levelRows, levelPushed, call⟩ := bind_eq_ok call
             obtain ⟨flagRows, flagPushed, call⟩ := bind_eq_ok call
             simp only [lift, bind_ok] at call
@@ -242,7 +242,7 @@ private theorem read_level_prefix (imported : Slice parse.artifact.InstalledRows
         · cases failure with
           | Ok accepted => cases accepted; exact False.elim fields
           | Err error =>
-            try simp only [bind_ok] at call
+            simp only [bind_ok] at call
             rw [← Result.ok_injective call] at completed
             cases completed
             exact ⟨[], reader, .nil, by intro impossible; cases impossible⟩
@@ -337,13 +337,13 @@ private theorem read_name_prefix (imported : Slice parse.artifact.InstalledRows)
       cases status with
       | Err error =>
         dsimp! only at call
-        try simp only [bind_ok] at call
+        simp only [bind_ok] at call
         rw [← Result.ok_injective call] at completed
         cases completed
         exact ⟨[], input, reader, rows, reader, [], reader, .nil, .nil, by intro impossible; cases impossible⟩
       | Ok tag =>
         dsimp! only at call
-        try simp only [Aeneas.Std.bind_assoc] at call
+        simp only [Aeneas.Std.bind_assoc] at call
         obtain ⟨candidate, decoded, call⟩ := bind_eq_ok call
         have fields : NameFieldResult rows imported input tag afterTag candidate := by
           split at decoded

@@ -211,7 +211,7 @@ theorem freeze_decls {input : Kernel.parse.Input} {budget : Usize}
   rename_i t1
   obtain ⟨names, keys, nm, ni, decls⟩ := t1
   have hdecls : decls = input.env.decls := freeze_tables_decls hft
-  try simp only [uncurry_apply_pair] at h16
+  simp only [uncurry_apply_pair] at h16
   obtain ⟨⟨views, input1⟩, -, h17⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h16
   simp only [uncurry_apply_pair] at h17
   obtain ⟨_, -, h18⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h17

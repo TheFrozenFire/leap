@@ -292,7 +292,7 @@ theorem push_decimal_digits : ∀ text n out, env.push_decimal text n = Result.o
   intro text
   partial_induct env.push_decimal
   intro decimal ih n out run
-  try dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
+  dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
   have hcast : ∀ r : U64, r.val < 10 → (UScalar.cast .Usize r).val < 10 := fun r hr => by
     rw [UScalar.cast_val_mod_pow_of_inBounds_eq]
     · exact hr

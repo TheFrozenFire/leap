@@ -235,7 +235,7 @@ theorem definitely_positive_sound {source : Kernel.verified_arena.Arena Kernel.l
     simp only [U32.cast_Usize_val_eq, hi] at hn
     rw [hn] at h
     dsimp only at h
-    split at h <;> try (simp at h)
+    split at h <;> (simp at h)
     split at h <;> try (simp at h)
     obtain ⟨left, hl, h⟩ := bind_eq_ok h
     cases left
@@ -259,7 +259,7 @@ theorem definitely_positive_sound {source : Kernel.verified_arena.Arena Kernel.l
     simp only [U32.cast_Usize_val_eq, hi] at hn
     rw [hn] at h
     dsimp only at h
-    split at h <;> try (simp at h)
+    split at h <;> (simp at h)
     split at h <;> try (simp at h)
     intro ν
     have hp : 0 < rb.eval ν := ih₂ h ν
@@ -416,7 +416,7 @@ theorem allowed_safe_scoped (source : Kernel.verified_arena.Arena Kernel.level_a
     | Max a b =>
       simp only [bind_ok] at h
       change (if a < index then if b < index then do let b1 ← f a; if b1 = true then f b else ok false else ok false else ok false) = ok true at h
-      split at h <;> try (simp at h)
+      split at h <;> (simp at h)
       split at h <;> try (simp at h)
       obtain ⟨b₁, hb₁, h⟩ := bind_eq_ok h
       cases b₁
@@ -425,7 +425,7 @@ theorem allowed_safe_scoped (source : Kernel.verified_arena.Arena Kernel.level_a
     | IMax a b =>
       simp only [bind_ok] at h
       change (if a < index then if b < index then do let b1 ← f a; if b1 = true then f b else ok false else ok false else ok false) = ok true at h
-      split at h <;> try (simp at h)
+      split at h <;> (simp at h)
       split at h <;> try (simp at h)
       obtain ⟨b₁, hb₁, h⟩ := bind_eq_ok h
       cases b₁

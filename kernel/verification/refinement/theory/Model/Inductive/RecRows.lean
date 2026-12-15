@@ -1992,7 +1992,8 @@ theorem toSortIdx_fromSortIdx (p r : Nat) (s : Fin p ⊕ Fin r) :
 theorem fromSortIdx_toSortIdx (p r : Nat) (j : Fin (p + r)) :
     fromSortIdx p r (toSortIdx p r j) = j := by
   unfold toSortIdx
-  split <;> (ext; simp [fromSortIdx]; try omega)
+  split <;> ext <;> simp [fromSortIdx]
+  omega
 
 /-- Constructor index conversion from `blockSig.allNctors sSort` to `ctorsOfT syn.outss`. -/
 def toExpCtorIdx (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
