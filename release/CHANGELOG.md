@@ -28,6 +28,7 @@
 - Switching between sibling source files or named targets in a workspace reuses a cached target-independent workspace catalog and seeds native freshness checks inline, avoiding repeated Lake resolver invocations.
 - Falling back from a stale workspace kernel snapshot clears stale client-side module registrations so subsequent kernel restaging and worker retirement succeed with complete checking.
 - Dedicated kernel reconstruction records the active module before starting, and repeated kernel losses without an active module stop after a bounded number of retries with an error instead of replaying indefinitely.
+- `leap lean` reuses valid cached workspace plans across targets for owned source files without invoking Lake, stripping unrelated custom targets, executables, and native libraries while keeping default `.lake/leap/` state and dependency memos isolated from `-D` overrides; repeat edits validate unchanged cached inputs via compact per-workspace file stamps.
 
 ## 4.36-0.6
 
