@@ -45,7 +45,7 @@ theorem ActivationStep.drawLeaf_top {A : ABI} {p : Nat} {code : CodeTable A} {s 
     | returnSite _ _ _ _ _ =>
       refine .inr ⟨rfl, ?_⟩
       cases obs <;> simp [Label.bracket] at hb
-      all_goals (subst hb; exact ⟨_, rfl⟩)
+      subst hb; exact ⟨_, rfl⟩
     | returnCatchErr catchErr _ =>
       simp [isCatchErr] at catchErr
     | draw _ => exact .inl ⟨_, rfl⟩

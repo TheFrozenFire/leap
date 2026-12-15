@@ -110,7 +110,7 @@ theorem Kernel.nbe.reduction.ReductionCheckpoint.new.names_kept :
     rw [slots_clone_val hv] at hs
     exact hen.2.2.2.2.1.2 i s hs
   unwind h
-  all_goals (cases Result.ok_injective h; exact hvals)
+  cases Result.ok_injective h; exact hvals
 
 helper_names_type Kernel.nbe.reduction.ReductionCheckpoint.restore
 theorem Kernel.nbe.reduction.ReductionCheckpoint.restore.names_kept :

@@ -9,7 +9,6 @@ import LeapRefinement.Host.Twin.Bodies.L025_0
 `defeq`, `is_prop`, `infer_sort`, `ensure_sort`, `pi`, `certify`, `checked_local`). -/
 
 set_option autoImplicit false
-set_option maxRecDepth 4000
 
 namespace Layered.Stateful.EvalPollSim
 

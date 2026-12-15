@@ -1,118 +1,97 @@
 import Layered.Stateful.EvalPollSimRecL014
 
 set_option autoImplicit false
-set_option maxRecDepth 4000
 
-/-! Physical frames for members 74–110 of the evaluator group. -/
-
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 74.
-derive_l014_teuc 74
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 75.
-derive_l014_teuc 75
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 76.
-derive_l014_teuc 76
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 77.
-derive_l014_teuc 77
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 78.
-derive_l014_teuc 78
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 79.
-derive_l014_teuc 79
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 80.
-derive_l014_teuc 80
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 81.
-derive_l014_teuc 81
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 82.
-derive_l014_teuc 82
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 83.
-derive_l014_teuc 83
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 84.
-derive_l014_teuc 84
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 85.
-derive_l014_teuc 85
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 86.
-derive_l014_teuc 86
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 87.
-derive_l014_teuc 87
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 88.
-derive_l014_teuc 88
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 89.
-derive_l014_teuc 89
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 90.
-derive_l014_teuc 90
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 91.
-derive_l014_teuc 91
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 92.
-derive_l014_teuc 92
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 93.
-derive_l014_teuc 93
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 94.
-derive_l014_teuc 94
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 95.
-derive_l014_teuc 95
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 96.
-derive_l014_teuc 96
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 97.
-derive_l014_teuc 97
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 98.
-derive_l014_teuc 98
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 99.
-derive_l014_teuc 99
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 100.
-derive_l014_teuc 100
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 101.
-derive_l014_teuc 101
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 102.
-derive_l014_teuc 102
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 103.
-derive_l014_teuc 103
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 104.
-derive_l014_teuc 104
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 105.
-derive_l014_teuc 105
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 106.
-derive_l014_teuc 106
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 107.
-derive_l014_teuc 107
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 108.
-derive_l014_teuc 108
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 109.
-derive_l014_teuc 109
-set_option maxHeartbeats 6000000 in
--- Normalize the generated body and synthesize the frame for member 110.
-derive_l014_teuc 110
+derive_l014_teuc Engine.is_prop_type
+derive_l014_teuc Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once
+derive_l014_teuc Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once
+derive_l014_teuc Engine.static_proof
+derive_l014_teuc Engine.signature
+derive_l014_teuc Engine.declared_signature
+derive_l014_teuc Engine.telescope_signature
+derive_l014_teuc Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once
+split_l014_teuc Engine.conv_delta 12
+split_l014_teuc Engine.conv_delta 12
+split_l014_teuc Engine.conv_delta 12
+split_l014_teuc Engine.conv_delta 12
+split_l014_teuc Engine.conv_delta 12
+split_l014_teuc Engine.conv_delta 12
+split_l014_teuc Engine.conv_delta 12
+split_l014_teuc Engine.conv_delta 12
+split_l014_teuc Engine.conv_delta 12
+split_l014_teuc Engine.conv_delta 12
+split_l014_teuc Engine.conv_delta 12
+split_l014_teuc Engine.conv_delta 12
+split_l014_teuc Engine.conv_delta 12
+split_l014_teuc Engine.conv_delta 12
+split_l014_teuc Engine.conv_delta 12
+split_l014_teuc Engine.conv_delta 12
+derive_l014_teuc Engine.conv_delta
+derive_l014_teuc Engine.conv_spines
+derive_l014_teuc Engine.conv_spines_loop
+derive_l014_teuc Engine.probe_spines
+derive_l014_teuc Engine.probe_spines_loop
+derive_l014_teuc Engine.congruent
+split_l014_teuc Engine.congruent_step 12
+split_l014_teuc Engine.congruent_step 12
+split_l014_teuc Engine.congruent_step 12
+split_l014_teuc Engine.congruent_step 12
+split_l014_teuc Engine.congruent_step 12
+split_l014_teuc Engine.congruent_step 12
+split_l014_teuc Engine.congruent_step 12
+split_l014_teuc Engine.congruent_step 12
+split_l014_teuc Engine.congruent_step 12
+split_l014_teuc Engine.congruent_step 12
+derive_l014_teuc Engine.congruent_step
+derive_l014_teuc Engine.under01Boolcongruent_stepclosure
+derive_l014_teuc Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once
+derive_l014_teuc Engine.congruent_body
+derive_l014_teuc Engine.congruent_step_loop
+derive_l014_teuc Engine.conv_pis
+derive_l014_teuc Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut
+derive_l014_teuc Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop
+split_l014_teuc Engine.infer_compound_loop1_loop1 12
+split_l014_teuc Engine.infer_compound_loop1_loop1 12
+split_l014_teuc Engine.infer_compound_loop1_loop1 12
+split_l014_teuc Engine.infer_compound_loop1_loop1 12
+split_l014_teuc Engine.infer_compound_loop1_loop1 12
+split_l014_teuc Engine.infer_compound_loop1_loop1 12
+split_l014_teuc Engine.infer_compound_loop1_loop1 8
+derive_l014_teuc Engine.infer_compound_loop1_loop1
+derive_l014_teuc Engine.check_argument
+derive_l014_teuc Engine.infer_compound_loop0
+derive_l014_teuc Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
+derive_l014_teuc Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once
+derive_l014_teuc Engine.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once
+split_l014_teuc Engine.projection_type_loop0_loop0 12
+split_l014_teuc Engine.projection_type_loop0_loop0 12
+split_l014_teuc Engine.projection_type_loop0_loop0 12
+split_l014_teuc Engine.projection_type_loop0_loop0 12
+derive_l014_teuc Engine.projection_type_loop0_loop0
+derive_l014_teuc Engine.eval_let
+derive_l014_teuc Engine.eval_let_loop
+split_l014_teuc Engine.eval_app 12
+split_l014_teuc Engine.eval_app 12
+split_l014_teuc Engine.eval_app 12
+split_l014_teuc Engine.eval_app 12
+split_l014_teuc Engine.eval_app 12
+split_l014_teuc Engine.eval_app 12
+split_l014_teuc Engine.eval_app 12
+derive_l014_teuc Engine.eval_app
+split_l014_teuc Engine.eval_app_loop5 12
+split_l014_teuc Engine.eval_app_loop5 12
+split_l014_teuc Engine.eval_app_loop5 12
+split_l014_teuc Engine.eval_app_loop5 12
+split_l014_teuc Engine.eval_app_loop5 12
+split_l014_teuc Engine.eval_app_loop5 12
+split_l014_teuc Engine.eval_app_loop5 12
+split_l014_teuc Engine.eval_app_loop5 12
+split_l014_teuc Engine.eval_app_loop5 12
+split_l014_teuc Engine.eval_app_loop5 12
+split_l014_teuc Engine.eval_app_loop5 12
+split_l014_teuc Engine.eval_app_loop5 12
+derive_l014_teuc Engine.eval_app_loop5
+derive_l014_teuc Engine.eval_lam_args
+derive_l014_teuc Engine.eval_lam_args_loop0
+derive_l014_teuc Engine.eval_app_loop5_loop3
+derive_l014_teuc Engine.eval_app_loop5_loop2

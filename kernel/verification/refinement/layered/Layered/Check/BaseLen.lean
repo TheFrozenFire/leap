@@ -118,7 +118,7 @@ private theorem intern_bound_base_len {s : scope_backend.Storage} {i : U32}
     (h : scope_backend.Storage.intern_bound s i = Result.ok r) : r.2.base_len = s.base_len := by
   unfold scope_backend.Storage.intern_bound at h
   wind_using h []
-  all_goals exact intern_bound_loop0_base_len _ _ _ _ _ _ h
+  exact intern_bound_loop0_base_len _ _ _ _ _ _ h
 
 private theorem intern_binary_base_len {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {tw : U64} {a b : U32} {r : Option U32 × scope_backend.Storage}
@@ -150,7 +150,7 @@ private theorem save_block_base_len {s s' : scope_backend.Storage} {e d r : U32}
     s'.base_len = s.base_len := by
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block at run
   wind_using run []
-  all_goals base_len_close run
+  base_len_close run
 
 private theorem save_subst_base_len {s s' : scope_backend.Storage} {e v d r : U32}
     (run : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_subst s e v d r = .ok s') :
@@ -354,7 +354,7 @@ private theorem adapter_close_base_len {t t' : term.Terms} {e var depth r : U32}
     (h : term.scope_adapter.close t e var depth = Result.ok (r, t')) : t'.scope.base_len = t.scope.base_len := by
   unfold term.scope_adapter.close scope_backend.Storage.close at h
   unwind h using [terms_node_base_len, close_atom_base_len']
-  all_goals base_len_close h
+  base_len_close h
 
 theorem terms_abstract_free_base_len {t₁ t₂ : term.Terms} {e var depth r : U32}
     (h : term.Terms.abstract_free t₁ e var depth = Result.ok (r, t₂)) : t₂.scope.base_len = t₁.scope.base_len := by

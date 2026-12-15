@@ -25,7 +25,7 @@ theorem param_levels_loop_steps :
   partial_induct term.Universes.param_levels_loop
   intro loop ih iter u acc res h t htu
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases o with
   | none =>
     cases Result.ok_injective h
@@ -34,7 +34,7 @@ theorem param_levels_loop_steps :
   | some p =>
     simp only at h
     obtain ⟨⟨i, u1⟩, hl, h⟩ := bind_eq_ok h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨acc1, -, h⟩ := bind_eq_ok h
     have hstep : term.Terms.level t (level_ast.Univ.Param p) = Result.ok (i, { t with u := u1 }) := by
       unfold term.Terms.level
@@ -62,7 +62,7 @@ theorem param_levels_loop_lvl :
   intro loop ih iter u acc res h hw pre hfor
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
   obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases o with
   | none =>
     cases Result.ok_injective h
@@ -79,7 +79,7 @@ theorem param_levels_loop_lvl :
       | cons x xs => rw [hr] at ho1 hrest; simp at ho1; rw [ho1, hrest]; rfl
     simp only at h
     obtain ⟨⟨i, u1⟩, hl, h⟩ := bind_eq_ok h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨acc1, hacc, h⟩ := bind_eq_ok h
     obtain ⟨hw1, hx1, hc1⟩ := universes_level_spec hw hl
     have hfor1 : List.Forall₂ (LvlEval (arenaCell u1.levels)) acc1.val (paramLevels (pre ++ [p])) := by
@@ -112,7 +112,7 @@ theorem param_levels_loop_cells :
   intro loop ih iter u acc res h hw pre hfor
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
   obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases o with
   | none =>
     cases Result.ok_injective h
@@ -129,7 +129,7 @@ theorem param_levels_loop_cells :
       | cons x xs => rw [hr] at ho1 hrest; simp at ho1; rw [ho1, hrest]; rfl
     simp only at h
     obtain ⟨⟨i, u1⟩, hl, h⟩ := bind_eq_ok h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨acc1, hacc, h⟩ := bind_eq_ok h
     obtain ⟨hw1, hx1, hc1⟩ := universes_level_spec hw hl
     have hfor1 : List.Forall₂ (fun l p => arenaCell u1.levels l.val = some (.Param p)) acc1.val (pre ++ [p]) := by

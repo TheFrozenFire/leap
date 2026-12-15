@@ -14,6 +14,7 @@ across all paths of `Twin.Body.Kernel.check.check_typed` (including the `Invalid
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Levels
+open Leap.Host.Twin.Body.Kernel.nbe
 open Leap.Refinement.Terms Leap.Host Leap.Host.Occurrence Leap.Host.PureRun
 open Leap.Host.Transfer Leap.Statement Leap.EndStatement
 open Layered.Sim Layered.Terms Layered.Check
@@ -125,11 +126,6 @@ abbrev WorkerMethodPost {α : Type} (rows : U32 → Option env.Decl)
       ErrorPhysOK err en'.env.names ∧
       (TermStringsUtf8 en.t → ∀ storage, errorStorage err = some storage →
         TermStringsUtf8 storage.terms))
-
-private theorem WorkerVerdictPost.refl' {rows : U32 → Option env.Decl} {en : nbe.Engine}
-    (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en) :
-    WorkerVerdictPost rows en en :=
-  ⟨⟨⟨hp, TermsPrefix.refl _, rfl, rfl, id⟩, id, hwf, rfl⟩, rfl⟩
 
 private theorem WorkerVerdictPost.trans' {rows : U32 → Option env.Decl} {a b c : nbe.Engine}
     (h1 : WorkerVerdictPost rows a b) (h2 : WorkerVerdictPost rows b c) :
@@ -362,7 +358,7 @@ private theorem workerLevelOfSort_physP {own : Option InputId} {rows : U32 → O
     have whnfRun : (Twin.Body.Kernel.nbe.Engine.whnf en v).eval
         (Twin.Body.Kernel.nbe.Engine.whnf en v).entry q = .ok ((reduced, reducedEngine), afterWhnf) := by
       rw [Twin.Body.Kernel.nbe.Engine.whnf.eq_body]
-      exact actual (26 : Fin 147) (en, v) q (reduced, reducedEngine) afterWhnf whnfStep
+      exact actual Engine.whnf.index (en, v) q (reduced, reducedEngine) afterWhnf whnfStep
     obtain ⟨used, cut⟩ := body_prefix _ _ whnfRun
     have whnfLegal : AllReplies (LegalReply pureClosures own) used :=
       fun reply found => legal reply (cut.symm ▸ List.mem_append_left afterWhnf found)

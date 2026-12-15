@@ -14008,7 +14008,7 @@ theorem non_vacuous_good {b : BuildIdentity} (host : ExtractionAndHostPremises b
     unfold declDef; congr 2
   obtain ⟨σ₁, ⟨hs₁⟩⟩ := callerSerial_snoc_entry hs₀ (c := .newInput oneThread) (args := ()) (ret := 0)
     (out := witnessInp0) (delta := []) rfl rfl
-    ⟨rfl, fun j => by by_cases hj : j = 0 <;> (simp [endState, HostState.empty, setKey, sessionArmWitness, hj]; try rfl), rfl, rfl, rfl, rfl, rfl, rfl⟩
+    ⟨rfl, fun j => if hj : j = 0 then by simp [endState, HostState.empty, setKey, sessionArmWitness, hj]; rfl else by simp [endState, HostState.empty, setKey, hj], rfl, rfl, rfl, rfl, rfl, rfl⟩
     (quietEval_newInput.toEntryEval)
   obtain ⟨σ₂, ⟨hs₂⟩⟩ := callerSerial_snoc_entry hs₁ (c := .strName 0 0#u32 "D") (args := ⟨witnessInp0, strD_fits⟩)
     (ret := 1#u32) (out := witnessInp1) (delta := []) (sessionArgsAt_strName rfl strD_fits) rfl
@@ -14060,7 +14060,7 @@ theorem non_vacuous_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b)
     unfold declDef; congr 2
   obtain ⟨σ₁, ⟨hs₁⟩⟩ := callerSerial_snoc_entry hs₀ (c := .newInput oneThread) (args := ()) (ret := 0)
     (out := witnessInp0) (delta := []) rfl rfl
-    ⟨rfl, fun j => by by_cases hj : j = 0 <;> (simp [endState, HostState.empty, setKey, sessionArmWitness, hj]; try rfl), rfl, rfl, rfl, rfl, rfl, rfl⟩
+    ⟨rfl, fun j => if hj : j = 0 then by simp [endState, HostState.empty, setKey, sessionArmWitness, hj]; rfl else by simp [endState, HostState.empty, setKey, hj], rfl, rfl, rfl, rfl, rfl, rfl⟩
     (quietEval_newInput.toEntryEval)
   obtain ⟨σ₂, ⟨hs₂⟩⟩ := callerSerial_snoc_entry hs₁ (c := .strName 0 0#u32 "D") (args := ⟨witnessInp0, strD_fits⟩)
     (ret := 1#u32) (out := witnessInp1) (delta := []) (sessionArgsAt_strName rfl strD_fits) rfl

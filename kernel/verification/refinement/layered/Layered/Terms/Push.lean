@@ -1523,7 +1523,8 @@ theorem packPlan_const_inr {sc : scope_backend.Storage} {n : U32} {us : expr_ast
     (hst : packPlan sc (.Const n us) val = ok (.inr p)) : p = (none, sc) := by
   dsimp only [packPlan] at hst
   simp only [lift, bind_ok] at hst
-  unwind hst <;> (cases Result.ok_injective hst; try rfl)
+  unwind hst <;> cases Result.ok_injective hst
+  all_goals rfl
 
 /-- The planning step declines with no handle and the store it was given. -/
 theorem packPlan_inr {sc : scope_backend.Storage} {node : expr_ast.Node} {val : U32}
@@ -1534,7 +1535,7 @@ theorem packPlan_inr {sc : scope_backend.Storage} {node : expr_ast.Node} {val : 
     dsimp only [packPlan] at hst
     first
       | cases Result.ok_injective hst
-      | (unwind hst <;> (cases Result.ok_injective hst; try rfl))
+      | (unwind hst <;> cases Result.ok_injective hst; rfl)
 
 /-- A constant's planning step: its packed fields and level-argument push. -/
 private theorem packPlan_const {sc : scope_backend.Storage} {n : U32} {us : expr_ast.universe_args.UniverseArgs}
@@ -1756,7 +1757,8 @@ theorem packRange_inr {sc : scope_backend.Storage} {mt : scope_backend.Meta} {rn
     {p : Option U32 × scope_backend.Storage} (hs1 : packRange sc mt rng = ok (.inr p)) : p = (none, sc) := by
   unfold packRange at hs1
   split at hs1 <;> simp only [wide_bit_eq, lift, bind_ok] at hs1 <;> unwind hs1 <;>
-    (cases Result.ok_injective hs1; try rfl)
+    cases Result.ok_injective hs1
+  all_goals rfl
 
 /-- A wide mask the range step pushes still fits below the wide bit. -/
 private theorem packRange_wide {sc : scope_backend.Storage} {mt : scope_backend.Meta} {rng : U16} {u : U32}
@@ -1857,7 +1859,7 @@ private theorem packPush_spec {sc : scope_backend.Storage} {s' : scope_backend.S
   obtain ⟨hidx, hpe, hpl, hpn, hps, hdec⟩ := plan
   have hival : index.val = arenaLen sc.packed := hidx ▸ hval
   unfold packPush at h
-  try dsimp only at h
+  dsimp only at h
   obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
   obtain ⟨a2, ha2, h⟩ := bind_eq_ok h
   obtain ⟨a3, ha3, h⟩ := bind_eq_ok h

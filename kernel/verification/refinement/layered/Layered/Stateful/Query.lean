@@ -1789,12 +1789,6 @@ private theorem queryAgree {s : parse.Input} {k : Model.K} {g : RepGhost}
       then some (handleOcc h) else none) = some (handleOcc h)
     simp only [kept, ↓reduceIte]
 
-private theorem queryHosts {k : Model.K} {P : Model.Pred}
-    (pred : P.rows = Model.logical k.entries) : Model.Hosts P .id (Model.logical k.entries) := by
-  intro r mem
-  rw [Model.Row.rename_id, pred]
-  exact mem
-
 private theorem queryCoordInCone {k : Model.K} {P : Model.Pred}
     (pred : P.rows = Model.logical k.entries) {nm : Model.Name}
     (coord : ∃ rc, P.ρ.coord nm = some rc) : ∃ r ∈ Model.logical k.entries, r.name = nm :=
@@ -1864,7 +1858,7 @@ private theorem queryReadsToDAG {s : parse.Input} {k : Model.K} {g : RepGhost}
     ExprDenotes P.E .all (predBindingTable P .id (queryGen s keys) (queryDecodeName s)
       (Model.logical k.entries) hc.decodeInj) (nodesOfWorld (engineWorld en)) (srcLevelsOfWorld (engineWorld en))
       psH ndH Ξ (fun _ => none) e x := by
-  refine reads_to_exprDenotes (hndN := nd) hc (queryHosts pred) (Model.rowRefsClosed_of_pred P pred inv.rows)
+  refine reads_to_exprDenotes (hndN := nd) hc
     params Ξ tree (queryReadsMentions pred read) (queryReadLevels read) ?_ ?_ ?_
   · intro nativeLiteral nm member
     have natMem := queryNatOfZero inv pred ((P.denotes.dom _).mp (queryReadsNatZero read nativeLiteral))
@@ -1907,7 +1901,7 @@ private theorem queryReadWithProj {s : parse.Input} {k : Model.K} {g : RepGhost}
       psH ndH Ξ (fun _ => none) e x ∧
     Layered.Nbe.ExprProjTeleOK P.E B (nodesOfWorld (engineWorld en)) e x := by
   refine ⟨queryReadsToDAG keys rows envEq hc pred inv params tree read, ?_⟩
-  apply (exprProjTeleOK_iff_projTeleOK hc (queryHosts pred) (Model.rowRefsClosed_of_pred P pred inv.rows)
+  apply (exprProjTeleOK_iff_projTeleOK hc
     tree (queryReadsMentions pred read)).2
   rw [Model.Term.rename_id]
   have transfer {a b : Nat} (h : a = b) {z : Expr P.ζ a n}
@@ -1932,7 +1926,6 @@ private theorem queryDAGToReads {s : parse.Input} {k : Model.K}
     {en : nbe.Engine} {P : Model.Pred} {psH : List U32} {ps : List Model.Name}
     {ndH : psH.Nodup} {nd : ps.Nodup} {gen : Layered.Nbe.GenContextC}
     (hc : PhysWorldCoupled (engineWorld en) gen (queryDecodeName s) (Model.logical k.entries))
-    (pred : P.rows = Model.logical k.entries) (inv : Model.Inv k)
     (params : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) psH ps)
     {e : U32} {t : Model.Term} {n m : Nat} {Ξ : LocalTele P.ζ psH.length n m}
     {x : Expr P.ζ psH.length n}
@@ -1941,8 +1934,8 @@ private theorem queryDAGToReads {s : parse.Input} {k : Model.K}
       (Model.logical k.entries) hc.decodeInj) (nodesOfWorld (engineWorld en)) (srcLevelsOfWorld (engineWorld en))
       psH ndH Ξ (fun _ => none) e x) :
     Model.Reads P.E .all P.ρ ps nd (params.length_eq ▸ Ξ) (fun _ => none) t (params.length_eq ▸ x) := by
-  simpa only [Model.Term.rename_id] using exprDenotes_to_reads (hndN := nd) hc (queryHosts pred)
-    (Model.rowRefsClosed_of_pred P pred inv.rows) params Ξ tree read
+  simpa only [Model.Term.rename_id] using exprDenotes_to_reads (P := P) (ν := .id) (hndN := nd) hc
+    params Ξ tree read
 
 private theorem queryDefeqCast {ζ : Sigs} {E : Env ζ} {a b n m : Nat} (h : a = b)
     {Ξ : LocalTele ζ a n m} {x y : Expr ζ a n} {T : Expr ζ a m}
@@ -1966,7 +1959,7 @@ private theorem queryTypedToModel {s : parse.Input} {k : Model.K} {g : RepGhost}
       psH ndH Ξ (fun _ => none) e x T) :
     Model.TypedReads P.E .all P.ρ ps nd (params.length_eq ▸ Ξ) (fun _ => none) t
       (params.length_eq ▸ x) (params.length_eq ▸ T) := by
-  refine ⟨queryDAGToReads (nd := nd) hc pred inv params tree typed.1, queryTypingCast params.length_eq typed.2.1, ?_⟩
+  refine ⟨queryDAGToReads (nd := nd) hc params tree typed.1, queryTypingCast params.length_eq typed.2.1, ?_⟩
   intro y read
   let eq := params.length_eq
   have hy : Model.Reads P.E .all P.ρ ps nd (eq ▸ Ξ) (fun _ => none) t (eq ▸ (eq.symm ▸ y)) := by

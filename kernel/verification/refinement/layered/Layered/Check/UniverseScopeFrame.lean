@@ -325,7 +325,7 @@ private theorem params_within_loop_frame (params : Slice U32) (root : U32) :
     clear_steps
     try simp only [Sum.elim_inl, Sum.elim_inr, id_eq]
     restore_frames self
-    all_goals first | rfl | (cases self; subst_vars; rfl) | close_restore
+    first | rfl | (cases self; subst_vars; rfl) | close_restore
 
 theorem params_within_fast_frame {self self' : parse.Input} {root : U32}
     {params : Slice U32} {b : Bool}

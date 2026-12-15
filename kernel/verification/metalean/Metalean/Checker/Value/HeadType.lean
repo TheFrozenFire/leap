@@ -437,7 +437,8 @@ private theorem ctorHeadTeles_denotes {ζ : Sigs} {E : Env ζ} {pos s c : Nat}
     unfold Ctor.ordinaryFieldTele
     rw [Ctor.ordinaryFieldTeleAux_entry (f := ⟨j, hj'⟩), Expr.instL_param]
     have hsub : Subst.liftN (Expr.var : Subst ζ ι.nlevels ι.nparams ι.nparams) j = Subst.id := by
-      funext v; rw [subst_liftN_apply_bd]; split <;> (simp [Subst.id]; try (apply Fin.ext; dsimp; omega))
+      funext v; rw [subst_liftN_apply_bd]; split <;> simp [Subst.id]
+      apply Fin.ext; dsimp; omega
     rw [hsub, Expr.subst_id]
     exact (hcden.ordinary ⟨j, hj'⟩).type
   · refine ⟨by simp [hnr], fun r hr => ?_⟩
@@ -2499,7 +2500,8 @@ private theorem asHeadApp_forward_recr_subEq {ζ : Sigs} {ℓ ℓ' k n : Nat}
   | motive t =>
     rw [Inductive.recrSubst_motive]
     have ht1 : ¬ ((IndSig.RecrBinder.motive (s := s) t).resolve.val < ι.nparams) := by
-      cases t <;> (simp [IndSig.RecrBinder.resolve]; try omega)
+      cases t <;> simp [IndSig.RecrBinder.resolve]
+      omega
     have ht2 : (IndSig.RecrBinder.motive (s := s) t).resolve.val < ι.nparams + ι.motiveCount := by
       cases t <;> simp [IndSig.RecrBinder.resolve, IndSig.motiveCount] <;> omega
     simp only [ht1, ht2, ↓reduceDIte]
@@ -3303,7 +3305,8 @@ private theorem asHeadApp_backward_recr {ζ : Sigs} {kE : KEnv} {E : Env ζ} {�
     congr 1
     · funext t
       exact congrArg (fun x => (args' x){ls}.subst σ) (Fin.ext (by
-        cases t <;> (simp [Fin.cast, IndSig.RecrBinder.resolve, IndSig.motiveIdx, hps]; try omega)))
+        cases t <;> simp [Fin.cast, IndSig.RecrBinder.resolve, IndSig.motiveIdx, hps]
+        omega))
     · funext t c
       exact congrArg (fun x => (args' x){ls}.subst σ) (Fin.ext (by
         cases t with

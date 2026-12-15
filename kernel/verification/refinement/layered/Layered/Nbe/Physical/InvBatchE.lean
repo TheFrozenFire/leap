@@ -1429,8 +1429,9 @@ theorem Inv.of_same_closure {W G Δ} {en en' : nbe.Engine} {x y : nbe.V}
         (∃ σ1 σ2,
         vx = .pi a σ1 b ∧ vy = .pi c σ2 d ∧
         EnvRep (EngineRd en) e1 σ1 ∧ EnvRep (EngineRd en) e2 σ2) := by
-      cases v1 <;> cases v2 <;> try (cases Result.ok_injective hs)
-      · cases Sum.inl.inj (Result.ok_injective hs)
+      cases v1 <;> cases v2
+      case Lam.Lam =>
+        cases Sum.inl.inj (Result.ok_injective hs)
         cases hxR with
         | lam hs1 hr1 =>
           rw [hsx] at hs1; cases hs1
@@ -1442,7 +1443,8 @@ theorem Inv.of_same_closure {W G Δ} {en en' : nbe.Engine} {x y : nbe.V}
             rw [hsy] at hs2; cases hs2
         | neutral hs1 _ _ | pi hs1 _ | lamType hs1 _ _ | sort hs1 | nat hs1 _ | str hs1 | unused hs1 =>
           rw [hsx] at hs1; cases hs1
-      · cases Sum.inl.inj (Result.ok_injective hs)
+      case Pi.Pi =>
+        cases Sum.inl.inj (Result.ok_injective hs)
         cases hxR with
         | pi hs1 hr1 =>
           rw [hsx] at hs1; cases hs1
@@ -1454,6 +1456,7 @@ theorem Inv.of_same_closure {W G Δ} {en en' : nbe.Engine} {x y : nbe.V}
             rw [hsy] at hs2; cases hs2
         | neutral hs1 _ _ | lam hs1 _ | lamType hs1 _ _ | sort hs1 | nat hs1 _ | str hs1 | unused hs1 =>
           rw [hsx] at hs1; cases hs1
+      all_goals cases Result.ok_injective hs
     by_cases hac : a ≠ c
     · have hne : (a != c) = true := by simp [hac]
       simp only [hne, ↓reduceIte] at h

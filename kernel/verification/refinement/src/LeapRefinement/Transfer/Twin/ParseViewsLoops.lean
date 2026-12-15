@@ -495,7 +495,7 @@ theorem parse.views.ModuleViews.canonical_ranks_loop1_src
       change Std.bind (alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Usize) rk val) _ = Result.ok w0
       rw [hm1]
       rw [bind_ok]
-      try dsimp only
+      dsimp only
       change Std.bind (lift (rn.wrapping_add 1#usize)) _ = Result.ok w0
       rw [h2]
       rw [bind_ok]

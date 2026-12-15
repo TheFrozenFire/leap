@@ -153,12 +153,11 @@ private theorem quotient_member_loop_first (inp : parse.Input) (quot : U32) (kin
               subst branch
               simpa [miss] using (Result.ok_injective selected).symm
         | _ =>
-          all_goals
-            simp only [hk] at checked
-            cases Result.ok_injective checked
-            have miss : ¬ QuotientMemberAt inp quot kind cand := by simp [QuotientMemberAt, found, hk]
-            simp [bind_ok] at selected
-            simpa [miss] using selected.symm
+          simp only [hk] at checked
+          cases Result.ok_injective checked
+          have miss : ¬ QuotientMemberAt inp quot kind cand := by simp [QuotientMemberAt, found, hk]
+          simp [bind_ok] at selected
+          simpa [miss] using selected.symm
     obtain ⟨lt, eq⟩ := Leap.Refinement.Models.slice_index_val indexed
     rw [List.drop_eq_getElem_cons lt, ← eq]
     rw [hc] at call
@@ -684,10 +683,9 @@ private theorem bucketLoopScan (xs : Slice U32) (kind : Str) : ∀ inp seen i r,
           · exact .inr ⟨rfl, by simp [BucketKind, found, hk, same]⟩
           · exact .inl ⟨rfl, found, k, hk, same⟩
         | _ =>
-          all_goals
-            simp only [hk] at isKind
-            cases Result.ok_injective isKind
-            exact .inr ⟨rfl, by simp [BucketKind, found, hk]⟩
+          simp only [hk] at isKind
+          cases Result.ok_injective isKind
+          exact .inr ⟨rfl, by simp [BucketKind, found, hk]⟩
       rcases classified with ⟨rfl, relevant⟩ | ⟨rfl, absent⟩
       case inr => exact skip absent (Result.ok_injective selectRow).symm
       simp only [↓reduceIte] at selectRow

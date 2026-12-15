@@ -67,7 +67,7 @@ theorem mutual_roots_loop {inp : parse.Input} (hnt : NameTablesOK inp.env) (hwf 
   partial_induct parse.Input.mutual_definitions_loop0
   intro loop ih self iter res h hsc hsp hsub inp' hres
   obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨ho, hrest⟩ := slice_next_rest hn
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   cases hsl : sliceRest iter with
