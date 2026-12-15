@@ -26,6 +26,8 @@
 - Reusing a stock `.olean` checks its declarations under the module’s effective `maxHeartbeats` and `maxRecDepth` settings (keeping explicit `0` unlimited). If the kernel refuses a stock `.olean`, Leap discards it cleanly and builds the module from source instead of accepting partial results or leaking options into later modules.
 - When a `module` file declares a constant with a different definition than a same-named constant imported only privately through an intermediate module, Leap rejects the conflicting definition rather than allowing two distinct definitions of the same name in one import closure. When reusing stock `.olean` files, a conflicting non-`Prop` axiom declines reuse and rebuilds from source.
 - Switching between sibling source files or named targets in a workspace reuses a cached target-independent workspace catalog and seeds native freshness checks inline, avoiding repeated Lake resolver invocations.
+- Falling back from a stale workspace kernel snapshot clears stale client-side module registrations so subsequent kernel restaging and worker retirement succeed with complete checking.
+- Dedicated kernel reconstruction records the active module before starting, and repeated kernel losses without an active module stop after a bounded number of retries with an error instead of replaying indefinitely.
 
 ## 4.36-0.6
 
