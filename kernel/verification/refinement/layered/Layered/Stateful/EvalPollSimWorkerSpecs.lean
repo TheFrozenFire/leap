@@ -3907,6 +3907,78 @@ worker_member Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePair
     fun ctx ht hk h => tail.2.2.1 ctx ht hk (post.2.2.1 ctx ht hk h.1).2,
     fun k h => tail.2.2.2 k (post.2.2.2 k h.1).2⟩
 
+private theorem worker_spine_stop (x : In Engine.conv_spines_loop.index)
+    (r : core.result.Result Bool nbe.Fail) (next : nbe.Engine) (iter : core.ops.range.Range Usize)
+    (kept : WorkerKept x.2.1 next) :
+    let out : Out Engine.conv_spines_loop.index := .inr (r, next, iter, fun i => i)
+    workerPhys Engine.conv_spines_loop.index x out ∧ workerNames Engine.conv_spines_loop.index x out ∧
+      workerKey Engine.conv_spines_loop.index x out := by
+  cases r <;>
+    exact ⟨fun t ht h _ _ => ⟨trivial, kept.1 t ht h, trivial, trivial⟩,
+      fun ctx ht hk h _ _ _ _ => ⟨trivial, kept.2.1 ctx ht hk h, trivial, trivial⟩,
+      fun k h _ _ _ _ => ⟨trivial, kept.2.2.trans h, trivial, trivial⟩⟩
+
+private theorem worker_spine_next (x : In Engine.conv_spines_loop.index)
+    (next : nbe.Engine) (iter : core.ops.range.Range Usize) (out : Out Engine.conv_spines_loop.index)
+    (kept : WorkerKept x.2.1 next)
+    (tail : workerPhys Engine.conv_spines_loop.index (iter, next, x.2.2) out ∧
+      workerNames Engine.conv_spines_loop.index (iter, next, x.2.2) out ∧
+      workerKey Engine.conv_spines_loop.index (iter, next, x.2.2) out) :
+    workerPhys Engine.conv_spines_loop.index x out ∧ workerNames Engine.conv_spines_loop.index x out ∧
+      workerKey Engine.conv_spines_loop.index x out :=
+  ⟨fun t ht h => tail.1 t ht (kept.1 t ht h),
+    fun ctx ht hk h => tail.2.1 ctx ht hk (kept.2.1 ctx ht hk h),
+    fun k h => tail.2.2 k (kept.2.2.trans h)⟩
+
+worker_member Engine.conv_spines_loop (iter, en, args) ih legal ready run =>
+  obtain ⟨⟨item, _⟩, _, run⟩ := bind_lift_ok run
+  cases item
+  case none =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun _ _ h _ _ => h, fun _ _ _ h _ _ _ _ => h, fun _ h _ _ _ _ => h⟩
+  obtain ⟨route, skip, run⟩ := bind_lift_ok run
+  cases route
+  case inr =>
+    split at skip
+    case isFalse => cases Result.ok_injective skip
+    iterate 2 obtain ⟨_, _, skip⟩ := bind_eq_ok skip
+    split at skip <;> cases Result.ok_injective skip
+    have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ready
+    exact worker_spine_next (iter, en, args) en _ _ (WorkerKept.refl en) tail.2
+  iterate 4 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨different, _, run⟩ := bind_lift_ok run
+  obtain ⟨branch, mid, step, finish⟩ := MBody.evalWith_bind_ok run
+  by_cases ne : different = true
+  case neg =>
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg ne).symm.trans step)
+    cases Result.ok_injective ret
+    have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok finish)).2 legal ready
+    exact worker_spine_next (iter, en, args) en _ _ (WorkerKept.refl en) tail.2
+  obtain ⟨⟨r, first⟩, _, call, step⟩ := bind_call_ok ((evalWith_dite_pos ne).symm.trans step)
+  have post := (ih _ _ _ _ _ call).2 legal ⟨ready.2.1, trivial, trivial⟩
+  have kept : WorkerKept en first :=
+    ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+      (post.2.2.2 _ rfl).2⟩
+  obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok step
+  cases r
+  case Err =>
+    cases Result.ok_injective ret
+    obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok finish
+    cases Result.ok_injective done
+    exact worker_spine_stop (iter, en, args) _ _ _ kept
+  rename_i equal
+  cases equal
+  case false =>
+    cases Result.ok_injective ret
+    obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok finish
+    cases Result.ok_injective done
+    exact worker_spine_stop (iter, en, args) _ _ _ kept
+  cases Result.ok_injective ret
+  obtain ⟨_, cut⟩ := (ih _ _ _ _ _ call).1
+  have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok finish)).2 (allReplies_suffix (cut ▸ legal))
+    ⟨trivial, post.1.2, ready.2.2⟩
+  exact worker_spine_next (iter, en, args) first _ _ kept tail.2
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -4033,6 +4105,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once.index
   · subst i
     exact Worker.Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once own t e c hst x
+  by_cases member : i = Engine.conv_spines_loop.index
+  · subst i
+    exact Worker.Engine.conv_spines_loop own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
