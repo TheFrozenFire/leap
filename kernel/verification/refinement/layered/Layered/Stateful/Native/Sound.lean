@@ -1,3 +1,4 @@
+import Model.ProofParts
 import Layered.Check.VerifierEngineP
 import Layered.Check.VerifierSchemaP
 import Layered.Check.StrengthenCore
@@ -49,6 +50,8 @@ open Layered.Nbe Layered.Nbe.Physical
 open Model.Native
 
 namespace Layered.Stateful.Native
+
+open scoped Model.ProofParts
 
 /-! ### 1. Exact bijection `native.Op ↔ Model.Native.NatBinOp` -/
 
@@ -1548,62 +1551,62 @@ private theorem exprDenotes_cTermNames_resolved {ζ : Sigs} {E : Env ζ} {K : He
     intro _ _ _ _ _ hd
     cases hd with
     | const h1 hres _ _ _ => rw [hcell] at h1; cases h1; exact ⟨_, hres⟩
-    | _ => simp [hcell] at *
+    | _ => simp only [hcell, Option.some.injEq, reduceCtorEq] at *
   | projOwner hcell =>
     intro _ _ _ _ _ hd
     cases hd with
     | proj h1 hres _ _ _ _ _ _ _ _ _ => rw [hcell] at h1; cases h1; exact ⟨_, hres⟩
-    | _ => simp [hcell] at *
+    | _ => simp only [hcell, Option.some.injEq, reduceCtorEq] at *
   | projRecv hcell _ ih =>
     intro _ _ _ _ _ hd
     cases hd with
     | proj h1 _ _ _ _ _ _ hr _ _ _ => rw [hcell] at h1; cases h1; exact ih hr
-    | _ => simp [hcell] at *
+    | _ => simp only [hcell, Option.some.injEq, reduceCtorEq] at *
   | appL hcell _ ih =>
     intro _ _ _ _ _ hd
     cases hd with
     | app h1 hf _ => rw [hcell] at h1; cases h1; exact ih hf
-    | _ => simp [hcell] at *
+    | _ => simp only [hcell, Option.some.injEq, reduceCtorEq] at *
   | appR hcell _ ih =>
     intro _ _ _ _ _ hd
     cases hd with
     | app h1 _ ha => rw [hcell] at h1; cases h1; exact ih ha
-    | _ => simp [hcell] at *
+    | _ => simp only [hcell, Option.some.injEq, reduceCtorEq] at *
   | lamDom hcell _ ih =>
     intro _ _ _ _ _ hd
     cases hd with
     | lam h1 ht _ => rw [hcell] at h1; cases h1; exact ih ht
-    | _ => simp [hcell] at *
+    | _ => simp only [hcell, Option.some.injEq, reduceCtorEq] at *
   | lamBody hcell _ ih =>
     intro _ _ _ _ _ hd
     cases hd with
     | lam h1 _ hb => rw [hcell] at h1; cases h1; exact ih hb
-    | _ => simp [hcell] at *
+    | _ => simp only [hcell, Option.some.injEq, reduceCtorEq] at *
   | piDom hcell _ ih =>
     intro _ _ _ _ _ hd
     cases hd with
     | pi h1 ht _ => rw [hcell] at h1; cases h1; exact ih ht
-    | _ => simp [hcell] at *
+    | _ => simp only [hcell, Option.some.injEq, reduceCtorEq] at *
   | piBody hcell _ ih =>
     intro _ _ _ _ _ hd
     cases hd with
     | pi h1 _ hb => rw [hcell] at h1; cases h1; exact ih hb
-    | _ => simp [hcell] at *
+    | _ => simp only [hcell, Option.some.injEq, reduceCtorEq] at *
   | letTy hcell _ ih =>
     intro _ _ _ _ _ hd
     cases hd with
     | letE h1 ht _ _ => rw [hcell] at h1; cases h1; exact ih ht
-    | _ => simp [hcell] at *
+    | _ => simp only [hcell, Option.some.injEq, reduceCtorEq] at *
   | letVal hcell _ ih =>
     intro _ _ _ _ _ hd
     cases hd with
     | letE h1 _ hv _ => rw [hcell] at h1; cases h1; exact ih hv
-    | _ => simp [hcell] at *
+    | _ => simp only [hcell, Option.some.injEq, reduceCtorEq] at *
   | letBody hcell _ ih =>
     intro _ _ _ _ _ hd
     cases hd with
     | letE h1 _ _ hb => rw [hcell] at h1; cases h1; exact ih hb
-    | _ => simp [hcell] at *
+    | _ => simp only [hcell, Option.some.injEq, reduceCtorEq] at *
 
 private theorem defWalk_safe_footprint {t : term.Terms} {ev : env.Environment} {kn : nbe.Known}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {root d : U32}
@@ -2211,61 +2214,14 @@ private theorem denotesHead_of_safe_row {t : term.Terms} {ev : env.Environment} 
   obtain ⟨hM, hden, _⟩ := hhead (ℓ := 0) List.nil (by simp [hparams])
   exact ⟨hM, occ, rc, hres, hco, hden⟩
 
-/-- Single-run induction on `NatBinOp.rank` (`host-native-refinement.md` V8–V9):
-any positive `NativeVerifierRun` on a kept safe root in the masked world produces
-`Model.Native.VerifiedClosed P Bl (opToNatBinOp op) hOp`, updates the cache invariant `hvs`,
-preserves `VerifyPhysOK`, and leaves term and level cells identical after rewind. -/
-theorem native_verify_verifiedClosed {t t' : term.Terms} {ev : env.Environment}
+start_proof native_verify_rank {ev : env.Environment}
     {ctx : synthetic.Context} {kn knW : nbe.Known} {g : GenContextC} {K₀ : U32 → Prop}
     {S_drop : U32 → Bool}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
-    {vs vs' : Layered.Check.NativeVerdicts} {n : U32} {op : native.Op}
-    {hOp : Expr L.ζ 0 0} {owner : Option InputId} {used : Cursor pureSignature}
-    (hcall : Layered.Check.NativeVerifierRun t ev ctx vs n t' vs' owner used)
-    (hphys : VerifyPhysOK t ev ctx kn)
     (hkn : nbe.Known.new ev ctx = Result.ok kn)
     (hknExt : KnownExtends kn knW)
-    (hLps : L.ps = List.nil) (hLsafe : L.unsafe_ = false)
-    (hLsrc : L.srcLevels = arenaCell t.u.levels)
-    (hsub : Layered.Check.WorldSubClosed
-      (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) (natFreeWorld t ev knW) S_drop)
-    (hclean : Layered.Check.KnownClean (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) S_drop)
-    (hkept : S_drop n = false)
-    (hLagrees : WorldAgreesC (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) g K₀ (withTerms L t))
-    (hsp : opOfSpelling ev n op)
-    (hfoot : CFootprint (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) g K₀ n)
-    (hrootSafe : ∀ d, (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop).decl n = some d → d.Safe)
-    (hhead : DenotesHead L n 0 hOp)
-    (hPeano : ∀ nat zero succ, kn.nat = some nat → kn.nat_zero = some zero →
-      kn.nat_succ = some succ →
-      CFootprint (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) g K₀ nat ∧
-      CFootprint (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) g K₀ zero ∧
-      CFootprint (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) g K₀ succ ∧
-      DenotesHead L nat 0 P.nat ∧ DenotesHead L zero 0 P.zero ∧
-      DenotesHead L succ 0 P.succ ∧ ∀ k, litN L.E L.B k = some (P.lit k))
-    (hBools : ∀ b ff tt, native.boolean ev kn = Result.ok (some (b, ff, tt)) →
-      ∃ B, Bl = some B ∧
-        CFootprint (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) g K₀ b ∧
-        CFootprint (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) g K₀ ff ∧
-        CFootprint (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) g K₀ tt ∧
-        DenotesHead L b 0 B.bool ∧ DenotesHead L ff 0 B.ff ∧ DenotesHead L tt 0 B.tt)
-    (hvs : ∀ (m : U32) (opM : native.Op),
-      (m, true) ∈ vs.contents.entries →
-      opOfSpelling ev m opM →
-      S_drop m = false →
-      CFootprint (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) g K₀ m →
-      ∃ hM : Expr L.ζ 0 0, DenotesHead L m 0 hM ∧ VerifiedClosed P Bl (opToNatBinOp opM) hM) :
-    VerifiedClosed P Bl (opToNatBinOp op) hOp ∧
-    (∀ (m : U32) (opM : native.Op),
-      (m, true) ∈ vs'.contents.entries →
-      opOfSpelling ev m opM →
-      S_drop m = false →
-      CFootprint (Layered.Check.maskWorld (natFreeWorld t' ev knW) S_drop) g K₀ m →
-      ∃ hM : Expr L.ζ 0 0, DenotesHead L m 0 hM ∧ VerifiedClosed P Bl (opToNatBinOp opM) hM) ∧
-    VerifyPhysOK t' ev ctx kn ∧
-    termCell t'.scope = termCell t.scope ∧
-    arenaCell t'.u.levels = arenaCell t.u.levels := by
-  suffices ∀ (r : Nat) {t t' : term.Terms} {vs vs' : Layered.Check.NativeVerdicts}
+    (hLps : L.ps = List.nil) (hLsafe : L.unsafe_ = false) :
+    ∀ (r : Nat) {t t' : term.Terms} {vs vs' : Layered.Check.NativeVerdicts}
       {n : U32} {op : native.Op} {hOp : Expr L.ζ 0 0}
       {owner : Option InputId} {used : Cursor pureSignature},
       (opToNatBinOp op).rank = r →
@@ -2308,11 +2264,10 @@ theorem native_verify_verifiedClosed {t t' : term.Terms} {ev : env.Environment}
         ∃ hM : Expr L.ζ 0 0, DenotesHead L m 0 hM ∧ VerifiedClosed P Bl (opToNatBinOp opM) hM) ∧
       VerifyPhysOK t' ev ctx kn ∧
       termCell t'.scope = termCell t.scope ∧
-      arenaCell t'.u.levels = arenaCell t.u.levels from
-    this (opToNatBinOp op).rank rfl hcall hphys hLsrc hsub hclean hkept hLagrees hsp hfoot hrootSafe hhead hPeano hBools hvs
+      arenaCell t'.u.levels = arenaCell t.u.levels := by
   intro r
-  induction r using Nat.strong_induction_on with
-  | ind r ih =>
+  induction r using Nat.strong_induction_on
+  case' ind r ih =>
     intro t t' vs vs' n op hOp owner used hrank hcall hphys hLsrc hsub hclean hkept hLagrees
       hsp hfoot hrootSafe hhead hPeano hBools hvs
     obtain ⟨rows, envOK⟩ := hphys.envOK
@@ -2440,137 +2395,198 @@ theorem native_verify_verifiedClosed {t t' : term.Terms} {ev : env.Environment}
         · exact hrestVer dep' htail text' d' hsp' hget'
     obtain ⟨hpEnd, hnEnd, hlEnd, hvsEnd, hDepsVer⟩ :=
       hDepStep hDepRuns (fun _ h => by simpa using h) hphys rfl rfl legalLoop hvs
-    have legalEnd := hDepRuns.legal legalLoop
-    obtain ⟨hvsEndEq, hTail⟩ := Layered.Check.nativeVerifyLoop_tailP hNotLt hLoopEnd
-    obtain ⟨kn', nat, zero, succ, mark, blank, hb, en, one, built, boolean, checked, rewindTerms,
-      afterKnown, beforeEngine, afterEngine, afterOne, afterBool, afterOp,
-      hknRun, hnat, hzero, hsucc, hcp, hhb, hdefRun, henRun, hsuccRun, hboolRun, hopRun,
-      hparts, hrwRun⟩ := hTail
-    obtain ⟨rowsEnd, envOKEnd⟩ := hpEnd.envOK
-    have hknEq : kn' = kn :=
-      Result.ok_injective
-        ((Leap.Host.Transfer.nbe.Known.new_src envOKEnd.nameMapFlat legalEnd hknRun).symm.trans hkn)
-    subst kn'
-    obtain ⟨_, cut0⟩ := body_prefix _ _ hknRun; have legal1 := allReplies_suffix (cut0 ▸ legalEnd)
-    obtain ⟨_, cut1⟩ := body_prefix _ _ hdefRun; have legal2 := allReplies_suffix (cut1 ▸ legal1)
-    obtain ⟨_, cut2⟩ := body_prefix _ _ henRun; have legal3 := allReplies_suffix (cut2 ▸ legal2)
-    obtain ⟨_, cut3⟩ := body_prefix _ _ hsuccRun; have legal4 := allReplies_suffix (cut3 ▸ legal3)
-    obtain ⟨_, cut4⟩ := body_prefix _ _ hboolRun; have legal5 := allReplies_suffix (cut4 ▸ legal4)
-    have hWendEq : natFreeWorld tEnd ev knW = natFreeWorld t ev knW :=
-      natFreeWorld_of_cells hnEnd hlEnd
-    have hTendEq : withTerms L tEnd = withTerms L t := by unfold withTerms; rw [hnEnd]
-    have hsubEnd : Layered.Check.WorldSubClosed
-        (Layered.Check.maskWorld (natFreeWorld tEnd ev knW) S_drop)
-        (natFreeWorld tEnd ev knW) S_drop := hWendEq.symm ▸ hsub
-    have hcleanEnd : Layered.Check.KnownClean
-        (Layered.Check.maskWorld (natFreeWorld tEnd ev knW) S_drop) S_drop := hWendEq.symm ▸ hclean
-    have hAgEnd : WorldAgreesC (Layered.Check.maskWorld (natFreeWorld tEnd ev knW) S_drop) g K₀
-        (withTerms L tEnd) := hWendEq.symm ▸ hTendEq.symm ▸ hLagrees
-    obtain ⟨G, Δ, hstV, hWV⟩ :=
-      verifier_init_state_world (S_drop := S_drop) (L := L) (P := P) (Bl := Bl)
-        hpEnd hkn hknExt hnat hzero hsucc legal2 henRun legal3 hsuccRun legal4 hboolRun
-        hLps hLsafe (hLsrc.trans hlEnd.symm) hsubEnd hcleanEnd hAgEnd
-        (hWendEq.symm ▸ hPeano nat zero succ hnat hzero hsucc)
-        (fun b ff tt hbt => by
-          obtain ⟨B, hB, hfB, hfF, hfT, hdB, hdF, hdT⟩ := hBools b ff tt hbt
-          obtain ⟨hkB, hkF, hkT⟩ := boolean_kept_of_clean hpEnd.declsMap hknExt hsub hclean hbt
-          exact ⟨B, hB, hWendEq.symm ▸ hfB, hWendEq.symm ▸ hfF, hWendEq.symm ▸ hfT,
-            hkB, hkF, hkT, hdB, hdF, hdT⟩)
-    -- Extract engine equalities for `v`
-    obtain ⟨_, _, st0, -, -, -, -, -, het, heenv, -, -⟩ :=
-      Layered.Check.verifier_state_newP hpEnd.storeOK hpEnd.levelsWF hpEnd.instOK
-        envOKEnd hkn hpEnd.knownRes legal2 henRun
-    obtain ⟨_, _, hscope1, -, -, -, -⟩ := Layered.Check.verifier_oneP st0 legal3 hsuccRun
-    have hscopeEq : built.scope = tEnd.scope := hscope1.trans (congrArg term.Terms.scope het)
-    let v : native.Verifier := ⟨{ en with t := built }, 0#u32, one, nat, zero, succ, boolean⟩
-    have hNodeV : (maskedNatFree v S_drop).node =
-        (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop).node := by
-      funext e
-      simp only [maskedNatFree, Layered.Check.maskWorld, natFreeWorld, v, hscopeEq, hnEnd]
-    have hDeclV : (maskedNatFree v S_drop).decl =
-        (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop).decl := by
-      funext m
-      dsimp only [maskedNatFree, Layered.Check.maskWorld, natFreeWorld, v]
-      rw [heenv]
-    have hFootV : ∀ {m}, CFootprint (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) g K₀ m →
-        CFootprint (maskedNatFree v S_drop) g K₀ m := by
-      intro m hf
-      induction hf with
-      | ofKey hk => exact .ofKey hk
-      | ofSpelling hs => exact .ofSpelling hs
-      | step _ he ih =>
-        exact .step ih (by
-          cases he with
-          | ty h1 h2 => exact .ty (hDeclV.symm ▸ h1) (hNodeV.symm ▸ h2)
-          | defVal h1 h2 h3 h4 => exact .defVal (hDeclV.symm ▸ h1) h2 h3 (hNodeV.symm ▸ h4)
-          | recRuleCtor h1 h2 h3 => exact .recRuleCtor (hDeclV.symm ▸ h1) h2 h3
-          | recRuleRhs h1 h2 h3 h4 => exact .recRuleRhs (hDeclV.symm ▸ h1) h2 h3 (hNodeV.symm ▸ h4)
-          | ctorInduct h1 h2 => exact .ctorInduct (hDeclV.symm ▸ h1) h2
-          | recInduct h1 h2 => exact .recInduct (hDeclV.symm ▸ h1) h2
-          | indCtor h1 h2 h3 => exact .indCtor (hDeclV.symm ▸ h1) h2 h3
-          | indAll h1 h2 h3 => exact .indAll (hDeclV.symm ▸ h1) h2 h3)
-    obtain ⟨rawRoot, hrawRoot, hparamsRoot, -⟩ := hcall.queryRow envOK
-    have hparamsOp : ∀ d, (maskedNatFree v S_drop).decl n = some d → d.params = [] := by
-      intro d hd
-      rw [hDeclV, hsub.decl_clean n hkept, natFreeWorld_decl_of_lookup envOK hrawRoot] at hd
-      cases hd
-      simp [declInfoOf, hparamsRoot]
-    have hclosV : ClosureInFootprint v S_drop g K₀ closure := fun text' d' hget' =>
-      let ⟨_, hk', hf', _, _⟩ := hclosInfo text' d' hget'
-      ⟨hFootV hf', hk'⟩
-    have hSafeClosV : ∀ text' d' row, native.Closure.get closure text' = .ok (some d') →
-        (maskedNatFree v S_drop).decl d' = some row → row.Safe := fun text' d' row hget' hrow =>
-      (hclosInfo text' d' hget').2.2.2.1 row (hDeclV ▸ hrow)
-    have hDepsV : DepsVerified (withTermsLevels L built) P Bl closure op := by
-      intro dep' text' d' hmem' hsp' hget'
-      have hdepInVal : dep' ∈ deps.val := (op_deps_mem opDeps dep').mpr hmem'
-      exact hDepsVer dep' (by simpa using hdepInVal) text' d' hsp' hget'
-    have hopRunV : (Twin.Body.Kernel.native.Verifier.op v op n v.en.env closure).eval
-        (Twin.Body.Kernel.native.Verifier.op v op n v.en.env closure).entry afterBool =
-        .ok ((some (), checked), afterOp) := by
-      have hbodyEq : Twin.Body.Kernel.native.Verifier.op v op n v.en.env closure =
-          Twin.Body.Kernel.native.Verifier.op v op n ev closure :=
-        congrArg (fun e => Twin.Body.Kernel.native.Verifier.op v op n e closure) heenv
-      rw [hbodyEq]
-      exact hopRun
-    obtain ⟨_, _, _, hvOp⟩ :=
-      verifier_op_soundP hstV hWV (hFootV hfoot) hkept (fun d hd => hrootSafe d (hDeclV ▸ hd))
-        hparamsOp hhead hclosV hSafeClosV hDepsV (by dsimp only [v]; decide) legal5 hopRunV
-    -- Transport physical invariants and cell equalities across the rewind tail
-    have hTailAny : Layered.Check.VerifyTailAny tEnd ev ctx n op closure (some ()) t' curEnd List.nil :=
-      ⟨kn, nat, zero, succ, mark, blank, hb, en, one, built, boolean, checked, rewindTerms,
-        afterKnown, beforeEngine, afterEngine, afterOne, afterBool, afterOp,
-        hknRun, hnat, hzero, hsucc, hcp, hhb, hdefRun, henRun, hsuccRun, hboolRun, hopRun,
-        hparts, hrwRun⟩
-    obtain ⟨hs', hl', hi', heq', hvals', _, _⟩ :=
-      Layered.Check.verifier_op_step_frameP hpEnd.storeOK hpEnd.levelsWF hpEnd.instOK
-        envOKEnd hkn hpEnd.knownRes legalEnd hTailAny
-    have hnTail : termCell t'.scope = termCell tEnd.scope :=
-      heq'.cells_eq hs'.terms.store hpEnd.storeOK.terms.store
-    have hlTail : arenaCell t'.u.levels = arenaCell tEnd.u.levels := by
-      funext i
-      rw [arenaCell_eq_vals hl'.mem, arenaCell_eq_vals hpEnd.levelsWF.mem, hvals']
-    have hlenTail : arenaLen t'.u.levels = arenaLen tEnd.u.levels := by
-      rw [← arenaVals_length hl'.mem, ← arenaVals_length hpEnd.levelsWF.mem, hvals']
-    have henv' : Layered.Check.EnvOK t' ev ctx rowsEnd :=
-      Layered.Check.EnvOK.agree envOKEnd hnTail hlenTail
-        (Layered.Check.EnvAgrees.refl _) (.inr rfl) envOKEnd.namesWF
-    have hphys' : VerifyPhysOK t' ev ctx kn :=
-      { storeOK := hs'
-        levelsWF := hl'
-        instOK := hi'
-        envOK := ⟨rowsEnd, henv'⟩
-        nameKeysFlat := hpEnd.nameKeysFlat
-        knownRes := hpEnd.knownRes
-        declsClosed := hpEnd.declsClosed.of_cells hnTail
-        declsMap := hpEnd.declsMap }
-    have hnFinal : termCell t'.scope = termCell t.scope := hnTail.trans hnEnd
-    have hlFinal : arenaCell t'.u.levels = arenaCell t.u.levels := hlTail.trans hlEnd
-    have hWfinal : natFreeWorld t' ev knW = natFreeWorld t ev knW :=
-      natFreeWorld_of_cells hnFinal hlFinal
-    refine ⟨hvOp, fun m opM hmem hspM hkM hfM => ?_, hphys', hnFinal, hlFinal⟩
-    rw [hvsEndEq] at hmem
-    exact hvsEnd m opM hmem hspM hkM (hWfinal ▸ hfM)
+    revert hpEnd hnEnd hlEnd hvsEnd hDepsVer hclosInfo hNotLt hLoopEnd legalLoop hDepRuns opDeps envOK hkn hknExt hLps hLsafe hhead
+
+resume_proof native_verify_rank := by
+  have legalEnd := hDepRuns.legal legalLoop
+  obtain ⟨hvsEndEq, hTail⟩ := Layered.Check.nativeVerifyLoop_tailP hNotLt hLoopEnd
+  have hTailAny : Layered.Check.VerifyTailAny tEnd ev ctx n op closure (some ()) t' curEnd List.nil := hTail
+  obtain ⟨kn', nat, zero, succ, _, _, _, en, one, built, boolean, checked, _,
+    afterKnown, beforeEngine, afterEngine, afterOne, afterBool, afterOp,
+    hknRun, hnat, hzero, hsucc, _, _, hdefRun, henRun, hsuccRun, hboolRun, hopRun,
+    _, _⟩ := hTail
+  obtain ⟨rowsEnd, envOKEnd⟩ := hpEnd.envOK
+  have hknEq : kn' = kn :=
+    Result.ok_injective
+      ((Leap.Host.Transfer.nbe.Known.new_src envOKEnd.nameMapFlat legalEnd hknRun).symm.trans hkn)
+  subst kn'
+  obtain ⟨_, cut0⟩ := body_prefix _ _ hknRun; have legal1 := allReplies_suffix (cut0 ▸ legalEnd)
+  obtain ⟨_, cut1⟩ := body_prefix _ _ hdefRun; have legal2 := allReplies_suffix (cut1 ▸ legal1)
+  obtain ⟨_, cut2⟩ := body_prefix _ _ henRun; have legal3 := allReplies_suffix (cut2 ▸ legal2)
+  obtain ⟨_, cut3⟩ := body_prefix _ _ hsuccRun; have legal4 := allReplies_suffix (cut3 ▸ legal3)
+  obtain ⟨_, cut4⟩ := body_prefix _ _ hboolRun; have legal5 := allReplies_suffix (cut4 ▸ legal4)
+  have hWendEq : natFreeWorld tEnd ev knW = natFreeWorld t ev knW :=
+    natFreeWorld_of_cells hnEnd hlEnd
+  have hTendEq : withTerms L tEnd = withTerms L t := by unfold withTerms; rw [hnEnd]
+  have hsubEnd : Layered.Check.WorldSubClosed
+      (Layered.Check.maskWorld (natFreeWorld tEnd ev knW) S_drop)
+      (natFreeWorld tEnd ev knW) S_drop := hWendEq.symm ▸ hsub
+  have hcleanEnd : Layered.Check.KnownClean
+      (Layered.Check.maskWorld (natFreeWorld tEnd ev knW) S_drop) S_drop := hWendEq.symm ▸ hclean
+  have hAgEnd : WorldAgreesC (Layered.Check.maskWorld (natFreeWorld tEnd ev knW) S_drop) g K₀
+      (withTerms L tEnd) := hWendEq.symm ▸ hTendEq.symm ▸ hLagrees
+  obtain ⟨G, Δ, hstV, hWV⟩ :=
+    verifier_init_state_world (S_drop := S_drop) (L := L) (P := P) (Bl := Bl)
+      hpEnd hkn hknExt hnat hzero hsucc legal2 henRun legal3 hsuccRun legal4 hboolRun
+      hLps hLsafe (hLsrc.trans hlEnd.symm) hsubEnd hcleanEnd hAgEnd
+      (hWendEq.symm ▸ hPeano nat zero succ hnat hzero hsucc)
+      (fun b ff tt hbt => by
+        obtain ⟨B, hB, hfB, hfF, hfT, hdB, hdF, hdT⟩ := hBools b ff tt hbt
+        obtain ⟨hkB, hkF, hkT⟩ := boolean_kept_of_clean hpEnd.declsMap hknExt hsub hclean hbt
+        exact ⟨B, hB, hWendEq.symm ▸ hfB, hWendEq.symm ▸ hfF, hWendEq.symm ▸ hfT,
+          hkB, hkF, hkT, hdB, hdF, hdT⟩)
+  -- Extract engine equalities for `v`
+  obtain ⟨_, _, st0, -, -, -, -, -, het, heenv, -, -⟩ :=
+    Layered.Check.verifier_state_newP hpEnd.storeOK hpEnd.levelsWF hpEnd.instOK
+      envOKEnd hkn hpEnd.knownRes legal2 henRun
+  obtain ⟨_, _, hscope1, -, -, -, -⟩ := Layered.Check.verifier_oneP st0 legal3 hsuccRun
+  have hscopeEq : built.scope = tEnd.scope := hscope1.trans (congrArg term.Terms.scope het)
+  revert hscopeEq hstV hWV heenv legal5 hopRun hTailAny hvsEndEq
+
+resume_proof native_verify_rank := by
+  let v : native.Verifier := ⟨{ en with t := built }, 0#u32, one, nat, zero, succ, boolean⟩
+  have hNodeV : (maskedNatFree v S_drop).node =
+      (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop).node := by
+    funext e
+    simp only [maskedNatFree, Layered.Check.maskWorld, natFreeWorld, v, hscopeEq, hnEnd]
+  have hDeclV : (maskedNatFree v S_drop).decl =
+      (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop).decl := by
+    funext m
+    dsimp only [maskedNatFree, Layered.Check.maskWorld, natFreeWorld, v]
+    rw [heenv]
+  have hFootV : ∀ {m}, CFootprint (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) g K₀ m →
+      CFootprint (maskedNatFree v S_drop) g K₀ m := by
+    intro m hf
+    induction hf with
+    | ofKey hk => exact .ofKey hk
+    | ofSpelling hs => exact .ofSpelling hs
+    | step _ he ih =>
+      exact .step ih (by
+        cases he with
+        | ty h1 h2 => exact .ty (hDeclV.symm ▸ h1) (hNodeV.symm ▸ h2)
+        | defVal h1 h2 h3 h4 => exact .defVal (hDeclV.symm ▸ h1) h2 h3 (hNodeV.symm ▸ h4)
+        | recRuleCtor h1 h2 h3 => exact .recRuleCtor (hDeclV.symm ▸ h1) h2 h3
+        | recRuleRhs h1 h2 h3 h4 => exact .recRuleRhs (hDeclV.symm ▸ h1) h2 h3 (hNodeV.symm ▸ h4)
+        | ctorInduct h1 h2 => exact .ctorInduct (hDeclV.symm ▸ h1) h2
+        | recInduct h1 h2 => exact .recInduct (hDeclV.symm ▸ h1) h2
+        | indCtor h1 h2 h3 => exact .indCtor (hDeclV.symm ▸ h1) h2 h3
+        | indAll h1 h2 h3 => exact .indAll (hDeclV.symm ▸ h1) h2 h3)
+  obtain ⟨rawRoot, hrawRoot, hparamsRoot, -⟩ := hcall.queryRow envOK
+  have hparamsOp : ∀ d, (maskedNatFree v S_drop).decl n = some d → d.params = [] := by
+    intro d hd
+    rw [hDeclV, hsub.decl_clean n hkept, natFreeWorld_decl_of_lookup envOK hrawRoot] at hd
+    cases hd
+    simp [declInfoOf, hparamsRoot]
+  have hclosV : ClosureInFootprint v S_drop g K₀ closure := fun text' d' hget' =>
+    let ⟨_, hk', hf', _, _⟩ := hclosInfo text' d' hget'
+    ⟨hFootV hf', hk'⟩
+  have hSafeClosV : ∀ text' d' row, native.Closure.get closure text' = .ok (some d') →
+      (maskedNatFree v S_drop).decl d' = some row → row.Safe := fun text' d' row hget' hrow =>
+    (hclosInfo text' d' hget').2.2.2.1 row (hDeclV ▸ hrow)
+  have hDepsV : DepsVerified (withTermsLevels L built) P Bl closure op := by
+    intro dep' text' d' hmem' hsp' hget'
+    have hdepInVal : dep' ∈ deps.val := (op_deps_mem opDeps dep').mpr hmem'
+    exact hDepsVer dep' (by simpa using hdepInVal) text' d' hsp' hget'
+  have hopRunV : (Twin.Body.Kernel.native.Verifier.op v op n v.en.env closure).eval
+      (Twin.Body.Kernel.native.Verifier.op v op n v.en.env closure).entry afterBool =
+      .ok ((some (), checked), afterOp) := by
+    have hbodyEq : Twin.Body.Kernel.native.Verifier.op v op n v.en.env closure =
+        Twin.Body.Kernel.native.Verifier.op v op n ev closure :=
+      congrArg (fun e => Twin.Body.Kernel.native.Verifier.op v op n e closure) heenv
+    rw [hbodyEq]
+    exact hopRun
+  obtain ⟨_, _, _, hvOp⟩ :=
+    verifier_op_soundP hstV hWV (hFootV hfoot) hkept (fun d hd => hrootSafe d (hDeclV ▸ hd))
+      hparamsOp hhead hclosV hSafeClosV hDepsV (by dsimp only [v]; decide) legal5 hopRunV
+  revert hvOp hTailAny hvsEndEq envOKEnd legalEnd
+
+finish_proof native_verify_rank := by
+  -- Transport physical invariants and cell equalities across the rewind tail
+  obtain ⟨hs', hl', hi', heq', hvals', _, _⟩ :=
+    Layered.Check.verifier_op_step_frameP hpEnd.storeOK hpEnd.levelsWF hpEnd.instOK
+      envOKEnd hkn hpEnd.knownRes legalEnd hTailAny
+  have hnTail : termCell t'.scope = termCell tEnd.scope :=
+    heq'.cells_eq hs'.terms.store hpEnd.storeOK.terms.store
+  have hlTail : arenaCell t'.u.levels = arenaCell tEnd.u.levels := by
+    funext i
+    rw [arenaCell_eq_vals hl'.mem, arenaCell_eq_vals hpEnd.levelsWF.mem, hvals']
+  have hlenTail : arenaLen t'.u.levels = arenaLen tEnd.u.levels := by
+    rw [← arenaVals_length hl'.mem, ← arenaVals_length hpEnd.levelsWF.mem, hvals']
+  have henv' : Layered.Check.EnvOK t' ev ctx rowsEnd :=
+    Layered.Check.EnvOK.agree envOKEnd hnTail hlenTail
+      (Layered.Check.EnvAgrees.refl _) (.inr rfl) envOKEnd.namesWF
+  have hphys' : VerifyPhysOK t' ev ctx kn :=
+    { storeOK := hs'
+      levelsWF := hl'
+      instOK := hi'
+      envOK := ⟨rowsEnd, henv'⟩
+      nameKeysFlat := hpEnd.nameKeysFlat
+      knownRes := hpEnd.knownRes
+      declsClosed := hpEnd.declsClosed.of_cells hnTail
+      declsMap := hpEnd.declsMap }
+  have hnFinal : termCell t'.scope = termCell t.scope := hnTail.trans hnEnd
+  have hlFinal : arenaCell t'.u.levels = arenaCell t.u.levels := hlTail.trans hlEnd
+  have hWfinal : natFreeWorld t' ev knW = natFreeWorld t ev knW :=
+    natFreeWorld_of_cells hnFinal hlFinal
+  refine ⟨hvOp, fun m opM hmem hspM hkM hfM => ?_, hphys', hnFinal, hlFinal⟩
+  rw [hvsEndEq] at hmem
+  exact hvsEnd m opM hmem hspM hkM (hWfinal ▸ hfM)
+
+/-- Single-run induction on `NatBinOp.rank` (`host-native-refinement.md` V8–V9):
+any positive `NativeVerifierRun` on a kept safe root in the masked world produces
+`Model.Native.VerifiedClosed P Bl (opToNatBinOp op) hOp`, updates the cache invariant `hvs`,
+preserves `VerifyPhysOK`, and leaves term and level cells identical after rewind. -/
+theorem native_verify_verifiedClosed {t t' : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {kn knW : nbe.Known} {g : GenContextC} {K₀ : U32 → Prop}
+    {S_drop : U32 → Bool}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {vs vs' : Layered.Check.NativeVerdicts} {n : U32} {op : native.Op}
+    {hOp : Expr L.ζ 0 0} {owner : Option InputId} {used : Cursor pureSignature}
+    (hcall : Layered.Check.NativeVerifierRun t ev ctx vs n t' vs' owner used)
+    (hphys : VerifyPhysOK t ev ctx kn)
+    (hkn : nbe.Known.new ev ctx = Result.ok kn)
+    (hknExt : KnownExtends kn knW)
+    (hLps : L.ps = List.nil) (hLsafe : L.unsafe_ = false)
+    (hLsrc : L.srcLevels = arenaCell t.u.levels)
+    (hsub : Layered.Check.WorldSubClosed
+      (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) (natFreeWorld t ev knW) S_drop)
+    (hclean : Layered.Check.KnownClean (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) S_drop)
+    (hkept : S_drop n = false)
+    (hLagrees : WorldAgreesC (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) g K₀ (withTerms L t))
+    (hsp : opOfSpelling ev n op)
+    (hfoot : CFootprint (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) g K₀ n)
+    (hrootSafe : ∀ d, (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop).decl n = some d → d.Safe)
+    (hhead : DenotesHead L n 0 hOp)
+    (hPeano : ∀ nat zero succ, kn.nat = some nat → kn.nat_zero = some zero →
+      kn.nat_succ = some succ →
+      CFootprint (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) g K₀ nat ∧
+      CFootprint (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) g K₀ zero ∧
+      CFootprint (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) g K₀ succ ∧
+      DenotesHead L nat 0 P.nat ∧ DenotesHead L zero 0 P.zero ∧
+      DenotesHead L succ 0 P.succ ∧ ∀ k, litN L.E L.B k = some (P.lit k))
+    (hBools : ∀ b ff tt, native.boolean ev kn = Result.ok (some (b, ff, tt)) →
+      ∃ B, Bl = some B ∧
+        CFootprint (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) g K₀ b ∧
+        CFootprint (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) g K₀ ff ∧
+        CFootprint (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) g K₀ tt ∧
+        DenotesHead L b 0 B.bool ∧ DenotesHead L ff 0 B.ff ∧ DenotesHead L tt 0 B.tt)
+    (hvs : ∀ (m : U32) (opM : native.Op),
+      (m, true) ∈ vs.contents.entries →
+      opOfSpelling ev m opM →
+      S_drop m = false →
+      CFootprint (Layered.Check.maskWorld (natFreeWorld t ev knW) S_drop) g K₀ m →
+      ∃ hM : Expr L.ζ 0 0, DenotesHead L m 0 hM ∧ VerifiedClosed P Bl (opToNatBinOp opM) hM) :
+    VerifiedClosed P Bl (opToNatBinOp op) hOp ∧
+    (∀ (m : U32) (opM : native.Op),
+      (m, true) ∈ vs'.contents.entries →
+      opOfSpelling ev m opM →
+      S_drop m = false →
+      CFootprint (Layered.Check.maskWorld (natFreeWorld t' ev knW) S_drop) g K₀ m →
+      ∃ hM : Expr L.ζ 0 0, DenotesHead L m 0 hM ∧ VerifiedClosed P Bl (opToNatBinOp opM) hM) ∧
+    VerifyPhysOK t' ev ctx kn ∧
+    termCell t'.scope = termCell t.scope ∧
+    arenaCell t'.u.levels = arenaCell t.u.levels := by
+  exact native_verify_rank hkn hknExt hLps hLsafe (opToNatBinOp op).rank rfl hcall hphys hLsrc hsub hclean hkept hLagrees hsp hfoot hrootSafe hhead hPeano hBools hvs
 
 
 /-! ### 6. Receipt transport (`ReceiptSim`) and `nativeMatch_verifiedClosed` -/
@@ -4119,20 +4135,7 @@ private theorem origin_worldAgreesC {t₀ t_c : term.Terms} {ev₀ ev_c : env.En
       simp [hkn, hnk]
   -- knownMatch
   · obtain ⟨k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14⟩ := hAg_c.knownMatch
-    exact ⟨by simpa [MOr0, Layered.Check.maskWorld, natFreeWorld, originGenCtx, knownNameList] using k1,
-      by simpa [MOr0, Layered.Check.maskWorld, natFreeWorld, originGenCtx, knownNameList] using k2,
-      by simpa [MOr0, Layered.Check.maskWorld, natFreeWorld, originGenCtx, knownNameList] using k3,
-      by simpa [MOr0, Layered.Check.maskWorld, natFreeWorld, originGenCtx, knownNameList] using k4,
-      by simpa [MOr0, Layered.Check.maskWorld, natFreeWorld, originGenCtx, knownNameList] using k5,
-      by simpa [MOr0, Layered.Check.maskWorld, natFreeWorld, originGenCtx, knownNameList] using k6,
-      by simpa [MOr0, Layered.Check.maskWorld, natFreeWorld, originGenCtx, knownNameList] using k7,
-      by simpa [MOr0, Layered.Check.maskWorld, natFreeWorld, originGenCtx, knownNameList] using k8,
-      by simpa [MOr0, Layered.Check.maskWorld, natFreeWorld, originGenCtx, knownNameList] using k9,
-      by simpa [MOr0, Layered.Check.maskWorld, natFreeWorld, originGenCtx, knownNameList] using k10,
-      by simpa [MOr0, Layered.Check.maskWorld, natFreeWorld, originGenCtx, knownNameList] using k11,
-      by simpa [MOr0, Layered.Check.maskWorld, natFreeWorld, originGenCtx, knownNameList] using k12,
-      by simpa [MOr0, Layered.Check.maskWorld, natFreeWorld, originGenCtx, knownNameList] using k13,
-      by simpa [MOr0, Layered.Check.maskWorld, natFreeWorld, originGenCtx, knownNameList] using k14⟩
+    exact ⟨k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14⟩
   -- reservedBuiltins
   · refine ⟨?_, ?_, ?_, ?_⟩
     · intro m d hgres hdm hsf
