@@ -2278,16 +2278,88 @@ private theorem levelCopyMax {self : inductive.LevelCopy} {t : term.Terms} {a b 
     (run : inductive.LevelCopy.mk_max self t a b = .ok out) :
     LevelCopyStep self t out := by
   unfold inductive.LevelCopy.mk_max at run
-  unwind run
-  all_goals
+  obtain ⟨⟨b1, k1⟩, -, run⟩ := bind_eq_ok run
+  obtain ⟨⟨b2, k2⟩, -, run⟩ := bind_eq_ok run
+  simp only [Aeneas.Std.uncurry_apply_pair] at run
+  obtain ⟨bz, -, run⟩ := bind_eq_ok run
+  obtain ⟨s, hs, run⟩ := bind_eq_ok run
+  cases s with
+  | inr res =>
+    have hres : res = (a, self, t) ∨ res = (b, self, t) := by
+      cases bz with
+      | false => simp only [Bool.false_eq_true, ↓reduceIte] at hs; cases Result.ok_injective hs
+      | true =>
+        simp only [↓reduceIte] at hs
+        obtain ⟨b3, -, hs⟩ := bind_eq_ok hs
+        cases b3 with
+        | false => simp only [Bool.false_eq_true, ↓reduceIte] at hs; cases Result.ok_injective hs
+        | true =>
+          simp only [↓reduceIte] at hs
+          split at hs <;> (cases Result.ok_injective hs; first | exact .inl rfl | exact .inr rfl)
     cases Result.ok_injective run
-    first
-    | exact ⟨.refl, rfl, rfl, fun _ _ _ => ha⟩
-    | exact ⟨.refl, rfl, rfl, fun _ _ _ => hb⟩
-    | rename_i levelCall
-      refine ⟨.step .refl (by assumption), rfl, rfl, fun hok hlw hi => ?_⟩
-      obtain ⟨_, _, hw, _, _, read⟩ := terms_level_ok hok hlw hi (by assumption)
-      exact hw.mem.some_lt read
+    rcases hres with rfl | rfl
+    · exact ⟨.refl, rfl, rfl, fun _ _ _ => ha⟩
+    · exact ⟨.refl, rfl, rfl, fun _ _ _ => hb⟩
+  | inl _ =>
+    dsimp only at run
+    split at run
+    · cases Result.ok_injective run; exact ⟨.refl, rfl, rfl, fun _ _ _ => ha⟩
+    · obtain ⟨b3, -, run⟩ := bind_eq_ok run
+      cases b3 with
+      | true => simp only [↓reduceIte] at run; cases Result.ok_injective run; exact ⟨.refl, rfl, rfl, fun _ _ _ => hb⟩
+      | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at run
+      obtain ⟨b4, -, run⟩ := bind_eq_ok run
+      cases b4 with
+      | true => simp only [↓reduceIte] at run; cases Result.ok_injective run; exact ⟨.refl, rfl, rfl, fun _ _ _ => ha⟩
+      | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at run
+      obtain ⟨_, -, run⟩ := bind_eq_ok run
+      obtain ⟨u, -, run⟩ := bind_eq_ok run
+      obtain ⟨s1, hs1, run⟩ := bind_eq_ok run
+      cases s1 with
+      | inr res =>
+        have hres : res = (b, self, t) := by
+          cases u with
+          | Max x y =>
+            dsimp only at hs1
+            split at hs1
+            · cases Result.ok_injective hs1; rfl
+            · split at hs1
+              · cases Result.ok_injective hs1; rfl
+              · cases Result.ok_injective hs1
+          | _ => cases Result.ok_injective hs1
+        cases Result.ok_injective run
+        subst hres; exact ⟨.refl, rfl, rfl, fun _ _ _ => hb⟩
+      | inl _ =>
+        obtain ⟨_, -, run⟩ := bind_eq_ok run
+        obtain ⟨u1, -, run⟩ := bind_eq_ok run
+        obtain ⟨s2, hs2, run⟩ := bind_eq_ok run
+        cases s2 with
+        | inr res =>
+          have hres : res = (a, self, t) := by
+            cases u1 with
+            | Max x y =>
+              dsimp only at hs2
+              split at hs2
+              · cases Result.ok_injective hs2; rfl
+              · split at hs2
+                · cases Result.ok_injective hs2; rfl
+                · cases Result.ok_injective hs2
+            | _ => cases Result.ok_injective hs2
+          cases Result.ok_injective run
+          subst hres; exact ⟨.refl, rfl, rfl, fun _ _ _ => ha⟩
+        | inl _ =>
+          dsimp only at run
+          split at run
+          · split at run
+            · cases Result.ok_injective run; exact ⟨.refl, rfl, rfl, fun _ _ _ => ha⟩
+            · cases Result.ok_injective run; exact ⟨.refl, rfl, rfl, fun _ _ _ => hb⟩
+          · obtain ⟨⟨l11, t1⟩, hlev, run⟩ := bind_eq_ok run
+            cases Result.ok_injective run
+            refine ⟨.step .refl hlev, rfl, rfl, fun hok hlw hi => ?_⟩
+            obtain ⟨_, _, hw, _, _, read⟩ := terms_level_ok hok hlw hi hlev
+            exact hw.mem.some_lt read
 
 private theorem levelCopyIsNotZeroFields (t : term.Terms) :
     ∀ (self : inductive.LevelCopy) (l : U32) (out : Bool × inductive.LevelCopy),
@@ -3943,8 +4015,76 @@ private theorem levelCopyMaxBase {self : inductive.LevelCopy} {t : term.Terms} {
     (h : inductive.LevelCopy.mk_max self t a b = .ok out) :
     out.2.2.scope.base_len = t.scope.base_len := by
   unfold inductive.LevelCopy.mk_max at h
-  unwind h using [termsLevelBase]
-  all_goals (cases Result.ok_injective h; clear_steps; first | rfl | assumption)
+  obtain ⟨⟨b1, k1⟩, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨b2, k2⟩, -, h⟩ := bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨bz, -, h⟩ := bind_eq_ok h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases s with
+  | inr res =>
+    cases Result.ok_injective h
+    cases bz with
+    | false => simp only [Bool.false_eq_true, ↓reduceIte] at hs; cases Result.ok_injective hs
+    | true =>
+      simp only [↓reduceIte] at hs
+      obtain ⟨b3, -, hs⟩ := bind_eq_ok hs
+      cases b3 with
+      | false => simp only [Bool.false_eq_true, ↓reduceIte] at hs; cases Result.ok_injective hs
+      | true =>
+        simp only [↓reduceIte] at hs
+        split at hs <;> (cases Result.ok_injective hs; rfl)
+  | inl _ =>
+    dsimp only at h
+    split at h
+    · cases Result.ok_injective h; rfl
+    · obtain ⟨b3, -, h⟩ := bind_eq_ok h
+      cases b3 with
+      | true => simp only [↓reduceIte] at h; cases Result.ok_injective h; rfl
+      | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨b4, -, h⟩ := bind_eq_ok h
+      cases b4 with
+      | true => simp only [↓reduceIte] at h; cases Result.ok_injective h; rfl
+      | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨u, -, h⟩ := bind_eq_ok h
+      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+      cases s1 with
+      | inr res =>
+        cases Result.ok_injective h
+        cases u with
+        | Max x y =>
+          dsimp only at hs1
+          split at hs1
+          · cases Result.ok_injective hs1; rfl
+          · split at hs1
+            · cases Result.ok_injective hs1; rfl
+            · cases Result.ok_injective hs1
+        | _ => cases Result.ok_injective hs1
+      | inl _ =>
+        obtain ⟨_, -, h⟩ := bind_eq_ok h
+        obtain ⟨u1, -, h⟩ := bind_eq_ok h
+        obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+        cases s2 with
+        | inr res =>
+          cases Result.ok_injective h
+          cases u1 with
+          | Max x y =>
+            dsimp only at hs2
+            split at hs2
+            · cases Result.ok_injective hs2; rfl
+            · split at hs2
+              · cases Result.ok_injective hs2; rfl
+              · cases Result.ok_injective hs2
+          | _ => cases Result.ok_injective hs2
+        | inl _ =>
+          dsimp only at h
+          split at h
+          · split at h <;> (cases Result.ok_injective h; rfl)
+          · obtain ⟨⟨_, _⟩, hlev, h⟩ := bind_eq_ok h
+            cases Result.ok_injective h
+            exact termsLevelBase hlev
 
 private theorem levelCopyIMaxBase {self : inductive.LevelCopy} {t : term.Terms} {a b : U32}
     {out : U32 × inductive.LevelCopy × term.Terms}
@@ -3959,12 +4099,79 @@ private theorem levelCopyBase :
       inductive.LevelCopy.level self t l = .ok out → out.2.2.scope.base_len = t.scope.base_len := by
   partial_induct inductive.LevelCopy.level
   intro loop ih self t l out h
-  unwind h using [termsLevelBase, levelCopyMaxBase, levelCopyIMaxBase]
-  all_goals
-    cases Result.ok_injective h
-    steps_with (ih _ _ _ _)
-    subst_pairs
-    base_len_chain
+  obtain ⟨o, -, h⟩ := bind_eq_ok h
+  cases o with
+  | some _ => cases Result.ok_injective h; rfl
+  | none =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨u, -, h⟩ := bind_eq_ok h
+    cases u with
+    | Zero =>
+      obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h; rfl
+    | Param _ =>
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨o1, _⟩, -, h⟩ := bind_eq_ok h
+      cases o1 with
+      | none =>
+        obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h; rfl
+      | some _ =>
+        obtain ⟨_, -, h⟩ := bind_eq_ok h
+        obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h; rfl
+    | Succ a =>
+      obtain ⟨⟨⟨a1, rep⟩, s1, t1⟩, h1, h⟩ := bind_eq_ok h
+      have e1 := ih _ _ _ _ h1
+      cases rep with
+      | false =>
+        obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h; exact e1
+      | true =>
+        obtain ⟨⟨_, t2⟩, hlev, h⟩ := bind_eq_ok h
+        obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact (termsLevelBase hlev).trans e1
+    | Max a b =>
+      obtain ⟨⟨⟨a1, ra⟩, s1, t1⟩, h1, h⟩ := bind_eq_ok h
+      obtain ⟨⟨⟨b1, rb⟩, s2, t2⟩, h2, h⟩ := bind_eq_ok h
+      have e12 := (ih _ _ _ _ h2).trans (ih _ _ _ _ h1)
+      cases ra with
+      | true =>
+        obtain ⟨⟨_, _, t3⟩, hm, h⟩ := bind_eq_ok h
+        obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact (levelCopyMaxBase hm).trans e12
+      | false =>
+        cases rb with
+        | true =>
+          obtain ⟨⟨_, _, t3⟩, hm, h⟩ := bind_eq_ok h
+          obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          exact (levelCopyMaxBase hm).trans e12
+        | false =>
+          obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h; exact e12
+    | IMax a b =>
+      obtain ⟨⟨⟨a1, ra⟩, s1, t1⟩, h1, h⟩ := bind_eq_ok h
+      obtain ⟨⟨⟨b1, rb⟩, s2, t2⟩, h2, h⟩ := bind_eq_ok h
+      have e12 := (ih _ _ _ _ h2).trans (ih _ _ _ _ h1)
+      cases ra with
+      | true =>
+        obtain ⟨⟨_, _, t3⟩, hm, h⟩ := bind_eq_ok h
+        obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact (levelCopyIMaxBase hm).trans e12
+      | false =>
+        cases rb with
+        | true =>
+          obtain ⟨⟨_, _, t3⟩, hm, h⟩ := bind_eq_ok h
+          obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          exact (levelCopyIMaxBase hm).trans e12
+        | false =>
+          obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h; exact e12
 
 private theorem levelCopyBase' {self : inductive.LevelCopy} {t : term.Terms} {l : U32}
     {out : (U32 × Bool) × inductive.LevelCopy × term.Terms}
@@ -4004,12 +4211,66 @@ private theorem copyLevelsGoBase :
       inductive.copy_levels.go t e copy memo = .ok out → out.2.1.scope.base_len = t.scope.base_len := by
   partial_induct inductive.copy_levels.go
   intro loop ih t e copy memo out h
-  unwind h using [terms_node_base_len, levelCopyBase', copyLevelArgsBase]
-  all_goals
-    cases Result.ok_injective h
-    steps_with (ih _ _ _ _ _)
-    subst_pairs
-    base_len_chain
+  obtain ⟨o, -, h⟩ := bind_eq_ok h
+  cases o with
+  | some _ => cases Result.ok_injective h; rfl
+  | none =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨nv, -, h⟩ := bind_eq_ok h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    have hs1_base : match s1 with
+        | .inl p => p.1.scope.base_len = t.scope.base_len
+        | .inr p => p.2.1.scope.base_len = t.scope.base_len := by
+      cases nv with
+      | «Sort» l =>
+        obtain ⟨⟨_, _, t1⟩, hl, hs1⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1; exact levelCopyBase' hl
+      | Const c empty =>
+        obtain ⟨⟨t1, lc, ua⟩, hc, hs1⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1
+        cases empty with
+        | true =>
+          obtain ⟨_, -, hc⟩ := bind_eq_ok hc
+          cases Result.ok_injective hc; rfl
+        | false =>
+          obtain ⟨_, -, hc⟩ := bind_eq_ok hc
+          obtain ⟨_, -, hc⟩ := bind_eq_ok hc
+          obtain ⟨_, -, hc⟩ := bind_eq_ok hc
+          obtain ⟨_, -, hc⟩ := bind_eq_ok hc
+          obtain ⟨⟨t2, _, _⟩, hloop, hc⟩ := bind_eq_ok hc
+          obtain ⟨_, -, hc⟩ := bind_eq_ok hc
+          cases Result.ok_injective hc
+          exact copyLevelArgsBase hloop
+      | App a b | Lam a b | Pi a b =>
+        obtain ⟨⟨_, t1, _, _⟩, h1, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨_, t2, _, _⟩, h2, hs1⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1
+        exact (ih _ _ _ _ _ h2).trans (ih _ _ _ _ _ h1)
+      | Let a b c =>
+        obtain ⟨⟨_, t1, _, _⟩, h1, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨_, t2, _, _⟩, h2, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨_, t3, _, _⟩, h3, hs1⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1
+        exact (ih _ _ _ _ _ h3).trans ((ih _ _ _ _ _ h2).trans (ih _ _ _ _ _ h1))
+      | Proj _ _ a =>
+        obtain ⟨⟨_, t1, _, _⟩, h1, hs1⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1
+        exact ih _ _ _ _ _ h1
+      | _ => cases Result.ok_injective hs1; rfl
+    cases s1 with
+    | inr p => cases Result.ok_injective h; exact hs1_base
+    | inl p =>
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨b, -, h⟩ := bind_eq_ok h
+      cases b with
+      | true =>
+        obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h; exact hs1_base
+      | false =>
+        obtain ⟨⟨_, t3⟩, hn, h⟩ := bind_eq_ok h
+        obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact (terms_node_base_len hn).trans hs1_base
 
 private theorem copyLevelsBase {a b : term.Terms} {e : U32} {ps ls : Slice U32} {r}
     (h : inductive.copy_levels a e ps ls = .ok (r, b)) :
@@ -4060,8 +4321,8 @@ private theorem nestedInstantiateBase {self : inductive.Nested} {inp out : parse
     intro loop ih iter inp e out h
     unwind h using [terms_subst_base_len]
     all_goals first
-      | (cases Result.ok_injective h; subst_pairs; base_len_chain)
-      | (have next := ih _ _ _ _ h; subst_pairs; base_len_chain)
+      | (cases Result.ok_injective h; base_len_chain)
+      | (have next := ih _ _ _ _ h; base_len_chain)
   unfold inductive.Nested.instantiate_params at h
   unwind h
   exact preserve _ _ _ _ h
@@ -4084,7 +4345,7 @@ private theorem bindLoop0Base (self : check.Checker) (e : env.Environment)
   intro loop ih iter t body out h
   unwind h using [terms_node_base_len, terms_abstract_range_base_len]
   all_goals first
-    | (have next := ih _ _ _ _ h; subst_pairs; base_len_chain)
+    | (have next := ih _ _ _ _ h; base_len_chain)
     | base_len_close h
 
 private theorem bindLoop0BaseCall {self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
@@ -4111,7 +4372,7 @@ private theorem bindLoop1Base (self : check.Checker) (e : env.Environment)
   intro loop ih iter t body out h
   unwind h using [terms_node_base_len, terms_abstract_free_base_len]
   all_goals first
-    | (have next := ih _ _ _ _ h; subst_pairs; base_len_chain)
+    | (have next := ih _ _ _ _ h; base_len_chain)
     | base_len_close h
     | simp [fail] at h
 
