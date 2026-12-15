@@ -138,7 +138,6 @@ import Layered.Check.StageLit
 import Layered.Check.StageNat
 import Layered.Check.StageTransport
 import Layered.Check.InductiveFront
-import Layered.Check.NameBuilderVerdicts
 import Layered.Check.PagesUnpacked
 import Layered.Check.QuotientName
 import Layered.Check.SchemaClosed
@@ -298,6 +297,8 @@ import Layered.Stateful.EvalPollSimTelescope
 import Layered.Stateful.EvalPollSimTermFrame
 import Layered.Stateful.EvalPollSimCancel
 import Layered.Stateful.EvalPollSimRun
+import Layered.Stateful.EvalPollSimRel
+import Layered.Stateful.EvalPollSimInductive
 import Layered.Stateful.EvalPollSimArbitrary
 
 /-!
