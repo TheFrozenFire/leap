@@ -589,16 +589,19 @@ fn build_with(
         Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
         Err(reason) => Some(reason),
     };
-    if cx.e.m.kernel.is_some() {
-        install_dependencies(&mut cx, bootstrap_lease.as_ref().expect("the dependencies' kernel image"));
-    }
-    if let Some(kernel) = &mut cx.e.m.kernel {
-        // The kernel knows the build's own modules by their index here, which their sections name.
-        let mods: Vec<(u32, String)> = (layout.deps..layout.names.len())
-            .map(|k| (k as u32, layout.names[k].clone()))
-            .collect();
-        kernel.register_modules(&mods).expect("register the build's modules");
-        cx.e.m.root_kernels.sources.registered.extend(mods);
+    let defer_kernel_init = lanes.is_some() && program_extra.is_empty() && cx.e.m.kernel.is_some();
+    if !defer_kernel_init {
+        if cx.e.m.kernel.is_some() {
+            install_dependencies(&mut cx, bootstrap_lease.as_ref().expect("the dependencies' kernel image"));
+        }
+        if let Some(kernel) = &mut cx.e.m.kernel {
+            // The kernel knows the build's own modules by their index here, which their sections name.
+            let mods: Vec<(u32, String)> = (layout.deps..layout.names.len())
+                .map(|k| (k as u32, layout.names[k].clone()))
+                .collect();
+            kernel.register_modules(&mods).expect("register the build's modules");
+            cx.e.m.root_kernels.sources.registered.extend(mods);
+        }
     }
     // Restore any split-off program suffix modules over the cached base snapshot.
     for (idx, (dep_mod, _)) in program_extra.iter().enumerate() {
@@ -633,8 +636,23 @@ fn build_with(
                 dep_end: layout.dep_end,
             });
         let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings, native_keys: &native_keys, leap_only });
-        let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached, dep_kernel_cache);
+        let ws_kernel_source = (defer_kernel_init
+            && matches!(inputs, super::Inputs::Plan { .. })
+            && !toolchain
+            && parser_bootstrap.is_none()
+            && dep_kernel_cache.is_none()
+            && cached.is_some())
+            .then_some(cache_source);
+        let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached, dep_kernel_cache, defer_kernel_init);
         zygote.publish_cached();
+        let _ws_kernel_lease = if defer_kernel_init {
+            zygote.init_kernel_image(
+                bootstrap_lease.as_ref().expect("the dependencies' kernel image"),
+                ws_kernel_source,
+            )
+        } else {
+            None
+        };
         if zygote.remaining_unpublished() > 1 {
             zygote.warm_for_multi_lane(&settings);
             zygote.build_image_caches();
@@ -657,6 +675,7 @@ fn build_with(
                 if code == 0 && matches!(inputs, super::Inputs::Plan { .. }) && !toolchain && parser_bootstrap.is_none() {
                     zygote.save_dependency_kernel_image(&set, cache_source, layout.dep_end);
                 }
+                zygote.finish_pending_ws_kernel_restage();
                 crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
                 drop(zygote);
                 drop(cx.e.m.kernel.take());
@@ -1433,7 +1452,7 @@ pub(super) fn encode_kernel_sections_pairs(sections: &[(u32, crate::artifact::Ha
 }
 
 /// Decode `sections.bin` into `(index, hash)` pairs in the image's recorded replay order.
-fn decode_kernel_sections(bytes: &[u8]) -> Option<Vec<(u32, crate::artifact::Hash)>> {
+pub(super) fn decode_kernel_sections(bytes: &[u8]) -> Option<Vec<(u32, crate::artifact::Hash)>> {
     if bytes.len() % 36 != 0 { return None; }
     let mut out = Vec::with_capacity(bytes.len() / 36);
     for chunk in bytes.chunks_exact(36) {
@@ -1679,8 +1698,8 @@ pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet
 
 /// The dependencies' kernel image in the build cache and the kernel sections it replays.
 pub(super) struct DependencyImage {
-    lease: super::cache::Lease,
-    sections: Vec<(u32, crate::artifact::Hash)>,
+    pub(super) lease: super::cache::Lease,
+    pub(super) sections: Vec<(u32, crate::artifact::Hash)>,
 }
 
 /// Install the dependencies in the build's kernel from their image ([`prepare_dependencies`]).
