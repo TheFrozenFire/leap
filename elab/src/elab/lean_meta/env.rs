@@ -12098,7 +12098,7 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, d: Ref<'_>, check: bo
                     elab.m.check_declaration_batch(&decls.iter().map(|(c, _)| c).collect::<Vec<_>>(), mutual, limits)?;
                 }
                 for (c, export) in decls {
-                    if let Err(e) = elab.publish_lean_const(c, export) {
+                    if let Err(e) = elab.publish_lean_const(c, export, limits.check_limit()) {
                         elab.m.retract_declarations(&names)?;
                         return Err(e);
                     }
@@ -12116,7 +12116,7 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, d: Ref<'_>, check: bo
                     elab.m.check_declaration_batch(&cs.iter().collect::<Vec<_>>(), false, limits)?;
                 }
                 for c in cs {
-                    if let Err(e) = elab.publish_lean_const(c, crate::modules::Exported::AsIs) {
+                    if let Err(e) = elab.publish_lean_const(c, crate::modules::Exported::AsIs, limits.check_limit()) {
                         elab.m.retract_declarations(&names)?;
                         return Err(e);
                     }
@@ -12543,9 +12543,13 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             let report = crate::kernel::report::Report::already_declared(&rt.elab().m.st_ref().names, *name);
             return super::kernel_exception::kernel_error(rt, Some(&report), "", opts);
         }
+        // addAsAxiom checks both fallback types under the original addDecl options.
+        let cancel = call.ctx.erase().field(0).field(10);
+        let cancelled = || cancel_token_set(cancel);
+        let limits = crate::kernel::worker::Limits { heartbeats, max_rec_depth, cancelled: &cancelled };
         let header_error = mutual.then(|| mutual_header_error(rt.elab(), &aux)).flatten();
         if let Some(report) = &header_error && !async_check {
-            let recovered = match rt.elab().publish_refused_mutual(&names) {
+            let recovered = match rt.elab().publish_refused_mutual(&names, &limits) {
                 Ok(name) => name,
                 Err(e) => return super::boundary::ex_error(rt, e),
             };
@@ -12575,7 +12579,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             let name = d.name;
             let elab = rt.elab();
             let (c, export, fallback, replacement) = elab.provisional_lean_const(d, export, mutual);
-            if let Err(e) = elab.publish_lean_const(c, export) {
+            if let Err(e) = elab.publish_lean_const(c, export, limits.check_limit()) {
                 return super::boundary::meta_error(rt, &format!("{e:?}"));
             }
             rt.elab().m.kernel_refuse(name, text, fallback, replacement);
@@ -12589,19 +12593,15 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, export)).collect::<crate::meta::R<Vec<_>>>()?;
             if !async_check {
                 let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
-                let core_ctx = call.ctx;
-                let cancel = core_ctx.erase().field(0).field(10);
-                let cancelled = || cancel_token_set(cancel);
-                let limits = crate::kernel::worker::Limits { heartbeats, max_rec_depth, cancelled: &cancelled };
                 if let Err(e) = elab.m.check_declaration_batch(&batch, mutual, &limits) {
                     let report = elab.m.take_kernel_report();
-                    let recovered = elab.publish_refused(decls, mutual)?;
+                    let recovered = elab.publish_refused(decls, mutual, &limits)?;
                     refused = Some((report, recovered));
                     return Err(e);
                 }
             }
             for (c, export) in decls {
-                if let Err(e) = elab.publish_lean_const(c, export) {
+                if let Err(e) = elab.publish_lean_const(c, export, limits.check_limit()) {
                     elab.m.retract_declarations(&names)?;
                     return Err(e);
                 }
@@ -12618,8 +12618,6 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             }
             return super::boundary::meta_error(rt, &msg);
         }
-        // A synchronous check can also be replayed after its tentative layer is retracted.
-        rt.elab().m.limit_pending_declarations(&names, heartbeats, max_rec_depth);
         added_constants(rt, &names, state)?;
         return Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase());
     }

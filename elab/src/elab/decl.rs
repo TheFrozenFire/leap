@@ -764,8 +764,10 @@ impl<C: Core> Elab<C> {
     /// Lean's `addAsAxiom` after the kernel refused a declaration: for a single definition or theorem a safe axiom at
     /// its type (`at_type`), else `axiom n : sorryAx.{1} Prop true` for the first of its names (`Declaration.getNames`)
     /// the kernel accepts one for. The accepted axiom, checked as a tentative layer.
-    pub(crate) fn add_as_axiom(&mut self, names: &[Name], at_type: Option<crate::env::Const>) -> Option<crate::env::Const> {
-        self.add_as_axiom_with(names, at_type, |me, a| me.m.check_declarations(&[a]).is_ok())
+    pub(crate) fn add_as_axiom(
+        &mut self, names: &[Name], at_type: Option<crate::env::Const>, limits: &crate::kernel::worker::Limits,
+    ) -> Option<crate::env::Const> {
+        self.add_as_axiom_with(names, at_type, |me, a| me.m.check_declaration_batch(&[a], false, limits).is_ok())
     }
 
     pub(super) fn add_as_axiom_with(
@@ -791,35 +793,37 @@ impl<C: Core> Elab<C> {
     }
 
     /// `addAsAxiom` for a rejected mutual declaration with no preliminary constant.
-    pub(super) fn publish_refused_mutual(&mut self, names: &[Name]) -> R<Option<Name>> {
+    pub(super) fn publish_refused_mutual(&mut self, names: &[Name], limits: &crate::kernel::worker::Limits) -> R<Option<Name>> {
         let names: Vec<_> = names.iter().copied().filter(|&n| !self.m.sees_name_in_view(n)).collect();
-        let Some(axiom) = self.add_as_axiom(&names, None) else { return Ok(None) };
+        let Some(axiom) = self.add_as_axiom(&names, None, limits) else { return Ok(None) };
         let name = axiom.name;
-        self.publish_lean_const(axiom, crate::modules::Exported::AsIs)?;
+        self.publish_lean_const(axiom, crate::modules::Exported::AsIs, limits.check_limit())?;
         Ok(Some(name))
     }
 
     /// Publish `addAsAxiom`'s replacements for a synchronous `addDecl` the kernel refused. A singleton's preliminary
     /// constant stays for elaboration while the kernel holds its axiom.
-    pub(super) fn publish_refused(&mut self, decls: Vec<(crate::env::Const, crate::modules::Exported)>, mutual: bool) -> R<Option<Name>> {
+    pub(super) fn publish_refused(
+        &mut self, decls: Vec<(crate::env::Const, crate::modules::Exported)>, mutual: bool, limits: &crate::kernel::worker::Limits,
+    ) -> R<Option<Name>> {
         use crate::env::{Const, Kind};
         let names: Vec<Name> = decls.iter().map(|(c, _)| c.name).collect();
         if mutual && decls.len() != 1 {
-            return self.publish_refused_mutual(&names);
+            return self.publish_refused_mutual(&names, limits);
         }
         let at_type = match &decls[..] {
             [(c, _)] if !mutual && matches!(c.kind, Kind::Def { .. } | Kind::Thm { .. }) =>
                 Some(Const { name: c.name, lparams: c.lparams.clone(), ty: c.ty, kind: Kind::Axiom, unsafe_: false }),
             _ => None,
         };
-        let Some(axiom) = self.add_as_axiom(&names, at_type) else { return Ok(None) };
+        let Some(axiom) = self.add_as_axiom(&names, at_type, limits) else { return Ok(None) };
         let name = axiom.name;
         if decls.len() == 1 {
             let (c, export) = decls.into_iter().next().expect("one declaration");
-            self.publish_lean_const(c, export)?;
+            self.publish_lean_const(c, export, limits.check_limit())?;
             self.keep_refused_kernel_form(axiom);
         } else {
-            self.publish_lean_const(axiom, crate::modules::Exported::AsIs)?;
+            self.publish_lean_const(axiom, crate::modules::Exported::AsIs, limits.check_limit())?;
         }
         Ok(Some(name))
     }

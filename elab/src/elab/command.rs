@@ -1872,7 +1872,8 @@ impl<C: Core> Elab<C> {
             names.push(self.m.st().names.str(k.name, "rec"));
             names.extend(block.iter().filter(|c| matches!(&c.kind, crate::env::Kind::Ctor { induct, .. } if *induct == k.name)).map(|c| c.name));
         }
-        let Some(axiom) = self.add_as_axiom(&names, None) else { return Ok(()) };
+        let limits = crate::kernel::worker::Limits::from_options(self.m.opts());
+        let Some(axiom) = self.add_as_axiom(&names, None, &limits) else { return Ok(()) };
         let name = axiom.name;
         self.install_const(axiom, crate::modules::Exported::AsIs)?;
         let added = self.m.env_get(name).cloned().expect("a constant add_const added");
@@ -2374,13 +2375,19 @@ impl<C: Core> Elab<C> {
     /// `addDecl` logs its kernel error in its own context, where it was added and whether its command suppresses its
     /// errors: where its kernel refusal is reported, and whether it is.
     pub(super) fn install_const(&mut self, c: crate::env::Const, exported: crate::modules::Exported) -> R<()> {
+        let limit = crate::kernel::worker::Limits::from_options(self.m.opts()).check_limit();
+        self.install_const_with_limit(c, exported, limit)
+    }
+
+    pub(super) fn install_const_with_limit(
+        &mut self, c: crate::env::Const, exported: crate::modules::Exported, limits: crate::kernel::worker::CheckLimit,
+    ) -> R<()> {
         self.note_added(c.name);
         self.supersede_hidden_names(&[c.name])?;
         // A deferred kernel check belongs to this declaration's scope, even after a
         // local option has expired or a branch has restored another installation.
         let name = c.name;
         self.m.add_const(c, exported);
-        let limits = crate::kernel::worker::Limits::from_options(self.m.opts());
         self.m.limit_pending_declarations(&[name], limits.heartbeats, limits.max_rec_depth);
         Ok(())
     }
@@ -2415,12 +2422,13 @@ impl<C: Core> Elab<C> {
         } else { None };
         if self.branch_realized.contains(&name) {
             self.publish_realized_const(c, exported)?;
+            self.apply_aux_limit(name, limit);
         } else {
-            self.install_const(c, exported)?;
+            let limit = limit.unwrap_or_else(|| crate::kernel::worker::Limits::from_options(self.m.opts()).check_limit());
+            self.install_const_with_limit(c, exported, limit)?;
             let added = self.m.env_get(name).cloned().expect("a constant add_const added");
             self.effects.consts.push(added);
         }
-        self.apply_aux_limit(name, limit);
         if !branch {
             self.register_name_prefixes(name)?;
         }

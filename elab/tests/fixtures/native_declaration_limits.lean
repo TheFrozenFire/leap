@@ -40,3 +40,20 @@ theorem unlimited : True := by stageZero 0 deferred
 
 set_option maxHeartbeats 100 in
 theorem unlimitedInLowScope : True := by stageZero 0 deferred
+
+-- A command catches a refusal. Checking the replacement at the declared type
+-- requires the same conversion as checking the declaration itself.
+run_meta do
+  let eq ← mkEq (mkApp (mkConst ``countDown) (mkNatLit 30000)) (mkNatLit 0)
+  let heavy := mkApp (mkLambda `h .default eq (mkConst ``False)) (← mkEqRefl (mkNatLit 0))
+  for (name, n) in [(`recoverLocal, 31415), (`recoverZero, 0), (`recoverLow, 100)] do
+    let mut caught := false
+    try
+      withOptions (fun o => Elab.async.set (maxRecDepth.set (maxHeartbeats.set o n) 811) false) do
+        addDecl (.thmDecl { name, levelParams := [], type := heavy, value := mkConst ``True.intro })
+    catch _ => caught := true
+    unless caught do throwError "expected refusal"
+    let _ ← getConstInfo name
+    let use := mkApp (mkLambda `x .default heavy (mkConst ``True.intro)) (mkConst name)
+    let accepted := (Kernel.check (← getEnv) {} use).isOk
+    unless accepted == (n != 100) do throwError "wrong fallback for {name}"
