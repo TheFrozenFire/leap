@@ -69,6 +69,11 @@ pub struct Io {
     /// excluded from the published output's dependencies.
     observed_until: Option<std::path::PathBuf>,
     observed_frozen: bool,
+    /// If set, once `IO.FS.rename` atomically publishes this path (after `observed_until` froze `observed`),
+    /// start recording subsequent observations into [`Self::observed_after`], so a post-build `noBuild`
+    /// verification pass in the same process can seed its own cache cleanly without compiler-spawn noise.
+    observed_after_rename: Option<std::path::PathBuf>,
+    pub observed_after: Option<Observed>,
     /// True while builtin static-relative `include_str` is resolving and reading its file relative to `ctx.fileName`.
     source_relative_read: bool,
     /// Optional directory prefix redirect `(from_prefixes, to_prefix)`: paths under any `from` prefix (after
@@ -90,7 +95,7 @@ pub struct ObservedRead {
 
 /// What Lean code observed of the world outside the process, through the primitives that read it: each path made
 /// absolute against the current directory as Lean code passed it, not resolved further.
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Observed {
     /// Files opened for reading (`IO.FS.Handle.mk`), whether they opened or not.
     pub read: std::collections::BTreeSet<std::path::PathBuf>,
@@ -117,7 +122,7 @@ pub struct Observed {
 
 /// A process Lean code started: its program, arguments, absolute working directory and the variables it set or unset
 /// over the environment, inherited or not.
-#[derive(serde::Serialize, serde::Deserialize, PartialEq, Debug)]
+#[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq, Debug)]
 pub struct Spawn {
     pub cmd: String,
     pub args: Vec<String>,
@@ -160,21 +165,47 @@ fn observe<H: Host>(rt: &mut Rt<H>, f: impl FnOnce(&mut Observed)) {
     rt.io.record(f);
 }
 
+impl Observed {
+    /// Merge all observations from `other` into `self`.
+    pub fn extend_from(&mut self, other: Observed) {
+        self.read.extend(other.read);
+        self.read_details.extend(other.read_details);
+        self.listed.extend(other.listed);
+        self.stat.extend(other.stat);
+        self.lstat.extend(other.lstat);
+        self.real.extend(other.real);
+        self.env.extend(other.env);
+        self.spawned.extend(other.spawned);
+    }
+}
+
 impl Io {
     /// Begin recording observations into a fresh [`Observed`], optionally freezing them once `IO.FS.rename`
     /// atomically publishes `until`.
     pub fn start_observing(&mut self, until: Option<std::path::PathBuf>) {
+        self.start_observing_with_after(until, None);
+    }
+    /// Like [`Self::start_observing`], additionally starting a second [`Observed`] bucket once `IO.FS.rename`
+    /// publishes `after_rename` (after `until` has frozen the first bucket).
+    pub fn start_observing_with_after(&mut self, until: Option<std::path::PathBuf>, after_rename: Option<std::path::PathBuf>) {
         self.observed = Some(Default::default());
         self.observed_until = until.map(|p| std::path::absolute(&p).unwrap_or(p));
         self.observed_frozen = false;
+        self.observed_after_rename = after_rename.map(|p| std::path::absolute(&p).unwrap_or(p));
+        self.observed_after = None;
         self.source_relative_read = false;
     }
-    /// Finish recording and return the observations collected so far.
+    /// Finish recording and return the observations collected before `until`.
     pub fn take_observed(&mut self) -> Option<Observed> {
         self.observed_until = None;
         self.observed_frozen = false;
+        self.observed_after_rename = None;
         self.source_relative_read = false;
         self.observed.take()
+    }
+    /// Return the post-`after_rename` observations collected in the second bucket, if any.
+    pub fn take_observed_after(&mut self) -> Option<Observed> {
+        self.observed_after.take()
     }
     /// Mark whether subsequent `IO.FS.Handle.mk` reads originate from builtin static-relative `include_str`,
     /// returning the previous value.
@@ -186,14 +217,20 @@ impl Io {
             if let Some(o) = &mut self.observed {
                 f(o);
             }
+        } else if let Some(after) = &mut self.observed_after {
+            f(after);
         }
     }
     fn is_observing(&self) -> bool {
-        self.observed.is_some() && !self.observed_frozen
+        (!self.observed_frozen && self.observed.is_some()) || self.observed_after.is_some()
     }
     fn note_rename(&mut self, dst: &std::path::Path) {
-        if self.observed_until.as_ref().is_some_and(|until| absolute_path(dst) == *until) {
+        let abs = absolute_path(dst);
+        if self.observed_until.as_ref().is_some_and(|until| abs == *until) {
             self.observed_frozen = true;
+        }
+        if self.observed_after_rename.as_ref().is_some_and(|after| abs == *after) {
+            self.observed_after = Some(Observed::default());
         }
     }
     /// Redirect filesystem paths under any prefix in `froms` to the matching path under `to`.
@@ -1308,5 +1345,37 @@ mod tests {
             io.resolve_path(std::path::Path::new("/other/.lake/config/0/lakefile.olean")),
             (std::path::PathBuf::from("/other/.lake/config/0/lakefile.olean"), false),
         );
+    }
+
+    #[test]
+    fn observed_after_rename_separates_post_build_observations() {
+        let mut io = Io::default();
+        let meta = std::path::PathBuf::from("/tmp/leap-meta.json");
+        let natives = std::path::PathBuf::from("/tmp/leap-natives.json");
+        io.start_observing_with_after(Some(meta.clone()), Some(natives.clone()));
+        assert!(io.is_observing());
+        io.record(|o| { o.read.insert(std::path::PathBuf::from("/ws/lakefile.lean")); });
+        // Publishing meta freezes the first bucket; compiler spawns during buildNativesLines are ignored.
+        io.note_rename(&meta);
+        assert!(!io.is_observing());
+        io.record(|o| {
+            o.spawned.push(Spawn {
+                cmd: "cc".into(),
+                args: vec![],
+                cwd: std::path::PathBuf::from("/ws"),
+                env: vec![],
+                inherit_env: true,
+            });
+        });
+        // Publishing natives opens the second bucket for the read-only `nativesCheckLines` pass.
+        io.note_rename(&natives);
+        assert!(io.is_observing());
+        io.record(|o| { o.read.insert(std::path::PathBuf::from("/ws/c/add.c")); });
+        let before = io.take_observed().expect("before observations");
+        let after = io.take_observed_after().expect("after observations");
+        assert!(before.read.contains(std::path::Path::new("/ws/lakefile.lean")));
+        assert!(before.spawned.is_empty());
+        assert!(after.read.contains(std::path::Path::new("/ws/c/add.c")));
+        assert!(after.spawned.is_empty());
     }
 }
