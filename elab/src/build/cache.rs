@@ -72,6 +72,9 @@ const PROJECT: Retention = Retention { keep: 2, idle: Some(Duration::from_secs(3
 /// The user's (`leap build`'s sets, `~/.cache/leap/snapshots`): the eight most recently used entries, four sets'
 /// snapshots and kernel images, however long ago.
 const USER: Retention = Retention { keep: 8, idle: None };
+/// Workspace-prefix kernel images (`~/.cache/leap/ws-kernels`): keep the four most recently used images without
+/// competing with dependency snapshot retention.
+const WS_KERNEL: Retention = Retention { keep: 4, idle: None };
 
 /// The cache of the project whose stock export or dependency set is `source`, and how long it keeps sets: for a set of
 /// the user's cache (`leap build`'s, content-addressed), the user's snapshot cache; a run's own cache,
@@ -94,6 +97,11 @@ impl Lease {
     pub fn acquire(source: &Path, key: &str) -> Self {
         let (root, retention) = project_cache(source);
         Self::in_project(&root, key, retention)
+    }
+
+    pub fn acquire_ws_kernel(source: &Path, key: &str) -> Self {
+        let root = ws_kernel_root(source);
+        Self::in_project(&root, key, WS_KERNEL)
     }
 
     fn in_project(root: &Path, key: &str, retention: Retention) -> Self {
@@ -142,6 +150,30 @@ impl Lease {
 /// The cache directory holding snapshots and kernel images for `source`.
 pub(crate) fn cache_root(source: &Path) -> PathBuf {
     project_cache(source).0
+}
+
+/// Separate cache directory holding workspace-prefix kernel images for `source`, so workspace images never evict
+/// dependency snapshots or dependency kernel images under `cache_root(source)`.
+pub(crate) fn ws_kernel_root(source: &Path) -> PathBuf {
+    if let Some(run) = std::env::var_os(RUN_CACHE) {
+        return PathBuf::from(run).join(".ws-kernels");
+    }
+    let user = crate::elab::lean_meta::cache_dir();
+    if source.starts_with(&user) {
+        return user.join("ws-kernels");
+    }
+    let source = std::fs::canonicalize(source).expect("export path");
+    let identity = blake3::hash(source.as_os_str().as_encoded_bytes());
+    let name = source.parent().and_then(Path::file_name).expect("export directory").to_string_lossy();
+    user.join("projects").join(format!("{name}-{}-ws-kernels", &identity.to_hex()[..16]))
+}
+
+/// Bump `key`'s lease timestamp so LRU retention keeps recently hit entries alive.
+pub(crate) fn touch_lease(root: &Path, key: &str) {
+    let lease_path = root.join(format!("{key}.lease"));
+    if let Ok(file) = File::options().write(true).open(&lease_path) {
+        let _ = file.set_modified(SystemTime::now());
+    }
 }
 
 /// Whether `dir` holds a sealed, complete snapshot for `key`.

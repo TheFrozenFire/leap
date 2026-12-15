@@ -76,6 +76,11 @@ impl Artifacts {
         self.kernel[k] = Some(hash);
     }
 
+    /// Clear module `k`'s recorded kernel section hash (e.g. when abandoning a preinstalled workspace image).
+    pub(super) fn clear_kernel(&mut self, k: usize) {
+        self.kernel[k] = None;
+    }
+
     pub(super) fn kernel_hash(&self, k: usize) -> Option<Hash> {
         self.kernel[k]
     }

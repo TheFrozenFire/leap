@@ -3624,6 +3624,253 @@ facet_rc=$?
 row lake-target-facets $(( facet_rc == 0 )) "$facet_detail"
 rm -rf "$facet_dir" "$facet_home"
 
+# olean-limits: stock .olean conversion respects each module's effective maxHeartbeats and maxRecDepth
+# (preserving explicit 0 = unlimited), rejects refusals atomically without partial commits or option leakage,
+# recovers cleanly via source retry (or typed failure in --olean-only), and routes post-commit failures through
+# clean-process recovery (or clean failure without in-process retry when unsupervised) with zero stale cache.
+ol_dir=$w/olean-limits
+ol_home=$w/home-olean-limits
+rm -rf "$ol_dir" "$ol_home"
+mkdir -p "$ol_dir" "$ol_home"
+ol_detail=$(
+  set -euo pipefail
+  python3 - "$BIN" "$TC" "$set" "$LEAN_ELAN" "$LEAN_TOOLCHAIN" "$ol_dir" "$ol_home" <<'PY'
+import json, os, shutil, subprocess as sp, sys
+from pathlib import Path
+
+BIN = Path(sys.argv[1])
+TC_BIN = Path(sys.argv[2])
+TC_SET = Path(sys.argv[3])
+ELAN_NAME = sys.argv[4]
+TOOLCHAIN = sys.argv[5]
+tmp = Path(sys.argv[6])
+home = Path(sys.argv[7])
+
+bindir = tmp / "bin"
+bindir.mkdir(parents=True, exist_ok=True)
+(bindir / "leap").symlink_to(BIN)
+(home / ".cache/leap/toolchains").mkdir(parents=True, exist_ok=True)
+(home / ".cache/leap/toolchains" / ELAN_NAME).symlink_to(TC_SET)
+if (Path.home() / ".elan").exists() and not (home / ".elan").exists():
+    (home / ".elan").symlink_to(Path.home() / ".elan")
+for sub in ("native", "prepared", "image-hashes"):
+    src = Path.home() / ".cache/leap" / sub
+    dst = home / ".cache/leap" / sub
+    if src.exists() and not dst.exists():
+        dst.symlink_to(src)
+
+ws = tmp / "ws"
+for d in ("ZeroLim", "DefaultLim", "TightHb", "TightDepth"):
+    (ws / d).mkdir(parents=True, exist_ok=True)
+(ws / "lean-toolchain").write_text(TOOLCHAIN + "\n")
+(ws / "lakefile.lean").write_text("""import Lake
+open Lake DSL
+
+package oleanlim
+
+lean_lib ZeroLim where
+  leanOptions := #[⟨`maxHeartbeats, 0⟩]
+
+lean_lib DefaultLim
+
+lean_lib TightHb where
+  leanOptions := #[⟨`maxHeartbeats, 10⟩]
+
+lean_lib TightDepth where
+  leanOptions := #[⟨`maxRecDepth, 32⟩]
+""")
+
+def deep_succ(n: int) -> str:
+    return "Nat.succ (" * n + "Nat.zero" + ")" * n
+
+(ws / "DefaultLim/Heavy.lean").write_text("""def work : Nat → Nat → Bool
+  | 0, _ => true
+  | n + 1, k =>
+    match work n (k + k) with
+    | true => work n (k + k + 1)
+    | false => false
+
+theorem heavy : work 12 1 = true := rfl
+""")
+(ws / "ZeroLim/Heavy.lean").write_text("""import DefaultLim.Heavy
+
+theorem zeroHeavy : work 12 1 = true := rfl
+""")
+(ws / "DefaultLim/Consumer.lean").write_text("""import DefaultLim.Heavy
+import ZeroLim.Heavy
+def consumerOk : Nat := 1
+""")
+(ws / "TightHb/Recover.lean").write_text("""import DefaultLim.Heavy
+
+set_option maxHeartbeats 200000 in
+theorem tightHeavy : work 12 1 = true := rfl
+""")
+(ws / "TightHb/OkAfter.lean").write_text("def okAfter : Nat := 42\n")
+(ws / "TightDepth/Recover.lean").write_text(f"""set_option maxRecDepth 2048 in
+def deep : Nat := {deep_succ(600)}
+""")
+
+base_env = os.environ.copy()
+base_env["HOME"] = str(home)
+base_env["PATH"] = f"{TC_BIN}:{base_env['PATH']}"
+base_env["LEAP_CACHE_URL"] = "http://127.0.0.1:9"
+
+sp.run(
+    [
+        str(TC_BIN / "lake"), "build",
+        "ZeroLim.Heavy", "DefaultLim.Heavy", "DefaultLim.Consumer",
+        "TightHb.Recover", "TightHb.OkAfter", "TightDepth.Recover",
+    ],
+    cwd=ws, env=base_env, check=True, stdout=sp.PIPE, stderr=sp.STDOUT,
+)
+
+def read_rows(status_path: Path):
+    rows = {}
+    if status_path.exists():
+        for line in status_path.read_text().splitlines():
+            if line.strip():
+                r = json.loads(line)
+                rows[r["module"]] = r
+    return rows
+
+def run_leap(args, expect_ok=True, extra_env=None):
+    env = base_env.copy()
+    if extra_env:
+        env.update(extra_env)
+    p = sp.run([str(bindir / "leap")] + args, cwd=ws, env=env, text=True, stdout=sp.PIPE, stderr=sp.STDOUT)
+    if expect_ok and p.returncode != 0:
+        raise RuntimeError(f"leap {args} failed ({p.returncode}):\n{p.stdout}")
+    if not expect_ok and p.returncode == 0:
+        raise RuntimeError(f"leap {args} unexpectedly succeeded:\n{p.stdout}")
+    return p.returncode, p.stdout, read_rows(ws / ".lake/leap/build/status.jsonl")
+
+def wipe_user_modules():
+    for sub in ("artifacts", "index", "modules"):
+        d = home / ".cache/leap" / sub
+        if d.exists():
+            shutil.rmtree(d)
+
+# 1. Explicit zero (maxHeartbeats=0) and default limits convert cleanly from stock .olean.
+_, _, rows = run_leap(["build", "--no-ansi", "--olean-only", "ZeroLim.Heavy", "DefaultLim.Heavy"])
+assert rows["ZeroLim.Heavy"]["status"] == "built" and rows["ZeroLim.Heavy"].get("olean") is True, rows["ZeroLim.Heavy"]
+assert rows["DefaultLim.Heavy"]["status"] == "built" and rows["DefaultLim.Heavy"].get("olean") is True, rows["DefaultLim.Heavy"]
+
+# 2. Heartbeat refusal in --olean-only: typed kind=timeout, sibling OkAfter succeeds on same --jobs 1 worker,
+#    and zero cache pollution for the refused module.
+_, out, rows = run_leap(["build", "--no-ansi", "--olean-only", "--jobs", "1", "TightHb.Recover", "TightHb.OkAfter"], expect_ok=False)
+r = rows["TightHb.Recover"]
+assert r["status"] == "failed" and r["stage"] == "olean" and r["kind"] == "timeout", r
+assert "kernel check refused stock .olean (timeout)" in r["reason"], r
+assert "kernel check refused stock .olean (timeout)" in out, out
+assert rows["TightHb.OkAfter"]["status"] == "built" and rows["TightHb.OkAfter"].get("olean") is True, rows["TightHb.OkAfter"]
+_, _, rows2 = run_leap(["build", "--no-ansi", "--olean-only", "TightHb.Recover"], expect_ok=False)
+assert rows2["TightHb.Recover"]["status"] == "failed" and rows2["TightHb.Recover"]["kind"] == "timeout", rows2
+
+# 3. Heartbeat refusal -> source retry with local set_option succeeds, cold -> warm source cache.
+_, _, rows = run_leap(["build", "--no-ansi", "TightHb.Recover"])
+r = rows["TightHb.Recover"]
+assert r["status"] == "built" and not r.get("olean") and not r.get("cached"), r
+_, _, rows_w = run_leap(["build", "--no-ansi", "TightHb.Recover"])
+rw = rows_w["TightHb.Recover"]
+assert rw["status"] == "built" and rw.get("cached") is True and not rw.get("olean"), rw
+
+# 4. maxRecDepth refusal typed in --olean-only -> source retry with local set_option succeeds.
+_, _, rows = run_leap(["build", "--no-ansi", "--olean-only", "TightDepth.Recover"], expect_ok=False)
+r = rows["TightDepth.Recover"]
+assert r["status"] == "failed" and r["stage"] == "olean" and r["kind"] == "maxRecDepth", r
+_, _, rows = run_leap(["build", "--no-ansi", "TightDepth.Recover"])
+r = rows["TightDepth.Recover"]
+assert r["status"] == "built" and not r.get("olean") and not r.get("cached"), r
+_, _, rows_w = run_leap(["build", "--no-ansi", "TightDepth.Recover"])
+assert rows_w["TightDepth.Recover"].get("cached") is True and not rows_w["TightDepth.Recover"].get("olean"), rows_w
+
+# 5. Zero option leakage from CLI target -D or earlier module on same --jobs 1 worker.
+wipe_user_modules()
+_, _, rows = run_leap(["lean", "DefaultLim/Consumer.lean", "--", "-DmaxHeartbeats=10", "-DmaxRecDepth=32"])
+assert rows["DefaultLim.Heavy"]["status"] == "built" and rows["DefaultLim.Heavy"].get("olean") is True, rows["DefaultLim.Heavy"]
+assert rows["ZeroLim.Heavy"]["status"] == "built" and rows["ZeroLim.Heavy"].get("olean") is True, rows["ZeroLim.Heavy"]
+assert rows["DefaultLim.Consumer"]["status"] == "built", rows["DefaultLim.Consumer"]
+wipe_user_modules()
+_, _, rows = run_leap(["build", "--no-ansi", "--jobs", "1", "TightHb.Recover", "DefaultLim.Heavy"])
+assert rows["TightHb.Recover"]["status"] == "built" and not rows["TightHb.Recover"].get("olean"), rows["TightHb.Recover"]
+assert rows["DefaultLim.Heavy"]["status"] == "built" and rows["DefaultLim.Heavy"].get("olean") is True, rows["DefaultLim.Heavy"]
+
+# 6. Post-commit failure (`install_stand_in_entries` after `kernel.commit_module` + `store_artifact`):
+# 6a. Supervised normal mode -> Phase::Olean clean-process recovery -> source build succeeds, sibling converts,
+#     zero stale stand-in cache (warm rebuild hits clean source cache).
+wipe_user_modules()
+_, out, rows = run_leap(
+    ["build", "--no-ansi", "--jobs", "1", "DefaultLim.Heavy", "ZeroLim.Heavy"],
+    extra_env={"LEAP_TEST_OLEAN_FAULT": "post-commit-entries:DefaultLim.Heavy"},
+)
+assert rows["DefaultLim.Heavy"]["status"] == "built" and not rows["DefaultLim.Heavy"].get("olean"), rows["DefaultLim.Heavy"]
+assert rows["ZeroLim.Heavy"]["status"] == "built" and rows["ZeroLim.Heavy"].get("olean") is True, rows["ZeroLim.Heavy"]
+_, _, rows_w = run_leap(["build", "--no-ansi", "DefaultLim.Heavy"])
+assert rows_w["DefaultLim.Heavy"]["status"] == "built" and rows_w["DefaultLim.Heavy"].get("cached") is True and not rows_w["DefaultLim.Heavy"].get("olean"), rows_w["DefaultLim.Heavy"]
+
+# 6b. Supervised --olean-only mode -> fails cleanly, sibling converts, zero stale cache (unfaulted retry converts).
+wipe_user_modules()
+_, _, rows = run_leap(
+    ["build", "--no-ansi", "--olean-only", "--jobs", "1", "DefaultLim.Heavy", "TightHb.OkAfter"],
+    expect_ok=False,
+    extra_env={"LEAP_TEST_OLEAN_FAULT": "post-commit-entries:DefaultLim.Heavy"},
+)
+assert rows["DefaultLim.Heavy"]["status"] == "failed" and rows["DefaultLim.Heavy"]["stage"] == "olean", rows["DefaultLim.Heavy"]
+assert rows["TightHb.OkAfter"]["status"] == "built" and rows["TightHb.OkAfter"].get("olean") is True, rows["TightHb.OkAfter"]
+_, _, rows_ok = run_leap(["build", "--no-ansi", "--olean-only", "DefaultLim.Heavy"])
+assert rows_ok["DefaultLim.Heavy"]["status"] == "built" and rows_ok["DefaultLim.Heavy"].get("olean") is True and not rows_ok["DefaultLim.Heavy"].get("cached"), rows_ok["DefaultLim.Heavy"]
+
+# 6c. Unsupervised direct `build-worker` mode (no LEAP_BUILD_RECOVERY) with post-commit-store failure:
+#     must NOT retry from source in-process; must fail cleanly at stage=olean, poison the worker kernel for
+#     any subsequent module on that same unsupervised worker, and write zero user cache.
+_, _, _ = run_leap(["build", "--no-ansi", "--olean-only", "DefaultLim.Heavy", "TightHb.OkAfter"])
+wipe_user_modules()
+plan_path = ws / ".lake/leap/plan.json"
+assert plan_path.is_file(), "missing plan.json"
+plan_data = json.loads(plan_path.read_text())
+for mod in plan_data.get("modules", []):
+    if mod.get("name") == "DefaultLim.Heavy":
+        mod["olean"] = str(ws / ".lake/build/lib/lean/DefaultLim/Heavy.olean")
+    elif mod.get("name") == "TightHb.OkAfter":
+        mod["olean"] = str(ws / ".lake/build/lib/lean/TightHb/OkAfter.olean")
+u_plan = tmp / "unsupervised-plan.json"
+u_plan.write_text(json.dumps(plan_data))
+unsupervised_out = tmp / "unsupervised-out"
+unsupervised_out.mkdir(parents=True, exist_ok=True)
+u_env = base_env.copy()
+u_env["LEAP_TOOLCHAIN"] = str(TC_SET)
+u_env["LEAP_TEST_OLEAN_FAULT"] = "post-commit-store:DefaultLim.Heavy"
+u_env.pop("LEAP_BUILD_RECOVERY", None)
+u_env.pop("LEAP_BUILD_STRIPE", None)
+u_env.pop("LEAP_BUILD_CHECKPOINTS", None)
+u_proc = sp.run(
+    [
+        str(BIN), "build-worker",
+        "--plan", str(u_plan),
+        str(TC_SET),
+        str(unsupervised_out),
+        "DefaultLim.Heavy",
+        "TightHb.OkAfter",
+    ],
+    cwd=ws, env=u_env, text=True, stdout=sp.PIPE, stderr=sp.STDOUT,
+)
+assert u_proc.returncode == 0, f"build-worker crashed:\n{u_proc.stdout}"
+u_rows = read_rows(unsupervised_out / "status.jsonl")
+ur = u_rows.get("DefaultLim.Heavy")
+assert ur is not None and ur["status"] == "failed" and ur["stage"] == "olean", (ur, u_proc.stdout)
+assert "injected post-commit-store failure" in ur["reason"], ur
+ur2 = u_rows.get("TightHb.OkAfter")
+assert ur2 is not None and ur2["status"] == "failed" and "kernel tainted" in ur2["reason"], (ur2, u_proc.stdout)
+assert not (home / ".cache/leap/modules").exists() or not any((home / ".cache/leap/modules").rglob("*")), "unsupervised post-commit failure wrote user cache"
+assert not (home / ".cache/leap/index").exists() or not any((home / ".cache/leap/index").rglob("*")), "unsupervised post-commit failure wrote user index"
+
+print("ok (0/0+default convert, timeout+maxRecDepth typed refusal & source retry, zero option leakage, post-commit supervised recovery & unsupervised fail-closed)")
+PY
+) 2>&1
+ol_rc=$?
+row olean-limits $(( ol_rc == 0 )) "$ol_detail"
+rm -rf "$ol_dir" "$ol_home"
+
 # legacy-private-parser-import: non-`module` (legacy) files have `globalLevel == .private` and inherit
 # parser extensions transitively across non-public `meta import` edges behind `module` imports (cold & warm),
 # while `module` files reject non-public transitive syntax unless `import all` is explicit.
@@ -3804,3 +4051,177 @@ LEAN
 dml_rc=$?
 row delayed-mvar-let-preserve $(( dml_rc == 0 )) "$dml_detail"
 rm -rf "$dml_dir" "$dml_home"
+
+# olean-adoption: stock .olean adoption preserves legitimate duplicate realizations (including behind private
+# imports, warm cached replay, and downstream public views), declines mismatched/non-Prop adoptions cleanly
+# before commit with typed `--olean-only` refusal (`kind == "adoption"`), keeps sibling builds healthy,
+# and recovers cleanly via source retry.
+oa_dir=$w/olean-adoption
+oa_home=$w/home-olean-adoption
+rm -rf "$oa_dir" "$oa_home"
+mkdir -p "$oa_dir" "$oa_home"
+oa_detail=$(
+  set -euo pipefail
+  python3 - "$BIN" "$TC" "$set" "$LEAN_ELAN" "$LEAN_TOOLCHAIN" "$oa_dir" "$oa_home" <<'PY'
+import json, os, shutil, subprocess as sp, sys
+from pathlib import Path
+
+BIN = Path(sys.argv[1])
+TC_BIN = Path(sys.argv[2])
+TC_SET = Path(sys.argv[3])
+ELAN_NAME = sys.argv[4]
+TOOLCHAIN = sys.argv[5]
+tmp = Path(sys.argv[6])
+home = Path(sys.argv[7])
+
+bindir = tmp / "bin"
+bindir.mkdir(parents=True, exist_ok=True)
+(bindir / "leap").symlink_to(BIN)
+(home / ".cache/leap/toolchains").mkdir(parents=True, exist_ok=True)
+(home / ".cache/leap/toolchains" / ELAN_NAME).symlink_to(TC_SET)
+if (Path.home() / ".elan").exists() and not (home / ".elan").exists():
+    (home / ".elan").symlink_to(Path.home() / ".elan")
+for sub in ("native", "prepared", "image-hashes"):
+    src = Path.home() / ".cache/leap" / sub
+    dst = home / ".cache/leap" / sub
+    if src.exists() and not dst.exists():
+        dst.symlink_to(src)
+
+ws = tmp / "ws"
+for d in ("Adopt", "Mismatch"):
+    (ws / d).mkdir(parents=True, exist_ok=True)
+(ws / "lean-toolchain").write_text(TOOLCHAIN + "\n")
+(ws / "lakefile.lean").write_text("""import Lake
+open Lake DSL
+
+package oleanadopt
+
+lean_lib Adopt
+lean_lib Mismatch
+""")
+
+# Suite 1: legitimate duplicate realization behind a private import + replay + public view.
+(ws / "Adopt/Base.lean").write_text("""module
+@[expose] public def adoptF : Nat → Nat
+  | 0 => 1
+  | n + 1 => adoptF n + 2
+""")
+(ws / "Adopt/Origin.lean").write_text("""module
+public import Adopt.Base
+public theorem origin_uses : adoptF 1 = 3 := by simp [adoptF]
+""")
+(ws / "Adopt/Mid.lean").write_text("""module
+import Adopt.Origin
+public import Adopt.Base
+public def adoptMidVal : Nat := 7
+""")
+(ws / "Adopt/Right.lean").write_text("""module
+public import Adopt.Mid
+public import Adopt.Base
+public theorem right_uses : adoptF 2 = 5 := by simp [adoptF]
+""")
+(ws / "Adopt/Top.lean").write_text("""module
+public import Adopt.Right
+public theorem top_ok : adoptF 2 = 5 := right_uses
+""")
+
+# Suite 2: non-Prop (Axiom, Axiom) and mismatched Def body behind a private import.
+(ws / "Mismatch/Origin.lean").write_text("""module
+public axiom dupVal : Nat
+@[expose] public def secretDef : Nat := 11
+""")
+(ws / "Mismatch/Mid.lean").write_text("""module
+import Mismatch.Origin
+public def misMidVal : Nat := 1
+""")
+(ws / "Mismatch/BadAxiom.lean").write_text("""module
+public import Mismatch.Mid
+public axiom dupVal : Nat
+""")
+(ws / "Mismatch/BadDef.lean").write_text("""module
+public import Mismatch.Mid
+@[expose] public def secretDef : Nat := 22
+""")
+(ws / "Mismatch/Sibling.lean").write_text("""module
+public import Mismatch.Mid
+public def sibOk : Nat := misMidVal + 1
+""")
+
+env = os.environ.copy()
+env["HOME"] = str(home)
+env["PATH"] = f"{bindir}:{TC_BIN}:{env['PATH']}"
+if (Path.home() / ".rustup").exists():
+    env.setdefault("RUSTUP_HOME", str(Path.home() / ".rustup"))
+
+def run(cmd, *, check=True):
+    p = sp.run(cmd, cwd=ws, env=env, text=True, stdout=sp.PIPE, stderr=sp.STDOUT)
+    if check and p.returncode != 0:
+        raise AssertionError(f"cmd failed ({p.returncode}): {cmd}\n{p.stdout}")
+    return p
+
+def read_rows(path):
+    rows = {}
+    if path.exists():
+        for line in path.read_text().splitlines():
+            if line.strip():
+                r = json.loads(line)
+                rows[r["module"]] = r
+    return rows
+
+# Stock Lake builds both suites.
+run(["lake", "build", "Adopt.Top", "Mismatch.BadAxiom", "Mismatch.BadDef", "Mismatch.Sibling"])
+
+# 1. Matching duplicate realization behind private import converts, stores k, and replays cleanly.
+run(["leap", "build", "--no-olean", "Adopt.Mid"])
+p_adopt = run(["leap", "build", "--olean-only", "Adopt.Top"])
+rows1 = read_rows(ws / ".lake/leap/build/status.jsonl")
+assert rows1.get("Adopt.Right", {}).get("olean") is True, (rows1.get("Adopt.Right"), p_adopt.stdout)
+assert rows1.get("Adopt.Top", {}).get("olean") is True, (rows1.get("Adopt.Top"), p_adopt.stdout)
+# Warm replay from user cache must pass pre-validation with 0 reconversions.
+shutil.rmtree(ws / ".lake/leap/build", ignore_errors=True)
+p_replay = run(["leap", "build", "--olean-only", "Adopt.Top"])
+assert "Converting Adopt.Right" not in p_replay.stdout and "Building Adopt.Right" not in p_replay.stdout, p_replay.stdout
+
+# 2. Mismatched non-Prop axiom pair & mismatched Def body refuse cleanly before commit with kind == "adoption".
+run(["leap", "build", "--no-olean", "Mismatch.Mid"])
+shutil.rmtree(ws / ".lake/leap/build", ignore_errors=True)
+p_ax = run(["leap", "build", "--olean-only", "Mismatch.BadAxiom"], check=False)
+assert p_ax.returncode != 0, f"non-Prop axiom adoption should fail:\n{p_ax.stdout}"
+r_ax = read_rows(ws / ".lake/leap/build/status.jsonl").get("Mismatch.BadAxiom")
+assert r_ax is not None and r_ax.get("stage") == "olean" and r_ax.get("kind") == "adoption", (r_ax, p_ax.stdout)
+
+shutil.rmtree(ws / ".lake/leap/build", ignore_errors=True)
+p_def = run(["leap", "build", "--olean-only", "Mismatch.BadDef"], check=False)
+assert p_def.returncode != 0, f"mismatched Def adoption should fail:\n{p_def.stdout}"
+r_def = read_rows(ws / ".lake/leap/build/status.jsonl").get("Mismatch.BadDef")
+assert r_def is not None and r_def.get("stage") == "olean" and r_def.get("kind") == "adoption", (r_def, p_def.stdout)
+
+# Sibling in the same build succeeds despite BadAxiom refusal (clean pre-commit rollback, zero poisoning).
+shutil.rmtree(ws / ".lake/leap/build", ignore_errors=True)
+p_sib = run(["leap", "build", "--olean-only", "Mismatch.BadAxiom", "Mismatch.Sibling"], check=False)
+assert p_sib.returncode != 0, p_sib.stdout
+rows_sib = read_rows(ws / ".lake/leap/build/status.jsonl")
+assert rows_sib.get("Mismatch.BadAxiom", {}).get("kind") == "adoption", rows_sib
+assert rows_sib.get("Mismatch.Sibling", {}).get("status") == "built" and rows_sib.get("Mismatch.Sibling", {}).get("olean") is True, (rows_sib, p_sib.stdout)
+
+# 3. Normal `leap build` rolls back the declined stand-in and retries cleanly from source:
+# BadAxiom builds cleanly from source, while BadDef fails in the kernel instead of silently adopting Origin's body.
+shutil.rmtree(ws / ".lake/leap/build", ignore_errors=True)
+p_retry_ax = run(["leap", "build", "Mismatch.BadAxiom"])
+r_retry_ax = read_rows(ws / ".lake/leap/build/status.jsonl").get("Mismatch.BadAxiom")
+assert r_retry_ax is not None and r_retry_ax.get("status") == "built" and not r_retry_ax.get("olean"), (r_retry_ax, p_retry_ax.stdout)
+assert "stand-in adoption mismatch for 'dupVal'" in p_retry_ax.stdout, p_retry_ax.stdout
+
+shutil.rmtree(ws / ".lake/leap/build", ignore_errors=True)
+p_retry_def = run(["leap", "build", "Mismatch.BadDef"], check=False)
+assert p_retry_def.returncode != 0, f"conflicting Def must not succeed from source:\n{p_retry_def.stdout}"
+r_retry_def = read_rows(ws / ".lake/leap/build/status.jsonl").get("Mismatch.BadDef")
+assert r_retry_def is not None and r_retry_def.get("status") == "failed" and not r_retry_def.get("olean"), (r_retry_def, p_retry_def.stdout)
+assert "stand-in adoption mismatch for 'secretDef'" in p_retry_def.stdout, p_retry_def.stdout
+
+print("ok (duplicate realization adopt+replay+view, non-Prop axiom & def mismatch typed refusal + sibling healthy + clean source retry)")
+PY
+) 2>&1
+oa_rc=$?
+row olean-adoption $(( oa_rc == 0 )) "$oa_detail"
+rm -rf "$oa_dir" "$oa_home"

@@ -1,5 +1,6 @@
 module
 
+public import LeapRefinement.Transfer.Twin.ProjectionReplay
 public import LeapRefinement.Transfer.Twin.TermLevels
 
 @[expose] public section
@@ -61,5 +62,523 @@ theorem inductive.block_header_src {s out : parse.Input} {inds : Slice inductive
   obtain ⟨⟨_, _⟩, _, params, run⟩ := body_bind_ok run
   rw [term.Terms.param_levels_src levels levelMap legal params, bind_ok]
   exact (body_lift_ok run).1
+
+private abbrev LevelStoreOK (t : term.Terms) : Prop :=
+  ArenaWF t.u.levels ∧
+  (∀ fm, (alloc.sync.Arc.deref t.u.map.base).flat = some fm →
+    FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+
+private theorem terms_level_wf {self next : term.Terms} {n : level_ast.Univ} {index : U32}
+    (hok : LevelStoreOK self) (h : term.Terms.level self n = ok (index, next)) :
+    LevelStoreOK next := by
+  unfold term.Terms.level at h
+  obtain ⟨⟨_, _⟩, hu, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact term.Universes.level_wf hok.1 hok.2 hu
+
+private theorem levelCopy_mk_max_wf {self self' : inductive.LevelCopy} {t t' : term.Terms}
+    {l1 l2 out : U32} (hok : LevelStoreOK t)
+    (h : inductive.LevelCopy.mk_max self t l1 l2 = ok (out, self', t')) :
+    LevelStoreOK t' := by
+  unfold inductive.LevelCopy.mk_max at h
+  obtain ⟨⟨b1, k1⟩, _, h⟩ := bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨⟨b2, k2⟩, _, h⟩ := bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨b, _, h⟩ := bind_eq_ok h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  have hsOut : ∀ v, s = Sum.inr v → v.2.2 = t := by
+    intro v hv
+    subst hv
+    split at hs
+    · obtain ⟨b3, _, hs⟩ := bind_eq_ok hs
+      split at hs
+      · split at hs <;> (cases Result.ok_injective hs; rfl)
+      · cases Result.ok_injective hs
+    · cases Result.ok_injective hs
+  cases s with
+  | inr v =>
+    have hv := Result.ok_injective h
+    have ht : t' = v.2.2 := congrArg (fun p => p.2.2) hv.symm
+    rw [ht, hsOut v rfl]
+    exact hok
+  | inl _ =>
+    dsimp only at h
+    split at h
+    · cases Result.ok_injective h; exact hok
+    · obtain ⟨b3, _, h⟩ := bind_eq_ok h
+      split at h
+      · cases Result.ok_injective h; exact hok
+      · obtain ⟨b4, _, h⟩ := bind_eq_ok h
+        split at h
+        · cases Result.ok_injective h; exact hok
+        · obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨u, _, h⟩ := bind_eq_ok h
+          obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+          have hs1Out : ∀ v, s1 = Sum.inr v → v.2.2 = t := by
+            intro v hv
+            subst hv
+            cases u with
+            | Max x y =>
+              dsimp only at hs1
+              split at hs1
+              · cases Result.ok_injective hs1; rfl
+              · split at hs1
+                · cases Result.ok_injective hs1; rfl
+                · cases Result.ok_injective hs1
+            | _ => cases Result.ok_injective hs1
+          cases s1 with
+          | inr v =>
+            have hv := Result.ok_injective h
+            have ht : t' = v.2.2 := congrArg (fun p => p.2.2) hv.symm
+            rw [ht, hs1Out v rfl]
+            exact hok
+          | inl _ =>
+            obtain ⟨_, _, h⟩ := bind_eq_ok h
+            obtain ⟨u1, _, h⟩ := bind_eq_ok h
+            obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+            have hs2Out : ∀ v, s2 = Sum.inr v → v.2.2 = t := by
+              intro v hv
+              subst hv
+              cases u1 with
+              | Max x y =>
+                dsimp only at hs2
+                split at hs2
+                · cases Result.ok_injective hs2; rfl
+                · split at hs2
+                  · cases Result.ok_injective hs2; rfl
+                  · cases Result.ok_injective hs2
+              | _ => cases Result.ok_injective hs2
+            cases s2 with
+            | inr v =>
+              have hv := Result.ok_injective h
+              have ht : t' = v.2.2 := congrArg (fun p => p.2.2) hv.symm
+              rw [ht, hs2Out v rfl]
+              exact hok
+            | inl _ =>
+              dsimp only at h
+              split at h
+              · split at h <;> (cases Result.ok_injective h; exact hok)
+              · obtain ⟨⟨l11, t1⟩, hlev, h⟩ := bind_eq_ok h
+                simp only [Aeneas.Std.uncurry_apply_pair] at h
+                cases Result.ok_injective h
+                exact terms_level_wf hok hlev
+
+private theorem levelCopy_mk_imax_wf {self self' : inductive.LevelCopy} {t t' : term.Terms}
+    {l1 l2 out : U32} (hok : LevelStoreOK t)
+    (h : inductive.LevelCopy.mk_imax self t l1 l2 = ok (out, self', t')) :
+    LevelStoreOK t' := by
+  unfold inductive.LevelCopy.mk_imax at h
+  obtain ⟨⟨b, self1⟩, _, h⟩ := bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  split at h
+  · exact levelCopy_mk_max_wf hok h
+  · obtain ⟨b1, _, h⟩ := bind_eq_ok h
+    split at h
+    · cases Result.ok_injective h; exact hok
+    · obtain ⟨⟨b11, k1⟩, _, h⟩ := bind_eq_ok h
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
+      obtain ⟨b2, _, h⟩ := bind_eq_ok h
+      obtain ⟨s, hs, h⟩ := bind_eq_ok h
+      have hsOut : ∀ v, s = Sum.inr v → v.2.2 = t := by
+        intro v hv
+        subst hv
+        split at hs
+        · split at hs
+          · cases Result.ok_injective hs; rfl
+          · cases Result.ok_injective hs
+        · cases Result.ok_injective hs
+      cases s with
+      | inr v =>
+        have hv := Result.ok_injective h
+        have ht : t' = v.2.2 := congrArg (fun p => p.2.2) hv.symm
+        rw [ht, hsOut v rfl]
+        exact hok
+      | inl _ =>
+        dsimp only at h
+        split at h
+        · cases Result.ok_injective h; exact hok
+        · obtain ⟨⟨l21, t1⟩, hlev, h⟩ := bind_eq_ok h
+          simp only [Aeneas.Std.uncurry_apply_pair] at h
+          cases Result.ok_injective h
+          exact terms_level_wf hok hlev
+
+/-- A legal twin run of `LevelCopy::mk_max` (`inductive.rs:142-171`) gives the source equation. -/
+theorem inductive.LevelCopy.mk_max_src {self : inductive.LevelCopy} {t : term.Terms} {l1 l2 : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {out : U32 × inductive.LevelCopy × term.Terms}
+    (levels : ArenaWF t.u.levels)
+    (levelMap : ∀ fm, (alloc.sync.Arc.deref t.u.map.base).flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.LevelCopy.mk_max self t l1 l2).eval
+      (Twin.Body.Kernel.inductive.LevelCopy.mk_max self t l1 l2).entry q = .ok (out, rest)) :
+    inductive.LevelCopy.mk_max self t l1 l2 = .ok out := by
+  rw [Twin.Body.Kernel.inductive.LevelCopy.mk_max.eq_body] at run
+  unfold inductive.LevelCopy.mk_max
+  obtain ⟨⟨b1, k1⟩, mid1, hoff1, run⟩ := body_bind_ok run
+  rw [inductive.offset_src levels.base legal hoff1, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨p1, hp1⟩ := body_prefix _ _ hoff1
+  have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hp1 ▸ legal)
+  obtain ⟨⟨b2, k2⟩, mid2, hoff2, run⟩ := body_bind_ok run
+  rw [inductive.offset_src levels.base hq1 hoff2, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨p2, hp2⟩ := body_prefix _ _ hoff2
+  have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hp2 ▸ hq1)
+  obtain ⟨b, mid3, hiz0, run⟩ := body_bind_ok run
+  rw [inductive.is_zero_src levels.base hq2 hiz0, bind_ok]
+  obtain ⟨p3, hp3⟩ := body_prefix _ _ hiz0
+  have hq3 : AllReplies (LegalReply pureClosures own) mid3 := allReplies_suffix (hp3 ▸ hq2)
+  obtain ⟨s, midS, sRun, run⟩ := body_bind_ok run
+  have ⟨hsEq, hqS⟩ :
+      (if b = true then do
+          let b3 ← inductive.is_zero t b2
+          if b3 = true then
+            if k1 ≥ k2 then ok (Sum.inr (l1, self, t)) else ok (Sum.inr (l2, self, t))
+          else ok (Sum.inl ())
+        else ok (Sum.inl ())) = ok s ∧
+      AllReplies (LegalReply pureClosures own) midS := by
+    by_cases hb : b = true
+    · rw [ite_eq_left hb]
+      replace sRun := (body_dite_pos hb).symm.trans sRun
+      obtain ⟨b3, midB3, hiz3, sRun⟩ := body_bind_ok sRun
+      rw [inductive.is_zero_src levels.base hq3 hiz3, bind_ok]
+      obtain ⟨pB3, hpB3⟩ := body_prefix _ _ hiz3
+      have hqB3 : AllReplies (LegalReply pureClosures own) midB3 := allReplies_suffix (hpB3 ▸ hq3)
+      obtain ⟨hs', hmidS⟩ := body_lift_ok sRun
+      exact ⟨hs', hmidS ▸ hqB3⟩
+    · rw [ite_eq_right hb]
+      replace sRun := (body_dite_neg hb).symm.trans sRun
+      obtain ⟨hs', hmidS⟩ := body_lift_ok sRun
+      exact ⟨hs', hmidS ▸ hq3⟩
+  rw [hsEq, bind_ok]
+  cases s with
+  | inr val => exact (body_lift_ok run).1
+  | inl _ =>
+    by_cases heq : l1 = l2
+    · rw [ite_eq_left heq]
+      exact (body_lift_ok ((body_dite_pos heq).symm.trans run)).1
+    · rw [ite_eq_right heq]
+      replace run := (body_dite_neg heq).symm.trans run
+      obtain ⟨b3, mid4, hiz1, run⟩ := body_bind_ok run
+      rw [inductive.is_zero_src levels.base hqS hiz1, bind_ok]
+      obtain ⟨p4, hp4⟩ := body_prefix _ _ hiz1
+      have hq4 : AllReplies (LegalReply pureClosures own) mid4 := allReplies_suffix (hp4 ▸ hqS)
+      by_cases hb3 : b3 = true
+      · rw [ite_eq_left hb3]
+        exact (body_lift_ok ((body_dite_pos hb3).symm.trans run)).1
+      · rw [ite_eq_right hb3]
+        replace run := (body_dite_neg hb3).symm.trans run
+        obtain ⟨b4, mid5, hiz2, run⟩ := body_bind_ok run
+        rw [inductive.is_zero_src levels.base hq4 hiz2, bind_ok]
+        obtain ⟨p5, hp5⟩ := body_prefix _ _ hiz2
+        have hq5 : AllReplies (LegalReply pureClosures own) mid5 := allReplies_suffix (hp5 ▸ hq4)
+        by_cases hb4 : b4 = true
+        · rw [ite_eq_left hb4]
+          exact (body_lift_ok ((body_dite_pos hb4).symm.trans run)).1
+        · rw [ite_eq_right hb4]
+          replace run := (body_dite_neg hb4).symm.trans run
+          obtain ⟨i, hi, run⟩ := body_bind_lift_ok run
+          rw [hi, bind_ok]
+          obtain ⟨u, mid6, hidx1, run⟩ := body_bind_ok run
+          have hidx1' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+              level_ast.Univ.Insts.Leap_kernelStoragePageRecord t.u.levels i = ok u :=
+            Leap.Host.Accessors.arena_index_transfer .Univ levels.base hq5 hidx1
+          rw [hidx1', bind_ok]
+          obtain ⟨p6, hp6⟩ := body_prefix _ _ hidx1
+          have hq6 : AllReplies (LegalReply pureClosures own) mid6 := allReplies_suffix (hp6 ▸ hq5)
+          obtain ⟨s1, hs1, run⟩ := body_bind_lift_ok run
+          rw [hs1, bind_ok]
+          cases s1 with
+          | inr val => exact (body_lift_ok run).1
+          | inl _ =>
+            obtain ⟨i1, hi1, run⟩ := body_bind_lift_ok run
+            rw [hi1, bind_ok]
+            obtain ⟨u1, mid7, hidx2, run⟩ := body_bind_ok run
+            have hidx2' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+                level_ast.Univ.Insts.Leap_kernelStoragePageRecord t.u.levels i1 = ok u1 :=
+              Leap.Host.Accessors.arena_index_transfer .Univ levels.base hq6 hidx2
+            rw [hidx2', bind_ok]
+            obtain ⟨p7, hp7⟩ := body_prefix _ _ hidx2
+            have hq7 : AllReplies (LegalReply pureClosures own) mid7 := allReplies_suffix (hp7 ▸ hq6)
+            obtain ⟨s2, hs2, run⟩ := body_bind_lift_ok run
+            rw [hs2, bind_ok]
+            cases s2 with
+            | inr val => exact (body_lift_ok run).1
+            | inl _ =>
+              by_cases hb12 : b1 = b2
+              · rw [ite_eq_left hb12]
+                exact (body_lift_ok ((body_dite_pos hb12).symm.trans run)).1
+              · rw [ite_eq_right hb12]
+                replace run := (body_dite_neg hb12).symm.trans run
+                obtain ⟨⟨l11, t1⟩, _, hlev, run⟩ := body_bind_ok run
+                rw [term.Terms.level_src levels levelMap hq7 hlev, bind_ok]
+                exact (body_lift_ok run).1
+
+/-- A legal twin run of `LevelCopy::mk_imax` (`inductive.rs:174-189`) gives the source equation. -/
+theorem inductive.LevelCopy.mk_imax_src {self : inductive.LevelCopy} {t : term.Terms} {l1 l2 : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {out : U32 × inductive.LevelCopy × term.Terms}
+    (levels : ArenaWF t.u.levels)
+    (levelMap : ∀ fm, (alloc.sync.Arc.deref t.u.map.base).flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.LevelCopy.mk_imax self t l1 l2).eval
+      (Twin.Body.Kernel.inductive.LevelCopy.mk_imax self t l1 l2).entry q = .ok (out, rest)) :
+    inductive.LevelCopy.mk_imax self t l1 l2 = .ok out := by
+  rw [Twin.Body.Kernel.inductive.LevelCopy.mk_imax.eq_body] at run
+  unfold inductive.LevelCopy.mk_imax
+  obtain ⟨⟨b, self1⟩, mid1, hnz, run⟩ := body_bind_ok run
+  rw [inductive.LevelCopy.is_not_zero_src levels.base legal hnz, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨p1, hp1⟩ := body_prefix _ _ hnz
+  have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hp1 ▸ legal)
+  by_cases hb : b = true
+  · rw [ite_eq_left hb]
+    exact inductive.LevelCopy.mk_max_src levels levelMap hq1 ((body_dite_pos hb).symm.trans run)
+  · rw [ite_eq_right hb]
+    replace run := (body_dite_neg hb).symm.trans run
+    obtain ⟨b1, mid2, hiz1, run⟩ := body_bind_ok run
+    rw [inductive.is_zero_src levels.base hq1 hiz1, bind_ok]
+    obtain ⟨p2, hp2⟩ := body_prefix _ _ hiz1
+    have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hp2 ▸ hq1)
+    by_cases hb1 : b1 = true
+    · rw [ite_eq_left hb1]
+      exact (body_lift_ok ((body_dite_pos hb1).symm.trans run)).1
+    · rw [ite_eq_right hb1]
+      replace run := (body_dite_neg hb1).symm.trans run
+      obtain ⟨⟨b11, k1⟩, mid3, hoff, run⟩ := body_bind_ok run
+      rw [inductive.offset_src levels.base hq2 hoff, bind_ok]
+      simp only [Aeneas.Std.uncurry_apply_pair]
+      obtain ⟨p3, hp3⟩ := body_prefix _ _ hoff
+      have hq3 : AllReplies (LegalReply pureClosures own) mid3 := allReplies_suffix (hp3 ▸ hq2)
+      obtain ⟨b2, mid4, hiz2, run⟩ := body_bind_ok run
+      rw [inductive.is_zero_src levels.base hq3 hiz2, bind_ok]
+      obtain ⟨p4, hp4⟩ := body_prefix _ _ hiz2
+      have hq4 : AllReplies (LegalReply pureClosures own) mid4 := allReplies_suffix (hp4 ▸ hq3)
+      obtain ⟨s, hs, run⟩ := body_bind_lift_ok run
+      rw [hs, bind_ok]
+      cases s with
+      | inr val => exact (body_lift_ok run).1
+      | inl val =>
+        dsimp only
+        by_cases heq : l1 = l2
+        · rw [ite_eq_left heq]
+          exact (body_lift_ok ((body_dite_pos heq).symm.trans run)).1
+        · rw [ite_eq_right heq]
+          replace run := (body_dite_neg heq).symm.trans run
+          obtain ⟨⟨l21, t1⟩, _, hlev, run⟩ := body_bind_ok run
+          rw [term.Terms.level_src levels levelMap hq4 hlev, bind_ok]
+          exact (body_lift_ok run).1
+
+/-- A legal twin run of `LevelCopy::level` (`inductive.rs:97-124`) gives the source equation, threading the
+interned universe arena and map invariants through recursive child copies and `mk_max`/`mk_imax`. -/
+theorem inductive.LevelCopy.level_src {self : inductive.LevelCopy} {t : term.Terms} {l : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {out : (U32 × Bool) × inductive.LevelCopy × term.Terms}
+    (levels : ArenaWF t.u.levels)
+    (levelMap : ∀ fm, (alloc.sync.Arc.deref t.u.map.base).flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.LevelCopy.level self t l).eval
+      (Twin.Body.Kernel.inductive.LevelCopy.level self t l).entry q = .ok (out, rest)) :
+    inductive.LevelCopy.level self t l = .ok out := by
+  rw [Twin.Body.Kernel.inductive.LevelCopy.level.eq_body] at run
+  let spec : (u : Unit) → (inductive.LevelCopy × term.Terms × U32) →
+      Cursor pureSignature → ((U32 × Bool) × inductive.LevelCopy × term.Terms) →
+      Cursor pureSignature → Prop :=
+    fun _ p q0 w0 mid0 =>
+      (∃ used, q0 = used ++ mid0) ∧
+      (LevelStoreOK p.2.1 → AllReplies (LegalReply pureClosures own) q0 →
+        inductive.LevelCopy.level p.1 p.2.1 p.2.2 = ok w0 ∧ LevelStoreOK w0.2.2)
+  refine ((Body.mutual_spec (spec := spec) _ ?_ () (self, t, l) q out rest run).2
+    ⟨levels, levelMap⟩ legal).1
+  intro _ ⟨self0, t0, l0⟩ callCore hcall q0 w0 mid0 hrun
+  obtain ⟨u0, hu0⟩ := member_prefix (fun j x a b c hs => (hcall j x a b c hs).1) _ _ hrun
+  refine ⟨⟨u0, hu0⟩, ?_⟩
+  intro hok hq0
+  dsimp only at hrun hok ⊢
+  rw [inductive.LevelCopy.level]
+  obtain ⟨o, ho, hrun⟩ := bind_lift_ok hrun
+  rw [ho, bind_ok]
+  cases o with
+  | some val =>
+    have hd := (MBody.evalWith_lift_ok hrun).1
+    exact ⟨hd, by cases Result.ok_injective hd; exact hok⟩
+  | none =>
+    obtain ⟨i, hi, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨u, midU, hidx, hrun⟩ := bind_body_ok hrun
+    have hidx' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        level_ast.Univ.Insts.Leap_kernelStoragePageRecord t0.u.levels i = ok u :=
+      Leap.Host.Accessors.arena_index_transfer .Univ hok.1.base hq0 hidx
+    obtain ⟨pU, hpU⟩ := body_prefix _ _ hidx
+    have hqU : AllReplies (LegalReply pureClosures own) midU := allReplies_suffix (hpU ▸ hq0)
+    rw [hi, bind_ok, hidx', bind_ok]
+    cases u with
+    | Zero =>
+      have hd := (MBody.evalWith_lift_ok hrun).1
+      refine ⟨hd, ?_⟩
+      obtain ⟨⟨_, _⟩, _, hd'⟩ := bind_eq_ok hd
+      simp only [Aeneas.Std.uncurry_apply_pair] at hd'
+      cases Result.ok_injective hd'
+      exact hok
+    | Param a =>
+      have hd := (MBody.evalWith_lift_ok hrun).1
+      refine ⟨hd, ?_⟩
+      obtain ⟨_, _, hd'⟩ := bind_eq_ok hd
+      obtain ⟨⟨o1, _⟩, _, hd'⟩ := bind_eq_ok hd'
+      simp only [Aeneas.Std.uncurry_apply_pair] at hd'
+      cases o1 with
+      | none =>
+        obtain ⟨⟨_, _⟩, _, hd'⟩ := bind_eq_ok hd'
+        simp only [Aeneas.Std.uncurry_apply_pair] at hd'
+        cases Result.ok_injective hd'
+        exact hok
+      | some _ =>
+        obtain ⟨_, _, hd'⟩ := bind_eq_ok hd'
+        obtain ⟨⟨_, _⟩, _, hd'⟩ := bind_eq_ok hd'
+        simp only [Aeneas.Std.uncurry_apply_pair] at hd'
+        cases Result.ok_injective hd'
+        exact hok
+    | Succ a =>
+      obtain ⟨⟨⟨a1, replaced⟩, self1, t1⟩, mid1, hrec1, hrun⟩ := MBody.evalWith_bind_ok hrun
+      have ⟨⟨p1, hp1⟩, h1⟩ := hcall () (self0, t0, a) midU ((a1, replaced), self1, t1) mid1
+        (MBody.evalWith_call_ok hrec1)
+      obtain ⟨h1eq, h1ok⟩ := h1 hok hqU
+      have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hp1 ▸ hqU)
+      dsimp only at h1eq hrun h1ok ⊢
+      rw [h1eq, bind_ok]
+      simp only [Aeneas.Std.uncurry_apply_pair]
+      by_cases hrep : replaced = true
+      · rw [ite_eq_left hrep]
+        replace hrun := (evalWith_dite_pos hrep).symm.trans hrun
+        obtain ⟨⟨i1, t2⟩, _, hlev, hrun⟩ := bind_body_ok hrun
+        have hlev' := term.Terms.level_src h1ok.1 h1ok.2 hq1 hlev
+        have h2ok := terms_level_wf h1ok hlev'
+        rw [hlev', bind_ok]
+        have hd := (MBody.evalWith_lift_ok hrun).1
+        refine ⟨hd, ?_⟩
+        simp only [Aeneas.Std.uncurry_apply_pair] at hd
+        obtain ⟨⟨_, _⟩, _, hd'⟩ := bind_eq_ok hd
+        simp only [Aeneas.Std.uncurry_apply_pair] at hd'
+        cases Result.ok_injective hd'
+        exact h2ok
+      · rw [ite_eq_right hrep]
+        replace hrun := (evalWith_dite_neg hrep).symm.trans hrun
+        have hd := (MBody.evalWith_lift_ok hrun).1
+        refine ⟨hd, ?_⟩
+        obtain ⟨⟨_, _⟩, _, hd'⟩ := bind_eq_ok hd
+        simp only [Aeneas.Std.uncurry_apply_pair] at hd'
+        cases Result.ok_injective hd'
+        exact h1ok
+    | Max a b =>
+      obtain ⟨⟨⟨a1, ra⟩, self1, t1⟩, mid1, hrec1, hrun⟩ := MBody.evalWith_bind_ok hrun
+      have ⟨⟨p1, hp1⟩, h1⟩ := hcall () (self0, t0, a) midU ((a1, ra), self1, t1) mid1
+        (MBody.evalWith_call_ok hrec1)
+      obtain ⟨h1eq, h1ok⟩ := h1 hok hqU
+      have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hp1 ▸ hqU)
+      obtain ⟨⟨⟨b1, rb⟩, self2, t2⟩, mid2, hrec2, hrun⟩ := MBody.evalWith_bind_ok hrun
+      have ⟨⟨p2, hp2⟩, h2⟩ := hcall () (self1, t1, b) mid1 ((b1, rb), self2, t2) mid2
+        (MBody.evalWith_call_ok hrec2)
+      obtain ⟨h2eq, h2ok⟩ := h2 h1ok hq1
+      have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hp2 ▸ hq1)
+      dsimp only at h1eq h2eq hrun h2ok ⊢
+      rw [h1eq, bind_ok]
+      simp only [Aeneas.Std.uncurry_apply_pair]
+      rw [h2eq, bind_ok]
+      simp only [Aeneas.Std.uncurry_apply_pair]
+      by_cases hra : ra = true
+      · rw [ite_eq_left hra]
+        replace hrun := (evalWith_dite_pos hra).symm.trans hrun
+        obtain ⟨⟨i1, self3, t3⟩, _, hmk, hrun⟩ := bind_body_ok hrun
+        have hmk' := inductive.LevelCopy.mk_max_src h2ok.1 h2ok.2 hq2 hmk
+        have h3ok := levelCopy_mk_max_wf h2ok hmk'
+        rw [hmk', bind_ok]
+        have hd := (MBody.evalWith_lift_ok hrun).1
+        refine ⟨hd, ?_⟩
+        simp only [Aeneas.Std.uncurry_apply_pair] at hd
+        obtain ⟨⟨_, _⟩, _, hd'⟩ := bind_eq_ok hd
+        simp only [Aeneas.Std.uncurry_apply_pair] at hd'
+        cases Result.ok_injective hd'
+        exact h3ok
+      · rw [ite_eq_right hra]
+        replace hrun := (evalWith_dite_neg hra).symm.trans hrun
+        by_cases hrb : rb = true
+        · rw [ite_eq_left hrb]
+          replace hrun := (evalWith_dite_pos hrb).symm.trans hrun
+          obtain ⟨⟨i1, self3, t3⟩, _, hmk, hrun⟩ := bind_body_ok hrun
+          have hmk' := inductive.LevelCopy.mk_max_src h2ok.1 h2ok.2 hq2 hmk
+          have h3ok := levelCopy_mk_max_wf h2ok hmk'
+          rw [hmk', bind_ok]
+          have hd := (MBody.evalWith_lift_ok hrun).1
+          refine ⟨hd, ?_⟩
+          simp only [Aeneas.Std.uncurry_apply_pair] at hd
+          obtain ⟨⟨_, _⟩, _, hd'⟩ := bind_eq_ok hd
+          simp only [Aeneas.Std.uncurry_apply_pair] at hd'
+          cases Result.ok_injective hd'
+          exact h3ok
+        · rw [ite_eq_right hrb]
+          replace hrun := (evalWith_dite_neg hrb).symm.trans hrun
+          have hd := (MBody.evalWith_lift_ok hrun).1
+          refine ⟨hd, ?_⟩
+          obtain ⟨⟨_, _⟩, _, hd'⟩ := bind_eq_ok hd
+          simp only [Aeneas.Std.uncurry_apply_pair] at hd'
+          cases Result.ok_injective hd'
+          exact h2ok
+    | IMax a b =>
+      obtain ⟨⟨⟨a1, ra⟩, self1, t1⟩, mid1, hrec1, hrun⟩ := MBody.evalWith_bind_ok hrun
+      have ⟨⟨p1, hp1⟩, h1⟩ := hcall () (self0, t0, a) midU ((a1, ra), self1, t1) mid1
+        (MBody.evalWith_call_ok hrec1)
+      obtain ⟨h1eq, h1ok⟩ := h1 hok hqU
+      have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hp1 ▸ hqU)
+      obtain ⟨⟨⟨b1, rb⟩, self2, t2⟩, mid2, hrec2, hrun⟩ := MBody.evalWith_bind_ok hrun
+      have ⟨⟨p2, hp2⟩, h2⟩ := hcall () (self1, t1, b) mid1 ((b1, rb), self2, t2) mid2
+        (MBody.evalWith_call_ok hrec2)
+      obtain ⟨h2eq, h2ok⟩ := h2 h1ok hq1
+      have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hp2 ▸ hq1)
+      dsimp only at h1eq h2eq hrun h2ok ⊢
+      rw [h1eq, bind_ok]
+      simp only [Aeneas.Std.uncurry_apply_pair]
+      rw [h2eq, bind_ok]
+      simp only [Aeneas.Std.uncurry_apply_pair]
+      by_cases hra : ra = true
+      · rw [ite_eq_left hra]
+        replace hrun := (evalWith_dite_pos hra).symm.trans hrun
+        obtain ⟨⟨i1, self3, t3⟩, _, hmk, hrun⟩ := bind_body_ok hrun
+        have hmk' := inductive.LevelCopy.mk_imax_src h2ok.1 h2ok.2 hq2 hmk
+        have h3ok := levelCopy_mk_imax_wf h2ok hmk'
+        rw [hmk', bind_ok]
+        have hd := (MBody.evalWith_lift_ok hrun).1
+        refine ⟨hd, ?_⟩
+        simp only [Aeneas.Std.uncurry_apply_pair] at hd
+        obtain ⟨⟨_, _⟩, _, hd'⟩ := bind_eq_ok hd
+        simp only [Aeneas.Std.uncurry_apply_pair] at hd'
+        cases Result.ok_injective hd'
+        exact h3ok
+      · rw [ite_eq_right hra]
+        replace hrun := (evalWith_dite_neg hra).symm.trans hrun
+        by_cases hrb : rb = true
+        · rw [ite_eq_left hrb]
+          replace hrun := (evalWith_dite_pos hrb).symm.trans hrun
+          obtain ⟨⟨i1, self3, t3⟩, _, hmk, hrun⟩ := bind_body_ok hrun
+          have hmk' := inductive.LevelCopy.mk_imax_src h2ok.1 h2ok.2 hq2 hmk
+          have h3ok := levelCopy_mk_imax_wf h2ok hmk'
+          rw [hmk', bind_ok]
+          have hd := (MBody.evalWith_lift_ok hrun).1
+          refine ⟨hd, ?_⟩
+          simp only [Aeneas.Std.uncurry_apply_pair] at hd
+          obtain ⟨⟨_, _⟩, _, hd'⟩ := bind_eq_ok hd
+          simp only [Aeneas.Std.uncurry_apply_pair] at hd'
+          cases Result.ok_injective hd'
+          exact h3ok
+        · rw [ite_eq_right hrb]
+          replace hrun := (evalWith_dite_neg hrb).symm.trans hrun
+          have hd := (MBody.evalWith_lift_ok hrun).1
+          refine ⟨hd, ?_⟩
+          obtain ⟨⟨_, _⟩, _, hd'⟩ := bind_eq_ok hd
+          simp only [Aeneas.Std.uncurry_apply_pair] at hd'
+          cases Result.ok_injective hd'
+          exact h2ok
 
 end Leap.Host.Transfer
