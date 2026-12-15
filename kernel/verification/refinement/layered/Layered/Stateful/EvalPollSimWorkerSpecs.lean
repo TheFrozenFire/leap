@@ -4704,6 +4704,143 @@ private theorem Worker.Engine.step (own : Option InputId) (t : term.Terms) (ev :
     cases Result.ok_injective (MBody.evalWith_lift_ok run).1
     exact .refl en
 
+private theorem worker_step_proj (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (n idx : U32) (obj : nbe.V) (sp : U32) (v : nbe.V) (whnf : Bool) (en : nbe.Engine) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index ((nbe.Head.Proj n idx obj, sp, v, whnf), en))
+      (members Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index ((nbe.Head.Proj n idx obj, sp, v, whnf), en)) := by
+  apply worker_step (ArbL014.Teuc.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once own t ev c hst ((nbe.Head.Proj n idx obj, sp, v, whnf), en))
+  intro calls ih q out rest run legal ready
+  rw [show members Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index = Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.member from member_eq% Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index] at run
+  unfold Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.member at run
+
+  have fixed := ready.2
+  have kept := WorkerKept.refl en
+  rcases out with ⟨result, final⟩
+  worker_frame_child (exact ⟨fun t ht h => ⟨trivial, kept.1 t ht h⟩,
+    fun ctx ht hk _ h => ⟨trivial, kept.2.1 ctx ht hk h⟩, fun k h => ⟨trivial, kept.2.2.trans h⟩⟩)
+  obtain ⟨same, _, run⟩ := bind_lift_ok run
+  obtain ⟨s, branch, tail⟩ := bind_lift_ok run
+  have paths : s = .inl next ∨ s = .inr (.Ok none, next) := by
+    cases same with
+    | false => exact .inl (Result.ok_injective branch).symm
+    | true =>
+      rw [ite_eq_left rfl] at branch
+      iterate 3 obtain ⟨_, _, branch⟩ := bind_eq_ok branch
+      split at branch <;> cases Result.ok_injective branch <;> simp
+  rcases paths with rfl | rfl
+  · obtain ⟨⟨r₂, next₂⟩, last, call, tail⟩ := bind_call_ok tail
+    have step := ih _ _ _ _ _ call
+    have post := step.2 legal ⟨fixed, trivial, trivial, trivial⟩
+    suffices back : WorkerKept next₂ final by
+      exact ⟨fun t ht h => ⟨by cases result <;> first | exact trivial | exact fun _ _ => trivial,
+          back.1 t ht (post.2.1 t ht (kept.1 t ht h)).2⟩,
+        fun ctx ht hk hh h => ⟨by cases result <;> first | exact trivial | exact fun _ _ => trivial,
+          back.2.1 ctx ht hk (post.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h) hh).2⟩,
+        fun k h => ⟨trivial, back.2.2.trans (post.2.2.2 k (kept.2.2.trans h)).2⟩⟩
+    cases r₂
+    case Err =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok tail).1
+      exact .refl _
+    obtain ⟨_, cut⟩ := step.1
+    obtain ⟨s₂, branch₂, tail₂⟩ := bind_lift_ok tail
+    have paths₂ : s₂ = .inl next₂ ∨ s₂ = .inr (.Ok none, next₂) := by
+      split at branch₂
+      · obtain ⟨_, _, branch₂⟩ := bind_eq_ok branch₂
+        split at branch₂ <;> cases Result.ok_injective branch₂ <;> simp
+      · exact .inl (Result.ok_injective branch₂).symm
+    rcases paths₂ with rfl | rfl
+    · obtain ⟨⟨r₃, next₃⟩, stop, applyRun, tail₂⟩ := bind_call_ok tail₂
+      have lastPost := (ih _ _ _ _ _ applyRun).2 (allReplies_suffix (cut ▸ legal)) ⟨post.1.2, trivial, trivial⟩
+      have back : WorkerKept next₂ next₃ :=
+        ⟨fun t ht h => (lastPost.2.1 t ht h).2, fun ctx ht hk h => (lastPost.2.2.1 ctx ht hk h).2,
+          (lastPost.2.2.2 _ rfl).2⟩
+      have ret := (MBody.evalWith_lift_ok tail₂).1
+      cases r₃
+      case Ok => iterate 2 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+                 cases Result.ok_injective ret
+                 exact back
+      cases Result.ok_injective ret
+      exact back
+    · cases Result.ok_injective (MBody.evalWith_lift_ok tail₂).1
+      exact .refl _
+  · cases Result.ok_injective (MBody.evalWith_lift_ok tail).1
+    exact ⟨fun t ht h => ⟨fun _ _ => trivial, kept.1 t ht h⟩,
+      fun ctx ht hk _ h => ⟨fun _ _ => trivial, kept.2.1 ctx ht hk h⟩,
+      fun k h => ⟨trivial, kept.2.2.trans h⟩⟩
+
+private theorem worker_step_const (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (n : U32) (ls : nbe.List) (cls : nbe.Class) (sp : U32) (v : nbe.V) (whnf : Bool) (en : nbe.Engine) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index ((nbe.Head.Const n ls cls, sp, v, whnf), en))
+      (members Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index ((nbe.Head.Const n ls cls, sp, v, whnf), en)) := by
+  apply worker_step (ArbL014.Teuc.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once own t ev c hst ((nbe.Head.Const n ls cls, sp, v, whnf), en))
+  intro calls ih q out rest run legal ready
+  rw [show members Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index = Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.member from member_eq% Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index] at run
+  unfold Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.member at run
+
+  have fixed := ready.2
+  rcases out with ⟨result, final⟩
+  cases cls
+  case Definition | Recursor | QuotLift | QuotInd =>
+    have post := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal
+        (by repeat' first | exact fixed | exact trivial | constructor)
+    exact ⟨fun t ht h => post.2.1 t ht h, fun ctx ht hk hh h => by
+          first | exact post.2.2.1 ctx ht hk h | exact post.2.2.1 ctx ht hk h hh,
+        fun k h => post.2.2.2 k h⟩
+  all_goals
+      cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+      exact ⟨fun _ _ h => ⟨fun _ _ => trivial, h⟩, fun _ _ _ _ h => ⟨fun _ _ => trivial, h⟩,
+        fun _ h => ⟨trivial, h⟩⟩
+
+private theorem Worker.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index x)
+      (members Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index x) := by
+  rcases x with ⟨⟨head, sp, v, whnf⟩, en⟩
+  cases head with
+  | Proj n idx obj => exact worker_step_proj own t ev c hst n idx obj sp v whnf en
+  | Const n ls cls => exact worker_step_const own t ev c hst n ls cls sp v whnf en
+  | Var a b =>
+    apply worker_step (ArbL014.Teuc.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once own t ev c hst _)
+    intro calls ih q out rest run legal ready
+    rw [show members Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index = Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.member from member_eq% Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index] at run
+    unfold Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.member at run
+
+    rcases out with ⟨result, final⟩
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun _ _ h => ⟨fun _ _ => trivial, h⟩, fun _ _ _ _ h => ⟨fun _ _ => trivial, h⟩,
+      fun _ h => ⟨trivial, h⟩⟩
+  | Local a =>
+    apply worker_step (ArbL014.Teuc.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once own t ev c hst _)
+    intro calls ih q out rest run legal ready
+    rw [show members Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index = Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.member from member_eq% Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index] at run
+    unfold Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.member at run
+
+    have fixed := ready.2
+    have kept := WorkerKept.refl en
+    rcases out with ⟨result, final⟩
+    suffices frame : WorkerKept en final by
+      exact ⟨fun t ht h => ⟨by cases result <;> first | exact trivial | exact fun _ _ => trivial, frame.1 t ht h⟩,
+        fun ctx ht hk _ h => ⟨by cases result <;> first | exact trivial | exact fun _ _ => trivial, frame.2.1 ctx ht hk h⟩,
+        fun k h => ⟨trivial, frame.2.2.trans h⟩⟩
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨li, _, run⟩ := bind_lift_ok run
+    cases h : li.value with
+    | none =>
+      dsimp only at run
+      rw [h] at run
+      cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+      exact kept
+    | some expr =>
+      dsimp only at run
+      rw [h] at run
+      worker_frame_child (exact kept)
+      obtain ⟨⟨_, _⟩, _, call, run⟩ := bind_call_ok run
+      have post := (ih _ _ _ _ _ call).2 legal ⟨fixed, trivial, trivial⟩
+      obtain ⟨_, _, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
+      cases Result.ok_injective ret
+      exact kept.trans ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+        (post.2.2.2 _ rfl).2⟩
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -4875,6 +5012,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.step.index
   · subst i
     exact Worker.Engine.step own t e c hst x
+  by_cases member : i = Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index
+  · subst i
+    exact Worker.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
