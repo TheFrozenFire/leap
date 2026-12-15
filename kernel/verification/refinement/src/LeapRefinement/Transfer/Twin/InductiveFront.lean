@@ -1088,4 +1088,30 @@ theorem
   rw [bind_ok]
   exact (body_lift_ok h).1
 
+
+/-- `check_ctor`'s formatting closure (`inductive.rs:1602-1604`): the captured environment's names arena holds the
+inductive's name at the closure's captured index; the rest is pure formatting. -/
+theorem inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticString.call_once_src
+    {c : inductive.check_ctor.closure_1} {u : error_ast.Error error.Diagnostic}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : String}
+    (hw : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord c.1.names.base)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticString.call_once
+        c u).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticString.call_once
+        c u).entry q = ok (r, rest)) :
+    inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticString.call_once c u = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticString.call_once.eq_body] at h
+  unfold inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticString.call_once
+  obtain ⟨a, ha, h⟩ := body_bind_lift_ok h
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  obtain ⟨args, mid, hr, h⟩ := body_bind_ok h
+  have hr' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord a i = ok args :=
+    arena_index_transfer .ArcStr hw hq hr
+  obtain ⟨p0, hp0⟩ := body_prefix _ _ hr
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hp0 ▸ hq)
+  rw [ha, hi, bind_ok, hr', bind_ok]
+  exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
