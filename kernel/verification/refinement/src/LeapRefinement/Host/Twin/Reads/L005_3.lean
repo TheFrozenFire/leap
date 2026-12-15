@@ -15,7 +15,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each twin core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.Input.literal_dependencies
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.Input.live_known
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.Input.new
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.Input.pooled_store
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.Input.release_checking_memory_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.Input.stage_store
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.Input.string_literal_support.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.artifact.arena.Encoder.term_key
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.artifact.arena.Encoder.write_term_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.artifact.arena.read_tables
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.artifact.decls.valid_universes
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.artifact.decls.validate_rules_loop
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L005_3

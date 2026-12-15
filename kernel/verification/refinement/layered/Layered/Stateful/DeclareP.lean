@@ -1,3 +1,4 @@
+import Model.ProofParts
 import Layered.Stateful.Declare
 import LeapRefinement.Host.Twin.Program
 import LeapRefinement.Host.PureRun
@@ -78,7 +79,9 @@ private theorem declare_visibility_errP {names : alloc.vec.Vec U32} {s : parse.I
     obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok run
     cases Result.ok_injective eq
 
-private theorem declare_closure_runP
+open scoped Model.ProofParts
+
+start_proof declare_closure_runP
     {s : parse.Input} {raw : declaration.Declaration} {fresh : Bool} {names : alloc.vec.Vec U32}
     {q rest : Cursor pureSignature} {answer : DeclareResult} {out : declaration.Input.declare.closure_1}
     (h : (declareClosure (fresh, names, s, raw) ()).eval
@@ -94,25 +97,27 @@ private theorem declare_closure_runP
     obtain ⟨eq, _⟩ := body_lift_ok finish
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective eq)
     exact .inr ⟨[], q, rfl, bodyAt_of inner⟩
-  · replace h := (body_dite_neg freshNow).symm.trans h
-    obtain ⟨visibility, mid, screening, h⟩ := body_bind_ok h
-    cases visibility with
-    | inl refusal =>
-      obtain ⟨err, rfl⟩ := declare_visibility_errP screening
-      obtain ⟨eq, _⟩ := body_lift_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective eq)
-      exact .inl ⟨err, rfl, rfl⟩
-    | inr _ =>
-      obtain ⟨⟨r, inp⟩, _, inner, finish⟩ := body_bind_ok h
-      obtain ⟨eq, _⟩ := body_lift_ok finish
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective eq)
-      obtain ⟨pre, hpre⟩ := body_prefix _ _ screening
-      exact .inr ⟨pre, mid, hpre, bodyAt_of inner⟩
+
+finish_proof declare_closure_runP := by
+  replace h := (body_dite_neg freshNow).symm.trans h
+  obtain ⟨visibility, mid, screening, h⟩ := body_bind_ok h
+  cases visibility with
+  | inl refusal =>
+    obtain ⟨err, rfl⟩ := declare_visibility_errP screening
+    obtain ⟨eq, _⟩ := body_lift_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective eq)
+    exact .inl ⟨err, rfl, rfl⟩
+  | inr _ =>
+    obtain ⟨⟨r, inp⟩, _, inner, finish⟩ := body_bind_ok h
+    obtain ⟨eq, _⟩ := body_lift_ok finish
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective eq)
+    obtain ⟨pre, hpre⟩ := body_prefix _ _ screening
+    exact .inr ⟨pre, mid, hpre, bodyAt_of inner⟩
 
 private noncomputable abbrev declareAndThen :=
   Twin.Body.Kernel.core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1
 
-private theorem declare_dispatch_runP
+theorem declare_dispatch_runP
     {s : parse.Input} {raw : declaration.Declaration} {fresh : Bool} {names : alloc.vec.Vec U32}
     {q rest : Cursor pureSignature} {screen answer : DeclareResult} {out : declaration.Input.declare.closure_1}
     (h : (declareAndThen screen (fresh, names, s, raw)).eval
@@ -188,7 +193,7 @@ theorem declare_wrapperP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr 
     | Ok u =>
       cases Result.ok_injective eq
       replace finish := (body_dite_pos (show (true : Bool) = true from rfl)).symm.trans finish
-      by_cases fresh : ¬ taken = true
+      by_cases fresh : (!taken) = true
       · replace finish := (body_dite_pos fresh).symm.trans finish
         obtain ⟨_, eq, finish⟩ := body_bind_lift_ok finish
         rw [noModule] at eq

@@ -1,3 +1,4 @@
+import Model.ProofParts
 import Layered.Stateful.EvalPollSim
 import Layered.Stateful.DeclareNodeP
 import Layered.Stateful.CallFrames
@@ -13,6 +14,7 @@ namespace Layered.Stateful.EvalPollSim
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
 open Leap.Refinement.Terms Leap.Host.Accessors Leap.Host.Transfer Layered.Stateful Layered.Check
+open scoped Model.ProofParts
 
 /-- Flat-base well-formedness on the two mutable hint interners of `scope_backend.TermHints`. -/
 structure HintBasesFlatOK (th : scope_backend.TermHints) : Prop where
@@ -106,131 +108,6 @@ private theorem HintBasesFlatOK.of_eq {th th' : scope_backend.TermHints}
     (h2 : th'.previous.base.flat = th.previous.base.flat)
     (hb : HintBasesFlatOK th) : HintBasesFlatOK th' :=
   ⟨fun fm hf => hb.heads fm (h1 ▸ hf), fun fm hf => hb.previous fm (h2 ▸ hf)⟩
-
-private theorem record_free_bound_hints_eq {s out : scope_backend.Storage} {index free : U32}
-    (call : s.record_free_bound index free = Result.ok out) : out.hints = s.hints := by
-  unfold scope_backend.Storage.record_free_bound at call
-  wind_using call []
-  all_goals
-    first
-    | (cases Result.ok_injective call; rfl)
-    | (unfold scope_backend.Storage.record_free_bound_grow at call
-       unwind call
-       all_goals (cases Result.ok_injective call; rfl))
-
-set_option maxHeartbeats 4500000 in
--- Unwinding all inline push paths.
-private theorem push_binary_inline_hints_eq {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
-    {binder : Bool} {a b : U32} {out : Option (Option U32) × scope_backend.Storage}
-    (call : s.push_binary_inline kind binder a b = Result.ok out) :
-    out.2.hints = s.hints ∧ (out.1 = none → out.2 = s) := by
-  obtain ⟨value, out⟩ := out
-  dsimp only
-  unfold scope_backend.Storage.push_binary_inline at call
-  wind_using call [record_free_bound_hints_eq]
-  all_goals
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
-    first
-    | exact ⟨rfl, fun _ => rfl⟩
-    | exact ⟨by assumption, fun h => by cases h⟩
-    | exact ⟨rfl, fun h => by cases h⟩
-
-private theorem push_binary_inline_hints_eq' {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
-    {binder : Bool} {a b : U32} {out : Option (Option U32) × scope_backend.Storage}
-    (call : s.push_binary_inline kind binder a b = Result.ok out) :
-    out.2.hints = s.hints :=
-  (push_binary_inline_hints_eq call).1
-
-set_option maxHeartbeats 4000000 in
--- Unwinding all inline push paths.
-private theorem try_push_inline_hints_eq {s : scope_backend.Storage} {node : expr_ast.Node}
-    {leaf : Bool} {r : Option (Option U32) × scope_backend.Storage}
-    (h : s.try_push_inline node leaf = Result.ok r) : r.2.hints = s.hints := by
-  obtain ⟨val, s'⟩ := r
-  dsimp only
-  unfold scope_backend.Storage.try_push_inline at h
-  wind_using h [record_free_bound_hints_eq, push_binary_inline_hints_eq']
-  all_goals
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    first | rfl | assumption
-
-private theorem pack_and_push_loop_hints_eq {mt : scope_backend.Meta} {index : U32}
-    {kind : scope_backend.PackedKind} {a b : U32} {pe : Option (Array U32 2#usize)}
-    {pnat : Option (alloc.sync.Arc num_bigint.biguint.BigUint)} {pstr : Option (alloc.sync.Arc String)}
-    {rng : U16} {u : U32} {pw : Option U64} {us : expr_ast.universe_args.UniverseArgs}
-    {sl : Slice U32} {i1 : U16} :
-    ∀ (k : Nat) (s s' : scope_backend.Storage) (i : Usize), sl.val.length - i.val = k →
-      scope_backend.Storage.pack_and_push_loop s mt index kind a b pe pnat pstr rng u pw us sl i i1 =
-        Result.ok s' → s'.hints = s.hints
-  | 0, s, s', i, hk, h => by
-    unfold scope_backend.Storage.pack_and_push_loop at h
-    have hn : ¬ i < Slice.len sl := by simp [Slice.len]; scalar_tac
-    simp only [hn, ↓reduceIte] at h
-    cases Result.ok_injective h; rfl
-  | k + 1, s, s', i, hk, h => by
-    unfold scope_backend.Storage.pack_and_push_loop at h
-    have hlt : i < Slice.len sl := by simp [Slice.len]; scalar_tac
-    simp only [hlt, ↓reduceIte, lift, bind_ok] at h
-    obtain ⟨x, _, h⟩ := bind_eq_ok h
-    obtain ⟨a1, _, h⟩ := bind_eq_ok h
-    have hi1 : (Usize.wrapping_add i 1#usize).val = i.val + 1 := by
-      have : i.val + 1 ≤ Usize.max := by have := sl.property; simp [Slice.len] at hlt; scalar_tac
-      exact Leap.Refinement.Models.usize_wrapping_add_val i 1#usize (by simpa using this)
-    exact pack_and_push_loop_hints_eq k { s with level_args := a1 } s' _ (by rw [hi1]; omega) h
-
-private theorem pack_and_push_loop_hints_eq' {s s' : scope_backend.Storage} {mt : scope_backend.Meta}
-    {index : U32} {kind : scope_backend.PackedKind} {a b : U32} {pe : Option (Array U32 2#usize)}
-    {pnat : Option (alloc.sync.Arc num_bigint.biguint.BigUint)} {pstr : Option (alloc.sync.Arc String)}
-    {rng : U16} {u : U32} {pw : Option U64} {us : expr_ast.universe_args.UniverseArgs}
-    {sl : Slice U32} {i : Usize} {i1 : U16}
-    (h : scope_backend.Storage.pack_and_push_loop s mt index kind a b pe pnat pstr rng u pw us sl i i1 =
-      Result.ok s') : s'.hints = s.hints :=
-  pack_and_push_loop_hints_eq _ s s' i rfl h
-
-set_option maxHeartbeats 4000000 in
--- Unwinding slow node packing paths.
-private theorem pack_and_push_hints_eq {s : scope_backend.Storage} {node : expr_ast.Node}
-    {mt : scope_backend.Meta} {r : Option U32 × scope_backend.Storage}
-    (h : s.pack_and_push node mt = Result.ok r) : r.2.hints = s.hints := by
-  obtain ⟨val, s'⟩ := r
-  dsimp only
-  unfold scope_backend.Storage.pack_and_push at h
-  wind_using h [record_free_bound_hints_eq, pack_and_push_loop_hints_eq']
-  all_goals
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    first | rfl | assumption
-
-private theorem push_node_slow_hints_eq {s : scope_backend.Storage} {node : expr_ast.Node}
-    {leaf : Bool} {r : Option U32 × scope_backend.Storage}
-    (h : s.push_node_slow node leaf = Result.ok r) : r.2.hints = s.hints := by
-  unfold scope_backend.Storage.push_node_slow at h
-  wind_using h [pack_and_push_hints_eq]
-  all_goals first | exact pack_and_push_hints_eq h | (cases Result.ok_injective h; rfl)
-
-private theorem free_variable_hints_eq {s s' : scope_backend.Storage} {var : U32}
-    {o : Option U32} (h : s.free_variable var = Result.ok (o, s')) : s'.hints = s.hints := by
-  unfold scope_backend.Storage.free_variable at h
-  wind_using h [record_free_bound_hints_eq]
-  all_goals
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    first | rfl | assumption
-
-private theorem sourceBind {A B : Type} {step : Result A} {next : A → Result B} {a : A} {b : B}
-    (hStep : step = Result.ok a) (hNext : next a = Result.ok b) :
-    Aeneas.Std.bind step next = Result.ok b := by
-  rw [hStep, bind_ok]; exact hNext
-
-private theorem bind_nested_ok {A B C : Type} {step : Result A} {a : A}
-    {first : A → Result B} {second : B → Result C} (source : step = Result.ok a) :
-    Aeneas.Std.bind (Aeneas.Std.bind step first) second = Aeneas.Std.bind (first a) second := by
-  rw [source, bind_ok]
-
-private theorem bind_nested3_ok {A B C D : Type} {step : Result A} {a : A}
-    {first : A → Result B} {second : B → Result C} {third : C → Result D}
-    (source : step = Result.ok a) :
-    Aeneas.Std.bind (Aeneas.Std.bind (Aeneas.Std.bind step first) second) third =
-      Aeneas.Std.bind (Aeneas.Std.bind (first a) second) third := by
-  rw [source, bind_ok]
 
 private theorem bind_ok_and {A B : Type} {P : Prop} {m : Result A} {k : A → Result B}
     {a : A} {b : B} (hm : m = Result.ok a) (hk : k a = Result.ok b ∧ P) :
@@ -391,9 +268,150 @@ local macro "prepareNodeLookupFlat" : tactic => `(tactic| (
     exact ⟨finish, by cases Result.ok_injective finish; rw [hp]; exact bases⟩
 ))
 
-set_option maxHeartbeats 10000000 in
--- Expression-kind dispatch with shared write path.
-set_option pp.maxSteps 800 in
+private noncomputable def storageNodePhase (node : expr_ast.Node) (leaf : Bool)
+    (result : Option (Option U32) × scope_backend.Storage) :
+    Body pureSignature (Sum (scope_backend.Storage × U32) (Option U32 × scope_backend.Storage)) :=
+    Option.casesOn result.1
+      ((Twin.Body.Kernel.scope_backend.Storage.push_node_slow result.2 node leaf).bind fun result =>
+        Body.lift (let (found, out) := result
+          match found with
+          | some index => .ok (.inl (out, index))
+          | none => .ok (.inr (none, out))))
+      (fun resultValue => Body.lift (match resultValue with
+        | some index => .ok (.inl (result.2, index))
+        | none => .ok (.inr (none, result.2))))
+
+private noncomputable def storageNodeWithHints (s : scope_backend.Storage) (node : expr_ast.Node) (leaf : Bool) :
+    Body pureSignature (Option U32 × scope_backend.Storage) :=
+  (Body.lift (verified_arena.Arena.len s.packed)).bind fun len =>
+    (Body.lift (verified_node_eq.children_before node len)).bind fun valid =>
+      if _ : valid = true then
+        (Body.lift (verified_node_eq.fingerprint node)).bind fun hash =>
+          ((Body.lift (if s.base_len = 0#usize then .ok true
+            else verified_node_eq.children_before node s.base_len)).bind fun includeBase =>
+              (Twin.Body.Kernel.scope_backend.Storage.find_hinted s hash includeBase node leaf).bind fun hit =>
+                Body.lift (match hit with
+                  | none => .ok (Sum.inl ())
+                  | some _ => .ok (Sum.inr (hit, s)))).bind fun lookup =>
+            Sum.casesOn lookup (fun _ => (Twin.Body.Kernel.scope_backend.Storage.try_push_inline s node leaf).bind fun result =>
+              (storageNodePhase node leaf result).bind fun phase =>
+              Sum.casesOn phase
+                (fun pair => (Body.lift (lift (UScalar.cast .U32 hash))).bind fun key =>
+                  (Twin.Body.Kernel.scope_backend.TermHints.insert pair.1.hints key pair.2).bind fun hints =>
+                    Body.lift (.ok (some pair.2, { pair.1 with hints })))
+                (fun out => Body.lift (.ok out)))
+              (fun out => Body.lift (.ok out))
+      else Body.lift (.ok (none, s))
+
+private noncomputable def storageNodeSourceWithHints (s : scope_backend.Storage) (node : expr_ast.Node) (leaf : Bool) :
+    Result (Option U32 × scope_backend.Storage) := do
+  let len ← verified_arena.Arena.len s.packed
+  let valid ← verified_node_eq.children_before node len
+  if valid then
+    let hash ← verified_node_eq.fingerprint node
+    let lookup : Sum Unit (Option U32 × scope_backend.Storage) ← do
+      let includeBase ← if s.base_len = 0#usize then .ok true
+        else verified_node_eq.children_before node s.base_len
+      let hit ← s.find_hinted hash includeBase node leaf
+      match hit with
+      | none => .ok (Sum.inl ())
+      | some _ => .ok (Sum.inr (hit, s))
+    match lookup with
+    | .inl _ =>
+      let (inlineResult, sc) ← s.try_push_inline node leaf
+      let phase : Sum (scope_backend.Storage × U32) (Option U32 × scope_backend.Storage) ← match inlineResult with
+        | none => do
+          let (found, out) ← sc.push_node_slow node leaf
+          match found with
+          | some index => .ok (Sum.inl (out, index))
+          | none => .ok (Sum.inr (none, out))
+        | some found =>
+          match found with
+          | some index => .ok (Sum.inl (sc, index))
+          | none => .ok (Sum.inr (none, sc))
+      match phase with
+      | .inl entry =>
+        let sc := entry.1
+        let index := entry.2
+        let key ← lift (UScalar.cast .U32 hash)
+        let hints ← sc.hints.insert key index
+        .ok (some index, { sc with hints })
+      | .inr out => .ok out
+    | .inr out => .ok out
+  else .ok (none, s)
+
+private theorem storageNodeWithHints_flat_src
+    {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
+    {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32 × scope_backend.Storage}
+    (wf : TermStoreWF s) (bases : HintBasesFlatOK s.hints)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (storageNodeWithHints s node leaf).eval (storageNodeWithHints s node leaf).entry q = Result.ok (out, rest)) :
+    storageNodeSourceWithHints s node leaf = Result.ok out ∧ HintBasesFlatOK out.2.hints := by
+  unfold storageNodeWithHints at run
+  unfold storageNodeSourceWithHints
+  prepareNodeLookupFlat
+  unfold storageNodePhase at run
+  dsimp only at run ⊢
+  obtain ⟨⟨inlineResult, sc⟩, midInline, pushInline, run⟩ := body_bind_ok run
+  have inlineSource := scope_backend.Storage.try_push_inline_src
+    wf.packed wf.wide_masks wf.free_bounds legal pushInline
+  rw [inlineSource, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨_, preInline⟩ := body_prefix _ _ pushInline
+  replace legal := allReplies_suffix (preInline ▸ legal)
+  obtain ⟨phase, midPhase, push, run⟩ := body_bind_ok run
+  cases inlineResult with
+  | none =>
+    have same : sc = s := Layered.Terms.try_push_inline_spec wf inlineSource
+    subst sc
+    dsimp only at push ⊢
+    obtain ⟨⟨result, sc⟩, midSlow, pushSlow, push⟩ := body_bind_ok push
+    have slowSource := scope_backend.Storage.push_node_slow_src wf.packed wf.free_bounds wf.wide_masks legal pushSlow
+    simp only [Aeneas.Std.bind_assoc]
+    rw [slowSource, bind_ok]
+    obtain ⟨_, prePhase⟩ := body_prefix _ _ pushSlow
+    replace legal := allReplies_suffix (prePhase ▸ legal)
+    have slowHints : HintBasesFlatOK sc.hints := (Layered.Terms.push_node_slow_hints slowSource).1.symm ▸ bases
+    cases result
+    all_goals
+      simp only [Aeneas.Std.uncurry_apply_pair] at push ⊢
+      obtain ⟨resultEq, rfl⟩ := body_lift_ok push
+      have phaseEq := (Result.ok_injective resultEq).symm
+      subst phase
+      simp only [bind_ok]
+    · have finish := (body_lift_ok run).1
+      exact ⟨finish, by cases Result.ok_injective finish; exact slowHints⟩
+    · nodeInsertFlat slowHints
+  | some res =>
+    dsimp only at push ⊢
+    have inlineHints : HintBasesFlatOK sc.hints := (Layered.Terms.try_push_inline_hints inlineSource).1.symm ▸ bases
+    cases res
+    all_goals
+      obtain ⟨resultEq, rfl⟩ := body_lift_ok push
+      have phaseEq := (Result.ok_injective resultEq).symm
+      subst phase
+      simp only [bind_ok]
+    · have finish := (body_lift_ok run).1
+      exact ⟨finish, by cases Result.ok_injective finish; exact inlineHints⟩
+    · nodeInsertFlat inlineHints
+
+private theorem storageNodeWithHints_body (s : scope_backend.Storage) (node : expr_ast.Node) (leaf : Bool) :
+    Twin.Body.Kernel.scope_backend.Storage.node s node leaf true =
+      (match node with
+        | .Free var => Twin.Body.Kernel.scope_backend.Storage.free_variable s var
+        | _ => storageNodeWithHints s node leaf) := by
+  rw [Twin.Body.Kernel.scope_backend.Storage.node.eq_body]
+  cases node <;> rfl
+
+private theorem storageNodeWithHints_source (s : scope_backend.Storage) (node : expr_ast.Node) (leaf : Bool) :
+    s.node node leaf true =
+      (match node with
+        | .Free var => s.free_variable var
+        | _ => storageNodeSourceWithHints s node leaf) := by
+  rw [scope_backend.Storage.node.eq_def]
+  cases node <;> rfl
+
+-- Replay the shared write path for every constructor except `Free`.
 private theorem storage_node_flat_src_aux
     {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32 × scope_backend.Storage}
@@ -402,58 +420,13 @@ private theorem storage_node_flat_src_aux
     (run : (Twin.Body.Kernel.scope_backend.Storage.node s node leaf true).eval
       (Twin.Body.Kernel.scope_backend.Storage.node s node leaf true).entry q = Result.ok (out, rest)) :
     s.node node leaf true = Result.ok out ∧ HintBasesFlatOK out.2.hints := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.node.eq_body] at run
-  rw [scope_backend.Storage.node.eq_def]
+  rw [storageNodeWithHints_body] at run
+  rw [storageNodeWithHints_source]
   cases node
   case Free _ =>
     have hf := scope_backend.Storage.free_variable_src wf.packed legal run
-    exact ⟨hf, (free_variable_hints_eq hf).symm ▸ bases⟩
-  all_goals dsimp only [↓reduceIte, ↓reduceDIte] at run ⊢
-  all_goals prepareNodeLookupFlat
-  all_goals
-    dsimp only at run ⊢
-    obtain ⟨⟨inlineResult, sc⟩, midInline, pushInline, run⟩ := body_bind_ok run
-    have inlineSource := scope_backend.Storage.try_push_inline_src
-      wf.packed wf.wide_masks wf.free_bounds legal pushInline
-    rw [inlineSource, bind_ok]
-    simp only [Aeneas.Std.uncurry_apply_pair]
-    obtain ⟨_, preInline⟩ := body_prefix _ _ pushInline
-    replace legal := allReplies_suffix (preInline ▸ legal)
-    obtain ⟨phase, midPhase, push, run⟩ := body_bind_ok run
-    cases inlineResult with
-    | none =>
-      have same : sc = s := Layered.Terms.try_push_inline_spec wf inlineSource
-      subst sc
-      dsimp only at push ⊢
-      obtain ⟨⟨result, sc⟩, midSlow, pushSlow, push⟩ := body_bind_ok push
-      have slowSource := scope_backend.Storage.push_node_slow_src wf.packed wf.free_bounds wf.wide_masks legal pushSlow
-      simp only [Aeneas.Std.bind_assoc]
-      rw [slowSource, bind_ok]
-      obtain ⟨_, prePhase⟩ := body_prefix _ _ pushSlow
-      replace legal := allReplies_suffix (prePhase ▸ legal)
-      have slowHints : HintBasesFlatOK sc.hints := (push_node_slow_hints_eq slowSource).symm ▸ bases
-      cases result
-      all_goals
-        simp only [Aeneas.Std.uncurry_apply_pair] at push ⊢
-        obtain ⟨resultEq, rfl⟩ := body_lift_ok push
-        have phaseEq := (Result.ok_injective resultEq).symm
-        subst phase
-        simp only [bind_ok, ite_true, Aeneas.Std.uncurry_apply_pair]
-      · have finish := (body_lift_ok run).1
-        exact ⟨finish, by cases Result.ok_injective finish; exact slowHints⟩
-      · nodeInsertFlat slowHints
-    | some res =>
-      dsimp only at push ⊢
-      have inlineHints : HintBasesFlatOK sc.hints := (try_push_inline_hints_eq inlineSource).symm ▸ bases
-      cases res
-      all_goals
-        obtain ⟨resultEq, rfl⟩ := body_lift_ok push
-        have phaseEq := (Result.ok_injective resultEq).symm
-        subst phase
-        simp only [bind_ok, ite_true, Aeneas.Std.uncurry_apply_pair]
-      · have finish := (body_lift_ok run).1
-        exact ⟨finish, by cases Result.ok_injective finish; exact inlineHints⟩
-      · nodeInsertFlat inlineHints
+    exact ⟨hf, (Layered.Terms.free_variable_hints hf).1.symm ▸ bases⟩
+  all_goals exact storageNodeWithHints_flat_src wf bases legal run
 
 private theorem storage_node_flat_src
     {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
@@ -603,7 +576,10 @@ private theorem intern_bound_loop0_loop0_same (s : scope_backend.Storage) (i : U
   wind_using h []
   all_goals first
     | exact ih _ _ h id s' heq
-    | (subst heq; cases Result.ok_injective h; try rfl)
+    | (subst heq
+       first
+       | (solve | cases Result.ok_injective h)
+       | (cases Result.ok_injective h; rfl))
 
 private theorem intern_binary_loop0_loop0_same (s : scope_backend.Storage)
     (kind : scope_backend.PackedKind) (binder : Bool) (tw : U64) (a b : U32) (len : Usize)
@@ -616,9 +592,11 @@ private theorem intern_binary_loop0_loop0_same (s : scope_backend.Storage)
   wind_using h []
   all_goals first
     | exact ih _ _ h id s' heq
-    | (subst heq; cases Result.ok_injective h; try rfl)
+    | (subst heq
+       first
+       | (solve | cases Result.ok_injective h)
+       | (cases Result.ok_injective h; rfl))
 
-set_option maxHeartbeats 3200000 in
 -- Replay covers candidate scans and all three bound-node write paths.
 private theorem intern_bound_loop_flat_src {s : scope_backend.Storage} {next : Option U32}
     {i tag : U32} {hash : U64} {out : Option U32 × scope_backend.Storage}
@@ -801,7 +779,7 @@ private theorem intern_bound_loop_flat_src {s : scope_backend.Storage} {next : O
               simp only [Aeneas.Std.uncurry_apply_pair]
               obtain ⟨_, pre⟩ := body_prefix _ _ slow
               replace legal := allReplies_suffix (pre ▸ legal)
-              have slowHints : HintBasesFlatOK storage.hints := (push_node_slow_hints_eq source).symm ▸ bases
+              have slowHints : HintBasesFlatOK storage.hints := (Layered.Terms.push_node_slow_hints source).1.symm ▸ bases
               cases idx with
               | none =>
                 have finish := (MBody.evalWith_lift_ok run).1
@@ -858,7 +836,6 @@ private def binaryOutHints : BinaryScanOut → scope_backend.TermHints
   | .inl (_, s) => s.hints
   | .inr (_, s) => s.hints
 
-set_option maxHeartbeats 3500000 in
 -- Replay covers packed candidate scan and inline/slow binary writes.
 private theorem intern_binary_loop_flat_src {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {word hash : U64} {a b tag : U32} {len : Usize} {inc : Bool} {next : Option U32}
@@ -898,12 +875,14 @@ private theorem intern_binary_loop_flat_src {s : scope_backend.Storage} {kind : 
     obtain ⟨_, pre⟩ := body_prefix _ _ read
     replace legal := allReplies_suffix (pre ▸ legal)
     obtain ⟨matched, cmp, work⟩ := bind_lift_ok work
-    rw [bind_nested_ok cmp]
+    rw [bind_bind_ok_of cmp]
     cases matched with
     | inr p =>
       have hp : p.2 = s := by
         wind_using cmp []
-        all_goals (cases Result.ok_injective cmp; try rfl)
+        all_goals first
+          | (solve | cases Result.ok_injective cmp)
+          | (cases Result.ok_injective cmp; rfl)
       dsimp only at work ⊢
       obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok work
       rw [eq, bind_ok]
@@ -978,7 +957,7 @@ private theorem intern_binary_loop_flat_src {s : scope_backend.Storage} {kind : 
         have source := scope_backend.Storage.push_binary_inline_src
           wf.packed wf.wide_masks wf.free_bounds legal pushed
         rw [source, bind_ok]
-        obtain ⟨keepHint, same⟩ := push_binary_inline_hints_eq source
+        have keepHint := (Layered.Terms.push_binary_inline_hints source).1
         obtain ⟨_, pre⟩ := body_prefix _ _ pushed
         replace legal := allReplies_suffix (pre ▸ legal)
         obtain ⟨stage, afterChoice, choose, work⟩ := MBody.evalWith_bind_ok work
@@ -1002,7 +981,7 @@ private theorem intern_binary_loop_flat_src {s : scope_backend.Storage} {kind : 
               refine ⟨source, (fun _ _ h => ?_), (fun _ _ h => by cases h), legal⟩
               cases h; exact keepHint.symm ▸ bases
           | none =>
-            have sameStorage : sc = s := same rfl
+            have sameStorage : sc = s := Layered.Terms.push_binary_inline_none source
             subst sc
             dsimp only at choose
             obtain ⟨_, nodeRun, choose⟩ := bind_lift_ok choose
@@ -1010,7 +989,7 @@ private theorem intern_binary_loop_flat_src {s : scope_backend.Storage} {kind : 
             have slowSource := scope_backend.Storage.push_node_slow_src wf.packed wf.free_bounds wf.wide_masks legal slow
             obtain ⟨_, pre⟩ := body_prefix _ _ slow
             replace legal := allReplies_suffix (pre ▸ legal)
-            have slowHints : HintBasesFlatOK storage.hints := (push_node_slow_hints_eq slowSource).symm ▸ bases
+            have slowHints : HintBasesFlatOK storage.hints := (Layered.Terms.push_node_slow_hints slowSource).1.symm ▸ bases
             cases found
             all_goals
               obtain ⟨source, rfl⟩ := MBody.evalWith_lift_ok choose
@@ -1022,7 +1001,7 @@ private theorem intern_binary_loop_flat_src {s : scope_backend.Storage} {kind : 
               · intro o0 storage' h; first | (cases h; exact slowHints) | cases h
         obtain ⟨sourceChoice, goodInl, goodInr, legal⟩ := advance
         simp only [Aeneas.Std.uncurry_apply_pair]
-        erw [bind_nested_ok sourceChoice]
+        erw [bind_bind_ok_of sourceChoice]
         obtain ⟨committed, _, commit, work⟩ := MBody.evalWith_bind_ok work
         cases stage with
         | inr out' =>
@@ -1030,7 +1009,7 @@ private theorem intern_binary_loop_flat_src {s : scope_backend.Storage} {kind : 
           have hst := goodInr o0 storage rfl
           dsimp only at commit ⊢
           obtain ⟨commitEq, rfl⟩ := MBody.evalWith_lift_ok commit
-          rw [bind_nested_ok commitEq]
+          rw [bind_bind_ok_of commitEq]
           cases Result.ok_injective commitEq
           dsimp only at work ⊢
           obtain ⟨phaseEq, rfl⟩ := MBody.evalWith_lift_ok work
@@ -1047,9 +1026,9 @@ private theorem intern_binary_loop_flat_src {s : scope_backend.Storage} {kind : 
           have hfl := termHints_insert_flat_eq sourceIns
           have hth' : HintBasesFlatOK th' := valid.of_eq hfl.1 hfl.2
           simp only [Aeneas.Std.uncurry_apply_pair]
-          rw [bind_nested3_ok sourceIns]
+          rw [bind_bind_bind_ok_of sourceIns]
           obtain ⟨commitEq, rfl⟩ := MBody.evalWith_lift_ok commit
-          rw [bind_nested_ok commitEq]
+          rw [bind_bind_ok_of commitEq]
           cases Result.ok_injective commitEq
           dsimp only at work ⊢
           obtain ⟨phaseEq, rfl⟩ := MBody.evalWith_lift_ok work
@@ -1225,10 +1204,81 @@ private theorem free_at_flat_src {s : scope_backend.Storage}
   obtain ⟨_, _, read, run⟩ := body_bind_ok run
   erw [arena_index_transfer .PackedNode wf.packed.base legal read, bind_ok]
   obtain ⟨_, pre⟩ := body_prefix _ _ read
-  exact scope_backend.Storage.free_from_packed_src wf.free_bounds.base (allReplies_suffix (pre ▸ legal)) run
+  exact FixedInputReplay.scope_backend.Storage.free_from_packed_src wf.free_bounds.base (allReplies_suffix (pre ▸ legal)) run
 
 private abbrev RangeMemoFlat :=
   std.collections.hash.map.HashMap (U32 × U32) U32 rustc_hash.FxBuildHasher alloc.alloc.Global
+
+private abbrev RangeArgs := term.Terms × U32 × (U32 × U32) × U32 × RangeMemoFlat
+private abbrev RangeOutput := U32 × term.Terms × RangeMemoFlat
+private abbrev RangeMember := MBody pureSignature Unit (fun _ => RangeArgs) (fun _ => RangeOutput) RangeOutput
+
+private def abstractRangeSpec (o : Option InputId) (_ : Unit) (args : RangeArgs)
+    (q : Cursor pureSignature) (out : RangeOutput) (rest : Cursor pureSignature) : Prop :=
+  (∃ used, q = used ++ rest) ∧
+    (TermsFlatWF args.1 → AllReplies (LegalReply pureClosures o) q →
+      term.Terms.abstract_range.go args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2 = Result.ok out ∧
+        TermsFlatWF out.2.1 ∧ out.2.1.u = args.1.u ∧ TermsPrefix args.1 out.2.1)
+
+open Lean Meta Elab Term in
+local elab "abstract_range_node% " mode:ident t:term:max e:term:max lo:term:max hi:term:max
+    depth:term:max cache:term:max node:term:max : term => do
+  let t ← elabTermEnsuringType t (mkConst ``term.Terms)
+  let e ← elabTermEnsuringType e (mkConst ``U32)
+  let lo ← elabTermEnsuringType lo (mkConst ``U32)
+  let hi ← elabTermEnsuringType hi (mkConst ``U32)
+  let depth ← elabTermEnsuringType depth (mkConst ``U32)
+  let cache ← elabTermEnsuringType cache (mkConst ``RangeMemoFlat)
+  let node ← elabTermEnsuringType node (mkConst ``scope_backend.NodeView)
+  let bounds ← mkAppM ``Prod.mk #[lo, hi]
+  let scope := mkApp (mkConst ``term.Terms.scope) t
+  unless mode.getId == `twin || mode.getId == `source do
+    throwErrorAt mode "expected twin or source"
+  let twin := mode.getId == `twin
+  let eqName := if twin then ``Twin.Body.Kernel.term.Terms.abstract_range.go.eq_body
+    else ``term.Terms.abstract_range.go.eq_def
+  let eqTerm := mkAppN (mkConst eqName) #[t, e, bounds, depth, cache]
+  let some (_, _, body) := (← inferType eqTerm).eq? | throwError "expected the range recursion equation"
+  let simplify (expr : Expr) : MetaM Expr := do
+    let rules ← SimpTheorems.addDeclToUnfold {} ``Aeneas.Std.uncurry
+    let ctx ← Simp.mkContext (simpTheorems := #[rules])
+    return (← Meta.dsimp expr ctx).1.cleanupAnnotations.headBeta
+  let body ← if twin then do
+    unless body.isAppOf ``Body.mutual do throwError "expected the Twin range recursion"
+    let args ← mkAppM ``Prod.mk #[depth, cache]
+    let args ← mkAppM ``Prod.mk #[bounds, args]
+    let args ← mkAppM ``Prod.mk #[e, args]
+    let args ← mkAppM ``Prod.mk #[t, args]
+    pure (mkApp2 body.getAppArgs[4]! (mkConst ``Unit.unit) args).headBeta
+  else simplify body
+  let advance (body value : Expr) : MetaM Expr := do
+    let body := body.cleanupAnnotations.headBeta
+    unless (if twin then body.isAppOf ``MBody.bind else body.isAppOf ``Aeneas.Std.bind || body.isAppOf ``Bind.bind) do
+      throwError "expected a range bind, found {body.getAppFn}"
+    return (mkApp body.appArg! value).cleanupAnnotations.headBeta
+  let free ← advance body scope
+  let freeBound ← mkFreshExprMVar (mkConst ``U32)
+  let branch ← advance free freeBound
+  let cacheMiss ← if branch.isAppOfArity ``ite 5 then pure branch.appArg! else do
+    unless branch.isAppOfArity ``dite 5 && branch.appArg!.isLambda do
+      throwError "expected the range free-bound conditional, found {branch.getAppFn}"
+    let tail := branch.appArg!.bindingBody!
+    if tail.hasLooseBVars then throwError "range cache lookup depends on the free-bound proof"
+    pure tail
+  let miss ← mkAppOptM ``Option.none #[some (mkConst ``U32)]
+  let view ← simplify (← advance cacheMiss miss)
+  let nodeStep ← advance view scope
+  let result ← advance nodeStep node
+  if result.hasExprMVar then throwError "the range node branch depends on the free-bound argument"
+  return result
+
+private noncomputable def abstractRangeNodeTwin (t : term.Terms) (e lo hi depth : U32)
+    (cache : RangeMemoFlat) (node : scope_backend.NodeView) : RangeMember :=
+  abstract_range_node% twin t e lo hi depth cache node
+
+private noncomputable def abstractRangeNodeSource (t : term.Terms) (e lo hi depth : U32)
+    (cache : RangeMemoFlat) (node : scope_backend.NodeView) : Result RangeOutput :=
+  abstract_range_node% source t e lo hi depth cache node
 
 set_option hygiene false in
 local macro "rangeRecFlat" : tactic => `(tactic| (
@@ -1237,33 +1287,89 @@ local macro "rangeRecFlat" : tactic => `(tactic| (
   obtain ⟨_, preCall⟩ := before
   dsimp only at transfer
   have ⟨source, post, huStep, hpreStep⟩ := transfer pre legal
-  simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  refine bind_ok_and source ?_
+  dsimp (config := { failIfUnchanged := false }) only [Aeneas.Std.uncurry_apply_pair]
   replace legal := allReplies_suffix (preCall ▸ legal)
   replace hpreAcc := TermsPrefix.trans hpreAcc hpreStep
   replace huAcc := huStep.trans huAcc
   clear pre
   have pre := post
+  clear * - t run ih legal pre huAcc hpreAcc
 ))
 
 set_option hygiene false in
 local macro "rangeNodeFlat" : tactic => `(tactic| (
   obtain ⟨⟨_, _⟩, _, node, run⟩ := bind_body_ok run
   have ⟨source, post, huStep, hpreStep⟩ := term_node_flat_src pre legal node
-  simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  refine bind_ok_and source ?_
+  dsimp (config := { failIfUnchanged := false }) only [Aeneas.Std.uncurry_apply_pair]
   have finish := (MBody.evalWith_lift_ok run).1
-  refine ⟨finish, ?_, ?_, ?_⟩
-  · obtain ⟨_, _, finish⟩ := bind_eq_ok finish
-    cases Result.ok_injective finish
-    exact post
-  · obtain ⟨_, _, finish⟩ := bind_eq_ok finish
-    cases Result.ok_injective finish
-    exact huStep.trans huAcc
-  · obtain ⟨_, _, finish⟩ := bind_eq_ok finish
-    cases Result.ok_injective finish
-    exact TermsPrefix.trans hpreAcc hpreStep
+  refine ⟨finish, ?_⟩
+  clear * - finish post huStep huAcc hpreAcc hpreStep
+  obtain ⟨_, _, returned⟩ := bind_eq_ok finish
+  cases Result.ok_injective returned
+  exact ⟨post, huStep.trans huAcc, TermsPrefix.trans hpreAcc hpreStep⟩
 ))
 
-set_option maxHeartbeats 2500000 in
+private theorem abstractRange_node_flat_src {t : term.Terms} {e lo hi depth : U32}
+    {cache : RangeMemoFlat} {node : scope_backend.NodeView} {out : RangeOutput}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    {calls : (_ : Unit) → RangeArgs → Core pureSignature RangeOutput}
+    (pre : TermsFlatWF t) (legal : AllReplies (LegalReply pureClosures o) q)
+    (ih : ∀ i a q v m, calls i a q = Result.ok (v, m) → abstractRangeSpec o i a q v m)
+    (run : (abstractRangeNodeTwin t e lo hi depth cache node).evalWith calls
+      (abstractRangeNodeTwin t e lo hi depth cache node).entry q = Result.ok (out, rest)) :
+    abstractRangeNodeSource t e lo hi depth cache node = Result.ok out ∧
+      TermsFlatWF out.2.1 ∧ out.2.1.u = t.u ∧ TermsPrefix t out.2.1 := by
+  have huAcc : t.u = t.u := rfl
+  have hpreAcc : TermsPrefix t t := TermsPrefix.refl t
+  unfold abstractRangeNodeTwin at run
+  unfold abstractRangeNodeSource
+  cases node <;> dsimp only at run ⊢
+  case Bound | «Sort» | Const | Nat | Str =>
+    have finish := (MBody.evalWith_lift_ok run).1
+    cases Result.ok_injective finish
+    exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
+  case Free i =>
+    by_cases eligible : i ≤ hi
+    · rw [ite_eq_left eligible]
+      replace run := (evalWith_dite_pos eligible).symm.trans run
+      obtain ⟨_, offset, run⟩ := bind_lift_ok run
+      obtain ⟨_, add, run⟩ := bind_lift_ok run
+      obtain ⟨_, index, run⟩ := bind_lift_ok run
+      refine bind_ok_and offset ?_
+      refine bind_ok_and add ?_
+      refine bind_ok_and index ?_
+      rangeNodeFlat
+    · rw [ite_eq_right eligible]
+      have finish := (MBody.evalWith_lift_ok ((evalWith_dite_neg eligible).symm.trans run)).1
+      cases Result.ok_injective finish
+      exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
+  case App =>
+    rangeRecFlat
+    rangeRecFlat
+    rangeNodeFlat
+  case Lam | Pi =>
+    rangeRecFlat
+    obtain ⟨_, add, run⟩ := bind_lift_ok run
+    obtain ⟨_, index, run⟩ := bind_lift_ok run
+    refine bind_ok_and add ?_
+    refine bind_ok_and index ?_
+    rangeRecFlat
+    rangeNodeFlat
+  case Let =>
+    rangeRecFlat
+    rangeRecFlat
+    obtain ⟨_, add, run⟩ := bind_lift_ok run
+    obtain ⟨_, index, run⟩ := bind_lift_ok run
+    refine bind_ok_and add ?_
+    refine bind_ok_and index ?_
+    rangeRecFlat
+    rangeNodeFlat
+  case Proj =>
+    rangeRecFlat
+    rangeNodeFlat
+
 -- Mutual recursion over expression constructors.
 private theorem terms_abstract_range_go_flat_src {t : term.Terms} {e : U32}
     {bounds : U32 × U32} {depth : U32} {cache : RangeMemoFlat} {out : U32 × term.Terms × RangeMemoFlat}
@@ -1274,96 +1380,49 @@ private theorem terms_abstract_range_go_flat_src {t : term.Terms} {e : U32}
     term.Terms.abstract_range.go t e bounds depth cache = Result.ok out ∧
       TermsFlatWF out.2.1 ∧ out.2.1.u = t.u ∧ TermsPrefix t out.2.1 := by
   rw [Twin.Body.Kernel.term.Terms.abstract_range.go.eq_body] at run
-  let spec : (i : Unit) → (term.Terms × U32 × (U32 × U32) × U32 × RangeMemoFlat) →
-      Cursor pureSignature → U32 × term.Terms × RangeMemoFlat → Cursor pureSignature → Prop :=
-    fun _ args cursor result tail =>
-      (∃ pre, cursor = pre ++ tail) ∧
-      (TermsFlatWF args.1 → AllReplies (LegalReply pureClosures o) cursor →
-        term.Terms.abstract_range.go args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2 = Result.ok result ∧
-          TermsFlatWF result.2.1 ∧ result.2.1.u = args.1.u ∧ TermsPrefix args.1 result.2.1)
-  exact (Body.mutual_spec (spec := spec) _ (by
-    intro _ ⟨t, e, ⟨lo, hi⟩, depth, cache⟩ calls ih cursor out tail run
-    refine ⟨member_prefix (fun i a q v m call => (ih i a q v m call).1) _ _ run, ?_⟩
-    intro pre legal
-    have huAcc : t.u = t.u := rfl
-    have hpreAcc : TermsPrefix t t := TermsPrefix.refl t
-    dsimp only at run pre ⊢
-    rw [term.Terms.abstract_range.go.eq_def]
-    simp only [Aeneas.Std.uncurry_apply_pair]
+  refine (Body.mutual_spec (spec := abstractRangeSpec o) _ ?_ ()
+    (t, e, bounds, depth, cache) q out rest run).2 pre legal
+  clear * - o
+  intro _ ⟨t, e, ⟨lo, hi⟩, depth, cache⟩ calls ih cursor out tail run
+  refine ⟨member_prefix (fun i a q v m call => (ih i a q v m call).1) _ _ run, ?_⟩
+  intro pre legal
+  dsimp only at run pre ⊢
+  rw [term.Terms.abstract_range.go.eq_def]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨s, derefRun, run⟩ := bind_lift_ok run
+  have same : t.scope = s := Result.ok_injective derefRun
+  subst s
+  refine bind_ok_and derefRun ?_
+  let wf := pre.storeWF
+  obtain ⟨bound, _, free, run⟩ := bind_body_ok run
+  refine bind_ok_and (free_at_flat_src wf legal free) ?_
+  obtain ⟨_, preFree⟩ := body_prefix _ _ free
+  replace legal := allReplies_suffix (preFree ▸ legal)
+  by_cases closed : bound ≤ lo
+  · rw [ite_eq_left closed]
+    have finish := (MBody.evalWith_lift_ok ((evalWith_dite_pos closed).symm.trans run)).1
+    cases Result.ok_injective finish
+    exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
+  rw [ite_eq_right closed]
+  replace run := (evalWith_dite_neg closed).symm.trans run
+  obtain ⟨hit, get, run⟩ := bind_lift_ok run
+  refine bind_ok_and get ?_
+  cases hit
+  all_goals dsimp only at run ⊢
+  case some _ =>
+    have finish := (MBody.evalWith_lift_ok run).1
+    cases Result.ok_injective finish
+    exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
+  case none =>
     obtain ⟨s, derefRun, run⟩ := bind_lift_ok run
     have same : t.scope = s := Result.ok_injective derefRun
     subst s
-    rw [derefRun, bind_ok]
-    let wf := pre.storeWF
-    obtain ⟨bound, _, free, run⟩ := bind_body_ok run
-    rw [free_at_flat_src wf legal free, bind_ok]
-    obtain ⟨_, preFree⟩ := body_prefix _ _ free
-    replace legal := allReplies_suffix (preFree ▸ legal)
-    by_cases closed : bound ≤ lo
-    · rw [ite_eq_left closed]
-      have finish := (MBody.evalWith_lift_ok ((evalWith_dite_pos closed).symm.trans run)).1
-      cases Result.ok_injective finish
-      exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
-    rw [ite_eq_right closed]
-    replace run := (evalWith_dite_neg closed).symm.trans run
-    obtain ⟨hit, get, run⟩ := bind_lift_ok run
-    rw [get, bind_ok]
-    cases hit
-    all_goals dsimp only at run ⊢
-    case some _ =>
-      have finish := (MBody.evalWith_lift_ok run).1
-      cases Result.ok_injective finish
-      exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
-    case none =>
-      obtain ⟨s, derefRun, run⟩ := bind_lift_ok run
-      have same : t.scope = s := Result.ok_injective derefRun
-      subst s
-      simp only [bind_ok]
-      obtain ⟨node, _, view, run⟩ := bind_body_ok run
-      erw [scope_backend.Storage.view_node_src wf.packed wf.extra legal view, bind_ok]
-      obtain ⟨_, preView⟩ := body_prefix _ _ view
-      replace legal := allReplies_suffix (preView ▸ legal)
-      clear wf
-      cases node <;> dsimp only at run ⊢
-      all_goals try
-        have finish := (MBody.evalWith_lift_ok run).1
-        cases Result.ok_injective finish
-        exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
-      case Free i =>
-        by_cases eligible : i ≤ hi
-        · rw [ite_eq_left eligible]
-          replace run := (evalWith_dite_pos eligible).symm.trans run
-          obtain ⟨_, offset, run⟩ := bind_lift_ok run
-          obtain ⟨_, add, run⟩ := bind_lift_ok run
-          obtain ⟨_, index, run⟩ := bind_lift_ok run
-          rw [offset, bind_ok, add, bind_ok, index, bind_ok]
-          rangeNodeFlat
-        · rw [ite_eq_right eligible]
-          have finish := (MBody.evalWith_lift_ok ((evalWith_dite_neg eligible).symm.trans run)).1
-          cases Result.ok_injective finish
-          exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
-      case App =>
-        rangeRecFlat
-        rangeRecFlat
-        rangeNodeFlat
-      case Lam | Pi =>
-        rangeRecFlat
-        obtain ⟨_, add, run⟩ := bind_lift_ok run
-        obtain ⟨_, index, run⟩ := bind_lift_ok run
-        rw [add, bind_ok, index, bind_ok]
-        rangeRecFlat
-        rangeNodeFlat
-      case Let =>
-        rangeRecFlat
-        rangeRecFlat
-        obtain ⟨_, add, run⟩ := bind_lift_ok run
-        obtain ⟨_, index, run⟩ := bind_lift_ok run
-        rw [add, bind_ok, index, bind_ok]
-        rangeRecFlat
-        rangeNodeFlat
-      case Proj =>
-        rangeRecFlat
-        rangeNodeFlat) () (t, e, bounds, depth, cache) q out rest run).2 pre legal
+    refine bind_ok_and derefRun ?_
+    obtain ⟨node, _, view, run⟩ := bind_body_ok run
+    refine bind_ok_and (scope_backend.Storage.view_node_src wf.packed wf.extra legal view) ?_
+    obtain ⟨_, preView⟩ := body_prefix _ _ view
+    replace legal := allReplies_suffix (preView ▸ legal)
+    exact abstractRange_node_flat_src pre legal ih run
 
 /-- Replay `term.Terms.abstract_range` under `TermsFlatWF`. -/
 theorem terms_abstract_range_flat_src {t : term.Terms} {e lo hi : U32}
@@ -1453,7 +1512,6 @@ private theorem checker_free_flat_src {ck : check.Checker} {e out : U32}
   rw [scope_backend.Storage.view_node_src wf.packed wf.extra legal view, bind_ok]
   exact (body_lift_ok run).1
 
-set_option maxHeartbeats 1500000 in
 -- Loop replay for consecutive free-variable check.
 private theorem checker_consecutive_flat_src {ck : check.Checker} {vars : Slice U32}
     {out : Bool} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -1522,9 +1580,8 @@ private theorem checker_consecutive_flat_src {ck : check.Checker} {vars : Slice 
   · rw [ite_eq_right inRange]
     exact (MBody.evalWith_lift_ok ((evalWith_dite_neg inRange).symm.trans run)).1
 
-set_option maxHeartbeats 2500000 in
 -- Loop replay over contiguous binder range.
-private theorem checker_bind_loop0_flat_src
+start_proof checker_bind_loop0_flat_src
     {self : check.Checker} {iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32)} {t : term.Terms}
     {ev : env.Environment} {ctx : synthetic.Context} {st : nbe.Store} {params : alloc.vec.Vec U32}
     {locals : alloc.vec.Vec (U32 × Option U32)} {binders : alloc.vec.Vec (U32 × U32)}
@@ -1565,71 +1622,75 @@ private theorem checker_bind_loop0_flat_src
         native wanted diagnostic depth depthLimit budget admission whnf trial trials probe aborted failure
         gadgets body lam first last firstRaw lastRaw lo = Result.ok out ∧
           TermsFlatWF out.1 ∧ out.1.u = t.u ∧ TermsPrefix t out.1)
-  exact (Body.mutual_spec (spec := spec) _ (by
-    intro _ ⟨self, iter, t, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag, known,
-    strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
-    probe, aborted, failure, gadgets, body, lam, first, last, firstRaw, lastRaw, lo⟩ callCore ih cursor out rest run
-    refine ⟨member_prefix (fun i a q v m call => (ih i a q v m call).1) _ _ run, ?_⟩
-    intro pre legal
-    dsimp only at run pre ⊢
-    rw [check.Checker.bind_loop0.eq_def]
-    obtain ⟨⟨next, iter'⟩, pop, run⟩ := bind_lift_ok run
-    rw [pop, bind_ok]
-    simp only [Aeneas.Std.uncurry_apply_pair]
-    cases next with
-    | none =>
-      have finish := (MBody.evalWith_lift_ok run).1
-      cases Result.ok_injective finish
-      exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
-    | some i =>
-      obtain ⟨_, localsRun, run⟩ := bind_lift_ok run
-      obtain ⟨_, cast, run⟩ := bind_lift_ok run
-      obtain ⟨⟨ty, _⟩, index, run⟩ := bind_lift_ok run
-      simp only [localsRun, cast, index, bind_ok, Aeneas.Std.uncurry_apply_pair]
-      obtain ⟨⟨domainTerms, domain⟩, mid, openDomain, run⟩ := MBody.evalWith_bind_ok run
-      have ⟨domainSource, opened, hu1, hpre1⟩ :
-          (if i > lo then do
-            let hi ← lift (U32.wrapping_sub i 1#u32)
-            let (ty', t') ← t.abstract_range ty lo hi
-            Result.ok (t', ty')
-          else Result.ok (t, ty)) = Result.ok (domainTerms, domain) ∧
-          TermsFlatWF domainTerms ∧ domainTerms.u = t.u ∧ TermsPrefix t domainTerms := by
-        by_cases needsOpening : i > lo
-        · rw [ite_eq_left needsOpening]
-          replace openDomain := (evalWith_dite_pos needsOpening).symm.trans openDomain
-          obtain ⟨_, upper, openDomain⟩ := bind_lift_ok openDomain
-          rw [upper, bind_ok]
-          obtain ⟨⟨_, _⟩, _, abstract, openDomain⟩ := bind_body_ok openDomain
-          have ⟨source, post, hu, hpre⟩ := terms_abstract_range_flat_src pre legal abstract
-          simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
-          have finish := (MBody.evalWith_lift_ok openDomain).1
-          cases Result.ok_injective finish
-          exact ⟨rfl, post, hu, hpre⟩
-        · rw [ite_eq_right needsOpening]
-          have finish := (MBody.evalWith_lift_ok ((evalWith_dite_neg needsOpening).symm.trans openDomain)).1
-          cases Result.ok_injective finish
-          exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
-      simp only [domainSource, bind_ok, Aeneas.Std.uncurry_apply_pair]
-      obtain ⟨_, beforeDomain⟩ := member_prefix
-        (fun i a q v m call => (ih i a q v m call).1) _ _ openDomain
-      replace legal := allReplies_suffix (beforeDomain ▸ legal)
-      obtain ⟨_, shape, run⟩ := bind_lift_ok run
-      rw [shape, bind_ok]
-      obtain ⟨⟨nextBody, nextTerms⟩, _, node, run⟩ := bind_body_ok run
-      have ⟨source, post, hu2, hpre2⟩ := term_node_flat_src opened legal node
-      simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
-      obtain ⟨_, beforeNode⟩ := body_prefix _ _ node
-      have ⟨hrec, hwfRec, huRec, hpreRec⟩ :=
-        (ih () (self, iter', nextTerms, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag,
-        known, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial,
-        trials, probe, aborted, failure, gadgets, nextBody, lam, first, last, firstRaw, lastRaw, lo) _ _ _
-        (MBody.evalWith_call_ok run)).2 post (allReplies_suffix (beforeNode ▸ legal))
-      exact ⟨hrec, hwfRec, huRec.trans (hu2.trans hu1), TermsPrefix.trans (TermsPrefix.trans hpre1 hpre2) hpreRec⟩) ()
+  refine (Body.mutual_spec (spec := spec) _ ?_ ()
       (self, iter, t, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag, known,
       strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
       probe, aborted, failure, gadgets, body, lam, first, last, firstRaw, lastRaw, lo) q out rest run).2 pre legal
+  intro _ ⟨self, iter, t, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag, known,
+    strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
+    probe, aborted, failure, gadgets, body, lam, first, last, firstRaw, lastRaw, lo⟩ callCore ih cursor out rest run
+  refine ⟨member_prefix (fun i a q v m call => (ih i a q v m call).1) _ _ run, ?_⟩
+  intro pre legal
+  dsimp only at run pre ⊢
+  rw [check.Checker.bind_loop0.eq_def]
+  obtain ⟨⟨next, iter'⟩, pop, run⟩ := bind_lift_ok run
+  rw [pop, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  cases next
+  case none =>
+    have finish := (MBody.evalWith_lift_ok run).1
+    cases Result.ok_injective finish
+    exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
+  case' some i =>
+    obtain ⟨_, localsRun, run⟩ := bind_lift_ok run
+    obtain ⟨_, cast, run⟩ := bind_lift_ok run
+    obtain ⟨⟨ty, _⟩, index, run⟩ := bind_lift_ok run
+    simp only [localsRun, cast, index, bind_ok, Aeneas.Std.uncurry_apply_pair]
+    obtain ⟨⟨domainTerms, domain⟩, mid, openDomain, run⟩ := MBody.evalWith_bind_ok run
+    have ⟨domainSource, opened, hu1, hpre1⟩ :
+        (if i > lo then do
+          let hi ← lift (U32.wrapping_sub i 1#u32)
+          let (ty', t') ← t.abstract_range ty lo hi
+          Result.ok (t', ty')
+        else Result.ok (t, ty)) = Result.ok (domainTerms, domain) ∧
+        TermsFlatWF domainTerms ∧ domainTerms.u = t.u ∧ TermsPrefix t domainTerms := by
+      by_cases needsOpening : i > lo
+      · rw [ite_eq_left needsOpening]
+        replace openDomain := (evalWith_dite_pos needsOpening).symm.trans openDomain
+        obtain ⟨_, upper, openDomain⟩ := bind_lift_ok openDomain
+        rw [upper, bind_ok]
+        obtain ⟨⟨_, _⟩, _, abstract, openDomain⟩ := bind_body_ok openDomain
+        have ⟨source, post, hu, hpre⟩ := terms_abstract_range_flat_src pre legal abstract
+        simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
+        have finish := (MBody.evalWith_lift_ok openDomain).1
+        cases Result.ok_injective finish
+        exact ⟨rfl, post, hu, hpre⟩
+      · rw [ite_eq_right needsOpening]
+        have finish := (MBody.evalWith_lift_ok ((evalWith_dite_neg needsOpening).symm.trans openDomain)).1
+        cases Result.ok_injective finish
+        exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
+    simp only [domainSource, bind_ok, Aeneas.Std.uncurry_apply_pair]
+    obtain ⟨_, beforeDomain⟩ := member_prefix
+      (fun i a q v m call => (ih i a q v m call).1) _ _ openDomain
+    replace legal := allReplies_suffix (beforeDomain ▸ legal)
+    clear * - ih run legal opened hu1 hpre1 self iter' ev ctx st params locals binders infer evCache values scope
+      unsafeFlag known strings eager native wanted diagnostic depth depthLimit budget admission whnf trial trials
+      probe aborted failure gadgets lam first last firstRaw lastRaw lo
 
-set_option maxHeartbeats 2500000 in
+finish_proof checker_bind_loop0_flat_src := by
+  obtain ⟨_, shape, run⟩ := bind_lift_ok run
+  rw [shape, bind_ok]
+  obtain ⟨⟨nextBody, nextTerms⟩, _, node, run⟩ := bind_body_ok run
+  have ⟨source, post, hu2, hpre2⟩ := term_node_flat_src opened legal node
+  simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨_, beforeNode⟩ := body_prefix _ _ node
+  have ⟨hrec, hwfRec, huRec, hpreRec⟩ :=
+    (ih () (self, iter', nextTerms, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag,
+      known, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial,
+      trials, probe, aborted, failure, gadgets, nextBody, lam, first, last, firstRaw, lastRaw, lo) _ _ _
+      (MBody.evalWith_call_ok run)).2 post (allReplies_suffix (beforeNode ▸ legal))
+  exact ⟨hrec, hwfRec, huRec.trans (hu2.trans hu1), TermsPrefix.trans (TermsPrefix.trans hpre1 hpre2) hpreRec⟩
+
 -- Loop replay over arbitrary binder slice.
 private theorem checker_bind_loop1_flat_src
     {self : check.Checker} {iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter U32)} {t : term.Terms}

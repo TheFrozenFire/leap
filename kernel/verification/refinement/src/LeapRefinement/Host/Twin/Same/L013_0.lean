@@ -29,7 +29,20 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.check.Checker.bind_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.check.Checker.named_const
+derive_same_mutual_member Kernel.declaration.identical.Input.identical_redeclaration 0
+derive_same_mutual_member Kernel.declaration.identical.Input.identical_redeclaration 1
+derive_same_mutual_member Kernel.declaration.identical.Input.identical_redeclaration 2
+derive_same_mutual_finish Kernel.declaration.identical.Input.identical_redeclaration
+derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.declaration.identical.Input.identical_redeclaration Kernel.declaration.identical.Input.identical_mutual_definitions_loop Kernel.declaration.identical.Input.identical_mutual_definitions
+derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.error.Importer.expr_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
+derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.inductive.verify_rec_loop0_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
+derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.native.Verifier.c
+derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.native.Verifier.c1
+derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.nbe.Engine.string_type
+derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.parse.Input.string_literal_support
+derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.parse.artifact.Input.rollback_module_artifact
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L013_0

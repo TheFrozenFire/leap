@@ -17,7 +17,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.nbe.View.mask
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.nbe.View.peel_apps_from_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.nbe.View.quot_family
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.nbe.View.universe_args
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.nbe.View.view_node
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.nbe.string_schema.Syntax.bound
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.nbe.string_schema.matches_schema.closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.nbe.string_schema.matches_schema.closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.nbe.string_schema.of_list_shape_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.Input.get_decl
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.Input.in_root_view
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.Input.level
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L003_4

@@ -43,9 +43,9 @@ abbrev decodeOwnerFields (views : parse.views.ModuleViews) :=
 abbrev envNameFields (environment : env.Environment) :=
   (environment.names, environment.name_map, environment.name_keys, environment.name_intern)
 
-/-- Work queued by the host, separate from the cells that replay installs. -/
-abbrev queuedWork (input : parse.Input) :=
-  input.jobs
+/-- Job queue, clique and transaction failure state, preserved by replay registration. -/
+abbrev replayControlFields (input : parse.Input) :=
+  (input.jobs, input.clique, input.transaction_failed)
 
 def DeclarationFrame (before after : parse.Input) : Prop :=
   DeclsKept before.env after.env ∧
@@ -53,7 +53,7 @@ def DeclarationFrame (before after : parse.Input) : Prop :=
     (moduleViewFields before.views, decodeOwnerFields before.views)) ∧
   (NameTablesOK before.env → before.env.compact_name_intern = none →
     NameTablesOK after.env ∧ after.env.compact_name_intern = none) ∧
-  queuedWork after = queuedWork before ∧
+  replayControlFields after = replayControlFields before ∧
   DecoderNameSteps before.env after.env
 
 theorem DeclarationFrame.refl (input : parse.Input) : DeclarationFrame input input :=
@@ -332,7 +332,7 @@ private theorem relocate_prefix_frame {input : parse.Input} :
         | exact frame.1.str_after named (.suffix keyAt)
         | exact frame.1.trans (.num named)
 
-private theorem minted_prefix_frame {input after : parse.Input} {key : U32} {result : Option U32}
+theorem minted_prefix_frame {input after : parse.Input} {key : U32} {result : Option U32}
     (call : parse.views.Input.minted_prefix input key = Result.ok (result, after)) :
     DeclarationFrame input after ∧ after.t = input.t ∧ after.views = input.views := by
   unfold parse.views.Input.minted_prefix at call
@@ -483,7 +483,7 @@ private theorem view_declaration_name_frames {input output : parse.Input} {reque
                   · exact nomatch Result.ok_injective candidateAt
                   · obtain ⟨_, addedMinted, candidateAt⟩ := bind_eq_ok candidateAt
                     obtain ⟨_, addedLocal, candidateAt⟩ := bind_eq_ok candidateAt
-                    try simp only [lift, bind_ok] at candidateAt
+                    simp only [lift, bind_ok] at candidateAt
                     obtain ⟨_, _, candidateAt⟩ := bind_eq_ok candidateAt
                     obtain ⟨self3, href, candidateAt⟩ := bind_eq_ok candidateAt
                     obtain ⟨hrec, -⟩ := refresh_context_progress href

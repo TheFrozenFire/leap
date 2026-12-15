@@ -78,6 +78,14 @@ noncomputable def StdMutexState.alloc {p : Nat} (s : StdMutexState p)
     (m : Generated.MutexKind) (init : m.Value) : StdMutexState p :=
   { (s.set m s.nextId (some ⟨init, none, false, none⟩)) with nextId := s.nextId + 1 }
 
+/-- Allocate a fresh positive idle-mutex cell (`id = max s.nextId 1 ≥ 1`), reserving cell `0`
+for the process static `CHECKERS` even when a private pool is created first from
+`StdMutexState.empty`. -/
+noncomputable def StdMutexState.allocPrivateIdle {p : Nat} (s : StdMutexState p)
+    (init : Generated.MutexKind.idle.Value) : StdMutexState p :=
+  let id := max s.nextId 1
+  { (s.set .idle id (some ⟨init, none, false, none⟩)) with nextId := id + 1 }
+
 structure CellState (p : Nat) where
   heap : WorkerHeap p
   draws : DrawState p
@@ -156,7 +164,9 @@ def SiteEffect {p : Nat} (owner : Activation p) (tls : ThreadLocal p) (pos : Nat
   | ⟨.atomicBoolLoad, arg, _, _⟩ =>
       -- The bit read is the atomic read `Label.action` records.
       s.FlagLive (Flag.ofCell arg.1.cell) ∧ t = { s with draws := t.draws } ∧ preds = []
-  | ⟨.mappedAligned, _, _, _⟩ =>
+  | ⟨.mappedAligned, _, _, _⟩
+  | ⟨.arcStrongCount _, _, _, _⟩
+  | ⟨.arcPtrEqImage, _, _, _⟩ =>
       t = { s with draws := t.draws } ∧ preds = []
   | ⟨.exclusive _, arg, reply, _⟩ =>
       ArcReplyOK arg reply ∧ t = { s with draws := t.draws } ∧ preds = []
@@ -213,6 +223,13 @@ def SiteEffect {p : Nat} (owner : Activation p) (tls : ThreadLocal p) (pos : Nat
           draws := t.draws
           stdMutexes := if (s.stdMutexes.entries .idle 0).isSome then s.stdMutexes
             else s.stdMutexes.set .idle 0 (some ⟨arg, none, false, none⟩) } ∧
+        preds = []
+  | ⟨.checkersPoolNew, nm, reply, _⟩ =>
+      -- Private checking pool (`parse.checkers.pool`): fresh positive idle-mutex cell (`≥ 1`),
+      -- reserving cell `0` for static `CHECKERS` even on first allocation.
+      let init := Aeneas.Std.alloc.vec.Vec.new Kernel.parse.checkers.Thread
+      reply = Kernel.parse.checkers.Checkers.Own { idle := ⟨max s.stdMutexes.nextId 1, init⟩, «name» := some nm } ∧
+        t = { s with draws := t.draws, stdMutexes := s.stdMutexes.allocPrivateIdle init } ∧
         preds = []
   | ⟨.mutexNew (.residents k), arg, reply, _⟩ =>
       reply = ⟨s.stdMutexes.nextId, arg⟩ ∧
@@ -392,7 +409,7 @@ example {A p} (owner : Activation p) (path content : List Aeneas.Std.U8) (pos : 
   dsimp only [FileState.Fresh, CellState.empty, FileState.empty]
   refine ⟨?_, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_, ?_⟩
   · intro i hi
-    exact if_neg (by omega)
+    exact ite_eq_right (by omega)
   · intro q i h
     split at h
     · cases h; omega

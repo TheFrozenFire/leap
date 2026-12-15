@@ -13,7 +13,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_3 Kernel.native.Closure.of_loop0_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_3 Kernel.native.bitwise_function
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_3 Kernel.nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnOnceTupleShared1U32Bool.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_3 Kernel.nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared4Shared1U32Bool.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_3 Kernel.nbe.Engine.const_levels_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_3 Kernel.nbe.Engine.export_level
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_3 Kernel.nbe.Engine.impl.known
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_3 Kernel.nbe.Engine.never_zero
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_3 Kernel.nbe.Engine.positive_under
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_3 Kernel.nbe.Engine.subst_root
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_3 Kernel.nbe.Store.Insts.CoreDefaultDefault.default
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_3 Kernel.nbe.Store.clear
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L003_3

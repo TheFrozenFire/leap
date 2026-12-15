@@ -20,7 +20,6 @@ private theorem sourceBudget_eq : limits.Budget.unlimited = Result.ok sourceBudg
   unfold limits.Budget.unlimited limits.CancelToken.never limits.NEVER sourceBudget
   simp only [bind_ok]
 
-set_option maxHeartbeats 1500000 in
 -- The generated initializer exposes the source updates around its known-name lookup.
 theorem engine_new_fresh_budget_normalizedP {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {store : nbe.Store} {params : alloc.vec.Vec U32}
@@ -60,7 +59,7 @@ theorem engine_new_fresh_budget_normalizedP {t : term.Terms} {ev : env.Environme
   have keptUniverses : retained.u = store'.u := by
     unfold nbe.Store.keep_verdicts_for at keep
     unwind keep
-    all_goals cases Result.ok_injective keep <;> rfl
+    all_goals (cases Result.ok_injective keep; rfl)
   rw [keep, bind_ok]
   iterate 9
     obtain ⟨_, lifted, run⟩ := body_bind_lift_ok run

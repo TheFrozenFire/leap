@@ -13,7 +13,6 @@ open Leap.EndStatement Leap.Host Leap.Host.Accessors Leap.Statement Leap.Host.Pu
 open Leap.Host.Occurrence (Body MBody)
 open Layered.Check Layered.Stateful Layered.Session Layered.Stateful.BackingKey
 
-set_option maxRecDepth 20000
 set_option autoImplicit false
 
 noncomputable section
@@ -122,7 +121,6 @@ derive_body_backing Leap.Host.Twin.Body.Kernel.native.Verifier.shift_left
 derive_body_backing Leap.Host.Twin.Body.Kernel.native.Verifier.power
 derive_body_backing Leap.Host.Twin.Body.Kernel.native.Verifier.sub
 derive_body_backing Leap.Host.Twin.Body.Kernel.native.Verifier.add
-set_option maxHeartbeats 2000000 in
 -- Unfolding the four verifier loops for backing-key preservation.
 derive_body_backing Leap.Host.Twin.Body.Kernel.native.Verifier.bits_function_schemas_loop
 derive_body_backing Leap.Host.Twin.Body.Kernel.native.Verifier.decides_bool_loop0_loop0

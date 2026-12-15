@@ -144,7 +144,7 @@ theorem ext_snoc_roles {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor
     (wf : EnvWF Wt.E) (entryWF : EntryWF Ws.E entry) :
     ∃ Wt₁, Ext m (Ws₁ := worldSnocRoles Ws entry added functional injective new extra)
       (.step .refl) added Wt₁ ∧ EnvWF Wt₁.E ∧
-      ∃ hζ : Wt₁.ζ = Wt.ζ.snoc sig, HEq Wt₁.E (Wt.E.snoc (entryMapHead m.ρ entry)) := by
+      Wt₁.ζ = Wt.ζ.snoc sig ∧ HEq Wt₁.E (Wt.E.snoc (entryMapHead m.ρ entry)) := by
   let entry' := entryMapHead m.ρ entry
   let r := m.ρ.liftSelf sig
   let added' := added.map fun (o, rc) => (φ o, roleCoordMapHead r rc)

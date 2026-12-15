@@ -11,22 +11,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.EndStatement
 
 namespace Layered.Check
 
-private theorem source_eq_of_ne_false (a b : U64 × Option U32 × U64)
-    (h : TupleVUT.Insts.CoreCmpPartialEqTupleVUT.ne core.cmp.PartialEqU64
-      (core.option.Option.Insts.CoreCmpPartialEqOption core.cmp.PartialEqU32)
-      core.cmp.PartialEqU64 a b = Result.ok false) : a = b := by
-  obtain ⟨i, o, j⟩ := a
-  obtain ⟨i', o', j'⟩ := b
-  cases o <;> cases o' <;>
-    simp_all [TupleVUT.Insts.CoreCmpPartialEqTupleVUT.ne, core.cmp.impls.PartialEqU64.ne,
-      core.cmp.PartialEq.ne.default, core.option.Option.Insts.CoreCmpPartialEqOption.eq,
-      liftFun2, core.cmp.impls.PartialEqU32.eq, bind_ok]
-  all_goals repeat' split at h
-  all_goals simp_all
-  all_goals first
-    | exact ⟨UScalar.eq_of_val_eq (by assumption), UScalar.eq_of_val_eq (by assumption)⟩
-    | exact ⟨UScalar.eq_of_val_eq (by assumption), UScalar.eq_of_val_eq (by assumption), UScalar.eq_of_val_eq (by assumption)⟩
-
 private theorem matching_names {ctx : synthetic.Context} {names : Array (Option U32) spellingSlotCount}
     (h : synthetic.Context.resolves_as ctx names = Result.ok true) : ctx.names = names := by
   unfold synthetic.Context.resolves_as core.array.equality.PartialEqArray.eq at h
@@ -291,7 +275,7 @@ theorem refresh_context_cached_of_wf {inp out : parse.Input} {force : Bool}
       have heq := matching_names (hsame ▸ hs)
       exact ⟨hkr inp.env, hlive, hgen, fun text ht o ho =>
         resolve_from_slots hlive (heq.symm ▸ slots) ht ho⟩
-    · simp only [hsame, ↓reduceIte] at h
+    · simp only [hsame] at h
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨_, hc, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
@@ -301,11 +285,13 @@ theorem refresh_context_cached_of_wf {inp out : parse.Input} {force : Bool}
 progresses: without a refresh the context and counter stay, and a refresh after a spelling progresses them. Route: unfold
 to `insert_arc` as in `insert_decl_env`; `rfl` and `ContextProgress.refl` without a refresh,
 `refresh_context_progress` (its record and its progress) at one. -/
-theorem insert_decl_frame {inp out : parse.Input} {d : env.Decl}
+theorem insert_decl_context_frame {inp out : parse.Input} {d : env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.insert_decl inp d = Result.ok (r, out)) :
     out = { inp with env := out.env, context := out.context, generations := out.generations } ∧
-      ContextProgress out inp := by
+      ContextProgress out inp ∧
+      ((out.context = inp.context ∧ out.generations = inp.generations) ∨
+       parse.views.Input.refresh_context { inp with env := out.env } false = .ok out) := by
   unfold parse.Input.insert_decl at h
   simp only [lift, bind_ok] at h
   unfold parse.Input.insert_decl_arc at h
@@ -314,18 +300,31 @@ theorem insert_decl_frame {inp out : parse.Input} {d : env.Decl}
   cases r with
   | Err _ =>
     cases (Prod.mk.inj (Result.ok_injective h)).2
-    exact ⟨rfl, ContextProgress.refl _⟩
+    exact ⟨rfl, ContextProgress.refl _, .inl ⟨rfl, rfl⟩⟩
   | Ok u =>
     obtain ⟨b, -, h⟩ := bind_eq_ok h
     cases b
     · cases (Prod.mk.inj (Result.ok_injective h)).2
-      exact ⟨rfl, ContextProgress.refl _⟩
+      exact ⟨rfl, ContextProgress.refl _, .inl ⟨rfl, rfl⟩⟩
     · simp only [↓reduceIte] at h
       obtain ⟨self1, hr, h⟩ := bind_eq_ok h
       cases (Prod.mk.inj (Result.ok_injective h)).2
       obtain ⟨hrec, -, hgen, hctx⟩ := refresh_context_progress hr
-      refine ⟨?_, hgen, hctx⟩
-      rw [hrec]
+      refine ⟨?_, ⟨hgen, hctx⟩, .inr ?_⟩
+      · rw [hrec]
+      · have environment := congrArg (·.env) hrec
+        rw [environment]
+        exact hr
+
+
+theorem insert_decl_frame {inp out : parse.Input} {d : env.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.insert_decl inp d = Result.ok (r, out)) :
+    out = { inp with env := out.env, context := out.context, generations := out.generations } ∧
+      ContextProgress out inp := by
+  obtain ⟨shape, progress, _⟩ := insert_decl_context_frame h
+  exact ⟨shape, progress⟩
+
 /-- A forced refresh (`refresh_context(true)`) always builds a fresh context, which resolves the current spellings.
 Route: as the fresh branch of `refresh_context_cached`; with `force = true` the reuse branch is not taken. -/
 theorem refresh_context_forced_cached {inp out : parse.Input}
@@ -388,24 +387,6 @@ theorem SpellingRouteTotal.of_owner_lookup {inp : parse.Input} (localMap : inp.v
   intro text fixed key raw
   obtain ⟨routed, read⟩ := visible_constant_total localMap key
   exact ⟨routed, read, fun _ => visible_total (ownerLookup text fixed key raw) closure⟩
-
-/-- The owner overlay can fall through to the mapped index. A decoded
-index with words supplies a return for every key, including a miss. -/
-theorem owner_lookup_total {owners : storage.packed.OwnerMap}
-    (index : ∀ base, owners.base = some base →
-      ∃ slots, storage.packed.DenseIndex.as_slice (alloc.sync.Arc.deref base).decl_index = Result.ok slots)
-    (key : U32) : ∃ entry, storage.packed.OwnerMap.lookup_entry owners key = Result.ok entry := by
-  sorry
-
-theorem SpellingRouteTotal.of_owner_data {inp : parse.Input}
-    (localMap : inp.views.local.flat = none)
-    (index : ∀ base, inp.views.owners.base = some base →
-      ∃ slots, storage.packed.DenseIndex.as_slice (alloc.sync.Arc.deref base).decl_index = Result.ok slots)
-    (closure : ∀ current, inp.views.current = some current →
-      ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord inp.views.closures
-        (UScalar.cast .Usize current) = Result.ok words) :
-    SpellingRouteTotal inp :=
-  .of_owner_lookup localMap (fun _ _ key _ => owner_lookup_total index key) closure
 
 theorem SpellingRouteTotal.of_frame {before after : parse.Input} (route : SpellingRouteTotal before)
     (views : after.views = before.views)

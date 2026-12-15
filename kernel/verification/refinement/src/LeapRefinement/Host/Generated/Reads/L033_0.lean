@@ -26,7 +26,8 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L033_0 Kernel.inductive.generate_inner
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L033_0 Kernel.parse.Input.take_package_store
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L033_0 Kernel.parse.check_job
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L033_0 Kernel.snapshot.thaw.freeze_within
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L033_0

@@ -14,7 +14,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each twin core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.Storage.view_packed
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.StorageView.extra_at
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.StorageView.packed_ref
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.snapshot.Staged.rename
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.snapshot.encode.write_hints_fresh_loop0
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.snapshot.thaw.Frozen.renew_pages
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.snapshot.thaw.Frozen.shared_page_bytes
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.synthetic.known.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32.call_mut
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.term.Universes.level
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.term.Universes.level_allowed
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.term.Universes.positive
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L001_7

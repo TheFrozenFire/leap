@@ -3,14 +3,16 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L001_8
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Generated.Reads.L000_11
 public import LeapRefinement.Host.Generated.Reads.L000_12
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_8 Kernel.term.Universes.positive
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_8 Kernel.verified_leaf_scope.parameters_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_8 Kernel.verified_level_store.make_max
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_8 Kernel.verified_level_store.rewind
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_8 Kernel.verified_level_subst.identity
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_8 Kernel.verified_universe.compare
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L001_8

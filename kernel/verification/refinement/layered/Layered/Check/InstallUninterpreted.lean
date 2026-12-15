@@ -25,34 +25,6 @@ namespace Layered.Check
 private theorem err_ne_ok {α β : Type} {e : β} {x : α} : (core.result.Result.Err e : core.result.Result α β) ≠ .Ok x :=
   fun h => by cases h
 
-private theorem install_unsafe_eq {inp inp' : parse.Input} {d : env.Decl} {value : Option U32}
-    {thm fp : Bool} (hU : d.unsafe_ = true)
-    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
-    ∃ (self2 self3 : parse.Input) (ctx : synthetic.Context) (d' : env.Decl) (t1 : term.Terms),
-      inp' = { self3 with count := inp'.count } ∧ InputInstallCoreEq self2 inp ∧
-      parse.views.Input.context self2 = Result.ok ctx ∧
-      parse.Input.check_closed inp d.name d.ty = Result.ok (.Ok ()) ∧
-      (∀ v, value = some v → parse.Input.check_closed inp d.name v = Result.ok (.Ok ())) ∧
-      d'.name = d.name ∧ d'.params = d.params ∧ d'.ty = d.ty ∧ d'.kind = d.kind ∧ d'.unsafe_ = d.unsafe_ ∧
-      d'.«partial» = d.«partial» ∧
-      parse.validate_signature self2.t self2.env ctx d' = Result.ok (.Ok (), t1) ∧
-      parse.Input.insert_decl { self2 with t := t1 } d' = Result.ok (.Ok (), self3) := by
-  sorry
-
-private theorem install_partial_eq {inp inp' : parse.Input} {d : env.Decl} {value : Option U32}
-    {thm fp : Bool} (hU : d.unsafe_ = false) (hP : d.«partial» = true)
-    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
-    ∃ (self2 self3 : parse.Input) (ctx : synthetic.Context) (d' : env.Decl) (t1 : term.Terms),
-      inp' = { self3 with count := inp'.count } ∧ InputInstallCoreEq self2 inp ∧
-      parse.views.Input.context self2 = Result.ok ctx ∧
-      parse.Input.check_closed inp d.name d.ty = Result.ok (.Ok ()) ∧
-      (∀ v, value = some v → parse.Input.check_closed inp d.name v = Result.ok (.Ok ())) ∧
-      d'.name = d.name ∧ d'.params = d.params ∧ d'.ty = d.ty ∧ d'.kind = d.kind ∧ d'.unsafe_ = d.unsafe_ ∧
-      d'.«partial» = d.«partial» ∧
-      parse.validate_signature self2.t self2.env ctx d' = Result.ok (.Ok (), t1) ∧
-      parse.Input.insert_decl { self2 with t := t1 } d' = Result.ok (.Ok (), self3) := by
-  sorry
-
 /-- `install` on an unsafe or partial declaration (`parse.rs`): the type and value are closed in the input's
 store, and the row, the declaration with its kind and an identity, has its signature validated and is inserted
 after passes that keep the input's core fields. -/
@@ -72,13 +44,13 @@ theorem install_uninterpreted_eq {inp inp' : parse.Input} {d : env.Decl} {value 
 
 /-- `validate` accepts a row with a reserved name only when it is safe. -/
 theorem validate_reserved_row {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {d : env.Decl}
-    (hw : ArenaWF ev.names) (hv : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
+    (hv : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
     ∀ text, arenaCell ev.names d.name.val = some text → text ∈ reservedTexts →
       d.unsafe_ = false ∧ d.«partial» = false := by
   intro text hc ht
   obtain ⟨p, hp⟩ := reserved_shape_reserved ht
   refine validate_shape_safe (nm := text) ?_ hp hv
-  exact Layered.Terms.arena_index_of_cell hw (by rw [Layered.Terms.cast_usize_val]; exact hc)
+  exact Layered.Terms.arena_index_of_cell (by rw [Layered.Terms.cast_usize_val]; exact hc)
 
 /-! ### Mutual definition blocks -/
 
@@ -190,6 +162,101 @@ theorem string_literal_support_sp {self self' : parse.Input}
   unwind h
   all_goals (cases Result.ok_injective h; exact ⟨_, rfl⟩)
 
+private theorem ue_sp_node_const {params : Slice U32} {scope : Slice (U32 × Usize)}
+    {self : parse.Input} {root : U32} {rejects_unsafe : Bool}
+    {m : scope_backend.Meta} {ret1 : alloc.vec.Vec U32} {expr : U32}
+    {seen1 : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {s : scope_backend.Storage} {nm : U32} {empty : Bool} {s1 : _}
+    (h : UeInstC.node params scope self root rejects_unsafe m ret1 expr seen1 s (.Const nm empty) = Result.ok s1) :
+    (∀ p, s1 = .inr (.inl p) → SPOnly p.1 self) ∧
+    (∀ q, s1 = .inr (.inr q) → SPOnly q.2 self) := by
+  unfold UeInstC.node at h
+  dsimp only at h
+  iterate 3 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨_, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact ⟨fun _ hp => (by cases hp), fun _ hq => by cases hq; exact ⟨_, rfl⟩⟩
+  · iterate 2 obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+    have hs2_eq : ∀ p, s2 = .inr p → p.2 = self.t := by
+      intro p hp
+      split at hs2
+      · obtain ⟨r, -, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨s3, -, hs2⟩ := bind_eq_ok hs2
+        cases s3 with
+        | inl _ => cases Result.ok_injective hs2; cases hp; rfl
+        | inr _ => cases Result.ok_injective hs2; cases hp
+      · cases Result.ok_injective hs2; cases hp
+    obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
+    have hs3_eq : (∀ p, s3 = .inl p → p.2 = self.t) ∧ (∀ p, s3 = .inr p → p.1 = self) := by
+      cases s2 with
+      | inr p =>
+        cases Result.ok_injective hs3
+        exact ⟨fun _ hq => by cases hq; exact hs2_eq p rfl, fun _ hq => (by cases hq)⟩
+      | inl t =>
+        dsimp only at hs3
+        obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨s4, hs4, hs3⟩ := bind_eq_ok hs3
+        have hs4_eq : (∀ p, s4 = .inl p → p.2 = self.t) ∧ (∀ p, s4 = .inr p → p.1 = self) := by
+          split at hs4
+          · iterate 2 obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+            cases Result.ok_injective hs4
+            exact ⟨fun _ hq => by cases hq; rfl, fun _ hq => (by cases hq)⟩
+          · iterate 2 obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+            obtain ⟨s6, hs6, hs4⟩ := bind_eq_ok hs4
+            have hue := check_uninterpreted_expr_loop0_loop0_eq' hs6
+            cases s6 with
+            | inl i3 =>
+              cases Result.ok_injective hs4
+              exact ⟨fun _ hq => (by cases hq), fun _ hq => by cases hq; exact hue⟩
+            | inr p =>
+              cases Result.ok_injective hs4
+              exact ⟨fun _ hq => by cases hq; exact congrArg parse.Input.t hue, fun _ hq => (by cases hq)⟩
+        cases s4 with
+        | inl p =>
+          cases Result.ok_injective hs3
+          exact ⟨fun _ hq => by cases hq; exact hs4_eq.1 p rfl, fun _ hq => (by cases hq)⟩
+        | inr p =>
+          cases Result.ok_injective hs3
+          exact ⟨fun _ hq => (by cases hq), fun _ hq => by cases hq; exact hs4_eq.2 p rfl⟩
+    cases s3 with
+    | inl p =>
+      cases Result.ok_injective h
+      refine ⟨fun _ hp => (by cases hp), fun _ hq => ?_⟩
+      cases hq
+      exact ⟨self.string_package, by rw [hs3_eq.1 p rfl]⟩
+    | inr p =>
+      cases Result.ok_injective h
+      refine ⟨fun _ hp => ?_, fun _ hq => (by cases hq)⟩
+      cases hp
+      rw [hs3_eq.2 p rfl]
+      exact ⟨_, rfl⟩
+
+private theorem ue_sp_node_other {params : Slice U32} {scope : Slice (U32 × Usize)}
+    {self : parse.Input} {root : U32} {rejects_unsafe : Bool}
+    {m : scope_backend.Meta} {ret1 : alloc.vec.Vec U32} {expr : U32}
+    {seen1 : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {s : scope_backend.Storage} {nv : scope_backend.NodeView}
+    (hnc : ∀ nm empty, nv ≠ .Const nm empty) {s1 : _}
+    (h : UeInstC.node params scope self root rejects_unsafe m ret1 expr seen1 s nv = Result.ok s1) :
+    (∀ p, s1 = .inr (.inl p) → SPOnly p.1 self) ∧
+    (∀ q, s1 = .inr (.inr q) → SPOnly q.2 self) := by
+  unfold UeInstC.node at h
+  cases nv with
+  | Const nm empty => exact (hnc nm empty rfl).elim
+  | _ =>
+    dsimp only at h
+    unwind h using [string_literal_support_sp]
+    all_goals cases Result.ok_injective h
+    all_goals constructor
+    all_goals intro _ hq
+    all_goals first
+      | (cases hq; done)
+      | (cases hq; exact ⟨_, rfl⟩)
+      | (cases hq; exact string_literal_support_sp ‹_›)
+
 theorem check_uninterpreted_expr_loop0_sp (params : Slice U32)
     (scope : Slice (U32 × Usize)) (root : U32) (rejects_unsafe : Bool) (m : scope_backend.Meta) :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input)
@@ -199,14 +266,40 @@ theorem check_uninterpreted_expr_loop0_sp (params : Slice U32)
       SPOnly (litOut res) self := by
   partial_induct parse.Input.check_uninterpreted_expr_loop0
   intro loop ih todo self seen res h
-  unwind h using [string_literal_support_sp, check_uninterpreted_expr_loop0_loop0_eq']
-  all_goals first
-    | (cases Result.ok_injective h; exact ⟨_, rfl⟩)
-    | (cases Result.ok_injective h; clear_steps; simp_all only [litOut, ueOut]; exact ⟨_, rfl⟩)
-    | (cases Result.ok_injective h; obtain ⟨sp1, rfl⟩ := ‹SPOnly _ _›; exact ⟨_, rfl⟩)
-    | (obtain ⟨sp, hsp⟩ := ih _ _ _ _ h; exact ⟨sp, hsp⟩)
-    | (obtain ⟨sp, hsp⟩ := ih _ _ _ _ h; obtain ⟨sp1, rfl⟩ := ‹SPOnly _ _›; exact ⟨sp, hsp⟩)
-    | (obtain ⟨sp, hsp⟩ := ih _ _ _ _ h; clear_steps; simp_all only [litOut, ueOut]; exact ⟨sp, rfl⟩)
+  simp only [← UeInstC.node.eq_def, ← UeInstC.next.eq_def] at h
+  obtain ⟨⟨o, ret1⟩, _, h⟩ := bind_eq_ok h
+  rcases o with _ | expr
+  · cases Result.ok_injective h
+    exact ⟨_, rfl⟩
+  obtain ⟨⟨b, seen1⟩, _, h⟩ := bind_eq_ok h
+  change (if b = true then _ else _) = _ at h
+  split at h
+  · obtain ⟨s, _, h⟩ := bind_eq_ok h
+    obtain ⟨nv, _, h⟩ := bind_eq_ok h
+    obtain ⟨s1, hnode, h⟩ := bind_eq_ok h
+    obtain ⟨s2, hnext, h⟩ := bind_eq_ok h
+    have ⟨hcont, hstop⟩ :
+        (∀ p, s1 = .inr (.inl p) → SPOnly p.1 self) ∧
+        (∀ q, s1 = .inr (.inr q) → SPOnly q.2 self) := by
+      cases nv with
+      | Const nm empty => exact ue_sp_node_const hnode
+      | _ => exact ue_sp_node_other (fun _ _ h => by cases h) hnode
+    unfold UeInstC.next at hnext
+    obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
+    rcases s1 with t | p | q
+    · obtain ⟨_, _, hnext⟩ := bind_eq_ok hnext
+      obtain ⟨_, _, hnext⟩ := bind_eq_ok hnext
+      cases Result.ok_injective hnext
+      cases Result.ok_injective hs3
+      exact ih _ _ _ _ h
+    · cases Result.ok_injective hnext
+      cases Result.ok_injective hs3
+      exact (ih _ _ _ _ h).trans (hcont p rfl)
+    · cases Result.ok_injective hnext
+      cases Result.ok_injective hs3
+      cases Result.ok_injective h
+      exact hstop q rfl
+  · exact ih _ _ _ _ h
 
 theorem check_uninterpreted_expr_sp {self self' : parse.Input}
     {root : U32} {params : Slice U32} {scope : Slice (U32 × Usize)} {rejects_unsafe : Bool}
@@ -302,7 +395,7 @@ theorem call_of_map_err {T E F O : Type} {inst : core.ops.function.FnOnce O E F}
 with an interned name, is checked closed and validated against the input's term store and environment,
 which the checks keep; the members are then inserted. -/
 theorem mutual_check_loop_ok {t0 : term.Terms} {env0 : env.Environment}
-    (hok : StoreOK t0.u.levels t0.scope) (hw : ArenaWF env0.names)
+    (hok : StoreOK t0.u.levels t0.scope)
     (decls : alloc.vec.Vec (env.Decl × U32)) (names : alloc.vec.Vec U32) (scope : alloc.vec.Vec (U32 × Usize))
     (hdecl : ∀ p ∈ decls.val, (∃ hints, p.1.kind = .Definition p.2 hints) ∧ p.1.name.val < arenaLen env0.names) :
     ∀ (self : parse.Input) (iter : core.slice.iter.Iter (env.Decl × U32)) res,
@@ -317,7 +410,7 @@ theorem mutual_check_loop_ok {t0 : term.Terms} {env0 : env.Environment}
   partial_induct parse.Input.mutual_definitions_loop0
   intro loop ih self iter res h ht he hsub hcov inp' hres
   obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨ho, hrest⟩ := slice_next_rest hn
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   cases hsl : sliceRest iter with
@@ -391,11 +484,10 @@ theorem mutual_check_loop_ok {t0 : term.Terms} {env0 : env.Environment}
       have ht' := validate_definition_terms hk hv
       subst ht'
       have hsok : StoreOK self.t.u.levels self.t.scope := by rw [ht]; exact hok
-      have hw' : ArenaWF self.env.names := by rw [he]; exact hw
       have row : RowOK t0 env0 d := by
         refine ⟨ht ▸ check_closed_ok hsok hc1, fun val hints' hk' => ?_, fun _ _ _ _ _ _ _ _ hk' => ?_,
           fun _ _ _ _ _ _ _ _ _ hk' => ?_, fun _ _ _ hk' => ?_,
-          fun text hc' hr => validate_reserved_row hw' hv text (by rw [he]; exact hc') hr, hname, fun _ hk' => ?_⟩
+          fun text hc' hr => validate_reserved_row hv text (by rw [he]; exact hc') hr, hname, fun _ hk' => ?_⟩
         · rw [hk] at hk'
           cases hk'
           exact ht ▸ check_closed_ok hsok hc2
@@ -462,7 +554,7 @@ theorem mutual_definitions_ok {inp inp' : parse.Input} {decls : alloc.vec.Vec (e
     · simp only at h
       obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact .inl rfl
-  obtain ⟨selfE, iter2, ⟨sp, rfl⟩, hrows, hi2, hl2⟩ := mutual_check_loop_ok hok hE.namesWF decls names scope hdecl
+  obtain ⟨selfE, iter2, ⟨sp, rfl⟩, hrows, hi2, hl2⟩ := mutual_check_loop_ok hok decls names scope hdecl
     inp iter s3 hs3 rfl rfl (fun q hq => by rw [hsr] at hq; exact hq) (fun q hq => .inl (by rw [hsr]; exact hq))
     inp' hres
   have hiv : iter2.val = decls.val := by
@@ -507,11 +599,11 @@ theorem mutual_block_loop_ok :
   partial_induct declaration.Input.mutual_definition_block_loop
   intro loop ih iter s sf u p ds res h inp' hres
   obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   rcases intoIter_next hn with ⟨rfl, he⟩ | ⟨m, rfl, he⟩
   · simp only at h
     obtain ⟨⟨r, self1⟩, hmd, h⟩ := bind_eq_ok h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     cases Result.ok_injective h
     cases hres
     exact ⟨ds, [], by simp, by rw [he]; exact .nil, hmd⟩

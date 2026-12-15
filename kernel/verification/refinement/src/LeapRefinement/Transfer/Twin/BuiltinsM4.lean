@@ -18,13 +18,39 @@ open Leap.Refinement.Terms Leap.Host.Accessors
 set_option hygiene false in
 local macro "nodes_recursive " value:ident : tactic => `(tactic| (
   obtain ⟨$value, midCall, call, stepRun⟩ := bind_call_ok stepRun
-  have ⟨⟨_, before⟩, source⟩ := ih () _ _ _ _ call
+  have ⟨⟨used, before⟩, source⟩ := ih () _ _ _ _ call
   dsimp only at source
   rw [source packed extra levelArgs nats strs legalStep, bind_ok]
   replace legalStep := allReplies_suffix (before ▸ legalStep)
 ))
 
-set_option maxHeartbeats 5000000 in
+open Lean Elab Tactic Meta in
+local elab "reduce_view_match" : tactic => withMainContext do
+  let goal ← getMainGoal
+  let some eqn := (← instantiateMVars (← goal.getType)).consumeMData.eq?
+    | throwError "expected a source equation"
+  let lhs := eqn.2.1.consumeMData
+  let args := lhs.getAppArgs
+  unless lhs.isAppOf ``Aeneas.Std.bind || lhs.isAppOf ``Bind.bind do throwError "expected a bind"
+  let first := args[args.size - 2]!.consumeMData
+  let reduced ← whnfR first
+  if reduced == first then throwError "node match did not reduce"
+  let lhs := mkAppN lhs.getAppFn (args.set! (args.size - 2) reduced)
+  let type ← mkEq lhs eqn.2.2
+  liftMetaTactic1 fun goal => goal.change type (checkDefEq := false)
+
+set_option hygiene false in
+local macro "nodes_equal_branch" : tactic => `(tactic| (
+  try dsimp only at ⊢
+  obtain ⟨b, middle, cmp, stepRun⟩ := bind_body_ok stepRun
+  have source := scope_backend.Storage.nodes_equal_flat_src
+    packed.base extra.base levelArgs.base nats.base strs.base legalR cmp
+  rw [source, bind_ok, bind_ok]
+  have eq := Result.ok_injective (MBody.evalWith_lift_ok stepRun).1
+  subst step
+  exact (MBody.evalWith_lift_ok dispatch).1
+))
+
 -- Unfolding the node-view dispatch checks each pair of head constructors.
 theorem verified_structural.same_src {s : scope_backend.Storage} {a b : U32}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
@@ -35,14 +61,14 @@ theorem verified_structural.same_src {s : scope_backend.Storage} {a b : U32}
       (Twin.Body.Kernel.verified_structural.same s a b).entry q = ok (out, rest)) :
     verified_structural.same s a b = ok out := by
   rw [Twin.Body.Kernel.verified_structural.same.eq_body] at run
-  let spec (_ : Unit) (p : scope_backend.Storage × U32 × U32)
-      (cursor : Cursor pureSignature) (out : Bool) (tail : Cursor pureSignature) :=
+  let spec := Function.const Unit fun (p : scope_backend.Storage × U32 × U32)
+      (cursor : Cursor pureSignature) (out : Bool) (tail : Cursor pureSignature) =>
     (∃ pre, cursor = pre ++ tail) ∧
       (ArenaWF p.1.packed → ArenaWF p.1.extra → ArenaWF p.1.level_args →
         ArenaWF p.1.nats → ArenaWF p.1.strs → AllReplies (LegalReply pureSessionProgram.closures o) cursor →
         verified_structural.same p.1 p.2.1 p.2.2 = ok out)
   refine (Body.mutual_spec (spec := spec) _ ?_ () (s, a, b) q out rest run).2 packed extra levelArgs nats strs legal
-  intro _ ⟨s, a, b⟩ cc ih cursor out tail run
+  intro member ⟨s, a, b⟩ cc ih cursor out tail run
   refine ⟨member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ run, ?_⟩
   intro packed extra levelArgs nats strs legal
   rw [verified_structural.same.eq_def]
@@ -54,36 +80,32 @@ theorem verified_structural.same_src {s : scope_backend.Storage} {a b : U32}
   obtain ⟨lhs, midL, viewL, run⟩ := bind_body_ok run
   have left : s.view_node a = ok lhs := scope_backend.Storage.view_node_src packed extra legal viewL
   rw [left, bind_ok]
-  obtain ⟨_, preL⟩ := body_prefix _ _ viewL
+  obtain ⟨usedL, preL⟩ := body_prefix _ _ viewL
   have legalL := allReplies_suffix (preL ▸ legal)
   obtain ⟨rhs, midR, viewR, run⟩ := bind_body_ok run
   have right : s.view_node b = ok rhs := scope_backend.Storage.view_node_src packed extra legalL viewR
   rw [right, bind_ok]
-  obtain ⟨_, preR⟩ := body_prefix _ _ viewR
+  obtain ⟨usedR, preR⟩ := body_prefix _ _ viewR
   have legalR := allReplies_suffix (preR ▸ legalL)
   obtain ⟨step, midStep, stepRun, dispatch⟩ := MBody.evalWith_bind_ok run
   have legalDispatch : AllReplies (LegalReply pureSessionProgram.closures o) midStep :=
     allReplies_suffix ((member_prefix (fun i x q w mid call => (ih i x q w mid call).1)
       _ _ stepRun).choose_spec ▸ legalR)
   have legalStep := legalR
-  cases lhs <;> cases rhs
-  all_goals try dsimp only at ⊢
-  all_goals first
-    | (
-      obtain ⟨b, _, cmp, stepRun⟩ := bind_body_ok stepRun
-      have source := scope_backend.Storage.nodes_equal_flat_src
-        packed.base extra.base levelArgs.base nats.base strs.base legalR cmp
-      rw [source, bind_ok, bind_ok]
-      have eq := Result.ok_injective (MBody.evalWith_lift_ok stepRun).1
-      subst step
-      exact (MBody.evalWith_lift_ok dispatch).1)
-    | skip
+  cases lhs
+  case' neg.App => cases rhs
+  case' neg.Lam => cases rhs
+  case' neg.Pi => cases rhs
+  case' neg.Let => cases rhs
+  case' neg.Proj => cases rhs
+  all_goals try nodes_equal_branch
+  all_goals reduce_view_match
   case App.App | Lam.Lam | Pi.Pi =>
     have eq := Result.ok_injective (MBody.evalWith_lift_ok stepRun).1
     subst step
     simp only [bind_ok, Aeneas.Std.uncurry_apply_pair]
     obtain ⟨sameFirst, midFirst, firstCall, dispatch⟩ := bind_call_ok dispatch
-    obtain ⟨⟨_, pre⟩, firstSource⟩ := ih () _ _ _ _ firstCall
+    obtain ⟨⟨used, pre⟩, firstSource⟩ := ih () _ _ _ _ firstCall
     dsimp only at firstSource
     rw [firstSource packed extra levelArgs nats strs legalDispatch, bind_ok]
     by_cases first : sameFirst = true
@@ -194,7 +216,7 @@ private theorem builtins.ctors_match_loop_src {ev : env.Environment} {ctors : Sl
     rw [ite_eq_right different]
     replace run := (evalWith_dite_neg different).symm.trans run
     obtain ⟨next, nextRun, run⟩ := bind_lift_ok run
-    try dsimp only at nextRun
+    dsimp only at nextRun
     rw [nextRun, bind_ok]
     obtain ⟨_, pre⟩ := body_prefix _ _ read
     exact ih () (ctors, ev, expected, next) mid out tail (MBody.evalWith_call_ok run)

@@ -5,7 +5,7 @@ public import LeapRefinement.Host.Generated.Bodies.L010_0
 public import LeapRefinement.Host.ReadsWithin
 public import LeapRefinement.Host.Generated.Reads.L000_9
 public import LeapRefinement.Host.Generated.Reads.L002_6
-public import LeapRefinement.Host.Generated.Reads.L002_7
+public import LeapRefinement.Host.Generated.Reads.L002_8
 public import LeapRefinement.Host.Generated.Reads.L003_4
 public import LeapRefinement.Host.Generated.Reads.L004_4
 public import LeapRefinement.Host.Generated.Reads.L005_2
@@ -17,7 +17,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L010_0 Kernel.declaration.identical.Input.identical_block_loop0_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L010_0 Kernel.inductive.Nested.group_order
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L010_0 Kernel.inductive.add_typed_loop0_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L010_0 Kernel.inductive.zero_rank_scan_family_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L010_0 Kernel.nbe.string_schema.matches_schema
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L010_0 Kernel.parse.Input.params_within_fast
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L010_0 Kernel.parse.artifact.arena.Encoder.term
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L010_0 Kernel.parse.artifact.decls.read_directory_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L010_0 Kernel.parse.views.ModuleViews.select_all
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L010_0 Kernel.scope_backend.Storage.construct
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L010_0 Kernel.scope_backend.Storage.construct_artifact
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L010_0 Kernel.scope_backend.Storage.intern_binary
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L010_0

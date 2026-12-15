@@ -1,3 +1,4 @@
+import Layered.Check.ValidateFrameProof
 import Layered.Check.NdjsonDeps
 import Layered.Check.NameScoping
 import Layered.Check.CheckBlockBasics
@@ -107,6 +108,60 @@ theorem MarksBelow.of_dep {self self' : parse.Input} {root : U32} {a : scope_bac
 private theorem InputFrame.stream_memo {a b : parse.Input} (h : InputFrame a b) : b.stream_memo = a.stream_memo :=
   h.2.2.2.1.2.2.2
 
+#decompose parse.Input.check_dependencies_loop_loop DepMemoC.split
+  afterLets (branch 1 (letAt 4 (full))) => DepMemoC.next
+  afterLets (branch 1 (letAt 3 (full))) => DepMemoC.node
+
+private theorem dep_node_memo_continue {self : parse.Input} {todo : alloc.vec.Vec U32} {tr : Bool}
+    {nv : scope_backend.NodeView} {p : parse.Input × alloc.vec.Vec U32}
+    (h : DepMemoC.node self todo tr nv = Result.ok (.inr (.inl p))) :
+    p.1.stream_memo = self.stream_memo := by
+  unfold DepMemoC.node at h
+  unwind h
+  all_goals cases Result.ok_injective h
+  all_goals first | rfl | exact InputFrame.stream_memo (string_literal_support_input ‹_›)
+
+private theorem dep_node_memo_stop {self : parse.Input} {todo : alloc.vec.Vec U32} {tr : Bool}
+    {nv : scope_backend.NodeView}
+    {q : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
+    (h : DepMemoC.node self todo tr nv = Result.ok (.inr (.inr q))) :
+    q.2.1.stream_memo = self.stream_memo := by
+  unfold DepMemoC.node at h
+  unwind h
+  all_goals cases Result.ok_injective h
+  all_goals first | rfl | exact InputFrame.stream_memo (string_literal_support_input ‹_›)
+
+private theorem dep_next_memo_continue {self : parse.Input} {todo : alloc.vec.Vec U32} {tr : Bool}
+    {nv : scope_backend.NodeView}
+    {s1 : alloc.vec.Vec U32 × U32 × U32 ⊕ (parse.Input × alloc.vec.Vec U32) ⊕
+      (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32)}
+    {p : parse.Input × alloc.vec.Vec U32}
+    (node : DepMemoC.node self todo tr nv = Result.ok s1) (h : DepMemoC.next self tr s1 = Result.ok (.inl p)) :
+    p.1.stream_memo = self.stream_memo := by
+  unfold DepMemoC.next at h
+  rcases s1 with s1 | s1 | s1
+  · unwind h
+    all_goals cases Result.ok_injective h
+    all_goals rfl
+  · cases Result.ok_injective h
+    exact dep_node_memo_continue node
+  · cases Result.ok_injective h
+
+private theorem dep_next_memo_stop {self : parse.Input} {todo : alloc.vec.Vec U32} {tr : Bool}
+    {nv : scope_backend.NodeView}
+    {s1 : alloc.vec.Vec U32 × U32 × U32 ⊕ (parse.Input × alloc.vec.Vec U32) ⊕
+      (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32)}
+    {q : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
+    (node : DepMemoC.node self todo tr nv = Result.ok s1) (h : DepMemoC.next self tr s1 = Result.ok (.inr q)) :
+    q.2.1.stream_memo = self.stream_memo := by
+  unfold DepMemoC.next at h
+  rcases s1 with s1 | s1 | s1
+  · unwind h
+    all_goals cases Result.ok_injective h
+  · cases Result.ok_injective h
+  · cases Result.ok_injective h
+    exact dep_node_memo_stop node
+
 /-- Outside recording mode the plain dependency walk only marks `dependencies` and `dep_todo`: the stream memo
 stays, and so does the rest of the input's frame at the string-literal step. -/
 private theorem check_dependencies_loop_memo :
@@ -115,16 +170,19 @@ private theorem check_dependencies_loop_memo :
       res.2.1.stream_memo = self.stream_memo := by
   partial_induct parse.Input.check_dependencies_loop_loop
   intro loop ih todo self res h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h
-       first
-         | rfl
-         | exact InputFrame.stream_memo (string_literal_support_input ‹_›))
-    | (have h1 := ih _ _ _ h
-       first
-         | exact h1
-         | exact h1.trans (InputFrame.stream_memo (string_literal_support_input ‹_›)))
+  simp only [← DepMemoC.node.eq_def, ← DepMemoC.next.eq_def] at h
+  obtain ⟨⟨o, todo1⟩, _, h⟩ := bind_eq_ok h
+  rcases o with _ | e
+  · cases Result.ok_injective h
+    rfl
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨s1, node, h⟩ := bind_eq_ok h
+  obtain ⟨s2, next, h⟩ := bind_eq_ok h
+  rcases s2 with ⟨self1, todo2⟩ | q
+  · exact (ih _ _ _ h).trans (dep_next_memo_continue node next)
+  · cases Result.ok_injective h
+    exact dep_next_memo_stop node next
 
 private theorem mark_dependency_memo {a b : parse.Input} {e : U32} {flag : Bool}
     (call : parse.Input.mark_dependency a e = Result.ok (flag, b)) : b.stream_memo = a.stream_memo := by
@@ -182,7 +240,7 @@ theorem validate_rules_deps {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
   intro loop ih iter input res h inp' hres hwf hcells hdc
   obtain ⟨⟨o1, iter2⟩, hnext, h1⟩ := bind_eq_ok h
   obtain ⟨ho, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o1 with
   | none =>
     cases Result.ok_injective h1
@@ -194,7 +252,7 @@ theorem validate_rules_deps {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
     have hcons : sliceRest iter = rule :: sliceRest iter2 := by
       rw [hrest]; exact (List.cons_head?_tail ho.symm).symm
     obtain ⟨⟨r, input1⟩, hcd, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     cases r with
     | Err _ =>
       cases Result.ok_injective h2
@@ -257,7 +315,7 @@ theorem constReach_back {nb na : scope_backend.Storage} (hx : TermArenasExtend n
 
 /-- The dependency table in use stays closed when the node arena grows and every declared constant stays
 declared. -/
-theorem DepClosed.grow {a b : parse.Input} (h : DepClosed b) (hok : StoreOK b.t.u.levels b.t.scope)
+theorem DepClosed.grow {a b : parse.Input} (h : DepClosed b)
     (hx : TermArenasExtend b.t.scope a.t.scope) (hdecl : ∀ n, Declared b n → Declared a n)
     (hr : a.recording_deps = b.recording_deps) (ho : a.stream_memo = b.stream_memo)
     (hd : a.dependencies = b.dependencies) : DepClosed a := by
@@ -293,7 +351,7 @@ theorem ConstReach.mono {a b : scope_backend.Storage} (hx : TermArenasExtend a b
 
 /-- `inductive::validate_all`'s loop (`inductive.rs:820-836`): the type of every name it revisits, and every
 rule right-hand side of a recursor among them, names only constants declared in the input it starts from. -/
-theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.Decl} :
+theorem validate_all_loop_deps {rows : U32 → Option env.Decl} :
     ∀ (it : std.collections.hash.set.IntoIter U32 alloc.alloc.Global) (inp : parse.Input) res,
       inductive.validate_all_loop0 it inp = Result.ok res → res.1 = .Ok () →
       EnvRows inp.env rows → StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
@@ -330,7 +388,8 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
   | none =>
     simp only [hrx, core.option.Option.ok_or_else] at h
     unwind h
-    all_goals (cases Result.ok_injective h; cases hok)
+    cases Result.ok_injective h
+    cases hok
   | some val =>
   simp only [hrx, core.option.Option.ok_or_else, bind_ok, alloc.sync.Arc.clone] at h
   obtain ⟨⟨r1, input1⟩, hdep, h⟩ := bind_eq_ok h
@@ -340,7 +399,7 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
   | Ok u =>
   cases u
   obtain ⟨h1t, h1e, h1v, h1r, hdc1, hreach1, -⟩ := dep_ok hsok.terms.store hsok.cellsDecode hdc hdep
-  try dsimp only at h
+  dsimp only at h
   obtain ⟨sk, hsk, h⟩ := bind_eq_ok h
   have hskr : ∀ q, sk = Sum.inr q → q.1 ≠ .Ok () := by
     intro q hq
@@ -400,11 +459,11 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
     cases r2 with
     | Err e => cases Result.ok_injective h; cases hok
     | Ok _ =>
-    try dsimp only at h
+    dsimp only at h
     obtain ⟨hok3, hlw3, hinst3, hxN3, -⟩ :=
-      hbv _ _ _ _ _ _ hval (by rw [ht2]; exact hsok) (by rw [ht2]; exact hlw) (by rw [ht2]; exact hinst)
+      builtinsValidateFrame _ _ _ _ _ _ hval (by rw [ht2]; exact hsok) (by rw [ht2]; exact hlw) (by rw [ht2]; exact hinst)
     have hdc3 : DepClosed { input2 with t := t2 } :=
-      DepClosed.grow hdc2 (by rw [ht2]; exact hsok) hxN3 (fun n hn => (declared_congr rfl rfl).mpr hn) rfl rfl rfl
+      DepClosed.grow hdc2 hxN3 (fun n hn => (declared_congr rfl rfl).mpr hn) rfl rfl rfl
     obtain ⟨⟨hrR, hdgR⟩, hdcR, hmkR, hrest⟩ :=
       ih _ _ _ h hok (show EnvRows input2.env rows by rw [he2]; exact hrows) hok3 hlw3 hinst3 hdc3
     have hx' : TermArenasExtend inp.t.scope t2.scope := by rw [← ht2]; exact hxN3
@@ -431,7 +490,7 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
 
 /-- `inductive::validate_all` (`inductive.rs:820-836`): the type of every name of `used`, and every rule
 right-hand side of a recursor among them, names only constants declared in the input it starts from. -/
-theorem validate_all_deps (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
+theorem validate_all_deps {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     (h : inductive.validate_all inp used = Result.ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
@@ -444,13 +503,13 @@ theorem validate_all_deps (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
     std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
   simp only [bind_ok] at h
   intro n hn
-  exact (validate_all_loop_deps hbv _ _ _ h rfl hrows hok hlw hinst hdc).2.2.2 n
+  exact (validate_all_loop_deps _ _ _ h rfl hrows hok hlw hinst hdc).2.2.2 n
     ((KernelModel.setOrder_perm used).mem_iff.mpr hn)
 
 /-- `inductive::validate_all` (`inductive.rs:820-836`) keeps the dependency table in use closed, and marks
 only nodes below the length of an arena in which the types and rule right-hand sides of the names of
 `used` decode. -/
-theorem validate_all_dep_marks (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
+theorem validate_all_dep_marks {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     (h : inductive.validate_all inp used = Result.ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
@@ -463,7 +522,7 @@ theorem validate_all_dep_marks (hbv : BuiltinsValidateFrame) {inp inp' : parse.I
   unfold inductive.validate_all
     std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
   simp only [bind_ok] at h
-  obtain ⟨-, hdc', hmk, -⟩ := validate_all_loop_deps hbv _ _ _ h rfl hrows hok hlw hinst hdc
+  obtain ⟨-, hdc', hmk, -⟩ := validate_all_loop_deps _ _ _ h rfl hrows hok hlw hinst hdc
   exact ⟨hdc', fun a hwa hxa hroots hm => hmk a hwa hxa
     (fun n hn => hroots n ((KernelModel.setOrder_perm used).mem_iff.mp hn)) hm⟩
 
@@ -472,7 +531,7 @@ theorem validate_all_dep_marks (hbv : BuiltinsValidateFrame) {inp inp' : parse.I
 
 /-- `inductive::validate_all` (`inductive.rs:820-836`) keeps the dependency table in use closed, the recording mode,
 and outside it the dependency graph. -/
-theorem validate_all_frame (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
+theorem validate_all_frame {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     (h : inductive.validate_all inp used = Result.ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
@@ -482,7 +541,7 @@ theorem validate_all_frame (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input
   unfold inductive.validate_all
     std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
   simp only [bind_ok] at h
-  obtain ⟨⟨hr, hg⟩, hdc', -⟩ := validate_all_loop_deps hbv _ _ _ h rfl hrows hok hlw hinst hdc
+  obtain ⟨⟨hr, hg⟩, hdc', -⟩ := validate_all_loop_deps _ _ _ h rfl hrows hok hlw hinst hdc
   exact ⟨hdc', hr, hg⟩
 
 #print axioms validate_all_frame

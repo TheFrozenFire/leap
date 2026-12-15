@@ -62,6 +62,8 @@ python3 -I ../audit/check-imports.py HEAD --oleans .lake/build/lib/lean >>"$out/
 grep -Eq 'Checked [1-9][0-9]* refinement theorems against the library axiom boundary\.' "$log" &&
   grep -Eq 'Checked the semantic contracts of [1-9][0-9]* registered exports\.' "$log" ||
   fail "Lake did not report both the library and export checks" 2
+grep -Eq '^info: audit/ReleaseAudit/TransferImports\.lean:[0-9]+:[0-9]+: 0 refinement theorems reach sorryAx\.$' "$log" ||
+  fail "Refinement theorems reach sorryAx" 1
 python3 ../audit/premises.py "$log" "$out" "$previous" || fail "Incomplete premise report" 2
 if grep -Eq '^warning: (audit|layered|models|src|generated)/' "$log"; then
   fail "Refinement emitted a warning" 1

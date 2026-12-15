@@ -13,7 +13,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_2 Kernel.inductive.pi_arity_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_2 Kernel.inductive.reject_nested_names_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_2 Kernel.inductive.reserve_names
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_2 Kernel.inductive.same_term
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_2 Kernel.inductive.signature_binder_origins.closure.Insts.CoreOpsFunctionFnOnceTupleU32NodeView.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_2 Kernel.inductive.unannotated_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_2 Kernel.inductive.uniform_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_2 Kernel.inductive.zero_rank_peel_domains_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_2 Kernel.inductive.zero_rank_peel_domains_loop1
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_2 Kernel.inductive.zero_rank_scan_field_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_2 Kernel.inductive.zero_rank_scan_field_loop1
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_2 Kernel.inductive.zero_rank_scan_field_loop2
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L003_2

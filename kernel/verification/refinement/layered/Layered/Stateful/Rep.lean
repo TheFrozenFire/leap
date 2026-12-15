@@ -50,6 +50,76 @@ def StringPackageOK (s : parse.Input) : Prop :=
   (s.string_package = true → StringPackageAdmitted s) ∧
   (∀ e x, DepMarked s e → termCell s.t.scope e.val = some (.Str x) → s.string_package = true)
 
+/-- Every dependency-marked `.Nat _` term cell has all three `Nat` literal declarations
+(`Nat`, `Nat.zero`, `Nat.succ`) present and visible in the current module view.
+This is a live-state representation invariant: a refused dependency walk can leave a marked
+`.Nat` cell whose literal check never succeeded, and that state is either poisoned or rolled
+back, which is why `RepCachesFailed` does not carry it. -/
+def NatLiteralVisibleOK (s : parse.Input) : Prop :=
+  ∀ e n, DepMarked s e → termCell s.t.scope e.val = some (.Nat n) →
+    ∀ nm ∈ Model.natLitNames,
+      ∃ h d, DenotesName s h nm ∧ lookupDeclInMap s.env.decls h = Result.ok (some d) ∧
+        s.views.visible h = Result.ok true
+
+theorem spelling_some_parts {s : parse.Input} {text : Str} {h : U32}
+    (hsp : parse.views.Input.spelling s text = .ok (some h)) :
+    nameGet s.env text = .ok (some h) ∧ s.views.visible h = .ok true := by
+  unfold parse.views.Input.spelling at hsp
+  simp only [env.Environment.impl.name_map, bind_ok] at hsp
+  obtain ⟨o, ho, hsp⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsp
+  cases o with
+  | none => cases Result.ok_injective hsp
+  | some n =>
+    obtain ⟨vis, _, hsp⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsp
+    by_cases heq : vis = n
+    · simp only [heq, ↓reduceIte, env.Environment.impl.decls, bind_ok] at hsp
+      obtain ⟨b1, _, hsp⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsp
+      cases b1
+      · simp [core.bool.Bool.then_some] at hsp
+      · simp only [↓reduceIte] at hsp
+        obtain ⟨b2, hb2, hsp⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsp
+        cases b2
+        · simp [core.bool.Bool.then_some] at hsp
+        · simp only [core.bool.Bool.then_some, ↓reduceIte] at hsp
+          have hnh := Option.some.inj (Result.ok_injective hsp)
+          subst hnh
+          exact ⟨ho, hb2⟩
+    · simp [heq, core.bool.Bool.then_some] at hsp
+
+theorem NatLiteralVisibleOK.of_idle_literals {s : parse.Input}
+    (hcur : s.views.current = none) (hlit : LiteralAdmission s) :
+    NatLiteralVisibleOK s := by
+  intro e n hdm hcell nm hnm
+  have hnm' : nm ∈ Layered.Check.natLitNames := by
+    simp only [Model.natLitNames, Layered.Check.natLitNames, List.mem_cons, List.not_mem_nil, or_false] at hnm ⊢
+    exact hnm
+  obtain ⟨h, d, _, hdn, hdecl⟩ := hlit.memo e nm hdm ⟨e, .root, .inl ⟨⟨n, hcell⟩, hnm'⟩⟩
+  refine ⟨h, d, hdn, hdecl, ?_⟩
+  unfold parse.views.ModuleViews.visible
+  rw [hcur]
+
+theorem NatLiteralVisibleOK.of_all_false {s : parse.Input}
+    (hrec : s.recording_deps = false) (hf : ∀ j, memoFlag s.dependencies j = false) :
+    NatLiteralVisibleOK s := by
+  intro e _ hdm _
+  simp only [DepMarked, hrec, Bool.false_eq_true, ↓reduceIte, MarkedB, hf] at hdm
+
+theorem NatLiteralVisibleOK.of_transport {s s' : parse.Input}
+    (h : NatLiteralVisibleOK s)
+    (hkeys : ArenaExtends s.env.name_keys s'.env.name_keys)
+    (hmark : ∀ e, DepMarked s' e → DepMarked s e)
+    (hcells : ∀ e n, DepMarked s' e → termCell s'.t.scope e.val = some (.Nat n) →
+      termCell s.t.scope e.val = some (.Nat n))
+    (hdecls : ∀ n d, lookupDeclInMap s.env.decls n = Result.ok (some d) →
+      ∃ d', lookupDeclInMap s'.env.decls n = Result.ok (some d'))
+    (hvis : ∀ n d, lookupDeclInMap s.env.decls n = Result.ok (some d) →
+      s.views.visible n = Result.ok true → s'.views.visible n = Result.ok true) :
+    NatLiteralVisibleOK s' := by
+  intro e n hdm hc nm hnm
+  obtain ⟨h0, d0, hdn, hdecl, hv⟩ := h e n (hmark e hdm) (hcells e n hdm hc) nm hnm
+  obtain ⟨d', hd'⟩ := hdecls h0 d0 hdecl
+  exact ⟨h0, d', NameKeyDenotes.mono hkeys hdn, hd', hvis h0 d0 hdecl hv⟩
+
 /-- What holds of the input a checkpoint returned, with `below` older marks beneath it. -/
 structure MarkOK (below : Nat) (m : SavedMark) : Prop where
   phys : RepPhys m.inpC m.rowsC
@@ -60,6 +130,7 @@ structure MarkOK (below : Nat) (m : SavedMark) : Prop where
   entry : EntryPhys m.inpC
   literals : LiteralAdmission m.inpC
   stringPackageSafe : StringPackageOK m.inpC
+  natLitVisible : NatLiteralVisibleOK m.inpC
   declsClosed : DeclsClosed m.inpC.t m.inpC.env
   baseHolder : HolderOK m.inpC.t m.inpC.env m.inpC.base_verdicts.1 m.inpC.base_verdicts.2
   owner : m.inpC.transaction = some m.cp.owner
@@ -135,6 +206,7 @@ structure RepCaches (s : parse.Input) (g : RepGhost) : Prop where
   entry : EntryPhys s
   literals : LiteralAdmission s
   stringPackageSafe : StringPackageOK s
+  natLitVisible : NatLiteralVisibleOK s
   declsClosed : DeclsClosed s.t s.env
   fingerprints : FingerprintsValidFor s s.fingerprints
   constant : s.recording_deps = false ∧ s.env.written = none

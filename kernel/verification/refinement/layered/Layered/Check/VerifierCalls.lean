@@ -32,6 +32,26 @@ private theorem known_lookup_src {ev : env.Environment} {nm : Str}
     (m := ev.name_map) flat legal lookup, bind_ok]
   exact (body_lift_ok run).1
 
+private theorem synthetic_known_resolved_src {ev : env.Environment}
+    {out : nbe.Known} {o : Option InputId} {q rest : Cursor pureSignature}
+    (flat : ∀ fm, (alloc.sync.Arc.deref ev.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.nbe.Known.resolved.i4227437266.LeapRefinement.Host.Twin.Bodies.L003_7 ev).eval
+      (Twin.Body.Kernel.nbe.Known.resolved.i4227437266.LeapRefinement.Host.Twin.Bodies.L003_7 ev).entry q =
+        Result.ok (out, rest)) :
+    nbe.Known.resolved synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32 ev =
+      Result.ok out := by
+  rw [Twin.Body.Kernel.nbe.Known.resolved.i4227437266.LeapRefinement.Host.Twin.Bodies.L003_7.eq_body] at run
+  rw [nbe.Known.resolved.eq_def]
+  dsimp only [synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32]
+  iterate 14
+    obtain ⟨_, _, lookup, run⟩ := body_bind_ok run
+    rw [known_lookup_src flat legal lookup, bind_ok]
+    obtain ⟨_, pre⟩ := body_prefix _ _ lookup
+    replace legal := allReplies_suffix (pre ▸ legal)
+  exact (body_lift_ok run).1
+
 private theorem synthetic_known_src {ev : env.Environment} {ctx : synthetic.Context}
     {out : nbe.Known} {o : Option InputId} {q rest : Cursor pureSignature}
     (flat : ∀ fm, (alloc.sync.Arc.deref ev.name_map).flat = some fm →
@@ -43,16 +63,8 @@ private theorem synthetic_known_src {ev : env.Environment} {ctx : synthetic.Cont
   rw [Twin.Body.Kernel.synthetic.known.eq_body] at run
   rw [synthetic.known.eq_def]
   by_cases live : ctx.live = true
-  · rw [ite_eq_left live, nbe.Known.resolved.eq_def]
-    replace run := (body_dite_pos live).symm.trans run
-    rw [Twin.Body.Kernel.nbe.Known.resolved.i4227437266.LeapRefinement.Host.Twin.Bodies.L003_7.eq_body] at run
-    dsimp only [synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32]
-    iterate 14
-      obtain ⟨_, _, lookup, run⟩ := body_bind_ok run
-      rw [known_lookup_src flat legal lookup, bind_ok]
-      obtain ⟨_, pre⟩ := body_prefix _ _ lookup
-      replace legal := allReplies_suffix (pre ▸ legal)
-    exact (body_lift_ok run).1
+  · rw [ite_eq_left live]
+    exact synthetic_known_resolved_src flat legal ((body_dite_pos live).symm.trans run)
   · rw [ite_eq_right live]
     exact (body_lift_ok ((body_dite_neg live).symm.trans run)).1
 
@@ -86,7 +98,6 @@ private def verifierRowSpec (owner : Option InputId) : ∀ i, VerifierIn i →
     out.1 = true → VerifyRow input.2.1 input.2.2.2.2
   | _, _, _, _, _ => True
 
-set_option maxHeartbeats 1500000 in
 private theorem verifierRow_member (owner : Option InputId) :
     ∀ i x, MBodySpec (verifierRowSpec owner) (verifierRowSpec owner i x)
       (Twin.Body.Kernel.native.authorized.members i x)
@@ -228,27 +239,9 @@ private abbrev KnownFlat (ev : env.Environment) : Prop :=
   ∀ fm, (alloc.sync.Arc.deref ev.name_map).flat = some fm →
     FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
 
-private abbrev KnownNat (ev : env.Environment) (ctx : synthetic.Context) : Prop :=
-  ∃ known nat zero succ, nbe.Known.new ev ctx = .ok known ∧
-    known.nat = some nat ∧ known.nat_zero = some zero ∧ known.nat_succ = some succ
-
 private abbrev VerifyLoopResult :=
   (term.Terms × NativeVerdicts) ⊕ (Bool × term.Terms × NativeVerdicts)
 
-private def knownNatSpec (owner : Option InputId) : ∀ i, VerifierIn i →
-    Cursor pureSignature → VerifierOut i → Cursor pureSignature → Prop
-  | ⟨2, _⟩, input, q, out, _ =>
-    AllReplies (LegalReply pureClosures owner) q → KnownFlat input.2.1 →
-    (∃ t vs, out = .inr (true, t, vs)) → KnownNat input.2.1 input.2.2.1
-  | _, _, _, _, _ => True
-
-private abbrev WithRun (owner : Option InputId) :
-    ∀ i, VerifierIn i → Cursor pureSignature → VerifierOut i → Cursor pureSignature → Prop :=
-  fun i input q out rest =>
-    let body := Body.mutual Twin.Body.Kernel.native.authorized.members i input
-    body.eval body.entry q = .ok (out, rest) ∧ knownNatSpec owner i input q out rest
-
-set_option maxHeartbeats 1500000 in
 -- Unfolding the generated verifier exposes every refusal before its dependency loop.
 /-- A positive verification reaches the dependency loop for the operation read from the root spelling. -/
 theorem nativeVerify_dependencies_startP {t out : term.Terms} {ev : env.Environment}
@@ -262,6 +255,7 @@ theorem nativeVerify_dependencies_startP {t out : term.Terms} {ev : env.Environm
        body.eval body.entry q = .ok (spelling, afterName)) ∧
       alloc.string.String.Insts.CoreOpsDerefDerefStr.deref spelling = .ok text ∧
       native.Op.of text = .ok (some op) ∧
+      AllReplies (LegalReply pureClosures owner) afterRow ∧
       (let body := Twin.Body.Kernel.native.Closure.of t ev n
        body.eval body.entry afterRow = .ok (some closure, beforeLoop)) ∧
       op.dependencies = .ok deps ∧
@@ -313,7 +307,7 @@ theorem nativeVerify_dependencies_startP {t out : term.Terms} {ev : env.Environm
             · replace run := (evalWith_dite_pos definition).symm.trans run
               obtain ⟨closure, beforeLoop, closed, run⟩ := bind_body_ok run
               obtain ⟨_, cut⟩ := body_prefix _ _ closed
-              have legal := allReplies_suffix (cut ▸ legal)
+              have legalBefore := allReplies_suffix (cut ▸ legal)
               cases closure with
               | none => exact (refuse run).elim
               | some closure =>
@@ -324,92 +318,11 @@ theorem nativeVerify_dependencies_startP {t out : term.Terms} {ev : env.Environm
                 · exact (Bool.false_ne_true (congrArg Prod.fst (Result.ok_injective done))).elim
                 · obtain rfl := Result.ok_injective done
                   exact ⟨spelling, text, op, closure, deps, afterName, afterRow, beforeLoop, nameRun, deref,
-                    recognized, closed, dependencies, legal,
+                    recognized, legal, closed, dependencies, legalBefore,
                     actual (2 : Fin 3) (t, ev, ctx, vs, n, op, closure, deps, 0#usize) beforeLoop _ _
                       (MBody.evalWith_call_ok loopRun)⟩
             · exact (refuse ((evalWith_dite_neg definition).symm.trans run)).elim
       · exact (refuse ((evalWith_dite_neg params).symm.trans run)).elim
-
-set_option maxHeartbeats 1800000 in
-private theorem nativeVerifyLoop_knownMember (owner : Option InputId) (x : VerifierIn 2) :
-    MBodySpec (WithRun owner) (knownNatSpec owner 2 x)
-      (Twin.Body.Kernel.native.authorized.members 2 x) := by
-  change term.Terms × env.Environment × synthetic.Context × NativeVerdicts × U32 × native.Op ×
-    native.Closure × Slice native.Op × Usize at x
-  rcases x with ⟨t, ev, ctx, vs, n, op, closure, deps, i⟩
-  intro calls ih q out rest run legal flat ⟨after, afterVs, yes⟩
-  subst out
-  change KnownNat ev ctx
-  change (Twin.Body.Kernel.native.verify_loop.member (t, ev, ctx, vs, n, op, closure, deps, i)).evalWith
-    calls _ q = .ok ((.inr (true, after, afterVs) : VerifyLoopResult), rest) at run
-  unfold Twin.Body.Kernel.native.verify_loop.member at run
-  dsimp only at run
-  have refuse {t₀ : term.Terms} {vs₀ : NativeVerdicts} {q₀ : Cursor pureSignature}
-      (bad : (MBody.lift (Result.ok (.inl (t₀, vs₀) : VerifyLoopResult))).evalWith calls
-        (MBody.lift (Result.ok (.inl (t₀, vs₀) : VerifyLoopResult))).entry q₀ =
-        .ok (.inr (true, after, afterVs), rest)) : False := by
-    obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok bad
-    cases Result.ok_injective eq
-  by_cases more : i < deps.len
-  · replace run := (evalWith_dite_pos more).symm.trans run
-    obtain ⟨_, _, run⟩ := bind_lift_ok run
-    obtain ⟨_, _, run⟩ := bind_lift_ok run
-    obtain ⟨found, _, run⟩ := bind_lift_ok run
-    cases found with
-    | none => exact (refuse run).elim
-    | some d =>
-      obtain ⟨⟨b, next, nextVs⟩, mid, authorized, run⟩ := MBody.evalWith_bind_ok run
-      have actual := (ih (0 : Fin 3) (t, ev, ctx, vs, d) q (b, next, nextVs) mid
-        (MBody.evalWith_call_ok authorized)).1
-      obtain ⟨_, cut⟩ := body_prefix _ _ actual
-      have legal := allReplies_suffix (cut ▸ legal)
-      by_cases yes : b = true
-      · replace run := (evalWith_dite_pos yes).symm.trans run
-        obtain ⟨j, _, run⟩ := bind_lift_ok run
-        have tail := (ih (2 : Fin 3) (next, ev, ctx, nextVs, n, op, closure, deps, j) mid
-          (.inr (true, after, afterVs)) rest (MBody.evalWith_call_ok run)).2
-        exact tail legal flat ⟨_, _, rfl⟩
-      · exact (refuse ((evalWith_dite_neg yes).symm.trans run)).elim
-  · replace run := (evalWith_dite_neg more).symm.trans run
-    obtain ⟨known, _, knownRun, run⟩ := bind_body_ok run
-    have source := Leap.Host.Transfer.nbe.Known.new_src flat legal knownRun
-    cases hn : known.nat with
-    | none =>
-      rw [hn] at run
-      exact (refuse run).elim
-    | some nat =>
-      rw [hn] at run
-      cases hz : known.nat_zero with
-      | none =>
-        rw [hz] at run
-        exact (refuse run).elim
-      | some zero =>
-        rw [hz] at run
-        cases hs : known.nat_succ with
-        | none =>
-          rw [hs] at run
-          exact (refuse run).elim
-        | some succ => exact ⟨known, nat, zero, succ, source, hn, hz, hs⟩
-
-theorem nativeVerify_knownNatP {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
-    {vs after : NativeVerdicts} {n : U32} {owner : Option InputId}
-    {q rest : Cursor pureSignature} (flat : KnownFlat ev)
-    (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : let body := Twin.Body.Kernel.native.verify t ev ctx vs n
-      body.eval body.entry q = .ok ((true, t', after), rest)) :
-    ∃ known nat zero succ, nbe.Known.new ev ctx = .ok known ∧
-      known.nat = some nat ∧ known.nat_zero = some zero ∧ known.nat_succ = some succ := by
-  obtain ⟨_, _, op, closure, deps, _, _, before, _, _, _, _, _, legal, loop⟩ :=
-    nativeVerify_dependencies_startP legal run
-  rw [Twin.Body.Kernel.native.verify_loop.eq_body] at loop
-  have post := Body.mutual_spec_of_runs (spec := knownNatSpec owner) _
-    (fun
-      | ⟨0, _⟩, _ => fun _ _ _ _ _ _ => True.intro
-      | ⟨1, _⟩, _ => fun _ _ _ _ _ _ => True.intro
-      | ⟨2, _⟩, x => nativeVerifyLoop_knownMember owner x
-      | ⟨i + 3, h⟩, _ => absurd h (by omega))
-    2 (t, ev, ctx, vs, n, op, closure, deps, 0#usize) before (.inr (true, t', after)) rest loop
-  exact post legal flat ⟨_, _, rfl⟩
 
 private abbrev CallRun {α : Type} (body : Body pureSignature α)
     (q : Cursor pureSignature) (out : α) (rest : Cursor pureSignature) : Prop :=
@@ -439,7 +352,6 @@ theorem NativeDependencyRuns.legal {ev : env.Environment} {ctx : synthetic.Conte
     obtain ⟨_, cut⟩ := body_prefix _ _ authorized
     exact ih (allReplies_suffix (cut ▸ legal))
 
-set_option maxHeartbeats 1500000 in
 /-- A positive dependency loop consists of its ordered authorization runs and the terminal verifier step. -/
 theorem nativeVerifyLoop_dependenciesP {ev : env.Environment} {ctx : synthetic.Context} {n : U32}
     {op : native.Op} {closure : native.Closure} {deps : Slice native.Op}
@@ -519,34 +431,68 @@ private abbrev VerifyTail (t : term.Terms) (ev : env.Environment) (ctx : synthet
      ∃ store, parts = .ok (rewindTerms, store)) ∧
     CallRun (Twin.Body.Kernel.term.Terms.rewind rewindTerms mark) afterOp out rest
 
-private def verifierTailSpec : ∀ i, VerifierIn i →
-    Cursor pureSignature → VerifierOut i → Cursor pureSignature → Prop
-  | ⟨2, _⟩, p, q, out, rest =>
-    ¬ p.2.2.2.2.2.2.2.2 < p.2.2.2.2.2.2.2.1.len →
-    ∀ t vs, out = .inr (true, t, vs) →
-    vs = p.2.2.2.1 ∧ VerifyTail p.1 p.2.1 p.2.2.1 p.2.2.2.2.1
-      p.2.2.2.2.2.1 p.2.2.2.2.2.2.1 t q rest
-  | _, _, _, _, _ => True
+private theorem nativeVerifyLoop_tail_finish {t out : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {vs after : NativeVerdicts} {n : U32} {op : native.Op}
+    {closure : native.Closure} {known : nbe.Known} {nat zero succ : U32}
+    {mark : term.TermsCheckpoint} {blank : term.Terms} {hb : Std.U64}
+    {en : nbe.Engine} {one : U32} {built : term.Terms} {boolean : Option (Std.U32 × Std.U32 × Std.U32)}
+    {verdict : Option Unit} {checked : native.Verifier}
+    {q afterKnown beforeEngine afterEngine afterOne afterBool afterOp rest : Cursor pureSignature}
+    {calls : ∀ i, VerifierIn i → Core Twin.signature (VerifierOut i)}
+    (knownRun : CallRun (Twin.Body.Kernel.nbe.Known.new ev ctx) q known afterKnown)
+    (hn : known.nat = some nat) (hz : known.nat_zero = some zero) (hs : known.nat_succ = some succ)
+    (checkpoint : t.checkpoint = .ok mark) (heartbeats : native.HEARTBEATS = .ok hb)
+    (blankRun : CallRun Twin.Body.Kernel.term.Terms.Insts.CoreDefaultDefault.default
+      afterKnown blank beforeEngine)
+    (engineRun : CallRun (Twin.Body.Kernel.nbe.Engine.without_native t ev ctx hb native.DEPTH)
+      beforeEngine en afterEngine)
+    (oneRun : CallRun (Twin.Body.Kernel.term.Terms.succ en.t 0#u32) afterEngine (one, built) afterOne)
+    (boolRun : CallRun (Twin.Body.Kernel.native.boolean ev known) afterOne boolean afterBool)
+    (opRun : CallRun (Twin.Body.Kernel.native.Verifier.op
+      ⟨{ en with t := built }, 0#u32, one, nat, zero, succ, boolean⟩ op n ev closure)
+      afterBool (verdict, checked) afterOp)
+    (run : let b := MBody.bind (MBody.lift checked.en.into_parts) fun parts =>
+        MBody.bind (MBody.ofBody (Twin.Body.Kernel.term.Terms.rewind parts.1 mark)) fun rewound =>
+        MBody.lift (Result.ok ((.inr (core.option.Option.is_some verdict, rewound, vs)) : VerifyLoopResult))
+      b.evalWith calls b.entry afterOp = .ok ((.inr (true, out, after) : VerifyLoopResult), rest)) :
+    after = vs ∧ VerifyTail t ev ctx n op closure out q rest := by
+  obtain ⟨⟨rewindTerms, store⟩, parts, run⟩ := bind_lift_ok run
+  obtain ⟨rewound, _, rewindRun, finish⟩ := bind_body_ok run
+  obtain ⟨done, sameCursor⟩ := MBody.evalWith_lift_ok finish
+  subst rest
+  have output := Sum.inr.inj (Result.ok_injective done)
+  obtain ⟨accepted, fields⟩ := Prod.mk.inj output
+  obtain ⟨termsEq, mapEq⟩ := Prod.mk.inj fields
+  subst out after
+  have someVerdict : verdict = some () := by
+    cases verdict with
+    | none => exact nomatch accepted
+    | some u => cases u; rfl
+  subst verdict
+  exact ⟨rfl, known, nat, zero, succ, mark, blank, hb, en, one, built, boolean, checked, rewindTerms,
+    afterKnown, beforeEngine, afterEngine, afterOne, afterBool, afterOp,
+    knownRun, hn, hz, hs, checkpoint, heartbeats, blankRun, engineRun, oneRun, boolRun,
+    opRun, ⟨store, parts⟩, rewindRun⟩
 
-set_option maxHeartbeats 4000000 in
-private theorem nativeVerifyLoop_tailMember (x : VerifierIn 2) :
-    MBodySpec verifierTailSpec (verifierTailSpec 2 x)
-      (Twin.Body.Kernel.native.authorized.members 2 x) := by
-  change term.Terms × env.Environment × synthetic.Context × NativeVerdicts × U32 × native.Op ×
-    native.Closure × Slice native.Op × Usize at x
-  rcases x with ⟨t, ev, ctx, vs, n, op, closure, deps, i⟩
-  intro calls _ q result rest run last after afterVs yes
-  subst result
-  change afterVs = vs ∧ VerifyTail t ev ctx n op closure after q rest
+theorem nativeVerifyLoop_tailP {t out : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {vs after : NativeVerdicts} {n : U32} {op : native.Op} {closure : native.Closure}
+    {deps : Slice native.Op} {i : Usize} {q rest : Cursor pureSignature}
+    (last : ¬ i < deps.len)
+    (run : CallRun (Twin.Body.Kernel.native.verify_loop t ev ctx vs n op closure deps i)
+      q (.inr (true, out, after)) rest) :
+    after = vs ∧ VerifyTail t ev ctx n op closure out q rest := by
+  unfold CallRun at run
+  rw [Twin.Body.Kernel.native.verify_loop.eq_body] at run
+  obtain ⟨calls, _, run⟩ := Body.mutual_local_run _ run
   change (Twin.Body.Kernel.native.verify_loop.member (t, ev, ctx, vs, n, op, closure, deps, i)).evalWith
-    calls _ q = .ok ((.inr (true, after, afterVs) : VerifyLoopResult), rest) at run
+    calls _ q = .ok ((.inr (true, out, after) : VerifyLoopResult), rest) at run
   unfold Twin.Body.Kernel.native.verify_loop.member at run
   dsimp only at run
   replace run := (evalWith_dite_neg last).symm.trans run
   have refuse {t₀ : term.Terms} {vs₀ : NativeVerdicts} {q₀ : Cursor pureSignature}
       (bad : (MBody.lift (Result.ok (.inl (t₀, vs₀) : VerifyLoopResult))).evalWith calls
         (MBody.lift (Result.ok (.inl (t₀, vs₀) : VerifyLoopResult))).entry q₀ =
-        .ok (.inr (true, after, afterVs), rest)) : False := by
+        .ok (.inr (true, out, after), rest)) : False := by
     obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok bad
     cases Result.ok_injective eq
   obtain ⟨known, afterKnown, knownRun, run⟩ := bind_body_ok run
@@ -579,41 +525,24 @@ private theorem nativeVerifyLoop_tailMember (x : VerifierIn 2) :
         obtain ⟨⟨one, built⟩, afterOne, oneRun, run⟩ := bind_body_ok run
         obtain ⟨boolean, afterBool, boolRun, run⟩ := bind_body_ok run
         obtain ⟨⟨verdict, checked⟩, afterOp, opRun, run⟩ := bind_body_ok run
-        obtain ⟨⟨rewindTerms, store⟩, parts, run⟩ := bind_lift_ok run
-        obtain ⟨rewound, _, rewindRun, finish⟩ := bind_body_ok run
-        obtain ⟨done, sameCursor⟩ := MBody.evalWith_lift_ok finish
-        subst rest
-        have output := Sum.inr.inj (Result.ok_injective done)
-        obtain ⟨accepted, fields⟩ := Prod.mk.inj output
-        obtain ⟨termsEq, mapEq⟩ := Prod.mk.inj fields
-        subst after afterVs
-        have someVerdict : verdict = some () := by
-          cases verdict with
-          | none => exact nomatch accepted
-          | some u => cases u; rfl
-        subst verdict
-        exact ⟨rfl, known, nat, zero, succ, mark, blank, hb, en, one, built, boolean, checked, rewindTerms,
-          afterKnown, beforeEngine, afterEngine, afterOne, afterBool, afterOp,
-          knownRun, hn, hz, hs, checkpoint, heartbeats, sameBefore.symm ▸ blankRun, engineRun, oneRun, boolRun,
-          opRun, ⟨store, parts⟩, rewindRun⟩
+        exact nativeVerifyLoop_tail_finish knownRun hn hz hs checkpoint heartbeats
+          (sameBefore.symm ▸ blankRun) engineRun oneRun boolRun opRun run
 
-theorem nativeVerifyLoop_tailP {t out : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
-    {vs after : NativeVerdicts} {n : U32} {op : native.Op} {closure : native.Closure}
-    {deps : Slice native.Op} {i : Usize} {q rest : Cursor pureSignature}
-    (last : ¬ i < deps.len)
-    (run : CallRun (Twin.Body.Kernel.native.verify_loop t ev ctx vs n op closure deps i)
-      q (.inr (true, out, after)) rest) :
-    after = vs ∧ VerifyTail t ev ctx n op closure out q rest := by
-  unfold CallRun at run
-  rw [Twin.Body.Kernel.native.verify_loop.eq_body] at run
-  have post := Body.mutual_spec (spec := verifierTailSpec) _
-    (fun
-      | ⟨0, _⟩, _ => fun _ _ _ _ _ _ => True.intro
-      | ⟨1, _⟩, _ => fun _ _ _ _ _ _ => True.intro
-      | ⟨2, _⟩, x => nativeVerifyLoop_tailMember x
-      | ⟨i + 3, h⟩, _ => absurd h (by omega))
-    2 (t, ev, ctx, vs, n, op, closure, deps, i) q (.inr (true, out, after)) rest run
-  exact post last _ _ rfl
+theorem nativeVerify_knownNatP {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {vs after : NativeVerdicts} {n : U32} {owner : Option InputId}
+    {q rest : Cursor pureSignature} (flat : KnownFlat ev)
+    (legal : AllReplies (LegalReply pureClosures owner) q)
+    (run : let body := Twin.Body.Kernel.native.verify t ev ctx vs n
+      body.eval body.entry q = .ok ((true, t', after), rest)) :
+    ∃ known nat zero succ, nbe.Known.new ev ctx = .ok known ∧
+      known.nat = some nat ∧ known.nat_zero = some zero ∧ known.nat_succ = some succ := by
+  obtain ⟨_, _, _, _, _, _, _, before, _, _, _, _, _, _, legalBefore, loop⟩ :=
+    nativeVerify_dependencies_startP legal run
+  obtain ⟨_, _, _, _, last, deps, terminal⟩ := nativeVerifyLoop_dependenciesP 0#usize t vs before loop
+  have legalTerm := deps.legal legalBefore
+  obtain ⟨_, known, nat, zero, succ, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    knownRun, hn, hz, hs, _⟩ := nativeVerifyLoop_tailP last terminal
+  exact ⟨known, nat, zero, succ, Leap.Host.Transfer.nbe.Known.new_src flat legalTerm knownRun, hn, hz, hs⟩
 
 /-- An invariant preserved by each generated authorization is preserved by the recording loop. -/
 theorem nativeRecord_loopP {P : term.Terms → NativeVerdicts → Prop}
@@ -680,7 +609,7 @@ theorem nativeRecord_frameP {P : term.Terms → NativeVerdicts → Prop}
 theorem NativeMatch.natZero {t ev ctx n} (receipt : NativeMatch t ev ctx n) :
     ∃ zero, synthetic.resolve ev ctx (toStr "Nat.zero") = Result.ok (some zero) := by
   induction receipt with
-  | run _ _ _ envOK known resolve _ _ receipt _ =>
+  | run _ _ _ envOK _ known resolve _ _ receipt _ =>
     obtain ⟨observed, _, zero, _, returned, _, zeroAt, _⟩ :=
       nativeVerify_knownNatP envOK.nameMapFlat receipt.legal receipt.returns
     have same := Result.ok_injective (known.symm.trans returned)
@@ -693,7 +622,7 @@ theorem NativeMatch.natZero {t ev ctx n} (receipt : NativeMatch t ev ctx n) :
 theorem NativeMatch.queryRow {t ev ctx n} (receipt : NativeMatch t ev ctx n) :
     ∃ d : env.Decl, lookupDeclInMap ev.decls n = .ok (some d) ∧ d.params.val = [] ∧ declSafe d := by
   induction receipt with
-  | run _ _ _ envOK _ _ _ _ receipt _ => exact receipt.queryRow envOK
+  | run _ _ _ envOK _ _ _ _ _ receipt _ => exact receipt.queryRow envOK
   | grow _ _ _ _ _ rows _ ih =>
     obtain ⟨d, read, params, safe⟩ := ih
     exact ⟨d, rows.safe read safe, params, safe⟩

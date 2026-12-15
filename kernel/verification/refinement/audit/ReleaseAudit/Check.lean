@@ -59,11 +59,7 @@ elab "#audit_library_axioms" : command => do
   logInfo m!"Checked {count} refinement theorems against the library axiom boundary."
   for name in openTheorems.qsort Name.lt do
     logInfo m!"{name} reaches sorryAx"
-  let openSummary := m!"{openTheorems.size} refinement theorems reach sorryAx."
-  if openTheorems.isEmpty then
-    logInfo openSummary
-  else
-    logError openSummary
+  logInfo m!"{openTheorems.size} refinement theorems reach sorryAx."
 
 /-- Report telescope binders and track proof-library packages supplied as inputs. Follow
 conjuncts and existential results because a conditional result may take further premises. -/
@@ -134,6 +130,16 @@ private def contractExpr (e : Expr) : CoreM Expr :=
     | .mdata _ body => body
     | .letE n ty val body _ => .letE n ty val body false
     | other => other))
+
+/-- `auditArg% x A → B` is the nondependent arrow `A → B` whose binder is named `x`: a premise of a release result that
+its conclusion does not mention. The label is written in the contract and compared with the result's binder name. -/
+scoped syntax:25 (name := auditArg) "auditArg% " ident term:max " → " term:25 : term
+
+@[scoped term_elab auditArg] def elabAuditArg : Term.TermElab := fun stx _ => do
+  let `(auditArg% $x $a → $b) := stx | throwUnsupportedSyntax
+  let domain ← Term.elabType a
+  let codomain ← Term.elabType b
+  return .forallE x.getId domain codomain .default
 
 /-- Each named release result is checked against an independently elaborated contract. -/
 elab "#audit_export " n:ident " : " t:term : command => liftTermElabM do

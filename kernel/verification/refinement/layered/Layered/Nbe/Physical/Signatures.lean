@@ -112,6 +112,43 @@ private theorem neu_spine_info_sg {W G Δ en x hx sp ch xs}
     cases hbel with
     | neutral _ hargs => exact hargs
 
+private theorem neutral_spine_loop_args_sg {W : World} {G G' : Ghost} {Δ : Ctx}
+    {en en' : nbe.Engine} {v : nbe.V} {head : nbe.Head} {sp : U32}
+    {ch : CHead} {xs : List CVal} {origin : LocalOrigin}
+    {slot start length : Usize} {node : nbe.Spine}
+    (post : EnginePost W G Δ en en' G') (inv : Inv W G Δ en)
+    (readSlot : (EngineRd en).slotVal v = some (.Neutral head sp))
+    (reads : ReadsVal (EngineRd en) v (.neutral ch xs))
+    (below : (CVal.neutral ch xs).Below en.d.val)
+    (usable : UsableBy origin (G.handles.val v))
+    (castSlot : lift (UScalar.cast .Usize sp) = ok slot)
+    (readSpine : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.Spine) en.s.spines slot = ok node)
+    (castStart : lift (UScalar.cast .Usize node.start) = ok start)
+    (castLength : lift (UScalar.cast .Usize node.len) = ok length) :
+    ∃ vs : List nbe.V, length.val = xs.length ∧
+      (∀ j < length.val, en'.s.spine_args.val[start.val + j]? = vs[j]?) ∧
+      List.Forall₂ (ReadsVal (EngineRd en')) vs xs ∧
+      (∀ a ∈ xs, a.Below en'.d.val) ∧ (∀ u ∈ vs, UsableBy origin (G'.handles.val u)) := by
+  obtain ⟨vs, handles, related, use, scope⟩ := neu_spine_info_sg inv readSlot reads
+  have castVal {i : U32} {out : Usize} (eq : lift (UScalar.cast .Usize i) = ok out) :
+      out.val = i.val := by
+    rw [← Result.ok_injective eq]
+    exact usize_cast_u32_val_sg i
+  have lookup : en.s.spines.val[sp.val]? = some node := by
+    rw [← castVal castSlot]
+    exact vec_index_usize_sg readSpine
+  obtain ⟨len, args⟩ := spine_handles_get_sg (post.ext.spines _ _ lookup) (handles.mono post.ext)
+  refine ⟨vs, ?_, ?_, related.imp (fun _ _ read => read.mono post.ext),
+    fun a ha => post.sameD.symm ▸ scope _ below a ha, ?_⟩
+  · rw [castVal castLength, ← len, related.length_eq]
+  · intro j hj
+    rw [castVal castStart]
+    exact args j (castVal castLength ▸ hj)
+  · intro u hu
+    obtain ⟨a, read⟩ := forall₂_mem_reads_sg related hu
+    rw [post.ghost.valOrigin read]
+    exact (use u hu).trans usable
+
 private theorem u64_shiftLeft_u32_testBit {k : U32} {sh : U64}
     (hk : k.val < 64) (hsh : lift (U64.wrapping_shl 1#u64 k) = ok sh) :
     ∀ j, j < 64 → sh.val.testBit j = decide (j = k.val) := by
@@ -170,13 +207,6 @@ private theorem u64_and_bit_ne_zero {m sh : U64} {i : Usize}
 private theorem u64_zero_testBit (j : Nat) : (0#u64).val.testBit j = false := by
   change (0 : Nat).testBit j = false
   simp
-
-private theorem eq_spec_u32_sg : KernelModel.EqSpec core.cmp.EqU32 := fun k q => by
-  by_cases h : k = q <;> simp [core.cmp.impls.PartialEqU32.eq, h]
-
-private theorem borrow_spec_u32_sg :
-    KernelModel.BorrowSpec (core.borrow.Borrow.Blanket U32) core.cmp.EqU32 id :=
-  ⟨fun _ => rfl, eq_spec_u32_sg⟩
 
 private theorem evidence_of_extends {W T o f} {Δ' : Ctx}
     (h : Evidence W T o f) (hext : LocalsExtends (T Δ'.context) Δ'.locals) (hal : o.Allows Δ') :
@@ -313,7 +343,7 @@ theorem telescope_signature_step {W : World} {fs : Proof.Core.Functions}
     cases r0 with
     | Err e0 =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G1, hp1, (by receipt)⟩
+      exact ⟨G1, hp1, htl0Post⟩
     | Ok l0 =>
       obtain ⟨u0, hu0R, _⟩ := htl0Post
       obtain ⟨⟨b0, self2⟩, hleq0, h⟩ := bind_eq_ok h
@@ -355,7 +385,7 @@ theorem telescope_signature_step {W : World} {fs : Proof.Core.Functions}
       cases r1 with
       | Err e1 =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G4, hp14, (by receipt)⟩
+        exact ⟨G4, hp14, hwhPost⟩
       | Ok val1 =>
         obtain ⟨P, hPR, hPSc, hPU, hPEv⟩ := hwhPost
         have hG1t : G1.handles.val t = G.handles.val t := hp12.ghost.valOrigin htR
@@ -376,7 +406,7 @@ theorem telescope_signature_step {W : World} {fs : Proof.Core.Functions}
           cases r2 with
           | Err e2 =>
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            exact ⟨G5, hp15, (by receipt)⟩
+            exact ⟨G5, hp15, hdomPost⟩
           | Ok val2 =>
             obtain ⟨D, hDR, hDSc, hDU, hDEv⟩ := hdomPost
             have hDUt : UsableBy (G.handles.val t) (G5.handles.val val2) := hDU.trans hPU
@@ -387,7 +417,7 @@ theorem telescope_signature_step {W : World} {fs : Proof.Core.Functions}
             cases r3 with
             | Err e3 =>
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-              exact ⟨G6, hp16, (by receipt)⟩
+              exact ⟨G6, hp16, htlDPost⟩
             | Ok val3 =>
               obtain ⟨uD, huDR, huDEv⟩ := htlDPost
               obtain ⟨⟨b2, self7⟩, hleqD, h⟩ := bind_eq_ok h
@@ -549,7 +579,7 @@ theorem signature_step {W : World} {fs : Proof.Core.Functions}
   cases o with
   | some sig =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    obtain ⟨k, hk, hmem⟩ := hashmap_get_some_mem borrow_spec_u32_sg ho
+    obtain ⟨k, hk, hmem⟩ := hashmap_get_some_mem borrow_spec_u32 ho
     have hkn : k = n := hk
     subst hkn
     exact ⟨G, EnginePost.refl hinv, hinv.extra.signatures k sig hmem⟩
@@ -669,7 +699,7 @@ theorem proof_irrelevant_step {W : World} {fs : Proof.Core.Functions}
       cases r1 with
       | Err _ =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G1, hp1, (by receipt)⟩
+        exact ⟨G1, hp1, hspR1 _ rfl⟩
       | Ok val =>
         obtain ⟨b2, _, h⟩ := bind_eq_ok h
         cases b2 with
@@ -683,7 +713,7 @@ theorem proof_irrelevant_step {W : World} {fs : Proof.Core.Functions}
           cases r2 with
           | Err _ =>
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            exact ⟨G2, hp12, (by receipt)⟩
+            exact ⟨G2, hp12, hspR2 _ rfl⟩
           | Ok val1 =>
             obtain ⟨b3, _, h⟩ := bind_eq_ok h
             cases b3 with
@@ -700,7 +730,7 @@ theorem proof_irrelevant_step {W : World} {fs : Proof.Core.Functions}
               cases r3 with
               | Err _ =>
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                exact ⟨G3, hp13, (by receipt)⟩
+                exact ⟨G3, hp13, hvtXPost⟩
               | Ok txV =>
                 obtain ⟨tx, htxR, htxSc, htxU, htxEv⟩ := hvtXPost
                 rw [hG2x] at htxU htxEv
@@ -711,7 +741,7 @@ theorem proof_irrelevant_step {W : World} {fs : Proof.Core.Functions}
                 cases r4 with
                 | Err _ =>
                   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                  exact ⟨G4, hp14, (by receipt)⟩
+                  exact ⟨G4, hp14, hpropPost⟩
                 | Ok isP =>
                   cases isP with
                   | false =>
@@ -726,7 +756,7 @@ theorem proof_irrelevant_step {W : World} {fs : Proof.Core.Functions}
                     cases r5 with
                     | Err _ =>
                       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                      exact ⟨G5, hp15, (by receipt)⟩
+                      exact ⟨G5, hp15, hvtYPost⟩
                     | Ok tyV =>
                       obtain ⟨ty, htyR, htySc, htyU, htyEv⟩ := hvtYPost
                       rw [hG4y] at htyU htyEv
@@ -745,7 +775,7 @@ theorem proof_irrelevant_step {W : World} {fs : Proof.Core.Functions}
                       cases r6 with
                       | Err e6 =>
                         cases Result.ok_injective hr7
-                        exact ⟨G6, hp16, (by receipt)⟩
+                        exact ⟨G6, hp16, hconvPost⟩
                       | Ok bEq =>
                         unfold core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption
                           core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption.call_once at hr7
@@ -1019,7 +1049,7 @@ theorem conv_spines_step {W : World} {fs : Proof.Core.Functions}
           | Err eSig =>
             cases Result.ok_injective hs2
             exact ⟨(fun _ _ hc => by cases hc),
-              (fun _ _ hc => by cases hc; exact ⟨G1, hp1, eSig, rfl, by receipt⟩)⟩
+              (fun _ _ hc => by cases hc; exact ⟨G1, hp1, eSig, rfl, hsigPost⟩)⟩
           | Ok sig =>
             obtain ⟨ign, hign, hs2⟩ := bind_eq_ok hs2
             cases Result.ok_injective hs2
@@ -1046,7 +1076,7 @@ theorem conv_spines_step {W : World} {fs : Proof.Core.Functions}
         rcases p2 with ⟨r', self1⟩
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         obtain ⟨G1, hp1, e, rfl, hfe⟩ := hs2Spec.2 r' self1 rfl
-        exact ⟨G1, hp1, (by receipt)⟩
+        exact ⟨G1, hp1, hfe⟩
       | inl p2 =>
         rcases p2 with ⟨self1, ign⟩
         obtain ⟨G1, hp1, hIgn⟩ := hs2Spec.1 self1 ign rfl
@@ -1101,7 +1131,7 @@ theorem conv_spines_step {W : World} {fs : Proof.Core.Functions}
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           refine ⟨G2, hp1.trans hp2, ?_⟩
           cases r' with
-          | Err _ => receipt
+          | Err _ => exact hfalse.2 _ rfl
           | Ok b => intro hb; exact absurd (hfalse.1 b rfl) (by rw [hb]; decide)
     · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact ⟨G, EnginePost.refl hinv, fun hc => by cases hc⟩
@@ -1241,7 +1271,6 @@ theorem probe_spines_loop_step {W : World} {fs : Proof.Core.Functions}
                 exact ⟨rfl, G1, hp01.trans (EnginePost.of_failure (o := none) hp01.inv), fun hf => by cases hf⟩),
               (fun _ hc => by cases hc), (fun _ hc => by cases hc)⟩
           | false =>
-            try simp only [Bool.false_eq_true, ↓reduceIte] at hs4
             cases rConv with
             | Err eConv =>
               cases Result.ok_injective hs4
@@ -1430,7 +1459,7 @@ theorem probe_spines_step {W : World} {fs : Proof.Core.Functions}
             | Err eSig =>
               cases Result.ok_injective hs2
               exact ⟨(fun _ _ hc => by cases hc),
-                (fun _ _ hc => by cases hc; exact ⟨G1, hp1, eSig, rfl, by receipt⟩)⟩
+                (fun _ _ hc => by cases hc; exact ⟨G1, hp1, eSig, rfl, hsigPost⟩)⟩
             | Ok sig =>
               obtain ⟨ign, hign, hs2⟩ := bind_eq_ok hs2
               cases Result.ok_injective hs2
@@ -1457,49 +1486,18 @@ theorem probe_spines_step {W : World} {fs : Proof.Core.Functions}
           rcases p2 with ⟨r', self1⟩
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           obtain ⟨G1, hp1, e, rfl, hfe⟩ := hs2Spec.2 r' self1 rfl
-          exact ⟨G1, hp1, (by receipt)⟩
+          exact ⟨G1, hp1, hfe⟩
         | inl p2 =>
           rcases p2 with ⟨self1, ign⟩
           obtain ⟨G1, hp1, hIgn⟩ := hs2Spec.1 self1 ign rfl
           obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
-          obtain ⟨xVs, hxH, hforX, huXVs, hxsBel⟩ := neu_spine_info_sg hinv hslotX hxR
-          obtain ⟨yVs, hyH, hforY, huYVs, hysBel⟩ := neu_spine_info_sg hinv hslotY hyR
-          have hspXGet : en.s.spines.val[sx.val]? = some spX := by
-            have hixV : ix.val = sx.val := by
-              simp only [lift] at hix; cases Result.ok_injective hix; exact usize_cast_u32_val_sg sx
-            rw [← hixV]; exact vec_index_usize_sg hspXIdx
-          have hspYGet : en.s.spines.val[sy.val]? = some spY := by
-            have hiyV : iy.val = sy.val := by
-              simp only [lift] at hiy; cases Result.ok_injective hiy; exact usize_cast_u32_val_sg sy
-            rw [← hiyV]; exact vec_index_usize_sg hspYIdx
-          obtain ⟨hxVsLen, hxArgsGet⟩ := spine_handles_get_sg (hp1.ext.spines _ _ hspXGet) (hxH.mono hp1.ext)
-          obtain ⟨hyVsLen, hyArgsGet⟩ := spine_handles_get_sg (hp1.ext.spines _ _ hspYGet) (hyH.mono hp1.ext)
-          have haxUVal : axU.val = spX.start.val := by
-            simp only [lift] at haxU; cases Result.ok_injective haxU; exact usize_cast_u32_val_sg spX.start
-          have hayUVal : ayU.val = spY.start.val := by
-            simp only [lift] at hayU; cases Result.ok_injective hayU; exact usize_cast_u32_val_sg spY.start
-          have hlenxVal : lenx.val = spX.len.val := by
-            simp only [lift] at hlenx; cases Result.ok_injective hlenx; exact usize_cast_u32_val_sg spX.len
-          have hlenyVal : lenx.val = spY.len.val := by
-            simp only [lift] at hleny; cases Result.ok_injective hleny; exact usize_cast_u32_val_sg spY.len
-          have hEndX : lenx.val = xs.length := by rw [hlenxVal, ← hxVsLen, hforX.length_eq]
-          have hEndY : lenx.val = ys.length := by rw [hlenyVal, ← hyVsLen, hforY.length_eq]
-          let oJoin := (G.handles.val x).join (G.handles.val y)
           obtain ⟨hoJoinA, huX, huY⟩ := LocalOrigin.join_allows_refines hxA hyA
-          have huXVs1 : ∀ u ∈ xVs, UsableBy oJoin (G1.handles.val u) := fun u hu => by
-            obtain ⟨_, hru⟩ := forall₂_mem_reads_sg hforX hu
-            rw [hp1.ghost.valOrigin hru]; exact (huXVs u hu).trans huX
-          have huYVs1 : ∀ u ∈ yVs, UsableBy oJoin (G1.handles.val u) := fun u hu => by
-            obtain ⟨_, hru⟩ := forall₂_mem_reads_sg hforY hu
-            rw [hp1.ghost.valOrigin hru]; exact (huYVs u hu).trans huY
+          obtain ⟨xVs, hEndX, hxArgs, hforX, hxsBelow, huXVs1⟩ :=
+            neutral_spine_loop_args_sg hp1 hinv hslotX hxR hxB huX hix hspXIdx haxU hlenx
+          obtain ⟨yVs, hEndY, hyArgs, hforY, hysBelow, huYVs1⟩ :=
+            neutral_spine_loop_args_sg hp1 hinv hslotY hyR hyB huY hiy hspYIdx hayU hleny
           have hloop := ih.probe_spines_loop hp1.inv (Nat.zero_le _) hEndX hEndY
-            (fun j hj => by rw [haxUVal]; exact hxArgsGet j (hlenxVal ▸ hj))
-            (fun j hj => by rw [hayUVal]; exact hyArgsGet j (hlenyVal ▸ hj))
-            (hforX.imp (fun _ _ hr => hr.mono hp1.ext))
-            (hforY.imp (fun _ _ hr => hr.mono hp1.ext))
-            (fun a ha => hp1.sameD.symm ▸ hxsBel _ hxB a ha)
-            (fun b hb => hp1.sameD.symm ▸ hysBel _ hyB b hb)
-            hoJoinA huXVs1 huYVs1 hIgn hs3
+            hxArgs hyArgs hforX hforY hxsBelow hysBelow hoJoinA huXVs1 huYVs1 hIgn hs3
           cases s3 with
           | inl p3 =>
             rcases p3 with ⟨b1, e2⟩
@@ -1535,7 +1533,6 @@ private noncomputable abbrev Oracle :=
 private noncomputable abbrev telescopeSignatureClosureMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once.member
 
-set_option maxRecDepth 100000 in
 /-- `telescope_signature_closure_step` over the twin's pure member. -/
 theorem telescope_signature_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -1591,7 +1588,6 @@ theorem telescope_signature_closure_stepP {W : World} {cl : PureClosures} {own :
 private noncomputable abbrev telescopeSignatureMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.telescope_signature.member
 
-set_option maxRecDepth 100000 in
 /-- `telescope_signature_step` over the twin's pure member. -/
 theorem telescope_signature_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -1639,7 +1635,7 @@ theorem telescope_signature_stepP {W : World} {cl : PureClosures} {own : Option 
     | Err e0 =>
       obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-      exact ⟨G1, hp1, (by receipt)⟩
+      exact ⟨G1, hp1, htl0Post⟩
     | Ok l0 =>
       obtain ⟨u0, hu0R, _⟩ := htl0Post
       obtain ⟨⟨b0, self2⟩, q2, hleq0T, h⟩ := bind_body_ok h
@@ -1691,7 +1687,7 @@ theorem telescope_signature_stepP {W : World} {cl : PureClosures} {own : Option 
       | Err e1 =>
         obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-        exact ⟨G4, hp14, (by receipt)⟩
+        exact ⟨G4, hp14, hwhPost⟩
       | Ok val1 =>
         obtain ⟨P, hPR, hPSc, hPU, hPEv⟩ := hwhPost
         have hG1t : G1.handles.val t = G.handles.val t := hp12.ghost.valOrigin htR
@@ -1718,7 +1714,7 @@ theorem telescope_signature_stepP {W : World} {cl : PureClosures} {own : Option 
           | Err e2 =>
             obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-            exact ⟨G5, hp15, (by receipt)⟩
+            exact ⟨G5, hp15, hdomPost⟩
           | Ok val2 =>
             obtain ⟨D, hDR, hDSc, hDU, hDEv⟩ := hdomPost
             have hDUt : UsableBy (G.handles.val t) (G5.handles.val val2) := hDU.trans hPU
@@ -1732,7 +1728,7 @@ theorem telescope_signature_stepP {W : World} {cl : PureClosures} {own : Option 
             | Err e3 =>
               obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-              exact ⟨G6, hp16, (by receipt)⟩
+              exact ⟨G6, hp16, htlDPost⟩
             | Ok val3 =>
               obtain ⟨uD, huDR, huDEv⟩ := htlDPost
               obtain ⟨⟨b2, self7⟩, q6, hleqDT, h⟩ := bind_body_ok h
@@ -1838,7 +1834,6 @@ theorem telescope_signature_stepP {W : World} {cl : PureClosures} {own : Option 
 private noncomputable abbrev declaredSignatureMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.declared_signature.member
 
-set_option maxRecDepth 100000 in
 /-- `declared_signature_step` over the twin's pure member. -/
 theorem declared_signature_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -1928,7 +1923,6 @@ theorem declared_signature_stepP {W : World} {cl : PureClosures} {own : Option I
 private noncomputable abbrev signatureMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.signature.member
 
-set_option maxRecDepth 100000 in
 /-- `signature_step` over the twin's pure member. -/
 theorem signature_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -1952,7 +1946,7 @@ theorem signature_stepP {W : World} {cl : PureClosures} {own : Option InputId} {
   | some sig =>
     obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-    obtain ⟨k, hk, hmem⟩ := hashmap_get_some_mem borrow_spec_u32_sg ho
+    obtain ⟨k, hk, hmem⟩ := hashmap_get_some_mem borrow_spec_u32 ho
     have hkn : k = n := hk
     subst hkn
     exact ⟨G, EnginePost.refl hinv, hinv.extra.signatures k sig hmem⟩
@@ -2009,7 +2003,6 @@ theorem signature_stepP {W : World} {cl : PureClosures} {own : Option InputId} {
 private noncomputable abbrev staticProofMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.static_proof.member
 
-set_option maxRecDepth 100000 in
 /-- `static_proof_step` over the twin's pure member. -/
 theorem static_proof_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hSig : ∀ q, AllReplies (LegalReply cl own) q →
@@ -2076,7 +2069,6 @@ theorem static_proof_stepP {W : World} {cl : PureClosures} {own : Option InputId
 private noncomputable abbrev proofIrrelevantMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.proof_irrelevant.member
 
-set_option maxRecDepth 100000 in
 /-- `proof_irrelevant_step` over the twin's pure member. -/
 theorem proof_irrelevant_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -2132,7 +2124,7 @@ theorem proof_irrelevant_stepP {W : World} {cl : PureClosures} {own : Option Inp
       | Err _ =>
         obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-        exact ⟨G1, hp1, (by receipt)⟩
+        exact ⟨G1, hp1, hspR1 _ rfl⟩
       | Ok val =>
         obtain ⟨b2, _, h⟩ := bind_lift_ok h
         cases b2 with
@@ -2152,7 +2144,7 @@ theorem proof_irrelevant_stepP {W : World} {cl : PureClosures} {own : Option Inp
           | Err _ =>
             obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-            exact ⟨G2, hp12, (by receipt)⟩
+            exact ⟨G2, hp12, hspR2 _ rfl⟩
           | Ok val1 =>
             obtain ⟨b3, _, h⟩ := bind_lift_ok h
             cases b3 with
@@ -2174,7 +2166,7 @@ theorem proof_irrelevant_stepP {W : World} {cl : PureClosures} {own : Option Inp
               | Err _ =>
                 obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-                exact ⟨G3, hp13, (by receipt)⟩
+                exact ⟨G3, hp13, hvtXPost⟩
               | Ok txV =>
                 obtain ⟨tx, htxR, htxSc, htxU, htxEv⟩ := hvtXPost
                 rw [hG2x] at htxU htxEv
@@ -2188,7 +2180,7 @@ theorem proof_irrelevant_stepP {W : World} {cl : PureClosures} {own : Option Inp
                 | Err _ =>
                   obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
                   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-                  exact ⟨G4, hp14, (by receipt)⟩
+                  exact ⟨G4, hp14, hpropPost⟩
                 | Ok isP =>
                   cases isP with
                   | false =>
@@ -2209,7 +2201,7 @@ theorem proof_irrelevant_stepP {W : World} {cl : PureClosures} {own : Option Inp
                     | Err _ =>
                       obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
                       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-                      exact ⟨G5, hp15, (by receipt)⟩
+                      exact ⟨G5, hp15, hvtYPost⟩
                     | Ok tyV =>
                       obtain ⟨ty, htyR, htySc, htyU, htyEv⟩ := hvtYPost
                       rw [hG4y] at htyU htyEv
@@ -2229,7 +2221,7 @@ theorem proof_irrelevant_stepP {W : World} {cl : PureClosures} {own : Option Inp
                       cases r6 with
                       | Err e6 =>
                         cases Result.ok_injective hr7
-                        exact ⟨G6, hp16, (by receipt)⟩
+                        exact ⟨G6, hp16, hconvPost⟩
                       | Ok bEq =>
                         unfold core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption
                           core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption.call_once at hr7
@@ -2261,7 +2253,6 @@ theorem proof_irrelevant_stepP {W : World} {cl : PureClosures} {own : Option Inp
 private noncomputable abbrev convSpinesLoopMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_spines_loop.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_spines_loop_step` over the twin's pure member. -/
 theorem conv_spines_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -2478,7 +2469,6 @@ theorem conv_spines_loop_stepP {W : World} {cl : PureClosures} {own : Option Inp
 private noncomputable abbrev convSpinesMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_spines.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_spines_step` over the twin's pure member. -/
 theorem conv_spines_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -2560,7 +2550,7 @@ theorem conv_spines_stepP {W : World} {cl : PureClosures} {own : Option InputId}
             obtain ⟨hs2', hqs2Eq⟩ := MBody.evalWith_lift_ok hs2
             cases Result.ok_injective hs2'
             exact ⟨hqs2Eq ▸ hqSig, (fun _ _ hc => by cases hc),
-              (fun _ _ hc => by cases hc; exact ⟨G1, hp1, eSig, rfl, by receipt⟩)⟩
+              (fun _ _ hc => by cases hc; exact ⟨G1, hp1, eSig, rfl, hsigPost⟩)⟩
           | Ok sig =>
             obtain ⟨hs2', hqs2Eq⟩ := MBody.evalWith_lift_ok hs2
             obtain ⟨ign, hign, hs2'⟩ := bind_eq_ok hs2'
@@ -2591,7 +2581,7 @@ theorem conv_spines_stepP {W : World} {cl : PureClosures} {own : Option InputId}
         obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h_after_s2
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
         obtain ⟨G1, hp1, e, rfl, hfe⟩ := hs2Spec2 r' self1 rfl
-        exact ⟨G1, hp1, (by receipt)⟩
+        exact ⟨G1, hp1, hfe⟩
       | inl p2 =>
         rcases p2 with ⟨self1, ign⟩
         obtain ⟨G1, hp1, hIgn⟩ := hs2Spec1 self1 ign rfl
@@ -2656,7 +2646,6 @@ theorem conv_spines_stepP {W : World} {cl : PureClosures} {own : Option InputId}
 private noncomputable abbrev probeSpinesLoopMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.probe_spines_loop.member
 
-set_option maxRecDepth 100000 in
 /-- `probe_spines_loop_step` over the twin's pure member. -/
 theorem probe_spines_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -2944,7 +2933,6 @@ theorem probe_spines_loop_stepP {W : World} {cl : PureClosures} {own : Option In
 private noncomputable abbrev probeSpinesMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.probe_spines.member
 
-set_option maxRecDepth 100000 in
 /-- `probe_spines_step` over the twin's pure member. -/
 theorem probe_spines_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -3035,7 +3023,7 @@ theorem probe_spines_stepP {W : World} {cl : PureClosures} {own : Option InputId
               obtain ⟨hs2', hqs2Eq⟩ := MBody.evalWith_lift_ok hs2
               cases Result.ok_injective hs2'
               exact ⟨hqs2Eq ▸ hqSig, (fun _ _ hc => by cases hc),
-                (fun _ _ hc => by cases hc; exact ⟨G1, hp1, eSig, rfl, by receipt⟩)⟩
+                (fun _ _ hc => by cases hc; exact ⟨G1, hp1, eSig, rfl, hsigPost⟩)⟩
             | Ok sig =>
               obtain ⟨hs2', hqs2Eq⟩ := MBody.evalWith_lift_ok hs2
               obtain ⟨ign, hign, hs2'⟩ := bind_eq_ok hs2'
@@ -3066,48 +3054,18 @@ theorem probe_spines_stepP {W : World} {cl : PureClosures} {own : Option InputId
           obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h_after_s2
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
           obtain ⟨G1, hp1, e, rfl, hfe⟩ := hs2Spec2 r' self1 rfl
-          exact ⟨G1, hp1, (by receipt)⟩
+          exact ⟨G1, hp1, hfe⟩
         | inl p2 =>
           rcases p2 with ⟨self1, ign⟩
           obtain ⟨G1, hp1, hIgn⟩ := hs2Spec1 self1 ign rfl
           obtain ⟨s3, qs3, hs3, h_after_s3⟩ := bind_call_ok h_after_s2
-          obtain ⟨xVs, hxH, hforX, huXVs, hxsBel⟩ := neu_spine_info_sg hinv hslotX hxR
-          obtain ⟨yVs, hyH, hforY, huYVs, hysBel⟩ := neu_spine_info_sg hinv hslotY hyR
-          have hspXGet : en.s.spines.val[sx.val]? = some spX := by
-            have hixV : ix.val = sx.val := by
-              simp only [lift] at hix; cases Result.ok_injective hix; exact usize_cast_u32_val_sg sx
-            rw [← hixV]; exact vec_index_usize_sg hspXIdx
-          have hspYGet : en.s.spines.val[sy.val]? = some spY := by
-            have hiyV : iy.val = sy.val := by
-              simp only [lift] at hiy; cases Result.ok_injective hiy; exact usize_cast_u32_val_sg sy
-            rw [← hiyV]; exact vec_index_usize_sg hspYIdx
-          obtain ⟨hxVsLen, hxArgsGet⟩ := spine_handles_get_sg (hp1.ext.spines _ _ hspXGet) (hxH.mono hp1.ext)
-          obtain ⟨hyVsLen, hyArgsGet⟩ := spine_handles_get_sg (hp1.ext.spines _ _ hspYGet) (hyH.mono hp1.ext)
-          have haxUVal : axU.val = spX.start.val := by
-            simp only [lift] at haxU; cases Result.ok_injective haxU; exact usize_cast_u32_val_sg spX.start
-          have hayUVal : ayU.val = spY.start.val := by
-            simp only [lift] at hayU; cases Result.ok_injective hayU; exact usize_cast_u32_val_sg spY.start
-          have hlenxVal : lenx.val = spX.len.val := by
-            simp only [lift] at hlenx; cases Result.ok_injective hlenx; exact usize_cast_u32_val_sg spX.len
-          have hlenyVal : lenx.val = spY.len.val := by
-            simp only [lift] at hleny; cases Result.ok_injective hleny; exact usize_cast_u32_val_sg spY.len
-          have hEndX : lenx.val = xs.length := by rw [hlenxVal, ← hxVsLen, hforX.length_eq]
-          have hEndY : lenx.val = ys.length := by rw [hlenyVal, ← hyVsLen, hforY.length_eq]
-          let oJoin := (G.handles.val x).join (G.handles.val y)
           obtain ⟨hoJoinA, huX, huY⟩ := LocalOrigin.join_allows_refines hxA hyA
-          have huXVs1 : ∀ u ∈ xVs, UsableBy oJoin (G1.handles.val u) := fun u hu => by
-            obtain ⟨_, hru⟩ := forall₂_mem_reads_sg hforX hu
-            rw [hp1.ghost.valOrigin hru]; exact (huXVs u hu).trans huX
-          have huYVs1 : ∀ u ∈ yVs, UsableBy oJoin (G1.handles.val u) := fun u hu => by
-            obtain ⟨_, hru⟩ := forall₂_mem_reads_sg hforY hu
-            rw [hp1.ghost.valOrigin hru]; exact (huYVs u hu).trans huY
+          obtain ⟨xVs, hEndX, hxArgs, hforX, hxsBelow, huXVs1⟩ :=
+            neutral_spine_loop_args_sg hp1 hinv hslotX hxR hxB huX hix hspXIdx haxU hlenx
+          obtain ⟨yVs, hEndY, hyArgs, hforY, hysBelow, huYVs1⟩ :=
+            neutral_spine_loop_args_sg hp1 hinv hslotY hyR hyB huY hiy hspYIdx hayU hleny
           have hloop := hLoop qs2 hqs2Leg hp1.inv (Nat.zero_le _) hEndX hEndY
-            (fun j hj => by rw [haxUVal]; exact hxArgsGet j (hlenxVal ▸ hj))
-            (fun j hj => by rw [hayUVal]; exact hyArgsGet j (hlenyVal ▸ hj))
-            (hforX.imp (fun _ _ hr => hr.mono hp1.ext))
-            (hforY.imp (fun _ _ hr => hr.mono hp1.ext))
-            (fun a ha => hp1.sameD.symm ▸ hxsBel _ hxB a ha) (fun b hb => hp1.sameD.symm ▸ hysBel _ hyB b hb)
-            hoJoinA huXVs1 huYVs1 hIgn (atCursor_of hs3)
+            hxArgs hyArgs hforX hforY hxsBelow hysBelow hoJoinA huXVs1 huYVs1 hIgn (atCursor_of hs3)
           cases s3 with
           | inl p3 =>
             rcases p3 with ⟨b1, e2⟩

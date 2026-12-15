@@ -41,7 +41,7 @@ inductive LawGroup where
   | limits
   /-- `File`, `BufWriter`, `fs::rename`/`remove_file`, `process::id`. -/
   | files
-  /-- `Arc::get_mut`. -/
+  /-- `Arc::get_mut`, `Arc::strong_count` and `Arc::ptr_eq`. -/
   | refcount
   /-- Public entries, returns, caller drops and site entries. -/
   | boundary
@@ -56,11 +56,11 @@ def _root_.Leap.Host.Generated.Site.group : Site → LawGroup
   | .onceLockNew _ _ | .onceLockGetOrInit _ _ | .onceLockGetMut _ | .onceLockGetMutBack _ | .onceLockTake _
   | .mutexNew _ | .mutexLock _ | .mutexUnlock _ | .mutexIntoInner
   | .channelNew _ | .send _ | .recv _ | .senderClone _
-  | .atomicUpdate => .sync
+  | .atomicUpdate | .checkersPoolNew => .sync
   | .localKeyGet | .atomicBoolLoad => .limits
   | .processId | .fileOpen | .fileSyncAll | .fsRename | .bufNew | .bufWriteAll | .bufFlush | .bufSeek
   | .bufStreamPosition | .bufIntoInner | .removeFile => .files
-  | .exclusive _ => .refcount
+  | .exclusive _ | .arcStrongCount _ | .arcPtrEqImage => .refcount
 
 /-- The law group of a label. -/
 def _root_.Leap.Host.Occurrence.Label.group {A : ABI} {p : Nat} (l : Label A p) : LawGroup :=
@@ -243,7 +243,7 @@ theorem limitsFrame_of_cellEffect {A : ABI} {p : Nat} {pos : Nat} {s t : CellSta
     cases site <;> simp only [Label.group, Site.group, reduceCtorEq] at hg <;>
     · have hd : t.draws = s.draws := by simpa [DrawAt, Label.drawEvent] using hdraw
       have key : t = { s with draws := t.draws } ∧ preds = [] := by
-        first | exact heff | exact heff.2
+        exact heff.2
       obtain ⟨ht, rfl⟩ := key
       have hts : t = s := by rw [ht, hd]
       subst hts

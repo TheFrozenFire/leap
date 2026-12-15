@@ -11,7 +11,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each twin core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.Input.artifact_imports
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.Input.current_module_is
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.ModuleViews.add_module
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.ModuleViews.pop_ready_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.ModuleViews.push_ready_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.ModuleViews.restore_partial_definitions_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.ModuleViews.select_partial_axioms_loop0
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.ModuleViews.visible
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32ArrayU832Bool.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnOnceTuplePairUsizeShared0PairU32ArrayU832Bool.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.has_copy_component_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.quotient.prerequisite_of
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L001_5

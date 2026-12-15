@@ -46,9 +46,6 @@ private theorem usableBy_indep_eq {o : LocalOrigin} (h : UsableBy .independent o
     change c + 1 = c at h1
     omega
 
-private theorem scopedBy_closed {a b : CVal} (ha : Closed a) (hsc : ScopedBy a.Below b) :
-    Closed b := fun k => hsc k (ha k)
-
 private theorem origin_join_refines_of_parts {a b o : LocalOrigin}
     (ha : a.Refines o) (hb : b.Refines o) :
     (a.join b).Refines o := fun Δ' hΔ' =>
@@ -173,14 +170,6 @@ private theorem neutral_slot_of_val {en : nbe.Engine} {v : nbe.V} {hd : nbe.Head
   cases hg : en.s.vals.val[v.val]? with
   | none => simp [hg] at h
   | some sl => simp [hg] at h; exact ⟨sl, rfl, h⟩
-
-private theorem pendingChain_origRoot_reads {W G en add one vOne origRoot aOrig curRoot aCur revP}
-    (h : PendingChain W G en add one vOne origRoot aOrig curRoot aCur revP)
-    (hCur : ReadsVal (EngineRd en) curRoot aCur) :
-    ReadsVal (EngineRd en) origRoot aOrig := by
-  induction h with
-  | nil => exact hCur
-  | cons _ hOpR _ _ _ _ _ _ _ _ ih => exact ih hOpR
 
 private theorem pendingChain_origRoot_usable {W G Δ en add one vOne origRoot aOrig curRoot aCur revP}
     (hinv : Inv W G Δ en)
@@ -378,7 +367,7 @@ private theorem unfold_body_common {W G Δ} {fs : Proof.Core.Functions}
   cases r0 with
   | Err e =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨G1, hp1, (by receipt)⟩
+    exact ⟨G1, hp1, hdefPost⟩
   | Ok opt =>
     cases opt with
     | none =>
@@ -404,7 +393,7 @@ private theorem unfold_body_common {W G Δ} {fs : Proof.Core.Functions}
       | Err e =>
         unfold core.result.Result.map at hr2
         cases Result.ok_injective hr2
-        exact ⟨G2, hp02, (by receipt)⟩
+        exact ⟨G2, hp02, happPost⟩
       | Ok out =>
         unfold core.result.Result.map
           core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption
@@ -430,6 +419,840 @@ theorem unfold_body_step {W : World} {fs : Proof.Core.Functions}
 
 /-! ### 4. `increment_operand_loop` and `increment_operand` -/
 
+#decompose Proof.Core.increment_operand_loop.body IncLoop.split
+  letAt 2 (branch 0 (letAt 2 (branch 1 (letAt 0 (branch 0 (letAt 1 (branch 0 (letAt 2 (branch 0 (letAt 5 (full))))))))))) => IncLoop.push
+  letAt 2 (branch 0 (letAt 2 (branch 1 (letAt 0 (branch 0 (letAt 1 (branch 0 (letAt 2 (full))))))))) => IncLoop.spine
+  letAt 2 (branch 0 (letAt 2 (branch 1 (letAt 0 (full))))) => IncLoop.descend
+  letAt 2 (branch 0 (full)) => IncLoop.neutral
+  letAt 3 (branch 0 (letAt 3 (branch 0 (branch 0 (letAt 1 (branch 1 (full))))))) => IncLoop.popped
+  letAt 3 (branch 0 (letAt 3 (full))) => IncLoop.natOut
+  letAt 3 (branch 0 (letAt 1 (full))) => IncLoop.stamp
+  letAt 3 (branch 0 (full)) => IncLoop.found
+
+/-- Loop arguments that continue `increment_operand_loop` at `en1` from the neutral `root1`, whose
+pending chain `pending1` leads back to `origRoot`. -/
+private def IncNext (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) (add : U32) (one : nbe.V)
+    (vOne : CVal) (origRoot : nbe.V) (aOrig : CVal) (en1 : nbe.Engine) (root1 cur1 : nbe.V)
+    (pending1 : alloc.vec.Vec (nbe.V × nbe.V)) : Prop :=
+  ∃ G1 aRoot1 aCur1,
+    EnginePost W G Δ en en1 G1 ∧
+    (∃ sl hd sp, en1.s.vals.val[root1.val]? = some sl ∧ sl.val = .Neutral hd sp) ∧
+    ReadsVal (EngineRd en1) root1 aRoot1 ∧ aRoot1.Below en1.d.val ∧ (G1.handles.val root1).Allows Δ ∧
+    ReadsVal (EngineRd en1) cur1 aCur1 ∧ aCur1.Below en1.d.val ∧ (G1.handles.val cur1).Allows Δ ∧
+    ScopedBy aRoot1.Below aCur1 ∧ UsableBy (G1.handles.val root1) (G1.handles.val cur1) ∧
+    Evidence W G1.locals (G1.handles.val root1) (.whnf aRoot1 aCur1) ∧
+    PendingChain W G1 en1 add one vOne origRoot aOrig root1 aRoot1 pending1.val.reverse
+
+/-- The result `r` of `increment_operand_loop` at `en'` under `G'`, as `IncrementOperandLoopSpec`
+states it for a run started under `G`. -/
+private def IncOut (W : World) (G G' : Ghost) (Δ : Ctx) (en' : nbe.Engine) (origRoot one : nbe.V)
+    (aOrig : CVal) (r : core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) : Prop :=
+  match r with
+  | .Err f => FailureIn W G' Δ en' f
+  | .Ok none => True
+  | .Ok (some bu) =>
+    Evidence W G'.locals ((G.handles.val origRoot).join (G.handles.val one)) (.asNat aOrig bu.val)
+
+/-- Outcome of the pending-push probe: nothing pushed, or loop arguments in the unchanged engine. -/
+private def IncPushed (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) (add : U32) (one : nbe.V)
+    (vOne : CVal) (origRoot : nbe.V) (aOrig : CVal) (i : U32) (e : env.Environment)
+    (c : synthetic.Context)
+    (s : Unit ⊕ (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool ×
+      U32 × env.Environment × synthetic.Context)) : Prop :=
+  s = .inl () ∨
+  ∃ root1 cur1 pending1 sr1, s = .inr (en, root1, add, one, cur1, pending1, sr1, i, e, c) ∧
+    IncNext W G Δ en add one vOne origRoot aOrig en root1 cur1 pending1
+
+/-- Outcome of one scan step from `cur`: a weak head normal form `cur1` of the root, loop
+arguments, or a failure. -/
+private def IncScan (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) (root : nbe.V) (aRoot : CVal)
+    (add : U32) (one : nbe.V) (vOne : CVal) (origRoot : nbe.V) (aOrig : CVal) (i : U32)
+    (e : env.Environment) (c : synthetic.Context)
+    (s : nbe.Engine × nbe.V ⊕
+      ((nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool × U32 ×
+        env.Environment × synthetic.Context) ⊕
+      (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine))) : Prop :=
+  (∃ self1 cur1 G1 aCur1, s = .inl (self1, cur1) ∧
+    EnginePost W G Δ en self1 G1 ∧
+    ReadsVal (EngineRd self1) cur1 aCur1 ∧
+    ScopedBy aRoot.Below aCur1 ∧
+    UsableBy (G.handles.val root) (G1.handles.val cur1) ∧
+    Evidence W G1.locals (G.handles.val root) (.whnf aRoot aCur1)) ∨
+  (∃ en1 root1 cur1 pending1 sr1,
+    s = .inr (.inl (en1, root1, add, one, cur1, pending1, sr1, i, e, c)) ∧
+    IncNext W G Δ en add one vOne origRoot aOrig en1 root1 cur1 pending1) ∨
+  (∃ err self1 G1, s = .inr (.inr (.Err err, self1)) ∧
+    EnginePost W G Δ en self1 G1 ∧ FailureIn W G1 Δ self1 err)
+
+/-- Outcome of the natural-number tail: a final result, or loop arguments. -/
+private def IncNatOut (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) (add : U32) (one : nbe.V)
+    (vOne : CVal) (origRoot : nbe.V) (aOrig : CVal) (i : U32) (e : env.Environment)
+    (c : synthetic.Context)
+    (s : (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine) ⊕
+      ((nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool × U32 ×
+        env.Environment × synthetic.Context) ⊕
+      (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine))) : Prop :=
+  (∃ r en', (s = .inl (r, en') ∨ s = .inr (.inr (r, en'))) ∧
+    ∃ G', EnginePost W G Δ en en' G' ∧ IncOut W G G' Δ en' origRoot one aOrig r) ∨
+  (∃ en1 root1 cur1 pending1 sr1,
+    s = .inr (.inl (en1, root1, add, one, cur1, pending1, sr1, i, e, c)) ∧
+    IncNext W G Δ en add one vOne origRoot aOrig en1 root1 cur1 pending1)
+
+/-- Outcome of one loop body: a final result, or loop arguments. -/
+private def IncDone (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) (add : U32) (one : nbe.V)
+    (vOne : CVal) (origRoot : nbe.V) (aOrig : CVal) (i : U32) (e : env.Environment)
+    (c : synthetic.Context)
+    (s : (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine) ⊕
+      (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool × U32 ×
+        env.Environment × synthetic.Context)) : Prop :=
+  (∃ r en', s = .inl (r, en') ∧
+    ∃ G', EnginePost W G Δ en en' G' ∧ IncOut W G G' Δ en' origRoot one aOrig r) ∨
+  (∃ en1 root1 cur1 pending1 sr1, s = .inr (en1, root1, add, one, cur1, pending1, sr1, i, e, c) ∧
+    IncNext W G Δ en add one vOne origRoot aOrig en1 root1 cur1 pending1)
+
+private theorem inc_push {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {root : nbe.V}
+    {add : U32} {one cur a0 : nbe.V} {pending : alloc.vec.Vec (nbe.V × nbe.V)} {i : U32}
+    {e : env.Environment} {c : synthetic.Context} {origRoot : nbe.V} {aOrig aRoot aCur vOne : CVal}
+    {slot : nbe.Slot} {ls : nbe.List} {sp : U32} {vw2 : nbe.View} {argsSl : Slice nbe.V}
+    {s : Unit ⊕ (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool ×
+      U32 × env.Environment × synthetic.Context)}
+    (hinv : Inv W G Δ en) (hOneR : ReadsVal (EngineRd en) one vOne)
+    (hRootNeu : ∃ sl hd sp, en.s.vals.val[root.val]? = some sl ∧ sl.val = .Neutral hd sp)
+    (hRootR : ReadsVal (EngineRd en) root aRoot)
+    (hCurR : ReadsVal (EngineRd en) cur aCur) (hCurBel : aCur.Below en.d.val)
+    (hCurAllow : (G.handles.val cur).Allows Δ)
+    (hScRC : ScopedBy aRoot.Below aCur) (hURC : UsableBy (G.handles.val root) (G.handles.val cur))
+    (hWhnfRC : Evidence W G.locals (G.handles.val root) (.whnf aRoot aCur))
+    (hChain : PendingChain W G en add one vOne origRoot aOrig root aRoot pending.val.reverse)
+    (hgetCur : en.s.vals.val[cur.val]? = some slot)
+    (hslCurVal : slot.val = .Neutral (.Const add ls .Definition) sp)
+    (hsvCur : (EngineRd en).slotVal cur = some (.Neutral (.Const add ls .Definition) sp))
+    (hvw2 : en.view = ok vw2) (hi2 : vw2.spine_len sp = ok 2#u32)
+    (hargsSl : vw2.args sp = ok argsSl)
+    (ha0 : Slice.index_usize argsSl 0#usize = ok a0) (ha1 : Slice.index_usize argsSl 1#usize = ok one)
+    (hs : IncLoop.push en root add one cur pending i e c a0 true = ok s) :
+    IncPushed W G Δ en add one vOne origRoot aOrig i e c s := by
+  unfold IncLoop.push at hs
+  simp only [↓reduceIte, lift, bind_ok] at hs
+  obtain ⟨vw4, hvw4, hs⟩ := bind_eq_ok hs
+  obtain ⟨v3, hv3, hs⟩ := bind_eq_ok hs
+  obtain ⟨b2, hb2, hs⟩ := bind_eq_ok hs
+  cases b2 with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at hs
+    cases Result.ok_injective hs
+    exact Or.inl rfl
+  | true =>
+    simp only [↓reduceIte] at hs
+    obtain ⟨pending1, hpush, hs⟩ := bind_eq_ok hs
+    obtain ⟨s6, hs6, hs⟩ := bind_eq_ok hs
+    cases Result.ok_injective hs
+    obtain ⟨slA0, hgetA0, hslA0Val, _⟩ := view_val_spec hvw4 hv3
+    have hA0Neu : ∃ hd0 sp0, slA0.val = .Neutral hd0 sp0 := by
+      cases hv3c : v3 with
+      | Neutral hd0 sp0 => exact ⟨hd0, sp0, hslA0Val.trans hv3c⟩
+      | _ => rw [hv3c] at hb2; cases Result.ok_injective hb2
+    obtain ⟨hd0, sp0, hslA0Neu⟩ := hA0Neu
+    cases hCurR with
+    | neutral hv hh hspR =>
+      rw [hsvCur] at hv; cases hv
+      cases hh with
+      | const hlsR =>
+        obtain ⟨vs, hspH, hfor⟩ := SpineHandles.of_reads hspR
+        have hvsLen : vs.length = 2 := (view_spine_len_spec hvw2 hspH hi2).symm
+        obtain ⟨x0, x1, hvsEq⟩ := list_len_two_elim hvsLen
+        subst hvsEq
+        have hslArgsEq : argsSl.val = [x0, x1] := view_args_spec hvw2 hspH hargsSl
+        have hx0 : a0 = x0 := slice_index_0_2 hslArgsEq ha0
+        have hx1 : x1 = one := (slice_index_1_2 hslArgsEq ha1).symm
+        subst hx0; subst x1
+        cases hfor with
+        | cons hA0R hfor1 =>
+          cases hfor1 with
+          | cons hOneR' hfor2 =>
+            cases hfor2 with
+            | nil =>
+              rename_i va0 vOne'
+              have hvOneEq : vOne' = vOne := Reads.functional hOneR' hOneR
+              subst vOne'
+              have hA0Bel : va0.Below en.d.val :=
+                (CVal.Below.neutral_inv hCurBel).2 va0 (by simp)
+              have hA0Allow : (G.handles.val a0).Allows Δ :=
+                (hinv.neuOrigin cur (.Const add ls .Definition) sp [a0, one]
+                  hsvCur hspH).2 a0 (by simp) Δ hCurAllow
+              have hRevEq : pending1.val.reverse = (root, cur) :: pending.val.reverse := by
+                rw [vec_push_eq hpush, List.reverse_append]; rfl
+              have hCurR' : ReadsVal (EngineRd en) cur
+                  (.neutral (.const add _ .Definition) [va0, vOne]) :=
+                .neutral hsvCur (.const hlsR) hspR
+              have hChain' : PendingChain W G en add one vOne origRoot aOrig a0 va0
+                  pending1.val.reverse := by
+                rw [hRevEq]
+                exact .cons hRootNeu hRootR ⟨slot, hgetCur, hslCurVal⟩
+                  hlsR hspH hCurR' hURC hScRC hWhnfRC hChain
+              exact Or.inr ⟨a0, a0, pending1, _, rfl, G, va0, va0, EnginePost.refl hinv,
+                ⟨slA0, hd0, sp0, hgetA0, hslA0Neu⟩, hA0R, hA0Bel, hA0Allow,
+                hA0R, hA0Bel, hA0Allow, fun _ hk => hk, fun _ h => h,
+                fun _ _ _ => .whnfRefl, hChain'⟩
+    | lam hv _ => rw [hsvCur] at hv; cases hv
+    | pi hv _ => rw [hsvCur] at hv; cases hv
+    | lamType hv _ _ => rw [hsvCur] at hv; cases hv
+    | sort hv _ => rw [hsvCur] at hv; cases hv
+    | nat hv => rw [hsvCur] at hv; cases hv
+    | str hv => rw [hsvCur] at hv; cases hv
+    | unused hv => rw [hsvCur] at hv; cases hv
+
+private theorem inc_spine {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {root : nbe.V}
+    {add : U32} {one cur : nbe.V} {pending : alloc.vec.Vec (nbe.V × nbe.V)} {i : U32}
+    {e : env.Environment} {c : synthetic.Context} {origRoot : nbe.V} {aOrig aRoot aCur vOne : CVal}
+    {slot : nbe.Slot} {ls : nbe.List} {sp i2 : U32} {vw2 : nbe.View}
+    {s : Unit ⊕ (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool ×
+      U32 × env.Environment × synthetic.Context)}
+    (hinv : Inv W G Δ en) (hOneR : ReadsVal (EngineRd en) one vOne)
+    (hRootNeu : ∃ sl hd sp, en.s.vals.val[root.val]? = some sl ∧ sl.val = .Neutral hd sp)
+    (hRootR : ReadsVal (EngineRd en) root aRoot)
+    (hCurR : ReadsVal (EngineRd en) cur aCur) (hCurBel : aCur.Below en.d.val)
+    (hCurAllow : (G.handles.val cur).Allows Δ)
+    (hScRC : ScopedBy aRoot.Below aCur) (hURC : UsableBy (G.handles.val root) (G.handles.val cur))
+    (hWhnfRC : Evidence W G.locals (G.handles.val root) (.whnf aRoot aCur))
+    (hChain : PendingChain W G en add one vOne origRoot aOrig root aRoot pending.val.reverse)
+    (hgetCur : en.s.vals.val[cur.val]? = some slot)
+    (hslCurVal : slot.val = .Neutral (.Const add ls .Definition) sp)
+    (hsvCur : (EngineRd en).slotVal cur = some (.Neutral (.Const add ls .Definition) sp))
+    (hvw2 : en.view = ok vw2) (hi2 : vw2.spine_len sp = ok i2)
+    (hs : IncLoop.spine en root add one cur pending i e c sp i2 = ok s) :
+    IncPushed W G Δ en add one vOne origRoot aOrig i e c s := by
+  unfold IncLoop.spine at hs
+  by_cases hlen2 : i2 = 2#u32
+  · simp only [hlen2, hvw2, bind_ok, ↓reduceIte] at hs
+    obtain ⟨argsSl, hargsSl, hs⟩ := bind_eq_ok hs
+    obtain ⟨a0, ha0, hs⟩ := bind_eq_ok hs
+    obtain ⟨a1, ha1, hs⟩ := bind_eq_ok hs
+    obtain ⟨b1, hb1, hs⟩ := bind_eq_ok hs
+    obtain ⟨s5, hs5, hs⟩ := bind_eq_ok hs
+    have h5 : IncPushed W G Δ en add one vOne origRoot aOrig i e c s5 := by
+      cases b1 with
+      | false =>
+        unfold IncLoop.push at hs5
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs5
+        cases Result.ok_injective hs5
+        exact Or.inl rfl
+      | true =>
+        have ha1Eq : a1 = one := v_eq_true hb1
+        subst a1
+        exact inc_push hinv hOneR hRootNeu hRootR hCurR hCurBel hCurAllow hScRC hURC hWhnfRC hChain
+          hgetCur hslCurVal hsvCur hvw2 (hlen2 ▸ hi2) hargsSl ha0 ha1 hs5
+    rcases h5 with rfl | ⟨root1, cur1, pending1, sr1, rfl, hn⟩
+    · cases Result.ok_injective hs
+      exact Or.inl rfl
+    · cases Result.ok_injective hs
+      exact Or.inr ⟨root1, cur1, pending1, sr1, rfl, hn⟩
+  · simp only [hlen2, ↓reduceIte] at hs
+    cases Result.ok_injective hs
+    exact Or.inl rfl
+
+private theorem inc_descend {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {root : nbe.V}
+    {add : U32} {one cur : nbe.V} {pending : alloc.vec.Vec (nbe.V × nbe.V)} {i : U32}
+    {e : env.Environment} {c : synthetic.Context} {origRoot : nbe.V} {aOrig aRoot aCur vOne : CVal}
+    {slot : nbe.Slot} {head : nbe.Head} {sp : U32}
+    {s : Unit ⊕ (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool ×
+      U32 × env.Environment × synthetic.Context)}
+    (hinv : Inv W G Δ en) (hOneR : ReadsVal (EngineRd en) one vOne)
+    (hRootNeu : ∃ sl hd sp, en.s.vals.val[root.val]? = some sl ∧ sl.val = .Neutral hd sp)
+    (hRootR : ReadsVal (EngineRd en) root aRoot)
+    (hCurR : ReadsVal (EngineRd en) cur aCur) (hCurBel : aCur.Below en.d.val)
+    (hCurAllow : (G.handles.val cur).Allows Δ)
+    (hScRC : ScopedBy aRoot.Below aCur) (hURC : UsableBy (G.handles.val root) (G.handles.val cur))
+    (hWhnfRC : Evidence W G.locals (G.handles.val root) (.whnf aRoot aCur))
+    (hChain : PendingChain W G en add one vOne origRoot aOrig root aRoot pending.val.reverse)
+    (hgetCur : en.s.vals.val[cur.val]? = some slot)
+    (hslCurVal : slot.val = .Neutral head sp)
+    (hsvCur : (EngineRd en).slotVal cur = some (.Neutral head sp))
+    (hs : IncLoop.descend en root add one cur pending i e c head sp slot = ok s) :
+    IncPushed W G Δ en add one vOne origRoot aOrig i e c s := by
+  unfold IncLoop.descend at hs
+  by_cases hred : slot.red = nbe.NONE
+  · simp only [hred, ↓reduceIte] at hs
+    obtain ⟨b, hb, hs⟩ := bind_eq_ok hs
+    obtain ⟨s3, hs3, hs⟩ := bind_eq_ok hs
+    have h3 : IncPushed W G Δ en add one vOne origRoot aOrig i e c s3 := by
+      cases b with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs3
+        cases Result.ok_injective hs3
+        exact Or.inl rfl
+      | true =>
+        simp only [↓reduceIte] at hs3
+        have hHeadAdd : ∃ ls, head = .Const add ls .Definition := by
+          cases head with
+          | Const n ls c0 =>
+            cases c0 with
+            | Definition =>
+              dsimp only at hb
+              split at hb
+              · rename_i heqn; subst heqn; exact ⟨ls, rfl⟩
+              · cases Result.ok_injective hb
+            | _ => cases Result.ok_injective hb
+          | _ => cases Result.ok_injective hb
+        obtain ⟨ls, rfl⟩ := hHeadAdd
+        obtain ⟨vw2, hvw2, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨i2, hi2, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨s4, hs4, hs3⟩ := bind_eq_ok hs3
+        rcases inc_spine hinv hOneR hRootNeu hRootR hCurR hCurBel hCurAllow hScRC hURC hWhnfRC hChain
+            hgetCur hslCurVal hsvCur hvw2 hi2 hs4 with rfl | ⟨root1, cur1, pending1, sr1, rfl, hn⟩
+        · cases Result.ok_injective hs3
+          exact Or.inl rfl
+        · cases Result.ok_injective hs3
+          exact Or.inr ⟨root1, cur1, pending1, sr1, rfl, hn⟩
+    rcases h3 with rfl | ⟨root1, cur1, pending1, sr1, rfl, hn⟩
+    · cases Result.ok_injective hs
+      exact Or.inl rfl
+    · cases Result.ok_injective hs
+      exact Or.inr ⟨root1, cur1, pending1, sr1, rfl, hn⟩
+  · simp only [hred, ↓reduceIte] at hs
+    cases Result.ok_injective hs
+    exact Or.inl rfl
+
+private theorem inc_neutral {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs)
+    {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {root : nbe.V} {add : U32} {one cur : nbe.V}
+    {pending : alloc.vec.Vec (nbe.V × nbe.V)} {stamp_root : Bool} {i : U32} {e : env.Environment}
+    {c : synthetic.Context} {origRoot : nbe.V} {aOrig aRoot aCur vOne : CVal} {slCur : nbe.Slot}
+    {head : nbe.Head} {sp : U32}
+    {s : nbe.Engine × nbe.V ⊕
+      ((nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool × U32 ×
+        env.Environment × synthetic.Context) ⊕
+      (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine))}
+    (hinv : Inv W G Δ en) (hOneR : ReadsVal (EngineRd en) one vOne)
+    (hRootNeu : ∃ sl hd sp, en.s.vals.val[root.val]? = some sl ∧ sl.val = .Neutral hd sp)
+    (hRootR : ReadsVal (EngineRd en) root aRoot) (hRootBel : aRoot.Below en.d.val)
+    (hRootAllow : (G.handles.val root).Allows Δ)
+    (hCurR : ReadsVal (EngineRd en) cur aCur) (hCurBel : aCur.Below en.d.val)
+    (hCurAllow : (G.handles.val cur).Allows Δ)
+    (hScRC : ScopedBy aRoot.Below aCur) (hURC : UsableBy (G.handles.val root) (G.handles.val cur))
+    (hWhnfRC : Evidence W G.locals (G.handles.val root) (.whnf aRoot aCur))
+    (hChain : PendingChain W G en add one vOne origRoot aOrig root aRoot pending.val.reverse)
+    (hgetCur : en.s.vals.val[cur.val]? = some slCur)
+    (hslCurVal : slCur.val = .Neutral head sp)
+    (hsvCur : (EngineRd en).slotVal cur = some (.Neutral head sp))
+    (hs : IncLoop.neutral fs en root add one cur pending stamp_root i e c head sp = ok s) :
+    IncScan W G Δ en root aRoot add one vOne origRoot aOrig i e c s := by
+  unfold IncLoop.neutral at hs
+  simp only [lift, bind_ok] at hs
+  obtain ⟨slot, hslot, hs⟩ := bind_eq_ok hs
+  have hslotEq : slot = slCur := by
+    have hg := vec_index_usize_eq hslot
+    rw [cast_u32_usize_val, hgetCur] at hg
+    exact (Option.some.inj hg).symm
+  subst hslotEq
+  obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
+  by_cases hwh : (slot.whnf_or_domain != nbe.NONE) = true
+  · simp only [hwh, ↓reduceIte] at hs1
+    cases Result.ok_injective hs1
+    cases Result.ok_injective hs
+    have hne : slot.whnf_or_domain ≠ nbe.NONE := by simpa [bne_iff_ne] using hwh
+    have hmemoEq : slot.whnfMemo = slot.whnf_or_domain := by
+      simp [nbe.Slot.whnfMemo, hslCurVal]
+    obtain ⟨a0, b0, ha0, hb0, hsc0, hu0, hev0⟩ :=
+      hinv.cache.whnf cur slot hgetCur (hmemoEq.symm ▸ hne)
+    rw [hmemoEq] at hb0 hu0
+    have haEq : a0 = aCur := Reads.functional ha0 hCurR
+    subst haEq
+    have hevCom : Evidence W G.locals (G.handles.val root) (.whnf aRoot b0) :=
+      hWhnfRC.whnf_trans (fun Δ' hL hO => hev0 Δ' hL (hURC Δ' hO))
+    exact Or.inl ⟨en, slot.whnf_or_domain, G, b0, rfl, EnginePost.refl hinv, hb0,
+      fun k hk => hsc0 k (hScRC k hk), hu0.trans hURC, hevCom⟩
+  · simp only [hwh, Bool.false_eq_true, ↓reduceIte] at hs1
+    obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+    rcases inc_descend hinv hOneR hRootNeu hRootR hCurR hCurBel hCurAllow hScRC hURC hWhnfRC hChain
+        hgetCur hslCurVal hsvCur hs2 with rfl | ⟨root1, cur1, pending1, sr1, rfl, hn⟩
+    · obtain ⟨⟨r0, self1⟩, hstep, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨G1, hp1, hstepPost⟩ := hc.step hinv hCurR hCurBel hCurAllow hstep
+      cases r0 with
+      | Err err =>
+        cases Result.ok_injective hs1
+        cases Result.ok_injective hs
+        exact Or.inr (Or.inr ⟨err, self1, G1, rfl, hp1, hstepPost⟩)
+      | Ok opt =>
+        cases opt with
+        | none =>
+          cases Result.ok_injective hs1
+          cases Result.ok_injective hs
+          exact Or.inl ⟨self1, cur, G1, aCur, rfl, hp1, hCurR.mono hp1.ext, hScRC,
+            by rw [hp1.ghost.valOrigin hCurR]; exact hURC,
+            Evidence.mono_locals hp1.ghost.locals hWhnfRC⟩
+        | some next =>
+          cases Result.ok_injective hs1
+          cases Result.ok_injective hs
+          obtain ⟨aNext, hNextR, hNextSc, hNextU, hNextEv⟩ := hstepPost
+          have hRootO1 : G1.handles.val root = G.handles.val root := hp1.ghost.valOrigin hRootR
+          have hWhnfRN : Evidence W G1.locals (G1.handles.val root) (.whnf aRoot aNext) := by
+            rw [hRootO1]
+            exact (Evidence.mono_locals hp1.ghost.locals hWhnfRC).whnf_trans
+              (fun Δ' hL hO => .whnfStep (hNextEv Δ' hL (hURC Δ' hO)) .whnfRefl)
+          have hNextAllow : (G1.handles.val next).Allows Δ := hNextU Δ hCurAllow
+          have hRootNeu1 : ∃ sl hd sp, self1.s.vals.val[root.val]? = some sl ∧
+              sl.val = .Neutral hd sp := by
+            obtain ⟨sl0, hd0, sp0, hg0, hv0⟩ := hRootNeu
+            obtain ⟨sl1, hg1, hv1'⟩ := neutral_slot_of_val
+              (hp1.ext.vals root (.Neutral hd0 sp0) (by simp [Rd.slotVal, hg0, hv0]))
+            exact ⟨sl1, hd0, sp0, hg1, hv1'⟩
+          exact Or.inr (Or.inl ⟨self1, root, next, pending, stamp_root, rfl, G1, aRoot, aNext, hp1,
+            hRootNeu1, hRootR.mono hp1.ext, hp1.sameD.symm ▸ hRootBel, hRootO1 ▸ hRootAllow,
+            hNextR, hNextSc _ (hp1.sameD.symm ▸ hCurBel), hNextAllow,
+            fun k hk => hNextSc k (hScRC k hk),
+            hRootO1 ▸ (hNextU.trans hURC), hWhnfRN, hChain.mono hp1.ext hp1.ghost⟩)
+    · cases Result.ok_injective hs1
+      cases Result.ok_injective hs
+      exact Or.inr (Or.inl ⟨en, root1, cur1, pending1, sr1, rfl, hn⟩)
+
+private theorem inc_loop_next {W : World}
+    {f : nbe.Engine → nbe.V → U32 → nbe.V → nbe.V → alloc.vec.Vec (nbe.V × nbe.V) → Bool → U32 →
+      env.Environment → synthetic.Context →
+      Result ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) × nbe.Engine)}
+    (hf : IncrementOperandLoopSpec W f)
+    {G : Ghost} {Δ : Ctx} {en en' en1 : nbe.Engine} {root1 : nbe.V} {add : U32} {one cur1 : nbe.V}
+    {pending1 : alloc.vec.Vec (nbe.V × nbe.V)} {sr1 : Bool} {i : U32} {e : env.Environment}
+    {c : synthetic.Context} {origRoot : nbe.V} {aOrig vOne : CVal}
+    {r : core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail}
+    (hClsAdd : W.ClassIs add .Definition) (hOpAdd : W.natOp add = some .Add)
+    (hAuthAdd : W.authorized add)
+    (hOneR : ReadsVal (EngineRd en) one vOne) (hOneBel : vOne.Below en.d.val)
+    (hOneAllow : (G.handles.val one).Allows Δ)
+    (hOneNat : Evidence W G.locals (G.handles.val one) (.asNat vOne 1))
+    (hOrigR : ReadsVal (EngineRd en) origRoot aOrig) (hOrigBel : aOrig.Below en.d.val)
+    (hOrigAllow : (G.handles.val origRoot).Allows Δ)
+    (hn : IncNext W G Δ en add one vOne origRoot aOrig en1 root1 cur1 pending1)
+    (hcall : f en1 root1 add one cur1 pending1 sr1 i e c = ok (r, en')) :
+    ∃ G', EnginePost W G Δ en en' G' ∧ IncOut W G G' Δ en' origRoot one aOrig r := by
+  obtain ⟨G1, aRoot1, aCur1, hp01, hRootNeu1, hRoot1R, hRoot1Bel, hRoot1Allow,
+    hCur1R, hCur1Bel, hCur1Allow, hSc1, hU1, hWhnf1, hChain1⟩ := hn
+  have hOneO1 : G1.handles.val one = G.handles.val one := hp01.ghost.valOrigin hOneR
+  have hOrigO1 : G1.handles.val origRoot = G.handles.val origRoot := hp01.ghost.valOrigin hOrigR
+  obtain ⟨G2, hp12, hRec⟩ := hf hp01.inv hClsAdd hOpAdd hAuthAdd
+    (hOneR.mono hp01.ext) (hp01.sameD.symm ▸ hOneBel) (hOneO1 ▸ hOneAllow)
+    (hOneO1 ▸ Evidence.mono_locals hp01.ghost.locals hOneNat)
+    (hOrigR.mono hp01.ext) (hp01.sameD.symm ▸ hOrigBel) (hOrigO1 ▸ hOrigAllow)
+    hRootNeu1 hRoot1R hRoot1Bel hRoot1Allow hCur1R hCur1Bel hCur1Allow hSc1 hU1 hWhnf1 hChain1 hcall
+  refine ⟨G2, hp01.trans hp12, ?_⟩
+  cases r with
+  | Err _ => exact hRec
+  | Ok opt =>
+    cases opt with
+    | none => exact trivial
+    | some bu => rw [hOrigO1, hOneO1] at hRec; exact hRec
+
+private theorem inc_stamp {W : World} {G G1 : Ghost} {Δ : Ctx} {en self1 : nbe.Engine}
+    {root cur1 cur2 : nbe.V} {stamp_root : Bool} {aRoot aCur1 : CVal} {s2 : nbe.Store}
+    (hRootNeu : ∃ sl hd sp, en.s.vals.val[root.val]? = some sl ∧ sl.val = .Neutral hd sp)
+    (hRootR : ReadsVal (EngineRd en) root aRoot)
+    (hp01 : EnginePost W G Δ en self1 G1) (hCur1R : ReadsVal (EngineRd self1) cur1 aCur1)
+    (hScRC1 : ScopedBy aRoot.Below aCur1)
+    (hURC1 : UsableBy (G.handles.val root) (G1.handles.val cur1))
+    (hWhnfRC1 : Evidence W G1.locals (G.handles.val root) (.whnf aRoot aCur1))
+    (hs2 : IncLoop.stamp root stamp_root self1 cur1 = ok (s2, cur2)) :
+    cur2 = cur1 ∧ EnginePost W G1 Δ self1 { self1 with s := s2 } G1 := by
+  unfold IncLoop.stamp at hs2
+  cases stamp_root with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hs2)
+    exact ⟨rfl, EnginePost.refl hp01.inv⟩
+  | true =>
+    simp only [↓reduceIte] at hs2
+    simp only [lift, bind_ok] at hs2
+    obtain ⟨⟨s3, back⟩, hidx, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hs2)
+    obtain ⟨hgetR1, rfl⟩ := vec_index_mut_u32_ok hidx
+    obtain ⟨sl0, hd0, sp0, hg0, hv0⟩ := hRootNeu
+    have hsvR1 := hp01.ext.vals root (.Neutral hd0 sp0) (by simp [Rd.slotVal, hg0, hv0])
+    have hsl3Val : s3.val = .Neutral hd0 sp0 := by
+      simp only [Rd.slotVal, hgetR1, Option.map_some, Option.some.injEq] at hsvR1
+      exact hsvR1
+    have hRootO1 : G1.handles.val root = G.handles.val root := hp01.ghost.valOrigin hRootR
+    exact ⟨rfl, Inv.setWhnf hp01.inv hgetR1 hsl3Val (hRootR.mono hp01.ext) hCur1R hScRC1
+      (hRootO1 ▸ hURC1) (hRootO1 ▸ hWhnfRC1)⟩
+
+private theorem inc_finish {W : World} {G G1 G2 : Ghost} {Δ : Ctx} {en self1 self2 self3 : nbe.Engine}
+    {root : nbe.V} {add : U32} {one cur1 : nbe.V} {pending pending' : alloc.vec.Vec (nbe.V × nbe.V)}
+    {origRoot : nbe.V} {aOrig aRoot aCur1 vOne : CVal} {number bu : num_bigint.biguint.BigUint}
+    (hClsAdd : W.ClassIs add .Definition) (hOpAdd : W.natOp add = some .Add)
+    (hAuthAdd : W.authorized add)
+    (hOneR : ReadsVal (EngineRd en) one vOne)
+    (hOneNat : Evidence W G.locals (G.handles.val one) (.asNat vOne 1))
+    (hOrigR : ReadsVal (EngineRd en) origRoot aOrig) (hRootR : ReadsVal (EngineRd en) root aRoot)
+    (hChain : PendingChain W G en add one vOne origRoot aOrig root aRoot pending.val.reverse)
+    (hp03 : EnginePost W G Δ en self2 G2) (hp13 : EnginePost W G1 Δ self1 self2 G2)
+    (hURC1 : UsableBy (G.handles.val root) (G1.handles.val cur1))
+    (hWhnfRC1 : Evidence W G1.locals (G.handles.val root) (.whnf aRoot aCur1))
+    (hnatSome : Evidence W G2.locals (G1.handles.val cur1) (.asNat aCur1 number.val))
+    (hfin : self2.finish_increment_pending number pending = ok (bu, self3, pending')) :
+    ∃ G3, EnginePost W G Δ en self3 G3 ∧
+      IncOut W G G3 Δ self3 origRoot one aOrig (.Ok (some bu)) := by
+  have hRootO3 : G2.handles.val root = G.handles.val root := hp03.ghost.valOrigin hRootR
+  have hRootNat : Evidence W G2.locals (G2.handles.val root) (.asNat aRoot number.val) := by
+    rw [hRootO3]
+    exact (Evidence.mono_locals hp13.ghost.locals hWhnfRC1).asNat_of_whnf
+      (fun Δ' hL hO => hnatSome Δ' hL (hURC1 Δ' hO))
+  have hOneO3 : G2.handles.val one = G.handles.val one := hp03.ghost.valOrigin hOneR
+  have hOrigO3 : G2.handles.val origRoot = G.handles.val origRoot := hp03.ghost.valOrigin hOrigR
+  obtain ⟨G3, hp34, hFinEv⟩ := finish_increment_pending_spec hClsAdd hOpAdd hAuthAdd
+    hp03.inv (hOneR.mono hp03.ext)
+    (hOneO3 ▸ Evidence.mono_locals hp03.ghost.locals hOneNat)
+    (hRootR.mono hp03.ext) hRootNat (hChain.mono hp03.ext hp03.ghost) hfin
+  have hOut : Evidence W G3.locals ((G.handles.val origRoot).join (G.handles.val one))
+      (.asNat aOrig bu.val) := fun Δ' hL hO => hFinEv Δ' hL (by
+    rw [hOrigO3]
+    exact origin_join_refines_left _ _ Δ' hO)
+  exact ⟨G3, hp03.trans hp34, hOut⟩
+
+/-- After `unfold_body` reduced the pending application, its slot records the reduct and the loop
+continues at the operand. -/
+private theorem inc_after_unfold {W : World} {G G2 G3 : Ghost} {Δ : Ctx}
+    {en self2 self3 : nbe.Engine} {root : nbe.V} {add : U32} {one operand application : nbe.V}
+    {pending1 : alloc.vec.Vec (nbe.V × nbe.V)} {rest : List (nbe.V × nbe.V)}
+    {origRoot : nbe.V} {aOrig aRoot aOp vOne : CVal} {ls : nbe.List} {sp : U32} {us : List Lvl}
+    {slApp s4 : nbe.Slot} {val1 : Option nbe.V} {i1 : nbe.V}
+    (hOrigR : ReadsVal (EngineRd en) origRoot aOrig) (hOrigBel : aOrig.Below en.d.val)
+    (hOrigAllow : (G.handles.val origRoot).Allows Δ)
+    (hp03 : EnginePost W G Δ en self2 G2)
+    (hOpNeu : ∃ sl hdOp spOp, self2.s.vals.val[operand.val]? = some sl ∧
+      sl.val = .Neutral hdOp spOp)
+    (hOpR : ReadsVal (EngineRd self2) operand aOp)
+    (hgetApp : self2.s.vals.val[application.val]? = some slApp)
+    (hslApp : slApp.val = .Neutral (.Const add ls .Definition) sp)
+    (hsp : SpineHandles (EngineRd self2) sp [root, one])
+    (hAppR : ReadsVal (EngineRd self2) application
+      (.neutral (.const add us .Definition) [aRoot, vOne]))
+    (huOpApp : UsableBy (G2.handles.val operand) (G2.handles.val application))
+    (hscOpApp : ScopedBy aOp.Below (.neutral (.const add us .Definition) [aRoot, vOne]))
+    (hevOpApp : Evidence W G2.locals (G2.handles.val operand)
+      (.whnf aOp (.neutral (.const add us .Definition) [aRoot, vOne])))
+    (hRest : PendingChain W G2 self2 add one vOne origRoot aOrig operand aOp rest)
+    (hp1Rev : pending1.val.reverse = rest)
+    (hp34 : EnginePost W G2 Δ self2 self3 G3)
+    (hunfSome : ∀ v4, val1 = some v4 → ∃ b, ReadsVal (EngineRd self3) v4 b ∧
+      ScopedBy (CVal.neutral (.const add us .Definition) [aRoot, vOne]).Below b ∧
+      UsableBy (LocalOrigin.joinList ([root, one].map G2.handles.val)) (G3.handles.val v4) ∧
+      Evidence W G3.locals (LocalOrigin.joinList ([root, one].map G2.handles.val))
+        (.step (.neutral (.const add us .Definition) [aRoot, vOne]) b))
+    (hi1 : val1 = none → i1 = STUCK_VAL) (hi1' : ∀ v4, val1 = some v4 → i1 = v4)
+    (hgetApp4 : self3.s.vals.val[application.val]? = some s4) :
+    IncNext W G Δ en add one vOne origRoot aOrig
+      { self3 with s := { self3.s with
+        vals := self3.s.vals.set (UScalar.cast .Usize application) { s4 with red := i1 } } }
+      operand (core.option.Option.unwrap_or val1 application) pending1 := by
+  have hOrigUsOp : UsableBy (G2.handles.val origRoot) (G2.handles.val operand) :=
+    pendingChain_origRoot_usable hp03.inv hRest
+  have hOrigO3 : G2.handles.val origRoot = G.handles.val origRoot := hp03.ghost.valOrigin hOrigR
+  have hOpAllow : (G2.handles.val operand).Allows Δ := hOrigUsOp Δ (hOrigO3 ▸ hOrigAllow)
+  have hAppAllow : (G2.handles.val application).Allows Δ := huOpApp Δ hOpAllow
+  have hp04 := hp03.trans hp34
+  have hOpBel : aOp.Below self3.d.val :=
+    hp04.sameD.symm ▸ pendingChain_below hRest (hp03.sameD.symm ▸ hOrigBel)
+  have hOpO4 : G3.handles.val operand = G2.handles.val operand := hp34.ghost.valOrigin hOpR
+  have hAppO4 : G3.handles.val application = G2.handles.val application :=
+    hp34.ghost.valOrigin hAppR
+  have hOpNeu4 : ∃ sl hd sp', self3.s.vals.val[operand.val]? = some sl ∧
+      sl.val = .Neutral hd sp' := by
+    obtain ⟨sl0, hd0, sp0, hg0, hv0⟩ := hOpNeu
+    obtain ⟨sl1, hg1, hv1'⟩ := neutral_slot_of_val
+      (hp34.ext.vals operand (.Neutral hd0 sp0) (by simp [Rd.slotVal, hg0, hv0]))
+    exact ⟨sl1, hd0, sp0, hg1, hv1'⟩
+  -- Set `vals[application].red := i1` via `Inv.setRed`
+  let enNext : nbe.Engine := { self3 with s := { self3.s with
+    vals := self3.s.vals.set (UScalar.cast .Usize application) { s4 with red := i1 } } }
+  have hStepCase : EnginePost W G3 Δ self3 enNext G3 ∧
+      ∃ aCur3, ReadsVal (EngineRd enNext) (core.option.Option.unwrap_or val1 application) aCur3 ∧
+        aCur3.Below enNext.d.val ∧
+        (G3.handles.val (core.option.Option.unwrap_or val1 application)).Allows Δ ∧
+        ScopedBy aOp.Below aCur3 ∧
+        UsableBy (G3.handles.val operand)
+          (G3.handles.val (core.option.Option.unwrap_or val1 application)) ∧
+        Evidence W G3.locals (G3.handles.val operand) (.whnf aOp aCur3) := by
+    cases val1 with
+    | none =>
+      have hi1Eq : i1 = STUCK_VAL := hi1 rfl
+      subst i1
+      have hp45 : EnginePost W G3 Δ self3 enNext G3 :=
+        Inv.setRed hp34.inv hgetApp4 (fun _ hneSt => absurd rfl hneSt)
+      exact ⟨hp45, .neutral (.const add us .Definition) [aRoot, vOne],
+        (hAppR.mono hp34.ext).mono hp45.ext, hscOpApp _ hOpBel,
+        hAppO4 ▸ hAppAllow, hscOpApp, hOpO4 ▸ hAppO4 ▸ huOpApp,
+        hOpO4 ▸ Evidence.mono_locals hp34.ghost.locals hevOpApp⟩
+    | some v4 =>
+      have hi1Eq : i1 = v4 := hi1' v4 rfl
+      subst i1
+      obtain ⟨b4, hb4R, hb4Sc, hb4U, hb4Ev⟩ := hunfSome v4 rfl
+      have hsvApp2 : (EngineRd self2).slotVal application =
+          some (.Neutral (.Const add ls .Definition) sp) := by
+        simp [Rd.slotVal, hgetApp, hslApp]
+      have hAppUsParts : ∀ u ∈ [root, one],
+          UsableBy (G2.handles.val application) (G2.handles.val u) :=
+        (hp03.inv.neuOrigin application (.Const add ls .Definition) sp [root, one]
+          hsvApp2 hsp).2
+      have hJoinRefApp : (LocalOrigin.joinList ([root, one].map G2.handles.val)).Refines
+          (G2.handles.val application) :=
+        origin_joinList_refines_of_parts (fun o ho => by
+          obtain ⟨u, hu, rfl⟩ := List.mem_map.mp ho
+          exact hAppUsParts u hu)
+      have hb4UApp : UsableBy (G3.handles.val application) (G3.handles.val v4) :=
+        hAppO4 ▸ hb4U.trans hJoinRefApp
+      have hb4EvApp : Evidence W G3.locals (G3.handles.val application)
+          (.step (.neutral (.const add us .Definition) [aRoot, vOne]) b4) := by
+        rw [hAppO4]
+        exact fun Δ' hL hO => hb4Ev Δ' hL (hJoinRefApp Δ' hO)
+      have hp45 : EnginePost W G3 Δ self3 enNext G3 :=
+        Inv.setRed hp34.inv hgetApp4 (fun _ _ =>
+          ⟨.neutral (.const add us .Definition) [aRoot, vOne], b4,
+            hAppR.mono hp34.ext, hb4R, hb4Sc, hb4UApp, hb4EvApp⟩)
+      have hb4UOp : UsableBy (G3.handles.val operand) (G3.handles.val v4) :=
+        hb4UApp.trans (hOpO4 ▸ hAppO4 ▸ huOpApp)
+      have hWhnfOpB4 : Evidence W G3.locals (G3.handles.val operand) (.whnf aOp b4) := by
+        have h1 : Evidence W G3.locals (G3.handles.val operand)
+            (.whnf aOp (.neutral (.const add us .Definition) [aRoot, vOne])) :=
+          hOpO4 ▸ Evidence.mono_locals hp34.ghost.locals hevOpApp
+        exact h1.whnf_trans (fun Δ' hL hO =>
+          .whnfStep (hb4EvApp Δ' hL ((hOpO4 ▸ hAppO4 ▸ huOpApp) Δ' hO)) .whnfRefl)
+      exact ⟨hp45, b4, hb4R.mono hp45.ext, hb4Sc _ (hscOpApp _ hOpBel),
+        hb4UOp Δ (hOpO4 ▸ hOpAllow), fun k hk => hb4Sc k (hscOpApp k hk),
+        hb4UOp, hWhnfOpB4⟩
+  obtain ⟨hp45, aCur3, hCur3R, hCur3Bel, hCur3Allow, hScOp3, hUOp3, hWhnfOp3⟩ := hStepCase
+  have hOpNeu5 : ∃ sl hd sp', enNext.s.vals.val[operand.val]? = some sl ∧
+      sl.val = .Neutral hd sp' := by
+    obtain ⟨sl0, hd0, sp0, hg0, hv0⟩ := hOpNeu4
+    obtain ⟨sl1, hg1, hv1'⟩ := neutral_slot_of_val
+      (hp45.ext.vals operand (.Neutral hd0 sp0) (by simp [Rd.slotVal, hg0, hv0]))
+    exact ⟨sl1, hd0, sp0, hg1, hv1'⟩
+  have hRest5 : PendingChain W G3 enNext add one vOne origRoot aOrig operand aOp
+      pending1.val.reverse :=
+    hp1Rev ▸ hRest.mono (hp34.trans hp45).ext (hp34.trans hp45).ghost
+  exact ⟨G3, aOp, aCur3, hp04.trans hp45, hOpNeu5, (hOpR.mono hp34.ext).mono hp45.ext, hOpBel,
+    hOpO4 ▸ hOpAllow, hCur3R, hCur3Bel, hCur3Allow, hScOp3, hUOp3, hWhnfOp3, hRest5⟩
+
+/-- The facts the pending chain records for the pending application popped next. -/
+private theorem inc_pop_prep {W : World} {G G2 : Ghost} {Δ : Ctx} {en self2 : nbe.Engine}
+    {root : nbe.V} {add : U32} {one operand application : nbe.V}
+    {pending : alloc.vec.Vec (nbe.V × nbe.V)} {rest : List (nbe.V × nbe.V)}
+    {origRoot : nbe.V} {aOrig aRoot vOne : CVal}
+    (hOneR : ReadsVal (EngineRd en) one vOne) (hOneBel : vOne.Below en.d.val)
+    (hOneAllow : (G.handles.val one).Allows Δ)
+    (hRootR : ReadsVal (EngineRd en) root aRoot) (hRootBel : aRoot.Below en.d.val)
+    (hRootAllow : (G.handles.val root).Allows Δ)
+    (hChain : PendingChain W G en add one vOne origRoot aOrig root aRoot pending.val.reverse)
+    (hp03 : EnginePost W G Δ en self2 G2)
+    (hrev : pending.val.reverse = (operand, application) :: rest) :
+    ∃ aOp ls sp us slApp,
+      (∃ sl hdOp spOp, self2.s.vals.val[operand.val]? = some sl ∧ sl.val = .Neutral hdOp spOp) ∧
+      ReadsVal (EngineRd self2) operand aOp ∧
+      self2.s.vals.val[application.val]? = some slApp ∧
+      slApp.val = .Neutral (.Const add ls .Definition) sp ∧
+      (EngineRd self2).LvlsReads ls us ∧
+      SpineHandles (EngineRd self2) sp [root, one] ∧
+      ReadsVal (EngineRd self2) application (.neutral (.const add us .Definition) [aRoot, vOne]) ∧
+      UsableBy (G2.handles.val operand) (G2.handles.val application) ∧
+      ScopedBy aOp.Below (.neutral (.const add us .Definition) [aRoot, vOne]) ∧
+      Evidence W G2.locals (G2.handles.val operand)
+        (.whnf aOp (.neutral (.const add us .Definition) [aRoot, vOne])) ∧
+      PendingChain W G2 self2 add one vOne origRoot aOrig operand aOp rest ∧
+      (EngineRd self2).slotVal application = some (.Neutral (.Const add ls .Definition) sp) ∧
+      Reads (EngineRd self2) .spine sp [aRoot, vOne] ∧
+      (∀ u ∈ [root, one], (G2.handles.val u).Allows Δ) ∧
+      (∀ a ∈ [aRoot, vOne], a.Below self2.d.val) := by
+  have hChain3 := hChain.mono hp03.ext hp03.ghost
+  rw [hrev] at hChain3
+  cases hChain3 with
+  | @cons _ _ _ aOp _ ls sp us _ hOpNeu hOpR hAppNeu hls hsp hAppR huOpApp hscOpApp hevOpApp hRest =>
+    obtain ⟨slApp, hgetApp, hslApp⟩ := hAppNeu
+    have hsvApp : (EngineRd self2).slotVal application =
+        some (.Neutral (.Const add ls .Definition) sp) := by
+      simp [Rd.slotVal, hgetApp, hslApp]
+    have hSpR : Reads (EngineRd self2) .spine sp [aRoot, vOne] := by
+      cases hAppR with
+      | neutral hv0 _ hsp0 => rw [hv0] at hsvApp; cases hsvApp; exact hsp0
+    have hSpAllow : ∀ u ∈ [root, one], (G2.handles.val u).Allows Δ := fun u hu => by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hu
+      rcases hu with rfl | rfl
+      · exact hp03.ghost.valOrigin hRootR ▸ hRootAllow
+      · exact hp03.ghost.valOrigin hOneR ▸ hOneAllow
+    have hSpBel : ∀ a ∈ [aRoot, vOne], a.Below self2.d.val := fun a ha => by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+      rcases ha with rfl | rfl
+      · exact hp03.sameD.symm ▸ hRootBel
+      · exact hp03.sameD.symm ▸ hOneBel
+    exact ⟨aOp, ls, sp, us, slApp, hOpNeu, hOpR, hgetApp, hslApp, hls, hsp, hAppR, huOpApp,
+      hscOpApp, hevOpApp, hRest, hsvApp, hSpR, hSpAllow, hSpBel⟩
+
+private theorem inc_popped {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs)
+    {G G2 : Ghost} {Δ : Ctx} {en self2 : nbe.Engine} {root : nbe.V} {add : U32}
+    {one operand application : nbe.V} {pending1 : alloc.vec.Vec (nbe.V × nbe.V)}
+    {rest : List (nbe.V × nbe.V)} {i : U32} {e : env.Environment} {c : synthetic.Context}
+    {origRoot : nbe.V} {aOrig aRoot aOp vOne : CVal} {ls : nbe.List} {sp : U32} {us : List Lvl}
+    {slApp : nbe.Slot}
+    {s3 : (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine) ⊕
+      ((nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool × U32 ×
+        env.Environment × synthetic.Context) ⊕
+      (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine))}
+    (hOrigR : ReadsVal (EngineRd en) origRoot aOrig) (hOrigBel : aOrig.Below en.d.val)
+    (hOrigAllow : (G.handles.val origRoot).Allows Δ)
+    (hp03 : EnginePost W G Δ en self2 G2)
+    (hOpNeu : ∃ sl hdOp spOp, self2.s.vals.val[operand.val]? = some sl ∧
+      sl.val = .Neutral hdOp spOp)
+    (hOpR : ReadsVal (EngineRd self2) operand aOp)
+    (hgetApp : self2.s.vals.val[application.val]? = some slApp)
+    (hslApp : slApp.val = .Neutral (.Const add ls .Definition) sp)
+    (hls : (EngineRd self2).LvlsReads ls us)
+    (hsp : SpineHandles (EngineRd self2) sp [root, one])
+    (hAppR : ReadsVal (EngineRd self2) application
+      (.neutral (.const add us .Definition) [aRoot, vOne]))
+    (huOpApp : UsableBy (G2.handles.val operand) (G2.handles.val application))
+    (hscOpApp : ScopedBy aOp.Below (.neutral (.const add us .Definition) [aRoot, vOne]))
+    (hevOpApp : Evidence W G2.locals (G2.handles.val operand)
+      (.whnf aOp (.neutral (.const add us .Definition) [aRoot, vOne])))
+    (hRest : PendingChain W G2 self2 add one vOne origRoot aOrig operand aOp rest)
+    (hsvApp : (EngineRd self2).slotVal application = some (.Neutral (.Const add ls .Definition) sp))
+    (hSpR : Reads (EngineRd self2) .spine sp [aRoot, vOne])
+    (hSpAllow : ∀ u ∈ [root, one], (G2.handles.val u).Allows Δ)
+    (hSpBel : ∀ a ∈ [aRoot, vOne], a.Below self2.d.val)
+    (hp1Rev : pending1.val.reverse = rest)
+    (hs3 : IncLoop.popped fs add one i e c self2 pending1 (operand, application) = ok s3) :
+    IncNatOut W G Δ en add one vOne origRoot aOrig i e c s3 := by
+  unfold IncLoop.popped at hs3
+  obtain ⟨vw2, hvw2, hs3⟩ := bind_eq_ok hs3
+  obtain ⟨v3, hv3, hs3⟩ := bind_eq_ok hs3
+  obtain ⟨_, _, _, hsv3⟩ := view_val_spec hvw2 hv3
+  have hv3Eq : v3 = .Neutral (.Const add ls .Definition) sp := by
+    rw [hsv3] at hsvApp; exact Option.some.inj hsvApp
+  subst hv3Eq
+  obtain ⟨⟨r1, self3⟩, hunf, hs3⟩ := bind_eq_ok hs3
+  obtain ⟨G3, hp34, hunfPost⟩ := hc.unfold_body hp03.inv hls hSpR hsp hSpBel hSpAllow hunf
+  cases r1 with
+  | Err err =>
+    cases Result.ok_injective hs3
+    exact Or.inl ⟨_, _, Or.inr rfl, G3, hp03.trans hp34, hunfPost⟩
+  | Ok val1 =>
+    obtain ⟨i1, hi1, hs3⟩ := bind_eq_ok hs3
+    simp only [lift, bind_ok] at hs3
+    obtain ⟨⟨s4, back4⟩, hidx4, hs3⟩ := bind_eq_ok hs3
+    cases Result.ok_injective hs3
+    obtain ⟨hgetApp4, rfl⟩ := vec_index_mut_u32_ok hidx4
+    exact Or.inr ⟨_, operand, _, pending1, true, rfl,
+      inc_after_unfold hOrigR hOrigBel hOrigAllow hp03 hOpNeu hOpR hgetApp hslApp hsp hAppR
+        huOpApp hscOpApp hevOpApp hRest hp1Rev hp34 (fun _ h => by subst h; exact hunfPost)
+        (fun h => by subst h; rw [nbe_stuck_eq] at hi1; exact (Result.ok_injective hi1).symm)
+        (fun _ h => by subst h; exact (Result.ok_injective hi1).symm) hgetApp4⟩
+
+private theorem inc_nat_out {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs)
+    {G G1 G2 : Ghost} {Δ : Ctx} {en self1 self2 : nbe.Engine} {root : nbe.V} {add : U32}
+    {one cur1 : nbe.V} {pending : alloc.vec.Vec (nbe.V × nbe.V)} {i : U32} {e : env.Environment}
+    {c : synthetic.Context} {origRoot : nbe.V} {aOrig aRoot aCur1 vOne : CVal}
+    {r : core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail}
+    {s3 : (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine) ⊕
+      ((nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool × U32 ×
+        env.Environment × synthetic.Context) ⊕
+      (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine))}
+    (hClsAdd : W.ClassIs add .Definition) (hOpAdd : W.natOp add = some .Add)
+    (hAuthAdd : W.authorized add)
+    (hOneR : ReadsVal (EngineRd en) one vOne) (hOneBel : vOne.Below en.d.val)
+    (hOneAllow : (G.handles.val one).Allows Δ)
+    (hOneNat : Evidence W G.locals (G.handles.val one) (.asNat vOne 1))
+    (hOrigR : ReadsVal (EngineRd en) origRoot aOrig) (hOrigBel : aOrig.Below en.d.val)
+    (hOrigAllow : (G.handles.val origRoot).Allows Δ)
+    (hRootR : ReadsVal (EngineRd en) root aRoot) (hRootBel : aRoot.Below en.d.val)
+    (hRootAllow : (G.handles.val root).Allows Δ)
+    (hChain : PendingChain W G en add one vOne origRoot aOrig root aRoot pending.val.reverse)
+    (hp03 : EnginePost W G Δ en self2 G2) (hp13 : EnginePost W G1 Δ self1 self2 G2)
+    (hURC1 : UsableBy (G.handles.val root) (G1.handles.val cur1))
+    (hWhnfRC1 : Evidence W G1.locals (G.handles.val root) (.whnf aRoot aCur1))
+    (hnatPost : match r with
+      | .Err f => FailureIn W G2 Δ self2 f
+      | .Ok none => True
+      | .Ok (some bu) => Evidence W G2.locals (G1.handles.val cur1) (.asNat aCur1 bu.val))
+    (hs3 : IncLoop.natOut fs add one pending i e c r self2 = ok s3) :
+    IncNatOut W G Δ en add one vOne origRoot aOrig i e c s3 := by
+  unfold IncLoop.natOut at hs3
+  cases r with
+  | Err err =>
+    cases Result.ok_injective hs3
+    exact Or.inl ⟨_, _, Or.inl rfl, G2, hp03, hnatPost⟩
+  | Ok opt =>
+    cases opt with
+    | some number =>
+      obtain ⟨⟨bu, self3, _⟩, hfin, hs3⟩ := bind_eq_ok hs3
+      cases Result.ok_injective hs3
+      exact Or.inl ⟨_, _, Or.inl rfl, inc_finish hClsAdd hOpAdd hAuthAdd hOneR hOneNat hOrigR hRootR
+        hChain hp03 hp13 hURC1 hWhnfRC1 hnatPost hfin⟩
+    | none =>
+      obtain ⟨⟨oPop, pending1⟩, hpop, hs3⟩ := bind_eq_ok hs3
+      unfold alloc.vec.Vec.pop at hpop
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpop)
+      cases hrev : pending.val.reverse with
+      | nil =>
+        have hnil : pending.val = [] := List.reverse_eq_nil_iff.mp hrev
+        simp only [hnil, List.getLast?_nil] at hs3
+        cases Result.ok_injective hs3
+        exact Or.inl ⟨_, _, Or.inr rfl, G2, hp03, trivial⟩
+      | cons pPop rest =>
+        have hpVal : pending.val = rest.reverse ++ [pPop] := by
+          have := congrArg List.reverse hrev
+          simpa [List.reverse_cons] using this
+        have hlast : pending.val.getLast? = some pPop := by rw [hpVal, List.getLast?_concat]
+        have hp1Rev : (alloc.vec.Vec.from (pending.val.take (pending.val.length - 1))
+            (by have := pending.property; simp; omega)).val.reverse = rest := by
+          simp [hpVal]
+        rw [hlast] at hs3
+        rcases pPop with ⟨operand, application⟩
+        obtain ⟨aOp, ls, sp, us, slApp, hOpNeu, hOpR, hgetApp, hslApp, hls, hsp, hAppR, huOpApp,
+          hscOpApp, hevOpApp, hRest, hsvApp, hSpR, hSpAllow, hSpBel⟩ :=
+          inc_pop_prep hOneR hOneBel hOneAllow hRootR hRootBel hRootAllow hChain hp03 hrev
+        exact inc_popped hc hOrigR hOrigBel hOrigAllow hp03 hOpNeu hOpR hgetApp hslApp hls hsp hAppR
+          huOpApp hscOpApp hevOpApp hRest hsvApp hSpR hSpAllow hSpBel hp1Rev hs3
+
+private theorem inc_found {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs)
+    {G G1 : Ghost} {Δ : Ctx} {en self1 : nbe.Engine} {root : nbe.V} {add : U32} {one cur1 : nbe.V}
+    {pending : alloc.vec.Vec (nbe.V × nbe.V)} {stamp_root : Bool} {i : U32} {e : env.Environment}
+    {c : synthetic.Context} {origRoot : nbe.V} {aOrig aRoot aCur1 vOne : CVal}
+    {s1 : (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine) ⊕
+      (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool × U32 ×
+        env.Environment × synthetic.Context)}
+    (hinv : Inv W G Δ en)
+    (hClsAdd : W.ClassIs add .Definition) (hOpAdd : W.natOp add = some .Add)
+    (hAuthAdd : W.authorized add)
+    (hOneR : ReadsVal (EngineRd en) one vOne) (hOneBel : vOne.Below en.d.val)
+    (hOneAllow : (G.handles.val one).Allows Δ)
+    (hOneNat : Evidence W G.locals (G.handles.val one) (.asNat vOne 1))
+    (hOrigR : ReadsVal (EngineRd en) origRoot aOrig) (hOrigBel : aOrig.Below en.d.val)
+    (hOrigAllow : (G.handles.val origRoot).Allows Δ)
+    (hRootNeu : ∃ sl hd sp, en.s.vals.val[root.val]? = some sl ∧ sl.val = .Neutral hd sp)
+    (hRootR : ReadsVal (EngineRd en) root aRoot) (hRootBel : aRoot.Below en.d.val)
+    (hRootAllow : (G.handles.val root).Allows Δ)
+    (hChain : PendingChain W G en add one vOne origRoot aOrig root aRoot pending.val.reverse)
+    (hp01 : EnginePost W G Δ en self1 G1) (hCur1R : ReadsVal (EngineRd self1) cur1 aCur1)
+    (hScRC1 : ScopedBy aRoot.Below aCur1)
+    (hURC1 : UsableBy (G.handles.val root) (G1.handles.val cur1))
+    (hWhnfRC1 : Evidence W G1.locals (G.handles.val root) (.whnf aRoot aCur1))
+    (hs1 : IncLoop.found fs root add one pending stamp_root i e c (self1, cur1) = ok s1) :
+    IncDone W G Δ en add one vOne origRoot aOrig i e c s1 := by
+  unfold IncLoop.found at hs1
+  obtain ⟨⟨s2, cur2⟩, hs2, hs1'⟩ := bind_eq_ok hs1
+  obtain ⟨rfl, hp12⟩ := inc_stamp hRootNeu hRootR hp01 hCur1R hScRC1 hURC1 hWhnfRC1 hs2
+  have hp02 := hp01.trans hp12
+  have hNatRes : NatReservedOK W := hinv.world.authorizedNatReserved add hAuthAdd
+  obtain ⟨⟨r0, self2⟩, hnat, hs1''⟩ := bind_eq_ok hs1'
+  obtain ⟨G2, hp23, hnatPost⟩ := hc.nat_from_whnf hp12.inv hNatRes (hCur1R.mono hp12.ext)
+    (hScRC1 _ (hp02.sameD.symm ▸ hRootBel)) (hURC1 Δ hRootAllow) hnat
+  obtain ⟨s3, hs3, hs1'''⟩ := bind_eq_ok hs1''
+  rcases inc_nat_out hc hClsAdd hOpAdd hAuthAdd hOneR hOneBel hOneAllow hOneNat hOrigR hOrigBel
+      hOrigAllow hRootR hRootBel hRootAllow hChain (hp02.trans hp23) (hp12.trans hp23) hURC1
+      hWhnfRC1 hnatPost hs3 with
+    ⟨r', en'', hs3Eq, hpost⟩ | ⟨en1, root1, cur1', pending1, sr1, rfl, hn⟩
+  · rcases hs3Eq with rfl | rfl
+    · cases Result.ok_injective hs1'''
+      exact Or.inl ⟨r', en'', rfl, hpost⟩
+    · cases Result.ok_injective hs1'''
+      exact Or.inl ⟨r', en'', rfl, hpost⟩
+  · cases Result.ok_injective hs1'''
+    exact Or.inr ⟨en1, root1, cur1', pending1, sr1, rfl, hn⟩
+
 theorem increment_operand_loop_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     IncrementOperandLoopSpec W (Proof.Core.increment_operand_loop (Proof.Core.body fs)) := by
@@ -438,524 +1261,35 @@ theorem increment_operand_loop_step {W : World} {fs : Proof.Core.Functions}
     hinv hClsAdd hOpAdd hAuthAdd hOneR hOneBel hOneAllow hOneNat
     hOrigR hOrigBel hOrigAllow hRootNeu hRootR hRootBel hRootAllow
     hCurR hCurBel hCurAllow hScRC hURC hWhnfRC hChain hcall
-  core_opaque dsimp only [Proof.Core.increment_operand_loop.body] at hcall
+  rw [IncLoop.split] at hcall
   obtain ⟨vw, hvw, hcall⟩ := bind_eq_ok hcall
   obtain ⟨v1, hv1, hcall⟩ := bind_eq_ok hcall
   obtain ⟨slCur, hgetCur, hslCurVal, hsvCur⟩ := view_val_spec hvw hv1
   obtain ⟨s, hs, hcall⟩ := bind_eq_ok hcall
-  -- Classify `s : Sum (Engine × V) (Sum LoopArgs (Result × Engine))`
-  have hsCase :
-      (∃ self1 cur1 G1 aCur1, s = .inl (self1, cur1) ∧
-        EnginePost W G Δ en self1 G1 ∧
-        ReadsVal (EngineRd self1) cur1 aCur1 ∧
-        ScopedBy aRoot.Below aCur1 ∧
-        UsableBy (G.handles.val root) (G1.handles.val cur1) ∧
-        Evidence W G1.locals (G.handles.val root) (.whnf aRoot aCur1)) ∨
-      (∃ t, s = .inr (.inl t) ∧
-        ∃ G1 aRoot1 aCur1,
-          let (en1, root1, add1, one1, cur1, pending1, _sr, _i, _e, _c) := t
-          add1 = add ∧ one1 = one ∧
-          EnginePost W G Δ en en1 G1 ∧
-          (∃ sl hd sp, en1.s.vals.val[root1.val]? = some sl ∧ sl.val = .Neutral hd sp) ∧
-          ReadsVal (EngineRd en1) root1 aRoot1 ∧ aRoot1.Below en1.d.val ∧ (G1.handles.val root1).Allows Δ ∧
-          ReadsVal (EngineRd en1) cur1 aCur1 ∧ aCur1.Below en1.d.val ∧ (G1.handles.val cur1).Allows Δ ∧
-          ScopedBy aRoot1.Below aCur1 ∧ UsableBy (G1.handles.val root1) (G1.handles.val cur1) ∧
-          Evidence W G1.locals (G1.handles.val root1) (.whnf aRoot1 aCur1) ∧
-          PendingChain W G1 en1 add one vOne origRoot aOrig root1 aRoot1 pending1.val.reverse) ∨
-      (∃ err self1 G1, s = .inr (.inr (.Err err, self1)) ∧
-        EnginePost W G Δ en self1 G1 ∧ FailureIn W G1 Δ self1 err) := by
+  have hsCase : IncScan W G Δ en root aRoot add one vOne origRoot aOrig i e1 c1 s := by
     cases v1 with
     | Neutral head sp =>
-      simp only [lift, bind_ok] at hs
-      obtain ⟨slot, hslot, hs⟩ := bind_eq_ok hs
-      have hslotEq : slot = slCur := by
-        have hg := vec_index_usize_eq hslot
-        rw [cast_u32_usize_val, hgetCur] at hg
-        exact (Option.some.inj hg).symm
-      subst hslotEq
-      obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
-      by_cases hwh : (slot.whnf_or_domain != nbe.NONE) = true
-      · simp only [hwh, ↓reduceIte] at hs1
-        cases Result.ok_injective hs1
-        cases Result.ok_injective hs
-        have hne : slot.whnf_or_domain ≠ nbe.NONE := by simpa [bne_iff_ne] using hwh
-        have hmemoEq : slot.whnfMemo = slot.whnf_or_domain := by
-          simp [nbe.Slot.whnfMemo, hslCurVal]
-        obtain ⟨a0, b0, ha0, hb0, hsc0, hu0, hev0⟩ :=
-          hinv.cache.whnf cur slot hgetCur (hmemoEq.symm ▸ hne)
-        rw [hmemoEq] at hb0 hu0
-        have haEq : a0 = aCur := Reads.functional ha0 hCurR
-        subst haEq
-        have hevCom : Evidence W G.locals (G.handles.val root) (.whnf aRoot b0) :=
-          hWhnfRC.whnf_trans (fun Δ' hL hO => hev0 Δ' hL (hURC Δ' hO))
-        exact .inl ⟨en, slot.whnf_or_domain, G, b0, rfl, EnginePost.refl hinv, hb0,
-          fun k hk => hsc0 k (hScRC k hk), hu0.trans hURC, hevCom⟩
-      · simp only [hwh, Bool.false_eq_true, ↓reduceIte] at hs1
-        obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
-        have hs2Case : s2 = .inl () ∨
-            (∃ t, s2 = .inr t ∧
-              ∃ aRoot1 aCur1,
-                let (en1, root1, add1, one1, cur1, pending1, _sr, _i, _e, _c) := t
-                en1 = en ∧ add1 = add ∧ one1 = one ∧
-                (∃ sl hd sp, en.s.vals.val[root1.val]? = some sl ∧ sl.val = .Neutral hd sp) ∧
-                ReadsVal (EngineRd en) root1 aRoot1 ∧ aRoot1.Below en.d.val ∧ (G.handles.val root1).Allows Δ ∧
-                ReadsVal (EngineRd en) cur1 aCur1 ∧ aCur1.Below en.d.val ∧ (G.handles.val cur1).Allows Δ ∧
-                ScopedBy aRoot1.Below aCur1 ∧ UsableBy (G.handles.val root1) (G.handles.val cur1) ∧
-                Evidence W G.locals (G.handles.val root1) (.whnf aRoot1 aCur1) ∧
-                PendingChain W G en add one vOne origRoot aOrig root1 aRoot1 pending1.val.reverse) := by
-          by_cases hred : slot.red = nbe.NONE
-          · simp only [hred, ↓reduceIte] at hs2
-            obtain ⟨b, hb, hs2⟩ := bind_eq_ok hs2
-            obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
-            have hs3Case : s3 = .inl () ∨
-                (∃ t, s3 = .inr t ∧
-                  ∃ aRoot1 aCur1,
-                    let (en1, root1, add1, one1, cur1, pending1, _sr, _i, _e, _c) := t
-                    en1 = en ∧ add1 = add ∧ one1 = one ∧
-                    (∃ sl hd sp, en.s.vals.val[root1.val]? = some sl ∧ sl.val = .Neutral hd sp) ∧
-                    ReadsVal (EngineRd en) root1 aRoot1 ∧ aRoot1.Below en.d.val ∧ (G.handles.val root1).Allows Δ ∧
-                    ReadsVal (EngineRd en) cur1 aCur1 ∧ aCur1.Below en.d.val ∧ (G.handles.val cur1).Allows Δ ∧
-                    ScopedBy aRoot1.Below aCur1 ∧ UsableBy (G.handles.val root1) (G.handles.val cur1) ∧
-                    Evidence W G.locals (G.handles.val root1) (.whnf aRoot1 aCur1) ∧
-                    PendingChain W G en add one vOne origRoot aOrig root1 aRoot1 pending1.val.reverse) := by
-              cases b with
-              | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte] at hs3
-                cases Result.ok_injective hs3; exact .inl rfl
-              | true =>
-                simp only [↓reduceIte] at hs3
-                have hHeadAdd : ∃ ls, head = .Const add ls .Definition := by
-                  cases head with
-                  | Const n ls c0 =>
-                    cases c0 with
-                    | Definition =>
-                      dsimp only at hb
-                      split at hb
-                      · rename_i heqn; subst heqn; exact ⟨ls, rfl⟩
-                      · cases Result.ok_injective hb
-                    | _ => cases Result.ok_injective hb
-                  | _ => cases Result.ok_injective hb
-                obtain ⟨ls, rfl⟩ := hHeadAdd
-                obtain ⟨vw2, hvw2, hs3⟩ := bind_eq_ok hs3
-                simp only [hvw2, bind_ok] at hs3
-                obtain ⟨i2, hi2, hs3⟩ := bind_eq_ok hs3
-                obtain ⟨s4, hs4, hs3⟩ := bind_eq_ok hs3
-                have hs4Case : s4 = .inl () ∨
-                    (∃ t, s4 = .inr t ∧
-                      ∃ aRoot1 aCur1,
-                        let (en1, root1, add1, one1, cur1, pending1, _sr, _i, _e, _c) := t
-                        en1 = en ∧ add1 = add ∧ one1 = one ∧
-                        (∃ sl hd sp, en.s.vals.val[root1.val]? = some sl ∧ sl.val = .Neutral hd sp) ∧
-                        ReadsVal (EngineRd en) root1 aRoot1 ∧ aRoot1.Below en.d.val ∧ (G.handles.val root1).Allows Δ ∧
-                        ReadsVal (EngineRd en) cur1 aCur1 ∧ aCur1.Below en.d.val ∧ (G.handles.val cur1).Allows Δ ∧
-                        ScopedBy aRoot1.Below aCur1 ∧ UsableBy (G.handles.val root1) (G.handles.val cur1) ∧
-                        Evidence W G.locals (G.handles.val root1) (.whnf aRoot1 aCur1) ∧
-                        PendingChain W G en add one vOne origRoot aOrig root1 aRoot1 pending1.val.reverse) := by
-                  by_cases hlen2 : i2 = 2#u32
-                  · simp only [hlen2, ↓reduceIte] at hs4
-                    obtain ⟨argsSl, hargsSl, hs4⟩ := bind_eq_ok hs4
-                    obtain ⟨a0, ha0, hs4⟩ := bind_eq_ok hs4
-                    obtain ⟨a1, ha1, hs4⟩ := bind_eq_ok hs4
-                    obtain ⟨b1, hb1, hs4⟩ := bind_eq_ok hs4
-                    obtain ⟨s5, hs5, hs4⟩ := bind_eq_ok hs4
-                    have hs5Case : s5 = .inl () ∨
-                        (∃ t, s5 = .inr t ∧
-                          ∃ aRoot1 aCur1,
-                            let (en1, root1, add1, one1, cur1, pending1, _sr, _i, _e, _c) := t
-                            en1 = en ∧ add1 = add ∧ one1 = one ∧
-                            (∃ sl hd sp, en.s.vals.val[root1.val]? = some sl ∧ sl.val = .Neutral hd sp) ∧
-                            ReadsVal (EngineRd en) root1 aRoot1 ∧ aRoot1.Below en.d.val ∧ (G.handles.val root1).Allows Δ ∧
-                            ReadsVal (EngineRd en) cur1 aCur1 ∧ aCur1.Below en.d.val ∧ (G.handles.val cur1).Allows Δ ∧
-                            ScopedBy aRoot1.Below aCur1 ∧ UsableBy (G.handles.val root1) (G.handles.val cur1) ∧
-                            Evidence W G.locals (G.handles.val root1) (.whnf aRoot1 aCur1) ∧
-                            PendingChain W G en add one vOne origRoot aOrig root1 aRoot1 pending1.val.reverse) := by
-                      cases b1 with
-                      | false =>
-                        simp only [Bool.false_eq_true, ↓reduceIte] at hs5
-                        cases Result.ok_injective hs5; exact .inl rfl
-                      | true =>
-                        simp only [↓reduceIte] at hs5
-                        have ha1Eq : a1 = one := v_eq_true hb1
-                        subst a1
-                        obtain ⟨v3, hv3, hs5⟩ := bind_eq_ok hs5
-                        obtain ⟨b2, hb2, hs5⟩ := bind_eq_ok hs5
-                        cases b2 with
-                        | false =>
-                          simp only [Bool.false_eq_true, ↓reduceIte] at hs5
-                          cases Result.ok_injective hs5; exact .inl rfl
-                        | true =>
-                          simp only [↓reduceIte] at hs5
-                          obtain ⟨pending1, hpush, hs5⟩ := bind_eq_ok hs5
-                          obtain ⟨s6, hs6, hs5⟩ := bind_eq_ok hs5
-                          cases Result.ok_injective hs5
-                          -- Extract neutral structure of `a0` and spine `[a0, one]` of `cur`
-                          obtain ⟨slA0, hgetA0, hslA0Val, _⟩ := view_val_spec hvw2 hv3
-                          have hA0Neu : ∃ hd0 sp0, slA0.val = .Neutral hd0 sp0 := by
-                            cases hv3c : v3 with
-                            | Neutral hd0 sp0 => exact ⟨hd0, sp0, hslA0Val.trans hv3c⟩
-                            | _ => rw [hv3c] at hb2; cases Result.ok_injective hb2
-                          obtain ⟨hd0, sp0, hslA0Neu⟩ := hA0Neu
-                          cases hCurR with
-                          | neutral hv hh hspR =>
-                            rw [hsvCur] at hv; cases hv
-                            cases hh with
-                            | const hlsR =>
-                              obtain ⟨vs, hspH, hfor⟩ := SpineHandles.of_reads hspR
-                              have hvsLen : vs.length = 2 := by
-                                have := view_spine_len_spec hvw2 hspH hi2
-                                rw [hlen2] at this; exact this.symm
-                              obtain ⟨x0, x1, hvsEq⟩ := list_len_two_elim hvsLen
-                              subst hvsEq
-                              have hslArgsEq : argsSl.val = [x0, x1] := view_args_spec hvw2 hspH hargsSl
-                              have hx0 : a0 = x0 := slice_index_0_2 hslArgsEq ha0
-                              have hx1 : x1 = one := (slice_index_1_2 hslArgsEq ha1).symm
-                              subst hx0; subst x1
-                              cases hfor with
-                              | cons hA0R hfor1 =>
-                                cases hfor1 with
-                                | cons hOneR' hfor2 =>
-                                  cases hfor2 with
-                                  | nil =>
-                                    rename_i va0 vOne'
-                                    have hvOneEq : vOne' = vOne := Reads.functional hOneR' hOneR
-                                    subst vOne'
-                                    have hA0Bel : va0.Below en.d.val :=
-                                      (CVal.Below.neutral_inv hCurBel).2 va0 (by simp)
-                                    have hA0Allow : (G.handles.val a0).Allows Δ :=
-                                      (hinv.neuOrigin cur (.Const add ls .Definition) sp [a0, one]
-                                        hsvCur hspH).2 a0 (by simp) Δ hCurAllow
-                                    have hRevEq : pending1.val.reverse = (root, cur) :: pending.val.reverse := by
-                                      rw [vec_push_eq hpush, List.reverse_append]; rfl
-                                    have hCurR' : ReadsVal (EngineRd en) cur
-                                        (.neutral (.const add _ .Definition) [va0, vOne]) :=
-                                      .neutral hsvCur (.const hlsR) hspR
-                                    have hChain' : PendingChain W G en add one vOne origRoot aOrig a0 va0
-                                        pending1.val.reverse := by
-                                      rw [hRevEq]
-                                      exact .cons hRootNeu hRootR ⟨slot, hgetCur, hslCurVal⟩
-                                        hlsR hspH hCurR' hURC hScRC hWhnfRC hChain
-                                    exact .inr ⟨_, rfl, va0, va0, rfl, rfl, rfl,
-                                      ⟨slA0, hd0, sp0, hgetA0, hslA0Neu⟩, hA0R, hA0Bel, hA0Allow,
-                                      hA0R, hA0Bel, hA0Allow, fun _ hk => hk, fun _ h => h,
-                                      fun _ _ _ => .whnfRefl, hChain'⟩
-                          | lam hv _ => rw [hsvCur] at hv; cases hv
-                          | pi hv _ => rw [hsvCur] at hv; cases hv
-                          | lamType hv _ _ => rw [hsvCur] at hv; cases hv
-                          | sort hv _ => rw [hsvCur] at hv; cases hv
-                          | nat hv => rw [hsvCur] at hv; cases hv
-                          | str hv => rw [hsvCur] at hv; cases hv
-                          | unused hv => rw [hsvCur] at hv; cases hv
-                    rcases hs5Case with rfl | ⟨t, rfl, ht⟩
-                    · cases Result.ok_injective hs4; exact .inl rfl
-                    · cases Result.ok_injective hs4; exact .inr ⟨t, rfl, ht⟩
-                  · simp only [hlen2, ↓reduceIte] at hs4
-                    cases Result.ok_injective hs4; exact .inl rfl
-                rcases hs4Case with rfl | ⟨t, rfl, ht⟩
-                · cases Result.ok_injective hs3; exact .inl rfl
-                · cases Result.ok_injective hs3; exact .inr ⟨t, rfl, ht⟩
-            rcases hs3Case with rfl | ⟨t, rfl, ht⟩
-            · cases Result.ok_injective hs2; exact .inl rfl
-            · cases Result.ok_injective hs2; exact .inr ⟨t, rfl, ht⟩
-          · simp only [hred, ↓reduceIte] at hs2
-            cases Result.ok_injective hs2; exact .inl rfl
-        rcases hs2Case with rfl | ⟨t, rfl, aRoot1, aCur1, ht⟩
-        · obtain ⟨⟨r0, self1⟩, hstep, hs1⟩ := bind_eq_ok hs1
-          obtain ⟨G1, hp1, hstepPost⟩ := hc.step hinv hCurR hCurBel hCurAllow hstep
-          cases r0 with
-          | Err err =>
-            cases Result.ok_injective hs1
-            cases Result.ok_injective hs
-            exact .inr (.inr ⟨err, self1, G1, rfl, hp1, by receipt⟩)
-          | Ok opt =>
-            cases opt with
-            | none =>
-              cases Result.ok_injective hs1
-              cases Result.ok_injective hs
-              exact .inl ⟨self1, cur, G1, aCur, rfl, hp1, hCurR.mono hp1.ext, hScRC,
-                by rw [hp1.ghost.valOrigin hCurR]; exact hURC,
-                Evidence.mono_locals hp1.ghost.locals hWhnfRC⟩
-            | some next =>
-              cases Result.ok_injective hs1
-              cases Result.ok_injective hs
-              obtain ⟨aNext, hNextR, hNextSc, hNextU, hNextEv⟩ := hstepPost
-              have hRootO1 : G1.handles.val root = G.handles.val root := hp1.ghost.valOrigin hRootR
-              have hWhnfRN : Evidence W G1.locals (G1.handles.val root) (.whnf aRoot aNext) := by
-                rw [hRootO1]
-                exact (Evidence.mono_locals hp1.ghost.locals hWhnfRC).whnf_trans
-                  (fun Δ' hL hO => .whnfStep (hNextEv Δ' hL (hURC Δ' hO)) .whnfRefl)
-              have hNextAllow : (G1.handles.val next).Allows Δ := hNextU Δ hCurAllow
-              exact .inr (.inl ⟨_, rfl, G1, aRoot, aNext, rfl, rfl, hp1,
-                by
-                  obtain ⟨sl0, hd0, sp0, hg0, hv0⟩ := hRootNeu
-                  obtain ⟨sl1, hg1, hv1'⟩ := neutral_slot_of_val (hp1.ext.vals root (.Neutral hd0 sp0) (by simp [Rd.slotVal, hg0, hv0]))
-                  exact ⟨sl1, hd0, sp0, hg1, hv1'⟩,
-                hRootR.mono hp1.ext, hp1.sameD.symm ▸ hRootBel, hRootO1 ▸ hRootAllow,
-                hNextR, hNextSc _ (hp1.sameD.symm ▸ hCurBel), hNextAllow,
-                fun k hk => hNextSc k (hScRC k hk),
-                hRootO1 ▸ (hNextU.trans hURC), hWhnfRN, hChain.mono hp1.ext hp1.ghost⟩)
-        · cases Result.ok_injective hs1
-          cases Result.ok_injective hs
-          rcases t with ⟨en1, root1, add1, one1, cur1, pending1, sr1, i1', e1', c1'⟩
-          obtain ⟨rfl, rfl, rfl, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11⟩ := ht
-          exact .inr (.inl ⟨_, rfl, G, aRoot1, aCur1, rfl, rfl, EnginePost.refl hinv,
-            h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11⟩)
+      exact inc_neutral hc hinv hOneR hRootNeu hRootR hRootBel hRootAllow hCurR hCurBel hCurAllow
+        hScRC hURC hWhnfRC hChain hgetCur hslCurVal hsvCur hs
     | _ =>
       cases Result.ok_injective hs
-      exact .inl ⟨en, cur, G, aCur, rfl, EnginePost.refl hinv, hCurR, hScRC, hURC, hWhnfRC⟩
-  -- Now process `s1` and the final match / recursive call
+      exact Or.inl ⟨en, cur, G, aCur, rfl, EnginePost.refl hinv, hCurR, hScRC, hURC, hWhnfRC⟩
   obtain ⟨s1, hs1, hcall⟩ := bind_eq_ok hcall
-  rcases hsCase with ⟨self1, cur1, G1, aCur1, rfl, hp01, hCur1R, hScRC1, hURC1, hWhnfRC1⟩ |
-      ⟨t, rfl, G1, aRoot1, aCur1, ht⟩ | ⟨err, self1, G1, rfl, hp01, hf01⟩
-  · -- `s = .inl (self1, cur1)`: optional `stamp_root`, then `nat_from_whnf`
-    obtain ⟨⟨s2, cur2⟩, hs2, hs1'⟩ := bind_eq_ok hs1
-    have hStamp : cur2 = cur1 ∧ EnginePost W G1 Δ self1 { self1 with s := s2 } G1 := by
-      cases stamp_root with
-      | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte] at hs2
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hs2)
-        exact ⟨rfl, EnginePost.refl hp01.inv⟩
-      | true =>
-        simp only [↓reduceIte] at hs2
-        simp only [lift, bind_ok] at hs2
-        obtain ⟨⟨s3, back⟩, hidx, hs2⟩ := bind_eq_ok hs2
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hs2)
-        obtain ⟨hgetR1, rfl⟩ := vec_index_mut_u32_ok hidx
-        obtain ⟨sl0, hd0, sp0, hg0, hv0⟩ := hRootNeu
-        have hsvR1 := hp01.ext.vals root (.Neutral hd0 sp0) (by simp [Rd.slotVal, hg0, hv0])
-        have hsl3Val : s3.val = .Neutral hd0 sp0 := by
-          simp only [Rd.slotVal, hgetR1, Option.map_some, Option.some.injEq] at hsvR1
-          exact hsvR1
-        have hRootO1 : G1.handles.val root = G.handles.val root := hp01.ghost.valOrigin hRootR
-        refine ⟨rfl, Inv.setWhnf hp01.inv hgetR1 hsl3Val (hRootR.mono hp01.ext) hCur1R hScRC1
-          (hRootO1 ▸ hURC1) (hRootO1 ▸ hWhnfRC1)⟩
-    obtain ⟨hcur2Eq, hp12⟩ := hStamp
-    rw [hcur2Eq] at hs1'
-    have hp02 := hp01.trans hp12
-    have hNatRes : NatReservedOK W := hinv.world.authorizedNatReserved add hAuthAdd
-    obtain ⟨⟨r0, self2⟩, hnat, hs1''⟩ := bind_eq_ok hs1'
-    obtain ⟨G2, hp23, hnatPost⟩ := hc.nat_from_whnf hp12.inv hNatRes (hCur1R.mono hp12.ext)
-      (hScRC1 _ (hp02.sameD.symm ▸ hRootBel)) (hURC1 Δ hRootAllow) hnat
-    have hp03 := hp02.trans hp23
-    obtain ⟨s3, hs3, hs1'''⟩ := bind_eq_ok hs1''
-    cases r0 with
-    | Err err =>
-      cases Result.ok_injective hs3
-      cases Result.ok_injective hs1'''
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-      exact ⟨G2, hp03, (by receipt)⟩
-    | Ok opt =>
-      cases opt with
-      | some number =>
-        obtain ⟨⟨bu, self3, _⟩, hfin, hs3⟩ := bind_eq_ok hs3
-        cases Result.ok_injective hs3
-        cases Result.ok_injective hs1'''
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        have hRootO3 : G2.handles.val root = G.handles.val root := hp03.ghost.valOrigin hRootR
-        have hRootNat : Evidence W G2.locals (G2.handles.val root) (.asNat aRoot number.val) := by
-          rw [hRootO3]
-          exact (Evidence.mono_locals (hp12.trans hp23).ghost.locals hWhnfRC1).asNat_of_whnf
-            (fun Δ' hL hO => hnatPost Δ' hL (hURC1 Δ' hO))
-        have hOneO3 : G2.handles.val one = G.handles.val one := hp03.ghost.valOrigin hOneR
-        have hOrigO3 : G2.handles.val origRoot = G.handles.val origRoot :=
-          hp03.ghost.valOrigin (pendingChain_origRoot_reads hChain hRootR)
-        obtain ⟨G3, hp34, hFinEv⟩ := finish_increment_pending_spec hClsAdd hOpAdd hAuthAdd
-          hp23.inv (hOneR.mono hp03.ext)
-          (hOneO3 ▸ Evidence.mono_locals hp03.ghost.locals hOneNat)
-          (hRootR.mono hp03.ext) hRootNat (hChain.mono hp03.ext hp03.ghost) hfin
-        refine ⟨G3, hp03.trans hp34, fun Δ' hL hO => hFinEv Δ' hL ?_⟩
-        rw [hOrigO3]
-        exact origin_join_refines_left _ _ Δ' hO
-      | none =>
-        obtain ⟨⟨oPop, pending1⟩, hpop, hs3⟩ := bind_eq_ok hs3
-        unfold alloc.vec.Vec.pop at hpop
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpop)
-        cases hrev : pending.val.reverse with
-        | nil =>
-          have hnil : pending.val = [] := List.reverse_eq_nil_iff.mp hrev
-          simp only [hnil, List.getLast?_nil] at hs3
-          cases Result.ok_injective hs3
-          cases Result.ok_injective hs1'''
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-          exact ⟨G2, hp03, trivial⟩
-        | cons pPop rest =>
-          have hpVal : pending.val = rest.reverse ++ [pPop] := by
-            have := congrArg List.reverse hrev
-            simpa [List.reverse_cons] using this
-          have hlast : pending.val.getLast? = some pPop := by rw [hpVal, List.getLast?_concat]
-          have hp1Rev : (alloc.vec.Vec.from (pending.val.take (pending.val.length - 1))
-              (by have := pending.property; simp; omega)).val.reverse = rest := by
-            simp [hpVal]
-          rw [hlast] at hs3
-          rcases pPop with ⟨operand, application⟩
-          have hChain3 := hChain.mono hp03.ext hp03.ghost
-          rw [hrev] at hChain3
-          cases hChain3 with
-          | @cons _ _ _ aOp _ ls sp us _ hOpNeu hOpR hAppNeu hls hsp hAppR huOpApp hscOpApp hevOpApp hRest =>
-            obtain ⟨vw2, hvw2, hs3⟩ := bind_eq_ok hs3
-            obtain ⟨v3, hv3, hs3⟩ := bind_eq_ok hs3
-            obtain ⟨_, _, _, hsv3⟩ := view_val_spec hvw2 hv3
-            obtain ⟨slApp, hgetApp, hslApp⟩ := hAppNeu
-            have hv3Eq : v3 = .Neutral (.Const add ls .Definition) sp := by
-              have h1 : (EngineRd self2).slotVal application = some (.Neutral (.Const add ls .Definition) sp) := by
-                simp [Rd.slotVal, hgetApp, hslApp]
-              rw [hsv3] at h1; exact Option.some.inj h1
-            subst hv3Eq
-            -- Derive `aOp.Below`, `(G2.handles.val operand).Allows Δ`, and spine `Reads` for `application`
-            have hOrigUsOp : UsableBy (G2.handles.val origRoot) (G2.handles.val operand) :=
-              pendingChain_origRoot_usable hp23.inv hRest
-            have hOrigO3 : G2.handles.val origRoot = G.handles.val origRoot :=
-              hp03.ghost.valOrigin (pendingChain_origRoot_reads hChain hRootR)
-            have hOpAllow : (G2.handles.val operand).Allows Δ := hOrigUsOp Δ (hOrigO3 ▸ hOrigAllow)
-            have hAppAllow : (G2.handles.val application).Allows Δ := huOpApp Δ hOpAllow
-            -- Extract spine `Reads` for `sp` from `hAppR`
-            have hSpR : Reads (EngineRd self2) .spine sp [aRoot, vOne] := by
-              cases hAppR with
-              | neutral hv0 _ hsp0 =>
-                have h1 : (EngineRd self2).slotVal application = some (.Neutral (.Const add ls .Definition) sp) := by
-                  simp [Rd.slotVal, hgetApp, hslApp]
-                rw [hv0] at h1; cases h1; exact hsp0
-            have hSpAllow : ∀ u ∈ [root, one], (G2.handles.val u).Allows Δ := fun u hu => by
-              simp only [List.mem_cons, List.not_mem_nil, or_false] at hu
-              rcases hu with rfl | rfl
-              · exact hp03.ghost.valOrigin hRootR ▸ hRootAllow
-              · exact hp03.ghost.valOrigin hOneR ▸ hOneAllow
-            have hSpBel : ∀ a ∈ [aRoot, vOne], a.Below self2.d.val := fun a ha => by
-              simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
-              rcases ha with rfl | rfl
-              · exact hp03.sameD.symm ▸ hRootBel
-              · exact hp03.sameD.symm ▸ hOneBel
-            obtain ⟨⟨r1, self3⟩, hunf, hs3⟩ := bind_eq_ok hs3
-            obtain ⟨G3, hp34, hunfPost⟩ := hc.unfold_body hp23.inv hls hSpR hsp hSpBel hSpAllow hunf
-            have hp04 := hp03.trans hp34
-            cases r1 with
-            | Err err =>
-              cases Result.ok_injective hs3
-              cases Result.ok_injective hs1'''
-              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-              exact ⟨G3, hp04, (by receipt)⟩
-            | Ok val1 =>
-              obtain ⟨i1, hi1, hs3⟩ := bind_eq_ok hs3
-              simp only [lift, bind_ok] at hs3
-              obtain ⟨⟨s4, back4⟩, hidx4, hs3⟩ := bind_eq_ok hs3
-              cases Result.ok_injective hs3
-              cases Result.ok_injective hs1'''
-              obtain ⟨hgetApp4, rfl⟩ := vec_index_mut_u32_ok hidx4
-              have hOpBel : aOp.Below self3.d.val :=
-                hp04.sameD.symm ▸ pendingChain_below hRest (hp03.sameD.symm ▸ hOrigBel)
-              have hOpO4 : G3.handles.val operand = G2.handles.val operand := hp34.ghost.valOrigin hOpR
-              have hAppO4 : G3.handles.val application = G2.handles.val application := hp34.ghost.valOrigin hAppR
-              have hOneO4 : G3.handles.val one = G.handles.val one := hp04.ghost.valOrigin hOneR
-              have hOrigO4 : G3.handles.val origRoot = G.handles.val origRoot :=
-                hp04.ghost.valOrigin (pendingChain_origRoot_reads hChain hRootR)
-              have hOpNeu4 : ∃ sl hd sp', self3.s.vals.val[operand.val]? = some sl ∧ sl.val = .Neutral hd sp' := by
-                obtain ⟨sl0, hd0, sp0, hg0, hv0⟩ := hOpNeu
-                obtain ⟨sl1, hg1, hv1'⟩ := neutral_slot_of_val (hp34.ext.vals operand (.Neutral hd0 sp0) (by simp [Rd.slotVal, hg0, hv0]))
-                exact ⟨sl1, hd0, sp0, hg1, hv1'⟩
-              -- Set `vals[application].red := i1` via `Inv.setRed` and step into recursive `increment_operand_loop`
-              let enNext : nbe.Engine := { self3 with s := { self3.s with
-                vals := self3.s.vals.set (UScalar.cast .Usize application) { s4 with red := i1 } } }
-              have hStepCase : EnginePost W G3 Δ self3 enNext G3 ∧
-                  ∃ aCur3, ReadsVal (EngineRd enNext) (core.option.Option.unwrap_or val1 application) aCur3 ∧
-                    aCur3.Below enNext.d.val ∧
-                    (G3.handles.val (core.option.Option.unwrap_or val1 application)).Allows Δ ∧
-                    ScopedBy aOp.Below aCur3 ∧
-                    UsableBy (G3.handles.val operand)
-                      (G3.handles.val (core.option.Option.unwrap_or val1 application)) ∧
-                    Evidence W G3.locals (G3.handles.val operand) (.whnf aOp aCur3) := by
-                cases val1 with
-                | none =>
-                  have hi1Eq : i1 = STUCK_VAL := by rw [nbe_stuck_eq] at hi1; exact (Result.ok_injective hi1).symm
-                  subst i1
-                  have hp45 : EnginePost W G3 Δ self3 enNext G3 :=
-                    Inv.setRed hp34.inv hgetApp4 (fun _ hneSt => absurd rfl hneSt)
-                  refine ⟨hp45, .neutral (.const add us .Definition) [aRoot, vOne],
-                    (hAppR.mono hp34.ext).mono hp45.ext, hscOpApp _ hOpBel,
-                    hAppO4 ▸ hAppAllow, hscOpApp, hOpO4 ▸ hAppO4 ▸ huOpApp,
-                    hOpO4 ▸ Evidence.mono_locals hp34.ghost.locals hevOpApp⟩
-                | some v4 =>
-                  have hi1Eq : i1 = v4 := (Result.ok_injective hi1).symm
-                  subst i1
-                  obtain ⟨b4, hb4R, hb4Sc, hb4U, hb4Ev⟩ := hunfPost
-                  have hsvApp2 : (EngineRd self2).slotVal application =
-                      some (.Neutral (.Const add ls .Definition) sp) := by
-                    simp [Rd.slotVal, hgetApp, hslApp]
-                  have hAppUsParts : ∀ u ∈ [root, one],
-                      UsableBy (G2.handles.val application) (G2.handles.val u) :=
-                    (hp23.inv.neuOrigin application (.Const add ls .Definition) sp [root, one]
-                      hsvApp2 hsp).2
-                  have hJoinRefApp : (LocalOrigin.joinList ([root, one].map G2.handles.val)).Refines
-                      (G2.handles.val application) :=
-                    origin_joinList_refines_of_parts (fun o ho => by
-                      obtain ⟨u, hu, rfl⟩ := List.mem_map.mp ho
-                      exact hAppUsParts u hu)
-                  have hb4UApp : UsableBy (G3.handles.val application) (G3.handles.val v4) :=
-                    hAppO4 ▸ hb4U.trans hJoinRefApp
-                  have hb4EvApp : Evidence W G3.locals (G3.handles.val application)
-                      (.step (.neutral (.const add us .Definition) [aRoot, vOne]) b4) := by
-                    rw [hAppO4]
-                    exact fun Δ' hL hO => hb4Ev Δ' hL (hJoinRefApp Δ' hO)
-                  have hp45 : EnginePost W G3 Δ self3 enNext G3 :=
-                    Inv.setRed hp34.inv hgetApp4 (fun _ _ =>
-                      ⟨.neutral (.const add us .Definition) [aRoot, vOne], b4,
-                        hAppR.mono hp34.ext, hb4R, hb4Sc, hb4UApp, hb4EvApp⟩)
-                  have hb4UOp : UsableBy (G3.handles.val operand) (G3.handles.val v4) :=
-                    hb4UApp.trans (hOpO4 ▸ hAppO4 ▸ huOpApp)
-                  have hWhnfOpB4 : Evidence W G3.locals (G3.handles.val operand) (.whnf aOp b4) := by
-                    have h1 : Evidence W G3.locals (G3.handles.val operand)
-                        (.whnf aOp (.neutral (.const add us .Definition) [aRoot, vOne])) :=
-                      hOpO4 ▸ Evidence.mono_locals hp34.ghost.locals hevOpApp
-                    exact h1.whnf_trans (fun Δ' hL hO =>
-                      .whnfStep (hb4EvApp Δ' hL ((hOpO4 ▸ hAppO4 ▸ huOpApp) Δ' hO)) .whnfRefl)
-                  refine ⟨hp45, b4, hb4R.mono hp45.ext, hb4Sc _ (hscOpApp _ hOpBel),
-                    hb4UOp Δ (hOpO4 ▸ hOpAllow), fun k hk => hb4Sc k (hscOpApp k hk),
-                    hb4UOp, hWhnfOpB4⟩
-              obtain ⟨hp45, aCur3, hCur3R, hCur3Bel, hCur3Allow, hScOp3, hUOp3, hWhnfOp3⟩ := hStepCase
-              have hp05 := hp04.trans hp45
-              have hOpNeu5 : ∃ sl hd sp', enNext.s.vals.val[operand.val]? = some sl ∧ sl.val = .Neutral hd sp' := by
-                obtain ⟨sl0, hd0, sp0, hg0, hv0⟩ := hOpNeu4
-                obtain ⟨sl1, hg1, hv1'⟩ := neutral_slot_of_val (hp45.ext.vals operand (.Neutral hd0 sp0) (by simp [Rd.slotVal, hg0, hv0]))
-                exact ⟨sl1, hd0, sp0, hg1, hv1'⟩
-              have hRest5 : PendingChain W G3 enNext add one vOne origRoot aOrig operand aOp
-                  (alloc.vec.Vec.from (pending.val.take (pending.val.length - 1))
-                    (by have := pending.property; simp; omega)).val.reverse :=
-                hp1Rev ▸ hRest.mono (hp34.trans hp45).ext (hp34.trans hp45).ghost
-              obtain ⟨G4, hp56, hRec⟩ := hc.increment_operand_loop hp45.inv hClsAdd hOpAdd hAuthAdd
-                (hOneR.mono hp05.ext) (hp05.sameD.symm ▸ hOneBel) (hOneO4 ▸ hOneAllow)
-                (hOneO4 ▸ Evidence.mono_locals hp05.ghost.locals hOneNat)
-                (hOrigR.mono hp05.ext) (hp05.sameD.symm ▸ hOrigBel) (hOrigO4 ▸ hOrigAllow)
-                hOpNeu5 ((hOpR.mono hp34.ext).mono hp45.ext) hOpBel (hOpO4 ▸ hOpAllow)
-                hCur3R hCur3Bel hCur3Allow hScOp3 hUOp3 hWhnfOp3 hRest5 hcall
-              refine ⟨G4, hp05.trans hp56, ?_⟩
-              cases r with
-              | Err _ => receipt
-              | Ok opt =>
-                cases opt with
-                | none => trivial
-                | some bu => rw [hOrigO4, hOneO4] at hRec; exact hRec
-  · -- `s = .inr (.inl t)`: recursive call to `increment_operand_loop`
-    cases Result.ok_injective hs1
-    rcases t with ⟨en1, root1, add1, one1, cur1, pending1, sr1, i1', e1', c1'⟩
-    obtain ⟨haddEq, honeEq, hp01, hRootNeu1, hRoot1R, hRoot1Bel, hRoot1Allow,
-      hCur1R, hCur1Bel, hCur1Allow, hSc1, hU1, hWhnf1, hChain1⟩ := ht
-    subst add1; subst one1
-    have hOneO1 : G1.handles.val one = G.handles.val one := hp01.ghost.valOrigin hOneR
-    have hOrigO1 : G1.handles.val origRoot = G.handles.val origRoot := hp01.ghost.valOrigin hOrigR
-    obtain ⟨G2, hp12, hRec⟩ := hc.increment_operand_loop hp01.inv hClsAdd hOpAdd hAuthAdd
-      (hOneR.mono hp01.ext) (hp01.sameD.symm ▸ hOneBel) (hOneO1 ▸ hOneAllow)
-      (hOneO1 ▸ Evidence.mono_locals hp01.ghost.locals hOneNat)
-      (hOrigR.mono hp01.ext) (hp01.sameD.symm ▸ hOrigBel) (hOrigO1 ▸ hOrigAllow)
-      hRootNeu1 hRoot1R hRoot1Bel hRoot1Allow hCur1R hCur1Bel hCur1Allow hSc1 hU1 hWhnf1 hChain1 hcall
-    refine ⟨G2, hp01.trans hp12, ?_⟩
-    cases r with
-    | Err _ => receipt
-    | Ok opt =>
-      cases opt with
-      | none => trivial
-      | some bu => rw [hOrigO1, hOneO1] at hRec; exact hRec
-  · -- `s = .inr (.inr (.Err err, self1))`
-    cases Result.ok_injective hs1
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨G1, hp01, (by receipt)⟩
+  have hs1Case : IncDone W G Δ en add one vOne origRoot aOrig i e1 c1 s1 := by
+    rcases hsCase with ⟨self1, cur1, G1, aCur1, rfl, hp01, hCur1R, hScRC1, hURC1, hWhnfRC1⟩ |
+        ⟨en1, root1, cur1, pending1, sr1, rfl, hn⟩ | ⟨err, self1, G1, rfl, hp01, hf01⟩
+    · exact inc_found hc hinv hClsAdd hOpAdd hAuthAdd hOneR hOneBel hOneAllow hOneNat hOrigR
+        hOrigBel hOrigAllow hRootNeu hRootR hRootBel hRootAllow hChain hp01 hCur1R hScRC1 hURC1
+        hWhnfRC1 hs1
+    · cases Result.ok_injective hs1
+      exact Or.inr ⟨en1, root1, cur1, pending1, sr1, rfl, hn⟩
+    · cases Result.ok_injective hs1
+      exact Or.inl ⟨_, _, rfl, G1, hp01, hf01⟩
+  rcases hs1Case with ⟨r', en'', rfl, hpost⟩ | ⟨en1, root1, cur1, pending1, sr1, rfl, hn⟩
+  · cases Result.ok_injective hcall
+    exact hpost
+  · exact inc_loop_next hc.increment_operand_loop (sr1 := sr1) (i := i) (e := e1) (c := c1) hClsAdd
+      hOpAdd hAuthAdd hOneR hOneBel hOneAllow hOneNat hOrigR hOrigBel hOrigAllow hn hcall
 
 theorem increment_operand_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
@@ -1235,12 +1569,241 @@ theorem native_operands_step {W : World} {fs : Proof.Core.Functions}
       · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         exact ⟨G2, hp02, hpost⟩
 
+#decompose Proof.Core.native_arithmetic.body NatArith.split
+  letAt 1 (branch 1 (letAt 2 (branch 1 (letAt 3 (branch 1 (letAt 1 (branch 1 (branch 0 (letAt 9
+    (branch 0 (branch 0 (branch 1 (letAt 1 (full)))))))))))))) => NatArith.compute
+
+/-- The arithmetic step on the operands `a` and `b` of the authorized native `n`. -/
+private theorem native_compute {W : World} {G G2 : Ghost} {Δ : Ctx} {en self2 en' : nbe.Engine}
+    {n : U32} {us : List Lvl} {a0 a1 : CVal} {arg0 arg1 : nbe.V} {op : native.Op}
+    {a b : num_bigint.biguint.BigUint} {r : core.result.Result (Option nbe.V) nbe.Fail}
+    (hp02 : EnginePost W G Δ en self2 G2)
+    (hCls : W.ClassIs n .Definition) (hOp : W.natOp n = some op) (hAuth : W.authorized n)
+    (hEv0 : Evidence W G2.locals ((G.handles.val arg0).join (G.handles.val arg1)) (.asNat a0 a.val))
+    (hEv1 : Evidence W G2.locals ((G.handles.val arg0).join (G.handles.val arg1)) (.asNat a1 b.val))
+    (hcall : NatArith.compute op self2 a b = ok (r, en')) :
+    NativeArithPost W G Δ en en' n us a0 a1 arg0 arg1 r := by
+  unfold NatArith.compute at hcall
+  cases op with
+  | Add =>
+    obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+    simp only [num_bigint.biguint.BigUint.Insts.CoreOpsArithAddBigUintBigUint.add_spec,
+      Result.ok.injEq] at hres
+    subst hres
+    exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
+  | Sub =>
+    obtain ⟨b2, hb2, hcall⟩ := bind_eq_ok hcall
+    have hge := biguint_ge_iff hb2
+    cases b2 with
+    | true =>
+      simp only [↓reduceIte] at hcall
+      obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+      have hle : b.val ≤ a.val := hge.mp rfl
+      simp only [num_bigint.biguint.BigUint.Insts.CoreOpsArithSubBigUintBigUint.sub_spec,
+        hle, ↓reduceIte, Result.ok.injEq] at hres
+      subst hres
+      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+      obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+      simp only [num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesZero.zero_spec,
+        Result.ok.injEq] at hres
+      subst hres
+      have hlt : ¬ (b.val ≤ a.val) := fun h => by cases hge.mpr h
+      have hsub0 : a.val - b.val = 0 := by omega
+      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 (by simp [NativeResult, hsub0]) hcall
+  | Mul =>
+    obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+    simp only [num_bigint.biguint.BigUint.Insts.CoreOpsArithMulBigUintBigUint.mul_spec,
+      Result.ok.injEq] at hres
+    subst hres
+    exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
+  | Pow =>
+    obtain ⟨⟨rPow, en3⟩, hrPow, hcall⟩ := bind_eq_ok hcall
+    cases rPow with
+    | Err e =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact ⟨G2, hp02.trans (native_count_post hp02.inv hrPow), FailureIn.of_plain (native_count_err hrPow)⟩
+    | Ok val1 =>
+      obtain ⟨hen3, hval1Eq⟩ := native_count_spec hrPow
+      subst en3
+      dsimp only [uncurry] at hcall
+      obtain ⟨bu, _, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨b2, _, hcall⟩ := bind_eq_ok hcall
+      have hPowFinish : ∀ (hc' : (do
+          let result ← num_bigint.biguint.BigUint.pow a val1
+          let (v2, self3) ← nbe.Engine.nat self2 result
+          ok (core.result.Result.Ok (some v2), self3)) = ok (r, en')),
+          NativeArithPost W G Δ en en' n us a0 a1 arg0 arg1 r := by
+        intro hc'
+        obtain ⟨res, hres, hc'⟩ := bind_eq_ok hc'
+        simp only [num_bigint.biguint.BigUint.pow_spec, Result.ok.injEq] at hres
+        subst hres
+        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
+          (by simp [NativeResult, hval1Eq]) hc'
+      cases b2 with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+        exact hPowFinish hcall
+      | true =>
+        simp only [↓reduceIte] at hcall
+        split at hcall
+        · obtain ⟨i1, _, hcall⟩ := bind_eq_ok hcall
+          simp only [lift, bind_ok] at hcall
+          obtain ⟨i3, _, hcall⟩ := bind_eq_ok hcall
+          obtain ⟨i4, _, hcall⟩ := bind_eq_ok hcall
+          split at hcall
+          · obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+            obtain ⟨⟨_, en4⟩, hf4, hcall⟩ := bind_eq_ok hcall
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+            exact ⟨G2, hp02.trans (EnginePost.of_fail hp02.inv hf4), FailureIn.of_plain (fail_from_diag_plain hf4)⟩
+          · exact hPowFinish hcall
+        · exact hPowFinish hcall
+  | Div =>
+    obtain ⟨b2, hb2, hcall⟩ := bind_eq_ok hcall
+    have hz := biguint_is_zero_iff hb2
+    cases b2 with
+    | true =>
+      simp only [↓reduceIte] at hcall
+      obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+      simp only [num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesZero.zero_spec,
+        Result.ok.injEq] at hres
+      subst hres
+      have hb0 : b.val = 0 := hz.mp rfl
+      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
+        (by simp [NativeResult, hb0]) hcall
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+      obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+      have hne0 : b.val ≠ 0 := fun h => by cases hz.mpr h
+      simp only [num_bigint.biguint.BigUint.Insts.CoreOpsArithDivBigUintBigUint.div_spec,
+        hne0, ↓reduceIte, Result.ok.injEq] at hres
+      subst hres
+      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
+  | Mod =>
+    obtain ⟨b2, hb2, hcall⟩ := bind_eq_ok hcall
+    have hz := biguint_is_zero_iff hb2
+    cases b2 with
+    | true =>
+      simp only [↓reduceIte] at hcall
+      have hb0 : b.val = 0 := hz.mp rfl
+      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
+        (by simp [NativeResult, hb0]) hcall
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+      obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+      have hne0 : b.val ≠ 0 := fun h => by cases hz.mpr h
+      simp only [num_bigint.biguint.BigUint.Insts.CoreOpsArithRemBigUintBigUint.rem_spec,
+        hne0, ↓reduceIte, Result.ok.injEq] at hres
+      subst hres
+      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
+  | Gcd =>
+    obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+    simp only [num_bigint.biguint.BigUint.Insts.Num_integerIntegerParseBigIntError.gcd_spec,
+      Result.ok.injEq] at hres
+    subst hres
+    exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
+  | Beq =>
+    obtain ⟨b2, hb2, hcall⟩ := bind_eq_ok hcall
+    have hb2T : b2 = true := by
+      simp [native.Op.Insts.CoreCmpPartialEqOp.eq, native.Op.read_discriminant] at hb2
+      exact hb2
+    subst hb2T
+    simp only [↓reduceIte] at hcall
+    obtain ⟨yes, hyes, hcall⟩ := bind_eq_ok hcall
+    have heqIff := biguint_eq_iff hyes
+    exact native_finish_bool hp02 hCls hOp hAuth hEv0 hEv1
+      (fun ht b0 c0 hRes hNm => by
+        have hEq : a.val = b.val := heqIff.mp ht
+        simp only [NativeResult, beq_iff_eq, hEq, ↓reduceIte]
+        exact ⟨b0, hRes, hNm⟩)
+      (fun hf b0 c0 hRes hNm => by
+        have hNe : a.val ≠ b.val := fun h => by cases heqIff.mpr h; cases hf
+        simp only [NativeResult, beq_iff_eq, hNe, ↓reduceIte]
+        exact ⟨b0, hRes, hNm⟩) hcall
+  | Ble =>
+    obtain ⟨b2, hb2, hcall⟩ := bind_eq_ok hcall
+    have hb2F : b2 = false := by
+      simp [native.Op.Insts.CoreCmpPartialEqOp.eq, native.Op.read_discriminant] at hb2
+      exact hb2
+    subst hb2F
+    simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+    obtain ⟨yes, hyes, hcall⟩ := bind_eq_ok hcall
+    have hleIff := biguint_le_iff hyes
+    exact native_finish_bool hp02 hCls hOp hAuth hEv0 hEv1
+      (fun ht b0 c0 hRes hNm => by
+        have hLe : a.val ≤ b.val := hleIff.mp ht
+        simp only [NativeResult, hLe, ↓reduceIte]
+        exact ⟨b0, hRes, hNm⟩)
+      (fun hf b0 c0 hRes hNm => by
+        have hNle : ¬ (a.val ≤ b.val) := fun h => by cases hleIff.mpr h; cases hf
+        simp only [NativeResult, hNle, ↓reduceIte]
+        exact ⟨b0, hRes, hNm⟩) hcall
+  | Land =>
+    obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+    simp only [num_bigint.biguint.BigUint.Insts.CoreOpsBitBitAndBigUintBigUint.bitand_spec,
+      Result.ok.injEq] at hres
+    subst hres
+    exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
+  | Lor =>
+    obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+    simp only [num_bigint.biguint.BigUint.Insts.CoreOpsBitBitOrBigUintBigUint.bitor_spec,
+      Result.ok.injEq] at hres
+    subst hres
+    exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
+  | Xor =>
+    obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+    simp only [num_bigint.biguint.BigUint.Insts.CoreOpsBitBitXorBigUintBigUint.bitxor_spec,
+      Result.ok.injEq] at hres
+    subst hres
+    exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
+  | ShiftLeft =>
+    obtain ⟨b2, hb2, hcall⟩ := bind_eq_ok hcall
+    have hz := biguint_is_zero_iff hb2
+    cases b2 with
+    | true =>
+      simp only [↓reduceIte] at hcall
+      have ha0 : a.val = 0 := hz.mp rfl
+      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
+        (by simp [NativeResult, ha0]) hcall
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+      obtain ⟨⟨rShl, en3⟩, hrShl, hcall⟩ := bind_eq_ok hcall
+      cases rShl with
+      | Err e =>
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+        exact ⟨G2, hp02.trans (native_count_post hp02.inv hrShl), FailureIn.of_plain (native_count_err hrShl)⟩
+      | Ok val1 =>
+        obtain ⟨hen3, hval1Eq⟩ := native_count_spec hrShl
+        subst en3
+        dsimp only [uncurry] at hcall
+        obtain ⟨i1, _, hcall⟩ := bind_eq_ok hcall
+        simp only [lift, bind_ok] at hcall
+        obtain ⟨i3, _, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨i4, _, hcall⟩ := bind_eq_ok hcall
+        split at hcall
+        · obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+          obtain ⟨⟨_, en4⟩, hf4, hcall⟩ := bind_eq_ok hcall
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+          exact ⟨G2, hp02.trans (EnginePost.of_fail hp02.inv hf4), FailureIn.of_plain (fail_from_diag_plain hf4)⟩
+        · obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+          simp only [num_bigint.biguint.BigUint.Insts.CoreOpsBitShlU32BigUint.shl_spec,
+            Result.ok.injEq] at hres
+          subst hres
+          exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
+            (by simp [NativeResult, Nat.shiftLeft_eq, hval1Eq]) hcall
+  | ShiftRight =>
+    obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+    have hsr := verified_shift_right_spec hres
+    exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
+      (by simp [NativeResult, hsr]) hcall
+
 theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     NativeArithmeticSpec W (Proof.Core.native_arithmetic (Proof.Core.body fs)) := by
   rw [Proof.Core.native_arithmetic.eq_body]
   intro G Δ en en' n sp whnfFlag us args vs r hinv hspR hspH hargsBel hCls hvsAllow hcall
-  core_opaque dsimp only [Proof.Core.native_arithmetic.body] at hcall
+  rw [NatArith.split] at hcall
   obtain ⟨off, _, hcall⟩ := bind_eq_ok hcall
   cases off
   case true =>
@@ -1281,8 +1844,13 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
           have hp : EnginePost W G Δ en { en with wanted := some n, budget := budget } G :=
             hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
           have hn := hp.trans (Inv.of_heartbeat hp.inv hbeat)
-          cases answer <;> obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall) <;>
-            exact ⟨G, hn, (by receipt)⟩
+          cases answer with
+          | Ok _ =>
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+            exact ⟨G, hn, trivial⟩
+          | Err u =>
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+            exact ⟨G, hn, FailureIn.of_plain (heartbeat_err hbeat)⟩
       | some authorized =>
         cases authorized
         case false =>
@@ -1382,219 +1950,7 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
                     have hEv1 : Evidence W G2.locals ((G.handles.val arg0).join (G.handles.val arg1))
                         (.asNat a1 b.val) := fun Δ' hlocals hallow =>
                       right Δ' hlocals (origin_join_refines_right_of_allows hA0Allow hA1Allow Δ' hallow)
-                    cases op with
-                    | Add =>
-                      obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
-                      simp only [num_bigint.biguint.BigUint.Insts.CoreOpsArithAddBigUintBigUint.add_spec,
-                        Result.ok.injEq] at hres
-                      subst hres
-                      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
-                    | Sub =>
-                      obtain ⟨b2, hb2, hcall⟩ := bind_eq_ok hcall
-                      have hge := biguint_ge_iff hb2
-                      cases b2 with
-                      | true =>
-                        simp only [↓reduceIte] at hcall
-                        obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
-                        have hle : b.val ≤ a.val := hge.mp rfl
-                        simp only [num_bigint.biguint.BigUint.Insts.CoreOpsArithSubBigUintBigUint.sub_spec,
-                          hle, ↓reduceIte, Result.ok.injEq] at hres
-                        subst hres
-                        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
-                      | false =>
-                        simp only [Bool.false_eq_true, ↓reduceIte] at hcall
-                        obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
-                        simp only [num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesZero.zero_spec,
-                          Result.ok.injEq] at hres
-                        subst hres
-                        have hlt : ¬ (b.val ≤ a.val) := fun h => by cases hge.mpr h
-                        have hsub0 : a.val - b.val = 0 := by omega
-                        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 (by simp [NativeResult, hsub0]) hcall
-                    | Mul =>
-                      obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
-                      simp only [num_bigint.biguint.BigUint.Insts.CoreOpsArithMulBigUintBigUint.mul_spec,
-                        Result.ok.injEq] at hres
-                      subst hres
-                      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
-                    | Pow =>
-                      obtain ⟨⟨rPow, en3⟩, hrPow, hcall⟩ := bind_eq_ok hcall
-                      cases rPow with
-                      | Err e =>
-                        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                        exact ⟨G2, hp02.trans (native_count_post hp02.inv hrPow), (by receipt)⟩
-                      | Ok val1 =>
-                        obtain ⟨hen3, hval1Eq⟩ := native_count_spec hrPow
-                        subst en3
-                        dsimp only [uncurry] at hcall
-                        obtain ⟨bu, _, hcall⟩ := bind_eq_ok hcall
-                        obtain ⟨b2, _, hcall⟩ := bind_eq_ok hcall
-                        have hPowFinish : ∀ (hc' : (do
-                            let result ← num_bigint.biguint.BigUint.pow a val1
-                            let (v2, self3) ← nbe.Engine.nat self2 result
-                            ok (core.result.Result.Ok (some v2), self3)) = ok (r, en')),
-                            NativeArithPost W G Δ en en' n us a0 a1 arg0 arg1 r := by
-                          intro hc'
-                          obtain ⟨res, hres, hc'⟩ := bind_eq_ok hc'
-                          simp only [num_bigint.biguint.BigUint.pow_spec, Result.ok.injEq] at hres
-                          subst hres
-                          exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
-                            (by simp [NativeResult, hval1Eq]) hc'
-                        cases b2 with
-                        | false =>
-                          simp only [Bool.false_eq_true, ↓reduceIte] at hcall
-                          exact hPowFinish hcall
-                        | true =>
-                          simp only [↓reduceIte] at hcall
-                          split at hcall
-                          · obtain ⟨i1, _, hcall⟩ := bind_eq_ok hcall
-                            simp only [lift, bind_ok] at hcall
-                            obtain ⟨i3, _, hcall⟩ := bind_eq_ok hcall
-                            obtain ⟨i4, _, hcall⟩ := bind_eq_ok hcall
-                            split at hcall
-                            · obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-                              obtain ⟨⟨_, en4⟩, hf4, hcall⟩ := bind_eq_ok hcall
-                              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                              exact ⟨G2, hp02.trans (EnginePost.of_fail hp02.inv hf4), (by receipt)⟩
-                            · exact hPowFinish hcall
-                          · exact hPowFinish hcall
-                    | Div =>
-                      obtain ⟨b2, hb2, hcall⟩ := bind_eq_ok hcall
-                      have hz := biguint_is_zero_iff hb2
-                      cases b2 with
-                      | true =>
-                        simp only [↓reduceIte] at hcall
-                        obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
-                        simp only [num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesZero.zero_spec,
-                          Result.ok.injEq] at hres
-                        subst hres
-                        have hb0 : b.val = 0 := hz.mp rfl
-                        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
-                          (by simp [NativeResult, hb0]) hcall
-                      | false =>
-                        simp only [Bool.false_eq_true, ↓reduceIte] at hcall
-                        obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
-                        have hne0 : b.val ≠ 0 := fun h => by cases hz.mpr h
-                        simp only [num_bigint.biguint.BigUint.Insts.CoreOpsArithDivBigUintBigUint.div_spec,
-                          hne0, ↓reduceIte, Result.ok.injEq] at hres
-                        subst hres
-                        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
-                    | Mod =>
-                      obtain ⟨b2, hb2, hcall⟩ := bind_eq_ok hcall
-                      have hz := biguint_is_zero_iff hb2
-                      cases b2 with
-                      | true =>
-                        simp only [↓reduceIte] at hcall
-                        have hb0 : b.val = 0 := hz.mp rfl
-                        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
-                          (by simp [NativeResult, hb0]) hcall
-                      | false =>
-                        simp only [Bool.false_eq_true, ↓reduceIte] at hcall
-                        obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
-                        have hne0 : b.val ≠ 0 := fun h => by cases hz.mpr h
-                        simp only [num_bigint.biguint.BigUint.Insts.CoreOpsArithRemBigUintBigUint.rem_spec,
-                          hne0, ↓reduceIte, Result.ok.injEq] at hres
-                        subst hres
-                        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
-                    | Gcd =>
-                      obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
-                      simp only [num_bigint.biguint.BigUint.Insts.Num_integerIntegerParseBigIntError.gcd_spec,
-                        Result.ok.injEq] at hres
-                      subst hres
-                      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
-                    | Beq =>
-                      obtain ⟨b2, hb2, hcall⟩ := bind_eq_ok hcall
-                      have hb2T : b2 = true := by
-                        simp [native.Op.Insts.CoreCmpPartialEqOp.eq, native.Op.read_discriminant] at hb2
-                        exact hb2
-                      subst hb2T
-                      simp only [↓reduceIte] at hcall
-                      obtain ⟨yes, hyes, hcall⟩ := bind_eq_ok hcall
-                      have heqIff := biguint_eq_iff hyes
-                      exact native_finish_bool hp02 hCls hOp hAuth hEv0 hEv1
-                        (fun ht b0 c0 hRes hNm => by
-                          have hEq : a.val = b.val := heqIff.mp ht
-                          simp only [NativeResult, beq_iff_eq, hEq, ↓reduceIte]
-                          exact ⟨b0, hRes, hNm⟩)
-                        (fun hf b0 c0 hRes hNm => by
-                          have hNe : a.val ≠ b.val := fun h => by cases heqIff.mpr h; cases hf
-                          simp only [NativeResult, beq_iff_eq, hNe, ↓reduceIte]
-                          exact ⟨b0, hRes, hNm⟩) hcall
-                    | Ble =>
-                      obtain ⟨b2, hb2, hcall⟩ := bind_eq_ok hcall
-                      have hb2F : b2 = false := by
-                        simp [native.Op.Insts.CoreCmpPartialEqOp.eq, native.Op.read_discriminant] at hb2
-                        exact hb2
-                      subst hb2F
-                      simp only [Bool.false_eq_true, ↓reduceIte] at hcall
-                      obtain ⟨yes, hyes, hcall⟩ := bind_eq_ok hcall
-                      have hleIff := biguint_le_iff hyes
-                      exact native_finish_bool hp02 hCls hOp hAuth hEv0 hEv1
-                        (fun ht b0 c0 hRes hNm => by
-                          have hLe : a.val ≤ b.val := hleIff.mp ht
-                          simp only [NativeResult, hLe, ↓reduceIte]
-                          exact ⟨b0, hRes, hNm⟩)
-                        (fun hf b0 c0 hRes hNm => by
-                          have hNle : ¬ (a.val ≤ b.val) := fun h => by cases hleIff.mpr h; cases hf
-                          simp only [NativeResult, hNle, ↓reduceIte]
-                          exact ⟨b0, hRes, hNm⟩) hcall
-                    | Land =>
-                      obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
-                      simp only [num_bigint.biguint.BigUint.Insts.CoreOpsBitBitAndBigUintBigUint.bitand_spec,
-                        Result.ok.injEq] at hres
-                      subst hres
-                      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
-                    | Lor =>
-                      obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
-                      simp only [num_bigint.biguint.BigUint.Insts.CoreOpsBitBitOrBigUintBigUint.bitor_spec,
-                        Result.ok.injEq] at hres
-                      subst hres
-                      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
-                    | Xor =>
-                      obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
-                      simp only [num_bigint.biguint.BigUint.Insts.CoreOpsBitBitXorBigUintBigUint.bitxor_spec,
-                        Result.ok.injEq] at hres
-                      subst hres
-                      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
-                    | ShiftLeft =>
-                      obtain ⟨b2, hb2, hcall⟩ := bind_eq_ok hcall
-                      have hz := biguint_is_zero_iff hb2
-                      cases b2 with
-                      | true =>
-                        simp only [↓reduceIte] at hcall
-                        have ha0 : a.val = 0 := hz.mp rfl
-                        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
-                          (by simp [NativeResult, ha0]) hcall
-                      | false =>
-                        simp only [Bool.false_eq_true, ↓reduceIte] at hcall
-                        obtain ⟨⟨rShl, en3⟩, hrShl, hcall⟩ := bind_eq_ok hcall
-                        cases rShl with
-                        | Err e =>
-                          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                          exact ⟨G2, hp02.trans (native_count_post hp02.inv hrShl), (by receipt)⟩
-                        | Ok val1 =>
-                          obtain ⟨hen3, hval1Eq⟩ := native_count_spec hrShl
-                          subst en3
-                          dsimp only [uncurry] at hcall
-                          obtain ⟨i1, _, hcall⟩ := bind_eq_ok hcall
-                          simp only [lift, bind_ok] at hcall
-                          obtain ⟨i3, _, hcall⟩ := bind_eq_ok hcall
-                          obtain ⟨i4, _, hcall⟩ := bind_eq_ok hcall
-                          split at hcall
-                          · obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-                            obtain ⟨⟨_, en4⟩, hf4, hcall⟩ := bind_eq_ok hcall
-                            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                            exact ⟨G2, hp02.trans (EnginePost.of_fail hp02.inv hf4), (by receipt)⟩
-                          · obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
-                            simp only [num_bigint.biguint.BigUint.Insts.CoreOpsBitShlU32BigUint.shl_spec,
-                              Result.ok.injEq] at hres
-                            subst hres
-                            exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
-                              (by simp [NativeResult, Nat.shiftLeft_eq, hval1Eq]) hcall
-                    | ShiftRight =>
-                      obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
-                      have hsr := verified_shift_right_spec hres
-                      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
-                        (by simp [NativeResult, hsr]) hcall
+                    exact native_compute hp02 hCls hOp hAuth hEv0 hEv1 hcall
               · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
                 exact ⟨G2, hp01.trans hp2, trivial⟩
 
@@ -1653,7 +2009,6 @@ private noncomputable abbrev Oracle :=
 private noncomputable abbrev definitionMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.definition.member
 
-set_option maxRecDepth 100000 in
 /-- `definition_step` over the twin's pure member. -/
 theorem definition_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hDeclSrc : ∀ {G Δ} q en n, Inv W G Δ en → AllReplies (LegalReply cl own) q →
@@ -1805,7 +2160,6 @@ theorem definition_stepP {W : World} {cl : PureClosures} {own : Option InputId} 
 private noncomputable abbrev unfoldBodyMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.unfold_body.member
 
-set_option maxRecDepth 100000 in
 /-- `unfold_body_step` over the twin's pure member. -/
 theorem unfold_body_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -1879,7 +2233,272 @@ theorem unfold_body_stepP {W : World} {cl : PureClosures} {own : Option InputId}
 private noncomputable abbrev incrementOperandLoopMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.increment_operand_loop.member
 
-set_option maxRecDepth 100000 in
+#decompose Leap.Host.Twin.Body.Kernel.nbe.Engine.increment_operand_loop.member IncLoopT.split
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 6 (argArg 4 (lam 1 (full))))))))) =>
+    IncLoopT.found
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 6 (full))))) => IncLoopT.scan
+
+/-- One scan step of the twin `increment_operand_loop` member. -/
+private theorem inc_scanP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
+    (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
+    (hStep : ∀ q, AllReplies (LegalReply cl own) q →
+      StepSpec W (fun en v wf =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.step.index) q (en, v, wf)))
+    {q qs : Cursor pureSignature}
+    {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {root : nbe.V} {add : U32} {one cur : nbe.V}
+    {pending : alloc.vec.Vec (nbe.V × nbe.V)} {stamp_root : Bool} {i : U32} {e1 : env.Environment}
+    {c1 : synthetic.Context} {origRoot : nbe.V} {aOrig aRoot aCur vOne : CVal} {slCur : nbe.Slot}
+    {v1 : nbe.Val}
+    {s : nbe.Engine × nbe.V ⊕
+      ((nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool × U32 ×
+        env.Environment × synthetic.Context) ⊕
+      (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine))}
+    (hleg : AllReplies (LegalReply cl own) q)
+    (hinv : Inv W G Δ en) (hOneR : ReadsVal (EngineRd en) one vOne)
+    (hRootNeu : ∃ sl hd sp, en.s.vals.val[root.val]? = some sl ∧ sl.val = .Neutral hd sp)
+    (hRootR : ReadsVal (EngineRd en) root aRoot) (hRootBel : aRoot.Below en.d.val)
+    (hRootAllow : (G.handles.val root).Allows Δ)
+    (hCurR : ReadsVal (EngineRd en) cur aCur) (hCurBel : aCur.Below en.d.val)
+    (hCurAllow : (G.handles.val cur).Allows Δ)
+    (hScRC : ScopedBy aRoot.Below aCur) (hURC : UsableBy (G.handles.val root) (G.handles.val cur))
+    (hWhnfRC : Evidence W G.locals (G.handles.val root) (.whnf aRoot aCur))
+    (hChain : PendingChain W G en add one vOne origRoot aOrig root aRoot pending.val.reverse)
+    (hgetCur : en.s.vals.val[cur.val]? = some slCur) (hslCurVal : slCur.val = v1)
+    (hsvCur : (EngineRd en).slotVal cur = some v1)
+    (hs : (IncLoopT.scan (en, root, add, one, cur, pending, stamp_root, i, e1, c1) v1).evalWith cc
+      (IncLoopT.scan (en, root, add, one, cur, pending, stamp_root, i, e1, c1) v1).entry q =
+        ok (s, qs)) :
+    AllReplies (LegalReply cl own) qs ∧
+      IncScan W G Δ en root aRoot add one vOne origRoot aOrig i e1 c1 s := by
+  unfold IncLoopT.scan at hs
+  dsimp only at hs
+  cases v1 with
+  | Neutral head sp =>
+    obtain ⟨idxCur, hidxCur, hs⟩ := bind_lift_ok hs
+    have hidxCurEq : idxCur = UScalar.cast .Usize cur := (Result.ok_injective hidxCur).symm
+    subst hidxCurEq
+    obtain ⟨slot, hslot, hs⟩ := bind_lift_ok hs
+    have hslotEq : slot = slCur := by
+      have hg := vec_index_usize_eq hslot
+      rw [cast_u32_usize_val, hgetCur] at hg
+      exact (Option.some.inj hg).symm
+    subst hslotEq
+    obtain ⟨s1, qs1, hs1, hs_s1⟩ := MBody.evalWith_bind_ok hs
+    by_cases hwh : (slot.whnf_or_domain != nbe.NONE) = true
+    · rw [evalWith_dite_pos (p := ((slot.whnf_or_domain != nbe.NONE) = true)) hwh] at hs1
+      obtain ⟨hs1', hqs1Eq⟩ := MBody.evalWith_lift_ok hs1
+      cases Result.ok_injective hs1'
+      obtain ⟨hs', hqsEq⟩ := MBody.evalWith_lift_ok hs_s1
+      cases Result.ok_injective hs'
+      have hne : slot.whnf_or_domain ≠ nbe.NONE := by simpa [bne_iff_ne] using hwh
+      have hmemoEq : slot.whnfMemo = slot.whnf_or_domain := by
+        simp [nbe.Slot.whnfMemo, hslCurVal]
+      obtain ⟨a0, b0, ha0, hb0, hsc0, hu0, hev0⟩ :=
+        hinv.cache.whnf cur slot hgetCur (hmemoEq.symm ▸ hne)
+      rw [hmemoEq] at hb0 hu0
+      have haEq : a0 = aCur := Reads.functional ha0 hCurR
+      subst haEq
+      have hevCom : Evidence W G.locals (G.handles.val root) (.whnf aRoot b0) :=
+        hWhnfRC.whnf_trans (fun Δ' hL hO => hev0 Δ' hL (hURC Δ' hO))
+      exact ⟨by rw [hqsEq, hqs1Eq]; exact hleg,
+        Or.inl ⟨en, slot.whnf_or_domain, G, b0, rfl, EnginePost.refl hinv, hb0,
+          fun k hk => hsc0 k (hScRC k hk), hu0.trans hURC, hevCom⟩⟩
+    · rw [evalWith_dite_neg (p := ((slot.whnf_or_domain != nbe.NONE) = true)) hwh] at hs1
+      obtain ⟨s2, qs2, hs2, hs1_s2⟩ := MBody.evalWith_bind_ok hs1
+      obtain ⟨hs2', hqs2Eq⟩ := MBody.evalWith_lift_ok hs2
+      have hs2Case := inc_descend hinv hOneR hRootNeu hRootR hCurR hCurBel hCurAllow hScRC hURC
+        hWhnfRC hChain hgetCur hslCurVal hsvCur hs2'
+      rcases hs2Case with rfl | ⟨root1, cur1, pending1, sr1, rfl, hn⟩
+      · obtain ⟨⟨r0, self1⟩, qSt, hstep, hs1_r0⟩ := bind_call_ok hs1_s2
+        have hqSt : AllReplies (LegalReply cl own) qSt := by
+          obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hstep; exact allReplies_suffix (hqs2Eq ▸ hleg)
+        obtain ⟨G1, hp1, hstepPost⟩ := hStep qs2 (hqs2Eq ▸ hleg) hinv hCurR hCurBel hCurAllow (atCursor_of hstep)
+        cases r0 with
+        | Err err =>
+          obtain ⟨hs1', hqs1Eq⟩ := MBody.evalWith_lift_ok hs1_r0
+          cases Result.ok_injective hs1'
+          obtain ⟨hs', hqsEq⟩ := MBody.evalWith_lift_ok hs_s1
+          cases Result.ok_injective hs'
+          exact ⟨by rw [hqsEq, hqs1Eq]; exact hqSt,
+            Or.inr (Or.inr ⟨err, self1, G1, rfl, hp1, hstepPost⟩)⟩
+        | Ok opt =>
+          cases opt with
+          | none =>
+            obtain ⟨hs1', hqs1Eq⟩ := MBody.evalWith_lift_ok hs1_r0
+            cases Result.ok_injective hs1'
+            obtain ⟨hs', hqsEq⟩ := MBody.evalWith_lift_ok hs_s1
+            cases Result.ok_injective hs'
+            exact ⟨by rw [hqsEq, hqs1Eq]; exact hqSt,
+              Or.inl ⟨self1, cur, G1, aCur, rfl, hp1, hCurR.mono hp1.ext, hScRC,
+                by rw [hp1.ghost.valOrigin hCurR]; exact hURC,
+                Evidence.mono_locals hp1.ghost.locals hWhnfRC⟩⟩
+          | some next =>
+            obtain ⟨hs1', hqs1Eq⟩ := MBody.evalWith_lift_ok hs1_r0
+            cases Result.ok_injective hs1'
+            obtain ⟨hs', hqsEq⟩ := MBody.evalWith_lift_ok hs_s1
+            cases Result.ok_injective hs'
+            obtain ⟨aNext, hNextR, hNextSc, hNextU, hNextEv⟩ := hstepPost
+            have hRootO1 : G1.handles.val root = G.handles.val root := hp1.ghost.valOrigin hRootR
+            have hWhnfRN : Evidence W G1.locals (G1.handles.val root) (.whnf aRoot aNext) := by
+              rw [hRootO1]
+              exact (Evidence.mono_locals hp1.ghost.locals hWhnfRC).whnf_trans
+                (fun Δ' hL hO => .whnfStep (hNextEv Δ' hL (hURC Δ' hO)) .whnfRefl)
+            have hNextAllow : (G1.handles.val next).Allows Δ := hNextU Δ hCurAllow
+            exact ⟨by rw [hqsEq, hqs1Eq]; exact hqSt,
+              Or.inr (Or.inl ⟨self1, root, next, pending, stamp_root, rfl, G1, aRoot, aNext, hp1,
+                by
+                  obtain ⟨sl0, hd0, sp0, hg0, hv0⟩ := hRootNeu
+                  obtain ⟨sl1, hg1, hv1'⟩ := neutral_slot_of_val (hp1.ext.vals root (.Neutral hd0 sp0) (by simp [Rd.slotVal, hg0, hv0]))
+                  exact ⟨sl1, hd0, sp0, hg1, hv1'⟩,
+                hRootR.mono hp1.ext, hp1.sameD.symm ▸ hRootBel, hRootO1 ▸ hRootAllow,
+                hNextR, hNextSc _ (hp1.sameD.symm ▸ hCurBel), hNextAllow,
+                fun k hk => hNextSc k (hScRC k hk),
+                hRootO1 ▸ (hNextU.trans hURC), hWhnfRN, hChain.mono hp1.ext hp1.ghost⟩)⟩
+      · obtain ⟨hs1', hqs1Eq⟩ := MBody.evalWith_lift_ok hs1_s2
+        cases Result.ok_injective hs1'
+        obtain ⟨hs', hqsEq⟩ := MBody.evalWith_lift_ok hs_s1
+        cases Result.ok_injective hs'
+        exact ⟨by rw [hqsEq, hqs1Eq, hqs2Eq]; exact hleg,
+          Or.inr (Or.inl ⟨en, root1, cur1, pending1, sr1, rfl, hn⟩)⟩
+  | _ =>
+    obtain ⟨hs', hqsEq⟩ := MBody.evalWith_lift_ok hs
+    cases Result.ok_injective hs'
+    exact ⟨hqsEq ▸ hleg, Or.inl ⟨en, cur, G, aCur, rfl, EnginePost.refl hinv, hCurR, hScRC, hURC, hWhnfRC⟩⟩
+
+/-- The twin `increment_operand_loop` member once the scan reached a weak head normal form. -/
+private theorem inc_foundP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
+    (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
+    (hNatFromWhnf : ∀ q, AllReplies (LegalReply cl own) q →
+      AsNatSpec W (fun en v =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_from_whnf.index) q (en, v)))
+    (hUnfoldBody : ∀ q, AllReplies (LegalReply cl own) q →
+      UnfoldBodySpec W (fun en n lvls sp =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.unfold_body.index) q (en, n, lvls, sp)))
+    {qs qs1 : Cursor pureSignature}
+    {G G1 : Ghost} {Δ : Ctx} {en self1 : nbe.Engine} {root : nbe.V} {add : U32}
+    {one cur cur1 : nbe.V} {pending : alloc.vec.Vec (nbe.V × nbe.V)} {stamp_root : Bool} {i : U32}
+    {e1 : env.Environment} {c1 : synthetic.Context} {origRoot : nbe.V}
+    {aOrig aRoot aCur1 vOne : CVal}
+    {s1 : (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine) ⊕
+      (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool × U32 ×
+        env.Environment × synthetic.Context)}
+    (hqsLeg : AllReplies (LegalReply cl own) qs)
+    (hinv : Inv W G Δ en)
+    (hClsAdd : W.ClassIs add .Definition) (hOpAdd : W.natOp add = some .Add)
+    (hAuthAdd : W.authorized add)
+    (hOneR : ReadsVal (EngineRd en) one vOne) (hOneBel : vOne.Below en.d.val)
+    (hOneAllow : (G.handles.val one).Allows Δ)
+    (hOneNat : Evidence W G.locals (G.handles.val one) (.asNat vOne 1))
+    (hOrigR : ReadsVal (EngineRd en) origRoot aOrig) (hOrigBel : aOrig.Below en.d.val)
+    (hOrigAllow : (G.handles.val origRoot).Allows Δ)
+    (hRootNeu : ∃ sl hd sp, en.s.vals.val[root.val]? = some sl ∧ sl.val = .Neutral hd sp)
+    (hRootR : ReadsVal (EngineRd en) root aRoot) (hRootBel : aRoot.Below en.d.val)
+    (hRootAllow : (G.handles.val root).Allows Δ)
+    (hChain : PendingChain W G en add one vOne origRoot aOrig root aRoot pending.val.reverse)
+    (hp01 : EnginePost W G Δ en self1 G1) (hCur1R : ReadsVal (EngineRd self1) cur1 aCur1)
+    (hScRC1 : ScopedBy aRoot.Below aCur1)
+    (hURC1 : UsableBy (G.handles.val root) (G1.handles.val cur1))
+    (hWhnfRC1 : Evidence W G1.locals (G.handles.val root) (.whnf aRoot aCur1))
+    (hs1 : (IncLoopT.found (en, root, add, one, cur, pending, stamp_root, i, e1, c1)
+      (self1, cur1)).evalWith cc
+      (IncLoopT.found (en, root, add, one, cur, pending, stamp_root, i, e1, c1) (self1, cur1)).entry
+        qs = ok (s1, qs1)) :
+    AllReplies (LegalReply cl own) qs1 ∧
+      IncDone W G Δ en add one vOne origRoot aOrig i e1 c1 s1 := by
+  unfold IncLoopT.found at hs1
+  dsimp only at hs1
+  obtain ⟨⟨s2, cur2⟩, hs2, hs1'⟩ := bind_lift_ok hs1
+  obtain ⟨rfl, hp12⟩ := inc_stamp hRootNeu hRootR hp01 hCur1R hScRC1 hURC1 hWhnfRC1 hs2
+  have hp02 := hp01.trans hp12
+  have hNatRes : NatReservedOK W := hinv.world.authorizedNatReserved add hAuthAdd
+  obtain ⟨⟨r0, self2⟩, qNat, hnat, hs1''⟩ := bind_call_ok hs1'
+  have hqNat : AllReplies (LegalReply cl own) qNat := by
+    obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hnat; exact allReplies_suffix hqsLeg
+  obtain ⟨G2, hp23, hnatPost⟩ := hNatFromWhnf qs hqsLeg hp12.inv hNatRes (hCur1R.mono hp12.ext)
+    (hScRC1 _ (hp02.sameD.symm ▸ hRootBel)) (hURC1 Δ hRootAllow) (atCursor_of hnat)
+  have hp03 := hp02.trans hp23
+  obtain ⟨s3, qs3, hs3, hs1'''⟩ := MBody.evalWith_bind_ok hs1''
+  cases r0 with
+  | Err err =>
+    obtain ⟨hs3', hqs3Eq⟩ := MBody.evalWith_lift_ok hs3
+    cases Result.ok_injective hs3'
+    obtain ⟨hs1'''', hqs1Eq⟩ := MBody.evalWith_lift_ok hs1'''
+    cases Result.ok_injective hs1''''
+    exact ⟨by rw [hqs1Eq, hqs3Eq]; exact hqNat, Or.inl ⟨_, _, rfl, G2, hp03, hnatPost⟩⟩
+  | Ok opt =>
+    cases opt with
+    | some number =>
+      obtain ⟨hs3', hqs3Eq⟩ := MBody.evalWith_lift_ok hs3
+      obtain ⟨⟨bu, self3, _⟩, hfin, hs3'⟩ := bind_eq_ok hs3'
+      cases Result.ok_injective hs3'
+      obtain ⟨hs1'''', hqs1Eq⟩ := MBody.evalWith_lift_ok hs1'''
+      cases Result.ok_injective hs1''''
+      exact ⟨by rw [hqs1Eq, hqs3Eq]; exact hqNat, Or.inl ⟨_, _, rfl,
+        inc_finish hClsAdd hOpAdd hAuthAdd hOneR hOneNat hOrigR hRootR hChain hp03
+          (hp12.trans hp23) hURC1 hWhnfRC1 hnatPost hfin⟩⟩
+    | none =>
+      obtain ⟨⟨oPop, pending1⟩, hpop, hs3⟩ := bind_lift_ok hs3
+      unfold alloc.vec.Vec.pop at hpop
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpop)
+      dsimp only at hs3
+      cases hrev : pending.val.reverse with
+      | nil =>
+        have hnil : pending.val = [] := List.reverse_eq_nil_iff.mp hrev
+        have hlast : pending.val.getLast? = none := by simp [hnil]
+        rw [hlast] at hs3
+        obtain ⟨hs3', hqs3Eq⟩ := MBody.evalWith_lift_ok hs3
+        cases Result.ok_injective hs3'
+        obtain ⟨hs1'''', hqs1Eq⟩ := MBody.evalWith_lift_ok hs1'''
+        cases Result.ok_injective hs1''''
+        exact ⟨by rw [hqs1Eq, hqs3Eq]; exact hqNat, Or.inl ⟨_, _, rfl, G2, hp03, trivial⟩⟩
+      | cons pPop restP =>
+        have hpVal : pending.val = restP.reverse ++ [pPop] := by
+          have := congrArg List.reverse hrev
+          simpa [List.reverse_cons] using this
+        have hlast : pending.val.getLast? = some pPop := by rw [hpVal, List.getLast?_concat]
+        have hp1Rev : (alloc.vec.Vec.from (pending.val.take (pending.val.length - 1))
+            (by have := pending.property; simp; omega)).val.reverse = restP := by
+          simp [hpVal]
+        rw [hlast] at hs3
+        rcases pPop with ⟨operand, application⟩
+        obtain ⟨aOp, ls, sp, us, slApp, hOpNeu, hOpR, hgetApp, hslApp, hls, hsp, hAppR, huOpApp,
+          hscOpApp, hevOpApp, hRest, hsvApp, hSpR, hSpAllow, hSpBel⟩ :=
+          inc_pop_prep hOneR hOneBel hOneAllow hRootR hRootBel hRootAllow hChain hp03 hrev
+        obtain ⟨vw2, hvw2, hs3⟩ := bind_lift_ok hs3
+        obtain ⟨v3, hv3, hs3⟩ := bind_lift_ok hs3
+        obtain ⟨_, _, _, hsv3⟩ := view_val_spec hvw2 hv3
+        have hv3Eq : v3 = .Neutral (.Const add ls .Definition) sp := by
+          rw [hsv3] at hsvApp; exact Option.some.inj hsvApp
+        subst hv3Eq
+        obtain ⟨⟨r1, self3⟩, qUnf, hunf, hs3⟩ := bind_call_ok hs3
+        have hqUnf : AllReplies (LegalReply cl own) qUnf := by
+          obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hunf; exact allReplies_suffix hqNat
+        obtain ⟨G3, hp34, hunfPost⟩ := hUnfoldBody qNat hqNat hp23.inv hls hSpR hsp hSpBel hSpAllow (atCursor_of hunf)
+        have hp04 := hp03.trans hp34
+        cases r1 with
+        | Err err =>
+          obtain ⟨hs3', hqs3Eq⟩ := MBody.evalWith_lift_ok hs3
+          cases Result.ok_injective hs3'
+          obtain ⟨hs1'''', hqs1Eq⟩ := MBody.evalWith_lift_ok hs1'''
+          cases Result.ok_injective hs1''''
+          exact ⟨by rw [hqs1Eq, hqs3Eq]; exact hqUnf, Or.inl ⟨_, _, rfl, G3, hp04, hunfPost⟩⟩
+        | Ok val1 =>
+          obtain ⟨hs3', hqs3Eq⟩ := MBody.evalWith_lift_ok hs3
+          obtain ⟨i1, hi1, hs3'⟩ := bind_eq_ok hs3'
+          simp only [lift, bind_ok] at hs3'
+          obtain ⟨⟨s4, back4⟩, hidx4, hs3'⟩ := bind_eq_ok hs3'
+          cases Result.ok_injective hs3'
+          obtain ⟨hs1'''', hqs1Eq⟩ := MBody.evalWith_lift_ok hs1'''
+          cases Result.ok_injective hs1''''
+          have hqRec : AllReplies (LegalReply cl own) qs1 := by
+            rw [hqs1Eq, hqs3Eq]; exact hqUnf
+          obtain ⟨hgetApp4, rfl⟩ := vec_index_mut_u32_ok hidx4
+          exact ⟨hqRec, Or.inr ⟨_, operand, _, _, true, rfl,
+            inc_after_unfold hOrigR hOrigBel hOrigAllow hp03 hOpNeu hOpR hgetApp hslApp hsp hAppR
+              huOpApp hscOpApp hevOpApp hRest hp1Rev hp34 (fun _ h => by subst h; exact hunfPost)
+              (fun h => by subst h; rw [nbe_stuck_eq] at hi1; exact (Result.ok_injective hi1).symm)
+              (fun _ h => by subst h; exact (Result.ok_injective hi1).symm) hgetApp4⟩⟩
+
 /-- `increment_operand_loop_step` over the twin's pure member. -/
 theorem increment_operand_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -1906,574 +2525,40 @@ theorem increment_operand_loop_stepP {W : World} {cl : PureClosures} {own : Opti
     hCurR hCurBel hCurAllow hScRC hURC hWhnfRC hChain h0
   obtain ⟨rest, hcall⟩ := of_atCursor h0
   dsimp only [incrementOperandLoopMember] at hcall
-  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.increment_operand_loop.member.eq_body] at hcall
+  rw [IncLoopT.split] at hcall
   dsimp only at hcall
   obtain ⟨vw, hvw, hcall⟩ := bind_lift_ok hcall
   obtain ⟨v1, hv1, hcall⟩ := bind_lift_ok hcall
   obtain ⟨slCur, hgetCur, hslCurVal, hsvCur⟩ := view_val_spec hvw hv1
   obtain ⟨s, qs, hs, hcall_s⟩ := MBody.evalWith_bind_ok hcall
-  have hsCase :
-      AllReplies (LegalReply cl own) qs ∧
-      ((∃ self1 cur1 G1 aCur1, s = .inl (self1, cur1) ∧
-        EnginePost W G Δ en self1 G1 ∧
-        ReadsVal (EngineRd self1) cur1 aCur1 ∧
-        ScopedBy aRoot.Below aCur1 ∧
-        UsableBy (G.handles.val root) (G1.handles.val cur1) ∧
-        Evidence W G1.locals (G.handles.val root) (.whnf aRoot aCur1)) ∨
-      (∃ t, s = .inr (.inl t) ∧
-        ∃ G1 aRoot1 aCur1,
-          let (en1, root1, add1, one1, cur1, pending1, _sr, _i, _e, _c) := t
-          add1 = add ∧ one1 = one ∧
-          EnginePost W G Δ en en1 G1 ∧
-          (∃ sl hd sp, en1.s.vals.val[root1.val]? = some sl ∧ sl.val = .Neutral hd sp) ∧
-          ReadsVal (EngineRd en1) root1 aRoot1 ∧ aRoot1.Below en1.d.val ∧ (G1.handles.val root1).Allows Δ ∧
-          ReadsVal (EngineRd en1) cur1 aCur1 ∧ aCur1.Below en1.d.val ∧ (G1.handles.val cur1).Allows Δ ∧
-          ScopedBy aRoot1.Below aCur1 ∧ UsableBy (G1.handles.val root1) (G1.handles.val cur1) ∧
-          Evidence W G1.locals (G1.handles.val root1) (.whnf aRoot1 aCur1) ∧
-          PendingChain W G1 en1 add one vOne origRoot aOrig root1 aRoot1 pending1.val.reverse) ∨
-      (∃ err self1 G1, s = .inr (.inr (.Err err, self1)) ∧
-        EnginePost W G Δ en self1 G1 ∧ FailureIn W G1 Δ self1 err)) := by
-    cases v1 with
-    | Neutral head sp =>
-      obtain ⟨idxCur, hidxCur, hs⟩ := bind_lift_ok hs
-      have hidxCurEq : idxCur = UScalar.cast .Usize cur := (Result.ok_injective hidxCur).symm
-      subst hidxCurEq
-      obtain ⟨slot, hslot, hs⟩ := bind_lift_ok hs
-      have hslotEq : slot = slCur := by
-        have hg := vec_index_usize_eq hslot
-        rw [cast_u32_usize_val, hgetCur] at hg
-        exact (Option.some.inj hg).symm
-      subst hslotEq
-      obtain ⟨s1, qs1, hs1, hs_s1⟩ := MBody.evalWith_bind_ok hs
-      by_cases hwh : (slot.whnf_or_domain != nbe.NONE) = true
-      · rw [evalWith_dite_pos (p := ((slot.whnf_or_domain != nbe.NONE) = true)) hwh] at hs1
-        obtain ⟨hs1', hqs1Eq⟩ := MBody.evalWith_lift_ok hs1
-        cases Result.ok_injective hs1'
-        obtain ⟨hs', hqsEq⟩ := MBody.evalWith_lift_ok hs_s1
-        cases Result.ok_injective hs'
-        have hne : slot.whnf_or_domain ≠ nbe.NONE := by simpa [bne_iff_ne] using hwh
-        have hmemoEq : slot.whnfMemo = slot.whnf_or_domain := by
-          simp [nbe.Slot.whnfMemo, hslCurVal]
-        obtain ⟨a0, b0, ha0, hb0, hsc0, hu0, hev0⟩ :=
-          hinv.cache.whnf cur slot hgetCur (hmemoEq.symm ▸ hne)
-        rw [hmemoEq] at hb0 hu0
-        have haEq : a0 = aCur := Reads.functional ha0 hCurR
-        subst haEq
-        have hevCom : Evidence W G.locals (G.handles.val root) (.whnf aRoot b0) :=
-          hWhnfRC.whnf_trans (fun Δ' hL hO => hev0 Δ' hL (hURC Δ' hO))
-        exact ⟨by rw [hqsEq, hqs1Eq]; exact hleg,
-          .inl ⟨en, slot.whnf_or_domain, G, b0, rfl, EnginePost.refl hinv, hb0,
-            fun k hk => hsc0 k (hScRC k hk), hu0.trans hURC, hevCom⟩⟩
-      · rw [evalWith_dite_neg (p := ((slot.whnf_or_domain != nbe.NONE) = true)) hwh] at hs1
-        obtain ⟨s2, qs2, hs2, hs1_s2⟩ := MBody.evalWith_bind_ok hs1
-        obtain ⟨hs2', hqs2Eq⟩ := MBody.evalWith_lift_ok hs2
-        have hs2Case : s2 = .inl () ∨
-            (∃ t, s2 = .inr t ∧
-              ∃ aRoot1 aCur1,
-                let (en1, root1, add1, one1, cur1, pending1, _sr, _i, _e, _c) := t
-                en1 = en ∧ add1 = add ∧ one1 = one ∧
-                (∃ sl hd sp, en.s.vals.val[root1.val]? = some sl ∧ sl.val = .Neutral hd sp) ∧
-                ReadsVal (EngineRd en) root1 aRoot1 ∧ aRoot1.Below en.d.val ∧ (G.handles.val root1).Allows Δ ∧
-                ReadsVal (EngineRd en) cur1 aCur1 ∧ aCur1.Below en.d.val ∧ (G.handles.val cur1).Allows Δ ∧
-                ScopedBy aRoot1.Below aCur1 ∧ UsableBy (G.handles.val root1) (G.handles.val cur1) ∧
-                Evidence W G.locals (G.handles.val root1) (.whnf aRoot1 aCur1) ∧
-                PendingChain W G en add one vOne origRoot aOrig root1 aRoot1 pending1.val.reverse) := by
-          by_cases hred : slot.red = nbe.NONE
-          · simp only [hred, ↓reduceIte] at hs2'
-            obtain ⟨b, hb, hs2'⟩ := bind_eq_ok hs2'
-            obtain ⟨s3, hs3, hs2'⟩ := bind_eq_ok hs2'
-            have hs3Case : s3 = .inl () ∨
-                (∃ t, s3 = .inr t ∧
-                  ∃ aRoot1 aCur1,
-                    let (en1, root1, add1, one1, cur1, pending1, _sr, _i, _e, _c) := t
-                    en1 = en ∧ add1 = add ∧ one1 = one ∧
-                    (∃ sl hd sp, en.s.vals.val[root1.val]? = some sl ∧ sl.val = .Neutral hd sp) ∧
-                    ReadsVal (EngineRd en) root1 aRoot1 ∧ aRoot1.Below en.d.val ∧ (G.handles.val root1).Allows Δ ∧
-                    ReadsVal (EngineRd en) cur1 aCur1 ∧ aCur1.Below en.d.val ∧ (G.handles.val cur1).Allows Δ ∧
-                    ScopedBy aRoot1.Below aCur1 ∧ UsableBy (G.handles.val root1) (G.handles.val cur1) ∧
-                    Evidence W G.locals (G.handles.val root1) (.whnf aRoot1 aCur1) ∧
-                    PendingChain W G en add one vOne origRoot aOrig root1 aRoot1 pending1.val.reverse) := by
-              cases b with
-              | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte] at hs3
-                cases Result.ok_injective hs3; exact .inl rfl
-              | true =>
-                simp only [↓reduceIte] at hs3
-                have hHeadAdd : ∃ ls, head = .Const add ls .Definition := by
-                  cases head with
-                  | Const n ls c0 =>
-                    cases c0 with
-                    | Definition =>
-                      dsimp only at hb
-                      split at hb
-                      · rename_i heqn; subst heqn; exact ⟨ls, rfl⟩
-                      · cases Result.ok_injective hb
-                    | _ => cases Result.ok_injective hb
-                  | _ => cases Result.ok_injective hb
-                obtain ⟨ls, rfl⟩ := hHeadAdd
-                obtain ⟨vw2, hvw2, hs3⟩ := bind_eq_ok hs3
-                simp only [hvw2, bind_ok] at hs3
-                obtain ⟨i2, hi2, hs3⟩ := bind_eq_ok hs3
-                obtain ⟨s4, hs4, hs3⟩ := bind_eq_ok hs3
-                have hs4Case : s4 = .inl () ∨
-                    (∃ t, s4 = .inr t ∧
-                      ∃ aRoot1 aCur1,
-                        let (en1, root1, add1, one1, cur1, pending1, _sr, _i, _e, _c) := t
-                        en1 = en ∧ add1 = add ∧ one1 = one ∧
-                        (∃ sl hd sp, en.s.vals.val[root1.val]? = some sl ∧ sl.val = .Neutral hd sp) ∧
-                        ReadsVal (EngineRd en) root1 aRoot1 ∧ aRoot1.Below en.d.val ∧ (G.handles.val root1).Allows Δ ∧
-                        ReadsVal (EngineRd en) cur1 aCur1 ∧ aCur1.Below en.d.val ∧ (G.handles.val cur1).Allows Δ ∧
-                        ScopedBy aRoot1.Below aCur1 ∧ UsableBy (G.handles.val root1) (G.handles.val cur1) ∧
-                        Evidence W G.locals (G.handles.val root1) (.whnf aRoot1 aCur1) ∧
-                        PendingChain W G en add one vOne origRoot aOrig root1 aRoot1 pending1.val.reverse) := by
-                  by_cases hlen2 : i2 = 2#u32
-                  · simp only [hlen2, ↓reduceIte] at hs4
-                    obtain ⟨argsSl, hargsSl, hs4⟩ := bind_eq_ok hs4
-                    obtain ⟨a0, ha0, hs4⟩ := bind_eq_ok hs4
-                    obtain ⟨a1, ha1, hs4⟩ := bind_eq_ok hs4
-                    obtain ⟨b1, hb1, hs4⟩ := bind_eq_ok hs4
-                    obtain ⟨s5, hs5, hs4⟩ := bind_eq_ok hs4
-                    have hs5Case : s5 = .inl () ∨
-                        (∃ t, s5 = .inr t ∧
-                          ∃ aRoot1 aCur1,
-                            let (en1, root1, add1, one1, cur1, pending1, _sr, _i, _e, _c) := t
-                            en1 = en ∧ add1 = add ∧ one1 = one ∧
-                            (∃ sl hd sp, en.s.vals.val[root1.val]? = some sl ∧ sl.val = .Neutral hd sp) ∧
-                            ReadsVal (EngineRd en) root1 aRoot1 ∧ aRoot1.Below en.d.val ∧ (G.handles.val root1).Allows Δ ∧
-                            ReadsVal (EngineRd en) cur1 aCur1 ∧ aCur1.Below en.d.val ∧ (G.handles.val cur1).Allows Δ ∧
-                            ScopedBy aRoot1.Below aCur1 ∧ UsableBy (G.handles.val root1) (G.handles.val cur1) ∧
-                            Evidence W G.locals (G.handles.val root1) (.whnf aRoot1 aCur1) ∧
-                            PendingChain W G en add one vOne origRoot aOrig root1 aRoot1 pending1.val.reverse) := by
-                      cases b1 with
-                      | false =>
-                        simp only [Bool.false_eq_true, ↓reduceIte] at hs5
-                        cases Result.ok_injective hs5; exact .inl rfl
-                      | true =>
-                        simp only [↓reduceIte] at hs5
-                        have ha1Eq : a1 = one := v_eq_true hb1
-                        subst a1
-                        obtain ⟨v3, hv3, hs5⟩ := bind_eq_ok hs5
-                        obtain ⟨b2, hb2, hs5⟩ := bind_eq_ok hs5
-                        cases b2 with
-                        | false =>
-                          simp only [Bool.false_eq_true, ↓reduceIte] at hs5
-                          cases Result.ok_injective hs5; exact .inl rfl
-                        | true =>
-                          simp only [↓reduceIte] at hs5
-                          obtain ⟨pending1, hpush, hs5⟩ := bind_eq_ok hs5
-                          simp only [lift, bind_ok] at hs5
-                          obtain ⟨s6, hs6, hs5⟩ := bind_eq_ok hs5
-                          cases Result.ok_injective hs5
-                          -- Extract neutral structure of `a0` and spine `[a0, one]` of `cur`
-                          obtain ⟨slA0, hgetA0, hslA0Val, _⟩ := view_val_spec hvw2 hv3
-                          have hA0Neu : ∃ hd0 sp0, slA0.val = .Neutral hd0 sp0 := by
-                            cases hv3c : v3 with
-                            | Neutral hd0 sp0 => exact ⟨hd0, sp0, hslA0Val.trans hv3c⟩
-                            | _ => rw [hv3c] at hb2; cases Result.ok_injective hb2
-                          obtain ⟨hd0, sp0, hslA0Neu⟩ := hA0Neu
-                          cases hCurR with
-                          | neutral hv hh hspR =>
-                            rw [hsvCur] at hv; cases hv
-                            cases hh with
-                            | const hlsR =>
-                              obtain ⟨vs, hspH, hfor⟩ := SpineHandles.of_reads hspR
-                              have hvsLen : vs.length = 2 := by
-                                have := view_spine_len_spec hvw2 hspH hi2
-                                rw [hlen2] at this; exact this.symm
-                              obtain ⟨x0, x1, hvsEq⟩ := list_len_two_elim hvsLen
-                              subst hvsEq
-                              have hslArgsEq : argsSl.val = [x0, x1] := view_args_spec hvw2 hspH hargsSl
-                              have hx0 : a0 = x0 := slice_index_0_2 hslArgsEq ha0
-                              have hx1 : x1 = one := (slice_index_1_2 hslArgsEq ha1).symm
-                              subst hx0; subst x1
-                              cases hfor with
-                              | cons hA0R hfor1 =>
-                                cases hfor1 with
-                                | cons hOneR' hfor2 =>
-                                  cases hfor2 with
-                                  | nil =>
-                                    rename_i va0 vOne'
-                                    have hvOneEq : vOne' = vOne := Reads.functional hOneR' hOneR
-                                    subst vOne'
-                                    have hA0Bel : va0.Below en.d.val :=
-                                      (CVal.Below.neutral_inv hCurBel).2 va0 (by simp)
-                                    have hA0Allow : (G.handles.val a0).Allows Δ :=
-                                      (hinv.neuOrigin cur (.Const add ls .Definition) sp [a0, one]
-                                        hsvCur hspH).2 a0 (by simp) Δ hCurAllow
-                                    have hRevEq : pending1.val.reverse = (root, cur) :: pending.val.reverse := by
-                                      rw [vec_push_eq hpush, List.reverse_append]; rfl
-                                    have hCurR' : ReadsVal (EngineRd en) cur
-                                        (.neutral (.const add _ .Definition) [va0, vOne]) :=
-                                      .neutral hsvCur (.const hlsR) hspR
-                                    have hChain' : PendingChain W G en add one vOne origRoot aOrig a0 va0
-                                        pending1.val.reverse := by
-                                      rw [hRevEq]
-                                      exact .cons hRootNeu hRootR ⟨slot, hgetCur, hslCurVal⟩
-                                        hlsR hspH hCurR' hURC hScRC hWhnfRC hChain
-                                    exact .inr ⟨_, rfl, va0, va0, rfl, rfl, rfl,
-                                      ⟨slA0, hd0, sp0, hgetA0, hslA0Neu⟩, hA0R, hA0Bel, hA0Allow,
-                                      hA0R, hA0Bel, hA0Allow, fun _ hk => hk, fun _ h => h,
-                                      fun _ _ _ => .whnfRefl, hChain'⟩
-                          | lam hv _ => rw [hsvCur] at hv; cases hv
-                          | pi hv _ => rw [hsvCur] at hv; cases hv
-                          | lamType hv _ _ => rw [hsvCur] at hv; cases hv
-                          | sort hv _ => rw [hsvCur] at hv; cases hv
-                          | nat hv => rw [hsvCur] at hv; cases hv
-                          | str hv => rw [hsvCur] at hv; cases hv
-                          | unused hv => rw [hsvCur] at hv; cases hv
-                    rcases hs5Case with rfl | ⟨t, rfl, ht⟩
-                    · cases Result.ok_injective hs4; exact .inl rfl
-                    · cases Result.ok_injective hs4; exact .inr ⟨t, rfl, ht⟩
-                  · simp only [hlen2, ↓reduceIte] at hs4
-                    cases Result.ok_injective hs4; exact .inl rfl
-                rcases hs4Case with rfl | ⟨t, rfl, ht⟩
-                · cases Result.ok_injective hs3; exact .inl rfl
-                · cases Result.ok_injective hs3; exact .inr ⟨t, rfl, ht⟩
-            rcases hs3Case with rfl | ⟨t, rfl, ht⟩
-            · cases Result.ok_injective hs2'; exact .inl rfl
-            · cases Result.ok_injective hs2'; exact .inr ⟨t, rfl, ht⟩
-          · simp only [hred, ↓reduceIte] at hs2'
-            cases Result.ok_injective hs2'; exact .inl rfl
-        rcases hs2Case with rfl | ⟨t, rfl, aRoot1, aCur1, ht⟩
-        · obtain ⟨⟨r0, self1⟩, qSt, hstep, hs1_r0⟩ := bind_call_ok hs1_s2
-          have hqSt : AllReplies (LegalReply cl own) qSt := by
-            obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hstep; exact allReplies_suffix (hqs2Eq ▸ hleg)
-          obtain ⟨G1, hp1, hstepPost⟩ := hStep qs2 (hqs2Eq ▸ hleg) hinv hCurR hCurBel hCurAllow (atCursor_of hstep)
-          cases r0 with
-          | Err err =>
-            obtain ⟨hs1', hqs1Eq⟩ := MBody.evalWith_lift_ok hs1_r0
-            cases Result.ok_injective hs1'
-            obtain ⟨hs', hqsEq⟩ := MBody.evalWith_lift_ok hs_s1
-            cases Result.ok_injective hs'
-            exact ⟨by rw [hqsEq, hqs1Eq]; exact hqSt,
-              .inr (.inr ⟨err, self1, G1, rfl, hp1, by receipt⟩)⟩
-          | Ok opt =>
-            cases opt with
-            | none =>
-              obtain ⟨hs1', hqs1Eq⟩ := MBody.evalWith_lift_ok hs1_r0
-              cases Result.ok_injective hs1'
-              obtain ⟨hs', hqsEq⟩ := MBody.evalWith_lift_ok hs_s1
-              cases Result.ok_injective hs'
-              exact ⟨by rw [hqsEq, hqs1Eq]; exact hqSt,
-                .inl ⟨self1, cur, G1, aCur, rfl, hp1, hCurR.mono hp1.ext, hScRC,
-                  by rw [hp1.ghost.valOrigin hCurR]; exact hURC,
-                  Evidence.mono_locals hp1.ghost.locals hWhnfRC⟩⟩
-            | some next =>
-              obtain ⟨hs1', hqs1Eq⟩ := MBody.evalWith_lift_ok hs1_r0
-              cases Result.ok_injective hs1'
-              obtain ⟨hs', hqsEq⟩ := MBody.evalWith_lift_ok hs_s1
-              cases Result.ok_injective hs'
-              obtain ⟨aNext, hNextR, hNextSc, hNextU, hNextEv⟩ := hstepPost
-              have hRootO1 : G1.handles.val root = G.handles.val root := hp1.ghost.valOrigin hRootR
-              have hWhnfRN : Evidence W G1.locals (G1.handles.val root) (.whnf aRoot aNext) := by
-                rw [hRootO1]
-                exact (Evidence.mono_locals hp1.ghost.locals hWhnfRC).whnf_trans
-                  (fun Δ' hL hO => .whnfStep (hNextEv Δ' hL (hURC Δ' hO)) .whnfRefl)
-              have hNextAllow : (G1.handles.val next).Allows Δ := hNextU Δ hCurAllow
-              exact ⟨by rw [hqsEq, hqs1Eq]; exact hqSt,
-                .inr (.inl ⟨_, rfl, G1, aRoot, aNext, rfl, rfl, hp1,
-                  by
-                    obtain ⟨sl0, hd0, sp0, hg0, hv0⟩ := hRootNeu
-                    obtain ⟨sl1, hg1, hv1'⟩ := neutral_slot_of_val (hp1.ext.vals root (.Neutral hd0 sp0) (by simp [Rd.slotVal, hg0, hv0]))
-                    exact ⟨sl1, hd0, sp0, hg1, hv1'⟩,
-                  hRootR.mono hp1.ext, hp1.sameD.symm ▸ hRootBel, hRootO1 ▸ hRootAllow,
-                  hNextR, hNextSc _ (hp1.sameD.symm ▸ hCurBel), hNextAllow,
-                  fun k hk => hNextSc k (hScRC k hk),
-                  hRootO1 ▸ (hNextU.trans hURC), hWhnfRN, hChain.mono hp1.ext hp1.ghost⟩)⟩
-        · obtain ⟨hs1', hqs1Eq⟩ := MBody.evalWith_lift_ok hs1_s2
-          cases Result.ok_injective hs1'
-          obtain ⟨hs', hqsEq⟩ := MBody.evalWith_lift_ok hs_s1
-          cases Result.ok_injective hs'
-          rcases t with ⟨en1, root1, add1, one1, cur1, pending1, sr1, i1', e1', c1'⟩
-          obtain ⟨rfl, rfl, rfl, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11⟩ := ht
-          exact ⟨by rw [hqsEq, hqs1Eq, hqs2Eq]; exact hleg,
-            .inr (.inl ⟨_, rfl, G, aRoot1, aCur1, rfl, rfl, EnginePost.refl hinv,
-              h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11⟩)⟩
-    | _ =>
-      obtain ⟨hs', hqsEq⟩ := MBody.evalWith_lift_ok hs
-      cases Result.ok_injective hs'
-      exact ⟨hqsEq ▸ hleg, .inl ⟨en, cur, G, aCur, rfl, EnginePost.refl hinv, hCurR, hScRC, hURC, hWhnfRC⟩⟩
-  obtain ⟨hqsLeg, hsCase⟩ := hsCase
+  obtain ⟨hqsLeg, hsCase⟩ := inc_scanP hpre hStep hleg hinv hOneR hRootNeu hRootR hRootBel
+    hRootAllow hCurR hCurBel hCurAllow hScRC hURC hWhnfRC hChain hgetCur hslCurVal hsvCur hs
   obtain ⟨s1, qs1, hs1, hcall_s1⟩ := MBody.evalWith_bind_ok hcall_s
-  rcases hsCase with ⟨self1, cur1, G1, aCur1, rfl, hp01, hCur1R, hScRC1, hURC1, hWhnfRC1⟩ |
-      ⟨t, rfl, G1, aRoot1, aCur1, ht⟩ | ⟨err, self1, G1, rfl, hp01, hf01⟩
-  · obtain ⟨⟨s2, cur2⟩, hs2, hs1'⟩ := bind_lift_ok hs1
-    have hStamp : cur2 = cur1 ∧ EnginePost W G1 Δ self1 { self1 with s := s2 } G1 := by
-      cases stamp_root with
-      | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte] at hs2
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hs2)
-        exact ⟨rfl, EnginePost.refl hp01.inv⟩
-      | true =>
-        simp only [↓reduceIte] at hs2
-        simp only [lift, bind_ok] at hs2
-        obtain ⟨⟨s3, back⟩, hidx, hs2⟩ := bind_eq_ok hs2
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hs2)
-        obtain ⟨hgetR1, rfl⟩ := vec_index_mut_u32_ok hidx
-        obtain ⟨sl0, hd0, sp0, hg0, hv0⟩ := hRootNeu
-        have hsvR1 := hp01.ext.vals root (.Neutral hd0 sp0) (by simp [Rd.slotVal, hg0, hv0])
-        have hsl3Val : s3.val = .Neutral hd0 sp0 := by
-          simp only [Rd.slotVal, hgetR1, Option.map_some, Option.some.injEq] at hsvR1
-          exact hsvR1
-        have hRootO1 : G1.handles.val root = G.handles.val root := hp01.ghost.valOrigin hRootR
-        refine ⟨rfl, Inv.setWhnf hp01.inv hgetR1 hsl3Val (hRootR.mono hp01.ext) hCur1R hScRC1
-          (hRootO1 ▸ hURC1) (hRootO1 ▸ hWhnfRC1)⟩
-    obtain ⟨hcur2Eq, hp12⟩ := hStamp
-    rw [hcur2Eq] at hs1'
-    have hp02 := hp01.trans hp12
-    have hNatRes : NatReservedOK W := hinv.world.authorizedNatReserved add hAuthAdd
-    obtain ⟨⟨r0, self2⟩, qNat, hnat, hs1''⟩ := bind_call_ok hs1'
-    have hqNat : AllReplies (LegalReply cl own) qNat := by
-      obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hnat; exact allReplies_suffix hqsLeg
-    obtain ⟨G2, hp23, hnatPost⟩ := hNatFromWhnf qs hqsLeg hp12.inv hNatRes (hCur1R.mono hp12.ext)
-      (hScRC1 _ (hp02.sameD.symm ▸ hRootBel)) (hURC1 Δ hRootAllow) (atCursor_of hnat)
-    have hp03 := hp02.trans hp23
-    obtain ⟨s3, qs3, hs3, hs1'''⟩ := MBody.evalWith_bind_ok hs1''
-    cases r0 with
-    | Err err =>
-      obtain ⟨hs3', _⟩ := MBody.evalWith_lift_ok hs3
-      cases Result.ok_injective hs3'
-      obtain ⟨hs1'''', _⟩ := MBody.evalWith_lift_ok hs1'''
-      cases Result.ok_injective hs1''''
-      obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall_s1
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-      exact ⟨G2, hp03, (by receipt)⟩
-    | Ok opt =>
-      cases opt with
-      | some number =>
-        obtain ⟨hs3', _⟩ := MBody.evalWith_lift_ok hs3
-        obtain ⟨⟨bu, self3, _⟩, hfin, hs3'⟩ := bind_eq_ok hs3'
-        cases Result.ok_injective hs3'
-        obtain ⟨hs1'''', _⟩ := MBody.evalWith_lift_ok hs1'''
-        cases Result.ok_injective hs1''''
-        obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall_s1
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-        have hRootO3 : G2.handles.val root = G.handles.val root := hp03.ghost.valOrigin hRootR
-        have hRootNat : Evidence W G2.locals (G2.handles.val root) (.asNat aRoot number.val) := by
-          rw [hRootO3]
-          exact (Evidence.mono_locals (hp12.trans hp23).ghost.locals hWhnfRC1).asNat_of_whnf
-            (fun Δ' hL hO => hnatPost Δ' hL (hURC1 Δ' hO))
-        have hOneO3 : G2.handles.val one = G.handles.val one := hp03.ghost.valOrigin hOneR
-        have hOrigO3 : G2.handles.val origRoot = G.handles.val origRoot :=
-          hp03.ghost.valOrigin (pendingChain_origRoot_reads hChain hRootR)
-        obtain ⟨G3, hp34, hFinEv⟩ := finish_increment_pending_spec hClsAdd hOpAdd hAuthAdd
-          hp23.inv (hOneR.mono hp03.ext)
-          (hOneO3 ▸ Evidence.mono_locals hp03.ghost.locals hOneNat)
-          (hRootR.mono hp03.ext) hRootNat (hChain.mono hp03.ext hp03.ghost) hfin
-        refine ⟨G3, hp03.trans hp34, fun Δ' hL hO => hFinEv Δ' hL ?_⟩
-        rw [hOrigO3]
-        exact origin_join_refines_left _ _ Δ' hO
-      | none =>
-        obtain ⟨⟨oPop, pending1⟩, hpop, hs3⟩ := bind_lift_ok hs3
-        unfold alloc.vec.Vec.pop at hpop
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpop)
-        dsimp only at hs3
-        cases hrev : pending.val.reverse with
-        | nil =>
-          have hnil : pending.val = [] := List.reverse_eq_nil_iff.mp hrev
-          have hlast : pending.val.getLast? = none := by simp [hnil]
-          rw [hlast] at hs3
-          obtain ⟨hs3', _⟩ := MBody.evalWith_lift_ok hs3
-          cases Result.ok_injective hs3'
-          obtain ⟨hs1'''', _⟩ := MBody.evalWith_lift_ok hs1'''
-          cases Result.ok_injective hs1''''
-          obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall_s1
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-          exact ⟨G2, hp03, trivial⟩
-        | cons pPop restP =>
-          have hpVal : pending.val = restP.reverse ++ [pPop] := by
-            have := congrArg List.reverse hrev
-            simpa [List.reverse_cons] using this
-          have hlast : pending.val.getLast? = some pPop := by rw [hpVal, List.getLast?_concat]
-          have hp1Rev : (alloc.vec.Vec.from (pending.val.take (pending.val.length - 1))
-              (by have := pending.property; simp; omega)).val.reverse = restP := by
-            simp [hpVal]
-          rw [hlast] at hs3
-          rcases pPop with ⟨operand, application⟩
-          have hChain3 := hChain.mono hp03.ext hp03.ghost
-          rw [hrev] at hChain3
-          cases hChain3 with
-          | @cons _ _ _ aOp _ ls sp us _ hOpNeu hOpR hAppNeu hls hsp hAppR huOpApp hscOpApp hevOpApp hRest =>
-            obtain ⟨vw2, hvw2, hs3⟩ := bind_lift_ok hs3
-            obtain ⟨v3, hv3, hs3⟩ := bind_lift_ok hs3
-            obtain ⟨_, _, _, hsv3⟩ := view_val_spec hvw2 hv3
-            obtain ⟨slApp, hgetApp, hslApp⟩ := hAppNeu
-            have hv3Eq : v3 = .Neutral (.Const add ls .Definition) sp := by
-              have h1 : (EngineRd self2).slotVal application = some (.Neutral (.Const add ls .Definition) sp) := by
-                simp [Rd.slotVal, hgetApp, hslApp]
-              rw [hsv3] at h1; exact Option.some.inj h1
-            subst hv3Eq
-            -- Derive `aOp.Below`, `(G2.handles.val operand).Allows Δ`, and spine `Reads` for `application`
-            have hOrigUsOp : UsableBy (G2.handles.val origRoot) (G2.handles.val operand) :=
-              pendingChain_origRoot_usable hp23.inv hRest
-            have hOrigO3 : G2.handles.val origRoot = G.handles.val origRoot :=
-              hp03.ghost.valOrigin (pendingChain_origRoot_reads hChain hRootR)
-            have hOpAllow : (G2.handles.val operand).Allows Δ := hOrigUsOp Δ (hOrigO3 ▸ hOrigAllow)
-            have hAppAllow : (G2.handles.val application).Allows Δ := huOpApp Δ hOpAllow
-            -- Extract spine `Reads` for `sp` from `hAppR`
-            have hSpR : Reads (EngineRd self2) .spine sp [aRoot, vOne] := by
-              cases hAppR with
-              | neutral hv0 _ hsp0 =>
-                have h1 : (EngineRd self2).slotVal application = some (.Neutral (.Const add ls .Definition) sp) := by
-                  simp [Rd.slotVal, hgetApp, hslApp]
-                rw [hv0] at h1; cases h1; exact hsp0
-            have hSpAllow : ∀ u ∈ [root, one], (G2.handles.val u).Allows Δ := fun u hu => by
-              simp only [List.mem_cons, List.not_mem_nil, or_false] at hu
-              rcases hu with rfl | rfl
-              · exact hp03.ghost.valOrigin hRootR ▸ hRootAllow
-              · exact hp03.ghost.valOrigin hOneR ▸ hOneAllow
-            have hSpBel : ∀ a ∈ [aRoot, vOne], a.Below self2.d.val := fun a ha => by
-              simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
-              rcases ha with rfl | rfl
-              · exact hp03.sameD.symm ▸ hRootBel
-              · exact hp03.sameD.symm ▸ hOneBel
-            obtain ⟨⟨r1, self3⟩, qUnf, hunf, hs3⟩ := bind_call_ok hs3
-            have hqUnf : AllReplies (LegalReply cl own) qUnf := by
-              obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hunf; exact allReplies_suffix hqNat
-            obtain ⟨G3, hp34, hunfPost⟩ := hUnfoldBody qNat hqNat hp23.inv hls hSpR hsp hSpBel hSpAllow (atCursor_of hunf)
-            have hp04 := hp03.trans hp34
-            cases r1 with
-            | Err err =>
-              obtain ⟨hs3', _⟩ := MBody.evalWith_lift_ok hs3
-              cases Result.ok_injective hs3'
-              obtain ⟨hs1'''', _⟩ := MBody.evalWith_lift_ok hs1'''
-              cases Result.ok_injective hs1''''
-              obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall_s1
-              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-              exact ⟨G3, hp04, (by receipt)⟩
-            | Ok val1 =>
-              obtain ⟨hs3', hqs3Eq⟩ := MBody.evalWith_lift_ok hs3
-              obtain ⟨i1, hi1, hs3'⟩ := bind_eq_ok hs3'
-              simp only [lift, bind_ok] at hs3'
-              obtain ⟨⟨s4, back4⟩, hidx4, hs3'⟩ := bind_eq_ok hs3'
-              cases Result.ok_injective hs3'
-              obtain ⟨hs1'''', hqs1Eq⟩ := MBody.evalWith_lift_ok hs1'''
-              cases Result.ok_injective hs1''''
-              have hqRec : AllReplies (LegalReply cl own) qs1 := by
-                rw [hqs1Eq, hqs3Eq]; exact hqUnf
-              obtain ⟨hgetApp4, rfl⟩ := vec_index_mut_u32_ok hidx4
-              have hOneO4 : G3.handles.val one = G.handles.val one := hp04.ghost.valOrigin hOneR
-              have hOrigO4 : G3.handles.val origRoot = G.handles.val origRoot :=
-                hp04.ghost.valOrigin (pendingChain_origRoot_reads hChain hRootR)
-              have hOpO4 : G3.handles.val operand = G2.handles.val operand := hp34.ghost.valOrigin hOpR
-              have hAppO4 : G3.handles.val application = G2.handles.val application := hp34.ghost.valOrigin hAppR
-              have hOpNeu4 : ∃ sl hd sp', self3.s.vals.val[operand.val]? = some sl ∧ sl.val = .Neutral hd sp' := by
-                obtain ⟨sl0, hd0, sp0, hg0, hv0⟩ := hOpNeu
-                obtain ⟨sl1, hg1, hv1'⟩ := neutral_slot_of_val (hp34.ext.vals operand (.Neutral hd0 sp0) (by simp [Rd.slotVal, hg0, hv0]))
-                exact ⟨sl1, hd0, sp0, hg1, hv1'⟩
-              have hOpBel : aOp.Below self3.d.val :=
-                hp04.sameD.symm ▸ pendingChain_below hRest (hp03.sameD.symm ▸ hOrigBel)
-              let enNext : nbe.Engine :=
-                { self3 with s := { self3.s with vals := self3.s.vals.set (UScalar.cast .Usize application) { s4 with red := i1 } } }
-              have hStepCase : EnginePost W G3 Δ self3 enNext G3 ∧
-                  ∃ aCur3, ReadsVal (EngineRd enNext) (core.option.Option.unwrap_or val1 application) aCur3 ∧
-                    aCur3.Below enNext.d.val ∧
-                    (G3.handles.val (core.option.Option.unwrap_or val1 application)).Allows Δ ∧
-                    ScopedBy aOp.Below aCur3 ∧
-                    UsableBy (G3.handles.val operand)
-                      (G3.handles.val (core.option.Option.unwrap_or val1 application)) ∧
-                    Evidence W G3.locals (G3.handles.val operand) (.whnf aOp aCur3) := by
-                cases val1 with
-                | none =>
-                  have hi1Eq : i1 = STUCK_VAL := by rw [nbe_stuck_eq] at hi1; exact (Result.ok_injective hi1).symm
-                  subst i1
-                  have hp45 : EnginePost W G3 Δ self3 enNext G3 :=
-                    Inv.setRed hp34.inv hgetApp4 (fun _ hneSt => absurd rfl hneSt)
-                  refine ⟨hp45, .neutral (.const add us .Definition) [aRoot, vOne],
-                    (hAppR.mono hp34.ext).mono hp45.ext, hscOpApp _ hOpBel,
-                    hAppO4 ▸ hAppAllow, hscOpApp, hOpO4 ▸ hAppO4 ▸ huOpApp,
-                    hOpO4 ▸ Evidence.mono_locals hp34.ghost.locals hevOpApp⟩
-                | some v4 =>
-                  have hi1Eq : i1 = v4 := (Result.ok_injective hi1).symm
-                  subst i1
-                  obtain ⟨b4, hb4R, hb4Sc, hb4U, hb4Ev⟩ := hunfPost
-                  have hsvApp2 : (EngineRd self2).slotVal application =
-                      some (.Neutral (.Const add ls .Definition) sp) := by
-                    simp [Rd.slotVal, hgetApp, hslApp]
-                  have hAppUsParts : ∀ u ∈ [root, one],
-                      UsableBy (G2.handles.val application) (G2.handles.val u) :=
-                    (hp23.inv.neuOrigin application (.Const add ls .Definition) sp [root, one]
-                      hsvApp2 hsp).2
-                  have hJoinRefApp : (LocalOrigin.joinList ([root, one].map G2.handles.val)).Refines
-                      (G2.handles.val application) :=
-                    origin_joinList_refines_of_parts (fun o ho => by
-                      obtain ⟨u, hu, rfl⟩ := List.mem_map.mp ho
-                      exact hAppUsParts u hu)
-                  have hb4UApp : UsableBy (G3.handles.val application) (G3.handles.val v4) :=
-                    hAppO4 ▸ hb4U.trans hJoinRefApp
-                  have hb4EvApp : Evidence W G3.locals (G3.handles.val application)
-                      (.step (.neutral (.const add us .Definition) [aRoot, vOne]) b4) := by
-                    rw [hAppO4]
-                    exact fun Δ' hL hO => hb4Ev Δ' hL (hJoinRefApp Δ' hO)
-                  have hp45 : EnginePost W G3 Δ self3 enNext G3 :=
-                    Inv.setRed hp34.inv hgetApp4 (fun _ _ =>
-                      ⟨.neutral (.const add us .Definition) [aRoot, vOne], b4,
-                        hAppR.mono hp34.ext, hb4R, hb4Sc, hb4UApp, hb4EvApp⟩)
-                  have hb4UOp : UsableBy (G3.handles.val operand) (G3.handles.val v4) :=
-                    hb4UApp.trans (hOpO4 ▸ hAppO4 ▸ huOpApp)
-                  have hWhnfOpB4 : Evidence W G3.locals (G3.handles.val operand) (.whnf aOp b4) := by
-                    have h1 : Evidence W G3.locals (G3.handles.val operand)
-                        (.whnf aOp (.neutral (.const add us .Definition) [aRoot, vOne])) :=
-                      hOpO4 ▸ Evidence.mono_locals hp34.ghost.locals hevOpApp
-                    exact h1.whnf_trans (fun Δ' hL hO =>
-                      .whnfStep (hb4EvApp Δ' hL ((hOpO4 ▸ hAppO4 ▸ huOpApp) Δ' hO)) .whnfRefl)
-                  refine ⟨hp45, b4, hb4R.mono hp45.ext, hb4Sc _ (hscOpApp _ hOpBel),
-                    hb4UOp Δ (hOpO4 ▸ hOpAllow), fun k hk => hb4Sc k (hscOpApp k hk),
-                    hb4UOp, hWhnfOpB4⟩
-              obtain ⟨hp45, aCur3, hCur3R, hCur3Bel, hCur3Allow, hScOp3, hUOp3, hWhnfOp3⟩ := hStepCase
-              have hp05 := hp04.trans hp45
-              have hOpNeu5 : ∃ sl hd sp', enNext.s.vals.val[operand.val]? = some sl ∧ sl.val = .Neutral hd sp' := by
-                obtain ⟨sl0, hd0, sp0, hg0, hv0⟩ := hOpNeu4
-                obtain ⟨sl1, hg1, hv1'⟩ := neutral_slot_of_val (hp45.ext.vals operand (.Neutral hd0 sp0) (by simp [Rd.slotVal, hg0, hv0]))
-                exact ⟨sl1, hd0, sp0, hg1, hv1'⟩
-              have hRest5 : PendingChain W G3 enNext add one vOne origRoot aOrig operand aOp
-                  (alloc.vec.Vec.from (pending.val.take (pending.val.length - 1))
-                    (by have := pending.property; simp; omega)).val.reverse :=
-                hp1Rev ▸ hRest.mono (hp34.trans hp45).ext (hp34.trans hp45).ghost
-              obtain ⟨G4, hp56, hRec⟩ := hLoop qs1 hqRec hp45.inv hClsAdd hOpAdd hAuthAdd
-                (hOneR.mono hp05.ext) (hp05.sameD.symm ▸ hOneBel) (hOneO4 ▸ hOneAllow)
-                (hOneO4 ▸ Evidence.mono_locals hp05.ghost.locals hOneNat)
-                (hOrigR.mono hp05.ext) (hp05.sameD.symm ▸ hOrigBel) (hOrigO4 ▸ hOrigAllow)
-                hOpNeu5 ((hOpR.mono hp34.ext).mono hp45.ext) hOpBel (hOpO4 ▸ hOpAllow)
-                hCur3R hCur3Bel hCur3Allow hScOp3 hUOp3 hWhnfOp3 hRest5 (atCursor_of (MBody.evalWith_call_ok hcall_s1))
-              refine ⟨G4, hp05.trans hp56, ?_⟩
-              cases r with
-              | Err _ => receipt
-              | Ok opt =>
-                cases opt with
-                | none => trivial
-                | some bu => rw [hOrigO4, hOneO4] at hRec; exact hRec
-  · obtain ⟨hs1', hqs1Eq⟩ := MBody.evalWith_lift_ok hs1
-    cases Result.ok_injective hs1'
-    rcases t with ⟨en1, root1, add1, one1, cur1, pending1, sr1, i1', e1', c1'⟩
-    obtain ⟨haddEq, honeEq, hp01, hRootNeu1, hRoot1R, hRoot1Bel, hRoot1Allow,
-      hCur1R, hCur1Bel, hCur1Allow, hSc1, hU1, hWhnf1, hChain1⟩ := ht
-    subst add1; subst one1
-    have hOneO1 : G1.handles.val one = G.handles.val one := hp01.ghost.valOrigin hOneR
-    have hOrigO1 : G1.handles.val origRoot = G.handles.val origRoot := hp01.ghost.valOrigin hOrigR
-    obtain ⟨G2, hp12, hRec⟩ := hLoop qs1 (hqs1Eq ▸ hqsLeg) hp01.inv hClsAdd hOpAdd hAuthAdd
-      (hOneR.mono hp01.ext) (hp01.sameD.symm ▸ hOneBel) (hOneO1 ▸ hOneAllow)
-      (hOneO1 ▸ Evidence.mono_locals hp01.ghost.locals hOneNat)
-      (hOrigR.mono hp01.ext) (hp01.sameD.symm ▸ hOrigBel) (hOrigO1 ▸ hOrigAllow)
-      hRootNeu1 hRoot1R hRoot1Bel hRoot1Allow hCur1R hCur1Bel hCur1Allow hSc1 hU1 hWhnf1 hChain1
+  have hs1Case : AllReplies (LegalReply cl own) qs1 ∧
+      IncDone W G Δ en add one vOne origRoot aOrig i e1 c1 s1 := by
+    rcases hsCase with ⟨self1, cur1, G1, aCur1, rfl, hp01, hCur1R, hScRC1, hURC1, hWhnfRC1⟩ |
+        ⟨en1, root1, cur1, pending1, sr1, rfl, hn⟩ | ⟨err, self1, G1, rfl, hp01, hf01⟩
+    · exact inc_foundP hpre hNatFromWhnf hUnfoldBody hqsLeg hinv hClsAdd hOpAdd hAuthAdd hOneR
+        hOneBel hOneAllow hOneNat hOrigR hOrigBel hOrigAllow hRootNeu hRootR hRootBel hRootAllow
+        hChain hp01 hCur1R hScRC1 hURC1 hWhnfRC1 hs1
+    · obtain ⟨hs1', hqs1Eq⟩ := MBody.evalWith_lift_ok hs1
+      cases Result.ok_injective hs1'
+      exact ⟨hqs1Eq ▸ hqsLeg, Or.inr ⟨en1, root1, cur1, pending1, sr1, rfl, hn⟩⟩
+    · obtain ⟨hs1', hqs1Eq⟩ := MBody.evalWith_lift_ok hs1
+      cases Result.ok_injective hs1'
+      exact ⟨hqs1Eq ▸ hqsLeg, Or.inl ⟨_, _, rfl, G1, hp01, hf01⟩⟩
+  obtain ⟨hqs1Leg, hs1Case⟩ := hs1Case
+  rcases hs1Case with ⟨r', en'', rfl, hpost⟩ | ⟨en1, root1, cur1, pending1, sr1, rfl, hn⟩
+  · obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall_s1
+    cases Result.ok_injective hcall'
+    exact hpost
+  · exact inc_loop_next (hLoop qs1 hqs1Leg) (sr1 := sr1) (i := i) (e := e1) (c := c1) hClsAdd
+      hOpAdd hAuthAdd hOneR hOneBel hOneAllow hOneNat hOrigR hOrigBel hOrigAllow hn
       (atCursor_of (MBody.evalWith_call_ok hcall_s1))
-    refine ⟨G2, hp01.trans hp12, ?_⟩
-    cases r with
-    | Err _ => receipt
-    | Ok opt =>
-      cases opt with
-      | none => trivial
-      | some bu => rw [hOrigO1, hOneO1] at hRec; exact hRec
-  · obtain ⟨hs1', _⟩ := MBody.evalWith_lift_ok hs1
-    cases Result.ok_injective hs1'
-    obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall_s1
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-    exact ⟨G1, hp01, (by receipt)⟩
 
 private noncomputable abbrev incrementOperandMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.increment_operand.member
 
-set_option maxRecDepth 100000 in
 /-- `increment_operand_step` over the twin's pure member. -/
 theorem increment_operand_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
@@ -2501,7 +2586,6 @@ theorem increment_operand_stepP {W : World} {cl : PureClosures} {own : Option In
 private noncomputable abbrev nativeOperandsMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.native_operands.member
 
-set_option maxRecDepth 100000 in
 /-- `native_operands_step` over the twin's pure member. -/
 theorem native_operands_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -2808,7 +2892,6 @@ private theorem native_finish_boolP {W G0 G2 Δ} {cl : PureClosures} {own : Opti
 private noncomputable abbrev nativeArithmeticMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.native_arithmetic.member
 
-set_option maxRecDepth 100000 in
 /-- `native_arithmetic_step` over the twin's pure member. -/
 theorem native_arithmetic_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -2911,7 +2994,7 @@ theorem native_arithmetic_stepP {W : World} {cl : PureClosures} {own : Option In
             have hpB : EnginePost W G Δ { en with wanted := some n, budget := budget }
                 { en with wanted := some n, budget := b' } G :=
               hp.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp.inv.trialEvals
-            exact ⟨G, (hp.trans hpB).trans (EnginePost.of_fail hpB.inv hfail), (by receipt)⟩
+            exact ⟨G, (hp.trans hpB).trans (EnginePost.of_fail hpB.inv hfail), FailureIn.of_plain (fail_from_diag_plain hfail)⟩
       | some authorized =>
         cases authorized with
         | false =>
@@ -3022,131 +3105,6 @@ theorem native_arithmetic_stepP {W : World} {cl : PureClosures} {own : Option In
                         (.asNat a1 b.val) := fun Δ' hlocals hallow =>
                       right Δ' hlocals (origin_join_refines_right_of_allows hA0Allow hA1Allow Δ' hallow)
                     cases op with
-                    | Add =>
-                      obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
-                      obtain ⟨res, hres, hcall'⟩ := bind_eq_ok hcall'
-                      simp only [num_bigint.biguint.BigUint.Insts.CoreOpsArithAddBigUintBigUint.add_spec,
-                        Result.ok.injEq] at hres
-                      subst hres
-                      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall'
-                    | Sub =>
-                      obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
-                      obtain ⟨b2, hb2, hcall'⟩ := bind_eq_ok hcall'
-                      have hge := biguint_ge_iff hb2
-                      cases b2 with
-                      | true =>
-                        simp only [↓reduceIte] at hcall'
-                        obtain ⟨res, hres, hcall'⟩ := bind_eq_ok hcall'
-                        have hle : b.val ≤ a.val := hge.mp rfl
-                        simp only [num_bigint.biguint.BigUint.Insts.CoreOpsArithSubBigUintBigUint.sub_spec,
-                          hle, ↓reduceIte, Result.ok.injEq] at hres
-                        subst hres
-                        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall'
-                      | false =>
-                        simp only [Bool.false_eq_true, ↓reduceIte] at hcall'
-                        obtain ⟨res, hres, hcall'⟩ := bind_eq_ok hcall'
-                        simp only [num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesZero.zero_spec,
-                          Result.ok.injEq] at hres
-                        subst hres
-                        have hlt : ¬ (b.val ≤ a.val) := fun h => by cases hge.mpr h
-                        have hsub0 : a.val - b.val = 0 := by omega
-                        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 (by simp [NativeResult, hsub0]) hcall'
-                    | Mul =>
-                      obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
-                      obtain ⟨res, hres, hcall'⟩ := bind_eq_ok hcall'
-                      simp only [num_bigint.biguint.BigUint.Insts.CoreOpsArithMulBigUintBigUint.mul_spec,
-                        Result.ok.injEq] at hres
-                      subst hres
-                      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall'
-                    | Pow =>
-                      obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
-                      obtain ⟨⟨rPow, en3⟩, hrPow, hcall'⟩ := bind_eq_ok hcall'
-                      cases rPow with
-                      | Err e =>
-                        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-                        exact ⟨G2, hp02.trans (native_count_post hp02.inv hrPow), (by receipt)⟩
-                      | Ok val1 =>
-                        obtain ⟨hen3, hval1Eq⟩ := native_count_spec hrPow
-                        subst en3
-                        dsimp only [uncurry] at hcall'
-                        obtain ⟨bu, _, hcall'⟩ := bind_eq_ok hcall'
-                        obtain ⟨b2, _, hcall'⟩ := bind_eq_ok hcall'
-                        have hPowFinish : ∀ (hc' : (do
-                            let result ← num_bigint.biguint.BigUint.pow a val1
-                            let (v2, self3) ← nbe.Engine.nat self2 result
-                            ok (core.result.Result.Ok (some v2), self3)) = ok (r, en')),
-                            NativeArithPost W G Δ en en' n us a0 a1 arg0 arg1 r := by
-                          intro hc'
-                          obtain ⟨res, hres, hc'⟩ := bind_eq_ok hc'
-                          simp only [num_bigint.biguint.BigUint.pow_spec, Result.ok.injEq] at hres
-                          subst hres
-                          exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
-                            (by simp [NativeResult, hval1Eq]) hc'
-                        cases b2 with
-                        | false =>
-                          simp only [Bool.false_eq_true, ↓reduceIte] at hcall'
-                          exact hPowFinish hcall'
-                        | true =>
-                          simp only [↓reduceIte] at hcall'
-                          split at hcall'
-                          · obtain ⟨i1, _, hcall'⟩ := bind_eq_ok hcall'
-                            simp only [lift, bind_ok] at hcall'
-                            obtain ⟨i3, _, hcall'⟩ := bind_eq_ok hcall'
-                            obtain ⟨i4, _, hcall'⟩ := bind_eq_ok hcall'
-                            split at hcall'
-                            · obtain ⟨_, _, hcall'⟩ := bind_eq_ok hcall'
-                              obtain ⟨⟨_, en4⟩, hf4, hcall'⟩ := bind_eq_ok hcall'
-                              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-                              exact ⟨G2, hp02.trans (EnginePost.of_fail hp02.inv hf4), (by receipt)⟩
-                            · exact hPowFinish hcall'
-                          · exact hPowFinish hcall'
-                    | Div =>
-                      obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
-                      obtain ⟨b2, hb2, hcall'⟩ := bind_eq_ok hcall'
-                      have hz := biguint_is_zero_iff hb2
-                      cases b2 with
-                      | true =>
-                        simp only [↓reduceIte] at hcall'
-                        obtain ⟨res, hres, hcall'⟩ := bind_eq_ok hcall'
-                        simp only [num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesZero.zero_spec,
-                          Result.ok.injEq] at hres
-                        subst hres
-                        have hb0 : b.val = 0 := hz.mp rfl
-                        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
-                          (by simp [NativeResult, hb0]) hcall'
-                      | false =>
-                        simp only [Bool.false_eq_true, ↓reduceIte] at hcall'
-                        obtain ⟨res, hres, hcall'⟩ := bind_eq_ok hcall'
-                        have hne0 : b.val ≠ 0 := fun h => by cases hz.mpr h
-                        simp only [num_bigint.biguint.BigUint.Insts.CoreOpsArithDivBigUintBigUint.div_spec,
-                          hne0, ↓reduceIte, Result.ok.injEq] at hres
-                        subst hres
-                        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall'
-                    | Mod =>
-                      obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
-                      obtain ⟨b2, hb2, hcall'⟩ := bind_eq_ok hcall'
-                      have hz := biguint_is_zero_iff hb2
-                      cases b2 with
-                      | true =>
-                        simp only [↓reduceIte] at hcall'
-                        have hb0 : b.val = 0 := hz.mp rfl
-                        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
-                          (by simp [NativeResult, hb0]) hcall'
-                      | false =>
-                        simp only [Bool.false_eq_true, ↓reduceIte] at hcall'
-                        obtain ⟨res, hres, hcall'⟩ := bind_eq_ok hcall'
-                        have hne0 : b.val ≠ 0 := fun h => by cases hz.mpr h
-                        simp only [num_bigint.biguint.BigUint.Insts.CoreOpsArithRemBigUintBigUint.rem_spec,
-                          hne0, ↓reduceIte, Result.ok.injEq] at hres
-                        subst hres
-                        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall'
-                    | Gcd =>
-                      obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
-                      obtain ⟨res, hres, hcall'⟩ := bind_eq_ok hcall'
-                      simp only [num_bigint.biguint.BigUint.Insts.Num_integerIntegerParseBigIntError.gcd_spec,
-                        Result.ok.injEq] at hres
-                      subst hres
-                      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall'
                     | Beq =>
                       obtain ⟨b2, hb2, hcall⟩ := bind_lift_ok hcall
                       have hb2T : b2 = true := by
@@ -3183,69 +3141,7 @@ theorem native_arithmetic_stepP {W : World} {cl : PureClosures} {own : Option In
                           have hNle : ¬ (a.val ≤ b.val) := fun h => by cases hleIff.mpr h; cases hf
                           simp only [NativeResult, hNle, ↓reduceIte]
                           exact ⟨b0, hRes, hNm⟩) hcall
-                    | Land =>
-                      obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
-                      obtain ⟨res, hres, hcall'⟩ := bind_eq_ok hcall'
-                      simp only [num_bigint.biguint.BigUint.Insts.CoreOpsBitBitAndBigUintBigUint.bitand_spec,
-                        Result.ok.injEq] at hres
-                      subst hres
-                      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall'
-                    | Lor =>
-                      obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
-                      obtain ⟨res, hres, hcall'⟩ := bind_eq_ok hcall'
-                      simp only [num_bigint.biguint.BigUint.Insts.CoreOpsBitBitOrBigUintBigUint.bitor_spec,
-                        Result.ok.injEq] at hres
-                      subst hres
-                      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall'
-                    | Xor =>
-                      obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
-                      obtain ⟨res, hres, hcall'⟩ := bind_eq_ok hcall'
-                      simp only [num_bigint.biguint.BigUint.Insts.CoreOpsBitBitXorBigUintBigUint.bitxor_spec,
-                        Result.ok.injEq] at hres
-                      subst hres
-                      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall'
-                    | ShiftLeft =>
-                      obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
-                      obtain ⟨b2, hb2, hcall'⟩ := bind_eq_ok hcall'
-                      have hz := biguint_is_zero_iff hb2
-                      cases b2 with
-                      | true =>
-                        simp only [↓reduceIte] at hcall'
-                        have ha0 : a.val = 0 := hz.mp rfl
-                        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
-                          (by simp [NativeResult, ha0]) hcall'
-                      | false =>
-                        simp only [Bool.false_eq_true, ↓reduceIte] at hcall'
-                        obtain ⟨⟨rShl, en3⟩, hrShl, hcall'⟩ := bind_eq_ok hcall'
-                        cases rShl with
-                        | Err e =>
-                          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-                          exact ⟨G2, hp02.trans (native_count_post hp02.inv hrShl), (by receipt)⟩
-                        | Ok val1 =>
-                          obtain ⟨hen3, hval1Eq⟩ := native_count_spec hrShl
-                          subst en3
-                          dsimp only [uncurry] at hcall'
-                          obtain ⟨i1, _, hcall'⟩ := bind_eq_ok hcall'
-                          simp only [lift, bind_ok] at hcall'
-                          obtain ⟨i3, _, hcall'⟩ := bind_eq_ok hcall'
-                          obtain ⟨i4, _, hcall'⟩ := bind_eq_ok hcall'
-                          split at hcall'
-                          · obtain ⟨_, _, hcall'⟩ := bind_eq_ok hcall'
-                            obtain ⟨⟨_, en4⟩, hf4, hcall'⟩ := bind_eq_ok hcall'
-                            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-                            exact ⟨G2, hp02.trans (EnginePost.of_fail hp02.inv hf4), (by receipt)⟩
-                          · obtain ⟨res, hres, hcall'⟩ := bind_eq_ok hcall'
-                            simp only [num_bigint.biguint.BigUint.Insts.CoreOpsBitShlU32BigUint.shl_spec,
-                              Result.ok.injEq] at hres
-                            subst hres
-                            exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
-                              (by simp [NativeResult, Nat.shiftLeft_eq, hval1Eq]) hcall'
-                    | ShiftRight =>
-                      obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
-                      obtain ⟨res, hres, hcall'⟩ := bind_eq_ok hcall'
-                      have hsr := verified_shift_right_spec hres
-                      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
-                        (by simp [NativeResult, hsr]) hcall'
+                    | _ => exact native_compute hp02 hCls hOp hAuth hEv0 hEv1 (MBody.evalWith_lift_ok hcall).1
               · obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
                 exact ⟨G2, hp01.trans hp2, trivial⟩
@@ -3253,7 +3149,6 @@ theorem native_arithmetic_stepP {W : World} {cl : PureClosures} {own : Option In
 private noncomputable abbrev unfoldMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.unfold.member
 
-set_option maxRecDepth 100000 in
 /-- `unfold_step` over the twin's pure member. -/
 theorem unfold_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)

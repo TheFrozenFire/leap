@@ -9,7 +9,26 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each twin site-wrapper core once.
-set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.workerRunCursor
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.workerRunShared
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.decodeUncached_ArrayU322
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.decodeUncached_PairArcStrU32
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.decodeUncached_PairNameKeyU32
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.decodeUncached_PairU32ArcDecl
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.decodeUncached_PairU32ArcInstalled
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.decodeUncached_PairU32ArcStr
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.decodeUncached_PairU32U32
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.decodeUncached_PairU32VecU32
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.decodeUncached_PairUnivU32
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.decodeUncached_U32
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.decodeUncached_U64
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.decodeUncached_ArcBigUint
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.decodeUncached_ArcStr
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.decodeUncached_ArcString
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.decodeUncached_VecU32
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.decodeUncached_VecU64
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.decodeUncached_OptionArcStr
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.decodeUncached_NameKey
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.decodeUncached_Univ
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.Sites PureSource.decodeUncached_PackedNode
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.Sites

@@ -25,7 +25,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_0 Kernel.declaration.Signature.into_decl
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_0 Kernel.declaration.identical.Input.identical_type
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_0 Kernel.declaration.identical.fingerprint_of
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_0 Kernel.inductive.Nested.group_order_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_0 Kernel.inductive.may_have_nested
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_0 Kernel.inductive.zero_rank_scan_family_loop0_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_0 Kernel.nbe.string_schema.matches_schema.closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_0 Kernel.parse.Input.params_within_fast_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_0 Kernel.parse.artifact.arena.Encoder.term_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_0 Kernel.parse.artifact.decls.Directory.read_block
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_0 Kernel.parse.views.ModuleViews.select_all_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_0 Kernel.scope_backend.Storage.intern_binary_loop0
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L009_0

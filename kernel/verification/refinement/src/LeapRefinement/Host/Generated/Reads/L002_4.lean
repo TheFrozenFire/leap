@@ -13,7 +13,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_4 Kernel.parse.Input.mutual_definitions.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_4 Kernel.parse.artifact.InstalledRows.from_owned
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_4 Kernel.parse.artifact.ResolvedImports.new
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_4 Kernel.parse.artifact.arena.Encoder.name
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_4 Kernel.parse.artifact.imported_declaration
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_4 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_4 Kernel.parse.artifact.manifest.read_references_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_4 Kernel.parse.check_level_masks_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_4 Kernel.parse.checkers.Checkers.pool
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_4 Kernel.parse.claim_range
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_4 Kernel.parse.ns_lex_order
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_4 Kernel.parse.pages.trim
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L002_4

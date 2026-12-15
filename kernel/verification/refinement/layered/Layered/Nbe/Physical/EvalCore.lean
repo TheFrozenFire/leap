@@ -342,7 +342,6 @@ open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndSta
 noncomputable abbrev evalCompoundMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_compound.member
 
-set_option maxRecDepth 100000 in
 /-- `eval_compound_step` over the twin's pure member. -/
 theorem eval_compound_stepP {W : World} {c : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -631,7 +630,6 @@ theorem eval_let_loop_step {W : World} {fs : Proof.Core.Functions}
 noncomputable abbrev evalLetLoopMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_let_loop.member
 
-set_option maxRecDepth 100000 in
 /-- `eval_let_loop_step` over the twin's pure member. -/
 theorem eval_let_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -806,7 +804,6 @@ theorem eval_let_step {W : World} {fs : Proof.Core.Functions}
 private noncomputable abbrev scopedEvalClosureMember :=
   Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.member
 
-set_option maxRecDepth 100000 in
 /-- `scoped_eval_closure_step` over the twin's pure member. -/
 theorem scoped_eval_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -826,7 +823,6 @@ theorem scoped_eval_closure_stepP {W : World} {cl : PureClosures} {own : Option 
 private noncomputable abbrev scopedEvalMember :=
   Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_eval.member
 
-set_option maxRecDepth 100000 in
 /-- `scoped_eval_step` over the twin's pure member. -/
 theorem scoped_eval_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -949,7 +945,6 @@ theorem scoped_eval_stepP {W : World} {cl : PureClosures} {own : Option InputId}
 private noncomputable abbrev evalMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.member
 
-set_option maxRecDepth 100000 in
 /-- `eval_step` over the twin's pure member. -/
 theorem eval_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1013,7 +1008,6 @@ theorem eval_stepP {W : World} {cl : PureClosures} {own : Option InputId}
 private noncomputable abbrev evalLetMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_let.member
 
-set_option maxRecDepth 100000 in
 /-- `eval_let_step` over the twin's pure member. -/
 theorem eval_let_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →

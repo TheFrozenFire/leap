@@ -15,7 +15,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.Storage.view_packed
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.StorageView.extra_at
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.StorageView.packed_ref
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.snapshot.Staged.rename
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.snapshot.encode.write_hints_fresh_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.snapshot.thaw.Frozen.renew_pages
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.snapshot.thaw.Frozen.shared_page_bytes
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.synthetic.known.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32.call_mut
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.term.Universes.level
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.term.Universes.level_allowed
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.term.Universes.positive
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L001_7

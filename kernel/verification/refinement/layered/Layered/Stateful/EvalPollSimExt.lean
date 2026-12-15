@@ -113,6 +113,31 @@ theorem cancelToken_poll_sealed (t : limits.CancelToken) :
   unfold core.sync.atomic.AtomicBoolAlign1U8.load.source
   simp only [bind_ok]
 
+/-- A returning beat consumes one poll. A true reply returns the cancellation diagnostic
+with the token chosen by the host. -/
+theorem budget_beat_poll_split
+    {budget budget' : limits.Budget} {res : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {q rest : Cursor pureSignature}
+    (run : (Twin.Body.Kernel.limits.Budget.beat budget).eval
+      (Twin.Body.Kernel.limits.Budget.beat budget).entry q = .ok ((res, budget'), rest)) :
+    ∃ flag token ticket, q = ⟨.cancelPoll, budget.cancel, (flag, token), ticket⟩ :: rest ∧
+      (flag = true → ∃ err, limits.exceeded .Cancelled = .ok (.Unsupported err) ∧
+        res = .Err (.Unsupported err) ∧ budget' = { budget with cancel := token, reached := some .Cancelled }) := by
+  rw [Twin.Body.Kernel.limits.Budget.beat.eq_body] at run
+  obtain ⟨⟨flag, token⟩, mid, read, run⟩ := body_bind_ok run
+  obtain ⟨ticket, cursor⟩ := body_read_ok read
+  obtain ⟨finish, same⟩ := body_lift_ok run
+  refine ⟨flag, token, ticket, same ▸ cursor, ?_⟩
+  intro h
+  subst flag
+  obtain ⟨err, errEq, finish⟩ := bind_eq_ok finish
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+  have cancelledEq := errEq
+  unfold limits.exceeded at errEq
+  obtain ⟨diagnostic, _, errEq⟩ := bind_eq_ok errEq
+  cases Result.ok_injective errEq
+  exact ⟨diagnostic, cancelledEq, rfl, rfl⟩
+
 theorem budget_beat_false_poll {b b' : limits.Budget}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {q rest : Cursor pureSignature}
@@ -377,7 +402,7 @@ theorem constant_src {en : nbe.Engine} {n : U32} {levels : nbe.List}
     (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.constant en n levels).eval
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.constant en n levels).entry q = Result.ok (r, rest)) :
     nbe.Engine.constant en n levels = Result.ok r :=
-  nbe.Engine.constant_src hwf.declsFlat hwf.namesWF hq h
+  nbe.Engine.constant_src hwf.declsFlat hq h
 
 theorem decl_src {en : nbe.Engine} {n : U32} {own : Option InputId}
     {q rest : Cursor pureSignature} {r : core.result.Result env.Decl nbe.Fail × nbe.Engine}
@@ -500,7 +525,7 @@ theorem major_function_expected_src {en : nbe.Engine} {n : U32} {levels : nbe.Li
     (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.major_function_expected en n levels args).eval
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.major_function_expected en n levels args).entry q = Result.ok (r, rest)) :
     nbe.Engine.major_function_expected en n levels args = Result.ok r :=
-  nbe.Engine.major_function_expected_src hwf.declsFlat hwf.namesWF hq h
+  nbe.Engine.major_function_expected_src hwf.declsFlat hq h
 
 theorem named_src {en : nbe.Engine} {n : U32} {levels : Slice U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : nbe.V × nbe.Engine}

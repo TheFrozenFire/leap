@@ -457,7 +457,7 @@ private theorem flush_repM_local
       (Twin.Body.Kernel.parse.Input.flush s).entry (used ++ rest) = .ok ((r, s'), rest) at hrun
     rw [Twin.Body.Kernel.parse.Input.flush.eq_body] at hrun
     exact hrun
-  have post := flush_with_order_simP entry rows hinv.base rfl legal hflWO
+  have post := flush_with_order_simP entry rows hinv.base legal hflWO
   cases r with
   | Ok u =>
     cases u
@@ -1400,7 +1400,7 @@ private theorem arenaFreezePages {T : Type} [ArenaRecord T] {a a' : verified_are
   split at call
   · cases (Prod.mk.inj (Result.ok_injective call)).2; rfl
   obtain ⟨⟨base, back⟩, borrow, call⟩ := bind_eq_ok call
-  obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcGetMutLaw.base borrow
+  obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcBaseGetMutLaw borrow
   obtain ⟨⟨next, tail⟩, append, call⟩ := bind_eq_ok call
   cases (Prod.mk.inj (Result.ok_injective call)).2
   change basePages (back next) = basePages a.base
@@ -1750,7 +1750,7 @@ private theorem checkpoint_repPacked_and_image {s s' : parse.Input} {rows : U32 
   have hTB := terms_freeze_backing hfz
   have hhp : t.scope.hints.packed = s.t.scope.hints.packed :=
     hTB.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  have hlmFlat := Layered.Session.terms_freeze_map_flat arcGetMutLaw hfz
+  have hlmFlat := Layered.Session.terms_freeze_map_flat hfz
   have hvbS := views_begin_steps hvb
   obtain ⟨_, _, hownEq, hrowEq, _⟩ := owner_map_begin_ops hvbS.owners
   have hwS := hp.terms.phys.store.terms.store
@@ -2123,6 +2123,7 @@ private theorem checkpoint_repViews {s s' : parse.Input} {k : Model.KM}
       rw [hmintEq, hcofFlat]
       exact hviews.copyMapsUnpacked
     nativeIndicesFlatNone := by rw [hniEq]; exact hviews.nativeIndicesFlatNone
+    ordinalsByNameFlatNone := by rw [hOrdFr]; exact hviews.ordinalsByNameFlatNone
     identitiesFlatOK := by rw [hidsEq]; exact hviews.identitiesFlatOK
     closureSupport := fun idx₁ ord₁ ord₂ hmod hinc => by
       rw [hModGet] at hmod
@@ -2366,7 +2367,7 @@ private theorem checkpoint_repCaches {s s' : parse.Input} {g : RepGhost} {owner 
           obtain ⟨htag', jobRows, G, hjr, hkn, henv, hsi, hlocs⟩ := hread s.env s.context .captured htag
           obtain rfl := hjr rfl
           refine ⟨htag', g.rows, G, fun _ => rfl, fun slot text hmem => ?_, hEnvT _ _ henv,
-            storeInv_staticWorld_agree hp.terms.phys.store htP.store hp.terms.phys.levels htP.levels
+            storeInv_staticWorld_agree hp.terms.phys.store htP.store
               hTE hcL hag (.inl hcache) hp.envRows hp.keys.keys.tables.1 hwN
               hp.keys.keys.tables.2.1 hwK hsi, hlocs⟩
           rw [resolve_agree hag]; exact hkn slot text hmem
@@ -2377,7 +2378,7 @@ private theorem checkpoint_repCaches {s s' : parse.Input} {g : RepGhost} {owner 
     entry := ⟨⟨⟨(indexMap_begin_ok hbn hT.1).mono fun _ h => NameOK.mono hxK h,
       (indexMap_begin_ok hbl hT.2.1).mono fun _ ⟨u, hcu⟩ => ⟨u, hxL _ _ hcu⟩,
       (indexMap_begin_ok hbx hT.2.2).mono fun _ ⟨raw, hraw, h0⟩ => ⟨raw, hraw.mono hxN.cells, h0⟩⟩,
-      hc.entry.1.2.1, DepClosed.grow hc.entry.1.2.2 hp.terms.phys.store hxN hDeclared rfl rfl rfl⟩,
+      hc.entry.1.2.1, DepClosed.grow hc.entry.1.2.2 hxN hDeclared rfl rfl rfl⟩,
       hc.entry.2⟩
     literals := ⟨fun hpk nm hm => hspelled nm (hc.literals.cached hpk nm hm),
       fun root nm hd hl => hspelled nm (hc.literals.memo root nm hd (by rw [← hcells]; exact hl))⟩
@@ -2392,11 +2393,18 @@ private theorem checkpoint_repCaches {s s' : parse.Input} {g : RepGhost} {owner 
         · dsimp only; rw [lookupDeclInMap_agree hag]; exact hdecl
         · exact NameKeyDenotes.mono hxK hdn,
        fun e x hdm htc => hc.stringPackageSafe.2 e x hdm (by rw [← hcells]; exact htc)⟩
+    natLitVisible := hc.natLitVisible.of_transport hxK (fun _ h => h)
+      (fun _ _ _ htc => by rw [← hcells]; exact htc)
+      (fun h d hd => ⟨d, (lookupDeclInMap_agree hag h).trans hd⟩)
+      (fun h _ _ hv => by
+        unfold parse.views.ModuleViews.visible parse.views.ModuleViews.includes at hv ⊢
+        simp only [hcur, hcl, hOwnEq]
+        exact hv)
     declsClosed := declsClosed_of_agree hc.declsClosed hcells (lookupDeclInMap_agree hag)
       hspelled (hpsF hpart)
     fingerprints := hc.fingerprints.mono
-      (FingerprintsAgree.of_arenaExtends hxN hxL hxK hwS.store hwT.store hwS.levelsWF hwT.levelsWF
-        hp.keys.keys.tables.2.1 hwK fun x d hid => by
+      (FingerprintsAgree.of_arenaExtends hxN hxL hxK
+        fun x d hid => by
           rw [declaration_identity_agree_checkpoint (a := s) hag hRowEq hOwnEq hbase hids x]
           exact hid)
     constant := ⟨hc.constant.1, hbk.2.2.2.2.2.2.2.2.2.2.2.trans hc.constant.2⟩ }
@@ -2482,7 +2490,7 @@ private theorem repM_checkpoint_ok {s s' : parse.Input} {k : Model.KM} {g : RepG
   obtain ⟨hag, hwN, hwK, hkn, -, -⟩ :=
     env_begin_agrees hbeg hrep.packed.keys.keys.tables.1 hrep.packed.keys.keys.tables.2.1
   obtain ⟨hjour, -, -, -, -, -⟩ :=
-    env_begin_journaled arcGetMutLaw hrep.marks.journaled
+    env_begin_journaled hrep.marks.journaled
       hrep.packed.keys.keys.tables.1 hrep.packed.keys.keys.tables.2.1 hbeg
   have hTB := terms_freeze_backing hfz
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hhp, hbl', -, -, -, -⟩ := hTB
@@ -2506,6 +2514,7 @@ private theorem repM_checkpoint_ok {s s' : parse.Input} {k : Model.KM} {g : RepG
     entry := hcaches'.entry
     literals := hcaches'.literals
     stringPackageSafe := hcaches'.stringPackageSafe
+    natLitVisible := hcaches'.natLitVisible
     idle := ⟨hjobs', by dsimp only [m]; rw [hs']; exact hrep.notFailed.1, by dsimp only [m]; rw [hs']; exact hcache⟩
     declsClosed := hcaches'.declsClosed
     baseHolder := hcaches'.baseHolder
@@ -2632,7 +2641,7 @@ private theorem repM_checkpoint_ok {s s' : parse.Input} {k : Model.KM} {g : RepG
         cases hi
         dsimp only [m, g']
         rw [hcp]
-        show s.transaction = _
+        change s.transaction = _
         rw [hrep.marks.transaction]
         cases g.marks <;> rfl
       | succ i' => exact hrep.marks.parents i' m' hi
@@ -2674,7 +2683,7 @@ private theorem repM_checkpoint_ok {s s' : parse.Input} {k : Model.KM} {g : RepG
       · dsimp only [m]
         refine ⟨by rw [hs', hcp, hlenU], fun j => ?_⟩
         rw [hs', hcp]
-        show memoFlag s.dependencies j = (memoFlag s.dependencies j && !(s.dependency_undo.val.drop
+        change memoFlag s.dependencies j = (memoFlag s.dependencies j && !(s.dependency_undo.val.drop
           (alloc.vec.Vec.len s.dependency_undo).val).any (fun e => e.val == j))
         rw [hlenU, List.drop_length]
         simp
@@ -2687,7 +2696,7 @@ private theorem repM_checkpoint_ok {s s' : parse.Input} {k : Model.KM} {g : RepG
       obtain ⟨m'', hm'', rfl⟩ := List.mem_map.mp hx
       dsimp only [m]
       rw [hcp]
-      show (alloc.vec.Vec.len s.dependency_undo).val ≥ _
+      change (alloc.vec.Vec.len s.dependency_undo).val ≥ _
       rw [hlenU]
       exact (hrep.marks.depUndo m'' hm'').1
     outermostUndo := fun m' hlast => by
@@ -2697,7 +2706,7 @@ private theorem repM_checkpoint_ok {s s' : parse.Input} {k : Model.KM} {g : RepG
         cases hlast
         dsimp only [m]
         rw [hcp]
-        show (alloc.vec.Vec.len s.dependency_undo).val = 0
+        change (alloc.vec.Vec.len s.dependency_undo).val = 0
         rw [hlenU, hrep.marks.outermost hg]
         rfl
       | cons a rest' =>
@@ -2740,7 +2749,7 @@ private theorem repM_checkpoint_ok {s s' : parse.Input} {k : Model.KM} {g : RepG
     views := hviews'
     marks := hMarks'
     caches := ⟨hcaches'.cached, hcaches'.packageHolder, hcaches'.baseHolder, hcaches'.pool,
-      hcaches'.poolPhys, hcaches'.entry, hcaches'.literals, hcaches'.stringPackageSafe, hcaches'.declsClosed,
+      hcaches'.poolPhys, hcaches'.entry, hcaches'.literals, hcaches'.stringPackageSafe, hcaches'.natLitVisible, hcaches'.declsClosed,
       hcaches'.fingerprints, hcaches'.constant⟩
     jobs := RepJobs.of_empty hjobs' (RepJobsModel.of_all_checked hjobs' hchkK)
     identityOK := hId'
@@ -3026,7 +3035,7 @@ private theorem commit_transaction_twin_src_local {e e' : env.Environment} {own 
   obtain ⟨hv, -⟩ := body_lift_ok h
   unfold env.Environment.commit_transaction
   simp only [hb, hu, hs1, bind_ok]
-  show Std.bind (storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m) _ =
+  change Std.bind (storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m) _ =
     Result.ok e'
   rw [hm1, bind_ok]
   simp only [hb1, hu1, hs2, bind_ok]
@@ -3293,6 +3302,7 @@ private theorem repViews_commit_open
       modules := mMod, ordinals_by_name := mOrd, owners := om,
       artifacts := mArt, copies := mCop, copy_of := mCopOf })
     (huMod : mMod = { sFl.views.modules with undo := mMod.undo })
+    (huOrd : mOrd = { sFl.views.ordinals_by_name with undo := mOrd.undo })
     (huOm : om = { sFl.views.owners with undo := om.undo })
     (huCopOf : mCopOf = { sFl.views.copy_of with undo := mCopOf.undo })
     (hlookMod : ∀ x, lookupModU32 mv.modules x = lookupModU32 sFl.views.modules x)
@@ -3481,6 +3491,7 @@ private theorem repViews_commit_open
       dsimp only; rw [hmvBase.2.2.2.2.2.2.2.2.2.2.1, hmvEq]; dsimp only; rw [huCopOf]
       exact hv.copyMapsUnpacked
     nativeIndicesFlatNone := by dsimp only; rw [hmvBase.2.2.2.2.2.1]; exact hv.nativeIndicesFlatNone
+    ordinalsByNameFlatNone := by dsimp only; rw [hmvEq]; dsimp only; rw [huOrd]; exact hv.ordinalsByNameFlatNone
     identitiesFlatOK := by dsimp only; rw [hmvBase.2.2.2.1]; exact hv.identitiesFlatOK
     closureSupport := by
       dsimp only; simp only [hlookMod, hincEq]; exact hv.closureSupport
@@ -3678,8 +3689,8 @@ private theorem repMarks_commit_open
       exact ⟨ha.lengths, ha.closures, ha.names, ha.parents, ha.identities, ha.repeated, ha.blocks, ha.active⟩
     chain := pairwise_drop_mid hchain (fun _ h => h)
     nameChain := pairwise_drop_mid hnchain (fun a ha =>
-      ⟨by show arenaVals a.names <+: arenaVals e5.names; rw [hnamesEq]; exact ha.1,
-       by show arenaVals a.name_keys <+: arenaVals e5.name_keys; rw [hkeysEq]; exact ha.2⟩)
+      ⟨by change arenaVals a.names <+: arenaVals e5.names; rw [hnamesEq]; exact ha.1,
+       by change arenaVals a.name_keys <+: arenaVals e5.name_keys; rw [hkeysEq]; exact ha.2⟩)
     depUndo := fun m' hm' => by
       have hne : cp.parent ≠ none := by
         rw [hpar]
@@ -3832,8 +3843,8 @@ private theorem repCaches_commit_open
           refine ⟨htag', g.rows, G, fun _ => rfl,
             fun slot text hmem => by dsimp only; rw [resolve_agree hagEnv]; exact hkn slot text hmem,
             heF _ henv,
-            storeInv_staticWorld_agree p.terms.phys.store p.terms.phys.store p.terms.phys.levels
-              p.terms.phys.levels (TermArenasEq.refl _) rfl hagEnv (.inr hccEq) p.envRows
+            storeInv_staticWorld_agree p.terms.phys.store p.terms.phys.store
+              (TermArenasEq.refl _) rfl hagEnv (.inr hccEq) p.envRows
               p.keys.keys.tables.1 hwN p.keys.keys.tables.2.1 hwK hsi, hlocs⟩
     poolPhys := fun st hst => by
       obtain ⟨hin, hnm⟩ := hc.poolPhys st hst
@@ -3842,7 +3853,7 @@ private theorem repCaches_commit_open
         indexMap_commit_ok_local him1 hT.2.1,
         indexMap_commit_ok_local him2 hT.2.2⟩,
       hc.entry.1.2.1,
-      DepClosed.grow hc.entry.1.2.2 p.terms.phys.store hxN (fun n ⟨d, hn⟩ => by
+      DepClosed.grow hc.entry.1.2.2 hxN (fun n ⟨d, hn⟩ => by
         refine ⟨d, ?_⟩
         unfold parse.views.Input.get_dependency parse.views.Input.check_dependency_visibility at hn ⊢
         dsimp only
@@ -3879,6 +3890,16 @@ private theorem repCaches_commit_open
         · dsimp only; rw [lookupDeclInMap_agree hagEnv]; exact hdecl
         · unfold DenotesName at hdn ⊢; dsimp only; rw [hkeysEq]; exact hdn,
        fun e x hdm htc => hc.stringPackageSafe.2 e x hdm htc⟩
+    natLitVisible := hc.natLitVisible.of_transport (fun i x hx => by dsimp only; rw [hkeysEq]; exact hx)
+      (fun _ h => h) (fun _ _ _ hc' => hc')
+      (fun h d hd => ⟨d, (lookupDeclInMap_agree hagEnv h).trans hd⟩)
+      (fun h _ _ hv => by
+        have hcurEq : mv.current = sFl.views.current := by rw [hmvEq]
+        have hclEq : mv.closures = sFl.views.closures := by rw [hmvEq]
+        change parse.views.ModuleViews.visible mv h = Result.ok true
+        unfold parse.views.ModuleViews.visible at hv ⊢
+        rw [hcurEq, (hlookOm h).1]
+        simpa only [parse.views.ModuleViews.includes, hclEq] using hv)
     declsClosed := declsClosed_of_agree hc.declsClosed rfl (lookupDeclInMap_agree hagEnv) hspelled hpsE
     fingerprints := FingerprintsValidFor.mono hc.fingerprints hfpAgree
     constant := ⟨hc.constant.1, by dsimp only; rw [he5Eq]; exact hc.constant.2⟩ }
@@ -3899,12 +3920,16 @@ theorem commit_checkpoint_repM_sim
     ∃ k' g',
       ArenasExtend s s' ∧
       (r = .Ok () →
+        s.transaction = some cp.owner ∧
+        g'.marks = g.marks.tail ∧
+        k' = { k.flushed with marks := k.marks.tail } ∧
         Model.KM.Step blake3 k (.session .commit) .ok k' ∧
         RepM s' k' g' ctr) ∧
       (∀ err, r = .Err err →
+        g'.marks = g.marks ∧
         Model.KM.Step blake3 k (.session .commit) .err k' ∧
-        (k'.failed = false → RepM s' k' g' ctr) ∧
-        (k'.failed = true → RepMFailed s' k' g' ctr)) := by
+        (k'.failed = false → k' = k ∧ RepM s' k' g' ctr) ∧
+        (k'.failed = true → k' = { k with failed := true } ∧ RepMFailed s' k' g' ctr)) := by
   rw [Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint.eq_body] at hrun
   obtain ⟨rOwn, hOwn, hrun⟩ := BodyRun.lift_bind hrun
   cases rOwn with
@@ -3913,7 +3938,7 @@ theorem commit_checkpoint_repM_sim
     have hfin' := Prod.mk.inj (Result.ok_injective hfin)
     rw [← hfin'.1, ← hfin'.2]
     refine ⟨k, g, ArenasExtend.refl _, (fun h => by cases h), fun _ _ =>
-      ⟨.sessionRefusedBefore (.inr (.inr (.inr (.inl rfl)))), fun _ => hrep,
+      ⟨rfl, .sessionRefusedBefore (.inr (.inr (.inr (.inl rfl)))), fun _ => ⟨rfl, hrep⟩,
         fun hf => by rw [hrep.notFailed.2] at hf; cases hf⟩⟩
   | Ok uOwn =>
     cases uOwn
@@ -3992,7 +4017,7 @@ theorem commit_checkpoint_repM_sim
       have hfin' := Prod.mk.inj (Result.ok_injective hfin)
       rw [← hfin'.1, ← hfin'.2]
       exact ⟨k, g, ArenasExtend.refl _, (fun h => by cases h), fun _ _ =>
-        ⟨.sessionRefusedBefore (.inr (.inr (.inr (.inl rfl)))), fun _ => hrep,
+        ⟨rfl, .sessionRefusedBefore (.inr (.inr (.inr (.inl rfl)))), fun _ => ⟨rfl, hrep⟩,
           fun hf => by rw [hrep.notFailed.2] at hf; cases hf⟩⟩
     | false =>
       have hnoClose : cp.views.current.isSome ∨ s.views.current = none := by
@@ -4025,8 +4050,8 @@ theorem commit_checkpoint_repM_sim
         obtain ⟨hkFl, hfailFl⟩ := hErrFl errFl rfl
         subst hkFl
         exact ⟨{ k with failed := true }, g, hExtFl, (fun h => by cases h),
-          fun _ _ => ⟨.sessionRefusedInFlush (.inr (.inr rfl)),
-            (fun hf => by cases hf), fun _ => hfailFl⟩⟩
+          fun _ _ => ⟨rfl, .sessionRefusedInFlush (.inr (.inr rfl)),
+            (fun hf => by cases hf), fun _ => ⟨rfl, hfailFl⟩⟩⟩
       | Ok uFl =>
         cases uFl
         obtain ⟨hkFl, _, hJobsEmpty, hrepFl⟩ := hOkFl rfl
@@ -4078,7 +4103,7 @@ theorem commit_checkpoint_repM_sim
           rw [hgMarks] at this
           simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] using this
         obtain ⟨hjourEnv, hagEnv, hnamesEq, hkeysEq, hccEq⟩ :=
-          env_commit_journaled Layered.Check.arcGetMutLaw hjEnv hct
+          env_commit_journaled hjEnv hct
         obtain ⟨_, -, hkF, hrF, hpsF, heF⟩ := env_commit_frame (rows := g.rows) hct
         have hnoCloseFl : cp.views.current.isSome ∨ sFl.views.current = none := by
           rw [hViewsFl]; exact hnoClose
@@ -4129,7 +4154,7 @@ theorem commit_checkpoint_repM_sim
             (hkF hrepFl.packed.keys.keys) hlookOm
         have hviewsFl' : RepViews sFl k' g'.rows := repViews_same_marks hrepFl.views
         have hviews' : RepViews sOut k' g'.rows :=
-          repViews_commit_open hviewsFl' hrepFl.packed.envRows.names hagEnv he5Eq hmvEq huMod huOm huCopOf
+          repViews_commit_open hviewsFl' hrepFl.packed.envRows.names hagEnv he5Eq hmvEq huMod huOrd huOm huCopOf
             hlookMod hlookOrd hlookArt hlookCop hlookCopOf hlenMod hlenArt hlookOm hnamesEq hExt2 hExt2Back
         have hmarks' : RepMarksM sOut k' g' ctr :=
           repMarks_commit_open hrepFl.marks (by simpa [Model.KM.flushed] using hkMarks) hgMarks hmCp
@@ -4153,8 +4178,84 @@ theorem commit_checkpoint_repM_sim
             heF _ _ hrepFl.live,
             hviews', hmarks', hcaches', hjobs', hId', hrepFl.prefixSafeRowRefs⟩
         exact ⟨k', g', hExtFl.trans hExt2,
-          fun _ => ⟨.commit hrep.notFailed.2 hFlushOK hkMarks hmKind hmViewGuard, hrep'⟩,
+          fun _ => ⟨htx, by simp [g', hgMarks], by simp [k', hkMarks],
+            .commit hrep.notFailed.2 hFlushOK hkMarks hmKind hmViewGuard, hrep'⟩,
           fun _ h => by cases h⟩
+
+/-- Failed-input refusal for `Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint`:
+when `s.transaction_failed = true`, every exit returns `.Err _` with `s' = s` (either at
+`owns_checkpoint`, at the root-view guard, or inside `flush`). -/
+theorem failedCommitCheckpointRun {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
+    {used rest : Cursor pureSignature}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hfail : s.transaction_failed = true)
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint s cp)
+      used rest (r, s')) :
+    (∃ err, r = .Err err) ∧ s' = s := by
+  have hflushFail : ∀ {q₁ r₁ : Cursor pureSignature} {ret₁ : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+      {out₁ : parse.Input},
+      BodyRun (Twin.Body.Kernel.parse.Input.flush s) q₁ r₁ (ret₁, out₁) →
+      ∃ err, ret₁ = .Err err ∧ out₁ = s := by
+    intro q₁ r₁ ret₁ out₁ hfl
+    change (Twin.Body.Kernel.parse.Input.flush s).eval (Twin.Body.Kernel.parse.Input.flush s).entry (q₁ ++ r₁) =
+      .ok ((ret₁, out₁), r₁) at hfl
+    simp only [Twin.Body.Kernel.parse.Input.flush, Twin.Body.Kernel.parse.Input.flush_with_order] at hfl
+    obtain ⟨ready, hready, hfl⟩ := body_bind_lift_ok hfl
+    unfold parse.transaction.Input.transaction_ready at hready
+    simp only [hfail, ↓reduceIte] at hready
+    obtain ⟨err, _, hready⟩ := bind_eq_ok hready
+    have hrErr : ready = .Err err := (Result.ok_injective hready).symm
+    subst hrErr
+    obtain ⟨hret, hout⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok hfl).1)
+    exact ⟨err, hret.symm, hout.symm⟩
+  rw [Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint.eq_body] at hrun
+  obtain ⟨rOwn, _, hrun⟩ := BodyRun.lift_bind hrun
+  cases rOwn with
+  | Err err =>
+    obtain ⟨hfin, -⟩ := BodyRun.lift hrun
+    obtain ⟨hr, hs⟩ := Prod.mk.inj (Result.ok_injective hfin)
+    exact ⟨⟨err, hr.symm⟩, hs.symm⟩
+  | Ok u =>
+    cases u
+    obtain ⟨closes, _, hrun⟩ := BodyRun.lift_bind hrun
+    cases closes with
+    | true =>
+      simp only [↓reduceDIte] at hrun
+      obtain ⟨sel, _, _, _, hsel, hrun⟩ := BodyRun.bind hrun
+      obtain ⟨b1, _, _, _, _, hsel⟩ := BodyRun.bind hsel
+      cases b1 with
+      | true =>
+        obtain ⟨hselOk, -⟩ := BodyRun.lift hsel
+        simp only [↓reduceIte] at hselOk
+        obtain ⟨eErr, _, hselOk⟩ := bind_eq_ok hselOk
+        cases Result.ok_injective hselOk
+        obtain ⟨hfin, -⟩ := BodyRun.lift hrun
+        obtain ⟨hr, hs⟩ := Prod.mk.inj (Result.ok_injective hfin)
+        exact ⟨⟨eErr, hr.symm⟩, hs.symm⟩
+      | false =>
+        obtain ⟨hselOk, -⟩ := BodyRun.lift hsel
+        simp only [Bool.false_eq_true, ↓reduceIte] at hselOk
+        cases Result.ok_injective hselOk
+        dsimp only at hrun
+        obtain ⟨⟨r1, sFl⟩, _, _, _, hfl, hrun2⟩ := BodyRun.bind hrun
+        obtain ⟨err, hr1, hsFl⟩ := hflushFail hfl
+        rw [hr1, hsFl] at hrun2
+        dsimp only at hrun2
+        obtain ⟨hfin, -⟩ := BodyRun.lift hrun2
+        obtain ⟨hr, hs⟩ := Prod.mk.inj (Result.ok_injective hfin)
+        exact ⟨⟨err, hr.symm⟩, hs.symm⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceDIte] at hrun
+      obtain ⟨sel, hsel, hrun1⟩ := BodyRun.lift_bind hrun
+      cases Result.ok_injective hsel
+      dsimp only at hrun1
+      obtain ⟨⟨r1, sFl⟩, _, _, _, hfl, hrun2⟩ := BodyRun.bind hrun1
+      obtain ⟨err, hr1, hsFl⟩ := hflushFail hfl
+      rw [hr1, hsFl] at hrun2
+      dsimp only at hrun2
+      obtain ⟨hfin, -⟩ := BodyRun.lift hrun2
+      obtain ⟨hr, hs⟩ := Prod.mk.inj (Result.ok_injective hfin)
+      exact ⟨⟨err, hr.symm⟩, hs.symm⟩
 
 /-! ### 4. Artifact-commit helpers and Target 3: `commit_artifact_checkpoint_sim` -/
 
@@ -4493,6 +4594,26 @@ private theorem recheck_transaction {s s' : parse.Input} {b : parse.Batch}
     cases (Prod.mk.inj (Result.ok_injective hfin)).2
     exact htx2
 
+private theorem release_batch_tail_transaction {s s' : parse.Input} {b : parse.Batch}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {rest : Cursor pureSignature} :
+    ∀ {st0 : parse.Input} {q0 : Cursor pureSignature}
+    {r0 : core.result.Result Unit (error_ast.Error error.Diagnostic)},
+    st0.transaction = s.transaction →
+    let tail := (Body.lift (st0.release_batch b)).bind fun a =>
+      (Twin.Body.Kernel.core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1.i355998548.LeapRefinement.Host.Twin.Bodies.L039_0
+        r0 a.t).bind fun a_4 =>
+        Body.lift (let (r1, c) := a_4; Result.ok (r1, { a with t := c }))
+    tail.eval tail.entry q0 = .ok ((r, s'), rest) →
+    s'.transaction = s.transaction := by
+  intro st0 q0 r0 htx0 tail ht
+  unfold tail at ht
+  obtain ⟨sRel, hrel, ht⟩ := body_bind_lift_ok ht
+  obtain ⟨⟨_, _⟩, _, _, ht⟩ := body_bind_ok ht
+  obtain ⟨hfin, -⟩ := body_lift_ok ht
+  cases (Prod.mk.inj (Result.ok_injective hfin)).2
+  exact (release_batch_transaction hrel).trans htx0
+
 private theorem settle_batch_transaction {s s' : parse.Input}
     {dispatched : alloc.vec.Vec parse.Dispatched} {b : parse.Batch}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -4508,28 +4629,10 @@ private theorem settle_batch_transaction {s s' : parse.Input}
   have htx1 : resLoop.1.transaction = s.transaction := settle_batch_loop_transaction hloop
   rcases resLoop with ⟨stL, seenL, covL, okL, earliestL, panicL⟩
   dsimp only at htx1 h
-  have finishTail : ∀ {st0 : parse.Input} {q0 : Cursor pureSignature}
-      {r0 : core.result.Result Unit (error_ast.Error error.Diagnostic)},
-      st0.transaction = s.transaction →
-      ((Body.lift (st0.release_batch b)).bind fun a =>
-        (Twin.Body.Kernel.core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1.i355998548.LeapRefinement.Host.Twin.Bodies.L039_0
-          r0 a.t).bind fun a_4 =>
-          Body.lift (let (r1, c) := a_4; Result.ok (r1, { a with t := c }))).eval
-      ((Body.lift (st0.release_batch b)).bind fun a =>
-        (Twin.Body.Kernel.core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1.i355998548.LeapRefinement.Host.Twin.Bodies.L039_0
-          r0 a.t).bind fun a_4 =>
-          Body.lift (let (r1, c) := a_4; Result.ok (r1, { a with t := c }))).entry q0 = .ok ((r, s'), rest) →
-      s'.transaction = s.transaction := by
-    intro st0 q0 r0 htx0 ht
-    obtain ⟨sRel, hrel, ht⟩ := body_bind_lift_ok ht
-    obtain ⟨⟨_, _⟩, _, _, ht⟩ := body_bind_ok ht
-    obtain ⟨hfin, -⟩ := body_lift_ok ht
-    cases (Prod.mk.inj (Result.ok_injective hfin)).2
-    exact (release_batch_transaction hrel).trans htx0
   cases panicL with
   | some p =>
     dsimp only at h
-    exact finishTail htx1 h
+    exact release_batch_tail_transaction htx1 h
   | none =>
     dsimp only at h
     cases earliestL with
@@ -4542,11 +4645,11 @@ private theorem settle_batch_transaction {s s' : parse.Input}
           obtain ⟨⟨_, stR⟩, _, hrec, h⟩ := body_bind_ok h
           have htxR : stR.transaction = s.transaction := (recheck_transaction hrec).trans htx1
           obtain ⟨_, _, h⟩ := body_bind_lift_ok h
-          exact finishTail htxR h
+          exact release_batch_tail_transaction htxR h
         · rw [dite_eq_right hpos] at h
-          exact finishTail htx1 h
+          exact release_batch_tail_transaction htx1 h
       · rw [dite_eq_right hreord] at h
-        exact finishTail htx1 h
+        exact release_batch_tail_transaction htx1 h
     | none =>
       dsimp only at h
       by_cases hcovOk : okL = true
@@ -4557,16 +4660,16 @@ private theorem settle_batch_transaction {s s' : parse.Input}
           obtain ⟨aAll, _, h⟩ := body_bind_lift_ok h
           by_cases ha1 : aAll.1 = true
           · rw [dite_eq_left ha1] at h
-            exact finishTail htx1 h
+            exact release_batch_tail_transaction htx1 h
           · rw [dite_eq_right ha1] at h
             obtain ⟨_, _, h⟩ := body_bind_lift_ok h
-            exact finishTail htx1 h
+            exact release_batch_tail_transaction htx1 h
         · rw [dite_eq_right hcovLen] at h
           obtain ⟨_, _, h⟩ := body_bind_lift_ok h
-          exact finishTail htx1 h
+          exact release_batch_tail_transaction htx1 h
       · rw [dite_eq_right hcovOk] at h
         obtain ⟨_, _, h⟩ := body_bind_lift_ok h
-        exact finishTail htx1 h
+        exact release_batch_tail_transaction htx1 h
 
 private theorem guarded_check_queued_transaction {s s' : parse.Input}
     {f : parse.Input.check_queued_with_order.closure}
@@ -4715,11 +4818,11 @@ private theorem restore_partial_loop_body_names
     have h2 := ih () _ _ _ _ (MBody.evalWith_call_ok run)
     exact ⟨h2.1.trans h1.1, h2.2.trans h1.2⟩
 
-private theorem refresh_context_body_arenas {s s' : parse.Input} {force : Bool}
+private theorem refresh_context_body_storage {s s' : parse.Input} {force : Bool}
     {q rest : Cursor pureSignature}
     (h : (Twin.Body.Kernel.parse.views.Input.refresh_context s force).eval
       (Twin.Body.Kernel.parse.views.Input.refresh_context s force).entry q = .ok (s', rest)) :
-    s'.t = s.t ∧ s'.env = s.env := by
+    s'.t = s.t ∧ s'.env = s.env ∧ s'.jobs = s.jobs ∧ s'.clique = s.clique ∧ s'.views = s.views := by
   rw [Twin.Body.Kernel.parse.views.Input.refresh_context.eq_body] at h
   obtain ⟨_, _, h⟩ := body_bind_lift_ok h
   obtain ⟨_, _, h⟩ := body_bind_lift_ok h
@@ -4732,24 +4835,25 @@ private theorem refresh_context_body_arenas {s s' : parse.Input} {force : Bool}
     obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
     obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
     cases Result.ok_injective hfin
-    exact ⟨rfl, rfl⟩
+    exact ⟨rfl, rfl, rfl, rfl, rfl⟩
   · obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
     obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
     split at hfin
     · cases Result.ok_injective hfin
-      exact ⟨rfl, rfl⟩
+      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
     · obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
       obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
       obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
       obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
       cases Result.ok_injective hfin
-      exact ⟨rfl, rfl⟩
+      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
-private theorem restore_partial_input_body_arenas {s s' : parse.Input}
+private theorem restore_partial_input_body_storage {s s' : parse.Input}
     {q rest : Cursor pureSignature}
     (h : (Twin.Body.Kernel.parse.views.Input.restore_partial_definitions s).eval
       (Twin.Body.Kernel.parse.views.Input.restore_partial_definitions s).entry q = .ok (s', rest)) :
-    s'.t = s.t ∧ s'.env.names = s.env.names ∧ s'.env.name_keys = s.env.name_keys := by
+    s'.t = s.t ∧ s'.env.names = s.env.names ∧ s'.env.name_keys = s.env.name_keys ∧
+      s'.jobs = s.jobs ∧ s'.clique = s.clique := by
   rw [Twin.Body.Kernel.parse.views.Input.restore_partial_definitions.eq_body] at h
   obtain ⟨b, _, h⟩ := body_bind_lift_ok h
   by_cases hb : b = true
@@ -4762,12 +4866,13 @@ private theorem restore_partial_input_body_arenas {s s' : parse.Input}
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
     have hnames := restore_partial_loop_body_names hloop
     rw [Twin.Body.Kernel.parse.transaction.Input.clear_checking_stores_for_mask.eq_body] at h
-    have hrc := refresh_context_body_arenas h
-    exact ⟨hrc.1, by rw [hrc.2]; exact hnames.1, by rw [hrc.2]; exact hnames.2⟩
+    have hrc := refresh_context_body_storage h
+    exact ⟨hrc.1, by rw [hrc.2.1]; exact hnames.1, by rw [hrc.2.1]; exact hnames.2,
+      hrc.2.2.1, hrc.2.2.2.1⟩
   · rw [dite_eq_right hb] at h
     obtain ⟨hfin, -⟩ := body_lift_ok h
     cases Result.ok_injective hfin
-    exact ⟨rfl, rfl, rfl⟩
+    exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 private theorem commit_transaction_body_names {e e' : env.Environment}
     {q rest : Cursor pureSignature}
@@ -4789,14 +4894,80 @@ private theorem commit_transaction_body_names {e e' : env.Environment}
   cases Result.ok_injective hfin
   exact ⟨rfl, rfl⟩
 
-private theorem clear_dependencies_arenas {s s' : parse.Input}
-    (h : parse.Input.clear_dependencies s = .ok s') :
-    s'.t = s.t ∧ s'.env = s.env := by
-  unfold parse.Input.clear_dependencies at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  exact ⟨rfl, rfl⟩
+private noncomputable def commitCheckpointAfterFlush
+    (flushed : parse.Input) (cp : parse.transaction.Checkpoint) (closes : Bool) :
+    Body pureSignature (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input) :=
+  (if closes = true then Twin.Body.Kernel.parse.views.Input.restore_partial_definitions flushed
+    else Body.lift (.ok flushed)).bind fun restored =>
+  (Twin.Body.Kernel.env.Environment.commit_transaction restored.env).bind fun environment =>
+  (Body.lift restored.names.commit).bind fun names =>
+  (Body.lift restored.levels.commit).bind fun levels =>
+  (Body.lift restored.exprs.commit).bind fun exprs =>
+  (Body.lift (restored.views.commit cp.views)).bind fun views =>
+  let committed := { restored with env := environment, names, levels, exprs, views }
+  (if closes = true then
+      (Body.lift committed.clear_dependencies).bind fun cleared =>
+        Twin.Body.Kernel.parse.views.Input.refresh_context cleared false
+    else Body.lift (.ok committed)).bind fun prepared =>
+  Body.lift (if core.option.Option.is_none cp.parent = true then do
+    let undo ← alloc.vec.Vec.clear alloc.alloc.Global prepared.dependency_undo
+    .ok (.Ok (), { prepared with transaction := cp.parent, dependency_undo := undo, transaction_failed := false })
+  else .ok (.Ok (), { prepared with transaction := cp.parent, transaction_failed := false }))
+
+/-- The successful flush continuation commits the checkpoint and preserves its arena storage
+and queued work. A mark outside a view leaves the returned input outside a view. -/
+theorem commit_checkpoint_after_flush (flushed : parse.Input) (cp : parse.transaction.Checkpoint) (closes : Bool)
+    {out : parse.Input} {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {used rest : Cursor pureSignature}
+    (run : BodyRun (commitCheckpointAfterFlush flushed cp closes) used rest (status, out)) :
+    status = .Ok () ∧ out.transaction = cp.parent ∧ out.transaction_failed = false ∧
+      ArenasExtend flushed out ∧ out.jobs = flushed.jobs ∧ out.clique = flushed.clique ∧
+      (cp.views.current = none → out.views.current = none) := by
+  unfold commitCheckpointAfterFlush at run
+  obtain ⟨restored, _, _, _, restore, run⟩ := BodyRun.bind run
+  obtain ⟨terms, names, keys, jobs, clique⟩ : restored.t = flushed.t ∧
+      restored.env.names = flushed.env.names ∧ restored.env.name_keys = flushed.env.name_keys ∧
+      restored.jobs = flushed.jobs ∧ restored.clique = flushed.clique := by
+    cases closes with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at restore
+      cases Result.ok_injective (BodyRun.lift restore).1
+      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+    | true =>
+      simp only [↓reduceIte] at restore
+      exact restore_partial_input_body_storage restore
+  obtain ⟨environment, _, _, _, commitEnv, run⟩ := BodyRun.bind run
+  obtain ⟨names', keys'⟩ := commit_transaction_body_names commitEnv
+  iterate 3 obtain ⟨_, _, run⟩ := BodyRun.lift_bind run
+  obtain ⟨views, viewsAt, run⟩ := BodyRun.lift_bind run
+  obtain ⟨prepared, _, _, _, prepare, run⟩ := BodyRun.bind run
+  obtain ⟨terms', environment', jobs', clique', views'⟩ : prepared.t = restored.t ∧
+      prepared.env = environment ∧ prepared.jobs = restored.jobs ∧
+      prepared.clique = restored.clique ∧ prepared.views = views := by
+    cases closes with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at prepare
+      cases Result.ok_injective (BodyRun.lift prepare).1
+      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+    | true =>
+      simp only [↓reduceIte] at prepare
+      obtain ⟨cleared, clear, refresh⟩ := BodyRun.lift_bind prepare
+      obtain ⟨_, rfl, _⟩ := EnterViewProof.clear_dependencies_fields clear
+      exact refresh_context_body_storage refresh
+  have finish := (BodyRun.lift run).1
+  have growth : ArenasExtend flushed prepared :=
+    (EnterViewProof.arenasExtend_of_eq (terms'.trans terms)
+      ((congrArg (·.names) environment').trans (names'.trans names))
+      ((congrArg (·.name_keys) environment').trans (keys'.trans keys))).1
+  have inactive (mark : cp.views.current = none) : prepared.views.current = none :=
+    (congrArg (·.current) views').trans (views_commit_mark_inactive viewsAt mark)
+  split at finish
+  · obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+    cases Result.ok_injective finish
+    exact ⟨rfl, rfl, rfl, growth, jobs'.trans jobs, clique'.trans clique, inactive⟩
+  · cases Result.ok_injective finish
+    exact ⟨rfl, rfl, rfl, growth, jobs'.trans jobs, clique'.trans clique, inactive⟩
+
 
 /-- Commit-side helper: `commit_artifact_checkpoint` on the active owned checkpoint `cp` over
 `BodyRun` and `SimpleReplies` flushes and commits `cp`, or on error rolls back `cp` cleanly
@@ -4905,65 +5076,11 @@ theorem commit_artifact_checkpoint_sim
         have hFlushOK : k.toK.FlushOK := by
           cases hstepFl with
           | flush _ hok => exact hok
-        obtain ⟨s2, _, _, _, hs2Run, hcc⟩ := BodyRun.bind hcc
-        have hArenas2 : s2.t = sFl.t ∧ s2.env.names = sFl.env.names ∧ s2.env.name_keys = sFl.env.name_keys := by
-          cases closes with
-          | true =>
-            simp only [↓reduceDIte] at hs2Run
-            exact restore_partial_input_body_arenas hs2Run
-          | false =>
-            simp only [Bool.false_eq_true, ↓reduceDIte] at hs2Run
-            obtain ⟨hf, -⟩ := BodyRun.lift hs2Run
-            cases Result.ok_injective hf
-            exact ⟨rfl, rfl, rfl⟩
-        obtain ⟨e5, _, _, _, he5Run, hcc⟩ := BodyRun.bind hcc
-        have hNames5 : e5.names = s2.env.names ∧ e5.name_keys = s2.env.name_keys :=
-          commit_transaction_body_names he5Run
-        obtain ⟨_, _, hcc⟩ := BodyRun.lift_bind hcc
-        obtain ⟨_, _, hcc⟩ := BodyRun.lift_bind hcc
-        obtain ⟨_, _, hcc⟩ := BodyRun.lift_bind hcc
-        obtain ⟨_, _, hcc⟩ := BodyRun.lift_bind hcc
-        obtain ⟨s3, _, _, _, hs3Run, hcc⟩ := BodyRun.bind hcc
-        have hArenas3 : s3.t = s2.t ∧ s3.env = e5 := by
-          cases closes with
-          | true =>
-            simp only [↓reduceDIte] at hs3Run
-            obtain ⟨s4, hs4, hrc⟩ := BodyRun.lift_bind hs3Run
-            have hc4 := clear_dependencies_arenas hs4
-            have hrc' := refresh_context_body_arenas hrc
-            exact ⟨hrc'.1.trans hc4.1, hrc'.2.trans hc4.2⟩
-          | false =>
-            simp only [Bool.false_eq_true, ↓reduceDIte] at hs3Run
-            obtain ⟨hf, -⟩ := BodyRun.lift hs3Run
-            cases Result.ok_injective hf
-            exact ⟨rfl, rfl⟩
-        obtain ⟨hfin, -⟩ := BodyRun.lift hcc
-        have hr0AndArenas : r0 = .Ok () ∧ s1.t = sFl.t ∧
-            s1.env.names = sFl.env.names ∧ s1.env.name_keys = sFl.env.name_keys := by
-          dsimp only at hfin
-          split at hfin
-          · obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
-            exact ⟨rfl, hArenas3.1.trans hArenas2.1,
-              by rw [hArenas3.2, hNames5.1, hArenas2.2.1],
-              by rw [hArenas3.2, hNames5.2, hArenas2.2.2]⟩
-          · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
-            exact ⟨rfl, hArenas3.1.trans hArenas2.1,
-              by rw [hArenas3.2, hNames5.1, hArenas2.2.1],
-              by rw [hArenas3.2, hNames5.2, hArenas2.2.2]⟩
-        obtain ⟨rfl, htEq, hnEq, hkEq⟩ := hr0AndArenas
+        obtain ⟨rfl, _, _, growth, _, _, _⟩ := commit_checkpoint_after_flush sFl cp closes hcc
         obtain ⟨hfin2, -⟩ := BodyRun.lift hcont
         have hfin2' := Prod.mk.inj (Result.ok_injective hfin2)
         rw [← hfin2'.1, ← hfin2'.2]
-        have hExt2 : ArenasExtend sFl s1 := by
-          refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
-          · rw [htEq]; exact Layered.Check.TermsPrefix.refl _
-          · unfold NamesPrefix; rw [hnEq, hkEq]; exact ⟨List.prefix_refl _, List.prefix_refl _⟩
-          · rw [htEq]; exact TermArenasExtend.refl _
-          · rw [htEq]; exact ArenaExtends.refl _
-          · rw [hnEq]; exact ArenaExtends.refl _
-          · rw [hkEq]; exact ArenaExtends.refl _
-        exact ⟨fun _ => ⟨hExt1.trans hExt2, hFlushOK⟩, fun _ h => by cases h⟩
+        exact ⟨fun _ => ⟨hExt1.trans growth, hFlushOK⟩, fun _ h => by cases h⟩
 
 
 end ModuleCheckpointSection

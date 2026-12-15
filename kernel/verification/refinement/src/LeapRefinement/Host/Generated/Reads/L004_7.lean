@@ -4,7 +4,6 @@ module
 public import LeapRefinement.Host.Generated.Bodies.L004_7
 public import LeapRefinement.Host.ReadsWithin
 public import LeapRefinement.Host.Generated.Reads.L001_1
-public import LeapRefinement.Host.Generated.Reads.L001_6
 public import LeapRefinement.Host.Generated.Reads.L001_7
 public import LeapRefinement.Host.Generated.Reads.L002_0
 public import LeapRefinement.Host.Generated.Reads.L002_6
@@ -17,7 +16,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.parse.views.Input.view_declaration_name_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.parse.views.ModuleViews.release_dependents
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.parse.views.prop_cheap
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.scope_backend.Storage.find_hinted_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.scope_backend.Storage.free_at
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.scope_backend.Storage.meta_from_packed
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.scope_backend.Storage.try_push_inline
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.scope_backend.Storage.unpack
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.scope_backend.StorageView.view_node
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.snapshot.encode.write_hints_extending.closure_1.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.term.Terms.new
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.term.Terms.param_levels
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L004_7

@@ -28,7 +28,19 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.check.Checker.checked_local
+derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.check.Checker.defeq
+derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.check.Checker.infer
+derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.check.Checker.infer_sort
+derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.check.Checker.is_prop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.check.Checker.reduce
+derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.check.check_typed
+derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.declaration.Input.mutual_definition_block_loop
+derive_same_mutual_member Kernel.inductive.Nested.replace 0
+derive_same_mutual_member Kernel.inductive.Nested.replace 1
+derive_same_mutual_finish Kernel.inductive.Nested.replace
+derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.inductive.Nested.replace Kernel.inductive.Nested.replace_uncached
+derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.inductive.Nested.restore_recursor
+derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.inductive.Nested.source_error
+derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.inductive.Recursors.declarations
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L022_0

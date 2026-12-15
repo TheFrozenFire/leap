@@ -19,7 +19,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L015_0 Kernel.check.Checker.bind_loop1
+derive_same_for LeapRefinement.Host.Twin.Bodies.L015_0 Kernel.error.Diagnostic.attach_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L015_0 Kernel.error.ErrorDiagnostic.import_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L015_0 Kernel.error.LocalDeclaration.import_exprs
+derive_same_for LeapRefinement.Host.Twin.Bodies.L015_0 Kernel.inductive.verify_rec
+derive_same_for LeapRefinement.Host.Twin.Bodies.L015_0 Kernel.native.Verifier.app
+derive_same_for LeapRefinement.Host.Twin.Bodies.L015_0 Kernel.native.Verifier.base_case
+derive_same_for LeapRefinement.Host.Twin.Bodies.L015_0 Kernel.native.Verifier.family
+derive_same_for LeapRefinement.Host.Twin.Bodies.L015_0 Kernel.native.Verifier.lam
+derive_same_for LeapRefinement.Host.Twin.Bodies.L015_0 Kernel.native.Verifier.pi
+derive_same_for LeapRefinement.Host.Twin.Bodies.L015_0 Kernel.nbe.Engine.check_telescope_inner_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L015_0 Kernel.nbe.Engine.check_value_binders_loop0_loop0
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L015_0

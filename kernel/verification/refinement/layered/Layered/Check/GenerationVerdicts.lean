@@ -1,3 +1,5 @@
+import Layered.Check.EvaluatorFrame
+import LeapRefinement.Fixpoint
 import Layered.Nbe.Physical.CoreBodies
 import Layered.Nbe.Physical.CoreBodiesA1
 import Layered.Nbe.Physical.CoreBodiesB
@@ -19,9 +21,6 @@ namespace EngineVerdictProof
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Lean Elab Meta Command Tactic
-set_option maxRecDepth 20000
-set_option linter.unusedTactic false
-set_option linter.dupNamespace false
 
 /-- The verdict table and the key identifying its context. -/
 abbrev verdictFields (s : nbe.Store) := (s.native, s.verdict_known)
@@ -60,7 +59,7 @@ private def frameParameters (fnName : Name) : MetaM (Array Bool) := do
   let fn ← mkConstWithFreshMVarLevels fnName
   let arity ← forallTelescope (← inferType fn) fun xs _ => pure xs.size
   let fiName := fnName ++ `fixpoint_induct
-  let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) fnName
+  let some info ← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) fnName
     | return Array.replicate arity false
   if info.declNames.size != 1 then return Array.replicate arity false
   executeReservedNameAction fiName
@@ -139,73 +138,22 @@ elab "core_verdict_frame_type " n:ident : command => liftTermElabM do
       hints := .regular 0
       safety := .safe })
 
-
 open Lean.Order
 
-private def mkFrameAdm (getter : Name) : TermElabM (Expr × Expr) := do
-  let fnType ← withLocalDeclD `fs (mkConst ``Proof.Core.Functions) fun fs =>
-    inferType (mkApp (mkConst getter) fs)
-  withLocalDeclD `f fnType fun f => do
-    let frame ← frameType f (Array.replicate (← forallTelescope (← inferType f) fun xs _ => pure xs.size) false)
-    let pred ← mkLambdaFVars #[f] frame
-    let lift := mkApp (mkConst (getter ++ `admissible)) pred
-    let admTy ← inferType lift
-    let proof ← Term.elabTermEnsuringType (← `(by admissible_call_eq_ok)) admTy.bindingDomain!
-    Term.synthesizeSyntheticMVarsNoPostponing
-    let proof ← instantiateMVars proof
-    pure (pred, mkApp lift proof)
+open Layered.Check.EvaluatorFrame
 
--- Assemble admissibility from every component of the generated tuple.
-set_option maxHeartbeats 6000000 in
--- one elaboration checks the admissibility of every component of the evaluator block
 run_cmd do
+  let names ← liftCoreM evaluatorComponents
   liftTermElabM do
-    let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) ``Kernel.nbe.reduction.Engine.scoped_whnf
-      | throwError "missing evaluator block"
-    let proofs ← info.declNames.toList.mapM fun decl => do
-      let getter := `Proof.Core ++ decl.replacePrefix `Kernel.nbe.Engine .anonymous
-      return (← mkFrameAdm getter).2
-    let mut some proof := proofs.getLast? | throwError "empty evaluator block"
-    for next in proofs.dropLast.reverse do
-      let p ← inferType next
-      let q ← inferType proof
-      proof ← mkAppOptM ``Lean.Order.admissible_and
-        #[p.getArg! 0, p.getArg! 1, p.getArg! 2, q.getArg! 2, next, proof]
-    let type ← inferType proof
-    let predicate := type.getArg! 2
-    let predicateType ← inferType predicate
-    addDecl (.defnDecl {
-      «name» := `CoreVerdictFrames
-      levelParams := []
-      type := predicateType
-      value := predicate
-      hints := .regular 0
-      safety := .safe })
-    let checked := mkApp3 (mkConst ``Lean.Order.admissible [1]) (type.getArg! 0) (type.getArg! 1)
-      (mkConst `CoreVerdictFrames)
-    addDecl (.thmDecl {
-      «name» := `CoreVerdictFrames.admissible
-      levelParams := []
-      type := checked
-      value := proof })
+    declareFrames `CoreVerdictFrames names (fun _ f => do
+      let arity ← forallTelescope (← inferType f) fun xs _ => pure xs.size
+      frameType f (Array.replicate arity false)) pointAdm
 
-
-private def evaluatorComponents : CoreM (Array Name) := do
-  let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) ``Kernel.nbe.reduction.Engine.scoped_whnf
-    | throwError "missing evaluator block"
-  return info.declNames.map fun orig => `Proof.Core ++ orig.replacePrefix `Kernel.nbe.Engine .anonymous
-
-private def frameProjection (i count : Nat) (frames : Expr) : Expr :=
-  let tail := (List.range i).foldl (fun p _ => mkProj ``And 1 p) frames
-  if i + 1 = count then tail else mkProj ``And 0 tail
-
--- Select the frame by the exact function used by the extracted bind.
 elab "verdict_name_last_early " id:ident : tactic => withMainContext do
   let some last := (← getLCtx).getFVarIds.back? | throwError "empty local context"
   let g ← (← getMainGoal).rename last id.getId
   replaceMainGoal [g]
 
-syntax "finish_core_verdict_frame " ident ident : tactic
 syntax "finish_atomic_core_verdict_frame " ident ident : tactic
 syntax "finish_telescope_callback " ident : tactic
 
@@ -257,13 +205,10 @@ private def collectTelescopeFrame (h : LocalDecl) (args : Array Expr) (out : Exp
       all_goals finish_telescope_callback callback))
   pure fresh
 
-private def helperFrames (loopName ihName : Ident) (recursive : Bool) (frames : Option Ident := none) (callbacks : Bool := true) (localFrames : Array (Ident × Ident) := #[]) : TacticM (Array Ident) := withMainContext do
-  let loop ← if recursive then pure (some (← getLocalDeclFromUserName loopName.getId).toExpr) else pure none
-  let ih ← if recursive then pure (some (← getLocalDeclFromUserName ihName.getId).toExpr) else pure none
+private def helperFrames (frames : Option Ident := none) (callbacks : Bool := true) (localFrames : Array (Ident × Ident) := #[]) : TacticM (Array Ident) := withMainContext do
   let localFrames ← localFrames.mapM fun (f, ih) => do
     pure ((← getLocalDeclFromUserName f.getId).toExpr, (← getLocalDeclFromUserName ih.getId).toExpr)
   let env ← getEnv
-  let core ← if frames.isSome then evaluatorComponents else pure #[]
   let frameHyp ← frames.mapM fun frameId => return (← getLocalDeclFromUserName frameId.getId).toExpr
   let hyps := (← getLCtx).getFVarIds
   let mut facts := #[]
@@ -285,13 +230,13 @@ private def helperFrames (loopName ihName : Ident) (recursive : Bool) (frames : 
           continue
     let frame ← if let some (_, frame) := localFrames.find? fun (f, _) => f == fn then
         pure (some frame)
-      else if loop == some fn then pure ih else
+      else
       match fn.constName? with
       | none => pure none
       | some n =>
-        if let some i := core.idxOf? n then
+        if let some h := frameHyp.filter (fun _ => (`Proof.Core).isPrefixOf n) then
           args := args.extract 1 args.size
-          pure (frameHyp.map (frameProjection i core.size))
+          pure (some (← getterFrame n h))
         else
           let frameName := n ++ `verdicts_kept
           if env.contains frameName then
@@ -308,53 +253,42 @@ private def helperFrames (loopName ihName : Ident) (recursive : Bool) (frames : 
     facts := facts.push (mkIdent localName)
   return facts
 
-private def finishVerdictFrames (call loop ih : Ident) (recursive : Bool) (frames : Option Ident := none) (callbacks : Bool := true) (localFrames : Array (Ident × Ident) := #[]) : TacticM Unit := do
-  let callHead ← withMainContext do
-    let ty := (← getLocalDeclFromUserName call.getId).type
-    pure (ty.eq?.bind fun (_, lhs, _) => lhs.getAppFn.constName?)
-  if callHead == some ``Result.fail then
-    evalTactic (← `(tactic| exact (vis_not_ok $call:ident).elim))
+private theorem keepOutput {α : Type u} [KeepsVerdicts α] {x y : α}
+    (t : nbe.Store) (h : ok x = ok y) (hx : KeepsVerdicts.keeps t x) :
+    KeepsVerdicts.keeps t y := by
+  cases Result.ok_injective h
+  exact hx
+
+private def exposeReturn (call : Ident) : TacticM Unit := withMainContext do
+  let g ← getMainGoal
+  let decl ← getLocalDeclFromUserName call.getId
+  let some (_, lhs, rhs) := decl.type.eq? | return
+  let lhs := lhs.headBeta.consumeMData
+  unless lhs.isAppOf ``Result.ok do
+    evalTactic (← `(tactic| try cases Result.ok_injective $call:ident))
     return
-  if callHead == some ``Result.div then
-    evalTactic (← `(tactic| exact (div_not_ok $call:ident).elim))
-    return
-  let impossible ← withMainContext do
-    for ld in ← getLCtx do
-      let some (_, lhs, rhs) := ld.type.eq? | continue
-      if rhs.isAppOf ``Result.ok then
-        if lhs.isAppOf ``Result.fail then
-          let h := mkIdent ld.userName
-          evalTactic (← `(tactic| exact (vis_not_ok $h:ident).elim))
-          return true
-        if lhs.isAppOf ``Result.div then
-          let h := mkIdent ld.userName
-          evalTactic (← `(tactic| exact (div_not_ok $h:ident).elim))
-          return true
-    return false
-  if impossible then return
-  let facts ← helperFrames loop ih recursive frames callbacks localFrames
+  let target ← g.getType
+  if target.isAppOf ``KeepsVerdicts.keeps && target.appArg! == rhs.appArg! then
+    let pf := mkAppN (mkConst ``keepOutput lhs.getAppFn.constLevels!)
+      #[target.getArg! 0, target.getArg! 1, lhs.appArg!, rhs.appArg!, target.getArg! 2, decl.toExpr]
+    let m ← mkFreshExprSyntheticOpaqueMVar (mkApp target.appFn! lhs.appArg!)
+    g.assign (mkApp pf m)
+    replaceMainGoal [m.mvarId!]
+  else
+    evalTactic (← `(tactic| cases Result.ok_injective $call:ident))
+
+private def finishVerdictFrames (call : Ident) (frames : Option Ident := none) (callbacks : Bool := true) (localFrames : Array (Ident × Ident) := #[]) : TacticM Unit := do
+  if ← closeImpossible call then return
+  let facts ← helperFrames frames callbacks localFrames
   let facts ← withMainContext do
-    let mut result := facts
+    let mut result := #[]
     for ld in ← getLCtx do
       if ld.userName.toString.startsWith "joinedFrame" then
         result := result.push (mkIdent ld.userName)
-    return result
-  evalTactic (← `(tactic| try cases Result.ok_injective $call:ident))
-  let casesAt ← withMainContext do
-    let mut casesAt := #[]
-    for ld in ← getLCtx do
-      let some (_, lhs, rhs) := ld.type.eq? | continue
-      let constructed (e : Expr) := e.isAppOf ``Sum.inl || e.isAppOf ``Sum.inr || e.isAppOf ``Prod.mk
-      if constructed rhs && !constructed lhs then
-        casesAt := casesAt.push (mkIdent ld.userName)
-      else if constructed lhs && !constructed rhs then
-        let reversed ← mkAppM ``Eq.symm #[ld.toExpr]
-        let n ← mkFreshUserName `constructorAt
-        let g ← (← getMainGoal).assert n (← inferType reversed) reversed
-        let (_, g) ← g.intro1P
-        replaceMainGoal [g]
-        casesAt := casesAt.push (mkIdent n)
-    pure casesAt
+    return result ++ facts
+  exposeReturn call
+  if ← closeEdges ``KeepsVerdicts.keeps facts then return
+  let casesAt ← constructorFacts
   evalTactic (← `(tactic| simp only [KeepsVerdicts.keeps, true_and, and_true, Sum.elim_inl, Sum.elim_inr,
     Prod.fst, Prod.snd, $[$casesAt:ident],*] at $[$facts]* ⊢))
   unless (← getUnsolvedGoals).isEmpty do
@@ -389,7 +323,8 @@ private def finishVerdictFrames (call loop ih : Ident) (recursive : Bool) (frame
         | (obtain ⟨introKeep, _, _, backKeep⟩ := $(facts.back?.getD (mkIdent `unknown)):ident
            exact backKeep _ introKeep)
         | (simp only [verdictFields, Prod.mk.injEq] at $[$facts]* ⊢
-           simp only [$[$facts:ident],*])
+           simp only [$[$facts:ident],*]
+           all_goals repeat' first | apply True.intro | apply And.intro | intro)
         | solve_by_elim only [Eq.refl, Eq.trans, True.intro, And.intro, $[$facts:ident],*]))
     catch _ =>
       withMainContext do
@@ -406,12 +341,10 @@ private def finishVerdictFrames (call loop ih : Ident) (recursive : Bool) (frame
         throwError "verdict frame goal {target}; call head: {head}; bound head: {argHead}; frame facts: {detail}"
 
 elab_rules : tactic
-  | `(tactic| finish_core_verdict_frame $call:ident $frames:ident) =>
-    finishVerdictFrames call (mkIdent `_) (mkIdent `_) false (some frames)
   | `(tactic| finish_telescope_callback $call:ident) =>
-    finishVerdictFrames call (mkIdent `_) (mkIdent `_) false none false
+    finishVerdictFrames call none false
   | `(tactic| finish_atomic_core_verdict_frame $call:ident $frames:ident) =>
-    finishVerdictFrames call (mkIdent `_) (mkIdent `_) false (some frames) false
+    finishVerdictFrames call (some frames) false
 
 elab "verdict_expose_tuple_aliases" : tactic => withMainContext do
   let locals := (← getLCtx).getFVarIds
@@ -424,122 +357,19 @@ elab "verdict_expose_tuple_aliases" : tactic => withMainContext do
           let g ← (← getMainGoal).changeLocalDecl fvar type
           replaceMainGoal [g]
 
-private theorem verdict_bind_eq_ok {α : Type u} {β : Type v} {a : Result α} {k : α → Result β} {out : β}
-    (call : Aeneas.Std.bind a k = ok out) :
-    ∃ v, a = ok v ∧ k v = ok out := by
-  cases a using Result.cases with
-  | ret v => exact ⟨v, rfl, by simpa using call⟩
-  | vis i k' => exact (vis_not_ok ((bind_vis i k' k).symm.trans call)).elim
-  | div => exact (div_not_ok ((bind_div k).symm.trans call)).elim
-
-private theorem verdict_uncurry_projections {α : Type u} {β : Type v} {γ : Sort _}
-    (f : α → β → γ) (p : α × β) :
-    Aeneas.Std.uncurry f p = f p.1 p.2 := by
-  cases p
-  rfl
-
 private theorem kept_bind {α β : Type u} [KeepsVerdicts α] [KeepsVerdicts β]
     {t : nbe.Store} {a : Result α} {k : α → Result β} {out : β}
     (call : Aeneas.Std.bind a k = ok out)
     (bound : ∀ v, a = ok v → KeepsVerdicts.keeps t v)
     (then_ : ∀ v, KeepsVerdicts.keeps t v → k v = ok out → KeepsVerdicts.keeps t out) :
     KeepsVerdicts.keeps t out := by
-  obtain ⟨v, h, h'⟩ := verdict_bind_eq_ok call
+  obtain ⟨v, h, h'⟩ := bindEqOk call
   exact then_ v (bound v h) h'
 
-open Layered.Check in
-partial def runCoreVerdictFrame (call : Ident) (frames : Option Ident) (fuel : Nat)
-    (localFrames : Array (Ident × Ident) := #[]) : TacticM Unit := do
-  if fuel == 0 then throwError "frame proof did not terminate"
-  let next ← withMainContext do
-    let decl ← getLocalDeclFromUserName call.getId
-    let some (_, lhs, rhs) := (← instantiateMVars decl.type).eq? | return false
-    let lhs := lhs.consumeMData
-    let normalize := fun (e : Expr) =>
-      let head := e.getAppFn.consumeMData
-      match head with
-      | .letE _ _ value body _ => (mkAppN (body.instantiate1 value) e.getAppArgs).headBeta.consumeMData
-      | .lam .. => (mkAppN head e.getAppArgs).headBeta.consumeMData
-      | _ => e
-    let mut lhs' := normalize lhs
-    for _ in [:10] do
-      let step := normalize lhs'
-      if step == lhs' then break
-      lhs' := step
-    if lhs' != lhs then
-      let goal ← (← getMainGoal).changeLocalDecl decl.fvarId (← mkEq lhs' rhs)
-      replaceMainGoal [goal]
-    let lhs := lhs'
-    unless lhs.isAppOf ``Aeneas.Std.bind || lhs.isAppOf ``Bind.bind do return false
-    let x := (lhs.getArg! (lhs.getAppNumArgs - 2)).consumeMData
-    if x.isAppOf ``ite || x.isAppOf ``dite || (← isMatcherApp x) then
-      evalTactic (← `(tactic| refine kept_bind $call:ident ?_ ?_))
-      return true
-    return false
-  if next then
-    match ← getGoals with
-    | [left, right] =>
-      setGoals [left]
-      evalTactic (← `(tactic| clear $call:ident; intro boundValue $call:ident))
-      runCoreVerdictFrame call frames (fuel - 1) localFrames
-      let leftGoals ← getGoals
-      setGoals [right]
-      let frame := mkIdent (← mkFreshUserName `joinedFrame)
-      evalTactic (← `(tactic| clear $call:ident; intro boundValue $frame:ident $call:ident))
-      runCoreVerdictFrame call frames (fuel - 1) localFrames
-      setGoals (leftGoals ++ (← getGoals))
-    | _ => throwError "unexpected number of frame obligations"
-  else
-    let saved ← saveState
-    let reduced ← try
-      withMainContext do
-        let ty := (← getLocalDeclFromUserName call.getId).type
-        let some (_, lhs, _) := ty.eq? | throwError "expected returned-call equation"
-        if lhs.isAppOf ``ite || lhs.isAppOf ``dite then
-          let proposition ← Term.exprToSyntax (lhs.getArg! 1)
-          let test := mkIdent (← mkFreshUserName `branch)
-          evalTactic (← `(tactic| by_cases $test:ident : $proposition))
-          let [yes, no] ← getGoals | throwError "expected two branches"
-          setGoals [yes]
-          if lhs.isAppOf ``ite then
-            evalTactic (← `(tactic| rw [ite_eq_left $test:ident] at $call:ident))
-          else
-            evalTactic (← `(tactic| rw [dif_pos $test:ident] at $call:ident))
-          let positive ← getGoals
-          setGoals [no]
-          if lhs.isAppOf ``ite then
-            evalTactic (← `(tactic| rw [ite_eq_right $test:ident] at $call:ident))
-          else
-            evalTactic (← `(tactic| rw [dif_neg $test:ident] at $call:ident))
-          setGoals (positive ++ (← getGoals))
-        else if lhs.isAppOf ``Aeneas.Std.uncurry then
-          evalTactic (← `(tactic| rw [verdict_uncurry_projections] at $call:ident))
-        else
-          let unwindSaved ← saveState
-          try
-            evalTactic (← `(tactic| unwind_step $call:ident))
-          catch e =>
-            unwindSaved.restore
-            unless lhs.isAppOf ``Aeneas.Std.bind || lhs.isAppOf ``Bind.bind do throw e
-            let v := mkIdent (← mkFreshUserName `bound)
-            let eq := mkIdent (← mkFreshUserName `boundRun)
-            evalTactic (← `(tactic|
-              obtain ⟨$v:ident, $eq:ident, $call:ident⟩ := verdict_bind_eq_ok $call:ident))
-            Layered.Check.unwindDestruct v
-      pure true
-    catch _ =>
-      saved.restore
-      pure false
-    if reduced then
-      let goals ← getGoals
-      let mut remaining := #[]
-      for goal in goals do
-        setGoals [goal]
-        runCoreVerdictFrame call frames (fuel - 1) localFrames
-        remaining := remaining ++ (← getGoals).toArray
-      setGoals remaining.toList
-    else
-      finishVerdictFrames call (mkIdent `_) (mkIdent `_) false frames true localFrames
+def runCoreVerdictFrame (call : Ident) (frames : Option Ident) (fuel : Nat)
+    (localFrames : Array (Ident × Ident) := #[]) : TacticM Unit :=
+  walk call (do evalTactic (← `(tactic| refine kept_bind $call:ident ?_ ?_)))
+    (finishVerdictFrames call frames true localFrames) fuel
 
 elab "walk_verdict_frame " call:ident : tactic => runCoreVerdictFrame call none 500
 elab "walk_verdict_loop " call:ident loop:ident ih:ident : tactic =>
@@ -555,12 +385,6 @@ elab "verdict_name_last " id:ident : tactic => withMainContext do
   let some last := (← getLCtx).getFVarIds.back? | throwError "empty local context"
   let g ← (← getMainGoal).rename last id.getId
   replaceMainGoal [g]
-
-elab "finish_external_verdict_frame " call:ident : tactic =>
-  finishVerdictFrames call (mkIdent `_) (mkIdent `_) false
-
-elab "finish_loop_verdict_frame " call:ident loop:ident ih:ident : tactic =>
-  finishVerdictFrames call loop ih true
 
 elab "helper_verdict_frame_type " n:ident : command => liftTermElabM do
   let getter ← realizeGlobalConstNoOverloadWithInfo n
@@ -582,25 +406,19 @@ elab "intro_fixed_verdict_frame " n:ident : tactic => withMainContext do
 
 open Layered.Check
 
-
-
-/-- Elaborate a generated command with a heartbeat budget of `n` thousand. -/
-def elabVerdictWithHeartbeats (n : Nat) (cmd : Syntax) : CommandElabM Unit :=
-  withScope (fun sc => { sc with opts := maxHeartbeats.set sc.opts n }) (elabCommand cmd)
-
 /-- Prove the verdict-field frame of a non-mutual helper. A recursive
 helper uses its generated partial fixpoint induction. Each frame unwinds one
-extracted body, beyond the default heartbeat budget. -/
+extracted body. -/
 elab "derive_verdicts_frame " fn:ident : command => do
   let declName ← liftTermElabM (realizeGlobalConstNoOverloadWithInfo fn)
   let frameType := mkIdent (declName ++ `VerdictsFrame)
   let theoremName := mkIdent (declName ++ `verdicts_kept)
   let recursive ← liftTermElabM do
     let env ← getEnv
-    pure (PartialFixpoint.eqnInfoExt.find? env declName).isSome
+    Leap.Refinement.Fixpoint.singletonFixpoint env declName
   elabCommand (← `(command| helper_verdict_frame_type $fn))
   if recursive then
-    elabVerdictWithHeartbeats 1000000 (← `(command|
+    elabCommand (← `(command|
       theorem $(mkIdent (`_root_ ++ theoremName.getId)):ident : $frameType := by
         unfold $frameType
         intro_fixed_verdict_frame $fn
@@ -608,17 +426,15 @@ elab "derive_verdicts_frame " fn:ident : command => do
         intro loop ih
         intros
         verdict_name_last call
-        unwind call
-        all_goals finish_loop_verdict_frame call loop ih))
+        walk_verdict_loop call loop ih))
   else
-    elabVerdictWithHeartbeats 1000000 (← `(command|
+    elabCommand (← `(command|
       theorem $(mkIdent (`_root_ ++ theoremName.getId)):ident : $frameType := by
         unfold $frameType
         intros
         verdict_name_last call
         unfold $fn at call
-        unwind call
-        all_goals finish_external_verdict_frame call))
+        walk_verdict_frame call))
 
 derive_verdicts_frame Kernel.nbe.Store.record_congruence
 derive_verdicts_frame Kernel.nbe.reduction.Engine.scoped_whnf_loop
@@ -635,7 +451,7 @@ derive_verdicts_frame Kernel.nbe.Engine.nat
 derive_verdicts_frame Kernel.nbe.Engine.neutral_apply_head
 derive_verdicts_frame Kernel.nbe.Engine.neutral_apply_slice
 derive_verdicts_frame Kernel.nbe.Engine.apply_many_loop0_loop0
-derive_verdicts_frame Kernel.nbe.diagnostic.Engine.diagnostic
+derive_verdicts_frame Kernel.nbe.diagnostic.Engine.diagnostic'
 derive_verdicts_frame Kernel.nbe.Engine.fail_lookup
 derive_verdicts_frame Kernel.nbe.Engine.lookup
 derive_verdicts_frame Kernel.nbe.Engine.intern_frame_one
@@ -731,7 +547,6 @@ private theorem guarded_keeps_verdicts {α β : Type}
     cases Result.ok_injective call
     simpa only [] using keep _ _ _ ran
 
-
 private theorem under_keeps_verdicts {α β : Type}
     {f : core.ops.function.FnOnce β (nbe.Engine × nbe.V) (core.result.Result α nbe.Fail × nbe.Engine)}
     {en out : nbe.Engine} {action : β} {r : core.result.Result α nbe.Fail} {dom : nbe.V}
@@ -753,12 +568,9 @@ private theorem under_keeps_verdicts {α β : Type}
        simp only [KeepsVerdicts.keeps, true_and] at failed
        exact failed)
 
-
 /- Read the flattened evaluator bodies from the same fixpoint metadata as
 the induction principle, keeping each recursive call opaque. Each step unwinds
-a whole component body, beyond the default heartbeat budget. -/
--- the generated names extend the extracted closures' names, which repeat `closure`
-set_option linter.dupNamespace false in
+a whole component body. -/
 run_cmd do
   let components ← liftTermElabM do return ← evaluatorComponents
   for component in components do
@@ -770,7 +582,7 @@ run_cmd do
     let eqBody := mkIdent (component ++ `eq_body)
     let frame := mkIdent (component ++ `verdicts_frame)
     let step := mkIdent (component ++ `verdicts_step)
-    elabVerdictWithHeartbeats 15000000 (← `(command|
+    elabCommand (← `(command|
       theorem $(mkIdent (`_root_ ++ step.getId)):ident {fs : Proof.Core.Functions} (frames : CoreVerdictFrames fs) :
           $frame (Proof.Core.body fs) := by
         unfold $frame
@@ -781,25 +593,13 @@ run_cmd do
         core_verdict_frame_close call from frames))
 
 elab "assemble_verdict_frames " frames:ident : tactic => do
-  let names ← evaluatorComponents
-  let steps ← names.mapM fun component =>
-    `(term| $(mkIdent (component ++ `verdicts_step)) $frames:ident)
-  let some last := steps.back? | throwError "empty evaluator block"
-  let proof ← (steps.pop.toList.reverse).foldlM
-    (fun rest step => `(term| And.intro $step $rest)) last
-  evalTactic (← `(tactic| exact $proof))
-
+  assemble (← evaluatorComponents) `verdicts_step frames
 
 -- The induction hypothesis and conclusion are both the full component tuple.
-set_option maxHeartbeats 8000000 in
--- the induction carries the full component tuple through every component's step
 private theorem evaluator_keeps_verdicts : CoreVerdictFrames Proof.Core.functions := by
   apply Proof.Core.induct CoreVerdictFrames CoreVerdictFrames.admissible
   intro fs frames
-  unfold CoreVerdictFrames
   assemble_verdict_frames frames
-
-
 
 elab "verdict_projection " getter:ident : tactic => withMainContext do
   let names ← evaluatorComponents
@@ -892,66 +692,8 @@ derive_verdicts_frame Kernel.nbe.diagnostic.Engine.restore_diagnostic_state
 derive_verdicts_frame Kernel.nbe.diagnostic.exception_loop0_loop0
 derive_verdicts_frame Kernel.nbe.diagnostic.exception_loop0
 derive_verdicts_frame Kernel.nbe.diagnostic.exception
-private def proofUnwindStep (h : Ident) : TacticM Unit := withMainContext do
-  let ld ← getLocalDeclFromUserName h.getId
-  let some (_, lhs, _) := ld.type.eq? | throwError "expected call equation"
-  let lhs := lhs.consumeMData
-  if lhs.isAppOf ``Aeneas.Std.uncurry then
-    let args := lhs.getAppArgs
-    let step ← mkAppM ``verdict_uncurry_projections #[args[3]!, args[4]!]
-    let proof ← mkAppM ``Eq.trans #[← mkAppM ``Eq.symm #[step], ld.toExpr]
-    let goal ← (← getMainGoal).assert h.getId (← inferType proof) proof
-    let (_, goal) ← goal.intro1P
-    replaceMainGoal [← goal.clear ld.fvarId]
-  else
-    let saved ← saveState
-    try
-      Layered.Check.unwindStepCore h #[] ld.type
-    catch e =>
-      saved.restore
-      unless lhs.isAppOf ``Aeneas.Std.bind || lhs.isAppOf ``Bind.bind do throw e
-      let v := mkIdent (← mkFreshUserName `bound)
-      let eq := mkIdent (← mkFreshUserName `boundRun)
-      evalTactic (← `(tactic|
-        obtain ⟨$v:ident, $eq:ident, $h:ident⟩ := verdict_bind_eq_ok $h:ident))
-      Layered.Check.unwindDestruct v
 
-elab "verdict_unwind_step " h:ident : tactic => proofUnwindStep h
-
-macro "verdict_unwind " h:ident : tactic =>
-  `(tactic| repeat' verdict_unwind_step $h:ident)
-
-elab "derive_checker_verdict_frame " fn:ident : command => do
-  let declName ← liftTermElabM (realizeGlobalConstNoOverloadWithInfo fn)
-  let frame := mkIdent (declName ++ `VerdictsFrame)
-  let thm := mkIdent (`_root_ ++ declName ++ `verdicts_kept)
-  let fixed ← liftTermElabM do
-    let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) declName | return false
-    return info.declNames.size == 1
-  elabCommand (← `(command| helper_verdict_frame_type $fn))
-  if fixed then
-    elabVerdictWithHeartbeats 1500000 (← `(command|
-      theorem $thm:ident : $frame := by
-        unfold $frame
-        intro_fixed_verdict_frame $fn
-        partial_induct $fn
-        intro loop ih
-        intros
-        verdict_name_last call
-        verdict_unwind call
-        all_goals finish_loop_verdict_frame call loop ih
-        all_goals repeat' first | trivial | constructor | intro))
-  else
-    elabVerdictWithHeartbeats 1500000 (← `(command|
-      theorem $thm:ident : $frame := by
-        unfold $frame
-        intros
-        verdict_name_last call
-        unfold $fn at call
-        verdict_unwind call
-        all_goals finish_external_verdict_frame call
-        all_goals repeat' first | trivial | constructor | intro))
-derive_checker_verdict_frame Kernel.nbe.diagnostic.verdict
+derive_verdicts_frame Kernel.nbe.diagnostic.verdict
 derive_verdicts_frame Kernel.nbe.Engine.level_of_sort
 derive_verdicts_frame Kernel.nbe.Engine.infer_term
 derive_verdicts_frame Kernel.nbe.Engine.type_expected
@@ -989,7 +731,7 @@ private theorem telescope_loop_keeps_verdicts {T : Type u} (f : TelescopeFn T)
     cases Result.ok_injective run
     exact ⟨trivial, rfl⟩
   obtain ⟨⟨domain, t⟩, _, run⟩ := bind_eq_ok run
-  obtain ⟨⟨⟨r, checked⟩, next'⟩, checkedRun, run⟩ := verdict_bind_eq_ok run
+  obtain ⟨⟨⟨r, checked⟩, next'⟩, checkedRun, run⟩ := bindEqOk run
   have kept : verdictFields checked.en.s = verdictFields ck.en.s := keep _ _ _ _ _ _ checkedRun
   cases r with
   | Err =>
@@ -1069,7 +811,6 @@ theorem _root_.Kernel.inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunc
   obtain ⟨s, n⟩ := capture
   obtain ⟨ck, i, a, b⟩ := args
   unfold inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnMutTupleMut5CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at run
-  try dsimp only at run
   iterate 3 obtain ⟨_, _, run⟩ := bind_eq_ok run
   cases Result.ok_injective run
   exact ⟨trivial, trivial, rfl⟩
@@ -1090,11 +831,11 @@ derive_verdicts_frame Kernel.inductive.recursive_argument
 derive_verdicts_frame Kernel.inductive.expose_head
 derive_verdicts_frame Kernel.inductive.positive_loop
 derive_verdicts_frame Kernel.inductive.positive
-derive_checker_verdict_frame Kernel.inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
-derive_checker_verdict_frame Kernel.check.Checker.telescope01check_ctorclosure_loop
-derive_checker_verdict_frame Kernel.check.Checker.telescope01check_ctorclosure
+derive_verdicts_frame Kernel.inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
+derive_verdicts_frame Kernel.check.Checker.telescope01check_ctorclosure_loop
+derive_verdicts_frame Kernel.check.Checker.telescope01check_ctorclosure
 derive_verdicts_frame Kernel.inductive.check_ctor_loop
-derive_checker_verdict_frame Kernel.inductive.check_ctor
+derive_verdicts_frame Kernel.inductive.check_ctor
 derive_verdicts_frame Kernel.inductive.check_ctors_loop
 derive_verdicts_frame Kernel.inductive.check_ctors
 derive_verdicts_frame Kernel.inductive.Recursors.rule_loop
@@ -1133,7 +874,7 @@ derive_verdicts_frame Kernel.inductive.type_former_telescope
 derive_verdicts_frame Kernel.check.Checker.ensure_sort
 derive_verdicts_frame Kernel.inductive.check_type_formers_loop
 derive_verdicts_frame Kernel.inductive.check_type_formers
-derive_checker_verdict_frame Kernel.inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
+derive_verdicts_frame Kernel.inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
 derive_verdicts_frame Kernel.inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnOnceTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_once
 derive_verdicts_frame Kernel.inductive.check_ctor_param_domains_loop
 derive_verdicts_frame Kernel.inductive.check_ctor_param_domains

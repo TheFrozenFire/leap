@@ -28,7 +28,9 @@ variable {ζ : Sigs} {ℓ : Nat}
 
 theorem wk_eq_forallE {n : Nat} {e : Expr ζ ℓ n} {A : Expr ζ ℓ (n + 1)}
     {B : Expr ζ ℓ (n + 2)} (h : e.wk = .forallE A B) : ∃ A' B', e = .forallE A' B' := by
-  cases e <;> simp [Expr.wk, Expr.wkFrom, Expr.rename] at h ⊢
+  cases e with
+  | forallE A' B' => exact ⟨A', B', rfl⟩
+  | _ => cases h
 
 theorem wkClosed_eq_forallE {e : Expr ζ ℓ 0} :
     ∀ {n : Nat} {A : Expr ζ ℓ n} {B : Expr ζ ℓ (n + 1)},

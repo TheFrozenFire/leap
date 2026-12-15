@@ -21,12 +21,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
 
 namespace Layered.Nbe.Physical
 
-private theorem pack_inj_u32_d {a b c d : U32}
-    (h : a.val * 2 ^ 32 + b.val = c.val * 2 ^ 32 + d.val) : a = c ∧ b = d := by
-  have hb : b.val < 2 ^ 32 := b.hBounds
-  have hd : d.val < 2 ^ 32 := d.hBounds
-  exact ⟨UScalar.eq_of_val_eq (by omega), UScalar.eq_of_val_eq (by omega)⟩
-
 private theorem vec_index_mut_usize_slot {α : Type} {v : alloc.vec.Vec α} {i : Usize}
     {x : α} {back : α → alloc.vec.Vec α}
     (h : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice α) v i = ok (x, back)) :
@@ -203,7 +197,8 @@ theorem lam_domain_step {W : World} {fs : Proof.Core.Functions}
       exact lam_domain_closure_branch hc hinv hget (by rw [hsvEq]; rfl)
         (.lam hsv henvR) henvR (CVal.Below.lam_inv hbel) (fun _ hk => CVal.Below.lam_inv hk)
         hallow hEnvUs hFreeD (fun hd => .domLam hd) h
-    | _ => simp_all
+    | neutral hsv' _ _ | pi hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
+      rw [hsv] at hsv'; cases hsv'
   | Pi d env1 body =>
     rw [hsvEq] at hs hsv
     cases Result.ok_injective hs
@@ -215,7 +210,8 @@ theorem lam_domain_step {W : World} {fs : Proof.Core.Functions}
       exact lam_domain_closure_branch hc hinv hget (by rw [hsvEq]; rfl)
         (.pi hsv henvR) henvR (CVal.Below.pi_inv hbel) (fun _ hk => CVal.Below.pi_inv hk)
         hallow hEnvUs hFreeD (fun hd => .domPi hd) h
-    | _ => simp_all
+    | neutral hsv' _ _ | lam hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
+      rw [hsv] at hsv'; cases hsv'
   | LamType d env1 body =>
     rw [hsvEq] at hs hsv
     cases Result.ok_injective hs
@@ -227,7 +223,8 @@ theorem lam_domain_step {W : World} {fs : Proof.Core.Functions}
       exact ⟨G, EnginePost.refl hinv, _, hD,
         fun _ hk => (CVal.Below.lamType_inv hk).1, hDomUs,
         fun _ _ _ => .domLamType⟩
-    | _ => simp_all
+    | neutral hsv' _ _ | lam hsv' _ | pi hsv' _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
+      rw [hsv] at hsv'; cases hsv'
   | _ =>
     rw [hsvEq] at hs; exact absurd hs (by simp)
 
@@ -559,7 +556,7 @@ theorem pi_apply_step {W : World} {fs : Proof.Core.Functions}
         fun _ _ _ => CEnv.Below.root, ?_, ?_, ?_⟩
       · exact evalOrigin_refines_join_d hallowO hallowA hEnvUs hFreeB
           (fun Δ' _ => by rw [heiInd]; trivial)
-      · show (G.handles.env ei).Allows Δ
+      · change (G.handles.env ei).Allows Δ
         rw [heiInd]; trivial
       · intro L' T _ hevT Δ' hcur hΔ'
         have hAg : Agree W b (CEnv.mk σ.substOpt []) (σ.push va) :=
@@ -661,7 +658,7 @@ theorem instantiate_step {W : World} {fs : Proof.Core.Functions}
         have hhas := lossy_get_has ho
         obtain ⟨p0, a0, vp0, va0, vr, hkEq, hp0, ha0, hv2, hsc, hu, hev⟩ :=
           hinv.cache.insts key v2 hhas
-        obtain ⟨hpEq, haEq⟩ := pack_inj_u32_d (hkEq.symm.trans (pack_val hkey))
+        obtain ⟨hpEq, haEq⟩ := pack_inj (hkEq.symm.trans (pack_val hkey))
         subst hpEq; subst haEq
         have hvpEq : vp0 = _ := Reads.functional hp0 (.pi hsv henvR)
         have hvaEq : va0 = va := Reads.functional ha0 haR
@@ -700,7 +697,8 @@ theorem instantiate_step {W : World} {fs : Proof.Core.Functions}
             ((Reads.pi hsv henvR).mono hp2.ext) (haR.mono hp2.ext) hvr hscInst
             (hPOrig2.symm ▸ hAOrig2.symm ▸ huVr) (hPOrig2.symm ▸ hAOrig2.symm ▸ hevInst)
           exact ⟨G2, hp2.trans hp3, vr, hvr.mono hp3.ext, hscInst, huVr, hevInst⟩
-    | _ => simp_all
+    | neutral hsv' _ _ | lam hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
+      rw [hsv] at hsv'; cases hsv'
   | LamType d env1 body =>
     cases hpR with
     | lamType hsv' hD henvR =>
@@ -734,7 +732,8 @@ theorem instantiate_step {W : World} {fs : Proof.Core.Functions}
           fun k ⟨hP, hva⟩ => hscVr k (CEnv.Below.push (CVal.Below.lamType_inv hP).2 hva),
           huVr.trans hRef,
           fun Δ' hcur hΔ' => .instLamType (hevVr Δ' hcur (hRef Δ' hΔ'))⟩
-    | _ => simp_all
+    | neutral hsv' _ _ | lam hsv' _ | pi hsv' _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
+      rw [hsv] at hsv'; cases hsv'
   | _ => exact absurd h (by simp)
 
 
@@ -853,7 +852,6 @@ private theorem lam_domain_closure_branchP {W G Δ} {cl : PureClosures} {own : O
 private noncomputable abbrev lamDomainMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.lam_domain.member
 
-set_option maxRecDepth 100000 in
 /-- `lam_domain_step` over the twin's pure member. -/
 theorem lam_domain_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -888,7 +886,8 @@ theorem lam_domain_stepP {W : World} {cl : PureClosures} {own : Option InputId}
       exact lam_domain_closure_branchP hEval hleg hinv hget (by rw [hsvEq]; rfl)
         (.lam hsv henvR) henvR (CVal.Below.lam_inv hbel) (fun _ hk => CVal.Below.lam_inv hk)
         hallow hEnvUs hFreeD (fun hd => .domLam hd) h
-    | _ => simp_all
+    | neutral hsv' _ _ | pi hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
+      rw [hsv] at hsv'; cases hsv'
   | Pi d env1 body =>
     rw [hsvEq] at hs hsv
     cases Result.ok_injective hs
@@ -900,7 +899,8 @@ theorem lam_domain_stepP {W : World} {cl : PureClosures} {own : Option InputId}
       exact lam_domain_closure_branchP hEval hleg hinv hget (by rw [hsvEq]; rfl)
         (.pi hsv henvR) henvR (CVal.Below.pi_inv hbel) (fun _ hk => CVal.Below.pi_inv hk)
         hallow hEnvUs hFreeD (fun hd => .domPi hd) h
-    | _ => simp_all
+    | neutral hsv' _ _ | lam hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
+      rw [hsv] at hsv'; cases hsv'
   | LamType d env1 body =>
     rw [hsvEq] at hs hsv
     cases Result.ok_injective hs
@@ -913,14 +913,14 @@ theorem lam_domain_stepP {W : World} {cl : PureClosures} {own : Option InputId}
       exact ⟨G, EnginePost.refl hinv, _, hD,
         fun _ hk => (CVal.Below.lamType_inv hk).1, hDomUs,
         fun _ _ _ => .domLamType⟩
-    | _ => simp_all
+    | neutral hsv' _ _ | lam hsv' _ | pi hsv' _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
+      rw [hsv] at hsv'; cases hsv'
   | _ =>
     rw [hsvEq] at hs; exact absurd hs (by simp)
 
 private noncomputable abbrev tyValueMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.ty_value.member
 
-set_option maxRecDepth 100000 in
 /-- `ty_value_step` over the twin's pure member. -/
 theorem ty_value_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1084,7 +1084,6 @@ private theorem ty_pi_slow_pathP {W G Δ} {cl : PureClosures} {own : Option Inpu
 private noncomputable abbrev tyPiMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.ty_pi.member
 
-set_option maxRecDepth 100000 in
 /-- `ty_pi_step` over the twin's pure member. -/
 theorem ty_pi_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1172,7 +1171,6 @@ theorem ty_pi_stepP {W : World} {cl : PureClosures} {own : Option InputId}
 private noncomputable abbrev piDomainMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.pi_domain.member
 
-set_option maxRecDepth 100000 in
 /-- `pi_domain_step` over the twin's pure member. -/
 theorem pi_domain_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1231,7 +1229,6 @@ theorem pi_domain_stepP {W : World} {cl : PureClosures} {own : Option InputId}
 private noncomputable abbrev piApplyMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.pi_apply.member
 
-set_option maxRecDepth 100000 in
 /-- `pi_apply_step` over the twin's pure member. -/
 theorem pi_apply_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1425,7 +1422,6 @@ theorem pi_apply_stepP {W : World} {cl : PureClosures} {own : Option InputId}
 private noncomputable abbrev instantiateMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.instantiate.member
 
-set_option maxRecDepth 100000 in
 /-- `instantiate_step` over the twin's pure member. -/
 theorem instantiate_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1460,7 +1456,7 @@ theorem instantiate_stepP {W : World} {cl : PureClosures} {own : Option InputId}
         have hhas := lossy_get_has ho
         obtain ⟨p0, a0, vp0, va0, vr, hkEq, hp0, ha0, hv2, hsc, hu, hev⟩ :=
           hinv.cache.insts key v2 hhas
-        obtain ⟨hpEq, haEq⟩ := pack_inj_u32_d (hkEq.symm.trans (pack_val hkey))
+        obtain ⟨hpEq, haEq⟩ := pack_inj (hkEq.symm.trans (pack_val hkey))
         subst hpEq; subst haEq
         have hvpEq : vp0 = _ := Reads.functional hp0 (.pi hsv henvR)
         have hvaEq : va0 = va := Reads.functional ha0 haR
@@ -1500,7 +1496,8 @@ theorem instantiate_stepP {W : World} {cl : PureClosures} {own : Option InputId}
             ((Reads.pi hsv henvR).mono hp2.ext) (haR.mono hp2.ext) hvr hscInst
             (hPOrig2.symm ▸ hAOrig2.symm ▸ huVr) (hPOrig2.symm ▸ hAOrig2.symm ▸ hevInst)
           exact ⟨G2, hp2.trans hp3, vr, hvr.mono hp3.ext, hscInst, huVr, hevInst⟩
-    | _ => simp_all
+    | neutral hsv' _ _ | lam hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
+      rw [hsv] at hsv'; cases hsv'
   | LamType d env1 body =>
     cases hpR with
     | lamType hsv' hD henvR =>
@@ -1535,7 +1532,8 @@ theorem instantiate_stepP {W : World} {cl : PureClosures} {own : Option InputId}
           fun k ⟨hP, hva⟩ => hscVr k (CEnv.Below.push (CVal.Below.lamType_inv hP).2 hva),
           huVr.trans hRef,
           fun Δ' hcur hΔ' => .instLamType (hevVr Δ' hcur (hRef Δ' hΔ'))⟩
-    | _ => simp_all
+    | neutral hsv' _ _ | lam hsv' _ | pi hsv' _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
+      rw [hsv] at hsv'; cases hsv'
   | _ =>
     obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
     exact absurd h' (by simp)

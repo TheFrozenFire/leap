@@ -25,7 +25,17 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each twin core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.parse.artifact.arena.read_terms
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.parse.artifact.decls.write_decl
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.parse.transaction.Input.rollback
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.scope_backend.Storage.close
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.scope_backend.Storage.single
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.term.Terms.abstract_range
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.term.Terms.abstract_range.go
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.term.Terms.app
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.term.Terms.constant
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.term.Terms.instantiate_levels
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.term.Terms.instantiate_levels.go
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.term.Terms.instantiate_levels.subst_levels
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.term.Terms.instantiate_levels.subst_levels_loop
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L012_1

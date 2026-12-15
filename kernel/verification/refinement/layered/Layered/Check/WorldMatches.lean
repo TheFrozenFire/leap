@@ -66,7 +66,7 @@ theorem engineWorld_matches_with_authorization {en : nbe.Engine} {rows : U32 →
   authorizedNatReserved := hNat
   stringSchemaSupported hs W₀ ext :=
     stringSchemaSupported_of_check (fun _ _ hx => ext.node _ _ hx)
-      (fun _ _ hu => ext.level _ _ (engineWorld_level.mpr hu)) hE.table hok.terms.store hlw
+      (fun _ _ hu => ext.level _ _ (engineWorld_level.mpr hu)) hE.table hok.terms.store
       (fun n d hr => ext.decl _ _ (by change (engineWorld en).decl n = _; rw [engineWorld_decl_rows hE.table, hr]; rfl))
       ext.known hs
   nonrecStructure := engineWorld_nonrecStructure hE.table hdm
@@ -189,7 +189,7 @@ theorem engine_new_overlay_fields {t : term.Terms} {ev : env.Environment} {ctx :
         nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SlicePackedNode.call_once,
         term.Frozen.impl.packed, storage.Base.contiguous, bind_ok] at hs5
       cases Result.ok_injective hs5
-      first | rfl | simp [alloc.vec.Vec.deref]
+      simp [alloc.vec.Vec.deref]
   · cases frozen1 with
     | none =>
       simp only [core.option.Option.map_or] at hs7
@@ -200,7 +200,7 @@ theorem engine_new_overlay_fields {t : term.Terms} {ev : env.Environment} {ctx :
         nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SliceArrayU322.call_once,
         term.Frozen.impl.extra, storage.Base.contiguous, bind_ok] at hs7
       cases Result.ok_injective hs7
-      first | rfl | simp [alloc.vec.Vec.deref]
+      simp [alloc.vec.Vec.deref]
   · unfold env.Environment.impl.checking_cache at ho
     cases hcc : env2.checking_cache with
     | none =>

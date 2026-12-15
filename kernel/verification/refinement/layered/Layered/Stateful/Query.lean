@@ -1,3 +1,5 @@
+import Model.ProofParts
+import LeapRefinement.Fixpoint
 import Layered.Check.VerifierCalls
 import Layered.Stateful.Marks
 import Layered.Stateful.HostBridge
@@ -183,7 +185,7 @@ private theorem strSchema_bindings_map (ev : env.Environment) :
         exact ⟨rfl, fun _ hd => by cases hd⟩
       | some h =>
         simp only [core.option.Option.and_then,
-          nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once,
+          nbe.string_schema.supported.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once,
           env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok] at hy1
         obtain ⟨o, ho, hy1⟩ := bind_eq_ok hy1
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hy1)
@@ -455,10 +457,11 @@ private theorem rep_string_flag {s : parse.Input} {k : Model.K} {g : RepGhost} {
         obtain ⟨text, h, d, hst, hcell, hspell, hdecl, hu, hp, hden⟩ := admitted hf nm hnm
         exact ⟨text, h, d, hst, hcell, hspell, hdecl, hu, hp, hden⟩,
        fun e x hdep hcell => mono (caches.stringPackageSafe.2 e x hdep hcell)⟩
+    have natVis : NatLiteralVisibleOK out := caches.natLitVisible
     have fp' : FingerprintsValidFor out out.fingerprints :=
       ⟨caches.fingerprints.1, caches.fingerprints.2.1, caches.fingerprints.2.2.1,
         fun e h hit => exprFp_string_flag (caches.fingerprints.2.2.2 e h hit)⟩
-    reframe_rep caches with [hx, lit, spOK, fp']
+    reframe_rep caches with [hx, lit, spOK, natVis, fp']
   · reframe_rep jobs with [hx, fp]
 
 private theorem closedClean_no_string {N : Nat → Option expr_ast.Node} {F : U32 → Prop}
@@ -582,12 +585,11 @@ unchanged on both `Ok` and `Err`, and on `.Ok ()` ensuring any string literal in
 theorem check_string_literals_rep_frame {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {ctr : Nat} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s k g ctr) (he : e.val < termLen s.t.scope)
+    (hrep : Rep s k g ctr)
     (hcall : parse.Input.check_string_literals s e = .ok (r, s')) :
     Rep s' k g ctr ∧ s'.t = s.t ∧ s'.env = s.env ∧
     (r = .Ok () → HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e →
       s'.string_package = true) := by
-  clear he
   have ⟨_, _, phys, _, _, caches, _⟩ := hrep
   unfold parse.Input.check_string_literals at hcall
   by_cases hs : s.string_package = true
@@ -610,7 +612,7 @@ theorem check_string_literals_rep_frame {s s' : parse.Input} {k : Model.K} {g : 
         simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
           std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hseen
         unwind hseen
-        all_goals (cases Result.ok_injective hseen; simp [SetMem, KernelModel.FiniteMap.empty])
+        (cases Result.ok_injective hseen; simp [SetMem, KernelModel.FiniteMap.empty])
       obtain ⟨F, _, pending, closed⟩ := check_string_walk_clean phys.core.terms.store.terms _ _ hout
         (fun x hx => absurd hx (empty x))
       exact (closedClean_no_string closed hasStr (pending e (by change e ∈ [e]; simp))).elim
@@ -657,7 +659,7 @@ theorem check_string_literals_flag {s s' : parse.Input} {e : U32}
         simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
           std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hseen
         unwind hseen
-        all_goals (cases Result.ok_injective hseen; simp [SetMem, KernelModel.FiniteMap.empty])
+        (cases Result.ok_injective hseen; simp [SetMem, KernelModel.FiniteMap.empty])
       obtain ⟨F, _, pending, closed⟩ := check_string_walk_clean terms _ _ hout
         (fun x hx => absurd hx (empty x))
       exact (closedClean_no_string closed hasStr (pending e (by change e ∈ [e]; simp))).elim
@@ -672,7 +674,7 @@ end
 /-- `scope_backend.Storage.has_free_at` is preserved across any `TermArenasExtend` onto a
 well-formed packed arena (transports the original-operand no-free guard across query retries). -/
 theorem has_free_at_of_extends {s₁ s₂ : scope_backend.Storage} {e : U32} {b : Bool}
-    (hw₂ : ArenaWF s₂.packed) (hx : TermArenasExtend s₁ s₂)
+    (hx : TermArenasExtend s₁ s₂)
     (h : scope_backend.Storage.has_free_at s₁ e = .ok b) :
     scope_backend.Storage.has_free_at s₂ e = .ok b := by
   unfold scope_backend.Storage.has_free_at at h ⊢
@@ -682,7 +684,7 @@ theorem has_free_at_of_extends {s₁ s₂ : scope_backend.Storage} {e : U32} {b 
     hx.packed _ _ (arenaCell_of_index hpn)
   rw [show verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
         scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s₂.packed (UScalar.cast UScalarTy.Usize e) = .ok pn
-      from Layered.Terms.arena_index_of_cell hw₂ hcell, bind_ok]
+      from Layered.Terms.arena_index_of_cell hcell, bind_ok]
   exact hf
 
 /-- `live_known` and `pooled_verdicts` produce a `Store` satisfying `StorePhysOK`, `HolderOK`,
@@ -767,8 +769,23 @@ private theorem query_view_child_bound {L : verified_arena.Arena level_ast.Univ}
   obtain ⟨_, hit⟩ := rawTermDenotes_cell hchild
   exact termCell_some_lt hok.store.packed hit
 
-set_option maxHeartbeats 1500000 in
-private theorem query_open_inner_frame {rows : U32 → Option env.Decl} (n q : Usize) :
+private theorem query_open_push_frame {rows : U32 → Option env.Decl} {ck after : check.Checker}
+    {locals vars : alloc.vec.Vec U32} {q : Usize} {x body : U32}
+    (hp : EnginePhysOK rows ck.en) (hl : ∀ x ∈ locals.val, x.val < termLen ck.en.t.scope)
+    (hq : q = 0#usize) (hp' : EnginePhysOK rows after.en)
+    (hx : TermsPrefix ck.en.t after.en.t) (hbody : body.val < termLen ck.en.t.scope)
+    (hNew : x.val < termLen after.en.t.scope) (hPush : alloc.vec.Vec.push locals x = .ok vars) :
+    EnginePhysOK rows after.en ∧ TermsPrefix ck.en.t after.en.t ∧
+    vars.val.length = locals.val.length + (if q = 0#usize then 1 else 0) ∧
+    (∀ x ∈ vars.val, x.val < termLen after.en.t.scope) ∧ body.val < termLen after.en.t.scope := by
+  refine ⟨hp', hx, by simp [Leap.Refinement.Models.vec_push_val hPush, hq], ?_, query_prefix_bound hp hp' hx hbody⟩
+  intro y hy
+  rw [Leap.Refinement.Models.vec_push_val hPush, List.mem_append, List.mem_singleton] at hy
+  exact hy.elim (fun h => query_prefix_bound hp hp' hx (hl y h)) (fun eq => eq ▸ hNew)
+
+open scoped Model.ProofParts
+
+start_proof query_open_inner_frame {rows : U32 → Option env.Decl} (n q : Usize) :
     ∀ (ck : check.Checker) (locals : alloc.vec.Vec U32) (e : U32) (i : Usize) out,
       parse.query.open_loop0_loop0 ck n locals q e i = .ok out →
       EnginePhysOK rows ck.en →
@@ -783,77 +800,21 @@ private theorem query_open_inner_frame {rows : U32 → Option env.Decl} (n q : U
   partial_induct parse.query.open_loop0_loop0
   intro loop ih ck locals e i out h hp he hl
   by_cases hlt : i < n
-  · simp only [hlt, ↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
-    obtain ⟨view, hv, h⟩ := bind_eq_ok h
-    obtain ⟨step, hstep, h⟩ := bind_eq_ok h
-    have result :
-        match step with
-        | .inr (_, after) => after = ck
-        | .inl (after, vars, body) =>
-          EnginePhysOK rows after.en ∧ TermsPrefix ck.en.t after.en.t ∧
-          vars.val.length = locals.val.length + (if q = 0#usize then 1 else 0) ∧
-          (∀ x ∈ vars.val, x.val < termLen after.en.t.scope) ∧ body.val < termLen after.en.t.scope := by
-      have childBound {nd : expr_ast.Node} (hc : termCell ck.en.t.scope e.val = some nd)
-          {child : U32} (hm : child ∈ nodeChildren nd) : child.val < termLen ck.en.t.scope :=
-        query_view_child_bound hp.terms.terms.store.terms he hc hm
-      have viewOK := view_node_spec hv
-      have first {after : check.Checker} {vars : alloc.vec.Vec U32} {x body : U32}
-          (hq : q = 0#usize) (hp' : EnginePhysOK rows after.en)
-          (hx : TermsPrefix ck.en.t after.en.t) (hbody : body.val < termLen ck.en.t.scope)
-          (hNew : x.val < termLen after.en.t.scope) (hPush : alloc.vec.Vec.push locals x = .ok vars) :
-          EnginePhysOK rows after.en ∧ TermsPrefix ck.en.t after.en.t ∧
-          vars.val.length = locals.val.length + (if q = 0#usize then 1 else 0) ∧
-          (∀ x ∈ vars.val, x.val < termLen after.en.t.scope) ∧ body.val < termLen after.en.t.scope := by
-        refine ⟨hp', hx, by simp [Leap.Refinement.Models.vec_push_val hPush, hq], ?_, query_prefix_bound hp hp' hx hbody⟩
-        intro y hy
-        rw [Leap.Refinement.Models.vec_push_val hPush, List.mem_append, List.mem_singleton] at hy
-        exact hy.elim (fun h => query_prefix_bound hp hp' hx (hl y h)) (fun eq => eq ▸ hNew)
-      cases view
-      case Lam ty body =>
-        have ht := childBound viewOK (child := ty) (by simp [nodeChildren])
-        have hb := childBound viewOK (child := body) (by simp [nodeChildren])
-        by_cases hq : q = 0#usize
-        · simp only [hq, ↓reduceIte] at hstep
-          peel hstep as ⟨sub, hSub⟩
-          obtain ⟨ty', t⟩ := sub
-          peel hstep as ⟨loc, hLoc⟩
-          obtain ⟨x, after⟩ := loc
-          peel hstep as ⟨vars, hPush⟩
-          cases Result.ok_injective hstep
-          obtain ⟨hs, pre, bound⟩ := query_subst_frame hp ht hl hSub
-          obtain ⟨hAfter, pre', hNew⟩ := query_local_frame hs bound (by simp) hLoc
-          exact first hq hAfter (pre.trans pre') hb hNew hPush
-        · simp only [hq, ↓reduceIte, bind_ok, Aeneas.Std.uncurry_apply_pair] at hstep
-          cases Result.ok_injective hstep
-          exact ⟨hp, TermsPrefix.refl _, by simp [hq], hl, hb⟩
-      case Let ty value body =>
-        have ht := childBound viewOK (child := ty) (by simp [nodeChildren])
-        have hv := childBound viewOK (child := value) (by simp [nodeChildren])
-        have hb := childBound viewOK (child := body) (by simp [nodeChildren])
-        by_cases hq : q = 0#usize
-        · simp only [hq, ↓reduceIte] at hstep
-          peel hstep as ⟨subTy, hSubTy⟩
-          obtain ⟨ty', t⟩ := subTy
-          peel hstep as ⟨subVal, hSubVal⟩
-          obtain ⟨v', t'⟩ := subVal
-          peel hstep as ⟨loc, hLoc⟩
-          obtain ⟨x, after⟩ := loc
-          peel hstep as ⟨vars, hPush⟩
-          cases Result.ok_injective hstep
-          obtain ⟨p1, pre1, ht'⟩ := query_subst_frame hp ht hl hSubTy
-          obtain ⟨p2, pre2, hv'⟩ := query_subst_frame (ck := { ck with en := { ck.en with t := t } }) p1
-            (query_prefix_bound hp p1 pre1 hv)
-            (fun v hm => query_prefix_bound hp p1 pre1 (hl v hm)) hSubVal
-          obtain ⟨hAfter, pre3, hNew⟩ := query_local_frame p2 (query_prefix_bound p1 p2 pre2 ht')
-            (fun v h => Option.some.inj h ▸ hv') hLoc
-          exact first hq hAfter ((pre1.trans pre2).trans pre3) hb hNew hPush
-        · simp only [hq, ↓reduceIte, bind_ok, Aeneas.Std.uncurry_apply_pair] at hstep
-          cases Result.ok_injective hstep
-          exact ⟨hp, TermsPrefix.refl _, by simp [hq], hl, hb⟩
-      all_goals
-        iterate 6 peel hstep as ⟨discard, hDiscard⟩
-        cases Result.ok_injective hstep
-        rfl
+  case neg =>
+    simp only [hlt, ↓reduceIte] at h
+    cases Result.ok_injective h
+    have hge : n.val ≤ i.val := Nat.le_of_not_gt hlt
+    exact ⟨hp, TermsPrefix.refl _, by simp [Nat.sub_eq_zero_of_le hge], hl, he⟩
+  simp only [hlt, ↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
+  obtain ⟨view, hv, h⟩ := bind_eq_ok h
+  obtain ⟨step, hstep, h⟩ := bind_eq_ok h
+  suffices result :
+    match step with
+    | .inr (_, after) => after = ck
+    | .inl (after, vars, body) =>
+      EnginePhysOK rows after.en ∧ TermsPrefix ck.en.t after.en.t ∧
+      vars.val.length = locals.val.length + (if q = 0#usize then 1 else 0) ∧
+      (∀ x ∈ vars.val, x.val < termLen after.en.t.scope) ∧ body.val < termLen after.en.t.scope by
     cases step with
     | inr err =>
       obtain ⟨msg, after⟩ := err
@@ -877,10 +838,67 @@ private theorem query_open_inner_frame {rows : U32 → Option env.Decl} (n q : U
           have hi_lt : i.val < n.val := hlt
           omega
         · simp [hq]
-  · simp only [hlt, ↓reduceIte] at h
-    cases Result.ok_injective h
-    have hge : n.val ≤ i.val := Nat.le_of_not_gt hlt
-    exact ⟨hp, TermsPrefix.refl _, by simp [Nat.sub_eq_zero_of_le hge], hl, he⟩
+  have viewOK := view_node_spec hv
+  have childBound {nd : expr_ast.Node} (hc : termCell ck.en.t.scope e.val = some nd)
+      {child : U32} (hm : child ∈ nodeChildren nd) : child.val < termLen ck.en.t.scope :=
+    query_view_child_bound hp.terms.terms.store.terms he hc hm
+  guard_hyp viewOK : _
+  guard_hyp childBound : _
+
+resume_proof query_open_inner_frame := by
+  cases view
+  case Bound | Free | «Sort» | Const | App | Pi | Proj | Nat | Str =>
+    iterate 6 peel hstep as ⟨discard, _hDiscard⟩
+    cases Result.ok_injective hstep
+    rfl
+  case' Let ty value body =>
+    guard_hyp viewOK : termCell ck.en.t.scope e.val = some (.Let ty value body)
+  case' Lam ty body =>
+    guard_hyp viewOK : termCell ck.en.t.scope e.val = some (.Lam ty body)
+
+resume_proof query_open_inner_frame := by
+  have ht := childBound viewOK (child := ty) (by simp [nodeChildren])
+  have hb := childBound viewOK (child := body) (by simp [nodeChildren])
+  by_cases hq : q = 0#usize
+  · simp only [hq, ↓reduceIte] at hstep
+    peel hstep as ⟨sub, hSub⟩
+    obtain ⟨ty', t⟩ := sub
+    peel hstep as ⟨loc, hLoc⟩
+    obtain ⟨x, after⟩ := loc
+    peel hstep as ⟨vars, hPush⟩
+    cases Result.ok_injective hstep
+    obtain ⟨hs, pre, bound⟩ := query_subst_frame hp ht hl hSub
+    obtain ⟨hAfter, pre', hNew⟩ := query_local_frame hs bound (by simp) hLoc
+    exact query_open_push_frame hp hl hq hAfter (pre.trans pre') hb hNew hPush
+  · simp only [hq, ↓reduceIte, bind_ok, Aeneas.Std.uncurry_apply_pair] at hstep
+    cases Result.ok_injective hstep
+    exact ⟨hp, TermsPrefix.refl _, by simp [hq], hl, hb⟩
+
+finish_proof query_open_inner_frame := by
+  have ht := childBound viewOK (child := ty) (by simp [nodeChildren])
+  have hv := childBound viewOK (child := value) (by simp [nodeChildren])
+  have hb := childBound viewOK (child := body) (by simp [nodeChildren])
+  by_cases hq : q = 0#usize
+  · simp only [hq, ↓reduceIte] at hstep
+    peel hstep as ⟨subTy, hSubTy⟩
+    obtain ⟨ty', t⟩ := subTy
+    peel hstep as ⟨subVal, hSubVal⟩
+    obtain ⟨v', t'⟩ := subVal
+    peel hstep as ⟨loc, hLoc⟩
+    obtain ⟨x, after⟩ := loc
+    peel hstep as ⟨vars, hPush⟩
+    cases Result.ok_injective hstep
+    obtain ⟨p1, pre1, ht'⟩ := query_subst_frame hp ht hl hSubTy
+    obtain ⟨p2, pre2, hv'⟩ := query_subst_frame (ck := { ck with en := { ck.en with t := t } }) p1
+      (query_prefix_bound hp p1 pre1 hv)
+      (fun v hm => query_prefix_bound hp p1 pre1 (hl v hm)) hSubVal
+    obtain ⟨hAfter, pre3, hNew⟩ := query_local_frame (ck := { ck with en := { ck.en with t := t' } })
+      (value := some v') p2 (query_prefix_bound p1 p2 pre2 ht')
+      (fun v h => Option.some.inj h ▸ hv') hLoc
+    exact query_open_push_frame hp hl hq hAfter ((pre1.trans pre2).trans pre3) hb hNew hPush
+  · simp only [hq, ↓reduceIte, bind_ok, Aeneas.Std.uncurry_apply_pair] at hstep
+    cases Result.ok_injective hstep
+    exact ⟨hp, TermsPrefix.refl _, by simp [hq], hl, hb⟩
 
 
 private theorem query_open_outer_frame {rows : U32 → Option env.Decl} (n : Usize) :
@@ -902,7 +920,7 @@ private theorem query_open_outer_frame {rows : U32 → Option env.Decl} (n : Usi
   intro loop ih iter ck locals bodies out h hp hes hl hb
   peel h as ⟨step, hStep⟩
   obtain ⟨head, next⟩ := step
-  rcases enumerate_next_cases' hStep with ⟨hend, rfl⟩ | ⟨hi, rfl, hslice, hindex, hcount⟩
+  rcases Layered.Nbe.Physical.enumerate_next_cases hStep with ⟨hend, rfl⟩ | ⟨hi, rfl, hslice, hindex, hcount⟩
   · cases Result.ok_injective h
     refine ⟨hp, TermsPrefix.refl _, ?_⟩
     intro vars es heq
@@ -1037,7 +1055,7 @@ term `tm` of `root` belongs to the query's parameter list `ps`. Route: `Check.ch
 `StoreOK`/`LevelArenaWF` premises come from `htp`. -/
 theorem query_check_levels_sound {s : parse.Input} {ck : check.Checker} {root : U32}
     {ps : List Model.Name} {tm : Model.Term}
-    (hckT : ck.en.t = s.t) (hckE : ck.en.env = s.env) (htp : TermsPhysOK s.t)
+    (hckT : ck.en.t = s.t) (htp : TermsPhysOK s.t)
     (hps : List.Forall₂ (DenotesName s) ck.en.params.val ps)
     (hroot : DenotesTerm s root tm)
     (hcall : parse.query.check_levels ck root = .ok (.Ok ())) :
@@ -1078,13 +1096,11 @@ theorem query_answer_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check
       exact ⟨hp1, pre1, (fun _ eq => by cases eq)⟩
     | Ok value =>
       obtain ⟨locals, bodies⟩ := value
-      have bodiesIn := (bounds locals bodies rfl).2.2.2
       peel hcall as ⟨a', readA⟩
       peel hcall as ⟨b', readB⟩
       peel hcall as ⟨answer, defeq⟩
       obtain ⟨answer, ck2⟩ := answer
-      obtain ⟨hp2, pre2, _⟩ :=
-        checker_defeq_phys_frame hp1 (bodiesIn _ (ofIndex readA)) (bodiesIn _ (ofIndex readB)) defeq
+      obtain ⟨hp2, pre2, _⟩ := checker_defeq_phys_frame hp1 defeq
       cases answer <;>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall) <;>
         exact ⟨hp2, pre1.trans pre2, (fun _ eq => by cases eq)⟩
@@ -1107,11 +1123,10 @@ theorem query_answer_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check
       peel hcall as ⟨body, readBody⟩
       peel hcall as ⟨answer, answerRun⟩
       obtain ⟨answer, ck2⟩ := answer
-      have bodyIn := bodiesIn _ (ofIndex readBody)
       have framed := by
         first
-        | exact checker_reduce_phys_frame hp1 bodyIn answerRun
-        | exact checker_infer_phys_frame hp1 bodyIn answerRun
+        | exact checker_reduce_phys_frame hp1 (bodiesIn _ (ofIndex readBody)) answerRun
+        | exact checker_infer_phys_frame hp1 answerRun
       obtain ⟨hp2, pre2, answerIn, _⟩ := framed
       have pre12 := pre1.trans pre2
       cases answer with
@@ -1259,17 +1274,34 @@ private theorem queryGen_known {s : parse.Input} (keys : NameKeysOK s.env)
     atSlot 10 _ _ (by decide) rfl rfl, atSlot 11 _ _ (by decide) rfl rfl,
     atSlot 12 _ _ (by decide) rfl rfl, atSlot 13 _ _ (by decide) rfl rfl⟩
 
+/-- Minimal safe-row view of an environment table needed by query soundness:
+`envRows` plus completeness and soundness on `Model.logical k.entries`.
+Constructed from `FlushInput` + `SafeRowsFor` along the query loop route. -/
+structure QuerySafeRows (s : parse.Input) (k : Model.K) (g : RepGhost) : Prop where
+  envRows : EnvRows s.env g.rows
+  complete : ∀ r ∈ Model.logical k.entries, ∃ h raw, g.rows h = some raw ∧ DenotesRow s raw r
+  sound : ∀ h raw, g.rows h = some raw → raw.unsafe_ = false → raw.«partial» = false →
+    ∃ r ∈ Model.logical k.entries, DenotesRow s raw r
+
+private theorem QuerySafeRows.of_arenasExtend {s s' : parse.Input} {k : Model.K} {g : RepGhost}
+    (grow : ArenasExtend s s') (envRows' : EnvRows s'.env g.rows)
+    (rows : QuerySafeRows s k g) : QuerySafeRows s' k g where
+  envRows := envRows'
+  complete r hr := by
+    obtain ⟨h, raw, hit, den⟩ := rows.complete r hr
+    exact ⟨h, raw, hit, den.mono grow⟩
+  sound h raw hit hu hp := by
+    obtain ⟨r, mem, den⟩ := rows.sound h raw hit hu hp
+    exact ⟨r, mem, den.mono grow⟩
+
 private theorem querySafeRowInCone {s : parse.Input} {k : Model.K} {g : RepGhost} {en : nbe.Engine}
-    (rows : RepRows s k g) (envEq : en.env = s.env) {h : U32} {d : Layered.Nbe.DeclInfo}
+    (rows : QuerySafeRows s k g) (envEq : en.env = s.env) {h : U32} {d : Layered.Nbe.DeclInfo}
     (present : (engineWorld en).decl h = some d) (safe : d.Safe) :
     ∃ r ∈ Model.logical k.entries, queryDecodeName s h = some r.name := by
   have table : EnvRows en.env g.rows := envEq.symm ▸ rows.envRows
   obtain ⟨raw, hit, rfl⟩ := engineWorld_decl_some table present
-  obtain ⟨r, mem, den⟩ := rows.sound h raw hit
-  have hs : r.unsafeFlag = false ∧ r.partialFlag = false :=
-    ⟨den.unsafeEq.symm.trans safe.1, den.partialEq.symm.trans safe.2⟩
-  exact ⟨r, List.mem_filter.mpr ⟨mem, by simp only [hs.1, hs.2, Bool.not_false, Bool.and_self]⟩,
-    queryDecodeName_of (rows.envRows.names h raw hit ▸ den.name)⟩
+  obtain ⟨r, mem, den⟩ := rows.sound h raw hit safe.1 safe.2
+  exact ⟨r, mem, queryDecodeName_of (rows.envRows.names h raw hit ▸ den.name)⟩
 
 private theorem queryHeadMem {P : Model.Pred} {sp : Model.Name} {e : Metalean.Expr P.ζ 0 0}
     (head : P.ρ.head sp List.nil = some e) : sp ∈ P.rows.map (·.name) := by
@@ -1289,14 +1321,14 @@ private theorem querySpellingLookup {s : parse.Input} (keys : NameKeysOK s.env)
   exact text ▸ keys.spelling nm fixed h q den cell
 
 private theorem querySafeSpelling {s : parse.Input} {k : Model.K} {g : RepGhost} {en : nbe.Engine}
-    (keys : NameKeysOK s.env) (rows : RepRows s k g) (envEq : en.env = s.env)
+    (keys : NameKeysOK s.env) (rows : QuerySafeRows s k g) (envEq : en.env = s.env)
     {nm : Model.Name} (fixed : nm ∈ fixedSpellings) (mem : nm ∈ (Model.logical k.entries).map (·.name)) :
     ∃ h d, (queryGen s keys).resolve nm = some h ∧ (engineWorld en).decl h = some d ∧ d.Safe ∧
       keepOfCone (Model.logical k.entries) (queryDecodeName s) h = true := by
   have table : EnvRows en.env g.rows := envEq.symm ▸ rows.envRows
   obtain ⟨r, inCone, rfl⟩ := List.mem_map.mp mem
-  obtain ⟨all, safe⟩ := List.mem_filter.mp inCone
-  obtain ⟨h, raw, hit, den⟩ := rows.complete r all
+  obtain ⟨_, safe⟩ := List.mem_filter.mp inCone
+  obtain ⟨h, raw, hit, den⟩ := rows.complete r inCone
   have named : DenotesName s h r.name := rows.envRows.names h raw hit ▸ den.name
   have hs : r.unsafeFlag = false ∧ r.partialFlag = false := by
     simpa only [Bool.and_eq_true, Bool.not_eq_true'] using safe
@@ -1338,10 +1370,11 @@ private theorem queryRowCoupled {s : parse.Input} {en : nbe.Engine} (ht : en.t =
   have hu := den.unsafeEq
   have hp := den.partialEq
   cases rawKind : raw.kind <;> cases modelKind : r.kind <;>
-    rw [rawKind, modelKind] at kind <;> simp only [DenotesKind] at kind <;> try contradiction
+    rw [rawKind, modelKind] at kind <;> simp only [DenotesKind] at kind
   all_goals
     refine ⟨params, ty, hu, hp, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
-      try (simp [declInfo, rawKind, modelKind]; done)
+      try (simp only [declInfo, rawKind, modelKind, reduceCtorEq,
+        false_implies, forall_const, implies_true, iff_self]; done)
   case Definition.definition.refine_3 =>
     intro v h eq
     simp only [declInfo, rawKind] at eq
@@ -1387,13 +1420,13 @@ private theorem queryRowCoupled {s : parse.Input} {en : nbe.Engine} (ht : en.t =
     split at kind <;> cases kind <;> simp
 
 private theorem queryConeRow {s : parse.Input} {k : Model.K} {g : RepGhost} {en : nbe.Engine}
-    (keys : NameKeysOK s.env) (rows : RepRows s k g) (envEq : en.env = s.env)
+    (keys : NameKeysOK s.env) (rows : QuerySafeRows s k g) (envEq : en.env = s.env)
     (grow : ArenasExtend s { s with t := en.t }) {h : U32} {r : Model.Row}
     (mem : r ∈ Model.logical k.entries) (dec : queryDecodeName s h = some r.name) :
     ∃ d, (engineWorld en).decl h = some d ∧ PhysRowCoupled (nodesOfWorld (engineWorld en))
       (srcLevelsOfWorld (engineWorld en)) (queryDecodeName s) d r := by
   have table : EnvRows en.env g.rows := envEq.symm ▸ rows.envRows
-  obtain ⟨j, raw, present, denotes⟩ := rows.complete r (List.mem_filter.mp mem).1
+  obtain ⟨j, raw, present, denotes⟩ := rows.complete r mem
   have denJ : DenotesName s j r.name := rows.envRows.names j raw present ▸ denotes.name
   have same := DenotesName.inj keys denJ (queryDecodeName_denotes dec)
   subst j
@@ -1536,7 +1569,7 @@ private theorem queryRowNatSpelled {s : parse.Input} {rows : U32 → Option env.
   · have kindDen := den.kind
     generalize hk : raw.kind = tag at kindDen
     cases tag <;> cases modelKind : r.kind <;>
-      simp only [DenotesKind, modelKind] at kindDen kind <;> try contradiction
+      simp only [DenotesKind, modelKind] at kindDen kind
     case Definition.definition =>
       exact support (by simp [declRoots, hk]) kindDen.1 kind
     case Recursor.recursor =>
@@ -1549,7 +1582,7 @@ private theorem queryRowNatSpelled {s : parse.Input} {rows : U32 → Option env.
 
 private theorem queryWorldCoupled {s : parse.Input} {k : Model.K} {g : RepGhost}
     {en : nbe.Engine} {P : Model.Pred}
-    (keys : NameKeysOK s.env) (rows : RepRows s k g)
+    (keys : NameKeysOK s.env) (rows : QuerySafeRows s k g)
     (envEq : en.env = s.env) (ctx : en.context = synthetic.Context.LIVE)
     (envOK : EnvOK en.t en.env en.context g.rows)
     (closed : DeclsClosed en.t s.env)
@@ -1614,14 +1647,14 @@ private theorem queryWorldCoupled {s : parse.Input} {k : Model.K} {g : RepGhost}
     obtain ⟨_, _, _, _, tru, fals, _, _⟩ := P.denotes.reserved.bool inPred
     exact ⟨resolved (by decide) (headMem tru), resolved (by decide) (headMem fals)⟩
   · rintro ⟨r, mem, nat⟩ sp member
-    have rows := RepRows.of_arenasExtend grow rows.envRows rows
-    obtain ⟨h, raw, present, den⟩ := rows.complete r (List.mem_filter.mp mem).1
+    have rows := QuerySafeRows.of_arenasExtend grow rows.envRows rows
+    obtain ⟨h, raw, present, den⟩ := rows.complete r mem
     obtain ⟨i, lit, lookup, named, installed⟩ := queryRowNatSpelled rows.envRows closed present den nat member
     have fixed : sp ∈ fixedSpellings := by
-      simp only [natLitNames, List.mem_cons, List.not_mem_nil, or_false] at member
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at member
       rcases member with rfl | rfl | rfl <;> decide
     have res : toStr (sp.toStringWithSep "." false) ∈ reservedTexts := by
-      simp only [natLitNames, List.mem_cons, List.not_mem_nil, or_false] at member
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at member
       rcases member with rfl | rfl | rfl
       · change toStr "Nat" ∈ reservedTexts
         simp [reservedTexts]
@@ -1648,20 +1681,19 @@ private theorem queryWorldCoupled {s : parse.Input} {k : Model.K} {g : RepGhost}
       rcases support with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
     exact querySafeSpelling (en := en) keys rows envEq fixed inCone
 
-private theorem queryPassCoupled {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+private theorem queryPassCoupled_of_rows {s : parse.Input} {k : Model.K} {g : RepGhost}
     {kn : nbe.Known} {t : term.Terms} {st : nbe.Store} {en : nbe.Engine} {P : Model.Pred}
-    (hrep : Rep s k g ctr) (hkn : nbe.Known.new s.env synthetic.Context.LIVE = Result.ok kn)
+    (keys : NameKeysOK s.env) (store0 : StoreOK s.t.u.levels s.t.scope) (rows : QuerySafeRows s k g)
+    (hkn : nbe.Known.new s.env synthetic.Context.LIVE = Result.ok kn)
     (initial : QueryState g.rows s.env kn t st)
     (toPass : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels)
     (envEq : en.env = s.env) (ctx : en.context = synthetic.Context.LIVE) (known : en.known = kn)
     (store : StoreOK en.t.u.levels en.t.scope)
     (nodes : TermArenasExtend t.scope en.t.scope) (levels : ArenaExtends t.u.levels en.t.u.levels)
     (pred : P.rows = Model.logical k.entries) :
-    let keys := hrep.2.2.1.core.keys
     ArenasExtend s { s with t := en.t } ∧
       EnvOK en.t en.env en.context g.rows ∧
       PhysWorldCoupled (engineWorld en) (queryGen s keys) (queryDecodeName s) (Model.logical k.entries) := by
-  let keys := hrep.2.2.1.core.keys
   have envOK : EnvOK en.t en.env en.context g.rows := by
     rw [envEq, ctx]
     exact initial.env.grow nodes initial.store.terms.levelsWF store.terms.levelsWF levels
@@ -1669,8 +1701,8 @@ private theorem queryPassCoupled {s : parse.Input} {k : Model.K} {g : RepGhost} 
     change KnownResolutions s.env synthetic.Context.LIVE en.known
     rw [known]
     exact knownResolutions_of_live_known hkn
-  have ext := queryTermsGrow hrep.2.2.1.core.terms.store store (toPass.1.trans nodes) (toPass.2.trans levels)
-  exact ⟨ext, envOK, queryWorldCoupled keys hrep.2.2.2.1 envEq ctx envOK
+  have ext := queryTermsGrow store0 store (toPass.1.trans nodes) (toPass.2.trans levels)
+  exact ⟨ext, envOK, queryWorldCoupled keys rows envEq ctx envOK
     (initial.closed.grow initial.env nodes) resolve ext pred⟩
 
 private theorem queryAgreement_unmask {W : Layered.Nbe.World} {g : Layered.Nbe.GenContextC}
@@ -1758,7 +1790,7 @@ private theorem queryAgreement_unmask {W : Layered.Nbe.World} {g : Layered.Nbe.G
 
 private theorem queryAgree {s : parse.Input} {k : Model.K} {g : RepGhost}
     {en : nbe.Engine} {P : Model.Pred} {ps : List U32} {nd : ps.Nodup}
-    (phys : RepRows s k g) (envEq : en.env = s.env) {gen : Layered.Nbe.GenContextC}
+    (phys : QuerySafeRows s k g) (envEq : en.env = s.env) {gen : Layered.Nbe.GenContextC}
     (coupled : PhysWorldCoupled (engineWorld en) gen (queryDecodeName s) (Model.logical k.entries))
     (pred : P.rows = Model.logical k.entries) (inv : Model.Inv k)
     (nativeVerified : ConeNativeVerified P .id (engineWorld en) gen (queryDecodeName s)
@@ -1775,12 +1807,6 @@ private theorem queryAgree {s : parse.Input} {k : Model.K} {g : RepGhost}
     change (if keepOfCone (Model.logical k.entries) (queryDecodeName s) h = true
       then some (handleOcc h) else none) = some (handleOcc h)
     simp only [kept, ↓reduceIte]
-
-private theorem queryHosts {k : Model.K} {P : Model.Pred}
-    (pred : P.rows = Model.logical k.entries) : Model.Hosts P .id (Model.logical k.entries) := by
-  intro r mem
-  rw [Model.Row.rename_id, pred]
-  exact mem
 
 private theorem queryCoordInCone {k : Model.K} {P : Model.Pred}
     (pred : P.rows = Model.logical k.entries) {nm : Model.Name}
@@ -1840,7 +1866,7 @@ private theorem queryReadsNatZero {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as �
 private theorem queryReadsToDAG {s : parse.Input} {k : Model.K} {g : RepGhost}
     {en : nbe.Engine} {P : Model.Pred} {psH : List U32} {ps : List Model.Name}
     {ndH : psH.Nodup} {nd : ps.Nodup}
-    (keys : NameKeysOK s.env) (rows : RepRows s k g) (envEq : en.env = s.env)
+    (keys : NameKeysOK s.env) (rows : QuerySafeRows s k g) (envEq : en.env = s.env)
     (hc : PhysWorldCoupled (engineWorld en) (queryGen s keys) (queryDecodeName s) (Model.logical k.entries))
     (pred : P.rows = Model.logical k.entries) (inv : Model.Inv k)
     (params : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) psH ps)
@@ -1851,7 +1877,7 @@ private theorem queryReadsToDAG {s : parse.Input} {k : Model.K} {g : RepGhost}
     ExprDenotes P.E .all (predBindingTable P .id (queryGen s keys) (queryDecodeName s)
       (Model.logical k.entries) hc.decodeInj) (nodesOfWorld (engineWorld en)) (srcLevelsOfWorld (engineWorld en))
       psH ndH Ξ (fun _ => none) e x := by
-  refine reads_to_exprDenotes (hndN := nd) hc (queryHosts pred) (Model.rowRefsClosed_of_pred P pred inv.rows)
+  refine reads_to_exprDenotes (hndN := nd) hc
     params Ξ tree (queryReadsMentions pred read) (queryReadLevels read) ?_ ?_ ?_
   · intro nativeLiteral nm member
     have natMem := queryNatOfZero inv pred ((P.denotes.dom _).mp (queryReadsNatZero read nativeLiteral))
@@ -1881,7 +1907,7 @@ private theorem queryReadsToDAG {s : parse.Input} {k : Model.K} {g : RepGhost}
 private theorem queryReadWithProj {s : parse.Input} {k : Model.K} {g : RepGhost}
     {en : nbe.Engine} {P : Model.Pred} {psH : List U32} {ps : List Model.Name}
     {ndH : psH.Nodup} {nd : ps.Nodup}
-    (keys : NameKeysOK s.env) (rows : RepRows s k g) (envEq : en.env = s.env)
+    (keys : NameKeysOK s.env) (rows : QuerySafeRows s k g) (envEq : en.env = s.env)
     (hc : PhysWorldCoupled (engineWorld en) (queryGen s keys) (queryDecodeName s) (Model.logical k.entries))
     (pred : P.rows = Model.logical k.entries) (inv : Model.Inv k)
     (params : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) psH ps)
@@ -1894,7 +1920,7 @@ private theorem queryReadWithProj {s : parse.Input} {k : Model.K} {g : RepGhost}
       psH ndH Ξ (fun _ => none) e x ∧
     Layered.Nbe.ExprProjTeleOK P.E B (nodesOfWorld (engineWorld en)) e x := by
   refine ⟨queryReadsToDAG keys rows envEq hc pred inv params tree read, ?_⟩
-  apply (exprProjTeleOK_iff_projTeleOK hc (queryHosts pred) (Model.rowRefsClosed_of_pred P pred inv.rows)
+  apply (exprProjTeleOK_iff_projTeleOK hc
     tree (queryReadsMentions pred read)).2
   rw [Model.Term.rename_id]
   have transfer {a b : Nat} (h : a = b) {z : Expr P.ζ a n}
@@ -1919,7 +1945,6 @@ private theorem queryDAGToReads {s : parse.Input} {k : Model.K}
     {en : nbe.Engine} {P : Model.Pred} {psH : List U32} {ps : List Model.Name}
     {ndH : psH.Nodup} {nd : ps.Nodup} {gen : Layered.Nbe.GenContextC}
     (hc : PhysWorldCoupled (engineWorld en) gen (queryDecodeName s) (Model.logical k.entries))
-    (pred : P.rows = Model.logical k.entries) (inv : Model.Inv k)
     (params : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) psH ps)
     {e : U32} {t : Model.Term} {n m : Nat} {Ξ : LocalTele P.ζ psH.length n m}
     {x : Expr P.ζ psH.length n}
@@ -1928,8 +1953,8 @@ private theorem queryDAGToReads {s : parse.Input} {k : Model.K}
       (Model.logical k.entries) hc.decodeInj) (nodesOfWorld (engineWorld en)) (srcLevelsOfWorld (engineWorld en))
       psH ndH Ξ (fun _ => none) e x) :
     Model.Reads P.E .all P.ρ ps nd (params.length_eq ▸ Ξ) (fun _ => none) t (params.length_eq ▸ x) := by
-  simpa only [Model.Term.rename_id] using exprDenotes_to_reads (hndN := nd) hc (queryHosts pred)
-    (Model.rowRefsClosed_of_pred P pred inv.rows) params Ξ tree read
+  simpa only [Model.Term.rename_id] using exprDenotes_to_reads (P := P) (ν := .id) (hndN := nd) hc
+    params Ξ tree read
 
 private theorem queryDefeqCast {ζ : Sigs} {E : Env ζ} {a b n m : Nat} (h : a = b)
     {Ξ : LocalTele ζ a n m} {x y : Expr ζ a n} {T : Expr ζ a m}
@@ -1941,7 +1966,7 @@ private theorem queryDefeqCast {ζ : Sigs} {E : Env ζ} {a b n m : Nat} (h : a =
 private theorem queryTypedToModel {s : parse.Input} {k : Model.K} {g : RepGhost}
     {en : nbe.Engine} {P : Model.Pred} {psH : List U32} {ps : List Model.Name}
     {ndH : psH.Nodup} {nd : ps.Nodup}
-    (keys : NameKeysOK s.env) (rows : RepRows s k g) (envEq : en.env = s.env)
+    (keys : NameKeysOK s.env) (rows : QuerySafeRows s k g) (envEq : en.env = s.env)
     (hc : PhysWorldCoupled (engineWorld en) (queryGen s keys) (queryDecodeName s) (Model.logical k.entries))
     (pred : P.rows = Model.logical k.entries) (inv : Model.Inv k)
     (params : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) psH ps)
@@ -1953,7 +1978,7 @@ private theorem queryTypedToModel {s : parse.Input} {k : Model.K} {g : RepGhost}
       psH ndH Ξ (fun _ => none) e x T) :
     Model.TypedReads P.E .all P.ρ ps nd (params.length_eq ▸ Ξ) (fun _ => none) t
       (params.length_eq ▸ x) (params.length_eq ▸ T) := by
-  refine ⟨queryDAGToReads (nd := nd) hc pred inv params tree typed.1, queryTypingCast params.length_eq typed.2.1, ?_⟩
+  refine ⟨queryDAGToReads (nd := nd) hc params tree typed.1, queryTypingCast params.length_eq typed.2.1, ?_⟩
   intro y read
   let eq := params.length_eq
   have hy : Model.Reads P.E .all P.ρ ps nd (eq ▸ Ξ) (fun _ => none) t (eq ▸ (eq.symm ▸ y)) := by
@@ -2041,7 +2066,7 @@ private theorem queryTeleCastLet {ζ : Sigs} {a b n m : Nat} (h : a = b)
 private theorem queryPeelToDAG {s : parse.Input} {k : Model.K} {g : RepGhost}
     {en : nbe.Engine} {P : Model.Pred} {psH : List U32} {ps : List Model.Name}
     {ndH : psH.Nodup} {nd : ps.Nodup}
-    (keys : NameKeysOK s.env) (rows : RepRows s k g) (envEq : en.env = s.env)
+    (keys : NameKeysOK s.env) (rows : QuerySafeRows s k g) (envEq : en.env = s.env)
     (hc : PhysWorldCoupled (engineWorld en) (queryGen s keys) (queryDecodeName s) (Model.logical k.entries))
     (pred : P.rows = Model.logical k.entries) (inv : Model.Inv k)
     (params : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) psH ps)
@@ -2137,7 +2162,7 @@ private theorem querySortCast {ζ : Sigs} {a b n : Nat} (h : a = b) (u : Level a
 private theorem queryReturnedDomainsToModel {s : parse.Input} {k : Model.K} {g : RepGhost}
     {en : nbe.Engine} {P : Model.Pred} {psH : List U32} {ps : List Model.Name}
     {ndH : psH.Nodup} {nd : ps.Nodup}
-    (keys : NameKeysOK s.env) (rows : RepRows s k g) (envEq : en.env = s.env)
+    (keys : NameKeysOK s.env) (rows : QuerySafeRows s k g) (envEq : en.env = s.env)
     (hc : PhysWorldCoupled (engineWorld en) (queryGen s keys) (queryDecodeName s) (Model.logical k.entries))
     (pred : P.rows = Model.logical k.entries) (inv : Model.Inv k)
     (params : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) psH ps)
@@ -2233,7 +2258,7 @@ private theorem queryAgreementNoNative {P : Model.Pred} {W : Layered.Nbe.World} 
   change (if keepOfCone (Model.logical es) decodeName h = true then some (handleOcc h) else none) = some (handleOcc h)
   simp only [keep, ↓reduceIte]
 
-private theorem queryViewNameCell {en : nbe.Engine} (wf : ArenaWF en.env.names) (n : U32) (s : Str) :
+private theorem queryViewNameCell {en : nbe.Engine} (n : U32) (s : Str) :
     nbe.View.name (engineView en) n = .ok s ↔ arenaCell en.env.names n.val = some s := by
   unfold nbe.View.name env.Environment.impl.names
   simp only [engineView, bind_ok, lift, alloc.sync.Arc.deref]
@@ -2243,7 +2268,7 @@ private theorem queryViewNameCell {en : nbe.Engine} (wf : ArenaWF en.env.names) 
     cases Result.ok_injective h
     simpa only [cast_usize_val] using arenaCell_of_index read
   · intro h
-    have read := Terms.arena_index_of_cell wf (i := UScalar.cast .Usize n) (by rwa [cast_usize_val])
+    have read := Terms.arena_index_of_cell (i := UScalar.cast .Usize n) (by rwa [cast_usize_val])
     change (do
       let a ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record
         en.env.names (UScalar.cast .Usize n)
@@ -2251,7 +2276,7 @@ private theorem queryViewNameCell {en : nbe.Engine} (wf : ArenaWF en.env.names) 
     rw [read, bind_ok]
 
 private theorem queryNatFreeEq {en : nbe.Engine} {rows : U32 → Option env.Decl}
-    (table : EnvRows en.env rows) (wf : ArenaWF en.env.names) :
+    (table : EnvRows en.env rows) :
     natFreeWorld en.t en.env en.known = { engineWorld en with authorized := fun _ => False } := by
   have decl (n : U32) (d : env.Decl) : env.Environment.get en.env n = Result.ok (.Ok d) ↔
       nbe.View.decl (engineView en) n = Result.ok (some d) :=
@@ -2271,13 +2296,13 @@ private theorem queryNatFreeEq {en : nbe.Engine} {rows : U32 → Option env.Decl
     split <;> rename_i left <;> split <;> rename_i right
     · obtain ⟨sl, readl, opl⟩ := left.choose_spec
       obtain ⟨sr, readr, opr⟩ := right.choose_spec
-      have eq := Result.ok_injective (((queryViewNameCell wf n _).mpr readl).symm.trans readr)
+      have eq := Result.ok_injective (((queryViewNameCell n _).mpr readl).symm.trans readr)
       cases eq
       exact congrArg some (Option.some.inj (Result.ok_injective (opl.symm.trans opr)))
     · obtain ⟨s, read, spell⟩ := left.choose_spec
-      exact (right ⟨_, s, (queryViewNameCell wf n _).mpr read, spell⟩).elim
+      exact (right ⟨_, s, (queryViewNameCell n _).mpr read, spell⟩).elim
     · obtain ⟨s, read, spell⟩ := right.choose_spec
-      exact (left ⟨_, s, (queryViewNameCell wf n _).mp read, spell⟩).elim
+      exact (left ⟨_, s, (queryViewNameCell n _).mp read, spell⟩).elim
     · rfl
 
 private theorem queryExprDenotesLevels {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
@@ -2359,14 +2384,6 @@ private theorem queryAgreeWithCells {W : Layered.Nbe.World} {gen : GenContextC} 
     nativeSound := agree.nativeSound
     propProjMotiveOK := agree.propProjMotiveOK }
 
-private theorem queryDeclsMapAgree {ev : env.Environment} {rows : U32 → Option env.Decl} (table : EnvRows ev rows) :
-    DeclsMapAgree ev := by
-  intro n d
-  rw [env_get_rows table]
-  simp only [env.Environment.impl.decls, bind_ok]
-  change lookupDeclInMap ev.decls n = Result.ok (some d) ↔ _
-  rw [table.map n, Result.ok.injEq]
-
 private theorem queryHeadAt {P : Model.Pred} {W : Layered.Nbe.World} {gen : GenContextC}
     {decodeName : U32 → Option Model.Name} {C : List Model.Row}
     (hc : PhysWorldCoupled W gen decodeName C) {sp : Model.Name}
@@ -2390,7 +2407,7 @@ private theorem queryHeadAt {P : Model.Pred} {W : Layered.Nbe.World} {gen : GenC
   exact ⟨handleOcc h, rc, hr, coord, reading⟩
 
 private theorem queryPeano {s : parse.Input} {k : Model.K} {g : RepGhost}
-    {en : nbe.Engine} {P : Model.Pred} (keys : NameKeysOK s.env) (rows : RepRows s k g) (envEq : en.env = s.env)
+    {en : nbe.Engine} {P : Model.Pred} (keys : NameKeysOK s.env) (rows : QuerySafeRows s k g) (envEq : en.env = s.env)
     (hc : PhysWorldCoupled (engineWorld en) (queryGen s keys) (queryDecodeName s) (Model.logical k.entries))
     (pred : P.rows = Model.logical k.entries) (natMem : `Nat ∈ P.rows.map (·.name)) :
     let L := predLogicalWorld P .id (engineWorld en) (queryGen s keys) (queryDecodeName s)
@@ -2443,7 +2460,7 @@ private theorem queryBooleanSlots {ev : env.Environment} {kn : nbe.Known} {b ff 
       cases ot with
       | none => cases Result.ok_injective run
       | some d =>
-        simp only [lift, bind_ok, alloc.sync.Arc.deref] at run
+        simp only [alloc.sync.Arc.deref] at run
         split at run
         · rename_i parent np nf kind
           peel run as ⟨ds', dsRead'⟩
@@ -2451,7 +2468,7 @@ private theorem queryBooleanSlots {ev : env.Environment} {kn : nbe.Known} {b ff 
           cases of_ with
           | none => cases Result.ok_injective run
           | some fDecl =>
-            simp only [lift, bind_ok, alloc.sync.Arc.deref] at run
+            simp only at run
             split at run
             · rename_i other np' nf' kind'
               by_cases eq : (parent != other) = true
@@ -2479,7 +2496,7 @@ private theorem queryBoolOfCtor {k : Model.K} {P : Model.Pred} (inv : Model.Inv 
   exact List.mem_map.mpr ⟨parent, pred.symm ▸ parentMem, nameEq⟩
 
 private theorem queryBoolCtor {s : parse.Input} {k : Model.K} {g : RepGhost}
-    {en : nbe.Engine} {P : Model.Pred} {rowsKeys : NameKeysOK s.env} (rows : RepRows s k g) (envEq : en.env = s.env)
+    {en : nbe.Engine} {P : Model.Pred} {rowsKeys : NameKeysOK s.env} (rows : QuerySafeRows s k g) (envEq : en.env = s.env)
     (hc : PhysWorldCoupled (engineWorld en) (queryGen s rowsKeys) (queryDecodeName s) (Model.logical k.entries))
     (pred : P.rows = Model.logical k.entries) (inv : Model.Inv k) {sp : Model.Name}
     (which : sp = `Bool.true ∨ sp = `Bool.false) {h : U32} {d : DeclInfo}
@@ -2502,7 +2519,7 @@ private theorem queryBoolCtor {s : parse.Input} {k : Model.K} {g : RepGhost}
   exact ⟨boolMem, parent, np, nf, kind, parentDec⟩
 
 private theorem queryBools {s : parse.Input} {k : Model.K} {g : RepGhost}
-    {en : nbe.Engine} {P : Model.Pred} (keys : NameKeysOK s.env) (rows : RepRows s k g)
+    {en : nbe.Engine} {P : Model.Pred} (keys : NameKeysOK s.env) (rows : QuerySafeRows s k g)
     (envEq : en.env = s.env)
     (hc : PhysWorldCoupled (engineWorld en) (queryGen s keys) (queryDecodeName s) (Model.logical k.entries))
     (pred : P.rows = Model.logical k.entries) (inv : Model.Inv k) :
@@ -2520,7 +2537,7 @@ private theorem queryBools {s : parse.Input} {k : Model.K} {g : RepGhost}
   have witness {b ff tt : U32} (run : native.boolean en.env en.known = .ok (some (b, ff, tt))) :
       `Bool ∈ P.rows.map (·.name) ∧ queryDecodeName s b = some `Bool ∧
         en.known.bool_false = some ff ∧ en.known.bool_true = some tt := by
-    obtain ⟨eqF, eqT, d, np, nf, get, kind⟩ := queryBooleanSlots (queryDeclsMapAgree table) run
+    obtain ⟨eqF, eqT, d, np, nf, get, kind⟩ := queryBooleanSlots (declsMapAgree_of_envRows table) run
     have read : (engineWorld en).decl tt = some (declInfo d) := by
       rw [engineWorld_decl_rows table, (env_get_rows table _ _).mp get]
       rfl
@@ -2570,7 +2587,7 @@ private theorem queryBools {s : parse.Input} {k : Model.K} {g : RepGhost}
 
 private theorem queryConeNative {s : parse.Input} {k : Model.K} {g : RepGhost}
     {en : nbe.Engine} {P : Model.Pred}
-    (keys : NameKeysOK s.env) (rows : RepRows s k g) (envEq : en.env = s.env)
+    (keys : NameKeysOK s.env) (rows : QuerySafeRows s k g) (envEq : en.env = s.env)
     (ctx : en.context = synthetic.Context.LIVE) (known : nbe.Known.new en.env en.context = .ok en.known)
     (store : StoreOK en.t.u.levels en.t.scope) (levels : LevelArenaWF en.t.u.levels) (inst : InstOK en.t)
     (envOK : EnvOK en.t en.env en.context g.rows) (closed : DeclsClosed en.t en.env)
@@ -2588,7 +2605,7 @@ private theorem queryConeNative {s : parse.Input} {k : Model.K} {g : RepGhost}
   have keepSafe : ∀ n d, W.decl n = some d → d.Safe → keepOfCone C (queryDecodeName s) n = true :=
     fun _ _ h safe => keepOfCone_eq_true_iff.mpr (querySafeRowInCone rows envEq h safe)
   have noNative := queryAgreementNoNative hc pred (Model.rowRefsClosed_of_pred P pred inv.rows) keepSafe
-  rw [← queryNatFreeEq envOK.table envOK.namesWF] at noNative
+  rw [← queryNatFreeEq envOK.table] at noNative
   have agrees : WorldAgreesC world gen (fun _ => True) (withTerms N en.t) :=
     queryAgreeWithCells (L := L) (nodes := termCell en.t.scope) (src := arenaCell en.t.u.levels) noNative
       (fun e => (nodesOfWorld_u32 W e).symm)
@@ -2608,7 +2625,7 @@ private theorem queryConeNative {s : parse.Input} {k : Model.K} {g : RepGhost}
     rw [ctx]
     exact knownResolutions_of_live_known (inp := { s with env := en.env }) liveKnown
   have vf : VerifyPhysOK en.t en.env en.context en.known :=
-    ⟨store, levels, inst, ⟨g.rows, envOK⟩, kres, closed, queryDeclsMapAgree envOK.table⟩
+    ⟨store, levels, inst, ⟨g.rows, envOK⟩, envEq ▸ keys.tables.2.1.base, kres, closed, declsMapAgree_of_envRows envOK.table⟩
   rintro ⟨witness, op, cls, opRead, auth⟩
   obtain ⟨z, resolve⟩ := auth.2.natZero
   have zKnown : en.known.nat_zero = some z :=
@@ -2635,7 +2652,7 @@ private theorem queryConeNative {s : parse.Input} {k : Model.K} {g : RepGhost}
       rfl
     have readN : world.decl n = some (declInfo d) := by
       dsimp only [world]
-      rw [queryNatFreeEq envOK.table envOK.namesWF]
+      rw [queryNatFreeEq envOK.table]
       exact readW
     obtain ⟨coord, nd, ty, u, coordRead, rd, proj, typed, head, rest⟩ := agrees.declSound n _ occ readN res
     have eq : rc = coord := Option.some.inj (co.symm.trans coordRead)
@@ -2647,7 +2664,7 @@ private theorem queryConeNative {s : parse.Input} {k : Model.K} {g : RepGhost}
       rw [Layered.Check.maskWorld_false]
       have hEng := Layered.Check.worldSubClosed_engine envOK
       have hEq : world = { engineWorld en with authorized := fun _ => False } :=
-        queryNatFreeEq envOK.table envOK.namesWF
+        queryNatFreeEq envOK.table
       exact {
         node_eq := rfl
         srcLevel_eq := rfl
@@ -2668,7 +2685,11 @@ private theorem queryConeNative {s : parse.Input} {k : Model.K} {g : RepGhost}
           rw [hEq] at hdm ⊢
           exact hEng.decl_rec_clean m dm np ni nm nmin rules k ind rl hdm hkd hmem }
     refine ⟨hOp, hden, nativeMatch_verifiedClosed (S_drop := fun _ => false) (L := N) (P := Pe) (Bl := Bl)
-      auth.2 vf known rfl rfl rfl hsubW (Layered.Check.knownClean_none _) rfl
+      auth.2 vf known (fun sp hsp m₁ m₂ hden hres => by
+        rw [envEq] at hden
+        exact hc.decodeInj m₁ m₂ sp (queryDecodeName_of hden)
+          (hc.spellingsDecode sp (Layered.Session.strLit_fixed sp hsp) m₂ hres))
+      rfl rfl rfl hsubW (Layered.Check.knownClean_none _) rfl
       (by rw [Layered.Check.maskWorld_false]; exact agrees)
       (spell n op opRead auth.2)
       (by rw [Layered.Check.maskWorld_false]; exact .ofKey trivial) ?_ atHead ?_ ?_⟩
@@ -2694,7 +2715,6 @@ private theorem queryStringOfStr {bytes : Str} {text : String}
   simp only [StdModel.stringOfStr, ba, utf]
 
 private theorem querySpellingTwoStrings {ev : env.Environment} {n : U32} {label : String}
-    (wf : ArenaWF ev.name_keys)
     (denotes : NameKeyDenotes (arenaCell ev.name_keys) n (.str (.str .anonymous "Nat") label))
     :
     native.spelling ev n = .ok ("Nat." ++ label) := by
@@ -2706,9 +2726,9 @@ private theorem querySpellingTwoStrings {ev : env.Environment} {n : U32} {label 
       rename_i rootId natPart
       cases root with
       | root rootCell =>
-        have readOuter := Terms.arena_index_of_cell wf (i := UScalar.cast .Usize n) (by rwa [cast_usize_val])
-        have readInner := Terms.arena_index_of_cell wf (i := UScalar.cast .Usize middle) (by rwa [cast_usize_val])
-        have readRoot := Terms.arena_index_of_cell wf (i := UScalar.cast .Usize rootId) (by rwa [cast_usize_val])
+        have readOuter := Terms.arena_index_of_cell (i := UScalar.cast .Usize n) (by rwa [cast_usize_val])
+        have readInner := Terms.arena_index_of_cell (i := UScalar.cast .Usize middle) (by rwa [cast_usize_val])
+        have readRoot := Terms.arena_index_of_cell (i := UScalar.cast .Usize rootId) (by rwa [cast_usize_val])
         have fp : alloc.string.String.Insts.CoreConvertFromShared0Str.from piece = .ok label :=
           queryStringOfStr bytes
         have fn : alloc.string.String.Insts.CoreConvertFromShared0Str.from natPart = .ok "Nat" :=
@@ -2741,7 +2761,7 @@ private theorem querySpellingTwoStrings {ev : env.Environment} {n : U32} {label 
           rw [native.spelling_loop0]
           simp only [lift, bind_ok, readRoot]
         unfold native.spelling env.Environment.impl.name_keys
-        simp only [bind_ok, alloc.sync.Arc.deref, readKeys, Aeneas.Std.uncurry_apply_pair]
+        simp only [bind_ok, readKeys, Aeneas.Std.uncurry_apply_pair]
         have len : alloc.vec.Vec.len parts2 = 2#usize := by
           apply UScalar.eq_of_val_eq
           rfl
@@ -2771,7 +2791,7 @@ private theorem querySpellingTwoStrings {ev : env.Environment} {n : U32} {label 
             simp only [bv, toStr_ascii (s := "Nat") (lit_fits _ (by decide)) (by simp),
               toStr_ascii (s := "_private") (lit_fits _ (by decide)) (by simp)] at bytes
             cases bytes
-          simp [Str.Insts.CoreCmpPartialEqStr.eq, different]
+          simp [different]
         simp only [len, gt2, ↓reduceIte, lift, bind_ok, one, read1, Aeneas.Std.uncurry_apply_pair,
           Bool.false_eq_true, noPrivate, alloc.string.String.new]
         rw [native.spelling_loop2]
@@ -2783,9 +2803,8 @@ private theorem querySpellingTwoStrings {ev : env.Environment} {n : U32} {label 
         simp only [gt1, ↓reduceIte, lift, bind_ok, zero, read0, Aeneas.Std.uncurry_apply_pair,
           alloc.string.String.Insts.CoreOpsDerefDerefStr.deref, strOfString_stringOfStr (queryStringOfStr bytes),
           alloc.string.String.push_str, queryStringOfStr bytes, ngt0]
-        change native.spelling_loop2 parts2 0#usize ("Nat." ++ label) = _
         rw [native.spelling_loop2]
-        simp [ngt0]
+        simp
 
 private def queryOpSuffix : native.Op → String
   | .Add => "add"
@@ -2815,11 +2834,22 @@ private theorem queryOpPrefix {s : Slice U8}
     aesop
   | [] | [_] | [_, _] | [_, _, _] => simp at run
 
+private theorem queryOpPrinted (op : native.Op) : (toStr ("Nat." ++ queryOpSuffix op)).val =
+    [78#u8, 97#u8, 116#u8, 46#u8] ++ (toStr (queryOpSuffix op)).val := by
+  have short : (queryOpSuffix op).length ≤ 990 := by cases op <;> decide
+  have full : ("Nat." ++ queryOpSuffix op).length ≤ 1000 := by
+    rw [String.length_append]
+    change 4 + (queryOpSuffix op).length ≤ 1000
+    omega
+  rw [toStr_eq _ (lit_fits _ full), toStr_eq _ (lit_fits _ (by omega))]
+  simp only [toStrOfLe, Slice.from_val, String.toByteArray_append, byteArray_toList,
+    ByteArray.toList_data_append, List.map_append]
+  rfl
+
 private theorem queryOpRecognize {text : Str} {op : native.Op} (call : native.Op.of text = .ok (some op)) :
     text = toStr ("Nat." ++ queryOpSuffix op) := by
   unfold native.Op.of at call
   peel call as ⟨bytes, getBytes⟩
-  try simp only [lift, bind_ok] at call
   peel call as ⟨started, starts⟩
   by_cases pre : started = true
   · rw [ite_eq_left pre] at call
@@ -2845,11 +2875,6 @@ private theorem queryOpRecognize {text : Str} {op : native.Op} (call : native.Op
       · cases Result.ok_injective slice
         simp [Slice.len, Slice.from_val]
       · simp at slice
-    have printed (op : native.Op) : (toStr ("Nat." ++ queryOpSuffix op)).val =
-        [78#u8, 97#u8, 116#u8, 46#u8] ++ (toStr (queryOpSuffix op)).val := by
-      apply List.map_injective_iff.mpr (fun (a b : U8) h => UScalar.eq_of_val_eq h)
-      cases op <;> simp only [queryOpSuffix] <;> rw [List.map_append] <;>
-        rw [toStr_ascii (lit_fits _ (by decide)) (by simp), toStr_ascii (lit_fits _ (by decide)) (by simp)] <;> rfl
     simp only [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok] at call
     have finish {found : native.Op} (ret : Result.ok (some found) = Result.ok (some op))
         (eq : tail = toStr (queryOpSuffix found)) : text = toStr ("Nat." ++ queryOpSuffix op) := by
@@ -2858,7 +2883,7 @@ private theorem queryOpRecognize {text : Str} {op : native.Op} (call : native.Op
       have orig := List.take_append_drop 4 text.val
       rw [← bytesEq] at orig dropBytes
       rw [take, ← dropBytes, eq] at orig
-      exact (congrArg Slice.val bytesEq).symm.trans (orig.symm.trans (printed _).symm)
+      exact (congrArg Slice.val bytesEq).symm.trans (orig.symm.trans (queryOpPrinted _).symm)
     by_cases same : tail = toStr "add"
     · exact finish (found := .Add) (by simpa only [same, decide_true, ↓reduceIte] using call) same
     simp only [same, decide_false, Bool.false_eq_true, ↓reduceIte] at call
@@ -2932,12 +2957,21 @@ private theorem engineWorld_natOp_to_opOfSpelling {en : nbe.Engine} (keys : Name
       cases op <;> simp only [queryOpSuffix, bv] <;>
         rw [toStr_ascii (lit_fits _ (by decide)) (by simp)] <;> rfl
     have den := display_denotes keys.tables plain (by simp) nameAt bytes
-    exact ⟨_, querySpellingTwoStrings keys.tables.2.1 den, txt ▸ readOp⟩
+    exact ⟨_, querySpellingTwoStrings den, txt ▸ readOp⟩
   · cases read
+
+/-- Reserved safety at the world read off a pass's terms. -/
+theorem _root_.Layered.Check.QueryState.nat {rows : U32 → Option env.Decl} {ev : env.Environment} {kn : nbe.Known}
+    {t : term.Terms} {s : nbe.Store} (st : QueryState rows ev kn t s)
+    (hK : nbe.Known.new ev synthetic.Context.LIVE = Result.ok kn) :
+    ∀ m, (staticWorld t ev synthetic.Context.LIVE kn).authorized m →
+      Layered.Nbe.Physical.NatReservedOK (staticWorld t ev synthetic.Context.LIVE kn) := by
+  intro m auth
+  exact auth.2.natReservedOK st.env (knownOK_live hK)
 
 private theorem queryPassNative {s : parse.Input} {k : Model.K} {g : RepGhost}
     {en : nbe.Engine} {P : Model.Pred} {kn : nbe.Known} {t : term.Terms} {st : nbe.Store}
-    (keys : NameKeysOK s.env) (rows : RepRows s k g)
+    (keys : NameKeysOK s.env) (rows : QuerySafeRows s k g)
     (envEq : en.env = s.env) (ctx : en.context = synthetic.Context.LIVE) (knownEq : en.known = kn)
     (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
     (state : QueryState g.rows s.env kn t st) (nodes : TermArenasExtend t.scope en.t.scope)
@@ -2953,349 +2987,373 @@ private theorem queryPassNative {s : parse.Input} {k : Model.K} {g : RepGhost}
   exact queryConeNative keys rows envEq ctx known store levels inst envOK closed coupled pred inv
     (fun _ _ read _ => engineWorld_natOp_to_opOfSpelling nameKeys read)
 
-/-- Per-arm soundness of `parse.query.answer` on `.Whnf e`: `open` + `Checker.reduce` + `bind`
-establishes `Model.Answers k.entries (.whnf ps eTm n) (.term ansTm)`. Proof route: `Check.whnf_under_sound`
-(`Check/QueryRead`) in the world `HostBridge.query_worldAgreesC_of_pred` gives. -/
-theorem query_answer_whnf_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+/-- Zero-binder `whnf` model soundness from `Check.whnf_zero_of_reduce` semantics. -/
+theorem query_answer_whnf_zero_of_sem {s : parse.Input} {k : Model.K} {g : RepGhost}
     {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
-    {ck ck' : check.Checker} {e ansE : U32} {n : Usize}
+    {ck' : check.Checker} {e ansE : U32} {n : Usize}
     {ps : List Model.Name} {eTm ansTm : Model.Term}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hquiesc : s.jobs.val = [])
+    (keys : NameKeysOK s.env) (store0 : StoreOK s.t.u.levels s.t.scope) (rows : QuerySafeRows s k g)
+    (hinv : Model.Inv k)
     (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
     (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
     (hstate : QueryState g.rows s.env kn t st)
     (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels) (hdenE : DenotesTerm s e eTm)
-    (hnoFree : scope_backend.Storage.has_free_at s.t.scope e = .ok false)
-    (hlit : HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e → s.string_package = true)
-    (hpass : QueryPass s.env params (.Whnf e) n t st ck (.Ok (.Term ansE)) ck' none)
+    (hn : n.val = 0)
+    (hsem : ck'.en.env = s.env ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
+      TermArenasExtend t.scope ck'.en.t.scope ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
+      StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t ∧
+      ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
+        WorldAgreesC (engineWorld ck'.en) (queryGen s keys) (fun c => CTermNames (engineWorld ck'.en).node e c ∨
+          CCtxNames (engineWorld ck'.en).node Δfin c) L →
+        L.ps = params.val → L.unsafe_ = false →
+        ∀ (e₀ T : Expr L.ζ L.ps.length 0),
+          ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) e e₀ →
+          ExprProjTeleOK L.E L.B L.nodes e e₀ → (L.E[.nil] ⊢ e₀ : T) →
+          ∃ w' : Expr L.ζ L.ps.length 0,
+            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) ansE w' ∧
+            ExprProjTeleOK L.E L.B L.nodes ansE w' ∧ (L.E[.nil] ⊢ w' : T) ∧ (L.E[.nil] ⊢ e₀ ≡ w' : T) ∧
+            ∀ w₂, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) ansE w₂ →
+              L.E[.nil] ⊢ w' ≡ w₂ : T)
     (hdenAns : DenotesTerm { s with t := ck'.en.t } ansE ansTm) :
     Model.Answers k.entries (.whnf ps eTm n.val) (.term ansTm) := by
-  let keys := hrep.2.2.1.core.keys
-  let rows := hrep.2.2.2.1
   let ndH := queryParamHandlesNodup hps hnd
   have aligned : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) params.val ps :=
     hps.imp (fun _ _ h => queryDecodeName_of h)
   let eq := aligned.length_eq
-  obtain ⟨G, storeInv⟩ := hstate.inv
-  have bound := queryOperandBound hstate.store hext.1 hdenE
-  have nat := hstate.nat authorizedNatReserved ck.en hkn
-  by_cases hn : n.val = 0
-  · rw [hn]
-    unfold Model.Answers
-    intro P pred
-    refine ⟨hnd, ?_⟩
-    simp only [Model.Query.params, Model.Query.n, Model.Query.arg1, Model.peelBinders]
-    intro bs body peel m Ξ readTele wf
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj peel)
-    cases Ξ
-    intro x T read ty
-    obtain ⟨_, sem⟩ := whnf_zero_pass_sound nativeAuthorizedFrame hn hpass
-      (g := queryGen s keys) (rows := g.rows) (kn := kn)
-    obtain ⟨envEq, ctx, known, nodes, levels, store, levelWF, inst, Δ, sound⟩ :=
-      sem G hstate.store hstate.levels hstate.inst hstate.env hkn nat storeInv bound
-    obtain ⟨grow, envOK, coupled⟩ := queryPassCoupled hrep hkn hstate hext envEq ctx known store nodes levels pred
-    let L := predLogicalWorld P .id (engineWorld ck'.en) (queryGen s keys) (queryDecodeName s)
-      (Model.logical k.entries) coupled.decodeInj params.val ndH false false
-    have agrees : Layered.Nbe.WorldAgreesC (engineWorld ck'.en) (queryGen s keys) (fun _ => True) L :=
-      queryAgree rows envEq coupled pred hinv
-        (queryPassNative keys rows envEq ctx known hkn hstate nodes store levelWF inst envOK coupled pred hinv)
-    have tree := queryTermTree (en := ck'.en) rfl (hdenE.mono grow)
-    have den := queryReadWithProj (ndH := ndH) keys rows envEq coupled pred hinv aligned tree
-      (Ξ := .nil) (x := eq.symm ▸ x) (by rwa [tele_nil_cast, expr_cast_cancel eq])
-    have tyH := queryTypingCast eq.symm ty
-    rw [tele_nil_cast, querySubstNil] at tyH
-    obtain ⟨w, dw, pw, wt, converts, unique⟩ := sound L (agrees.of_sub (fun _ _ => trivial)) rfl rfl
-      (eq.symm ▸ x) (eq.symm ▸ T) den.1 den.2 tyH
-    dsimp only [L, predLogicalWorld] at w wt converts unique
-    have treeW := queryTermTree (en := ck'.en) rfl hdenAns
-    have wt' : TypedRead P.E .all L.B L.nodes L.srcLevels params.val ndH .nil (fun _ => none) ansE w (eq.symm ▸ T) := by
-      refine ⟨dw, ?_, fun y readY => ?_⟩
-      · simpa only [querySubstNil, LocalTele.toCtx] using wt
-      · simpa only [querySubstNil, LocalTele.toCtx] using unique y readY
-    have readW := queryTypedToModel (nd := hnd) keys rows envEq coupled pred hinv aligned treeW wt'
-    rw [tele_nil_cast, expr_cast_cancel eq T] at readW
-    have c0 : P.E[(.nil : Ctx P.ζ params.val.length 0 0)] ⊢
-        (eq.symm ▸ x : Expr P.ζ params.val.length 0).subst LocalTele.nil.letSubst ≡
-        w.subst LocalTele.nil.letSubst : (eq.symm ▸ T) := by
-      simpa only [querySubstNil] using converts
-    have convert := queryDefeqCast eq (Ξ := .nil) c0
-    rw [tele_nil_cast, expr_cast_cancel eq x, expr_cast_cancel eq T] at convert
-    exact ⟨List.nil, ansTm, eq ▸ w, rfl, .nil, readW, convert⟩
-  · unfold Model.Answers
-    intro P pred
-    refine ⟨hnd, ?_⟩
-    intro bs body peel m Ξ readTele wf x T read ty
-    dsimp only [Model.Query.params, Model.Query.n, Model.Query.arg1] at peel Ξ x T read ty ⊢
-    obtain ⟨ck1, ck2, ls, rs, r, w0, openRun, bodies, reduceRun, bindRun, sem⟩ :=
-      whnf_pass_sound nativeAuthorizedFrame (Nat.pos_of_ne_zero hn) hpass
-        (g := queryGen s keys) (rows := g.rows) (kn := kn)
-    obtain ⟨envEq, ctx, known, nodes, levels, store, levelWF, inst, Δ, sound⟩ :=
-      sem G hstate.store hstate.levels hstate.inst hstate.env hkn nat storeInv bound
-    obtain ⟨grow, envOK, coupled⟩ := queryPassCoupled hrep hkn hstate hext envEq ctx known store nodes levels pred
-    let L := predLogicalWorld P .id (engineWorld ck'.en) (queryGen s keys) (queryDecodeName s)
-      (Model.logical k.entries) coupled.decodeInj params.val ndH false false
-    have agrees : Layered.Nbe.WorldAgreesC (engineWorld ck'.en) (queryGen s keys) (fun _ => True) L :=
-      queryAgree rows envEq coupled pred hinv
-        (queryPassNative keys rows envEq ctx known hkn hstate nodes store levelWF inst envOK coupled pred hinv)
-    have tree := queryTermTree (en := ck'.en) rfl (hdenE.mono grow)
-    obtain ⟨rawBs, rawBody, rawPeel, binderTrees, bodyTree⟩ := queryPeelBinders n.val tree peel
-    let ΞH : LocalTele P.ζ params.val.length n.val m := eq.symm ▸ Ξ
-    have tele : PeelTeleReads L rawBs ΞH :=
-      queryPeelToDAG keys rows envEq coupled pred hinv aligned readTele binderTrees
-    have wfH : LocalTeleWF P.E ΞH := queryTeleWF eq.symm wf
-    have eH := queryReadWithProj (ndH := ndH) (nd := hnd) keys rows envEq coupled pred hinv aligned bodyTree
-      (Ξ := ΞH) (x := eq.symm ▸ x) (by rwa [queryTeleCastCancel eq, expr_cast_cancel eq])
-    obtain ⟨ds, w, wH, peelW, domains, typed, proj, conv⟩ := sound L (agrees.of_sub (fun _ _ => trivial))
-      rfl rfl rawBs rawBody rawPeel m ΞH tele wfH (eq.symm ▸ x) (eq.symm ▸ T) eH.1 eH.2 (queryTypingCast eq.symm ty)
-    have treeW := queryTermTree (en := ck'.en) rfl hdenAns
-    obtain ⟨domainsTm, wTm, peelModel, domainTrees, wTree⟩ := queryPeelResult true n.val treeW peelW
-    let A := { captureArenas { s with t := ck'.en.t } with nodes := L.nodes, levels := L.srcLevels }
-    have modelDomains := queryReturnedDomainsToModel (nd := hnd) keys rows envEq coupled pred hinv aligned
-      (A := A) rfl rfl (domains A rfl rfl) domainTrees
-    have readW := queryTypedToModel (nd := hnd) keys rows envEq coupled pred hinv aligned wTree typed
-    have converted := queryDefeqCast eq conv
-    rw [queryTeleCastCancel eq] at modelDomains
-    dsimp only [L, predLogicalWorld, ΞH] at readW converted
-    rw [queryTeleCastCancel eq, expr_cast_cancel eq T] at readW
-    rw [queryTeleCastCancel eq, expr_cast_cancel eq x, expr_cast_cancel eq T] at converted
-    exact ⟨domainsTm, wTm, eq ▸ wH, peelModel, modelDomains, readW, converted⟩
+  rw [hn]
+  unfold Model.Answers
+  intro P pred
+  refine ⟨hnd, ?_⟩
+  simp only [Model.Query.params, Model.Query.n, Model.Query.arg1, Model.peelBinders]
+  intro bs body peel m Ξ readTele wf
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj peel)
+  cases Ξ
+  intro x T read ty
+  obtain ⟨envEq, ctx, known, nodes, levels, store, levelWF, inst, Δ, sound⟩ := hsem
+  obtain ⟨grow, envOK, coupled⟩ := queryPassCoupled_of_rows keys store0 rows hkn hstate hext envEq ctx known store nodes levels pred
+  let L := predLogicalWorld P .id (engineWorld ck'.en) (queryGen s keys) (queryDecodeName s)
+    (Model.logical k.entries) coupled.decodeInj params.val ndH false false
+  have agrees : Layered.Nbe.WorldAgreesC (engineWorld ck'.en) (queryGen s keys) (fun _ => True) L :=
+    queryAgree rows envEq coupled pred hinv
+      (queryPassNative keys rows envEq ctx known hkn hstate nodes store levelWF inst envOK coupled pred hinv)
+  have tree := queryTermTree (en := ck'.en) rfl (hdenE.mono grow)
+  have den := queryReadWithProj (ndH := ndH) keys rows envEq coupled pred hinv aligned tree
+    (Ξ := .nil) (x := eq.symm ▸ x) (by rwa [tele_nil_cast, expr_cast_cancel eq])
+  have tyH := queryTypingCast eq.symm ty
+  rw [tele_nil_cast, querySubstNil] at tyH
+  obtain ⟨w, dw, pw, wt, converts, unique⟩ := sound L (agrees.of_sub (fun _ _ => trivial)) rfl rfl
+    (eq.symm ▸ x) (eq.symm ▸ T) den.1 den.2 tyH
+  dsimp only [L, predLogicalWorld] at w wt converts unique
+  have treeW := queryTermTree (en := ck'.en) rfl hdenAns
+  have wt' : TypedRead P.E .all L.B L.nodes L.srcLevels params.val ndH .nil (fun _ => none) ansE w (eq.symm ▸ T) := by
+    refine ⟨dw, ?_, fun y readY => ?_⟩
+    · simpa only [querySubstNil, LocalTele.toCtx] using wt
+    · simpa only [querySubstNil, LocalTele.toCtx] using unique y readY
+  have readW := queryTypedToModel (nd := hnd) keys rows envEq coupled pred hinv aligned treeW wt'
+  rw [tele_nil_cast, expr_cast_cancel eq T] at readW
+  have c0 : P.E[(.nil : Ctx P.ζ params.val.length 0 0)] ⊢
+      (eq.symm ▸ x : Expr P.ζ params.val.length 0).subst LocalTele.nil.letSubst ≡
+      w.subst LocalTele.nil.letSubst : (eq.symm ▸ T) := by
+    simpa only [querySubstNil] using converts
+  have convert := queryDefeqCast eq (Ξ := .nil) c0
+  rw [tele_nil_cast, expr_cast_cancel eq x, expr_cast_cancel eq T] at convert
+  exact ⟨List.nil, ansTm, eq ▸ w, rfl, .nil, readW, convert⟩
 
-/-- Per-arm soundness of `parse.query.answer` on `.Infer e`: given the public query's original-operand
-no-free check and string-literal admission guard, `open` + `Checker.infer` + `bind` establishes
-`Model.Answers k.entries (.infer ps eTm n) (.term ansTm)`. Proof route: `Check.infer_under_sound`
-(`Check/QueryRead`) in the world `HostBridge.query_worldAgreesC_of_pred` gives. -/
-theorem query_answer_infer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+/-- Positive-binder `whnf` model soundness from `Check.whnf_pos_of_reduce` semantics. -/
+theorem query_answer_whnf_pos_of_sem {s : parse.Input} {k : Model.K} {g : RepGhost}
     {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
-    {ck ck' : check.Checker} {e ansE : U32} {n : Usize}
+    {ck' : check.Checker} {e r ansE : U32} {n : Usize}
     {ps : List Model.Name} {eTm ansTm : Model.Term}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hquiesc : s.jobs.val = [])
+    (keys : NameKeysOK s.env) (store0 : StoreOK s.t.u.levels s.t.scope) (rows : QuerySafeRows s k g)
+    (hinv : Model.Inv k)
+    (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
+    (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
+    (hstate : QueryState g.rows s.env kn t st)
+    (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels) (hdenE : DenotesTerm s e eTm)
+    (hsem : ck'.en.env = s.env ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
+      TermArenasExtend t.scope ck'.en.t.scope ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
+      StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t ∧
+      ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
+        WorldAgreesC (engineWorld ck'.en) (queryGen s keys) (fun c => (CTermNames (engineWorld ck'.en).node r c ∨
+          CCtxNames (engineWorld ck'.en).node Δfin c) ∨
+          ∃ z ∈ ck'.en.locals.val, CTermNames (engineWorld ck'.en).node z.1 c) L →
+        L.ps = params.val → L.unsafe_ = false →
+        ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
+          peelWrittenBinders L.nodes n.val e = some (bs₁, body₁) →
+        ∀ (m : Nat) (Ξ : LocalTele L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalTeleWF L.E Ξ →
+        ∀ (e₁ : Expr L.ζ L.ps.length n.val) (T : Expr L.ζ L.ps.length m),
+          ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₁ e₁ →
+          ExprProjTeleOK L.E L.B L.nodes body₁ e₁ → (L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) →
+          ∃ (lamDoms : List U32) (resBody : U32) (w' : Expr L.ζ L.ps.length n.val),
+            peelWrittenLams L.nodes n.val ansE = some (lamDoms, resBody) ∧
+            (∀ A : CapturedArenas, A.nodes = L.nodes → A.levels = L.srcLevels →
+              ReturnedDomainsMatch L.E L.B A L.ps L.hnodup Ξ lamDoms) ∧
+            TypedRead L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) resBody w' T ∧
+            ExprProjTeleOK L.E L.B L.nodes resBody w' ∧
+            (L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ w'.subst Ξ.letSubst : T))
+    (hdenAns : DenotesTerm { s with t := ck'.en.t } ansE ansTm) :
+    Model.Answers k.entries (.whnf ps eTm n.val) (.term ansTm) := by
+  let ndH := queryParamHandlesNodup hps hnd
+  have aligned : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) params.val ps :=
+    hps.imp (fun _ _ h => queryDecodeName_of h)
+  let eq := aligned.length_eq
+  unfold Model.Answers
+  intro P pred
+  refine ⟨hnd, ?_⟩
+  intro bs body peel m Ξ readTele wf x T read ty
+  dsimp only [Model.Query.params, Model.Query.n, Model.Query.arg1] at peel Ξ x T read ty ⊢
+  obtain ⟨envEq, ctx, known, nodes, levels, store, levelWF, inst, Δ, sound⟩ := hsem
+  obtain ⟨grow, envOK, coupled⟩ := queryPassCoupled_of_rows keys store0 rows hkn hstate hext envEq ctx known store nodes levels pred
+  let L := predLogicalWorld P .id (engineWorld ck'.en) (queryGen s keys) (queryDecodeName s)
+    (Model.logical k.entries) coupled.decodeInj params.val ndH false false
+  have agrees : Layered.Nbe.WorldAgreesC (engineWorld ck'.en) (queryGen s keys) (fun _ => True) L :=
+    queryAgree rows envEq coupled pred hinv
+      (queryPassNative keys rows envEq ctx known hkn hstate nodes store levelWF inst envOK coupled pred hinv)
+  have tree := queryTermTree (en := ck'.en) rfl (hdenE.mono grow)
+  obtain ⟨rawBs, rawBody, rawPeel, binderTrees, bodyTree⟩ := queryPeelBinders n.val tree peel
+  let ΞH : LocalTele P.ζ params.val.length n.val m := eq.symm ▸ Ξ
+  have tele : PeelTeleReads L rawBs ΞH :=
+    queryPeelToDAG keys rows envEq coupled pred hinv aligned readTele binderTrees
+  have wfH : LocalTeleWF P.E ΞH := queryTeleWF eq.symm wf
+  have eH := queryReadWithProj (ndH := ndH) (nd := hnd) keys rows envEq coupled pred hinv aligned bodyTree
+    (Ξ := ΞH) (x := eq.symm ▸ x) (by rwa [queryTeleCastCancel eq, expr_cast_cancel eq])
+  obtain ⟨ds, w, wH, peelW, domains, typed, proj, conv⟩ := sound L (agrees.of_sub (fun _ _ => trivial))
+    rfl rfl rawBs rawBody rawPeel m ΞH tele wfH (eq.symm ▸ x) (eq.symm ▸ T) eH.1 eH.2 (queryTypingCast eq.symm ty)
+  have treeW := queryTermTree (en := ck'.en) rfl hdenAns
+  obtain ⟨domainsTm, wTm, peelModel, domainTrees, wTree⟩ := queryPeelResult true n.val treeW peelW
+  let A := { captureArenas { s with t := ck'.en.t } with nodes := L.nodes, levels := L.srcLevels }
+  have modelDomains := queryReturnedDomainsToModel (nd := hnd) keys rows envEq coupled pred hinv aligned
+    (A := A) rfl rfl (domains A rfl rfl) domainTrees
+  have readW := queryTypedToModel (nd := hnd) keys rows envEq coupled pred hinv aligned wTree typed
+  have converted := queryDefeqCast eq conv
+  rw [queryTeleCastCancel eq] at modelDomains
+  dsimp only [L, predLogicalWorld, ΞH] at readW converted
+  rw [queryTeleCastCancel eq, expr_cast_cancel eq T] at readW
+  rw [queryTeleCastCancel eq, expr_cast_cancel eq x, expr_cast_cancel eq T] at converted
+  exact ⟨domainsTm, wTm, eq ▸ wH, peelModel, modelDomains, readW, converted⟩
+
+/-- Zero-binder `infer` model soundness from `Check.infer_zero_of_infer` semantics. -/
+theorem query_answer_infer_zero_of_sem {s : parse.Input} {k : Model.K} {g : RepGhost}
+    {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
+    {ck' : check.Checker} {e ansE : U32} {n : Usize}
+    {ps : List Model.Name} {eTm ansTm : Model.Term}
+    (keys : NameKeysOK s.env) (store0 : StoreOK s.t.u.levels s.t.scope) (rows : QuerySafeRows s k g)
+    (hinv : Model.Inv k)
+    (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
+    (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
+    (hstate : QueryState g.rows s.env kn t st)
+    (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels) (hdenE : DenotesTerm s e eTm)
+    (hn : n.val = 0)
+    (hsem : ck'.en.env = s.env ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
+      TermArenasExtend t.scope ck'.en.t.scope ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
+      StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t ∧
+      ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
+        WorldAgreesC (engineWorld ck'.en) (queryGen s keys) (fun c => CTermNames (engineWorld ck'.en).node e c ∨
+          CCtxNames (engineWorld ck'.en).node Δfin c) L →
+        L.ps = params.val → L.unsafe_ = false →
+        ∃ (e₀ T : Expr L.ζ L.ps.length 0) (u : Level L.ps.length),
+          ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) e e₀ ∧
+          ExprProjTeleOK L.E L.B L.nodes e e₀ ∧
+          ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) ansE T ∧
+          ExprProjTeleOK L.E L.B L.nodes ansE T ∧
+          (L.E[.nil] ⊢ e₀ : T) ∧ (L.E[.nil] ⊢ T : .sort u) ∧
+          (∀ e₂, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) e e₂ →
+            L.E[.nil] ⊢ e₀ ≡ e₂ : T) ∧
+          ∀ T₂, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) ansE T₂ →
+            L.E[.nil] ⊢ T ≡ T₂ : .sort u)
+    (hdenAns : DenotesTerm { s with t := ck'.en.t } ansE ansTm) :
+    Model.Answers k.entries (.infer ps eTm n.val) (.term ansTm) := by
+  let ndH := queryParamHandlesNodup hps hnd
+  have aligned : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) params.val ps :=
+    hps.imp (fun _ _ h => queryDecodeName_of h)
+  let eq := aligned.length_eq
+  rw [hn]
+  unfold Model.Answers
+  intro P pred
+  refine ⟨hnd, ?_⟩
+  simp only [Model.Query.params, Model.Query.n, Model.Query.arg1, Model.peelBinders]
+  intro bs body peel m Ξ readTele wf
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj peel)
+  cases Ξ
+  obtain ⟨envEq, ctx, known, nodes, levels, store, levelWF, inst, Δ, sound⟩ := hsem
+  obtain ⟨grow, envOK, coupled⟩ := queryPassCoupled_of_rows keys store0 rows hkn hstate hext envEq ctx known store nodes levels pred
+  let L := predLogicalWorld P .id (engineWorld ck'.en) (queryGen s keys) (queryDecodeName s)
+    (Model.logical k.entries) coupled.decodeInj params.val ndH false false
+  have agrees : Layered.Nbe.WorldAgreesC (engineWorld ck'.en) (queryGen s keys) (fun _ => True) L :=
+    queryAgree rows envEq coupled pred hinv
+      (queryPassNative keys rows envEq ctx known hkn hstate nodes store levelWF inst envOK coupled pred hinv)
+  obtain ⟨x, T, u, dx, px, dt, pt, tx, tT, ux, uT⟩ := sound L (agrees.of_sub (fun _ _ => trivial)) rfl rfl
+  dsimp only [L, predLogicalWorld] at x T u
+  have tree := queryTermTree (en := ck'.en) rfl (hdenE.mono grow)
+  have treeT := queryTermTree (en := ck'.en) rfl hdenAns
+  have typedX : TypedRead P.E .all L.B L.nodes L.srcLevels params.val ndH .nil (fun _ => none) e x T := by
+    refine ⟨dx, ?_, fun y readY => ?_⟩
+    · rw [querySubstNil]; exact tx
+    · rw [querySubstNil, querySubstNil]; exact ux y readY
+  have typedT : TypedRead P.E .all L.B L.nodes L.srcLevels params.val ndH .nil (fun _ => none) ansE T (.sort u) := by
+    refine ⟨dt, ?_, fun y readY => ?_⟩
+    · rw [querySubstNil]; exact tT
+    · rw [querySubstNil, querySubstNil]; exact uT y readY
+  have readX := queryTypedToModel (nd := hnd) keys rows envEq coupled pred hinv aligned tree typedX
+  have readT := queryTypedToModel (nd := hnd) keys rows envEq coupled pred hinv aligned treeT typedT
+  rw [tele_nil_cast] at readX readT
+  rw [querySortCast] at readT
+  refine ⟨List.nil, ansTm, eq ▸ x, eq ▸ T, eq ▸ u, rfl, .nil, readT, ?_, readT.2.1, ?_⟩
+  · simpa only [querySubstNil] using readX
+  · simpa only [querySubstNil] using readX.2.1
+
+/-- Positive-binder `infer` model soundness from `Check.infer_pos_of_infer` semantics. -/
+theorem query_answer_infer_pos_of_sem {s : parse.Input} {k : Model.K} {g : RepGhost}
+    {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
+    {ck' : check.Checker} {e r ansE : U32} {n : Usize}
+    {ps : List Model.Name} {eTm ansTm : Model.Term}
+    (keys : NameKeysOK s.env) (store0 : StoreOK s.t.u.levels s.t.scope) (rows : QuerySafeRows s k g)
+    (hinv : Model.Inv k)
     (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
     (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
     (hstate : QueryState g.rows s.env kn t st)
     (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels) (hdenE : DenotesTerm s e eTm)
     (hnoFree : scope_backend.Storage.has_free_at s.t.scope e = .ok false)
-    (hlit : HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e → s.string_package = true)
-    (hpass : QueryPass s.env params (.Infer e) n t st ck (.Ok (.Term ansE)) ck' none)
+    (hsem : ck'.en.env = s.env ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
+      TermArenasExtend t.scope ck'.en.t.scope ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
+      StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t ∧
+      ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
+        WorldAgreesC (engineWorld ck'.en) (queryGen s keys) (fun c => (CTermNames (engineWorld ck'.en).node r c ∨
+          CCtxNames (engineWorld ck'.en).node Δfin c) ∨
+          ∃ z ∈ ck'.en.locals.val, CTermNames (engineWorld ck'.en).node z.1 c) L →
+        L.ps = params.val → L.unsafe_ = false →
+        ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
+          peelWrittenBinders L.nodes n.val e = some (bs₁, body₁) →
+          (∀ raw, RawTermDenotes L.nodes body₁ raw → ∀ i, ¬ FreeIn i raw) →
+        ∀ (m : Nat) (Ξ : LocalTele L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalTeleWF L.E Ξ →
+          ∃ (piDoms : List U32) (resBody : U32) (e₀ T : Expr L.ζ L.ps.length n.val) (uT : Level L.ps.length),
+            peelWrittenPis L.nodes n.val ansE = some (piDoms, resBody) ∧
+            (∀ A' : CapturedArenas, A'.nodes = L.nodes → A'.levels = L.srcLevels →
+              ReturnedDomainsMatch L.E L.B A' L.ps L.hnodup Ξ piDoms) ∧
+            TypedRead L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) resBody T (.sort uT) ∧
+            ExprProjTeleOK L.E L.B L.nodes resBody T ∧
+            TypedRead L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₁ e₀
+              (T.subst Ξ.letSubst) ∧
+            ExprProjTeleOK L.E L.B L.nodes body₁ e₀ ∧
+            (L.E[Ξ.toCtx] ⊢ T.subst Ξ.letSubst : .sort uT) ∧
+            (L.E[Ξ.toCtx] ⊢ e₀.subst Ξ.letSubst : T.subst Ξ.letSubst))
     (hdenAns : DenotesTerm { s with t := ck'.en.t } ansE ansTm) :
     Model.Answers k.entries (.infer ps eTm n.val) (.term ansTm) := by
-  let keys := hrep.2.2.1.core.keys
-  let rows := hrep.2.2.2.1
   let ndH := queryParamHandlesNodup hps hnd
   have aligned : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) params.val ps :=
     hps.imp (fun _ _ h => queryDecodeName_of h)
   let eq := aligned.length_eq
-  obtain ⟨G, storeInv⟩ := hstate.inv
-  have bound := queryOperandBound hstate.store hext.1 hdenE
-  have nat := hstate.nat authorizedNatReserved ck.en hkn
-  by_cases hn : n.val = 0
-  · rw [hn]
-    unfold Model.Answers
-    intro P pred
-    refine ⟨hnd, ?_⟩
-    simp only [Model.Query.params, Model.Query.n, Model.Query.arg1, Model.peelBinders]
-    intro bs body peel m Ξ readTele wf
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj peel)
-    cases Ξ
-    obtain ⟨_, sem⟩ := infer_zero_pass_sound nativeAuthorizedFrame hn hpass
-      (g := queryGen s keys) (rows := g.rows) (kn := kn)
-    obtain ⟨envEq, ctx, known, nodes, levels, store, levelWF, inst, Δ, sound⟩ :=
-      sem G hstate.store hstate.levels hstate.inst hstate.env hkn nat storeInv bound
-    obtain ⟨grow, envOK, coupled⟩ := queryPassCoupled hrep hkn hstate hext envEq ctx known store nodes levels pred
-    let L := predLogicalWorld P .id (engineWorld ck'.en) (queryGen s keys) (queryDecodeName s)
-      (Model.logical k.entries) coupled.decodeInj params.val ndH false false
-    have agrees : Layered.Nbe.WorldAgreesC (engineWorld ck'.en) (queryGen s keys) (fun _ => True) L :=
-      queryAgree rows envEq coupled pred hinv
-        (queryPassNative keys rows envEq ctx known hkn hstate nodes store levelWF inst envOK coupled pred hinv)
-    obtain ⟨x, T, u, dx, px, dt, pt, tx, tT, ux, uT⟩ := sound L (agrees.of_sub (fun _ _ => trivial)) rfl rfl
-    dsimp only [L, predLogicalWorld] at x T u
-    have tree := queryTermTree (en := ck'.en) rfl (hdenE.mono grow)
-    have treeT := queryTermTree (en := ck'.en) rfl hdenAns
-    have typedX : TypedRead P.E .all L.B L.nodes L.srcLevels params.val ndH .nil (fun _ => none) e x T := by
-      refine ⟨dx, ?_, fun y readY => ?_⟩
-      · rw [querySubstNil]; exact tx
-      · rw [querySubstNil, querySubstNil]; exact ux y readY
-    have typedT : TypedRead P.E .all L.B L.nodes L.srcLevels params.val ndH .nil (fun _ => none) ansE T (.sort u) := by
-      refine ⟨dt, ?_, fun y readY => ?_⟩
-      · rw [querySubstNil]; exact tT
-      · rw [querySubstNil, querySubstNil]; exact uT y readY
-    have readX := queryTypedToModel (nd := hnd) keys rows envEq coupled pred hinv aligned tree typedX
-    have readT := queryTypedToModel (nd := hnd) keys rows envEq coupled pred hinv aligned treeT typedT
-    rw [tele_nil_cast] at readX readT
-    rw [querySortCast] at readT
-    refine ⟨List.nil, ansTm, eq ▸ x, eq ▸ T, eq ▸ u, rfl, .nil, readT, ?_, readT.2.1, ?_⟩
-    · simpa only [querySubstNil] using readX
-    · simpa only [querySubstNil] using readX.2.1
-  · unfold Model.Answers
-    intro P pred
-    refine ⟨hnd, ?_⟩
-    intro bs body peel m Ξ readTele wf
-    dsimp only [Model.Query.params, Model.Query.n, Model.Query.arg1] at peel Ξ ⊢
-    obtain ⟨ck1, ck2, ls, rs, r, w0, openRun, bodies, inferRun, bindRun, sem⟩ :=
-      infer_pass_sound nativeAuthorizedFrame (Nat.pos_of_ne_zero hn) hpass
-        (g := queryGen s keys) (rows := g.rows) (kn := kn)
-    obtain ⟨envEq, ctx, known, nodes, levels, store, levelWF, inst, Δ, sound⟩ :=
-      sem G hstate.store hstate.levels hstate.inst hstate.env hkn nat storeInv bound
-    obtain ⟨grow, envOK, coupled⟩ := queryPassCoupled hrep hkn hstate hext envEq ctx known store nodes levels pred
-    let L := predLogicalWorld P .id (engineWorld ck'.en) (queryGen s keys) (queryDecodeName s)
-      (Model.logical k.entries) coupled.decodeInj params.val ndH false false
-    have agrees : Layered.Nbe.WorldAgreesC (engineWorld ck'.en) (queryGen s keys) (fun _ => True) L :=
-      queryAgree rows envEq coupled pred hinv
-        (queryPassNative keys rows envEq ctx known hkn hstate nodes store levelWF inst envOK coupled pred hinv)
-    have tree := queryTermTree (en := ck'.en) rfl (hdenE.mono grow)
-    obtain ⟨rawBs, rawBody, rawPeel, binderTrees, bodyTree⟩ := queryPeelBinders n.val tree peel
-    let ΞH : LocalTele P.ζ params.val.length n.val m := eq.symm ▸ Ξ
-    have tele : PeelTeleReads L rawBs ΞH :=
-      queryPeelToDAG keys rows envEq coupled pred hinv aligned readTele binderTrees
-    have wfH : LocalTeleWF P.E ΞH := queryTeleWF eq.symm wf
-    have noFree : ∀ raw, RawTermDenotes L.nodes rawBody raw → ∀ i, ¬ FreeIn i raw := by
-      obtain ⟨root, readRoot⟩ := store.terms.decodes e (queryOperandBound store grow.2.2.1 hdenE)
-      have guard := has_free_at_of_extends store.terms.store.packed grow.2.2.1 hnoFree
-      have zero := queryGuardNoFree store.terms guard readRoot
-      intro raw readRaw i hi
-      have r : CTermFrees (fun u => L.nodes u.val) rawBody i.val := cTermFrees_of_freeIn (fun _ => rfl) readRaw hi
-      have f := queryPeeledNoFrees n.val rawPeel i.val r
-      exact (freeBound_zero_iff_noFrees (nodes := termCell ck'.en.t.scope) (nodesOfWorld_u32 (engineWorld ck'.en)) readRoot).mp zero _ f
-    obtain ⟨ds, w, x, T, u, peelW, domains, typedT, projT, typedX, projX, tT, tX⟩ :=
-      sound L (agrees.of_sub (fun _ _ => trivial)) rfl rfl rawBs rawBody rawPeel noFree m ΞH tele wfH
-    dsimp only [L, predLogicalWorld] at x T u
-    have treeW := queryTermTree (en := ck'.en) rfl hdenAns
-    obtain ⟨domainsTm, wTm, peelModel, domainTrees, wTree⟩ := queryPeelResult false n.val treeW peelW
-    let A := { captureArenas { s with t := ck'.en.t } with nodes := L.nodes, levels := L.srcLevels }
-    have modelDomains := queryReturnedDomainsToModel (nd := hnd) keys rows envEq coupled pred hinv aligned
-      (A := A) rfl rfl (domains A rfl rfl) domainTrees
-    have readT := queryTypedToModel (nd := hnd) keys rows envEq coupled pred hinv aligned wTree typedT
-    have readX := queryTypedToModel (nd := hnd) keys rows envEq coupled pred hinv aligned bodyTree typedX
-    dsimp only [L, predLogicalWorld, ΞH] at modelDomains readT readX
-    rw [queryTeleCastCancel eq, querySortCast] at readT
-    rw [queryTeleCastCancel eq] at modelDomains
-    rw [querySubstCast, queryTeleCastCancel eq] at readX
-    exact ⟨domainsTm, wTm, eq ▸ x, eq ▸ T, eq ▸ u, peelModel, modelDomains, readT, readX, readT.2.1, readX.2.1⟩
+  unfold Model.Answers
+  intro P pred
+  refine ⟨hnd, ?_⟩
+  intro bs body peel m Ξ readTele wf
+  dsimp only [Model.Query.params, Model.Query.n, Model.Query.arg1] at peel Ξ ⊢
+  obtain ⟨envEq, ctx, known, nodes, levels, store, levelWF, inst, Δ, sound⟩ := hsem
+  obtain ⟨grow, envOK, coupled⟩ := queryPassCoupled_of_rows keys store0 rows hkn hstate hext envEq ctx known store nodes levels pred
+  let L := predLogicalWorld P .id (engineWorld ck'.en) (queryGen s keys) (queryDecodeName s)
+    (Model.logical k.entries) coupled.decodeInj params.val ndH false false
+  have agrees : Layered.Nbe.WorldAgreesC (engineWorld ck'.en) (queryGen s keys) (fun _ => True) L :=
+    queryAgree rows envEq coupled pred hinv
+      (queryPassNative keys rows envEq ctx known hkn hstate nodes store levelWF inst envOK coupled pred hinv)
+  have tree := queryTermTree (en := ck'.en) rfl (hdenE.mono grow)
+  obtain ⟨rawBs, rawBody, rawPeel, binderTrees, bodyTree⟩ := queryPeelBinders n.val tree peel
+  let ΞH : LocalTele P.ζ params.val.length n.val m := eq.symm ▸ Ξ
+  have tele : PeelTeleReads L rawBs ΞH :=
+    queryPeelToDAG keys rows envEq coupled pred hinv aligned readTele binderTrees
+  have wfH : LocalTeleWF P.E ΞH := queryTeleWF eq.symm wf
+  have noFree : ∀ raw, RawTermDenotes L.nodes rawBody raw → ∀ i, ¬ FreeIn i raw := by
+    obtain ⟨root, readRoot⟩ := store.terms.decodes e (queryOperandBound store grow.2.2.1 hdenE)
+    have guard := has_free_at_of_extends grow.2.2.1 hnoFree
+    have zero := queryGuardNoFree store.terms guard readRoot
+    intro raw readRaw i hi
+    have r : CTermFrees (fun u => L.nodes u.val) rawBody i.val := cTermFrees_of_freeIn (fun _ => rfl) readRaw hi
+    have f := queryPeeledNoFrees n.val rawPeel i.val r
+    exact (freeBound_zero_iff_noFrees (nodes := termCell ck'.en.t.scope) (nodesOfWorld_u32 (engineWorld ck'.en)) readRoot).mp zero _ f
+  obtain ⟨ds, w, x, T, u, peelW, domains, typedT, projT, typedX, projX, tT, tX⟩ :=
+    sound L (agrees.of_sub (fun _ _ => trivial)) rfl rfl rawBs rawBody rawPeel noFree m ΞH tele wfH
+  dsimp only [L, predLogicalWorld] at x T u
+  have treeW := queryTermTree (en := ck'.en) rfl hdenAns
+  obtain ⟨domainsTm, wTm, peelModel, domainTrees, wTree⟩ := queryPeelResult false n.val treeW peelW
+  let A := { captureArenas { s with t := ck'.en.t } with nodes := L.nodes, levels := L.srcLevels }
+  have modelDomains := queryReturnedDomainsToModel (nd := hnd) keys rows envEq coupled pred hinv aligned
+    (A := A) rfl rfl (domains A rfl rfl) domainTrees
+  have readT := queryTypedToModel (nd := hnd) keys rows envEq coupled pred hinv aligned wTree typedT
+  have readX := queryTypedToModel (nd := hnd) keys rows envEq coupled pred hinv aligned bodyTree typedX
+  dsimp only [L, predLogicalWorld, ΞH] at modelDomains readT readX
+  rw [queryTeleCastCancel eq, querySortCast] at readT
+  rw [queryTeleCastCancel eq] at modelDomains
+  rw [querySubstCast, queryTeleCastCancel eq] at readX
+  exact ⟨domainsTm, wTm, eq ▸ x, eq ▸ T, eq ▸ u, peelModel, modelDomains, readT, readX, readT.2.1, readX.2.1⟩
 
-/-- Per-arm soundness of `parse.query.answer` on `.DefEq a b`: `open` + `Checker.defeq`
-establishes `Model.Answers k.entries (.defEq ps aTm bTm n) (.flag b)`. Proof route: `Check.is_def_eq_under_sound`
-(`Check/Query`) in the world `HostBridge.query_worldAgreesC_of_pred` gives. -/
-theorem query_answer_defeq_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+/-- `defeq = true` model soundness from `Check.defeq_of_true` semantics. -/
+theorem query_answer_defeq_true_of_sem {s : parse.Input} {k : Model.K} {g : RepGhost}
     {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
-    {ck ck' : check.Checker} {a b : U32} {n : Usize} {res : Bool}
+    {opened ck' : check.Checker} {a b ra rb : U32} {n : Usize}
     {ps : List Model.Name} {aTm bTm : Model.Term}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hquiesc : s.jobs.val = [])
+    (keys : NameKeysOK s.env) (store0 : StoreOK s.t.u.levels s.t.scope) (rows : QuerySafeRows s k g)
+    (hinv : Model.Inv k)
     (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
     (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
     (hstate : QueryState g.rows s.env kn t st)
     (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels)
     (hdenA : DenotesTerm s a aTm) (hdenB : DenotesTerm s b bTm)
-    (hnoFreeA : scope_backend.Storage.has_free_at s.t.scope a = .ok false)
-    (hnoFreeB : scope_backend.Storage.has_free_at s.t.scope b = .ok false)
-    (hlit : (HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) a ∨
-      HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) b) → s.string_package = true)
-    (hpass : QueryPass s.env params (.DefEq a b) n t st ck (.Ok (.DefEq res)) ck' none) :
-    Model.Answers k.entries (.defEq ps aTm bTm n.val) (.flag res) := by
+    (hsem : opened.en.env = s.env ∧ opened.en.context = synthetic.Context.LIVE ∧ opened.en.known = kn ∧
+      TermArenasExtend t.scope opened.en.t.scope ∧ ArenaExtends t.u.levels opened.en.t.u.levels ∧
+      ck'.en.t = opened.en.t ∧ StoreOK opened.en.t.u.levels opened.en.t.scope ∧
+      LevelArenaWF opened.en.t.u.levels ∧ InstOK opened.en.t ∧
+      ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
+        WorldAgreesC (engineWorld opened.en) (queryGen s keys) (fun c => OpenPairNames (engineWorld opened.en) Δfin ra rb c ∨
+          ∃ z ∈ opened.en.locals.val, CTermNames (engineWorld opened.en).node z.1 c) L →
+        ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
+          peelWrittenBinders L.nodes n.val a = some (bs₁, body₁) →
+        ∀ (m : Nat) (Ξ : LocalTele L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalTeleWF L.E Ξ →
+        ∀ (bs₂ : List (U32 ⊕ (U32 × U32))) (body₂ : U32),
+          peelWrittenBinders L.nodes n.val b = some (bs₂, body₂) →
+        ∀ (e₁ e₂ : Expr L.ζ L.ps.length n.val) (T : Expr L.ζ L.ps.length m),
+          ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₁ e₁ →
+          ExprProjTeleOK L.E L.B L.nodes body₁ e₁ →
+          ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₂ e₂ →
+          ExprProjTeleOK L.E L.B L.nodes body₂ e₂ →
+          (L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) → (L.E[Ξ.toCtx] ⊢ e₂.subst Ξ.letSubst : T) →
+          L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ e₂.subst Ξ.letSubst : T) :
+    Model.Answers k.entries (.defEq ps aTm bTm n.val) (.flag true) := by
   unfold Model.Answers
   intro P pred
   refine ⟨hnd, ?_⟩
   intro bindersA bodyA peelA m Ξ readTele wf
-  cases res with
-  | false => trivial
-  | true =>
-    dsimp only [Model.Query.params, Model.Query.n, Model.Query.arg1] at peelA Ξ ⊢
-    intro bindersB bodyB peelB x y T readA readB tyA tyB
-    obtain ⟨opened, ls, bs, ra, rb, openRun, bodies, defeqRun, sem⟩ :=
-      defeq_pass_sound nativeAuthorizedFrame hpass (g := queryGen s hrep.2.2.1.core.keys) (rows := g.rows) (kn := kn)
-    obtain ⟨G, storeInv⟩ := hstate.inv
-    obtain ⟨envEq, ctx, known, nodes, levels, _, store, levelWF, inst, Δ, sound⟩ :=
-      sem G hstate.store hstate.levels hstate.inst hstate.env hkn
-        (hstate.nat authorizedNatReserved ck.en hkn) storeInv
-        (queryOperandBound hstate.store hext.1 hdenA) (queryOperandBound hstate.store hext.1 hdenB)
-    obtain ⟨grow, envOK, coupled⟩ := queryPassCoupled hrep hkn hstate hext envEq ctx known store nodes levels pred
-    let keys := hrep.2.2.1.core.keys
-    let rows := hrep.2.2.2.1
-    let ndH := queryParamHandlesNodup hps hnd
-    let L := predLogicalWorld P .id (engineWorld opened.en) (queryGen s keys) (queryDecodeName s)
-      (Model.logical k.entries) coupled.decodeInj params.val ndH false false
-    have agrees : Layered.Nbe.WorldAgreesC (engineWorld opened.en) (queryGen s keys) (fun _ => True) L :=
-      queryAgree rows envEq coupled pred hinv
-        (queryPassNative keys rows envEq ctx known hkn hstate nodes store levelWF inst envOK coupled pred hinv)
-    have aligned : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) params.val ps :=
-      hps.imp (fun _ _ h => queryDecodeName_of h)
-    let eq := aligned.length_eq
-    let ΞH : LocalTele P.ζ params.val.length n.val m := eq.symm ▸ Ξ
-    have treeA := queryTermTree (en := opened.en) rfl (hdenA.mono grow)
-    have treeB := queryTermTree (en := opened.en) rfl (hdenB.mono grow)
-    obtain ⟨rawA, rawBodyA, rawPeelA, binderTrees, bodyTreeA⟩ := queryPeelBinders n.val treeA peelA
-    obtain ⟨rawB, rawBodyB, rawPeelB, _, bodyTreeB⟩ := queryPeelBinders n.val treeB peelB
-    have tele : PeelTeleReads L rawA ΞH :=
-      queryPeelToDAG keys rows envEq coupled pred hinv aligned readTele binderTrees
-    have wfH : LocalTeleWF P.E ΞH := queryTeleWF eq.symm wf
-    have rA := queryReadWithProj (ndH := ndH) keys rows envEq coupled pred hinv aligned bodyTreeA
-      (Ξ := ΞH) (x := eq.symm ▸ x) (by rwa [queryTeleCastCancel eq, expr_cast_cancel eq])
-    have rB := queryReadWithProj (ndH := ndH) keys rows envEq coupled pred hinv aligned bodyTreeB
-      (Ξ := ΞH) (x := eq.symm ▸ y) (by rwa [queryTeleCastCancel eq, expr_cast_cancel eq])
-    have equal := sound L (agrees.of_sub (fun _ _ => trivial)) rawA rawBodyA rawPeelA m ΞH tele wfH
-      rawB rawBodyB rawPeelB _ _ _ rA.1 rA.2 rB.1 rB.2
-      (queryTypingCast eq.symm tyA) (queryTypingCast eq.symm tyB)
-    have castBack := queryDefeqCast eq equal
-    dsimp only [ΞH, L, predLogicalWorld] at castBack
-    rwa [queryTeleCastCancel eq, expr_cast_cancel eq, expr_cast_cancel eq, expr_cast_cancel eq] at castBack
+  dsimp only [Model.Query.params, Model.Query.n, Model.Query.arg1] at peelA Ξ ⊢
+  intro bindersB bodyB peelB x y T readA readB tyA tyB
+  obtain ⟨envEq, ctx, known, nodes, levels, _, store, levelWF, inst, Δ, sound⟩ := hsem
+  obtain ⟨grow, envOK, coupled⟩ := queryPassCoupled_of_rows keys store0 rows hkn hstate hext envEq ctx known store nodes levels pred
+  let ndH := queryParamHandlesNodup hps hnd
+  let L := predLogicalWorld P .id (engineWorld opened.en) (queryGen s keys) (queryDecodeName s)
+    (Model.logical k.entries) coupled.decodeInj params.val ndH false false
+  have agrees : Layered.Nbe.WorldAgreesC (engineWorld opened.en) (queryGen s keys) (fun _ => True) L :=
+    queryAgree rows envEq coupled pred hinv
+      (queryPassNative keys rows envEq ctx known hkn hstate nodes store levelWF inst envOK coupled pred hinv)
+  have aligned : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) params.val ps :=
+    hps.imp (fun _ _ h => queryDecodeName_of h)
+  let eq := aligned.length_eq
+  let ΞH : LocalTele P.ζ params.val.length n.val m := eq.symm ▸ Ξ
+  have treeA := queryTermTree (en := opened.en) rfl (hdenA.mono grow)
+  have treeB := queryTermTree (en := opened.en) rfl (hdenB.mono grow)
+  obtain ⟨rawA, rawBodyA, rawPeelA, binderTrees, bodyTreeA⟩ := queryPeelBinders n.val treeA peelA
+  obtain ⟨rawB, rawBodyB, rawPeelB, _, bodyTreeB⟩ := queryPeelBinders n.val treeB peelB
+  have tele : PeelTeleReads L rawA ΞH :=
+    queryPeelToDAG keys rows envEq coupled pred hinv aligned readTele binderTrees
+  have wfH : LocalTeleWF P.E ΞH := queryTeleWF eq.symm wf
+  have rA := queryReadWithProj (ndH := ndH) keys rows envEq coupled pred hinv aligned bodyTreeA
+    (Ξ := ΞH) (x := eq.symm ▸ x) (by rwa [queryTeleCastCancel eq, expr_cast_cancel eq])
+  have rB := queryReadWithProj (ndH := ndH) keys rows envEq coupled pred hinv aligned bodyTreeB
+    (Ξ := ΞH) (x := eq.symm ▸ y) (by rwa [queryTeleCastCancel eq, expr_cast_cancel eq])
+  have equal := sound L (agrees.of_sub (fun _ _ => trivial)) rawA rawBodyA rawPeelA m ΞH tele wfH
+    rawB rawBodyB rawPeelB _ _ _ rA.1 rA.2 rB.1 rB.2
+    (queryTypingCast eq.symm tyA) (queryTypingCast eq.symm tyB)
+  have castBack := queryDefeqCast eq equal
+  dsimp only [ΞH, L, predLogicalWorld] at castBack
+  rwa [queryTeleCastCancel eq, expr_cast_cancel eq, expr_cast_cancel eq, expr_cast_cancel eq] at castBack
 
 end AnswerSoundness
-
-private theorem queryAnswerKind {ck ck' : check.Checker} {q : parse.query.Query}
-    {n : Usize} {ans : parse.query.Answer}
-    (run : parse.query.answer ck q n = .ok (.Ok ans, ck')) :
-    match q, ans with
-    | .Whnf _, .Term _ | .Infer _, .Term _ | .DefEq _ _, .DefEq _ => True
-    | _, _ => False := by
-  cases q <;> simp only [parse.query.answer, lift, bind_ok] at run <;> unwind run
-  all_goals
-    obtain ⟨eq, _⟩ := Prod.mk.inj (Result.ok_injective run)
-    cases eq <;> trivial
-
-/-- Soundness of `parse.query.answer` on `.Ok ans` when `wanted = none`: 3-arm dispatch to
-`query_answer_{whnf,infer,defeq}_sound`. -/
-theorem query_answer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
-    {ck ck' : check.Checker} {q : parse.query.Query} {n : Usize}
-    {mq : Model.Query} {ans : parse.query.Answer} {mans : Model.QueryAnswer}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hquiesc : s.jobs.val = [])
-    (hps : List.Forall₂ (DenotesName s) params.val mq.params) (hnd : mq.params.Nodup)
-    (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
-    (hstate : QueryState g.rows s.env kn t st)
-    (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels)
-    (hq : match q, mq with
-      | .Whnf e, .whnf _ tm m => DenotesTerm s e tm ∧ m = n.val
-      | .Infer e, .infer _ tm m => DenotesTerm s e tm ∧ m = n.val
-      | .DefEq a b, .defEq _ ta tb m => DenotesTerm s a ta ∧ DenotesTerm s b tb ∧ m = n.val
-      | _, _ => False)
-    (hnoFree : match q with
-      | .Whnf e | .Infer e => scope_backend.Storage.has_free_at s.t.scope e = .ok false
-      | .DefEq a b =>
-          scope_backend.Storage.has_free_at s.t.scope a = .ok false ∧
-          scope_backend.Storage.has_free_at s.t.scope b = .ok false)
-    (hlit : match q with
-      | .Whnf e | .Infer e =>
-          HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e → s.string_package = true
-      | .DefEq a b =>
-          (HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) a ∨
-           HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) b) → s.string_package = true)
-    (hpass : QueryPass s.env params q n t st ck (.Ok ans) ck' none)
-    (hdenAns : match ans, mans with
-      | .Term e, .term tm => DenotesTerm { s with t := ck'.en.t } e tm
-      | .DefEq b, .flag b' => b = b'
-      | _, _ => False) :
-    Model.Answers k.entries mq mans := by
-  have kind := queryAnswerKind hpass.2.1
-  cases q <;> cases mq <;> cases ans <;> cases mans <;> try contradiction
-  case Whnf.whnf.Term.term =>
-    obtain ⟨den, rfl⟩ := hq
-    exact query_answer_whnf_sound hrep hinv hquiesc hps hnd hkn hstate hext den hnoFree hlit hpass hdenAns
-  case Infer.infer.Term.term =>
-    obtain ⟨den, rfl⟩ := hq
-    exact query_answer_infer_sound hrep hinv hquiesc hps hnd hkn hstate hext den hnoFree hlit hpass hdenAns
-  case DefEq.defEq.DefEq.flag =>
-    obtain ⟨da, db, rfl⟩ := hq
-    obtain ⟨fa, fb⟩ := hnoFree
-    cases hdenAns
-    exact query_answer_defeq_sound hrep hinv hquiesc hps hnd hkn hstate hext da db fa fb hlit hpass
 
 section QueryBacking
 
@@ -3433,8 +3491,37 @@ private theorem queryOpenKey {ck ck' : check.Checker} {args : Slice U32} {n : Us
 private theorem queryBindKey {ck ck' : check.Checker} {args : Slice U32} {b w : U32} {useLam : Bool}
     (run : check.Checker.bind ck args b useLam = .ok (w, ck')) : NamesKey.of ck'.en = NamesKey.of ck.en := by
   unfold check.Checker.bind at run
-  wind_using run []
-  all_goals query_key_return run
+  obtain ⟨first, -, run⟩ := bind_eq_ok run
+  obtain ⟨last, -, run⟩ := bind_eq_ok run
+  obtain ⟨branch, front, run⟩ := bind_eq_ok run
+  cases branch with
+  | inl _ =>
+    obtain ⟨iter, -, run⟩ := bind_eq_ok run
+    obtain ⟨rev, -, run⟩ := bind_eq_ok run
+    obtain ⟨⟨t, body⟩, -, run⟩ := bind_eq_ok run
+    cases Result.ok_injective run
+    rfl
+  | inr out =>
+    cases Result.ok_injective run
+    cases first with
+    | none => cases Result.ok_injective front
+    | some first =>
+      obtain ⟨mid, step, front⟩ := bind_eq_ok front
+      cases mid with
+      | inl _ => cases Result.ok_injective front
+      | inr got =>
+        cases Result.ok_injective front
+        cases last with
+        | none => cases Result.ok_injective step
+        | some last =>
+          obtain ⟨consecutive, -, step⟩ := bind_eq_ok step
+          cases consecutive with
+          | false => cases Result.ok_injective step
+          | true =>
+            simp only [↓reduceIte] at step
+            wind_using step []
+            cases Result.ok_injective step
+            rfl
 
 private theorem queryAnswerKey {ck ck' : check.Checker} {q : parse.query.Query} {n : Usize} {r}
     (run : parse.query.answer ck q n = .ok (r, ck')) : NamesKey.of ck'.en = NamesKey.of ck.en := by
@@ -3480,7 +3567,7 @@ private theorem level_intern_universe_backing {a a' : verified_arena.Arena level
     (call : verified_level_store.intern a m n = .ok (o, a', m')) :
     UniverseBacking a m a' m' := by
   obtain ⟨aLeases, aBase, mLeases, _⟩ := level_intern_backing call
-  exact ⟨aLeases, aBase, mLeases, Layered.Session.level_store_intern_flat arcGetMutLaw call⟩
+  exact ⟨aLeases, aBase, mLeases, Layered.Session.level_store_intern_flat call⟩
 
 private theorem backing_of_store_eq {a b : term.Terms}
     (scope : b.scope = a.scope) (levels : b.u = a.u) : TermsBackingKept a b := by
@@ -3642,9 +3729,38 @@ private theorem instantiate_go_backing (ps us : Slice U32) :
       TermsBackingKept t out.2.1 := by
   partial_induct term.Terms.instantiate_levels.go
   intro go ih t e cache out h
-  unwind h using [subst_level_backing', subst_levels_backing, term_node_arena_backing']
-  all_goals steps_with (ih _ _ _ _)
-  all_goals term_backing_return h
+  obtain ⟨store, -, h⟩ := bind_eq_ok h
+  obtain ⟨poly, -, h⟩ := bind_eq_ok h
+  cases poly with
+  | false =>
+    cases Result.ok_injective h
+    exact queryBackingRefl _
+  | true =>
+    simp only [↓reduceIte] at h
+    obtain ⟨hit, -, h⟩ := bind_eq_ok h
+    cases hit with
+    | some result =>
+      cases Result.ok_injective h
+      exact queryBackingRefl _
+    | none =>
+      obtain ⟨store, -, h⟩ := bind_eq_ok h
+      obtain ⟨view, -, h⟩ := bind_eq_ok h
+      obtain ⟨step, branch, h⟩ := bind_eq_ok h
+      suffices front : TermsBackingKept t
+          (match step with | .inl x => x.1 | .inr x => x.2.1) by
+        cases step with
+        | inr result =>
+          cases Result.ok_injective h
+          exact front
+        | inl result =>
+          obtain ⟨u, cache, node⟩ := result
+          unwind h using [term_node_arena_backing']
+          all_goals term_backing_return h
+      cases view
+      all_goals
+        unwind branch using [subst_level_backing', subst_levels_backing]
+      all_goals steps_with (ih _ _ _ _)
+      all_goals term_backing_return branch
 
 private theorem instantiate_go_backing' {t : term.Terms} {e : U32} {ps us : Slice U32} {cache : InstMap}
     {out : U32 × term.Terms × InstMap}
@@ -3858,7 +3974,8 @@ private theorem queryPushTerms {en out : nbe.Engine} {v : nbe.Val} {idx : nbe.V}
     (call : nbe.Engine.push en v = .ok (idx, out)) : out.t = en.t := by
   unfold nbe.Engine.push at call
   unwind call
-  all_goals cases Result.ok_injective call <;> rfl
+  cases Result.ok_injective call
+  rfl
 
 private theorem queryFreshTerms {en out : nbe.Engine} {level : U32} {ty idx : nbe.V}
     (call : nbe.Engine.fresh en level ty = .ok (idx, out)) : out.t = en.t := by
@@ -3886,7 +4003,9 @@ private theorem queryBinderFailureTerms {en out : nbe.Engine} {d : nbe.V} {f : n
     (call : nbe.diagnostic.Engine.binder_failure en d = .ok (f, out)) : out.t = en.t := by
   unfold nbe.diagnostic.Engine.binder_failure at call
   unwind call
-  all_goals cases Result.ok_injective call <;> rfl
+  all_goals
+    cases Result.ok_injective call
+    rfl
 
 open Leap.Refinement.Fixpoint
 
@@ -3896,11 +4015,52 @@ private def quoteSpineOutput : (nbe.Engine × U32) ⊕ QuoteBackingResult → nb
   | .inl out => out.1
   | .inr out => out.2
 
-set_option maxHeartbeats 3000000 in
 -- The mutual frame unfolds each readback branch and the spine loop.
-include laws in
-private theorem quote_terms_frame :
+local macro "finish_query_quote_binder " laws:ident v:ident h:ident ihQuote:ident ihBody:ident : tactic => `(tactic| (
+  peel $h:ident as ⟨domain, hdomain⟩
+  obtain ⟨r, en1⟩ := domain
+  have dBack := ($laws:ident).of_eq (queryLamDomainTerms hdomain)
+  cases r with
+  | Err _ =>
+    cases Result.ok_injective $h:ident
+    exact dBack
+  | Ok dom =>
+    peel $h:ident as ⟨quoted, hquote⟩
+    obtain ⟨r, en2⟩ := quoted
+    have qBack := ($laws:ident).trans dBack ($ihQuote:ident en1 dom (r, en2) hquote)
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective $h:ident
+      exact qBack
+    | Ok domExpr =>
+      peel $h:ident as ⟨fresh, hfresh⟩
+      obtain ⟨x, en3⟩ := fresh
+      peel $h:ident as ⟨quotedBody, hbody⟩
+      obtain ⟨r, en4⟩ := quotedBody
+      have bodyBack := $ihBody:ident _ $v:ident x (r, en4) hbody
+      have bBack := ($laws:ident).trans (($laws:ident).trans qBack (($laws:ident).of_eq (queryFreshTerms hfresh))) bodyBack
+      cases r with
+      | Err _ =>
+        peel $h:ident as ⟨failed, hfail⟩
+        obtain ⟨f, en5⟩ := failed
+        cases Result.ok_injective $h:ident
+        have kept := queryBinderFailureTerms hfail
+        exact ($laws:ident).trans bBack (($laws:ident).of_eq kept)
+      | Ok bodyExpr =>
+        peel $h:ident as ⟨view', _ignored⟩
+        peel $h:ident as ⟨val', _ignored⟩
+        cases val' <;>
+          (simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] at $h:ident
+           peel $h:ident as ⟨built, hnode⟩
+           obtain ⟨e, t⟩ := built
+           cases Result.ok_injective $h:ident
+           exact ($laws:ident).trans bBack (($laws:ident).node hnode))))
+
+-- The mutual frame unfolds each readback branch and the spine loop.
+start_proof quote_terms_frame {keeps : term.Terms → term.Terms → Prop}
+    (laws : CheckerTermFrame keeps) :
     ∀ en v out, nbe.Engine.quote en v = .ok out → keeps en.t out.2.t := by
+  guard_hyp laws : _
   let Q : (nbe.Engine → nbe.V → Result QuoteBackingResult) → Prop :=
     fun f => ∀ en v out, f en v = .ok out → keeps en.t out.2.t
   let C : (nbe.Engine.quote.closure → nbe.Engine → Result QuoteBackingResult) → Prop :=
@@ -3913,183 +4073,174 @@ private theorem quote_terms_frame :
   refine nbe.Engine.quote.fixpoint_induct Q C B L
     (by unfold Q; admissible_call_eq_ok) (by unfold C; admissible_call_eq_ok)
     (by unfold B; admissible_call_eq_ok) (by unfold L; admissible_call_eq_ok) ?_ ?_ ?_ ?_
-  · intro call ih en v out h
-    unfold nbe.Engine.guarded at h
-    simp only [lift, bind_ok] at h
-    split at h
-    · peel h as ⟨failure, hfail⟩
-      obtain ⟨f, en'⟩ := failure
+
+resume_proof quote_terms_frame := by
+  intro en v out h
+  unfold nbe.Engine.guarded at h
+  simp only [lift, bind_ok] at h
+  split at h
+  · peel h as ⟨failure, hfail⟩
+    obtain ⟨f, en'⟩ := failure
+    cases Result.ok_injective h
+    have kept := queryFailDepthTerms hfail
+    exact laws.of_eq kept
+  · peel h as ⟨called, hcall⟩
+    obtain ⟨r, en'⟩ := called
+    cases Result.ok_injective h
+    have kept := ih v _ (r, en') hcall
+    exact kept
+
+resume_proof quote_terms_frame := by
+  rename_i ihQuote ihBody
+  have ihLoop := ih
+  clear ih
+  intro v en out h
+  guard_hyp ihQuote : _
+  guard_hyp ihBody : _
+  guard_hyp ihLoop : _
+  peel h as ⟨view, _ignored⟩
+  peel h as ⟨val, _ignored⟩
+  cases val
+  case «Sort» l =>
+    peel h as ⟨exported, hexport⟩
+    obtain ⟨l', en'⟩ := exported
+    peel h as ⟨built, hnode⟩
+    obtain ⟨e, t⟩ := built
+    cases Result.ok_injective h
+    exact laws.trans (checkerExportLevelFrame laws _ _ _ hexport) (laws.node hnode)
+  case Nat n =>
+    peel h as ⟨a, _ignored⟩
+    peel h as ⟨built, hnode⟩
+    obtain ⟨e, t⟩ := built
+    cases Result.ok_injective h
+    exact (laws.node hnode)
+  case Str e =>
+    cases Result.ok_injective h
+    exact laws.of_eq rfl
+  case Unused =>
+    peel h as ⟨failed, hfail⟩
+    obtain ⟨f, en'⟩ := failed
+    cases Result.ok_injective h
+    exact laws.of_eq (queryFailStrTerms hfail)
+  case' Neutral head sp =>
+    guard_hyp h : _
+
+resume_proof quote_terms_frame := by
+  obtain ⟨step, hstep, h⟩ := bind_eq_ok h
+  suffices stepBacking : match step with
+      | .inl (en', _, _, _) => keeps en.t en'.t
+      | .inr pair => keeps en.t pair.2.t by
+    cases step with
+    | inr pair =>
       cases Result.ok_injective h
-      have kept := queryFailDepthTerms hfail
-      exact laws.of_eq kept
-    · peel h as ⟨called, hcall⟩
-      obtain ⟨r, en'⟩ := called
-      cases Result.ok_injective h
-      have kept := ih v _ (r, en') hcall
-      exact kept
-  · intro quote body loop ihQuote ihBody ihLoop v en out h
-    peel h as ⟨view, _ignored⟩
-    peel h as ⟨val, _ignored⟩
-    cases val with
-    | Neutral head sp =>
-      obtain ⟨step, hstep, h⟩ := bind_eq_ok h
-      have stepBacking : match step with
-          | .inl (en', _, _, _) => keeps en.t en'.t
-          | .inr pair => keeps en.t pair.2.t := by
-        cases head with
-        | Var level ty =>
-          simp only at hstep
-          peel hstep as ⟨branch, hbranch⟩
-          · peel hstep as ⟨failed, hfail⟩
-            obtain ⟨f, en'⟩ := failed
-            cases Result.ok_injective hstep
-            exact laws.of_eq (queryFailStrTerms hfail)
-          · peel hstep as ⟨built, hnode⟩
-            obtain ⟨e, t⟩ := built
-            cases Result.ok_injective hstep
-            exact (laws.node hnode)
-        | Local id =>
-          peel hstep as ⟨li, _ignored⟩
-          peel hstep as ⟨built, hnode⟩
-          obtain ⟨e, t⟩ := built
-          cases Result.ok_injective hstep
-          exact (laws.node hnode)
-        | Proj n i base =>
-          peel hstep as ⟨quoted, hquote⟩
-          obtain ⟨r, en'⟩ := quoted
-          have hq := ihQuote en base (r, en') hquote
-          cases r with
-          | Err _ =>
-            cases Result.ok_injective hstep
-            exact hq
-          | Ok e =>
-            peel hstep as ⟨built, hnode⟩
-            obtain ⟨e', t⟩ := built
-            cases Result.ok_injective hstep
-            exact laws.trans hq (laws.node hnode)
-        | Const n ls cls =>
-          peel hstep as ⟨view', _ignored⟩
-          peel hstep as ⟨slice, _ignored⟩
-          peel hstep as ⟨levels, _ignored⟩
-          peel hstep as ⟨exported, hexport⟩
-          obtain ⟨en', levels'⟩ := exported
-          have backing := checkerQuoteExportLevelsFrame laws _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hexport
-          peel hstep as ⟨built, hconst⟩
-          obtain ⟨e, t⟩ := built
-          cases Result.ok_injective hstep
-          unfold term.Terms.constant at hconst
-          peel hconst as ⟨args, _ignored⟩
-          exact laws.trans backing (laws.node hconst)
-      cases step with
+      exact stepBacking
+    | inl state =>
+      obtain ⟨en', head', sp', e⟩ := state
+      peel h as ⟨spine, _ignored⟩
+      peel h as ⟨result, hloop⟩
+      have hresult := ihLoop _ en' e spine.start result hloop
+      cases result with
+      | inl finished =>
+        obtain ⟨en'', e'⟩ := finished
+        cases Result.ok_injective h
+        exact laws.trans stepBacking hresult
       | inr pair =>
         cases Result.ok_injective h
-        exact stepBacking
-      | inl state =>
-        obtain ⟨en', head', sp', e⟩ := state
-        peel h as ⟨spine, _ignored⟩
-        peel h as ⟨result, hloop⟩
-        have hresult := ihLoop _ en' e spine.start result hloop
-        cases result with
-        | inl finished =>
-          obtain ⟨en'', e'⟩ := finished
-          cases Result.ok_injective h
-          exact laws.trans stepBacking hresult
-        | inr pair =>
-          cases Result.ok_injective h
-          exact laws.trans stepBacking hresult
-    | «Sort» l =>
-      peel h as ⟨exported, hexport⟩
-      obtain ⟨l', en'⟩ := exported
-      peel h as ⟨built, hnode⟩
-      obtain ⟨e, t⟩ := built
-      cases Result.ok_injective h
-      exact laws.trans (checkerExportLevelFrame laws _ _ _ hexport) (laws.node hnode)
-    | Nat n =>
-      peel h as ⟨a, _ignored⟩
-      peel h as ⟨built, hnode⟩
-      obtain ⟨e, t⟩ := built
-      cases Result.ok_injective h
-      exact (laws.node hnode)
-    | Str e =>
-      cases Result.ok_injective h
-      exact laws.of_eq rfl
-    | Unused =>
-      peel h as ⟨failed, hfail⟩
+        exact laws.trans stepBacking hresult
+  cases head
+  case Var level ty =>
+    simp only at hstep
+    peel hstep as ⟨branch, hbranch⟩
+    · peel hstep as ⟨failed, hfail⟩
       obtain ⟨f, en'⟩ := failed
-      cases Result.ok_injective h
+      cases Result.ok_injective hstep
       exact laws.of_eq (queryFailStrTerms hfail)
-    | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ =>
-      peel h as ⟨domain, hdomain⟩
-      obtain ⟨r, en1⟩ := domain
-      have dBack := laws.of_eq (queryLamDomainTerms hdomain)
-      cases r with
-      | Err _ =>
-        cases Result.ok_injective h
-        exact dBack
-      | Ok dom =>
-        peel h as ⟨quoted, hquote⟩
-        obtain ⟨r, en2⟩ := quoted
-        have qBack := laws.trans dBack (ihQuote en1 dom (r, en2) hquote)
-        cases r with
-        | Err _ =>
-          cases Result.ok_injective h
-          exact qBack
-        | Ok domExpr =>
-          peel h as ⟨fresh, hfresh⟩
-          obtain ⟨x, en3⟩ := fresh
-          peel h as ⟨quotedBody, hbody⟩
-          obtain ⟨r, en4⟩ := quotedBody
-          have bodyBack := ihBody _ v x (r, en4) hbody
-          have bBack := laws.trans (laws.trans qBack (laws.of_eq (queryFreshTerms hfresh))) bodyBack
-          cases r with
-          | Err _ =>
-            peel h as ⟨failed, hfail⟩
-            obtain ⟨f, en5⟩ := failed
-            cases Result.ok_injective h
-            have kept := queryBinderFailureTerms hfail
-            exact laws.trans bBack (laws.of_eq kept)
-          | Ok bodyExpr =>
-            peel h as ⟨view', _ignored⟩
-            peel h as ⟨val', _ignored⟩
-            cases val' <;>
-              (simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] at h
-               peel h as ⟨built, hnode⟩
-               obtain ⟨e, t⟩ := built
-               cases Result.ok_injective h
-               exact laws.trans bBack (laws.node hnode))
-  · intro quote ih en v x out h
-    peel h as ⟨view, _ignored⟩
-    peel h as ⟨val, _ignored⟩
-    cases val <;>
-      (simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] at h
-       peel h as ⟨called, hcall⟩
-       obtain ⟨r, en'⟩ := called
-       have kept : en'.t = en.t := by first | exact queryApplyTerms hcall | exact queryInstantiateTerms hcall
-       cases r with
-       | Err _ =>
-         cases Result.ok_injective h
-         exact laws.of_eq kept
-       | Ok v' => exact laws.trans (laws.of_eq kept) (ih en' v' out h))
-  · intro quote loop ihQuote ihLoop iter en e start out h
-    peel h as ⟨next, _ignored⟩
-    obtain ⟨o, iter'⟩ := next
-    cases o with
-    | none =>
+    · peel hstep as ⟨built, hnode⟩
+      obtain ⟨e, t⟩ := built
+      cases Result.ok_injective hstep
+      exact (laws.node hnode)
+  case Local id =>
+    peel hstep as ⟨li, _ignored⟩
+    peel hstep as ⟨built, hnode⟩
+    obtain ⟨e, t⟩ := built
+    cases Result.ok_injective hstep
+    exact (laws.node hnode)
+  case Proj n i base =>
+    peel hstep as ⟨quoted, hquote⟩
+    obtain ⟨r, en'⟩ := quoted
+    have hq := ihQuote en base (r, en') hquote
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective hstep
+      exact hq
+    | Ok e =>
+      peel hstep as ⟨built, hnode⟩
+      obtain ⟨e', t⟩ := built
+      cases Result.ok_injective hstep
+      exact laws.trans hq (laws.node hnode)
+
+resume_proof quote_terms_frame := by
+  peel hstep as ⟨view', _ignored⟩
+  peel hstep as ⟨slice, _ignored⟩
+  peel hstep as ⟨levels, _ignored⟩
+  peel hstep as ⟨exported, hexport⟩
+  obtain ⟨en', levels'⟩ := exported
+  have backing := checkerQuoteExportLevelsFrame laws _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hexport
+  peel hstep as ⟨built, hconst⟩
+  obtain ⟨e, t⟩ := built
+  cases Result.ok_injective hstep
+  unfold term.Terms.constant at hconst
+  peel hconst as ⟨args, _ignored⟩
+  exact laws.trans backing (laws.node hconst)
+
+resume_proof quote_terms_frame := by
+  finish_query_quote_binder laws v h ihQuote ihBody
+
+resume_proof quote_terms_frame := by
+  finish_query_quote_binder laws v h ihQuote ihBody
+
+resume_proof quote_terms_frame := by
+  finish_query_quote_binder laws v h ihQuote ihBody
+
+resume_proof quote_terms_frame := by
+  intro en v x out h
+  peel h as ⟨view, _ignored⟩
+  peel h as ⟨val, _ignored⟩
+  cases val <;>
+    (simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] at h
+     peel h as ⟨called, hcall⟩
+     obtain ⟨r, en'⟩ := called
+     have kept : en'.t = en.t := by first | exact queryApplyTerms hcall | exact queryInstantiateTerms hcall
+     cases r with
+     | Err _ =>
+       cases Result.ok_injective h
+       exact laws.of_eq kept
+     | Ok v' => exact laws.trans (laws.of_eq kept) (ih en' v' out h))
+
+finish_proof quote_terms_frame := by
+  rename_i ihQuote
+  have ihLoop := ih
+  clear ih
+  intro iter en e start out h
+  peel h as ⟨next, _ignored⟩
+  obtain ⟨o, iter'⟩ := next
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    exact laws.of_eq rfl
+  | some i =>
+    peel h as ⟨arg, _ignored⟩
+    peel h as ⟨quoted, hquote⟩
+    obtain ⟨r, en'⟩ := quoted
+    have hq := ihQuote en arg (r, en') hquote
+    cases r with
+    | Err _ =>
       cases Result.ok_injective h
-      exact laws.of_eq rfl
-    | some i =>
-      peel h as ⟨arg, _ignored⟩
-      peel h as ⟨quoted, hquote⟩
-      obtain ⟨r, en'⟩ := quoted
-      have hq := ihQuote en arg (r, en') hquote
-      cases r with
-      | Err _ =>
-        cases Result.ok_injective h
-        exact hq
-      | Ok a =>
-        peel h as ⟨built, happ⟩
-        obtain ⟨e', t⟩ := built
-        exact laws.trans (laws.trans hq (laws.node happ)) (ihLoop iter' _ e' start out h)
+      exact hq
+    | Ok a =>
+      peel h as ⟨built, happ⟩
+      obtain ⟨e', t⟩ := built
+      exact laws.trans (laws.trans hq (laws.node happ)) (ihLoop iter' _ e' start out h)
 
 end DiagnosticFrame
 
@@ -4898,11 +5049,35 @@ private theorem ruleInstantiateFrame {t : term.Terms} {e : U32} {ps us : Slice U
     {out : U32 × term.Terms} (h : term.Terms.instantiate_levels t e ps us = .ok out) :
     keeps t out.2 := laws.instantiate h
 
-include laws in
-private theorem ruleAppFrame {ck : check.Checker} {app : inductive.RecursorApp} {rule : env.Rule}
+start_proof ruleAppFrame {keeps : term.Terms → term.Terms → Prop}
+    (laws : CheckerTermFrame keeps) {ck : check.Checker} {app : inductive.RecursorApp} {rule : env.Rule}
     {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker}
     (h : inductive.RecursorApp.check_rule app ck rule = .ok out) : keeps ck.en.t out.2.en.t := by
   unfold inductive.RecursorApp.check_rule at h
+  peel h as ⟨ctorResult, _ctorRead⟩
+  cases ctorResult
+  case Err err =>
+    cases Result.ok_injective h
+    exact laws.sameStores rfl rfl
+  case' Ok ctor =>
+    cases ctorKind : ctor.kind
+    case Axiom | Definition | Opaque | Inductive | Recursor | Quot =>
+      simp only [ctorKind] at h
+      unwind h
+      rec_terms_return h keeps laws
+    case' Constructor parent ctorParams ctorFields =>
+      simp only [ctorKind] at h
+      split at h
+      · unwind h
+        rec_terms_return h keeps laws
+      case' isFalse =>
+        split at h
+        case isTrue =>
+          unwind h
+          rec_terms_return h keeps laws
+        clear * - h laws
+
+finish_proof ruleAppFrame := by
   let ruleInstantiate := @ruleInstantiateFrame keeps laws
   let ruleParamTelescope := @ruleParamTelescopeFrame keeps laws
   let ruleWhnfFields := @ruleWhnfFieldsFrame keeps laws
@@ -5002,9 +5177,13 @@ theorem recursorRulesPreserveTypesFrame {ck : check.Checker} {d : env.Decl}
   let piStep := @rulePiFrame keeps laws
   let rules := @rulePreserveTypesLoopFrame' keeps laws
   unfold inductive.recursor_rules_preserve_types at call
-  unwind call using [levels, infer, telescope, piStep, rules]
-  all_goals try simp only [ruleTypesOutTerms] at *
-  all_goals first | exact (fail_not_ok call).elim | rec_terms_return call keeps laws
+  cases kind : d.kind <;> simp only [kind] at call
+  all_goals try exact (fail_not_ok call).elim
+  obtain ⟨⟨us, t⟩, hlevels, call⟩ := bind_eq_ok call
+  have kept := levels hlevels
+  unwind call using [infer, telescope, piStep, rules]
+  all_goals simp only [ruleTypesOutTerms] at *
+  all_goals rec_terms_return call keeps laws
 
 end
 
@@ -5055,20 +5234,10 @@ local macro "query_backing_return " h:ident : tactic => `(tactic| (
   | exact queryBackingRefl _
   | chain_term_backing))
 
-private theorem queryEvalTermBacking {en : nbe.Engine} {e : U32}
-    {out : core.result.Result nbe.V (error_ast.Error error.Diagnostic) × nbe.Engine}
-    (h : nbe.Engine.eval_term en e = .ok out) : TermsBackingKept en.t out.2.t :=
-  recursorEvalFrame checkerBackingFrame h
-
 theorem queryInferTermBacking {en : nbe.Engine} {e : U32} {checked : Bool}
     {out : core.result.Result nbe.V (error_ast.Error error.Diagnostic) × nbe.Engine}
     (h : nbe.Engine.infer_term en checked e = .ok out) : TermsBackingKept en.t out.2.t :=
   checkerInferTermFrame checkerBackingFrame h
-
-private theorem queryTypesAgreeBacking {en : nbe.Engine} {x y : nbe.V}
-    {out : core.result.Result Bool (error_ast.Error error.Diagnostic) × nbe.Engine}
-    (h : nbe.Engine.types_agree en x y = .ok out) : TermsBackingKept en.t out.2.t :=
-  recursorTypesAgreeFrame checkerBackingFrame h
 
 private theorem queryCheckerReduceBacking {ck : check.Checker} {e : U32}
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
@@ -5108,16 +5277,6 @@ private theorem queryAnswerKeeps {ck ck' : check.Checker} {q : parse.query.Query
     ck'.en.env = ck.en.env ∧ TermsBackingKept ck.en.t ck'.en.t :=
   ⟨congrArg NamesKey.env (queryAnswerKey run), queryAnswerBacking run⟩
 
-/-! The verifier's builders keep the arenas and their leases. The generated proofs follow each
-call and compose the backing relation at the returning verifier. -/
-
-section VerifierBacking
-
--- Some schema loops capture the parameters of all preceding checks.
-set_option maxRecDepth 8192
--- Unwinding the largest schema checks traverses many dependent matches.
-set_option maxHeartbeats 3000000
-
 private theorem verifierConstBacking {t : term.Terms} {nm : U32} {levels : Slice U32}
     {out : U32 × term.Terms} (h : term.Terms.constant t nm levels = .ok out) :
     TermsBackingKept t out.2 := by
@@ -5141,286 +5300,6 @@ private theorem verifierAppsBacking {t : term.Terms} {fn : U32} {args : Slice U3
   unfold term.Terms.apps at h
   peel h as ⟨it, _ignored⟩
   exact apps it _ _ _ h
-
-private theorem verifierAbstractBacking {t : term.Terms} {e v d : U32}
-    {out : U32 × term.Terms} (h : term.Terms.abstract_free t e v d = .ok out) :
-    TermsBackingKept t out.2 :=
-  terms_abstract_free_backing (r := out.1) h
-
-private theorem verifierDeclTypeBacking {en : nbe.Engine} {ty : U32}
-    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × nbe.Engine}
-    (h : nbe.Engine.check_decl_type en ty = .ok out) : TermsBackingKept en.t out.2.t := by
-  unfold nbe.Engine.check_decl_type at h
-  obtain ⟨⟨r, en'⟩, call, h⟩ := bind_eq_ok h
-  exact (queryBackingOfEqual (engine_check_telescope_terms_frame call)).trans (queryVerdictBacking h)
-
-private theorem verifierDeclValueBacking {en : nbe.Engine} {e ty : U32}
-    {out : core.result.Result Bool (error_ast.Error error.Diagnostic) × nbe.Engine}
-    (h : nbe.Engine.check_decl_value en e ty = .ok out) : TermsBackingKept en.t out.2.t := by
-  unfold nbe.Engine.check_decl_value at h
-  obtain ⟨⟨r, en'⟩, call, h⟩ := bind_eq_ok h
-  exact (queryBackingOfEqual (engine_check_value_terms_frame call)).trans (queryVerdictBacking h)
-
-private abbrev verifierLoopOutput : (Option Unit × native.Verifier) ⊕ native.Verifier → native.Verifier
-  | .inl out => out.2
-  | .inr out => out
-
-section
-open Lean Elab Tactic Meta Command
-
-private def verifierBackingName (n : Name) : Name :=
-  Name.mkSimple ("verifier_" ++ n.getString!.replace "." "_" ++
-    (if n.getPrefix.getString! == "impl" then "_impl_backing" else "_backing"))
-
-private partial def verifierOutputExpr (out : Expr) : MetaM (Option Expr) := do
-  let ty ← whnf (← inferType out)
-  if ty.isConstOf ``native.Verifier then
-    return some out
-  if ty.isAppOfArity ``Sum 2 then
-    let x ← mkAppM ``verifierLoopOutput #[out]
-    return some x
-  if ty.isAppOfArity ``Prod 2 then
-    if let some v ← verifierOutputExpr (← mkAppM ``Prod.snd #[out]) then
-      return some v
-    verifierOutputExpr (← mkAppM ``Prod.fst #[out])
-  else
-    return none
-
-private def verifierTermsExpr (v : Expr) : MetaM Expr := do
-  mkAppM ``nbe.Engine.t #[← mkAppM ``native.Verifier.en #[v]]
-
-private def verifierFixedParameters (fn : Name) : MetaM (Array Name) := do
-  let induct := fn ++ `fixpoint_induct
-  executeReservedNameAction induct
-  forallTelescope (← inferType (← mkConstWithFreshMVarLevels induct)) fun xs _ => do
-    (xs.extract 0 (xs.size - 3)).mapM fun x => return (← x.fvarId!.getDecl).userName
-
-private def verifierBackingType (fn : Name) (fixed : Array Name) : TermElabM Expr := do
-  let f ← mkConstWithFreshMVarLevels fn
-  forallTelescope (← inferType f) fun xs resultType => do
-    let fvs ← xs.mapM fun x => x.fvarId!.getDecl
-    let some input := fvs.find? (fun x => x.type.isConstOf ``native.Verifier)
-      | throwError "expected a verifier argument"
-    let outTy := resultType.appArg!
-    withLocalDecl `out .implicit outTy fun out => do
-      let some result ← verifierOutputExpr out | throwError "expected a returning verifier"
-      let premise ← mkEq (mkAppN f xs) (← mkAppM ``Result.ok #[out])
-      let target ← mkAppM ``TermsBackingKept #[← verifierTermsExpr input.toExpr, ← verifierTermsExpr result]
-      let flags := fvs.map fun x => fixed.contains x.userName
-      let fixedArgs := (xs.zip flags).filterMap fun (x, keep) => if keep then some x else none
-      let rest := (xs.zip flags).filterMap fun (x, keep) => if keep then none else some x
-      let ty ← mkForallFVars (fixedArgs ++ rest ++ #[out]) (← mkArrow premise target)
-      let rec implicitize (n : Nat) (type : Expr) : Expr :=
-        match n, type with
-        | n + 1, .forallE nm domain body _ =>
-          .forallE nm domain (implicitize n body) .implicit
-        | _, t => t
-      let ty := implicitize (xs.size + 1) ty
-      pure ty
-
-private def verifierBackingSteps (call : Ident) (routineLemmas : Array Ident) : TacticM Unit := do
-  let action ← `(tactic| unwind_step $call:ident $routineLemmas:ident*)
-  evalTactic (← `(tactic| repeat' ($action:tactic)))
-  let goals ← getGoals
-  let mut remaining := []
-  for goal in goals do
-    setGoals [goal]
-    withMainContext do
-      let h ← getLocalDeclFromUserName call.getId
-      let some (_, lhs, _) := (← instantiateMVars h.type).eq? | return
-      let head := lhs.consumeMData.getAppFn.constName?
-      for frame in routineLemmas do
-        if head.isSome && (← unwindLemmaHead frame.getId) == head then
-          evalTactic (← `(tactic| have := $frame $call))
-    remaining := remaining ++ (← getGoals)
-  setGoals remaining
-
-private def verifierFrameLemmas (fn : Name) : TacticM (Array Ident) := do
-  let some info := (← getEnv).find? fn | throwError "missing verifier function"
-  let equation := fn ++ `eq_def
-  executeReservedNameAction equation
-  let body := ((← getEnv).find? equation).map (·.type) |>.getD (info.value?.getD info.type)
-  let names := body.getUsedConstants
-  let env ← getEnv
-  let methods := names.filterMap fun callee =>
-    if (``native.Verifier).isPrefixOf callee then
-      let frame := mkPrivateName env (`Layered.Stateful ++ verifierBackingName callee)
-      if env.contains frame then some (mkIdent frame) else none
-    else none
-  let primitives := #[mkIdent ``queryNodeBacking, mkIdent ``verifierConstBacking,
-    mkIdent ``verifierAppsBacking, mkIdent ``verifierAbstractBacking, mkIdent ``verifierDeclTypeBacking,
-    mkIdent ``verifierDeclValueBacking, mkIdent ``queryEvalTermBacking, mkIdent ``queryTypesAgreeBacking]
-  pure (methods ++ primitives)
-
-local elab "walk_verifier_backing " call:ident " for " fn:ident : tactic => withMainContext do
-  let fnName ← realizeGlobalConstNoOverloadWithInfo fn
-  verifierBackingSteps call (← verifierFrameLemmas fnName)
-
-local elab "intro_verifier_fixed " count:num : tactic => do
-  let (_, g) ← (← getMainGoal).introN count.getNat
-  replaceMainGoal [g]
-
-elab "derive_verifier_backing " fn:ident : command => do
-  let (fnName, sig, fixedCount, isLoop) ← liftTermElabM do
-    let callee ← realizeGlobalConstNoOverloadWithInfo fn
-    let isLoop := (PartialFixpoint.eqnInfoExt.find? (← getEnv) callee).isSome
-    let fixed ← if isLoop then verifierFixedParameters callee else pure #[]
-    return (callee, ← verifierBackingType callee fixed, fixed.size, isLoop)
-  let frameName := mkPrivateName (← getEnv) (`Layered.Stateful ++ verifierBackingName fnName ++ `Spec)
-  liftTermElabM do
-    addDecl (.defnDecl {
-      «name» := frameName
-      levelParams := []
-      type := mkSort .zero
-      value := sig
-      hints := .regular 0
-      safety := .safe })
-  let spec := mkIdent frameName
-  let theoremName := mkIdent (verifierBackingName fnName)
-  let fixedCount := Syntax.mkNumLit (toString fixedCount)
-  if isLoop then
-    elabCommand (← `(command| private theorem $theoremName:ident : $spec := by
-      unfold $spec
-      intro_verifier_fixed $fixedCount:num
-      partial_induct $fn
-      intro loop ih
-      intros
-      name_last h
-      walk_verifier_backing h for $fn
-      all_goals
-        first
-        | (steps_with ih; query_backing_return h)
-        | (have := ih h; subst_pairs; chain_term_backing)
-        | (subst_pairs; chain_term_backing)))
-  else
-    elabCommand (← `(command| private theorem $theoremName:ident : $spec := by
-      unfold $spec
-      intros
-      name_last h
-      unfold $fn at h
-      walk_verifier_backing h for $fn
-      all_goals first | query_backing_return h | (subst_pairs; chain_term_backing)))
-
-end
-
-derive_verifier_backing native.Verifier.arrow
-derive_verifier_backing native.Verifier.c
-derive_verifier_backing native.Verifier.bool_arrow2
-derive_verifier_backing native.Verifier.app
-derive_verifier_backing native.Verifier.c1
-derive_verifier_backing native.Verifier.eq
-derive_verifier_backing native.Verifier.impl.nat
-derive_verifier_backing native.Verifier.eq_nat
-derive_verifier_backing native.Verifier.pi
-derive_verifier_backing native.Verifier.lam
-derive_verifier_backing native.Verifier.holds_loop
-derive_verifier_backing native.Verifier.holds
-derive_verifier_backing native.Verifier.typed
-derive_verifier_backing native.Verifier.app2
-derive_verifier_backing native.Verifier.hole
-derive_verifier_backing native.Verifier.congruence
-derive_verifier_backing native.Verifier.bool_lit
-derive_verifier_backing native.Verifier.bits_function_schemas_loop
-derive_verifier_backing native.Verifier.bits_function_schemas
-derive_verifier_backing native.Verifier.konst
-derive_verifier_backing native.Verifier.family
-derive_verifier_backing native.Verifier.sig
-derive_verifier_backing native.Verifier.measure
-derive_verifier_backing native.Verifier.mu
-derive_verifier_backing native.Verifier.le
-derive_verifier_backing native.Verifier.impl.succ
-derive_verifier_backing native.Verifier.lt
-derive_verifier_backing native.Verifier.rec_ty
-derive_verifier_backing native.Verifier.pair
-derive_verifier_backing native.Verifier.step_context
-derive_verifier_backing native.Verifier.bits_context
-derive_verifier_backing native.Verifier.lit
-derive_verifier_backing native.Verifier.odd
-derive_verifier_backing native.Verifier.dite
-derive_verifier_backing native.Verifier.not
-derive_verifier_backing native.Verifier.cdite
-derive_verifier_backing native.Verifier.if_true
-derive_verifier_backing native.Verifier.bits_step
-derive_verifier_backing native.Verifier.bits_right
-derive_verifier_backing native.Verifier.bits_on_false
-derive_verifier_backing native.Verifier.bits_body
-derive_verifier_backing native.Verifier.step_abstraction
-derive_verifier_backing native.Verifier.bits_lam
-derive_verifier_backing native.Verifier.bits_schemas
-derive_verifier_backing native.Verifier.eager
-derive_verifier_backing native.Verifier.start
-derive_verifier_backing native.Verifier.fix_go
-derive_verifier_backing native.Verifier.go_lam
-derive_verifier_backing native.Verifier.fuel_ty
-derive_verifier_backing native.Verifier.step_ty
-derive_verifier_backing native.Verifier.step_lam
-derive_verifier_backing native.Verifier.fun_ty
-derive_verifier_backing native.Verifier.fix_step_schemas
-derive_verifier_backing native.Verifier.decidable
-derive_verifier_backing native.Verifier.prop
-derive_verifier_backing native.Verifier.fix_logic_schemas
-derive_verifier_backing native.Verifier.fix_measure_schemas
-derive_verifier_backing native.Verifier.fix_context
-derive_verifier_backing native.Verifier.descent
-derive_verifier_backing native.Verifier.recursion
-derive_verifier_backing native.Verifier.fix_recursion_schemas
-derive_verifier_backing native.Verifier.fix_schemas
-derive_verifier_backing native.Verifier.fuel_lemma
-derive_verifier_backing native.Verifier.lt_succ_self
-derive_verifier_backing native.Verifier.fuel_schemas
-derive_verifier_backing native.Verifier.reflects_decide
-derive_verifier_backing native.Verifier.reflects
-derive_verifier_backing native.Verifier.intro
-derive_verifier_backing native.Verifier.decides_bool_loop0_loop0
-derive_verifier_backing native.Verifier.decides_bool_loop0
-derive_verifier_backing native.Verifier.decides_bool
-derive_verifier_backing native.Verifier.relation
-derive_verifier_backing native.Verifier.decides
-derive_verifier_backing native.Verifier.dite_schemas_loop
-derive_verifier_backing native.Verifier.dite_schemas
-derive_verifier_backing native.Verifier.fix_common
-derive_verifier_backing native.Verifier.op_lam
-derive_verifier_backing native.Verifier.unfolds_to_fix
-derive_verifier_backing native.Verifier.bitwise
-derive_verifier_backing native.Verifier.euclid_call
-derive_verifier_backing native.Verifier.euclid_on_false
-derive_verifier_backing native.Verifier.euclid_body
-derive_verifier_backing native.Verifier.euclid_lam
-derive_verifier_backing native.Verifier.euclid_schemas
-derive_verifier_backing native.Verifier.gcd
-derive_verifier_backing native.Verifier.mod_short
-derive_verifier_backing native.Verifier.mod_fits
-derive_verifier_backing native.Verifier.mod_branch_schemas
-derive_verifier_backing native.Verifier.mod_branch
-derive_verifier_backing native.Verifier.impl.zero
-derive_verifier_backing native.Verifier.mod_unfold_schemas
-derive_verifier_backing native.Verifier.fuel_context
-derive_verifier_backing native.Verifier.base_case
-derive_verifier_backing native.Verifier.on_short
-derive_verifier_backing native.Verifier.step
-derive_verifier_backing native.Verifier.go
-derive_verifier_backing native.Verifier.on_fits
-derive_verifier_backing native.Verifier.fuel_step_branch_schemas
-derive_verifier_backing native.Verifier.fuel_step_schemas
-derive_verifier_backing native.Verifier.on_zero
-derive_verifier_backing native.Verifier.on_positive
-derive_verifier_backing native.Verifier.fuel_entry_branch_schemas
-derive_verifier_backing native.Verifier.fuel_entry_schemas
-derive_verifier_backing native.Verifier.decides_le
-derive_verifier_backing native.Verifier.fuel_recursion
-derive_verifier_backing native.Verifier.modulo
-derive_verifier_backing native.Verifier.succ_succ
-derive_verifier_backing native.Verifier.ble
-derive_verifier_backing native.Verifier.beq
-derive_verifier_backing native.Verifier.base
-derive_verifier_backing native.Verifier.shift_right
-derive_verifier_backing native.Verifier.shift_left
-derive_verifier_backing native.Verifier.power
-derive_verifier_backing native.Verifier.sub
-derive_verifier_backing native.Verifier.add
-derive_verifier_backing native.Verifier.op
-
-end VerifierBacking
 
 private theorem verifierSuccBacking {t t' : term.Terms} {l out : U32}
     (h : term.Terms.succ t l = .ok (out, t')) : TermsBackingKept t t' := by
@@ -5448,25 +5327,314 @@ private theorem validation_succ_backing {t : term.Terms} {l : U32} {out : U32 ×
     (h : term.Terms.succ t l = .ok out) : TermsBackingKept t out.2 :=
   verifierSuccBacking (out := out.1) h
 
-set_option maxHeartbeats 3000000 in
--- The expected type branches on every reserved name.
-private theorem validation_expected_type_backing {ck : check.Checker} {nm : Str} {u : U32}
-    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
-    (h : builtins.expected_type ck nm u = .ok out) : TermsBackingKept ck.en.t out.2.en.t := by
+open Layered.Session.ValidateHelpers
+
+-- Follow the reserved-name tests in ValidateMap. At each nested sum, retain the
+-- outstanding return equations and the backing frame up to the common sort nodes.
+
+start_proof validation_expected_type_backing {ck ck' : check.Checker} {nm : Str} {u : U32}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (h : builtins.expected_type ck nm u = .ok (r, ck')) : TermsBackingKept ck.en.t ck'.en.t := by
   unfold builtins.expected_type at h
-  repeat' (first
-    | ite_split h
-    | unwind_step h validation_succ_backing queryNodeBacking validation_named_const_backing
-        validation_local_backing queryBindBacking verifierAppsBacking queryAppBacking verifierConstBacking)
-  all_goals first
-    | query_backing_return h
-    | (have := validation_named_const_backing h; chain_term_backing)
+  obtain ⟨⟨one, t⟩, h0, h⟩ := bind_eq_ok h
+  obtain ⟨⟨prop, t1⟩, h1', h⟩ := bind_eq_ok h
+  obtain ⟨⟨type_, t2⟩, h2', h⟩ := bind_eq_ok h
+  obtain ⟨⟨sort_u, t3⟩, h3', h⟩ := bind_eq_ok h
+  have ht3 : TermsBackingKept ck.en.t t3 :=
+    ((validation_succ_backing h0).trans (queryNodeBacking h1')).trans
+      ((queryNodeBacking h2').trans (queryNodeBacking h3'))
+  by_cases h1 : nm = toStr "False"
+  · subst h1; have h := peel_str_eq h; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ht3
+  have h := peel_str_ne h1 h
+  by_cases h2 : nm = toStr "True"
+  · subst h2; have h := peel_str_eq h; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ht3
+  have h := peel_str_ne h2 h
+  by_cases h3 : nm = toStr "Nat"
+  · subst h3; have h := peel_str_eq h; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ht3
+  have h := peel_str_ne h3 h
+  by_cases h4 : nm = toStr "Bool"
+  · subst h4; have h := peel_str_eq h; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ht3
+  have h := peel_str_ne h4 h
+  by_cases h5 : nm = toStr "True.intro"
+  · subst h5; have h := peel_str_eq h; obtain ⟨_, -, h⟩ := bind_eq_ok h; exact ht3.trans (validation_named_const_backing h)
+  have h := peel_str_ne h5 h
+  by_cases h6 : nm = toStr "Nat.zero"
+  · subst h6; have h := peel_str_eq h; obtain ⟨_, -, h⟩ := bind_eq_ok h; exact ht3.trans (validation_named_const_backing h)
+  have h := peel_str_ne h6 h
+  by_cases h7 : nm = toStr "Nat.succ"
+  · subst h7; have h := peel_str_eq h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r0, ck1⟩, hnc, h⟩ := bind_eq_ok h
+    have hck1 : TermsBackingKept ck.en.t ck1.en.t := ht3.trans (validation_named_const_backing hnc)
+    cases r0 with
+    | Err _ => obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hck1
+    | Ok val =>
+      obtain ⟨⟨_, ck2⟩, hl, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨_, ck3⟩, hb, h⟩ := bind_eq_ok h
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact (hck1.trans (validation_local_backing hl)).trans (queryBindBacking hb)
+  clear * - ht3 h h7
+
+resume_proof validation_expected_type_backing := by
+  have h := peel_str_ne h7 h
+  by_cases h8 : nm = toStr "Bool.false"
+  · subst h8; have h := peel_str_sum_eq h; rw [bind_ok] at h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h; exact ht3.trans (validation_named_const_backing h)
+  have h := peel_str_sum_ne h8 h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  by_cases h9 : nm = toStr "Bool.true"
+  · subst h9; have hs := peel_str_eq hs; cases Result.ok_injective hs
+    obtain ⟨_, -, h⟩ := bind_eq_ok h; exact ht3.trans (validation_named_const_backing h)
+  have hs := peel_str_ne h9 hs
+  by_cases h10 : nm = toStr "Eq"
+  · subst h10; have hs := peel_str_sum_eq hs; rw [bind_ok] at hs
+    obtain ⟨⟨_, ck1⟩, hl1, hs⟩ := bind_eq_ok hs
+    obtain ⟨⟨_, ck2⟩, hl2, hs⟩ := bind_eq_ok hs
+    have hs := peel_str_eq hs
+    obtain ⟨⟨_, ck3⟩, hl3, hs⟩ := bind_eq_ok hs
+    obtain ⟨_, -, hs⟩ := bind_eq_ok hs
+    obtain ⟨⟨_, ck4⟩, hb, hs⟩ := bind_eq_ok hs
+    cases Result.ok_injective hs
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact (((ht3.trans (validation_local_backing hl1)).trans (validation_local_backing hl2)).trans
+      (validation_local_backing hl3)).trans (queryBindBacking hb)
+  have hs := peel_str_sum_ne h10 hs
+  obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
+  by_cases h11 : nm = toStr "Eq.refl"
+  · subst h11; have hs1 := peel_str_eq hs1; cases Result.ok_injective hs1
+    obtain ⟨⟨_, ck1⟩, hl1, hs⟩ := bind_eq_ok hs
+    obtain ⟨⟨_, ck2⟩, hl2, hs⟩ := bind_eq_ok hs
+    have hs := peel_str_ne h10 hs
+    obtain ⟨_, -, hs⟩ := bind_eq_ok hs
+    obtain ⟨⟨r0, ck3⟩, hnc, hs⟩ := bind_eq_ok hs
+    have hck3 := ((ht3.trans (validation_local_backing hl1)).trans (validation_local_backing hl2)).trans
+      (validation_named_const_backing hnc)
+    cases r0 with
+    | Err _ =>
+      cases Result.ok_injective hs; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hck3
+    | Ok val =>
+      obtain ⟨_, -, hs⟩ := bind_eq_ok hs
+      obtain ⟨⟨_, t5⟩, happs, hs⟩ := bind_eq_ok hs
+      obtain ⟨_, -, hs⟩ := bind_eq_ok hs
+      obtain ⟨⟨_, ck4⟩, hb, hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact (hck3.trans (verifierAppsBacking happs)).trans (queryBindBacking hb)
+  clear * - ht3 h hs hs1 h11
+
+resume_proof validation_expected_type_backing := by
+  have hs1 := peel_str_ne h11 hs1
+  by_cases h12 : nm = toStr "Nonempty"
+  · subst h12; have hs1 := peel_str_sum_eq hs1; rw [bind_ok] at hs1
+    obtain ⟨⟨_, ck1⟩, hl1, hs1⟩ := bind_eq_ok hs1
+    have hs1 := peel_str_eq hs1
+    obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨⟨_, ck2⟩, hb, hs1⟩ := bind_eq_ok hs1
+    cases Result.ok_injective hs1; cases Result.ok_injective hs
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact (ht3.trans (validation_local_backing hl1)).trans (queryBindBacking hb)
+  have hs1 := peel_str_sum_ne h12 hs1
+  obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+  by_cases h13 : nm = toStr "Nonempty.intro"
+  · subst h13; have hs2 := peel_str_eq hs2; cases Result.ok_injective hs2
+    obtain ⟨⟨_, ck1⟩, hl1, hs1⟩ := bind_eq_ok hs1
+    have hs1 := peel_str_ne h12 hs1
+    obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨⟨r0, ck2⟩, hnc, hs1⟩ := bind_eq_ok hs1
+    have hck2 := (ht3.trans (validation_local_backing hl1)).trans (validation_named_const_backing hnc)
+    cases r0 with
+    | Err _ =>
+      cases Result.ok_injective hs1; cases Result.ok_injective hs
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hck2
+    | Ok val =>
+      obtain ⟨⟨_, t5⟩, happ, hs1⟩ := bind_eq_ok hs1
+      have hs1 := peel_str_eq hs1
+      obtain ⟨⟨_, ck3⟩, hl3, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨⟨_, ck4⟩, hb, hs1⟩ := bind_eq_ok hs1
+      cases Result.ok_injective hs1; cases Result.ok_injective hs
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ((hck2.trans (queryAppBacking happ)).trans (validation_local_backing hl3)).trans (queryBindBacking hb)
+  have hs2 := peel_str_ne h13 hs2
+  by_cases h14 : nm = toStr "Classical.choice"
+  · subst h14; have hs2 := peel_str_eq hs2; cases Result.ok_injective hs2
+    obtain ⟨⟨_, ck1⟩, hl1, hs1⟩ := bind_eq_ok hs1
+    have hs1 := peel_str_ne h12 hs1
+    obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨⟨r0, ck2⟩, hnc, hs1⟩ := bind_eq_ok hs1
+    have hck2 := (ht3.trans (validation_local_backing hl1)).trans (validation_named_const_backing hnc)
+    cases r0 with
+    | Err _ =>
+      cases Result.ok_injective hs1; cases Result.ok_injective hs
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hck2
+    | Ok val =>
+      obtain ⟨⟨_, t5⟩, happ, hs1⟩ := bind_eq_ok hs1
+      have hs1 := peel_str_ne h13 hs1
+      obtain ⟨⟨_, ck3⟩, hl3, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨⟨_, ck4⟩, hb, hs1⟩ := bind_eq_ok hs1
+      cases Result.ok_injective hs1; cases Result.ok_injective hs
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ((hck2.trans (queryAppBacking happ)).trans (validation_local_backing hl3)).trans (queryBindBacking hb)
+  clear * - ht3 h hs hs1 hs2 h14
+
+resume_proof validation_expected_type_backing := by
+  have hs2 := peel_str_ne h14 hs2
+  by_cases h15 : nm = toStr "Iff"
+  · subst h15; have hs2 := peel_str_sum_eq hs2; rw [bind_ok] at hs2
+    obtain ⟨⟨_, ck1⟩, hl1, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨⟨_, ck2⟩, hl2, hs2⟩ := bind_eq_ok hs2
+    have hs2 := peel_str_eq hs2
+    obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨⟨_, ck3⟩, hb, hs2⟩ := bind_eq_ok hs2
+    cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ((ht3.trans (validation_local_backing hl1)).trans (validation_local_backing hl2)).trans (queryBindBacking hb)
+  have hs2 := peel_str_sum_ne h15 hs2
+  obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
+  by_cases h16 : nm = toStr "Iff.intro"
+  · subst h16; have hs3 := peel_str_eq hs3; cases Result.ok_injective hs3
+    obtain ⟨⟨_, ck1⟩, hl1, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨⟨_, ck2⟩, hl2, hs2⟩ := bind_eq_ok hs2
+    have hs2 := peel_str_ne h15 hs2
+    obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨⟨r0, ck3⟩, hnc, hs2⟩ := bind_eq_ok hs2
+    have hck3 := ((ht3.trans (validation_local_backing hl1)).trans (validation_local_backing hl2)).trans
+      (validation_named_const_backing hnc)
+    cases r0 with
+    | Err _ =>
+      cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hck3
+    | Ok val =>
+      obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨⟨_, t5⟩, happs, hs2⟩ := bind_eq_ok hs2
+      have hs2 := peel_str_eq hs2
+      obtain ⟨⟨_, ck4⟩, hl4, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨⟨_, ck5⟩, hb5, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨⟨_, ck6⟩, hl6, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨⟨_, ck7⟩, hb7, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨⟨_, ck8⟩, hl8, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨⟨_, ck9⟩, hl9, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨⟨_, ck10⟩, hb10, hs2⟩ := bind_eq_ok hs2
+      cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact (((((((hck3.trans (verifierAppsBacking happs)).trans (validation_local_backing hl4)).trans
+        (queryBindBacking hb5)).trans (validation_local_backing hl6)).trans
+        (queryBindBacking hb7)).trans (validation_local_backing hl8)).trans
+        (validation_local_backing hl9)).trans (queryBindBacking hb10)
+  have hs3 := peel_str_ne h16 hs3
+  by_cases h17 : nm = toStr "propext"
+  · subst h17; have hs3 := peel_str_eq hs3; cases Result.ok_injective hs3
+    obtain ⟨⟨_, ck1⟩, hl1, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨⟨_, ck2⟩, hl2, hs2⟩ := bind_eq_ok hs2
+    have hs2 := peel_str_ne h15 hs2
+    obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨⟨r0, ck3⟩, hnc, hs2⟩ := bind_eq_ok hs2
+    have hck3 := ((ht3.trans (validation_local_backing hl1)).trans (validation_local_backing hl2)).trans
+      (validation_named_const_backing hnc)
+    cases r0 with
+    | Err _ =>
+      cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hck3
+    | Ok val =>
+      obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨⟨_, t5⟩, happs, hs2⟩ := bind_eq_ok hs2
+      have hs2 := peel_str_ne h16 hs2
+      obtain ⟨⟨_, ck4⟩, hl4, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨⟨r1, ck5⟩, hnc1, hs2⟩ := bind_eq_ok hs2
+      have hck5 := ((hck3.trans (verifierAppsBacking happs)).trans (validation_local_backing hl4)).trans
+        (validation_named_const_backing hnc1)
+      cases r1 with
+      | Err _ =>
+        cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hck5
+      | Ok val1 =>
+        obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨⟨_, t6⟩, happs1, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨⟨_, ck6⟩, hb6, hs2⟩ := bind_eq_ok hs2
+        cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact (hck5.trans (verifierAppsBacking happs1)).trans (queryBindBacking hb6)
+  clear * - ht3 h hs hs1 hs2 hs3 h17
+
+finish_proof validation_expected_type_backing := by
+  have hs3 := peel_str_ne h17 hs3
+  by_cases h18 : nm = toStr "Quot.sound"
+  · subst h18
+    have hs3 := peel_str_eq hs3
+    obtain ⟨⟨_, ck1⟩, hl1, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨⟨_, ck2⟩, hl2, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨⟨_, ck3⟩, hl3, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨⟨_, ck4⟩, hb4, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨⟨_, ck5⟩, hl5, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨⟨_, t4⟩, ha4, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨⟨_, ck6⟩, hl6, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨⟨r0, ck7⟩, hnc7, hs3⟩ := bind_eq_ok hs3
+    have hck7 := (((((((ht3.trans (validation_local_backing hl1)).trans (validation_local_backing hl2)).trans
+      (validation_local_backing hl3)).trans (queryBindBacking hb4)).trans
+      (validation_local_backing hl5)).trans (verifierAppsBacking ha4)).trans
+      (validation_local_backing hl6)).trans (validation_named_const_backing hnc7)
+    cases r0 with
+    | Err _ =>
+      cases Result.ok_injective hs3; cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hck7
+    | Ok val =>
+      obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+      obtain ⟨⟨_, t5⟩, ha5, hs3⟩ := bind_eq_ok hs3
+      obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+      obtain ⟨⟨r1, ck8⟩, hnc8, hs3⟩ := bind_eq_ok hs3
+      have hck8 := (hck7.trans (verifierAppsBacking ha5)).trans (validation_named_const_backing hnc8)
+      cases r1 with
+      | Err _ =>
+        cases Result.ok_injective hs3; cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hck8
+      | Ok val1 =>
+        obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨⟨_, t6⟩, ha6, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨⟨_, t7⟩, ha7, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨⟨r2, ck9⟩, hnc9, hs3⟩ := bind_eq_ok hs3
+        have hck9 := ((hck8.trans (verifierAppsBacking ha6)).trans (verifierAppsBacking ha7)).trans
+          (validation_named_const_backing hnc9)
+        cases r2 with
+        | Err _ =>
+          cases Result.ok_injective hs3; cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+          obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hck9
+        | Ok val2 =>
+          obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+          obtain ⟨⟨_, t8⟩, ha8, hs3⟩ := bind_eq_ok hs3
+          obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+          obtain ⟨⟨_, ck10⟩, hb10, hs3⟩ := bind_eq_ok hs3
+          cases Result.ok_injective hs3; cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+          obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact (hck9.trans (verifierAppsBacking ha8)).trans (queryBindBacking hb10)
+  · have hs3 := peel_str_ne h18 hs3
+    obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨p, hnc, hs3⟩ := bind_eq_ok hs3
+    cases Result.ok_injective hs3; cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ht3.trans (validation_named_const_backing hnc)
 
 private theorem validation_check_signature_backing {ck : check.Checker} {nm : Str} {u ty : U32}
     {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker}
     (h : builtins.check_signature ck nm u ty = .ok out) : TermsBackingKept ck.en.t out.2.en.t := by
   unfold builtins.check_signature at h
-  unwind h using [validation_expected_type_backing]
+  obtain ⟨⟨r, ck1⟩, expected, h⟩ := bind_eq_ok h
+  have kept := validation_expected_type_backing expected
+  cases r <;> simp only at h
+  all_goals unwind h
   all_goals query_backing_return h
 
 private theorem validate_level_backing {t : term.Terms} {u : level_ast.Univ} {out : U32 × term.Terms}
@@ -5486,19 +5654,99 @@ private theorem validate_take_backing {t : term.Terms} {out : term.Terms × term
     (h : core.mem.take term.Terms.Insts.CoreDefaultDefault t = .ok out) : TermsBackingKept t out.1 :=
   queryBackingOfEqual (Layered.Session.mem_take_terms (z := out.2) h)
 
-set_option maxHeartbeats 3000000 in
--- The validator branches on the declaration kind and reserved shape.
-/-- Built-in signature validation preserves the leases and backing of the caller's term store. -/
-theorem builtins_validate_backing {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+start_proof builtins_validate_backing_proof {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {d : env.Decl} {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × term.Terms}
     (h : builtins.validate t ev ctx d = .ok out) : TermsBackingKept t out.2 := by
   unfold builtins.validate at h
-  repeat' (first
-    | ite_split h
-    | unwind_step h validate_level_backing validation_check_signature_backing validate_checker_backing
-        validate_into_parts_backing validate_take_backing)
-  all_goals query_backing_return h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨nm, -, h⟩ := bind_eq_ok h
+  obtain ⟨quotient, -, h⟩ := bind_eq_ok h
+  obtain ⟨shape, -, h⟩ := bind_eq_ok h
+  obtain ⟨selected, selectRun, selectedTail⟩ := bind_eq_ok h
+  cases selected
+  case inr early =>
+    by_cases hq : quotient = true
+    · simp only [hq, ↓reduceIte] at selectRun
+      cases Result.ok_injective selectRun
+    · rw [ite_eq_right hq] at selectRun
+      cases shape with
+      | none =>
+        simp only [bind_ok, Aeneas.Std.uncurry_apply_pair, ↓reduceIte] at selectRun
+        cases Result.ok_injective selectRun
+        query_backing_return selectedTail
+      | some shape =>
+        simp only [bind_ok, Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at selectRun
+        cases Result.ok_injective selectRun
+  case' inl shape =>
+    clear * - nm d shape selectedTail t ev ctx out
 
+resume_proof builtins_validate_backing_proof := by
+  dsimp only at selectedTail
+  ite_split selectedTail
+  case pos =>
+    unwind selectedTail
+    query_backing_return selectedTail
+  ite_split selectedTail
+  case pos =>
+    unwind selectedTail
+    query_backing_return selectedTail
+  cases shape
+  case none =>
+    dsimp only at selectedTail
+    obtain ⟨isQuot, -, quotTail⟩ := bind_eq_ok selectedTail
+    cases isQuot <;> simp only [Bool.false_eq_true, ↓reduceIte] at quotTail
+    all_goals unwind quotTail
+    all_goals query_backing_return quotTail
+  case' some reserved =>
+    obtain ⟨arity, reservedShape⟩ := reserved
+    change (if (d.params.len != arity) = true then _ else _) = Result.ok out at selectedTail
+    ite_split selectedTail
+    case pos =>
+      unwind selectedTail
+      query_backing_return selectedTail
+    obtain ⟨checkedShape, shapeRun, signatureTail⟩ := bind_eq_ok selectedTail
+    cases checkedShape
+    case' inl pass =>
+      clear * - arity signatureTail
+    case' inr error =>
+      cases Result.ok_injective signatureTail
+      apply queryBackingOfEqual
+      clear * - reservedShape shapeRun
+
+  swap
+
+resume_proof builtins_validate_backing_proof := by
+  dsimp only at signatureTail
+  obtain ⟨levelPair, levelRun, afterLevel⟩ := bind_eq_ok signatureTail
+  obtain ⟨levelTerms, u⟩ := levelPair
+  have kept : TermsBackingKept t levelTerms := by
+    ite_split levelRun
+    case pos =>
+      obtain ⟨i, -, afterIndex⟩ := bind_eq_ok levelRun
+      obtain ⟨levelResult, makeLevel, returnLevel⟩ := bind_eq_ok afterIndex
+      obtain ⟨newLevel, store⟩ := levelResult
+      cases Result.ok_injective returnLevel
+      exact validate_level_backing makeLevel
+    case neg =>
+      query_backing_return levelRun
+  unwind afterLevel using [validation_check_signature_backing, validate_checker_backing,
+    validate_into_parts_backing, validate_take_backing]
+  query_backing_return afterLevel
+
+finish_proof builtins_validate_backing_proof := by
+  cases reservedShape
+  all_goals
+    repeat' (first | ite_split shapeRun | unwind_step shapeRun)
+  all_goals cases Result.ok_injective shapeRun
+  all_goals rfl
+
+/-- Built-in signature validation preserves the leases and backing of the caller's term store. -/
+theorem builtins_validate_backing {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {d : env.Decl} {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × term.Terms}
+    (h : builtins.validate t ev ctx d = .ok out) : TermsBackingKept t out.2 :=
+  builtins_validate_backing_proof h
 
 private theorem recursorRuleLoopBacking (self : inductive.Recursors) :
     ∀ iter ck ihs out, inductive.Recursors.rule_loop self iter ck ihs = .ok out →
@@ -5746,7 +5994,7 @@ private theorem ctorParamsCallbackBacking : RuleTelescopeCallback
   cases Result.ok_injective h
   erw [inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut.eq_def] at call
   unwind call
-  all_goals query_backing_return call
+  query_backing_return call
 
 private theorem ctorFieldsCallbackBacking : RuleTelescopeCallback
     inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic := by
@@ -5810,7 +6058,6 @@ private def minorOutTerms (out : MinorOut) : term.Terms :=
   match out with
   | .inl (_, ck) | .inr (_, _, ck) => ck.en.t
 
-set_option maxHeartbeats 6000000 in
 private theorem minorPremiseLoopBacking (inds : Slice inductive.Ind) (params levels motives : Slice U32) :
     ∀ ck ctor fields ret idx indices cf cv cv1 mt mt1 ihs recs opened slice iter i msg
       packed extra metas ev ctx packed' extra' metas' ev' ctx' out,
@@ -5825,7 +6072,7 @@ private theorem minorPremiseLoopBacking (inds : Slice inductive.Ind) (params lev
   all_goals first
     | (have := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h; chain_term_backing)
     | (subst_pairs; cases Result.ok_injective h; simp only [minorOutTerms];
-        first | exact queryBackingRefl _ | chain_term_backing)
+        chain_term_backing)
 
 private theorem minorPremiseLoopBacking' {inds params levels motives ck ctor fields ret idx indices
     cf cv cv1 mt mt1 ihs recs opened slice iter i msg packed extra metas ev ctx packed' extra' metas' ev' ctx' out}

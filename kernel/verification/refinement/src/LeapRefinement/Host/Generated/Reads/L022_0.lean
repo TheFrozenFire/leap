@@ -27,7 +27,20 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L022_0 Kernel.check.Checker.checked_local
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L022_0 Kernel.check.Checker.defeq
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L022_0 Kernel.check.Checker.infer
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L022_0 Kernel.check.Checker.infer_sort
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L022_0 Kernel.check.Checker.is_prop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L022_0 Kernel.check.Checker.reduce
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L022_0 Kernel.check.check_typed
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L022_0 Kernel.declaration.Input.mutual_definition_block_loop
+derive_reads_mutual_sites Generated Kernel.inductive.Nested.replace
+derive_reads_mutual_member Generated Kernel.inductive.Nested.replace 0
+derive_reads_mutual_member Generated Kernel.inductive.Nested.replace 1
+derive_reads_mutual_finish Generated Kernel.inductive.Nested.replace
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L022_0 Kernel.inductive.Nested.replace Kernel.inductive.Nested.replace_uncached
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L022_0 Kernel.inductive.Nested.restore_recursor
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L022_0 Kernel.inductive.Nested.source_error
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L022_0 Kernel.inductive.Recursors.declarations
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L022_0

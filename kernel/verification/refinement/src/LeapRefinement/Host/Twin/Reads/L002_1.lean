@@ -14,7 +14,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each twin core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.check_block_closed_loop1_loop0
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.check_recursor_names_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.declare_supplied_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.dependencies.DependencyWalk.declaration_resolving
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.fresh_universe_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.install_inductive_metadata_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.install_rules_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.params_within.closure.closure'.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.reserve_names_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.nbe.Engine.absent_arguments_loop0
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.nbe.Engine.apply_many_loop0_loop0
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.nbe.Engine.charge_probe
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L002_1

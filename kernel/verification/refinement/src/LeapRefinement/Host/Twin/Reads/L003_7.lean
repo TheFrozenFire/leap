@@ -15,7 +15,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each twin core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Storage.const_universe_args
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Storage.find_hinted_loop0_loop0
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Storage.free_from_packed
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Storage.meta_slow
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Storage.push_binary_inline
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Storage.rewind
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Storage.try_view_node
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Storage.unpack_packed
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.StorageView.decode_view
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.snapshot.encode.write_hints_extending_loop0
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.synthetic.known
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.term.Terms.Insts.CoreDefaultDefault.default
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L003_7

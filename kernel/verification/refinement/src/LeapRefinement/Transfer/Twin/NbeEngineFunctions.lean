@@ -27,7 +27,6 @@ theorem nbe.Engine.major_function_expected_src {self : nbe.Engine} {n : U32} {le
     {q rest : Cursor pureSignature} {r : nbe.Fail × nbe.Engine}
     (hfm : ∀ fm, (alloc.sync.Arc.deref self.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hw : ArenaWF self.env.names)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.major_function_expected self n levels args).eval
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.major_function_expected self n levels args).entry q =
@@ -37,7 +36,7 @@ theorem nbe.Engine.major_function_expected_src {self : nbe.Engine} {n : U32} {le
   unfold nbe.Engine.major_function_expected
   obtain ⟨v, h1, h⟩ := body_bind_lift_ok h
   rw [h1]
-  first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+  rw [bind_ok]
   obtain ⟨c, mid, hcl, h⟩ := body_bind_ok h
   have hvenv : v.env = self.env := by
     unfold nbe.Engine.view at h1
@@ -57,18 +56,18 @@ theorem nbe.Engine.major_function_expected_src {self : nbe.Engine} {n : U32} {le
   obtain ⟨u0, hu0⟩ := body_prefix _ _ hcl
   have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hu0 ▸ hq)
   rw [hcl']
-  first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+  rw [bind_ok]
   obtain ⟨ie, hie, h⟩ := body_bind_lift_ok h
   rw [hie]
-  first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+  rw [bind_ok]
   by_cases hb : ie = true
   · replace h := (body_dite_pos hb).symm.trans h
     simp only [hb, ↓reduceIte]
     obtain ⟨a, mid2, hconst, h⟩ := body_bind_ok h
     have hconst' : nbe.Engine.constant self n levels = ok a :=
-      nbe.Engine.constant_src hfm hw hq1 hconst
+      nbe.Engine.constant_src hfm hq1 hconst
     rw [hconst']
-    first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+    rw [bind_ok]
     exact (body_lift_ok h).1
   · replace h := (body_dite_neg hb).symm.trans h
     simp only [hb, ↓reduceIte, Bool.false_eq_true]
@@ -102,7 +101,7 @@ theorem nbe.Engine.impl.known_src {self : nbe.Engine} {k : Option U32} {what : S
       synthetic.require_src hfmN hw hq hreq
     obtain ⟨hv, -⟩ := body_lift_ok hlift
     rw [hreq']
-    first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+    rw [bind_ok]
     cases n1 with
     | Ok n1' =>
       cases Result.ok_injective hv
@@ -112,7 +111,7 @@ theorem nbe.Engine.impl.known_src {self : nbe.Engine} {k : Option U32} {what : S
       have hdec' : nbe.Engine.decl self n1' = ok a :=
         nbe.Engine.decl_src hfmD hw hqmid hdec
       rw [hdec']
-      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+      rw [bind_ok]
       exact (body_lift_ok h).1
     | Err err =>
       rw [hv]
@@ -130,7 +129,7 @@ theorem nbe.Engine.impl.known_src {self : nbe.Engine} {k : Option U32} {what : S
     obtain ⟨a, mid2, hdec, h⟩ := body_bind_ok h
     have hdec' : nbe.Engine.decl self k1 = ok a := nbe.Engine.decl_src hfmD hw hq hdec
     rw [hdec']
-    first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+    rw [bind_ok]
     exact (body_lift_ok h).1
 
 /-- `Engine::list` interns the level slice into the store's list tables and leaves the rest of the
@@ -186,12 +185,12 @@ theorem nbe.Engine.list_env_eq {e e' : nbe.Engine} {levels : Slice U32} {l : nbe
           rfl
       | inr p =>
         by_cases h2 : levels.len = 2#usize
-        · rw [if_pos h2] at hs
+        · rw [ite_eq_left h2] at hs
           obtain ⟨i, -, hs⟩ := bind_eq_ok hs
           obtain ⟨i1, -, hs⟩ := bind_eq_ok hs
           obtain ⟨key, -, hs⟩ := bind_eq_ok hs
           by_cases hk : (key != core.num.U64.MAX) = true
-          · rw [if_pos hk] at hs
+          · rw [ite_eq_left hk] at hs
             obtain ⟨o, -, hs⟩ := bind_eq_ok hs
             cases o with
             | none =>
@@ -213,9 +212,9 @@ theorem nbe.Engine.list_env_eq {e e' : nbe.Engine} {levels : Slice U32} {l : nbe
               dsimp only at h
               obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
               rfl
-          · rw [if_neg hk] at hs
+          · rw [ite_eq_right hk] at hs
             cases Result.ok_injective hs
-        · rw [if_neg h2] at hs
+        · rw [ite_eq_right h2] at hs
           cases Result.ok_injective hs
 
 /-- A returning pure run of `Engine::named` on a cursor of legal replies gives the source equation: the
@@ -242,8 +241,8 @@ theorem nbe.Engine.named_src {self : nbe.Engine} {n : U32} {levels : Slice U32}
     rw [hframe]
     exact hw
   rw [hlist]
-  first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
-  exact nbe.Engine.constant_src hfm' hw' hq h
+  rw [bind_ok]
+  exact nbe.Engine.constant_src hfm' hq h
 
 /-- Replay closure equality, including both masks read before comparing the captured environments. -/
 theorem nbe.Engine.same_closure_src {self : nbe.Engine} {x y : nbe.V}

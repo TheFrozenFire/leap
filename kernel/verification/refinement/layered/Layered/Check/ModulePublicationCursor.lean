@@ -47,10 +47,10 @@ theorem register_artifact_keeps_view_fields {before after : parse.Input} {key di
 
 private theorem replayed_quotient_publication_frame {input after : parse.Input} {row : env.Decl} {display : U32}
     (call : quotient.check_replayed input row display = Result.ok (.Ok (), after)) :
-    Layered.Check.DeclsKept input.env after.env ∧ after.views = input.views ∧ queuedWork after = queuedWork input := by
+    Layered.Check.DeclsKept input.env after.env ∧ after.views = input.views ∧ replayControlFields after = replayControlFields input := by
   unfold quotient.check_replayed at call
   cases kind : row.kind <;> simp only [kind] at call
-  all_goals try (simp at call)
+  all_goals simp at call
   case Quot k =>
     simp only [lift, bind_ok] at call
     iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -164,12 +164,12 @@ private theorem partial_registration_outputs {block : BlockReader} {number : U32
         Result.ok (result, tail) → tail = reader ∧ result.env = input.env ∧
         moduleViewFields result.views = moduleViewFields input.views ∧
         OwnerRegistrations iter.iter.val input.views result.views ∧
-        result.t = input.t ∧ queuedWork result = queuedWork input := by
+        result.t = input.t ∧ replayControlFields result = replayControlFields input := by
   partial_induct parse.artifact.decls.BlockReader.read_block_loop0_loop0
   intro loop ih iter input result tail call
   dsimp only at call
   obtain ⟨⟨entry, remaining⟩, step, call⟩ := bind_eq_ok call
-  rcases Layered.Check.enumIntoIter_next step with ⟨rfl, empty⟩ | ⟨_, key, rfl, order⟩
+  rcases Layered.Check.enumIntoIter_next_count step with ⟨rfl, empty⟩ | ⟨key, rfl, order, -⟩
   · cases Result.ok_injective call
     exact ⟨rfl, rfl, rfl, empty.symm ▸ .nil, rfl, rfl⟩
   · open_publication call
@@ -195,7 +195,7 @@ private theorem insert_registration_outputs {directory : Directory} {reader : Re
         Result.ok result → insertCursor result = reader ∧
         (∀ out tail, result ≠ .inr (.Ok (), out, tail)) ∧
         (∀ out tail, result = .inl (out, tail) →
-          OwnerRegistrations (declarations.val.reverse.map env.Decl.name) input.views out.views ∧ out.t = input.t ∧ queuedWork out = queuedWork input) := by
+          OwnerRegistrations (declarations.val.reverse.map env.Decl.name) input.views out.views ∧ out.t = input.t ∧ replayControlFields out = replayControlFields input) := by
   partial_induct parse.artifact.decls.BlockReader.read_block_loop0_loop1
   intro loop ih declarations input index result call
   dsimp only at call
@@ -229,15 +229,11 @@ private theorem insert_registration_outputs {directory : Directory} {reader : Re
       have returned := register_artifact_keeps_input registered
       have views : inserted.views = input.views := by rw [insertFrame]
       have insertedT : inserted.t = input.t := by rw [insertFrame]
-      have insertedJobs : queuedWork inserted = queuedWork input := by
-        change inserted.jobs = input.jobs
-        rw [insertFrame]
+      have insertedControl : replayControlFields inserted = replayControlFields input := by rw [insertFrame]
       have nextT : registeredInput.t = inserted.t := by rw [returned]
-      have nextJobs : queuedWork registeredInput = queuedWork inserted := by
-        change _ = inserted.jobs
-        rw [returned]
+      have nextControl : replayControlFields registeredInput = replayControlFields inserted := by rw [returned]
       exact ⟨views ▸ OwnerRegistrations.artifact_cons (before := inserted) registered registrations,
-        terms.trans (nextT.trans insertedT), work.trans (nextJobs.trans insertedJobs)⟩
+        terms.trans (nextT.trans insertedT), work.trans (nextControl.trans insertedControl)⟩
 
 private abbrev PartialNameMap :=
   core.iter.adapters.map.Map (core.slice.iter.Iter env.Decl)
@@ -354,7 +350,7 @@ inductive BlockPublication (input output : parse.Input) (group : Group)
       (saved : moduleViewFields output.views = moduleViewFields checked.views)
       (owners : OwnerRegistrations (declarations.val.map env.Decl.name) checked.views output.views)
       (terms : output.t = checked.t)
-      (work : queuedWork output = queuedWork checked) :
+      (work : replayControlFields output = replayControlFields checked) :
       BlockPublication input output group declarations reader tail start
   | inserted {directory : Directory} {checked : parse.Input} {count : Usize}
       {reversed : alloc.vec.Vec env.Decl}
@@ -364,7 +360,7 @@ inductive BlockPublication (input output : parse.Input) (group : Group)
       (checking : checked = input ∨ ∃ row display, declarations.val[0]? = some row ∧
         quotient.check_replayed input row display = Result.ok (.Ok (), checked))
       (terms : output.t = checked.t)
-      (work : queuedWork output = queuedWork input)
+      (work : replayControlFields output = replayControlFields input)
       (owners : OwnerRegistrations (declarations.val.map env.Decl.name) checked.views output.views)
       (publish : parse.artifact.decls.BlockReader.read_block_loop0_loop1 directory reversed
         { checked with count } reader start 0#usize = Result.ok (.inl (output, tail))) :
@@ -391,7 +387,7 @@ private theorem ArtifactRegistrationTrace.artifact_cons {dir : parse.artifact.de
     ArtifactRegistrationTrace dir ((idx, key, display) :: rest) before.views after := by
   unfold parse.views.Input.register_artifact_declaration at write
   obtain ⟨⟨flag, views⟩, registered, write⟩ := bind_eq_ok write
-  try simp only [Aeneas.Std.uncurry_apply_pair] at write
+  simp only [Aeneas.Std.uncurry_apply_pair] at write
   have viewsAt : middle.views = views := by
     split at write
     · rw [(refresh_context_progress write).1]
@@ -409,25 +405,6 @@ theorem ArtifactRegistrationTrace.append {dir : parse.artifact.decls.Directory}
   | nil => exact remaining
   | cons display write _ ih => exact .cons display write (ih remaining)
 
-private theorem registration_enumerate_count
-    {iter next : core.iter.adapters.enumerate.Enumerate (alloc.vec.into_iter.IntoIter U32)}
-    {idx : Usize} {key : U32}
-    (call : core.iter.adapters.enumerate.IteratorEnumerate.next
-      (core.iter.traits.iterator.IteratorVecIntoIter U32) iter = .ok (some (idx, key), next))
-    (fits : iter.count.val + 1 ≤ Usize.max) :
-    idx = iter.count ∧ next.count.val = iter.count.val + 1 := by
-  unfold core.iter.adapters.enumerate.IteratorEnumerate.next at call
-  obtain ⟨⟨item, rest⟩, _, call⟩ := bind_eq_ok call
-  cases item with
-  | none => cases Result.ok_injective call
-  | some _ =>
-    obtain ⟨count, counted, call⟩ := bind_eq_ok call
-    obtain ⟨current, result⟩ := Prod.mk.inj (Result.ok_injective call)
-    have bits : (1#usize : Usize).val = 1 := rfl
-    have value := Usize.add_spec (x := iter.count) (y := 1#usize) (by rwa [bits])
-    rw [counted, WP.spec_ok, bits] at value
-    exact ⟨(Prod.mk.inj (Option.some.inj current)).1.symm, by rw [← result]; exact value⟩
-
 private theorem partial_registration_directory_indices
     {block : parse.artifact.decls.BlockReader} {number : U32}
     {reader : parse.artifact.wire.Reader} {group partialGroup : parse.artifact.decls.Group}
@@ -444,7 +421,7 @@ private theorem partial_registration_directory_indices
   intro loop ih iter input result tail fits call
   dsimp only at call
   obtain ⟨⟨entry, remaining⟩, step, call⟩ := bind_eq_ok call
-  rcases Layered.Check.enumIntoIter_next step with ⟨rfl, empty⟩ | ⟨idx, key, rfl, order⟩
+  rcases Layered.Check.enumIntoIter_next_count step with ⟨rfl, empty⟩ | ⟨key, rfl, order, nextCount⟩
   · cases Result.ok_injective call
     exact ⟨[], empty.symm, .nil, by simp⟩
   · dsimp! only at call
@@ -453,18 +430,17 @@ private theorem partial_registration_directory_indices
     obtain ⟨next, registered, call⟩ := bind_eq_ok call
     have total := congrArg List.length order
     simp only [List.length_cons] at total
-    have ⟨idxAt, nextCount⟩ := registration_enumerate_count step (by omega)
-    have startIndex := Leap.Refinement.Models.usize_wrapping_add_val start idx (by rw [idxAt]; omega)
+    have startIndex := Leap.Refinement.Models.usize_wrapping_add_val start iter.count (by omega)
     have nextFits : start.val + remaining.count.val + remaining.iter.val.length ≤ Usize.max := by omega
     obtain ⟨writes, keys, rest, offsets⟩ := ih _ _ _ _ nextFits call
-    refine ⟨(start.wrapping_add idx, key, display) :: writes, by rw [order, List.map_cons, keys],
+    refine ⟨(start.wrapping_add iter.count, key, display) :: writes, by rw [order, List.map_cons, keys],
       ArtifactRegistrationTrace.artifact_cons displayAt registered rest, ?_⟩
     intro j i k d located
     cases j with
     | zero =>
       have equality := congrArg Prod.fst (Option.some.inj located)
-      change start.wrapping_add idx = i at equality
-      rw [← equality, startIndex, idxAt, Nat.add_zero]
+      change start.wrapping_add iter.count = i at equality
+      rw [← equality, startIndex, Nat.add_zero]
     | succ j =>
       have atTail : writes[j]? = some (i, k, d) := located
       have indexAt := offsets j i k d atTail
@@ -531,7 +507,6 @@ private theorem insert_registration_directory_indices
           change (index.wrapping_add 1#usize).val = index.val + 1 at stepIndex
           omega
 
-set_option maxHeartbeats 600000 in
 -- Invert the nested results for partial groups, inductives and singleton quotient checks.
 private theorem block_publication_calls_with_registration {block : BlockReader} {number : U32}
     {input output : parse.Input} {group : Group} {size start : Usize} {declarations : alloc.vec.Vec env.Decl}
@@ -654,7 +629,7 @@ private theorem block_publication_calls_with_registration {block : BlockReader} 
         | inl pair =>
           rcases pair with ⟨directory, checked⟩
           have checkedFrame : Layered.Check.DeclsKept input.env checked.env ∧
-              checked.views = input.views ∧ queuedWork checked = queuedWork input ∧
+              checked.views = input.views ∧ replayControlFields checked = replayControlFields input ∧
               (checked = input ∨ ∃ row display, declarations.val[0]? = some row ∧
                 quotient.check_replayed input row display = Result.ok (.Ok (), checked)) ∧
               directory = block.directory := by

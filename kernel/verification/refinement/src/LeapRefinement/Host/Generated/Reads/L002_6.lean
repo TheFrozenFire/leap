@@ -3,7 +3,7 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L002_6
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Generated.Reads.L000_10
+public import LeapRefinement.Host.Generated.Reads.L000_11
 public import LeapRefinement.Host.Generated.Reads.L001_6
 public import LeapRefinement.Host.Generated.Reads.L001_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
@@ -11,7 +11,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.scope_backend.Storage.const_universe_args_from_packed
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.scope_backend.Storage.free_bound_lookup
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.scope_backend.Storage.free_slow
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.scope_backend.Storage.freeze
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.scope_backend.Storage.matches_hint
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.scope_backend.Storage.rewind_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.scope_backend.Storage.same_node
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.scope_backend.Storage.seal_shared
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.scope_backend.Storage.view_node
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.scope_backend.StorageView.polymorphic_at
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L002_6

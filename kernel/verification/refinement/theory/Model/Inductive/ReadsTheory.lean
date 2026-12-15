@@ -63,7 +63,7 @@ theorem typeEq_wk_snoc {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ ℓ 0
   induction h using Relation.TransGen.trans_induction_on with
   | single d =>
     obtain ⟨u, d⟩ := d
-    exact .ofDefEq (by simpa [Expr.wk, Expr.wkFrom, Expr.rename] using d.wk D)
+    exact .ofDefEq (d.wk D)
   | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
 
 theorem ctxEquiv_get_eq {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
@@ -100,8 +100,7 @@ theorem ctxEquiv_transport_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
         cases v using Fin.lastCases with
         | last =>
           have ⟨u, ht₂⟩ := ht_in_2.right
-          have htwk : E[Γ₂.snoc t₂] ⊢ t₂.wk : .sort u := by
-            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using ht₂.wk t₂
+          have htwk : E[Γ₂.snoc t₂] ⊢ t₂.wk : .sort u := ht₂.wk t₂
           have hvar : E[Γ₂.snoc t₂] ⊢ .var (Fin.last n) : t₂.wk := by
             simpa [Ctx.get] using Defeq.var (Γ := Γ₂.snoc t₂) (v := Fin.last n) (by simpa [Ctx.get] using htwk)
           change E[Γ₂.snoc t₂] ⊢ .var (Fin.last n) : ((Γ₁.snoc t₂).get (Fin.last n)).subst Subst.id
@@ -110,8 +109,7 @@ theorem ctxEquiv_transport_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
           have hne : w.val ≠ n := Nat.ne_of_lt w.isLt
           have hget2 : E[Γ₂] ⊢ Γ₁.get w ≡ Γ₂.get w typ := typeEq_map_ctx h12 (ctxEquiv_get_eq hprev w)
           have ⟨u, hw2⟩ := hget2.right
-          have hw2wk : E[Γ₂.snoc t₂] ⊢ (Γ₂.get w).wk : .sort u := by
-            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using hw2.wk t₂
+          have hw2wk : E[Γ₂.snoc t₂] ⊢ (Γ₂.get w).wk : .sort u := hw2.wk t₂
           have hvar : E[Γ₂.snoc t₂] ⊢ .var w.castSucc : (Γ₂.get w).wk := by
             simpa [Ctx.get, hne] using Defeq.var (Γ := Γ₂.snoc t₂) (v := w.castSucc) (by simpa [Ctx.get, hne] using hw2wk)
           have hconv : E[Γ₂.snoc t₂] ⊢ (Γ₂.get w).wk ≡ (Γ₁.get w).wk typ := typeEq_wk_snoc t₂ hget2.symm
@@ -126,8 +124,7 @@ theorem ctxEquiv_transport_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
         cases v using Fin.lastCases with
         | last =>
           have ⟨u, ht₁⟩ := ht.left
-          have htwk : E[Γ₁.snoc t₁] ⊢ t₁.wk : .sort u := by
-            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using ht₁.wk t₁
+          have htwk : E[Γ₁.snoc t₁] ⊢ t₁.wk : .sort u := ht₁.wk t₁
           have hvar : E[Γ₁.snoc t₁] ⊢ .var (Fin.last n) : t₁.wk := by
             simpa [Ctx.get] using Defeq.var (Γ := Γ₁.snoc t₁) (v := Fin.last n) (by simpa [Ctx.get] using htwk)
           change E[Γ₁.snoc t₁] ⊢ .var (Fin.last n) : ((Γ₂.snoc t₁).get (Fin.last n)).subst Subst.id
@@ -136,8 +133,7 @@ theorem ctxEquiv_transport_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
           have hne : w.val ≠ n := Nat.ne_of_lt w.isLt
           have hget : E[Γ₁] ⊢ Γ₁.get w ≡ Γ₂.get w typ := ctxEquiv_get_eq hprev w
           have ⟨u, hw1⟩ := hget.left
-          have hw1wk : E[Γ₁.snoc t₁] ⊢ (Γ₁.get w).wk : .sort u := by
-            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using hw1.wk t₁
+          have hw1wk : E[Γ₁.snoc t₁] ⊢ (Γ₁.get w).wk : .sort u := hw1.wk t₁
           have hvar : E[Γ₁.snoc t₁] ⊢ .var w.castSucc : (Γ₁.get w).wk := by
             simpa [Ctx.get, hne] using Defeq.var (Γ := Γ₁.snoc t₁) (v := w.castSucc) (by simpa [Ctx.get, hne] using hw1wk)
           have hconv : E[Γ₁.snoc t₁] ⊢ (Γ₁.get w).wk ≡ (Γ₂.get w).wk typ := typeEq_wk_snoc t₁ hget
@@ -284,13 +280,13 @@ theorem reads_unique_defeq_gen {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     cases h2 with
     | bound _ =>
       rcases hsub₁₂ _ with heq | ⟨Tv, hdv⟩
-      · simp only [Expr.subst] at hty ⊢; rw [← heq]; exact hty
+      · rw [Expr.subst_var] at hty; rw [Expr.subst_var, Expr.subst_var, ← heq]; exact hty
       · exact Defeq.retype hE hΓ hdv hty
   | free hf₁ =>
     cases h2 with
     | free hf₂ =>
       rcases hφ _ _ _ hf₁ hf₂ with heq | ⟨Tv, hdv⟩
-      · simp only [Expr.subst] at hty ⊢; rw [← heq]; exact hty
+      · rw [Expr.subst_var] at hty; rw [Expr.subst_var, Expr.subst_var, ← heq]; exact hty
       · exact Defeq.retype hE hΓ hdv hty
   | sort hu₁ =>
     cases h2 with
@@ -638,7 +634,7 @@ theorem ctxCons_pi {ζ : Sigs} {ℓ a : Nat} (A : Expr ζ ℓ a) :
       .forallE A (Ctx.pi (.forallE C B) Δ')
     have hren : (Expr.forallE C B).rename (Fin.cast (show a + 1 + k' = a + (k' + 1) by omega)) =
         Expr.forallE (C.rename (Fin.cast (by omega))) (B.rename (Fin.cast (by omega))) := by
-      simp only [Expr.rename]
+      change Expr.forallE _ _ = _
       congr 1; congr 1; funext v; apply Fin.ext
       cases v using Fin.lastCases with
       | last => simp [Ren.lift]; omega
@@ -750,62 +746,74 @@ theorem univMkMax_denotes {ps : List Name} (hnd : ps.Nodup)
     (h1 : ULevel.Denotes ps (ULevel.ofRaw l1) u1)
     (h2 : ULevel.Denotes ps (ULevel.ofRaw l2) u2) :
     ULevel.Denotes ps (ULevel.ofRaw (univMkMax l1 l2)) (Level.max u1 u2) := by
-  unfold univMkMax
+  dsimp only [univMkMax]
   obtain ⟨b1, hb1, he1⟩ := univOffset_denotes l1 h1
   obtain ⟨b2, hb2, he2⟩ := univOffset_denotes l2 h2
-  split
-  · rename_i hz
+  by_cases hz : (univOffset l1).1 = .zero ∧ (univOffset l2).1 = .zero
+  · simp only [hz, ↓reduceIte]
     have hb1z : b1 = .zero := by rw [hz.1] at hb1; cases hb1; rfl
     have hb2z : b2 = .zero := by rw [hz.2] at hb2; cases hb2; rfl
-    split
-    · rename_i hle
+    by_cases hle : (univOffset l1).2 ≥ (univOffset l2).2
+    · simp only [hle, ↓reduceIte]
       have : Level.max u1 u2 = u1 := Level.ext fun ν => by
-        simp [he1 ν, he2 ν, hb1z, hb2z, Nat.max_eq_left hle]
+        rw [Level.eval_max, he1 ν, he2 ν, hb1z, hb2z, Level.eval_zero, Nat.zero_add, Nat.zero_add]
+        dsimp only [Nat.max]; omega
       rwa [this]
-    · rename_i hlt
+    · simp only [hle, ↓reduceIte]
       have : Level.max u1 u2 = u2 := Level.ext fun ν => by
-        simp [he1 ν, he2 ν, hb1z, hb2z, Nat.max_eq_right (Nat.le_of_not_ge hlt)]
+        rw [Level.eval_max, he1 ν, he2 ν, hb1z, hb2z, Level.eval_zero, Nat.zero_add, Nat.zero_add]
+        dsimp only [Nat.max]; omega
       rwa [this]
-  split
-  · rename_i heq; subst heq
+  simp only [hz, ↓reduceIte]
+  by_cases heq : l1 = l2
+  · simp only [heq, ↓reduceIte]; subst heq
     have hu : u1 = u2 := ULevel.Denotes.det hnd h1 h2
     subst hu
-    have : Level.max u1 u1 = u1 := Level.ext fun ν => by simp
+    have : Level.max u1 u1 = u1 := Level.ext fun ν => by
+      rw [Level.eval_max]; dsimp only [Nat.max]; omega
     rwa [this]
-  split
-  · rename_i hz; subst hz; cases h1
-    have : Level.max .zero u2 = u2 := Level.ext fun ν => by simp
+  simp only [heq, ↓reduceIte]
+  by_cases hz1 : l1 = .zero
+  · simp only [hz1, ↓reduceIte]; subst hz1; cases h1
+    have : Level.max .zero u2 = u2 := Level.ext fun ν => by
+      rw [Level.eval_max, Level.eval_zero]; dsimp only [Nat.max]; omega
     rwa [this]
-  split
-  · rename_i hz; subst hz; cases h2
-    have : Level.max u1 .zero = u1 := Level.ext fun ν => by simp
+  simp only [hz1, ↓reduceIte]
+  by_cases hz2 : l2 = .zero
+  · simp only [hz2, ↓reduceIte]; subst hz2; cases h2
+    have : Level.max u1 .zero = u1 := Level.ext fun ν => by
+      rw [Level.eval_max, Level.eval_zero]; dsimp only [Nat.max]; omega
     rwa [this]
-  split
-  · rename_i hhas
-    have hle := univMaxHas_le hnd h2 h1 hhas
+  simp only [hz2, ↓reduceIte]
+  by_cases hhas1 : univMaxHas l2 l1 = true
+  · simp only [hhas1]
+    have hle := univMaxHas_le hnd h2 h1 hhas1
     have : Level.max u1 u2 = u2 := Level.ext fun ν => by
-      simp [Nat.max_eq_right (hle ν)]
+      have hν := hle ν; rw [Level.eval_max]; dsimp only [Nat.max]; omega
     rwa [this]
-  split
-  · rename_i hhas
-    have hle := univMaxHas_le hnd h1 h2 hhas
+  simp only [hhas1]
+  by_cases hhas2 : univMaxHas l1 l2 = true
+  · simp only [hhas2]
+    have hle := univMaxHas_le hnd h1 h2 hhas2
     have : Level.max u1 u2 = u1 := Level.ext fun ν => by
-      simp [Nat.max_eq_left (hle ν)]
+      have hν := hle ν; rw [Level.eval_max]; dsimp only [Nat.max]; omega
     rwa [this]
-  split
-  · rename_i hbase
+  simp only [hhas2]
+  by_cases hbase : (univOffset l1).1 = (univOffset l2).1
+  · simp only [hbase, ↓reduceIte]
     rw [hbase] at hb1
     have hbeq : b1 = b2 := ULevel.Denotes.det hnd hb1 hb2
     subst hbeq
-    split
-    · rename_i hlt
+    by_cases hlt : (univOffset l2).2 < (univOffset l1).2
+    · simp only [hlt, ↓reduceIte]
       have : Level.max u1 u2 = u1 := Level.ext fun ν => by
-        simp [he1 ν, he2 ν]; omega
+        rw [Level.eval_max, he1 ν, he2 ν]; dsimp only [Nat.max]; omega
       rwa [this]
-    · rename_i hge
+    · simp only [hlt, ↓reduceIte]
       have : Level.max u1 u2 = u2 := Level.ext fun ν => by
-        simp [he1 ν, he2 ν]; omega
+        rw [Level.eval_max, he1 ν, he2 ν]; dsimp only [Nat.max]; omega
       rwa [this]
+  simp only [hbase, ↓reduceIte]
   exact .max h1 h2
 
 theorem univMkImax_denotes {ps : List Name} (hnd : ps.Nodup)
@@ -1460,8 +1468,8 @@ theorem LocalTeleSubst.snocLet {ζ : Sigs} {E : Env ζ} {ℓ n₁ m₁ n₂ m₂
     simp only [LocalTele.letSubst]
     cases w using Fin.lastCases with
     | last =>
-      simp only [Subst.extend_last, Subst.lift_last, Expr.subst]
-      rw [Expr.subst_subst, Expr.subst_subst]
+      simp only [Subst.extend_last, Subst.lift_last]
+      rw [Expr.subst_var, Subst.extend_last, Expr.subst_subst, Expr.subst_subst]
       exact congrArg (Expr.subst · v) (funext h.comm)
     | cast u =>
       simp only [Subst.extend_castSucc, Subst.lift_castSucc]
@@ -1500,15 +1508,6 @@ theorem LocalTeleSubst.snocLetRight {ζ : Sigs} {E : Env ζ} {ℓ n₁ m₁ n₂
     congr 1; funext x
     have hx : Ren.wkFrom n₂ x = x.castSucc := by ext; simp [Ren.wkFrom, show x.val < n₂ by omega]
     rw [hx, Subst.extend_castSucc]
-
-private theorem ren_liftN_castAdd_rt {m n : Nat} (ρ : Ren m n) :
-    ∀ (k : Nat) (v : Var m), ρ.liftN k (v.castAdd k) = (ρ v).castAdd k
-  | 0, _ => rfl
-  | k + 1, v => by
-    change (ρ.liftN k).lift (v.castAdd k).castSucc = ((ρ v).castAdd k).castSucc
-    have hlt : ((v.castAdd k).castSucc : Fin (m + k + 1)).val < m + k := by simp; omega
-    simp only [Ren.lift, hlt, ↓reduceDIte]
-    exact congrArg Fin.castSucc (ren_liftN_castAdd_rt ρ k v)
 
 private theorem ren_liftN_natAdd_rt {m n : Nat} (ρ : Ren m n) :
     ∀ (k : Nat) (j : Fin k), ρ.liftN k (j.natAdd m) = j.natAdd n
@@ -1569,7 +1568,7 @@ theorem reads_lift_dexpr {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
             ⟨a + depth + inner - 1 - (i + depth), by omega⟩ := by
           have h1 : (⟨a + inner - 1 - i, by omega⟩ : Var (a + inner)) =
               Fin.castAdd inner ⟨a + inner - 1 - i, by omega⟩ := Fin.ext (by simp)
-          rw [h1, ren_liftN_castAdd_rt]
+          rw [h1, ren_liftN_castAdd_apply]
           exact Fin.ext (by simp; omega)
         change Reads _ _ _ _ _ _ _ _ (.var (Ren.liftN (Fin.castAdd (n := a) depth) inner ⟨a + inner - 1 - i, by omega⟩))
         rw [hvar]
@@ -1723,7 +1722,7 @@ theorem reads_lift_dexpr {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
       rw [hcomm s'] at hsty2
       have hpsEq : (Expr.ind η sSort ls (fun p => (ps_raw p).subst Ξ₁.letSubst) hi.elim).subst τ =
           .ind η sSort ls (fun p => ((ps_raw p).rename (Ren.liftN (Fin.castAdd depth) inner)).subst Ξ₂.letSubst) hi.elim := by
-        simp only [Expr.subst]
+        rw [Expr.subst_ind]
         congr 1
         · funext p; exact hcomm (ps_raw p)
         · funext j; exact hi.elim j
@@ -1905,7 +1904,7 @@ theorem reads_instTerms {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
       rw [hcomm s'] at hsty2
       have hpsEq : (Expr.ind η sSort ls (fun p => (ps_raw p).subst Ξ₁.letSubst) hi.elim).subst τ =
           .ind η sSort ls (fun p => ((ps_raw p).subst (δ.liftN depth)).subst Ξ₂.letSubst) hi.elim := by
-        simp only [Expr.subst]
+        rw [Expr.subst_ind]
         congr 1
         · funext p; exact hcomm (ps_raw p)
         · funext j; exact hi.elim j
@@ -2041,9 +2040,9 @@ theorem genericProjOK_descend_axEnv {ζ₀ : Sigs} {E₀ : Env ζ₀} {ℓ₀ k 
       · exact Or.inl h0
       · right; refine ⟨i, ?_⟩
         simp only [Inductive.map, Ctor.map] at hi_var
-        cases hti : (((E₀.get η₀).block.ctors s₀ c₀).targetIndices i) <;>
-          simp [hti, Expr.map, Expr.isVar] at hi_var ⊢
-        exact hi_var
+        have hisVar : ∀ {ℓ' n : Nat} (e : Expr ζ₀ ℓ' n), (e.map (famAxPrefix ζ₀ ℓ₀ k)).isVar = e.isVar :=
+          fun e => by cases e <;> rfl
+        rwa [hisVar] at hi_var
     · right; exact hl
   have hpsId : (fun p : Fin ι.nparams => ((Subst.id : Subst ζ₀ ℓ ι.nparams ι.nparams) p).map (famAxPrefix ζ₀ ℓ₀ k)) =
       Subst.id := funext fun _ => rfl
@@ -2063,7 +2062,10 @@ theorem genericProjOK_descend_axEnv {ζ₀ : Sigs} {E₀ : Env ζ₀} {ℓ₀ k 
         ((Expr.ind η₀ s ls Subst.id hi.elim).map (famAxPrefix ζ₀ ℓ₀ k)) = _
       rw [Ctx.map_instL]
       refine congrArg₂ Tele.snoc rfl ?_
-      simp only [Expr.map, hpsId]
+      change Expr.ind (η₀.map (famAxPrefix ζ₀ ℓ₀ k)) s ls
+        (fun p => (Subst.id p).map (famAxPrefix ζ₀ ℓ₀ k))
+        (fun i => (hi.elim i : Expr ζ₀ ℓ _).map (famAxPrefix ζ₀ ℓ₀ k)) = _
+      rw [hpsId]
       congr 1; exact funext fun i => hi.elim i
     have hmot : (canonicalProjMotive E₀ η₀ ηU₀ s c hi ls Subst.id fi).map (famAxPrefix ζ₀ ℓ₀ k) =
         canonicalProjMotive (axEnv E₀ fe.A) (η₀.map (famAxPrefix ζ₀ ℓ₀ k))
@@ -2113,7 +2115,11 @@ theorem genericProjOK_descend_axEnv {ζ₀ : Sigs} {E₀ : Env ζ₀} {ℓ₀ k 
       · congr 1; funext w; cases w using Fin.lastCases with
         | last => simp [Subst.map, Subst.lift_last]
         | cast u => simp [Subst.map, Subst.lift_castSucc]
-      · simp only [projCaseMajor, Expr.map, CtorSig.caseParams_map, CtorSig.caseOrdinary_map,
+      · change Expr.ctor (η₀.map (famAxPrefix ζ₀ ℓ₀ k)) s c ls
+          (fun p => ((ι.ctors s c).caseParams Subst.id p).map (famAxPrefix ζ₀ ℓ₀ k))
+          (fun f => ((ι.ctors s c).caseOrdinary f).map (famAxPrefix ζ₀ ℓ₀ k))
+          (fun r => ((ι.ctors s c).caseRecursive r).map (famAxPrefix ζ₀ ℓ₀ k)) = _
+        simp only [projCaseMajor, CtorSig.caseParams_map, CtorSig.caseOrdinary_map,
           CtorSig.caseRecursive_map, hpsId]
     have hrhs : (projCaseFieldType E₀ η₀ s c ls Subst.id fi).map (famAxPrefix ζ₀ ℓ₀ k) =
         projCaseFieldType (axEnv E₀ fe.A) (η₀.map (famAxPrefix ζ₀ ℓ₀ k)) s c ls Subst.id fi := by
@@ -2527,6 +2533,138 @@ theorem axRoles_litS_reflect {ζ₀ : Sigs} {E₀ : Env ζ₀} {ℓ₀ k ℓ : N
   obtain ⟨l₀, hl₀, rfl⟩ := axRoles_litL_reflect s.toList hcl hl
   exact ⟨.app ofL₀ l₀, by simp [Roles.litS, hofL₀, hl₀], rfl⟩
 
+private theorem reads_collapse_gen_proj (P : Pred) {ℓ₀ k : Nat} {fe : FormerEv P.E ℓ₀ k}
+    {names : Fin k → Name} {hinj : Function.Injective names} {hfresh : ∀ j, P.ρ.coord (names j) = none}
+    {ps : List Name} {hnd : ps.Nodup}
+    {o : Name} {idx : Nat} {s : Term}
+    {d n₁ m₁ n₂ m₂ : Nat}
+    {Ξ₁ : LocalTele (famAxSigs P.ζ ℓ₀ k) ps.length n₁ m₁}
+    {Ξ₂ : LocalTele P.ζ ps.length n₂ m₂}
+    {σ : Subst P.ζ ps.length n₁ n₂}
+    {τ : Subst P.ζ ps.length m₁ m₂}
+    {φ₁ : Nat → Option (Var n₁)} {φ₂ : Nat → Option (Var n₂)}
+    {e : Expr (famAxSigs P.ζ ℓ₀ k) ps.length n₁} {T : Expr (famAxSigs P.ζ ℓ₀ k) ps.length m₁}
+    (hcol_sound : ∀ {m : Nat} {Γ : Ctx (famAxSigs P.ζ ℓ₀ k) ps.length 0 m}
+      {e₁ e₂ ty : Expr (famAxSigs P.ζ ℓ₀ k) ps.length m},
+      ((axEnv P.E fe.A)[Γ] ⊢ e₁ ≡ e₂ : ty) →
+      (P.E[axMapCtx Sigs.Prefix.refl (collapseTerm P fe) Γ] ⊢
+        axMap Sigs.Prefix.refl (collapseTerm P fe) e₁ ≡
+        axMap Sigs.Prefix.refl (collapseTerm P fe) e₂ :
+        axMap Sigs.Prefix.refl (collapseTerm P fe) ty))
+    (ihs : ∀ {d n₁ m₁ n₂ m₂ : Nat}
+      {Ξ₁ : LocalTele (famAxSigs P.ζ ℓ₀ k) ps.length n₁ m₁}
+      {Ξ₂ : LocalTele P.ζ ps.length n₂ m₂}
+      {σ : Subst P.ζ ps.length n₁ n₂}
+      {τ : Subst P.ζ ps.length m₁ m₂}
+      {φ₁ : Nat → Option (Var n₁)} {φ₂ : Nat → Option (Var n₂)}
+      {e : Expr (famAxSigs P.ζ ℓ₀ k) ps.length n₁} {T : Expr (famAxSigs P.ζ ℓ₀ k) ps.length m₁},
+      ((axEnv P.E fe.A)[Ξ₁.toCtx] ⊢ ok) →
+      (P.E[Ξ₂.toCtx] ⊢ τ ⊣ axMapCtx Sigs.Prefix.refl (collapseTerm P fe) Ξ₁.toCtx) →
+      (∀ v : Var n₁, (axMap Sigs.Prefix.refl (collapseTerm P fe) (Ξ₁.letSubst v)).subst τ = (σ v).subst Ξ₂.letSubst) →
+      (∀ i, i < d → ∀ hi1 : i < n₁, ∃ hi2 : i < n₂,
+        σ ⟨n₁ - 1 - i, by omega⟩ = .var ⟨n₂ - 1 - i, by omega⟩) →
+      s.ClosedAt d →
+      s.FreeOK (fun x => ∀ v₁, φ₁ x = some v₁ → ∃ v₂, φ₂ x = some v₂ ∧ σ v₁ = .var v₂) →
+      s.AvoidsNames (fun nm => ∃ j : Fin k, nm = names j) →
+      Reads (axEnv P.E fe.A) .all (axRoles P.ρ fe.A names hinj hfresh k (Nat.le_refl k)) ps hnd Ξ₁ φ₁ s e →
+      ((axEnv P.E fe.A)[Ξ₁.toCtx] ⊢ e.subst Ξ₁.letSubst : T) →
+      Reads P.E .all P.ρ ps hnd Ξ₂ φ₂ s ((axMap Sigs.Prefix.refl (collapseTerm P fe) e).subst σ))
+    (hΓ₁ : (axEnv P.E fe.A)[Ξ₁.toCtx] ⊢ ok)
+    (hτ : P.E[Ξ₂.toCtx] ⊢ τ ⊣ axMapCtx Sigs.Prefix.refl (collapseTerm P fe) Ξ₁.toCtx)
+    (hcomm : ∀ v : Var n₁, (axMap Sigs.Prefix.refl (collapseTerm P fe) (Ξ₁.letSubst v)).subst τ = (σ v).subst Ξ₂.letSubst)
+    (hbd : ∀ i, i < d → ∀ hi1 : i < n₁, ∃ hi2 : i < n₂,
+      σ ⟨n₁ - 1 - i, by omega⟩ = .var ⟨n₂ - 1 - i, by omega⟩)
+    (hcl : (Term.proj o idx s).ClosedAt d)
+    (hfr : (Term.proj o idx s).FreeOK (fun x => ∀ v₁, φ₁ x = some v₁ → ∃ v₂, φ₂ x = some v₂ ∧ σ v₁ = .var v₂))
+    (hav : (Term.proj o idx s).AvoidsNames (fun nm => ∃ j : Fin k, nm = names j))
+    (hrd : Reads (axEnv P.E fe.A) .all (axRoles P.ρ fe.A names hinj hfresh k (Nat.le_refl k)) ps hnd Ξ₁ φ₁ (.proj o idx s) e)
+    (hty : (axEnv P.E fe.A)[Ξ₁.toCtx] ⊢ e.subst Ξ₁.letSubst : T) :
+    Reads P.E .all P.ρ ps hnd Ξ₂ φ₂ (.proj o idx s) ((axMap Sigs.Prefix.refl (collapseTerm P fe) e).subst σ) := by
+  let mapE := fun {m : Nat} (x : Expr (famAxSigs P.ζ ℓ₀ k) ps.length m) =>
+    axMap Sigs.Prefix.refl (collapseTerm P fe) x
+  cases hrd with
+  | @proj ι η _ _ _ _ _ _ _ s' sSort c hi ls v ps_raw fieldIdx dec
+      hco hdec huniq hlt hfi hs hsty _ hgp =>
+    have hne : ∀ j : Fin k, o ≠ names j := fun j heq => hav.1 ⟨j, heq⟩
+    obtain ⟨rc₀, hrc₀, hrcEq⟩ := axRoles_coord_reflect k (Nat.le_refl k) (fun j _ => hne j) hco
+    cases rc₀ with
+    | ind η₀ sSort₀ =>
+      simp only [RoleCoord.map] at hrcEq
+      cases hrcEq
+      obtain ⟨η₁, dec₀, hηEq, hdec₀, hdecEq⟩ := axRoles_indDecor_reflect k (Nat.le_refl k) hdec
+      have hpre : (axEnvPrefix P.E fe.A k (Nat.le_refl k)).sigs = famAxPrefix P.ζ ℓ₀ k :=
+        axEnvPrefix_sigs P.E fe.A k (Nat.le_refl k)
+      have hη' : η₀.map (famAxPrefix P.ζ ℓ₀ k) = η₁.map (famAxPrefix P.ζ ℓ₀ k) := by rwa [hpre] at hηEq
+      have hη01 : η₀ = η₁ := head_map_famAxPrefix_inj k hη'
+      subst hη01
+      subst hdecEq
+      have hseedEq : Head.map (axPre P.pre fe.A k (Nat.le_refl k)).sigs (Head.here : Head punitSigs (.inductive PUnit.sig)) =
+          (Head.here.map P.pre.sigs).map (famAxPrefix P.ζ ℓ₀ k) := by
+        have h1 : (axPre P.pre fe.A k (Nat.le_refl k)).sigs =
+            P.pre.sigs ≫ famAxPrefix P.ζ ℓ₀ k := by
+          rw [← hpre]; exact sigsPrefix_eq _ _
+        rw [h1]
+        have hcomp : ∀ {ζ₁ ζ₂ ζ₃ : Sigs} (p₁ : ζ₁ ⟶ ζ₂) (p₂ : ζ₂ ⟶ ζ₃) {sig : Sig} (η : Head ζ₁ sig),
+            η.map (p₁ ≫ p₂) = (η.map p₁).map p₂ := by
+          intro ζ₁ ζ₂ ζ₃ p₁ p₂ sig η
+          induction p₂ with
+          | refl => rfl
+          | step p₂' ih => exact congrArg Head.there ih
+        exact hcomp P.pre.sigs (famAxPrefix P.ζ ℓ₀ k) Head.here
+      rw [hseedEq] at hgp ⊢
+      have hperm : (hηEq ▸ (dec₀.map (axEnvPrefix P.E fe.A k (Nat.le_refl k)))).ctorPerm (.inl sSort) c =
+          dec₀.ctorPerm (.inl sSort) c := by
+        have htr : ∀ {ηA ηB : Head (famAxSigs P.ζ ℓ₀ k) (.inductive ι)} (he : ηA = ηB)
+            (d : IndBlockDecor (axEnv P.E fe.A) ηB), (he ▸ d).ctorPerm (.inl sSort) c = d.ctorPerm (.inl sSort) c := by
+          intro _ _ he _; subst he; rfl
+        exact htr hηEq _
+      have hgp0 : TelescopeProjOK P.E η₀ (Head.here.map P.pre.sigs) sSort c hi ls v
+          (dec₀.ctorPerm (.inl sSort) c) (dec₀.srcFields (.inl sSort) c) ⟨idx, hlt⟩ := by
+        have hsrc : (hηEq ▸ (dec₀.map (axEnvPrefix P.E fe.A k (Nat.le_refl k)))).srcFields (.inl sSort) c =
+            (dec₀.srcFields (.inl sSort) c).map (famAxPrefix P.ζ ℓ₀ k) := by
+          have htr : ∀ {ηA ηB : Head (famAxSigs P.ζ ℓ₀ k) (.inductive ι)} (he : ηA = ηB)
+              (d : IndBlockDecor (axEnv P.E fe.A) ηB), (he ▸ d).srcFields (.inl sSort) c = d.srcFields (.inl sSort) c := by
+            intro _ _ he _; subst he; rfl
+          rw [htr hηEq]; simp only [IndBlockDecor.map, hpre]
+        rw [hsrc, hperm] at hgp
+        exact telescopeProjOK_descend_axEnv fe (punitHead_block P) hgp
+      have hsty_col := (hcol_sound hsty).substitution hτ
+      have hcomm_e : ∀ x : Expr (famAxSigs P.ζ ℓ₀ k) ps.length n₁,
+          (mapE (x.subst Ξ₁.letSubst)).subst τ = ((mapE x).subst σ).subst Ξ₂.letSubst := fun x => by
+        dsimp only [mapE]
+        rw [← axMap_subst, Expr.subst_subst, Expr.subst_subst]
+        exact congrArg (Expr.subst · (mapE x)) (funext hcomm)
+      rw [hcomm_e s'] at hsty_col
+      have hps_col : (mapE (.ind (η₀.map (famAxPrefix P.ζ ℓ₀ k)) sSort ls
+          (fun p => (ps_raw p).subst Ξ₁.letSubst) hi.elim)).subst τ =
+          .ind η₀ sSort ls (fun p => ((mapE (ps_raw p)).subst σ).subst Ξ₂.letSubst) hi.elim := by
+        dsimp only [mapE]
+        change (Expr.ind ((unstepFamAxHead (by intro h; cases h) (η₀.map (famAxPrefix P.ζ ℓ₀ k))).1.map Sigs.Prefix.refl)
+          sSort ls (fun p => axMap Sigs.Prefix.refl (collapseTerm P fe) ((ps_raw p).subst Ξ₁.letSubst))
+          (fun j => axMap Sigs.Prefix.refl (collapseTerm P fe) (hi.elim j))).subst τ = _
+        rw [unstepFamAxHead_base, Expr.subst_ind]
+        congr 1
+        · funext p; exact hcomm_e (ps_raw p)
+        · funext j; exact hi.elim j
+      rw [hps_col] at hsty_col
+      have hprojEq : (mapE (canonicalProjTerm (axEnv P.E fe.A) (η₀.map (famAxPrefix P.ζ ℓ₀ k))
+          ((Head.here.map P.pre.sigs).map (famAxPrefix P.ζ ℓ₀ k)) sSort c hi ls v ps_raw fieldIdx s')).subst σ =
+          canonicalProjTerm P.E η₀ (Head.here.map P.pre.sigs) sSort c hi ls v
+            (fun p => (mapE (ps_raw p)).subst σ) fieldIdx ((mapE s').subst σ) := by
+        dsimp only [mapE]
+        have hpreRefl : (Env.Prefix.refl (E := P.E)).sigs = Sigs.Prefix.refl := rfl
+        rw [← hpreRefl, axMap_canonicalProjTerm fe.A (Env.Prefix.refl (E := P.E)) (collapseTerm P fe)]
+        rw [canonicalProjTerm_subst]
+        rfl
+      rw [hprojEq]
+      rw [canonicalProjTerm_subst] at hty
+      have hEexp : EnvWF (axEnv P.E fe.A) := axEnv_envWF P.wf (fun j => ⟨fe.uA j, fe.A_typed j⟩)
+      obtain ⟨_, hsTy⟩ := canonicalProjTerm_typing_inv hEexp hty
+      rw [hperm] at hfi
+      exact .proj hrc₀ hdec₀ huniq hlt hfi (ihs hΓ₁ hτ hcomm hbd hcl hfr hav.2 hs hsTy)
+        hsty_col (fun _ => trivial) hgp0
+    | _ => cases hrcEq
+
 /-- **IT §4 R2 / C3 (`reads_collapse_gen`):** Any typed `Reads` derivation in `fe.expEnv` of a clean
 tree (avoiding all family names, closed at `d`, with every free local sent to a variable by `σ`)
 descends along `formerCollapseInst P fe` + `(σ, τ)` into `P.E`. -/
@@ -2547,7 +2685,7 @@ theorem reads_collapse_gen (P : Pred) {ℓ₀ k : Nat} {fe : FormerEv P.E ℓ₀
       ((axEnv P.E fe.A)[Ξ₁.toCtx] ⊢ ok) →
       (P.E[Ξ₂.toCtx] ⊢ τ ⊣ mapC Ξ₁.toCtx) →
       (∀ v : Var n₁, (mapE (Ξ₁.letSubst v)).subst τ = (σ v).subst Ξ₂.letSubst) →
-      (∀ i (_hi : i < d) (hi1 : i < n₁), ∃ hi2 : i < n₂,
+      (∀ i, i < d → ∀ hi1 : i < n₁, ∃ hi2 : i < n₂,
         σ ⟨n₁ - 1 - i, by omega⟩ = .var ⟨n₂ - 1 - i, by omega⟩) →
       t.ClosedAt d →
       t.FreeOK (fun x => ∀ v₁, φ₁ x = some v₁ → ∃ v₂, φ₂ x = some v₂ ∧ σ v₁ = .var v₂) →
@@ -2681,7 +2819,10 @@ theorem reads_collapse_gen (P : Pred) {ℓ₀ k : Nat} {fe : FormerEv P.E ℓ₀
         intro v
         simp only [LocalTele.letSubst]
         cases v using Fin.lastCases with
-        | last => simp [Subst.lift_last, mapE, axMap]
+        | last =>
+          rw [Subst.lift_last, Subst.lift_last]
+          change (Expr.var (Fin.last m₁)).subst τ.lift = (Expr.var (Fin.last n₂)).subst Ξ₂.letSubst.lift
+          rw [Expr.subst_var, Expr.subst_var, Subst.lift_last, Subst.lift_last]
         | cast w =>
           simp only [Subst.lift_castSucc]
           change (axMap Sigs.Prefix.refl (collapseTerm P fe) ((Ξ₁.letSubst w).rename (Ren.wkFrom m₁))).subst τ.lift =
@@ -2705,7 +2846,8 @@ theorem reads_collapse_gen (P : Pred) {ℓ₀ k : Nat} {fe : FormerEv P.E ℓ₀
             Fin.ext (by simp; omega)
           rw [h1, Subst.lift_castSucc, hσi]
           have hlt2 : n₂ - 1 - i < n₂ := by omega
-          simp only [Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom, hlt2, ↓reduceDIte]
+          change Expr.var (Ren.wkFrom n₂ ⟨n₂ - 1 - i, hlt2⟩) = _
+          simp only [Ren.wkFrom, hlt2, ↓reduceDIte]
           exact congrArg Expr.var (Fin.ext (by dsimp; omega))
       have hfr' : b.FreeOK (fun x => ∀ v₁, liftFree φ₁ x = some v₁ →
           ∃ v₂, liftFree φ₂ x = some v₂ ∧ σ.lift v₁ = .var v₂) := by
@@ -2776,7 +2918,10 @@ theorem reads_collapse_gen (P : Pred) {ℓ₀ k : Nat} {fe : FormerEv P.E ℓ₀
         intro v
         simp only [LocalTele.letSubst]
         cases v using Fin.lastCases with
-        | last => simp [Subst.lift_last, mapE, axMap]
+        | last =>
+          rw [Subst.lift_last, Subst.lift_last]
+          change (Expr.var (Fin.last m₁)).subst τ.lift = (Expr.var (Fin.last n₂)).subst Ξ₂.letSubst.lift
+          rw [Expr.subst_var, Expr.subst_var, Subst.lift_last, Subst.lift_last]
         | cast w =>
           simp only [Subst.lift_castSucc]
           change (axMap Sigs.Prefix.refl (collapseTerm P fe) ((Ξ₁.letSubst w).rename (Ren.wkFrom m₁))).subst τ.lift =
@@ -2800,7 +2945,8 @@ theorem reads_collapse_gen (P : Pred) {ℓ₀ k : Nat} {fe : FormerEv P.E ℓ₀
             Fin.ext (by simp; omega)
           rw [h1, Subst.lift_castSucc, hσi]
           have hlt2 : n₂ - 1 - i < n₂ := by omega
-          simp only [Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom, hlt2, ↓reduceDIte]
+          change Expr.var (Ren.wkFrom n₂ ⟨n₂ - 1 - i, hlt2⟩) = _
+          simp only [Ren.wkFrom, hlt2, ↓reduceDIte]
           exact congrArg Expr.var (Fin.ext (by dsimp; omega))
       have hfr' : b.FreeOK (fun x => ∀ v₁, liftFree φ₁ x = some v₁ →
           ∃ v₂, liftFree φ₂ x = some v₂ ∧ σ.lift v₁ = .var v₂) := by
@@ -2837,7 +2983,8 @@ theorem reads_collapse_gen (P : Pred) {ℓ₀ k : Nat} {fe : FormerEv P.E ℓ₀
         intro w
         cases w using Fin.lastCases with
         | last =>
-          simp only [LocalTele.letSubst, Subst.lift_last, Subst.extend_last, Expr.subst]
+          simp only [LocalTele.letSubst, Subst.lift_last, Subst.extend_last]
+          rw [Expr.subst_var, Subst.extend_last]
           dsimp only [mapE]
           rw [← axMap_subst, Expr.subst_subst, Expr.subst_subst]
           exact congrArg (Expr.subst · (mapE v')) (funext hcomm)
@@ -2864,7 +3011,8 @@ theorem reads_collapse_gen (P : Pred) {ℓ₀ k : Nat} {fe : FormerEv P.E ℓ₀
             Fin.ext (by simp; omega)
           rw [h1, Subst.lift_castSucc, hσi]
           have hlt2 : n₂ - 1 - i < n₂ := by omega
-          simp only [Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom, hlt2, ↓reduceDIte]
+          change Expr.var (Ren.wkFrom n₂ ⟨n₂ - 1 - i, hlt2⟩) = _
+          simp only [Ren.wkFrom, hlt2, ↓reduceDIte]
           exact congrArg Expr.var (Fin.ext (by dsimp; omega))
       have hfr' : b.FreeOK (fun x => ∀ v₁, liftFree φ₁ x = some v₁ →
           ∃ v₂, liftFree φ₂ x = some v₂ ∧ σ.lift v₁ = .var v₂) := by
@@ -2890,85 +3038,7 @@ theorem reads_collapse_gen (P : Pred) {ℓ₀ k : Nat} {fe : FormerEv P.E ℓ₀
         (ihb hΓ₁ hτ hcomm' hbd' hcl.2.2 hfr' hav.2.2 hb hbSub)
   | proj o idx s ihs =>
     intro d n₁ m₁ n₂ m₂ Ξ₁ Ξ₂ σ τ φ₁ φ₂ e T mapE mapC hΓ₁ hτ hcomm hbd hcl hfr hav hrd hty
-    cases hrd with
-    | @proj ι η _ _ _ _ _ _ _ s' sSort c hi ls v ps_raw fieldIdx dec
-        hco hdec huniq hlt hfi hs hsty _ hgp =>
-      have hne : ∀ j : Fin k, o ≠ names j := fun j heq => hav.1 ⟨j, heq⟩
-      obtain ⟨rc₀, hrc₀, hrcEq⟩ := axRoles_coord_reflect k (Nat.le_refl k) (fun j _ => hne j) hco
-      cases rc₀ with
-      | ind η₀ sSort₀ =>
-        simp only [RoleCoord.map] at hrcEq
-        cases hrcEq
-        obtain ⟨η₁, dec₀, hηEq, hdec₀, hdecEq⟩ := axRoles_indDecor_reflect k (Nat.le_refl k) hdec
-        have hpre : (axEnvPrefix P.E fe.A k (Nat.le_refl k)).sigs = famAxPrefix P.ζ ℓ₀ k :=
-          axEnvPrefix_sigs P.E fe.A k (Nat.le_refl k)
-        have hη' : η₀.map (famAxPrefix P.ζ ℓ₀ k) = η₁.map (famAxPrefix P.ζ ℓ₀ k) := by rwa [hpre] at hηEq
-        have hη01 : η₀ = η₁ := head_map_famAxPrefix_inj k hη'
-        subst hη01
-        subst hdecEq
-        have hseedEq : Head.map (axPre P.pre fe.A k (Nat.le_refl k)).sigs (Head.here : Head punitSigs (.inductive PUnit.sig)) =
-            (Head.here.map P.pre.sigs).map (famAxPrefix P.ζ ℓ₀ k) := by
-          have h1 : (axPre P.pre fe.A k (Nat.le_refl k)).sigs =
-              P.pre.sigs ≫ famAxPrefix P.ζ ℓ₀ k := by
-            rw [← hpre]; exact sigsPrefix_eq _ _
-          rw [h1]
-          have hcomp : ∀ {ζ₁ ζ₂ ζ₃ : Sigs} (p₁ : ζ₁ ⟶ ζ₂) (p₂ : ζ₂ ⟶ ζ₃) {sig : Sig} (η : Head ζ₁ sig),
-              η.map (p₁ ≫ p₂) = (η.map p₁).map p₂ := by
-            intro ζ₁ ζ₂ ζ₃ p₁ p₂ sig η
-            induction p₂ with
-            | refl => rfl
-            | step p₂' ih => exact congrArg Head.there ih
-          exact hcomp P.pre.sigs (famAxPrefix P.ζ ℓ₀ k) Head.here
-        rw [hseedEq] at hgp ⊢
-        have hperm : (hηEq ▸ (dec₀.map (axEnvPrefix P.E fe.A k (Nat.le_refl k)))).ctorPerm (.inl sSort) c =
-            dec₀.ctorPerm (.inl sSort) c := by
-          have htr : ∀ {ηA ηB : Head (famAxSigs P.ζ ℓ₀ k) (.inductive ι)} (he : ηA = ηB)
-              (d : IndBlockDecor (axEnv P.E fe.A) ηB), (he ▸ d).ctorPerm (.inl sSort) c = d.ctorPerm (.inl sSort) c := by
-            intro _ _ he _; subst he; rfl
-          exact htr hηEq _
-        have hgp0 : TelescopeProjOK P.E η₀ (Head.here.map P.pre.sigs) sSort c hi ls v
-            (dec₀.ctorPerm (.inl sSort) c) (dec₀.srcFields (.inl sSort) c) ⟨idx, hlt⟩ := by
-          have hsrc : (hηEq ▸ (dec₀.map (axEnvPrefix P.E fe.A k (Nat.le_refl k)))).srcFields (.inl sSort) c =
-              (dec₀.srcFields (.inl sSort) c).map (famAxPrefix P.ζ ℓ₀ k) := by
-            have htr : ∀ {ηA ηB : Head (famAxSigs P.ζ ℓ₀ k) (.inductive ι)} (he : ηA = ηB)
-                (d : IndBlockDecor (axEnv P.E fe.A) ηB), (he ▸ d).srcFields (.inl sSort) c = d.srcFields (.inl sSort) c := by
-              intro _ _ he _; subst he; rfl
-            rw [htr hηEq]; simp only [IndBlockDecor.map, hpre]
-          rw [hsrc, hperm] at hgp
-          exact telescopeProjOK_descend_axEnv fe (punitHead_block P) hgp
-        have hsty_col := (hcol_sound hsty).substitution hτ
-        have hcomm_e : ∀ x : Expr (famAxSigs P.ζ ℓ₀ k) ps.length n₁,
-            (mapE (x.subst Ξ₁.letSubst)).subst τ = ((mapE x).subst σ).subst Ξ₂.letSubst := fun x => by
-          dsimp only [mapE]
-          rw [← axMap_subst, Expr.subst_subst, Expr.subst_subst]
-          exact congrArg (Expr.subst · (mapE x)) (funext hcomm)
-        rw [hcomm_e s'] at hsty_col
-        have hps_col : (mapE (.ind (η₀.map (famAxPrefix P.ζ ℓ₀ k)) sSort ls
-            (fun p => (ps_raw p).subst Ξ₁.letSubst) hi.elim)).subst τ =
-            .ind η₀ sSort ls (fun p => ((mapE (ps_raw p)).subst σ).subst Ξ₂.letSubst) hi.elim := by
-          dsimp only [mapE]
-          simp only [axMap, unstepFamAxHead_base, Expr.subst]
-          congr 1
-          · funext p; exact hcomm_e (ps_raw p)
-          · funext j; exact hi.elim j
-        rw [hps_col] at hsty_col
-        have hprojEq : (mapE (canonicalProjTerm (axEnv P.E fe.A) (η₀.map (famAxPrefix P.ζ ℓ₀ k))
-            ((Head.here.map P.pre.sigs).map (famAxPrefix P.ζ ℓ₀ k)) sSort c hi ls v ps_raw fieldIdx s')).subst σ =
-            canonicalProjTerm P.E η₀ (Head.here.map P.pre.sigs) sSort c hi ls v
-              (fun p => (mapE (ps_raw p)).subst σ) fieldIdx ((mapE s').subst σ) := by
-          dsimp only [mapE]
-          have hpreRefl : (Env.Prefix.refl (E := P.E)).sigs = Sigs.Prefix.refl := rfl
-          rw [← hpreRefl, axMap_canonicalProjTerm fe.A (Env.Prefix.refl (E := P.E)) (collapseTerm P fe)]
-          rw [canonicalProjTerm_subst]
-          rfl
-        rw [hprojEq]
-        rw [canonicalProjTerm_subst] at hty
-        have hEexp : EnvWF (axEnv P.E fe.A) := axEnv_envWF P.wf (fun j => ⟨fe.uA j, fe.A_typed j⟩)
-        obtain ⟨_, hsTy⟩ := canonicalProjTerm_typing_inv hEexp hty
-        rw [hperm] at hfi
-        exact .proj hrc₀ hdec₀ huniq hlt hfi (ihs hΓ₁ hτ hcomm hbd hcl hfr hav.2 hs hsTy)
-          hsty_col (fun _ => trivial) hgp0
-      | _ => cases hrcEq
+    exact reads_collapse_gen_proj P hcol_sound ihs hΓ₁ hτ hcomm hbd hcl hfr hav hrd hty
 
 end Model
 

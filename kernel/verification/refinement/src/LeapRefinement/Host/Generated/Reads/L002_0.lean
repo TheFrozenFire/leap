@@ -13,7 +13,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_0 Kernel.declaration.Input.root_declaration.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0U32Bool.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_0 Kernel.declaration.identical.Equal.expr_loop0_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_0 Kernel.declaration.identical.Fingerprints.name
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_0 Kernel.env.Environment.get
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_0 Kernel.env.Environment.num_name_in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_0 Kernel.env.Environment.str_name_in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_0 Kernel.error.Importer.level_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_0 Kernel.flat.Image.load
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_0 Kernel.inductive.Nested.replace_uncached.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_0 Kernel.inductive.Nested.source_error_loop2
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_0 Kernel.inductive.Nested.source_error_loop3
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_0 Kernel.inductive.check_block_closed_loop0
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L002_0

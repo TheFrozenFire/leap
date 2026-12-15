@@ -26,7 +26,17 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.parse.artifact.arena.read_terms
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.parse.artifact.decls.write_decl
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.parse.transaction.Input.rollback
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.scope_backend.Storage.close
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.scope_backend.Storage.single
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.term.Terms.abstract_range
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.term.Terms.abstract_range.go
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.term.Terms.app
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.term.Terms.constant
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.term.Terms.instantiate_levels
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.term.Terms.instantiate_levels.go
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.term.Terms.instantiate_levels.subst_levels
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.term.Terms.instantiate_levels.subst_levels_loop
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L012_1

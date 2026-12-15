@@ -133,7 +133,7 @@ theorem Run.cursor_fineRowOK (hH : WellBehavedHost H) (r : Run b H) {j : Nat} (h
       split at heff
       · -- limits group: its sites carry no reply-value clause
         obtain ⟨site, arg, reply, ticket⟩ := x
-        cases site <;> first | trivial | (simp [Label.group, Site.group] at *)
+        cases site <;> trivial
       · obtain ⟨tls, -, heff⟩ := heff
         exact siteEffect_fineRowOK heff
     · cases hdr
@@ -147,12 +147,12 @@ theorem gread_ok {σ : Signature} {k : σ.Site} {arg : σ.Arg k} {v : σ.Reply k
   exact (takeReply_ok_iff k arg v q rest).1 h'
 
 /-- A proof-side classification: the cut keys whose simple-host rule keeps the reply state, and constrains the reply at most through the fine
-rows: memory, the claim queue, `BufWriter::new`, the mapped image, `Arc::get_mut`, the page cache except `pagesGet`,
+rows: memory, the claim queue, `BufWriter::new`, the mapped image, Arc operations, the page cache except `pagesGet`,
 and limits. -/
 def keepsReplyState : PureSite → Bool
   | .vecCapacity _ | .mapCapacity _ | .storeSize | .claimRange | .claimQueueNew | .bufNew | .mappedAligned
   | .stagingLockNew | .stagingLock | .stagingUnlock
-  | .arcGetMut _ | .arcStrongCount _ | .arcPtrEqImage
+  | .arcGetMut _ | .arcStrongCount _ | .arcPtrEqImage | .checkerPoolNew
   | .pagesNew _ | .pagesTrim _ | .pagesShare _ | .pagesRenewed _ | .pagesBytes _ | .pagesIsShared _
   | .limitsDeclaring | .cancelNever | .cancelPoll => true
   | .nextCheckpoint | .checkersRun | .handleWait | .catchWorker _ | .stagedCreate | .bufWriteAll
@@ -195,6 +195,7 @@ theorem fineOp_replyOK_stateless (closures : PureClosures) (owner : Option Input
   case mappedAligned => exact .mappedAligned
   case arcStrongCount => exact .arcStrongCount
   case arcPtrEqImage => exact .arcPtrEqImage
+  case checkerPoolNew => exact .checkerPoolNew
   case pagesBytes => exact .pagesBytes
   case pagesIsShared => exact .pagesIsShared
   case limitsDeclaring => exact .limitsDeclaring

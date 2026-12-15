@@ -265,9 +265,12 @@ theorem FlushFrame.modulePoisoned {s out : parse.Input} {k : Model.KM} {g : RepG
     old.marks.model.of_same_entries_marks rfl rfl rfl
   have view := h.moduleViews old hrootView
   refine ⟨⟨poison, rfl⟩, h.modulePhysical old.packed, view.effectiveForward, ?_,
-    h.moduleMarks old.marks hrootView rfl mkModel ?_, h.failedCaches old.caches.constant, view.localFlatNone⟩
+    h.moduleMarks old.marks hrootView rfl mkModel ?_, h.failedCaches old.caches.constant,
+    view.localFlatNone, view.copyMapsUnpacked, view.viewsBases.2⟩
   · exact ⟨fun n a hn => (view.displayRouting.2.1 n a hn).1,
-      fun d cs hit c mem => (view.displayRouting.2.2.2 d cs hit c mem).1⟩
+      fun d cs hit c mem => (view.displayRouting.2.2.2 d cs hit c mem).1,
+      fun n d hcop => (view.displayRouting.1 n d hcop).2.1,
+      fun n d hmint => (view.displayRouting.2.2.1 n d hmint).2.1⟩
   · intro i m mk hm hmk
     obtain ⟨cur, saved⟩ := old.marks.markViews i m mk hm hmk
     exact ⟨cur, moduleViews_failed saved⟩
@@ -905,9 +908,9 @@ private theorem query_body_root_view {s s' : parse.Input}
     {params : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize}
     {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
     {used rest : Cursor pureSignature}
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.query s params q n) used rest (r, s')) :
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.query' s params q n) used rest (r, s')) :
     s'.root_view = s.root_view := by
-  rw [Leap.Host.Twin.Body.Kernel.parse.query.Input.query.eq_body] at hrun
+  rw [Leap.Host.Twin.Body.Kernel.parse.query.Input.query'.eq_body] at hrun
   obtain ⟨iter, _, hrun⟩ := BodyRun.lift_bind hrun
   let spec := fun (_ : Unit)
       (args : core.slice.iter.Iter U32 × parse.Input × alloc.vec.Vec U32 × parse.query.Query × Usize)
@@ -1103,7 +1106,7 @@ theorem flush_repM_sim {blake3 : List UInt8 → Model.Digest}
   obtain ⟨entry, rows⟩ := module_supplier hrep hinv
   have legal := (poolHandleFrame (flush_balanced s) hrun hq).2
   exact module_flush_post hrep (flush_body_root_view hrun)
-    (flush_with_order_simP entry rows hinv.base rfl legal hrun)
+    (flush_with_order_simP entry rows hinv.base legal hrun)
 
 /-- Lifted `whnf_under` simulation under `RepM` over `BodyRun` and `SimpleReplies`. -/
 theorem whnf_under_repM_sim {blake3 : List UInt8 → Model.Digest}
@@ -1114,18 +1117,18 @@ theorem whnf_under_repM_sim {blake3 : List UInt8 → Model.Digest}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
     (hq : SimpleReplies pureSessionProgram.closures o rs used rs')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.whnf_under s params e n) used rest (r, s')) :
-    ∃ k' g',
+    ∃ k',
       ArenasExtend s s' ∧
       (∀ res, r = .Ok res →
         ∃ ps tm resTm,
           List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
           DenotesTerm s' e tm ∧ DenotesTerm s' res resTm ∧
           Model.KM.Step blake3 k (.session (.query (.whnf ps tm n.val))) (.answer (.term resTm)) k' ∧
-          RepM s' k' g' ctr) ∧
+          RepM s' k' g ctr) ∧
       (∀ err, r = .Err err →
         (∃ q, Model.KM.Step blake3 k (.session (.query q)) .err k') ∧
-        (k'.failed = false → RepM s' k' g' ctr) ∧
-        (k'.failed = true → RepMFailed s' k' g' ctr)) := by
+        (k'.failed = false → RepM s' k' g ctr) ∧
+        (k'.failed = true → RepMFailed s' k' g ctr)) := by
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
   obtain ⟨entry, rows⟩ := module_supplier hrep hinv
   have post := query_simP entry rows hinv.base hq hb
@@ -1135,7 +1138,7 @@ theorem whnf_under_repM_sim {blake3 : List UInt8 → Model.Digest}
     cases ans with
     | Term w =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hf)
-      refine ⟨k', g, post.growth, ?_, ?_⟩
+      refine ⟨k', post.growth, ?_, ?_⟩
       · intro res hres
         cases hres
         obtain ⟨ps, mq, mans, hps, hnd, hmq, hmans, hstep, hrep'⟩ := hok _ rfl
@@ -1150,7 +1153,7 @@ theorem whnf_under_repM_sim {blake3 : List UInt8 → Model.Digest}
     | DefEq b => simp at hf
   | Err e1 =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hf)
-    refine ⟨k', g, post.growth, ?_, ?_⟩
+    refine ⟨k', post.growth, ?_, ?_⟩
     · intro res hres
       cases hres
     · intro err hr
@@ -1166,18 +1169,18 @@ theorem infer_under_repM_sim {blake3 : List UInt8 → Model.Digest}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
     (hq : SimpleReplies pureSessionProgram.closures o rs used rs')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.infer_under s params e n) used rest (r, s')) :
-    ∃ k' g',
+    ∃ k',
       ArenasExtend s s' ∧
       (∀ res, r = .Ok res →
         ∃ ps tm resTm,
           List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
           DenotesTerm s' e tm ∧ DenotesTerm s' res resTm ∧
           Model.KM.Step blake3 k (.session (.query (.infer ps tm n.val))) (.answer (.term resTm)) k' ∧
-          RepM s' k' g' ctr) ∧
+          RepM s' k' g ctr) ∧
       (∀ err, r = .Err err →
         (∃ q, Model.KM.Step blake3 k (.session (.query q)) .err k') ∧
-        (k'.failed = false → RepM s' k' g' ctr) ∧
-        (k'.failed = true → RepMFailed s' k' g' ctr)) := by
+        (k'.failed = false → RepM s' k' g ctr) ∧
+        (k'.failed = true → RepMFailed s' k' g ctr)) := by
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
   obtain ⟨entry, rows⟩ := module_supplier hrep hinv
   have post := query_simP entry rows hinv.base hq hb
@@ -1187,7 +1190,7 @@ theorem infer_under_repM_sim {blake3 : List UInt8 → Model.Digest}
     cases ans with
     | Term w =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hf)
-      refine ⟨k', g, post.growth, ?_, ?_⟩
+      refine ⟨k', post.growth, ?_, ?_⟩
       · intro res hres
         cases hres
         obtain ⟨ps, mq, mans, hps, hnd, hmq, hmans, hstep, hrep'⟩ := hok _ rfl
@@ -1202,7 +1205,7 @@ theorem infer_under_repM_sim {blake3 : List UInt8 → Model.Digest}
     | DefEq b => simp at hf
   | Err e1 =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hf)
-    refine ⟨k', g, post.growth, ?_, ?_⟩
+    refine ⟨k', post.growth, ?_, ?_⟩
     · intro res hres
       cases hres
     · intro err hr
@@ -1218,18 +1221,18 @@ theorem is_def_eq_under_repM_sim {blake3 : List UInt8 → Model.Digest}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
     (hq : SimpleReplies pureSessionProgram.closures o rs used rs')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.is_def_eq_under s params a b n) used rest (r, s')) :
-    ∃ k' g',
+    ∃ k',
       ArenasExtend s s' ∧
       (∀ eq, r = .Ok eq →
         ∃ ps ta tb,
           List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
           DenotesTerm s' a ta ∧ DenotesTerm s' b tb ∧
           Model.KM.Step blake3 k (.session (.query (.defEq ps ta tb n.val))) (.answer (.flag eq)) k' ∧
-          RepM s' k' g' ctr) ∧
+          RepM s' k' g ctr) ∧
       (∀ err, r = .Err err →
         (∃ q, Model.KM.Step blake3 k (.session (.query q)) .err k') ∧
-        (k'.failed = false → RepM s' k' g' ctr) ∧
-        (k'.failed = true → RepMFailed s' k' g' ctr)) := by
+        (k'.failed = false → RepM s' k' g ctr) ∧
+        (k'.failed = true → RepMFailed s' k' g ctr)) := by
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
   obtain ⟨entry, rows⟩ := module_supplier hrep hinv
   have post := query_simP entry rows hinv.base hq hb
@@ -1240,7 +1243,7 @@ theorem is_def_eq_under_repM_sim {blake3 : List UInt8 → Model.Digest}
     | Term w => simp at hf
     | DefEq b0 =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hf)
-      refine ⟨k', g, post.growth, ?_, ?_⟩
+      refine ⟨k', post.growth, ?_, ?_⟩
       · intro res hres
         cases hres
         obtain ⟨ps, mq, mans, hps, hnd, hmq, hmans, hstep, hrep'⟩ := hok _ rfl
@@ -1255,7 +1258,7 @@ theorem is_def_eq_under_repM_sim {blake3 : List UInt8 → Model.Digest}
         cases hr
   | Err e1 =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hf)
-    refine ⟨k', g, post.growth, ?_, ?_⟩
+    refine ⟨k', post.growth, ?_, ?_⟩
     · intro res hres
       cases hres
     · intro err hr

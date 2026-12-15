@@ -151,7 +151,7 @@ theorem Run.finished_catchOk (r : Run b H) {p : Nat} (hp : p < r.log.length)
     cases hok
     exact h1
 
-private theorem cursorEvents_replies (q : Cursor Generated.signature) :
+theorem cursorEvents_replies (q : Cursor Generated.signature) :
     (cursorEvents q).filterMap BindEvent.reply = q := by
   induction q with
   | nil => rfl

@@ -794,7 +794,7 @@ private theorem merge_choices {cs lhs rhs out}
 
 /-- The generated normalizer is sound under every zero/positive branch assignment. -/
 theorem normalize_spec (source : Kernel.verified_arena.Arena Kernel.level_ast.Univ)
-    (cs : Slice (U32 × Bool)) (hw : ArenaWF source) :
+    (cs : Slice (U32 × Bool)) :
     ∀ id out, Kernel.verified_universe.normalize source id cs = ok out →
       NormalizePost source id cs.val out := by
   partial_induct Kernel.verified_universe.normalize

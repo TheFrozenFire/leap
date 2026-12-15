@@ -305,7 +305,7 @@ theorem engineWorld_matches_prefix_with_authorization {M F : nbe.Engine} {rows :
   stringSchemaSupported hs W₀ hX := by
     have grow := ext.trans hX
     exact stringSchemaSupported_of_check (fun _ _ h => grow.node _ _ h)
-      (fun _ _ h => grow.level _ _ (engineWorld_level.mpr h)) hE.table hok.terms.store hlw
+      (fun _ _ h => grow.level _ _ (engineWorld_level.mpr h)) hE.table hok.terms.store
       (fun n d hr => grow.decl _ _ (by change (engineWorld M).decl n = _; rw [engineWorld_decl_rows hE.table, hr]; rfl))
       grow.known hs
   nonrecStructure vw n hvw h := by

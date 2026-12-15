@@ -82,9 +82,8 @@ theorem builtins.validate_plain_src {ev : env.Environment} {t : term.Terms} {ctx
       all_goals
         have impossible := (body_lift_ok before).1
         unwind impossible
-        all_goals cases Result.ok_injective impossible
+        cases Result.ok_injective impossible
 
-set_option maxHeartbeats 3000000 in
 /-- Non-computing validation preserves the terms on every returned verdict. -/
 theorem builtins.validate_plain_terms {ev : env.Environment}
     {t : term.Terms} {ctx : synthetic.Context} {d : env.Decl} {out : ValidationResult}
@@ -92,38 +91,60 @@ theorem builtins.validate_plain_terms {ev : env.Environment}
       (∃ value hints, d.kind = .Definition value hints) ∨ d.kind = .Opaque)
     (call : builtins.validate t ev ctx d = Result.ok out) :
     out.2 = t := by
-  unfold builtins.validate at call
-  rcases plain with flags | ⟨_, _, kind⟩ | kind
-  · simp only [env.Environment.impl.names, lift, bind_ok] at call
-    obtain ⟨_, _, call⟩ := bind_eq_ok call
-    simp only [alloc.sync.Arc.as_ref] at call
-    obtain ⟨quot, _, call⟩ := bind_eq_ok call
-    obtain ⟨shape, _, call⟩ := bind_eq_ok call
-    obtain ⟨route, fromShape, call⟩ := bind_eq_ok call
-    cases route with
-    | inr out' =>
-      have same : out' = out := Result.ok_injective call
-      subst out'
-      cases quot <;> cases shape <;>
-        simp only [Bool.false_eq_true, ↓reduceIte, bind_ok, Aeneas.Std.uncurry_apply_pair] at fromShape
-      all_goals
-        first
-        | exact (Prod.mk.inj (Sum.inr.inj (Result.ok_injective fromShape))).2.symm
-        | cases Result.ok_injective fromShape
-    | inl shape =>
+  rw [builtins.validate.eq_def] at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨route, routeEq, call⟩ := bind_eq_ok call
+  cases route with
+  | inr out' =>
+    cases Result.ok_injective call
+    unwind routeEq
+    all_goals cases Result.ok_injective routeEq
+    all_goals rfl
+  | inl shape =>
+    dsimp only at call
+    by_cases unsafeFlag : d.unsafe_ = true
+    · rw [ite_eq_left unsafeFlag] at call
+      exact bind5_err_terms call
+    rw [ite_eq_right unsafeFlag] at call
+    by_cases partialFlag : d.partial = true
+    · rw [ite_eq_left partialFlag] at call
+      exact bind5_err_terms call
+    rw [ite_eq_right partialFlag] at call
+    have kind : (∃ value hints, d.kind = .Definition value hints) ∨ d.kind = .Opaque := by
+      rcases plain with flags | kind
+      · exact (flags.elim unsafeFlag partialFlag).elim
+      · exact kind
+    cases shape with
+    | none =>
       dsimp only at call
-      rcases flags with unsafeFlag | partialFlag
-      · simp only [unsafeFlag, ↓reduceIte] at call
-        unwind call
-        all_goals exact (congrArg Prod.snd (Result.ok_injective call)).symm
-      · simp only [partialFlag, ↓reduceIte] at call
-        unwind call
-        all_goals exact (congrArg Prod.snd (Result.ok_injective call)).symm
-  all_goals rw [kind] at call
-  all_goals unwind call
-  all_goals first
-    | exact (congrArg Prod.snd (Result.ok_injective call)).symm
-    | contradiction
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      split at call
+      · cases Result.ok_injective call
+        rfl
+      · obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        rfl
+    | some p =>
+      rcases p with ⟨arity, shape⟩
+      simp only [Aeneas.Std.uncurry_apply_pair] at call
+      by_cases arityBad : (d.params.len != arity) = true
+      · rw [ite_eq_left arityBad] at call
+        exact bind5_err_terms call
+      · rw [ite_eq_right arityBad] at call
+        obtain ⟨s1, hs1, call⟩ := bind_eq_ok call
+        have hs1' : ∃ x : ValidationResult, s1 = Sum.inr x ∧ x.2 = t := by
+          rcases kind with ⟨_, _, kind⟩ | kind <;> rw [kind] at hs1
+          all_goals
+            cases shape
+            all_goals exact bind5_err_inr hs1
+        obtain ⟨x, rfl, terms⟩ := hs1'
+        cases Result.ok_injective call
+        exact terms
 
 /-- Replay signature validation when the declaration kind or flags skip the expected-type check. -/
 theorem parse.validate_signature_noncomputing_src
@@ -186,11 +207,40 @@ theorem parse.validate_signature_constant_src {s : parse.Input} {row : env.Decl}
     exact term.Terms.rewind_unpacked_src grow.1.terms.store hints levels legal rewind
   · exact parse.validate_signature_noncomputing_src (.inr plain) phys.keys.tables.1 legal run
 
+/-- Replay the signature check and restoration for any row over a packed/flat-backed store. -/
+theorem parse.validate_signature_flat_src {t : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {row : env.Decl} {out : ValidationResult}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (names : ArenaWF ev.names) (nameMap : Layered.Stateful.EvalPollSim.NameMapFlatOK ev)
+    (declMap : ∀ fm, (alloc.sync.Arc.deref ev.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (terms : TermsPhysOK t) (levelMap : Layered.Nbe.LevelMapFlatOK t.u)
+    (hintUnpacked : HintBasesUnpacked t.scope.hints)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.parse.validate_signature t ev ctx row).eval
+      (Twin.Body.Kernel.parse.validate_signature t ev ctx row).entry q = Result.ok (out, rest)) :
+    parse.validate_signature t ev ctx row = Result.ok out := by
+  have hints : Layered.Stateful.EvalPollSim.HintBasesFlatOK t.scope.hints :=
+    ⟨fun _ flat => (by rw [hintUnpacked.1] at flat; cases flat),
+     fun _ flat => (by rw [hintUnpacked.2] at flat; cases flat)⟩
+  refine parse.validate_signature_of_src
+    (builtins.validate_flat_src names nameMap declMap terms.store.terms.store terms.levels levelMap hints)
+    ?_ legal run
+  intro checked rewound cp q₁ rest₁ _ validation legal₁ rewind
+  obtain ⟨_, validation⟩ := validation
+  have grow := Layered.Check.builtins_validate_priv_ext terms.store terms.levels terms.inst validation
+  have kept := Layered.Stateful.builtins_validate_backing validation
+  have hints' := kept.hintBasesUnpacked hintUnpacked
+  have levels' : ∀ fm, checked.u.map.base.flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
+    fun fm hf => levelMap fm ((Layered.Session.validate_mapKeep validation).symm.trans hf)
+  exact term.Terms.rewind_src grow.1.terms.store hints' levels' legal₁ rewind
+
 /-- The reserved block-row check preserves the neutral term backing on both returned verdicts. -/
 theorem builtins.validate_inductive_core_frameP {s : parse.Input} {rows : U32 → Option env.Decl}
     {ctx : synthetic.Context} {row : env.Decl} {out : ValidationResult}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (core : RepStoreCore s rows) (kind : row.kind ≠ .Axiom)
+    (core : RepStoreCore s rows)
     (legal : AllReplies (LegalReply pureClosures o) q)
     (run : (Twin.Body.Kernel.builtins.validate s.t s.env ctx row).eval
       (Twin.Body.Kernel.builtins.validate s.t s.env ctx row).entry q = Result.ok (out, rest)) :
@@ -204,7 +254,7 @@ theorem builtins.validate_inductive_core_frameP {s : parse.Input} {rows : U32 �
     · intro _ flat
       rw [core.hintBasesUnpacked.2] at flat
       cases flat
-  have source := builtins.validate_inductive_flat_src kind core.keys.tables.1 core.nameMap core.declMap
+  have source := builtins.validate_flat_src core.keys.tables.1 core.nameMap core.declMap
     core.terms.store.terms.store core.terms.levels core.levelMap hints legal run
   obtain ⟨verdict, checked⟩ := out
   exact ⟨source, builtins_validate_priv_ext core.terms.store core.terms.levels core.terms.inst source,

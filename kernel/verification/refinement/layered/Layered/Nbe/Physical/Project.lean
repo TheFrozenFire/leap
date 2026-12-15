@@ -1,4 +1,4 @@
-import Layered.Nbe.Physical.Contracts
+import Layered.Nbe.Physical.ApplySpine
 import LeapRefinement.Host.PureRun
 import LeapRefinement.Host.Twin.Bodies.L014_0
 
@@ -6,7 +6,7 @@ import LeapRefinement.Host.Twin.Bodies.L014_0
 # Physical-Gate Proof 3: `project` (`Proof.Core.project`)
 
 Proves `project_step`: under `CoreContract W fs`, the body of `nbe.Engine.project`
-in the 178-component `Proof.Core` block satisfies `ProjectSpec W`, covering:
+in the `Proof.Core` block satisfies `ProjectSpec W`, covering:
 - `Val.Str` expansion via `string_constructor` + `whnf` (`Derives.strProj`) or unsupported
   fallback (`Derives.neutralProj`),
 - Constructor projection with `never_zero = true` (`Derives.ctorProjNever`) and
@@ -20,28 +20,6 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Levels
 
 namespace Layered.Nbe.Physical
-
-private theorem forall₂_getElem_some {α β : Type} {P : α → β → Prop} :
-    ∀ {xs : List α} {ys : List β} {k : Nat} {x : α},
-      List.Forall₂ P xs ys → xs[k]? = some x → ∃ y, ys[k]? = some y ∧ P x y
-  | [], [], _, _, .nil, h => by simp at h
-  | x0 :: xs, y0 :: ys, 0, x, .cons hp _, h => by
-    simp only [List.getElem?_cons_zero, Option.some.injEq] at h
-    subst h; exact ⟨y0, rfl, hp⟩
-  | _ :: xs, _ :: ys, k + 1, x, .cons _ hrest, h => by
-    simp only [List.getElem?_cons_succ] at h ⊢
-    exact forall₂_getElem_some hrest h
-
-private theorem slice_index_usize_eq {α : Type} {s : Slice α} {i : Usize} {x : α}
-    (h : Slice.index_usize s i = ok x) : s.val[i.val]? = some x := by
-  have hlt : i.val < s.val.length := by
-    unfold Slice.index_usize at h
-    cases hg : s.val[i.val]? with
-    | none => simp [hg] at h
-    | some _ => exact (List.getElem?_eq_some_iff.mp hg).1
-  have hsp := Slice.index_usize_spec s i hlt
-  rw [h, WP.spec_ok] at hsp
-  rw [List.getElem?_eq_getElem hlt, ← hsp]
 
 private theorem field_index_val {params fields arity index offset : Usize}
     (h : lift (Usize.wrapping_add params index) = ok offset)
@@ -165,7 +143,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
     ProjectResult W G Δ en en' s n i vs r := by
   have hsV : ValAt G Δ (EngineRd en) en.d s := ⟨vs, hread, hbel, hallow⟩
   obtain ⟨v2, hv2, h⟩ := bind_eq_ok h
-  simp only [hv2, bind_ok] at h
+  simp only at h
   obtain ⟨v3, hv3, h⟩ := bind_eq_ok h
   obtain ⟨sl, _, _, hsv⟩ := view_val_spec hv2 hv3
   cases v3 with
@@ -185,7 +163,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
             cases r0 with
             | Err e0 =>
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-              exact ⟨G, (Inv.of_decl hinv hr0).1, (by receipt)⟩
+              exact ⟨G, (Inv.of_decl hinv hr0).1, FailureIn.of_plain (engine_decl_err hr0)⟩
             | Ok val =>
               obtain ⟨hen2, di, hdi, _, _, hkind, _, _⟩ := hinv.of_decl_ok hr0
               subst en2
@@ -222,7 +200,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                       cases r1 with
                       | Err e0 =>
                         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                        exact ⟨G, hpNZ, (by receipt)⟩
+                        exact ⟨G, hpNZ, FailureIn.of_plain (never_zero_err hnz)⟩
                       | Ok val1 =>
                         cases val1 with
                         | true =>
@@ -268,7 +246,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                           cases r2 with
                           | Err e0 =>
                             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                            exact ⟨G3, hp2, (by receipt)⟩
+                            exact ⟨G3, hp2, hctOut⟩
                           | Ok val2 =>
                             obtain ⟨τA, hval2R, hscA, hval2Us, hscEv⟩ := hctOut
                             have hsOrig3 : G3.handles.val s = G.handles.val s :=
@@ -282,7 +260,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                             cases r3 with
                             | Err e0 =>
                               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                              exact ⟨G4, hp13, (by receipt)⟩
+                              exact ⟨G4, hp13, hptOut⟩
                             | Ok tProj =>
                               obtain ⟨τP, _, _, _, hptEv⟩ := hptOut
                               obtain ⟨v4, hv4, h⟩ := bind_eq_ok h
@@ -412,7 +390,7 @@ theorem project_step {W : World} {fs : Proof.Core.Functions}
       | Err e0 =>
         cases Result.ok_injective hs1
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G1, hp1, (by receipt)⟩
+        exact ⟨G1, hp1, hscOut⟩
       | Ok opt =>
         cases opt with
         | none =>
@@ -433,7 +411,7 @@ theorem project_step {W : World} {fs : Proof.Core.Functions}
           | Err e0 =>
             cases Result.ok_injective hs1
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            exact ⟨G2, hp12, (by receipt)⟩
+            exact ⟨G2, hp12, hwhOut⟩
           | Ok val1 =>
             cases Result.ok_injective hs1
             obtain ⟨vc', hval1R, hscW, huW, hwhEv⟩ := hwhOut
@@ -442,7 +420,7 @@ theorem project_step {W : World} {fs : Proof.Core.Functions}
             obtain ⟨G3, hp3, hst2⟩ := project_stage2 hc hp2.inv hval1R (hscW _ (hclC _)) hval1Allow h
             refine ⟨G3, hp12.trans hp3, ?_⟩
             cases r with
-            | Err _ => receipt
+            | Err _ => exact hst2
             | Ok out =>
               obtain ⟨vr, hvr, hscP, huP, hpEv⟩ := hst2
               have hclC' : Closed vc' := fun k => hscW k (hclC k)
@@ -463,10 +441,14 @@ theorem project_step {W : World} {fs : Proof.Core.Functions}
 
 open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndStatement
 
+private abbrev ProjectIn := Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
+private abbrev ProjectOut := Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
+private abbrev ProjectRunResult := core.result.Result nbe.V nbe.Fail × nbe.Engine
+
 /-- The stage-2 half of `nbe.Engine.project`'s member: the `Sum.inl` branch of the `Sum.casesOn`
 in `Body.Kernel.nbe.Engine.project.member.eq_body`, named so the source's `project_stage2`
 reasoning can be replayed over it. Proof structure only. -/
-private noncomputable abbrev projectStage2 (en : nbe.Engine) (val : nbe.V) (n i : U32) :
+private noncomputable def projectStage2 (en : nbe.Engine) (val : nbe.V) (n i : U32) :
     Leap.Host.Occurrence.MBody Twin.signature (Fin 147)
       Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
       Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
@@ -559,7 +541,7 @@ private noncomputable abbrev projectStage2 (en : nbe.Engine) (val : nbe.V) (n i 
                                               (Occurrence.MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.index (a.2, val)).bind fun a =>
                                                 Aeneas.Std.core.result.Result.casesOn a.1
                                                   (fun a_14 =>
-                                                    (Occurrence.MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.projection_type.index
+                                                    (Occurrence.MBody.call Twin.Body.Kernel.nbe.Engine.projection_type.index
                                                           (a.2, val, a_14, n, i, true)).bind
                                                       fun a =>
                                                       Occurrence.MBody.lift
@@ -656,7 +638,6 @@ private noncomputable abbrev projectStage2 (en : nbe.Engine) (val : nbe.V) (n i 
               (Aeneas.Std.toStr "projection of a non-structure value")
         Aeneas.Std.Result.ok (Aeneas.Std.core.result.Result.Err f, self2))
 
-set_option maxRecDepth 100000 in
 /-- The source's `project_stage2` replayed over the twin's `projectStage2` body. -/
 private theorem projectStage2_spec {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -708,14 +689,15 @@ private theorem projectStage2_spec {W : World} {cl : PureClosures} {own : Option
             obtain ⟨⟨r0, en2⟩, q2, hr0T, afterDecl⟩ := bind_body_ok h
             have hr0 : nbe.Engine.decl en c = ok (r0, en2) := hDecl hinv hr0T hq
             have hq2 : AllReplies (LegalReply cl own) q2 := by
-              obtain ⟨u, rfl⟩ := body_prefix _ _ hr0T; exact allReplies_suffix hq
+              obtain ⟨u, cut⟩ := body_prefix _ _ hr0T
+              exact allReplies_suffix (cut ▸ hq)
             dsimp only at afterDecl
             cases r0 with
             | Err e0 =>
               dsimp only at afterDecl
               obtain ⟨h, -⟩ := MBody.evalWith_lift_ok afterDecl
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-              exact ⟨G, (Inv.of_decl hinv hr0).1, (by receipt)⟩
+              exact ⟨G, (Inv.of_decl hinv hr0).1, FailureIn.of_plain (engine_decl_err hr0)⟩
             | Ok val =>
               dsimp only at afterDecl
               obtain ⟨hen2, di, hdi, _, _, hkind, _, _⟩ := hinv.of_decl_ok hr0
@@ -751,14 +733,15 @@ private theorem projectStage2_spec {W : World} {cl : PureClosures} {own : Option
                       obtain ⟨⟨r1, self2⟩, q3, hnzT, h⟩ := bind_body_ok h
                       have hnz : nbe.Engine.never_zero en2 n = ok (r1, self2) := hNeverZero hinv hnzT hq2
                       have hq3 : AllReplies (LegalReply cl own) q3 := by
-                        obtain ⟨u, rfl⟩ := body_prefix _ _ hnzT; exact allReplies_suffix hq2
+                        obtain ⟨u, cut⟩ := body_prefix _ _ hnzT
+                        exact allReplies_suffix (cut ▸ hq2)
                       obtain ⟨hpNZ, hnzOut⟩ := hinv.of_never_zero hnz
                       dsimp only at h
                       cases r1 with
                       | Err e0 =>
                         obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
                         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                        exact ⟨G, hpNZ, (by receipt)⟩
+                        exact ⟨G, hpNZ, FailureIn.of_plain (never_zero_err hnz)⟩
                       | Ok val1 =>
                         dsimp only at h
                         cases val1 with
@@ -789,7 +772,8 @@ private theorem projectStage2_spec {W : World} {cl : PureClosures} {own : Option
                           replace h := (evalWith_dite_neg (p := ((false : Bool) = true)) Bool.false_ne_true).symm.trans h
                           obtain ⟨⟨r2, self3⟩, q4, hctT, h⟩ := bind_call_ok h
                           have hq4 : AllReplies (LegalReply cl own) q4 := by
-                            obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hctT; exact allReplies_suffix hq3
+                            obtain ⟨u, cut⟩ := hpre _ _ _ _ _ hctT
+                            exact allReplies_suffix (cut ▸ hq3)
                           have hsRead2 : ReadsVal (EngineRd en2) s (.neutral (.const c us .Constructor) args) :=
                             Reads.neutral hsv (.const hlvls) hspR
                           obtain ⟨G3, hp2', hctOut⟩ := (hChecked q3 hq3)
@@ -800,14 +784,12 @@ private theorem projectStage2_spec {W : World} {cl : PureClosures} {own : Option
                           | Err e0 =>
                             obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
                             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                            exact ⟨G3, hp2, (by receipt)⟩
+                            exact ⟨G3, hp2, hctOut⟩
                           | Ok val2 =>
                             obtain ⟨τA, hval2R, hscA, hval2Us, hscEv⟩ := hctOut
                             have hsOrig3 : G3.handles.val s = G.handles.val s :=
                               hp2.ghost.vals s _ hsv
                             obtain ⟨⟨r3, self4⟩, q5, hptT, h⟩ := bind_call_ok h
-                            have hq5 : AllReplies (LegalReply cl own) q5 := by
-                              obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hptT; exact allReplies_suffix hq4
                             obtain ⟨G4, hp3, hptOut⟩ := (hProjType q4 hq4)
                               hp2.inv (hsRead2.mono hp2.ext) hval2R
                               (hp2.sameD.symm ▸ hbel) (hp2.sameD.symm ▸ hscA _ hbel)
@@ -818,7 +800,7 @@ private theorem projectStage2_spec {W : World} {cl : PureClosures} {own : Option
                             | Err e0 =>
                               obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
                               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                              exact ⟨G4, hp13, (by receipt)⟩
+                              exact ⟨G4, hp13, hptOut⟩
                             | Ok tProj =>
                               obtain ⟨τP, _, _, _, hptEv⟩ := hptOut
                               obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
@@ -938,6 +920,59 @@ private theorem projectStage2_spec {W : World} {cl : PureClosures} {own : Option
 private noncomputable abbrev projectMember (p : nbe.Engine × nbe.V × U32 × U32) :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.project.member p
 
+private noncomputable abbrev projectClassify (en : nbe.Engine) (val : nbe.V) (n i : U32)
+    (value : nbe.Val) : MBody pureSignature _ ProjectIn ProjectOut
+      ((nbe.Engine × nbe.V) ⊕ ProjectRunResult) :=
+  let default := MBody.lift (ok (Sum.inl (en, val)))
+  nbe.Val.casesOn value
+    (fun _ _ => default)
+    (fun _ _ _ => default)
+    (fun _ _ _ => default)
+    (fun _ _ _ => default)
+    (fun _ => default)
+    (fun _ => default)
+    (fun _ =>
+      (MBody.call Twin.Body.Kernel.nbe.Engine.string_constructor.index (en, val)).bind fun a =>
+        core.result.Result.casesOn a.1
+          (fun candidate =>
+            Option.casesOn candidate
+              (MBody.lift do
+                let (v, self) ← a.2.neutral_proj val n i
+                ok (Sum.inr (.Ok v, self)))
+              (fun ctor =>
+                (MBody.call Twin.Body.Kernel.nbe.Engine.whnf.index (a.2, ctor)).bind fun a =>
+                  MBody.lift
+                    (let (r, self) := a
+                    match r with
+                    | .Ok v => ok (Sum.inl (self, v))
+                    | .Err _ => ok (Sum.inr (r, self)))))
+          (fun e => MBody.lift (ok (Sum.inr (.Err e, a.2)))))
+    default
+
+private noncomputable abbrev projectContinue (n i : U32) :
+    (nbe.Engine × nbe.V) ⊕ ProjectRunResult → MBody pureSignature _ ProjectIn ProjectOut ProjectRunResult :=
+  fun result => Sum.casesOn result (fun ev => projectStage2 ev.1 ev.2 n i) (fun out => MBody.lift (ok out))
+
+private theorem projectMember_eq (en : nbe.Engine) (v : nbe.V) (n i : U32) :
+    projectMember (en, v, n, i) =
+      (MBody.lift en.view).bind (fun view =>
+        (MBody.lift (view.val v)).bind (fun val =>
+          (projectClassify en v n i val).bind (projectContinue n i))) := by
+  rw [projectMember, Twin.Body.Kernel.nbe.Engine.project.member.eq_body]
+  dsimp only
+  refine congrArg (fun next => (MBody.lift en.view).bind next) ?_
+  funext view
+  refine congrArg (fun next => (MBody.lift (view.val v)).bind next) ?_
+  funext val
+  refine congrArg₂ MBody.bind ?_ ?_
+  · rfl
+  · funext result
+    cases result with
+    | inr out => rfl
+    | inl pair =>
+      unfold projectContinue projectStage2
+      rfl
+
 /-- The project member preserves the physical gate and returns projection evidence on a legal run. -/
 theorem project_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -969,22 +1004,22 @@ theorem project_stepP {W : World} {cl : PureClosures} {own : Option InputId}
         atCursor (fun p => (projectMember p).evalWith cc (projectMember p).entry) q (en, v, n, i)) := by
   intro q hq G Δ en en' s n i vs r hinv hread hbel hallow run
   obtain ⟨rest, run⟩ := of_atCursor run
-  dsimp only [projectMember] at run
-  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.project.member.eq_body] at run
-  obtain ⟨view, hview, run⟩ := bind_lift_ok run
-  obtain ⟨val, hval, run⟩ := bind_lift_ok run
+  rw [projectMember_eq] at run
+  obtain ⟨view, hview, run⟩ := bind_lift_ok (v := en.view) run
+  obtain ⟨val, hval, run⟩ := bind_lift_ok (v := view.val s) run
   obtain ⟨slot, _, _, hslot⟩ := view_val_spec hview hval
+  have stageSpec := @projectStage2_spec W cl own cc hpre hChecked hProjType hDecl hNeverZero
   cases val with
   | Str text =>
-    dsimp only at run
+    dsimp only [projectClassify] at run
     cases hread with
     | str hr =>
       rw [hslot] at hr; cases hr
       obtain ⟨stage, mid, stageRun, finish⟩ := MBody.evalWith_bind_ok run
       obtain ⟨⟨result, afterString⟩, q1, ctorRun, afterCtor⟩ := bind_call_ok stageRun
       have legal₁ : AllReplies (LegalReply cl own) q1 := by
-        obtain ⟨front, rfl⟩ := hpre _ _ _ _ _ ctorRun
-        exact allReplies_suffix hq
+        obtain ⟨front, cut⟩ := hpre _ _ _ _ _ ctorRun
+        exact allReplies_suffix (cut ▸ hq)
       obtain ⟨G1, hp1, ctor⟩ := hString q hq hinv (.str hslot) (atCursor_of ctorRun)
       cases result with
       | Err e =>
@@ -992,7 +1027,7 @@ theorem project_stepP {W : World} {cl : PureClosures} {own : Option InputId}
         cases Result.ok_injective eq
         obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok finish
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective eq)
-        exact ⟨G1, hp1, (by receipt)⟩
+        exact ⟨G1, hp1, ctor⟩
       | Ok opt =>
         cases opt with
         | none =>
@@ -1009,8 +1044,8 @@ theorem project_stepP {W : World} {cl : PureClosures} {own : Option InputId}
           obtain ⟨vc, hcRead, hclC, hGc, hscEv⟩ := ctor
           obtain ⟨⟨result, afterWhnf⟩, q2, whnfRun, afterWhnfRun⟩ := bind_call_ok afterCtor
           have legal₂ : AllReplies (LegalReply cl own) q2 := by
-            obtain ⟨front, rfl⟩ := hpre _ _ _ _ _ whnfRun
-            exact allReplies_suffix legal₁
+            obtain ⟨front, cut⟩ := hpre _ _ _ _ _ whnfRun
+            exact allReplies_suffix (cut ▸ legal₁)
           obtain ⟨G2, hp2, hwhOut⟩ := hWhnf q1 legal₁
             hp1.inv hcRead (hclC _) (by rw [hGc]; trivial) (atCursor_of whnfRun)
           have hp12 := hp1.trans hp2
@@ -1020,18 +1055,20 @@ theorem project_stepP {W : World} {cl : PureClosures} {own : Option InputId}
             cases Result.ok_injective eq
             obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok finish
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective eq)
-            exact ⟨G2, hp12, (by receipt)⟩
+            exact ⟨G2, hp12, hwhOut⟩
           | Ok val1 =>
             obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok afterWhnfRun
             cases Result.ok_injective eq
             obtain ⟨vc', hval1R, hscW, huW, hwhEv⟩ := hwhOut
             have hval1Allow : (G2.handles.val val1).Allows Δ := by
               rw [hGc] at huW; exact huW Δ trivial
-            obtain ⟨G3, hp3, hst2⟩ := projectStage2_spec hpre hChecked hProjType hDecl hNeverZero
-              hp2.inv hval1R (hscW _ (hclC _)) hval1Allow legal₂ (atCursor_of finish)
+            dsimp only [projectContinue] at finish
+            obtain ⟨G3, hp3, hst2⟩ := stageSpec hp2.inv hval1R (hscW _ (hclC _)) hval1Allow legal₂
+              (atCursor_of (a := PUnit.unit) (fn := fun _ =>
+                (projectStage2 afterWhnf val1 n i).evalWith cc (projectStage2 afterWhnf val1 n i).entry) finish)
             refine ⟨G3, hp12.trans hp3, ?_⟩
             cases r with
-            | Err _ => receipt
+            | Err _ => exact hst2
             | Ok out =>
               obtain ⟨vr, hvr, hscP, huP, hpEv⟩ := hst2
               have hclC' : Closed vc' := fun k => hscW k (hclC k)
@@ -1049,7 +1086,9 @@ theorem project_stepP {W : World} {cl : PureClosures} {own : Option InputId}
   | «Sort» _ | Nat _ | Neutral _ _ | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ | Unused =>
     obtain ⟨stage, eq, finish⟩ := bind_lift_ok run
     cases Result.ok_injective eq
-    exact projectStage2_spec hpre hChecked hProjType hDecl hNeverZero
-      hinv hread hbel hallow hq (atCursor_of finish)
+    dsimp only [projectContinue] at finish
+    exact stageSpec hinv hread hbel hallow hq
+      (atCursor_of (a := PUnit.unit) (fn := fun _ =>
+        (projectStage2 en s n i).evalWith cc (projectStage2 en s n i).entry) finish)
 
 end Layered.Nbe.Physical

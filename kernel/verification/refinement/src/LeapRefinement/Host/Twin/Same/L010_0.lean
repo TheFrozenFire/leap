@@ -18,7 +18,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.declaration.identical.Input.identical_block_loop0_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.inductive.Nested.group_order
+derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.inductive.add_typed_loop0_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.inductive.zero_rank_scan_family_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.nbe.string_schema.matches_schema
+derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.parse.Input.params_within_fast
+derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.parse.artifact.arena.Encoder.term
+derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.parse.artifact.decls.read_directory_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.parse.views.ModuleViews.select_all
+derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.scope_backend.Storage.construct
+derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.scope_backend.Storage.construct_artifact
+derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.scope_backend.Storage.intern_binary
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L010_0

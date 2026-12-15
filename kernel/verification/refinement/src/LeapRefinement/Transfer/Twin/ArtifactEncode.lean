@@ -1,7 +1,8 @@
 module
 
 public import LeapRefinement.Terms.Store
-public import LeapRefinement.Transfer.ReplyAgreement
+public import LeapRefinement.Transfer.AgreePost
+public import LeapRefinement.Transfer.Twin.StorageNodeReplay
 public import LeapRefinement.Host.Twin.Bodies.L046_0
 public import LeapRefinement.Host.Twin.Recovers.L046_0
 meta import LeapRefinement.Transfer.Derive
@@ -16,199 +17,88 @@ open Leap.Refinement.Terms Leap.Host.Accessors Leap.Host.Generated
 
 namespace Leap.Host.Transfer
 
-/-! ### 1. `AgreePost`: reply agreement paired with a pure postcondition on returning runs -/
+/-! ### 1. Leaf transfers derived via `derive_transfer_source` -/
 
-/-- Consumed-reply agreement together with a postcondition `P` on the returning result. -/
-private def AgreePost {α : Type} (own : Option InputId)
-    (core : Core pureSignature α) (P : α → Prop) : Prop :=
-  ∀ q r rest, core q = ok (r, rest) → AllReplies (LegalReply pureClosures own) q →
-    P r ∧ ∃ used, q = used ++ rest ∧ Matches pureSourceCall used
-
-private theorem AgreePost.agree {α : Type} {own : Option InputId}
-    {core : Core pureSignature α} {P : α → Prop}
-    (h : AgreePost own core P) : PureReplyAgreement own core :=
-  fun q r rest run hq => (h q r rest run hq).2
-
-private theorem AgreePost.of_agree {α : Type} {own : Option InputId}
-    {core : Core pureSignature α} (h : PureReplyAgreement own core) :
-    AgreePost own core (fun _ => True) :=
-  fun q r rest run hq => ⟨trivial, h q r rest run hq⟩
-
-private theorem AgreePost.lift {α : Type} {own : Option InputId}
-    {value : Result α} {P : α → Prop}
-    (hp : ∀ a, value = ok a → P a) :
-    AgreePost own ((Body.lift (σ := pureSignature) value).eval (Body.lift value).entry) P := by
-  intro q r rest run _
-  obtain ⟨hv, hq⟩ := body_lift_ok run
-  exact ⟨hp r hv, [], hq.symm, by simp [Matches]⟩
-
-private theorem AgreePost.bind {α β : Type} {own : Option InputId}
-    {first : Body pureSignature α} {next : α → Body pureSignature β}
-    {P : α → Prop} {Q : β → Prop}
-    (h1 : AgreePost own (first.eval first.entry) P)
-    (h2 : ∀ a, P a → AgreePost own ((next a).eval (next a).entry) Q) :
-    AgreePost own ((first.bind next).eval (first.bind next).entry) Q := by
-  intro q r rest run hq
-  obtain ⟨a, mid, front, back⟩ := body_bind_ok run
-  obtain ⟨pa, left, hleft, agreeLeft⟩ := h1 q a mid front hq
-  have hmid : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hleft ▸ hq)
-  obtain ⟨qr, right, hright, agreeRight⟩ := h2 a pa mid r rest back hmid
-  refine ⟨qr, left ++ right, by rw [hleft, hright, List.append_assoc], fun ev mem => ?_⟩
-  rcases List.mem_append.mp mem with mem | mem
-  · exact agreeLeft ev mem
-  · exact agreeRight ev mem
-
-private theorem AgreePost.dite {α : Type} {own : Option InputId}
-    {p : Prop} [decision : Decidable p] {t : p → Body pureSignature α} {e : ¬ p → Body pureSignature α}
-    {P : α → Prop}
-    (ht : ∀ hp, AgreePost own ((t hp).eval (t hp).entry) P)
-    (he : ∀ hnp, AgreePost own ((e hnp).eval (e hnp).entry) P) :
-    AgreePost own ((_root_.dite p t e).eval (_root_.dite p t e).entry) P := by
-  cases decision with
-  | isTrue hp => exact ht hp
-  | isFalse hnp => exact he hnp
-
-private theorem AgreePost.mlift {I : Type} {In Out : I → Type} {own : Option InputId}
-    {calls : ∀ i, In i → Core pureSignature (Out i)} {α : Type} {v : Result α} {P : α → Prop}
-    (hp : ∀ a, v = ok a → P a) :
-    AgreePost own ((MBody.lift v).evalWith calls (MBody.lift v).entry) P := by
-  intro q r rest run _
-  obtain ⟨hv, hq⟩ := MBody.evalWith_lift_ok run
-  exact ⟨hp r hv, [], hq.symm, by simp [Matches]⟩
-
-private theorem AgreePost.mbind {I : Type} {In Out : I → Type} {own : Option InputId}
-    {calls : ∀ i, In i → Core pureSignature (Out i)} {α β : Type}
-    {first : MBody pureSignature I In Out α} {next : α → MBody pureSignature I In Out β}
-    {P : α → Prop} {Q : β → Prop}
-    (h1 : AgreePost own (first.evalWith calls first.entry) P)
-    (h2 : ∀ a, P a → AgreePost own ((next a).evalWith calls (next a).entry) Q) :
-    AgreePost own ((first.bind next).evalWith calls (first.bind next).entry) Q := by
-  intro q r rest run hq
-  obtain ⟨a, mid, front, back⟩ := MBody.evalWith_bind_ok run
-  obtain ⟨pa, left, hleft, agreeLeft⟩ := h1 q a mid front hq
-  have hmid : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hleft ▸ hq)
-  obtain ⟨qr, right, hright, agreeRight⟩ := h2 a pa mid r rest back hmid
-  refine ⟨qr, left ++ right, by rw [hleft, hright, List.append_assoc], fun ev mem => ?_⟩
-  rcases List.mem_append.mp mem with mem | mem
-  · exact agreeLeft ev mem
-  · exact agreeRight ev mem
-
-private theorem AgreePost.mdite {I : Type} {In Out : I → Type} {own : Option InputId}
-    {calls : ∀ i, In i → Core pureSignature (Out i)} {α : Type}
-    {p : Prop} [decision : Decidable p]
-    {t : p → MBody pureSignature I In Out α} {e : ¬ p → MBody pureSignature I In Out α}
-    {P : α → Prop}
-    (ht : ∀ hp, AgreePost own ((t hp).evalWith calls (t hp).entry) P)
-    (he : ∀ hnp, AgreePost own ((e hnp).evalWith calls (e hnp).entry) P) :
-    AgreePost own
-      ((_root_.dite p t e).evalWith calls (_root_.dite p t e).entry) P := by
-  cases decision with
-  | isTrue hp => exact ht hp
-  | isFalse hnp => exact he hnp
-
-private theorem AgreePost.membed {I : Type} {In Out : I → Type} {own : Option InputId}
-    {calls : ∀ i, In i → Core pureSignature (Out i)} {α : Type}
-    {body : Body pureSignature α} {P : α → Prop}
-    (h : AgreePost own (body.eval body.entry) P) :
-    AgreePost own ((MBody.ofBody body).evalWith calls (MBody.ofBody body).entry) P :=
-  fun q r rest run hq => h q r rest (MBody.evalWith_ofBody_ok run) hq
-
-private def MemberAgreePost {I : Type} {In Out : I → Type} (own : Option InputId)
-    (invariant : ∀ i, In i → Prop) (post : ∀ i, In i → Out i → Prop)
-    (i : I) (state : In i)
-    (q : Cursor pureSignature) (out : Out i) (rest : Cursor pureSignature) : Prop :=
-  invariant i state → AllReplies (LegalReply pureClosures own) q →
-    post i state out ∧ ∃ used, q = used ++ rest ∧ Matches pureSourceCall used
-
-private theorem AgreePost.mutual {In Out : Type}
-    {own : Option InputId} {bodies : Unit → In → MBody pureSignature Unit (fun _ => In) (fun _ => Out) Out}
-    {initial : In} {P : Out → Prop}
-    (invariant : In → Prop)
-    (members : ∀ (i : Unit) (state : In),
-      MBodySpec (MemberAgreePost (I := Unit) (In := fun _ => In) (Out := fun _ => Out) own (fun _ => invariant) (fun _ _ => P))
-        (MemberAgreePost (I := Unit) (In := fun _ => In) (Out := fun _ => Out) own (fun _ => invariant) (fun _ _ => P) i state)
-        (bodies i state))
-    (start : invariant initial) :
-    AgreePost own ((Body.mutual bodies () initial).eval (Body.mutual bodies () initial).entry) P :=
-  fun q r rest run hq => Body.mutual_spec bodies members () initial q r rest run start hq
-
-private theorem MemberAgreePost.introCore {I : Type} {In Out : I → Type}
-    {own : Option InputId} {invariant : ∀ i, In i → Prop} {post : ∀ i, In i → Out i → Prop}
-    {i : I} {state : In i} {core : Core pureSignature (Out i)}
-    (h : invariant i state → AgreePost own core (post i state)) :
-    CoreSpec (MemberAgreePost own invariant post i state) core :=
-  fun q r rest run hi hq => h hi q r rest run hq
-
-private theorem AgreePost.mcall {I : Type} {In Out : I → Type}
-    {own : Option InputId} {invariant : ∀ i, In i → Prop} {post : ∀ i, In i → Out i → Prop}
-    {calls : ∀ i, In i → Core pureSignature (Out i)} {i : I} {state : In i}
-    (oracle : CoreSpec (MemberAgreePost own invariant post i state) (calls i state))
-    (valid : invariant i state) :
-    AgreePost own ((MBody.call i state).evalWith calls (MBody.call i state).entry) (post i state) :=
-  fun q r rest run hq => oracle q r rest (MBody.evalWith_call_ok run) valid hq
-
-private theorem AgreePost.mono {α : Type} {own : Option InputId}
-    {core : Core pureSignature α} {P Q : α → Prop}
-    (h : AgreePost own core P) (imp : ∀ a, P a → Q a) : AgreePost own core Q :=
-  fun q r rest run hq => let ⟨hp, ha⟩ := h q r rest run hq; ⟨imp r hp, ha⟩
-
-/-! ### 2. Leaf transfers derived via `derive_transfer_source` -/
-
-set_option maxHeartbeats 600000 in
 -- Reads `input.env.names.base` to check whether a relocated display name is fixed.
 derive_transfer_source Leap.Host.Transfer.parse.artifact.decls.check_relocation_src
   from Leap.Host.Twin.Body.Kernel.parse.artifact.decls.check_relocation
   with "0.1.1.0"
 
-set_option maxHeartbeats 600000 in
 -- Reads `env.name_keys.base`.
 derive_transfer_source Leap.Host.Transfer.env.Environment.name_key_encode_src
   from Leap.Host.Twin.Body.Kernel.env.Environment.name_key
   with "0.3.0"
 
-set_option maxHeartbeats 600000 in
 -- Reads `env.decls` and `env.names.base`.
+derive_transfer_source Leap.Host.Transfer.storage.Map.get_base_decls_L000_0_encode_src
+  from Leap.Host.Twin.Body.Kernel.storage.Map.get_base.i668714140.LeapRefinement.Host.Twin.Bodies.L000_0
+  with "0"
+
+derive_transfer_source Leap.Host.Transfer.storage.Map.get_decls_L000_0_encode_src
+  from Leap.Host.Twin.Body.Kernel.storage.Map.get.i1676951880.LeapRefinement.Host.Twin.Bodies.L000_0
+  with "0"
+
+derive_transfer_source Leap.Host.Transfer.env.Environment.get_opt_encode_src
+  from Leap.Host.Twin.Body.Kernel.env.Environment.get_opt
+  with "0.0"
+
 derive_transfer_source Leap.Host.Transfer.env.Environment.get_encode_src
   from Leap.Host.Twin.Body.Kernel.env.Environment.get
   with "0.0" "0.1.0"
 
-set_option maxHeartbeats 600000 in
--- Reads `scope_backend.Storage.view_node` (`packed` and `extra`).
-derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.view_node_encode_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.view_node
-  with "0.0.0" "0.1.0"
-
-set_option maxHeartbeats 800000 in
 -- Unpacks leaf nodes from the term store when computing deduplication keys.
+derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.unpack_packed_encode_src
+  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.unpack_packed
+  with "0.0.0" "0.1.0" "0.2.0" "0.3.0" "0.4.0" "0.5.0"
+
+derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.unpack_encode_src
+  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.unpack
+  with "0.0.0" "0.1.0" "0.2.0" "0.3.0" "0.4.0" "0.5.0"
+
 derive_transfer_source Leap.Host.Transfer.parse.artifact.arena.Encoder.term_key_src
   from Leap.Host.Twin.Body.Kernel.parse.artifact.arena.Encoder.term_key
   with "0.0.0.0.0.0" "0.0.0.0.1.0" "0.0.0.0.2.0" "0.0.0.0.3.0" "0.0.0.0.4.0" "0.0.0.0.5.0"
 
-set_option maxHeartbeats 600000 in
 -- Reads `u.levels.base`.
 derive_transfer_source Leap.Host.Transfer.verified_arena.Arena.get_univ_encode_src
   from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.get.i821694334.LeapRefinement.Host.Twin.Bodies.L000_4
   with "0.0"
 
-set_option maxHeartbeats 600000 in
 -- Reads `decls` (guarded flat map) and `views.identities`.
+derive_transfer_source Leap.Host.Transfer.storage.Map.get_base_decls_L000_6_encode_src
+  from Leap.Host.Twin.Body.Kernel.storage.Map.get_base.i668714140.LeapRefinement.Host.Twin.Bodies.L000_6
+  with "0"
+
+derive_transfer_source Leap.Host.Transfer.storage.Map.get_decls_L000_6_encode_src
+  from Leap.Host.Twin.Body.Kernel.storage.Map.get.i1676951880.LeapRefinement.Host.Twin.Bodies.L000_6
+  with "0"
+
+derive_transfer_source Leap.Host.Transfer.storage.Map.contains_key_decls_L000_6_encode_src
+  from Leap.Host.Twin.Body.Kernel.storage.Map.contains_key.i2632023131.LeapRefinement.Host.Twin.Bodies.L000_6
+  with "0"
+
 derive_transfer_source Leap.Host.Transfer.parse.views.Input.declaration_identity_encode_src
   from Leap.Host.Twin.Body.Kernel.parse.views.Input.declaration_identity
   with "0.1.0" "0.31.10"
 
-set_option maxHeartbeats 600000 in
 -- Reads `views.native_indices` (guarded flat map, discharged by `flat = none`).
 derive_transfer_source Leap.Host.Transfer.parse.views.Input.native_module_index_encode_src
   from Leap.Host.Twin.Body.Kernel.parse.views.Input.native_module_index
   with "0.31.8"
 
-set_option maxHeartbeats 600000 in
 -- Reads `views.copy_of` (guarded flat map, discharged by `flat = none`).
+derive_transfer_source Leap.Host.Transfer.storage.Map.get_base_copy_of_L000_6_encode_src
+  from Leap.Host.Twin.Body.Kernel.storage.Map.get_base.i3639011747.LeapRefinement.Host.Twin.Bodies.L000_6
+  with "0"
+
+derive_transfer_source Leap.Host.Transfer.storage.Map.get_copy_of_L000_6_encode_src
+  from Leap.Host.Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_6
+  with "0"
+
 derive_transfer_source Leap.Host.Transfer.parse.views.Input.committed_display_name_encode_src
   from Leap.Host.Twin.Body.Kernel.parse.views.Input.committed_display_name
   with "0.31.15"
 
-set_option maxHeartbeats 600000 in
 -- Reads `views.closures`.
 derive_transfer_source Leap.Host.Transfer.parse.views.ModuleViews.includes_encode_src
   from Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.includes
@@ -252,9 +142,8 @@ private theorem mapGet_agree_PairArcStrU32 {own : Option InputId}
     intro m key val slots hash s remaining b slots1 hb
     apply AgreePost.agree (P := fun _ => True)
     rw [Twin.Body.Kernel.storage.Map.get_base_loop.Arc_Str_U32_Global_BorrowArc_PairArcStrU32.eq_body]
-    refine AgreePost.mutual (fun p => p.2.2.1 = val) ?_ rfl
-    intro i state; cases i; intro calls oracle
-    refine MemberAgreePost.introCore fun hval => ?_
+    refine AgreePost.mutualUnit (fun p => p.2.2.1 = val) ?_ rfl
+    intro state calls oracle hval
     have hbSt : FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord state.2.2.1.deref.entries := hval ▸ hb
     refine AgreePost.mdite (fun _ => ?_) (fun _ => AgreePost.mlift fun _ _ => trivial)
     refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun entry _ => ?_
@@ -288,7 +177,7 @@ private theorem mapGet_agree_PairArcStrU32 {own : Option InputId}
         fun _ _ => AgreePost.mlift fun _ _ => trivial
     · cases step with
       | inl _ => exact AgreePost.mlift fun _ _ => trivial
-      | inr next => exact AgreePost.mcall (oracle () next) hstep
+      | inr next => exact AgreePost.mcall (oracle next) hstep
   have hbase : ∀ m key,
       (∀ fm, m.flat = some fm →
         FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) →
@@ -345,82 +234,54 @@ private theorem mapGet_agree_PairArcStrU32 {own : Option InputId}
 
 /-! ### 3. Unconditional `PrefixAgreement` for panic-decoded view maps (`PairU32U32`, `PairU32ArcInstalled`) -/
 
-private theorem packed_agree_of_panic (k : PageRecordKind) {own : Option InputId}
+private theorem packed_agree_of_panic_core (k : PageRecordKind) {own : Option InputId}
     {base : storage.Base k.Elem} {index : Usize}
-    (hpanic : ∀ img i, k.record.decode img i = .fail .panic) :
-    PureReplyAgreement own ((twinGetPacked k base index).eval (twinGetPacked k base index).entry) := by
+    (hpanic : ∀ img i, k.record.decode img i = .fail .panic)
+    {tail : storage.Flat k.Elem → Result (Option k.Elem)}
+    {b : Body pureSignature (Option k.Elem)}
+    (hb : b =
+      (Body.lift (core.option.Option.as_ref base.flat)).bind fun a =>
+        Option.casesOn a (Body.lift (ok none)) fun val =>
+          if _ : index ≥ val.sealed_len then
+            Body.lift
+              (have s := val.tail.deref;
+              do
+              let i1 ← lift (index.wrapping_sub val.sealed_len)
+              core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice k.Elem) s i1)
+          else
+            if _ : index < val.prefix_len then
+              (Body.lift (core.option.Option.as_ref val.pages)).bind fun a =>
+                Option.casesOn a (Body.lift (ok none)) fun val =>
+                  (Body.read (σ := pureSignature) (PureSite.pagesGet k) (val, index)).bind fun a =>
+                    Body.lift (ok (some a))
+            else
+              Body.lift (tail val)) :
+    PureReplyAgreement own (b.eval b.entry) := by
+  subst hb
   intro q v rest h hq
-  cases k <;> simp only [twinGetPacked] at h <;>
-    (first
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Array_U32_ofNat_Nat_instOfNatNat__proof_3_ArrayU322.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_Arc_Str_U32_PairArcStrU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_NameKey_U32_PairNameKeyU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Arc_Decl_PairU32ArcDecl.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Arc_Installed_PairU32ArcInstalled.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Arc_Str_PairU32ArcStr.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_PairU32U32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Vec_PairU32VecU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_Univ_U32_PairUnivU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.U32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.U64.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Arc_BigUint_ArcBigUint.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Arc_Str_ArcStr.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Arc_String_ArcString.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Vec_U32_VecU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Vec_U64_VecU64.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Option_Arc_Str_OptionArcStr.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.NameKey.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Univ.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.PackedNode.eq_body] at h) <;>
-  · obtain ⟨fo, _, h⟩ := body_bind_lift_ok h
-    cases fo with
-    | none => exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
-    | some fl =>
-      dsimp only at h
-      by_cases hs : index ≥ fl.sealed_len
-      · replace h := (body_dite_pos hs).symm.trans h
+  obtain ⟨fo, _, h⟩ := body_bind_lift_ok h
+  cases fo with
+  | none => exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
+  | some fl =>
+    dsimp only at h
+    by_cases hs : index ≥ fl.sealed_len
+    · replace h := (body_dite_pos hs).symm.trans h
+      exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
+    · replace h := (body_dite_neg hs).symm.trans h
+      by_cases hp : index < fl.prefix_len
+      · replace h := (body_dite_pos hp).symm.trans h
+        obtain ⟨po, _, h⟩ := body_bind_lift_ok h
+        cases po with
+        | none => exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
+        | some pg =>
+          dsimp only at h
+          obtain ⟨(v : k.Elem), _, hr, _⟩ := body_bind_ok h
+          obtain ⟨_, hqe⟩ := body_read_ok hr
+          have hdec := Leap.Host.Accessors.pagesGet_decode (hq _ (by rw [hqe]; exact List.mem_cons_self))
+          rw [hpanic] at hdec
+          exact absurd hdec (by simp)
+      · replace h := (body_dite_neg hp).symm.trans h
         exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
-      · replace h := (body_dite_neg hs).symm.trans h
-        by_cases hp : index < fl.prefix_len
-        · replace h := (body_dite_pos hp).symm.trans h
-          obtain ⟨po, _, h⟩ := body_bind_lift_ok h
-          cases po with
-          | none => exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
-          | some pg =>
-            dsimp only at h
-            obtain ⟨_, _, hr, _⟩ := body_bind_ok h
-            obtain ⟨_, hqe⟩ := body_read_ok hr
-            have hdec := Leap.Host.Accessors.pagesGet_decode (hq _ (by rw [hqe]; exact List.mem_cons_self))
-            rw [hpanic] at hdec
-            exact absurd hdec (by simp)
-        · replace h := (body_dite_neg hp).symm.trans h
-          exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
-
-private theorem baseGet_agree_of_panic (g : GetKind) {own : Option InputId}
-    {b : storage.Base g.kind.Elem} {i : Usize}
-    (hpanic : ∀ img j, g.kind.record.decode img j = .fail .panic) :
-    PureReplyAgreement own ((twinGet g b i).eval (twinGet g b i).entry) := by
-  cases g <;> simp only [twinGet] <;>
-    (first
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_Arc_Str_U32_PairArcStrU32.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_NameKey_U32_PairNameKeyU32.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Arc_Decl_PairU32ArcDecl.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Arc_Installed_PairU32ArcInstalled.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Arc_Str_PairU32ArcStr.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_PairU32U32.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Vec_PairU32VecU32.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_Univ_U32_PairUnivU32.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.U32.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Arc_Str_ArcStr.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Vec_U32_VecU32.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Vec_U64_VecU64.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Option_Arc_Str_OptionArcStr.eq_body]) <;>
-  · refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
-    cases vo with
-    | some _ => exact PrefixAgreement.lift
-    | none =>
-      refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
-      exact packed_agree_of_panic _ hpanic
 
 private theorem baseIndex_agree_of_panic_PairU32U32 {own : Option InputId}
     {b : storage.Base (U32 × U32)} {i : Usize} :
@@ -428,7 +289,18 @@ private theorem baseIndex_agree_of_panic_PairU32U32 {own : Option InputId}
       ((Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_PairU32U32 b i).eval
         (Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_PairU32U32 b i).entry) := by
   rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_PairU32U32.eq_body]
-  exact PrefixAgreement.bind (baseGet_agree_of_panic .PairU32U32 fun _ _ => rfl) fun _ _ _ _ => PrefixAgreement.lift
+  refine PrefixAgreement.bind ?_ fun _ _ _ _ => PrefixAgreement.lift
+  change PureReplyAgreement own
+    ((Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_PairU32U32 b i).eval
+      (Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_PairU32U32 b i).entry)
+  rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_PairU32U32.eq_body]
+  refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
+  cases vo with
+  | some _ => exact PrefixAgreement.lift
+  | none =>
+    refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
+    exact packed_agree_of_panic_core .PairU32U32 (fun _ _ => rfl)
+      (Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_PairU32U32.eq_body b i)
 
 private theorem baseIndex_agree_of_panic_PairU32ArcInstalled {own : Option InputId}
     {b : storage.Base (U32 × alloc.sync.Arc parse.artifact.Installed)} {i : Usize} :
@@ -436,77 +308,18 @@ private theorem baseIndex_agree_of_panic_PairU32ArcInstalled {own : Option Input
       ((Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Arc_Installed_PairU32ArcInstalled b i).eval
         (Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Arc_Installed_PairU32ArcInstalled b i).entry) := by
   rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Arc_Installed_PairU32ArcInstalled.eq_body]
-  exact PrefixAgreement.bind (baseGet_agree_of_panic .PairU32ArcInstalled fun _ _ => rfl) fun _ _ _ _ => PrefixAgreement.lift
-
-set_option hygiene false in
-local macro "prove_mapGet_agree_panic" hidx:ident
-    " loopFn " loopFn:ident " loopEq " loopEq:ident
-    " baseFn " baseFn:ident " baseEq " baseEq:ident
-    " getEq " getEq:ident : tactic =>
-  `(tactic| (
-    have hloop : ∀ m key val slots hash s remaining b slots1,
-        PureReplyAgreement own
-          (($loopFn m key val slots hash s remaining b slots1).eval
-            ($loopFn m key val slots hash s remaining b slots1).entry) := by
-      intro m key val slots hash s remaining b slots1
-      rw [$loopEq:ident]
-      refine PrefixAgreement.mutual (fun _ _ => True) ?_ trivial
-      intro i state; cases i; intro calls oracle
-      refine MemberAgreement.introCore fun _ => ?_
-      refine PrefixAgreement.mdite (fun _ => ?_) (fun _ => PrefixAgreement.mlift)
-      refine PrefixAgreement.mbind PrefixAgreement.mlift fun entry _ _ _ _ => ?_
-      refine PrefixAgreement.mbind ?_ fun step _ _ _ _ => ?_
-      · refine PrefixAgreement.mdite (fun _ => PrefixAgreement.mlift) fun _ => ?_
-        refine PrefixAgreement.mbind PrefixAgreement.mlift fun _ _ _ _ _ => ?_
-        refine PrefixAgreement.mbind PrefixAgreement.mlift fun i1 _ _ _ _ => ?_
-        refine PrefixAgreement.mbind ?_ fun _ _ _ _ _ => PrefixAgreement.mlift
-        refine PrefixAgreement.mdite (fun _ => ?_) (fun _ => PrefixAgreement.mlift)
-        refine PrefixAgreement.mbind PrefixAgreement.mlift fun _ _ _ _ _ => ?_
-        refine PrefixAgreement.mbind PrefixAgreement.mlift fun _ _ _ _ _ => ?_
-        refine PrefixAgreement.mbind PrefixAgreement.mlift fun _ _ _ _ _ => ?_
-        refine PrefixAgreement.mbind PrefixAgreement.mlift fun _ _ _ _ _ => ?_
-        refine PrefixAgreement.mbind PrefixAgreement.mlift fun _ _ _ _ _ => ?_
-        refine PrefixAgreement.mbind (PrefixAgreement.membed $hidx) fun _ _ _ _ _ => PrefixAgreement.mlift
-      · cases step with
-        | inl _ => exact PrefixAgreement.mlift
-        | inr next => exact PrefixAgreement.mcall (oracle () next) trivial
-    have hbase : ∀ m key, PureReplyAgreement own (($baseFn m key).eval ($baseFn m key).entry) := by
-      intro m key
-      rw [$baseEq:ident]
-      refine PrefixAgreement.bind PrefixAgreement.lift fun fo _ _ _ => ?_
-      cases fo with
-      | none => exact PrefixAgreement.lift
-      | some val =>
-        refine PrefixAgreement.bind PrefixAgreement.lift fun fm _ _ _ => ?_
-        cases fm.lookup with
-        | MappedHash slots =>
-          refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
-          refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
-          refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
-          refine PrefixAgreement.bind (hloop _ _ _ _ _ _ _ _ _) fun _ _ _ _ => PrefixAgreement.lift
-        | MappedDense index =>
-          refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
-          refine PrefixAgreement.bind PrefixAgreement.lift fun d _ _ _ => ?_
-          cases d with
-          | none => exact PrefixAgreement.lift
-          | some _ =>
-            refine PrefixAgreement.bind PrefixAgreement.lift fun g _ _ _ => ?_
-            cases g with
-            | none => exact PrefixAgreement.lift
-            | some _ =>
-              refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
-              refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
-              refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
-              refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
-              exact PrefixAgreement.bind $hidx fun _ _ _ _ => PrefixAgreement.lift
-    rw [$getEq:ident]
-    refine PrefixAgreement.bind PrefixAgreement.lift fun lo _ _ _ => ?_
-    cases lo with
-    | some _ => exact PrefixAgreement.lift
-    | none =>
-      refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
-      refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
-      exact PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => hbase _ _))
+  refine PrefixAgreement.bind ?_ fun _ _ _ _ => PrefixAgreement.lift
+  change PureReplyAgreement own
+    ((Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Arc_Installed_PairU32ArcInstalled b i).eval
+      (Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Arc_Installed_PairU32ArcInstalled b i).entry)
+  rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Arc_Installed_PairU32ArcInstalled.eq_body]
+  refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
+  cases vo with
+  | some _ => exact PrefixAgreement.lift
+  | none =>
+    refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
+    exact packed_agree_of_panic_core .PairU32ArcInstalled (fun _ _ => rfl)
+      (Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Arc_Installed_PairU32ArcInstalled.eq_body b i)
 
 private theorem mapGet_agree_PairU32U32 {own : Option InputId}
     {m : storage.Map U32 U32} {key : U32} :
@@ -514,11 +327,11 @@ private theorem mapGet_agree_PairU32U32 {own : Option InputId}
       ((Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).eval
         (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).entry) := by
   prove_mapGet_agree_panic baseIndex_agree_of_panic_PairU32U32
-    loopFn Twin.Body.Kernel.storage.Map.get_base_loop.U32_EqU32_Blanket_PairU32U32
-    loopEq Twin.Body.Kernel.storage.Map.get_base_loop.U32_EqU32_Blanket_PairU32U32.eq_body
-    baseFn Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32
-    baseEq Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32.eq_body
-    getEq Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32.eq_body
+    Twin.Body.Kernel.storage.Map.get_base_loop.U32_EqU32_Blanket_PairU32U32
+    Twin.Body.Kernel.storage.Map.get_base_loop.U32_EqU32_Blanket_PairU32U32.eq_body
+    Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32
+    Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32.eq_body
+    Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32.eq_body
 
 private theorem mapGet_agree_PairU32ArcInstalled {own : Option InputId}
     {m : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)} {key : U32} :
@@ -526,11 +339,11 @@ private theorem mapGet_agree_PairU32ArcInstalled {own : Option InputId}
       ((Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled m key).eval
         (Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled m key).entry) := by
   prove_mapGet_agree_panic baseIndex_agree_of_panic_PairU32ArcInstalled
-    loopFn Twin.Body.Kernel.storage.Map.get_base_loop.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled
-    loopEq Twin.Body.Kernel.storage.Map.get_base_loop.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
-    baseFn Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled
-    baseEq Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
-    getEq Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
+    Twin.Body.Kernel.storage.Map.get_base_loop.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled
+    Twin.Body.Kernel.storage.Map.get_base_loop.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
+    Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled
+    Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
+    Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
 
 /-! ### 4. Read-backing bundle for `parse.artifact.encode` -/
 
@@ -646,9 +459,8 @@ private theorem Encoder.name_loop0_agree {own : Option InputId}
         (Twin.Body.Kernel.parse.artifact.arena.Encoder.name_loop0 e root root1 pending).entry)
       (fun res => res.1.input = e.input) := by
   rw [Twin.Body.Kernel.parse.artifact.arena.Encoder.name_loop0.eq_body]
-  refine AgreePost.mutual (fun p => p.1.input = e.input) ?_ rfl
-  intro i state; cases i; intro calls oracle
-  refine MemberAgreePost.introCore fun hst => ?_
+  refine AgreePost.mutualUnit (fun p => p.1.input = e.input) ?_ rfl
+  intro state calls oracle hst
   refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun b _ => ?_
   refine AgreePost.mbind (P := fun s =>
     match s with
@@ -664,7 +476,7 @@ private theorem Encoder.name_loop0_agree {own : Option InputId}
     exact AgreePost.mlift fun _ hv => by cases nk <;> (cases Result.ok_injective hv; exact hst)
   · cases step with
     | inl p => exact AgreePost.mlift fun _ hv => by cases Result.ok_injective hv; exact hstep
-    | inr nxt => exact AgreePost.mcall (oracle () _) hstep
+    | inr nxt => exact AgreePost.mcall (oracle _) hstep
 
 private theorem Encoder.name_loop1_agree {own : Option InputId}
     {pending : alloc.vec.Vec U32} {e : parse.artifact.arena.Encoder} {root : U32}
@@ -674,9 +486,8 @@ private theorem Encoder.name_loop1_agree {own : Option InputId}
         (Twin.Body.Kernel.parse.artifact.arena.Encoder.name_loop1 pending e root).entry)
       (fun res => res.2.input = e.input) := by
   rw [Twin.Body.Kernel.parse.artifact.arena.Encoder.name_loop1.eq_body]
-  refine AgreePost.mutual (fun p => p.2.1.input = e.input) ?_ rfl
-  intro i state; cases i; intro calls oracle
-  refine MemberAgreePost.introCore fun hst => ?_
+  refine AgreePost.mutualUnit (fun p => p.2.1.input = e.input) ?_ rfl
+  intro state calls oracle hst
   refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun pop _ => ?_
   cases pop.1 with
   | none =>
@@ -727,7 +538,7 @@ private theorem Encoder.name_loop1_agree {own : Option InputId}
       | Ok _ =>
         refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
         refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
-        exact AgreePost.mcall (oracle () _) hst
+        exact AgreePost.mcall (oracle _) hst
 
 private theorem Encoder.name_agree {own : Option InputId}
     {e : parse.artifact.arena.Encoder} {root : U32} (h : EncodeReads e.input) :
@@ -747,9 +558,8 @@ private theorem Encoder.level_loop_agree {own : Option InputId}
         (Twin.Body.Kernel.parse.artifact.arena.Encoder.level_loop ret e root).entry)
       (fun res => res.2.input = e.input) := by
   rw [Twin.Body.Kernel.parse.artifact.arena.Encoder.level_loop.eq_body]
-  refine AgreePost.mutual (fun p => p.2.1.input = e.input) ?_ rfl
-  intro i state; cases i; intro calls oracle
-  refine MemberAgreePost.introCore fun hst => ?_
+  refine AgreePost.mutualUnit (fun p => p.2.1.input = e.input) ?_ rfl
+  intro state calls oracle hst
   refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun pop _ => ?_
   cases pop.1 with
   | none =>
@@ -760,7 +570,7 @@ private theorem Encoder.level_loop_agree {own : Option InputId}
   | some val =>
     refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun seen _ => ?_
     refine AgreePost.mdite
-      (fun _ => AgreePost.mcall (oracle () _) hst)
+      (fun _ => AgreePost.mcall (oracle _) hst)
       fun _ => ?_
     refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
     refine AgreePost.mbind
@@ -834,11 +644,11 @@ private theorem Encoder.level_loop_agree {own : Option InputId}
             refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
             refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
             refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
-            exact AgreePost.mcall (oracle () _) hs2
+            exact AgreePost.mcall (oracle _) hs2
     · refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
       refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
       refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
-      exact AgreePost.mcall (oracle () _) hst
+      exact AgreePost.mcall (oracle _) hst
 
 private theorem Encoder.level_agree {own : Option InputId}
     {e : parse.artifact.arena.Encoder} {root : U32} (h : EncodeReads e.input) :
@@ -938,9 +748,8 @@ private theorem Encoder.write_term_loop_agree {own : Option InputId}
         | .inl p => p.2.input = e.input
         | .inr e' => e'.input = e.input) := by
   rw [Twin.Body.Kernel.parse.artifact.arena.Encoder.write_term_loop.eq_body]
-  refine AgreePost.mutual (fun p => p.1.input = e.input) ?_ rfl
-  intro idx state; cases idx; intro calls oracle
-  refine MemberAgreePost.introCore fun hst => ?_
+  refine AgreePost.mutualUnit (fun p => p.1.input = e.input) ?_ rfl
+  intro state calls oracle hst
   refine AgreePost.mdite (fun _ => ?_)
     (fun _ => AgreePost.mlift fun _ hv => by cases Result.ok_injective hv; exact hst)
   refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
@@ -951,7 +760,7 @@ private theorem Encoder.write_term_loop_agree {own : Option InputId}
   | Ok _ =>
     refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
     refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
-    exact AgreePost.mcall (oracle () _) (ha.trans hst)
+    exact AgreePost.mcall (oracle _) (ha.trans hst)
 
 private theorem Encoder.address_literal_support_loop_agree {own : Option InputId}
     {self : parse.artifact.arena.Encoder} {string : Bool}
@@ -969,9 +778,8 @@ private theorem Encoder.address_literal_support_loop_agree {own : Option InputId
         | .inl r => r.2.input = self.input
         | .inr e' => e'.input = self.input) := by
   rw [Twin.Body.Kernel.parse.artifact.arena.Encoder.address_literal_support_loop.eq_body]
-  refine AgreePost.mutual (fun st => st.1.input = self.input) ?_ rfl
-  intro idx st; cases idx; intro calls oracle
-  refine MemberAgreePost.introCore fun hst => ?_
+  refine AgreePost.mutualUnit (fun st => st.1.input = self.input) ?_ rfl
+  intro st calls oracle hst
   refine AgreePost.mdite (fun _ => ?_)
     (fun _ => AgreePost.mlift fun _ hv => by cases Result.ok_injective hv; exact hst)
   refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
@@ -996,7 +804,7 @@ private theorem Encoder.address_literal_support_loop_agree {own : Option InputId
           cases Result.ok_injective hv; exact hd.trans hst
   · cases step with
     | inl r => exact AgreePost.mlift fun _ hv => by cases Result.ok_injective hv; exact hstep
-    | inr nxt => exact AgreePost.mcall (oracle () _) hstep
+    | inr nxt => exact AgreePost.mcall (oracle _) hstep
 
 private theorem Encoder.address_literal_support_agree {own : Option InputId}
     {self : parse.artifact.arena.Encoder} {string : Bool} (h : EncodeReads self.input) :
@@ -1149,9 +957,8 @@ private theorem Encoder.term_loop_agree {own : Option InputId}
         (Twin.Body.Kernel.parse.artifact.arena.Encoder.term_loop ret e root).entry)
       (fun res => res.2.input = e.input) := by
   rw [Twin.Body.Kernel.parse.artifact.arena.Encoder.term_loop.eq_body]
-  refine AgreePost.mutual (fun p => p.2.1.input = e.input) ?_ rfl
-  intro idx state; cases idx; intro calls oracle
-  refine MemberAgreePost.introCore fun hst => ?_
+  refine AgreePost.mutualUnit (fun p => p.2.1.input = e.input) ?_ rfl
+  intro state calls oracle hst
   refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun pop _ => ?_
   cases pop.1 with
   | none =>
@@ -1175,7 +982,7 @@ private theorem Encoder.term_loop_agree {own : Option InputId}
         exact (Result.ok_injective hstDeref).symm
       refine AgreePost.mbind
         (AgreePost.membed (AgreePost.of_agree (hstEq ▸
-          scope_backend.Storage.view_node_encode_src.agreement (hst ▸ h).packed (hst ▸ h).extra)))
+          scope_backend.Storage.view_node_flat_src.agreement (hst ▸ h).packed (hst ▸ h).extra)))
         fun nv _ => ?_
       refine AgreePost.mdite (fun _ => ?_) fun _ => ?_
       · refine AgreePost.mbind
@@ -1226,10 +1033,10 @@ private theorem Encoder.term_loop_agree {own : Option InputId}
           | inl _ => cases Result.ok_injective hv; exact hst
           | inr _ => cases Result.ok_injective hv; exact hs3OK
     · cases step with
-      | inl p1 => exact AgreePost.mcall (oracle () _) hstep
+      | inl p1 => exact AgreePost.mcall (oracle _) hstep
       | inr s2 =>
         cases s2 with
-        | inl p2 => exact AgreePost.mcall (oracle () _) hstep
+        | inl p2 => exact AgreePost.mcall (oracle _) hstep
         | inr r1 => exact AgreePost.mlift fun _ hv => by cases Result.ok_injective hv; exact hstep
 
 private theorem Encoder.term_agree {own : Option InputId}
@@ -1252,9 +1059,8 @@ private theorem decls.write_names_loop_agree {own : Option InputId}
         | .inl t => t.2.2.input = e.input
         | .inr p => p.2.input = e.input) := by
   rw [Twin.Body.Kernel.parse.artifact.decls.write_names_loop.eq_body]
-  refine AgreePost.mutual (fun st => st.2.2.1.input = e.input) ?_ rfl
-  intro idx st; cases idx; intro calls oracle
-  refine MemberAgreePost.introCore fun hst => ?_
+  refine AgreePost.mutualUnit (fun st => st.2.2.1.input = e.input) ?_ rfl
+  intro st calls oracle hst
   refine AgreePost.mdite (fun _ => ?_)
     (fun _ => AgreePost.mlift fun _ hv => by cases Result.ok_injective hv; exact hst)
   refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun nm _ => ?_
@@ -1281,7 +1087,7 @@ private theorem decls.write_names_loop_agree {own : Option InputId}
       fun s2 hs2 => ?_
     cases s2 with
     | inl _ => exact AgreePost.mlift fun _ hv => by cases Result.ok_injective hv; exact hs2
-    | inr _ => exact AgreePost.mcall (oracle () _) hs2
+    | inr _ => exact AgreePost.mcall (oracle _) hs2
 
 private theorem decls.write_names_agree {own : Option InputId}
     {writer : parse.artifact.wire.Writer} {list : Slice U32}
@@ -1314,9 +1120,8 @@ private theorem decls.write_decl_loop_agree {own : Option InputId}
         | .inl t => t.2.1.input = encoder.input
         | .inr p => p.1.input = encoder.input) := by
   rw [Twin.Body.Kernel.parse.artifact.decls.write_decl_loop.eq_body]
-  refine AgreePost.mutual (fun st => st.1.input = encoder.input) ?_ rfl
-  intro idx st; cases idx; intro calls oracle
-  refine MemberAgreePost.introCore fun hst => ?_
+  refine AgreePost.mutualUnit (fun st => st.1.input = encoder.input) ?_ rfl
+  intro st calls oracle hst
   refine AgreePost.mdite (fun _ => ?_)
     (fun _ => AgreePost.mlift fun _ hv => by cases Result.ok_injective hv; exact hst)
   refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
@@ -1345,7 +1150,7 @@ private theorem decls.write_decl_loop_agree {own : Option InputId}
             cases Result.ok_injective hv; exact ha5.trans ha1'
   · cases step with
     | inl _ => exact AgreePost.mlift fun _ hv => by cases Result.ok_injective hv; exact hstep
-    | inr _ => exact AgreePost.mcall (oracle () _) hstep
+    | inr _ => exact AgreePost.mcall (oracle _) hstep
 
 private theorem decls.write_decl_agree {own : Option InputId}
     {encoder : parse.artifact.arena.Encoder} {writer : parse.artifact.wire.Writer}
@@ -1580,9 +1385,8 @@ private theorem decls.write_block_loop_agree {own : Option InputId}
         | .inl t => t.2.1.input = inp
         | .inr t => t.1.input = inp) := by
   rw [Twin.Body.Kernel.parse.artifact.decls.write_block_loop.eq_body]
-  refine AgreePost.mutual (fun st => st.2.1 = inp ∧ st.2.2.1.input = inp) ?_ ⟨rfl, heq⟩
-  intro idx st; cases idx; intro calls oracle
-  refine MemberAgreePost.introCore fun ⟨hstEq, heqSt⟩ => ?_
+  refine AgreePost.mutualUnit (fun st => st.2.1 = inp ∧ st.2.2.1.input = inp) ?_ ⟨rfl, heq⟩
+  intro st calls oracle ⟨hstEq, heqSt⟩
   have hst : EncodeReads st.2.1 := hstEq.symm ▸ h
   refine AgreePost.mdite (fun _ => ?_)
     (fun _ => AgreePost.mlift fun _ hv => by cases Result.ok_injective hv; exact heqSt)
@@ -1681,7 +1485,7 @@ private theorem decls.write_block_loop_agree {own : Option InputId}
       · exact AgreePost.mlift fun _ hv => by cases s1 <;> (cases Result.ok_injective hv; exact hs1)
   · cases step with
     | inl _ => exact AgreePost.mlift fun _ hv => by cases Result.ok_injective hv; exact hstep
-    | inr _ => exact AgreePost.mcall (oracle () _) hstep
+    | inr _ => exact AgreePost.mcall (oracle _) hstep
 
 private theorem decls.write_block_agree {own : Option InputId}
     {inp : parse.Input} {names : Slice U32} {address : Array Std.U8 32#usize}
@@ -1725,9 +1529,8 @@ private theorem block_address_loop0_loop0_agree {own : Option InputId}
           block inp i a hasher row encoder declarations i1).entry) := by
   apply AgreePost.agree (P := fun _ => True)
   rw [Twin.Body.Kernel.parse.artifact.block_address_loop0_loop0.i3642003788.LeapRefinement.Host.Twin.Bodies.L046_0.eq_body]
-  refine AgreePost.mutual (fun st => st.2.1 = inp ∧ st.2.2.2.2.2.2.1.input = inp) ?_ ⟨rfl, heq⟩
-  intro idx st; cases idx; intro calls oracle
-  refine MemberAgreePost.introCore fun ⟨hstEq, heqSt⟩ => ?_
+  refine AgreePost.mutualUnit (fun st => st.2.1 = inp ∧ st.2.2.2.2.2.2.1.input = inp) ?_ ⟨rfl, heq⟩
+  intro st calls oracle ⟨hstEq, heqSt⟩
   have hst : EncodeReads st.2.1 := hstEq.symm ▸ h
   refine AgreePost.mdite (fun _ => ?_) (fun _ => AgreePost.mlift fun _ _ => trivial)
   refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun nm _ => ?_
@@ -1767,7 +1570,7 @@ private theorem block_address_loop0_loop0_agree {own : Option InputId}
       · exact AgreePost.mlift fun _ hv => by cases s1 <;> (cases Result.ok_injective hv; exact hs1)
   · cases step with
     | inl _ => exact AgreePost.mlift fun _ _ => trivial
-    | inr _ => exact AgreePost.mcall (oracle () _) hstep
+    | inr _ => exact AgreePost.mcall (oracle _) hstep
 
 private theorem block_address_loop0_agree {own : Option InputId}
     {block : Slice U32}
@@ -1838,9 +1641,8 @@ private theorem encode_loop0_loop0_agree {own : Option InputId}
           module blocks inp i a provenance imports hasher known_addresses names i1 encoder directory payload addresses i2).entry) := by
   apply AgreePost.agree (P := fun _ => True)
   rw [Twin.Body.Kernel.parse.artifact.encode_loop0_loop0.i2869485258.LeapRefinement.Host.Twin.Bodies.L046_0.eq_body]
-  refine AgreePost.mutual (fun st => st.2.2.1 = inp ∧ st.2.2.2.2.2.2.2.2.2.2.2.1.input = inp) ?_ ⟨rfl, heq⟩
-  intro idx st; cases idx; intro calls oracle
-  refine MemberAgreePost.introCore fun ⟨hstEq, heqSt⟩ => ?_
+  refine AgreePost.mutualUnit (fun st => st.2.2.1 = inp ∧ st.2.2.2.2.2.2.2.2.2.2.2.1.input = inp) ?_ ⟨rfl, heq⟩
+  intro st calls oracle ⟨hstEq, heqSt⟩
   have hst : EncodeReads st.2.2.1 := hstEq.symm ▸ h
   refine AgreePost.mdite (fun _ => ?_) (fun _ => AgreePost.mlift fun _ _ => trivial)
   refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun blk _ => ?_
@@ -1867,7 +1669,7 @@ private theorem encode_loop0_loop0_agree {own : Option InputId}
             exact ⟨hstEq, ha3.trans hstEq⟩
   · cases step with
     | inl _ => exact AgreePost.mlift fun _ _ => trivial
-    | inr _ => exact AgreePost.mcall (oracle () _) hstep
+    | inr _ => exact AgreePost.mcall (oracle _) hstep
 
 private theorem encode_loop0_agree {own : Option InputId}
     {module : parse.artifact.Module} {blocks : Slice (alloc.vec.Vec U32)} {inp : parse.Input}

@@ -44,7 +44,7 @@ theorem HolderOK.of_provenance {t t' : term.Terms} {ev ev' : env.Environment} {s
 
 /-- In well-formed arenas, index lookups that carry over carry every cell over. -/
 theorem ArenaExtends.of_index {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (ha : ArenaWF a)
-    (hb : ArenaWF b) (h : IndexExtends a b) : ArenaExtends a b := by
+    (h : IndexExtends a b) : ArenaExtends a b := by
   intro i x hx
   have hmax : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
     simp only [Usize.max, UScalarTy.numBits, Usize.numBits]
@@ -55,7 +55,7 @@ theorem ArenaExtends.of_index {α : Type} [Leap.EndStatement.ArenaRecord α] {a 
     omega
   have hc : arenaCell a (UScalar.ofNatCore i hi : Usize).val = some x := by
     rw [UScalar.ofNatCore_val_eq]; exact hx
-  have hb' := Leap.EndStatement.arenaCell_of_index (h _ _ (arena_index_of_cell ha hc))
+  have hb' := Leap.EndStatement.arenaCell_of_index (h _ _ (arena_index_of_cell hc))
   rwa [UScalar.ofNatCore_val_eq] at hb'
 
 /-- Every type has a row among the inductive rows `generate_inner` folds. -/

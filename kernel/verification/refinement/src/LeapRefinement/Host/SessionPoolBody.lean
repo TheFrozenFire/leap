@@ -957,6 +957,27 @@ private theorem body_bind_inl_lift_ne {σ : Signature} {α β : Type}
   | div => intro _ _ _ h; cases h
   | vis e _ => cases e; intro _ _ _ h; cases h
 
+private theorem mbody_bind_inl_read_ne {σ : Signature} {I : Type} {In Out : I → Type} {k : σ.Site}
+    (k' : σ.Site) (hne : k ≠ k') (a : σ.Arg k) {β : Type} (m₂ : σ.Reply k → MBody σ I In Out β) (f : Option (σ.Reply k)) :
+    (∀ a' res, ((MBody.ofBody (I := I) (In := In) (Out := Out) (Body.read k a)).bind m₂).next (.inl f) ≠ .read k' a' res) ∧
+    (∀ j x res, ((MBody.ofBody (I := I) (In := In) (Out := Out) (Body.read k a)).bind m₂).next (.inl f) ≠ .call j x res) ∧
+    (∀ out, ((MBody.ofBody (I := I) (In := In) (Out := Out) (Body.read k a)).bind m₂).next (.inl f) ≠ .done out) := by
+  cases f with
+  | none =>
+    refine ⟨fun _ _ h => ?_, fun _ _ _ h => (by cases h), fun _ h => (by cases h)⟩
+    cases h
+    exact hne rfl
+  | some _ => exact ⟨fun _ _ h => (by cases h), fun _ _ _ h => (by cases h), fun _ h => (by cases h)⟩
+
+private theorem mbody_bind_inl_read_same {σ : Signature} {I : Type} {In Out : I → Type} {k : σ.Site}
+    (a : σ.Arg k) {β : Type} (m₂ : σ.Reply k → MBody σ I In Out β) (f : Option (σ.Reply k)) :
+    (∀ a' res, ((MBody.ofBody (I := I) (In := In) (Out := Out) (Body.read k a)).bind m₂).next (.inl f) = .read k a' res → a' = a) ∧
+    (∀ j x res, ((MBody.ofBody (I := I) (In := In) (Out := Out) (Body.read k a)).bind m₂).next (.inl f) ≠ .call j x res) ∧
+    (∀ out, ((MBody.ofBody (I := I) (In := In) (Out := Out) (Body.read k a)).bind m₂).next (.inl f) ≠ .done out) := by
+  cases f with
+  | none => exact ⟨fun _ _ h => (by cases h; rfl), fun _ _ _ h => (by cases h), fun _ h => (by cases h)⟩
+  | some _ => exact ⟨fun _ _ h => (by cases h), fun _ _ _ h => (by cases h), fun _ h => (by cases h)⟩
+
 private theorem startLoopM_iter {p : parse.checkers.Checkers × parse.checkers.Task} {q mid : Cursor Generated.signature}
     (hok : SendTaskReplyOK q) {mf : (startLoopM () p).Frame} (hms : MSteps (startLoopM () p) (startLoopM () p).entry q mf mid) :
     (∀ th task' res, (startLoopM () p).next mf = .read (.send .task) (th, task') res → task' = p.2) ∧
@@ -977,11 +998,13 @@ private theorem startLoopM_iter {p : parse.checkers.Checkers × parse.checkers.T
       cases hn : (Leap.Host.Generated.Body.Kernel.parse.checkers.Checkers.pool p.1).next f1 <;>
         rw [hn] at hd <;> simp [Next.toMNext, MNext.translate] at hd
   rcases MSteps.of_bind h2 with ⟨f1, rfl, _⟩ | ⟨_, _, q2, f3, rfl, hs2, _, h3⟩
-  · refine ⟨fun _ _ _ hr => ?_, fun _ _ hc => ?_, fun _ hd => ?_⟩
-    · cases f1 <;> simp [MBody.bind, MBody.ofBody, Body.read, Next.toMNext, MNext.translate] at hr
-      cases hr
-    · cases f1 <;> simp [MBody.bind, MBody.ofBody, Body.read, Next.toMNext, MNext.translate] at hc
-    · cases f1 <;> simp [MBody.bind, MBody.ofBody, Body.read, Next.toMNext, MNext.translate] at hd
+  · refine ⟨fun _ _ _ h => ?_, fun _ _ h => ?_, fun _ h => ?_⟩
+    · obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+      exact absurd h ((mbody_bind_inl_read_ne (σ := Generated.signature) (Generated.Site.send .task) (fun h => by cases h) _ _ f1).1 _ _)
+    · obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+      exact absurd h ((mbody_bind_inl_read_ne (σ := Generated.signature) (Generated.Site.send .task) (fun h => by cases h) _ _ f1).2.1 _ _ _)
+    · have h := mbody_next_bind_inr_done h
+      exact absurd h ((mbody_bind_inl_read_ne (σ := Generated.signature) (Generated.Site.send .task) (fun h => by cases h) _ _ f1).2.2 _)
   rcases MSteps.of_bind h3 with ⟨f1, rfl, _⟩ | ⟨_, _, q3, f4, rfl, hs3, _, h4⟩
   · refine ⟨fun _ _ _ h => ?_, fun _ _ h => ?_, fun _ h => ?_⟩
     · obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
@@ -1025,49 +1048,136 @@ private theorem startLoopM_iter {p : parse.checkers.Checkers × parse.checkers.T
       have h := mbody_next_bind_inr_done h
       exact absurd h ((mbody_bind_inl_lift_ne _ _ f1).2.2 _)
   rcases MSteps.of_bind h6 with ⟨f1, rfl, _⟩ | ⟨_, _, q6, f7, rfl, hs6, _, h7⟩
-  · refine ⟨fun _ _ _ hr => ?_, fun _ _ hc => ?_, fun _ hd => ?_⟩
-    · cases f1 <;> simp [MBody.bind, MBody.ofBody, Body.read, Next.toMNext, MNext.translate] at hr
-      cases hr
-    · cases f1 <;> simp [MBody.bind, MBody.ofBody, Body.read, Next.toMNext, MNext.translate] at hc
-    · cases f1 <;> simp [MBody.bind, MBody.ofBody, Body.read, Next.toMNext, MNext.translate] at hd
+  · refine ⟨fun _ _ _ h => ?_, fun _ _ h => ?_, fun _ h => ?_⟩
+    · obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+      obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+      obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+      obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+      obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+      exact absurd h ((mbody_bind_inl_read_ne (σ := Generated.signature) (Generated.Site.send .task) (fun h => by cases h) _ _ f1).1 _ _)
+    · obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+      obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+      obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+      obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+      obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+      exact absurd h ((mbody_bind_inl_read_ne (σ := Generated.signature) (Generated.Site.send .task) (fun h => by cases h) _ _ f1).2.1 _ _ _)
+    · have h := mbody_next_bind_inr_done h
+      have h := mbody_next_bind_inr_done h
+      have h := mbody_next_bind_inr_done h
+      have h := mbody_next_bind_inr_done h
+      have h := mbody_next_bind_inr_done h
+      exact absurd h ((mbody_bind_inl_read_ne (σ := Generated.signature) (Generated.Site.send .task) (fun h => by cases h) _ _ f1).2.2 _)
   have hq6_suf : q6 <:+ q :=
     hs6.suffix.trans (hs5.suffix.trans (hs4.suffix.trans (hs3.suffix.trans (hs2.suffix.trans hs1.suffix))))
   dsimp only at f7 h7 ⊢
   cases opt with
   | none =>
     obtain ⟨rfl, _⟩ := MSteps.of_lift h7
-    refine ⟨fun _ _ _ hr => by simp [MBody.bind, MBody.lift, MBody.ofBody, Body.lift, Next.toMNext, MNext.translate] at hr,
-      fun _ _ hc => by simp [MBody.bind, MBody.lift, MBody.ofBody, Body.lift, Next.toMNext, MNext.translate] at hc,
-      fun out hd task' hta => ?_⟩
-    simp [MBody.bind, MBody.lift, MBody.ofBody, Body.lift, Next.toMNext, MNext.translate] at hd
-    rw [← hd] at hta; cases hta; rfl
+    refine ⟨fun _ _ _ h => ?_, fun _ _ h => ?_, fun out h task' hta => ?_⟩
+    · obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+      obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+      obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+      obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+      obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+      obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+      cases h
+    · obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+      obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+      obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+      obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+      obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+      obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+      cases h
+    · have h := mbody_next_bind_inr_done h
+      have h := mbody_next_bind_inr_done h
+      have h := mbody_next_bind_inr_done h
+      have h := mbody_next_bind_inr_done h
+      have h := mbody_next_bind_inr_done h
+      have h := mbody_next_bind_inr_done h
+      cases h; cases hta; rfl
   | some val =>
     rcases MSteps.of_bind h7 with ⟨f1, rfl, _⟩ | ⟨ans, f1', q7, f8, rfl, hs_send, hd_send, h8⟩
-    · refine ⟨fun th task' res hr => ?_, fun _ _ hc => ?_, fun _ hd => ?_⟩
-      · cases f1 <;> simp [MBody.bind, MBody.ofBody, Body.read, Next.toMNext, MNext.translate] at hr
-        cases hr; rfl
-      · cases f1 <;> simp [MBody.bind, MBody.ofBody, Body.read, Next.toMNext, MNext.translate] at hc
-      · cases f1 <;> simp [MBody.bind, MBody.ofBody, Body.read, Next.toMNext, MNext.translate] at hd
+    · refine ⟨fun th task' res h => ?_, fun _ _ h => ?_, fun _ h => ?_⟩
+      · obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+        obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+        obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+        obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+        obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+        obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+        exact congrArg Prod.snd ((mbody_bind_inl_read_same _ _ f1).1 _ _ h)
+      · obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+        obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+        obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+        obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+        obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+        obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+        exact absurd h ((mbody_bind_inl_read_same _ _ f1).2.1 _ _ _)
+      · have h := mbody_next_bind_inr_done h
+        have h := mbody_next_bind_inr_done h
+        have h := mbody_next_bind_inr_done h
+        have h := mbody_next_bind_inr_done h
+        have h := mbody_next_bind_inr_done h
+        have h := mbody_next_bind_inr_done h
+        exact absurd h ((mbody_bind_inl_read_same _ _ f1).2.2 _)
     · rcases StepsTo.of_read (MSteps.of_ofBody hs_send) with ⟨rfl, _⟩ | ⟨v, tk, rfl, hq6⟩
-      · simp [MBody.ofBody, Body.read, Next.toMNext] at hd_send
-      · simp [MBody.ofBody, Body.read, Next.toMNext] at hd_send
-        subst hd_send
-        cases v with
+      · cases hd_send
+      · cases hd_send
+        cases ans with
         | Ok u =>
           obtain ⟨rfl, _⟩ := MSteps.of_lift h8
-          refine ⟨fun _ _ _ hr => by simp [MBody.bind, MBody.lift, MBody.ofBody, Body.lift, Next.toMNext, MNext.translate] at hr,
-            fun _ _ hc => by simp [MBody.bind, MBody.lift, MBody.ofBody, Body.lift, Next.toMNext, MNext.translate] at hc,
-            fun out hd task' hta => ?_⟩
-          simp [MBody.bind, MBody.lift, MBody.ofBody, Body.lift, Next.toMNext, MNext.translate] at hd
-          rw [← hd] at hta; cases hta
+          refine ⟨fun _ _ _ h => ?_, fun _ _ h => ?_, fun out h task' hta => ?_⟩
+          · obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+            cases h
+          · obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+            cases h
+          · have h := mbody_next_bind_inr_done h
+            have h := mbody_next_bind_inr_done h
+            have h := mbody_next_bind_inr_done h
+            have h := mbody_next_bind_inr_done h
+            have h := mbody_next_bind_inr_done h
+            have h := mbody_next_bind_inr_done h
+            have h := mbody_next_bind_inr_done h
+            cases h; cases hta
         | Err back =>
           obtain ⟨rfl, _⟩ := MSteps.of_call h8
-          refine ⟨fun _ _ _ hr => by simp [MBody.bind, MBody.call, MNext.translate] at hr,
-            fun x' res hc => ?_,
-            fun _ hd => by simp [MBody.bind, MBody.call, MNext.translate] at hd⟩
-          simp [MBody.bind, MBody.call, MNext.translate] at hc
-          obtain ⟨rfl, -⟩ := hc
-          exact hok val p.2 back tk (by obtain ⟨u, hu⟩ := hq6_suf; rw [← hu, hq6]; exact List.mem_append_right u List.mem_cons_self)
+          refine ⟨fun _ _ _ h => ?_, fun x' res h => ?_, fun _ h => ?_⟩
+          · obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_read h
+            cases h
+          · obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+            obtain ⟨_, h⟩ := mbody_next_bind_inr_call h
+            cases h
+            exact hok val p.2 back tk (by obtain ⟨u, hu⟩ := hq6_suf; rw [← hu, hq6]; exact List.mem_append_right u List.mem_cons_self)
+          · have h := mbody_next_bind_inr_done h
+            have h := mbody_next_bind_inr_done h
+            have h := mbody_next_bind_inr_done h
+            have h := mbody_next_bind_inr_done h
+            have h := mbody_next_bind_inr_done h
+            have h := mbody_next_bind_inr_done h
+            have h := mbody_next_bind_inr_done h
+            cases h
 
 theorem checkersStartLoop_stepsTo {c : parse.checkers.Checkers} {task : parse.checkers.Task}
     {q mid : Cursor Generated.signature} (hok : SendTaskReplyOK q)
@@ -1468,10 +1578,10 @@ theorem cursorFor_advance {A : ABI} {p : Nat} (owner : Activation p) (log : List
     rw [List.filterMap_append, List.filterMap_cons, List.filterMap_nil, hlog]
     simp only [directReply, ↓reduceIte, hcur, List.append_assoc, List.cons_append, List.nil_append]
 
-private theorem bracketStep_abi_mem {code : CodeTable sessionABI} {p : Nat} {act : Activation p}
-    {n next : Nat} {stack after : List (Saved code p)} {op : Option (Bracket sessionABI p)}
+theorem bracketStep_abi_mem {A : ABI} {code : CodeTable A} {p : Nat} {act : Activation p}
+    {n next : Nat} {stack after : List (Saved code p)} {op : Option (Bracket A p)}
     (step : BracketStep code act n stack op next after)
-    {owner : Activation p} {anc : Option (Activation p)} {c : Call} {a : SessionArgs c}
+    {owner : Activation p} {anc : Option (Activation p)} {c : A.Call} {a : A.Args c}
     {f : CursorState (code (.abi c a)).body.Frame} {u : Bool} {drops : List DropItem}
     (hmem : ⟨owner, anc, .abi c a, f, u, drops⟩ ∈ after) :
     (owner = act ∧ op = some (.enter c a)) ∨
@@ -1552,12 +1662,6 @@ theorem Run.abi_entry_at_enter (r : Run b H) :
       obtain ⟨e, he, hle⟩ := ih (by omega) hmem
       exact ⟨e, Nat.lt_succ_of_lt he, hle⟩
 
-private theorem nextTicket_mono_aux (r : Run b H) {i j : Nat} (hij : i ≤ j) (hj : j ≤ r.log.length) :
-    (r.states i).activations.nextTicket ≤ (r.states j).activations.nextTicket := by
-  induction j, hij using Nat.le_induction with
-  | base => exact Nat.le_refl _
-  | succ j _ ih => exact Nat.le_trans (ih (by omega)) (r.step j (by omega)).stack.current.monotone
-
 private theorem Run.enterABI_nextTicket (r : Run b H) {e : Nat} (he : e < r.log.length)
     {owner : Activation r.p} {c : Call} {a : SessionArgs c}
     (hl : r.log[e] = ⟨owner, .enterABI c a⟩) :
@@ -1590,9 +1694,9 @@ theorem Run.abi_entry_unique (r : Run b H) {i₁ i₂ : Nat} (hi₁ : i₁ ≤ r
   obtain ⟨hfr₂, hnx₂⟩ := r.enterABI_nextTicket (by omega) hle₂
   have heq : e₁ = e₂ := by
     rcases Nat.lt_trichotomy e₁ e₂ with hlt | rfl | hgt
-    · have := nextTicket_mono_aux r (show e₁ + 1 ≤ e₂ by omega) (by omega); omega
+    · have := r.nextTicket_mono (show e₁ + 1 ≤ e₂ by omega) (by omega); omega
     · rfl
-    · have := nextTicket_mono_aux r (show e₂ + 1 ≤ e₁ by omega) (by omega); omega
+    · have := r.nextTicket_mono (show e₂ + 1 ≤ e₁ by omega) (by omega); omega
   subst heq
   rw [hle₁] at hle₂
   cases hle₂
@@ -1700,7 +1804,7 @@ private theorem workRunCoarseSite_cases {s : PureSite} (h : workRunCoarseSite s 
   | catchWorker k => exact .inr ⟨k, rfl⟩
   | _ => exact .inl (by simp [workRunCoarseSite, keepsReplyState] at h ⊢)
 
-private theorem stepsTo_of_eq_entry {A : ABI} {e : Entry A} {c₁ c₂ : EntryCode e}
+theorem stepsTo_of_eq_entry {A : ABI} {e : Entry A} {c₁ c₂ : EntryCode e}
     {evs0 : List BindEvent} {f : c₁.body.Frame} {k : Generated.Site} {a : Generated.Arg k}
     {res : Generated.Reply k → c₁.body.Frame}
     (heq : c₁ = c₂) (hpref : BodyPrefix c₁.body (.running c₁.body.entry) evs0 (.running f))
@@ -1803,14 +1907,6 @@ private theorem abi_sendTask_origin (hH : WellBehavedHost H) (r : Run b H)
         exact hpre_steps
     · cases hc
 
-private theorem cursorEvents_replies (q : Cursor Generated.signature) :
-    (cursorEvents q).filterMap BindEvent.reply = q := by
-  induction q with
-  | nil => rfl
-  | cons r rs ih =>
-    simp only [cursorEvents, List.flatMap_cons, List.cons_append, List.nil_append, List.filterMap_cons, BindEvent.reply]
-    exact congrArg (r :: ·) ih
-
 /-- End-to-end worker delivery: when `handleWait h` returns `.Ok res` on a live handle `lh` created before `p_cur`,
 the worker thread ran `pureSessionProgram.closures.workRun work` on some coarse cursor `cs_work` obeying
 `SimpleReplies` (preserving any `σ.draws` with empty handles/staged/published). -/
@@ -1831,12 +1927,12 @@ theorem Run.waitOk_workRun (hH : WellBehavedHost H) (r : Run b H)
   obtain ⟨p_mi, hmi_ge, hmi_lt, hlog_mi, -, hrem_mi⟩ := cursorFor_split_head owner r.log hpj hj hcur
   obtain ⟨p_rv, hrv_ge, hrv_lt, hlog_rv, -, -⟩ := cursorFor_split_head owner r.log (by omega) hj hrem_mi
   have hrx_eq : rx' = lh.resultRx := by
-    have hmi_res := r.handleMutex_intoInner hH (show lh.mutexPos < p_mi by omega) (by omega) lh.log_mutexNew hlog_mi
+    have hmi_res := (r.toPoolCellTrace hH).handleMutex_intoInner (show lh.mutexPos < p_mi by omega) (show p_mi < r.log.length by omega) lh.log_mutexNew hlog_mi
     rcases hmxR with h1 | h1 <;> rcases hmi_res with h2 | h2 <;> rw [h1] at h2 <;> cases h2 <;> rfl
   subst hrx_eq
   have hch_lt_mx := lh.channelPos_lt_mutexPos
   obtain ⟨p_send, hch_lt_send, hsend_lt_rv, thr, tk_s, hlog_send⟩ :=
-    r.resultChannel_origin hH (show lh.channelPos < p_rv by omega) (by omega) lh.log_channelNew hlog_rv
+    (r.toPoolCellTrace hH).resultChannel_origin (show lh.channelPos < p_rv by omega) (show p_rv < r.log.length by omega) lh.log_channelNew hlog_rv
   have hp_send_lt : p_send < r.log.length := by omega
   obtain ⟨_, e_thr, evs_thr, f_thr, res_thr, _, _, _, _, hrep_thr, hpref_thr, hread_thr⟩ :=
     r.returnSite_shows_read hp_send_lt hlog_send
@@ -1873,11 +1969,11 @@ theorem Run.waitOk_workRun (hH : WellBehavedHost H) (r : Run b H)
         · rename_i hact; cases Option.some.inj hdr_tr; subst hact; rfl
         · cases hdr_tr
     obtain ⟨p_tsend, htsend_lt, act, th, tk_ts, hlog_tsend⟩ :=
-      r.taskChannel_origin hH (by omega) hlog_trecv
+      (r.toPoolCellTrace hH).taskChannel_origin (show p_trecv < r.log.length by omega) hlog_trecv
     obtain ⟨c1, a1, anc1, f1, p_ch', hp_ch'_lt, rx'', t_ch', c', res_cr, u1, drops1, hmem1, hlog_ch', hsteps'⟩ :=
       abi_sendTask_origin hH r (by omega) hlog_tsend
     have hp_ch_eq : p_ch' = lh.channelPos :=
-      r.channelNew_tx_unique hH (by omega) (by omega) hlog_ch' lh.log_channelNew rfl
+      (r.toPoolCellTrace hH).channelNew_tx_unique (show p_ch' < r.log.length by omega) (show lh.channelPos < r.log.length by omega) hlog_ch' lh.log_channelNew rfl
     subst hp_ch_eq
     have hact_eq : act = owner := by
       have := hlog_ch'.symm.trans lh.log_channelNew

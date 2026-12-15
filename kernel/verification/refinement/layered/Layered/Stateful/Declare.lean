@@ -1,3 +1,4 @@
+import Model.ProofParts
 import Layered.Stateful.PackedTermFrames
 import LeapRefinement.Transfer.Twin.EnvInstallM4
 import LeapRefinement.Transfer.Twin.ParseInstallM4
@@ -161,7 +162,6 @@ theorem DenotesDeclaration.mono {s₀ s : parse.Input} {raw : declaration.Declar
     DenotesDeclaration s raw d := by
   cases raw <;> cases d <;> simp only [DenotesDeclaration] at h ⊢ <;>
     first
-    | exact h.elim
     | exact ⟨DenotesDeclSig.mono hext h.1, h.2⟩
     | exact ⟨DenotesDeclSig.mono hext h.1, DenotesTerm.mono hext h.2.1, h.2.2.1, h.2.2.2⟩
     | exact ⟨DenotesDeclSig.mono hext h.1, DenotesTerm.mono hext h.2⟩
@@ -206,32 +206,6 @@ private theorem lt_arenaLen_of_cell {α : Type} [Leap.EndStatement.ArenaRecord �
   rw [hw.past i (by omega)] at h
   cases h
 
-/-- The name-key arena of a well-formed environment decodes every one of its cells: a key's parent
-slot is below it (`strParent`/`numParent`), so a strong induction on the index reaches `.Root`. -/
-private theorem nameKeyDenotes_of_tables {ev : env.Environment} (hk : NameKeysOK ev) :
-    ∀ (i : Nat) (n : U32) (k : env.NameKey), n.val = i →
-      Leap.EndStatement.arenaCell ev.name_keys n.val = some k →
-      ∃ nm, NameKeyDenotes (Leap.EndStatement.arenaCell ev.name_keys) n nm := by
-  intro i
-  induction i using Nat.strong_induction_on with
-  | _ i ih =>
-    intro n k hn hcell
-    have hlen : n.val < Leap.EndStatement.arenaLen ev.name_keys :=
-      lt_arenaLen_of_cell hk.tables.2.1 hcell
-    cases k with
-    | Root => exact ⟨.anonymous, .root hcell⟩
-    | Str p s =>
-      obtain ⟨str, hstr⟩ := hk.utf8 n.val p s hcell
-      have hp : p.val < i := by rw [← hn]; exact hk.strParent n.val p s hcell
-      obtain ⟨k', hcell'⟩ := hk.tables.2.1.cells p.val (by omega)
-      obtain ⟨nm, hnm⟩ := ih p.val hp p k' rfl hcell'
-      exact ⟨.str nm str, .str hcell hstr hnm⟩
-    | Num p kk =>
-      have hp : p.val < i := by rw [← hn]; exact hk.numParent n.val p kk hcell
-      obtain ⟨k', hcell'⟩ := hk.tables.2.1.cells p.val (by omega)
-      obtain ⟨nm, hnm⟩ := ih p.val hp p k' rfl hcell'
-      exact ⟨.num nm kk.val, .num hcell hnm⟩
-
 private theorem valid_name_denotes_of_keys {s : parse.Input} {nm : U32}
     (keys : NameKeysOK s.env)
     (hcall : declaration.Input.valid_name s nm = .ok (.Ok ())) :
@@ -241,13 +215,13 @@ private theorem valid_name_denotes_of_keys {s : parse.Input} {nm : U32}
   obtain ⟨o, ho, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
   cases o with
   | none =>
-    simp only [core.option.Option.is_none, ↓reduceIte] at hcall
+    simp only [core.option.Option.is_none] at hcall
     obtain ⟨e, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
     cases Result.ok_injective hcall
   | some x =>
     have hcell : Leap.EndStatement.arenaCell s.env.names nm.val = some x := by
       rw [← arenaCell_of_try_get ho]
-      simp [U32.cast_Usize_val_eq]
+      simp
     have hlenN : nm.val < Leap.EndStatement.arenaLen s.env.names :=
       lt_arenaLen_of_cell keys.tables.1 hcell
     exact denotesName_total_of_wf keys (by rw [← keys.tables.2.2.1]; exact hlenN)
@@ -269,7 +243,7 @@ theorem valid_expr_denotes_of_arenas {s : parse.Input} {e : U32}
   obtain ⟨o, ho, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
   cases o with
   | none =>
-    simp only [core.option.Option.is_none, ↓reduceIte] at hcall
+    simp only [core.option.Option.is_none] at hcall
     obtain ⟨err, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
     cases Result.ok_injective hcall
   | some v =>
@@ -283,7 +257,7 @@ theorem valid_expr_denotes_of_arenas {s : parse.Input} {e : U32}
     | some pn =>
       have hcell : Leap.EndStatement.arenaCell s.t.scope.packed e.val = some pn := by
         rw [← arenaCell_of_try_get hp0]
-        simp [U32.cast_Usize_val_eq]
+        simp
       exact denotesTerm_total_of_arenas hp
         (lt_arenaLen_of_cell hp.terms.store.terms.store.packed hcell)
 
@@ -432,7 +406,7 @@ private theorem redeclBody {s : parse.Input}
     (hp : DenotationArenasOK s) {eq eq' : declaration.identical.Equal} {v old : U32} {tm : Model.Term}
     (hi : EqualInv s.t eq) (den : DenotesTerm s old tm)
     (run : declaration.identical.Equal.expr eq s.t v old = .ok (true, eq')) : DenotesTerm s v tm := by
-  obtain ⟨inv, _, _, pair⟩ := equal_expr_sound hp.terms.levels.mem hp.terms.store.terms.store hi run
+  obtain ⟨inv, _, _, pair⟩ := equal_expr_sound hp.terms.store.terms.store hi run
   exact inv.denotesTerm den _ pair
 
 private def redeclSig (r : Model.Row) : Model.Signature := ⟨r.name, r.params, r.type⟩
@@ -572,37 +546,34 @@ private theorem redecl_partial_flag {sf : declaration.Safety} {flag : Bool}
     (off : sf ≠ .Partial) (eq : flag = false) : flag = (safetyOfRaw sf == .partial) := by
   cases sf <;> first | exact eq | exact (off rfl).elim
 
-set_option maxHeartbeats 1500000 in
--- The dispatch normalizes the extracted guards for five single-row kinds.
-/-- `identical_redeclaration` reads `s` without mutating it; returning `.Ok true` establishes both
-that `raw` denotes a `Model.Decl` (every compared handle is verified in `s.t` / `s.env` by
-`Equal::expr` or `Fingerprints::expr`) and `Model.Identical k.entries d` via `RepRows` +
-`DeclIdentityOK` + `FingerprintsValidFor`. -/
-theorem identical_redeclaration_sound_of_facts {s : parse.Input} {k : Model.K} {g : RepGhost}
-    {raw : declaration.Declaration}
-    (hrep : RedeclarationFacts s k g)
-    (hcall : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok true)) :
-    ∃ d, DenotesDeclaration s raw d ∧ Model.Identical k.entries d := by
-  have h := hcall
-  have rep := hrep
-  have hp := rep.arenas
-  have hr := rep.rows
-  rw [declaration.identical.Input.identical_redeclaration.eq_def] at h
-  cases raw
-  case Inductive block =>
-    obtain ⟨types, den, identical⟩ := identical_block_sound_of_facts rep h
-    refine ⟨.inductive block.params.val types, ⟨rfl, ?_⟩, identical⟩
-    apply den.imp
-    intro raw model den
-    refine ⟨⟨den.1, den.2.1, den.2.2.1⟩, den.2.2.2.1, ?_, den.2.2.2.2.2⟩
-    exact den.2.2.2.2.1.imp fun _ _ c => ⟨⟨c.1, c.2.1, c.2.2.1⟩, c.2.2.2⟩
-  case MutualDefinitions defs sf =>
-    obtain ⟨model, den, identical⟩ := identical_mutual_definitions_sound_of_facts rep h
-    cases sf <;> refine ⟨.mutualDefs model (safetyOfRaw _), ⟨?_, rfl⟩, identical⟩
-    all_goals
-      simpa only [alloc.vec.Vec.deref, Slice.from_val] using
-        (den.imp (fun _ _ m => (show DenotesMutualDef s _ _ from ⟨⟨m.1, m.2.1, m.2.2.1⟩, m.2.2.2⟩)))
-  all_goals
+local macro "finish_redecl " hp:ident inv:ident den:ident submitted:ident found:ident identity:ident check:ident : tactic =>
+  `(tactic| (
+      all_goals first
+      | exact redeclAxiom $den $submitted $found (by assumption) (by first | rfl | assumption)
+          (by simpa using $check)
+      | exact redeclDefinition $hp $inv $den $submitted $found (by assumption)
+          (by first | assumption | exact redecl_unsafe_flag (by assumption) (by assumption))
+          (by first | assumption | exact redecl_partial_flag (by assumption) (by assumption))
+          (by assumption) (by assumption)
+      | exact redeclOpaque $hp $inv $den $submitted $found (by assumption) (by first | rfl | assumption)
+          (Bool.eq_false_of_not_eq_true (by assumption)) (by
+            split at $identity:ident <;> (rename_i he _; cases he <;> first | assumption | contradiction))
+          (by assumption)
+      | exact redeclTheoremBody $hp $inv $den $submitted $found (by assumption)
+          (Bool.eq_false_of_not_eq_true (by assumption)) (Bool.eq_false_of_not_eq_true (by assumption))
+          $identity (by assumption)
+      | exact redeclTheoremFingerprint $hp $den $submitted $found (by assumption)
+          (Bool.eq_false_of_not_eq_true (by assumption)) (Bool.eq_false_of_not_eq_true (by assumption))
+          $identity (by assumption) (by assumption) $check
+      | exact redeclQuotient $den $submitted $found (by assumption) (Bool.eq_false_of_not_eq_true (by assumption))
+          (Bool.eq_false_of_not_eq_true (by assumption)) (by assumption) (by assumption)))
+
+local macro "redecl_single " facts:ident " from " call:ident : tactic =>
+  `(tactic| (
+    have hp := ($facts).arenas
+    have hr := ($facts).rows
+    have h := $call
+    rw [declaration.identical.Input.identical_redeclaration.eq_def] at h
     simp only [env.Environment.impl.decls, lift, alloc.sync.Arc.deref, bind_ok] at h
     peel h as ⟨entry, looked⟩
     cases entry with
@@ -622,13 +593,12 @@ theorem identical_redeclaration_sound_of_facts {s : parse.Input} {k : Model.K} {
         cases Result.ok_injective h
       subst sameSig
       obtain ⟨inv, submitted⟩ := redeclSignature hp den created compared
-      simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte, core.option.Option.as_deref,
-        core.ops.deref.DerefArc, core.option.Option.map, bind_ok] at h
+      try simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte, core.option.Option.as_deref, bind_ok] at h
       obtain ⟨step, check, h⟩ := bind_eq_ok h
       first
       | have accepted : step = true := by
           by_contra off
-          simp only [Aeneas.Std.uncurry_apply_pair, off, ↓reduceIte] at h
+          simp only [off, ↓reduceIte] at h
           unwind h
           cases Result.ok_injective h
       | obtain ⟨_, same⟩ := step
@@ -639,28 +609,78 @@ theorem identical_redeclaration_sound_of_facts {s : parse.Input} {k : Model.K} {
           cases Result.ok_injective h
       rw [accepted] at check
       clear h
+      clear $call
       unwind check
-      all_goals simp_all only [alloc.sync.Arc.deref, Result.ok.injEq, Prod.mk.injEq, Bool.false_eq_true, reduceCtorEq,
-        decide_eq_true_eq, not_false_eq_true, and_true, true_and, and_false]
+      all_goals try simp only [alloc.sync.Arc.deref, *] at identity
+      all_goals try contradiction
+      all_goals try simp only [alloc.sync.Arc.deref, Result.ok.injEq, Prod.mk.injEq, Bool.false_eq_true, reduceCtorEq,
+        decide_eq_true_eq, not_false_eq_true, and_false] at check
       all_goals try (obtain ⟨sigEq, verdict⟩ := check; cases sigEq; cases verdict)
       all_goals try subst_vars
-      all_goals first
-      | exact redeclAxiom den submitted found (by assumption) (by first | rfl | assumption)
-          (Bool.eq_false_of_not_eq_true (by assumption))
-      | exact redeclDefinition hp inv den submitted found (by assumption)
-          (by first | assumption | exact redecl_unsafe_flag (by assumption) (by assumption))
-          (by first | assumption | exact redecl_partial_flag (by assumption) (by assumption))
-          (by assumption) (by assumption)
-      | exact redeclOpaque hp inv den submitted found (by assumption) (by first | rfl | assumption)
-          (Bool.eq_false_of_not_eq_true (by assumption)) identity (by assumption)
-      | exact redeclTheoremBody hp inv den submitted found (by assumption)
-          (Bool.eq_false_of_not_eq_true (by assumption)) (Bool.eq_false_of_not_eq_true (by assumption))
-          identity (by assumption)
-      | exact redeclTheoremFingerprint hp den submitted found (by assumption)
-          (Bool.eq_false_of_not_eq_true (by assumption)) (Bool.eq_false_of_not_eq_true (by assumption))
-          identity (by assumption) (by assumption) check
-      | exact redeclQuotient den submitted found (by assumption) (Bool.eq_false_of_not_eq_true (by assumption))
-          (Bool.eq_false_of_not_eq_true (by assumption)) (by assumption) (by assumption)
+      finish_redecl hp inv den submitted found identity check))
+
+private theorem identical_axiom_of_facts {s : parse.Input} {k : Model.K} {g : RepGhost}
+    {sig : declaration.Signature} {u : Bool} (rep : RedeclarationFacts s k g)
+    (call : declaration.identical.Input.identical_redeclaration s (.Axiom sig u) = .ok (.Ok true)) :
+    ∃ d, DenotesDeclaration s (.Axiom sig u) d ∧ Model.Identical k.entries d := by
+  redecl_single rep from call
+
+private theorem identical_definition_of_facts {s : parse.Input} {k : Model.K} {g : RepGhost}
+    {sig : declaration.Signature} {v : U32} {hints : env.Hints} {sf : declaration.Safety} (rep : RedeclarationFacts s k g)
+    (call : declaration.identical.Input.identical_redeclaration s (.Definition sig v hints sf) = .ok (.Ok true)) :
+    ∃ d, DenotesDeclaration s (.Definition sig v hints sf) d ∧ Model.Identical k.entries d := by
+  redecl_single rep from call
+
+private theorem identical_theorem_of_facts {s : parse.Input} {k : Model.K} {g : RepGhost}
+    {sig : declaration.Signature} {v : U32} (rep : RedeclarationFacts s k g)
+    (call : declaration.identical.Input.identical_redeclaration s (.Theorem sig v) = .ok (.Ok true)) :
+    ∃ d, DenotesDeclaration s (.Theorem sig v) d ∧ Model.Identical k.entries d := by
+  redecl_single rep from call
+
+private theorem identical_opaque_of_facts {s : parse.Input} {k : Model.K} {g : RepGhost}
+    {sig : declaration.Signature} {v : U32} {u : Bool} (rep : RedeclarationFacts s k g)
+    (call : declaration.identical.Input.identical_redeclaration s (.Opaque sig v u) = .ok (.Ok true)) :
+    ∃ d, DenotesDeclaration s (.Opaque sig v u) d ∧ Model.Identical k.entries d := by
+  redecl_single rep from call
+
+private theorem identical_quotient_of_facts {s : parse.Input} {k : Model.K} {g : RepGhost}
+    {sig : declaration.Signature} {qk : declaration.QuotientKind} (rep : RedeclarationFacts s k g)
+    (call : declaration.identical.Input.identical_redeclaration s (.Quotient sig qk) = .ok (.Ok true)) :
+    ∃ d, DenotesDeclaration s (.Quotient sig qk) d ∧ Model.Identical k.entries d := by
+  redecl_single rep from call
+
+-- The dispatch normalizes the extracted guards for five single-row kinds.
+/-- `identical_redeclaration` reads `s` without mutating it; returning `.Ok true` establishes both
+that `raw` denotes a `Model.Decl` (every compared handle is verified in `s.t` / `s.env` by
+`Equal::expr` or `Fingerprints::expr`) and `Model.Identical k.entries d` via `RepRows` +
+`DeclIdentityOK` + `FingerprintsValidFor`. -/
+theorem identical_redeclaration_sound_of_facts {s : parse.Input} {k : Model.K} {g : RepGhost}
+    {raw : declaration.Declaration}
+    (hrep : RedeclarationFacts s k g)
+    (hcall : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok true)) :
+    ∃ d, DenotesDeclaration s raw d ∧ Model.Identical k.entries d := by
+  have h := hcall
+  have rep := hrep
+  rw [declaration.identical.Input.identical_redeclaration.eq_def] at h
+  cases raw
+  case Inductive block =>
+    obtain ⟨types, den, identical⟩ := identical_block_sound_of_facts rep h
+    refine ⟨.inductive block.params.val types, ⟨rfl, ?_⟩, identical⟩
+    apply den.imp
+    intro raw model den
+    refine ⟨⟨den.1, den.2.1, den.2.2.1⟩, den.2.2.2.1, ?_, den.2.2.2.2.2⟩
+    exact den.2.2.2.2.1.imp fun _ _ c => ⟨⟨c.1, c.2.1, c.2.2.1⟩, c.2.2.2⟩
+  case MutualDefinitions defs sf =>
+    obtain ⟨model, den, identical⟩ := identical_mutual_definitions_sound_of_facts rep h
+    cases sf <;> refine ⟨.mutualDefs model (safetyOfRaw _), ⟨?_, rfl⟩, identical⟩
+    all_goals
+      simpa only [alloc.vec.Vec.deref, Slice.from_val] using
+        (den.imp (fun _ _ m => (show DenotesMutualDef s _ _ from ⟨⟨m.1, m.2.1, m.2.2.1⟩, m.2.2.2⟩)))
+  case Axiom => exact identical_axiom_of_facts rep hcall
+  case Definition => exact identical_definition_of_facts rep hcall
+  case Theorem => exact identical_theorem_of_facts rep hcall
+  case Opaque => exact identical_opaque_of_facts rep hcall
+  case Quotient => exact identical_quotient_of_facts rep hcall
 
 theorem identical_redeclaration_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {raw : declaration.Declaration}
@@ -674,8 +694,8 @@ theorem identical_redeclaration_sound {s : parse.Input} {k : Model.K} {g : RepGh
 /-- `parse.Input.check_closed` is read-only and verifies `s.t`'s free-variable mask at `root` is 0
 (`TermClosed s.t root`, no free variables in `root`). -/
 theorem check_closed_sound {s : parse.Input} {rows : U32 → Option env.Decl}
-    {nm root : U32} {tm : Model.Term}
-    (hp : RepPhysFailed s rows) (hden : DenotesTerm s root tm)
+    {nm root : U32}
+    (hp : RepPhysFailed s rows)
     (hcall : parse.Input.check_closed s nm root = .ok (.Ok ())) :
     TermClosed s.t root ∧ root.val < termLen s.t.scope := by
   have hclosed := check_closed_ok hp.terms.store hcall
@@ -728,7 +748,7 @@ private theorem nodeBelow_cons {cell : Nat → Option expr_ast.Node} {u c w : U3
   | root => exact .child .root hcu hmem
   | child _ hc hm ih => exact .child ih hc hm
 
-private theorem denotesTerm_hasNat_nodeBelow {s : parse.Input} {e : U32} {tm : Model.Term}
+theorem denotesTerm_hasNat_nodeBelow {s : parse.Input} {e : U32} {tm : Model.Term}
     (hden : DenotesTerm s e tm) (hnat : Model.TermHasNatTree tm) :
     ∃ u k, NodeBelow (termCell s.t.scope) e u ∧ termCell s.t.scope u.val = some (.Nat k) := by
   induction hden with
@@ -758,7 +778,7 @@ private theorem denotesTerm_hasNat_nodeBelow {s : parse.Input} {e : U32} {tm : M
     exact ⟨u, k, nodeBelow_cons hc (by simp [nodeChildren]) hnb, hu⟩
   | bound _ | free _ | sort _ _ | const _ _ _ | strLit _ => cases hnat
 
-private theorem denotesTerm_hasStr_nodeBelow {s : parse.Input} {e : U32} {tm : Model.Term}
+theorem denotesTerm_hasStr_nodeBelow {s : parse.Input} {e : U32} {tm : Model.Term}
     (hden : DenotesTerm s e tm) (hstr : Model.TermHasStrTree tm) :
     ∃ u x, NodeBelow (termCell s.t.scope) e u ∧ termCell s.t.scope u.val = some (.Str x) := by
   induction hden with
@@ -845,8 +865,10 @@ theorem check_dependencies_rep_frame {s s' : parse.Input} {k : Model.K} {g : Rep
       · exact .inl pending
       · exact .inr ⟨fun n hn => (declared_congr (inp := mid) views he).mp (found n hn), child⟩
     have lit := (RepStep.of_fields_string (fields_reverse fields) rfl).lit plain' literals
-    have spOK' := (check_dependencies_stringPackageOK plain hp.core.keys.tables hp.core.terms.store.terms.store
-      hp.core.terms.store.cellsDecode hc.entry.1.2.2 hc.stringPackageSafe success).1
+    have hdepNat := check_dependencies_stringPackageOK plain hp.core.keys.tables hp.core.terms.store.terms.store
+      hp.core.terms.store.cellsDecode hc.entry.1.2.2 hc.stringPackageSafe hc.natLitVisible success
+    have spOK' := hdepNat.1
+    have natVis' := hdepNat.2.2.1
     have midSpOK : StringPackageOK mid := by
       refine ⟨fun h => StringPackageAdmitted.of_repFields (fields_reverse fields) (spOK'.1 h),
         fun u x hm hc' => ?_⟩
@@ -855,9 +877,18 @@ theorem check_dependencies_rep_frame {s s' : parse.Input} {k : Model.K} {g : Rep
       simp only [show mid.recording_deps = false from plain, plain', Bool.false_eq_true, ↓reduceIte,
         show mid.dependencies = s'.dependencies from rfl] at hm ⊢
       exact hm
+    have midNatVis : NatLiteralVisibleOK mid :=
+      natVis'.of_transport (he ▸ ArenaExtends.refl _)
+        (fun e hm => by
+          unfold DepMarked at hm ⊢
+          simpa only [show mid.recording_deps = false from plain, plain', Bool.false_eq_true, ↓reduceIte,
+            show mid.dependencies = s'.dependencies from rfl] using hm)
+        (fun _ _ _ hc' => ht.symm ▸ hc')
+        (fun _ d hd => ⟨d, he.symm ▸ hd⟩)
+        (fun _ _ _ hv => views.symm ▸ hv)
     have caches : RepCaches mid g := by
       refine ⟨hc.cached, hc.packageHolder, hc.baseHolder, ?_, hc.poolPhys,
-        ⟨⟨hc.entry.1.1, plain, midClosed⟩, hc.entry.2⟩, lit, midSpOK, hc.declsClosed, ?_, hc.constant⟩
+        ⟨⟨hc.entry.1.1, plain, midClosed⟩, hc.entry.2⟩, lit, midSpOK, midNatVis, hc.declsClosed, ?_, hc.constant⟩
       · intro st mem
         rcases hc.pool st mem with pool | ⟨tag, gen, hlive, le, hold, dom, all⟩
         · exact .inl pool
@@ -1138,7 +1169,7 @@ theorem insert_decl_core_phys {s s' : parse.Input} {rows : U32 → Option env.De
   exact ⟨core, extend, frame, absent⟩
 
 private theorem install_phys_frame {s s' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
-    (phys : RepPhys s rows) (plain : s.env.written = none)
+    (phys : RepPhys s rows)
     (namesOK : DeclNamesIn (arenaLen s.env.names) d) (handlesOK : DeclHandlesIn s.t d)
     (partialShape : d.«partial» = true → plainKind d.kind)
     (quotValid : ∀ q, d.kind = .Quot q → (quotKindOfStr? q).isSome) (admissible : RowOK s.t s.env d)
@@ -1258,7 +1289,7 @@ private theorem declaration_identity_insert
             Result.ok (some di) by simpa only [row] using read)
 
 
-private theorem rootOK_mono_terms {a b : parse.Input} {self root : U32}
+theorem rootOK_mono_terms {a b : parse.Input} {self root : U32}
     (hok : StoreOK a.t.u.levels a.t.scope) (hx : TermArenasExtend a.t.scope b.t.scope)
     (hlt : root.val < termLen a.t.scope) (he : b.env = a.env) (hv : b.views = a.views)
     (h : RootOK a self root) : RootOK b self root := by
@@ -1307,7 +1338,7 @@ private theorem rootOK_mono_terms {a b : parse.Input} {self root : U32}
       · exact .inr ⟨⟨s, hcell _ hc⟩, hm⟩
     exact he ▸ h.2 nm ⟨e, hb', needs'⟩
 
-private theorem declsClosed_insert_rootOK {s s' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
+theorem declsClosed_insert_rootOK {s s' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
     (hdc : DeclsClosed s.t s.env) (hrows : EnvRows s.env rows)
     (call : parse.Input.insert_decl s d = .ok (.Ok (), s'))
     (part : d.«partial» = true → plainKind d.kind) (hmeta : declMeta d = [])
@@ -1333,15 +1364,16 @@ private structure RepCachesOpen (s : parse.Input) (g : RepGhost) : Prop where
   entry : EntryPhys s
   literals : LiteralAdmission s
   stringPackageSafe : StringPackageOK s
+  natLitVisible : NatLiteralVisibleOK s
   fingerprints : FingerprintsValidFor s s.fingerprints
   constant : s.recording_deps = false ∧ s.env.written = none
 
-private def RepCaches.toOpen {s : parse.Input} {g : RepGhost} (h : RepCaches s g) : RepCachesOpen s g :=
-  ⟨h.cached, h.packageHolder, h.baseHolder, h.pool, h.poolPhys, h.entry, h.literals, h.stringPackageSafe, h.fingerprints, h.constant⟩
+private theorem RepCaches.toOpen {s : parse.Input} {g : RepGhost} (h : RepCaches s g) : RepCachesOpen s g :=
+  ⟨h.cached, h.packageHolder, h.baseHolder, h.pool, h.poolPhys, h.entry, h.literals, h.stringPackageSafe, h.natLitVisible, h.fingerprints, h.constant⟩
 
-private def RepCachesOpen.toRepCaches {s : parse.Input} {g : RepGhost} (h : RepCachesOpen s g)
+private theorem RepCachesOpen.toRepCaches {s : parse.Input} {g : RepGhost} (h : RepCachesOpen s g)
     (hdc : DeclsClosed s.t s.env) : RepCaches s g :=
-  ⟨h.cached, h.packageHolder, h.baseHolder, h.pool, h.poolPhys, h.entry, h.literals, h.stringPackageSafe, hdc, h.fingerprints, h.constant⟩
+  ⟨h.cached, h.packageHolder, h.baseHolder, h.pool, h.poolPhys, h.entry, h.literals, h.stringPackageSafe, h.natLitVisible, hdc, h.fingerprints, h.constant⟩
 
 private def RepOpen (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) : Prop :=
   s.transaction_failed = false ∧
@@ -1360,10 +1392,8 @@ private theorem RepOpen.toRep {s : parse.Input} {k : Model.K} {g : RepGhost} {ct
     (h : RepOpen s k g ctr) (hdc : DeclsClosed s.t s.env) : Rep s k g ctr :=
   ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1.toRepCaches hdc, h.2.2.2.2.2.2⟩
 
-set_option maxHeartbeats 1500000 in
 private theorem install_caches_jobs_frame_open_of_routes {s s' : parse.Input} {g : RepGhost} {d : env.Decl}
     (inputRows : EnvRows s.env g.rows) (inputKeys : NameTablesOK s.env)
-    (inputStore : StoreOK s.t.u.levels s.t.scope)
     (route : SpellingRouteTotal s) (nameMapTotal : NameMapTotal s.env) (hc : RepCachesOpen s g)
     (live : EnvOK s'.t s'.env synthetic.Context.LIVE (Function.update g.rows d.name (some d)))
     (grow : ArenasExtend s s')
@@ -1421,7 +1451,7 @@ private theorem install_caches_jobs_frame_open_of_routes {s s' : parse.Input} {g
       have hrow0 : g.rows h = some d0 := Result.ok_injective ((inputRows.map h).symm.trans hdecl)
       have hrow' : lookupDeclInMap s'.env.decls h = Result.ok (some d0) :=
         (table.map h).trans (congrArg Result.ok (keep h d0 hrow0))
-      refine ⟨text, h, d0, hsp, by show arenaCell s'.env.names h.val = some text; rw [names]; exact hcell,
+      refine ⟨text, h, d0, hsp, by change arenaCell s'.env.names h.val = some text; rw [names]; exact hcell,
         ?_, hrow', hu, hp0, hden.mono grow⟩
       unfold parse.views.Input.spelling at hspell ⊢
       simp only [env.Environment.impl.name_map, bind_ok] at hspell ⊢
@@ -1448,7 +1478,7 @@ private theorem install_caches_jobs_frame_open_of_routes {s s' : parse.Input} {g
               dsimp only
               have hvce : parse.views.Input.visible_constant { s' with jobs := jobs' } m = Result.ok vis := by
                 unfold parse.views.Input.visible_constant at hvis ⊢; rw [hv]; exact hvis
-              rw [hvce, bind_ok, if_pos heq, env.Environment.impl.decls, bind_ok]
+              rw [hvce, bind_ok, ite_eq_left heq, env.Environment.impl.decls, bind_ok]
               have hck : storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
                   U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
                   U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
@@ -1460,7 +1490,7 @@ private theorem install_caches_jobs_frame_open_of_routes {s s' : parse.Input} {g
                 unfold lookupDeclInMap at hrow''
                 rw [hrow'']
                 simp [bind_ok]
-              rw [hck, bind_ok, if_pos rfl]
+              rw [hck, bind_ok, ite_eq_left rfl]
               have hvis' : parse.views.ModuleViews.visible s'.views m = Result.ok true := by rw [hv]; exact hb2
               rw [hvis', bind_ok]; rfl
           · simp [hb1t, core.bool.Bool.then_some] at hspell3
@@ -1469,8 +1499,16 @@ private theorem install_caches_jobs_frame_open_of_routes {s s' : parse.Input} {g
       apply hc.stringPackageSafe.2 e x _ (terms ▸ cell)
       unfold DepMarked at marked ⊢
       simpa only [recEq, stream, deps] using marked
+  have natVis : NatLiteralVisibleOK { s' with jobs := jobs' } :=
+    hc.natLitVisible.of_transport grow.2.2.2.2.2
+      (fun e marked => by unfold DepMarked at marked ⊢; simpa only [recEq, stream, deps] using marked)
+      (fun _ _ _ cell => terms ▸ cell)
+      (fun h d0 hdecl =>
+        let hrow0 : g.rows h = some d0 := Result.ok_injective ((inputRows.map h).symm.trans hdecl)
+        ⟨d0, (table.map h).trans (congrArg Result.ok (keep h d0 hrow0))⟩)
+      (fun _ _ _ hvis => hv.symm ▸ hvis)
   have caches := install_context_frame_of_routes inputRows inputKeys hc.cached route nameMapTotal call
-  refine ⟨caches, ?_, ?_, ?_, ?_, ?_, lits, spOK, ?_, ⟨recEq.trans hc.constant.1, written⟩⟩
+  refine ⟨caches, ?_, ?_, ?_, ?_, ?_, lits, spOK, natVis, ?_, ⟨recEq.trans hc.constant.1, written⟩⟩
   · rw [show s'.package_verdicts = s.package_verdicts by rw [record]]
     exact transportHolder hc.packageHolder
   · rw [show s'.base_verdicts = s.base_verdicts by rw [record]]
@@ -1526,7 +1564,7 @@ private theorem install_caches_jobs_frame_open_of_routes {s s' : parse.Input} {g
     rw [terms, names]
     exact hc.poolPhys store mem
   · refine ⟨⟨?_, recEq.trans hc.constant.1,
-      hc.entry.1.2.2.grow inputStore grow.2.2.1 declaredKeep recEq stream deps⟩, ?_⟩
+      hc.entry.1.2.2.grow grow.2.2.1 declaredKeep recEq stream deps⟩, ?_⟩
     · have hIngest := hc.entry.1.1
       unfold IngestTablesOK at hIngest ⊢
       have nameOK : NameOK s'.env = NameOK s.env := by funext n; unfold NameOK; rw [keys]
@@ -1549,23 +1587,36 @@ private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhos
     RepCachesOpen { s' with jobs := jobs' } { g with rows := Function.update g.rows d.name (some d) } := by
   have localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash s.views.local = Result.ok 0#usize := views.localMap.1
-  exact install_caches_jobs_frame_open_of_routes phys.core.envRows phys.core.keys.tables phys.core.terms.store
+  exact install_caches_jobs_frame_open_of_routes phys.core.envRows phys.core.keys.tables
     (SpellingRouteTotal.idle views.current localLen)
     (NameMapTotal.of_unpacked phys.core.unpacked.2.2.2.2.2.2.2.2.2.2.2.1)
     hc out.live grow call jobs' covered
 
+/-- Inserting a row and appending jobs covered by existing or captured contexts preserves caches. -/
+theorem insert_decl_caches_jobs_of_routes {s s' : parse.Input} {g : RepGhost} {d : env.Decl}
+    (inputRows : EnvRows s.env g.rows) (inputKeys : NameTablesOK s.env)
+    (route : SpellingRouteTotal s) (nameMapTotal : NameMapTotal s.env) (hc : RepCaches s g)
+    (live : EnvOK s'.t s'.env synthetic.Context.LIVE (Function.update g.rows d.name (some d)))
+    (grow : ArenasExtend s s')
+    (call : parse.Input.insert_decl s d = .ok (.Ok (), s'))
+    (jobs' : alloc.vec.Vec parse.Job)
+    (covered : ∀ job ∈ jobs'.val, job ∈ s.jobs.val ∨ job.context = s.context)
+    (closed : DeclsClosed s'.t s'.env) :
+    RepCaches { s' with jobs := jobs' } { g with rows := Function.update g.rows d.name (some d) } :=
+  (install_caches_jobs_frame_open_of_routes inputRows inputKeys route nameMapTotal
+    hc.toOpen live grow call jobs' covered).toRepCaches closed
+
 /-- Inserting a row preserves the caches using the actual name and spelling routes. -/
 theorem insert_decl_caches_of_routes {s s' : parse.Input} {g : RepGhost} {d : env.Decl}
     (inputRows : EnvRows s.env g.rows) (inputKeys : NameTablesOK s.env)
-    (inputStore : StoreOK s.t.u.levels s.t.scope)
     (route : SpellingRouteTotal s) (nameMapTotal : NameMapTotal s.env) (hc : RepCaches s g)
     (live : EnvOK s'.t s'.env synthetic.Context.LIVE (Function.update g.rows d.name (some d)))
     (grow : ArenasExtend s s')
     (call : parse.Input.insert_decl s d = .ok (.Ok (), s')) (closed : DeclsClosed s'.t s'.env) :
     RepCaches s' { g with rows := Function.update g.rows d.name (some d) } := by
   have kept : s'.jobs = s.jobs := congrArg (·.jobs) (insert_decl_frame call).1
-  exact (install_caches_jobs_frame_open_of_routes inputRows inputKeys inputStore route nameMapTotal
-    hc.toOpen live grow call s'.jobs (fun _ mem => .inl (kept ▸ mem))).toRepCaches closed
+  exact insert_decl_caches_jobs_of_routes inputRows inputKeys route nameMapTotal
+    hc live grow call s'.jobs (fun _ mem => .inl (kept ▸ mem)) closed
 
 private theorem install_caches_jobs_frame {s s' : parse.Input} {g : RepGhost} {marks : Nat} {d : env.Decl}
     (phys : RepPhys s g.rows) (views : ViewsIdle s marks) (hc : RepCaches s g)
@@ -1868,152 +1919,6 @@ abbrev ImmediateInstallPass {s s' : parse.Input} {k : Model.K} {g : RepGhost} {c
     parse.Input.insert_decl { a with t := t } row = .ok (.Ok (), out) ∧
     s' = { out with count := s'.count }
 
-set_option maxHeartbeats 1500000 in
-private theorem install_immediate_pass {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {d : env.Decl} {val : Option U32} {isThm : Bool}
-    (hrep : Rep s k g ctr) (flagged : d.unsafe_ = true ∨ d.«partial» = true)
-    (identity : d.identity = none) (ordinary : plainKind d.kind)
-    (opaqueValue : d.kind = .Opaque → ∃ v, val = some v)
-    (call : parse.Input.install s d val isThm false = .ok (.Ok (), s')) :
-    ImmediateInstallPass (s := s) (s' := s') (k := k) (g := g) (ctr := ctr) d val isThm := by
-  unfold ImmediateInstallPass
-  let Good (x : parse.Input) := ArenasExtend s x ∧ Rep x k g ctr ∧ x.t = s.t ∧ x.env = s.env ∧ x.views = s.views
-  have here : Good s := ⟨ArenasExtend.refl s, hrep, rfl, rfl, rfl⟩
-  have walk {a b : parse.Input} {e : U32} {params : Slice U32} {scope : Slice (U32 × Usize)}
-      {rejects : Bool} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-      (call : parse.Input.check_uninterpreted_expr a e params scope rejects = .ok (r, b)) :
-      Good a → Good b := by
-    intro h
-    have step := check_uninterpreted_expr_repStep h.2.1.2.2.1.core.keys.tables call
-    exact ⟨h.1.trans (ArenasExtend.of_repFields step.fields), h.2.1.of_repStep step,
-      step.fields.t.trans h.2.2.1, step.fields.env.trans h.2.2.2.1, step.fields.views.trans h.2.2.2.2⟩
-  have uninterpRoot {a b : parse.Input} {e : U32} {params : Slice U32} {scope : Slice (U32 × Usize)}
-      {rejects : Bool} (ha : Good a)
-      (hscope : ∀ p ∈ scope.val, p.1 = d.name)
-      (call : parse.Input.check_uninterpreted_expr a e params scope rejects = .ok (.Ok (), b)) :
-      RootOK s d.name e := by
-    have hnt := ha.2.1.2.2.1.core.keys.tables
-    have hwf := ha.2.1.2.2.1.core.terms.store.terms.store
-    have hlit := ha.2.1.2.2.2.2.2.1.literals.cached
-    obtain ⟨_, _, hreach, hlits⟩ := uninterp_ok hnt hwf hlit call
-    have ht := ha.2.2.1
-    have he := ha.2.2.2.1
-    have hv := ha.2.2.2.2
-    refine ⟨fun n hr => ?_, fun nm hl => he ▸ hlits nm (ht.symm ▸ hl)⟩
-    rcases hreach n (ht.symm ▸ hr) with hd | ⟨p, hp, hpn⟩
-    · exact .inl ((declared_congr (inp := s) (inp' := a) hv he).mp hd)
-    · exact .inr (hpn.symm.trans (hscope p hp))
-  have flag : (if d.unsafe_ = true then .ok true else .ok d.«partial» : Result Bool) = .ok true := by
-    rcases flagged with h | h <;> simp [h]
-  unfold parse.Input.install at call
-  rw [flag] at call
-  simp only [lift, bind_ok, ↓reduceIte, Bool.false_eq_true] at call
-  peel call as ⟨reject, hreject⟩
-  cases reject
-  case Err => cases (Prod.mk.inj (Result.ok_injective call)).1
-  peel call as ⟨nested, hnested⟩
-  cases nested
-  case true =>
-    simp only [↓reduceIte] at call
-    unwind call
-    cases (Prod.mk.inj (Result.ok_injective call)).1
-  simp only [Bool.false_eq_true, ↓reduceIte] at call
-  peel call as ⟨taken, htaken⟩
-  cases taken
-  case true =>
-    simp only [↓reduceIte] at call
-    unwind call
-    cases (Prod.mk.inj (Result.ok_injective call)).1
-  simp only [Bool.false_eq_true, ↓reduceIte] at call
-  peel call as ⟨closed, hclosed⟩
-  cases closed
-  case Err => cases (Prod.mk.inj (Result.ok_injective call)).1
-  rename_i unit
-  cases unit
-  cases value : val
-  all_goals try simp only [value, bind_ok, ↓reduceIte] at call
-  case' some v =>
-    peel call as ⟨valueVerdict, valueRun⟩
-    cases valueVerdict
-    case Err =>
-      simp only [bind_ok] at call
-      cases (Prod.mk.inj (Result.ok_injective call)).1
-    rename_i unit
-    cases unit
-  all_goals
-    peel call as ⟨tyOut, tyRun⟩
-    obtain ⟨tyVerdict, afterTy⟩ := tyOut
-    have goodTy := walk tyRun here
-    peel call as ⟨mapped, _mappedRun⟩
-    cases mapped
-    case Err =>
-      simp only [bind_ok] at call
-      cases (Prod.mk.inj (Result.ok_injective call)).1
-    have tyOk : tyVerdict = .Ok () := map_err_ok_inv _mappedRun
-    have tyRoot : RootOK s d.name d.ty :=
-      uninterpRoot here (by intro p hp; simp [Std.Array.to_slice, Std.Array.empty] at hp) (tyOk ▸ tyRun)
-    cases kd : d.kind <;> simp only [kd, plainKind] at ordinary
-    all_goals try exact ordinary.elim
-  all_goals
-    try
-      guard_hyp kd : d.kind = .Opaque
-      guard_hyp value : val = none
-      obtain ⟨_, contra⟩ := opaqueValue kd
-      rw [value] at contra
-      cases contra
-  all_goals
-    simp only [kd, identity, core.option.Option.is_none, core.option.Option.expect,
-      Option.isNone, ofOption, lift, bind_ok, ↓reduceIte, Bool.false_eq_true] at call
-  all_goals
-    repeat' first
-    | dsimp only at call
-    | simp only [core.option.Option.is_none, core.option.Option.expect, Option.isNone, ofOption,
-        lift, bind_ok, Aeneas.Std.bind_assoc, bind_assoc_eq, Std.uncurry_apply_pair,
-        ↓reduceIte, Bool.false_eq_true] at call
-  all_goals
-    first
-    | guard_hyp value : val = none
-    | peel call as ⟨bodyOut, bodyRun⟩
-      obtain ⟨bodyVerdict, afterBody⟩ := bodyOut
-      have goodBody := walk bodyRun goodTy
-      peel call as ⟨mappedBody, _mappedBodyRun⟩
-      cases mappedBody
-      case Err =>
-        simp only [bind_ok] at call
-        cases (Prod.mk.inj (Result.ok_injective call)).1
-      have bodyOk : bodyVerdict = .Ok () := map_err_ok_inv _mappedBodyRun
-      have bodyRoot : RootOK s d.name v :=
-        uninterpRoot goodTy (by intro p hp; simp [Std.Array.to_slice, Std.Array.empty] at hp; try rw [hp]) (bodyOk ▸ bodyRun)
-  all_goals
-    repeat' first
-    | dsimp only at call
-    | simp only [core.option.Option.is_none, core.option.Option.expect, Option.isNone, ofOption,
-        lift, bind_ok, Aeneas.Std.bind_assoc, bind_assoc_eq, Std.uncurry_apply_pair,
-        ↓reduceIte, Bool.false_eq_true] at call
-    peel call as ⟨ctx, _ctxRun⟩
-    peel call as ⟨validated, validRun⟩
-    obtain ⟨vr, ts⟩ := validated
-    cases vr
-    case Err => cases (Prod.mk.inj (Result.ok_injective call)).1
-    case' Ok u => cases u
-    peel call as ⟨inserted, insRun⟩
-    obtain ⟨ir, out⟩ := inserted
-    cases ir
-    case Err => cases (Prod.mk.inj (Result.ok_injective call)).1
-    case' Ok u => cases u
-    have result := (Prod.mk.inj (Result.ok_injective call)).2.symm
-    have count : s' = { out with count := s'.count } := by rw [result]
-    refine ⟨hclosed, ?_, tyRoot, ?_, ?_⟩
-    · intro v hv
-      cases hv <;> assumption
-    · intro vv hv
-      cases hv <;> assumption
-    · simp only [immediateRow, kd, identity]
-      first
-      | guard_hyp value : val = none
-        exact ⟨afterTy, ctx.deref, ts, out, goodTy.1, goodTy.2.1, goodTy.2.2.1, goodTy.2.2.2.1, goodTy.2.2.2.2, validRun, insRun, count⟩
-      | exact ⟨afterBody, ctx.deref, ts, out, goodBody.1, goodBody.2.1, goodBody.2.2.1, goodBody.2.2.2.1, goodBody.2.2.2.2, validRun, insRun, count⟩
-
 theorem insert_decl_refused {a b : parse.Input} {row : env.Decl} {err : error_ast.Error error.Diagnostic}
     (call : parse.Input.insert_decl a row = .ok (.Err err, b)) : b = a := by
   unfold parse.Input.insert_decl parse.Input.insert_decl_arc at call
@@ -2087,58 +1992,6 @@ theorem IndFailCore.insert_decl {s₀ s s' : parse.Input} {k : Model.K} {g : Rep
         (IndexExtends.of_extends grow.2.2.2.2.2) (IndexExtends.of_extends grow.2.2.2.2.1) kept
 
 
-set_option maxHeartbeats 1500000 in
-private theorem install_immediate_error {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {rawRow : env.Decl} {val : Option U32} {isThm : Bool} {err : error_ast.Error error.Diagnostic}
-    (hrep : Rep s k g ctr)
-    (flagged : rawRow.unsafe_ = true ∨ rawRow.«partial» = true)
-    (hcall : parse.Input.install s rawRow val isThm false = .ok (.Err err, s')) :
-    IndFailCore s k g ctr s' := by
-  let Good (x : parse.Input) := ArenasExtend s x ∧ Rep x k g ctr
-  have here : Good s := ⟨ArenasExtend.refl s, hrep⟩
-  have failed {x : parse.Input} (h : Good x) : IndFailCore s k g ctr x :=
-    ⟨h.2.1, h.1, g.rows, h.2.2.2.1.core, h.2.2.2.2.1.complete, h.2.2.2.2.2.1,
-      ⟨h.2.2.2.2.2.2.1.baseHolder, h.2.2.2.2.2.2.1.constant⟩⟩
-  have walk {a b : parse.Input} {e : U32} {params : Slice U32} {scope : Slice (U32 × Usize)}
-      {rejects : Bool} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-      (call : parse.Input.check_uninterpreted_expr a e params scope rejects = .ok (r, b)) :
-      Good a → Good b := by
-    intro h
-    have step := check_uninterpreted_expr_repStep h.2.2.2.1.core.keys.tables call
-    exact ⟨h.1.trans (ArenasExtend.of_repFields step.fields), h.2.of_repStep step⟩
-  have validate {a : parse.Input} {out : term.Terms} {ctx : synthetic.Context} {row : env.Decl}
-      {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-      (call : parse.validate_signature a.t a.env ctx row = .ok (r, out)) :
-      Good a → Good { a with t := out } := by
-    intro h
-    obtain ⟨grow, _, keep, _⟩ := validate_signature_rep_frame h.2 call
-    exact ⟨h.1.trans grow, keep⟩
-  have closeErr {a b : parse.Input} {row : env.Decl} {er : error_ast.Error error.Diagnostic}
-      (call : parse.Input.insert_decl a row = .ok (.Err er, b)) :
-      Good a → Good b := by
-    intro ha
-    rw [insert_decl_refused call]
-    exact ha
-  have flag : (if rawRow.unsafe_ = true then .ok true else .ok rawRow.«partial» : Result Bool) = .ok true := by
-    rcases flagged with h | h <;> simp [h]
-  unfold parse.Input.install at hcall
-  rw [flag] at hcall
-  simp only [lift, bind_ok, Bool.false_eq_true, ↓reduceIte] at hcall
-  unwind hcall
-  all_goals try
-    first
-    | (have e := (Prod.mk.inj (Result.ok_injective hcall)).1
-       change core.result.Result.Ok () = core.result.Result.Err err at e
-       cases e)
-    | (have eq := (Prod.mk.inj (Result.ok_injective hcall)).2
-       subst s'
-       apply failed
-       repeat first
-         | exact here
-         | (apply walk; assumption)
-         | (apply closeErr; assumption)
-         | (apply validate; assumption))
-
 theorem flagged_validation_name {t t' : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {d : env.Decl} (flag : d.unsafe_ = true ∨ d.«partial» = true)
     (call : builtins.validate t ev ctx d = .ok (.Ok (), t')) :
@@ -2175,7 +2028,62 @@ theorem flagged_validation_name {t t' : term.Terms} {ev : env.Environment}
         rw [cast_usize_val] at cell
         exact ⟨text, cell, quotientRun, shapeRun⟩
 
-set_option maxHeartbeats 1500000 in
+private theorem reservedShape_False :
+    builtins.reserved_shape (toStr "False") = .ok (some (0#usize, builtins.Shape.Inductive 0#usize 0#usize builtins.Ctors.None)) := by
+  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+
+private theorem reservedShape_True :
+    builtins.reserved_shape (toStr "True") = .ok (some (0#usize, builtins.Shape.Inductive 0#usize 0#usize builtins.Ctors.TrueIntro)) := by
+  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+
+private theorem reservedShape_True_intro :
+    builtins.reserved_shape (toStr "True.intro") = .ok (some (0#usize, builtins.Shape.Constructor (toStr "True") 0#usize 0#usize)) := by
+  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+
+private theorem reservedShape_Eq :
+    builtins.reserved_shape (toStr "Eq") = .ok (some (1#usize, builtins.Shape.Inductive 2#usize 1#usize builtins.Ctors.EqRefl)) := by
+  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+
+private theorem reservedShape_Eq_refl :
+    builtins.reserved_shape (toStr "Eq.refl") = .ok (some (1#usize, builtins.Shape.Constructor (toStr "Eq") 2#usize 0#usize)) := by
+  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+
+private theorem reservedShape_Bool :
+    builtins.reserved_shape (toStr "Bool") = .ok (some (0#usize, builtins.Shape.Inductive 0#usize 0#usize builtins.Ctors.Bool)) := by
+  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+
+private theorem reservedShape_Nonempty :
+    builtins.reserved_shape (toStr "Nonempty") = .ok (some (1#usize, builtins.Shape.Inductive 1#usize 0#usize builtins.Ctors.NonemptyIntro)) := by
+  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+
+private theorem reservedShape_Nonempty_intro :
+    builtins.reserved_shape (toStr "Nonempty.intro") = .ok (some (1#usize, builtins.Shape.Constructor (toStr "Nonempty") 1#usize 1#usize)) := by
+  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+
+private theorem reservedShape_Iff :
+    builtins.reserved_shape (toStr "Iff") = .ok (some (0#usize, builtins.Shape.Inductive 2#usize 0#usize builtins.Ctors.IffIntro)) := by
+  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+
+private theorem reservedShape_Iff_intro :
+    builtins.reserved_shape (toStr "Iff.intro") = .ok (some (0#usize, builtins.Shape.Constructor (toStr "Iff") 2#usize 2#usize)) := by
+  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+
+private theorem reservedShape_propext :
+    builtins.reserved_shape (toStr "propext") = .ok (some (0#usize, builtins.Shape.Axiom)) := by
+  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+
+private theorem reservedShape_Classical_choice :
+    builtins.reserved_shape (toStr "Classical.choice") = .ok (some (1#usize, builtins.Shape.Axiom)) := by
+  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+
+private theorem reservedShape_Quot_sound :
+    builtins.reserved_shape (toStr "Quot.sound") = .ok (some (1#usize, builtins.Shape.Axiom)) := by
+  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+
+private theorem reservedShape_Lean_trustCompiler :
+    builtins.reserved_shape (toStr "Lean.trustCompiler") = .ok (some (0#usize, builtins.Shape.Axiom)) := by
+  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+
 theorem fixed_reserved_name {nm : Model.Name} (member : Model.isReservedName nm = true) :
     ∃ text : Str, PlainName nm ∧ nm ≠ .anonymous ∧ bv text = joinBytes nm ∧
       (builtins.quotient_name text = .ok true ∨ ∃ p, builtins.reserved_shape text = .ok (some p)) := by
@@ -2196,92 +2104,54 @@ theorem fixed_reserved_name {nm : Model.Name} (member : Model.isReservedName nm 
   rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · apply named "Quot" (by decide) (by decide) (by decide) (by decide)
     left
-    simp [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    simp [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq]
   · apply named "Quot.mk" (by decide) (by decide) (by decide) (by decide)
     left
-    simp [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    simp [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq]
   · apply named "Quot.lift" (by decide) (by decide) (by decide) (by decide)
     left
-    simp [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    simp [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq]
   · apply named "Quot.ind" (by decide) (by decide) (by decide) (by decide)
     left
-    simp [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    simp [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq]
   · apply named "False" (by decide) (by decide) (by decide) (by decide)
-    right
-    simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
-      Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    exact .inr ⟨_, reservedShape_False⟩
   · apply named "True" (by decide) (by decide) (by decide) (by decide)
-    right
-    simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
-      Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    exact .inr ⟨_, reservedShape_True⟩
   · apply named "True.intro" (by decide) (by decide) (by decide) (by decide)
-    right
-    simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
-      Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    exact .inr ⟨_, reservedShape_True_intro⟩
   · apply named "Eq" (by decide) (by decide) (by decide) (by decide)
-    right
-    simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
-      Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    exact .inr ⟨_, reservedShape_Eq⟩
   · apply named "Eq.refl" (by decide) (by decide) (by decide) (by decide)
-    right
-    simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
-      Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    exact .inr ⟨_, reservedShape_Eq_refl⟩
   · apply named "Nat" (by decide) (by decide) (by decide) (by decide)
-    right
-    simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
-      Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    exact .inr ⟨_, reserved_shape_nat⟩
   · apply named "Nat.zero" (by decide) (by decide) (by decide) (by decide)
-    right
-    simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
-      Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    exact .inr ⟨_, reserved_shape_natZero⟩
   · apply named "Nat.succ" (by decide) (by decide) (by decide) (by decide)
-    right
-    simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
-      Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    exact .inr ⟨_, reserved_shape_natSucc⟩
   · apply named "Bool" (by decide) (by decide) (by decide) (by decide)
-    right
-    simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
-      Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    exact .inr ⟨_, reservedShape_Bool⟩
   · apply named "Bool.false" (by decide) (by decide) (by decide) (by decide)
-    right
-    simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
-      Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    exact .inr ⟨_, reserved_shape_boolFalse⟩
   · apply named "Bool.true" (by decide) (by decide) (by decide) (by decide)
-    right
-    simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
-      Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    exact .inr ⟨_, reserved_shape_boolTrue⟩
   · apply named "Nonempty" (by decide) (by decide) (by decide) (by decide)
-    right
-    simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
-      Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    exact .inr ⟨_, reservedShape_Nonempty⟩
   · apply named "Nonempty.intro" (by decide) (by decide) (by decide) (by decide)
-    right
-    simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
-      Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    exact .inr ⟨_, reservedShape_Nonempty_intro⟩
   · apply named "Iff" (by decide) (by decide) (by decide) (by decide)
-    right
-    simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
-      Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    exact .inr ⟨_, reservedShape_Iff⟩
   · apply named "Iff.intro" (by decide) (by decide) (by decide) (by decide)
-    right
-    simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
-      Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    exact .inr ⟨_, reservedShape_Iff_intro⟩
   · apply named "propext" (by decide) (by decide) (by decide) (by decide)
-    right
-    simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
-      Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    exact .inr ⟨_, reservedShape_propext⟩
   · apply named "Classical.choice" (by decide) (by decide) (by decide) (by decide)
-    right
-    simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
-      Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    exact .inr ⟨_, reservedShape_Classical_choice⟩
   · apply named "Quot.sound" (by decide) (by decide) (by decide) (by decide)
-    right
-    simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
-      Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    exact .inr ⟨_, reservedShape_Quot_sound⟩
   · apply named "Lean.trustCompiler" (by decide) (by decide) (by decide) (by decide)
-    right
-    simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
-      Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    exact .inr ⟨_, reservedShape_Lean_trustCompiler⟩
 
 theorem flagged_model_reserved {t t' : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {d : env.Decl} {before : List Model.Row} {row : Model.Row}
@@ -2324,7 +2194,7 @@ private theorem install_checked_row {s s' : parse.Input} {k : Model.K} {g : RepG
       { g with rows := Function.update g.rows d.name (some d) } ctr := by
   obtain ⟨failed, ready, oldPhys, oldRows, marks, caches, jobs⟩ := hrep
   obtain ⟨newPhys, grow, fresh⟩ :=
-    install_phys_frame oldPhys caches.constant.2 namesOK handlesOK partialShape quotValid admissible call
+    install_phys_frame oldPhys namesOK handlesOK partialShape quotValid admissible call
   obtain ⟨record, _⟩ := insert_decl_frame call
   have failed' : s'.transaction_failed = false := by rw [record]; exact failed
   exact ⟨grow, failed', ready, newPhys,
@@ -2350,7 +2220,7 @@ private theorem install_checked_single {s s' : parse.Input} {k : Model.K} {g : R
   have noBlock : ¬ (isInductiveKind d.kind ∨ isConstructorKind d.kind) := by
     cases kind : d.kind <;> simp only [kind, plainKind, isInductiveKind, isConstructorKind, or_false,
       not_false_eq_true] at ordinary ⊢
-    all_goals exact ordinary.elim
+
   exact install_checked_row hrep call namesOK handlesOK (fun _ => ordinary) (fun q eq => by rw [eq] at ordinary; exact ordinary.elim)
     noBlock admissible
     denotes one done identity strSafe hdc'
@@ -2408,7 +2278,7 @@ theorem immediate_install_model {s : parse.Input} {raw : env.Decl} {value : Opti
         rfl
       · intro contradiction; rw [kind] at contradiction; cases contradiction
       · intro before fresh reserved
-        change Model.RowsOf before _ (List.singleton row)
+
         first
         | have up : raw.unsafe_ = true := u
           have pp : raw.«partial» = false := p
@@ -2509,7 +2379,7 @@ theorem fingerprint_of_rep {a b : parse.Input} {k : Model.K} {g : RepGhost} {ctr
       marks.depUndo, marks.outermost, marks.depUndoDesc, marks.outermostUndo, marks.constant, marks.model⟩
   · refine ⟨caches.cached, caches.packageHolder, caches.baseHolder, ?_, caches.poolPhys,
       caches.entry, ⟨caches.literals.cached, caches.literals.memo⟩, caches.stringPackageSafe,
-      caches.declsClosed, hfp, caches.constant⟩
+      caches.natLitVisible, caches.declsClosed, hfp, caches.constant⟩
     intro store mem
     rcases caches.pool store mem with fresh | ⟨tag, gen, hlive, bounded, hold, names, atReader⟩
     · exact .inl fresh
@@ -2563,29 +2433,261 @@ abbrev DeferredInstallPass {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ct
     s'.jobs.val = out.jobs.val ++ [⟨alloc.sync.Arc.new { rawRow with identity := o }, val, isThm, lim, a.context⟩] ∧
     s' = { out with count := s'.count, jobs := s'.jobs }
 
-set_option maxHeartbeats 3000000 in
-private theorem install_deferred_pass {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {rawRow : env.Decl} {val : Option U32} {isThm fp : Bool}
-    (hrep : Rep s k g ctr)
-    (safe : rawRow.unsafe_ = false ∧ rawRow.«partial» = false)
-    (ordinary : plainKind rawRow.kind) (identity : rawRow.identity = none)
-    (opaqueValue : rawRow.kind = .Opaque → ∃ v, val = some v)
-    (hty : ∃ ty, DenotesTerm s rawRow.ty ty)
-    (hval : ∀ v, val = some v → ∃ term, DenotesTerm s v term)
-    (hcall : parse.Input.install s rawRow val isThm fp = .ok (.Ok (), s')) :
-    DeferredInstallPass (s := s) (s' := s') (k := k) (g := g) (ctr := ctr) rawRow val isThm fp := by
-  unfold DeferredInstallPass
-  let Good (x : parse.Input) := ArenasExtend s x ∧ Rep x k g ctr ∧ x.t = s.t ∧ x.env = s.env ∧ x.views = s.views
+private abbrev InstallExit := core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input
+
+/-- The declaration kind and recursion flag used by value installation. -/
+def installValueKind (row : env.Decl) : Result (env.Kind × Bool) :=
+  match row.kind with
+  | .Axiom => .ok (.Axiom, false)
+  | .Definition _ _ => .ok (row.kind, true)
+  | .Opaque => .ok (.Opaque, false)
+  | _ => .ok (row.kind, false)
+
+private noncomputable def installFlaggedChecks (s : parse.Input) (d : env.Decl) (val : Option U32) :
+    Result ((parse.Input × env.Kind × Option U32) ⊕ InstallExit) := do
+  let (r, a) ← s.check_uninterpreted_expr d.ty d.params.deref
+    (Std.Array.empty (U32 × Usize)).to_slice (!d.unsafe_)
+  let ty ← core.result.Result.map_err
+    parse.Input.install.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic r (a, d.name, d.ty)
+  match ty with
+  | .Ok _ =>
+    match val with
+    | none => Result.ok (.inl (a, d.kind, none))
+    | some v =>
+      let (kind, recursive) ← installValueKind d
+      let scope ← if recursive then Result.ok (Array.make 1#usize ([(d.name, d.params.len)])).to_slice
+        else Result.ok (Std.Array.empty (U32 × Usize)).to_slice
+      let (rv, b) ← a.check_uninterpreted_expr v d.params.deref scope (!d.unsafe_)
+      let body ← core.result.Result.map_err
+        parse.Input.install.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic rv (b, d.name, v)
+      match body with
+      | .Ok _ => Result.ok (.inl (b, kind, val))
+      | .Err _ => Result.ok (.inr (body, b))
+  | .Err _ => Result.ok (.inr (ty, a))
+
+private noncomputable def installSafeChecks (s : parse.Input) (d : env.Decl) (val : Option U32) :
+    Result ((parse.Input × env.Kind × Option U32) ⊕ InstallExit) := do
+  let (r, a) ← s.check_dependencies d.ty
+  match r with
+  | .Ok _ =>
+    let (rt, b) ← a.check_universe_scope d.ty d.params.deref d.name
+    match rt with
+    | .Ok _ =>
+      match val with
+      | none => Result.ok (.inl (b, d.kind, none))
+      | some v =>
+        let (rv, c) ← b.check_dependencies v
+        match rv with
+        | .Ok _ =>
+          let (kind, recursive) ← installValueKind d
+          if recursive then
+            let (rs, e) ← c.check_universe_scope v d.params.deref d.name
+            match rs with
+            | .Ok _ => Result.ok (.inl (e, kind, val))
+            | .Err _ => Result.ok (.inr (rs, e))
+          else Result.ok (.inl (c, kind, val))
+        | .Err _ => Result.ok (.inr (rv, c))
+    | .Err _ => Result.ok (.inr (rt, b))
+  | .Err _ => Result.ok (.inr (r, a))
+
+private noncomputable def installRowIdentity (s : parse.Input) (d : env.Decl) (opaqueRow : Bool)
+    (val : Option U32) (isThm fp : Bool) :
+    Result ((parse.Input × Option (alloc.sync.Arc env.Identity)) ⊕ InstallExit) := do
+  if opaqueRow then
+    if core.option.Option.is_none d.identity then
+      let v ← core.option.Option.expect val (toStr "opaque body")
+      let picked : (parse.Input × env.Identity) ⊕ InstallExit ←
+        if fp then do
+          let (r, a) ← declaration.identical.fingerprint_of s v
+          match r with
+          | .Ok key => Result.ok (.inl (a, .Theorem key))
+          | .Err err => Result.ok (.inr (.Err err, a))
+        else Result.ok (.inl (s, .Body v isThm))
+      match picked with
+      | .inl p =>
+        let (a, i) := p
+        Result.ok (.inl (a, some (alloc.sync.Arc.new i)))
+      | .inr p => Result.ok (.inr p)
+    else Result.ok (.inl (s, d.identity))
+  else Result.ok (.inl (s, d.identity))
+
+private noncomputable def installValidatedRow (s : parse.Input) (row : env.Decl) (val : Option U32)
+    (isThm flagged : Bool) : Result InstallExit := do
+  let context ← parse.views.Input.context s
+  let (r, t) ← parse.validate_signature s.t s.env context.deref row
+  match r with
+  | .Ok _ =>
+    if flagged then
+      let (ir, out) ← parse.Input.insert_decl { s with t } row
+      match ir with
+      | .Ok _ => Result.ok (.Ok (), { out with count := Usize.wrapping_add out.count 1#usize })
+      | .Err _ => Result.ok (ir, out)
+    else
+      let decl := alloc.sync.Arc.new row
+      let (ir, out) ← parse.Input.insert_decl_arc { s with t } (alloc.sync.Arc.clone decl)
+      match ir with
+      | .Ok _ =>
+        let lim ← limits.Limits.declaring
+        let jobs ← alloc.vec.Vec.push out.jobs (⟨decl, val, isThm, lim, context⟩ : parse.Job)
+        Result.ok (.Ok (), { out with count := Usize.wrapping_add out.count 1#usize, jobs })
+      | .Err _ => Result.ok (ir, out)
+  | .Err _ => Result.ok (r, { s with t })
+
+private noncomputable def installPicked (a : parse.Input) (d : env.Decl) (kind : env.Kind)
+    (value : Option U32) (isThm fp flagged : Bool) : Result InstallExit := do
+  let opaqueRow ← match kind with
+    | .Opaque => Result.ok true
+    | _ => Result.ok false
+  let picked ← installRowIdentity a d opaqueRow value isThm fp
+  match picked with
+  | .inl p =>
+    let (b, ident) := p
+    installValidatedRow b { d with kind, identity := ident } value isThm flagged
+  | .inr p => Result.ok p
+
+private noncomputable def installAfterClosed (s : parse.Input) (d : env.Decl) (val : Option U32)
+    (isThm fp flagged : Bool) : Result InstallExit := do
+  let checked ← if flagged then installFlaggedChecks s d val else installSafeChecks s d val
+  match checked with
+  | .inl t =>
+    let (a, kind, value) := t
+    installPicked a d kind value isThm fp flagged
+  | .inr p => Result.ok p
+
+private theorem install_after_closed {s out : parse.Input} {d : env.Decl} {val : Option U32}
+    {isThm fp flagged : Bool} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (flag : (if d.unsafe_ = true then .ok true else .ok d.«partial» : Result Bool) = .ok flagged)
+    (run : s.install d val isThm fp = .ok (r, out)) :
+    (out = s ∧ ∃ err, r = .Err err) ∨
+    (s.check_closed d.name d.ty = .ok (.Ok ()) ∧
+     (∀ v, val = some v → s.check_closed d.name v = .ok (.Ok ())) ∧
+     installAfterClosed s d val isThm fp flagged = .ok (r, out)) := by
+  unfold parse.Input.install at run
+  rw [flag] at run
+  simp only [lift, bind_ok] at run
+  peel run as ⟨reject, _rejectRun⟩
+  cases reject
+  case Err => obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run); exact .inl ⟨rfl, _, rfl⟩
+  peel run as ⟨nested, _nestedRun⟩
+  cases nested
+  case true =>
+    simp only [↓reduceIte] at run
+    unwind run
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact .inl ⟨rfl, _, rfl⟩
+  simp only [Bool.false_eq_true, ↓reduceIte] at run
+  peel run as ⟨taken, _takenRun⟩
+  cases taken
+  case true =>
+    simp only [↓reduceIte] at run
+    unwind run
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact .inl ⟨rfl, _, rfl⟩
+  simp only [Bool.false_eq_true, ↓reduceIte] at run
+  peel run as ⟨closed, hclosed⟩
+  cases closed
+  case Err => obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run); exact .inl ⟨rfl, _, rfl⟩
+  cases val with
+  | none =>
+    simp only [bind_ok] at run
+    exact .inr ⟨hclosed, by simp, run⟩
+  | some v =>
+    peel run as ⟨verdict, checked⟩
+    cases verdict <;> simp only [bind_ok] at run
+    case Err => obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run); exact .inl ⟨rfl, _, rfl⟩
+    exact .inr ⟨hclosed, by intro x hx; cases hx; exact checked, run⟩
+
+private abbrev InstallState (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (a : parse.Input) :=
+  ArenasExtend s a ∧ Rep a k g ctr ∧ a.t = s.t ∧ a.env = s.env ∧ a.views = s.views
+
+private theorem installFailed {s a : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (grow : ArenasExtend s a) (rep : Rep a k g ctr) : IndFailCore s k g ctr a :=
+  ⟨rep.1, grow, g.rows, rep.2.2.1.core, rep.2.2.2.1.complete, rep.2.2.2.2.1,
+    ⟨rep.2.2.2.2.2.1.baseHolder, rep.2.2.2.2.2.1.constant⟩⟩
+
+private theorem install_kind (d : env.Decl) : ∃ recFlag, installValueKind d = .ok (d.kind, recFlag) := by
+  unfold installValueKind
+  cases d.kind <;> exact ⟨_, rfl⟩
+
+private theorem flagged_checks {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {d : env.Decl} {val : Option U32} {checked}
+    (hrep : Rep s k g ctr) (run : installFlaggedChecks s d val = .ok checked) :
+    (∃ err a, checked = .inr (.Err err, a) ∧ IndFailCore s k g ctr a) ∨
+    ∃ a, checked = .inl (a, d.kind, val) ∧ InstallState s k g ctr a ∧ RootOK s d.name d.ty ∧
+      ∀ v, val = some v → RootOK s d.name v := by
+  let Good := InstallState s k g ctr
   have here : Good s := ⟨ArenasExtend.refl s, hrep, rfl, rfl, rfl⟩
-  have fingerprint {a b : parse.Input} {e : U32} {r : core.result.Result U128 (error_ast.Error error.Diagnostic)}
-      (call : declaration.identical.fingerprint_of a e = .ok (r, b)) :
+  have walk {a b : parse.Input} {e : U32} {params : Slice U32} {scope : Slice (U32 × Usize)}
+      {rejects : Bool} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+      (call : parse.Input.check_uninterpreted_expr a e params scope rejects = .ok (r, b)) :
       Good a → Good b := by
     intro h
-    have eq := (fingerprint_of_valid call).1
-    have grow : ArenasExtend a b := by rw [eq]; exact ArenasExtend.refl a
-    exact ⟨h.1.trans grow, fingerprint_of_rep call h.2.1,
-      (by rw [eq] : b.t = a.t).trans h.2.2.1, (by rw [eq] : b.env = a.env).trans h.2.2.2.1,
-      (by rw [eq] : b.views = a.views).trans h.2.2.2.2⟩
+    have step := check_uninterpreted_expr_repStep h.2.1.2.2.1.core.keys.tables call
+    exact ⟨h.1.trans (ArenasExtend.of_repFields step.fields), h.2.1.of_repStep step,
+      step.fields.t.trans h.2.2.1, step.fields.env.trans h.2.2.2.1, step.fields.views.trans h.2.2.2.2⟩
+  have uninterpRoot {a b : parse.Input} {e : U32} {params : Slice U32} {scope : Slice (U32 × Usize)}
+      {rejects : Bool} (ha : Good a)
+      (hscope : ∀ p ∈ scope.val, p.1 = d.name)
+      (call : parse.Input.check_uninterpreted_expr a e params scope rejects = .ok (.Ok (), b)) :
+      RootOK s d.name e := by
+    have hnt := ha.2.1.2.2.1.core.keys.tables
+    have hlit := ha.2.1.2.2.2.2.2.1.literals.cached
+    obtain ⟨_, _, hreach, hlits⟩ := uninterp_ok hnt hlit call
+    have ht := ha.2.2.1
+    have he := ha.2.2.2.1
+    have hv := ha.2.2.2.2
+    refine ⟨fun n hr => ?_, fun nm hl => he ▸ hlits nm (ht.symm ▸ hl)⟩
+    rcases hreach n (ht.symm ▸ hr) with hd | ⟨p, hp, hpn⟩
+    · exact .inl ((declared_congr (inp := s) (inp' := a) hv he).mp hd)
+    · exact .inr (hpn.symm.trans (hscope p hp))
+  unfold installFlaggedChecks at run
+  obtain ⟨⟨ty, a⟩, tyRun, run⟩ := bind_eq_ok run
+  obtain ⟨mapped, mappedRun, run⟩ := bind_eq_ok run
+  have ha := walk tyRun here
+  cases mapped with
+  | Err err => exact .inl ⟨err, a, (Result.ok_injective run).symm, installFailed ha.1 ha.2.1⟩
+  | Ok u =>
+    cases u
+    have tyOk : ty = .Ok () := map_err_ok_inv mappedRun
+    have tyRoot := uninterpRoot here (by intro p hp; simp [Std.Array.to_slice, Std.Array.empty] at hp) (tyOk ▸ tyRun)
+    cases val with
+    | none => exact .inr ⟨a, (Result.ok_injective run).symm, ha, tyRoot, by simp⟩
+    | some v =>
+      obtain ⟨recFlag, kind⟩ := install_kind d
+      simp only [kind, bind_ok, Aeneas.Std.uncurry_apply_pair] at run
+      obtain ⟨scope, picked, run⟩ := bind_eq_ok run
+      obtain ⟨⟨rv, b⟩, bodyRun, run⟩ := bind_eq_ok run
+      obtain ⟨verdict, mappedBody, run⟩ := bind_eq_ok run
+      have hb := walk bodyRun ha
+      cases verdict with
+      | Err err => exact .inl ⟨err, b, (Result.ok_injective run).symm, installFailed hb.1 hb.2.1⟩
+      | Ok u =>
+        cases u
+        have bodyOk : rv = .Ok () := map_err_ok_inv mappedBody
+        have scopeFact : ∀ p ∈ scope.val, p.1 = d.name := by
+          split at picked <;> obtain rfl := Result.ok_injective picked <;>
+            simp [Std.Array.to_slice, Std.Array.empty, Array.make]
+        refine .inr ⟨b, (Result.ok_injective run).symm, hb, tyRoot, ?_⟩
+        intro x hx
+        cases hx
+        exact uninterpRoot ha scopeFact (bodyOk ▸ bodyRun)
+
+private def installMentions (s : parse.Input) (k : Model.K) (root : U32) :=
+  ∀ tm, DenotesTerm s root tm →
+    (∀ nm ∈ tm.mentions, ∃ row ∈ Model.allRows k.entries, row.name = nm) ∧
+    (Model.TermHasStrTree tm → StringPackageAdmitted s)
+
+private theorem safe_checks {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {rawRow : env.Decl} {val : Option U32} {checked}
+    (hrep : Rep s k g ctr) (hty : ∃ ty, DenotesTerm s rawRow.ty ty)
+    (hval : ∀ v, val = some v → ∃ term, DenotesTerm s v term)
+    (run : installSafeChecks s rawRow val = .ok checked) :
+    (∃ err a, checked = .inr (.Err err, a) ∧ IndFailCore s k g ctr a) ∨
+    ∃ a, checked = .inl (a, rawRow.kind, val) ∧ InstallState s k g ctr a ∧
+      (installMentions s k rawRow.ty ∧ RootOK s rawRow.name rawRow.ty) ∧
+      ∀ v, val = some v → installMentions s k v ∧ RootOK s rawRow.name v := by
+  let Good := InstallState s k g ctr
+  have here : Good s := ⟨ArenasExtend.refl s, hrep, rfl, rfl, rfl⟩
   have scopeCheck {a b : parse.Input} {root nm : U32} {params : Slice U32}
       {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
       (call : parse.Input.check_universe_scope a root params nm = .ok (r, b)) :
@@ -2594,13 +2696,17 @@ private theorem install_deferred_pass {s s' : parse.Input} {k : Model.K} {g : Re
     have hs := check_universe_scope_repStep h.2.1.2.2.1.core.keys.tables call
     exact ⟨h.1.trans (ArenasExtend.of_repFields hs.fields), h.2.1.of_repStep hs,
       hs.fields.t.trans h.2.2.1, hs.fields.env.trans h.2.2.2.1, hs.fields.views.trans h.2.2.2.2⟩
-  let RefOK (root : U32) := ∀ tm, DenotesTerm s root tm →
-    (∀ nm ∈ tm.mentions, ∃ row ∈ Model.allRows k.entries, row.name = nm) ∧
-    (Model.TermHasStrTree tm → StringPackageAdmitted s)
+  have depFailed {a b : parse.Input} {root : U32} {err : error_ast.Error error.Diagnostic}
+      (call : parse.Input.check_dependencies a root = .ok (.Err err, b))
+      (operand : ∃ tm, DenotesTerm s root tm) (pre : Good a) : IndFailCore s k g ctr b := by
+    obtain ⟨tm, den⟩ := operand
+    obtain ⟨_, _, _, failure⟩ := check_dependencies_rep_frame pre.2.1 (den.mono pre.1) call
+    obtain ⟨live, grow, rest⟩ := failure err rfl
+    exact ⟨live, pre.1.trans grow, rest⟩
   have depGood {a b : parse.Input} {root : U32}
       (call : parse.Input.check_dependencies a root = .ok (.Ok (), b))
       (operand : root = rawRow.ty ∨ val = some root) (pre : Good a) :
-      Good b ∧ RefOK root ∧ RootOK s rawRow.name root := by
+      Good b ∧ installMentions s k root ∧ RootOK s rawRow.name root := by
     obtain ⟨witness, den⟩ : ∃ tm, DenotesTerm s root tm := by
       rcases operand with rfl | hv
       · exact hty
@@ -2612,7 +2718,7 @@ private theorem install_deferred_pass {s s' : parse.Input} {k : Model.K} {g : Re
     have hsp := (check_dependencies_stringPackageOK pre.2.1.2.2.2.2.2.1.constant.1
       pre.2.1.2.2.1.core.keys.tables pre.2.1.2.2.1.core.terms.store.terms.store
       pre.2.1.2.2.1.core.terms.store.cellsDecode pre.2.1.2.2.2.2.2.1.entry.1.2.2
-      pre.2.1.2.2.2.2.2.1.stringPackageSafe call).2
+      pre.2.1.2.2.2.2.2.1.stringPackageSafe pre.2.1.2.2.2.2.2.1.natLitVisible call).2.1
     have hlits := (plain_dependencies_literals pre.2.1.2.2.2.2.2.1.constant.1
       pre.2.1.2.2.1.core.keys.tables pre.2.1.2.2.1.core.terms.store.terms.store
       pre.2.1.2.2.1.core.terms.store.cellsDecode pre.2.1.2.2.2.2.2.1.entry.1.2.2 pre.2.1.2.2.2.2.2.1.literals call).2.2
@@ -2631,299 +2737,200 @@ private theorem install_deferred_pass {s s' : parse.Input} {k : Model.K} {g : Re
           obtain ⟨eStr, xStr, hnb, hcell⟩ := denotesTerm_hasStr_nodeBelow (denote.mono pre.1) hstr
           exact StringPackageAdmitted.congr (stableE.trans pre.2.2.2.1).symm
             (dep.2.2.1.trans pre.2.2.2.2).symm (hsp eStr xStr hnb hcell)⟩, rootOK⟩
-  have flag : (if rawRow.unsafe_ = true then .ok true else .ok rawRow.«partial» : Result Bool) = .ok false := by
-    rw [safe.1, safe.2, ite_eq_right Bool.false_ne_true]
-  unfold parse.Input.install at hcall
-  rw [flag] at hcall
-  simp only [lift, alloc.sync.Arc.clone, bind_ok, Bool.false_eq_true, ↓reduceIte] at hcall
-  peel hcall as ⟨reject, hreject⟩
-  cases reject
-  case Err => cases (Prod.mk.inj (Result.ok_injective hcall)).1
-  peel hcall as ⟨nested, hnested⟩
-  cases nested
-  case true =>
-    simp only [↓reduceIte] at hcall
-    unwind hcall
-    cases (Prod.mk.inj (Result.ok_injective hcall)).1
-  simp only [Bool.false_eq_true, ↓reduceIte] at hcall
-  peel hcall as ⟨taken, htaken⟩
-  cases taken
-  case true =>
-    simp only [↓reduceIte] at hcall
-    unwind hcall
-    cases (Prod.mk.inj (Result.ok_injective hcall)).1
-  simp only [Bool.false_eq_true, ↓reduceIte] at hcall
-  peel hcall as ⟨closed, hclosed⟩
-  cases closed
-  case Err => cases (Prod.mk.inj (Result.ok_injective hcall)).1
-  rename_i unit
-  cases unit
-  cases value : val
-  all_goals try simp only [value, bind_ok, ↓reduceIte] at hcall
-  case' some v =>
-    peel hcall as ⟨valueVerdict, valueRun⟩
-    cases valueVerdict
-    case Err =>
-      unwind hcall
-      cases (Prod.mk.inj (Result.ok_injective hcall)).1
-    rename_i unit
-    cases unit
-  all_goals
-    peel hcall as ⟨depOut, typeDeps⟩
-    obtain ⟨vr, afterDeps⟩ := depOut
-    cases vr
-    case Err =>
-      unwind hcall
-      cases (Prod.mk.inj (Result.ok_injective hcall)).1
-    case' Ok u => cases u
-    have typeGood := depGood typeDeps (.inl rfl) here
-    peel hcall as ⟨scopeOut, typeScope⟩
-    obtain ⟨sr, afterScope⟩ := scopeOut
-    cases sr
-    case Err =>
-      unwind hcall
-      cases (Prod.mk.inj (Result.ok_injective hcall)).1
-    case' Ok u => cases u
-    have scopeGood := scopeCheck typeScope typeGood.1
-  all_goals
-    first
-    | guard_hyp value : val = none
-    | peel hcall as ⟨depOut, bodyDeps⟩
-      obtain ⟨vr, afterBody⟩ := depOut
-      cases vr
-      case Err =>
-        unwind hcall
-        cases (Prod.mk.inj (Result.ok_injective hcall)).1
-      case' Ok u => cases u
-      have bodyGood := depGood bodyDeps (.inr value) scopeGood
-  all_goals
-    cases kd : rawRow.kind <;> simp only [kd, plainKind] at ordinary
-  all_goals
-    try
-      guard_hyp kd : rawRow.kind = .Opaque
-      guard_hyp value : val = none
-      obtain ⟨_, contra⟩ := opaqueValue kd
-      rw [value] at contra
-      cases contra
-  all_goals
-    repeat' first
-    | dsimp only at hcall
-    | simp only [kd, identity, Aeneas.Std.uncurry_apply_pair, Aeneas.Std.bind_assoc,
-        bind_assoc_eq, core.option.Option.is_none, core.option.Option.expect,
-        Option.isNone, ofOption, lift, bind_ok, ↓reduceIte, Bool.false_eq_true] at hcall
-  all_goals
-    first
-    | guard_hyp value : val = none
-    | guard_hyp kd : rawRow.kind = .Axiom
-    | guard_hyp kd : rawRow.kind = .Opaque
-    | peel hcall as ⟨scopeOut, bodyScope⟩
-      obtain ⟨sr, afterBodyScope⟩ := scopeOut
-      cases sr
-      case Err =>
-        unwind hcall
-        cases (Prod.mk.inj (Result.ok_injective hcall)).1
-      case' Ok u => cases u
-      have bodyScopeGood := scopeCheck bodyScope bodyGood.1
-  all_goals
-    repeat' first
-    | dsimp only at hcall
-    | simp only [kd, identity, Aeneas.Std.uncurry_apply_pair, Aeneas.Std.bind_assoc,
-        bind_assoc_eq, core.option.Option.is_none, core.option.Option.expect,
-        Option.isNone, ofOption, lift, bind_ok, ↓reduceIte, Bool.false_eq_true] at hcall
-  all_goals
-    first
-    | guard_hyp kd : rawRow.kind = .Opaque
-      cases used : fp
-      all_goals
-        repeat' first
-        | dsimp only at hcall
-        | simp only [used, Aeneas.Std.uncurry_apply_pair, Aeneas.Std.bind_assoc, bind_assoc_eq,
-            lift, bind_ok, ↓reduceIte, Bool.false_eq_true] at hcall
-      case' true =>
-        peel hcall as ⟨fpOut, fpRun⟩
-        obtain ⟨fv, afterFp⟩ := fpOut
-        cases fv
-        case Err =>
-          unwind hcall
-          cases (Prod.mk.inj (Result.ok_injective hcall)).1
-        case' Ok fpValue =>
-          have fpGood := fingerprint fpRun bodyGood.1
-    | skip
-  all_goals
-    repeat' first
-    | dsimp only at hcall
-    | simp only [parse.views.Input.context, alloc.sync.Arc.deref, alloc.sync.Arc.clone,
-        Aeneas.Std.uncurry_apply_pair, Aeneas.Std.bind_assoc, bind_assoc_eq, lift, bind_ok] at hcall
-    peel hcall as ⟨valOut, validated⟩
-    obtain ⟨result, terms⟩ := valOut
-    cases result
-    case Err => cases (Prod.mk.inj (Result.ok_injective hcall)).1
-    case' Ok u => cases u
-    peel hcall as ⟨insOut, inserted⟩
-    obtain ⟨result, afterInsert⟩ := insOut
-    cases result
-    case Err => cases (Prod.mk.inj (Result.ok_injective hcall)).1
-    case' Ok u => cases u
-    peel hcall as ⟨lim, _hl⟩
-    peel hcall as ⟨jobs', appended⟩
-    have result := (Prod.mk.inj (Result.ok_injective hcall)).2.symm
-    have finish : s' = { afterInsert with count := s'.count, jobs := s'.jobs } := by rw [result]
-    have jobEq : s'.jobs = jobs' := by rw [result]
-    refine ⟨hclosed, ?_, typeGood.2.1, ?_, typeGood.2.2, ?_, ?_⟩
-    · intro v hv
-      cases hv <;> assumption
-    · intro vv hv
-      cases hv <;> exact bodyGood.2.1
-    · intro vv hv
-      cases hv <;> exact bodyGood.2.2
-    · have pushed := jobEq.symm ▸ (vec_push_eq appended)
-      first
-      | guard_hyp value : val = none
-        exact ⟨afterScope, terms, afterInsert, lim, none,
-          scopeGood.1, scopeGood.2.1, scopeGood.2.2.1, scopeGood.2.2.2.1, scopeGood.2.2.2.2,
-          by simpa only [kd] using validated, by simpa only [kd] using inserted,
-          rfl, by simpa only [kd] using pushed, finish⟩
-      | guard_hyp kd : rawRow.kind = .Axiom
-        exact ⟨afterBody, terms, afterInsert, lim, none,
-          bodyGood.1.1, bodyGood.1.2.1, bodyGood.1.2.2.1, bodyGood.1.2.2.2.1, bodyGood.1.2.2.2.2,
-          by simpa only [kd] using validated, by simpa only [kd] using inserted,
-          rfl, by simpa only [kd] using pushed, finish⟩
-      | exact ⟨afterBodyScope, terms, afterInsert, lim, none,
-          bodyScopeGood.1, bodyScopeGood.2.1, bodyScopeGood.2.2.1, bodyScopeGood.2.2.2.1, bodyScopeGood.2.2.2.2,
-          by simpa only [kd] using validated, by simpa only [kd] using inserted,
-          rfl, by simpa only [kd] using pushed, finish⟩
-      | guard_hyp used : fp = false
-        exact ⟨afterBody, terms, afterInsert, lim, some (alloc.sync.Arc.new (.Body v isThm)),
-          bodyGood.1.1, bodyGood.1.2.1, bodyGood.1.2.2.1, bodyGood.1.2.2.2.1, bodyGood.1.2.2.2.2,
-          by simpa only [kd] using validated, by simpa only [kd] using inserted,
-          by simp only [used, Bool.false_eq_true, ↓reduceIte], by simpa only [kd] using pushed, finish⟩
-      | guard_hyp used : fp = true
-        exact ⟨afterFp, terms, afterInsert, lim, some (alloc.sync.Arc.new (.Theorem fpValue)),
-          fpGood.1, fpGood.2.1, fpGood.2.2.1, fpGood.2.2.2.1, fpGood.2.2.2.2,
-          by simpa only [kd] using validated, by simpa only [kd] using inserted,
-          by simp only [used, ↓reduceIte]; exact ⟨_, rfl⟩,
-          by simpa only [kd] using pushed, finish⟩
+  unfold installSafeChecks at run
+  obtain ⟨⟨r, a⟩, tyRun, run⟩ := bind_eq_ok run
+  cases r
+  case Err err => exact .inl ⟨err, a, (Result.ok_injective run).symm, depFailed tyRun hty here⟩
+  rename_i acceptedTy
+  cases acceptedTy
+  obtain ⟨ha, facts⟩ := depGood tyRun (.inl rfl) here
+  obtain ⟨⟨rt, b⟩, scopeRun, run⟩ := bind_eq_ok run
+  have hb := scopeCheck scopeRun ha
+  cases rt
+  case Err err => exact .inl ⟨err, b, (Result.ok_injective run).symm, installFailed hb.1 hb.2.1⟩
+  cases value : val with
+  | none =>
+    rw [value] at run
+    exact .inr ⟨b, (Result.ok_injective run).symm, hb, facts, by simp⟩
+  | some v =>
+    rw [value] at run
+    obtain ⟨⟨rv, c⟩, bodyRun, run⟩ := bind_eq_ok run
+    cases rv
+    case Err err => exact .inl ⟨err, c, (Result.ok_injective run).symm, depFailed bodyRun (hval v value) hb⟩
+    rename_i acceptedBody
+    cases acceptedBody
+    obtain ⟨hc, body⟩ := depGood bodyRun (.inr value) hb
+    obtain ⟨recFlag, kind⟩ := install_kind rawRow
+    simp only [kind, bind_ok, Aeneas.Std.uncurry_apply_pair] at run
+    split at run
+    · obtain ⟨⟨rs, e⟩, scopeFact, run⟩ := bind_eq_ok run
+      have he := scopeCheck scopeFact hc
+      cases rs with
+      | Err err => exact .inl ⟨err, e, (Result.ok_injective run).symm, installFailed he.1 he.2.1⟩
+      | Ok _ => exact .inr ⟨e, (Result.ok_injective run).symm, he, facts, by intro x hx; cases hx; exact body⟩
+    · exact .inr ⟨c, (Result.ok_injective run).symm, hc, facts, by intro x hx; cases hx; exact body⟩
 
-set_option maxHeartbeats 3000000 in
-private theorem install_deferred_error {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {rawRow : env.Decl} {val : Option U32} {isThm fp : Bool} {err : error_ast.Error error.Diagnostic}
-    (hrep : Rep s k g ctr)
-    (safe : rawRow.unsafe_ = false ∧ rawRow.«partial» = false)
-    (ordinary : plainKind rawRow.kind) (identity : rawRow.identity = none)
-    (opaqueValue : rawRow.kind = .Opaque → ∃ v, val = some v)
-    (hty : ∃ ty, DenotesTerm s rawRow.ty ty)
-    (hval : ∀ v, val = some v → ∃ term, DenotesTerm s v term)
-    (hcall : parse.Input.install s rawRow val isThm fp = .ok (.Err err, s')) :
-    IndFailCore s k g ctr s' := by
-  let Good (x : parse.Input) := ArenasExtend s x ∧ Rep x k g ctr
-  have here : Good s := ⟨ArenasExtend.refl s, hrep⟩
-  have failed {x : parse.Input} (h : Good x) : IndFailCore s k g ctr x :=
-    ⟨h.2.1, h.1, g.rows, h.2.2.2.1.core, h.2.2.2.2.1.complete, h.2.2.2.2.2.1,
-      ⟨h.2.2.2.2.2.2.1.baseHolder, h.2.2.2.2.2.2.1.constant⟩⟩
-  have fingerprint {a b : parse.Input} {e : U32} {r : core.result.Result U128 (error_ast.Error error.Diagnostic)}
-      (call : declaration.identical.fingerprint_of a e = .ok (r, b)) :
-      Good a → Good b := by
-    intro h
-    have eq := (fingerprint_of_valid call).1
-    have grow : ArenasExtend a b := by rw [eq]; exact ArenasExtend.refl a
-    exact ⟨h.1.trans grow, fingerprint_of_rep call h.2⟩
-  have validate {a : parse.Input} {out : term.Terms} {ctx : synthetic.Context} {row : env.Decl}
-      {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-      (call : parse.validate_signature a.t a.env ctx row = .ok (r, out)) :
-      Good a → Good { a with t := out } := by
-    intro h
-    obtain ⟨grow, _, keep, _⟩ := validate_signature_rep_frame h.2 call
-    exact ⟨h.1.trans grow, keep⟩
-  have closeErr {a b : parse.Input} {row : env.Decl} {er : error_ast.Error error.Diagnostic}
-      (call : parse.Input.insert_decl a row = .ok (.Err er, b)) :
-      Good a → Good b := by
-    intro ha
-    rw [insert_decl_refused call]
-    exact ha
-  have scopeCheck {a b : parse.Input} {root nm : U32} {params : Slice U32}
-      {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-      (call : parse.Input.check_universe_scope a root params nm = .ok (r, b)) :
-      Good a → Good b := by
-    intro h
-    obtain ⟨stableT, stableE, keep⟩ := check_universe_scope_rep_frame h.2 call
-    have grow : ArenasExtend a b := by
-      exact ⟨stableT.symm ▸ Layered.Check.TermsPrefix.refl a.t, stableE.symm ▸ NamesPrefix.refl a.env,
-        stableT.symm ▸ TermArenasExtend.refl a.t.scope,
-        stableT.symm ▸ ArenaExtends.refl _, stableE.symm ▸ ArenaExtends.refl _, stableE.symm ▸ ArenaExtends.refl _⟩
-    exact ⟨h.1.trans grow, keep⟩
-  have depRun {a b : parse.Input} {root : U32}
-      {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-      (isOperand : root = rawRow.ty ∨ val = some root)
-      (call : parse.Input.check_dependencies a root = .ok (r, b)) (h : Good a) :
-      (r = .Ok () → Good b) ∧ (∀ er, r = .Err er → IndFailCore s k g ctr b) := by
-    have existsTerm : ∃ tm, DenotesTerm s root tm := by
-      rcases isOperand with rfl | hv
-      · exact hty
-      · exact hval root hv
-    obtain ⟨tm, den⟩ := existsTerm
-    obtain ⟨stableT, stableE, success, failure⟩ :=
-      check_dependencies_rep_frame h.2 (den.mono h.1) call
-    refine ⟨fun accepted => ?_, fun er rejected => ?_⟩
-    · have grow : ArenasExtend a b :=
-        ⟨stableT.symm ▸ Layered.Check.TermsPrefix.refl a.t, stableE.symm ▸ NamesPrefix.refl a.env,
-          stableT.symm ▸ TermArenasExtend.refl a.t.scope,
-          stableT.symm ▸ ArenaExtends.refl _, stableE.symm ▸ ArenaExtends.refl _, stableE.symm ▸ ArenaExtends.refl _⟩
-      exact ⟨h.1.trans grow, (success accepted).2⟩
-    · obtain ⟨live, grow, rest⟩ := failure er rejected
-      exact ⟨live, h.1.trans grow, rest⟩
-  have depGood {a b : parse.Input} {root : U32}
-      (call : parse.Input.check_dependencies a root = .ok (.Ok (), b))
-      (isOperand : root = rawRow.ty ∨ val = some root) :
-      Good a → Good b := fun h => (depRun isOperand call h).1 rfl
-  have depFailed {a b : parse.Input} {root : U32} {er : error_ast.Error error.Diagnostic}
-      (call : parse.Input.check_dependencies a root = .ok (.Err er, b))
-      (isOperand : root = rawRow.ty ∨ val = some root) :
-      Good a → IndFailCore s k g ctr b := fun h => (depRun isOperand call h).2 er rfl
-  have closeArc {a b : parse.Input} {row : alloc.sync.Arc env.Decl} {er : error_ast.Error error.Diagnostic}
-      (call : parse.Input.insert_decl_arc a row = .ok (.Err er, b)) :
-      Good a → Good b := by
-    apply closeErr (row := row)
-    unfold parse.Input.insert_decl
-    simp only [lift, bind_ok]
-    exact call
-  have flag : (if rawRow.unsafe_ = true then .ok true else .ok rawRow.«partial» : Result Bool) = .ok false := by
-    rw [safe.1, safe.2, ite_eq_right Bool.false_ne_true]
-  unfold parse.Input.install at hcall
-  rw [flag] at hcall
-  simp only [lift, alloc.sync.Arc.clone, bind_ok, Bool.false_eq_true, ↓reduceIte] at hcall
-  cases kind : rawRow.kind <;> simp only [kind, plainKind] at ordinary
-  all_goals cases value : val
-  all_goals
-    try
-      guard_hyp kind : rawRow.kind = .Opaque
-      guard_hyp value : val = none
-      obtain ⟨_, contra⟩ := opaqueValue kind
-      rw [value] at contra
-      cases contra
-  all_goals
-    simp only [kind, value, identity, core.option.Option.is_none, core.option.Option.expect,
-      Option.isNone, ofOption, lift, alloc.sync.Arc.clone, bind_ok, ↓reduceIte] at hcall
-    unwind hcall
-  all_goals try
-    first
-    | (have e := (Prod.mk.inj (Result.ok_injective hcall)).1
-       change core.result.Result.Ok () = core.result.Result.Err err at e
-       cases e)
-    | (have eq := (Prod.mk.inj (Result.ok_injective hcall)).2
-       subst s'
-       first
-       | (apply depFailed; assumption; first | exact .inl rfl | exact .inr value)
-       | apply failed
-       repeat first
-         | exact here
-         | (apply scopeCheck; assumption)
-         | (apply depGood; assumption; first | exact .inl rfl | exact .inr value)
-         | (apply fingerprint; assumption)
-         | (apply closeErr; assumption)
-         | (apply closeArc; assumption)
-         | (apply validate; assumption))
+private def SelectedIdentity (d : env.Decl) (val : Option U32) (isThm fp : Bool)
+    (o : Option (alloc.sync.Arc env.Identity)) : Prop :=
+  match d.kind, val with
+  | .Opaque, some v => if fp then ∃ fpv, o = some (alloc.sync.Arc.new (.Theorem fpv))
+      else o = some (alloc.sync.Arc.new (.Body v isThm))
+  | _, _ => o = none
 
-private theorem deferred_install_inputs {s : parse.Input} {raw : env.Decl} {value : Option U32}
+private theorem install_picked {s a out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {d : env.Decl} {val : Option U32} {isThm fp flagged : Bool} {r}
+    (ha : InstallState s k g ctr a) (identity : d.identity = none)
+    (opaqueValue : d.kind = .Opaque → ∃ v, val = some v)
+    (run : installPicked a d d.kind val isThm fp flagged = .ok (r, out)) :
+    ((∃ err, r = .Err err) ∧ IndFailCore s k g ctr out) ∨
+    ∃ b o, InstallState s k g ctr b ∧ SelectedIdentity d val isThm fp o ∧
+      installValidatedRow b { d with identity := o } val isThm flagged = .ok (r, out) := by
+  unfold installPicked at run
+  by_cases kd : d.kind = .Opaque
+  · obtain ⟨v, rfl⟩ := opaqueValue kd
+    simp only [kd, installRowIdentity, identity, core.option.Option.is_none, Option.isNone,
+      core.option.Option.expect, ofOption, bind_ok, ↓reduceIte] at run
+    cases fp
+    · simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at run
+      simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at run
+      exact .inr ⟨a, some (alloc.sync.Arc.new (.Body v isThm)), ha,
+        by simp [SelectedIdentity, kd], by simpa only [kd] using run⟩
+    · simp only [↓reduceIte, Aeneas.Std.bind_assoc] at run
+      obtain ⟨⟨verdict, b⟩, fingerprint, run⟩ := bind_eq_ok run
+      have eq := (fingerprint_of_valid fingerprint).1
+      have grow : ArenasExtend a b := by rw [eq]; exact ArenasExtend.refl a
+      have hb : InstallState s k g ctr b :=
+        ⟨ha.1.trans grow, fingerprint_of_rep fingerprint ha.2.1, (by rw [eq] : b.t = a.t).trans ha.2.2.1,
+         (by rw [eq] : b.env = a.env).trans ha.2.2.2.1, (by rw [eq] : b.views = a.views).trans ha.2.2.2.2⟩
+      cases verdict with
+      | Err err =>
+        simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at run
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+        exact .inl ⟨⟨err, rfl⟩, installFailed hb.1 hb.2.1⟩
+      | Ok key =>
+        simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at run
+        exact .inr ⟨b, some (alloc.sync.Arc.new (.Theorem key)), hb,
+          by simp only [SelectedIdentity, kd, ↓reduceIte]; exact ⟨_, rfl⟩, by simpa only [kd] using run⟩
+  · simp only [installRowIdentity, Bool.false_eq_true, ↓reduceIte, bind_ok, identity] at run
+    exact .inr ⟨a, none, ha, by unfold SelectedIdentity; split <;> first | rfl | contradiction, run⟩
+
+private theorem install_validate_error {s a out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {row : env.Decl} {val : Option U32} {isThm flagged : Bool} {err}
+    (ha : InstallState s k g ctr a)
+    (run : installValidatedRow a row val isThm flagged = .ok (.Err err, out)) :
+    IndFailCore s k g ctr out := by
+  unfold installValidatedRow at run
+  obtain ⟨ctx, _, run⟩ := bind_eq_ok run
+  obtain ⟨⟨verdict, t⟩, validated, run⟩ := bind_eq_ok run
+  obtain ⟨grow, _, keep, _⟩ := validate_signature_rep_frame ha.2.1 validated
+  have failed := installFailed (ha.1.trans grow) keep
+  cases verdict
+  case Err =>
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact failed
+  cases flagged
+  · simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte, alloc.sync.Arc.clone] at run
+    obtain ⟨⟨ir, b⟩, insert, run⟩ := bind_eq_ok run
+    cases ir
+    case Ok =>
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      cases (Prod.mk.inj (Result.ok_injective run)).1
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    have eq := insert_decl_refused (a := { a with t }) (b := b) (row := row) (by
+      unfold parse.Input.insert_decl
+      simp only [lift, bind_ok]
+      exact insert)
+    exact eq.symm ▸ failed
+  · simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte] at run
+    obtain ⟨⟨ir, b⟩, insert, run⟩ := bind_eq_ok run
+    cases ir
+    case Ok => cases (Prod.mk.inj (Result.ok_injective run)).1
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact (insert_decl_refused insert).symm ▸ failed
+
+private theorem install_immediate_result {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {d : env.Decl} {val : Option U32} {isThm : Bool} {r}
+    (hrep : Rep s k g ctr) (flagged : d.unsafe_ = true ∨ d.«partial» = true)
+    (identity : d.identity = none) (opaqueValue : d.kind = .Opaque → ∃ v, val = some v)
+    (call : s.install d val isThm false = .ok (r, out)) :
+    match r with
+    | .Ok _ => ImmediateInstallPass (s := s) (s' := out) (k := k) (g := g) (ctr := ctr) d val isThm
+    | .Err _ => IndFailCore s k g ctr out := by
+  have flag : (if d.unsafe_ = true then .ok true else .ok d.«partial» : Result Bool) = .ok true := by
+    rcases flagged with h | h <;> simp [h]
+  rcases install_after_closed flag call with ⟨rfl, _, rfl⟩ | ⟨tyClosed, valClosed, run⟩
+  · exact installFailed (ArenasExtend.refl _) hrep
+  unfold installAfterClosed at run
+  simp only [↓reduceIte] at run
+  obtain ⟨checked, checks, run⟩ := bind_eq_ok run
+  rcases flagged_checks hrep checks with ⟨err, a, rfl, failed⟩ | ⟨a, rfl, ha, tyRoot, valRoot⟩
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact failed
+  rcases install_picked ha identity opaqueValue (isThm := isThm) (fp := false) (flagged := true)
+      (out := out) (r := r) run with ⟨⟨_, rfl⟩, failed⟩ | ⟨b, o, hb, selected, validated⟩
+  · exact failed
+  cases r
+  case Err => exact install_validate_error hb validated
+  have row : { d with identity := o } = immediateRow d val isThm := by
+    unfold immediateRow
+    unfold SelectedIdentity at selected
+    split at selected <;> simp_all only [Bool.false_eq_true, ↓reduceIte]
+  rw [row] at validated
+  unfold installValidatedRow at validated
+  obtain ⟨ctx, _, validated⟩ := bind_eq_ok validated
+  obtain ⟨⟨verdict, t⟩, validate, validated⟩ := bind_eq_ok validated
+  cases verdict
+  case Err => cases (Prod.mk.inj (Result.ok_injective validated)).1
+  obtain ⟨⟨ir, final⟩, insert, validated⟩ := bind_eq_ok validated
+  cases ir
+  case Err => cases (Prod.mk.inj (Result.ok_injective validated)).1
+  have result := (Prod.mk.inj (Result.ok_injective validated)).2.symm
+  exact ⟨tyClosed, valClosed, tyRoot, valRoot, b, ctx.deref, t, final,
+    hb.1, hb.2.1, hb.2.2.1, hb.2.2.2.1, hb.2.2.2.2, validate, insert, by rw [result]⟩
+
+private theorem install_deferred_result {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {d : env.Decl} {val : Option U32} {isThm fp : Bool} {r}
+    (hrep : Rep s k g ctr) (safe : d.unsafe_ = false ∧ d.«partial» = false)
+    (identity : d.identity = none) (opaqueValue : d.kind = .Opaque → ∃ v, val = some v)
+    (hty : ∃ ty, DenotesTerm s d.ty ty) (hval : ∀ v, val = some v → ∃ term, DenotesTerm s v term)
+    (call : s.install d val isThm fp = .ok (r, out)) :
+    match r with
+    | .Ok _ => DeferredInstallPass (s := s) (s' := out) (k := k) (g := g) (ctr := ctr) d val isThm fp
+    | .Err _ => IndFailCore s k g ctr out := by
+  have flag : (if d.unsafe_ = true then .ok true else .ok d.«partial» : Result Bool) = .ok false := by
+    rw [safe.1, safe.2, ite_eq_right Bool.false_ne_true]
+  rcases install_after_closed flag call with ⟨rfl, _, rfl⟩ | ⟨tyClosed, valClosed, run⟩
+  · exact installFailed (ArenasExtend.refl _) hrep
+  unfold installAfterClosed at run
+  simp only [Bool.false_eq_true, ↓reduceIte] at run
+  obtain ⟨checked, checks, run⟩ := bind_eq_ok run
+  rcases safe_checks hrep hty hval checks with ⟨err, a, rfl, failed⟩ | ⟨a, rfl, ha, ty, body⟩
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact failed
+  rcases install_picked ha identity opaqueValue (isThm := isThm) (fp := fp) (flagged := false)
+      (out := out) (r := r) run with ⟨⟨_, rfl⟩, failed⟩ | ⟨b, o, hb, selected, validated⟩
+  · exact failed
+  cases r
+  case Err => exact install_validate_error hb validated
+  unfold installValidatedRow at validated
+  simp only [parse.views.Input.context, alloc.sync.Arc.deref, alloc.sync.Arc.clone,
+    Bool.false_eq_true, ↓reduceIte, bind_ok] at validated
+  obtain ⟨⟨verdict, t⟩, validate, validated⟩ := bind_eq_ok validated
+  cases verdict
+  case Err => cases (Prod.mk.inj (Result.ok_injective validated)).1
+  obtain ⟨⟨ir, final⟩, insert, validated⟩ := bind_eq_ok validated
+  cases ir
+  case Err => cases (Prod.mk.inj (Result.ok_injective validated)).1
+  obtain ⟨lim, _, validated⟩ := bind_eq_ok validated
+  obtain ⟨jobs, appended, validated⟩ := bind_eq_ok validated
+  have result := (Prod.mk.inj (Result.ok_injective validated)).2.symm
+  have jobEq : out.jobs = jobs := by rw [result]
+  exact ⟨tyClosed, valClosed, ty.1, fun v h => (body v h).1, ty.2, fun v h => (body v h).2,
+    b, t, final, lim, o, hb.1, hb.2.1, hb.2.2.1, hb.2.2.2.1, hb.2.2.2.2, validate, insert,
+    selected, jobEq.symm ▸ vec_push_eq appended, by rw [result]⟩
+
+theorem deferred_install_inputs {s : parse.Input} {raw : env.Decl} {value : Option U32}
     {isThm : Bool} {d : Model.Decl} (den : DenotesInstallInput s raw value isThm d)
     (deferred : ¬ Model.Immediate d) :
     (raw.unsafe_ = false ∧ raw.«partial» = false) ∧ raw.identity = none ∧
@@ -2976,7 +2983,7 @@ private theorem deferred_install_inputs {s : parse.Input} {raw : env.Decl} {valu
     · exact (deferred trivial).elim
   | «quotient» _ _ | «inductive» _ _ | mutualDefs _ _ => exact den.elim
 
-private theorem deferred_job_body {s : parse.Input} {raw : env.Decl} {value : Option U32}
+theorem deferred_job_body {s : parse.Input} {raw : env.Decl} {value : Option U32}
     {isThm : Bool} {d : Model.Decl} {job : parse.Job}
     (den : DenotesInstallInput s raw value isThm d) (deferred : ¬ Model.Immediate d)
     (jobValue : job.value = value) (jobThm : job.«theorem» = isThm) :
@@ -3001,7 +3008,7 @@ private theorem deferred_job_body {s : parse.Input} {raw : env.Decl} {value : Op
     · exact (deferred trivial).elim
   | «quotient» _ _ | «inductive» _ _ | mutualDefs _ _ => exact den.elim
 
-private theorem deferred_model_row {s : parse.Input} {raw : env.Decl} {value : Option U32}
+theorem deferred_model_row {s : parse.Input} {raw : env.Decl} {value : Option U32}
     {isThm fp : Bool} {d : Model.Decl} (keys : NameKeysOK s.env)
     (den : DenotesInstallInput s raw value isThm d) (deferred : ¬ Model.Immediate d)
     (fpThm : fp = true → isThm = true) :
@@ -3111,7 +3118,7 @@ private theorem deferred_index_bound {es : List Model.Entry} {n : Nat}
   · cases Option.some.inj hi
     exact idx.isLt
 
-private theorem deferred_jobs_append {out : parse.Input} {jobs : alloc.vec.Vec parse.Job}
+theorem deferred_jobs_append {out : parse.Input} {jobs : alloc.vec.Vec parse.Job}
     {k : Model.K} {g : RepGhost} {e : Model.Entry} {job : parse.Job}
     (old : RepJobs out { k with entries := k.entries ++ [{ e with checked := true }] } g)
     (unchecked : e.checked = false) (append : jobs.val = out.jobs.val ++ [job])
@@ -3297,7 +3304,7 @@ private theorem install_deferred_single {s out : parse.Input} {jobs : alloc.vec.
         { g with rows := Function.update g.rows d.name (some d) } ctr := by
   obtain ⟨failed, ready, oldPhys, oldRows, marks, caches, oldJobs⟩ := hrep
   obtain ⟨newPhys, grow, fresh⟩ :=
-    install_phys_frame oldPhys caches.constant.2 namesOK handlesOK (fun _ => ordinary) (fun q eq => by rw [eq] at ordinary; exact ordinary.elim) admissible call
+    install_phys_frame oldPhys namesOK handlesOK (fun _ => ordinary) (fun q eq => by rw [eq] at ordinary; exact ordinary.elim) admissible call
   obtain ⟨record, progress⟩ := insert_decl_frame call
   have ins := insert_decl_env call
   obtain ⟨_, _, names, _, keys, _⟩ := env_insert_rows oldPhys.core.envRows ins
@@ -3451,7 +3458,11 @@ private def quotSoundRaw (quot mk eq u : U32) : RawTerm :=
               (.app (.app (.app (.const mk ([u])) (.bound 4)) (.bound 3)) (.bound 2)))
             (.app (.app (.app (.const mk ([u])) (.bound 4)) (.bound 3)) (.bound 1)))))))
 
-set_option maxHeartbeats 1500000 in
+private theorem literal_branch {α : Type} {a b : String} (k : Bool → Result α)
+    (ha : a.toByteArray.size ≤ U32.max) (hb : b.toByteArray.size ≤ U32.max) :
+    (Aeneas.Std.bind (Str.Insts.CoreCmpPartialEqStr.eq (toStr a) (toStr b)) k) = k (decide (a = b)) := by
+  simp only [Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff ha hb, bind_ok]
+
 private theorem expected_trust_raw {ck ck' : check.Checker} {u out : U32}
     (phys : TermsPhysOK ck.en.t)
     (run : builtins.expected_type ck (toStr "Lean.trustCompiler") u = .ok (.Ok out, ck')) :
@@ -3469,15 +3480,8 @@ private theorem expected_trust_raw {ck ck' : check.Checker} {u out : U32}
   have q1 := qs_node start (n := .Sort 0#u32) (r := .sort 0#u32) rfl hprop
   have q2 := qs_node q1 (n := .Sort one) (r := .sort one) rfl htype
   have q3 := qs_node q2 (n := .Sort u) (r := .sort u) rfl hsort
-  dsimp only at run
-  repeat' first
-    | peel run as ⟨test, checked⟩
-      have eq := str_eq_ok checked
-      simp (disch := (rw [U32.max_eq]; decide)) only [toStr_eq_iff, String.reduceEq,
-        decide_true, decide_false] at eq
-      subst test
-    | dsimp only at run
-    | simp only [Bool.false_eq_true, ↓reduceIte, bind_ok, massert] at run
+  simp (disch := (rw [U32.max_eq]; decide)) only
+    [↓literal_branch, ↓bind_ok, bind_ok, lift, decide_eq_true_eq, String.reduceEq, ↓reduceIte, massert] at run
   peel run as ⟨step, call⟩
   obtain ⟨res, finish⟩ := step
   simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at run
@@ -3487,7 +3491,6 @@ private theorem expected_trust_raw {ck ck' : check.Checker} {u out : U32}
   have tScope : t.scope = ck.en.t.scope := by rw [shape]
   exact ⟨next.ok, tScope ▸ next.ext, key, resolve, next.raws _ (List.Mem.head _)⟩
 
-set_option maxHeartbeats 1500000 in
 private theorem expected_choice_raw {ck ck' : check.Checker} {u out : U32}
     (phys : TermsPhysOK ck.en.t)
     (run : builtins.expected_type ck (toStr "Classical.choice") u = .ok (.Ok out, ck')) :
@@ -3507,10 +3510,8 @@ private theorem expected_choice_raw {ck ck' : check.Checker} {u out : U32}
   have q1 := qs_node start (n := .Sort 0#u32) (r := .sort 0#u32) rfl hprop
   have q2 := qs_node q1 (n := .Sort one) (r := .sort one) rfl htype
   have q3 := qs_node q2 (n := .Sort u) (r := .sort u) rfl hsort
-  dsimp only at run
-  simp (config := { maxSteps := 100000 }) (disch := (rw [U32.max_eq]; decide)) only
-    [Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff, bind_ok, lift,
-      Bool.false_eq_true, decide_eq_false, decide_eq_true_eq, String.reduceEq, ↓reduceIte] at run
+  simp (disch := (rw [U32.max_eq]; decide)) only
+    [↓literal_branch, ↓bind_ok, bind_ok, lift, decide_eq_true_eq, String.reduceEq, ↓reduceIte] at run
   peel run as ⟨stepA, mkA⟩
   obtain ⟨a, aCk⟩ := stepA
   obtain ⟨ar, atA, lenA, qa, ga, _⟩ := qs_local (ck := { ck with en := { ck.en with t := t3 } }) q3 (by qmem) mkA
@@ -3541,11 +3542,10 @@ private theorem expected_choice_raw {ck ck' : check.Checker} {u out : U32}
       rw [eq]; exact levels
     · have read := qb.raws _ (List.Mem.head _)
       unfold choiceRaw
-      simp (disch := omega) only [bindRaw, binderRaw, List.foldr, List.foldl, RawTerm.close,
-        u32_eq_false, eq_self, ↓reduceIte, Nat.reduceAdd, to_slice_make_val] at read
+      simp (disch := omega) only [bindRaw, binderRaw, List.foldr, RawTerm.close,
+        u32_eq_false, eq_self, ↓reduceIte, Nat.reduceAdd] at read
       exact read
 
-set_option maxHeartbeats 1500000 in
 private theorem expected_propext_raw {ck ck' : check.Checker} {u out : U32}
     (phys : TermsPhysOK ck.en.t)
     (run : builtins.expected_type ck (toStr "propext") u = .ok (.Ok out, ck')) :
@@ -3568,10 +3568,8 @@ private theorem expected_propext_raw {ck ck' : check.Checker} {u out : U32}
   have q1 := qs_node start (n := .Sort 0#u32) rfl hprop
   have q2 := qs_node q1 (n := .Sort one) rfl htype
   have q3 := qs_node q2 (n := .Sort u) rfl hsort
-  dsimp only at run
-  simp (config := { maxSteps := 100000 }) (disch := (rw [U32.max_eq]; decide)) only
-    [Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff, bind_ok, lift,
-      Bool.false_eq_true, decide_eq_false, decide_eq_true_eq, String.reduceEq, ↓reduceIte] at run
+  simp (disch := (rw [U32.max_eq]; decide)) only
+    [↓literal_branch, ↓bind_ok, bind_ok, lift, decide_eq_true_eq, String.reduceEq, ↓reduceIte] at run
   peel run as ⟨stepA, mkA⟩
   obtain ⟨a, aCk⟩ := stepA
   obtain ⟨ar, atA, lenA, qa, ga, _⟩ := qs_local (ck := { ck with en := { ck.en with t := t3 } }) q3 (by qmem) mkA
@@ -3625,7 +3623,144 @@ private theorem expected_propext_raw {ck ck' : check.Checker} {u out : U32}
           u32_eq_false, eq_self, ↓reduceIte, Nat.reduceAdd, to_slice_make_val] at read
         exact read
 
-set_option maxHeartbeats 1500000 in
+private noncomputable def quotSoundConclusion (ck6 : check.Checker) (u a x y relation h : U32) :
+    Result (term.Terms ⊕ (core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker)) := do
+  let us := (Array.make 1#usize ([u])).to_slice
+  let (r, ck7) ← ck6.named_const (toStr "Quot") us
+  match r with
+  | .Ok val =>
+    let (q, t5) ← ck7.en.t.apps val (Array.make 2#usize ([a, relation])).to_slice
+    let (r1, ck8) ← check.Checker.named_const { ck7 with en := { ck7.en with t := t5 } } (toStr "Quot.mk") us
+    match r1 with
+    | .Ok mk =>
+      let (qx, t6) ← ck8.en.t.apps mk (Array.make 3#usize ([a, relation, x])).to_slice
+      let (qy, t7) ← t6.apps mk (Array.make 3#usize ([a, relation, y])).to_slice
+      let (r2, ck9) ← check.Checker.named_const { ck8 with en := { ck8.en with t := t7 } } (toStr "Eq") us
+      match r2 with
+      | .Ok eq =>
+        let (body, t8) ← ck9.en.t.apps eq (Array.make 3#usize ([q, qx, qy])).to_slice
+        let (ret, ck10) ← check.Checker.bind { ck9 with en := { ck9.en with t := t8 } }
+          (Array.make 5#usize ([a, relation, x, y, h])).to_slice body false
+        Result.ok (.inr (.Ok ret, ck10))
+      | .Err _ => Result.ok (.inr (r2, ck9))
+    | .Err _ => Result.ok (.inr (r1, ck8))
+  | .Err _ => Result.ok (.inr (r, ck7))
+
+private noncomputable def quotSoundBody (ck : check.Checker) (prop sort_u u : U32) :
+    Result (term.Terms ⊕ (core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker)) := do
+  let (a, ck1) ← ck.local sort_u none none
+  let (x, ck2) ← ck1.local a none none
+  let (y, ck3) ← ck2.local a none none
+  let xy := (Array.make 2#usize ([x, y])).to_slice
+  let (ty, ck4) ← ck3.bind xy prop false
+  let (relation, ck5) ← ck4.local ty none none
+  let (rxy, t4) ← ck5.en.t.apps relation xy
+  let (h, ck6) ← check.Checker.local { ck5 with en := { ck5.en with t := t4 } } rxy none none
+  quotSoundConclusion ck6 u a x y relation h
+
+private theorem expected_quot_selected {ck ck' : check.Checker} {u out : U32}
+    (run : builtins.expected_type ck (toStr "Quot.sound") u = .ok (.Ok out, ck')) :
+    ∃ one t prop t1 type_ t2 sort_u t3 result,
+      ck.en.t.succ 0#u32 = .ok (one, t) ∧ t.node (.Sort 0#u32) = .ok (prop, t1) ∧
+      t1.node (.Sort one) = .ok (type_, t2) ∧ t2.node (.Sort u) = .ok (sort_u, t3) ∧
+      quotSoundBody { ck with en := { ck.en with t := t3 } } prop sort_u u = .ok result ∧
+      ∀ {p}, Result.ok (.inr p) = .ok result → p = (.Ok out, ck') := by
+  unfold builtins.expected_type at run
+  obtain ⟨⟨one, t⟩, hsucc, run⟩ := bind_eq_ok run
+  obtain ⟨⟨prop, t1⟩, hprop, run⟩ := bind_eq_ok run
+  obtain ⟨⟨type_, t2⟩, htype, run⟩ := bind_eq_ok run
+  obtain ⟨⟨sort_u, t3⟩, hsort, run⟩ := bind_eq_ok run
+  simp (disch := (rw [U32.max_eq]; decide)) only
+    [↓literal_branch, ↓bind_ok, bind_ok, lift, decide_eq_true_eq, String.reduceEq, ↓reduceIte] at run
+  obtain ⟨s0, run, z0⟩ := bind_eq_ok run
+  obtain ⟨s1, run, z1⟩ := bind_eq_ok run
+  obtain ⟨s2, run, z2⟩ := bind_eq_ok run
+  obtain ⟨s3, run, z3⟩ := bind_eq_ok run
+  have finish {p} (h : Result.ok (.inr p) = .ok s3) : p = (.Ok out, ck') := by
+    obtain rfl := Result.ok_injective h
+    obtain rfl := Result.ok_injective z3
+    obtain rfl := Result.ok_injective z2
+    obtain rfl := Result.ok_injective z1
+    exact Result.ok_injective z0
+  exact ⟨_, _, _, _, _, _, _, _, _, hsucc, hprop, htype, hsort, run, @finish⟩
+
+private theorem quotSoundConclusion_raw {hCk ck' : check.Checker} {t : term.Terms}
+    {u a x y relation h rxy relationType ar xr yr rr hr out : U32} {rs : List (U32 × RawTerm)} {n : Nat}
+    (qh : QS t hCk.en.t hCk.en.locals
+      ((h, .free hr) :: (rxy, .app (.app (.free rr) (.free xr)) (.free yr)) :: (relation, .free rr) ::
+        (relationType, bindRaw false ([(xr, .free ar), (yr, .free ar)]) (.sort 0#u32)) ::
+        (y, .free yr) :: (x, .free xr) :: (a, .free ar) :: rs)
+      ([(h, hr, .app (.app (.free rr) (.free xr)) (.free yr)),
+       (relation, rr, bindRaw false ([(xr, .free ar), (yr, .free ar)]) (.sort 0#u32)),
+       (y, yr, .free ar), (x, xr, .free ar), (a, ar, .sort u)]))
+    (atA : ar.val = n) (atX : xr.val = n + 1) (atY : yr.val = n + 2)
+    (atR : rr.val = n + 3) (atH : hr.val = n + 4)
+    {result} (run : quotSoundConclusion hCk u a x y relation h = .ok result)
+    (finish : ∀ {p}, Result.ok (.inr p) = .ok result → p = (.Ok out, ck')) :
+    StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ TermArenasExtend t.scope ck'.en.t.scope ∧
+    ck'.en.t.u = t.u ∧
+    ∃ quot mk eq,
+      synthetic.resolve hCk.en.env hCk.en.context (toStr "Quot") = .ok (some quot) ∧
+      synthetic.resolve hCk.en.env hCk.en.context (toStr "Quot.mk") = .ok (some mk) ∧
+      synthetic.resolve hCk.en.env hCk.en.context (toStr "Eq") = .ok (some eq) ∧
+      RawTermDenotes (termCell ck'.en.t.scope) out (quotSoundRaw quot mk eq u) := by
+  unfold quotSoundConclusion at run
+  peel run as ⟨stepQuot, mkQuot⟩
+  obtain ⟨quotResult, quotCk⟩ := stepQuot
+  cases quotResult with
+  | Err err => cases (Prod.mk.inj (finish run)).1
+  | Ok quot =>
+    obtain ⟨qk, qRes, _, gq, qq⟩ := qs_named_const qh mkQuot
+    peel run as ⟨stepQuotApp, mkQuotApp⟩
+    obtain ⟨quotApp, quotT⟩ := stepQuotApp
+    have qquot := qs_apps qq (by qmem) (ras := [.free ar, .free rr])
+      (by simp only [to_slice_make_val]; exact .cons (by qmem) (.cons (by qmem) .nil)) mkQuotApp
+    peel run as ⟨stepMk, mkMk⟩
+    obtain ⟨mkResult, mkCk⟩ := stepMk
+    cases mkResult with
+    | Err err => cases (Prod.mk.inj (finish run)).1
+    | Ok mk =>
+      obtain ⟨mkKey, mkRes, _, gm, qm⟩ := qs_named_const (ck := { quotCk with en := { quotCk.en with t := quotT } }) qquot mkMk
+      peel run as ⟨stepMkX, mkMkX⟩
+      obtain ⟨mkXApp, mkXT⟩ := stepMkX
+      have qmkx := qs_apps qm (by qmem) (ras := [.free ar, .free rr, .free xr])
+        (by simp only [to_slice_make_val]; exact .cons (by qmem) (.cons (by qmem) (.cons (by qmem) .nil))) mkMkX
+      peel run as ⟨stepMkY, mkMkY⟩
+      obtain ⟨mkYApp, mkYT⟩ := stepMkY
+      have qmky := qs_apps qmkx (by qmem) (ras := [.free ar, .free rr, .free yr])
+        (by simp only [to_slice_make_val]; exact .cons (by qmem) (.cons (by qmem) (.cons (by qmem) .nil))) mkMkY
+      peel run as ⟨stepEq, mkEq⟩
+      obtain ⟨eqResult, eqCk⟩ := stepEq
+      cases eqResult with
+      | Err err => cases (Prod.mk.inj (finish run)).1
+      | Ok eq =>
+        obtain ⟨ek, eqRes, _, ge, qe⟩ := qs_named_const (ck := { mkCk with en := { mkCk.en with t := mkYT } }) qmky mkEq
+        peel run as ⟨stepEqApp, mkEqApp⟩
+        obtain ⟨eqApp, eqT⟩ := stepEqApp
+        have qeq := qs_apps qe (by qmem)
+          (by simp only [to_slice_make_val]; exact .cons (by qmem) (.cons (by qmem) (.cons (by qmem) .nil))) mkEqApp
+        peel run as ⟨stepBind, mkBind⟩
+        obtain ⟨ret, endCk⟩ := stepBind
+        let rt := bindRaw false ([(xr, .free ar), (yr, .free ar)]) (.sort 0#u32)
+        obtain ⟨_, qEnd, _, _⟩ := qs_bind (ck := { eqCk with en := { eqCk.en with t := eqT } })
+          (xs := [(ar, .sort u), (rr, rt),
+            (xr, .free ar), (yr, .free ar), (hr, .app (.app (.free rr) (.free xr)) (.free yr))])
+          qeq (by
+            simp only [to_slice_make_val]
+            exact .cons (by qmem) (.cons (by qmem) (.cons (by qmem) (.cons (by qmem) (.cons (by qmem) .nil)))))
+          (by simp) (by qmem) mkBind
+        simp only [Aeneas.Std.uncurry_apply_pair] at run
+        obtain ⟨answer, rfl⟩ := Prod.mk.inj (finish run)
+        cases core.result.Result.Ok.inj answer
+        refine ⟨qEnd.ok, qEnd.ext, by rw [qEnd.scope], qk, mkKey, ek, qRes, ?_, ?_, ?_⟩
+        · exact (grown_resolution (gq.withT quotT) _).symm ▸ mkRes
+        · exact (grown_resolution (((gq.withT quotT).trans gm).withT mkYT) _).symm ▸ eqRes
+        · have read := qEnd.raws _ (List.Mem.head _)
+          unfold quotSoundRaw
+          simp (disch := omega) only [rt, bindRaw, binderRaw, List.foldr, List.foldl, RawTerm.close,
+            u32_eq_false, eq_self, ↓reduceIte, Nat.reduceAdd, to_slice_make_val] at read
+          exact read
+
 private theorem expected_quot_sound_raw {ck ck' : check.Checker} {u out : U32}
     (phys : TermsPhysOK ck.en.t)
     (run : builtins.expected_type ck (toStr "Quot.sound") u = .ok (.Ok out, ck')) :
@@ -3637,11 +3772,9 @@ private theorem expected_quot_sound_raw {ck ck' : check.Checker} {u out : U32}
       synthetic.resolve ck.en.env ck.en.context (toStr "Quot.mk") = .ok (some mk) ∧
       synthetic.resolve ck.en.env ck.en.context (toStr "Eq") = .ok (some eq) ∧
       RawTermDenotes (termCell ck'.en.t.scope) out (quotSoundRaw quot mk eq u) := by
-  unfold builtins.expected_type at run
-  obtain ⟨⟨one, t⟩, hsucc, run⟩ := bind_eq_ok run
-  obtain ⟨⟨prop, t1⟩, hprop, run⟩ := bind_eq_ok run
-  obtain ⟨⟨type_, t2⟩, htype, run⟩ := bind_eq_ok run
-  obtain ⟨⟨sort_u, t3⟩, hsort, run⟩ := bind_eq_ok run
+  obtain ⟨one, t, prop, t1, type_, t2, sort_u, t3, result, hsucc, hprop, htype, hsort, run, finish⟩ :=
+    expected_quot_selected run
+  unfold quotSoundBody at run
   obtain ⟨shape, store, levelsWF, _, levels, _⟩ := terms_level_ok phys.store phys.levels phys.inst (succ_is_level hsucc)
   have tScope : t.scope = ck.en.t.scope := by rw [shape]
   have start : QS t t ck.en.locals List.nil List.nil :=
@@ -3649,15 +3782,6 @@ private theorem expected_quot_sound_raw {ck ck' : check.Checker} {u out : U32}
   have q1 := qs_node start (n := .Sort 0#u32) rfl hprop
   have q2 := qs_node q1 (n := .Sort one) rfl htype
   have q3 := qs_node q2 (n := .Sort u) rfl hsort
-  dsimp only at run
-  repeat' first
-    | peel run as ⟨test, checked⟩
-      have eq := str_eq_ok checked
-      simp (disch := (rw [U32.max_eq]; decide)) only [toStr_eq_iff, String.reduceEq,
-        decide_true, decide_false] at eq
-      subst test
-    | dsimp only at run
-    | simp only [Bool.false_eq_true, ↓reduceIte, bind_ok, massert] at run
   peel run as ⟨stepA, mkA⟩
   obtain ⟨a, aCk⟩ := stepA
   obtain ⟨ar, atA, lenA, qa, ga, _⟩ := qs_local (ck := { ck with en := { ck.en with t := t3 } }) q3 (by qmem) mkA
@@ -3683,71 +3807,17 @@ private theorem expected_quot_sound_raw {ck ck' : check.Checker} {u out : U32}
   peel run as ⟨stepH, mkH⟩
   obtain ⟨h, hCk⟩ := stepH
   obtain ⟨hr, atH, _, qh, gh, _⟩ := qs_local (ck := { relationCk with en := { relationCk.en with t := rxyT } }) qrxy (by qmem) mkH
-  peel run as ⟨stepQuot, mkQuot⟩
-  obtain ⟨quotResult, quotCk⟩ := stepQuot
-  cases quotResult with
-  | Err err => unwind run; cases (Prod.mk.inj (Result.ok_injective run)).1
-  | Ok quot =>
-    obtain ⟨qk, qRes, _, gq, qq⟩ := qs_named_const qh mkQuot
-    peel run as ⟨stepQuotApp, mkQuotApp⟩
-    obtain ⟨quotApp, quotT⟩ := stepQuotApp
-    have qquot := qs_apps qq (by qmem) (ras := [.free ar, .free rr])
-      (by simp only [to_slice_make_val]; exact .cons (by qmem) (.cons (by qmem) .nil)) mkQuotApp
-    peel run as ⟨stepMk, mkMk⟩
-    obtain ⟨mkResult, mkCk⟩ := stepMk
-    cases mkResult with
-    | Err err => unwind run; cases (Prod.mk.inj (Result.ok_injective run)).1
-    | Ok mk =>
-      obtain ⟨mkKey, mkRes, _, gm, qm⟩ := qs_named_const (ck := { quotCk with en := { quotCk.en with t := quotT } }) qquot mkMk
-      peel run as ⟨stepMkX, mkMkX⟩
-      obtain ⟨mkXApp, mkXT⟩ := stepMkX
-      have qmkx := qs_apps qm (by qmem) (ras := [.free ar, .free rr, .free xr])
-        (by simp only [to_slice_make_val]; exact .cons (by qmem) (.cons (by qmem) (.cons (by qmem) .nil))) mkMkX
-      peel run as ⟨stepMkY, mkMkY⟩
-      obtain ⟨mkYApp, mkYT⟩ := stepMkY
-      have qmky := qs_apps qmkx (by qmem) (ras := [.free ar, .free rr, .free yr])
-        (by simp only [to_slice_make_val]; exact .cons (by qmem) (.cons (by qmem) (.cons (by qmem) .nil))) mkMkY
-      peel run as ⟨stepEq, mkEq⟩
-      obtain ⟨eqResult, eqCk⟩ := stepEq
-      cases eqResult with
-      | Err err => unwind run; cases (Prod.mk.inj (Result.ok_injective run)).1
-      | Ok eq =>
-        obtain ⟨ek, eqRes, _, ge, qe⟩ := qs_named_const (ck := { mkCk with en := { mkCk.en with t := mkYT } }) qmky mkEq
-        peel run as ⟨stepEqApp, mkEqApp⟩
-        obtain ⟨eqApp, eqT⟩ := stepEqApp
-        have qeq := qs_apps qe (by qmem)
-          (by simp only [to_slice_make_val]; exact .cons (by qmem) (.cons (by qmem) (.cons (by qmem) .nil))) mkEqApp
-        peel run as ⟨stepBind, mkBind⟩
-        obtain ⟨ret, endCk⟩ := stepBind
-        let rt := bindRaw false ([(xr, .free ar), (yr, .free ar)]) (.sort 0#u32)
-        obtain ⟨_, qEnd, _, _⟩ := qs_bind (ck := { eqCk with en := { eqCk.en with t := eqT } })
-          (xs := [(ar, .sort u), (rr, rt),
-            (xr, .free ar), (yr, .free ar), (hr, .app (.app (.free rr) (.free xr)) (.free yr))])
-          qeq (by
-            simp only [to_slice_make_val]
-            exact .cons (by qmem) (.cons (by qmem) (.cons (by qmem) (.cons (by qmem) (.cons (by qmem) .nil)))))
-          (by simp) (by qmem) mkBind
-        simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at run
-        obtain ⟨answer, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
-        cases core.result.Result.Ok.inj answer
-        have ueq : endCk.en.t.u = t.u := by rw [qEnd.scope]
-        have atH' : hr.val = relationCk.en.locals.val.length := atH
-        rw [lenR, relTyLocals, lenY, lenX, lenA] at atH'
-        rw [relTyLocals, lenY, lenX, lenA] at atR
-        rw [lenX, lenA] at atY
-        rw [lenA] at atX
-        refine ⟨qEnd.ok, tScope ▸ qEnd.ext, ueq ▸ levels, ueq ▸ levelsWF.zeroAt0, qk, mkKey, ek, ?_, ?_, ?_, ?_⟩
-        · have g := ((((ga.trans gx).trans gy).trans grty).trans gr).withT rxyT |>.trans gh
-          exact (grown_resolution g _).symm ▸ qRes
-        · have g := ((((ga.trans gx).trans gy).trans grty).trans gr).withT rxyT |>.trans gh
-          exact (grown_resolution ((g.trans gq).withT quotT) _).symm ▸ mkRes
-        · have g := ((((ga.trans gx).trans gy).trans grty).trans gr).withT rxyT |>.trans gh
-          exact (grown_resolution ((((g.trans gq).withT quotT).trans gm).withT mkYT) _).symm ▸ eqRes
-        · have read := qEnd.raws _ (List.Mem.head _)
-          unfold quotSoundRaw
-          simp (disch := omega) only [rt, bindRaw, binderRaw, List.foldr, List.foldl, RawTerm.close,
-            u32_eq_false, eq_self, ↓reduceIte, Nat.reduceAdd, to_slice_make_val] at read
-          exact read
+  have atH' : hr.val = relationCk.en.locals.val.length := atH
+  rw [lenR, relTyLocals, lenY, lenX, lenA] at atH'
+  rw [relTyLocals, lenY, lenX, lenA] at atR
+  rw [lenX, lenA] at atY
+  rw [lenA] at atX
+  obtain ⟨okEnd, ext, ueq, qk, mkKey, ek, qRes, mkRes, eqRes, read⟩ :=
+    quotSoundConclusion_raw (hCk := hCk) qh atA atX atY atR atH' run finish
+  have g := ((((ga.trans gx).trans gy).trans grty).trans gr).withT rxyT |>.trans gh
+  exact ⟨okEnd, tScope ▸ ext, ueq ▸ levels, ueq ▸ levelsWF.zeroAt0, qk, mkKey, ek,
+    (grown_resolution g _).symm ▸ qRes, (grown_resolution g _).symm ▸ mkRes,
+    (grown_resolution g _).symm ▸ eqRes, read⟩
 
 private abbrev ReservedReads (s : parse.Input) (raw : RawTerm) (tm : Model.Term) : Prop :=
   ∀ e, RawTermDenotes (termCell s.t.scope) e raw → DenotesTerm s e tm
@@ -3806,7 +3876,6 @@ private theorem reserved_type_eq {s : parse.Input} {t : term.Terms} {ty expected
   exact DenotesTerm.functional (denotes.mono (reserved_terms_extend pre post))
     (decode _ (matched ▸ reads.mono post.nodesExt.cells))
 
-set_option maxHeartbeats 1500000 in
 private theorem reserved_quot_is_quot {t t' : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {d : env.Decl} {text : Str}
     (read : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record
@@ -3826,7 +3895,6 @@ private theorem reserved_quot_is_quot {t t' : term.Terms} {ev : env.Environment}
     unwind run
     cases (Prod.mk.inj (Result.ok_injective run)).1
 
-set_option maxHeartbeats 1500000 in
 private theorem reserved_axiom_pass {t t' : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {d : env.Decl} {text : Str} {arity : Usize}
     (read : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record
@@ -3914,7 +3982,7 @@ private theorem fixedSpellings_registry :
   rw [spellings_val]
   exact List.Perm.map toStr (by decide)
 
-private theorem fixed_text_name {text : Str} (fixed : SpellingText text) :
+theorem fixed_text_name {text : Str} (fixed : SpellingText text) :
     ∃ nm ∈ fixedSpellings, bv text = joinBytes nm := by
   obtain ⟨i, atText⟩ := fixed
   have member : text ∈ synthetic.SPELLINGS.val := List.mem_of_getElem? atText
@@ -4051,32 +4119,30 @@ private theorem reserved_read_name {s : parse.Input} {nameKey : U32} {nm : Model
       simpa only [List.all_eq_true, decide_eq_true_eq] using ascii
     exact Slice.ext _ _ (List.map_injective_iff.mpr (fun x y h => UScalar.eq_of_val_eq h) eqBytes)
   subst str
-  apply arena_index_of_cell namesOK.1
+  apply arena_index_of_cell
   simpa only [cast_usize_val] using atName
 
-private theorem reserved_resolved_name {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {n : U32} {nm : Model.Name} (pre : Rep s k g ctr)
+private theorem reserved_resolved_name {s : parse.Input} {entries : List Model.Entry}
+    {n : U32} {nm : Model.Name} (keys : NameKeysOK s.env)
+    (hresolve : ∀ text, SpellingText text → ∀ h,
+      synthetic.resolve s.env s.context text = Result.ok (some h) →
+        ∃ observed, DenotesName s h observed ∧ arenaCell s.env.names h.val = some text ∧
+          observed ∈ (Model.allRows entries).map (·.name))
     (text : String) (slot : SpellingText (toStr text)) (plain : plainNameB nm = true)
     (bytes : joinBytes nm = text.toList.map Char.toNat)
     (short : text.length ≤ 1000) (ascii : text.toList.all (fun c => decide (c.toNat < 128)) = true)
     (resolved : synthetic.resolve s.env s.context (toStr text) = .ok (some n)) :
-    DenotesName s n nm ∧ nm ∈ (Model.allRows k.entries).map (·.name) := by
-  have phys := pre.2.2.1.core
-  have table := pre.2.2.2.1
-  have marks := pre.2.2.2.2.1
-  have caches := pre.2.2.2.2.2.1
-  have namesTotal := NameMapTotal.of_unpacked phys.unpacked.2.2.2.2.2.2.2.2.2.2.2.1
-  have spec := cached_context_rows table phys.keys caches.cached namesTotal marks.views
-  obtain ⟨observed, den, atName, member⟩ := (spec _ slot n).mp resolved
+    DenotesName s n nm ∧ nm ∈ (Model.allRows entries).map (·.name) := by
+  obtain ⟨observed, den, atName, member⟩ := hresolve _ slot n resolved
   obtain ⟨pl, nz⟩ := plainName_of plain
-  have den' := display_denotes phys.keys.tables pl nz atName (by
+  have den' := display_denotes keys.tables pl nz atName (by
     rw [bytes, bv, toStr_ascii (lit_fits _ short)]
     simpa only [List.all_eq_true, decide_eq_true_eq] using ascii)
   exact ⟨den', DenotesName.functional den den' ▸ member⟩
 
-private theorem reserved_axiom_valid {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+private theorem reserved_axiom_valid {s : parse.Input}
     {d : env.Decl} {row : Model.Row} {t' : term.Terms} {arity : Usize} {text : Str}
-    (pre : Rep s k g ctr) (den : DenotesRow s d row)
+    (terms : TermsPhysOK s.t) (den : DenotesRow s d row)
     (atName : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record s.env.names
       (UScalar.cast .Usize d.name) = .ok text)
     (quot : builtins.quotient_name text = .ok false)
@@ -4092,11 +4158,10 @@ private theorem reserved_axiom_valid {s : parse.Input} {k : Model.K} {g : RepGho
       term.Terms.same_structure out.en.t d.ty root = .ok true := by
   obtain ⟨kind, len, t₁, ck, out, root, u, level, ht, he, hc, empty, build, same⟩ :=
     reserved_axiom_pass atName quot shaped flags run
-  have phys := pre.2.2.1.core.terms
   have level' : (if arity = 1#usize then
         ∃ p, d.params.val[0]? = some p ∧ term.Terms.level s.t (.Param p) = .ok (u, ck.en.t)
       else ck.en.t = s.t ∧ u = 0#u32) := by rw [ht]; exact level
-  obtain ⟨start, param⟩ := reserved_start phys den len empty level'
+  obtain ⟨start, param⟩ := reserved_start terms den len empty level'
   have endExt := (builtins_expected_type_priv_ext start build).1
   have modelKind : row.kind = .axiom := by
     have read := den.kind
@@ -4105,42 +4170,52 @@ private theorem reserved_axiom_valid {s : parse.Input} {k : Model.K} {g : RepGho
   exact ⟨modelKind, den.params.length_eq.symm.trans len, ck, out, root, u, param, he, hc, empty,
     start.1, endExt, build, same⟩
 
-private theorem reserved_trust_model {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+private theorem reserved_trust_model {s : parse.Input} {entries : List Model.Entry}
     {d : env.Decl} {row : Model.Row} {t' : term.Terms}
-    (pre : Rep s k g ctr) (den : DenotesRow s d row) (closed : TermClosed s.t d.ty)
+    (keys : NameKeysOK s.env) (terms : TermsPhysOK s.t)
+    (hresolve : ∀ text, SpellingText text → ∀ h,
+      synthetic.resolve s.env s.context text = Result.ok (some h) →
+        ∃ observed, DenotesName s h observed ∧ arenaCell s.env.names h.val = some text ∧
+          observed ∈ (Model.allRows entries).map (·.name))
+    (den : DenotesRow s d row) (closed : TermClosed s.t d.ty)
     (atName : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record s.env.names
       (UScalar.cast .Usize d.name) = .ok (toStr "Lean.trustCompiler"))
     (flags : d.unsafe_ = false ∧ d.«partial» = false)
     (run : builtins.validate s.t s.env s.context d = .ok (.Ok (), t')) :
-    row.kind = .axiom ∧ row.params.length = 0 ∧ `True ∈ (Model.allRows k.entries).map (·.name) ∧
+    row.kind = .axiom ∧ row.params.length = 0 ∧ `True ∈ (Model.allRows entries).map (·.name) ∧
       row.type = Model.expectedType `Lean.trustCompiler row.params := by
   obtain ⟨kind, length, ck, finish, root, u, _, ev, ctx, _, start, last, expected, same⟩ :=
-    reserved_axiom_valid (arity := 0#usize) pre den atName
+    reserved_axiom_valid (arity := 0#usize) terms den atName
       (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])
-      (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, bind_ok, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])
+      reservedShape_Lean_trustCompiler
       flags run
   obtain ⟨_, _, key, resolve, raw⟩ := expected_trust_raw ⟨start.1, start.2.1, start.2.2.1⟩ expected
   rw [ev, ctx] at resolve
-  obtain ⟨trueName, member⟩ := reserved_resolved_name (nm := `True) pre "True"
+  obtain ⟨trueName, member⟩ := reserved_resolved_name (nm := `True) keys hresolve "True"
     ⟨19, by rw [synthetic.SPELLINGS, Array.make_val]; rfl⟩ (by decide) (by decide) (by decide) (by decide) resolve
   have params : row.params = List.nil := List.length_eq_zero_iff.mp length
-  refine ⟨kind, length, member, reserved_type_eq pre.2.2.1.core.terms last den.type closed same raw ?_⟩
+  refine ⟨kind, length, member, reserved_type_eq terms last den.type closed same raw ?_⟩
   rw [params]
   exact reserved_const trueName .nil
 
-private theorem reserved_choice_model {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+private theorem reserved_choice_model {s : parse.Input} {entries : List Model.Entry}
     {d : env.Decl} {row : Model.Row} {t' : term.Terms}
-    (pre : Rep s k g ctr) (den : DenotesRow s d row) (closed : TermClosed s.t d.ty)
+    (keys : NameKeysOK s.env) (terms : TermsPhysOK s.t)
+    (hresolve : ∀ text, SpellingText text → ∀ h,
+      synthetic.resolve s.env s.context text = Result.ok (some h) →
+        ∃ observed, DenotesName s h observed ∧ arenaCell s.env.names h.val = some text ∧
+          observed ∈ (Model.allRows entries).map (·.name))
+    (den : DenotesRow s d row) (closed : TermClosed s.t d.ty)
     (atName : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record s.env.names
       (UScalar.cast .Usize d.name) = .ok (toStr "Classical.choice"))
     (flags : d.unsafe_ = false ∧ d.«partial» = false)
     (run : builtins.validate s.t s.env s.context d = .ok (.Ok (), t')) :
-    row.kind = .axiom ∧ row.params.length = 1 ∧ `Nonempty ∈ (Model.allRows k.entries).map (·.name) ∧
+    row.kind = .axiom ∧ row.params.length = 1 ∧ `Nonempty ∈ (Model.allRows entries).map (·.name) ∧
       row.type = Model.expectedType `Classical.choice row.params := by
   obtain ⟨kind, length, ck, finish, root, u, param, ev, ctx, empty, start, last, expected, same⟩ :=
-    reserved_axiom_valid (arity := 1#usize) pre den atName
+    reserved_axiom_valid (arity := 1#usize) terms den atName
       (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])
-      (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, bind_ok, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])
+      reservedShape_Classical_choice
       flags run
   obtain ⟨nm, params, uDen⟩ := param rfl
   obtain ⟨_, _, _, key, resolve, raw⟩ :=
@@ -4150,39 +4225,44 @@ private theorem reserved_choice_model {s : parse.Input} {k : Model.K} {g : RepGh
       (builtins_expected_type_priv_ext (t₀ := ck.en.t)
         ⟨TermsPrivExt.of_base start.1 start.2.1 start.2.2.1, by simp [empty]⟩ expected).1
   rw [ev, ctx] at resolve
-  obtain ⟨nonemptyName, member⟩ := reserved_resolved_name (nm := `Nonempty) pre "Nonempty"
+  obtain ⟨nonemptyName, member⟩ := reserved_resolved_name (nm := `Nonempty) keys hresolve "Nonempty"
     ⟨14, by rw [synthetic.SPELLINGS, Array.make_val]; rfl⟩ (by decide) (by decide) (by decide) (by decide) resolve
-  refine ⟨kind, length, member, reserved_type_eq pre.2.2.1.core.terms last den.type closed same raw ?_⟩
+  refine ⟨kind, length, member, reserved_type_eq terms last den.type closed same raw ?_⟩
   rw [params]
   unfold choiceRaw Model.expectedType
   have uDen' := uDen.mono move
   exact reserved_pi (reserved_sort uDen') (reserved_pi
     (reserved_app (reserved_const nonemptyName (.cons uDen' .nil)) reserved_bound) reserved_bound)
 
-private theorem reserved_propext_model {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+private theorem reserved_propext_model {s : parse.Input} {entries : List Model.Entry}
     {d : env.Decl} {row : Model.Row} {t' : term.Terms}
-    (pre : Rep s k g ctr) (den : DenotesRow s d row) (closed : TermClosed s.t d.ty)
+    (keys : NameKeysOK s.env) (terms : TermsPhysOK s.t)
+    (hresolve : ∀ text, SpellingText text → ∀ h,
+      synthetic.resolve s.env s.context text = Result.ok (some h) →
+        ∃ observed, DenotesName s h observed ∧ arenaCell s.env.names h.val = some text ∧
+          observed ∈ (Model.allRows entries).map (·.name))
+    (den : DenotesRow s d row) (closed : TermClosed s.t d.ty)
     (atName : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record s.env.names
       (UScalar.cast .Usize d.name) = .ok (toStr "propext"))
     (flags : d.unsafe_ = false ∧ d.«partial» = false)
     (run : builtins.validate s.t s.env s.context d = .ok (.Ok (), t')) :
-    row.kind = .axiom ∧ row.params.length = 0 ∧ `Iff ∈ (Model.allRows k.entries).map (·.name) ∧
-      `Eq ∈ (Model.allRows k.entries).map (·.name) ∧
+    row.kind = .axiom ∧ row.params.length = 0 ∧ `Iff ∈ (Model.allRows entries).map (·.name) ∧
+      `Eq ∈ (Model.allRows entries).map (·.name) ∧
       row.type = Model.expectedType `propext row.params := by
   obtain ⟨kind, length, ck, finish, root, u, _, ev, ctx, _, start, last, expected, same⟩ :=
-    reserved_axiom_valid (arity := 0#usize) pre den atName
+    reserved_axiom_valid (arity := 0#usize) terms den atName
       (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])
-      (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, bind_ok, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])
+      reservedShape_propext
       flags run
   obtain ⟨_, _, iffKey, eqKey, one, iffFound, eqFound, oneCell, zeroCell, raw⟩ :=
     expected_propext_raw ⟨start.1, start.2.1, start.2.2.1⟩ expected
   rw [ev, ctx] at iffFound eqFound
-  obtain ⟨iffDen, iffMember⟩ := reserved_resolved_name (nm := `Iff) pre "Iff"
+  obtain ⟨iffDen, iffMember⟩ := reserved_resolved_name (nm := `Iff) keys hresolve "Iff"
     ⟨7, by rw [synthetic.SPELLINGS, Array.make_val]; rfl⟩ (by decide) (by decide) (by decide) (by decide) iffFound
-  obtain ⟨eqDen, eqMember⟩ := reserved_resolved_name (nm := `Eq) pre "Eq"
+  obtain ⟨eqDen, eqMember⟩ := reserved_resolved_name (nm := `Eq) keys hresolve "Eq"
     ⟨6, by rw [synthetic.SPELLINGS, Array.make_val]; rfl⟩ (by decide) (by decide) (by decide) (by decide) eqFound
   have params : row.params = List.nil := List.length_eq_zero_iff.mp length
-  refine ⟨kind, length, iffMember, eqMember, reserved_type_eq pre.2.2.1.core.terms last den.type closed same raw ?_⟩
+  refine ⟨kind, length, iffMember, eqMember, reserved_type_eq terms last den.type closed same raw ?_⟩
   rw [params]
   unfold propextRaw Model.expectedType
   have z : DenotesLevel { s with t := finish.en.t } 0#u32 .zero := .zero zeroCell
@@ -4195,33 +4275,38 @@ private theorem reserved_propext_model {s : parse.Input} {k : Model.K} {g : RepG
     | apply reserved_pi
     | apply reserved_app
 
-private theorem reserved_quot_sound_model {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+private theorem reserved_quot_sound_model {s : parse.Input} {entries : List Model.Entry}
     {d : env.Decl} {row : Model.Row} {t' : term.Terms}
-    (pre : Rep s k g ctr) (den : DenotesRow s d row) (closed : TermClosed s.t d.ty)
+    (keys : NameKeysOK s.env) (terms : TermsPhysOK s.t)
+    (hresolve : ∀ text, SpellingText text → ∀ h,
+      synthetic.resolve s.env s.context text = Result.ok (some h) →
+        ∃ observed, DenotesName s h observed ∧ arenaCell s.env.names h.val = some text ∧
+          observed ∈ (Model.allRows entries).map (·.name))
+    (den : DenotesRow s d row) (closed : TermClosed s.t d.ty)
     (atName : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record s.env.names
       (UScalar.cast .Usize d.name) = .ok (toStr "Quot.sound"))
     (flags : d.unsafe_ = false ∧ d.«partial» = false)
     (run : builtins.validate s.t s.env s.context d = .ok (.Ok (), t')) :
-    row.kind = .axiom ∧ row.params.length = 1 ∧ `Eq ∈ (Model.allRows k.entries).map (·.name) ∧
-      `Quot ∈ (Model.allRows k.entries).map (·.name) ∧ `Quot.mk ∈ (Model.allRows k.entries).map (·.name) ∧
+    row.kind = .axiom ∧ row.params.length = 1 ∧ `Eq ∈ (Model.allRows entries).map (·.name) ∧
+      `Quot ∈ (Model.allRows entries).map (·.name) ∧ `Quot.mk ∈ (Model.allRows entries).map (·.name) ∧
       row.type = Model.expectedType `Quot.sound row.params := by
   obtain ⟨kind, length, ck, finish, root, u, param, ev, ctx, empty, start, last, expected, same⟩ :=
-    reserved_axiom_valid (arity := 1#usize) pre den atName
+    reserved_axiom_valid (arity := 1#usize) terms den atName
       (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])
-      (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, bind_ok, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])
+      reservedShape_Quot_sound
       flags run
   obtain ⟨nm, params, uDen⟩ := param rfl
   obtain ⟨_, _, _, zeroCell, quotKey, mkKey, eqKey, quotFound, mkFound, eqFound, raw⟩ :=
     expected_quot_sound_raw ⟨start.1, start.2.1, start.2.2.1⟩ expected
   rw [ev, ctx] at quotFound mkFound eqFound
-  obtain ⟨quotDen, quotMember⟩ := reserved_resolved_name (nm := `Quot) pre "Quot"
+  obtain ⟨quotDen, quotMember⟩ := reserved_resolved_name (nm := `Quot) keys hresolve "Quot"
     ⟨15, by rw [synthetic.SPELLINGS, Array.make_val]; rfl⟩ (by decide) (by decide) (by decide) (by decide) quotFound
-  obtain ⟨mkDen, mkMember⟩ := reserved_resolved_name (nm := `Quot.mk) pre "Quot.mk"
+  obtain ⟨mkDen, mkMember⟩ := reserved_resolved_name (nm := `Quot.mk) keys hresolve "Quot.mk"
     ⟨16, by rw [synthetic.SPELLINGS, Array.make_val]; rfl⟩ (by decide) (by decide) (by decide) (by decide) mkFound
-  obtain ⟨eqDen, eqMember⟩ := reserved_resolved_name (nm := `Eq) pre "Eq"
+  obtain ⟨eqDen, eqMember⟩ := reserved_resolved_name (nm := `Eq) keys hresolve "Eq"
     ⟨6, by rw [synthetic.SPELLINGS, Array.make_val]; rfl⟩ (by decide) (by decide) (by decide) (by decide) eqFound
   refine ⟨kind, length, eqMember, quotMember, mkMember,
-    reserved_type_eq pre.2.2.1.core.terms last den.type closed same raw ?_⟩
+    reserved_type_eq terms last den.type closed same raw ?_⟩
   rw [params]
   unfold quotSoundRaw Model.expectedType
   have phys : TermsPhysOK ck.en.t := ⟨start.1, start.2.1, start.2.2.1⟩
@@ -4239,19 +4324,23 @@ private theorem reserved_quot_sound_model {s : parse.Input} {k : Model.K} {g : R
     | apply reserved_pi
     | apply reserved_app
 
-set_option maxHeartbeats 1500000 in
-private theorem deferred_model_reserved {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+theorem deferred_model_reserved {s : parse.Input} {entries : List Model.Entry}
     {d : env.Decl} {row : Model.Row} {t' : term.Terms}
-    (pre : Rep s k g ctr) (den : DenotesRow s d row) (ordinary : plainKind d.kind)
+    (keys : NameKeysOK s.env) (terms : TermsPhysOK s.t)
+    (hresolve : ∀ text, SpellingText text → ∀ h,
+      synthetic.resolve s.env s.context text = Result.ok (some h) →
+        ∃ observed, DenotesName s h observed ∧ arenaCell s.env.names h.val = some text ∧
+          observed ∈ (Model.allRows entries).map (·.name))
+    (den : DenotesRow s d row) (ordinary : plainKind d.kind)
     (closed : TermClosed s.t d.ty) (flags : d.unsafe_ = false ∧ d.«partial» = false)
     (run : builtins.validate s.t s.env s.context d = .ok (.Ok (), t')) :
-    Model.ReservedOK (Model.allRows k.entries) row := by
+    Model.ReservedOK (Model.allRows entries) row := by
   have named {nm : Model.Name} (eq : row.name = nm) (text : String)
       (plain : plainNameB nm = true) (bytes : joinBytes nm = text.toList.map Char.toNat)
       (short : text.length ≤ 1000) (ascii : text.toList.all (fun c => decide (c.toNat < 128)) = true) :
       verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record s.env.names
         (UScalar.cast .Usize d.name) = .ok (toStr text) :=
-    reserved_read_name pre.2.2.1.core.keys.tables (eq ▸ den.name) text plain bytes short ascii
+    reserved_read_name keys.tables (eq ▸ den.name) text plain bytes short ascii
   have noInd {text : Str} {arity np ni : Usize} {ctors : builtins.Ctors}
       (atName : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record s.env.names
         (UScalar.cast .Usize d.name) = .ok text)
@@ -4273,75 +4362,75 @@ private theorem deferred_model_reserved {s : parse.Input} {k : Model.K} {g : Rep
     rcases reserved with nm | nm | nm | nm | nm | nm | nm | nm | nm | nm | nm | nm | nm | nm | nm | nm | nm | nm | nm | nm | nm | nm | nm
     · have atName := named nm "Quot" (by decide) (by decide) (by decide) (by decide)
       exact (reserved_quot_is_quot atName (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]) ordinary
-        (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]) flags run).elim
+        (reserved_shape_quot (.inl rfl)) flags run).elim
     · have atName := named nm "Quot.mk" (by decide) (by decide) (by decide) (by decide)
       exact (reserved_quot_is_quot atName (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]) ordinary
-        (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]) flags run).elim
+        (reserved_shape_quot (.inr (.inl rfl))) flags run).elim
     · have atName := named nm "Quot.lift" (by decide) (by decide) (by decide) (by decide)
       exact (reserved_quot_is_quot atName (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]) ordinary
-        (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]) flags run).elim
+        (reserved_shape_quot (.inr (.inr (.inl rfl)))) flags run).elim
     · have atName := named nm "Quot.ind" (by decide) (by decide) (by decide) (by decide)
       exact (reserved_quot_is_quot atName (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]) ordinary
-        (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]) flags run).elim
+        (reserved_shape_quot (.inr (.inr (.inr rfl)))) flags run).elim
     · have atName := named nm "False" (by decide) (by decide) (by decide) (by decide)
       exact (noInd (arity := 0#usize) (np := 0#usize) (ni := 0#usize) (ctors := .None)
-        atName (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])).elim
+        atName reservedShape_False).elim
     · have atName := named nm "True" (by decide) (by decide) (by decide) (by decide)
       exact (noInd (arity := 0#usize) (np := 0#usize) (ni := 0#usize) (ctors := .TrueIntro)
-        atName (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])).elim
+        atName reservedShape_True).elim
     · have atName := named nm "True.intro" (by decide) (by decide) (by decide) (by decide)
       exact (noCtor (arity := 0#usize) (parent := toStr "True") (np := 0#usize) (nf := 0#usize)
-        atName (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])).elim
+        atName reservedShape_True_intro).elim
     · have atName := named nm "Eq" (by decide) (by decide) (by decide) (by decide)
       exact (noInd (arity := 1#usize) (np := 2#usize) (ni := 1#usize) (ctors := .EqRefl)
-        atName (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])).elim
+        atName reservedShape_Eq).elim
     · have atName := named nm "Eq.refl" (by decide) (by decide) (by decide) (by decide)
       exact (noCtor (arity := 1#usize) (parent := toStr "Eq") (np := 2#usize) (nf := 0#usize)
-        atName (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])).elim
+        atName reservedShape_Eq_refl).elim
     · have atName := named nm "Nat" (by decide) (by decide) (by decide) (by decide)
       exact (noInd (arity := 0#usize) (np := 0#usize) (ni := 0#usize) (ctors := .Nat)
-        atName (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])).elim
+        atName reserved_shape_nat).elim
     · have atName := named nm "Nat.zero" (by decide) (by decide) (by decide) (by decide)
       exact (noCtor (arity := 0#usize) (parent := toStr "Nat") (np := 0#usize) (nf := 0#usize)
-        atName (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])).elim
+        atName reserved_shape_natZero).elim
     · have atName := named nm "Nat.succ" (by decide) (by decide) (by decide) (by decide)
       exact (noCtor (arity := 0#usize) (parent := toStr "Nat") (np := 0#usize) (nf := 1#usize)
-        atName (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])).elim
+        atName reserved_shape_natSucc).elim
     · have atName := named nm "Bool" (by decide) (by decide) (by decide) (by decide)
       exact (noInd (arity := 0#usize) (np := 0#usize) (ni := 0#usize) (ctors := .Bool)
-        atName (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])).elim
+        atName reservedShape_Bool).elim
     · have atName := named nm "Bool.false" (by decide) (by decide) (by decide) (by decide)
       exact (noCtor (arity := 0#usize) (parent := toStr "Bool") (np := 0#usize) (nf := 0#usize)
-        atName (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])).elim
+        atName reserved_shape_boolFalse).elim
     · have atName := named nm "Bool.true" (by decide) (by decide) (by decide) (by decide)
       exact (noCtor (arity := 0#usize) (parent := toStr "Bool") (np := 0#usize) (nf := 0#usize)
-        atName (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])).elim
+        atName reserved_shape_boolTrue).elim
     · have atName := named nm "Nonempty" (by decide) (by decide) (by decide) (by decide)
       exact (noInd (arity := 1#usize) (np := 1#usize) (ni := 0#usize) (ctors := .NonemptyIntro)
-        atName (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])).elim
+        atName reservedShape_Nonempty).elim
     · have atName := named nm "Nonempty.intro" (by decide) (by decide) (by decide) (by decide)
       exact (noCtor (arity := 1#usize) (parent := toStr "Nonempty") (np := 1#usize) (nf := 1#usize)
-        atName (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])).elim
+        atName reservedShape_Nonempty_intro).elim
     · have atName := named nm "Iff" (by decide) (by decide) (by decide) (by decide)
       exact (noInd (arity := 0#usize) (np := 2#usize) (ni := 0#usize) (ctors := .IffIntro)
-        atName (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])).elim
+        atName reservedShape_Iff).elim
     · have atName := named nm "Iff.intro" (by decide) (by decide) (by decide) (by decide)
       exact (noCtor (arity := 0#usize) (parent := toStr "Iff") (np := 2#usize) (nf := 2#usize)
-        atName (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])).elim
+        atName reservedShape_Iff_intro).elim
     · have atName := named nm "propext" (by decide) (by decide) (by decide) (by decide)
-      obtain ⟨kind, length, schema⟩ := reserved_propext_model pre den closed atName flags run
+      obtain ⟨kind, length, schema⟩ := reserved_propext_model keys terms hresolve den closed atName flags run
       simpa [Model.ReservedOK, nm, ← den.unsafeEq, ← den.partialEq, flags.1, flags.2] using
         And.intro length (And.intro kind schema)
     · have atName := named nm "Classical.choice" (by decide) (by decide) (by decide) (by decide)
-      obtain ⟨kind, length, schema⟩ := reserved_choice_model pre den closed atName flags run
+      obtain ⟨kind, length, schema⟩ := reserved_choice_model keys terms hresolve den closed atName flags run
       simpa [Model.ReservedOK, nm, ← den.unsafeEq, ← den.partialEq, flags.1, flags.2] using
         And.intro length (And.intro kind schema)
     · have atName := named nm "Quot.sound" (by decide) (by decide) (by decide) (by decide)
-      obtain ⟨kind, length, schema⟩ := reserved_quot_sound_model pre den closed atName flags run
+      obtain ⟨kind, length, schema⟩ := reserved_quot_sound_model keys terms hresolve den closed atName flags run
       simpa [Model.ReservedOK, nm, ← den.unsafeEq, ← den.partialEq, flags.1, flags.2] using
         And.intro length (And.intro kind schema)
     · have atName := named nm "Lean.trustCompiler" (by decide) (by decide) (by decide) (by decide)
-      obtain ⟨kind, length, schema⟩ := reserved_trust_model pre den closed atName flags run
+      obtain ⟨kind, length, schema⟩ := reserved_trust_model keys terms hresolve den closed atName flags run
       simpa [Model.ReservedOK, nm, ← den.unsafeEq, ← den.partialEq, flags.1, flags.2] using
         And.intro length (And.intro kind schema)
 
@@ -4385,7 +4474,12 @@ theorem install_deferred_sim_of_pass {s s' : parse.Input} {k : Model.K} {g : Rep
   have fresh := install_fresh_name phys repT.2.2.2.1.complete hinv denPrep.name (insert_decl_env ins)
   have closedAtValidation : TermClosed a.t rowRaw.ty :=
     termClosed_mono (check_closed_ok hrep.2.2.1.core.terms.store typeCall) growA.2.2.1
-  have reserved := deferred_model_reserved repA ((rowDen o).mono growA) ordinary closedAtValidation flags validated
+  have reserved := deferred_model_reserved (entries := k.entries) repA.2.2.1.core.keys repA.2.2.1.core.terms
+    (fun text slot n resolved =>
+      (cached_context_rows repA.2.2.2.1 repA.2.2.1.core.keys repA.2.2.2.2.2.1.cached
+        (NameMapTotal.of_unpacked repA.2.2.1.core.unpacked.2.2.2.2.2.2.2.2.2.2.2.1)
+        repA.2.2.2.2.1.views text slot n).mp resolved)
+    ((rowDen o).mono growA) ordinary closedAtValidation flags validated
   let job : parse.Job := ⟨alloc.sync.Arc.new rowRaw, val, isThm, lim, a.context⟩
   have body : JobBodyMatches s job d := deferred_job_body hden hnotImm rfl rfl
   have bodyPrep : JobBodyMatches prepared job d := by
@@ -4717,13 +4811,13 @@ theorem install_deferred_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
   have typeDen : ∃ ty, DenotesTerm s rawRow.ty ty := ⟨sig.type, denSig.2.2⟩
   cases r with
   | Err err =>
-    have fail := install_deferred_error hrep flags ordinary identity opaqueValue typeDen denValue hcall
+    have fail : IndFailCore s k g ctr s' := install_deferred_result hrep flags identity opaqueValue typeDen denValue hcall
     exact ⟨fail.2.1, (fun h => by cases h), fun _ h => by cases h; exact fail⟩
   | Ok u =>
     cases u
     obtain ⟨grow, sp, rs, g', subset, rows, _, rep⟩ :=
       install_deferred_sim_of_pass hrep hinv hden hfp hnotImm
-        (install_deferred_pass hrep flags ordinary identity opaqueValue typeDen denValue hcall)
+        (install_deferred_result hrep flags identity opaqueValue typeDen denValue hcall)
     exact ⟨grow, fun _ => ⟨sp, rs, g', subset, rows, rep⟩, fun _ h => by cases h⟩
 
 /-- The model step and represented state after the checks and insertion of a immediate declaration. -/
@@ -4846,18 +4940,17 @@ theorem install_immediate_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} 
   subst fp
   cases r with
   | Err _ =>
-    have fail := install_immediate_error hrep flag hcall
+    have fail : IndFailCore s k g ctr s' := install_immediate_result hrep flag identity opaqueValue hcall
     exact ⟨fail.2.1, (fun h => by cases h), fun _ _ => fail⟩
   | Ok u =>
     cases u
     obtain ⟨grow, sp, rs, g', subset, rows, checks, _, rep⟩ :=
       install_immediate_sim_of_pass hrep hinv hden himm
-        (install_immediate_pass hrep flag identity ordinary opaqueValue hcall)
+        (install_immediate_result hrep flag identity opaqueValue hcall)
     exact ⟨grow, fun _ => ⟨sp, rs, g', subset, rows, checks, rep⟩, fun _ h => by cases h⟩
 
 section
 
-set_option maxHeartbeats 1500000
 
 private abbrev DeclareVerdict := core.result.Result Unit (error_ast.Error error.Diagnostic)
 
@@ -4882,35 +4975,35 @@ private theorem mutual_build_loop {s : parse.Input}
   intro loop ih iter ds res call verdict finish accepted
   obtain ⟨⟨o, iter1⟩, next, call⟩ := bind_eq_ok call
   rcases intoIter_next next with ⟨rfl, done⟩ | ⟨m, rfl, rest⟩
-  · try simp only at call
-    obtain ⟨⟨r, out⟩, run, call⟩ := bind_eq_ok call
+  · obtain ⟨⟨r, out⟩, run, call⟩ := bind_eq_ok call
+
     cases Result.ok_injective call
     cases accepted
     exact ⟨ds, [], [], by simp, by rw [done]; exact .nil, rfl, run⟩
-  · try simp only at call
-    obtain ⟨v, checkValue, call⟩ := bind_eq_ok call
+  · obtain ⟨v, checkValue, call⟩ := bind_eq_ok call
+
     obtain ⟨state, prep, call⟩ := bind_eq_ok call
     cases v with
     | Err _ =>
       cases Result.ok_injective prep
-      try simp only at call
+      simp only at call
       cases Result.ok_injective call
       cases accepted
     | Ok uv =>
       cases uv
-      try simp only at prep
+      simp only at prep
       obtain ⟨r, buildRow, prep⟩ := bind_eq_ok prep
       cases r with
       | Err _ =>
         cases Result.ok_injective prep
-        try simp only at call
+        simp only at call
         cases Result.ok_injective call
         cases accepted
       | Ok row =>
-        try simp only at prep
+        simp only at prep
         obtain ⟨ds1, push, prep⟩ := bind_eq_ok prep
         cases Result.ok_injective prep
-        try simp only at call
+        simp only at call
         obtain ⟨built, more, defs, grown, align, sizes, run⟩ := ih _ _ _ call verdict finish accepted
         obtain ⟨sig, rawSig, denSig, params, kind, uEq, pEq, ident⟩ := into_decl_denotes_of_arenas arenas buildRow
         obtain ⟨value, read⟩ := valid_expr_denotes_of_arenas arenas checkValue
@@ -5058,61 +5151,41 @@ private theorem mutual_scan {base : parse.Input} (terms : TermsPhysOK base.t)
       rw [tail, old, List.tail_cons] at mem
       exact .tail _ mem
     simp only at stepRun
-    have refused : ∀ p, step = .inl p → ∃ err, p.1 = .Err err ∧ RepStep base p.2 := by
-      intro p eq
-      subst step
+    have outcome : (∃ err out, step = .inl (.Err err, out) ∧ RepStep base out) ∨
+        ∃ next, step = .inr (.inl (next, decls, names, scope, iter1)) ∧
+          MutualMemberChecked base (d, value) ∧ RepStep base next := by
       unwind stepRun
-      all_goals first
-        | (cases Result.ok_injective stepRun; exact ⟨_, rfl, start⟩)
-        | (cases Result.ok_injective stepRun
-           refine ⟨_, rfl, ?_⟩
-           exact start.trans (check_uninterpreted_expr_repStep (start.fields.env.symm ▸ namesOK) ‹_›))
-        | (cases Result.ok_injective stepRun
-           refine ⟨_, rfl, ?_⟩
-           have s1 := start.trans (check_uninterpreted_expr_repStep (start.fields.env.symm ▸ namesOK) ‹_›)
-           exact s1.trans (check_uninterpreted_expr_repStep (s1.fields.env.symm ▸ namesOK) ‹_›))
-        | (cases Result.ok_injective stepRun
-           all_goals
-             refine ⟨_, rfl, ?_⟩
-             have s1 := start.trans (check_uninterpreted_expr_repStep (start.fields.env.symm ▸ namesOK) ‹_›)
-             have s2 := s1.trans (check_uninterpreted_expr_repStep (s1.fields.env.symm ▸ namesOK) ‹_›)
-             have eq := validate_flagged_terms flaggedHere ‹_›
-             rw [eq]
-             exact s2)
-    have continued : ∀ q, step = .inr (.inl q) →
-        ∃ next, q = (next, decls, names, scope, iter1) ∧ MutualMemberChecked base (d, value) ∧ RepStep base next := by
-      intro stepArg eq
-      subst step
-      unwind stepRun
-      all_goals try (cases Result.ok_injective stepRun; done)
-      cases Result.ok_injective stepRun
+      all_goals cases Result.ok_injective stepRun
+      all_goals try
+        refine .inl ⟨_, _, rfl, ?_⟩
+        first
+        | exact start
+        | exact start.trans (check_uninterpreted_expr_repStep (start.fields.env.symm ▸ namesOK) ‹_›)
+        | have s1 := start.trans (check_uninterpreted_expr_repStep (start.fields.env.symm ▸ namesOK) ‹_›)
+          have s2 := s1.trans (check_uninterpreted_expr_repStep (s1.fields.env.symm ▸ namesOK) ‹_›)
+          first
+          | exact s2
+          | have eq := validate_flagged_terms flaggedHere ‹_›
+            rw [eq]
+            exact s2
       have unitEq (x : Unit) : x = () := by cases x; rfl
       simp only [unitEq] at *
       have type : parse.Input.check_closed self d.name d.ty = .ok (.Ok ()) := by assumption
       have body : parse.Input.check_closed self d.name value = .ok (.Ok ()) := by assumption
       have checked := checkedMutualMember (q := (d, value)) start namesOK terms flaggedHere type body
         (map_err_accepts ‹_› ‹_›) (map_err_accepts ‹_› ‹_›) ‹_›
-      exact ⟨_, rfl, checked.1, checked.2⟩
-    cases step with
-    | inl p =>
-      obtain ⟨err, errEq, state⟩ := refused p rfl
-      cases Result.ok_injective run
-      exact .inl ⟨err, p.2, congrArg Sum.inl (Prod.ext errEq rfl), state⟩
-    | inr tag =>
-      cases tag with
-      | inr out =>
-        unwind stepRun
-        all_goals cases Result.ok_injective stepRun
-      | inl next =>
-        obtain ⟨after, rfl, ready, rep⟩ := continued next rfl
-        simp only at run
-        rcases ih _ _ _ run rep tailMembers with denied | ⟨done, mid, dst, ins, kept, indices, calls, out⟩
-        · exact .inl denied
-        · refine .inr ⟨?_, mid, dst, ins, kept, indices, calls, out⟩
-          intro h hm
-          rcases List.mem_cons.mp hm with rfl | later
-          · exact ready
-          · exact done _ (by rw [tail, old, List.tail_cons]; exact later)
+      exact .inr ⟨_, rfl, checked.1, checked.2⟩
+    rcases outcome with ⟨err, out, rfl, state⟩ | ⟨after, rfl, ready, rep⟩
+    · cases Result.ok_injective run
+      exact .inl ⟨err, out, rfl, state⟩
+    simp only at run
+    rcases ih _ _ _ run rep tailMembers with denied | ⟨done, mid, dst, ins, kept, indices, calls, out⟩
+    · exact .inl denied
+    · refine .inr ⟨?_, mid, dst, ins, kept, indices, calls, out⟩
+      intro h hm
+      rcases List.mem_cons.mp hm with rfl | later
+      · exact ready
+      · exact done _ (by rw [tail, old, List.tail_cons]; exact later)
 
 def SingletonDefs (extra : List Model.Entry) : Prop :=
   ∀ e ∈ extra, ∃ sig val hints sf, e.decl = .definition sig val hints sf ∧ e.checked = true
@@ -5224,10 +5297,10 @@ private theorem install_checked_single_open {s s' : parse.Input} {k : Model.K} {
   have noBlock : ¬ (isInductiveKind d.kind ∨ isConstructorKind d.kind) := by
     cases kind : d.kind <;> simp only [kind, plainKind, isInductiveKind, isConstructorKind, or_false,
       not_false_eq_true] at ordinary ⊢
-    all_goals exact ordinary.elim
+
   obtain ⟨failed, ready, oldPhys, oldRows, marks, caches, jobs⟩ := hrep
   obtain ⟨newPhys, grow, fresh⟩ :=
-    install_phys_frame oldPhys caches.constant.2 namesOK handlesOK (fun _ => ordinary)
+    install_phys_frame oldPhys namesOK handlesOK (fun _ => ordinary)
       (fun q eq => by rw [eq] at ordinary; exact ordinary.elim) admissible call
   obtain ⟨record, _⟩ := insert_decl_frame call
   have failed' : s'.transaction_failed = false := by rw [record]; exact failed
@@ -5249,6 +5322,7 @@ private theorem RepOpen.of_count {s : parse.Input} {k : Model.K} {g : RepGhost} 
       marks.depUndoDesc, marks.outermostUndo, marks.constant, marks.model⟩,
     ⟨caches.cached, caches.packageHolder, caches.baseHolder, ?_, caches.poolPhys,
       caches.entry, ⟨caches.literals.cached, caches.literals.memo⟩, caches.stringPackageSafe,
+      caches.natLitVisible,
       caches.fingerprints.mono ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩, caches.constant⟩,
     ⟨fun job mem => ?_, jobs.gens, jobs.gensCached, jobs.model.lenEq, fun i bounded => ?_⟩⟩
   · intro store mem
@@ -5405,13 +5479,13 @@ private theorem mutual_insert_loop {base : parse.Input} {k : Model.K} {g : RepGh
   intro loop ih iter self out h extra current vals rep marks grow ready
   obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
   rcases intoIter_next hn with ⟨rfl, empty⟩ | ⟨⟨d, v⟩, rfl, rest⟩
-  · try simp only at h
-    cases Result.ok_injective h
+  · cases Result.ok_injective h
+
     rw [empty] at ready
     cases ready
     exact .inr ⟨self, current, rfl, marks, grow, by simpa using rep, by simp⟩
-  · try simp only at h
-    rw [rest] at ready
+  · rw [rest] at ready
+
     obtain ⟨mdl, remaining, here, later, rfl⟩ := List.forall₂_cons_left_iff.mp ready
     obtain ⟨⟨result, output⟩, inserted, h⟩ := bind_eq_ok h
     cases result with
@@ -5583,7 +5657,7 @@ private theorem mutual_insert_cache_fold {names : alloc.vec.Vec U32}
           exact live.insert envCall rowOK.1
         have jobsKeep := congrArg (·.jobs) (insert_decl_frame inserted).1
         have cachesNext : RepCachesOpen next g' :=
-          install_caches_jobs_frame_open_of_routes live.table keys terms route namesTotal
+          install_caches_jobs_frame_open_of_routes live.table keys route namesTotal
             caches liveNext grow inserted next.jobs (fun _ mem => .inl (jobsKeep ▸ mem))
         have poolPost : ∀ st ∈ post.stores.val, StorePoolEntryOK post g'.rows st := by
           intro store mem
@@ -5765,7 +5839,7 @@ theorem mutual_definition_block_sim_marks {s s' : parse.Input} {k : Model.K} {g 
         obtain ⟨v, _, rfl⟩ := List.mem_map.mp mem
         exact ⟨_, _, _, _, rfl, rfl⟩
       have all : Model.allRows (vals.map (mutualSingleton sf u p)) = entry.rows := by
-        simp only [Model.allRows, List.flatMap_map, mutualSingleton, entry, rows, Function.comp_def]
+        simp only [Model.allRows, List.flatMap_map, mutualSingleton, entry, rows]
         have flatten (xs : List Model.MutualDef) :
             xs.flatMap (fun x => [mutualModelRow u p x]) = xs.map (mutualModelRow u p) := by
           induction xs with
@@ -5901,8 +5975,7 @@ private theorem quotientSortFrame {rows : U32 → Option env.Decl} {en out : nbe
     {v : nbe.V} {r : core.result.Result U32 nbe.Fail} (pre : EnginePhysOK rows en)
     (run : nbe.Engine.sort_level en v = .ok (r, out)) : EnginePhysOK rows out := by
   rw [nbe.Engine.sort_level.eq_def] at run
-  peel run as ⟨step, call⟩
-  obtain ⟨val, next⟩ := step
+  obtain ⟨⟨val, next⟩, call, run⟩ := bind_eq_ok run
   have h := (engine_whnf_phys_frame pre call).1
   cases val with
   | Err err =>
@@ -5920,25 +5993,25 @@ private theorem quotientSortFrame {rows : U32 → Option env.Decl} {en out : nbe
 
 private theorem quotientInferTermFrame {rows : U32 → Option env.Decl} {en out : nbe.Engine}
     {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)} {e : U32} {check1 : Bool}
-    (pre : EnginePhysOK rows en) (bound : e.val < termLen en.t.scope)
+    (pre : EnginePhysOK rows en)
     (run : nbe.Engine.infer_term en check1 e = .ok (r,out)) :
     EnginePhysOK rows out ∧ TermsPrefix en.t out.t := by
   unfold nbe.Engine.infer_term at run
   obtain ⟨⟨_, _⟩, infer, run⟩ := bind_eq_ok run
-  obtain ⟨post, same⟩ := engine_infer_phys_frame pre bound infer
+  obtain ⟨post, same⟩ := engine_infer_phys_frame pre infer
   obtain ⟨final, pref, _⟩ := diagnostic_verdict_phys_frame post run
   exact ⟨final, same ▸ pref⟩
 
 private theorem quotientInferSortFrame {rows : U32 → Option env.Decl} {ck post : check.Checker}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)} {e : U32}
-    (pre : EnginePhysOK rows ck.en) (bound : e.val < termLen ck.en.t.scope)
+    (pre : EnginePhysOK rows ck.en)
     (run : check.Checker.infer_sort ck e true = .ok (r,post)) :
     EnginePhysOK rows post.en ∧ TermsPrefix ck.en.t post.en.t ∧ post.en.env = ck.en.env ∧
       TermsBackingKept ck.en.t post.en.t := by
   unfold check.Checker.infer_sort at run
   peel run as ⟨step, infer⟩
   obtain ⟨verdict, en⟩ := step
-  obtain ⟨p1, pref1⟩ := quotientInferTermFrame pre bound infer
+  obtain ⟨p1, pref1⟩ := quotientInferTermFrame pre infer
   have backing1 : TermsBackingKept ck.en.t en.t := queryInferTermBacking infer
   have ev1 := congrArg NamesKey.env (engine_infer_term_keeps_key infer)
   cases verdict with
@@ -5969,7 +6042,7 @@ private theorem quotientInferSortFrame {rows : U32 → Option env.Decl} {ck post
       exact ⟨p3, (pref1.trans pref2).trans pref3, ev3.trans (ev2.trans ev1),
         (backing1.trans backing2).trans (queryExportLevelBacking en' lv (ret, en'') exported)⟩
 
-private structure QuotBuild (rows : U32 → Option env.Decl) (start ck : check.Checker) (roots : List U32) : Prop where
+structure QuotBuild (rows : U32 → Option env.Decl) (start ck : check.Checker) (roots : List U32) : Prop where
   phys : EnginePhysOK rows ck.en
   pref : TermsPrefix start.en.t ck.en.t
   env : ck.en.env = start.en.env
@@ -5995,13 +6068,13 @@ private theorem QuotBuild.write {rows : U32 → Option env.Decl} {start ck : che
   pre.add ⟨pre.phys.terms.withTerms phys.1 phys.2.2.1, pre.phys.names.withTerms phys.2.1⟩
     phys.2.2.1 rfl backing phys.2.2.2
 
-private theorem QuotBuild.sort {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
+theorem QuotBuild.sort {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
     {t : term.Terms} {u root : U32} (pre : QuotBuild rows start ck roots)
     (run : term.Terms.node ck.en.t (.Sort u) = .ok (root,t)) :
     QuotBuild rows start { ck with en := { ck.en with t } } (root :: roots) :=
   pre.write (terms_node_phys_frame pre.phys.terms.terms pre.phys.names.tNames (nd := .Sort u) trivial run) (terms_node_backing run).2
 
-private theorem QuotBuild.constant {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
+theorem QuotBuild.constant {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
     {t : term.Terms} {n root : U32} {levels : Slice U32} (pre : QuotBuild rows start ck roots)
     (bound : n.val < arenaLen start.en.env.names) (run : term.Terms.constant ck.en.t n levels = .ok (root,t)) :
     QuotBuild rows start { ck with en := { ck.en with t } } (root :: roots) := by
@@ -6011,13 +6084,13 @@ private theorem QuotBuild.constant {rows : U32 → Option env.Decl} {start ck : 
     exact (terms_node_backing run).2
   exact pre.write (terms_constant_phys_frame pre.phys.terms.terms pre.phys.names.tNames (pre.env.symm ▸ bound) run) keep
 
-private theorem QuotBuild.app {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
+theorem QuotBuild.app {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
     {t : term.Terms} {fn arg root : U32} (pre : QuotBuild rows start ck roots)
     (run : term.Terms.app ck.en.t fn arg = .ok (root,t)) :
     QuotBuild rows start { ck with en := { ck.en with t } } (root :: roots) :=
   pre.write (terms_app_phys_frame pre.phys.terms.terms pre.phys.names.tNames run) (terms_node_backing (nd := .App fn arg) run).2
 
-private theorem QuotBuild.apps {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
+theorem QuotBuild.apps {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
     {t : term.Terms} {fn root : U32} {args : Slice U32} (pre : QuotBuild rows start ck roots)
     (found : fn ∈ roots) (run : term.Terms.apps ck.en.t fn args = .ok (root,t)) :
     QuotBuild rows start { ck with en := { ck.en with t } } (root :: roots) := by
@@ -6025,13 +6098,13 @@ private theorem QuotBuild.apps {rows : U32 → Option env.Decl} {start ck : chec
     quotientAppsFrame pre.phys.terms.terms pre.phys.names.tNames (pre.inRange fn found) run
   exact pre.write ⟨phys, names, pref, bound⟩ keep
 
-private theorem QuotBuild.local_ {rows : U32 → Option env.Decl} {start ck next : check.Checker} {roots : List U32}
+theorem QuotBuild.local_ {rows : U32 → Option env.Decl} {start ck next : check.Checker} {roots : List U32}
     {ty out : U32} (pre : QuotBuild rows start ck roots) (found : ty ∈ roots)
     (run : check.Checker.local ck ty none none = .ok (out,next)) : QuotBuild rows start next (out :: roots) := by
   obtain ⟨phys, pref, env, bound⟩ := quotientLocalFrame pre.phys (pre.inRange ty found) run
   exact pre.add phys pref env (queryCheckerLocalBacking run) bound
 
-private theorem QuotBuild.bind {rows : U32 → Option env.Decl} {start ck next : check.Checker} {roots : List U32}
+theorem QuotBuild.bind {rows : U32 → Option env.Decl} {start ck next : check.Checker} {roots : List U32}
     {vars : Slice U32} {body out : U32} (pre : QuotBuild rows start ck roots) (found : body ∈ roots)
     (members : ∀ v ∈ vars.val, v ∈ roots) (run : check.Checker.bind ck vars body false = .ok (out,next)) :
     QuotBuild rows start next (out :: roots) := by
@@ -6041,14 +6114,22 @@ private theorem QuotBuild.bind {rows : U32 → Option env.Decl} {start ck next :
     (pre.inRange body found) run).2.2.1
   exact pre.add phys pref env (checker_bind_backing run) bound
 
-local macro "quot_vars" : tactic => `(tactic|
-  (intro root mem
-   simp only [to_slice_make_val, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at mem ⊢
-   tauto))
+private theorem roots_cons {x : U32} {xs ys : List U32} (first : x ∈ ys)
+    (tail : ∀ v ∈ xs, v ∈ ys) : ∀ v ∈ x :: xs, v ∈ ys := by
+  intro v mem
+  rcases List.mem_cons.mp mem with rfl | rest
+  · exact first
+  · exact tail v rest
 
-set_option maxHeartbeats 1500000 in
+local macro "quot_vars" : tactic => `(tactic|
+  (simp only [to_slice_make_val]
+   repeat (apply roots_cons; qmem)
+   exact fun _ h => nomatch h))
+
 -- The quotient signatures share a prefix and then build distinct binders for their four sorts.
-theorem quotientTypePhysical {rows : U32 → Option env.Decl} {ck ck' : check.Checker} {d : env.Decl}
+open scoped Model.ProofParts
+
+start_proof quotientTypePhysicalFrame {rows : U32 → Option env.Decl} {ck ck' : check.Checker} {d : env.Decl}
     {kind : Str} {quot mk eq u v : U32} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (pre : EnginePhysOK rows ck.en) (ty : d.ty.val < termLen ck.en.t.scope)
     (quotBound : quot.val < arenaLen ck.en.env.names) (mkBound : mk.val < arenaLen ck.en.env.names)
@@ -6077,7 +6158,7 @@ theorem quotientTypePhysical {rows : U32 → Option env.Decl} {ck ck' : check.Ch
   have bq := bRel.constant quotBound hq
   obtain ⟨⟨q1,t3⟩, hq1, run⟩ := bind_eq_ok run
   have bq1 := bq.apps (by qmem) hq1
-  obtain ⟨isType, hType, run⟩ := bind_eq_ok run
+  obtain ⟨isType, -, run⟩ := bind_eq_ok run
   obtain ⟨⟨ck6, expected⟩, build, run⟩ := bind_eq_ok run
   have ready : ∃ roots, QuotBuild rows ck ck6 roots ∧ d.ty ∈ roots := by
     by_cases atType : isType = true
@@ -6085,14 +6166,14 @@ theorem quotientTypePhysical {rows : U32 → Option env.Decl} {ck ck' : check.Ch
       obtain ⟨⟨_,_⟩, h, build⟩ := bind_eq_ok build
       cases Result.ok_injective build
       exact ⟨_, bq1.bind (by qmem) (by quot_vars) h, by qmem⟩
-    · simp only [atType, ↓reduceIte] at build
-      obtain ⟨isCtor, hCtor, build⟩ := bind_eq_ok build
+    · simp only [atType] at build
+      obtain ⟨isCtor, -, build⟩ := bind_eq_ok build
       by_cases atCtor : isCtor = true
       · simp only [atCtor, ↓reduceIte] at build
         obtain ⟨⟨_,_⟩, h, build⟩ := bind_eq_ok build
         cases Result.ok_injective build
         exact ⟨_, bq1.bind (by qmem) (by quot_vars) h, by qmem⟩
-      · simp only [atCtor, ↓reduceIte] at build
+      · simp only [atCtor] at build
         obtain ⟨isLift, hLift, build⟩ := bind_eq_ok build
         by_cases atLift : isLift = true
         · have kindLift : kind = toStr "lift" := by simpa only [atLift, decide_eq_true_eq] using (str_eq_ok hLift).symm
@@ -6126,7 +6207,7 @@ theorem quotientTypePhysical {rows : U32 → Option env.Decl} {ck ck' : check.Ch
           obtain ⟨⟨_,_⟩, h, build⟩ := bind_eq_ok build
           cases Result.ok_injective build
           exact ⟨_, bx.bind (by qmem) (by quot_vars) h, by qmem⟩
-        · simp only [atLift, ↓reduceIte] at build
+        · simp only [atLift] at build
           obtain ⟨isInd, _, build⟩ := bind_eq_ok build
           obtain ⟨_, _, build⟩ := bind_eq_ok build
           obtain ⟨⟨x,ck7⟩, hx, build⟩ := bind_eq_ok build
@@ -6152,7 +6233,10 @@ theorem quotientTypePhysical {rows : U32 → Option env.Decl} {ck ck' : check.Ch
           obtain ⟨⟨_,_⟩, h, build⟩ := bind_eq_ok build
           cases Result.ok_injective build
           exact ⟨_, bBx.bind (by qmem) (by quot_vars) h, by qmem⟩
-  obtain ⟨roots, ready, hTy⟩ := ready
+  clear * - ready run
+
+finish_proof quotientTypePhysicalFrame := by
+  obtain ⟨roots, ready, -⟩ := ready
   obtain ⟨sameShape, _, run⟩ := bind_eq_ok run
   cases sameShape with
   | false =>
@@ -6163,8 +6247,18 @@ theorem quotientTypePhysical {rows : U32 → Option env.Decl} {ck ck' : check.Ch
   | true =>
     simp only [↓reduceIte] at run
     obtain ⟨⟨res, ck7⟩, infer, run⟩ := bind_eq_ok run
-    have ⟨out, pref, env, backing⟩ := quotientInferSortFrame ready.phys (ready.inRange _ hTy) infer
+    have ⟨out, pref, env, backing⟩ := quotientInferSortFrame ready.phys infer
     cases res <;> cases Result.ok_injective run <;> exact ⟨out, ready.pref.trans pref, env.trans ready.env, ready.backing.trans backing⟩
+
+theorem quotientTypePhysical {rows : U32 → Option env.Decl} {ck ck' : check.Checker} {d : env.Decl}
+    {kind : Str} {quot mk eq u v : U32} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (pre : EnginePhysOK rows ck.en) (ty : d.ty.val < termLen ck.en.t.scope)
+    (quotBound : quot.val < arenaLen ck.en.env.names) (mkBound : mk.val < arenaLen ck.en.env.names)
+    (eqBound : kind = toStr "lift" → eq.val < arenaLen ck.en.env.names)
+    (run : quotient.check_quotient_type ck d kind quot mk eq u v = .ok (r,ck')) :
+    EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
+      TermsBackingKept ck.en.t ck'.en.t := by
+  exact quotientTypePhysicalFrame pre ty quotBound mkBound eqBound run
 
 private theorem quotientWireString {s : String} (short : s.length ≤ 1000)
     (ascii : (s.toList.all fun c => decide (c.toNat < 128)) = true) : strToUTF8? (toStr s) = some s := by
@@ -6173,7 +6267,7 @@ private theorem quotientWireString {s : String} (short : s.length ≤ 1000)
   apply strToUTF8_of_bytes
   rw [bv, toStr_ascii (lit_fits _ short) bytes, sbv_ascii bytes]
 
-private theorem quotientWireStrings :
+theorem quotientWireStrings :
     strToUTF8? (toStr "type") = some "type" ∧ strToUTF8? (toStr "ctor") = some "ctor" ∧
       strToUTF8? (toStr "lift") = some "lift" ∧ strToUTF8? (toStr "ind") = some "ind" := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> exact quotientWireString (by decide) (by decide)
@@ -6231,7 +6325,7 @@ private theorem quotient_type_meaning {s : parse.Input} {ck ck' : check.Checker}
     rw [same] at read
     exact DenotesTerm.functional hdTy (decode _ read)
 
-private theorem quotientNameBound {s : parse.Input} {n : U32} {nm : Model.Name}
+theorem quotientNameBound {s : parse.Input} {n : U32} {nm : Model.Name}
     (keys : NameKeysOK s.env) (den : DenotesName s n nm) : n.val < arenaLen s.env.names := by
   rw [keys.tables.2.2.1]
   cases den <;> exact keys.tables.2.1.some_lt ‹_›
@@ -6248,7 +6342,6 @@ private theorem quotientEqReflRead {s : parse.Input} {eu eq : U32} {uNm eqNm : M
     (reserved_app (reserved_app (reserved_app (reserved_const heq (.cons hu .nil)) reserved_bound)
       reserved_bound) reserved_bound))
 
-set_option maxHeartbeats 1500000 in
 -- The two signature comparisons follow construction of the former and constructor schemas.
 theorem quotientEqPhysical {rows : U32 → Option env.Decl}
     {ck ck' : check.Checker} {eq eu : U32} {eqInfo eqCtor : env.Decl} {rawInfo rawCtor : RawTerm}
@@ -6470,7 +6563,7 @@ private theorem safeBlockCtorParams {before : List Model.Entry} {np : Nat} {type
     have no := (flags f mem).1
     rw [safe] at no
     cases no
-  simp only [flagged, ↓reduceIte] at pos
+  simp only [flagged] at pos
   obtain ⟨syn, pos⟩ := pos
   rcases shape.cases mem with ⟨index, sig, rec₀, refl₀, res₀, idx₀, k⟩ |
     ⟨t, hT, ctor, hC, sig, k⟩ | ⟨_, _, _, _, _, _, _, _, k⟩
@@ -6566,7 +6659,7 @@ structure QuotTerms (base : parse.Input) (t : term.Terms) : Prop where
   pref : TermsPrefix base.t t
   backing : TermsBackingKept base.t t
 
-private theorem QuotTerms.start {s : parse.Input}
+theorem QuotTerms.start {s : parse.Input}
     (terms : TermsPhysOK s.t) (names : TermNamesIn s.t s.env.names) :
     QuotTerms s s.t := ⟨terms, names, Layered.Check.TermsPrefix.refl _, by simp [TermsBackingKept]⟩
 
@@ -6575,7 +6668,7 @@ private abbrev SafeQuotientRows (s : parse.Input) (rows : U32 → Option env.Dec
   ∀ key row, rows key = some row → row.unsafe_ = false →
     ∃ r ∈ Model.allRows entries, DenotesRow s row r
 
-private theorem QuotTerms.advance {s : parse.Input} {t out : term.Terms} (state : QuotTerms s t)
+theorem QuotTerms.advance {s : parse.Input} {t out : term.Terms} (state : QuotTerms s t)
     (phys : TermsPhysOK out) (names : TermNamesIn out s.env.names)
     (pref : TermsPrefix t out) (backing : TermsBackingKept t out) : QuotTerms s out :=
   ⟨phys, names, state.pref.trans pref, state.backing.trans backing⟩
@@ -6588,7 +6681,7 @@ private theorem QuotTerms.param {s : parse.Input} {t out : term.Terms} {p l : U3
   obtain ⟨_, _, _, _, _, cell⟩ := terms_level_ok state.terms.store state.terms.levels state.terms.inst run
   exact ⟨state.advance phys names pref (terms_level_backing run).2, .param cell denName⟩
 
-private theorem QuotTerms.rep {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {t : term.Terms}
+theorem QuotTerms.rep {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {t : term.Terms}
     (state : QuotTerms s t) (hrep : Rep s k g ctr) :
     ArenasExtend s { s with t } ∧ Rep { s with t } k g ctr := by
   obtain ⟨notFailed, modelOK, phys, rows, marks, caches, jobs⟩ := hrep
@@ -6602,7 +6695,7 @@ private theorem QuotTerms.rep {s : parse.Input} {k : Model.K} {g : RepGhost} {ct
   have ext := arenasExtend_of_prefix_wf phys.core out.core state.pref ⟨List.prefix_refl _, List.prefix_refl _⟩
   exact ⟨ext, notFailed, modelOK, out, rows.of_arenasExtend ext rows.envRows, marks', caches', jobs'⟩
 
-private theorem quotientFailCore {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+theorem quotientFailCore {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (ext : ArenasExtend s out) (rep : Rep out k g ctr) : IndFailCore s k g ctr out := by
   obtain ⟨notFailed, _, phys, rows, marks, caches, _⟩ := rep
   exact ⟨notFailed, ext, g.rows, phys.core, rows.complete, marks, caches.baseHolder, caches.constant⟩
@@ -6782,7 +6875,7 @@ private theorem quotientEqRows {s : parse.Input} {k : Model.K} {rows : U32 → O
     cases kk : rCtor.kind <;> simp only [kk, DenotesKind] at ctShape
     obtain ⟨parent, npEq, fieldsEq⟩ := ctShape
     have same := DenotesName.functional parent eqName
-    simpa only [same, ← npEq, ← fieldsEq, ctorShape.1, ctorShape.2] using kk
+    simp only [same, ← npEq, ← fieldsEq, ctorShape.1, ctorShape.2]
   have equalParams : rCtor.params = rEq.params := by
     obtain ⟨r, f, u, v, eq⟩ := qEq
     exact safeFormerCtorParams inv eqMem ctorMem (dEq.unsafeEq.symm.trans infoSafe.1) eq (by simp)
@@ -6903,97 +6996,18 @@ private theorem quotientCheckSignature {s : parse.Input} {rows : U32 → Option 
     (fun _ => by simpa only [eqAt, Option.getD_some] using denName)
     (terms.symm ▸ typeU) (fun h => terms.symm ▸ typeV h) checkPhys.terms.terms.levels.zeroAt0 (by cases qk <;> exact tag) run
 
-set_option maxHeartbeats 4500000 in
-/-- The quotient checker grows the term arenas and validates a canonical primitive signature. -/
-theorem quotient_check_primitive_facts {s s' : parse.Input} {k : Model.K} {rows : U32 → Option env.Decl}
-    {d : env.Decl} {kind : Str} {quot mk : U32} {eq : Option U32}
-    {sig : Model.Signature} {qk : Model.QuotKind} {quotNm mkNm : Model.Name}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (termsOK : TermsPhysOK s.t) (termNames : TermNamesIn s.t s.env.names)
-    (keys : NameKeysOK s.env) (envRows : EnvRows s.env rows)
+private theorem primitive_eq_gate {s : parse.Input} {k : Model.K} {rows : U32 → Option env.Decl}
+    {eq : Option U32} {t1 : term.Terms} {eqGate}
+    (termsOK : TermsPhysOK s.t) (keys : NameKeysOK s.env) (envRows : EnvRows s.env rows)
     (envNames : EnvNamesIn rows (arenaLen s.env.names)) (envHandles : EnvHandlesIn s.t rows)
     (sound : SafeQuotientRows s rows k.entries) (hinv : Model.Inv k)
-    (hsig : DenotesSig s d sig)
-    (hdH : DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d)
-    (hquot : DenotesName s quot quotNm) (hmk : DenotesName s mk mkNm)
     (heq : ∀ e, eq = some e → e.val < arenaLen s.env.names)
-    (hkind : strToUTF8? kind = some (match qk with
-      | .type => "type" | .ctor => "ctor" | .lift => "lift" | .ind => "ind"))
-    (hcall : quotient.check_primitive s d kind quot mk eq = .ok (r, s')) :
-    s' = { s with t := s'.t } ∧ QuotTerms s s'.t ∧
-    (r = .Ok () →
-      sig.params.length = Model.quotArity qk ∧
-      ∀ e eqNm, eq = some e → DenotesName s e eqNm →
-        Model.HasCanonicalEqAt eqNm (Model.logical k.entries) ∧
-        sig.type = Model.canonicalQuotTypeAt qk quotNm mkNm eqNm sig.params) := by
-  have boolFalse (flag : Bool) (no : ¬ flag = true) : flag = false := by
-    cases flag
-    · rfl
-    · exact (no rfl).elim
-  have start := QuotTerms.start termsOK termNames
-  have rejected {t : term.Terms} (state : QuotTerms s t) (err : error_ast.Error error.Diagnostic) :
-      ({ s with t } : parse.Input) = { s with t := ({ s with t } : parse.Input).t } ∧ QuotTerms s t ∧
-      ((.Err err : DeclareVerdict) = .Ok () →
-        sig.params.length = Model.quotArity qk ∧
-        ∀ e eqNm, eq = some e → DenotesName s e eqNm →
-          Model.HasCanonicalEqAt eqNm (Model.logical k.entries) ∧
-          sig.type = Model.canonicalQuotTypeAt qk quotNm mkNm eqNm sig.params) :=
-    ⟨rfl, state, fun impossible => by cases impossible⟩
-  unfold quotient.check_primitive at hcall
-  obtain ⟨liftFlag, liftCall, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨count, countCall, hcall⟩ := bind_eq_ok hcall
-  have liftTest : liftFlag = decide (qk = .lift) := by
-    obtain ⟨ty, ct, lf, ind⟩ := quotientWireStrings
-    have read := str_eq_ok liftCall
-    cases qk
-    case' type => have known := strToUTF8?_inj hkind ty
-    case' ctor => have known := strToUTF8?_inj hkind ct
-    case' lift => have known := strToUTF8?_inj hkind lf
-    case' ind => have known := strToUTF8?_inj hkind ind
-    all_goals
-      rw [read, known]
-      simp (disch := (rw [U32.max_eq]; decide)) [toStr_eq_iff]
-  have lengthCount : count = if qk = .lift then 2#usize else 1#usize := by
-    rw [liftTest] at countCall
-    by_cases isLift : qk = .lift
-    · simpa only [isLift, decide_true, ↓reduceIte] using (Result.ok_injective (by simpa only [isLift, decide_true, ↓reduceIte] using countCall)).symm
-    · simp only [isLift, decide_false, Bool.false_eq_true, ↓reduceIte] at countCall ⊢
-      exact (Result.ok_injective countCall).symm
-  by_cases wrong : (alloc.vec.Vec.len d.params != count) = true
-  · rw [ite_eq_left_of_eq_true _ _ (eq_true wrong)] at hcall
-    obtain ⟨err, _, hcall⟩ := bind_eq_ok hcall
-    cases Result.ok_injective hcall
-    exact rejected start err
-  rw [ite_eq_right_of_eq_false _ _ (eq_false wrong)] at hcall
-  have arity : d.params.val.length = count.val := by simpa using wrong
-  obtain ⟨p, readP, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨⟨u,t⟩, levelP, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨⟨t1,v⟩, paramsCall, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨universeStage, uNm, vNm, params, uRead, vRead⟩ := quotientParams start keys hsig arity lengthCount
-    readP levelP paramsCall
-  obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨familyGate, familyRun, hcall⟩ := bind_eq_ok hcall
-  cases familyGate with
-  | inr _ =>
-    cases Result.ok_injective hcall
-    unwind familyRun
-    all_goals cases Result.ok_injective familyRun <;> exact rejected universeStage _
-  | inl _ =>
-  obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨ctorGate, ctorRun, hcall⟩ := bind_eq_ok hcall
-  cases ctorGate with
-  | inr _ =>
-    cases Result.ok_injective hcall
-    unwind ctorRun
-    all_goals cases Result.ok_injective ctorRun <;> exact rejected universeStage _
-  | inl _ =>
-  obtain ⟨eqGate, eqRun, continuation⟩ := bind_eq_ok hcall
-  clear hcall
-  have afterEq : match eqGate with
+    (universeStage : QuotTerms s t1) (eqRun : QPrim.eqGate s eq t1 = .ok eqGate) :
+    match eqGate with
     | .inl (terms, eq') => QuotTerms s terms ∧ TermsPrefix t1 terms ∧ eq' = eq ∧
         (∀ key nm, eq = some key → DenotesName s key nm → Model.HasCanonicalEqAt nm (Model.logical k.entries))
     | .inr (res,out) => ∃ err, res = .Err err ∧ out = { s with t := out.t } ∧ QuotTerms s out.t := by
+    unfold QPrim.eqGate at eqRun
     cases eq with
     | none =>
       cases Result.ok_injective eqRun
@@ -7075,12 +7089,10 @@ theorem quotient_check_primitive_facts {s s' : parse.Input} {k : Model.K} {rows 
           clear eqRun
           cases shapeBool with
           | false =>
-            try simp only [Bool.false_eq_true, ↓reduceIte] at eqCont
             obtain ⟨err, _, eqCont⟩ := bind_eq_ok eqCont
             cases Result.ok_injective eqCont
             exact ⟨err, rfl, rfl, universeStage⟩
           | true =>
-            try simp only [↓reduceIte] at eqCont
             have shape : checkedCtor = constructor ∧ ∃ np fields : Usize,
                 constructor.kind = .Constructor key np fields ∧ np.val = 2 ∧ fields.val = 0 := by
               cases knd : constructor.kind <;> simp only [knd] at shapeRun
@@ -7148,7 +7160,7 @@ theorem quotient_check_primitive_facts {s s' : parse.Input} {k : Model.K} {rows 
               rw [singleton, Option.some.inj head]
             obtain ⟨grown, pref, canonical⟩ := quotientEqChecked termsOK keys envRows envNames envHandles sound hinv universeStage eqDen rawInfo rawCtor infoKind
               ⟨nParams, nIndices, oneOf ctorLen (by simpa using vec_index_usize_val ctorIndex), by simpa using badNest, family⟩
-              ctorKind ⟨two, noFields⟩ ⟨boolFalse _ unsafeInfo, boolFalse _ partialInfo⟩ ⟨boolFalse _ unsafeCtor, boolFalse _ partialCtor⟩
+              ctorKind ⟨two, noFields⟩ ⟨Bool.eq_false_of_not_eq_true unsafeInfo, Bool.eq_false_of_not_eq_true partialInfo⟩ ⟨Bool.eq_false_of_not_eq_true unsafeCtor, Bool.eq_false_of_not_eq_true partialCtor⟩
               (oneOf paramLen (by simpa using vec_index_usize_val paramIndex)) levelAdd (Layered.Session.mem_take_terms take)
               initial clone openedRun eqCheck
             have tEqEq := Layered.Session.into_parts_terms parts
@@ -7165,6 +7177,99 @@ theorem quotient_check_primitive_facts {s s' : parse.Input} {k : Model.K} {rows 
               cases Option.some.inj hn
               rw [← DenotesName.functional eqDen dn]
               exact canonical rfl
+
+private theorem primitive_arity {kind : Str} {qk : Model.QuotKind} {liftFlag : Bool} {count : Usize}
+    (hkind : strToUTF8? kind = some (match qk with
+      | .type => "type" | .ctor => "ctor" | .lift => "lift" | .ind => "ind"))
+    (liftCall : Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "lift") = .ok liftFlag)
+    (countCall : (if liftFlag then Result.ok 2#usize else Result.ok 1#usize) = .ok count) :
+    count = if qk = .lift then 2#usize else 1#usize := by
+  have liftTest : liftFlag = decide (qk = .lift) := by
+    obtain ⟨ty, ct, lf, ind⟩ := quotientWireStrings
+    have read := str_eq_ok liftCall
+    cases qk
+    case' type => have known := strToUTF8?_inj hkind ty
+    case' ctor => have known := strToUTF8?_inj hkind ct
+    case' lift => have known := strToUTF8?_inj hkind lf
+    case' ind => have known := strToUTF8?_inj hkind ind
+    all_goals
+      rw [read, known]
+      simp (disch := (rw [U32.max_eq]; decide)) [toStr_eq_iff]
+  rw [liftTest] at countCall
+  by_cases isLift : qk = .lift
+  · simpa only [isLift, decide_true, ↓reduceIte] using (Result.ok_injective (by simpa only [isLift, decide_true, ↓reduceIte] using countCall)).symm
+  · simp only [isLift, decide_false, Bool.false_eq_true, ↓reduceIte] at countCall ⊢
+    exact (Result.ok_injective countCall).symm
+
+/-- The quotient checker grows the term arenas and validates a canonical primitive signature. -/
+theorem quotient_check_primitive_facts {s s' : parse.Input} {k : Model.K} {rows : U32 → Option env.Decl}
+    {d : env.Decl} {kind : Str} {quot mk : U32} {eq : Option U32}
+    {sig : Model.Signature} {qk : Model.QuotKind} {quotNm mkNm : Model.Name}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (termsOK : TermsPhysOK s.t) (termNames : TermNamesIn s.t s.env.names)
+    (keys : NameKeysOK s.env) (envRows : EnvRows s.env rows)
+    (envNames : EnvNamesIn rows (arenaLen s.env.names)) (envHandles : EnvHandlesIn s.t rows)
+    (sound : SafeQuotientRows s rows k.entries) (hinv : Model.Inv k)
+    (hsig : DenotesSig s d sig)
+    (hdH : DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d)
+    (hquot : DenotesName s quot quotNm) (hmk : DenotesName s mk mkNm)
+    (heq : ∀ e, eq = some e → e.val < arenaLen s.env.names)
+    (hkind : strToUTF8? kind = some (match qk with
+      | .type => "type" | .ctor => "ctor" | .lift => "lift" | .ind => "ind"))
+    (hcall : quotient.check_primitive s d kind quot mk eq = .ok (r, s')) :
+    s' = { s with t := s'.t } ∧ QuotTerms s s'.t ∧
+    (r = .Ok () →
+      sig.params.length = Model.quotArity qk ∧
+      ∀ e eqNm, eq = some e → DenotesName s e eqNm →
+        Model.HasCanonicalEqAt eqNm (Model.logical k.entries) ∧
+        sig.type = Model.canonicalQuotTypeAt qk quotNm mkNm eqNm sig.params) := by
+  have start := QuotTerms.start termsOK termNames
+  have rejected {t : term.Terms} (state : QuotTerms s t) (err : error_ast.Error error.Diagnostic) :
+      ({ s with t } : parse.Input) = { s with t := ({ s with t } : parse.Input).t } ∧ QuotTerms s t ∧
+      ((.Err err : DeclareVerdict) = .Ok () →
+        sig.params.length = Model.quotArity qk ∧
+        ∀ e eqNm, eq = some e → DenotesName s e eqNm →
+          Model.HasCanonicalEqAt eqNm (Model.logical k.entries) ∧
+          sig.type = Model.canonicalQuotTypeAt qk quotNm mkNm eqNm sig.params) :=
+    ⟨rfl, state, fun impossible => by cases impossible⟩
+  unfold quotient.check_primitive at hcall
+  obtain ⟨liftFlag, liftCall, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨count, countCall, hcall⟩ := bind_eq_ok hcall
+  have lengthCount := primitive_arity (qk := qk) hkind liftCall countCall
+  by_cases wrong : (alloc.vec.Vec.len d.params != count) = true
+  · rw [ite_eq_left_of_eq_true _ _ (eq_true wrong)] at hcall
+    obtain ⟨err, _, hcall⟩ := bind_eq_ok hcall
+    cases Result.ok_injective hcall
+    exact rejected start err
+  rw [ite_eq_right_of_eq_false _ _ (eq_false wrong)] at hcall
+  have arity : d.params.val.length = count.val := by simpa using wrong
+  obtain ⟨p, readP, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨⟨u,t⟩, levelP, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨⟨t1,v⟩, paramsCall, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨universeStage, uNm, vNm, params, uRead, vRead⟩ := quotientParams start keys hsig arity lengthCount
+    readP levelP paramsCall
+  obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨familyGate, familyRun, hcall⟩ := bind_eq_ok hcall
+  cases familyGate with
+  | inr _ =>
+    cases Result.ok_injective hcall
+    repeat' unwind_quotient_guard familyRun
+    all_goals cases Result.ok_injective familyRun
+    all_goals exact rejected universeStage _
+  | inl _ =>
+  obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨ctorGate, ctorRun, hcall⟩ := bind_eq_ok hcall
+  cases ctorGate with
+  | inr _ =>
+    cases Result.ok_injective hcall
+    repeat' unwind_quotient_guard ctorRun
+    all_goals cases Result.ok_injective ctorRun
+    all_goals exact rejected universeStage _
+  | inl _ =>
+  obtain ⟨eqGate, eqRun, continuation⟩ := bind_eq_ok hcall
+  clear hcall
+  have afterEq := primitive_eq_gate termsOK keys envRows envNames envHandles sound hinv heq universeStage eqRun
   cases eqGate with
   | inr rejectedPair =>
     cases Result.ok_injective continuation
@@ -7184,12 +7289,12 @@ theorem quotient_check_primitive_facts {s s' : parse.Input} {k : Model.K} {rows 
       let (tOut, _) ← check.Checker.into_parts checked
       Result.ok (verdict, { s with t := tOut })) = .ok (r, s') at continuation
     subst chosen
-    simp only [lift, bind_ok] at continuation
+    simp only [lift] at continuation
     obtain ⟨⟨arg, discard⟩, take, cont⟩ := bind_eq_ok continuation
     obtain ⟨st, store, cont⟩ := bind_eq_ok cont
     obtain ⟨ps, clone, cont⟩ := bind_eq_ok cont
     obtain ⟨ck, opened, cont⟩ := bind_eq_ok cont
-    simp only [bind_tc_ok, bind_ok] at cont
+    simp only [bind_tc_ok] at cont
     obtain ⟨⟨ans, ck'⟩, signature, cont⟩ := bind_eq_ok cont
     obtain ⟨⟨tOut, _⟩, parts, cont⟩ := bind_eq_ok cont
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective cont)
@@ -7205,7 +7310,6 @@ theorem quotient_check_primitive_facts {s s' : parse.Input} {k : Model.K} {rows 
     rw [params]
     cases qk <;> rfl
 
-set_option maxHeartbeats 4500000 in
 /-- Quotient helper 3 (`quotient.check_primitive`, `quotient.rs:163-244`;
 `stateful-layer-m1a.md` §6.4, `stateful-layer-m6.md` §2.3): verifies universe arity, prerequisite
 `Quot`/`Quot.mk` kinds, canonical `Eq` shape (via `quotient_check_eq_sim`, using `hinv : Model.Inv k`
@@ -7269,96 +7373,118 @@ private theorem mkBytes :
   · intro c mem
     exact List.all_eq_true.mp (show "mk".toList.all (fun c => decide (c.toNat < 128)) = true by decide) c mem |> of_decide_eq_true
 
-theorem quotient_mk_name_loop {ev ev' : env.Environment} {n : U32}
-    (h : env.Environment.name_loop (toStr "Quot.mk") ev (toStr "Quot.mk") 0#u32 0#usize 0#usize = .ok (n, ev')) :
-    ∃ pre mid, env.Environment.str_name ev 0#u32 (toStr "Quot") = .ok (pre, mid) ∧
-      env.Environment.str_name mid pre (toStr "mk") = .ok (n, ev') := by
-  have len : Slice.len (toStr "Quot.mk") = 7#usize := by rw [quotMkBytes]; rfl
-  have at0 : Slice.index_usize (toStr "Quot.mk") 0#usize = .ok 81#u8 := by rw [quotMkBytes]; rfl
-  have at1 : Slice.index_usize (toStr "Quot.mk") 1#usize = .ok 117#u8 := by rw [quotMkBytes]; rfl
-  have at2 : Slice.index_usize (toStr "Quot.mk") 2#usize = .ok 111#u8 := by rw [quotMkBytes]; rfl
-  have at3 : Slice.index_usize (toStr "Quot.mk") 3#usize = .ok 116#u8 := by rw [quotMkBytes]; rfl
-  have at4 : Slice.index_usize (toStr "Quot.mk") 4#usize = .ok 46#u8 := by rw [quotMkBytes]; rfl
-  have at5 : Slice.index_usize (toStr "Quot.mk") 5#usize = .ok 109#u8 := by rw [quotMkBytes]; rfl
-  have at6 : Slice.index_usize (toStr "Quot.mk") 6#usize = .ok 107#u8 := by rw [quotMkBytes]; rfl
-  have first : Str.Insts.CoreOpsIndexIndex.index core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr
-      (toStr "Quot.mk") { start := 0#usize, «end» := 4#usize } = .ok (toStr "Quot") := by
-        rw [quotMkBytes, quotBytes]
-        simp (disch := decide) [Str.Insts.CoreOpsIndexIndex.index,
-          core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.index, StdModel.strGet,
-          StdModel.charBoundary, Slice.from_val, Slice.ext_iff]
-  have second : Str.Insts.CoreOpsIndexIndex.index core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr
-      (toStr "Quot.mk") { start := 5#usize, «end» := 7#usize } = .ok (toStr "mk") := by
-        rw [quotMkBytes, mkBytes]
-        simp (disch := decide) [Str.Insts.CoreOpsIndexIndex.index,
-          core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.index, StdModel.strGet,
-          StdModel.charBoundary, Slice.from_val, Slice.ext_iff]
-  have step0 : Usize.wrapping_add 0#usize 1#usize = 1#usize := by
-    apply UScalar.eq_of_val_eq
-    exact Leap.Refinement.Models.usize_wrapping_succ_val (0#usize) (len := 8) (by decide) (by scalar_tac)
-  have step1 : Usize.wrapping_add 1#usize 1#usize = 2#usize := by
-    apply UScalar.eq_of_val_eq
-    exact Leap.Refinement.Models.usize_wrapping_succ_val (1#usize) (len := 8) (by decide) (by scalar_tac)
-  have step2 : Usize.wrapping_add 2#usize 1#usize = 3#usize := by
-    apply UScalar.eq_of_val_eq
-    exact Leap.Refinement.Models.usize_wrapping_succ_val (2#usize) (len := 8) (by decide) (by scalar_tac)
-  have step3 : Usize.wrapping_add 3#usize 1#usize = 4#usize := by
-    apply UScalar.eq_of_val_eq
-    exact Leap.Refinement.Models.usize_wrapping_succ_val (3#usize) (len := 8) (by decide) (by scalar_tac)
-  have step4 : Usize.wrapping_add 4#usize 1#usize = 5#usize := by
-    apply UScalar.eq_of_val_eq
-    exact Leap.Refinement.Models.usize_wrapping_succ_val (4#usize) (len := 8) (by decide) (by scalar_tac)
-  have step5 : Usize.wrapping_add 5#usize 1#usize = 6#usize := by
-    apply UScalar.eq_of_val_eq
-    exact Leap.Refinement.Models.usize_wrapping_succ_val (5#usize) (len := 8) (by decide) (by scalar_tac)
-  have step6 : Usize.wrapping_add 6#usize 1#usize = 7#usize := by
-    apply UScalar.eq_of_val_eq
-    exact Leap.Refinement.Models.usize_wrapping_succ_val (6#usize) (len := 8) (by decide) (by scalar_tac)
-  have step7 : Usize.wrapping_add 7#usize 1#usize = 8#usize := by
-    apply UScalar.eq_of_val_eq
-    exact Leap.Refinement.Models.usize_wrapping_succ_val (7#usize) (len := 8) (by decide) (by scalar_tac)
+private theorem quotMk_len : Slice.len (toStr "Quot.mk") = 7#usize := by rw [quotMkBytes]; rfl
+
+private theorem quotMk_at0 : Slice.index_usize (toStr "Quot.mk") 0#usize = .ok 81#u8 := by rw [quotMkBytes]; rfl
+
+private theorem quotMk_at1 : Slice.index_usize (toStr "Quot.mk") 1#usize = .ok 117#u8 := by rw [quotMkBytes]; rfl
+
+private theorem quotMk_at2 : Slice.index_usize (toStr "Quot.mk") 2#usize = .ok 111#u8 := by rw [quotMkBytes]; rfl
+
+private theorem quotMk_at3 : Slice.index_usize (toStr "Quot.mk") 3#usize = .ok 116#u8 := by rw [quotMkBytes]; rfl
+
+private theorem quotMk_at4 : Slice.index_usize (toStr "Quot.mk") 4#usize = .ok 46#u8 := by rw [quotMkBytes]; rfl
+
+private theorem quotMk_at5 : Slice.index_usize (toStr "Quot.mk") 5#usize = .ok 109#u8 := by rw [quotMkBytes]; rfl
+
+private theorem quotMk_at6 : Slice.index_usize (toStr "Quot.mk") 6#usize = .ok 107#u8 := by rw [quotMkBytes]; rfl
+
+private theorem quotMk_first : Str.Insts.CoreOpsIndexIndex.index core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr
+    (toStr "Quot.mk") { start := 0#usize, «end» := 4#usize } = .ok (toStr "Quot") := by
+      rw [quotMkBytes, quotBytes]
+      simp (disch := decide) [Str.Insts.CoreOpsIndexIndex.index,
+        core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.index, StdModel.strGet,
+        StdModel.charBoundary, Slice.from_val]
+
+private theorem quotMk_second : Str.Insts.CoreOpsIndexIndex.index core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr
+    (toStr "Quot.mk") { start := 5#usize, «end» := 7#usize } = .ok (toStr "mk") := by
+      rw [quotMkBytes, mkBytes]
+      simp (disch := decide) [Str.Insts.CoreOpsIndexIndex.index,
+        core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.index, StdModel.strGet,
+        StdModel.charBoundary, Slice.from_val]
+
+private theorem quotMk_step0 : Usize.wrapping_add 0#usize 1#usize = 1#usize := by
+  apply UScalar.eq_of_val_eq
+  exact Leap.Refinement.Models.usize_wrapping_succ_val (0#usize) (len := 8) (by decide) (by scalar_tac)
+
+private theorem quotMk_step1 : Usize.wrapping_add 1#usize 1#usize = 2#usize := by
+  apply UScalar.eq_of_val_eq
+  exact Leap.Refinement.Models.usize_wrapping_succ_val (1#usize) (len := 8) (by decide) (by scalar_tac)
+
+private theorem quotMk_step2 : Usize.wrapping_add 2#usize 1#usize = 3#usize := by
+  apply UScalar.eq_of_val_eq
+  exact Leap.Refinement.Models.usize_wrapping_succ_val (2#usize) (len := 8) (by decide) (by scalar_tac)
+
+private theorem quotMk_step3 : Usize.wrapping_add 3#usize 1#usize = 4#usize := by
+  apply UScalar.eq_of_val_eq
+  exact Leap.Refinement.Models.usize_wrapping_succ_val (3#usize) (len := 8) (by decide) (by scalar_tac)
+
+private theorem quotMk_step4 : Usize.wrapping_add 4#usize 1#usize = 5#usize := by
+  apply UScalar.eq_of_val_eq
+  exact Leap.Refinement.Models.usize_wrapping_succ_val (4#usize) (len := 8) (by decide) (by scalar_tac)
+
+private theorem quotMk_step5 : Usize.wrapping_add 5#usize 1#usize = 6#usize := by
+  apply UScalar.eq_of_val_eq
+  exact Leap.Refinement.Models.usize_wrapping_succ_val (5#usize) (len := 8) (by decide) (by scalar_tac)
+
+private theorem quotMk_step6 : Usize.wrapping_add 6#usize 1#usize = 7#usize := by
+  apply UScalar.eq_of_val_eq
+  exact Leap.Refinement.Models.usize_wrapping_succ_val (6#usize) (len := 8) (by decide) (by scalar_tac)
+
+private theorem quotMk_step7 : Usize.wrapping_add 7#usize 1#usize = 8#usize := by
+  apply UScalar.eq_of_val_eq
+  exact Leap.Refinement.Models.usize_wrapping_succ_val (7#usize) (len := 8) (by decide) (by scalar_tac)
+
+private theorem quotMk_suffix {mid ev' : env.Environment} {pre n : U32}
+    (h : env.Environment.name_loop (toStr "Quot.mk") mid (toStr "Quot.mk") pre 5#usize 5#usize = .ok (n, ev')) :
+    env.Environment.str_name mid pre (toStr "mk") = .ok (n, ev') := by
   erw [env.Environment.name_loop.eq_def] at h
-  simp (disch := (first | decide | scalar_tac)) only [len, at0, bind_ok,
-    bind_tc_ok, lift, ite_eq_left, ite_eq_right, step0] at h
-  change env.Environment.name_loop (toStr "Quot.mk") ev (toStr "Quot.mk") 0#u32 0#usize 1#usize = .ok (n, ev') at h
-  erw [env.Environment.name_loop.eq_def] at h
-  simp (disch := (first | decide | scalar_tac)) only [len, at1, bind_ok,
-    bind_tc_ok, lift, ite_eq_left, ite_eq_right, step1] at h
-  change env.Environment.name_loop (toStr "Quot.mk") ev (toStr "Quot.mk") 0#u32 0#usize 2#usize = .ok (n, ev') at h
-  erw [env.Environment.name_loop.eq_def] at h
-  simp (disch := (first | decide | scalar_tac)) only [len, at2, bind_ok,
-    bind_tc_ok, lift, ite_eq_left, ite_eq_right, step2] at h
-  change env.Environment.name_loop (toStr "Quot.mk") ev (toStr "Quot.mk") 0#u32 0#usize 3#usize = .ok (n, ev') at h
-  erw [env.Environment.name_loop.eq_def] at h
-  simp (disch := (first | decide | scalar_tac)) only [len, at3, bind_ok,
-    bind_tc_ok, lift, ite_eq_left, ite_eq_right, step3] at h
-  change env.Environment.name_loop (toStr "Quot.mk") ev (toStr "Quot.mk") 0#u32 0#usize 4#usize = .ok (n, ev') at h
-  erw [env.Environment.name_loop.eq_def] at h
-  simp (disch := (first | decide | scalar_tac)) only [len, at4, first, bind_ok,
-    bind_tc_ok, lift, ite_eq_left, ite_eq_right, step4] at h
-  simp only [Aeneas.Std.bind_assoc, bind_ok, bind_tc_ok] at h
-  obtain ⟨⟨pre, mid⟩, firstName, h⟩ := bind_eq_ok h
-  unwind h
-  change env.Environment.name_loop (toStr "Quot.mk") mid (toStr "Quot.mk") pre 5#usize 5#usize = .ok (n, ev') at h
-  erw [env.Environment.name_loop.eq_def] at h
-  simp (disch := (first | decide | scalar_tac)) only [len, at5, bind_ok,
-    bind_tc_ok, lift, ite_eq_left, ite_eq_right, step5] at h
+  simp (disch := (first | decide | scalar_tac)) only [quotMk_len, quotMk_at5, bind_ok,
+    lift, ite_eq_left, ite_eq_right, quotMk_step5] at h
   change env.Environment.name_loop (toStr "Quot.mk") mid (toStr "Quot.mk") pre 5#usize 6#usize = .ok (n, ev') at h
   erw [env.Environment.name_loop.eq_def] at h
-  simp (disch := (first | decide | scalar_tac)) only [len, at6, bind_ok,
-    bind_tc_ok, lift, ite_eq_left, ite_eq_right, step6] at h
+  simp (disch := (first | decide | scalar_tac)) only [quotMk_len, quotMk_at6, bind_ok,
+    lift, ite_eq_left, ite_eq_right, quotMk_step6] at h
   change env.Environment.name_loop (toStr "Quot.mk") mid (toStr "Quot.mk") pre 5#usize 7#usize = .ok (n, ev') at h
   erw [env.Environment.name_loop.eq_def] at h
-  simp (disch := (first | decide | scalar_tac)) only [len, second, bind_ok,
-    bind_tc_ok, lift, ite_eq_left, ite_eq_right, step7] at h
-  simp only [Aeneas.Std.bind_assoc, bind_ok, bind_tc_ok] at h
+  simp (disch := (first | decide | scalar_tac)) only [quotMk_len, quotMk_second, bind_ok,
+    lift, ite_eq_left, quotMk_step7] at h
+  simp only [Aeneas.Std.bind_assoc] at h
   obtain ⟨⟨key, after⟩, secondName, h⟩ := bind_eq_ok h
   unwind h
   change env.Environment.name_loop (toStr "Quot.mk") after (toStr "Quot.mk") key 8#usize 8#usize = .ok (n, ev') at h
   erw [env.Environment.name_loop.eq_def] at h
-  simp (disch := (first | decide | scalar_tac)) only [len, ite_eq_left, ite_eq_right] at h
+  simp (disch := (first | decide | scalar_tac)) only [quotMk_len, ite_eq_left, ite_eq_right] at h
   cases Result.ok_injective h
-  exact ⟨pre, mid, firstName, secondName⟩
+  exact secondName
+
+theorem quotient_mk_name_loop {ev ev' : env.Environment} {n : U32}
+    (h : env.Environment.name_loop (toStr "Quot.mk") ev (toStr "Quot.mk") 0#u32 0#usize 0#usize = .ok (n, ev')) :
+    ∃ pre mid, env.Environment.str_name ev 0#u32 (toStr "Quot") = .ok (pre, mid) ∧
+      env.Environment.str_name mid pre (toStr "mk") = .ok (n, ev') := by
+  erw [env.Environment.name_loop.eq_def] at h
+  simp (disch := (first | decide | scalar_tac)) only [quotMk_len, quotMk_at0, bind_ok,
+    lift, ite_eq_left, ite_eq_right, quotMk_step0] at h
+  change env.Environment.name_loop (toStr "Quot.mk") ev (toStr "Quot.mk") 0#u32 0#usize 1#usize = .ok (n, ev') at h
+  erw [env.Environment.name_loop.eq_def] at h
+  simp (disch := (first | decide | scalar_tac)) only [quotMk_len, quotMk_at1, bind_ok,
+    lift, ite_eq_left, ite_eq_right, quotMk_step1] at h
+  change env.Environment.name_loop (toStr "Quot.mk") ev (toStr "Quot.mk") 0#u32 0#usize 2#usize = .ok (n, ev') at h
+  erw [env.Environment.name_loop.eq_def] at h
+  simp (disch := (first | decide | scalar_tac)) only [quotMk_len, quotMk_at2, bind_ok,
+    lift, ite_eq_left, ite_eq_right, quotMk_step2] at h
+  change env.Environment.name_loop (toStr "Quot.mk") ev (toStr "Quot.mk") 0#u32 0#usize 3#usize = .ok (n, ev') at h
+  erw [env.Environment.name_loop.eq_def] at h
+  simp (disch := (first | decide | scalar_tac)) only [quotMk_len, quotMk_at3, bind_ok,
+    lift, ite_eq_left, ite_eq_right, quotMk_step3] at h
+  change env.Environment.name_loop (toStr "Quot.mk") ev (toStr "Quot.mk") 0#u32 0#usize 4#usize = .ok (n, ev') at h
+  erw [env.Environment.name_loop.eq_def] at h
+  simp (disch := (first | decide | scalar_tac)) only [quotMk_len, quotMk_at4, quotMk_first, bind_ok,
+    lift, ite_eq_left, ite_eq_right, quotMk_step4] at h
+  simp only [Aeneas.Std.bind_assoc] at h
+  obtain ⟨⟨pre, mid⟩, firstName, h⟩ := bind_eq_ok h
+  unwind h
+  exact ⟨pre, mid, firstName, quotMk_suffix h⟩
 
 theorem quotient_ascii_decode {s : String} (short : s.length ≤ 1000)
     (ascii : s.toList.all (fun c => decide (c.toNat < 128)) = true) : strToUTF8? (toStr s) = some s := by
@@ -7398,7 +7524,7 @@ theorem quotient_plain_name_loop {s : parse.Input} {ev : env.Environment} {key :
   have pos : 0 < (toStr text).val.length := by omega
   exact (name_loop_plain _ _ _ _ _ _ _ run rfl noDot pos).2 (by scalar_tac) rfl rfl
 
-private theorem quotient_plain_name {s : parse.Input} {ev : env.Environment} {key : U32}
+theorem quotient_plain_name {s : parse.Input} {ev : env.Environment} {key : U32}
     {k : Model.K} {g : RepGhost} {ctr : Nat} {text : String}
     (rep : Rep s k g ctr) (fixed : Lean.Name.str .anonymous text ∈ fixedSpellings)
     (short : text.length ≤ 1000)
@@ -7430,7 +7556,7 @@ private theorem quotient_plain_name {s : parse.Input} {ev : env.Environment} {ke
     exact env_str_name_rep_frame (pre := 0#u32) rep (.root rep.2.2.1.core.keys.tables.2.2.2.1)
       (quotient_ascii_decode short ascii) (quotient_plain_name_loop short ascii chars nonempty rest)
 
-private theorem quotient_mk_name {s : parse.Input} {ev : env.Environment} {key : U32}
+theorem quotient_mk_name {s : parse.Input} {ev : env.Environment} {key : U32}
     {k : Model.K} {g : RepGhost} {ctr : Nat} (rep : Rep s k g ctr)
     (run : env.Environment.name s.env (toStr "Quot.mk") = .ok (key, ev)) :
     ArenasExtend s { s with env := ev } ∧ Rep { s with env := ev } k g ctr ∧
@@ -7684,12 +7810,6 @@ private theorem quotientBuiltinDenotes {s : parse.Input} {key : U32}
     cases qk <;> rfl
   exact display_denotes tables plain nonempty read bytes
 
-set_option maxHeartbeats 6500000 in
-/-- Immediate quotient declaration (`quotient.declare`, all four kinds `.type`, `.ctor`, `.lift`,
-`.ind`): chains `check_closed`, `primitive_name`, `prerequisite`, `quotient_check_primitive_sim`,
-`check_quotient_member`, `builtins::validate`, and `insert_decl` to establish `Model.RowsOf` and
-`Model.Checks` (`Model.Step.declareNow`) on `Ok`, and `IndFailCore` on `Err`. The checked primitive supplies the canonical signature and
-its prerequisite rows. The quotient typing rules establish `Model.Checks` in each host. -/
 private def quotTermNoLit : Model.Term → Prop
   | .natLit _ | .strLit _ => False
   | .app f a | .lam f a | .pi f a => quotTermNoLit f ∧ quotTermNoLit a
@@ -7697,8 +7817,389 @@ private def quotTermNoLit : Model.Term → Prop
   | .proj _ _ a => quotTermNoLit a
   | _ => True
 
-set_option maxHeartbeats 800000 in
+/-- `quotient.declare` (`quotient.rs:44-70`) with the primitive check `prim` in place of `quotient.check_primitive` and
+the membership check `member` in place of `parse.views.Input.check_quotient_member`. -/
+noncomputable def quotientDeclareWith
+  (prim : parse.Input → env.Decl → Str → Std.U32 → Std.U32 → Option Std.U32 →
+    Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) × parse.Input))
+  (member : parse.Input → Std.U32 → Str → Std.U32 →
+    Result (core.result.Result Unit (error_ast.Error error.Diagnostic)))
+  (input : parse.Input) (d : env.Decl) (kind : Str) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.Input)
+  := do
+  let r ← parse.Input.check_closed input d.name d.ty
+  match r with
+  | core.result.Result.Ok _ =>
+    let r1 ← quotient.primitive_name kind
+    match r1 with
+    | core.result.Result.Ok val =>
+      let b ← parse.Input.is_root input
+      let (input1, display) ←
+        if b
+        then
+          do
+          let (display1, input2) ← parse.views.Input.display_name input d.name
+          Result.ok (input2, display1)
+        else Result.ok (input, d.name)
+      let a ← env.Environment.impl.names input1.env
+      let i ← lift (UScalar.cast .Usize display)
+      let a1 ←
+        verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord a i
+      let s ← lift (alloc.sync.Arc.as_ref a1)
+      let b1 ←
+        core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr s val
+      if b1
+      then
+        let e ←
+          core.convert.IntoFrom.into
+            error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+            "invalid quotient name")
+        Result.ok (core.result.Result.Err e, input1)
+      else
+        let b2 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "type")
+        let (input2, quot) ←
+          if b2
+          then Result.ok (input1, d.name)
+          else
+            do
+            let (quot1, input3) ← quotient.prerequisite input1 (toStr "Quot")
+            Result.ok (input3, quot1)
+        let (mk, input3) ← quotient.prerequisite input2 (toStr "Quot.mk")
+        let b3 ←
+          core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr kind
+            (toStr "type")
+        let s1 ←
+          if b3
+          then
+            do
+            let r2 ← parse.views.Input.check_dependency_visibility input3 quot
+            match r2 with
+            | core.result.Result.Ok _ => Result.ok (Sum.inl input3)
+            | core.result.Result.Err _ => Result.ok (Sum.inr (r2, input3))
+          else Result.ok (Sum.inl input3)
+        match s1 with
+        | Sum.inl input4 =>
+          let b4 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "lift")
+          let b5 ←
+            if b4
+            then Result.ok true
+            else
+              do
+              let b6 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "ind")
+              if b6
+              then Result.ok true
+              else Result.ok false
+          let s2 ←
+            if b5
+            then
+              do
+              let r2 ← parse.views.Input.check_dependency_visibility input4 mk
+              match r2 with
+              | core.result.Result.Ok _ => Result.ok (Sum.inl ())
+              | core.result.Result.Err _ => Result.ok (Sum.inr (r2, input4))
+            else Result.ok (Sum.inl ())
+          match s2 with
+          | Sum.inl _ =>
+            let (eq, input5) ← quotient.prerequisite input4 (toStr "Eq")
+            let r2 ← parse.views.Input.check_dependency_visibility input5 eq
+            match r2 with
+            | core.result.Result.Ok _ =>
+              let o ← quotient.first_constructor input5 eq
+              let s3 ←
+                match o with
+                | none => Result.ok (Sum.inl ())
+                | some ctor =>
+                  do
+                  let r3 ←
+                    parse.views.Input.check_dependency_visibility input5 ctor
+                  match r3 with
+                  | core.result.Result.Ok _ => Result.ok (Sum.inl ())
+                  | core.result.Result.Err _ => Result.ok (Sum.inr (r3, input5))
+              match s3 with
+              | Sum.inl _ =>
+                let (r3, input6) ←
+                  prim input5 d kind quot mk (some eq)
+                match r3 with
+                | core.result.Result.Ok _ =>
+                  let b6 ←
+                    core.cmp.impls.PartialEqShared.ne
+                      Str.Insts.CoreCmpPartialEqStr kind (toStr "type")
+                  let s4 ←
+                    if b6
+                    then
+                      do
+                      let b7 ← quotient.member_rule
+                      if b7
+                      then
+                        let r4 ←
+                          member input6 quot kind display
+                        match r4 with
+                        | core.result.Result.Ok _ => Result.ok (Sum.inl input6)
+                        | core.result.Result.Err _ => Result.ok (Sum.inr (r4, input6))
+                      else Result.ok (Sum.inl input6)
+                    else Result.ok (Sum.inl input6)
+                  match s4 with
+                  | Sum.inl input7 =>
+                    let (r4, t) ←
+                      builtins.validate input7.t input7.env
+                        synthetic.Context.LIVE d
+                    match r4 with
+                    | core.result.Result.Ok _ =>
+                      parse.Input.insert_decl { input7 with t } d
+                    | core.result.Result.Err _ => Result.ok (r4, { input7 with t })
+                  | Sum.inr refused => Result.ok refused
+                | core.result.Result.Err _ => Result.ok (r3, input6)
+              | Sum.inr refused => Result.ok refused
+            | core.result.Result.Err _ => Result.ok (r2, input5)
+          | Sum.inr refused => Result.ok refused
+        | Sum.inr refused => Result.ok refused
+    | core.result.Result.Err refusal => Result.ok (core.result.Result.Err refusal, input)
+  | core.result.Result.Err _ => Result.ok (r, input)
+
+/-- The conclusion of `quotient_check_primitive_sim` and `quotient_primitive_prerequisites` for a primitive check
+`prim` on every input it covers. -/
+def QuotientPrimitiveSound
+    (prim : parse.Input → env.Decl → Str → U32 → U32 → Option U32 →
+      Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) × parse.Input)) : Prop :=
+  ∀ {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {d : env.Decl} {kind : Str} {quot mk : U32} {eq : Option U32}
+    {sig : Model.Signature} {qk : Model.QuotKind} {quotNm mkNm : Model.Name}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)},
+    Rep s k g ctr → Model.Inv k → DenotesSig s d sig →
+    (DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d) →
+    DenotesName s quot quotNm → DenotesName s mk mkNm →
+    (∀ e, eq = some e → e.val < arenaLen s.env.names) →
+    strToUTF8? kind = some (match qk with
+      | .type => "type" | .ctor => "ctor" | .lift => "lift" | .ind => "ind") →
+    prim s d kind quot mk eq = .ok (r, s') →
+    ArenasExtend s s' ∧ s'.env = s.env ∧
+    (r = .Ok () →
+      Rep s' k g ctr ∧
+      sig.params.length = Model.quotArity qk ∧
+      (∀ e eqNm, eq = some e → DenotesName s e eqNm →
+        Model.HasCanonicalEqAt eqNm (Model.logical k.entries) ∧
+        sig.type = Model.canonicalQuotTypeAt qk quotNm mkNm eqNm sig.params) ∧
+      (kind ≠ toStr "type" → ∃ q, g.rows quot = some q ∧ q.kind = .Quot "type" ∧
+        q.unsafe_ = false ∧ q.«partial» = false) ∧
+      ((kind = toStr "lift" ∨ kind = toStr "ind") → ∃ q, g.rows mk = some q ∧ q.kind = .Quot "ctor" ∧
+        q.unsafe_ = false ∧ q.«partial» = false)) ∧
+    (∀ err, r = .Err err → IndFailCore s k g ctr s')
+
+private theorem quotient_subterm {checked : parse.Input} : ∀ (tm : Model.Term) {u e : U32}, DenotesTerm checked u tm →
+    NodeBelow (termCell checked.t.scope) u e →
+    ∃ sub, DenotesTerm checked e sub ∧
+      (∀ nm ∈ sub.mentions, nm ∈ tm.mentions) ∧ (quotTermNoLit tm → quotTermNoLit sub) := by
+  intro tm u e hden hb
+  induction hb with
+  | root => exact ⟨tm, hden, fun _ h => h, id⟩
+  | child _ hcell hch ih =>
+    obtain ⟨sub, hsub, hm, hnl⟩ := ih
+    cases hsub with
+    | bound hx | free hx | sort hx _ | const hx _ _ | natLit hx | strLit hx =>
+      rw [hcell] at hx; cases hx; simp [nodeChildren] at hch
+    | app hx hf ha =>
+      rw [hcell] at hx; cases hx
+      simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hch
+      rcases hch with rfl | rfl
+      · exact ⟨_, hf, fun n hn => hm n (by simp [Model.Term.mentions, hn]), fun h => (hnl h).1⟩
+      · exact ⟨_, ha, fun n hn => hm n (by simp [Model.Term.mentions, hn]), fun h => (hnl h).2⟩
+    | lam hx hf ha =>
+      rw [hcell] at hx; cases hx
+      simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hch
+      rcases hch with rfl | rfl
+      · exact ⟨_, hf, fun n hn => hm n (by simp [Model.Term.mentions, hn]), fun h => (hnl h).1⟩
+      · exact ⟨_, ha, fun n hn => hm n (by simp [Model.Term.mentions, hn]), fun h => (hnl h).2⟩
+    | pi hx hf ha =>
+      rw [hcell] at hx; cases hx
+      simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hch
+      rcases hch with rfl | rfl
+      · exact ⟨_, hf, fun n hn => hm n (by simp [Model.Term.mentions, hn]), fun h => (hnl h).1⟩
+      · exact ⟨_, ha, fun n hn => hm n (by simp [Model.Term.mentions, hn]), fun h => (hnl h).2⟩
+    | letE hx ht hv hb' =>
+      rw [hcell] at hx; cases hx
+      simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hch
+      rcases hch with rfl | rfl | rfl
+      · exact ⟨_, ht, fun n hn => hm n (by simp [Model.Term.mentions, hn]), fun h => (hnl h).1⟩
+      · exact ⟨_, hv, fun n hn => hm n (by simp [Model.Term.mentions, hn]), fun h => (hnl h).2.1⟩
+      · exact ⟨_, hb', fun n hn => hm n (by simp [Model.Term.mentions, hn]), fun h => (hnl h).2.2⟩
+    | proj hx _ ha =>
+      rw [hcell] at hx; cases hx
+      simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hch
+      subst hch
+      exact ⟨_, ha, fun n hn => hm n (by simp [Model.Term.mentions, hn]), fun h => hnl h⟩
+
+private theorem quotient_mention {k : Model.K} {qk : Model.QuotKind} {sig : Model.Signature}
+    (schema : sig.type = Model.canonicalQuotTypeAt qk `Quot `Quot.mk `Eq sig.params)
+    (canonicalEq : Model.HasCanonicalEqAt `Eq (Model.logical k.entries))
+    (family : qk ≠ .type →
+      ∃ row ∈ Model.logical k.entries, row.name = `Quot ∧ row.kind = .quotient .type `Quot `Eq)
+    (ctor : qk = .ind →
+      ∃ row ∈ Model.logical k.entries, row.name = `Quot.mk ∧ row.kind = .quotient .ctor `Quot `Eq)
+    {nm : Model.Name} (hnm : nm ∈ sig.type.mentions) :
+    ∃ r0 ∈ Model.allRows k.entries, r0.name = nm := by
+  rw [schema] at hnm
+  cases qk with
+  | type =>
+    cases ps : sig.params with
+    | nil => simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
+    | cons u tl => cases tl <;> simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
+  | ctor =>
+    cases ps : sig.params with
+    | nil => simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
+    | cons u tl =>
+      cases tl with
+      | nil =>
+        simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
+        subst hnm
+        obtain ⟨r0, hr0, hr0n, _⟩ := family (by decide)
+        exact ⟨r0, (List.mem_filter.mp hr0).1, hr0n⟩
+      | cons _ _ => simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
+  | lift =>
+    cases ps : sig.params with
+    | nil => simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
+    | cons u tl =>
+      cases tl with
+      | nil => simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
+      | cons v tl2 =>
+        cases tl2 with
+        | nil =>
+          simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
+          rcases hnm with hEq | hEq
+          · rw [hEq]
+            obtain ⟨r0, _, hr0, _, hr0n, _⟩ := canonicalEq
+            exact ⟨r0, (List.mem_filter.mp hr0).1, hr0n⟩
+          · rw [hEq]
+            obtain ⟨r0, hr0, hr0n, _⟩ := family (by decide)
+            exact ⟨r0, (List.mem_filter.mp hr0).1, hr0n⟩
+        | cons _ _ => simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
+  | ind =>
+    cases ps : sig.params with
+    | nil => simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
+    | cons u tl =>
+      cases tl with
+      | nil =>
+        simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
+        rcases hnm with hEq | hEq | hEq
+        · rw [hEq]
+          obtain ⟨r0, hr0, hr0n, _⟩ := family (by decide)
+          exact ⟨r0, (List.mem_filter.mp hr0).1, hr0n⟩
+        · rw [hEq]
+          obtain ⟨r0, hr0, hr0n, _⟩ := ctor rfl
+          exact ⟨r0, (List.mem_filter.mp hr0).1, hr0n⟩
+        · rw [hEq]
+          obtain ⟨r0, hr0, hr0n, _⟩ := family (by decide)
+          exact ⟨r0, (List.mem_filter.mp hr0).1, hr0n⟩
+      | cons _ _ => simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
+
+private theorem quotient_closed {checked s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {rawRow : env.Decl} {qk : Model.QuotKind} {sig : Model.Signature} {tag : String}
+    (checkedRep : Rep checked k g ctr) (denSigChecked : DenotesSig checked rawRow sig)
+    (hrowKind : rawRow.kind = .Quot tag) (total : rawRow.«partial» = false)
+    (schema : sig.type = Model.canonicalQuotTypeAt qk `Quot `Quot.mk `Eq sig.params)
+    (canonicalEq : Model.HasCanonicalEqAt `Eq (Model.logical k.entries))
+    (family : qk ≠ .type →
+      ∃ row ∈ Model.logical k.entries, row.name = `Quot ∧ row.kind = .quotient .type `Quot `Eq)
+    (ctor : qk = .ind →
+      ∃ row ∈ Model.logical k.entries, row.name = `Quot.mk ∧ row.kind = .quotient .ctor `Quot `Eq)
+    (hcall : checked.insert_decl rawRow = .ok (.Ok (), s')) : DeclsClosed s'.t s'.env := by
+  have checkedPhys := checkedRep.2.2.1.core
+  have htyConst : ∀ n, ConstReach (termCell checked.t.scope) rawRow.ty n → ∃ x, g.rows n = some x := by
+    intro n hr
+    have nbTrans : ∀ {a b c : U32}, NodeBelow (termCell checked.t.scope) a b →
+        NodeBelow (termCell checked.t.scope) b c → NodeBelow (termCell checked.t.scope) a c := by
+      intro a b c hab hbc
+      induction hbc with
+      | root => exact hab
+      | child _ h1 h2 ih => exact .child ih h1 h2
+    have path : ∀ {u : U32}, ConstReach (termCell checked.t.scope) u n →
+        ∃ e x, NodeBelow (termCell checked.t.scope) u e ∧
+          termCell checked.t.scope e.val = some x ∧ n ∈ nodeConsts x := by
+      intro u hru
+      clear hr
+      induction hru with
+      | here hc hm => exact ⟨_, _, .root, hc, hm⟩
+      | child hc hch _ ih =>
+        obtain ⟨e, x, hb, hx, hm⟩ := ih
+        exact ⟨e, x, nbTrans (.child .root hc hch) hb, hx, hm⟩
+    obtain ⟨e, x, hb, hx, hmem⟩ := path hr
+    obtain ⟨sub, hsub, hmentions, _⟩ := quotient_subterm sig.type denSigChecked.2.2 hb
+    have ⟨nm, hdn, hnm⟩ : ∃ nm, DenotesName checked n nm ∧ nm ∈ sig.type.mentions := by
+      cases hsub with
+      | const hc hdn _ =>
+        rw [hx] at hc; cases hc
+        simp only [nodeConsts, List.mem_singleton] at hmem
+        subst hmem
+        exact ⟨_, hdn, hmentions _ (by simp [Model.Term.mentions])⟩
+      | proj hc hdn _ =>
+        rw [hx] at hc; cases hc
+        simp only [nodeConsts, List.mem_singleton] at hmem
+        subst hmem
+        exact ⟨_, hdn, hmentions _ (by simp [Model.Term.mentions])⟩
+      | bound hc | free hc | sort hc _ | app hc _ _ | lam hc _ _ | pi hc _ _ | letE hc _ _ _ | natLit hc | strLit hc =>
+        rw [hx] at hc; cases hc; simp [nodeConsts] at hmem
+    obtain ⟨r0, hr0In, hr0Nm⟩ := quotient_mention schema canonicalEq family ctor hnm
+    obtain ⟨n0, raw0, hrow0, hden0⟩ := checkedRep.2.2.2.1.complete r0 hr0In
+    have heqN : n = n0 := DenotesName.inj checkedPhys.keys hdn
+      (hr0Nm.symm ▸ (checkedPhys.envRows.names n0 raw0 hrow0 ▸ hden0.name))
+    exact ⟨raw0, heqN ▸ hrow0⟩
+  have htyNoLit : ∀ nm, LiteralAt (termCell checked.t.scope) rawRow.ty nm → False := by
+    rintro nm ⟨e, hb, needs⟩
+    obtain ⟨sub, hsub, _, hnl⟩ := quotient_subterm sig.type denSigChecked.2.2 hb
+    have hno : quotTermNoLit sig.type := by
+      rw [schema]
+      cases qk <;> cases ps : sig.params with
+      | nil => simp [quotTermNoLit, Model.canonicalQuotTypeAt]
+      | cons u tl =>
+        cases tl with
+        | nil => simp [quotTermNoLit, Model.canonicalQuotTypeAt]
+        | cons v tl2 => cases tl2 <;> simp [quotTermNoLit, Model.canonicalQuotTypeAt]
+    have hsubNL := hnl hno
+    rcases needs with ⟨⟨k0, hk0⟩, _⟩ | ⟨⟨s0, hs0⟩, _⟩
+    · cases hsub with
+      | natLit _ => exact hsubNL
+      | bound hc | free hc | sort hc _ | const hc _ _ | app hc _ _ | lam hc _ _ | pi hc _ _
+        | letE hc _ _ _ | proj hc _ _ | strLit hc => rw [hk0] at hc; cases hc
+    · cases hsub with
+      | strLit _ => exact hsubNL
+      | bound hc | free hc | sort hc _ | const hc _ _ | app hc _ _ | lam hc _ _ | pi hc _ _
+        | letE hc _ _ _ | proj hc _ _ | natLit hc => rw [hs0] at hc; cases hc
+  have ins := insert_decl_env hcall
+  obtain ⟨record, _⟩ := insert_decl_frame hcall
+  obtain ⟨fresh0, outRows, _, nameMap, keys, _⟩ := env_insert_rows checkedPhys.envRows ins
+  have ht : s'.t = checked.t := by rw [record]
+  rw [ht]
+  refine DeclsClosed.insert_row checkedRep.2.2.2.2.2.1.declsClosed checkedPhys.envRows outRows
+    fresh0 nameMap keys (fun imp => by rw [total] at imp; cases imp) (by simp only [declMeta, hrowKind])
+    (fun root mem n hr => by
+      simp only [declRoots, hrowKind, List.mem_cons, List.not_mem_nil, or_false] at mem
+      subst mem
+      exact .inl (htyConst n hr))
+    (fun root mem nm hl => by
+      simp only [declRoots, hrowKind, List.mem_cons, List.not_mem_nil, or_false] at mem
+      subst mem
+      exact (htyNoLit nm hl).elim)
+
+private theorem quotient_no_str {qk : Model.QuotKind} {params : List Model.Name} :
+    ¬ Model.TermHasStrTree (Model.canonicalQuotTypeAt qk `Quot `Quot.mk `Eq params) := by
+  intro htyStr
+  cases qk <;> cases ps : params with
+  | nil => simp [ps, Model.canonicalQuotTypeAt, Model.TermHasStrTree] at htyStr
+  | cons u tl =>
+    cases tl with
+    | nil => simp [ps, Model.canonicalQuotTypeAt, Model.TermHasStrTree] at htyStr
+    | cons v tl2 => cases tl2 <;> simp [ps, Model.canonicalQuotTypeAt, Model.TermHasStrTree] at htyStr
+
+/-- Immediate quotient declaration (`quotient.declare`, all four kinds `.type`, `.ctor`, `.lift`,
+`.ind`): with a primitive check `prim` satisfying `QuotientPrimitiveSound` and any membership check `member`: chains `check_closed`, `primitive_name`, `prerequisite`, `prim`,
+`check_quotient_member`, `builtins::validate`, and `insert_decl` to establish `Model.RowsOf` and
+`Model.Checks` (`Model.Step.declareNow`) on `Ok`, and `IndFailCore` on `Err`. The checked primitive supplies the canonical signature and
+its prerequisite rows. The quotient typing rules establish `Model.Checks` in each host. -/
 theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {prim : parse.Input → env.Decl → Str → U32 → U32 → Option U32 →
+      Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) × parse.Input)}
+    {member : parse.Input → U32 → Str → U32 → Result (core.result.Result Unit (error_ast.Error error.Diagnostic))}
     {rawRow : env.Decl} {kindStr : Str} {sig : Model.Signature} {qk : Model.QuotKind}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
@@ -7711,7 +8212,8 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
     (hkind : strToUTF8? kindStr = some (match qk with
       | .type => "type" | .ctor => "ctor" | .lift => "lift" | .ind => "ind"))
     (hidentity : rawRow.identity = none)
-    (hcall : quotient.declare s rawRow kindStr = .ok (r, s')) :
+    (hprim : QuotientPrimitiveSound prim)
+    (hcall : quotientDeclareWith prim member s rawRow kindStr = .ok (r, s')) :
     ArenasExtend s s' ∧
     (r = .Ok () →
       sig.name = Model.quotName qk ∧
@@ -7719,6 +8221,7 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
         sp ⊆ Model.spelledNames ∧
         Model.RowsOf k.entries (.quotient sig qk) rs ∧
         Model.Checks sp k.entries (.quotient sig qk) rs ∧
+        g'.marks = g.marks ∧
         Rep s' { k with entries := k.entries ++ [⟨.quotient sig qk, rs, true, sp⟩] } g' ctr) ∧
     (∀ err, r = .Err err → IndFailCore s k g ctr s') := by
   have phys := hrep.2.2.1.core
@@ -7731,19 +8234,20 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
             sp ⊆ Model.spelledNames ∧
             Model.RowsOf k.entries (.quotient sig qk) rs ∧
             Model.Checks sp k.entries (.quotient sig qk) rs ∧
+            g'.marks = g.marks ∧
             Rep x { k with entries := k.entries ++ [⟨.quotient sig qk, rs, true, sp⟩] } g' ctr) ∧
         (∀ e, (.Err err : DeclareVerdict) = .Err e → IndFailCore s k g ctr x) :=
     ⟨ext, (fun impossible => by cases impossible), fun _ _ => fail⟩
   have reject {x : parse.Input} {err} (ext : ArenasExtend s x) (rep : Rep x k g ctr) :=
     rejected (err := err) ext (quotientFailCore ext rep)
-  unfold quotient.declare at hcall
+  unfold quotientDeclareWith at hcall
   obtain ⟨verdict, closedCall, hcall⟩ := bind_eq_ok hcall
   cases verdict with
   | Err err =>
     cases Result.ok_injective hcall
     exact reject (ArenasExtend.refl _) hrep
   | Ok _ =>
-  have closed := check_closed_sound phys hsig.2.2 closedCall
+  have closed := check_closed_sound phys closedCall
   obtain ⟨verdict, primName, hcall⟩ := bind_eq_ok hcall
   cases verdict with
   | Err err =>
@@ -7815,11 +8319,13 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
   | inr out =>
     cases Result.ok_injective hcall
     unwind gate
-    all_goals cases Result.ok_injective gate <;> exact reject (growQ.trans growMk) repMk
+    all_goals cases Result.ok_injective gate
+    exact reject (growQ.trans growMk) repMk
   | inl atMk =>
   have sameMk : atMk = { selected with env := evMk } := by
     unwind gate
-    all_goals cases Result.ok_injective gate <;> rfl
+    all_goals cases Result.ok_injective gate
+    all_goals rfl
   subst atMk
   obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
   obtain ⟨stage, gate, hcall⟩ := bind_eq_ok hcall
@@ -7827,7 +8333,8 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
   | inr out =>
     cases Result.ok_injective hcall
     unwind gate
-    all_goals cases Result.ok_injective gate <;> exact reject (growQ.trans growMk) repMk
+    all_goals cases Result.ok_injective gate
+    exact reject (growQ.trans growMk) repMk
   | inl _ =>
   obtain ⟨⟨eq, atEq⟩, eqCall, hcall⟩ := bind_eq_ok hcall
   obtain ⟨evEq, namedEq, rfl⟩ := quotient_prerequisite_nonroot repMk.2.2.2.2.1.views.root eqCall
@@ -7846,7 +8353,8 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
   | inr out =>
     cases Result.ok_injective hcall
     unwind gate
-    all_goals cases Result.ok_injective gate <;> exact reject growNames repEq
+    all_goals cases Result.ok_injective gate
+    exact reject growNames repEq
   | inl _ =>
   let before := { selected with env := evEq }
   change Rep before k g ctr at repEq
@@ -7868,9 +8376,9 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
     rw [hrowKind]
     trivial
   obtain ⟨⟨result, checked⟩, primitive, hcall⟩ := bind_eq_ok hcall
-  change quotient.check_primitive before rawRow kindStr quot mk (some eq) = .ok (result, checked) at primitive
+  change prim before rawRow kindStr quot mk (some eq) = .ok (result, checked) at primitive
   obtain ⟨growCheck, envCheck, accepted, refused⟩ :=
-    quotient_check_primitive_sim (qk := qk) repEq hinv denSig ⟨handles, nameBounds⟩
+    hprim (qk := qk) repEq hinv denSig ⟨handles, nameBounds⟩
       (denQ.mono (growMk.trans growEq)) (denMk.mono growEq)
       (by rintro _ ⟨⟩; exact quotientNameBound keys denEq) (by cases qk <;> exact hkind) primitive
   have growth := growNames.trans growCheck
@@ -7881,7 +8389,7 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
     exact rejected growth ⟨no, growth, core⟩
   | Ok done =>
   cases done
-  obtain ⟨checkedRep, arity, signatureInfo⟩ := accepted rfl
+  obtain ⟨checkedRep, arity, signatureInfo, existsQ, existsMk⟩ := accepted rfl
   obtain ⟨canonicalEq, schema⟩ := signatureInfo eq `Eq rfl denEq
   simp only [quotient.member_rule, bind_ok, ↓reduceIte] at hcall
   obtain ⟨stage, gate, hcall⟩ := bind_eq_ok hcall
@@ -7889,18 +8397,20 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
   | inr out =>
     cases Result.ok_injective hcall
     unwind gate
-    all_goals cases Result.ok_injective gate <;> exact reject growth checkedRep
+    all_goals cases Result.ok_injective gate
+    exact reject growth checkedRep
   | inl ready =>
   have sameReady : ready = checked := by
     unwind gate
-    all_goals cases Result.ok_injective gate <;> rfl
+    all_goals cases Result.ok_injective gate
+    all_goals rfl
   subst ready
   have keptDisplay := growth.2.2.2.2.1 _ _ displayCell
   have checkedPhys := checkedRep.2.2.1.core
   have readChecked : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
       alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord checked.env.names
       (UScalar.cast .Usize rawRow.name) = .ok display :=
-    arena_index_of_cell checkedPhys.keys.tables.1 (by rw [cast_usize_val]; exact keptDisplay)
+    arena_index_of_cell (by rw [cast_usize_val]; exact keptDisplay)
   have validated := builtins_validate_quotient (t := checked.t) readChecked displaySpelling hrowKind hrowSafe
   simp only [validated, bind_ok] at hcall
   change parse.Input.insert_decl checked rawRow = .ok (r, s') at hcall
@@ -7916,8 +8426,6 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
       rw [hrowKind] at kind
       cases kind
       cases qk <;> exact ⟨_, strOfString_toStr (lit_fits _ (by decide))⟩
-    obtain ⟨existsQ, existsMk⟩ :=
-      quotient_primitive_prerequisites (inp := before) repEq.2.2.1.core.envRows primitive
     have logicalQuot {raw : env.Decl} {key : U32} {nm : Model.Name} {tag : String} {kind : Model.QuotKind}
         (read : g.rows key = some raw) (text : raw.kind = .Quot tag) (code : quotKindOfStr? tag = some kind)
         (safe : raw.unsafe_ = false ∧ raw.«partial» = false) (nameDen : DenotesName before key nm) :
@@ -8001,192 +8509,18 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
         exact fresh.2.1 (List.mem_map.mpr ⟨prior, inAll, named.trans canonicalName.symm⟩)
     have checks : Model.Checks Model.spelledNames k.entries (.quotient sig qk) (List.singleton row) :=
       quotient_rows_checks layout
-    have hdcOut : DeclsClosed s'.t s'.env := by
-      have htermNoLit : ∀ (tm : Model.Term) {u e : U32}, DenotesTerm checked u tm →
-          NodeBelow (termCell checked.t.scope) u e →
-          ∃ sub, DenotesTerm checked e sub ∧
-            (∀ nm ∈ sub.mentions, nm ∈ tm.mentions) ∧ (quotTermNoLit tm → quotTermNoLit sub) := by
-        intro tm u e hden hb
-        induction hb with
-        | root => exact ⟨tm, hden, fun _ h => h, id⟩
-        | child _ hcell hch ih =>
-          obtain ⟨sub, hsub, hm, hnl⟩ := ih
-          cases hsub with
-          | bound hx | free hx | sort hx _ | const hx _ _ | natLit hx | strLit hx =>
-            rw [hcell] at hx; cases hx; simp [nodeChildren] at hch
-          | app hx hf ha =>
-            rw [hcell] at hx; cases hx
-            simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hch
-            rcases hch with rfl | rfl
-            · exact ⟨_, hf, fun n hn => hm n (by simp [Model.Term.mentions, hn]), fun h => (hnl h).1⟩
-            · exact ⟨_, ha, fun n hn => hm n (by simp [Model.Term.mentions, hn]), fun h => (hnl h).2⟩
-          | lam hx hf ha =>
-            rw [hcell] at hx; cases hx
-            simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hch
-            rcases hch with rfl | rfl
-            · exact ⟨_, hf, fun n hn => hm n (by simp [Model.Term.mentions, hn]), fun h => (hnl h).1⟩
-            · exact ⟨_, ha, fun n hn => hm n (by simp [Model.Term.mentions, hn]), fun h => (hnl h).2⟩
-          | pi hx hf ha =>
-            rw [hcell] at hx; cases hx
-            simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hch
-            rcases hch with rfl | rfl
-            · exact ⟨_, hf, fun n hn => hm n (by simp [Model.Term.mentions, hn]), fun h => (hnl h).1⟩
-            · exact ⟨_, ha, fun n hn => hm n (by simp [Model.Term.mentions, hn]), fun h => (hnl h).2⟩
-          | letE hx ht hv hb' =>
-            rw [hcell] at hx; cases hx
-            simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hch
-            rcases hch with rfl | rfl | rfl
-            · exact ⟨_, ht, fun n hn => hm n (by simp [Model.Term.mentions, hn]), fun h => (hnl h).1⟩
-            · exact ⟨_, hv, fun n hn => hm n (by simp [Model.Term.mentions, hn]), fun h => (hnl h).2.1⟩
-            · exact ⟨_, hb', fun n hn => hm n (by simp [Model.Term.mentions, hn]), fun h => (hnl h).2.2⟩
-          | proj hx _ ha =>
-            rw [hcell] at hx; cases hx
-            simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hch
-            subst hch
-            exact ⟨_, ha, fun n hn => hm n (by simp [Model.Term.mentions, hn]), fun h => hnl h⟩
-      have htyConst : ∀ n, ConstReach (termCell checked.t.scope) rawRow.ty n → ∃ x, g.rows n = some x := by
-        intro n hr
-        have nbTrans : ∀ {a b c : U32}, NodeBelow (termCell checked.t.scope) a b →
-            NodeBelow (termCell checked.t.scope) b c → NodeBelow (termCell checked.t.scope) a c := by
-          intro a b c hab hbc
-          induction hbc with
-          | root => exact hab
-          | child _ h1 h2 ih => exact .child ih h1 h2
-        have path : ∀ {u : U32}, ConstReach (termCell checked.t.scope) u n →
-            ∃ e x, NodeBelow (termCell checked.t.scope) u e ∧
-              termCell checked.t.scope e.val = some x ∧ n ∈ nodeConsts x := by
-          intro u hru
-          clear hr
-          induction hru with
-          | here hc hm => exact ⟨_, _, .root, hc, hm⟩
-          | child hc hch _ ih =>
-            obtain ⟨e, x, hb, hx, hm⟩ := ih
-            exact ⟨e, x, nbTrans (.child .root hc hch) hb, hx, hm⟩
-        obtain ⟨e, x, hb, hx, hmem⟩ := path hr
-        obtain ⟨sub, hsub, hmentions, _⟩ := htermNoLit sig.type denSigChecked.2.2 hb
-        have ⟨nm, hdn, hnm⟩ : ∃ nm, DenotesName checked n nm ∧ nm ∈ sig.type.mentions := by
-          cases hsub with
-          | const hc hdn _ =>
-            rw [hx] at hc; cases hc
-            simp only [nodeConsts, List.mem_singleton] at hmem
-            subst hmem
-            exact ⟨_, hdn, hmentions _ (by simp [Model.Term.mentions])⟩
-          | proj hc hdn _ =>
-            rw [hx] at hc; cases hc
-            simp only [nodeConsts, List.mem_singleton] at hmem
-            subst hmem
-            exact ⟨_, hdn, hmentions _ (by simp [Model.Term.mentions])⟩
-          | bound hc | free hc | sort hc _ | app hc _ _ | lam hc _ _ | pi hc _ _ | letE hc _ _ _ | natLit hc | strLit hc =>
-            rw [hx] at hc; cases hc; simp [nodeConsts] at hmem
-        have ⟨r0, hr0In, hr0Nm⟩ : ∃ r0 ∈ Model.allRows k.entries, r0.name = nm := by
-          rw [schema] at hnm
-          cases qk with
-          | type =>
-            cases ps : sig.params with
-            | nil => simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
-            | cons u tl => cases tl <;> simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
-          | ctor =>
-            cases ps : sig.params with
-            | nil => simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
-            | cons u tl =>
-              cases tl with
-              | nil =>
-                simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
-                subst hnm
-                obtain ⟨r0, hr0, hr0n, _⟩ := family (by decide)
-                exact ⟨r0, (List.mem_filter.mp hr0).1, hr0n⟩
-              | cons _ _ => simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
-          | lift =>
-            cases ps : sig.params with
-            | nil => simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
-            | cons u tl =>
-              cases tl with
-              | nil => simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
-              | cons v tl2 =>
-                cases tl2 with
-                | nil =>
-                  simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
-                  rcases hnm with hEq | hEq
-                  · rw [hEq]
-                    obtain ⟨r0, _, hr0, _, hr0n, _⟩ := canonicalEq
-                    exact ⟨r0, (List.mem_filter.mp hr0).1, hr0n⟩
-                  · rw [hEq]
-                    obtain ⟨r0, hr0, hr0n, _⟩ := family (by decide)
-                    exact ⟨r0, (List.mem_filter.mp hr0).1, hr0n⟩
-                | cons _ _ => simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
-          | ind =>
-            cases ps : sig.params with
-            | nil => simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
-            | cons u tl =>
-              cases tl with
-              | nil =>
-                simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
-                rcases hnm with hEq | hEq | hEq
-                · rw [hEq]
-                  obtain ⟨r0, hr0, hr0n, _⟩ := family (by decide)
-                  exact ⟨r0, (List.mem_filter.mp hr0).1, hr0n⟩
-                · rw [hEq]
-                  obtain ⟨r0, hr0, hr0n, _⟩ := ctor rfl
-                  exact ⟨r0, (List.mem_filter.mp hr0).1, hr0n⟩
-                · rw [hEq]
-                  obtain ⟨r0, hr0, hr0n, _⟩ := family (by decide)
-                  exact ⟨r0, (List.mem_filter.mp hr0).1, hr0n⟩
-              | cons _ _ => simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
-        obtain ⟨n0, raw0, hrow0, hden0⟩ := checkedRep.2.2.2.1.complete r0 hr0In
-        have heqN : n = n0 := DenotesName.inj checkedPhys.keys hdn
-          (hr0Nm.symm ▸ (checkedPhys.envRows.names n0 raw0 hrow0 ▸ hden0.name))
-        exact ⟨raw0, heqN ▸ hrow0⟩
-      have htyNoLit : ∀ nm, LiteralAt (termCell checked.t.scope) rawRow.ty nm → False := by
-        rintro nm ⟨e, hb, needs⟩
-        obtain ⟨sub, hsub, _, hnl⟩ := htermNoLit sig.type denSigChecked.2.2 hb
-        have hno : quotTermNoLit sig.type := by
-          rw [schema]
-          cases qk <;> cases ps : sig.params with
-          | nil => simp [quotTermNoLit, Model.canonicalQuotTypeAt]
-          | cons u tl =>
-            cases tl with
-            | nil => simp [quotTermNoLit, Model.canonicalQuotTypeAt]
-            | cons v tl2 => cases tl2 <;> simp [quotTermNoLit, Model.canonicalQuotTypeAt]
-        have hsubNL := hnl hno
-        rcases needs with ⟨⟨k0, hk0⟩, _⟩ | ⟨⟨s0, hs0⟩, _⟩
-        · cases hsub with
-          | natLit _ => exact hsubNL
-          | bound hc | free hc | sort hc _ | const hc _ _ | app hc _ _ | lam hc _ _ | pi hc _ _
-            | letE hc _ _ _ | proj hc _ _ | strLit hc => rw [hk0] at hc; cases hc
-        · cases hsub with
-          | strLit _ => exact hsubNL
-          | bound hc | free hc | sort hc _ | const hc _ _ | app hc _ _ | lam hc _ _ | pi hc _ _
-            | letE hc _ _ _ | proj hc _ _ | natLit hc => rw [hs0] at hc; cases hc
-      have ins := insert_decl_env hcall
-      obtain ⟨record, _⟩ := insert_decl_frame hcall
-      obtain ⟨fresh0, outRows, _, nameMap, keys, _⟩ := env_insert_rows checkedPhys.envRows ins
-      have ht : s'.t = checked.t := by rw [record]
-      rw [ht]
-      refine DeclsClosed.insert_row checkedRep.2.2.2.2.2.1.declsClosed checkedPhys.envRows outRows
-        fresh0 nameMap keys (fun imp => by rw [hrowSafe.2] at imp; cases imp) (by simp only [declMeta, hrowKind])
-        (fun root mem n hr => by
-          simp only [declRoots, hrowKind, List.mem_cons, List.not_mem_nil, or_false] at mem
-          subst mem
-          exact .inl (htyConst n hr))
-        (fun root mem nm hl => by
-          simp only [declRoots, hrowKind, List.mem_cons, List.not_mem_nil, or_false] at mem
-          subst mem
-          exact (htyNoLit nm hl).elim)
+    have hdcOut := quotient_closed checkedRep denSigChecked hrowKind hrowSafe.2 schema canonicalEq family ctor hcall
     obtain ⟨outGrow, post⟩ := install_checked_row (entry := entry) checkedRep hcall goodNames goodHandles
       (fun impossible => by rw [hrowSafe.2] at impossible; cases impossible)
       (fun q knd => Option.isSome_iff_exists.mpr ⟨qk, code q knd⟩)
       noBlock acceptedRow rowDen rfl rfl identity
       (fun _ hstr => by
         rcases hstr with htyStr | hkdStr
-        · simp only [row, schema] at htyStr
-          cases qk <;> cases ps : sig.params with
-          | nil => simp [ps, Model.canonicalQuotTypeAt, Model.TermHasStrTree] at htyStr
-          | cons u tl =>
-            cases tl with
-            | nil => simp [ps, Model.canonicalQuotTypeAt, Model.TermHasStrTree] at htyStr
-            | cons v tl2 => cases tl2 <;> simp [ps, Model.canonicalQuotTypeAt, Model.TermHasStrTree] at htyStr
+        · exact (quotient_no_str (qk := qk) (params := sig.params)
+            (schema ▸ (show Model.TermHasStrTree sig.type from htyStr))).elim
         · simp [row] at hkdStr) hdcOut
-    exact ⟨growth.trans outGrow, fun _ => ⟨canonicalName, _, _, _, fun _ a => a, layout, checks, post⟩,
+    exact ⟨growth.trans outGrow, fun _ => ⟨canonicalName, _, _,
+      { g with rows := Function.update g.rows rawRow.name (some rawRow) }, fun _ a => a, layout, checks, rfl, post⟩,
       fun _ impossible => by cases impossible⟩
 
 end Layered.Stateful

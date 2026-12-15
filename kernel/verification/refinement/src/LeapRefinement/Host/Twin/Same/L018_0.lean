@@ -30,7 +30,21 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.builtins.check_signature
+derive_same_for LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.error.KernelException.import_exprs
+derive_same_for LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.inductive.Nested.add_auxiliary_ctor
+derive_same_mutual_member Kernel.inductive.Nested.restore_all_loop 0
+derive_same_mutual_member Kernel.inductive.Nested.restore_all_loop 1
+derive_same_mutual_member Kernel.inductive.Nested.restore_all_loop 2
+derive_same_mutual_member Kernel.inductive.Nested.restore_all_loop 3
+derive_same_mutual_finish Kernel.inductive.Nested.restore_all_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.inductive.Nested.restore_all_loop Kernel.inductive.Nested.restore_all Kernel.inductive.Nested.restore_loop Kernel.inductive.Nested.restore
+derive_same_for LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.inductive.Nested.zero_rank_nested_family_loop0_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.inductive.Recursors.rule
+derive_same_for LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.inductive.check_block_literals
+derive_same_for LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.inductive.validate_all_loop0_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.native.Verifier.descent
+derive_same_for LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.native.Verifier.euclid_on_false
+derive_same_for LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.native.Verifier.fix_go
+derive_same_for LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.native.Verifier.if_true
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L018_0

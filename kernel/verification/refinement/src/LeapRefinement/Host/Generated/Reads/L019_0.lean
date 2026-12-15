@@ -28,7 +28,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L019_0 Kernel.builtins.validate
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L019_0 Kernel.error.Diagnostic.attach
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L019_0 Kernel.error.ErrorDiagnostic.import
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L019_0 Kernel.inductive.Nested.add_auxiliary_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L019_0 Kernel.inductive.Nested.restore_binders_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L019_0 Kernel.inductive.Recursors.rules_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L019_0 Kernel.native.Verifier.bits_step
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L019_0 Kernel.native.Verifier.euclid_body
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L019_0 Kernel.native.Verifier.fuel_context
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L019_0 Kernel.native.Verifier.mod_branch
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L019_0 Kernel.native.Verifier.rec_ty
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L019_0 Kernel.native.Verifier.recursion
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L019_0

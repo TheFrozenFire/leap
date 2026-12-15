@@ -14,7 +14,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_3 Kernel.nbe.Engine.string_parts
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_3 Kernel.nbe.Known.new
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_3 Kernel.nbe.Store.for_context
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_3 Kernel.nbe.Store.release_values
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_3 Kernel.nbe.Store.reset_keeping_verdicts
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_3 Kernel.nbe.Store.with_verdicts
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_3 Kernel.nbe.View.peel_apps_from
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_3 Kernel.nbe.diagnostic.build_diagnostic_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_3 Kernel.nbe.string_schema.ground
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_3 Kernel.nbe.string_schema.matches_schema.closure_10.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_3 Kernel.nbe.string_schema.matches_schema.closure_10.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_3 Kernel.nbe.string_schema.matches_schema.closure_11.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L004_3

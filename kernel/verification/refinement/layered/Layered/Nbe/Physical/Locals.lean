@@ -82,6 +82,70 @@ private theorem slice_get_usize_eq {α : Type} {s : Slice α} {i : Usize} {o : O
   unfold core.slice.index.Usize.get at h
   exact (Result.ok_injective h).symm
 
+/-- The engine `make_local` leaves after a fresh local allocation. -/
+private def allocLocalEngine (self2 : nbe.Engine) (v1 : alloc.vec.Vec nbe.LocalInfo)
+  (hm : std.collections.hash.map.HashMap (U32 × U32 × U32 × Option U32) nbe.V
+    rustc_hash.FxBuildHasher alloc.alloc.Global) : nbe.Engine :=
+  { self2 with s := { self2.s with locals := v1, local_ids := hm } }
+
+/-- The caches survive a fresh local allocation: one blank value slot, one local, one local id. -/
+private theorem alloc_local_cache {W G G' Δ} {en self2 : nbe.Engine} {slot : nbe.Slot}
+  {v1 : alloc.vec.Vec nbe.LocalInfo}
+  {hm : std.collections.hash.map.HashMap (U32 × U32 × U32 × Option U32) nbe.V
+    rustc_hash.FxBuildHasher alloc.alloc.Global}
+  (hinv : Inv W G Δ en)
+  (heq : self2 = { en with s := { en.s with vals := self2.s.vals } })
+  (hvalsEq : self2.s.vals.val = en.s.vals.val ++ [slot])
+  (hblankW : slot.whnfMemo = nbe.NONE) (hblankD : slot.domainMemo = nbe.NONE)
+  (hblankR : slot.red = nbe.NONE)
+  (hx : StoreExtends (EngineRd en) (EngineRd (allocLocalEngine self2 v1 hm)))
+  (hg : GhostExtends G G' (EngineRd en)) :
+  CacheOK W G' (EngineRd (allocLocalEngine self2 v1 hm)) :=
+  hinv.cache.of_growth hx hg (by dsimp only [allocLocalEngine]; rw [heq])
+    (whnf_memo_push_blank hinv.cache hx hg hvalsEq hblankW)
+    (dom_memo_push_blank hinv.cache hx hg hvalsEq hblankD)
+    (red_memo_push_blank hinv.cache hx hg hvalsEq hblankR)
+    (by dsimp only [allocLocalEngine]; rw [heq])
+    (fun _ _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk)
+    (fun _ _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk)
+    (by dsimp only [allocLocalEngine]; rw [heq])
+    (fun _ _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk)
+    (fun _ _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk)
+    (by dsimp only [allocLocalEngine]; rw [heq]) (by dsimp only [allocLocalEngine]; rw [heq])
+    (by dsimp only [allocLocalEngine]; rw [heq])
+    (fun _ _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk)
+    ⟨hinv.cache.sorts.mono hx (fun _ _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk),
+      hinv.cache.sortsOrigin_mono hg (fun _ _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk)⟩
+    ⟨hinv.cache.vars.mono hx (fun _ _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk),
+      hinv.cache.varsOrigin_mono hx hg (fun _ _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk)⟩
+    ⟨hinv.cache.heads.mono hx (by dsimp only [allocLocalEngine]; rw [heq])
+        (fun _ _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk),
+      hinv.cache.headsOrigin_mono hx hg (fun _ _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk)⟩
+    ⟨hinv.cache.literals.mono hx (fun _ _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk),
+      hinv.cache.literalsOrigin_mono hg (fun _ _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk)⟩
+    ⟨hinv.cache.natIds.mono hx (fun _ _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk),
+      hinv.cache.natIdsOrigin_mono hg (fun _ _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk)⟩
+    (hinv.cache.listTables.mono hx
+      (fun _ _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk)
+      (fun _ _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk)
+      (fun _ _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk))
+    (hinv.cache.imported.mono hx (by dsimp only [allocLocalEngine]; rw [heq]))
+    (hinv.cache.constLists.mono hx (by dsimp only [allocLocalEngine]; rw [heq]))
+    (hinv.cache.constSubstLists.mono hx (fun _ _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk))
+    (hinv.cache.substLevels.mono hx (by dsimp only [allocLocalEngine]; rw [heq]))
+    (hinv.cache.substLists.mono hx (by dsimp only [allocLocalEngine]; rw [heq]))
+    ⟨hinv.cache.extended.mono hx (fun _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk),
+      hinv.cache.extendedOrigin_mono hx hg (fun _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk)⟩
+    (hinv.cache.envChain.mono_same_envs (by dsimp only [allocLocalEngine]; rw [heq]))
+    (hinv.cache.substRoots_mono hx hg (by dsimp only [allocLocalEngine]; rw [heq]))
+    (by dsimp only [allocLocalEngine]; rw [heq])
+    (hinv.cache.keyEnv.mono_same hx hg
+      (by dsimp only [allocLocalEngine]; rw [heq]) (by dsimp only [allocLocalEngine]; rw [heq])
+      (by dsimp only [allocLocalEngine]; rw [heq]) (by dsimp only [allocLocalEngine]; rw [heq])
+      (by dsimp only [allocLocalEngine]; rw [heq]) (by dsimp only [allocLocalEngine]; rw [heq]))
+    (by dsimp only [allocLocalEngine]; rw [heq])
+    (hinv.cache.substIds.mono hx (fun _ _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk))
+
 /-- Standalone preservation of `Inv` under fresh local allocation (as performed by
 `nbe.Engine.make_local` on a `local_ids` miss): pushes `Val.Neutral (Head.Local id) 0#u32`,
 appends `{ index := i, ty := val1, value, head := v }` to `s.locals`, records it in
@@ -187,50 +251,7 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
     .neutral hSlotV (.loc hLocId (hTyR.mono hx)) hSp0
   have hClV : Closed (l.code id.val) := fun k => .neutral (.loc (hTyCl k)) (by simp)
   have hc' : CacheOK W G' (EngineRd en') :=
-    hinv.cache.of_growth hx hg (by dsimp only [en']; rw [heq])
-      (whnf_memo_push_blank hinv.cache hx hg hvalsEq (by rfl))
-      (dom_memo_push_blank hinv.cache hx hg hvalsEq (by rfl))
-      (red_memo_push_blank hinv.cache hx hg hvalsEq rfl)
-      (by dsimp only [en']; rw [heq])
-      (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk)
-      (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk)
-      (by dsimp only [en']; rw [heq])
-      (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk)
-      (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk)
-      (by dsimp only [en']; rw [heq]) (by dsimp only [en']; rw [heq])
-      (by dsimp only [en']; rw [heq])
-      (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk)
-      ⟨hinv.cache.sorts.mono hx (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk),
-        hinv.cache.sortsOrigin_mono hg (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk)⟩
-      ⟨hinv.cache.vars.mono hx (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk),
-        hinv.cache.varsOrigin_mono hx hg (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk)⟩
-      ⟨hinv.cache.heads.mono hx (by dsimp only [en']; rw [heq])
-          (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk),
-        hinv.cache.headsOrigin_mono hx hg (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk)⟩
-      ⟨hinv.cache.literals.mono hx (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk),
-        hinv.cache.literalsOrigin_mono hg (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk)⟩
-      ⟨hinv.cache.natIds.mono hx (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk),
-        hinv.cache.natIdsOrigin_mono hg (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk)⟩
-      (hinv.cache.listTables.mono hx
-        (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk)
-        (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk)
-        (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk))
-      (hinv.cache.imported.mono hx (by dsimp only [en']; rw [heq]))
-      (hinv.cache.constLists.mono hx (by dsimp only [en']; rw [heq]))
-      (hinv.cache.constSubstLists.mono hx (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk))
-      (hinv.cache.substLevels.mono hx (by dsimp only [en']; rw [heq]))
-      (hinv.cache.substLists.mono hx (by dsimp only [en']; rw [heq]))
-      ⟨hinv.cache.extended.mono hx (fun _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk),
-        hinv.cache.extendedOrigin_mono hx hg (fun _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk)⟩
-      (hinv.cache.envChain.mono_same_envs (by dsimp only [en']; rw [heq]))
-      (hinv.cache.substRoots_mono hx hg (by dsimp only [en']; rw [heq]))
-      (by dsimp only [en']; rw [heq])
-      (hinv.cache.keyEnv.mono_same hx hg
-        (by dsimp only [en']; rw [heq]) (by dsimp only [en']; rw [heq])
-        (by dsimp only [en']; rw [heq]) (by dsimp only [en']; rw [heq])
-        (by dsimp only [en']; rw [heq]) (by dsimp only [en']; rw [heq]))
-      (by dsimp only [en']; rw [heq])
-      (hinv.cache.substIds.mono hx (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk))
+    alloc_local_cache hinv heq hvalsEq rfl rfl rfl hx hg
   have hLocalHead' : LocalHeadOK G' (EngineRd en') := by
     intro lid li hli
     change v1.val[lid.val]? = some li at hli
@@ -659,7 +680,6 @@ open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndSta
 private noncomputable abbrev makeLocalMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.make_local.member
 
-set_option maxRecDepth 100000 in
 /-- `make_local_step` over the twin's pure member. -/
 theorem make_local_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -744,7 +764,6 @@ theorem make_local_stepP {W : World} {cl : PureClosures} {own : Option InputId}
 private noncomputable abbrev localMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.local.member
 
-set_option maxRecDepth 100000 in
 /-- `local_step` over the twin's pure member. -/
 theorem local_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →

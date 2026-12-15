@@ -1,3 +1,4 @@
+import Layered.Check.NativeAuthorization
 import Layered.Check.CheckBlock
 import Layered.Check.CheckSoundness
 import Layered.Check.GenerateNested
@@ -69,7 +70,7 @@ private theorem spellingOfLookupAgreement {a b : parse.Input}
   simp only [env.Environment.impl.name_map, env.Environment.impl.decls, alloc.sync.Arc.deref, hm, hv, bind_ok,
     presence]
 
-private theorem staticWorldOfLookupAgreement (hAC : AuthorizedEnvCongr)
+private theorem staticWorldOfLookupAgreement
     {t : term.Terms} {ev ev' : env.Environment} {ctx : synthetic.Context} {kn : nbe.Known}
     {rows : U32 → Option env.Decl} (hE : EnvOK t ev ctx rows) (hE' : EnvOK t ev' ctx rows)
     (hd : ∀ n, lookupDeclInMap ev'.decls n = lookupDeclInMap ev.decls n)
@@ -77,7 +78,7 @@ private theorem staticWorldOfLookupAgreement (hAC : AuthorizedEnvCongr)
     (hm : ev'.name_map = ev.name_map) (hk : ev'.name_keys = ev.name_keys)
     (hi : ev'.name_intern = ev.name_intern) : staticWorld t ev' ctx kn = staticWorld t ev ctx kn := by
   have ha : NativeMatch t ev' ctx = NativeMatch t ev ctx :=
-    funext fun n => propext (hAC t ev ev' ctx n hd hc hn hm hk hi)
+    funext fun n => propext (authorizedEnvCongr t ev ev' ctx n hd hc hn hm hk hi)
   have hg : env.Environment.get_opt ev' = env.Environment.get_opt ev :=
     funext fun n => (env_get_opt_rows hE'.table n).trans (env_get_opt_rows hE.table n).symm
   have hnm : env.Environment.impl.names ev' = env.Environment.impl.names ev := by
@@ -228,7 +229,8 @@ private theorem checkRestoredEnv {inp out : parse.Input} {checks checks' : nbe.S
     out.env = inp.env := by
   unfold inductive.check_restored at h
   unwind h
-  all_goals (cases Result.ok_injective h; rfl)
+  cases Result.ok_injective h
+  rfl
 
 private theorem checkAllRestoredEnv {inp out : parse.Input} {checks checks' : nbe.Store}
     {decls : Slice env.Decl} {r}
@@ -249,9 +251,7 @@ private theorem checkAllRestoredEnv {inp out : parse.Input} {checks checks' : nb
 
 /-! ### The nested path -/
 
-variable (hF : NativeAuthorizedFrame)
 
-include hF in
 /-- `inductive::generate_nested` on a block with nested occurrences: the output's environment
 satisfies the environment invariant over rows extending the input's, over grown terms and consistent
 name tables. The auxiliary run's keyed verdict provenance transports the saved store and base receipts
@@ -259,9 +259,7 @@ from `NestedPrefixFrame` directly to the restored rows. The reset gives a defaul
 The zero-rank check carries the restored rows to the first declaration, and the actual declaration
 calls supply the captured contexts for `generate_nested_restored_ok`. LIVE lookup correctness follows
 from the name tables of the nested prefix and of the auxiliary run. -/
-theorem generate_nested_nested_ok (hauth : AuthorizedMono)
-    (hccr : ComputationRulesFrame) (hAC : AuthorizedEnvCongr)
-    (hNPre : NestedPrefixFrame) (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFrame) (hRS : RestoredFrame)
+theorem generate_nested_nested_ok
     {rows : U32 → Option env.Decl} {input out inp1 inp2 : parse.Input} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {recnames : Slice U32} {decls : alloc.vec.Vec env.Decl}
     {recursive reflexive : Bool} {nested : Usize} {res : U32} {ils : alloc.vec.Vec U32}
@@ -319,7 +317,7 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
   subst runN1 run2
   obtain ⟨hR, _, hGrowR, hNamesR, hEnvR, _, hDeclR, hTotalR, hTablesR, hKeyGrowR, hNameKeepR, hKeysR, hJournalR,
     hCacheR, hHolderR, hBaseR, ⟨GR, hInvR⟩, hIndR, hCtorR, hLenR, hGoodR, hRestoreR, hRecmapR, hRouteR, hCompactR⟩ :=
-    hNPre rows input inp1 inp2 inputR inds ctors recnames nst nst1 nst2 nested auxrecnames recmap G checks checks1
+    nestedPrefixFrame rows input inp1 inp2 inputR inds ctors recnames nst nst1 nst2 nested auxrecnames recmap G checks checks1
       hok hlw hinst hE names route cached holder base hst hnt hc hfs hcfs hsI hsC hlenI hrec
       hnew hrc hmap hset hrecnames
   obtain ⟨inp0, inpC, finalAux, hentry, hd0, hc0, hn0, hm0, hk0, hi0env, haux, hSaved,
@@ -338,7 +336,7 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
   have hWorld : staticWorld inp0.t inp0.env inp0.context inp0.context.known =
       staticWorld inputR.t inputR.env input.context input.context.known := by
     rw [ht0, hctx0, ← hctxR]
-    exact staticWorldOfLookupAgreement hAC hEnvR (hctx0 ▸ ht0 ▸ hEnv0) hd0 hc0 hn0 hm0 hk0 hi0env
+    exact staticWorldOfLookupAgreement hEnvR (hctx0 ▸ ht0 ▸ hEnv0) hd0 hc0 hn0 hm0 hk0 hi0env
   have hStore0 : StoreInv (staticWorld inp0.t inp0.env inp0.context inp0.context.known) GR checks1 inp0.env := by
     rw [hWorld]
     exact StoreInv.env_congr_rows hInvR hEnvR hEnv0
@@ -404,7 +402,7 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
   have hiA := slice_index_usize_eq hfirst
   have memDeref {A : Type} {x : A} {v : alloc.vec.Vec A}
       (h : x ∈ (alloc.vec.Vec.deref v).val) : x ∈ v.val := by rwa [vec_deref_val] at h
-  have hPostA := generate_inner_ok hF hauth hccr hok0 hlw0 hinst0 hEnv0 hTables0 hCompact0
+  have hPostA := generate_inner_ok hok0 hlw0 hinst0 hEnv0 hTables0 hCompact0
     (fun i hi => by rw [ht0]; exact (hIndR i (memDeref hi)).1)
     (fun c hc => by rw [ht0]; exact (hCtorR c (memDeref hc)).1)
     (fun i hi => by rw [ht0]; exact (hIndR i (memDeref hi)).2.1.env_congr hn0)
@@ -565,8 +563,8 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
     obtain ⟨raw, den, _⟩ := (ctor5 c mem).1.1
     exact ⟨ctorSafety c mem, raw, terms6.symm ▸ den⟩
   obtain ⟨shape7, grow67, _, hEntry7, _⟩ :=
-    hOC _ _ _ _ _ _ _ _ _ horiginal hEntry6 former6 ctor6 (terms6.symm ▸ res5)
-  obtain ⟨shape8, grow78, _, hEntry8, _⟩ := hOcc _ _ _ _ _ _ hocc hEntry7
+    originalCtorsFrame _ _ _ _ _ _ _ _ _ horiginal hEntry6 former6 ctor6 (terms6.symm ▸ res5)
+  obtain ⟨shape8, grow78, _, hEntry8, _⟩ := occurrencesFrame _ _ _ _ _ _ hocc hEntry7
   have eq7 : input7.env = input6.env := by rw [shape7]
   have eq8 : input8.env = input6.env := by rw [shape8, shape7]
   have T8 : CacheTracked input8 := T6.congr (by rw [shape8, shape7]) (by rw [shape8, shape7])
@@ -600,8 +598,8 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
   have cache10 := T10.cached
   have nat10 := capturedNatReserved env10 cache10 T10.total T10.route
   obtain ⟨dsOut, _, growOut, _, resOut, _, _, _, _, namesOut, tablesOut, storeOut, subOut, _, envOut⟩ :=
-    generate_nested_restored_ok hOC hOcc hRS hccr hok hlw hinst hE hnt hi0 hfs hcfs growIC namesIC tablesC resC rowsC
-      oldLookups4 hFlat4I hMapFlat4 hc4 hn4 hm4 hk4 hi4 hinpC hzr shape5 grow45 hEntry5 ⟨_, hCheck4⟩
+    generate_nested_restored_ok hok hlw hinst hE hnt hi0 hfs hcfs growIC namesIC tablesC resC rowsC
+      oldLookups4 hFlat4I hMapFlat4 hc4 hn4 hm4 hk4 hi4 hinpC shape5 grow45 hEntry5 ⟨_, hCheck4⟩
       cache6 cache10 (fun _ => nat6) (fun _ => nat10) ctorSafety hdeclInds horiginal hocc hdeclCtors
       hwithout hdeclare hcheckRestored hcompRules hinstall
   have compact2 := (declare_checked_inductives_compact hdecInds).trans hCompact0

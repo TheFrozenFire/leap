@@ -1,3 +1,4 @@
+import LeapRefinement.Fixpoint
 import Layered.Stateful.EvalPollSimExt
 import Lean
 
@@ -14,8 +15,6 @@ premises.
 -/
 
 set_option autoImplicit false
-set_option synthInstance.maxSize 2048
-set_option maxRecDepth 4000
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer
@@ -209,12 +208,10 @@ meta def normTokExpr (e : Expr) : MetaM Expr := do
   let (res, _) ← Meta.dsimp e simpCtx
   return res
 
-/-- Core recursive lockstep solver for `h : lhs = Result.ok r ⊢ rhs = Result.ok (setTok tok₀ r)`. -/
-meta partial def solveTokOk (fuel : Nat) (tok₀ : Expr) (ihInfo : Option (FVarId × Expr))
-    (h : FVarId) (goal : MVarId) : TermElabM Unit := goal.withContext do
-  if fuel == 0 then
-    throwError "solveTokOk: out of fuel on\n  h: {← h.getType}\n  goal: {← goal.getType}"
-  let fuel := fuel - 1
+/-- Expose one layer of a token-replacement proof with its recursive premises. -/
+meta def solveTokOkStep (recurse : FVarId → MVarId → TermElabM Unit)
+    (tok₀ : Expr) (ihInfo : Option (FVarId × Expr)) (h : FVarId) (goal : MVarId) :
+    TermElabM Unit := goal.withContext do
   let hTy ← instantiateMVars (← h.getType)
   let gTy ← instantiateMVars (← goal.getType)
   let some (_, lhs0, _) := hTy.eq? | throwError "solveTokOk: expected eq hyp, got {hTy}"
@@ -228,14 +225,14 @@ meta partial def solveTokOk (fuel : Nat) (tok₀ : Expr) (ihInfo : Option (FVarI
     let rhs' := if rhs.isLet then rhs.letBody!.instantiate1 rhs.letValue! else rhs
     let (h', goal) ← changeHyp goal h (← mkEq lhs' (hTy.getArg! 2))
     let goal ← goal.withContext do goal.change (← mkEq rhs' (gTy.getArg! 2))
-    return ← solveTokOk fuel tok₀ ihInfo h' goal
+    return ← recurse h' goal
 
   -- 2. `Aeneas.Std.uncurry`
   if lhs.isAppOf ``Aeneas.Std.uncurry && rhs.isAppOf ``Aeneas.Std.uncurry then
     let [sub] ← applyWithH goal ``tok_ok_uncurry h
       | throwError "solveTokOk: tok_ok_uncurry failed"
     let (h', sub) ← sub.intro1P
-    return ← solveTokOk fuel tok₀ ihInfo h' sub
+    return ← recurse h' sub
 
   -- 3. `Result.ok`
   if lhs.isAppOf ``Result.ok && rhs.isAppOf ``Result.ok then
@@ -281,16 +278,16 @@ meta partial def solveTokOk (fuel : Nat) (tok₀ : Expr) (ihInfo : Option (FVarI
       let (_, sub) ← sub.intro1P
       let (_, sub) ← sub.intro1P
       let (hk, sub) ← sub.intro1P
-      return ← solveTokOk fuel tok₀ ihInfo hk sub
+      return ← recurse hk sub
     let [subM, subK] ← applyWithH goal ``tok_ok_bind h
       | throwError "solveTokOk: tok_ok_bind failed"
     let (_, subM) ← subM.intro1P
     let (ha, subM) ← subM.intro1P
-    solveTokOk fuel tok₀ ihInfo ha subM
+    recurse ha subM
     let (_, subK) ← subK.intro1P
     let (_, subK) ← subK.intro1P
     let (hk, subK) ← subK.intro1P
-    return ← solveTokOk fuel tok₀ ihInfo hk subK
+    return ← recurse hk subK
 
   -- 6. `ite` / `dite`
   if lhs.isAppOfArity ``ite 5 && rhs.isAppOfArity ``ite 5 then
@@ -300,7 +297,7 @@ meta partial def solveTokOk (fuel : Nat) (tok₀ : Expr) (ihInfo : Option (FVarI
     for sub in [subT, subE] do
       let (_, sub) ← sub.intro1P
       let (h', sub) ← sub.intro1P
-      solveTokOk fuel tok₀ ihInfo h' sub
+      recurse h' sub
     return
   if lhs.isAppOfArity ``dite 5 && rhs.isAppOfArity ``dite 5 then
     let goal ← goal.change (← mkEq (← normTokExpr rhs) (gTy.getArg! 2))
@@ -309,7 +306,7 @@ meta partial def solveTokOk (fuel : Nat) (tok₀ : Expr) (ihInfo : Option (FVarI
     for sub in [subT, subE] do
       let (_, sub) ← sub.intro1P
       let (h', sub) ← sub.intro1P
-      solveTokOk fuel tok₀ ihInfo h' sub
+      recurse h' sub
     return
 
   -- 7a. Defeq pure call whose output carries no token!
@@ -404,7 +401,7 @@ meta partial def solveTokOk (fuel : Nat) (tok₀ : Expr) (ihInfo : Option (FVarI
           let (hNew', sub) ← changeHyp sub hNew ht'
           let sub ← sub.withContext do sub.change gt'
           return (hNew', sub)
-        solveTokOk fuel tok₀ ihInfo hNew' sub
+        recurse hNew' sub
       return
 
   -- 9. Fallback: unfold matcher head
@@ -414,13 +411,20 @@ meta partial def solveTokOk (fuel : Nat) (tok₀ : Expr) (ihInfo : Option (FVarI
       let some rhs' ← unfoldDefinition? rhs | throwError "cannot unfold rhs matcher {fnName}"
       let (h', goal) ← changeHyp goal h (← mkEq lhs' (hTy.getArg! 2))
       let goal ← goal.withContext do goal.change (← mkEq rhs' (gTy.getArg! 2))
-      return ← solveTokOk fuel tok₀ ihInfo h' goal
+      return ← recurse h' goal
 
   throwError "solveTokOk: stuck on\n  lhs: {lhs}\n  rhs: {rhs}"
 where
   dsimpExpr (e : Expr) : MetaM Expr := do
     let (res, _) ← Meta.dsimp e (← Simp.mkContext)
     return res
+
+/-- Solve token replacement through a pure generated body. -/
+meta partial def solveTokOk (fuel : Nat) (tok₀ : Expr) (ihInfo : Option (FVarId × Expr))
+    (h : FVarId) (goal : MVarId) : TermElabM Unit := goal.withContext do
+  if fuel == 0 then
+    throwError "solveTokOk: out of fuel on\n  h: {← h.getType}\n  goal: {← goal.getType}"
+  solveTokOkStep (solveTokOk (fuel - 1) tok₀ ihInfo) tok₀ ihInfo h goal
 
 /-- Command `derive_tok_ok <fn>` derives and registers `<fn>.tok_ok`. -/
 elab "derive_tok_ok " fnIdent:ident : command => liftTermElabM do
@@ -450,7 +454,7 @@ elab "derive_tok_ok " fnIdent:ident : command => liftTermElabM do
         let fullTy ← mkForallFVars (#[tok₀] ++ xs) fullBody
         let fnParamNames ← xs.mapM fun x => return (← x.fvarId!.getDecl).userName
         pure (fullTy, xs.size, fnParamNames)
-  let isPartial := (Lean.Elab.PartialFixpoint.eqnInfoExt.find? env fnName).isSome
+  let isPartial ← Leap.Refinement.Fixpoint.singletonFixpoint env fnName
   let mvar ← mkFreshExprSyntheticOpaqueMVar fullTy
   let mut g := mvar.mvarId!
   if isPartial then
@@ -550,7 +554,6 @@ elab "derive_tok_ok " fnIdent:ident : command => liftTermElabM do
 
 /-! ### 4. All 105 transitive `Engine` / `Store` / `Budget` helpers in topological order -/
 
-set_option maxHeartbeats 1200000 in
 -- Deriving unconditional token-replacement lemmas across all 105 pure/external helpers.
 derive_tok_ok Kernel.nbe.Engine.absent_arguments_loop0
 derive_tok_ok Kernel.nbe.Engine.absent_arguments_loop1
@@ -610,7 +613,7 @@ derive_tok_ok Kernel.nbe.Engine.literal
 derive_tok_ok Kernel.nbe.Engine.neutral_apply_head
 derive_tok_ok Kernel.nbe.Engine.neutral_apply_slice
 derive_tok_ok Kernel.nbe.diagnostic.Engine.diagnostic_state
-derive_tok_ok Kernel.nbe.diagnostic.Engine.diagnostic
+derive_tok_ok Kernel.nbe.diagnostic.Engine.diagnostic'
 derive_tok_ok Kernel.nbe.Engine.major_function_expected
 derive_tok_ok Kernel.nbe.Engine.named
 derive_tok_ok Kernel.nbe.Engine.neutral_apply

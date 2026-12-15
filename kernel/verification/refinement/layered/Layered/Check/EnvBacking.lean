@@ -258,7 +258,7 @@ theorem record_new_name_frame {ev ev' : env.Environment} {n n' : U32} {key : env
   unfold env.Environment.record_new_name at h
   obtain ⟨a, ha, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨hal, hab⟩ := arena_push_backing ha
-  try simp only [↓reduceIte, bind_ok] at h
+  simp only [↓reduceIte, bind_ok] at h
   obtain ⟨a1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨a2, ha2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨ha2l, ha2b⟩ := arena_push_backing ha2
@@ -283,7 +283,6 @@ theorem record_new_name_frame {ev ev' : env.Environment} {n n' : U32} {key : env
     rw [alloc.sync.Arc.get_mut.eq_source] at hgm
     simp only [alloc.sync.Arc.get_mut.source] at hgm
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hgm)
-    try simp only at h
     obtain ⟨⟨b1, map1⟩, hia, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     have hmf := map_insert_if_absent_flat hia
     simp only [Aeneas.Std.uncurry_apply_pair] at h
@@ -320,7 +319,7 @@ theorem intern_name_in_frame {ev ev' : env.Environment} {key : env.NameKey} {n :
   obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨nn, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨⟨e, eb⟩, he, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   split at h
   · rename_i found
     obtain ⟨-, rfl, -⟩ := (by simpa using (Result.ok_injective h).symm :

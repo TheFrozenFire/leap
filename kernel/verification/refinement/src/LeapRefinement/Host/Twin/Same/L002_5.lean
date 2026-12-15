@@ -14,7 +14,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.parse.views.Input.declared
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.parse.views.Input.spelling
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.parse.views.ModuleViews.pop_ready
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.parse.views.ModuleViews.push_ready
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.parse.views.ModuleViews.restore_partial_definitions
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.parse.views.ModuleViews.select_partial_axioms
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.parse.views.bootstrap.Input.restore_bootstrap_module
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.parse.views.has_copy_component
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.scope_backend.Storage.const_universe_args_from_packed
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.scope_backend.Storage.free_bound_lookup
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L002_5

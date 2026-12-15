@@ -9,7 +9,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.polymorphic_at
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.same_packed_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.short_bound_at
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.str_literal
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.str_literal_at
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.str_uncached
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.trim_pass
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.unpack_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.unpack_uncached.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.unpack_uncached_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.wide_masks_uncached
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L000_10

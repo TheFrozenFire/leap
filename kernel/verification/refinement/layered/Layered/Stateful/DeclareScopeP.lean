@@ -25,7 +25,7 @@ private theorem fast_mask_call_src {f : FastMaskClosure} {us : Slice U32} {out :
   rw [Twin.Body.Kernel.parse.Input.params_within_fast.closure.Insts.CoreOpsFunctionFnOnceTupleShared4SliceU32TupleBoolBoolU128.call_once.eq_body] at run
   rcases f with ⟨arena, ids, masks, mask⟩
   erw [parse.Input.params_within_fast.closure.Insts.CoreOpsFunctionFnOnceTupleShared4SliceU32TupleBoolBoolU128.call_once.eq_def]
-  try dsimp only at run
+  dsimp only at run
   change (Aeneas.Std.bind (parse.check_level_masks us arena masks ids mask) _) = _
   obtain ⟨⟨_, _, _⟩, _, scan, run⟩ := body_bind_ok run
   erw [parse.check_level_masks_src wf.base legal scan, bind_ok]
@@ -41,7 +41,7 @@ private theorem fast_mask_packed_src {s : scope_backend.Storage} {p : scope_back
   rw [Twin.Body.Kernel.scope_backend.Storage.with_const_universe_args_from_packed0TupleBoolBoolU128params_within_fastclosure.eq_body] at run
   rcases f with ⟨arena, ids, masks, mask⟩
   erw [scope_backend.Storage.with_const_universe_args_from_packed0TupleBoolBoolU128params_within_fastclosure.eq_def]
-  try dsimp only at run
+  dsimp only at run
   change (Aeneas.Std.bind (p.decode_const_levels) _) = _
   obtain ⟨tag, decode, run⟩ := body_bind_lift_ok run
   erw [decode, bind_ok]
@@ -69,7 +69,7 @@ theorem fast_mask_view_src {s : scope_backend.StorageView} {e : U32}
   rw [Twin.Body.Kernel.scope_backend.StorageView.with_const_universe_args0TupleBoolBoolU128params_within_fastclosure.eq_body] at run
   rcases f with ⟨arena, ids, masks, mask⟩
   erw [scope_backend.StorageView.with_const_universe_args0TupleBoolBoolU128params_within_fastclosure.eq_def]
-  try dsimp only at run
+  dsimp only at run
   change (Aeneas.Std.bind (scope_backend.StorageView.packed_ref s e) _) = _
   obtain ⟨_, _, read, run⟩ := body_bind_ok run
   erw [scope_backend.StorageView.packed_ref_src packed legal read, bind_ok]
@@ -126,38 +126,325 @@ theorem parse.Input.params_within_fast_of_loop_src
 private abbrev FastLoopArgs :=
   parse.Input × U32 × U128 × U16 × Bool × Usize × scope_backend.StorageView × U16 × U16 × U128 × U16 × scope_backend.Storage
 
-private theorem bind_nested_ok {A B C : Type} {step : Result A} {a : A}
-    {inner : A → Result B} {outer : B → Result C} (source : step = Result.ok a) :
-    Aeneas.Std.bind (Aeneas.Std.bind step inner) outer = Aeneas.Std.bind (inner a) outer := by
-  rw [source, bind_ok]
+#decompose Leap.Host.Twin.Body.Kernel.parse.Input.params_within_fast_loop0_loop1 FastScan.twin_split
+  argArg 4 (lam 2 (argArg 7 (lam 1 (argArg 6 (argArg 4 (lam 1 (full))))))) => FastScan.twinSome
 
-set_option hygiene false in
-local macro "fast_view_poly " read:ident : tactic => `(tactic| (
-  obtain ⟨_, _, inspect, $read⟩ := bind_body_ok $read
-  have source := scope_backend.StorageView.polymorphic_at_src wf.packed legal inspect
-  first | erw [source, bind_ok] | refine (bind_nested_ok source).trans ?_
-  obtain ⟨_, pre⟩ := body_prefix _ _ inspect
+#decompose FastScan.twinSome FastScan.twinSome_split
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (full)))))))) => FastScan.twinPending
+
+#decompose FastScan.twinPending FastScan.twinPending_split
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 6 (argArg 4 (lam 1 (full))))))))) => FastScan.twinSort
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 6 (argArg 5 (lam 2 (full))))))))) => FastScan.twinConst
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 6 (argArg 9 (lam 3 (full))))))))) => FastScan.twinLet
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 6 (argArg 10 (lam 3 (full))))))))) => FastScan.twinProj
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 6 (argArg 4 (lam 1 (full))))))))))))) => FastScan.twinPair
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (full)))))))) => FastScan.twinTail
+
+#decompose parse.Input.params_within_fast_loop0_loop1 FastScan.source_split
+  letAt 1 (branch 1 (full)) => FastScan.sourceSome
+
+#decompose FastScan.sourceSome FastScan.sourceSome_split
+  afterLets (branch 0 (full)) => FastScan.sourcePending
+
+#decompose FastScan.sourcePending FastScan.sourcePending_split
+  letAt 3 (branch 0 (full)) => FastScan.sourceSort
+  letAt 3 (branch 1 (full)) => FastScan.sourceConst
+  letAt 3 (branch 5 (full)) => FastScan.sourceLet
+  letAt 3 (branch 6 (full)) => FastScan.sourceProj
+  letAt 5 (branch 0 (full)) => FastScan.sourcePair
+  letRange 4 3 => FastScan.sourceTail
+
+private abbrev ScanLegal (o : Option InputId) := AllReplies (LegalReply pureSessionProgram.closures o)
+
+/-- A twin polymorphism read replays the source read and leaves a legal suffix. -/
+private theorem scan_poly {α : Type} {I : Type} {In Out : I → Type} {cc : ∀ i, In i → Core pureSignature (Out i)}
+    {sv : scope_backend.StorageView} {x : U32} {g : Bool → MBody pureSignature I In Out α}
+    {o : Option InputId} {q rest : Cursor pureSignature} {y : α}
+    (wf : TermStoreWF sv.storage) (legal : ScanLegal o q)
+    (run : ((MBody.ofBody (Twin.Body.Kernel.scope_backend.StorageView.polymorphic_at sv x)).bind g).evalWith cc
+      ((MBody.ofBody (Twin.Body.Kernel.scope_backend.StorageView.polymorphic_at sv x)).bind g).entry q = ok (y, rest)) :
+    ∃ b mid, sv.polymorphic_at x = ok b ∧ ScanLegal o mid ∧ (g b).evalWith cc (g b).entry mid = ok (y, rest) := by
+  obtain ⟨b, mid, read, run⟩ := bind_body_ok run
+  obtain ⟨_, pre⟩ := body_prefix _ _ read
+  exact ⟨b, mid, scope_backend.StorageView.polymorphic_at_src wf.packed legal read,
+    allReplies_suffix (pre ▸ legal), run⟩
+
+private theorem FastScan.twinSort_src {cc} {p : FastLoopArgs} {idx : Usize} {todo : alloc.vec.Vec U32}
+    {table : alloc.vec.Vec U128} {ids} {prev inter store : U16} {stored memo} {l : U32} {r}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (levels : ArenaWF p.1.t.u.levels) (legal : ScanLegal o q)
+    (run : (FastScan.twinSort p idx todo (table, ids, prev, inter, store) (stored, memo) l).evalWith cc
+      (FastScan.twinSort p idx todo (table, ids, prev, inter, store) (stored, memo) l).entry q = ok (r, rest)) :
+    FastScan.sourceSort p.1 p.2.2.1 p.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.1 idx todo table ids store memo l =
+      ok r ∧ ScanLegal o rest := by
+  unfold FastScan.twinSort at run
+  unfold FastScan.sourceSort
+  obtain ⟨_, mid, read, run⟩ := bind_body_ok run
+  rw [parse.level_mask_of_src levels.base legal read, bind_ok]
+  obtain ⟨_, pre⟩ := body_prefix _ _ read
+  obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run
+  exact ⟨done, allReplies_suffix (pre ▸ legal)⟩
+
+private theorem FastScan.twinConst_src {cc} {p : FastLoopArgs} {e : U32} {idx : Usize} {todo : alloc.vec.Vec U32}
+    {table : alloc.vec.Vec U128} {ids} {prev inter store : U16} {stored memo} {empty : Bool} {r}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (wf : TermStoreWF p.2.2.2.2.2.2.1.storage) (levels : ArenaWF p.1.t.u.levels) (legal : ScanLegal o q)
+    (run : (FastScan.twinConst p e idx todo (table, ids, prev, inter, store) (stored, memo) empty).evalWith cc
+      (FastScan.twinConst p e idx todo (table, ids, prev, inter, store) (stored, memo) empty).entry q = ok (r, rest)) :
+    FastScan.sourceConst p.1 p.2.2.1 p.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.1 e idx todo
+      table ids store memo empty = ok r ∧ ScanLegal o rest := by
+  unfold FastScan.twinConst at run
+  unfold FastScan.sourceConst
+  obtain ⟨route, mid, work, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run
+  by_cases isEmpty : empty = true
+  · rw [ite_eq_left isEmpty]
+    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos isEmpty).symm.trans work)
+    exact ⟨(bind_ok_of eq).trans done, legal⟩
+  · rw [ite_eq_right isEmpty]
+    obtain ⟨_, mid', read, work⟩ := bind_body_ok ((evalWith_dite_neg isEmpty).symm.trans work)
+    rw [fast_mask_view_alt_src levels wf.packed wf.level_args legal read]
+    erw [bind_ok]
+    obtain ⟨_, pre⟩ := body_prefix _ _ read
+    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok work
+    exact ⟨(bind_ok_of eq).trans done, allReplies_suffix (pre ▸ legal)⟩
+
+private theorem FastScan.twinLet_src {cc} {p : FastLoopArgs} {todo : alloc.vec.Vec U32}
+    {table : alloc.vec.Vec U128} {ids} {prev inter store : U16} {stored memo} {x y z : U32} {r}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (wf : TermStoreWF p.2.2.2.2.2.2.1.storage) (legal : ScanLegal o q)
+    (run : (FastScan.twinLet p todo (table, ids, prev, inter, store) (stored, memo) x y z).evalWith cc
+      (FastScan.twinLet p todo (table, ids, prev, inter, store) (stored, memo) x y z).entry q = ok (r, rest)) :
+    FastScan.sourceLet p.1 p.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.1 todo table ids memo
+      x y z = ok r ∧ ScanLegal o rest := by
+  unfold FastScan.twinLet at run
+  unfold FastScan.sourceLet
+  obtain ⟨_, _, read, legal, run⟩ := scan_poly wf legal run
+  rw [read, bind_ok]
+  obtain ⟨_, push, run⟩ := bind_lift_ok run
+  rw [push, bind_ok]
+  obtain ⟨_, _, read, legal, run⟩ := scan_poly wf legal run
+  rw [read, bind_ok]
+  obtain ⟨_, push, run⟩ := bind_lift_ok run
+  rw [push, bind_ok]
+  obtain ⟨_, _, read, legal, run⟩ := scan_poly wf legal run
+  rw [read, bind_ok]
+  obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run
+  exact ⟨done, legal⟩
+
+private theorem FastScan.twinProj_src {cc} {p : FastLoopArgs} {todo : alloc.vec.Vec U32}
+    {table : alloc.vec.Vec U128} {ids} {prev inter store : U16} {stored memo} {z : U32} {r}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (wf : TermStoreWF p.2.2.2.2.2.2.1.storage) (legal : ScanLegal o q)
+    (run : (FastScan.twinProj p todo (table, ids, prev, inter, store) (stored, memo) z).evalWith cc
+      (FastScan.twinProj p todo (table, ids, prev, inter, store) (stored, memo) z).entry q = ok (r, rest)) :
+    FastScan.sourceProj p.1 p.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.1 todo table ids memo
+      z = ok r ∧ ScanLegal o rest := by
+  unfold FastScan.twinProj at run
+  unfold FastScan.sourceProj
+  obtain ⟨_, _, read, legal, run⟩ := scan_poly wf legal run
+  rw [read, bind_ok]
+  obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run
+  exact ⟨done, legal⟩
+
+private theorem FastScan.twinPair_src {cc} {p : FastLoopArgs} {todo : alloc.vec.Vec U32}
+    {table : alloc.vec.Vec U128} {ids} {prev inter store : U16} {memo} {x y : U32} {r}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (wf : TermStoreWF p.2.2.2.2.2.2.1.storage) (legal : ScanLegal o q)
+    (run : (FastScan.twinPair p todo (table, ids, prev, inter, store) (memo, x, y)).evalWith cc
+      (FastScan.twinPair p todo (table, ids, prev, inter, store) (memo, x, y)).entry q = ok (r, rest)) :
+    FastScan.sourcePair p.1 p.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.1 todo table ids
+      (memo, x, y) = ok r ∧ ScanLegal o rest := by
+  unfold FastScan.twinPair at run
+  unfold FastScan.sourcePair
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨_, _, read, legal, run⟩ := scan_poly wf legal run
+  rw [read, bind_ok]
+  obtain ⟨_, push, run⟩ := bind_lift_ok run
+  rw [push, bind_ok]
+  obtain ⟨_, _, read, legal, run⟩ := scan_poly wf legal run
+  rw [read, bind_ok]
+  obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run
+  exact ⟨done, legal⟩
+
+
+private theorem FastScan.twinTail_src {cc} {p : FastLoopArgs} {todo : alloc.vec.Vec U32}
+    {table : alloc.vec.Vec U128} {ids} {prev inter store : U16} {scan} {r}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (wf : TermStoreWF p.2.2.2.2.2.2.1.storage) (legal : ScanLegal o q)
+    (run : (FastScan.twinTail p todo (table, ids, prev, inter, store) scan).evalWith cc
+      (FastScan.twinTail p todo (table, ids, prev, inter, store) scan).entry q = ok (r, rest)) :
+    FastScan.sourceTail p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2.1
+      p.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2 todo table ids prev inter scan =
+      ok r ∧ ScanLegal o rest := by
+  unfold FastScan.twinTail at run
+  unfold FastScan.sourceTail
+  obtain ⟨route, routeEq, run⟩ := bind_lift_ok run
+  rw [bind_ok_of routeEq]
+  obtain ⟨pairs, mid, pair, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run
+  cases route with
+  | inl pending =>
+    rcases pending with ⟨memo, x, y⟩
+    dsimp only at pair ⊢
+    obtain ⟨eq, legal⟩ := FastScan.twinPair_src wf legal pair
+    rw [eq, bind_ok]
+    exact ⟨done, legal⟩
+  | inr finished =>
+    dsimp only at pair ⊢
+    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok pair
+    cases Result.ok_injective eq
+    rw [bind_ok]
+    exact ⟨done, legal⟩
+
+private theorem FastScan.twinPending_src {cc} {p : FastLoopArgs} {e : U32} {idx : Usize} {prev : U16}
+    {todo : alloc.vec.Vec U32} {r} {o : Option InputId} {q rest : Cursor pureSignature}
+    (wf : TermStoreWF p.2.2.2.2.2.2.1.storage) (levels : ArenaWF p.1.t.u.levels) (legal : ScanLegal o q)
+    (run : (FastScan.twinPending p e idx prev todo).evalWith cc
+      (FastScan.twinPending p e idx prev todo).entry q = ok (r, rest)) :
+    FastScan.sourcePending p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2.1
+      p.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.1
+      p.2.2.2.2.2.2.2.2.2.2.2 e idx prev todo = ok r ∧ ScanLegal o rest := by
+  rw [FastScan.twinPending_split] at run
+  rw [FastScan.sourcePending_split]
+  obtain ⟨⟨table, ids, lastPrev, lastInter, store⟩, select, run⟩ := bind_lift_ok run
+  rw [select, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨⟨stored, memo⟩, replace, run⟩ := bind_lift_ok run
+  rw [replace, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨node, _, read, run⟩ := bind_body_ok run
+  rw [scope_backend.StorageView.view_node_src wf.packed wf.extra legal read, bind_ok]
+  obtain ⟨_, pre⟩ := body_prefix _ _ read
   replace legal := allReplies_suffix (pre ▸ legal)
-))
+  obtain ⟨scan, _, arm, tail⟩ := MBody.evalWith_bind_ok run
+  clear run
+  cases node
+  all_goals dsimp only at arm ⊢
+  case «Sort» l =>
+    obtain ⟨eq, legal⟩ := FastScan.twinSort_src levels legal arm
+    rw [eq, bind_ok]
+    exact FastScan.twinTail_src wf legal tail
+  case Const _ empty =>
+    obtain ⟨eq, legal⟩ := FastScan.twinConst_src wf levels legal arm
+    rw [eq, bind_ok]
+    exact FastScan.twinTail_src wf legal tail
+  case Let x y z =>
+    obtain ⟨eq, legal⟩ := FastScan.twinLet_src wf legal arm
+    rw [eq, bind_ok]
+    exact FastScan.twinTail_src wf legal tail
+  case Proj _ _ z =>
+    obtain ⟨eq, legal⟩ := FastScan.twinProj_src wf legal arm
+    rw [eq, bind_ok]
+    exact FastScan.twinTail_src wf legal tail
+  all_goals
+    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok arm
+    cases Result.ok_injective eq
+    rw [bind_ok]
+    exact FastScan.twinTail_src wf legal tail
 
-set_option hygiene false in
-local macro "fast_loop_finish " frame:tacticSeq : tactic => `(tactic| (
-  cases outerRoute with
-  | inl done =>
-    dsimp only at tailRun ⊢
-    exact (MBody.evalWith_lift_ok tailRun).1
+private theorem FastScan.twinSome_src {cc} {p : FastLoopArgs} {a : Option U32 × alloc.vec.Vec U32} {e : U32}
+    {r} {o : Option InputId} {q rest : Cursor pureSignature}
+    (wf : TermStoreWF p.2.2.2.2.2.2.1.storage) (levels : ArenaWF p.1.t.u.levels) (legal : ScanLegal o q)
+    (run : (FastScan.twinSome p a e).evalWith cc (FastScan.twinSome p a e).entry q = ok (r, rest)) :
+    FastScan.sourceSome p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2.1
+      p.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.1
+      p.2.2.2.2.2.2.2.2.2.2.2 a.2 e = ok r ∧ ScanLegal o rest := by
+  rw [FastScan.twinSome_split] at run
+  rw [FastScan.sourceSome_split]
+  obtain ⟨idx, cast, run⟩ := bind_lift_ok run
+  rw [cast, bind_ok]
+  obtain ⟨prev, get, run⟩ := bind_lift_ok run
+  rw [get, bind_ok]
+  obtain ⟨gate, gateEq, run⟩ := bind_lift_ok run
+  rw [gateEq, bind_ok]
+  cases gate with
+  | inl todo =>
+    dsimp only at run ⊢
+    exact FastScan.twinPending_src wf levels legal run
   | inr next =>
-    rcases next with ⟨next, root', mask', maskId', flat', count', view', prev', inter', leaf', leafId', storage'⟩
-    dsimp only at tailRun ⊢
-    have same : next.t = s.t ∧ view' = sv := by
-      $frame
-    obtain ⟨hTerms, hView⟩ := same
-    subst view'
-    exact ih () (next, root', mask', maskId', flat', count', sv, prev', inter', leaf', leafId', storage') _ _ _
-      (MBody.evalWith_call_ok tailRun) wf (hTerms.symm ▸ levels) legal
-))
+    dsimp only at run ⊢
+    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok run
+    exact ⟨eq, legal⟩
 
-set_option maxHeartbeats 6000000 in
+private theorem FastScan.sourceSort_terms {i dm dm1 lli idx v1 v2 hm sid nm l X}
+    (h : FastScan.sourceSort i dm dm1 lli idx v1 v2 hm sid nm l = ok (Sum.inr (Sum.inr X))) : X.1 = i.t := by
+  unfold FastScan.sourceSort at h
+  repeat' (scope_step h)
+  all_goals cases Result.ok_injective h
+  all_goals rfl
+
+private theorem FastScan.sourceConst_terms {i dm sv dm1 lli e idx v1 v2 hm sid nm empty X}
+    (h : FastScan.sourceConst i dm sv dm1 lli e idx v1 v2 hm sid nm empty = ok (Sum.inr (Sum.inr X))) :
+    X.1 = i.t := by
+  unfold FastScan.sourceConst at h
+  repeat' (scope_step h)
+  all_goals cases Result.ok_injective h
+  all_goals rfl
+
+private theorem FastScan.sourceLet_terms {i sv dm1 lli v1 v2 hm nm x y z X}
+    (h : FastScan.sourceLet i sv dm1 lli v1 v2 hm nm x y z = ok (Sum.inr (Sum.inr X))) : X.1 = i.t := by
+  unfold FastScan.sourceLet at h
+  repeat' (scope_step h)
+  all_goals (cases Result.ok_injective h; rfl)
+
+private theorem FastScan.sourceProj_terms {i sv dm1 lli v1 v2 hm nm z X}
+    (h : FastScan.sourceProj i sv dm1 lli v1 v2 hm nm z = ok (Sum.inr (Sum.inr X))) : X.1 = i.t := by
+  unfold FastScan.sourceProj at h
+  repeat' (scope_step h)
+  all_goals (cases Result.ok_injective h; rfl)
+
+private theorem FastScan.sourcePair_terms {i sv dm1 lli v1 v2 hm t r}
+    (h : FastScan.sourcePair i sv dm1 lli v1 v2 hm t = ok r) :
+    Sum.elim (fun x => x.1) (fun x => x.1) r = i.t := by
+  unfold FastScan.sourcePair at h
+  repeat' (scope_step h)
+  all_goals (cases Result.ok_injective h; rfl)
+
+private theorem FastScan.sourceTail_frame {i root dm mid flat n sv dm1 lli s v1 v2 hm lp li scan t}
+    (arm : ∀ X, scan = Sum.inr (Sum.inr X) → X.1 = i.t)
+    (h : FastScan.sourceTail i root dm mid flat n sv dm1 lli s v1 v2 hm lp li scan = ok (Sum.inr t)) :
+    t.1.t = i.t ∧ t.2.2.2.2.2.2.1 = sv := by
+  unfold FastScan.sourceTail at h
+  repeat' (scope_step h FastScan.sourcePair_terms)
+  all_goals cases Result.ok_injective h
+  all_goals first | exact ⟨‹_›, rfl⟩ | exact ⟨arm _ rfl, rfl⟩
+
+private theorem FastScan.sourcePending_frame {i root dm mid flat n sv lp li dm1 lli s e idx prev v1 t}
+    (h : FastScan.sourcePending i root dm mid flat n sv lp li dm1 lli s e idx prev v1 = ok (Sum.inr t)) :
+    t.1.t = i.t ∧ t.2.2.2.2.2.2.1 = sv := by
+  rw [FastScan.sourcePending_split] at h
+  obtain ⟨⟨table, ids, lastPrev, lastInter, store⟩, _, h⟩ := bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨⟨_, memo⟩, _, h⟩ := bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨node, _, h⟩ := bind_eq_ok h
+  obtain ⟨scan, arm, h⟩ := bind_eq_ok h
+  refine FastScan.sourceTail_frame (fun X hX => ?_) h
+  subst hX
+  cases node
+  all_goals dsimp only at arm
+  case «Sort» => exact FastScan.sourceSort_terms arm
+  case Const => exact FastScan.sourceConst_terms arm
+  case Let => exact FastScan.sourceLet_terms arm
+  case Proj => exact FastScan.sourceProj_terms arm
+  all_goals cases Result.ok_injective arm
+  all_goals rfl
+
+private theorem FastScan.sourceSome_frame {i root dm mid flat n sv lp li dm1 lli s v e t}
+    (h : FastScan.sourceSome i root dm mid flat n sv lp li dm1 lli s v e = ok (Sum.inr t)) :
+    t.1.t = i.t ∧ t.2.2.2.2.2.2.1 = sv := by
+  rw [FastScan.sourceSome_split] at h
+  obtain ⟨idx, _, h⟩ := bind_eq_ok h
+  obtain ⟨prev, _, h⟩ := bind_eq_ok h
+  obtain ⟨gate, gateEq, h⟩ := bind_eq_ok h
+  rcases gate with todo | next
+  · exact FastScan.sourcePending_frame h
+  · cases Result.ok_injective h
+    unwind gateEq
+    all_goals cases Result.ok_injective gateEq
+    all_goals exact ⟨rfl, rfl⟩
+
 private theorem params_within_fast_idle_loop_src
     {s : parse.Input} {root : U32} {mask : U128} {maskId : U16} {flat : Bool}
     {count : Usize} {sv : scope_backend.StorageView} {prev inter : U16}
@@ -171,150 +458,43 @@ private theorem params_within_fast_idle_loop_src
         prev inter leaf leafId storage).entry q = Result.ok (out, rest)) :
     s.params_within_fast_loop0_loop1 root mask maskId flat count sv prev inter leaf leafId storage =
       Result.ok out := by
-  rw [Twin.Body.Kernel.parse.Input.params_within_fast_loop0_loop1.eq_body] at run
+  rw [FastScan.twin_split] at run
   let spec (_ : Unit) (p : FastLoopArgs) (q : Cursor pureSignature)
       (out : parse.Input × Bool × Bool) (_ : Cursor pureSignature) :=
-    let (s, root, mask, maskId, flat, count, sv, prev, inter, leaf, leafId, storage) := p
-    TermStoreWF sv.storage → ArenaWF s.t.u.levels →
-      AllReplies (LegalReply pureSessionProgram.closures o) q →
-      s.params_within_fast_loop0_loop1 root mask maskId flat count sv prev inter leaf leafId storage = Result.ok out
+    TermStoreWF p.2.2.2.2.2.2.1.storage → ArenaWF p.1.t.u.levels → ScanLegal o q →
+      p.1.params_within_fast_loop0_loop1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2.1
+        p.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.1
+        p.2.2.2.2.2.2.2.2.2.2.2 = Result.ok out
   refine Body.mutual_spec (spec := spec) _ ?_ ()
     (s, root, mask, maskId, flat, count, sv, prev, inter, leaf, leafId, storage) q out rest run wf levels legal
-  intro _ ⟨s, root, mask, maskId, flat, count, sv, prev, inter, leaf, leafId, storage⟩ cc ih cursor out tail run wf levels legal
-  rw [parse.Input.params_within_fast_loop0_loop1.eq_def]
+  intro _ p cc ih cursor out tail run wf levels legal
+  rw [FastScan.source_split]
   obtain ⟨⟨entry, todo⟩, pop, run⟩ := bind_lift_ok run
   rw [pop, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨route, mid, work, tailRun⟩ := MBody.evalWith_bind_ok run
   cases entry with
   | none =>
-    obtain ⟨route, finish, run⟩ := bind_lift_ok run
-    rw [finish, bind_ok]
-    cases Result.ok_injective finish
-    exact (MBody.evalWith_lift_ok run).1
-  | some e =>
-    obtain ⟨outerRoute, _, work, tailRun⟩ := MBody.evalWith_bind_ok run
     dsimp only at work ⊢
-    obtain ⟨idx, cast, work⟩ := bind_lift_ok work
-    obtain ⟨cached, memo, work⟩ := bind_lift_ok work
-    obtain ⟨cachedRoute, reused, work⟩ := bind_lift_ok work
-    rw [cast, bind_ok, memo, bind_ok, reused, bind_ok]
-    cases cachedRoute with
-    | inr kept =>
-      dsimp only at work ⊢
-      obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok work
-      rw [finish, bind_ok]
-      fast_loop_finish
-        clear tailRun
-        cases Sum.inr.inj (Result.ok_injective finish)
-        unwind reused
-        all_goals cases Result.ok_injective reused <;> exact ⟨rfl, rfl⟩
-    | inl todos =>
-      dsimp only at work ⊢
-      obtain ⟨⟨table, ids, prev', inter', key⟩, select, work⟩ := bind_lift_ok work
-      obtain ⟨⟨_, nm⟩, bump, work⟩ := bind_lift_ok work
-      erw [select, bind_ok]
-      simp only [Aeneas.Std.uncurry_apply_pair]
-      erw [bump, bind_ok]
-      simp only [Aeneas.Std.uncurry_apply_pair]
-      obtain ⟨node, _, read, work⟩ := bind_body_ok work
-      rw [scope_backend.StorageView.view_node_src wf.packed wf.extra legal read, bind_ok]
-      obtain ⟨_, pre⟩ := body_prefix _ _ read
-      replace legal := allReplies_suffix (pre ▸ legal)
-      cases node
-      all_goals dsimp only at work ⊢
-      all_goals obtain ⟨scan, _, scanRun, afterScan⟩ := MBody.evalWith_bind_ok work
-      case' «Sort» =>
-        obtain ⟨⟨_, _, _⟩, _, read, scanRun⟩ := bind_body_ok scanRun
-        erw [parse.level_mask_of_src levels.base legal read, bind_ok]
-        obtain ⟨_, pre⟩ := body_prefix _ _ read
-        replace legal := allReplies_suffix (pre ▸ legal)
-      case' Let =>
-        fast_view_poly scanRun
-        obtain ⟨_, pushed, scanRun⟩ := bind_lift_ok scanRun
-        erw [pushed, bind_ok]
-        fast_view_poly scanRun
-        obtain ⟨_, pushed, scanRun⟩ := bind_lift_ok scanRun
-        erw [pushed, bind_ok]
-        fast_view_poly scanRun
-      case' Proj =>
-        fast_view_poly scanRun
-      case' Const nm isLeaf _ =>
-        obtain ⟨route, _, read, nextScan⟩ := MBody.evalWith_bind_ok scanRun
-        clear scanRun
-        have scanRun := nextScan
-        clear nextScan
-        by_cases isEmpty : isLeaf = true
-        case' pos =>
-          erw [ite_eq_left isEmpty]
-          replace read := (evalWith_dite_pos isEmpty).symm.trans read
-          obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok read
-          erw [eq, bind_ok]
-          have constTerms : Sum.elim (fun x => x.1) (fun x => x.1) route = s.t := by
-            cases Result.ok_injective eq
-            rfl
-        case' neg =>
-          erw [ite_eq_right isEmpty]
-          replace read := (evalWith_dite_neg isEmpty).symm.trans read
-          obtain ⟨⟨⟨allowed, overflow, bits⟩, ⟨ls₁, ids₁, masks₁, mask₁⟩, ⟨ls₂, ids₂, masks₂, mask₂⟩⟩, _, levelsRead, read⟩ := bind_body_ok read
-          erw [fast_mask_view_alt_src levels wf.packed wf.level_args legal levelsRead, bind_ok]
-          obtain ⟨_, pre⟩ := body_prefix _ _ levelsRead
-          replace legal := allReplies_suffix (pre ▸ legal)
-          obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok read
-          erw [eq, bind_ok]
-          have constTerms : Sum.elim (fun x => x.1) (fun x => x.1) route = s.t := by
-            change (if overflow = true then _ else _) = Result.ok route at eq
-            unwind eq
-            all_goals try (dsimp only at eq; unwind eq)
-            all_goals cases Result.ok_injective eq <;> rfl
-      all_goals
-        obtain ⟨scanEq, rfl⟩ := MBody.evalWith_lift_ok scanRun
-        erw [scanEq, bind_ok]
-        try simp only [Aeneas.Std.bind_assoc]
-        obtain ⟨dispatch, dispatchEq, work⟩ := bind_lift_ok afterScan
-        refine (bind_ok_of (a := dispatch) dispatchEq).trans ?_
-        cases dispatch with
-        | inl pair =>
-          rcases pair with ⟨memo, left, right⟩
-          dsimp only at work ⊢
-          obtain ⟨action, _, read, afterAction⟩ := MBody.evalWith_bind_ok work
-          fast_view_poly read
-          obtain ⟨_, push, read⟩ := bind_lift_ok read
-          first | erw [push, bind_ok] | refine (bind_nested_ok push).trans ?_
-          fast_view_poly read
-          obtain ⟨result, rfl⟩ := MBody.evalWith_lift_ok read
-          refine (bind_ok_of result).trans ?_
-          obtain ⟨finish, cursorEq⟩ := MBody.evalWith_lift_ok afterAction
-          refine (bind_ok_of finish).trans ?_
-          have routeReady : ∃ p, action = .inl p ∧ p.1 = s.t := by
-            unwind result
-            all_goals exact ⟨_, (Result.ok_injective result).symm, rfl⟩
-          obtain ⟨⟨nextTerms, _, _, _, _, _, _, _, _⟩, actionEq, termEq⟩ := routeReady
-          rw [actionEq] at finish
-          have outEq := (Result.ok_injective finish).symm
-          rw [outEq] at tailRun ⊢
-          dsimp only at tailRun ⊢
-          have levelWF : ArenaWF nextTerms.u.levels := by
-            change nextTerms = s.t at termEq
-            rw [termEq]
-            exact levels
-          exact ih () _ _ _ _ (MBody.evalWith_call_ok tailRun) wf levelWF (cursorEq ▸ legal)
-        | inr output =>
-          dsimp only at work ⊢
-          obtain ⟨_, action, work⟩ := bind_lift_ok work
-          refine (bind_ok_of action).trans ?_
-          obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok work
-          refine (bind_ok_of finish).trans ?_
-          fast_loop_finish
-            clear tailRun work afterScan
-            all_goals unwind scanEq
-            all_goals cases Result.ok_injective scanEq
-            all_goals unwind dispatchEq
-            all_goals cases Result.ok_injective dispatchEq
-            all_goals unwind action
-            all_goals cases Result.ok_injective action
-            all_goals cases Result.ok_injective finish
-            all_goals subst_vars
-            all_goals first | exact ⟨rfl, rfl⟩ | exact ⟨constTerms, rfl⟩
+    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok work
+    cases Result.ok_injective eq
+    rw [bind_ok]
+    dsimp only at tailRun ⊢
+    exact (MBody.evalWith_lift_ok tailRun).1
+  | some e =>
+    dsimp only at work ⊢
+    obtain ⟨step, legal⟩ := FastScan.twinSome_src wf levels legal work
+    rw [step, bind_ok]
+    cases route with
+    | inl done =>
+      dsimp only at tailRun ⊢
+      exact (MBody.evalWith_lift_ok tailRun).1
+    | inr next =>
+      dsimp only at tailRun ⊢
+      obtain ⟨terms, view⟩ := FastScan.sourceSome_frame step
+      have wf' : TermStoreWF next.2.2.2.2.2.2.1.storage := view ▸ wf
+      have levels' : ArenaWF next.1.t.u.levels := terms ▸ levels
+      exact ih () _ _ _ _ (MBody.evalWith_call_ok tailRun) wf' levels' legal
 
 private theorem level_param_bit_fields {s s' : parse.Input} {p : U32} {bit : Option U128}
     (call : s.level_param_bit p = Result.ok (bit, s')) :
@@ -324,24 +504,256 @@ private theorem level_param_bit_fields {s s' : parse.Input} {p : U32} {bit : Opt
   cases Result.ok_injective call
   exact ⟨rfl, rfl⟩
 
-private theorem bind_nested3_ok {A B C D : Type} {step : Result A} {a : A}
-    {first : A → Result B} {second : B → Result C} {third : C → Result D}
-    (source : step = Result.ok a) :
-    Aeneas.Std.bind (Aeneas.Std.bind (Aeneas.Std.bind step first) second) third =
-      Aeneas.Std.bind (Aeneas.Std.bind (first a) second) third := by
-  rw [source, bind_ok]
-
-private theorem bind_nested4_ok {A B C D E : Type} {step : Result A} {a : A}
-    {first : A → Result B} {second : B → Result C} {third : C → Result D} {fourth : D → Result E}
-    (source : step = Result.ok a) :
-    Aeneas.Std.bind (Aeneas.Std.bind (Aeneas.Std.bind (Aeneas.Std.bind step first) second) third) fourth =
-      Aeneas.Std.bind (Aeneas.Std.bind (Aeneas.Std.bind (first a) second) third) fourth := by
-  rw [source, bind_ok]
-
 private abbrev FastOuterResult := Sum (Bool × parse.Input) parse.Input
 private abbrev FastOuterArgs := Slice U32 × parse.Input × U32 × U128 × core.slice.iter.Iter U32
 
-set_option maxHeartbeats 6000000 in
+#decompose Leap.Host.Twin.Body.Kernel.parse.Input.params_within_fast_loop0 FastOuter.twin_split
+  argArg 4 (lam 2 (argArg 7 (lam 1 (argArg 6 (argArg 3 (full)))))) => FastOuter.twinNone
+  argArg 4 (lam 2 (argArg 7 (lam 1 (argArg 6 (argArg 4 (lam 1 (full))))))) => FastOuter.twinSome
+
+#decompose FastOuter.twinNone FastOuter.twinNone_split
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 6 (argArg 4 (lam 1 (full))))))))))) => FastOuter.twinSlot
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (full)))))))) => FastOuter.twinNoneTail
+
+#decompose FastOuter.twinSlot FastOuter.twinSlot_split
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 6 (argArg 4 (lam 1 (full))))))))))) => FastOuter.twinScan
+
+#decompose FastOuter.twinScan FastOuter.twinScan_split
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (full)))))))))) => FastOuter.twinIdle
+
+#decompose parse.Input.params_within_fast_loop0 FastOuter.source_split
+  letAt 1 (branch 0 (full)) => FastOuter.sourceNone
+  letAt 1 (branch 1 (full)) => FastOuter.sourceSome
+
+#decompose FastOuter.sourceNone FastOuter.sourceNone_split
+  letAt 4 (branch 0 (full)) => FastOuter.sourceSlot
+  letRange 4 2 => FastOuter.sourceNoneTail
+
+#decompose FastOuter.sourceSlot FastOuter.sourceSlot_split
+  letAt 5 (branch 0 (full)) => FastOuter.sourceScan
+
+#decompose FastOuter.sourceScan FastOuter.sourceScan_split
+  afterLets (branch 1 (full)) => FastOuter.sourceIdle
+
+private theorem FastOuter.twinIdle_src {cc} {p : FastOuterArgs} {table ids} {maskId : U16} {count : Usize}
+    {sm memo} {todo : alloc.vec.Vec U32} {storage : scope_backend.Storage} {view : scope_backend.StorageView}
+    {r} {o : Option InputId} {q rest : Cursor pureSignature}
+    (wf : TermStoreWF p.2.1.t.scope) (levels : ArenaWF p.2.1.t.u.levels)
+    (viewStorage : view.storage = p.2.1.t.scope) (legal : ScanLegal o q)
+    (run : (FastOuter.twinIdle p (table, ids, maskId) count (sm, memo) todo storage view).evalWith cc
+      (FastOuter.twinIdle p (table, ids, maskId) count (sm, memo) todo storage view).entry q = ok (r, rest)) :
+    FastOuter.sourceIdle p.1 p.2.1 p.2.2.1 p.2.2.2.1 table ids maskId count sm memo todo storage view = ok r ∧
+      ScanLegal o rest := by
+  unfold FastOuter.twinIdle at run
+  unfold FastOuter.sourceIdle
+  obtain ⟨⟨scanned, accepted, overflow⟩, _, inner, run⟩ := bind_body_ok run
+  have replay := params_within_fast_idle_loop_src (viewStorage.symm ▸ wf) (by exact levels) legal inner
+  rw [replay, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨_, front⟩ := body_prefix _ _ inner
+  replace legal := allReplies_suffix (front ▸ legal)
+  obtain ⟨route, routeEq, run⟩ := bind_lift_ok run
+  rw [routeEq, bind_ok]
+  cases route with
+  | inl _ =>
+    dsimp only at run ⊢
+    obtain ⟨_, clearEq, run⟩ := bind_lift_ok run
+    rw [clearEq, bind_ok]
+    by_cases over : overflow = true
+    · rw [ite_eq_left over]
+      obtain ⟨_, _, slow, run⟩ := bind_body_ok ((evalWith_dite_pos over).symm.trans run)
+      have sameTerms : scanned.t = p.2.1.t := Layered.Check.params_within_fast_scan_terms replay
+      rw [inductive.params_within_src (sameTerms.symm ▸ wf.packed.base) (sameTerms.symm ▸ wf.extra.base)
+        (sameTerms.symm ▸ wf.level_args.base) (sameTerms.symm ▸ levels.base) legal slow, bind_ok]
+      obtain ⟨_, pre⟩ := body_prefix _ _ slow
+      obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run
+      exact ⟨done, allReplies_suffix (pre ▸ legal)⟩
+    · rw [ite_eq_right over]
+      obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg over).symm.trans run)
+      exact ⟨done, legal⟩
+  | inr _ =>
+    dsimp only at run ⊢
+    obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run
+    exact ⟨done, legal⟩
+
+private theorem FastOuter.twinScan_src {cc} {p : FastOuterArgs} {table ids} {maskId : U16} {count : Usize}
+    {sm memo} {r} {o : Option InputId} {q rest : Cursor pureSignature}
+    (idle : p.2.1.recording_deps = false) (wf : TermStoreWF p.2.1.t.scope) (levels : ArenaWF p.2.1.t.u.levels)
+    (legal : ScanLegal o q)
+    (run : (FastOuter.twinScan p (table, ids, maskId) count (sm, memo)).evalWith cc
+      (FastOuter.twinScan p (table, ids, maskId) count (sm, memo)).entry q = ok (r, rest)) :
+    FastOuter.sourceScan p.1 p.2.1 p.2.2.1 p.2.2.2.1 table ids maskId count (sm, memo) = ok r ∧
+      ScanLegal o rest := by
+  rw [FastOuter.twinScan_split] at run
+  rw [FastOuter.sourceScan_split]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨_, clearEq, run⟩ := bind_lift_ok run
+  rw [clearEq, bind_ok]
+  obtain ⟨_, pushEq, run⟩ := bind_lift_ok run
+  rw [pushEq, bind_ok]
+  obtain ⟨storage, deref, run⟩ := bind_lift_ok run
+  rw [deref, bind_ok]
+  obtain ⟨view, viewRun, run⟩ := bind_lift_ok run
+  rw [viewRun, bind_ok]
+  have stored : storage = p.2.1.t.scope := (Result.ok_injective deref).symm
+  subst stored
+  have viewStorage : view.storage = p.2.1.t.scope := by
+    unfold scope_backend.Storage.unfrozen_view at viewRun
+    obtain ⟨_, _, viewRun⟩ := bind_eq_ok viewRun
+    obtain ⟨_, _, viewRun⟩ := bind_eq_ok viewRun
+    cases Result.ok_injective viewRun
+    rfl
+  have notRecording : ¬p.2.1.recording_deps = true := by simp [idle]
+  rw [ite_eq_right notRecording]
+  exact FastOuter.twinIdle_src wf levels viewStorage legal ((evalWith_dite_neg notRecording).symm.trans run)
+
+private theorem FastOuter.twinSlot_src {cc} {p : FastOuterArgs} {table ids} {maskId : U16}
+    {r} {o : Option InputId} {q rest : Cursor pureSignature}
+    (idle : p.2.1.recording_deps = false) (wf : TermStoreWF p.2.1.t.scope) (levels : ArenaWF p.2.1.t.u.levels)
+    (legal : ScanLegal o q)
+    (run : (FastOuter.twinSlot p (table, ids, maskId)).evalWith cc
+      (FastOuter.twinSlot p (table, ids, maskId)).entry q = ok (r, rest)) :
+    FastOuter.sourceSlot p.1 p.2.1 p.2.2.1 p.2.2.2.1 (table, ids, maskId) = ok r ∧ ScanLegal o rest := by
+  rw [FastOuter.twinSlot_split] at run
+  rw [FastOuter.sourceSlot_split]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨_, deref, run⟩ := bind_lift_ok run
+  rw [deref, bind_ok]
+  obtain ⟨count, len, run⟩ := bind_lift_ok run
+  rw [len, bind_ok]
+  obtain ⟨_, cache, run⟩ := bind_lift_ok run
+  rw [cache, bind_ok]
+  obtain ⟨route, routeEq, run⟩ := bind_lift_ok run
+  rw [routeEq, bind_ok]
+  obtain ⟨_, _, scan, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run
+  cases route with
+  | inl pending =>
+    rcases pending with ⟨sm, memo⟩
+    dsimp only at scan ⊢
+    obtain ⟨eq, legal⟩ := FastOuter.twinScan_src idle wf levels legal scan
+    rw [eq, bind_ok]
+    exact ⟨done, legal⟩
+  | inr _ =>
+    dsimp only at scan ⊢
+    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok scan
+    cases Result.ok_injective eq
+    rw [bind_ok]
+    exact ⟨done, legal⟩
+
+private theorem FastOuter.twinNoneTail_src {cc} {p : FastOuterArgs} {slot} {r} {o : Option InputId}
+    {q rest : Cursor pureSignature}
+    (idle : p.2.1.recording_deps = false) (wf : TermStoreWF p.2.1.t.scope) (levels : ArenaWF p.2.1.t.u.levels)
+    (legal : ScanLegal o q)
+    (run : (FastOuter.twinNoneTail p slot).evalWith cc (FastOuter.twinNoneTail p slot).entry q = ok (r, rest)) :
+    FastOuter.sourceNoneTail p.1 p.2.1 p.2.2.1 p.2.2.2.1 slot = ok r ∧ ScanLegal o rest := by
+  unfold FastOuter.twinNoneTail at run
+  unfold FastOuter.sourceNoneTail
+  obtain ⟨_, _, work, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run
+  cases slot with
+  | inl slot =>
+    rcases slot with ⟨table, ids, maskId⟩
+    dsimp only at work ⊢
+    obtain ⟨eq, legal⟩ := FastOuter.twinSlot_src idle wf levels legal work
+    rw [eq, bind_ok]
+    exact ⟨done, legal⟩
+  | inr _ =>
+    dsimp only at work ⊢
+    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok work
+    cases Result.ok_injective eq
+    rw [bind_ok]
+    exact ⟨done, legal⟩
+
+private theorem FastOuter.twinNone_src {cc} {p : FastOuterArgs} {r} {o : Option InputId}
+    {q rest : Cursor pureSignature}
+    (idle : p.2.1.recording_deps = false) (wf : TermStoreWF p.2.1.t.scope) (levels : ArenaWF p.2.1.t.u.levels)
+    (legal : ScanLegal o q)
+    (run : (FastOuter.twinNone p).evalWith cc (FastOuter.twinNone p).entry q = ok (r, rest)) :
+    FastOuter.sourceNone p.1 p.2.1 p.2.2.1 p.2.2.2.1 = ok r ∧ ScanLegal o rest := by
+  rw [FastOuter.twinNone_split] at run
+  rw [FastOuter.sourceNone_split]
+  obtain ⟨_, isEmpty, run⟩ := bind_lift_ok run
+  rw [isEmpty, bind_ok]
+  obtain ⟨table, prepare, run⟩ := bind_lift_ok run
+  rw [prepare, bind_ok]
+  obtain ⟨cached, lookup, run⟩ := bind_lift_ok run
+  rw [lookup, bind_ok]
+  obtain ⟨_, _, work, tail⟩ := MBody.evalWith_bind_ok run
+  clear run
+  cases cached with
+  | none =>
+    dsimp only at work ⊢
+    by_cases fits : table.len < 65536#usize
+    · rw [ite_eq_left fits]
+      obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos fits).symm.trans work)
+      rw [bind_ok_of eq]
+      exact FastOuter.twinNoneTail_src idle wf levels legal tail
+    · rw [ite_eq_right fits]
+      obtain ⟨_, _, slow, work⟩ := bind_body_ok ((evalWith_dite_neg fits).symm.trans work)
+      rw [inductive.params_within_src wf.packed.base wf.extra.base wf.level_args.base levels.base legal slow,
+        bind_ok]
+      obtain ⟨_, pre⟩ := body_prefix _ _ slow
+      obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok work
+      rw [bind_ok_of eq]
+      exact FastOuter.twinNoneTail_src idle wf levels (allReplies_suffix (pre ▸ legal)) tail
+  | some _ =>
+    dsimp only at work ⊢
+    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok work
+    rw [bind_ok_of eq]
+    exact FastOuter.twinNoneTail_src idle wf levels legal tail
+
+private theorem FastOuter.twinSome_src {cc} {p : FastOuterArgs} {a : Option U32 × core.slice.iter.Iter U32}
+    {e : U32} {r} {o : Option InputId} {q rest : Cursor pureSignature}
+    (wf : TermStoreWF p.2.1.t.scope) (levels : ArenaWF p.2.1.t.u.levels) (legal : ScanLegal o q)
+    (run : (FastOuter.twinSome p a e).evalWith cc (FastOuter.twinSome p a e).entry q = ok (r, rest)) :
+    FastOuter.sourceSome p.1 p.2.1 p.2.2.1 p.2.2.2.1 a.2 e = ok r ∧ ScanLegal o rest := by
+  unfold FastOuter.twinSome at run
+  unfold FastOuter.sourceSome
+  obtain ⟨⟨bit, s'⟩, update, run⟩ := bind_lift_ok run
+  have sameTerms := (level_param_bit_fields update).1
+  rw [update, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  cases bit with
+  | none =>
+    dsimp only at run ⊢
+    obtain ⟨_, _, slow, run⟩ := bind_body_ok run
+    rw [inductive.params_within_src (sameTerms.symm ▸ wf.packed.base) (sameTerms.symm ▸ wf.extra.base)
+      (sameTerms.symm ▸ wf.level_args.base) (sameTerms.symm ▸ levels.base) legal slow, bind_ok]
+    obtain ⟨_, pre⟩ := body_prefix _ _ slow
+    obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run
+    exact ⟨done, allReplies_suffix (pre ▸ legal)⟩
+  | some _ =>
+    dsimp only at run ⊢
+    obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run
+    exact ⟨done, legal⟩
+
+private theorem FastOuter.sourceNone_settles {params s root mask t}
+    (h : FastOuter.sourceNone params s root mask = ok (Sum.inr (Sum.inl t))) : False := by
+  rw [FastOuter.sourceNone_split] at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  unfold FastOuter.sourceNoneTail at h
+  obtain ⟨route, _, h⟩ := bind_eq_ok h
+  cases route <;> cases Result.ok_injective h
+
+private theorem FastOuter.sourceSome_frame {params s root mask iter e t}
+    (h : FastOuter.sourceSome params s root mask iter e = ok (Sum.inr (Sum.inl t))) :
+    t.1.t = s.t ∧ t.1.recording_deps = s.recording_deps := by
+  unfold FastOuter.sourceSome at h
+  obtain ⟨⟨bit, s'⟩, update, h⟩ := bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases bit with
+  | none =>
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+  | some _ =>
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact level_param_bit_fields update
+
 private theorem params_outer_idle_src
     {s : parse.Input} {params : Slice U32} {root : U32} {mask : U128}
     {iter : core.slice.iter.Iter U32} {out : FastOuterResult}
@@ -352,187 +764,44 @@ private theorem params_outer_idle_src
       (Twin.Body.Kernel.parse.Input.params_within_fast_loop0 params s root mask iter).entry q =
         Result.ok (out, rest)) :
     parse.Input.params_within_fast_loop0 params s root mask iter = Result.ok out := by
-  rw [Twin.Body.Kernel.parse.Input.params_within_fast_loop0.eq_body] at run
-  let spec (_ : Unit) (p : FastOuterArgs) (q : Cursor pureSignature) (out : FastOuterResult) (_ : Cursor pureSignature) :=
-    let (params, s, root, mask, iter) := p
-    s.recording_deps = false → TermStoreWF s.t.scope → ArenaWF s.t.u.levels →
-      AllReplies (LegalReply pureSessionProgram.closures o) q →
-      parse.Input.params_within_fast_loop0 params s root mask iter = Result.ok out
+  rw [FastOuter.twin_split] at run
+  let spec (_ : Unit) (p : FastOuterArgs) (q : Cursor pureSignature) (out : FastOuterResult)
+      (_ : Cursor pureSignature) :=
+    p.2.1.recording_deps = false → TermStoreWF p.2.1.t.scope → ArenaWF p.2.1.t.u.levels → ScanLegal o q →
+      parse.Input.params_within_fast_loop0 p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2 = Result.ok out
   refine Body.mutual_spec (spec := spec) _ ?_ () (params, s, root, mask, iter) q out rest run idle wf levels legal
-  intro _ ⟨params, s, root, mask, iter⟩ cc ih cursor out tail run idle wf levels legal
-  rw [parse.Input.params_within_fast_loop0.eq_def]
-  obtain ⟨⟨entry, iter⟩, next, run⟩ := bind_lift_ok run
+  intro _ p cc ih cursor out tail run idle wf levels legal
+  rw [FastOuter.source_split]
+  obtain ⟨⟨entry, iter'⟩, next, run⟩ := bind_lift_ok run
   rw [next, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨route, _, work, tailRun⟩ := MBody.evalWith_bind_ok run
   cases entry with
   | none =>
-    obtain ⟨phase, _, work, finish⟩ := MBody.evalWith_bind_ok run
     dsimp only at work ⊢
-    obtain ⟨_, isEmpty, work⟩ := bind_lift_ok work
-    rw [isEmpty, bind_ok]
-    obtain ⟨table, prepare, work⟩ := bind_lift_ok work
-    rw [prepare, bind_ok]
-    obtain ⟨cached, lookup, work⟩ := bind_lift_ok work
-    rw [lookup, bind_ok]
-    obtain ⟨route, _, work, rest⟩ := MBody.evalWith_bind_ok work
-    cases cached <;> dsimp only at work ⊢
-    case' none =>
-      by_cases fits : table.len < 65536#usize
-      case' pos =>
-        rw [ite_eq_left fits]
-        replace work := (evalWith_dite_pos fits).symm.trans work
-      case' neg =>
-        rw [ite_eq_right fits]
-        replace work := (evalWith_dite_neg fits).symm.trans work
-        obtain ⟨_, _, slow, work⟩ := bind_body_ok work
-        rw [inductive.params_within_src wf.packed.base wf.extra.base
-          wf.level_args.base levels.base legal slow, bind_ok]
-        obtain ⟨_, pre⟩ := body_prefix _ _ slow
-        replace legal := allReplies_suffix (pre ▸ legal)
-    all_goals
-      obtain ⟨routeEq, rfl⟩ := MBody.evalWith_lift_ok work
-      refine (bind_nested_ok routeEq).trans ?_
-      cases route with
-      | inr checked =>
-        dsimp only at rest ⊢
-        obtain ⟨step, handed, rest⟩ := bind_lift_ok rest
-        refine (bind_nested_ok handed).trans ?_
-        cases Result.ok_injective handed
-        obtain ⟨completion, rfl⟩ := MBody.evalWith_lift_ok rest
-        refine (bind_ok_of completion).trans ?_
-        cases Result.ok_injective completion
-        exact (MBody.evalWith_lift_ok finish).1
-      | inl slot =>
-        rcases slot with ⟨table', ids, maskId⟩
-        dsimp only at rest ⊢
-        obtain ⟨step, _, scan, rest⟩ := MBody.evalWith_bind_ok rest
-        obtain ⟨storage, dereference, scan⟩ := bind_lift_ok scan
-        have stored : storage = s.t.scope := (Result.ok_injective dereference).symm
-        subst storage
-        first | erw [dereference, bind_ok] | refine (bind_nested3_ok dereference).trans ?_
-        obtain ⟨_, size, scan⟩ := bind_lift_ok scan
-        erw [size, bind_ok]
-        obtain ⟨route, cache, scan⟩ := bind_lift_ok scan
-        erw [cache, bind_ok]
-        obtain ⟨route', prepared, scan⟩ := bind_lift_ok scan
-        erw [prepared, bind_ok]
-        cases route' with
-        | inr cached =>
-          dsimp only at scan ⊢
-          obtain ⟨_, phaseEq, scan⟩ := bind_lift_ok scan
-          refine (bind_nested3_ok phaseEq).trans ?_
-          cases Result.ok_injective phaseEq
-          obtain ⟨matchEq, rfl⟩ := MBody.evalWith_lift_ok scan
-          refine (bind_nested_ok matchEq).trans ?_
-          cases Result.ok_injective matchEq
-          obtain ⟨complete, rfl⟩ := MBody.evalWith_lift_ok rest
-          refine (bind_ok_of complete).trans ?_
-          cases Result.ok_injective complete
-          exact (MBody.evalWith_lift_ok finish).1
-        | inl pending =>
-          rcases pending with ⟨sm, nm⟩
-          dsimp only at scan ⊢
-          obtain ⟨_, _, scan, remainder⟩ := MBody.evalWith_bind_ok scan
-          obtain ⟨_, cleared, scan⟩ := bind_lift_ok scan
-          first | erw [cleared, bind_ok] | refine (bind_nested4_ok cleared).trans ?_
-          obtain ⟨_, todo, scan⟩ := bind_lift_ok scan
-          erw [todo, bind_ok]
-          obtain ⟨storage, derefRun, scan⟩ := bind_lift_ok scan
-          have stored : storage = s.t.scope := (Result.ok_injective derefRun).symm
-          subst storage
-          erw [derefRun, bind_ok]
-          obtain ⟨view, viewRun, scan⟩ := bind_lift_ok scan
-          erw [viewRun, bind_ok]
-          have notRecording : ¬s.recording_deps = true := by simp [idle]
-          rw [ite_eq_right notRecording]
-          replace scan := (evalWith_dite_neg notRecording).symm.trans scan
-          obtain ⟨⟨scanned, accepted, overflow⟩, _, inner, scan⟩ := bind_body_ok scan
-          have viewStorage : view.storage = s.t.scope := by
-            unfold scope_backend.Storage.unfrozen_view at viewRun
-            obtain ⟨_, _, viewRun⟩ := bind_eq_ok viewRun
-            obtain ⟨_, _, viewRun⟩ := bind_eq_ok viewRun
-            cases Result.ok_injective viewRun
-            rfl
-          have replay := params_within_fast_idle_loop_src (viewStorage.symm ▸ wf) (by exact levels) legal inner
-          erw [replay, bind_ok]
-          obtain ⟨_, front⟩ := body_prefix _ _ inner
-          replace legal := allReplies_suffix (front ▸ legal)
-          obtain ⟨result, branch, scan⟩ := bind_lift_ok scan
-          refine (bind_nested4_ok branch).trans ?_
-          cases result with
-          | inl _ =>
-            dsimp only at scan ⊢
-            obtain ⟨_, clearMemo, scan⟩ := bind_lift_ok scan
-            refine (bind_nested4_ok clearMemo).trans ?_
-            by_cases over : overflow = true
-            · rw [ite_eq_left over]
-              replace scan := (evalWith_dite_pos over).symm.trans scan
-              obtain ⟨_, _, slow, scan⟩ := bind_body_ok scan
-              have sameTerms : scanned.t = s.t :=
-                Layered.Check.params_within_fast_scan_terms replay
-              have sourceSlow := inductive.params_within_src
-                (sameTerms.symm ▸ wf.packed.base) (sameTerms.symm ▸ wf.extra.base)
-                (sameTerms.symm ▸ wf.level_args.base) (sameTerms.symm ▸ levels.base) legal slow
-              refine (bind_nested4_ok sourceSlow).trans ?_
-              obtain ⟨answer, rfl⟩ := MBody.evalWith_lift_ok scan
-              refine (bind_nested3_ok answer).trans ?_
-              cases Result.ok_injective answer
-              obtain ⟨passed, rfl⟩ := MBody.evalWith_lift_ok remainder
-              refine (bind_nested_ok passed).trans ?_
-              cases Result.ok_injective passed
-              obtain ⟨complete, rfl⟩ := MBody.evalWith_lift_ok rest
-              refine (bind_ok_of complete).trans ?_
-              cases Result.ok_injective complete
-              exact (MBody.evalWith_lift_ok finish).1
-            · rw [ite_eq_right over]
-              replace scan := (evalWith_dite_neg over).symm.trans scan
-              obtain ⟨answer, rfl⟩ := MBody.evalWith_lift_ok scan
-              refine (bind_nested3_ok answer).trans ?_
-              cases Result.ok_injective answer
-              obtain ⟨passed, rfl⟩ := MBody.evalWith_lift_ok remainder
-              refine (bind_nested_ok passed).trans ?_
-              cases Result.ok_injective passed
-              obtain ⟨complete, rfl⟩ := MBody.evalWith_lift_ok rest
-              refine (bind_ok_of complete).trans ?_
-              cases Result.ok_injective complete
-              exact (MBody.evalWith_lift_ok finish).1
-          | inr scanned =>
-            dsimp only at scan ⊢
-            obtain ⟨answer, rfl⟩ := MBody.evalWith_lift_ok scan
-            refine (bind_nested3_ok answer).trans ?_
-            cases Result.ok_injective answer
-            obtain ⟨passed, rfl⟩ := MBody.evalWith_lift_ok remainder
-            refine (bind_nested_ok passed).trans ?_
-            cases Result.ok_injective passed
-            obtain ⟨complete, rfl⟩ := MBody.evalWith_lift_ok rest
-            refine (bind_ok_of complete).trans ?_
-            cases Result.ok_injective complete
-            exact (MBody.evalWith_lift_ok finish).1
-  | some p =>
-    obtain ⟨phase, _, work, finish⟩ := MBody.evalWith_bind_ok run
+    obtain ⟨eq, _⟩ := FastOuter.twinNone_src idle wf levels legal work
+    rw [eq, bind_ok]
+    rcases route with _ | _ | _
+    · dsimp only at tailRun ⊢
+      exact (MBody.evalWith_lift_ok tailRun).1
+    · exact (FastOuter.sourceNone_settles eq).elim
+    · dsimp only at tailRun ⊢
+      exact (MBody.evalWith_lift_ok tailRun).1
+  | some e =>
     dsimp only at work ⊢
-    obtain ⟨⟨bit, s'⟩, update, work⟩ := bind_lift_ok work
-    have ⟨sameTerms, sameRecording⟩ := level_param_bit_fields update
-    rw [update, bind_ok]
-    simp only [Aeneas.Std.uncurry_apply_pair]
-    cases bit with
-    | none =>
-      dsimp only at work ⊢
-      obtain ⟨_, _, slow, work⟩ := bind_body_ok work
-      rw [inductive.params_within_src (sameTerms.symm ▸ wf.packed.base) (sameTerms.symm ▸ wf.extra.base)
-        (sameTerms.symm ▸ wf.level_args.base) (sameTerms.symm ▸ levels.base) legal slow, bind_ok]
-      obtain ⟨phaseEq, rfl⟩ := MBody.evalWith_lift_ok work
-      refine (bind_ok_of phaseEq).trans ?_
-      cases Result.ok_injective phaseEq
-      exact (MBody.evalWith_lift_ok finish).1
-    | some bit =>
-      dsimp only at work ⊢
-      obtain ⟨phaseEq, rfl⟩ := MBody.evalWith_lift_ok work
-      refine (bind_ok_of phaseEq).trans ?_
-      obtain ⟨mask', _, phaseEq⟩ := bind_eq_ok phaseEq
-      cases Result.ok_injective phaseEq
-      exact ih () (params, s', root, mask', iter) _ _ _ (MBody.evalWith_call_ok finish)
-        (sameRecording.trans idle) (sameTerms.symm ▸ wf) (sameTerms.symm ▸ levels) legal
+    obtain ⟨eq, legal⟩ := FastOuter.twinSome_src wf levels legal work
+    rw [eq, bind_ok]
+    rcases route with _ | next | _
+    · dsimp only at tailRun ⊢
+      exact (MBody.evalWith_lift_ok tailRun).1
+    · dsimp only at tailRun ⊢
+      obtain ⟨terms, recording⟩ := FastOuter.sourceSome_frame eq
+      have idle' : next.1.recording_deps = false := recording.trans idle
+      have wf' : TermStoreWF next.1.t.scope := terms ▸ wf
+      have levels' : ArenaWF next.1.t.u.levels := terms ▸ levels
+      exact ih () _ _ _ _ (MBody.evalWith_call_ok tailRun) idle' wf' levels' legal
+    · dsimp only at tailRun ⊢
+      exact (MBody.evalWith_lift_ok tailRun).1
 
 /-- Replay the universe-scope parameter check in a session that uses the node memo. -/
 theorem parse.Input.params_within_fast_idle_src

@@ -25,7 +25,11 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each twin core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.Nested.check_zero_rank_inner_loop1
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.check_ctors
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.check_formers_and_domains
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.motive_infos_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.recursor_rules_preserve_types
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.native.Verifier.op
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.parse.artifact.decls.read_blocks
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L029_0

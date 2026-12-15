@@ -20,7 +20,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_6 Kernel.parse.artifact.io.bootstrap.read_module
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_6 Kernel.parse.query.check_levels_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_6 Kernel.parse.transaction.Input.checkpoint_after_flush
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_6 Kernel.parse.views.Input.check_quotient_bucket_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_6 Kernel.parse.views.Input.display
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_6 Kernel.parse.views.Input.quotient_member_among_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_6 Kernel.parse.views.Input.refresh_context
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_6 Kernel.parse.views.Input.register_installed_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_6 Kernel.parse.views.Input.register_installed_loop1
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_6 Kernel.parse.views.Input.reject_copy_name
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_6 Kernel.parse.views.Input.relocate_minted_prefix
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_6 Kernel.parse.views.Input.screen_copy_names_loop
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L004_6

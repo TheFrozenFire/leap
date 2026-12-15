@@ -24,7 +24,14 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_4 Kernel.parse.views.Input.view_declaration_name
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_4 Kernel.parse.views.ModuleViews.canonical_ranks
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_4 Kernel.quotient.prerequisite
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_4 Kernel.scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_4 Kernel.scope_backend.Storage.try_meta_at
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_4 Kernel.scope_backend.StorageView.with_const_universe_args0TupleBoolBoolU128params_within_fastclosure
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_4 Kernel.scope_backend.StorageView.with_const_universe_args0TupleBoolBoolU128params_within_fastclosure_1
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_4 Kernel.snapshot.thaw.from_image
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_4 Kernel.snapshot.thaw.thaw'
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_4 Kernel.snapshot.write_bootstrap
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L006_4

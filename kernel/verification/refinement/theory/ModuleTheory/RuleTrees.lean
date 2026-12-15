@@ -164,8 +164,61 @@ theorem rawExprTreeDenotes_det {a : Cells H} {k : H} {u v : RawExpr}
   have univLists : ∀ {ks us vs}, List.Forall₂ (RawUnivTreeDenotes index a) ks us →
       List.Forall₂ (RawUnivTreeDenotes index a) ks vs → us = vs :=
     forall₂_right_eq (R := RawUnivTreeDenotes index a) (fun h₁ h₂ => rawUnivTreeDenotes_det h₁ h₂)
-  induction left generalizing v <;> cases right <;> grind only
-    [nameDenotes_det, rawUnivTreeDenotes_det]
+  induction left generalizing v with
+  | bound hx =>
+    cases right with
+    | bound hx' => rw [hx] at hx'; cases NodeView.bound.inj (Option.some.inj hx'); rfl
+    | _ => simp_all only [Option.some.injEq, reduceCtorEq]
+  | sort hx hl =>
+    cases right with
+    | sort hx' hl' =>
+      rw [hx] at hx'; cases NodeView.sort.inj (Option.some.inj hx')
+      exact congrArg RawExpr.sort (rawUnivTreeDenotes_det hl hl')
+    | _ => simp_all only [Option.some.injEq, reduceCtorEq]
+  | const hx hn hus =>
+    cases right with
+    | const hx' hn' hus' =>
+      rw [hx] at hx'; obtain ⟨rfl, rfl⟩ := NodeView.const.inj (Option.some.inj hx')
+      exact congrArg₂ RawExpr.const (nameDenotes_det index hn hn') (univLists hus hus')
+    | _ => simp_all only [Option.some.injEq, reduceCtorEq]
+  | app hx _ _ ih₁ ih₂ =>
+    cases right with
+    | app hx' h₁ h₂ =>
+      rw [hx] at hx'; obtain ⟨rfl, rfl⟩ := NodeView.app.inj (Option.some.inj hx')
+      exact congrArg₂ RawExpr.app (ih₁ h₁) (ih₂ h₂)
+    | _ => simp_all only [Option.some.injEq, reduceCtorEq]
+  | lam hx _ _ ih₁ ih₂ =>
+    cases right with
+    | lam hx' h₁ h₂ =>
+      rw [hx] at hx'; obtain ⟨rfl, rfl⟩ := NodeView.lam.inj (Option.some.inj hx')
+      exact congrArg₂ RawExpr.lam (ih₁ h₁) (ih₂ h₂)
+    | _ => simp_all only [Option.some.injEq, reduceCtorEq]
+  | pi hx _ _ ih₁ ih₂ =>
+    cases right with
+    | pi hx' h₁ h₂ =>
+      rw [hx] at hx'; obtain ⟨rfl, rfl⟩ := NodeView.pi.inj (Option.some.inj hx')
+      exact congrArg₂ RawExpr.pi (ih₁ h₁) (ih₂ h₂)
+    | _ => simp_all only [Option.some.injEq, reduceCtorEq]
+  | letE hx _ _ _ ih₁ ih₂ ih₃ =>
+    cases right with
+    | letE hx' h₁ h₂ h₃ =>
+      rw [hx] at hx'; obtain ⟨rfl, rfl, rfl⟩ := NodeView.letE.inj (Option.some.inj hx')
+      rw [ih₁ h₁, ih₂ h₂, ih₃ h₃]
+    | _ => simp_all only [Option.some.injEq, reduceCtorEq]
+  | proj hx hn _ ih =>
+    cases right with
+    | proj hx' hn' h₁ =>
+      rw [hx] at hx'; obtain ⟨rfl, rfl, rfl⟩ := NodeView.proj.inj (Option.some.inj hx')
+      rw [nameDenotes_det index hn hn', ih h₁]
+    | _ => simp_all only [Option.some.injEq, reduceCtorEq]
+  | natLit hx =>
+    cases right with
+    | natLit hx' => rw [hx] at hx'; cases NodeView.natLit.inj (Option.some.inj hx'); rfl
+    | _ => simp_all only [Option.some.injEq, reduceCtorEq]
+  | strLit hx =>
+    cases right with
+    | strLit hx' => rw [hx] at hx'; cases NodeView.strLit.inj (Option.some.inj hx'); rfl
+    | _ => simp_all only [Option.some.injEq, reduceCtorEq]
 
 theorem rawExprTreesDenotes_det {a : Cells H} {ks : List H} {us vs : List RawExpr}
     (left : List.Forall₂ (RawExprTreeDenotes index a) ks us)

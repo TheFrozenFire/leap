@@ -13,7 +13,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.Input.string_literal_support.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.Input.visible_operations_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.artifact.Module.resolve_imports
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.artifact.arena.Encoder.declaration
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.artifact.arena.Encoder.level_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.artifact.io.bootstrap.read_module_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.artifact.manifest.read_references
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.check_level_masks
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.pages.trim_decoded_pages
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.views.Input.artifact_has_copy_component
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.views.Input.get_dependency
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L003_5

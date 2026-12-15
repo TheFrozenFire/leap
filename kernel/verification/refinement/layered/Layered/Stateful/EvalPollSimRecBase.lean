@@ -1,3 +1,4 @@
+import LeapRefinement.Fixpoint
 import Layered.Stateful.EvalPollSimWF
 import Lean
 
@@ -10,8 +11,6 @@ helpers of `L014_0`, plus unconditional `HasRecMode strict` preservation for `he
 -/
 
 set_option autoImplicit false
-set_option synthInstance.maxSize 2048
-set_option maxRecDepth 4000
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer
@@ -430,7 +429,7 @@ elab "derive_rec_mode " fnIdent:ident : command => liftTermElabM do
         let fullTy ← mkForallFVars (#[nv₀, wn₀, ab₀, pr₀] ++ xs) fullBody
         let fnParamNames ← xs.mapM fun x => return (← x.fvarId!.getDecl).userName
         pure (fullTy, xs.size, wfDecls.size, fnParamNames)
-  let isPartial := (Lean.Elab.PartialFixpoint.eqnInfoExt.find? env fnName).isSome
+  let isPartial ← Leap.Refinement.Fixpoint.singletonFixpoint env fnName
   let mvar ← mkFreshExprSyntheticOpaqueMVar fullTy
   let mut g := mvar.mvarId!
   if isPartial then
@@ -503,7 +502,6 @@ elab "derive_rec_mode " fnIdent:ident : command => liftTermElabM do
 
 /-! ### 4. All 105 transitive pure/external helpers -/
 
-set_option maxHeartbeats 1200000 in
 -- Deriving `(native, wanted, aborted, probe)` preservation across all 105 pure/external helpers.
 derive_rec_mode Kernel.nbe.Engine.absent_arguments_loop0
 derive_rec_mode Kernel.nbe.Engine.absent_arguments_loop1
@@ -563,7 +561,7 @@ derive_rec_mode Kernel.nbe.Engine.literal
 derive_rec_mode Kernel.nbe.Engine.neutral_apply_head
 derive_rec_mode Kernel.nbe.Engine.neutral_apply_slice
 derive_rec_mode Kernel.nbe.diagnostic.Engine.diagnostic_state
-derive_rec_mode Kernel.nbe.diagnostic.Engine.diagnostic
+derive_rec_mode Kernel.nbe.diagnostic.Engine.diagnostic'
 derive_rec_mode Kernel.nbe.Engine.major_function_expected
 derive_rec_mode Kernel.nbe.Engine.named
 derive_rec_mode Kernel.nbe.Engine.neutral_apply
@@ -633,6 +631,51 @@ theorem heartbeat_rec_uncond {en en' : nbe.Engine}
     obtain ⟨_, ht, henv, hctx, hs, hab, hnat, hwan, hpr⟩ := engine_fail_withToken _ hfail
     exact ⟨ht, henv, hctx, hs, hnat, hwan, hab, hpr⟩
 
+/-- A returning probe charge keeps the physical engine fields on either verdict. If
+the input has recorded mode, the output also has it at the same strictness. -/
+theorem charge_probe_run_frame {en en' : nbe.Engine}
+    {r : core.result.Result Unit nbe.Fail} {q rest : Cursor pureSignature}
+    (run : (Twin.Body.Kernel.nbe.Engine.charge_probe en).eval
+      (Twin.Body.Kernel.nbe.Engine.charge_probe en).entry q = .ok ((r, en'), rest)) :
+    en'.t = en.t ∧ en'.env = en.env ∧ en'.context = en.context ∧ en'.s = en.s ∧
+    ∀ strict, HasRecMode strict en → HasRecMode strict en' := by
+  rw [Twin.Body.Kernel.nbe.Engine.charge_probe.eq_body] at run
+  obtain ⟨⟨rh, self1⟩, _, heartbeat, tail⟩ := body_bind_ok run
+  obtain ⟨tail, _⟩ := body_lift_ok tail
+  simp only [Aeneas.Std.uncurry_apply_pair] at tail
+  obtain ⟨ht, henv, hctx, hs, hnat, hwan, hab, hpr⟩ := heartbeat_rec_uncond heartbeat
+  have mode (strict : Bool) (hrec : HasRecMode strict en) : HasRecMode strict self1 :=
+    hrec.of_eq hnat hwan hab hpr
+  cases rh with
+  | Err err =>
+    cases Result.ok_injective tail
+    exact ⟨ht, henv, hctx, hs, mode⟩
+  | Ok u =>
+    cases probe : self1.probe with
+    | none =>
+      simp only [probe] at tail
+      cases Result.ok_injective tail
+      exact ⟨ht, henv, hctx, hs, mode⟩
+    | some left =>
+      have loose {strict : Bool} (hrec : HasRecMode strict en) (eq : strict = true) : False := by
+        have none := ((mode strict hrec).2.2 eq).2
+        rw [probe] at none
+        cases none
+      simp only [probe] at tail
+      by_cases zero : left = 0#u32
+      · simp only [zero, ↓reduceIte] at tail
+        obtain ⟨_, _, tail⟩ := bind_eq_ok tail
+        obtain ⟨⟨_, _⟩, failure, done⟩ := bind_eq_ok tail
+        cases Result.ok_injective done
+        obtain ⟨_, ht', henv', hctx', hs', _, hnat', hwan', _⟩ := engine_fail_withToken _ failure
+        exact ⟨ht'.trans ht, henv'.trans henv, hctx'.trans hctx, hs'.trans hs, fun strict hrec =>
+          ⟨hnat'.trans (mode strict hrec).1, hwan'.trans (mode strict hrec).2.1, fun eq => (loose hrec eq).elim⟩⟩
+      · simp only [zero, ↓reduceIte] at tail
+        obtain ⟨_, _, done⟩ := bind_eq_ok tail
+        cases Result.ok_injective done
+        exact ⟨ht, henv, hctx, hs, fun strict hrec =>
+          ⟨(mode strict hrec).1, (mode strict hrec).2.1, fun eq => (loose hrec eq).elim⟩⟩
+
 /-- Any returning twin run of `nbe.Engine.charge_probe` (on any cursor, false or true polls)
 preserves `t`, `env`, `context`, `s`, and `HasRecMode strict`. -/
 theorem charge_probe_rec_uncond {strict : Bool} {en en' : nbe.Engine}
@@ -642,43 +685,7 @@ theorem charge_probe_rec_uncond {strict : Bool} {en en' : nbe.Engine}
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe en).entry q = .ok ((r, en'), rest)) :
     en'.t = en.t ∧ en'.env = en.env ∧ en'.context = en.context ∧ en'.s = en.s ∧
     HasRecMode strict en' := by
-  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe.eq_body] at run
-  obtain ⟨⟨rh, self1⟩, mid, hhb, htail0⟩ := body_bind_ok run
-  obtain ⟨htail, _⟩ := body_lift_ok (by exact htail0)
-  simp only [Aeneas.Std.uncurry_apply_pair] at htail
-  obtain ⟨ht, henv, hctx, hs, hnat, hwan, hab, hpr⟩ := heartbeat_rec_uncond hhb
-  have hrec1 : HasRecMode strict self1 := hrec.of_eq hnat hwan hab hpr
-  cases rh with
-  | Err e =>
-    cases Result.ok_injective htail
-    exact ⟨ht, henv, hctx, hs, hrec1⟩
-  | Ok u =>
-    cases hprobe : self1.probe with
-    | none =>
-      simp only [hprobe] at htail
-      cases Result.ok_injective htail
-      exact ⟨ht, henv, hctx, hs, hrec1⟩
-    | some left =>
-      have hnotStrict : strict = false := by
-        cases hst : strict with
-        | false => rfl
-        | true =>
-          have hnone := (hrec1.2.2 hst).2
-          rw [hprobe] at hnone
-          cases hnone
-      subst hnotStrict
-      simp only [hprobe] at htail
-      by_cases hz : left = 0#u32
-      · simp only [hz, ↓reduceIte] at htail
-        obtain ⟨d, _, htail⟩ := bind_eq_ok htail
-        obtain ⟨⟨f, self2⟩, hfail, hok⟩ := bind_eq_ok htail
-        cases Result.ok_injective hok
-        obtain ⟨_, ht2, henv2, hctx2, hs2, _, hnat2, hwan2, _⟩ := engine_fail_withToken _ hfail
-        exact ⟨ht2.trans ht, henv2.trans henv, hctx2.trans hctx, hs2.trans hs,
-          ⟨hnat2.trans hrec1.1, hwan2.trans hrec1.2.1, fun hc => by cases hc⟩⟩
-      · simp only [hz, ↓reduceIte] at htail
-        obtain ⟨i, _, hok⟩ := bind_eq_ok htail
-        cases Result.ok_injective hok
-        exact ⟨ht, henv, hctx, hs, ⟨hrec1.1, hrec1.2.1, fun hc => by cases hc⟩⟩
+  obtain ⟨terms, env, ctx, store, mode⟩ := charge_probe_run_frame run
+  exact ⟨terms, env, ctx, store, mode strict hrec⟩
 
 end Layered.Stateful.EvalPollSim.Rec

@@ -76,8 +76,7 @@ theorem try_from_result_ok {n : Usize} {r : core.result.Result U32 core.num.erro
 /-! ### `NodeSpec` of the two writes -/
 
 private theorem bound_candidates_found (s : scope_backend.Storage) (i : U32) (hash : U64) (tag : U32)
-    (ph : alloc.sync.Arc hint_index.HintIndex) (i1 : U32) (hi : hint_index.HintIndex)
-    (hwf : TermStoreWF s) :
+    (ph : alloc.sync.Arc hint_index.HintIndex) (i1 : U32) (hi : hint_index.HintIndex) :
     ∀ iter out, scope_backend.Storage.intern_bound_loop0_loop0 iter s i hash tag ph i1 hi = ok out →
       ∀ id s', out = .inr (id, s') → s' = s ∧ Found s (.Bound i) id := by
   partial_induct scope_backend.Storage.intern_bound_loop0_loop0
@@ -93,9 +92,9 @@ private theorem bound_candidates_found (s : scope_backend.Storage) (i : U32) (ha
     | some p =>
       obtain ⟨b, hb, h⟩ := bind_eq_ok h
       cases b with
-      | false => rw [if_neg Bool.false_ne_true] at h; exact ih _ _ h id s' hout
+      | false => rw [ite_eq_right Bool.false_ne_true] at h; exact ih _ _ h id s' hout
       | true =>
-        rw [if_pos rfl] at h
+        rw [ite_eq_left rfl] at h
         split at h
         · rename_i hpa
           cases Result.ok_injective h
@@ -133,7 +132,7 @@ theorem intern_bound_loop0_spec (s : scope_backend.Storage) (i : U32) (hash : U6
         | inr q =>
           obtain ⟨i1, s3⟩ := q
           cases Result.ok_injective hs1
-          obtain ⟨rfl, hf⟩ := bound_candidates_found s i hash tag ph i _ hwf _ _ hs2 i1 s3 rfl
+          obtain ⟨rfl, hf⟩ := bound_candidates_found s i hash tag ph i _ _ _ hs2 i1 s3 rfl
           exact nodeSpec_reuse hwf hf
     | inl _ =>
       simp only at h
@@ -146,21 +145,20 @@ theorem intern_bound_loop0_spec (s : scope_backend.Storage) (i : U32) (hash : U6
         · clear hs1
           wind h
           all_goals try (cases Result.ok_injective h; rfl)
-          all_goals
-            cases Result.ok_injective h
-            clear ih
-            obtain ⟨hxw, -⟩ := try_from_result_ok (by assumption) (by assumption)
-            have hwb := hwf.wideMasksBound
-            gather_store_facts hwf
-            have hu := u32_max_le_usize_max
-            have hU32 : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
-            refine nodeSpec_of_fresh (commit_packed' hwf (by omega) (by omega) (by assumption)
-              (.same hwf.extra) (.same hwf.nats) (.same hwf.strs)
-              ⟨hwf.level_args, .refl _, hwf.levelArgsBound⟩ ?_ rfl ⟨_, rfl, NodeSame.refl _⟩)
-            subst_vars
-            simp only [u32_wide_sub_one, u32_wide_low_val, ge_iff_le, UScalar.le_equiv, not_le] at *
-            obtain ⟨st, -, hl⟩ := SideStep.push hwf.wide_masks (by omega) (by assumption)
-            exact ⟨st.wf, st.ext, by simp at *; omega⟩
+          cases Result.ok_injective h
+          clear ih
+          obtain ⟨hxw, -⟩ := try_from_result_ok (by assumption) (by assumption)
+          have hwb := hwf.wideMasksBound
+          gather_store_facts hwf
+          have hu := u32_max_le_usize_max
+          have hU32 : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
+          refine nodeSpec_of_fresh (commit_packed' hwf (by omega) (by omega) (by assumption)
+            (.same hwf.extra) (.same hwf.nats) (.same hwf.strs)
+            ⟨hwf.level_args, .refl _, hwf.levelArgsBound⟩ ?_ rfl ⟨_, rfl, NodeSame.refl _⟩)
+          subst_vars
+          simp only [u32_wide_sub_one, u32_wide_low_val, ge_iff_le, UScalar.le_equiv, not_le] at *
+          obtain ⟨st, -, hl⟩ := SideStep.push hwf.wide_masks (by omega) (by assumption)
+          exact ⟨st.wf, st.ext, by simp at *; omega⟩
         · simp only [lift, bind_ok] at h
           rcases ite_ok h with ⟨hm, h⟩ | ⟨hm, h⟩
           · wind h
@@ -189,11 +187,11 @@ theorem intern_bound_loop0_spec (s : scope_backend.Storage) (i : U32) (hash : U6
         obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
         cases b with
         | false =>
-          rw [if_neg Bool.false_ne_true] at hs2
+          rw [ite_eq_right Bool.false_ne_true] at hs2
           cases Result.ok_injective hs2
           cases Result.ok_injective hs1
         | true =>
-          rw [if_pos rfl] at hs2
+          rw [ite_eq_left rfl] at hs2
           split at hs2
           · rename_i hpa
             cases Result.ok_injective hs2
@@ -220,7 +218,7 @@ theorem intern_bound_spec {s : scope_backend.Storage} {i : U32} {r : Option U32 
 private theorem binary_candidates_found (s : scope_backend.Storage) (kind : scope_backend.PackedKind)
     (binder : Bool) (tw : U64) (a b : U32) (len : Usize) (hash : U64) (tag : U32) (ib : Bool)
     (ph : alloc.sync.Arc hint_index.HintIndex) (node : expr_ast.Node) (hi : hint_index.HintIndex)
-    (hbk : BinKind kind) (hwf : TermStoreWF s) :
+    (hbk : BinKind kind) :
     ∀ iter out, scope_backend.Storage.intern_binary_loop0_loop0 iter s kind binder tw a b len hash tag ib
         ph node hi = ok out →
       ∀ id s', out = .inr (id, s') → s' = s ∧ Found s (binNode kind a b) id := by
@@ -237,9 +235,9 @@ private theorem binary_candidates_found (s : scope_backend.Storage) (kind : scop
     | some p =>
       obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
       cases b1 with
-      | false => rw [if_neg Bool.false_ne_true] at h; exact ih _ _ h id s' hout
+      | false => rw [ite_eq_right Bool.false_ne_true] at h; exact ih _ _ h id s' hout
       | true =>
-        rw [if_pos rfl] at h
+        rw [ite_eq_left rfl] at h
         split at h
         · rename_i hpa
           split at h
@@ -286,7 +284,7 @@ theorem intern_binary_loop0_spec (s : scope_backend.Storage) (kind : scope_backe
             obtain ⟨i, s4⟩ := q
             cases Result.ok_injective hs2
             obtain ⟨rfl, hf⟩ := binary_candidates_found s kind binder tw a b len hash tag ib ph nd _ hbk
-              hwf _ _ hs3 i s4 rfl
+              _ _ hs3 i s4 rfl
             exact nodeSpec_reuse hwf hf
       · cases Result.ok_injective hs2
     | inl kind1 =>
@@ -367,11 +365,11 @@ theorem intern_binary_loop0_spec (s : scope_backend.Storage) (kind : scope_backe
         obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
         cases b1 with
         | false =>
-          rw [if_neg Bool.false_ne_true] at hs3
+          rw [ite_eq_right Bool.false_ne_true] at hs3
           cases Result.ok_injective hs3
           cases Result.ok_injective hs2
         | true =>
-          rw [if_pos rfl] at hs3
+          rw [ite_eq_left rfl] at hs3
           obtain ⟨s4, hs4, hs3⟩ := bind_eq_ok hs3
           split at hs4
           · rename_i hpa
@@ -510,7 +508,7 @@ theorem intern_bound_loop0_ok {L : verified_arena.Arena level_ast.Univ} (s : sco
         | inr q =>
           obtain ⟨i1, s3⟩ := q
           cases Result.ok_injective hs1
-          obtain ⟨rfl, -⟩ := bound_candidates_found s i hash tag ph i _ hwf _ _ hs2 i1 s3 rfl
+          obtain ⟨rfl, -⟩ := bound_candidates_found s i hash tag ph i _ _ _ hs2 i1 s3 rfl
           exact internOK_same hok _
     | inl _ =>
       simp only at h
@@ -619,11 +617,11 @@ theorem intern_bound_loop0_ok {L : verified_arena.Arena level_ast.Univ} (s : sco
         obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
         cases b with
         | false =>
-          rw [if_neg Bool.false_ne_true] at hs2
+          rw [ite_eq_right Bool.false_ne_true] at hs2
           cases Result.ok_injective hs2
           cases Result.ok_injective hs1
         | true =>
-          rw [if_pos rfl] at hs2
+          rw [ite_eq_left rfl] at hs2
           split at hs2
           · cases Result.ok_injective hs2
             cases Result.ok_injective hs1
@@ -720,7 +718,7 @@ theorem intern_binary_loop0_ok {L : verified_arena.Arena level_ast.Univ} (s : sc
             obtain ⟨i, s4⟩ := q
             cases Result.ok_injective hs2
             obtain ⟨rfl, -⟩ := binary_candidates_found s kind binder tw a b len hash tag ib ph nd _ hbk
-              hwf _ _ hs3 i s4 rfl
+              _ _ hs3 i s4 rfl
             exact internOK_same hok _
       · cases Result.ok_injective hs2
     | inl kind1 =>
@@ -812,11 +810,11 @@ theorem intern_binary_loop0_ok {L : verified_arena.Arena level_ast.Univ} (s : sc
         obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
         cases b1 with
         | false =>
-          rw [if_neg Bool.false_ne_true] at hs3
+          rw [ite_eq_right Bool.false_ne_true] at hs3
           cases Result.ok_injective hs3
           cases Result.ok_injective hs2
         | true =>
-          rw [if_pos rfl] at hs3
+          rw [ite_eq_left rfl] at hs3
           obtain ⟨s4, hs4, hs3⟩ := bind_eq_ok hs3
           split at hs4
           · split at hs4
@@ -900,7 +898,7 @@ theorem intern_bound_loop0_hints (s : scope_backend.Storage) (i : U32) (hash : U
         | inr q =>
           obtain ⟨i1, s3⟩ := q
           cases Result.ok_injective hs1
-          obtain ⟨rfl, -⟩ := bound_candidates_found s i hash tag ph i _ hwf _ _ hs2 i1 s3 rfl
+          obtain ⟨rfl, -⟩ := bound_candidates_found s i hash tag ph i _ _ _ hs2 i1 s3 rfl
           exact hc
     | inl _ =>
       simp only at h
@@ -1017,11 +1015,11 @@ theorem intern_bound_loop0_hints (s : scope_backend.Storage) (i : U32) (hash : U
         obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
         cases b with
         | false =>
-          rw [if_neg Bool.false_ne_true] at hs2
+          rw [ite_eq_right Bool.false_ne_true] at hs2
           cases Result.ok_injective hs2
           cases Result.ok_injective hs1
         | true =>
-          rw [if_pos rfl] at hs2
+          rw [ite_eq_left rfl] at hs2
           split at hs2
           · cases Result.ok_injective hs2
             cases Result.ok_injective hs1
@@ -1085,7 +1083,7 @@ theorem intern_binary_loop0_hints (s : scope_backend.Storage)
             obtain ⟨i, s4⟩ := q
             cases Result.ok_injective hs2
             obtain ⟨rfl, -⟩ := binary_candidates_found s kind binder tw a b len hash tag ib ph nd _ hbk
-              hwf _ _ hs3 i s4 rfl
+              _ _ hs3 i s4 rfl
             exact hc
       · cases Result.ok_injective hs2
     | inl kind1 =>
@@ -1182,11 +1180,11 @@ theorem intern_binary_loop0_hints (s : scope_backend.Storage)
         obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
         cases b1 with
         | false =>
-          rw [if_neg Bool.false_ne_true] at hs3
+          rw [ite_eq_right Bool.false_ne_true] at hs3
           cases Result.ok_injective hs3
           cases Result.ok_injective hs2
         | true =>
-          rw [if_pos rfl] at hs3
+          rw [ite_eq_left rfl] at hs3
           obtain ⟨s4, hs4, hs3⟩ := bind_eq_ok hs3
           split at hs4
           · split at hs4

@@ -294,7 +294,7 @@ theorem view_class_with_rows {ev : env.Environment} {rows : U32 → Option env.D
       rw [← classEq]
       unfold codeClass
       generalize m.class = tag
-      split <;> split <;> simp_all
+      split <;> split <;> first | rfl | contradiction
 
 /-- A view with empty metadata reads the class directly from the declaration map. -/
 theorem view_class_rows_env (h : EnvRows ev rows) {vw : nbe.View} {n : U32} {c : nbe.Class}
@@ -658,7 +658,7 @@ theorem engine_known_rows (h : EnvRows en.env rows) {k : Option U32} {what : Str
     unfold nbe.Engine.impl.known at hkn
     simp only [synthetic.require, hres, bind_ok, core.option.Option.ok_or_else] at hkn
     unwind hkn
-    all_goals cases (Prod.mk.inj (Result.ok_injective hkn)).1
+    cases (Prod.mk.inj (Result.ok_injective hkn)).1
   | some m =>
     unfold nbe.Engine.impl.known nbe.Engine.decl at hkn
     simp only [env_get_opt_rows h m, bind_ok] at hkn
@@ -666,7 +666,7 @@ theorem engine_known_rows (h : EnvRows en.env rows) {k : Option U32} {what : Str
     | none =>
       rw [row] at hkn
       unwind hkn
-      all_goals cases (Prod.mk.inj (Result.ok_injective hkn)).1
+      cases (Prod.mk.inj (Result.ok_injective hkn)).1
     | some d =>
       simp only [row, bind_ok] at hkn
       cases Result.ok_injective hkn

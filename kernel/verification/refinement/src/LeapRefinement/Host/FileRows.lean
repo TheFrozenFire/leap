@@ -285,14 +285,14 @@ theorem fileOpen_ok_fresh {fs fs' : FileState} {p : std.path.PathBuf} {o : std.f
         exact .inr ⟨hsel.2.1, by rw [hsel.1]; exact hP _ _ hi⟩
       · exact .inl ⟨hsel.2.2.1, hsel.2.1⟩
   have lt : inode < (if bound = true then fs.nextInode + 1 else fs.nextInode) := by
-    rcases key with ⟨rfl, rfl⟩ | ⟨rfl, h⟩ <;> simp <;> omega
+    rcases key with ⟨rfl, rfl⟩ | ⟨rfl, h⟩ <;> simp; exact h
   have le : fs.nextInode ≤ (if bound = true then fs.nextInode + 1 else fs.nextInode) := by
     split <;> omega
   refine ⟨fun i hi => ?_, fun j hj => ?_, hB, fun q i e => ?_, fun j fh e => ?_, fun b h pending e => ?_⟩
   · dsimp only at hi ⊢
-    rw [if_neg (by omega)]; exact hI i (by omega)
+    rw [ite_eq_right (by omega)]; exact hI i (by omega)
   · dsimp only at hj ⊢
-    rw [if_neg (by omega)]; exact hH j (by omega)
+    rw [ite_eq_right (by omega)]; exact hH j (by omega)
   · dsimp only at e ⊢
     split at e
     · cases e; exact lt
@@ -343,7 +343,7 @@ theorem bufNew_fresh {fs fs' : FileState} {n : Std.Usize} {f : std.fs.File}
   have hlt : f.handle < fs.nextHandle := Nat.lt_of_not_le fun le => hopen (hH _ le)
   refine ⟨hI, hH, fun c hc => ?_, hP, hHI, fun c h pending e => ?_⟩
   · dsimp only at hc ⊢
-    rw [if_neg (by omega)]; exact hB c (by omega)
+    rw [ite_eq_right (by omega)]; exact hB c (by omega)
   · dsimp only at e
     split at e
     · cases e; exact hlt
@@ -381,10 +381,10 @@ theorem bufSeek_ok_fresh {fs fs' : FileState} {w w' : alloc.io.buffered.bufwrite
   obtain ⟨hI, hH, hB, hP, hHI, hBH⟩ := hm
   refine ⟨hI, fun j hj => ?_, hB, hP, fun j fh' e => ?_, hBH⟩
   · dsimp only at hj ⊢
-    rw [if_neg (by omega)]; exact hH j hj
+    rw [ite_eq_right (by omega)]; exact hH j hj
   · dsimp only at e
     split at e
-    · cases e; show fh.inode < _; exact hHI _ _ hh
+    · cases e; change fh.inode < _; exact hHI _ _ hh
     · exact hHI j fh' e
 
 theorem bufStreamPosition_ok_fresh {fs fs' : FileState} {w w' : alloc.io.buffered.bufwriter.BufWriter std.fs.File}

@@ -67,7 +67,7 @@ theorem mutual_roots_loop {inp : parse.Input} (hnt : NameTablesOK inp.env) (hwf 
   partial_induct parse.Input.mutual_definitions_loop0
   intro loop ih self iter res h hsc hsp hsub inp' hres
   obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨ho, hrest⟩ := slice_next_rest hn
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   cases hsl : sliceRest iter with
@@ -143,8 +143,8 @@ theorem mutual_roots_loop {inp : parse.Input} (hnt : NameTablesOK inp.env) (hwf 
       have hvw : self.views = inp.views := by rw [hself]
       have hntS : NameTablesOK self.env := he ▸ hnt
       have hwfS : TermStoreWF self.t.scope := ht ▸ hwf
-      obtain ⟨⟨sp1, rfl⟩, hc1, hr1, hl1⟩ := uninterp_ok hntS hwfS (fun h' nm m => he ▸ hsp h' nm m) hu1
-      obtain ⟨⟨sp2, rfl⟩, hc2, hr2, hl2⟩ := uninterp_ok (self := { self with string_package := sp1 }) hntS hwfS hc1 hu2
+      obtain ⟨⟨sp1, rfl⟩, hc1, hr1, hl1⟩ := uninterp_ok hntS (fun h' nm m => he ▸ hsp h' nm m) hu1
+      obtain ⟨⟨sp2, rfl⟩, hc2, hr2, hl2⟩ := uninterp_ok (self := { self with string_package := sp1 }) hntS hc1 hu2
       have ht' := validate_flagged_terms (hfl _ hpd) hv
       subst ht'
       obtain ⟨hroots, selfE, hscE, hspE, iter2, hi2, hl2'⟩ := ih _ _ _ h

@@ -12,7 +12,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.snapshot.encode.shared_base_image
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.snapshot.encode.write_hints_extending_loop0_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.snapshot.encode.write_hints_fresh.closure_3.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.synthetic.known.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.synthetic.require
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.term.Terms.level
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.term.Terms.positive
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.term.Universes.Insts.CoreDefaultDefault.default
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.term.Universes.max
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.term.Universes.param_levels_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.term.Universes.rewind
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.term.Universes.succ
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L002_7

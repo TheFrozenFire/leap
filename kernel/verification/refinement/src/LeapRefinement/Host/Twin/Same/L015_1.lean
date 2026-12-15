@@ -15,7 +15,17 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_mutual_member Kernel.nbe.Engine.quote 0
+derive_same_mutual_member Kernel.nbe.Engine.quote 1
+derive_same_mutual_member Kernel.nbe.Engine.quote 2
+derive_same_mutual_member Kernel.nbe.Engine.quote 3
+derive_same_mutual_finish Kernel.nbe.Engine.quote
+derive_same_for LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.nbe.Engine.quote Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop1 Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once Kernel.nbe.Engine.quote_body
+derive_same_for LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.parse.Input.check_dependencies_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.parse.Input.check_dependencies_monotonic_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.parse.Input.check_string_literals
+derive_same_for LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.parse.Input.check_uninterpreted_expr
+derive_same_for LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.term.Terms.subst
+derive_same_for LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.term.Terms.subst_many
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L015_1

@@ -26,7 +26,8 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L044_0 Kernel.declaration.Input.declare_inner
+derive_same_for LeapRefinement.Host.Twin.Bodies.L044_0 Kernel.parse.query.Input.query_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L044_0 Kernel.parse.transaction.Input.checkpoint
+derive_same_for LeapRefinement.Host.Twin.Bodies.L044_0 Kernel.parse.transaction.Input.commit_checkpoint
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L044_0

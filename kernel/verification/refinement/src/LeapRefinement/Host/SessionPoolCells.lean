@@ -3,12 +3,13 @@ module
 public import LeapRefinement.Host.SessionCatch
 public import LeapRefinement.Host.RunCells
 
-/-! Host-cell and channel-provenance invariants for `(B)` at the worker pool (`checkersRun` / `handleWait`):
+/-! ABI-polymorphic host-cell and channel-provenance invariants (`PoolCellTrace`) for `(B)` at the worker pool
+(`checkersRun` / `handleWait`), instantiated on session runs via `Run.toPoolCellTrace`:
 * Generic determinism of `BodyPrefix.to_stepsTo` and `stepsTo_read_unique`.
-* Heap freshness (`Run.heap_fresh`, `Run.heap_next_le`, `Run.channelNew_tx_unique`).
-* Unconditional handle-mutex stability (`Run.noHandleMutexLock`, `Run.handleMutex_intoInner`).
-* Unconditional result-channel and task-channel message provenance (`Run.noResultSenderClone`, `Run.resultChannel_origin`,
-  `Run.taskChannel_origin`), plus `cursorFor_prefix_take`. -/
+* Heap freshness (`PoolCellTrace.heap_fresh`, `PoolCellTrace.heap_next_le`, `PoolCellTrace.channelNew_tx_unique`).
+* Unconditional handle-mutex stability (`Run.noHandleMutexLock`, `PoolCellTrace.handleMutex_intoInner`).
+* Unconditional result-channel and task-channel message provenance (`Run.noResultSenderClone`,
+  `PoolCellTrace.resultChannel_origin`, `PoolCellTrace.taskChannel_origin`), plus `cursorFor_prefix_take`. -/
 
 @[expose] public section
 
@@ -281,7 +282,6 @@ theorem WorkerHeap.scopePop_fresh {p : Nat} {h rest : WorkerHeap p} {lane id}
     obtain ⟨_, -, hs⟩ := Option.bind_eq_some_iff.mp hs
     exact ⟨Heap.replace_fresh (Heap.remove_fresh hf hrem) hs, (Heap.replace_next hs).trans (Heap.remove_next hrem)⟩
 
-set_option maxHeartbeats 4000000 in
 -- Exhaustive case split over `CellEffect` and `SiteEffect` rows.
 theorem cellEffect_heap_fresh {A : ABI} {p : Nat} {pos : Nat} {s t : CellState p} {l : Label A p}
     {preds : List Nat} (hf : s.heap.Fresh) (heff : CellEffect s l pos t preds) :
@@ -405,27 +405,51 @@ theorem RefStep.heap_fresh {A : ABI} {p : Nat} {atom : AtomicExecution p} {pos :
       rw [hnext k']
   · exact cellEffect_heap_fresh hf heff
 
-variable {b : BuildIdentity} {H : Host sessionABI}
+/-- Minimal ABI-polymorphic cell-trace interface for worker-pool mutex and channel provenance proofs,
+instantiated by both `Run b H` (over `sessionABI`) and `ConcurrentRuntimeM6` (over `m6ABI`). -/
+structure PoolCellTrace (A : ABI) where
+  p : Nat
+  atom : AtomicExecution p
+  log : List (Label A p)
+  cells : Nat → CellState p
+  step : ∀ (j : Nat) (hj : j < log.length), RefStep atom j (cells j) log[j] (cells (j + 1))
+  startHeap : HeapAtStart (cells 0).heap
+  startMutexes : (cells 0).stdMutexes = StdMutexState.empty
+  noHandleMutexLock : ∀ {j : Nat} (hj : j < log.length) {act : Activation p}
+    {rep : ReplyAt Generated.signature},
+    log[j] = ⟨act, .returnSite rep⟩ → rep.site ≠ .mutexLock .handle ∧ rep.site ≠ .mutexUnlock .handle
+  noResultSenderClone : ∀ {j : Nat} (hj : j < log.length) {act : Activation p}
+    {rep : ReplyAt Generated.signature},
+    log[j] = ⟨act, .returnSite rep⟩ → rep.site ≠ .senderClone .result
 
-theorem Run.heap_next_mono (hH : WellBehavedHost H) (r : Run b H) :
+theorem PoolCellTrace.mutexNext_mono {A : ABI} (r : PoolCellTrace A) {i j : Nat}
+    (hij : i ≤ j) (hj : j ≤ r.log.length) :
+    (r.cells i).stdMutexes.nextId ≤ (r.cells j).stdMutexes.nextId := by
+  induction j, hij using Nat.le_induction with
+  | base => exact Nat.le_refl _
+  | succ j _ ih =>
+    exact Nat.le_trans (ih (by omega)) (r.step j (by omega)).mutexNext_le
+
+
+theorem PoolCellTrace.heap_next_mono {A : ABI} (r : PoolCellTrace A) :
     ∀ {i j : Nat}, i ≤ j → j ≤ r.log.length →
-      ((r.states i).cells.heap.Fresh → (r.states j).cells.heap.Fresh ∧
-        ∀ k', (r.states i).cells.heap.next k' ≤ (r.states j).cells.heap.next k') := by
+      ((r.cells i).heap.Fresh → (r.cells j).heap.Fresh ∧
+        ∀ k', (r.cells i).heap.next k' ≤ (r.cells j).heap.next k') := by
   intro i j hij hj hf
   induction j, hij using Nat.le_induction with
   | base => exact ⟨hf, fun _ => Nat.le_refl _⟩
   | succ j _ ih =>
     obtain ⟨hfj, hnj⟩ := ih (by omega)
-    obtain ⟨hfj', hnj'⟩ := (hH.refStep (r.step j (by omega)).cells).heap_fresh hfj
+    obtain ⟨hfj', hnj'⟩ := (r.step j (by omega)).heap_fresh hfj
     exact ⟨hfj', fun k' => Nat.le_trans (hnj k') (hnj' k')⟩
 
-theorem Run.heap_fresh (hH : WellBehavedHost H) (r : Run b H) {m : Nat} (hm : m ≤ r.log.length) :
-    (r.states m).cells.heap.Fresh :=
-  (r.heap_next_mono hH (Nat.zero_le m) hm r.start.heap.2.2).1
+theorem PoolCellTrace.heap_fresh {A : ABI} (r : PoolCellTrace A) {m : Nat} (hm : m ≤ r.log.length) :
+    (r.cells m).heap.Fresh :=
+  (r.heap_next_mono (Nat.zero_le m) hm r.startHeap.2.2).1
 
-theorem Run.heap_next_le (hH : WellBehavedHost H) (r : Run b H) {i j : Nat} (hij : i ≤ j) (hj : j ≤ r.log.length)
-    (k : IdKind) : (r.states i).cells.heap.next k ≤ (r.states j).cells.heap.next k :=
-  (r.heap_next_mono hH hij hj (r.heap_fresh hH (Nat.le_trans hij hj))).2 k
+theorem PoolCellTrace.heap_next_le {A : ABI} (r : PoolCellTrace A) {i j : Nat} (hij : i ≤ j) (hj : j ≤ r.log.length)
+    (k : IdKind) : (r.cells i).heap.next k ≤ (r.cells j).heap.next k :=
+  (r.heap_next_mono hij hj (r.heap_fresh (Nat.le_trans hij hj))).2 k
 
 theorem RefStep.channelNew_endpoints {A : ABI} {p : Nat} {atom : AtomicExecution p} {pos : Nat} {s t : CellState p}
     {act : Activation p} {k : MessageKind} {tx rx} {tk : Nat}
@@ -444,36 +468,20 @@ theorem RefStep.channelNew_endpoints {A : ABI} {p : Nat} {atom : AtomicExecution
   · rw [hhe, e3]
 
 /-- Two `.channelNew` returns with the same sender endpoint serial occurred at the same log position. -/
-theorem Run.channelNew_tx_unique (hH : WellBehavedHost H) (r : Run b H) {i j : Nat}
+theorem PoolCellTrace.channelNew_tx_unique {A : ABI} (r : PoolCellTrace A) {i j : Nat}
     (hi : i < r.log.length) (hj : j < r.log.length)
     {act₁ act₂ : Activation r.p} {k₁ k₂ : MessageKind} {tx₁ rx₁ tx₂ rx₂ tk₁ tk₂}
     (h₁ : r.log[i] = ⟨act₁, .returnSite ⟨.channelNew k₁, (), (tx₁, rx₁), tk₁⟩⟩)
     (h₂ : r.log[j] = ⟨act₂, .returnSite ⟨.channelNew k₂, (), (tx₂, rx₂), tk₂⟩⟩)
     (heq : tx₁.endpoint = tx₂.endpoint) : i = j := by
-  have s₁ := hH.refStep (r.step i hi).cells; rw [h₁] at s₁
-  have s₂ := hH.refStep (r.step j hj).cells; rw [h₂] at s₂
+  have s₁ := r.step i hi; rw [h₁] at s₁
+  have s₂ := r.step j hj; rw [h₂] at s₂
   obtain ⟨e₁, -, n₁⟩ := s₁.channelNew_endpoints
   obtain ⟨e₂, -, n₂⟩ := s₂.channelNew_endpoints
   rcases Nat.lt_trichotomy i j with hlt | rfl | hgt
-  · have hm := r.heap_next_le hH (show i + 1 ≤ j by omega) (Nat.le_of_lt hj) .endpoint; omega
+  · have hm := r.heap_next_le (show i + 1 ≤ j by omega) (Nat.le_of_lt hj) .endpoint; omega
   · rfl
-  · have hm := r.heap_next_le hH (show j + 1 ≤ i by omega) (Nat.le_of_lt hi) .endpoint; omega
-
-/-- No `.mutexLock .handle` or `.mutexUnlock .handle` occurs in a session run. -/
-theorem Run.noHandleMutexLock (r : Run b H) {j : Nat} (hj : j < r.log.length)
-    {act : Activation r.p} {rep : ReplyAt Generated.signature}
-    (hl : r.log[j] = ⟨act, .returnSite rep⟩) :
-    rep.site ≠ .mutexLock .handle ∧ rep.site ≠ .mutexUnlock .handle :=
-  have h := r.returnSite_readsWithin sessionEntry_noHandleOrResultClone threadEntry_noHandleOrResultClone
-    siteEntry_noHandleOrResultClone stagedDropEntry_noHandleOrResultClone hj hl
-  ⟨h.1, h.2.1⟩
-
-/-- No `.senderClone .result` occurs in a session run. -/
-theorem Run.noResultSenderClone (r : Run b H) {j : Nat} (hj : j < r.log.length)
-    {act : Activation r.p} {rep : ReplyAt Generated.signature}
-    (hl : r.log[j] = ⟨act, .returnSite rep⟩) : rep.site ≠ .senderClone .result :=
-  (r.returnSite_readsWithin sessionEntry_noHandleOrResultClone threadEntry_noHandleOrResultClone
-    siteEntry_noHandleOrResultClone stagedDropEntry_noHandleOrResultClone hj hl).2.2
+  · have hm := r.heap_next_le (show j + 1 ≤ i by omega) (Nat.le_of_lt hi) .endpoint; omega
 
 /-- Handle mutex stability: while a handle mutex is never locked, every live `.handle` mutex entry has `holder = none`,
 and if `tracked = some (cellId, rx)` (with `cellId < nextId`), entry `cellId` keeps `value = rx`. -/
@@ -489,7 +497,6 @@ theorem StdMutexState.set_handle_other {p : Nat} (s : StdMutexState p) {m : Mute
     (v) (cid : Nat) : (s.set m id v).entries .handle cid = s.entries .handle cid := by
   cases m <;> simp_all [StdMutexState.set]
 
-set_option maxHeartbeats 4000000 in
 -- Exhaustive case split over `CellEffect` and `SiteEffect` rows.
 theorem cellEffect_handleMutex_step {A : ABI} {p : Nat} {pos : Nat} {s t : CellState p} {l : Label A p}
     {preds : List Nat} {tracked : Option (Nat × std.sync.mpsc.Receiver WorkerValue)}
@@ -563,6 +570,13 @@ theorem cellEffect_handleMutex_step {A : ABI} {p : Nat} {pos : Nat} {s t : CellS
         unfold StdMutexState.alloc
         exact ⟨fun c cell₀ h => by rw [StdMutexState.set_handle_other _ (by simp)] at h; exact hhold c cell₀ h,
                fun c rx htr cell₀ h => by rw [StdMutexState.set_handle_other _ (by simp)] at h; exact hval c rx htr cell₀ h⟩
+    case checkersPoolNew =>
+      obtain ⟨-, ht, -⟩ := heff
+      have hm : tm = _ := congrArg CellState.stdMutexes ht
+      rw [HandleMutexInv, hm]
+      unfold StdMutexState.allocPrivateIdle
+      exact ⟨fun c cell₀ h => by rw [StdMutexState.set_handle_other _ (by simp)] at h; exact hhold c cell₀ h,
+             fun c rx htr cell₀ h => by rw [StdMutexState.set_handle_other _ (by simp)] at h; exact hval c rx htr cell₀ h⟩
     case mutexLock m =>
       cases m with
       | handle => exact absurd rfl hnl.1
@@ -629,19 +643,19 @@ theorem cellEffect_handleMutex_step {A : ABI} {p : Nat} {pos : Nat} {s t : CellS
     | (obtain ⟨_, ht, -⟩ := heff; have hm : tm = s.stdMutexes := congrArg CellState.stdMutexes ht; rw [HandleMutexInv, hm]; exact ⟨hhold, hval⟩)
     | (obtain ⟨ht, -⟩ := heff; have hm : tm = s.stdMutexes := congrArg CellState.stdMutexes ht; rw [HandleMutexInv, hm]; exact ⟨hhold, hval⟩)
 
-theorem Run.handleMutex_noHolder (hH : WellBehavedHost H) (r : Run b H) :
-    ∀ m, m ≤ r.log.length → HandleMutexInv (r.states m).cells none := by
+theorem PoolCellTrace.handleMutex_noHolder {A : ABI} (r : PoolCellTrace A) :
+    ∀ m, m ≤ r.log.length → HandleMutexInv (r.cells m) none := by
   intro m
   induction m with
   | zero =>
     intro _
     refine ⟨fun cid cell h => ?_, fun _ _ h => by cases h⟩
-    rw [r.start.stdMutexes] at h
+    rw [r.startMutexes] at h
     cases h
   | succ m ih =>
     intro hm
     have hprev := ih (by omega)
-    have hstep := hH.refStep (r.step m (by omega)).cells
+    have hstep := r.step m (by omega)
     obtain ⟨-, ⟨preds, heff, -⟩, -⟩ := hstep
     split at heff
     · rw [HandleMutexInv, heff.2.2.2.1]; exact hprev
@@ -649,21 +663,21 @@ theorem Run.handleMutex_noHolder (hH : WellBehavedHost H) (r : Run b H) :
         (fun act rep hl => r.noHandleMutexLock (by omega) hl) heff
 
 /-- After `.mutexNew .handle rx` returns `h` at `p_mx`, any live entry at `h.cell` in any later state has `value = rx`. -/
-theorem Run.handleMutex_value (hH : WellBehavedHost H) (r : Run b H)
+theorem PoolCellTrace.handleMutex_value {A : ABI} (r : PoolCellTrace A)
     {p_mx : Nat} (hpmx : p_mx < r.log.length) {act : Activation r.p} {rx : std.sync.mpsc.Receiver WorkerValue}
     {h : Reply (.mutexNew .handle)} {tk : Nat}
     (hl : r.log[p_mx] = ⟨act, .returnSite ⟨.mutexNew .handle, rx, h, tk⟩⟩) :
-    ∀ m, p_mx + 1 ≤ m → m ≤ r.log.length → HandleMutexInv (r.states m).cells (some (h.cell, rx)) := by
-  have hstep0 := hH.refStep (r.step p_mx hpmx).cells
+    ∀ m, p_mx + 1 ≤ m → m ≤ r.log.length → HandleMutexInv (r.cells m) (some (h.cell, rx)) := by
+  have hstep0 := r.step p_mx hpmx
   rw [hl] at hstep0
   obtain ⟨hcell, hnext⟩ := hstep0.mutexNew_handle
-  have hbase : HandleMutexInv (r.states (p_mx + 1)).cells (some (h.cell, rx)) := by
-    refine ⟨(r.handleMutex_noHolder hH (p_mx + 1) (by omega)).1, fun cid rx' htr cell hent => ?_⟩
+  have hbase : HandleMutexInv (r.cells (p_mx + 1)) (some (h.cell, rx)) := by
+    refine ⟨(r.handleMutex_noHolder (p_mx + 1) (by omega)).1, fun cid rx' htr cell hent => ?_⟩
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj htr)
     obtain ⟨-, ⟨preds, heff, -⟩, -⟩ := hstep0
     rw [ite_eq_right (by simp [Label.group, Site.group])] at heff
     obtain ⟨tls, -, -, ht, -⟩ := heff
-    have hm : (r.states (p_mx + 1)).cells.stdMutexes = (r.states p_mx).cells.stdMutexes.alloc .handle rx :=
+    have hm : (r.cells (p_mx + 1)).stdMutexes = (r.cells p_mx).stdMutexes.alloc .handle rx :=
       congrArg CellState.stdMutexes ht
     rw [hm] at hent
     unfold StdMutexState.alloc at hent
@@ -676,9 +690,9 @@ theorem Run.handleMutex_value (hH : WellBehavedHost H) (r : Run b H)
   | base => exact hbase
   | succ m hpm ih =>
     have hprev := ih (by omega)
-    have hstep := hH.refStep (r.step m (by omega)).cells
-    have hcid_lt : h.cell < (r.states m).cells.stdMutexes.nextId := by
-      have mono := r.mutexNext_mono hH hpm (by omega)
+    have hstep := r.step m (by omega)
+    have hcid_lt : h.cell < (r.cells m).stdMutexes.nextId := by
+      have mono := r.mutexNext_mono hpm (by omega)
       omega
     obtain ⟨-, ⟨preds, heff, -⟩, -⟩ := hstep
     split at heff
@@ -688,15 +702,15 @@ theorem Run.handleMutex_value (hH : WellBehavedHost H) (r : Run b H)
         (fun act' rep hl' => r.noHandleMutexLock (by omega) hl') heff
 
 /-- At `.mutexIntoInner h` after `.mutexNew .handle rx` created `h`, the unwrapped receiver is `rx`. -/
-theorem Run.handleMutex_intoInner (hH : WellBehavedHost H) (r : Run b H)
+theorem PoolCellTrace.handleMutex_intoInner {A : ABI} (r : PoolCellTrace A)
     {p_mx p_mi : Nat} (hpmx : p_mx < p_mi) (hpmi : p_mi < r.log.length)
     {act₁ act₂ : Activation r.p} {rx : std.sync.mpsc.Receiver WorkerValue} {h : Reply (.mutexNew .handle)}
     {mxR : Reply .mutexIntoInner} {tk₁ tk₂ : Nat}
     (hl₁ : r.log[p_mx] = ⟨act₁, .returnSite ⟨.mutexNew .handle, rx, h, tk₁⟩⟩)
     (hl₂ : r.log[p_mi] = ⟨act₂, .returnSite ⟨.mutexIntoInner, h, mxR, tk₂⟩⟩) :
     mxR = .Ok rx ∨ mxR = .Err ⟨rx⟩ := by
-  have hinv := r.handleMutex_value hH (by omega) hl₁ p_mi (by omega) (Nat.le_of_lt hpmi)
-  have hstep := hH.refStep (r.step p_mi hpmi).cells
+  have hinv := r.handleMutex_value (by omega) hl₁ p_mi (by omega) (Nat.le_of_lt hpmi)
+  have hstep := r.step p_mi hpmi
   rw [hl₂] at hstep
   obtain ⟨-, ⟨preds, heff, -⟩, -⟩ := hstep
   rw [ite_eq_right (by simp [Label.group, Site.group])] at heff
@@ -944,7 +958,6 @@ theorem WorkerHeap.dropEnd_endpointsBelow {p : Nat} {h rest : WorkerHeap p} {kin
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj hs)
     exact hdo c' upd hrep
 
-set_option maxHeartbeats 4000000 in
 -- Exhaustive case split over `CellEffect` and `SiteEffect` rows.
 theorem cellEffect_endpointsBelow {A : ABI} {p : Nat} {pos : Nat} {s t : CellState p} {l : Label A p}
     {preds : List Nat} (hb : EndpointsBelow s.heap) (heff : CellEffect s l pos t preds) :
@@ -1081,8 +1094,8 @@ theorem cellEffect_endpointsBelow {A : ABI} {p : Nat} {pos : Nat} {s t : CellSta
     | (obtain ⟨_, ht, -⟩ := heff; have hhe : th = s.heap := congrArg CellState.heap ht; rw [hhe]; exact hb)
     | (obtain ⟨ht, -⟩ := heff; have hhe : th = s.heap := congrArg CellState.heap ht; rw [hhe]; exact hb)
 
-theorem Run.endpointsBelow (hH : WellBehavedHost H) (r : Run b H) :
-    ∀ m, m ≤ r.log.length → EndpointsBelow (r.states m).cells.heap := by
+theorem PoolCellTrace.endpointsBelow {A : ABI} (r : PoolCellTrace A) :
+    ∀ m, m ≤ r.log.length → EndpointsBelow (r.cells m).heap := by
   intro m
   induction m with
   | zero =>
@@ -1090,18 +1103,18 @@ theorem Run.endpointsBelow (hH : WellBehavedHost H) (r : Run b H) :
     classical
     unfold Heap.read at hr
     dsimp only [WorkerHeap.endpoint] at hr
-    rw [r.start.heap.1 .endpoint e (by simp)] at hr
+    rw [r.startHeap.1 .endpoint e (by simp)] at hr
     cases hr
   | succ m ih =>
     intro hm
     have hprev := ih (by omega)
-    obtain ⟨-, ⟨preds, heff, -⟩, -⟩ := hH.refStep (r.step m (by omega)).cells
+    obtain ⟨-, ⟨preds, heff, -⟩, -⟩ := r.step m (by omega)
     split at heff
     · obtain ⟨-, -, -, -, -, -, hent, -, hnext⟩ := heff
       intro kind role e ch hr
       have heq := hent .endpoint e (by simp [LimitEntry])
       rw [Heap.read_of_entry_eq heq] at hr
-      have hn : (r.states (m + 1)).cells.heap.next .channel = (r.states m).cells.heap.next .channel := by
+      have hn : (r.cells (m + 1)).heap.next .channel = (r.cells m).heap.next .channel := by
         cases hobs : r.log[m].observation with
         | pushScope _ _ _ _ => rw [hobs] at hnext; exact hnext.2.2 .channel (by simp)
         | _ => rw [hobs] at hnext; exact hnext .channel
@@ -1110,14 +1123,89 @@ theorem Run.endpointsBelow (hH : WellBehavedHost H) (r : Run b H) :
     · exact cellEffect_endpointsBelow hprev heff
 
 /-- Every channel queue entry originates from a prior `.send` on that channel. -/
-theorem Run.channel_queue_origin (hH : WellBehavedHost H) (r : Run b H) :
+private theorem siteEffect_classify {p : Nat} {owner : Activation p} {tls : ThreadLocal p} {pos : Nat}
+    {s t : CellState p} {r : ReplyAt Generated.signature} {preds : List Nat}
+    (heff : SiteEffect owner tls pos s r t preds) :
+    (∃ k, r.site = .channelNew k) ∨ (∃ k, r.site = .send k) ∨ (∃ k, r.site = .recv k) ∨
+    (∃ k, r.site = .senderClone k) ∨ (r.site = .spawn) ∨ (t.heap = s.heap) := by
+  obtain ⟨site, arg, val, tk⟩ := r
+  cases site with
+  | channelNew k => exact .inl ⟨k, rfl⟩
+  | send k => exact .inr (.inl ⟨k, rfl⟩)
+  | recv k => exact .inr (.inr (.inl ⟨k, rfl⟩))
+  | senderClone k => exact .inr (.inr (.inr (.inl ⟨k, rfl⟩)))
+  | spawn => exact .inr (.inr (.inr (.inr (.inl rfl))))
+  | localKeyGet | atomicBoolLoad | exclusive _ | vecCapacity _ | hintTailCapacity | cacheCapacity
+  | onceLockNew _ _ | onceLockGetOrInit _ _ =>
+    exact .inr (.inr (.inr (.inr (.inr (by rw [heff.2.1])))))
+  | atomicUpdate | mappedAligned | storeSize | decodedBytes _
+  | arcStrongCount _ | arcPtrEqImage
+  | catchWorker_parse_worker_entry_0 | catchWorker_parse_worker_entry_1
+  | catchWorker_parse_Input_recheck_0 =>
+    exact .inr (.inr (.inr (.inr (.inr (by rw [heff.1])))))
+  | onceLockGetMut _ | onceLockGetMutBack _ | onceLockTake _ =>
+    exact .inr (.inr (.inr (.inr (.inr (by rw [heff.2.2.1])))))
+  | mutexNew m =>
+    cases m <;> exact .inr (.inr (.inr (.inr (.inr (by rw [heff.2.1])))))
+  | checkersPoolNew =>
+    exact .inr (.inr (.inr (.inr (.inr (by rw [heff.2.1])))))
+  | mutexLock _ =>
+    obtain ⟨_, _, _, _, -, -, -, ht, -⟩ := heff
+    exact .inr (.inr (.inr (.inr (.inr (by rw [ht])))))
+  | mutexUnlock _ =>
+    obtain ⟨_, _, -, -, ht, -⟩ := heff
+    exact .inr (.inr (.inr (.inr (.inr (by rw [ht])))))
+  | mutexIntoInner =>
+    obtain ⟨_, -, -, -, ht, -⟩ := heff
+    exact .inr (.inr (.inr (.inr (.inr (by rw [ht])))))
+  | processId | fileOpen | fileSyncAll | fsRename | removeFile
+  | bufNew | bufWriteAll | bufFlush | bufSeek | bufStreamPosition | bufIntoInner =>
+    obtain ⟨_, -, ht, -⟩ := heff
+    exact .inr (.inr (.inr (.inr (.inr (by rw [ht])))))
+
+private theorem cellEffect_classify {A : ABI} {p pos : Nat} {s t : CellState p}
+    {l : Label A p} {preds : List Nat} (heff : CellEffect s l pos t preds) :
+    (∃ op ans, l.observation = .worker op ans) ∨
+    (∃ h d f g, l.observation = .pushScope h d f g) ∨
+    (∃ g, l.observation = .popScope g) ∨
+    (∃ id b, l.observation = .flagWrite id b) ∨
+    (∃ r, l.observation = .returnSite r) ∨
+    (t.heap = s.heap) := by
+  obtain ⟨act, obs⟩ := l
+  cases obs with
+  | envFile _ => obtain ⟨_, -, ht, -⟩ := heff; exact .inr (.inr (.inr (.inr (.inr (by rw [ht])))))
+  | worker op ans => exact .inl ⟨op, ans, rfl⟩
+  | pushScope h d f g => exact .inr (.inl ⟨h, d, f, g, rfl⟩)
+  | popScope g => exact .inr (.inr (.inl ⟨g, rfl⟩))
+  | flagWrite id b => exact .inr (.inr (.inr (.inl ⟨id, b, rfl⟩)))
+  | returnSite r => exact .inr (.inr (.inr (.inr (.inl ⟨r, rfl⟩))))
+  | poll fl _ _ =>
+    obtain ⟨_, -, heff⟩ := heff
+    cases fl with
+    | allocated _ => exact .inr (.inr (.inr (.inr (.inr (by rw [heff.2.1])))))
+    | never => exact .inr (.inr (.inr (.inr (.inr (by rw [heff.1])))))
+  | dropPublic _ | enterABI _ _ | leaveABI _ _ _ _ | beginSite _ _ _ | draw _ _ _ | leaveThread _
+  | beginStagedDrop _ _ | endStagedDrop _ _ | leaveUnwoundSite _ _ _ | leaveUnwoundABI _ _ | leaveUnwoundThread _ =>
+    obtain ⟨_, -, ht, -⟩ := heff
+    exact .inr (.inr (.inr (.inr (.inr (by rw [ht])))))
+  | enterThread _ | onceLockInit _ _ _ _ _ =>
+    obtain ⟨_, -, -, ht, -⟩ := heff
+    exact .inr (.inr (.inr (.inr (.inr (by rw [ht])))))
+  | dropBuffer _ _ =>
+    obtain ⟨_, -, _, -, -, ht, -⟩ := heff
+    exact .inr (.inr (.inr (.inr (.inr (by rw [ht])))))
+  | unwindMutex _ _ _ =>
+    obtain ⟨_, -, _, _, -, -, ht, -⟩ := heff
+    exact .inr (.inr (.inr (.inr (.inr (by rw [ht])))))
+
+theorem PoolCellTrace.channel_queue_origin {A : ABI} (r : PoolCellTrace A) :
     ∀ m (hm : m ≤ r.log.length),
       ∀ (kind : MessageKind) (ch : ResourceId r.p .channel) (c : Channel r.p kind.Msg),
-        (r.states m).cells.heap.read (WorkerHeap.fifo kind ch) = some c →
+        (r.cells m).heap.read (WorkerHeap.fifo kind ch) = some c →
         ∀ sent ∈ c.queue,
           ∃ (hp : sent.position < m) (act : Activation r.p) (tx : std.sync.mpsc.Sender kind.Msg) (tk : Nat),
             r.log[sent.position]'(by omega) = ⟨act, .returnSite ⟨.send kind, (tx, sent.value), .Ok (), tk⟩⟩ ∧
-            (r.states sent.position).cells.heap.read (WorkerHeap.endpoint kind .sender ⟨tx.endpoint⟩) = some ch := by
+            (r.cells sent.position).heap.read (WorkerHeap.endpoint kind .sender ⟨tx.endpoint⟩) = some ch := by
   intro m
   induction m with
   | zero =>
@@ -1125,13 +1213,13 @@ theorem Run.channel_queue_origin (hH : WellBehavedHost H) (r : Run b H) :
     classical
     unfold Heap.read at hr
     dsimp only [WorkerHeap.fifo] at hr
-    rw [r.start.heap.1 .channel ch (by simp)] at hr
+    rw [r.startHeap.1 .channel ch (by simp)] at hr
     cases hr
   | succ m ih =>
     intro hm
     have hprev := ih (by omega)
     have hml : m < r.log.length := by omega
-    have hstep := hH.refStep (r.step m hml).cells
+    have hstep := r.step m hml
     obtain ⟨-, ⟨preds, heff, -⟩, -⟩ := hstep
     split at heff
     · obtain ⟨-, -, -, -, -, -, hent, -, -⟩ := heff
@@ -1141,34 +1229,29 @@ theorem Run.channel_queue_origin (hH : WellBehavedHost H) (r : Run b H) :
       exact ⟨Nat.lt_succ_of_lt hp, act, tx, tk, hl, hend⟩
     · -- Case split on `r.log[m]`
       have liftPrev : ∀ (kind : MessageKind) (ch : ResourceId r.p .channel) (c : Channel r.p kind.Msg),
-          (r.states m).cells.heap.read (WorkerHeap.fifo kind ch) = some c →
+          (r.cells m).heap.read (WorkerHeap.fifo kind ch) = some c →
           ∀ sent ∈ c.queue,
             ∃ (hp : sent.position < m + 1) (act : Activation r.p) (tx : std.sync.mpsc.Sender kind.Msg) (tk : Nat),
               r.log[sent.position]'(by omega) = ⟨act, .returnSite ⟨.send kind, (tx, sent.value), .Ok (), tk⟩⟩ ∧
-              (r.states sent.position).cells.heap.read (WorkerHeap.endpoint kind .sender ⟨tx.endpoint⟩) = some ch := by
+              (r.cells sent.position).heap.read (WorkerHeap.endpoint kind .sender ⟨tx.endpoint⟩) = some ch := by
         intro kind ch c hr sent hmem
         obtain ⟨hp, act, tx, tk, hl, hend⟩ := hprev kind ch c hr sent hmem
         exact ⟨Nat.lt_succ_of_lt hp, act, tx, tk, hl, hend⟩
-      have hsame_heap : (r.states (m + 1)).cells.heap = (r.states m).cells.heap →
+      have hsame_heap : (r.cells (m + 1)).heap = (r.cells m).heap →
           ∀ (kind : MessageKind) (ch : ResourceId r.p .channel) (c : Channel r.p kind.Msg),
-            (r.states (m + 1)).cells.heap.read (WorkerHeap.fifo kind ch) = some c →
+            (r.cells (m + 1)).heap.read (WorkerHeap.fifo kind ch) = some c →
             ∀ sent ∈ c.queue,
               ∃ (hp : sent.position < m + 1) (act : Activation r.p) (tx : std.sync.mpsc.Sender kind.Msg) (tk : Nat),
                 r.log[sent.position]'(by omega) = ⟨act, .returnSite ⟨.send kind, (tx, sent.value), .Ok (), tk⟩⟩ ∧
-                (r.states sent.position).cells.heap.read (WorkerHeap.endpoint kind .sender ⟨tx.endpoint⟩) = some ch := by
+                (r.cells sent.position).heap.read (WorkerHeap.endpoint kind .sender ⟨tx.endpoint⟩) = some ch := by
         intro hhe kind ch c hr; rw [hhe] at hr; exact liftPrev kind ch c hr
-      have hlen_take : (r.log.take m).length = m := by simp; omega
-      rw [hlen_take] at heff
       generalize hlm : r.log[m] = l at heff
       obtain ⟨act, obs⟩ := l
-      cases obs
-      case envFile e =>
-        obtain ⟨_, -, ht, -⟩ := heff
-        exact hsame_heap (by rw [ht])
-      all_goals unfold CellEffect at heff; simp only at heff; obtain ⟨tls, -, heff⟩ := heff
-      case worker op ans =>
+      rcases cellEffect_classify heff with
+        ⟨op, ans, rfl⟩ | ⟨hb', d, fl, gid, rfl⟩ | ⟨gid, rfl⟩ | ⟨id, bit, rfl⟩ | ⟨rep, rfl⟩ | hhe
+      · obtain ⟨tls, -, heff⟩ := heff
         obtain ⟨eff, hst, -, ht, -⟩ := heff
-        have hhe : (r.states (m + 1)).cells.heap = eff.heap := congrArg CellState.heap ht
+        have hhe : (r.cells (m + 1)).heap = eff.heap := congrArg CellState.heap ht
         cases op with
         | dropEnd kind' role id =>
           unfold WorkerOp.step at hst
@@ -1179,7 +1262,7 @@ theorem Run.channel_queue_origin (hH : WellBehavedHost H) (r : Run b H) :
           unfold WorkerHeap.dropEnd at hdrop
           obtain ⟨⟨ch₀, h₀⟩, hrem, hdrop⟩ := Option.bind_eq_some_iff.mp hdrop
           obtain ⟨c₀, hc₀, hdrop⟩ := Option.bind_eq_some_iff.mp hdrop
-          have hc₀' : (r.states m).cells.heap.read (WorkerHeap.fifo kind' ch₀) = some c₀ := by
+          have hc₀' : (r.cells m).heap.read (WorkerHeap.fifo kind' ch₀) = some c₀ := by
             rwa [Heap.read_remove_away hrem _ (.inl (by simp [WorkerHeap.fifo, WorkerHeap.endpoint]))] at hc₀
           have checkRep : ∀ (c' : Channel r.p kind'.Msg) (upd : WorkerHeap r.p),
               h₀.replace (WorkerHeap.fifo kind' ch₀) c' = some upd →
@@ -1187,7 +1270,7 @@ theorem Run.channel_queue_origin (hH : WellBehavedHost H) (r : Run b H) :
               upd.read (WorkerHeap.fifo kind ch) = some c →
               ∃ (hp : sent.position < m + 1) (act : Activation r.p) (tx : std.sync.mpsc.Sender kind.Msg) (tk : Nat),
                 r.log[sent.position]'(by omega) = ⟨act, .returnSite ⟨.send kind, (tx, sent.value), .Ok (), tk⟩⟩ ∧
-                (r.states sent.position).cells.heap.read (WorkerHeap.endpoint kind .sender ⟨tx.endpoint⟩) = some ch := by
+                (r.cells sent.position).heap.read (WorkerHeap.endpoint kind .sender ⟨tx.endpoint⟩) = some ch := by
             intro c' upd hrep hsub hr'
             by_cases hch : ch₀.serial = ch.serial
             · by_cases hk : kind' = kind
@@ -1223,9 +1306,9 @@ theorem Run.channel_queue_origin (hH : WellBehavedHost H) (r : Run b H) :
             obtain ⟨_, -, hdr⟩ := Option.bind_eq_some_iff.mp hdr
             obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj hdr)
             exact checkRep _ upd hrep (fun _ h => by cases h) hr
-      case pushScope hb' d fl gid =>
+      · obtain ⟨tls, -, heff⟩ := heff
         obtain ⟨id, upd, hsp, -, ht, -⟩ := heff
-        have hhe : (r.states (m + 1)).cells.heap = upd := congrArg CellState.heap ht
+        have hhe : (r.cells (m + 1)).heap = upd := congrArg CellState.heap ht
         unfold WorkerHeap.scopePush at hsp
         obtain ⟨_, -, hsp⟩ := Option.bind_eq_some_iff.mp hsp
         obtain ⟨_, -, hsp⟩ := Option.bind_eq_some_iff.mp hsp
@@ -1235,9 +1318,9 @@ theorem Run.channel_queue_origin (hH : WellBehavedHost H) (r : Run b H) :
         rw [hhe, Heap.read_after_replace_away hrep _ (.inl (by simp [WorkerHeap.fifo])),
             Heap.read_mk_setEntry_away (by left; simp [WorkerHeap.fifo])] at hr
         exact liftPrev kind ch c hr
-      case popScope gid =>
+      · obtain ⟨tls, -, heff⟩ := heff
         obtain ⟨upd, hsp, ht, -⟩ := heff
-        have hhe : (r.states (m + 1)).cells.heap = upd := congrArg CellState.heap ht
+        have hhe : (r.cells (m + 1)).heap = upd := congrArg CellState.heap ht
         unfold WorkerHeap.scopePop at hsp
         obtain ⟨tls', -, hsp⟩ := Option.bind_eq_some_iff.mp hsp
         cases hgs : tls'.guards with
@@ -1251,23 +1334,17 @@ theorem Run.channel_queue_origin (hH : WellBehavedHost H) (r : Run b H) :
           rw [hhe, Heap.read_after_replace_away hsp _ (.inl (by simp [WorkerHeap.fifo])),
               Heap.read_remove_away hrem _ (.inl (by simp [WorkerHeap.fifo]))] at hr
           exact liftPrev kind ch c hr
-      case flagWrite id bit =>
+      · obtain ⟨tls, -, heff⟩ := heff
         obtain ⟨upd, hrep, ht, -⟩ := heff
-        have hhe : (r.states (m + 1)).cells.heap = upd := congrArg CellState.heap ht
+        have hhe : (r.cells (m + 1)).heap = upd := congrArg CellState.heap ht
         intro kind ch c hr
         rw [hhe, Heap.read_after_replace_away hrep _ (.inl (by simp [WorkerHeap.fifo]))] at hr
         exact liftPrev kind ch c hr
-      case poll fl src bit =>
-        cases fl with
-        | allocated id => obtain ⟨-, ht, -⟩ := heff; exact hsame_heap (by rw [ht])
-        | never => obtain ⟨ht, -⟩ := heff; exact hsame_heap (by rw [ht])
-      case returnSite rep =>
-        obtain ⟨site, arg, val, tk⟩ := rep
-        unfold SiteEffect at heff
-        cases site
-        case channelNew kind' =>
+      · obtain ⟨tls, -, heff⟩ := heff
+        rcases siteEffect_classify heff with ⟨kind', hs⟩ | ⟨kind', hs⟩ | ⟨kind', hs⟩ | ⟨kind', hs⟩ | hs | hhe
+        · obtain ⟨site, arg, val, tk⟩ := rep; cases hs
           obtain ⟨-, ht, -⟩ := heff
-          have hhe : (r.states (m + 1)).cells.heap = ((r.states m).cells.heap.createChannel kind').2.2.2 :=
+          have hhe : (r.cells (m + 1)).heap = ((r.cells m).heap.createChannel kind').2.2.2 :=
             congrArg CellState.heap ht
           intro kind ch c hr sent hmem
           rw [hhe, WorkerHeap.createChannel_read_fifo] at hr
@@ -1278,10 +1355,10 @@ theorem Run.channel_queue_origin (hH : WellBehavedHost H) (r : Run b H) :
               cases hmem
             · cases hr
           · exact liftPrev kind ch c hr sent hmem
-        case send kind' =>
+        · obtain ⟨site, arg, val, tk⟩ := rep; cases hs
           obtain ⟨tx, v⟩ := arg
           obtain ⟨out, h', hsend, hmatch, ht, -⟩ := heff
-          have hhe : (r.states (m + 1)).cells.heap = h' := congrArg CellState.heap ht
+          have hhe : (r.cells (m + 1)).heap = h' := congrArg CellState.heap ht
           unfold WorkerHeap.send at hsend
           obtain ⟨ch₀, hch₀, hsend⟩ := Option.bind_eq_some_iff.mp hsend
           obtain ⟨c₀, hc₀, hsend⟩ := Option.bind_eq_some_iff.mp hsend
@@ -1315,9 +1392,9 @@ theorem Run.channel_queue_origin (hH : WellBehavedHost H) (r : Run b H) :
               cases hr
           · rw [Heap.read_after_replace_away hrep (WorkerHeap.fifo kind ch) (.inr hch)] at hr
             exact liftPrev kind ch c hr sent hmem
-        case recv kind' =>
+        · obtain ⟨site, arg, val, tk⟩ := rep; cases hs
           obtain ⟨got, h', hrecv, -, ht⟩ := heff
-          have hhe : (r.states (m + 1)).cells.heap = h' := congrArg CellState.heap ht
+          have hhe : (r.cells (m + 1)).heap = h' := congrArg CellState.heap ht
           unfold WorkerHeap.receive at hrecv
           obtain ⟨ch₀, -, hrecv⟩ := Option.bind_eq_some_iff.mp hrecv
           obtain ⟨c₀, hc₀, hrecv⟩ := Option.bind_eq_some_iff.mp hrecv
@@ -1346,9 +1423,9 @@ theorem Run.channel_queue_origin (hH : WellBehavedHost H) (r : Run b H) :
               cases hr
           · rw [Heap.read_after_replace_away hrep (WorkerHeap.fifo kind ch) (.inr hch)] at hr
             exact liftPrev kind ch c hr sent hmem
-        case senderClone kind' =>
+        · obtain ⟨site, arg, val, tk⟩ := rep; cases hs
           obtain ⟨fr, h', hcl, -, ht, -⟩ := heff
-          have hhe : (r.states (m + 1)).cells.heap = h' := congrArg CellState.heap ht
+          have hhe : (r.cells (m + 1)).heap = h' := congrArg CellState.heap ht
           unfold WorkerHeap.cloneSender at hcl
           obtain ⟨ch₀, -, hcl⟩ := Option.bind_eq_some_iff.mp hcl
           obtain ⟨c₀, hc₀, hcl⟩ := Option.bind_eq_some_iff.mp hcl
@@ -1373,11 +1450,11 @@ theorem Run.channel_queue_origin (hH : WellBehavedHost H) (r : Run b H) :
           · rw [Heap.read_after_replace_away hrep (WorkerHeap.fifo kind ch) (.inr hch),
                 Heap.read_mk_setEntry_away (by left; simp [WorkerHeap.fifo])] at hr
             exact liftPrev kind ch c hr sent hmem
-        case spawn =>
+        · obtain ⟨site, arg, val, tk⟩ := rep; cases hs
           cases val with
           | Ok handle =>
             obtain ⟨-, ht, -⟩ := heff
-            have hhe : (r.states (m + 1)).cells.heap = (r.states m).cells.heap.createLane.2 :=
+            have hhe : (r.cells (m + 1)).heap = (r.cells m).heap.createLane.2 :=
               congrArg CellState.heap ht
             intro kind ch c hr
             rw [hhe] at hr
@@ -1385,22 +1462,8 @@ theorem Run.channel_queue_origin (hH : WellBehavedHost H) (r : Run b H) :
             erw [Heap.read_allocate_away (by left; simp [WorkerHeap.fifo])] at hr
             exact liftPrev kind ch c hr
           | Err _ => obtain ⟨ht, -⟩ := heff; exact hsame_heap (by rw [ht])
-        case mutexLock m' => obtain ⟨_, _, _, _, -, -, -, ht, -⟩ := heff; exact hsame_heap (by rw [ht])
-        case mutexUnlock m' => obtain ⟨_, _, -, -, ht, -⟩ := heff; exact hsame_heap (by rw [ht])
-        case mutexIntoInner => obtain ⟨_, -, -, -, ht, -⟩ := heff; exact hsame_heap (by rw [ht])
-        all_goals
-          try (rename_i m'; cases m')
-          all_goals
-            first
-            | (obtain ⟨_, _, ht, -⟩ := heff; exact hsame_heap (by rw [ht]))
-            | (obtain ⟨_, ht, -⟩ := heff; exact hsame_heap (by rw [ht]))
-            | (obtain ⟨ht, -⟩ := heff; exact hsame_heap (by rw [ht]))
-      all_goals
-        first
-        | (obtain ⟨_, _, _, _, ht, -⟩ := heff; exact hsame_heap (by rw [ht]))
-        | (obtain ⟨_, _, _, ht, -⟩ := heff; exact hsame_heap (by rw [ht]))
-        | (obtain ⟨_, ht, -⟩ := heff; exact hsame_heap (by rw [ht]))
-        | (obtain ⟨ht, -⟩ := heff; exact hsame_heap (by rw [ht]))
+        · exact hsame_heap hhe
+      · exact hsame_heap hhe
 
 /-- After `.channelNew .result` creates `(tx, rx)` with channel `ch` at `p_ch`, if no `.senderClone .result` occurs,
 then at every later state `m`: (1) `tx` is the only `.result` sender endpoint pointing to `ch`, and (2) `rx` still
@@ -1409,24 +1472,24 @@ def ResultChannelInv {p : Nat} (h : WorkerHeap p) (ch : ResourceId p .channel) (
   (∀ e : ResourceId p .endpoint, h.read (WorkerHeap.endpoint .result .sender e) = some ch → e.serial = tx) ∧
   (∀ ch' : ResourceId p .channel, h.read (WorkerHeap.endpoint .result .receiver ⟨rx⟩) = some ch' → ch' = ch)
 
-theorem Run.resultChannel_inv (hH : WellBehavedHost H) (r : Run b H)
+theorem PoolCellTrace.resultChannel_inv {A : ABI} (r : PoolCellTrace A)
     {p_ch : Nat} (hpch : p_ch < r.log.length) {act : Activation r.p} {tx rx tk}
     (hl : r.log[p_ch] = ⟨act, .returnSite ⟨.channelNew .result, (), (tx, rx), tk⟩⟩) :
     ∀ m, p_ch + 1 ≤ m → m ≤ r.log.length →
-      ResultChannelInv (r.states m).cells.heap ⟨(r.states p_ch).cells.heap.next .channel⟩ tx.endpoint rx.endpoint := by
-  set ch : ResourceId r.p .channel := ⟨(r.states p_ch).cells.heap.next .channel⟩
-  have hstep0 := hH.refStep (r.step p_ch hpch).cells
+      ResultChannelInv (r.cells m).heap ⟨(r.cells p_ch).heap.next .channel⟩ tx.endpoint rx.endpoint := by
+  set ch : ResourceId r.p .channel := ⟨(r.cells p_ch).heap.next .channel⟩
+  have hstep0 := r.step p_ch hpch
   rw [hl] at hstep0
   obtain ⟨htx, hrx, hnext_ep⟩ := hstep0.channelNew_endpoints
-  have hbelow0 := r.endpointsBelow hH p_ch (Nat.le_of_lt hpch)
-  have hhe0 : (r.states (p_ch + 1)).cells.heap = ((r.states p_ch).cells.heap.createChannel .result).2.2.2 := by
+  have hbelow0 := r.endpointsBelow p_ch (Nat.le_of_lt hpch)
+  have hhe0 : (r.cells (p_ch + 1)).heap = ((r.cells p_ch).heap.createChannel .result).2.2.2 := by
     obtain ⟨-, ⟨preds, heff, -⟩, -⟩ := hstep0
     rw [ite_eq_right (by simp [Label.group, Site.group])] at heff
     obtain ⟨tls, -, -, ht, -⟩ := heff
     exact congrArg CellState.heap ht
-  have hch_next0 : (r.states (p_ch + 1)).cells.heap.next .channel = ch.serial + 1 := by
+  have hch_next0 : (r.cells (p_ch + 1)).heap.next .channel = ch.serial + 1 := by
     rw [hhe0]; unfold WorkerHeap.createChannel Heap.allocate; simp [ch]
-  have hbase : ResultChannelInv (r.states (p_ch + 1)).cells.heap ch tx.endpoint rx.endpoint := by
+  have hbase : ResultChannelInv (r.cells (p_ch + 1)).heap ch tx.endpoint rx.endpoint := by
     refine ⟨fun e hr => ?_, fun ch' hr => ?_⟩
     · rw [hhe0, WorkerHeap.createChannel_read_endpoint] at hr
       split at hr
@@ -1434,7 +1497,7 @@ theorem Run.resultChannel_inv (hH : WellBehavedHost H) (r : Run b H)
       · split at hr
         · rename_i h0; omega
         · have hb := hbelow0 .result .sender e ch hr
-          change (r.states p_ch).cells.heap.next .channel < (r.states p_ch).cells.heap.next .channel at hb
+          change (r.cells p_ch).heap.next .channel < (r.cells p_ch).heap.next .channel at hb
           omega
     · rw [hhe0, WorkerHeap.createChannel_read_endpoint] at hr
       simp only [hrx, ite_true, and_self] at hr
@@ -1445,36 +1508,35 @@ theorem Run.resultChannel_inv (hH : WellBehavedHost H) (r : Run b H)
   | succ m hpm ih =>
     have hprev := ih (by omega)
     have hml : m < r.log.length := by omega
-    have hch_lt : ch.serial < (r.states m).cells.heap.next .channel := by
-      have mono := r.heap_next_le hH hpm (Nat.le_of_lt hml) .channel; omega
-    have hrx_lt : rx.endpoint < (r.states m).cells.heap.next .endpoint := by
-      have mono := r.heap_next_le hH hpm (Nat.le_of_lt hml) .endpoint; omega
-    have hstep := hH.refStep (r.step m hml).cells
+    have hch_lt : ch.serial < (r.cells m).heap.next .channel := by
+      have mono := r.heap_next_le hpm (Nat.le_of_lt hml) .channel; omega
+    have hrx_lt : rx.endpoint < (r.cells m).heap.next .endpoint := by
+      have mono := r.heap_next_le hpm (Nat.le_of_lt hml) .endpoint; omega
+    have hstep := r.step m hml
     obtain ⟨-, ⟨preds, heff, -⟩, -⟩ := hstep
     split at heff
     · obtain ⟨-, -, -, -, -, -, hent, -, -⟩ := heff
       refine ⟨fun e hr => hprev.1 e ?_, fun ch' hr => hprev.2 ch' ?_⟩
       · rwa [Heap.read_of_entry_eq (hent .endpoint e (by simp [LimitEntry]))] at hr
       · rwa [Heap.read_of_entry_eq (hent .endpoint ⟨rx.endpoint⟩ (by simp [LimitEntry]))] at hr
-    · have hsame : (r.states (m + 1)).cells.heap = (r.states m).cells.heap →
-          ResultChannelInv (r.states (m + 1)).cells.heap ch tx.endpoint rx.endpoint := by
+    · have hsame : (r.cells (m + 1)).heap = (r.cells m).heap →
+          ResultChannelInv (r.cells (m + 1)).heap ch tx.endpoint rx.endpoint := by
         intro hhe; rw [hhe]; exact hprev
       have hrep_non_ep : ∀ {key : CellKey r.p (workerCells r.p)} {v} {upd : WorkerHeap r.p},
-          (r.states (m + 1)).cells.heap = upd → key.kind ≠ .endpoint →
-          (r.states m).cells.heap.replace key v = some upd →
-          ResultChannelInv (r.states (m + 1)).cells.heap ch tx.endpoint rx.endpoint := by
+          (r.cells (m + 1)).heap = upd → key.kind ≠ .endpoint →
+          (r.cells m).heap.replace key v = some upd →
+          ResultChannelInv (r.cells (m + 1)).heap ch tx.endpoint rx.endpoint := by
         intro key v upd hhe hk hrep
         rw [hhe]
         refine ⟨fun e hr => hprev.1 e ?_, fun ch' hr => hprev.2 ch' ?_⟩ <;>
           rwa [Heap.read_after_replace_away hrep _ (.inl hk)] at hr
       generalize hlm : r.log[m] = l at heff
       obtain ⟨act', obs⟩ := l
-      cases obs
-      case envFile e => obtain ⟨_, -, ht, -⟩ := heff; exact hsame (by rw [ht])
-      all_goals unfold CellEffect at heff; simp only at heff; obtain ⟨tls, -, heff⟩ := heff
-      case worker op ans =>
+      rcases cellEffect_classify heff with
+        ⟨op, ans, rfl⟩ | ⟨hb', d, fl, gid, rfl⟩ | ⟨gid, rfl⟩ | ⟨id, bit, rfl⟩ | ⟨rep, rfl⟩ | hhe
+      · obtain ⟨tls, -, heff⟩ := heff
         obtain ⟨eff, hst, -, ht, -⟩ := heff
-        have hhe : (r.states (m + 1)).cells.heap = eff.heap := congrArg CellState.heap ht
+        have hhe : (r.cells (m + 1)).heap = eff.heap := congrArg CellState.heap ht
         cases op with
         | dropEnd kind' role id =>
           unfold WorkerOp.step at hst
@@ -1512,9 +1574,9 @@ theorem Run.resultChannel_inv (hH : WellBehavedHost H) (r : Run b H)
             obtain ⟨upd, hrep, hdrop⟩ := Option.bind_eq_some_iff.mp hdrop
             obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj hdrop)
             exact hdo c' upd hrep
-      case pushScope hb' d fl gid =>
+      · obtain ⟨tls, -, heff⟩ := heff
         obtain ⟨id, upd, hsp, -, ht, -⟩ := heff
-        have hhe : (r.states (m + 1)).cells.heap = upd := congrArg CellState.heap ht
+        have hhe : (r.cells (m + 1)).heap = upd := congrArg CellState.heap ht
         unfold WorkerHeap.scopePush at hsp
         obtain ⟨_, -, hsp⟩ := Option.bind_eq_some_iff.mp hsp
         obtain ⟨_, -, hsp⟩ := Option.bind_eq_some_iff.mp hsp
@@ -1524,9 +1586,9 @@ theorem Run.resultChannel_inv (hH : WellBehavedHost H) (r : Run b H)
         refine ⟨fun e hr => hprev.1 e ?_, fun ch' hr => hprev.2 ch' ?_⟩ <;>
           rwa [Heap.read_after_replace_away hrep _ (.inl (by simp [WorkerHeap.endpoint])),
                Heap.read_mk_setEntry_away (by left; simp [WorkerHeap.endpoint])] at hr
-      case popScope gid =>
+      · obtain ⟨tls, -, heff⟩ := heff
         obtain ⟨upd, hsp, ht, -⟩ := heff
-        have hhe : (r.states (m + 1)).cells.heap = upd := congrArg CellState.heap ht
+        have hhe : (r.cells (m + 1)).heap = upd := congrArg CellState.heap ht
         unfold WorkerHeap.scopePop at hsp
         obtain ⟨tls', -, hsp⟩ := Option.bind_eq_some_iff.mp hsp
         cases hgs : tls'.guards with
@@ -1540,21 +1602,15 @@ theorem Run.resultChannel_inv (hH : WellBehavedHost H) (r : Run b H)
           refine ⟨fun e hr => hprev.1 e ?_, fun ch' hr => hprev.2 ch' ?_⟩ <;>
             rwa [Heap.read_after_replace_away hsp _ (.inl (by simp [WorkerHeap.endpoint])),
                  Heap.read_remove_away hrem _ (.inl (by simp [WorkerHeap.endpoint]))] at hr
-      case flagWrite id bit =>
+      · obtain ⟨tls, -, heff⟩ := heff
         obtain ⟨upd, hrep, ht, -⟩ := heff
         exact hrep_non_ep (congrArg CellState.heap ht) (by simp) hrep
-      case poll fl src bit =>
-        cases fl with
-        | allocated id => obtain ⟨-, ht, -⟩ := heff; exact hsame (by rw [ht])
-        | never => obtain ⟨ht, -⟩ := heff; exact hsame (by rw [ht])
-      case returnSite rep =>
+      · obtain ⟨tls, -, heff⟩ := heff
         have hno_m := r.noResultSenderClone hml hlm
-        obtain ⟨site, arg, val, tk'⟩ := rep
-        unfold SiteEffect at heff
-        cases site
-        case channelNew kind' =>
+        rcases siteEffect_classify heff with ⟨kind', hs⟩ | ⟨kind', hs⟩ | ⟨kind', hs⟩ | ⟨kind', hs⟩ | hs | hhe
+        · obtain ⟨site, arg, val, tk'⟩ := rep; cases hs
           obtain ⟨-, ht, -⟩ := heff
-          have hhe : (r.states (m + 1)).cells.heap = ((r.states m).cells.heap.createChannel kind').2.2.2 :=
+          have hhe : (r.cells (m + 1)).heap = ((r.cells m).heap.createChannel kind').2.2.2 :=
             congrArg CellState.heap ht
           rw [hhe]
           refine ⟨fun e hr => ?_, fun ch' hr => ?_⟩
@@ -1569,11 +1625,11 @@ theorem Run.resultChannel_inv (hH : WellBehavedHost H) (r : Run b H)
                 · cases hr
               · exact hprev.1 e hr
           · rw [WorkerHeap.createChannel_read_endpoint] at hr
-            have hne1 : ¬ (rx.endpoint = (r.states m).cells.heap.next .endpoint + 1) := by omega
-            have hne0 : ¬ (rx.endpoint = (r.states m).cells.heap.next .endpoint) := by omega
+            have hne1 : ¬ (rx.endpoint = (r.cells m).heap.next .endpoint + 1) := by omega
+            have hne0 : ¬ (rx.endpoint = (r.cells m).heap.next .endpoint) := by omega
             simp only [hne1, hne0, ite_false] at hr
             exact hprev.2 ch' hr
-        case send kind' =>
+        · obtain ⟨site, arg, val, tk'⟩ := rep; cases hs
           obtain ⟨out, h', hsend, -, ht, -⟩ := heff
           unfold WorkerHeap.send at hsend
           obtain ⟨ch₀, -, hsend⟩ := Option.bind_eq_some_iff.mp hsend
@@ -1582,7 +1638,7 @@ theorem Run.resultChannel_inv (hH : WellBehavedHost H) (r : Run b H)
           obtain ⟨upd, hrep, hsend⟩ := Option.bind_eq_some_iff.mp hsend
           obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj hsend)
           exact hrep_non_ep (congrArg CellState.heap ht) (by simp [WorkerHeap.fifo]) hrep
-        case recv kind' =>
+        · obtain ⟨site, arg, val, tk'⟩ := rep; cases hs
           obtain ⟨got, h', hrecv, -, ht⟩ := heff
           unfold WorkerHeap.receive at hrecv
           obtain ⟨ch₀, -, hrecv⟩ := Option.bind_eq_some_iff.mp hrecv
@@ -1591,12 +1647,12 @@ theorem Run.resultChannel_inv (hH : WellBehavedHost H) (r : Run b H)
           obtain ⟨upd, hrep, hrecv⟩ := Option.bind_eq_some_iff.mp hrecv
           obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj hrecv)
           exact hrep_non_ep (congrArg CellState.heap ht) (by simp [WorkerHeap.fifo]) hrep
-        case senderClone kind' =>
+        · obtain ⟨site, arg, val, tk'⟩ := rep; cases hs
           cases kind' with
           | result => exact absurd rfl hno_m
           | task =>
             obtain ⟨fr, h', hcl, -, ht, -⟩ := heff
-            have hhe : (r.states (m + 1)).cells.heap = h' := congrArg CellState.heap ht
+            have hhe : (r.cells (m + 1)).heap = h' := congrArg CellState.heap ht
             unfold WorkerHeap.cloneSender at hcl
             obtain ⟨ch₀, -, hcl⟩ := Option.bind_eq_some_iff.mp hcl
             obtain ⟨c₀, -, hcl⟩ := Option.bind_eq_some_iff.mp hcl
@@ -1606,9 +1662,9 @@ theorem Run.resultChannel_inv (hH : WellBehavedHost H) (r : Run b H)
             rw [hhe]
             refine ⟨fun e hr => ?_, fun ch' hr => ?_⟩
             · rw [Heap.read_after_replace_away hrep _ (.inl (by simp [WorkerHeap.fifo, WorkerHeap.endpoint]))] at hr
-              by_cases he : e.serial = (r.states m).cells.heap.next .endpoint
+              by_cases he : e.serial = (r.cells m).heap.next .endpoint
               · classical
-                have heq : (⟨(r.states m).cells.heap.next .endpoint⟩ : ResourceId r.p .endpoint) = e := resourceId_ext he.symm
+                have heq : (⟨(r.cells m).heap.next .endpoint⟩ : ResourceId r.p .endpoint) = e := resourceId_ext he.symm
                 unfold Heap.read WorkerHeap.endpoint at hr
                 dsimp only at hr
                 rw [heq, Heap.setEntry_here] at hr
@@ -1618,46 +1674,32 @@ theorem Run.resultChannel_inv (hH : WellBehavedHost H) (r : Run b H)
             · rw [Heap.read_after_replace_away hrep _ (.inl (by simp [WorkerHeap.fifo, WorkerHeap.endpoint])),
                   Heap.read_mk_setEntry_away (by right; dsimp [WorkerHeap.endpoint]; omega)] at hr
               exact hprev.2 ch' hr
-        case spawn =>
+        · obtain ⟨site, arg, val, tk'⟩ := rep; cases hs
           cases val with
           | Ok handle =>
             obtain ⟨-, ht, -⟩ := heff
-            have hhe : (r.states (m + 1)).cells.heap = (r.states m).cells.heap.createLane.2 :=
+            have hhe : (r.cells (m + 1)).heap = (r.cells m).heap.createLane.2 :=
               congrArg CellState.heap ht
             rw [hhe]
             unfold WorkerHeap.createLane
             refine ⟨fun e hr => hprev.1 e ?_, fun ch' hr => hprev.2 ch' ?_⟩ <;>
               (erw [Heap.read_allocate_away (by left; simp [WorkerHeap.endpoint])] at hr; exact hr)
           | Err _ => obtain ⟨ht, -⟩ := heff; exact hsame (by rw [ht])
-        case mutexLock m' => obtain ⟨_, _, _, _, -, -, -, ht, -⟩ := heff; exact hsame (by rw [ht])
-        case mutexUnlock m' => obtain ⟨_, _, -, -, ht, -⟩ := heff; exact hsame (by rw [ht])
-        case mutexIntoInner => obtain ⟨_, -, -, -, ht, -⟩ := heff; exact hsame (by rw [ht])
-        all_goals
-          try (rename_i m'; cases m')
-          all_goals
-            first
-            | (obtain ⟨_, _, ht, -⟩ := heff; exact hsame (by rw [ht]))
-            | (obtain ⟨_, ht, -⟩ := heff; exact hsame (by rw [ht]))
-            | (obtain ⟨ht, -⟩ := heff; exact hsame (by rw [ht]))
-      all_goals
-        first
-        | (obtain ⟨_, _, _, _, ht, -⟩ := heff; exact hsame (by rw [ht]))
-        | (obtain ⟨_, _, _, ht, -⟩ := heff; exact hsame (by rw [ht]))
-        | (obtain ⟨_, ht, -⟩ := heff; exact hsame (by rw [ht]))
-        | (obtain ⟨ht, -⟩ := heff; exact hsame (by rw [ht]))
+        · exact hsame hhe
+      · exact hsame hhe
 
 /-- When `.recv .result rx` returns `.Ok res` at `p_rv` after `.channelNew .result` created `(tx, rx)` at `p_ch`,
 there is an earlier `p_send` (`p_ch < p_send < p_rv`) where some activation executed `.send .result (tx, res)`
 returning `.Ok ()`. -/
-theorem Run.resultChannel_origin (hH : WellBehavedHost H) (r : Run b H)
+theorem PoolCellTrace.resultChannel_origin {A : ABI} (r : PoolCellTrace A)
     {p_ch p_rv : Nat} (hlt : p_ch < p_rv) (hprv : p_rv < r.log.length)
     {act₁ act₂ : Activation r.p} {tx rx tk₁ tk₂} {res : WorkerValue}
     (hl₁ : r.log[p_ch] = ⟨act₁, .returnSite ⟨.channelNew .result, (), (tx, rx), tk₁⟩⟩)
     (hl₂ : r.log[p_rv] = ⟨act₂, .returnSite ⟨.recv .result, rx, .Ok res, tk₂⟩⟩) :
     ∃ (p_send : Nat) (_ : p_ch < p_send) (_ : p_send < p_rv) (thr : Activation r.p) (tk_s : Nat),
       r.log[p_send]'(by omega) = ⟨thr, .returnSite ⟨.send .result, (tx, res), .Ok (), tk_s⟩⟩ := by
-  have hinv_rv := r.resultChannel_inv hH (by omega) hl₁ p_rv (by omega) (Nat.le_of_lt hprv)
-  have hstep := hH.refStep (r.step p_rv hprv).cells
+  have hinv_rv := r.resultChannel_inv (by omega) hl₁ p_rv (by omega) (Nat.le_of_lt hprv)
+  have hstep := r.step p_rv hprv
   rw [hl₂] at hstep
   obtain ⟨-, ⟨preds, heff, -⟩, -⟩ := hstep
   rw [ite_eq_right (by simp [Label.group, Site.group])] at heff
@@ -1669,17 +1711,17 @@ theorem Run.resultChannel_origin (hH : WellBehavedHost H) (r : Run b H)
     obtain ⟨rfl, -⟩ := hmatch
     dsimp only [workerCells, WorkerHeap.fifo, WorkerHeap.endpoint, WorkerCell.Value] at ch c out hrx_ch hc hcrecv
     obtain ⟨-, rest, hq, -⟩ := Channel.receive_message.mp hcrecv
-    have hch_eq : ch = ⟨(r.states p_ch).cells.heap.next .channel⟩ := hinv_rv.2 ch hrx_ch
+    have hch_eq : ch = ⟨(r.cells p_ch).heap.next .channel⟩ := hinv_rv.2 ch hrx_ch
     subst hch_eq
     have hmem : sent ∈ c.queue := by rw [hq]; exact List.mem_cons_self
     obtain ⟨hp_send, thr, tx', tk_s, hls, htx'_ch⟩ :=
-      r.channel_queue_origin hH p_rv (Nat.le_of_lt hprv) .result _ c hc sent hmem
+      r.channel_queue_origin p_rv (Nat.le_of_lt hprv) .result _ c hc sent hmem
     have hgt : p_ch < sent.position := by
       by_contra hle
-      have hbelow := r.endpointsBelow hH sent.position (by omega) .result .sender ⟨tx'.endpoint⟩ _ htx'_ch
-      have hmono := r.heap_next_le hH (show sent.position ≤ p_ch by omega) (by omega) .channel
-      change (r.states p_ch).cells.heap.next .channel < _ at hbelow; omega
-    have hinv_s := r.resultChannel_inv hH (by omega) hl₁ sent.position (by omega) (by omega)
+      have hbelow := r.endpointsBelow sent.position (by omega) .result .sender ⟨tx'.endpoint⟩ _ htx'_ch
+      have hmono := r.heap_next_le (show sent.position ≤ p_ch by omega) (by omega) .channel
+      change (r.cells p_ch).heap.next .channel < _ at hbelow; omega
+    have hinv_s := r.resultChannel_inv (by omega) hl₁ sent.position (by omega) (by omega)
     have htx_eq : tx'.endpoint = tx.endpoint := hinv_s.1 ⟨tx'.endpoint⟩ htx'_ch
     have htx_eq' : tx' = tx := by cases tx'; cases tx; simp at htx_eq; subst htx_eq; rfl
     subst htx_eq'
@@ -1687,13 +1729,13 @@ theorem Run.resultChannel_origin (hH : WellBehavedHost H) (r : Run b H)
 
 /-- When `.recv .task queue` returns `.Ok task` at `p_trecv`, there is an earlier `p_tsend < p_trecv` where some
 activation executed `.send .task (th, task)` returning `.Ok ()`. -/
-theorem Run.taskChannel_origin (hH : WellBehavedHost H) (r : Run b H)
+theorem PoolCellTrace.taskChannel_origin {A : ABI} (r : PoolCellTrace A)
     {p_trecv : Nat} (hp : p_trecv < r.log.length)
     {thr : Activation r.p} {queue task tk}
     (hl : r.log[p_trecv] = ⟨thr, .returnSite ⟨.recv .task, queue, .Ok task, tk⟩⟩) :
     ∃ (p_tsend : Nat) (_ : p_tsend < p_trecv) (act : Activation r.p) (th : std.sync.mpsc.Sender parse.checkers.Task) (tk_s : Nat),
       r.log[p_tsend]'(by omega) = ⟨act, .returnSite ⟨.send .task, (th, task), .Ok (), tk_s⟩⟩ := by
-  have hstep := hH.refStep (r.step p_trecv hp).cells
+  have hstep := r.step p_trecv hp
   rw [hl] at hstep
   obtain ⟨-, ⟨preds, heff, -⟩, -⟩ := hstep
   rw [ite_eq_right (by simp [Label.group, Site.group])] at heff
@@ -1707,8 +1749,41 @@ theorem Run.taskChannel_origin (hH : WellBehavedHost H) (r : Run b H)
     obtain ⟨-, rest, hq, -⟩ := Channel.receive_message.mp hcrecv
     have hmem : sent ∈ c.queue := by rw [hq]; exact List.mem_cons_self
     obtain ⟨hp_send, act, th, tk_s, hls, -⟩ :=
-      r.channel_queue_origin hH p_trecv (Nat.le_of_lt hp) .task ch c hc sent hmem
+      r.channel_queue_origin p_trecv (Nat.le_of_lt hp) .task ch c hc sent hmem
     exact ⟨sent.position, hp_send, act, th, tk_s, hls⟩
+
+
+variable {b : BuildIdentity} {H : Host sessionABI}
+
+/-- No `.mutexLock .handle` or `.mutexUnlock .handle` occurs in a session run. -/
+theorem Run.noHandleMutexLock (r : Run b H) {j : Nat} (hj : j < r.log.length)
+    {act : Activation r.p} {rep : ReplyAt Generated.signature}
+    (hl : r.log[j] = ⟨act, .returnSite rep⟩) :
+    rep.site ≠ .mutexLock .handle ∧ rep.site ≠ .mutexUnlock .handle :=
+  have h := r.returnSite_readsWithin sessionEntry_noHandleOrResultClone threadEntry_noHandleOrResultClone
+    siteEntry_noHandleOrResultClone stagedDropEntry_noHandleOrResultClone hj hl
+  ⟨h.1, h.2.1⟩
+
+/-- No `.senderClone .result` occurs in a session run. -/
+theorem Run.noResultSenderClone (r : Run b H) {j : Nat} (hj : j < r.log.length)
+    {act : Activation r.p} {rep : ReplyAt Generated.signature}
+    (hl : r.log[j] = ⟨act, .returnSite rep⟩) : rep.site ≠ .senderClone .result :=
+  (r.returnSite_readsWithin sessionEntry_noHandleOrResultClone threadEntry_noHandleOrResultClone
+    siteEntry_noHandleOrResultClone stagedDropEntry_noHandleOrResultClone hj hl).2.2
+
+/-- View a session `Run` on a well-behaved host as a `PoolCellTrace sessionABI`. -/
+@[reducible] def Run.toPoolCellTrace (hH : WellBehavedHost H) (r : Run b H) : PoolCellTrace sessionABI where
+  p := r.p
+  atom := r.atom
+  log := r.log
+  cells j := (r.states j).cells
+  step j hj := by
+    have h := hH.refStep (r.step j hj).cells
+    rwa [List.length_take, Nat.min_eq_left (Nat.le_of_lt hj)] at h
+  startHeap := r.start.heap
+  startMutexes := r.start.stdMutexes
+  noHandleMutexLock := fun {_} hj {_ _} hl => r.noHandleMutexLock hj hl
+  noResultSenderClone := fun {_} hj {_ _} hl => r.noResultSenderClone hj hl
 
 /-- Any prefix of `cursorFor act xs` is `cursorFor act (xs.take n)` for some `n ≤ xs.length`. -/
 theorem cursorFor_prefix_take {A : ABI} {p : Nat} (act : Activation p) :

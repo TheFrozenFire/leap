@@ -15,7 +15,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L023_0 Kernel.check.Checker.certify
+derive_same_for LeapRefinement.Host.Twin.Bodies.L023_0 Kernel.declaration.Input.mutual_definition_block
+derive_same_for LeapRefinement.Host.Twin.Bodies.L023_0 Kernel.inductive.Nested.check_occurrences_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L023_0 Kernel.inductive.Nested.replace_ctors_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L023_0 Kernel.inductive.Nested.restore_recursors_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L023_0 Kernel.inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
+derive_same_for LeapRefinement.Host.Twin.Bodies.L023_0 Kernel.inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
+derive_same_for LeapRefinement.Host.Twin.Bodies.L023_0 Kernel.inductive.generate.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L023_0 Kernel.inductive.generate_auxiliary.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L023_0 Kernel.inductive.generate_auxiliary.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L023_0 Kernel.inductive.has_unfixed_data_field_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L023_0 Kernel.inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L023_0

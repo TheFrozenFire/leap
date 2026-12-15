@@ -144,11 +144,6 @@ theorem PackageCapture.knownOK {entry : parse.Input} {checks : nbe.Store} (p : P
     KnownOK entry.env p.ctx p.ctx.known :=
   (p.resolutions cache).knownOK
 
-/-- A capture whose context shares the generation of the entry's cached context returns that context. -/
-theorem PackageCapture.same_of_generation {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks)
-    (cache : CachedContextOK entry) (hg : entry.context.generation = p.ctx.generation) : p.ctx = entry.context :=
-  p.ctx_eq
-
 /-- The verdict map of the previous checker is justified at a stage checker when the stage context's
 known constants are its key. -/
 theorem PackageCapture.nativeOld {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks) {ck : check.Checker}

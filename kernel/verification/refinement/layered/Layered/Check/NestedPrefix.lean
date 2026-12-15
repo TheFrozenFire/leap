@@ -289,13 +289,13 @@ private theorem stringDisplayParent {ev : env.Environment} {pre : U32}
 
 private theorem numDisplayParent {ev : env.Environment} {pre : U32}
     {digit : num_bigint.biguint.BigUint} {d : alloc.sync.Arc Str}
-    (hwf : ArenaWF ev.names) (hne : pre ≠ 0#u32)
+    (hne : pre ≠ 0#u32)
     (h : keyDisplay ev (.Num pre digit) = .ok (some d)) :
     ∃ p, arenaCell ev.names pre.val = some p ∧ bv p <+: bv d := by
   unfold keyDisplay at h
   obtain ⟨⟨display, _⟩, hformat, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  obtain ⟨_, _, read⟩ := num_display_bytes hwf hformat
+  obtain ⟨_, _, read⟩ := num_display_bytes hformat
   obtain ⟨p, cell, bytes⟩ := read hne
   exact ⟨p, cell, bytes.symm ▸ List.prefix_append ..⟩
 
@@ -399,7 +399,7 @@ private theorem numNameOrdinary {ev ev' : env.Environment} {pre n : U32} {dig : 
   exact ⟨buf, buf', by simpa only [← hc] using step⟩
 
 private theorem nestedChildDisplay {ev : env.Environment} {pre : U32} {key : env.NameKey} {d : alloc.sync.Arc Str}
-    (ht : ArenaWF ev.names) (parent : NestedName ev pre)
+    (parent : NestedName ev pre)
     (shape : (∃ part, key = .Str pre part) ∨ ∃ digit, key = .Num pre digit)
     (h : keyDisplay ev key = Result.ok (some d)) : NestedText d := by
   obtain ⟨hne, text, cell, named⟩ := parent
@@ -407,7 +407,7 @@ private theorem nestedChildDisplay {ev : env.Environment} {pre : U32} {key : env
     rcases shape with ⟨part, rfl⟩ | ⟨digit, rfl⟩
     · obtain ⟨p, read, tail, same⟩ := stringDisplayParent hne h
       exact ⟨p, read, same.symm ▸ (List.prefix_append ..)⟩
-    · exact numDisplayParent ht hne h
+    · exact numDisplayParent hne h
   obtain ⟨p, read, pfx⟩ := inherited
   rw [cell] at read
   cases Option.some.inj read
@@ -420,7 +420,7 @@ private theorem nestedChildIntern {ev ev' : env.Environment} {n pre : U32} {key 
     (h : env.Environment.intern_name_in ev key buf true = .ok (n, ev', buf')) :
     NestedNameFrame ev ev' ∧ NestedName ev' n := by
   obtain ⟨frame, keyAt⟩ := nestedInternFrame ht (by rcases shape with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> intro eq <;> cases eq) hc
-    (fun d hd => (nestedChildDisplay ht.1 parent shape hd).not_spelling) h
+    (fun d hd => (nestedChildDisplay parent shape hd).not_spelling) h
   have pos : 0 < n.val := by
     by_contra hn
     have hz : n.val = 0 := by omega
@@ -428,7 +428,7 @@ private theorem nestedChildIntern {ev ev' : env.Environment} {n pre : U32} {key 
     rcases shape with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> cases keyAt
   obtain ⟨d, display, cell⟩ := frame.tables.2.2.2.2.2.2.2.2 n.val key pos keyAt
   exact ⟨frame, (fun he => by subst n; simp at pos), d, cell,
-    nestedChildDisplay frame.tables.1 (parent.mono frame.names) shape display⟩
+    nestedChildDisplay (parent.mono frame.names) shape display⟩
 
 private theorem replacePrefixNested (ev : env.Environment) (old new : U32) :
     ∀ (n : U32) (out : Option U32 × env.Environment),
@@ -623,7 +623,7 @@ private theorem nestedNameNumericParent {ev : env.Environment} {n pre : U32}
   unfold keyDisplay at display
   obtain ⟨⟨value, _⟩, hformat, display⟩ := bind_eq_ok display
   cases Result.ok_injective display
-  obtain ⟨_, hroot, hstep⟩ := num_display_bytes tables.1 hformat
+  obtain ⟨_, hroot, hstep⟩ := num_display_bytes hformat
   by_cases hne : pre = 0#u32
   · have head := nestedText_head htext
     rw [hroot hne] at head
@@ -826,12 +826,12 @@ private theorem appendAfterNested {ev ev' : env.Environment} {n out : U32} {suff
       obtain ⟨⟨n', ev'⟩, step, hAppend⟩ := bind_eq_ok hAppend
       cases Result.ok_injective hAppend
       exact nestedStrName tables compact
-        (fun _ _ wf extend hd => nestedChildDisplay wf (baseNamed.mono extend) (.inl ⟨suffix, rfl⟩) hd) step
+        (fun _ _ wf extend hd => nestedChildDisplay (baseNamed.mono extend) (.inl ⟨suffix, rfl⟩) hd) step
     | Num pre digit =>
       obtain ⟨⟨n', ev'⟩, step, hAppend⟩ := bind_eq_ok hAppend
       cases Result.ok_injective hAppend
       exact nestedStrName tables compact
-        (fun _ _ wf extend hd => nestedChildDisplay wf (baseNamed.mono extend) (.inl ⟨suffix, rfl⟩) hd) step
+        (fun _ _ wf extend hd => nestedChildDisplay (baseNamed.mono extend) (.inl ⟨suffix, rfl⟩) hd) step
     | Str pre component =>
       simp only [lift, bind_ok, alloc.sync.Arc.deref,
         alloc.string.String.push_str, Aeneas.Std.bind_assoc] at hAppend
@@ -861,7 +861,7 @@ private theorem appendAfterNested {ev ev' : env.Environment} {n out : U32} {suff
           (fun _ _ _ _ hd => nestedRootDisplay hd (bytes.trans grown)) step
       · have pn := nestedNameStringParent tables baseNamed readBase root
         exact nestedStrName tables compact
-          (fun _ _ wf extend hd => nestedChildDisplay wf (pn.mono extend) (.inl ⟨part, rfl⟩) hd) step
+          (fun _ _ wf extend hd => nestedChildDisplay (pn.mono extend) (.inl ⟨part, rfl⟩) hd) step
   obtain ⟨frame, named'⟩ := update
   split at h
   · cases Result.ok_injective h
@@ -1054,7 +1054,7 @@ private theorem nestedRecNamesLoop (inds : Slice inductive.Ind) (nst : inductive
   partial_induct inductive.Nested.recursor_names_loop
   intro loop ih it inp names map out h tailNames tailMap success ht hc goodNames goodMap
   obtain ⟨⟨next, nextIt⟩, hNext, h⟩ := bind_eq_ok h
-  rcases enumerate_next_cases' hNext with ⟨finished, rfl⟩ | ⟨more, rfl, sliceEq, indexEq, _⟩
+  rcases enumerate_next_cases hNext with ⟨finished, rfl⟩ | ⟨more, rfl, sliceEq, indexEq, _⟩
   · cases Result.ok_injective h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (core.result.Result.Ok.inj success)
     exact ⟨rfl, .refl ht hc, by omega, goodNames, goodMap⟩
@@ -1552,11 +1552,10 @@ private theorem nestedReplaceNames : NestedNamesSpec inductive.Nested.replace :=
               cases Result.ok_injective run
               exact ⟨((pass1.trans pass2).trans pass3).moreTerms, local3⟩
       | _ =>
-        all_goals
-          obtain ⟨_, _, run⟩ := bind_eq_ok run
-          obtain ⟨_, _, run⟩ := bind_eq_ok run
-          cases Result.ok_injective run
-          exact ⟨.onlyTerms tables compact rfl, localNames⟩
+        obtain ⟨_, _, run⟩ := bind_eq_ok run
+        obtain ⟨_, _, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        exact ⟨.onlyTerms tables compact rfl, localNames⟩
     | some hit =>
       unwind run
       all_goals first
@@ -1790,7 +1789,8 @@ private theorem checkerLocalBase {a b : check.Checker} {ty result : U32}
   have keep : en.t = a.en.t := by
     unfold nbe.Engine.push_local at push
     unwind push
-    all_goals (cases Result.ok_injective push; rfl)
+    cases Result.ok_injective push
+    rfl
   unwind call using [terms_node_base_len]
   all_goals
     cases Result.ok_injective call
@@ -1841,7 +1841,7 @@ private theorem paramLocalsScopedFrame {rows : U32 → Option env.Decl} :
   intro loop ih iter ck ty params out h params' ck' hout G Δ hi ho hg qs hty hopened hfree teleScoped
   subst hout
   obtain ⟨⟨item, it⟩, -, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases item with
   | none =>
     obtain ⟨hparams, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -1858,14 +1858,14 @@ private theorem paramLocalsScopedFrame {rows : U32 → Option env.Decl} :
       subst node
       obtain ⟨ra, rb, rfl, ha, hb⟩ := raw_inv hcell hraw
       obtain ⟨⟨domain, ckU⟩, hu, h⟩ := bind_eq_ok h
-      obtain ⟨g, rfl, _, hgU, hstrip⟩ := unannotated_gadgets ho.env.table ho.store.terms.store ho.levels.mem hg hu
+      obtain ⟨g, rfl, _, hgU, hstrip⟩ := unannotated_gadgets ho.env.table ho.store.terms.store hg hu
       obtain ⟨ra', ha', hun⟩ := hstrip ra ha
       obtain ⟨⟨r, ckL⟩, hl, h⟩ := bind_eq_ok h
       cases r with
       | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
       | Ok v =>
         obtain ⟨x, hx, hloc, -, hxN, -, hxcell, -, -, -, hgL, G1, hq1, -⟩ :=
-          checked_local_ok nativeAuthorizedFrame (ck := { ck with gadgets := some g }) hi ho hl
+          checked_local_ok (ck := { ck with gadgets := some g }) hi ho hl
         have post : QuotePost rows G Δ ck.en ckL.en G1 := hq1
         obtain ⟨p, hpush, h⟩ := bind_eq_ok h
         obtain ⟨⟨body, t⟩, hsubst, h⟩ := bind_eq_ok h
@@ -2167,8 +2167,8 @@ private theorem setNestedCountLoop (nested : Usize) (orig : List inductive.Ind) 
   split at h
   · rename_i hlt
     have indexed : it.i < orig.length := by rw [← same]; simpa [Slice.len] using hlt
-    try simp only [bind_ok] at h
-    try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+    simp only [bind_ok] at h
+    dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
     refine ih _ _ _ h same expected fun final length values => ?_
     apply mk _ (by simp [Slice.setAtNat, Slice.from_val, length])
     intro j hj before
@@ -2181,7 +2181,7 @@ private theorem setNestedCountLoop (nested : Usize) (orig : List inductive.Ind) 
     · rw [List.getElem?_set_ne atJ]
       exact values j hj (show it.i + 1 ≤ j by omega)
   · rename_i exhausted
-    try simp only [bind_ok] at h
+    simp only [bind_ok] at h
     cases Result.ok_injective h
     apply mk it (by rw [same])
     intro j hj before
@@ -2195,7 +2195,7 @@ theorem setNestedCount {before after : inductive.Nested} {nested : Usize}
   unfold inductive.Nested.set_nested_count at h
   simp only [MutAVec.Insts.CoreIterTraitsCollectIntoIteratorMutATIterMut.into_iter,
     core.slice.Slice.iter_mut, bind_ok] at h
-  try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+  dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
   simp only [bind_ok] at h
   obtain ⟨res, loop, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
@@ -2256,10 +2256,9 @@ private theorem nestedInstantiateScoped {self : inductive.Nested} {inp out : par
           (fun q hq => (scopedParams q (sliceRest_tail_mem rest hq)).mono extend (fun _ x => x))
         exact ⟨(RestoreStep.terms ⟨hok1, extend, same⟩).trans fields, scopedOut⟩
       | _ =>
-        all_goals
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          cases Result.ok_injective h
-          cases success
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        cases success
   unfold inductive.Nested.instantiate_params at h
   obtain ⟨it, hit, h⟩ := bind_eq_ok h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hit
@@ -2278,16 +2277,88 @@ private theorem levelCopyMax {self : inductive.LevelCopy} {t : term.Terms} {a b 
     (run : inductive.LevelCopy.mk_max self t a b = .ok out) :
     LevelCopyStep self t out := by
   unfold inductive.LevelCopy.mk_max at run
-  unwind run
-  all_goals
+  obtain ⟨⟨b1, k1⟩, -, run⟩ := bind_eq_ok run
+  obtain ⟨⟨b2, k2⟩, -, run⟩ := bind_eq_ok run
+  simp only [Aeneas.Std.uncurry_apply_pair] at run
+  obtain ⟨bz, -, run⟩ := bind_eq_ok run
+  obtain ⟨s, hs, run⟩ := bind_eq_ok run
+  cases s with
+  | inr res =>
+    have hres : res = (a, self, t) ∨ res = (b, self, t) := by
+      cases bz with
+      | false => simp only [Bool.false_eq_true, ↓reduceIte] at hs; cases Result.ok_injective hs
+      | true =>
+        simp only [↓reduceIte] at hs
+        obtain ⟨b3, -, hs⟩ := bind_eq_ok hs
+        cases b3 with
+        | false => simp only [Bool.false_eq_true, ↓reduceIte] at hs; cases Result.ok_injective hs
+        | true =>
+          simp only [↓reduceIte] at hs
+          split at hs <;> (cases Result.ok_injective hs; first | exact .inl rfl | exact .inr rfl)
     cases Result.ok_injective run
-    first
-    | exact ⟨.refl, rfl, rfl, fun _ _ _ => ha⟩
-    | exact ⟨.refl, rfl, rfl, fun _ _ _ => hb⟩
-    | rename_i levelCall
-      refine ⟨.step .refl (by assumption), rfl, rfl, fun hok hlw hi => ?_⟩
-      obtain ⟨_, _, hw, _, _, read⟩ := terms_level_ok hok hlw hi (by assumption)
-      exact hw.mem.some_lt read
+    rcases hres with rfl | rfl
+    · exact ⟨.refl, rfl, rfl, fun _ _ _ => ha⟩
+    · exact ⟨.refl, rfl, rfl, fun _ _ _ => hb⟩
+  | inl _ =>
+    dsimp only at run
+    split at run
+    · cases Result.ok_injective run; exact ⟨.refl, rfl, rfl, fun _ _ _ => ha⟩
+    · obtain ⟨b3, -, run⟩ := bind_eq_ok run
+      cases b3 with
+      | true => simp only [↓reduceIte] at run; cases Result.ok_injective run; exact ⟨.refl, rfl, rfl, fun _ _ _ => hb⟩
+      | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at run
+      obtain ⟨b4, -, run⟩ := bind_eq_ok run
+      cases b4 with
+      | true => simp only [↓reduceIte] at run; cases Result.ok_injective run; exact ⟨.refl, rfl, rfl, fun _ _ _ => ha⟩
+      | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at run
+      obtain ⟨_, -, run⟩ := bind_eq_ok run
+      obtain ⟨u, -, run⟩ := bind_eq_ok run
+      obtain ⟨s1, hs1, run⟩ := bind_eq_ok run
+      cases s1 with
+      | inr res =>
+        have hres : res = (b, self, t) := by
+          cases u with
+          | Max x y =>
+            dsimp only at hs1
+            split at hs1
+            · cases Result.ok_injective hs1; rfl
+            · split at hs1
+              · cases Result.ok_injective hs1; rfl
+              · cases Result.ok_injective hs1
+          | _ => cases Result.ok_injective hs1
+        cases Result.ok_injective run
+        subst hres; exact ⟨.refl, rfl, rfl, fun _ _ _ => hb⟩
+      | inl _ =>
+        obtain ⟨_, -, run⟩ := bind_eq_ok run
+        obtain ⟨u1, -, run⟩ := bind_eq_ok run
+        obtain ⟨s2, hs2, run⟩ := bind_eq_ok run
+        cases s2 with
+        | inr res =>
+          have hres : res = (a, self, t) := by
+            cases u1 with
+            | Max x y =>
+              dsimp only at hs2
+              split at hs2
+              · cases Result.ok_injective hs2; rfl
+              · split at hs2
+                · cases Result.ok_injective hs2; rfl
+                · cases Result.ok_injective hs2
+            | _ => cases Result.ok_injective hs2
+          cases Result.ok_injective run
+          subst hres; exact ⟨.refl, rfl, rfl, fun _ _ _ => ha⟩
+        | inl _ =>
+          dsimp only at run
+          split at run
+          · split at run
+            · cases Result.ok_injective run; exact ⟨.refl, rfl, rfl, fun _ _ _ => ha⟩
+            · cases Result.ok_injective run; exact ⟨.refl, rfl, rfl, fun _ _ _ => hb⟩
+          · obtain ⟨⟨l11, t1⟩, hlev, run⟩ := bind_eq_ok run
+            cases Result.ok_injective run
+            refine ⟨.step .refl hlev, rfl, rfl, fun hok hlw hi => ?_⟩
+            obtain ⟨_, _, hw, _, _, read⟩ := terms_level_ok hok hlw hi hlev
+            exact hw.mem.some_lt read
 
 private theorem levelCopyIsNotZeroFields (t : term.Terms) :
     ∀ (self : inductive.LevelCopy) (l : U32) (out : Bool × inductive.LevelCopy),
@@ -2744,9 +2815,8 @@ private theorem copyExprScoped (F : Nat → Prop) : CopyExprCallable inductive.c
         obtain ⟨ra1, ha1, fa1⟩ := rawScoped
         exact ⟨grow, keep, memoValid, _, ⟨_, rfl, ha1⟩, fa1⟩
       | _ =>
-        all_goals
-          cases Result.ok_injective select
-          exact ⟨.refl _, tracked, memoOK, raw, decoded, freeness⟩
+        cases Result.ok_injective select
+        exact ⟨.refl _, tracked, memoOK, raw, decoded, freeness⟩
     cases stage with
     | inr reused =>
       cases Result.ok_injective run
@@ -2837,9 +2907,8 @@ private theorem piArityLoopBound (t : term.Terms) :
       rw [one] at count le
       omega
   | _ =>
-    all_goals
-      cases Result.ok_injective run
-      exact ⟨[], .nil, by simp, by simp⟩
+    cases Result.ok_injective run
+    exact ⟨[], .nil, by simp, by simp⟩
 
 private theorem piArityBound {t : term.Terms} {e : U32} {arity : Usize} {F : Nat → Prop}
     (hok : StoreOK t.u.levels t.scope) (source : RawScoped t.scope e F)
@@ -3205,13 +3274,12 @@ private theorem nestedHitScoped {T : Type} {check : core.ops.function.FnOnce T (
   obtain ⟨view, read, h⟩ := bind_eq_ok h
   unwind h
   all_goals cases Result.ok_injective h
-  all_goals
-    obtain ⟨raw, readTerm, free⟩ := source
-    obtain ⟨argsOK, readHead, readArgs⟩ := terms_spine_spec readTerm spine
-    refine ⟨⟨_, readHead, fun j occ => free j (freeIn_spine_head occ)⟩, read, argsOK, ?_⟩
-    intro p mem
-    obtain ⟨r, mr, hr⟩ := forall₂_exists_left readArgs.flip p mem
-    exact ⟨r, hr, fun j occ => free j (freeIn_spine_arg mr occ)⟩
+  obtain ⟨raw, readTerm, free⟩ := source
+  obtain ⟨argsOK, readHead, readArgs⟩ := terms_spine_spec readTerm spine
+  refine ⟨⟨_, readHead, fun j occ => free j (freeIn_spine_head occ)⟩, read, argsOK, ?_⟩
+  intro p mem
+  obtain ⟨r, mr, hr⟩ := forall₂_exists_left readArgs.flip p mem
+  exact ⟨r, hr, fun j occ => free j (freeIn_spine_arg mr occ)⟩
 
 private theorem NestedRestoreAt.paramsScoped {nodes : scope_backend.Storage} {self : inductive.Nested}
     {pqs : List (U32 × RawTerm)} (restore : NestedRestoreAt nodes self pqs) :
@@ -3552,13 +3620,12 @@ private theorem nestedReplacePrepared (rows : U32 → Option env.Decl) (pqs : Li
                 (fun j occ => occ.elim (fa1 j) (fun x => x.elim (fb1 j) (fc1 j))) build
               exact ((p1.trans p2).trans p3).trans finish
       | _ =>
-        all_goals
-          obtain ⟨n, unpack, run⟩ := bind_eq_ok run
-          obtain ⟨⟨v, t1⟩, build, run⟩ := bind_eq_ok run
-          cases Result.ok_injective run
-          cases core.result.Result.Ok.inj success
-          obtain ⟨raw, decoded, freeness⟩ := source
-          exact prior.node (raw_inv (termCell_of_unpack_wf prior.store.terms.store unpack) decoded) freeness build
+        obtain ⟨n, unpack, run⟩ := bind_eq_ok run
+        obtain ⟨⟨v, t1⟩, build, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        cases core.result.Result.Ok.inj success
+        obtain ⟨raw, decoded, freeness⟩ := source
+        exact prior.node (raw_inv (termCell_of_unpack_wf prior.store.terms.store unpack) decoded) freeness build
     | some hit =>
       obtain ⟨f, n, empty, d, np, args⟩ := hit
       obtain ⟨headScope, headRead, argsOK, scopedArgs⟩ := nestedHitScoped source hhit
@@ -3943,8 +4010,76 @@ private theorem levelCopyMaxBase {self : inductive.LevelCopy} {t : term.Terms} {
     (h : inductive.LevelCopy.mk_max self t a b = .ok out) :
     out.2.2.scope.base_len = t.scope.base_len := by
   unfold inductive.LevelCopy.mk_max at h
-  unwind h using [termsLevelBase]
-  all_goals (cases Result.ok_injective h; clear_steps; first | rfl | assumption)
+  obtain ⟨⟨b1, k1⟩, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨b2, k2⟩, -, h⟩ := bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨bz, -, h⟩ := bind_eq_ok h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases s with
+  | inr res =>
+    cases Result.ok_injective h
+    cases bz with
+    | false => simp only [Bool.false_eq_true, ↓reduceIte] at hs; cases Result.ok_injective hs
+    | true =>
+      simp only [↓reduceIte] at hs
+      obtain ⟨b3, -, hs⟩ := bind_eq_ok hs
+      cases b3 with
+      | false => simp only [Bool.false_eq_true, ↓reduceIte] at hs; cases Result.ok_injective hs
+      | true =>
+        simp only [↓reduceIte] at hs
+        split at hs <;> (cases Result.ok_injective hs; rfl)
+  | inl _ =>
+    dsimp only at h
+    split at h
+    · cases Result.ok_injective h; rfl
+    · obtain ⟨b3, -, h⟩ := bind_eq_ok h
+      cases b3 with
+      | true => simp only [↓reduceIte] at h; cases Result.ok_injective h; rfl
+      | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨b4, -, h⟩ := bind_eq_ok h
+      cases b4 with
+      | true => simp only [↓reduceIte] at h; cases Result.ok_injective h; rfl
+      | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨u, -, h⟩ := bind_eq_ok h
+      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+      cases s1 with
+      | inr res =>
+        cases Result.ok_injective h
+        cases u with
+        | Max x y =>
+          dsimp only at hs1
+          split at hs1
+          · cases Result.ok_injective hs1; rfl
+          · split at hs1
+            · cases Result.ok_injective hs1; rfl
+            · cases Result.ok_injective hs1
+        | _ => cases Result.ok_injective hs1
+      | inl _ =>
+        obtain ⟨_, -, h⟩ := bind_eq_ok h
+        obtain ⟨u1, -, h⟩ := bind_eq_ok h
+        obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+        cases s2 with
+        | inr res =>
+          cases Result.ok_injective h
+          cases u1 with
+          | Max x y =>
+            dsimp only at hs2
+            split at hs2
+            · cases Result.ok_injective hs2; rfl
+            · split at hs2
+              · cases Result.ok_injective hs2; rfl
+              · cases Result.ok_injective hs2
+          | _ => cases Result.ok_injective hs2
+        | inl _ =>
+          dsimp only at h
+          split at h
+          · split at h <;> (cases Result.ok_injective h; rfl)
+          · obtain ⟨⟨_, _⟩, hlev, h⟩ := bind_eq_ok h
+            cases Result.ok_injective h
+            exact termsLevelBase hlev
 
 private theorem levelCopyIMaxBase {self : inductive.LevelCopy} {t : term.Terms} {a b : U32}
     {out : U32 × inductive.LevelCopy × term.Terms}
@@ -3959,12 +4094,79 @@ private theorem levelCopyBase :
       inductive.LevelCopy.level self t l = .ok out → out.2.2.scope.base_len = t.scope.base_len := by
   partial_induct inductive.LevelCopy.level
   intro loop ih self t l out h
-  unwind h using [termsLevelBase, levelCopyMaxBase, levelCopyIMaxBase]
-  all_goals
-    cases Result.ok_injective h
-    steps_with (ih _ _ _ _)
-    subst_pairs
-    base_len_chain
+  obtain ⟨o, -, h⟩ := bind_eq_ok h
+  cases o with
+  | some _ => cases Result.ok_injective h; rfl
+  | none =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨u, -, h⟩ := bind_eq_ok h
+    cases u with
+    | Zero =>
+      obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h; rfl
+    | Param _ =>
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨o1, _⟩, -, h⟩ := bind_eq_ok h
+      cases o1 with
+      | none =>
+        obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h; rfl
+      | some _ =>
+        obtain ⟨_, -, h⟩ := bind_eq_ok h
+        obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h; rfl
+    | Succ a =>
+      obtain ⟨⟨⟨a1, rep⟩, s1, t1⟩, h1, h⟩ := bind_eq_ok h
+      have e1 := ih _ _ _ _ h1
+      cases rep with
+      | false =>
+        obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h; exact e1
+      | true =>
+        obtain ⟨⟨_, t2⟩, hlev, h⟩ := bind_eq_ok h
+        obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact (termsLevelBase hlev).trans e1
+    | Max a b =>
+      obtain ⟨⟨⟨a1, ra⟩, s1, t1⟩, h1, h⟩ := bind_eq_ok h
+      obtain ⟨⟨⟨b1, rb⟩, s2, t2⟩, h2, h⟩ := bind_eq_ok h
+      have e12 := (ih _ _ _ _ h2).trans (ih _ _ _ _ h1)
+      cases ra with
+      | true =>
+        obtain ⟨⟨_, _, t3⟩, hm, h⟩ := bind_eq_ok h
+        obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact (levelCopyMaxBase hm).trans e12
+      | false =>
+        cases rb with
+        | true =>
+          obtain ⟨⟨_, _, t3⟩, hm, h⟩ := bind_eq_ok h
+          obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          exact (levelCopyMaxBase hm).trans e12
+        | false =>
+          obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h; exact e12
+    | IMax a b =>
+      obtain ⟨⟨⟨a1, ra⟩, s1, t1⟩, h1, h⟩ := bind_eq_ok h
+      obtain ⟨⟨⟨b1, rb⟩, s2, t2⟩, h2, h⟩ := bind_eq_ok h
+      have e12 := (ih _ _ _ _ h2).trans (ih _ _ _ _ h1)
+      cases ra with
+      | true =>
+        obtain ⟨⟨_, _, t3⟩, hm, h⟩ := bind_eq_ok h
+        obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact (levelCopyIMaxBase hm).trans e12
+      | false =>
+        cases rb with
+        | true =>
+          obtain ⟨⟨_, _, t3⟩, hm, h⟩ := bind_eq_ok h
+          obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          exact (levelCopyIMaxBase hm).trans e12
+        | false =>
+          obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h; exact e12
 
 private theorem levelCopyBase' {self : inductive.LevelCopy} {t : term.Terms} {l : U32}
     {out : (U32 × Bool) × inductive.LevelCopy × term.Terms}
@@ -4004,12 +4206,66 @@ private theorem copyLevelsGoBase :
       inductive.copy_levels.go t e copy memo = .ok out → out.2.1.scope.base_len = t.scope.base_len := by
   partial_induct inductive.copy_levels.go
   intro loop ih t e copy memo out h
-  unwind h using [terms_node_base_len, levelCopyBase', copyLevelArgsBase]
-  all_goals
-    cases Result.ok_injective h
-    steps_with (ih _ _ _ _ _)
-    subst_pairs
-    base_len_chain
+  obtain ⟨o, -, h⟩ := bind_eq_ok h
+  cases o with
+  | some _ => cases Result.ok_injective h; rfl
+  | none =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨nv, -, h⟩ := bind_eq_ok h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    have hs1_base : match s1 with
+        | .inl p => p.1.scope.base_len = t.scope.base_len
+        | .inr p => p.2.1.scope.base_len = t.scope.base_len := by
+      cases nv with
+      | «Sort» l =>
+        obtain ⟨⟨_, _, t1⟩, hl, hs1⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1; exact levelCopyBase' hl
+      | Const c empty =>
+        obtain ⟨⟨t1, lc, ua⟩, hc, hs1⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1
+        cases empty with
+        | true =>
+          obtain ⟨_, -, hc⟩ := bind_eq_ok hc
+          cases Result.ok_injective hc; rfl
+        | false =>
+          obtain ⟨_, -, hc⟩ := bind_eq_ok hc
+          obtain ⟨_, -, hc⟩ := bind_eq_ok hc
+          obtain ⟨_, -, hc⟩ := bind_eq_ok hc
+          obtain ⟨_, -, hc⟩ := bind_eq_ok hc
+          obtain ⟨⟨t2, _, _⟩, hloop, hc⟩ := bind_eq_ok hc
+          obtain ⟨_, -, hc⟩ := bind_eq_ok hc
+          cases Result.ok_injective hc
+          exact copyLevelArgsBase hloop
+      | App a b | Lam a b | Pi a b =>
+        obtain ⟨⟨_, t1, _, _⟩, h1, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨_, t2, _, _⟩, h2, hs1⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1
+        exact (ih _ _ _ _ _ h2).trans (ih _ _ _ _ _ h1)
+      | Let a b c =>
+        obtain ⟨⟨_, t1, _, _⟩, h1, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨_, t2, _, _⟩, h2, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨_, t3, _, _⟩, h3, hs1⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1
+        exact (ih _ _ _ _ _ h3).trans ((ih _ _ _ _ _ h2).trans (ih _ _ _ _ _ h1))
+      | Proj _ _ a =>
+        obtain ⟨⟨_, t1, _, _⟩, h1, hs1⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1
+        exact ih _ _ _ _ _ h1
+      | _ => cases Result.ok_injective hs1; rfl
+    cases s1 with
+    | inr p => cases Result.ok_injective h; exact hs1_base
+    | inl p =>
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨b, -, h⟩ := bind_eq_ok h
+      cases b with
+      | true =>
+        obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h; exact hs1_base
+      | false =>
+        obtain ⟨⟨_, t3⟩, hn, h⟩ := bind_eq_ok h
+        obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact (terms_node_base_len hn).trans hs1_base
 
 private theorem copyLevelsBase {a b : term.Terms} {e : U32} {ps ls : Slice U32} {r}
     (h : inductive.copy_levels a e ps ls = .ok (r, b)) :
@@ -4060,8 +4316,8 @@ private theorem nestedInstantiateBase {self : inductive.Nested} {inp out : parse
     intro loop ih iter inp e out h
     unwind h using [terms_subst_base_len]
     all_goals first
-      | (cases Result.ok_injective h; subst_pairs; base_len_chain)
-      | (have next := ih _ _ _ _ h; subst_pairs; base_len_chain)
+      | (cases Result.ok_injective h; base_len_chain)
+      | (have next := ih _ _ _ _ h; base_len_chain)
   unfold inductive.Nested.instantiate_params at h
   unwind h
   exact preserve _ _ _ _ h
@@ -4084,7 +4340,7 @@ private theorem bindLoop0Base (self : check.Checker) (e : env.Environment)
   intro loop ih iter t body out h
   unwind h using [terms_node_base_len, terms_abstract_range_base_len]
   all_goals first
-    | (have next := ih _ _ _ _ h; subst_pairs; base_len_chain)
+    | (have next := ih _ _ _ _ h; base_len_chain)
     | base_len_close h
 
 private theorem bindLoop0BaseCall {self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
@@ -4111,7 +4367,7 @@ private theorem bindLoop1Base (self : check.Checker) (e : env.Environment)
   intro loop ih iter t body out h
   unwind h using [terms_node_base_len, terms_abstract_free_base_len]
   all_goals first
-    | (have next := ih _ _ _ _ h; subst_pairs; base_len_chain)
+    | (have next := ih _ _ _ _ h; base_len_chain)
     | base_len_close h
     | simp [fail] at h
 
@@ -4736,13 +4992,12 @@ private theorem nestedReplaceTemplatePrepared (rows : U32 → Option env.Decl) (
                 (fun j occ => occ.elim (fa1 j) (fun x => x.elim (fb1 j) (fc1 j))) build
               exact ((p1.trans p2).trans p3).trans finish
       | _ =>
-        all_goals
-          obtain ⟨n, unpack, run⟩ := bind_eq_ok run
-          obtain ⟨⟨v, t1⟩, build, run⟩ := bind_eq_ok run
-          cases Result.ok_injective run
-          cases core.result.Result.Ok.inj success
-          obtain ⟨raw, decoded, freeness⟩ := source
-          exact prior.node (raw_inv (termCell_of_unpack_wf prior.store.terms.store unpack) decoded) freeness build
+        obtain ⟨n, unpack, run⟩ := bind_eq_ok run
+        obtain ⟨⟨v, t1⟩, build, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        cases core.result.Result.Ok.inj success
+        obtain ⟨raw, decoded, freeness⟩ := source
+        exact prior.node (raw_inv (termCell_of_unpack_wf prior.store.terms.store unpack) decoded) freeness build
     | some hit =>
       obtain ⟨f, n, empty, d, np, args⟩ := hit
       obtain ⟨headScope, headRead, argsOK, scopedArgs⟩ := nestedHitScoped source hhit
@@ -5042,7 +5297,8 @@ private theorem zeroRankCollectError (kAll gAux us args : Slice U32) (np : Usize
   subst out
   unwind run
   all_goals first
-    | (cases Result.ok_injective run; try cases success)
+    | (cases Result.ok_injective run; done)
+    | (cases Result.ok_injective run; cases success)
     | exact ih _ _ _ _ _ _ run _ _ _ rfl _ success
 
 private theorem zeroRankIndexError (kAll : Slice U32)
@@ -5061,7 +5317,8 @@ private theorem zeroRankIndexError (kAll : Slice U32)
   subst out
   unwind run
   all_goals first
-    | (cases Result.ok_injective run; try cases success)
+    | (cases Result.ok_injective run; done)
+    | (cases Result.ok_injective run; cases success)
     | exact ih _ _ _ _ _ run _ _ rfl _ success
 
 

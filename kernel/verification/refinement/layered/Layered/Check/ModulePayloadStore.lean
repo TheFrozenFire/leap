@@ -14,15 +14,68 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Session
 
 namespace Layered.Check.ModuleCodec
 
-/-- An accepted row's type is read through the generated metadata index at
-the payload's actual predecessor. -/
-theorem declaration_type_closed {block : parse.artifact.decls.BlockReader} {input : parse.Input}
-    {reader tail : parse.artifact.wire.Reader} {group : parse.artifact.decls.Group}
-    {index : Usize} {row : env.Decl} (store : StoreOK input.t.u.levels input.t.scope)
-    (call : block.declaration input reader group index = Result.ok (.Ok row, tail)) : TermClosed input.t row.ty := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, ty, _, _, _, _, termAt, _, _, typeAt, _⟩ :=
-    declaration_payload_header call
-  obtain ⟨_, _, metadata, derefAt, metaAt, noFree, _⟩ := block_term_fields termAt
+section
+open ModuleWire
+
+private theorem leValue_bound (bytes : List UInt8) : leValue bytes < 256 ^ bytes.length := by
+  induction bytes with
+  | nil => decide
+  | cons b rest ih =>
+    have byte := UInt8.toNat_lt b
+    change b.toNat + 256 * leValue rest < 256 ^ (rest.length + 1)
+    rw [Nat.pow_succ]
+    omega
+
+private theorem readU32_bound {bytes tail : List UInt8} {value : Nat}
+    (read : readU32 bytes = some (value, tail)) : value < 2 ^ 32 := by
+  by_cases fits : 4 ≤ bytes.length
+  · have same : leValue (bytes.take 4) = value := by
+      exact (Prod.mk.inj (Option.some.inj (by simpa [readU32, takeBytes, fits] using read))).1
+    have bound := leValue_bound (bytes.take 4)
+    rwa [List.length_take_of_le fits, same] at bound
+  · simp [readU32, takeBytes, fits] at read
+
+private theorem read_ctor_fields_bound {bytes tail : List UInt8} {owner : WireRow}
+    {params fields : Nat} (read : reads readKind bytes (.ctor owner params fields) tail) :
+    fields ≤ 2 ^ 32 := by
+  unfold reads readKind at read
+  simp only [Bind.bind, StateT.bind] at read
+  obtain ⟨⟨tag, afterTag⟩, _, read⟩ := Option.bind_eq_some_iff.mp read
+  dsimp only at read
+  split at read
+  all_goals try simp only [StateT.bind, StateT.pure, Pure.pure] at read
+  all_goals try
+    (solve
+      | repeat obtain ⟨⟨_, _⟩, _, read⟩ := Option.bind_eq_some_iff.mp read
+        cases Option.some.inj read
+      | contradiction)
+  obtain ⟨⟨_, _⟩, _, read⟩ := Option.bind_eq_some_iff.mp read
+  obtain ⟨⟨_, _⟩, _, read⟩ := Option.bind_eq_some_iff.mp read
+  obtain ⟨⟨_, _⟩, fieldAt, read⟩ := Option.bind_eq_some_iff.mp read
+  cases Option.some.inj read
+  exact Nat.le_of_lt (readU32_bound fieldAt)
+
+private theorem declaration_ctor_fields_bound {block : parse.artifact.decls.BlockReader}
+    {input : parse.Input} {reader tail : parse.artifact.wire.Reader}
+    {group : parse.artifact.decls.Group} {index : Usize} {row : env.Decl} {parent : U32}
+    {params fields : Usize}
+    (call : block.declaration input reader group index = Result.ok (.Ok row, tail))
+    (kind : row.kind = .Constructor parent params fields) : fields.val ≤ 2 ^ 32 := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, storedKind, _,
+    kindAt, _, exactKind, _⟩ := declaration_payload_header call
+  rw [kind] at exactKind
+  cases storedKind <;> simp only [PayloadKindRead] at exactKind
+  rename_i owner arguments count
+  rw [← exactKind.2.2]
+  exact read_ctor_fields_bound kindAt
+
+end
+
+private theorem replay_term_closed {block : parse.artifact.decls.BlockReader} {input : parse.Input}
+    {ref : parse.artifact.wire.Row} {allowed : Bool} {ty : U32}
+    (store : StoreOK input.t.u.levels input.t.scope)
+    (call : block.term input ref allowed = Result.ok (.Ok ty)) : TermClosed input.t ty := by
+  obtain ⟨_, _, metadata, derefAt, metaAt, noFree, _⟩ := block_term_fields call
   unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at derefAt
   cases Result.ok_injective derefAt
   have inBounds : ty.val < termLen input.t.scope := by
@@ -38,21 +91,37 @@ theorem declaration_type_closed {block : parse.artifact.decls.BlockReader} {inpu
     rw [hlen]
     exact (List.getElem?_eq_some_iff.mp hc).1
   obtain ⟨raw, decoded⟩ := store.terms.decodes ty inBounds
-  rw [typeAt]
   have free := (store.terms.exact metaAt decoded).free
   rw [noFree] at free
   exact ⟨raw, decoded, by simpa using free.symm⟩
 
-private theorem DeclarationReads.types_closed {block input group start index reader declarations tail}
+/-- Closed term operands and a bounded constructor field count for a decoded payload row. -/
+structure ReplayDeclSyntaxOK (t : term.Terms) (row : env.Decl) : Prop where
+  type : TermClosed t row.ty
+  value : ∀ val hints, row.kind = .Definition val hints → TermClosed t val
+  rhs : ∀ np ni nm nmin rules k ind r,
+    row.kind = .Recursor np ni nm nmin rules k ind → r ∈ rules.val → TermClosed t r.rhs
+  ctorFields : ∀ parent params fields, row.kind = .Constructor parent params fields → fields.val ≤ 2 ^ 32
+
+private theorem DeclarationReads.terms_closed {block input group start index reader declarations tail}
     (read : DeclarationReads block input group start index reader declarations tail)
     (store : StoreOK input.t.u.levels input.t.scope) :
-    ∀ row ∈ declarations, TermClosed input.t row.ty := by
+    ∀ row ∈ declarations, ReplayDeclSyntaxOK input.t row := by
   induction read with
   | nil => simp
   | cons call _ ih =>
     intro row member
     rcases List.mem_cons.mp member with rfl | earlier
-    · exact declaration_type_closed store call
+    · obtain ⟨⟨_, _, typeAt⟩, terms⟩ := declaration_payload_term_reads call
+      refine ⟨replay_term_closed store typeAt, ?_, ?_, fun _ _ _ => declaration_ctor_fields_bound call⟩
+      · intro val hints kind
+        rw [kind] at terms
+        obtain ⟨_, _, valueAt⟩ := terms
+        exact replay_term_closed store valueAt
+      · intro np ni nm nmin rules k ind rule kind mem
+        rw [kind] at terms
+        obtain ⟨_, rhsAt⟩ := terms rule mem
+        exact replay_term_closed store rhsAt
     · exact ih row earlier
 
 theorem closed_at_growing_nodes {entry exit : term.Terms} {ty : U32}
@@ -60,6 +129,14 @@ theorem closed_at_growing_nodes {entry exit : term.Terms} {ty : U32}
     TermClosed exit ty := by
   obtain ⟨T, read, bound⟩ := closed
   exact ⟨T, read.mono grows, bound⟩
+
+private theorem ReplayDeclSyntaxOK.mono {entry exit : term.Terms} {row : env.Decl}
+    (closed : ReplayDeclSyntaxOK entry row) (grows : TermCellsExtends entry.scope exit.scope) :
+    ReplayDeclSyntaxOK exit row :=
+  ⟨closed_at_growing_nodes closed.type grows,
+    fun _ _ kind => closed_at_growing_nodes (closed.value _ _ kind) grows,
+    fun _ _ _ _ _ _ _ _ kind mem => closed_at_growing_nodes (closed.rhs _ _ _ _ _ _ _ _ kind mem) grows,
+    closed.ctorFields⟩
 
 /-- The evaluator preserves the term store on both successful calls in sort
 inference. The trailing universe writes preserve the store and old cells. -/
@@ -86,15 +163,16 @@ theorem PayloadBlocksRead.preserves_store {imports needs rows directory index bl
     (distinct : (declarations.flatten.map env.Decl.name).Nodup) :
     ImportTermsOK output.t ∧ TermCellsExtends input.t.scope output.t.scope ∧
       ArenaExtends input.t.u.levels output.t.u.levels ∧
-      ∀ key row, installedByKey declarations.flatten prior key = some row → TermClosed output.t row.ty := by
+      (∀ key row, installedByKey declarations.flatten prior key = some row → TermClosed output.t row.ty) ∧
+      (∀ row ∈ declarations.flatten, ReplayDeclSyntaxOK output.t row) := by
   induction trace generalizing prior with
-  | nil => exact ⟨entry, fun _ _ h => h, .refl _, types⟩
-  | @cons _ _ input _ _ _ _ decoded _ complete next _ rest _ _ _ _ _ _ read decodedAt publication _ _ ih =>
+  | nil => exact ⟨entry, fun _ _ h => h, .refl _, types, by simp⟩
+  | @cons _ _ input _ _ _ _ decoded _ complete next _ rest out _ _ _ _ _ read decodedAt publication _ _ ih =>
     have parts : (decoded.map env.Decl.name ++ rest.flatten.map env.Decl.name).Nodup := by
       simpa only [List.flatten_cons, List.map_append] using distinct
     obtain ⟨headKeys, restKeys, _⟩ := List.nodup_append.mp parts
     have published := (block_publication_calls publication).2
-    have rowTypes := read.types_closed entry.store
+    have rowClosed := read.terms_closed entry.store
     obtain ⟨nextRows, _, _⟩ := published.rows_frame table (by simpa only [decodedAt] using headKeys)
     rw [decodedAt] at nextRows
     obtain ⟨nextStore, nextNodes, nextLevels⟩ := published.preserves_terms table
@@ -102,7 +180,7 @@ theorem PayloadBlocksRead.preserves_store {imports needs rows directory index bl
         ArenaExtends input.t.u.levels t.u.levels) ⟨entry, fun _ _ h => h, .refl _⟩ (by
         intro row display checked selected replayed
         rw [decodedAt] at selected
-        obtain ⟨T, decoded, _⟩ := rowTypes row (List.mem_of_getElem? selected)
+        obtain ⟨T, decoded, _⟩ := (rowClosed row (List.mem_of_getElem? selected)).type
         obtain ⟨_, _, _, _, _, stage, final, _, _, _, _, _, _, store, levels,
           inst, nodes, univs, _, sorted, outputAt⟩ :=
           replayed_quotient_sort_entry replayed table entry.store entry.levels entry.inst
@@ -121,12 +199,18 @@ theorem PayloadBlocksRead.preserves_store {imports needs rows directory index bl
       | some foundRow =>
         have same : foundRow = row := Option.some.inj (by simpa only [selected, Option.orElse_some] using found)
         subst foundRow
-        exact rowTypes row (List.mem_of_find?_eq_some selected)
-    obtain ⟨final, finalNodes, finalLevels, finalTypes⟩ := ih nextRows nextStore nextTypes restKeys
-    refine ⟨final, fun k v h => finalNodes k v (nextNodes k v h), nextLevels.trans finalLevels, ?_⟩
-    rw [← installedByKey_reverse prior distinct, List.flatten_cons, List.reverse_append,
-      installedByKey_append, installedByKey_reverse prior headKeys, installedByKey_reverse _ restKeys]
-    exact finalTypes
+        exact (rowClosed row (List.mem_of_find?_eq_some selected)).type
+    obtain ⟨final, finalNodes, finalLevels, finalTypes, finalClosed⟩ := ih nextRows nextStore nextTypes restKeys
+    have grow : TermCellsExtends input.t.scope out.t.scope :=
+      fun key value atCell => finalNodes key value (nextNodes key value atCell)
+    refine ⟨final, grow, nextLevels.trans finalLevels, ?_, ?_⟩
+    · rw [← installedByKey_reverse prior distinct, List.flatten_cons, List.reverse_append,
+        installedByKey_append, installedByKey_reverse prior headKeys, installedByKey_reverse _ restKeys]
+      exact finalTypes
+    · intro row member
+      rcases List.mem_append.mp (show row ∈ decoded ++ rest.flatten from member) with here | later
+      · exact (rowClosed row here).mono grow
+      · exact finalClosed row later
 
 /-- The syntax tables and directory preserve the name-table invariant between
 opening the receiver and the first payload block. -/
@@ -166,13 +250,13 @@ theorem ReaderBinds.replayed_store {H : Type} {inst : parse.artifact.SectionHash
     apply closed_at_growing_nodes _ nodeGrow
     by_cases outside : ∀ saved ∈ call.opened.views.partial_definitions.val, saved.name ≠ key
     · exact types key row ((mask.2 key outside).symm.trans found)
-    · push_neg at outside
+    · push Not at outside
       obtain ⟨saved, member, same⟩ := outside
       obtain ⟨original, _, masked, read, _, _, typeAt⟩ := mask.1 saved member
       rw [same, found] at read
       rw [Option.some.inj read, typeAt]
       exact types saved.name saved original
-  obtain ⟨final, nodes, univs, closed⟩ := trace.preserves_store (opened.kept prepared.1.1)
+  obtain ⟨final, nodes, univs, closed, _⟩ := trace.preserves_store (opened.kept prepared.1.1)
     ⟨store, levels, memo⟩ effectiveTypes (names.symm ▸ distinct)
   refine ⟨final, fun k v h => nodes k v (nodeGrow k v h), levelGrow.trans univs, ⟨localRows.1, ?_⟩, ?_⟩
   · intro i key flag found atFlag
@@ -199,14 +283,14 @@ theorem ReaderBinds.after_store {H : Type} {inst : parse.artifact.SectionHasher 
     call.replayed_store arc mapErr mapErrOk ready unmasked registry table types
   obtain ⟨settled, flush, closedTerms⟩ := artifact_commit_terms call.closeModule
   have idleJobs := call.replay_idle arc mapErrOk table unmasked
-  have settledTerms := (flush_idle mapErr idleJobs flush).1
+  have settledTerms := (flush_idle idleJobs flush).1
   obtain ⟨_, _, effective, opened, mask, active⟩ := call.opened_rows_registry arc mapErrOk table unmasked
   obtain ⟨declarations, trace, names, replayRows, _⟩ := call.replayed_rows opened
   obtain ⟨_, inactive, jobs, _, _, _⟩ :=
     call.close_payload_rows arc mapErrOk opened mask active trace names
-  have final := call.publish.committed arc mapErr mapErrOk jobs inactive
+  have final := call.publish.committed arc mapErrOk jobs inactive
   have finalTerms := final.2.2.2.1.trans (closedTerms.trans settledTerms)
-  obtain ⟨returnedRows, installed, earlier⟩ := call.commit_payload_rows arc mapErr mapErrOk table unmasked trace names
+  obtain ⟨returnedRows, installed, earlier⟩ := call.commit_payload_rows arc mapErrOk table unmasked trace names
   refine ⟨finalTerms.symm ▸ physical, finalTerms.symm ▸ nodes, finalTerms.symm ▸ univs, ?_, ?_⟩
   · intro moduleIndex entry i key flag selected atLevel
     rw [finalTerms]
@@ -288,12 +372,11 @@ theorem artifact_commit_compact {before after : parse.Input} {cp : parse.transac
           rfl
         rw [hce, ← envAt]
         exact (restore_partial_loop_compact _ _ _ hloop).trans hfc
-      · simp only [hb, ↓reduceIte] at hres
+      · simp only [hb] at hres
         cases Result.ok_injective hres
         exact hfc
   exact (commit_env_compact committed).trans hrc
 
-set_option maxHeartbeats 600000 in
 -- The close binders retain the complete extracted input records.
 /-- Successful acquisition provides the next call's readiness once the
 payload restores its predecessor mask and publishes the installed rows. -/
@@ -319,28 +402,28 @@ theorem ReaderBinds.after_entry_ready {H : Type} {inst : parse.artifact.SectionH
   have closedNames : NameKeysOK call.closed.env := by
     apply artifact_commit_name_keys arc call.closeModule
     intro settled flush
-    have envAt := (flush_idle mapErr replayJobs flush).2.1
+    have envAt := (flush_idle replayJobs flush).2.1
     exact envAt.symm ▸ replayNames
   have closedComp : call.closed.env.compact_name_intern = none := by
     apply artifact_commit_compact call.closeModule
     intro settled flush
-    have envAt := (flush_idle mapErr replayJobs flush).2.1
+    have envAt := (flush_idle replayJobs flush).2.1
     exact envAt.symm ▸ replayComp
   let publishing := {call.closed with views := {call.closed.views with artifacts := call.publish.registry}}
   have finalNames : NameKeysOK after.env := by
     apply artifact_commit_name_keys (before := publishing) arc call.publish.close
     intro settled flush
     have envAt : settled.env = call.closed.env :=
-      (flush_idle mapErr (inp := publishing) jobs flush).2.1
+      (flush_idle (inp := publishing) jobs flush).2.1
     exact envAt.symm ▸ closedNames
   have finalComp : after.env.compact_name_intern = none := by
     apply artifact_commit_compact (before := publishing) call.publish.close
     intro settled flush
     have envAt : settled.env = call.closed.env :=
-      (flush_idle mapErr (inp := publishing) jobs flush).2.1
+      (flush_idle (inp := publishing) jobs flush).2.1
     exact envAt.symm ▸ closedComp
-  have final := call.publish.committed arc mapErr mapErrOk jobs inactive
-  have artifacts := call.after_ready arc mapErr mapErrOk table unmasked ready.artifacts utf8
+  have final := call.publish.committed arc mapErrOk jobs inactive
+  have artifacts := call.after_ready arc mapErrOk table unmasked ready.artifacts utf8
   obtain ⟨physical, _, _, finalRegistry, finalTypes⟩ :=
     call.after_store arc mapErr mapErrOk ready unmasked registry table types
   exact ⟨⟨⟨_, final.2.2.2.2 _ rows⟩, finalNames, artifacts, physical.store, physical.levels, physical.inst, finalComp⟩,
@@ -360,10 +443,10 @@ theorem WriterBinds.after_store {H : Type} {inst : parse.artifact.SectionHasher 
       ArenaExtends before.t.u.levels after.t.u.levels := by
   obtain ⟨settled, flush, closedTerms⟩ := artifact_commit_terms call.closeModule
   let moved := {before with views := {before.views with installed_blocks := call.emptied}}
-  have settledFrame := flush_success_frame (before := moved) arc mapErr mapErrOk ready.store ready.levels
+  have settledFrame := flush_success_frame (before := moved) mapErr mapErrOk ready.store ready.levels
     ready.inst ready.names.tables.flush flush
   obtain ⟨jobs, inactive⟩ := call.inner_idle mapErrOk mark
-  have final := call.publish.committed arc mapErr mapErrOk jobs inactive
+  have final := call.publish.committed arc mapErrOk jobs inactive
   rw [final.2.2.2.1, closedTerms]
   refine ⟨⟨settledFrame.store, settledFrame.levels, settledFrame.inst⟩, ?_, ?_⟩
   · intro key node found
@@ -373,7 +456,6 @@ theorem WriterBinds.after_store {H : Type} {inst : parse.artifact.SectionHasher 
     rw [settledFrame.levelCells]
     exact found
 
-set_option maxHeartbeats 600000 in
 -- The close binders retain the complete extracted input records.
 /-- Successful publication supplies the physical conditions for a subsequent
 artifact call using the returned receiver. -/
@@ -389,18 +471,18 @@ theorem WriterBinds.after_entry_ready {H : Type} {inst : parse.artifact.SectionH
   obtain ⟨prior, table⟩ := ready.rows
   obtain ⟨jobs, inactive⟩ := call.inner_idle mapErrOk mark
   obtain ⟨_, _, _, ⟨rows, closedTable⟩, _⟩ := call.inner_rows arc mapErrOk table
-  have final := call.publish.committed arc mapErr mapErrOk jobs inactive
+  have final := call.publish.committed arc mapErrOk jobs inactive
   let moved := {before with views := {before.views with installed_blocks := call.emptied}}
   have closedNames : NameKeysOK call.closed.env := by
     apply artifact_commit_name_keys (before := moved) arc call.closeModule
     intro settled flush
-    have frame := flush_success_frame (before := moved) arc mapErr mapErrOk ready.store ready.levels ready.inst
+    have frame := flush_success_frame (before := moved) mapErr mapErrOk ready.store ready.levels ready.inst
       ready.names.tables.flush flush
     exact Layered.Session.NameKeysOK.agree ready.names frame.env frame.namesWF frame.keysWF
   have closedComp : call.closed.env.compact_name_intern = none := by
     apply artifact_commit_compact (before := moved) call.closeModule
     intro settled flush
-    have frame := flush_success_frame (before := moved) arc mapErr mapErrOk ready.store ready.levels ready.inst
+    have frame := flush_success_frame (before := moved) mapErr mapErrOk ready.store ready.levels ready.inst
       ready.names.tables.flush flush
     exact frame.compact.trans ready.compact
   let publishing := {call.closed with views := {call.closed.views with artifacts := call.publish.registry}}
@@ -408,16 +490,16 @@ theorem WriterBinds.after_entry_ready {H : Type} {inst : parse.artifact.SectionH
     apply artifact_commit_name_keys (before := publishing) arc call.publish.close
     intro settled flush
     have envAt : settled.env = call.closed.env :=
-      (flush_idle mapErr (inp := publishing) jobs flush).2.1
+      (flush_idle (inp := publishing) jobs flush).2.1
     exact envAt.symm ▸ closedNames
   have finalComp : after.env.compact_name_intern = none := by
     apply artifact_commit_compact (before := publishing) call.publish.close
     intro settled flush
     have envAt : settled.env = call.closed.env :=
-      (flush_idle mapErr (inp := publishing) jobs flush).2.1
+      (flush_idle (inp := publishing) jobs flush).2.1
     exact envAt.symm ▸ closedComp
   obtain ⟨physical, _, _⟩ := call.after_store arc mapErr mapErrOk mark ready
-  exact ⟨⟨rows, final.2.2.2.2 rows closedTable⟩, names, call.after_ready arc mapErr mapErrOk mark table ready.artifacts utf8,
+  exact ⟨⟨rows, final.2.2.2.2 rows closedTable⟩, names, call.after_ready arc mapErrOk mark table ready.artifacts utf8,
     physical.store, physical.levels, physical.inst, finalComp⟩
 
 /-- The reached receiver of a successful public write is ready for its next
