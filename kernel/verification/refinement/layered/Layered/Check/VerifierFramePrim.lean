@@ -445,20 +445,20 @@ private def resumeVerifierFrame (prev : Name) (remaining : Option (IO.Ref Nat))
   return (ty, ← instantiateMVars proof)
 
 private def addVerifierFramePart (decl : Name) (steps : Nat)
-    (initial : Option (TSyntax `ident × TSyntax `term)) : TermElabM Unit := do
+    (initial : Option (TSyntax `term × (MVarId → TacticM Unit))) : TermElabM Unit := do
   if steps == 0 then throwError "verifier frame segments must advance at least one step"
   let (partName, part) ← verifierFrameParts decl
   let remaining ← some <$> IO.mkRef steps
   let pending ← IO.mkRef #[]
   let (target, proof) ← match initial with
-    | some (fn, syntaxType) =>
+    | some (syntaxType, setup) =>
       if part != 0 then throwError "verifier frame already started"
       let ty ← Term.elabTermEnsuringType syntaxType (mkSort .zero)
       Term.synthesizeSyntheticMVarsNoPostponing
       let ty ← instantiateMVars ty
       let p ← mkFreshExprMVar ty
-      let (_, goal) ← p.mvarId!.introNP (ty.getForallArity - 3)
-      verifierFrameSegment goal remaining pending (evalTactic (← `(tactic| (intro hv call hF; vstart $fn))))
+      verifierFrameSegment p.mvarId! remaining pending do
+        setup p.mvarId!
       pure (ty, p)
     | none =>
       if part == 0 then throwError "verifier frame has no initial segment"
@@ -479,7 +479,14 @@ private def addVerifierFramePart (decl : Name) (steps : Nat)
 
 /-- Begin a verifier frame proof with a checked prefix of the normal `vrun` traversal. -/
 elab "begin_verifier_frame " decl:ident " for " fn:ident steps:num " : " ty:term : command =>
-  liftTermElabM <| addVerifierFramePart decl.getId steps.getNat (some (fn, ty))
+  liftTermElabM <| addVerifierFramePart decl.getId steps.getNat (some (ty, fun goal => do
+    let (_, body) ← goal.introNP ((← goal.getType).getForallArity - 3)
+    setGoals [body]
+    evalTactic (← `(tactic| (intro hv call hF; vstart $fn)))))
+
+/-- Begin a verifier frame with explicit setup, such as a fixed-point induction step. -/
+elab "begin_verifier_frame " decl:ident steps:num " : " ty:term " => " setup:tacticSeq : command =>
+  liftTermElabM <| addVerifierFramePart decl.getId steps.getNat (some (ty, fun _ => evalTactic setup))
 
 /-- Check the next segment of a verifier frame, leaving the remaining run as premises. -/
 elab "split_verifier_frame " decl:ident steps:num : command =>
