@@ -195,6 +195,9 @@ enum Request {
     CommitModule(Provenance),
     RollbackModule,
     Check(#[serde(with = "bytes")] Vec<u8>, Vec<CheckLimit>),
+    /// Check a stand-in module's declarations atomically under one uniform limit, with no fallback axiom
+    /// substitution or per-declaration skipping on refusal.
+    CheckStrict(#[serde(with = "bytes")] Vec<u8>, CheckLimit),
     Inductive(#[serde(with = "bytes")] Vec<u8>),
     /// Check a batch and keep it installed as a tentative layer: the elaborator publishes it next, or retracts it.
     /// The prefix retains each installation's limits; the candidates use the caller's explicit limits.
@@ -279,6 +282,30 @@ impl Limits<'static> {
 
     /// No candidate budget or cancellation token. Pending declarations carry their own limits.
     pub const NONE: Self = Limits { heartbeats: 0, max_rec_depth: 0, cancelled: &|| false };
+}
+
+/// A typed kernel refusal of a stand-in module's declarations ([`BuildKernel::check_stand_in`]).
+#[derive(Clone, Debug)]
+pub struct StandInCheckError {
+    pub kind: &'static str,
+    pub message: String,
+    pub report: Option<super::report::Report>,
+}
+
+/// Classify a kernel check failure into a stable machine-readable diagnostic kind.
+pub fn report_kind(report: Option<&super::report::Report>, message: &str) -> &'static str {
+    match report.map(|r| &r.exception) {
+        Some(super::report::Exception::DeterministicTimeout) => "timeout",
+        Some(super::report::Exception::DeepRecursion) => "maxRecDepth",
+        Some(super::report::Exception::ExcessiveMemory) => "excessiveMemory",
+        Some(super::report::Exception::Interrupted) => "interrupted",
+        Some(_) => "kernel",
+        None if message.contains("deterministic timeout") => "timeout",
+        None if message.contains("deep recursion") || message.contains("maximum recursion depth") => "maxRecDepth",
+        None if message.contains("excessive memory") => "excessiveMemory",
+        None if message.contains("interrupted") => "interrupted",
+        None => "kernel",
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -610,6 +637,74 @@ impl BuildKernel {
             }
             #[cfg(test)]
             Self::Local(k) => k.check(st, cs),
+        }
+    }
+
+    /// Check a stand-in module's declarations atomically under `limits`: every declaration must be accepted by the
+    /// kernel (no `addAsAxiom` fallback, no omitted declarations, no per-unit recovery after failure). Explicit zero
+    /// limits remain unlimited, matching Lean's kernel semantics. On refusal the kernel checkpoint is rolled back
+    /// and a typed [`StandInCheckError`] is returned.
+    pub fn check_stand_in(&mut self, st: &Store, env: &Env, cs: &[&Const], limits: &Limits) -> Result<(), StandInCheckError> {
+        match self {
+            Self::Background(w) => {
+                w.finish().map_err(|message| {
+                    let report = w.report.take();
+                    let kind = report_kind(report.as_ref(), &message);
+                    StandInCheckError { kind, message, report }
+                })?;
+                if !w.refused.is_empty() || !w.refused_before.is_empty() {
+                    return Err(StandInCheckError {
+                        kind: "kernel",
+                        message: format!("refusing stand-in check with {} stale refusals", w.refused.len() + w.refused_before.len()),
+                        report: None,
+                    });
+                }
+                if (limits.cancelled)() {
+                    let report = Some(super::report::Report::without_terms(super::report::Exception::Interrupted));
+                    return Err(StandInCheckError { kind: "interrupted", message: "interrupted".into(), report });
+                }
+                w.settle_absent(st, env, cs, &[]);
+                let branch = w.branch.clone();
+                let env = Declarations::branch(env, branch.as_ref(), w.own_from);
+                w.kept.resolve(env);
+                let cs = w.kept.unchecked(st, cs, env);
+                if cs.is_empty() {
+                    return Ok(());
+                }
+                let (packet, written) = Writer::transport_ordered_in(st, env.env, &cs);
+                w.report = None;
+                w.request(&Request::CheckStrict(packet, limits.check_limit()));
+                match w.done_unless(limits.cancelled) {
+                    Ok(_) => {
+                        w.kept.add_layer(st, env, &written);
+                        Ok(())
+                    }
+                    Err(message) => {
+                        let report = w.report.take();
+                        let kind = report_kind(report.as_ref(), &message);
+                        Err(StandInCheckError { kind, message, report })
+                    }
+                }
+            }
+            #[cfg(test)]
+            Self::Local(k) => {
+                static UNCANCELLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                let cp = ModuleCheckpoint::new(k).map_err(|message| StandInCheckError { kind: "kernel", message, report: None })?;
+                let res = leap_kernel::limits::with_limits(limits.heartbeats, limits.max_rec_depth, &UNCANCELLED, || k.check_finished(st, cs));
+                match res {
+                    Ok(()) => {
+                        k.input.commit_checkpoint(&cp.input).map_err(|e| StandInCheckError { kind: "kernel", message: e.to_string(), report: None })?;
+                        Ok(())
+                    }
+                    Err(message) => {
+                        let report = k.take_report();
+                        let _ = k.input.rollback(cp.input);
+                        k.to.rollback(cp.memo);
+                        let kind = report_kind(report.as_ref(), &message);
+                        Err(StandInCheckError { kind, message, report })
+                    }
+                }
+            }
         }
     }
 
@@ -1312,6 +1407,19 @@ impl BuildKernel {
                 if !w.absent.is_empty() {
                     return Err(format!("{} declarations the module's environment does not have are still in the kernel", w.absent.len()));
                 }
+                if matches!(provenance, Provenance::StandIn)
+                    && (!w.refused.is_empty()
+                        || !w.refused_before.is_empty()
+                        || !w.kept.fallbacks.is_empty()
+                        || !w.kept.held.is_empty())
+                {
+                    return Err(format!(
+                        "refusing to commit stand-in with {} kernel refusals, {} fallbacks, {} held replacements",
+                        w.refused.len() + w.refused_before.len(),
+                        w.kept.fallbacks.len(),
+                        w.kept.held.len(),
+                    ));
+                }
                 w.request(&Request::CommitModule(provenance));
                 let mut bytes = w.done()?;
                 w.kept.commit_module();
@@ -1331,11 +1439,16 @@ impl BuildKernel {
                 // A failed asynchronous check is discarded together with this speculative suffix.
                 let _ = w.finish();
                 w.deferred_failure = None;
+                w.refused.clear();
+                w.refused_before.clear();
+                w.report = None;
                 w.request(&Request::RollbackModule);
                 w.done()?;
                 w.kept.rollback_module();
                 w.absent.clear();
                 w.limits.clear();
+                w.branch = None;
+                w.revision = None;
                 Ok(())
             }
             #[cfg(test)]
@@ -1944,8 +2057,11 @@ impl Kept {
     fn rollback_module(&mut self) {
         for k in self.module.take().expect("active module") { self.confirmed.remove(&k); }
         self.unresolved.clear();
+        self.held.clear();
         self.fallbacks.clear();
         self.preliminary_only.clear();
+        self.tentative.clear();
+        self.parked.clear();
     }
     /// A batch the worker installed as a tentative layer: what the environment has is confirmed by position, the
     /// rest once it is published.
@@ -3295,6 +3411,13 @@ fn requests(
                 let st = store.as_mut().unwrap();
                 tentative.layer(kernel, |kernel| check_recovering(kernel, st, &cs.iter().collect::<Vec<_>>(), &budgets))
                     .map(|refused| if refused.is_empty() { Vec::new() } else { bincode::serialize(&refused).expect("serialize refusals") })
+            }
+            Request::CheckStrict(bytes, budget) => {
+                let cs = decode(&mut store, &bytes);
+                drop(bytes);
+                let st = store.as_ref().unwrap();
+                let cs: Vec<_> = cs.iter().collect();
+                tentative.layer(kernel, |kernel| budget.check(kernel, st, &cs, None)).map(|()| Vec::new())
             }
             Request::Tentative(bytes, mutual, budget) => {
                 let cs = decode(&mut store, &bytes);
@@ -5254,5 +5377,103 @@ mod tests {
         }
         let unrelated = set(&["Absent.other", "Absent.ax.rec"], &mut st);
         assert!(!mentions_any(&st, &env, &[&block, &constructor, &axiom], &[prop], &unrelated));
+    }
+
+    #[test]
+    fn check_stand_in_respects_limits_explicit_zero_and_prevents_partial_commits() {
+        use std::os::unix::net::UnixStream;
+        let (client_rw, server_rw) = UnixStream::pair().unwrap();
+        let client_r = client_rw.try_clone().unwrap();
+        let server_r = server_rw.try_clone().unwrap();
+        let client_fd = std::os::fd::AsRawFd::as_raw_fd(&client_r);
+        let server_thread = std::thread::spawn(move || {
+            let mut ep = Endpoint::local();
+            let mut out = BufWriter::new(server_rw);
+            let mut inp = BufReader::new(server_r);
+            send(&mut out, &ep.response(Ok(ep.id.to_bytes().to_vec()), None, false)).unwrap();
+            let trust = std::sync::Mutex::new(TrustState::new());
+            let _ = requests(&mut test_kernel(), &mut inp, &mut out, &mut ep, &mut None, &trust);
+        });
+        let mut bk = Worker::ready(None, Box::new(client_rw), Box::new(client_r), client_fd).unwrap();
+
+        let mut st = Store::empty();
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let type0 = st.sort(one);
+        let nat_n = st.names.of("Nat");
+        let zero_n = st.names.of("Nat.zero");
+        let succ_n = st.names.of("Nat.succ");
+        let nat_e = st.cnst(nat_n, &[]);
+        let zero_e = st.cnst(zero_n, &[]);
+        let succ_e = st.cnst(succ_n, &[]);
+        let succ_ty = st.pi(st.names.of("n"), crate::expr::Binder::Default, nat_e, nat_e);
+        let c_nat = Const { name: nat_n, lparams: vec![], ty: type0, kind: Kind::Axiom, unsafe_: false };
+        let c_zero = Const { name: zero_n, lparams: vec![], ty: nat_e, kind: Kind::Axiom, unsafe_: false };
+        let c_succ = Const { name: succ_n, lparams: vec![], ty: succ_ty, kind: Kind::Axiom, unsafe_: false };
+        let mut deep_val = zero_e;
+        for _ in 0..48 {
+            deep_val = st.app(succ_e, deep_val);
+        }
+        let deep_n = st.names.of("Deep.val");
+        let c_deep = Const {
+            name: deep_n,
+            lparams: vec![],
+            ty: nat_e,
+            kind: Kind::Def { value: deep_val, hints: Hints::Regular(0), all: vec![deep_n], partial: false },
+            unsafe_: false,
+        };
+        let bad_n = st.names.of("Bad.def");
+        let c_bad = Const {
+            name: bad_n,
+            lparams: vec![],
+            ty: type0, // wrong type: `zero_e : Nat`, not `Type`
+            kind: Kind::Def { value: zero_e, hints: Hints::Regular(0), all: vec![bad_n], partial: false },
+            unsafe_: false,
+        };
+        let env = Env::new(vec![c_nat.clone(), c_zero.clone(), c_succ.clone(), c_deep.clone(), c_bad.clone()]);
+
+        let native = |index: u32| NativeModule { index, name: format!("M{index}"), imports: Vec::new(), partial_axioms: Vec::new() };
+        bk.register_module(0, "M0").unwrap();
+        bk.register_module(1, "M1").unwrap();
+        bk.register_module(2, "M2").unwrap();
+
+        // 1. Tiny heartbeat cap rejects `c_deep` with `kind == "timeout"` and rolls back cleanly.
+        bk.begin_module(native(0)).unwrap();
+        let tight_hb = Limits { heartbeats: 10, max_rec_depth: 512, cancelled: &|| false };
+        let err = bk.check_stand_in(&st, &env, &[&c_nat, &c_zero, &c_succ, &c_deep], &tight_hb).unwrap_err();
+        assert_eq!(err.kind, "timeout", "expected timeout kind, got {err:?}");
+        assert!(matches!(err.report.as_ref().map(|r| &r.exception), Some(super::report::Exception::DeterministicTimeout)));
+        assert!(!bk.declared(&st, nat_n), "atomic CheckStrict must roll back prefix on failure");
+        assert!(!bk.declared(&st, deep_n));
+        bk.rollback_module().unwrap();
+
+        // 2. Tiny maxRecDepth rejects `c_deep` (48 nested apps > 1*16 frames) with `kind == "maxRecDepth"`.
+        bk.begin_module(native(0)).unwrap();
+        let tight_depth = Limits { heartbeats: 0, max_rec_depth: 1, cancelled: &|| false };
+        let err = bk.check_stand_in(&st, &env, &[&c_nat, &c_zero, &c_succ, &c_deep], &tight_depth).unwrap_err();
+        assert_eq!(err.kind, "maxRecDepth", "expected maxRecDepth kind, got {err:?}");
+        assert!(matches!(err.report.as_ref().map(|r| &r.exception), Some(super::report::Exception::DeepRecursion)));
+        assert!(!bk.declared(&st, nat_n));
+        bk.rollback_module().unwrap();
+
+        // 3. Defense in depth: even if `kernel.check` records a refusal and substitutes an axiom,
+        // `commit_module(Provenance::StandIn)` MUST reject and `rollback_module` MUST clear `refused`/`report`.
+        bk.begin_module(native(1)).unwrap();
+        bk.check(&st, &env, &[&c_nat, &c_zero, &c_bad]).unwrap();
+        let commit_err = bk.commit_module(Provenance::StandIn).unwrap_err();
+        assert!(commit_err.contains("refusing to commit stand-in"), "unexpected commit err: {commit_err}");
+        bk.rollback_module().unwrap();
+        assert!(bk.take_refusals().is_empty(), "rollback_module must clear stale refusals");
+        assert!(bk.take_report().is_none(), "rollback_module must clear stale report");
+
+        // 4. Explicit zero limits (`heartbeats: 0, max_rec_depth: 0`) remain unlimited and commit cleanly
+        // on the very same worker after earlier refusals and rollbacks.
+        bk.begin_module(native(2)).unwrap();
+        bk.check_stand_in(&st, &env, &[&c_nat, &c_zero, &c_succ, &c_deep], &Limits::NONE).unwrap();
+        let (_hash, section) = bk.commit_module(Provenance::StandIn).unwrap();
+        assert!(!section.is_empty());
+        assert!(bk.declared(&st, deep_n));
+
+        drop(bk);
+        server_thread.join().unwrap();
     }
 }
