@@ -151,7 +151,7 @@ theorem ReplaceQueueAt.full_spec {reg₀ q outss regF}
       ∃ (hi' : i < outss.length), ∃ σ τ,
         σ.1 <+: regF ∧ τ.1 <+: regF ∧
         ReplaceCtorsAt containers primary privAt litSupport np lsB (q[i]'hi) σ (outss[i]'hi') τ) ∧
-    (∀ (a : Nat) (_ha0 : reg₀.length ≤ a) (haF : a < regF.length),
+    (∀ (a : Nat), reg₀.length ≤ a → ∀ (haF : a < regF.length),
       AuxEntrySpec containers (regF[a]'haF) ∧
       ∃ (ho : q.length + (a - reg₀.length) < outss.length), ∃ σ τ,
         σ.1 <+: regF ∧ τ.1 <+: regF ∧
@@ -225,9 +225,6 @@ end QueueExtract
 section RestoreReads
 
 variable (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
-
-private abbrev pLen (b : BlockDecl) : Nat := b.types.length
-private abbrev rLen {b : BlockDecl} (syn : BlockSyn b) : Nat := syn.registry.length
 
 theorem pubAxRoles_coord_priv_none (a : Fin syn.registry.length) :
     (pubAxRoles P bev.fe bev.primNames_nodup bev.names_fresh).coord (bev.priv a.val) = none := by
@@ -3648,7 +3645,7 @@ theorem aux_container_ctor_spec {rs : List Row} (hlay : BlockLayoutPos P.rows b 
     let d₀ := bev.entryDecor a
     RowFieldExchange P.E e.η d₀ (.inl e.sort) c ∧
     ∃ (ci : ContainerAt SessionHead Name) (ctorTree peeled copied : DExpr SessionHead)
-      (rc : Row) (_hrc : rc ∈ P.rows) (hnd : rc.params.Nodup)
+      (rc : Row), rc ∈ P.rows ∧ ∃ (hnd : rc.params.Nodup)
       (ty₀ : Expr P.ζ rc.params.length 0) (u : Level rc.params.length)
       (hcSpec : c.val < (syn.registry[a]).specializedCtorBodies.length),
       rc.params = ci.levelParams ∧
