@@ -14,9 +14,9 @@ import Metalean.Semantics.Inversion
 - Section 3: **S2** (`replaceBody_restore_defeq` and `replaceBody_extMap_defeqNoRec`):
   if `ReplaceBodyAt` transforms `e` to `out`, then `restoreMap x' ≡ x` in `fe.pubEnv` and
   `extMap x' ≡ primMap x` in `DefeqNoRec`.
-- Section 4: **S3** (`aux_ctxEquivNoRec`, `prim_ctxEquivNoRec`, `aux_toPos_substWF`,
-  `aux_toPos_entry_typeEq`): relating the expanded auxiliary (and primary) field telescopes
-  to `blockDecor.srcFields` and the container's positional telescope `allFieldTele`.
+- Section 4: **S3** (`aux_ctxEquivNoRec`, `prim_ctxEquivNoRec`, `aux_field_exchange_noRec`):
+  relating the expanded auxiliary (and primary) field telescopes to `blockDecor.srcFields` and
+  the container's positional telescope `allFieldTele`.
 -/
 
 @[expose] public section
@@ -1318,45 +1318,6 @@ private theorem hit_param_defeq {cb m : Nat}
     (fun _ _ _ h1 => by cases h1) hliftRd hyRd (by rwa [hrenSub])
   rwa [hrenSub] at hco
 
-private theorem subst_liftN_castAdd {ζ : Sigs} {ℓ m₀ n₀ : Nat} (σ : Subst ζ ℓ m₀ n₀) :
-    ∀ (k : Nat) (v : Fin m₀), σ.liftN k (v.castAdd k) = (σ v).rename (Fin.castAdd k) := by
-  intro k
-  induction k with
-  | zero =>
-    intro v
-    change σ v = (σ v).rename Ren.id
-    exact (Expr.rename_id _).symm
-  | succ k ihk =>
-    intro v
-    change (σ.liftN k).lift (v.castAdd k).castSucc = _
-    rw [Subst.lift_castSucc, ihk v]
-    simp only [Expr.wk, Expr.wkFrom, Expr.rename_rename]
-    congr 1; funext w; ext
-    have hw : w.val < n₀ + k := by omega
-    simp [Ren.comp, Ren.wkFrom, hw]
-
-private theorem subst_liftN_natAdd {ζ : Sigs} {ℓ m₀ n₀ : Nat} (σ : Subst ζ ℓ m₀ n₀) :
-    ∀ (k : Nat) (j : Fin k), σ.liftN k (Fin.natAdd m₀ j) = .var (Fin.natAdd n₀ j) := by
-  intro k
-  induction k with
-  | zero => intro j; exact j.elim0
-  | succ k ihk =>
-    intro j
-    cases j using Fin.lastCases with
-    | last =>
-      have h1 : Fin.natAdd m₀ (Fin.last k) = Fin.last (m₀ + k) := Fin.ext (by simp)
-      have h2 : Fin.natAdd n₀ (Fin.last k) = Fin.last (n₀ + k) := Fin.ext (by simp)
-      change (σ.liftN k).lift (Fin.natAdd m₀ (Fin.last k)) = _
-      rw [h1, h2, Subst.lift_last]
-    | cast j =>
-      have h1 : Fin.natAdd m₀ j.castSucc = (Fin.natAdd m₀ j).castSucc := Fin.ext (by simp)
-      change (σ.liftN k).lift (Fin.natAdd m₀ j.castSucc) = _
-      rw [h1, Subst.lift_castSucc, ihk j]
-      dsimp only [Expr.wk, Expr.wkFrom]
-      rw [Expr.rename.var]
-      simp only [Ren.wkFrom, (Fin.natAdd n₀ j).isLt, ↓reduceDIte]
-      exact congrArg Expr.var (Fin.ext (by simp))
-
 private theorem tele_append_inj {ζ : Sigs} {ℓ a₀ b₀ : Nat}
     {L₁ L₂ : Ctx ζ ℓ 0 a₀} {R₁ R₂ : Ctx ζ ℓ a₀ b₀}
     (h : L₁ ++ R₁ = L₂ ++ R₂) : L₁ = L₂ ∧ R₁ = R₂ := by
@@ -1990,10 +1951,10 @@ private theorem replaceBody_hit_ctxStep1 {rs : List Row} (hlay : BlockLayoutPos 
     funext v
     cases v using Fin.addCases with
     | left q =>
-      rw [Fin.append_left, subst_liftN_castAdd ent.d k q, Expr.rename_subst]
+      rw [Fin.append_left, subst_liftN_castAdd_rename ent.d k q, Expr.rename_subst]
       congr 1; funext w; simp only [Subst.precomp, Fin.append_left]
     | right j =>
-      rw [Fin.append_right, subst_liftN_natAdd ent.d k j, Expr.subst_var, Fin.append_right]
+      rw [Fin.append_right, Subst.liftN_var ent.d j, Expr.subst_var, Fin.append_right]
   rw [hfunEq, ← hBΔ_eq.2] at h1
   exact ⟨⟨BIdx₁, hBΔ_eq.1⟩, h1⟩
 
@@ -2026,12 +1987,12 @@ private theorem replaceBody_hit_restEqInd {m k rem : Nat}
     rw [Expr.subst_subst, Expr.subst_var]
     have h1 : (⟨q.val, by have := q.isLt; dsimp only [ent] at *; omega⟩ : Var (ent.J.nparams + k + rem)) =
         (Fin.castAdd k q).castAdd rem := Fin.ext rfl
-    rw [h1, subst_liftN_castAdd, Fin.append_left, Expr.subst_rename]
+    rw [h1, subst_liftN_castAdd_rename, Fin.append_left, Expr.subst_rename]
     congr 1; funext w
     have hw : (⟨w.val, by omega⟩ : Var (bev.fe.np + k + rem)) =
         (Fin.castAdd k w).castAdd rem := Fin.ext rfl
     dsimp only [Subst.comp, Subst.rename]
-    rw [Expr.subst_var, hw, subst_liftN_castAdd, Fin.append_left]
+    rw [Expr.subst_var, hw, subst_liftN_castAdd_rename, Fin.append_left]
   · funext i
     rw [Expr.subst_var, Expr.subst_var]
     by_cases hlt : i.val < k
@@ -2041,7 +2002,7 @@ private theorem replaceBody_hit_restEqInd {m k rem : Nat}
       have h2 : (⟨ent.J.nparams + i.val, by have := i.isLt; dsimp only [ent] at *; omega⟩ :
           Var (ent.J.nparams + k + rem)) =
           (Fin.natAdd ent.J.nparams ⟨i.val, hlt⟩).castAdd rem := Fin.ext (by simp)
-      rw [h1, h2, subst_liftN_castAdd, subst_liftN_castAdd, Fin.append_right, Fin.append_right]
+      rw [h1, h2, subst_liftN_castAdd_rename, subst_liftN_castAdd_rename, Fin.append_right, Fin.append_right]
     · have h1 : (⟨bev.fe.np + (i.cast ent.nidx_eq).val, by have := (i.cast ent.nidx_eq).isLt; omega⟩ :
           Var (bev.fe.np + k + rem)) =
           Fin.natAdd (bev.fe.np + k) ⟨i.val - k, by have := (i.cast ent.nidx_eq).isLt; omega⟩ :=
@@ -2050,7 +2011,7 @@ private theorem replaceBody_hit_restEqInd {m k rem : Nat}
           Var (ent.J.nparams + k + rem)) =
           Fin.natAdd (ent.J.nparams + k) ⟨i.val - k, by have := ent.nidx_eq; have := i.isLt; omega⟩ :=
         Fin.ext (by dsimp; omega)
-      rw [h1, h2, subst_liftN_natAdd, subst_liftN_natAdd]
+      rw [h1, h2, Subst.liftN_var, Subst.liftN_var]
 
 private theorem replaceBody_hit_tail {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     {cb m : Nat}
@@ -3095,7 +3056,7 @@ theorem replaceBody_extMap_defeqNoRec {rs : List Row} (hlay : BlockLayoutPos P.r
 end S2
 
 /-! ### 4. **S3**: Whole-body field telescope coherence (`prim_ctxEquivNoRec`, `aux_ctxEquivNoRec`,
-and auxiliary field exchange `aux_toPos_substWF` / `aux_toPos_entry_typeEq`) -/
+and auxiliary field exchange `aux_field_exchange_noRec`) -/
 
 section S3
 
@@ -4428,7 +4389,7 @@ private theorem aux_fieldEq_subst_noRec
         ↓reduceDIte, Nat.add_sub_cancel_left]
   rw [hL, hR] at hEq1; exact hEq1
 
-/-- **Auxiliary field exchange in `DefeqNoRec` (`aux_toPos_substWF` & `aux_toPos_entry_typeEq`):**
+/-- **Auxiliary field exchange in `DefeqNoRec` (`aux_field_exchange_noRec`):**
 transports the container's `RowFieldExchange` into `DefeqNoRec` over `E' := P.E.snoc (.inductive I)`,
 instantiated at `e.us` and substituted by `auxParams a`! -/
 theorem aux_field_exchange_noRec {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
