@@ -857,7 +857,6 @@ private theorem lookupNewOcc_boolTrue : lookupNewOcc boolRows nBoolTrue = some o
 private theorem lookupNewRole_bool : lookupNewRole boolRows occBool = some (.ind ⟨0, by decide⟩) := rfl
 private theorem lookupNewRole_boolFalse : lookupNewRole boolRows occBoolFalse = some (.ctor ⟨0, by decide⟩ ⟨0, by decide⟩) := rfl
 private theorem lookupNewRole_boolTrue : lookupNewRole boolRows occBoolTrue = some (.ctor ⟨0, by decide⟩ ⟨1, by decide⟩) := rfl
-private theorem lookupNewRole_false : lookupNewRole falseRows occFalse = some (.ind ⟨0, by decide⟩) := rfl
 
 private theorem boolIndDenotes {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     (B : BindingTable (E.snoc (.inductive Metalean.Bool.block)) pre.step) {ℓ : Nat} :
@@ -3298,57 +3297,6 @@ private theorem infer_eqTy :
     (.inferSort rfl rfl (fun _ => ⟨allows_param pU, fun _ => .param rfl (by simp [emptyCtx])⟩))
     .whnfRefl (.sort rfl rfl rfl) (cenv_empty_below 0) .sort
     (infer_relPi S0n.W (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) eEqPi1 rfl) .whnfRefl
-
-private theorem infer_eqReflTy :
-    Derives S1.W (emptyCtx [pU])
-      (.infer .full CEnv.empty eEqReflTy
-        (.sort ((Lvl.param pU).succ.imax ((Lvl.param pU).imax Lvl.zero)))) := by
-  let Δ := emptyCtx [pU]
-  have hNode : ∀ e, S1.W.node e = wNodes e.val := fun _ => rfl
-  have hLvl : ∀ l, S1.W.level l = wLevel l := fun _ => rfl
-  have hDeclEq : S1.W.decl nEq = some dEq := by simp [S1, mkWorld, decl1]
-  let σ₁ := CEnv.empty.push (.rigidVar 0 (.sort (Lvl.param pU)))
-  let vα : CVal := .rigidVar 0 (.sort (Lvl.param pU))
-  let σ₂ := σ₁.push (.rigidVar 1 vα)
-  let va : CVal := .rigidVar 1 vα
-  have hEqConstTy : Derives S1.W Δ (.infer .full σ₂ eEqConst (.pi eSortU CEnv.empty eEqPi1)) :=
-    .inferConst (ls := List.singleton (Lvl.param pU)) (hNode eEqConst)
-      (by simp [World.args, UniverseArgs.toList, vec1, hLvl, wLevel, lParamU, lZero, List.singleton])
-      hDeclEq rfl
-      (fun _ => ⟨(fun _ => ⟨rfl, rfl⟩),
-        (fun u hu => by simp [List.singleton] at hu; subst hu; exact allows_param pU),
-        (fun _ j hj => by simp [UniverseArgs.toList, vec1] at hj; subst hj; exact .param rfl (by simp [Δ, emptyCtx]))⟩)
-      (.constType hDeclEq rfl empty_isRoot_pU
-        (.pi (hNode eEqTy) ⟨rfl, fun _ _ => rfl⟩ ⟨rfl, fun _ _ h => h⟩))
-  have hEvα : Derives S1.W Δ (.eval σ₂ eB1 vα) := .bound (hNode eB1) rfl
-  have hInfα : Derives S1.W Δ (.infer .full σ₂ eB1 (.sort (Lvl.param pU))) :=
-    .inferBound (hNode eB1) rfl (.vNeutral .headRigid .spineNil)
-  have hEva : Derives S1.W Δ (.eval σ₂ eB0 va) := .bound (hNode eB0) rfl
-  have hInfa : Derives S1.W Δ (.infer .full σ₂ eB0 vα) :=
-    .inferBound (hNode eB0) rfl (.vNeutral .headRigid .spineNil)
-  have hInfEqA : Derives S1.W Δ (.infer .full σ₂ eEqA (.pi eB0 σ₁ eEqPi2)) :=
-    .appFullUses (dir := true) (hNode eEqA) hEqConstTy .whnfRefl trivial
-      (.domPi (.sort (hNode eSortU) (hLvl lParamU) rfl))
-      hInfα (fun _ => .convRefl) (fun h => by cases h) hEvα
-      (.instPi (.pi (hNode eEqPi1) ⟨rfl, fun _ _ => rfl⟩ ⟨rfl, fun _ _ h => h⟩))
-  have hInfEqAA : Derives S1.W Δ (.infer .full σ₂ eEqAA (.pi eB1 σ₂ eProp)) :=
-    .appFullUses (dir := true) (hNode eEqAA) hInfEqA .whnfRefl trivial
-      (.domPi (.bound (hNode eB0) rfl)) hInfa (fun _ => .convRefl) (fun h => by cases h) hEva
-      (.instPi (.pi (hNode eEqPi2) ⟨rfl, fun _ _ => rfl⟩ ⟨rfl, fun _ _ h => h⟩))
-  have hInfEqAAA : Derives S1.W Δ (.infer .full σ₂ eEqAAA (.sort Lvl.zero)) :=
-    .appFullUses (dir := true) (hNode eEqAAA) hInfEqAA .whnfRefl trivial
-      (.domPi (.bound (hNode eB1) rfl)) hInfa (fun _ => .convRefl) (fun h => by cases h) hEva
-      (.instPi (.sort (hNode eProp) (hLvl lZero) rfl))
-  have hB1 : CEnv.Below 1 σ₁ :=
-    cenv_push_below (cenv_empty_below 1) (.neutral (.rigid (by omega) .sort) fun _ h => nomatch h)
-  have hV0_1 : CVal.Below 1 vα := .neutral (.rigid (by omega) .sort) fun _ h => nomatch h
-  have hPi1 : Derives S1.W Δ (.infer .full σ₁ eEqReflPi1 (.sort ((Lvl.param pU).imax Lvl.zero))) :=
-    .inferPi (hNode eEqReflPi1)
-      (.inferBound (hNode eB0) rfl (.vNeutral .headRigid .spineNil)) .whnfRefl (.bound (hNode eB0) rfl)
-      hB1 hV0_1 hInfEqAAA .whnfRefl
-  exact .inferPi (hNode eEqReflTy)
-    (.inferSort (hNode eSortU) (hLvl lParamU) (fun _ => ⟨allows_param pU, fun _ => .param rfl (by simp [emptyCtx])⟩))
-    .whnfRefl (.sort (hNode eSortU) (hLvl lParamU) rfl) (cenv_empty_below 0) .sort hPi1 .whnfRefl
 
 private theorem infer_quotTy :
     Derives S1.W (emptyCtx [pU])
