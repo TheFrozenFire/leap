@@ -702,7 +702,7 @@ theorem nbe.View.quot_family.ext_sim
       (Twin.Body.Kernel.nbe.View.quot_family vw n binders domain).entry q = Result.ok (r, rest)) :
     nbe.View.quot_family vw n binders domain = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
   ⟨nbe.View.quot_family_src
-    (by change FlatBaseOK _ vw.t.scope.packed.base; rw [hvw.1]; exact hst.storeWF.packed.base)
+    (by rw [hvw.1]; exact hst.storeWF.packed.base)
     (by rw [hvw.2]; exact hst.declsFlat) hleg run, trivial⟩
 
 theorem scope_backend.Storage.mask_from_packed.ext_sim
