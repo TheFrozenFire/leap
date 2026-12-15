@@ -92,7 +92,7 @@ noncomputable def m6EntryCode (c : CallM6) (args : ArgsM6 c) : EntryCode (Entry.
   | loadBootstrapMappedRoot _ secs tc threads => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.snapshot.load_bootstrap_mapped_root args.1.val (abiSections secs args.2.down) (abiDigest tc) threads) (Leap.Host.Generated.Body.Kernel.snapshot.load_bootstrap_mapped_root.recovers args.1.val (abiSections secs args.2.down) (abiDigest tc) threads)).body, fun p => p.2⟩
   | freeze _ => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.snapshot.thaw.freeze args.down) (Leap.Host.Generated.Body.Kernel.snapshot.thaw.freeze.recovers args.down)).body, fun p => p.2⟩
   | thaw _ threads => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.snapshot.thaw.thaw' args.down threads) (Leap.Host.Generated.Body.Kernel.snapshot.thaw.thaw'.recovers args.down threads)).body, fun p => p.2⟩
-  | checkerPool nm => exact ⟨_, (Leap.Host.Generated.Rule.checkersPoolNew nm).body, fun p => p.2⟩
+  | checkerPool nm => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.checkers.pool nm) (Leap.Host.Generated.Body.Kernel.parse.checkers.pool.recovers nm)).body, fun p => p.2⟩
   | cloneCheckers _ => exact ⟨_, Body.lift (parse.checkers.Checkers.Insts.CoreCloneClone.clone args.down), fun p => p.2⟩
   | bindCheckers _ _ => exact ⟨_, Body.lift (parse.Input.bind_checkers args.down.1 args.down.2), fun p => p.2⟩
 

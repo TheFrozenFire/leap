@@ -96,7 +96,6 @@ inductive Site where
   | localKeyGet
   | arcStrongCount (k : ArcStrongCountKind)
   | arcPtrEqImage
-  | checkersPoolNew
 
 def Arg : Site → Type
   | .catchWorker_parse_worker_entry_0 => (parse.WorkerState parse.Cursor) × parse.Progress × Unit
@@ -139,7 +138,6 @@ def Arg : Site → Type
   | .localKeyGet => std.thread.local.LocalKey (core.cell.Cell limits.Limits)
   | .arcStrongCount k => alloc.sync.Arc k.Value
   | .arcPtrEqImage => alloc.sync.Arc flat.Image × alloc.sync.Arc flat.Image
-  | .checkersPoolNew => String
 
 def Reply : Site → Type
   | .catchWorker_parse_worker_entry_0 => core.result.Result ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × (alloc.vec.Vec (Std.Usize × Std.Usize))) Unit × parse.Progress
@@ -182,7 +180,6 @@ def Reply : Site → Type
   | .localKeyGet => limits.Limits
   | .arcStrongCount _ => Std.Usize
   | .arcPtrEqImage => Bool
-  | .checkersPoolNew => parse.checkers.Checkers
 
 abbrev signature : Signature := ⟨Site, Arg, Reply⟩
 
@@ -227,6 +224,5 @@ def sourceCall : (k : signature.Site) → signature.Arg k → Result (signature.
   | .localKeyGet, k => std.thread.local.LocalKeyCell.get limits.DECLARING.limitsCopy k
   | .arcStrongCount _, a => alloc.sync.Arc.strong_count alloc.alloc.Global a
   | .arcPtrEqImage, (a, b) => alloc.sync.Arc.ptr_eq (T := flat.Image) alloc.alloc.Global a b
-  | .checkersPoolNew, nm => parse.checkers.pool nm
 
 end Leap.Host.Generated

@@ -217,19 +217,17 @@ def SiteEffect {p : Nat} (owner : Activation p) (tls : ThreadLocal p) (pos : Nat
           onceLocks := s.onceLocks.set k .page arg.cell (some ⟨none, none⟩) } ∧
         preds = []
   | ⟨.mutexNew .idle, arg, reply, _⟩ =>
-      -- The `CHECKERS` static's idle list, which Aeneas creates at every use: one cell, allocated at the first.
-      reply = ⟨0, arg⟩ ∧
+      -- Either the process static's idle cell (cell `0`, initialized once and preserving existing contents)
+      -- or a fresh unlocked allocation (positive cell `max nextId 1`, leaving cell `0` and all other cells unchanged).
+      ((reply = ⟨0, arg⟩ ∧
         t = { s with
           draws := t.draws
           stdMutexes := if (s.stdMutexes.entries .idle 0).isSome then s.stdMutexes
-            else s.stdMutexes.set .idle 0 (some ⟨arg, none, false, none⟩) } ∧
-        preds = []
-  | ⟨.checkersPoolNew, nm, reply, _⟩ =>
-      -- Private checking pool (`parse.checkers.pool`): fresh positive idle-mutex cell (`≥ 1`),
-      -- reserving cell `0` for static `CHECKERS` even on first allocation.
-      let init := Aeneas.Std.alloc.vec.Vec.new Kernel.parse.checkers.Thread
-      reply = Kernel.parse.checkers.Checkers.Own { idle := ⟨max s.stdMutexes.nextId 1, init⟩, «name» := some nm } ∧
-        t = { s with draws := t.draws, stdMutexes := s.stdMutexes.allocPrivateIdle init } ∧
+            else s.stdMutexes.set .idle 0 (some ⟨arg, none, false, none⟩) }) ∨
+       (reply = ⟨max s.stdMutexes.nextId 1, arg⟩ ∧
+        t = { s with
+          draws := t.draws
+          stdMutexes := s.stdMutexes.allocPrivateIdle arg })) ∧
         preds = []
   | ⟨.mutexNew (.residents k), arg, reply, _⟩ =>
       reply = ⟨s.stdMutexes.nextId, arg⟩ ∧

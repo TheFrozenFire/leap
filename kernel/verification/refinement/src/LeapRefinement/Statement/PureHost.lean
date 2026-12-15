@@ -169,7 +169,7 @@ inductive PureSite where
   | arcGetMut (k : PureArcKind)
   | arcStrongCount (k : PureFlatMapKind)
   | arcPtrEqImage
-  | checkerPoolNew
+  | idleMutexNew
   -- Page cache
   | pagesNew (k : PageRecordKind)
   | pagesGet (k : PageRecordKind)
@@ -210,7 +210,7 @@ def PureSite.Arg : PureSite → Type
   | .arcGetMut k => alloc.sync.Arc k.Val
   | .arcStrongCount k => alloc.sync.Arc k.Val
   | .arcPtrEqImage => alloc.sync.Arc flat.Image × alloc.sync.Arc flat.Image
-  | .checkerPoolNew => String
+  | .idleMutexNew => alloc.vec.Vec parse.checkers.Thread
   | .pagesNew _ => alloc.sync.Arc flat.Image × Usize
   | .pagesGet k => storage.page_cache.Pages k.Elem × Usize
   | .pagesTrim k => storage.page_cache.Pages k.Elem × Usize
@@ -249,7 +249,7 @@ def PureSite.Reply : PureSite → Type
   | .arcGetMut k => Option k.Val × (Option k.Val → alloc.sync.Arc k.Val)
   | .arcStrongCount _ => Usize
   | .arcPtrEqImage => Bool
-  | .checkerPoolNew => parse.checkers.Checkers
+  | .idleMutexNew => std.sync.poison.mutex.Mutex (alloc.vec.Vec parse.checkers.Thread)
   | .pagesNew k => storage.page_cache.Pages k.Elem
   | .pagesGet k => k.Elem
   | .pagesTrim k => storage.page_cache.Pages k.Elem
@@ -298,7 +298,7 @@ def pureSourceCall : (k : PureSite) → PureSite.Arg k → Result (PureSite.Repl
   | .arcGetMut _, a => alloc.sync.Arc.get_mut alloc.alloc.Global a
   | .arcStrongCount _, a => alloc.sync.Arc.strong_count alloc.alloc.Global a
   | .arcPtrEqImage, (a, b) => alloc.sync.Arc.ptr_eq alloc.alloc.Global a b
-  | .checkerPoolNew, nm => parse.checkers.pool nm
+  | .idleMutexNew, v => std.sync.poison.mutex.Mutex.new v
   | .pagesNew k, (img, len) => storage.page_cache.Pages.new k.record img len
   | .pagesGet k, (p, i) => storage.page_cache.Pages.get k.record p i
   | .pagesTrim _, (p, lim) => storage.page_cache.Pages.trim p lim
@@ -478,8 +478,8 @@ inductive ReplyOK (closures : PureClosures)
       ReplyOK closures owner σ ⟨.arcPtrEqImage, a, r, t⟩ σ
   /-- Coarse overapproximation for private checking-pool creation; fine replay proves actual
   named `Checkers.Own` with a fresh positive idle-mutex cell. -/
-  | checkerPoolNew {σ nm r t} :
-      ReplyOK closures owner σ ⟨.checkerPoolNew, nm, r, t⟩ σ
+  | idleMutexNew {σ a r t} :
+      ReplyOK closures owner σ ⟨.idleMutexNew, a, r, t⟩ σ
   -- 8. Page cache
   | pagesNew {σ k a r t} : r.cache.image = a.1 ∧ r.cache.len = a.2 ∧ Leap.Host.CacheLayoutOK r.cache →
       ReplyOK closures owner σ ⟨.pagesNew k, a, r, t⟩ σ

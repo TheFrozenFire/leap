@@ -272,18 +272,11 @@ noncomputable def m6CoarseBody (c : CallM6) (args : ArgsM6 c) :
   | .thaw _ threads, args =>
       Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw' args.down threads
   | .checkerPool nm, _ =>
-      (Leap.Host.Twin.Rule.checkerPoolNew nm).body
+      Leap.Host.Twin.Body.Kernel.parse.checkers.pool nm
   | .cloneCheckers _, args =>
       Body.lift (parse.checkers.Checkers.Insts.CoreCloneClone.clone args.down)
   | .bindCheckers _ _, args =>
       Body.lift (parse.Input.bind_checkers args.down.1 args.down.2)
-
-/-- `Checkers::clone` preserves the `Checkers` value (and hence an owned pool's idle mutex cell ID). -/
-theorem checkers_clone_eq (c : parse.checkers.Checkers) :
-    parse.checkers.Checkers.Insts.CoreCloneClone.clone c = .ok c := by
-  cases c with
-  | Process => rfl
-  | Own p => simp [parse.checkers.Checkers.Insts.CoreCloneClone.clone, lift, alloc.sync.Arc.clone]
 
 private theorem m6CoarseBody_pure_newRoot (threads : NonZeroUsize)
     (args : ArgsM6 (.newRoot threads)) (cs : Cursor pureSignature)
@@ -543,10 +536,6 @@ theorem m6Entry_sameHistories (c : CallM6) (args : ArgsM6 c) :
     Body.SameHistories (m6EntryCode c args).body ((m6CoarseBody c args).expand Twin.fineOp) := by
   cases c with
   | session sc => exact sessionEntry_sameHistories sc args.down
-  | checkerPool nm =>
-    dsimp only [m6EntryCode, m6CoarseBody, Leap.Host.Generated.Rule.checkersPoolNew,
-      Leap.Host.Twin.Rule.checkerPoolNew, BodyImplementation.read]
-    exact (Body.expand_read PureSite.checkerPoolNew nm Twin.fineOp).symm
   | cloneCheckers _ =>
     dsimp only [m6EntryCode, m6CoarseBody]
     exact (Body.expand_lift _ Twin.fineOp).symm
@@ -572,10 +561,6 @@ theorem m6CoarseBody_nonFile (c : CallM6) (args : ArgsM6 c)
     | viewOp _ op => cases op <;> reads_within
     | _ => reads_within
   | writeBootstrap iid p secs tc => exact (h iid p secs tc rfl).elim
-  | checkerPool nm =>
-    dsimp only [m6CoarseBody, Leap.Host.Twin.Rule.checkerPoolNew, BodyImplementation.read]
-    exact Body.ReadsWithin.read (σ := pureSignature) (P := fun s => m6NonFileSite s = true)
-      (k := PureSite.checkerPoolNew) rfl nm
   | cloneCheckers _ =>
     dsimp only [m6CoarseBody]
     exact Body.ReadsWithin.lift _
@@ -597,10 +582,7 @@ theorem m6CoarseBody_noTarget_noDraw (c : CallM6) (args : ArgsM6 c)
   | loadBootstrapMapped _ _ _ _ => reads_within
   | loadBootstrapMappedRoot _ _ _ _ => reads_within
   | thaw _ _ => reads_within
-  | checkerPool nm =>
-    dsimp only [m6CoarseBody, Leap.Host.Twin.Rule.checkerPoolNew, BodyImplementation.read]
-    exact Body.ReadsWithin.read (σ := pureSignature) (P := fun s => s ≠ .nextCheckpoint)
-      (k := PureSite.checkerPoolNew) (by intro h; cases h) nm
+  | checkerPool _ => reads_within
   | cloneCheckers _ =>
     dsimp only [m6CoarseBody]
     exact Body.ReadsWithin.lift _
@@ -1284,8 +1266,7 @@ private theorem m6Entry_relOK (P : PagesPred) (c : CallM6) (args : ArgsM6 c)
   | thaw _ threads =>
     exact Leap.Host.PagesRel.Body.Kernel.snapshot.thaw.thaw' P args.down ha threads
   | checkerPool nm =>
-    dsimp only [m6CoarseBody, Leap.Host.Twin.Rule.checkerPoolNew, BodyImplementation.read]
-    exact Body.RelOK.read (σ := pureSignature) (k := PureSite.checkerPoolNew) (a := nm) trivial (fun _ _ => trivial)
+    exact Leap.Host.PagesRel.Body.Kernel.parse.checkers.pool P nm
   | cloneCheckers _ =>
     dsimp only [m6CoarseBody]
     exact Body.RelOK.lift (fun _ _ => trivial)
@@ -1809,11 +1790,7 @@ theorem m6_coarseEntry_handlesBalanced (c : CallM6) (a : ArgsM6 c)
   | loadBootstrapMappedRoot _ _ _ _ => exact HandlesBalanced.of_readsWithin (by reads_within)
   | freeze _ => exact HandlesBalanced.of_readsWithin (by reads_within)
   | thaw _ _ => exact HandlesBalanced.of_readsWithin (by reads_within)
-  | checkerPool nm =>
-    dsimp only [m6CoarseBody, Leap.Host.Twin.Rule.checkerPoolNew, BodyImplementation.read]
-    exact HandlesBalanced.of_readsWithin
-      (Body.ReadsWithin.read (σ := pureSignature) (P := fun s => noPoolSite s = true)
-        (k := PureSite.checkerPoolNew) rfl nm)
+  | checkerPool _ => exact HandlesBalanced.of_readsWithin (by reads_within)
   | cloneCheckers _ =>
     dsimp only [m6CoarseBody]
     exact HandlesBalanced.lift _
@@ -2528,10 +2505,7 @@ private theorem m6Entry_noAtomicUpdate_of_nonExclusive (c : CallM6) (a : ArgsM6 
   | rollbackModuleArtifact iid _ => exact (hno iid rfl).elim
   | importModuleArtifact iid _ _ _ => exact (hno iid rfl).elim
   | freeze iid => exact (hno iid rfl).elim
-  | checkerPool nm =>
-    dsimp only [m6EntryCode, Leap.Host.Generated.Rule.checkersPoolNew, BodyImplementation.read]
-    exact Body.ReadsWithin.read (σ := Generated.signature) (P := fun s => s ≠ .atomicUpdate)
-      (k := Site.checkersPoolNew) (by intro h; cases h) nm
+  | checkerPool _ => reads_within
   | cloneCheckers _ =>
     dsimp only [m6EntryCode]
     exact Body.ReadsWithin.lift _
@@ -2955,11 +2929,6 @@ private theorem m6Entry_noHandleOrResultClone (c : CallM6) (a : ArgsM6 c) :
         s ≠ .mutexLock .handle ∧ s ≠ .mutexUnlock .handle ∧ s ≠ .senderClone .result) := by
   cases c with
   | session sc => exact sessionEntry_noHandleOrResultClone sc a.down
-  | checkerPool nm =>
-    dsimp only [m6EntryCode, Leap.Host.Generated.Rule.checkersPoolNew, BodyImplementation.read]
-    exact Body.ReadsWithin.read (σ := Generated.signature)
-      (P := fun s => s ≠ .mutexLock .handle ∧ s ≠ .mutexUnlock .handle ∧ s ≠ .senderClone .result)
-      (k := Site.checkersPoolNew) (by refine ⟨?_, ?_, ?_⟩ <;> intro h <;> cases h) nm
   | cloneCheckers _ =>
     dsimp only [m6EntryCode]
     exact Body.ReadsWithin.lift _
@@ -2972,10 +2941,6 @@ private theorem m6Entry_noSendResult (c : CallM6) (a : ArgsM6 c) :
     (m6EntryCode c a).body.ReadsWithin (fun (s : Generated.Site) => s ≠ .send .result) := by
   cases c with
   | session sc => exact sessionEntry_noSendResult sc a.down
-  | checkerPool nm =>
-    dsimp only [m6EntryCode, Leap.Host.Generated.Rule.checkersPoolNew, BodyImplementation.read]
-    exact Body.ReadsWithin.read (σ := Generated.signature) (P := fun s => s ≠ .send .result)
-      (k := Site.checkersPoolNew) (by intro h; cases h) nm
   | cloneCheckers _ =>
     dsimp only [m6EntryCode]
     exact Body.ReadsWithin.lift _

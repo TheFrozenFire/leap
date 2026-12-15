@@ -39,7 +39,7 @@ def statelessPureSite : PureSite → Bool
   | .arcGetMut _ | .arcStrongCount _ | .arcPtrEqImage
   | .pagesNew _ | .pagesGet _ | .pagesTrim _ | .pagesShare _ | .pagesRenewed _
   | .pagesBytes _ | .pagesIsShared _
-  | .limitsDeclaring | .cancelNever | .cancelPoll | .checkerPoolNew => true
+  | .limitsDeclaring | .cancelNever | .cancelPoll | .idleMutexNew => true
   | .nextCheckpoint | .checkersRun | .handleWait | .catchWorker _
   | .stagedCreate | .bufWriteAll | .bufStreamPosition | .bufSeek | .bufFlush
   | .bufIntoInner | .fileSyncAll | .fsRename | .fsRemoveFile => false

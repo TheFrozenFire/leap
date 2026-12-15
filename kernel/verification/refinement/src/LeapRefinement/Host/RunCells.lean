@@ -34,7 +34,17 @@ private theorem siteEffect_mutexNext_le {p : Nat} {owner : Activation p} {tls : 
     exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) heff.2.2.1).symm
   | mutexNew m =>
     cases m with
-    | idle | staging =>
+    | idle =>
+      rcases heff.1 with ⟨_, ht⟩ | ⟨_, ht⟩
+      · have hnext := congrArg (fun c : CellState p => c.stdMutexes.nextId) ht
+        dsimp only at hnext
+        split at hnext
+        · exact Nat.le_of_eq hnext.symm
+        · exact Nat.le_of_eq hnext.symm
+      · have hnext := congrArg (fun c : CellState p => c.stdMutexes.nextId) ht
+        dsimp only [StdMutexState.allocPrivateIdle, StdMutexState.set] at hnext
+        omega
+    | staging =>
       have ht := congrArg (fun c : CellState p => c.stdMutexes.nextId) heff.2.1
       dsimp only at ht
       split at ht
@@ -44,10 +54,6 @@ private theorem siteEffect_mutexNext_le {p : Nat} {owner : Activation p} {tls : 
       have ht := congrArg (fun c : CellState p => c.stdMutexes.nextId) heff.2.1
       dsimp only [StdMutexState.alloc, StdMutexState.set] at ht
       omega
-  | checkersPoolNew =>
-    have ht := congrArg (fun c : CellState p => c.stdMutexes.nextId) heff.2.1
-    dsimp only [StdMutexState.allocPrivateIdle, StdMutexState.set] at ht
-    omega
   | mutexLock _ =>
     obtain ⟨_, _, _, _, -, -, -, ht, -⟩ := heff
     exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) ht).symm
@@ -165,124 +171,136 @@ theorem Run.handle_cells_ne (hH : WellBehavedHost H) (r : Run b H) {i j : Nat} (
   have mono := r.mutexNext_mono hH (show i + 1 ≤ j by omega) (by omega)
   omega
 
-/-! ### Private checking-pool fine-replay facts (`Site.checkersPoolNew`) -/
+/-! ### Idle-mutex allocation facts (arm-conditional, standalone) -/
 
-/-- A private checking-pool creation step (`Site.checkersPoolNew`) returns a named `Checkers.Own`
-carrying a positive fresh empty idle-mutex cell `id = max s.stdMutexes.nextId 1 ≥ 1`, advances
-`stdMutexes.nextId` to `id + 1`, leaves static cell `0` (`CHECKERS`) untouched, and preserves draws
-via `RefStep.draw`. -/
-theorem RefStep.checkersPoolNew {A : ABI} {p : Nat} {atom : AtomicExecution p} {pos : Nat}
-    {s t : CellState p} {act : Activation p} {nm : String} {c : parse.checkers.Checkers} {tk : Nat}
-    (h : RefStep atom pos s (⟨act, .returnSite ⟨.checkersPoolNew, nm, c, tk⟩⟩ : Label A p) t) :
-    let id := max s.stdMutexes.nextId 1
-    let init := alloc.vec.Vec.new parse.checkers.Thread
-    1 ≤ id ∧
-    c = parse.checkers.Checkers.Own { idle := ⟨id, init⟩, «name» := some nm } ∧
-    t.stdMutexes.nextId = id + 1 ∧
-    t.stdMutexes.entries .idle id = some ⟨init, none, false, none⟩ ∧
+/-- On the static arm (`m.cell = 0`) of `Site.mutexNew .idle`, the step returns `⟨0, arg⟩`, preserves
+`nextId` and `draws`, leaves cell `0` unchanged if already initialized (including across intervening
+mutations), initializes it once if empty, and leaves every other cell untouched. -/
+theorem RefStep.mutexNew_idle_static_preserves {A : ABI} {p : Nat} {atom : AtomicExecution p} {pos : Nat}
+    {s t : CellState p} {act : Activation p} {arg : Arg (.mutexNew .idle)}
+    {m : Reply (.mutexNew .idle)} {tk : Nat}
+    (h : RefStep atom pos s (⟨act, .returnSite ⟨.mutexNew .idle, arg, m, tk⟩⟩ : Label A p) t)
+    (hstatic : m.cell = 0) :
+    m = ⟨0, arg⟩ ∧
+    t.stdMutexes.nextId = s.stdMutexes.nextId ∧
+    t.draws = s.draws ∧
+    (∀ cell, s.stdMutexes.entries .idle 0 = some cell → t.stdMutexes = s.stdMutexes) ∧
+    (s.stdMutexes.entries .idle 0 = none →
+      t.stdMutexes = s.stdMutexes.set .idle 0 (some ⟨arg, none, false, none⟩)) ∧
+    (∀ k id, (k ≠ .idle ∨ id ≠ 0) → t.stdMutexes.entries k id = s.stdMutexes.entries k id) := by
+  obtain ⟨hdraw, ⟨preds, heff, -⟩, -⟩ := h
+  rw [ite_eq_right (by simp [Label.group, Site.group])] at heff
+  obtain ⟨tls, -, heff⟩ := heff
+  unfold SiteEffect at heff
+  rcases heff.1 with ⟨hm, ht⟩ | ⟨hm, _⟩
+  · have hstd : t.stdMutexes =
+        if (s.stdMutexes.entries .idle 0).isSome then s.stdMutexes
+        else s.stdMutexes.set .idle 0 (some ⟨arg, none, false, none⟩) := by rw [ht]
+    have hdraws : t.draws = s.draws := hdraw
+    refine ⟨hm, ?_, hdraws, ?_, ?_, ?_⟩
+    · rw [hstd]; split <;> rfl
+    · intro cell hcell; rw [hstd, hcell]; rfl
+    · intro hnone; rw [hstd, hnone]; rfl
+    · intro k id hne
+      rw [hstd]; split
+      · rfl
+      · simp only [StdMutexState.set]
+        split
+        · next hk =>
+          subst hk
+          split
+          · next hi => exact (hne.elim (fun h => h rfl) (fun h => h hi)).elim
+          · rfl
+        · rfl
+  · subst hm; simp at hstatic
+
+/-- On the fresh arm (`m.cell ≠ 0`) of `Site.mutexNew .idle`, the step allocates positive cell
+`max s.stdMutexes.nextId 1` holding `arg`, advances `nextId` to `m.cell + 1`, leaves cell `0` and
+all other cells untouched, and preserves `draws`. -/
+theorem RefStep.mutexNew_idle_fresh {A : ABI} {p : Nat} {atom : AtomicExecution p} {pos : Nat}
+    {s t : CellState p} {act : Activation p} {arg : Arg (.mutexNew .idle)}
+    {m : Reply (.mutexNew .idle)} {tk : Nat}
+    (h : RefStep atom pos s (⟨act, .returnSite ⟨.mutexNew .idle, arg, m, tk⟩⟩ : Label A p) t)
+    (hfresh : m.cell ≠ 0) :
+    1 ≤ m.cell ∧
+    m = ⟨max s.stdMutexes.nextId 1, arg⟩ ∧
+    t.stdMutexes = s.stdMutexes.allocPrivateIdle arg ∧
+    t.stdMutexes.nextId = m.cell + 1 ∧
+    t.stdMutexes.entries .idle m.cell = some ⟨arg, none, false, none⟩ ∧
     t.stdMutexes.entries .idle 0 = s.stdMutexes.entries .idle 0 ∧
+    (∀ k id, (k ≠ .idle ∨ id ≠ m.cell) → t.stdMutexes.entries k id = s.stdMutexes.entries k id) ∧
     t.draws = s.draws := by
   obtain ⟨hdraw, ⟨preds, heff, -⟩, -⟩ := h
   rw [ite_eq_right (by simp [Label.group, Site.group])] at heff
   obtain ⟨tls, -, heff⟩ := heff
   unfold SiteEffect at heff
-  obtain ⟨hc, ht, -⟩ := heff
-  have hm : t.stdMutexes = s.stdMutexes.allocPrivateIdle (alloc.vec.Vec.new parse.checkers.Thread) := by
-    rw [ht]
-  have hid_pos : 1 ≤ max s.stdMutexes.nextId 1 := Nat.le_max_right _ _
-  refine ⟨hid_pos, hc, ?_, ?_, ?_, hdraw⟩
-  · rw [hm]; rfl
-  · rw [hm]
-    simp [StdMutexState.allocPrivateIdle, StdMutexState.set]
-  · rw [hm]
-    have hne : (0 : Nat) ≠ max s.stdMutexes.nextId 1 := by omega
-    simp [StdMutexState.allocPrivateIdle, StdMutexState.set, hne]
+  rcases heff.1 with ⟨hm, _⟩ | ⟨hm, ht⟩
+  · subst hm; exact absurd rfl hfresh
+  · have hstd : t.stdMutexes = s.stdMutexes.allocPrivateIdle arg := by rw [ht]
+    have hid : m.cell = max s.stdMutexes.nextId 1 := by rw [hm]
+    have hpos : 1 ≤ m.cell := by rw [hid]; exact Nat.le_max_right _ _
+    have hent : t.stdMutexes.entries .idle m.cell = some ⟨arg, none, false, none⟩ := by
+      rw [hstd, hid]; simp [StdMutexState.allocPrivateIdle, StdMutexState.set]
+    have hzero : t.stdMutexes.entries .idle 0 = s.stdMutexes.entries .idle 0 := by
+      rw [hstd]; dsimp only [StdMutexState.allocPrivateIdle]
+      simp only [StdMutexState.set]
+      split
+      · split
+        · omega
+        · rfl
+      · rfl
+    have hother : ∀ k id, (k ≠ .idle ∨ id ≠ m.cell) →
+        t.stdMutexes.entries k id = s.stdMutexes.entries k id := by
+      intro k id hne
+      rw [hstd]; dsimp only [StdMutexState.allocPrivateIdle]
+      simp only [StdMutexState.set]
+      split
+      · next hk =>
+        subst hk
+        split
+        · next hi => exact (hne.elim (fun h => h rfl) (fun h => h (hi.trans hid.symm))).elim
+        · rfl
+      · rfl
+    exact ⟨hpos, hm, hstd, by rw [hstd, hid]; rfl, hent, hzero, hother, hdraw⟩
 
-/-- Private-first allocation from `StdMutexState.empty`: allocates cell `1` (`nextId = 2`) and leaves
-static `.idle 0` unallocated (`none`), so a later `CHECKERS` access still initializes cell `0` without
-touching cell `1`. -/
-theorem RefStep.checkersPoolNew_privateFirst {A : ABI} {p : Nat} {atom : AtomicExecution p}
+/-- Fresh-arm creation followed by static-arm access from any state with cell `0` unallocated:
+the fresh allocation takes positive cell `max s₀.stdMutexes.nextId 1`, leaving cell `0` empty,
+and the static arm initializes cell `0` without colliding with or altering the fresh cell. -/
+theorem RefStep.mutexNew_idle_privateFirst {A : ABI} {p : Nat} {atom : AtomicExecution p}
     {pos₁ pos₂ : Nat} {s₀ s₁ s₂ : CellState p} {act₁ act₂ : Activation p}
-    {nm : String} {c : parse.checkers.Checkers} {m0 : Reply (.mutexNew .idle)} {tk₁ tk₂ : Nat}
-    (hempty : s₀.stdMutexes = StdMutexState.empty)
-    (h1 : RefStep atom pos₁ s₀ (⟨act₁, .returnSite ⟨.checkersPoolNew, nm, c, tk₁⟩⟩ : Label A p) s₁)
-    (h2 : RefStep atom pos₂ s₁
-      (⟨act₂, .returnSite ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, m0, tk₂⟩⟩ : Label A p) s₂) :
-    let init := alloc.vec.Vec.new parse.checkers.Thread
-    c = parse.checkers.Checkers.Own { idle := ⟨1, init⟩, «name» := some nm } ∧
-    m0 = ⟨0, init⟩ ∧
+    {arg₁ arg₀ : Arg (.mutexNew .idle)} {m₁ m₀ : Reply (.mutexNew .idle)} {tk₁ tk₂ : Nat}
+    (h0 : s₀.stdMutexes.entries .idle 0 = none)
+    (h1 : RefStep atom pos₁ s₀ (⟨act₁, .returnSite ⟨.mutexNew .idle, arg₁, m₁, tk₁⟩⟩ : Label A p) s₁)
+    (h1f : m₁.cell ≠ 0)
+    (h2 : RefStep atom pos₂ s₁ (⟨act₂, .returnSite ⟨.mutexNew .idle, arg₀, m₀, tk₂⟩⟩ : Label A p) s₂)
+    (h2s : m₀.cell = 0) :
+    1 ≤ m₁.cell ∧ m₀.cell = 0 ∧
     s₁.stdMutexes.entries .idle 0 = none ∧
-    s₂.stdMutexes.entries .idle 0 = some ⟨init, none, false, none⟩ ∧
-    s₂.stdMutexes.entries .idle 1 = some ⟨init, none, false, none⟩ := by
-  have hp1 := h1.checkersPoolNew
-  dsimp only at hp1
-  rw [hempty] at hp1
-  have h01 : max (0 : Nat) 1 = 1 := rfl
-  simp only [StdMutexState.empty, h01] at hp1
-  obtain ⟨-, hc, -, he1, he0, -⟩ := hp1
-  obtain ⟨-, ⟨_, heff2, -⟩, -⟩ := h2
-  rw [ite_eq_right (by simp [Label.group, Site.group])] at heff2
-  obtain ⟨_, -, heff2⟩ := heff2
-  unfold SiteEffect at heff2
-  obtain ⟨hm0, ht2, -⟩ := heff2
-  have hsm2 : s₂.stdMutexes = s₁.stdMutexes.set .idle 0
-      (some ⟨alloc.vec.Vec.new parse.checkers.Thread, none, false, none⟩) := by
-    have h := congrArg CellState.stdMutexes ht2
-    simpa [he0] using h
-  refine ⟨hc, hm0, he0, ?_, ?_⟩
+    s₂.stdMutexes.entries .idle 0 = some ⟨arg₀, none, false, none⟩ ∧
+    s₂.stdMutexes.entries .idle m₁.cell = some ⟨arg₁, none, false, none⟩ := by
+  have hp1 := h1.mutexNew_idle_fresh h1f
+  have hp2 := h2.mutexNew_idle_static_preserves h2s
+  have hz1 : s₁.stdMutexes.entries .idle 0 = none := hp1.2.2.2.2.2.1.trans h0
+  have hsm2 := hp2.2.2.2.2.1 hz1
+  refine ⟨hp1.1, h2s, hz1, ?_, ?_⟩
   · rw [hsm2]; simp [StdMutexState.set]
-  · rw [hsm2]; simp [StdMutexState.set, he1]
+  · rw [hp2.2.2.2.2.2 .idle m₁.cell (.inr h1f)]; exact hp1.2.2.2.2.1
 
-/-- Static-first allocation from `StdMutexState.empty`: initializing static `CHECKERS` at cell `0`
-leaves `nextId = 0`, and a subsequent private pool creation allocates cell `1` while preserving cell `0`. -/
-theorem RefStep.checkersPoolNew_staticFirst {A : ABI} {p : Nat} {atom : AtomicExecution p}
+/-- Static-arm access followed by fresh-arm creation from any state: cell `0` is preserved
+across the fresh allocation, which takes positive cell `max s₀.stdMutexes.nextId 1 ≥ 1`. -/
+theorem RefStep.mutexNew_idle_staticFirst {A : ABI} {p : Nat} {atom : AtomicExecution p}
     {pos₁ pos₂ : Nat} {s₀ s₁ s₂ : CellState p} {act₁ act₂ : Activation p}
-    {nm : String} {c : parse.checkers.Checkers} {m0 : Reply (.mutexNew .idle)} {tk₁ tk₂ : Nat}
-    (hempty : s₀.stdMutexes = StdMutexState.empty)
-    (h1 : RefStep atom pos₁ s₀
-      (⟨act₁, .returnSite ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, m0, tk₁⟩⟩ : Label A p) s₁)
-    (h2 : RefStep atom pos₂ s₁ (⟨act₂, .returnSite ⟨.checkersPoolNew, nm, c, tk₂⟩⟩ : Label A p) s₂) :
-    let init := alloc.vec.Vec.new parse.checkers.Thread
-    m0 = ⟨0, init⟩ ∧
-    c = parse.checkers.Checkers.Own { idle := ⟨1, init⟩, «name» := some nm } ∧
-    s₂.stdMutexes.entries .idle 0 = some ⟨init, none, false, none⟩ ∧
-    s₂.stdMutexes.entries .idle 1 = some ⟨init, none, false, none⟩ := by
-  obtain ⟨-, ⟨_, heff1, -⟩, -⟩ := h1
-  rw [ite_eq_right (by simp [Label.group, Site.group])] at heff1
-  obtain ⟨_, -, heff1⟩ := heff1
-  unfold SiteEffect at heff1
-  obtain ⟨hm0, ht1, -⟩ := heff1
-  have hsm1 : s₁.stdMutexes = (StdMutexState.empty (p := p)).set .idle 0
-      (some ⟨alloc.vec.Vec.new parse.checkers.Thread, none, false, none⟩) := by
-    have h := congrArg CellState.stdMutexes ht1
-    simpa [hempty, StdMutexState.empty] using h
-  have hp2 := h2.checkersPoolNew
-  dsimp only at hp2
-  rw [hsm1] at hp2
-  have h01 : max (0 : Nat) 1 = 1 := rfl
-  simp only [StdMutexState.set, StdMutexState.empty, h01, ↓reduceIte] at hp2
-  obtain ⟨-, hc, -, he1, he0, -⟩ := hp2
-  exact ⟨hm0, hc, he0, he1⟩
-
-/-- Cloning a `Checkers.Own` handle preserves the exact underlying `Pool` and idle-mutex cell ID. -/
-theorem checkers_clone_preserves (c : parse.checkers.Checkers) :
-    parse.checkers.Checkers.Insts.CoreCloneClone.clone c = .ok c := by
-  cases c with
-  | Process => rfl
-  | Own a => simp [parse.checkers.Checkers.Insts.CoreCloneClone.clone, alloc.sync.Arc.clone, lift]
-
-/-- Binding a checker pool onto an input replaces only `inp.checkers`, preserving the exact pool cell. -/
-theorem input_bind_checkers_eq (inp : parse.Input) (c : parse.checkers.Checkers) :
-    parse.Input.bind_checkers inp c = .ok { inp with checkers := c } := rfl
-
-/-- On a private pool `Checkers.Own pool`, `Checkers.pool` returns `pool` directly without touching
-the static `CHECKERS` initializer (reusing `pool.idle.cell` on dispatch, retry, and worker spawn). -/
-theorem checkers_pool_own_eq (pool : alloc.sync.Arc parse.checkers.Pool) :
-    parse.checkers.Checkers.pool (.Own pool) = .ok pool := rfl
-
-/-- On `Checkers.Process`, `Checkers.pool` keeps its process-static `parse.checkers.CHECKERS` instance. -/
-theorem checkers_pool_process_eq :
-    parse.checkers.Checkers.pool .Process = parse.checkers.CHECKERS := rfl
+    {arg₀ arg₁ : Arg (.mutexNew .idle)} {m₀ m₁ : Reply (.mutexNew .idle)} {tk₁ tk₂ : Nat}
+    (h1 : RefStep atom pos₁ s₀ (⟨act₁, .returnSite ⟨.mutexNew .idle, arg₀, m₀, tk₁⟩⟩ : Label A p) s₁)
+    (h1s : m₀.cell = 0)
+    (h2 : RefStep atom pos₂ s₁ (⟨act₂, .returnSite ⟨.mutexNew .idle, arg₁, m₁, tk₂⟩⟩ : Label A p) s₂)
+    (h2f : m₁.cell ≠ 0) :
+    m₀.cell = 0 ∧ 1 ≤ m₁.cell ∧
+    s₂.stdMutexes.entries .idle 0 = s₁.stdMutexes.entries .idle 0 ∧
+    s₂.stdMutexes.entries .idle m₁.cell = some ⟨arg₁, none, false, none⟩ := by
+  have hp1 := h1.mutexNew_idle_static_preserves h1s
+  have hp2 := h2.mutexNew_idle_fresh h2f
+  exact ⟨h1s, hp2.1, hp2.2.2.2.2.2.1, hp2.2.2.2.2.1⟩
 
 /-- Any step sequence governed by `RefStep` never lowers `stdMutexes.nextId`. -/
 theorem refSteps_mutexNext_mono {A : ABI} {p : Nat} {atom : AtomicExecution p}
@@ -295,25 +313,64 @@ theorem refSteps_mutexNext_mono {A : ABI} {p : Nat} {atom : AtomicExecution p}
   | succ j _ ih =>
     exact Nat.le_trans (ih (by omega)) (hstep j (by omega)).mutexNext_le
 
-/-- Two `Site.checkersPoolNew` steps at `i < j` produce strictly distinct positive idle-mutex cell
-IDs (`1 ≤ pool₁.idle.cell < pool₂.idle.cell`), independent of ABI. -/
-theorem checkersPoolNew_cells_ne {A : ABI} {p : Nat} {atom : AtomicExecution p}
+/-- Two fresh-arm `Site.mutexNew .idle` steps at arbitrary positions `i < j` produce strictly
+ordered positive idle-mutex cell IDs (`1 ≤ m₁.cell < m₂.cell`), across arbitrary intervening steps. -/
+theorem mutexNew_idle_fresh_cells_lt {A : ABI} {p : Nat} {atom : AtomicExecution p}
     {states : Nat → CellState p} {log : List (Label A p)}
     (hstep : ∀ k (hk : k < log.length), RefStep atom k (states k) log[k] (states (k + 1)))
-    {i j : Nat} (hij : i < j) {act₁ act₂ : Activation p} {name₁ name₂ : String}
-    {c₁ c₂ : parse.checkers.Checkers} {tk₁ tk₂ : Nat}
-    (h₁ : log[i]? = some ⟨act₁, .returnSite ⟨.checkersPoolNew, name₁, c₁, tk₁⟩⟩)
-    (h₂ : log[j]? = some ⟨act₂, .returnSite ⟨.checkersPoolNew, name₂, c₂, tk₂⟩⟩) :
-    ∃ p₁ p₂, c₁ = .Own p₁ ∧ c₂ = .Own p₂ ∧ 1 ≤ p₁.idle.cell ∧ p₁.idle.cell < p₂.idle.cell := by
+    {i j : Nat} (hij : i < j) {act₁ act₂ : Activation p}
+    {arg₁ arg₂ : Arg (.mutexNew .idle)} {m₁ m₂ : Reply (.mutexNew .idle)} {tk₁ tk₂ : Nat}
+    (h₁ : log[i]? = some ⟨act₁, .returnSite ⟨.mutexNew .idle, arg₁, m₁, tk₁⟩⟩)
+    (hf₁ : m₁.cell ≠ 0)
+    (h₂ : log[j]? = some ⟨act₂, .returnSite ⟨.mutexNew .idle, arg₂, m₂, tk₂⟩⟩)
+    (hf₂ : m₂.cell ≠ 0) :
+    1 ≤ m₁.cell ∧ m₁.cell < m₂.cell := by
   obtain ⟨hi, hl₁⟩ := List.getElem?_eq_some_iff.mp h₁
   obtain ⟨hjl, hl₂⟩ := List.getElem?_eq_some_iff.mp h₂
   have s₁ := hstep i hi; rw [hl₁] at s₁
   have s₂ := hstep j hjl; rw [hl₂] at s₂
-  have hp₁ := s₁.checkersPoolNew; dsimp only at hp₁
-  have hp₂ := s₂.checkersPoolNew; dsimp only at hp₂
+  have hp₁ := s₁.mutexNew_idle_fresh hf₁
+  have hp₂ := s₂.mutexNew_idle_fresh hf₂
   have hmono := refSteps_mutexNext_mono hstep (show i + 1 ≤ j by omega) (by omega)
-  refine ⟨_, _, hp₁.2.1, hp₂.2.1, hp₁.1, ?_⟩
-  dsimp only
+  have h1next : (states (i + 1)).stdMutexes.nextId = m₁.cell + 1 := hp₁.2.2.2.1
+  have h2cell : m₂.cell = max (states j).stdMutexes.nextId 1 := by rw [hp₂.2.1]
+  refine ⟨hp₁.1, ?_⟩
   omega
+
+/-- Evaluating the lowered extracted body `parse.checkers.pool nm` on a `Site.mutexNew .idle` reply
+`m` derives the named `Checkers.Own` wrapper directly from the extracted kernel body. -/
+theorem lowered_checkers_pool_eval (nm : String)
+    (m : Reply (.mutexNew .idle)) (tk : Nat) (rest : Cursor Generated.signature) :
+    (Leap.Host.Generated.Body.Kernel.parse.checkers.pool nm).eval
+      (Leap.Host.Generated.Body.Kernel.parse.checkers.pool nm).entry
+      (⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, m, tk⟩ :: rest) =
+      .ok (parse.checkers.Checkers.Own { idle := m, «name» := some nm }, rest) := by
+  unfold Leap.Host.Generated.Body.Kernel.parse.checkers.pool
+  refine (Body.bind_eval_ok_iff _ _).mpr ?_
+  let init : Generated.signature.Arg (.mutexNew .idle) := alloc.vec.Vec.new parse.checkers.Thread
+  change bindCore ((Body.read (σ := Generated.signature) (.mutexNew .idle) init).eval none)
+    (fun a => (Body.lift (σ := Generated.signature) (do
+      let a_1 ← lift (alloc.sync.Arc.new ({ idle := a, «name» := some nm } : parse.checkers.Pool))
+      Result.ok (parse.checkers.Checkers.Own a_1))).eval ())
+    (⟨.mutexNew .idle, init, m, tk⟩ :: rest) = _
+  rw [Body.read_eval (σ := Generated.signature) (.mutexNew .idle) init]
+  have ht : takeReply (σ := Generated.signature) (.mutexNew .idle) init
+      (⟨.mutexNew .idle, init, m, tk⟩ :: rest) = Result.ok (m, rest) :=
+    (takeReply_ok_iff _ _ _ _ _).mpr ⟨tk, rfl⟩
+  simp only [bindCore, ht, bind_ok]
+  change (Body.lift (σ := Generated.signature) _).eval () rest = _
+  rw [Body.lift_eval]
+  simp only [liftCore, alloc.sync.Arc.new, lift, bind_ok]
+
+/-- Cloning a `Checkers.Own` handle preserves the exact underlying `Pool` and idle-mutex cell ID. -/
+theorem checkers_clone_preserves (c : parse.checkers.Checkers) :
+    parse.checkers.Checkers.Insts.CoreCloneClone.clone c = .ok c := by
+  cases c with
+  | Process => rfl
+  | Own a => simp [parse.checkers.Checkers.Insts.CoreCloneClone.clone, alloc.sync.Arc.clone, lift]
+
+/-- Binding a checker pool onto an input replaces only `inp.checkers`, preserving the exact pool cell. -/
+theorem input_bind_checkers_eq (inp : parse.Input) (c : parse.checkers.Checkers) :
+    parse.Input.bind_checkers inp c = .ok { inp with checkers := c } := rfl
 
 end Leap.EndStatement
