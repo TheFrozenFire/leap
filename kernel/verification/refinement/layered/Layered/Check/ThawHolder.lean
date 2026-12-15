@@ -19,6 +19,22 @@ open Leap.EndStatement Leap.Refinement.Levels Layered.Terms
 
 namespace Layered.Check
 
+private theorem from_loaded_name_arenas {names nameKeys nameMap nameIntern decls} {out : env.Environment}
+    (run : env.Environment.from_loaded names nameKeys nameMap nameIntern decls = Result.ok out) :
+    out.names = names ∧ out.name_keys = nameKeys := by
+  simp only [env.Environment.from_loaded, lift, alloc.sync.Arc.new, bind_ok] at run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  cases Result.ok_injective run
+  exact ⟨rfl, rfl⟩
+
+private theorem thaw_views_keeps_terms_env {inp out : parse.Input} {frozen : parse.FrozenViews}
+    (run : parse.Input.thaw_views inp frozen = Result.ok out) :
+    out.t = inp.t ∧ out.env = inp.env := by
+  unfold parse.Input.thaw_views at run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  cases Result.ok_injective run
+  exact ⟨rfl, rfl⟩
+
 /-- A thaw rebuilds the input's term storage from the frozen one, shares the frozen bases of the level,
 name and name-key tables and builds the input's arenas over them, and installs the frozen verdicts. -/
 theorem thaw_parts {fr : alloc.sync.Arc snapshot.thaw.Frozen}
@@ -45,14 +61,13 @@ theorem thaw_parts {fr : alloc.sync.Arc snapshot.thaw.Frozen}
   obtain ⟨e, he, h⟩ := bind_eq_ok h
   obtain ⟨input1, hv, h⟩ := bind_eq_ok h
   obtain ⟨p, hp, h⟩ := bind_eq_ok h
-  rw [(refresh_context_progress h).1]
-  unfold parse.Input.thaw_views at hv
-  obtain ⟨_, -, hv⟩ := bind_eq_ok hv
-  cases Result.ok_injective hv
-  unfold env.Environment.from_loaded at he
-  simp only [lift, alloc.sync.Arc.new, bind_ok] at he
-  obtain ⟨_, -, he⟩ := bind_eq_ok he
-  cases Result.ok_injective he
+  obtain ⟨ht, henv⟩ := thaw_views_keeps_terms_env hv
+  obtain ⟨hnames, hkeys⟩ := from_loaded_name_arenas he
+  have refreshed := (refresh_context_progress h).1
+  have termsEq : inp.t = input1.t := congrArg parse.Input.t refreshed
+  have envEq : inp.env = input1.env := congrArg parse.Input.env refreshed
+  have verdictsEq : inp.base_verdicts = p := congrArg parse.Input.base_verdicts refreshed
+  rw [termsEq, envEq, verdictsEq, ht, henv, hnames, hkeys]
   refine ⟨hs, ⟨b, hb, ha⟩, ⟨b1, hb1, ha1⟩, ⟨b2, hb2, ha2⟩, ?_⟩
   simp only [BuiltinClone] at hp
   exact (Result.ok_injective hp).symm
