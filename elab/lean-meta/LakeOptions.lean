@@ -558,7 +558,14 @@ unsafe def customTargets (ws : Workspace) (targetsFile : System.FilePath) : IO U
 workspace; written to the file `out`, a row per library: its package and name, `objects` and `libraries`. -/
 unsafe def natives (ws : Workspace) (libraries out : System.FilePath) : IO Unit := do
   let lines := (← IO.FS.lines libraries).map (fun s => s.trimAscii.toString) |>.filter (!·.isEmpty)
+  let readyTmp := System.FilePath.mk (out.toString ++ ".ready.tmp")
+  let ready := System.FilePath.mk (out.toString ++ ".ready")
+  IO.FS.writeFile readyTmp ""
+  IO.FS.rename readyTmp ready
   buildNativesLines ws lines out
+  let checkLines := lines.qsort (· < ·) |>.foldl (init := #[]) fun acc s =>
+    if acc.back? == some s then acc else acc.push s
+  nativesCheckLines ws checkLines (System.FilePath.mk (out.toString ++ ".check"))
 
 /-- Check whether each library in `libraries` (`PACKAGE LIBRARY` lines) has all native inputs up to date under Lake's
 `noBuild := true` without running any compiler or build action, writing `[{"package", "library", "upToDate", "objects",
