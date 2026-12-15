@@ -2,6 +2,7 @@ import Layered.Check.InputShape
 import LeapRefinement.Image.Install
 import Layered.Check.EnvTransaction
 import Layered.Check.Instantiate
+import LeapRefinement.Transfer.Twin.VerifiedInterner
 
 /-!
 # The level map's base stays unpacked
@@ -110,23 +111,8 @@ theorem map_remove_flat {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} 
 theorem interner_remove_flat {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K}
     {S : storage.StableHash K} {C : core.clone.Clone K} {P : storage.PageRecord (K × V)}
     {m m' : verified_interner.Interner K V} {key : K} {b : Bool}
-    (h : verified_interner.Interner.remove H E S C P m key = Result.ok (b, m')) : m'.base.flat = m.base.flat := by
-  unfold verified_interner.Interner.remove at h
-  obtain ⟨⟨o, hm⟩, -, h⟩ := bind_eq_ok h
-  simp only [Aeneas.Std.uncurry_apply_pair] at h
-  split at h
-  · cases Result.ok_injective h; rfl
-  split at h
-  · cases Result.ok_injective h; rfl
-  split at h
-  · cases Result.ok_injective h; rfl
-  obtain ⟨⟨base, back⟩, hex, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok (fun x o gb hg => arcGetMutLaw x o gb hg) hex
-  obtain ⟨⟨_, m1⟩, hm1, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  change (back m1).flat = _
-  rw [hback]
-  exact map_remove_flat hm1
+    (h : verified_interner.Interner.remove H E S C P m key = Result.ok (b, m')) : m'.base.flat = m.base.flat :=
+  Leap.Host.Transfer.verified_interner.Interner.remove_flat h
 
 theorem level_rewind_loop_flat :
     ∀ (hints : verified_interner.Interner level_ast.Univ U32) (removed : alloc.vec.Vec level_ast.Univ)

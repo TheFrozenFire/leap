@@ -12,113 +12,7 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
 open Leap.Refinement.Terms Leap.Host.Accessors Layered.Stateful
 
-private abbrev MapU32 := storage.Map U32 U32
 private abbrev InternerU32 := verified_interner.Interner U32 U32
-
-private noncomputable abbrev removeMap :=
-  storage.Map.remove U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-    core.clone.CloneU32 PairU32U32.Insts.Leap_kernelStoragePageRecord
-
-private noncomputable abbrev removeInterner :=
-  verified_interner.Interner.remove_exact U32.Insts.CoreHashHash core.cmp.EqU32
-    U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 PairU32U32.Insts.Leap_kernelStoragePageRecord
-
-private noncomputable abbrev removeMapBody :=
-  Twin.Body.Kernel.storage.Map.remove.i457470440.LeapRefinement.Host.Twin.Bodies.L000_11
-
-private noncomputable abbrev removeInternerBody :=
-  Twin.Body.Kernel.verified_interner.Interner.remove_exact.i1859673287.LeapRefinement.Host.Twin.Bodies.L000_11
-
-private theorem remove_map_unpacked_src {self : MapU32} {key : U32}
-    {out : Bool × MapU32} {o : Option InputId} {q rest : Cursor pureSignature}
-    (unpacked : self.flat = none) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (removeMapBody self key).eval (removeMapBody self key).entry q = Result.ok (out, rest)) :
-    removeMap self key = Result.ok out := by
-  dsimp only [removeMapBody] at run
-  rw [Twin.Body.Kernel.storage.Map.remove.i457470440.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body] at run
-  unfold removeMap storage.Map.remove
-  obtain ⟨step, choose, run⟩ := body_bind_lift_ok run
-  dsimp only
-  refine (bind_ok_of choose).trans ?_
-  cases step with
-  | inr out => exact (body_lift_ok run).1
-  | inl _ =>
-    obtain ⟨hit, _, contains, run⟩ := body_bind_ok run
-    have justLocal : ∀ fm, self.flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-      intro _ flat
-      rw [unpacked] at flat
-      cases flat
-    rw [mapContainsKey_U32_EqU32_Blanket_PairU32U32 justLocal legal contains, bind_ok]
-    by_cases found : hit = true
-    · rw [ite_eq_left found]
-      replace run := (body_dite_pos found).symm.trans run
-      obtain ⟨_, removed, run⟩ := body_bind_lift_ok run
-      rw [removed, bind_ok]
-      obtain ⟨older, _, scan, run⟩ := body_bind_ok run
-      rw [Twin.Body.Kernel.storage.Map.get_base.i3639011747.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body] at scan
-      obtain ⟨opts, view, scan⟩ := body_bind_lift_ok scan
-      have empty : opts = none := by
-        simpa only [unpacked, core.option.Option.as_ref] using (Result.ok_injective view).symm
-      subst opts
-      have baseEq : older = none := (Result.ok_injective (body_lift_ok scan).1).symm
-      subst older
-      simpa only [storage.Map.get_base, unpacked, core.option.Option.as_ref, bind_ok] using (body_lift_ok run).1
-    · rw [ite_eq_right found]
-      exact (body_lift_ok ((body_dite_neg found).symm.trans run)).1
-
-private theorem remove_interner_unpacked_src {self : InternerU32} {key : U32}
-    {out : Bool × InternerU32} {o : Option InputId} {q rest : Cursor pureSignature}
-    (unpacked : (alloc.sync.Arc.deref self.base).flat = none) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (removeInternerBody self key).eval (removeInternerBody self key).entry q = Result.ok (out, rest)) :
-    removeInterner self key = Result.ok out := by
-  dsimp only [removeInternerBody] at run
-  rw [Twin.Body.Kernel.verified_interner.Interner.remove_exact.i1859673287.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body] at run
-  unfold removeInterner verified_interner.Interner.remove_exact
-  obtain ⟨step, _, choose, run⟩ := body_bind_ok run
-  refine bind_ok_of (a := step) ?_ |>.trans ?_
-  · by_cases privateMap : self.private = true
-    · rw [ite_eq_left privateMap]
-      exact (body_lift_ok ((body_dite_pos privateMap).symm.trans choose)).1
-    rw [ite_eq_right privateMap]
-    replace choose := (body_dite_neg privateMap).symm.trans choose
-    by_cases unleased : self.leases = 0#usize
-    · rw [ite_eq_left unleased]
-      replace choose := (body_dite_pos unleased).symm.trans choose
-      obtain ⟨⟨_, _⟩, removed, choose⟩ := body_bind_lift_ok choose
-      rw [removed, bind_ok]
-      dsimp only
-      obtain ⟨⟨map, back⟩, _, borrowed, choose⟩ := body_bind_ok choose
-      have source := arc_exclusive_mut_transfer .hintMap legal borrowed
-      rw [source]
-      simp only [bind_ok, Aeneas.Std.uncurry_apply_pair]
-      have mapEq : map = self.base := by
-        unfold verified_exclusive.arc_exclusive_mut at source
-        rw [alloc.sync.Arc.get_mut.eq_source] at source
-        simp [alloc.sync.Arc.get_mut.source, core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at source
-        exact source.1.symm
-      obtain ⟨_, before⟩ := body_prefix _ _ borrowed
-      obtain ⟨⟨_, _⟩, _, removal, choose⟩ := body_bind_ok choose
-      have eq := remove_map_unpacked_src (mapEq.symm ▸ unpacked) (allReplies_suffix (before ▸ legal)) removal
-      refine (bind_ok_of eq).trans ?_
-      exact (body_lift_ok choose).1
-    · rw [ite_eq_right unleased]
-      exact (body_lift_ok ((body_dite_neg unleased).symm.trans choose)).1
-  · obtain ⟨_, front⟩ := body_prefix _ _ choose
-    replace legal := allReplies_suffix (front ▸ legal)
-    cases step with
-    | inr out => exact (body_lift_ok run).1
-    | inl _ =>
-      obtain ⟨map, mapRun, run⟩ := body_bind_lift_ok run
-      have mapEq : map = self.base := (Result.ok_injective mapRun).symm
-      subst map
-      erw [mapRun, bind_ok]
-      obtain ⟨_, _, lookup, run⟩ := body_bind_ok run
-      change self.base.flat = none at unpacked
-      have source := mapGet_U32_EqU32_Blanket_PairU32U32
-        (fun _ flat => by rw [unpacked] at flat; cases flat) legal lookup
-      erw [source, bind_ok]
-      exact (body_lift_ok run).1
 
 /-- Replay the hint rollback for one removed term in a store with unpacked hint maps. -/
 theorem scope_backend.TermHints.pop_unpacked_src
@@ -153,8 +47,8 @@ theorem scope_backend.TermHints.pop_unpacked_src
   | none =>
     dsimp only
     obtain ⟨⟨_, _⟩, _, removed, run⟩ := body_bind_ok run
-    have source := remove_interner_unpacked_src unpacked.1 legal removed
-    unfold removeInterner at source
+    have source := verified_interner.Interner.remove_exact.i1859673287_src
+      (fun _ flat => by rw [unpacked.1] at flat; cases flat) legal removed
     simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
     exact (body_lift_ok run).1
   | some older =>
@@ -165,8 +59,8 @@ theorem scope_backend.TermHints.pop_unpacked_src
     obtain ⟨_, before⟩ := body_prefix _ _ insert
     replace legal := allReplies_suffix (before ▸ legal)
     obtain ⟨⟨_, _⟩, _, removed, run⟩ := body_bind_ok run
-    have source := remove_interner_unpacked_src unpacked.2 legal removed
-    unfold removeInterner at source
+    have source := verified_interner.Interner.remove_exact.i1859673287_src
+      (fun _ flat => by rw [unpacked.2] at flat; cases flat) legal removed
     simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
     exact (body_lift_ok run).1
 
@@ -331,17 +225,6 @@ private theorem truncateStrs_src {s : verified_arena.Arena (alloc.sync.Arc Strin
   rw [Twin.Body.Kernel.verified_arena.Arena.truncate.i1644426685.LeapRefinement.Host.Twin.Bodies.L003_7.eq_body] at run
   rw [verified_arena.Arena.truncate.eq_def]
   replayArenaRewind .strsBase
-
-private theorem drainLevels_src {s : verified_arena.Arena level_ast.Univ} {n : Usize}
-    {out : Option (alloc.vec.Vec level_ast.Univ) × verified_arena.Arena level_ast.Univ} {o : Option InputId}
-    {q rest : Cursor pureSignature} (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.verified_arena.Arena.drain_from.i1000815313.LeapRefinement.Host.Twin.Bodies.L001_8 s n).eval
-      (Twin.Body.Kernel.verified_arena.Arena.drain_from.i1000815313.LeapRefinement.Host.Twin.Bodies.L001_8 s n).entry q =
-        Result.ok (out, rest)) :
-    s.drain_from n = Result.ok out := by
-  rw [Twin.Body.Kernel.verified_arena.Arena.drain_from.i1000815313.LeapRefinement.Host.Twin.Bodies.L001_8.eq_body] at run
-  rw [verified_arena.Arena.drain_from.eq_def]
-  replayArenaRewind .levelBase
 
 set_option hygiene false in
 local macro "rewindBind" : tactic => `(tactic| (
@@ -555,177 +438,6 @@ theorem scope_backend.Storage.rewind_unpacked_src
     | exact rewind_tail_src wf hints legal run
     | rewindStep
 
-private abbrev LevelMap := storage.Map level_ast.Univ U32
-private abbrev LevelMapBackingOK (s : LevelMap) :=
-  ∀ fm, s.flat = some fm →
-    FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
-
-private abbrev LevelInterner := verified_interner.Interner level_ast.Univ U32
-
-private noncomputable abbrev removeLevelMap :=
-  storage.Map.remove level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
-    level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreCloneClone
-    PairUnivU32.Insts.Leap_kernelStoragePageRecord
-
-private noncomputable abbrev removeLevel :=
-  verified_interner.Interner.remove level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
-    level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreCloneClone
-    PairUnivU32.Insts.Leap_kernelStoragePageRecord
-
-private noncomputable abbrev removeLevelMapBody :=
-  Twin.Body.Kernel.storage.Map.remove.i3869475355.LeapRefinement.Host.Twin.Bodies.L000_12
-
-private noncomputable abbrev removeLevelBody :=
-  Twin.Body.Kernel.verified_interner.Interner.remove.i704839353.LeapRefinement.Host.Twin.Bodies.L000_12
-
-private theorem level_map_contains_src {s : LevelMap} {key : level_ast.Univ} {found : Bool}
-    {o : Option InputId} {q rest : Cursor pureSignature}
-    (flat : ∀ fm, s.flat = some fm →
-      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.storage.Map.contains_key.i1347377383.LeapRefinement.Host.Twin.Bodies.L000_12 s key).eval
-      (Twin.Body.Kernel.storage.Map.contains_key.i1347377383.LeapRefinement.Host.Twin.Bodies.L000_12 s key).entry q =
-        Result.ok (found, rest)) :
-    storage.Map.contains_key level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
-      level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreHashHash
-      level_ast.Univ.Insts.CoreCmpEq level_ast.Univ.Insts.Leap_kernelStorageStableHash
-      (core.borrow.Borrow.Blanket level_ast.Univ) PairUnivU32.Insts.Leap_kernelStoragePageRecord
-      s key = Result.ok found := by
-  rw [Twin.Body.Kernel.storage.Map.contains_key.i1347377383.LeapRefinement.Host.Twin.Bodies.L000_12.eq_body] at run
-  rw [storage.Map.contains_key.eq_def]
-  obtain ⟨_, _, read, run⟩ := body_bind_ok run
-  rw [mapGet_Univ_U32_Blanket_PairUnivU32 flat legal read, bind_ok]
-  exact (body_lift_ok run).1
-
-private theorem remove_level_map_src {self : LevelMap} {key : level_ast.Univ}
-    {out : Bool × LevelMap} {o : Option InputId} {q rest : Cursor pureSignature}
-    (flat : LevelMapBackingOK self) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (removeLevelMapBody self key).eval (removeLevelMapBody self key).entry q = Result.ok (out, rest)) :
-    removeLevelMap self key = Result.ok out := by
-  dsimp only [removeLevelMapBody] at run
-  rw [Twin.Body.Kernel.storage.Map.remove.i3869475355.LeapRefinement.Host.Twin.Bodies.L000_12.eq_body] at run
-  unfold removeLevelMap storage.Map.remove
-  obtain ⟨step, choose, run⟩ := body_bind_lift_ok run
-  dsimp only
-  refine (bind_ok_of choose).trans ?_
-  cases step with
-  | inr out => exact (body_lift_ok run).1
-  | inl _ =>
-    obtain ⟨hit, _, contains, run⟩ := body_bind_ok run
-    rw [level_map_contains_src flat legal contains, bind_ok]
-    obtain ⟨_, front⟩ := body_prefix _ _ contains
-    have legal := allReplies_suffix (front ▸ legal)
-    by_cases found : hit = true
-    · rw [ite_eq_left found]
-      replace run := (body_dite_pos found).symm.trans run
-      obtain ⟨_, removed, run⟩ := body_bind_lift_ok run
-      rw [removed, bind_ok]
-      obtain ⟨older, _, scan, run⟩ := body_bind_ok run
-      have source := mapGetBase_Univ_U32_Blanket_PairUnivU32 (key := key) flat legal scan
-      rw [source, bind_ok]
-      exact (body_lift_ok run).1
-    · rw [ite_eq_right found]
-      exact (body_lift_ok ((body_dite_neg found).symm.trans run)).1
-
-private theorem remove_level_src {s : LevelInterner} {key : level_ast.Univ}
-    {out : Bool × LevelInterner} {o : Option InputId} {q rest : Cursor pureSignature}
-    (flat : LevelMapBackingOK s.base) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (removeLevelBody s key).eval (removeLevelBody s key).entry q = Result.ok (out, rest)) :
-    removeLevel s key = Result.ok out := by
-  dsimp only [removeLevelBody] at run
-  rw [Twin.Body.Kernel.verified_interner.Interner.remove.i704839353.LeapRefinement.Host.Twin.Bodies.L000_12.eq_body] at run
-  unfold removeLevel
-  rw [verified_interner.Interner.remove.eq_def]
-  obtain ⟨⟨old, _⟩, removed, run⟩ := body_bind_lift_ok run
-  rw [removed, bind_ok]
-  simp only [Aeneas.Std.uncurry_apply_pair]
-  by_cases wasLocal : core.option.Option.is_some old = true
-  · rw [ite_eq_left wasLocal]
-    exact (body_lift_ok ((body_dite_pos wasLocal).symm.trans run)).1
-  rw [ite_eq_right wasLocal]
-  replace run := (body_dite_neg wasLocal).symm.trans run
-  by_cases privateMap : s.private = true
-  · rw [ite_eq_left privateMap]
-    exact (body_lift_ok ((body_dite_pos privateMap).symm.trans run)).1
-  rw [ite_eq_right privateMap]
-  replace run := (body_dite_neg privateMap).symm.trans run
-  by_cases leased : s.leases > 0#usize
-  · rw [ite_eq_left leased]
-    exact (body_lift_ok ((body_dite_pos leased).symm.trans run)).1
-  rw [ite_eq_right leased]
-  replace run := (body_dite_neg leased).symm.trans run
-  obtain ⟨⟨map, back⟩, _, borrowed, run⟩ := body_bind_ok run
-  have borrowSource := arc_exclusive_mut_transfer .levelInterner legal borrowed
-  rw [borrowSource, bind_ok]
-  simp only [Aeneas.Std.uncurry_apply_pair]
-  have sameMap : map = s.base := by
-    unfold verified_exclusive.arc_exclusive_mut at borrowSource
-    rw [alloc.sync.Arc.get_mut.eq_source] at borrowSource
-    simp [alloc.sync.Arc.get_mut.source, core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0]
-      at borrowSource
-    exact borrowSource.1.symm
-  obtain ⟨_, front⟩ := body_prefix _ _ borrowed
-  obtain ⟨_, _, removal, run⟩ := body_bind_ok run
-  have source := remove_level_map_src (sameMap.symm ▸ flat) (allReplies_suffix (front ▸ legal)) removal
-  refine (bind_ok_of source).trans ?_
-  exact (body_lift_ok run).1
-
-private theorem rewind_levels_loop_src {s out : LevelInterner} {removed : alloc.vec.Vec level_ast.Univ}
-    {o : Option InputId} {q rest : Cursor pureSignature}
-    (flat : LevelMapBackingOK s.base) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.verified_level_store.rewind_loop s removed).eval
-      (Twin.Body.Kernel.verified_level_store.rewind_loop s removed).entry q = Result.ok (out, rest)) :
-    verified_level_store.rewind_loop s removed = Result.ok out := by
-  rw [Twin.Body.Kernel.verified_level_store.rewind_loop.eq_body] at run
-  let spec (_ : Unit) (p : LevelInterner × alloc.vec.Vec level_ast.Univ)
-      (q : Cursor pureSignature) (out : LevelInterner) (_ : Cursor pureSignature) : Prop :=
-    LevelMapBackingOK p.1.base → AllReplies (LegalReply pureSessionProgram.closures o) q →
-      verified_level_store.rewind_loop p.1 p.2 = Result.ok out
-  refine Body.mutual_spec (spec := spec) _ ?_ () (s, removed) q out rest run flat legal
-  intro _ ⟨s, removed⟩ cc ih q out rest run flat legal
-  rw [verified_level_store.rewind_loop.eq_def]
-  obtain ⟨empty, source, run⟩ := bind_lift_ok run
-  rw [source, bind_ok]
-  by_cases done : empty = true
-  · rw [ite_eq_left done]
-    exact (MBody.evalWith_lift_ok ((evalWith_dite_pos done).symm.trans run)).1
-  rw [ite_eq_right done]
-  replace run := (evalWith_dite_neg done).symm.trans run
-  iterate 2
-    obtain ⟨_, lifted, run⟩ := bind_lift_ok run
-    refine (bind_ok_of lifted).trans ?_
-  obtain ⟨⟨_, next⟩, _, remove, run⟩ := bind_body_ok run
-  have source := remove_level_src flat legal remove
-  refine (bind_ok_of source).trans ?_
-  have sameFlat := Layered.Session.interner_remove_flat source
-  have stillOK : LevelMapBackingOK next.base := fun fm hit => flat fm (sameFlat ▸ hit)
-  obtain ⟨_, front⟩ := body_prefix _ _ remove
-  exact ih () (_, _) _ _ _ (MBody.evalWith_call_ok run) stillOK
-    (allReplies_suffix (front ▸ legal))
-
-private theorem rewind_levels_src {s out : term.Universes} {len : Usize}
-    {o : Option InputId} {q rest : Cursor pureSignature}
-    (flat : LevelMapBackingOK s.map.base) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.term.Universes.rewind s len).eval
-      (Twin.Body.Kernel.term.Universes.rewind s len).entry q = Result.ok (out, rest)) :
-    s.rewind len = Result.ok out := by
-  rw [Twin.Body.Kernel.term.Universes.rewind.eq_body,
-    Twin.Body.Kernel.verified_level_store.rewind.eq_body] at run
-  rw [term.Universes.rewind.eq_def, verified_level_store.rewind.eq_def]
-  obtain ⟨out, _, rewind, run⟩ := body_bind_ok run
-  refine (bind_ok_of (a := out) ?_).trans (body_lift_ok run).1
-  obtain ⟨⟨removed, _⟩, _, drain, rewind⟩ := body_bind_ok rewind
-  rw [drainLevels_src legal drain, bind_ok]
-  simp only [Aeneas.Std.uncurry_apply_pair]
-  cases removed with
-  | none => exact (body_lift_ok rewind).1
-  | some removed =>
-    dsimp only
-    obtain ⟨_, front⟩ := body_prefix _ _ drain
-    obtain ⟨_, _, remove, rewind⟩ := body_bind_ok rewind
-    rw [rewind_levels_loop_src flat (allReplies_suffix (front ▸ legal)) remove, bind_ok]
-    exact (body_lift_ok rewind).1
-
 private theorem rewind_nodes_src {t out : term.Terms} {cp : scope_backend.StorageCheckpoint}
     {o : Option InputId} {q rest : Cursor pureSignature}
     (wf : TermStoreWF t.scope) (hints : HintBasesUnpacked t.scope.hints)
@@ -765,7 +477,7 @@ theorem term.Terms.rewind_src {t out : term.Terms} {cp : term.TermsCheckpoint}
   rw [source, bind_ok]
   obtain ⟨_, front⟩ := body_prefix _ _ rewindNodes
   obtain ⟨_, _, rewindLevels, run⟩ := body_bind_ok run
-  rw [rewind_levels_src (universes.symm ▸ levels) (allReplies_suffix (front ▸ legal)) rewindLevels, bind_ok]
+  rw [term.Universes.rewind_src (universes.symm ▸ levels) (allReplies_suffix (front ▸ legal)) rewindLevels, bind_ok]
   exact (body_lift_ok run).1
 
 /-- Replay validation's rewind of the node and universe stores. -/

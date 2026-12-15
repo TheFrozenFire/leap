@@ -600,7 +600,7 @@ theorem verified_arena.Arena.drain_from.i1000815313_src
         exact (body_lift_ok ((body_dite_neg hemp).symm.trans h)).1
 
 /-- `verified_interner.Interner.remove` preserves the flat backing map of `self.base`. -/
-private theorem interner_remove_flat {K V : Type}
+theorem verified_interner.Interner.remove_flat {K V : Type}
     {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K} {C : core.clone.Clone K}
     {P : storage.PageRecord (K × V)} {self next : verified_interner.Interner K V}
     {key : K} {found : Bool}
@@ -811,7 +811,7 @@ theorem verified_level_store.rewind_loop_src
     rw [hrem', bind_ok]
     simp only [Aeneas.Std.uncurry_apply_pair]
     dsimp only at hrun ⊢
-    have hflat1 := interner_remove_flat hrem'
+    have hflat1 := verified_interner.Interner.remove_flat hrem'
     have hfm1 : ∀ fm, (alloc.sync.Arc.deref hints1.base).flat = some fm →
         FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
       fun fm hf => hfm' fm (hflat1 ▸ hf)
