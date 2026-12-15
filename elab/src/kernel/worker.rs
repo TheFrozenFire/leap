@@ -733,6 +733,8 @@ impl BuildKernel {
                         let _ = send(&mut out, &resp);
                     }
                 }
+                // Consume the next request and drop without replying, simulating a mid-request kernel crash (`LOST_IN_REQUEST`).
+                let _ = receive::<Request>(&mut inp);
                 return;
             }
             let _ = requests(&mut kernel, &mut inp, &mut out, &mut ep, &mut None, &trust);

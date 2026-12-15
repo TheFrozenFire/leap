@@ -4494,15 +4494,48 @@ mod tests {
             let _ = handle.join();
         }
 
-        // 2. Lost kernel response during strict recheck (server drops after RegisterModule + BeginModule)
-        //    must return `Err(...)` (irreversible) rather than `Ok(None)`.
+        // 2. Lost kernel response mid-`CheckStrict` (server reads CheckStrict after RegisterModules + BeginModule
+        //    and drops without replying) MUST panic with `LOST_IN_REQUEST` (triggering `Phase::Restore` supervisor
+        //    recovery), publish zero artifacts, and leave the dead kernel permanently unusable (`LOST_IDLE`).
         {
+            let out_lost = root.join("out-lost");
+            std::fs::create_dir_all(&out_lost).unwrap();
+            let panic_text = |payload: Box<dyn std::any::Any + Send>| -> String {
+                if let Some(s) = payload.downcast_ref::<String>() {
+                    s.clone()
+                } else if let Some(s) = payload.downcast_ref::<&str>() {
+                    (*s).to_owned()
+                } else {
+                    String::new()
+                }
+            };
             let (mut kernel, handle) = BuildKernel::start_in_process_for_test(Some(2));
             kernel.register_modules(&[(0, "M".into())]).unwrap();
-            let res = super::strict_kernel_recheck_and_repack(
-                &mut kernel, &st, &env, native(), &[&good_ax], &crate::kernel::worker::Limits::NONE, &src, &header, &[], &out_ok,
+            let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                super::strict_kernel_recheck_and_repack(
+                    &mut kernel, &st, &env, native(), &[&good_ax], &crate::kernel::worker::Limits::NONE, &src, &header, &[], &out_lost,
+                )
+            }));
+            let msg = panic_text(caught.expect_err("lost kernel mid-CheckStrict must panic for supervisor recovery"));
+            assert!(
+                msg.contains(crate::kernel::worker::LOST_IN_REQUEST),
+                "expected LOST_IN_REQUEST panic, got: {msg}",
             );
-            assert!(res.is_err(), "lost kernel response must be treated as irreversible error, got {res:?}");
+            assert!(
+                std::fs::read_dir(&out_lost).unwrap().next().is_none(),
+                "lost kernel must publish no artifacts",
+            );
+            // A subsequent attempt on the same lost kernel must never succeed or reuse it.
+            let reuse = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                super::strict_kernel_recheck_and_repack(
+                    &mut kernel, &st, &env, native(), &[&good_ax], &crate::kernel::worker::Limits::NONE, &src, &header, &[], &out_lost,
+                )
+            }));
+            let reuse_msg = panic_text(reuse.expect_err("failed kernel must never be reused"));
+            assert!(
+                reuse_msg.contains(crate::kernel::worker::LOST_IDLE),
+                "expected LOST_IDLE panic on reuse attempt, got: {reuse_msg}",
+            );
             drop(kernel);
             let _ = handle.join();
         }
