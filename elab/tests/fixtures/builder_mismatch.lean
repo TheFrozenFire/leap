@@ -4,22 +4,27 @@ open Lean Meta
 
 private def takesNat {α : Type} (x : Nat) (y : α) := (x, y)
 
-private def expectMismatch (action : MetaM Expr) (needle : String) : MetaM Unit := do
-  let msg ← try
+private def catchMismatch (action : MetaM Expr) : MetaM MessageData := do
+  try
     discard <| action
-    pure ""
   catch ex =>
-    ex.toMessageData.toString
-  unless msg.contains "Application type mismatch" && msg.contains needle do
-    throwError "unexpected diagnostic: {msg}"
+    return ex.toMessageData
+  throwError "expected an application type mismatch"
 
 run_meta do
-  withLocalDeclD `flag (mkConst ``Bool) fun x => do
-    let m ← mkFreshExprMVar (mkSort 1)
-    let y ← mkFreshExprMVar m
-    expectMismatch (mkAppM ``Nat.succ #[x]) "Nat.succ flag"
-    expectMismatch (mkAppM' (mkConst ``Nat.succ) #[x]) "Nat.succ flag"
-    expectMismatch (mkAppM ``takesNat #[x]) "takesNat"
-    expectMismatch (mkAppM ``Nat.succ #[y]) "Nat.succ"
-    if ← m.mvarId!.isAssigned then
-      throwError "builder assigned a caller metavariable"
+  let m ← mkFreshExprMVar (mkSort 1)
+  let y ← mkFreshExprMVar m
+  let saved ← withLocalDeclD `flag (mkConst ``Bool) fun x => do
+    let direct ← catchMismatch (mkAppM' (mkConst ``Nat.succ) #[x])
+    unless (← direct.toString).contains "Nat.succ flag" do
+      throwError "unexpected diagnostic: {direct}"
+    catchMismatch (mkAppM ``takesNat #[x])
+  let other ← catchMismatch (mkAppM ``Nat.succ #[y])
+  unless (← other.toString).contains "Nat.succ" do
+    throwError "unexpected diagnostic: {other}"
+  discard <| mkAppM ``id #[mkNatLit 5]
+  let text ← saved.toString
+  unless text == "Application type mismatch: The argument\n  flag\nhas type\n  Bool\nbut is expected to have type\n  Nat\nin the application\n  takesNat flag" do
+    throwError "unexpected saved diagnostic: {text}"
+  if (← m.mvarId!.isAssigned) || (← y.mvarId!.isAssigned) then
+    throwError "builder assigned a caller metavariable"
