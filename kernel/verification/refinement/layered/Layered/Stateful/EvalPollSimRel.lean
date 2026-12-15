@@ -93,6 +93,17 @@ theorem FalsePollSim.dite {β β' : Type} {p : Prop} [Decidable p] {t : p → MB
   · rw [dite_eq_left hp]; exact ht hp
   · rw [dite_eq_right hp]; exact he hp
 
+/-- A conditional is simulated by the source conditional on the same proposition when each branch is simulated by
+the matching source branch. -/
+theorem FalsePollSim.ite {β β' : Type} {p : Prop} [Decidable p] {t : p → MBody pureSignature I In Out β}
+    {e : ¬p → MBody pureSignature I In Out β} {a b : Result β'} {R : β → β' → Prop}
+    (ht : ∀ hp, MBodySpec spec (FalsePollSim own a R) (t hp))
+    (he : ∀ hp, MBodySpec spec (FalsePollSim own b R) (e hp)) :
+    MBodySpec spec (FalsePollSim own (if p then a else b) R) (_root_.dite p t e) := by
+  by_cases hp : p
+  · rw [dite_eq_left hp, ite_eq_left hp]; exact ht hp
+  · rw [dite_eq_right hp, ite_eq_right hp]; exact he hp
+
 end Combinators
 
 section BodyCombinators
