@@ -446,6 +446,7 @@ pub(crate) fn fatal_header_diagnostic(file_map: &FileMap, byte_pos: usize, msg: 
 
 /// Merge `Elab.inServer = true` into Lake's module settings JSON so `lean_meta::begin_module`
 /// imports `module` files at the `.server` level and enables server-only diagnostics (`Goals accomplished!`).
+/// Matches stock `Lean/Server/FileWorker.lean:435` (`Elab.inServer.set opts true` after `setup.options`).
 fn with_in_server_setting(settings: Option<&str>) -> String {
     let entry = serde_json::json!({
         "name": "Elab.inServer",
@@ -456,9 +457,8 @@ fn with_in_server_setting(settings: Option<&str>) -> String {
         && let Ok(mut val) = serde_json::from_str::<serde_json::Value>(raw)
         && let Some(arr) = val.get_mut("settings").and_then(|v| v.as_array_mut())
     {
-        if !arr.iter().any(|s| s.get("name").and_then(|n| n.as_str()) == Some("Elab.inServer")) {
-            arr.push(entry);
-        }
+        arr.retain(|s| s.get("name").and_then(|n| n.as_str()) != Some("Elab.inServer"));
+        arr.push(entry);
         return val.to_string();
     }
     serde_json::json!({

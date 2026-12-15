@@ -3358,7 +3358,7 @@ pub(super) fn forget_unseen_constants<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0:
     // A name whose later installation left: the module's constant is the earlier one the environment has again, and
     // the later one's entry leaves the module's constants.
     for (n, kept) in dropped.superseded {
-        rt.elab().m.repoint_const(n, kept)?;
+        if !rt.elab().m.repoint_const(n, kept)? { continue }
         let consts = &mut rt.elab().effects.consts;
         if let Some(last) = consts.iter().rposition(|c| c.name == n) {
             consts.remove(last);

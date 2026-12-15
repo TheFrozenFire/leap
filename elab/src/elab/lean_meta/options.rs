@@ -245,6 +245,8 @@ struct SettingsWithCliDefines {
     package: serde_json::Value,
     #[serde(default, rename = "cliDefines")]
     cli_defines: Vec<(String, String)>,
+    #[serde(default, rename = "cliDefineError")]
+    cli_define_error: Option<String>,
 }
 
 /// Exact equivalent of Lean's `key.replacePrefix `weak .anonymous`.
@@ -263,7 +265,7 @@ fn strip_weak_prefix(name: Ref<'_, lean::Name>) -> Obj<lean::Name> {
 }
 
 /// Apply stock Lean 4.36's two-phase `-D` handling before `LeapMeta.importOptions`:
-/// - Phase 1 (`Lean/Shell.lean:264-276`): for each CLI `-D name=val` in order, if the exact `name`
+/// - Phase 1 (`Lean/Shell.lean:264-276`): for each CLI/Lake `-D name=val` in order, if the exact `name`
 ///   is already registered in the frontend's built-in `OptionDecls`, validate and parse `val` immediately
 ///   via `Lean.Language.Lean.setOption`; otherwise store `val` as a raw string (last value per exact key wins).
 /// - Phase 1.5 (`Lean/Elab/Frontend.lean:306`): merge Lake's `setup.options` over CLI options by exact key,
@@ -272,21 +274,20 @@ fn strip_weak_prefix(name: Ref<'_, lean::Name>) -> Obj<lean::Name> {
 ///   matching `LakeOptions.lean:53`) is in the captured frontend `OptionDecls`, so library options still go
 ///   through `LeapMeta.moduleOptions`'s import and IR-phase visibility check.
 fn resolve_cli_defines<C: Core>(rt: &mut Rt<MetaHost<C>>, settings: &str) -> R<Option<String>> {
-    if !settings.contains("\"cliDefines\"") {
+    if !settings.contains("\"cliDefines\"") && !settings.contains("\"cliDefineError\"") {
         return Ok(None);
     }
     let parsed: SettingsWithCliDefines = serde_json::from_str(settings)
         .map_err(|e| lean_rt::interp::Trap(format!("invalid module settings JSON: {e}")))?;
+    if let Some(err) = parsed.cli_define_error {
+        return Err(lean_rt::interp::Trap(err));
+    }
     if parsed.cli_defines.is_empty() {
         return Ok(None);
     }
-    let frontend_decls = match rt.host.frontend_option_decls.clone() {
-        Some(decls) => decls,
-        None => {
-            let out = lean_rt::calls::get_option_decls(rt, Erased)?;
-            super::io_value(rt, out, "frontend option declarations")?
-        }
-    };
+    let frontend_decls = rt.host.frontend_option_decls.clone().ok_or_else(|| {
+        lean_rt::interp::Trap("frontend option declarations snapshot not initialized".to_owned())
+    })?;
     let empty_opts = lean_rt::calls::options_empty(rt)?;
 
     let mut cli_entries: Vec<(Obj<lean::Name>, String, serde_json::Value, bool)> = Vec::new();
@@ -372,8 +373,8 @@ fn resolve_cli_defines<C: Core>(rt: &mut Rt<MetaHost<C>>, settings: &str) -> R<O
 /// Commands receive the reparsed snapshot after import.
 pub(super) fn prepare_import<C: Core>(rt: &mut Rt<MetaHost<C>>, settings: &str) -> R<()> {
     if rt.host.file_setup.as_ref().map(|(json, _)| json.as_str()) == Some(settings) { return Ok(()); }
-    env::forget_import_option_states(rt);
     let effective = resolve_cli_defines(rt, settings)?;
+    env::forget_import_option_states(rt);
     let input = effective.as_deref().unwrap_or(settings);
     let out = lean_rt::calls::import_options(rt, Obj::<Str>::string_of(input), Erased)?;
     let setup = super::io_value(rt, out, "Lake setup options")?;

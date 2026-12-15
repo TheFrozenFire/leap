@@ -48,11 +48,19 @@ unsafe def update (installPath : String) (packages : List String) : IO Unit := d
   let toUpdate := packages.foldl (·.insert <| stringToLegalOrSimpleName ·) {}
   let some _ ← withWorkspaceLock config.wsDir (updateManifest config toUpdate).toBaseIO | IO.Process.exit 1
 
-/-- A module's effective options in the workspace Lake builds it in, each with whether the frontend declares it. -/
-def settingsJ (frontend : OptionDecls) (mod : Lake.Module) : Json :=
-  Json.arr <| mod.leanOptions.values.toArray.map fun (key, value) => Json.mkObj [
+/-- Serialize a `LeanOptions` map, tagging each entry with whether the Lean frontend declares it. -/
+def leanOptionsJ (frontend : OptionDecls) (opts : LeanOptions) : Json :=
+  Json.arr <| opts.values.toArray.map fun (key, value) => Json.mkObj [
     ("name", key.toString), ("value", toJson value),
     ("frontend", frontend.contains (key.replacePrefix `weak .anonymous))]
+
+/-- A module's effective options in the workspace Lake builds it in, each with whether the frontend declares it. -/
+def settingsJ (frontend : OptionDecls) (mod : Lake.Module) : Json :=
+  leanOptionsJ frontend mod.leanOptions
+
+/-- A module's effective language-server options (`leanOptions ++ moreServerOptions`). -/
+def serverSettingsJ (frontend : OptionDecls) (mod : Lake.Module) : Json :=
+  leanOptionsJ frontend mod.serverOptions
 
 /-- Each build target's effective options in the same workspace Lake uses to build it, and whether Lake precompiles
 it: the modules listed in the file `targets`. -/
@@ -62,11 +70,17 @@ unsafe def options (ws : Workspace) (targets : String) : IO Unit := do
   for name in ← IO.FS.lines targets do
     let some mod := ws.findTargetModule? name.toName |
       throw <| IO.userError s!"module {name} has no Lake target in {ws.dir}"
-    rows := rows.push (name, Json.mkObj [
+    let mut fields : List (String × Json) := [
       ("settings", settingsJ frontend mod),
       ("package", toJson mod.pkg.id?),
       -- Lake compiles and loads the module natively (`precompileModules` on its library or package).
-      ("precompile", toJson mod.shouldPrecompile)])
+      ("precompile", toJson mod.shouldPrecompile)
+    ]
+    if !mod.leanArgs.isEmpty then
+      fields := fields ++ [("leanArgs", toJson mod.leanArgs)]
+    if !mod.weakLeanArgs.isEmpty then
+      fields := fields ++ [("weakLeanArgs", toJson mod.weakLeanArgs)]
+    rows := rows.push (name, Json.mkObj fields)
   IO.println (Json.mkObj rows.toList).compress
 
 /-- Resolve one target name within package `pkg` (executable, library, custom target, or module). -/
@@ -215,9 +229,11 @@ def rootModules (ws : Workspace) : IO (Array Lake.Module) := do
 
 /-- A library's effective Lean options, matching `Module.leanOptions`. -/
 def libSettingsJ (frontend : OptionDecls) (lib : LeanLib) : Json :=
-  Json.arr <| lib.leanOptions.values.toArray.map fun (key, value) => Json.mkObj [
-    ("name", key.toString), ("value", toJson value),
-    ("frontend", frontend.contains (key.replacePrefix `weak .anonymous))]
+  leanOptionsJ frontend lib.leanOptions
+
+/-- A library's effective language-server options, matching `Module.serverOptions`. -/
+def libServerSettingsJ (frontend : OptionDecls) (lib : LeanLib) : Json :=
+  leanOptionsJ frontend lib.serverOptions
 
 def globJ : Lake.Glob → Json
   | .one n => Json.mkObj [("kind", "one"), ("name", n.toString)]
@@ -235,6 +251,9 @@ def seedModJ (frontend : OptionDecls) (mod : Lake.Module) : Json :=
     ("pkgPrettyName", toJson mod.pkg.prettyName),
     ("libName", toJson mod.lib.name),
     ("settings", settingsJ frontend mod),
+    ("leanArgs", toJson mod.leanArgs),
+    ("weakLeanArgs", toJson mod.weakLeanArgs),
+    ("serverOptions", serverSettingsJ frontend mod),
     ("precompile", toJson mod.shouldPrecompile),
     ("allowNonModules", toJson mod.allowNonModules),
     ("requiresModuleSystem", toJson mod.requiresModuleSystem),
@@ -271,8 +290,9 @@ module headers in parallel; when `nativesOut` is non-empty, read reached `PACKAG
 their native inputs inside the already-loaded workspace without a second resolver invocation. -/
 unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : System.FilePath) (specs : List String) : IO Unit := do
   let frontend ← getOptionDecls
-  let (targets, custom) ← resolveTargets ws specs
-  let kept ← if (← keep.pathExists) then IO.FS.lines keep else pure #[]
+  let noTargets := specs == ["--no-targets"]
+  let (targets, custom) ← if noTargets then pure (#[], #[]) else resolveTargets ws specs
+  let kept ← if noTargets then pure #[] else if (← keep.pathExists) then IO.FS.lines keep else pure #[]
   let rootMods ← if kept.isEmpty then pure #[] else rootModules ws
   let mut seeds : Array Json := #[]
   let mut seenSeeds : NameSet := {}
@@ -300,6 +320,9 @@ unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : 
         ("roots", toJson (lib.config.roots.map (·.toString))),
         ("globs", Json.arr (lib.config.globs.map globJ)),
         ("settings", libSettingsJ frontend lib),
+        ("leanArgs", toJson lib.leanArgs),
+        ("weakLeanArgs", toJson lib.weakLeanArgs),
+        ("serverOptions", libServerSettingsJ frontend lib),
         ("precompile", toJson lib.precompileModules),
         ("allowNonModules", toJson lib.allowNonModules),
         ("requiresModuleSystem", toJson lib.requiresModuleSystem),
@@ -315,7 +338,11 @@ unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : 
     ("rootModules", toJson (rootMods.map (·.name.toString))),
     ("libs", Json.arr libs),
     ("env", Json.arr env),
-    ("customTargets", Json.arr customTargets)
+    ("customTargets", Json.arr customTargets),
+    ("rootLeanOptions", leanOptionsJ frontend ws.leanOptions),
+    ("rootLeanArgs", toJson ws.leanArgs),
+    ("moreGlobalServerArgs", toJson ws.root.moreGlobalServerArgs),
+    ("rootServerOptions", leanOptionsJ frontend ws.serverOptions)
   ]).compress
   let tmp := System.FilePath.mk (out.toString ++ ".tmp")
   IO.FS.writeFile tmp payload

@@ -934,3 +934,28 @@ fn kernel_queries_accept_string_literals() {
 fn kernel_queries_follow_the_checked_environment() {
     check_project(&[("CompPoly", include_str!("../fixtures/checked_query_environment.lean"))]);
 }
+
+#[test]
+fn staged_kernel_queries_use_the_declarations_budget() {
+    check_project(&[("CompPoly", include_str!("../fixtures/staged_query.lean"))]);
+}
+
+#[test]
+fn pending_auxiliary_times_out_before_publication() {
+    let source = concat!(include_str!("../fixtures/staged_query.lean"), r#"
+theorem pendingLow : True := by stageQuery 100 deferred
+
+run_meta do
+  let env ← getEnv
+  let _ ← getConstInfo `pendingLow.auxiliary
+  if (env.toKernelEnv.find? `pendingLow.auxiliary).isSome || (Kernel.check env {} (mkConst `pendingLow.auxiliary)).isOk then
+    throwError "published exhausted auxiliary"
+"#);
+    let module = "CompPoly.Data.Classes.LawfulBEq";
+    let project = fixture_on_stock(&[(module, source)], &[module]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, module, &[]);
+    let messages = std::fs::read_to_string(out.join(format!("{module}.messages"))).unwrap_or_default();
+    assert_eq!(messages.matches("error:").count(), 1, "{messages}\n{stderr}");
+    assert!(messages.contains("error: (kernel) deterministic timeout"), "{messages}\n{stderr}");
+}
