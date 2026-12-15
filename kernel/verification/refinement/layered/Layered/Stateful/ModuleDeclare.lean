@@ -417,7 +417,7 @@ private theorem accepting_ite_neg {β : Type} {c : Prop} [Decidable c] {t e : Re
   exact tail
 
 private theorem RepM.quotientNameBases {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    (rep : RepM s k g ctr) : QuotNameBasesOK s.env :=
+    (rep : RepM s k g ctr) : Leap.Host.Transfer.NameBasesOK s.env :=
   ⟨rep.packed.keys.keys.tables.1.base, rep.packed.keys.keys.tables.2.1.base,
     fun fm hf => (rep.packed.nameInternFlat.flatOK fm hf).1, fun fm hf => (rep.packed.nameMapFlat.flatOK fm hf).1⟩
 

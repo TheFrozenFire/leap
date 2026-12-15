@@ -20,6 +20,15 @@ namespace Leap.Host.Transfer
 abbrev nameBacking (ev : env.Environment) :=
   (ev.names.base, ev.name_keys.base, ev.name_map.flat, ev.name_intern.flat, ev.decls)
 
+/-- The flat bases a name lookup or interning reads. -/
+def NameBasesOK (ev : env.Environment) : Prop :=
+  FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ev.names.base ∧
+  FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord ev.name_keys.base ∧
+  (∀ fm, ev.name_intern.flat = some fm →
+    FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
+  (∀ fm, ev.name_map.flat = some fm →
+    FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+
 private theorem record_new_name_backing {before after : env.Environment} {n found : U32}
     {key : env.NameKey} {display : alloc.sync.Arc Str}
     (h : env.Environment.record_new_name before n key display true = ok (found, after)) :
@@ -153,16 +162,9 @@ theorem env.Environment.name_loop_src {own : Option InputId} {ev : env.Environme
     env.Environment.name_loop text ev bytes pre start index = ok out ∧
       nameBacking out.2 = nameBacking ev := by
   rw [Leap.Host.Twin.Body.Kernel.env.Environment.name_loop.eq_body] at run
-  let okReads (e : env.Environment) : Prop :=
-    FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord e.names.base ∧
-    FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord e.name_keys.base ∧
-    (∀ fm, e.name_intern.flat = some fm →
-      FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
-    (∀ fm, e.name_map.flat = some fm →
-      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
   refine (Body.mutual_spec
     (spec := fun _ (a : Str × env.Environment × Slice U8 × U32 × Usize × Usize) q result rest =>
-      (∃ front, q = front ++ rest) ∧ (okReads a.2.1 → AllReplies (LegalReply pureClosures own) q →
+      (∃ front, q = front ++ rest) ∧ (NameBasesOK a.2.1 → AllReplies (LegalReply pureClosures own) q →
         env.Environment.name_loop a.1 a.2.1 a.2.2.1 a.2.2.2.1 a.2.2.2.2.1 a.2.2.2.2.2 = ok result ∧
         nameBacking result.2 = nameBacking a.2.1))
     _ ?_ () (text, ev, bytes, pre, start, index) q out rest run).2 ⟨hnames, hkeys, hintern, hmap⟩ legal
@@ -179,7 +181,7 @@ theorem env.Environment.name_loop_src {own : Option InputId} {ev : env.Environme
     obtain ⟨⟨next, key, start'⟩, _, step, run⟩ := MBody.evalWith_bind_ok run
     obtain ⟨_, split⟩ := member_prefix prefixOf _ _ step
     have later := allReplies_suffix (split ▸ legal)
-    have hstep : okReads next ∧ nameBacking next = nameBacking ev := by
+    have hstep : NameBasesOK next ∧ nameBacking next = nameBacking ev := by
       cases part with
       | inr saved =>
         have result := (MBody.evalWith_lift_ok step).1
@@ -194,7 +196,7 @@ theorem env.Environment.name_loop_src {own : Option InputId} {ev : env.Environme
       | inl complete =>
         cases complete
         obtain ⟨⟨midEv, midKey⟩, _, place, step⟩ := MBody.evalWith_bind_ok step
-        have hmid : okReads midEv ∧ nameBacking midEv = nameBacking ev := by
+        have hmid : NameBasesOK midEv ∧ nameBacking midEv = nameBacking ev := by
           by_cases nonempty : index > start
           · rw [dite_eq_left nonempty] at place
             obtain ⟨s, _, place⟩ := bind_lift_ok place

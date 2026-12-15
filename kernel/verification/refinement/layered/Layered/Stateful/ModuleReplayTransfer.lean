@@ -225,17 +225,9 @@ private theorem num_name_backing {before after : env.Environment} {pre r : U32}
     exact num_probe_backing _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ run rfl
 
 
-private def ReplayNameBasesOK (ev : env.Environment) : Prop :=
-  FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ev.names.base ∧
-  FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord ev.name_keys.base ∧
-  (∀ fm, ev.name_intern.flat = some fm →
-    FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) ∧
-  (∀ fm, ev.name_map.flat = some fm →
-    FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-
 private theorem replay_name_bases_frame {before after : env.Environment}
-    (phys : ReplayNameBasesOK before)
-    (frame : nameBacking after = nameBacking before) : ReplayNameBasesOK after :=
+    (phys : NameBasesOK before)
+    (frame : nameBacking after = nameBacking before) : NameBasesOK after :=
   nameBacking_reads frame phys.1 phys.2.1 phys.2.2.1 phys.2.2.2
 
 private theorem replay_name_bv {a b : U8} (same : a.bv = b.bv) : a = b :=
@@ -254,7 +246,7 @@ private theorem replay_name_loop_src {owner : Option InputId}
     {input : parse.Input} {reader : parse.artifact.wire.Reader}
     {imports : Slice parse.artifact.InstalledRows} {rows : parse.artifact.arena.Rows}
     {nameCount i : Usize} {q rest : Cursor pureSignature} {out}
-    (phys : ReplayNameBasesOK input.env ∧ ReplayLevelsOK input.t.u)
+    (phys : NameBasesOK input.env ∧ ReplayLevelsOK input.t.u)
     (legal : AllReplies (LegalReply pureClosures owner) q)
     (ran : (Twin.Body.Kernel.parse.artifact.arena.read_tables_loop0
       imports input reader rows nameCount i).eval
@@ -264,7 +256,7 @@ private theorem replay_name_loop_src {owner : Option InputId}
   rw [Twin.Body.Kernel.parse.artifact.arena.read_tables_loop0.eq_body] at ran
   refine (Body.mutual_spec (spec := fun _ (a : _ × _ × _ × _ × _ × _) q result rest =>
     (∃ used, q = used ++ rest) ∧
-    ((ReplayNameBasesOK a.2.1.env ∧ ReplayLevelsOK a.2.1.t.u) →
+    ((NameBasesOK a.2.1.env ∧ ReplayLevelsOK a.2.1.t.u) →
       AllReplies (LegalReply pureClosures owner) q →
       parse.artifact.arena.read_tables_loop0 a.1 a.2.1 a.2.2.1 a.2.2.2.1
         a.2.2.2.2.1 a.2.2.2.2.2 = .ok result)) _
@@ -285,7 +277,7 @@ private theorem replay_name_loop_src {owner : Option InputId}
     obtain ⟨_, split⟩ := member_prefix prefixOf _ _ stepRun
     have legalTail := allReplies_suffix (split ▸ legal)
     refine Layered.Check.bind_ok_step (a := step)
-      (P := fun found => ∀ next, found = .inr next → ReplayNameBasesOK next.1.env ∧ ReplayLevelsOK next.1.t.u) ?_ ?_
+      (P := fun found => ∀ next, found = .inr next → NameBasesOK next.1.env ∧ ReplayLevelsOK next.1.t.u) ?_ ?_
     · cases read with
       | Err err =>
         have stepAt := (MBody.evalWith_lift_ok stepRun).1
@@ -296,7 +288,7 @@ private theorem replay_name_loop_src {owner : Option InputId}
         obtain ⟨candidate, _, candidateRun, pushRun⟩ := MBody.evalWith_bind_ok stepRun
         have pushed := (MBody.evalWith_lift_ok pushRun).1
         refine replay_source_left_step (step := candidate)
-          (keeps := fun next => ReplayNameBasesOK next.1.env ∧ ReplayLevelsOK next.1.t.u) ?_ ?_
+          (keeps := fun next => NameBasesOK next.1.env ∧ ReplayLevelsOK next.1.t.u) ?_ ?_
         · by_cases zero : code.bv = 0#8
           · have codeEq : code = 0#u8 := replay_name_bv zero
             subst code
@@ -320,8 +312,8 @@ private theorem replay_name_loop_src {owner : Option InputId}
               obtain ⟨resolved, _, resolvedRun, closedRun⟩ := MBody.evalWith_bind_ok focused
               have closed := (MBody.evalWith_lift_ok closedRun).1
               refine Layered.Check.bind_ok_path (a := resolved) (b := candidate)
-                  (Q := fun value => ∀ named, value = .inl named → ReplayNameBasesOK named.1.env ∧ ReplayLevelsOK named.1.t.u) (P := fun value =>
-                ∀ named, value = .inr (.inr named) → ReplayNameBasesOK named.1.env ∧ ReplayLevelsOK named.1.t.u) ?_ ?_
+                  (Q := fun value => ∀ named, value = .inl named → NameBasesOK named.1.env ∧ ReplayLevelsOK named.1.t.u) (P := fun value =>
+                ∀ named, value = .inr (.inr named) → NameBasesOK named.1.env ∧ ReplayLevelsOK named.1.t.u) ?_ ?_
               · cases row with
                 | Err err =>
                   have resultAt := (MBody.evalWith_lift_ok resolvedRun).1
@@ -351,8 +343,8 @@ private theorem replay_name_loop_src {owner : Option InputId}
                       obtain ⟨interned, _, internRun, finish⟩ := MBody.evalWith_bind_ok resolvedRun
                       have finished := (MBody.evalWith_lift_ok finish).1
                       refine Layered.Check.bind_ok_path (a := interned) (b := resolved)
-                              (Q := fun value => ∀ named, value = .inr (.inr named) → ReplayNameBasesOK named.1.env ∧ ReplayLevelsOK named.1.t.u) (P := fun value =>
-                        ∀ named, value = .inl named → ReplayNameBasesOK named.1) ?_ ?_
+                              (Q := fun value => ∀ named, value = .inr (.inr named) → NameBasesOK named.1.env ∧ ReplayLevelsOK named.1.t.u) (P := fun value =>
+                        ∀ named, value = .inl named → NameBasesOK named.1) ?_ ?_
                       · replace internRun := (evalWith_dite_pos rfl).symm.trans internRun
                         simp only [ite_true]
                         obtain ⟨⟨part, tail⟩, partAt, internRun⟩ := bind_lift_ok internRun
@@ -421,8 +413,8 @@ private theorem replay_name_loop_src {owner : Option InputId}
                 obtain ⟨resolved, _, resolvedRun, closedRun⟩ := MBody.evalWith_bind_ok focused
                 have closed := (MBody.evalWith_lift_ok closedRun).1
                 refine Layered.Check.bind_ok_path (a := resolved) (b := candidate)
-                  (Q := fun value => ∀ named, value = .inl named → ReplayNameBasesOK named.1.env ∧ ReplayLevelsOK named.1.t.u) (P := fun value =>
-                  ∀ named, value = .inr (.inr named) → ReplayNameBasesOK named.1.env ∧ ReplayLevelsOK named.1.t.u) ?_ ?_
+                  (Q := fun value => ∀ named, value = .inl named → NameBasesOK named.1.env ∧ ReplayLevelsOK named.1.t.u) (P := fun value =>
+                  ∀ named, value = .inr (.inr named) → NameBasesOK named.1.env ∧ ReplayLevelsOK named.1.t.u) ?_ ?_
                 · cases row with
                   | Err err =>
                     have resultAt := (MBody.evalWith_lift_ok resolvedRun).1
@@ -452,8 +444,8 @@ private theorem replay_name_loop_src {owner : Option InputId}
                         obtain ⟨interned, _, internRun, finish⟩ := MBody.evalWith_bind_ok resolvedRun
                         have finished := (MBody.evalWith_lift_ok finish).1
                         refine Layered.Check.bind_ok_path (a := interned) (b := resolved)
-                              (Q := fun value => ∀ named, value = .inr (.inr named) → ReplayNameBasesOK named.1.env ∧ ReplayLevelsOK named.1.t.u) (P := fun value =>
-                          ∀ named, value = .inl named → ReplayNameBasesOK named.1) ?_ ?_
+                              (Q := fun value => ∀ named, value = .inr (.inr named) → NameBasesOK named.1.env ∧ ReplayLevelsOK named.1.t.u) (P := fun value =>
+                          ∀ named, value = .inl named → NameBasesOK named.1) ?_ ?_
                         · replace internRun := (evalWith_dite_neg (by decide : (2#u8 : U8) ≠ 1#u8)).symm.trans internRun
                           simp only [ite_eq_right (by decide : (2#u8 : U8) ≠ 1#u8)]
                           obtain ⟨⟨part, tail⟩, partAt, internRun⟩ := bind_lift_ok internRun
@@ -561,7 +553,7 @@ private theorem replay_read_tables_src {owner : Option InputId}
     {input : parse.Input} {reader : parse.artifact.wire.Reader}
     {imports : Slice parse.artifact.InstalledRows} {rows : parse.artifact.arena.Rows}
     {q rest : Cursor pureSignature} {out}
-    (phys : ReplayNameBasesOK input.env ∧ ReplayLevelsOK input.t.u)
+    (phys : NameBasesOK input.env ∧ ReplayLevelsOK input.t.u)
     (legal : AllReplies (LegalReply pureClosures owner) q)
     (ran : (Twin.Body.Kernel.parse.artifact.arena.read_tables input reader imports rows).eval
       (Twin.Body.Kernel.parse.artifact.arena.read_tables input reader imports rows).entry q = .ok (out, rest)) :

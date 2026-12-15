@@ -2216,17 +2216,8 @@ private theorem quotientPrimitiveAt_sound {owner : Option InputId} {q : Cursor p
   cases Result.ok_injective returned
   exact quotientPrimitiveRun hrep hinv hsig hdH hquot hmk heq hkind legal run
 
-/-- The flat bases a name lookup or interning reads. -/
-def QuotNameBasesOK (ev : env.Environment) : Prop :=
-  FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ev.names.base ∧
-  FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord ev.name_keys.base ∧
-  (∀ fm, ev.name_intern.flat = some fm →
-    FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) ∧
-  (∀ fm, ev.name_map.flat = some fm →
-    FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-
-theorem QuotNameBasesOK.of_phys {s : parse.Input} {rows : U32 → Option env.Decl}
-    (phys : RepPhysFailed s rows) : QuotNameBasesOK s.env := by
+private theorem nameBasesOK_of_phys {s : parse.Input} {rows : U32 → Option env.Decl}
+    (phys : RepPhysFailed s rows) : NameBasesOK s.env := by
   have internNone := phys.unpacked.2.2.2.2.2.2.2.2.2.2.2.2.1
   have mapNone := phys.unpacked.2.2.2.2.2.2.2.2.2.2.2.1
   refine ⟨phys.keys.tables.1.base, phys.keys.tables.2.1.base, ?_, ?_⟩
@@ -2240,7 +2231,7 @@ theorem QuotNameBasesOK.of_phys {s : parse.Input} {rows : U32 → Option env.Dec
 /-- A prerequisite of a non-root input interns its name and keeps everything else. -/
 private theorem quotient_prerequisite_src {owner : Option InputId} {s : parse.Input} {text : Str}
     {q rest : Cursor pureSignature} {key : U32} {out : parse.Input}
-    (backing : QuotNameBasesOK s.env) (root : s.root = false)
+    (backing : NameBasesOK s.env) (root : s.root = false)
     (legal : AllReplies (LegalReply pureClosures owner) q)
     (run : (Twin.Body.Kernel.quotient.prerequisite s text).eval
       (Twin.Body.Kernel.quotient.prerequisite s text).entry q = .ok ((key, out), rest)) :
@@ -2559,7 +2550,7 @@ start_proof quotientDeclareReplay {s s' : parse.Input} {k : Model.K} {g : RepGho
       replace quotRun := (body_dite_neg typeKind).symm.trans quotRun
       refine runPair quotRun ?_
       intro quot₁ input₃ cursor prereqRun finish
-      have prereqAt := quotient_prerequisite_src (QuotNameBasesOK.of_phys phys) root legal prereqRun
+      have prereqAt := quotient_prerequisite_src (nameBasesOK_of_phys phys) root legal prereqRun
       obtain ⟨same, -⟩ := body_lift_ok finish
       obtain ⟨inputEq, quotEq⟩ := Prod.mk.inj (Result.ok_injective same).symm
       subst input₂ quot
@@ -2571,7 +2562,7 @@ start_proof quotientDeclareReplay {s s' : parse.Input} {k : Model.K} {g : RepGho
   rintro ⟨rep₂, grow₂, -⟩
   refine runPair run ?_
   intro mk input₃ cursor mkRun run
-  have mkAt := quotient_prerequisite_src (QuotNameBasesOK.of_phys rep₂.2.2.1.core)
+  have mkAt := quotient_prerequisite_src (nameBasesOK_of_phys rep₂.2.2.1.core)
     rep₂.2.2.2.2.1.views.root legal₂ mkRun
   simp only [mkAt, bind_ok, Aeneas.Std.uncurry_apply_pair]
   have legal₃ := quotientSourceRest legal₂ mkRun
@@ -2642,7 +2633,7 @@ finish_proof quotientDeclareReplay := by
   cases passed₂
   refine runPair run ?_
   intro eq input₅ cursor eqRun run
-  have eqAt := quotient_prerequisite_src (QuotNameBasesOK.of_phys rep₃.2.2.1.core)
+  have eqAt := quotient_prerequisite_src (nameBasesOK_of_phys rep₃.2.2.1.core)
     rep₃.2.2.2.2.1.views.root legal₅ eqRun
   simp only [eqAt, bind_ok, Aeneas.Std.uncurry_apply_pair]
   have legal₆ := quotientSourceRest legal₅ eqRun
