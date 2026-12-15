@@ -162,6 +162,8 @@ pub struct MetaHost<C: Core> {
     /// A native text found equal to `source` (the parser view's), with the `source` it was compared with: syntax in
     /// expression metadata over the module's text shares these instead of copying the text at each conversion.
     source_text: Option<(std::rc::Rc<str>, Obj<lean_rt::view::Str>)>,
+    /// Extra reference keeping the current module's `fileName` string object alive and unshared while tracked.
+    file_name_obj: Option<Obj<lean_rt::view::Str>>,
     diagnostic_file: Option<Obj<messages::DiagnosticFile>>,
     /// The LeapMeta functions building Lean's info trees, and the number of info tree conversions so far.
     /// The term primitives' Lean functions, resolved at load.
@@ -1948,6 +1950,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         ident_raws: vec![(0, None); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
         source: persistent_source(""),
         source_text: None,
+        file_name_obj: None,
         diagnostic_file: None,
         term_fns: None,
         info_epoch: 0,
@@ -3439,7 +3442,10 @@ fn persistent_source(text: &str) -> Obj<lean_rt::view::Str> {
 }
 
 fn set_source_file<C: Core>(rt: &mut Rt<MetaHost<C>>, file: &str, source: Obj<lean_rt::view::Str>) -> lean_rt::interp::R<()> {
-    let out = lean_rt::calls::set_file(rt, Obj::string_of(file), source, lean_rt::typed::Erased)?;
+    let file_obj = Obj::<lean_rt::view::Str>::string_of(file);
+    rt.track_file_name(file_obj.borrow().addr());
+    rt.host.file_name_obj = Some(file_obj.clone());
+    let out = lean_rt::calls::set_file(rt, file_obj, source, lean_rt::typed::Erased)?;
     rt.host.diagnostic_file = Some(io_value(rt, out, "the source file")?);
     Ok(())
 }
@@ -3578,6 +3584,13 @@ pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Vec<std::path::PathBuf> {
     reads.sort();
     reads.dedup();
     reads
+}
+
+/// Whether Lean code inspected the current module's source `fileName` string during elaboration, clearing the tracker.
+pub fn take_file_name_observed<C: Core>(e: &mut Elab<C>) -> bool {
+    let Some(mut meta) = Meta::enter(e) else { return false };
+    meta.rt.host.file_name_obj = None;
+    meta.rt.clear_file_name()
 }
 
 /// Compacted regions exported for a module: its hot `.olean` parts (`Section::Entries`),
@@ -7243,9 +7256,20 @@ impl<C: Core> Elab<C> {
     /// there are none.
     pub(super) fn lean_meta_term(&mut self, stx: &Stx, expected: Option<crate::expr::Expr>) -> Option<R<crate::expr::Expr>> {
         let kind = self.m.st_ref().names.display(stx.kind());
+        // `include_str "rel/path"` resolves a static relative path against `ctx.fileName`'s directory and returns only
+        // the file's contents; the read is tracked relative to `source.parent()` in `UserCache`, so preserve portability.
+        let static_rel_include_str = kind == "Lean.includeStr"
+            && stx.args().len() == 2
+            && stx.args()[1].kind() == self.k.str
+            && stx.args()[1]
+                .arg(0)
+                .atom_val()
+                .and_then(crate::elab::syntax_cmds::decode_str)
+                .is_some_and(|p| !std::path::Path::new(&p).is_absolute());
         let mut meta = Meta::enter(self)?;
         let key = NameRef(syntax::lean_name_ref(&mut meta.rt.host, stx.kind()));
         let fs = meta.imported(Table::Terms, key);
+        let is_builtin_include_str = fs.is_empty() && static_rel_include_str;
         let fs = if fs.is_empty() {
             let builtin = match kind.as_str() {
                 // Evaluate the path as Lean code before reading it relative to the source.
@@ -7267,7 +7291,12 @@ impl<C: Core> Elab<C> {
         } else if let Some(e) = &meta.rt.host.exts.module_error {
             Some(err(e.clone()))
         } else {
-            Some(meta.lean_meta_term_go(&kind, stx, expected, &fs))
+            let prev_file_obs = is_builtin_include_str.then(|| meta.rt.file_name_observed());
+            let r = meta.lean_meta_term_go(&kind, stx, expected, &fs);
+            if let Some(prev) = prev_file_obs && r.is_ok() {
+                meta.rt.set_file_name_observed(prev);
+            }
+            Some(r)
         };
         drop(meta);
         out

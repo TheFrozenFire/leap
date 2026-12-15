@@ -3325,6 +3325,7 @@ impl Workspace {
         let root = crate::elab::lean_meta::cache_dir();
         let mut files = Vec::with_capacity(2 * entries.len());
         for (_, key, entry) in &entries {
+            if entry.path_dependent { continue; }
             files.push(PathBuf::from("index").join(crate::artifact::hex(key)));
             let artifact = crate::artifact::path(cache.store(), &entry.artifact);
             files.push(artifact.strip_prefix(&root).expect("the store in the user's cache").to_path_buf());

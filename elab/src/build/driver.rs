@@ -927,7 +927,8 @@ fn build_with(
                     }
                 }
                 if let (Some(cache), Some(module), Some(key)) = (&cache, &module_key, &key) {
-                    cache.record(module, key, &cx.artifacts.hash(k), &messages, &[], &layout.files[k], &cx.artifacts.dir);
+                    let path_dependent = embeds_source_path(&cx.artifacts.dir, &cx.artifacts.hash(k), &messages, &layout.files[k]);
+                    cache.record(module, key, &cx.artifacts.hash(k), &messages, &[], &layout.files[k], &cx.artifacts.dir, path_dependent);
                 }
                 Status::Built { compared: None }
             } else if olean_only {
@@ -945,6 +946,7 @@ fn build_with(
                 if cache.is_some() { crate::elab::lean_meta::record_file_reads(&mut cx.e); }
                 let s = module(&mut cx, &layout.files[k], m, k, layout.stock[k], start, settings.as_deref().map(|raw| raw.get()), &mut stages);
                 let reads = if cache.is_some() { crate::elab::lean_meta::take_file_reads(&mut cx.e) } else { Vec::new() };
+                let file_name_observed = if cache.is_some() { crate::elab::lean_meta::take_file_name_observed(&mut cx.e) } else { false };
                 cx.e.leave_local_simp_scope(0);
                 // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
                 let msgs = cx.e.take_module_messages();
@@ -956,7 +958,9 @@ fn build_with(
                     }
                 }
                 if let (Some(cache), Some(module), Some(key), Status::Built { .. }) = (&cache, &module_key, &key, &s) {
-                    cache.record(module, key, &cx.artifacts.hash(k), &messages, &reads, &layout.files[k], &cx.artifacts.dir);
+                    let path_dependent = file_name_observed
+                        || embeds_source_path(&cx.artifacts.dir, &cx.artifacts.hash(k), &messages, &layout.files[k]);
+                    cache.record(module, key, &cx.artifacts.hash(k), &messages, &reads, &layout.files[k], &cx.artifacts.dir, path_dependent);
                 }
                 // `--run-main`: the elaborated module's `main`, before a stand-in replaces the module.
                 if let Some(args) = run_main && only.first().is_some_and(|t| t == m)
@@ -1820,6 +1824,26 @@ pub(super) fn cache_key(layout: &Layout, module: &crate::artifact::Hash, set_has
     let imports: Vec<crate::artifact::Hash> = layout.imports[k].iter()
         .map(|&(j, _)| if j < layout.deps { Some(set_hashes[j]) } else { artifact(j) }).collect::<Option<_>>()?;
     Some(super::user_cache::UserCache::key(module, &imports))
+}
+
+/// Whether `messages` or the artifact `hash` in `store` embeds the module's source path (`file` or its canonical path),
+/// catching direct pointer/byte escapes (e.g. persistent lint logs, precompiled native code, or converted stock `.olean`s).
+fn embeds_source_path(store: &Path, hash: &crate::artifact::Hash, messages: &str, file: &Path) -> bool {
+    let canon = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    let canon_str = canon.to_string_lossy();
+    let raw_str = file.to_string_lossy();
+    let mut needles: Vec<&[u8]> = Vec::with_capacity(2);
+    if !canon_str.is_empty() {
+        needles.push(canon_str.as_bytes());
+    }
+    if !raw_str.is_empty() && raw_str.as_ref() != canon_str.as_ref() {
+        needles.push(raw_str.as_bytes());
+    }
+    if needles.iter().any(|n| messages.as_bytes().windows(n.len()).any(|w| w == *n)) {
+        return true;
+    }
+    crate::artifact::Artifact::open(store, hash)
+        .is_ok_and(|a| needles.iter().any(|n| a.contains_bytes(n)))
 }
 
 pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {

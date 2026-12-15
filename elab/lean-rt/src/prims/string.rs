@@ -83,28 +83,34 @@ fn char_of(c: u32) -> char {
 
 crate::prim! {
     pub(crate) fn s_push(rt, s: Obj<Str>, c: u32) -> Obj<Str> {
+        rt.observe_str(s.borrow().addr());
         Ok(s.push_char(char_of(c)))
     }
 }
 crate::prim! {
     /// `String.append (s) (t : @& String)`.
     pub(crate) fn s_append(rt, s: Obj<Str>, t: Ref<Str>) -> Obj<Str> {
+        rt.observe_str(s.borrow().addr());
+        rt.observe_str(t.addr());
         Ok(s.push_str(t))
     }
 }
 crate::prim! {
     /// `String.pushn (s) (c) (n)`.
     pub(crate) fn s_pushn(rt, s: Obj<Str>, c: u32, n: Obj<Nat>) -> Obj<Str> {
+        rt.observe_str(s.borrow().addr());
         Ok(s.push_chars(char_of(c), n.borrow().to_machine().unwrap_or(0)))
     }
 }
 crate::prim! {
     pub(crate) fn s_byte_size(rt, s: Ref<Str>) -> Obj<Nat> {
+        rt.observe_str(s.addr());
         Ok(Obj::small(s.bytes().len()))
     }
 }
 crate::prim! {
     pub(crate) fn s_length(rt, s: Ref<Str>) -> Obj<Nat> {
+        rt.observe_str(s.addr());
         Ok(Obj::small(s.char_count()))
     }
 }
@@ -117,17 +123,20 @@ fn get(s: Ref<Str>, i: Ref) -> R<u32> {
 crate::prim! {
     /// `String.Pos.Raw.get (s : @& String) (p : @& Pos.Raw)`.
     pub(crate) fn s_get(rt, s: Ref<Str>, i: Ref) -> u32 {
+        rt.observe_str(s.addr());
         get(s, i)
     }
 }
 crate::prim! {
     /// `String.Pos.Raw.get' (s : @& String) (p : @& Pos.Raw) (h)` and `String.decodeChar`.
     pub(crate) fn s_get_h(rt, s: Ref<Str>, i: Ref, _h: Erased) -> u32 {
+        rt.observe_str(s.addr());
         get(s, i)
     }
 }
 crate::prim! {
     pub(crate) fn s_get_opt(rt, s: Ref<Str>, i: Ref) -> Obj<Opt<Any>> {
+        rt.observe_str(s.addr());
         let s = s.bytes();
         let i = i.index();
         Ok(match (i < s.len()).then(|| get_at(s, i)).flatten() {
@@ -152,17 +161,20 @@ fn next(s: Ref<Str>, p: Ref<Nat>) -> R<Obj<Nat>> {
 crate::prim! {
     /// `String.Pos.Raw.next (s : @& String) (p : @& Pos.Raw)`.
     pub(crate) fn s_next(rt, s: Ref<Str>, p: Ref<Nat>) -> Obj<Nat> {
+        rt.observe_str(s.addr());
         next(s, p)
     }
 }
 crate::prim! {
     /// `String.Pos.Raw.next' (s : @& String) (p : @& Pos.Raw) (h)` and `String.Pos.next`.
     pub(crate) fn s_next_h(rt, s: Ref<Str>, p: Ref<Nat>, _h: Erased) -> Obj<Nat> {
+        rt.observe_str(s.addr());
         next(s, p)
     }
 }
 crate::prim! {
     pub(crate) fn s_prev(rt, s: Ref<Str>, p: Ref<Nat>) -> Obj<Nat> {
+        rt.observe_str(s.addr());
         let s = s.bytes();
         let Some(mut i) = p.small() else {
             return Ok(Obj::<Nat>::of_big(p.big() - 1));
@@ -182,11 +194,13 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn s_at_end(rt, s: Ref<Str>, p: Ref) -> bool {
+        rt.observe_str(s.addr());
         Ok(p.index() >= s.bytes().len())
     }
 }
 crate::prim! {
     pub(crate) fn s_is_valid_pos(rt, s: Ref<Str>, p: Ref) -> bool {
+        rt.observe_str(s.addr());
         let s = s.bytes();
         if !p.is_scalar() {
             return Ok(false);
@@ -197,6 +211,7 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn s_extract(rt, s: Ref<Str>, b: Ref, e: Ref) -> Obj<Str> {
+        rt.observe_str(s.addr());
         let (text, s) = (s.as_str(), s.bytes());
         let (bb, mut e) = (b.index(), e.index());
         let sz = s.len();
@@ -214,6 +229,7 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn s_extract_fast(rt, s: Ref<Str>, b: Ref, e: Ref) -> Obj<Str> {
+        rt.observe_str(s.addr());
         let (bb, e) = (b.unbox(), e.unbox());
         Ok(Obj::string_of(if bb >= e { "" } else { &s.as_str()[bb..e] }))
     }
@@ -241,33 +257,42 @@ fn set(s: Obj<Str>, p: Ref, c: u32) -> R<Obj<Str>> {
 crate::prim! {
     /// `String.Pos.Raw.set (s) (p : @& Pos.Raw) (c)`.
     pub(crate) fn s_set(rt, s: Obj<Str>, p: Ref, c: u32) -> Obj<Str> {
+        rt.observe_str(s.borrow().addr());
         set(s, p, c)
     }
 }
 crate::prim! {
     /// `String.Pos.set (s) (p : s.Pos) (c) (h)`.
     pub(crate) fn s_pos_set(rt, s: Obj<Str>, p: Obj, c: u32, _h: Erased) -> Obj<Str> {
+        rt.observe_str(s.borrow().addr());
         set(s, p.borrow(), c)
     }
 }
 crate::prim! {
     /// `String.getUTF8Byte (s : @& String) (p) (h)`.
     pub(crate) fn s_get_byte(rt, s: Ref<Str>, p: Obj, _h: Erased) -> u8 {
+        rt.observe_str(s.addr());
         Ok(s.bytes()[p.borrow().unbox()])
     }
 }
 crate::prim! {
     pub(crate) fn s_eq(rt, s: Ref<Str>, t: Ref<Str>) -> bool {
+        rt.observe_str(s.addr());
+        rt.observe_str(t.addr());
         Ok(s.bytes() == t.bytes())
     }
 }
 crate::prim! {
     pub(crate) fn s_lt(rt, s: Ref<Str>, t: Ref<Str>) -> bool {
+        rt.observe_str(s.addr());
+        rt.observe_str(t.addr());
         Ok(s.bytes() < t.bytes())
     }
 }
 crate::prim! {
     pub(crate) fn s_compare(rt, s: Ref<Str>, t: Ref<Str>) -> u8 {
+        rt.observe_str(s.addr());
+        rt.observe_str(t.addr());
         Ok(match s.bytes().cmp(t.bytes()) {
             std::cmp::Ordering::Less => 0,
             std::cmp::Ordering::Equal => 1,
@@ -277,12 +302,15 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn s_hash(rt, s: Ref<Str>) -> u64 {
+        rt.observe_str(s.addr());
         Ok(string_hash(s.bytes()))
     }
 }
 crate::prim! {
     /// `memcmpStr (x y : @& String) (l r n : @& Pos.Raw) (h₁) (h₂)`.
     pub(crate) fn s_memcmp(rt, x: Ref<Str>, y: Ref<Str>, l: Ref, r: Ref, n: Ref, _h1: Erased, _h2: Erased) -> bool {
+        rt.observe_str(x.addr());
+        rt.observe_str(y.addr());
         let (x, y) = (x.bytes(), y.bytes());
         let (l, r, n) = (l.unbox(), r.unbox(), n.unbox());
         Ok(x[l..l + n] == y[r..r + n])
@@ -330,6 +358,7 @@ crate::prim! {
 crate::prim! {
     /// `String.Internal.isEmpty (s)`.
     pub(crate) fn s_is_empty(rt, s: Obj<Str>) -> bool {
+        rt.observe_str(s.borrow().addr());
         Ok(s.borrow().bytes().is_empty())
     }
 }
@@ -431,12 +460,14 @@ crate::prim! {
 crate::prim! {
     /// `String.getUtf8Byte (s) (p) (h)` consumes the string.
     pub(crate) fn s_get_byte_own(rt, s: Obj<Str>, p: Obj, _h: Erased) -> u8 {
+        rt.observe_str(s.borrow().addr());
         Ok(s.borrow().bytes()[p.borrow().unbox()])
     }
 }
 crate::prim! {
     /// `String.Internal.ugetUTF8Byte (s : @& String) (i : USize) (h)`.
     pub(crate) fn s_uget_byte(rt, s: Ref<Str>, i: usize, _h: Erased) -> u8 {
+        rt.observe_str(s.addr());
         Ok(s.bytes()[i])
     }
 }
@@ -444,6 +475,7 @@ crate::prim! {
     /// `String.get!`: the character at byte `i`, or a panic and the default character when `i` is no character's
     /// start.
     pub(crate) fn s_get_bang(rt, s: Ref<Str>, i: Ref) -> u32 {
+        rt.observe_str(s.addr());
         let s = s.bytes();
         let c = if i.is_scalar() && i.unbox() < s.len() { get_at(s, i.unbox()) } else { None };
         match c {
@@ -458,6 +490,7 @@ crate::prim! {
 crate::prim! {
     /// `String.toByteArray` consumes the string.
     pub(crate) fn s_to_utf8_own(rt, s: Obj<Str>) -> Obj<ByteArray> {
+        rt.observe_str(s.borrow().addr());
         Ok(Obj::of_slice(s.borrow().bytes()))
     }
 }
@@ -481,12 +514,15 @@ fn slice_bytes<'a>(s: Ref<'a>) -> &'a [u8] {
 crate::prim! {
     /// `String.Slice.hash (s : @& Slice)`.
     pub(crate) fn slice_hash(rt, s: Ref) -> u64 {
+        rt.observe_str(s.field(0).addr());
         Ok(string_hash(slice_bytes(s)))
     }
 }
 crate::prim! {
     /// `String.Slice.instDecidableLt (s t : @& Slice)`: lexicographic order of the bytes.
     pub(crate) fn slice_lt(rt, s: Ref, t: Ref) -> bool {
+        rt.observe_str(s.field(0).addr());
+        rt.observe_str(t.field(0).addr());
         Ok(slice_bytes(s) < slice_bytes(t))
     }
 }

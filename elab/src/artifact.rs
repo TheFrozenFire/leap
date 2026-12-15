@@ -628,6 +628,26 @@ impl Artifact {
     pub fn has_section(&self, section: Section) -> bool {
         self.directory.has_section(section)
     }
+
+    /// Whether any section body of the artifact contains `needle` as a contiguous byte sequence.
+    pub fn contains_bytes(&self, needle: &[u8]) -> bool {
+        if needle.is_empty() {
+            return false;
+        }
+        self.directory.entries.iter().any(|e| contains_bytes(&self.map[e.offset..e.offset + e.len], needle))
+    }
+}
+
+fn contains_bytes(mut haystack: &[u8], needle: &[u8]) -> bool {
+    let Some((&first, rest)) = needle.split_first() else { return false };
+    while let Some(i) = haystack.iter().position(|&b| b == first) {
+        let after = &haystack[i + 1..];
+        if after.starts_with(rest) {
+            return true;
+        }
+        haystack = after;
+    }
+    false
 }
 
 impl Directory {
@@ -874,6 +894,23 @@ mod tests {
         std::fs::write(&art_path, &trailing).unwrap();
         assert!(Artifact::open(&dir, &hash).is_err());
 
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn contains_bytes_scans_section_bodies_only() {
+        let dir = std::env::temp_dir().join(format!("leap-artifact-contains-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sections: [(Section, &[u8]); 2] = [
+            (Section::Module, b"{\"module\":\"A.B\"}"),
+            (Section::Constants, b"prefix /checkout-a/Src/Foo.lean suffix"),
+        ];
+        let hash = store(&dir, &header(), &manifest(), &sections).unwrap();
+        let a = Artifact::open(&dir, &hash).unwrap();
+        assert!(a.contains_bytes(b"/checkout-a/Src/Foo.lean"));
+        assert!(!a.contains_bytes(b"/checkout-b/Src/Foo.lean"));
+        assert!(!a.contains_bytes(b""));
+        assert!(!a.contains_bytes(b"leapmod\0"), "must scan section bodies, not container header");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
