@@ -196,18 +196,53 @@ private theorem mapContainsKey_PairU32U32_agree {own : Option InputId}
   rw [Twin.Body.Kernel.storage.Map.contains_key.U32_EqU32_Blanket_PairU32U32.eq_body]
   exact PrefixAgreement.bind mapGet_PairU32U32_agree fun _ _ _ _ => PrefixAgreement.lift
 
+private theorem getWithTail_NameKey_agree {own : Option InputId}
+    {b : storage.Base env.NameKey} {i : Usize} {tail : Slice env.NameKey}
+    (hb : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord b) :
+    PureReplyAgreement own
+      ((Twin.Body.Kernel.storage.Base.get_with_tail.i997096790.LeapRefinement.Host.Twin.Bodies.L000_4 b i tail).eval
+        (Twin.Body.Kernel.storage.Base.get_with_tail.i997096790.LeapRefinement.Host.Twin.Bodies.L000_4 b i tail).entry) := by
+  intro q v rest h hq
+  rw [Twin.Body.Kernel.storage.Base.get_with_tail.i997096790.LeapRefinement.Host.Twin.Bodies.L000_4.eq_body] at h
+  obtain ⟨vo, _, h⟩ := body_bind_lift_ok h
+  cases vo with
+  | none =>
+    obtain ⟨_, _, h⟩ := body_bind_lift_ok h
+    obtain ⟨o1, _, h⟩ := body_bind_lift_ok h
+    cases o1 with
+    | none => exact (get_packed_replay .NameKey hb hq h).2
+    | some _ => exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
+  | some _ => exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
+
+private theorem getWithTail_ArcStr_agree {own : Option InputId}
+    {b : storage.Base (alloc.sync.Arc Str)} {i : Usize} {tail : Slice (alloc.sync.Arc Str)}
+    (hb : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord b) :
+    PureReplyAgreement own
+      ((Twin.Body.Kernel.storage.Base.get_with_tail.i2257062408.LeapRefinement.Host.Twin.Bodies.L000_5 b i tail).eval
+        (Twin.Body.Kernel.storage.Base.get_with_tail.i2257062408.LeapRefinement.Host.Twin.Bodies.L000_5 b i tail).entry) := by
+  intro q v rest h hq
+  rw [Twin.Body.Kernel.storage.Base.get_with_tail.i2257062408.LeapRefinement.Host.Twin.Bodies.L000_5.eq_body] at h
+  obtain ⟨vo, _, h⟩ := body_bind_lift_ok h
+  cases vo with
+  | none =>
+    obtain ⟨_, _, h⟩ := body_bind_lift_ok h
+    obtain ⟨o1, _, h⟩ := body_bind_lift_ok h
+    cases o1 with
+    | none => exact (get_packed_replay .ArcStr hb hq h).2
+    | some _ => exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
+  | some _ => exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
+
 private theorem arenaTryGet_NameKey_agree {own : Option InputId}
     {a : verified_arena.Arena env.NameKey} {i : Usize}
     (hb : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord a.base) :
     PureReplyAgreement own
       ((Twin.Body.Kernel.verified_arena.Arena.try_get.i1724899455.LeapRefinement.Host.Twin.Bodies.L003_6 a i).eval
         (Twin.Body.Kernel.verified_arena.Arena.try_get.i1724899455.LeapRefinement.Host.Twin.Bodies.L003_6 a i).entry) := by
-  intro q v rest h hq
-  have ⟨_, used, hpre, hm⟩ := get_packed_replay .NameKey hb hq
-    (by
-      rw [Twin.Body.Kernel.verified_arena.Arena.try_get.i1724899455.LeapRefinement.Host.Twin.Bodies.L003_6.eq_body] at h
-      exact h)
-  exact ⟨used, hpre, hm⟩
+  rw [Twin.Body.Kernel.verified_arena.Arena.try_get.i1724899455.LeapRefinement.Host.Twin.Bodies.L003_6.eq_body]
+  refine PrefixAgreement.bind PrefixAgreement.lift fun b _ _ hlift => ?_
+  have hbEq : b = a.base.deref := (Result.ok_injective (body_lift_ok hlift).1).symm
+  subst b
+  exact getWithTail_NameKey_agree hb
 
 private theorem arenaIndex_ArcStr_agree {own : Option InputId}
     {a : verified_arena.Arena (alloc.sync.Arc Str)} {i : Usize}
@@ -215,10 +250,25 @@ private theorem arenaIndex_ArcStr_agree {own : Option InputId}
     PureReplyAgreement own
       ((Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1832015985.LeapRefinement.Host.Twin.Bodies.L000_5 a i).eval
         (Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1832015985.LeapRefinement.Host.Twin.Bodies.L000_5 a i).entry) := by
-  rw [Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1832015985.LeapRefinement.Host.Twin.Bodies.L000_5.eq_body]
-  refine PrefixAgreement.bind ?_ fun _ _ _ _ => PrefixAgreement.lift
-  intro q v rest h hq
-  exact ⟨_, (arena_get_replay .ArcStr hb hq h).2⟩
+  rw [Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1832015985.LeapRefinement.Host.Twin.Bodies.L000_5.eq_body,
+    Twin.Body.Kernel.verified_arena.Arena.get.Arc_Str_ArcStr.eq_body]
+  refine PrefixAgreement.bind PrefixAgreement.lift fun b _ _ hlift => ?_
+  have hbEq : b = a.base.deref := (Result.ok_injective (body_lift_ok hlift).1).symm
+  subst b
+  exact PrefixAgreement.bind (getWithTail_ArcStr_agree hb) fun _ _ _ _ => PrefixAgreement.lift
+
+private theorem arenaIndex_NameKey_agree {own : Option InputId}
+    {a : verified_arena.Arena env.NameKey} {i : Usize}
+    (hb : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord a.base) :
+    PureReplyAgreement own
+      ((Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.NameKey a i).eval
+        (Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.NameKey a i).entry) := by
+  rw [Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.NameKey.eq_body,
+    Twin.Body.Kernel.verified_arena.Arena.get.NameKey.eq_body]
+  refine PrefixAgreement.bind PrefixAgreement.lift fun b _ _ hlift => ?_
+  have hbEq : b = a.base.deref := (Result.ok_injective (body_lift_ok hlift).1).symm
+  subst b
+  exact PrefixAgreement.bind (getWithTail_NameKey_agree hb) fun _ _ _ _ => PrefixAgreement.lift
 
 private theorem nameKey_agree {own : Option InputId} {env1 : env.Environment} {nm : U32}
     (keys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord env1.name_keys.base) :
@@ -230,8 +280,7 @@ private theorem nameKey_agree {own : Option InputId} {env1 : env.Environment} {n
   have haEq : a = env1.name_keys := (Result.ok_injective (body_lift_ok ha).1).symm
   subst a
   refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
-  intro q v rest h hq
-  exact ⟨_, (arena_index_replay .NameKey keys hq h).2⟩
+  exact arenaIndex_NameKey_agree keys
 
 private theorem has_copy_component_agree {own : Option InputId} {env1 : env.Environment} {nm : U32}
     (keys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord env1.name_keys.base) :
