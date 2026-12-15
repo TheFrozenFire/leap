@@ -36,6 +36,7 @@ import LeapRefinement.Transfer.Twin.NbeStore
 import Layered.Stateful.EvalPollSimIndHelpers
 import LeapRefinement.Transfer.Twin.BuiltinsM4
 import LeapRefinement.Transfer.Twin.TermLevels
+import LeapRefinement.Transfer.Twin.ArtifactEncode
 
 /-!
 # Milestone 6 artifact reader simulation
@@ -350,10 +351,6 @@ private theorem decode_panic_PairU32ArcInstalled :
     ∀ img i, (Leap.Host.Accessors.GetKind.PairU32ArcInstalled).kind.record.decode img i = .fail .panic :=
   fun _ _ => rfl
 
-private theorem decode_panic_PairU32U32 :
-    ∀ img i, (Leap.Host.Accessors.GetKind.PairU32U32).kind.record.decode img i = .fail .panic :=
-  fun _ _ => rfl
-
 set_option hygiene false in
 local macro "prove_mapGet_panic_bucket" getKind:term " with " hpanic:ident : tactic =>
   `(tactic| (
@@ -558,24 +555,6 @@ private theorem mapGet_panic_PairU32ArcInstalled {own : Option InputId}
     baseFn Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled
     baseEq Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
     getEq Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
-
-private theorem mapGet_panic_PairU32U32 {own : Option InputId}
-    {m : storage.Map U32 U32} {key : U32}
-    {q rest : Cursor pureSignature} {o : Option U32}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).eval
-      (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).entry q =
-      .ok (o, rest)) :
-    lookupModU32 m key = .ok o := by
-  unfold lookupModU32
-  prove_mapGet_panic .PairU32U32 hash U32.Insts.CoreHashHash eq core.cmp.EqU32 stable U32.Insts.Leap_kernelStorageStableHash
-    keyHash U32.Insts.CoreHashHash keyEq core.cmp.EqU32 keyStable U32.Insts.Leap_kernelStorageStableHash
-    borrow (core.borrow.Borrow.Blanket U32) with decode_panic_PairU32U32
-    loopFn Twin.Body.Kernel.storage.Map.get_base_loop.U32_EqU32_Blanket_PairU32U32
-    loopEq Twin.Body.Kernel.storage.Map.get_base_loop.U32_EqU32_Blanket_PairU32U32.eq_body
-    baseFn Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32
-    baseEq Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32.eq_body
-    getEq Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32.eq_body
 
 
 open Leap.Host.Accessors Leap.Host.Transfer in
@@ -1169,10 +1148,6 @@ theorem replay_check_member_src {owner : Option InputId} {s : parse.Input}
 
 end
 
-private theorem decode_panic_VecU64 :
-    ∀ img i, (Leap.Host.Accessors.GetKind.VecU64).kind.record.decode img i = .fail .panic :=
-  fun _ _ => rfl
-
 private theorem import_native_index_src {owner : Option InputId}
     {s : parse.Input} {spelling : Str} {q rest : Cursor pureSignature} {value : Option U32}
     (flat : ∀ fm, s.views.native_indices.flat = some fm →
@@ -1187,60 +1162,6 @@ private theorem import_native_index_src {owner : Option InputId}
   have source := Leap.Host.Accessors.mapGet_Arc_Str_U32_Global_ArcStr_BorrowArc_PairArcStrU32 flat legal read
   rw [source, bind_ok]
   exact (body_lift_ok finish).1
-
-private theorem import_includes_src {owner : Option InputId}
-    {views : parse.views.ModuleViews} {curr target : U32}
-    {q rest : Cursor pureSignature} {value : Bool}
-    (legal : AllReplies (LegalReply pureClosures owner) q)
-    (ran : (Twin.Body.Kernel.parse.views.ModuleViews.includes views curr target).eval
-      (Twin.Body.Kernel.parse.views.ModuleViews.includes views curr target).entry q = .ok (value, rest)) :
-    parse.views.ModuleViews.includes views curr target = .ok value := by
-  rw [Twin.Body.Kernel.parse.views.ModuleViews.includes.eq_body] at ran
-  unfold parse.views.ModuleViews.includes
-  obtain ⟨i, index, ran⟩ := body_bind_lift_ok ran
-  rw [index, bind_ok]
-  obtain ⟨row, _, read, finish⟩ := body_bind_ok ran
-  have source : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
-      alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord views.closures i = .ok row :=
-    baseIndex_of_panic .VecU64 decode_panic_VecU64 legal read
-  rw [source, bind_ok]
-  exact (body_lift_ok finish).1
-
-private theorem import_closure_src {owner : Option InputId}
-    {s : parse.Input} {module dependency : U32} {q rest : Cursor pureSignature} {value : Bool}
-    (legal : AllReplies (LegalReply pureClosures owner) q)
-    (ran : (Twin.Body.Kernel.parse.views.Input.artifact_imports s module dependency).eval
-      (Twin.Body.Kernel.parse.views.Input.artifact_imports s module dependency).entry q = .ok (value, rest)) :
-    parse.views.Input.artifact_imports s module dependency = .ok value := by
-  rw [Twin.Body.Kernel.parse.views.Input.artifact_imports.eq_body] at ran
-  unfold parse.views.Input.artifact_imports
-  obtain ⟨fromView, cursor, moduleRead, ran⟩ := body_bind_ok ran
-  have source := mapGet_panic_PairU32U32 legal moduleRead
-  unfold lookupModU32 at source
-  rw [source, bind_ok]
-  cases fromView with
-  | none => exact (body_lift_ok ran).1
-  | some fromOrd =>
-    obtain ⟨_, consumed⟩ := body_prefix _ _ moduleRead
-    have later := allReplies_suffix (consumed ▸ legal)
-    obtain ⟨toView, cursor', depRead, ran⟩ := body_bind_ok ran
-    have source := mapGet_panic_PairU32U32 later depRead
-    unfold lookupModU32 at source
-    dsimp only
-    rw [source, bind_ok]
-    cases toView with
-    | none => exact (body_lift_ok ran).1
-    | some toOrd =>
-      dsimp only at ran
-      obtain ⟨_, consumed⟩ := body_prefix _ _ depRead
-      have later := allReplies_suffix (consumed ▸ later)
-      by_cases distinct : (fromOrd != toOrd) = true
-      · rw [dite_eq_left distinct] at ran
-        simp only [distinct, ↓reduceIte]
-        exact import_includes_src later ran
-      · rw [dite_eq_right distinct] at ran
-        simp only [distinct]
-        exact (body_lift_ok ran).1
 
 end ImportAccess
 
@@ -1472,7 +1393,7 @@ private theorem replay_read_references {owner : Option InputId}
   apply read_references_src (owner := owner) ?_ ?_ ?_ legal run
   · intro spelling q rest value legal run
     exact ImportAccess.import_native_index_src (fun fm impossible => by rw [views.nativeIndicesFlatNone] at impossible; cases impossible) legal run
-  · exact fun legal run => ImportAccess.import_closure_src legal run
+  · exact fun legal run => Leap.Host.Transfer.parse.views.Input.artifact_imports_src legal run
   · exact fun legal run => ImportAccess.mapGet_panic_PairU32ArcInstalled legal run
 
 

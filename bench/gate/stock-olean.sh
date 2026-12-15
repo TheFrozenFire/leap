@@ -4709,3 +4709,269 @@ LEAN
 scp_rc=$?
 row sibling-catalog-parity $(( scp_rc == 0 )) "$scp_detail"
 rm -rf "$scp_dir" "$scp_home"
+
+# staged-query-shim-replay: staged-query fixture (caughtLow 100 immediate, pendingLow 100 deferred,
+# restoredHigh 20000 deferred, explicitZero 0 deferred) in a 20k-heartbeat workspace with a
+# warning-producing dependency across `leap lean`, `leap env lean`, `lake env lean`, and raw `lean`
+# shim (cold/warm diagnostic behavior, dep warning replay vs raw isolation, explicit `-DwarningAsError=true`
+# promotion, and `--wfail` vs target-only WAE).
+sqs_dir="$w/staged-query-shim-replay"
+sqs_home="$w/home-staged-query-shim-replay"
+rm -rf "$sqs_dir" "$sqs_home"
+mkdir -p "$sqs_dir/ws/App" "$sqs_dir/ws/.lake/packages/warndep/WarnDep" "$sqs_dir/bin" "$sqs_home/.cache/leap/toolchains"
+ln -sfn "$set" "$sqs_home/.cache/leap/toolchains/$LEAN_ELAN"
+for shared_cache in native prepared image-hashes; do
+  [ -e "$HOME/.cache/leap/$shared_cache" ] && ln -sfn "$HOME/.cache/leap/$shared_cache" "$sqs_home/.cache/leap/$shared_cache"
+done
+ln -sfn "$BIN" "$sqs_dir/bin/leap"
+ln -sfn "$BIN" "$sqs_dir/bin/lake"
+ln -sfn "$BIN" "$sqs_dir/bin/lean"
+
+sqs_detail=$(
+  set -euo pipefail
+  LEAP="$sqs_dir/bin/leap"
+  LAKE="$sqs_dir/bin/lake"
+  LEAN="$sqs_dir/bin/lean"
+  ws="$sqs_dir/ws"
+  run_sqs() {
+    (cd "$ws" && HOME="$sqs_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" "$@") 2>&1
+  }
+  expect_ok_count_eq() {
+    local want=$1 needle=$2; shift 2
+    local txt mcnt
+    txt=$(run_sqs "$@") || { echo "unexpected fail ($*): ${txt: -400}"; exit 1; }
+    mcnt=$(printf '%s\n' "$txt" | grep -cF -- "$needle" || true)
+    [ "$mcnt" -eq "$want" ] || { echo "expected $want matches of '$needle' (got $mcnt) in ($*): ${txt: -400}"; exit 1; }
+  }
+  expect_ok_lacks() {
+    local needle=$1; shift
+    local txt
+    txt=$(run_sqs "$@") || { echo "unexpected fail ($*): ${txt: -400}"; exit 1; }
+    if printf '%s\n' "$txt" | grep -qF -- "$needle"; then
+      echo "unexpected '$needle' in ($*): ${txt: -400}"; exit 1
+    fi
+  }
+  expect_fail_has_lacks() {
+    local want_has=$1 want_lacks=$2; shift 2
+    local txt rc=0
+    txt=$(run_sqs "$@") || rc=$?
+    [ "$rc" -ne 0 ] || { echo "expected fail ($*) got 0: ${txt: -400}"; exit 1; }
+    printf '%s\n' "$txt" | grep -qF -- "$want_has" || { echo "missing '$want_has' in fail ($*): ${txt: -400}"; exit 1; }
+    if [ -n "$want_lacks" ] && printf '%s\n' "$txt" | grep -qF -- "$want_lacks"; then
+      echo "unexpected '$want_lacks' in fail ($*): ${txt: -400}"; exit 1
+    fi
+  }
+  expect_ok_has_lacks() {
+    local want_has=$1 want_lacks=$2; shift 2
+    local txt
+    txt=$(run_sqs "$@") || { echo "unexpected fail ($*): ${txt: -400}"; exit 1; }
+    printf '%s\n' "$txt" | grep -qF -- "$want_has" || { echo "missing '$want_has' in ($*): ${txt: -400}"; exit 1; }
+    if [ -n "$want_lacks" ] && printf '%s\n' "$txt" | grep -qF -- "$want_lacks"; then
+      echo "unexpected '$want_lacks' in ($*): ${txt: -400}"; exit 1
+    fi
+  }
+
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$ws/lean-toolchain"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$ws/.lake/packages/warndep/lean-toolchain"
+  cat > "$ws/.lake/packages/warndep/lakefile.toml" <<'TOML'
+name = "warndep"
+defaultTargets = ["WarnDep"]
+[[lean_lib]]
+name = "WarnDep"
+TOML
+  cat > "$ws/.lake/packages/warndep/WarnDep/Warn.lean" <<'LEAN'
+def warnDepFn (unusedDepVar : Nat) : Nat := 0
+LEAN
+  cat > "$ws/.lake/packages/warndep/WarnDep.lean" <<'LEAN'
+import WarnDep.Warn
+LEAN
+  cat > "$ws/lakefile.toml" <<'TOML'
+name = "sqsapp"
+defaultTargets = ["App"]
+[leanOptions]
+maxHeartbeats = 20000
+[[require]]
+name = "warndep"
+path = ".lake/packages/warndep"
+[[lean_lib]]
+name = "App"
+TOML
+
+  cat > "$ws/App/StagedQuery.lean" <<'LEAN'
+import WarnDep.Warn
+import Lean.Elab.Tactic.Basic
+import Lean.Elab.Command
+import Lean.AddDecl
+
+open Lean Meta Elab Tactic
+
+def sqUseDep : Nat := warnDepFn 0
+
+def queryCountdown : Nat → Nat
+  | 0 => 0
+  | n+1 => queryCountdown n
+
+elab "stageQuery " n:num mode:ident : tactic => do
+  let some parent ← Term.getDeclName? | throwError "expected declaration"
+  let name := parent ++ `auxiliary
+  let ty ← mkEq (mkApp (mkConst ``queryCountdown) (mkNatLit 30000)) (mkNatLit 0)
+  let proof ← mkEqRefl (mkNatLit 0)
+  let deferred := mode.getId == `deferred
+  let action : CoreM Bool := do
+    try
+      withOptions (fun o => Elab.async.set (maxHeartbeats.set o n.getNat) deferred) do
+        addDecl (.thmDecl { name, levelParams := [], type := ty, value := proof })
+      return true
+    catch _ => return false
+  let returned ← liftM action
+  let expected := n.getNat != 100
+  unless returned == (deferred || expected) do throwError "unexpected addDecl result"
+  let _ ← getConstInfo name
+  let env ← getEnv
+  unless (Kernel.check env {} (mkConst name)).isOk == expected do
+    throwError "first kernel query disagrees for {name}"
+  unless (env.toKernelEnv.find? name).isSome == expected do
+    throwError "checked environment disagrees for {name}"
+  (← getMainGoal).assign (mkConst ``True.intro)
+  replaceMainGoal []
+
+theorem caughtLow : True := by stageQuery 100 immediate
+theorem restoredHigh : True := by stageQuery 20000 deferred
+theorem explicitZero : True := by stageQuery 0 deferred
+
+run_meta do
+  let env ← getEnv
+  for (name, expected) in [(`caughtLow.auxiliary, false), (`restoredHigh.auxiliary, true), (`explicitZero.auxiliary, true)] do
+    unless (env.toKernelEnv.find? name).isSome == expected && (Kernel.check env {} (mkConst name)).isOk == expected do
+      throwError "wrong published declaration {name}"
+LEAN
+
+  cat > "$ws/App/StagedQueryPendingLow.lean" <<'LEAN'
+import WarnDep.Warn
+import Lean.Elab.Tactic.Basic
+import Lean.Elab.Command
+import Lean.AddDecl
+
+open Lean Meta Elab Tactic
+
+def sqPendingUseDep : Nat := warnDepFn 0
+
+def queryCountdownP : Nat → Nat
+  | 0 => 0
+  | n+1 => queryCountdownP n
+
+elab "stageQueryP " n:num mode:ident : tactic => do
+  let some parent ← Term.getDeclName? | throwError "expected declaration"
+  let name := parent ++ `auxiliary
+  let ty ← mkEq (mkApp (mkConst ``queryCountdownP) (mkNatLit 30000)) (mkNatLit 0)
+  let proof ← mkEqRefl (mkNatLit 0)
+  let deferred := mode.getId == `deferred
+  let action : CoreM Bool := do
+    try
+      withOptions (fun o => Elab.async.set (maxHeartbeats.set o n.getNat) deferred) do
+        addDecl (.thmDecl { name, levelParams := [], type := ty, value := proof })
+      return true
+    catch _ => return false
+  let returned ← liftM action
+  let expected := n.getNat != 100
+  unless returned == (deferred || expected) do throwError "unexpected addDecl result"
+  let _ ← getConstInfo name
+  let env ← getEnv
+  unless (Kernel.check env {} (mkConst name)).isOk == expected do
+    throwError "first kernel query disagrees for {name}"
+  unless (env.toKernelEnv.find? name).isSome == expected do
+    throwError "checked environment disagrees for {name}"
+  (← getMainGoal).assign (mkConst ``True.intro)
+  replaceMainGoal []
+
+theorem caughtLowP : True := by stageQueryP 100 immediate
+theorem pendingLowP : True := by stageQueryP 100 deferred
+theorem restoredHighP : True := by stageQueryP 20000 deferred
+theorem explicitZeroP : True := by stageQueryP 0 deferred
+
+run_meta do
+  let env ← getEnv
+  for (name, expected) in [
+    (`caughtLowP.auxiliary, false),
+    (`pendingLowP.auxiliary, false),
+    (`restoredHighP.auxiliary, true),
+    (`explicitZeroP.auxiliary, true)
+  ] do
+    unless (env.toKernelEnv.find? name).isSome == expected && (Kernel.check env {} (mkConst name)).isOk == expected do
+      throwError "wrong published declaration {name}"
+LEAN
+
+  cat > "$ws/App/StagedQueryWarn.lean" <<'LEAN'
+import App.StagedQuery
+
+def targetOwnWarn (unusedTargetVar : Nat) : Nat := sqUseDep
+LEAN
+
+  cat > "$ws/App.lean" <<'LEAN'
+import App.StagedQuery
+LEAN
+
+  # 1. Prebuild stock `.olean`s and warm `leap build App` (20k workspace + warning dep).
+  (cd "$ws" && PATH="$TC:$PATH" "$TC/lake" build App) >/dev/null 2>&1
+  expect_ok_count_eq 1 'Variable name `unusedDepVar`' "$LEAP" build App
+  expect_ok_count_eq 1 'Variable name `unusedDepVar`' "$LEAP" build App
+
+  # 2. Clean staged-query target (`caughtLow`, `restoredHigh`, `explicitZero`) across all entrypoints (cold & warm).
+  expect_ok_count_eq 1 'Variable name `unusedDepVar`' "$LEAP" lean App/StagedQuery.lean
+  expect_ok_count_eq 1 'Variable name `unusedDepVar`' "$LEAP" lean App/StagedQuery.lean
+  # Target-only -DwarningAsError=true on `leap lean` does not promote upstream dep warning; `--wfail` does.
+  expect_ok_count_eq 1 'Variable name `unusedDepVar`' "$LEAP" lean -DwarningAsError=true App/StagedQuery.lean
+  expect_fail_has_lacks 'Variable name `unusedDepVar`' "" "$LEAP" lean --wfail App/StagedQuery.lean
+  # Raw shim entrypoints (`leap env lean`, `lake env lean`, raw `lean` shim) never replay upstream dep warnings (cold & warm).
+  expect_ok_lacks "unusedDepVar" "$LEAP" env lean -DmaxHeartbeats=20000 App/StagedQuery.lean
+  expect_ok_lacks "unusedDepVar" "$LEAP" env lean -DmaxHeartbeats=20000 App/StagedQuery.lean
+  expect_ok_lacks "unusedDepVar" "$LAKE" env lean -DmaxHeartbeats=20000 App/StagedQuery.lean
+  expect_ok_lacks "unusedDepVar" "$LAKE" env lean -DmaxHeartbeats=20000 App/StagedQuery.lean
+  expect_ok_lacks "unusedDepVar" "$LEAN" -DmaxHeartbeats=20000 App/StagedQuery.lean
+  expect_ok_lacks "unusedDepVar" "$LEAN" -DmaxHeartbeats=20000 App/StagedQuery.lean
+
+  # 3. Deferred low-budget publication (`pendingLowP` 100 deferred): `addDecl` returns true, declaration stays unpublished,
+  #    and deferred kernel timeout fails consistently across stock, `leap lean`, `leap env lean`, `lake env lean`, and raw `lean` shim (cold & warm).
+  stock_pend_rc=0
+  stock_pend_out=$(cd "$ws" && PATH="$TC:$PATH" "$TC/lake" env "$TC/lean" -DmaxHeartbeats=20000 App/StagedQueryPendingLow.lean 2>&1) || stock_pend_rc=$?
+  [ "$stock_pend_rc" -ne 0 ] || { echo "stock StagedQueryPendingLow unexpectedly succeeded"; exit 1; }
+  printf '%s\n' "$stock_pend_out" | grep -qF "(kernel) deterministic timeout" || { echo "stock missing kernel timeout: $stock_pend_out"; exit 1; }
+  ! printf '%s\n' "$stock_pend_out" | grep -qF "wrong published declaration" || { echo "stock publication check failed: $stock_pend_out"; exit 1; }
+
+  for run_idx in 1 2; do
+    txt_lp=""
+    rc_lp=0
+    txt_lp=$(run_sqs "$LEAP" lean App/StagedQueryPendingLow.lean) || rc_lp=$?
+    [ "$rc_lp" -ne 0 ] || { echo "leap lean StagedQueryPendingLow run $run_idx unexpectedly passed"; exit 1; }
+    printf '%s\n' "$txt_lp" | grep -qF "(kernel) deterministic timeout" || { echo "leap lean missing kernel timeout (run $run_idx): ${txt_lp: -400}"; exit 1; }
+    ! printf '%s\n' "$txt_lp" | grep -qF "wrong published declaration" || { echo "leap lean publication mismatch (run $run_idx): ${txt_lp: -400}"; exit 1; }
+    dep_cnt=$(printf '%s\n' "$txt_lp" | grep -cF 'Variable name `unusedDepVar`' || true)
+    [ "$dep_cnt" -eq 1 ] || { echo "leap lean StagedQueryPendingLow expected 1 unusedDepVar (got $dep_cnt, run $run_idx): ${txt_lp: -400}"; exit 1; }
+
+    expect_fail_has_lacks "(kernel) deterministic timeout" "unusedDepVar" "$LEAP" env lean -DmaxHeartbeats=20000 App/StagedQueryPendingLow.lean
+    expect_fail_has_lacks "(kernel) deterministic timeout" "wrong published declaration" "$LEAP" env lean -DmaxHeartbeats=20000 App/StagedQueryPendingLow.lean
+    expect_fail_has_lacks "(kernel) deterministic timeout" "unusedDepVar" "$LAKE" env lean -DmaxHeartbeats=20000 App/StagedQueryPendingLow.lean
+    expect_fail_has_lacks "(kernel) deterministic timeout" "unusedDepVar" "$LEAN" -DmaxHeartbeats=20000 App/StagedQueryPendingLow.lean
+  done
+
+  # 4. Target-own warning cold/warm diagnostic behavior & explicit `-DwarningAsError=true` promotion across all entrypoints.
+  for run_idx in 1 2; do
+    expect_ok_has_lacks 'Variable name `unusedTargetVar`' "unusedDepVar" "$LEAP" env lean -DmaxHeartbeats=20000 App/StagedQueryWarn.lean
+    expect_ok_has_lacks 'Variable name `unusedTargetVar`' "unusedDepVar" "$LAKE" env lean -DmaxHeartbeats=20000 App/StagedQueryWarn.lean
+    expect_ok_has_lacks 'Variable name `unusedTargetVar`' "unusedDepVar" "$LEAN" -DmaxHeartbeats=20000 App/StagedQueryWarn.lean
+
+    expect_fail_has_lacks 'Variable name `unusedTargetVar`' "unusedDepVar" "$LEAP" env lean -DmaxHeartbeats=20000 -DwarningAsError=true App/StagedQueryWarn.lean
+    expect_fail_has_lacks 'Variable name `unusedTargetVar`' "unusedDepVar" "$LAKE" env lean -DmaxHeartbeats=20000 -DwarningAsError=true App/StagedQueryWarn.lean
+    expect_fail_has_lacks 'Variable name `unusedTargetVar`' "unusedDepVar" "$LEAN" -DmaxHeartbeats=20000 -DwarningAsError=true App/StagedQueryWarn.lean
+
+    txt_lw=$(run_sqs "$LEAP" lean App/StagedQueryWarn.lean) || { echo "leap lean StagedQueryWarn failed (run $run_idx): ${txt_lw: -400}"; exit 1; }
+    [ "$(printf '%s\n' "$txt_lw" | grep -cF 'Variable name `unusedDepVar`' || true)" -eq 1 ] || { echo "leap lean StagedQueryWarn dep warn count != 1 (run $run_idx): ${txt_lw: -400}"; exit 1; }
+    [ "$(printf '%s\n' "$txt_lw" | grep -cF 'Variable name `unusedTargetVar`' || true)" -eq 1 ] || { echo "leap lean StagedQueryWarn target warn count != 1 (run $run_idx): ${txt_lw: -400}"; exit 1; }
+    expect_fail_has_lacks 'Variable name `unusedTargetVar`' "" "$LEAP" lean -DwarningAsError=true App/StagedQueryWarn.lean
+  done
+
+  echo "ok (20k workspace + warning dep: staged-query caughtLow/pendingLow/restoredHigh/explicitZero, cold/warm leap lean + leap env lean + lake env lean + raw lean shim, explicit -DwarningAsError=true and --wfail)"
+) 2>&1
+sqs_rc=$?
+row staged-query-shim-replay $(( sqs_rc == 0 )) "$sqs_detail"
+rm -rf "$sqs_dir" "$sqs_home"

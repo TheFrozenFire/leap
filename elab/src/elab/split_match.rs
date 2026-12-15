@@ -409,6 +409,7 @@ impl<C: Core> Elab<C> {
                         g = g2;
                         break;
                     }
+                    Err(ex) if ex.is_runtime() => return Err(ex),
                     Err(_) => self.restore_elab(&s),
                 }
             }

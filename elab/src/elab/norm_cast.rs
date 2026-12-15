@@ -369,7 +369,7 @@ impl<C: Core> Elab<C> {
         let mut out = Vec::new();
         for h in inner {
             let mut one = vec![h];
-            let _ = self.backtracking(&mut one, |me, gs| me.tac_trivial(gs));
+            let _ = self.backtracking(&mut one, |me, gs| me.tac_trivial(gs))?;
             out.extend(one);
         }
         goals.splice(0..1, out);

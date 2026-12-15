@@ -7397,14 +7397,16 @@ impl<C: Core> Elab<C> {
         if kind == "choice" {
             // Lean's `evalChoice`: the first alternative that does not reject its syntax as unsupported.
             for (i, alt) in stx.args().to_vec().into_iter().enumerate() {
-                let r = self.backtracking(goals, |e, g| e.eval_tactic(&alt, g));
-                match &r {
-                    Err(ex) if ex.error_msg().and_then(|m| m.formatted()).is_some_and(|m| m.starts_with("unsupported syntax")) => continue,
-                    Ok(()) => {
+                match self.backtracking(goals, |e, g| e.eval_tactic(&alt, g)) {
+                    Err(ex) => return Some(Err(ex)),
+                    Ok(Err(crate::meta::Caught::Error(ref msg)))
+                        if msg.formatted().is_some_and(|m| m.starts_with("unsupported syntax")) => continue,
+                    Ok(Err(crate::meta::Caught::UnsupportedSyntax)) => continue,
+                    Ok(Ok(())) => {
                         self.push_info_leaf(super::info_tree::Info::ChoiceResolution { stx: stx.clone(), chosen_alt_idx: i });
-                        return Some(r);
+                        return Some(Ok(()));
                     }
-                    _ => return Some(r),
+                    Ok(Err(caught)) => return Some(Err(caught.raise())),
                 }
             }
             return Some(err("unsupported syntax choice"));

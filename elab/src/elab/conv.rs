@@ -40,11 +40,11 @@ impl<C: Core> Elab<C> {
         let (t_new, prf) = self.with_tactic_context(lctx, |me| me.conv_convert(target, run))?;
         self.replace_target_eq(g, t_new, prf, Vec::new(), goals)?;
         // `try with_reducible rfl`.
-        let _ = self.backtracking(goals, |me, gs| me.with_transparency(T::Reducible, |me| me.tac_rfl(gs)));
+        let _ = self.backtracking(goals, |me, gs| me.with_transparency(T::Reducible, |me| me.tac_rfl(gs)))?;
         Ok(())
     }
 
-    fn with_transparency<A>(&mut self, t: T, f: impl FnOnce(&mut Self) -> R<A>) -> R<A> {
+    pub(super) fn with_transparency<A>(&mut self, t: T, f: impl FnOnce(&mut Self) -> R<A>) -> R<A> {
         let old = self.m.transparency();
         self.m.set_transparency(t);
         let r = f(self);
@@ -87,7 +87,7 @@ impl<C: Core> Elab<C> {
         for h in gs.clone() {
             if !self.m.is_assigned(h) {
                 let mut one = vec![h];
-                let _ = self.backtracking(&mut one, |me, gs| me.tac_rfl(gs));
+                let _ = self.backtracking(&mut one, |me, gs| me.tac_rfl(gs))?;
             }
             if !self.m.is_assigned(h) {
                 let mut one = vec![h];
@@ -99,7 +99,7 @@ impl<C: Core> Elab<C> {
                         return err("conv: failed to synthesize");
                     }
                     Ok(())
-                });
+                })?;
             }
         }
         self.prune(&mut gs);
@@ -152,7 +152,7 @@ impl<C: Core> Elab<C> {
         for h in inner.clone() {
             if !self.m.is_assigned(h) {
                 let mut one = vec![h];
-                let _ = self.backtracking(&mut one, |me, gs| me.with_transparency(T::Reducible, |me| me.tac_rfl(gs)));
+                let _ = self.backtracking(&mut one, |me, gs| me.with_transparency(T::Reducible, |me| me.tac_rfl(gs)))?;
             }
         }
         self.prune(&mut inner);
