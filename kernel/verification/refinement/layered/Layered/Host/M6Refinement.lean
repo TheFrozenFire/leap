@@ -27,7 +27,7 @@ Components:
   `hostObsM6_apply_afterCallerOps`, `m6ArgsAt_toSimple`, `m6LeaveState_toSimple`).
 - Coarse M6 entry bodies (`m6CoarseBody`), `SameHistories` across all 13 `CallM6` arms
   (`m6Entry_sameHistories`), non-file and no-draw read-site bounds (`m6CoarseBody_nonFile`,
-  `m6CoarseBody_noTarget_noDraw`, `writeBootstrap_coarseSites`, `writeBootstrap_noAtomicUpdate`),
+  `m6CoarseBody_noTarget_noDraw`, `writeBootstrap_noAtomicUpdate`),
   and the `write_bootstrap` quiescence guard (`writeBootstrap_ok_quiescent`).
 - Replayed `ConcurrentRuntimeM6` states, activation history, realized coarse cursor, `FineRowOK`,
   mutex-cell monotonicity (`m6Handle_cells_ne`), and live-handle provenance (`M6LiveHandle`,
@@ -272,11 +272,6 @@ def m6NonFileSite : PureSite → Bool
   | .bufIntoInner | .fileSyncAll | .fsRename | .fsRemoveFile => false
   | _ => true
 
-/-- Pure sites reachable in `writeBootstrap` (no checkpoint draws, worker pool, or catch closures). -/
-def m6WriteBootstrapSite : PureSite → Bool
-  | .nextCheckpoint | .checkersRun | .handleWait | .catchWorker _ => false
-  | _ => true
-
 /-- Every M6 entry other than `writeBootstrap` reads no file-staging or rename sites. -/
 theorem m6CoarseBody_nonFile (c : CallM6) (args : ArgsM6 c)
     (h : ∀ iid p secs tc, c ≠ .writeBootstrap iid p secs tc) :
@@ -304,13 +299,6 @@ theorem m6CoarseBody_noTarget_noDraw (c : CallM6) (args : ArgsM6 c)
   | loadBootstrapMappedRoot _ _ _ _ => reads_within
   | thaw _ _ => reads_within
   | _ => simp [CallM6.targetInput] at h
-
-/-- `write_bootstrap`'s coarse body reads no draw, pool, or catch sites. -/
-theorem writeBootstrap_coarseSites (inp : parse.Input) (dest : std.path.Path)
-    (secs : Slice (Std.U32 × Array Std.U8 32#usize)) (tc : Array Std.U8 32#usize) :
-    (Leap.Host.Twin.Body.Kernel.snapshot.write_bootstrap inp dest secs tc).ReadsWithin
-      (fun s => m6WriteBootstrapSite s = true) := by
-  reads_within
 
 /-- `write_bootstrap`'s fine body reads no `.atomicUpdate` site. -/
 theorem writeBootstrap_noAtomicUpdate (inp : parse.Input) (dest : std.path.Path)
@@ -917,27 +905,32 @@ private theorem m6NonWriteBootstrap_noFileSite (c : CallM6) (args : ArgsM6 c)
 private theorem m6Code_fileDisciplined (σ : ConcurrentRuntimeM6) :
     Leap.Host.WriteBootstrapPublication.FileDisciplinedCode σ.code := by
   constructor
-  · intro e hnot evs rep final hpref hfile
+  · intro e hnot
     cases e with
     | stagedDrop path => exact (hnot path rfl).elim
     | thread start =>
-      rw [σ.pinned.thread] at hpref
+      rw [σ.pinned.thread]
+      intro evs rep final hpref hfile
       exact Leap.Host.WriteBootstrapPublication.fileDisciplined_of_readsWithin
         (threadEntry_noFileSite start) hpref hfile
     | site k a =>
-      rw [σ.pinned.site] at hpref
+      rw [σ.pinned.site]
+      intro evs rep final hpref hfile
       exact Leap.Host.WriteBootstrapPublication.fileDisciplined_of_readsWithin
         (siteEntry_noFileSite k a) hpref hfile
     | abi c args =>
-      rw [σ.pinned.abi] at hpref
+      rw [σ.pinned.abi]
       cases c with
       | writeBootstrap iid path secs tc =>
+        intro evs rep final hpref hfile
         exact (Leap.Host.WriteBootstrapPublication.write_bootstrap_gen_prefix hpref).1 hfile
       | _ =>
+        intro evs rep final hpref hfile
         exact Leap.Host.WriteBootstrapPublication.fileDisciplined_of_readsWithin
           (m6NonWriteBootstrap_noFileSite _ args (by intro _ _ _ _ hc; cases hc)) hpref hfile
-  · intro path evs rep final hpref
-    rw [σ.pinned.stagedDrop] at hpref
+  · intro path
+    rw [σ.pinned.stagedDrop]
+    intro evs rep final hpref
     have hrem := ((stagedDropEntry_readsWithin (A := m6ABI) path).prefix hpref).2 rep (by simp)
     constructor <;> (intro h; rw [hrem] at h; cases h)
 
@@ -946,7 +939,7 @@ private theorem envFilePreservesStaging_to_envFilePreserves {code : CodeTable m6
     {history : List (Label m6ABI p)} {r : Resources code p}
     {steps : List (Label m6ABI p)} {rEnd : Resources code p}
     (h : EnvFilePreservesStaging atom src i history r steps rEnd) :
-    Leap.Host.FilePublication.EnvFilePreserves (m6PublicOps p) atom src i history r steps rEnd := by
+    Leap.Host.WriteBootstrapPublication.EnvFilePreserves (m6PublicOps p) atom src i history r steps rEnd := by
   induction h with
   | nil history r => exact .nil history r
   | cons head pres _ ih => exact .cons head pres ih
@@ -962,7 +955,7 @@ private theorem bytesOfU8List_map_u8OfUInt8 (bs : List U8) :
     simp only [u8OfUInt8, UScalar.ofNatCore_val_eq, UInt8.toNat_ofNat', Nat.mod_eq_of_lt hb]
 
 /-- M6 §4.1 relied `writeBootstrap` publication (`stateful-layer-m6.md` §4.1):
-given the coarse evaluation `hcs`, fine realization `hreal`, site bound `hsites`, and
+given the coarse evaluation `hcs`, fine realization `hreal`, and
 `RenamedContentM6` for a relied `.Ok bytes` `writeBootstrap` call, its coarse cursor obeys
 `SimpleReplies` from `⟨draws, [], none, none⟩` to a state with `published = some (bytes.map u8OfUInt8)`. -/
 theorem m6_writeBootstrap_relied_replies (σ : ConcurrentRuntimeM6)
@@ -979,7 +972,6 @@ theorem m6_writeBootstrap_relied_replies (σ : ConcurrentRuntimeM6)
       .ok ((m6EntryCode (.writeBootstrap iid path secs tc) args).pack ⟨.Ok bytes, out⟩, List.nil))
     (hreal : RealizedBy Twin.fineOp
       (cursorFor owner (σ.log.take (prior.length + 1 + inner.length))) cs List.nil)
-    (_ : AllReplies (fun x => m6WriteBootstrapSite x.site = true) cs)
     (hrenamed : RenamedContentM6 σ owner (prior ++ [⟨owner, .enterABI (.writeBootstrap iid path secs tc) args⟩])
       inner (⟨owner, .leaveABI (.writeBootstrap iid path secs tc) args (.Ok bytes) out⟩ :: later)
       (pathOfString path) bytes True) :
@@ -3008,12 +3000,8 @@ theorem execToConcurrentM6_simpleStep {b : BuildIdentity} {relied : Nat → Prop
           (pathOfString path) bytes True := by
         obtain ⟨bef, aft, src, tk, r, i, cont, h1, h2, h3, h4, h5, h6, h7⟩ := hrenamed
         exact ⟨bef, aft, src, tk, r, i, cont, h1, h2, h3, h4, h5, h6, fun _ => h7 hrel⟩
-      have hsites : AllReplies (fun x => m6WriteBootstrapSite x.site = true) cs := by
-        obtain ⟨pre_r, hpre_r_eq, hpre_r⟩ := (writeBootstrap_coarseSites args.down.1 (pathOfString path)
-          (abiSections secs args.down.2.down) (Layered.Stateful.abiDigest tc)).eval_consumed hcs
-        rw [List.append_nil] at hpre_r_eq; subst hpre_r_eq; exact hpre_r
       obtain ⟨staged', hreplies⟩ :=
-        m6_writeBootstrap_relied_replies σ (m6DrawsBefore σ k) hsplit hcs hreal hsites hrenTrue
+        m6_writeBootstrap_relied_replies σ (m6DrawsBefore σ k) hsplit hcs hreal hrenTrue
       exact SimpleStepM6.intro (argsM6ToSimple _ args) cs (writebackM6ToSimple _ args _ out)
         staged' (some (bytes.map u8OfUInt8)) hargs hpure hreplies (fun _ => rfl) hleave
     · have hcase : ¬ relied k ∨ (⟨.writeBootstrap iid path secs tc, ret⟩ : EventM6).published = none := by
