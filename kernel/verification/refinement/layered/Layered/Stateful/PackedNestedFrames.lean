@@ -699,6 +699,20 @@ private theorem checker_bind_abstractEdit {ck ck' : check.Checker}
     cases Result.ok_injective h
     first | assumption | apply abstractEditTrans <;> assumption
 
+private theorem checkerBindPacked {ck : check.Checker} {vars : Slice U32} {body : U32} {lam : Bool}
+    {out : U32 × check.Checker} (h : check.Checker.bind ck vars body lam = .ok out) :
+    Layered.Session.TermsFlatBasesKept ck.en.t out.2.en.t ∧ (StrsUtf8 ck.en.t → StrsUtf8 out.2.en.t) := by
+  have edit := checker_bind_abstractEdit (res := out.1) h
+  have sameU : out.2.en.t.u = ck.en.t.u := (checker_bind_scopeOnly (r := out.1) h).u
+  refine ⟨⟨congrArg (·.flat) edit.1.packed, congrArg (·.flat) edit.1.extra,
+      congrArg (·.flat) edit.1.levelArgs, congrArg (·.flat) edit.1.wideMasks,
+      congrArg (·.flat) edit.1.nats, congrArg (·.flat) edit.1.strs, congrArg (·.flat) edit.1.freeBounds,
+      congrArg (fun u : term.Universes => u.levels.base.flat) sameU,
+      congrArg (fun u : term.Universes => u.map.base.flat) sameU⟩, ?_⟩
+  intro keep i value read
+  apply keep i value
+  rwa [edit.2] at read
+
 /-- Binding a nested term keeps the term-store backing and transports the name and string bounds. -/
 theorem nested_bind_storage_frame {nst : inductive.Nested} {s s' : parse.Input}
     {e value : U32} {lambda : Bool}
@@ -743,19 +757,9 @@ theorem nested_bind_storage_frame {nst : inductive.Nested} {s s' : parse.Input}
   have termPrefix : TermsPrefix s.t finish.en.t := sameTerms ▸ extension
   have bindKept := checker_bind_backing bindRun
   have kept : TermsBackingKept s.t finish.en.t := sameTerms ▸ bindKept
-  have sameU : finish.en.t.u = s.t.u :=
-    (checker_bind_scopeOnly bindRun).u.trans (congrArg term.Terms.u sameTerms)
-  have edit : AbstractEdit s.t finish.en.t := sameTerms ▸ checker_bind_abstractEdit (ck := next) bindRun
-  have bases : Layered.Session.TermsFlatBasesKept s.t finish.en.t :=
-    ⟨congrArg (·.flat) edit.1.packed, congrArg (·.flat) edit.1.extra,
-      congrArg (·.flat) edit.1.levelArgs, congrArg (·.flat) edit.1.wideMasks,
-      congrArg (·.flat) edit.1.nats, congrArg (·.flat) edit.1.strs, congrArg (·.flat) edit.1.freeBounds,
-      congrArg (fun u : term.Universes => u.levels.base.flat) sameU,
-      congrArg (fun u : term.Universes => u.map.base.flat) sameU⟩
-  have utf8 : StrsUtf8 s.t → StrsUtf8 finish.en.t := by
-    intro keep i value read
-    apply keep i value
-    rwa [edit.2] at read
+  obtain ⟨bases, utf8⟩ : Layered.Session.TermsFlatBasesKept s.t finish.en.t ∧
+      (StrsUtf8 s.t → StrsUtf8 finish.en.t) :=
+    sameTerms ▸ checkerBindPacked (ck := next) (out := (result, finish)) bindRun
   simp only [check.Checker.into_parts, nbe.Engine.into_parts, bind_ok] at run
   cases Result.ok_injective run
   exact ⟨rfl, step.terms, termPrefix, kept, bases, utf8,
@@ -1806,6 +1810,22 @@ theorem recursorRulesPackedBacking {ck : check.Checker} {d : env.Decl}
     Layered.Session.TermsFlatBasesKept ck.en.t out.2.en.t ∧ (StrsUtf8 ck.en.t → StrsUtf8 out.2.en.t) :=
   ⟨recursorRulesPreserveTypesFrame checkerPackedBases call,
     recursorRulesPreserveTypesFrame checkerUtf8Frame call⟩
+
+private theorem checkerBindPackedBases : CheckerBindFrame Layered.Session.TermsFlatBasesKept :=
+  fun h => (checkerBindPacked h).1
+
+private theorem checkerBindUtf8 : CheckerBindFrame (fun a b => StrsUtf8 a → StrsUtf8 b) :=
+  fun h => (checkerBindPacked h).2
+
+/-- Recursor generation preserves exact term bases and validity of all string cells on every
+returned verdict. -/
+theorem recursorDeclarationsPackedBacking {ck : check.Checker} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))}
+    {recnames recps levels : Slice U32} {flag : Bool} {elim : U32} {out}
+    (call : inductive.recursor_declarations ck inds ctors shapes recnames recps levels flag elim = .ok out) :
+    Layered.Session.TermsFlatBasesKept ck.en.t out.2.en.t ∧ (StrsUtf8 ck.en.t → StrsUtf8 out.2.en.t) :=
+  ⟨recursorDeclarationsFrame checkerPackedBases checkerBindPackedBases call,
+    recursorDeclarationsFrame checkerUtf8Frame checkerBindUtf8 call⟩
 
 /-- Allocating parameter levels keeps the exact packed term bases. -/
 theorem termsParamLevelsPackedBacking {t : term.Terms} {ps : Slice U32} {out : alloc.vec.Vec U32 × term.Terms}

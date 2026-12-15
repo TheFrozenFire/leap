@@ -984,7 +984,7 @@ private theorem insert_if_absent_flat {K V : Type} {H : core.hash.Hash K} {E : c
     · simp only [flat, core.option.Option.is_none] at run
       cases Result.ok_injective run
 
-private theorem env_insert_backing {a b : env.Environment} {d : env.Decl}
+theorem env_insert_backing {a b : env.Environment} {d : env.Decl}
     (call : env.Environment.insert a d = .ok (.Ok (), b)) :
     b.decls.flat = a.decls.flat ∧ b.decls_ledger.holders = a.decls_ledger.holders ∧
       b.names_ledger = a.names_ledger ∧ b.saved_decls_undo = a.saved_decls_undo ∧
