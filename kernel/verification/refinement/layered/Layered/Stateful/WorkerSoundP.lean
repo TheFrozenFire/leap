@@ -1660,7 +1660,7 @@ theorem worker_declDerivesCert_sound
         ∃ r ∈ C, decodeName c = some r.name := by
     intro eH tM hpt hsub c dc hcn hdc hsf
     have hNodesEq : (fun u : U32 => nodesOfWorld W u.val) = W.node := funext (nodesOfWorld_u32 W)
-    obtain ⟨nm, hdec, hmem⟩ := ctermNames_in_mentions (fun x => by scalar_tac) hpt (hNodesEq ▸ hcn)
+    obtain ⟨nm, hdec, hmem⟩ := ctermNames_in_mentions hpt (hNodesEq ▸ hcn)
     have hnmMent : nm ∈ e.decl.mentions := hsub nm hmem
     obtain ⟨r', hr'All, hr'Name⟩ := List.mem_map.mp (hmentions nm hnmMent)
     obtain ⟨raw, hraw, rfl⟩ := staticWorld_decl_some hsnapE.1 hdc
