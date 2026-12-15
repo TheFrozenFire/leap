@@ -351,8 +351,8 @@ private theorem workerLevelOfSort_physP {own : Option InputId} {rows : U32 → O
       AllReplies (LegalReply pureClosures own) afterSort := by
     rw [Twin.Body.Kernel.nbe.Engine.sort_level.eq_body] at sortRun
     obtain ⟨calls, actual, sortRun⟩ := Body.mutual_local_run _ sortRun
-    change (Twin.Body.Kernel.nbe.Engine.sort_level.member (en, v)).evalWith calls _ q =
-      .ok ((raw, middle), afterSort) at sortRun
+    erw [show Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members Engine.sort_level.index = Engine.sort_level.member from
+      member_eq% Engine.sort_level.index] at sortRun
     unfold Twin.Body.Kernel.nbe.Engine.sort_level.member at sortRun
     obtain ⟨⟨reduced, reducedEngine⟩, afterWhnf, whnfStep, sortRun⟩ := bind_call_ok sortRun
     have whnfRun : (Twin.Body.Kernel.nbe.Engine.whnf en v).eval

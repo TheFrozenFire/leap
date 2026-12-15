@@ -378,7 +378,7 @@ private theorem internBound_strs {s : scope_backend.Storage} {i : U32}
     (h : scope_backend.Storage.intern_bound s i = Result.ok r) : r.2.strs = s.strs := by
   unfold scope_backend.Storage.intern_bound at h
   wind_using h []
-  all_goals exact internBoundLoop_strs _ _ _ _ _ _ h
+  exact internBoundLoop_strs _ _ _ _ _ _ h
 
 private theorem internBinary_strs {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {tw : U64} {a b : U32} {r : Option U32 × scope_backend.Storage}
@@ -417,174 +417,13 @@ private theorem save_subst_strs {s s' : scope_backend.Storage} {e v d r : U32}
   wind_using run []
   all_goals strs_return run
 
-private theorem scope_shift_strs (amount : U32) :
-    ∀ (s : scope_backend.Storage) (e cutoff : U32) (out : Option U32 × scope_backend.Storage),
-      verified_scope_engine.shift scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e cutoff amount = .ok out →
-        out.2.strs = s.strs := by
-  partial_induct verified_scope_engine.shift
-  intro go ih s e cutoff out h
-  split at h
-  · cases Result.ok_injective h; rfl
-  · obtain ⟨i, -, h⟩ := bind_eq_ok h
-    obtain ⟨i1, -, h⟩ := bind_eq_ok h
-    split at h
-    · cases Result.ok_injective h; rfl
-    · obtain ⟨node, -, h⟩ := bind_eq_ok h
-      obtain ⟨st, hst, h⟩ := bind_eq_ok h
-      have hst_strs : match st with | .inl p => p.1.strs = s.strs | .inr p => p.2.strs = s.strs := by
-        cases node with
-        | Bound i2 =>
-          obtain ⟨shifted, -, hst⟩ := bind_eq_ok hst
-          cases shifted <;> (cases Result.ok_injective hst; rfl)
-        | Rigid _ =>
-          cases Result.ok_injective hst; rfl
-        | App a b =>
-          obtain ⟨⟨o, s1⟩, h1, hst⟩ := bind_eq_ok hst
-          have hs1 := ih s a cutoff (o, s1) h1
-          cases o with
-          | none => cases Result.ok_injective hst; exact hs1
-          | some _ =>
-            obtain ⟨⟨o1, s2⟩, h2, hst⟩ := bind_eq_ok hst
-            have hs2 := (ih s1 b cutoff (o1, s2) h2).trans hs1
-            cases o1 <;> (cases Result.ok_injective hst; exact hs2)
-        | Bind k a b =>
-          obtain ⟨o, -, hst⟩ := bind_eq_ok hst
-          cases o with
-          | none => cases Result.ok_injective hst; rfl
-          | some val =>
-            obtain ⟨⟨o1, s1⟩, h1, hst⟩ := bind_eq_ok hst
-            have hs1 := ih s a cutoff (o1, s1) h1
-            cases o1 with
-            | none => cases Result.ok_injective hst; exact hs1
-            | some _ =>
-              obtain ⟨⟨o2, s2⟩, h2, hst⟩ := bind_eq_ok hst
-              have hs2 := (ih s1 b val (o2, s2) h2).trans hs1
-              cases o2 <;> (cases Result.ok_injective hst; exact hs2)
-        | Let a v b =>
-          obtain ⟨o, -, hst⟩ := bind_eq_ok hst
-          cases o with
-          | none => cases Result.ok_injective hst; rfl
-          | some val =>
-            obtain ⟨⟨o1, s1⟩, h1, hst⟩ := bind_eq_ok hst
-            have hs1 := ih s a cutoff (o1, s1) h1
-            cases o1 with
-            | none => cases Result.ok_injective hst; exact hs1
-            | some _ =>
-              obtain ⟨⟨o2, s2⟩, h2, hst⟩ := bind_eq_ok hst
-              have hs2 := (ih s1 v cutoff (o2, s2) h2).trans hs1
-              cases o2 with
-              | none => cases Result.ok_injective hst; exact hs2
-              | some _ =>
-                obtain ⟨⟨o3, s3⟩, h3, hst⟩ := bind_eq_ok hst
-                have hs3 := (ih s2 b val (o3, s3) h3).trans hs2
-                cases o3 <;> (cases Result.ok_injective hst; exact hs3)
-        | Proj n i2 a =>
-          obtain ⟨⟨o, s1⟩, h1, hst⟩ := bind_eq_ok hst
-          have hs1 := ih s a cutoff (o, s1) h1
-          cases o <;> (cases Result.ok_injective hst; exact hs1)
-      cases st with
-      | inl p =>
-        obtain ⟨⟨o, s2⟩, hint, h⟩ := bind_eq_ok h
-        have hs2 := (scopeIntern_strs hint).trans hst_strs
-        cases o <;> (cases Result.ok_injective h; exact hs2)
-      | inr p =>
-        cases Result.ok_injective h
-        exact hst_strs
-
-private theorem scope_shift_strs' {s : scope_backend.Storage} {e cutoff amount : U32}
-    {out : Option U32 × scope_backend.Storage}
-    (h : verified_scope_engine.shift scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e cutoff amount = .ok out) :
-    out.2.strs = s.strs :=
-  scope_shift_strs amount s e cutoff out h
-
 private theorem scope_subst_strs (v : U32) :
     ∀ (s : scope_backend.Storage) (e d : U32) (out : Option U32 × scope_backend.Storage),
       verified_scope_engine.subst scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e v d = .ok out →
-        out.2.strs = s.strs := by
-  partial_induct verified_scope_engine.subst
-  intro go ih s e d out h
-  obtain ⟨i, -, h⟩ := bind_eq_ok h
-  obtain ⟨i1, -, h⟩ := bind_eq_ok h
-  split at h
-  · cases Result.ok_injective h; rfl
-  · obtain ⟨o, -, h⟩ := bind_eq_ok h
-    cases o with
-    | some _ => cases Result.ok_injective h; rfl
-    | none =>
-      obtain ⟨node, -, h⟩ := bind_eq_ok h
-      obtain ⟨st, hst, h⟩ := bind_eq_ok h
-      have hst_strs : match st with | .inl p => p.1.strs = s.strs | .inr p => p.2.strs = s.strs := by
-        cases node with
-        | Bound i2 =>
-          obtain ⟨⟨replace, index⟩, -, hst⟩ := bind_eq_ok hst
-          cases replace with
-          | true =>
-            obtain ⟨⟨res, s1⟩, hsh, hst⟩ := bind_eq_ok hst
-            cases Result.ok_injective hst
-            exact scope_shift_strs' hsh
-          | false =>
-            cases Result.ok_injective hst; rfl
-        | Rigid _ =>
-          cases Result.ok_injective hst; rfl
-        | App a b =>
-          obtain ⟨⟨o1, s1⟩, h1, hst⟩ := bind_eq_ok hst
-          have hs1 := ih s a d (o1, s1) h1
-          cases o1 with
-          | none => cases Result.ok_injective hst; exact hs1
-          | some _ =>
-            obtain ⟨⟨o2, s2⟩, h2, hst⟩ := bind_eq_ok hst
-            have hs2 := (ih s1 b d (o2, s2) h2).trans hs1
-            cases o2 <;> (cases Result.ok_injective hst; exact hs2)
-        | Bind k a b =>
-          obtain ⟨o1, -, hst⟩ := bind_eq_ok hst
-          cases o1 with
-          | none => cases Result.ok_injective hst; rfl
-          | some val =>
-            obtain ⟨⟨o2, s1⟩, h1, hst⟩ := bind_eq_ok hst
-            have hs1 := ih s a d (o2, s1) h1
-            cases o2 with
-            | none => cases Result.ok_injective hst; exact hs1
-            | some _ =>
-              obtain ⟨⟨o3, s2⟩, h2, hst⟩ := bind_eq_ok hst
-              have hs2 := (ih s1 b val (o3, s2) h2).trans hs1
-              cases o3 <;> (cases Result.ok_injective hst; exact hs2)
-        | Let a v0 b =>
-          obtain ⟨o1, -, hst⟩ := bind_eq_ok hst
-          cases o1 with
-          | none => cases Result.ok_injective hst; rfl
-          | some val =>
-            obtain ⟨⟨o2, s1⟩, h1, hst⟩ := bind_eq_ok hst
-            have hs1 := ih s a d (o2, s1) h1
-            cases o2 with
-            | none => cases Result.ok_injective hst; exact hs1
-            | some _ =>
-              obtain ⟨⟨o3, s2⟩, h2, hst⟩ := bind_eq_ok hst
-              have hs2 := (ih s1 v0 d (o3, s2) h2).trans hs1
-              cases o3 with
-              | none => cases Result.ok_injective hst; exact hs2
-              | some _ =>
-                obtain ⟨⟨o4, s3⟩, h3, hst⟩ := bind_eq_ok hst
-                have hs3 := (ih s2 b val (o4, s3) h3).trans hs2
-                cases o4 <;> (cases Result.ok_injective hst; exact hs3)
-        | Proj n i2 a =>
-          obtain ⟨⟨o1, s1⟩, h1, hst⟩ := bind_eq_ok hst
-          have hs1 := ih s a d (o1, s1) h1
-          cases o1 <;> (cases Result.ok_injective hst; exact hs1)
-      cases st with
-      | inl p =>
-        obtain ⟨⟨o1, s2⟩, hint, h⟩ := bind_eq_ok h
-        have hs2 := (scopeIntern_strs hint).trans hst_strs
-        cases o1 with
-        | none => cases Result.ok_injective h; exact hs2
-        | some val =>
-          obtain ⟨s3, hsave, h⟩ := bind_eq_ok h
-          cases Result.ok_injective h
-          exact (save_subst_strs hsave).trans hs2
-      | inr p =>
-        cases Result.ok_injective h
-        exact hst_strs
+        out.2.strs = s.strs :=
+  scope_subst_preserves (·.strs) scopeIntern_strs save_subst_strs v
 
-private theorem scope_single_strs {s s' : scope_backend.Storage} {e v d : U32}
+theorem scope_single_strs {s s' : scope_backend.Storage} {e v d : U32}
     {o : Option U32} (run : scope_backend.Storage.single s e v d = .ok (o, s')) :
     s'.strs = s.strs :=
   scope_subst_strs v s e d (o, s') run
@@ -594,88 +433,13 @@ private theorem save_abstract_strs {s s' : scope_backend.Storage} {e target dept
     s'.strs = s.strs := by
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract at h
   wind_using h []
-  all_goals strs_return h
+  strs_return h
 
 private theorem scope_close_strs (target : U32) :
     ∀ (s : scope_backend.Storage) (e depth : U32) (out : Option U32 × scope_backend.Storage),
       verified_scope_engine.close_atom scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e target depth = .ok out →
-        out.2.strs = s.strs := by
-  partial_induct verified_scope_engine.close_atom
-  intro go ih s e depth out h
-  obtain ⟨b, -, h⟩ := bind_eq_ok h
-  split at h
-  · obtain ⟨o, -, h⟩ := bind_eq_ok h
-    cases o with
-    | some _ => cases Result.ok_injective h; rfl
-    | none =>
-      obtain ⟨node, -, h⟩ := bind_eq_ok h
-      obtain ⟨st, hst, h⟩ := bind_eq_ok h
-      have hst_strs : match st with | .inl p => p.1.strs = s.strs | .inr p => p.2.strs = s.strs := by
-        cases node with
-        | Bound _ => cases Result.ok_injective hst; rfl
-        | Rigid token =>
-          dsimp only at hst
-          by_cases htok : (token != target) = true
-          · rw [ite_eq_left_of_eq_true _ _ (eq_true htok)] at hst; cases Result.ok_injective hst; rfl
-          · rw [ite_eq_right_of_eq_false _ _ (eq_false htok)] at hst; cases Result.ok_injective hst; rfl
-        | App a b1 =>
-          obtain ⟨⟨o1, s1⟩, h1, hst⟩ := bind_eq_ok hst
-          have hs1 := ih s a depth (o1, s1) h1
-          cases o1 with
-          | none => cases Result.ok_injective hst; exact hs1
-          | some _ =>
-            obtain ⟨⟨o2, s2⟩, h2, hst⟩ := bind_eq_ok hst
-            have hs2 := (ih s1 b1 depth (o2, s2) h2).trans hs1
-            cases o2 <;> (cases Result.ok_injective hst; exact hs2)
-        | Bind k a b1 =>
-          obtain ⟨o1, -, hst⟩ := bind_eq_ok hst
-          cases o1 with
-          | none => cases Result.ok_injective hst; rfl
-          | some val =>
-            obtain ⟨⟨o2, s1⟩, h1, hst⟩ := bind_eq_ok hst
-            have hs1 := ih s a depth (o2, s1) h1
-            cases o2 with
-            | none => cases Result.ok_injective hst; exact hs1
-            | some _ =>
-              obtain ⟨⟨o3, s2⟩, h2, hst⟩ := bind_eq_ok hst
-              have hs2 := (ih s1 b1 val (o3, s2) h2).trans hs1
-              cases o3 <;> (cases Result.ok_injective hst; exact hs2)
-        | Let a v b1 =>
-          obtain ⟨o1, -, hst⟩ := bind_eq_ok hst
-          cases o1 with
-          | none => cases Result.ok_injective hst; rfl
-          | some val =>
-            obtain ⟨⟨o2, s1⟩, h1, hst⟩ := bind_eq_ok hst
-            have hs1 := ih s a depth (o2, s1) h1
-            cases o2 with
-            | none => cases Result.ok_injective hst; exact hs1
-            | some _ =>
-              obtain ⟨⟨o3, s2⟩, h2, hst⟩ := bind_eq_ok hst
-              have hs2 := (ih s1 v depth (o3, s2) h2).trans hs1
-              cases o3 with
-              | none => cases Result.ok_injective hst; exact hs2
-              | some _ =>
-                obtain ⟨⟨o4, s3⟩, h3, hst⟩ := bind_eq_ok hst
-                have hs3 := (ih s2 b1 val (o4, s3) h3).trans hs2
-                cases o4 <;> (cases Result.ok_injective hst; exact hs3)
-        | Proj n i a =>
-          obtain ⟨⟨o1, s1⟩, h1, hst⟩ := bind_eq_ok hst
-          have hs1 := ih s a depth (o1, s1) h1
-          cases o1 <;> (cases Result.ok_injective hst; exact hs1)
-      cases st with
-      | inl p =>
-        obtain ⟨⟨o1, s2⟩, hint, h⟩ := bind_eq_ok h
-        have hs2 := (scopeIntern_strs hint).trans hst_strs
-        cases o1 with
-        | none => cases Result.ok_injective h; exact hs2
-        | some val =>
-          obtain ⟨s3, hsave, h⟩ := bind_eq_ok h
-          cases Result.ok_injective h
-          exact (save_abstract_strs hsave).trans hs2
-      | inr p =>
-        cases Result.ok_injective h
-        exact hst_strs
-  · cases Result.ok_injective h; rfl
+        out.2.strs = s.strs :=
+  scope_close_preserves (·.strs) scopeIntern_strs save_abstract_strs target
 
 private theorem terms_subst_strs {t t' : term.Terms} {e v result : U32}
     (call : term.Terms.subst t e v = .ok (result, t')) : t'.scope.strs = t.scope.strs := by
@@ -1103,10 +867,9 @@ private theorem instantiateParamsLoopCore (rows : U32 → Option env.Decl) :
         (fun p member => (argsIn p (sliceRest_tail_mem tail member)).trans_le termsLe)
       exact ⟨grow.trans grow', core, frame.trans kept, good⟩
     | _ =>
-      all_goals
-        obtain ⟨_, _, call⟩ := bind_eq_ok call
-        cases Result.ok_injective call
-        exact ⟨ArenasExtend.refl _, phys, BlockPackedFrame.refl _, fun _ impossible => by cases impossible⟩
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      exact ⟨ArenasExtend.refl _, phys, BlockPackedFrame.refl _, fun _ impossible => by cases impossible⟩
 
 theorem nested_instantiate_params_core {self : inductive.Nested} {s s' : parse.Input} {e : U32}
     {params : Slice U32} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
@@ -1483,9 +1246,8 @@ private theorem copyExprGrowth :
         rw [← eq] at read
         exact phys.termNames.nodes e.val (.Proj n i a) (view_node_spec read)
       | _ =>
-        all_goals
-          cases Result.ok_injective select
-          exact CopyGrowth.refl _
+        cases Result.ok_injective select
+        exact CopyGrowth.refl _
     cases stage with
     | inr reused => cases Result.ok_injective run; exact beforeNode
     | inl built =>
@@ -1826,101 +1588,13 @@ private theorem save_block_strs {s s' : scope_backend.Storage} {e d r : U32}
     s'.strs = s.strs := by
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block at run
   wind_using run []
-  all_goals strs_return run
+  strs_return run
 
 private theorem scope_block_strs :
     ∀ (s : scope_backend.Storage) (e d : U32) (out : Option U32 × scope_backend.Storage),
       verified_scope_engine.block scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e d = .ok out →
-        out.2.strs = s.strs := by
-  partial_induct verified_scope_engine.block
-  intro go ih s e d out h
-  obtain ⟨i, -, h⟩ := bind_eq_ok h
-  obtain ⟨i1, -, h⟩ := bind_eq_ok h
-  split at h
-  · cases Result.ok_injective h; rfl
-  · obtain ⟨o, -, h⟩ := bind_eq_ok h
-    cases o with
-    | some _ => cases Result.ok_injective h; rfl
-    | none =>
-      obtain ⟨node, -, h⟩ := bind_eq_ok h
-      obtain ⟨st, hst, h⟩ := bind_eq_ok h
-      have hst_strs : match st with | .inl p => p.1.strs = s.strs | .inr p => p.2.strs = s.strs := by
-        cases node with
-        | Bound i2 =>
-          obtain ⟨count, -, hst⟩ := bind_eq_ok hst
-          obtain ⟨i3, -, hst⟩ := bind_eq_ok hst
-          split at hst
-          · cases Result.ok_injective hst; rfl
-          · obtain ⟨i4, -, hst⟩ := bind_eq_ok hst
-            obtain ⟨⟨replace, index⟩, -, hst⟩ := bind_eq_ok hst
-            cases replace with
-            | true =>
-              obtain ⟨i5, -, hst⟩ := bind_eq_ok hst
-              obtain ⟨value, -, hst⟩ := bind_eq_ok hst
-              obtain ⟨⟨res, s1⟩, hsh, hst⟩ := bind_eq_ok hst
-              cases Result.ok_injective hst
-              exact scope_shift_strs' hsh
-            | false =>
-              cases Result.ok_injective hst; rfl
-        | Rigid _ =>
-          cases Result.ok_injective hst; rfl
-        | App a b =>
-          obtain ⟨⟨o1, s1⟩, h1, hst⟩ := bind_eq_ok hst
-          have hs1 := ih s a d (o1, s1) h1
-          cases o1 with
-          | none => cases Result.ok_injective hst; exact hs1
-          | some _ =>
-            obtain ⟨⟨o2, s2⟩, h2, hst⟩ := bind_eq_ok hst
-            have hs2 := (ih s1 b d (o2, s2) h2).trans hs1
-            cases o2 <;> (cases Result.ok_injective hst; exact hs2)
-        | Bind k a b =>
-          obtain ⟨o1, -, hst⟩ := bind_eq_ok hst
-          cases o1 with
-          | none => cases Result.ok_injective hst; rfl
-          | some val =>
-            obtain ⟨⟨o2, s1⟩, h1, hst⟩ := bind_eq_ok hst
-            have hs1 := ih s a d (o2, s1) h1
-            cases o2 with
-            | none => cases Result.ok_injective hst; exact hs1
-            | some _ =>
-              obtain ⟨⟨o3, s2⟩, h2, hst⟩ := bind_eq_ok hst
-              have hs2 := (ih s1 b val (o3, s2) h2).trans hs1
-              cases o3 <;> (cases Result.ok_injective hst; exact hs2)
-        | Let a v b =>
-          obtain ⟨o1, -, hst⟩ := bind_eq_ok hst
-          cases o1 with
-          | none => cases Result.ok_injective hst; rfl
-          | some val =>
-            obtain ⟨⟨o2, s1⟩, h1, hst⟩ := bind_eq_ok hst
-            have hs1 := ih s a d (o2, s1) h1
-            cases o2 with
-            | none => cases Result.ok_injective hst; exact hs1
-            | some _ =>
-              obtain ⟨⟨o3, s2⟩, h2, hst⟩ := bind_eq_ok hst
-              have hs2 := (ih s1 v d (o3, s2) h2).trans hs1
-              cases o3 with
-              | none => cases Result.ok_injective hst; exact hs2
-              | some _ =>
-                obtain ⟨⟨o4, s3⟩, h3, hst⟩ := bind_eq_ok hst
-                have hs3 := (ih s2 b val (o4, s3) h3).trans hs2
-                cases o4 <;> (cases Result.ok_injective hst; exact hs3)
-        | Proj n i2 a =>
-          obtain ⟨⟨o1, s1⟩, h1, hst⟩ := bind_eq_ok hst
-          have hs1 := ih s a d (o1, s1) h1
-          cases o1 <;> (cases Result.ok_injective hst; exact hs1)
-      cases st with
-      | inl p =>
-        obtain ⟨⟨o1, s2⟩, hint, h⟩ := bind_eq_ok h
-        have hs2 := (scopeIntern_strs hint).trans hst_strs
-        cases o1 with
-        | none => cases Result.ok_injective h; exact hs2
-        | some val =>
-          obtain ⟨s3, hsave, h⟩ := bind_eq_ok h
-          cases Result.ok_injective h
-          exact (save_block_strs hsave).trans hs2
-      | inr p =>
-        cases Result.ok_injective h
-        exact hst_strs
+        out.2.strs = s.strs :=
+  scope_block_preserves (·.strs) scopeIntern_strs save_block_strs
 
 private theorem scope_block_strs' {s : scope_backend.Storage} {e d : U32}
     {out : Option U32 × scope_backend.Storage}
@@ -1934,7 +1608,7 @@ private theorem scope_set_arguments_strs {s s' : scope_backend.Storage} {vs : al
   wind_using run []
   all_goals strs_return run
 
-private theorem scope_many_strs {s s' : scope_backend.Storage} {e : U32} {vs : alloc.vec.Vec U32}
+theorem scope_many_strs {s s' : scope_backend.Storage} {e : U32} {vs : alloc.vec.Vec U32}
     {o : Option U32} (run : scope_backend.Storage.many s e vs = .ok (o, s')) :
     s'.strs = s.strs := by
   unfold scope_backend.Storage.many at run
