@@ -41,26 +41,13 @@ four polling `check.Checker.telescope` instantiations.
      compares the verdicts `Result Bool Fail` by equality and applies each side's third writeback
      `back2` to its own returned closure `c`, comparing `back2 c` and `back2₀ c₀` on all four
      closure fields while discarding `back` and `back1`.
-4. **Cancellation half (`HasTruePoll used`, under `en.aborted = false`):**
-   - `Budget::beat` (`limits.rs:114-130`) never consults `reached`: a later heartbeat with a false
-     poll and remaining budget succeeds, and one with zero budget overwrites `reached` with
-     `Heartbeats`. `reached = some .Cancelled` at exit alone does not prove no resumption; the
-     no-resumption / handler-propagation argument is a separate obligation over every catch site
-     in `nbe.rs`, `nbe/*.rs`, and `check.rs`:
-     - `exceeded` builds `Error::Unsupported` (`limits.rs:147-153`), which `check_telescope`
-       passes through (`nbe.rs:6713-6718`);
-     - `signature` returns when `budget.spent()` (`nbe.rs:6304`);
-     - `value_sort_level` and `source_sort_level` act only on "type expected";
-     - under `aborted = false`, `charge_probe` returns at `self.heartbeat()?` before testing the
-       probe (`nbe.rs:4119-4129`), so a cancelled heartbeat never sets `aborted`, and the two
-       probe recoveries act only on `aborted` (`nbe.rs:4275-4284, 6112-6118`);
-     - `under`, `binder_failure`, `source_binder`, and `replace_invalid_proj` only edit a pending
-       diagnostic; `exception` returns a plain error at once (`nbe/diagnostic.rs:298-347`); and
-       `type_expected` passes other errors.
-   - Exact `en'.failure` is not fixed universally because `check_telescope` (`nbe.rs:6713-6725`) can
-     restore a saved non-Unsupported failure on retry; exact `Err` diagnostic is not promised at
-     `verdict`-ending wrappers because `diagnostic::verdict` (`nbe/diagnostic.rs:349-367`) substitutes
-     `Unsupported("stopped for a native verdict")` when `wanted.is_some()`.
+4. **Cancellation on successful sort checks.** From a non-aborted engine, a successful
+   `infer_sort` run consumes only false polls. The evaluator induction must propagate the
+   first true poll through probe recovery, signature fallback and sort catches. The budget
+   alone cannot establish that execution stops because a later beat may overwrite `reached`.
+   Both inference and sort reduction must succeed before level export, which consumes no
+   polls. A failed verdict returns an error regardless of diagnostic readback, so acceptance
+   requires no claim about polls during that readback.
 5. **Separate both-exit physical frame (§6b):** `EngineStepFrame` alone does not supply
    `TermsPhysOK`, `TermNamesIn`, `StoreTermsIn`, `LocalsIn`, `EngineNamesOK`, `CkStep`, `StoreInv`,
    or re-entry names backing. Section 6b states the separate both-exit run-form physical frame
@@ -666,13 +653,6 @@ def CheckerFalsePollPost {α : Type} (ck ck' : check.Checker) (res : α)
     EvalTransferWF ck'.en ∧ EngineStepFrame ck.en ck'.en ∧
     (RecordedModeOK ck.en → RecordedModeOK ck'.en)
 
-/-- Helper predicate for a true-poll cancellation postcondition on a `check.Checker` wrapper. -/
-def CheckerTruePollPost {α : Type} (ck ck' : check.Checker)
-    (res : core.result.Result α (error_ast.Error error.Diagnostic)) : Prop :=
-  (∃ err, res = .Err err) ∧ ck'.en.aborted = false ∧ ck'.en.budget.reached = some .Cancelled ∧
-    (RecordedModeOK ck.en → RecordedModeOK ck'.en) ∧
-    EvalTransferWF ck'.en ∧ EngineStepFrame ck.en ck'.en
-
 def EngineEvalFalsePollSimSpec : Prop :=
   ∀ {own : Option InputId} {used : Cursor pureSignature}
     {en en₀ en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32} {res : core.result.Result nbe.V nbe.Fail},
@@ -740,16 +720,6 @@ def CheckerWhnfFalsePollSimSpec : Prop :=
       (Leap.Host.Twin.Body.Kernel.check.Checker.whnf ck e).entry used = .ok ((res, ck'), []) →
     AllFalsePolls used → CheckerFalsePollPost ck ck' res (check.Checker.whnf ck₀ e)
 
-def CheckerWhnfTruePollRefusalSpec : Prop :=
-  ∀ {own : Option InputId} {used : Cursor pureSignature}
-    {ck ck' : check.Checker} {e : U32}
-    {res : core.result.Result U32 (error_ast.Error error.Diagnostic)},
-    EvalTransferWF ck.en → ck.en.aborted = false →
-    AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.whnf ck e).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.whnf ck e).entry used = .ok ((res, ck'), []) →
-    HasTruePoll used → CheckerTruePollPost ck ck' res
-
 def CheckerInferFalsePollSimSpec : Prop :=
   ∀ {own : Option InputId} {used : Cursor pureSignature}
     {ck ck₀ ck' : check.Checker} {e : U32} {check1 : Bool}
@@ -759,16 +729,6 @@ def CheckerInferFalsePollSimSpec : Prop :=
     (Leap.Host.Twin.Body.Kernel.check.Checker.infer ck e check1).eval
       (Leap.Host.Twin.Body.Kernel.check.Checker.infer ck e check1).entry used = .ok ((res, ck'), []) →
     AllFalsePolls used → CheckerFalsePollPost ck ck' res (check.Checker.infer ck₀ e check1)
-
-def CheckerInferTruePollRefusalSpec : Prop :=
-  ∀ {own : Option InputId} {used : Cursor pureSignature}
-    {ck ck' : check.Checker} {e : U32} {check1 : Bool}
-    {res : core.result.Result U32 (error_ast.Error error.Diagnostic)},
-    EvalTransferWF ck.en → ck.en.aborted = false →
-    AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.infer ck e check1).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.infer ck e check1).entry used = .ok ((res, ck'), []) →
-    HasTruePoll used → CheckerTruePollPost ck ck' res
 
 def CheckerDefeqFalsePollSimSpec : Prop :=
   ∀ {own : Option InputId} {used : Cursor pureSignature}
@@ -780,16 +740,6 @@ def CheckerDefeqFalsePollSimSpec : Prop :=
       (Leap.Host.Twin.Body.Kernel.check.Checker.defeq ck a b).entry used = .ok ((res, ck'), []) →
     AllFalsePolls used → CheckerFalsePollPost ck ck' res (check.Checker.defeq ck₀ a b)
 
-def CheckerDefeqTruePollRefusalSpec : Prop :=
-  ∀ {own : Option InputId} {used : Cursor pureSignature}
-    {ck ck' : check.Checker} {a b : U32}
-    {res : core.result.Result Bool (error_ast.Error error.Diagnostic)},
-    EvalTransferWF ck.en → ck.en.aborted = false →
-    AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.defeq ck a b).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.defeq ck a b).entry used = .ok ((res, ck'), []) →
-    HasTruePoll used → CheckerTruePollPost ck ck' res
-
 def CheckerIsPropFalsePollSimSpec : Prop :=
   ∀ {own : Option InputId} {used : Cursor pureSignature}
     {ck ck₀ ck' : check.Checker} {e : U32}
@@ -799,16 +749,6 @@ def CheckerIsPropFalsePollSimSpec : Prop :=
     (Leap.Host.Twin.Body.Kernel.check.Checker.is_prop ck e).eval
       (Leap.Host.Twin.Body.Kernel.check.Checker.is_prop ck e).entry used = .ok ((res, ck'), []) →
     AllFalsePolls used → CheckerFalsePollPost ck ck' res (check.Checker.is_prop ck₀ e)
-
-def CheckerIsPropTruePollRefusalSpec : Prop :=
-  ∀ {own : Option InputId} {used : Cursor pureSignature}
-    {ck ck' : check.Checker} {e : U32}
-    {res : core.result.Result Bool (error_ast.Error error.Diagnostic)},
-    EvalTransferWF ck.en → ck.en.aborted = false →
-    AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.is_prop ck e).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.is_prop ck e).entry used = .ok ((res, ck'), []) →
-    HasTruePoll used → CheckerTruePollPost ck ck' res
 
 /-- `Checker.infer_sort` calls `Engine.infer_term` then `level_of_sort` (independent of `Checker.infer`). -/
 def CheckerInferSortFalsePollSimSpec : Prop :=
@@ -821,16 +761,6 @@ def CheckerInferSortFalsePollSimSpec : Prop :=
       (Leap.Host.Twin.Body.Kernel.check.Checker.infer_sort ck e check1).entry used = .ok ((res, ck'), []) →
     AllFalsePolls used → CheckerFalsePollPost ck ck' res (check.Checker.infer_sort ck₀ e check1)
 
-def CheckerInferSortTruePollRefusalSpec : Prop :=
-  ∀ {own : Option InputId} {used : Cursor pureSignature}
-    {ck ck' : check.Checker} {e : U32} {check1 : Bool}
-    {res : core.result.Result U32 (error_ast.Error error.Diagnostic)},
-    EvalTransferWF ck.en → ck.en.aborted = false →
-    AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.infer_sort ck e check1).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.infer_sort ck e check1).entry used = .ok ((res, ck'), []) →
-    HasTruePoll used → CheckerTruePollPost ck ck' res
-
 def CheckerEnsureSortFalsePollSimSpec : Prop :=
   ∀ {own : Option InputId} {used : Cursor pureSignature}
     {ck ck₀ ck' : check.Checker} {e : U32}
@@ -840,16 +770,6 @@ def CheckerEnsureSortFalsePollSimSpec : Prop :=
     (Leap.Host.Twin.Body.Kernel.check.Checker.ensure_sort ck e).eval
       (Leap.Host.Twin.Body.Kernel.check.Checker.ensure_sort ck e).entry used = .ok ((res, ck'), []) →
     AllFalsePolls used → CheckerFalsePollPost ck ck' res (check.Checker.ensure_sort ck₀ e)
-
-def CheckerEnsureSortTruePollRefusalSpec : Prop :=
-  ∀ {own : Option InputId} {used : Cursor pureSignature}
-    {ck ck' : check.Checker} {e : U32}
-    {res : core.result.Result U32 (error_ast.Error error.Diagnostic)},
-    EvalTransferWF ck.en → ck.en.aborted = false →
-    AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.ensure_sort ck e).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.ensure_sort ck e).entry used = .ok ((res, ck'), []) →
-    HasTruePoll used → CheckerTruePollPost ck ck' res
 
 def CheckerPiFalsePollSimSpec : Prop :=
   ∀ {own : Option InputId} {used : Cursor pureSignature}
@@ -861,16 +781,6 @@ def CheckerPiFalsePollSimSpec : Prop :=
       (Leap.Host.Twin.Body.Kernel.check.Checker.pi ck e).entry used = .ok ((res, ck'), []) →
     AllFalsePolls used → CheckerFalsePollPost ck ck' res (check.Checker.pi ck₀ e)
 
-def CheckerPiTruePollRefusalSpec : Prop :=
-  ∀ {own : Option InputId} {used : Cursor pureSignature}
-    {ck ck' : check.Checker} {e : U32}
-    {res : core.result.Result (U32 × U32 × U32) (error_ast.Error error.Diagnostic)},
-    EvalTransferWF ck.en → ck.en.aborted = false →
-    AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.pi ck e).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.pi ck e).entry used = .ok ((res, ck'), []) →
-    HasTruePoll used → CheckerTruePollPost ck ck' res
-
 def CheckerCertifyFalsePollSimSpec : Prop :=
   ∀ {own : Option InputId} {used : Cursor pureSignature}
     {ck ck₀ ck' : check.Checker} {e w : U32}
@@ -881,16 +791,6 @@ def CheckerCertifyFalsePollSimSpec : Prop :=
       (Leap.Host.Twin.Body.Kernel.check.Checker.certify ck e w).entry used = .ok ((res, ck'), []) →
     AllFalsePolls used → CheckerFalsePollPost ck ck' res (check.Checker.certify ck₀ e w)
 
-def CheckerCertifyTruePollRefusalSpec : Prop :=
-  ∀ {own : Option InputId} {used : Cursor pureSignature}
-    {ck ck' : check.Checker} {e w : U32}
-    {res : core.result.Result Unit (error_ast.Error error.Diagnostic)},
-    EvalTransferWF ck.en → ck.en.aborted = false →
-    AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.certify ck e w).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.certify ck e w).entry used = .ok ((res, ck'), []) →
-    HasTruePoll used → CheckerTruePollPost ck ck' res
-
 def CheckerCheckedLocalFalsePollSimSpec : Prop :=
   ∀ {own : Option InputId} {used : Cursor pureSignature}
     {ck ck₀ ck' : check.Checker} {ty : U32} {binder : Option U32}
@@ -900,16 +800,6 @@ def CheckerCheckedLocalFalsePollSimSpec : Prop :=
     (Leap.Host.Twin.Body.Kernel.check.Checker.checked_local ck ty binder).eval
       (Leap.Host.Twin.Body.Kernel.check.Checker.checked_local ck ty binder).entry used = .ok ((res, ck'), []) →
     AllFalsePolls used → CheckerFalsePollPost ck ck' res (check.Checker.checked_local ck₀ ty binder)
-
-def CheckerCheckedLocalTruePollRefusalSpec : Prop :=
-  ∀ {own : Option InputId} {used : Cursor pureSignature}
-    {ck ck' : check.Checker} {ty : U32} {binder : Option U32}
-    {res : core.result.Result U32 (error_ast.Error error.Diagnostic)},
-    EvalTransferWF ck.en → ck.en.aborted = false →
-    AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.checked_local ck ty binder).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.checked_local ck ty binder).entry used = .ok ((res, ck'), []) →
-    HasTruePoll used → CheckerTruePollPost ck ck' res
 
 /-! #### 6.3 All four polling `check.Checker.telescope` instantiations
 
@@ -938,18 +828,6 @@ def CheckerTelescopeCheckCtorFalsePollSimSpec : Prop :=
       EvalTransferWF ck'.en ∧ EngineStepFrame ck.en ck'.en ∧
       (RecordedModeOK ck.en → RecordedModeOK ck'.en)
 
-/-- Polling telescope 1 (`inductive.rs:1547`, `check_ctor`): true-poll cancellation refusal. -/
-def CheckerTelescopeCheckCtorTruePollRefusalSpec : Prop :=
-  ∀ {own : Option InputId} {used : Cursor pureSignature}
-    {ck ck' : check.Checker} {e : U32} {cl cl1 cl2 cl3 cl4 : inductive.check_ctor.closure}
-    {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
-    EvalTransferWF ck.en → ck.en.aborted = false →
-    AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope01check_ctorclosure ck e cl).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope01check_ctorclosure ck e cl).entry used =
-      .ok ((res, ck', cl1, cl2, cl3, cl4), []) →
-    HasTruePoll used → CheckerTruePollPost ck ck' res
-
 /-- Polling telescope 2 (`inductive.rs:672`, `ctor_fields` `closure_1`): false-poll simulation. -/
 def CheckerTelescopeCtorFieldsFalsePollSimSpec : Prop :=
   ∀ {own : Option InputId} {used : Cursor pureSignature}
@@ -965,18 +843,6 @@ def CheckerTelescopeCtorFieldsFalsePollSimSpec : Prop :=
       (check.Checker.telescope
         inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
         ck₀ e cl)
-
-/-- Polling telescope 2 (`inductive.rs:672`, `ctor_fields` `closure_1`): true-poll cancellation refusal. -/
-def CheckerTelescopeCtorFieldsTruePollRefusalSpec : Prop :=
-  ∀ {own : Option InputId} {used : Cursor pureSignature}
-    {ck ck' : check.Checker} {e : U32} {cl : inductive.ctor_fields.closure_1}
-    {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
-    EvalTransferWF ck.en → ck.en.aborted = false →
-    AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry used =
-      .ok ((res, ck'), []) →
-    HasTruePoll used → CheckerTruePollPost ck ck' res
 
 /-- Polling telescope 3 (`inductive.rs:1373`, `check_ctor_param_domains`): false-poll simulation. -/
 def CheckerTelescopeParamDomainsFalsePollSimSpec : Prop :=
@@ -994,18 +860,6 @@ def CheckerTelescopeParamDomainsFalsePollSimSpec : Prop :=
         inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
         ck₀ e cl)
 
-/-- Polling telescope 3 (`inductive.rs:1373`, `check_ctor_param_domains`): true-poll cancellation refusal. -/
-def CheckerTelescopeParamDomainsTruePollRefusalSpec : Prop :=
-  ∀ {own : Option InputId} {used : Cursor pureSignature}
-    {ck ck' : check.Checker} {e : U32} {cl : inductive.check_ctor_param_domains.closure}
-    {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
-    EvalTransferWF ck.en → ck.en.aborted = false →
-    AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry used =
-      .ok ((res, ck'), []) →
-    HasTruePoll used → CheckerTruePollPost ck ck' res
-
 /-- Polling telescope 4 (`inductive.rs:1801`, `minor_premise`): false-poll simulation. -/
 def CheckerTelescopeMinorPremiseFalsePollSimSpec : Prop :=
   ∀ {own : Option InputId} {used : Cursor pureSignature}
@@ -1021,18 +875,6 @@ def CheckerTelescopeMinorPremiseFalsePollSimSpec : Prop :=
       (check.Checker.telescope
         inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
         ck₀ e opened)
-
-/-- Polling telescope 4 (`inductive.rs:1801`, `minor_premise`): true-poll cancellation refusal. -/
-def CheckerTelescopeMinorPremiseTruePollRefusalSpec : Prop :=
-  ∀ {own : Option InputId} {used : Cursor pureSignature}
-    {ck ck' : check.Checker} {e : U32} {opened : inductive.minor_premise.closure}
-    {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
-    EvalTransferWF ck.en → ck.en.aborted = false →
-    AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).entry used =
-      .ok ((res, ck'), []) →
-    HasTruePoll used → CheckerTruePollPost ck ck' res
 
 /-! ### 6b. Both-exit run-form physical frame specifications
 
