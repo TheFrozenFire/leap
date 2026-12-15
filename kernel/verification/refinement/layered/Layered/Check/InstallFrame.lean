@@ -417,7 +417,8 @@ theorem fingerprint_of_install_core {self self' : parse.Input} {e : U32}
     InputInstallCoreEq self' self := by
   unfold declaration.identical.fingerprint_of at h
   unwind h
-  all_goals (cases Result.ok_injective h; exact InputInstallCoreEq.refl _)
+  cases Result.ok_injective h
+  exact InputInstallCoreEq.refl _
 
 theorem mutual_definitions_loop0_loop0_outer_eq
     (names : alloc.vec.Vec U32) (scope : alloc.vec.Vec (U32 × Usize)) :

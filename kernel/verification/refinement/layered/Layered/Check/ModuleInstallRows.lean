@@ -251,7 +251,7 @@ private theorem mutual_check_rows {decls : alloc.vec.Vec (env.Decl × U32)}
   partial_induct parse.Input.mutual_definitions_loop0
   intro loop ih input iter output prior result call success rows definitions
   obtain ⟨⟨item, rest⟩, popped, call⟩ := bind_eq_ok call
-  try simp only [Aeneas.Std.uncurry_apply_pair] at call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
   obtain ⟨step, checked, call⟩ := bind_eq_ok call
   cases item with
   | none =>
@@ -308,7 +308,7 @@ private theorem mutual_check_rows {decls : alloc.vec.Vec (env.Decl × U32)}
         have same : next.env = input.env ∧ next.views = input.views ∧ next.t = input.t ∧
             replayControlFields next = replayControlFields input ∧ nextDecls = decls ∧ nextNames = names ∧ nextScope = scope ∧ nextIter = rest := by
           unwind checked using [check_uninterpreted_expr_sp]
-          all_goals try (cases Result.ok_injective checked)
+          all_goals (cases Result.ok_injective checked)
           have frame : SPOnly _ input := SPOnly.trans (by assumption) (by assumption)
           obtain ⟨_, nextAt⟩ := frame
           refine ⟨?_, ?_, ?_, ?_, rfl, rfl, rfl, rfl⟩
@@ -694,7 +694,7 @@ private theorem select_partial_axioms_frame_loop (arc : ArcGetMutLaw)
             simp only [Bind.bind, bind_ok] at call
             cases atKey : effective key with
             | none =>
-              try rw [atKey] at call
+              rw [atKey] at call
               obtain ⟨verdict, returned, call⟩ := bind_eq_ok call
               have rejected : verdict = .Err (toStr "partial axiom has no installed declaration") :=
                 (Result.ok_injective returned).symm
@@ -703,7 +703,7 @@ private theorem select_partial_axioms_frame_loop (arc : ArcGetMutLaw)
               obtain ⟨_, _, call⟩ := bind_eq_ok call
               cases Result.ok_injective call
             | some row =>
-              try rw [atKey] at call
+              rw [atKey] at call
               obtain ⟨verdict, returned, call⟩ := bind_eq_ok call
               have accepted : verdict = .Ok row := Result.ok_injective returned |>.symm
               subst verdict

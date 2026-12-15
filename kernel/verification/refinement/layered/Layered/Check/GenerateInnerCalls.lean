@@ -346,7 +346,8 @@ theorem check_recursor_rules_frame {entry out : parse.Input} {checks checks' : n
     out = { entry with t := out.t } := by
   unfold inductive.check_recursor_rules at h
   unwind h
-  all_goals (cases Result.ok_injective h; rfl)
+  cases Result.ok_injective h
+  rfl
 
 private theorem check_computation_rules_loop_frame :
     ∀ it inp checks res, inductive.check_computation_rules_loop it inp checks = Result.ok res →
