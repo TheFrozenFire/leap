@@ -1,5 +1,8 @@
 import Layered.Stateful.EvalPollSimRel
 import Layered.Stateful.EvalPollSimTelescope
+import Layered.Stateful.EvalPollSimEntry
+import Layered.Stateful.PackedPhys
+import Layered.Check.PackageVerdicts
 
 /-! # False-poll simulations of the inductive checking bodies
 
@@ -608,5 +611,92 @@ theorem inductive_check_formers_and_domains_false_poll_sim {own : Option InputId
   · refine BodySim.lift fun y hy => ?_
     cases Result.ok_injective hy
     exact ⟨_, rfl, rfl, post⟩
+
+/-! ### The checker at a section entry -/
+
+/-- The store a stage checks with keeps well-formed universes: the selected store keeps those of the checking store
+or starts from the default ones. -/
+theorem stage_store_universes {inp : parse.Input} {checks st rest : nbe.Store} {ctx : synthetic.Context}
+    (levels : ArenaWF checks.u.levels) (map : Layered.Nbe.LevelMapFlatOK checks.u)
+    (h : parse.Input.stage_store inp checks ctx = .ok (st, rest)) :
+    ArenaWF st.u.levels ∧ Layered.Nbe.LevelMapFlatOK st.u := by
+  obtain ⟨selected, -, select, shape⟩ := Layered.Check.stage_store_fields h
+  have same : st.u = selected.u := by rw [shape]
+  rw [same]
+  unfold nbe.Store.for_context at select
+  obtain ⟨b, -, select⟩ := bind_eq_ok select
+  cases b with
+  | true =>
+    obtain ⟨⟨hm, _⟩, -, select⟩ := bind_eq_ok select
+    obtain ⟨fresh, freshAt, select⟩ := bind_eq_ok select
+    obtain ⟨k, -, select⟩ := bind_eq_ok select
+    obtain ⟨kept, keptAt, select⟩ := bind_eq_ok select
+    cases Result.ok_injective select
+    have universes := store_default_universes freshAt
+    rw [store_keep_verdicts_universes keptAt]
+    exact ⟨(Layered.Nbe.Physical.universes_default_wf universes).mem, Layered.Nbe.universes_default_uFlat universes⟩
+  | false =>
+    obtain ⟨k, -, select⟩ := bind_eq_ok select
+    obtain ⟨kept, keptAt, select⟩ := bind_eq_ok select
+    cases Result.ok_injective select
+    rw [store_keep_verdicts_universes keptAt]
+    exact ⟨levels, map⟩
+
+/-- A checker started from terms, an environment and a store with the transfer reads replays with a source token, is
+well formed for the transfers and is ready. -/
+theorem checker_with_safety_entry {own : Option InputId} {t : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {st : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
+    {q rest : Cursor pureSignature}
+    (terms : TermsFlatWF t) (levelMap : Layered.Nbe.LevelMapFlatOK t.u) (names : ArenaWF ev.names)
+    (decls : ∀ fm, (alloc.sync.Arc.deref ev.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (nameMap : NameMapFlatOK ev) (storeLevels : ArenaWF st.u.levels)
+    (storeMap : Layered.Nbe.LevelMapFlatOK st.u)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.check.Checker.with_safety t ev ctx st params unsafe_).eval
+      (Twin.Body.Kernel.check.Checker.with_safety t ev ctx st params unsafe_).entry q = .ok (ck, rest)) :
+    ∃ tok, check.Checker.with_safety t ev ctx st params unsafe_ = .ok (withTokenChecker tok ck) ∧
+      EvalTransferWF ck.en ∧ RecordedModeOK ck.en := by
+  obtain ⟨used, -, legalUsed, exact⟩ := eval_to_consumed _ legal run
+  obtain ⟨ck₀, src, heq, ready, ht, henv⟩ := checker_with_safety_sim (fun _ => nameMap) legalUsed exact
+  have src' := src.trans (congrArg Result.ok (checkerEqModToken_eq_withToken heq))
+  have sameU : ck.en.s.u = st.u := checker_with_safety_universes (ck := withTokenChecker ck₀.en.budget.cancel ck) src'
+  refine ⟨_, src', ?_, ready⟩
+  exact
+    { storeWF := by rw [ht]; exact terms.storeWF
+      termLevelsWF := by rw [ht]; exact terms.levelsWF
+      termLevelMapFlat := by rw [ht]; exact levelMap
+      hintHeadsFlat := by rw [ht]; exact terms.hints.heads
+      hintPrevFlat := by rw [ht]; exact terms.hints.previous
+      namesWF := by rw [henv]; exact names
+      declsFlat := by rw [henv]; exact decls
+      nameMapFlat := by rw [henv]; exact nameMap
+      storeLevelsWF := by rw [sameU]; exact storeLevels
+      storeLevelMapFlat := by rw [sameU]; exact storeMap }
+
+/-- The first section of `generate_inner` (`inductive.rs`), from the checker's start to the end of
+`check_formers_and_domains`, simulates the source at the source token of its checker. -/
+theorem check_formers_and_domains_section_sim {own : Option InputId} {t : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {st : nbe.Store} {ps : alloc.vec.Vec U32} {unsafe_ : Bool}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {np : Usize} {params : alloc.vec.Vec U32}
+    (terms : TermsFlatWF t) (levelMap : Layered.Nbe.LevelMapFlatOK t.u) (names : ArenaWF ev.names)
+    (decls : ∀ fm, (alloc.sync.Arc.deref ev.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (nameMap : NameMapFlatOK ev) (storeLevels : ArenaWF st.u.levels)
+    (storeMap : Layered.Nbe.LevelMapFlatOK st.u) :
+    BodySim own ((Twin.Body.Kernel.check.Checker.with_safety t ev ctx st ps unsafe_).bind fun ck =>
+        Twin.Body.Kernel.inductive.check_formers_and_domains ck inds ctors np params)
+      (Aeneas.Std.bind (check.Checker.with_safety t ev ctx st ps unsafe_) fun ck =>
+        inductive.check_formers_and_domains ck inds ctors np params)
+      (fun a b => ∃ tok, b = TokMap.tmap tok a ∧ EvalTransferWF a.2.1.en) := by
+  refine BodySim.bind (R := fun ck b => ∃ tok, b = withTokenChecker tok ck ∧ EvalTransferWF ck.en)
+    (fun q ck rest run legal _ => ?_) fun ck b hb => ?_
+  · obtain ⟨tok, src, wf, -⟩ := checker_with_safety_entry terms levelMap names decls nameMap storeLevels storeMap
+      legal run
+    exact ⟨_, src, tok, rfl, wf⟩
+  · obtain ⟨tok, rfl, wf⟩ := hb
+    intro q w rest run legal hfalse
+    obtain ⟨b, src, rfl, post⟩ := inductive_check_formers_and_domains_false_poll_sim tok wf q w rest run legal hfalse
+    exact ⟨_, src, tok, rfl, post.1⟩
 
 end Layered.Stateful.EvalPollSim

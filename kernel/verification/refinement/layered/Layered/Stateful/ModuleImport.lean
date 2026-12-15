@@ -9268,7 +9268,7 @@ private theorem quotientCheckerNewRun
   have sameU : ck.en.s.u = src.en.s.u := by
     have := congrArg (fun engine : nbe.Engine => engine.s.u) token.1
     exact this
-  have store := defaultStoreUniverseSource defaulted
+  have store := store_default_universes defaulted
   have storeLevels := (Layered.Nbe.Physical.universes_default_wf store).mem
   have storeMap := Layered.Nbe.universes_default_uFlat store
   have hints := rep.hintBasesUnpacked
