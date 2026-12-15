@@ -4360,6 +4360,75 @@ private theorem Worker.Engine.under01Boolcongruent_stepclosure (own : Option Inp
   rcases cap with ⟨_, _, _, _⟩
   worker_binder_restore
 
+private theorem Worker.Engine.observe_whnf (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.observe_whnf.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.observe_whnf.index x)
+      (members Engine.observe_whnf.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.observe_whnf own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rcases x with ⟨en, v, n, start⟩
+  rw [show members Engine.observe_whnf.index = Engine.observe_whnf.member from member_eq% Engine.observe_whnf.index] at run
+  unfold Engine.observe_whnf.member at run
+  suffices kept : WorkerKept en out.2 by
+    exact ⟨fun t ht h => ⟨by cases out.1 <;> exact trivial, kept.1 t ht h⟩,
+      fun ctx ht hk h => ⟨by cases out.1 <;> exact trivial, kept.2.1 ctx ht hk h⟩,
+      fun k h => ⟨trivial, kept.2.2.trans h⟩⟩
+  obtain ⟨same, _, run⟩ := bind_lift_ok run
+  obtain ⟨s, mid, branch, tail⟩ := MBody.evalWith_bind_ok run
+  have walk : s = .inl () → mid = q → WorkerKept en out.2 := by
+    rintro rfl eq
+    subst mid
+    obtain ⟨⟨r, next⟩, cursor, step, tail⟩ := bind_call_ok tail
+    obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok tail
+    have post := (ih _ _ _ _ _ step).2 legal ⟨ready.1, trivial⟩
+    have kept : WorkerKept en next :=
+      ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+        (post.2.2.2 _ rfl).2⟩
+    obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+    split at finish <;> cases Result.ok_injective finish <;> exact kept
+  cases same with
+  | false =>
+    obtain ⟨finish, eq⟩ := MBody.evalWith_lift_ok branch
+    exact walk (Result.ok_injective finish).symm eq
+  | true =>
+    obtain ⟨_, _, branch⟩ := bind_lift_ok branch
+    obtain ⟨limit, _, branch⟩ := bind_lift_ok branch
+    obtain ⟨s₁, after, guardRun, wrap⟩ := MBody.evalWith_bind_ok branch
+    obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok wrap
+    by_cases large : start >= limit
+    case neg =>
+      obtain ⟨h, eq⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg large).symm.trans guardRun)
+      cases Result.ok_injective h
+      exact walk (Result.ok_injective finish).symm eq
+    obtain ⟨cap, _, guardRun⟩ := bind_lift_ok ((evalWith_dite_pos large).symm.trans guardRun)
+    obtain ⟨s₂, here, check, wrap₂⟩ := MBody.evalWith_bind_ok guardRun
+    obtain ⟨finish₂, rfl⟩ := MBody.evalWith_lift_ok wrap₂
+    have skip : s₂ = .inl () → mid = q → WorkerKept en out.2 := by
+      rintro rfl eq
+      cases Result.ok_injective finish₂
+      exact walk (Result.ok_injective finish).symm eq
+    by_cases below : start < cap
+    case neg =>
+      obtain ⟨h, eq⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg below).symm.trans check)
+      exact skip (Result.ok_injective h).symm eq
+    obtain ⟨size, _, check⟩ := bind_lift_ok ((evalWith_dite_pos below).symm.trans check)
+    obtain ⟨_, _, check⟩ := bind_lift_ok check
+    obtain ⟨threshold, _, check⟩ := bind_lift_ok check
+    by_cases small : size < threshold
+    case neg =>
+      obtain ⟨h, eq⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg small).symm.trans check)
+      exact skip (Result.ok_injective h).symm eq
+    obtain ⟨⟨r, next⟩, cursor, step, check⟩ := bind_call_ok ((evalWith_dite_pos small).symm.trans check)
+    obtain ⟨h, rfl⟩ := MBody.evalWith_lift_ok check
+    cases Result.ok_injective h
+    cases Result.ok_injective finish₂
+    cases Result.ok_injective finish
+    obtain ⟨h, rfl⟩ := MBody.evalWith_lift_ok tail
+    cases Result.ok_injective h
+    have post := (ih _ _ _ _ _ step).2 legal ⟨ready.1, trivial⟩
+    exact ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+      (post.2.2.2 _ rfl).2⟩
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -4516,6 +4585,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.under01Boolcongruent_stepclosure.index
   · subst i
     exact Worker.Engine.under01Boolcongruent_stepclosure own t e c hst x
+  by_cases member : i = Engine.observe_whnf.index
+  · subst i
+    exact Worker.Engine.observe_whnf own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
