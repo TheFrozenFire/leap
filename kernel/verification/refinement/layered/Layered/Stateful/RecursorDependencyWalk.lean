@@ -612,17 +612,14 @@ private theorem expressions_spec (t : term.Terms) (SN : Array (Option U32) 3#usi
             simp only [Array.to_slice, Slice.from_val]
             rw [List.getElem?_eq_getElem hj, hjm]
     | Nat | Bound j | Free j | «Sort» j =>
-      all_goals first
-        | (obtain ⟨kk, rfl⟩ := hv)
-        | subst hv
-      all_goals
-        cases Result.ok_injective hs1
-        cases Result.ok_injective hs2
-        refine hrec (ExprInv.step hinv hmem hx (fun y hy => hy) (by simp [nodeChildren]) (fun y hy => hy)
-          (fun m hm => ?_))
-        rcases ownName_cell hx hm with hm | ⟨lit, hl, -⟩
-        · simp [nodeConsts] at hm
-        · cases hl
+      obtain ⟨kk, rfl⟩ := hv
+      cases Result.ok_injective hs1
+      cases Result.ok_injective hs2
+      refine hrec (ExprInv.step hinv hmem hx (fun y hy => hy) (by simp [nodeChildren]) (fun y hy => hy)
+        (fun m hm => ?_))
+      rcases ownName_cell hx hm with hm | ⟨lit, hl, -⟩
+      · simp [nodeConsts] at hm
+      · cases hl
 
 /-! ### The second walk records only names reachable from the formers and constructors -/
 
@@ -934,10 +931,9 @@ private theorem expressions_resolving_spec {s : parse.Input} {rows : U32 → Opt
           cases Result.ok_injective hs3
           exact hrec (hinv.step hx (fun y hy => .inl hy) hnames1 hres1)
       | Nat | Bound j | Free j | «Sort» j =>
-        all_goals
-          cases Result.ok_injective hs2
-          cases Result.ok_injective hs3
-          exact hrec (hinv.step hx (fun y hy => .inl hy) (fun y hy => .inl hy) hinv.1)
+        cases Result.ok_injective hs2
+        cases Result.ok_injective hs3
+        exact hrec (hinv.step hx (fun y hy => .inl hy) (fun y hy => .inl hy) hinv.1)
   · cases Result.ok_injective hst
     cases Result.ok_injective h
     exact ⟨hterms, hSN, hCN, hinv⟩
@@ -1127,7 +1123,7 @@ private theorem declaration_resolving_spec {s : parse.Input} {rows : U32 → Opt
   cases hk : d.kind with
   | Definition value hints =>
     rw [hk] at h
-    try dsimp only at h
+    dsimp only at h
     obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     refine ⟨SameWalk.refl _, ?_⟩
@@ -1135,7 +1131,7 @@ private theorem declaration_resolving_spec {s : parse.Input} {rows : U32 → Opt
     exact hinv1.push_root hn0 hrow (by simp [declRoots, hk])
   | Inductive i i1 ctors b b1 i2 all i3 i4 =>
     rw [hk] at h
-    try dsimp only at h
+    dsimp only at h
     obtain ⟨⟨dw1, d1, s1, n1, m1⟩, h0, h1⟩ := bind_eq_ok h
     obtain ⟨-, htodo0, hsame0, hinv0⟩ := decl_loop0_spec (t := s.t) (rows := rows) (L := L) hPR
       { dw with terms_todo := v } s d seen needed missing i i1 ctors b b1 i2 all i3 i4 0#usize _ h0
@@ -1148,13 +1144,13 @@ private theorem declaration_resolving_spec {s : parse.Input} {rows : U32 → Opt
       (hsame0.trans hsame1), hinv2⟩
   | Constructor induct a c =>
     rw [hk] at h
-    try dsimp only at h
+    dsimp only at h
     obtain ⟨⟨v1, s1, n1, m1⟩, hr, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     exact ⟨⟨rfl, rfl, rfl⟩, hinv1.record hPR hr (hmeta _ (by simp [declMeta, hk]))⟩
   | Recursor i i1 i2 i3 rules b induct =>
     rw [hk] at h
-    try dsimp only at h
+    dsimp only at h
     obtain ⟨⟨v1, s1, n1, m1⟩, hr, h⟩ := bind_eq_ok h
     have hinv2 := hinv1.record hPR hr (hmeta _ (by simp [declMeta, hk]))
     obtain ⟨hsame, hinv3⟩ := decl_loop2_spec (t := s.t) (L := L) hPR hn0 hrow _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h
@@ -1163,7 +1159,7 @@ private theorem declaration_resolving_spec {s : parse.Input} {rows : U32 → Opt
     exact ⟨(show SameWalk dw { dw with terms_todo := v, names := v1 } from ⟨rfl, rfl, rfl⟩).trans hsame, hinv3⟩
   | Quot kind =>
     rw [hk] at h
-    try dsimp only at h
+    dsimp only at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
     obtain ⟨⟨v1, s1, n1, m1⟩, hr, h⟩ := bind_eq_ok h
     have hinv2 : SlowInv s.t rows P L R v.val v1.val n1 m1 := by
@@ -1189,11 +1185,10 @@ private theorem declaration_resolving_spec {s : parse.Input} {rows : U32 → Opt
       · cases Result.ok_injective h; exact ⟨⟨rfl, rfl, rfl⟩, hinv2⟩
     · cases Result.ok_injective h; exact ⟨⟨rfl, rfl, rfl⟩, hinv2⟩
   | Axiom | Opaque =>
-    all_goals
-      rw [hk] at h
-      try dsimp only at h
-      cases Result.ok_injective h
-      exact ⟨⟨rfl, rfl, rfl⟩, hinv1⟩
+    rw [hk] at h
+    dsimp only at h
+    cases Result.ok_injective h
+    exact ⟨⟨rfl, rfl, rfl⟩, hinv1⟩
 
 /-- With nothing missing, every collected name is accounted for. -/
 private theorem ResInv.done {L : List U32} {R : U32 → Prop} {needed : NameSet} {missing : Usize}
@@ -1432,12 +1427,11 @@ private theorem recursor_syntax_spec {dw out : inductive.dependencies.Dependency
     · obtain ⟨j, hj, hjr⟩ := List.getElem_of_mem hr'
       exact hall j r' (Nat.zero_le _) (by rw [List.getElem?_eq_getElem hj, hjr])
   | _ =>
-    all_goals
-      rw [hk] at h
-      cases Result.ok_injective h
-      refine ⟨fun y hy => by rw [vpush_val hv]; exact List.mem_append_left _ hy, fun r hr => ?_, rfl⟩
-      simp only [recRoots, hk, List.mem_cons, List.not_mem_nil, or_false] at hr
-      subst hr; rw [vpush_val hv]; simp
+    rw [hk] at h
+    cases Result.ok_injective h
+    refine ⟨fun y hy => by rw [vpush_val hv]; exact List.mem_append_left _ hy, fun r hr => ?_, rfl⟩
+    simp only [recRoots, hk, List.mem_cons, List.not_mem_nil, or_false] at hr
+    subst hr; rw [vpush_val hv]; simp
 
 private theorem loop0_spec (recs : Slice env.Decl) :
     ∀ dw i out, inductive.dependencies.check_loop0 recs dw i = Result.ok out →
