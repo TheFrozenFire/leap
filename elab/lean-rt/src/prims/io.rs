@@ -69,6 +69,18 @@ pub struct Io {
     /// excluded from the published output's dependencies.
     observed_until: Option<std::path::PathBuf>,
     observed_frozen: bool,
+    /// True while builtin static-relative `include_str` is resolving and reading its file relative to `ctx.fileName`.
+    source_relative_read: bool,
+}
+
+/// One file read observed during elaboration: the raw path Lean passed to `IO.FS.Handle.mk`, its cwd-anchored
+/// lexical absolute path, and whether it originated from builtin static-relative `include_str`.
+#[derive(Default, Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub struct ObservedRead {
+    pub raw: std::path::PathBuf,
+    pub abs: std::path::PathBuf,
+    #[serde(default)]
+    pub source_relative: bool,
 }
 
 /// What Lean code observed of the world outside the process, through the primitives that read it: each path made
@@ -77,6 +89,9 @@ pub struct Io {
 pub struct Observed {
     /// Files opened for reading (`IO.FS.Handle.mk`), whether they opened or not.
     pub read: std::collections::BTreeSet<std::path::PathBuf>,
+    /// Detailed read records preserving raw vs cwd-anchored paths and builtin `include_str` provenance.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub read_details: std::collections::BTreeSet<ObservedRead>,
     /// Directories listed (`System.FilePath.readDir`).
     pub listed: std::collections::BTreeSet<std::path::PathBuf>,
     /// Paths whose metadata was read following a final symbolic link (`System.FilePath.metadata`), or not
@@ -119,12 +134,19 @@ impl Io {
         self.observed = Some(Default::default());
         self.observed_until = until.map(|p| std::path::absolute(&p).unwrap_or(p));
         self.observed_frozen = false;
+        self.source_relative_read = false;
     }
     /// Finish recording and return the observations collected so far.
     pub fn take_observed(&mut self) -> Option<Observed> {
         self.observed_until = None;
         self.observed_frozen = false;
+        self.source_relative_read = false;
         self.observed.take()
+    }
+    /// Mark whether subsequent `IO.FS.Handle.mk` reads originate from builtin static-relative `include_str`,
+    /// returning the previous value.
+    pub fn set_source_relative_read(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.source_relative_read, on)
     }
     fn record(&mut self, f: impl FnOnce(&mut Observed)) {
         if !self.observed_frozen {
@@ -399,7 +421,13 @@ crate::prim! {
             _ => (libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND, c"a"),
         };
         if matches!(mode, 0 | 3) {
-            observe(rt, |o| { o.read.insert(absolute(path.str())); });
+            let raw = std::path::PathBuf::from(path.str());
+            let abs = absolute(path.str());
+            let source_relative = rt.io.source_relative_read;
+            observe(rt, |o| {
+                o.read.insert(abs.clone());
+                o.read_details.insert(ObservedRead { raw, abs, source_relative });
+            });
         }
         // Opening a regular file, or creating one, does not wait for another process (a FIFO's open does).
         let regular = std::fs::metadata(path.str()).map_or(true, |m| m.is_file());

@@ -2214,16 +2214,13 @@ fn run_leap_lean(workspace: &Path, workspace_explicit: bool, file: &str, cfg: Bu
         let ws = Workspace::new(ws_abs.clone());
         let mut announced_resolving = false;
         if file_in_ws.starts_with(&ws_abs) || file_canon.starts_with(&ws_abs) {
+            // Only hit the cached default plan on an exact lexical match; never fall back to canonical
+            // matching here, or a non-default library file symlinked to a default library's target would be hijacked.
             if let Some(mut plan) = ws.try_cached_plan(&[], cfg)
                 && let Some(target_name) = plan
                     .modules
                     .iter()
                     .find(|m| m.file == file_in_ws)
-                    .or_else(|| {
-                        plan.modules
-                            .iter()
-                            .find(|m| std::fs::canonicalize(&m.file).unwrap_or_else(|_| m.file.clone()) == file_canon)
-                    })
                     .map(|m| m.name.clone())
             {
                 restrict_plan_to_module(&mut plan, &target_name);
@@ -2233,30 +2230,9 @@ fn run_leap_lean(workspace: &Path, workspace_explicit: bool, file: &str, cfg: Bu
                 log_progress(cfg, "Using cached workspace plan.");
                 return if ws.build(&plan, std::slice::from_ref(&target_name), cfg, true) { 1 } else { 0 };
             }
-            // If `file_in_ws` traverses an individual file/subdir symlink inside `ws_abs`, Lake's `resolvePath?`
-            // target spec would follow the symlink outside `lib.srcDir`; try the module name first when unambiguous.
-            let rel_mod = file_in_ws
-                .strip_prefix(&ws_abs)
-                .ok()
-                .map(module_of)
-                .filter(|m| !m.is_empty());
-            if file_in_ws != file_canon
-                && let Some(mod_name) = rel_mod.as_ref()
-            {
-                match ws.try_plan_inner(std::slice::from_ref(mod_name), cfg, &mut announced_resolving) {
-                    Ok(plan) if plan.modules.iter().any(|m| m.file == file_in_ws) => {
-                        let modules = plan_modules(&plan);
-                        return if ws.build(&plan, &modules, cfg, true) { 1 } else { 0 };
-                    }
-                    Ok(_) | Err(PlanError::UnknownTarget) => {}
-                    Err(PlanError::Failed(output)) => {
-                        let formatted = format_resolver_output(&output);
-                        let _ = std::io::Write::write_all(&mut std::io::stderr(), formatted.as_bytes());
-                        return 1;
-                    }
-                }
-            }
-            let file_spec = file_canon.display().to_string();
+            // Resolve by the workspace-rebased lexical path so `LakeOptions` resolves default/non-default libraries,
+            // nontrivial `srcDir`, and individual symlinked `.lean` files to their own lexical module.
+            let file_spec = file_in_ws.display().to_string();
             match ws.try_plan_inner(std::slice::from_ref(&file_spec), cfg, &mut announced_resolving) {
                 Ok(plan) => {
                     let modules = plan_modules(&plan);
@@ -3141,9 +3117,17 @@ impl Workspace {
         }
         let inputs = inputs.finalize().to_hex().to_string();
         #[derive(serde::Serialize, serde::Deserialize)]
-        struct Memo { inputs: String, set: PathBuf, taken: i64, files: Vec<(PathBuf, crate::build::plan_cache::Stamp)> }
+        struct Memo {
+            inputs: String,
+            set: PathBuf,
+            taken: i64,
+            files: Vec<(PathBuf, crate::build::plan_cache::Stamp)>,
+            #[serde(default)]
+            missing: Vec<PathBuf>,
+        }
         let remembered = std::fs::read(&memo).ok().and_then(|bytes| serde_json::from_slice::<Memo>(&bytes).ok())
             .filter(|m| m.inputs == inputs && crate::build::deps::DependencySet::is_complete(&m.set))
+            .filter(|m| m.missing.iter().all(|f| matches!(std::fs::metadata(f), Err(e) if e.kind() == std::io::ErrorKind::NotFound)))
             .filter(|m| crate::build::par::map(&m.files.iter().collect::<Vec<_>>(), |(file, s)| {
                 s.settled(m.taken) && crate::build::plan_cache::stamp(file) == Some(*s)
             }).into_iter().all(|held| held));
@@ -3154,6 +3138,7 @@ impl Workspace {
         let entries = cached_entries(&cache, &base, &dependencies, &settings, &self.dir, leap_only)?;
         let files: Vec<PathBuf> = dependencies.iter().map(|m| m.file.clone())
             .chain(entries.iter().flat_map(|(_, _, e)| e.reads.iter().chain(&e.stock_files).cloned())).collect();
+        let missing: Vec<PathBuf> = entries.iter().flat_map(|(_, _, e)| e.missing_reads.iter().cloned()).collect();
         let stamps: Option<Vec<_>> = crate::build::par::map(&files, |f| crate::build::plan_cache::stamp(f)).into_iter().collect();
         // In canonical order (`artifact::canonical_order`), whatever order the plan took them in: a set of the same
         // modules is the same set, with the same cache entries (its snapshot and kernel image), in every workspace.
@@ -3173,7 +3158,7 @@ impl Workspace {
                 Some(crate::build::deps::Layers::over(&base)));
         }
         if let Some(stamps) = stamps {
-            let m = Memo { inputs, set: dir.clone(), taken, files: files.into_iter().zip(stamps).collect() };
+            let m = Memo { inputs, set: dir.clone(), taken, files: files.into_iter().zip(stamps).collect(), missing };
             let staging = memo.with_extension(format!("tmp{}", std::process::id()));
             std::fs::write(&staging, serde_json::to_vec(&m).expect("the memo as JSON")).expect("write the dependency set's memo");
             std::fs::rename(&staging, &memo).expect("write the dependency set's memo");
@@ -5275,14 +5260,19 @@ pub(crate) fn resolve_lsp_document_with_progress(
     // the whole workspace's, which the watchdog resolves meanwhile for the reference index (`lsp_workspace_modules`).
     let plan_file = ws.state.join("plan.json");
     let file_canon = file_path.canonicalize().unwrap_or_else(|_| file_path.clone());
+    let file_spec = file_in_ws.display().to_string();
     let targeted = rel_mod
         .as_ref()
         .and_then(|m| try_workspace_plan_with_progress(&ws, std::slice::from_ref(m), &plan_file, on_progress).ok())
-        .filter(|p| {
-            p.modules.iter().any(|m| m.file == file_in_ws)
-                || p.modules
-                    .iter()
-                    .any(|m| m.file.canonicalize().unwrap_or_else(|_| m.file.clone()) == file_canon)
+        .filter(|p| p.modules.iter().any(|m| m.file == file_in_ws))
+        .or_else(|| {
+            (file_in_ws.starts_with(&ws.dir) && file_in_ws.is_file())
+                .then(|| {
+                    try_workspace_plan_with_progress(&ws, std::slice::from_ref(&file_spec), &plan_file, on_progress)
+                        .ok()
+                        .filter(|p| p.modules.iter().any(|m| m.file == file_in_ws))
+                })
+                .flatten()
         });
     let plan = match targeted.map(Ok).unwrap_or_else(|| try_workspace_plan_with_progress(&ws, &[], &plan_file, on_progress)) {
         Ok(p) => p,
@@ -5310,9 +5300,13 @@ pub(crate) fn resolve_lsp_document_with_progress(
         .iter()
         .find(|m| m.file == file_in_ws)
         .or_else(|| {
-            plan.modules
-                .iter()
-                .find(|m| m.file.canonicalize().unwrap_or_else(|_| m.file.clone()) == file_canon)
+            (!file_in_ws.starts_with(&ws.dir))
+                .then(|| {
+                    plan.modules
+                        .iter()
+                        .find(|m| m.file.canonicalize().unwrap_or_else(|_| m.file.clone()) == file_canon)
+                })
+                .flatten()
         });
     let module_name = plan_mod
         .map(|m| m.name.clone())

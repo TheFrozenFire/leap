@@ -313,6 +313,7 @@ pub fn store_rows(entry: &Path, rows: &serde_json::Map<String, serde_json::Value
 /// Add what `more` observed to `o`: its observations, and the processes it started that `o` has not.
 pub fn merge(o: &mut Observed, more: Observed) {
     o.read.extend(more.read);
+    o.read_details.extend(more.read_details);
     o.listed.extend(more.listed);
     o.stat.extend(more.stat);
     o.lstat.extend(more.lstat);

@@ -11,6 +11,7 @@
 //! module without one is built whatever its imports' artifacts are.
 //! Artifacts and entries are written once, by rename, so concurrent builds need no lock.
 use crate::artifact::Hash;
+use lean_rt::prims::io::ObservedRead;
 use std::path::{Path, PathBuf};
 
 pub(crate) struct UserCache {
@@ -24,11 +25,13 @@ pub(crate) struct Entry {
     pub(crate) artifact: Hash,
     /// The module's messages, as its build wrote them (`M.messages`).
     pub(crate) messages: String,
-    /// The files its elaboration read, which the lookup found unchanged.
+    /// The existing files its elaboration read, which the lookup found unchanged.
     pub(crate) reads: Vec<PathBuf>,
+    /// The absent paths its elaboration probed (`ENOENT`), which the lookup found still absent.
+    pub(crate) missing_reads: Vec<PathBuf>,
     /// The stock `.trace`/`.olean*`/`.ir*` files a converted stand-in entry depends on (empty for source builds).
     pub(crate) stock_files: Vec<PathBuf>,
-    /// Whether the module's elaboration observed or embedded its source path (scoped per canonical source path).
+    /// Whether the module's elaboration observed or embedded its source path (scoped per source path).
     pub(crate) path_dependent: bool,
 }
 
@@ -85,7 +88,8 @@ impl UserCache {
     /// `.olean` conversion (`Origin::StandIn`) so unknown stock provenance never leaks across checkouts, distinct
     /// lexical symlinks, or rebuilt `.olean`s, while preserving same-checkout warm hits and `--no-olean` independence.
     pub(crate) fn lookup_in(&self, key: &Hash, source: &Path, workspace: &Path, leap_only: bool) -> Option<Entry> {
-        if let Some(entry) = self.lookup(key, source)
+        let canon_ws = canonical_path(workspace);
+        if let Some(entry) = self.lookup_with_workspace(key, source, Some(&canon_ws))
             && (!leap_only || leap_built(self, &entry))
         {
             return Some(entry);
@@ -93,7 +97,6 @@ impl UserCache {
         if leap_only {
             return None;
         }
-        let canon_ws = canonical_path(workspace);
         let norm_src = normalize_source(source);
         let real_src = canonical_path(&norm_src);
         let skey = stand_in_key(key, &canon_ws, &norm_src, &real_src);
@@ -115,7 +118,7 @@ impl UserCache {
             }
             stock_files.push(PathBuf::from(file));
         }
-        self.validate_entry(&entry, &path, &norm_src, Some((&norm_src, &real_src)), stock_files, true)
+        self.validate_entry(&entry, &path, &norm_src, Some(&canon_ws), Some((&norm_src, &real_src)), stock_files, true)
     }
 
     /// The entry of `key`, when the store has its artifact and the files the module read are unchanged: those its entry
@@ -123,16 +126,21 @@ impl UserCache {
     /// entry another machine's build made serves a checkout of the same package anywhere. When the module observed or
     /// embedded its source path, lookup redirects to the entry scoped to both `source`'s lexical path (matching Lake's
     /// `mod.leanFile`) and its canonical target (so symlink retargeting with identical bytes still invalidates).
+    #[cfg(test)]
     pub(crate) fn lookup(&self, key: &Hash, source: &Path) -> Option<Entry> {
+        self.lookup_with_workspace(key, source, None)
+    }
+
+    fn lookup_with_workspace(&self, key: &Hash, source: &Path, canon_ws: Option<&Path>) -> Option<Entry> {
         let (path, entry) = self.read_index(key)?;
         let norm_src = normalize_source(source);
         if entry.get("path_dependent").and_then(|v| v.as_bool()) == Some(true) {
             let real_src = canonical_path(&norm_src);
             let path_key = key_for_path(key, &norm_src, &real_src);
             let (scoped_path, scoped_entry) = self.read_index(&path_key)?;
-            return self.validate_entry(&scoped_entry, &scoped_path, &norm_src, Some((&norm_src, &real_src)), Vec::new(), true);
+            return self.validate_entry(&scoped_entry, &scoped_path, &norm_src, canon_ws, Some((&norm_src, &real_src)), Vec::new(), true);
         }
-        self.validate_entry(&entry, &path, &norm_src, None, Vec::new(), false)
+        self.validate_entry(&entry, &path, &norm_src, canon_ws, None, Vec::new(), false)
     }
 
     fn read_index(&self, key: &Hash) -> Option<(PathBuf, serde_json::Value)> {
@@ -146,11 +154,13 @@ impl UserCache {
         Some((path, entry))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn validate_entry(
         &self,
         entry: &serde_json::Value,
         path: &Path,
         source: &Path,
+        canon_ws: Option<&Path>,
         expected_source_path: Option<(&Path, &Path)>,
         stock_files: Vec<PathBuf>,
         path_dependent: bool,
@@ -173,17 +183,71 @@ impl UserCache {
         // An artifact the store no longer has (pruned) leaves the module to build.
         let stored = crate::artifact::path(&self.store, &artifact);
         if !stored.is_file() { return None; }
+        let dir = source.parent().expect("a source's directory");
         let mut reads = Vec::new();
+        let mut missing_reads = Vec::new();
         for read in entry["reads"].as_array().expect("an index entry's reads") {
-            let [file, hash] = [0, 1].map(|i| read[i].as_str().expect("a read file and its hash"));
-            let file = source.parent().expect("a source's directory").join(file);
-            if std::fs::read(&file).map_or(true, |bytes| blake3::hash(&bytes).to_hex().as_str() != hash) { return None; }
-            reads.push(file);
+            let (file, expected_hash) = if let Some(obj) = read.as_object() {
+                let kind = obj.get("kind").and_then(|v| v.as_str())?;
+                let raw_path = obj.get("path").and_then(|v| v.as_str())?;
+                let hash = match obj.get("hash") {
+                    Some(serde_json::Value::String(s)) => Some(s.as_str()),
+                    Some(serde_json::Value::Null) => None,
+                    _ => return None,
+                };
+                let resolved = match kind {
+                    "cwd" => canon_ws?.join(raw_path),
+                    "source" => dir.join(raw_path),
+                    "parent_rel" => {
+                        let rel = Path::new(raw_path);
+                        let up = leading_parents(rel);
+                        if !no_symlink_ancestors(dir, up) {
+                            return None;
+                        }
+                        dir.join(rel)
+                    }
+                    "abs" => {
+                        // Direct absolute reads are only valid in source-scoped entries, never portable ones.
+                        if expected_source_path.is_none() {
+                            return None;
+                        }
+                        PathBuf::from(raw_path)
+                    }
+                    _ => return None,
+                };
+                (resolved, hash)
+            } else if let Some(arr) = read.as_array() {
+                // Legacy `[rel, hash]` format: treat conservatively as `parent_rel` guarded against symlink traversal.
+                let (Some(rel_str), Some(hash)) = (arr.first().and_then(|v| v.as_str()), arr.get(1).and_then(|v| v.as_str())) else {
+                    return None;
+                };
+                let rel = Path::new(rel_str);
+                let up = leading_parents(rel);
+                if up > 0 && !no_symlink_ancestors(dir, up) {
+                    return None;
+                }
+                (dir.join(rel), Some(hash))
+            } else {
+                return None;
+            };
+            match expected_hash {
+                Some(hash) => {
+                    if std::fs::read(&file).map_or(true, |bytes| blake3::hash(&bytes).to_hex().as_str() != hash) {
+                        return None;
+                    }
+                    reads.push(file);
+                }
+                None => match std::fs::metadata(&file) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => missing_reads.push(file),
+                    _ => return None,
+                },
+            }
         }
         Some(Entry {
             artifact,
             messages: entry["messages"].as_str().expect("an index entry's messages").to_owned(),
             reads,
+            missing_reads,
             stock_files,
             path_dependent,
         })
@@ -195,10 +259,10 @@ impl UserCache {
     }
 
     /// Record the artifact `artifact` of the build's store `build` as `key`'s, a key of module key `module`, with the
-    /// module's messages `messages` and the files `reads` its elaboration read, each relative to the directory of the
-    /// module's source `source`. When `path_dependent` is true, the entry is stored under a key scoped to both the
-    /// lexical source path and its canonical target, with a redirect marker at `key` so distinct checkouts and distinct
-    /// lexical symlinks never cross-contaminate or thrash each other.
+    /// module's messages `messages` and the files `reads` its elaboration read. Fails closed (returns `false` without
+    /// writing an index entry) if any observed read cannot be hashed or classified safely (never drops a read). When
+    /// `path_dependent` is true (or an arbitrary absolute read requires source scoping), the entry is stored under a
+    /// key scoped to both the lexical source path and its canonical target, with a redirect marker at `key`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn record(
         &self,
@@ -206,36 +270,73 @@ impl UserCache {
         key: &Hash,
         artifact: &Hash,
         messages: &str,
-        reads: &[PathBuf],
+        reads: &[ObservedRead],
         source: &Path,
+        workspace: &Path,
         build: &Path,
         path_dependent: bool,
-    ) {
-        link(&crate::artifact::path(build, artifact), &crate::artifact::path(&self.store, artifact));
+    ) -> bool {
         let norm_src = normalize_source(source);
         let dir = norm_src.parent().expect("a source's directory");
-        let reads: Vec<[String; 2]> = reads.iter().filter_map(|file| {
-            let abs = normalize_source(file);
-            let bytes = std::fs::read(&abs).ok()?;
-            Some([relative(dir, &abs).display().to_string(), blake3::hash(&bytes).to_hex().to_string()])
-        }).collect();
-        if path_dependent {
+        let canon_ws = canonical_path(workspace);
+        let mut effective_path_dependent = path_dependent;
+        let mut recorded_reads: Vec<serde_json::Value> = Vec::with_capacity(reads.len());
+        for read in reads {
+            let (kind, stored_path, check_path) = if !read.raw.is_absolute() {
+                let target = canon_ws.join(&read.raw);
+                ("cwd", read.raw.clone(), target)
+            } else if read.source_relative {
+                let clean_raw = normalize_source(&read.raw);
+                if let Ok(rel) = clean_raw.strip_prefix(dir) {
+                    ("source", rel.to_path_buf(), clean_raw)
+                } else {
+                    let abs = normalize_source(&read.abs);
+                    let rel = relative(dir, &abs);
+                    let up = leading_parents(&rel);
+                    if up == 0 || no_symlink_ancestors(dir, up) {
+                        ("parent_rel", rel, abs)
+                    } else {
+                        effective_path_dependent = true;
+                        ("abs", abs.clone(), abs)
+                    }
+                }
+            } else {
+                // Arbitrary absolute open (not builtin static-relative `include_str`): scope to this source/target
+                // so a literal absolute path or symlinked-dir traversal can never cross-hit or resolve to a decoy.
+                let abs = normalize_source(&read.abs);
+                effective_path_dependent = true;
+                ("abs", abs.clone(), abs)
+            };
+            let hash: Option<String> = match std::fs::read(&check_path) {
+                Ok(bytes) => Some(blake3::hash(&bytes).to_hex().to_string()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(_) => return false,
+            };
+            recorded_reads.push(serde_json::json!({
+                "kind": kind,
+                "path": stored_path.to_string_lossy(),
+                "hash": hash,
+            }));
+        }
+        link(&crate::artifact::path(build, artifact), &crate::artifact::path(&self.store, artifact));
+        if effective_path_dependent {
             let real_src = canonical_path(&norm_src);
             let path_key = key_for_path(key, &norm_src, &real_src);
             let scoped = serde_json::json!({
                 "artifact": crate::artifact::hex(artifact),
                 "messages": messages,
-                "reads": reads,
+                "reads": recorded_reads,
                 "source_path": norm_src.to_string_lossy(),
                 "real_source_path": real_src.to_string_lossy(),
             });
             self.write_index(&path_key, &scoped);
             self.write_index(key, &serde_json::json!({"path_dependent": true}));
         } else {
-            let entry = serde_json::json!({"artifact": crate::artifact::hex(artifact), "messages": messages, "reads": reads});
+            let entry = serde_json::json!({"artifact": crate::artifact::hex(artifact), "messages": messages, "reads": recorded_reads});
             self.write_index(key, &entry);
         }
         self.touch_module_mark(module);
+        true
     }
 
     /// Record a converted stock `.olean` (`Origin::StandIn`) under a workspace- and source-scoped key bound to the
@@ -302,6 +403,24 @@ impl UserCache {
         std::fs::write(&staging, entry.to_string()).unwrap_or_else(|e| panic!("{}: {e}", staging.display()));
         std::fs::rename(&staging, &path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     }
+}
+
+fn leading_parents(path: &Path) -> usize {
+    path.components().take_while(|c| matches!(c, std::path::Component::ParentDir)).count()
+}
+
+/// Whether none of the `up` directory levels popped by `..` starting at `dir` is a symlink.
+fn no_symlink_ancestors(dir: &Path, up: usize) -> bool {
+    let mut cur = dir;
+    for _ in 0..up {
+        match std::fs::symlink_metadata(cur) {
+            Ok(meta) if !meta.file_type().is_symlink() => {}
+            _ => return false,
+        }
+        let Some(parent) = cur.parent() else { return false };
+        cur = parent;
+    }
+    true
 }
 
 /// Normalize `source` to a clean lexical absolute path (removing `.` components) without resolving symlinks.
@@ -390,7 +509,19 @@ fn link(from: &Path, to: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::UserCache;
+    use super::{ObservedRead, UserCache};
+
+    fn src_read(path: std::path::PathBuf) -> ObservedRead {
+        ObservedRead { raw: path.clone(), abs: path, source_relative: true }
+    }
+
+    fn cwd_read(ws: &std::path::Path, rel: &str) -> ObservedRead {
+        ObservedRead { raw: std::path::PathBuf::from(rel), abs: ws.join(rel), source_relative: false }
+    }
+
+    fn abs_read(path: std::path::PathBuf) -> ObservedRead {
+        ObservedRead { raw: path.clone(), abs: path, source_relative: false }
+    }
 
     /// A module another binary built is not this binary's: its entry is under the other build's key.
     #[test]
@@ -407,7 +538,7 @@ mod tests {
         let (base, imports) = ([1; 32], [[2; 32]]);
         let other_module = UserCache::module_key_of("another build", &base, "M", b"def x := 1", "[]");
         let other = UserCache::key(&other_module, &imports);
-        cache.record(&other_module, &other, &artifact, "", &[], &root.join("M.lean"), &build, false);
+        assert!(cache.record(&other_module, &other, &artifact, "", &[], &root.join("M.lean"), &root, &build, false));
         assert!(cache.lookup(&other, &root.join("M.lean")).is_some());
         assert!(cache.has_module(&other_module));
         let own_module = UserCache::module_key(&base, "M", b"def x := 1", "[]");
@@ -435,7 +566,7 @@ mod tests {
         std::fs::write(&file, b"an artifact").unwrap();
         for side in ["a", "b"] { std::fs::write(root.join(side).join("pkg/js/widget.js"), "widget").unwrap(); }
         let key = [3; 32];
-        cache.record(&[4; 32], &key, &artifact, "", &[root.join("a/pkg/js/widget.js")], &root.join("a/pkg/Src/M.lean"), &build, false);
+        assert!(cache.record(&[4; 32], &key, &artifact, "", &[src_read(root.join("a/pkg/js/widget.js"))], &root.join("a/pkg/Src/M.lean"), &root.join("a"), &build, false));
         let entry = cache.lookup(&key, &root.join("b/pkg/Src/M.lean")).expect("the entry from the other checkout");
         assert!(!entry.path_dependent);
         assert_eq!(entry.reads, [root.join("b/pkg/Src/../js/widget.js")]);
@@ -475,7 +606,7 @@ mod tests {
 
         let key = [10; 32];
         let mod_key = [11; 32];
-        cache.record(&mod_key, &key, &art_a, "1:0: warning: from-a\n", &[], &src_a, &build, true);
+        assert!(cache.record(&mod_key, &key, &art_a, "1:0: warning: from-a\n", &[], &src_a, &root.join("checkout-a"), &build, true));
 
         // Hits in A (including clean lexical aliases like `Src/./M.lean`), misses at a distinct symlink path or checkout B.
         let hit_a = cache.lookup(&key, &src_a).expect("hit in checkout A");
@@ -491,7 +622,7 @@ mod tests {
         assert!(cache.lookup(&key, &src_b).is_none(), "must miss in checkout B");
 
         // Recording B caches B without clobbering A.
-        cache.record(&mod_key, &key, &art_b, "1:0: warning: from-b\n", &[], &src_b, &build, true);
+        assert!(cache.record(&mod_key, &key, &art_b, "1:0: warning: from-b\n", &[], &src_b, &root.join("checkout-b"), &build, true));
         let hit_b = cache.lookup(&key, &src_b).expect("hit in checkout B");
         assert!(hit_b.path_dependent);
         assert_eq!(hit_b.artifact, art_b);
@@ -502,7 +633,7 @@ mod tests {
 
         // Path-independent entry stays portable across checkouts A and B.
         let pure_key = [12; 32];
-        cache.record(&[13; 32], &pure_key, &art_pure, "1:0: warning: unused\n", &[], &src_a, &build, false);
+        assert!(cache.record(&[13; 32], &pure_key, &art_pure, "1:0: warning: unused\n", &[], &src_a, &root.join("checkout-a"), &build, false));
         let pure_b = cache.lookup(&pure_key, &src_b).expect("portable hit in checkout B");
         assert!(!pure_b.path_dependent);
         assert_eq!(pure_b.artifact, art_pure);
@@ -596,7 +727,7 @@ mod tests {
         assert_eq!(cache.lookup_in(&key, &sym_b, &ws_b, false).unwrap().artifact, standin_b);
 
         // A verified portable source build (`Origin::Built`) is shared across A and B for both modes.
-        cache.record(&mod_key, &key, &built_portable, "", &[], &sym_a, &build, false);
+        assert!(cache.record(&mod_key, &key, &built_portable, "", &[], &sym_a, &ws_a, &build, false));
         assert_eq!(cache.lookup_in(&key, &sym_b, &ws_b, true).unwrap().artifact, built_portable);
         assert_eq!(cache.lookup_in(&key, &sym_b, &ws_b, false).unwrap().artifact, built_portable);
 
@@ -657,10 +788,10 @@ mod tests {
 
         // 1. Path-dependent source builds at distinct lexical symlinks sharing `shared/M.lean` must isolate without thrashing.
         let (mod_key, pd_key) = ([30; 32], [31; 32]);
-        cache.record(&mod_key, &pd_key, &art1, "ws1\n", &[], &sym1, &build, true);
+        assert!(cache.record(&mod_key, &pd_key, &art1, "ws1\n", &[], &sym1, &ws1, &build, true));
         assert_eq!(cache.lookup(&pd_key, &sym1).expect("warm hit in ws1").artifact, art1);
         assert!(cache.lookup(&pd_key, &sym2).is_none(), "distinct lexical symlink must miss");
-        cache.record(&mod_key, &pd_key, &art2, "ws2\n", &[], &sym2, &build, true);
+        assert!(cache.record(&mod_key, &pd_key, &art2, "ws2\n", &[], &sym2, &ws2, &build, true));
         assert_eq!(cache.lookup(&pd_key, &sym2).expect("warm hit in ws2").artifact, art2);
         assert_eq!(cache.lookup(&pd_key, &sym1).expect("ws1 still hits without thrash").artifact, art1);
 
@@ -668,7 +799,7 @@ mod tests {
         // hits when adjacent data matches (ws3), misses when adjacent data differs (ws2), and misses when symlinked
         // `data.txt` is retargeted while `d1.txt` stays on disk.
         let incl_key = [32; 32];
-        cache.record(&[33; 32], &incl_key, &art_incl, "", &[ws1.join("Pkg/data.txt")], &sym1, &build, false);
+        assert!(cache.record(&[33; 32], &incl_key, &art_incl, "", &[src_read(ws1.join("Pkg/data.txt"))], &sym1, &ws1, &build, false));
         let hit_ws3 = cache.lookup(&incl_key, &sym3).expect("portable hit in ws3 with equal adjacent data");
         assert!(!hit_ws3.path_dependent);
         assert_eq!(hit_ws3.reads, vec![ws3.join("Pkg/data.txt")]);
@@ -692,7 +823,7 @@ mod tests {
         std::fs::write(&olean, b"stock-olean").unwrap();
         let olean_hash = *blake3::hash(b"stock-olean").as_bytes();
         let (ret_key, ret_si_key) = ([34; 32], [35; 32]);
-        cache.record(&[36; 32], &ret_key, &art1, "", &[], &ret_src, &build, true);
+        assert!(cache.record(&[36; 32], &ret_key, &art1, "", &[], &ret_src, &ws1, &build, true));
         assert!(cache.record_stand_in(&[37; 32], &ret_si_key, &art_standin, "", &ret_src, &ws1, &[(olean, olean_hash)], &build));
         assert!(cache.lookup(&ret_key, &ret_src).is_some());
         assert!(cache.lookup_in(&ret_si_key, &ret_src, &ws1, false).is_some());
@@ -718,6 +849,129 @@ mod tests {
             "source_path": sym1.to_string_lossy(),
         }));
         assert!(cache.lookup(&bad_key, &sym1).is_none(), "scoped field in portable slot must be rejected");
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Symlinked package directories (`ws/Pkg -> external/Pkg`) reading workspace-relative files, portable
+    /// `parent_rel` reuse into symlinked directories, literal absolute decoys, missing-file probes (`ENOENT`),
+    /// and fail-closed unreadable reads (never dropping reads).
+    #[test]
+    fn symlink_dir_cwd_parent_rel_decoy_and_missing_reads() {
+        use crate::artifact::{Header, Origin, Section};
+        let root = std::env::temp_dir().join(format!("leap-user-cache-symdir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules") };
+        let build = root.join("build");
+        let (ws_sym, external, ws_real, ws_decoy) = (
+            root.join("ws-sym"),
+            root.join("external"),
+            root.join("ws-real"),
+            root.join("ws-decoy"),
+        );
+        for dir in [
+            &cache.store,
+            &cache.index,
+            &cache.modules,
+            &build,
+            &ws_sym,
+            &external.join("Pkg"),
+            &ws_real.join("Pkg"),
+            &ws_decoy.join("Pkg"),
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(external.join("Pkg/M.lean"), "def m := 1\n").unwrap();
+        std::fs::write(ws_real.join("Pkg/M.lean"), "def m := 1\n").unwrap();
+        std::fs::write(ws_decoy.join("Pkg/M.lean"), "def m := 1\n").unwrap();
+        std::os::unix::fs::symlink(external.join("Pkg"), ws_sym.join("Pkg")).unwrap();
+
+        let mk_art = |body: &[u8]| {
+            let hdr = Header { module: "Pkg.M".into(), origin: Origin::Built, base: [1; 32], direct: Vec::new() };
+            crate::artifact::store(&build, &hdr, &[], &[(Section::Constants, body)]).unwrap()
+        };
+        let art = mk_art(b"art-body");
+
+        // 1. `ws_sym/Pkg -> external/Pkg`: workspace-relative `data.txt` starts "A" in both `ws_sym/data.txt` and
+        // `external/data.txt`. Changing ONLY `ws_sym/data.txt` to "B" MUST invalidate (never resolve `../data.txt`
+        // to `external/data.txt`), and `Entry.reads` must expose `ws_sym/data.txt`.
+        std::fs::write(ws_sym.join("data.txt"), "A").unwrap();
+        std::fs::write(external.join("data.txt"), "A").unwrap();
+        std::fs::write(ws_real.join("data.txt"), "A").unwrap();
+        let cwd_key = [40; 32];
+        let src_sym = ws_sym.join("Pkg/M.lean");
+        let src_real = ws_real.join("Pkg/M.lean");
+        assert!(cache.record(&[41; 32], &cwd_key, &art, "", &[cwd_read(&ws_sym, "data.txt")], &src_sym, &ws_sym, &build, false));
+        let hit = cache.lookup_in(&cwd_key, &src_sym, &ws_sym, false).expect("warm hit with A");
+        assert_eq!(hit.reads, vec![ws_sym.join("data.txt")]);
+        // Portable reuse into real workspace with matching `ws_real/data.txt = "A"` hits and stamps `ws_real/data.txt`.
+        let hit_real = cache.lookup_in(&cwd_key, &src_real, &ws_real, false).expect("portable cwd hit in real ws");
+        assert_eq!(hit_real.reads, vec![ws_real.join("data.txt")]);
+        // Change ONLY `ws_sym/data.txt` to "B" while `external/data.txt` stays "A": MUST MISS.
+        std::fs::write(ws_sym.join("data.txt"), "B").unwrap();
+        assert!(
+            cache.lookup_in(&cwd_key, &src_sym, &ws_sym, false).is_none(),
+            "changing ws_sym/data.txt must invalidate even when external/data.txt still holds A",
+        );
+
+        // 2. Portable `parent_rel` recorded in a real directory (`ws_real/Pkg`) must conservatively MISS when reused
+        // through a symlinked directory (`ws_sym/Pkg -> external/Pkg`), while still hitting in real directories.
+        let prel_key = [42; 32];
+        assert!(cache.record(
+            &[43; 32],
+            &prel_key,
+            &art,
+            "",
+            &[src_read(ws_real.join("data.txt"))],
+            &src_real,
+            &ws_real,
+            &build,
+            false,
+        ));
+        assert!(cache.lookup_in(&prel_key, &src_real, &ws_real, false).is_some());
+        assert!(
+            cache.lookup_in(&prel_key, &src_sym, &ws_sym, false).is_none(),
+            "parent_rel crossing symlinked dir in ws_sym must conservatively miss",
+        );
+
+        // 3. Arbitrary absolute read under `source.parent()` (hardcoded literal `/ws_real/Pkg/lit.txt`, not builtin
+        // `include_str`) must NOT portably hit in `ws_decoy` even if a matching decoy `/ws_decoy/Pkg/lit.txt` exists.
+        std::fs::write(ws_real.join("Pkg/lit.txt"), "same").unwrap();
+        std::fs::write(ws_decoy.join("Pkg/lit.txt"), "same").unwrap();
+        let lit_key = [44; 32];
+        assert!(cache.record(
+            &[45; 32],
+            &lit_key,
+            &art,
+            "",
+            &[abs_read(ws_real.join("Pkg/lit.txt"))],
+            &src_real,
+            &ws_real,
+            &build,
+            false,
+        ));
+        let lit_hit = cache.lookup_in(&lit_key, &src_real, &ws_real, false).expect("warm hit in origin ws");
+        assert!(lit_hit.path_dependent);
+        assert!(
+            cache.lookup_in(&lit_key, &ws_decoy.join("Pkg/M.lean"), &ws_decoy, false).is_none(),
+            "literal absolute read must not hit decoy in another checkout",
+        );
+
+        // 4. `ENOENT` probe is recorded (never dropped) and invalidates when the absent file is created.
+        let miss_key = [46; 32];
+        assert!(cache.record(&[47; 32], &miss_key, &art, "", &[cwd_read(&ws_real, "opt.txt")], &src_real, &ws_real, &build, false));
+        let hit_missing = cache.lookup_in(&miss_key, &src_real, &ws_real, false).expect("hit while opt.txt absent");
+        assert_eq!(hit_missing.missing_reads, vec![ws_real.join("opt.txt")]);
+        std::fs::write(ws_real.join("opt.txt"), "now-present").unwrap();
+        assert!(cache.lookup_in(&miss_key, &src_real, &ws_real, false).is_none(), "creating absent file must invalidate");
+
+        // 5. Unreadable read (e.g. directory -> EISDIR) fails closed (`record` returns false, never drops the read).
+        let bad_read_key = [48; 32];
+        assert!(
+            !cache.record(&[49; 32], &bad_read_key, &art, "", &[cwd_read(&ws_real, "Pkg")], &src_real, &ws_real, &build, false),
+            "unreadable read must fail closed instead of being dropped",
+        );
+        assert!(cache.lookup_in(&bad_read_key, &src_real, &ws_real, false).is_none());
 
         std::fs::remove_dir_all(&root).unwrap();
     }
