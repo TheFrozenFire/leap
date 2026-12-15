@@ -483,7 +483,7 @@ private theorem view_declaration_name_frames {input output : parse.Input} {reque
                   · exact nomatch Result.ok_injective candidateAt
                   · obtain ⟨_, addedMinted, candidateAt⟩ := bind_eq_ok candidateAt
                     obtain ⟨_, addedLocal, candidateAt⟩ := bind_eq_ok candidateAt
-                    try simp only [lift, bind_ok] at candidateAt
+                    simp only [lift, bind_ok] at candidateAt
                     obtain ⟨_, _, candidateAt⟩ := bind_eq_ok candidateAt
                     obtain ⟨self3, href, candidateAt⟩ := bind_eq_ok candidateAt
                     obtain ⟨hrec, -⟩ := refresh_context_progress href
