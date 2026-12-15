@@ -2972,7 +2972,7 @@ theorem canonWalk_partialRepl_bwd {P : List OpenBinderT} {lsB : List ULevel} {re
   induction hw generalizing s with
   | done => exact ⟨List.nil, s, .done, .nil, hpr⟩
   | expose hstep _ ih =>
-    obtain ⟨s₁, hstepS, hpr₁⟩ := PartialRepl.step_expose_bwd hnd hregClosed hregFormer hpr hstep
+    obtain ⟨s₁, hstepS, hpr₁⟩ := PartialRepl.step_expose_bwd hregClosed hpr hstep
     obtain ⟨bs_s, z_s, hw_s, hbs, hz⟩ := ih hpr₁
     exact ⟨bs_s, z_s, .expose hstepS hw_s, hbs, hz⟩
   | @peel A A' B i bs z hu _ ih =>
