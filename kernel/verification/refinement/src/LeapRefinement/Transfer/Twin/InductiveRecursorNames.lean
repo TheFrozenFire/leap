@@ -179,18 +179,122 @@ theorem
   obtain ⟨args, mid, hr, h⟩ := body_bind_ok h
   have hr' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
       alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord c.1.names i = ok args :=
-    arena_index_transfer .ArcStr hw hq hr
+    Leap.Host.Accessors.arena_index_transfer .ArcStr hw hq hr
   rw [hr']
   rw [bind_ok]
-  obtain ⟨a1, h1, h⟩ := body_bind_lift_ok h
-  rw [h1]
-  rw [bind_ok]
-  obtain ⟨a2, h2, h⟩ := body_bind_lift_ok h
-  rw [h2]
-  rw [bind_ok]
-  obtain ⟨s, h3, h⟩ := body_bind_lift_ok h
-  rw [h3]
-  rw [bind_ok]
   exact (body_lift_ok h).1
+
+/-- `Iterator::any` over the `fresh_universe` predicate closure on a legal cursor: the predicate reads the captured
+environment's names arena, and every step preserves the captured environment, so the same flat backing carries
+through the loop. -/
+theorem StdModel.any.i2652679222_src {self : core.slice.iter.Iter U32}
+    {p : inductive.fresh_universe.closure} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Bool × core.slice.iter.Iter U32}
+    (hw : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord p.1.names.base)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.StdModel.any.i2652679222.LeapRefinement.Host.Twin.Bodies.L002_1 self p).eval
+      (Leap.Host.Twin.Body.StdModel.any.i2652679222.LeapRefinement.Host.Twin.Bodies.L002_1 self p).entry q =
+        ok (r, rest)) :
+    core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any
+      inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool self p = ok r := by
+  rw [Leap.Host.Twin.Body.StdModel.any.i2652679222.LeapRefinement.Host.Twin.Bodies.L002_1.eq_body] at h
+  have hmain : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord p.1.names.base →
+      AllReplies (LegalReply pureClosures own) q →
+      StdModel.any (core.iter.traits.iterator.IteratorSliceIter U32)
+        inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool self p = ok r := by
+    refine Body.mutual_spec
+      (spec := fun (_ : Unit) (x : core.slice.iter.Iter U32 × inductive.fresh_universe.closure)
+        (q' : Cursor pureSignature) (r' : Bool × core.slice.iter.Iter U32) _ =>
+        FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord x.2.1.names.base →
+        AllReplies (LegalReply pureClosures own) q' →
+        StdModel.any (core.iter.traits.iterator.IteratorSliceIter U32)
+          inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool x.1 x.2 = ok r')
+      _ ?_ () (self, p) q r rest h
+    intro _ ⟨it', p'⟩ callCore hcall q' r' mid' hrun hw' hq'
+    dsimp only at hrun hw' ⊢
+    obtain ⟨⟨item, self_it⟩, ha, hrun⟩ := bind_lift_ok hrun
+    unfold StdModel.any
+    have ha' : (core.iter.traits.iterator.IteratorSliceIter U32).next it' = ok (item, self_it) := ha
+    rw [ha', bind_ok]
+    dsimp only at hrun ⊢
+    cases item with
+    | none =>
+      exact (MBody.evalWith_lift_ok hrun).1
+    | some val =>
+      obtain ⟨a1, mid1, hcm, hrun⟩ := bind_body_ok hrun
+      obtain ⟨u1, hu1⟩ := body_prefix _ _ hcm
+      have hq1 := allReplies_suffix (hu1 ▸ hq')
+      have hcm' : inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut p' val = ok a1 :=
+        inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut_src hw' hq' hcm
+      have ha12 : a1.2 = p' := by
+        unfold inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut at hcm'
+        obtain ⟨_, _, hcm'⟩ := bind_eq_ok hcm'
+        obtain ⟨_, _, hcm'⟩ := bind_eq_ok hcm'
+        obtain ⟨_, _, hcm'⟩ := bind_eq_ok hcm'
+        obtain ⟨_, _, hcm'⟩ := bind_eq_ok hcm'
+        obtain ⟨_, _, hcm'⟩ := bind_eq_ok hcm'
+        cases Result.ok_injective hcm'
+        rfl
+      change (inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut p' val >>=
+        fun (keep, p1) => if keep = true then ok (true, self_it)
+          else StdModel.any (core.iter.traits.iterator.IteratorSliceIter U32)
+            inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool self_it p1) = ok r'
+      rw [hcm', Aeneas.Std.bind_tc_ok]
+      dsimp only
+      by_cases hb : a1.1 = true
+      · replace hrun := (evalWith_dite_pos hb).symm.trans hrun
+        simp only [hb, ↓reduceIte]
+        exact (MBody.evalWith_lift_ok hrun).1
+      · replace hrun := (evalWith_dite_neg hb).symm.trans hrun
+        simp only [hb, Bool.false_eq_true, ↓reduceIte]
+        exact hcall () (self_it, a1.2) mid1 r' mid' (MBody.evalWith_call_ok hrun) (ha12 ▸ hw') hq1
+  exact hmain hw hq
+
+/-- A returning pure run of `inductive::fresh_universe_loop` on a cursor of legal replies gives the source
+equation. The loop iterates the predicate over the slice and, while it holds, extends the name with the decimal
+index and recurses in tail position; the captured environment is unchanged throughout. -/
+theorem inductive.fresh_universe_loop_src {ps : Slice U32} {env1 : env.Environment}
+    {s : String} {idx : U64} {own : Option InputId} {q rest : Cursor pureSignature} {r : String}
+    (hw : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord env1.names.base)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.fresh_universe_loop ps env1 s idx).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.fresh_universe_loop ps env1 s idx).entry q =
+        ok (r, rest)) :
+    inductive.fresh_universe_loop ps env1 s idx = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.fresh_universe_loop.eq_body] at h
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (p : Slice U32 × env.Environment × String × U64)
+      (q : Cursor pureSignature) (w : String) (_ : Cursor pureSignature) =>
+        FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord p.2.1.names.base →
+        AllReplies (LegalReply pureClosures own) q →
+        inductive.fresh_universe_loop p.1 p.2.1 p.2.2.1 p.2.2.2 = ok w)
+    _ ?_ () (ps, env1, s, idx) q r rest h hw hq
+  intro _ ⟨ps', env', s', idx'⟩ cc ih q' w' mid' hrun hw' hq'
+  dsimp only at hrun hw' ⊢
+  rw [inductive.fresh_universe_loop]
+  obtain ⟨i', h1, hrun⟩ := bind_lift_ok hrun
+  rw [h1, bind_ok]
+  obtain ⟨a, mid1, hany, hrun⟩ := bind_body_ok hrun
+  have hany' : core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any
+      inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool i' (env', s') = ok a :=
+    StdModel.any.i2652679222_src hw' hq' hany
+  obtain ⟨u1, hu1⟩ := body_prefix _ _ hany
+  have hq1 := allReplies_suffix (hu1 ▸ hq')
+  rw [hany', bind_ok]
+  obtain ⟨b0, it1⟩ := a
+  dsimp only at hrun ⊢
+  by_cases hb : b0 = true
+  · replace hrun := (evalWith_dite_pos hb).symm.trans hrun
+    simp only [hb]
+    obtain ⟨s1, h2, hrun⟩ := bind_lift_ok hrun
+    rw [h2, bind_ok]
+    obtain ⟨s2, h3, hrun⟩ := bind_lift_ok hrun
+    rw [h3, bind_ok]
+    obtain ⟨idx1, h4, hrun⟩ := bind_lift_ok hrun
+    rw [h4, bind_ok]
+    exact ih () (ps', env', s2, idx1) mid1 w' mid' (MBody.evalWith_call_ok hrun) hw' hq1
+  · replace hrun := (evalWith_dite_neg hb).symm.trans hrun
+    simp only [hb]
+    exact (MBody.evalWith_lift_ok hrun).1
 
 end Leap.Host.Transfer
