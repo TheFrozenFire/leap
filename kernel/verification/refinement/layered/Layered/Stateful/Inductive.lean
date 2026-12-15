@@ -1318,10 +1318,9 @@ theorem save_decls_reply_spec {s : parse.Input} {g : RepGhost} {reply : DeclMapR
         have one : (1#usize).val = 1 := rfl
         rw [hundo, zero, one]
         scalar_tac)
-    have lookups (n : U32) : lookupDeclInMap begun n = lookupDeclInMap s.env.decls n := by
-      obtain ⟨overlayEq, flat, -⟩ := map_begin_spec _ _ _ hbegin
-      exact map_get_snap _ _ _ _ _ _ (B := core.borrow.Borrow.Blanket U32) (fun _ => rfl) lawfulEq_u32
-        overlayEq flat n
+    have lookups (n : U32) : lookupDeclInMap begun n = lookupDeclInMap s.env.decls n :=
+      map_get_snap _ _ _ _ _ _ (B := core.borrow.Borrow.Blanket U32) (fun _ => rfl) lawfulEq_u32
+        (congrArg Prod.fst snapEq) flatEq n
     refine ⟨⟨rfl, undo, hhold⟩, ?_, rowsOf lookups rfl, rfl, rfl, rfl, rfl, rfl⟩
     exact ⟨journal, fun e member => (jDeclsFlat e member).trans flatEq.symm, flatEq.symm, jMap, jMapFlat,
       jIntern, jInternFlat, pairwise_snoc_replace jPrefixes rfl rfl⟩
