@@ -814,6 +814,7 @@ impl LspBase {
         crate::instr::after_fork();
         lean_rt::obj::after_fork();
         crate::elab::allocator_after_fork();
+        crate::env::after_fork();
         lean_meta::note_inherited_images();
         let cx = &mut self.cx;
         cx.e.m.info.layer_for_lane();
