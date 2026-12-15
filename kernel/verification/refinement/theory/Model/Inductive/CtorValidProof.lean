@@ -9,7 +9,7 @@ meta import Model.ProofParts
 # Container constructor validity proofs (`Model.Inductive.CtorValidProof`, N4 and N5′)
 
 Completes `ctor-valid.md` §§2–4 on top of `Model.Inductive.CtorValid`:
-- §2: `aux_ord_spec_setup`, joint induction `ordCtx_ren_wf` / `aux_ordNonChild_defAux`,
+- §2: `aux_ord_walk_setup`, joint induction `ordCtx_ren_wf` / `aux_ordNonChild_defAux`,
   `aux_ordNonChild`, `aux_ordChild`, `aux_targetNoHere`.
 - §3: `aux_recField_valid`, `auxRecTargetIdx`, `auxRecTargetMatch`.
 - §4: `nestedCtorValid`, `cert_child_exit`, `cert_rec_exit`, `cert_rec_key_sibling`,
@@ -373,8 +373,6 @@ private theorem levelsIn_openToDExpr {ps : List Name} {priv : Nat → Name} (xs 
   | .natLit _, _, _ => trivial
   | .strLit _, _, _ => trivial
 
-/-- Open-term wrapper around `specOpen_reads`: transports any `ClosedAt 0 ∧ ScopedT (P_K ++ fieldIds_K)`
-open term reading in `P.E` to its `specOpen` reading in `defAuxEnv`. -/
 private theorem forall₂_ofFn_cast_cv {α β : Type} {R : α → β → Prop}
     {xs : List α} {m n : Nat} {f : Fin m → β} (hlen : xs.length = m) (hm : n = m)
     (h : ∀ i : Fin m, R (xs[i.val]'(by omega)) (f i)) :
@@ -392,6 +390,8 @@ private theorem entry_rawLevels_denote_cv {P : Pred} {b : BlockDecl} {syn : Bloc
   obtain ⟨hlen, hden⟩ := (bev.reads.2.2.2.2.2.1 a).2.1
   exact forall₂_ofFn_cast_cv hlen hkl hden
 
+/-- Open-term wrapper around `specOpen_reads`: transports any `ClosedAt 0 ∧ ScopedT (P_K ++ fieldIds_K)`
+open term reading in `P.E` to its `specOpen` reading in `defAuxEnv`. -/
 private theorem specOpen_reads_open {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     {bev : BlockEv P b syn} {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (a : Fin syn.registry.length) {kLevels : List Name} (hndK : kLevels.Nodup)
@@ -1105,80 +1105,6 @@ private def OpenTerm.NoPriv : OpenTerm → Prop
   | .letE t v b => OpenTerm.NoPriv t ∧ OpenTerm.NoPriv v ∧ OpenTerm.NoPriv b
   | .proj (.name _) _ s => OpenTerm.NoPriv s
   | .proj (.priv _) _ _ => False
-
-private theorem noPriv_of_mentions_active {b : BlockDecl} {reg : Registry} {t : OpenTerm}
-    (hm : OpenTerm.mentions (blockActiveHeads b reg) t = false)
-    (hpriv_lt : ∀ a, OpenTerm.mentions [.priv a] t = true → a < reg.length) :
-    OpenTerm.NoPriv t := by
-  induction t with
-  | bound _ | free _ | sort _ | natLit _ | strLit _ => trivial
-  | const hd ls =>
-    cases hd with
-    | name _ => trivial
-    | priv a =>
-      have hlt : a < reg.length := hpriv_lt a (by simp [OpenTerm.mentions])
-      have hmem : SessionHead.priv a ∈ blockActiveHeads b reg :=
-        List.mem_append_right _ (List.mem_ofFn.mpr ⟨⟨a, hlt⟩, rfl⟩)
-      have hct : (blockActiveHeads b reg).contains (.priv a) = true := List.contains_iff_mem.mpr hmem
-      unfold OpenTerm.mentions at hm
-      rw [hct] at hm; cases hm
-  | app f a ihf iha =>
-    simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at hm
-    exact ⟨ihf hm.1 (fun k hk => hpriv_lt k (by simp [OpenTerm.mentions, hk])),
-           iha hm.2 (fun k hk => hpriv_lt k (by simp [OpenTerm.mentions, hk]))⟩
-  | lam t b iht ihb =>
-    simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at hm
-    exact ⟨iht hm.1 (fun k hk => hpriv_lt k (by simp [OpenTerm.mentions, hk])),
-           ihb hm.2 (fun k hk => hpriv_lt k (by simp [OpenTerm.mentions, hk]))⟩
-  | pi t b iht ihb =>
-    simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at hm
-    exact ⟨iht hm.1 (fun k hk => hpriv_lt k (by simp [OpenTerm.mentions, hk])),
-           ihb hm.2 (fun k hk => hpriv_lt k (by simp [OpenTerm.mentions, hk]))⟩
-  | letE t v b iht ihv ihb =>
-    simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at hm
-    exact ⟨iht hm.1.1 (fun k hk => hpriv_lt k (by simp [OpenTerm.mentions, hk])),
-           ihv hm.1.2 (fun k hk => hpriv_lt k (by simp [OpenTerm.mentions, hk])),
-           ihb hm.2 (fun k hk => hpriv_lt k (by simp [OpenTerm.mentions, hk]))⟩
-  | proj hd _ s ihs =>
-    simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at hm
-    cases hd with
-    | name _ =>
-      exact ihs hm.2 (fun k hk => hpriv_lt k (by simp [OpenTerm.mentions, hk]))
-    | priv a =>
-      have hlt : a < reg.length := hpriv_lt a (by simp [OpenTerm.mentions])
-      have hmem : SessionHead.priv a ∈ blockActiveHeads b reg :=
-        List.mem_append_right _ (List.mem_ofFn.mpr ⟨⟨a, hlt⟩, rfl⟩)
-      have hct : (blockActiveHeads b reg).contains (.priv a) = true := List.contains_iff_mem.mpr hmem
-      have hm1 := hm.1
-      rw [hct] at hm1; cases hm1
-
-private theorem noPriv_of_mentions_none {t : OpenTerm}
-    (h : ∀ a, OpenTerm.mentions [.priv a] t = false) :
-    OpenTerm.NoPriv t := by
-  induction t with
-  | bound _ | free _ | sort _ | natLit _ | strLit _ => trivial
-  | const hd _ =>
-    cases hd with
-    | name _ => trivial
-    | priv a => have := h a; simp [OpenTerm.mentions] at this
-  | app f a ihf iha =>
-    exact ⟨ihf fun k => by have := h k; simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at this; exact this.1,
-           iha fun k => by have := h k; simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at this; exact this.2⟩
-  | lam t b iht ihb =>
-    exact ⟨iht fun k => by have := h k; simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at this; exact this.1,
-           ihb fun k => by have := h k; simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at this; exact this.2⟩
-  | pi t b iht ihb =>
-    exact ⟨iht fun k => by have := h k; simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at this; exact this.1,
-           ihb fun k => by have := h k; simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at this; exact this.2⟩
-  | letE t v b iht ihv ihb =>
-    exact ⟨iht fun k => by have := h k; simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at this; exact this.1.1,
-           ihv fun k => by have := h k; simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at this; exact this.1.2,
-           ihb fun k => by have := h k; simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at this; exact this.2⟩
-  | proj hd _ s ihs =>
-    cases hd with
-    | name _ =>
-      exact ihs fun k => by have := h k; simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at this; exact this.2
-    | priv a => have := h a; simp [OpenTerm.mentions] at this
 
 private theorem noPriv_apps_iff_cv : ∀ {f : OpenTerm} {xs : List OpenTerm},
     OpenTerm.NoPriv (f.apps xs) ↔
@@ -3328,20 +3254,6 @@ private theorem scopedT_bindRaw_cv {isLam : Bool} :
     | false => exact ⟨hA, habs 0 hrest⟩
     | true => exact ⟨hA, habs 0 hrest⟩
 
-private theorem scopedT_of_freeIn_cv {xs : List Nat} {t : OpenTerm}
-    (h : ∀ y, t.freeIn y = true → y ∈ xs) : ScopedT xs t := by
-  induction t with
-  | bound _ | sort _ | const _ _ | natLit _ | strLit _ => trivial
-  | free y => exact h y (by simp [OpenTermH.freeIn])
-  | app _ _ ih1 ih2 | lam _ _ ih1 ih2 | pi _ _ ih1 ih2 =>
-    exact ⟨ih1 fun y hy => h y (by simp [OpenTermH.freeIn, hy]),
-           ih2 fun y hy => h y (by simp [OpenTermH.freeIn, hy])⟩
-  | letE _ _ _ ih1 ih2 ih3 =>
-    exact ⟨ih1 fun y hy => h y (by simp [OpenTermH.freeIn, hy]),
-           ih2 fun y hy => h y (by simp [OpenTermH.freeIn, hy]),
-           ih3 fun y hy => h y (by simp [OpenTermH.freeIn, hy])⟩
-  | proj _ _ _ ih => exact ih fun y hy => h y (by simp [OpenTermH.freeIn, hy])
-
 private theorem freeIn_of_scopedT_cv {xs : List Nat} {t : OpenTerm}
     (h : ScopedT xs t) : ∀ y, t.freeIn y = true → y ∈ xs := by
   induction t with
@@ -4675,7 +4587,7 @@ finish_proof aux_ord_walk_setup := by
   rw [hpi_eq]
   exact hpi_conv
 
-/-! ### §2.2 Joint induction (`ordCtx_ren_wf_and_nonChild`, `ordCtx_ren_wf`, `aux_ordNonChild_defAux`, `aux_ordNonChild`) -/
+/-! ### §2.2 Joint induction (`ordCtx_ren_wf`, `aux_ordNonChild_defAux`, `aux_ordNonChild`) -/
 
 private theorem ctx_pi_append_cv {ζ : Sigs} {ℓ a b c : Nat}
     (Δ₁ : Ctx ζ ℓ a b) (Δ₂ : Ctx ζ ℓ b c) (ret : Expr ζ ℓ c) :
