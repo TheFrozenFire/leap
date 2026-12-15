@@ -7948,6 +7948,162 @@ private theorem l014_cancel_same_family_instance_loop_step (own : Option InputId
   unfold Engine.same_family_instance_loop.member
   cancel_family_arguments x
 
+private theorem levels_eq_loop_abort {en : nbe.Engine} {a b : nbe.List} {iter : core.ops.range.Range Usize}
+    {out : nbe.Engine ⊕ nbe.Engine} {q rest : Cursor pureSignature}
+    (run : (Engine.levels_eq_loop iter en a b).eval (Engine.levels_eq_loop iter en a b).entry q =
+      .ok (out, rest)) : (out.elim id id).aborted = en.aborted := by
+  rw [Engine.levels_eq_loop.eq_body] at run
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (p : core.ops.range.Range Usize × nbe.Engine × nbe.List × nbe.List) _
+      (r : nbe.Engine ⊕ nbe.Engine) _ => (r.elim id id).aborted = p.2.1.aborted)
+    _ ?_ () (iter, en, a, b) q out rest run
+  intro _ ⟨it, self, left, right⟩ calls ih start result stop step
+  obtain ⟨⟨item, it'⟩, _, step⟩ := bind_lift_ok step
+  cases item
+  case none =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+    rfl
+  iterate 6 obtain ⟨_, _, step⟩ := bind_lift_ok step
+  obtain ⟨⟨same, next⟩, mid, eq, step⟩ := bind_body_ok step
+  by_cases yes : same = true
+  · exact (ih () (it', next, left, right) mid result stop
+      (MBody.evalWith_call_ok ((evalWith_dite_pos yes).symm.trans step))).trans (level_eq_abort eq)
+  cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg yes).symm.trans step)).1
+  exact level_eq_abort eq
+
+private theorem levels_eq_abort {en next : nbe.Engine} {a b : nbe.List}
+    {q rest : Cursor pureSignature} {answer : Bool}
+    (run : (Engine.levels_eq en a b).eval (Engine.levels_eq en a b).entry q =
+      .ok ((answer, next), rest)) : next.aborted = en.aborted := by
+  rw [Engine.levels_eq.eq_body] at run
+  obtain ⟨same, _, run⟩ := body_bind_lift_ok run
+  by_cases yes : same = true
+  · cases Result.ok_injective (body_lift_ok ((body_dite_pos yes).symm.trans run)).1
+    rfl
+  obtain ⟨_, _, run⟩ := body_bind_lift_ok ((body_dite_neg yes).symm.trans run)
+  obtain ⟨s, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨s', _, run⟩ := body_bind_lift_ok run
+  by_cases mismatch : (s.len != s'.len) = true
+  · cases Result.ok_injective (body_lift_ok ((body_dite_pos mismatch).symm.trans run)).1
+    rfl
+  obtain ⟨out, _, loop, run⟩ := body_bind_ok ((body_dite_neg mismatch).symm.trans run)
+  have frame := levels_eq_loop_abort loop
+  cases out <;> cases Result.ok_injective (body_lift_ok run).1 <;> exact frame
+
+set_option hygiene false in
+local macro "family_stop" : tactic => `(tactic| (
+  obtain ⟨ret, stop⟩ := MBody.evalWith_lift_ok run
+  cases Result.ok_injective ret
+  exact .noReads (fun _ => ready) stop.symm))
+
+set_option hygiene false in
+local macro "family_levels" : tactic => `(tactic| (
+  obtain ⟨⟨equal, first⟩, _, levelsRun, run⟩ := bind_body_ok run
+  refine quiet_read_then_member ?_ levelsRun (member_prefix consumed _ _ run) ?_
+  · reads_within
+  obtain ⟨_, cut⟩ := body_prefix _ _ levelsRun
+  have legal := allReplies_suffix (cut ▸ legal)
+  have ready := (levels_eq_abort levelsRun).trans ready
+  by_cases sameLevels : equal = true
+  case neg =>
+    replace run := (evalWith_dite_neg sameLevels).symm.trans run
+    family_stop
+  replace run := (evalWith_dite_pos sameLevels).symm.trans run))
+
+set_option hygiene false in
+local macro "family_finish" : tactic => `(tactic| (
+  obtain ⟨res, _, loop, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ loop).2 legal ready
+  obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+  cases res <;> cases Result.ok_injective ret <;> exact post))
+
+private theorem l014_cancel_constructor_of_family_step (own : Option InputId)
+    (x : In Engine.constructor_of_family.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.constructor_of_family.index x)
+      (members Engine.constructor_of_family.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  rcases x with ⟨en, induct, levels, sp, params, expected⟩
+  intro legal ready
+  change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
+  rw [show members Engine.constructor_of_family.index = Engine.constructor_of_family.member from
+    member_eq% Engine.constructor_of_family.index] at run
+  unfold Engine.constructor_of_family.member at run
+  checked_child
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨v, read, run⟩ := bind_lift_ok run
+  clear read
+  cases v
+  case Neutral h esp =>
+    cases h
+    case Const n ls cls =>
+      by_cases wrong : (n != induct) = true
+      · replace run := (evalWith_dite_pos wrong).symm.trans run
+        family_stop
+      replace run := (evalWith_dite_neg wrong).symm.trans run
+      iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+      obtain ⟨size, _, run⟩ := bind_lift_ok run
+      by_cases small : size < params
+      · replace run := (evalWith_dite_pos small).symm.trans run
+        family_stop
+      replace run := (evalWith_dite_neg small).symm.trans run
+      family_levels
+      iterate 6 obtain ⟨_, _, run⟩ := bind_lift_ok run
+      family_finish
+    all_goals family_stop
+  all_goals family_stop
+
+private theorem l014_cancel_same_family_instance_step (own : Option InputId)
+    (x : In Engine.same_family_instance.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.same_family_instance.index x)
+      (members Engine.same_family_instance.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  rcases x with ⟨en, actual, expected⟩
+  intro legal ready
+  change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
+  rw [show members Engine.same_family_instance.index = Engine.same_family_instance.member from
+    member_eq% Engine.same_family_instance.index] at run
+  unfold Engine.same_family_instance.member at run
+  iterate 2 checked_child
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨left, read, run⟩ := bind_lift_ok run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨right, read', run⟩ := bind_lift_ok run
+  clear read read'
+  cases left with
+  | Neutral h asp =>
+    cases right with
+    | Neutral h' esp =>
+      cases h with
+      | Const n ls cls =>
+        cases h' with
+        | Const n' ls' cls' =>
+          by_cases wrong : (n != n') = true
+          · replace run := (evalWith_dite_pos wrong).symm.trans run
+            family_stop
+          replace run := (evalWith_dite_neg wrong).symm.trans run
+          obtain ⟨_, _, run⟩ := bind_lift_ok run
+          obtain ⟨i, _, run⟩ := bind_lift_ok run
+          obtain ⟨_, _, run⟩ := bind_lift_ok run
+          obtain ⟨j, _, run⟩ := bind_lift_ok run
+          by_cases mismatch : (i != j) = true
+          · replace run := (evalWith_dite_pos mismatch).symm.trans run
+            family_stop
+          replace run := (evalWith_dite_neg mismatch).symm.trans run
+          family_levels
+          iterate 9 obtain ⟨_, _, run⟩ := bind_lift_ok run
+          family_finish
+        | _ => family_stop
+      | _ => family_stop
+    | _ => family_stop
+  | _ => family_stop
+
 private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x : In i) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
   by_cases member : i = Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index
@@ -8175,6 +8331,12 @@ private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x
   by_cases member : i = Engine.same_family_instance_loop.index
   · subst i
     exact l014_cancel_same_family_instance_loop_step own x
+  by_cases member : i = Engine.same_family_instance.index
+  · subst i
+    exact l014_cancel_same_family_instance_step own x
+  by_cases member : i = Engine.constructor_of_family.index
+  · subst i
+    exact l014_cancel_constructor_of_family_step own x
   by_cases member : i = Engine.eval_under_args.index
   · subst i
     exact l014_cancel_eval_under_args_step own x
