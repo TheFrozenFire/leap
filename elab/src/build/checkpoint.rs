@@ -959,6 +959,13 @@ impl<'a> Zygote<'a> {
         }
     }
 
+    /// Compile all dependency parser entries once in the zygote so every forked lane shares them.
+    pub(super) fn compile_dependency_parsers(&mut self) {
+        let boot = self.cx.parser_boot.as_deref().map(|(ex, env)| (ex, env));
+        let mut src = crate::parse::parsers::Src::new(&mut self.cx.e, boot);
+        self.cx.ps.compile_modules(&mut src, &self.cx.export);
+    }
+
     /// Pre-warm shared settings, dependency parser decodes, scoped extension prefixes, and instance table
     /// before forking multiple lanes. Scoped strictly to unpublished modules so cached prefixes pay nothing.
     pub(super) fn warm_for_multi_lane(&mut self, settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>) {
