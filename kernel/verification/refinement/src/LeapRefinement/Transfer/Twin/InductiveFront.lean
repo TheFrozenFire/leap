@@ -20,16 +20,6 @@ open Leap.Host.Generated (PageRecordKind)
 
 namespace Leap.Host.Transfer
 
-/-- The name reads of the string-interning transfer: the flat bases of the names, the name keys, and the flat
-intern and name maps. -/
-def NameReadsOK (ev : env.Environment) : Prop :=
-  FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ev.names.base ∧
-  FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord ev.name_keys.base ∧
-  (∀ fm, ev.name_intern.flat = some fm →
-    FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
-  (∀ fm, (alloc.sync.Arc.deref ev.name_map).flat = some fm →
-    FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-
 /-- `reserved_recursor_names_loop` interns `n.rec` for each remaining former name; a legal twin run is the source's
 result. -/
 theorem inductive.reserved_recursor_names_loop_src {iter : core.slice.iter.Iter U32} {input : parse.Input}
@@ -46,17 +36,17 @@ theorem inductive.reserved_recursor_names_loop_src {iter : core.slice.iter.Iter 
       (Leap.Host.Twin.Body.Kernel.inductive.reserved_recursor_names_loop iter input recnames).entry q =
         ok (r, rest)) :
     inductive.reserved_recursor_names_loop iter input recnames = ok r := by
-  have hn : NameReadsOK input.env := ⟨hnames, hkeys, hintern, hmap⟩
+  have hn : NameBasesOK input.env := ⟨hnames, hkeys, hintern, hmap⟩
   rw [Leap.Host.Twin.Body.Kernel.inductive.reserved_recursor_names_loop.eq_body] at h
   have key : (∃ used, q = used ++ rest) ∧
-      (NameReadsOK input.env → AllReplies (LegalReply pureClosures own) q →
+      (NameBasesOK input.env → AllReplies (LegalReply pureClosures own) q →
         inductive.reserved_recursor_names_loop iter input recnames = ok r) := by
     refine Body.mutual_spec
       (spec := fun (_ : Unit)
         (p : core.slice.iter.Iter U32 × parse.Input × alloc.vec.Vec U32)
         (q : Cursor pureSignature) (w : alloc.vec.Vec U32 × parse.Input) (mid : Cursor pureSignature) =>
         (∃ used, q = used ++ mid) ∧
-          (NameReadsOK p.2.1.env → AllReplies (LegalReply pureClosures own) q →
+          (NameBasesOK p.2.1.env → AllReplies (LegalReply pureClosures own) q →
             inductive.reserved_recursor_names_loop p.1 p.2.1 p.2.2 = ok w)) _
       ?_ () (iter, input, recnames) q r rest h
     intro _ ⟨it, inp, acc⟩ callCore hcall q0 w0 mid0 hrun
@@ -101,7 +91,6 @@ theorem inductive.reserved_recursor_names_src {input : parse.Input} {names : Sli
     (h : (Leap.Host.Twin.Body.Kernel.inductive.reserved_recursor_names input names).eval
       (Leap.Host.Twin.Body.Kernel.inductive.reserved_recursor_names input names).entry q = ok (r, rest)) :
     inductive.reserved_recursor_names input names = ok r := by
-  have hn : NameReadsOK input.env := ⟨hnames, hkeys, hintern, hmap⟩
   rw [Leap.Host.Twin.Body.Kernel.inductive.reserved_recursor_names.eq_body] at h
   obtain ⟨iter, iterEq, h⟩ := body_bind_lift_ok h
   unfold inductive.reserved_recursor_names
@@ -2049,5 +2038,54 @@ theorem inductive.Gadgets.find_src {t : term.Terms} {env1 : env.Environment}
     obtain ⟨_, pre⟩ := body_prefix _ _ cRun
     replace hq := allReplies_suffix (pre ▸ hq))
   exact (body_lift_ok hrun).1
+
+/-- A legal twin run of `inductive::has_recursive_ctor` gives the source result. -/
+theorem inductive.has_recursive_ctor_src {own : Option InputId} {t : term.Terms} {ev : env.Environment}
+    {ctors : Slice inductive.Ctor} {names : Slice U32} {b : Bool} {q rest : Cursor pureSignature}
+    (hpacked : FlatBaseOK PageRecordKind.PackedNode.record t.scope.packed.base)
+    (hextra : FlatBaseOK PageRecordKind.ArrayU322.record t.scope.extra.base)
+    (hnm : ∀ fm, (alloc.sync.Arc.deref ev.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.has_recursive_ctor t ev ctors names).eval
+      (Twin.Body.Kernel.inductive.has_recursive_ctor t ev ctors names).entry q = .ok (b, rest)) :
+    inductive.has_recursive_ctor t ev ctors names = .ok b := by
+  rw [Twin.Body.Kernel.inductive.has_recursive_ctor.eq_body] at run
+  unfold inductive.has_recursive_ctor
+  obtain ⟨iter, hiter, run⟩ := body_bind_lift_ok run
+  rw [hiter, bind_ok]
+  obtain ⟨todo, mid0, todoRun, run⟩ := body_bind_ok run
+  have htodo := inductive.has_recursive_ctor_loop0_src hpacked hextra legal todoRun
+  rw [htodo, bind_ok]
+  obtain ⟨_, pre0⟩ := body_prefix _ _ todoRun
+  have legal0 := allReplies_suffix (pre0 ▸ legal)
+  obtain ⟨emp, hemp, run⟩ := body_bind_lift_ok run
+  rw [hemp, bind_ok]
+  by_cases hE : emp = true
+  · rw [ite_eq_left hE]
+    exact (body_lift_ok ((body_dite_pos hE).symm.trans run)).1
+  · rw [ite_eq_right hE]
+    replace run := (body_dite_neg hE).symm.trans run
+    obtain ⟨seen, hseen, run⟩ := body_bind_lift_ok run
+    rw [hseen, bind_ok]
+    obtain ⟨⟨b1, todo', seen'⟩, _, wRun, run⟩ := body_bind_ok run
+    rw [Twin.Body.Kernel.inductive.has_occ_walk.eq_body] at wRun
+    have hwSrc : inductive.has_occ_walk t ev todo seen names = .ok (b1, todo', seen') := by
+      unfold inductive.has_occ_walk
+      obtain ⟨s0, hs0, wRun⟩ := body_bind_lift_ok wRun
+      obtain ⟨nl, _, nlRun, wRun⟩ := body_bind_ok wRun
+      obtain ⟨_, pre1⟩ := body_prefix _ _ nlRun
+      have hnl := inductive.literal_has_occ_src hnm legal0 nlRun
+      have legal1 := allReplies_suffix (pre1 ▸ legal0)
+      obtain ⟨s1, hs1, wRun⟩ := body_bind_lift_ok wRun
+      obtain ⟨sl, _, slRun, wRun⟩ := body_bind_ok wRun
+      obtain ⟨_, pre2⟩ := body_prefix _ _ slRun
+      have hsl := inductive.literal_has_occ_src hnm legal1 slRun
+      have legal2 := allReplies_suffix (pre2 ▸ legal1)
+      have hlp := inductive.has_occ_walk_loop_src hpacked hextra legal2 wRun
+      rw [hs0, bind_ok, hnl, bind_ok, hs1, bind_ok, hsl, bind_ok]
+      exact hlp
+    rw [hwSrc, bind_ok]
+    exact (body_lift_ok run).1
 
 end Leap.Host.Transfer
