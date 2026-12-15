@@ -21581,7 +21581,7 @@ private theorem block_route_ok {reply : env.Environment → DeclMapReply} {s₁ 
   cases m with
   | false =>
     obtain ⟨rfl, hgen⟩ := generate_nested_reply_flat hm hrun
-    exact ⟨_, block_route_flat hfront hrep hinv hsp hsafe hm hgen⟩
+    exact ⟨_, block_route_flat hfront hsafe hrep hinv hsp hm hgen⟩
   | true => exact block_route_nested hfront hrep hinv hsp hreply hm hrun
 
 /-- m3-inductive §2.2 S7 (`inductive.rs:816-818`): `install_inductive_metadata` overwrites the provisional former
