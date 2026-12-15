@@ -1135,7 +1135,7 @@ resume_proof inductive_positive_false_poll_sim_gen := by
       have hC : RecordedModeOK ck1.en → RecordedModeOK ck2.en := hck2eq ▸ id
       have finT := (MBody.evalWith_lift_ok tailRun).1
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
-      exact ⟨by simp only [bind_ok] <;> rfl, hwf2, hfr1.trans hB, fun h => hC (hrec1 h)⟩
+      exact ⟨by simp only [bind_ok], hwf2, hfr1.trans hB, fun h => hC (hrec1 h)⟩
     | Err e1 =>
       have hs2 := Result.ok_injective fin
       subst s2
@@ -1144,7 +1144,7 @@ resume_proof inductive_positive_false_poll_sim_gen := by
       have hC : RecordedModeOK ck1.en → RecordedModeOK ck2.en := hck2eq ▸ id
       have finT := (MBody.evalWith_lift_ok tailRun).1
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
-      exact ⟨by simp only [bind_ok] <;> rfl, hwf2, hfr1.trans hB, fun h => hC (hrec1 h)⟩
+      exact ⟨by simp only [bind_ok], hwf2, hfr1.trans hB, fun h => hC (hrec1 h)⟩
   case' neg =>
     rw [ite_eq_right his]
     replace s2Run := (evalWith_dite_neg his).symm.trans s2Run
@@ -1154,6 +1154,7 @@ resume_proof inductive_positive_false_poll_sim_gen := by
     have hlegC := allReplies_suffix (preC ▸ hlegB)
     have hchTok : inductive.computed_head (withTokenChecker tok₀ ck2) e0 = Result.ok b1 := hch
     rw [hchTok, bind_ok]
+    revert headRun hlegC
 
 resume_proof inductive_positive_false_poll_sim_gen := by
     by_cases hb1 : b1 = true
@@ -1189,7 +1190,7 @@ resume_proof inductive_positive_false_poll_sim_gen := by
       have hC : RecordedModeOK ck1.en → RecordedModeOK ck2.en := hck2eq ▸ id
       have finT := (MBody.evalWith_lift_ok tailRun).1
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
-      exact ⟨by simp only [bind_ok] <;> rfl, hwf2, hfr1.trans hB, fun h => hC (hrec1 h)⟩
+      exact ⟨by simp only [bind_ok], hwf2, hfr1.trans hB, fun h => hC (hrec1 h)⟩
     case' neg =>
       rw [ite_eq_right hb1]
       have noHeadRun := (evalWith_dite_neg hb1).symm.trans headRun
@@ -1227,7 +1228,7 @@ finish_proof inductive_positive_false_poll_sim_gen := by
         have hC : RecordedModeOK ck1.en → RecordedModeOK ck2.en := hck2eq ▸ id
         have finT := (MBody.evalWith_lift_ok tailRun).1
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
-        exact ⟨by simp only [bind_ok] <;> rfl, hwf2, hfr1.trans hB, fun h => hC (hrec1 h)⟩
+        exact ⟨by simp only [bind_ok], hwf2, hfr1.trans hB, fun h => hC (hrec1 h)⟩
       · rw [ite_eq_right hoc2]
         replace s2Run := (evalWith_dite_neg hoc2).symm.trans noHeadRun
         obtain ⟨r0, midD, indRun, s2Run⟩ := bind_body_ok s2Run
@@ -1245,7 +1246,7 @@ finish_proof inductive_positive_false_poll_sim_gen := by
           have hC : RecordedModeOK ck1.en → RecordedModeOK ck2.en := hck2eq ▸ id
           have finT := (MBody.evalWith_lift_ok tailRun).1
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
-          exact ⟨by simp only [bind_ok] <;> rfl, hwf2, hfr1.trans hB, fun h => hC (hrec1 h)⟩
+          exact ⟨by simp only [bind_ok], hwf2, hfr1.trans hB, fun h => hC (hrec1 h)⟩
         | Ok _ =>
           dsimp only at s2Run ⊢
           obtain ⟨i2, hi2, s2Q3a⟩ := bind_lift_ok s2Run
@@ -1276,7 +1277,7 @@ finish_proof inductive_positive_false_poll_sim_gen := by
           have hC : RecordedModeOK ck1.en → RecordedModeOK ck2.en := hck2eq ▸ id
           have finT := (MBody.evalWith_lift_ok tailRun).1
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
-          exact ⟨by simp only [bind_ok] <;> rfl, hwf2, hfr1.trans hB, fun h => hC (hrec1 h)⟩
+          exact ⟨by simp only [bind_ok], hwf2, hfr1.trans hB, fun h => hC (hrec1 h)⟩
 
 -- `check_ctor` callback splits param-domain and field-positivity branches with four writebacks.
 start_proof check_ctor_cb_false_poll_sim
@@ -1582,25 +1583,25 @@ resume_proof check_ctor_cb_false_poll_sim := by
       rw [ha3, bind_ok, ha4, bind_ok, ha5, bind_ok, hs5, bind_ok, hs6, bind_ok, he2, bind_ok]
       rfl
 
-finish_proof check_ctor_cb_false_poll_sim := by
+resume_proof check_ctor_cb_false_poll_sim := by
       erw [hs4.1, bind_ok]
-      cases s4 with
-      | inr t0 =>
+      cases s4
+      case' inr t0 =>
         rcases t0 with ⟨r0, ck0, cl0, k0, k1, k2, k3⟩
         dsimp only at hs4 run ⊢
         have fin := (body_lift_ok run).1
         cases Result.ok_injective fin
         exact ⟨rfl, hs4.2 ▸ hwf1, hs4.2 ▸ hfr1, hs4.2 ▸ hrec1⟩
-      | inl _ =>
+      case' inl =>
         dsimp only at run ⊢
-        obtain ⟨s5, mid4, s5Run, run⟩ := body_bind_ok run
+        obtain ⟨s5, mid4, s5Run, fieldTail⟩ := body_bind_ok run
         obtain ⟨u4, pre4⟩ := body_prefix _ _ s5Run
-        obtain ⟨uTail4, preTail4⟩ := body_prefix _ _ run
+        obtain ⟨uTail4, preTail4⟩ := body_prefix _ _ fieldTail
         have hfalseS5 := allFalsePolls_split_left hfalse3 preTail4
         have hleg4 := allReplies_suffix (pre4 ▸ hleg3)
-        have key : ∀ {α β : Type} {X : Result α} {K : α → Result β} {w : α},
-            X = Result.ok w → Aeneas.Std.bind X K = K w := by
-          intro α β X K w h; subst h; exact bind_ok _ _
+        revert s5Run hfalseS5 hleg4 fieldTail
+
+resume_proof check_ctor_cb_false_poll_sim := by
         have hs5f : (match s5 with
             | Sum.inl (_, _, ck2, _) => EvalTransferWF ck2.en ∧ EngineStepFrame ck1.en ck2.en ∧
                 (RecordedModeOK ck1.en → RecordedModeOK ck2.en)
@@ -1633,12 +1634,18 @@ finish_proof check_ctor_cb_false_poll_sim := by
               cases r2 with
               | Ok val1 => cases Result.ok_injective fin; exact ⟨hwf2, hfr2, hrec2⟩
               | Err e2 => cases Result.ok_injective fin; exact ⟨hwf2, hfr2, hrec2⟩
+        revert hs5f
+
+resume_proof check_ctor_cb_false_poll_sim := by
+        have key : ∀ {α β : Type} {X : Result α} {K : α → Result β} {w : α},
+            X = Result.ok w → Aeneas.Std.bind X K = K w := by
+          intro α β X K w h; subst h; exact bind_ok _ _
         -- Rewrite the field branch of the goal by its value without restating the branch.
         refine And.imp_left (fun h => (key (w := (match s5 with
           | Sum.inl (c3, f1, ck2, sh) => Sum.inl (c3, f1, withTokenChecker tok₀ ck2, sh)
           | Sum.inr (r0, ck2, cl0, k0, k1, k2, k3) =>
             Sum.inr (r0, withTokenChecker tok₀ ck2, cl0, k0, k1, k2, k3))) ?hX).trans h) ?_
-        case hX =>
+        case' hX =>
           cases f with
           | Restored =>
             have fin := (body_lift_ok s5Run).1
@@ -1672,27 +1679,29 @@ finish_proof check_ctor_cb_false_poll_sim := by
               cases r2 with
               | Ok val1 => cases Result.ok_injective fin; rfl
               | Err e2 => cases Result.ok_injective fin; rfl
-        cases s5 with
-        | inr t0 =>
+
+resume_proof check_ctor_cb_false_poll_sim := by
+        cases s5
+        case' inr t0 =>
           rcases t0 with ⟨r0, ck2, cl0, k0, k1, k2, k3⟩
-          have fin := (body_lift_ok run).1
+          have fin := (body_lift_ok fieldTail).1
           cases Result.ok_injective fin
           exact ⟨rfl, hs5f.1, hfr1.trans hs5f.2.1, fun h => hs5f.2.2 (hrec1 h)⟩
-        | inl t0 =>
+        case' inl t0 =>
           rcases t0 with ⟨c3, f1, ck2, shape⟩
           obtain ⟨hwf2, hfr2, hrec2⟩ := hs5f
           change Aeneas.Std.bind (term.Terms.Insts.CoreOpsDerefDerefStorage.deref ck2.en.t) _ = _ ∧ _
-          obtain ⟨sc, hsc, run⟩ := body_bind_lift_ok run
+          obtain ⟨sc, hsc, fieldTail⟩ := body_bind_lift_ok fieldTail
           change Result.ok ck2.en.t.scope = Result.ok sc at hsc; cases Result.ok_injective hsc
-          obtain ⟨nv, mid5, vRun, run⟩ := body_bind_ok run
+          obtain ⟨nv, mid5, vRun, fieldTail⟩ := body_bind_ok fieldTail
           obtain ⟨u5, pre5⟩ := body_prefix _ _ vRun
           have hv := scope_backend.Storage.view_node_src hwf2.storeWF.packed hwf2.storeWF.extra hleg4 vRun
           have hleg5 := allReplies_suffix (pre5 ▸ hleg4)
           erw [show term.Terms.Insts.CoreOpsDerefDerefStorage.deref ck2.en.t = Result.ok ck2.en.t.scope from rfl, bind_ok,
             hv, bind_ok]
-          obtain ⟨b2, hb2, run⟩ := body_bind_lift_ok run
+          obtain ⟨b2, hb2, fieldTail⟩ := body_bind_lift_ok fieldTail
           rw [hb2, bind_ok]
-          obtain ⟨b3, mid6, b3Run, run⟩ := body_bind_ok run
+          obtain ⟨b3, mid6, b3Run, fieldTail⟩ := body_bind_ok fieldTail
           obtain ⟨u6, pre6⟩ := body_prefix _ _ b3Run
           have hleg6 := allReplies_suffix (pre6 ▸ hleg5)
           have hb3 : (if b2 then do
@@ -1709,14 +1718,17 @@ finish_proof check_ctor_cb_false_poll_sim := by
             · rw [ite_eq_right hb2t]
               exact (body_lift_ok ((body_dite_neg hb2t).symm.trans b3Run)).1
           rw [hb3, bind_ok]
-          obtain ⟨⟨a1, ck3⟩, mid7, uRun, run⟩ := body_bind_ok run
+          revert fieldTail hleg6 hwf2 hfr2 hrec2 shape
+
+finish_proof check_ctor_cb_false_poll_sim := by
+          obtain ⟨⟨a1, ck3⟩, mid7, uRun, fieldTail⟩ := body_bind_ok fieldTail
           obtain ⟨u7, pre7⟩ := body_prefix _ _ uRun
           obtain ⟨huSrc, hck3en⟩ := inductive_unannotated_flat_src hwf2 hleg6 uRun
           have huTok := (inductive_unannotated_tok tok₀ ck2 ck3 a a1 huSrc).1
           have hleg7 := allReplies_suffix (pre7 ▸ hleg6)
           rw [huTok, bind_ok]
           simp only [Aeneas.Std.uncurry_apply_pair]
-          obtain ⟨⟨x, ck4⟩, mid8, locRun, run⟩ := body_bind_ok run
+          obtain ⟨⟨x, ck4⟩, mid8, locRun, fieldTail⟩ := body_bind_ok fieldTail
           obtain ⟨u8, pre8⟩ := body_prefix _ _ locRun
           obtain ⟨hlocSrc, hwf4, hfr4, hrec4⟩ :=
             checker_local_flat_sim_gen tok₀ (hck3en.symm ▸ hwf2) hleg7 locRun
@@ -1725,7 +1737,7 @@ finish_proof check_ctor_cb_false_poll_sim := by
           simp only [Aeneas.Std.uncurry_apply_pair]
           cases shape with
           | none =>
-            have fin := (body_lift_ok run).1
+            have fin := (body_lift_ok fieldTail).1
             obtain ⟨v3, hv3, fin⟩ := bind_eq_ok fin
             obtain ⟨v4, hv4, fin⟩ := bind_eq_ok fin
             cases Result.ok_injective fin
@@ -1734,8 +1746,8 @@ finish_proof check_ctor_cb_false_poll_sim := by
               fun h => (hck3en ▸ hrec4) (hrec2 (hrec1 h))⟩
           | some p =>
             rcases p with ⟨family, xs⟩
-            dsimp only at run ⊢
-            obtain ⟨bs, hbs, runA⟩ := body_bind_lift_ok run
+            dsimp only at fieldTail ⊢
+            obtain ⟨bs, hbs, runA⟩ := body_bind_lift_ok fieldTail
             obtain ⟨it, hit, runB⟩ := body_bind_lift_ok runA
             obtain ⟨bs1, mid9, lpRun, runC⟩ := body_bind_ok runB
             obtain ⟨hlpSrc, hmid9⟩ := body_lift_ok lpRun
