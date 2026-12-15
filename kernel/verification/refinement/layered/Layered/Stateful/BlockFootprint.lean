@@ -416,14 +416,14 @@ theorem block_installed_syntax_safe_refs : BlockInstalledSyntaxSafeRefs := by
   obtain ⟨hcur', hnames', -, -, -, ds, hds, hEnv'⟩ :=
     install_inductive_metadata_ok hinstall hmid.stageLive hres hfs
   have hEnvCur' : EnvRows cur'.env (rowsAfter R ds) := hEnv'.table
-  have hwfNames : ArenaWF cur'.env.names := by rw [hnames']; exact hmid.phys.keys.tables.1
+  have hwfNames : ArenaWF cur'.env.names := by rw [hnames']; exact hmid.store.keys.tables.1
   obtain ⟨hout, -, hchain, -, -⟩ := validate_all_safe hvalid hEnvCur' hwfNames
   have hEnvOut : EnvRows out.env (rowsAfter R ds) := by rw [hout]; exact hEnvCur'
   have hrowsEq : g'.rows = rowsAfter R ds := EnvRows.unique hEnvG' hEnvOut
   have hcurT : cur'.t = cur.t := by rw [hcur']
   have hgrow := ValidateChain.grow hchain
   rw [hcurT] at hgrow
-  obtain ⟨-, -, -, hxN, -⟩ := hgrow hmid.phys.terms.store hmid.phys.terms.levels hmid.phys.terms.inst
+  obtain ⟨-, -, -, hxN, -⟩ := hgrow hmid.store.terms.store hmid.store.terms.levels hmid.store.terms.inst
   -- The flags of a row after S7 at a name the route reads as a safe row.
   have finalSafe : ∀ h d', R h = some d' → d'.unsafe_ = false → d'.«partial» = false →
       ∃ x, g'.rows h = some x ∧ x.unsafe_ = false ∧ x.«partial» = false := by

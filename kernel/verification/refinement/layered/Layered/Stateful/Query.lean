@@ -3891,6 +3891,22 @@ theorem checkerBackingFrame : CheckerTermFrame TermsBackingKept where
   instantiate := terms_instantiate_levels_backing
   substMany := terms_subst_many_backing
 
+/-- A relation on terms preserved by `check.Checker.bind`. `bind` abstracts the bound locals out of
+the body with `abstract_range`/`abstract_free` and builds binder nodes: it writes only the scope
+store and leaves the universes unchanged. -/
+def CheckerBindFrame (keeps : term.Terms → term.Terms → Prop) : Prop :=
+  ∀ {ck : check.Checker} {vars : Slice U32} {body : U32} {lam : Bool} {out : U32 × check.Checker},
+    check.Checker.bind ck vars body lam = .ok out → keeps ck.en.t out.2.en.t
+
+private theorem CheckerBindFrame.step {keeps : term.Terms → term.Terms → Prop}
+    (binds : CheckerBindFrame keeps) {ck : check.Checker} {vars : Slice U32} {body : U32} {lam : Bool}
+    {out : U32 × check.Checker} (h : check.Checker.bind ck vars body lam = .ok out) :
+    keeps ck.en.t out.2.en.t :=
+  binds h
+
+private theorem checkerBindBacking : CheckerBindFrame TermsBackingKept :=
+  fun h => checker_bind_backing (res := _) h
+
 open Lean Elab Tactic Meta in
 local elab "chain_checker_term_frame" frame:ident laws:ident : tactic => do
   let rel := (← getFVarFromUserName frame.getId)
@@ -5187,14 +5203,6 @@ theorem recursorRulesPreserveTypesFrame {ck : check.Checker} {d : env.Decl}
 
 end
 
-private abbrev RuleTelescopeCallback := @RuleTelescopeFrameCallback TermsBackingKept
-
-private abbrev rulePiBacking := @rulePiFrame TermsBackingKept checkerBackingFrame
-
-private abbrev ruleWhnfBacking := @ruleWhnfFrame TermsBackingKept checkerBackingFrame
-
-private abbrev ruleTelescopeLoopBacking := @ruleTelescopeLoopFrame TermsBackingKept checkerBackingFrame
-
 /-- Allocating parameter levels preserves the backing of the term store. -/
 theorem termsParamLevelsBacking {t : term.Terms} {ps : Slice U32} {out : alloc.vec.Vec U32 × term.Terms}
     (call : term.Terms.param_levels t ps = .ok out) : TermsBackingKept t out.2 :=
@@ -5748,76 +5756,6 @@ theorem builtins_validate_backing {t : term.Terms} {ev : env.Environment} {ctx :
     (h : builtins.validate t ev ctx d = .ok out) : TermsBackingKept t out.2 :=
   builtins_validate_backing_proof h
 
-private theorem recursorRuleLoopBacking (self : inductive.Recursors) :
-    ∀ iter ck ihs out, inductive.Recursors.rule_loop self iter ck ihs = .ok out →
-      TermsBackingKept ck.en.t out.1.en.t := by
-  partial_induct inductive.Recursors.rule_loop
-  intro loop ih iter ck ihs out h
-  unwind h using [verifierConstBacking, verifierAppsBacking, queryAppBacking, queryBindBacking]
-  all_goals first
-    | (have := ih _ _ _ _ h; chain_term_backing)
-    | query_backing_return h
-
-private theorem recursorRuleLoopBacking' {self : inductive.Recursors} {iter} {ck : check.Checker}
-    {ihs : alloc.vec.Vec U32} {out : check.Checker × alloc.vec.Vec U32}
-    (h : inductive.Recursors.rule_loop self iter ck ihs = .ok out) :
-    TermsBackingKept ck.en.t out.1.en.t :=
-  recursorRuleLoopBacking self _ _ _ _ h
-
-private theorem recursorRuleBacking {self : inductive.Recursors} {ck : check.Checker}
-    {ctor minor : U32} {fields : Slice U32} {recursive} {out : env.Rule × check.Checker}
-    (h : inductive.Recursors.rule self ck ctor fields recursive minor = .ok out) :
-    TermsBackingKept ck.en.t out.2.en.t := by
-  rw [inductive.Recursors.rule.eq_def] at h
-  unwind h using [recursorRuleLoopBacking', verifierAppsBacking, queryBindBacking]
-  query_backing_return h
-
-private theorem recursorRulesLoopBacking (self : inductive.Recursors) (flag : Bool)
-    (owner : U32) (first : Usize) :
-    ∀ iter ck rules out,
-      inductive.Recursors.rules_loop self iter flag ck owner first rules = .ok out →
-      TermsBackingKept ck.en.t out.2.en.t := by
-  partial_induct inductive.Recursors.rules_loop
-  intro loop ih iter ck rules out h
-  unwind h using [recursorRuleBacking]
-  all_goals first
-    | (have := ih _ _ _ _ h; chain_term_backing)
-    | query_backing_return h
-
-private theorem recursorRulesBacking {self : inductive.Recursors} {ck : check.Checker}
-    {owner : U32} {ctors : Slice inductive.Ctor} {args} {first : Usize}
-    {out : alloc.vec.Vec env.Rule × check.Checker}
-    (h : inductive.Recursors.rules self ck owner ctors args first = .ok out) :
-    TermsBackingKept ck.en.t out.2.en.t := by
-  rw [inductive.Recursors.rules.eq_def] at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  exact recursorRulesLoopBacking _ _ _ _ _ _ _ _ h
-
-private theorem recursorDeclsLoopBacking (self : inductive.Recursors)
-    (inds : Slice inductive.Ind) (infos : Slice inductive.Info)
-    (ctors : Slice inductive.Ctor) (args : Slice (alloc.vec.Vec U32 ×
-      alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32))) (flag : Bool) :
-    ∀ iter ck decls minor out,
-      inductive.Recursors.declarations_loop self inds infos ctors args iter flag ck decls minor =
-        .ok out → TermsBackingKept ck.en.t out.2.en.t := by
-  partial_induct inductive.Recursors.declarations_loop
-  intro loop ih iter ck decls minor out h
-  unwind h using [verifierAppsBacking, queryAppBacking, queryBindBacking, recursorRulesBacking]
-  all_goals first
-    | (have := ih _ _ _ _ _ h; chain_term_backing)
-    | query_backing_return h
-
-private theorem recursorDeclsBacking {self : inductive.Recursors} {ck : check.Checker}
-    {inds : Slice inductive.Ind} {infos : Slice inductive.Info} {ctors : Slice inductive.Ctor}
-    {args} {out : alloc.vec.Vec env.Decl × check.Checker}
-    (h : inductive.Recursors.declarations self ck inds infos ctors args = .ok out) :
-    TermsBackingKept ck.en.t out.2.en.t := by
-  rw [inductive.Recursors.declarations.eq_def] at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  exact recursorDeclsLoopBacking _ _ _ _ _ _ _ _ _ _ _ h
-
 private theorem termsSubstFrame {keeps : term.Terms → term.Terms → Prop}
     (laws : CheckerTermFrame keeps) {t t' : term.Terms} {body value result : U32}
     (call : term.Terms.subst t body value = .ok (result, t')) :
@@ -5831,10 +5769,6 @@ private theorem termsSubstFrame {keeps : term.Terms → term.Terms → Prop}
   simp only [↓reduceIte, step, bind_ok]
   exact call
 
-private theorem termsSubstBacking {t t' : term.Terms} {body value result : U32}
-    (call : term.Terms.subst t body value = .ok (result, t')) : TermsBackingKept t t' :=
-  termsSubstFrame checkerBackingFrame call
-
 private theorem unannotatedTerms {ck : check.Checker} {e : U32} {out : U32 × check.Checker}
     (h : inductive.unannotated ck e = .ok out) : out.2.en.t = ck.en.t := by
   unfold inductive.unannotated at h
@@ -5843,9 +5777,10 @@ private theorem unannotatedTerms {ck : check.Checker} {e : U32} {out : U32 × ch
   cases Result.ok_injective h
   rfl
 
-private theorem unannotatedBacking {ck : check.Checker} {e : U32} {out : U32 × check.Checker}
-    (call : inductive.unannotated ck e = .ok out) : TermsBackingKept ck.en.t out.2.en.t :=
-  checkerBackingFrame.of_eq (unannotatedTerms call)
+private theorem unannotatedFrame {keeps : term.Terms → term.Terms → Prop}
+    (laws : CheckerTermFrame keeps) {ck : check.Checker} {e : U32} {out : U32 × check.Checker}
+    (call : inductive.unannotated ck e = .ok out) : keeps ck.en.t out.2.en.t :=
+  laws.of_eq (unannotatedTerms call)
 
 private theorem checkedLocalFrame {keeps : term.Terms → term.Terms → Prop}
     (laws : CheckerTermFrame keeps) {ck : check.Checker} {e : U32} {binder : Option U32}
@@ -5863,11 +5798,6 @@ private theorem checkedLocalFrame {keeps : term.Terms → term.Terms → Prop}
     obtain ⟨⟨_, _⟩, add, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     exact laws.trans first (checkerLocalFrame laws add)
-
-private theorem checkedLocalBacking {ck : check.Checker} {e : U32} {binder : Option U32}
-    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
-    (call : check.Checker.checked_local ck e binder = .ok out) : TermsBackingKept ck.en.t out.2.en.t :=
-  checkedLocalFrame checkerBackingFrame call
 
 private theorem paramLocalsLoopFrame {keeps : term.Terms → term.Terms → Prop}
     (laws : CheckerTermFrame keeps) :
@@ -5913,80 +5843,196 @@ theorem paramLocalsBacking {ck : check.Checker} {ty : U32} {count : Usize} {out}
     TermsBackingKept ck.en.t out.2.en.t :=
   paramLocalsFrame checkerBackingFrame h
 
-private theorem binderLocalsLoopBacking :
+section RecursorFrames
+variable {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+  (binds : CheckerBindFrame keeps)
+
+include laws binds in
+private theorem recursorRuleLoopFrame (self : inductive.Recursors) :
+    ∀ iter ck ihs out, inductive.Recursors.rule_loop self iter ck ihs = .ok out →
+      keeps ck.en.t out.1.en.t := by
+  partial_induct inductive.Recursors.rule_loop
+  intro loop ih iter ck ihs out h
+  let verifierConst := @recursorConstantFrame keeps laws
+  let verifierApps := @recursorAppsFrame keeps laws
+  let queryApp := @recursorAppTermFrame keeps laws
+  let queryBind := @CheckerBindFrame.step keeps binds
+  unwind h using [verifierConst, verifierApps, queryApp, queryBind]
+  all_goals first
+    | (have := ih _ _ _ _ h; chain_checker_term_frame keeps laws)
+    | rec_terms_return h keeps laws
+
+include laws binds in
+private theorem recursorRuleLoopFrame' {self : inductive.Recursors} {iter} {ck : check.Checker}
+    {ihs : alloc.vec.Vec U32} {out : check.Checker × alloc.vec.Vec U32}
+    (h : inductive.Recursors.rule_loop self iter ck ihs = .ok out) : keeps ck.en.t out.1.en.t :=
+  recursorRuleLoopFrame laws binds self _ _ _ _ h
+
+include laws binds in
+private theorem recursorRuleFrame {self : inductive.Recursors} {ck : check.Checker}
+    {ctor minor : U32} {fields : Slice U32} {recursive} {out : env.Rule × check.Checker}
+    (h : inductive.Recursors.rule self ck ctor fields recursive minor = .ok out) :
+    keeps ck.en.t out.2.en.t := by
+  rw [inductive.Recursors.rule.eq_def] at h
+  let ruleLoop := @recursorRuleLoopFrame' keeps laws binds
+  let verifierApps := @recursorAppsFrame keeps laws
+  let queryBind := @CheckerBindFrame.step keeps binds
+  unwind h using [ruleLoop, verifierApps, queryBind]
+  rec_terms_return h keeps laws
+
+include laws binds in
+private theorem recursorRulesLoopFrame (self : inductive.Recursors) (flag : Bool)
+    (owner : U32) (first : Usize) :
+    ∀ iter ck rules out,
+      inductive.Recursors.rules_loop self iter flag ck owner first rules = .ok out →
+      keeps ck.en.t out.2.en.t := by
+  partial_induct inductive.Recursors.rules_loop
+  intro loop ih iter ck rules out h
+  let rule := @recursorRuleFrame keeps laws binds
+  unwind h using [rule]
+  all_goals first
+    | (have := ih _ _ _ _ h; chain_checker_term_frame keeps laws)
+    | rec_terms_return h keeps laws
+
+include laws binds in
+private theorem recursorRulesFrame {self : inductive.Recursors} {ck : check.Checker}
+    {owner : U32} {ctors : Slice inductive.Ctor} {args} {first : Usize}
+    {out : alloc.vec.Vec env.Rule × check.Checker}
+    (h : inductive.Recursors.rules self ck owner ctors args first = .ok out) :
+    keeps ck.en.t out.2.en.t := by
+  rw [inductive.Recursors.rules.eq_def] at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  exact recursorRulesLoopFrame laws binds _ _ _ _ _ _ _ _ h
+
+include laws binds in
+private theorem recursorDeclsLoopFrame (self : inductive.Recursors)
+    (inds : Slice inductive.Ind) (infos : Slice inductive.Info)
+    (ctors : Slice inductive.Ctor) (args : Slice (alloc.vec.Vec U32 ×
+      alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32))) (flag : Bool) :
+    ∀ iter ck decls minor out,
+      inductive.Recursors.declarations_loop self inds infos ctors args iter flag ck decls minor =
+        .ok out → keeps ck.en.t out.2.en.t := by
+  partial_induct inductive.Recursors.declarations_loop
+  intro loop ih iter ck decls minor out h
+  let verifierApps := @recursorAppsFrame keeps laws
+  let queryApp := @recursorAppTermFrame keeps laws
+  let queryBind := @CheckerBindFrame.step keeps binds
+  let rules := @recursorRulesFrame keeps laws binds
+  unwind h using [verifierApps, queryApp, queryBind, rules]
+  all_goals first
+    | (have := ih _ _ _ _ _ h; chain_checker_term_frame keeps laws)
+    | rec_terms_return h keeps laws
+
+include laws binds in
+private theorem recursorDeclsFrame {self : inductive.Recursors} {ck : check.Checker}
+    {inds : Slice inductive.Ind} {infos : Slice inductive.Info} {ctors : Slice inductive.Ctor}
+    {args} {out : alloc.vec.Vec env.Decl × check.Checker}
+    (h : inductive.Recursors.declarations self ck inds infos ctors args = .ok out) :
+    keeps ck.en.t out.2.en.t := by
+  rw [inductive.Recursors.declarations.eq_def] at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  exact recursorDeclsLoopFrame laws binds _ _ _ _ _ _ _ _ _ _ _ h
+
+include laws in
+private theorem binderLocalsLoopFrame :
     ∀ iter ck ty locals out, inductive.binder_locals_loop iter ck ty locals = .ok out →
-      TermsBackingKept ck.en.t out.2.en.t := by
+      keeps ck.en.t out.2.en.t := by
   partial_induct inductive.binder_locals_loop
   intro loop ih iter ck ty locals out h
-  unwind h using [rulePiBacking, unannotatedBacking, checkedLocalBacking, termsSubstBacking]
+  let rulePi := @rulePiFrame keeps laws
+  let unannotated := @unannotatedFrame keeps laws
+  let checkedLocal := @checkedLocalFrame keeps laws
+  let termsSubst := @termsSubstFrame keeps laws
+  unwind h using [rulePi, unannotated, checkedLocal, termsSubst]
   all_goals first
-    | (have := ih _ _ _ _ _ h; chain_term_backing)
-    | query_backing_return h
+    | (have := ih _ _ _ _ _ h; chain_checker_term_frame keeps laws)
+    | rec_terms_return h keeps laws
 
-private theorem binderLocalsBacking {ck : check.Checker} {ty : U32} {count : Usize} {out}
-    (h : inductive.binder_locals ck ty count = .ok out) :
-    TermsBackingKept ck.en.t out.2.en.t :=
-  binderLocalsLoopBacking _ _ _ _ _ h
+include laws in
+private theorem binderLocalsFrame {ck : check.Checker} {ty : U32} {count : Usize} {out}
+    (h : inductive.binder_locals ck ty count = .ok out) : keeps ck.en.t out.2.en.t :=
+  binderLocalsLoopFrame laws _ _ _ _ _ h
 
-private theorem instantiatePisLoopBacking :
+include laws in
+private theorem instantiatePisLoopFrame :
     ∀ iter ck ty out, inductive.instantiate_pis_loop iter ck ty = .ok out →
-      TermsBackingKept ck.en.t out.2.en.t := by
+      keeps ck.en.t out.2.en.t := by
   partial_induct inductive.instantiate_pis_loop
   intro loop ih iter ck ty out h
-  unwind h using [rulePiBacking, termsSubstBacking]
+  let rulePi := @rulePiFrame keeps laws
+  let termsSubst := @termsSubstFrame keeps laws
+  unwind h using [rulePi, termsSubst]
   all_goals first
-    | (have := ih _ _ _ _ h; chain_term_backing)
-    | query_backing_return h
+    | (have := ih _ _ _ _ h; chain_checker_term_frame keeps laws)
+    | rec_terms_return h keeps laws
 
-private theorem instantiatePisBacking {ck : check.Checker} {ty : U32} {vals : Slice U32} {out}
-    (h : inductive.instantiate_pis ck ty vals = .ok out) :
-    TermsBackingKept ck.en.t out.2.en.t := by
+include laws in
+private theorem instantiatePisFrame {ck : check.Checker} {ty : U32} {vals : Slice U32} {out}
+    (h : inductive.instantiate_pis ck ty vals = .ok out) : keeps ck.en.t out.2.en.t := by
   rw [inductive.instantiate_pis.eq_def] at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
-  exact instantiatePisLoopBacking _ _ _ _ h
+  exact instantiatePisLoopFrame laws _ _ _ _ h
 
-private theorem indexLocalsLoopBacking :
+include laws in
+private theorem indexLocalsLoopFrame :
     ∀ ck ty indices ev ctx out, inductive.index_locals_loop ck ty indices ev ctx = .ok out →
-      TermsBackingKept ck.en.t out.2.en.t := by
+      keeps ck.en.t out.2.en.t := by
   partial_induct inductive.index_locals_loop
   intro loop ih ck ty indices ev ctx out h
-  unwind h using [ruleWhnfBacking, unannotatedBacking, checkedLocalBacking, termsSubstBacking]
+  let ruleWhnf := @ruleWhnfFrame keeps laws
+  let unannotated := @unannotatedFrame keeps laws
+  let checkedLocal := @checkedLocalFrame keeps laws
+  let termsSubst := @termsSubstFrame keeps laws
+  unwind h using [ruleWhnf, unannotated, checkedLocal, termsSubst]
   all_goals first
-    | (have := ih _ _ _ _ _ _ h; chain_term_backing)
-    | query_backing_return h
+    | (have := ih _ _ _ _ _ _ h; chain_checker_term_frame keeps laws)
+    | rec_terms_return h keeps laws
 
-private theorem indexLocalsBacking {ck : check.Checker} {ty : U32} {out}
-    (h : inductive.index_locals ck ty = .ok out) : TermsBackingKept ck.en.t out.2.en.t :=
-  indexLocalsLoopBacking _ _ _ _ _ _ h
+include laws in
+private theorem indexLocalsFrame {ck : check.Checker} {ty : U32} {out}
+    (h : inductive.index_locals ck ty = .ok out) : keeps ck.en.t out.2.en.t :=
+  indexLocalsLoopFrame laws _ _ _ _ _ _ h
 
-private theorem motiveInfoBacking {ck : check.Checker} {ind : inductive.Ind}
+include laws binds in
+private theorem motiveInfoFrame {ck : check.Checker} {ind : inductive.Ind}
     {params levels : Slice U32} {elim : U32} {out}
-    (h : inductive.motive_info ck ind params levels elim = .ok out) :
-    TermsBackingKept ck.en.t out.2.en.t := by
+    (h : inductive.motive_info ck ind params levels elim = .ok out) : keeps ck.en.t out.2.en.t := by
   rw [inductive.motive_info.eq_def] at h
-  unwind h using [instantiatePisBacking, indexLocalsBacking, verifierConstBacking,
-    verifierAppsBacking, checkedLocalBacking, queryNodeBacking, queryBindBacking]
-  all_goals query_backing_return h
+  let instantiatePis := @instantiatePisFrame keeps laws
+  let indexLocals := @indexLocalsFrame keeps laws
+  let verifierConst := @recursorConstantFrame keeps laws
+  let verifierApps := @recursorAppsFrame keeps laws
+  let checkedLocal := @checkedLocalFrame keeps laws
+  let queryNode := @CheckerTermFrame.node keeps laws
+  let queryBind := @CheckerBindFrame.step keeps binds
+  unwind h using [instantiatePis, indexLocals, verifierConst, verifierApps, checkedLocal, queryNode,
+    queryBind]
+  all_goals rec_terms_return h keeps laws
 
-private theorem motiveInfosLoopBacking (params levels : Slice U32) (elim : U32) :
+include laws binds in
+private theorem motiveInfosLoopFrame (params levels : Slice U32) (elim : U32) :
     ∀ iter ck infos out, inductive.motive_infos_loop params levels iter ck elim infos = .ok out →
-      TermsBackingKept ck.en.t out.2.en.t := by
+      keeps ck.en.t out.2.en.t := by
   partial_induct inductive.motive_infos_loop
   intro loop ih iter ck infos out h
-  unwind h using [motiveInfoBacking]
+  let motiveInfo := @motiveInfoFrame keeps laws binds
+  unwind h using [motiveInfo]
   all_goals first
-    | (have := ih _ _ _ _ h; chain_term_backing)
-    | query_backing_return h
+    | (have := ih _ _ _ _ h; chain_checker_term_frame keeps laws)
+    | rec_terms_return h keeps laws
 
-private theorem motiveInfosBacking {ck : check.Checker} {inds : Slice inductive.Ind}
+include laws binds in
+private theorem motiveInfosFrame {ck : check.Checker} {inds : Slice inductive.Ind}
     {params levels : Slice U32} {elim : U32} {out}
-    (h : inductive.motive_infos ck inds params levels elim = .ok out) :
-    TermsBackingKept ck.en.t out.2.en.t := by
+    (h : inductive.motive_infos ck inds params levels elim = .ok out) : keeps ck.en.t out.2.en.t := by
   rw [inductive.motive_infos.eq_def] at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
-  exact motiveInfosLoopBacking _ _ _ _ _ _ _ h
+  exact motiveInfosLoopFrame laws binds _ _ _ _ _ _ _ h
 
-private theorem ctorParamsCallbackBacking : RuleTelescopeCallback
+include laws in
+private theorem ctorParamsCallbackFrame : RuleTelescopeFrameCallback keeps
     inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic := by
   intro cap ck i a b out h
   change (_ >>= _) = _ at h
@@ -5994,35 +6040,41 @@ private theorem ctorParamsCallbackBacking : RuleTelescopeCallback
   cases Result.ok_injective h
   erw [inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut.eq_def] at call
   unwind call
-  query_backing_return call
+  rec_terms_return call keeps laws
 
-private theorem ctorFieldsCallbackBacking : RuleTelescopeCallback
+include laws in
+private theorem ctorFieldsCallbackFrame : RuleTelescopeFrameCallback keeps
     inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic := by
   intro cap ck i a b out h
   change (_ >>= _) = _ at h
   obtain ⟨⟨r, finish, cap'⟩, call, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   erw [inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut.eq_def] at call
-  unwind call using [unannotatedBacking, checkedLocalBacking]
-  all_goals query_backing_return call
+  let unannotated := @unannotatedFrame keeps laws
+  let checkedLocal := @checkedLocalFrame keeps laws
+  unwind call using [unannotated, checkedLocal]
+  all_goals rec_terms_return call keeps laws
 
-private theorem minorCallbackBacking : RuleTelescopeCallback
+include laws in
+private theorem minorCallbackFrame : RuleTelescopeFrameCallback keeps
     inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic := by
   intro cap ck i a b out h
   change (_ >>= _) = _ at h
   obtain ⟨⟨r, finish, cap'⟩, call, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   erw [inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut.eq_def] at call
-  unwind call using [unannotatedBacking, checkedLocalBacking]
-  all_goals query_backing_return call
+  let unannotated := @unannotatedFrame keeps laws
+  let checkedLocal := @checkedLocalFrame keeps laws
+  unwind call using [unannotated, checkedLocal]
+  all_goals rec_terms_return call keeps laws
 
-private theorem ctorFieldsBacking {ck : check.Checker} {ctor : inductive.Ctor}
+include laws in
+private theorem ctorFieldsFrame {ck : check.Checker} {ctor : inductive.Ctor}
     {params : Slice U32} {out}
-    (h : inductive.ctor_fields ck ctor params = .ok out) :
-    TermsBackingKept ck.en.t out.2.en.t := by
+    (h : inductive.ctor_fields ck ctor params = .ok out) : keeps ck.en.t out.2.en.t := by
   rw [inductive.ctor_fields.eq_def] at h
   obtain ⟨⟨r, mid⟩, call, h⟩ := bind_eq_ok h
-  have kept := ruleTelescopeLoopBacking _ ctorParamsCallbackBacking _ _ _ _ _ call
+  have kept := ruleTelescopeLoopFrame laws _ (ctorParamsCallbackFrame laws) _ _ _ _ _ call
   cases r with
   | Err err => cases Result.ok_injective h; exact kept
   | Ok val =>
@@ -6032,20 +6084,21 @@ private theorem ctorFieldsBacking {ck : check.Checker} {ctor : inductive.Ctor}
     · obtain ⟨_, _, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
       exact kept
-    · exact kept.trans (ruleTelescopeLoopBacking _ ctorFieldsCallbackBacking _ _ _ _ _ h)
+    · exact laws.trans kept (ruleTelescopeLoopFrame laws _ (ctorFieldsCallbackFrame laws) _ _ _ _ _ h)
 
-private theorem minorTelescopeBacking {ck : check.Checker} {shape : U32}
+include laws in
+private theorem minorTelescopeFrame {ck : check.Checker} {shape : U32}
     {opened : inductive.minor_premise.closure} {out}
     (h : check.Checker.telescope
       inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
-      ck shape opened = .ok out) : TermsBackingKept ck.en.t out.2.en.t :=
-  ruleTelescopeLoopBacking _ minorCallbackBacking _ _ _ _ _ h
+      ck shape opened = .ok out) : keeps ck.en.t out.2.en.t :=
+  ruleTelescopeLoopFrame laws _ (minorCallbackFrame laws) _ _ _ _ _ h
 
-private theorem indAppBacking {ck : check.Checker} {e : U32} {inds : Slice inductive.Ind}
+include laws in
+private theorem indAppFrame {ck : check.Checker} {e : U32} {inds : Slice inductive.Ind}
     {params levels : Slice U32} {out}
-    (h : inductive.ind_app ck e inds params levels = .ok out) :
-    TermsBackingKept ck.en.t out.2.en.t :=
-  queryBackingOfEqual (congrArg (fun c : check.Checker => c.en.t)
+    (h : inductive.ind_app ck e inds params levels = .ok out) : keeps ck.en.t out.2.en.t :=
+  laws.of_eq (congrArg (fun c : check.Checker => c.en.t)
     (Layered.Check.ind_app_checker (o := out.1) h))
 
 private abbrev MinorEntry := U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32
@@ -6058,70 +6111,107 @@ private def minorOutTerms (out : MinorOut) : term.Terms :=
   match out with
   | .inl (_, ck) | .inr (_, _, ck) => ck.en.t
 
-private theorem minorPremiseLoopBacking (inds : Slice inductive.Ind) (params levels motives : Slice U32) :
+include laws binds in
+private theorem minorPremiseLoopFrame (inds : Slice inductive.Ind) (params levels motives : Slice U32) :
     ∀ ck ctor fields ret idx indices cf cv cv1 mt mt1 ihs recs opened slice iter i msg
       packed extra metas ev ctx packed' extra' metas' ev' ctx' out,
       inductive.minor_premise_loop inds params levels motives ck ctor fields ret idx indices cf cv cv1 mt
         mt1 ihs recs opened slice iter i msg packed extra metas ev ctx packed' extra' metas' ev' ctx' = .ok out →
-        TermsBackingKept ck.en.t (minorOutTerms out) := by
+        keeps ck.en.t (minorOutTerms out) := by
   partial_induct inductive.minor_premise_loop
   intro loop ih ck ctor fields ret idx indices cf cv cv1 mt mt1 ihs recs opened slice iter i msg
     packed extra metas ev ctx packed' extra' metas' ev' ctx' out h
-  unwind h using [queryBindBacking, checkedLocalBacking, minorTelescopeBacking, indAppBacking,
-    verifierAppsBacking, queryAppBacking]
+  let queryBind := @CheckerBindFrame.step keeps binds
+  let checkedLocal := @checkedLocalFrame keeps laws
+  let minorTelescope := @minorTelescopeFrame keeps laws
+  let indApp := @indAppFrame keeps laws
+  let verifierApps := @recursorAppsFrame keeps laws
+  let queryApp := @recursorAppTermFrame keeps laws
+  unwind h using [queryBind, checkedLocal, minorTelescope, indApp, verifierApps, queryApp]
   all_goals first
-    | (have := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h; chain_term_backing)
+    | (have := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h;
+        chain_checker_term_frame keeps laws)
     | (subst_pairs; cases Result.ok_injective h; simp only [minorOutTerms];
-        chain_term_backing)
+        chain_checker_term_frame keeps laws)
 
-private theorem minorPremiseLoopBacking' {inds params levels motives ck ctor fields ret idx indices
+include laws binds in
+private theorem minorPremiseLoopFrame' {inds params levels motives ck ctor fields ret idx indices
     cf cv cv1 mt mt1 ihs recs opened slice iter i msg packed extra metas ev ctx packed' extra' metas' ev' ctx' out}
     (h : inductive.minor_premise_loop inds params levels motives ck ctor fields ret idx indices cf cv cv1 mt
       mt1 ihs recs opened slice iter i msg packed extra metas ev ctx packed' extra' metas' ev' ctx' = .ok out) :
-    TermsBackingKept ck.en.t (minorOutTerms out) :=
-  minorPremiseLoopBacking _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h
+    keeps ck.en.t (minorOutTerms out) :=
+  minorPremiseLoopFrame laws binds _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h
 
-private theorem minorPremiseBacking {ck : check.Checker} {ctor : inductive.Ctor}
+include laws binds in
+private theorem minorPremiseFrame {ck : check.Checker} {ctor : inductive.Ctor}
     {shapes : Slice (Option (U32 × Usize))} {inds : Slice inductive.Ind}
     {params levels motives : Slice U32} {out}
     (h : inductive.minor_premise ck ctor shapes inds params levels motives = .ok out) :
-    TermsBackingKept ck.en.t out.2.en.t := by
+    keeps ck.en.t out.2.en.t := by
   rw [inductive.minor_premise.eq_def] at h
-  unwind h using [ctorFieldsBacking, indAppBacking, verifierConstBacking, verifierAppsBacking, queryAppBacking,
-    minorPremiseLoopBacking']
-  all_goals (subst_pairs; cases Result.ok_injective h; simp only [minorOutTerms] at *; chain_term_backing)
+  let ctorFields := @ctorFieldsFrame keeps laws
+  let indApp := @indAppFrame keeps laws
+  let verifierConst := @recursorConstantFrame keeps laws
+  let verifierApps := @recursorAppsFrame keeps laws
+  let queryApp := @recursorAppTermFrame keeps laws
+  let minorLoop := @minorPremiseLoopFrame' keeps laws binds
+  unwind h using [ctorFields, indApp, verifierConst, verifierApps, queryApp, minorLoop]
+  all_goals
+    subst_pairs
+    cases Result.ok_injective h
+    simp only [minorOutTerms] at *
+    chain_checker_term_frame keeps laws
 
-private theorem minorPremisesLoopBacking (inds : Slice inductive.Ind) (params levels motives : Slice U32) :
+include laws binds in
+private theorem minorPremisesLoopFrame (inds : Slice inductive.Ind) (params levels motives : Slice U32) :
     ∀ iter ck minors args out,
       inductive.minor_premises_loop inds params levels motives iter ck minors args = .ok out →
-      TermsBackingKept ck.en.t out.2.en.t := by
+      keeps ck.en.t out.2.en.t := by
   partial_induct inductive.minor_premises_loop
   intro loop ih iter ck minors args out h
-  unwind h using [minorPremiseBacking]
+  let minorPremise := @minorPremiseFrame keeps laws binds
+  unwind h using [minorPremise]
   all_goals first
-    | (have := ih _ _ _ _ _ h; chain_term_backing)
-    | query_backing_return h
+    | (have := ih _ _ _ _ _ h; chain_checker_term_frame keeps laws)
+    | rec_terms_return h keeps laws
 
-private theorem minorPremisesBacking {ck : check.Checker} {ctors : Slice inductive.Ctor}
+include laws binds in
+private theorem minorPremisesFrame {ck : check.Checker} {ctors : Slice inductive.Ctor}
     {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))} {inds : Slice inductive.Ind}
     {params levels motives : Slice U32} {out}
     (h : inductive.minor_premises ck ctors shapes inds params levels motives = .ok out) :
-    TermsBackingKept ck.en.t out.2.en.t := by
+    keeps ck.en.t out.2.en.t := by
   rw [inductive.minor_premises.eq_def] at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
-  exact minorPremisesLoopBacking _ _ _ _ _ _ _ _ _ h
+  exact minorPremisesLoopFrame laws binds _ _ _ _ _ _ _ _ _ h
+
+include laws binds in
+/-- Recursor generation preserves any checker term frame that `bind` also preserves, on every
+returned verdict. -/
+theorem recursorDeclarationsFrame {ck : check.Checker} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))}
+    {recnames recps levels : Slice U32} {flag : Bool} {elim : U32} {out}
+    (h : inductive.recursor_declarations ck inds ctors shapes recnames recps levels flag elim = .ok out) :
+    keeps ck.en.t out.2.en.t := by
+  rw [inductive.recursor_declarations.eq_def] at h
+  let termsParamLevels := @termsParamLevelsFrame keeps laws
+  let binderLocals := @binderLocalsFrame keeps laws
+  let motiveInfos := @motiveInfosFrame keeps laws binds
+  let minorPremises := @minorPremisesFrame keeps laws binds
+  let recursorDecls := @recursorDeclsFrame keeps laws binds
+  unwind h using [termsParamLevels, binderLocals, motiveInfos, minorPremises, recursorDecls]
+  all_goals rec_terms_return h keeps laws
+
+end RecursorFrames
 
 /-- Recursor generation preserves the leases and backing of the checker term store. -/
 theorem recursorDeclarationsBacking {ck : check.Checker} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))}
     {recnames recps levels : Slice U32} {flag : Bool} {elim : U32} {out}
     (h : inductive.recursor_declarations ck inds ctors shapes recnames recps levels flag elim = .ok out) :
-    TermsBackingKept ck.en.t out.2.en.t := by
-  rw [inductive.recursor_declarations.eq_def] at h
-  unwind h using [termsParamLevelsBacking, binderLocalsBacking, motiveInfosBacking,
-    minorPremisesBacking, recursorDeclsBacking]
-  all_goals query_backing_return h
+    TermsBackingKept ck.en.t out.2.en.t :=
+  recursorDeclarationsFrame checkerBackingFrame checkerBindBacking h
 
 end QueryBacking
 
