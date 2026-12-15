@@ -81,7 +81,7 @@ impl UserCache {
     }
 
     /// Look up `key` for `source` in `workspace`: prefers Leap's own source-built entry (portable or
-    /// canonical-source-path-scoped), and when `!leap_only` falls back to a workspace-, source-, and stock-file-scoped
+    /// source-path-scoped), and when `!leap_only` falls back to a workspace-, source-, and stock-file-scoped
     /// `.olean` conversion (`Origin::StandIn`) so unknown stock provenance never leaks across checkouts, distinct
     /// lexical symlinks, or rebuilt `.olean`s, while preserving same-checkout warm hits and `--no-olean` independence.
     pub(crate) fn lookup_in(&self, key: &Hash, source: &Path, workspace: &Path, leap_only: bool) -> Option<Entry> {
@@ -93,9 +93,10 @@ impl UserCache {
         if leap_only {
             return None;
         }
-        let canon_ws = canonical_source(workspace);
-        let canon_src = canonical_source(source);
-        let skey = stand_in_key(key, &canon_ws, &canon_src);
+        let canon_ws = canonical_path(workspace);
+        let norm_src = normalize_source(source);
+        let real_src = canonical_path(&norm_src);
+        let skey = stand_in_key(key, &canon_ws, &norm_src, &real_src);
         let (path, entry) = self.read_index(&skey)?;
         if entry.get("workspace").and_then(|v| v.as_str()) != Some(canon_ws.to_string_lossy().as_ref()) {
             return None;
@@ -114,22 +115,24 @@ impl UserCache {
             }
             stock_files.push(PathBuf::from(file));
         }
-        self.validate_entry(&entry, &path, source, Some(&canon_src), stock_files, true)
+        self.validate_entry(&entry, &path, &norm_src, Some((&norm_src, &real_src)), stock_files, true)
     }
 
     /// The entry of `key`, when the store has its artifact and the files the module read are unchanged: those its entry
     /// names relative to the directory of the module's source `source`, as [`UserCache::record`] keeps them, so that an
     /// entry another machine's build made serves a checkout of the same package anywhere. When the module observed or
-    /// embedded its source path, lookup redirects to the entry scoped to `source`'s canonical path.
+    /// embedded its source path, lookup redirects to the entry scoped to both `source`'s lexical path (matching Lake's
+    /// `mod.leanFile`) and its canonical target (so symlink retargeting with identical bytes still invalidates).
     pub(crate) fn lookup(&self, key: &Hash, source: &Path) -> Option<Entry> {
         let (path, entry) = self.read_index(key)?;
+        let norm_src = normalize_source(source);
         if entry.get("path_dependent").and_then(|v| v.as_bool()) == Some(true) {
-            let canon = canonical_source(source);
-            let path_key = key_for_path(key, &canon);
+            let real_src = canonical_path(&norm_src);
+            let path_key = key_for_path(key, &norm_src, &real_src);
             let (scoped_path, scoped_entry) = self.read_index(&path_key)?;
-            return self.validate_entry(&scoped_entry, &scoped_path, source, Some(&canon), Vec::new(), true);
+            return self.validate_entry(&scoped_entry, &scoped_path, &norm_src, Some((&norm_src, &real_src)), Vec::new(), true);
         }
-        self.validate_entry(&entry, &path, source, None, Vec::new(), false)
+        self.validate_entry(&entry, &path, &norm_src, None, Vec::new(), false)
     }
 
     fn read_index(&self, key: &Hash) -> Option<(PathBuf, serde_json::Value)> {
@@ -148,18 +151,22 @@ impl UserCache {
         entry: &serde_json::Value,
         path: &Path,
         source: &Path,
-        expected_source_path: Option<&Path>,
+        expected_source_path: Option<(&Path, &Path)>,
         stock_files: Vec<PathBuf>,
         path_dependent: bool,
     ) -> Option<Entry> {
-        if let Some(canon) = expected_source_path {
-            if entry.get("source_path").and_then(|v| v.as_str()) != Some(canon.to_string_lossy().as_ref()) {
+        if let Some((norm_src, real_src)) = expected_source_path {
+            if entry.get("source_path").and_then(|v| v.as_str()) != Some(norm_src.to_string_lossy().as_ref()) {
                 return None;
             }
-        } else if let Some(recorded_path) = entry.get("source_path").and_then(|v| v.as_str()) {
-            if recorded_path != canonical_source(source).to_string_lossy().as_ref() {
+            if entry.get("real_source_path").and_then(|v| v.as_str()) != Some(real_src.to_string_lossy().as_ref()) {
                 return None;
             }
+        } else if entry.get("source_path").is_some()
+            || entry.get("real_source_path").is_some()
+            || entry.get("workspace").is_some()
+        {
+            return None;
         }
         let artifact = crate::artifact::of_hex(entry["artifact"].as_str().expect("an index entry's artifact"))
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -189,8 +196,9 @@ impl UserCache {
 
     /// Record the artifact `artifact` of the build's store `build` as `key`'s, a key of module key `module`, with the
     /// module's messages `messages` and the files `reads` its elaboration read, each relative to the directory of the
-    /// module's source `source`. When `path_dependent` is true, the entry is stored under a canonical-source-path-scoped
-    /// key with a redirect marker at `key` so distinct checkouts never cross-contaminate or thrash each other.
+    /// module's source `source`. When `path_dependent` is true, the entry is stored under a key scoped to both the
+    /// lexical source path and its canonical target, with a redirect marker at `key` so distinct checkouts and distinct
+    /// lexical symlinks never cross-contaminate or thrash each other.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn record(
         &self,
@@ -204,19 +212,22 @@ impl UserCache {
         path_dependent: bool,
     ) {
         link(&crate::artifact::path(build, artifact), &crate::artifact::path(&self.store, artifact));
-        let dir = source.parent().expect("a source's directory");
+        let norm_src = normalize_source(source);
+        let dir = norm_src.parent().expect("a source's directory");
         let reads: Vec<[String; 2]> = reads.iter().filter_map(|file| {
-            let bytes = std::fs::read(file).ok()?;
-            Some([relative(dir, file).display().to_string(), blake3::hash(&bytes).to_hex().to_string()])
+            let abs = normalize_source(file);
+            let bytes = std::fs::read(&abs).ok()?;
+            Some([relative(dir, &abs).display().to_string(), blake3::hash(&bytes).to_hex().to_string()])
         }).collect();
         if path_dependent {
-            let canon = canonical_source(source);
-            let path_key = key_for_path(key, &canon);
+            let real_src = canonical_path(&norm_src);
+            let path_key = key_for_path(key, &norm_src, &real_src);
             let scoped = serde_json::json!({
                 "artifact": crate::artifact::hex(artifact),
                 "messages": messages,
                 "reads": reads,
-                "source_path": canon.to_string_lossy(),
+                "source_path": norm_src.to_string_lossy(),
+                "real_source_path": real_src.to_string_lossy(),
             });
             self.write_index(&path_key, &scoped);
             self.write_index(key, &serde_json::json!({"path_dependent": true}));
@@ -224,8 +235,7 @@ impl UserCache {
             let entry = serde_json::json!({"artifact": crate::artifact::hex(artifact), "messages": messages, "reads": reads});
             self.write_index(key, &entry);
         }
-        let mark = self.modules.join(crate::artifact::hex(module));
-        std::fs::write(&mark, b"").unwrap_or_else(|e| panic!("{}: {e}", mark.display()));
+        self.touch_module_mark(module);
     }
 
     /// Record a converted stock `.olean` (`Origin::StandIn`) under a workspace- and source-scoped key bound to the
@@ -248,7 +258,7 @@ impl UserCache {
         if stock_files.is_empty() {
             return false;
         }
-        let canon_ws = canonical_source(workspace);
+        let canon_ws = canonical_path(workspace);
         let mut hashed = Vec::with_capacity(stock_files.len());
         for (file, consumed_hash) in stock_files {
             // Preserve symlinks at `file`: only anchor relative paths against `canon_ws`.
@@ -260,20 +270,30 @@ impl UserCache {
             hashed.push([current.to_string_lossy().into_owned(), crate::artifact::hex(consumed_hash)]);
         }
         link(&crate::artifact::path(build, artifact), &crate::artifact::path(&self.store, artifact));
-        let canon_src = canonical_source(source);
-        let skey = stand_in_key(key, &canon_ws, &canon_src);
+        let norm_src = normalize_source(source);
+        let real_src = canonical_path(&norm_src);
+        let skey = stand_in_key(key, &canon_ws, &norm_src, &real_src);
         let entry = serde_json::json!({
             "artifact": crate::artifact::hex(artifact),
             "messages": messages,
             "reads": [],
             "workspace": canon_ws.to_string_lossy(),
-            "source_path": canon_src.to_string_lossy(),
+            "source_path": norm_src.to_string_lossy(),
+            "real_source_path": real_src.to_string_lossy(),
             "stock_files": hashed,
         });
         self.write_index(&skey, &entry);
-        let mark = self.modules.join(crate::artifact::hex(module));
-        std::fs::write(&mark, b"").unwrap_or_else(|e| panic!("{}: {e}", mark.display()));
+        self.touch_module_mark(module);
         true
+    }
+
+    fn touch_module_mark(&self, module: &Hash) {
+        let mark = self.modules.join(crate::artifact::hex(module));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&mark) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => panic!("{}: {e}", mark.display()),
+        }
     }
 
     fn write_index(&self, key: &Hash, entry: &serde_json::Value) {
@@ -284,21 +304,40 @@ impl UserCache {
     }
 }
 
-fn canonical_source(source: &Path) -> PathBuf {
-    std::fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf())
+/// Normalize `source` to a clean lexical absolute path (removing `.` components) without resolving symlinks.
+fn normalize_source(source: &Path) -> PathBuf {
+    let abs = std::path::absolute(source).unwrap_or_else(|_| source.to_path_buf());
+    let mut out = PathBuf::new();
+    for comp in abs.components() {
+        if !matches!(comp, std::path::Component::CurDir) {
+            out.push(comp.as_os_str());
+        }
+    }
+    out
 }
 
-fn key_for_path(key: &Hash, canonical_source: &Path) -> Hash {
+fn canonical_path(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| normalize_source(path))
+}
+
+fn key_for_path(key: &Hash, source: &Path, real_source: &Path) -> Hash {
     let mut h = blake3::Hasher::new_derive_key("leap module cache v3: path");
     h.update(key);
-    h.update(canonical_source.as_os_str().as_encoded_bytes());
+    for part in [source.as_os_str().as_encoded_bytes(), real_source.as_os_str().as_encoded_bytes()] {
+        h.update(&(part.len() as u64).to_le_bytes());
+        h.update(part);
+    }
     *h.finalize().as_bytes()
 }
 
-fn stand_in_key(key: &Hash, workspace: &Path, canonical_source: &Path) -> Hash {
+fn stand_in_key(key: &Hash, workspace: &Path, source: &Path, real_source: &Path) -> Hash {
     let mut h = blake3::Hasher::new_derive_key("leap module cache v3: stand-in");
     h.update(key);
-    for part in [workspace.as_os_str().as_encoded_bytes(), canonical_source.as_os_str().as_encoded_bytes()] {
+    for part in [
+        workspace.as_os_str().as_encoded_bytes(),
+        source.as_os_str().as_encoded_bytes(),
+        real_source.as_os_str().as_encoded_bytes(),
+    ] {
         h.update(&(part.len() as u64).to_le_bytes());
         h.update(part);
     }
@@ -438,13 +477,17 @@ mod tests {
         let mod_key = [11; 32];
         cache.record(&mod_key, &key, &art_a, "1:0: warning: from-a\n", &[], &src_a, &build, true);
 
-        // Hits in A and via symlink to A, misses in B.
+        // Hits in A (including clean lexical aliases like `Src/./M.lean`), misses at a distinct symlink path or checkout B.
         let hit_a = cache.lookup(&key, &src_a).expect("hit in checkout A");
         assert!(hit_a.path_dependent);
         assert_eq!(hit_a.artifact, art_a);
         assert_eq!(hit_a.messages, "1:0: warning: from-a\n");
-        let hit_link = cache.lookup(&key, &link_a.join("Src/M.lean")).expect("hit via symlink to A");
-        assert_eq!(hit_link.artifact, art_a);
+        let hit_clean = cache.lookup(&key, &root.join("checkout-a/Src/./M.lean")).expect("hit via uncleaned lexical path");
+        assert_eq!(hit_clean.artifact, art_a);
+        assert!(
+            cache.lookup(&key, &link_a.join("Src/M.lean")).is_none(),
+            "distinct lexical symlink path must not reuse another path's path-dependent entry",
+        );
         assert!(cache.lookup(&key, &src_b).is_none(), "must miss in checkout B");
 
         // Recording B caches B without clobbering A.
@@ -556,6 +599,125 @@ mod tests {
         cache.record(&mod_key, &key, &built_portable, "", &[], &sym_a, &build, false);
         assert_eq!(cache.lookup_in(&key, &sym_b, &ws_b, true).unwrap().artifact, built_portable);
         assert_eq!(cache.lookup_in(&key, &sym_b, &ws_b, false).unwrap().artifact, built_portable);
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Individual symlinked `.lean` sources and symlinked read files isolate distinct lexical paths sharing one target,
+    /// preserve portable cross-checkout hits when adjacent data matches, invalidate when either symlink is retargeted
+    /// while its old target remains on disk, and enforce strict portable/scoped slot separation.
+    #[test]
+    fn symlink_source_and_reads_isolation_and_retargeting() {
+        use crate::artifact::{Header, Origin, Section};
+        let root = std::env::temp_dir().join(format!("leap-user-cache-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules") };
+        let build = root.join("build");
+        let (ws1, ws2, ws3, shared, targets) = (
+            root.join("ws-1"),
+            root.join("ws-checkout-2"),
+            root.join("ws-3"),
+            root.join("shared"),
+            root.join("targets"),
+        );
+        for dir in [
+            &cache.store,
+            &cache.index,
+            &cache.modules,
+            &build,
+            &ws1.join("Pkg"),
+            &ws2.join("Pkg"),
+            &ws3.join("Pkg"),
+            &shared,
+            &targets,
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let shared_src = shared.join("M.lean");
+        std::fs::write(&shared_src, "def x := 1\n").unwrap();
+        std::fs::write(shared.join("data.txt"), "from-target-dir").unwrap();
+        std::fs::write(ws1.join("d1.txt"), "from-ws-1").unwrap();
+        std::fs::write(ws1.join("d2.txt"), "from-ws-1-retargeted").unwrap();
+        std::os::unix::fs::symlink(ws1.join("d1.txt"), ws1.join("Pkg/data.txt")).unwrap();
+        std::fs::write(ws2.join("Pkg/data.txt"), "from-ws-2").unwrap();
+        std::fs::write(ws3.join("Pkg/data.txt"), "from-ws-1").unwrap();
+        let (sym1, sym2, sym3) = (ws1.join("Pkg/M.lean"), ws2.join("Pkg/M.lean"), ws3.join("Pkg/M.lean"));
+        std::os::unix::fs::symlink(&shared_src, &sym1).unwrap();
+        std::os::unix::fs::symlink(&shared_src, &sym2).unwrap();
+        std::os::unix::fs::symlink(&shared_src, &sym3).unwrap();
+
+        let mk_art = |origin: Origin, body: &[u8]| {
+            let hdr = Header { module: "Pkg.M".into(), origin, base: [1; 32], direct: Vec::new() };
+            crate::artifact::store(&build, &hdr, &[], &[(Section::Constants, body)]).unwrap()
+        };
+        let art1 = mk_art(Origin::Built, b"built-ws1");
+        let art2 = mk_art(Origin::Built, b"built-ws2");
+        let art_incl = mk_art(Origin::Built, b"built-include-only");
+        let art_standin = mk_art(Origin::StandIn, b"standin-ws1");
+
+        // 1. Path-dependent source builds at distinct lexical symlinks sharing `shared/M.lean` must isolate without thrashing.
+        let (mod_key, pd_key) = ([30; 32], [31; 32]);
+        cache.record(&mod_key, &pd_key, &art1, "ws1\n", &[], &sym1, &build, true);
+        assert_eq!(cache.lookup(&pd_key, &sym1).expect("warm hit in ws1").artifact, art1);
+        assert!(cache.lookup(&pd_key, &sym2).is_none(), "distinct lexical symlink must miss");
+        cache.record(&mod_key, &pd_key, &art2, "ws2\n", &[], &sym2, &build, true);
+        assert_eq!(cache.lookup(&pd_key, &sym2).expect("warm hit in ws2").artifact, art2);
+        assert_eq!(cache.lookup(&pd_key, &sym1).expect("ws1 still hits without thrash").artifact, art1);
+
+        // 2. Portable static-relative `include_str` keeps reads relative to the symlink's directory:
+        // hits when adjacent data matches (ws3), misses when adjacent data differs (ws2), and misses when symlinked
+        // `data.txt` is retargeted while `d1.txt` stays on disk.
+        let incl_key = [32; 32];
+        cache.record(&[33; 32], &incl_key, &art_incl, "", &[ws1.join("Pkg/data.txt")], &sym1, &build, false);
+        let hit_ws3 = cache.lookup(&incl_key, &sym3).expect("portable hit in ws3 with equal adjacent data");
+        assert!(!hit_ws3.path_dependent);
+        assert_eq!(hit_ws3.reads, vec![ws3.join("Pkg/data.txt")]);
+        assert!(cache.lookup(&incl_key, &sym2).is_none(), "different adjacent data in ws2 must miss");
+        std::fs::remove_file(ws1.join("Pkg/data.txt")).unwrap();
+        std::os::unix::fs::symlink(ws1.join("d2.txt"), ws1.join("Pkg/data.txt")).unwrap();
+        assert!(ws1.join("d1.txt").is_file(), "old data target remains on disk");
+        assert!(
+            cache.lookup(&incl_key, &sym1).is_none(),
+            "retargeting symlinked read file must invalidate even while old target remains on disk",
+        );
+
+        // 3. Retargeting a `.lean` source symlink to a different target with identical bytes while the old target
+        // remains on disk must invalidate both path-dependent source builds and converted stock stand-ins.
+        let (t1, t2) = (targets.join("v1.lean"), targets.join("longer-v2.lean"));
+        std::fs::write(&t1, "def same := 1\n").unwrap();
+        std::fs::write(&t2, "def same := 1\n").unwrap();
+        let ret_src = ws1.join("Pkg/Retarget.lean");
+        std::os::unix::fs::symlink(&t1, &ret_src).unwrap();
+        let olean = ws1.join("Retarget.olean");
+        std::fs::write(&olean, b"stock-olean").unwrap();
+        let olean_hash = *blake3::hash(b"stock-olean").as_bytes();
+        let (ret_key, ret_si_key) = ([34; 32], [35; 32]);
+        cache.record(&[36; 32], &ret_key, &art1, "", &[], &ret_src, &build, true);
+        assert!(cache.record_stand_in(&[37; 32], &ret_si_key, &art_standin, "", &ret_src, &ws1, &[(olean, olean_hash)], &build));
+        assert!(cache.lookup(&ret_key, &ret_src).is_some());
+        assert!(cache.lookup_in(&ret_si_key, &ret_src, &ws1, false).is_some());
+
+        std::fs::remove_file(&ret_src).unwrap();
+        std::os::unix::fs::symlink(&t2, &ret_src).unwrap();
+        assert!(t1.is_file(), "old source target remains on disk");
+        assert!(
+            cache.lookup(&ret_key, &ret_src).is_none(),
+            "retargeting path-dependent source symlink must invalidate even with identical bytes",
+        );
+        assert!(
+            cache.lookup_in(&ret_si_key, &ret_src, &ws1, false).is_none(),
+            "retargeting stand-in source symlink must invalidate even with identical bytes",
+        );
+
+        // 4. Strict slot separation: a direct portable index entry carrying scoped fields is rejected.
+        let bad_key = [38; 32];
+        cache.write_index(&bad_key, &serde_json::json!({
+            "artifact": crate::artifact::hex(&art1),
+            "messages": "",
+            "reads": [],
+            "source_path": sym1.to_string_lossy(),
+        }));
+        assert!(cache.lookup(&bad_key, &sym1).is_none(), "scoped field in portable slot must be rejected");
 
         std::fs::remove_dir_all(&root).unwrap();
     }

@@ -3575,12 +3575,13 @@ pub fn record_file_reads<C: Core>(e: &mut Elab<C>) {
     }
 }
 
-/// The files Lean code opened for reading since [`record_file_reads`], each once by canonical path, which ends the
-/// recording.
+/// The files Lean code opened for reading since [`record_file_reads`], each once by lexical absolute path
+/// (preserving symlinks so retargeting a symlinked data file invalidates even while the old target stays on disk),
+/// which ends the recording.
 pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Vec<std::path::PathBuf> {
     let Some(mut meta) = Meta::enter(e) else { return Vec::new() };
     let observed = meta.rt.io.take_observed().unwrap_or_default();
-    let mut reads: Vec<_> = observed.read.into_iter().map(|file| std::fs::canonicalize(&file).unwrap_or(file)).collect();
+    let mut reads: Vec<_> = observed.read.into_iter().map(|file| std::path::absolute(&file).unwrap_or(file)).collect();
     reads.sort();
     reads.dedup();
     reads

@@ -990,11 +990,9 @@ impl LspSession {
         cx.e.m.modules.as_mut().expect("session modules").clear_closures();
 
         // Enter the target module `M`.
-        let file_canon = config
-            .file_path
-            .canonicalize()
-            .unwrap_or_else(|_| config.file_path.clone());
-        let file_path_str = file_canon.to_string_lossy().into_owned();
+        // Preserve symlinks on the open document path, matching Lean's `DocumentMeta.mkInputContext`
+        // (`fileUriToPath? doc.uri`) so `getFileName` and relative `include_str` resolve at the lexical URI path.
+        let file_path_str = config.file_path.to_string_lossy().into_owned();
         let mod_name = enter_module(&mut cx, &config.module_name);
         if let Some(reason) = cx.e.m.import_conflict() {
             return Err((0, reason));

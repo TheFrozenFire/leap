@@ -93,7 +93,10 @@ impl Layout {
             names.push(name.clone());
             imports.push(own);
             stock.push(i);
-            files.push(source(project, name));
+            // Synthetic stock-export checkouts (package graphs and test shards) map module names to real package files
+            // with symlinks, so canonicalize here; Lake plans (`Layout::plan`) keep Lake's lexical `mod.leanFile`.
+            let src = source(project, name);
+            files.push(src.canonicalize().unwrap_or(src));
             let header: VisibilityHeader = serde_json::from_str(visibility[i]).expect("module flag in visibility.jsonl");
             module.push(header.module);
             sourceless.push(!has_source);

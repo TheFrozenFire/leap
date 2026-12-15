@@ -473,4 +473,35 @@ mod tests {
         std::fs::write(d.join("lakefile.lean"), "package rs\n").unwrap();
         assert!(!snapshot(&o, &p, Some(&recorded), &[]).unwrap().same(&recorded), "a changed stamp is read");
     }
+
+    /// Retargeting a symlinked `.lean` source file invalidates the cached plan even when the old target stays on disk
+    /// with identical header/content.
+    #[test]
+    fn retargeting_symlinked_source_invalidates_plan_cache_while_old_target_remains() {
+        let dir = Dir::new("sym-retarget");
+        let d = dir.path();
+        let (t1, t2, link) = (d.join("target1.lean"), d.join("target2.lean"), d.join("A.lean"));
+        std::fs::write(&t1, "def a := 1\n").unwrap();
+        std::fs::write(&t2, "def a := 1\n").unwrap();
+        std::os::unix::fs::symlink(&t1, &link).unwrap();
+
+        let file = d.join("plan.json");
+        let json = serde_json::json!({"root": "r", "targets": [], "env": [], "natives": [], "modules": [{"name": "A",
+            "file": &link, "package": "r", "module": false, "imports": [], "settings": [], "precompile": false}]});
+        let p: Plan = serde_json::from_str(&json.to_string()).unwrap();
+        std::fs::write(&file, json.to_string()).unwrap();
+
+        let mut o = Observed::default();
+        o.read.insert(link.clone());
+        o.real.insert(link.clone());
+        let entry = d.join("plans").join(key(d, d, d, d, &[]));
+        std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        assert!(store(&entry, &file, &p, &o, &[]));
+        assert!(lookup(&entry, &file, &[]).is_some());
+
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&t2, &link).unwrap();
+        assert!(t1.is_file(), "old target stays present on disk");
+        assert!(lookup(&entry, &file, &[]).is_none(), "retargeting symlinked source must miss plan cache");
+    }
 }
