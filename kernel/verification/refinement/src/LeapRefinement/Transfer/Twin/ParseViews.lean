@@ -710,6 +710,350 @@ theorem parse.views.Input.name_native_module_src {self : parse.Input} {module : 
               rw [hins2', bind_ok]
               exact (body_lift_ok h).1
 
+/-- The `bootstrap_layout_writable` first closure tests native-module registration by module index. -/
+theorem parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32ArrayU832Bool.call_mut_src
+    {c : parse.views.bootstrap.Input.bootstrap_layout_writable.closure}
+    {tupled_args : U32 × Array U8 32#usize} {own : Option InputId}
+    {q rest : Cursor pureSignature}
+    {r : Bool × parse.views.bootstrap.Input.bootstrap_layout_writable.closure}
+    (hnat : ∀ fm, c.views.native_modules.flat = some fm →
+      FlatBaseOK PairU32ArcStr.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32ArrayU832Bool.call_mut
+        c tupled_args).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32ArrayU832Bool.call_mut
+        c tupled_args).entry q = ok (r, rest)) :
+    parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32ArrayU832Bool.call_mut
+      c tupled_args = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32ArrayU832Bool.call_mut.eq_body]
+    at h
+  unfold parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32ArrayU832Bool.call_mut
+  change Std.bind
+    (storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+      core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket U32)
+      PairU32ArcStr.Insts.Leap_kernelStoragePageRecord c.views.native_modules
+      tupled_args.1) _ = ok r
+  obtain ⟨b, mid, hg, h⟩ := body_bind_ok h
+  have hg' := Leap.Host.Accessors.mapContainsKey_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr hnat hq hg
+  rw [hg', bind_ok]
+  exact (body_lift_ok h).1
+
+/-- `Iterator::all` over the bootstrap layout predicate closure: every step preserves the captured views,
+so the native-module flat backing carries through the loop. -/
+theorem StdModel.all.i827400028_src
+    {self : core.slice.iter.Iter (U32 × Array U8 32#usize)}
+    {p : parse.views.bootstrap.Input.bootstrap_layout_writable.closure}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : Bool × core.slice.iter.Iter (U32 × Array U8 32#usize)}
+    (hnat : ∀ fm, p.views.native_modules.flat = some fm →
+      FlatBaseOK PairU32ArcStr.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_5 self p).eval
+      (Leap.Host.Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_5 self p).entry q =
+        ok (r, rest)) :
+    StdModel.all (core.iter.traits.iterator.IteratorSliceIter (U32 × Array U8 32#usize))
+      parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32ArrayU832Bool
+      self p = ok r := by
+  rw [Leap.Host.Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_5.eq_body] at h
+  refine Body.mutual_spec (σ := pureSignature) (I := Unit)
+    (In := fun _ => core.slice.iter.Iter (U32 × Array U8 32#usize) ×
+      parse.views.bootstrap.Input.bootstrap_layout_writable.closure)
+    (Out := fun _ => Bool × core.slice.iter.Iter (U32 × Array U8 32#usize))
+    (spec := fun (_ : Unit)
+      (x : core.slice.iter.Iter (U32 × Array U8 32#usize) ×
+        parse.views.bootstrap.Input.bootstrap_layout_writable.closure)
+      (q' : Cursor pureSignature)
+      (r' : Bool × core.slice.iter.Iter (U32 × Array U8 32#usize)) _ =>
+      (∀ fm, x.2.views.native_modules.flat = some fm →
+        FlatBaseOK PairU32ArcStr.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
+      AllReplies (LegalReply pureClosures own) q' →
+      StdModel.all (core.iter.traits.iterator.IteratorSliceIter (U32 × Array U8 32#usize))
+        parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32ArrayU832Bool
+        x.1 x.2 = ok r')
+    _ ?_ () (self, p) q r rest h hnat hq
+  intro _ ⟨it', p'⟩ callCore hcall q' r' mid' hrun hnat' hq'
+  dsimp only at hrun hnat' ⊢
+  obtain ⟨⟨item, self_it⟩, ha, hrun⟩ := bind_lift_ok hrun
+  rw [StdModel.all.eq_def]
+  have ha' : (core.iter.traits.iterator.IteratorSliceIter (U32 × Array U8 32#usize)).next it' =
+      ok (item, self_it) := ha
+  rw [ha', bind_ok]
+  dsimp only at hrun ⊢
+  cases item with
+  | none => exact (MBody.evalWith_lift_ok hrun).1
+  | some val =>
+    obtain ⟨a1, mid1, hcm, hrun⟩ := bind_body_ok hrun
+    obtain ⟨u1, hu1⟩ := body_prefix _ _ hcm
+    have hq1 := allReplies_suffix (hu1 ▸ hq')
+    have hcm' :
+        parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32ArrayU832Bool.call_mut
+          p' val = ok a1 :=
+      parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32ArrayU832Bool.call_mut_src
+        hnat' hq' hcm
+    have ha12 : a1.2 = p' := by
+      unfold parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32ArrayU832Bool.call_mut
+        at hcm'
+      obtain ⟨_, _, hcm'⟩ := bind_eq_ok hcm'
+      cases Result.ok_injective hcm'
+      rfl
+    change (parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32ArrayU832Bool.call_mut
+        p' val >>= fun (keep, p1) => if keep = true then
+          StdModel.all (core.iter.traits.iterator.IteratorSliceIter (U32 × Array U8 32#usize))
+            parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32ArrayU832Bool
+            self_it p1
+          else ok (false, self_it)) = ok r'
+    rw [hcm', Aeneas.Std.bind_tc_ok]
+    dsimp only
+    by_cases hb : a1.1 = true
+    · replace hrun := (evalWith_dite_pos hb).symm.trans hrun
+      simp only [hb, ↓reduceIte]
+      exact hcall () (self_it, a1.2) mid1 r' mid' (MBody.evalWith_call_ok hrun)
+        (ha12 ▸ hnat') hq1
+    · replace hrun := (evalWith_dite_neg hb).symm.trans hrun
+      simp only [hb, Bool.false_eq_true, ↓reduceIte]
+      exact (MBody.evalWith_lift_ok hrun).1
+
+/-- The `bootstrap_layout_writable` second closure tests whether the module's ordinal in `views.modules`
+equals the enumerated ordinal supplied in `tupled_args.1`. -/
+theorem parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool.call_mut_src
+    {c : parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1}
+    {tupled_args : Usize × (U32 × Array U8 32#usize)} {own : Option InputId}
+    {q rest : Cursor pureSignature}
+    {r : Bool × parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1}
+    (hmod : ∀ fm, c.views.modules.flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool.call_mut
+        c tupled_args).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool.call_mut
+        c tupled_args).entry q = ok (r, rest)) :
+    parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool.call_mut
+      c tupled_args = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool.call_mut.eq_body]
+    at h
+  unfold parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool.call_mut
+  change Std.bind
+    (storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+      core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket U32)
+      PairU32U32.Insts.Leap_kernelStoragePageRecord c.views.modules
+      tupled_args.2.1) _ = ok r
+  obtain ⟨o, mid, hg, h⟩ := body_bind_ok h
+  have hg' := Leap.Host.Accessors.mapGet_U32_EqU32_Blanket_PairU32U32 hmod hq hg
+  rw [hg', bind_ok]
+  exact (body_lift_ok h).1
+
+/-- `Iterator::all` over the enumerated bootstrap-layout check closure. -/
+theorem StdModel.all.i2302669535_src
+    {self : core.iter.adapters.enumerate.Enumerate
+      (core.slice.iter.Iter (U32 × Array U8 32#usize))}
+    {p : parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : Bool × core.iter.adapters.enumerate.Enumerate
+      (core.slice.iter.Iter (U32 × Array U8 32#usize))}
+    (hmod : ∀ fm, p.views.modules.flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_5 self p).eval
+      (Leap.Host.Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_5 self p).entry q =
+        ok (r, rest)) :
+    StdModel.all
+      (core.iter.traits.iterator.IteratorEnumerate
+        (core.iter.traits.iterator.IteratorSliceIter (U32 × Array U8 32#usize)))
+      parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool
+      self p = ok r := by
+  rw [Leap.Host.Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_5.eq_body] at h
+  refine Body.mutual_spec (σ := pureSignature) (I := Unit)
+    (In := fun _ => core.iter.adapters.enumerate.Enumerate
+      (core.slice.iter.Iter (U32 × Array U8 32#usize)) ×
+        parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1)
+    (Out := fun _ => Bool × core.iter.adapters.enumerate.Enumerate
+      (core.slice.iter.Iter (U32 × Array U8 32#usize)))
+    (spec := fun (_ : Unit)
+      (x : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter (U32 × Array U8 32#usize)) ×
+        parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1)
+      (q' : Cursor pureSignature)
+      (r' : Bool × core.iter.adapters.enumerate.Enumerate
+        (core.slice.iter.Iter (U32 × Array U8 32#usize))) _ =>
+      (∀ fm, x.2.views.modules.flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
+      AllReplies (LegalReply pureClosures own) q' →
+      StdModel.all
+        (core.iter.traits.iterator.IteratorEnumerate
+          (core.iter.traits.iterator.IteratorSliceIter (U32 × Array U8 32#usize)))
+        parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool
+        x.1 x.2 = ok r')
+    _ ?_ () (self, p) q r rest h hmod hq
+  intro _ ⟨it', p'⟩ callCore hcall q' r' mid' hrun hmod' hq'
+  dsimp only at hrun hmod' ⊢
+  obtain ⟨⟨item, self_it⟩, ha, hrun⟩ := bind_lift_ok hrun
+  rw [StdModel.all.eq_def]
+  have ha' :
+      (core.iter.traits.iterator.IteratorEnumerate
+        (core.iter.traits.iterator.IteratorSliceIter (U32 × Array U8 32#usize))).next it' =
+        ok (item, self_it) := ha
+  rw [ha', bind_ok]
+  dsimp only at hrun ⊢
+  cases item with
+  | none => exact (MBody.evalWith_lift_ok hrun).1
+  | some val =>
+    obtain ⟨a1, mid1, hcm, hrun⟩ := bind_body_ok hrun
+    obtain ⟨u1, hu1⟩ := body_prefix _ _ hcm
+    have hq1 := allReplies_suffix (hu1 ▸ hq')
+    have hcm' :
+        parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool.call_mut
+          p' val = ok a1 :=
+      parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool.call_mut_src
+        hmod' hq' hcm
+    have ha12 : a1.2 = p' := by
+      unfold parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool.call_mut
+        at hcm'
+      obtain ⟨_, _, hcm'⟩ := bind_eq_ok hcm'
+      obtain ⟨_, _, hcm'⟩ := bind_eq_ok hcm'
+      cases Result.ok_injective hcm'
+      rfl
+    change (parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool.call_mut
+        p' val >>= fun (keep, p1) => if keep = true then
+          StdModel.all
+            (core.iter.traits.iterator.IteratorEnumerate
+              (core.iter.traits.iterator.IteratorSliceIter (U32 × Array U8 32#usize)))
+            parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool
+            self_it p1
+          else ok (false, self_it)) = ok r'
+    rw [hcm', Aeneas.Std.bind_tc_ok]
+    dsimp only
+    by_cases hb : a1.1 = true
+    · replace hrun := (evalWith_dite_pos hb).symm.trans hrun
+      simp only [hb, ↓reduceIte]
+      exact hcall () (self_it, a1.2) mid1 r' mid' (MBody.evalWith_call_ok hrun)
+        (ha12 ▸ hmod') hq1
+    · replace hrun := (evalWith_dite_neg hb).symm.trans hrun
+      simp only [hb, Bool.false_eq_true, ↓reduceIte]
+      exact (MBody.evalWith_lift_ok hrun).1
+
+/-- A returning pure run of `Input::bootstrap_layout_writable` gives the source equation. -/
+theorem parse.views.bootstrap.Input.bootstrap_layout_writable_src {self : parse.Input}
+    {sections : Slice (U32 × Array U8 32#usize)} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Bool}
+    (hnat : ∀ fm, self.views.native_modules.flat = some fm →
+      FlatBaseOK PairU32ArcStr.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hmod : ∀ fm, self.views.modules.flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable self sections).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable self sections).entry q =
+        ok (r, rest)) :
+    parse.views.bootstrap.Input.bootstrap_layout_writable self sections = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.eq_body] at h
+  unfold parse.views.bootstrap.Input.bootstrap_layout_writable
+    core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.all
+    core.iter.traits.iterator.Iterator.all.default
+  by_cases hbase : self.views.base = 0#usize
+  · replace h := (body_dite_pos hbase).symm.trans h
+    simp only [hbase, ↓reduceIte]
+    by_cases hcur : core.option.Option.is_none self.views.current = true
+    · replace h := (body_dite_pos hcur).symm.trans h
+      simp only [hcur, ↓reduceIte]
+      obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+      nth_rewrite 1 [hi]
+      rw [bind_ok]
+      obtain ⟨⟨b1, aTail⟩, mid1, hall1, h⟩ := body_bind_ok h
+      have hall1' := StdModel.all.i827400028_src hnat hq hall1
+      obtain ⟨u1, hu1⟩ := body_prefix _ _ hall1
+      have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu1 ▸ hq)
+      rw [hall1', bind_ok]
+      dsimp only at h
+      change (if b1 = true then _ else _) = _
+      by_cases hb1 : b1 = true
+      · replace h := (body_dite_pos hb1).symm.trans h
+        simp only [hb1, ↓reduceIte]
+        obtain ⟨i1, hi1, h⟩ := body_bind_lift_ok h
+        rw [hi1, bind_ok]
+        by_cases hlen1 : i1 = sections.len
+        · replace h := (body_dite_pos hlen1).symm.trans h
+          simp only [hlen1, Slice.len, ↓reduceIte]
+          obtain ⟨i3, hi3, h⟩ := body_bind_lift_ok h
+          rw [hi3, bind_ok]
+          by_cases hlen2 : i3 = sections.len
+          · replace h := (body_dite_pos hlen2).symm.trans h
+            simp only [hlen2, Slice.len, ↓reduceIte]
+            obtain ⟨b2, hb2, h⟩ := body_bind_lift_ok h
+            rw [hb2, bind_ok]
+            by_cases hb2' : b2 = true
+            · replace h := (body_dite_pos hb2').symm.trans h
+              simp only [hb2', ↓reduceIte]
+              exact (body_lift_ok h).1
+            · replace h := (body_dite_neg hb2').symm.trans h
+              simp only [hb2', ↓reduceIte, Bool.false_eq_true]
+              obtain ⟨i5, hi5, h⟩ := body_bind_lift_ok h
+              rw [hi5, bind_ok]
+              obtain ⟨e, he, h⟩ := body_bind_lift_ok h
+              rw [he, bind_ok]
+              obtain ⟨a2, mid2, hall2, h⟩ := body_bind_ok h
+              have hall2' := StdModel.all.i2302669535_src hmod hq1 hall2
+              rw [hall2', bind_ok]
+              exact (body_lift_ok h).1
+          · replace h := (body_dite_neg hlen2).symm.trans h
+            simp only [hlen2, ↓reduceIte]
+            exact (body_lift_ok h).1
+        · replace h := (body_dite_neg hlen1).symm.trans h
+          simp only [hlen1, Slice.len, ↓reduceIte]
+          exact (body_lift_ok h).1
+      · replace h := (body_dite_neg hb1).symm.trans h
+        simp only [hb1]
+        exact (body_lift_ok h).1
+    · replace h := (body_dite_neg hcur).symm.trans h
+      simp only [hcur, ↓reduceIte, Bool.false_eq_true]
+      exact (body_lift_ok h).1
+  · replace h := (body_dite_neg hbase).symm.trans h
+    simp only [hbase, ↓reduceIte]
+    exact (body_lift_ok h).1
+
+/-- A returning pure run of `ModuleViews::remove_last_module` on a cursor of legal replies gives the source
+equation: popping the base vectors is site-free, and the two map removals go on `storage.Map.remove`. -/
+theorem parse.views.ModuleViews.remove_last_module_src
+    {self : parse.views.ModuleViews} {module : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : parse.views.ModuleViews}
+    (hmod : ∀ fm, self.modules.flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hord : ∀ fm, self.ordinals_by_name.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.remove_last_module self module).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.remove_last_module self module).entry q =
+        ok (r, rest)) :
+    parse.views.ModuleViews.remove_last_module self module = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.remove_last_module.eq_body] at h
+  unfold parse.views.ModuleViews.remove_last_module
+  obtain ⟨⟨o, b⟩, hpop, h⟩ := body_bind_lift_ok h
+  rw [hpop, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  dsimp only at h ⊢
+  obtain ⟨nm, hexp, h⟩ := body_bind_lift_ok h
+  rw [hexp, bind_ok]
+  obtain ⟨⟨bm, m⟩, mid1, hrem1, h⟩ := body_bind_ok h
+  have hrem1' : storage.Map.remove U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
+      PairU32U32.Insts.Leap_kernelStoragePageRecord self.modules module = ok (bm, m) :=
+    storage.Map.remove.i457470440_src hmod hq hrem1
+  rw [hrem1', bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  dsimp only at h ⊢
+  obtain ⟨u1, hu1⟩ := body_prefix _ _ hrem1
+  have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu1 ▸ hq)
+  obtain ⟨⟨bo, m1⟩, _, hrem2, h⟩ := body_bind_ok h
+  have hrem2' : storage.Map.remove
+      (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str)
+      PairArcStrU32.Insts.Leap_kernelStoragePageRecord self.ordinals_by_name nm = ok (bo, m1) :=
+    storage.Map.remove.i3831448445_src hord hq1 hrem2
+  rw [hrem2', bind_ok]
+  exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
