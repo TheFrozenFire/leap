@@ -1864,6 +1864,693 @@ theorem nested_add_auxiliary_terms_frame {nst nst' : inductive.Nested} {s s' : p
               refine ⟨shapeF, physL, preToInput3.trans preL, metaToInput3.trans metaL, wfFinal, ?_⟩
               simpa using locL
 
+open Leap.Refinement.Models (hashMap_get_spec hashMap_insert_spec eqSpec_u32)
+
+private theorem finiteLookupMem {V : Type} {m : KernelModel.FiniteMap U32 V} {k : U32} {v : V}
+    (h : m.lookup k = some v) : (k, v) ∈ m.entries := by
+  unfold KernelModel.FiniteMap.lookup at h
+  obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.mp h
+  have hk := List.find?_some hp
+  have hm := List.mem_of_find?_eq_some hp
+  simp only [decide_eq_true_eq] at hk
+  obtain ⟨pk, pv⟩ := p
+  simp only at hk
+  subst hk
+  exact hm
+
+private theorem finiteLookupSome {V : Type} (m : KernelModel.FiniteMap U32 V) (k : U32) (v : V) :
+    m.lookup k = some v ↔ (k, v) ∈ m.entries := by
+  refine ⟨finiteLookupMem, fun h => ?_⟩
+  cases hl : m.lookup k with
+  | none =>
+    unfold KernelModel.FiniteMap.lookup at hl
+    rw [Option.map_eq_none_iff, List.find?_eq_none] at hl
+    have := hl (k, v) h
+    simp at this
+  | some v' =>
+    have hm := finiteLookupMem hl
+    have := List.inj_on_of_nodup_map m.unique hm h rfl
+    simp only [Prod.mk.injEq, true_and] at this
+    rw [this]
+
+private abbrev ReplaceResultTerms :=
+  core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input
+
+private abbrev ReplaceTermsPost (s : parse.Input) (out : ReplaceResultTerms) : Prop :=
+  out.2.2 = { s with t := out.2.2.t } ∧
+  TermsPhysOK out.2.2.t ∧ TermsPrefix s.t out.2.2.t ∧ TermsMetaKept s.t out.2.2.t ∧
+  NestedTermsWF out.2.1 out.2.2.t ∧ out.2.1.local_names.isSome ∧
+  ∀ value, out.1 = .Ok value → value.val < termLen out.2.2.t.scope
+
+private abbrev NestedReplaceTermsNeutral
+    (replace : inductive.Nested → parse.Input → U32 → Result ReplaceResultTerms) : Prop :=
+  ∀ (nst : inductive.Nested) (s : parse.Input) (e : U32) (out : ReplaceResultTerms)
+    (rows : U32 → Option env.Decl),
+    replace nst s e = .ok out →
+    EnvRows s.env rows → EnvHandlesIn s.t rows → TermsPhysOK s.t →
+    NestedTermsWF nst s.t → nst.local_names.isSome →
+    e.val < termLen s.t.scope → ReplaceTermsPost s out
+
+private theorem nestedTermsWF_with_memo {nst : inductive.Nested} {t : term.Terms}
+    {memo : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {e value : U32} {old : Option U32}
+    (wf : NestedTermsWF nst t) (he : e.val < termLen t.scope)
+    (hv : value.val < termLen t.scope)
+    (insert : std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher nst.replaced e value = .ok (old, memo)) :
+    NestedTermsWF { nst with replaced := memo } t := by
+  obtain ⟨_, same, different⟩ := hashMap_insert_spec _ _ _ eqSpec_u32 _ _ _ _ _ insert
+  refine { wf with replaced := ?_ }
+  intro p mem
+  obtain ⟨key, result⟩ := p
+  have lookup := (finiteLookupSome _ _ _).mpr mem
+  by_cases eq : key = e
+  · subst key
+    cases Option.some.inj (same.symm.trans lookup)
+    exact ⟨he, hv⟩
+  · rw [different _ eq] at lookup
+    exact wf.replaced _ (finiteLookupMem lookup)
+
+private theorem replaceTermsCacheStep
+    {uncached : inductive.Nested → parse.Input → U32 → Result ReplaceResultTerms}
+    (postUncached : NestedReplaceTermsNeutral uncached)
+    (nst : inductive.Nested) (s : parse.Input) (e : U32) (out : ReplaceResultTerms)
+    (rows : U32 → Option env.Decl)
+    (run : (do
+      let hit ← std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
+        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+        (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash core.cmp.EqU32 nst.replaced e
+      match hit with
+      | none =>
+        let (r, updated, mid) ← uncached nst s e
+        match r with
+        | .Ok value =>
+          let (_, memo) ← std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
+            rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher updated.replaced e value
+          Result.ok (r, { updated with replaced := memo }, mid)
+        | .Err _ => Result.ok (r, updated, mid)
+      | some value => Result.ok (.Ok value, nst, s)) = .ok out)
+    (her : EnvRows s.env rows) (heh : EnvHandlesIn s.t rows)
+    (ht : TermsPhysOK s.t) (hwf : NestedTermsWF nst s.t) (hloc : nst.local_names.isSome)
+    (bound : e.val < termLen s.t.scope) :
+    ReplaceTermsPost s out := by
+  obtain ⟨hit, read, run⟩ := bind_eq_ok run
+  erw [hashMap_get_spec _ _ _ eqSpec_u32] at read
+  cases hit with
+  | none =>
+    obtain ⟨⟨answer, updated, mid⟩, replaced, run⟩ := bind_eq_ok run
+    obtain ⟨shape, phys, pre, mkeep, wf, loc, valueBound⟩ :=
+      postUncached nst s e (answer, updated, mid) rows replaced her heh ht hwf hloc bound
+    cases answer with
+    | Err _ =>
+      cases Result.ok_injective run
+      exact ⟨shape, phys, pre, mkeep, wf, loc, valueBound⟩
+    | Ok value =>
+      obtain ⟨⟨_, memo⟩, insert, run⟩ := bind_eq_ok run
+      cases Result.ok_injective run
+      have len := termLen_le_of_termsPrefix ht phys pre
+      have wfMemo := nestedTermsWF_with_memo wf (bound.trans_le len) (valueBound value rfl) insert
+      exact ⟨shape, phys, pre, mkeep, wfMemo, loc, valueBound⟩
+  | some value =>
+    cases Result.ok_injective run
+    have readMem := finiteLookupMem (Result.ok_injective read)
+    exact ⟨rfl, ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, hwf, hloc,
+      fun v same => by
+        cases same
+        exact (hwf.replaced _ readMem).2⟩
+
+private theorem replaceTermsBinary
+    {replace : inductive.Nested → parse.Input → U32 → Result ReplaceResultTerms}
+    (neutral : NestedReplaceTermsNeutral replace)
+    (mk : U32 → U32 → expr_ast.Node)
+    (nst : inductive.Nested) (s : parse.Input) (a b : U32) (out : ReplaceResultTerms)
+    (rows : U32 → Option env.Decl)
+    (run : (do
+      let (r, updated, mid) ← replace nst s a
+      match r with
+      | .Ok av =>
+        let (r, updated, mid) ← replace updated mid b
+        match r with
+        | .Ok bv =>
+          let (value, t) ← term.Terms.node mid.t (mk av bv)
+          Result.ok (core.result.Result.Ok value, updated, { mid with t })
+        | .Err _ => Result.ok (r, updated, mid)
+      | .Err _ => Result.ok (r, updated, mid)) = .ok out)
+    (her : EnvRows s.env rows) (heh : EnvHandlesIn s.t rows)
+    (ht : TermsPhysOK s.t) (hwf : NestedTermsWF nst s.t) (hloc : nst.local_names.isSome)
+    (aBound : a.val < termLen s.t.scope) (bBound : b.val < termLen s.t.scope) :
+    ReplaceTermsPost s out := by
+  obtain ⟨⟨answer, midState, mid⟩, left, run⟩ := bind_eq_ok run
+  obtain ⟨shape1, phys1, pre1, meta1, wf1, loc1, val1Bound⟩ :=
+    neutral nst s a (answer, midState, mid) rows left her heh ht hwf hloc aBound
+  have shape1m : mid = { s with t := mid.t } := shape1
+  cases answer with
+  | Err _ =>
+    have e1 := Result.ok_injective run
+    subst out
+    exact ⟨shape1m, phys1, pre1, meta1, wf1, loc1, val1Bound⟩
+  | Ok av =>
+    have lenMid := termLen_le_of_termsPrefix ht phys1 pre1
+    have herMid : EnvRows mid.env rows := by rw [shape1m]; exact her
+    have hehMid : EnvHandlesIn mid.t rows :=
+      envHandlesIn_mono_terms ht.store.terms.store phys1.store.terms.store
+        ht.levels.mem phys1.levels.mem heh pre1
+    obtain ⟨⟨answer, state, before⟩, right, run⟩ := bind_eq_ok run
+    obtain ⟨shape2, phys2, pre2, meta2, wf2, loc2, val2Bound⟩ :=
+      neutral midState mid b (answer, state, before) rows right herMid hehMid phys1 wf1 loc1
+        (bBound.trans_le lenMid)
+    have shape2b : before = { mid with t := before.t } := shape2
+    have shapeBefore := input_shape_step shape1m shape2b
+    have preBefore := pre1.trans pre2
+    have metaBefore := meta1.trans meta2
+    cases answer with
+    | Err _ =>
+      have e1 := Result.ok_injective run
+      subst out
+      exact ⟨shapeBefore, phys2, preBefore, metaBefore, wf2, loc2, val2Bound⟩
+    | Ok bv =>
+      obtain ⟨⟨value, t⟩, build, run⟩ := bind_eq_ok run
+      have e1 := Result.ok_injective run
+      subst out
+      obtain ⟨phys3, pre3, meta3, valueBound⟩ := terms_node_terms_meta_frame phys2 build
+      have shapeNode := input_shape_update (t := t) shapeBefore
+      have wf3 := nestedTermsWF_grow wf2 phys2 phys3 pre3
+      exact ⟨shapeNode, phys3, preBefore.trans pre3, metaBefore.trans meta3, wf3, loc2,
+        fun x same => by cases same; exact valueBound⟩
+
+private theorem replaceTermsNoncontainer
+    {replace : inductive.Nested → parse.Input → U32 → Result ReplaceResultTerms}
+    (neutral : NestedReplaceTermsNeutral replace)
+    (nst : inductive.Nested) (input : parse.Input) (e : U32) (out : ReplaceResultTerms)
+    (rows : U32 → Option env.Decl)
+    (run : (do
+    let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t
+    let nv ← scope_backend.Storage.view_node s1 e
+    match nv with
+    | scope_backend.NodeView.App a b =>
+      let (r, self1, input1) ← replace nst input a
+      match r with
+      | core.result.Result.Ok val =>
+        let (r1, self2, input2) ← replace self1 input1 b
+        match r1 with
+        | core.result.Result.Ok val1 =>
+          let (i, t) ← term.Terms.node input2.t (expr_ast.Node.App val val1)
+          Result.ok (core.result.Result.Ok i, self2, { input2 with t })
+        | core.result.Result.Err _ => Result.ok (r1, self2, input2)
+      | core.result.Result.Err _ => Result.ok (r, self1, input1)
+    | scope_backend.NodeView.Lam a b =>
+      let (r, self1, input1) ← replace nst input a
+      match r with
+      | core.result.Result.Ok val =>
+        let (r1, self2, input2) ← replace self1 input1 b
+        match r1 with
+        | core.result.Result.Ok val1 =>
+          let (i, t) ← term.Terms.node input2.t (expr_ast.Node.Lam val val1)
+          Result.ok (core.result.Result.Ok i, self2, { input2 with t })
+        | core.result.Result.Err _ => Result.ok (r1, self2, input2)
+      | core.result.Result.Err _ => Result.ok (r, self1, input1)
+    | scope_backend.NodeView.Pi a b =>
+      let (r, self1, input1) ← replace nst input a
+      match r with
+      | core.result.Result.Ok val =>
+        let (r1, self2, input2) ← replace self1 input1 b
+        match r1 with
+        | core.result.Result.Ok val1 =>
+          let (i, t) ← term.Terms.node input2.t (expr_ast.Node.Pi val val1)
+          Result.ok (core.result.Result.Ok i, self2, { input2 with t })
+        | core.result.Result.Err _ => Result.ok (r1, self2, input2)
+      | core.result.Result.Err _ => Result.ok (r, self1, input1)
+    | scope_backend.NodeView.Let a b c =>
+      let (r, self1, input1) ← replace nst input a
+      match r with
+      | core.result.Result.Ok val =>
+        let (r1, self2, input2) ← replace self1 input1 b
+        match r1 with
+        | core.result.Result.Ok val1 =>
+          let (r2, self3, input3) ← replace self2 input2 c
+          match r2 with
+          | core.result.Result.Ok val2 =>
+            let (i, t) ←
+              term.Terms.node input3.t (expr_ast.Node.Let val val1 val2)
+            Result.ok (core.result.Result.Ok i, self3, { input3 with t })
+          | core.result.Result.Err _ => Result.ok (r2, self3, input3)
+        | core.result.Result.Err _ => Result.ok (r1, self2, input2)
+      | core.result.Result.Err _ => Result.ok (r, self1, input1)
+    | scope_backend.NodeView.Proj n i a =>
+      let (r, self1, input1) ← replace nst input a
+      match r with
+      | core.result.Result.Ok val =>
+        let (i1, t) ← term.Terms.node input1.t (expr_ast.Node.Proj n i val)
+        Result.ok (core.result.Result.Ok i1, self1, { input1 with t })
+      | core.result.Result.Err _ => Result.ok (r, self1, input1)
+    | _ =>
+      let s2 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t
+      let node ← scope_backend.Storage.unpack s2 e
+      let (i, t) ← term.Terms.node input.t node
+      Result.ok (core.result.Result.Ok i, nst, { input with t })) = .ok out)
+    (her : EnvRows input.env rows) (heh : EnvHandlesIn input.t rows)
+    (ht : TermsPhysOK input.t) (hwf : NestedTermsWF nst input.t)
+    (hloc : nst.local_names.isSome) :
+    ReplaceTermsPost input out := by
+  obtain ⟨scope, deref, run⟩ := bind_eq_ok run
+  have scopeEq : scope = input.t.scope := (Result.ok_injective deref).symm
+  subst scope
+  obtain ⟨view, read, run⟩ := bind_eq_ok run
+  have shape := view_node_spec read
+  cases view with
+  | App a b =>
+    dsimp only at run
+    obtain ⟨left, right⟩ := children_lt_of_storeOK ht.store shape
+    exact replaceTermsBinary neutral .App nst input a b out rows run her heh ht hwf hloc left right
+  | Lam a b =>
+    dsimp only at run
+    obtain ⟨left, right⟩ := children_lt_of_storeOK ht.store shape
+    exact replaceTermsBinary neutral .Lam nst input a b out rows run her heh ht hwf hloc left right
+  | Pi a b =>
+    dsimp only at run
+    obtain ⟨left, right⟩ := children_lt_of_storeOK ht.store shape
+    exact replaceTermsBinary neutral .Pi nst input a b out rows run her heh ht hwf hloc left right
+  | Proj owner index arg =>
+    have argIn := children_lt_of_storeOK ht.store shape
+    obtain ⟨⟨answer, midState, mid⟩, replaced, run⟩ := bind_eq_ok run
+    obtain ⟨shape1, phys1, pre1, meta1, wf1, loc1, val1Bound⟩ :=
+      neutral nst input arg (answer, midState, mid) rows replaced her heh ht hwf hloc argIn
+    have shape1m : mid = { input with t := mid.t } := shape1
+    cases answer with
+    | Err _ =>
+      have e1 := Result.ok_injective run
+      subst out
+      exact ⟨shape1m, phys1, pre1, meta1, wf1, loc1, val1Bound⟩
+    | Ok value =>
+      obtain ⟨⟨outValue, t⟩, build, run⟩ := bind_eq_ok run
+      have e1 := Result.ok_injective run
+      subst out
+      obtain ⟨phys2, pre2, meta2, valueBound⟩ := terms_node_terms_meta_frame phys1 build
+      have shapeNode := input_shape_update (t := t) shape1m
+      have wf2 := nestedTermsWF_grow wf1 phys1 phys2 pre2
+      exact ⟨shapeNode, phys2, pre1.trans pre2, meta1.trans meta2, wf2, loc1,
+        fun x same => by cases same; exact valueBound⟩
+  | Let a b c =>
+    obtain ⟨aIn, bIn, cIn⟩ := children_lt_of_storeOK ht.store shape
+    obtain ⟨⟨answer, first, mid⟩, left, run⟩ := bind_eq_ok run
+    obtain ⟨shape1, phys1, pre1, meta1, wf1, loc1, val1Bound⟩ :=
+      neutral nst input a (answer, first, mid) rows left her heh ht hwf hloc aIn
+    have shape1m : mid = { input with t := mid.t } := shape1
+    cases answer with
+    | Err _ =>
+      have e1 := Result.ok_injective run
+      subst out
+      exact ⟨shape1m, phys1, pre1, meta1, wf1, loc1, val1Bound⟩
+    | Ok av =>
+      have len1 := termLen_le_of_termsPrefix ht phys1 pre1
+      have her1 : EnvRows mid.env rows := by rw [shape1m]; exact her
+      have heh1 : EnvHandlesIn mid.t rows :=
+        envHandlesIn_mono_terms ht.store.terms.store phys1.store.terms.store
+          ht.levels.mem phys1.levels.mem heh pre1
+      obtain ⟨⟨answer, second, before⟩, right, run⟩ := bind_eq_ok run
+      obtain ⟨shape2, phys2, pre2, meta2, wf2, loc2, val2Bound⟩ :=
+        neutral first mid b (answer, second, before) rows right her1 heh1 phys1 wf1 loc1
+          (bIn.trans_le len1)
+      have shape2m : before = { mid with t := before.t } := shape2
+      have shape12 := input_shape_step shape1m shape2m
+      have pre12 := pre1.trans pre2
+      have meta12 := meta1.trans meta2
+      cases answer with
+      | Err _ =>
+        have e1 := Result.ok_injective run
+        subst out
+        exact ⟨shape12, phys2, pre12, meta12, wf2, loc2, val2Bound⟩
+      | Ok bv =>
+        have len12 := termLen_le_of_termsPrefix ht phys2 pre12
+        have her12 : EnvRows before.env rows := by rw [shape12]; exact her
+        have heh12 : EnvHandlesIn before.t rows :=
+          envHandlesIn_mono_terms ht.store.terms.store phys2.store.terms.store
+            ht.levels.mem phys2.levels.mem heh pre12
+        obtain ⟨⟨answer, third, beforeNode⟩, body, run⟩ := bind_eq_ok run
+        obtain ⟨shape3, phys3, pre3, meta3, wf3, loc3, val3Bound⟩ :=
+          neutral second before c (answer, third, beforeNode) rows body her12 heh12 phys2 wf2 loc2
+            (cIn.trans_le len12)
+        have shape3m : beforeNode = { before with t := beforeNode.t } := shape3
+        have shape123 := input_shape_step shape12 shape3m
+        have pre123 := pre12.trans pre3
+        have meta123 := meta12.trans meta3
+        cases answer with
+        | Err _ =>
+          have e1 := Result.ok_injective run
+          subst out
+          exact ⟨shape123, phys3, pre123, meta123, wf3, loc3, val3Bound⟩
+        | Ok cv =>
+          obtain ⟨⟨value, t⟩, build, run⟩ := bind_eq_ok run
+          have e1 := Result.ok_injective run
+          subst out
+          obtain ⟨phys4, pre4, meta4, valueBound⟩ := terms_node_terms_meta_frame phys3 build
+          have shapeNode := input_shape_update (t := t) shape123
+          have wf4 := nestedTermsWF_grow wf3 phys3 phys4 pre4
+          exact ⟨shapeNode, phys4, pre123.trans pre4, meta123.trans meta4, wf4, loc3,
+            fun x same => by cases same; exact valueBound⟩
+  | _ =>
+    obtain ⟨scope, deref, run⟩ := bind_eq_ok run
+    have scopeEq : scope = input.t.scope := (Result.ok_injective deref).symm
+    subst scope
+    obtain ⟨node, rest, run⟩ := bind_eq_ok run
+    obtain ⟨⟨value, t⟩, build, run⟩ := bind_eq_ok run
+    have e1 := Result.ok_injective run
+    subst out
+    obtain ⟨phys, pre, mkpt, valueBound⟩ := terms_node_terms_meta_frame ht build
+    have wf' := nestedTermsWF_grow hwf ht phys pre
+    exact ⟨rfl, phys, pre, mkpt, wf', hloc, fun x same => by cases same; exact valueBound⟩
+
+private theorem containerHitReadsTerms {T : Type} {fn : core.ops.function.FnOnce T (Slice U32) Bool}
+    {s : parse.Input} {rows : U32 → Option env.Decl} {e head container : U32} {empty : Bool}
+    {ref : alloc.sync.Arc env.Decl} {count : Usize} {args : small_args.Arguments}
+    {skip : Slice U32} {mentions : T}
+    (ht : TermsPhysOK s.t) (her : EnvRows s.env rows) (bound : e.val < termLen s.t.scope)
+    (run : inductive.nested_container_hit fn s.t s.env e skip mentions =
+      .ok (some (head, container, empty, ref, count, args))) :
+    head.val < termLen s.t.scope ∧
+    scope_backend.Storage.view_node s.t.scope head = .ok (.Const container empty) ∧
+    ArgsOK args ∧ ∀ arg ∈ argsVal args, arg.val < termLen s.t.scope := by
+  unfold inductive.nested_container_hit at run
+  obtain ⟨⟨f, a⟩, spine, run⟩ := bind_eq_ok run
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at run
+  obtain ⟨view, read, run⟩ := bind_eq_ok run
+  cases view <;> try (cases Result.ok_injective run)
+  case Const n emp =>
+    obtain ⟨skipName, _, run⟩ := bind_eq_ok run
+    split at run
+    · cases Result.ok_injective run
+    · simp only [env.Environment.impl.decls, lift, alloc.sync.Arc.deref, bind_ok] at run
+      obtain ⟨entry, loaded, run⟩ := bind_eq_ok run
+      change lookupDeclInMap s.env.decls n = .ok entry at loaded
+      rw [her.map n] at loaded
+      cases Result.ok_injective loaded
+      cases row : rows n with
+      | none => rw [row] at run; cases Result.ok_injective run
+      | some found =>
+        simp only [row] at run
+        cases kind : found.kind <;> simp only [kind] at run <;> try (cases Result.ok_injective run)
+        split at run
+        · obtain ⟨_, _, run⟩ := bind_eq_ok run
+          split at run
+          · iterate 3 obtain ⟨_, _, run⟩ := bind_eq_ok run
+            split at run
+            · cases Result.ok_injective run
+              obtain ⟨raw, decoded⟩ := ht.store.terms.decodes e bound
+              obtain ⟨argsOK, base, argRaw⟩ := terms_spine_spec decoded spine
+              refine ⟨rawTermDenotes_lt ht.store.terms.store base, read, argsOK, ?_⟩
+              intro arg mem
+              obtain ⟨_, rawArg⟩ := forall₂_mem_left argRaw mem
+              exact rawTermDenotes_lt ht.store.terms.store rawArg
+            · cases Result.ok_injective run
+          · cases Result.ok_injective run
+        · cases Result.ok_injective run
+
+private theorem nestedLevelsBoundTerms {t : term.Terms} {head n : U32} {empty : Bool}
+    {us : smallvec.SmallVec (Array U32 4#usize) U32}
+    (hok : StoreOK t.u.levels t.scope)
+    (hv : scope_backend.Storage.view_node t.scope head = .ok (.Const n empty))
+    (hargs : (if empty then smallvec.SmallVec.new (ArrayT4.Insts.SmallvecArray U32) else
+      scope_backend.Storage.const_universe_args t.scope head) = .ok us) :
+    ∀ l ∈ us.data.val, l.val < arenaLen t.u.levels := by
+  cases empty
+  · simp only [Bool.false_eq_true, ↓reduceIte] at hargs
+    have read := hv
+    unfold scope_backend.Storage.view_node at read
+    simp only [lift, bind_ok] at read
+    obtain ⟨_, hp, _⟩ := bind_eq_ok read
+    have packed := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    rw [cast_usize_val] at packed
+    obtain ⟨raw, hraw⟩ := hok.terms.decodes head (hok.terms.store.packed.some_lt packed)
+    obtain ⟨node, cell⟩ := rawTermDenotes_cell hraw
+    obtain ⟨p, ls, native, hpc, hcl, hus, rfl, _⟩ := view_node_cell hv cell
+    unfold scope_backend.Storage.const_universe_args at hargs
+    simp only [lift, bind_ok] at hargs
+    obtain ⟨p', hp', hargs⟩ := bind_eq_ok hargs
+    have packed' := arenaCell_of_index (α := scope_backend.PackedNode) hp'
+    rw [cast_usize_val, hpc] at packed'
+    cases Option.some.inj packed'
+    have argsVal := const_universe_args_spec hok.terms.store.level_args hok.terms.store.levelArgsBound
+      hcl hargs
+    rw [argsVal, ← universeArgsOfList_toList hus]
+    exact hok.terms.levelsIn _ _ cell
+  · simp only [↓reduceIte] at hargs
+    rw [Layered.Nbe.Physical.smallvec_new_val hargs]
+    simp
+
+private theorem replaceUncachedLoopTerms
+    {rows : U32 → Option env.Decl}
+    (e f n : U32) (empty : Bool) (np : Usize) (f1 n1 : U32) (empty1 : Bool) (np1 : Usize)
+    (args : small_args.Arguments) (d : alloc.sync.Arc env.Decl) (all : alloc.vec.Vec U32)
+    (i : U32) (v : alloc.vec.Vec U32) (i1 : U32) (i2 i3 : Usize) (v1 : alloc.vec.Vec U32)
+    (b b1 : Bool) (i4 : Usize) (i5 i6 : U32) (b2 b3 : Bool)
+    (o : Option (alloc.sync.Arc env.Identity))
+    (us : smallvec.SmallVec (Array U32 4#usize) U32) (nested : U32) (argsOK : ArgsOK args) :
+    ∀ (self : inductive.Nested) (s : parse.Input) (result : Option U32) (atIndex : Usize)
+      (out : ReplaceResultTerms),
+      inductive.Nested.replace_uncached_loop self s e f n empty np f1 n1 empty1 np1 args d all i v i1 i2 i3 v1
+        b b1 i4 i5 i6 b2 b3 o us nested result atIndex = .ok out →
+      EnvRows s.env rows → EnvHandlesIn s.t rows →
+      TermsPhysOK s.t → NestedTermsWF self s.t → self.local_names.isSome →
+      (∀ a ∈ argsVal args, a.val < termLen s.t.scope) →
+      (∀ l ∈ us.data.val, l.val < arenaLen s.t.u.levels) →
+      (∀ r, result = some r → r.val < termLen s.t.scope) →
+      ReplaceTermsPost s out := by
+  partial_induct inductive.Nested.replace_uncached_loop
+  intro loop ih self s result atIndex out run her heh ht wf hloc argsIn levelsIn resultIn
+  dsimp only at run
+  obtain ⟨step, branch, run⟩ := bind_eq_ok run
+  split at branch
+  · obtain ⟨j, _, branch⟩ := bind_eq_ok branch
+    obtain ⟨levels, readLv, branch⟩ := bind_eq_ok branch
+    obtain ⟨view, readArgs, branch⟩ := bind_eq_ok branch
+    obtain ⟨params, front, branch⟩ := bind_eq_ok branch
+    have paramIn : ∀ p ∈ params.val, p.val < termLen s.t.scope :=
+      fun p mem => argsIn p (by rw [← args_deref argsOK readArgs]; exact slice_index_to_mem front p mem)
+    have lvOK : ∀ l ∈ levels.val, l.val < arenaLen s.t.u.levels := by
+      rwa [Layered.Nbe.Physical.smallvec_deref_val readLv]
+    obtain ⟨⟨r, first, mid⟩, auxCall, branch⟩ := bind_eq_ok branch
+    obtain ⟨shapeA, phys1, pre1, meta1, wf1, loc1⟩ :=
+      nested_add_auxiliary_terms_frame ht her heh wf hloc lvOK paramIn auxCall
+    have shapeAm : mid = { s with t := mid.t } := shapeA
+    cases r with
+    | Err code =>
+      cases Result.ok_injective branch
+      cases Result.ok_injective run
+      exact ⟨shapeAm, phys1, pre1, meta1, wf1, loc1, fun _ impossible => by cases impossible⟩
+    | Ok aux =>
+      obtain ⟨⟨second, next, result2⟩, select, branch⟩ := bind_eq_ok branch
+      have hNextFacts :
+          next = { s with t := next.t } ∧ TermsPhysOK next.t ∧ TermsPrefix s.t next.t ∧
+          TermsMetaKept s.t next.t ∧ NestedTermsWF second next.t ∧ second.local_names.isSome ∧
+          ∀ value, result2 = some value → value.val < termLen next.t.scope := by
+        split at select
+        · obtain ⟨⟨head, tC⟩, constant, select⟩ := bind_eq_ok select
+          obtain ⟨⟨applied, t2⟩, apps, select⟩ := bind_eq_ok select
+          obtain ⟨_, _, select⟩ := bind_eq_ok select
+          obtain ⟨_, _, select⟩ := bind_eq_ok select
+          obtain ⟨⟨outValue, t3⟩, finalApps, select⟩ := bind_eq_ok select
+          obtain ⟨physC, preC, metaC, headBound⟩ := terms_constant_terms_frame phys1 constant
+          obtain ⟨physApp, preApp, metaApp, appBound⟩ := terms_apps_terms_frame physC apps
+          have appliedIn : applied.val < termLen t2.scope := appBound headBound
+          obtain ⟨physF, preF, metaF, finalBound⟩ := terms_apps_terms_frame physApp finalApps
+          have outBound : outValue.val < termLen t3.scope := finalBound appliedIn
+          obtain ⟨hfirst, hrest⟩ := Prod.mk.inj (Result.ok_injective select)
+          obtain ⟨hMidNext, hRes⟩ := Prod.mk.inj hrest
+          have hnext : next = { mid with t := t3 } := hMidNext.symm
+          have htNext : next.t = t3 := by rw [hnext]
+          have hsecond : second = first := hfirst.symm
+          have shapeNext : next = { s with t := next.t } := by
+            rw [hnext]
+            exact input_shape_update (t := t3) shapeAm
+          have physNext : TermsPhysOK next.t := by rw [htNext]; exact physF
+          have preNext : TermsPrefix s.t next.t := by
+            rw [htNext]
+            exact pre1.trans (preC.trans (preApp.trans preF))
+          have metaNext : TermsMetaKept s.t next.t := by
+            rw [htNext]
+            exact meta1.trans (metaC.trans (metaApp.trans metaF))
+          have wfFirstT3 : NestedTermsWF first t3 :=
+            nestedTermsWF_grow wf1 phys1 physF (preC.trans (preApp.trans preF))
+          have wfNext : NestedTermsWF second next.t := by
+            rw [htNext, ← hfirst]
+            exact wfFirstT3
+          have locNext : second.local_names.isSome := by
+            rw [← hfirst]
+            exact loc1
+          have outBoundN : outValue.val < termLen next.t.scope := by
+            rw [htNext]
+            exact outBound
+          refine ⟨shapeNext, physNext, preNext, metaNext, wfNext, locNext, ?_⟩
+          intro value same
+          rw [← hRes] at same
+          cases same
+          exact outBoundN
+        · obtain ⟨hfirst, hrest⟩ := Prod.mk.inj (Result.ok_injective select)
+          obtain ⟨hMidNext, hRes⟩ := Prod.mk.inj hrest
+          have hnext : next = mid := hMidNext.symm
+          have hsecond : second = first := hfirst.symm
+          have hres : result2 = result := hRes.symm
+          have shapeNext : next = { s with t := next.t } := by
+            rw [hnext]
+            exact shapeAm
+          have physNext : TermsPhysOK next.t := by rw [hnext]; exact phys1
+          have preNext : TermsPrefix s.t next.t := by rw [hnext]; exact pre1
+          have metaNext : TermsMetaKept s.t next.t := by rw [hnext]; exact meta1
+          have wfNext : NestedTermsWF second next.t := by
+            rw [hnext, ← hfirst]
+            exact wf1
+          have locNext : second.local_names.isSome := by
+            rw [← hfirst]
+            exact loc1
+          refine ⟨shapeNext, physNext, preNext, metaNext, wfNext, locNext, ?_⟩
+          intro value same
+          have sameR : result = some value := by rwa [hres] at same
+          have hb := (resultIn value sameR).trans_le (termLen_le_of_termsPrefix ht phys1 pre1)
+          simpa [hnext] using hb
+      simp only [lift, bind_ok] at branch
+      cases Result.ok_injective branch
+      obtain ⟨shapeN, physN, preN, metaN, wfN, locN, resultInN⟩ := hNextFacts
+      have herN : EnvRows next.env rows := by rw [shapeN]; exact her
+      have hehN : EnvHandlesIn next.t rows :=
+        envHandlesIn_mono_terms ht.store.terms.store physN.store.terms.store
+          ht.levels.mem physN.levels.mem heh preN
+      have termsLeN := termLen_le_of_termsPrefix ht physN preN
+      have levelsLeN := levelLen_le_of_termsPrefix ht physN preN
+      obtain ⟨shapeF, physF, preF, metaF, wfF, locF, boundF⟩ :=
+        ih second next result2 _ out run herN hehN physN wfN locN
+          (fun a mem => (argsIn a mem).trans_le termsLeN)
+          (fun l mem => (levelsIn l mem).trans_le levelsLeN)
+          resultInN
+      have shapeFinal := input_shape_step shapeN shapeF
+      exact ⟨shapeFinal, physF, preN.trans preF, metaN.trans metaF, wfF, locF, boundF⟩
+  · obtain ⟨answer, read, branch⟩ := bind_eq_ok branch
+    cases Result.ok_injective branch
+    cases Result.ok_injective run
+    refine ⟨rfl, ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, wf, hloc, ?_⟩
+    intro value eq
+    change answer = .Ok value at eq
+    subst answer
+    cases result with
+    | none =>
+      unfold _root_.core.option.Option.ok_or_else at read
+      obtain ⟨_, _, read⟩ := bind_eq_ok read
+      cases Result.ok_injective read
+    | some seen =>
+      have same := Result.ok_injective read
+      cases same
+      exact resultIn value rfl
+
+private theorem failPanicNotOk {α : Type} {v : α} (h : Result.fail .panic = Result.ok v) : False :=
+  vis_not_ok h
+
+private theorem nestedReplaceUncachedTermsNeutral :
+    NestedReplaceTermsNeutral inductive.Nested.replace_uncached := by
+  refine inductive.Nested.replace_uncached.fixpoint_induct NestedReplaceTermsNeutral NestedReplaceTermsNeutral
+    (by unfold NestedReplaceTermsNeutral; admissible_call_eq_ok)
+    (by unfold NestedReplaceTermsNeutral; admissible_call_eq_ok) ?_ ?_
+  · intro uncached ih nst s e out rows run her heh ht hwf hloc bound
+    exact replaceTermsCacheStep ih nst s e out rows run her heh ht hwf hloc bound
+  · intro replace ih st input e out rows run her heh ht hwf hloc bound
+    obtain ⟨hit, found, run⟩ := bind_eq_ok run
+    cases hit with
+    | none => exact replaceTermsNoncontainer ih st input e out rows run her heh ht hwf hloc
+    | some hit =>
+      obtain ⟨head, container, empty, decl, count, args⟩ := hit
+      obtain ⟨headIn, headRead, argsOK, argsIn⟩ := containerHitReadsTerms ht her bound found
+      simp only [lift, alloc.sync.Arc.clone, alloc.sync.Arc.deref, bind_ok, Aeneas.Std.uncurry_apply_pair] at run
+      split at run
+      · obtain ⟨_, _, run⟩ := bind_eq_ok run
+        obtain ⟨_, _, run⟩ := bind_eq_ok run
+        obtain ⟨_, _, run⟩ := bind_eq_ok run
+        obtain ⟨⟨test, _⟩, _, run⟩ := bind_eq_ok run
+        by_cases short : test = true
+        · simp only [short] at run
+          unwind run
+          all_goals first
+            | contradiction
+            | (cases Result.ok_injective run
+               exact ⟨rfl, ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, hwf, hloc,
+                 fun _ impossible => by cases impossible⟩)
+        · simp only [short] at run
+          obtain ⟨us, lvRead, run⟩ := bind_eq_ok run
+          have lvlBound := nestedLevelsBoundTerms ht.store headRead
+            (by simpa only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] using lvRead)
+          obtain ⟨_, _, run⟩ := bind_eq_ok run
+          obtain ⟨_, _, run⟩ := bind_eq_ok run
+          obtain ⟨⟨specialized, t1⟩, spineCall, run⟩ := bind_eq_ok run
+          obtain ⟨phyS, preS, metaS, specBound⟩ := terms_apps_terms_frame ht spineCall
+          have specIn : specialized.val < termLen t1.scope := specBound headIn
+          have wf1 : NestedTermsWF st t1 := nestedTermsWF_grow hwf ht phyS preS
+          have termsLeS := termLen_le_of_termsPrefix ht phyS preS
+          have levelsLeS := levelLen_le_of_termsPrefix ht phyS preS
+          obtain ⟨iter, iterRead, run⟩ := bind_eq_ok run
+          obtain ⟨⟨cached, rest⟩, matched, run⟩ := bind_eq_ok run
+          cases cached with
+          | none =>
+            obtain ⟨groups, pushed, run⟩ := bind_eq_ok run
+            have groupsBound : ∀ g ∈ groups.val, g.val ≤ st.mapping.val.length := by
+              intro g mem
+              rw [Layered.Nbe.vec_push pushed, List.mem_append, List.mem_singleton] at mem
+              rcases mem with mem | rfl
+              · exact wf1.groups g mem
+              · simp [alloc.vec.Vec.len, alloc.vec.Vec.val]
+            have groupWF : NestedTermsWF { st with groups := groups } t1 :=
+              { wf1 with groups := groupsBound }
+            have her1 : EnvRows ({ input with t := t1 } : parse.Input).env rows := her
+            have heh1 : EnvHandlesIn t1 rows :=
+              envHandlesIn_mono_terms ht.store.terms.store phyS.store.terms.store
+                ht.levels.mem phyS.levels.mem heh preS
+            obtain ⟨shapeF, physF, preF, metaF, wfF, locF, boundF⟩ :=
+              replaceUncachedLoopTerms (rows := rows)
+                _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+                argsOK _ _ _ _ _ run her1 heh1 phyS groupWF hloc
+                (fun a mem => (argsIn a mem).trans_le termsLeS)
+                (fun l mem => (lvlBound l mem).trans_le levelsLeS)
+                (fun _ impossible => by cases impossible)
+            have shapeState : ({ input with t := t1 } : parse.Input) =
+                { input with t := ({ input with t := t1 } : parse.Input).t } := rfl
+            have shapeFinal := input_shape_step shapeState shapeF
+            exact ⟨shapeFinal, physF, preS.trans preF, metaS.trans metaF, wfF, locF, boundF⟩
+          | some pair =>
+            obtain ⟨aux, old⟩ := pair
+            obtain ⟨⟨f, t2⟩, constant, run⟩ := bind_eq_ok run
+            obtain ⟨⟨applied, t3⟩, firstApps, run⟩ := bind_eq_ok run
+            obtain ⟨_, _, run⟩ := bind_eq_ok run
+            obtain ⟨_, _, run⟩ := bind_eq_ok run
+            obtain ⟨⟨value, t4⟩, lastApps, run⟩ := bind_eq_ok run
+            have e1 := Result.ok_injective run
+            subst out
+            obtain ⟨physC, preC, metaC, headBound⟩ := terms_constant_terms_frame phyS constant
+            obtain ⟨physA, preA, metaA, appliedBound⟩ := terms_apps_terms_frame physC firstApps
+            have appliedIn : applied.val < termLen t3.scope := appliedBound headBound
+            obtain ⟨physL, preL, metaL, valueBound⟩ := terms_apps_terms_frame physA lastApps
+            have valueIn : value.val < termLen t4.scope := valueBound appliedIn
+            have preAll := preS.trans (preC.trans (preA.trans preL))
+            have metaAll := metaS.trans (metaC.trans (metaA.trans metaL))
+            have wfAll := nestedTermsWF_grow wf1 phyS physL (preC.trans (preA.trans preL))
+            exact ⟨rfl, physL, preAll, metaAll, wfAll, hloc, fun x same => by cases same; exact valueIn⟩
+      · exact (failPanicNotOk run).elim
+
+private theorem nestedReplaceTermsNeutral :
+    NestedReplaceTermsNeutral inductive.Nested.replace := by
+  intro nst s e out rows hcall her heh ht hwf hloc bound
+  rw [inductive.Nested.replace.eq_def] at hcall
+  exact replaceTermsCacheStep nestedReplaceUncachedTermsNeutral nst s e out rows hcall her heh ht hwf hloc bound
+
+private theorem nested_replace_terms_frame {nst nst' : inductive.Nested} {s s' : parse.Input}
+    {rows : U32 → Option env.Decl} {e : U32}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (ht : TermsPhysOK s.t) (her : EnvRows s.env rows) (heh : EnvHandlesIn s.t rows)
+    (hnst : NestedTermsWF nst s.t) (hloc : nst.local_names.isSome)
+    (he : e.val < termLen s.t.scope)
+    (hcall : inductive.Nested.replace nst s e = .ok (r, nst', s')) :
+    s' = { s with t := s'.t } ∧
+    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ TermsMetaKept s.t s'.t ∧
+    NestedTermsWF nst' s'.t ∧ nst'.local_names.isSome ∧
+    ∀ e', r = .Ok e' → e'.val < termLen s'.t.scope := by
+  have h := nestedReplaceTermsNeutral nst s e (r, nst', s') rows hcall her heh ht hnst hloc he
+  exact ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1, h.2.2.2.2.2.2⟩
+
 /-- Name-blind `Nested.replace_uncached` frame when `nst.local_names.isSome` (template run). -/
 theorem nested_replace_uncached_terms_frame {nst nst' : inductive.Nested} {s s' : parse.Input}
     {rows : U32 → Option env.Decl} {e : U32}
@@ -1876,7 +2563,8 @@ theorem nested_replace_uncached_terms_frame {nst nst' : inductive.Nested} {s s' 
     TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ TermsMetaKept s.t s'.t ∧
     NestedTermsWF nst' s'.t ∧ nst'.local_names.isSome ∧
     ∀ e', r = .Ok e' → e'.val < termLen s'.t.scope := by
-  sorry
+  have h := nestedReplaceUncachedTermsNeutral nst s e (r, nst', s') rows hcall her heh ht hnst hloc he
+  exact ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1, h.2.2.2.2.2.2⟩
 
 /-- Name-blind `Nested.replace_ctors` frame when `nst.local_names.isSome` (template run in
 `zero_rank_nested_family`): never mutates `s.env` and preserves `TermsPhysOK`, `TermsPrefix`,
