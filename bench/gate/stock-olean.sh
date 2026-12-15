@@ -2323,10 +2323,12 @@ for shared_cache in native prepared image-hashes; do
   [ -e "$HOME/.cache/leap/$shared_cache" ] && ln -sfn "$HOME/.cache/leap/$shared_cache" "$lcfg_home/.cache/leap/$shared_cache"
 done
 ln -sfn "$BIN" "$lcfg_dir/bin/leap"
+ln -sfn "$BIN" "$lcfg_dir/bin/lean"
 ln -sfn "$BIN" "$lcfg_dir/bin/leap-elab"
 lcfg_detail=$(
   set -euo pipefail
   LEAP="$lcfg_dir/bin/leap"
+  LEAN="$lcfg_dir/bin/lean"
   LEAP_ELAB="$lcfg_dir/bin/leap-elab"
   snap_dir() {
     local d=$1
@@ -2455,7 +2457,24 @@ LEAN
   p_l2=$!
   wait "$p_l1" && wait "$p_l2"
 
-  echo "ok (stock->leap->stock, dep lakefile.lean, native+test, reverse leap->stock->leap, concurrent)"
+  # 4. Same-named user script (`lean --run LakeOptions.lean` and `leap env lean --run LakeOptions.lean`):
+  # must NEVER rewrite caller's `LEAN_GITHASH` or redirect user file IO under `.lake/config`.
+  printf 'STOCK-SENTINEL' > "$lcfg_dir/ws-dep/.lake/config/sentinel.txt"
+  cat > "$lcfg_dir/ws-dep/LakeOptions.lean" <<'LEAN'
+def main : IO Unit := do
+  let gh := (← IO.getEnv "LEAN_GITHASH").getD "<unset>"
+  let body ← IO.FS.readFile ".lake/config/sentinel.txt"
+  IO.println s!"user-script:gh={gh}:body={body}"
+LEAN
+  snap_user_before=$(snap_dir "$lcfg_dir/ws-dep/.lake/config")
+  user_out1=$(cd "$lcfg_dir/ws-dep" && HOME="$lcfg_home" LEAP_CACHE_URL=http://127.0.0.1:9 LEAN_GITHASH="caller-custom-hash" PATH="$TC:$PATH" "$LEAN" --run LakeOptions.lean)
+  [ "$user_out1" = "user-script:gh=caller-custom-hash:body=STOCK-SENTINEL" ] || { echo "lean --run LakeOptions.lean corrupted env/IO: $user_out1"; exit 1; }
+  user_out2=$(cd "$lcfg_dir/ws-dep" && HOME="$lcfg_home" LEAP_CACHE_URL=http://127.0.0.1:9 LEAN_GITHASH="caller-custom-hash" PATH="$TC:$PATH" "$LEAP" env lean --run LakeOptions.lean)
+  [ "$user_out2" = "user-script:gh=caller-custom-hash:body=STOCK-SENTINEL" ] || { echo "leap env lean --run LakeOptions.lean corrupted env/IO: $user_out2"; exit 1; }
+  [ "$(snap_dir "$lcfg_dir/ws-dep/.lake/config")" = "$snap_user_before" ] || { echo "user script LakeOptions.lean modified .lake/config"; exit 1; }
+  rm -f "$lcfg_dir/ws-dep/.lake/config/sentinel.txt" "$lcfg_dir/ws-dep/LakeOptions.lean"
+
+  echo "ok (stock->leap->stock, dep lakefile.lean, native+test, reverse leap->stock->leap, concurrent, user LakeOptions.lean)"
 ) 2>&1
 lcfg_rc=$?
 row lake-config-coexistence $(( lcfg_rc == 0 )) "$lcfg_detail"

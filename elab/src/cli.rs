@@ -2742,9 +2742,8 @@ impl Workspace {
             let mut meta_handled = false;
             let mut resolved: Option<Result<(Plan, Vec<u8>, Vec<PathBuf>), String>> = None;
             let mut inline_natives_sent = false;
-            let (code, mut observed, output) = run_program_interactive(
+            let (code, mut observed, output) = run_resolver_interactive(
                 &resolver,
-                "LakeOptions",
                 &args,
                 &leap,
                 &self.dir,
@@ -3204,7 +3203,7 @@ impl Workspace {
         let githash = resolver_githash(&res);
         let args = [String::from("stock"), list.display().to_string(), out.display().to_string(), self.prefix.display().to_string(),
             String::from(STOCK_GITHASH)];
-        let (code, _, output) = run_main(&res, "LakeOptions", &args, &leap, &self.dir, &[("LAKE_NO_CACHE", "1".into()), ("LEAN_GITHASH", githash)]);
+        let (code, _, output) = run_resolver(&res, &args, &leap, &self.dir, &[("LAKE_NO_CACHE", "1".into()), ("LEAN_GITHASH", githash)]);
         if code != 0 {
             // Stock's builds are taken when Lake can tell they are up to date; otherwise the modules build from source.
             eprintln!("warning: the check of stock's .olean files failed: {}", String::from_utf8_lossy(&output).trim());
@@ -3261,7 +3260,7 @@ impl Workspace {
             self.prefix.display().to_string(),
             String::from(STOCK_GITHASH),
         ];
-        let (code, observed, _) = run_main(&res, "LakeOptions", &args, &leap, &self.dir, &given);
+        let (code, observed, _) = run_resolver(&res, &args, &leap, &self.dir, &given);
         if code != 0 {
             return None;
         }
@@ -3339,7 +3338,7 @@ impl Workspace {
             out.display().to_string(),
             self.state.display().to_string(),
         ];
-        let (code, observed, _) = run_main(&res, "LakeOptions", &args, &leap, &self.dir, &given);
+        let (code, observed, _) = run_resolver(&res, &args, &leap, &self.dir, &given);
         if code != 0 {
             return None;
         }
@@ -3481,7 +3480,7 @@ impl Workspace {
         let args = [String::from("driver"), kind.into(), out.display().to_string(), sysroot.display().to_string()];
         let res = resolver(&self.base, &[]);
         let githash = resolver_githash(&res);
-        let (code, _, output) = run_main(&res, "LakeOptions", &args, &leap, &self.dir,
+        let (code, _, output) = run_resolver(&res, &args, &leap, &self.dir,
             &[("LAKE_NO_CACHE", "1".into()), ("PATH", search), ("LEAN_GITHASH", githash)]);
         if code != 0 {
             std::io::Write::write_all(&mut std::io::stderr(), format_resolver_output(&output).as_bytes()).expect("print the resolver's output");
@@ -3500,7 +3499,7 @@ impl Workspace {
             .chain(args.iter().cloned()).collect();
         let res = resolver(&self.base, &[]);
         let githash = resolver_githash(&res);
-        run_main_live(&res, "LakeOptions", &args, &leap, &self.dir,
+        run_resolver_live(&res, &args, &leap, &self.dir,
             &[("LAKE_NO_CACHE", "1".into()), ("PATH", search), ("LEAN_GITHASH", githash)])
     }
 
@@ -3516,7 +3515,7 @@ impl Workspace {
         let args = [String::from("custom-targets"), list.display().to_string(), sysroot.display().to_string()];
         let res = resolver(&self.base, &[]);
         let githash = resolver_githash(&res);
-        let (code, _, output) = run_main(&res, "LakeOptions", &args, &leap, &self.dir,
+        let (code, _, output) = run_resolver(&res, &args, &leap, &self.dir,
             &[("LAKE_NO_CACHE", "1".into()), ("PATH", search), ("LEAN_GITHASH", githash)]);
         if !output.is_empty() && (code != 0 || cfg.show_info()) {
             let formatted = format_resolver_output(&output);
@@ -3548,7 +3547,7 @@ impl Workspace {
         let githash = resolver_githash(&res);
         self.seed_lake_configs(&githash);
         let args = [String::from("natives"), list.display().to_string(), built.display().to_string(), sysroot.display().to_string()];
-        let (code, _, output) = run_main(&res, "LakeOptions", &args, &leap, &self.dir,
+        let (code, _, output) = run_resolver(&res, &args, &leap, &self.dir,
             &[("LAKE_NO_CACHE", "1".into()), ("PATH", search), ("LEAN_GITHASH", githash.clone())]);
         if code == 0 { self.store_lake_configs(&githash); }
         if !output.is_empty() && (code != 0 || cfg.show_info()) {
@@ -3858,7 +3857,7 @@ impl Workspace {
     /// traces' githash `githash`), kept in the user cache for any workspace with the same resolver, package, index and
     /// file ([`Workspace::seed_lake_configs`]).
     fn store_lake_configs(&self, githash: &str) {
-        let _lock = self.lock_workspace_dir();
+        let Some(_lock) = self.lock_workspace_dir() else { return };
         let configs = self.lean_configs();
         let Ok(dirs) = std::fs::read_dir(self.lake_config_dir()) else { return };
         for dir in dirs.flatten().map(|d| d.path()) {
@@ -3885,7 +3884,7 @@ impl Workspace {
     /// trace is the one Lake expects of the package (index, name, Lean githash, file hash, options) and elaborates the
     /// file otherwise, as it does without one. Copies, not links: Lake rewrites a trace in place.
     fn seed_lake_configs(&self, githash: &str) {
-        let _lock = self.lock_workspace_dir();
+        let Some(_lock) = self.lock_workspace_dir() else { return };
         let mut seeded = rustc_hash::FxHashSet::default();
         for (name, file) in self.lean_configs() {
             let Some(base) = Self::lake_config_entry(githash, &name, &file) else { continue };
@@ -3936,7 +3935,7 @@ impl Workspace {
         let resolver = self.prepared_resolver(cfg);
         let githash = resolver_githash(&resolver);
         clear_any_transient();
-        run_main_live(&resolver, "LakeOptions", &args, &leap, &self.dir,
+        run_resolver_live(&resolver, &args, &leap, &self.dir,
             &[("LAKE_NO_CACHE", "1".into()), ("PATH", search), ("MATHLIB_NO_CACHE_ON_UPDATE", "1".into()), ("LEAN_GITHASH", githash)])
     }
 
@@ -4729,7 +4728,7 @@ pub(crate) fn lake_options(dir: &Path, modules: &[&str]) -> serde_json::Map<Stri
         std::fs::create_dir_all(entry.parent().expect("the options' directory")).expect("create the options' directory");
         std::fs::write(&list, missing.join("\n")).expect("write the modules to resolve");
         let args = [String::from("options"), list.display().to_string(), prefix.display().to_string()];
-        let (code, run, output) = run_main(&resolver, "LakeOptions", &args, &leap, dir, &[on, ("LEAN_GITHASH", resolver_githash(&resolver))]);
+        let (code, run, output) = run_resolver(&resolver, &args, &leap, dir, &[on, ("LEAN_GITHASH", resolver_githash(&resolver))]);
         let _ = std::fs::remove_file(&list);
         if code != 0 { fail(&format!("Lake option resolution in {} failed: {}", dir.display(), String::from_utf8_lossy(&output))); }
         let resolved: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&output).expect("resolved Lake module options");
@@ -5144,11 +5143,26 @@ pub fn run_main_live(set: &Path, module: &str, args: &[String], app: &Path, cwd:
     run_program(set, module, args, app, cwd, &env, true).0
 }
 
-/// [`run_main`] with piped stdin and a poll callback so the parent can exchange data with the running program
+/// Run Leap's internal `LakeOptions` resolver in workspace `cwd`, isolating its Lake config cache under
+/// `.lake/leap/config` and enforcing Leap's `LEAN_GITHASH` override so user programs (even one named `LakeOptions`)
+/// are never affected.
+fn run_resolver(set: &Path, args: &[String], app: &Path, cwd: &Path, env: &[(&str, String)])
+    -> (i32, Option<lean_rt::prims::io::Observed>, Vec<u8>)
+{
+    let env: Vec<(String, Option<String>)> = env.iter().map(|(k, v)| ((*k).to_owned(), Some(v.clone()))).collect();
+    run_program_core(set, "LakeOptions", args, app, cwd, &env, false, false, true, |_| {})
+}
+
+/// [`run_resolver`] with live output streaming (`lake update`, script drivers).
+fn run_resolver_live(set: &Path, args: &[String], app: &Path, cwd: &Path, env: &[(&str, String)]) -> i32 {
+    let env: Vec<(String, Option<String>)> = env.iter().map(|(k, v)| ((*k).to_owned(), Some(v.clone()))).collect();
+    run_program_core(set, "LakeOptions", args, app, cwd, &env, true, false, true, |_| {}).0
+}
+
+/// [`run_resolver`] with piped stdin and a poll callback so the parent can exchange data with the running resolver
 /// (`LakeOptions meta` writing metadata and then reading reached native libraries from stdin).
-fn run_program_interactive(
+fn run_resolver_interactive(
     set: &Path,
-    module: &str,
     args: &[String],
     app: &Path,
     cwd: &Path,
@@ -5156,14 +5170,14 @@ fn run_program_interactive(
     on_poll: impl FnMut(&mut Option<std::process::ChildStdin>),
 ) -> (i32, Option<lean_rt::prims::io::Observed>, Vec<u8>) {
     let env: Vec<(String, Option<String>)> = env.iter().map(|(k, v)| ((*k).to_owned(), Some(v.clone()))).collect();
-    run_program_core(set, module, args, app, cwd, &env, false, true, on_poll)
+    run_program_core(set, "LakeOptions", args, app, cwd, &env, false, true, true, on_poll)
 }
 
 /// [`run_main`]'s run, its output followed live when `live` ([`run_main_live`]).
 fn run_program(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path, env: &[(String, Option<String>)], live: bool)
     -> (i32, Option<lean_rt::prims::io::Observed>, Vec<u8>)
 {
-    run_program_core(set, module, args, app, cwd, env, live, false, |_| {})
+    run_program_core(set, module, args, app, cwd, env, live, false, false, |_| {})
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5176,6 +5190,7 @@ fn run_program_core(
     env: &[(String, Option<String>)],
     live: bool,
     pipe_stdin: bool,
+    isolate_lake_config: bool,
     on_poll: impl FnMut(&mut Option<std::process::ChildStdin>),
 ) -> (i32, Option<lean_rt::prims::io::Observed>, Vec<u8>) {
     let temp = TempDir::new("leap-run");
@@ -5203,9 +5218,10 @@ fn run_program_core(
             None => { build.env_remove(k); }
         }
     }
-    if module == "LakeOptions" {
-        // Structurally isolate LakeOptions from stock Lake's `.lake/config`: every resolver invocation uses
-        // Leap's own `LEAN_GITHASH` and redirects `<ws>/.lake/config` into `<ws>/.lake/leap/config`.
+    if isolate_lake_config {
+        // Structurally isolate Leap's internal LakeOptions resolver from stock Lake's `.lake/config`: every internal
+        // resolver invocation uses Leap's own `LEAN_GITHASH` and redirects `<ws>/.lake/config` into
+        // `<ws>/.lake/leap/config`. User programs (`lean --run`, `launch.rs`) pass `isolate_lake_config = false`.
         build
             .env("LEAN_GITHASH", resolver_githash(set))
             .env("LEAP_LAKE_CONFIG_FROM", cwd.join(".lake/config"))
@@ -5715,9 +5731,8 @@ fn try_workspace_plan_with_progress(
         String::new(),
     ];
     args.extend(targets.iter().cloned());
-    let (code, mut observed, output) = run_main(
+    let (code, mut observed, output) = run_resolver(
         &resolver,
-        "LakeOptions",
         &args,
         &leap,
         &ws.dir,
