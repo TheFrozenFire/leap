@@ -411,6 +411,11 @@ private noncomputable def quoteBinderBody (en : nbe.Engine) (v : nbe.V) :
             (fun err => MBody.lift (Result.ok (.Err err, quotedTy.2))))
       (fun err => MBody.lift (Result.ok (.Err err, domain.2)))
 
+private theorem quote_below_succ {a : CVal} {n m : Nat}
+    (h : a.Below n) (hm : m = n + 1) : a.Below m := by
+  rw [hm]
+  exact Physical.CVal.Below.mono (Nat.le_succ n) h
+
 private theorem workerQuoteSound_binder {o : Option InputId} {rows : U32 → Option env.Decl}
     {calls : ∀ i, QuoteIn i → Core pureSignature (QuoteResult i)}
     {body : MBody pureSignature (Fin 4) QuoteIn QuoteResult (QuoteResult 1)}
@@ -470,12 +475,13 @@ private theorem workerQuoteSound_binder {o : Option InputId} {rows : U32 → Opt
         rw [hp3.d, Leap.Refinement.Models.u32_wrapping_add_val _ _ (fresh_level_succ_fits hfr), hd2,
           show (1#u32).val = 1 from rfl]
       have hxb : (CVal.rigidVar en2.d.val D).Below i.val :=
-        .neutral (.rigid (by rw [hd2]; omega) (hDsc _ (Physical.CVal.Below.mono (by omega) hb))) (fun _ hm => nomatch hm)
+        .neutral (.rigid (by rw [hd2, hiv]; exact Nat.lt_succ_self _) (hDsc _ (quote_below_succ hb hiv)))
+          (fun _ hm => nomatch hm)
       have hva : (G3.handles.val v).Allows Δ := by rw [hp123.ghost.valOrigin hr]; exact ha
       have hxa : (G3.handles.val x).Allows Δ := by rw [hGx, hp2.ghost.valOrigin hDr]; exact hDa
       obtain ⟨G4, hp4, hout4, hmB⟩ := (ih 2 _ q₂ (res, en4) q₃ hqb).2 legal
         (flat.of_mapKeep (hp123.map arcGetMutLaw)) (hp3.inv.with_depths i en3.depth) (hp3.outer.with_depths i en3.depth)
-        (hr.mono hp123.ext) hshape hxr (Physical.CVal.Below.mono (show en.d.val ≤ i.val by omega) hb) hxb hva hxa (Knot.point_self _ _)
+        (hr.mono hp123.ext) hshape hxr (quote_below_succ hb hiv) hxb hva hxa (Knot.point_self _ _)
       obtain ⟨_, cut⟩ := (ih 2 _ q₂ (res, en4) q₃ hqb).1
       have legal := allReplies_suffix (cut ▸ legal)
       have hi1v : i1 = en3.d := by
