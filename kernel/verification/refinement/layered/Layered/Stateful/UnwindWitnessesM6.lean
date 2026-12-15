@@ -1938,7 +1938,7 @@ theorem m6Pool_live_drop {p : Nat} (history : List (Label m6ABI p)) (act : Activ
     (st : HostStateM6) (pid : PoolId) (ch : parse.checkers.Checkers) (hlive : st.pools pid = some ch) :
     (m6PublicOps p).drop history act (.pool pid) st = some (st.dropPool pid) ∧
       (st.dropPool pid).pools pid = none := by
-  exact ⟨by simp [m6PublicOps, hlive], by simp [HostStateM6.dropPool, setFnM6]⟩
+  exact ⟨by simp only [m6PublicOps, hlive]; rfl, by simp [HostStateM6.dropPool, setFnM6]⟩
 
 /-- Case 2 (double drop): dropping an already-dropped pool handle is rejected (`none`). -/
 theorem m6Pool_double_drop_rejected {p : Nat} (history : List (Label m6ABI p)) (act : Activation p)
