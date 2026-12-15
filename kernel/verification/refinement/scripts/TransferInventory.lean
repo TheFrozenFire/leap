@@ -166,6 +166,8 @@ private def emitAliases (env : Environment) : CoreM Unit := do
 
 -- The arguments of a generic accessor may select among several generated body instantiations.
 private def bodiesIn (env : Environment) (code : Expr) : Array Name := Id.run do
+  if let some declName := code.getAppFn.constName? then
+    if isTwin declName then return #[declName]
   let mut pending := code.getUsedConstants
   let mut seen : NameSet := {}
   let mut bodies := #[]
@@ -180,15 +182,26 @@ private def bodiesIn (env : Environment) (code : Expr) : Array Name := Id.run do
         pending := pending ++ definition.value.getUsedConstants
   return bodies
 
-private partial def sourceEquations (type : Expr) : Array (Name × Expr) :=
+private partial def sourceHead (env : Environment) (lhs : Expr) : Option Name := do
+  let lhs := stripLets lhs
+  let fn := lhs.getAppFn
+  let declName ← fn.constName?
+  if isReplayNamespace declName then
+    let some (.defnInfo definition) := env.find? declName | none
+    let rhs := definition.value.instantiateLevelParams definition.levelParams fn.constLevels!
+    sourceHead env (mkAppN rhs lhs.getAppArgs).headBeta
+  else
+    some declName
+
+private partial def sourceEquations (env : Environment) (type : Expr) : Array (Name × Expr) :=
   let type := stripLets type
   if type.isAppOfArity ``And 2 then
-    sourceEquations (type.getArg! 0) ++ sourceEquations (type.getArg! 1)
+    sourceEquations env (type.getArg! 0) ++ sourceEquations env (type.getArg! 1)
   else
     match type.eq? with
     | some (_, lhs, rhs) =>
       if rhs.isAppOf `Aeneas.Std.Result.ok then
-        (lhs.getAppFn.constName?.map fun n => (n, rhs.appArg!)).toArray
+        ((sourceHead env lhs).map fun n => (n, rhs.appArg!)).toArray
       else #[]
     | none => #[]
 
@@ -204,7 +217,7 @@ private partial def arenaPremise (type : Expr) : Bool :=
 private def proofShape (env : Environment) (type : Expr) :
     MetaM (Array Name × Array Name × Bool) :=
   Meta.forallTelescope type fun binders conclusion => do
-    let equations := sourceEquations conclusion
+    let equations := sourceEquations env conclusion
     if equations.isEmpty then return (#[], #[], false)
     let mut bodies := #[]
     let mut sources := #[]
