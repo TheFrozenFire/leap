@@ -78,29 +78,34 @@ def summarize(source, aux_source, destination):
     aux_state = {}
 
     def hash_terms(decl_name, nodes, term_roots):
-        # Hash only nodes reachable from term_roots and reject detached nodes so malformed
-        # inputs cannot mark an orphan auxiliary as referenced.
-        memo = {}
-        visiting = set()
+        # Hash postorder expression DAG iteratively and reject any node not reachable from
+        # term_roots. Because every child index strictly precedes its parent (0 <= child < i),
+        # marking every referenced child and term root covers all nodes iff every node is
+        # reachable from term_roots.
+        n = len(nodes)
+        hashes = []
+        marked = set()
 
-        def hash_node(idx):
-            if idx in memo:
-                return memo[idx]
-            if idx in visiting:
-                raise ValueError(f"{decl_name}: cyclic expression node {idx}")
-            visiting.add(idx)
-            op, payload = nodes[idx]
+        def ref(child, limit):
+            if type(child) is not int or child < 0 or child >= limit:
+                raise ValueError(
+                    f"{decl_name}: out-of-order or invalid expression node index {child} (limit {limit})"
+                )
+            marked.add(child)
+            return hashes[child]
+
+        for i, (op, payload) in enumerate(nodes):
             if op == "app":
-                expr = [op, *(hash_node(i) for i in payload)]
+                expr = [op, *(ref(c, i) for c in payload)]
             elif op in ("pi", "lam"):
                 binder, convention, dom, body = arguments(payload, 4)
-                expr = [op, binder, convention, hash_node(dom), hash_node(body)]
+                expr = [op, binder, convention, ref(dom, i), ref(body, i)]
             elif op == "let":
                 binder, ty, val, body = arguments(payload, 4)
-                expr = [op, binder, hash_node(ty), hash_node(val), hash_node(body)]
+                expr = [op, binder, ref(ty, i), ref(val, i), ref(body, i)]
             elif op == "proj":
                 struct, field, body = arguments(payload, 3)
-                expr = [op, struct, field, hash_node(body)]
+                expr = [op, struct, field, ref(body, i)]
             elif op == "const":
                 const_name, const_levels = arguments(payload, 2)
                 if const_name in aux_category:
@@ -111,15 +116,17 @@ def summarize(source, aux_source, destination):
                 expr = [op, payload]
             else:
                 raise ValueError(f"{decl_name}: unknown expression {op}")
-            visiting.remove(idx)
-            h = digest(expr)
-            memo[idx] = h
-            return h
+            hashes.append(digest(expr))
 
-        root_hashes = [hash_node(i) for i in term_roots]
-        if len(memo) != len(nodes):
-            raise ValueError(f"{decl_name}: {len(nodes) - len(memo)} unreachable expression node(s)")
-        return root_hashes, hash_node
+        root_hashes = []
+        for r in term_roots:
+            if type(r) is not int or r < 0 or r >= n:
+                raise ValueError(f"{decl_name}: invalid term root index {r} (len {n})")
+            marked.add(r)
+            root_hashes.append(hashes[r])
+        if len(marked) != n:
+            raise ValueError(f"{decl_name}: {n - len(marked)} unreachable expression node(s)")
+        return root_hashes, hashes
 
     def compute_aux(name):
         st = aux_state.get(name, 0)
@@ -137,7 +144,7 @@ def summarize(source, aux_source, destination):
 
     for name in primary_names:
         module, _, levels, shape, roots_of_terms, nodes = decls[name]
-        root_hashes, hash_node = hash_terms(name, nodes, roots_of_terms)
+        root_hashes, hashes = hash_terms(name, nodes, roots_of_terms)
         category = category_of(shape)
         fingerprint = digest([levels, shape, root_hashes])
         # Keep mathematical predicates, traces and their constructor fields individually
@@ -152,7 +159,7 @@ def summarize(source, aux_source, destination):
                 pos = 0
                 while nodes[i][0] == "pi":
                     binder, mode, dom, i = arguments(nodes[i][1], 4)
-                    lines.append(f"binder\t{name}\t{pos:03d}\t{binder}\t{mode.rsplit('.', 1)[-1]}\t{hash_node(dom)}")
+                    lines.append(f"binder\t{name}\t{pos:03d}\t{binder}\t{mode.rsplit('.', 1)[-1]}\t{hashes[dom]}")
                     pos += 1
         if package == "SessionTheory" or not individual:
             modules[module].append((name, fingerprint))

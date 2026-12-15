@@ -543,6 +543,42 @@ for label, kw in [
     else:
         raise SystemExit(f"manifest-aux-{label}: orphan/detached auxiliary did not fail closed")
 
+# Positive & negative control 9: deep postorder expression DAG (exceeding Python recursion limit)
+# must hash iteratively without RecursionError, and changing a deep leaf must change the manifest.
+def deep_expr_fixture(leaf_lit="0"):
+    depth = 1500
+    nodes = [["const", ["Nat.succ", []]], ["literal", leaf_lit]] + [
+        ["app", [0, i]] for i in range(1, depth + 1)
+    ]
+    rows = [
+        mk_row("Layered.Deep", "Layered.Deep.claim", [], ["definition", "regular"], [0, depth + 1], nodes),
+    ]
+    return [["Layered.Deep.claim", False]], rows, []
+
+
+deep_zero = run_manifest(*deep_expr_fixture("0"))
+deep_one = run_manifest(*deep_expr_fixture("1"))
+if deep_zero == deep_one:
+    raise SystemExit("manifest-aux-deep: changing leaf in deep expression DAG did not change manifest")
+
+# Negative control 10: out-of-order, self-referencing, non-int, and out-of-range node indices fail closed.
+for label, nodes, term_roots in [
+    ("self-ref", [["const", ["Nat.succ", []]], ["app", [0, 1]]], [1]),
+    ("forward-ref", [["const", ["Nat.succ", []]], ["app", [0, 2]], ["literal", "0"]], [1]),
+    ("bool-index", [["const", ["Nat.succ", []]], ["literal", "0"], ["app", [False, True]]], [2]),
+    ("bad-root", [["const", ["Nat.succ", []]]], [1]),
+    ("bool-root", [["const", ["Nat.succ", []]]], [False]),
+]:
+    bad_rows = [
+        mk_row("Layered.Bad", "Layered.Bad.claim", [], ["definition", "regular"], term_roots, nodes),
+    ]
+    try:
+        run_manifest([["Layered.Bad.claim", False]], bad_rows, [])
+    except ValueError:
+        pass
+    else:
+        raise SystemExit(f"manifest-aux-{label}: malformed node/root index was accepted")
+
 # Real Lean end-to-end provenance control:
 # - handwritten `User.match_1`, bare `match_1`, and handwritten `User._proof_1` (distinct source ranges,
 #   not registered as matchers) MUST remain named rows, and renaming them MUST fail `#audit_contracts`;
