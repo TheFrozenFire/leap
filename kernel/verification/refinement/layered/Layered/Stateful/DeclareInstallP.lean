@@ -1,3 +1,4 @@
+import Model.ProofParts
 import LeapRefinement.Transfer.Twin.EnvInstallM4
 import LeapRefinement.Transfer.Twin.InputDependencies
 import LeapRefinement.Transfer.Twin.ParseInstallM4
@@ -50,6 +51,29 @@ private theorem LoweredConstant.refused {s s' : parse.Input} {raw : declaration.
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective eq)
   exact .inl ⟨err, rfl, rfl⟩
 
+private theorem runPair {α β γ : Type} {b : Body pureSignature (α × β)}
+    {g : α × β → Body pureSignature γ} {q rest : Cursor pureSignature} {y : γ} {P : Prop}
+    (h : (b.bind g).eval (b.bind g).entry q = .ok (y, rest))
+    (next : ∀ a c mid, b.eval b.entry q = .ok ((a, c), mid) →
+      (g (a, c)).eval (g (a, c)).entry mid = .ok (y, rest) → P) : P := by
+  obtain ⟨⟨a, c⟩, mid, step, tail⟩ := body_bind_ok h
+  exact next a c mid step tail
+
+private theorem runStep {α γ : Type} {b : Body pureSignature α}
+    {g : α → Body pureSignature γ} {q rest : Cursor pureSignature} {y : γ} {P : Prop}
+    (h : (b.bind g).eval (b.bind g).entry q = .ok (y, rest))
+    (next : ∀ a mid, b.eval b.entry q = .ok (a, mid) →
+      (g a).eval (g a).entry mid = .ok (y, rest) → P) : P := by
+  obtain ⟨a, mid, step, tail⟩ := body_bind_ok h
+  exact next a mid step tail
+
+private theorem runLift {α γ : Type} {v : Result α}
+    {g : α → Body pureSignature γ} {q rest : Cursor pureSignature} {y : γ} {P : Prop}
+    (h : ((Body.lift v).bind g).eval ((Body.lift v).bind g).entry q = .ok (y, rest))
+    (next : ∀ a, v = .ok a → (g a).eval (g a).entry q = .ok (y, rest) → P) : P := by
+  obtain ⟨a, step, tail⟩ := body_bind_lift_ok h
+  exact next a step tail
+
 private theorem declare_constant_lowerP {s s' : parse.Input} {k : Model.K}
     {g : RepGhost} {ctr : Nat} {raw : declaration.Declaration}
     {o : Option InputId} {q : Cursor pureSignature} {result : DeclareResult}
@@ -90,7 +114,7 @@ private theorem declare_constant_lowerP {s s' : parse.Input} {k : Model.K}
     have sourceValue := declaration.Input.valid_expr_src wf legalMid valid
     cases checked with
     | Err _ => exact LoweredConstant.refused run
-    | Ok unit =>
+    | Ok _ =>
       have ⟨body, bodyRead⟩ := valid_expr_denotes phys sourceValue
       obtain ⟨unsafeFlag, raised, run⟩ := body_bind_lift_ok run
       obtain ⟨partialFlag, partialRun, run⟩ := body_bind_lift_ok run
@@ -123,7 +147,7 @@ private theorem declare_constant_lowerP {s s' : parse.Input} {k : Model.K}
     have sourceValue := declaration.Input.valid_expr_src wf legalMid valid
     cases checked with
     | Err _ => exact LoweredConstant.refused run
-    | Ok unit =>
+    | Ok _ =>
       have ⟨body, bodyRead⟩ := valid_expr_denotes phys sourceValue
       obtain ⟨checkedPrefix, hChecked⟩ := body_prefix _ _ valid
       have legalValue := allReplies_suffix (hChecked ▸ legalMid)
@@ -148,7 +172,7 @@ private theorem declare_constant_lowerP {s s' : parse.Input} {k : Model.K}
     have sourceValue := declaration.Input.valid_expr_src wf legalMid valid
     cases checked with
     | Err _ => exact LoweredConstant.refused run
-    | Ok unit =>
+    | Ok _ =>
       have ⟨body, bodyRead⟩ := valid_expr_denotes phys sourceValue
       obtain ⟨checkedPrefix, hChecked⟩ := body_prefix _ _ valid
       have legalValue := allReplies_suffix (hChecked ▸ legalMid)
@@ -170,7 +194,6 @@ private theorem declare_constant_lowerP {s s' : parse.Input} {k : Model.K}
           bodyAt_of afterLower⟩
   | Inductive _ | Quotient _ _ | MutualDefinitions _ _ => exact single.elim
 
-set_option maxHeartbeats 1000000 in
 /-- A deferred install queues the job with the limits returned by the host. -/
 theorem deferred_install_queueP {after s' : parse.Input}
     {row : alloc.sync.Arc env.Decl} {value : Option U32} {isThm : Bool}
@@ -404,8 +427,12 @@ private abbrev SignatureReplay (o : Option InputId) :=
       (Twin.Body.Kernel.parse.validate_signature s.t s.env ctx row).entry q = Result.ok (out, rest) →
     parse.validate_signature s.t s.env ctx row = Result.ok out
 
-set_option maxHeartbeats 6000000 in
-set_option pp.maxSteps 700 in
+private theorem InstallIdentity.of_nonopaque {row : env.Decl} {value : Option U32} {isThm fp : Bool}
+    (h : row.kind ≠ .Opaque) : InstallIdentity row value isThm fp none := by
+  unfold InstallIdentity
+  generalize row.kind = kind at h ⊢
+  cases kind <;> first | rfl | exact False.elim (h rfl)
+
 private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {row : env.Decl} {value : Option U32} {isThm fp : Bool} {result : Verdict}
     {o : Option InputId} {q : Cursor pureSignature}
@@ -431,28 +458,32 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
     InstallPassP s s' k g ctr row value isThm fp result := by
   obtain ⟨rest, run⟩ := of_bodyAt hrun
   rw [Twin.Body.Kernel.parse.Input.install.eq_body] at run
-  obtain ⟨screened, _, screen, run⟩ := body_bind_ok run
+  refine runStep run ?_
+  intro screened _ screen run
   cases screened with
   | Err err => exact InstallPassP.refused hrep run
   | Ok _ =>
     have phys := hrep.2.2.1.core
     obtain ⟨_, preScreen⟩ := body_prefix _ _ screen
     replace hq := allReplies_suffix (preScreen ▸ hq)
-    obtain ⟨nested, _, root, run⟩ := body_bind_ok run
+    refine runStep run ?_
+    intro nested _ root run
     obtain ⟨_, preRoot⟩ := body_prefix _ _ root
     replace hq := allReplies_suffix (preRoot ▸ hq)
     by_cases nestedName : nested = true
     · replace run := (body_dite_pos nestedName).symm.trans run
       installNameRefusal
     replace run := (body_dite_neg nestedName).symm.trans run
-    obtain ⟨taken, _, takenRun, run⟩ := body_bind_ok run
+    refine runStep run ?_
+    intro taken _ takenRun run
     obtain ⟨_, preTaken⟩ := body_prefix _ _ takenRun
     replace hq := allReplies_suffix (preTaken ▸ hq)
     by_cases takenName : taken = true
     · replace run := (body_dite_pos takenName).symm.trans run
       installNameRefusal
     replace run := (body_dite_neg takenName).symm.trans run
-    obtain ⟨closed, _, typeCheck, run⟩ := body_bind_ok run
+    refine runStep run ?_
+    intro closed _ typeCheck run
     have typeSource := parse.Input.check_closed_src phys.keys.tables.1 phys.terms.store.terms.store.packed hq typeCheck
     cases closed with
     | Err err => exact InstallPassP.refused hrep run
@@ -460,7 +491,8 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
       cases accepted
       obtain ⟨_, preType⟩ := body_prefix _ _ typeCheck
       replace hq := allReplies_suffix (preType ▸ hq)
-      obtain ⟨valueCheck, _, checkValue, continuation⟩ := body_bind_ok run
+      refine runStep run ?_
+      intro valueCheck _ checkValue continuation
       have valueReady : (∃ err, valueCheck = .inr ((.Err err : Verdict), s)) ∨
           (valueCheck = .inl value ∧
             ∀ v, value = some v → s.check_closed row.name v = Result.ok (.Ok ())) := by
@@ -468,7 +500,8 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
         | none =>
           exact .inr ⟨(Result.ok_injective (body_lift_ok checkValue).1).symm, fun _ h => by cases h⟩
         | some v =>
-          obtain ⟨verdict, _, checked, checkValue⟩ := body_bind_ok checkValue
+          refine runStep checkValue ?_
+          intro verdict _ checked checkValue
           have source := parse.Input.check_closed_src phys.keys.tables.1
             phys.terms.store.terms.store.packed hq checked
           cases verdict with
@@ -483,8 +516,10 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
       · rw [ready] at continuation
         obtain ⟨_, preValue⟩ := body_prefix _ _ checkValue
         replace hq := allReplies_suffix (preValue ▸ hq)
-        obtain ⟨flagged, flagsRun, continuation⟩ := body_bind_lift_ok continuation
-        obtain ⟨phase, _, checked, afterChecks⟩ := body_bind_ok continuation
+        refine runLift continuation ?_
+        intro flagged flagsRun continuation
+        refine runStep continuation ?_
+        intro phase _ checked afterChecks
         have groupKind (kind : env.Kind × Bool)
             (classified :
               (match row.kind with
@@ -503,16 +538,20 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
                 ∀ v, value = some v → MentionsInstalled s v k) := by
           by_cases immediate : flagged = true
           · replace checked := (body_dite_pos immediate).symm.trans checked
-            obtain ⟨_, emptyTypeScope, checked⟩ := body_bind_lift_ok checked
-            obtain ⟨⟨tyVerdict, afterType⟩, _, checkType, checked⟩ := body_bind_ok checked
+            refine runLift checked ?_
+            intro _ emptyTypeScope checked
+            refine runPair checked ?_
+            intro tyVerdict afterType _ checkType checked
             obtain ⟨afterTy, checkedTyRoot⟩ := install_uninterpretedP hrep hq checkType
             obtain ⟨_, preType⟩ := body_prefix _ _ checkType
             replace hq := allReplies_suffix (preType ▸ hq)
             cases tyVerdict with
             | Err _ =>
               dsimp only at checked
-              obtain ⟨mapped, _, mapping, checked⟩ := body_bind_ok checked
-              obtain ⟨err, _, _, mapping⟩ := body_bind_ok mapping
+              refine runStep checked ?_
+              intro mapped _ mapping checked
+              refine runStep mapping ?_
+              intro err _ _ mapping
               obtain rfl := Result.ok_injective (body_lift_ok mapping).1
               exact .inl ⟨err, afterType, (Result.ok_injective (body_lift_ok checked).1).symm,
                 IndFailCore.of_rep_extend afterTy.growth afterTy.rep⟩
@@ -523,16 +562,20 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
                 rw [← Result.ok_injective emptyTypeScope] at hp
                 simp [Std.Array.to_slice, Std.Array.empty] at hp)
               dsimp only at checked
-              obtain ⟨_, first, checked⟩ := body_bind_lift_ok checked
+              refine runLift checked ?_
+              intro _ first checked
               cases Result.ok_injective first
               cases value with
               | none =>
                 exact .inr ⟨afterType, (Result.ok_injective (body_lift_ok checked).1).symm,
                   afterTy, tyRoot, (fun _ bad => nomatch bad), fun falseFlag => by simp [immediate] at falseFlag⟩
               | some v =>
-                obtain ⟨kind, classified, checked⟩ := body_bind_lift_ok checked
-                obtain ⟨scope, scopeRun, checked⟩ := body_bind_lift_ok checked
-                obtain ⟨⟨verdict, afterValue⟩, _, checkValue, checked⟩ := body_bind_ok checked
+                refine runLift checked ?_
+                intro kind classified checked
+                refine runLift checked ?_
+                intro scope scopeRun checked
+                refine runPair checked ?_
+                intro verdict afterValue _ checkValue checked
                 obtain ⟨afterVal, checkedValRoot⟩ := install_uninterpretedP afterTy.rep hq checkValue
                 have ready := afterTy.extend afterVal
                 obtain ⟨_, preValue⟩ := body_prefix _ _ checkValue
@@ -540,15 +583,18 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
                 cases verdict with
                 | Err _ =>
                   dsimp only at checked
-                  obtain ⟨mapped, _, mapping, checked⟩ := body_bind_ok checked
-                  obtain ⟨err, _, _, mapping⟩ := body_bind_ok mapping
+                  refine runStep checked ?_
+                  intro mapped _ mapping checked
+                  refine runStep mapping ?_
+                  intro err _ _ mapping
                   obtain rfl := Result.ok_injective (body_lift_ok mapping).1
                   exact .inl ⟨err, afterValue, (Result.ok_injective (body_lift_ok checked).1).symm,
                     IndFailCore.of_rep_extend ready.growth ready.rep⟩
                 | Ok accepted =>
                   cases accepted
                   dsimp only at checked
-                  obtain ⟨_, mapped, checked⟩ := body_bind_lift_ok checked
+                  refine runLift checked ?_
+                  intro _ mapped checked
                   cases Result.ok_injective mapped
                   have onlySelf : ∀ p ∈ scope.val, p.1 = row.name := by
                     intro p mem
@@ -565,7 +611,8 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
                   simpa only [groupKind kind classified] using
                     (Result.ok_injective (body_lift_ok checked).1).symm
           · replace checked := (body_dite_neg immediate).symm.trans checked
-            obtain ⟨⟨tyVerdict, afterDeps⟩, _, typeDeps, checked⟩ := body_bind_ok checked
+            refine runPair checked ?_
+            intro tyVerdict afterDeps _ typeDeps checked
             obtain ⟨_, goodDeps, badDeps⟩ := install_dependenciesP (self := row.name) hrep typeDen hq typeDeps
             cases tyVerdict with
             | Err refused =>
@@ -576,7 +623,8 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
               obtain ⟨deps, tyRoot, afterTy⟩ := goodDeps rfl
               obtain ⟨_, front⟩ := body_prefix _ _ typeDeps
               replace hq := allReplies_suffix (front ▸ hq)
-              obtain ⟨⟨scopeVerdict, afterScope⟩, _, typeScope, checked⟩ := body_bind_ok checked
+              refine runPair checked ?_
+              intro scopeVerdict afterScope _ typeScope checked
               have source := scopeReplay afterTy.rep hq typeScope
               have afterTyScope := afterTy.of_repStep
                 (check_universe_scope_repStep afterTy.rep.2.2.1.core.keys.tables source)
@@ -596,7 +644,8 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
                     fun _ => ⟨deps, fun _ impossible => by cases impossible⟩⟩
                 | some v =>
                   obtain ⟨vTerm, vDen⟩ := valueDen v rfl
-                  obtain ⟨⟨verdict, afterValue⟩, _, checkValue, checked⟩ := body_bind_ok checked
+                  refine runPair checked ?_
+                  intro verdict afterValue _ checkValue checked
                   have ⟨_, goodValue, badValue⟩ :=
                     install_dependenciesP (self := row.name) afterTyScope.rep
                       ⟨vTerm, vDen.mono afterTyScope.growth⟩ hq checkValue
@@ -622,10 +671,12 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
                         afterTyScope.views.symm (hv.2 hstr)⟩
                     obtain ⟨_, preValue⟩ := body_prefix _ _ checkValue
                     replace hq := allReplies_suffix (preValue ▸ hq)
-                    obtain ⟨kind, classified, checked⟩ := body_bind_lift_ok checked
+                    refine runLift checked ?_
+                    intro kind classified checked
                     by_cases definitionScope : kind.2 = true
                     · replace checked := (body_dite_pos definitionScope).symm.trans checked
-                      obtain ⟨⟨verdict, afterValueScope⟩, _, valueScope, checked⟩ := body_bind_ok checked
+                      refine runPair checked ?_
+                      intro verdict afterValueScope _ valueScope checked
                       have source := scopeReplay afterVal.rep hq valueScope
                       have afterValScope := ready.of_repStep
                         (check_universe_scope_repStep afterVal.rep.2.2.1.core.keys.tables source)
@@ -655,11 +706,13 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
             cases unsafeFlag : row.unsafe_ <;>
               simp only [unsafeFlag, ↓reduceIte, Bool.false_eq_true] at flagsRun <;>
               simpa only [Bool.true_or, Bool.false_or] using (Result.ok_injective flagsRun).symm
-          obtain ⟨opaqueFlag, classified, afterChecks⟩ := body_bind_lift_ok afterChecks
+          refine runLift afterChecks ?_
+          intro opaqueFlag classified afterChecks
           have opaqueKind : opaqueFlag = true ↔ row.kind = .Opaque := by
             generalize eq : row.kind = kind at classified ⊢
             cases kind <;> cases Result.ok_injective classified <;> simp
-          obtain ⟨phase, _, buildIdentity, afterIdentity⟩ := body_bind_ok afterChecks
+          refine runStep afterChecks ?_
+          intro phase _ buildIdentity afterIdentity
           have identityPrepared :
               (∃ err a, phase = .inr (.Err err, a) ∧ IndFailCore s k g ctr a) ∨
               ∃ b id, phase = .inl (b, id) ∧ InstallPrefix s b k g ctr ∧
@@ -673,13 +726,16 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
               replace buildIdentity := (body_dite_pos missing).symm.trans buildIdentity
               obtain ⟨v, atValue⟩ := opaqueValue isOpaque
               rw [atValue] at buildIdentity
-              obtain ⟨inputValue, readValue, buildIdentity⟩ := body_bind_lift_ok buildIdentity
+              refine runLift buildIdentity ?_
+              intro inputValue readValue buildIdentity
               have exactValue : inputValue = v := (Result.ok_injective readValue).symm
               subst inputValue
-              obtain ⟨out, _, build, finish⟩ := body_bind_ok buildIdentity
+              refine runStep buildIdentity ?_
+              intro out _ build finish
               by_cases fingerprinted : fp = true
               · replace build := (body_dite_pos fingerprinted).symm.trans build
-                obtain ⟨⟨digest, b⟩, _, computed, build⟩ := body_bind_ok build
+                refine runPair build ?_
+                intro digest b _ computed build
                 have call := fingerprintReplay preChecks.rep hq computed
                 have fields := (Layered.Check.fingerprint_of_valid call).1
                 have ready := preChecks.extend (b := b) ⟨keepFingerprint call preChecks.rep,
@@ -708,10 +764,7 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
                   by simp [InstallIdentity, isOpaque, atValue, fingerprinted]⟩
             · replace buildIdentity := (body_dite_neg opaqueRow).symm.trans buildIdentity
               have props : InstallIdentity row value isThm fp none := by
-                have notOpaque : row.kind ≠ .Opaque := fun h => opaqueRow (opaqueKind.mpr h)
-                unfold InstallIdentity
-                generalize actual : row.kind = kind at notOpaque ⊢
-                cases kind <;> simp_all
+                exact InstallIdentity.of_nonopaque fun h => opaqueRow (opaqueKind.mpr h)
               exact .inr ⟨a, none, by
                 have eq := (Result.ok_injective (body_lift_ok buildIdentity).1).symm
                 simpa only [identity] using eq, preChecks, props⟩
@@ -724,15 +777,18 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
             replace hq := allReplies_suffix (front ▸ hq)
             rw [ready] at afterIdentity
             dsimp only at afterIdentity
-            obtain ⟨captured, ctxRun, afterIdentity⟩ := body_bind_lift_ok afterIdentity
+            refine runLift afterIdentity ?_
+            intro captured ctxRun afterIdentity
             have ctxEq : captured = b.context := by
               simpa [parse.views.Input.context, alloc.sync.Arc.clone, lift, bind_ok] using
                 (Result.ok_injective ctxRun).symm
             subst captured
-            obtain ⟨ctx, ctxRead, afterIdentity⟩ := body_bind_lift_ok afterIdentity
+            refine runLift afterIdentity ?_
+            intro ctx ctxRead afterIdentity
             have exactContext : ctx = b.context := (Result.ok_injective ctxRead).symm
             subst ctx
-            obtain ⟨⟨verdict, checkedT⟩, _, validation, finish⟩ := body_bind_ok afterIdentity
+            refine runPair afterIdentity ?_
+            intro verdict checkedT _ validation finish
             have source := signatureReplay preValidation.rep (row := { row with identity := id }) kind hq validation
             obtain ⟨grows, _, represented, _⟩ := validate_signature_rep_frame preValidation.rep source
             have grown := preValidation.growth.trans grows
@@ -750,7 +806,8 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
               let installed : env.Decl := { row with identity := id }
               by_cases immediate : flagged = true
               · replace finish := (body_dite_pos immediate).symm.trans finish
-                obtain ⟨⟨answer, after⟩, _, insert, finish⟩ := body_bind_ok finish
+                refine runPair finish ?_
+                intro answer after _ insert finish
                 have inserted := install_row_src represented hq insert
                 cases answer with
                 | Err err =>
@@ -782,13 +839,16 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
                   · intro both
                     simp [both.1, both.2, immediate] at isFlagged
               · replace finish := (body_dite_neg immediate).symm.trans finish
-                obtain ⟨arc, allocated, finish⟩ := body_bind_lift_ok finish
+                refine runLift finish ?_
+                intro arc allocated finish
                 have arcEq : arc = alloc.sync.Arc.new installed := (Result.ok_injective allocated).symm
                 subst arc
-                obtain ⟨clone, copied, finish⟩ := body_bind_lift_ok finish
+                refine runLift finish ?_
+                intro clone copied finish
                 have cloneEq : clone = alloc.sync.Arc.new installed := (Result.ok_injective copied).symm
                 subst clone
-                obtain ⟨⟨answer, after⟩, _, insert, finish⟩ := body_bind_ok finish
+                refine runPair finish ?_
+                intro answer after _ insert finish
                 have inserted : prepared.insert_decl_arc (alloc.sync.Arc.new installed) =
                     Result.ok (answer, after) := install_arc_src represented hq insert
                 cases answer with
@@ -802,7 +862,8 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
                   exact ⟨fun _ _ => IndFailCore.of_rep_extend grown represented, (fun bad => nomatch bad)⟩
                 | Ok accepted =>
                   cases accepted
-                  obtain ⟨limits, _, _, finish⟩ := body_bind_ok finish
+                  refine runStep finish ?_
+                  intro limits _ _ finish
                   have returned := (body_lift_ok finish).1
                   obtain ⟨_, appended, returned⟩ := bind_eq_ok returned
                   obtain ⟨_, _, returned⟩ := bind_eq_ok returned
@@ -1038,7 +1099,8 @@ theorem QuotientReplay.quotientAppFlatSrc {t : term.Terms} {f arg : U32}
 
 set_option hygiene false in
 local macro "quotient_term " transfer:term : tactic => `(tactic| (
-  obtain ⟨⟨result, state⟩, cursor, step, run⟩ := body_bind_ok run
+  refine runPair run ?_
+  intro result state cursor step run
   obtain ⟨eq, terms, levels, grown⟩ := $transfer (TermsFlatWF.of_evalTransferWF wf) legal step
   erw [eq, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair]
@@ -1048,7 +1110,8 @@ local macro "quotient_term " transfer:term : tactic => `(tactic| (
 
 set_option hygiene false in
 local macro "quotient_checker " transfer:term : tactic => `(tactic| (
-  obtain ⟨⟨result, state⟩, cursor, step, run⟩ := body_bind_ok run
+  refine runPair run ?_
+  intro result state cursor step run
   obtain ⟨eq, wfNext, frame, keep⟩ := $transfer tok wf legal step
   erw [eq, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair]
@@ -1059,7 +1122,8 @@ local macro "quotient_checker " transfer:term : tactic => `(tactic| (
 
 set_option hygiene false in
 local macro "quotient_lift" : tactic => `(tactic| (
-  obtain ⟨value, eq, run⟩ := body_bind_lift_ok run
+  refine runLift run ?_
+  intro value eq run
   rw [eq, bind_ok]
 ))
 
@@ -1071,7 +1135,8 @@ private theorem quotientBindPostEx {α β γ : Type} {x : Result α} {f : α →
 
 set_option hygiene false in
 local macro "quotient_finish_build" : tactic => `(tactic| (
-  obtain ⟨⟨ty, stage₁⟩, cursor, binding, finish⟩ := body_bind_ok build
+  refine runPair build ?_
+  intro ty stage₁ cursor binding finish
   obtain ⟨source, stageWF, frame, stageReady⟩ := checker_bind_flat_sim_gen tok wf legal binding
   erw [source, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair]
@@ -1080,11 +1145,11 @@ local macro "quotient_finish_build" : tactic => `(tactic| (
   exact ⟨rfl, stageWF, stageReady ready⟩
 ))
 
-set_option maxHeartbeats 3200000 in
--- The replay walks every term operation of the four signature shapes.
-/-- An accepting run of `check_quotient_type` replays with the source token: the canonical signature is built by
+open scoped Model.ProofParts
+
+/- An accepting run of `check_quotient_type` replays with the source token: the canonical signature is built by
 non-polling term operations, and the closing sort inference is the single polling call (§1.7). -/
-private theorem quotientCheckTypeAcceptedSrc
+start_proof quotientCheckTypeAcceptedSrc
     {owner : Option InputId} {q rest : Cursor pureSignature}
     {ck out : check.Checker} {d : env.Decl} {kind : Str} {quot mk eq u v : U32}
     (tok : limits.CancelToken) (wf : EvalTransferWF ck.en) (ready : RecordedModeOK ck.en)
@@ -1101,100 +1166,34 @@ private theorem quotientCheckTypeAcceptedSrc
   quotient_checker checker_local_flat_sim_gen
   quotient_checker checker_local_flat_sim_gen
   quotient_checker checker_local_flat_sim_gen
-  obtain ⟨argPair, argPairAt, run⟩ := body_bind_lift_ok run
+  refine runLift run ?_
+  intro argPair argPairAt run
   rw [argPairAt, bind_ok]
   quotient_checker checker_bind_flat_sim_gen
   quotient_checker checker_local_flat_sim_gen
-  obtain ⟨levelsU, levelsUAt, run⟩ := body_bind_lift_ok run
+  refine runLift run ?_
+  intro levelsU levelsUAt run
   rw [levelsUAt, bind_ok]
   quotient_term term_constant_flat_src
-  obtain ⟨qArgs, qArgsMade, run⟩ := body_bind_lift_ok run
+  refine runLift run ?_
+  intro qArgs qArgsMade run
   rw [qArgsMade, bind_ok]
   quotient_term quotientAppsFlatSrc
-  obtain ⟨isType, tested, run⟩ := body_bind_lift_ok run
+  refine runLift run ?_
+  intro isType tested run
   rw [tested, bind_ok]
-  obtain ⟨⟨stage, expected⟩, cursor, build, run⟩ := body_bind_ok run
+  refine runPair run ?_
+  intro stage expected cursor build run
   have checkLegal := quotientSourceRest legal build
   refine quotientBindPostEx (a := (withTokenChecker tok stage, expected))
     (P := EvalTransferWF stage.en ∧ RecordedModeOK stage.en) (g := fun out₀ => ((.Ok () : QuotVerdict), out₀))
     (Q := fun out₀ => CheckerEqModToken out out₀) ?_ ?_
-  · by_cases typeKind : isType = true
-    · rw [ite_eq_left typeKind]
-      replace build := (body_dite_pos typeKind).symm.trans build
-      obtain ⟨slice, made, build⟩ := body_bind_lift_ok build
-      have sameSlice := Result.ok_injective (made.symm.trans qArgsMade)
-      subst slice
-      simp only [bind_ok]
-      quotient_finish_build
-    · rw [ite_eq_right typeKind]
-      replace build := (body_dite_neg typeKind).symm.trans build
-      obtain ⟨isCtor, ctorAt, build⟩ := body_bind_lift_ok build
-      rw [ctorAt, bind_ok]
-      by_cases ctorKind : isCtor = true
-      · rw [ite_eq_left ctorKind]
-        replace build := (body_dite_pos ctorKind).symm.trans build
-        obtain ⟨value, made, build⟩ := body_bind_lift_ok build
-        rw [made, bind_ok]
-        quotient_finish_build
-      · rw [ite_eq_right ctorKind]
-        replace build := (body_dite_neg ctorKind).symm.trans build
-        obtain ⟨isLift, liftAt, run⟩ := body_bind_lift_ok build
-        rw [liftAt, bind_ok]
-        by_cases liftKind : isLift = true
-        · rw [ite_eq_left liftKind]
-          replace run := (body_dite_pos liftKind).symm.trans run
-          quotient_term term_node_flat_src
-          quotient_checker checker_local_flat_sim_gen
-          quotient_lift
-          quotient_checker checker_bind_flat_sim_gen
-          quotient_checker checker_local_flat_sim_gen
-          obtain ⟨rabArgs, rabArgsAt, run⟩ := body_bind_lift_ok run
-          have rabArgsEq := Result.ok_injective (rabArgsAt.symm.trans argPairAt)
-          subst rabArgs
-          simp only [bind_ok]
-          quotient_term quotientAppsFlatSrc
-          quotient_checker checker_local_flat_sim_gen
-          quotient_term quotientAppFlatSrc
-          quotient_term quotientAppFlatSrc
-          quotient_lift
-          quotient_term term_constant_flat_src
-          quotient_lift
-          quotient_term quotientAppsFlatSrc
-          quotient_lift
-          quotient_checker checker_bind_flat_sim_gen
-          quotient_checker checker_local_flat_sim_gen
-          quotient_checker checker_local_flat_sim_gen
-          quotient_lift
-          have build := run
-          quotient_finish_build
-        · rw [ite_eq_right liftKind]
-          replace run := (body_dite_neg liftKind).symm.trans run
-          quotient_lift
-          quotient_lift
-          quotient_checker checker_local_flat_sim_gen
-          quotient_lift
-          quotient_checker checker_bind_flat_sim_gen
-          quotient_checker checker_local_flat_sim_gen
-          obtain ⟨ctorLevels, ctorLevelsAt, run⟩ := body_bind_lift_ok run
-          have ctorLevelsEq := Result.ok_injective (ctorLevelsAt.symm.trans levelsUAt)
-          subst ctorLevels
-          simp only [bind_ok]
-          quotient_term term_constant_flat_src
-          quotient_lift
-          quotient_term quotientAppsFlatSrc
-          quotient_term quotientAppFlatSrc
-          quotient_lift
-          quotient_checker checker_bind_flat_sim_gen
-          quotient_checker checker_local_flat_sim_gen
-          quotient_checker checker_local_flat_sim_gen
-          quotient_term quotientAppFlatSrc
-          quotient_lift
-          have build := run
-          quotient_finish_build
+  rotate_left
   · intro ⟨stageWF, stageReady⟩
     simp only [Aeneas.Std.uncurry_apply_pair]
     have legal := checkLegal
-    obtain ⟨same, cursor, check, run⟩ := body_bind_ok run
+    refine runStep run ?_
+    intro same cursor check run
     have store := stageWF.storeWF
     erw [Leap.Host.Transfer.term.Terms.same_structure_src store.packed store.extra store.level_args store.nats
       store.strs legal check, bind_ok]
@@ -1202,22 +1201,107 @@ private theorem quotientCheckTypeAcceptedSrc
     by_cases matching : same = true
     · rw [ite_eq_left matching]
       replace run := (body_dite_pos matching).symm.trans run
-      obtain ⟨⟨verdict, checked⟩, cursor, infer, finish⟩ := body_bind_ok run
-      obtain ⟨result, consumed⟩ := body_lift_ok finish
+      refine runPair run ?_
+      intro verdict checked cursor infer finish
+      obtain ⟨result, -⟩ := body_lift_ok finish
       cases verdict with
       | Err refusal =>
         cases (Prod.mk.inj (Result.ok_injective result)).1
       | Ok lv =>
-        obtain ⟨verdictEq, rfl⟩ := Prod.mk.inj (Result.ok_injective result)
-        obtain ⟨⟨source, sourceAt, related⟩, replayFrame⟩ := checker_infer_sort_accepted_replay stageWF stageReady
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective result)
+        obtain ⟨⟨source, sourceAt, related⟩, -⟩ := checker_infer_sort_accepted_replay stageWF stageReady
           (checkerEqModToken_withToken_right stage tok) legal infer
         refine ⟨source, ?_, related⟩
         erw [sourceAt, bind_ok]
         rfl
     · replace run := (body_dite_neg matching).symm.trans run
-      obtain ⟨finish, consumed⟩ := body_lift_ok run
-      obtain ⟨value, step, finish⟩ := Leap.Refinement.Fixpoint.bind_eq_ok finish
+      obtain ⟨finish, -⟩ := body_lift_ok run
+      obtain ⟨value, -, finish⟩ := Leap.Refinement.Fixpoint.bind_eq_ok finish
       cases (Prod.mk.inj (Result.ok_injective finish)).1
+  by_cases typeKind : isType = true
+  · rw [ite_eq_left typeKind]
+    replace build := (body_dite_pos typeKind).symm.trans build
+    refine runLift build ?_
+    intro slice made build
+    have sameSlice := Result.ok_injective (made.symm.trans qArgsMade)
+    subst slice
+    simp only [bind_ok]
+    quotient_finish_build
+  rw [ite_eq_right typeKind]
+  replace build := (body_dite_neg typeKind).symm.trans build
+  refine runLift build ?_
+  intro isCtor ctorAt build
+  rw [ctorAt, bind_ok]
+  by_cases ctorKind : isCtor = true
+  · rw [ite_eq_left ctorKind]
+    replace build := (body_dite_pos ctorKind).symm.trans build
+    refine runLift build ?_
+    intro value made build
+    rw [made, bind_ok]
+    quotient_finish_build
+  rw [ite_eq_right ctorKind]
+  replace build := (body_dite_neg ctorKind).symm.trans build
+  refine runLift build ?_
+  intro isLift liftAt run
+  rw [liftAt, bind_ok]
+  by_cases liftKind : isLift = true
+  all_goals clear * - run liftKind wf ready legal argPairAt levelsUAt
+
+resume_proof quotientCheckTypeAcceptedSrc := by
+  rw [ite_eq_left liftKind]
+  replace run := (body_dite_pos liftKind).symm.trans run
+  quotient_term term_node_flat_src
+  quotient_checker checker_local_flat_sim_gen
+  quotient_lift
+  quotient_checker checker_bind_flat_sim_gen
+  quotient_checker checker_local_flat_sim_gen
+  refine runLift run ?_
+  intro rabArgs rabArgsAt run
+  have rabArgsEq := Result.ok_injective (rabArgsAt.symm.trans argPairAt)
+  subst rabArgs
+  simp only [bind_ok]
+  quotient_term quotientAppsFlatSrc
+  quotient_checker checker_local_flat_sim_gen
+  quotient_term quotientAppFlatSrc
+  quotient_term quotientAppFlatSrc
+  quotient_lift
+  quotient_term term_constant_flat_src
+  quotient_lift
+  quotient_term quotientAppsFlatSrc
+  quotient_lift
+  quotient_checker checker_bind_flat_sim_gen
+  quotient_checker checker_local_flat_sim_gen
+  quotient_checker checker_local_flat_sim_gen
+  quotient_lift
+  have build := run
+  quotient_finish_build
+
+finish_proof quotientCheckTypeAcceptedSrc := by
+  rw [ite_eq_right liftKind]
+  replace run := (body_dite_neg liftKind).symm.trans run
+  quotient_lift
+  quotient_lift
+  quotient_checker checker_local_flat_sim_gen
+  quotient_lift
+  quotient_checker checker_bind_flat_sim_gen
+  quotient_checker checker_local_flat_sim_gen
+  refine runLift run ?_
+  intro ctorLevels ctorLevelsAt run
+  have ctorLevelsEq := Result.ok_injective (ctorLevelsAt.symm.trans levelsUAt)
+  subst ctorLevels
+  simp only [bind_ok]
+  quotient_term term_constant_flat_src
+  quotient_lift
+  quotient_term quotientAppsFlatSrc
+  quotient_term quotientAppFlatSrc
+  quotient_lift
+  quotient_checker checker_bind_flat_sim_gen
+  quotient_checker checker_local_flat_sim_gen
+  quotient_checker checker_local_flat_sim_gen
+  quotient_term quotientAppFlatSrc
+  quotient_lift
+  have build := run
+  quotient_finish_build
 
 /-- A returning run of `check_eq` replays with the source token: it uses only non-polling term operations. -/
 theorem QuotientReplay.quotientCheckEqSrc
@@ -1268,7 +1352,7 @@ theorem QuotientReplay.quotientCheckEqSrc
     have store := terms.storeWF
     erw [Leap.Host.Transfer.term.Terms.same_structure_src store.packed store.extra store.level_args store.nats
       store.strs legal checkCtor, bind_ok]
-    obtain ⟨finish, consumed⟩ := body_lift_ok run
+    obtain ⟨finish, -⟩ := body_lift_ok run
     by_cases ctorMatches : sameCtor = true
     · simp only [ctorMatches, ↓reduceIte] at finish ⊢
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
@@ -1305,7 +1389,8 @@ private theorem TermReplayOK.constant_src {t : term.Terms} {nm : U32} {us : Slic
 
 set_option hygiene false in
 local macro "frame_term " transfer:term ", " replayed:term ", " grow:term : tactic => `(tactic| (
-  obtain ⟨⟨result, state⟩, cursor, step, run⟩ := body_bind_ok run
+  refine runPair run ?_
+  intro result state cursor step run
   obtain ⟨source, terms, levels, grown⟩ := $transfer (TermsFlatWF.of_evalTransferWF wf) legal step
   obtain ⟨eq, replayNext⟩ := $replayed replay legal step
   have legal := quotientSourceRest legal step
@@ -1316,7 +1401,8 @@ local macro "frame_term " transfer:term ", " replayed:term ", " grow:term : tact
 
 set_option hygiene false in
 local macro "frame_local" : tactic => `(tactic| (
-  obtain ⟨⟨result, state⟩, cursor, step, run⟩ := body_bind_ok run
+  refine runPair run ?_
+  intro result state cursor step run
   obtain ⟨source, wfNext, frame, keep⟩ := checker_local_flat_sim_gen ck.en.budget.cancel wf legal step
   obtain ⟨eq, replayNext, keptEnv⟩ := TermReplayOK.local_src replay legal step
   have legal := quotientSourceRest legal step
@@ -1328,7 +1414,8 @@ local macro "frame_local" : tactic => `(tactic| (
 
 set_option hygiene false in
 local macro "frame_bind " slices:term : tactic => `(tactic| (
-  obtain ⟨⟨result, state⟩, cursor, step, run⟩ := body_bind_ok run
+  refine runPair run ?_
+  intro result state cursor step run
   obtain ⟨source, wfNext, frame, keep⟩ := checker_bind_flat_sim_gen ck.en.budget.cancel wf legal step
   obtain ⟨eq, bound⟩ := TermReplayOK.bind_of_abstract_src TermReplayOK.abstract_free_src replay legal step
   have legal := quotientSourceRest legal step
@@ -1340,7 +1427,8 @@ local macro "frame_bind " slices:term : tactic => `(tactic| (
 
 set_option hygiene false in
 local macro "frame_lift" : tactic => `(tactic| (
-  obtain ⟨value, lifted, run⟩ := body_bind_lift_ok run
+  refine runLift run ?_
+  intro value lifted run
 ))
 
 set_option hygiene false in
@@ -1351,12 +1439,11 @@ local macro "frame_finish " slices:term : tactic => `(tactic| (
   exact ⟨_, build, by qmem, wf, ready⟩
 ))
 
-set_option maxHeartbeats 4000000 in
 -- The frame walks every term operation of the four signature shapes.
-/-- Every returning run of `check_quotient_type`, cancelled inference included, keeps the checker's physical
+/- Every returning run of `check_quotient_type`, cancelled inference included, keeps the checker's physical
 invariant, grows its terms and keeps their backing: the canonical signature is built by replayed term operations and
 the closing sort inference preserves the frame on every verdict (`checker_infer_sort_phys_run`). -/
-private theorem quotientCheckTypeFrame {rows : U32 → Option env.Decl}
+start_proof quotientCheckTypeFrame {rows : U32 → Option env.Decl}
     {owner : Option InputId} {q rest : Cursor pureSignature}
     {ck out : check.Checker} {d : env.Decl} {kind : Str} {quot mk eq u v : U32} {r : QuotVerdict}
     (wf : EvalTransferWF ck.en) (ready : RecordedModeOK ck.en)
@@ -1379,102 +1466,129 @@ private theorem quotientCheckTypeFrame {rows : U32 → Option env.Decl}
   frame_local
   frame_local
   frame_local
-  obtain ⟨argPair, argPairAt, run⟩ := body_bind_lift_ok run
+  refine runLift run ?_
+  intro argPair argPairAt run
   frame_bind argPairAt
   frame_local
   frame_lift
   frame_term term_constant_flat_src, TermReplayOK.constant_src, build.constant quotBound eq
-  obtain ⟨qArgs, qArgsMade, run⟩ := body_bind_lift_ok run
+  refine runLift run ?_
+  intro qArgs qArgsMade run
   frame_term quotientAppsFlatSrc, TermReplayOK.apps_src, build.apps (by qmem) eq
-  obtain ⟨isType, tested, run⟩ := body_bind_lift_ok run
-  obtain ⟨⟨stage, expected⟩, cursor, build_run, run⟩ := body_bind_ok run
+  refine runLift run ?_
+  intro isType _ run
+  refine runPair run ?_
+  intro stage expected cursor build_run run
   have checkLegal := quotientSourceRest legal build_run
-  have staged : ∃ roots, QuotBuild rows ck stage roots ∧
-      d.ty ∈ roots ∧ EvalTransferWF stage.en ∧ RecordedModeOK stage.en := by
-    by_cases typeKind : isType = true
-    · replace build_run := (body_dite_pos typeKind).symm.trans build_run
-      obtain ⟨slice, made, build_run⟩ := body_bind_lift_ok build_run
-      have run := build_run
-      frame_finish made
-    · replace build_run := (body_dite_neg typeKind).symm.trans build_run
-      obtain ⟨isCtor, ctorAt, build_run⟩ := body_bind_lift_ok build_run
-      by_cases ctorKind : isCtor = true
-      · replace build_run := (body_dite_pos ctorKind).symm.trans build_run
-        obtain ⟨value, made, build_run⟩ := body_bind_lift_ok build_run
-        have run := build_run
-        frame_finish made
-      · replace build_run := (body_dite_neg ctorKind).symm.trans build_run
-        obtain ⟨isLift, liftAt, run⟩ := body_bind_lift_ok build_run
-        by_cases liftKind : isLift = true
-        · have kindLift : kind = toStr "lift" := by
-            simpa only [liftKind, decide_eq_true_eq] using (str_eq_ok liftAt).symm
-          replace run := (body_dite_pos liftKind).symm.trans run
-          frame_term term_node_flat_src, TermReplayOK.node_src, build.sort eq
-          frame_local
-          obtain ⟨value, ftArgs, run⟩ := body_bind_lift_ok run
-          frame_bind ftArgs
-          frame_local
-          obtain ⟨rabArgs, rabArgsAt, run⟩ := body_bind_lift_ok run
-          have rabArgsEq := Result.ok_injective (rabArgsAt.symm.trans argPairAt)
-          subst rabArgs
-          frame_term quotientAppsFlatSrc, TermReplayOK.apps_src, build.apps (by qmem) eq
-          frame_local
-          frame_term quotientAppFlatSrc, TermReplayOK.app_src, build.app eq
-          frame_term quotientAppFlatSrc, TermReplayOK.app_src, build.app eq
-          frame_lift
-          frame_term term_constant_flat_src, TermReplayOK.constant_src, build.constant (eqBound kindLift) eq
-          obtain ⟨value, eqArgs, run⟩ := body_bind_lift_ok run
-          frame_term quotientAppsFlatSrc, TermReplayOK.apps_src, build.apps (by qmem) eq
-          obtain ⟨value, htArgs, run⟩ := body_bind_lift_ok run
-          frame_bind htArgs
-          frame_local
-          frame_local
-          obtain ⟨value, lastArgs, run⟩ := body_bind_lift_ok run
-          frame_finish lastArgs
-        · replace run := (body_dite_neg liftKind).symm.trans run
-          frame_lift
-          frame_lift
-          frame_local
-          obtain ⟨value, btArgs, run⟩ := body_bind_lift_ok run
-          frame_bind btArgs
-          frame_local
-          frame_lift
-          frame_term term_constant_flat_src, TermReplayOK.constant_src, build.constant mkBound eq
-          obtain ⟨value, ctorArgs, run⟩ := body_bind_lift_ok run
-          frame_term quotientAppsFlatSrc, TermReplayOK.apps_src, build.apps (by qmem) eq
-          frame_term quotientAppFlatSrc, TermReplayOK.app_src, build.app eq
-          obtain ⟨value, haArgs, run⟩ := body_bind_lift_ok run
-          frame_bind haArgs
-          frame_local
-          frame_local
-          frame_term quotientAppFlatSrc, TermReplayOK.app_src, build.app eq
-          obtain ⟨value, lastArgs, run⟩ := body_bind_lift_ok run
-          frame_finish lastArgs
-  obtain ⟨roots, built, tyRoot, stageWF, stageReady⟩ := staged
-  have stagePhys : EnginePhysOK rows stage.en := built.phys
-  have legal := checkLegal
-  obtain ⟨same, cursor, check, run⟩ := body_bind_ok run
-  have legal := quotientSourceRest legal check
-  by_cases matching : same = true
-  · replace run := (body_dite_pos matching).symm.trans run
-    obtain ⟨⟨verdict, checked⟩, cursor, infer, finish⟩ := body_bind_ok run
-    have returned := (body_lift_ok finish).1
-    have outEq : out = checked := by
-      cases verdict <;> cases Result.ok_injective returned <;> rfl
-    subst outEq
-    obtain ⟨used, split, usedLegal, exactRun⟩ := eval_to_consumed _ legal infer
-    obtain ⟨⟨termsPhys, termsPrefix, environment, context, names⟩, errors⟩ :=
-      checker_infer_sort_phys_run (rows := rows) stageWF stagePhys.terms (built.inRange _ tyRoot) usedLegal exactRun
-    have stageHints : HintBasesUnpacked stage.en.t.scope.hints := built.backing.hintBasesUnpacked startHints
-    have backing := (checker_infer_sort_term_frame_run checkerBackingFrame stageWF
-      (Rec.HasRecMode.ofRecordedModeOK stageReady).weaken stageHints usedLegal exactRun).backing
-    exact ⟨⟨termsPhys, names stagePhys.names⟩, built.pref.trans termsPrefix, environment.trans built.env,
-      built.backing.trans backing⟩
-  · replace run := (body_dite_neg matching).symm.trans run
-    obtain ⟨finish, consumed⟩ := body_lift_ok run
-    obtain ⟨value, step, finish⟩ := Leap.Refinement.Fixpoint.bind_eq_ok finish
-    cases (Prod.mk.inj (Result.ok_injective finish)).2
-    exact ⟨stagePhys, built.pref, built.env, built.backing⟩
+  suffices staged : ∃ roots, QuotBuild rows ck stage roots ∧
+      d.ty ∈ roots ∧ EvalTransferWF stage.en ∧ RecordedModeOK stage.en by
+    obtain ⟨roots, built, tyRoot, stageWF, stageReady⟩ := staged
+    have stagePhys : EnginePhysOK rows stage.en := built.phys
+    have legal := checkLegal
+    refine runStep run ?_
+    intro same cursor check run
+    have legal := quotientSourceRest legal check
+    by_cases matching : same = true
+    · replace run := (body_dite_pos matching).symm.trans run
+      refine runPair run ?_
+      intro verdict checked cursor infer finish
+      have returned := (body_lift_ok finish).1
+      have outEq : out = checked := by
+        cases verdict <;> cases Result.ok_injective returned <;> rfl
+      subst outEq
+      obtain ⟨used, -, usedLegal, exactRun⟩ := eval_to_consumed _ legal infer
+      obtain ⟨⟨termsPhys, termsPrefix, environment, -, names⟩, -⟩ :=
+        checker_infer_sort_phys_run (rows := rows) stageWF stagePhys.terms (built.inRange _ tyRoot) usedLegal exactRun
+      have stageHints : HintBasesUnpacked stage.en.t.scope.hints := built.backing.hintBasesUnpacked startHints
+      have backing := (checker_infer_sort_term_frame_run checkerBackingFrame stageWF
+        (Rec.HasRecMode.ofRecordedModeOK stageReady).weaken stageHints usedLegal exactRun).backing
+      exact ⟨⟨termsPhys, names stagePhys.names⟩, built.pref.trans termsPrefix, environment.trans built.env,
+        built.backing.trans backing⟩
+    · replace run := (body_dite_neg matching).symm.trans run
+      obtain ⟨finish, -⟩ := body_lift_ok run
+      obtain ⟨value, -, finish⟩ := Leap.Refinement.Fixpoint.bind_eq_ok finish
+      cases (Prod.mk.inj (Result.ok_injective finish)).2
+      exact ⟨stagePhys, built.pref, built.env, built.backing⟩
+  by_cases typeKind : isType = true
+  · replace build_run := (body_dite_pos typeKind).symm.trans build_run
+    refine runLift build_run ?_
+    intro slice made build_run
+    have run := build_run
+    frame_finish made
+  replace build_run := (body_dite_neg typeKind).symm.trans build_run
+  refine runLift build_run ?_
+  intro isCtor _ build_run
+  by_cases ctorKind : isCtor = true
+  · replace build_run := (body_dite_pos ctorKind).symm.trans build_run
+    refine runLift build_run ?_
+    intro value made build_run
+    have run := build_run
+    frame_finish made
+  replace build_run := (body_dite_neg ctorKind).symm.trans build_run
+  refine runLift build_run ?_
+  intro isLift liftAt run
+  by_cases liftKind : isLift = true
+  all_goals clear * - run liftKind wf ready legal argPairAt replay build mkBound eqBound liftAt
+
+resume_proof quotientCheckTypeFrame := by
+  have kindLift : kind = toStr "lift" := by
+    simpa only [liftKind, decide_eq_true_eq] using (str_eq_ok liftAt).symm
+  replace run := (body_dite_pos liftKind).symm.trans run
+  frame_term term_node_flat_src, TermReplayOK.node_src, build.sort eq
+  frame_local
+  refine runLift run ?_
+  intro value ftArgs run
+  frame_bind ftArgs
+  frame_local
+  refine runLift run ?_
+  intro rabArgs rabArgsAt run
+  have rabArgsEq := Result.ok_injective (rabArgsAt.symm.trans argPairAt)
+  subst rabArgs
+  frame_term quotientAppsFlatSrc, TermReplayOK.apps_src, build.apps (by qmem) eq
+  frame_local
+  frame_term quotientAppFlatSrc, TermReplayOK.app_src, build.app eq
+  frame_term quotientAppFlatSrc, TermReplayOK.app_src, build.app eq
+  clear * - build ready replay wf legal run eqBound kindLift
+
+resume_proof quotientCheckTypeFrame := by
+  frame_lift
+  frame_term term_constant_flat_src, TermReplayOK.constant_src, build.constant (eqBound kindLift) eq
+  refine runLift run ?_
+  intro value eqArgs run
+  frame_term quotientAppsFlatSrc, TermReplayOK.apps_src, build.apps (by qmem) eq
+  refine runLift run ?_
+  intro value htArgs run
+  frame_bind htArgs
+  frame_local
+  frame_local
+  refine runLift run ?_
+  intro value lastArgs run
+  frame_finish lastArgs
+
+finish_proof quotientCheckTypeFrame := by
+  replace run := (body_dite_neg liftKind).symm.trans run
+  frame_lift
+  frame_lift
+  frame_local
+  refine runLift run ?_
+  intro value btArgs run
+  frame_bind btArgs
+  frame_local
+  frame_lift
+  frame_term term_constant_flat_src, TermReplayOK.constant_src, build.constant mkBound eq
+  refine runLift run ?_
+  intro value ctorArgs run
+  frame_term quotientAppsFlatSrc, TermReplayOK.apps_src, build.apps (by qmem) eq
+  frame_term quotientAppFlatSrc, TermReplayOK.app_src, build.app eq
+  refine runLift run ?_
+  intro value haArgs run
+  frame_bind haArgs
+  frame_local
+  frame_local
+  frame_term quotientAppFlatSrc, TermReplayOK.app_src, build.app eq
+  refine runLift run ?_
+  intro value lastArgs run
+  frame_finish lastArgs
 
 /-- Keeping the verdicts of a context leaves a store's universes. -/
 theorem QuotientReplay.keepVerdictsUniverses {s s' : nbe.Store} {known : nbe.Known}
@@ -1620,7 +1734,7 @@ private theorem quotientPrimitiveTailAcceptedSrc
   obtain ⟨eqKey, optionAt, run⟩ := body_bind_lift_ok run
   rw [ck₀At, bind_ok, optionAt, bind_ok]
   obtain ⟨⟨status, checked⟩, cursor, check, run⟩ := body_bind_ok run
-  obtain ⟨finish, consumed⟩ := body_lift_ok run
+  obtain ⟨finish, -⟩ := body_lift_ok run
   unfold Kernel.check.Checker.into_parts nbe.Engine.into_parts at finish
   simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at finish
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
@@ -1670,7 +1784,7 @@ private theorem quotientPrimitiveTailFrame
   have ckPhys : EnginePhysOK g.rows ck.en := srcPhys.of_eqModToken token.1
   obtain ⟨eqKey, optionAt, run⟩ := body_bind_lift_ok run
   obtain ⟨⟨status, checked⟩, cursor, check, run⟩ := body_bind_ok run
-  obtain ⟨finish, consumed⟩ := body_lift_ok run
+  obtain ⟨finish, -⟩ := body_lift_ok run
   unfold Kernel.check.Checker.into_parts nbe.Engine.into_parts at finish
   simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at finish
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
@@ -1747,6 +1861,31 @@ private theorem QuotPrimReach.bind {α : Type} {owner : Option InputId} {s : par
   rw [head.1, bind_ok]
   exact tail head.2
 
+private abbrev EqGate := (term.Terms × Option U32) ⊕ (QuotVerdict × parse.Input)
+
+private def rejectEqKind (input : parse.Input) : Result EqGate := do
+  let e ← core.convert.IntoFrom.into
+    error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+    (toStr "quotient package requires the primitive Eq inductive")
+  .ok (.inr (.Err e, input))
+
+private def EqGatePost (s : parse.Input) (eq : Option U32) : EqGate → Prop
+  | .inl (t, chosen) => QuotTerms s t ∧ chosen = eq
+  | .inr _ => True
+
+private theorem rejectEqKind_run (input : parse.Input) {q rest : Cursor pureSignature}
+    {gate : EqGate} {s : parse.Input} {eq : Option U32}
+    (run : (Body.lift (σ := pureSignature) (rejectEqKind input)).eval
+      (Body.lift (rejectEqKind input)).entry q = .ok (gate, rest)) :
+    rejectEqKind input = .ok gate ∧
+      EqGatePost s eq gate := by
+  have result := (body_lift_ok run).1
+  refine ⟨result, ?_⟩
+  unfold rejectEqKind at result
+  obtain ⟨_, _, result⟩ := Leap.Refinement.Fixpoint.bind_eq_ok result
+  cases Result.ok_injective result
+  exact True.intro
+
 local macro "quotient_gate_return " run:term : tactic => `(tactic| (
   have returned := (body_lift_ok $run).1
   refine ⟨returned, ?_⟩
@@ -1766,11 +1905,9 @@ local macro "quotient_gate_guard " test:term : tactic => `(tactic| (
   replace eqRun := (body_dite_neg refused).symm.trans eqRun
 ))
 
-set_option maxHeartbeats 5500000 in
--- The replay walks the arity, prerequisite and equality stages and each of their refusals.
-/-- A returning run of the primitive check on a represented input replays its universe arity, prerequisite and
+/- A returning run of the primitive check on a represented input replays its universe arity, prerequisite and
 equality stages with the source, up to the signature stage. -/
-private theorem quotientPrimitiveReach
+start_proof quotientPrimitiveReach
     {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {d : env.Decl}
     {kind : Str} {quot mk : U32} {eq : Option U32} {r : QuotVerdict}
     {owner : Option InputId} {q rest : Cursor pureSignature}
@@ -1790,9 +1927,11 @@ private theorem quotientPrimitiveReach
     cases flat
   rw [Twin.Body.Kernel.quotient.check_primitive.eq_body] at run
   unfold quotient.check_primitive
-  obtain ⟨isLift, liftAt, run⟩ := body_bind_lift_ok run
+  refine runLift run ?_
+  intro isLift liftAt run
   rw [liftAt, bind_ok]
-  obtain ⟨count, countAt, run⟩ := body_bind_lift_ok run
+  refine runLift run ?_
+  intro count countAt run
   rw [countAt, bind_ok]
   by_cases wrongCount : (d.params.len != count) = true
   · replace run := (body_dite_pos wrongCount).symm.trans run
@@ -1800,25 +1939,30 @@ private theorem quotientPrimitiveReach
     exact .inl (body_lift_ok run).1
   rw [ite_eq_right wrongCount]
   replace run := (body_dite_neg wrongCount).symm.trans run
-  obtain ⟨p, param, run⟩ := body_bind_lift_ok run
+  refine runLift run ?_
+  intro p param run
   rw [param, bind_ok]
   have start := QuotTerms.start phys.terms phys.termNames
-  obtain ⟨⟨u, t⟩, cursor, firstLevel, run⟩ := body_bind_ok run
-  obtain ⟨firstAt, firstReplay⟩ := TermReplayOK.level_src (TermReplayOK.fromPhys phys) legal firstLevel
+  refine runPair run ?_
+  intro u t cursor firstLevel run
+  obtain ⟨firstAt, -⟩ := TermReplayOK.level_src (TermReplayOK.fromPhys phys) legal firstLevel
   rw [firstAt, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair]
   have legal := quotientSourceRest legal firstLevel
   have firstState := start.level (paramsBound p (List.mem_of_getElem? (Layered.Check.ModuleCodec.vector_index_at param))) firstAt
-  obtain ⟨⟨t₁, v⟩, cursor, secondLevel, run⟩ := body_bind_ok run
+  refine runPair run ?_
+  intro t₁ v cursor secondLevel run
   have nextLegal := quotientSourceRest legal secondLevel
   refine QuotPrimReach.bind (a := (t₁, v)) (P := QuotTerms s t₁) ?_ ?_
   · by_cases two : count = 2#usize
     · rw [ite_eq_left two]
       replace secondLevel := (body_dite_pos two).symm.trans secondLevel
-      obtain ⟨p₂, param₂, secondLevel⟩ := body_bind_lift_ok secondLevel
+      refine runLift secondLevel ?_
+      intro p₂ param₂ secondLevel
       rw [param₂, bind_ok]
-      obtain ⟨⟨idx, t₂⟩, cursor, second, finish⟩ := body_bind_ok secondLevel
-      obtain ⟨secondAt, secondReplay⟩ := TermReplayOK.level_src (TermReplayOK.fromPhys (firstState.phys hrep)) legal second
+      refine runPair secondLevel ?_
+      intro idx t₂ cursor second finish
+      obtain ⟨secondAt, -⟩ := TermReplayOK.level_src (TermReplayOK.fromPhys (firstState.phys hrep)) legal second
       rw [secondAt, bind_ok]
       have returned := (body_lift_ok finish).1
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective returned)
@@ -1827,174 +1971,211 @@ private theorem quotientPrimitiveReach
       replace secondLevel := (body_dite_neg two).symm.trans secondLevel
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok secondLevel).1)
       exact ⟨rfl, firstState⟩
-  · intro staged
-    simp only [Aeneas.Std.uncurry_apply_pair]
-    have legal := nextLegal
-    obtain ⟨isMember, classify, run⟩ := body_bind_lift_ok run
-    rw [classify, bind_ok]
-    obtain ⟨gate, cursor, familyRun, run⟩ := body_bind_ok run
-    have later := quotientSourceRest legal familyRun
-    refine QuotPrimReach.bind (a := gate) (P := True) ?_ ?_
-    · by_cases check : isMember = true
-      · rw [ite_eq_left check]
-        replace familyRun := (body_dite_pos check).symm.trans familyRun
-        obtain ⟨found, cursor, read, finish⟩ := body_bind_ok familyRun
-        have source := env.Environment.get_src declsFlat phys.keys.tables.1 legal read
-        rw [source, bind_ok]
-        exact ⟨(body_lift_ok finish).1, trivial⟩
-      · rw [ite_eq_right check]
-        exact ⟨(body_lift_ok ((body_dite_neg check).symm.trans familyRun)).1, trivial⟩
-    · intro gated
-      cases gate with
-      | inr refused => exact .inl (body_lift_ok run).1
-      | inl proceed =>
-        cases proceed
-        have legal := later
-        obtain ⟨value, liftAgain, run⟩ := body_bind_lift_ok run
-        cases Result.ok_injective (liftAgain.symm.trans liftAt)
-        simp only [bind_ok]
-        obtain ⟨needsCtor, classify, run⟩ := body_bind_lift_ok run
-        rw [classify, bind_ok]
-        obtain ⟨gate, cursor, ctorRun, run⟩ := body_bind_ok run
-        have later := quotientSourceRest legal ctorRun
-        refine QuotPrimReach.bind (a := gate) (P := True) ?_ ?_
-        · by_cases check : needsCtor = true
-          · rw [ite_eq_left check]
-            replace ctorRun := (body_dite_pos check).symm.trans ctorRun
-            obtain ⟨found, cursor, read, finish⟩ := body_bind_ok ctorRun
-            have source := env.Environment.get_src declsFlat phys.keys.tables.1 legal read
-            rw [source, bind_ok]
-            exact ⟨(body_lift_ok finish).1, trivial⟩
-          · rw [ite_eq_right check]
-            exact ⟨(body_lift_ok ((body_dite_neg check).symm.trans ctorRun)).1, trivial⟩
-        · intro gated
-          cases gate with
-          | inr refused => exact .inl (body_lift_ok run).1
-          | inl proceed =>
-            cases proceed
-            have legal := later
-            obtain ⟨gate, cursor, eqRun, run⟩ := body_bind_ok run
-            have later := quotientSourceRest legal eqRun
-            refine QuotPrimReach.bind (a := gate)
-              (P := match gate with
-                | .inl (t₂, chosen) => QuotTerms s t₂ ∧ chosen = eq
-                | .inr refused => True) ?_ ?_
-            · cases eq with
-              | none =>
-                have returned := (body_lift_ok eqRun).1
-                cases Result.ok_injective returned
-                exact ⟨rfl, staged, rfl⟩
-              | some eqKey =>
-                try dsimp only
-                obtain ⟨found, cursor, read, eqRun⟩ := body_bind_ok eqRun
-                have formerAt := env.Environment.get_src declsFlat phys.keys.tables.1 legal read
-                have legal := quotientSourceRest legal read
-                rw [formerAt, bind_ok]
-                cases found with
-                | Err err => quotient_gate_return eqRun
-                | Ok info =>
-                  clear later run
-                  rcases info with ⟨eqName, eqParams, eqTy, familyKind, eqUnsafe, eqPartial, eqIdentity⟩
-                  cases familyKind <;> (try dsimp only at eqRun ⊢)
-                  all_goals try quotient_gate_return eqRun
-                  case Inductive params fields ctors types positions nested all refineCount reflexive =>
-                    by_cases paramsAt : params.val = 2
-                    · replace eqRun := (body_dite_pos paramsAt).symm.trans eqRun
-                      simp only [paramsAt]
-                      by_cases fieldsAt : fields.val = 1
-                      · replace eqRun := (body_dite_pos fieldsAt).symm.trans eqRun
-                        simp only [fieldsAt]
-                        obtain ⟨value, sliceAt, eqRun⟩ := body_bind_lift_ok eqRun
-                        rw [sliceAt, bind_ok]
-                        obtain ⟨different, membersAt, eqRun⟩ := body_bind_lift_ok eqRun
-                        rw [membersAt, bind_ok]
-                        quotient_gate_guard (different = true)
-                        quotient_gate_guard ((nested != 0#usize) = true)
-                        quotient_gate_guard ((eqParams.len != 1#usize) = true)
-                        quotient_gate_guard ((ctors.len != 1#usize) = true)
-                        obtain ⟨value, ctorAt, eqRun⟩ := body_bind_lift_ok eqRun
-                        rw [ctorAt, bind_ok]
-                        obtain ⟨ctorRead, cursor, read, eqRun⟩ := body_bind_ok eqRun
-                        have ctorAt := env.Environment.get_src declsFlat phys.keys.tables.1 legal read
-                        have legal := quotientSourceRest legal read
-                        rw [ctorAt, bind_ok]
-                        cases ctorRead with
-                        | Err err => quotient_gate_return eqRun
-                        | Ok ctor =>
-                          obtain ⟨⟨shapeRow, shape⟩, shapeAt, eqRun⟩ := body_bind_lift_ok eqRun
-                          dsimp only
-                          rw [shapeAt, bind_ok]
-                          cases shape with
-                          | false => quotient_gate_return eqRun
-                          | true =>
-                            have actual : shapeRow = ctor := by
-                              clear * - shapeAt
-                              unwind shapeAt
-                              all_goals first | (cases Result.ok_injective shapeAt; rfl) | cases Result.ok_injective shapeAt
-                            subst shapeRow
-                            simp only [Aeneas.Std.uncurry_apply_pair] at eqRun ⊢
-                            quotient_gate_guard (eqUnsafe = true)
-                            quotient_gate_guard (eqPartial = true)
-                            quotient_gate_guard (ctor.unsafe_ = true)
-                            quotient_gate_guard (ctor.partial = true)
-                            obtain ⟨p, param, eqRun⟩ := body_bind_lift_ok eqRun
-                            rw [param, bind_ok]
-                            obtain ⟨⟨eu, t₂⟩, cursor, level, eqRun⟩ := body_bind_ok eqRun
-                            obtain ⟨levelAt, levelReplay⟩ := TermReplayOK.level_src (TermReplayOK.fromPhys (staged.phys hrep))
-                              legal level
-                            have legal := quotientSourceRest legal level
-                            rw [levelAt, bind_ok]
-                            simp only [Aeneas.Std.uncurry_apply_pair]
-                            have foundRow := (env_get_rows phys.envRows _ _).mp formerAt
-                            have bounded := (phys.envNames _ _ foundRow).2.1 p
-                              (List.mem_of_getElem? (Layered.Check.ModuleCodec.vector_index_at param))
-                            have levelState := staged.level bounded levelAt
-                            have levelBound := (terms_level_phys_frame (u := .Param p) staged.terms
-                              staged.names bounded levelAt).2.2.2
-                            obtain ⟨taken, cursor, takeRun, eqRun⟩ := body_bind_ok eqRun
-                            obtain ⟨replacement, cursor, makeTerms, takeRun⟩ := body_bind_ok takeRun
-                            have termsAt := term.Terms.Insts.CoreDefaultDefault.default_src legal makeTerms
-                            have legal := quotientSourceRest (quotientSourceRest legal makeTerms) takeRun
-                            have takenAt := Result.ok_injective (body_lift_ok takeRun).1
-                            subst taken
-                            simp only [core.mem.take, termsAt, bind_ok, Aeneas.Std.uncurry_apply_pair]
-                            obtain ⟨store, cursor, makeStore, eqRun⟩ := body_bind_ok eqRun
-                            have storeAt := nbe.Store.Insts.CoreDefaultDefault.default_src legal makeStore
-                            have legal := quotientSourceRest legal makeStore
-                            rw [storeAt, bind_ok]
-                            obtain ⟨params, cloned, eqRun⟩ := body_bind_lift_ok eqRun
-                            rw [cloned, bind_ok]
-                            obtain ⟨ck, cursor, opened, eqRun⟩ := body_bind_ok eqRun
-                            have legal' := quotientSourceRest legal opened
-                            obtain ⟨src, openedAt, tok, mode, wf, srcTerms, srcEnv⟩ :=
-                              quotientCheckerNewRun (s := { s with t := t₂ }) (levelState.phys hrep) storeAt legal opened
-                            rw [openedAt, bind_ok, checkerEqModToken_eq_withToken tok]
-                            obtain ⟨⟨status, checked⟩, cursor, eqCheck, eqRun⟩ := body_bind_ok eqRun
-                            have checkedAt := quotientCheckEqSrc src.en.budget.cancel wf mode legal' eqCheck
-                            rw [checkedAt, bind_ok]
-                            have source := checkedAt
-                            rw [← checkerEqModToken_eq_withToken tok] at source
-                            have after := quotientEqTerms hrep levelState (eqBound eqKey rfl) levelBound formerAt
-                              ctorAt storeAt cloned openedAt source
-                            have returned := (body_lift_ok eqRun).1
-                            cases status <;>
-                              simp only [Kernel.check.Checker.into_parts, nbe.Engine.into_parts,
-                                Aeneas.Std.uncurry_apply_pair, bind_ok] at returned ⊢
-                            all_goals cases Result.ok_injective returned
-                            · exact ⟨rfl, after, rfl⟩
-                            · exact ⟨rfl, trivial⟩
-                      · replace eqRun := (body_dite_neg fieldsAt).symm.trans eqRun
-                        split <;> first | contradiction | quotient_gate_return eqRun
-                    · replace eqRun := (body_dite_neg paramsAt).symm.trans eqRun
-                      split <;> first | contradiction | quotient_gate_return eqRun
-            · intro post
-              cases gate with
-              | inr refused => exact .inl (body_lift_ok run).1
-              | inl passed =>
-                obtain ⟨t₂, resolved⟩ := passed
-                obtain ⟨state, chosen⟩ := post
-                subst resolved
-                exact .inr ⟨t₂, u, v, _, _, state, later, run, fun verdict output h => h⟩
+  intro staged
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  have legal := nextLegal
+  refine runLift run ?_
+  intro isMember classify run
+  rw [classify, bind_ok]
+  refine runStep run ?_
+  intro gate cursor familyRun run
+  have later := quotientSourceRest legal familyRun
+  refine QuotPrimReach.bind (a := gate) (P := True) ?_ ?_
+  · by_cases check : isMember = true
+    · rw [ite_eq_left check]
+      replace familyRun := (body_dite_pos check).symm.trans familyRun
+      refine runStep familyRun ?_
+      intro found cursor read finish
+      have source := env.Environment.get_src declsFlat phys.keys.tables.1 legal read
+      rw [source, bind_ok]
+      exact ⟨(body_lift_ok finish).1, trivial⟩
+    · rw [ite_eq_right check]
+      exact ⟨(body_lift_ok ((body_dite_neg check).symm.trans familyRun)).1, trivial⟩
+  intro _
+  cases gate
+  case inr => exact .inl (body_lift_ok run).1
+  rename_i proceed
+  cases proceed
+  have legal := later
+  refine runLift run ?_
+  intro value liftAgain run
+  cases Result.ok_injective (liftAgain.symm.trans liftAt)
+  simp only [bind_ok]
+  refine runLift run ?_
+  intro needsCtor classify run
+  rw [classify, bind_ok]
+  refine runStep run ?_
+  intro gate cursor ctorRun run
+  have later := quotientSourceRest legal ctorRun
+  refine QuotPrimReach.bind (a := gate) (P := True) ?_ ?_
+  · by_cases check : needsCtor = true
+    · rw [ite_eq_left check]
+      replace ctorRun := (body_dite_pos check).symm.trans ctorRun
+      refine runStep ctorRun ?_
+      intro found cursor read finish
+      have source := env.Environment.get_src declsFlat phys.keys.tables.1 legal read
+      rw [source, bind_ok]
+      exact ⟨(body_lift_ok finish).1, trivial⟩
+    · rw [ite_eq_right check]
+      exact ⟨(body_lift_ok ((body_dite_neg check).symm.trans ctorRun)).1, trivial⟩
+  intro _
+  cases gate
+  case inr => exact .inl (body_lift_ok run).1
+  rename_i proceed
+  cases proceed
+  have legal := later
+  refine runStep run ?_
+  intro gate cursor eqRun run
+  have later := quotientSourceRest legal eqRun
+  clear * - hrep eqBound staged phys declsFlat legal later run eqRun
+
+resume_proof quotientPrimitiveReach := by
+  refine QuotPrimReach.bind (a := gate)
+    (P := EqGatePost s eq gate) ?_ ?_
+  rotate_left
+  · intro post
+    cases gate with
+    | inr refused => exact .inl (body_lift_ok run).1
+    | inl passed =>
+      obtain ⟨t₂, resolved⟩ := passed
+      obtain ⟨state, chosen⟩ := post
+      subst resolved
+      exact .inr ⟨t₂, u, v, _, _, state, later, run, fun verdict output h => h⟩
+  clear * - hrep eqBound staged phys declsFlat legal eqRun
+
+resume_proof quotientPrimitiveReach := by
+  cases eq
+  case none =>
+    have returned := (body_lift_ok eqRun).1
+    cases Result.ok_injective returned
+    exact ⟨rfl, staged, rfl⟩
+  rename_i eqKey
+  try dsimp only
+  refine runStep eqRun ?_
+  intro found cursor read eqRun
+  have formerAt := env.Environment.get_src declsFlat phys.keys.tables.1 legal read
+  have legal := quotientSourceRest legal read
+  rw [formerAt, bind_ok]
+  cases found
+  case Err =>
+    have returned := (body_lift_ok eqRun).1
+    cases Result.ok_injective returned
+    exact ⟨rfl, trivial⟩
+  rename_i info
+  clear * - formerAt hrep eqBound staged phys declsFlat legal eqRun
+
+resume_proof quotientPrimitiveReach := by
+  rcases info with ⟨eqName, eqParams, eqTy, familyKind, eqUnsafe, eqPartial, eqIdentity⟩
+  cases familyKind
+  case Axiom | Definition | Opaque | Constructor | Recursor | Quot =>
+    exact rejectEqKind_run { s with t := t₁ } eqRun
+  rename_i params fields ctors _ _ nested all _ _
+
+finish_proof quotientPrimitiveReach := by
+  dsimp only at eqRun ⊢
+  by_cases paramsAt : params.val = 2
+  · replace eqRun := (body_dite_pos paramsAt).symm.trans eqRun
+    simp only [paramsAt]
+    by_cases fieldsAt : fields.val = 1
+    · replace eqRun := (body_dite_pos fieldsAt).symm.trans eqRun
+      simp only [fieldsAt]
+      refine runLift eqRun ?_
+      intro value sliceAt eqRun
+      rw [sliceAt, bind_ok]
+      refine runLift eqRun ?_
+      intro different membersAt eqRun
+      rw [membersAt, bind_ok]
+      quotient_gate_guard (different = true)
+      quotient_gate_guard ((nested != 0#usize) = true)
+      quotient_gate_guard ((eqParams.len != 1#usize) = true)
+      quotient_gate_guard ((ctors.len != 1#usize) = true)
+      refine runLift eqRun ?_
+      intro value ctorAt eqRun
+      rw [ctorAt, bind_ok]
+      refine runStep eqRun ?_
+      intro ctorRead cursor read eqRun
+      have ctorAt := env.Environment.get_src declsFlat phys.keys.tables.1 legal read
+      have legal := quotientSourceRest legal read
+      rw [ctorAt, bind_ok]
+      cases ctorRead with
+      | Err err => quotient_gate_return eqRun
+      | Ok ctor =>
+        refine runLift eqRun ?_
+        intro pair shapeAt eqRun
+        obtain ⟨shapeRow, shape⟩ := pair
+        dsimp only
+        rw [shapeAt, bind_ok]
+        cases shape with
+        | false => quotient_gate_return eqRun
+        | true =>
+          have actual : shapeRow = ctor := by
+            clear * - shapeAt
+            unwind shapeAt
+            all_goals first | (cases Result.ok_injective shapeAt; rfl) | cases Result.ok_injective shapeAt
+          subst shapeRow
+          simp only [Aeneas.Std.uncurry_apply_pair] at eqRun ⊢
+          quotient_gate_guard (eqUnsafe = true)
+          quotient_gate_guard (eqPartial = true)
+          quotient_gate_guard (ctor.unsafe_ = true)
+          quotient_gate_guard (ctor.partial = true)
+          refine runLift eqRun ?_
+          intro p param eqRun
+          rw [param, bind_ok]
+          refine runPair eqRun ?_
+          intro eu t₂ cursor level eqRun
+          obtain ⟨levelAt, -⟩ := TermReplayOK.level_src (TermReplayOK.fromPhys (staged.phys hrep))
+            legal level
+          have legal := quotientSourceRest legal level
+          rw [levelAt, bind_ok]
+          simp only [Aeneas.Std.uncurry_apply_pair]
+          have foundRow := (env_get_rows phys.envRows _ _).mp formerAt
+          have bounded := (phys.envNames _ _ foundRow).2.1 p
+            (List.mem_of_getElem? (Layered.Check.ModuleCodec.vector_index_at param))
+          have levelState := staged.level bounded levelAt
+          have levelBound := (terms_level_phys_frame (u := .Param p) staged.terms
+            staged.names bounded levelAt).2.2.2
+          refine runStep eqRun ?_
+          intro taken cursor takeRun eqRun
+          refine runStep takeRun ?_
+          intro replacement cursor makeTerms takeRun
+          have termsAt := term.Terms.Insts.CoreDefaultDefault.default_src legal makeTerms
+          have legal := quotientSourceRest (quotientSourceRest legal makeTerms) takeRun
+          have takenAt := Result.ok_injective (body_lift_ok takeRun).1
+          subst taken
+          simp only [core.mem.take, termsAt, bind_ok, Aeneas.Std.uncurry_apply_pair]
+          refine runStep eqRun ?_
+          intro store cursor makeStore eqRun
+          have storeAt := nbe.Store.Insts.CoreDefaultDefault.default_src legal makeStore
+          have legal := quotientSourceRest legal makeStore
+          rw [storeAt, bind_ok]
+          refine runLift eqRun ?_
+          intro params cloned eqRun
+          rw [cloned, bind_ok]
+          refine runStep eqRun ?_
+          intro ck cursor opened eqRun
+          have legal' := quotientSourceRest legal opened
+          obtain ⟨src, openedAt, tok, mode, wf, -, -⟩ :=
+            quotientCheckerNewRun (s := { s with t := t₂ }) (levelState.phys hrep) storeAt legal opened
+          rw [openedAt, bind_ok, checkerEqModToken_eq_withToken tok]
+          refine runPair eqRun ?_
+          intro status checked cursor eqCheck eqRun
+          have checkedAt := quotientCheckEqSrc src.en.budget.cancel wf mode legal' eqCheck
+          rw [checkedAt, bind_ok]
+          have source := checkedAt
+          rw [← checkerEqModToken_eq_withToken tok] at source
+          have after := quotientEqTerms hrep levelState (eqBound eqKey rfl) levelBound formerAt
+            ctorAt storeAt cloned openedAt source
+          have returned := (body_lift_ok eqRun).1
+          cases status <;>
+            simp only [Kernel.check.Checker.into_parts, nbe.Engine.into_parts,
+              Aeneas.Std.uncurry_apply_pair, bind_ok] at returned ⊢
+          all_goals cases Result.ok_injective returned
+          · exact ⟨rfl, after, rfl⟩
+          · exact ⟨rfl, trivial⟩
+    · replace eqRun := (body_dite_neg fieldsAt).symm.trans eqRun
+      split <;> first | contradiction | quotient_gate_return eqRun
+  · replace eqRun := (body_dite_neg paramsAt).symm.trans eqRun
+    split <;> first | contradiction | quotient_gate_return eqRun
 
 /-- The run of the primitive check on a represented input satisfies the conclusion of the source simulation: an
 accepting or refusing run that the source replays applies `quotient_check_primitive_sim`, and a run whose signature
@@ -2387,7 +2568,7 @@ private theorem quotientPrimitiveTailShape {input output : parse.Input} {d : env
   obtain ⟨ck, openedCursor, opened, run⟩ := body_bind_ok run
   obtain ⟨eqKey, optionAt, run⟩ := body_bind_lift_ok run
   obtain ⟨⟨status, checked⟩, checkedCursor, check, run⟩ := body_bind_ok run
-  obtain ⟨finish, consumed⟩ := body_lift_ok run
+  obtain ⟨finish, -⟩ := body_lift_ok run
   unfold Kernel.check.Checker.into_parts nbe.Engine.into_parts at finish
   simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at finish
   obtain ⟨verdictEq, outputEq⟩ := Prod.mk.inj (Result.ok_injective finish)
@@ -2412,14 +2593,12 @@ private theorem quotientPrimitiveShape {s out : parse.Input} {k : Model.K} {g : 
 
 set_option hygiene false in
 local macro "declare_return" : tactic => `(tactic| (
-  exact ⟨q, fun input' quot' kind' display' => .ok (.Ok ()), legalStart, (body_lift_ok run).1⟩
+  exact ⟨q, fun _ _ _ _ => .ok (.Ok ()), legalStart, (body_lift_ok run).1⟩
 ))
 
-set_option maxHeartbeats 4000000 in
--- The replay walks every stage of the declaration and each of its refusals.
-/-- A returning run of `quotient::declare` on a represented input agrees with `quotientDeclareWith` at the primitive
+/- A returning run of `quotient::declare` on a represented input agrees with `quotientDeclareWith` at the primitive
 check run on the run's cursor and the membership verdict of the run. -/
-private theorem quotientDeclareReplay {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+start_proof quotientDeclareReplay {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {d : env.Decl} {kind : Str} {r : QuotVerdict} {owner : Option InputId} {q rest : Cursor pureSignature}
     {sig : Model.Signature} {tag : String}
     (hrep : Rep s k g ctr) (hsig : DenotesSig s d sig) (kindEq : d.kind = .Quot tag)
@@ -2435,45 +2614,54 @@ private theorem quotientDeclareReplay {s s' : parse.Input} {k : Model.K} {g : Re
   have legalStart := legal
   rw [Twin.Body.Kernel.quotient.declare.eq_body] at run
   unfold quotientDeclareWith
-  obtain ⟨closed, cursor, closedRun, run⟩ := body_bind_ok run
+  refine runStep run ?_
+  intro closed cursor closedRun run
   have closedAt := parse.Input.check_closed_src phys.keys.tables.1 phys.terms.store.terms.store.packed legal closedRun
   simp only [closedAt, bind_ok]
   have legal₁ := quotientSourceRest legal closedRun
-  cases closed with
-  | Err err => declare_return
-  | Ok closedOk =>
-  obtain ⟨named, namedAt, run⟩ := body_bind_lift_ok run
+  cases closed
+  case Err => declare_return
+  rename_i closedOk
+  refine runLift run ?_
+  intro named namedAt run
   simp only [namedAt, bind_ok]
-  cases named with
-  | Err err => declare_return
-  | Ok display =>
-  obtain ⟨isRoot, rootAt, run⟩ := body_bind_lift_ok run
+  cases named
+  case Err => declare_return
+  rename_i display
+  refine runLift run ?_
+  intro isRoot rootAt run
   have notRoot : isRoot = false := by
     have same : (Result.ok s.root : Result Bool) = Result.ok isRoot := rootAt
     exact (Result.ok_injective same).symm.trans root
   subst notRoot
   simp only [rootAt, bind_ok, Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte]
-  obtain ⟨⟨input₁, shown⟩, cursor, displayRun, run⟩ := body_bind_ok run
-  obtain ⟨displayEq, consumed⟩ := body_lift_ok ((body_dite_neg Bool.false_ne_true).symm.trans displayRun)
+  refine runPair run ?_
+  intro input₁ shown cursor displayRun run
+  obtain ⟨displayEq, -⟩ := body_lift_ok ((body_dite_neg Bool.false_ne_true).symm.trans displayRun)
   obtain ⟨inputEq, shownEq⟩ := Prod.mk.inj (Result.ok_injective displayEq).symm
   subst input₁ shown
   have legal := quotientSourceRest legal₁ displayRun
-  obtain ⟨names, namesAt, run⟩ := body_bind_lift_ok run
+  refine runLift run ?_
+  intro names namesAt run
   have namesEq : names = s.env.names := (Result.ok_injective namesAt).symm
   subst namesEq
   simp only [env.Environment.impl.names, bind_ok]
-  obtain ⟨index, indexAt, run⟩ := body_bind_lift_ok run
+  refine runLift run ?_
+  intro index indexAt run
   dsimp only at indexAt
   simp only [indexAt, bind_ok]
-  obtain ⟨cell, cursor, cellRun, run⟩ := body_bind_ok run
+  refine runStep run ?_
+  intro cell cursor cellRun run
   have cellAt : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
       alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.env.names index = .ok cell :=
     quotient_name_cell_src phys.keys.tables.1.base legal cellRun
   simp only [cellAt, bind_ok]
   have legal := quotientSourceRest legal cellRun
-  obtain ⟨spelled, spelledAt, run⟩ := body_bind_lift_ok run
+  refine runLift run ?_
+  intro spelled spelledAt run
   simp only [spelledAt, bind_ok]
-  obtain ⟨mismatch, mismatchAt, run⟩ := body_bind_lift_ok run
+  refine runLift run ?_
+  intro mismatch mismatchAt run
   simp only [mismatchAt, bind_ok]
   by_cases wrongName : mismatch = true
   · replace run := (body_dite_pos wrongName).symm.trans run
@@ -2481,23 +2669,26 @@ private theorem quotientDeclareReplay {s s' : parse.Input} {k : Model.K} {g : Re
     declare_return
   replace run := (body_dite_neg wrongName).symm.trans run
   simp only [wrongName, Bool.false_eq_true, ↓reduceIte]
-  obtain ⟨isType, typeAt, run⟩ := body_bind_lift_ok run
+  refine runLift run ?_
+  intro isType typeAt run
   simp only [typeAt, bind_ok]
-  obtain ⟨⟨input₂, quot⟩, cursor, quotRun, run⟩ := body_bind_ok run
+  refine runPair run ?_
+  intro input₂ quot cursor quotRun run
   have legal₂ := quotientSourceRest legal quotRun
   refine quotientDeclBind (a := (input₂, quot))
     (P := Rep input₂ k g ctr ∧ ArenasExtend s input₂ ∧ input₂ = { s with env := input₂.env }) ?_ ?_
   · by_cases typeKind : isType = true
     · simp only [typeKind, ↓reduceIte]
-      obtain ⟨same, consumed⟩ := body_lift_ok ((body_dite_pos typeKind).symm.trans quotRun)
+      obtain ⟨same, -⟩ := body_lift_ok ((body_dite_pos typeKind).symm.trans quotRun)
       obtain ⟨inputEq, quotEq⟩ := Prod.mk.inj (Result.ok_injective same).symm
       subst input₂ quot
       exact ⟨rfl, hrep, ArenasExtend.refl _, rfl⟩
     · simp only [typeKind, Bool.false_eq_true, ↓reduceIte]
       replace quotRun := (body_dite_neg typeKind).symm.trans quotRun
-      obtain ⟨⟨quot₁, input₃⟩, cursor, prereqRun, finish⟩ := body_bind_ok quotRun
+      refine runPair quotRun ?_
+      intro quot₁ input₃ cursor prereqRun finish
       have prereqAt := quotient_prerequisite_src (QuotNameBasesOK.of_phys phys) root legal prereqRun
-      obtain ⟨same, consumed⟩ := body_lift_ok finish
+      obtain ⟨same, -⟩ := body_lift_ok finish
       obtain ⟨inputEq, quotEq⟩ := Prod.mk.inj (Result.ok_injective same).symm
       subst input₂ quot
       simp only [prereqAt, bind_ok]
@@ -2505,23 +2696,30 @@ private theorem quotientDeclareReplay {s s' : parse.Input} {k : Model.K} {g : Re
       obtain ⟨grow, rep, -⟩ := quotient_plain_name hrep (text := "Quot")
         (by decide) (by decide) (by decide) (by decide) (by decide) rfl named
       exact ⟨rfl, rep, grow, rfl⟩
-  intro ⟨rep₂, grow₂, shape₂⟩
-  obtain ⟨⟨mk, input₃⟩, cursor, mkRun, run⟩ := body_bind_ok run
+  rintro ⟨rep₂, grow₂, -⟩
+  refine runPair run ?_
+  intro mk input₃ cursor mkRun run
   have mkAt := quotient_prerequisite_src (QuotNameBasesOK.of_phys rep₂.2.2.1.core)
     rep₂.2.2.2.2.1.views.root legal₂ mkRun
   simp only [mkAt, bind_ok, Aeneas.Std.uncurry_apply_pair]
   have legal₃ := quotientSourceRest legal₂ mkRun
   obtain ⟨ev₃, named₃, rfl⟩ := quotient_prerequisite_nonroot rep₂.2.2.2.2.1.views.root mkAt
   obtain ⟨grow₃, rep₃, -⟩ := quotient_mk_name rep₂ named₃
-  obtain ⟨notType, notTypeAt, run⟩ := body_bind_lift_ok run
+  clear * - hsig kindEq grow₂ grow₃ rep₃ run legal₃ legalStart
+
+finish_proof quotientDeclareReplay := by
+  refine runLift run ?_
+  intro notType notTypeAt run
   simp only [notTypeAt, bind_ok]
-  obtain ⟨gate₁, cursor, gate₁Run, run⟩ := body_bind_ok run
+  refine runStep run ?_
+  intro gate₁ cursor gate₁Run run
   have legal₄ := quotientSourceRest legal₃ gate₁Run
   refine quotientDeclBind (a := gate₁) (P := ∀ x, gate₁ = .inl x → x = { input₂ with env := ev₃ }) ?_ ?_
   · by_cases other : notType = true
     · simp only [other, ↓reduceIte]
       replace gate₁Run := (body_dite_pos other).symm.trans gate₁Run
-      obtain ⟨visible, cursor, visRun, finish⟩ := body_bind_ok gate₁Run
+      refine runStep gate₁Run ?_
+      intro visible cursor visRun finish
       simp only [quotient_visibility_src rep₃.2.2.1.core.keys.tables.1 rep₃.2.2.2.2.1.views.current legal₃ visRun,
         bind_ok]
       have returned := (body_lift_ok finish).1
@@ -2543,28 +2741,33 @@ private theorem quotientDeclareReplay {s s' : parse.Input} {k : Model.K} {g : Re
   | inl input₄ =>
   have same₄ := passed₁ input₄ rfl
   subst same₄
-  obtain ⟨isLift, liftAt, run⟩ := body_bind_lift_ok run
+  refine runLift run ?_
+  intro isLift liftAt run
   simp only [liftAt, bind_ok]
-  obtain ⟨needsMk, needsMkAt, run⟩ := body_bind_lift_ok run
+  refine runLift run ?_
+  intro needsMk needsMkAt run
   simp only [needsMkAt, bind_ok]
-  obtain ⟨gate₂, cursor, gate₂Run, run⟩ := body_bind_ok run
+  refine runStep run ?_
+  intro gate₂ cursor gate₂Run run
   have legal₅ := quotientSourceRest legal₄ gate₂Run
   refine quotientDeclBind (a := gate₂) (P := True) ?_ ?_
   · by_cases eliminator : needsMk = true
     · simp only [eliminator, ↓reduceIte]
       replace gate₂Run := (body_dite_pos eliminator).symm.trans gate₂Run
-      obtain ⟨visible, cursor, visRun, finish⟩ := body_bind_ok gate₂Run
+      refine runStep gate₂Run ?_
+      intro visible cursor visRun finish
       simp only [quotient_visibility_src rep₃.2.2.1.core.keys.tables.1 rep₃.2.2.2.2.1.views.current legal₄ visRun,
         bind_ok]
       exact ⟨(body_lift_ok finish).1, trivial⟩
     · simp only [eliminator, Bool.false_eq_true, ↓reduceIte]
       exact ⟨(body_lift_ok ((body_dite_neg eliminator).symm.trans gate₂Run)).1, trivial⟩
-  intro gated
+  intro _
   cases gate₂ with
   | inr refused => declare_return
   | inl passed₂ =>
   cases passed₂
-  obtain ⟨⟨eq, input₅⟩, cursor, eqRun, run⟩ := body_bind_ok run
+  refine runPair run ?_
+  intro eq input₅ cursor eqRun run
   have eqAt := quotient_prerequisite_src (QuotNameBasesOK.of_phys rep₃.2.2.1.core)
     rep₃.2.2.2.2.1.views.root legal₅ eqRun
   simp only [eqAt, bind_ok, Aeneas.Std.uncurry_apply_pair]
@@ -2574,7 +2777,8 @@ private theorem quotientDeclareReplay {s s' : parse.Input} {k : Model.K} {g : Re
     (by decide) (by decide) (by decide) (by decide) (by decide) rfl named₅
   have names₅ := rep₅.2.2.1.core.keys.tables.1
   have idle₅ := rep₅.2.2.2.2.1.views.current
-  obtain ⟨eqVisible, cursor, eqVisRun, run⟩ := body_bind_ok run
+  refine runStep run ?_
+  intro eqVisible cursor eqVisRun run
   simp only [quotient_visibility_src names₅ idle₅ legal₆ eqVisRun, bind_ok]
   have legal₇ := quotientSourceRest legal₆ eqVisRun
   cases eqVisible with
@@ -2587,61 +2791,69 @@ private theorem quotientDeclareReplay {s s' : parse.Input} {k : Model.K} {g : Re
     change ev₅.decls.flat = some fm at flat
     rw [show ev₅.decls.flat = none from declsNone] at flat
     cases flat
-  obtain ⟨ctor, cursor, ctorRun, run⟩ := body_bind_ok run
+  refine runStep run ?_
+  intro ctor cursor ctorRun run
   simp only [quotient_first_constructor_src decls₅ names₅ legal₇ ctorRun, bind_ok]
   have legal₈ := quotientSourceRest legal₇ ctorRun
-  obtain ⟨gate₃, cursor₅, gate₃Run, run⟩ := body_bind_ok run
+  refine runStep run ?_
+  intro gate₃ cursor₅ gate₃Run run
   have legal₉ := quotientSourceRest legal₈ gate₃Run
   refine quotientDeclBind (a := gate₃) (P := True) ?_ ?_
   · cases ctor with
     | none => exact ⟨(body_lift_ok gate₃Run).1, trivial⟩
     | some first =>
-      obtain ⟨visible, cursor, visRun, finish⟩ := body_bind_ok gate₃Run
+      refine runStep gate₃Run ?_
+      intro visible cursor visRun finish
       simp only [quotient_visibility_src names₅ idle₅ legal₈ visRun, bind_ok]
       exact ⟨(body_lift_ok finish).1, trivial⟩
-  intro gated
+  intro _
   cases gate₃ with
   | inr refused => declare_return
   | inl passed₃ =>
   cases passed₃
-  obtain ⟨⟨checked, input₆⟩, cursor₆, primRun, run⟩ := body_bind_ok run
+  refine runPair run ?_
+  intro checked input₆ cursor₆ primRun run
   have legal₁₀ := quotientSourceRest legal₉ primRun
   refine ⟨cursor₅, ?_⟩
   simp only [quotientPrimitiveAt_of primRun, bind_ok]
   cases checked with
-  | Err err => exact ⟨fun input' quot' kind' display' => .ok (.Ok ()), legal₉, (body_lift_ok run).1⟩
+  | Err err => exact ⟨fun _ _ _ _ => .ok (.Ok ()), legal₉, (body_lift_ok run).1⟩
   | Ok primOk =>
   have grow₅' : ArenasExtend s { { input₂ with env := ev₃ } with env := ev₅ } := (grow₂.trans grow₃).trans grow₅
   have keys₅ := rep₅.2.2.1.core.keys
   have sig₅ := hsig.mono grow₅'
   have shape₆ := quotientPrimitiveShape rep₅
     (fun p member => by
-      obtain ⟨nm, present, den⟩ := Model.forall₂_mem_left sig₅.2.1 member
+      obtain ⟨nm, -, den⟩ := Model.forall₂_mem_left sig₅.2.1 member
       exact quotientNameBound keys₅ den)
     (fun key chosen => by
       cases Option.some.inj chosen
       exact quotientNameBound keys₅ eqDen) legal₉ primRun
   generalize terms₆ : input₆.t = t₆ at shape₆
   subst shape₆
-  obtain ⟨notType₂, notType₂At, run⟩ := body_bind_lift_ok run
+  refine runLift run ?_
+  intro notType₂ notType₂At run
   have sameTest : notType₂ = notType := Result.ok_injective (notType₂At.symm.trans notTypeAt)
   rw [sameTest] at run
-  refine ⟨fun input' quot' kind' display' =>
+  refine ⟨fun _ _ _ _ =>
       quotientMemberAt cursor₆ { { { input₂ with env := ev₃ } with env := ev₅ } with t := t₆ } quot kind d.name,
     legal₉, ?_⟩
-  obtain ⟨gate₄, cursor, gate₄Run, run⟩ := body_bind_ok run
+  refine runStep run ?_
+  intro gate₄ cursor gate₄Run run
   have legal₁₁ := quotientSourceRest legal₁₀ gate₄Run
   refine Layered.Check.bind_ok_step (a := gate₄)
     (P := fun step => ∀ x, step = .inl x → x = { { { input₂ with env := ev₃ } with env := ev₅ } with t := t₆ }) ?_ ?_
   · by_cases member : notType = true
     · simp only [member, ↓reduceIte]
       replace gate₄Run := (body_dite_pos member).symm.trans gate₄Run
-      obtain ⟨rule, ruleAt, gate₄Run⟩ := body_bind_lift_ok gate₄Run
+      refine runLift gate₄Run ?_
+      intro rule ruleAt gate₄Run
       have ruleOn : rule = true := (Result.ok_injective ruleAt).symm
       subst ruleOn
       simp only [ruleAt, bind_ok, ↓reduceIte]
       replace gate₄Run := (body_dite_pos rfl).symm.trans gate₄Run
-      obtain ⟨verdict, cursor, memberRun, finish⟩ := body_bind_ok gate₄Run
+      refine runStep gate₄Run ?_
+      intro verdict cursor memberRun finish
       simp only [quotientMemberAt_of memberRun, bind_ok]
       have returned := (body_lift_ok finish).1
       refine ⟨returned, ?_⟩
@@ -2662,7 +2874,8 @@ private theorem quotientDeclareReplay {s s' : parse.Input} {k : Model.K} {g : Re
   | inl input₇ =>
   have same₇ := passed₄ input₇ rfl
   subst same₇
-  obtain ⟨⟨validated, t₇⟩, cursor, validateRun, run⟩ := body_bind_ok run
+  refine runPair run ?_
+  intro validated t₇ cursor validateRun run
   have legal₁₂ := quotientSourceRest legal₁₁ validateRun
   simp only [builtins.validate_quot_src kindEq rep₅.2.2.1.core.keys.tables.1 legal₁₁ validateRun, bind_ok]
   cases validated with
@@ -2783,7 +2996,6 @@ open Leap.Refinement.Terms Leap.Host.Accessors Layered.Check
 
 private abbrev Verdict := core.result.Result Unit (error_ast.Error error.Diagnostic)
 
-set_option maxHeartbeats 1500000 in
 /-- Replay declaration insertion and its spelling-triggered context refresh in an idle view. -/
 theorem parse.Input.insert_decl_arc_idle_of_frame_src
     {s out : parse.Input} {row : alloc.sync.Arc env.Decl} {result : Verdict}

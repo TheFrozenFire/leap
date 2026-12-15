@@ -368,7 +368,7 @@ private theorem payloadQuotKindRead_of_as_str {native : String} {text : Str} {q 
   have same := Option.some.inj ((strToUTF8_of_as_str asStr).symm.trans utf8)
   cases q <;> exact same
 
-private theorem option_as_deref_arc_identity {o : Option (alloc.sync.Arc env.Identity)}
+theorem option_as_deref_arc_identity {o : Option (alloc.sync.Arc env.Identity)}
     {derefed : Option env.Identity}
     (h : core.option.Option.as_deref (core.ops.deref.DerefArc env.Identity) o = Result.ok derefed) :
     derefed = o.map alloc.sync.Arc.deref := by
@@ -444,14 +444,14 @@ def PayloadRecursorWritten (before after : Encoder) (kind : env.Kind) (wire : Ki
 
 /-- Every declaration header, kind and identity operand uses the encoders at
 their actual writes. -/
-def PayloadFieldsWritten (encoder : Encoder) (row : env.Decl) (record : PayloadRec) : Prop :=
+def PayloadFieldsWritten (encoder finalEncoder : Encoder) (row : env.Decl) (record : PayloadRec) : Prop :=
   record.unsafeFlag = row.unsafe_ ∧ record.partialFlag = row.«partial» ∧
   ∃ (counted namesEnd : Writer) (namesEncoder typeEncoder : Encoder)
       (params : List WireOperand) (typeRef : WireOperand),
     PayloadNameWrites false counted encoder row.params.val params namesEnd namesEncoder ∧
     namesEncoder.term row.ty = Result.ok (.Ok typeRef, typeEncoder) ∧
     record.params = params.map wireRow ∧ record.ty = wireRow typeRef ∧
-    ∃ kindEncoder finalEncoder,
+    ∃ kindEncoder,
       PayloadKindWritten typeEncoder kindEncoder row.kind record.kind ∧
       PayloadIdentityWritten kindEncoder finalEncoder row.identity record.identity
 
@@ -884,7 +884,7 @@ theorem write_declaration_payload_decoded {encoder final : Encoder} {writer outp
     (call : parse.artifact.decls.write_decl encoder writer row = Result.ok (.Ok (), final, output)) :
     ∃ (rec : PayloadRec) (emitted : WireBytes),
       writerBytes output = writerBytes writer ++ emitted ∧
-      SectionGrowth encoder final ∧ PayloadFieldsWritten encoder row rec ∧
+      SectionGrowth encoder final ∧ PayloadFieldsWritten encoder final row rec ∧
       ∀ suffix, reads readPayload (emitted ++ suffix) rec suffix := by
   unfold parse.artifact.decls.write_decl at call
   write_payload_step call as unsafeAt
@@ -1028,7 +1028,7 @@ theorem write_declaration_payload_decoded {encoder final : Encoder} {writer outp
       headBytes ++ kindBytes ++ idBytes, ?_, headerGrowth.trans (kindGrowth.trans identityGrowth),
       ⟨rfl, rfl, counted, _, _, typed, params, typeRef,
         by simpa only [alloc.vec.Vec.deref, Slice.from_val] using paramWrites, typeRefAt, rfl, rfl,
-        input, final, kindFields, identityFields⟩, ?_⟩
+        input, kindFields, identityFields⟩, ?_⟩
     · rw [idAt, kindAt, headerAt]
       simp only [List.append_assoc]
     · intro suffix
@@ -1107,7 +1107,7 @@ def PayloadSourceAt (input : parse.Input) (key : U32) (record : PayloadRec) : Pr
   ∃ (row : env.Decl) (encoder final : Encoder) (writer output : Writer) (bytes : WireBytes),
     env.Environment.get input.env key = Result.ok (.Ok row) ∧
     parse.artifact.decls.write_decl encoder writer row = Result.ok (.Ok (), final, output) ∧
-    PayloadFieldsWritten encoder row record ∧ writerBytes output = writerBytes writer ++ bytes ∧
+    PayloadFieldsWritten encoder final row record ∧ writerBytes output = writerBytes writer ++ bytes ∧
     ∀ suffix, reads readPayload (bytes ++ suffix) record suffix
 
 theorem MemberWrites.payload_decoded {input earlier index encoder directory payload members final outDir outPayload}
