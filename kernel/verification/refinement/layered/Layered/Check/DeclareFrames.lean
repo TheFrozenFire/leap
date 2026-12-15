@@ -45,19 +45,6 @@ theorem InputInstallCoreEq.vtf {a b : parse.Input} (h : InputInstallCoreEq a b) 
 
 /-! ### 4. Declaration Submission (`parse.Input.install`, `finish_package`, `declare_ok_dispatch`, Quotients & Inductives) -/
 
-private theorem env_name_loop_tables (s : Str) (bytes : Slice U8) :
-    ∀ (ev : env.Environment) (n : U32) (start i : Usize) (out : U32 × env.Environment),
-      NameTablesOK ev → ev.compact_name_intern = none →
-      env.Environment.name_loop s ev bytes n start i = Result.ok out →
-      NameTablesOK out.2 := by
-  partial_induct env.Environment.name_loop
-  intro loop ih ev n start i out hnt hc h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; exact hnt)
-    | exact ih _ _ _ _ _ hnt hc h
-    | exact ih _ _ _ _ _ (str_name_tables hnt hc ‹_›).1 (str_name_compact hc ‹_›) h
-
 /-- Framing and invariant preservation of `parse.views.Input.refresh_context`: it changes only the context and the
 generation counter, keeping the context or building one at a new generation whose resolutions name interned names,
 and the new context is not live, with `KnownOK`, `nbe.Known.new` and `EnvOK` at it. -/
