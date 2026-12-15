@@ -11,8 +11,6 @@ Paired with `StaticTransferWF t₀ env₀`, this immediately yields `EvalTransfe
 -/
 
 set_option autoImplicit false
-set_option synthInstance.maxSize 2048
-set_option maxRecDepth 4000
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer
@@ -241,51 +239,142 @@ private meta def unfoldTEUC (e : Expr) : MetaM Expr := do
   else
     return e
 
-/-- Prove a `TEUCFrame.holds t₀ env₀ ctx₀ x` (or `t = t₀`, `env = env₀`, `ctx = ctx₀`, `ArenaWF`,
-`LevelMapFlatOK`) goal from local hypotheses. -/
-meta partial def proveTEUC (goal : Expr) : MetaM (Option Expr) := do
-  let goal ← unfoldTEUC goal
-  if goal.isConstOf ``True then
-    return some (mkConst ``True.intro)
-  if goal.isAppOfArity ``And 2 then
-    let some p1 ← proveTEUC (goal.getArg! 0) | return none
-    let some p2 ← proveTEUC (goal.getArg! 1) | return none
-    return some (← mkAppM ``And.intro #[p1, p2])
-  -- Handle `Sum.casesOn` / `match` inside `TEUCFrame.holds` on a `Sum`!
-  let goalR ← whnfR goal
-  if goalR != goal then
-    return ← proveTEUC goalR
-  -- Reflexivity for `Eq`
-  if let some (_, l, r) := goal.eq? then
-    if ← withReducible (isDefEq l r) then
-      return some (← mkEqRefl l)
-  -- Collect atomic hypotheses from local context (flattening `TEUCFrame.holds` & `And`)
+private meta partial def isTrivTEUCInst (inst : Expr) : Bool :=
+  let inst := inst.consumeMData
+  if inst.isAppOf ``teucFrameDefault then true
+  else if inst.isAppOfArity ``instTEUCFrameProd 4 then
+    isTrivTEUCInst (inst.getArg! 2) && isTrivTEUCInst (inst.getArg! 3)
+  else false
+
+private meta partial def normProdProj (e : Expr) : Expr :=
+  let e := e.consumeMData
+  if e.isAppOfArity ``Prod.fst 3 then
+    mkProj ``Prod 0 (normProdProj (e.getArg! 2))
+  else if e.isAppOfArity ``Prod.snd 3 then
+    mkProj ``Prod 1 (normProdProj (e.getArg! 2))
+  else match e with
+  | .proj s i x => .proj s i (normProdProj x)
+  | .app f a => .app (normProdProj f) (normProdProj a)
+  | _ => e
+
+private meta partial def collectTEUCHyps : MetaM (Array (Expr × Expr × Expr)) := do
   let lctx ← getLCtx
-  let mut hyps : Array (Expr × Expr) := #[]
-  let rec collect (e ty : Expr) : MetaM (Array (Expr × Expr)) := do
+  let mut hyps : Array (Expr × Expr × Expr) := #[]
+  let rec collect (e ty : Expr) : MetaM (Array (Expr × Expr × Expr)) := do
+    let ty := ty.consumeMData.headBeta
+    if ty.isConstOf ``True then return #[]
+    if ty.isAppOfArity ``TEUCFrame.holds 6 then
+      let inst := (ty.getArg! 1).consumeMData
+      if isTrivTEUCInst inst then return #[]
+      if inst.isAppOfArity ``instTEUCFrameProd 4 then
+        let t₀ := ty.getArg! 2; let env₀ := ty.getArg! 3; let ctx₀ := ty.getArg! 4; let x := ty.getArg! 5
+        let α := inst.getArg! 0; let β := inst.getArg! 1
+        let instA := inst.getArg! 2; let instB := inst.getArg! 3
+        let a ← if isTrivTEUCInst instA then pure #[] else
+          collect (mkProj ``And 0 e) (mkAppN (mkConst ``TEUCFrame.holds) #[α, instA, t₀, env₀, ctx₀, mkProj ``Prod 0 x])
+        let b ← if isTrivTEUCInst instB then pure #[] else
+          collect (mkProj ``And 1 e) (mkAppN (mkConst ``TEUCFrame.holds) #[β, instB, t₀, env₀, ctx₀, mkProj ``Prod 1 x])
+        return a ++ b
     let ty ← unfoldTEUC ty
+    if ty.isConstOf ``True then return #[]
     if ty.isAppOfArity ``And 2 then
       let a ← collect (mkProj ``And 0 e) (ty.getArg! 0)
       let b ← collect (mkProj ``And 1 e) (ty.getArg! 1)
       return a ++ b
-    return #[(e, ty)]
+    return #[(e, ty, normProdProj ty)]
   for ldecl in lctx do
     if ldecl.isImplementationDetail then continue
     let ldeclTy ← instantiateMVars ldecl.type
-    if ← isProp ldeclTy then
+    if ldeclTy.isForall then continue
+    let head := ldeclTy.consumeMData.getAppFn
+    if head.isConstOf ``TEUCFrame.holds || head.isConstOf ``And || head.isConstOf ``Eq ||
+       head.isConstOf ``ArenaWF || head.isConstOf ``Layered.Nbe.LevelMapFlatOK ||
+       head.isConstOf ``EvalTransferWF || head.isConstOf ``StaticTransferWF then
       hyps := hyps ++ (← collect ldecl.toExpr ldeclTy)
-  -- Direct match (reducible only so `ArenaWF`/`EvalTransferWF` never unfold!)
-  for (e, ty) in hyps do
-    if ← withReducible (isDefEq ty goal) then return some e
-  -- Transitivity for `Eq` (`a = b` where we have `a = x` and `x = b` or `b = a`)
+  return hyps
+
+private meta partial def trivProdTEUC (inst : Expr) : Option (Expr × Expr) :=
+  let inst := inst.consumeMData
+  if inst.isAppOf ``teucFrameDefault then
+    some (mkConst ``True, mkConst ``True.intro)
+  else if inst.isAppOfArity ``instTEUCFrameProd 4 then do
+    let (t1, p1) ← trivProdTEUC (inst.getArg! 2)
+    let (t2, p2) ← trivProdTEUC (inst.getArg! 3)
+    pure (mkApp2 (mkConst ``And) t1 t2, mkApp4 (mkConst ``And.intro) t1 t2 p1 p2)
+  else none
+
+private meta partial def proveTEUCWith (hypsRef : IO.Ref (Option (Array (Expr × Expr × Expr))))
+    (goal : Expr) : MetaM (Option Expr) := do
+  let goal := goal.consumeMData.headBeta
+  if goal.isAppOfArity ``TEUCFrame.holds 6 then
+    let inst := (goal.getArg! 1).consumeMData
+    if let some (_, p) := trivProdTEUC inst then
+      return some p
+    if inst.isAppOfArity ``instTEUCFrameProd 4 then
+      let t₀ := goal.getArg! 2; let env₀ := goal.getArg! 3; let ctx₀ := goal.getArg! 4
+      let x := (goal.getArg! 5).consumeMData
+      let α := inst.getArg! 0; let β := inst.getArg! 1
+      let instA := inst.getArg! 2; let instB := inst.getArg! 3
+      let (x1, x2) :=
+        if x.isAppOfArity ``Prod.mk 4 then (x.getArg! 2, x.getArg! 3)
+        else (mkProj ``Prod 0 x, mkProj ``Prod 1 x)
+      let (g1, p1) ← match trivProdTEUC instA with
+        | some tp => pure tp
+        | none =>
+          let g1 := mkAppN (mkConst ``TEUCFrame.holds) #[α, instA, t₀, env₀, ctx₀, x1]
+          let some p1 ← proveTEUCWith hypsRef g1 | return none
+          pure (g1, p1)
+      let (g2, p2) ← match trivProdTEUC instB with
+        | some tp => pure tp
+        | none =>
+          let g2 := mkAppN (mkConst ``TEUCFrame.holds) #[β, instB, t₀, env₀, ctx₀, x2]
+          let some p2 ← proveTEUCWith hypsRef g2 | return none
+          pure (g2, p2)
+      return some (mkApp4 (mkConst ``And.intro) g1 g2 p1 p2)
+  let goal ← unfoldTEUC goal
+  if goal.isConstOf ``True then
+    return some (mkConst ``True.intro)
+  if goal.isAppOfArity ``And 2 then
+    let g1 := goal.getArg! 0; let g2 := goal.getArg! 1
+    let some p1 ← proveTEUCWith hypsRef g1 | return none
+    let some p2 ← proveTEUCWith hypsRef g2 | return none
+    return some (mkApp4 (mkConst ``And.intro) g1 g2 p1 p2)
+  let goalR ← whnfR goal
+  if goalR != goal then
+    return ← proveTEUCWith hypsRef goalR
   if let some (_, l, r) := goal.eq? then
-    for (e, ty) in hyps do
+    if ← withReducible (isDefEq l r) then
+      return some (← mkEqRefl l)
+  let hyps ← match ← hypsRef.get with
+    | some h => pure h
+    | none =>
+      let h ← collectTEUCHyps
+      hypsRef.set (some h)
+      pure h
+  let goalN := normProdProj goal
+  for (e, _, tyN) in hyps do
+    if tyN == goalN then return some e
+  if let some (_, lN, rN) := goalN.eq? then
+    for (e, _, tyN) in hyps do
+      if let some (_, hlN, hrN) := tyN.eq? then
+        if hlN == lN && hrN == rN then return some e
+        if hlN == rN && hrN == lN then return some (← mkEqSymm e)
+  for (e, ty, _) in hyps do
+    if ← withReducible (isDefEq ty goal) then return some e
+  if let some (_, l, r) := goal.eq? then
+    for (e, ty, _) in hyps do
       if let some (_, hl, hr) := ty.eq? then
         if (← withReducible (isDefEq hl l)) && (← withReducible (isDefEq hr r)) then
           return some e
         if (← withReducible (isDefEq hl r)) && (← withReducible (isDefEq hr l)) then
           return some (← mkEqSymm e)
   return none
+
+/-- Prove a `TEUCFrame.holds t₀ env₀ ctx₀ x` (or `t = t₀`, `env = env₀`, `ctx = ctx₀`, `ArenaWF`,
+`LevelMapFlatOK`) goal from local hypotheses. -/
+meta def proveTEUC (goal : Expr) : MetaM (Option Expr) := do
+  let hypsRef ← IO.mkRef none
+  proveTEUCWith hypsRef goal
 
 /-- Core recursive solver for `h : lhs = Result.ok r ⊢ TEUCFrame.holds t₀ env₀ ctx₀ r`. -/
 meta partial def solveTEUC (fuel : Nat) (t₀ env₀ ctx₀ : Expr) (ihInfo : Option (FVarId × Expr))
