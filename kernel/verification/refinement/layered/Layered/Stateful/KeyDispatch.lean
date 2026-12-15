@@ -275,4 +275,12 @@ def evaluatorFamily (target : Expr) (arm : Name → MetaM Expr) : MetaM Expr := 
   let u ← withLocalDeclD `i domain fun i => getLevel (mkApp motive i).headBeta
   return mkApp3 (mkConst ``fullRange [u]) size motive (rangeTree u size motive cases 0 n)
 
+/-- Select a concrete member body from a generated evaluator table by kernel reflexivity. -/
+elab "key_member_eq% " group:ident idx:ident body:ident : term => do
+  let groupName ← realizeGlobalConstNoOverloadWithInfo group
+  let idxName ← realizeGlobalConstNoOverloadWithInfo idx
+  let bodyName ← realizeGlobalConstNoOverloadWithInfo body
+  let rhs := mkConst bodyName
+  mkAuxTheorem (← mkEq (mkApp (mkConst groupName) (mkConst idxName)) rhs) (← mkEqRefl rhs)
+
 end Layered.Stateful.KeyDispatch
