@@ -3492,6 +3492,13 @@ private theorem worker_neutral_slice (en : nbe.Engine) (h : nbe.Head) (sp : U32)
       (view_names_val_fact ctx read (nbe.Engine.view.names_kept ctx en view observe ht hk h))).2,
     (nbe.Engine.neutral_apply_slice.key_kept _ _ _ _ _ _ step rfl).2⟩
 
+local macro "worker_result_frame " en:ident out:ident : tactic =>
+  `(tactic| (
+  suffices kept : WorkerKept $en ($out).2 by
+    exact ⟨fun t ht h => ⟨by cases ($out).1 <;> first | exact trivial | exact fun _ _ => trivial, kept.1 t ht h⟩,
+      fun ctx ht hk h => ⟨by cases ($out).1 <;> first | exact trivial | exact fun _ _ => trivial, kept.2.1 ctx ht hk h⟩,
+      fun k h => ⟨trivial, kept.2.2.trans h⟩⟩))
+
 private theorem Worker.Engine.apply (own : Option InputId) (t : term.Terms) (ev : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.apply.index) :
     MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.apply.index x)
@@ -3502,10 +3509,7 @@ private theorem Worker.Engine.apply (own : Option InputId) (t : term.Terms) (ev 
   rw [show members Engine.apply.index = Engine.apply.member from
     member_eq% Engine.apply.index] at run
   unfold Engine.apply.member at run
-  suffices kept : WorkerKept en out.2 by
-    exact ⟨fun t ht h => ⟨by cases out.1 <;> exact trivial, kept.1 t ht h⟩,
-      fun ctx ht hk h => ⟨by cases out.1 <;> exact trivial, kept.2.1 ctx ht hk h⟩,
-      fun k h => ⟨trivial, kept.2.2.trans h⟩⟩
+  worker_result_frame en out
   obtain ⟨view, observe, run⟩ := bind_lift_ok run
   obtain ⟨v, read, run⟩ := bind_lift_ok run
   cases v with
@@ -3822,10 +3826,7 @@ private theorem Worker.Engine.fields_are_proofs (own : Option InputId) (t : term
   rcases x with ⟨en, ty⟩
   rw [show members Engine.fields_are_proofs.index = Engine.fields_are_proofs.member from member_eq% Engine.fields_are_proofs.index] at run
   unfold Engine.fields_are_proofs.member at run
-  suffices kept : WorkerKept en out.2 by
-    exact ⟨fun t ht h => ⟨by cases out.1 <;> exact trivial, kept.1 t ht h⟩,
-      fun ctx ht hk h => ⟨by cases out.1 <;> exact trivial, kept.2.1 ctx ht hk h⟩,
-      fun k h => ⟨trivial, kept.2.2.trans h⟩⟩
+  worker_result_frame en out
   have fixed := ready.1
   have kept := WorkerKept.refl en
   worker_frame_child (exact kept)
@@ -3857,10 +3858,7 @@ private theorem Worker.Engine.conv_eta (own : Option InputId) (t : term.Terms) (
   rcases x with ⟨en, x, y⟩
   rw [show members Engine.conv_eta.index = Engine.conv_eta.member from member_eq% Engine.conv_eta.index] at run
   unfold Engine.conv_eta.member at run
-  suffices kept : WorkerKept en out.2 by
-    exact ⟨fun t ht h => ⟨by cases out.1 <;> exact trivial, kept.1 t ht h⟩,
-      fun ctx ht hk h => ⟨by cases out.1 <;> exact trivial, kept.2.1 ctx ht hk h⟩,
-      fun k h => ⟨trivial, kept.2.2.trans h⟩⟩
+  worker_result_frame en out
   have fixed := ready.1
   have kept := WorkerKept.refl en
   iterate 2 worker_frame_child (exact kept)
@@ -4369,10 +4367,7 @@ private theorem Worker.Engine.observe_whnf (own : Option InputId) (t : term.Term
   rcases x with ⟨en, v, n, start⟩
   rw [show members Engine.observe_whnf.index = Engine.observe_whnf.member from member_eq% Engine.observe_whnf.index] at run
   unfold Engine.observe_whnf.member at run
-  suffices kept : WorkerKept en out.2 by
-    exact ⟨fun t ht h => ⟨by cases out.1 <;> exact trivial, kept.1 t ht h⟩,
-      fun ctx ht hk h => ⟨by cases out.1 <;> exact trivial, kept.2.1 ctx ht hk h⟩,
-      fun k h => ⟨trivial, kept.2.2.trans h⟩⟩
+  worker_result_frame en out
   obtain ⟨same, _, run⟩ := bind_lift_ok run
   obtain ⟨s, mid, branch, tail⟩ := MBody.evalWith_bind_ok run
   have walk : s = .inl () → mid = q → WorkerKept en out.2 := by
@@ -4451,10 +4446,7 @@ private theorem Worker.reduction.Engine.scoped_whnf (own : Option InputId) (t : 
   rcases x with ⟨en, v⟩
   rw [show members reduction.Engine.scoped_whnf.index = reduction.Engine.scoped_whnf.member from member_eq% reduction.Engine.scoped_whnf.index] at run
   unfold reduction.Engine.scoped_whnf.member at run
-  suffices kept : WorkerKept en out.2 by
-    exact ⟨fun t ht h => ⟨by cases out.1 <;> exact trivial, kept.1 t ht h⟩,
-      fun ctx ht hk h => ⟨by cases out.1 <;> exact trivial, kept.2.1 ctx ht hk h⟩,
-      fun k h => ⟨trivial, kept.2.2.trans h⟩⟩
+  worker_result_frame en out
   obtain ⟨checkpoint, capture, run⟩ := bind_lift_ok run
   obtain ⟨first, _, run⟩ := bind_lift_ok run
   obtain ⟨_, _, run⟩ := bind_lift_ok run
@@ -4635,10 +4627,7 @@ private theorem Worker.Engine.step (own : Option InputId) (t : term.Terms) (ev :
   rcases x with ⟨en, v, whnf⟩
   rw [show members Engine.step.index = Engine.step.member from member_eq% Engine.step.index] at run
   unfold Engine.step.member at run
-  suffices kept : WorkerKept en out.2 by
-    exact ⟨fun t ht h => ⟨by cases out.1 <;> first | exact trivial | exact fun _ _ => trivial, kept.1 t ht h⟩,
-      fun ctx ht hk h => ⟨by cases out.1 <;> first | exact trivial | exact fun _ _ => trivial, kept.2.1 ctx ht hk h⟩,
-      fun k h => ⟨trivial, kept.2.2.trans h⟩⟩
+  worker_result_frame en out
   obtain ⟨view, observe, run⟩ := bind_lift_ok run
   obtain ⟨value, read, run⟩ := bind_lift_ok run
   cases value
@@ -4912,10 +4901,7 @@ private theorem Worker.Engine.definition (own : Option InputId) (t : term.Terms)
   rcases x with ⟨en, n, ls⟩
   rw [show members Engine.definition.index = Engine.definition.member from member_eq% Engine.definition.index] at run
   unfold Engine.definition.member at run
-  suffices kept : WorkerKept en out.2 by
-    exact ⟨fun t ht h => ⟨by cases out.1 <;> first | exact trivial | exact fun _ _ => trivial, kept.1 t ht h⟩,
-      fun ctx ht hk h => ⟨by cases out.1 <;> first | exact trivial | exact fun _ _ => trivial, kept.2.1 ctx ht hk h⟩,
-      fun k h => ⟨trivial, kept.2.2.trans h⟩⟩
+  worker_result_frame en out
   obtain ⟨hit, _, run⟩ := bind_lift_ok run
   cases hit
   case some =>
@@ -5063,10 +5049,7 @@ private theorem Worker.Engine.string_constructor (own : Option InputId) (t : ter
   rcases x with ⟨en, s⟩
   rw [show members Engine.string_constructor.index = Engine.string_constructor.member from member_eq% Engine.string_constructor.index] at run
   unfold Engine.string_constructor.member at run
-  suffices kept : WorkerKept en out.2 by
-    exact ⟨fun t ht h => ⟨by cases out.1 <;> first | exact trivial | exact fun _ _ => trivial, kept.1 t ht h⟩,
-      fun ctx ht hk h => ⟨by cases out.1 <;> first | exact trivial | exact fun _ _ => trivial, kept.2.1 ctx ht hk h⟩,
-      fun k h => ⟨trivial, kept.2.2.trans h⟩⟩
+  worker_result_frame en out
   obtain ⟨⟨supported, first⟩, _, step, run⟩ := bind_body_ok run
   have src := Ext.string_expansion_supported_src (evalTransferWF_of_teuc hst ready.1) legal step
   have kept : WorkerKept en first :=
@@ -5100,10 +5083,7 @@ private theorem Worker.Engine.string_list (own : Option InputId) (t : term.Terms
   rcases x with ⟨en, s⟩
   rw [show members Engine.string_list.index = Engine.string_list.member from member_eq% Engine.string_list.index] at run
   unfold Engine.string_list.member at run
-  suffices kept : WorkerKept en out.2 by
-    exact ⟨fun t ht h => ⟨by cases out.1 <;> exact trivial, kept.1 t ht h⟩,
-      fun ctx ht hk h => ⟨by cases out.1 <;> exact trivial, kept.2.1 ctx ht hk h⟩,
-      fun k h => ⟨trivial, kept.2.2.trans h⟩⟩
+  worker_result_frame en out
   obtain ⟨_, _, run⟩ := bind_lift_ok run
   obtain ⟨v, _, run⟩ := bind_lift_ok run
   cases v <;> try exact (vis_not_ok (MBody.evalWith_lift_ok run).1).elim
@@ -5204,10 +5184,7 @@ private theorem Worker.Engine.constructor_of_family (own : Option InputId) (t : 
   rcases x with ⟨en, induct, levels, sp, params, expected⟩
   rw [show members Engine.constructor_of_family.index = Engine.constructor_of_family.member from member_eq% Engine.constructor_of_family.index] at run
   unfold Engine.constructor_of_family.member at run
-  suffices kept : WorkerKept en out.2 by
-    exact ⟨fun t ht h => ⟨by cases out.1 <;> exact trivial, kept.1 t ht h⟩,
-      fun ctx ht hk h => ⟨by cases out.1 <;> exact trivial, kept.2.1 ctx ht hk h⟩,
-      fun k h => ⟨trivial, kept.2.2.trans h⟩⟩
+  worker_result_frame en out
   have kept := WorkerKept.refl en
   have fixed := ready.1
   worker_frame_child (exact kept)
@@ -5243,10 +5220,7 @@ private theorem Worker.Engine.same_family_instance (own : Option InputId) (t : t
   rcases x with ⟨en, actual, expected⟩
   rw [show members Engine.same_family_instance.index = Engine.same_family_instance.member from member_eq% Engine.same_family_instance.index] at run
   unfold Engine.same_family_instance.member at run
-  suffices kept : WorkerKept en out.2 by
-    exact ⟨fun t ht h => ⟨by cases out.1 <;> exact trivial, kept.1 t ht h⟩,
-      fun ctx ht hk h => ⟨by cases out.1 <;> exact trivial, kept.2.1 ctx ht hk h⟩,
-      fun k h => ⟨trivial, kept.2.2.trans h⟩⟩
+  worker_result_frame en out
   have kept := WorkerKept.refl en
   have fixed := ready.1
   iterate 2 worker_frame_child (exact kept)
@@ -5292,10 +5266,7 @@ private theorem Worker.Engine.static_proof (own : Option InputId) (t : term.Term
   rcases x with ⟨en, v⟩
   rw [show members Engine.static_proof.index = Engine.static_proof.member from member_eq% Engine.static_proof.index] at run
   unfold Engine.static_proof.member at run
-  suffices kept : WorkerKept en out.2 by
-    exact ⟨fun t ht h => ⟨by cases out.1 <;> first | exact trivial | exact fun _ _ => trivial, kept.1 t ht h⟩,
-      fun ctx ht hk h => ⟨by cases out.1 <;> first | exact trivial | exact fun _ _ => trivial, kept.2.1 ctx ht hk h⟩,
-      fun k h => ⟨trivial, kept.2.2.trans h⟩⟩
+  worker_result_frame en out
   have kept := WorkerKept.refl en
   obtain ⟨_, _, run⟩ := bind_lift_ok run
   obtain ⟨node, read, run⟩ := bind_lift_ok run
@@ -5341,10 +5312,7 @@ private theorem Worker.Engine.signature (own : Option InputId) (t : term.Terms) 
   rcases x with ⟨en, n⟩
   rw [show members Engine.signature.index = Engine.signature.member from member_eq% Engine.signature.index] at run
   unfold Engine.signature.member at run
-  suffices kept : WorkerKept en out.2 by
-    exact ⟨fun t ht h => ⟨by cases out.1 <;> exact trivial, kept.1 t ht h⟩,
-      fun ctx ht hk h => ⟨by cases out.1 <;> exact trivial, kept.2.1 ctx ht hk h⟩,
-      fun k h => ⟨trivial, kept.2.2.trans h⟩⟩
+  worker_result_frame en out
   obtain ⟨cached, _, run⟩ := bind_lift_ok run
   cases cached
   case some =>
