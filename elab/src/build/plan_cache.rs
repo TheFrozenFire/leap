@@ -54,6 +54,16 @@ fn is_entry_name(path: &Path) -> bool {
         .is_some_and(|n| n.len() == 32 && n.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
+/// The target-independent portion of [`key`]: identifies the build, resolver, binary, workspace, and toolchain.
+pub fn context_key(resolver: &Path, app: &Path, dir: &Path, prefix: &Path) -> String {
+    let mut h = blake3::Hasher::new();
+    h.update(env!("LEAP_BUILD_ID").as_bytes());
+    for part in [resolver.as_os_str(), app.as_os_str(), dir.as_os_str(), prefix.as_os_str()] {
+        h.update(part.as_encoded_bytes()).update(b"\0");
+    }
+    h.finalize().to_hex()[..32].to_owned()
+}
+
 /// The key of the plan of `targets` the resolver `resolver` (its set's directory, named by its key) makes run by this
 /// binary as `app` in the workspace `dir` with the toolchain installed at `prefix`.
 pub fn key(resolver: &Path, app: &Path, dir: &Path, prefix: &Path, targets: &[String]) -> String {
@@ -73,7 +83,7 @@ pub fn key(resolver: &Path, app: &Path, dir: &Path, prefix: &Path, targets: &[St
 const RACY: i64 = 2_000_000_000;
 
 /// A file's size, modification time (nanoseconds since the epoch) and device and inode numbers.
-#[derive(Serialize, Deserialize, PartialEq, Debug, Clone, Copy)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Debug, Clone, Copy)]
 pub(crate) struct Stamp {
     len: u64,
     modified: i64,
@@ -103,6 +113,27 @@ pub(crate) fn stamp(path: &Path) -> Option<Stamp> {
     use std::os::unix::fs::MetadataExt;
     let m = std::fs::metadata(path).ok()?;
     Some(Stamp { len: m.len(), modified: m.mtime() * 1_000_000_000 + m.mtime_nsec(), dev: m.dev(), ino: m.ino() })
+}
+
+/// Like [`stamp`], but via `lstat` (does not follow a trailing symlink).
+pub(crate) fn lstat_stamp(path: &Path) -> Option<Stamp> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::symlink_metadata(path).ok()?;
+    Some(Stamp { len: m.len(), modified: m.mtime() * 1_000_000_000 + m.mtime_nsec(), dev: m.dev(), ino: m.ino() })
+}
+
+/// `(lstat, stat)` stamps for a regular file (following symlinks for `stat`, requiring `stat.is_file()`).
+/// Returns `None` if `path` is missing, a directory, or a dangling symlink.
+pub(crate) fn file_stamps(path: &Path) -> Option<(Stamp, Stamp)> {
+    use std::os::unix::fs::MetadataExt;
+    let lm = std::fs::symlink_metadata(path).ok()?;
+    let m = std::fs::metadata(path).ok()?;
+    if !m.is_file() {
+        return None;
+    }
+    let lstat = Stamp { len: lm.len(), modified: lm.mtime() * 1_000_000_000 + lm.mtime_nsec(), dev: lm.dev(), ino: lm.ino() };
+    let stat = Stamp { len: m.len(), modified: m.mtime() * 1_000_000_000 + m.mtime_nsec(), dev: m.dev(), ino: m.ino() };
+    Some((lstat, stat))
 }
 
 /// The current time in nanoseconds since the epoch.
@@ -229,7 +260,8 @@ fn snapshot_with(o: &Observed, sources: &HashSet<&Path>, recorded: Option<&Snaps
         });
         (stamp, content)
     }).into_iter().unzip();
-    let listed = o.listed.iter().map(|dir| {
+    let dirs: Vec<&PathBuf> = o.listed.iter().collect();
+    let listed = super::par::map(&dirs, |dir| {
         let mut names: Vec<_> = std::fs::read_dir(dir).ok()?.map(|e| e.map(|e| e.file_name())).collect::<Result<_, _>>().ok()?;
         names.sort();
         let mut h = blake3::Hasher::new();
@@ -237,7 +269,7 @@ fn snapshot_with(o: &Observed, sources: &HashSet<&Path>, recorded: Option<&Snaps
             h.update(n.as_encoded_bytes()).update(b"\0");
         }
         Some(h.finalize().to_hex().to_string())
-    }).collect();
+    });
     Some(Snapshot {
         taken,
         stamps,
@@ -251,24 +283,17 @@ fn snapshot_with(o: &Observed, sources: &HashSet<&Path>, recorded: Option<&Snaps
     })
 }
 
-/// The plan of entry `entry` (`plans/KEY`), when each of its observations still gives what it gave; `given` as for
-/// [`snapshot`]. Safe under concurrent stores, refreshes, and eviction across processes and threads: returns `None`
-/// if `entry` is absent or evicted rather than panicking, and never writes a shared `plan.json` outside the cache.
-pub fn lookup(entry: &Path, given: &[(&str, String)]) -> Option<Plan> {
-    let plans = entry.parent()?;
-    if !plans.is_dir() {
-        return None;
-    }
-    let (observed_bytes, snapshot_bytes, plan_bytes) = {
-        let _guard = lock_dir(plans, false).ok()?;
-        let observed_bytes = std::fs::read(entry.join("observed.json")).ok()?;
-        let snapshot_bytes = std::fs::read(entry.join("snapshot.json")).ok()?;
-        let plan_bytes = std::fs::read(entry.join("plan.json")).ok()?;
-        (observed_bytes, snapshot_bytes, plan_bytes)
-    };
-    let observed: Observed = serde_json::from_slice(&observed_bytes).ok()?;
-    let recorded: Snapshot = serde_json::from_slice(&snapshot_bytes).ok()?;
-    let p: Plan = serde_json::from_slice(&plan_bytes).ok()?;
+fn validate_and_touch(
+    plans: &Path,
+    entry: &Path,
+    observed_bytes: &[u8],
+    snapshot_bytes: &[u8],
+    plan_bytes: &[u8],
+    p: Plan,
+    given: &[(&str, String)],
+) -> Option<Plan> {
+    let observed: Observed = serde_json::from_slice(observed_bytes).ok()?;
+    let recorded: Snapshot = serde_json::from_slice(snapshot_bytes).ok()?;
     let now = snapshot(&observed, &p, Some(&recorded), given)?;
     if !now.same(&recorded) {
         return None;
@@ -277,8 +302,8 @@ pub fn lookup(entry: &Path, given: &[(&str, String)]) -> Option<Plan> {
     if !recorded.settled() {
         if let Ok(snap_bytes) = serde_json::to_vec(&now)
             && let Ok(_guard) = lock_dir(plans, true)
-            && std::fs::read(entry.join("observed.json")).ok().as_deref() == Some(observed_bytes.as_slice())
-            && std::fs::read(entry.join("plan.json")).ok().as_deref() == Some(plan_bytes.as_slice())
+            && std::fs::read(entry.join("observed.json")).ok().as_deref() == Some(observed_bytes)
+            && std::fs::read(entry.join("plan.json")).ok().as_deref() == Some(plan_bytes)
         {
             let staging = entry.join(format!("snapshot.json.tmp-{}", unique_suffix()));
             if std::fs::write(&staging, &snap_bytes).is_ok() {
@@ -297,6 +322,79 @@ pub fn lookup(entry: &Path, given: &[(&str, String)]) -> Option<Plan> {
     Some(p)
 }
 
+/// The plan of entry `entry` (`plans/KEY`), when each of its observations still gives what it gave; `given` as for
+/// [`snapshot`]. Safe under concurrent stores, refreshes, and eviction across processes and threads: returns `None`
+/// if `entry` is absent or evicted rather than panicking, and never writes a shared `plan.json` outside the cache.
+pub fn lookup(entry: &Path, given: &[(&str, String)]) -> Option<Plan> {
+    let plans = entry.parent()?;
+    if !plans.is_dir() {
+        return None;
+    }
+    let (observed_bytes, snapshot_bytes, plan_bytes) = {
+        let _guard = lock_dir(plans, false).ok()?;
+        let observed_bytes = std::fs::read(entry.join("observed.json")).ok()?;
+        let snapshot_bytes = std::fs::read(entry.join("snapshot.json")).ok()?;
+        let plan_bytes = std::fs::read(entry.join("plan.json")).ok()?;
+        (observed_bytes, snapshot_bytes, plan_bytes)
+    };
+    let p: Plan = serde_json::from_slice(&plan_bytes).ok()?;
+    validate_and_touch(plans, entry, &observed_bytes, &snapshot_bytes, &plan_bytes, p, given)
+}
+
+/// Look up any valid cached plan in `plans` matching `context` ([`context_key`]) that contains a module with exact
+/// lexical path `file` (newest entries checked first), skipping any directory names in `skip_keys`.
+pub fn lookup_for_file(
+    plans: &Path,
+    context: &str,
+    file: &Path,
+    given: &[(&str, String)],
+    skip_keys: &[&str],
+) -> Option<Plan> {
+    if !plans.is_dir() {
+        return None;
+    }
+    let mut entries: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(plans)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            is_entry_name(p)
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|name| !skip_keys.contains(&name))
+        })
+        .map(|p| {
+            let mtime = std::fs::metadata(&p)
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            (mtime, p)
+        })
+        .collect();
+    entries.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, entry) in entries {
+        let loaded = {
+            let Ok(_guard) = lock_dir(plans, false) else { continue };
+            let Ok(ctx) = std::fs::read_to_string(entry.join("context.txt")) else { continue };
+            if ctx != context {
+                continue;
+            }
+            let Ok(plan_bytes) = std::fs::read(entry.join("plan.json")) else { continue };
+            let Ok(p) = serde_json::from_slice::<Plan>(&plan_bytes) else { continue };
+            if p.root.is_none() || !p.modules.iter().any(|m| m.file == file && m.by_src_owner) {
+                continue;
+            }
+            let Ok(observed_bytes) = std::fs::read(entry.join("observed.json")) else { continue };
+            let Ok(snapshot_bytes) = std::fs::read(entry.join("snapshot.json")) else { continue };
+            (observed_bytes, snapshot_bytes, plan_bytes, p)
+        };
+        let (observed_bytes, snapshot_bytes, plan_bytes, p) = loaded;
+        if let Some(valid) = validate_and_touch(plans, &entry, &observed_bytes, &snapshot_bytes, &plan_bytes, p, given) {
+            return Some(valid);
+        }
+    }
+    None
+}
+
 /// Whether the run's observations can be cached (every spawned process is a read-only Git query).
 pub fn can_cache(observed: &Observed) -> bool {
     observed.spawned.iter().all(is_query)
@@ -305,6 +403,19 @@ pub fn can_cache(observed: &Observed) -> bool {
 /// Keep `plan_bytes` (with module source paths `sources`), made by a run that observed `observed`, as the entry
 /// `entry`, unless the run started a process other than a query; the entries beyond [`KEEP`] most recently used go.
 pub fn store_bytes(entry: &Path, plan_bytes: &[u8], sources: &[PathBuf], observed: &Observed, given: &[(&str, String)]) -> bool {
+    store_bytes_in_context(entry, None, plan_bytes, sources, observed, given)
+}
+
+/// Like [`store_bytes`], also recording [`context_key`] (`context.txt`) so [`lookup_for_file`] can safely reuse
+/// valid plans across targets within the same build/resolver/workspace/toolchain context.
+pub fn store_bytes_in_context(
+    entry: &Path,
+    context: Option<&str>,
+    plan_bytes: &[u8],
+    sources: &[PathBuf],
+    observed: &Observed,
+    given: &[(&str, String)],
+) -> bool {
     let source_set: HashSet<&Path> = sources.iter().map(PathBuf::as_path).collect();
     let Some(snapshot) = snapshot_with(observed, &source_set, None, given) else { return false };
     let plans = entry.parent().expect("the plans' directory");
@@ -321,6 +432,7 @@ pub fn store_bytes(entry: &Path, plan_bytes: &[u8], sources: &[PathBuf], observe
         || std::fs::write(work.join("plan.json"), plan_bytes).is_err()
         || std::fs::write(work.join("observed.json"), &observed_bytes).is_err()
         || std::fs::write(work.join("snapshot.json"), &snapshot_bytes).is_err()
+        || context.is_some_and(|ctx| std::fs::write(work.join("context.txt"), ctx.as_bytes()).is_err())
     {
         let _ = std::fs::remove_dir_all(&work);
         return false;
@@ -451,6 +563,11 @@ pub fn store_rows(entry: &Path, rows: &serde_json::Map<String, serde_json::Value
 /// Look up cached JSON bytes at `entry` (`value.json`, `observed.json`, `snapshot.json`) when every recorded
 /// observation still holds. Safe under concurrent stores/eviction and refreshes unsettled snapshots under `.lock`.
 pub fn lookup_value(entry: &Path, given: &[(&str, String)]) -> Option<Vec<u8>> {
+    lookup_value_with_observed(entry, given).map(|(v, _)| v)
+}
+
+/// Like [`lookup_value`], also returning the entry's recorded [`Observed`] set.
+pub fn lookup_value_with_observed(entry: &Path, given: &[(&str, String)]) -> Option<(Vec<u8>, Observed)> {
     let dir = entry.parent()?;
     if !dir.is_dir() {
         return None;
@@ -487,7 +604,7 @@ pub fn lookup_value(entry: &Path, given: &[(&str, String)]) -> Option<Vec<u8>> {
     } else if let Ok(_guard) = lock_dir(dir, false) {
         let _ = File::open(entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
     }
-    Some(value_bytes)
+    Some((value_bytes, observed))
 }
 
 /// Store cached JSON `value_bytes` alongside `observed` at `entry`, evicting entries beyond [`KEEP`].
@@ -838,5 +955,44 @@ mod tests {
         std::os::unix::fs::symlink(&t2, &link).unwrap();
         assert!(t1.is_file(), "old target stays present on disk");
         assert!(lookup(&entry, &[]).is_none(), "retargeting symlinked source must miss plan cache");
+    }
+
+    #[test]
+    fn lookup_for_file_reuses_target_plan_with_exact_lexical_and_context_isolation() {
+        let dir = Dir::new("lookup-for-file");
+        let d = dir.path();
+        let real_file = d.join("A.lean");
+        let sym_file = d.join("SymA.lean");
+        std::fs::write(&real_file, "def a := 1\n").unwrap();
+        std::os::unix::fs::symlink(&real_file, &sym_file).unwrap();
+
+        let mut p = plan(d);
+        let plan_bytes_non_owner = serde_json::to_vec(&p).unwrap();
+        let sources: Vec<PathBuf> = p.modules.iter().map(|m| m.file.clone()).collect();
+        let mut o = Observed::default();
+        o.read.insert(real_file.clone());
+        let plans_dir = d.join("plans");
+        let k = key(d, d, d, d, &[String::from("A")]);
+        let ctx = context_key(d, d, d, d);
+        let entry = plans_dir.join(&k);
+        // Module without `by_src_owner` (e.g. executable sharing file with library) must NOT hit `lookup_for_file`.
+        assert!(store_bytes_in_context(&entry, Some(&ctx), &plan_bytes_non_owner, &sources, &o, &[]));
+        assert!(lookup_for_file(&plans_dir, &ctx, &real_file, &[], &[]).is_none());
+
+        p.modules[0].by_src_owner = true;
+        let plan_bytes = serde_json::to_vec(&p).unwrap();
+        assert!(store_bytes_in_context(&entry, Some(&ctx), &plan_bytes, &sources, &o, &[]));
+
+        // Exact lexical path + matching context + `by_src_owner` hits.
+        assert!(lookup_for_file(&plans_dir, &ctx, &real_file, &[], &[]).is_some());
+        // Symlinked path must NOT hijack the real path's plan entry.
+        assert!(lookup_for_file(&plans_dir, &ctx, &sym_file, &[], &[]).is_none());
+        // Different context must NOT match.
+        assert!(lookup_for_file(&plans_dir, "different-context", &real_file, &[], &[]).is_none());
+        // Skipped key must NOT match.
+        assert!(lookup_for_file(&plans_dir, &ctx, &real_file, &[], &[k.as_str()]).is_none());
+        // Header change invalidates lookup_for_file.
+        std::fs::write(&real_file, "import Init\ndef a := 1\n").unwrap();
+        assert!(lookup_for_file(&plans_dir, &ctx, &real_file, &[], &[]).is_none());
     }
 }

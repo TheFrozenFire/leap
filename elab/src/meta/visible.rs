@@ -4,7 +4,7 @@ use super::Meta;
 use crate::info::ALWAYS;
 use crate::env::{Const, Kind, LazyExpr, NestedRecursors, RecRule};
 use crate::expr::Expr;
-use crate::modules::Exported;
+use crate::modules::{Exported, ModuleSet};
 use crate::name::Name;
 
 impl crate::info::SeesEntry for Meta {
@@ -327,6 +327,118 @@ impl Meta {
         }
         self.environment_generation += 1;
     }
+    /// Result of validating a stand-in module's adoption of an already-installed constant from its import closure.
+    ///
+    /// Separates duplicate realization identity (`Def`/`Opaque`/`Thm`), stock `subsumesInfo` (`(Axiom, Thm)` and
+    /// `isPropCheap`-guarded `(Axiom, Axiom)`), and private/public view safety so an unchecked incoming proof/body is
+    /// never serialized or installed and a private body is never exposed through a weaker export.
+    pub(crate) fn check_stand_in_adoption(
+        &self,
+        m: u32,
+        loaded: &ModuleSet,
+        visible: &ModuleSet,
+        c: &Const,
+        export: Exported,
+        replay: bool,
+    ) -> Result<Option<StandInAdoption>, String> {
+        let Some(i) = self.loaded_copy_in(m, loaded, visible, c.name) else {
+            return Ok(None);
+        };
+        let modules = self.modules.as_ref().expect("check_stand_in_adoption requires modules");
+        let name = self.st.names.display(c.name);
+        let owner = modules.of_const(i);
+        if owner == m {
+            return Err(format!("stand-in declares duplicate constant '{name}'"));
+        }
+        let k = self.env.at(&self.st, i);
+        let mut seen = rustc_hash::FxHashSet::default();
+        if c.name != k.name || c.lparams != k.lparams || !alpha_eq(&self.st, c.ty, k.ty, &mut seen) {
+            return Err(format!("stand-in adoption mismatch for '{name}': signature differs from imported declaration"));
+        }
+        let is_module = modules.is_module(m);
+        let seen_in_m = modules.seen_as(visible, i, || matches!(k.kind, Kind::Axiom));
+        let effective = match (&c.kind, &k.kind) {
+            (
+                Kind::Def { value: a, hints: h, all: x, partial: p },
+                Kind::Def { value: b, hints: g, all: y, partial: q },
+            ) => {
+                if c.unsafe_ != k.unsafe_ || h != g || x != y || p != q || !alpha_eq(&self.st, *a, *b, &mut seen) {
+                    return Err(format!("stand-in adoption mismatch for '{name}': definition differs from imported declaration"));
+                }
+                export
+            }
+            (Kind::Opaque { value: a, all: x }, Kind::Opaque { value: b, all: y }) => {
+                if c.unsafe_ != k.unsafe_ || x != y || !alpha_eq(&self.st, *a, *b, &mut seen) {
+                    return Err(format!("stand-in adoption mismatch for '{name}': opaque definition differs from imported declaration"));
+                }
+                export
+            }
+            (Kind::Thm { value: a, all: x }, Kind::Thm { value: b, all: y }) => {
+                if c.unsafe_ != k.unsafe_ || x != y {
+                    return Err(format!("stand-in adoption mismatch for '{name}': theorem block or safety differs from imported declaration"));
+                }
+                let needs_same_proof = replay || (is_module && export == Exported::AsIs && seen_in_m != Some(false));
+                if needs_same_proof {
+                    let c_val = self.env.thm_value(&self.st, a);
+                    let k_val = self.env.thm_value(&self.st, b);
+                    if !alpha_eq(&self.st, c_val, k_val, &mut seen) {
+                        return Err(format!(
+                            "stand-in adoption mismatch for '{name}': cannot {} unverified theorem proof",
+                            if replay { "replay" } else { "expose" }
+                        ));
+                    }
+                }
+                export
+            }
+            // Stock `subsumesInfo` (`Lean/Environment.lean:2639`): directional — installed `Thm` subsumes incoming
+            // `Axiom` (`k.all == [c.name] && !c.unsafe_`), never the reverse. Clamp export to at most `Exported::Axiom`
+            // so a weaker `Axiom` export can never expose `k`'s theorem body in a `module` file.
+            (Kind::Axiom, Kind::Thm { .. }) => {
+                if c.unsafe_ || k.unsafe_ || k.all() != [c.name] {
+                    return Err(format!("stand-in adoption mismatch for '{name}': imported theorem does not subsume axiom"));
+                }
+                let eff = match export {
+                    Exported::Absent => Exported::Absent,
+                    Exported::Axiom | Exported::AsIs => Exported::Axiom,
+                };
+                if replay && is_module && eff != export {
+                    return Err(format!("stand-in adoption mismatch for '{name}': stale axiom export would expose theorem body"));
+                }
+                eff
+            }
+            // Stock `subsumesInfo` (`Lean/Environment.lean:2640-2647`): merge `(Axiom, Axiom)` only for `isPropCheap`
+            // types, never general non-Prop axiom pairs.
+            (Kind::Axiom, Kind::Axiom) => {
+                if c.unsafe_ != k.unsafe_ || !self.is_prop_cheap_in(m, loaded, visible, k.ty) {
+                    return Err(format!("stand-in adoption mismatch for '{name}': non-Prop or mismatched axiom pair cannot be merged"));
+                }
+                export
+            }
+            _ => {
+                return Err(format!("stand-in adoption mismatch for '{name}': incompatible declaration kinds"));
+            }
+        };
+        Ok(Some(StandInAdoption { index: i, installed: k.clone(), export: effective }))
+    }
+
+    /// Validate and adopt an already-installed constant from the current module's import closure for a stand-in
+    /// (`replay == false` at conversion, `replay == true` at artifact restore). Returns `Ok(None)` when no loaded
+    /// import declares `c.name`, `Ok(Some(adoption))` when adopted cleanly, or `Err(reason)` with zero mutation.
+    pub(crate) fn adopt_stand_in_const(&mut self, c: &Const, export: Exported, replay: bool) -> Result<Option<StandInAdoption>, String> {
+        let Some(modules) = self.modules.as_ref() else { return Ok(None) };
+        let m = modules.current.expect("adopt_stand_in_const outside a module");
+        let loaded = self.loaded.clone().unwrap_or_else(|| modules.loaded(m));
+        let visible = self.visible.clone().unwrap_or_else(|| modules.visible(m));
+        let Some(adoption) = self.check_stand_in_adoption(m, &loaded, &visible, c, export, replay)? else {
+            return Ok(None);
+        };
+        let modules = self.modules.as_mut().expect("modules");
+        modules.adopt(m, adoption.index, &adoption.installed, adoption.export);
+        self.env.point(adoption.index);
+        self.environment_generation += 1;
+        Ok(Some(adoption))
+    }
+
     /// Take up `c`, a constant the current module realizes, as the environment's constant of its name when a module
     /// its environment has added an identical one (Lean merges such realizations on import), exported as `export`:
     /// whether it did. Identical as Lean's `subsumesInfo` has it: the same universe parameters and kind, types
@@ -511,6 +623,36 @@ impl Meta {
         self.synth.clear_scope_caches();
         self.synth.change_view(self.info.red.version());
     }
+    /// The constant named `n` loaded in module `m`'s import closure `loaded` (preferring one visible whole in
+    /// `visible`, then visible as axiom, then any loaded copy, breaking multi-copy ties by `m`'s import rank).
+    pub(crate) fn loaded_copy_in(&self, m: u32, loaded: &ModuleSet, visible: &ModuleSet, n: Name) -> Option<usize> {
+        let modules = self.modules.as_ref()?;
+        let i = self.env.index_of(n)?;
+        if let Some(copies) = self.env.copies(n) {
+            let loaded_copies: Vec<usize> = copies.iter().map(|&j| j as usize)
+                .filter(|&j| loaded.contains(modules.of_const(j)))
+                .collect();
+            if loaded_copies.len() <= 1 {
+                return loaded_copies.into_iter().next();
+            }
+            let rank = modules.import_rank(m);
+            let ranked = |j: usize| rank.get(modules.of_const(j) as usize).map_or(0, |&r| r.wrapping_add(1));
+            let score = |j: usize| {
+                let vis_tier = match modules.seen_as(visible, j, || false) {
+                    Some(false) => 2u8,
+                    Some(true) => 1u8,
+                    None => 0u8,
+                };
+                (vis_tier, ranked(j))
+            };
+            loaded_copies.into_iter().max_by_key(|&j| score(j))
+        } else if loaded.contains(modules.of_const(i)) {
+            Some(i)
+        } else {
+            None
+        }
+    }
+
     /// The constant named `n` the current module's environment has, of a module in its whole import closure or the
     /// module itself (Lean's import loads them all, its realizations found there): the one it resolves `n` to when
     /// that one, else the one latest in its import order.
@@ -724,13 +866,25 @@ impl Meta {
     /// Lean's `isPropCheap`: whether `ty` is `∀ ..., p xs...` where `p`'s type is `∀ args..., Prop` with as many `args`
     /// as `xs`.
     fn is_prop_cheap(&self, ty: Expr) -> bool {
+        if let (Some(ms), Some(loaded), Some(visible)) = (&self.modules, &self.loaded, &self.visible)
+            && let Some(m) = ms.current
+        {
+            return self.is_prop_cheap_in(m, loaded, visible, ty);
+        }
+        self.is_prop_cheap_with(ty, |n| self.env.get(&self.st, n))
+    }
+
+    fn is_prop_cheap_in(&self, m: u32, loaded: &ModuleSet, visible: &ModuleSet, ty: Expr) -> bool {
+        self.is_prop_cheap_with(ty, |n| self.loaded_copy_in(m, loaded, visible, n).map(|i| self.env.at(&self.st, i)))
+    }
+
+    fn is_prop_cheap_with<'a>(&'a self, mut ty: Expr, lookup: impl Fn(Name) -> Option<&'a Const>) -> bool {
         use crate::expr::E;
-        let mut ty = ty;
         while let E::Pi(_, _, _, body) = self.st.get(ty) { ty = body; }
         let mut args = 0;
         while let E::App(f, _) = self.st.get(ty) { ty = f; args += 1; }
         let E::Const(n, _) = self.st.get(ty) else { return false };
-        let Some(decl) = self.env.get(&self.st, n) else { return false };
+        let Some(decl) = lookup(n) else { return false };
         let mut p = decl.ty;
         for _ in 0..args {
             let E::Pi(_, _, _, body) = self.st.get(p) else { return false };
@@ -738,6 +892,14 @@ impl Meta {
         }
         matches!(self.st.get(p), E::Sort(l) if self.st.lv.is_zero(l))
     }
+}
+
+/// Validated stand-in adoption of an already-installed constant from the module's import closure.
+#[derive(Clone, Debug)]
+pub(crate) struct StandInAdoption {
+    pub index: usize,
+    pub installed: Const,
+    pub export: Exported,
 }
 
 /// Whether `a` and `b` are equal up to binder names and binder infos.
@@ -794,5 +956,181 @@ mod tests {
         ];
         let err = m.declare_inductive(&block, NestedRecursors::Elaborator).unwrap_err();
         assert!(err.contains("constant has already been declared 'Duplicate'"));
+    }
+
+    #[test]
+    fn stand_in_adoption_matching_mismatched_and_view_rules() {
+        use crate::env::Block;
+        use crate::modules::Modules;
+
+        let mut meta = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let one_lv = meta.st.lv.of_nat(1);
+        let type0 = meta.st.sort(one_lv);
+        let prop = meta.st.prop();
+
+        let base_m = meta.st.names.of("Base");
+        let origin_m = meta.st.names.of("Origin");
+        let mid_m = meta.st.names.of("Middle");
+        let priv_stand_in_m = meta.st.names.of("PrivStandIn");
+        let direct_stand_in_m = meta.st.names.of("DirectStandIn");
+        let public_user_m = meta.st.names.of("PublicUser");
+
+        let mut modules = Modules::empty();
+        let base_id = modules.add_module(base_m, &[], true);
+        let origin_id = modules.add_module(origin_m, &[(base_id, true, false, false)], true);
+        let mid_id = modules.add_module(mid_m, &[(base_id, true, false, false), (origin_id, false, false, false)], true);
+        modules.add_module(priv_stand_in_m, &[(base_id, true, false, false), (mid_id, true, false, false)], true);
+        let direct_id = modules.add_module(direct_stand_in_m, &[(base_id, true, false, false), (origin_id, true, false, false)], true);
+        modules.add_module(public_user_m, &[(base_id, true, false, false), (direct_id, true, false, false)], true);
+        meta.modules = Some(modules);
+
+        let my_prop_n = meta.st.names.of("Base.MyProp");
+        let my_nat_n = meta.st.names.of("Base.MyNat");
+        let zero_n = meta.st.names.of("Base.zero");
+        let one_n = meta.st.names.of("Base.one");
+        let pf1_n = meta.st.names.of("Base.pf1");
+        let pf2_n = meta.st.names.of("Base.pf2");
+        let my_prop = meta.st.cnst(my_prop_n, &[]);
+        let my_nat = meta.st.cnst(my_nat_n, &[]);
+        let zero = meta.st.cnst(zero_n, &[]);
+        let one = meta.st.cnst(one_n, &[]);
+        let pf1 = meta.st.cnst(pf1_n, &[]);
+        let pf2 = meta.st.cnst(pf2_n, &[]);
+
+        meta.enter_module(base_m);
+        for (name, ty) in [
+            (my_prop_n, prop),
+            (my_nat_n, type0),
+            (zero_n, my_nat),
+            (one_n, my_nat),
+            (pf1_n, my_prop),
+            (pf2_n, my_prop),
+        ] {
+            meta.add_const(Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+        }
+
+        let dup_def_n = meta.st.names.of("Origin.dup_def");
+        let priv_def_n = meta.st.names.of("Origin.priv_def");
+        let ax_def_n = meta.st.names.of("Origin.ax_def");
+        let dup_opaque_n = meta.st.names.of("Origin.dup_opaque");
+        let dup_thm_n = meta.st.names.of("Origin.dup_thm");
+        let priv_thm_n = meta.st.names.of("Origin.priv_thm");
+        let prop_ax_n = meta.st.names.of("Origin.prop_ax");
+        let nat_ax_n = meta.st.names.of("Origin.nat_ax");
+        let ind_n = meta.st.names.of("Origin.Ind");
+
+        let mk_def = |name, value| Const {
+            name,
+            lparams: vec![],
+            ty: my_nat,
+            kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false },
+            unsafe_: false,
+        };
+        let mk_opaque = |name, value| Const {
+            name,
+            lparams: vec![],
+            ty: my_nat,
+            kind: Kind::Opaque { value, all: Block::Alone },
+            unsafe_: false,
+        };
+        let mk_thm = |name, value: Expr| Const {
+            name,
+            lparams: vec![],
+            ty: my_prop,
+            kind: Kind::Thm { value: value.into(), all: Block::Alone },
+            unsafe_: false,
+        };
+
+        meta.enter_module(origin_m);
+        meta.add_const(mk_def(dup_def_n, zero), Exported::AsIs);
+        meta.add_const(mk_def(priv_def_n, zero), Exported::Absent);
+        meta.add_const(mk_def(ax_def_n, zero), Exported::Axiom);
+        meta.add_const(mk_opaque(dup_opaque_n, zero), Exported::AsIs);
+        meta.add_const(mk_thm(dup_thm_n, pf1), Exported::Axiom);
+        meta.add_const(mk_thm(priv_thm_n, pf1), Exported::Absent);
+        meta.add_const(Const { name: prop_ax_n, lparams: vec![], ty: my_prop, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+        meta.add_const(Const { name: nat_ax_n, lparams: vec![], ty: my_nat, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+        meta.add_const(Const {
+            name: ind_n,
+            lparams: vec![],
+            ty: type0,
+            kind: Kind::Induct { nparams: 0, nindices: 0, all: vec![ind_n], ctors: vec![], is_rec: false, reflexive: false, nnested: 0 },
+            unsafe_: false,
+        }, Exported::AsIs);
+
+        // 1. Legitimate duplicate Def/Opaque realization behind a private import (`PrivStandIn`).
+        meta.enter_module(priv_stand_in_m);
+        assert!(!meta.sees_name(dup_def_n));
+        let adopted_def = meta.adopt_stand_in_const(&mk_def(dup_def_n, zero), Exported::AsIs, false).unwrap().unwrap();
+        assert!(matches!(adopted_def.installed.kind, Kind::Def { value, .. } if value == zero));
+        assert_eq!(adopted_def.export, Exported::AsIs);
+        let adopted_op = meta.adopt_stand_in_const(&mk_opaque(dup_opaque_n, zero), Exported::AsIs, false).unwrap().unwrap();
+        assert!(matches!(adopted_op.installed.kind, Kind::Opaque { value, .. } if value == zero));
+
+        // 2. Direct stand-in tests for matching/mismatched adoption & private/public view rules.
+        meta.enter_module(direct_stand_in_m);
+
+        // 2a. Matching `(Thm, Thm)` with different incoming proof `pf2` MUST return installed `k` (`pf1`),
+        // NEVER serialize unchecked `pf2`, and replay MUST reject unchecked `pf2` while accepting `pf1`.
+        let thm_pf2 = mk_thm(dup_thm_n, pf2);
+        let thm_pf1 = mk_thm(dup_thm_n, pf1);
+        let adopted_thm = meta.adopt_stand_in_const(&thm_pf2, Exported::Axiom, false).unwrap().unwrap();
+        match &adopted_thm.installed.kind {
+            Kind::Thm { value, .. } => assert_eq!(value.expect_ready(), pf1, "must serialize installed proof pf1, not unchecked pf2"),
+            other => panic!("expected Thm, got {other:?}"),
+        }
+        assert!(meta.adopt_stand_in_const(&thm_pf2, Exported::Axiom, true).is_err(), "replay must reject unchecked proof pf2");
+        assert!(meta.adopt_stand_in_const(&thm_pf1, Exported::Axiom, true).unwrap().is_some());
+
+        // 2b. Attempting to expose hidden `priv_thm` as `Exported::AsIs` with unchecked different proof `pf2` MUST fail.
+        assert!(meta.adopt_stand_in_const(&mk_thm(priv_thm_n, pf2), Exported::AsIs, false).is_err());
+
+        // 2c. Directional `(Axiom, Thm)` subsumption clamps `Exported::AsIs` to `Exported::Axiom`,
+        // preventing public exposure of `priv_thm`'s body through a weaker `Axiom` export!
+        let ax_for_priv_thm = Const { name: priv_thm_n, lparams: vec![], ty: my_prop, kind: Kind::Axiom, unsafe_: false };
+        let adopted_ax_thm = meta.adopt_stand_in_const(&ax_for_priv_thm, Exported::AsIs, false).unwrap().unwrap();
+        assert_eq!(adopted_ax_thm.export, Exported::Axiom, "weaker Axiom export must clamp to Exported::Axiom");
+        assert!(matches!(adopted_ax_thm.installed.kind, Kind::Thm { .. }));
+        // Stale replay with `Exported::AsIs` on `(Axiom, Thm)` MUST be rejected.
+        assert!(meta.adopt_stand_in_const(&ax_for_priv_thm, Exported::AsIs, true).is_err());
+
+        // 2d. Reverse directional `(Thm, Axiom)` MUST be rejected (`Axiom` does not subsume `Thm`).
+        assert!(meta.adopt_stand_in_const(&mk_thm(prop_ax_n, pf1), Exported::Axiom, false).is_err());
+
+        // 2e. `(Axiom, Axiom)`: `isPropCheap` (`MyProp`) succeeds; general non-Prop (`MyNat`) MUST fail!
+        let prop_ax = Const { name: prop_ax_n, lparams: vec![], ty: my_prop, kind: Kind::Axiom, unsafe_: false };
+        let nat_ax = Const { name: nat_ax_n, lparams: vec![], ty: my_nat, kind: Kind::Axiom, unsafe_: false };
+        assert!(meta.adopt_stand_in_const(&prop_ax, Exported::AsIs, false).unwrap().is_some());
+        assert!(meta.adopt_stand_in_const(&nat_ax, Exported::AsIs, false).is_err(), "non-Prop axiom pair must be rejected");
+
+        // 2f. Private body exposure attempts `(Axiom, Def)` / `(Axiom, Opaque)` MUST be rejected!
+        let ax_over_ax_def = Const { name: ax_def_n, lparams: vec![], ty: my_nat, kind: Kind::Axiom, unsafe_: false };
+        let ax_over_priv_def = Const { name: priv_def_n, lparams: vec![], ty: my_nat, kind: Kind::Axiom, unsafe_: false };
+        assert!(meta.adopt_stand_in_const(&ax_over_ax_def, Exported::AsIs, false).is_err());
+        assert!(meta.adopt_stand_in_const(&ax_over_priv_def, Exported::AsIs, false).is_err());
+
+        // 2g. Mismatched Def body, Induct collision, and self-duplicate MUST all be rejected!
+        assert!(meta.adopt_stand_in_const(&mk_def(dup_def_n, one), Exported::AsIs, false).is_err());
+        let dup_ind = Const {
+            name: ind_n,
+            lparams: vec![],
+            ty: type0,
+            kind: Kind::Induct { nparams: 0, nindices: 0, all: vec![ind_n], ctors: vec![], is_rec: false, reflexive: false, nnested: 0 },
+            unsafe_: false,
+        };
+        assert!(meta.adopt_stand_in_const(&dup_ind, Exported::AsIs, false).is_err());
+        let own_n = meta.st.names.of("DirectStandIn.own");
+        meta.add_const(mk_def(own_n, zero), Exported::AsIs);
+        assert!(meta.adopt_stand_in_const(&mk_def(own_n, zero), Exported::AsIs, false).is_err(), "self-adoption must be rejected");
+
+        // 3. Downstream `PublicUser` view check:
+        // - `priv_thm` (adopted via clamped `(Axiom, Thm)`) is seen ONLY as `Kind::Axiom`, NOT `Kind::Thm`!
+        // - `priv_def` remains completely hidden (`None`) and `ax_def` remains `Kind::Axiom`!
+        meta.enter_module(public_user_m);
+        let seen_priv_thm = meta.find(priv_thm_n).expect("PublicUser sees adopted priv_thm as Axiom");
+        assert!(matches!(seen_priv_thm.kind, Kind::Axiom), "PublicUser must not see private theorem body, got {:?}", seen_priv_thm.kind);
+        assert!(meta.find(priv_def_n).is_none(), "PublicUser must not see rejected private def");
+        let seen_ax_def = meta.find(ax_def_n).expect("PublicUser sees ax_def as Axiom");
+        assert!(matches!(seen_ax_def.kind, Kind::Axiom), "PublicUser must not see private def body, got {:?}", seen_ax_def.kind);
     }
 }
