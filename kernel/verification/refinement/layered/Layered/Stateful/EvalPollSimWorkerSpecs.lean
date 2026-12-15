@@ -2390,6 +2390,46 @@ worker_member Engine.type_level (en, ty) ih legal ready run =>
   exact ⟨fun t ht h => post.2.1 t ht h,
     fun ctx ht hk h => post.2.2.1 ctx ht hk h, fun k h => post.2.2.2 k h⟩
 
+worker_member Engine.lam_domain (en, v) ih legal ready run =>
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨slot, _, run⟩ := bind_lift_ok run
+  obtain ⟨s, decoded, run⟩ := bind_lift_ok run
+  cases s with
+  | inr out =>
+    cases hval : slot.val with
+    | LamType d _ _ =>
+      rw [hval] at decoded
+      have outEq : (core.result.Result.Ok d, en) = out :=
+        Sum.inr.inj (Result.ok_injective decoded)
+      subst out
+      quiet_worker run
+    | _ =>
+      rw [hval] at decoded
+      simp at decoded
+  | inl pair =>
+    by_cases cached : (slot.whnf_or_domain != nbe.NONE) = true
+    · replace run := (evalWith_dite_pos cached).symm.trans run
+      quiet_worker run
+    replace run := (evalWith_dite_neg cached).symm.trans run
+    obtain ⟨⟨r, next⟩, _, call, run⟩ := bind_call_ok run
+    have post := (ih _ _ _ _ _ call).2 legal ⟨ready.1, trivial, trivial⟩
+    have ret := (MBody.evalWith_lift_ok run).1
+    cases r
+    case Err =>
+      cases Result.ok_injective ret
+      exact ⟨fun t ht h => post.2.1 t ht h, fun ctx ht hk h => post.2.2.1 ctx ht hk h,
+        fun k h => post.2.2.2 k h⟩
+    obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    obtain ⟨⟨_, _⟩, update, ret⟩ := bind_eq_ok ret
+    cases Result.ok_injective ret
+    refine ⟨?_, ?_, fun k h => post.2.2.2 k h⟩
+    · intro t ht h
+      have kept := (post.2.1 t ht h).2
+      exact ⟨trivial, kept.1, ⟨vecTermsIn_index_mut_update update kept.2.1 rfl, kept.2.1.2⟩, kept.2.2⟩
+    intro ctx ht hk h
+    obtain ⟨ht', env, packed, extra, ⟨levels, slots⟩, fail⟩ := (post.2.2.1 ctx ht hk h).2
+    exact ⟨trivial, ht', env, packed, extra, ⟨levels, SlotNamesIn.update slots update rfl⟩, fail⟩
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -2402,6 +2442,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.type_level.index
   · subst i
     exact Worker.Engine.type_level own t e c hst x
+  by_cases member : i = Engine.lam_domain.index
+  · subst i
+    exact Worker.Engine.lam_domain own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
