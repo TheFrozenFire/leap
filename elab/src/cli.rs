@@ -2241,6 +2241,7 @@ fn build_standalone_file(
         skip_stock_olean: false,
         cli_defines: Vec::new(),
         raw_lean: false,
+        by_src_owner: false,
     };
     apply_lean_invocation(&mut module, mode, defines);
     let plan = Plan {
@@ -2316,9 +2317,9 @@ fn find_cached_exe_target<'a>(plan: &'a Plan, name: &str) -> Option<&'a crate::b
     })
 }
 
-/// Restrict `plan.modules` to the transitive import closure of `target_name`, also keeping all
+/// Restrict `plan` to a single module (`target_name`) and its transitive import closure, also keeping all
 /// external dependency modules when `keep_external_deps` is true (preserving the workspace's shared
-/// dependency set).
+/// dependency set). Drops unrelated custom targets, executables, native libraries, and stale `native_files`.
 fn restrict_plan_to_module(plan: &mut Plan, target_name: &str, keep_external_deps: bool) {
     let by_name: rustc_hash::FxHashMap<&str, usize> = plan
         .modules
@@ -2348,6 +2349,18 @@ fn restrict_plan_to_module(plan: &mut Plan, target_name: &str, keep_external_dep
     }
     let mut keep_iter = keep.into_iter();
     plan.modules.retain(|_| keep_iter.next().unwrap_or(false));
+    let kept_names: rustc_hash::FxHashSet<&str> = plan.modules.iter().map(|m| m.name.as_str()).collect();
+    for n in &mut plan.natives {
+        n.modules.retain(|m| kept_names.contains(m.as_str()));
+    }
+    plan.natives.retain(|n| !n.modules.is_empty());
+    plan.custom_targets.clear();
+    plan.native_files = None;
+    plan.targets = vec![crate::build::plan::Target {
+        target: target_name.to_owned(),
+        modules: vec![target_name.to_owned()],
+        exe: None,
+    }];
 }
 
 fn run_leap_lean(
@@ -2383,24 +2396,45 @@ fn run_leap_lean(
         let mut announced_resolving = false;
         let mut cached_default_plan: Option<Plan> = None;
         if file_in_ws.starts_with(&ws_abs) || file_canon.starts_with(&ws_abs) {
-            // Only hit a cached plan on an exact lexical match; never fall back to canonical
-            // matching here, or a non-default library file symlinked to a default library's target would be hijacked.
+            // Resolve by the workspace-rebased lexical path so `LakeOptions` resolves default/non-default libraries,
+            // nontrivial `srcDir`, and individual symlinked `.lean` files to their own lexical module.
+            let file_spec = file_in_ws.display().to_string();
+            // 1. Exact `[file_spec]` cached plan (already resolved via `Workspace.findModuleBySrc?` with zero custom targets).
+            if let Some(mut plan) = ws.try_cached_plan(std::slice::from_ref(&file_spec), cfg) {
+                let modules = plan_modules(&plan);
+                let stripped_weak = if mode == LeanInvocationMode::LakeSetup {
+                    modules.iter().fold(false, |acc, m| plan.strip_target_weak_lean_args(m) || acc)
+                } else {
+                    false
+                };
+                for m in &mut plan.modules {
+                    if modules.iter().any(|name| name == &m.name) {
+                        apply_lean_invocation(m, mode, defines);
+                    }
+                }
+                log_progress(cfg, "Using cached workspace plan.");
+                return if ws.build(&plan, &modules, cfg, update_set && !stripped_weak) { 1 } else { 0 };
+            }
+            // 2. Cached default (`&[]`) or cross-target plan: ONLY match when `m.file == file_in_ws` (exact lexical
+            //    path, never canonical) AND `m.by_src_owner` (so an executable or shadowed library sharing the same
+            //    file with different options never hijacks `Workspace.findModuleBySrc?`). `restrict_plan_to_module`
+            //    strips unrelated custom targets, executables, and native libraries before building.
             let mut matched_plan: Option<Plan> = None;
             if let Some(plan) = ws.try_cached_plan(&[], cfg) {
-                if plan.modules.iter().any(|m| m.file == file_in_ws) {
+                if plan.modules.iter().any(|m| m.file == file_in_ws && m.by_src_owner) {
                     matched_plan = Some(plan);
                 } else {
                     cached_default_plan = Some(plan);
                 }
             }
             if matched_plan.is_none() {
-                matched_plan = ws.try_cached_plan_for_file(&file_in_ws, cfg, &[&[]]);
+                matched_plan = ws.try_cached_plan_for_file(&file_in_ws, cfg, &[&[], std::slice::from_ref(&file_spec)]);
             }
             if let Some(mut plan) = matched_plan
                 && let Some((target_name, target_is_root)) = plan
                     .modules
                     .iter()
-                    .find(|m| m.file == file_in_ws)
+                    .find(|m| m.file == file_in_ws && m.by_src_owner)
                     .map(|m| (m.name.clone(), m.package == plan.root))
             {
                 let stripped_weak = if mode == LeanInvocationMode::LakeSetup {
@@ -2416,9 +2450,6 @@ fn run_leap_lean(
                 log_progress(cfg, "Using cached workspace plan.");
                 return if ws.build(&plan, std::slice::from_ref(&target_name), cfg, update_set && !stripped_weak) { 1 } else { 0 };
             }
-            // Resolve by the workspace-rebased lexical path so `LakeOptions` resolves default/non-default libraries,
-            // nontrivial `srcDir`, and individual symlinked `.lean` files to their own lexical module.
-            let file_spec = file_in_ws.display().to_string();
             match ws.try_plan_inner(std::slice::from_ref(&file_spec), cfg, &mut announced_resolving) {
                 Ok(mut plan) => {
                     let modules = plan_modules(&plan);
@@ -2505,6 +2536,7 @@ fn run_leap_lean(
             skip_stock_olean: false,
             cli_defines: Vec::new(),
             raw_lean: false,
+            by_src_owner: false,
         };
         apply_lean_invocation(&mut synth_mod, mode, defines);
         plan.modules.push(synth_mod);
@@ -7792,6 +7824,7 @@ package dep
             skip_stock_olean: false,
             cli_defines: Vec::new(),
             raw_lean: false,
+            by_src_owner: false,
         };
         let mut plan = super::Plan {
             root: Some("foo".into()),
@@ -7879,6 +7912,7 @@ package dep
             skip_stock_olean: false,
             cli_defines: Vec::new(),
             raw_lean: false,
+            by_src_owner: false,
         };
         super::write_kept_dependencies(&path, &[&dep]);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "Dep.Basic\n");
@@ -7950,6 +7984,7 @@ package dep
             skip_stock_olean: false,
             cli_defines: Vec::new(),
             raw_lean: false,
+            by_src_owner: false,
         };
         let mk_entry = |name: &str, id: u8, path_dependent: bool| (
             name.to_string(),
@@ -8072,6 +8107,7 @@ package dep
             skip_stock_olean: false,
             cli_defines: Vec::new(),
             raw_lean: false,
+            by_src_owner: false,
         };
         let lake_settings = r#"[{"name":"weak.maxHeartbeats","value":20000,"frontend":true}]"#;
         let dep_base = mk_mod("Dep.Base", "dep", &[], lake_settings);
@@ -8177,6 +8213,7 @@ package dep
             skip_stock_olean: false,
             cli_defines: Vec::new(),
             raw_lean: false,
+            by_src_owner: false,
         };
         let target_mod = crate::build::plan::Module {
             name: "Pkg.Target".into(),
@@ -8199,6 +8236,7 @@ package dep
             skip_stock_olean: false,
             cli_defines: Vec::new(),
             raw_lean: false,
+            by_src_owner: false,
         };
         let all = [&dep_mod, &target_mod];
 
@@ -8242,6 +8280,7 @@ package dep
             skip_stock_olean: false,
             cli_defines: Vec::new(),
             raw_lean: false,
+            by_src_owner: false,
         };
         let strict_settings = r#"[{"name":"maxHeartbeats","value":20000,"frontend":true},{"name":"warningAsError","value":true,"frontend":true}]"#;
 
@@ -8374,6 +8413,7 @@ package dep
             skip_stock_olean: false,
             cli_defines: Vec::new(),
             raw_lean: false,
+            by_src_owner: false,
         };
         let plan = super::Plan {
             root: Some("app".into()),
@@ -8495,5 +8535,93 @@ package dep
             ),
             Some("App.UsesB".to_owned())
         );
+    }
+
+    #[test]
+    fn restrict_plan_to_module_drops_custom_targets_unrelated_natives_and_exes() {
+        let mk_mod = |name: &str, pkg: &str, imports: &[&str]| crate::build::plan::Module {
+            name: name.into(),
+            file: std::path::PathBuf::from(format!("{name}.lean")),
+            package: Some(pkg.into()),
+            module: false,
+            imports: imports
+                .iter()
+                .map(|m| crate::build::plan::Import {
+                    module: (*m).into(),
+                    import_all: false,
+                    is_exported: true,
+                    is_meta: false,
+                })
+                .collect(),
+            settings: serde_json::value::RawValue::from_string("[]".into()).unwrap(),
+            precompile: false,
+            warnings: Vec::new(),
+            olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
+            cli_defines: Vec::new(),
+            raw_lean: false,
+            by_src_owner: true,
+        };
+        let mut plan = super::Plan {
+            root: Some("app".into()),
+            targets: vec![
+                crate::build::plan::Target {
+                    target: "myexe".into(),
+                    modules: vec!["A".into()],
+                    exe: Some(crate::build::plan::Exe { root: "A".into(), file: "/tmp/myexe".into() }),
+                },
+                crate::build::plan::Target {
+                    target: "auditModules".into(),
+                    modules: Vec::new(),
+                    exe: None,
+                },
+            ],
+            modules: vec![
+                mk_mod("UsedNat", "app", &[]),
+                mk_mod("A", "app", &["UsedNat"]),
+                mk_mod("UnusedNat", "app", &[]),
+                mk_mod("B", "app", &["UnusedNat"]),
+            ],
+            env: Vec::new(),
+            natives: vec![
+                crate::build::plan::Natives {
+                    package: "app".into(),
+                    library: "UsedNatLib".into(),
+                    modules: vec!["UsedNat".into(), "UnusedNat".into()],
+                },
+                crate::build::plan::Natives {
+                    package: "app".into(),
+                    library: "UnusedNatLib".into(),
+                    modules: vec!["UnusedNat".into()],
+                },
+            ],
+            leap_only: false,
+            olean_only: false,
+            custom_targets: vec![crate::build::plan::CustomTarget {
+                package: "app".into(),
+                target: "auditModules".into(),
+            }],
+            native_files: Some(Vec::new()),
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
+            more_global_server_args: Vec::new(),
+            root_server_options: None,
+        };
+
+        super::restrict_plan_to_module(&mut plan, "A", true);
+        let mods: Vec<&str> = plan.modules.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(mods, vec!["UsedNat", "A"]);
+        assert!(plan.custom_targets.is_empty(), "unrelated custom targets must be cleared");
+        assert!(plan.native_files.is_none(), "stale embedded native_files must be cleared");
+        assert_eq!(plan.targets.len(), 1);
+        assert_eq!(plan.targets[0].target, "A");
+        assert_eq!(plan.targets[0].modules, vec!["A"]);
+        assert!(plan.targets[0].exe.is_none());
+        assert_eq!(plan.natives.len(), 1, "unrelated native library must be dropped");
+        assert_eq!(plan.natives[0].library, "UsedNatLib");
+        assert_eq!(plan.natives[0].modules, vec!["UsedNat"]);
     }
 }

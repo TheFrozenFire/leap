@@ -380,7 +380,7 @@ pub fn lookup_for_file(
             }
             let Ok(plan_bytes) = std::fs::read(entry.join("plan.json")) else { continue };
             let Ok(p) = serde_json::from_slice::<Plan>(&plan_bytes) else { continue };
-            if p.root.is_none() || !p.modules.iter().any(|m| m.file == file) {
+            if p.root.is_none() || !p.modules.iter().any(|m| m.file == file && m.by_src_owner) {
                 continue;
             }
             let Ok(observed_bytes) = std::fs::read(entry.join("observed.json")) else { continue };
@@ -960,8 +960,8 @@ mod tests {
         std::fs::write(&real_file, "def a := 1\n").unwrap();
         std::os::unix::fs::symlink(&real_file, &sym_file).unwrap();
 
-        let p = plan(d);
-        let plan_bytes = serde_json::to_vec(&p).unwrap();
+        let mut p = plan(d);
+        let plan_bytes_non_owner = serde_json::to_vec(&p).unwrap();
         let sources: Vec<PathBuf> = p.modules.iter().map(|m| m.file.clone()).collect();
         let mut o = Observed::default();
         o.read.insert(real_file.clone());
@@ -969,9 +969,15 @@ mod tests {
         let k = key(d, d, d, d, &[String::from("A")]);
         let ctx = context_key(d, d, d, d);
         let entry = plans_dir.join(&k);
+        // Module without `by_src_owner` (e.g. executable sharing file with library) must NOT hit `lookup_for_file`.
+        assert!(store_bytes_in_context(&entry, Some(&ctx), &plan_bytes_non_owner, &sources, &o, &[]));
+        assert!(lookup_for_file(&plans_dir, &ctx, &real_file, &[], &[]).is_none());
+
+        p.modules[0].by_src_owner = true;
+        let plan_bytes = serde_json::to_vec(&p).unwrap();
         assert!(store_bytes_in_context(&entry, Some(&ctx), &plan_bytes, &sources, &o, &[]));
 
-        // Exact lexical path + matching context hits.
+        // Exact lexical path + matching context + `by_src_owner` hits.
         assert!(lookup_for_file(&plans_dir, &ctx, &real_file, &[], &[]).is_some());
         // Symlinked path must NOT hijack the real path's plan entry.
         assert!(lookup_for_file(&plans_dir, &ctx, &sym_file, &[], &[]).is_none());
