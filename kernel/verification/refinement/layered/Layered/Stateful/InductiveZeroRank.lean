@@ -1,6 +1,7 @@
 import Layered.Stateful.Declare
 import Layered.Stateful.PackedTermFrames
 import Layered.Stateful.PackedRewind
+import Layered.Stateful.PackedNestedFrames
 
 /-!
 # Milestone 3 Row N4: `check_zero_rank` and `check_zero_rank_inner` helper split (`inductive.rs`, `fd7185ea7f`)
@@ -34,40 +35,6 @@ open Leap.Refinement.Fixpoint
 open Layered.Terms Layered.Check Layered.Session Layered.Sim
 
 namespace Layered.Stateful
-
-/-! ### Shared handle/name well-formedness bundles for `inductive.{Ind,Ctor,Nested}` -/
-
-/-- Expression and level handles of an `inductive.Ind` lie in range of `t`. -/
-def IndHandlesIn (t : term.Terms) (ind : inductive.Ind) : Prop :=
-  DeclHandlesIn t ind.d
-
-/-- Name handles of an `inductive.Ind` (including `ctors` and `all`) lie below `nLen`. -/
-def IndNamesIn (nLen : Nat) (ind : inductive.Ind) : Prop :=
-  DeclNamesIn nLen ind.d ∧
-  (∀ c ∈ ind.ctors.val, c.val < nLen) ∧
-  (∀ a ∈ ind.all.val, a.val < nLen)
-
-/-- Expression and level handles of an `inductive.Ctor` lie in range of `t`. -/
-def CtorHandlesIn (t : term.Terms) (c : inductive.Ctor) : Prop :=
-  DeclHandlesIn t c.d
-
-/-- Name handles of an `inductive.Ctor` (including `induct`) lie below `nLen`. -/
-def CtorNamesIn (nLen : Nat) (c : inductive.Ctor) : Prop :=
-  DeclNamesIn nLen c.d ∧ c.induct.val < nLen
-
-/-- Name-blind term/level well-formedness of an `inductive.Nested` state against `t`.
-Holds for both ordinary nested discovery (`local_names = none`) and zero-rank template runs
-(`local_names = some _`) where synthetic auxiliary names sit outside `env.names`. -/
-structure NestedTermsWF (nst : inductive.Nested) (t : term.Terms) : Prop where
-  locals : LocalsIn nst.locals t.scope
-  params : ∀ p ∈ nst.params.val, p.val < termLen t.scope
-  levels : ∀ l ∈ nst.levels.val, l.val < arenaLen t.u.levels
-  inds : ∀ ind ∈ nst.inds.val, IndHandlesIn t ind
-  ctors : ∀ c ∈ nst.ctors.val, CtorHandlesIn t c
-  mapping : ∀ p ∈ nst.mapping.val, p.2.val < termLen t.scope
-  groups : ∀ g ∈ nst.groups.val, g.val ≤ nst.mapping.val.length
-  replaced : ∀ p ∈ nst.replaced.contents.entries,
-    p.1.val < termLen t.scope ∧ p.2.val < termLen t.scope
 
 /-- Full well-formedness of a non-template `inductive.Nested` state against `s`. -/
 structure NestedWF (nst : inductive.Nested) (s : parse.Input) : Prop where
@@ -632,6 +599,15 @@ theorem nested_new_template_terms_frame {s s' : parse.Input} {checks checks' : n
       tmpl.skip_containers = skip := by
   sorry
 
+private theorem termsMeta_of_backings {t t' : term.Terms}
+    (kept : Layered.Stateful.TermsBackingKept t t') (bases : Layered.Session.TermsFlatBasesKept t t') :
+    TermsMetaKept t t' := by
+  obtain ⟨packed, extra, args, masks, nats, strs, bounds, levels, levelMap⟩ := bases
+  obtain ⟨pL, eL, aL, wL, nL, sL, fL, _, _, _, _, _, _, _, heads, prev, hints, base, vL, _, mL, _, hintKeep⟩ :=
+    kept
+  exact ⟨packed, extra, args, masks, nats, strs, bounds, levels, levelMap, hints, base,
+    pL, eL, aL, wL, nL, sL, fL, heads, prev, vL, mL, hintKeep⟩
+
 /-- `Nested.bind` physical frame (name-blind half, `checker_bind_terms_phys_frame`): requires
 `NestedTermsWF nst s.t`, mutates only `s.t`, and preserves `TermsPhysOK`, `TermsPrefix`, and
 `TermsMetaKept` without global `TermNamesIn`. -/
@@ -642,16 +618,9 @@ theorem nested_bind_terms_frame {nst : inductive.Nested} {s s' : parse.Input}
     s' = { s with t := s'.t } ∧
     TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ TermsMetaKept s.t s'.t ∧
     e'.val < termLen s'.t.scope := by
-  sorry
-
-private theorem termsMeta_of_backings {t t' : term.Terms}
-    (kept : Layered.Stateful.TermsBackingKept t t') (bases : Layered.Session.TermsFlatBasesKept t t') :
-    TermsMetaKept t t' := by
-  obtain ⟨packed, extra, args, masks, nats, strs, bounds, levels, levelMap⟩ := bases
-  obtain ⟨pL, eL, aL, wL, nL, sL, fL, _, _, _, _, _, _, _, heads, prev, hints, base, vL, _, mL, _, hintKeep⟩ :=
-    kept
-  exact ⟨packed, extra, args, masks, nats, strs, bounds, levels, levelMap, hints, base,
-    pL, eL, aL, wL, nL, sL, fL, heads, prev, vL, mL, hintKeep⟩
+  obtain ⟨shape, terms, pre, kept, bases, _, _, bounded⟩ :=
+    nested_bind_storage_frame ht hnst he hcall
+  exact ⟨shape, terms, pre, termsMeta_of_backings kept bases, bounded⟩
 
 private theorem terms_subst_name_blind {t t' : term.Terms} {body arg out : U32}
     (ht : TermsPhysOK t) (bodyIn : body.val < termLen t.scope) (argIn : arg.val < termLen t.scope)
