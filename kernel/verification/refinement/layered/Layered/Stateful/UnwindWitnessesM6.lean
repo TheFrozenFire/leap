@@ -828,11 +828,12 @@ private theorem c1Log_props (inp : parse.Input) (path : String)
   have hAllLane := c1Log_allLane inp path secs hsecs tc pid stagedPath err
   have hsplit := c1Log_split inp path secs hsecs tc pid stagedPath err
   have hDisj : DisjointLivePublicM6 log := by
-    refine ⟨?_, ?_⟩
+    refine ⟨?_, ?_, ?_⟩
     · intro pre l hp c' args' hobs
       rcases hsplit pre l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨habi, _⟩
       · cases hobs
-        exact ⟨fun _ _ h => by simp [OpenPublicM6] at h, fun _ h => by simp [OpenPublicM6] at h⟩
+        exact ⟨fun _ _ h => by simp [OpenPublicM6] at h,
+          fun _ h => by simp [OpenPublicM6] at h, trivial⟩
       · cases hobs
       · rw [Label.isABI, hobs] at habi; cases habi
     · intro pre l hp id hobs
@@ -840,6 +841,11 @@ private theorem c1Log_props (inp : parse.Input) (path : String)
       · cases hobs
       · cases hobs
       · exact absurd hobs (hnd (.input id))
+    · intro pre l hp pid' hobs
+      rcases hsplit pre l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨_, hnd⟩
+      · cases hobs
+      · cases hobs
+      · exact absurd hobs (hnd (.pool pid'))
   have hBrack : PublicWellBracketedM6 log := by
     refine ⟨?_, ?_, ?_⟩
     · intro pre l hp c' args' ret out hobs
@@ -1226,12 +1232,12 @@ private theorem c2Log_props
   have hOpenPre2 : OpenPublicM6 pre2 = ([] : List _) := by
     simp [pre2, c2Pre2, c2Call1Seg, c2UnwindSeg, OpenPublicM6, openPublicStepM6]
   have hDisj : DisjointLivePublicM6 log := by
-    refine ⟨?_, ?_⟩
+    refine ⟨?_, ?_, ?_⟩
     · intro pre l hp c' args' hobs
       rcases hsplit pre l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨habi, _⟩
-      · cases hobs; exact ⟨fun _ _ h => by simp [OpenPublicM6] at h, fun _ h => by simp [OpenPublicM6] at h⟩
+      · cases hobs; exact ⟨fun _ _ h => by simp [OpenPublicM6] at h, fun _ h => by simp [OpenPublicM6] at h, trivial⟩
       · cases hobs
-      · cases hobs; exact ⟨fun _ _ h => by rw [hOpenPre2] at h; simp at h, fun _ h => by rw [hOpenPre2] at h; simp at h⟩
+      · cases hobs; exact ⟨fun _ _ h => by rw [hOpenPre2] at h; simp at h, fun _ h => by rw [hOpenPre2] at h; simp at h, trivial⟩
       · cases hobs
       · rw [Label.isABI, hobs] at habi; cases habi
     · intro pre l hp id hobs
@@ -1241,6 +1247,13 @@ private theorem c2Log_props
       · cases hobs
       · cases hobs
       · exact absurd hobs (hnd (.input id))
+    · intro pre l hp pid' hobs
+      rcases hsplit pre l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨_, hnd⟩
+      · cases hobs
+      · cases hobs
+      · cases hobs
+      · cases hobs
+      · exact absurd hobs (hnd (.pool pid'))
   have hBrack : PublicWellBracketedM6 log := by
     refine ⟨?_, ?_, ?_⟩
     · intro pre l hp c' args' ret out hobs
@@ -1273,7 +1286,7 @@ private theorem c2Log_props
       · cases hobs
       · rw [Label.isABI, hobs] at habi; cases habi
   have hNoReuse : NoReuseAfterUnwindM6 log := by
-    intro pre l post heq c' args' hobs h hu l' hl' c'' args'' hobs'
+    intro pre l post heq c' args' hobs h hu l' hl'
     have hp : pre ++ ([l] : List _) <+: log := ⟨post, by simpa [List.append_assoc] using heq.symm⟩
     rcases hsplit pre l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨habi, _⟩
     · cases hobs
@@ -1285,22 +1298,25 @@ private theorem c2Log_props
           simp [log, c2Log, c2Pre2, c2Call1Seg, c2UnwindSeg, c2Call2Seg, wbErrSiteSeg]
         exact (List.cons.inj (List.append_cancel_left h1)).2
       rw [hpost] at hl'
+      simp only [retiredOnUnwindM6, receiverAccessM6, poolAccessM6, List.append_nil,
+        List.mem_singleton] at hu
+      subst hu
+      refine ⟨fun c'' args'' hobs' => ?_, fun _ hEq => by cases hEq⟩
       simp only [c2Call2Seg, wbErrSiteSeg, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hl'
       rcases hl' with (rfl | (rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl)) | rfl <;> cases hobs'
-      simp [retiredOnUnwindM6, receiverAccessM6] at hu ⊢
-      subst hu; intro hm; cases hm
+      simp [usesHandleM6, receiverAccessM6, poolAccessM6]
     · cases hobs
     · cases hobs
     · rw [Label.isABI, hobs] at habi; cases habi
   have hBanReuse : ¬ NoReuseAfterUnwindM6 (log ++ ([wbEnterLabel 0 inp0 path secs hsecs tc 14] : List _)) := by
     intro hno
-    have hforbid := hno (log.take 17) (wbLeaveUnwoundLabel 0 inp0 path secs hsecs tc 0)
+    have hforbid := (hno (log.take 17) (wbLeaveUnwoundLabel 0 inp0 path secs hsecs tc 0)
       (c2Call2Seg inp1 path secs hsecs tc pid stagedPath err ++ ([wbEnterLabel 0 inp0 path secs hsecs tc 14] : List _))
       (by simp [log, c2Log, c2Pre2, c2Call1Seg, c2UnwindSeg, c2Call2Seg, wbErrSiteSeg])
       (.writeBootstrap 0 path secs tc) ⟨⟨inp0, ⟨hsecs⟩⟩⟩ rfl (.input 0)
-      (by simp [retiredOnUnwindM6, receiverAccessM6])
-      (wbEnterLabel 0 inp0 path secs hsecs tc 14) (by simp) (.writeBootstrap 0 path secs tc) ⟨⟨inp0, ⟨hsecs⟩⟩⟩ rfl
-    exact hforbid (by simp [retiredOnUnwindM6, receiverAccessM6])
+      (by simp [retiredOnUnwindM6, receiverAccessM6, poolAccessM6])
+      (wbEnterLabel 0 inp0 path secs hsecs tc 14) (by simp)).1 (.writeBootstrap 0 path secs tc) ⟨⟨inp0, ⟨hsecs⟩⟩⟩ rfl
+    exact hforbid (by simp [usesHandleM6, receiverAccessM6, poolAccessM6])
   exact ⟨hDisj, hBrack, hNoReuse,
     by simp [log, c2Log, c2Pre2, c2Call1Seg, c2UnwindSeg, c2Call2Seg, wbErrSiteSeg, OpenPublicM6, openPublicStepM6],
     hBanReuse⟩
