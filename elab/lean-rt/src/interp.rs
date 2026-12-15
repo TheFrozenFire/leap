@@ -1018,6 +1018,10 @@ impl<H: Host> Rt<H> {
         self.file_name_ptr = addr;
         self.file_name_observed = false;
         FILE_NAME_CAPI.with(|c| c.set((addr, false)));
+        if let Some(n) = &self.native {
+            n.ctx.file_name_ptr.set(addr as u64);
+            n.ctx.file_name_observed.set(0);
+        }
     }
 
     /// Stop tracking the current module's `fileName` and return whether its value was inspected.
@@ -1026,12 +1030,18 @@ impl<H: Host> Rt<H> {
         self.file_name_ptr = 0;
         self.file_name_observed = false;
         FILE_NAME_CAPI.with(|c| c.set((0, false)));
+        if let Some(n) = &self.native {
+            n.ctx.file_name_ptr.set(0);
+            n.ctx.file_name_observed.set(0);
+        }
         observed
     }
 
     /// Whether the current module's `fileName` string has been inspected so far.
     pub fn file_name_observed(&self) -> bool {
-        self.file_name_observed || FILE_NAME_CAPI.with(|c| c.get().1)
+        self.file_name_observed
+            || FILE_NAME_CAPI.with(|c| c.get().1)
+            || self.native.as_ref().is_some_and(|n| n.ctx.file_name_observed.get() != 0)
     }
 
     /// Override the current module's `fileName` observation flag (used around `include_str` of a static relative literal).
@@ -1039,11 +1049,14 @@ impl<H: Host> Rt<H> {
         self.file_name_observed = observed;
         let ptr = self.file_name_ptr;
         FILE_NAME_CAPI.with(|c| c.set((ptr, observed)));
+        if let Some(n) = &self.native {
+            n.ctx.file_name_observed.set(observed as u64);
+        }
     }
 
-    /// Note that a string primitive inspected the string object at `addr`.
+    /// Note that a string operation inspected the string object at `addr`.
     #[inline(always)]
-    pub(crate) fn observe_str(&mut self, addr: usize) {
+    pub fn observe_str(&mut self, addr: usize) {
         if addr != 0 && addr == self.file_name_ptr {
             self.file_name_observed = true;
         }
@@ -2593,6 +2606,21 @@ impl<H: Host> Rt<H> {
     /// # Safety
     /// Words in `a` must hold valid live Lean object values (owned or borrowed as required by `bi`).
     unsafe fn eval_bi2(&mut self, bi: Bi, a: [u64; 2]) -> R<Option<u64>> {
+        if self.file_name_ptr != 0 {
+            match bi {
+                Bi::StrEq | Bi::JsonString => {
+                    self.observe_str(a[0] as usize);
+                    self.observe_str(a[1] as usize);
+                }
+                Bi::StrAtEnd | Bi::StrGet { .. } | Bi::StrNext { .. } | Bi::BytesSize { string: true } => {
+                    self.observe_str(a[0] as usize);
+                }
+                Bi::NameStr => {
+                    self.observe_str(a[1] as usize);
+                }
+                _ => {}
+            }
+        }
         // SAFETY: caller guarantees `a` holds valid live Lean values matching `bi`'s ABI.
         unsafe {
             Ok(match bi {
@@ -2994,6 +3022,11 @@ impl<H: Host> Rt<H> {
                         let mut v = [0u64; INLINE_ARGS];
                         for (d, &y) in v.iter_mut().zip(sl!(a, n)) {
                             *d = fval!(y);
+                        }
+                        if self.file_name_ptr != 0
+                            && matches!(bi, Bi::StrGet { .. } | Bi::StrNext { .. } | Bi::ByteGet { string: true, .. })
+                        {
+                            self.observe_str(v[0] as usize);
                         }
                         if let Some(r) = eval_bi_obj(bi, &v) {
                             wr!(x, r);

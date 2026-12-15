@@ -926,8 +926,11 @@ fn build_with(
                         let _ = std::fs::write(top_out.join(format!("{m}.messages")), &messages);
                     }
                 }
-                if let (Some(cache), Some(module), Some(key)) = (&cache, &module_key, &key) {
-                    let path_dependent = embeds_source_path(&cx.artifacts.dir, &cx.artifacts.hash(k), &messages, &layout.files[k]);
+                if let (Some(cache), Some(module), Some(key)) = (&cache, &module_key, &key)
+                    && let Some(path_dependent) = classify_path_dependence(
+                        Some(false), &cx.artifacts.dir, &cx.artifacts.hash(k), &messages, &layout.files[k],
+                    )
+                {
                     cache.record(module, key, &cx.artifacts.hash(k), &messages, &[], &layout.files[k], &cx.artifacts.dir, path_dependent);
                 }
                 Status::Built { compared: None }
@@ -946,7 +949,7 @@ fn build_with(
                 if cache.is_some() { crate::elab::lean_meta::record_file_reads(&mut cx.e); }
                 let s = module(&mut cx, &layout.files[k], m, k, layout.stock[k], start, settings.as_deref().map(|raw| raw.get()), &mut stages);
                 let reads = if cache.is_some() { crate::elab::lean_meta::take_file_reads(&mut cx.e) } else { Vec::new() };
-                let file_name_observed = if cache.is_some() { crate::elab::lean_meta::take_file_name_observed(&mut cx.e) } else { false };
+                let file_name_observed = if cache.is_some() { crate::elab::lean_meta::take_file_name_observed(&mut cx.e) } else { None };
                 cx.e.leave_local_simp_scope(0);
                 // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
                 let msgs = cx.e.take_module_messages();
@@ -957,9 +960,11 @@ fn build_with(
                         let _ = std::fs::write(top_out.join(format!("{m}.messages")), &messages);
                     }
                 }
-                if let (Some(cache), Some(module), Some(key), Status::Built { .. }) = (&cache, &module_key, &key, &s) {
-                    let path_dependent = file_name_observed
-                        || embeds_source_path(&cx.artifacts.dir, &cx.artifacts.hash(k), &messages, &layout.files[k]);
+                if let (Some(cache), Some(module), Some(key), Status::Built { .. }) = (&cache, &module_key, &key, &s)
+                    && let Some(path_dependent) = classify_path_dependence(
+                        file_name_observed, &cx.artifacts.dir, &cx.artifacts.hash(k), &messages, &layout.files[k],
+                    )
+                {
                     cache.record(module, key, &cx.artifacts.hash(k), &messages, &reads, &layout.files[k], &cx.artifacts.dir, path_dependent);
                 }
                 // `--run-main`: the elaborated module's `main`, before a stand-in replaces the module.
@@ -1826,9 +1831,26 @@ pub(super) fn cache_key(layout: &Layout, module: &crate::artifact::Hash, set_has
     Some(super::user_cache::UserCache::key(module, &imports))
 }
 
+/// Classify whether a built module is path-dependent for `UserCache` publication.
+/// Fails closed (returns `None`, declining to cache) if `observed` is unknown or the artifact cannot be opened for
+/// scanning, so an unverified module is never published as portable.
+fn classify_path_dependence(
+    observed: Option<bool>,
+    store: &Path,
+    hash: &crate::artifact::Hash,
+    messages: &str,
+    file: &Path,
+) -> Option<bool> {
+    let observed = observed?;
+    if observed {
+        return Some(true);
+    }
+    embeds_source_path(store, hash, messages, file).ok()
+}
+
 /// Whether `messages` or the artifact `hash` in `store` embeds the module's source path (`file` or its canonical path),
-/// catching direct pointer/byte escapes (e.g. persistent lint logs, precompiled native code, or converted stock `.olean`s).
-fn embeds_source_path(store: &Path, hash: &crate::artifact::Hash, messages: &str, file: &Path) -> bool {
+/// catching direct pointer/byte escapes (e.g. persistent lint logs or converted stock `.olean`s).
+fn embeds_source_path(store: &Path, hash: &crate::artifact::Hash, messages: &str, file: &Path) -> Result<bool, String> {
     let canon = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
     let canon_str = canon.to_string_lossy();
     let raw_str = file.to_string_lossy();
@@ -1840,10 +1862,10 @@ fn embeds_source_path(store: &Path, hash: &crate::artifact::Hash, messages: &str
         needles.push(raw_str.as_bytes());
     }
     if needles.iter().any(|n| messages.as_bytes().windows(n.len()).any(|w| w == *n)) {
-        return true;
+        return Ok(true);
     }
-    crate::artifact::Artifact::open(store, hash)
-        .is_ok_and(|a| needles.iter().any(|n| a.contains_bytes(n)))
+    let artifact = crate::artifact::Artifact::open(store, hash)?;
+    Ok(needles.iter().any(|n| artifact.contains_bytes(n)))
 }
 
 pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
@@ -3601,5 +3623,38 @@ mod tests {
         assert!(reads_no_argument("() → tobj"));
         assert!(!reads_no_argument("(@& tobj) → tobj"));
         assert!(!reads_no_argument("(void, u8) → obj"));
+    }
+
+    /// Unknown `fileName` observation or an unreadable artifact fails closed (`None`), never classifying as portable.
+    #[test]
+    fn classify_path_dependence_fails_closed() {
+        use crate::artifact::{Header, Origin, Section};
+        let root = std::env::temp_dir().join(format!("leap-driver-pathdep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = root.join("store");
+        std::fs::create_dir_all(&store).unwrap();
+        let src = root.join("Mod.lean");
+        std::fs::write(&src, "def x := 1\n").unwrap();
+        let canon = src.canonicalize().unwrap();
+
+        let missing_hash = [0xAA; 32];
+        assert_eq!(classify_path_dependence(None, &store, &missing_hash, "", &src), None);
+        assert_eq!(classify_path_dependence(Some(false), &store, &missing_hash, "", &src), None);
+        assert_eq!(classify_path_dependence(Some(true), &store, &missing_hash, "", &src), Some(true));
+
+        let hdr = Header { module: "Mod".into(), origin: Origin::Built, base: [1; 32], direct: Vec::new() };
+        let pure_hash = crate::artifact::store(&store, &hdr, &[], &[(Section::Constants, b"pure body")]).unwrap();
+        assert_eq!(classify_path_dependence(None, &store, &pure_hash, "", &src), None);
+        assert_eq!(classify_path_dependence(Some(false), &store, &pure_hash, "", &src), Some(false));
+        assert_eq!(
+            classify_path_dependence(Some(false), &store, &pure_hash, &format!("1:0: info: {}\n", canon.display()), &src),
+            Some(true),
+        );
+
+        let embedded = format!("prefix {} suffix", canon.display());
+        let embed_hash = crate::artifact::store(&store, &hdr, &[], &[(Section::Constants, embedded.as_bytes())]).unwrap();
+        assert_eq!(classify_path_dependence(Some(false), &store, &embed_hash, "", &src), Some(true));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

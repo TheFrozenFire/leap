@@ -3323,9 +3323,10 @@ impl Workspace {
         let entries = cached_entries(&cache, &load_set(&self.base), &dependencies, &plan.settings(), true)
             .unwrap_or_else(|| fail("the user's cache lacks a dependency module: build the workspace (`leap build`) first"));
         let root = crate::elab::lean_meta::cache_dir();
-        let mut files = Vec::with_capacity(2 * entries.len());
-        for (_, key, entry) in &entries {
-            if entry.path_dependent { continue; }
+        let kept = portable_pack_indices(&dependencies, &entries);
+        let mut files = Vec::with_capacity(2 * kept.len());
+        for &i in &kept {
+            let (_, key, entry) = &entries[i];
             files.push(PathBuf::from("index").join(crate::artifact::hex(key)));
             let artifact = crate::artifact::path(cache.store(), &entry.artifact);
             files.push(artifact.strip_prefix(&root).expect("the store in the user's cache").to_path_buf());
@@ -3336,7 +3337,15 @@ impl Workspace {
         };
         let archive = crate::build::dependency_cache::pack(&key, &root, &files, out, threads).unwrap_or_else(|e| fail(&e));
         let bytes = std::fs::metadata(&archive).map_or(0, |m| m.len());
-        println!("packed {} ({} modules, {} MB): {}", dependencies_label(&dependencies), dependencies.len(), bytes / 1_000_000, archive.display());
+        let omitted = entries.len() - kept.len();
+        if omitted == 0 {
+            println!("packed {} ({} modules, {} MB): {}", dependencies_label(&dependencies), kept.len(), bytes / 1_000_000, archive.display());
+        } else {
+            println!(
+                "packed {} ({} modules, {} path-dependent omitted, {} MB): {}",
+                dependencies_label(&dependencies), kept.len(), omitted, bytes / 1_000_000, archive.display(),
+            );
+        }
         0
     }
 
@@ -3861,6 +3870,26 @@ fn cached_artifacts(cache: &crate::build::user_cache::UserCache, base: &crate::b
     leap_only: bool) -> Option<Vec<(String, crate::build::user_cache::Entry)>>
 {
     Some(cached_entries(cache, base, modules, settings, leap_only)?.into_iter().map(|(m, _, entry)| (m, entry)).collect())
+}
+
+/// Indices of portable dependency entries to include in a release dependency archive: omits any module that is itself
+/// `path_dependent` or transitively imports an omitted dependency module (whose artifact hash and elaborated content
+/// depend on the packer's checkout path). Assumes `dependencies` and `entries` are aligned in topological import order.
+fn portable_pack_indices(
+    dependencies: &[&crate::build::plan::Module],
+    entries: &[(String, crate::artifact::Hash, crate::build::user_cache::Entry)],
+) -> Vec<usize> {
+    let mut omitted = rustc_hash::FxHashSet::default();
+    let mut kept = Vec::with_capacity(entries.len());
+    for (i, (dep, (name, _, entry))) in dependencies.iter().zip(entries).enumerate() {
+        debug_assert_eq!(dep.name, *name);
+        if entry.path_dependent || dep.imports.iter().any(|imp| omitted.contains(imp.module.as_str())) {
+            omitted.insert(dep.name.as_str());
+            continue;
+        }
+        kept.push(i);
+    }
+    kept
 }
 
 /// [`cached_artifacts`], with each module's key in the user's cache.
@@ -5955,5 +5984,49 @@ mod tests {
         assert!(loaded.modules.is_empty());
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn portable_pack_indices_omits_path_dependent_and_transitive_importers() {
+        let mk_mod = |name: &str, imports: &[&str]| crate::build::plan::Module {
+            name: name.into(),
+            file: PathBuf::from(format!("/tmp/{name}.lean")),
+            package: Some("dep".into()),
+            module: false,
+            imports: imports.iter().map(|m| crate::build::plan::Import {
+                module: (*m).into(),
+                is_exported: true,
+                import_all: false,
+                is_meta: false,
+            }).collect(),
+            settings: serde_json::value::RawValue::from_string("[]".into()).unwrap(),
+            precompile: false,
+            warnings: Vec::new(),
+            olean: None,
+        };
+        let mk_entry = |name: &str, id: u8, path_dependent: bool| (
+            name.to_string(),
+            [id; 32],
+            crate::build::user_cache::Entry {
+                artifact: [id; 32],
+                messages: String::new(),
+                reads: Vec::new(),
+                path_dependent,
+            },
+        );
+        let m_pure = mk_mod("Dep.Pure", &[]);
+        let m_embed = mk_mod("Dep.Embed", &["Dep.Pure"]);
+        let m_down1 = mk_mod("Dep.Down1", &["Dep.Embed"]);
+        let m_down2 = mk_mod("Dep.Down2", &["Dep.Down1", "Dep.Pure"]);
+        let m_sibling = mk_mod("Dep.Sibling", &["Dep.Pure"]);
+        let deps = [&m_pure, &m_embed, &m_down1, &m_down2, &m_sibling];
+        let entries = vec![
+            mk_entry("Dep.Pure", 1, false),
+            mk_entry("Dep.Embed", 2, true),
+            mk_entry("Dep.Down1", 3, false),
+            mk_entry("Dep.Down2", 4, false),
+            mk_entry("Dep.Sibling", 5, false),
+        ];
+        assert_eq!(super::portable_pack_indices(&deps, &entries), vec![0, 4]);
     }
 }

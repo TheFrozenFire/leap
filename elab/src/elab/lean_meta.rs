@@ -3587,10 +3587,11 @@ pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Vec<std::path::PathBuf> {
 }
 
 /// Whether Lean code inspected the current module's source `fileName` string during elaboration, clearing the tracker.
-pub fn take_file_name_observed<C: Core>(e: &mut Elab<C>) -> bool {
-    let Some(mut meta) = Meta::enter(e) else { return false };
+/// Returns `None` if the meta runtime is unavailable so callers fail closed rather than assuming portability.
+pub fn take_file_name_observed<C: Core>(e: &mut Elab<C>) -> Option<bool> {
+    let mut meta = Meta::enter(e)?;
     meta.rt.host.file_name_obj = None;
-    meta.rt.clear_file_name()
+    Some(meta.rt.clear_file_name())
 }
 
 /// Compacted regions exported for a module: its hot `.olean` parts (`Section::Entries`),
