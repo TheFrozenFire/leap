@@ -3014,6 +3014,55 @@ private theorem Worker.Engine.eval_leaf (own : Option InputId) (t : term.Terms) 
       fun k h => nbe.Engine.literal.key_kept k _ _ _ src h⟩
   all_goals exact (vis_not_ok (MBody.evalWith_lift_ok run).1).elim
 
+private theorem Worker.Engine.checked_head_type (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.checked_head_type.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.checked_head_type.index x)
+      (members Engine.checked_head_type.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.checked_head_type own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rcases x with ⟨en, head⟩
+  rw [show members Engine.checked_head_type.index = Engine.checked_head_type.member from
+    member_eq% Engine.checked_head_type.index] at run
+  unfold Engine.checked_head_type.member at run
+  cases head with
+  | Proj _ _ _ =>
+    obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+    have step := ih _ _ _ _ _ call
+    have post := step.2 legal ⟨ready.1, trivial⟩
+    cases r
+    case Err =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+      exact ⟨post.2.1, fun ctx ht hk h _ => post.2.2.1 ctx ht hk h, post.2.2.2⟩
+    obtain ⟨_, cut⟩ := step.1
+    have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 (allReplies_suffix (cut ▸ legal))
+      ⟨post.1.2, trivial, trivial, trivial, trivial, trivial⟩
+    exact ⟨fun t ht h => tail.2.1 t ht (post.2.1 t ht h).2,
+      fun ctx ht hk h hn => tail.2.2.1 ctx ht hk (post.2.2.1 ctx ht hk h).2 hn,
+      fun k h => tail.2.2.2 k (post.2.2.2 k h).2⟩
+  | Const _ _ _ =>
+    obtain ⟨⟨r, checked⟩, _, validate, run⟩ := bind_body_ok run
+    have src := Ext.check_constant_src (evalTransferWF_of_teuc hst ready.1) legal validate
+    have front : WorkerKept en checked :=
+      ⟨fun t ht h => (nbe.Engine.check_constant.phys_kept t _ _ _ _ src ht h).2,
+        fun ctx ht hk h => (nbe.Engine.check_constant.names_kept ctx _ _ _ _ src ht hk h).2,
+        (nbe.Engine.check_constant.key_kept _ _ _ _ _ src rfl).2⟩
+    cases r
+    case Err =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+      exact ⟨fun t ht h => ⟨trivial, front.1 t ht h⟩, fun ctx ht hk h _ => ⟨trivial, front.2.1 ctx ht hk h⟩,
+        fun k h => ⟨trivial, front.2.2.trans h⟩⟩
+    obtain ⟨_, cut⟩ := body_prefix _ _ validate
+    have fixed := (WF.nbe.Engine.check_constant.teuc_wf t ev c _ _ _ _ ready.1 src).2
+    have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 (allReplies_suffix (cut ▸ legal))
+      ⟨fixed, trivial⟩
+    exact ⟨fun t ht h => tail.2.1 t ht (front.1 t ht h),
+      fun ctx ht hk h hn => tail.2.2.1 ctx ht hk (front.2.1 ctx ht hk h) hn,
+      fun k h => tail.2.2.2 k (front.2.2.trans h)⟩
+  | _ =>
+    have post := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ⟨ready.1, trivial⟩
+    exact ⟨fun t ht h => post.2.1 t ht h, fun ctx ht hk h hn => post.2.2.1 ctx ht hk h hn,
+      fun k h => post.2.2.2 k h⟩
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -3059,6 +3108,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.eval_leaf.index
   · subst i
     exact Worker.Engine.eval_leaf own t e c hst x
+  by_cases member : i = Engine.checked_head_type.index
+  · subst i
+    exact Worker.Engine.checked_head_type own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
