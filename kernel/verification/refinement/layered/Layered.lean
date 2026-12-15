@@ -52,7 +52,6 @@ import Layered.Check.NativeMatches
 import Layered.Check.NativeVerdicts
 import Layered.Check.NdjsonBuilders
 import Layered.Check.NdjsonDeps
-import Layered.Check.NdjsonFootprint
 import Layered.Check.NdjsonInductive
 import Layered.Check.NdjsonRecords
 import Layered.Check.NdjsonTables
