@@ -3207,7 +3207,7 @@ impl Workspace {
 
         let cache = crate::build::user_cache::UserCache::open();
         let settings = plan.settings();
-        let hits = cached_prefix(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir, cfg.no_olean, true);
+        let hits = cached_prefix(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir, cfg.no_olean, true, Some(&plan.root));
         if hits.len() == unbuilt.len() {
             let hits: Vec<(String, crate::build::user_cache::Entry)> = hits.into_iter().map(|(m, _, entry)| (m, entry)).collect();
             cached_build(&cache, out, &hits);
@@ -3227,7 +3227,7 @@ impl Workspace {
         } else {
             let cached: rustc_hash::FxHashSet<&str> = hits.iter().map(|(m, _, _)| m.as_str()).collect();
             let (run_plan_guard, oleans) = self.plan_oleans(plan, native_files, &unbuilt, &cached, cfg);
-            if cfg.olean_only && oleans == 0 && !has_any_cached_artifact(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir) {
+            if cfg.olean_only && oleans == 0 && !has_any_cached_artifact(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir, Some(&plan.root)) {
                 std::fs::create_dir_all(out).expect("create the build directory");
                 std::fs::write(out.join("status.jsonl"), "").expect("write empty status");
                 for m in &unbuilt {
@@ -3242,21 +3242,77 @@ impl Workspace {
                 let noun = if n == 1 { "module" } else { "modules" };
                 log_progress(cfg, &format!("Building workspace ({n} {noun})..."));
             }
-            let mut build = Command::new(std::env::current_exe().expect("this executable"));
-            own_build(&mut build);
-            let targets: Vec<&str> = scheduled.iter().filter(|m| !present.contains(m.as_str())).map(String::as_str).collect();
-            build.arg("build").arg("--plan").arg(run_plan_guard.path()).arg(base).arg(out);
-            if targets.len() > 16 {
-                let targets_file = out.with_extension("targets");
-                std::fs::write(&targets_file, format!("{}\n", targets.join("\n")))
-                    .unwrap_or_else(|e| fail(&format!("{}: {e}", targets_file.display())));
-                build.arg("--targets-file").arg(&targets_file);
-            } else {
-                build.args(&targets);
-            }
-            if let Some(j) = cfg.jobs {
-                build.env("LEAP_BUILD_LANES", j.to_string());
-            }
+            let use_daemon = std::env::var_os("LEAP_PROFILE_BUILD").is_none()
+                && std::env::var_os("LEAP_PROFILE_META").is_none()
+                && std::env::var_os("LEAP_BUILD_CHECKPOINTS").is_none();
+            let targets: Vec<String> = scheduled.iter().filter(|m| !present.contains(m.as_str())).cloned().collect();
+            let log_path = out.with_extension("log");
+            let daemon_inputs = use_daemon.then(|| {
+                let run_plan = crate::build::plan::Plan::load(run_plan_guard.path());
+                let resolved = run_plan.resolve_natives_for_run(run_plan_guard.path());
+                #[derive(serde::Deserialize)]
+                struct Precompile { precompile: bool }
+                let mut precompiled: Vec<String> = settings.iter()
+                    .filter(|(m, row)| !resolved.unverified_modules.contains(m.as_str())
+                        && serde_json::from_str::<Precompile>(row.get()).expect("a resolved module's precompile flag").precompile)
+                    .map(|(m, _)| m.clone())
+                    .collect();
+                precompiled.sort();
+                let spec = crate::build::daemon::DaemonSpec {
+                    build_id: env!("LEAP_BUILD_ID").to_owned(),
+                    exe: std::env::current_exe().expect("this executable"),
+                    cache_dir: crate::elab::lean_meta::cache_dir(),
+                    base_dir: base.to_path_buf(),
+                    base_key: base_set.key(),
+                    toolchain: std::env::var("LEAP_TOOLCHAIN").ok(),
+                    native_mode: std::env::var("LEAP_NATIVE").ok(),
+                    src_search_path: std::env::var("LEAN_SRC_PATH").ok(),
+                    natives: resolved.files.into_iter().collect(),
+                    native_keys: resolved.fingerprints.into_iter().collect(),
+                    precompiled,
+                };
+                let mut forwarded_env = Vec::new();
+                for var in [
+                    "LEAP_VERBOSE",
+                    "LEAP_BUILD_LANES",
+                    "LEAP_SYNCHRONOUS_PASS",
+                    "LEAP_KERNEL_RESTAGE_BYTES",
+                    "LEAP_NO_REGION_PACK",
+                    "LEAN_SRC_PATH",
+                    "LEAP_TOOLCHAIN",
+                    "LEAP_NATIVE",
+                    "LEAP_BUILD_CACHE",
+                ] {
+                    forwarded_env.push((var.to_owned(), std::env::var(var).ok()));
+                }
+                let req = crate::build::daemon::BuildRequest {
+                    plan_path: run_plan_guard.path().to_path_buf(),
+                    out_dir: out.to_path_buf(),
+                    log_path: log_path.clone(),
+                    cwd: self.dir.clone(),
+                    targets: targets.clone(),
+                    jobs: cfg.jobs,
+                    env: forwarded_env,
+                };
+                (spec, req)
+            });
+            let mut build = (!use_daemon).then(|| {
+                let mut build = Command::new(std::env::current_exe().expect("this executable"));
+                own_build(&mut build);
+                build.arg("build").arg("--plan").arg(run_plan_guard.path()).arg(base).arg(out);
+                if targets.len() > 16 {
+                    let targets_file = out.with_extension("targets");
+                    std::fs::write(&targets_file, format!("{}\n", targets.join("\n")))
+                        .unwrap_or_else(|e| fail(&format!("{}: {e}", targets_file.display())));
+                    build.arg("--targets-file").arg(&targets_file);
+                } else {
+                    build.args(&targets);
+                }
+                if let Some(j) = cfg.jobs {
+                    build.env("LEAP_BUILD_LANES", j.to_string());
+                }
+                build
+            });
             // While the build runs, this process holds none of the sets it read to plan it.
             let unbuilt = unbuilt.len();
             let total = replayed_count + unbuilt;
@@ -3269,18 +3325,35 @@ impl Workspace {
             release_loaded_sets();
             crate::elab::return_freed_memory();
             self.join_pack_prewarm();
-            let own_failed = run_build_streaming(
-                build.current_dir(&self.dir).stdin(Stdio::null()),
-                out,
-                &out.with_extension("log"),
-                &self.dir,
-                plan,
-                replayed_count,
-                total,
-                cfg,
-                is_deps,
-                &scope,
-            );
+            let own_failed = if let Some((spec, req)) = daemon_inputs {
+                run_daemon_build_streaming(
+                    spec,
+                    &req,
+                    out,
+                    &log_path,
+                    &self.dir,
+                    plan,
+                    replayed_count,
+                    total,
+                    cfg,
+                    is_deps,
+                    &scope,
+                )
+            } else {
+                let mut build = build.take().expect("direct build command");
+                run_build_streaming(
+                    build.current_dir(&self.dir).stdin(Stdio::null()),
+                    out,
+                    &log_path,
+                    &self.dir,
+                    plan,
+                    replayed_count,
+                    total,
+                    cfg,
+                    is_deps,
+                    &scope,
+                )
+            };
             drop(run_plan_guard);
             // The modules the build took from the user's cache, which it lists only when verbose.
             let cached = std::fs::read_to_string(out.join("status.jsonl")).map_or(0, |text| text.lines().filter(|l| l.contains("\"cached\":true")).count());
@@ -4607,6 +4680,103 @@ fn report_build_rows(
     failed
 }
 
+/// Submit a build to the persistent warm `build-daemon` while streaming completed module rows live
+/// from `out/progress.jsonl` or `out/status.jsonl`.
+#[allow(clippy::too_many_arguments)]
+fn run_daemon_build_streaming(
+    spec: crate::build::daemon::DaemonSpec,
+    req: &crate::build::daemon::BuildRequest,
+    out: &Path,
+    log_path: &Path,
+    display_root: &Path,
+    plan: &Plan,
+    index_offset: usize,
+    total: usize,
+    cfg: BuildCfg,
+    is_deps: bool,
+    scope: &ReportScope<'_>,
+) -> Vec<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    check_received_signal();
+    let _ = std::fs::File::create(log_path).unwrap_or_else(|e| fail(&format!("{}: {e}", log_path.display())));
+    let mut sub = Some(
+        crate::build::daemon::submit(spec, req)
+            .unwrap_or_else(|e| fail_with_log(&format!("build daemon: {e}"), log_path)),
+    );
+
+    let files: rustc_hash::FxHashMap<&str, &Path> =
+        plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
+    let plan_warnings: rustc_hash::FxHashMap<&str, &[String]> = plan
+        .modules
+        .iter()
+        .filter(|m| !m.warnings.is_empty())
+        .map(|m| (m.name.as_str(), m.warnings.as_slice()))
+        .collect();
+    let progress_path = out.join("progress.jsonl");
+    let status_path = out.join("status.jsonl");
+    let mut progress_offset: u64 = 0;
+    let mut status_offset: u64 = 0;
+    let mut seen: usize = 0;
+    let mut seen_modules: rustc_hash::FxHashSet<String> = Default::default();
+    let mut failed: Vec<String> = Vec::new();
+    let started = std::time::Instant::now();
+    let mut startup_noted = false;
+
+    let drain_file = |path: &Path, offset: &mut u64, seen: &mut usize, seen_modules: &mut rustc_hash::FxHashSet<String>, failed: &mut Vec<String>| {
+        let Ok(mut f) = std::fs::File::open(path) else { return };
+        if f.seek(SeekFrom::Start(*offset)).is_err() { return; }
+        let mut buf = String::new();
+        if f.read_to_string(&mut buf).is_err() || buf.is_empty() { return; }
+        let Some(last_nl) = buf.rfind('\n') else { return };
+        let complete = &buf[..=last_nl];
+        *offset += complete.len() as u64;
+        for line in complete.lines() {
+            if line.trim().is_empty() { continue; }
+            if let Ok(row) = serde_json::from_str::<serde_json::Value>(line) {
+                let Some(module) = row["module"].as_str() else { continue };
+                if !seen_modules.insert(module.to_owned()) { continue; }
+                *seen += 1;
+                if let Some(m) = emit_status_row(display_root, &files, &plan_warnings, out, &row, index_offset + *seen, total, cfg, is_deps, scope) {
+                    failed.push(m);
+                }
+            }
+        }
+    };
+
+    let exit_code = loop {
+        if progress_path.is_file() {
+            drain_file(&progress_path, &mut progress_offset, &mut seen, &mut seen_modules, &mut failed);
+        } else {
+            drain_file(&status_path, &mut status_offset, &mut seen, &mut seen_modules, &mut failed);
+        }
+        if leap_sys::process::received_signal() != 0 {
+            drop(sub.take());
+            check_received_signal();
+        }
+        if seen == 0 && !startup_noted && started.elapsed() >= std::time::Duration::from_secs(2) {
+            startup_noted = true;
+            log_progress(cfg, "Loading toolchain and dependency snapshot...");
+        }
+        match sub.as_mut().expect("active daemon submission").poll_exit(20) {
+            Ok(Some(Ok(code))) => break code,
+            Ok(Some(Err(msg))) => fail_with_log(&format!("build daemon: {msg}"), log_path),
+            Ok(None) => {}
+            Err(msg) => fail_with_log(&format!("build daemon: {msg}"), log_path),
+        }
+    };
+    drop(sub.take());
+    check_received_signal();
+    if progress_path.is_file() {
+        drain_file(&progress_path, &mut progress_offset, &mut seen, &mut seen_modules, &mut failed);
+    }
+    drain_file(&status_path, &mut status_offset, &mut seen, &mut seen_modules, &mut failed);
+
+    if exit_code != 0 || !status_path.is_file() {
+        fail_with_log(&format!("the build ended with exit code {exit_code}"), log_path);
+    }
+    failed
+}
+
 /// Run a child `leap-elab build` process in a managed process group while streaming completed module
 /// rows live from `out/progress.jsonl` (multi-lane builds) or `out/status.jsonl` (single-lane builds).
 #[allow(clippy::too_many_arguments)]
@@ -4834,23 +5004,35 @@ fn cached_entries(cache: &crate::build::user_cache::UserCache, base: &crate::bui
     native_keys: &std::collections::HashMap<String, String>,
     workspace: &Path, leap_only: bool, check_stock_oleans: bool) -> Option<Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>>
 {
-    let entries = cached_prefix(cache, base, modules, settings, native_keys, workspace, leap_only, check_stock_oleans);
+    let entries = cached_prefix(cache, base, modules, settings, native_keys, workspace, leap_only, check_stock_oleans, None);
     (entries.len() == modules.len()).then_some(entries)
 }
 
 /// The user cache's entries of those of `modules` (an import order over the set `base`) it has with each import's
-/// artifact the set's or an entry's before it ([`cached_entries`] of each): a module whose import it lacks, it lacks.
+/// effective hash (public interface hash for root-package `module` files imported without `import all`, full artifact
+/// hash otherwise): a module whose import it lacks, it lacks.
 fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::build::deps::DependencySet,
     modules: &[&crate::build::plan::Module], settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
     native_keys: &std::collections::HashMap<String, String>,
-    workspace: &Path, leap_only: bool, check_stock_oleans: bool) -> Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>
+    workspace: &Path, leap_only: bool, check_stock_oleans: bool, root_pkg: Option<&Option<String>>) -> Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>
 {
     let key = base.toolchain_key();
-    let mut hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
+    let base_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
         base.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
+    let is_root_module: rustc_hash::FxHashMap<&str, bool> =
+        modules.iter().map(|m| (m.name.as_str(), m.module && root_pkg.is_some_and(|r| *r == m.package))).collect();
+    let mut artifact_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> = base_hashes.clone();
+    let mut public_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> = base_hashes;
     let mut entries = Vec::with_capacity(modules.len());
     for m in modules {
-        let Some(imports) = m.imports.iter().map(|i| hashes.get(i.module.as_str()).copied()).collect::<Option<Vec<_>>>() else { continue };
+        let Some(imports) = m.imports.iter().map(|i| {
+            let name = i.module.as_str();
+            if is_root_module.get(name).copied() == Some(true) && !i.import_all {
+                public_hashes.get(name).copied()
+            } else {
+                artifact_hashes.get(name).copied()
+            }
+        }).collect::<Option<Vec<_>>>() else { continue };
         let Ok(source) = std::fs::read(&m.file) else { continue };
         let module_key = crate::build::user_cache::UserCache::key(
             &crate::build::user_cache::UserCache::module_key_with_natives(
@@ -4870,7 +5052,16 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         {
             continue;
         }
-        hashes.insert(&m.name, entry.artifact);
+        // Only treat `entry` as an exact-manifest no-op hit if its recorded import closure matches the
+        // current artifact hashes (otherwise `Zygote` repacks or rechecks it cleanly).
+        let manifest_ok = crate::artifact::Artifact::map(&crate::artifact::path(cache.store(), &entry.artifact), &entry.artifact)
+            .and_then(|a| a.manifest())
+            .is_ok_and(|manifest| manifest.iter().all(|imp| artifact_hashes.get(imp.module.as_str()) == Some(&imp.hash)));
+        if !manifest_ok {
+            continue;
+        }
+        artifact_hashes.insert(&m.name, entry.artifact);
+        public_hashes.insert(&m.name, entry.public_hash);
         entries.push((m.name.clone(), module_key, entry));
     }
     entries
@@ -6259,13 +6450,25 @@ fn has_any_cached_artifact(
     settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
     native_keys: &std::collections::HashMap<String, String>,
     workspace: &Path,
+    root_pkg: Option<&Option<String>>,
 ) -> bool {
     let key = base.toolchain_key();
-    let mut hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
+    let base_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
         base.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
+    let is_root_module: rustc_hash::FxHashMap<&str, bool> =
+        modules.iter().map(|m| (m.name.as_str(), m.module && root_pkg.is_some_and(|r| *r == m.package))).collect();
+    let mut artifact_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> = base_hashes.clone();
+    let mut public_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> = base_hashes;
     for m in modules {
         let Ok(source) = std::fs::read(&m.file) else { continue };
-        let Some(imports) = m.imports.iter().map(|i| hashes.get(i.module.as_str()).copied()).collect::<Option<Vec<_>>>() else {
+        let Some(imports) = m.imports.iter().map(|i| {
+            let name = i.module.as_str();
+            if is_root_module.get(name).copied() == Some(true) && !i.import_all {
+                public_hashes.get(name).copied()
+            } else {
+                artifact_hashes.get(name).copied()
+            }
+        }).collect::<Option<Vec<_>>>() else {
             continue;
         };
         let module_key = crate::build::user_cache::UserCache::key(
@@ -6279,7 +6482,8 @@ fn has_any_cached_artifact(
             &imports,
         );
         if let Some(entry) = cache.lookup_in(&module_key, &m.file, workspace, false) {
-            hashes.insert(&m.name, entry.artifact);
+            artifact_hashes.insert(&m.name, entry.artifact);
+            public_hashes.insert(&m.name, entry.public_hash);
             return true;
         }
     }
@@ -6300,7 +6504,7 @@ fn ws_has_any_cached_import(
         let base_set = load_set(&ws.base);
         let deps: Vec<&crate::build::plan::Module> = plan.modules.iter().filter(|m| m.package != plan.root).collect();
         let cache = crate::build::user_cache::UserCache::open();
-        return has_any_cached_artifact(&cache, &base_set, &deps, &plan.settings(), native_keys, &ws.dir);
+        return has_any_cached_artifact(&cache, &base_set, &deps, &plan.settings(), native_keys, &ws.dir, None);
     };
     let base_set = load_set(&base_dir);
     let base_names: rustc_hash::FxHashSet<&str> = base_set.names().collect();
@@ -6313,7 +6517,7 @@ fn ws_has_any_cached_import(
         return true;
     }
     let cache = crate::build::user_cache::UserCache::open();
-    has_any_cached_artifact(&cache, &base_set, &needed_own, &plan.settings(), native_keys, &ws.dir)
+    has_any_cached_artifact(&cache, &base_set, &needed_own, &plan.settings(), native_keys, &ws.dir, Some(&plan.root))
 }
 
 /// Resolve dependency set, module name, Lake module settings, and natives for an open LSP document,
@@ -7675,6 +7879,8 @@ package dep
             [id; 32],
             crate::build::user_cache::Entry {
                 artifact: [id; 32],
+                public_hash: [id; 32],
+                kernel_deps_hash: None,
                 messages: String::new(),
                 reads: Vec::new(),
                 missing_reads: Vec::new(),

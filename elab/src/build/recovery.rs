@@ -757,7 +757,7 @@ impl Recovery {
 /// A build split over lanes, processes forked from the one that loaded the dependencies ([`super::fork_lanes`]), each
 /// building the modules it claims and restoring the others from the lanes' shared checkpoints (`checkpoint::Lane`).
 /// OUT gets the modules' outputs and their status rows in build order.
-mod lanes {
+pub(super) mod lanes {
     use std::{fs, path::Path};
 
     const MAX_LANES: usize = 8;
@@ -767,27 +767,24 @@ mod lanes {
 
     /// How many lanes build and how many modules: `LEAP_BUILD_LANES` lanes when set, otherwise as many as the cores, the
     /// available memory and the modules to build allow, up to [`MAX_LANES`].
-    pub(super) fn plan(layout: &super::super::layout::Layout, targets: &super::super::Targets<'_>) -> (usize, usize) {
+    pub(crate) fn plan(layout: &super::super::layout::Layout, targets: &super::super::Targets<'_>) -> (usize, usize) {
         let modules = layout.closure(&targets.only).into_iter().filter(|&taken| taken).count();
+        (count_for(modules), modules)
+    }
+
+    pub(crate) fn count_for(modules: usize) -> usize {
         if let Ok(lanes) = std::env::var("LEAP_BUILD_LANES") {
-            return (lanes.parse().expect("LEAP_BUILD_LANES: a number of lanes"), modules);
+            return lanes.parse().expect("LEAP_BUILD_LANES: a number of lanes");
         }
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
         let meminfo = fs::read_to_string("/proc/meminfo").expect("read /proc/meminfo");
         let available = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<u64>().ok())
             .expect("MemAvailable") * 1024;
-        (MAX_LANES.min(cores).min((available / LANE_MEMORY) as usize).min(modules).max(1), modules)
+        MAX_LANES.min(cores).min((available / LANE_MEMORY) as usize).min(modules).max(1)
     }
 
-    /// Returns the build's exit code.
-    pub(super) fn run(
-        inputs: super::super::Inputs,
-        targets: super::super::Targets<'_>,
-        set: super::super::deps::DependencySet,
-        layout: super::super::layout::Layout,
-        out: &Path,
-        lanes: usize,
-    ) -> i32 {
+    /// Create the per-build lane directory, checkpoint directory, and artifact store symlink under `out`.
+    pub(crate) fn setup(out: &Path, names: Vec<String>, count: usize) -> super::Lanes {
         let root = out.join("lanes");
         if root.exists() { fs::remove_dir_all(&root).expect("discard earlier lanes"); }
         fs::create_dir_all(&root).expect("create the lanes' directory");
@@ -823,25 +820,24 @@ mod lanes {
                 checkpoints
             }
         };
-        // The lanes elaborate in this process's file-build allocator, set up before any Lean object.
-        lean_rt::obj::prepare_file_build_allocator();
-        let selected = layout.closure(&targets.only);
-        let lane_set = super::Lanes { count: lanes, root: root.clone(), checkpoints, names: layout.names.clone() };
-        let code = super::super::driver::build_lanes(&inputs, out, &targets, &lane_set, (set, layout));
-        // A startup-only build forks no lane: there are no rows, outputs or traces to collect.
-        if targets.startup_only { return code; }
-        let super::Lanes { checkpoints, names, .. } = lane_set;
+        super::Lanes { count, root, checkpoints, names }
+    }
+
+    /// Publish unbuilt rows, merge lane logs to stderr, assemble `status.jsonl` in build order, hardlink module outputs,
+    /// and merge traces when instruction counting is enabled.
+    pub(crate) fn finish(lane_set: &super::Lanes, out: &Path, selected: &[bool]) {
+        let super::Lanes { count: lanes, root, checkpoints, names } = lane_set;
         // Every lane ended: a module none published (every lane that could build it ended for good) still gets its row.
-        super::super::checkpoint::publish_unbuilt(&checkpoints, &names, &selected,
+        super::super::checkpoint::publish_unbuilt(checkpoints, names, selected,
             |module| super::unbuilt_row(module, "every lane ended before building it".into()));
         let mut stderr = std::io::stderr().lock();
-        for i in 0..lanes {
+        for i in 0..*lanes {
             let Ok(mut log) = fs::File::open(root.join(format!("{i}.log"))) else { continue };
             std::io::copy(&mut log, &mut stderr).expect("copy a lane's log");
         }
         drop(stderr);
         // Status rows in build order, from the checkpoints every lane published.
-        let mut rows: Vec<(usize, String)> = fs::read_dir(&checkpoints).expect("lane checkpoints").filter_map(|e| {
+        let mut rows: Vec<(usize, String)> = fs::read_dir(checkpoints).expect("lane checkpoints").filter_map(|e| {
             let e = e.ok()?;
             let k: usize = e.file_name().to_str()?.parse().ok()?;
             Some((k, fs::read_to_string(e.path().join("status.json")).ok()?))
@@ -849,7 +845,7 @@ mod lanes {
         rows.sort_by_key(|r| r.0);
         fs::write(out.join("status.jsonl"), rows.into_iter().map(|r| r.1).collect::<String>()).expect("write status.jsonl");
         // Each module's outputs, from the lane that built it.
-        for i in 0..lanes {
+        for i in 0..*lanes {
             let Ok(dir) = fs::read_dir(root.join(i.to_string())) else { continue };
             for e in dir.flatten() {
                 let name = e.file_name();
@@ -858,7 +854,26 @@ mod lanes {
                 if !target.exists() { let _ = fs::hard_link(e.path(), &target); }
             }
         }
-        if crate::instr::enabled() { merge_traces(&root, out, lanes); }
+        if crate::instr::enabled() { merge_traces(root, out, *lanes); }
+    }
+
+    /// Returns the build's exit code.
+    pub(super) fn run(
+        inputs: super::super::Inputs,
+        targets: super::super::Targets<'_>,
+        set: super::super::deps::DependencySet,
+        layout: super::super::layout::Layout,
+        out: &Path,
+        lanes: usize,
+    ) -> i32 {
+        let lane_set = setup(out, layout.names.clone(), lanes);
+        // The lanes elaborate in this process's file-build allocator, set up before any Lean object.
+        lean_rt::obj::prepare_file_build_allocator();
+        let selected = layout.closure(&targets.only);
+        let code = super::super::driver::build_lanes(&inputs, out, &targets, &lane_set, (set, layout));
+        // A startup-only build forks no lane: there are no rows, outputs or traces to collect.
+        if targets.startup_only { return code; }
+        finish(&lane_set, out, &selected);
         code
     }
 

@@ -1,0 +1,1241 @@
+#![forbid(unsafe_code)]
+//! Persistent warm build daemon (`leap-elab build-daemon`) for incremental `leap build`.
+//!
+//! Two-tier process hierarchy:
+//! - Tier 1 (`BuildDaemon`): loads the base dependency set (toolchain or toolchain + Mathlib) once,
+//!   compiles dependency parser entries, builds shared image caches, and listens on a per-spec Linux
+//!   abstract Unix socket until idle for [`IDLE`].
+//! - Tier 2 (`PrefixHolder`): forked from Tier 1 for the active workspace, registers the workspace
+//!   layout, warms common module settings and scoped extension states, and restores the cached
+//!   workspace prefix modules needed by uncached targets.
+//! - Tier 3 (`BuildRunner`): forked from `PrefixHolder` for a single build invocation, sharing the
+//!   installed prefix and its frozen kernel worker copy-on-write, then running the standard `Zygote`
+//!   + parallel lanes pipeline for the uncached modules.
+use super::artifacts::Artifacts;
+use super::checkpoint::{self, Held};
+use super::deps::{DependencySet, SetModuleData};
+use super::driver::{
+    self, Cx, DAEMON_STALE_PREFIX, DependencyImage, Lent, SET_DATA, SET_PARTIAL_AXIOMS,
+    deps_snapshot, install_dependencies_from_path, prepare_dependencies, renamed_stock,
+    visible_renames, warm_zygote_workspace_settings,
+};
+use super::layout::Layout;
+use super::plan::Plan;
+use super::recovery::{self, Forked};
+use super::user_cache::UserCache;
+use crate::artifact::{Artifact, Hash};
+use crate::elab::lean_meta;
+use crate::name::Name;
+use crate::parse::parsers::{Parsers, Src};
+use crate::parse::state::Export as ParserExport;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::{BTreeMap, HashMap};
+use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::linux::net::SocketAddrExt;
+use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// How long an idle build daemon waits with no requests before exiting cleanly.
+const IDLE: Duration = Duration::from_secs(180);
+
+/// Maximum uncached modules that share `PrefixHolder`'s kernel worker via `ForkProxy`; larger rebuilds
+/// start a dedicated `BuildKernel` in `BuildRunner` so kernel restaging and dep-image caching run normally.
+const FORK_PROXY_UNCACHED_LIMIT: usize = 32;
+
+const CMD_PROBE: u8 = b'P';
+const CMD_BUILD: u8 = b'B';
+
+/// Identity of a Tier 1 `BuildDaemon`. Any difference produces a distinct abstract socket.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct DaemonSpec {
+    pub(crate) build_id: String,
+    pub(crate) exe: PathBuf,
+    pub(crate) cache_dir: PathBuf,
+    pub(crate) base_dir: PathBuf,
+    pub(crate) base_key: Hash,
+    pub(crate) toolchain: Option<String>,
+    pub(crate) native_mode: Option<String>,
+    pub(crate) src_search_path: Option<String>,
+    pub(crate) natives: BTreeMap<String, PathBuf>,
+    pub(crate) native_keys: BTreeMap<String, String>,
+    pub(crate) precompiled: Vec<String>,
+}
+
+impl DaemonSpec {
+    fn socket_name(&self) -> String {
+        let uid = leap_sys::process::effective_uid();
+        let bytes = serde_json::to_vec(self).expect("serialize DaemonSpec");
+        let digest = blake3::hash(&bytes);
+        format!("leap-build-daemon-{uid}-{}", &digest.to_hex()[..32])
+    }
+}
+
+/// One `leap build` invocation submitted to `BuildDaemon`.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct BuildRequest {
+    pub(crate) plan_path: PathBuf,
+    pub(crate) out_dir: PathBuf,
+    pub(crate) log_path: PathBuf,
+    pub(crate) cwd: PathBuf,
+    pub(crate) targets: Vec<String>,
+    pub(crate) jobs: Option<usize>,
+    pub(crate) env: Vec<(String, Option<String>)>,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+enum BuildResponse {
+    Exit(i32),
+    Error(String),
+}
+
+/// Client handle to an in-flight daemon build. Dropping it disconnects the socket, which signals the
+/// daemon to kill the active build runner's process group immediately.
+pub(crate) struct Submission {
+    stream: UnixStream,
+}
+
+impl Submission {
+    /// Poll up to `timeout_ms` for the build's final exit code. Wakes immediately when the daemon writes
+    /// its reply; returns `Ok(None)` on timeout.
+    pub(crate) fn poll_exit(&mut self, timeout_ms: i32) -> Result<Option<Result<i32, String>>, String> {
+        let ready = match leap_sys::process::poll_read(self.stream.as_raw_fd(), timeout_ms) {
+            Ok(ready) => ready,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => return Ok(None),
+            Err(e) => return Err(format!("poll build daemon: {e}")),
+        };
+        if !ready {
+            return Ok(None);
+        }
+        let _ = self.stream.set_nonblocking(false);
+        match read_frame::<BuildResponse>(&mut self.stream) {
+            Ok(BuildResponse::Exit(code)) => Ok(Some(Ok(code))),
+            Ok(BuildResponse::Error(msg)) => Ok(Some(Err(msg))),
+            Err(e) => Err(format!("read build daemon response: {e}")),
+        }
+    }
+}
+
+fn address(name: &str) -> SocketAddr {
+    SocketAddr::from_abstract_name(name).expect("abstract socket name")
+}
+
+fn probe(name: &str) -> bool {
+    let Ok(mut stream) = UnixStream::connect_addr(&address(name)) else { return false };
+    let _ = stream.write_all(&[CMD_PROBE]);
+    true
+}
+
+fn write_frame<T: serde::Serialize>(w: &mut impl Write, val: &T) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec(val).expect("serialize daemon frame");
+    w.write_all(&(bytes.len() as u32).to_le_bytes())?;
+    w.write_all(&bytes)?;
+    w.flush()
+}
+
+fn read_frame<T: serde::de::DeserializeOwned>(r: &mut impl Read) -> std::io::Result<T> {
+    let mut len_buf = [0u8; 4];
+    r.read_exact(&mut len_buf)?;
+    let len = u32::from_le_bytes(len_buf) as usize;
+    let mut buf = vec![0u8; len];
+    r.read_exact(&mut buf)?;
+    serde_json::from_slice(&buf).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
+/// Ensure the `BuildDaemon` matching `spec` is running, then submit `req` to it.
+pub(crate) fn submit(spec: DaemonSpec, req: &BuildRequest) -> Result<Submission, String> {
+    let sock_name = ensure_daemon(&spec)?;
+    let mut stream = UnixStream::connect_addr(&address(&sock_name))
+        .map_err(|e| format!("connect to build daemon: {e}"))?;
+    stream.write_all(&[CMD_BUILD]).map_err(|e| format!("send build command: {e}"))?;
+    write_frame(&mut stream, req).map_err(|e| format!("send build request: {e}"))?;
+    Ok(Submission { stream })
+}
+
+fn ensure_daemon(spec: &DaemonSpec) -> Result<String, String> {
+    let name = spec.socket_name();
+    if probe(&name) {
+        return Ok(name);
+    }
+    let _ = std::fs::create_dir_all(&spec.cache_dir);
+    let mut cmd = std::process::Command::new(&spec.exe);
+    for v in recovery::LANE_VARIABLES {
+        cmd.env_remove(v);
+    }
+    cmd.arg("build-daemon")
+        .current_dir(&spec.cache_dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    leap_sys::process::detached_cmd(&mut cmd);
+    if let Some(tc) = &spec.toolchain {
+        cmd.env("LEAP_TOOLCHAIN", tc).env_remove("LEAP_LEAN_PATH");
+    }
+    if let Some(native) = &spec.native_mode {
+        cmd.env("LEAP_NATIVE", native);
+    }
+    if let Some(src) = &spec.src_search_path {
+        cmd.env("LEAN_SRC_PATH", src);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("start build daemon: {e}"))?;
+    {
+        let mut stdin = child.stdin.take().expect("daemon stdin");
+        let payload = serde_json::to_vec(spec).expect("serialize DaemonSpec");
+        stdin.write_all(&payload).map_err(|e| format!("write build daemon spec: {e}"))?;
+    }
+    loop {
+        if probe(&name) {
+            std::mem::forget(child);
+            return Ok(name);
+        }
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            if probe(&name) {
+                return Ok(name);
+            }
+            return Err(format!("build daemon exited ({status}) before listening"));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Owned temporary working directory removed when Tier 1 exits (leaked in forked children).
+struct WorkDir(PathBuf);
+
+impl Drop for WorkDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Preloaded base dependency set held by Tier 1 (`BuildDaemon`) across workspace builds.
+struct BuildBase {
+    cx: Cx,
+    set: DependencySet,
+    base_key: Hash,
+    cache_source: PathBuf,
+    work_dir: WorkDir,
+    deps_lease: super::cache::Lease,
+    kernel_image: DependencyImage,
+    #[allow(dead_code)]
+    set_reader_lease: Option<std::fs::File>,
+}
+
+fn base_layout(base: &DependencySet) -> Layout {
+    let names: Vec<String> = base.names().map(String::from).collect();
+    let deps = names.len();
+    Layout {
+        imports: base.imports(),
+        stock: vec![usize::MAX; deps],
+        files: vec![PathBuf::new(); deps],
+        module: vec![false; deps],
+        deps,
+        dep_end: deps,
+        unbuildable: FxHashMap::default(),
+        sourceless: vec![false; deps],
+        oleans: vec![None; deps],
+        names,
+    }
+}
+
+impl BuildBase {
+    fn load(spec: &DaemonSpec) -> Result<Self, String> {
+        crate::instr::disable();
+        if !spec.natives.is_empty() {
+            lean_meta::precompiled::set_natives(spec.natives.clone());
+        }
+        if !spec.precompiled.is_empty() {
+            lean_meta::precompiled::set_precompiled(spec.precompiled.iter().cloned());
+        }
+        let set_reader_lease = super::deps::acquire_reader_lease(&spec.base_dir);
+        let set = DependencySet::load(&spec.base_dir);
+        let base_key = set.key();
+        if base_key != spec.base_key {
+            return Err(format!(
+                "base dependency set {} changed before daemon loaded",
+                spec.base_dir.display()
+            ));
+        }
+        let work_dir = spec.cache_dir.join("daemon").join(format!("base-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&work_dir);
+        let deps_dir = work_dir.join("deps");
+        std::fs::create_dir_all(&deps_dir).map_err(|e| format!("create daemon dir: {e}"))?;
+        let cache_source = spec.cache_dir.clone();
+        let snap = deps_dir.join("snap");
+        let deps_lease = deps_snapshot(&set, &snap, &cache_source);
+
+        let partial_axioms = bincode::deserialize(
+            &std::fs::read(snap.join(SET_PARTIAL_AXIOMS)).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let layout = base_layout(&set);
+        let artifacts = Artifacts::new(work_dir.join("artifacts"), &set, &layout, partial_axioms);
+        let set_data: Vec<SetModuleData> = crate::json::from_slice_deep(
+            &std::fs::read(snap.join(SET_DATA)).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let images: Vec<(String, lean_meta::DependencyImage)> = set
+            .modules
+            .iter()
+            .zip(&set_data)
+            .map(|(m, d)| {
+                (
+                    m.header.module.clone(),
+                    lean_meta::DependencyImage {
+                        path: m.path.clone(),
+                        hash: m.hash,
+                        header: m.header.clone(),
+                        directory: m.directory.clone(),
+                        is_module: d.is_module(),
+                    },
+                )
+            })
+            .collect();
+        let all_base_names: Vec<String> = set.names().map(str::to_owned).collect();
+        let startup: Vec<String> = lean_meta::STOCK_STARTUP_ROOTS.iter().map(|s| (*s).to_owned()).collect();
+        lean_meta::set_build_imports(&all_base_names, startup, &[], images);
+
+        let mut m = crate::load_with_artifacts(
+            snap.to_str().expect("UTF-8 snap path"),
+            &set.dir.join("artifacts"),
+        );
+        let set_renames: FxHashMap<u32, Vec<(Name, Name)>> = super::deps::renames(&set_data, &mut m.st.names)
+            .into_iter()
+            .enumerate()
+            .filter(|(_, pairs)| !pairs.is_empty())
+            .map(|(k, pairs)| (k as u32, pairs))
+            .collect();
+        let set_renamed = visible_renames(&set_renames, |_| true);
+        let set_renamed_stock = renamed_stock(&set_renames);
+        let modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
+        m.modules = Some(modules);
+        m.info.cache_views(&snap);
+
+        let first_export_name = m.st.names.len();
+        let parse_path = set.dir.join(super::deps::BUILTIN_PARSER);
+        let export_plan = bincode::serialize(&("plan-v1", base_key)).expect("daemon parser plan");
+        let export_key = super::cache::parser_plan(&parse_path, &export_plan);
+        let plan_cache = snap.join(format!("parser-plan-{export_key}.bin"));
+        let mut pexport = crate::parse::cache::load_export(&plan_cache, &mut m.st.names).unwrap_or_else(|| {
+            let mut export = ParserExport::load(
+                parse_path.to_str().expect("builtin parser path"),
+                &mut m.st.names,
+            );
+            let pairs: Vec<_> = set_renamed.iter().map(|(&a, &b)| (a, b)).collect();
+            export.builtin = super::equiv::RecordRenaming::new(&m.st.names, &pairs)
+                .apply(std::mem::take(&mut export.builtin));
+            for (name, module) in set.parser_modules(&mut m.st.names) {
+                export.add(name, module);
+            }
+            crate::parse::cache::save_export(&plan_cache, &m.st.names, first_export_name, export)
+        });
+        pexport.omit_empty_dependencies(&layout.names[..layout.deps]);
+
+        let first_base_parser_name = m.st.names.len();
+        let base_parser_key = super::cache::parsers(export_key.as_bytes(), b"plan-base-v1", &[]);
+        let base_parser_cache = snap.join(format!("parsers-base-{base_parser_key}.bin"));
+        let ps = crate::parse::cache::load(&base_parser_cache, &mut m.st).unwrap_or_else(|| {
+            let mut tables = crate::parse::parsers::PlainStore {
+                st: &mut m.st,
+                env: &m.env,
+                ns: &crate::parse::parsers::TopScope,
+            };
+            let mut src = Src::new(&mut tables, None);
+            let mut ps = Parsers::new(&mut src, &pexport);
+            ps.dependencies(&pexport);
+            crate::parse::cache::save(&base_parser_cache, &m.st, first_base_parser_name, ps)
+        });
+
+        let mut e = crate::elab::Elab::new(m);
+        for data in &set_data {
+            e.restore_recursion(&data.recursion);
+        }
+        drop(set_data);
+        lean_meta::preload::<crate::meta::Meta>();
+
+        let mut cx = Cx {
+            e,
+            ps: Lent::new(ps),
+            parser_boot: None,
+            export: pexport,
+            unloaded: None,
+            reference: None,
+            set_renamed,
+            set_renamed_stock,
+            renamed: FxHashMap::default(),
+            stock_ir_heads: FxHashMap::default(),
+            stock_oleans: FxHashMap::default(),
+            stock_auxiliaries: FxHashMap::default(),
+            out: work_dir.clone(),
+            artifacts,
+        };
+        {
+            let aliases = lean_meta::parser::registered_aliases(&mut cx.e)
+                .map_err(|e| format!("startup parser aliases: {e}"))?;
+            cx.ps.import_aliases(aliases);
+            let mut src = Src::new(&mut cx.e, None);
+            cx.ps.compile_modules(&mut src, &cx.export);
+        }
+        let kernel_image = prepare_dependencies(&mut cx, &set, &cache_source);
+
+        Ok(BuildBase {
+            cx,
+            set,
+            base_key,
+            cache_source,
+            work_dir: WorkDir(work_dir),
+            deps_lease,
+            kernel_image,
+            set_reader_lease,
+        })
+    }
+
+    fn prepare_forks(&mut self) {
+        let cx = &mut self.cx;
+        lean_meta::freeze_import_layers();
+        lean_meta::build_image_caches(&mut cx.e);
+        cx.e.m.info.prepare_for_fork(&cx.e.m.st.names);
+        let key = crate::artifact::hex(&self.base_key);
+        let persisted = lean_meta::load_persisted_learned(&key);
+        if !persisted.is_empty() {
+            let _ = lean_meta::absorb_learned(&mut cx.e, &persisted, &[]);
+        }
+        if let Some(m) = cx.e.m.modules.as_mut() {
+            m.clear_closures();
+        }
+        {
+            let info = &mut cx.e.m.info;
+            info.red = Default::default();
+            info.default_instances = Default::default();
+            info.custom_eliminators = Default::default();
+            info.ext_theorems = Default::default();
+            info.congr_thms = Default::default();
+            info.refl_lemmas = Default::default();
+            info.monotone_lemmas = Default::default();
+            info.unification_hints = Default::default();
+            info.match_patterns = Default::default();
+            info.coes = Default::default();
+            info.aliases = Default::default();
+            info.namespaces = Default::default();
+            info.eqns = Default::default();
+            info.scoped_instances = Default::default();
+            info.inst_view = Default::default();
+            info.entry_rank = Default::default();
+        }
+        cx.artifacts.trim_for_template();
+        lean_meta::release_image_pages(&mut cx.e);
+        cx.e.m.env.release_mapped_pages();
+        cx.e.m.st.ex.release_file_pages();
+        lean_rt::obj::release_unused_small_objects();
+        crate::elab::return_freed_memory();
+    }
+}
+
+/// Content hash of the workspace module graph structure that `PrefixHolder` registers in `Modules` and `Kernel`.
+fn layout_fingerprint(layout: &Layout) -> Hash {
+    let bytes = bincode::serialize(&(
+        &layout.names,
+        &layout.imports,
+        &layout.module,
+        layout.deps,
+        layout.dep_end,
+    ))
+    .expect("serialize layout fingerprint");
+    *blake3::hash(&bytes).as_bytes()
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct CachedModuleSpec {
+    index: usize,
+    artifact: Hash,
+    public_hash: Hash,
+    is_stand_in: bool,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct HolderInit {
+    plan_path: PathBuf,
+    cwd: PathBuf,
+    initial_cached: Vec<CachedModuleSpec>,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+enum HolderCmd {
+    Extend(Vec<CachedModuleSpec>),
+    Run { req: BuildRequest, uncached_count: usize },
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+enum HolderReply {
+    Ready,
+    Extended(bool),
+    Done(BuildResponse),
+}
+
+struct PrefixHolderHandle {
+    pid: libc::pid_t,
+    pidfd: std::os::fd::OwnedFd,
+    sock: UnixStream,
+    cancel_tx: std::io::PipeWriter,
+    layout_key: Hash,
+    cwd: PathBuf,
+    leap_only: bool,
+    installed: Vec<(usize, Hash)>,
+    ever_uncached: FxHashSet<usize>,
+}
+
+impl PrefixHolderHandle {
+    fn is_alive(&self) -> bool {
+        !recovery::exited(&self.pidfd)
+    }
+
+    fn kill_and_reap(self) {
+        leap_sys::process::kill_and_reap(self.pid);
+    }
+}
+
+struct CacheAnalysis {
+    /// For each module `k >= layout.deps`, `Some((artifact_hash, public_hash, is_stand_in))` when `k` is
+    /// an exact `UserCache` hit whose manifest matches its upstream artifacts.
+    exact_hits: Vec<Option<(Hash, Hash, bool)>>,
+    /// Exact-hit workspace modules strictly imported (transitively) by at least one selected non-exact-hit module.
+    needed_prefix: Vec<CachedModuleSpec>,
+    /// Selected workspace modules that are not exact cache hits (including early-cutoff candidates).
+    uncached_modules: Vec<usize>,
+}
+
+/// Analyze `UserCache` hits in topological waves for `layout` to determine which cached workspace prefix
+/// modules `PrefixHolder` should hold and whether an existing `PrefixHolder` is still valid.
+fn analyze_workspace_cache(
+    set: &DependencySet,
+    layout: &Layout,
+    selected: &[bool],
+    settings: &HashMap<String, Box<serde_json::value::RawValue>>,
+    native_keys: &HashMap<String, String>,
+    cwd: &Path,
+    leap_only: bool,
+) -> CacheAnalysis {
+    let cache = UserCache::open();
+    let n = layout.names.len();
+    let base = set.toolchain_key();
+    let set_hashes: Vec<Hash> = set.modules.iter().map(|m| m.hash).collect();
+    let base_artifacts = Artifacts::new(cache.store().to_path_buf(), set, layout, Vec::new());
+
+    // Compute per-module keys in parallel.
+    let all_mods: Vec<usize> = (layout.deps..n).collect();
+    let module_keys: Vec<Hash> = super::par::map(&all_mods, |&k| {
+        let m = &layout.names[k];
+        let s = settings.get(m).map_or("", |raw| raw.get());
+        let nk = native_keys.get(m).map(String::as_str);
+        driver::module_cache_key(layout, &base, k, s, nk)
+    });
+
+    let mut exact_hits: Vec<Option<(Hash, Hash, bool)>> = vec![None; n];
+    // Wave-by-wave topological cache lookup for workspace modules.
+    let mut in_deg = vec![0usize; n];
+    let mut importers = vec![Vec::new(); n];
+    for k in layout.deps..n {
+        for &(j, _) in &layout.imports[k] {
+            if j >= layout.deps {
+                in_deg[k] += 1;
+                importers[j].push(k);
+            }
+        }
+    }
+    let mut ready: Vec<usize> = (layout.deps..n).filter(|&k| in_deg[k] == 0).collect();
+    while !ready.is_empty() {
+        let wave = std::mem::take(&mut ready);
+        let hits = super::par::map(&wave, |&k| {
+            let mod_key = &module_keys[k - layout.deps];
+            let effective = |j: usize, all: bool| -> Option<Hash> {
+                let (art, pub_h, _) = exact_hits[j]?;
+                if j >= layout.dep_end && layout.module[j] && !all { Some(pub_h) } else { Some(art) }
+            };
+            let ckey = driver::cache_key(layout, mod_key, &set_hashes, k, effective)?;
+            let entry = cache.lookup_in(&ckey, &layout.files[k], cwd, leap_only)?;
+            if native_keys.get(&layout.names[k]).is_some_and(|nk| nk.starts_with("u:"))
+                && layout.oleans[k].is_none()
+                && super::user_cache::stand_in(&cache, &entry)
+            {
+                return None;
+            }
+            // Only install modules into `PrefixHolder` whose artifact header + manifest already match
+            // verbatim (early-cutoff repacks are handled in `BuildRunner`'s `Zygote` in <1ms).
+            let art = Artifact::open(cache.store(), &entry.artifact).ok()?;
+            let expected_header = base_artifacts.header(k, art.header.origin);
+            let expected_manifest = base_artifacts
+                .manifest_of(k, |j| exact_hits[j].map(|(h, _, s)| (h, s)))
+                .ok()?;
+            if art.header != expected_header || art.manifest().ok()? != expected_manifest {
+                return None;
+            }
+            let is_stand_in = super::user_cache::stand_in(&cache, &entry);
+            Some((entry.artifact, entry.public_hash, is_stand_in))
+        });
+        for (k, hit) in wave.into_iter().zip(hits) {
+            exact_hits[k] = hit;
+            if hit.is_some() {
+                for &d in &importers[k] {
+                    in_deg[d] -= 1;
+                    if in_deg[d] == 0 {
+                        ready.push(d);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut uncached_modules = Vec::new();
+    let mut needed = vec![false; n];
+    for k in (layout.deps..n).rev() {
+        let is_uncached = selected[k] && exact_hits[k].is_none();
+        if is_uncached {
+            uncached_modules.push(k);
+        }
+        if is_uncached || needed[k] {
+            for &(j, _) in &layout.imports[k] {
+                if j >= layout.deps {
+                    needed[j] = true;
+                }
+            }
+        }
+    }
+    uncached_modules.reverse();
+
+    let mut needed_prefix = Vec::new();
+    for k in layout.deps..n {
+        if needed[k]
+            && let Some((artifact, public_hash, is_stand_in)) = exact_hits[k]
+        {
+            needed_prefix.push(CachedModuleSpec {
+                index: k,
+                artifact,
+                public_hash,
+                is_stand_in,
+            });
+        }
+    }
+
+    CacheAnalysis { exact_hits, needed_prefix, uncached_modules }
+}
+
+/// Entry point for `leap-elab build-daemon`.
+pub fn serve() -> i32 {
+    lean_rt::obj::prepare_file_build_allocator();
+    let mut input = Vec::new();
+    if let Err(e) = std::io::stdin().read_to_end(&mut input) {
+        eprintln!("leap-build-daemon: read spec: {e}");
+        return 1;
+    }
+    let spec: DaemonSpec = match serde_json::from_slice(&input) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("leap-build-daemon: invalid spec: {e}");
+            return 1;
+        }
+    };
+    drop(input);
+    let Ok(listener) = UnixListener::bind_addr(&address(&spec.socket_name())) else {
+        return 0;
+    };
+    let mut base = match BuildBase::load(&spec) {
+        Ok(base) => base,
+        Err(err) => {
+            fail_connections(&listener, &err);
+            return 1;
+        }
+    };
+    base.prepare_forks();
+    listener.set_nonblocking(true).expect("nonblocking daemon listener");
+
+    let mut holder: Option<PrefixHolderHandle> = None;
+    let mut idle_since = Instant::now();
+    loop {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut cmd = [0u8; 1];
+                if stream.read_exact(&mut cmd).is_err() || cmd[0] != CMD_BUILD {
+                    continue;
+                }
+                let _ = stream.set_read_timeout(None);
+                let req: BuildRequest = match read_frame(&mut stream) {
+                    Ok(r) => r,
+                    Err(_) => continue,
+                };
+                let resp = handle_request(&mut base, &mut holder, &req, &stream);
+                let _ = write_frame(&mut stream, &resp);
+                idle_since = Instant::now();
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if let Some(h) = &holder
+                    && !h.is_alive()
+                {
+                    holder = None;
+                }
+                if idle_since.elapsed() >= IDLE || !spec.cache_dir.is_dir() {
+                    if let Some(h) = holder.take() {
+                        h.kill_and_reap();
+                    }
+                    lean_meta::finish_run::<crate::meta::Meta>();
+                    return 0;
+                }
+                let _ = leap_sys::process::poll_read(listener.as_raw_fd(), 100);
+            }
+            Err(e) => {
+                eprintln!("leap-build-daemon: accept: {e}");
+                if let Some(h) = holder.take() {
+                    h.kill_and_reap();
+                }
+                return 1;
+            }
+        }
+    }
+}
+
+fn fail_connections(listener: &UnixListener, err: &str) {
+    listener.set_nonblocking(true).expect("nonblocking listener");
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(10) {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut cmd = [0u8; 1];
+                if stream.read_exact(&mut cmd).is_ok() && cmd[0] == CMD_BUILD {
+                    let _ = read_frame::<BuildRequest>(&mut stream);
+                    let _ = write_frame(&mut stream, &BuildResponse::Error(err.to_owned()));
+                }
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
+fn handle_request(
+    base: &mut BuildBase,
+    holder_slot: &mut Option<PrefixHolderHandle>,
+    req: &BuildRequest,
+    client_stream: &UnixStream,
+) -> BuildResponse {
+    for attempt in 0..2 {
+        let plan = Plan::load(&req.plan_path);
+        let resolved = plan.resolve_natives_for_run(&req.plan_path);
+        let settings = plan.settings();
+        let layout = Layout::plan(&base.set, &plan);
+        let selected = layout.closure(&req.targets);
+        let layout_key = layout_fingerprint(&layout);
+        let analysis = analyze_workspace_cache(
+            &base.set,
+            &layout,
+            &selected,
+            &settings,
+            &resolved.fingerprints,
+            &req.cwd,
+            plan.leap_only,
+        );
+
+        let reuse_holder = holder_slot.as_ref().is_some_and(|h| {
+            h.is_alive()
+                && h.layout_key == layout_key
+                && h.cwd == req.cwd
+                && h.leap_only == plan.leap_only
+                && h.installed.iter().all(|&(k, installed_hash)| {
+                    analysis.exact_hits.get(k).copied().flatten().is_some_and(|(cur, _, _)| cur == installed_hash)
+                })
+                && analysis.needed_prefix.iter().all(|m| {
+                    h.installed.iter().any(|&(k, _)| k == m.index) || !h.ever_uncached.contains(&m.index)
+                })
+        });
+
+        if !reuse_holder {
+            if let Some(old) = holder_slot.take() {
+                old.kill_and_reap();
+            }
+            match spawn_prefix_holder(base, req, layout_key, plan.leap_only, analysis.needed_prefix.clone()) {
+                Ok(h) => *holder_slot = Some(h),
+                Err(e) => return BuildResponse::Error(e),
+            }
+        } else if let Some(h) = holder_slot.as_mut() {
+            let installed_set: FxHashSet<usize> = h.installed.iter().map(|&(k, _)| k).collect();
+            let delta: Vec<CachedModuleSpec> = analysis
+                .needed_prefix
+                .iter()
+                .filter(|m| !installed_set.contains(&m.index))
+                .cloned()
+                .collect();
+            if !delta.is_empty() {
+                let ok = write_frame(&mut h.sock, &HolderCmd::Extend(delta.clone())).is_ok()
+                    && matches!(read_frame::<HolderReply>(&mut h.sock), Ok(HolderReply::Extended(true)));
+                if ok {
+                    for m in delta {
+                        h.installed.push((m.index, m.artifact));
+                    }
+                } else {
+                    if let Some(old) = holder_slot.take() {
+                        old.kill_and_reap();
+                    }
+                    match spawn_prefix_holder(base, req, layout_key, plan.leap_only, analysis.needed_prefix.clone()) {
+                        Ok(new_h) => *holder_slot = Some(new_h),
+                        Err(e) => return BuildResponse::Error(e),
+                    }
+                }
+            }
+        }
+
+        let h = holder_slot.as_mut().expect("active prefix holder");
+        for &k in &analysis.uncached_modules {
+            h.ever_uncached.insert(k);
+        }
+        let cmd = HolderCmd::Run {
+            req: req.clone(),
+            uncached_count: analysis.uncached_modules.len(),
+        };
+        if let Err(e) = write_frame(&mut h.sock, &cmd) {
+            if let Some(old) = holder_slot.take() {
+                old.kill_and_reap();
+            }
+            if attempt == 0 {
+                continue;
+            }
+            return BuildResponse::Error(format!("send build to prefix holder: {e}"));
+        }
+
+        // Wait for `PrefixHolder` to finish `BuildRunner`, while watching `client_stream` for Ctrl-C disconnect.
+        let mut cancel_sent = false;
+        loop {
+            let mut fds = [
+                libc::pollfd { fd: h.sock.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+                libc::pollfd { fd: client_stream.as_raw_fd(), events: libc::POLLIN | libc::POLLHUP | libc::POLLERR, revents: 0 },
+            ];
+            let nfds = if cancel_sent { 1 } else { 2 };
+            match leap_sys::process::poll_fds(&mut fds[..nfds], 200) {
+                Ok(0) => {
+                    if !h.is_alive() {
+                        let _ = holder_slot.take();
+                        return BuildResponse::Error("prefix holder exited unexpectedly".into());
+                    }
+                    continue;
+                }
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return BuildResponse::Error(format!("poll prefix holder: {e}")),
+            }
+            if fds[0].revents != 0 {
+                match read_frame::<HolderReply>(&mut h.sock) {
+                    Ok(HolderReply::Done(BuildResponse::Exit(code))) if code == DAEMON_STALE_PREFIX && attempt == 0 => {
+                        if let Some(old) = holder_slot.take() {
+                            old.kill_and_reap();
+                        }
+                        break;
+                    }
+                    Ok(HolderReply::Done(resp)) => return resp,
+                    Ok(_) => return BuildResponse::Error("unexpected prefix holder reply".into()),
+                    Err(e) => {
+                        if let Some(old) = holder_slot.take() {
+                            old.kill_and_reap();
+                        }
+                        return BuildResponse::Error(format!("prefix holder closed connection: {e}"));
+                    }
+                }
+            }
+            if !cancel_sent && fds[1].revents != 0 {
+                cancel_sent = true;
+                let _ = h.cancel_tx.write_all(b"C");
+            }
+        }
+    }
+    BuildResponse::Error("build prefix changed concurrently during retry".into())
+}
+
+fn spawn_prefix_holder(
+    base: &mut BuildBase,
+    req: &BuildRequest,
+    layout_key: Hash,
+    leap_only: bool,
+    initial_cached: Vec<CachedModuleSpec>,
+) -> Result<PrefixHolderHandle, String> {
+    let (mut parent_sock, child_sock) = UnixStream::pair().map_err(|e| format!("holder socketpair: {e}"))?;
+    let (cancel_rx, cancel_tx) = std::io::pipe().map_err(|e| format!("holder cancel pipe: {e}"))?;
+    super::memory::collapse_heap();
+    match recovery::fork_child("a build prefix holder") {
+        Forked::Child => {
+            drop(parent_sock);
+            drop(cancel_tx);
+            run_prefix_holder_child(base, child_sock, cancel_rx);
+        }
+        Forked::Parent(pid, pidfd) => {
+            drop(child_sock);
+            drop(cancel_rx);
+            let installed: Vec<(usize, Hash)> = initial_cached.iter().map(|m| (m.index, m.artifact)).collect();
+            let init = HolderInit {
+                plan_path: req.plan_path.clone(),
+                cwd: req.cwd.clone(),
+                initial_cached,
+            };
+            if let Err(e) = write_frame(&mut parent_sock, &init) {
+                leap_sys::process::kill_and_reap(pid);
+                return Err(format!("send init to prefix holder: {e}"));
+            }
+            match read_frame::<HolderReply>(&mut parent_sock) {
+                Ok(HolderReply::Ready) => Ok(PrefixHolderHandle {
+                    pid,
+                    pidfd,
+                    sock: parent_sock,
+                    cancel_tx,
+                    layout_key,
+                    cwd: req.cwd.clone(),
+                    leap_only,
+                    installed,
+                    ever_uncached: FxHashSet::default(),
+                }),
+                Ok(_) => {
+                    leap_sys::process::kill_and_reap(pid);
+                    Err("unexpected init reply from prefix holder".into())
+                }
+                Err(e) => {
+                    leap_sys::process::kill_and_reap(pid);
+                    Err(format!("prefix holder failed to initialize: {e}"))
+                }
+            }
+        }
+    }
+}
+
+/// Tier 2 (`PrefixHolder`): owns one workspace's registered layout, warm cached prefix, and base `BuildKernel`.
+fn run_prefix_holder_child(
+    base: &mut BuildBase,
+    mut sock: UnixStream,
+    mut cancel_rx: std::io::PipeReader,
+) -> ! {
+    crate::instr::after_fork();
+    lean_rt::obj::after_fork();
+    crate::elab::allocator_after_fork();
+    crate::env::after_fork();
+    lean_meta::note_inherited_images();
+
+    let init: HolderInit = match read_frame(&mut sock) {
+        Ok(i) => i,
+        Err(_) => leap_sys::process::exit_now(1),
+    };
+    let plan = Plan::load(&init.plan_path);
+    let settings = plan.settings();
+    let mut layout = Layout::plan(&base.set, &plan);
+
+    for k in layout.deps..layout.names.len() {
+        lean_meta::add_build_module(&layout.names[k]);
+    }
+    let extended = base.cx.artifacts.extended(&base.set, &layout);
+    let old_artifacts = std::mem::replace(&mut base.cx.artifacts, extended);
+    std::mem::forget(old_artifacts);
+
+    {
+        let modules = base.cx.e.m.modules.as_mut().expect("daemon modules");
+        for k in layout.deps..layout.names.len() {
+            let name = crate::meta::discr::parse_name(&mut base.cx.e.m.st.names, &layout.names[k]);
+            let imports: Vec<(u32, bool, bool, bool)> = layout.imports[k]
+                .iter()
+                .map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'), f.contains('m')))
+                .collect();
+            modules.add_module(name, &imports, layout.module[k]);
+        }
+    }
+    let all_ws: Vec<usize> = (layout.deps..layout.names.len()).collect();
+    let all_ws_u32: Vec<u32> = all_ws.iter().map(|&k| k as u32).collect();
+    base.cx.e.m.info.plan_views(
+        base.cx.e.m.modules.as_ref().expect("daemon modules"),
+        all_ws_u32.iter().copied(),
+    );
+    base.cx.e.m.modules.as_mut().expect("daemon modules").clear_closures();
+
+    let kernel_path = base.kernel_image.kernel_path();
+    let kernel_sections = base.kernel_image.sections().to_vec();
+    match crate::kernel::worker::BuildKernel::start() {
+        Ok(kernel) => {
+            base.cx.e.m.kernel = Some(kernel);
+            install_dependencies_from_path(&mut base.cx, &kernel_path, kernel_sections.clone());
+            let mods: Vec<(u32, String)> = (layout.deps..layout.names.len())
+                .map(|k| (k as u32, layout.names[k].clone()))
+                .collect();
+            if let Some(kernel) = &mut base.cx.e.m.kernel {
+                kernel.register_modules(&mods).expect("register workspace modules in prefix kernel");
+            }
+            base.cx.e.m.root_kernels.sources.registered.extend(mods);
+        }
+        Err(reason) => {
+            base.cx.unloaded = Some(reason);
+        }
+    }
+
+    warm_zygote_workspace_settings(&mut base.cx, &layout, &all_ws, &all_ws_u32, &settings);
+
+    let mut held = Held::new(layout.names.len());
+    let cache = UserCache::open();
+    if !restore_batch(&mut base.cx, &layout, &mut held, cache.store(), &init.initial_cached) {
+        leap_sys::process::exit_now(1);
+    }
+    if write_frame(&mut sock, &HolderReply::Ready).is_err() {
+        leap_sys::process::exit_now(0);
+    }
+
+    loop {
+        let cmd: HolderCmd = match read_frame(&mut sock) {
+            Ok(c) => c,
+            Err(_) => leap_sys::process::exit_now(0),
+        };
+        match cmd {
+            HolderCmd::Extend(delta) => {
+                let ok = restore_batch(&mut base.cx, &layout, &mut held, cache.store(), &delta);
+                if write_frame(&mut sock, &HolderReply::Extended(ok)).is_err() || !ok {
+                    leap_sys::process::exit_now(if ok { 0 } else { 1 });
+                }
+            }
+            HolderCmd::Run { req, uncached_count } => {
+                if let Some(kernel) = &mut base.cx.e.m.kernel {
+                    if !kernel.alive() || kernel.publish_frozen().is_err() {
+                        leap_sys::process::exit_now(1);
+                    }
+                }
+                let k_prefix_pid = base.cx.e.m.kernel.as_ref().and_then(|k| k.worker_pid());
+                let k_prefix_trust_log = base
+                    .cx
+                    .e
+                    .m
+                    .kernel
+                    .as_ref()
+                    .and_then(|k| k.trust_log_path().map(Path::to_path_buf));
+
+                super::memory::collapse_heap();
+                match recovery::fork_child("a build runner") {
+                    Forked::Child => {
+                        leap_sys::process::set_new_process_group();
+                        drop(sock);
+                        drop(cancel_rx);
+                        run_build_runner_child(
+                            base,
+                            &mut layout,
+                            &mut held,
+                            req,
+                            uncached_count,
+                            k_prefix_pid,
+                            k_prefix_trust_log,
+                            &kernel_path,
+                            &kernel_sections,
+                        );
+                    }
+                    Forked::Parent(runner_pid, runner_pidfd) => {
+                        let resp = wait_build_runner(runner_pid, &runner_pidfd, &mut cancel_rx);
+                        if write_frame(&mut sock, &HolderReply::Done(resp)).is_err() {
+                            leap_sys::process::exit_now(0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn restore_batch(
+    cx: &mut Cx,
+    layout: &Layout,
+    held: &mut Held,
+    cache_store: &Path,
+    batch: &[CachedModuleSpec],
+) -> bool {
+    if !batch.is_empty() {
+        let mut verify_buf = vec![0u8; crate::artifact::VERIFY_BUF];
+        for m in batch {
+            if !checkpoint::restore_for_prefix_holder(
+                cx,
+                cache_store,
+                m.index,
+                &layout.names[m.index],
+                &m.artifact,
+                m.public_hash,
+                m.is_stand_in,
+                held,
+                &mut verify_buf,
+            ) {
+                return false;
+            }
+        }
+        cx.e.reset();
+    }
+    cx.e.m.info.prepare_for_fork(&cx.e.m.st.names);
+    cx.e.m.st.ex.release_file_pages();
+    if let Some(kernel) = &mut cx.e.m.kernel
+        && kernel.publish_frozen().is_err()
+    {
+        return false;
+    }
+    lean_rt::obj::release_unused_small_objects();
+    crate::elab::return_freed_memory();
+    true
+}
+
+fn wait_build_runner(
+    runner_pid: libc::pid_t,
+    runner_pidfd: &std::os::fd::OwnedFd,
+    cancel_rx: &mut std::io::PipeReader,
+) -> BuildResponse {
+    loop {
+        let mut fds = [
+            libc::pollfd { fd: runner_pidfd.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: cancel_rx.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+        ];
+        match leap_sys::process::poll_fds(&mut fds, -1) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => {
+                let _ = leap_sys::process::kill(runner_pid, true);
+                let _ = leap_sys::process::wait(runner_pid);
+                return BuildResponse::Error(format!("poll build runner: {e}"));
+            }
+        }
+        if fds[1].revents != 0 {
+            let mut buf = [0u8; 16];
+            let _ = cancel_rx.read(&mut buf);
+            let _ = leap_sys::process::kill(runner_pid, true);
+            let _ = leap_sys::process::wait(runner_pid);
+            return BuildResponse::Exit(130);
+        }
+        if fds[0].revents != 0 {
+            let raw = leap_sys::process::wait(runner_pid).unwrap_or(1 << 8);
+            let status = leap_sys::process::wait_status(raw);
+            let code = status.code().unwrap_or_else(|| {
+                use std::os::unix::process::ExitStatusExt;
+                128 + status.signal().unwrap_or(1)
+            });
+            return BuildResponse::Exit(code);
+        }
+    }
+}
+
+/// Tier 3 (`BuildRunner`): runs one `leap build` invocation using `PrefixHolder`'s CoW state.
+#[allow(clippy::too_many_arguments)]
+fn run_build_runner_child(
+    base: &mut BuildBase,
+    layout: &mut Layout,
+    held: &mut Held,
+    req: BuildRequest,
+    uncached_count: usize,
+    k_prefix_pid: Option<u32>,
+    k_prefix_trust_log: Option<PathBuf>,
+    kernel_path: &Path,
+    kernel_sections: &[(u32, Hash)],
+) -> ! {
+    crate::instr::after_fork();
+    lean_rt::obj::after_fork();
+    crate::elab::allocator_after_fork();
+    crate::env::after_fork();
+    lean_meta::note_inherited_images();
+
+    if let Err(e) = std::env::set_current_dir(&req.cwd) {
+        let _ = std::fs::write(&req.log_path, format!("chdir {}: {e}\n", req.cwd.display()));
+        leap_sys::process::exit_now(1);
+    }
+    for v in recovery::LANE_VARIABLES {
+        leap_sys::process::remove_env_var(v);
+    }
+    for (k, v) in &req.env {
+        match v {
+            Some(val) => leap_sys::process::set_env_var(k, val),
+            None => leap_sys::process::remove_env_var(k),
+        }
+    }
+    if let Some(j) = req.jobs {
+        leap_sys::process::set_env_var("LEAP_BUILD_LANES", j.to_string());
+    }
+
+    if let Err(e) = std::fs::create_dir_all(&req.out_dir) {
+        let _ = std::fs::write(&req.log_path, format!("create {}: {e}\n", req.out_dir.display()));
+        leap_sys::process::exit_now(1);
+    }
+    let log_file = std::fs::File::options()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&req.log_path)
+        .expect("open daemon build log");
+    let log_fd = log_file.as_raw_fd();
+    let _ = leap_sys::process::dup2(log_fd, libc::STDOUT_FILENO);
+    let _ = leap_sys::process::dup2(log_fd, libc::STDERR_FILENO);
+    drop(log_file);
+
+    // Replace inherited `PrefixHolder` kernel handle without touching its pipes.
+    if let Some(inherited_kernel) = base.cx.e.m.kernel.take() {
+        std::mem::forget(inherited_kernel);
+    }
+    if uncached_count <= FORK_PROXY_UNCACHED_LIMIT
+        && let Some(pid) = k_prefix_pid
+    {
+        base.cx.e.m.kernel = Some(crate::kernel::worker::BuildKernel::fork_proxy(
+            pid,
+            k_prefix_trust_log,
+        ));
+    } else if k_prefix_pid.is_some() {
+        match crate::kernel::worker::BuildKernel::start() {
+            Ok(mut kernel) => {
+                kernel
+                    .load_bootstrap_image(kernel_path, kernel_sections.to_vec())
+                    .expect("load bootstrap image in build runner");
+                let mods: Vec<(u32, String)> = (layout.deps..layout.names.len())
+                    .map(|k| (k as u32, layout.names[k].clone()))
+                    .collect();
+                kernel.register_modules(&mods).expect("register modules in build runner");
+                for (native, at, from_cache) in &base.cx.e.m.kernel_replayed {
+                    let res = if *from_cache {
+                        kernel.import_cached_section_async(native.clone(), at.clone())
+                    } else {
+                        kernel.import_section_async(native.clone(), at.clone())
+                    };
+                    res.expect("replay prefix sections in build runner kernel");
+                }
+                kernel.publish_frozen().expect("publish frozen in build runner kernel");
+                base.cx.e.m.root_kernels.sources.trust_log =
+                    kernel.trust_log_path().map(Path::to_path_buf);
+                base.cx.e.m.kernel = Some(kernel);
+            }
+            Err(reason) => {
+                eprintln!("kernel check: {reason}");
+                base.cx.unloaded = Some(reason);
+            }
+        }
+    }
+
+    let plan = Plan::load(&req.plan_path);
+    let resolved = plan.resolve_natives_for_run(&req.plan_path);
+    let settings = plan.settings();
+    let fresh_layout = Layout::plan(&base.set, &plan);
+    layout.files = fresh_layout.files;
+    layout.oleans = fresh_layout.oleans;
+    let selected = layout.closure(&req.targets);
+
+    let lane_count = req
+        .jobs
+        .unwrap_or_else(|| recovery::lanes::count_for(uncached_count.max(1)));
+    let lane_set = recovery::lanes::setup(&req.out_dir, layout.names.clone(), lane_count);
+    base.cx.out = req.out_dir.clone();
+    base.cx.artifacts.dir = lane_set.checkpoints.join("artifacts");
+
+    let code = driver::run_warm_lanes(
+        &mut base.cx,
+        &base.set,
+        layout,
+        held,
+        &req.out_dir,
+        &req.targets,
+        &lane_set,
+        settings,
+        plan.leap_only,
+        plan.olean_only,
+        resolved.fingerprints,
+        &base.cache_source,
+    );
+    if code != DAEMON_STALE_PREFIX {
+        recovery::lanes::finish(&lane_set, &req.out_dir, &selected);
+    }
+    let _ = (std::io::stdout().flush(), std::io::stderr().flush());
+    leap_sys::process::exit_now(code)
+}

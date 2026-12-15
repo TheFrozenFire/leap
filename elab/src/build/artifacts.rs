@@ -14,6 +14,8 @@ pub(super) struct Artifacts {
     names: Vec<String>,
     /// The number of dependencies, which come first in the build's order.
     deps: usize,
+    /// End index (`>= deps`) of non-root dependency modules (`layout.dep_end`).
+    dep_end: usize,
     /// The number of the toolchain's modules among them, which come first.
     toolchain: usize,
     /// The artifact of each dependency, and whether it is a stand-in.
@@ -24,6 +26,8 @@ pub(super) struct Artifacts {
     rank: Vec<usize>,
     /// The artifact of each module of the build in the environment, and whether it is a stand-in.
     present: Vec<Option<(Hash, bool)>>,
+    /// The public interface hash of each module of the build in the environment (`artifact` for non-`module` / stand-in).
+    public_hashes: Vec<Option<Hash>>,
     /// The hash of each installed module's kernel section.
     kernel: Vec<Option<Hash>>,
     /// Partial definitions that their declaring module exports as axioms.
@@ -41,9 +45,13 @@ impl Artifacts {
         let mut rank = vec![0; layout.names.len()];
         for (i, k) in order.into_iter().enumerate() { rank[k] = i; }
         let n = layout.names.len();
-        let dep_artifacts = set.modules[..layout.deps].iter().map(|m| (m.hash, m.header.origin == Origin::StandIn)).collect();
-        Artifacts { dir, base: set.toolchain_key(), names: layout.names.clone(), deps: layout.deps, toolchain: set.toolchain_len(),
-            dep_artifacts, direct, rank, present: vec![None; n], kernel: vec![None; n], partial_axioms }
+        let dep_artifacts: Vec<(Hash, bool)> = set.modules[..layout.deps].iter().map(|m| (m.hash, m.header.origin == Origin::StandIn)).collect();
+        let mut public_hashes = vec![None; n];
+        for (slot, &(h, _)) in public_hashes.iter_mut().zip(&dep_artifacts) {
+            *slot = Some(h);
+        }
+        Artifacts { dir, base: set.toolchain_key(), names: layout.names.clone(), deps: layout.deps, dep_end: layout.dep_end, toolchain: set.toolchain_len(),
+            dep_artifacts, direct, rank, present: vec![None; n], public_hashes, kernel: vec![None; n], partial_axioms }
     }
 
     /// Drop the per-module graph tables (`names`, `direct`, `rank`, `dep_artifacts`) in a template before forking:
@@ -62,6 +70,7 @@ impl Artifacts {
         assert_eq!(layout.deps, self.deps, "an extended layout has the same dependencies");
         let mut a = Artifacts::new(self.dir.clone(), set, layout, self.partial_axioms.clone());
         a.present[..self.deps].clone_from_slice(&self.present[..self.deps]);
+        a.public_hashes[..self.deps].clone_from_slice(&self.public_hashes[..self.deps]);
         a.kernel[..self.deps].clone_from_slice(&self.kernel[..self.deps]);
         a
     }
@@ -69,6 +78,88 @@ impl Artifacts {
     /// Module `k` is in the environment, from the artifact `hash` of origin `origin`.
     pub(super) fn set(&mut self, k: usize, hash: Hash, origin: Origin) {
         self.present[k] = Some((hash, origin == Origin::StandIn));
+        if self.public_hashes[k].is_none() {
+            self.public_hashes[k] = Some(hash);
+        }
+    }
+
+    /// Record module `k`'s public interface hash.
+    pub(super) fn set_public(&mut self, k: usize, hash: Hash) {
+        self.public_hashes[k] = Some(hash);
+    }
+
+    /// Module `k`'s public interface hash, if recorded.
+    pub(super) fn public_hash(&self, k: usize) -> Option<Hash> {
+        self.public_hashes[k]
+    }
+
+    /// Module `k`'s installed artifact hash, if recorded.
+    pub(super) fn present_hash(&self, k: usize) -> Option<Hash> {
+        self.present[k].map(|(h, _)| h)
+    }
+
+    /// Effective hash of direct import `j` when imported with `all` (`import all`):
+    /// dependency-set and non-root dependency modules (`j < dep_end`) use their full artifact hash so keys
+    /// stay identical before and after packing dependencies into a dependency set; root workspace `module`
+    /// files imported without `import all` use their public interface hash.
+    pub(super) fn effective_import_hash(&self, j: usize, is_module: &[bool], all: bool) -> Option<Hash> {
+        if j < self.deps {
+            Some(self.dep_artifacts[j].0)
+        } else if j >= self.dep_end && is_module[j] && !all {
+            self.public_hashes[j]
+        } else {
+            self.present[j].map(|(h, _)| h)
+        }
+    }
+
+    /// Compute and record module `k`'s public interface hash from its artifact in `self.dir`.
+    pub(super) fn compute_public_hash(&mut self, k: usize, hash: &Hash, is_module: &[bool]) -> Hash {
+        let Ok(art) = crate::artifact::Artifact::open(&self.dir, hash) else {
+            self.public_hashes[k] = Some(*hash);
+            return *hash;
+        };
+        let pub_hash = super::interface::public_interface_hash(&art, |mod_name, require_full| {
+            let &(j, _) = self.direct[k].iter().find(|&&(_, ref d)| d.module == mod_name)?;
+            self.effective_import_hash(j, is_module, require_full)
+        });
+        self.public_hashes[k] = Some(pub_hash);
+        pub_hash
+    }
+
+    /// Fingerprint of module `k`'s transitive import closure's kernel section hashes (outside toolchain).
+    pub(super) fn kernel_deps_hash(&self, k: usize) -> Option<Hash> {
+        self.kernel_deps_hash_of(k, |j| self.kernel[j])
+    }
+
+    /// Like [`Artifacts::kernel_deps_hash`], supplying kernel hashes for build modules via `kernel_of`.
+    pub(super) fn kernel_deps_hash_of(&self, k: usize, kernel_of: impl Fn(usize) -> Option<Hash>) -> Option<Hash> {
+        let closure = self.closure(k);
+        let mut pairs = Vec::with_capacity(closure.len());
+        for j in closure {
+            if j < self.toolchain {
+                continue;
+            }
+            let kh = if j < self.deps { self.kernel[j]? } else { kernel_of(j)? };
+            pairs.push((self.names[j].as_str(), kh));
+        }
+        Some(super::interface::kernel_deps_hash(pairs))
+    }
+
+    /// Manifest refs for module `k` given published artifacts `artifact_of(j)` for build modules.
+    pub(super) fn manifest_refs_of(&self, k: usize, artifact_of: impl Fn(usize) -> Option<(Hash, bool)>) -> Option<Vec<crate::artifact::ImportRef<'_>>> {
+        let mut out = Vec::new();
+        for j in self.closure(k) {
+            if j < self.toolchain {
+                continue;
+            }
+            let (hash, stand_in) = if j < self.deps {
+                self.dep_artifacts[j]
+            } else {
+                artifact_of(j)?
+            };
+            out.push(crate::artifact::ImportRef { module: &self.names[j], hash, stand_in });
+        }
+        Some(out)
     }
 
     /// Module `k`'s kernel section, of hash `hash`, is installed in the kernel.

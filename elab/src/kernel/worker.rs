@@ -545,13 +545,59 @@ impl BuildKernel {
         }
     }
 
+    /// Read-only proxy referencing another process's live kernel worker (for `fork_async` only).
+    /// Never writes to pipes, never mutates the remote worker, and sends nothing on drop.
+    pub fn fork_proxy(pid: u32, trust_log: Option<std::path::PathBuf>) -> Self {
+        Self::Background(Worker {
+            child: None,
+            input: BufWriter::new(Box::new(std::io::sink())),
+            output: BufReader::new(Box::new(std::io::empty())),
+            fd: -1,
+            endpoint: EndpointId { pid, slot: 0, serial: 0 },
+            pending: None,
+            pending_imports: 0,
+            deferred_failure: None,
+            lost: None,
+            kept: Kept::default(),
+            absent: FxHashSet::default(),
+            branch: None,
+            revision: None,
+            own_from: 0,
+            report: None,
+            refused: Vec::new(),
+            refused_before: Default::default(),
+            limits: Default::default(),
+            installed: Vec::new(),
+            replayed: 0,
+            registered: Vec::new(),
+            retired: Vec::new(),
+            trust_log,
+            owns_trust_log: false,
+            ended: true,
+            fork_proxy: true,
+            reported: Totals::default(),
+            earlier: Totals::default(),
+        })
+    }
+
+    /// Whether this handle is a read-only `fork_async` proxy to a prefix holder's kernel worker.
+    pub fn is_fork_proxy(&self) -> bool {
+        match self {
+            Self::Background(w) => w.fork_proxy,
+            #[cfg(test)]
+            Self::Local(_) => false,
+        }
+    }
+
     /// Open a session for another process on this worker's latest frozen snapshot without draining pipelined
     /// `import_section_async` replies. Returns the session's endpoint and the count of sections replayed since
     /// `load_bootstrap_image` that are already included in the session's frozen snapshot.
     pub fn fork_async(&mut self, name: &str) -> Result<(EndpointId, usize), String> {
         use std::os::linux::net::SocketAddrExt;
         let Self::Background(w) = self else { unreachable!("file builds use the kernel process") };
-        w.drain_ready()?;
+        if !w.fork_proxy {
+            w.drain_ready()?;
+        }
         let addr = std::os::unix::net::SocketAddr::from_abstract_name(fork_socket(w.endpoint.pid))
             .map_err(|e| e.to_string())?;
         let mut stream = std::os::unix::net::UnixStream::connect_addr(&addr)
@@ -582,6 +628,7 @@ impl BuildKernel {
     /// Drain any already-completed pipelined `import_section_async` replies without blocking.
     pub fn drain_ready(&mut self) -> Result<(), String> {
         let Self::Background(w) = self else { return Ok(()) };
+        if w.fork_proxy { return Ok(()); }
         w.drain_ready()
     }
 
@@ -1190,6 +1237,7 @@ impl BuildKernel {
     /// Whether the kernel process can still be reached.
     pub fn alive(&mut self) -> bool {
         match self {
+            Self::Background(w) if w.fork_proxy => leap_sys::process::process_alive(w.endpoint.pid),
             Self::Background(w) => w.lost.is_none() && w.child.as_mut().is_none_or(|child| matches!(child.try_wait(), Ok(None))),
             #[cfg(test)]
             Self::Local(_) => true,
@@ -1443,6 +1491,8 @@ pub struct Worker {
     owns_trust_log: bool,
     /// Whether the worker was told to end ([`Request::Retire`]), so that dropping it sends nothing.
     ended: bool,
+    /// Whether this handle only proxies `fork_async` to another process's kernel worker.
+    fork_proxy: bool,
     /// The worker's latest totals (instructions, cycles, CPU times), and those of the workers it replaced, which the
     /// process's background counters are the sum of.
     reported: Totals,
@@ -1674,7 +1724,7 @@ impl Worker {
             output: BufReader::new(output), input: BufWriter::new(input), fd, endpoint: EndpointId { pid: 0, slot: 0, serial: 0 }, child, pending: None, pending_imports: 0, deferred_failure: None, lost: None,
             kept: Kept::default(), absent: FxHashSet::default(), branch: None, revision: None, own_from: 0, report: None, refused: Vec::new(), refused_before: Default::default(), limits: Default::default(),
             installed: Vec::new(), replayed: 0, registered: Vec::new(), retired: Vec::new(),
-            trust_log: None, owns_trust_log: false, ended: false,
+            trust_log: None, owns_trust_log: false, ended: false, fork_proxy: false,
             reported: Totals::default(), earlier: Totals::default(),
         };
         worker.endpoint = EndpointId::from_bytes(&worker.read_done()??)?;
@@ -1682,6 +1732,7 @@ impl Worker {
     }
 
     fn request(&mut self, request: &Request) {
+        assert!(!self.fork_proxy, "ForkProxy kernel handle only supports fork_async");
         // Any other request makes the open tentative layers part of the module, as the worker does.
         if settles(request) { self.kept.settle(); }
         // A kernel process that ended is reported by the answer awaited next.

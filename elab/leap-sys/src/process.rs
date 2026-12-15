@@ -213,6 +213,61 @@ pub fn managed_child_cmd(cmd: &mut std::process::Command) {
     configure_child_cmd(cmd, true);
 }
 
+/// Configure `cmd` to start in a new session (`setsid`) detached from the caller's controlling terminal and process group.
+pub fn detached_cmd(cmd: &mut std::process::Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: `setsid` is async-signal-safe and touches no memory.
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = cmd;
+}
+
+/// Place the calling process in a new process group led by its own PID.
+pub fn set_new_process_group() {
+    #[cfg(unix)]
+    // SAFETY: `setpgid(0, 0)` touches no memory.
+    unsafe {
+        let _ = libc::setpgid(0, 0);
+    }
+}
+
+/// Effective user ID of the calling process.
+pub fn effective_uid() -> u32 {
+    #[cfg(unix)]
+    // SAFETY: `geteuid` touches no memory.
+    unsafe { libc::geteuid() }
+    #[cfg(not(unix))]
+    0
+}
+
+/// Whether process `pid` currently exists (including as a non-zombie target reachable by signal 0).
+pub fn process_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    // SAFETY: `kill(pid, 0)` only checks process existence without sending a signal.
+    unsafe {
+        if libc::kill(pid as libc::pid_t, 0) == 0 {
+            true
+        } else {
+            errno() == libc::EPERM
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
 /// Poll `fd` for readability up to `timeout_ms` milliseconds (-1 waits forever); returns `Ok(true)` if ready,
 /// `Ok(false)` on timeout, or `Err(io::Error)` on failure (including `EINTR`).
 pub fn poll_read(fd: i32, timeout_ms: i32) -> io::Result<bool> {
