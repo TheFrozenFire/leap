@@ -502,11 +502,22 @@ vm_ssh_for() {
   return "$status"
 }
 # vm_ssh_stream ID ARGS...: vm_ssh on a connection of its own, not the shared master: one connection carries about
-# 40 MB/s, so a bulk stream (an archive piped in or out) takes its own.
+# 40 MB/s, so a bulk stream (an archive piped in or out) takes its own. A changed host key fails the connection before
+# ssh reads or writes any of the stream, so the retry on the derived ssh_config carries all of it.
 vm_ssh_stream() {
-  local id=$1
+  local id=$1 err status=0
   shift
-  ssh -F "$R/ssh/$id" -o ControlMaster=no -o ControlPath=none "$id" "$@"
+  err=$(mktemp)
+  ssh -F "$R/ssh/$id" -o ControlMaster=no -o ControlPath=none "$id" "$@" 2> >(tee "$err" >&2) || status=$?
+  if [ "$status" = 255 ] && host_key_changed "$err"; then
+    say "$id is on another machine now; deriving its ssh_config again"
+    rm -f "$err"
+    vm_ssh_config "$id" || return 255
+    ssh -F "$R/ssh/$id" -o ControlMaster=no -o ControlPath=none "$id" "$@"
+    return
+  fi
+  rm -f "$err"
+  return "$status"
 }
 
 # vm_rsync ID ARGS...: rsync over the VM's ssh connection; owners and groups are the VM user's.
