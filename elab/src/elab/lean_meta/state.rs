@@ -1449,9 +1449,12 @@ fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>, 
 
 /// Materialize an exception's captured native declarations without modifying the engine state.
 pub(super) fn captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: &crate::meta::projection::DiagnosticContext) -> R<Obj<lean::MetavarContext>> {
-    let mut m = empty_context(rt)?.into_mut();
-    m.set_depth(Obj::<lean_rt::view::Nat>::of_u64(ctx.depth as u64));
-    let mut m = m.into_obj();
+    let m = empty_context(rt)?;
+    extend_captured_context(rt, m, ctx)
+}
+
+pub(super) fn extend_captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, ctx: &crate::meta::projection::DiagnosticContext) -> R<Obj<lean::MetavarContext>> {
+    let mut m = with_depth(m, ctx.depth);
     let (mut counter, mut lcounter) = (
         nat_of(m.borrow().mvar_counter(), "metavariable index out of range")?,
         nat_of(m.borrow().lmvar_counter(), "metavariable index out of range")?,

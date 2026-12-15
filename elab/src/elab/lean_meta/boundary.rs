@@ -2774,7 +2774,15 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     rt.host.forward_depth += 1;
     let scope = super::messages::enter(rt, super::messages::Caller::Command(csref.to_owned()));
     let outer_view = super::enter_caller(rt, csref);
+    let outer_scope = rt.elab().m.engine().enter_tactic_scope();
+    // A declaration can be elaborated inside a tactic via liftCommandElabM.
+    // Its reset must not freeze the caller's unfinished frames or consume its holes.
+    let enabled = rt.elab().info.enabled;
+    let outer_info = std::mem::take(&mut rt.elab().info);
+    rt.elab().info.enabled = enabled;
     let r = forwarded_command(rt, syntax, cctx, csref, &stx, entry);
+    rt.elab().info = outer_info;
+    rt.elab().m.engine().leave_tactic_scope(outer_scope);
     super::leave_caller(rt, outer_view);
     let messages = super::messages::leave(rt, scope);
     rt.host.forward_depth = forward_depth;
@@ -3381,8 +3389,28 @@ fn mk_app_m_of<C: Core>(rt: &mut Rt<H<C>>, head: AppHead<'_>, lean_xs: Ref<'_, A
     let r = entered_try!(rt, old, r);
     let drawn = rt.elab().app_builder_fresh - fresh0;
     entered_try!(rt, old, advance_ngen(rt, m.csref, drawn));
+    use crate::elab::app_builder::Outcome;
     let built = match engine_err(rt, r) {
-        Ok(b) => b,
+        Ok(Outcome::Application(b)) => b,
+        Ok(Outcome::Mismatch(f, x, mut ctx)) => {
+            // Outer variables are read-only at a new depth. Extend the caller's persistent
+            // context with the builder's private bindings only for the throwing action.
+            ctx.exprs.retain(|(_, d, _, _)| d.depth >= ctx.depth);
+            ctx.levels.retain(|(_, depth, _)| *depth >= ctx.depth);
+            // Normal write-back numbers the private variables without exporting them.
+            leave(rt, old, &[])?;
+            let caller = m.sref.get_owned();
+            let local = state::extend_captured_context(rt, caller.borrow().mctx().to_owned(), &ctx)?;
+            let mut st = caller.into_mut();
+            st.set_mctx(local);
+            let temporary = rt.new_ref(st.into_obj());
+            let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args: vec![f, x] };
+            let action = throw_action(rt, "", &msg)?;
+            return rt.apply_obj(action.into_obj(), [
+                m.ctx.to_owned().erase(), temporary.erase(), m.cctx.to_owned().erase(),
+                m.csref.to_owned().erase(), Obj::scalar(0),
+            ]);
+        }
         Err(e) => {
             leave(rt, old, &[])?;
             return e;
