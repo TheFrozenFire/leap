@@ -3063,6 +3063,68 @@ private theorem Worker.Engine.checked_head_type (own : Option InputId) (t : term
     exact ⟨fun t ht h => post.2.1 t ht h, fun ctx ht hk h hn => post.2.2.1 ctx ht hk h hn,
       fun k h => post.2.2.2 k h⟩
 
+worker_member Engine.spine_type (en, head, sp, checked) ih legal ready run =>
+  obtain ⟨s, mid, step, branch⟩ := MBody.evalWith_bind_ok run
+  by_cases check : checked = true
+  case' pos => replace step := (evalWith_dite_pos check).symm.trans step
+  case' neg => replace step := (evalWith_dite_neg check).symm.trans step
+  all_goals
+    obtain ⟨⟨r, first⟩, _, call, step⟩ := bind_call_ok step
+    have child := ih _ _ _ _ _ call
+    have post := child.2 legal ⟨ready.1, trivial⟩
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok step
+    cases r
+    case Err =>
+      cases Result.ok_injective ret
+      cases Result.ok_injective (MBody.evalWith_lift_ok branch).1
+      exact ⟨fun t ht h => post.2.1 t ht h, fun ctx ht hk h hn => post.2.2.1 ctx ht hk h hn,
+        fun k h => post.2.2.2 k h⟩
+    cases Result.ok_injective ret
+    obtain ⟨_, cut⟩ := child.1
+    have valid := allReplies_suffix (cut ▸ legal)
+    iterate 4 obtain ⟨_, _, branch⟩ := bind_lift_ok branch
+    obtain ⟨s, _, loop, branch⟩ := bind_call_ok branch
+    have tail := (ih _ _ _ _ _ loop).2 valid
+      ⟨trivial, post.1.2, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial,
+        trivial, trivial, trivial, post.1.2.2.1, post.1.2.2.2.1, ready.1.2.1, ready.1.2.2.1⟩
+    cases s <;> cases Result.ok_injective (MBody.evalWith_lift_ok branch).1
+    all_goals
+      refine ⟨?_, ?_, ?_⟩
+      · intro t ht h
+        have h1 := (post.2.1 t ht h).2
+        exact tail.2.1 t ht h1 trivial h1.2.2.2.1 h1.2.2.2.2.1
+      · intro ctx ht hk h hn
+        have h1 := (post.2.2.1 ctx ht hk h hn).2
+        exact tail.2.2.1 ctx ht hk h1 hn h1.2.2.1 h1.2.2.2.1 h1.2.1 h.2.1
+      · intro k h
+        have h1 := (post.2.2.2 k h).2
+        exact tail.2.2.2 k h1 (congrArg Prod.fst h1) (congrArg (fun x => x.2.2.1) h1)
+          (congrArg Prod.fst h) (congrArg (fun x => x.2.2.1) h)
+
+worker_member Engine.checked_type (en, v) ih legal ready run =>
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨hit, _, run⟩ := bind_lift_ok run
+  cases hit
+  case some =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun _ _ h => ⟨trivial, h⟩, fun _ _ _ h => ⟨trivial, h⟩, fun _ h => ⟨trivial, h⟩⟩
+  obtain ⟨⟨r, next⟩, mid, guarded, run⟩ := MBody.evalWith_bind_ok run
+  have post := worker_guard_kept (child := fun engine => MBody.call
+    Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.index
+    (v, engine)) (WorkerKept.refl en) (by
+      intro depth result stop live call
+      have child := (ih _ _ _ _ _ (MBody.evalWith_call_ok call)).2 legal ⟨trivial, ready.1⟩
+      exact ⟨fun t ht h => (child.2.1 t ht h).2,
+        fun ctx ht hk h => (child.2.2.1 ctx ht hk h).2, (child.2.2.2 _ rfl).2⟩) guarded
+  have ret := (MBody.evalWith_lift_ok run).1
+  cases r
+  case Err =>
+    cases Result.ok_injective ret
+    return_worker_kept post
+  iterate 2 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+  cases Result.ok_injective ret
+  return_worker_kept post
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -3111,6 +3173,12 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.checked_head_type.index
   · subst i
     exact Worker.Engine.checked_head_type own t e c hst x
+  by_cases member : i = Engine.spine_type.index
+  · subst i
+    exact Worker.Engine.spine_type own t e c hst x
+  by_cases member : i = Engine.checked_type.index
+  · subst i
+    exact Worker.Engine.checked_type own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
