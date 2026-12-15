@@ -64,6 +64,23 @@ pub struct Io {
     /// build records the files its elaboration reads (`include_str` and the like), on which its cached artifact
     /// depends, and a program run what its result depends on.
     pub observed: Option<Observed>,
+    /// If set, freeze [`Self::observed`] once `IO.FS.rename` atomically publishes this path, so post-publication work
+    /// in the same process (such as inline native library builds after `LakeOptions meta` publishes its metadata) is
+    /// excluded from the published output's dependencies.
+    observed_until: Option<std::path::PathBuf>,
+    observed_frozen: bool,
+    /// True while builtin static-relative `include_str` is resolving and reading its file relative to `ctx.fileName`.
+    source_relative_read: bool,
+}
+
+/// One file read observed during elaboration: the raw path Lean passed to `IO.FS.Handle.mk`, its cwd-anchored
+/// lexical absolute path, and whether it originated from builtin static-relative `include_str`.
+#[derive(Default, Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub struct ObservedRead {
+    pub raw: std::path::PathBuf,
+    pub abs: std::path::PathBuf,
+    #[serde(default)]
+    pub source_relative: bool,
 }
 
 /// What Lean code observed of the world outside the process, through the primitives that read it: each path made
@@ -72,6 +89,9 @@ pub struct Io {
 pub struct Observed {
     /// Files opened for reading (`IO.FS.Handle.mk`), whether they opened or not.
     pub read: std::collections::BTreeSet<std::path::PathBuf>,
+    /// Detailed read records preserving raw vs cwd-anchored paths and builtin `include_str` provenance.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub read_details: std::collections::BTreeSet<ObservedRead>,
     /// Directories listed (`System.FilePath.readDir`).
     pub listed: std::collections::BTreeSet<std::path::PathBuf>,
     /// Paths whose metadata was read following a final symbolic link (`System.FilePath.metadata`), or not
@@ -104,12 +124,45 @@ fn absolute(path: &str) -> std::path::PathBuf {
 
 /// Record with `f` what Lean code observes, while recording.
 fn observe<H: Host>(rt: &mut Rt<H>, f: impl FnOnce(&mut Observed)) {
-    if let Some(o) = &mut rt.io.observed {
-        f(o);
-    }
+    rt.io.record(f);
 }
 
 impl Io {
+    /// Begin recording observations into a fresh [`Observed`], optionally freezing them once `IO.FS.rename`
+    /// atomically publishes `until`.
+    pub fn start_observing(&mut self, until: Option<std::path::PathBuf>) {
+        self.observed = Some(Default::default());
+        self.observed_until = until.map(|p| std::path::absolute(&p).unwrap_or(p));
+        self.observed_frozen = false;
+        self.source_relative_read = false;
+    }
+    /// Finish recording and return the observations collected so far.
+    pub fn take_observed(&mut self) -> Option<Observed> {
+        self.observed_until = None;
+        self.observed_frozen = false;
+        self.source_relative_read = false;
+        self.observed.take()
+    }
+    /// Mark whether subsequent `IO.FS.Handle.mk` reads originate from builtin static-relative `include_str`,
+    /// returning the previous value.
+    pub fn set_source_relative_read(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.source_relative_read, on)
+    }
+    fn record(&mut self, f: impl FnOnce(&mut Observed)) {
+        if !self.observed_frozen {
+            if let Some(o) = &mut self.observed {
+                f(o);
+            }
+        }
+    }
+    fn is_observing(&self) -> bool {
+        self.observed.is_some() && !self.observed_frozen
+    }
+    fn note_rename(&mut self, dst: &str) {
+        if self.observed_until.as_ref().is_some_and(|until| absolute(dst) == *until) {
+            self.observed_frozen = true;
+        }
+    }
     /// The current standard streams, which revert to the process's.
     pub fn take_streams(&mut self) -> [Option<Obj>; 3] {
         std::mem::take(&mut self.streams)
@@ -266,6 +319,7 @@ pub(crate) fn user_fail(msg: &str) -> R<Obj> {
 
 /// `s` as a C string, or the error `mk_embedded_nul_error` gives when it has a NUL byte.
 fn c_str(s: Ref) -> Result<CString, R<Obj>> {
+    crate::interp::observe_str_capi(s.addr());
     CString::new(s.str()).map_err(|_| fail(embedded_nul_error(s)))
 }
 /// `mk_embedded_nul_error`: the error of string `s`, which has a NUL byte, as a C string.
@@ -285,6 +339,7 @@ macro_rules! c_str {
 
 /// `s` as a file-system path, or the error `mk_embedded_nul_error` gives when it has a NUL byte.
 fn fs_path(s: Ref<'_>) -> Result<&std::path::Path, R<Obj>> {
+    crate::interp::observe_str_capi(s.addr());
     let text = s.str();
     if text.as_bytes().contains(&0) { Err(fail(embedded_nul_error(s))) } else { Ok(std::path::Path::new(text)) }
 }
@@ -366,7 +421,13 @@ crate::prim! {
             _ => (libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND, c"a"),
         };
         if matches!(mode, 0 | 3) {
-            observe(rt, |o| { o.read.insert(absolute(path.str())); });
+            let raw = std::path::PathBuf::from(path.str());
+            let abs = absolute(path.str());
+            let source_relative = rt.io.source_relative_read;
+            observe(rt, |o| {
+                o.read.insert(abs.clone());
+                o.read_details.insert(ObservedRead { raw, abs, source_relative });
+            });
         }
         // Opening a regular file, or creating one, does not wait for another process (a FIFO's open does).
         let regular = std::fs::metadata(path.str()).map_or(true, |m| m.is_file());
@@ -406,6 +467,7 @@ pub fn write_process<H: Host>(rt: &mut Rt<H>, fd: i32, b: &[u8]) -> std::io::Res
 crate::prim! {
     /// `IO.FS.Handle.putStr (h : @&) (s : @&)`.
     pub(crate) fn put_str(rt, h: Ref<HandleObj>, s: Ref<crate::view::Str>, _w: Erased) -> Obj {
+        rt.observe_str(s.addr());
         write_bytes(rt, h, s.bytes())
     }
 }
@@ -641,12 +703,24 @@ fn system_time(sec: i64, nsec: i64) -> Obj {
 }
 /// `IO.FS.Metadata` { accessed, modified : SystemTime; byteSize, numLinks : UInt64; type : FileType } of `path`,
 /// following a final symbolic link or not.
-fn metadata_of(path: Ref, follow: bool) -> R<Obj> {
+fn metadata_of<H: Host>(rt: &mut Rt<H>, path: Ref, follow: bool) -> R<Obj> {
     use std::os::unix::fs::MetadataExt;
     let p = fs_path!(path);
     let st = match if follow { std::fs::metadata(p) } else { std::fs::symlink_metadata(p) } {
         Ok(st) => st,
         Err(e) => {
+            if follow && e.kind() == std::io::ErrorKind::NotFound {
+                // `IO.FS.readFile` / `readBinFile` calls `metadata` (`follow = true`) before `Handle.mk`, so a
+                // missing file fails here before `handle_mk` ever runs; record it in `read_details` as an observed
+                // absence. `symlinkMetadata` (`follow = false`) is tracked via `o.lstat` instead so a dangling
+                // symlink replacing an absent path is never conflated with `ENOENT`.
+                let raw = std::path::PathBuf::from(path.str());
+                let abs = absolute(path.str());
+                let source_relative = rt.io.source_relative_read;
+                observe(rt, |o| {
+                    o.read_details.insert(ObservedRead { raw, abs, source_relative });
+                });
+            }
             let e = os_code(&e);
             return fail(uv_error(-e, e, Some(path)));
         }
@@ -664,14 +738,14 @@ crate::prim! {
     /// `System.FilePath.metadata (path : @&)`.
     pub(crate) fn metadata(rt, path: Ref, _w: Erased) -> Obj {
         observe(rt, |o| { o.stat.insert(absolute(path.str())); });
-        metadata_of(path, true)
+        metadata_of(rt, path, true)
     }
 }
 crate::prim! {
     /// `System.FilePath.symlinkMetadata (path : @&)`.
     pub(crate) fn symlink_metadata(rt, path: Ref, _w: Erased) -> Obj {
         observe(rt, |o| { o.lstat.insert(absolute(path.str())); });
-        metadata_of(path, false)
+        metadata_of(rt, path, false)
     }
 }
 crate::prim! {
@@ -687,7 +761,10 @@ crate::prim! {
 crate::prim! {
     /// `IO.FS.rename (old new : @&)`.
     pub(crate) fn rename(rt, from: Ref, to: Ref, _w: Erased) -> Obj {
-        let Err(e) = std::fs::rename(fs_path!(from), fs_path!(to)) else { return unit() };
+        let Err(e) = std::fs::rename(fs_path!(from), fs_path!(to)) else {
+            rt.io.note_rename(to.str());
+            return unit();
+        };
         let both = Obj::string(&format!("{} and/or {}", from.str(), to.str()));
         fail(io_error(os_code(&e), Some(both.borrow())))
     }
@@ -868,7 +945,7 @@ crate::prim! {
         let cwd = if cwd.is_scalar() { None } else { Some(c_text(cwd.field(0))) };
         let inherit_env = sa.scalar_field::<u8>(5, 0) != 0;
         let setsid = sa.scalar_field::<u8>(5, 1) != 0;
-        if rt.io.observed.is_some() {
+        if rt.io.is_observing() {
             let string = |o: Ref| String::from_utf8_lossy(c_text(o).as_bytes()).into_owned();
             let vars = sa.field(4);
             let spawn = Spawn {
@@ -1035,5 +1112,42 @@ crate::prim! {
         let r: Obj = rt.apply_obj(f, [Obj::scalar(0)])?;
         eprintln(rt, &format!("{}\nAllocation profiling data is not available, compile lean using `-D RUNTIME_STATS=ON`\n", msg.str()))?;
         Ok(r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn observed_freezes_at_until_rename() {
+        let mut io = Io::default();
+        let target = std::path::PathBuf::from("/tmp/leap-observed-until-test.json");
+        io.start_observing(Some(target.clone()));
+        assert!(io.is_observing());
+
+        io.record(|o| { o.env.insert("BEFORE".into()); });
+        io.note_rename("/tmp/other-file.json");
+        assert!(io.is_observing());
+        io.record(|o| { o.env.insert("STILL_BEFORE".into()); });
+
+        io.note_rename("/tmp/leap-observed-until-test.json");
+        assert!(!io.is_observing());
+        io.record(|o| { o.env.insert("AFTER".into()); });
+
+        let obs = io.take_observed().expect("recorded observations");
+        assert!(obs.env.contains("BEFORE"));
+        assert!(obs.env.contains("STILL_BEFORE"));
+        assert!(!obs.env.contains("AFTER"));
+        assert!(!io.is_observing());
+
+        // Subsequent recording starts unfrozen with no leftover `until` path.
+        io.start_observing(None);
+        assert!(io.is_observing());
+        io.note_rename("/tmp/leap-observed-until-test.json");
+        assert!(io.is_observing());
+        io.record(|o| { o.env.insert("NEXT".into()); });
+        let next = io.take_observed().expect("next observations");
+        assert!(next.env.contains("NEXT"));
     }
 }
