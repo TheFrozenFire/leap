@@ -269,8 +269,9 @@ theorem inductive.verify_recs_loop1_src {iter : core.slice.iter.Iter U32}
     obtain ⟨_, pre⟩ := body_prefix _ _ remRun
     exact ih () (it1, m1) _ _ _ (MBody.evalWith_call_ok run0) flat1 (allReplies_suffix (pre ▸ legal0))
 
-/-- `declare_supplied_loop` (`inductive.rs:2161-2170`) replaces each supplied recursor after copying its `k` flag
-from the generated declaration; `inductive.replace` preserves `env.decls.flat`. -/
+/-- `declare_supplied_loop` (`inductive.rs:2161-2170`) replaces each supplied recursor after copying its `induct`
+field (the eliminated inductive) from the generated recursor of the same name; `inductive.replace` preserves
+`env.decls.flat`. -/
 theorem inductive.declare_supplied_loop_src {generated : Slice env.Decl}
     {iter : core.slice.iter.Iter inductive.Rec} {input out : parse.Input}
     {own : Option InputId} {q rest : Cursor pureSignature}
