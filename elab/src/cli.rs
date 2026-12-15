@@ -2819,7 +2819,7 @@ impl Workspace {
             // `.olean` files takes a while once.
             let n = oleans.len();
             let noun = if n == 1 { "module" } else { "modules" };
-            log_progress(cfg, &format!("Converting {n} {noun} from stock .olean files (each checked by leap's kernel; one-time, cached across projects)..."));
+            log_progress(cfg, &format!("Converting {n} {noun} from stock .olean files (each checked by leap's kernel; one-time in this workspace)..."));
         }
         for row in plan["modules"].as_array_mut().expect("the plan's modules") {
             if let Some(olean) = row["name"].as_str().and_then(|m| oleans.get(m)) {
@@ -3104,7 +3104,7 @@ impl Workspace {
         let cache = crate::build::user_cache::UserCache::open();
         let entries = cached_entries(&cache, &base, &dependencies, &settings, &self.dir, leap_only)?;
         let files: Vec<PathBuf> = dependencies.iter().map(|m| m.file.clone())
-            .chain(entries.iter().flat_map(|(_, _, e)| e.reads.iter().cloned())).collect();
+            .chain(entries.iter().flat_map(|(_, _, e)| e.reads.iter().chain(&e.stock_files).cloned())).collect();
         let stamps: Option<Vec<_>> = crate::build::par::map(&files, |f| crate::build::plan_cache::stamp(f)).into_iter().collect();
         // In canonical order (`artifact::canonical_order`), whatever order the plan took them in: a set of the same
         // modules is the same set, with the same cache entries (its snapshot and kernel image), in every workspace.
@@ -6011,6 +6011,7 @@ mod tests {
                 artifact: [id; 32],
                 messages: String::new(),
                 reads: Vec::new(),
+                stock_files: Vec::new(),
                 path_dependent,
             },
         );

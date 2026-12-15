@@ -2420,12 +2420,12 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
 /// `settings` of it. Returns the messages stock's build of it logged ([`crate::elab::lean_meta::StockFiles`]).
 fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &std::path::Path,
     imports: Vec<crate::parse::state::Import>, settings: Option<&str>, leap_built: &[(String, std::path::PathBuf)], start: usize, stages: &mut Stages)
-    -> Result<(String, Vec<std::path::PathBuf>), String>
+    -> Result<(String, Vec<(std::path::PathBuf, crate::artifact::Hash)>), String>
 {
     let stand_in_mod = enter_stand_in(cx, m, start);
     let files = crate::elab::lean_meta::StockFiles::of(olean)?;
     olean_fault("read");
-    let (stock, regions, images) = crate::elab::lean_meta::stock_module(&mut cx.e, m, &files, stand_in_mod)?;
+    let (stock, regions, images, consumed) = crate::elab::lean_meta::stock_module(&mut cx.e, m, &files, stand_in_mod)?;
     olean_fault("decode");
     // The module starts as its header starts it ([`module`]), Lake's settings and its imports' initializers included:
     // what those register (simp, simproc and grind sets, options) is what its records' Lean code finds.
@@ -2453,7 +2453,7 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
     install_stand_in(cx, m, k, StandIn { consts, wf: stock.wf, structural: stock.structural, visibility: stock.visibility,
         records, parse, regions: Some(regions) }, stages)?;
     olean_fault("install");
-    Ok((files.messages(), files.paths(olean)))
+    Ok((files.messages(), consumed))
 }
 
 /// The gate's fault at phase `phase` of a conversion of stock's `.olean` (`LEAP_TEST_OLEAN_FAULT`, which only its test

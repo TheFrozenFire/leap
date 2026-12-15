@@ -3665,6 +3665,7 @@ pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result
 /// server, private; one outside the module system) and its `.ir.sig` and `.ir` (none when it has no IR); and the log
 /// of its build, as its trace records it ([`StockFiles::messages`]).
 pub struct StockFiles {
+    pub trace: (std::path::PathBuf, [u8; 32]),
     pub olean: Vec<(std::path::PathBuf, u64)>,
     pub ir: Vec<(std::path::PathBuf, u64)>,
     log: serde_json::Value,
@@ -3674,9 +3675,15 @@ impl StockFiles {
     /// The files of the module whose `.olean` is `olean`, as the build's trace beside it (`.trace`) lists its outputs:
     /// each `HASH.EXT` is the file of extension `EXT` beside the `.olean`, which must hash to `HASH`.
     pub fn of(olean: &std::path::Path) -> Result<StockFiles, String> {
+        let olean = if olean.is_absolute() {
+            olean.to_path_buf()
+        } else {
+            std::env::current_dir().map_err(|e| format!("current_dir: {e}"))?.join(olean)
+        };
         let base = olean.with_extension("");
         let trace = base.with_extension("trace");
         let text = std::fs::read_to_string(&trace).map_err(|e| format!("{}: {e}", trace.display()))?;
+        let trace_hash = *blake3::hash(text.as_bytes()).as_bytes();
         let mut json: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", trace.display()))?;
         let outputs = &json["outputs"];
         let file = |v: &serde_json::Value| -> Result<(std::path::PathBuf, u64), String> {
@@ -3694,22 +3701,13 @@ impl StockFiles {
             (serde_json::Value::Null, serde_json::Value::Null) => Vec::new(),
             (sig, ir) => vec![file(sig)?, file(ir)?],
         };
-        Ok(StockFiles { olean, ir, log: json["log"].take() })
+        Ok(StockFiles { trace: (trace, trace_hash), olean, ir, log: json["log"].take() })
     }
 
     /// The messages the module's build logged, which Lake replays for it, as a build's `M.messages` holds them
     /// ([`trace_messages`]).
     pub fn messages(&self) -> String {
         trace_messages(&self.log)
-    }
-
-    /// Every file on disk that this stock build conversion depends on (`.trace`, `.olean*`, `.ir*`).
-    pub fn paths(&self, olean: &std::path::Path) -> Vec<std::path::PathBuf> {
-        let mut out = Vec::with_capacity(1 + self.olean.len() + self.ir.len());
-        out.push(olean.with_extension("trace"));
-        out.extend(self.olean.iter().map(|(p, _)| p.clone()));
-        out.extend(self.ir.iter().map(|(p, _)| p.clone()));
-        out
     }
 }
 
@@ -3740,10 +3738,10 @@ const STOCK_TOOLCHAIN: lean_rt::verified::Toolchain<'static> =
     lean_rt::verified::Toolchain { version: env!("LEAN_VERSION"), githash: env!("LEAN_GITHASH") };
 
 /// A module of stock's build from its files `files`, read as files leap does not trust (`lean_rt::verified`), the
-/// `module`-th of the build: what `LeapExport` exports of it ([`stock::StockModule`]) and its extension entries and IR
-/// compacted for its artifact, laid out as [`export_stand_in_entries`] lays out a stand-in's.
+/// `module`-th of the build: what `LeapExport` exports of it ([`stock::StockModule`]), its extension entries and IR
+/// compacted for its artifact, its immortal images, and the exact `(path, blake3)` pairs consumed from disk.
 pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, module: u32)
-    -> Result<(stock::StockModule, ExportedRegions, StockImages), String>
+    -> Result<(stock::StockModule, ExportedRegions, StockImages, Vec<(std::path::PathBuf, [u8; 32])>), String>
 {
     use lean_rt::verified::Image;
     let read = |files: &[(std::path::PathBuf, u64)]| {
@@ -3754,6 +3752,12 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     // never frees, and caches of persistent objects (names, converted terms) are keyed by their addresses.
     let olean: &'static Image = read(&files.olean)?.into_immortal();
     let ir_image: Option<&'static Image> = if files.ir.is_empty() { None } else { Some(read(&files.ir)?.into_immortal()) };
+    let mut consumed = Vec::with_capacity(1 + files.olean.len() + files.ir.len());
+    consumed.push(files.trace.clone());
+    consumed.extend(files.olean.iter().zip(olean.hashes()).map(|((p, _), &h)| (p.clone(), h)));
+    if let Some(ir) = ir_image {
+        consumed.extend(files.ir.iter().zip(ir.hashes()).map(|((p, _), &h)| (p.clone(), h)));
+    }
     let ir_root = match ir_image {
         Some(ir) => Some(ir.module_data(files.ir.len() - 1).map_err(|e| format!("its IR: {e}"))?),
         None => None,
@@ -3777,7 +3781,7 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     let entries = compact_entries(rt, name, entries_root.ref_handle())?;
     let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &format!("{name}#cold"), r.ref_handle())).transpose()?;
     let ir = compact_entries(rt, &format!("{name}#ir"), ir_root.ref_handle())?;
-    Ok((stock, ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls }, StockImages { olean, parts: n }))
+    Ok((stock, ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls }, StockImages { olean, parts: n }, consumed))
 }
 
 /// The `.olean` image of a module of stock's build, kept for the process as [`stock_module`]'s are: names and terms

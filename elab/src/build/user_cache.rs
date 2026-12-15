@@ -26,6 +26,8 @@ pub(crate) struct Entry {
     pub(crate) messages: String,
     /// The files its elaboration read, which the lookup found unchanged.
     pub(crate) reads: Vec<PathBuf>,
+    /// The stock `.trace`/`.olean*`/`.ir*` files a converted stand-in entry depends on (empty for source builds).
+    pub(crate) stock_files: Vec<PathBuf>,
     /// Whether the module's elaboration observed or embedded its source path (scoped per canonical source path).
     pub(crate) path_dependent: bool,
 }
@@ -98,17 +100,21 @@ impl UserCache {
         if entry.get("workspace").and_then(|v| v.as_str()) != Some(canon_ws.to_string_lossy().as_ref()) {
             return None;
         }
-        let stock_files = entry.get("stock_files").and_then(|v| v.as_array())?;
-        if stock_files.is_empty() {
+        let stock_files_json = entry.get("stock_files").and_then(|v| v.as_array())?;
+        if stock_files_json.is_empty() {
             return None;
         }
-        for item in stock_files {
+        let mut stock_files = Vec::with_capacity(stock_files_json.len());
+        for item in stock_files_json {
             let (Some(file), Some(hash)) = (item[0].as_str(), item[1].as_str()) else { return None };
+            // Read the recorded current path directly (without canonicalizing away symlinks) so retargeting a
+            // symlink invalidates even if the old target file still exists on disk.
             if std::fs::read(file).map_or(true, |bytes| blake3::hash(&bytes).to_hex().as_str() != hash) {
                 return None;
             }
+            stock_files.push(PathBuf::from(file));
         }
-        self.validate_entry(&entry, &path, source, Some(&canon_src), true)
+        self.validate_entry(&entry, &path, source, Some(&canon_src), stock_files, true)
     }
 
     /// The entry of `key`, when the store has its artifact and the files the module read are unchanged: those its entry
@@ -121,9 +127,9 @@ impl UserCache {
             let canon = canonical_source(source);
             let path_key = key_for_path(key, &canon);
             let (scoped_path, scoped_entry) = self.read_index(&path_key)?;
-            return self.validate_entry(&scoped_entry, &scoped_path, source, Some(&canon), true);
+            return self.validate_entry(&scoped_entry, &scoped_path, source, Some(&canon), Vec::new(), true);
         }
-        self.validate_entry(&entry, &path, source, None, false)
+        self.validate_entry(&entry, &path, source, None, Vec::new(), false)
     }
 
     fn read_index(&self, key: &Hash) -> Option<(PathBuf, serde_json::Value)> {
@@ -143,6 +149,7 @@ impl UserCache {
         path: &Path,
         source: &Path,
         expected_source_path: Option<&Path>,
+        stock_files: Vec<PathBuf>,
         path_dependent: bool,
     ) -> Option<Entry> {
         if let Some(canon) = expected_source_path {
@@ -170,6 +177,7 @@ impl UserCache {
             artifact,
             messages: entry["messages"].as_str().expect("an index entry's messages").to_owned(),
             reads,
+            stock_files,
             path_dependent,
         })
     }
@@ -220,9 +228,11 @@ impl UserCache {
         std::fs::write(&mark, b"").unwrap_or_else(|e| panic!("{}: {e}", mark.display()));
     }
 
-    /// Record a converted stock `.olean` (`Origin::StandIn`) under a workspace- and source-scoped key validated against
-    /// every stock file's BLAKE3 (`stock_files`), leaving `index/<key>` untouched so portable source builds and
-    /// `--no-olean` remain independent and unknown stock provenance never crosses checkouts.
+    /// Record a converted stock `.olean` (`Origin::StandIn`) under a workspace- and source-scoped key bound to the
+    /// exact `(current_path, blake3)` pairs consumed during conversion (`stock_files`), leaving `index/<key>` untouched
+    /// so portable source builds and `--no-olean` remain independent and unknown stock provenance never crosses
+    /// checkouts. Fails closed (declines to publish) if `stock_files` is empty or if any current path on disk no longer
+    /// matches the consumed hash (e.g. concurrent Lake replacement or symlink retargeting).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn record_stand_in(
         &self,
@@ -232,20 +242,24 @@ impl UserCache {
         messages: &str,
         source: &Path,
         workspace: &Path,
-        stock_files: &[PathBuf],
+        stock_files: &[(PathBuf, Hash)],
         build: &Path,
-    ) {
+    ) -> bool {
         if stock_files.is_empty() {
-            return;
+            return false;
         }
+        let canon_ws = canonical_source(workspace);
         let mut hashed = Vec::with_capacity(stock_files.len());
-        for file in stock_files {
-            let canon = canonical_source(file);
-            let Ok(bytes) = std::fs::read(&canon) else { return };
-            hashed.push([canon.to_string_lossy().into_owned(), blake3::hash(&bytes).to_hex().to_string()]);
+        for (file, consumed_hash) in stock_files {
+            // Preserve symlinks at `file`: only anchor relative paths against `canon_ws`.
+            let current = if file.is_absolute() { file.clone() } else { canon_ws.join(file) };
+            let Ok(bytes) = std::fs::read(&current) else { return false };
+            if blake3::hash(&bytes).as_bytes() != consumed_hash {
+                return false;
+            }
+            hashed.push([current.to_string_lossy().into_owned(), crate::artifact::hex(consumed_hash)]);
         }
         link(&crate::artifact::path(build, artifact), &crate::artifact::path(&self.store, artifact));
-        let canon_ws = canonical_source(workspace);
         let canon_src = canonical_source(source);
         let skey = stand_in_key(key, &canon_ws, &canon_src);
         let entry = serde_json::json!({
@@ -259,6 +273,7 @@ impl UserCache {
         self.write_index(&skey, &entry);
         let mark = self.modules.join(crate::artifact::hex(module));
         std::fs::write(&mark, b"").unwrap_or_else(|e| panic!("{}: {e}", mark.display()));
+        true
     }
 
     fn write_index(&self, key: &Hash, entry: &serde_json::Value) {
@@ -476,6 +491,8 @@ mod tests {
         let olean_b = ws_b.join("M.olean");
         std::fs::write(&olean_a, b"stock-olean-a").unwrap();
         std::fs::write(&olean_b, b"stock-olean-b").unwrap();
+        let hash_a = *blake3::hash(b"stock-olean-a").as_bytes();
+        let hash_b = *blake3::hash(b"stock-olean-b").as_bytes();
 
         let mk_art = |origin: Origin, body: &[u8]| {
             let hdr = Header { module: "M".into(), origin, base: [1; 32], direct: Vec::new() };
@@ -486,12 +503,21 @@ mod tests {
         let built_portable = mk_art(Origin::Built, b"built-portable");
 
         let (mod_key, key) = ([20; 32], [21; 32]);
-        cache.record_stand_in(&mod_key, &key, &standin_a, "from-olean-a\n", &sym_a, &ws_a, std::slice::from_ref(&olean_a), &build);
+        // Concurrent replacement before publication: consumed hash no longer matches disk -> fails closed.
+        let stale_hash = *blake3::hash(b"v1-before-concurrent-lake").as_bytes();
+        assert!(
+            !cache.record_stand_in(&mod_key, &key, &standin_a, "v1\n", &sym_a, &ws_a, &[(olean_a.clone(), stale_hash)], &build),
+            "concurrently replaced stock file must decline to publish",
+        );
+        assert!(cache.lookup_in(&key, &sym_a, &ws_a, false).is_none());
 
-        // Same-checkout warm hit works in A.
+        assert!(cache.record_stand_in(&mod_key, &key, &standin_a, "from-olean-a\n", &sym_a, &ws_a, &[(olean_a.clone(), hash_a)], &build));
+
+        // Same-checkout warm hit works in A and exposes stock_files for memo invalidation.
         let hit_a = cache.lookup_in(&key, &sym_a, &ws_a, false).expect("warm stand-in hit in ws-a");
         assert_eq!(hit_a.artifact, standin_a);
         assert!(hit_a.path_dependent);
+        assert_eq!(hit_a.stock_files, vec![olean_a.clone()]);
 
         // Distinct workspace sharing the SAME canonical source file must MISS.
         assert!(cache.lookup_in(&key, &sym_b, &ws_b, false).is_none(), "stand-in must not cross distinct symlinked workspaces");
@@ -500,9 +526,26 @@ mod tests {
         assert!(cache.lookup_in(&key, &sym_a, &ws_a, true).is_none(), "leap_only must ignore stand-in");
 
         // Recording B's stand-in does not clobber A's stand-in.
-        cache.record_stand_in(&mod_key, &key, &standin_b, "from-olean-b\n", &sym_b, &ws_b, std::slice::from_ref(&olean_b), &build);
+        assert!(cache.record_stand_in(&mod_key, &key, &standin_b, "from-olean-b\n", &sym_b, &ws_b, &[(olean_b.clone(), hash_b)], &build));
         assert_eq!(cache.lookup_in(&key, &sym_b, &ws_b, false).unwrap().artifact, standin_b);
         assert_eq!(cache.lookup_in(&key, &sym_a, &ws_a, false).unwrap().artifact, standin_a);
+
+        // Symlink retargeting with old target still present on disk MUST invalidate on reuse.
+        let (target_v1, target_v2, link_olean) = (shared.join("v1.olean"), shared.join("v2.olean"), ws_a.join("Link.olean"));
+        std::fs::write(&target_v1, b"olean-target-v1").unwrap();
+        std::fs::write(&target_v2, b"olean-target-v2").unwrap();
+        std::os::unix::fs::symlink(&target_v1, &link_olean).unwrap();
+        let sym_key = [22; 32];
+        let hash_v1 = *blake3::hash(b"olean-target-v1").as_bytes();
+        assert!(cache.record_stand_in(&mod_key, &sym_key, &standin_a, "", &sym_a, &ws_a, &[(link_olean.clone(), hash_v1)], &build));
+        assert!(cache.lookup_in(&sym_key, &sym_a, &ws_a, false).is_some());
+        std::fs::remove_file(&link_olean).unwrap();
+        std::os::unix::fs::symlink(&target_v2, &link_olean).unwrap();
+        assert!(target_v1.is_file(), "old target stays present on disk");
+        assert!(
+            cache.lookup_in(&sym_key, &sym_a, &ws_a, false).is_none(),
+            "retargeting symlinked stock file must invalidate even when old target still exists",
+        );
 
         // Modifying A's `.olean` invalidates A's stand-in without affecting B.
         std::fs::write(&olean_a, b"stock-olean-a-v2").unwrap();
