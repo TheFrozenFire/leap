@@ -14752,9 +14752,11 @@ private def BlockAtHosts (k : Model.K) (b : BlockDecl) (sp : List Model.Name) (r
   RowRefsClosed C → ∀ (P : Pred) (ν : Renaming), Hosts P ν C → RecStable ν rs →
     (∀ r ∈ rs, (r.rename ν).name ∉ P.rows.map (·.name)) → Evidence P ν
 
-private def BlockStageSpells (k : Model.K) (sp : List Model.Name) : Prop :=
-  sp ⊆ spelledNames ∧
-  ∀ n ∈ spelledNames, (∃ r ∈ logical k.entries, r.name = n) → n ∈ sp
+/-- The spelled names of a block checked at the entry `s`: exactly the fixed, spelled names that the cached context
+resolves at `s`. -/
+private def BlockStageSpells (s : parse.Input) (sp : List Model.Name) : Prop :=
+  ∀ nm, nm ∈ sp ↔ nm ∈ fixedNames ∧ nm ∈ spelledNames ∧
+    ∃ text h, SpellingText text ∧ synthetic.resolve s.env s.context text = .ok (some h) ∧ DenotesName s h nm
 
 private def BlockStageSafeInputs (cur : parse.Input) (inds : Slice inductive.Ind)
     (ctors : Slice inductive.Ctor) (first : inductive.Ind) : Prop :=
@@ -15248,7 +15250,7 @@ private theorem block_stage_formers {mode : BlockStageMode} {s cur : parse.Input
     {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg} {priv : Nat → Model.Name}
     {ps unary binary sp : List Model.Name} {rs : List Model.Row} {paramLevels idx params : alloc.vec.Vec U32}
     {t : term.Terms} {ck ck' : check.Checker} {res : U32}
-    {Q : Prop} (hsp : BlockStageSpells k sp)
+    {Q : Prop} (hsp : BlockStageSpells s sp)
     (hmid : BlockStageAt mode s k g List.nil cur checks) (hinv : Model.Inv k)
     (hinputs : BlockStageSafeInputs cur inds ctors first)
     (habsent : BlockFormerAbsent g inds)
@@ -15350,7 +15352,7 @@ private theorem block_stage_ctors {mode : BlockStageMode}
     {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg} {priv : Nat → Model.Name}
     {ps unary binary sp : List Model.Name} {rs : List Model.Row} {P : List OpenBinderT} {result : ULevel}
     {G : Layered.Nbe.Physical.Ghost} {Δ : Layered.Nbe.Ctx}
-    {Q : Prop} (hsp : BlockStageSpells k sp)
+    {Q : Prop} (hsp : BlockStageSpells s sp)
     (hmid : BlockStageAt mode s k g (blockFormerRows first inds names recursive res idx) cur prev.en.s)
     (hprevTag : prev.en.s.generation = some prev.en.context.generation)
     (hprev : Layered.Nbe.Physical.Inv (engineWorld prev.en) G Δ prev.en)
@@ -15449,7 +15451,7 @@ private theorem block_stage_elimination {mode : BlockStageMode} {s cur : parse.I
     {trees : BlockOpenedCtors roots} {P : List OpenBinderT} {priv : Nat → Model.Name}
     {ps unary binary sp : List Model.Name} {rs : List Model.Row} {result : ULevel}
     {G : Layered.Nbe.Physical.Ghost} {Δ : Layered.Nbe.Ctx}
-    (hsp : BlockStageSpells k sp)
+    (hsp : BlockStageSpells s sp)
     (hmid : BlockStageAt mode s k g ds cur prev.en.s) (hinv : Model.Inv k)
     (hprevTag : prev.en.s.generation = some prev.en.context.generation)
     (hprev : Layered.Nbe.Physical.Inv (engineWorld prev.en) G Δ prev.en)
@@ -15600,7 +15602,7 @@ private theorem block_stage_generate {mode : BlockStageMode} {s cur declared che
     {ps unary binary recUniverses : List Model.Name} {elimLevel : ULevel}
     {priv : Nat → Model.Name} {resolve : GenHead → Model.Name}
     {result : ULevel} {sp : List Model.Name} {rs : List Model.Row}
-    (hps : ps.Nodup) (hsp : BlockStageSpells k sp)
+    (hps : ps.Nodup) (hsp : BlockStageSpells s sp)
     (hmid : BlockStageAt mode s k g
       (blockFormerRows first inds names recursive res idx ++ blockCtorRows first ctors) cur checks)
     (htag : checks.generation = some cur.context.generation)
@@ -15732,7 +15734,7 @@ private theorem block_stage_discover {s cur mid out : parse.Input} {k : Model.K}
     {ctr : Nat} {checks checks' : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {hdr : inductive.BlockHeader} {nst nst' : inductive.Nested}
     {b : BlockDecl} {ps unary binary sp : List Model.Name} {rs : List Model.Row}
-    (hsp : BlockStageSpells k sp)
+    (hsp : BlockStageSpells s sp)
     (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hmid : BlockStageNeutral s g (Model.allRows k.entries) List.nil cur checks)
     (hinputs : BlockInputsWF cur inds.val ctors.val) (hhdr : BlockHeaderWF cur hdr)
     (hden : DenotesBlockInputs cur inds.val ctors.val hdr b)
@@ -15886,7 +15888,7 @@ private theorem block_stage_auxiliary {s cur out : parse.Input} {k : Model.K} {g
     {recursive reflexive : Bool} {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg}
     {priv : Nat → Model.Name} {ps unary binary sp : List Model.Name} {rs : List Model.Row}
     {ctorNames : Fin reg.length → List Model.Name} {P : List OpenBinderT} {Q : Prop}
-    (hsp : BlockStageSpells k sp)
+    (hsp : BlockStageSpells s sp)
     (hmid : BlockStageNeutral s g (Model.allRows k.entries) List.nil cur checks) (hrep : Rep s k g ctr) (hinv : Model.Inv k)
     (hreply : ArcReplyOK cur.env.decls reply) (hnst : NestedWF nst cur)
     (hclosedInds : ∀ i ∈ nst.inds.val, TermClosed cur.t i.d.ty)
@@ -16018,7 +16020,7 @@ private theorem block_stage_public {s cur fState cState oState out : parse.Input
     {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg}
     {priv : Nat → Model.Name} {ps unary binary sp : List Model.Name} {rs : List Model.Row}
     {P : List OpenBinderT} {trees : BlockOpenedCtors roots} {result : ULevel} {Q : Prop}
-    (hsp : BlockStageSpells k sp)
+    (hsp : BlockStageSpells s sp)
     (hmid : BlockStageNeutral s g (Model.allRows k.entries) List.nil cur checks) (hrep : Rep s k g ctr) (hinv : Model.Inv k)
     (hnst : NestedWF nst cur) (hreg : BlockRegistryDenotes roots cur nst priv)
     (hrootScope : BlockExpandedRootScope roots cur (alloc.vec.Vec.deref nst.inds) priv)
@@ -18210,7 +18212,7 @@ private theorem block_flat_reference_post {s₁ cur out : parse.Input} {checks o
     {recursive reflexive : Bool} {res : U32} {idx : alloc.vec.Vec U32} {rs : List Model.Row}
     (hrep : Rep s₁ k g ctr)
     (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks)
-    (hinv : Model.Inv k) (hsp : BlockStageSpells k sp)
+    (hinv : Model.Inv k) (hsp : BlockStageSpells s₁ sp)
     (hgen : inductive.generate cur checks (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
         (alloc.vec.Vec.deref recnames) = .ok (.Ok (generated, recursive, reflexive, res, idx), out, outStore))
     (hpost : BlockStageNeutral s₁ g (Model.allRows k.entries) (blockFlatStageRaw first inds ctors header.names generated recursive res idx)
@@ -19734,7 +19736,7 @@ private theorem block_route_flat_from_s4 {s₁ cur end1 before3 declared checked
     {G2 : Layered.Nbe.Physical.Ghost} {Δ2 : Layered.Nbe.Ctx}
     {trees : BlockOpenedCtors roots}
     (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks)
-    (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k) (hsp : BlockStageSpells k sp)
+    (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k) (hsp : BlockStageSpells s₁ sp)
     (hmay : inductive.may_have_nested cur (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) .Generated =
       .ok false)
     (hgen : inductive.generate cur checks (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
@@ -19944,7 +19946,7 @@ private theorem block_route_flat {s₁ cur out : parse.Input} {k : Model.K} {g :
     {recnames : alloc.vec.Vec U32} {used : NameSet}
     {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {result : U32} {idx : alloc.vec.Vec U32}
     (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks)
-    (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k) (hsp : BlockStageSpells k sp)
+    (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k) (hsp : BlockStageSpells s₁ sp)
     (hmay : inductive.may_have_nested cur (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) .Generated =
       .ok false)
     (hgen : inductive.generate cur checks (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
@@ -20509,7 +20511,7 @@ private theorem block_nested_after_aux {s₁ cur input3 input4 input5 input6 inp
     {P : List OpenBinderT} {trees : BlockOpenedCtors roots} {resultU : ULevel}
     {seeds : List (List (DExpr SessionHead))} {rs : List Model.Row} {Q : Prop}
     (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks)
-    (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k) (hsp : BlockStageSpells k sp)
+    (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k) (hsp : BlockStageSpells s₁ sp)
     (hden : DenotesBlockInputs cur (alloc.vec.Vec.deref inds).val (alloc.vec.Vec.deref ctors).val header b)
     (hfresh : BlockStageFresh g (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) List.nil)
     (g13 : ArenasExtend cur input3) (g4 : ArenasExtend input3 input4)
@@ -20590,7 +20592,7 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
     {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {nested : Usize} {result : U32}
     {idx : alloc.vec.Vec U32} (rs : List Model.Row)
     (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks)
-    (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k) (hsp : BlockStageSpells k sp)
+    (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k) (hsp : BlockStageSpells s₁ sp)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hmay : inductive.may_have_nested cur (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) .Generated =
       .ok true)
@@ -20699,7 +20701,7 @@ private theorem block_route_nested {reply : env.Environment → DeclMapReply} {s
     {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {nested : Usize} {result : U32}
     {idx : alloc.vec.Vec U32}
     (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks)
-    (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k) (hsp : BlockStageSpells k sp)
+    (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k) (hsp : BlockStageSpells s₁ sp)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hmay : inductive.may_have_nested cur (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) .Generated =
       .ok true)
@@ -20743,7 +20745,7 @@ private theorem block_route_ok {reply : env.Environment → DeclMapReply} {s₁ 
     {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {nested : Usize} {result : U32}
     {idx : alloc.vec.Vec U32}
     (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks)
-    (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k) (hsp : BlockStageSpells k sp)
+    (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k) (hsp : BlockStageSpells s₁ sp)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hrun : generateNestedReply reply cur checks (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
       (alloc.vec.Vec.deref recnames) .Generated =
@@ -20843,8 +20845,8 @@ theorem check_block_split_safe {reply : env.Environment → DeclMapReply}
       .ok (.Ok (), checked, checks'))
     (hreturn : parse.Input.return_package_verdicts checked checks' = .ok s') :
     ∃ (rs : List Model.Row) (sp : List Model.Name) (syn : Model.BlockSyn b) (g' : RepGhost),
-      sp ⊆ Model.spelledNames ∧
-      (∀ nm, nm ∈ Model.spelledNames → (∃ r ∈ Model.logical k.entries, r.name = nm) → nm ∈ sp) ∧
+      (∀ nm, nm ∈ sp ↔ nm ∈ Model.fixedNames ∧ nm ∈ Model.spelledNames ∧
+        ∃ text h, SpellingText text ∧ synthetic.resolve s.env s.context text = .ok (some h) ∧ DenotesName s h nm) ∧
       Model.BlockFresh (Model.logical k.entries) (Model.flaggedNames k.entries) rs ∧
       (∀ r ∈ rs, Model.ReservedOK (Model.logical k.entries) r) ∧
       Model.BlockLayoutPos (Model.logical k.entries) b syn rs ∧
@@ -20856,10 +20858,12 @@ theorem check_block_split_safe {reply : env.Environment → DeclMapReply}
       g'.marks = g.marks ∧
       Rep s' { k with entries := k.entries ++ [⟨(.inductive b.params b.types), rs, true, sp⟩] } g' ctr := by
   classical
-  let sp := Model.spelledNames.filter fun nm => decide (∃ r ∈ Model.logical k.entries, r.name = nm)
-  have hsp : BlockStageSpells k sp :=
-    ⟨fun nm hm => (List.mem_filter.mp hm).1,
-     fun nm hm hr => List.mem_filter.mpr ⟨hm, decide_eq_true hr⟩⟩
+  let sp := (Model.spelledNames.filter fun nm => decide (nm ∈ fixedNames)).filter fun nm =>
+    decide (∃ text h, SpellingText text ∧ synthetic.resolve s.env s.context text = .ok (some h) ∧ DenotesName s h nm)
+  have hsp : BlockStageSpells s sp := by
+    intro nm
+    simp only [sp, List.mem_filter, decide_eq_true_eq]
+    exact ⟨fun ⟨⟨hs, hf⟩, hr⟩ => ⟨hf, hs, hr⟩, fun ⟨hf, hs, hr⟩ => ⟨⟨hs, hf⟩, hr⟩⟩
   obtain ⟨first, recs, input1, input3, input4, input5, used, used', recnames, generated, recursive, reflexive,
     nested, resLevel, idx, hfirst, hrecs, hclosed, hlit, hreserve, hmeta, hctorp, hnested, hrecn, hcheckrec,
     hgen, hused, hinstall, hvalid⟩ := check_block_with_store_reply_accepted hcheck
@@ -20871,7 +20875,7 @@ theorem check_block_split_safe {reply : env.Environment → DeclMapReply}
   obtain ⟨hfresh, hreserved, hext, hholder, g', pv, hmarks, hrep'⟩ :=
     block_stage_finish (sp := sp) hrep hinv hfront hmid hframe hlitR hentryR hidx hres hidxIn hrows hgenFresh hnamed
       hpos.2.2.2.2.2.2.2.1 hrefs hused hinstall hvalid
-  refine ⟨rs, sp, syn, g', hsp.1, hsp.2, hfresh, hreserved, hpos, hhosts, hcone, ?_, hmarks, ?_⟩
+  refine ⟨rs, sp, syn, g', hsp, hfresh, hreserved, hpos, hhosts, hcone, ?_, hmarks, ?_⟩
   · rw [return_package_verdicts_eq hreturn]
     exact Layered.Sim.ArenasExtend.trans hext arenasExtend_of_packageVerdicts
   · exact return_package_verdicts_rep (oldVerdicts := pv) hrep' hholder hreturn
@@ -20925,10 +20929,12 @@ theorem check_block_split_safe_route {reply : env.Environment → DeclMapReply}
       (∃ used', inductive.validate_all cur' used' = .ok (.Ok (), out)) ∧
       s' = { out with package_verdicts := (store.verdict_known, store.native) } := by
   classical
-  let sp := Model.spelledNames.filter fun nm => decide (∃ r ∈ Model.logical k.entries, r.name = nm)
-  have hsp : BlockStageSpells k sp :=
-    ⟨fun nm hm => (List.mem_filter.mp hm).1,
-     fun nm hm hr => List.mem_filter.mpr ⟨hm, decide_eq_true hr⟩⟩
+  let sp := (Model.spelledNames.filter fun nm => decide (nm ∈ fixedNames)).filter fun nm =>
+    decide (∃ text h, SpellingText text ∧ synthetic.resolve s.env s.context text = .ok (some h) ∧ DenotesName s h nm)
+  have hsp : BlockStageSpells s sp := by
+    intro nm
+    simp only [sp, List.mem_filter, decide_eq_true_eq]
+    exact ⟨fun ⟨⟨hs, hf⟩, hr⟩ => ⟨hf, hs, hr⟩, fun ⟨hf, hs, hr⟩ => ⟨⟨hs, hf⟩, hr⟩⟩
   obtain ⟨first, recs, input1, input3, input4, input5, used, used', recnames, generated, recursive, reflexive,
     nested, resLevel, idx, hfirst, hrecs, hclosed, hlit, hreserve, hmeta, hctorp, hnested, hrecn, hcheckrec,
     hgen, hused, hinstall, hvalid⟩ := check_block_with_store_reply_accepted hcheck
