@@ -12555,7 +12555,7 @@ theorem dag_step_local_simple {F : List TranscriptM6} {W : DagWiring F}
     {kAt : Nat → Nat → InputId → Model.KM}
     {k i : Nat} {tr : TranscriptM6} {ev : EventM6}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
-    (laws : StdLibraryLaws)
+    (_laws : StdLibraryLaws)
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ev)
     (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre ev post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
@@ -12570,7 +12570,7 @@ theorem dag_step_local_simple {F : List TranscriptM6} {W : DagWiring F}
     (hcp : ∀ iid, cpStackPre iid = cpStackAt tr i iid)
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i)
-    (hreg : CertReg F W ms ren kAt ⟨k, i⟩)
+    (_hreg : CertReg F W ms ren kAt ⟨k, i⟩)
     (hlocal :
       (∀ j arg bs h p, ev ≠ ⟨.importModuleArtifact j arg bs h, .Ok p⟩) ∧
       (∀ bs secs tc th j, ev ≠ ⟨.loadBootstrapMapped bs secs tc th, .Ok j⟩) ∧
