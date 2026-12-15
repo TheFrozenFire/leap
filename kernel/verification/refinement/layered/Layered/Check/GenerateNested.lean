@@ -74,7 +74,7 @@ theorem declare_inductives_loop_ok (inds : Slice inductive.Ind) (recursive : Boo
   partial_induct inductive.declare_inductives_loop
   intro loop ih iter inp inp' h rows hE hres hfs
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   rcases zip_slice_next hnext with ⟨rfl, hemp⟩ | ⟨i1, index, rfl, hfst, hsnd⟩
   · simp only at h1
     cases Result.ok_injective h1
@@ -91,7 +91,7 @@ theorem declare_inductives_loop_ok (inds : Slice inductive.Ind) (recursive : Boo
     obtain ⟨v2, hv2, h7⟩ := bind_eq_ok h6
     obtain ⟨v3, hv3, h7⟩ := bind_eq_ok h7
     obtain ⟨⟨r, input1⟩, hins, h8⟩ := bind_eq_ok h7
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h8
+    simp only [Aeneas.Std.uncurry_apply_pair] at h8
     have hdd := decl_clone_eq hd
     subst d
     rw [vec_clone_ok (fun _ => rfl)] at hv hv1 hv2 hv3
@@ -198,7 +198,7 @@ private theorem paramLocalsLoopFrame {rows : U32 → Option env.Decl} :
   intro loop ih iter ck ty params out h params' ck' hout G Δ hi ho hg hty qs hopened hfree
   subst hout
   obtain ⟨⟨item, it⟩, -, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases item with
   | none =>
     obtain ⟨hparams, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -859,7 +859,7 @@ theorem generate_auxiliary_split {inp out : parse.Input} {checks checksOut : nbe
       inductive.Nested.restore_recursors nst inpB generated recmap = Result.ok (.Ok restored, out) := by
   unfold inductive.generate_auxiliary at h
   obtain ⟨⟨ra, inpA, checks1⟩, hgen, g1⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at g1
+  simp only [Aeneas.Std.uncurry_apply_pair] at g1
   obtain ⟨ra1, hmeA, g2⟩ := bind_eq_ok g1
   cases ra1 with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective g2)).1
@@ -867,25 +867,25 @@ theorem generate_auxiliary_split {inp out : parse.Input} {checks checksOut : nbe
   obtain ⟨generated, rec1, refl1, res1, ilsA⟩ := valA
   have hra := map_err_eq hmeA _ rfl
   subst hra
-  try simp only at g2
+  simp only at g2
   obtain ⟨⟨rb, inpB⟩, hccl, g3⟩ := bind_eq_ok g2
-  try simp only [Aeneas.Std.uncurry_apply_pair] at g3
+  simp only [Aeneas.Std.uncurry_apply_pair] at g3
   cases rb with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective g3)).1
   | Ok ub =>
   cases ub
-  try simp only at g3
+  simp only at g3
   obtain ⟨s3, hs3, g4⟩ := bind_eq_ok g3
   obtain ⟨ils1, hils1, g5⟩ := bind_eq_ok g4
   obtain ⟨⟨rc, inpC⟩, hrr, g6⟩ := bind_eq_ok g5
-  try simp only [Aeneas.Std.uncurry_apply_pair] at g6
+  simp only [Aeneas.Std.uncurry_apply_pair] at g6
   obtain ⟨rc1, hmeC, g7⟩ := bind_eq_ok g6
   cases rc1 with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective g7)).1
   | Ok val1 =>
   have hrc := map_err_eq hmeC _ rfl
   subst hrc
-  try simp only at g7
+  simp only at g7
   have g8 := Result.ok_injective g7
   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at g8
   obtain ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩ := g8
@@ -973,7 +973,7 @@ theorem generate_nested_split {input out : parse.Input} {checks checksOut : nbe.
     rcases grouped with order | err
     swap
     · cases (Prod.mk.inj (Result.ok_injective h)).1
-    try simp only [bind_ok] at h
+    simp only [bind_ok] at h
     split at h
     · obtain ⟨_, -, h⟩ := bind_eq_ok h
       cases (Prod.mk.inj (Result.ok_injective h)).1
@@ -1261,7 +1261,7 @@ theorem check_container_levels_loop_ok (index_levels : Slice U32) (n : inductive
     obtain ⟨view, hv, h⟩ := bind_eq_ok h
     cases view with
     | Const container empty =>
-      try simp only at h
+      simp only at h
       obtain ⟨args, hargs, h⟩ := bind_eq_ok h
       have argsBound (t : term.Terms) (scopeEq : t.scope = inp.t.scope)
           (hok : StoreOK t.u.levels t.scope) : ∀ l ∈ args.data.val, l.val < arenaLen t.u.levels := by
@@ -1311,7 +1311,7 @@ theorem check_container_levels_loop_ok (index_levels : Slice U32) (n : inductive
           split at h
           · obtain ⟨i1, -, h⟩ := bind_eq_ok h
             obtain ⟨⟨o1, it2⟩, -, h⟩ := bind_eq_ok h
-            try simp only [Aeneas.Std.uncurry_apply_pair] at h
+            simp only [Aeneas.Std.uncurry_apply_pair] at h
             obtain ⟨r1, -, h⟩ := bind_eq_ok h
             cases r1 with
             | Err _ =>
@@ -1340,10 +1340,9 @@ theorem check_container_levels_loop_ok (index_levels : Slice U32) (n : inductive
           cases Result.ok_injective h
           exact ⟨rfl, TermsGrow.refl _⟩
     | _ =>
-      all_goals
-        obtain ⟨e, -, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h
-        exact ⟨rfl, TermsGrow.refl _⟩
+      obtain ⟨e, -, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact ⟨rfl, TermsGrow.refl _⟩
 
 /-- `Nested::check_container_levels` (`inductive.rs:2600-2627`) compares the auxiliary types' index
 levels with their containers' universe levels: only the terms, which grow and keep their invariants,

@@ -229,7 +229,8 @@ private theorem checkRestoredEnv {inp out : parse.Input} {checks checks' : nbe.S
     out.env = inp.env := by
   unfold inductive.check_restored at h
   unwind h
-  all_goals (cases Result.ok_injective h; rfl)
+  cases Result.ok_injective h
+  rfl
 
 private theorem checkAllRestoredEnv {inp out : parse.Input} {checks checks' : nbe.Store}
     {decls : Slice env.Decl} {r}

@@ -217,27 +217,27 @@ private theorem rewind_chain_ok {s : scope_backend.Storage} {cp : scope_backend.
   case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at h
   rw [ite_eq_left rfl] at h
   obtain ⟨⟨bi0, y0⟩, hy0, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases bi0
   case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at h
   rw [ite_eq_left rfl] at h
   obtain ⟨⟨bi1, y1⟩, hy1, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases bi1
   case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at h
   rw [ite_eq_left rfl] at h
   obtain ⟨⟨bi2, y2⟩, hy2, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases bi2
   case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at h
   rw [ite_eq_left rfl] at h
   obtain ⟨⟨bi3, y3⟩, hy3, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases bi3
   case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at h
   rw [ite_eq_left rfl] at h
   obtain ⟨⟨bi4, y4⟩, hy4, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases bi4
   case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at h
   rw [ite_eq_left rfl] at h
@@ -329,11 +329,11 @@ theorem storage_rewind_post {s s' : scope_backend.Storage} {cp : scope_backend.S
   rw [ite_eq_left rfl] at h
   obtain ⟨sres, hsres, h⟩ := bind_eq_ok h
   rcases sres with _ | p
-  · try dsimp only at h
+  · dsimp only at h
     obtain ⟨⟨b7, th⟩, _, h⟩ := bind_eq_ok h
     obtain ⟨s1r, hs1r, h⟩ := bind_eq_ok h
     rcases s1r with th1 | p
-    · try dsimp only at h
+    · dsimp only at h
       obtain ⟨⟨v1, ib⟩, htl, h⟩ := bind_eq_ok h
       obtain ⟨⟨b8, a⟩, ha, h⟩ := bind_eq_ok h
       obtain ⟨⟨a1, a2, a3, a4, a5, a6, ok1⟩, hif, h⟩ := bind_eq_ok h

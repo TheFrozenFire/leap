@@ -289,9 +289,10 @@ private theorem ordinaryDepsNode (node : scope_backend.NodeView) :
         subst step
         -- A local memo edit keeps all three read stores.
         repeat' deps_read_step liftRun
-        all_goals
-          cases Result.ok_injective liftRun
-          all_goals exact wf.congr rfl rfl rfl
+        all_goals first
+          | cases Result.ok_injective liftRun
+            exact wf.congr rfl rfl rfl
+          | cases Result.ok_injective liftRun
 
 private theorem monotonicDepsConst (n : U32) (empty : Bool) :
     DepsNodeSpec parse.Input.check_dependencies_monotonic_loop_loop monotonicDepsSource monotonicDepsTwin (.Const n empty) := by
@@ -397,9 +398,10 @@ private theorem monotonicDepsNode (node : scope_backend.NodeView) :
         subst step
         -- A local memo edit keeps all three read stores.
         repeat' deps_read_step liftRun
-        all_goals
-          cases Result.ok_injective liftRun
-          all_goals exact wf.congr rfl rfl rfl
+        all_goals first
+          | cases Result.ok_injective liftRun
+            exact wf.congr rfl rfl rfl
+          | cases Result.ok_injective liftRun
 
 open Lean Elab Tactic Meta in
 /-- Apply the node replay after fixing its local arguments. -/

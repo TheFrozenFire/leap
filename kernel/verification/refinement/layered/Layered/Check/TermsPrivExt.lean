@@ -289,7 +289,8 @@ private theorem storage_free_variable_growth {s s' : scope_backend.Storage} {var
       | rfl
       | exact .refl _
       | assumption
-      | (simp only [*]; try exact .refl _)
+      | (simp only [*]; done)
+      | (simp only [*]; exact .refl _)
 
 theorem StorageGrowth.refl (s : scope_backend.Storage) : StorageGrowth s s :=
   ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, rfl⟩
@@ -1033,7 +1034,7 @@ private theorem intern_bound_growth {s : scope_backend.Storage} {i : U32}
     (h : scope_backend.Storage.intern_bound s i = Result.ok r) : GrowthBL s r.2 := by
   unfold scope_backend.Storage.intern_bound at h
   wind_using h []
-  all_goals exact intern_bound_loop0_growth _ _ _ _ _ _ h
+  exact intern_bound_loop0_growth _ _ _ _ _ _ h
 
 private theorem intern_binary_growth {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {tw : U64} {a b : U32} {r : Option U32 × scope_backend.Storage}
@@ -1071,7 +1072,7 @@ private theorem save_abstract_growth {s s' : scope_backend.Storage} {e target de
       Result.ok s') : GrowthBL s s' := by
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract at h
   wind_using h []
-  all_goals growth_close h
+  growth_close h
 
 private theorem close_atom_growth (target : U32) :
     ∀ (s : scope_backend.Storage) (e depth : U32) (res : Option U32 × scope_backend.Storage),
@@ -1113,7 +1114,7 @@ private theorem adapter_close_growth {t t' : term.Terms} {e var depth r : U32}
     (h : term.scope_adapter.close t e var depth = Result.ok (r, t')) : GrowthBL t.scope t'.scope := by
   unfold term.scope_adapter.close scope_backend.Storage.close at h
   wind_using h [terms_node_growth', close_atom_growth']
-  all_goals growth_close h
+  growth_close h
 
 private theorem terms_abstract_free_growth_bl {t₁ t₂ : term.Terms} {e var depth r : U32}
     (h : term.Terms.abstract_free t₁ e var depth = Result.ok (r, t₂)) : GrowthBL t₁.scope t₂.scope := by

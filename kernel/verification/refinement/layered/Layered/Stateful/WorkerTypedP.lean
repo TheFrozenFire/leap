@@ -10,7 +10,6 @@ import Layered.Stateful.EngineVerdictKeyP
 import Layered.Check.WorkerDiagnostic
 import Layered.Check.CheckTyped
 import LeapRefinement.Transfer.Twin.NbeEngine
-import Model.ProofParts
 
 /-! The readback frame of a returning worker check (§4 of the frame paper). -/
 
@@ -20,7 +19,6 @@ open Aeneas Aeneas.Std Result Kernel
 open Leap.Refinement.Fixpoint Leap.Refinement.Levels
 open Layered.Nbe Layered.Nbe.Physical
 open Leap.Host Leap.Host.PureRun Leap.Statement Leap.EndStatement
-open scoped Model.ProofParts
 
 namespace Layered.Stateful
 
@@ -1605,7 +1603,118 @@ private theorem workerQuote_member1_ok_body {o : Option InputId} {rows : U32 →
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact workerQuote_member1_pi_node hp1234 hlt1 hlt2 hDcl hDclL legal nodeRun
 
-start_proof workerQuote_member1 {o : Option InputId} {rows : U32 → Option env.Decl} (x : QuoteIn 1) :
+private noncomputable def quoteBinderBody (en : nbe.Engine) (v : nbe.V) :
+    MBody pureSignature (Fin 4) QuoteIn QuoteResult (QuoteResult 1) :=
+  (MBody.ofBody (Twin.Body.Kernel.nbe.Engine.lam_domain en v)).bind fun domain =>
+    core.result.Result.casesOn domain.1
+      (fun ty =>
+        (MBody.call 0 (domain.2, ty)).bind fun quotedTy =>
+          core.result.Result.casesOn quotedTy.1
+            (fun val =>
+              (MBody.lift (quotedTy.2.fresh quotedTy.2.d ty)).bind fun fresh =>
+                (MBody.lift (lift (fresh.2.d.wrapping_add 1#u32))).bind fun depth =>
+                  (MBody.call 2 ({ fresh.2 with d := depth }, v, fresh.1)).bind fun quotedBody =>
+                    (MBody.lift (lift (quotedBody.2.d.wrapping_sub 1#u32))).bind fun depth =>
+                      let en := { quotedBody.2 with d := depth }
+                      core.result.Result.casesOn quotedBody.1
+                        (fun body =>
+                          (MBody.lift en.view).bind fun view =>
+                            (MBody.lift (view.val v)).bind fun slot =>
+                              (MBody.lift (match slot with
+                                | .Lam .. => Result.ok true
+                                | _ => Result.ok false)).bind fun lam =>
+                                if _ : lam = true then
+                                  (MBody.ofBody (Twin.Body.Kernel.term.Terms.node en.t (.Lam val body))).bind fun p =>
+                                    MBody.lift (let (index, terms) := p
+                                      Result.ok (.Ok index, { en with t := terms }))
+                                else
+                                  (MBody.ofBody (Twin.Body.Kernel.term.Terms.node en.t (.Pi val body))).bind fun p =>
+                                    MBody.lift (let (index, terms) := p
+                                      Result.ok (.Ok index, { en with t := terms })))
+                        (fun _ => MBody.lift do
+                          let (f, failed) ← nbe.diagnostic.Engine.binder_failure en ty
+                          Result.ok (.Err f, failed)))
+            (fun err => MBody.lift (Result.ok (.Err err, quotedTy.2))))
+      (fun err => MBody.lift (Result.ok (.Err err, domain.2)))
+
+private theorem workerQuote_binder {o : Option InputId} {rows : U32 → Option env.Decl}
+    {calls : ∀ i, QuoteIn i → Core pureSignature (QuoteResult i)}
+    {body : MBody pureSignature (Fin 4) QuoteIn QuoteResult (QuoteResult 1)}
+    {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
+    {r : core.result.Result U32 nbe.Fail} {q rest : Cursor pureSignature}
+    (ih : ∀ i x q out rest, calls i x q = .ok (out, rest) → quoteMemberSpec o rows i x q out rest)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (flat : LevelMapBaseOK en.t)
+    (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOKIn true rows en)
+    (hr : ReadsVal (EngineRd en) v a) (hb : a.Below en.d.val) (ha : (G.handles.val v).Allows Δ)
+    (hshape : (∃ d σ b, a = .lam d σ b) ∨ IsPi a)
+    (h : body.evalWith calls body.entry q = .ok ((r, en'), rest))
+    (bodyEq : body = quoteBinderBody en v) :
+    ∃ G', ReadbackPostIn true rows G Δ en en' G' ∧ QuoteOut r en' ∧
+      QuoteCleanIn true en' G' Δ (fun W S F => CleanVal W S F a) r ∧
+      QuoteLitIn true en' G' Δ (fun W F => LitVal W strGate F a) r ∧
+      ∀ f, r = .Err f → FailureAt G' Δ en' f := by
+  rw [bodyEq] at h
+  unfold quoteBinderBody at h
+  obtain ⟨⟨r0, en1⟩, q₁, hld, h⟩ := bind_body_ok h
+  have domain : LamDomainSpec (engineWorld en) (fun en v => bodyAt (Twin.Body.Kernel.nbe.Engine.lam_domain en v) q) :=
+    Knot.engine_lam_domain_soundP (engineWorld en) o q legal
+  obtain ⟨G1, hp1e, hdom⟩ := domain hinv hr hshape hb ha (bodyAt_of hld)
+  obtain ⟨_, cut⟩ := body_prefix _ _ hld
+  have legal := allReplies_suffix (cut ▸ legal)
+  have hp1 := ReadbackPostIn.of_engine ho hp1e
+  cases r0 with
+  | Err _ =>
+    obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨G1, hp1, (fun _ he => by cases he), QuoteCleanIn.err, QuoteLitIn.err, (fun _ hf => by
+      cases hf; exact FailureAt.of_engineIn ho hp1e hdom)⟩
+  | Ok val =>
+    obtain ⟨D, hDr, hDsc, hDus, hDev⟩ := hdom
+    obtain ⟨⟨r1, en2⟩, q₂, hq, h⟩ := bind_call_ok h
+    have hDb : D.Below en1.d.val := by rw [hp1.d]; exact hDsc _ hb
+    have hDa : (G1.handles.val val).Allows Δ := hDus Δ ha
+    obtain ⟨G2, hp2, hout2, hcl2, hli2, hfa2⟩ := (ih 0 _ q₁ (r1, en2) q₂ hq).2 legal (flat.of_mapKeep (hp1.map arcGetMutLaw)) hp1.inv hp1.outer hDr hDb hDa (Knot.point_self _ _)
+    obtain ⟨_, cut⟩ := (ih 0 _ q₁ (r1, en2) q₂ hq).1
+    have legal := allReplies_suffix (cut ▸ legal)
+    have hp12 := hp1.trans hp2
+    cases r1 with
+    | Err _ =>
+      obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨G2, hp12, hout2, QuoteCleanIn.err, QuoteLitIn.err, hfa2⟩
+    | Ok val1 =>
+      obtain ⟨⟨x, en3⟩, hfr, h⟩ := bind_lift_ok h
+      obtain ⟨G3, hp3e, hxr, hGx⟩ := Inv.of_fresh hp2.inv (hDr.mono hp2.ext) hfr
+      have hp3 := ReadbackPostIn.of_engine hp2.outer hp3e
+      have hp123 := hp12.trans hp3
+      obtain ⟨i, hi, h⟩ := bind_lift_ok h
+      obtain ⟨⟨res, en4⟩, q₃, hqb, h⟩ := bind_call_ok h
+      obtain ⟨i1, hi1, h⟩ := bind_lift_ok h
+      have hd2 : en2.d = en.d := hp12.d
+      obtain ⟨hiv, hxb, hle⟩ := workerQuote_member1_step_depths hfr hd2 hp3.d hi hb hDsc
+      have hva : (G3.handles.val v).Allows Δ := by rw [hp123.ghost.valOrigin hr]; exact ha
+      have hxa : (G3.handles.val x).Allows Δ := by rw [hGx, hp2.ghost.valOrigin hDr]; exact hDa
+      obtain ⟨G4, hp4, hout4, hcl4, hli4, hfa4⟩ := (ih 2 _ q₂ (res, en4) q₃ hqb).2 legal
+        (flat.of_mapKeep (hp123.map arcGetMutLaw)) (hp3.inv.with_depths i en3.depth) (hp3.outer.with_depths i en3.depth)
+        (hr.mono hp123.ext) hshape hxr (Physical.CVal.Below.mono hle hb) hxb hva hxa (Knot.point_self _ _)
+      obtain ⟨_, cut⟩ := (ih 2 _ q₂ (res, en4) q₃ hqb).1
+      have legal := allReplies_suffix (cut ▸ legal)
+      have hi1v : i1 = en3.d := workerQuote_member1_redepth_eq hd2 hp3.d hp4.d hiv hi1
+      have hseg := hp4.redepth (en := en3) (z := en4.depth) rfl hi1v
+      cases res with
+      | Ok body =>
+        obtain ⟨vw2, _, h⟩ := bind_lift_ok h
+        obtain ⟨xv2, _, h⟩ := bind_lift_ok h
+        obtain ⟨bb, _, h⟩ := bind_lift_ok h
+        exact workerQuote_member1_ok_body hp1 hp2 hp3 hseg ha hDev hout2 hout4 hcl2 hcl4 hli2 hli4 legal h
+      | Err f0 =>
+        obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
+        obtain ⟨⟨f, en5⟩, hbf, h⟩ := bind_eq_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact workerQuote_member1_binder_err hp1 hp2 hp3 hseg hDr hDb hDa hi1v hd2 hfa4 hbf
+
+private theorem workerQuote_member1 {o : Option InputId} {rows : U32 → Option env.Decl} (x : QuoteIn 1) :
     Leap.Host.Occurrence.MBodySpec (quoteMemberSpec o rows) (quoteMemberSpec o rows 1 x) (quoteMembers 1 x) := by
   intro calls ih q out rest h
   refine ⟨member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ h, ?_⟩
@@ -1783,188 +1892,13 @@ start_proof workerQuote_member1 {o : Option InputId} {rows : U32 → Option env.
     obtain ⟨hp, hplain⟩ := quote_fail_str_post hinv ho hf
     exact ⟨G, hp, (fun _ he => by cases he), QuoteCleanIn.err, QuoteLitIn.err, (fun _ _ => hplain)⟩
 
-resume_proof workerQuote_member1 := by
-  have hshape := reads_shape_of_slot hr hsv (fun _ _ h => by cases h) (fun _ h => by cases h)
-    (fun _ h => by cases h) (fun _ h => by cases h) (fun h => by cases h)
-  obtain ⟨⟨r0, en1⟩, q₁, hld, h⟩ := bind_body_ok h
-  have domain : LamDomainSpec (engineWorld en) (fun en v => bodyAt (Twin.Body.Kernel.nbe.Engine.lam_domain en v) q) :=
-    Knot.engine_lam_domain_soundP (engineWorld en) o q legal
-  obtain ⟨G1, hp1e, hdom⟩ := domain hinv hr hshape hb ha (bodyAt_of hld)
-  obtain ⟨_, cut⟩ := body_prefix _ _ hld
-  have legal := allReplies_suffix (cut ▸ legal)
-  have hp1 := ReadbackPostIn.of_engine ho hp1e
-  cases r0 with
-  | Err _ =>
-    obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G1, hp1, (fun _ he => by cases he), QuoteCleanIn.err, QuoteLitIn.err, (fun _ hf => by
-      cases hf; exact FailureAt.of_engineIn ho hp1e hdom)⟩
-  | Ok val =>
-    obtain ⟨D, hDr, hDsc, hDus, hDev⟩ := hdom
-    obtain ⟨⟨r1, en2⟩, q₂, hq, h⟩ := bind_call_ok h
-    have hDb : D.Below en1.d.val := by rw [hp1.d]; exact hDsc _ hb
-    have hDa : (G1.handles.val val).Allows Δ := hDus Δ ha
-    obtain ⟨G2, hp2, hout2, hcl2, hli2, hfa2⟩ := (ih 0 _ q₁ (r1, en2) q₂ hq).2 legal (flat.of_mapKeep (hp1.map arcGetMutLaw)) hp1.inv hp1.outer hDr hDb hDa (Knot.point_self _ _)
-    obtain ⟨_, cut⟩ := (ih 0 _ q₁ (r1, en2) q₂ hq).1
-    have legal := allReplies_suffix (cut ▸ legal)
-    have hp12 := hp1.trans hp2
-    cases r1 with
-    | Err _ =>
-      obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G2, hp12, hout2, QuoteCleanIn.err, QuoteLitIn.err, hfa2⟩
-    | Ok val1 =>
-      obtain ⟨⟨x, en3⟩, hfr, h⟩ := bind_lift_ok h
-      obtain ⟨G3, hp3e, hxr, hGx⟩ := Inv.of_fresh hp2.inv (hDr.mono hp2.ext) hfr
-      have hp3 := ReadbackPostIn.of_engine hp2.outer hp3e
-      have hp123 := hp12.trans hp3
-      obtain ⟨i, hi, h⟩ := bind_lift_ok h
-      obtain ⟨⟨res, en4⟩, q₃, hqb, h⟩ := bind_call_ok h
-      obtain ⟨i1, hi1, h⟩ := bind_lift_ok h
-      have hd2 : en2.d = en.d := hp12.d
-      obtain ⟨hiv, hxb, hle⟩ := workerQuote_member1_step_depths hfr hd2 hp3.d hi hb hDsc
-      have hva : (G3.handles.val v).Allows Δ := by rw [hp123.ghost.valOrigin hr]; exact ha
-      have hxa : (G3.handles.val x).Allows Δ := by rw [hGx, hp2.ghost.valOrigin hDr]; exact hDa
-      obtain ⟨G4, hp4, hout4, hcl4, hli4, hfa4⟩ := (ih 2 _ q₂ (res, en4) q₃ hqb).2 legal
-        (flat.of_mapKeep (hp123.map arcGetMutLaw)) (hp3.inv.with_depths i en3.depth) (hp3.outer.with_depths i en3.depth)
-        (hr.mono hp123.ext) hshape hxr (Physical.CVal.Below.mono hle hb) hxb hva hxa (Knot.point_self _ _)
-      obtain ⟨_, cut⟩ := (ih 2 _ q₂ (res, en4) q₃ hqb).1
-      have legal := allReplies_suffix (cut ▸ legal)
-      have hi1v : i1 = en3.d := workerQuote_member1_redepth_eq hd2 hp3.d hp4.d hiv hi1
-      have hseg := hp4.redepth (en := en3) (z := en4.depth) rfl hi1v
-      cases res with
-      | Ok body =>
-        obtain ⟨vw2, _, h⟩ := bind_lift_ok h
-        obtain ⟨xv2, _, h⟩ := bind_lift_ok h
-        obtain ⟨bb, _, h⟩ := bind_lift_ok h
-        exact workerQuote_member1_ok_body hp1 hp2 hp3 hseg ha hDev hout2 hout4 hcl2 hcl4 hli2 hli4 legal h
-      | Err f0 =>
-        obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
-        obtain ⟨⟨f, en5⟩, hbf, h⟩ := bind_eq_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact workerQuote_member1_binder_err hp1 hp2 hp3 hseg hDr hDb hDa hi1v hd2 hfa4 hbf
-
-resume_proof workerQuote_member1 := by
-  have hshape := reads_shape_of_slot hr hsv (fun _ _ h => by cases h) (fun _ h => by cases h)
-    (fun _ h => by cases h) (fun _ h => by cases h) (fun h => by cases h)
-  obtain ⟨⟨r0, en1⟩, q₁, hld, h⟩ := bind_body_ok h
-  have domain : LamDomainSpec (engineWorld en) (fun en v => bodyAt (Twin.Body.Kernel.nbe.Engine.lam_domain en v) q) :=
-    Knot.engine_lam_domain_soundP (engineWorld en) o q legal
-  obtain ⟨G1, hp1e, hdom⟩ := domain hinv hr hshape hb ha (bodyAt_of hld)
-  obtain ⟨_, cut⟩ := body_prefix _ _ hld
-  have legal := allReplies_suffix (cut ▸ legal)
-  have hp1 := ReadbackPostIn.of_engine ho hp1e
-  cases r0 with
-  | Err _ =>
-    obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G1, hp1, (fun _ he => by cases he), QuoteCleanIn.err, QuoteLitIn.err, (fun _ hf => by
-      cases hf; exact FailureAt.of_engineIn ho hp1e hdom)⟩
-  | Ok val =>
-    obtain ⟨D, hDr, hDsc, hDus, hDev⟩ := hdom
-    obtain ⟨⟨r1, en2⟩, q₂, hq, h⟩ := bind_call_ok h
-    have hDb : D.Below en1.d.val := by rw [hp1.d]; exact hDsc _ hb
-    have hDa : (G1.handles.val val).Allows Δ := hDus Δ ha
-    obtain ⟨G2, hp2, hout2, hcl2, hli2, hfa2⟩ := (ih 0 _ q₁ (r1, en2) q₂ hq).2 legal (flat.of_mapKeep (hp1.map arcGetMutLaw)) hp1.inv hp1.outer hDr hDb hDa (Knot.point_self _ _)
-    obtain ⟨_, cut⟩ := (ih 0 _ q₁ (r1, en2) q₂ hq).1
-    have legal := allReplies_suffix (cut ▸ legal)
-    have hp12 := hp1.trans hp2
-    cases r1 with
-    | Err _ =>
-      obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G2, hp12, hout2, QuoteCleanIn.err, QuoteLitIn.err, hfa2⟩
-    | Ok val1 =>
-      obtain ⟨⟨x, en3⟩, hfr, h⟩ := bind_lift_ok h
-      obtain ⟨G3, hp3e, hxr, hGx⟩ := Inv.of_fresh hp2.inv (hDr.mono hp2.ext) hfr
-      have hp3 := ReadbackPostIn.of_engine hp2.outer hp3e
-      have hp123 := hp12.trans hp3
-      obtain ⟨i, hi, h⟩ := bind_lift_ok h
-      obtain ⟨⟨res, en4⟩, q₃, hqb, h⟩ := bind_call_ok h
-      obtain ⟨i1, hi1, h⟩ := bind_lift_ok h
-      have hd2 : en2.d = en.d := hp12.d
-      obtain ⟨hiv, hxb, hle⟩ := workerQuote_member1_step_depths hfr hd2 hp3.d hi hb hDsc
-      have hva : (G3.handles.val v).Allows Δ := by rw [hp123.ghost.valOrigin hr]; exact ha
-      have hxa : (G3.handles.val x).Allows Δ := by rw [hGx, hp2.ghost.valOrigin hDr]; exact hDa
-      obtain ⟨G4, hp4, hout4, hcl4, hli4, hfa4⟩ := (ih 2 _ q₂ (res, en4) q₃ hqb).2 legal
-        (flat.of_mapKeep (hp123.map arcGetMutLaw)) (hp3.inv.with_depths i en3.depth) (hp3.outer.with_depths i en3.depth)
-        (hr.mono hp123.ext) hshape hxr (Physical.CVal.Below.mono hle hb) hxb hva hxa (Knot.point_self _ _)
-      obtain ⟨_, cut⟩ := (ih 2 _ q₂ (res, en4) q₃ hqb).1
-      have legal := allReplies_suffix (cut ▸ legal)
-      have hi1v : i1 = en3.d := workerQuote_member1_redepth_eq hd2 hp3.d hp4.d hiv hi1
-      have hseg := hp4.redepth (en := en3) (z := en4.depth) rfl hi1v
-      cases res with
-      | Ok body =>
-        obtain ⟨vw2, _, h⟩ := bind_lift_ok h
-        obtain ⟨xv2, _, h⟩ := bind_lift_ok h
-        obtain ⟨bb, _, h⟩ := bind_lift_ok h
-        exact workerQuote_member1_ok_body hp1 hp2 hp3 hseg ha hDev hout2 hout4 hcl2 hcl4 hli2 hli4 legal h
-      | Err f0 =>
-        obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
-        obtain ⟨⟨f, en5⟩, hbf, h⟩ := bind_eq_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact workerQuote_member1_binder_err hp1 hp2 hp3 hseg hDr hDb hDa hi1v hd2 hfa4 hbf
-
-finish_proof workerQuote_member1 := by
-  have hshape := reads_shape_of_slot hr hsv (fun _ _ h => by cases h) (fun _ h => by cases h)
-    (fun _ h => by cases h) (fun _ h => by cases h) (fun h => by cases h)
-  obtain ⟨⟨r0, en1⟩, q₁, hld, h⟩ := bind_body_ok h
-  have domain : LamDomainSpec (engineWorld en) (fun en v => bodyAt (Twin.Body.Kernel.nbe.Engine.lam_domain en v) q) :=
-    Knot.engine_lam_domain_soundP (engineWorld en) o q legal
-  obtain ⟨G1, hp1e, hdom⟩ := domain hinv hr hshape hb ha (bodyAt_of hld)
-  obtain ⟨_, cut⟩ := body_prefix _ _ hld
-  have legal := allReplies_suffix (cut ▸ legal)
-  have hp1 := ReadbackPostIn.of_engine ho hp1e
-  cases r0 with
-  | Err _ =>
-    obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G1, hp1, (fun _ he => by cases he), QuoteCleanIn.err, QuoteLitIn.err, (fun _ hf => by
-      cases hf; exact FailureAt.of_engineIn ho hp1e hdom)⟩
-  | Ok val =>
-    obtain ⟨D, hDr, hDsc, hDus, hDev⟩ := hdom
-    obtain ⟨⟨r1, en2⟩, q₂, hq, h⟩ := bind_call_ok h
-    have hDb : D.Below en1.d.val := by rw [hp1.d]; exact hDsc _ hb
-    have hDa : (G1.handles.val val).Allows Δ := hDus Δ ha
-    obtain ⟨G2, hp2, hout2, hcl2, hli2, hfa2⟩ := (ih 0 _ q₁ (r1, en2) q₂ hq).2 legal (flat.of_mapKeep (hp1.map arcGetMutLaw)) hp1.inv hp1.outer hDr hDb hDa (Knot.point_self _ _)
-    obtain ⟨_, cut⟩ := (ih 0 _ q₁ (r1, en2) q₂ hq).1
-    have legal := allReplies_suffix (cut ▸ legal)
-    have hp12 := hp1.trans hp2
-    cases r1 with
-    | Err _ =>
-      obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G2, hp12, hout2, QuoteCleanIn.err, QuoteLitIn.err, hfa2⟩
-    | Ok val1 =>
-      obtain ⟨⟨x, en3⟩, hfr, h⟩ := bind_lift_ok h
-      obtain ⟨G3, hp3e, hxr, hGx⟩ := Inv.of_fresh hp2.inv (hDr.mono hp2.ext) hfr
-      have hp3 := ReadbackPostIn.of_engine hp2.outer hp3e
-      have hp123 := hp12.trans hp3
-      obtain ⟨i, hi, h⟩ := bind_lift_ok h
-      obtain ⟨⟨res, en4⟩, q₃, hqb, h⟩ := bind_call_ok h
-      obtain ⟨i1, hi1, h⟩ := bind_lift_ok h
-      have hd2 : en2.d = en.d := hp12.d
-      obtain ⟨hiv, hxb, hle⟩ := workerQuote_member1_step_depths hfr hd2 hp3.d hi hb hDsc
-      have hva : (G3.handles.val v).Allows Δ := by rw [hp123.ghost.valOrigin hr]; exact ha
-      have hxa : (G3.handles.val x).Allows Δ := by rw [hGx, hp2.ghost.valOrigin hDr]; exact hDa
-      obtain ⟨G4, hp4, hout4, hcl4, hli4, hfa4⟩ := (ih 2 _ q₂ (res, en4) q₃ hqb).2 legal
-        (flat.of_mapKeep (hp123.map arcGetMutLaw)) (hp3.inv.with_depths i en3.depth) (hp3.outer.with_depths i en3.depth)
-        (hr.mono hp123.ext) hshape hxr (Physical.CVal.Below.mono hle hb) hxb hva hxa (Knot.point_self _ _)
-      obtain ⟨_, cut⟩ := (ih 2 _ q₂ (res, en4) q₃ hqb).1
-      have legal := allReplies_suffix (cut ▸ legal)
-      have hi1v : i1 = en3.d := workerQuote_member1_redepth_eq hd2 hp3.d hp4.d hiv hi1
-      have hseg := hp4.redepth (en := en3) (z := en4.depth) rfl hi1v
-      cases res with
-      | Ok body =>
-        obtain ⟨vw2, _, h⟩ := bind_lift_ok h
-        obtain ⟨xv2, _, h⟩ := bind_lift_ok h
-        obtain ⟨bb, _, h⟩ := bind_lift_ok h
-        exact workerQuote_member1_ok_body hp1 hp2 hp3 hseg ha hDev hout2 hout4 hcl2 hcl4 hli2 hli4 legal h
-      | Err f0 =>
-        obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
-        obtain ⟨⟨f, en5⟩, hbf, h⟩ := bind_eq_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact workerQuote_member1_binder_err hp1 hp2 hp3 hseg hDr hDb hDa hi1v hd2 hfa4 hbf
+  all_goals
+    have hshape := reads_shape_of_slot hr hsv (fun _ _ h => by cases h) (fun _ h => by cases h)
+      (fun _ h => by cases h) (fun _ h => by cases h) (fun h => by cases h)
+    dsimp only at h
+    refine workerQuote_binder ih legal flat hinv ho hr hb ha hshape h ?_
+    unfold quoteBinderBody
+    rfl
 
 theorem workerQuote_frameP {o : Option InputId} {rows : U32 → Option env.Decl}
     {en : nbe.Engine} {G : Ghost} {Δ : Ctx} {v : nbe.V}
@@ -3140,7 +3074,7 @@ private theorem workerValueInner_header {W : Layered.Nbe.World} {G : Ghost} {Δ 
     (notPiEq : core.cmp.PartialEq.ne scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind pk2 .Pi = .ok notPi)
     (notPi' : ¬ notPi = true)
     (bin₁ : pv.binary = .ok (dom, body)) (bin₂ : pt.binary = .ok (expected, tyBody)) :
-    pt.a = expected ∧ W.node v = some (.Lam dom body) ∧ W.node ty = some (.Pi expected tyBody) := by
+    W.node v = some (.Lam dom body) ∧ W.node ty = some (.Pi expected tyBody) := by
   have notLamFalse : notLam = false := Bool.eq_false_iff.mpr notLam'
   have pvK : pv.kind = .Lam :=
     packedKind_ne_false_ov (by cases Result.ok_injective pk1Eq; exact notLamEq.trans (congrArg Result.ok notLamFalse))
@@ -3150,18 +3084,9 @@ private theorem workerValueInner_header {W : Layered.Nbe.World} {G : Ghost} {Δ 
   unfold scope_backend.PackedNode.binary at bin₁ bin₂
   obtain ⟨hpa, hpb⟩ := Prod.mk.inj (Result.ok_injective bin₁)
   obtain ⟨hta, htb⟩ := Prod.mk.inj (Result.ok_injective bin₂)
-  refine ⟨hta, ?_, ?_⟩
+  constructor
   · rw [← hpa, ← hpb]; exact worker_packed_lam_node inv vw1Eq pvEq pvK
   · rw [← hta, ← htb]; exact packed_pi_node inv vw2Eq ptEq ptK
-
-private theorem workerValueInner_push_pending
-    (doms : PendingDomains) (p : U32 × nbe.EnvId × U32) (next : PendingDomains)
-    (hp : smallvec.SmallVec.push (ArrayT8.Insts.SmallvecArray (nbe.V × nbe.EnvId × U32)) doms p = .ok next) :
-    next.data.val = doms.data.val ++ [p] := by
-  unfold smallvec.SmallVec.push at hp
-  obtain ⟨_, append, hp⟩ := bind_eq_ok hp
-  cases Result.ok_injective hp
-  exact vec_push_val_phys append
 
 private abbrev ValueCheckedPost (W : Layered.Nbe.World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine)
     (dom expected : U32) (same : Bool) (σ : CEnv)
@@ -3305,7 +3230,7 @@ private theorem workerValueInner_after_checked {W : Layered.Nbe.World} {o : Opti
       obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok phase
       obtain ⟨same', doms', x, e₃, newDepth, env₄, e₄, rfl, push, fresh, depth, extend⟩ :=
         workerValueInner_finish_ok finish
-      exact workerValueInner_eval_ok_step (workerValueInner_push_pending doms)
+      exact workerValueInner_eval_ok_step (fun _ _ hp => smallvec_push_val_c2 hp)
         envRep envBound envAllows pending hWn hWn1
         first hdom legal evalRun push fresh depth extend
 
@@ -3420,7 +3345,7 @@ private theorem workerValueInner_frameP {W : Layered.Nbe.World} {o : Option Inpu
         · replace phase := (evalWith_dite_neg notPi').symm.trans phase
           obtain ⟨⟨dom, body⟩, bin₁, phase⟩ := bind_lift_ok phase
           obtain ⟨⟨expected, tyBody⟩, bin₂, phase⟩ := bind_lift_ok phase
-          obtain ⟨_, hWn, hWn1⟩ := workerValueInner_header inv vw1Eq pvEq vw2Eq ptEq pk1Eq notLamEq notLam' pk2Eq notPiEq notPi' bin₁ bin₂
+          obtain ⟨hWn, hWn1⟩ := workerValueInner_header inv vw1Eq pvEq vw2Eq ptEq pk1Eq notLamEq notLam' pk2Eq notPiEq notPi' bin₁ bin₂
           obtain ⟨_, _, phase⟩ := bind_lift_ok phase
           obtain ⟨depth, _, phase⟩ := bind_lift_ok phase
           by_cases overflow : depth ≥ en.depth_limit

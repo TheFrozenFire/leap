@@ -193,7 +193,7 @@ theorem record_new_name_spec {ev ev' : env.Environment} {n n' : U32} {key : env.
       rw [alloc.sync.Arc.get_mut.eq_source] at hgm
       simp only [alloc.sync.Arc.get_mut.source] at hgm
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hgm)
-      try simp only at h
+      simp only at h
       obtain ⟨⟨b1, map1⟩, hia, h⟩ := bind_eq_ok h
       have hspec := map_get_insert_if_absent _ _ _ Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
         Str.Insts.Leap_kernelStorageStableHash _ (core.clone.CloneArc Str) lawfulEq_arcStr
@@ -299,17 +299,17 @@ private theorem intern_name_in_cases {ev ev' : env.Environment} {key : env.NameK
         exact .inl ⟨_, rfl⟩
       | Str pre part =>
         obtain ⟨⟨_, _⟩, -, hs⟩ := bind_eq_ok hs
-        try simp only [Aeneas.Std.uncurry_apply_pair] at hs
+        simp only [Aeneas.Std.uncurry_apply_pair] at hs
         cases Result.ok_injective hs
       | Num pre i1 =>
         obtain ⟨⟨_, _⟩, -, hs⟩ := bind_eq_ok hs
-        try simp only [Aeneas.Std.uncurry_apply_pair] at hs
+        simp only [Aeneas.Std.uncurry_apply_pair] at hs
         cases Result.ok_injective hs
     | inl t =>
       obtain ⟨buf1, key2, display⟩ := t
-      try simp only [Aeneas.Std.uncurry_apply_pair] at h
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
       obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
-      try simp only [lift] at hi1
+      simp only [lift] at hi1
       cases Result.ok_injective hi1
       obtain ⟨⟨⟩, hguard, h⟩ := bind_eq_ok h
       obtain ⟨entry2, -, h⟩ := bind_eq_ok h

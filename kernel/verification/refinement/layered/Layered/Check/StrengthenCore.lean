@@ -2530,7 +2530,9 @@ private theorem strengthen_convNatZero
     | nat k => cases k <;> exact hv
     | neutral hd args =>
       cases hd with
-      | const z us cls => cases cls <;> cases args <;> (simp [NatZeroV, maskVal, maskHead, maskSpine, hk] at hv ⊢; try exact hv)
+      | const z us cls =>
+        cases cls <;> cases args <;> simp [NatZeroV, maskVal, maskHead, maskSpine, hk] at hv ⊢
+        exact hv
       | _ => cases hv
     | _ => cases hv
   exact ⟨trivial, .convNatZero (hz _ h1) (hz _ h2)⟩

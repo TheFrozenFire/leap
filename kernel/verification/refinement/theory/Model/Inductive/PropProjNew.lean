@@ -1023,7 +1023,7 @@ private theorem openTerm_abstractAt_piDomainAt {Hd : Type} (x : Nat) :
     simpa [OpenTermH.abstractAt, show d + 1 + k = d + (k + 1) by omega] using h
   | .bound _, _, k | .free _, _, k | .sort _, _, k | .const _ _, _, k | .app _ _, _, k
   | .lam _ _, _, k | .letE _ _ _, _, k | .proj _ _ _, _, k | .natLit _, _, k | .strLit _, _, k => by
-    cases k <;> simp [OpenTermH.abstractAt, OpenTermH.mapVars, OpenTermH.piDomainAt] <;> try (split <;> rfl)
+    cases k <;> simp [OpenTermH.abstractAt, OpenTermH.mapVars, OpenTermH.piDomainAt] <;> split <;> rfl
 
 private theorem openTerm_abstractAt_piBodyAt {Hd : Type} (x : Nat) :
     ∀ (e : OpenTermH Hd) (d k : Nat),
@@ -1035,7 +1035,7 @@ private theorem openTerm_abstractAt_piBodyAt {Hd : Type} (x : Nat) :
     simpa [OpenTermH.abstractAt, show d + 1 + k + 1 = d + (k + 1) + 1 by omega] using h
   | .bound _, _, k | .free _, _, k | .sort _, _, k | .const _ _, _, k | .app _ _, _, k
   | .lam _ _, _, k | .letE _ _ _, _, k | .proj _ _ _, _, k | .natLit _, _, k | .strLit _, _, k => by
-    cases k <;> simp [OpenTermH.abstractAt, OpenTermH.mapVars, OpenTermH.piBodyAt] <;> try (split <;> rfl)
+    cases k <;> simp [OpenTermH.abstractAt, OpenTermH.mapVars, OpenTermH.piBodyAt] <;> split <;> rfl
 
 private def abstractPrefix {Hd : Type} : List Nat → Nat → OpenTermH Hd → OpenTermH Hd
   | [], _, e => e
