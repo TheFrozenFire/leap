@@ -471,10 +471,8 @@ private theorem terms_instantiate_levels_strs_eq {t t' : term.Terms} {e r : U32}
       out.2.1.scope.strs = t₀.scope.strs := instantiateGo_strs_eq ps us t₀ e' cache out h
   wind_using call [go']
   all_goals
-    first
-    | rfl
-    | assumption
-    | cases Result.ok_injective call; first | rfl | assumption
+    cases Result.ok_injective call
+    first | rfl | assumption
 
 private theorem boundCandidates_strs (s : scope_backend.Storage) (i : U32) (hash : U64) (tag : U32)
     (ph : alloc.sync.Arc hint_index.HintIndex) (idx : U32) (hi : hint_index.HintIndex) :
