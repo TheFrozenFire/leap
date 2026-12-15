@@ -570,13 +570,13 @@ theorem boundaryStep_pools_lt_nextPoolId {code : CodeTable m6ABI} {p : Nat}
     | pool pid0 =>
       simp only at hp
       split at hp
-      · cases hp
       · rw [← Option.some.inj hp]
         refine ⟨Nat.le_refl _, fun hlt pid ch hch => ?_⟩
         simp only [HostStateM6.dropPool, setFnM6] at hch
         by_cases heq : pid = pid0
         · simp only [heq, ↓reduceIte] at hch; cases hch
         · simp only [heq, ↓reduceIte] at hch; exact hlt pid ch hch
+      · cases hp
     | input _ | token _ | modToken _ | frozen _ =>
       rw [← Option.some.inj hp]; exact ⟨Nat.le_refl _, fun hlt => hlt⟩
   | _ =>
@@ -673,7 +673,7 @@ theorem concurrentRuntimeM6_pool_lookup_survives (σ : ConcurrentRuntimeM6)
       rCur.public.pools pid = some ch →
       pid < rCur.public.nextPoolId →
       rLeave.public.pools pid = some ch ∧ pid < rLeave.public.nextPoolId by
-    exact hwalk _ inner rEnter (by simpa using hMid) [] rfl rfl hlookup hltEnter
+    exact hwalk _ inner rEnter (by simpa using hMid) ([] : List _) rfl rfl hlookup hltEnter
   intro hist v rCur hrem
   induction hrem with
   | nil => intro u _ _ hcur hltCur; exact ⟨hcur, hltCur⟩
@@ -712,10 +712,10 @@ theorem concurrentRuntimeM6_pool_lookup_survives (σ : ConcurrentRuntimeM6)
             · rw [he] at hownerOpen; exact absurd hownerOpen hdisj.1
           · simp only at hp
             split at hp
-            · cases hp
             · rw [← Option.some.inj hp]
               simp only [HostStateM6.dropPool, setFnM6, Ne.symm heq, ↓reduceIte]
               exact hcur
+            · cases hp
         | input _ | token _ | modToken _ | frozen _ =>
           rw [← Option.some.inj hp]; exact hcur
       | leaveABI c' args' ret' out' =>

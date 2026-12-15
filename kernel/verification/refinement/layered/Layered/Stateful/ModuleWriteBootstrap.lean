@@ -992,30 +992,36 @@ private theorem writer_finish_loop0_byteBuf_ok
     {s0 : Sink} (hcap0 : s0.pos ≤ U64.max)
     {val : U64} (hvalPos : val.val = s0.pos)
     (hle : ¬ w0.current ≤ flat.SECTIONS)
-    {imax : U64} (himax : Scalar.cast .U64 Usize.max = .ok imax)
+    {imax : U64} (himax : lift (IScalar.hcast .U64 core.num.Isize.MAX) = .ok imax)
     (hgt : ¬ val > imax)
-    {i1 i2 sm : Usize} {hd1 : alloc.vec.Vec U8} {av : Array U8 4#usize}
-    {s1 : Slice U8} {hd2 : alloc.vec.Vec U8} {s2 : Slice U8} {hd3 : alloc.vec.Vec U8}
-    {i3 i6 i7 it : U32} {hd4 : alloc.vec.Vec U8} {off ii : Usize} {it1 : U32}
+    {i1 : U64} {i2 : Usize} {sm : Slice U8} {hd1 : alloc.vec.Vec U8}
+    {av : Array U8 8#usize} {s1 : Slice U8} {hd2 : alloc.vec.Vec U8}
+    {s2 : Slice U8} {hd3 : alloc.vec.Vec U8} {i3 i6 i7 : U64}
+    {it : core.array.iter.IntoIter U64 6#usize} {hd4 : alloc.vec.Vec U8}
+    {off : U64} {ii : core.array.iter.IntoIter U64 20#usize}
+    {it1 : core.iter.adapters.enumerate.Enumerate (core.array.iter.IntoIter U64 20#usize)}
     {hd5 : alloc.vec.Vec U8}
-    (hi1 : Scalar.cast .Usize val = .ok i1)
-    (hi2 : flat.HEADER_SIZE + flat.SECTION_ENTRY_SIZE = .ok i2)
-    (hsm : flat.SECTIONS * i2 = .ok sm)
-    (hhd1 : alloc.vec.Vec.with_capacity sm = .ok hd1)
-    (hav : core.num.U32.to_le_bytes flat.MAGIC = .ok av)
-    (hs1 : Array.to_slice av = .ok s1)
-    (hhd2 : alloc.vec.Vec.extend_from_slice hd1 s1 = .ok hd2)
-    (hs2 : Array.to_slice (Array.repeat 4#usize 0#u8) = .ok s2)
-    (hhd3 : alloc.vec.Vec.extend_from_slice hd2 s2 = .ok hd3)
-    (hi3 : Scalar.cast .U32 flat.VERSION = .ok i3)
-    (hi6 : i3 <<< 24#i32 = .ok i6)
-    (hi7 : Scalar.cast .U32 w0.flags = .ok i7)
-    (hit : i6 ||| i7 = .ok it)
-    (hhd4 : flat.push_u32 hd3 it = .ok hd4)
-    (hoff : Scalar.cast .Usize val = .ok off)
-    (hii : Scalar.cast .Usize flat.SECTIONS = .ok ii)
-    (hit1 : Scalar.cast .U32 cnt = .ok it1)
-    (hhd5 : flat.writer.Writer.finish_loop0_loop hd4 src0 src1 w0.dir off ii it1 0#usize = .ok hd5) :
+    (hi1 : flat.HEADER = .ok i1)
+    (hi2 : lift (UScalar.cast .Usize i1) = .ok i2)
+    (hsm : lift (Array.to_slice flat.MAGIC) = .ok sm)
+    (hhd1 : alloc.vec.Vec.extend_from_slice core.clone.CloneU8
+      (alloc.vec.Vec.with_capacity U8 i2) sm = .ok hd1)
+    (hav : lift (core.num.U64.to_le_bytes flat.VERSION) = .ok av)
+    (hs1 : lift (Array.to_slice av) = .ok s1)
+    (hhd2 : alloc.vec.Vec.extend_from_slice core.clone.CloneU8 hd1 s1 = .ok hd2)
+    (hs2 : lift (Array.to_slice flat.HASH) = .ok s2)
+    (hhd3 : alloc.vec.Vec.extend_from_slice core.clone.CloneU8 hd2 s2 = .ok hd3)
+    (hi3 : flat.fingerprint = .ok i3)
+    (hi6 : lift (UScalar.cast .U64 cnt) = .ok i6)
+    (hi7 : lift (UScalar.cast .U64 flat.SECTIONS) = .ok i7)
+    (hit : Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter
+      (Array.make 6#usize [i3, src0, src1, i6, i7, val]) = .ok it)
+    (hhd4 : flat.writer.Writer.finish_loop0_loop0 it hd3 = .ok hd4)
+    (hoff : flat.HEADER = .ok off)
+    (hii : Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter w0.lens = .ok ii)
+    (hit1 : core.iter.traits.iterator.Iterator.enumerate.trait_default
+      (core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator U64 20#usize) ii = .ok it1)
+    (hhd5 : flat.writer.Writer.finish_loop0_loop1 it1 hd4 off = .ok hd5) :
     flat.writer.Writer.finish_loop0 (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
       (writerOfSink w0 s0) cnt (src0, src1) =
     .ok (.Ok (byteBufOfSink { { s0 with pos := 0 }.write (alloc.vec.Vec.deref hd5).val with pos := val.val })) := by
