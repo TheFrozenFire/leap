@@ -262,9 +262,42 @@ pub(super) fn header<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<Obj<lean::Options>>
     lean_rt::calls::options_empty(rt)
 }
 
+#[derive(serde::Deserialize)]
+struct CliDefinesJson {
+    #[serde(default, rename = "cliDefines")]
+    cli_defines: Vec<(String, String)>,
+}
+
+/// Validate every CLI `-D name=value` entry in command-line order against Lean's option registry (after
+/// imported initializers ran), matching stock Lean which rejects any malformed or unknown `-D` even when
+/// a later `-D` or Lake's `setup.options` overrides the same key.
+fn validate_cli_defines<C: Core>(rt: &mut Rt<MetaHost<C>>, environment: &env::State, settings_json: &str) -> R<()> {
+    if !settings_json.contains("\"cliDefines\"") {
+        return Ok(());
+    }
+    let Ok(parsed) = serde_json::from_str::<CliDefinesJson>(settings_json) else {
+        return Ok(());
+    };
+    for (name, value) in &parsed.cli_defines {
+        let one = serde_json::json!({
+            "settings": [{"name": name, "value": value, "frontend": true}],
+            "package": null,
+        });
+        let setup_out = lean_rt::calls::import_options(rt, Obj::<Str>::string_of(&one.to_string()), Erased)?;
+        let setup = super::io_value(rt, setup_out, "CLI -D options")?;
+        let out = lean_rt::calls::module_options(rt, environment.ref_handle().to_owned(), setup.borrow(), Erased)?;
+        super::io_value(rt, out, "CLI -D options")?;
+    }
+    Ok(())
+}
+
 /// Configure the module only after its imported initializers have registered their options.
 pub(super) fn apply_module<C: Core>(rt: &mut Rt<MetaHost<C>>, environment: &env::State) -> R<()> {
-    let setup = rt.host.file_setup.as_ref().expect("prepared file options").1.clone();
+    let (settings_json, setup) = {
+        let (json, setup) = rt.host.file_setup.as_ref().expect("prepared file options");
+        (json.clone(), setup.clone())
+    };
+    validate_cli_defines(rt, environment, &settings_json)?;
     let out = lean_rt::calls::module_options(rt, environment.ref_handle().to_owned(), setup.borrow(), Erased)?;
     let entries = super::io_value(rt, out, "module options")?;
     rt.elab().project_options = entries.borrow().iter().map(|pair| (pair.fst().as_str().to_owned(), pair.snd().as_str().to_owned())).collect();

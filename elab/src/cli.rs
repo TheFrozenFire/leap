@@ -168,9 +168,12 @@ the dependencies instead of the stock .olean files Mathlib's hook gets."
 fn print_lean_help() {
     println!(
         "\
-Usage: leap [OPTIONS] lean [OPTIONS] FILE
+Usage: leap [OPTIONS] lean [OPTIONS] [-D name=value]... FILE [-- [-D name=value]...]
 
-Elaborate and check a workspace module or standalone .lean file."
+Elaborate and check a workspace module or standalone .lean file.
+
+Lean options:
+  -D name=value         Set a configuration option for FILE (matching stock `lean -D`)"
     );
 }
 
@@ -216,7 +219,8 @@ Options:
   --print-libdir        Print the toolchain Lean library directory
   --server [ARGS...]    Run the Lean language server
   --worker [ARGS...]    Run a Lean language server file worker
-  --run FILE [ARG...]   Elaborate and run FILE"
+  --run FILE [ARG...]   Elaborate and run FILE
+  -D name=value         Set a configuration option for FILE"
     );
 }
 
@@ -608,6 +612,93 @@ impl CliOptions {
         }
         Ok((positionals, after_dd))
     }
+
+    /// Like [`CliOptions::parse_all`], also accepting stock Lean `-Dname=value` / `-D name=value` options
+    /// for `leap lean`.
+    fn parse_all_for_lean(
+        &mut self,
+        args: &[String],
+        i: &mut usize,
+    ) -> Result<(Vec<String>, Vec<String>, Vec<(String, String)>), String> {
+        let mut positionals = Vec::new();
+        let mut after_dd = Vec::new();
+        let mut defines = Vec::new();
+        while *i < args.len() {
+            if args[*i] == "--" {
+                *i += 1;
+                after_dd.extend_from_slice(&args[*i..]);
+                *i = args.len();
+                break;
+            }
+            if let Some(def) = parse_one_define(args, i)? {
+                defines.push(def);
+                continue;
+            }
+            if self.parse_one(args, i)? {
+                continue;
+            }
+            positionals.push(args[*i].clone());
+            *i += 1;
+        }
+        Ok((positionals, after_dd, defines))
+    }
+}
+
+fn parse_define_arg(spec: &str) -> Result<(String, String), String> {
+    let Some((name, value)) = spec.split_once('=') else {
+        return Err("invalid -D parameter, argument must contain '='".to_owned());
+    };
+    Ok((name.to_owned(), value.to_owned()))
+}
+
+fn parse_one_define(args: &[String], i: &mut usize) -> Result<Option<(String, String)>, String> {
+    let Some(arg) = args.get(*i) else { return Ok(None) };
+    if arg == "-D" {
+        let Some(v) = args.get(*i + 1) else {
+            return Err("expected `name=value` after `-D`".to_owned());
+        };
+        let def = parse_define_arg(v)?;
+        *i += 2;
+        return Ok(Some(def));
+    }
+    if let Some(rest) = arg.strip_prefix("-D") {
+        let def = parse_define_arg(rest)?;
+        *i += 1;
+        return Ok(Some(def));
+    }
+    Ok(None)
+}
+
+/// Parse single-file `lean` / `lake env lean` invocations with optional `-D name=value` overrides.
+/// Returns `Ok(Some((defines, file)))` on match, `Ok(None)` if other flags or != 1 positional are present,
+/// or `Err(msg)` on malformed `-D`.
+fn parse_lean_shim_file_args(args: &[String]) -> Result<Option<(Vec<(String, String)>, String)>, String> {
+    let mut defines = Vec::new();
+    let mut file: Option<String> = None;
+    let mut i = 0;
+    let mut end_opts = false;
+    while i < args.len() {
+        if !end_opts && args[i] == "--" {
+            end_opts = true;
+            i += 1;
+            continue;
+        }
+        if !end_opts {
+            if let Some(def) = parse_one_define(args, &mut i)? {
+                defines.push(def);
+                continue;
+            }
+            if args[i].starts_with('-') && args[i] != "-" {
+                return Ok(None);
+            }
+        }
+        if file.is_some() {
+            return Ok(None);
+        }
+        file = Some(args[i].clone());
+        i += 1;
+    }
+    Ok(file.map(|f| (defines, f)))
 }
 
 /// A copy of `from` at `to`, writable by its owner whatever `from`'s mode (Lake rewrites a configuration's trace in
@@ -1012,7 +1103,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             }
         }
         "lean" => {
-            let (positionals, after_dd) = match opts.parse_all(args, &mut i) {
+            let (positionals, after_dd, mut defines) = match opts.parse_all_for_lean(args, &mut i) {
                 Ok(parsed) => parsed,
                 Err(e) => fail_usage(&e),
             };
@@ -1022,6 +1113,17 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             }
             let file = match (positionals.as_slice(), after_dd.as_slice()) {
                 ([f], []) | ([], [f]) => f.as_str(),
+                ([f], extra) => {
+                    let mut j = 0;
+                    while j < extra.len() {
+                        match parse_one_define(extra, &mut j) {
+                            Ok(Some(def)) => defines.push(def),
+                            Ok(None) => fail_usage(&format!("unknown option `{}` (run `leap lean --help` for usage)", extra[j])),
+                            Err(e) => fail_usage(&e),
+                        }
+                    }
+                    f.as_str()
+                }
                 ([], []) => fail_usage("expected `lean FILE` (run `leap lean --help` for usage)"),
                 _ => fail_usage("expected a single FILE for `leap lean` (run `leap lean --help` for usage)"),
             };
@@ -1029,7 +1131,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             let workspace = std::path::absolute(&workspace).expect("the workspace's directory");
             validate_workspace_dir(&workspace);
             let cfg = BuildCfg::new(LogStream::Other, &opts);
-            run_leap_lean(&workspace, workspace_explicit, file, cfg)
+            run_leap_lean(&workspace, workspace_explicit, file, cfg, &defines)
         }
         "serve" => {
             let (positionals, after_dd) = match opts.parse_all(args, &mut i) {
@@ -1088,9 +1190,13 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                 if is_shim_flag || prog_args.is_empty() {
                     return lean_main(prog_args);
                 }
-                if prog_args.len() == 1 && !prog_args[0].starts_with('-') {
-                    let cfg = BuildCfg::new(LogStream::Other, &opts);
-                    return run_leap_lean(&workspace, workspace_explicit, &prog_args[0], cfg);
+                match parse_lean_shim_file_args(prog_args) {
+                    Ok(Some((defines, file))) => {
+                        let cfg = BuildCfg::new(LogStream::Other, &opts);
+                        return run_leap_lean(&workspace, workspace_explicit, &file, cfg, &defines);
+                    }
+                    Ok(None) => {}
+                    Err(e) => fail_usage(&e),
                 }
             }
             let mut path_entries: Vec<PathBuf> = Vec::new();
@@ -2075,23 +2181,27 @@ fn build_standalone_file(
     is_module: bool,
     imports: &[crate::build::plan::Import],
     cfg: BuildCfg,
+    defines: &[(String, String)],
 ) -> i32 {
     let temp = TempDir::new("leap-lean");
     let module_name = cli_standalone_module_name(file_abs, &[]);
+    let mut module = crate::build::plan::Module {
+        name: module_name.clone(),
+        file: file_abs.to_path_buf(),
+        package: None,
+        module: is_module,
+        imports: imports.to_vec(),
+        settings: serde_json::value::RawValue::from_string("[]".to_owned()).expect("empty settings"),
+        precompile: false,
+        warnings: Vec::new(),
+        olean: None,
+        cli_defines: Vec::new(),
+    };
+    crate::build::plan::apply_cli_defines(&mut module, defines);
     let plan = Plan {
         root: None,
         targets: Vec::new(),
-        modules: vec![crate::build::plan::Module {
-            name: module_name.clone(),
-            file: file_abs.to_path_buf(),
-            package: None,
-            module: is_module,
-            imports: imports.to_vec(),
-            settings: serde_json::value::RawValue::from_string("[]".to_owned()).expect("empty settings"),
-            precompile: false,
-            warnings: Vec::new(),
-            olean: None,
-        }],
+        modules: vec![module],
         env: Vec::new(),
         natives: Vec::new(),
         custom_targets: Vec::new(),
@@ -2181,13 +2291,20 @@ fn restrict_plan_to_module(plan: &mut Plan, target_name: &str) {
     plan.modules.retain(|_| keep_iter.next().unwrap_or(false));
 }
 
-fn run_leap_lean(workspace: &Path, workspace_explicit: bool, file: &str, cfg: BuildCfg) -> i32 {
+fn run_leap_lean(
+    workspace: &Path,
+    workspace_explicit: bool,
+    file: &str,
+    cfg: BuildCfg,
+    defines: &[(String, String)],
+) -> i32 {
     let resolved = resolve_lean_file(file, workspace, workspace_explicit);
     if !resolved.is_file() {
         fail(&format!("{file}: No such file or directory"));
     }
     let file_abs = std::fs::canonicalize(&resolved).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
     let ws_abs = std::fs::canonicalize(workspace).unwrap_or_else(|e| fail(&format!("{}: {e}", workspace.display())));
+    let update_set = defines.is_empty();
 
     if has_lakefile(workspace) {
         check_lean_toolchain(workspace);
@@ -2201,17 +2318,33 @@ fn run_leap_lean(workspace: &Path, workspace_explicit: bool, file: &str, cfg: Bu
             {
                 let target_name = m.name.clone();
                 restrict_plan_to_module(&mut plan, &target_name);
+                if !defines.is_empty()
+                    && let Some(target_mod) = plan.modules.iter_mut().find(|m| m.name == target_name)
+                {
+                    crate::build::plan::apply_cli_defines(target_mod, defines);
+                }
                 let plan_path = ws.state.join("plan.json");
                 let json = serde_json::to_string(&plan).expect("serialize targeted workspace plan");
                 std::fs::write(&plan_path, json).unwrap_or_else(|e| fail(&format!("{}: {e}", plan_path.display())));
                 log_progress(cfg, "Using cached workspace plan.");
-                return if ws.build(&plan, std::slice::from_ref(&target_name), cfg, true) { 1 } else { 0 };
+                return if ws.build(&plan, std::slice::from_ref(&target_name), cfg, update_set) { 1 } else { 0 };
             }
             let file_spec = file_abs.display().to_string();
             match ws.try_plan_inner(std::slice::from_ref(&file_spec), cfg, &mut announced_resolving) {
-                Ok(plan) => {
+                Ok(mut plan) => {
                     let modules = plan_modules(&plan);
-                    return if ws.build(&plan, &modules, cfg, true) { 1 } else { 0 };
+                    if !defines.is_empty() {
+                        for m in &mut plan.modules {
+                            if modules.iter().any(|name| name == &m.name) {
+                                crate::build::plan::apply_cli_defines(m, defines);
+                            }
+                        }
+                        let plan_path = ws.state.join("plan.json");
+                        let json = serde_json::to_string(&plan).expect("serialize overridden workspace plan");
+                        std::fs::write(&plan_path, json)
+                            .unwrap_or_else(|e| fail(&format!("{}: {e}", plan_path.display())));
+                    }
+                    return if ws.build(&plan, &modules, cfg, update_set) { 1 } else { 0 };
                 }
                 Err(PlanError::UnknownTarget) => {
                     // Standalone scratch file (or file outside declared library roots): build against workspace imports below.
@@ -2239,11 +2372,11 @@ fn run_leap_lean(workspace: &Path, workspace_explicit: bool, file: &str, cfg: Bu
             imports.iter().map(|i| i.module.clone()).filter(|m| !base_names.contains(m.as_str())).collect()
         };
         if ws_imports.is_empty() {
-            return build_standalone_file(&ws.base, &file_abs, &ws.dir, is_module, &imports, cfg);
+            return build_standalone_file(&ws.base, &file_abs, &ws.dir, is_module, &imports, cfg, defines);
         }
         let mut plan = ws.plan_with_state(&ws_imports, cfg, &mut announced_resolving);
         let synth_name = cli_standalone_module_name(&file_abs, &plan.modules);
-        plan.modules.push(crate::build::plan::Module {
+        let mut synth_mod = crate::build::plan::Module {
             name: synth_name.clone(),
             file: file_abs,
             package: plan.root.clone(),
@@ -2253,7 +2386,10 @@ fn run_leap_lean(workspace: &Path, workspace_explicit: bool, file: &str, cfg: Bu
             precompile: false,
             warnings: Vec::new(),
             olean: None,
-        });
+            cli_defines: Vec::new(),
+        };
+        crate::build::plan::apply_cli_defines(&mut synth_mod, defines);
+        plan.modules.push(synth_mod);
         let plan_path = ws.state.join("plan.json");
         let json = serde_json::to_string(&plan).expect("serialize standalone workspace plan");
         std::fs::write(&plan_path, json).unwrap_or_else(|e| fail(&format!("{}: {e}", plan_path.display())));
@@ -2282,7 +2418,7 @@ fn run_leap_lean(workspace: &Path, workspace_explicit: bool, file: &str, cfg: Bu
             workspace.display()
         ));
     }
-    build_standalone_file(&base, &file_abs, &ws_abs, is_module, &imports, cfg)
+    build_standalone_file(&base, &file_abs, &ws_abs, is_module, &imports, cfg, defines)
 }
 
 enum PlanError {
@@ -2598,7 +2734,7 @@ impl Workspace {
         if modules.is_empty() {
             return finish_report(&[], cfg);
         }
-        let dependencies: Vec<&crate::build::plan::Module> = plan.modules.iter().filter(|m| m.package != plan.root).collect();
+        let dependencies: Vec<&crate::build::plan::Module> = plan.modules.iter().filter(|m| m.package != plan.root && m.cli_defines.is_empty()).collect();
         let first = self.state.join("dependencies");
         let mut failed: Vec<String> = Vec::new();
         let mut base = self.dependency_set(plan, cfg.no_olean);
@@ -2812,7 +2948,10 @@ impl Workspace {
         let oleans = if cfg.no_olean {
             Default::default()
         } else {
-            self.stock_oleans(modules, cached)
+            // Never convert a prebuilt stock `.olean` for a module with CLI `-D` overrides:
+            // stock's `.olean` was built under Lake's defaults and would bypass the override.
+            let eligible: Vec<_> = modules.iter().copied().filter(|m| m.cli_defines.is_empty()).collect();
+            self.stock_oleans(&eligible, cached)
         };
         if !oleans.is_empty() {
             // Each conversion is checked by leap's kernel and kept in the user's cache: the first build over existing
@@ -4620,15 +4759,17 @@ pub fn lean_main(args: &[String]) -> i32 {
         println!("{}", prefix.join("lib/lean").display());
         return 0;
     }
-    if let [file] = args
-        && !file.starts_with('-')
-    {
-        let workspace = std::env::current_dir().expect("cwd");
-        let opts = CliOptions::default();
-        let cfg = BuildCfg::new(LogStream::Other, &opts);
-        return run_leap_lean(&workspace, false, file, cfg);
+    match parse_lean_shim_file_args(args) {
+        Ok(Some((defines, file))) => {
+            let workspace = std::env::current_dir().expect("cwd");
+            let opts = CliOptions::default();
+            let cfg = BuildCfg::new(LogStream::Other, &opts);
+            return run_leap_lean(&workspace, false, &file, cfg, &defines);
+        }
+        Ok(None) => {}
+        Err(e) => fail_usage(&e),
     }
-    fail("expected `--server`, `--version`, `--help`, `--print-prefix`, `--print-libdir`, `--run FILE [ARG…]`, or `FILE`")
+    fail("expected `--server`, `--version`, `--help`, `--print-prefix`, `--print-libdir`, `--run FILE [ARG…]`, or `[-D name=value]... FILE`")
 }
 
 /// The program's exit status and its output (`--run-main`'s OUT/ROOT.run-exit and OUT/ROOT.run).
@@ -5867,6 +6008,7 @@ mod tests {
             precompile: false,
             warnings: Vec::new(),
             olean: None,
+            cli_defines: Vec::new(),
         };
         let mut plan = super::Plan {
             root: Some("foo".into()),
@@ -5938,6 +6080,7 @@ mod tests {
             precompile: false,
             warnings: Vec::new(),
             olean: None,
+            cli_defines: Vec::new(),
         };
         super::write_kept_dependencies(&path, &[&dep]);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "Dep.Basic\n");
@@ -6003,6 +6146,7 @@ mod tests {
             precompile: false,
             warnings: Vec::new(),
             olean: None,
+            cli_defines: Vec::new(),
         };
         let mk_entry = |name: &str, id: u8, path_dependent: bool| (
             name.to_string(),
@@ -6029,5 +6173,139 @@ mod tests {
             mk_entry("Dep.Sibling", 5, false),
         ];
         assert_eq!(super::portable_pack_indices(&deps, &entries), vec![0, 4]);
+    }
+
+    #[test]
+    fn cli_lean_parses_dash_d_forms_and_rejects_malformed() {
+        let mut opts = super::CliOptions::default();
+        let args: Vec<String> = [
+            "-DmaxHeartbeats=20000",
+            "-D",
+            "pp.all=true",
+            "Dependencies.lean",
+            "-Dtrace.profiler.output=a=b.json",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let mut i = 0;
+        let (pos, after_dd, defs) = opts.parse_all_for_lean(&args, &mut i).unwrap();
+        assert_eq!(pos, vec!["Dependencies.lean"]);
+        assert!(after_dd.is_empty());
+        assert_eq!(
+            defs,
+            vec![
+                ("maxHeartbeats".to_string(), "20000".to_string()),
+                ("pp.all".to_string(), "true".to_string()),
+                ("trace.profiler.output".to_string(), "a=b.json".to_string()),
+            ]
+        );
+
+        // Missing '=' matches stock Lean's diagnostic.
+        let mut opts = super::CliOptions::default();
+        let bad: Vec<String> = ["-Dfoo", "Dependencies.lean"].into_iter().map(String::from).collect();
+        let mut i = 0;
+        let err = opts.parse_all_for_lean(&bad, &mut i).unwrap_err();
+        assert_eq!(err, "invalid -D parameter, argument must contain '='");
+
+        // Missing value after `-D`.
+        let mut opts = super::CliOptions::default();
+        let bad: Vec<String> = ["-D"].into_iter().map(String::from).collect();
+        let mut i = 0;
+        assert!(opts.parse_all_for_lean(&bad, &mut i).unwrap_err().contains("-D"));
+
+        // Non-lean subcommands still reject `-D`.
+        let mut opts = super::CliOptions::default();
+        let non_lean: Vec<String> = ["-DmaxHeartbeats=20000"].into_iter().map(String::from).collect();
+        let mut i = 0;
+        assert!(opts.parse_one(&non_lean, &mut i).unwrap_err().contains("unknown option"));
+
+        // Shim parser handles `-D` before/after FILE and rejects malformed `-D`.
+        let shim: Vec<String> = ["-DmaxHeartbeats=20000", "-D", "autoImplicit=false", "Foo.lean"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert_eq!(
+            super::parse_lean_shim_file_args(&shim).unwrap(),
+            Some((
+                vec![
+                    ("maxHeartbeats".to_string(), "20000".to_string()),
+                    ("autoImplicit".to_string(), "false".to_string()),
+                ],
+                "Foo.lean".to_string()
+            ))
+        );
+        let shim_bad: Vec<String> = ["-Dfoo", "Foo.lean"].into_iter().map(String::from).collect();
+        assert_eq!(
+            super::parse_lean_shim_file_args(&shim_bad).unwrap_err(),
+            "invalid -D parameter, argument must contain '='"
+        );
+    }
+
+    #[test]
+    fn apply_cli_defines_precedence_and_cache_key_isolation() {
+        let mk_mod = |name: &str, settings: &str| crate::build::plan::Module {
+            name: name.into(),
+            file: std::path::PathBuf::from(format!("{name}.lean")),
+            package: Some("pkg".into()),
+            module: false,
+            imports: Vec::new(),
+            settings: serde_json::value::RawValue::from_string(settings.into()).unwrap(),
+            precompile: false,
+            warnings: Vec::new(),
+            olean: None,
+            cli_defines: Vec::new(),
+        };
+        let lake_settings = r#"[{"name":"autoImplicit","value":false,"frontend":true}]"#;
+        let dep = mk_mod("Dep", lake_settings);
+        let target_default = mk_mod("Target", lake_settings);
+        let mut target_override = mk_mod("Target", lake_settings);
+
+        // CLI sets maxHeartbeats=1 then weak.maxHeartbeats=20000 (non-weak wins -> "1"),
+        // plus autoImplicit=true (Lake setup's autoImplicit=false wins).
+        let defines = vec![
+            ("maxHeartbeats".to_string(), "1".to_string()),
+            ("weak.maxHeartbeats".to_string(), "20000".to_string()),
+            ("autoImplicit".to_string(), "true".to_string()),
+        ];
+        crate::build::plan::apply_cli_defines(&mut target_override, &defines);
+
+        let arr: Vec<serde_json::Value> = serde_json::from_str(target_override.settings.get()).unwrap();
+        let names: Vec<&str> = arr.iter().map(|v| v["name"].as_str().unwrap()).collect();
+        // weak.maxHeartbeats comes before maxHeartbeats (so non-weak wins in reparseOptions),
+        // and CLI's autoImplicit is dropped because Lake's setup.options defines it.
+        assert_eq!(names, vec!["weak.maxHeartbeats", "maxHeartbeats", "autoImplicit"]);
+        assert_eq!(arr[0]["value"], serde_json::json!("20000"));
+        assert_eq!(arr[1]["value"], serde_json::json!("1"));
+        assert_eq!(arr[2]["value"], serde_json::json!(false));
+        assert_eq!(target_override.cli_defines, defines);
+
+        let plan_default = super::Plan {
+            root: Some("pkg".into()),
+            targets: Vec::new(),
+            modules: vec![dep, target_default],
+            env: Vec::new(),
+            natives: Vec::new(),
+            leap_only: false,
+            olean_only: false,
+            custom_targets: Vec::new(),
+        };
+        let plan_override = super::Plan {
+            root: Some("pkg".into()),
+            targets: Vec::new(),
+            modules: vec![mk_mod("Dep", lake_settings), target_override],
+            env: Vec::new(),
+            natives: Vec::new(),
+            leap_only: false,
+            olean_only: false,
+            custom_targets: Vec::new(),
+        };
+        let s_def = plan_default.settings();
+        let s_ovr = plan_override.settings();
+        // Dependency settings are byte-for-byte unchanged; target settings differ.
+        assert_eq!(s_def["Dep"].get(), s_ovr["Dep"].get());
+        assert_ne!(s_def["Target"].get(), s_ovr["Target"].get());
+        assert!(!s_def["Target"].get().contains("cliDefines"));
+        assert!(s_ovr["Target"].get().contains("cliDefines"));
     }
 }

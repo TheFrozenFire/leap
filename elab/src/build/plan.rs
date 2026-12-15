@@ -78,6 +78,11 @@ pub struct Module {
     /// (`cli`'s stock check) unless the build uses leap's own artifacts alone.
     #[serde(default)]
     pub olean: Option<PathBuf>,
+    /// Raw CLI `-D name=value` overrides passed to `leap lean` for this module, in command-line order.
+    /// Kept empty on normal plans; when non-empty, every entry is validated against Lean's option registry
+    /// and hashed into [`Plan::settings`] so default and overridden cache keys stay disjoint.
+    #[serde(default, rename = "cliDefines", skip_serializing_if = "Vec::is_empty")]
+    pub cli_defines: Vec<(String, String)>,
 }
 
 /// Lean's `Import`.
@@ -127,11 +132,81 @@ impl Plan {
     pub fn settings(&self) -> std::collections::HashMap<String, Box<RawValue>> {
         let sync = synchronous_pass();
         self.modules.iter().map(|m| {
-            let row = serde_json::json!({"settings": &m.settings, "package": &m.package, "precompile": m.precompile});
+            let row = if m.cli_defines.is_empty() {
+                serde_json::json!({"settings": &m.settings, "package": &m.package, "precompile": m.precompile})
+            } else {
+                serde_json::json!({
+                    "settings": &m.settings,
+                    "package": &m.package,
+                    "precompile": m.precompile,
+                    "cliDefines": &m.cli_defines,
+                })
+            };
             let row = RawValue::from_string(row.to_string()).expect("a module's settings");
             (m.name.clone(), if sync && m.package == self.root { synchronous(Some(&row)) } else { row })
         }).collect()
     }
+}
+
+/// Apply CLI `-D name=value` overrides to a single requested module, matching stock Lean 4.36
+/// (`Lean/Elab/Frontend.lean:306` setup precedence + `reparseOptions`):
+/// - All raw `(name, value)` entries are recorded in `module.cli_defines` so every entry is validated in order
+///   and included in cache keys (even if a later `-D` or Lake's `setup.options` shadows the key).
+/// - Among CLI `-D` entries, the last value per exact key wins and non-`weak.` overrides `weak.` regardless of order.
+/// - Existing Lake `module.settings` (`setup.options`) override CLI `-D` on any canonical key Lake sets, while
+///   CLI `-D` sets all other keys; source `set_option` inside the file overrides both in its scope.
+pub fn apply_cli_defines(module: &mut Module, defines: &[(String, String)]) {
+    if defines.is_empty() {
+        return;
+    }
+    module.cli_defines = defines.to_vec();
+    let lake_entries: Vec<serde_json::Value> = serde_json::from_str(module.settings.get())
+        .unwrap_or_else(|_| Vec::new());
+    let lake_canonical: rustc_hash::FxHashSet<&str> = lake_entries
+        .iter()
+        .filter_map(|v| v.get("name").and_then(|n| n.as_str()))
+        .map(|n| n.strip_prefix("weak.").unwrap_or(n))
+        .collect();
+
+    // Collapse CLI defines: last value per exact key wins; place `weak.*` before non-`weak.*`
+    // so non-`weak.` overrides `weak.` for the same option regardless of command-line order.
+    let mut weak: Vec<(&str, &str)> = Vec::new();
+    let mut strong: Vec<(&str, &str)> = Vec::new();
+    for (name, value) in defines {
+        let bucket = if name.starts_with("weak.") { &mut weak } else { &mut strong };
+        if let Some(slot) = bucket.iter_mut().find(|(k, _)| *k == name.as_str()) {
+            slot.1 = value.as_str();
+        } else {
+            bucket.push((name.as_str(), value.as_str()));
+        }
+    }
+
+    let mut merged: Vec<serde_json::Value> = Vec::with_capacity(weak.len() + strong.len() + lake_entries.len());
+    for (name, value) in weak.into_iter().chain(strong.into_iter()) {
+        let canonical = name.strip_prefix("weak.").unwrap_or(name);
+        if lake_canonical.contains(canonical) {
+            continue;
+        }
+        // Pass CLI values as JSON strings so `Language.Lean.reparseOptions` always type-checks them against
+        // Lean's option declarations; only the two header-phase bool options (`Elab.async`, `Elab.inServer`)
+        // take JSON bools when already `"true"`/`"false"` so `importOptions` / `in_server` see `.ofBool`
+        // during header import (malformed values stay strings and are rejected by `reparseOptions`).
+        let val_json = if matches!(canonical, "Elab.async" | "Elab.inServer")
+            && matches!(value, "true" | "false")
+        {
+            serde_json::Value::Bool(value == "true")
+        } else {
+            serde_json::Value::String(value.to_owned())
+        };
+        merged.push(serde_json::json!({
+            "name": name,
+            "value": val_json,
+            "frontend": true,
+        }));
+    }
+    merged.extend(lake_entries);
+    module.settings = RawValue::from_string(serde_json::Value::Array(merged).to_string())
+        .expect("serialize merged module settings");
 }
 
 /// Whether this build is the heartbeat report's synchronous pass (`LEAP_ELAB_SYNC`; ideas/heartbeats.md, G2).
@@ -811,6 +886,7 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
             precompile,
             warnings,
             olean: None,
+            cli_defines: Vec::new(),
         });
         Ok(())
     }
