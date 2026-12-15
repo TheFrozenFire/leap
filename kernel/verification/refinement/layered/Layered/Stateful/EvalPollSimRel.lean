@@ -274,4 +274,69 @@ theorem SuccessPolls.dite {β : Type} {p : Prop} [Decidable p] {t : p → MBody 
 
 end SuccessCombinators
 
+section BodySuccess
+
+variable {own : Option InputId}
+
+/-- A body whose returning runs are accepted as `SuccessPolls` states. -/
+def BodySuccess (own : Option InputId) {α : Type} (b : Body pureSignature α) (accept ready : α → Prop) : Prop :=
+  CoreSpec (SuccessPolls own accept ready) (b.eval b.entry)
+
+/-- A body whose returning runs `refuse` rejects. -/
+def BodyRefuses {α : Type} (b : Body pureSignature α) (accept : α → Prop) : Prop :=
+  CoreSpec (fun _ y _ => ¬ accept y) (b.eval b.entry)
+
+/-- An accepted sequence of bodies whose refusals propagate. -/
+theorem BodySuccess.bind {α β : Type} {b : Body pureSignature α} {g : α → Body pureSignature β}
+    {accept₁ ready₁ : α → Prop} {accept₂ ready₂ : β → Prop}
+    (hb : BodySuccess own b accept₁ ready₁) (hg : ∀ a, ready₁ a → BodySuccess own (g a) accept₂ ready₂)
+    (hbad : ∀ a, ¬ accept₁ a → BodyRefuses (g a) accept₂) :
+    BodySuccess own (b.bind g) accept₂ ready₂ := by
+  intro q y rest run legal accepted
+  obtain ⟨a, mid, front, back⟩ := body_bind_ok run
+  obtain ⟨u₁, pre₁⟩ := body_prefix _ _ front
+  obtain ⟨u₂, pre₂⟩ := body_prefix _ _ back
+  by_cases first : accept₁ a
+  · obtain ⟨false₁, ready⟩ := hb q a mid front legal first
+    obtain ⟨false₂, done⟩ := hg a ready mid y rest back (allReplies_suffix (pre₁ ▸ legal)) accepted
+    refine ⟨fun u hu => ?_, done⟩
+    have same : u = u₁ ++ u₂ :=
+      List.append_cancel_right (hu.symm.trans (by rw [pre₁, pre₂, List.append_assoc]))
+    subst same
+    exact allFalsePolls_append.mpr ⟨false₁ u₁ pre₁, false₂ u₂ pre₂⟩
+  · exact absurd accepted (hbad a first mid y rest back)
+
+/-- A lifted step consumes nothing; its readiness is proved at its value. -/
+theorem BodySuccess.lift {α : Type} {v : Result α} {accept ready : α → Prop}
+    (h : ∀ a, v = .ok a → accept a → ready a) : BodySuccess own (Body.lift v) accept ready := by
+  intro q a rest run _ accepted
+  obtain ⟨hv, hq⟩ := body_lift_ok run
+  subst hq
+  refine ⟨fun u hu => ?_, h a hv accepted⟩
+  have same : u = [] := List.append_cancel_right (hu.symm.trans (List.nil_append _).symm)
+  subst same
+  exact fun _ h => nomatch h
+
+/-- A lifted step followed by a continuation is accepted when the continuation is at the step's value. -/
+theorem BodySuccess.lift_bind {α β : Type} {v : Result α} {g : α → Body pureSignature β} {accept ready : β → Prop}
+    (h : ∀ a, v = .ok a → BodySuccess own (g a) accept ready) :
+    BodySuccess own ((Body.lift v).bind g) accept ready := by
+  intro q y rest run
+  obtain ⟨a, hv, back⟩ := body_bind_lift_ok run
+  exact h a hv q y rest back
+
+/-- A lifted step rejects when its value does. -/
+theorem BodyRefuses.lift {β : Type} {v : Result β} {accept : β → Prop} (h : ∀ y, v = .ok y → ¬ accept y) :
+    BodyRefuses (Body.lift v) accept :=
+  fun _ y _ run => h y (body_lift_ok run).1
+
+/-- A lifted step followed by a continuation rejects when the continuation does at the step's value. -/
+theorem BodyRefuses.lift_bind {α β : Type} {v : Result α} {g : α → Body pureSignature β} {accept : β → Prop}
+    (h : ∀ a, v = .ok a → BodyRefuses (g a) accept) : BodyRefuses ((Body.lift v).bind g) accept := by
+  intro q y rest run
+  obtain ⟨a, hv, back⟩ := body_bind_lift_ok run
+  exact h a hv q y rest back
+
+end BodySuccess
+
 end Layered.Stateful.EvalPollSim
