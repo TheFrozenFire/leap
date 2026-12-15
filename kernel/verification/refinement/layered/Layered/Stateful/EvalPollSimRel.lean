@@ -165,4 +165,113 @@ theorem BodySim.dite {β β' : Type} {p : Prop} [Decidable p] {t : p → Body pu
 
 end BodyCombinators
 
+/-! ### Success: the polls an accepted run consumed answered `false` -/
+
+/-- A run from `q` to `rest` with value `a` that `accept` holds of, on a legal cursor, consumed only `false` polls and
+returns a value `ready` holds of. -/
+def SuccessPolls (own : Option InputId) {α : Type} (accept ready : α → Prop) (q : Cursor pureSignature) (a : α)
+    (rest : Cursor pureSignature) : Prop :=
+  AllReplies (LegalReply pureClosures own) q → accept a → (∀ u, q = u ++ rest → AllFalsePolls u) ∧ ready a
+
+/-- On an accepted run, the false-poll simulation of the same run gives the source call, and the run's value is
+ready. -/
+theorem FalsePollSim.accepted {own : Option InputId} {α β : Type} {src : Result β} {R : α → β → Prop}
+    {accept ready : α → Prop} {q rest : Cursor pureSignature} {a : α}
+    (sim : FalsePollSim own src R q a rest) (success : SuccessPolls own accept ready q a rest)
+    (legal : AllReplies (LegalReply pureClosures own) q) (accepted : accept a) :
+    ∃ b, src = .ok b ∧ R a b ∧ ready a :=
+  let ⟨polls, done⟩ := success legal accepted
+  let ⟨b, hb, hr⟩ := sim legal polls
+  ⟨b, hb, hr, done⟩
+
+/-- A body that reads no cancellation poll consumes only `false` polls. -/
+theorem allFalsePolls_of_quiet {α : Type} {b : Body pureSignature α}
+    (quiet : b.ReadsWithin (fun site : PureSite => site ≠ .cancelPoll)) {q rest : Cursor pureSignature} {a : α}
+    (run : b.eval b.entry q = .ok (a, rest)) : ∀ u, q = u ++ rest → AllFalsePolls u := by
+  obtain ⟨pre, cut, noPoll⟩ := quiet.eval_consumed run
+  intro u hu
+  have same : u = pre := List.append_cancel_right (hu.symm.trans cut)
+  subst same
+  intro r hr tok b' tok' tk hreq
+  exact absurd (congrArg ReplyAt.site hreq) (noPoll r hr)
+
+section SuccessCombinators
+
+variable {I : Type} {In Out : I → Type} {spec : ∀ i, In i → Cursor pureSignature → Out i → Cursor pureSignature → Prop}
+variable {own : Option InputId}
+
+/-- An accepted sequence whose refusals propagate: an accepted value of the continuation needs an accepted first part,
+whose ready value and legal remaining cursor start the continuation; the two consumed cuts compose. -/
+theorem SuccessPolls.bind (hpre : ∀ j x q w mid, spec j x q w mid → ∃ u, q = u ++ mid)
+    {α β : Type} {m : MBody pureSignature I In Out α} {g : α → MBody pureSignature I In Out β}
+    {accept₁ ready₁ : α → Prop} {accept₂ ready₂ : β → Prop}
+    (hm : MBodySpec spec (SuccessPolls own accept₁ ready₁) m)
+    (hg : ∀ a, ready₁ a → MBodySpec spec (SuccessPolls own accept₂ ready₂) (g a))
+    (hbad : ∀ a, ¬ accept₁ a → MBodySpec spec (fun _ y _ => ¬ accept₂ y) (g a)) :
+    MBodySpec spec (SuccessPolls own accept₂ ready₂) (m.bind g) := by
+  intro callCore hcalls q y rest run legal accepted
+  obtain ⟨a, mid, front, back⟩ := MBody.evalWith_bind_ok run
+  have consumed : ∀ j x q w mid, callCore j x q = .ok (w, mid) → ∃ u, q = u ++ mid :=
+    fun j x q w mid h => hpre j x q w mid (hcalls j x q w mid h)
+  obtain ⟨u₁, pre₁⟩ := member_prefix consumed _ _ front
+  obtain ⟨u₂, pre₂⟩ := member_prefix consumed _ _ back
+  by_cases first : accept₁ a
+  · obtain ⟨false₁, ready⟩ := hm callCore hcalls q a mid front legal first
+    obtain ⟨false₂, done⟩ := hg a ready callCore hcalls mid y rest back (allReplies_suffix (pre₁ ▸ legal)) accepted
+    refine ⟨fun u hu => ?_, done⟩
+    have same : u = u₁ ++ u₂ :=
+      List.append_cancel_right (hu.symm.trans (by rw [pre₁, pre₂, List.append_assoc]))
+    subst same
+    exact allFalsePolls_append.mpr ⟨false₁ u₁ pre₁, false₂ u₂ pre₂⟩
+  · exact absurd accepted (hbad a first callCore hcalls mid y rest back)
+
+/-- A lifted step consumes nothing; its readiness is proved at its value. -/
+theorem SuccessPolls.lift {α : Type} {v : Result α} {accept ready : α → Prop}
+    (h : ∀ a, v = .ok a → accept a → ready a) :
+    MBodySpec spec (SuccessPolls own accept ready) (MBody.lift (I := I) (In := In) (Out := Out) v) :=
+  (MBodySpec.lift v).mono fun q a rest ha _ accepted => ⟨fun u hu => (by
+    have same : u = [] := List.append_cancel_right (hu.symm.trans (by rw [ha.2, List.nil_append]))
+    subst same
+    exact fun _ h => nomatch h), h a ha.1 accepted⟩
+
+/-- A lifted step followed by a continuation is accepted when the continuation is at the step's value. -/
+theorem SuccessPolls.lift_bind {α β : Type} {v : Result α} {g : α → MBody pureSignature I In Out β}
+    {accept ready : β → Prop} (h : ∀ a, v = .ok a → MBodySpec spec (SuccessPolls own accept ready) (g a)) :
+    MBodySpec spec (SuccessPolls own accept ready) ((MBody.lift v).bind g) :=
+  MBodySpec.lift_bind h
+
+/-- An embedded body is accepted when its own runs are. -/
+theorem SuccessPolls.ofBody {α : Type} {b : Body pureSignature α} {accept ready : α → Prop}
+    (h : ∀ q a rest, b.eval b.entry q = .ok (a, rest) → SuccessPolls own accept ready q a rest) :
+    MBodySpec spec (SuccessPolls own accept ready) (MBody.ofBody b) :=
+  MBodySpec.ofBody h
+
+/-- An embedded body that reads no cancellation poll consumes only `false` polls; its readiness is proved
+separately. -/
+theorem SuccessPolls.quiet {α : Type} {b : Body pureSignature α} {accept ready : α → Prop}
+    (quiet : b.ReadsWithin (fun site : PureSite => site ≠ .cancelPoll))
+    (h : ∀ q a rest, b.eval b.entry q = .ok (a, rest) → AllReplies (LegalReply pureClosures own) q → accept a →
+      ready a) :
+    MBodySpec spec (SuccessPolls own accept ready) (MBody.ofBody b) :=
+  SuccessPolls.ofBody fun q a rest run legal accepted =>
+    ⟨allFalsePolls_of_quiet quiet run, h q a rest run legal accepted⟩
+
+/-- A group-internal call is accepted by its member's specification. -/
+theorem SuccessPolls.call {j : I} {x : In j} {accept ready : Out j → Prop}
+    (h : ∀ q w mid, spec j x q w mid → SuccessPolls own accept ready q w mid) :
+    MBodySpec spec (SuccessPolls own accept ready) (MBody.call j x) :=
+  (MBodySpec.call j x).mono h
+
+/-- A conditional is accepted when each branch is. -/
+theorem SuccessPolls.dite {β : Type} {p : Prop} [Decidable p] {t : p → MBody pureSignature I In Out β}
+    {e : ¬p → MBody pureSignature I In Out β} {accept ready : β → Prop}
+    (ht : ∀ hp, MBodySpec spec (SuccessPolls own accept ready) (t hp))
+    (he : ∀ hp, MBodySpec spec (SuccessPolls own accept ready) (e hp)) :
+    MBodySpec spec (SuccessPolls own accept ready) (_root_.dite p t e) := by
+  by_cases hp : p
+  · rw [dite_eq_left hp]; exact ht hp
+  · rw [dite_eq_right hp]; exact he hp
+
+end SuccessCombinators
+
 end Layered.Stateful.EvalPollSim
