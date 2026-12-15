@@ -710,7 +710,7 @@ private theorem checkKOrdFieldsM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
     {Γp_syn Γp_val : Ctx ζ ι.nlevels 0 ι.nparams}
     {psVs outVs : List Val} {psCtx outCtx : VCtx} {ords : Array KField} {rlI : RawLevel ι.nlevels} {st st' : Store}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E)
-    (hnl : kI.nlevels = ι.nlevels) (_hnp : kI.params.size = ι.nparams)
+    (hnl : kI.nlevels = ι.nlevels)
     (hst : StoreInv E ι.nlevels st)
     (hrlI : FLevel.Denotes kI.level rlI)
     (hΓs : E[Γp_syn] ⊢ ok) (hΓv : E[Γp_val] ⊢ ok)
@@ -1337,7 +1337,7 @@ private theorem checkOrdinaryCtor_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : 
     {s : Fin ι.nsorts} {kc : KCtor} {targetOf : Fin kc.recursive.size → Fin ι.nsorts}
     {ordVs : List Val} {ordCtx : VCtx} {visTgt : Array Val} {st₀ st₁ st₂ : Store}
     (hE₀ : EnvWF E₀) (hkE₀ : KEnv.Denotes kE₀ E₀) (hka : ka.Valid E₀)
-    (hnl : kI.nlevels = ι.nlevels) (hnp : kI.params.size = ι.nparams)
+    (hnl : kI.nlevels = ι.nlevels)
     (hns : kI.indices.size = ι.nsorts) (hrlI : FLevel.Denotes kI.level rlI)
     (hst₀ : StoreInv E₀ ι.nlevels st₀)
     (hΓpOk_s : E₀[Γp_syn] ⊢ ok) (hΓpOk_v : E₀[Γp_val] ⊢ ok)
@@ -1376,7 +1376,7 @@ private theorem checkOrdinaryCtor_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : 
   intro csig
   obtain ⟨hst₁, fds0, Δord_syn0, Δord_val0, hfdDen0, hfdEnt0, hfdWF0, hfdSmall0,
     hΓordOk_s0, hΓordOk_v0, hctx_ord0, hcv_ord0, hρ_ord0⟩ :=
-    checkKOrdFieldsM_sound (ι := ι) hE₀ hkE₀ hka hnl hnp hst₀ hrlI hΓpOk_s hΓpOk_v hctx_p hcv_p hρ_p hord
+    checkKOrdFieldsM_sound (ι := ι) hE₀ hkE₀ hka hnl hst₀ hrlI hΓpOk_s hΓpOk_v hctx_p hcv_p hρ_p hord
   have hρp_ord := envRep_wkN_params (Δ := Δord_val0) hρ_p
   have hσp_ord := subst_params_wf (Γ := Γp_val) (Δ := Δord_val0) hΓordOk_v0
   have hidxWF_v := (teleWF_transport_ctxConv hcv_p (hΔidxWF s)).2
@@ -1931,7 +1931,7 @@ theorem checkOrdinaryInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel : N
   have hctorBuild := fun (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) =>
     checkOrdinaryCtor_sound (ι := ι) (s := s)
       (kc := (kI.ctors[s.val]'(hszIC_eq ▸ s.isLt))[c.val])
-      (targetOf := targetOf s c) hE₀ hkE₀ hka rfl rfl rfl hrlI (cd s c).hst₀
+      (targetOf := targetOf s c) hE₀ hkE₀ hka rfl rfl hrlI (cd s c).hst₀
       hΓpOk_s hΓpOk_v hctx_p hcv_p hρ_p hΔidxDen hΔidxWF (cd s c).hord (cd s c).htgt (cd s c).hrecs
   obtain ⟨ctors, hctors⟩ := Classical.axiomOfChoice fun s => Classical.axiomOfChoice (hctorBuild s)
   obtain ⟨I, hI⟩ := assembleOrdinaryInductive hE₀ hkE₀ haux0 hrlI hszIC_eq targetOf Γp_syn Δidx hΓpDen hΓpWF hΔidxDen hΔidxWF ctors hctors
@@ -2930,12 +2930,6 @@ private theorem checkGeneralAuxCtor_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι 
     (hbuildFT : buildAuxFieldTele kE₀ (kI.auxSorts[a.val]'(hauxSz.symm ▸ a.isLt)) c.val = some auxFieldTele)
     (hnf : kac.ctorNfields = (ι.auxCtors a c).ctorNfields)
     (hnr : kac.ctorNrecFields = (ι.auxCtors a c).ctorNrecFields)
-    (hihPosSz : kac.ihFieldPos.size = (ι.auxCtors a c).nIhs)
-    (_hihPosEq : ∀ f : Fin (ι.auxCtors a c).nIhs,
-      kac.ihFieldPos[f.val]'(hihPosSz.symm ▸ f.isLt) = ((ι.auxCtors a c).ihFieldPos f).val)
-    (hihTgtSz : kac.ihTarget.size = (ι.auxCtors a c).nIhs)
-    (_hihTgtEq : ∀ f : Fin (ι.auxCtors a c).nIhs,
-      kac.ihTarget[f.val]'(hihTgtSz.symm ▸ f.isLt) = IndSig.sortIdxToSum ((ι.auxCtors a c).ihTarget f))
     (hihTeleSz : kac.ihTele.size = (ι.auxCtors a c).nIhs)
     (hihArityEq : ∀ f : Fin (ι.auxCtors a c).nIhs,
       (kac.ihTele[f.val]'(hihTeleSz.symm ▸ f.isLt)).size = (ι.auxCtors a c).ihArity f)
@@ -3235,7 +3229,7 @@ private theorem checkGeneralCtor_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : I
   have hnp : kI.params.size = ι.nparams := by have := hHdr.params.size; omega
   obtain ⟨rlI, hrlI, hrlIEq⟩ := hHdr.level
   obtain ⟨hst₁, fds0, Δord_s0, Δord_v0, hfdsDen0, hordEq0, hfdsWF0, _, hΔordOk_s0, hΔordOk_v0, hctx_ord0, hcv_ord0, hρ_ord0⟩ :=
-    checkKOrdFieldsM_sound (ι := ι) hE₀ hkE₀ hka hHdr.nlevelsEq hnp hst₀ hrlI hΓpOk_s hΓpOk_v hctx_p hcv_p hρ_p hord
+    checkKOrdFieldsM_sound (ι := ι) hE₀ hkE₀ hka hHdr.nlevelsEq hst₀ hrlI hΓpOk_s hΓpOk_v hctx_p hcv_p hρ_p hord
   let fds : (f : Fin (ι.ctors s c).nfields) → Field ζ₀ ι f.val := fun f => fds0 (f.cast hnf.symm)
   let Δord_s : Ctx ζ₀ ι.nlevels ι.nparams (ι.nparams + (ι.ctors s c).nfields) := Δord_s0.castEnd (by rw [hnf])
   have hordEq : ∀ f : Fin (ι.ctors s c).nfields,
@@ -3372,21 +3366,8 @@ private theorem checkGeneralCtor_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : I
   · rw [hordTeleEq]; exact htgtTy i
   · rw [hordTeleEq]; exact hrecsOut r
 
-private theorem option_guard_bind_true {α : Type} (b : Bool) (k : Unit → Option α)
-    (hb : b = true) : (guard (b = true) >>= k) = k () := by
-  subst hb; rfl
-
-private theorem option_guard_bind_false {α : Type} (b : Bool) (k : Unit → Option α)
-    (hb : b ≠ true) : (guard (b = true) >>= k) = none := by
-  cases b
-  · rfl
-  · exact absurd rfl hb
-
 private theorem option_bind_some_m {α β : Type} (a : α) (f : α → Option β) :
     (some a >>= f) = f a := rfl
-
-private theorem option_bind_none_m {α β : Type} (f : α → Option β) :
-    (none >>= f) = none := rfl
 
 private theorem option_bind_eq_some {α β : Type} {x : Option α} {f : α → Option β} {b : β}
     (h : (x >>= f) = some b) : ∃ a, x = some a ∧ f a = some b := by
@@ -3914,7 +3895,6 @@ private structure GenCtorCheckData {ζ₀ : Sigs} (E₀ : Env ζ₀) (kE₀ : KE
   visTgt : Array Val
   sc₁ : Store
   sc₂ : Store
-  hsc₁ : StoreInv E₀ kI.nlevels sc₁
   hord : checkKOrdFieldsM kE₀ ka kI fuel true psVs psCtx kc.ordinary sc₀ = .ok ((ordVs, ordCtx), sc₁)
   htgt : checkTeleStore
     (inferM kE₀ ka kI.nlevels fuel ordCtx · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
@@ -3982,10 +3962,10 @@ private theorem unpackGeneralCtors_check {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE�
   obtain ⟨sc₀, _, hsc₀, _, hc⟩ := hcsAll c.val c.isLt
   obtain ⟨kc, hkc, hc⟩ := storeM_ofOption_bind_eq_some hc
   rw [Array.getElem?_eq_getElem c.isLt, Option.some.injEq] at hkc; subst hkc
-  obtain ⟨ordVs, ordCtx, visTgt, sc₁, sc₂, hsc₁, hord, htgt, hrecEx⟩ :=
+  obtain ⟨ordVs, ordCtx, visTgt, sc₁, sc₂, _, hord, htgt, hrecEx⟩ :=
     (unpackGeneralCtor_check hE₀ hkE₀ hka hsc₀ hc).2
   obtain ⟨recTargetOf, hrecs⟩ := Classical.axiomOfChoice hrecEx
-  exact ⟨⟨sc₀, hsc₀, ordVs, ordCtx, visTgt, sc₁, sc₂, hsc₁, hord, htgt, recTargetOf, hrecs⟩⟩
+  exact ⟨⟨sc₀, hsc₀, ordVs, ordCtx, visTgt, sc₁, sc₂, hord, htgt, recTargetOf, hrecs⟩⟩
 
 private theorem checkGeneralAuxParams_step {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι ι_a : IndSig}
     {kE₀ : KEnv} {fuel : Nat} {kI : KInductive} {I_hdr : Inductive ζ₀ ι}
@@ -4564,7 +4544,7 @@ private theorem assembleGeneralInductive_auxCtors {ζ₀ : Sigs} {E₀ : Env ζ�
     cases htf : ((auxD a).ctors c |>.ihs f).tgtFin <;> simpa [acd, htf, ι, genIndSig, IndSig.sortIdxToSum] using h1
   exact checkGeneralAuxCtor_sound (I_hdr1 := I_hdr1) (a := a) (c := c)
     hE₀ hkE₀ hHdr1 rfl hauxMeta1 hΓp_noRec1 (hauxP_noRec1 a) acd.hFT
-    rfl rfl rfl (fun _ => rfl) acd.hszTgt htgtEq acd.hszTele (fun _ => rfl) acd.hszIdx
+    rfl rfl acd.hszTele (fun _ => rfl) acd.hszIdx
     (fun f => by
       let ihd := acd.ihs f
       refine ⟨ihd.hnsT, ihd.hchkT, ihd.hnsI, ihd.tLs, ihd.tPs, ihd.tIdxTele, ihd.fieldTy, ihd.sortExpr,
@@ -4769,18 +4749,6 @@ theorem checkGeneralInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ : K
     hΓpDen hΓpWF hΓpOk_s hΓpOk_v hctx_p hcv_p hρ_p hΔidxDen hΔidxWF auxD cd
   exact ⟨genIndSig kI hszIC_eq auxD cd, I, hI⟩
 
-private theorem sigs_lookup_some_lt {ζ : Sigs} {pos : Nat} {x : (sig : Sig) × Head ζ sig}
-    (h : ζ.lookup pos = some x) : pos < ζ.length := by
-  induction ζ generalizing pos with
-  | nil => simp [Sigs.lookup] at h
-  | snoc ζ sig ih =>
-    simp only [Sigs.lookup, Sigs.length] at h ⊢
-    split at h
-    · omega
-    · cases hlu : ζ.lookup pos with
-      | none => rw [hlu] at h; cases h
-      | some y => exact Nat.lt_succ_of_lt (ih hlu)
-
 /-- Exact structural correspondence between a submitted `KDecl` and the `KEntry` appended
 to the kernel environment by `checkDecl`. -/
 def KDecl.MatchesEntry : KDecl → KEntry → Prop
@@ -4798,23 +4766,5 @@ def KDecl.isAxiom : KDecl → Bool
   | _ => false
 
 /-! ### Stage 2/3/6 Headline Soundness and Consistency Theorems -/
-
-private theorem forallEnv_trans {p : ∀ {ζ sig}, Env ζ → Entry ζ sig → Prop}
-    {ζ₁ ζ₂ ζ₃ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂} {E₃ : Env ζ₃}
-    {p₁ : Env.Prefix E₁ E₂} {p₂ : Env.Prefix E₂ E₃}
-    (h₁ : Env.Prefix.ForallEnv p p₁) (h₂ : Env.Prefix.ForallEnv p p₂) :
-    Env.Prefix.ForallEnv p (p₁.trans p₂) := by
-  induction h₂ with
-  | refl => exact h₁
-  | step _ hx ih => exact .step (ih h₁) hx
-
-private theorem forallEnv_and {p q : ∀ {ζ sig}, Env ζ → Entry ζ sig → Prop}
-    {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂} {pre : Env.Prefix E₁ E₂}
-    (hp : Env.Prefix.ForallEnv p pre) (hq : Env.Prefix.ForallEnv q pre) :
-    Env.Prefix.ForallEnv (fun E e => p E e ∧ q E e) pre := by
-  induction hp with
-  | refl => exact .refl
-  | step _ hx ih =>
-    cases hq with | step hq' hy => exact .step (ih hq') ⟨hx, hy⟩
 
 end Metalean.Checker.Value

@@ -792,7 +792,10 @@ private theorem extendQuot_ind_denotes (P : Pred) {before : List Entry}
           by simpa [Env.Prefix.sigs, expr_map_refl, localTeleMap] using Reads.map hext hread₀⟩
     }
 
-/-- Structural predecessor extension for quotient declarations (family form, §6.4). -/
+/-- Structural predecessor extension for quotient declarations (family form, §6.4).
+`_ev` is kept intentionally as the uniform check-evidence precondition restricting `extendQuot`
+to checked quotient declarations (matching `extendAxiom`, `extendDef`, and `extendOpaque` in
+`extendPred`). -/
 noncomputable def extendQuot (P : Pred) {before : List Entry} (hP : P.rows = logical before)
     {sig : Signature} {qk : QuotKind} {rs : List Row}
     (hrows : RowsOfQuot before sig qk rs)

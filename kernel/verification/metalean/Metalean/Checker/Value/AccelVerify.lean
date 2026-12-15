@@ -1467,9 +1467,6 @@ private theorem subst_op2 {ζ : Sigs} {ℓ m n : Nat} {σ : Fin m → Expr ζ �
     {kd : ConstKind} {ηOp : Head ζ (.const kd 0)} (a b : Expr ζ ℓ m) :
     (Expr.op₂ ηOp a b).subst σ = Expr.op₂ ηOp (a.subst σ) (b.subst σ) := rfl
 
-private theorem subst_var {ζ : Sigs} {ℓ m n : Nat} {σ : Fin m → Expr ζ ℓ n} (v : Var m) :
-    (Expr.var v : Expr ζ ℓ m).subst σ = σ v := rfl
-
 private theorem subst_natLit {ζ : Sigs} {ℓ m n : Nat} {σ : Fin m → Expr ζ ℓ n}
     {ηNat : Head ζ (.inductive Nat.sig)} (k : Nat) :
     (Expr.natLit ηNat k : Expr ζ ℓ m).subst σ = Expr.natLit ηNat k := by
@@ -1534,13 +1531,13 @@ theorem verifyNatAdd_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {f
         refine ⟨ηOp, hluOp, NatOpEq.ofClosed fun a b => ?_⟩
         induction b with
         | zero =>
-          simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, subst_var, subst_empty, funext_fin1, Expr.natLit] using
+          simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, Expr.subst_var, subst_empty, funext_fin1, Expr.natLit] using
             rule1_inst rBase (Expr.natLit_typed ηNat a)
         | succ b ih =>
           have h1 : E[(#t[] : Ctx ζ 0 0 0)] ⊢
               Expr.op₂ ηOp (Expr.natLit ηNat a) (Expr.natLit ηNat (b + 1)) ≡
               Expr.succ ηNat (Expr.op₂ ηOp (Expr.natLit ηNat a) (Expr.natLit ηNat b)) : Expr.nat ηNat := by
-            simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, subst_var, subst_empty, funext_fin1, Expr.natLit] using
+            simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, Expr.subst_var, subst_empty, funext_fin1, Expr.natLit] using
               rule2_inst rStep (Expr.natLit_typed ηNat a) (Expr.natLit_typed ηNat b)
           exact h1.trans (Expr.succ_congr ih)
     | _ => rw [hpos] at h; cases h
@@ -1607,25 +1604,25 @@ theorem verifyNatSub_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {f
                 intro e k he
                 have hc : E[(#t[] : Ctx ζ 0 0 0)] ⊢ .app (.const ηPr ![]) e ≡
                     .app (.const ηPr ![]) (Expr.natLit ηNat k) : Expr.nat ηNat := by
-                  simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, subst_var, subst_empty, funext_fin1, Expr.natLit] using rule1_inst rPCongr he
+                  simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, Expr.subst_var, subst_empty, funext_fin1, Expr.natLit] using rule1_inst rPCongr he
                 cases k with
                 | zero => exact hc.trans rPBase
                 | succ k =>
                   have hs : E[(#t[] : Ctx ζ 0 0 0)] ⊢ .app (.const ηPr ![]) (Expr.natLit ηNat (k + 1)) ≡
                       Expr.natLit ηNat k : Expr.nat ηNat := by
-                    simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, subst_var, subst_empty, funext_fin1, Expr.natLit] using
+                    simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, Expr.subst_var, subst_empty, funext_fin1, Expr.natLit] using
                       rule1_inst rPStep (Expr.natLit_typed ηNat k)
                   exact hc.trans hs
               refine ⟨ηOp, hluOp, NatOpEq.ofClosed fun a b => ?_⟩
               induction b with
               | zero =>
-                simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, subst_var, subst_empty, funext_fin1, Expr.natLit] using
+                simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, Expr.subst_var, subst_empty, funext_fin1, Expr.natLit] using
                   rule1_inst rBase (Expr.natLit_typed ηNat a)
               | succ b ih =>
                 have h1 : E[(#t[] : Ctx ζ 0 0 0)] ⊢
                     Expr.op₂ ηOp (Expr.natLit ηNat a) (Expr.natLit ηNat (b + 1)) ≡
                     .app (.const ηPr ![]) (Expr.op₂ ηOp (Expr.natLit ηNat a) (Expr.natLit ηNat b)) : Expr.nat ηNat := by
-                  simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, subst_var, subst_empty, funext_fin1, Expr.natLit] using
+                  simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, Expr.subst_var, subst_empty, funext_fin1, Expr.natLit] using
                     rule2_inst rStep (Expr.natLit_typed ηNat a) (Expr.natLit_typed ηNat b)
                 exact h1.trans (hPredEval _ (a - b) ih)
           | _ => rw [hpr, hpos] at h; cases h
@@ -1678,19 +1675,19 @@ theorem verifyNatMul_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {f
         refine ⟨ηOp, hluOp, NatOpEq.ofClosed fun a b => ?_⟩
         induction b with
         | zero =>
-          simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, subst_var, subst_empty, funext_fin1, Expr.natLit] using
+          simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, Expr.subst_var, subst_empty, funext_fin1, Expr.natLit] using
             rule1_inst rBase (Expr.natLit_typed ηNat a)
         | succ b ih =>
           have h1 : E[(#t[] : Ctx ζ 0 0 0)] ⊢
               Expr.op₂ ηOp (Expr.natLit ηNat a) (Expr.natLit ηNat (b + 1)) ≡
               Expr.op₂ ηAdd (Expr.op₂ ηOp (Expr.natLit ηNat a) (Expr.natLit ηNat b)) (Expr.natLit ηNat a) :
               Expr.nat ηNat := by
-            simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, subst_var, subst_empty, funext_fin1, Expr.natLit] using
+            simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, Expr.subst_var, subst_empty, funext_fin1, Expr.natLit] using
               rule2_inst rStep (Expr.natLit_typed ηNat a) (Expr.natLit_typed ηNat b)
           have h2 : E[(#t[] : Ctx ζ 0 0 0)] ⊢
               Expr.op₂ ηAdd (Expr.op₂ ηOp (Expr.natLit ηNat a) (Expr.natLit ηNat b)) (Expr.natLit ηNat a) ≡
               Expr.op₂ ηAdd (Expr.natLit ηNat (a * b)) (Expr.natLit ηNat a) : Expr.nat ηNat := by
-            simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, subst_var, subst_empty, funext_fin1, Expr.natLit] using
+            simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, Expr.subst_var, subst_empty, funext_fin1, Expr.natLit] using
               rule2_inst rAddC ih (Expr.natLit_typed ηNat a)
           exact h1.trans (h2.trans (hAdd #t[] (a * b) a))
     | _ => rw [hpos] at h; cases h
@@ -1742,19 +1739,19 @@ theorem verifyNatPow_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {f
         refine ⟨ηOp, hluOp, NatOpEq.ofClosed fun a b => ?_⟩
         induction b with
         | zero =>
-          simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, subst_var, subst_empty, funext_fin1, Expr.natLit] using
+          simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, Expr.subst_var, subst_empty, funext_fin1, Expr.natLit] using
             rule1_inst rBase (Expr.natLit_typed ηNat a)
         | succ b ih =>
           have h1 : E[(#t[] : Ctx ζ 0 0 0)] ⊢
               Expr.op₂ ηOp (Expr.natLit ηNat a) (Expr.natLit ηNat (b + 1)) ≡
               Expr.op₂ ηMul (Expr.op₂ ηOp (Expr.natLit ηNat a) (Expr.natLit ηNat b)) (Expr.natLit ηNat a) :
               Expr.nat ηNat := by
-            simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, subst_var, subst_empty, funext_fin1, Expr.natLit] using
+            simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, Expr.subst_var, subst_empty, funext_fin1, Expr.natLit] using
               rule2_inst rStep (Expr.natLit_typed ηNat a) (Expr.natLit_typed ηNat b)
           have h2 : E[(#t[] : Ctx ζ 0 0 0)] ⊢
               Expr.op₂ ηMul (Expr.op₂ ηOp (Expr.natLit ηNat a) (Expr.natLit ηNat b)) (Expr.natLit ηNat a) ≡
               Expr.op₂ ηMul (Expr.natLit ηNat (a ^ b)) (Expr.natLit ηNat a) : Expr.nat ηNat := by
-            simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, subst_var, subst_empty, funext_fin1, Expr.natLit] using
+            simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, Expr.subst_var, subst_empty, funext_fin1, Expr.natLit] using
               rule2_inst rMulC ih (Expr.natLit_typed ηNat a)
           exact h1.trans (h2.trans (hMul #t[] (a ^ b) a))
     | _ => rw [hpos] at h; cases h
@@ -1812,20 +1809,20 @@ theorem verifyNatBeq_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {f
           | succ y =>
             have : Nat.beq 0 (y + 1) = false := rfl
             rw [this]
-            simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, subst_var, subst_empty, funext_fin1, Expr.natLit] using
+            simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, Expr.subst_var, subst_empty, funext_fin1, Expr.natLit] using
               rule1_inst rZS (Expr.natLit_typed ηNat y)
         | succ x ih =>
           cases y with
           | zero =>
             have : Nat.beq (x + 1) 0 = false := rfl
             rw [this]
-            simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, subst_var, subst_empty, funext_fin1, Expr.natLit] using
+            simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, Expr.subst_var, subst_empty, funext_fin1, Expr.natLit] using
               rule1_inst rSZ (Expr.natLit_typed ηNat x)
           | succ y =>
             have h1 : E[(#t[] : Ctx ζ 0 0 0)] ⊢
                 Expr.op₂ ηOp (Expr.natLit ηNat (x + 1)) (Expr.natLit ηNat (y + 1)) ≡
                 Expr.op₂ ηOp (Expr.natLit ηNat x) (Expr.natLit ηNat y) : Expr.bool ηBool := by
-              simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, subst_var, subst_empty, funext_fin1, Expr.natLit] using
+              simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, Expr.subst_var, subst_empty, funext_fin1, Expr.natLit] using
                 rule2_inst rSS (Expr.natLit_typed ηNat x) (Expr.natLit_typed ηNat y)
             exact h1.trans (ih y)
     | _ => rw [hpos] at h; cases h
@@ -1876,20 +1873,20 @@ theorem verifyNatBle_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {f
         | zero =>
           have : Nat.ble 0 y = true := rfl
           rw [this]
-          simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, subst_var, subst_empty, funext_fin1, Expr.natLit] using
+          simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, Expr.subst_var, subst_empty, funext_fin1, Expr.natLit] using
             rule1_inst rZ (Expr.natLit_typed ηNat y)
         | succ x ih =>
           cases y with
           | zero =>
             have : Nat.ble (x + 1) 0 = false := rfl
             rw [this]
-            simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, subst_var, subst_empty, funext_fin1, Expr.natLit] using
+            simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, Expr.subst_var, subst_empty, funext_fin1, Expr.natLit] using
               rule1_inst rSZ (Expr.natLit_typed ηNat x)
           | succ y =>
             have h1 : E[(#t[] : Ctx ζ 0 0 0)] ⊢
                 Expr.op₂ ηOp (Expr.natLit ηNat (x + 1)) (Expr.natLit ηNat (y + 1)) ≡
                 Expr.op₂ ηOp (Expr.natLit ηNat x) (Expr.natLit ηNat y) : Expr.bool ηBool := by
-              simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, subst_var, subst_empty, funext_fin1, Expr.natLit] using
+              simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, Expr.subst_var, subst_empty, funext_fin1, Expr.natLit] using
                 rule2_inst rSS (Expr.natLit_typed ηNat x) (Expr.natLit_typed ηNat y)
             exact h1.trans (ih y)
     | _ => rw [hpos] at h; cases h
@@ -1943,19 +1940,19 @@ theorem verifyNatShiftLeft_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env 
         refine ⟨ηOp, hluOp, NatOpEq.ofClosed fun a b => ?_⟩
         induction b generalizing a with
         | zero =>
-          simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, subst_var, subst_empty, funext_fin1, Expr.natLit] using
+          simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, Expr.subst_var, subst_empty, funext_fin1, Expr.natLit] using
             rule1_inst rBase (Expr.natLit_typed ηNat a)
         | succ b ih =>
           have h1 : E[(#t[] : Ctx ζ 0 0 0)] ⊢
               Expr.op₂ ηOp (Expr.natLit ηNat a) (Expr.natLit ηNat (b + 1)) ≡
               Expr.op₂ ηOp (Expr.op₂ ηMul (Expr.natLit ηNat 2) (Expr.natLit ηNat a)) (Expr.natLit ηNat b) :
               Expr.nat ηNat := by
-            simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, subst_var, subst_empty, funext_fin1, Expr.natLit] using
+            simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, Expr.subst_var, subst_empty, funext_fin1, Expr.natLit] using
               rule2_inst rStep (Expr.natLit_typed ηNat a) (Expr.natLit_typed ηNat b)
           have h2 : E[(#t[] : Ctx ζ 0 0 0)] ⊢
               Expr.op₂ ηOp (Expr.op₂ ηMul (Expr.natLit ηNat 2) (Expr.natLit ηNat a)) (Expr.natLit ηNat b) ≡
               Expr.op₂ ηOp (Expr.natLit ηNat (2 * a)) (Expr.natLit ηNat b) : Expr.nat ηNat := by
-            simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, subst_var, subst_empty, funext_fin1, Expr.natLit] using
+            simpa [subst_op2, subst_op1, subst_nat, subst_bool, subst_zero, subst_succ, subst_boolLit, subst_natLit, Expr.subst_var, subst_empty, funext_fin1, Expr.natLit] using
               rule2_inst rOpC (hMul #t[] 2 a) (Expr.natLit_typed ηNat b)
           exact h1.trans (h2.trans (ih (2 * a)))
     | _ => rw [hpos] at h; cases h

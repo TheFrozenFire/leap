@@ -21,10 +21,6 @@ variable {ζ₀ : Sigs} {ι : IndSig} {ℓ : Nat} {E₀ : Env ζ₀} {I : Induct
 
 noncomputable local instance : DecidableEq (Slot ι ℓ) := Classical.decEq _
 
-private theorem slotInterp_sort {N n : Nat} (sl : Slot ι ℓ → Expr ζ₀ ℓ N) (u : Level ℓ) :
-    slotInterp Level.param sl (.sort u : Expr (ζ₀.snoc (.inductive ι)) ℓ n) = .sort u :=
-  congrArg Expr.sort (Level.inst_id u)
-
 /-- A context of the extension well formed at a rule set with only formation rules at the new head reads as
 a well-formed extension of any slot context that types a finite set of permitted roles. -/
 theorem ctx_slots_sound {K : HeadRuleSet (ζ₀.snoc (.inductive ι))}

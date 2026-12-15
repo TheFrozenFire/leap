@@ -17,16 +17,6 @@ open Metalean Metalean.Checker.Value
 
 variable {ζ : Sigs} {ℓ n : Nat} {ι : IndSig}
 
-private theorem expr_subst_var {ζ : Sigs} {ℓ n m : Nat} (σ : Subst ζ ℓ n m) (v : Var n) :
-    (Expr.var v).subst σ = σ v := rfl
-
-private theorem expr_subst_ind {ζ : Sigs} {ℓ n m : Nat} {ι : IndSig}
-    (η : Head ζ (.inductive ι)) (s : Fin ι.nsorts) (ls : Fin ι.nlevels → Level ℓ)
-    (ps : Fin ι.nparams → Expr ζ ℓ n) (is : Fin (ι.nindices s) → Expr ζ ℓ n)
-    (σ : Subst ζ ℓ n m) :
-    (Expr.ind η s ls ps is).subst σ =
-      .ind η s ls (fun p => (ps p).subst σ) (fun i => (is i).subst σ) := rfl
-
 theorem indHeadSpec_get_subst (E : Env ζ) (η : Head ζ (.inductive ι)) (s : Fin ι.nsorts)
     (ls : Fin ι.nlevels → Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ n) (is : Fin (ι.nindices s) → Expr ζ ℓ n)
     (q : Fin (ι.nparams + ι.nindices s)) :
@@ -42,7 +32,7 @@ theorem indHeadSpec_get_subst (E : Env ζ) (η : Head ζ (.inductive ι)) (s : F
     congr 1
     funext v
     dsimp only [Subst.comp, Subst.precomp, Ren.wkN]
-    rw [expr_subst_var, Subst.comp, expr_subst_var]
+    rw [Expr.subst_var, Subst.comp, Expr.subst_var]
     exact Fin.append_left ps is _
   · change ((((E.get η).block.argTele s){ls}).get (Fin.natAdd ι.nparams i)).subst (Fin.append ps is) = _
     rw [Ctx.get_subst _ _ _ (ι.nparams + i.val) (by omega) rfl]
@@ -82,7 +72,7 @@ theorem canonCtorHeadSpec_get_subst (E : Env ζ) (η : Head ζ (.inductive ι)) 
     congr 1
     funext v
     dsimp only [Subst.comp, Subst.precomp, Ren.wkN]
-    rw [expr_subst_var, Subst.comp, expr_subst_var]
+    rw [Expr.subst_var, Subst.comp, Expr.subst_var]
     exact Fin.append_left ps _ _
   · rw [Fin.append_right]
     refine Fin.addCases (fun f => ?_) (fun r => ?_) j
@@ -95,11 +85,11 @@ theorem canonCtorHeadSpec_get_subst (E : Env ζ) (η : Head ζ (.inductive ι)) 
       funext w
       rw [Subst.comp, Subst.liftN_eq_append]
       refine Fin.addCases (fun p => ?_) (fun g => ?_) w
-      · rw [Fin.append_left, Fin.append_left, Expr.var_wkN, expr_subst_var]
+      · rw [Fin.append_left, Fin.append_left, Expr.var_wkN, Expr.subst_var]
         exact Fin.append_left ps _ (Fin.castLE (by omega) p)
       · rw [Fin.append_right, Fin.append_right]
         dsimp only [Expr.boundVars]
-        rw [expr_subst_var]
+        rw [Expr.subst_var]
         rw [show (Fin.castLE (by omega) ((Fin.natAdd ι.nparams g).castAdd 0) : Fin (ι.nparams +
             ((ι.ctors s c).nfields + (ι.ctors s c).nrecFields))) =
             Fin.natAdd ι.nparams (Fin.castAdd _ (Fin.castLE f.isLt.le g)) from Fin.ext rfl,
@@ -113,17 +103,17 @@ theorem canonCtorHeadSpec_get_subst (E : Env ζ) (η : Head ζ (.inductive ι)) 
       congr 1
       · funext i
         dsimp only [Subst.comp, Ren.wkN]
-        rw [expr_subst_var]
+        rw [Expr.subst_var]
         exact Fin.append_left ps _ (Fin.castLE (by omega) i)
       · funext w
         refine Fin.addCases (fun p => ?_) (fun g => ?_) w
         · dsimp only [Subst.comp, Ren.wkN]
-          rw [Fin.append_left, Fin.append_left, expr_subst_var, expr_subst_var, expr_subst_var]
+          rw [Fin.append_left, Fin.append_left, Expr.subst_var, Expr.subst_var, Expr.subst_var]
           exact Fin.append_left ps _ (Fin.castLE (by omega) p)
         · dsimp only [Subst.comp, Ren.wkN]
           rw [Fin.append_right, Fin.append_right]
           dsimp only [Expr.boundVars]
-          rw [expr_subst_var, expr_subst_var]
+          rw [Expr.subst_var, Expr.subst_var]
           rw [show (Fin.castLE (by omega) (Fin.castAdd r.val ((Fin.natAdd ι.nparams g).castAdd 0)) :
               Fin (ι.nparams + ((ι.ctors s c).nfields + (ι.ctors s c).nrecFields))) =
               Fin.natAdd ι.nparams (Fin.castAdd _ g) from Fin.ext rfl,
@@ -135,20 +125,20 @@ theorem canonCtorHeadSpec_ret_subst (E : Env ζ) (η : Head ζ (.inductive ι)) 
     (canonCtorHeadSpec E η s c ls).ret.subst (Fin.append ps (Fin.append fds recFds)) =
       .ind η s ls ps fun i => ((E.get η).block.ctors s c).targetIndex ls ps fds i := by
   dsimp only [canonCtorHeadSpec, ctorHeadSpec]
-  rw [expr_subst_ind]
+  rw [Expr.subst_ind]
   congr 1
   · funext q
-    rw [expr_subst_var]
+    rw [Expr.subst_var]
     exact Fin.append_left ps _ q
   · funext i
     rw [Ctor.targetIndex_subst]
     congr 1
     · funext q
-      rw [expr_subst_var]
+      rw [Expr.subst_var]
       exact Fin.append_left ps _ q
     · funext f
       dsimp only [Perm.id]
-      rw [expr_subst_var]
+      rw [Expr.subst_var]
       exact (Fin.append_right ps _ (Fin.castAdd _ f)).trans (Fin.append_left fds recFds f)
 
 end Leap.SessionTheory
