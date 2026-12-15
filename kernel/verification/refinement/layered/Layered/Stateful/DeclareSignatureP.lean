@@ -1422,7 +1422,7 @@ private theorem expected_body_eq {ck : check.Checker} {u : U32} {out : ExpectedO
         (Twin.Body.Kernel.term.Terms.node t2 (.Sort u)).entry q₃ = Result.ok ((sort_u, t3), q₄) ∧
       (expectedEqGroupBody ck (toStr "Eq") t3 u prop sort_u).eval
         (expectedEqGroupBody ck (toStr "Eq") t3 u prop sort_u).entry q₄ = Result.ok (s, mid) ∧
-      (∀ p, s = Sum.inr p → p = out ∧ mid = rest) := by
+      (∀ p, s = Sum.inr p → p = out) := by
   rw [Twin.Body.Kernel.builtins.expected_type.eq_body] at run
   obtain ⟨⟨one, t⟩, q₁, h0, run⟩ := body_bind_ok run
   obtain ⟨⟨prop, t1⟩, q₂, h1, run⟩ := body_bind_ok run
@@ -1439,8 +1439,7 @@ private theorem expected_body_eq {ck : check.Checker} {u : U32} {out : ExpectedO
   obtain ⟨s, mid, hx, hcont⟩ := body_bind_ok run
   refine ⟨one, t, q₁, prop, t1, q₂, type_, t2, q₃, sort_u, t3, q₄, s, mid, h0, h1, h2, h3, hx, ?_⟩
   intro p hs; subst hs; dsimp only at hcont
-  obtain ⟨hfin, hrest⟩ := body_lift_ok hcont
-  exact ⟨Result.ok_injective hfin, hrest.symm⟩
+  exact Result.ok_injective (body_lift_ok hcont).1
 
 private theorem expected_def_eq_refl {ck : check.Checker} {u one prop type_ sort_u : U32}
     {t t1 t2 t3 : term.Terms} {out : ExpectedOut}
@@ -1473,7 +1472,7 @@ private theorem expected_body_eq_refl {ck : check.Checker} {u : U32} {out : Expe
         (Twin.Body.Kernel.term.Terms.node t2 (.Sort u)).entry q₃ = Result.ok ((sort_u, t3), q₄) ∧
       (expectedEqGroupBody ck (toStr "Eq.refl") t3 u prop sort_u).eval
         (expectedEqGroupBody ck (toStr "Eq.refl") t3 u prop sort_u).entry q₄ = Result.ok (s, mid) ∧
-      (∀ p, s = Sum.inr p → p = out ∧ mid = rest) := by
+      (∀ p, s = Sum.inr p → p = out) := by
   rw [Twin.Body.Kernel.builtins.expected_type.eq_body] at run
   obtain ⟨⟨one, t⟩, q₁, h0, run⟩ := body_bind_ok run
   obtain ⟨⟨prop, t1⟩, q₂, h1, run⟩ := body_bind_ok run
@@ -1488,8 +1487,7 @@ private theorem expected_body_eq_refl {ck : check.Checker} {u : U32} {out : Expe
   obtain ⟨s, mid, hx, hcont⟩ := body_bind_ok run
   refine ⟨one, t, q₁, prop, t1, q₂, type_, t2, q₃, sort_u, t3, q₄, s, mid, h0, h1, h2, h3, hx, ?_⟩
   intro p hs; subst hs; dsimp only at hcont
-  obtain ⟨hfin, hrest⟩ := body_lift_ok hcont
-  exact ⟨Result.ok_injective hfin, hrest.symm⟩
+  exact Result.ok_injective (body_lift_ok hcont).1
 
 private theorem expected_def_nonempty {ck : check.Checker} {u one prop type_ sort_u : U32}
     {t t1 t2 t3 : term.Terms} {out : ExpectedOut}
@@ -1523,7 +1521,7 @@ private theorem expected_body_nonempty {ck : check.Checker} {u : U32} {out : Exp
         (Twin.Body.Kernel.term.Terms.node t2 (.Sort u)).entry q₃ = Result.ok ((sort_u, t3), q₄) ∧
       (expectedNonemptyGroupBody ck (toStr "Nonempty") t3 u prop sort_u).eval
         (expectedNonemptyGroupBody ck (toStr "Nonempty") t3 u prop sort_u).entry q₄ = Result.ok (s, mid) ∧
-      (∀ p, s = Sum.inr p → p = out ∧ mid = rest) := by
+      (∀ p, s = Sum.inr p → p = out) := by
   rw [Twin.Body.Kernel.builtins.expected_type.eq_body] at run
   obtain ⟨⟨one, t⟩, q₁, h0, run⟩ := body_bind_ok run
   obtain ⟨⟨prop, t1⟩, q₂, h1, run⟩ := body_bind_ok run
@@ -1543,8 +1541,7 @@ private theorem expected_body_nonempty {ck : check.Checker} {u : U32} {out : Exp
   obtain ⟨_, hr1, hcont⟩ := body_bind_lift_ok hcont
   obtain rfl := Result.ok_injective hr1
   dsimp only at hcont
-  obtain ⟨hfin, hrest⟩ := body_lift_ok hcont
-  exact ⟨Result.ok_injective hfin, hrest.symm⟩
+  exact Result.ok_injective (body_lift_ok hcont).1
 
 private theorem expected_def_nonempty_intro {ck : check.Checker} {u one prop type_ sort_u : U32}
     {t t1 t2 t3 : term.Terms} {out : ExpectedOut}
@@ -1578,7 +1575,7 @@ private theorem expected_body_nonempty_intro {ck : check.Checker} {u : U32} {out
         (Twin.Body.Kernel.term.Terms.node t2 (.Sort u)).entry q₃ = Result.ok ((sort_u, t3), q₄) ∧
       (expectedNonemptyGroupBody ck (toStr "Nonempty.intro") t3 u prop sort_u).eval
         (expectedNonemptyGroupBody ck (toStr "Nonempty.intro") t3 u prop sort_u).entry q₄ = Result.ok (s, mid) ∧
-      (∀ p, s = Sum.inr p → p = out ∧ mid = rest) := by
+      (∀ p, s = Sum.inr p → p = out) := by
   rw [Twin.Body.Kernel.builtins.expected_type.eq_body] at run
   obtain ⟨⟨one, t⟩, q₁, h0, run⟩ := body_bind_ok run
   obtain ⟨⟨prop, t1⟩, q₂, h1, run⟩ := body_bind_ok run
@@ -1596,8 +1593,7 @@ private theorem expected_body_nonempty_intro {ck : check.Checker} {u : U32} {out
   obtain ⟨_, hr1, hcont⟩ := body_bind_lift_ok hcont
   obtain rfl := Result.ok_injective hr1
   dsimp only at hcont
-  obtain ⟨hfin, hrest⟩ := body_lift_ok hcont
-  exact ⟨Result.ok_injective hfin, hrest.symm⟩
+  exact Result.ok_injective (body_lift_ok hcont).1
 
 private theorem expected_def_classical_choice {ck : check.Checker} {u one prop type_ sort_u : U32}
     {t t1 t2 t3 : term.Terms} {out : ExpectedOut}
@@ -1631,7 +1627,7 @@ private theorem expected_body_classical_choice {ck : check.Checker} {u : U32} {o
         (Twin.Body.Kernel.term.Terms.node t2 (.Sort u)).entry q₃ = Result.ok ((sort_u, t3), q₄) ∧
       (expectedNonemptyGroupBody ck (toStr "Classical.choice") t3 u prop sort_u).eval
         (expectedNonemptyGroupBody ck (toStr "Classical.choice") t3 u prop sort_u).entry q₄ = Result.ok (s, mid) ∧
-      (∀ p, s = Sum.inr p → p = out ∧ mid = rest) := by
+      (∀ p, s = Sum.inr p → p = out) := by
   rw [Twin.Body.Kernel.builtins.expected_type.eq_body] at run
   obtain ⟨⟨one, t⟩, q₁, h0, run⟩ := body_bind_ok run
   obtain ⟨⟨prop, t1⟩, q₂, h1, run⟩ := body_bind_ok run
@@ -1649,8 +1645,7 @@ private theorem expected_body_classical_choice {ck : check.Checker} {u : U32} {o
   obtain ⟨_, hr1, hcont⟩ := body_bind_lift_ok hcont
   obtain rfl := Result.ok_injective hr1
   dsimp only at hcont
-  obtain ⟨hfin, hrest⟩ := body_lift_ok hcont
-  exact ⟨Result.ok_injective hfin, hrest.symm⟩
+  exact Result.ok_injective (body_lift_ok hcont).1
 
 private theorem expected_def_iff {ck : check.Checker} {u one prop type_ sort_u : U32}
     {t t1 t2 t3 : term.Terms} {out : ExpectedOut}
@@ -1684,7 +1679,7 @@ private theorem expected_body_iff {ck : check.Checker} {u : U32} {out : Expected
         (Twin.Body.Kernel.term.Terms.node t2 (.Sort u)).entry q₃ = Result.ok ((sort_u, t3), q₄) ∧
       (expectedIffGroupBody ck (toStr "Iff") t3 one prop).eval
         (expectedIffGroupBody ck (toStr "Iff") t3 one prop).entry q₄ = Result.ok (s, mid) ∧
-      (∀ p, s = Sum.inr p → p = out ∧ mid = rest) := by
+      (∀ p, s = Sum.inr p → p = out) := by
   rw [Twin.Body.Kernel.builtins.expected_type.eq_body] at run
   obtain ⟨⟨one, t⟩, q₁, h0, run⟩ := body_bind_ok run
   obtain ⟨⟨prop, t1⟩, q₂, h1, run⟩ := body_bind_ok run
@@ -1707,8 +1702,7 @@ private theorem expected_body_iff {ck : check.Checker} {u : U32} {out : Expected
     obtain rfl := Result.ok_injective hr1
     replace hcont := hcont')
   dsimp only at hcont
-  obtain ⟨hfin, hrest⟩ := body_lift_ok hcont
-  exact ⟨Result.ok_injective hfin, hrest.symm⟩
+  exact Result.ok_injective (body_lift_ok hcont).1
 
 private theorem expected_def_iff_intro {ck : check.Checker} {u one prop type_ sort_u : U32}
     {t t1 t2 t3 : term.Terms} {out : ExpectedOut}
@@ -1742,7 +1736,7 @@ private theorem expected_body_iff_intro {ck : check.Checker} {u : U32} {out : Ex
         (Twin.Body.Kernel.term.Terms.node t2 (.Sort u)).entry q₃ = Result.ok ((sort_u, t3), q₄) ∧
       (expectedIffGroupBody ck (toStr "Iff.intro") t3 one prop).eval
         (expectedIffGroupBody ck (toStr "Iff.intro") t3 one prop).entry q₄ = Result.ok (s, mid) ∧
-      (∀ p, s = Sum.inr p → p = out ∧ mid = rest) := by
+      (∀ p, s = Sum.inr p → p = out) := by
   rw [Twin.Body.Kernel.builtins.expected_type.eq_body] at run
   obtain ⟨⟨one, t⟩, q₁, h0, run⟩ := body_bind_ok run
   obtain ⟨⟨prop, t1⟩, q₂, h1, run⟩ := body_bind_ok run
@@ -1763,8 +1757,7 @@ private theorem expected_body_iff_intro {ck : check.Checker} {u : U32} {out : Ex
     obtain rfl := Result.ok_injective hr1
     replace hcont := hcont')
   dsimp only at hcont
-  obtain ⟨hfin, hrest⟩ := body_lift_ok hcont
-  exact ⟨Result.ok_injective hfin, hrest.symm⟩
+  exact Result.ok_injective (body_lift_ok hcont).1
 
 private theorem expected_def_propext {ck : check.Checker} {u one prop type_ sort_u : U32}
     {t t1 t2 t3 : term.Terms} {out : ExpectedOut}
@@ -1798,7 +1791,7 @@ private theorem expected_body_propext {ck : check.Checker} {u : U32} {out : Expe
         (Twin.Body.Kernel.term.Terms.node t2 (.Sort u)).entry q₃ = Result.ok ((sort_u, t3), q₄) ∧
       (expectedIffGroupBody ck (toStr "propext") t3 one prop).eval
         (expectedIffGroupBody ck (toStr "propext") t3 one prop).entry q₄ = Result.ok (s, mid) ∧
-      (∀ p, s = Sum.inr p → p = out ∧ mid = rest) := by
+      (∀ p, s = Sum.inr p → p = out) := by
   rw [Twin.Body.Kernel.builtins.expected_type.eq_body] at run
   obtain ⟨⟨one, t⟩, q₁, h0, run⟩ := body_bind_ok run
   obtain ⟨⟨prop, t1⟩, q₂, h1, run⟩ := body_bind_ok run
@@ -1819,8 +1812,7 @@ private theorem expected_body_propext {ck : check.Checker} {u : U32} {out : Expe
     obtain rfl := Result.ok_injective hr1
     replace hcont := hcont')
   dsimp only at hcont
-  obtain ⟨hfin, hrest⟩ := body_lift_ok hcont
-  exact ⟨Result.ok_injective hfin, hrest.symm⟩
+  exact Result.ok_injective (body_lift_ok hcont).1
 
 private theorem expected_def_quot_sound {ck : check.Checker} {u one prop type_ sort_u : U32}
     {t t1 t2 t3 : term.Terms} {out : ExpectedOut}
@@ -1854,7 +1846,7 @@ private theorem expected_body_quot_sound {ck : check.Checker} {u : U32} {out : E
         (Twin.Body.Kernel.term.Terms.node t2 (.Sort u)).entry q₃ = Result.ok ((sort_u, t3), q₄) ∧
       (expectedQuotSoundBody ck t3 u prop sort_u).eval
         (expectedQuotSoundBody ck t3 u prop sort_u).entry q₄ = Result.ok (s, mid) ∧
-      (∀ p, s = Sum.inr p → p = out ∧ mid = rest) := by
+      (∀ p, s = Sum.inr p → p = out) := by
   rw [Twin.Body.Kernel.builtins.expected_type.eq_body] at run
   obtain ⟨⟨one, t⟩, q₁, h0, run⟩ := body_bind_ok run
   obtain ⟨⟨prop, t1⟩, q₂, h1, run⟩ := body_bind_ok run
@@ -1872,8 +1864,7 @@ private theorem expected_body_quot_sound {ck : check.Checker} {u : U32} {out : E
     obtain rfl := Result.ok_injective hr1
     replace hcont := hcont')
   dsimp only at hcont
-  obtain ⟨hfin, hrest⟩ := body_lift_ok hcont
-  exact ⟨Result.ok_injective hfin, hrest.symm⟩
+  exact Result.ok_injective (body_lift_ok hcont).1
 
 private theorem expected_def_trust_compiler {ck : check.Checker} {u one prop type_ sort_u : U32}
     {t t1 t2 t3 : term.Terms} {s : Slice U32} {out : ExpectedOut}
@@ -2001,7 +1992,7 @@ private theorem expected_reserved_axiom_propext_src {ck : check.Checker} {u : U3
   cases r with
   | Err e =>
     obtain ⟨hfin, _⟩ := body_lift_ok hx
-    obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+    obtain rfl := hcont _ (Result.ok_injective hfin).symm
     refine ⟨expected_def_propext s0 s1 s2 s3 ?_, pnc⟩
     unfold expectedIffGroupDef
     refine expected_bind_trans (checker_local_budget (budget := budget) sa) <|
@@ -2029,7 +2020,7 @@ private theorem expected_reserved_axiom_propext_src {ck : check.Checker} {u : U3
     cases r1 with
     | Err e1 =>
       obtain ⟨hfin, _⟩ := body_lift_ok hx
-      obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+      obtain rfl := hcont _ (Result.ok_injective hfin).symm
       refine ⟨expected_def_propext s0 s1 s2 s3 ?_, pnc1⟩
       unfold expectedIffGroupDef
       refine expected_bind_trans (checker_local_budget (budget := budget) sa) <|
@@ -2051,7 +2042,7 @@ private theorem expected_reserved_axiom_propext_src {ck : check.Checker} {u : U3
       obtain ⟨⟨prop1, ck6⟩, q12, cbd, hx⟩ := body_bind_ok hx
       have ⟨sbd, pbd, _⟩ := TermReplayOK.bind_of_abstract_src close peq leq cbd
       obtain ⟨hfin, _⟩ := body_lift_ok hx
-      obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+      obtain rfl := hcont _ (Result.ok_injective hfin).symm
       refine ⟨expected_def_propext s0 s1 s2 s3 ?_, pbd⟩
       unfold expectedIffGroupDef
       refine expected_bind_trans (checker_local_budget (budget := budget) sa) <|
@@ -2096,7 +2087,7 @@ private theorem expected_reserved_axiom_classical_choice_src {ck : check.Checker
   cases r with
   | Err e =>
     obtain ⟨hfin, _⟩ := body_lift_ok hx
-    obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+    obtain rfl := hcont _ (Result.ok_injective hfin).symm
     refine ⟨expected_def_classical_choice s0 s1 s2 s3 ?_, pnc⟩
     unfold expectedNonemptyGroupDef
     refine expected_bind_trans (checker_local_budget (budget := budget) sa) <|
@@ -2116,7 +2107,7 @@ private theorem expected_reserved_axiom_classical_choice_src {ck : check.Checker
     obtain ⟨⟨prop1, ck4⟩, q9, cbd, hx⟩ := body_bind_ok hx
     have ⟨sbd, pbd, _⟩ := TermReplayOK.bind_of_abstract_src close ph lh cbd
     obtain ⟨hfin, _⟩ := body_lift_ok hx
-    obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+    obtain rfl := hcont _ (Result.ok_injective hfin).symm
     refine ⟨expected_def_classical_choice s0 s1 s2 s3 ?_, pbd⟩
     unfold expectedNonemptyGroupDef
     refine expected_bind_trans (checker_local_budget (budget := budget) sa) <|
@@ -2187,7 +2178,7 @@ private noncomputable def expectedQuotSoundTailBody (ck6 : check.Checker) (u a r
 
 private theorem expected_reserved_axiom_quot_sound_tail {ck6 : check.Checker}
     {u a rel x y h : U32} {s6 : Slice U32}
-    {out : ExpectedOut} {o : Option InputId} {q rest : Cursor pureSignature} {budget : limits.Budget}
+    {out : ExpectedOut} {o : Option InputId} {q : Cursor pureSignature} {budget : limits.Budget}
     (close : AbstractReplay o)
     (names : ArenaWF ck6.en.env.names) (unpackedNames : ck6.en.env.name_map.flat = none)
     (unpackedDecls : ck6.en.env.decls.flat = none)
@@ -2195,7 +2186,7 @@ private theorem expected_reserved_axiom_quot_sound_tail {ck6 : check.Checker}
     {s : Sum term.Terms ExpectedOut} {mid : Cursor pureSignature}
     (hx : (expectedQuotSoundTailBody ck6 u a rel x y h s6).eval
       (expectedQuotSoundTailBody ck6 u a rel x y h s6).entry q = Result.ok (s, mid))
-    (hcont : ∀ p, s = Sum.inr p → p = out ∧ mid = rest) :
+    (hcont : ∀ p, s = Sum.inr p → p = out) :
     expectedQuotSoundTailDef (withBudget ck6 budget) u a rel x y h s6 =
       Result.ok (Sum.inr (out.1, withBudget out.2 budget)) ∧ TermReplayOK out.2.en.t := by
   unfold expectedQuotSoundTailBody at hx
@@ -2206,7 +2197,7 @@ private theorem expected_reserved_axiom_quot_sound_tail {ck6 : check.Checker}
   cases r with
   | Err e =>
     obtain ⟨hfin, _⟩ := body_lift_ok hx
-    obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+    obtain rfl := hcont _ (Result.ok_injective hfin).symm
     exact ⟨expected_bind_trans (checker_named_const_budget (budget := budget) snc) rfl, pnc⟩
   | Ok val =>
     obtain ⟨s7, hs7, hx⟩ := body_bind_lift_ok hx
@@ -2221,7 +2212,7 @@ private theorem expected_reserved_axiom_quot_sound_tail {ck6 : check.Checker}
     cases r1 with
     | Err e1 =>
       obtain ⟨hfin, _⟩ := body_lift_ok hx
-      obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+      obtain rfl := hcont _ (Result.ok_injective hfin).symm
       exact ⟨expected_bind_trans (checker_named_const_budget (budget := budget) snc) <|
         expected_bind_trans hs7 <| expected_bind_trans sq <|
         expected_bind_trans hs8 <| expected_bind_trans (checker_named_const_budget (budget := budget) snc1) rfl, pnc1⟩
@@ -2243,7 +2234,7 @@ private theorem expected_reserved_axiom_quot_sound_tail {ck6 : check.Checker}
       cases r2 with
       | Err e2 =>
         obtain ⟨hfin, _⟩ := body_lift_ok hx
-        obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+        obtain rfl := hcont _ (Result.ok_injective hfin).symm
         exact ⟨expected_bind_trans (checker_named_const_budget (budget := budget) snc) <|
           expected_bind_trans hs7 <| expected_bind_trans sq <|
           expected_bind_trans hs8 <| expected_bind_trans (checker_named_const_budget (budget := budget) snc1) <|
@@ -2259,7 +2250,7 @@ private theorem expected_reserved_axiom_quot_sound_tail {ck6 : check.Checker}
         obtain ⟨⟨prop1, ck10⟩, _, cbd, hx⟩ := body_bind_ok hx
         have ⟨sbd, pbd, _⟩ := TermReplayOK.bind_of_abstract_src close peq leq cbd
         obtain ⟨hfin, _⟩ := body_lift_ok hx
-        obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+        obtain rfl := hcont _ (Result.ok_injective hfin).symm
         exact ⟨expected_bind_trans (checker_named_const_budget (budget := budget) snc) <|
           expected_bind_trans hs7 <| expected_bind_trans sq <|
           expected_bind_trans hs8 <| expected_bind_trans (checker_named_const_budget (budget := budget) snc1) <|
@@ -2604,7 +2595,7 @@ private theorem expected_type_inductive_flat_eq_src {ck : check.Checker} {u : U3
   obtain ⟨⟨prop1, ck4⟩, _, cbd, hx⟩ := body_bind_ok hx
   obtain ⟨sbd, pbd, fbd, _⟩ := expected_bind_flat_src (budget := budget) py ly cbd
   obtain ⟨hfin, _⟩ := body_lift_ok hx
-  obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+  obtain rfl := hcont _ (Result.ok_injective hfin).symm
   refine ⟨expected_def_eq s0 s1 s2 s3 ?_, pbd, f3.trans (fa.trans (fx.trans (fy.trans fbd)))⟩
   unfold expectedEqGroupDef
   refine expected_bind_trans sa <| expected_bind_trans sx <| expected_bind_trans (str_literal_eq_true _ hb) ?_
@@ -2639,7 +2630,7 @@ private theorem expected_type_inductive_flat_eq_refl_src {ck : check.Checker} {u
   cases r with
   | Err e =>
     obtain ⟨hfin, _⟩ := body_lift_ok hx
-    obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+    obtain rfl := hcont _ (Result.ok_injective hfin).symm
     refine ⟨expected_def_eq_refl s0 s1 s2 s3 ?_, pnc, f3.trans (fa.trans (fx.trans fnc))⟩
     unfold expectedEqGroupDef
     refine expected_bind_trans sa <| expected_bind_trans sx <|
@@ -2654,7 +2645,7 @@ private theorem expected_type_inductive_flat_eq_refl_src {ck : check.Checker} {u
     obtain ⟨⟨prop1, ck4⟩, _, cbd, hx⟩ := body_bind_ok hx
     obtain ⟨sbd, pbd, fbd, _⟩ := expected_bind_flat_src (budget := budget) pr1 lr1 cbd
     obtain ⟨hfin, _⟩ := body_lift_ok hx
-    obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+    obtain rfl := hcont _ (Result.ok_injective hfin).symm
     refine ⟨expected_def_eq_refl s0 s1 s2 s3 ?_, pbd, f3.trans (fa.trans (fx.trans (fnc.trans (fr1.trans fbd))))⟩
     unfold expectedEqGroupDef
     refine expected_bind_trans sa <| expected_bind_trans sx <|
@@ -2802,7 +2793,7 @@ private theorem expected_type_inductive_flat_nonempty_src {ck : check.Checker} {
   obtain ⟨⟨prop1, ck2⟩, _, cbd, hx⟩ := body_bind_ok hx
   obtain ⟨sbd, pbd, fbd, _⟩ := expected_bind_flat_src (budget := budget) pa la cbd
   obtain ⟨hfin, _⟩ := body_lift_ok hx
-  obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+  obtain rfl := hcont _ (Result.ok_injective hfin).symm
   refine ⟨expected_def_nonempty s0 s1 s2 s3 ?_, pbd, f3.trans (fa.trans fbd)⟩
   unfold expectedNonemptyGroupDef
   refine expected_bind_trans sa <| expected_bind_trans (str_literal_eq_true _ hb) ?_
@@ -2835,7 +2826,7 @@ private theorem expected_type_inductive_flat_nonempty_intro_src {ck : check.Chec
   cases r with
   | Err e =>
     obtain ⟨hfin, _⟩ := body_lift_ok hx
-    obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+    obtain rfl := hcont _ (Result.ok_injective hfin).symm
     refine ⟨expected_def_nonempty_intro s0 s1 s2 s3 ?_, pnc, f3.trans (fa.trans fnc)⟩
     unfold expectedNonemptyGroupDef
     refine expected_bind_trans sa <|
@@ -2852,7 +2843,7 @@ private theorem expected_type_inductive_flat_nonempty_intro_src {ck : check.Chec
     obtain ⟨⟨prop1, ck4⟩, _, cbd, hx⟩ := body_bind_ok hx
     obtain ⟨sbd, pbd, fbd, _⟩ := expected_bind_flat_src (budget := budget) px lx cbd
     obtain ⟨hfin, _⟩ := body_lift_ok hx
-    obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+    obtain rfl := hcont _ (Result.ok_injective hfin).symm
     refine ⟨expected_def_nonempty_intro s0 s1 s2 s3 ?_, pbd,
       f3.trans (fa.trans (fnc.trans (fne.trans (fx.trans fbd))))⟩
     unfold expectedNonemptyGroupDef
@@ -2888,7 +2879,7 @@ private theorem expected_type_inductive_flat_iff_src {ck : check.Checker} {u : U
   obtain ⟨⟨prop1, ck3⟩, _, cbd, hx⟩ := body_bind_ok hx
   obtain ⟨sbd, pbd, fbd, _⟩ := expected_bind_flat_src (budget := budget) pb lb cbd
   obtain ⟨hfin, _⟩ := body_lift_ok hx
-  obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+  obtain rfl := hcont _ (Result.ok_injective hfin).symm
   refine ⟨expected_def_iff s0 s1 s2 s3 ?_, pbd, f3.trans (fa.trans (fb.trans fbd))⟩
   unfold expectedIffGroupDef
   refine expected_bind_trans sa <| expected_bind_trans sb <| expected_bind_trans (str_literal_eq_true _ hb) ?_
@@ -2923,7 +2914,7 @@ private theorem expected_type_inductive_flat_iff_intro_src {ck : check.Checker} 
   cases r with
   | Err e =>
     obtain ⟨hfin, _⟩ := body_lift_ok hx
-    obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+    obtain rfl := hcont _ (Result.ok_injective hfin).symm
     refine ⟨expected_def_iff_intro s0 s1 s2 s3 ?_, pnc, f3.trans (fa.trans (fb.trans fnc))⟩
     unfold expectedIffGroupDef
     refine expected_bind_trans sa <| expected_bind_trans sb <|
@@ -2953,7 +2944,7 @@ private theorem expected_type_inductive_flat_iff_intro_src {ck : check.Checker} 
     obtain ⟨⟨prop1, ck10⟩, _, cbd, hx⟩ := body_bind_ok hx
     obtain ⟨sbd, pbd, fbd, _⟩ := expected_bind_flat_src (budget := budget) pk lk cbd
     obtain ⟨hfin, _⟩ := body_lift_ok hx
-    obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+    obtain rfl := hcont _ (Result.ok_injective hfin).symm
     refine ⟨expected_def_iff_intro s0 s1 s2 s3 ?_, pbd,
       f3.trans (fa.trans (fb.trans (fnc.trans (fiff.trans (fx.trans (fab.trans (fy.trans (fba.trans (fh.trans (fk.trans fbd))))))))))⟩
     unfold expectedIffGroupDef
@@ -3028,7 +3019,7 @@ private theorem expected_type_axiom_flat_propext_src {ck : check.Checker} {u : U
   cases r with
   | Err e =>
     obtain ⟨hfin, _⟩ := body_lift_ok hx
-    obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+    obtain rfl := hcont _ (Result.ok_injective hfin).symm
     refine ⟨expected_def_propext s0 s1 s2 s3 ?_, pnc, f3.trans (fa.trans (fb.trans fnc))⟩
     unfold expectedIffGroupDef
     refine expected_bind_trans sa <| expected_bind_trans sb <|
@@ -3050,7 +3041,7 @@ private theorem expected_type_axiom_flat_propext_src {ck : check.Checker} {u : U
     cases r1 with
     | Err e1 =>
       obtain ⟨hfin, _⟩ := body_lift_ok hx
-      obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+      obtain rfl := hcont _ (Result.ok_injective hfin).symm
       refine ⟨expected_def_propext s0 s1 s2 s3 ?_, pnc1,
         f3.trans (fa.trans (fb.trans (fnc.trans (fiff.trans (fh.trans fnc1)))))⟩
       unfold expectedIffGroupDef
@@ -3070,7 +3061,7 @@ private theorem expected_type_axiom_flat_propext_src {ck : check.Checker} {u : U
       obtain ⟨⟨prop1, ck6⟩, _, cbd, hx⟩ := body_bind_ok hx
       obtain ⟨sbd, pbd, fbd, _⟩ := expected_bind_flat_src (budget := budget) peq leq cbd
       obtain ⟨hfin, _⟩ := body_lift_ok hx
-      obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+      obtain rfl := hcont _ (Result.ok_injective hfin).symm
       refine ⟨expected_def_propext s0 s1 s2 s3 ?_, pbd,
         f3.trans (fa.trans (fb.trans (fnc.trans (fiff.trans (fh.trans (fnc1.trans (feq.trans fbd)))))))⟩
       unfold expectedIffGroupDef
@@ -3111,7 +3102,7 @@ private theorem expected_type_axiom_flat_classical_choice_src {ck : check.Checke
   cases r with
   | Err e =>
     obtain ⟨hfin, _⟩ := body_lift_ok hx
-    obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+    obtain rfl := hcont _ (Result.ok_injective hfin).symm
     refine ⟨expected_def_classical_choice s0 s1 s2 s3 ?_, pnc, f3.trans (fa.trans fnc)⟩
     unfold expectedNonemptyGroupDef
     refine expected_bind_trans sa <|
@@ -3129,7 +3120,7 @@ private theorem expected_type_axiom_flat_classical_choice_src {ck : check.Checke
     obtain ⟨⟨prop1, ck4⟩, _, cbd, hx⟩ := body_bind_ok hx
     obtain ⟨sbd, pbd, fbd, _⟩ := expected_bind_flat_src (budget := budget) ph lh cbd
     obtain ⟨hfin, _⟩ := body_lift_ok hx
-    obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+    obtain rfl := hcont _ (Result.ok_injective hfin).symm
     refine ⟨expected_def_classical_choice s0 s1 s2 s3 ?_, pbd,
       f3.trans (fa.trans (fnc.trans (fne.trans (fh.trans fbd))))⟩
     unfold expectedNonemptyGroupDef
@@ -3144,12 +3135,12 @@ private theorem expected_type_axiom_flat_classical_choice_src {ck : check.Checke
 
 private theorem expected_type_axiom_flat_quot_sound_tail {ck6 : check.Checker}
     {u a rel x y h : U32} {s6 : Slice U32}
-    {out : ExpectedOut} {o : Option InputId} {q rest : Cursor pureSignature} {budget : limits.Budget}
+    {out : ExpectedOut} {o : Option InputId} {q : Cursor pureSignature} {budget : limits.Budget}
     (pre : EvalTransferWF ck6.en) (legal : AllReplies (LegalReply pureClosures o) q)
     {s : Sum term.Terms ExpectedOut} {mid : Cursor pureSignature}
     (hx : (expectedQuotSoundTailBody ck6 u a rel x y h s6).eval
       (expectedQuotSoundTailBody ck6 u a rel x y h s6).entry q = Result.ok (s, mid))
-    (hcont : ∀ p, s = Sum.inr p → p = out ∧ mid = rest) :
+    (hcont : ∀ p, s = Sum.inr p → p = out) :
     expectedQuotSoundTailDef (withBudget ck6 budget) u a rel x y h s6 =
       Result.ok (Sum.inr (out.1, withBudget out.2 budget)) ∧
       EvalTransferWF out.2.en ∧ EngineStepFrame ck6.en out.2.en := by
@@ -3161,7 +3152,7 @@ private theorem expected_type_axiom_flat_quot_sound_tail {ck6 : check.Checker}
   cases r with
   | Err e =>
     obtain ⟨hfin, _⟩ := body_lift_ok hx
-    obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+    obtain rfl := hcont _ (Result.ok_injective hfin).symm
     exact ⟨expected_bind_trans snc rfl, pnc, fnc⟩
   | Ok val =>
     obtain ⟨s7, hs7, hx⟩ := body_bind_lift_ok hx
@@ -3174,7 +3165,7 @@ private theorem expected_type_axiom_flat_quot_sound_tail {ck6 : check.Checker}
     cases r1 with
     | Err e1 =>
       obtain ⟨hfin, _⟩ := body_lift_ok hx
-      obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+      obtain rfl := hcont _ (Result.ok_injective hfin).symm
       exact ⟨expected_bind_trans snc <| expected_bind_trans hs7 <| expected_bind_trans sq <|
         expected_bind_trans hs8 <| expected_bind_trans snc1 rfl, pnc1, fnc.trans (fq.trans fnc1)⟩
     | Ok val1 =>
@@ -3191,7 +3182,7 @@ private theorem expected_type_axiom_flat_quot_sound_tail {ck6 : check.Checker}
       cases r2 with
       | Err e2 =>
         obtain ⟨hfin, _⟩ := body_lift_ok hx
-        obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+        obtain rfl := hcont _ (Result.ok_injective hfin).symm
         exact ⟨expected_bind_trans snc <| expected_bind_trans hs7 <| expected_bind_trans sq <|
           expected_bind_trans hs8 <| expected_bind_trans snc1 <|
           expected_bind_trans hs9 <| expected_bind_trans sqx <|
@@ -3206,7 +3197,7 @@ private theorem expected_type_axiom_flat_quot_sound_tail {ck6 : check.Checker}
         obtain ⟨⟨prop1, ck10⟩, _, cbd, hx⟩ := body_bind_ok hx
         obtain ⟨sbd, pbd, fbd, _⟩ := expected_bind_flat_src (budget := budget) peq leq cbd
         obtain ⟨hfin, _⟩ := body_lift_ok hx
-        obtain ⟨rfl, _⟩ := hcont _ (Result.ok_injective hfin).symm
+        obtain rfl := hcont _ (Result.ok_injective hfin).symm
         exact ⟨expected_bind_trans snc <| expected_bind_trans hs7 <| expected_bind_trans sq <|
           expected_bind_trans hs8 <| expected_bind_trans snc1 <|
           expected_bind_trans hs9 <| expected_bind_trans sqx <|
@@ -3333,7 +3324,7 @@ private theorem expected_parameter_flat_src {t : term.Terms} {node : level_ast.U
   exact ⟨rfl, rfl, (Layered.Nbe.universes_level_spec levels source).1,
     Layered.Nbe.universes_level_uFlat levelMap source⟩
 
-private theorem bind5_err_terms {A B C D E F : Type} {t : term.Terms}
+theorem bind5_err_terms {A B C D E F : Type} {t : term.Terms}
     {x1 : Result A} {f2 : A → Result B} {f3 : B → Result C} {f4 : C → Result D} {f5 : D → Result E}
     {mk : E → F} {out : F × term.Terms}
     (h : Aeneas.Std.bind x1 (fun a1 => Aeneas.Std.bind (f2 a1) (fun a2 =>
@@ -3347,6 +3338,21 @@ private theorem bind5_err_terms {A B C D E F : Type} {t : term.Terms}
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   exact (Prod.mk.inj (Result.ok_injective h)).2.symm
 
+theorem bind5_err_inr {A B C D E F G : Type} {t : term.Terms}
+    {x1 : Result A} {f2 : A → Result B} {f3 : B → Result C} {f4 : C → Result D} {f5 : D → Result E}
+    {mk : E → F} {step : Sum G (F × term.Terms)}
+    (h : Aeneas.Std.bind x1 (fun a1 => Aeneas.Std.bind (f2 a1) (fun a2 =>
+      Aeneas.Std.bind (f3 a2) (fun a3 => Aeneas.Std.bind (f4 a3) (fun a4 =>
+        Aeneas.Std.bind (f5 a4) (fun a5 => Result.ok (Sum.inr (mk a5, t))))))) = Result.ok step) :
+    ∃ fb : F × term.Terms, step = Sum.inr fb ∧ fb.2 = t := by
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨_, rfl, rfl⟩
+
 private theorem bind5_inr_terms {A B C D E F G : Type} {t : term.Terms}
     {x1 : Result A} {f2 : A → Result B} {f3 : B → Result C} {f4 : C → Result D} {f5 : D → Result E}
     {mk : E → F} {step : Sum G (F × term.Terms)}
@@ -3354,13 +3360,10 @@ private theorem bind5_inr_terms {A B C D E F G : Type} {t : term.Terms}
       Aeneas.Std.bind (f3 a2) (fun a3 => Aeneas.Std.bind (f4 a3) (fun a4 =>
         Aeneas.Std.bind (f5 a4) (fun a5 => Result.ok (Sum.inr (mk a5, t))))))) = Result.ok step) :
     ∀ fb, step = Sum.inr fb → fb.2 = t := by
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨fb', hstep, ht⟩ := bind5_err_inr h
   intro fb hfb
-  exact (Prod.mk.inj (Sum.inr.inj ((Result.ok_injective h).trans hfb))).2.symm
+  cases Sum.inr.inj (hstep.symm.trans hfb)
+  exact ht
 
 private theorem fromShape_spec {t : term.Terms} {quotient1 : Bool}
     {shapeFound : Option (Usize × builtins.Shape)}
