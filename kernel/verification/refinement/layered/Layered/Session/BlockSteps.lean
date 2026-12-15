@@ -138,13 +138,13 @@ theorem check_block_literals_loop0_kept :
   partial_induct inductive.check_block_literals_loop0
   intro loop ih iter input s h
   obtain ⟨⟨o, iter1⟩, -, h1⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none => cases Result.ok_injective h1; exact Kept.refl _
   | some d =>
     simp only at h1
     obtain ⟨⟨r, input1⟩, hcs, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     have hf := check_string_literals_kept hcs
     cases r with
     | Ok _ => exact hf.trans (ih iter1 input1 s h2)
@@ -207,7 +207,7 @@ theorem reserved_recursor_names_loop_core :
   intro loop ih iter inp recnames out h hlive rows k hc
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
   obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none =>
     simp only at h1
@@ -220,7 +220,7 @@ theorem reserved_recursor_names_loop_core :
       | nil => rw [hr] at ho1; simp at ho1
       | cons x xs => rw [hr] at ho1; simp at ho1; rw [ho1]; exact List.mem_cons_self
     obtain ⟨⟨i, e⟩, hsn, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     obtain ⟨recnames1, -, h3⟩ := bind_eq_ok h2
     have hc1 : InputCore { inp with env := e } rows k :=
       hc.envStrName (hlive n hmem) ⟨_, rec_utf8⟩ hsn
