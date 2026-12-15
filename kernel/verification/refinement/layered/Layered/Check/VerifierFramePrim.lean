@@ -381,11 +381,11 @@ private def verifierFramePartName (env : Environment) (decl : Name) (part : Nat)
   mkPrivateName env (.num (decl ++ `framePart) part)
 
 /-- Advance each pending verifier proof until its segment ends, then abstract the open goals. -/
-private def verifierFrameSegment (goal : MVarId) (steps : Option (IO.Ref Nat))
+private def verifierFrameSegment (run : TacticM Bool → TacticM Unit) (goal : MVarId) (steps : Option (IO.Ref Nat))
     (pending : IO.Ref (Array (Expr × Expr))) (setup : TacticM Unit := pure ()) : TermElabM Unit := do
   let rest ← Tactic.run goal do withoutRecover do
     setup
-    vrunCore do
+    run do
       let some steps := steps | return true
       let remaining ← steps.get
       if remaining == 0 then return false
@@ -418,14 +418,14 @@ private def verifierFrameParts (decl : Name) : TermElabM ((Nat → Name) × Nat)
     part := part + 1
   return (partName, part)
 
-private def proveVerifierFramePremise (premise : Expr) (remaining : Option (IO.Ref Nat))
+private def proveVerifierFramePremise (run : TacticM Bool → TacticM Unit) (premise : Expr) (remaining : Option (IO.Ref Nat))
     (pending : IO.Ref (Array (Expr × Expr))) : TermElabM Expr := do
   let p ← mkFreshExprMVar premise
   let (_, goal) ← p.mvarId!.introNP premise.getForallArity
-  verifierFrameSegment goal remaining pending
+  verifierFrameSegment run goal remaining pending
   return p
 
-private def resumeVerifierFrame (prev : Name) (remaining : Option (IO.Ref Nat))
+private def resumeVerifierFrame (run : TacticM Bool → TacticM Unit) (prev : Name) (remaining : Option (IO.Ref Nat))
     (pending : IO.Ref (Array (Expr × Expr))) : TermElabM (Expr × Expr) := do
   let mut ty := (← getConstInfo prev).type
   let mut proof := mkConst prev
@@ -437,14 +437,15 @@ private def resumeVerifierFrame (prev : Name) (remaining : Option (IO.Ref Nat))
         pending.modify (·.push (hole, premise))
         pure hole
       else
-        proveVerifierFramePremise premise (some remaining) pending
+        proveVerifierFramePremise run premise (some remaining) pending
     else
-      proveVerifierFramePremise premise none pending
+      proveVerifierFramePremise run premise none pending
     proof := mkApp proof arg
     ty := ty.bindingBody!
   return (ty, ← instantiateMVars proof)
 
-private def addVerifierFramePart (decl : Name) (steps : Nat)
+/-- Check and save one segment of a verifier frame traversal. -/
+def addVerifierFramePart (run : TacticM Bool → TacticM Unit) (decl : Name) (steps : Nat)
     (initial : Option (TSyntax `term × (MVarId → TacticM Unit))) : TermElabM Unit := do
   if steps == 0 then throwError "verifier frame segments must advance at least one step"
   let (partName, part) ← verifierFrameParts decl
@@ -457,7 +458,7 @@ private def addVerifierFramePart (decl : Name) (steps : Nat)
       Term.synthesizeSyntheticMVarsNoPostponing
       let ty ← instantiateMVars ty
       let p ← mkFreshExprMVar ty
-      verifierFrameSegment p.mvarId! remaining pending do
+      verifierFrameSegment run p.mvarId! remaining pending do
         setup p.mvarId!
       pure (ty, p)
     | none =>
@@ -466,7 +467,7 @@ private def addVerifierFramePart (decl : Name) (steps : Nat)
       let ty := (← getConstInfo prev).type
       unless ty.isForall && ty.bindingName! == `continuation do
         throwError "verifier frame has no remaining proof goals"
-      resumeVerifierFrame prev remaining pending
+      resumeVerifierFrame run prev remaining pending
   let premises ← pending.get
   let mut ty := target
   let mut value := (← instantiateMVars proof).abstract (premises.map Prod.fst)
@@ -479,27 +480,30 @@ private def addVerifierFramePart (decl : Name) (steps : Nat)
 
 /-- Begin a verifier frame proof with a checked prefix of the normal `vrun` traversal. -/
 elab "begin_verifier_frame " decl:ident " for " fn:ident steps:num " : " ty:term : command =>
-  liftTermElabM <| addVerifierFramePart decl.getId steps.getNat (some (ty, fun goal => do
+  liftTermElabM <| addVerifierFramePart (fun advance => vrunCore advance) decl.getId steps.getNat (some (ty, fun goal => do
     let (_, body) ← goal.introNP ((← goal.getType).getForallArity - 3)
     setGoals [body]
     evalTactic (← `(tactic| (intro hv call hF; vstart $fn)))))
 
 /-- Begin a verifier frame with explicit setup, such as a fixed-point induction step. -/
 elab "begin_verifier_frame " decl:ident steps:num " : " ty:term " => " setup:tacticSeq : command =>
-  liftTermElabM <| addVerifierFramePart decl.getId steps.getNat (some (ty, fun _ => evalTactic setup))
+  liftTermElabM <| addVerifierFramePart (fun advance => vrunCore advance) decl.getId steps.getNat (some (ty, fun _ => evalTactic setup))
 
 /-- Check the next segment of a verifier frame, leaving the remaining run as premises. -/
 elab "split_verifier_frame " decl:ident steps:num : command =>
-  liftTermElabM <| addVerifierFramePart decl.getId steps.getNat none
+  liftTermElabM <| addVerifierFramePart (fun advance => vrunCore advance) decl.getId steps.getNat none
 
-/-- Finish a verifier frame by proving its remaining premises. -/
-elab "finish_verifier_frame " decl:ident : tactic => withMainContext do
-  let (partName, part) ← verifierFrameParts decl.getId
+/-- Resume a saved frame traversal and apply its proof to the current goal. -/
+def finishVerifierFrame (run : TacticM Bool → TacticM Unit) (decl : Name) : TacticM Unit := withMainContext do
+  let (partName, part) ← verifierFrameParts decl
   if part == 0 then throwError "verifier frame has no initial segment"
   let pending ← IO.mkRef #[]
-  let (_, proof) ← resumeVerifierFrame (partName (part - 1)) none pending
+  let (_, proof) ← resumeVerifierFrame run (partName (part - 1)) none pending
   setGoals (← (← getMainGoal).apply proof)
   evalTactic (← `(tactic| all_goals assumption))
+
+/-- Finish a verifier frame by proving its remaining premises. -/
+elab "finish_verifier_frame " decl:ident : tactic => finishVerifierFrame (fun advance => vrunCore advance) decl.getId
 
 end
 
