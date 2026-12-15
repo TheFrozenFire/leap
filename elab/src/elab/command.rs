@@ -700,7 +700,7 @@ impl<C: Core> Elab<C> {
             return self.elab_namespaced_declaration(syntax, ns, &decl);
         }
         // Command elaborators a dependency or the module declares for a kind the native elaborator takes come first.
-        if let Some(r) = self.lean_meta_user_command(stx) {
+        if let Some(r) = self.with_command_aux_names(|me| me.lean_meta_user_command(stx)) {
             return r;
         }
         if let Some(r) = self.with_scope_options(|me| me.syntax_command(stx)) {
@@ -719,7 +719,7 @@ impl<C: Core> Elab<C> {
             return self.elab_init_quot();
         }
         if kind == self.k.grind_pattern {
-            return self.lean_builtin_command("Lean.Elab.Tactic.elabGrindPattern", "grind_pattern", true, stx);
+            return self.with_command_aux_names(|me| me.lean_builtin_command("Lean.Elab.Tactic.elabGrindPattern", "grind_pattern", true, stx));
         }
         let k = &self.k;
         if [k.declaration, k.mutual_cmd, k.initialize].contains(&kind) {
