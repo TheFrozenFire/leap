@@ -61,6 +61,6 @@ python3 "$here/check-opaque-sources.py" "$llbc"
 
 # Aeneas translates function bodies sequentially: in parallel the translation takes several times longer
 # and uses significantly more memory (~6 GB RSS single-process).
-"${AENEAS:?}" -backend lean -split-files -strict-joins -loops-to-rec -filter-trait-methods -sequential \
+"${AENEAS:?}" -backend lean -max-recdepth 512 -split-files -strict-joins -loops-to-rec -filter-trait-methods -sequential \
   -subdir Kernel -namespace Kernel -lean-factor-mutual Kernel.Monotonicity "${seals[@]}" \
   -dest "$dest" "$llbc"
