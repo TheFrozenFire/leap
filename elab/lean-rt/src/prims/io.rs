@@ -98,6 +98,10 @@ pub struct Observed {
     /// (`symlinkMetadata`).
     pub stat: std::collections::BTreeSet<std::path::PathBuf>,
     pub lstat: std::collections::BTreeSet<std::path::PathBuf>,
+    /// Whether a `metadata` (`follow = true`) call observed a non-regular file (directory, FIFO, etc.) or an error
+    /// other than `NotFound`, which `UserCache` cannot content-hash.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stat_untracked: bool,
     /// Paths resolved (`IO.FS.realPath`).
     pub real: std::collections::BTreeSet<std::path::PathBuf>,
     /// Environment variables read (`IO.getEnv`).
@@ -707,19 +711,40 @@ fn metadata_of<H: Host>(rt: &mut Rt<H>, path: Ref, follow: bool) -> R<Obj> {
     use std::os::unix::fs::MetadataExt;
     let p = fs_path!(path);
     let st = match if follow { std::fs::metadata(p) } else { std::fs::symlink_metadata(p) } {
-        Ok(st) => st,
+        Ok(st) => {
+            if follow && rt.io.is_observing() {
+                if st.is_file() {
+                    // Record regular-file `metadata`/`pathExists` probes in `read_details` so `UserCache`
+                    // content-hashes them (deduplicating with `Handle.mk` for `readFile`/`include_str`) and
+                    // invalidates on deletion, edit, or replacement by a directory while preserving warm hits.
+                    let raw = std::path::PathBuf::from(path.str());
+                    let abs = absolute(path.str());
+                    let source_relative = rt.io.source_relative_read;
+                    observe(rt, |o| {
+                        o.read_details.insert(ObservedRead { raw, abs, source_relative });
+                    });
+                } else {
+                    observe(rt, |o| { o.stat_untracked = true; });
+                }
+            }
+            st
+        }
         Err(e) => {
-            if follow && e.kind() == std::io::ErrorKind::NotFound {
-                // `IO.FS.readFile` / `readBinFile` calls `metadata` (`follow = true`) before `Handle.mk`, so a
-                // missing file fails here before `handle_mk` ever runs; record it in `read_details` as an observed
-                // absence. `symlinkMetadata` (`follow = false`) is tracked via `o.lstat` instead so a dangling
-                // symlink replacing an absent path is never conflated with `ENOENT`.
-                let raw = std::path::PathBuf::from(path.str());
-                let abs = absolute(path.str());
-                let source_relative = rt.io.source_relative_read;
-                observe(rt, |o| {
-                    o.read_details.insert(ObservedRead { raw, abs, source_relative });
-                });
+            if follow && rt.io.is_observing() {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    // `IO.FS.readFile` / `readBinFile` calls `metadata` (`follow = true`) before `Handle.mk`, so a
+                    // missing file fails here before `handle_mk` ever runs; record it in `read_details` as an observed
+                    // absence. `symlinkMetadata` (`follow = false`) is tracked via `o.lstat` instead so a dangling
+                    // symlink replacing an absent path is never conflated with `ENOENT`.
+                    let raw = std::path::PathBuf::from(path.str());
+                    let abs = absolute(path.str());
+                    let source_relative = rt.io.source_relative_read;
+                    observe(rt, |o| {
+                        o.read_details.insert(ObservedRead { raw, abs, source_relative });
+                    });
+                } else {
+                    observe(rt, |o| { o.stat_untracked = true; });
+                }
             }
             let e = os_code(&e);
             return fail(uv_error(-e, e, Some(path)));

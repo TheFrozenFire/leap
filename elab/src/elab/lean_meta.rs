@@ -3581,14 +3581,15 @@ pub fn record_file_reads<C: Core>(e: &mut Elab<C>) {
     }
 }
 
-/// The files Lean code opened for reading since [`record_file_reads`], preserving raw vs cwd-anchored lexical
-/// paths and builtin static-relative `include_str` provenance, which ends the recording. Returns `None` (declining
-/// cache publication) if the meta runtime or observation state is unavailable, or if elaboration observed
-/// `symlinkMetadata` (`lstat`), which distinguishes dangling symlinks from absent paths and is not tracked by `UserCache`.
+/// The files Lean code opened or probed via `metadata` since [`record_file_reads`], preserving raw vs cwd-anchored
+/// lexical paths and builtin static-relative `include_str` provenance, which ends the recording. Returns `None`
+/// (declining cache publication) if the meta runtime or observation state is unavailable, or if elaboration observed
+/// `symlinkMetadata` (`lstat`), `readDir` (`listed`), or a `metadata` (`stat`) call on a non-regular file (such as a
+/// directory) or non-`NotFound` error that `UserCache` cannot content-hash.
 pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Option<Vec<lean_rt::prims::io::ObservedRead>> {
     let mut meta = Meta::enter(e)?;
     let observed = meta.rt.io.take_observed()?;
-    if !observed.lstat.is_empty() {
+    if !observed.lstat.is_empty() || !observed.listed.is_empty() || observed.stat_untracked {
         return None;
     }
     Some(observed.read_details.into_iter().collect())
