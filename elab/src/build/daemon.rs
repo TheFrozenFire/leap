@@ -58,6 +58,11 @@ pub(crate) struct DaemonSpec {
     pub(crate) toolchain: Option<String>,
     pub(crate) native_mode: Option<String>,
     pub(crate) src_search_path: Option<String>,
+    pub(crate) build_cache: Option<String>,
+    pub(crate) elab_sync: Option<String>,
+    /// Invoking process's cgroup membership (`/proc/self/cgroup`), so callers running under distinct
+    /// systemd scopes or memory limits never share a resident daemon from another cgroup.
+    pub(crate) cgroup: Option<String>,
     pub(crate) natives: BTreeMap<String, PathBuf>,
     pub(crate) native_keys: BTreeMap<String, String>,
     pub(crate) precompiled: Vec<String>,
@@ -73,7 +78,7 @@ impl DaemonSpec {
 }
 
 /// One `leap build` invocation submitted to `BuildDaemon`.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct BuildRequest {
     pub(crate) plan_path: PathBuf,
     pub(crate) out_dir: PathBuf,
@@ -81,7 +86,37 @@ pub(crate) struct BuildRequest {
     pub(crate) cwd: PathBuf,
     pub(crate) targets: Vec<String>,
     pub(crate) jobs: Option<usize>,
-    pub(crate) env: Vec<(String, Option<String>)>,
+    /// Full caller environment as raw OS byte pairs (sent only over the in-memory Unix socket;
+    /// never persisted to disk or logged).
+    pub(crate) env: Vec<(Vec<u8>, Vec<u8>)>,
+}
+
+impl std::fmt::Debug for BuildRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BuildRequest")
+            .field("plan_path", &self.plan_path)
+            .field("out_dir", &self.out_dir)
+            .field("log_path", &self.log_path)
+            .field("cwd", &self.cwd)
+            .field("targets", &self.targets)
+            .field("jobs", &self.jobs)
+            .field("env", &format_args!("<{} vars>", self.env.len()))
+            .finish()
+    }
+}
+
+/// Capture the caller's full OS environment as raw byte pairs, stripping build-lane coordination
+/// variables (`recovery::LANE_VARIABLES`) just as a direct `leap-elab build` subprocess does.
+pub(crate) fn capture_caller_env() -> Vec<(Vec<u8>, Vec<u8>)> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut out = Vec::new();
+    for (k, v) in std::env::vars_os() {
+        if recovery::LANE_VARIABLES.iter().any(|&lane| k == std::ffi::OsStr::new(lane)) {
+            continue;
+        }
+        out.push((k.as_bytes().to_vec(), v.as_bytes().to_vec()));
+    }
+    out
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -144,10 +179,30 @@ fn read_frame<T: serde::de::DeserializeOwned>(r: &mut impl Read) -> std::io::Res
 }
 
 /// Ensure the `BuildDaemon` matching `spec` is running, then submit `req` to it.
+/// If the daemon exits right at the idle boundary between `probe` and `connect_addr`, retry
+/// connecting once (before any `CMD_BUILD` byte is sent, so a started build is never replayed).
 pub(crate) fn submit(spec: DaemonSpec, req: &BuildRequest) -> Result<Submission, String> {
-    let sock_name = ensure_daemon(&spec)?;
-    let mut stream = UnixStream::connect_addr(&address(&sock_name))
-        .map_err(|e| format!("connect to build daemon: {e}"))?;
+    let mut stream = None;
+    for attempt in 0..2 {
+        let sock_name = ensure_daemon(&spec)?;
+        match UnixStream::connect_addr(&address(&sock_name)) {
+            Ok(s) => {
+                stream = Some(s);
+                break;
+            }
+            Err(e)
+                if attempt == 0
+                    && matches!(
+                        e.kind(),
+                        std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+                    ) =>
+            {
+                continue;
+            }
+            Err(e) => return Err(format!("connect to build daemon: {e}")),
+        }
+    }
+    let mut stream = stream.expect("connected daemon stream");
     stream.write_all(&[CMD_BUILD]).map_err(|e| format!("send build command: {e}"))?;
     write_frame(&mut stream, req).map_err(|e| format!("send build request: {e}"))?;
     Ok(Submission { stream })
@@ -169,14 +224,25 @@ fn ensure_daemon(spec: &DaemonSpec) -> Result<String, String> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     leap_sys::process::detached_cmd(&mut cmd);
-    if let Some(tc) = &spec.toolchain {
-        cmd.env("LEAP_TOOLCHAIN", tc).env_remove("LEAP_LEAN_PATH");
+    match &spec.toolchain {
+        Some(tc) => { cmd.env("LEAP_TOOLCHAIN", tc).env_remove("LEAP_LEAN_PATH"); }
+        None => { cmd.env_remove("LEAP_TOOLCHAIN"); }
     }
-    if let Some(native) = &spec.native_mode {
-        cmd.env("LEAP_NATIVE", native);
+    match &spec.native_mode {
+        Some(native) => { cmd.env("LEAP_NATIVE", native); }
+        None => { cmd.env_remove("LEAP_NATIVE"); }
     }
-    if let Some(src) = &spec.src_search_path {
-        cmd.env("LEAN_SRC_PATH", src);
+    match &spec.src_search_path {
+        Some(src) => { cmd.env("LEAN_SRC_PATH", src); }
+        None => { cmd.env_remove("LEAN_SRC_PATH"); }
+    }
+    match &spec.build_cache {
+        Some(bc) => { cmd.env("LEAP_BUILD_CACHE", bc); }
+        None => { cmd.env_remove("LEAP_BUILD_CACHE"); }
+    }
+    match &spec.elab_sync {
+        Some(es) => { cmd.env("LEAP_ELAB_SYNC", es); }
+        None => { cmd.env_remove("LEAP_ELAB_SYNC"); }
     }
     let mut child = cmd.spawn().map_err(|e| format!("start build daemon: {e}"))?;
     {
@@ -467,14 +533,15 @@ enum HolderCmd {
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 enum HolderReply {
-    Ready,
-    Extended(bool),
+    Ready(Vec<(usize, Hash)>),
+    Extended(Option<Vec<(usize, Hash)>>),
     Done(BuildResponse),
 }
 
 struct PrefixHolderHandle {
     pid: libc::pid_t,
     pidfd: std::os::fd::OwnedFd,
+    exited: std::cell::Cell<bool>,
     sock: UnixStream,
     cancel_tx: std::io::PipeWriter,
     layout_key: Hash,
@@ -486,11 +553,20 @@ struct PrefixHolderHandle {
 
 impl PrefixHolderHandle {
     fn is_alive(&self) -> bool {
-        !recovery::exited(&self.pidfd)
+        if self.exited.get() {
+            return false;
+        }
+        if recovery::exited(&self.pidfd) {
+            self.exited.set(true);
+            return false;
+        }
+        true
     }
 
     fn kill_and_reap(self) {
-        leap_sys::process::kill_and_reap(self.pid);
+        if !self.exited.get() && !recovery::exited(&self.pidfd) {
+            leap_sys::process::kill_and_reap(self.pid);
+        }
     }
 }
 
@@ -657,6 +733,9 @@ pub fn serve() -> i32 {
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                 let mut cmd = [0u8; 1];
                 if stream.read_exact(&mut cmd).is_err() || cmd[0] != CMD_BUILD {
+                    if cmd[0] == CMD_PROBE {
+                        idle_since = Instant::now();
+                    }
                     continue;
                 }
                 let _ = stream.set_read_timeout(None);
@@ -766,11 +845,16 @@ fn handle_request(
                 .cloned()
                 .collect();
             if !delta.is_empty() {
-                let ok = write_frame(&mut h.sock, &HolderCmd::Extend(delta.clone())).is_ok()
-                    && matches!(read_frame::<HolderReply>(&mut h.sock), Ok(HolderReply::Extended(true)));
-                if ok {
-                    for m in delta {
-                        h.installed.push((m.index, m.artifact));
+                let reply = write_frame(&mut h.sock, &HolderCmd::Extend(delta.clone()))
+                    .ok()
+                    .and_then(|()| read_frame::<HolderReply>(&mut h.sock).ok());
+                if let Some(HolderReply::Extended(Some(added))) = reply {
+                    let added_set: FxHashSet<usize> = added.iter().map(|&(k, _)| k).collect();
+                    h.installed.extend(added);
+                    for m in &delta {
+                        if !added_set.contains(&m.index) {
+                            h.ever_uncached.insert(m.index);
+                        }
                     }
                 } else {
                     if let Some(old) = holder_slot.take() {
@@ -788,16 +872,15 @@ fn handle_request(
         for &k in &analysis.uncached_modules {
             h.ever_uncached.insert(k);
         }
+        let installed_set: FxHashSet<usize> = h.installed.iter().map(|&(k, _)| k).collect();
+        let skipped_prefix = analysis.needed_prefix.iter().filter(|m| !installed_set.contains(&m.index)).count();
         let cmd = HolderCmd::Run {
             req: req.clone(),
-            uncached_count: analysis.uncached_modules.len(),
+            uncached_count: analysis.uncached_modules.len() + skipped_prefix,
         };
         if let Err(e) = write_frame(&mut h.sock, &cmd) {
             if let Some(old) = holder_slot.take() {
                 old.kill_and_reap();
-            }
-            if attempt == 0 {
-                continue;
             }
             return BuildResponse::Error(format!("send build to prefix holder: {e}"));
         }
@@ -828,9 +911,19 @@ fn handle_request(
                         if let Some(old) = holder_slot.take() {
                             old.kill_and_reap();
                         }
+                        if req.out_dir.exists() {
+                            let _ = std::fs::remove_dir_all(&req.out_dir);
+                        }
                         break;
                     }
-                    Ok(HolderReply::Done(resp)) => return resp,
+                    Ok(HolderReply::Done(resp)) => {
+                        if cancel_sent
+                            && let Some(old) = holder_slot.take()
+                        {
+                            old.kill_and_reap();
+                        }
+                        return resp;
+                    }
                     Ok(_) => return BuildResponse::Error("unexpected prefix holder reply".into()),
                     Err(e) => {
                         if let Some(old) = holder_slot.take() {
@@ -868,34 +961,48 @@ fn spawn_prefix_holder(
         Forked::Parent(pid, pidfd) => {
             drop(child_sock);
             drop(cancel_rx);
-            let installed: Vec<(usize, Hash)> = initial_cached.iter().map(|m| (m.index, m.artifact)).collect();
+            let requested_indices: Vec<usize> = initial_cached.iter().map(|m| m.index).collect();
             let init = HolderInit {
                 plan_path: req.plan_path.clone(),
                 cwd: req.cwd.clone(),
                 initial_cached,
             };
             if let Err(e) = write_frame(&mut parent_sock, &init) {
-                leap_sys::process::kill_and_reap(pid);
+                if !recovery::exited(&pidfd) {
+                    leap_sys::process::kill_and_reap(pid);
+                }
                 return Err(format!("send init to prefix holder: {e}"));
             }
             match read_frame::<HolderReply>(&mut parent_sock) {
-                Ok(HolderReply::Ready) => Ok(PrefixHolderHandle {
-                    pid,
-                    pidfd,
-                    sock: parent_sock,
-                    cancel_tx,
-                    layout_key,
-                    cwd: req.cwd.clone(),
-                    leap_only,
-                    installed,
-                    ever_uncached: FxHashSet::default(),
-                }),
+                Ok(HolderReply::Ready(installed)) => {
+                    let installed_set: FxHashSet<usize> = installed.iter().map(|&(k, _)| k).collect();
+                    let ever_uncached: FxHashSet<usize> = requested_indices
+                        .into_iter()
+                        .filter(|k| !installed_set.contains(k))
+                        .collect();
+                    Ok(PrefixHolderHandle {
+                        pid,
+                        pidfd,
+                        exited: std::cell::Cell::new(false),
+                        sock: parent_sock,
+                        cancel_tx,
+                        layout_key,
+                        cwd: req.cwd.clone(),
+                        leap_only,
+                        installed,
+                        ever_uncached,
+                    })
+                }
                 Ok(_) => {
-                    leap_sys::process::kill_and_reap(pid);
+                    if !recovery::exited(&pidfd) {
+                        leap_sys::process::kill_and_reap(pid);
+                    }
                     Err("unexpected init reply from prefix holder".into())
                 }
                 Err(e) => {
-                    leap_sys::process::kill_and_reap(pid);
+                    if !recovery::exited(&pidfd) {
+                        leap_sys::process::kill_and_reap(pid);
+                    }
                     Err(format!("prefix holder failed to initialize: {e}"))
                 }
             }
@@ -972,11 +1079,11 @@ fn run_prefix_holder_child(
 
     let mut held = Held::new(layout.names.len());
     let cache = UserCache::open();
-    if !restore_batch(&mut base.cx, &layout, &mut held, cache.store(), &init.initial_cached) {
+    let Some(installed) = restore_batch(&mut base.cx, &layout, &mut held, cache.store(), &init.initial_cached) else {
         leap_sys::process::exit_now(1);
-    }
+    };
     release_prefix_holder_memory(&mut base.cx);
-    if write_frame(&mut sock, &HolderReply::Ready).is_err() {
+    if write_frame(&mut sock, &HolderReply::Ready(installed)).is_err() {
         leap_sys::process::exit_now(0);
     }
 
@@ -987,11 +1094,12 @@ fn run_prefix_holder_child(
         };
         match cmd {
             HolderCmd::Extend(delta) => {
-                let ok = restore_batch(&mut base.cx, &layout, &mut held, cache.store(), &delta);
+                let added = restore_batch(&mut base.cx, &layout, &mut held, cache.store(), &delta);
+                let ok = added.is_some();
                 if ok {
                     release_prefix_holder_memory(&mut base.cx);
                 }
-                if write_frame(&mut sock, &HolderReply::Extended(ok)).is_err() || !ok {
+                if write_frame(&mut sock, &HolderReply::Extended(added)).is_err() || !ok {
                     leap_sys::process::exit_now(if ok { 0 } else { 1 });
                 }
             }
@@ -1030,8 +1138,15 @@ fn run_prefix_holder_child(
                     }
                     Forked::Parent(runner_pid, runner_pidfd) => {
                         let resp = wait_build_runner(runner_pid, &runner_pidfd, &mut cancel_rx);
-                        if write_frame(&mut sock, &HolderReply::Done(resp)).is_err() {
-                            leap_sys::process::exit_now(0);
+                        let trust_ok = if uncached_count <= FORK_PROXY_UNCACHED_LIMIT
+                            && let Some(kernel) = &mut base.cx.e.m.kernel
+                        {
+                            kernel.reset_build_trust().is_ok()
+                        } else {
+                            true
+                        };
+                        if write_frame(&mut sock, &HolderReply::Done(resp)).is_err() || !trust_ok {
+                            leap_sys::process::exit_now(if trust_ok { 0 } else { 1 });
                         }
                     }
                 }
@@ -1048,18 +1163,30 @@ fn release_prefix_holder_memory(cx: &mut Cx) {
     crate::elab::return_freed_memory();
 }
 
+/// Restore as many valid prefix modules from `batch` as possible into `PrefixHolder`.
+/// Any entry rejected by visibility/stand-in validation (and its downstream dependents in `batch`) is
+/// treated as a cache miss so `BuildRunner` rebuilds it from source with all normal checks.
+/// Returns `None` only if freezing the kernel worker itself fails.
 fn restore_batch(
     cx: &mut Cx,
     layout: &Layout,
     held: &mut Held,
     cache_store: &Path,
     batch: &[CachedModuleSpec],
-) -> bool {
+) -> Option<Vec<(usize, Hash)>> {
+    let mut installed = Vec::with_capacity(batch.len());
     if !batch.is_empty() {
         let mut verify_buf = vec![0u8; crate::artifact::VERIFY_BUF];
         for m in batch {
-            if !checkpoint::restore_for_prefix_holder(
+            if layout.imports[m.index]
+                .iter()
+                .any(|&(j, _)| j >= layout.deps && !held.present[j])
+            {
+                continue;
+            }
+            if checkpoint::restore_for_prefix_holder(
                 cx,
+                layout,
                 cache_store,
                 m.index,
                 &layout.names[m.index],
@@ -1069,7 +1196,7 @@ fn restore_batch(
                 held,
                 &mut verify_buf,
             ) {
-                return false;
+                installed.push((m.index, m.artifact));
             }
         }
         cx.e.reset();
@@ -1079,11 +1206,39 @@ fn restore_batch(
     if let Some(kernel) = &mut cx.e.m.kernel
         && kernel.publish_frozen().is_err()
     {
-        return false;
+        return None;
     }
     lean_rt::obj::release_unused_small_objects();
     crate::elab::return_freed_memory();
-    true
+    Some(installed)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WaitEvent {
+    Exited,
+    Cancelled,
+}
+
+fn wait_runner_fds(exit_fd: i32, cancel_rx: &mut std::io::PipeReader) -> Result<WaitEvent, String> {
+    loop {
+        let mut fds = [
+            libc::pollfd { fd: exit_fd, events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: cancel_rx.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+        ];
+        match leap_sys::process::poll_fds(&mut fds, -1) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("poll build runner: {e}")),
+        }
+        if fds[0].revents != 0 {
+            return Ok(WaitEvent::Exited);
+        }
+        if fds[1].revents != 0 {
+            let mut buf = [0u8; 16];
+            let _ = cancel_rx.read(&mut buf);
+            return Ok(WaitEvent::Cancelled);
+        }
+    }
 }
 
 fn wait_build_runner(
@@ -1091,36 +1246,78 @@ fn wait_build_runner(
     runner_pidfd: &std::os::fd::OwnedFd,
     cancel_rx: &mut std::io::PipeReader,
 ) -> BuildResponse {
-    loop {
-        let mut fds = [
-            libc::pollfd { fd: runner_pidfd.as_raw_fd(), events: libc::POLLIN, revents: 0 },
-            libc::pollfd { fd: cancel_rx.as_raw_fd(), events: libc::POLLIN, revents: 0 },
-        ];
-        match leap_sys::process::poll_fds(&mut fds, -1) {
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => {
-                let _ = leap_sys::process::kill(runner_pid, true);
-                let _ = leap_sys::process::wait(runner_pid);
-                return BuildResponse::Error(format!("poll build runner: {e}"));
-            }
-        }
-        if fds[1].revents != 0 {
-            let mut buf = [0u8; 16];
-            let _ = cancel_rx.read(&mut buf);
-            let _ = leap_sys::process::kill(runner_pid, true);
-            let _ = leap_sys::process::wait(runner_pid);
-            return BuildResponse::Exit(130);
-        }
-        if fds[0].revents != 0 {
+    match wait_runner_fds(runner_pidfd.as_raw_fd(), cancel_rx) {
+        Ok(WaitEvent::Exited) => {
             let raw = leap_sys::process::wait(runner_pid).unwrap_or(1 << 8);
             let status = leap_sys::process::wait_status(raw);
             let code = status.code().unwrap_or_else(|| {
                 use std::os::unix::process::ExitStatusExt;
                 128 + status.signal().unwrap_or(1)
             });
-            return BuildResponse::Exit(code);
+            BuildResponse::Exit(code)
         }
+        Ok(WaitEvent::Cancelled) => {
+            // Kill both the child's process group and its direct PID in case cancellation arrived
+            // before `BuildRunner` called `set_new_process_group`.
+            let _ = leap_sys::process::kill(runner_pid, true);
+            let _ = leap_sys::process::kill(runner_pid, false);
+            let _ = leap_sys::process::wait(runner_pid);
+            BuildResponse::Exit(130)
+        }
+        Err(msg) => {
+            let _ = leap_sys::process::kill(runner_pid, true);
+            let _ = leap_sys::process::kill(runner_pid, false);
+            let _ = leap_sys::process::wait(runner_pid);
+            BuildResponse::Error(msg)
+        }
+    }
+}
+
+fn compute_env_updates(
+    existing: &[(std::ffi::OsString, std::ffi::OsString)],
+    caller_env: &[(Vec<u8>, Vec<u8>)],
+    jobs: Option<usize>,
+) -> (Vec<std::ffi::OsString>, Vec<(std::ffi::OsString, std::ffi::OsString)>) {
+    use std::ffi::{OsStr, OsString};
+    use std::os::unix::ffi::OsStringExt;
+
+    let mut desired: FxHashMap<OsString, OsString> = FxHashMap::default();
+    for (k, v) in caller_env {
+        let key = OsString::from_vec(k.clone());
+        if recovery::LANE_VARIABLES.iter().any(|&lane| key == OsStr::new(lane)) {
+            continue;
+        }
+        desired.insert(key, OsString::from_vec(v.clone()));
+    }
+    if let Some(j) = jobs {
+        desired.insert(OsString::from("LEAP_BUILD_LANES"), OsString::from(j.to_string()));
+    }
+
+    let mut current: FxHashMap<&OsStr, &OsStr> = FxHashMap::default();
+    let mut to_remove = Vec::new();
+    for (k, v) in existing {
+        current.insert(k.as_os_str(), v.as_os_str());
+        if !desired.contains_key(k) {
+            to_remove.push(k.clone());
+        }
+    }
+    let mut to_set = Vec::new();
+    for (k, v) in desired {
+        if current.get(k.as_os_str()).copied() != Some(v.as_os_str()) {
+            to_set.push((k, v));
+        }
+    }
+    (to_remove, to_set)
+}
+
+fn apply_caller_env(caller_env: &[(Vec<u8>, Vec<u8>)], jobs: Option<usize>) {
+    let existing: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
+    let (to_remove, to_set) = compute_env_updates(&existing, caller_env, jobs);
+    for key in to_remove {
+        leap_sys::process::remove_env_var(&key);
+    }
+    for (key, val) in to_set {
+        leap_sys::process::set_env_var(&key, &val);
     }
 }
 
@@ -1147,18 +1344,7 @@ fn run_build_runner_child(
         let _ = std::fs::write(&req.log_path, format!("chdir {}: {e}\n", req.cwd.display()));
         leap_sys::process::exit_now(1);
     }
-    for v in recovery::LANE_VARIABLES {
-        leap_sys::process::remove_env_var(v);
-    }
-    for (k, v) in &req.env {
-        match v {
-            Some(val) => leap_sys::process::set_env_var(k, val),
-            None => leap_sys::process::remove_env_var(k),
-        }
-    }
-    if let Some(j) = req.jobs {
-        leap_sys::process::set_env_var("LEAP_BUILD_LANES", j.to_string());
-    }
+    apply_caller_env(&req.env, req.jobs);
 
     if let Err(e) = std::fs::create_dir_all(&req.out_dir) {
         let _ = std::fs::write(&req.log_path, format!("create {}: {e}\n", req.out_dir.display()));
@@ -1250,4 +1436,128 @@ fn run_build_runner_child(
     }
     let _ = (std::io::stdout().flush(), std::io::stderr().flush());
     leap_sys::process::exit_now(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BuildRequest, DaemonSpec, WaitEvent, compute_env_updates, wait_runner_fds};
+    use std::collections::BTreeMap;
+    use std::ffi::OsString;
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStringExt;
+    use std::path::PathBuf;
+
+    #[test]
+    fn compute_env_updates_preserves_non_unicode_and_removals() {
+        let lane_var = super::recovery::LANE_VARIABLES[0];
+        let existing = vec![
+            (OsString::from("UNCHANGED"), OsString::from("same")),
+            (OsString::from("LEAP_TEST_COLOR"), OsString::from("red")),
+            (OsString::from("STALE_PREV_CALLER"), OsString::from("secret")),
+            (OsString::from(lane_var), OsString::from("1")),
+            (OsString::from_vec(b"OLD_NON_UTF8_\xff".to_vec()), OsString::from_vec(b"old_\xfe".to_vec())),
+        ];
+        let caller_env = vec![
+            (b"UNCHANGED".to_vec(), b"same".to_vec()),
+            (b"LEAP_TEST_COLOR".to_vec(), b"blue".to_vec()),
+            (lane_var.as_bytes().to_vec(), b"99".to_vec()),
+            (b"NEW_NON_UTF8_\xff".to_vec(), b"val_\xfe\xff".to_vec()),
+        ];
+
+        let (mut to_remove, mut to_set) = compute_env_updates(&existing, &caller_env, Some(3));
+        to_remove.sort();
+        to_set.sort();
+
+        assert_eq!(
+            to_remove,
+            vec![
+                OsString::from(lane_var),
+                OsString::from_vec(b"OLD_NON_UTF8_\xff".to_vec()),
+                OsString::from("STALE_PREV_CALLER"),
+            ],
+        );
+        assert_eq!(
+            to_set,
+            vec![
+                (OsString::from("LEAP_BUILD_LANES"), OsString::from("3")),
+                (OsString::from("LEAP_TEST_COLOR"), OsString::from("blue")),
+                (OsString::from_vec(b"NEW_NON_UTF8_\xff".to_vec()), OsString::from_vec(b"val_\xfe\xff".to_vec())),
+            ],
+        );
+
+        // Unsetting LEAP_TEST_COLOR removes it cleanly when jobs is None.
+        let existing_blue = vec![
+            (OsString::from("LEAP_TEST_COLOR"), OsString::from("blue")),
+            (OsString::from("LEAP_BUILD_LANES"), OsString::from("3")),
+        ];
+        let (mut rem2, set2) = compute_env_updates(&existing_blue, &[], None);
+        rem2.sort();
+        assert_eq!(
+            rem2,
+            vec![OsString::from("LEAP_BUILD_LANES"), OsString::from("LEAP_TEST_COLOR")],
+        );
+        assert!(set2.is_empty());
+
+        // `BuildRequest`'s `Debug` redacts caller env contents.
+        let req = BuildRequest {
+            plan_path: PathBuf::from("plan.json"),
+            out_dir: PathBuf::from("out"),
+            log_path: PathBuf::from("out.log"),
+            cwd: PathBuf::from("."),
+            targets: vec!["M".into()],
+            jobs: None,
+            env: vec![(b"SECRET_TOKEN".to_vec(), b"super-secret-value".to_vec())],
+        };
+        let dbg = format!("{req:?}");
+        assert!(!dbg.contains("super-secret-value"), "Debug must redact env values: {dbg}");
+        assert!(!dbg.contains("SECRET_TOKEN"), "Debug must redact env keys: {dbg}");
+        assert!(dbg.contains("<1 vars>"), "Debug should show var count: {dbg}");
+    }
+
+    #[test]
+    fn cancel_at_completion_pipe_and_daemon_spec_isolation() {
+        // 1. DaemonSpec socket identity separates LEAP_BUILD_CACHE and LEAP_ELAB_SYNC.
+        let base_spec = DaemonSpec {
+            build_id: "id".into(),
+            exe: PathBuf::from("/bin/leap"),
+            cache_dir: PathBuf::from("/tmp/cache"),
+            base_dir: PathBuf::from("/tmp/base"),
+            base_key: [1; 32],
+            toolchain: None,
+            native_mode: None,
+            src_search_path: None,
+            build_cache: None,
+            elab_sync: None,
+            cgroup: Some("0::/user.slice/a.scope".into()),
+            natives: BTreeMap::new(),
+            native_keys: BTreeMap::new(),
+            precompiled: Vec::new(),
+        };
+        let with_bc = DaemonSpec { build_cache: Some("/tmp/bc-a".into()), ..base_spec.clone() };
+        let with_sync = DaemonSpec { elab_sync: Some("1".into()), ..base_spec.clone() };
+        let with_cg = DaemonSpec { cgroup: Some("0::/user.slice/b.scope".into()), ..base_spec.clone() };
+        assert_ne!(base_spec.socket_name(), with_bc.socket_name());
+        assert_ne!(base_spec.socket_name(), with_sync.socket_name());
+        assert_ne!(base_spec.socket_name(), with_cg.socket_name());
+        assert_ne!(with_bc.socket_name(), with_sync.socket_name());
+
+        // 2. Cancel-at-completion: exit_fd becomes ready AND a cancel byte is queued on the holder pipe.
+        //    `wait_runner_fds` reports `Exited` (preferring runner completion), leaving the cancel byte
+        //    queued on that pipe; retiring the cancelled holder gives the next request a fresh pipe that
+        //    succeeds cleanly instead of immediately seeing `Cancelled` (exit 130).
+        let (exit_rx1, exit_tx1) = std::io::pipe().unwrap();
+        let (mut cancel_rx1, mut cancel_tx1) = std::io::pipe().unwrap();
+        drop(exit_tx1);
+        cancel_tx1.write_all(b"C").unwrap();
+        assert_eq!(wait_runner_fds(exit_rx1.as_raw_fd(), &mut cancel_rx1).unwrap(), WaitEvent::Exited);
+        // Reusing the unretired pipe on a still-running next build would immediately observe the stale cancel byte.
+        let (exit_rx_reused, _exit_tx_reused) = std::io::pipe().unwrap();
+        assert_eq!(wait_runner_fds(exit_rx_reused.as_raw_fd(), &mut cancel_rx1).unwrap(), WaitEvent::Cancelled);
+        // After retiring the cancelled holder, the fresh holder's pipe lets the next build finish cleanly.
+        let (exit_rx2, exit_tx2) = std::io::pipe().unwrap();
+        let (mut cancel_rx2, _cancel_tx2) = std::io::pipe().unwrap();
+        drop(exit_tx2);
+        assert_eq!(wait_runner_fds(exit_rx2.as_raw_fd(), &mut cancel_rx2).unwrap(), WaitEvent::Exited);
+    }
 }

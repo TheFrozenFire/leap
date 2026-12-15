@@ -222,10 +222,20 @@ fn prefetch_artifact(store: &Path, module: &str, hash: &crate::artifact::Hash, v
     PrefetchedArtifact { artifact, manifest, output, records }
 }
 
+/// Mark `held` for prefix-holder module `k`, preserving direct `stand_in` and transitive `on_stand_ins`
+/// from `layout.imports[k]` just as [`Stripe::finish_install`] does.
+pub(super) fn mark_prefix_holder_held(layout: &Layout, k: usize, is_stand_in: bool, held: &mut Held) {
+    held.present[k] = true;
+    held.stand_in[k] = is_stand_in;
+    held.on_stand_ins[k] = is_stand_in
+        || layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]);
+}
+
 /// Restore cached module `k` into a persistent `PrefixHolder`, verifying the artifact and compiling its parser entries.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn restore_for_prefix_holder(
     cx: &mut Cx,
+    layout: &Layout,
     cache_store: &Path,
     k: usize,
     module: &str,
@@ -239,8 +249,7 @@ pub(super) fn restore_for_prefix_holder(
         return false;
     }
     cx.artifacts.set_public(k, public_hash);
-    held.present[k] = true;
-    held.on_stand_ins[k] = is_stand_in;
+    mark_prefix_holder_held(layout, k, is_stand_in, held);
     let boot = cx.parser_boot.as_deref().map(|(ex, env)| (ex, env));
     let mut src = crate::parse::parsers::Src::new(&mut cx.e, boot);
     cx.ps.compile_module(&mut src, &cx.export, module);
@@ -354,7 +363,7 @@ fn install_prefetched_artifact(
         }
     }
     let already_in_dep_kernel = is_zygote && meta.kernel_preinstalled.remove(&(k as u32));
-    let already_in_ws_kernel = is_zygote && meta.ws_kernel_preinstalled.remove(&(k as u32));
+    let already_in_ws_kernel = meta.ws_kernel_preinstalled.remove(&(k as u32));
     let prev_partial_axioms = cx.artifacts.partial_axioms().len();
     if !already_in_dep_kernel {
         cx.artifacts.record_partial_axioms_json(k, &mut meta.st.names, &output.partial_axioms);
@@ -1211,9 +1220,9 @@ impl<'a> Zygote<'a> {
                     {
                         let module = self.module_keys[k].as_ref().expect("a selected module's module key");
                         let c = self.cache.as_ref().expect("the user's cache");
-                        c.cache.update_repacked(
-                            module, &ckey, &new_hash, &entry.public_hash, &cur_kdeps,
-                            &self.layout.files[k], &self.stripe.artifacts(), entry.path_dependent,
+                        let _ = c.cache.update_repacked(
+                            module, &ckey, &entry, &new_hash, &entry.public_hash, &cur_kdeps,
+                            &self.layout.files[k], &self.stripe.artifacts(),
                         );
                         artifact_hash = new_hash;
                         cutoff_repacked = true;
@@ -3874,5 +3883,37 @@ mod stand_in_validation_tests {
         assert_eq!(meta.modules.as_ref().unwrap().current, current_before);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prefix_holder_held_propagates_stand_in_and_transitive_on_stand_ins() {
+        let layout = Layout {
+            names: vec!["A".into(), "B".into(), "C".into(), "D".into()],
+            imports: vec![
+                vec![],
+                vec![(0, "p".into())],
+                vec![(1, "p".into())],
+                vec![],
+            ],
+            stock: vec![usize::MAX; 4],
+            files: vec![PathBuf::new(); 4],
+            module: vec![false; 4],
+            deps: 0,
+            dep_end: 0,
+            unbuildable: Default::default(),
+            sourceless: vec![false; 4],
+            oleans: vec![None; 4],
+        };
+        let mut held = Held::new(4);
+        // Cached stock stand-in A -> cached source-built B -> edited C (and independent source D).
+        mark_prefix_holder_held(&layout, 0, true, &mut held);
+        mark_prefix_holder_held(&layout, 1, false, &mut held);
+        mark_prefix_holder_held(&layout, 3, false, &mut held);
+
+        assert!(held.present[0] && held.stand_in[0] && held.on_stand_ins[0]);
+        assert!(held.present[1] && !held.stand_in[1] && held.on_stand_ins[1]);
+        assert!(held.present[3] && !held.stand_in[3] && !held.on_stand_ins[3]);
+        // Downstream C importing B sees transitive `on_stand_ins` and sees A as `stand_in` while B is leap-built.
+        assert!(layout.imports[2].iter().any(|&(j, _)| held.on_stand_ins[j]));
     }
 }

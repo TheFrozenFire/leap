@@ -58,12 +58,14 @@ fn compute_public_interface_hash(
         axiom_names.insert(canonical_json(n));
     }
 
-    let mut h = blake3::Hasher::new_derive_key("leap public interface v1");
+    let mut h = blake3::Hasher::new_derive_key("leap public interface v2");
     hash_str(&mut h, &artifact.header.module);
     h.update(&artifact.header.base);
     h.update(&[artifact.header.origin as u8]);
 
     // Public and meta direct imports affect what an importer transitively observes or executes.
+    // A `meta` import (including `public meta import`) brings transitive comptime IR through private
+    // edges, so it must commit to the imported module's full artifact hash.
     let visible_imports: Vec<_> = artifact
         .header
         .direct
@@ -74,7 +76,7 @@ fn compute_public_interface_hash(
     for d in visible_imports {
         hash_str(&mut h, &d.module);
         h.update(&[u8::from(d.public) | (u8::from(d.all) << 1) | (u8::from(d.meta) << 2)]);
-        let require_full = d.all || !d.public;
+        let require_full = d.all || d.meta || !d.public;
         let dep = import_hash(&d.module, require_full)?;
         h.update(&dep);
     }
@@ -486,6 +488,51 @@ mod tests {
         assert_eq!(repacked.manifest().unwrap().len(), 1);
         assert_eq!(repacked.manifest().unwrap()[0].hash, [42; 32]);
         assert_eq!(repacked.section(Section::Kernel).unwrap(), b"kernel-stub");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn public_interface_hash_requires_full_hash_for_meta_and_all_imports() {
+        let dir = std::env::temp_dir().join(format!("leap-interface-meta-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let base = make_module_artifact(&dir, "R", true, 1, 10, false, 0, "p", "e");
+        let new_header = Header {
+            module: "R".into(),
+            origin: Origin::Built,
+            base: [7; 32],
+            direct: vec![
+                DirectImport { module: "PubOnly".into(), public: true, all: false, meta: false },
+                DirectImport { module: "PubMeta".into(), public: true, all: false, meta: true },
+                DirectImport { module: "PubAll".into(), public: true, all: true, meta: false },
+                DirectImport { module: "PrivMeta".into(), public: false, all: false, meta: true },
+                DirectImport { module: "PrivOnly".into(), public: false, all: false, meta: false },
+            ],
+        };
+        let repacked_hash = repack_artifact(&base, &new_header, &[], None, &dir).unwrap();
+        let art = Artifact::open(&dir, &repacked_hash).unwrap();
+        let seen = std::cell::RefCell::new(Vec::<(String, bool)>::new());
+        let h1 = public_interface_hash(&art, |m, require_full| {
+            seen.borrow_mut().push((m.to_owned(), require_full));
+            Some(if require_full { [1; 32] } else { [2; 32] })
+        });
+        assert_eq!(
+            *seen.borrow(),
+            vec![
+                ("PubOnly".to_owned(), false),
+                ("PubMeta".to_owned(), true),
+                ("PubAll".to_owned(), true),
+                ("PrivMeta".to_owned(), true),
+            ],
+            "public meta, public all, and private meta edges must require full artifact hashes; plain public uses public hash; private non-meta is omitted",
+        );
+        // Changing PubMeta's full artifact hash while keeping its public hash fixed must change R's public interface hash.
+        let h2 = public_interface_hash(&art, |m, require_full| {
+            if m == "PubMeta" && require_full { Some([9; 32]) } else if require_full { Some([1; 32]) } else { Some([2; 32]) }
+        });
+        assert_ne!(h1, h2);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

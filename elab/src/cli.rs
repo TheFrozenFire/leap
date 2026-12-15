@@ -3541,24 +3541,13 @@ impl Workspace {
                     toolchain: std::env::var("LEAP_TOOLCHAIN").ok(),
                     native_mode: std::env::var("LEAP_NATIVE").ok(),
                     src_search_path: std::env::var("LEAN_SRC_PATH").ok(),
+                    build_cache: std::env::var("LEAP_BUILD_CACHE").ok(),
+                    elab_sync: std::env::var("LEAP_ELAB_SYNC").ok(),
+                    cgroup: std::fs::read_to_string("/proc/self/cgroup").ok().map(|s| s.trim().to_owned()),
                     natives: resolved.files.into_iter().collect(),
                     native_keys: resolved.fingerprints.into_iter().collect(),
                     precompiled,
                 };
-                let mut forwarded_env = Vec::new();
-                for var in [
-                    "LEAP_VERBOSE",
-                    "LEAP_BUILD_LANES",
-                    "LEAP_SYNCHRONOUS_PASS",
-                    "LEAP_KERNEL_RESTAGE_BYTES",
-                    "LEAP_NO_REGION_PACK",
-                    "LEAN_SRC_PATH",
-                    "LEAP_TOOLCHAIN",
-                    "LEAP_NATIVE",
-                    "LEAP_BUILD_CACHE",
-                ] {
-                    forwarded_env.push((var.to_owned(), std::env::var(var).ok()));
-                }
                 let req = crate::build::daemon::BuildRequest {
                     plan_path: run_plan_guard.path().to_path_buf(),
                     out_dir: out.to_path_buf(),
@@ -3566,7 +3555,7 @@ impl Workspace {
                     cwd: self.dir.clone(),
                     targets: targets.clone(),
                     jobs: cfg.jobs,
-                    env: forwarded_env,
+                    env: crate::build::daemon::capture_caller_env(),
                 };
                 (spec, req)
             });
@@ -5527,7 +5516,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         };
         let Some(imports) = m.imports.iter().map(|i| {
             let name = i.module.as_str();
-            if is_root_module.get(name).copied() == Some(true) && !i.import_all {
+            if m.module && is_root_module.get(name).copied() == Some(true) && !i.import_all && !i.is_meta {
                 public_hashes.get(name).copied()
             } else {
                 artifact_hashes.get(name).copied()
@@ -5617,7 +5606,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         let Some((mk, norm_src, real_src)) = pre_m else { continue };
         let Some(imports) = m.imports.iter().map(|imp| {
             let name = imp.module.as_str();
-            if is_root_module.get(name).copied() == Some(true) && !imp.import_all {
+            if m.module && is_root_module.get(name).copied() == Some(true) && !imp.import_all && !imp.is_meta {
                 final_public_hashes.get(name).copied()
             } else {
                 final_artifact_hashes.get(name).copied()
@@ -7043,7 +7032,7 @@ fn has_any_cached_artifact(
         let Ok(source) = std::fs::read(&m.file) else { continue };
         let Some(imports) = m.imports.iter().map(|i| {
             let name = i.module.as_str();
-            if is_root_module.get(name).copied() == Some(true) && !i.import_all {
+            if m.module && is_root_module.get(name).copied() == Some(true) && !i.import_all && !i.is_meta {
                 public_hashes.get(name).copied()
             } else {
                 artifact_hashes.get(name).copied()
@@ -8469,6 +8458,7 @@ package dep
                 missing_reads: Vec::new(),
                 stock_files: Vec::new(),
                 path_dependent,
+                index_snapshot: None,
             },
         );
         let m_pure = mk_mod("Dep.Pure", &[]);

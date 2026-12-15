@@ -168,6 +168,7 @@ pub(crate) struct CandidateEntry {
     norm_src: PathBuf,
     path_dependent: bool,
     pub(crate) from_stand_in: bool,
+    index_snapshot: serde_json::Value,
 }
 
 /// What the cache has for a module's key.
@@ -188,6 +189,9 @@ pub(crate) struct Entry {
     pub(crate) stock_files: Vec<PathBuf>,
     /// Whether the module's elaboration observed or embedded its source path (scoped per source path).
     pub(crate) path_dependent: bool,
+    /// The validated index JSON snapshot captured at lookup time, used by [`UserCache::update_repacked`]
+    /// so repacking never mixes an artifact with another checkout's concurrently written `reads`/`messages`.
+    pub(crate) index_snapshot: Option<serde_json::Value>,
 }
 
 impl UserCache {
@@ -254,9 +258,10 @@ impl UserCache {
     }
 
     /// The key of the module of module key `module` with direct imports' effective hashes `imports`
-    /// (`public_hash` for non-`import all` imports of `module` files, full `artifact` hash otherwise).
+    /// (`public_hash` for non-`import all`, non-`meta` imports of root `module` files by `module` consumers,
+    /// full `artifact` hash otherwise).
     pub(crate) fn key(module: &Hash, imports: &[Hash]) -> Hash {
-        let mut h = blake3::Hasher::new_derive_key("leap module cache v4");
+        let mut h = blake3::Hasher::new_derive_key("leap module cache v5");
         h.update(module);
         for import in imports {
             h.update(import);
@@ -396,6 +401,7 @@ impl UserCache {
             missing_reads,
             stock_files,
             path_dependent: cand.path_dependent,
+            index_snapshot: Some(cand.index_snapshot.clone()),
         })
     }
 
@@ -450,6 +456,7 @@ impl UserCache {
             norm_src: source.to_path_buf(),
             path_dependent,
             from_stand_in,
+            index_snapshot: entry.clone(),
         })
     }
 
@@ -552,6 +559,7 @@ impl UserCache {
             missing_reads,
             stock_files,
             path_dependent,
+            index_snapshot: Some(entry.clone()),
         })
     }
 
@@ -744,33 +752,41 @@ impl UserCache {
     }
 
     /// Update an existing cached entry for `key` after an early-cutoff repack or kernel-only recheck produced
-    /// `new_artifact` (preserving its recorded `reads`, `messages`, and source-path scoping).
+    /// `new_artifact`, using the validated `expected` snapshot so concurrent replacement by another checkout
+    /// never mixes one checkout's artifact with another checkout's `reads` or `messages`. Returns `false` and
+    /// skips writing the index if the on-disk entry no longer points to `expected.artifact`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn update_repacked(
         &self,
         module: &Hash,
         key: &Hash,
+        expected: &Entry,
         new_artifact: &Hash,
         new_public_hash: &Hash,
         new_kernel_deps_hash: &Hash,
         source: &Path,
         build: &Path,
-        path_dependent: bool,
-    ) {
+    ) -> bool {
         link(&crate::artifact::path(build, new_artifact), &crate::artifact::path(&self.store, new_artifact));
-        let target_key = if path_dependent {
+        let Some(mut json) = expected.index_snapshot.clone() else { return false };
+        let target_key = if expected.path_dependent {
             let norm_src = normalize_source(source);
             let real_src = canonical_path(&norm_src);
             key_for_path(key, &norm_src, &real_src)
         } else {
             *key
         };
-        let Some((_, mut json)) = self.read_index(&target_key) else { return };
+        let expected_old = crate::artifact::hex(&expected.artifact);
+        let Some((_, current)) = self.read_index(&target_key) else { return false };
+        if current.get("artifact").and_then(|v| v.as_str()) != Some(expected_old.as_str()) {
+            return false;
+        }
         json["artifact"] = serde_json::Value::String(crate::artifact::hex(new_artifact));
         json["public_hash"] = serde_json::Value::String(crate::artifact::hex(new_public_hash));
         json["kernel_deps_hash"] = serde_json::Value::String(crate::artifact::hex(new_kernel_deps_hash));
         self.write_index(&target_key, &json);
         self.touch_module_mark(module);
+        true
     }
 
     /// Record a converted stock `.olean` (`Origin::StandIn`) under a workspace- and source-scoped key bound to the
@@ -1658,6 +1674,106 @@ mod tests {
         assert!(cache.lookup_in(&key, &src, &ws, false).is_none(), "replacing probed file with directory must invalidate");
         assert!(!cache.record(&mod_key, &key, &art_present, &art_present, None, "", std::slice::from_ref(&read), &src, &ws, &build, false),
             "recording a directory observation must fail closed");
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Deterministic interleaving: process P validates a portable entry with `data.txt = "A"`, process Q in a
+    /// second checkout replaces the same portable key with `data.txt = "B"`, then P calls `update_repacked`.
+    /// `update_repacked` must skip updating the replaced index so checkout B never gets P's artifact mixed with B's
+    /// reads/messages, while a non-raced repack still updates cleanly from P's validated snapshot.
+    #[test]
+    fn update_repacked_uses_validated_snapshot_and_skips_on_concurrent_replace() {
+        let root = std::env::temp_dir().join(format!("leap-user-cache-repack-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cache = UserCache {
+            store: root.join("artifacts"),
+            index: root.join("index"),
+            modules: root.join("modules"),
+            stamps_dir: None,
+            file_stamps: std::sync::OnceLock::new(),
+        };
+        let build = root.join("build");
+        let ws_a = root.join("checkout-a");
+        let ws_b = root.join("checkout-b");
+        for dir in [&cache.store, &cache.index, &cache.modules, &build, &ws_a.join("Pkg"), &ws_b.join("Pkg")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let write_art = |bytes: &[u8]| {
+            let h = *blake3::hash(bytes).as_bytes();
+            let p = crate::artifact::path(&build, &h);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, bytes).unwrap();
+            h
+        };
+        let art_a = write_art(b"artifact-A-v1");
+        let art_a_repacked = write_art(b"artifact-A-repacked");
+        let art_b = write_art(b"artifact-B-v1");
+        let pub_h = *blake3::hash(b"public-hash").as_bytes();
+        let kdeps = *blake3::hash(b"kernel-deps").as_bytes();
+
+        let src_a = ws_a.join("Pkg/M.lean");
+        let src_b = ws_b.join("Pkg/M.lean");
+        std::fs::write(&src_a, "def m := 1\n").unwrap();
+        std::fs::write(&src_b, "def m := 1\n").unwrap();
+        std::fs::write(ws_a.join("Pkg/data.txt"), b"data-A").unwrap();
+        std::fs::write(ws_b.join("Pkg/data.txt"), b"data-B").unwrap();
+
+        let mod_key = [91; 32];
+        let key = [92; 32];
+        assert!(cache.record(
+            &mod_key,
+            &key,
+            &art_a,
+            &pub_h,
+            Some(&kdeps),
+            "msg-from-A\n",
+            &[src_read(ws_a.join("Pkg/data.txt"))],
+            &src_a,
+            &ws_a,
+            &build,
+            false,
+        ));
+
+        // 1. P validates entry A.
+        let validated_a = cache.lookup_in(&key, &src_a, &ws_a, false).expect("P validates checkout A");
+        assert_eq!(validated_a.artifact, art_a);
+        assert_eq!(validated_a.messages, "msg-from-A\n");
+
+        // 2. Q concurrently publishes checkout B under the same portable key.
+        assert!(cache.record(
+            &mod_key,
+            &key,
+            &art_b,
+            &pub_h,
+            Some(&kdeps),
+            "msg-from-B\n",
+            &[src_read(ws_b.join("Pkg/data.txt"))],
+            &src_b,
+            &ws_b,
+            &build,
+            false,
+        ));
+
+        // 3. P finishes repacking A and attempts `update_repacked`: must skip because on-disk index changed to B.
+        assert!(
+            !cache.update_repacked(&mod_key, &key, &validated_a, &art_a_repacked, &pub_h, &kdeps, &src_a, &build),
+            "repack must skip overwriting index concurrently replaced by another checkout",
+        );
+        let hit_b = cache.lookup_in(&key, &src_b, &ws_b, false).expect("checkout B keeps its own consistent entry");
+        assert_eq!(hit_b.artifact, art_b);
+        assert_eq!(hit_b.messages, "msg-from-B\n");
+        assert!(cache.lookup_in(&key, &src_a, &ws_a, false).is_none(), "checkout A must not see mixed entry");
+
+        // 4. Non-raced repack of B updates cleanly from B's validated snapshot.
+        let art_b_repacked = write_art(b"artifact-B-repacked");
+        let new_kdeps = *blake3::hash(b"kernel-deps-v2").as_bytes();
+        assert!(cache.update_repacked(&mod_key, &key, &hit_b, &art_b_repacked, &pub_h, &new_kdeps, &src_b, &build));
+        let hit_b2 = cache.lookup_in(&key, &src_b, &ws_b, false).expect("repacked checkout B hits");
+        assert_eq!(hit_b2.artifact, art_b_repacked);
+        assert_eq!(hit_b2.messages, "msg-from-B\n");
+        assert_eq!(hit_b2.kernel_deps_hash, Some(new_kdeps));
+        assert!(cache.lookup_in(&key, &src_a, &ws_a, false).is_none(), "repacked B still requires data-B");
 
         std::fs::remove_dir_all(&root).unwrap();
     }
