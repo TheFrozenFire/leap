@@ -5,6 +5,7 @@ import Layered.Check.DeclarationCount
 import Layered.Check.ValidateAllDeps
 import Layered.Check.MemberFlags
 import Layered.Check.GenerateInnerBasics
+import Layered.Check.MutualDecls
 
 /-!
 # Declaration count and recursor heads of a generated block
@@ -22,29 +23,6 @@ open Leap.EndStatement hiding World
 open Leap.Refinement.Fixpoint
 
 namespace Layered.Check
-
-/-- Rows survive a call that keeps the declaration map and either keeps or drops the checking tables. -/
-theorem EnvRows.of_declsKept {ev ev' : env.Environment} {rows : U32 → Option env.Decl} (h : EnvRows ev rows)
-    (kept : DeclsKept ev ev') : EnvRows ev' rows := by
-  rcases kept with ⟨decls, same | dropped⟩
-  · exact ⟨fun n => by rw [decls]; exact h.map n, h.names,
-      fun c ds hc => h.dense c ds (same ▸ hc), fun c ms hc => h.metaAbsent c ms (same ▸ hc),
-      fun c ms hc => h.metaClass c ms (same ▸ hc), fun c ms hc => h.metaNonrec c ms (same ▸ hc),
-      fun c ms hc => h.metaPresent c ms (same ▸ hc)⟩
-  · exact EnvRows.restore h (fun n => by rw [decls]) dropped
-
-/-- A row folded in by name is present afterwards. -/
-theorem foldl_update_mem {ds : List env.Decl} {d : env.Decl} (hd : d ∈ ds) :
-    ∀ R : U32 → Option env.Decl,
-      ∃ x, ds.foldl (fun (r : U32 → Option env.Decl) (e : env.Decl) => Function.update r e.name (some e)) R d.name =
-        some x := by
-  induction ds with
-  | nil => cases hd
-  | cons e es ih =>
-    intro R
-    rcases List.mem_cons.mp hd with rfl | later
-    · exact foldl_update_isSome env.Decl.name id es ⟨d, by simp⟩
-    · exact ih later _
 
 theorem declare_loop_count :
     ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input)
@@ -287,7 +265,7 @@ theorem generate_inner_decl_count {inp out : parse.Input} {checks checksOut : nb
         obtain ⟨_, _, huniv⟩ := bind_eq_ok huniv
         cases Result.ok_injective huniv
         exact (fresh_universe_interns fresh).1
-    have table7 : EnvRows e7 rows3 := table3.of_declsKept kept7
+    have table7 : EnvRows e7 rows3 := table3.kept kept7
     -- the rule-free recursors
     have names' : without.val = decls.val.map clearRules := by
       simpa only [vec_deref_val] using without_rules_val hwithout
@@ -313,7 +291,7 @@ theorem generate_inner_decl_count {inp out : parse.Input} {checks checksOut : nb
         some x := by
       intro d hd
       have hmem : clearRules d ∈ without.val := by rw [names']; exact List.mem_map_of_mem hd
-      obtain ⟨x, hx⟩ := foldl_update_mem hmem rows3
+      obtain ⟨x, hx⟩ := foldl_update_member env.Decl.name id without.val rows3 _ hmem
       exact ⟨x, by rw [← clearRules_name d]; exact hx⟩
     have count4 := install_rules_loop_count _ checked inp1 hloop _ (checkedEnv ▸ table8)
       (fun d hd => present d (by simpa only [sliceRest, List.drop_zero, vec_deref_val] using hd))

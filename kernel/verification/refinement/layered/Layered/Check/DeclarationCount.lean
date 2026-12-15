@@ -155,18 +155,15 @@ private theorem decl_map_local_same {before after : DeclMap} {key : U32} {row va
   change after.local.contents.entries.length = before.local.contents.entries.length
   rw [next, finiteMap_put_length_of_some before.local.contents key value row present]
 
-/-- Writing a present key keeps the declaration count. -/
-private theorem declMap_insert_present_count {before after : DeclMap} {key : U32}
-    {row : alloc.sync.Arc env.Decl} {old : env.Decl} {size : Usize}
-    (present : lookupDeclInMap before key = .ok (some old))
-    (oldSize : declMapLen before = .ok size) (call : declMapInsert before key row = .ok after) :
-    declMapLen after = .ok size := by
-  have found : declMapContains before key = .ok true := by
-    unfold declMapContains storage.Map.contains_key
-    change (do let item ← lookupDeclInMap before key; .ok (core.option.Option.is_some item)) = _
-    rw [present]
-    simp only [bind_tc_ok]
-    rfl
+/-- The post-insert shape of `storage.Map.insert`: flat base preserved, local map updated by `put`, and the
+tracked length kept when the key was present or incremented by 1 when absent. -/
+private theorem declMap_insert_shape {before after : DeclMap} {key : U32}
+    {row : alloc.sync.Arc env.Decl} {present : Bool}
+    (hcontains : declMapContains before key = .ok present)
+    (call : declMapInsert before key row = .ok after) :
+    after.flat = before.flat ∧ after.local.contents = before.local.contents.put key row ∧
+      (∀ fa, before.flat = some fa →
+        after.len = if present then before.len else before.len.wrapping_add 1#usize) := by
   unfold declMapInsert storage.Map.insert at call
   obtain ⟨route, routed, call⟩ := bind_eq_ok call
   cases route with
@@ -181,9 +178,8 @@ private theorem declMap_insert_present_count {before after : DeclMap} {key : U32
         cases Result.ok_injective routed
         have plain : before.flat = none := by
           cases hf : before.flat <;> simp_all [core.option.Option.is_none]
-        obtain ⟨value, hit⟩ := decl_map_contents_present present plain
-        exact decl_map_local_same oldSize plain plain hit
-          (Layered.Check.hashmap_insert _ _ _ lawfulEq_u32 wrote)
+        exact ⟨rfl, Layered.Check.hashmap_insert _ _ _ lawfulEq_u32 wrote,
+          fun _ hf => by rw [plain] at hf; cases hf⟩
       · cases Result.ok_injective routed
     · cases Result.ok_injective routed
   | inl _ =>
@@ -200,19 +196,33 @@ private theorem declMap_insert_present_count {before after : DeclMap} {key : U32
         iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
         cases Result.ok_injective call
         exact ⟨rfl, rfl, rfl⟩
-    cases mapped : before.flat with
-    | none =>
-      obtain ⟨value, hit⟩ := decl_map_contents_present present mapped
-      exact decl_map_local_same oldSize mapped (result.1.trans mapped) hit (by
-        rw [result.2.2]
-        exact Layered.Check.hashmap_insert _ _ _ lawfulEq_u32 wrote)
-    | some fa =>
-      have sizeAt : before.len = size := by
-        simpa [declMapLen, storage.Map.impl.len, mapped, core.option.Option.is_none] using oldSize
-      have lenAt : len = before.len := by
-        simpa [mapped, found, declMapContains, core.option.Option.is_some, bind_ok] using lenRun.symm
-      simp [declMapLen, storage.Map.impl.len, result.1, mapped, result.2.1, core.option.Option.is_none, lenAt,
-        sizeAt]
+    refine ⟨result.1, ?_, fun fa mapped => ?_⟩
+    · rw [result.2.2]
+      exact Layered.Check.hashmap_insert _ _ _ lawfulEq_u32 wrote
+    · rw [result.2.1]
+      cases present
+      · simpa [mapped, hcontains, declMapContains, core.option.Option.is_some, bind_ok] using lenRun.symm
+      · simpa [mapped, hcontains, declMapContains, core.option.Option.is_some, bind_ok] using lenRun.symm
+
+/-- Writing a present key keeps the declaration count. -/
+private theorem declMap_insert_present_count {before after : DeclMap} {key : U32}
+    {row : alloc.sync.Arc env.Decl} {old : env.Decl} {size : Usize}
+    (present : lookupDeclInMap before key = .ok (some old))
+    (oldSize : declMapLen before = .ok size) (call : declMapInsert before key row = .ok after) :
+    declMapLen after = .ok size := by
+  have found : declMapContains before key = .ok true := by
+    unfold declMapContains storage.Map.contains_key
+    change (do let item ← lookupDeclInMap before key; .ok (core.option.Option.is_some item)) = _
+    rw [present]; simp only [bind_tc_ok]; rfl
+  obtain ⟨hflat, hloc, hlen⟩ := declMap_insert_shape found call
+  cases mapped : before.flat with
+  | none =>
+    obtain ⟨value, hit⟩ := decl_map_contents_present present mapped
+    exact decl_map_local_same oldSize mapped (hflat.trans mapped) hit hloc
+  | some fa =>
+    have sizeAt : before.len = size := by
+      simpa [declMapLen, storage.Map.impl.len, mapped, core.option.Option.is_none] using oldSize
+    simp [declMapLen, storage.Map.impl.len, hflat, mapped, hlen fa mapped, core.option.Option.is_none, sizeAt]
 
 private theorem declMap_insert_absent_count {before after : DeclMap} {key : U32}
     {row : alloc.sync.Arc env.Decl} {size : Usize}
@@ -223,58 +233,20 @@ private theorem declMap_insert_absent_count {before after : DeclMap} {key : U32}
   have missing : declMapContains before key = .ok false := by
     unfold declMapContains storage.Map.contains_key
     change (do let item ← lookupDeclInMap before key; .ok (core.option.Option.is_some item)) = _
-    rw [absent]
-    simp only [bind_tc_ok]
-    rfl
-  have localAbsent := decl_map_contents_absent absent
-  unfold declMapInsert storage.Map.insert at call
-  obtain ⟨route, routed, call⟩ := bind_eq_ok call
-  cases route with
-  | inr out =>
-    simp only at call
-    cases Result.ok_injective call
-    split at routed
-    · rename_i flatNone
-      dsimp only at routed
-      split at routed
-      · obtain ⟨⟨old, updatedLocal⟩, wrote, routed⟩ := bind_eq_ok routed
-        cases Result.ok_injective routed
-        have plain : before.flat = none := by
-          cases hf : before.flat <;> simp_all [core.option.Option.is_none]
-        exact decl_map_local_count oldSize plain plain localAbsent
-          (Layered.Check.hashmap_insert _ _ _ lawfulEq_u32 wrote)
-      · cases Result.ok_injective routed
-    · cases Result.ok_injective routed
-  | inl _ =>
-    simp only at call
-    obtain ⟨len, lenRun, call⟩ := bind_eq_ok call
-    obtain ⟨_, _, call⟩ := bind_eq_ok call
-    obtain ⟨undo, _, call⟩ := bind_eq_ok call
-    obtain ⟨⟨_, _⟩, _, call⟩ := bind_eq_ok call
-    obtain ⟨⟨old, updatedLocal⟩, wrote, call⟩ := bind_eq_ok call
-    have result : after.flat = before.flat ∧ after.len = len ∧ after.local = updatedLocal := by
-      cases undo with
-      | none => cases Result.ok_injective call; exact ⟨rfl, rfl, rfl⟩
-      | some _ =>
-        iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
-        cases Result.ok_injective call
-        exact ⟨rfl, rfl, rfl⟩
-    cases mapped : before.flat with
-    | none =>
-      exact decl_map_local_count oldSize mapped (result.1.trans mapped) localAbsent (by
-        rw [result.2.2]
-        exact Layered.Check.hashmap_insert _ _ _ lawfulEq_u32 wrote)
-    | some fa =>
-      have old : before.len = size := by
-        simpa [declMapLen, storage.Map.impl.len, mapped, core.option.Option.is_none] using oldSize
-      have lenAt : before.len.wrapping_add 1#usize = len := by
-        simpa [mapped, missing, declMapContains, core.option.Option.is_some, bind_ok] using lenRun
-      refine ⟨len, ?_, ?_⟩
-      · simp [declMapLen, storage.Map.impl.len, result.1, mapped, result.2.1, core.option.Option.is_none]
-      · rw [← lenAt, old, Leap.Refinement.Models.usize_wrapping_add_val]
-        · rfl
-        · change size.val + 1 ≤ Usize.max
-          omega
+    rw [absent]; simp only [bind_tc_ok]; rfl
+  obtain ⟨hflat, hloc, hlen⟩ := declMap_insert_shape missing call
+  cases mapped : before.flat with
+  | none =>
+    exact decl_map_local_count oldSize mapped (hflat.trans mapped) (decl_map_contents_absent absent) hloc
+  | some fa =>
+    have old : before.len = size := by
+      simpa [declMapLen, storage.Map.impl.len, mapped, core.option.Option.is_none] using oldSize
+    refine ⟨after.len, ?_, ?_⟩
+    · simp [declMapLen, storage.Map.impl.len, hflat, mapped, core.option.Option.is_none]
+    · simp only [hlen fa mapped, Bool.false_eq_true, ↓reduceIte, old]
+      rw [Leap.Refinement.Models.usize_wrapping_add_val]
+      · rfl
+      · change size.val + 1 ≤ Usize.max; omega
 
 private theorem declMap_insertIfAbsent_count {before after : DeclMap} {key : U32}
     {row : alloc.sync.Arc env.Decl} {size : Usize}
