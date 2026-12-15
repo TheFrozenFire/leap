@@ -3,13 +3,13 @@
 
 Who runs this and on what: this script (and `--self-test`) is a **release check run on a
 compiler-inventory capture** (e.g. `4.36-0.6-compiler-inventory.tar.zst` + `release-record/` +
-unpacked distribution) by the release auditor / Wave 1. It is NOT part of a routine round gate
+unpacked distribution) during release audit. It is NOT part of a routine round gate
 (whereas `ReleaseAudit.DagCoverage` and `abi-m6-mapping.tsv` live in the Lean audit root).
 
 Note: `InventoryModeledM6` (`DagSim.lean`) is an applicability check beside
 `Layered.Stateful.kernel_sound_dag` (not consumed by the theorem itself).
 
-Design (satisfying Astra & Fable's review requirements):
+Design:
   1. Archive authentication & unpacked binding + LP `check-data.py`:
      - Verifies `release-record/archive.sha256` against the `.tar.zst` archive.
      - Verifies `data/files.json` sha256 against `release-record/release.json["filesSha256"]`
@@ -1178,7 +1178,7 @@ def verify_indirect_sites(
         ksym = [s for s in syms if "leap_kernel" in s]
         if ksym:
             errs.append(f"N1: native/leap-elab.exports exports leap_kernel symbol(s): {ksym[:5]}")
-    # Route B & C cross-crate indirect audit (Astra & Fable): summary/*/indirect.jsonl omits
+    # Route B & C cross-crate indirect audit: summary/*/indirect.jsonl omits
     # cross-crate lean-rt/mono.tsv indirect sites (capi::call_c arities 0-16 at capi.rs:388-404,
     # capi::apply at :254, capi::leap_call_export at :265), and summarize.py:293 copies whole-target
     # counts to both modes. Inspect lean-rt/mono.tsv directly preserving (target, instance_id).
@@ -1201,7 +1201,7 @@ def verify_indirect_sites(
             )
     report["lean_rt_capi_indirects"] = capi_indirects
 
-    # N1 second half (Fable): classify every address, const-address, static-address, and vtable edge into leap_kernel.
+    # N1 second half: classify every address, const-address, static-address, and vtable edge into leap_kernel.
     for tgt in ("leap-elab", "leap-elab-lib", "leap-kernel", "lean-rt"):
         if tgt not in mono_graphs:
             continue
@@ -1248,8 +1248,8 @@ EXPECTED_CROSS_WATCHED_LABELS: tuple[str, ...] = (
     "leap_call_export",
 )
 
-# Manually reconciled unmatched worker leaf pinned to the EXACT reviewed 4.36-0.6 capture & cross/
-# digests AND all six node identity fields (Astra, 2026-12-13):
+# Manually reconciled unmatched worker leaf pinned to the exact 4.36-0.6 capture & cross/
+# digests and all six node identity fields:
 # leap-elab 459014 <-> leap-kernel 11051 (item 3882, storage.rs:200, leaf comparing Chunk.start and i,
 # modulo term.rs:22 re-export of level_ast::Univ). Any other capture, cross/ file digest, or mutated
 # node field stays unreviewed/unexplained. Does NOT certify the normalizer or full reach.
@@ -1518,7 +1518,7 @@ def analyze_worker_and_client_processes(
     cross_dir: Path | None = None,
     kernel_tree: str | None = None,
 ) -> dict:
-    """Per-process worker verdict assessment (Fable/Astra reconciled structure, M6 §1).
+    """Per-process worker verdict assessment (stateful-layer-m6.md §1).
 
     Evaluates the five blocking obligations for the separate `kernel-worker` process
     (`main.rs:64` -> `kernel::worker::serve`, started as `/proc/self/exe kernel-worker`;
@@ -2780,7 +2780,7 @@ def main() -> int:
         print(f"  completion_queue:         {rsec['completion_queue_build_specific']}")
         print(f"  hostRegistration ROOTS:   {len(rsec['host_registration_roots'])} total ({len(rsec['unchecked_decl_roots'])} unchecked elaborator-table roots)")
         pa = result["process_assessment"]
-        print("\nPer-process worker verdict obligations (5 blocking lines; Fable/Astra M6 §1):")
+        print("\nPer-process worker verdict obligations (5 blocking lines; stateful-layer-m6.md §1):")
         for ob in pa["worker_obligations"]:
             print(f"  [{ob['status']}] {ob['detail']}")
         print(
