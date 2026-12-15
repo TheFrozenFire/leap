@@ -91,7 +91,7 @@ theorem engine_new_sim {t : term.Terms} {frozen : Option term.Frozen} {ev : env.
       unwind hs1
       all_goals
         cases Result.ok_injective hs1
-        try exact ⟨rfl, rfl⟩
+        exact ⟨rfl, rfl⟩
   obtain ⟨rfl, rfl⟩ := hsame
   change (Aeneas.Std.bind _ _) = _ ∧ _
   erw [hs1, bind_ok]

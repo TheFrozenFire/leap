@@ -576,7 +576,7 @@ private theorem intern_bound_loop0_loop0_same (s : scope_backend.Storage) (i : U
   wind_using h []
   all_goals first
     | exact ih _ _ h id s' heq
-    | (subst heq; cases Result.ok_injective h; try rfl)
+    | (subst heq; cases Result.ok_injective h)
 
 private theorem intern_binary_loop0_loop0_same (s : scope_backend.Storage)
     (kind : scope_backend.PackedKind) (binder : Bool) (tw : U64) (a b : U32) (len : Usize)
@@ -589,7 +589,7 @@ private theorem intern_binary_loop0_loop0_same (s : scope_backend.Storage)
   wind_using h []
   all_goals first
     | exact ih _ _ h id s' heq
-    | (subst heq; cases Result.ok_injective h; try rfl)
+    | (subst heq; cases Result.ok_injective h)
 
 -- Replay covers candidate scans and all three bound-node write paths.
 private theorem intern_bound_loop_flat_src {s : scope_backend.Storage} {next : Option U32}
@@ -874,7 +874,7 @@ private theorem intern_binary_loop_flat_src {s : scope_backend.Storage} {kind : 
     | inr p =>
       have hp : p.2 = s := by
         wind_using cmp []
-        all_goals (cases Result.ok_injective cmp; try rfl)
+        all_goals cases Result.ok_injective cmp
       dsimp only at work ⊢
       obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok work
       rw [eq, bind_ok]
