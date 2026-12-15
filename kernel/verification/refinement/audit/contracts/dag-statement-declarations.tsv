@@ -6903,7 +6903,6 @@ LeapRefinement.Host.BodyComposition	constructor	Leap.Host.Occurrence.MNext.reduc
 LeapRefinement.Host.BodyComposition	constructor	Leap.Host.Occurrence.MNext.unwind	public
 LeapRefinement.Host.BodyComposition	def	Leap.Host.Occurrence.Body.bind	public
 LeapRefinement.Host.BodyComposition	def	Leap.Host.Occurrence.Body.mutual	public
-LeapRefinement.Host.BodyComposition	def	Leap.Host.Occurrence.BodyImplementation.read	public
 LeapRefinement.Host.BodyComposition	def	Leap.Host.Occurrence.MBody.bind	public
 LeapRefinement.Host.BodyComposition	def	Leap.Host.Occurrence.MBody.call	public
 LeapRefinement.Host.BodyComposition	def	Leap.Host.Occurrence.MBody.lift	public
@@ -7407,6 +7406,7 @@ LeapRefinement.Host.Generated.Bodies.L000_11	def	Leap.Host.Generated.Body.Kernel
 LeapRefinement.Host.Generated.Bodies.L000_11	def	Leap.Host.Generated.Body.Kernel.verified_interner.Interner.get.i2660750862.LeapRefinement.Host.Generated.Bodies.L000_11	public
 LeapRefinement.Host.Generated.Bodies.L000_11	def	Leap.Host.Generated.Body.Kernel.verified_interner.Interner.insert.i255101086.LeapRefinement.Host.Generated.Bodies.L000_11	public
 LeapRefinement.Host.Generated.Bodies.L000_11	def	Leap.Host.Generated.Body.Kernel.verified_interner.Interner.remove_exact.i1859673287.LeapRefinement.Host.Generated.Bodies.L000_11	public
+LeapRefinement.Host.Generated.Bodies.L000_12	def	Leap.Host.Generated.Body.Kernel.parse.checkers.pool	public
 LeapRefinement.Host.Generated.Bodies.L000_12	def	Leap.Host.Generated.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i2262948478.LeapRefinement.Host.Generated.Bodies.L000_12	public
 LeapRefinement.Host.Generated.Bodies.L000_12	def	Leap.Host.Generated.Body.Kernel.storage.Base.get.i1853375836.LeapRefinement.Host.Generated.Bodies.L000_12	public
 LeapRefinement.Host.Generated.Bodies.L000_12	def	Leap.Host.Generated.Body.Kernel.storage.Base.get_packed.i1257635860.LeapRefinement.Host.Generated.Bodies.L000_12	public
@@ -9588,6 +9588,7 @@ LeapRefinement.Host.Generated.Bodies.Sites	def	Leap.Host.Generated.Body.StdModel
 LeapRefinement.Host.Generated.Bodies.Sites	def	Leap.Host.Generated.Body.StdModel.extendLoop.i740199576.LeapRefinement.Host.Generated.Bodies.Sites	public
 LeapRefinement.Host.Generated.Bodies.Sites	def	Leap.Host.Generated.Body.StdModel.extendLoop.i799271490.LeapRefinement.Host.Generated.Bodies.Sites	public
 LeapRefinement.Host.Generated.Bodies.Sites	def	Leap.Host.Generated.Body.StdModel.extendLoop.i990931049.LeapRefinement.Host.Generated.Bodies.Sites	public
+LeapRefinement.Host.Generated.Recovers.L000_12	theorem	Leap.Host.Generated.Body.Kernel.parse.checkers.pool.recovers	public
 LeapRefinement.Host.Generated.Recovers.L000_5	theorem	Leap.Host.Generated.Body.Kernel.parse.Input.get_level.recovers	public
 LeapRefinement.Host.Generated.Recovers.L000_5	theorem	Leap.Host.Generated.Body.Kernel.parse.Input.name_text.recovers	public
 LeapRefinement.Host.Generated.Recovers.L000_6	theorem	Leap.Host.Generated.Body.Kernel.parse.views.Input.repeated.recovers	public
@@ -9607,7 +9608,6 @@ LeapRefinement.Host.Generated.Recovers.L012_0	theorem	Leap.Host.Generated.Body.K
 LeapRefinement.Host.Generated.Recovers.L045_0	theorem	Leap.Host.Generated.Body.Kernel.declaration.Input.declare.recovers	public
 LeapRefinement.Host.Generated.Recovers.L048_0	theorem	Leap.Host.Generated.Body.Kernel.parse.Input.flush.recovers	public
 LeapRefinement.Host.Generated.Recovers.L049_0	theorem	Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint.recovers	public
-LeapRefinement.Host.Generated.Rules	def	Leap.Host.Generated.Rule.checkersPoolNew	public
 LeapRefinement.Host.Heap	constructor	Leap.Host.CellKey.mk	public
 LeapRefinement.Host.Heap	constructor	Leap.Host.CellSignature.mk	public
 LeapRefinement.Host.Heap	constructor	Leap.Host.Heap.mk	public
@@ -9656,7 +9656,6 @@ LeapRefinement.Host.Instructions	constructor	Leap.Host.Generated.Site.catchWorke
 LeapRefinement.Host.Instructions	constructor	Leap.Host.Generated.Site.catchWorker_parse_worker_entry_0	public
 LeapRefinement.Host.Instructions	constructor	Leap.Host.Generated.Site.catchWorker_parse_worker_entry_1	public
 LeapRefinement.Host.Instructions	constructor	Leap.Host.Generated.Site.channelNew	public
-LeapRefinement.Host.Instructions	constructor	Leap.Host.Generated.Site.checkersPoolNew	public
 LeapRefinement.Host.Instructions	constructor	Leap.Host.Generated.Site.decodedBytes	public
 LeapRefinement.Host.Instructions	constructor	Leap.Host.Generated.Site.exclusive	public
 LeapRefinement.Host.Instructions	constructor	Leap.Host.Generated.Site.fileOpen	public
