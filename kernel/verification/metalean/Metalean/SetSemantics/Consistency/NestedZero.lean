@@ -3336,7 +3336,7 @@ theorem BOf_subset_YCand
         auxTag S k₀ vis v ∈ YCand m S hvalid ls vps X := by
     intro n
     induction n using Nat.strong_induction_on with
-    | h n ih =>
+    | ind n ih =>
       intro k₀ hrank_eq vis₀ v₀ hreach₀ hv₀
       have hsp₀ : m.atoms[![]] ⊨ stateParams S ρ ls vps k₀ :
           (E₀.get (S k₀).head).block.params{(S k₀).levels{ls}} :=

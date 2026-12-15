@@ -134,11 +134,6 @@ private theorem ctxEquiv_toLeft {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     {e₁ e₂ t} (hd : E[Γ₂] ⊢ e₁ ≡ e₂ : t) : E[Γ₁] ⊢ e₁ ≡ e₂ : t :=
   (ctxEquiv_transport_all h).2.1 hd
 
-private theorem ctxEquiv_wf_left {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
-    {Γ₁ Γ₂ : Metalean.Ctx ζ ℓ 0 n} (h : CtxEquiv E Γ₁ Γ₂)
-    (hΓ₂ : E[Γ₂] ⊢ ok) : E[Γ₁] ⊢ ok :=
-  (ctxEquiv_transport_all h).2.2.2 hΓ₂
-
 private theorem substEquiv_symm {ζ : Sigs} {E : Env ζ} {ℓ k n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
     {σ₁ σ₂ : Subst ζ ℓ k n} (h : SubstEquiv E Γ σ₁ σ₂) : SubstEquiv E Γ σ₂ σ₁ := fun v =>
   match h v with

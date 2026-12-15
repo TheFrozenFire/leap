@@ -116,7 +116,8 @@ theorem base_truncate_unpacked {T : Type} {b b' : storage.Base T} {n : Usize}
   cases Result.ok_injective h
   refine ⟨rfl, ?_⟩
   simp only [alloc.vec.Vec.from_val, List.length_take, hlen]
-  split <;> simp_all [UScalar.lt_equiv] <;> omega
+  split <;> simp_all [UScalar.lt_equiv]
+  omega
 
 /-- Every occupied cell of `a` is occupied by the same value in `b`. -/
 def CellsKept {α : Type} (a b : Nat → Option α) : Prop := ∀ i x, a i = some x → b i = some x

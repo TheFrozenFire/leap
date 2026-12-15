@@ -121,7 +121,7 @@ private theorem signature_into_decl_loop_fields (sig : declaration.Signature)
     cases duplicate
     · simp only [Bool.false_eq_true, ↓reduceIte] at call
       obtain ⟨status, _, call⟩ := bind_eq_ok call
-      cases status <;> cases Result.ok_injective call <;> first | trivial | rfl
+      cases status <;> cases Result.ok_injective call <;> trivial
     · simp only [↓reduceIte] at call
       obtain ⟨_, _, call⟩ := bind_eq_ok call
       cases Result.ok_injective call

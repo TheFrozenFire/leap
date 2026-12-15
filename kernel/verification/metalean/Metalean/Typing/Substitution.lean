@@ -201,7 +201,7 @@ private theorem SubstRen.liftN (h : SubstRen E K Γ₁ Γ₂ σ)
   | nil => exact h
   | snoc k Δ t ih => simpa! [Ctx.substN] using ih.lift
 
-private theorem SubstRen.inst
+theorem SubstRen.inst
     {t e : Expr ζ ℓ m} (he : E[Γ] ⊢[K] e : t) :
     SubstRen E K (Γ.snoc t) Γ (Subst.id.extend e) := fun v => by
   cases v using Fin.lastCases with

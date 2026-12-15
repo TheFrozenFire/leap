@@ -4868,7 +4868,7 @@ private theorem installed_rows_pack_local {input : parse.Input} {rows : parse.ar
     intro i before after
     generalize hrem : rows.declarations.val.length - i.val = rem
     induction rem using Nat.strong_induction_on generalizing i before after with
-    | h rem ih =>
+    | ind rem ih =>
       intro h
       rw [parse.artifact.InstalledRows.from_owned_loop] at h
       split at h
@@ -5098,7 +5098,7 @@ private theorem from_owned_loop0_bytes :
       out.val = buf.val ++ (sliceRest it).flatMap (fun w => (core.num.U32.to_le_bytes w).val) := by
   intro it
   induction hlen : (sliceRest it).length using Nat.strong_induction_on generalizing it with
-  | h n ih =>
+  | ind n ih =>
     intro buf out h
     rw [storage.packed.MappedArtifactRows.from_owned_loop0] at h
     obtain ⟨⟨o, it1⟩, hnext, h⟩ := bind_eq_ok h
@@ -5123,7 +5123,7 @@ private theorem from_owned_loop2_bytes :
       out.val = buf.val ++ (sliceRest it).flatMap (fun w => (core.num.U32.to_le_bytes w).val) := by
   intro it
   induction hlen : (sliceRest it).length using Nat.strong_induction_on generalizing it with
-  | h n ih =>
+  | ind n ih =>
     intro buf out h
     rw [storage.packed.MappedArtifactRows.from_owned_loop2] at h
     obtain ⟨⟨o, it1⟩, hnext, h⟩ := bind_eq_ok h
@@ -5150,7 +5150,7 @@ private theorem from_owned_loop1_bytes :
         (fun e => (core.num.U32.to_le_bytes e.1).val ++ [if e.2 then 1#u8 else 0#u8]) := by
   intro it
   induction hlen : (sliceRest it.fst).length using Nat.strong_induction_on generalizing it with
-  | h n ih =>
+  | ind n ih =>
     intro buf out h
     rw [storage.packed.MappedArtifactRows.from_owned_loop1] at h
     obtain ⟨⟨o, it1⟩, hnext, h⟩ := bind_eq_ok h
@@ -5200,7 +5200,7 @@ private theorem from_owned_loop3_bytes :
             e.2.1.val ++ (core.num.U32.to_le_bytes e.2.2).val) := by
   intro it
   induction hlen : (sliceRest it.fst.fst).length using Nat.strong_induction_on generalizing it with
-  | h n ih =>
+  | ind n ih =>
     intro buf out h
     rw [storage.packed.MappedArtifactRows.from_owned_loop3] at h
     obtain ⟨⟨o, it1⟩, hnext, h⟩ := bind_eq_ok h
