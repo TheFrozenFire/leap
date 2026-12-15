@@ -24,7 +24,8 @@ import Layered.Terms.Hints
 import Layered.Check.ModuleDeclarationReads
 import Layered.Check.ModulePublicationCursor
 import Layered.Check.QuotientCalls
-import Layered.Session.TermsGrow
+import Layered.Stateful.EvalPollSimCancel
+import Layered.Stateful.EvalPollSimTermFrame
 import Layered.Stateful.Declare
 import Layered.Stateful.DeclareMutualP
 import Layered.Stateful.EvalPollSimRun
