@@ -9416,6 +9416,79 @@ private theorem BlockStagePhys.of_terms_growth {s₀ s s' : parse.Input}
       (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _), h.caches.constant⟩
   · exact h.context
 
+/-- m3-inductive §2.2 N1–N2 at the physical stage: a discovery step that grows the terms and interns only names that
+are not fixed spellings keeps the physical stage, given the step's store core and packed frame. -/
+theorem BlockStageCore.of_input_names {s₀ s s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
+    {ds : List env.Decl} {checks : nbe.Store}
+    (h : BlockStageCore s₀ g rows ds s checks) (store : RepStoreCore s' (rowsAfter g.rows ds))
+    (packed : BlockPackedFrame s s') (pass : NestedInputNames s s') (grow : ArenasExtend s s') :
+    BlockStageCore s₀ g rows ds s' checks := by
+  have shape := pass.fields
+  have termsLe := arenaLen_le_of_extends h.store.terms.store.terms.store.packed
+    store.terms.store.terms.store.packed grow.2.2.1.packed
+  have base : s'.base_verdicts = s.base_verdicts := by rw [shape]
+  have unleased := store.unleased
+  exact
+    { unpoisoned := by rw [shape]; exact h.unpoisoned
+      arenas := h.arenas.trans grow
+      store := store
+      packed := h.packed.trans packed
+      forward := fun r hr => by
+        obtain ⟨n, raw, present, den⟩ := h.forward r hr
+        exact ⟨n, raw, present, den.mono grow⟩
+      caches := ⟨by
+          rw [base]
+          exact h.caches.baseHolder.grow grow.2.2.1 grow.2.2.2.1
+            (IndexExtends.of_extends pass.env.keys) (IndexExtends.of_extends pass.env.names) pass.rowsKept,
+        by rw [shape]; exact h.caches.constant.1, pass.env.written.trans h.caches.constant.2⟩
+      frame := by rw [shape]; exact h.frame
+      kept := by rw [shape]; exact h.kept
+      marks :=
+        { holders := unleased.1
+          savedUndo := unleased.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+          journaled := pass.env.journaled _ h.marks.journaled
+          readers := by rw [shape]; exact h.marks.readers
+          transaction := by rw [shape]; exact h.marks.transaction
+          depUndo := by rw [shape]; exact h.marks.depUndo
+          outermost := by rw [shape]; exact h.marks.outermost }
+      views := by rw [shape]; exact ⟨h.views.localMap, h.views.closures, h.views.copyMapsUnpacked⟩
+      nameMapTotal := pass.env.total h.nameMapTotal
+      spellingRoute := h.spellingRoute.of_frame (by rw [shape]) pass.env.spelling
+      context := pass.cached h.context
+      checksPhys := ⟨h.checksPhys.termsIn.mono termsLe,
+        store_names_grow_bound h.checksPhys.names pass.env.growth.1⟩ }
+
+/-- m3-inductive §2.2 at the physical stage: a step that changes only the terms keeps the physical stage, given the
+step's store core, packed frame and checker store. -/
+theorem BlockStageCore.of_terms_growth {s₀ s s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
+    {ds : List env.Decl} {checks checks' : nbe.Store}
+    (h : BlockStageCore s₀ g rows ds s checks) (store : RepStoreCore s' (rowsAfter g.rows ds))
+    (packed : BlockPackedFrame s s') (shape : s' = { s with t := s'.t }) (grow : ArenasExtend s s')
+    (checksPhys : StorePhysOK checks' s'.t.scope s'.env.names) :
+    BlockStageCore s₀ g rows ds s' checks' := by
+  let next := s'.t
+  have eq : s' = { s with t := next } := shape
+  rw [eq] at store packed grow checksPhys ⊢
+  exact
+    { unpoisoned := h.unpoisoned
+      arenas := h.arenas.trans grow
+      store := store
+      packed := h.packed.trans packed
+      forward := fun r hr => by
+        obtain ⟨n, raw, present, den⟩ := h.forward r hr
+        exact ⟨n, raw, present, den.mono grow⟩
+      caches := ⟨h.caches.baseHolder.grow grow.2.2.1 grow.2.2.2.1
+        (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _), h.caches.constant⟩
+      frame := h.frame
+      kept := h.kept
+      marks := ⟨h.marks.holders, h.marks.savedUndo, h.marks.journaled, h.marks.readers, h.marks.transaction,
+        h.marks.depUndo, h.marks.outermost⟩
+      views := ⟨h.views.localMap, h.views.closures, h.views.copyMapsUnpacked⟩
+      nameMapTotal := h.nameMapTotal
+      spellingRoute := h.spellingRoute
+      context := h.context
+      checksPhys := checksPhys }
+
 /-- m3-inductive §1.5: the cached context used by a checker refers only to interned names. -/
 private theorem cached_context_names_in {s : parse.Input} {rows : U32 → Option env.Decl}
     (hc : CachedContextOK s) (hrows : EnvRows s.env rows) (hnt : NameTablesOK s.env)
@@ -9513,6 +9586,23 @@ theorem nested_new_stage_phys {s₀ s s' : parse.Input} {k : Model.K} {g : RepGh
   have phys := hstage.phys.of_core_frame core frame
   exact ⟨grow, hstage.of_terms_growth phys (nested_new_terms_only hcall) grow store, nested⟩
 
+/-- m3-inductive §2.2 N1.1 at the physical stage: opening the block parameters keeps the physical stage on either
+verdict. -/
+theorem nested_new_stage_core {s₀ s s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
+    {ds : List env.Decl} {checks checks' : nbe.Store}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {r : core.result.Result inductive.Nested (error_ast.Error error.Diagnostic)}
+    (hstage : BlockStageCore s₀ g rows ds s checks)
+    (hwf : BlockInputsWF s inds.val ctors.val)
+    (hcall : inductive.Nested.new s checks inds ctors = .ok (r, s', checks')) :
+    ArenasExtend s s' ∧ BlockStageCore s₀ g rows ds s' checks' ∧
+    ∀ nst, r = .Ok nst → NestedWF nst s' := by
+  have ctx := cached_context_names_in hstage.context hstage.store.envRows hstage.store.keys.tables
+    hstage.nameMapTotal hstage.spellingRoute
+  obtain ⟨grow, _, core, frame, store, _, nested⟩ :=
+    nested_new_sim hstage.store hwf ctx hstage.checksPhys hcall
+  exact ⟨grow, hstage.of_terms_growth core frame (nested_new_terms_only hcall) grow store, nested⟩
+
 end
 
 /-- m3-inductive §2.2 N1.3: constructor discovery preserves the physical stage on either verdict. -/
@@ -9526,6 +9616,18 @@ theorem nested_replace_ctors_stage_phys {s₀ s s' : parse.Input} {k : Model.K} 
   have phys := hstage.phys.of_core_frame core frame
   obtain ⟨pass, _⟩ := replaceCtorsNames hcall hnst.noLocalNames hstage.phys.keys.tables hstage.phys.compactNone
   exact ⟨grow, hstage.of_input_names phys pass grow, nested⟩
+
+/-- m3-inductive §2.2 N1.3 at the physical stage: constructor discovery keeps the physical stage on either
+verdict. -/
+theorem nested_replace_ctors_stage_core {s₀ s s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
+    {ds : List env.Decl} {checks : nbe.Store} {nst nst' : inductive.Nested}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hstage : BlockStageCore s₀ g rows ds s checks) (hnst : NestedWF nst s)
+    (hcall : inductive.Nested.replace_ctors nst s = .ok (r, nst', s')) :
+    ArenasExtend s s' ∧ BlockStageCore s₀ g rows ds s' checks ∧ NestedWF nst' s' := by
+  obtain ⟨grow, core, frame, nested⟩ := nested_replace_ctors_sim hstage.store hnst hcall
+  obtain ⟨pass, _⟩ := replaceCtorsNames hcall hnst.noLocalNames hstage.store.keys.tables hstage.store.compactNone
+  exact ⟨grow, hstage.of_input_names core frame pass grow, nested⟩
 
 /-- m3-inductive §1.8, §2.4: the marks of a session input carry to a later state that grew its arenas, kept the block
 frame and the marks' constants, and reads the marks. -/
@@ -9844,20 +9946,21 @@ private theorem RepStoreCore.open_save {s : parse.Input} {g : RepGhost} {rows : 
   refine ⟨⟨rfl, mode, rfl, hn, hk, ?_⟩, ⟨reads, lease⟩, journal⟩
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- m3-inductive §1.5: opening the save at a stage gives the stage inside the save, entered at the save's entry, at
-the stage's own rows; the cached context and the checker store carry over. -/
-private theorem BlockStageNeutral.open_save {s₀ s : parse.Input} {g : RepGhost} {rows : List Model.Row}
+/-- m3-inductive §1.5: opening the save at a physical stage gives the physical stage inside the save, entered at the
+save's entry, at the stage's own rows; the cached context and the checker store carry over. -/
+private theorem BlockStageCore.open_save {s₀ s : parse.Input} {g : RepGhost} {rows : List Model.Row}
     {ds : List env.Decl} {checks : nbe.Store}
     {reply : DeclMapReply} {saved : env.SavedDecls} {ev : env.Environment}
-    (h : BlockStageNeutral s₀ g rows ds s checks)
+    (h : BlockStageCore s₀ g rows ds s checks)
     (hreply : ArcReplyOK s.env.decls reply)
     (hsave : saveDeclsReply s.env reply = .ok (saved, ev)) :
     let entry := { s with env := ev, transaction_failed := true }
-    SavedDeclsActive s saved entry ∧ BlockStageNeutralDuringSave s₀ s saved g entry ds entry checks ∧
+    SavedDeclsActive s saved entry ∧
+      BlockStageCoreDuringSave s₀ s saved g entry (rowsAfter g.rows ds) entry checks ∧
       CachedContextOK entry ∧ ContextNamesIn entry.context entry.env.names := by
-  classical
   let entry := { s with env := ev, transaction_failed := true }
-  change SavedDeclsActive s saved entry ∧ BlockStageNeutralDuringSave s₀ s saved g entry ds entry checks ∧
+  change SavedDeclsActive s saved entry ∧
+    BlockStageCoreDuringSave s₀ s saved g entry (rowsAfter g.rows ds) entry checks ∧
     CachedContextOK entry ∧ ContextNamesIn entry.context entry.env.names
   have hp := h.store
   obtain ⟨active, store, journal⟩ := hp.open_save (g := g) h.marks.journaled hreply hsave
@@ -9868,18 +9971,12 @@ private theorem BlockStageNeutral.open_save {s₀ s : parse.Input} {g : RepGhost
   have hm : ev.name_map = s.env.name_map := by rw [heq]
   have reads (n : U32) : lookupDeclInMap ev.decls n = lookupDeclInMap s.env.decls n := by
     rw [rows.map, hp.envRows.map]
-  have getOpt (n : U32) : ev.get_opt n = s.env.get_opt n := by
-    rw [env_get_opt_rows rows, env_get_opt_rows hp.envRows]
   have extend : ArenasExtend s entry := by
     dsimp only [entry, ArenasExtend, NamesPrefix]
     rw [hn, hk]
     exact ArenasExtend.refl s
   have kept : RowsKept s.env ev :=
     fun m d found => ⟨d, (reads m).trans found, RowKept.refl d⟩
-  have holder {key : nbe.Known} {native : NativeVerdicts} (old : HolderOK s.t s.env key native) :
-      HolderOK entry.t entry.env key native :=
-    old.grow extend.2.2.1 extend.2.2.2.1 (by rw [hk]; exact .refl _)
-      (by rw [hn]; exact .refl _) kept
   have total := h.nameMapTotal
   have nameGetEq (text : Str) : nameGet ev text = nameGet s.env text := by
     unfold nameGet
@@ -9898,6 +9995,66 @@ private theorem BlockStageNeutral.open_save {s₀ s : parse.Input} {g : RepGhost
         unfold synthetic.resolve env.Environment.impl.name_map
         simp only [entry, hm]
       exact resolve.trans (h.context.2.2.2 text htext o (hspell.symm ▸ ho))
+  have route : SpellingRouteTotal entry := fun text htext key hkey =>
+    h.spellingRoute text htext key ((nameGetEq text).symm.trans hkey)
+  refine ⟨active, ?_, cache, ?_⟩
+  · exact
+      { arenas₀ := h.arenas.trans extend
+        arenas₁ := ArenasExtend.refl _
+        store := store
+        packed := h.packed.trans (BlockPackedFrame.of_save_decls hp.terms.store.terms.store hreply hsave)
+        caches := ⟨h.caches.baseHolder.grow extend.2.2.1 extend.2.2.2.1 (by rw [hk]; exact .refl _)
+            (by rw [hn]; exact .refl _) kept,
+          by dsimp only [entry]; rw [heq]; exact h.caches.constant⟩
+        frame := h.frame
+        outer := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+        journal := journal
+        views := ⟨h.views.localMap, h.views.closures, h.views.copyMapsUnpacked⟩
+        nameMapTotal := fun text => by
+          obtain ⟨o, found⟩ := total text
+          exact ⟨o, (nameGetEq text).trans found⟩
+        spellingRoute := route
+        context := ContextWellFormed.of_cached cache
+        checksPhys := by simpa only [entry, hn] using h.checksPhys }
+  · simpa only [entry, hn] using
+      cached_context_names_in h.context hp.envRows hp.keys.tables total h.spellingRoute
+
+/-- m3-inductive §1.5: opening the save at a stage gives the stage inside the save, entered at the save's entry, at
+the stage's own rows; the cached context and the checker store carry over. -/
+private theorem BlockStageNeutral.open_save {s₀ s : parse.Input} {g : RepGhost} {rows : List Model.Row}
+    {ds : List env.Decl} {checks : nbe.Store}
+    {reply : DeclMapReply} {saved : env.SavedDecls} {ev : env.Environment}
+    (h : BlockStageNeutral s₀ g rows ds s checks)
+    (hreply : ArcReplyOK s.env.decls reply)
+    (hsave : saveDeclsReply s.env reply = .ok (saved, ev)) :
+    let entry := { s with env := ev, transaction_failed := true }
+    SavedDeclsActive s saved entry ∧ BlockStageNeutralDuringSave s₀ s saved g entry ds entry checks ∧
+      CachedContextOK entry ∧ ContextNamesIn entry.context entry.env.names := by
+  classical
+  let entry := { s with env := ev, transaction_failed := true }
+  change SavedDeclsActive s saved entry ∧ BlockStageNeutralDuringSave s₀ s saved g entry ds entry checks ∧
+    CachedContextOK entry ∧ ContextNamesIn entry.context entry.env.names
+  obtain ⟨active, core, cache, names⟩ := h.toBlockStageCore.open_save hreply hsave
+  have hp := h.store
+  have rows := core.store.reads.envRows
+  have heq := save_decls_reply_environment hreply hsave
+  have hn : ev.names = s.env.names := by rw [heq]
+  have hk : ev.name_keys = s.env.name_keys := by rw [heq]
+  have hm : ev.name_map = s.env.name_map := by rw [heq]
+  have reads (n : U32) : lookupDeclInMap ev.decls n = lookupDeclInMap s.env.decls n := by
+    rw [rows.map, hp.envRows.map]
+  have getOpt (n : U32) : ev.get_opt n = s.env.get_opt n := by
+    rw [env_get_opt_rows rows, env_get_opt_rows hp.envRows]
+  have extend : ArenasExtend s entry := by
+    dsimp only [entry, ArenasExtend, NamesPrefix]
+    rw [hn, hk]
+    exact ArenasExtend.refl s
+  have kept : RowsKept s.env ev :=
+    fun m d found => ⟨d, (reads m).trans found, RowKept.refl d⟩
+  have holder {key : nbe.Known} {native : NativeVerdicts} (old : HolderOK s.t s.env key native) :
+      HolderOK entry.t entry.env key native :=
+    old.grow extend.2.2.1 extend.2.2.2.1 (by rw [hk]; exact .refl _)
+      (by rw [hn]; exact .refl _) kept
   have storeInvariant : ∃ (W : Layered.Nbe.World) (G : Layered.Nbe.Physical.Ghost),
       Layered.Nbe.Physical.StoreInv W G checks ev ∧
       ((checks.generation = none ∨ checks.generation = some entry.context.generation) →
@@ -9955,32 +10112,14 @@ private theorem BlockStageNeutral.open_save {s₀ s : parse.Input} {g : RepGhost
       exact h.stageLive.reservedNamed text n reserved (same.symm.trans resolves)
     · simpa only [hn] using h.stageLive.rowsNamed
     · simpa only [hn] using h.stageLive.namesWF
-  have route : SpellingRouteTotal entry := fun text htext key hkey =>
-    h.spellingRoute text htext key ((nameGetEq text).symm.trans hkey)
-  refine ⟨active, ?_, cache, ?_⟩
-  · exact
-      { arenas₀ := h.arenas.trans extend
-        arenas₁ := ArenasExtend.refl _
-        store := store
-        packed := h.packed.trans (BlockPackedFrame.of_save_decls hp.terms.store.terms.store hreply hsave)
-        caches := ⟨holder h.caches.baseHolder, by dsimp only [entry]; rw [heq]; exact h.caches.constant⟩
-        frame := h.frame
-        outer := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-        journal := journal
-        views := ⟨h.views.localMap, h.views.closures, h.views.copyMapsUnpacked⟩
-        nameMapTotal := fun text => by
-          obtain ⟨o, found⟩ := total text
-          exact ⟨o, (nameGetEq text).trans found⟩
-        spellingRoute := route
-        context := ContextWellFormed.of_cached cache
-        checksPhys := by simpa only [entry, hn] using h.checksPhys
-        stageRows := by simpa only [entry, hn] using h.stageRows
-        stageFacts := by simpa only [DeclFacts, entry, hn] using h.stageFacts
-        stageLive := live
-        holder := holder h.holder
-        storeInv := storeInvariant }
-  · simpa only [entry, hn] using
-      cached_context_names_in h.context hp.envRows hp.keys.tables total h.spellingRoute
+  refine ⟨active, ?_, cache, names⟩
+  exact
+    { toBlockStageCoreDuringSave := core
+      stageRows := by simpa only [entry, hn] using h.stageRows
+      stageFacts := by simpa only [DeclFacts, entry, hn] using h.stageFacts
+      stageLive := live
+      holder := holder h.holder
+      storeInv := storeInvariant }
 
 /-- m3-inductive §1.5: in the session specialization, opening the save at a stage gives the session during-save stage
 invariant. -/
@@ -10184,6 +10323,24 @@ theorem check_zero_rank_restores_stage_phys {s₀ s s' : parse.Input} {k : Model
     rw [sameNames]
     exact ⟨hstage.store.termsIn.mono len, hstage.store.names⟩
   exact ⟨shape, grow, back, hstage.of_terms_growth phys shape grow store⟩
+
+/-- m3-inductive §2.2 N4 at the physical stage: rewinding the template terms restores the physical stage. -/
+theorem check_zero_rank_restores_stage_core {s₀ s s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
+    {ds : List env.Decl} {checks : nbe.Store} {nst : inductive.Nested} {res : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hstage : BlockStageCore s₀ g rows ds s checks)
+    (hnst : NestedTermsWF nst s.t) (hnd : (nst.mapping.val.map Prod.fst).Nodup)
+    (hcall : inductive.Nested.check_zero_rank nst s res = .ok (r, s')) :
+    s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧ ArenasExtend s' s ∧
+      BlockStageCore s₀ g rows ds s' checks := by
+  obtain ⟨shape, grow, back, core, frame⟩ := check_zero_rank_core_frame hstage.store hnst hnd hcall
+  have sameNames : s'.env.names = s.env.names := by rw [shape]
+  have len := arenaLen_le_of_extends hstage.store.terms.store.terms.store.packed
+    core.terms.store.terms.store.packed grow.2.2.1.packed
+  have store : StorePhysOK checks s'.t.scope s'.env.names := by
+    rw [sameNames]
+    exact ⟨hstage.checksPhys.termsIn.mono len, hstage.checksPhys.names⟩
+  exact ⟨shape, grow, back, hstage.of_terms_growth core frame shape grow store⟩
 
 
 /-- m3-inductive §2.4, N4: `check_zero_rank` takes a checkpoint, runs the template groups in the name-blind window
@@ -10923,6 +11080,58 @@ theorem nested_recursor_names_stage_phys {s₀ s s' : parse.Input} {k : Model.K}
   have equal := DenotesName.inj phys.keys denotes rowDenotes.name
   have key := equal.trans (phys.envRows.names n raw present)
   change rowsAfter g.rows ds n = some raw at present
+  rw [← key, (mapFacts p mem).2.2] at present
+  cases present
+
+/-- m3-inductive §2.2 N2 at the physical stage: the count update and recursor-name allocation keep the physical
+stage. A successful allocation yields the name bounds of the auxiliary names and the freshness of the public
+restoration names against the caller's rows. -/
+theorem nested_recursor_names_stage_core {s₀ s s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
+    {ds : List env.Decl} {checks : nbe.Store} {nst nst' : inductive.Nested}
+    {inds : Slice inductive.Ind} {recnames : Slice U32} {nnested : Usize}
+    {r : core.result.Result (alloc.vec.Vec U32 × alloc.vec.Vec (U32 × U32))
+      (error_ast.Error error.Diagnostic)}
+    (hstage : BlockStageCore s₀ g rows ds s checks) (hnst : NestedWF nst s)
+    (hinds : ∀ ind ∈ inds.val, IndNamesIn (arenaLen s.env.names) ind)
+    (hrecn : ∀ n ∈ recnames.val, n.val < arenaLen s.env.names)
+    (hcount : inductive.Nested.set_nested_count nst nnested = .ok nst')
+    (hcall : inductive.Nested.recursor_names nst' s inds recnames = .ok (r, s')) :
+    ArenasExtend s s' ∧ BlockStageCore s₀ g rows ds s' checks ∧
+    NestedWF nst' s' ∧ nst'.mapping = nst.mapping ∧
+    ∀ aux recmap, r = .Ok (aux, recmap) →
+      aux.val = recnames.val ++ recmap.val.map Prod.fst ∧
+      (∀ n ∈ aux.val, n.val < arenaLen s'.env.names) ∧
+      ∀ p ∈ recmap.val, p.1.val < arenaLen s'.env.names ∧ p.2.val < arenaLen s'.env.names ∧
+        ∀ row ∈ rows, ¬ DenotesName s' p.2 row.name := by
+  obtain ⟨shape, values⟩ := setNestedCount hcount
+  have nstCount : NestedWF nst' s := by
+    have indTerms : ∀ i ∈ nst'.inds.val, IndHandlesIn s.t i := by
+      intro i mem
+      rw [values, List.mem_map] at mem
+      obtain ⟨before, atBefore, rfl⟩ := mem
+      exact hnst.terms.inds before atBefore
+    have indNames : ∀ i ∈ nst'.inds.val, IndNamesIn (arenaLen s.env.names) i := by
+      intro i mem
+      rw [values, List.mem_map] at mem
+      obtain ⟨before, atBefore, rfl⟩ := mem
+      exact hnst.inds before atBefore
+    rw [shape] at indTerms indNames ⊢
+    exact ⟨{ hnst.terms with inds := indTerms }, hnst.noLocalNames, hnst.ps, indNames,
+      hnst.indNames, hnst.ctors, hnst.mappingNames, hnst.ctorMapping, hnst.skipNames⟩
+  obtain ⟨grow, core, frame, pass, names⟩ :=
+    nested_recursor_names_sim hstage.store nstCount hinds hrecn hcall
+  have terms := arenaLen_le_of_extends hstage.store.terms.store.terms.store.packed
+    core.terms.store.terms.store.packed grow.2.2.1.packed
+  have levels := arenaLen_le_of_extends hstage.store.terms.levels.mem core.terms.levels.mem grow.2.2.2.1
+  have stage := hstage.of_input_names core frame pass grow
+  refine ⟨grow, stage, nstCount.grow_bounds terms levels pass.env.growth.1, by rw [shape], ?_⟩
+  intro aux recmap accepted
+  obtain ⟨auxValues, auxBounds, mapFacts⟩ := names aux recmap accepted
+  refine ⟨auxValues, auxBounds, fun p mem => ⟨(mapFacts p mem).1, (mapFacts p mem).2.1, ?_⟩⟩
+  intro row member denotes
+  obtain ⟨n, raw, present, rowDenotes⟩ := stage.forward row member
+  have equal := DenotesName.inj core.keys denotes rowDenotes.name
+  have key := equal.trans (core.envRows.names n raw present)
   rw [← key, (mapFacts p mem).2.2] at present
   cases present
 
