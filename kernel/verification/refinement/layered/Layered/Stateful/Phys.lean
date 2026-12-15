@@ -245,7 +245,8 @@ theorem termNamesIn_mono_names {t : term.Terms} {e₀ e : env.Environment}
   have hle := arenaLen_le_of_prefix_ph hw₀ hw hpre.1
   refine ⟨fun i u hu => ?_, fun i n hc => ?_⟩
   · have h := hn.levels i u hu
-    cases u <;> simp only [UnivNamesIn] at h ⊢ <;> omega
+    cases u <;> simp only [UnivNamesIn] at h ⊢
+    omega
   · have h := hn.nodes i n hc
     cases n <;> simp only [NodeNamesIn] at h ⊢ <;> omega
 
@@ -468,7 +469,7 @@ theorem denotesRow_total_of_wf {s : parse.Input} {rows : U32 → Option env.Decl
 `Model.ULevel`, or `Model.Term` in `s₀` as in any extension `s`.
 Proof idea: `total_of_wf` at `s₀`, lifted along `ArenaExtends` (`arenaExtends_of_prefix_wf`),
 unified by `Denotes*.functional`. -/
-theorem denotesName_restrict {s₀ s : parse.Input} {rows₀ rows : U32 → Option env.Decl}
+theorem denotesName_restrict {s₀ s : parse.Input} {rows₀ : U32 → Option env.Decl}
     (hp₀ : RepPhysFailed s₀ rows₀) (hext : ArenasExtend s₀ s)
     {n : U32} (hn : n.val < arenaLen s₀.env.name_keys) {nm : Model.Name}
     (h : DenotesName s n nm) : DenotesName s₀ n nm := by
@@ -476,7 +477,7 @@ theorem denotesName_restrict {s₀ s : parse.Input} {rows₀ rows : U32 → Opti
   rw [DenotesName.functional h (DenotesName.mono hext h₀)]
   exact h₀
 
-theorem denotesLevel_restrict {s₀ s : parse.Input} {rows₀ rows : U32 → Option env.Decl}
+theorem denotesLevel_restrict {s₀ s : parse.Input} {rows₀ : U32 → Option env.Decl}
     (hp₀ : RepPhysFailed s₀ rows₀) (hext : ArenasExtend s₀ s)
     {l : U32} (hl : l.val < arenaLen s₀.t.u.levels) {u : Model.ULevel}
     (h : DenotesLevel s l u) : DenotesLevel s₀ l u := by
@@ -484,7 +485,7 @@ theorem denotesLevel_restrict {s₀ s : parse.Input} {rows₀ rows : U32 → Opt
   rw [DenotesLevel.functional h (DenotesLevel.mono hext h₀)]
   exact h₀
 
-theorem denotesTerm_restrict {s₀ s : parse.Input} {rows₀ rows : U32 → Option env.Decl}
+theorem denotesTerm_restrict {s₀ s : parse.Input} {rows₀ : U32 → Option env.Decl}
     (hp₀ : RepPhysFailed s₀ rows₀) (hext : ArenasExtend s₀ s)
     {e : U32} (he : e.val < termLen s₀.t.scope) {t : Model.Term}
     (h : DenotesTerm s e t) : DenotesTerm s₀ e t := by
@@ -646,7 +647,7 @@ theorem ArenaSame.wf {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verif
   refine ⟨fun i hi => ?_, fun i hi => ?_, ?_, ?_⟩
   · rw [h.cell]; exact hw.cells i (by rw [h.len] at hi; exact hi)
   · rw [h.cell]; exact hw.past i (by rw [h.len] at hi; exact hi)
-  · first | (rw [h.base]; exact hw.base) | (rw [← h.base]; exact hw.base)
+  · rw [h.base]; exact hw.base
   · rw [h.len]; exact hw.bounded
 
 theorem ArenaSame.vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (h : ArenaSame a b) :
@@ -788,7 +789,7 @@ theorem TermStoreSame.wf {s s' : scope_backend.Storage} (h : TermStoreSame s s')
     by rw [h.wide_masks.len]; exact a13⟩
 
 private theorem lookup_loop_same {s s' : scope_backend.Storage}
-    (hs : ArenaReads s.free_bounds s'.free_bounds) (hw : ArenaWF s.free_bounds) (e : U32) :
+    (hs : ArenaReads s.free_bounds s'.free_bounds) (e : U32) :
     ∀ (lo len : Usize) (r : _root_.Sum U32 Unit),
       scope_backend.Storage.free_bound_lookup_base_loop s e lo len = .ok r →
         lookupLoopOn s' e lo len = .ok r := by
@@ -851,7 +852,7 @@ theorem TermStoreSame.freeSlow {s s' : scope_backend.Storage} (h : TermStoreSame
       · rename_i h0
         simp only [h0, ↓reduceIte]
         obtain ⟨r, hr, ho⟩ := bind_eq_ok ho
-        have hr' := lookup_loop_same h.free_bounds hw e _ _ _ hr
+        have hr' := lookup_loop_same h.free_bounds e _ _ _ hr
         unfold lookupLoopOn at hr'
         rw [hr', bind_ok]
         exact ho
