@@ -12,8 +12,11 @@
 - `leap env lean`, `lake env lean` and the `lean` command supplied by Leap use Lean’s defaults plus explicit flags for the requested file. They keep these results separate from builds that apply the lakefile’s settings.
 - Before publication, each release must compile and load a precompiled Lean module from a cold cache using the LLVM tools in the downloaded archive. The test also checks the result of running the module’s code.
 - Leap stores compiled Lake configuration files in `.lake/leap/config`. Switching between Leap and stock Lake in the same workspace leaves stock Lake’s `.lake/config` intact. If an earlier Leap build already caused an incompatible header error in that directory, move `.lake/config` aside and rerun `lake build` to regenerate it.
+- When you switch build targets, Leap reuses native libraries compiled for shared imports if the module artifacts and the way they call other functions are unchanged.
+- `leap build` and `leap lean` replay cached warnings from dependencies imported by the requested targets. These warnings count toward `--wfail`. The `lean` command and `leap env lean` skip cached dependency warnings.
 - A metaprogram that catches a declaration type mismatch can still encounter a difference from stock Lean. If the check used part of its heartbeat budget, Leap can give recovery a fresh budget and introduce a named axiom where stock Lean leaves the name unavailable. The rejected proof is discarded. Use `#print axioms` on a downstream theorem to see whether it depends on that axiom.
 - Leap’s kernel can time out on proofs that stock Lean accepts at the same heartbeat limit. When comparing two applications of the same function, Leap can unfold the function body and repeat work for every copy of an argument. This affects some generated proofs. If you hit this timeout, check the unchanged proof with stock Lean.
+- Reusing a stock `.olean` checks its declarations under the module’s effective `maxHeartbeats` and `maxRecDepth` settings (keeping explicit `0` unlimited). If the kernel refuses a stock `.olean`, Leap discards it cleanly and builds the module from source instead of accepting partial results or leaking options into later modules.
 
 ## 4.36-0.6
 

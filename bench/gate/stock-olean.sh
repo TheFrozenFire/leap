@@ -3328,3 +3328,546 @@ LEAN
 dwr_rc=$?
 row dep-warning-replay $(( dwr_rc == 0 )) "$dwr_detail"
 rm -rf "$dwr_dir" "$dwr_home"
+
+# metadata-cache-invalidation: `System.FilePath.pathExists`/`metadata` on regular files must invalidate `UserCache`,
+# `dependency_set`, and warm importers on deletion/restoration/creation while preserving warm cache reuse when
+# unchanged; directory `metadata`/`isDir` and `readDir` observations fail closed so mutations never serve stale hits.
+meta_dir="$w/meta-cache-ws"
+meta_home="$w/home-meta-cache"
+mkdir -p "$meta_dir/ws/App" "$meta_dir/ws/.lake/packages/optdep/OptDep" "$meta_dir/ws-absent/Abs" "$meta_home/.cache/leap/toolchains"
+ln -sfn "$set" "$meta_home/.cache/leap/toolchains/$LEAN_ELAN"
+meta_detail=$(
+  set -euo pipefail
+  LEAP_META_BIN="$meta_dir/bin"
+  mkdir -p "$LEAP_META_BIN"
+  ln -sf "$BIN" "$LEAP_META_BIN/leap"
+  LEAP="$LEAP_META_BIN/leap"
+  run_m() {
+    local d=$1; shift
+    (cd "$d" && HOME="$meta_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" "$@") 2>&1
+  }
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$meta_dir/ws/lean-toolchain"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$meta_dir/ws/.lake/packages/optdep/lean-toolchain"
+  cat > "$meta_dir/ws/.lake/packages/optdep/lakefile.toml" <<'TOML'
+name = "optdep"
+defaultTargets = ["OptDep"]
+[[lean_lib]]
+name = "OptDep"
+TOML
+  cat > "$meta_dir/ws/.lake/packages/optdep/OptDep/Probe.lean" <<'LEAN'
+import Lean
+namespace OptDep
+open Lean Elab Term
+elab "dep_opt!" : term => do
+  return mkConst (if ← ("opt.txt" : System.FilePath).pathExists then ``Bool.true else ``Bool.false)
+def hasOpt : Bool := dep_opt!
+end OptDep
+LEAN
+  cat > "$meta_dir/ws/lakefile.toml" <<'TOML'
+name = "app"
+defaultTargets = ["App"]
+[[require]]
+name = "optdep"
+path = ".lake/packages/optdep"
+[[lean_lib]]
+name = "App"
+TOML
+  cat > "$meta_dir/ws/App/LocalProbe.lean" <<'LEAN'
+import Lean
+namespace App
+open Lean Elab Term
+elab "local_opt!" : term => do
+  return mkConst (if ← ("local.txt" : System.FilePath).pathExists then ``Bool.true else ``Bool.false)
+def hasLocal : Bool := local_opt!
+run_meta do logInfo m!"LOCAL_OPT={hasLocal}"
+end App
+LEAN
+  cat > "$meta_dir/ws/App/UseLocal.lean" <<'LEAN'
+import App.LocalProbe
+import Lean
+open Lean
+run_meta do logInfo m!"USE_LOCAL={App.hasLocal}"
+LEAN
+  cat > "$meta_dir/ws/App/UseDep.lean" <<'LEAN'
+import OptDep.Probe
+import Lean
+open Lean
+run_meta do logInfo m!"USE_DEP={OptDep.hasOpt}"
+LEAN
+  cat > "$meta_dir/ws/App/DirProbe.lean" <<'LEAN'
+import Lean
+open Lean Elab Term
+elab "dir_opt!" : term => do
+  return mkConst (if ← ("optdir" : System.FilePath).isDir then ``Bool.true else ``Bool.false)
+def hasDir : Bool := dir_opt!
+run_meta do logInfo m!"DIR_OPT={hasDir}"
+LEAN
+  cat > "$meta_dir/ws/App/ListProbe.lean" <<'LEAN'
+import Lean
+open Lean Elab Term
+elab "list_n!" : term => do
+  let es ← ("listdir" : System.FilePath).readDir
+  return mkNatLit es.size
+def listN : Nat := list_n!
+run_meta do logInfo m!"LIST_N={listN}"
+LEAN
+
+  # 1. Existing -> warm hit (positive cache reuse) -> deleted -> warm hit -> restored -> warm hit
+  printf 'hello\n' > "$meta_dir/ws/opt.txt"
+  printf 'world\n' > "$meta_dir/ws/local.txt"
+  t=$(run_m "$meta_dir/ws" "$LEAP" build App.UseLocal App.UseDep)
+  printf '%s\n' "$t" | grep -qF "LOCAL_OPT=true"
+  printf '%s\n' "$t" | grep -qF "USE_LOCAL=true"
+  printf '%s\n' "$t" | grep -qF "USE_DEP=true"
+  t=$(run_m "$meta_dir/ws" "$LEAP" build App.UseLocal App.UseDep)
+  printf '%s\n' "$t" | grep -qF "Workspace modules up to date"
+  printf '%s\n' "$t" | grep -qF "USE_LOCAL=true"
+  printf '%s\n' "$t" | grep -qF "USE_DEP=true"
+  t=$(  run_m "$meta_dir/ws" "$LEAP" lean App/UseLocal.lean); printf '%s\n' "$t" | grep -qF "USE_LOCAL=true"
+  t=$(  run_m "$meta_dir/ws" "$LEAP" lean App/UseDep.lean); printf '%s\n' "$t" | grep -qF "USE_DEP=true"
+
+  rm -f "$meta_dir/ws/opt.txt" "$meta_dir/ws/local.txt"
+  t=$(run_m "$meta_dir/ws" "$LEAP" build App.UseLocal App.UseDep)
+  printf '%s\n' "$t" | grep -qF "LOCAL_OPT=false"
+  printf '%s\n' "$t" | grep -qF "USE_LOCAL=false"
+  printf '%s\n' "$t" | grep -qF "USE_DEP=false"
+  ! printf '%s\n' "$t" | grep -qF "USE_LOCAL=true"
+  ! printf '%s\n' "$t" | grep -qF "USE_DEP=true"
+  t=$(  run_m "$meta_dir/ws" "$LEAP" lean App/UseLocal.lean); printf '%s\n' "$t" | grep -qF "USE_LOCAL=false"
+  t=$(  run_m "$meta_dir/ws" "$LEAP" lean App/UseDep.lean); printf '%s\n' "$t" | grep -qF "USE_DEP=false"
+  # Warm reuse while absent
+  t=$(run_m "$meta_dir/ws" "$LEAP" build App.UseLocal App.UseDep)
+  printf '%s\n' "$t" | grep -qF "Workspace modules up to date"
+  printf '%s\n' "$t" | grep -qF "USE_LOCAL=false"
+  printf '%s\n' "$t" | grep -qF "USE_DEP=false"
+
+  # Restore files -> invalidates absent entries -> warm reuse after restore
+  printf 'hello\n' > "$meta_dir/ws/opt.txt"
+  printf 'world\n' > "$meta_dir/ws/local.txt"
+  t=$(run_m "$meta_dir/ws" "$LEAP" build App.UseLocal App.UseDep)
+  printf '%s\n' "$t" | grep -qF "LOCAL_OPT=true"
+  printf '%s\n' "$t" | grep -qF "USE_LOCAL=true"
+  printf '%s\n' "$t" | grep -qF "USE_DEP=true"
+  t=$(  run_m "$meta_dir/ws" "$LEAP" lean App/UseLocal.lean); printf '%s\n' "$t" | grep -qF "USE_LOCAL=true"
+  t=$(  run_m "$meta_dir/ws" "$LEAP" lean App/UseDep.lean); printf '%s\n' "$t" | grep -qF "USE_DEP=true"
+  t=$(run_m "$meta_dir/ws" "$LEAP" build App.UseLocal App.UseDep)
+  printf '%s\n' "$t" | grep -qF "Workspace modules up to date"
+
+  # 2. Cold absent -> warm absent hit -> created -> warm present hit
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$meta_dir/ws-absent/lean-toolchain"
+  cat > "$meta_dir/ws-absent/lakefile.toml" <<'TOML'
+name = "abs"
+defaultTargets = ["Abs"]
+[[lean_lib]]
+name = "Abs"
+TOML
+  cat > "$meta_dir/ws-absent/Abs/Flag.lean" <<'LEAN'
+import Lean
+open Lean Elab Term
+elab "flag_opt!" : term => do
+  return mkConst (if ← ("flag.txt" : System.FilePath).pathExists then ``Bool.true else ``Bool.false)
+def hasFlag : Bool := flag_opt!
+run_meta do logInfo m!"FLAG={hasFlag}"
+LEAN
+  t=$(  run_m "$meta_dir/ws-absent" "$LEAP" build Abs.Flag); printf '%s\n' "$t" | grep -qF "FLAG=false"
+  t=$(run_m "$meta_dir/ws-absent" "$LEAP" build Abs.Flag)
+  printf '%s\n' "$t" | grep -qF "Workspace modules up to date"
+  printf '%s\n' "$t" | grep -qF "FLAG=false"
+  printf 'on\n' > "$meta_dir/ws-absent/flag.txt"
+  t=$(run_m "$meta_dir/ws-absent" "$LEAP" build Abs.Flag)
+  printf '%s\n' "$t" | grep -qF "FLAG=true"
+  ! printf '%s\n' "$t" | grep -qF "FLAG=false"
+  t=$(run_m "$meta_dir/ws-absent" "$LEAP" build Abs.Flag)
+  printf '%s\n' "$t" | grep -qF "Workspace modules up to date"
+  printf '%s\n' "$t" | grep -qF "FLAG=true"
+
+  # 3. Directory `isDir` and `readDir` fail closed (never serve stale hits)
+  mkdir -p "$meta_dir/ws/optdir" "$meta_dir/ws/listdir"
+  touch "$meta_dir/ws/listdir/a"
+  t=$(  run_m "$meta_dir/ws" "$LEAP" build App.DirProbe); printf '%s\n' "$t" | grep -qF "DIR_OPT=true"
+  rmdir "$meta_dir/ws/optdir"
+  t=$(  run_m "$meta_dir/ws" "$LEAP" build App.DirProbe); printf '%s\n' "$t" | grep -qF "DIR_OPT=false"
+  t=$(  run_m "$meta_dir/ws" "$LEAP" build App.ListProbe); printf '%s\n' "$t" | grep -qF "LIST_N=1"
+  touch "$meta_dir/ws/listdir/b"
+  t=$(  run_m "$meta_dir/ws" "$LEAP" build App.ListProbe); printf '%s\n' "$t" | grep -qF "LIST_N=2"
+
+  echo "ok (existing->deleted->restored, absent->created, warm importers & reuse controls, dir/readDir fail-closed)"
+) 2>&1
+meta_rc=$?
+row metadata-cache-invalidation $(( meta_rc == 0 )) "$meta_detail"
+rm -rf "$meta_dir" "$meta_home"
+
+# lake-target-facets: support Lake `:facet` target specs on clean & warm builds, verify built artifacts and
+# consumers, preserve filenames/paths containing colons, and report clear diagnostics on invalid/unsupported facets.
+facet_dir="$w/facets-ws"
+facet_home="$w/home-facets"
+mkdir -p "$facet_dir/ws/App" "$facet_dir/ws/src:v1" "$facet_dir/ws/dir:colon" "$facet_home/.cache/leap/toolchains"
+ln -sfn "$set" "$facet_home/.cache/leap/toolchains/$LEAN_ELAN"
+facet_detail=$(
+  set -euo pipefail
+  FACET_BIN="$facet_dir/bin"
+  mkdir -p "$FACET_BIN"
+  ln -sf "$BIN" "$FACET_BIN/leap"
+  LEAP="$FACET_BIN/leap"
+  run_f() {
+    local d=$1; shift
+    (cd "$d" && HOME="$facet_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" "$@") 2>&1
+  }
+  expect_f_fail() {
+    local d=$1 needle=$2; shift 2
+    local txt rc
+    set +e
+    txt=$(run_f "$d" "$@")
+    rc=$?
+    set -e
+    if [ "$rc" -eq 0 ]; then
+      echo "expected failure ($needle) for: $*"
+      printf '%s\n' "$txt"
+      return 1
+    fi
+    if ! printf '%s\n' "$txt" | grep -qF "$needle"; then
+      echo "missing '$needle' in failure output for: $*"
+      printf '%s\n' "$txt"
+      return 1
+    fi
+  }
+
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$facet_dir/ws/lean-toolchain"
+  cat > "$facet_dir/ws/lakefile.toml" <<'TOML'
+name = "app"
+defaultTargets = ["App"]
+
+[[lean_lib]]
+name = "App"
+
+[[lean_lib]]
+name = "ColonMod"
+srcDir = "src:v1"
+
+[[lean_exe]]
+name = "myexe"
+root = "App.Main"
+TOML
+  cat > "$facet_dir/ws/App/Helper.lean" <<'LEAN'
+namespace App
+def helperVal : Nat := 42
+end App
+LEAN
+  cat > "$facet_dir/ws/App/Main.lean" <<'LEAN'
+import App.Helper
+def main : IO Unit := IO.println s!"MYEXE_OK={App.helperVal}"
+LEAN
+  cat > "$facet_dir/ws/App/Consumer.lean" <<'LEAN'
+import App.Main
+#eval IO.println s!"CONSUMER_OK={App.helperVal}"
+LEAN
+  cat > "$facet_dir/ws/App.lean" <<'LEAN'
+import App.Main
+import App.Consumer
+LEAN
+  cat > "$facet_dir/ws/src:v1/ColonMod.lean" <<'LEAN'
+def colonVal : Nat := 7
+#eval IO.println s!"COLON_MOD_OK={colonVal}"
+LEAN
+  cat > "$facet_dir/ws/dir:colon/Scratch.lean" <<'LEAN'
+#eval IO.println "SCRATCH_COLON_OK"
+LEAN
+
+  # 1. Clean build via module `:olean` facet, then verify warm reuse & downstream consumer
+  run_f "$facet_dir/ws" "$LEAP" build App.Main:olean >/dev/null
+  t=$(run_f "$facet_dir/ws" "$LEAP" build App.Main)
+  printf '%s\n' "$t" | grep -qF "Workspace modules up to date"
+  t=$(run_f "$facet_dir/ws" "$LEAP" build App.Main:olean)
+  printf '%s\n' "$t" | grep -qF "Workspace modules up to date"
+  t=$(  run_f "$facet_dir/ws" "$LEAP" lean App/Consumer.lean); printf '%s\n' "$t" | grep -qF "CONSUMER_OK=42"
+
+  # 2. Other supported module, library, and executable facet forms (clean + warm)
+  run_f "$facet_dir/ws" "$LEAP" build +App.Main:olean >/dev/null
+  run_f "$facet_dir/ws" "$LEAP" build App.Main:leanArts >/dev/null
+  run_f "$facet_dir/ws" "$LEAP" build App/Main.lean:olean >/dev/null
+  run_f "$facet_dir/ws" "$LEAP" build App.Main: >/dev/null
+  run_f "$facet_dir/ws" "$LEAP" build @app/App.Main:olean >/dev/null
+  run_f "$facet_dir/ws" "$LEAP" build app/+App.Main:olean >/dev/null
+  run_f "$facet_dir/ws" "$LEAP" build App:default >/dev/null
+  run_f "$facet_dir/ws" "$LEAP" build App:leanArts >/dev/null
+  run_f "$facet_dir/ws" "$LEAP" build myexe:exe >/dev/null
+  [ -x "$facet_dir/ws/.lake/build/bin/myexe" ]
+  t=$(  HOME="$facet_home" "$facet_dir/ws/.lake/build/bin/myexe"); printf '%s\n' "$t" | grep -qF "MYEXE_OK=42"
+  rm -f "$facet_dir/ws/.lake/build/bin/myexe"
+  run_f "$facet_dir/ws" "$LEAP" build myexe:default >/dev/null
+  [ -x "$facet_dir/ws/.lake/build/bin/myexe" ]
+  t=$(  HOME="$facet_home" "$facet_dir/ws/.lake/build/bin/myexe"); printf '%s\n' "$t" | grep -qF "MYEXE_OK=42"
+
+  # 3. Filenames/paths containing colons (declared module, declared module + facet, and scratch file)
+  t=$(  run_f "$facet_dir/ws" "$LEAP" build src:v1/ColonMod.lean); printf '%s\n' "$t" | grep -qF "COLON_MOD_OK=7"
+  t=$(run_f "$facet_dir/ws" "$LEAP" build src:v1/ColonMod.lean:olean)
+  printf '%s\n' "$t" | grep -qF "Workspace modules up to date"
+  t=$(  run_f "$facet_dir/ws" "$LEAP" lean dir:colon/Scratch.lean); printf '%s\n' "$t" | grep -qF "SCRATCH_COLON_OK"
+
+  # 4. Unknown, non-buildable, unsupported, and malformed facet diagnostics
+  expect_f_fail "$facet_dir/ws" "unknown module facet" "$LEAP" build App.Main:default
+  expect_f_fail "$facet_dir/ws" "unknown module facet" "$LEAP" build App.Main:bogus
+  expect_f_fail "$facet_dir/ws" "unknown lean_lib facet" "$LEAP" build App:olean
+  expect_f_fail "$facet_dir/ws" "unknown lean_exe facet" "$LEAP" build myexe:olean
+  expect_f_fail "$facet_dir/ws" "unknown package facet" "$LEAP" build @app:default
+  expect_f_fail "$facet_dir/ws" "is not a build target" "$LEAP" build App.Main:imports
+  expect_f_fail "$facet_dir/ws" "is not a build target" "$LEAP" build App:modules
+  expect_f_fail "$facet_dir/ws" "unsupported module facet" "$LEAP" build App.Main:c
+  expect_f_fail "$facet_dir/ws" "unsupported module facet" "$LEAP" build App.Main:o
+  expect_f_fail "$facet_dir/ws" "unsupported lean_lib facet" "$LEAP" build App:static
+  expect_f_fail "$facet_dir/ws" "unsupported lean_lib facet" "$LEAP" build App:shared
+  expect_f_fail "$facet_dir/ws" "invalid target specifier" "$LEAP" build App.Main:a:b
+
+  echo "ok (module/lib/exe facets clean+warm, artifact consumers, colon paths, invalid/non-buildable/unsupported diagnostics)"
+) 2>&1
+facet_rc=$?
+row lake-target-facets $(( facet_rc == 0 )) "$facet_detail"
+rm -rf "$facet_dir" "$facet_home"
+
+
+# olean-limits: stock .olean conversion respects each module's effective maxHeartbeats and maxRecDepth
+# (preserving explicit 0 = unlimited), rejects refusals atomically without partial commits or option leakage,
+# recovers cleanly via source retry (or typed failure in --olean-only), and routes post-commit failures through
+# clean-process recovery (or clean failure without in-process retry when unsupervised) with zero stale cache.
+ol_dir=$w/olean-limits
+ol_home=$w/home-olean-limits
+rm -rf "$ol_dir" "$ol_home"
+mkdir -p "$ol_dir" "$ol_home"
+ol_detail=$(
+  set -euo pipefail
+  python3 - "$BIN" "$TC" "$set" "$LEAN_ELAN" "$LEAN_TOOLCHAIN" "$ol_dir" "$ol_home" <<'PY'
+import json, os, shutil, subprocess as sp, sys
+from pathlib import Path
+
+BIN = Path(sys.argv[1])
+TC_BIN = Path(sys.argv[2])
+TC_SET = Path(sys.argv[3])
+ELAN_NAME = sys.argv[4]
+TOOLCHAIN = sys.argv[5]
+tmp = Path(sys.argv[6])
+home = Path(sys.argv[7])
+
+bindir = tmp / "bin"
+bindir.mkdir(parents=True, exist_ok=True)
+(bindir / "leap").symlink_to(BIN)
+(home / ".cache/leap/toolchains").mkdir(parents=True, exist_ok=True)
+(home / ".cache/leap/toolchains" / ELAN_NAME).symlink_to(TC_SET)
+if (Path.home() / ".elan").exists() and not (home / ".elan").exists():
+    (home / ".elan").symlink_to(Path.home() / ".elan")
+for sub in ("native", "prepared", "image-hashes"):
+    src = Path.home() / ".cache/leap" / sub
+    dst = home / ".cache/leap" / sub
+    if src.exists() and not dst.exists():
+        dst.symlink_to(src)
+
+ws = tmp / "ws"
+for d in ("ZeroLim", "DefaultLim", "TightHb", "TightDepth"):
+    (ws / d).mkdir(parents=True, exist_ok=True)
+(ws / "lean-toolchain").write_text(TOOLCHAIN + "\n")
+(ws / "lakefile.lean").write_text("""import Lake
+open Lake DSL
+
+package oleanlim
+
+lean_lib ZeroLim where
+  leanOptions := #[⟨`maxHeartbeats, 0⟩]
+
+lean_lib DefaultLim
+
+lean_lib TightHb where
+  leanOptions := #[⟨`maxHeartbeats, 10⟩]
+
+lean_lib TightDepth where
+  leanOptions := #[⟨`maxRecDepth, 32⟩]
+""")
+
+def deep_succ(n: int) -> str:
+    return "Nat.succ (" * n + "Nat.zero" + ")" * n
+
+(ws / "DefaultLim/Heavy.lean").write_text("""def work : Nat → Nat → Bool
+  | 0, _ => true
+  | n + 1, k =>
+    match work n (k + k) with
+    | true => work n (k + k + 1)
+    | false => false
+
+theorem heavy : work 12 1 = true := rfl
+""")
+(ws / "ZeroLim/Heavy.lean").write_text("""import DefaultLim.Heavy
+
+theorem zeroHeavy : work 12 1 = true := rfl
+""")
+(ws / "DefaultLim/Consumer.lean").write_text("""import DefaultLim.Heavy
+import ZeroLim.Heavy
+def consumerOk : Nat := 1
+""")
+(ws / "TightHb/Recover.lean").write_text("""import DefaultLim.Heavy
+
+set_option maxHeartbeats 200000 in
+theorem tightHeavy : work 12 1 = true := rfl
+""")
+(ws / "TightHb/OkAfter.lean").write_text("def okAfter : Nat := 42\n")
+(ws / "TightDepth/Recover.lean").write_text(f"""set_option maxRecDepth 2048 in
+def deep : Nat := {deep_succ(600)}
+""")
+
+base_env = os.environ.copy()
+base_env["HOME"] = str(home)
+base_env["PATH"] = f"{TC_BIN}:{base_env['PATH']}"
+base_env["LEAP_CACHE_URL"] = "http://127.0.0.1:9"
+
+sp.run(
+    [
+        str(TC_BIN / "lake"), "build",
+        "ZeroLim.Heavy", "DefaultLim.Heavy", "DefaultLim.Consumer",
+        "TightHb.Recover", "TightHb.OkAfter", "TightDepth.Recover",
+    ],
+    cwd=ws, env=base_env, check=True, stdout=sp.PIPE, stderr=sp.STDOUT,
+)
+
+def read_rows(status_path: Path):
+    rows = {}
+    if status_path.exists():
+        for line in status_path.read_text().splitlines():
+            if line.strip():
+                r = json.loads(line)
+                rows[r["module"]] = r
+    return rows
+
+def run_leap(args, expect_ok=True, extra_env=None):
+    env = base_env.copy()
+    if extra_env:
+        env.update(extra_env)
+    p = sp.run([str(bindir / "leap")] + args, cwd=ws, env=env, text=True, stdout=sp.PIPE, stderr=sp.STDOUT)
+    if expect_ok and p.returncode != 0:
+        raise RuntimeError(f"leap {args} failed ({p.returncode}):\n{p.stdout}")
+    if not expect_ok and p.returncode == 0:
+        raise RuntimeError(f"leap {args} unexpectedly succeeded:\n{p.stdout}")
+    return p.returncode, p.stdout, read_rows(ws / ".lake/leap/build/status.jsonl")
+
+def wipe_user_modules():
+    for sub in ("artifacts", "index", "modules"):
+        d = home / ".cache/leap" / sub
+        if d.exists():
+            shutil.rmtree(d)
+
+# 1. Explicit zero (maxHeartbeats=0) and default limits convert cleanly from stock .olean.
+_, _, rows = run_leap(["build", "--no-ansi", "--olean-only", "ZeroLim.Heavy", "DefaultLim.Heavy"])
+assert rows["ZeroLim.Heavy"]["status"] == "built" and rows["ZeroLim.Heavy"].get("olean") is True, rows["ZeroLim.Heavy"]
+assert rows["DefaultLim.Heavy"]["status"] == "built" and rows["DefaultLim.Heavy"].get("olean") is True, rows["DefaultLim.Heavy"]
+
+# 2. Heartbeat refusal in --olean-only: typed kind=timeout, sibling OkAfter succeeds on same --jobs 1 worker,
+#    and zero cache pollution for the refused module.
+_, out, rows = run_leap(["build", "--no-ansi", "--olean-only", "--jobs", "1", "TightHb.Recover", "TightHb.OkAfter"], expect_ok=False)
+r = rows["TightHb.Recover"]
+assert r["status"] == "failed" and r["stage"] == "olean" and r["kind"] == "timeout", r
+assert "kernel check refused stock .olean (timeout)" in r["reason"], r
+assert "kernel check refused stock .olean (timeout)" in out, out
+assert rows["TightHb.OkAfter"]["status"] == "built" and rows["TightHb.OkAfter"].get("olean") is True, rows["TightHb.OkAfter"]
+_, _, rows2 = run_leap(["build", "--no-ansi", "--olean-only", "TightHb.Recover"], expect_ok=False)
+assert rows2["TightHb.Recover"]["status"] == "failed" and rows2["TightHb.Recover"]["kind"] == "timeout", rows2
+
+# 3. Heartbeat refusal -> source retry with local set_option succeeds, cold -> warm source cache.
+_, _, rows = run_leap(["build", "--no-ansi", "TightHb.Recover"])
+r = rows["TightHb.Recover"]
+assert r["status"] == "built" and not r.get("olean") and not r.get("cached"), r
+_, _, rows_w = run_leap(["build", "--no-ansi", "TightHb.Recover"])
+rw = rows_w["TightHb.Recover"]
+assert rw["status"] == "built" and rw.get("cached") is True and not rw.get("olean"), rw
+
+# 4. maxRecDepth refusal typed in --olean-only -> source retry with local set_option succeeds.
+_, _, rows = run_leap(["build", "--no-ansi", "--olean-only", "TightDepth.Recover"], expect_ok=False)
+r = rows["TightDepth.Recover"]
+assert r["status"] == "failed" and r["stage"] == "olean" and r["kind"] == "maxRecDepth", r
+_, _, rows = run_leap(["build", "--no-ansi", "TightDepth.Recover"])
+r = rows["TightDepth.Recover"]
+assert r["status"] == "built" and not r.get("olean") and not r.get("cached"), r
+_, _, rows_w = run_leap(["build", "--no-ansi", "TightDepth.Recover"])
+assert rows_w["TightDepth.Recover"].get("cached") is True and not rows_w["TightDepth.Recover"].get("olean"), rows_w
+
+# 5. Zero option leakage from CLI target -D or earlier module on same --jobs 1 worker.
+wipe_user_modules()
+_, _, rows = run_leap(["lean", "DefaultLim/Consumer.lean", "--", "-DmaxHeartbeats=10", "-DmaxRecDepth=32"])
+assert rows["DefaultLim.Heavy"]["status"] == "built" and rows["DefaultLim.Heavy"].get("olean") is True, rows["DefaultLim.Heavy"]
+assert rows["ZeroLim.Heavy"]["status"] == "built" and rows["ZeroLim.Heavy"].get("olean") is True, rows["ZeroLim.Heavy"]
+assert rows["DefaultLim.Consumer"]["status"] == "built", rows["DefaultLim.Consumer"]
+wipe_user_modules()
+_, _, rows = run_leap(["build", "--no-ansi", "--jobs", "1", "TightHb.Recover", "DefaultLim.Heavy"])
+assert rows["TightHb.Recover"]["status"] == "built" and not rows["TightHb.Recover"].get("olean"), rows["TightHb.Recover"]
+assert rows["DefaultLim.Heavy"]["status"] == "built" and rows["DefaultLim.Heavy"].get("olean") is True, rows["DefaultLim.Heavy"]
+
+# 6. Post-commit failure (`install_stand_in_entries` after `kernel.commit_module` + `store_artifact`):
+# 6a. Supervised normal mode -> Phase::Olean clean-process recovery -> source build succeeds, sibling converts,
+#     zero stale stand-in cache (warm rebuild hits clean source cache).
+wipe_user_modules()
+_, out, rows = run_leap(
+    ["build", "--no-ansi", "--jobs", "1", "DefaultLim.Heavy", "ZeroLim.Heavy"],
+    extra_env={"LEAP_TEST_OLEAN_FAULT": "post-commit-entries:DefaultLim.Heavy"},
+)
+assert rows["DefaultLim.Heavy"]["status"] == "built" and not rows["DefaultLim.Heavy"].get("olean"), rows["DefaultLim.Heavy"]
+assert rows["ZeroLim.Heavy"]["status"] == "built" and rows["ZeroLim.Heavy"].get("olean") is True, rows["ZeroLim.Heavy"]
+_, _, rows_w = run_leap(["build", "--no-ansi", "DefaultLim.Heavy"])
+assert rows_w["DefaultLim.Heavy"]["status"] == "built" and rows_w["DefaultLim.Heavy"].get("cached") is True and not rows_w["DefaultLim.Heavy"].get("olean"), rows_w["DefaultLim.Heavy"]
+
+# 6b. Supervised --olean-only mode -> fails cleanly, sibling converts, zero stale cache (unfaulted retry converts).
+wipe_user_modules()
+_, _, rows = run_leap(
+    ["build", "--no-ansi", "--olean-only", "--jobs", "1", "DefaultLim.Heavy", "TightHb.OkAfter"],
+    expect_ok=False,
+    extra_env={"LEAP_TEST_OLEAN_FAULT": "post-commit-entries:DefaultLim.Heavy"},
+)
+assert rows["DefaultLim.Heavy"]["status"] == "failed" and rows["DefaultLim.Heavy"]["stage"] == "olean", rows["DefaultLim.Heavy"]
+assert rows["TightHb.OkAfter"]["status"] == "built" and rows["TightHb.OkAfter"].get("olean") is True, rows["TightHb.OkAfter"]
+_, _, rows_ok = run_leap(["build", "--no-ansi", "--olean-only", "DefaultLim.Heavy"])
+assert rows_ok["DefaultLim.Heavy"]["status"] == "built" and rows_ok["DefaultLim.Heavy"].get("olean") is True and not rows_ok["DefaultLim.Heavy"].get("cached"), rows_ok["DefaultLim.Heavy"]
+
+# 6c. Unsupervised direct `build-worker` mode (no LEAP_BUILD_RECOVERY) with post-commit-store failure:
+#     must NOT retry from source in-process; must fail cleanly at stage=olean, poison the worker kernel for
+#     any subsequent module on that same unsupervised worker, and write zero user cache.
+_, _, _ = run_leap(["build", "--no-ansi", "--olean-only", "DefaultLim.Heavy", "TightHb.OkAfter"])
+wipe_user_modules()
+plan_path = ws / ".lake/leap/plan.json"
+assert plan_path.is_file(), "missing plan.json"
+plan_data = json.loads(plan_path.read_text())
+for mod in plan_data.get("modules", []):
+    if mod.get("name") == "DefaultLim.Heavy":
+        mod["olean"] = str(ws / ".lake/build/lib/lean/DefaultLim/Heavy.olean")
+    elif mod.get("name") == "TightHb.OkAfter":
+        mod["olean"] = str(ws / ".lake/build/lib/lean/TightHb/OkAfter.olean")
+u_plan = tmp / "unsupervised-plan.json"
+u_plan.write_text(json.dumps(plan_data))
+unsupervised_out = tmp / "unsupervised-out"
+unsupervised_out.mkdir(parents=True, exist_ok=True)
+u_env = base_env.copy()
+u_env["LEAP_TOOLCHAIN"] = str(TC_SET)
+u_env["LEAP_TEST_OLEAN_FAULT"] = "post-commit-store:DefaultLim.Heavy"
+u_env.pop("LEAP_BUILD_RECOVERY", None)
+u_env.pop("LEAP_BUILD_STRIPE", None)
+u_env.pop("LEAP_BUILD_CHECKPOINTS", None)
+u_proc = sp.run(
+    [
+        str(BIN), "build-worker",
+        "--plan", str(u_plan),
+        str(TC_SET),
+        str(unsupervised_out),
+        "DefaultLim.Heavy",
+        "TightHb.OkAfter",
+    ],
+    cwd=ws, env=u_env, text=True, stdout=sp.PIPE, stderr=sp.STDOUT,
+)
+assert u_proc.returncode == 0, f"build-worker crashed:\n{u_proc.stdout}"
+u_rows = read_rows(unsupervised_out / "status.jsonl")
+ur = u_rows.get("DefaultLim.Heavy")
+assert ur is not None and ur["status"] == "failed" and ur["stage"] == "olean", (ur, u_proc.stdout)
+assert "injected post-commit-store failure" in ur["reason"], ur
+ur2 = u_rows.get("TightHb.OkAfter")
+assert ur2 is not None and ur2["status"] == "failed" and "kernel tainted" in ur2["reason"], (ur2, u_proc.stdout)
+assert not (home / ".cache/leap/modules").exists() or not any((home / ".cache/leap/modules").rglob("*")), "unsupervised post-commit failure wrote user cache"
+assert not (home / ".cache/leap/index").exists() or not any((home / ".cache/leap/index").rglob("*")), "unsupervised post-commit failure wrote user index"
+
+print("ok (0/0+default convert, timeout+maxRecDepth typed refusal & source retry, zero option leakage, post-commit supervised recovery & unsupervised fail-closed)")
+PY
+) 2>&1
+ol_rc=$?
+row olean-limits $(( ol_rc == 0 )) "$ol_detail"
+rm -rf "$ol_dir" "$ol_home"
