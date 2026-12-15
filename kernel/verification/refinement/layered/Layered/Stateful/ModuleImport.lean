@@ -2,6 +2,7 @@ import Model.ProofParts
 import Layered.Stateful.ModuleReplayTransfer
 import LeapRefinement.Transfer.Twin.InductiveDeclare
 import LeapRefinement.Transfer.Twin.ParseViewsLoops
+import LeapRefinement.Transfer.Twin.Quotient
 import Layered.Check.ModuleReplayNames
 import Layered.Check.ModuleBinds
 import Layered.Check.ModuleDeclareFacts
@@ -927,126 +928,9 @@ private theorem replay_insert_rows_src {owner : Option InputId}
         nextRows (registration_replies continued register)
       exact ⟨Layered.Check.bind_ok_of off (Layered.Check.bind_ok_of display (Layered.Check.bind_ok_of source (Layered.Check.bind_ok_of advance tail))), tailViews⟩
 
-private abbrev QuotientSeen := std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global
-
 abbrev QuotientDeclBacking (input : parse.Input) :=
   ∀ fm, input.env.decls.deref.flat = some fm →
     FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries
-
-set_option hygiene false in
-local macro "transfer_quotient_scan " loopEquation:ident " with " kindInst:term : tactic =>
-  `(tactic| (
-    intro q rest out legal run
-    rw [$loopEquation:ident] at run
-    refine (Body.mutual_spec (spec := fun _ (a : alloc.vec.Vec U32 × parse.Input × _ × Option U32 × QuotientSeen)
-      q out rest => (∃ front, q = front ++ rest) ∧
-        (TermStoreWF a.2.1.t.scope → QuotientDeclBacking a.2.1 →
-          AllReplies (LegalReply pureClosures owner) q →
-          quotient.single_constant_loop $kindInst a.1 a.2.1 a.2.2.1 a.2.2.2.1 a.2.2.2.2 = .ok out))
-      _ ?_ () (todo, s, wanted, found, seen) q out rest run).2 terms decls legal
-    intro _ ⟨todo, s, wanted, found, seen⟩ calls ih q out rest run
-    have prefixOf := fun c a q r tail run => (ih c a q r tail run).1
-    refine ⟨member_prefix prefixOf _ _ run, ?_⟩
-    intro terms decls legal
-    rw [quotient.single_constant_loop.eq_def]
-    obtain ⟨⟨entry, todo⟩, pop, run⟩ := bind_lift_ok run
-    refine Layered.Check.bind_ok_of pop ?_
-    cases entry with
-    | none => exact (MBody.evalWith_lift_ok run).1
-    | some term =>
-      obtain ⟨⟨fresh, seen⟩, insert, run⟩ := bind_lift_ok run
-      refine Layered.Check.bind_ok_of insert ?_
-      simp only [Aeneas.Std.uncurry_apply_pair]
-      by_cases new : fresh = true
-      · rw [ite_eq_left new]
-        replace run := (evalWith_dite_pos new).symm.trans run
-        obtain ⟨store, derefAt, run⟩ := bind_lift_ok run
-        have storeEq : store = s.t.scope := (Result.ok_injective derefAt).symm
-        subst store
-        obtain ⟨node, _, view, run⟩ := bind_body_ok run
-        have source := scope_backend.Storage.view_node_src terms.packed terms.extra legal view
-        have legal := registration_replies legal view
-        refine Layered.Check.bind_ok_of derefAt (Layered.Check.bind_ok_of source ?_)
-        obtain ⟨action, cursor, inspect, run⟩ := MBody.evalWith_bind_ok run
-        obtain ⟨_, split⟩ := member_prefix prefixOf _ _ inspect
-        have later := allReplies_suffix (split ▸ legal)
-        refine Layered.Check.bind_ok_of (a := action) ?_ ?_
-        · cases node <;> try exact (MBody.evalWith_lift_ok inspect).1
-          case Const =>
-            obtain ⟨map, mapAt, inspect⟩ := bind_lift_ok inspect
-            have mapEq : map = s.env.decls := (Result.ok_injective mapAt).symm
-            subst map
-            obtain ⟨_, _, fetch, inspect⟩ := bind_body_ok inspect
-            exact Layered.Check.bind_ok_of mapAt (Layered.Check.bind_ok_of (mapGet_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl
-              decls legal fetch) (MBody.evalWith_lift_ok inspect).1)
-        · obtain ⟨stop, step, run⟩ := bind_lift_ok run
-          refine Layered.Check.bind_ok_of step ?_
-          cases stop with
-          | inl next => exact (ih () _ _ _ _ (MBody.evalWith_call_ok run)).2 terms decls later
-          | inr result => exact (MBody.evalWith_lift_ok run).1
-      · rw [ite_eq_right new]
-        replace run := (evalWith_dite_neg new).symm.trans run
-        exact (ih () _ _ _ _ (MBody.evalWith_call_ok run)).2 terms decls legal
-  ))
-
-private theorem quotient_family_scan_src {owner : Option InputId} {s : parse.Input}
-    {todo : alloc.vec.Vec U32} {wanted : quotient.family.closure}
-    {found : Option U32} {seen : QuotientSeen}
-    (terms : TermStoreWF s.t.scope) (decls : QuotientDeclBacking s) :
-    ImportTransfer.ReplayTransfer owner
-      (Twin.Body.Kernel.quotient.single_constant_loop.i833841316.LeapRefinement.Host.Twin.Bodies.L003_6
-        todo s wanted found seen)
-      (quotient.single_constant_loop quotient.family.closure.Insts.CoreOpsFunctionFnTupleShared0KindBool
-        todo s wanted found seen) := by
-  transfer_quotient_scan
-    Twin.Body.Kernel.quotient.single_constant_loop.i833841316.LeapRefinement.Host.Twin.Bodies.L003_6.eq_body
-    with quotient.family.closure.Insts.CoreOpsFunctionFnTupleShared0KindBool
-
-private theorem quotient_inductive_scan_src {owner : Option InputId} {s : parse.Input}
-    {todo : alloc.vec.Vec U32} {wanted : quotient.single_inductive.closure}
-    {found : Option U32} {seen : QuotientSeen}
-    (terms : TermStoreWF s.t.scope) (decls : QuotientDeclBacking s) :
-    ImportTransfer.ReplayTransfer owner
-      (Twin.Body.Kernel.quotient.single_constant_loop.i265976983.LeapRefinement.Host.Twin.Bodies.L003_6
-        todo s wanted found seen)
-      (quotient.single_constant_loop quotient.single_inductive.closure.Insts.CoreOpsFunctionFnTupleShared0KindBool
-        todo s wanted found seen) := by
-  transfer_quotient_scan
-    Twin.Body.Kernel.quotient.single_constant_loop.i265976983.LeapRefinement.Host.Twin.Bodies.L003_6.eq_body
-    with quotient.single_inductive.closure.Insts.CoreOpsFunctionFnTupleShared0KindBool
-
-private theorem replay_quotient_family_src {owner : Option InputId} {s : parse.Input}
-    {d : env.Decl} (terms : TermStoreWF s.t.scope) (decls : QuotientDeclBacking s) :
-    ImportTransfer.ReplayTransfer owner
-      (Twin.Body.Kernel.quotient.family s d) (quotient.family s d) := by
-  intro q rest out legal run
-  rw [Twin.Body.Kernel.quotient.family.eq_body] at run
-  unfold quotient.family
-  cases kind : d.kind <;> rw [kind] at run <;> try exact (body_lift_ok run).1
-  obtain ⟨family, read, run⟩ := body_bind_lift_ok run
-  refine Layered.Check.bind_ok_of read ?_
-  by_cases type : family = true
-  · rw [ite_eq_left type]
-    exact (body_lift_ok ((body_dite_pos type).symm.trans run)).1
-  · rw [ite_eq_right type]
-    replace run := (body_dite_neg type).symm.trans run
-    rw [Twin.Body.Kernel.quotient.single_constant.i1331080636.LeapRefinement.Host.Twin.Bodies.L003_6.eq_body] at run
-    unfold quotient.single_constant
-    obtain ⟨_, initial, run⟩ := body_bind_lift_ok run
-    obtain ⟨_, empty, run⟩ := body_bind_lift_ok run
-    exact Layered.Check.bind_ok_of initial (Layered.Check.bind_ok_of empty (quotient_family_scan_src terms decls _ _ _ legal run))
-
-private theorem replay_single_inductive_src {owner : Option InputId} {s : parse.Input}
-    {ty : U32} (terms : TermStoreWF s.t.scope) (decls : QuotientDeclBacking s) :
-    ImportTransfer.ReplayTransfer owner
-      (Twin.Body.Kernel.quotient.single_inductive s ty) (quotient.single_inductive s ty) := by
-  intro q rest out legal run
-  rw [Twin.Body.Kernel.quotient.single_inductive.eq_body,
-      Twin.Body.Kernel.quotient.single_constant.i4278866335.LeapRefinement.Host.Twin.Bodies.L003_6.eq_body] at run
-  unfold quotient.single_inductive quotient.single_constant
-  obtain ⟨_, initial, run⟩ := body_bind_lift_ok run
-  obtain ⟨_, empty, run⟩ := body_bind_lift_ok run
-  exact Layered.Check.bind_ok_of initial (Layered.Check.bind_ok_of empty (quotient_inductive_scan_src terms decls _ _ _ legal run))
 
 private theorem replay_quotient_members_src {owner : Option InputId} {s : parse.Input}
     {candidates : Slice U32} {kind : Str} {family : U32} {index : Usize}
@@ -1096,7 +980,8 @@ private theorem replay_quotient_members_src {owner : Option InputId} {s : parse.
           obtain ⟨_, derefAt, test⟩ := bind_lift_ok test
           obtain ⟨_, _, family, test⟩ := bind_body_ok test
           exact Layered.Check.bind_ok_of derefAt (Layered.Check.bind_ok_of
-            (replay_quotient_family_src terms decls _ _ _ legal family) (MBody.evalWith_lift_ok test).1)
+            (Leap.Host.Transfer.quotient.family_src terms.packed terms.extra decls legal family)
+            (MBody.evalWith_lift_ok test).1)
         · rw [ite_eq_right wanted]
           exact (MBody.evalWith_lift_ok ((evalWith_dite_neg wanted).symm.trans test)).1
     · cases step with
@@ -15240,8 +15125,9 @@ private theorem replayed_after_name_frame {owner : Option InputId}
     · rw [ite_eq_left needsEq]
       replace eqRun := (body_dite_pos needsEq).symm.trans eqRun
       obtain ⟨picked, _, selected, eqRun⟩ := body_bind_ok eqRun
-      have chosen := ImportAccess.replay_single_inductive_src phys.terms.phys.store.terms.store
-        (fun fm hf => (phys.declsFlat.flatOK fm hf).1) _ _ _ legal selected
+      have chosen := Leap.Host.Transfer.quotient.single_inductive_src
+        phys.terms.phys.store.terms.store.packed phys.terms.phys.store.terms.store.extra
+        (fun fm hf => (phys.declsFlat.flatOK fm hf).1) legal selected
       have returned := (body_lift_ok eqRun).1
       refine ⟨Layered.Check.bind_ok_of chosen returned, ?_⟩
       unfold finishReplayedEqChoice at returned
@@ -15340,8 +15226,9 @@ private theorem replay_quotient_run_frame {owner : Option InputId}
     rw [ite_eq_right wrong]
     replace run := (body_dite_neg wrong).symm.trans run
     obtain ⟨selectedFamily, _, family, run⟩ := body_bind_ok run
-    have familyAt := ImportAccess.replay_quotient_family_src packed.terms.phys.store.terms.store
-      (fun fm hf => (packed.declsFlat.flatOK fm hf).1) _ _ _ legal family
+    have familyAt := Leap.Host.Transfer.quotient.family_src
+      packed.terms.phys.store.terms.store.packed packed.terms.phys.store.terms.store.extra
+      (fun fm hf => (packed.declsFlat.flatOK fm hf).1) legal family
     have legal := replay_source_replies legal family
     refine replay_source_accepting_bind familyAt ?_
     obtain ⟨found, foundAt, run⟩ := body_bind_lift_ok run
