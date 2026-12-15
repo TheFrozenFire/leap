@@ -130,8 +130,6 @@ pub struct HostFns {
     realization_state: [u32; 4],
     never_extract_attr: u32,
     has_tag: u32,
-    string_to_name: u32,
-    language_set_option: u32,
     /// `Simp.preDefault`, whose closures carry the simprocs `Simp.mkMethods` runs.
     simp_pre_default: Option<lean_rt::typed::IrFn<lean_rt::overrides::SimpPreDefaultBoxed>>,
 }
@@ -317,8 +315,8 @@ pub struct MetaHost<C: Core> {
     forwarding_parser_entries: bool,
     /// Lake's module settings and raw import options, keyed by the resolved configuration.
     file_setup: Option<(String, Obj<lean_rt::views::LeapLakeSetup>)>,
-    /// Snapshot of `Lean.getOptionDecls` right after startup initializers (before any user module initializers run),
-    /// used to validate `-D` options with Lean 4.36 two-phase semantics (`Lean/Shell.lean:264-276`).
+    /// Lean's built-in frontend `OptionDecls` captured after startup initializers (before any user module
+    /// initializers run), matching stock `Lean/Shell.lean:271` phase-1 lookup and `LakeOptions.lean:53`.
     frontend_option_decls: Option<Obj<lean_rt::views::TreeImpl<lean_rt::views::Name, Any>>>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
     options_memo: FxHashMap<(Vec<(String, String)>, Vec<(String, String)>), Obj<lean_rt::views::Options>>,
@@ -2267,8 +2265,6 @@ impl<C: Core> Meta<C> {
             never_extract_attr: fun(&mut rt, "Lean.neverExtractAttr"),
            
             has_tag: fun(&mut rt, "Lean.TagAttribute.hasTag"),
-            string_to_name: fun(&mut rt, "String.toName"),
-            language_set_option: fun(&mut rt, "Lean.Language.Lean.setOption"),
             simp_pre_default: Some(rt.ir_fn().unwrap_or_else(|e| panic!("meta layer: {}", e.0))),
         };
         // The functions the host calls through `lean_rt::calls`, each as its stub passes it.
@@ -6560,14 +6556,16 @@ impl<C: Core> Elab<C> {
         supersede_hidden(&mut meta.rt, names).map_err(crate::meta::Ex::error)
     }
 
-    pub(super) fn publish_lean_const(&mut self, c: crate::env::Const, export: crate::modules::Exported) -> R<()> {
+    pub(super) fn publish_lean_const(
+        &mut self, c: crate::env::Const, export: crate::modules::Exported, limit: crate::kernel::worker::CheckLimit,
+    ) -> R<()> {
         let name = c.name;
         // The kernel's `alreadyDeclared`: a constant of the name this module sees, as the caller's environment has
         // the module's constants.
         if self.m.sees_name_in_view(name) {
             return err(format!("(kernel) constant has already been declared '{}'", self.m.st_ref().names.display(name)));
         }
-        self.install_const(c, export)?;
+        self.install_const_with_limit(c, export, limit)?;
         self.register_name_prefixes(name)?;
         // The environment's copy, whose terms outlive this command's.
         let added = self.m.env_get(name).cloned().expect("a constant add_const added");

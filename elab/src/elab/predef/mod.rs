@@ -654,7 +654,7 @@ impl<C: Core> Elab<C> {
             self.compile_predefinition(&[p.name]);
         }
         // `addNonRec`'s `addDecl`, at the pre-definition.
-        let decl = AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, kind, exported: self.aux_export(p.name, kind), unsafe_: p.modifiers.unsafe_, partial: false, kernel_replacement: None, all };
+        let decl = AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, kind, exported: self.aux_export(p.name, kind), unsafe_: p.modifiers.unsafe_, partial: false, check_limit: None, kernel_replacement: None, all };
         self.warn_if_uses_sorry(&p.ref_, &[&decl.constant()])?;
         if p.name == target {
             let target = self.stage_target_predefinition(decl, p.kind);

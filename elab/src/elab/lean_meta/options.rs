@@ -238,147 +238,149 @@ pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     rt.over_typed("Lean.Option.get._at_.Lean.Core.getMaxHeartbeats.spec_0", nat_option::<C>());
 }
 
-/// Strip a leading `weak` root component (`Name.replacePrefix `weak .anonymous`).
-fn strip_weak_prefix(name: Ref<'_, lean::Name>) -> Obj<lean::Name> {
-    fn go(n: Ref<'_, lean::Name>) -> Option<Obj<lean::Name>> {
-        match n.view() {
-            lean::NameView::Anonymous => None,
-            lean::NameView::Str(x) => {
-                if x.pre().is_scalar() {
-                    (x.str().as_str() == "weak").then(Obj::<lean::Name>::anonymous_impl)
-                } else {
-                    go(x.pre()).map(|p| lean_rt::name::str_node(p, x.str().to_owned()))
-                }
-            }
-            lean::NameView::Num(x) => {
-                go(x.pre()).map(|p| lean_rt::name::num_node(p, x.i().to_owned()))
-            }
-        }
-    }
-    go(name).unwrap_or_else(|| name.to_owned())
+#[derive(serde::Deserialize)]
+struct SettingsWithCliDefines {
+    settings: Vec<serde_json::Value>,
+    #[serde(default)]
+    package: serde_json::Value,
+    #[serde(default, rename = "cliDefines")]
+    cli_defines: Vec<(String, String)>,
+    #[serde(default, rename = "cliDefineError")]
+    cli_define_error: Option<String>,
 }
 
-/// Resolve `cliDefines` / `cliDefineError` in a module's settings JSON using Lean 4.36's exact two-phase semantics:
-/// - Phase 1 (`Lean/Shell.lean:264-276`): parse each `(name, value)` in order via `String.toName`, checking
-///   `frontend_option_decls` by exact `Name` (without stripping `weak.`). Registered frontend options are validated
-///   immediately via `Lean.Language.Lean.setOption` (failing even if shadowed by a later `-D` or `setup.options`);
-///   unregistered names (`weak.*`, imported library options, unknown) stay raw strings for Phase 2 (`reparseOptions`).
-/// - Phase 1.5 (`Lean/Elab/Frontend.lean:306`): merge Lake `setup.options` over CLI entries by exact `Name`
-///   (preserving distinct `weak.X` vs `X` keys for `LeapMeta.moduleOptions` / `reparseOptions`).
-fn resolve_cli_defines<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, settings: &'a str) -> R<std::borrow::Cow<'a, str>> {
-    if !settings.contains("\"cliDefines\"") && !settings.contains("\"cliDefineError\"") {
-        return Ok(std::borrow::Cow::Borrowed(settings));
+/// Exact equivalent of Lean's `key.replacePrefix `weak .anonymous`.
+fn strip_weak_prefix(name: Ref<'_, lean::Name>) -> Obj<lean::Name> {
+    match name.view() {
+        lean::NameView::Anonymous => lean_rt::name::anonymous().to_owned(),
+        lean::NameView::Str(s) => {
+            if matches!(s.pre().view(), lean::NameView::Anonymous) && s.str().as_str() == "weak" {
+                lean_rt::name::anonymous().to_owned()
+            } else {
+                Obj::<lean::Name>::str(strip_weak_prefix(s.pre()), s.str().to_owned())
+            }
+        }
+        lean::NameView::Num(n) => Obj::<lean::Name>::num(strip_weak_prefix(n.pre()), n.i().to_owned()),
     }
-    let mut val: serde_json::Value = serde_json::from_str(settings)
-        .map_err(|e| lean_rt::interp::Trap(format!("Lake setup options: {e}")))?;
-    let Some(obj) = val.as_object_mut() else {
-        return Ok(std::borrow::Cow::Borrowed(settings));
-    };
-    if let Some(err) = obj.remove("cliDefineError").and_then(|v| v.as_str().map(str::to_owned)) {
+}
+
+/// Apply stock Lean 4.36's two-phase `-D` handling before `LeapMeta.importOptions`:
+/// - Phase 1 (`Lean/Shell.lean:264-276`): for each CLI/Lake `-D name=val` in order, if the exact `name`
+///   is already registered in the frontend's built-in `OptionDecls`, validate and parse `val` immediately
+///   via `Lean.Language.Lean.setOption`; otherwise store `val` as a raw string (last value per exact key wins).
+/// - Phase 1.5 (`Lean/Elab/Frontend.lean:306`): merge Lake's `setup.options` over CLI options by exact key,
+///   preserving distinct `weak.` vs non-`weak.` keys for `LeapMeta.moduleOptions` / `reparseOptions`.
+/// - Visibility: mark each CLI entry `frontend` iff its canonical name (with one leading `weak.` stripped,
+///   matching `LakeOptions.lean:53`) is in the captured frontend `OptionDecls`, so library options still go
+///   through `LeapMeta.moduleOptions`'s import and IR-phase visibility check.
+fn resolve_cli_defines<C: Core>(rt: &mut Rt<MetaHost<C>>, settings: &str) -> R<Option<String>> {
+    if !settings.contains("\"cliDefines\"") && !settings.contains("\"cliDefineError\"") {
+        return Ok(None);
+    }
+    let parsed: SettingsWithCliDefines = serde_json::from_str(settings)
+        .map_err(|e| lean_rt::interp::Trap(format!("invalid module settings JSON: {e}")))?;
+    if let Some(err) = parsed.cli_define_error {
         return Err(lean_rt::interp::Trap(err));
     }
-    let defines: Vec<(String, String)> = match obj.remove("cliDefines") {
-        Some(v) => serde_json::from_value(v)
-            .map_err(|e| lean_rt::interp::Trap(format!("CLI -D options: {e}")))?,
-        None => return Ok(std::borrow::Cow::Owned(val.to_string())),
-    };
-    if defines.is_empty() {
-        return Ok(std::borrow::Cow::Owned(val.to_string()));
+    if parsed.cli_defines.is_empty() {
+        return Ok(None);
     }
+    let frontend_decls = match rt.host.frontend_option_decls.clone() {
+        Some(decls) => decls,
+        None => {
+            let out = lean_rt::calls::get_option_decls(rt, Erased)?;
+            super::io_value(rt, out, "frontend option declarations")?
+        }
+    };
+    let empty_opts = lean_rt::calls::options_empty(rt)?;
 
-    let frontend_decls = rt.host.frontend_option_decls.clone();
-    let string_to_name = rt.host.fns.string_to_name;
-    let language_set_option = rt.host.fns.language_set_option;
-    let mut cli_entries: Vec<(String, serde_json::Value)> = Vec::new();
-    for (raw_name, raw_val) in defines {
-        let key = rt
-            .call_objs(string_to_name, vec![Obj::<Str>::string_of(&raw_name).erase()])?
-            .downcast::<lean::Name>()
-            .map_err(lean_rt::interp::Trap)?;
-        let key_str = if key.borrow().is_scalar() {
+    let mut cli_entries: Vec<(Obj<lean::Name>, String, serde_json::Value, bool)> = Vec::new();
+    for (raw_name, raw_val) in &parsed.cli_defines {
+        let exact_name = lean_rt::calls::string_to_name(rt, Obj::<Str>::string_of(raw_name))?;
+        let emit_name = if matches!(exact_name.borrow().view(), lean::NameView::Anonymous) {
             String::new()
         } else {
-            lean_rt::calls::name_to_string(rt, key.clone(), true)?
-                .borrow()
-                .as_str()
-                .to_owned()
+            lean_rt::name::to_string(exact_name.borrow())
         };
-        let exact_decl = frontend_decls
-            .as_ref()
-            .and_then(|decls| find(decls.borrow(), key.borrow()).map(|d| d.to_owned()));
-        let (json_val, is_frontend) = if let Some(decl) = exact_decl {
-            let empty = lean_rt::calls::options_empty(rt)?;
-            let out = rt
-                .call_objs(
-                    language_set_option,
-                    vec![
-                        empty.erase(),
-                        decl,
-                        key.clone().erase(),
-                        Obj::<Str>::string_of(&raw_val).erase(),
-                        Obj::scalar(0),
-                    ],
-                )?
-                .downcast::<IoResult<lean::Options>>()
-                .map_err(lean_rt::interp::Trap)?;
+        let (json_val, is_frontend) = if let Some(decl) = find(frontend_decls.borrow(), exact_name.borrow()) {
+            let decl = decl.to_owned();
+            let out = lean_rt::calls::language_set_option(
+                rt,
+                empty_opts.clone(),
+                decl,
+                exact_name.clone(),
+                Obj::<Str>::string_of(raw_val),
+                Erased,
+            )?;
             let parsed_opts = super::io_value(rt, out, "CLI -D options")?;
-            let json_val = match find(parsed_opts.borrow().map(), key.borrow()).map(|v| v.view()) {
+            let json_val = match find(parsed_opts.borrow().map(), exact_name.borrow()).map(|v| v.view()) {
                 Some(lean::DataValueView::OfBool(b)) => serde_json::Value::Bool(b.v()),
-                Some(lean::DataValueView::OfNat(_)) => match raw_val.parse::<u64>() {
-                    Ok(n) => serde_json::Value::Number(n.into()),
-                    Err(_) => serde_json::Value::String(raw_val),
+                Some(lean::DataValueView::OfNat(n)) => match n.v().to_machine::<u64>() {
+                    Some(u) => serde_json::Value::Number(u.into()),
+                    None => serde_json::Value::String(raw_val.clone()),
                 },
-                Some(lean::DataValueView::OfString(s)) => serde_json::Value::String(s.v().as_str().to_owned()),
-                _ => serde_json::Value::String(raw_val),
+                Some(lean::DataValueView::OfString(_)) => serde_json::Value::String(raw_val.clone()),
+                _ => {
+                    return Err(lean_rt::interp::Trap(format!(
+                        "CLI -D options: unexpected parsed value for `{raw_name}`"
+                    )));
+                }
             };
             (json_val, true)
         } else {
-            let stripped = strip_weak_prefix(key.borrow());
-            let is_frontend = frontend_decls
-                .as_ref()
-                .is_some_and(|decls| find(decls.borrow(), stripped.borrow()).is_some());
-            (serde_json::Value::String(raw_val), is_frontend)
+            let canonical = strip_weak_prefix(exact_name.borrow());
+            let is_frontend = find(frontend_decls.borrow(), canonical.borrow()).is_some();
+            (serde_json::Value::String(raw_val.clone()), is_frontend)
         };
-        let entry = serde_json::json!({
-            "name": key_str,
-            "value": json_val,
-            "frontend": is_frontend,
-        });
-        if let Some(slot) = cli_entries.iter_mut().find(|(k, _)| *k == key_str) {
-            slot.1 = entry;
+        if let Some(slot) = cli_entries
+            .iter_mut()
+            .find(|(k, _, _, _)| lean_rt::name::quick_cmp(k.borrow(), exact_name.borrow()) == std::cmp::Ordering::Equal)
+        {
+            slot.1 = emit_name;
+            slot.2 = json_val;
+            slot.3 = is_frontend;
         } else {
-            cli_entries.push((key_str, entry));
+            cli_entries.push((exact_name, emit_name, json_val, is_frontend));
         }
     }
 
-    let setup_entries: Vec<serde_json::Value> = obj
-        .get("settings")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-    let setup_keys: rustc_hash::FxHashSet<String> = setup_entries
-        .iter()
-        .filter_map(|e| e.get("name").and_then(|n| n.as_str()).map(str::to_owned))
-        .collect();
+    let mut lake_keys: Vec<Obj<lean::Name>> = Vec::with_capacity(parsed.settings.len());
+    for entry in &parsed.settings {
+        let Some(name_str) = entry.get("name").and_then(|n| n.as_str()) else {
+            return Err(lean_rt::interp::Trap("invalid Lake setup setting: missing string `name`".to_owned()));
+        };
+        lake_keys.push(lean_rt::calls::string_to_name(rt, Obj::<Str>::string_of(name_str))?);
+    }
 
-    let mut merged: Vec<serde_json::Value> = Vec::with_capacity(cli_entries.len() + setup_entries.len());
-    for (k, entry) in cli_entries {
-        if !setup_keys.contains(&k) {
-            merged.push(entry);
+    let mut merged: Vec<serde_json::Value> = Vec::with_capacity(cli_entries.len() + parsed.settings.len());
+    for (key, name_str, json_val, is_frontend) in cli_entries {
+        let overridden = lake_keys
+            .iter()
+            .any(|lk| lean_rt::name::quick_cmp(lk.borrow(), key.borrow()) == std::cmp::Ordering::Equal);
+        if !overridden {
+            merged.push(serde_json::json!({
+                "name": name_str,
+                "value": json_val,
+                "frontend": is_frontend,
+            }));
         }
     }
-    merged.extend(setup_entries);
-    obj.insert("settings".into(), serde_json::Value::Array(merged));
-    Ok(std::borrow::Cow::Owned(val.to_string()))
+    merged.extend(parsed.settings);
+    let out = serde_json::json!({
+        "settings": merged,
+        "package": parsed.package,
+    });
+    Ok(Some(out.to_string()))
 }
 
 /// Keep the raw setup snapshot for import initializers, extension states and imported realizations.
 /// Commands receive the reparsed snapshot after import.
 pub(super) fn prepare_import<C: Core>(rt: &mut Rt<MetaHost<C>>, settings: &str) -> R<()> {
     if rt.host.file_setup.as_ref().map(|(json, _)| json.as_str()) == Some(settings) { return Ok(()); }
-    let resolved = resolve_cli_defines(rt, settings)?;
+    let effective = resolve_cli_defines(rt, settings)?;
     env::forget_import_option_states(rt);
-    let out = lean_rt::calls::import_options(rt, Obj::<Str>::string_of(resolved.as_ref()), Erased)?;
+    let input = effective.as_deref().unwrap_or(settings);
+    let out = lean_rt::calls::import_options(rt, Obj::<Str>::string_of(input), Erased)?;
     let setup = super::io_value(rt, out, "Lake setup options")?;
     rt.host.file_setup = Some((settings.to_owned(), setup));
     Ok(())
