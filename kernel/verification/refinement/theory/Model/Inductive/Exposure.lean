@@ -2431,7 +2431,7 @@ private theorem unfoldDefAux_wk {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {b
     unfoldDefAux P b syn bev e.wk = (unfoldDefAux P b syn bev e).wk :=
   unfoldDefAux_wkFrom n e
 
-private theorem unfoldDefAux_subst {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {bev : BlockEv P b syn}
+theorem unfoldDefAux_subst {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {bev : BlockEv P b syn}
     {ℓ' m n : Nat} (σ : Subst (defAuxSigs P b syn) ℓ' m n) (e : Expr (defAuxSigs P b syn) ℓ' m) :
     unfoldDefAux P b syn bev (e.subst σ) =
       (unfoldDefAux P b syn bev e).subst (fun v => unfoldDefAux P b syn bev (σ v)) := by
