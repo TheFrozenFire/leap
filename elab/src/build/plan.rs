@@ -1633,19 +1633,21 @@ fn is_plain_name(s: &str) -> bool {
     !s.is_empty() && s.split('.').all(is_plain_ident)
 }
 
-/// Normalize `.` and `..` lexically and anchor relative paths against `base` (matching Lake's `FilePath.normalize`
-/// without resolving symlinks).
-fn normalize_lexical(base: &Path, path: &Path) -> PathBuf {
+/// Anchor `path` against `base` and drop `.` components without popping `..` or resolving symlinks.
+/// Returns `None` if `base` or `path` contains a `..` (`ParentDir`) component so the caller falls back to
+/// `LakeOptions`, preserving Linux / Lean `System.FilePath.normalize` semantics (where `missing/../Lib/Foo.lean`
+/// fails with ENOENT and `symlink-dir/../Lib/Foo.lean` resolves relative to the symlink target's parent).
+fn normalize_no_parent_pop(base: &Path, path: &Path) -> Option<PathBuf> {
     let joined = if path.is_absolute() { path.to_path_buf() } else { base.join(path) };
     let mut out = PathBuf::new();
     for comp in joined.components() {
         match comp {
             std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => { out.pop(); }
+            std::path::Component::ParentDir => return None,
             other => out.push(other.as_os_str()),
         }
     }
-    out
+    Some(out)
 }
 
 /// Walk `dir` matching `Lean.forEachModuleInDir`, appending discovered module names prefixed by `prefix` into `out`
@@ -1700,7 +1702,7 @@ fn collect_lib_modules(
     listed_dirs: &mut Vec<PathBuf>,
     checked_paths: &mut Vec<PathBuf>,
 ) -> Option<Vec<String>> {
-    let src_dir = normalize_lexical(cwd, &lib.src_dir);
+    let src_dir = normalize_no_parent_pop(cwd, &lib.src_dir)?;
     let mut mods = Vec::new();
     for g in &lib.globs {
         match g.kind.as_str() {
@@ -1762,12 +1764,12 @@ fn find_module_by_src<'a>(
     path: &Path,
     cwd: &Path,
 ) -> Option<Option<(String, SeedModuleMeta)>> {
-    let path_clean = normalize_lexical(cwd, path);
+    let path_clean = normalize_no_parent_pop(cwd, path)?;
     let path_stem = path_clean.with_extension("");
     for pkg in &catalog.packages {
         // `Package.findModuleBySrc?`: `leanLibs.findSomeRev?` (already stored reversed in `catalog.libs`) then `leanExes.findSomeRev?`.
         for plib in parsed_libs.iter().filter(|l| l.lib.pkg_base_name == pkg.base_name) {
-            let src_dir = normalize_lexical(cwd, &plib.lib.src_dir);
+            let src_dir = normalize_no_parent_pop(cwd, &plib.lib.src_dir)?;
             if let Ok(rel) = path_clean.strip_prefix(&src_dir) {
                 let Some(rel_str) = rel.to_str() else { return None };
                 let Some(without_ext) = rel_str.strip_suffix(".lean") else { continue };
@@ -1786,7 +1788,7 @@ fn find_module_by_src<'a>(
             }
         }
         for exe in catalog.exes.iter().filter(|e| e.pkg_base_name == pkg.base_name) {
-            let exe_stem = normalize_lexical(cwd, &exe.root_src_stem);
+            let exe_stem = normalize_no_parent_pop(cwd, &exe.root_src_stem)?;
             if path_stem == exe_stem {
                 return Some(Some((exe.root.name.clone(), exe.root.clone())));
             }
@@ -1873,7 +1875,9 @@ pub fn resolve_targets_from_catalog(
             }
         }
     } else {
-        let cwd_clean = normalize_lexical(cwd, Path::new(""));
+        let Some(cwd_clean) = normalize_no_parent_pop(cwd, Path::new("")) else {
+            return CatalogResolve::Fallback;
+        };
         for spec in targets {
             if spec.is_empty() || spec.starts_with('@') {
                 return CatalogResolve::Fallback;
@@ -1889,8 +1893,11 @@ pub fn resolve_targets_from_catalog(
                 }
                 return CatalogResolve::UnknownTarget;
             }
-            // Existing file path check, matching `LakeOptions.resolveSpec` lines 170-181.
-            let lex_path = normalize_lexical(cwd, Path::new(spec));
+            // Existing file path check, matching `LakeOptions.resolveSpec`. Never pop `..` lexically before `stat`:
+            // if `spec` contains `..`, fall back to `LakeOptions` so Linux/Lean `System.FilePath.normalize` decides.
+            let Some(lex_path) = normalize_no_parent_pop(cwd, Path::new(spec)) else {
+                return CatalogResolve::Fallback;
+            };
             checked_paths.push(lex_path.clone());
             if let Ok(meta) = std::fs::metadata(&lex_path) && !meta.is_dir() {
                 match find_module_by_src(catalog, &parsed_libs, &lex_path, cwd) {
@@ -1902,7 +1909,7 @@ pub fn resolve_targets_from_catalog(
                     }
                     Some(None) => {
                         if !lex_path.starts_with(&cwd_clean)
-                            && let Ok(canon) = std::fs::canonicalize(spec)
+                            && let Ok(canon) = std::fs::canonicalize(&lex_path)
                             && !canon.is_dir()
                         {
                             checked_paths.push(canon.clone());
@@ -3092,6 +3099,82 @@ mod tests {
             }
             _ => panic!("expected sibling resolution with root exe kept check"),
         }
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn catalog_falls_back_on_parent_dir_paths_without_popping_dotdot() {
+        use super::*;
+        let tmp = std::env::temp_dir().join(format!("leap-catalog-dotdot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("Lib")).unwrap();
+        std::fs::create_dir_all(tmp.join("real/deep")).unwrap();
+        std::fs::write(tmp.join("Lib/Foo.lean"), "def foo := 1
+").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(tmp.join("real/deep"), tmp.join("link_dir")).unwrap();
+
+        let catalog: WorkspaceCatalog = serde_json::from_value(serde_json::json!({
+            "root": "pkg",
+            "rootBaseName": "pkg",
+            "libs": [{
+                "pkgId": "pkg",
+                "pkgBaseName": "pkg",
+                "pkgKeyName": "pkg",
+                "pkgPrettyName": "pkg",
+                "pkgDir": tmp.display().to_string(),
+                "name": "Lib",
+                "srcDir": tmp.display().to_string(),
+                "roots": ["Lib"],
+                "globs": [{ "kind": "submodules", "name": "Lib" }],
+                "settings": [],
+                "leanArgs": [],
+                "precompile": false,
+                "allowNonModules": true,
+                "requiresModuleSystem": false,
+                "hasNatives": false
+            }],
+            "exes": [],
+            "packages": [{ "baseName": "pkg", "keyName": "pkg", "defaultTargets": ["Lib"], "customTargets": [] }],
+            "env": [],
+            "rootLeanOptions": [],
+            "rootLeanArgs": [],
+            "moreGlobalServerArgs": [],
+            "rootServerOptions": []
+        }))
+        .unwrap();
+        let no_kept = tmp.join("no-dependencies.txt");
+
+        // Plain relative path and `.` path still resolve through the catalog.
+        assert!(matches!(
+            resolve_targets_from_catalog(&catalog, &[String::from("Lib/Foo.lean")], &no_kept, &tmp),
+            CatalogResolve::Resolved { .. }
+        ));
+        assert!(matches!(
+            resolve_targets_from_catalog(&catalog, &[String::from("./Lib/./Foo.lean")], &no_kept, &tmp),
+            CatalogResolve::Resolved { .. }
+        ));
+
+        // `missing/../Lib/Foo.lean` MUST fall back rather than lexically popping `missing/..` into `Lib/Foo.lean`.
+        assert!(matches!(
+            resolve_targets_from_catalog(&catalog, &[String::from("missing/../Lib/Foo.lean")], &no_kept, &tmp),
+            CatalogResolve::Fallback
+        ));
+        // `link_dir/../Lib/Foo.lean` (symlink to `real/deep`) MUST fall back rather than popping `link_dir/..`.
+        #[cfg(unix)]
+        assert!(matches!(
+            resolve_targets_from_catalog(&catalog, &[String::from("link_dir/../Lib/Foo.lean")], &no_kept, &tmp),
+            CatalogResolve::Fallback
+        ));
+
+        // A library whose `srcDir` contains `..` MUST also fall back.
+        let mut dotdot_catalog = catalog.clone();
+        dotdot_catalog.libs[0].src_dir = tmp.join("real/../Lib");
+        assert!(matches!(
+            resolve_targets_from_catalog(&dotdot_catalog, &[String::from("Lib/Foo.lean")], &no_kept, &tmp),
+            CatalogResolve::Fallback
+        ));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

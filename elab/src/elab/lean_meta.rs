@@ -1868,18 +1868,22 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
             }
         }
     } else {
-        // Pack the whole shared DependencySet (`DEPENDENCY_IMAGES`) rather than only this target's `roots` closure,
-        // so successive sibling files with different import subsets reuse one read-only `MADV_RANDOM` pack instead of
-        // writing a new ~2 GiB pack per target and thrashing `prune_region_packs`. Section lookup remains keyed by
-        // section content hash and `image_index::imported` still loads only `roots`'s import closure.
         DEPENDENCY_IMAGES.with(|deps| {
             let deps = deps.borrow();
-            let mut push_dep = |name: &str, d: &DependencyImage| {
+            let mut seen = rustc_hash::FxHashSet::default();
+            let mut stack: Vec<String> = roots.to_vec();
+            while let Some(name) = stack.pop() {
+                if !seen.insert(name.clone()) { continue; }
+                let d = deps.get(&name).or_else(|| toolchain.as_ref().and_then(|t| t.get(&name)));
+                let Some(d) = d else { continue };
                 mod_count += 1;
+                for imp in &d.header.direct {
+                    if !seen.contains(&imp.module) { stack.push(imp.module.clone()); }
+                }
                 for sec in [crate::artifact::Section::Entries, crate::artifact::Section::ColdEntries, crate::artifact::Section::Ir] {
                     if sec == crate::artifact::Section::ColdEntries && !d.directory.has_section(sec) { continue; }
                     if sec == crate::artifact::Section::Ir {
-                        let want_ir = complete || toolchain.as_ref().is_some_and(|t| t.contains_key(name)) || !toolchain_module(name);
+                        let want_ir = complete || toolchain.as_ref().is_some_and(|t| t.contains_key(&name)) || !toolchain_module(&name);
                         if !want_ir || !d.directory.has_section(sec) { continue; }
                     }
                     if let Ok((off, len, hash)) = d.directory.place(sec)
@@ -1888,29 +1892,6 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
                     {
                         raw.push((hash, d.path.clone(), off, len));
                     }
-                }
-            };
-            if !deps.is_empty() {
-                for (name, d) in deps.iter() {
-                    push_dep(name, d);
-                }
-                if complete && let Some(t) = toolchain.as_ref() {
-                    for (name, d) in t.iter() {
-                        if !deps.contains_key(name) {
-                            push_dep(name, d);
-                        }
-                    }
-                }
-            } else {
-                let mut seen = rustc_hash::FxHashSet::default();
-                let mut stack: Vec<String> = roots.to_vec();
-                while let Some(name) = stack.pop() {
-                    if !seen.insert(name.clone()) { continue; }
-                    let Some(d) = toolchain.as_ref().and_then(|t| t.get(&name)) else { continue };
-                    for imp in &d.header.direct {
-                        if !seen.contains(&imp.module) { stack.push(imp.module.clone()); }
-                    }
-                    push_dep(&name, d);
                 }
             }
         });
