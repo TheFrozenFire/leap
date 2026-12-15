@@ -905,7 +905,7 @@ For draw `m` of the call returning at position `j`, `m6_callDraws_fresh` proves 
 
 **Publication.** An error or an unrelied write uses `SimpleStepM6.writeBootstrapUnrelied` and leaves the simple state and draws unchanged. For an unrelied success, `writeBootstrap_ok_quiescent` gives a clear failure flag and an empty job list. A relied success uses `SimpleStepM6.intro`. Given the complete coarse evaluation, its fine realization and `RenamedContentM6` with staging protection, `m6_writeBootstrap_relied_replies` derives file discipline from the pinned code by `m6Code_fileDisciplined` and recovers the `.Ok ()` writeback from the leave step of `σ.replay`. The proof of `WriteBootstrapPublication.writeBootstrap_relied_replies` tracks staging, writes and rename to identify the event’s bytes. Its page callback uses `m6_pagesGet_replyOK` on the caller’s log segment (§8.1). The resulting `SimpleReplies` ends with publication `some (bytes.map u8OfUInt8)` (§4.1).
 
-The `arcStrongCount` and `arcPtrEqImage` rules permit every reply value. Their fine sites remain a separate extraction obligation ([plan §4.1](stateful-layer-plan.md)).
+In `Host/ResourceReplay.lean`, `SiteEffect` accepts every count at `arcStrongCount` and either Boolean at `arcPtrEqImage`. Each executed read contributes its own reply. The writer argument covers every sequence of image comparisons. Matching the reads to the live allocations belongs to [release coverage](stateful-layer-plan.md#deployment-coverage).
 
 ### 8.1 Page reads of a created cache (layer (B))
 
