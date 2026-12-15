@@ -5,6 +5,7 @@ use super::driver::Cx;
 use super::layout::Layout;
 use crate::artifact::{Artifact, Section};
 use crate::modules::Exported;
+use crate::name::Name;
 use crate::parse::state::Module;
 use rustc_hash::FxHashMap;
 use serde_json::Value;
@@ -58,7 +59,7 @@ impl Stripe {
         (order, Lane::new(self, layout, selected, held))
     }
 
-    fn published(&self, k: usize) -> bool { published(&self.dir, k) }
+    pub(super) fn published(&self, k: usize) -> bool { published(&self.dir, k) }
 
     /// The plan of a process the build's zygote forked to build module `k`, whose imports it installed: `k` alone, none
     /// restored, and no other lane's state read from the checkpoint directory.
@@ -83,6 +84,15 @@ impl Stripe {
             Ok(mut f) => { std::io::Write::write_all(&mut f, lane.to_string().as_bytes()).expect("write module claim"); true }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => false,
             Err(err) => panic!("claim module {k}: {err}"),
+        }
+    }
+
+    /// Release a claim on module `k`, if present, so a later attempt can claim it.
+    fn unclaim(&self, k: usize) {
+        match fs::remove_file(self.dir.join(format!("claim-{k}"))) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => panic!("unclaim module {k}: {err}"),
         }
     }
 
@@ -258,6 +268,10 @@ fn install_prefetched_artifact(
     {
         return None;
     }
+    let is_stand_in = artifact.header.origin == crate::artifact::Origin::StandIn;
+    if is_stand_in && !validate_stand_in_artifact(&cx.e.m, module, &artifact, &output) {
+        return None;
+    }
     let t0 = crate::instr::count_with_workers();
     if !super::recovery::in_lane() {
         super::driver::enter_module_restore(cx, module, warm_zygote);
@@ -325,7 +339,21 @@ fn install_prefetched_artifact(
         if !warm_zygote && meta.env.index_of(name).is_some() {
             meta.ensure_restore_visibility();
         }
-        if meta.loaded_copy(name).is_some() {
+        if is_stand_in {
+            let loaded_hit = meta.env.index_of(name).is_some() && {
+                meta.ensure_restore_visibility();
+                let loaded = meta.loaded.as_ref().expect("loaded");
+                let visible = meta.visible.as_ref().expect("visible");
+                meta.loaded_copy_in(index, loaded, visible, name).is_some()
+            };
+            if loaded_hit {
+                let c = meta.env.decode_mapped_const(mapped_mod, const_idx, &meta.st);
+                meta.adopt_stand_in_const(&c, form, true)
+                    .unwrap_or_else(|e| panic!("{module}: pre-validated stand-in adoption failed for {}: {e}", meta.st.names.display(name)));
+                continue;
+            }
+            meta.add_lazy_const(name, (mapped_mod, const_idx), lparams, form);
+        } else if meta.loaded_copy(name).is_some() {
             let c = meta.env.decode_mapped_const(mapped_mod, const_idx, &meta.st);
             if meta.adopt_const(&c, form) {
                 continue;
@@ -2132,8 +2160,31 @@ impl<'a> Zygote<'a> {
         self.lane_module.iter().flatten().any(|&k| self.lane.is_published(k))
     }
 
-    /// Claim for lane `lane` the ready module of highest priority whose imports are settled: false when there is none.
-    pub(super) fn claim(&mut self, lane: usize) -> bool {
+    /// Whether module `k` has been published, draining watch events and checking the checkpoint directory directly.
+    pub(super) fn is_published(&mut self, k: usize) -> bool {
+        self.lane.drain(&self.stripe);
+        if self.lane.is_published(k) { return true; }
+        if self.stripe.published(k) {
+            self.lane.set_published(k);
+            return true;
+        }
+        false
+    }
+
+    /// Release lane `lane`'s unpublished claim on its module so a later attempt can build it.
+    pub(super) fn unclaim(&mut self, lane: usize) -> usize {
+        let k = self.lane_module[lane].take().expect("a lane's module");
+        self.stripe.unclaim(k);
+        self.lane.claimed[k] = false;
+        if !self.lane.is_published(k) && self.lane.unpublished_imports[k] == 0 {
+            self.lane.newly_ready.push(k);
+        }
+        k
+    }
+
+    /// Claim for lane `lane` the ready module of highest priority whose imports are settled and not skipped: false when
+    /// there is none.
+    pub(super) fn claim(&mut self, lane: usize, skip: impl Fn(usize) -> bool) -> bool {
         let prefer_dep_end = if self.defer_workspace_kernel()
             && self.lane_module.iter().flatten().any(|&k| k >= self.layout.dep_end)
         {
@@ -2143,13 +2194,31 @@ impl<'a> Zygote<'a> {
         };
         loop {
             let settled = &self.settled;
-            let Some(k) = self.lane.best(&self.stripe, |j| settled[j], prefer_dep_end).0 else { return false };
+            let Some(k) = self.lane.best_filtered(&self.stripe, |j| settled[j], &skip, prefer_dep_end).0 else { return false };
             // Claimed either way: by `lane`, or by another lane first.
             self.lane.claimed[k] = true;
             if self.stripe.claim_for(k, lane) {
                 self.lane_module[lane] = Some(k);
                 return true;
             }
+        }
+    }
+
+    /// Claim module `k` specifically for lane `lane` if it is still unpublished, unclaimed, and its imports are settled.
+    pub(super) fn claim_specific(&mut self, lane: usize, k: usize) -> bool {
+        self.lane.drain(&self.stripe);
+        if !self.lane.selected[k] || self.lane.local[k] || self.lane.is_published(k) || self.lane.is_claimed(k) {
+            return false;
+        }
+        if !self.lane.imports[k].iter().all(|&j| self.lane.is_published(j) && self.settled[j]) {
+            return false;
+        }
+        self.lane.claimed[k] = true;
+        if self.stripe.claim_for(k, lane) {
+            self.lane_module[lane] = Some(k);
+            true
+        } else {
+            false
         }
     }
 
@@ -2284,24 +2353,9 @@ fn withdraw_stale_with(stripe: &Stripe, artifacts: &super::artifacts::Artifacts,
     }
 }
 
-/// Whether the build starts another module with `running` modules in flight: with [`ADMISSION_MARGIN`] of memory
-/// available, or when none is in flight, so that a build short of memory goes on one module at a time.
-pub(super) fn admits_another(running: usize) -> bool {
-    if running == 0 { return true; }
-    thread_local! {
-        static CACHED: std::cell::Cell<Option<(std::time::Instant, u64)>> = const { std::cell::Cell::new(None) };
-    }
-    let now = std::time::Instant::now();
-    if let Some((at, avail)) = CACHED.get()
-        && avail >= 2 * ADMISSION_MARGIN
-        && now.duration_since(at) < ADMISSION_POLL
-    {
-        return true;
-    }
-    let avail = available_memory();
-    CACHED.set(Some((now, avail)));
-    avail >= ADMISSION_MARGIN
-}
+/// The working-set memory budget assumed per lane when sizing initial lane count and reserving headroom for newly
+/// forked lanes before their private pages materialize in `memory.current`.
+pub(super) const LANE_MEMORY: u64 = 1536 << 20;
 
 fn published(dir: &Path, k: usize) -> bool { dir.join(k.to_string()).join("status.json").is_file() }
 
@@ -2333,7 +2387,7 @@ pub(super) fn publish_unbuilt(dir: &Path, names: &[String], selected: &[bool], r
 
 /// The memory a lane needs to start a module (see [`admits`]): a build near its memory limit holds lanes back rather than
 /// have the kernel kill one.
-const ADMISSION_MARGIN: u64 = 1 << 30;
+const ADMISSION_MARGIN: u64 = LANE_MEMORY;
 /// How often a lane held back for memory looks again.
 const ADMISSION_POLL: Duration = Duration::from_millis(250);
 /// How long a lane other than lane 0 stays held back, with at most one other lane building, before it retires and gives
@@ -2344,23 +2398,49 @@ const RETIRE_AFTER: Duration = Duration::from_secs(30);
 /// What a lane does about the next module it could start, by the build's memory.
 enum Admission { Start, Wait, Retire }
 
-/// The memory the build can still take: the system's available memory, within the limit of each cgroup it runs in (its
-/// headroom there counts the inactive file pages, which the kernel reclaims first).
-fn available_memory() -> u64 {
-    let meminfo = fs::read_to_string("/proc/meminfo").expect("read /proc/meminfo");
-    let mut available = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<u64>().ok())
-        .expect("MemAvailable") * 1024;
-    let cgroup = fs::read_to_string("/proc/self/cgroup").expect("read /proc/self/cgroup");
-    let mut dir = Path::new("/sys/fs/cgroup").join(cgroup.trim().split_once("::").expect("a cgroup v2 path").1.trim_start_matches('/'));
+/// Parse the cgroup v2 relative path (`0::/...`) from `/proc/self/cgroup`.
+fn cgroup_v2_rel(proc_cgroup: &str) -> Option<&str> {
+    proc_cgroup.lines().find_map(|l| l.strip_prefix("0::"))
+}
+
+/// The calling process's cgroup v2 directory under `/sys/fs/cgroup`, if available.
+pub(super) fn self_cgroup_v2_dir() -> Option<PathBuf> {
+    let cgroup = fs::read_to_string("/proc/self/cgroup").ok()?;
+    let rel = cgroup_v2_rel(&cgroup)?;
+    Some(Path::new("/sys/fs/cgroup").join(rel.trim_start_matches('/')))
+}
+
+/// Tighten `available` by every bounded cgroup v2 directory from `dir` up to and including `root` (which may itself
+/// carry `memory.max`/`memory.high` inside a cgroup namespace `0::/`), respecting both `memory.max` and `memory.high`
+/// and crediting reclaimable `inactive_file` pages bounded by `memory.current`.
+fn cgroup_available_in(mut dir: PathBuf, root: &Path, mut available: u64) -> u64 {
     loop {
         let read = |f: &str| fs::read_to_string(dir.join(f)).ok();
-        if let (Some(max), Some(current), Some(stat)) = (read("memory.max"), read("memory.current"), read("memory.stat"))
-            && let (Ok(max), Ok(current)) = (max.trim().parse::<u64>(), current.trim().parse::<u64>())
-        {
-            let inactive_file = stat.lines().find_map(|l| l.strip_prefix("inactive_file ")?.parse::<u64>().ok()).unwrap_or(0);
-            available = available.min((max + inactive_file).saturating_sub(current));
+        let parse_limit = |f: &str| read(f).and_then(|s| s.trim().parse::<u64>().ok());
+        let limit = match (parse_limit("memory.max"), parse_limit("memory.high")) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        if let (Some(limit), Some(current)) = (limit, parse_limit("memory.current")) {
+            let inactive_file = read("memory.stat")
+                .and_then(|stat| stat.lines().find_map(|l| l.strip_prefix("inactive_file ")?.parse::<u64>().ok()))
+                .unwrap_or(0)
+                .min(current);
+            available = available.min(limit.saturating_add(inactive_file).saturating_sub(current));
         }
-        if !dir.pop() || dir == Path::new("/sys/fs") { return available; }
+        if dir == root || !dir.starts_with(root) || !dir.pop() { return available; }
+    }
+}
+
+/// The memory the build can still take: the system's available memory, within the limit of each cgroup it runs in (its
+/// headroom there counts the inactive file pages, which the kernel reclaims first).
+pub(super) fn available_memory() -> u64 {
+    let meminfo = fs::read_to_string("/proc/meminfo").expect("read /proc/meminfo");
+    let available = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<u64>().ok())
+        .expect("MemAvailable") * 1024;
+    match self_cgroup_v2_dir() {
+        Some(dir) => cgroup_available_in(dir, Path::new("/sys/fs/cgroup"), available),
+        None => available,
     }
 }
 
@@ -2531,6 +2611,10 @@ impl Lane {
     /// `settled`; and whether any selected module this lane does not hold is unpublished. When `prefer_dep_end > 0`,
     /// ready modules `< prefer_dep_end` are preferred over `>= prefer_dep_end` without leaving lanes idle.
     fn best(&mut self, stripe: &Stripe, settled: impl Fn(usize) -> bool, prefer_dep_end: usize) -> (Option<usize>, bool) {
+        self.best_filtered(stripe, settled, |_| false, prefer_dep_end)
+    }
+
+    fn best_filtered(&mut self, stripe: &Stripe, settled: impl Fn(usize) -> bool, skip: impl Fn(usize) -> bool, prefer_dep_end: usize) -> (Option<usize>, bool) {
         // A lane gone releases its claims, then marks itself gone: what this lane knew claimed may be free again.
         if self.released {
             self.released = false;
@@ -2543,7 +2627,7 @@ impl Lane {
         for k in self.deps..self.selected.len() {
             if !self.selected[k] || self.local[k] || self.is_published(k) { continue; }
             unfinished = true;
-            if self.is_claimed(k) || !(0..self.imports[k].len()).all(|i| {
+            if self.is_claimed(k) || skip(k) || !(0..self.imports[k].len()).all(|i| {
                 let j = self.imports[k][i];
                 self.is_published(j) && settled(j)
             }) { continue; }
@@ -3178,6 +3262,101 @@ mod tests {
         let _ = fs::remove_dir_all(&ws_root);
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn cgroup_v2_rel_parses_single_and_mixed_cgroup_files() {
+        assert_eq!(cgroup_v2_rel("0::/user.slice/user-1000.slice/session-1.scope\n"), Some("/user.slice/user-1000.slice/session-1.scope"));
+        assert_eq!(cgroup_v2_rel("1:name=systemd:/foo\n0::/app.slice/run.scope\n"), Some("/app.slice/run.scope"));
+        assert_eq!(cgroup_v2_rel("1:memory:/legacy\n"), None);
+    }
+
+    #[test]
+    fn cgroup_available_respects_tightest_ancestor_max_high_and_clamps_reclaimable() {
+        let root = std::env::temp_dir().join(format!("leap-cgroup-avail-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let user_slice = root.join("user.slice/user-1000.slice");
+        let leaf = user_slice.join("session-1.scope");
+        fs::create_dir_all(&leaf).unwrap();
+
+        let gib = 1u64 << 30;
+        // Unbounded cgroup returns host MemAvailable unchanged.
+        fs::write(user_slice.join("memory.max"), "max\n").unwrap();
+        fs::write(user_slice.join("memory.high"), "max\n").unwrap();
+        fs::write(user_slice.join("memory.current"), format!("{}\n", 2 * gib)).unwrap();
+        assert_eq!(cgroup_available_in(leaf.clone(), &root, 30 * gib), 30 * gib);
+
+        // Ancestor memory.max tighter than host MemAvailable, crediting inactive_file.
+        fs::write(user_slice.join("memory.max"), format!("{}\n", 12 * gib)).unwrap();
+        fs::write(user_slice.join("memory.current"), format!("{}\n", 5 * gib)).unwrap();
+        fs::write(user_slice.join("memory.stat"), format!("anon {}\ninactive_file {}\n", 4 * gib, gib)).unwrap();
+        assert_eq!(cgroup_available_in(leaf.clone(), &root, 30 * gib), 8 * gib);
+
+        // memory.high tighter than memory.max also bounds available memory.
+        fs::write(user_slice.join("memory.high"), format!("{}\n", 10 * gib)).unwrap();
+        assert_eq!(cgroup_available_in(leaf.clone(), &root, 30 * gib), 6 * gib);
+
+        // Racy inactive_file > current is clamped so headroom never exceeds the cgroup limit.
+        fs::write(user_slice.join("memory.high"), "max\n").unwrap();
+        fs::write(user_slice.join("memory.current"), format!("{}\n", gib)).unwrap();
+        fs::write(user_slice.join("memory.stat"), format!("inactive_file {}\n", 4 * gib)).unwrap();
+        assert_eq!(cgroup_available_in(leaf.clone(), &root, 30 * gib), 12 * gib);
+
+        // Tighter leaf limit wins over ancestor.
+        fs::write(leaf.join("memory.max"), format!("{}\n", 4 * gib)).unwrap();
+        fs::write(leaf.join("memory.current"), format!("{}\n", gib)).unwrap();
+        fs::write(leaf.join("memory.stat"), "inactive_file 0\n").unwrap();
+        assert_eq!(cgroup_available_in(leaf.clone(), &root, 30 * gib), 3 * gib);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cgroup_available_inspects_bounded_root_for_nested_and_root_only_paths() {
+        let root = std::env::temp_dir().join(format!("leap-cgroup-root-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let nested = root.join("user.slice/session-1.scope");
+        fs::create_dir_all(&nested).unwrap();
+
+        let gib = 1u64 << 30;
+        // Root-only cgroup namespace path (`0::/` resolves to `root` itself).
+        assert_eq!(cgroup_v2_rel("0::/\n").map(|rel| root.join(rel.trim_start_matches('/'))), Some(root.clone()));
+        fs::write(root.join("memory.max"), format!("{}\n", 8 * gib)).unwrap();
+        fs::write(root.join("memory.high"), "max\n").unwrap();
+        fs::write(root.join("memory.current"), format!("{}\n", 3 * gib)).unwrap();
+        fs::write(root.join("memory.stat"), format!("inactive_file {}\n", gib)).unwrap();
+        assert_eq!(cgroup_available_in(root.clone(), &root, 30 * gib), 6 * gib);
+
+        // Tighter root memory.high bounds both root-only and nested paths when children are unbounded/looser.
+        fs::write(nested.join("memory.max"), "max\n").unwrap();
+        fs::write(nested.join("memory.current"), format!("{}\n", 2 * gib)).unwrap();
+        fs::write(root.join("memory.high"), format!("{}\n", 6 * gib)).unwrap();
+        assert_eq!(cgroup_available_in(root.clone(), &root, 30 * gib), 4 * gib);
+        assert_eq!(cgroup_available_in(nested.clone(), &root, 30 * gib), 4 * gib);
+
+        // Tighter nested limit still overrides a looser bounded root.
+        fs::write(nested.join("memory.max"), format!("{}\n", 3 * gib)).unwrap();
+        fs::write(nested.join("memory.stat"), "inactive_file 0\n").unwrap();
+        assert_eq!(cgroup_available_in(nested.clone(), &root, 30 * gib), gib);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stripe_unclaim_releases_claim_for_reclaim_by_another_lane() {
+        let dir = std::env::temp_dir().join(format!("leap-unclaim-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let stripe0 = Stripe::lane(dir.clone(), 0, 2);
+        let stripe1 = Stripe::lane(dir.clone(), 1, 2);
+        assert!(stripe0.claim_for(3, 0));
+        assert!(!stripe1.claim_for(3, 1));
+        assert_eq!(stripe0.claimed_by(3), Some(0));
+        stripe0.unclaim(3);
+        assert_eq!(stripe0.claimed_by(3), None);
+        assert!(stripe1.claim_for(3, 1));
+        assert_eq!(stripe1.claimed_by(3), Some(1));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 /// Leave the parser report of the process that built `module` (`Parsers::report`) in `dir` for its zygote.
@@ -3211,4 +3390,318 @@ fn simp_restage_threshold() -> usize {
 /// file ([`Zygote::restage_inst`]): `LEAP_INST_RESTAGE_NODES`, or by default 15,000.
 fn inst_restage_threshold() -> usize {
     std::env::var("LEAP_INST_RESTAGE_NODES").map_or(15_000, |v| v.parse().expect("LEAP_INST_RESTAGE_NODES is a number"))
+}
+
+/// Pure read-only lookup mirroring `crate::meta::discr::parse_name` without interning.
+fn find_module_name(names: &crate::name::Names, s: &str) -> Option<Name> {
+    let mut n = Name::ANON;
+    let mut cur = String::new();
+    let mut esc = false;
+    let mut escaped_comp = false;
+    let find_comp = |names: &crate::name::Names, pre: Name, comp: &str, escaped: bool| -> Option<Name> {
+        if !escaped && let Ok(k) = comp.parse::<u64>() {
+            names.find(pre, crate::name::Part::Num(k))
+        } else {
+            names.find_str(pre, comp)
+        }
+    };
+    for ch in s.chars() {
+        match ch {
+            '«' => {
+                esc = true;
+                escaped_comp = true;
+            }
+            '»' => esc = false,
+            '.' if !esc => {
+                n = find_comp(names, n, &cur, escaped_comp)?;
+                cur.clear();
+                escaped_comp = false;
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() || escaped_comp {
+        n = find_comp(names, n, &cur, escaped_comp)?;
+    }
+    Some(n)
+}
+
+/// Pure read-only lookup mirroring `crate::info::name` without interning.
+fn find_json_name(names: &crate::name::Names, v: &serde_json::Value) -> Option<Name> {
+    let mut n = Name::ANON;
+    for c in v.as_array()? {
+        n = match c {
+            serde_json::Value::String(s) => names.find_str(n, s)?,
+            c => names.find(n, crate::name::Part::Num(c.as_u64()?))?,
+        };
+    }
+    Some(n)
+}
+
+/// Pre-validate an `Origin::StandIn` artifact's constants BEFORE mutating `meta`, `lean_meta`,
+/// `cx.artifacts`, or the kernel. Rejects stale/mismatched stand-in artifacts cleanly (`false` -> `None`).
+pub(crate) fn validate_stand_in_artifact(
+    meta: &crate::meta::Meta,
+    module: &str,
+    artifact: &Artifact,
+    output: &ModuleData,
+) -> bool {
+    let Some(modules) = meta.modules.as_ref() else { return false };
+    let Some(mod_name) = find_module_name(&meta.st.names, module) else { return false };
+    let Some(m) = modules.index(mod_name) else { return false };
+    let Ok(bytes) = artifact.section_lazy(Section::Constants) else { return false };
+    let Ok(sec) = super::const_section::ConstSection::parse(bytes) else { return false };
+    let loaded = modules.loaded(m);
+    let visible = modules.visible(m);
+    let mut seen_ids = rustc_hash::FxHashSet::with_capacity_and_hasher(sec.const_count(), Default::default());
+    let mut seen_names = rustc_hash::FxHashSet::default();
+    let mut seen_spellings = rustc_hash::FxHashSet::default();
+    let mut forms: Option<FxHashMap<Name, Exported>> = None;
+    let mut memo = super::const_section::DecodeMemo::default();
+    let mut sink = super::const_section::SharedStoreSink { st: &meta.st };
+    for ci in 0..sec.const_count() {
+        let (name_id, _) = sec.const_name_and_lparams(ci);
+        if !seen_ids.insert(name_id) {
+            return false;
+        }
+        if let Some(name) = sec.find_name(name_id, &meta.st.names) {
+            if !seen_names.insert(name) {
+                return false;
+            }
+            if meta.loaded_copy_in(m, &loaded, &visible, name).is_none() {
+                continue;
+            }
+            let forms_map = forms.get_or_insert_with(|| {
+                let mut map = FxHashMap::default();
+                for (key, form) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
+                    for n in output.visibility[key].as_array().into_iter().flatten() {
+                        if let Some(nm) = find_json_name(&meta.st.names, n) {
+                            map.insert(nm, form);
+                        }
+                    }
+                }
+                map
+            });
+            let form = forms_map.get(&name).copied().unwrap_or(Exported::AsIs);
+            let c = sec.decode_const(ci, None, &mut sink, &mut memo);
+            match meta.check_stand_in_adoption(m, &loaded, &visible, &c, form, true) {
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => return false,
+            }
+        } else {
+            // Even for brand-new names not yet interned, reject duplicate spellings across distinct `name_id`s.
+            let key = sec.name_key(name_id);
+            if !seen_spellings.insert(key) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod stand_in_validation_tests {
+    use super::*;
+    use crate::artifact::{Header, Origin};
+    use crate::env::{Block, Const, Env, Hints, Kind, Store};
+    use crate::meta::Meta;
+    use crate::modules::Modules;
+
+    #[test]
+    fn validate_stand_in_artifact_accepts_valid_and_rejects_stale_before_mutation() {
+        let dir = std::env::temp_dir().join(format!("leap-standin-validate-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut meta = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let one_lv = meta.st.lv.of_nat(1);
+        let type0 = meta.st.sort(one_lv);
+        let prop = meta.st.prop();
+
+        let base_m = meta.st.names.of("Base");
+        let origin_m = meta.st.names.of("Origin");
+        let target_m = meta.st.names.of("Target");
+
+        let mut modules = Modules::empty();
+        let base_id = modules.add_module(base_m, &[], true);
+        let origin_id = modules.add_module(origin_m, &[(base_id, true, false, false)], true);
+        modules.add_module(target_m, &[(base_id, true, false, false), (origin_id, true, false, false)], true);
+        meta.modules = Some(modules);
+
+        let my_prop_n = meta.st.names.of("Base.MyProp");
+        let my_nat_n = meta.st.names.of("Base.MyNat");
+        let zero_n = meta.st.names.of("Base.zero");
+        let one_n = meta.st.names.of("Base.one");
+        let pf1_n = meta.st.names.of("Base.pf1");
+        let pf2_n = meta.st.names.of("Base.pf2");
+        let my_prop = meta.st.cnst(my_prop_n, &[]);
+        let my_nat = meta.st.cnst(my_nat_n, &[]);
+        let zero = meta.st.cnst(zero_n, &[]);
+        let one = meta.st.cnst(one_n, &[]);
+        let pf1 = meta.st.cnst(pf1_n, &[]);
+        let pf2 = meta.st.cnst(pf2_n, &[]);
+
+        meta.enter_module(base_m);
+        for (name, ty) in [
+            (my_prop_n, prop),
+            (my_nat_n, type0),
+            (zero_n, my_nat),
+            (one_n, my_nat),
+            (pf1_n, my_prop),
+            (pf2_n, my_prop),
+        ] {
+            meta.add_const(Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+        }
+
+        let dup_def_n = meta.st.names.of("Origin.dup_def");
+        let dup_thm_n = meta.st.names.of("Origin.dup_thm");
+        let prop_ax_n = meta.st.names.of("Origin.prop_ax");
+        let nat_ax_n = meta.st.names.of("Origin.nat_ax");
+        let fresh_n = meta.st.names.of("Target.fresh");
+
+        let c_def_zero = Const {
+            name: dup_def_n,
+            lparams: vec![],
+            ty: my_nat,
+            kind: Kind::Def { value: zero, hints: Hints::Abbrev, all: Block::Alone, partial: false },
+            unsafe_: false,
+        };
+        let c_def_one = Const {
+            name: dup_def_n,
+            lparams: vec![],
+            ty: my_nat,
+            kind: Kind::Def { value: one, hints: Hints::Abbrev, all: Block::Alone, partial: false },
+            unsafe_: false,
+        };
+        let c_thm_pf1 = Const {
+            name: dup_thm_n,
+            lparams: vec![],
+            ty: my_prop,
+            kind: Kind::Thm { value: pf1.into(), all: Block::Alone },
+            unsafe_: false,
+        };
+        let c_thm_pf2 = Const {
+            name: dup_thm_n,
+            lparams: vec![],
+            ty: my_prop,
+            kind: Kind::Thm { value: pf2.into(), all: Block::Alone },
+            unsafe_: false,
+        };
+        let c_prop_ax = Const { name: prop_ax_n, lparams: vec![], ty: my_prop, kind: Kind::Axiom, unsafe_: false };
+        let c_nat_ax = Const { name: nat_ax_n, lparams: vec![], ty: my_nat, kind: Kind::Axiom, unsafe_: false };
+        let c_fresh = Const { name: fresh_n, lparams: vec![], ty: my_nat, kind: Kind::Axiom, unsafe_: false };
+
+        meta.enter_module(origin_m);
+        meta.add_const(c_def_zero.clone(), Exported::AsIs);
+        meta.add_const(c_thm_pf1.clone(), Exported::Axiom);
+        meta.add_const(c_prop_ax.clone(), Exported::AsIs);
+        meta.add_const(c_nat_ax.clone(), Exported::AsIs);
+
+        let build_artifact = |cs: &[&Const], visibility: Value| -> (Artifact, ModuleData) {
+            let const_bytes = super::super::const_section::write(&meta.st, cs, &meta.env);
+            let data = ModuleData {
+                imports: Vec::new(),
+                parser: serde_json::json!([]),
+                visibility,
+                renames: Vec::new(),
+                recursion: serde_json::json!({}),
+                partial_axioms: Vec::new(),
+                entries_immutable: None,
+                ir_immutable: None,
+                ir_exts: None,
+                ir_decls: None,
+                cold_entries_immutable: None,
+                cold_entries_exts: None,
+            };
+            let mod_bytes = serde_json::to_vec(&data).unwrap();
+            let header = Header {
+                module: "Target".into(),
+                origin: Origin::StandIn,
+                base: [0u8; 32],
+                direct: Vec::new(),
+            };
+            let hash = crate::artifact::store(
+                &dir,
+                &header,
+                &[],
+                &[
+                    (Section::Constants, &const_bytes),
+                    (Section::Module, &mod_bytes),
+                    (Section::Records, b""),
+                    (Section::Kernel, b""),
+                ],
+            )
+            .unwrap();
+            (Artifact::open(&dir, &hash).unwrap(), data)
+        };
+
+        let env_len_before = meta.env.len();
+        let gen_before = meta.environment_generation;
+        let current_before = meta.modules.as_ref().unwrap().current;
+
+        // 1. Valid stand-in artifact (installed `c_thm_pf1` with `axioms` visibility + matching `c_def_zero` + fresh const).
+        let (art_ok, data_ok) = build_artifact(
+            &[&c_fresh, &c_def_zero, &c_thm_pf1],
+            serde_json::json!({"module": true, "absent": [], "axioms": [["Origin", "dup_thm"]]}),
+        );
+        assert!(validate_stand_in_artifact(&meta, "Target", &art_ok, &data_ok));
+
+        // 2. Stale/mismatched stand-in artifacts MUST ALL return `false` before any mutation:
+        // (a) Unchecked different theorem proof `pf2` serialized instead of installed `pf1`.
+        let (art_bad_pf, data_bad_pf) = build_artifact(
+            &[&c_thm_pf2],
+            serde_json::json!({"module": true, "absent": [], "axioms": [["Origin", "dup_thm"]]}),
+        );
+        assert!(!validate_stand_in_artifact(&meta, "Target", &art_bad_pf, &data_bad_pf));
+
+        // (b) Mismatched definition body `one != zero`.
+        let (art_bad_def, data_bad_def) = build_artifact(
+            &[&c_def_one],
+            serde_json::json!({"module": true, "absent": [], "axioms": []}),
+        );
+        assert!(!validate_stand_in_artifact(&meta, "Target", &art_bad_def, &data_bad_def));
+
+        // (c) Reverse directional `(Thm, Axiom)` over `prop_ax`.
+        let c_thm_over_ax = Const {
+            name: prop_ax_n,
+            lparams: vec![],
+            ty: my_prop,
+            kind: Kind::Thm { value: pf1.into(), all: Block::Alone },
+            unsafe_: false,
+        };
+        let (art_rev_dir, data_rev_dir) = build_artifact(
+            &[&c_thm_over_ax],
+            serde_json::json!({"module": true, "absent": [], "axioms": [["Origin", "prop_ax"]]}),
+        );
+        assert!(!validate_stand_in_artifact(&meta, "Target", &art_rev_dir, &data_rev_dir));
+
+        // (d) General non-Prop `(Axiom, Axiom)` over `nat_ax`.
+        let (art_non_prop, data_non_prop) = build_artifact(
+            &[&c_nat_ax],
+            serde_json::json!({"module": true, "absent": [], "axioms": []}),
+        );
+        assert!(!validate_stand_in_artifact(&meta, "Target", &art_non_prop, &data_non_prop));
+
+        // (e) Stale weaker-export `(Axiom, Thm)` missing `axioms` visibility (would expose `dup_thm` body as `AsIs`).
+        let c_ax_for_thm = Const { name: dup_thm_n, lparams: vec![], ty: my_prop, kind: Kind::Axiom, unsafe_: false };
+        let (art_expose, data_expose) = build_artifact(
+            &[&c_ax_for_thm],
+            serde_json::json!({"module": true, "absent": [], "axioms": []}),
+        );
+        assert!(!validate_stand_in_artifact(&meta, "Target", &art_expose, &data_expose));
+
+        // (f) Duplicate constant name within `Section::Constants`.
+        let (art_dup, data_dup) = build_artifact(
+            &[&c_fresh, &c_fresh],
+            serde_json::json!({"module": true, "absent": [], "axioms": []}),
+        );
+        assert!(!validate_stand_in_artifact(&meta, "Target", &art_dup, &data_dup));
+
+        // Confirm zero mutation to `meta` across all checks.
+        assert_eq!(meta.env.len(), env_len_before);
+        assert_eq!(meta.environment_generation, gen_before);
+        assert_eq!(meta.modules.as_ref().unwrap().current, current_before);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

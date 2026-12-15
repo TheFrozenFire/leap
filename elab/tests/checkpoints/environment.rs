@@ -959,3 +959,10 @@ run_meta do
     assert_eq!(messages.matches("error:").count(), 1, "{messages}\n{stderr}");
     assert!(messages.contains("error: (kernel) deterministic timeout"), "{messages}\n{stderr}");
 }
+
+/// Auxiliary declarations queued during a Lean command survive a speculative rollback even when a nested Lean callback
+/// ran `commit_command_aux` inside the rolled-back branch.
+#[test]
+fn command_aux_survives_speculative_commit_rollback() {
+    check_project(&[("CompPoly", include_str!("../fixtures/command_aux_backtrack.lean"))]);
+}

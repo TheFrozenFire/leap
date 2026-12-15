@@ -2664,6 +2664,7 @@ impl<C: Core> Meta<C> {
         let spec = frame::spec(rt, frame::FrameIn { lctx: crate::meta::Ctx(0), roots: &[], ref_stx, command: true }).map_err(tr)?;
         rt.host.command = true;
         let queued = rt.elab().aux_decls.len();
+        let commits_before = rt.elab().command_aux_commits.len();
         let parser_before = rt.elab().effects.parser.len();
         let applied_before = rt.host.applied_parser_effects.len();
         let aux = std::mem::replace(&mut rt.host.command_aux, queued);
@@ -2676,6 +2677,7 @@ impl<C: Core> Meta<C> {
         rt.host.exts.frames_epoch = frames0;
         rt.host.command_aux = aux;
         rt.host.command = false;
+        rt.elab().command_aux_commits.truncate(commits_before);
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()));
         if rt.elab().reset_generation == generation {
             state::restore_base(rt);
@@ -4288,12 +4290,18 @@ pub(crate) fn run_main<C: Core>(e: &mut Elab<C>, args: &[String], app_path: &str
         meta.rt.io.set_path_redirect(froms, to);
     }
     let until = std::env::var_os("LEAP_OBSERVED_UNTIL").map(std::path::PathBuf::from);
-    meta.rt.io.start_observing(until);
+    let after_rename = std::env::var_os("LEAP_OBSERVED_AFTER_RENAME").map(std::path::PathBuf::from);
+    let after_out = std::env::var_os("LEAP_OBSERVED_AFTER_OUT").map(std::path::PathBuf::from);
+    meta.rt.io.start_observing_with_after(until, after_rename);
     let result = env::run_module_main(&mut meta.rt, args, app_path).map_err(|lean_rt::interp::Trap(msg)| msg);
     meta.rt.io.clear_path_redirect();
     let record = meta.rt.io.take_observed().expect("the program's observations");
+    let after_record = meta.rt.io.take_observed_after();
     let code = result?;
     std::fs::write(observed, serde_json::to_vec(&record).expect("observations as JSON")).expect("write the program's observations");
+    if let (Some(path), Some(after)) = (after_out, after_record) {
+        let _ = std::fs::write(&path, serde_json::to_vec(&after).expect("post-build observations as JSON"));
+    }
     Ok(code)
 }
 
@@ -7386,14 +7394,16 @@ impl<C: Core> Elab<C> {
         if kind == "choice" {
             // Lean's `evalChoice`: the first alternative that does not reject its syntax as unsupported.
             for (i, alt) in stx.args().to_vec().into_iter().enumerate() {
-                let r = self.backtracking(goals, |e, g| e.eval_tactic(&alt, g));
-                match &r {
-                    Err(ex) if ex.error_msg().and_then(|m| m.formatted()).is_some_and(|m| m.starts_with("unsupported syntax")) => continue,
-                    Ok(()) => {
+                match self.backtracking(goals, |e, g| e.eval_tactic(&alt, g)) {
+                    Err(ex) => return Some(Err(ex)),
+                    Ok(Err(crate::meta::Caught::Error(ref msg)))
+                        if msg.formatted().is_some_and(|m| m.starts_with("unsupported syntax")) => continue,
+                    Ok(Err(crate::meta::Caught::UnsupportedSyntax)) => continue,
+                    Ok(Ok(())) => {
                         self.push_info_leaf(super::info_tree::Info::ChoiceResolution { stx: stx.clone(), chosen_alt_idx: i });
-                        return Some(r);
+                        return Some(Ok(()));
                     }
-                    _ => return Some(r),
+                    Ok(Err(caught)) => return Some(Err(caught.raise())),
                 }
             }
             return Some(err("unsupported syntax choice"));

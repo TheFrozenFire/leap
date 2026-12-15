@@ -1715,7 +1715,7 @@ import pathlib, sys
 state = pathlib.Path(sys.argv[1])
 leaked = [p.name for p in state.iterdir()
           if ".tmp-" in p.name or p.name.startswith((
-              "plan-run-", "meta-", "stock-modules-", "stock-oleans-", "build-", "natives-check-", "natives-list-", "natives-built", "build-old-"))]
+              "plan-run-", "meta-", "stock-modules-", "stock-oleans-", "build-", "natives-check-", "natives-list-", "natives-built", "natives-after-obs-", "build-old-"))]
 assert not leaked, f"leaked temps: {leaked}"
 for sub in ("natives-check", "stock-check"):
     nc = state / sub
@@ -2077,7 +2077,7 @@ for p in entries:
         json.loads((p / f).read_text())
 leaked = [p.name for p in state.iterdir()
           if ".tmp-" in p.name or p.name.startswith((
-              "plan-run-", "meta-", "stock-modules-", "stock-oleans-", "build-", "natives-check-", "natives-list-", "natives-built", "build-old-"))]
+              "plan-run-", "meta-", "stock-modules-", "stock-oleans-", "build-", "natives-check-", "natives-list-", "natives-built", "natives-after-obs-", "build-old-"))]
 assert not leaked, f"leaked temps: {leaked}"
 print(f"ok ({len(entries)} plan entries, wave2 replacement ok, 0 leaks)")
 PY
@@ -3329,6 +3329,162 @@ dwr_rc=$?
 row dep-warning-replay $(( dwr_rc == 0 )) "$dwr_detail"
 rm -rf "$dwr_dir" "$dwr_home"
 
+# Single-file plan isolation (`leap lean FILE` reusing cached default or cross-target plans):
+# verifies that `restrict_plan_to_module` strips custom targets and unrelated native libraries,
+# and that an executable sharing a `.lean` file with a library under different Lean options never
+# hijacks `Workspace.findModuleBySrc?` on either default-plan or cross-target hits.
+sfpi_dir="$w/single-file-plan-isolation"
+sfpi_home="$w/home-single-file-plan-isolation"
+rm -rf "$sfpi_dir" "$sfpi_home"
+mkdir -p "$sfpi_dir/bin" "$sfpi_dir/ws" "$sfpi_dir/ws-defexe" "$sfpi_home/.cache/leap/toolchains"
+ln -sfn "$BIN" "$sfpi_dir/bin/leap"
+ln -sfn "$set" "$sfpi_home/.cache/leap/toolchains/$LEAN_ELAN"
+sfpi_detail=$(
+  set -euo pipefail
+  LEAP="$sfpi_dir/bin/leap"
+  run_in() {
+    local d=$1; shift
+    (cd "$d" && HOME="$sfpi_home" LEAP_DISABLE_DEPENDENCY_CACHE=1 PATH="$TC:$PATH" "$@" 2>&1)
+  }
+
+  # 1. Workspace with default custom action, cross-target custom action, unrelated native lib, and exe+lib sharing Shared.lean.
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$sfpi_dir/ws/lean-toolchain"
+  cat > "$sfpi_dir/ws/lakefile.lean" <<'LEAN'
+import Lake
+open Lake DSL
+
+package sfpi
+
+target auditAction pkg : Unit := do
+  Job.async do
+    IO.FS.writeFile (pkg.dir / ".audit-ran") "ran\n"
+    return ()
+
+target natHook pkg : Unit := do
+  Job.async do
+    IO.FS.writeFile (pkg.dir / ".native-ran") "ran\n"
+    return ()
+
+@[default_target]
+lean_lib A
+
+@[default_target]
+target defaultAudit pkg : Unit := do
+  Job.async do
+    IO.FS.writeFile (pkg.dir / ".audit-ran") "ran\n"
+    return ()
+
+lean_lib B
+
+lean_lib PureLib
+
+lean_lib NatLib where
+  extraDepTargets := #[`natHook]
+
+lean_lib SharedLib where
+  roots := #[`Shared]
+  leanOptions := #[⟨`pp.all, false⟩]
+
+lean_exe sharedexe where
+  root := `Shared
+  leanOptions := #[⟨`pp.all, true⟩]
+LEAN
+  cat > "$sfpi_dir/ws/A.lean" <<'LEAN'
+def aVal : Nat := 1
+LEAN
+  cat > "$sfpi_dir/ws/B.lean" <<'LEAN'
+def bVal : Nat := 2
+LEAN
+  cat > "$sfpi_dir/ws/PureLib.lean" <<'LEAN'
+def pureVal : Nat := 3
+LEAN
+  cat > "$sfpi_dir/ws/NatLib.lean" <<'LEAN'
+def natVal : Nat := 4
+LEAN
+  cat > "$sfpi_dir/ws/Shared.lean" <<'LEAN'
+import Lean
+open Lean
+run_meta do
+  logInfo m!"SHARED_PP:{Lean.pp.all.get (← getOptions)}"
+def main : IO Unit := pure ()
+LEAN
+
+  # 1a. Default-plan hit (`leap build` runs defaultAudit -> `leap lean A.lean` must hit plan and NOT run defaultAudit).
+  out=$(run_in "$sfpi_dir/ws" "$LEAP" build) || { echo "default build failed: $out"; exit 1; }
+  [ -f "$sfpi_dir/ws/.audit-ran" ] || { echo "expected .audit-ran from default build: $out"; exit 1; }
+  rm -f "$sfpi_dir/ws/.audit-ran"
+  txt=$(run_in "$sfpi_dir/ws" "$LEAP" lean A.lean) || { echo "leap lean A.lean failed: $txt"; exit 1; }
+  printf '%s\n' "$txt" | grep -qF "Using cached workspace plan." || { echo "expected cached plan hit for A.lean: $txt"; exit 1; }
+  [ ! -e "$sfpi_dir/ws/.audit-ran" ] || { echo "default-plan leap lean A.lean ran unrelated custom target"; exit 1; }
+  out=$(run_in "$sfpi_dir/ws" "$LEAP" lean --reconfigure A.lean) || { echo "reconfigure A.lean failed: $out"; exit 1; }
+  [ ! -e "$sfpi_dir/ws/.audit-ran" ] || { echo "fresh leap lean --reconfigure A.lean ran custom target"; exit 1; }
+
+  # 1b. Cross-target plan hit (`leap build B auditAction` -> `leap lean B.lean` must hit plan and NOT run auditAction).
+  out=$(run_in "$sfpi_dir/ws" "$LEAP" build B auditAction) || { echo "build B auditAction failed: $out"; exit 1; }
+  [ -f "$sfpi_dir/ws/.audit-ran" ] || { echo "expected .audit-ran from B auditAction: $out"; exit 1; }
+  rm -f "$sfpi_dir/ws/.audit-ran"
+  txt=$(run_in "$sfpi_dir/ws" "$LEAP" lean B.lean) || { echo "leap lean B.lean failed: $txt"; exit 1; }
+  printf '%s\n' "$txt" | grep -qF "Using cached workspace plan." || { echo "expected cached cross-target plan hit for B.lean: $txt"; exit 1; }
+  [ ! -e "$sfpi_dir/ws/.audit-ran" ] || { echo "cross-target leap lean B.lean ran unrelated custom target"; exit 1; }
+
+  # 1c. Unrelated native library (`leap build NatLib PureLib` -> `leap lean PureLib.lean` must NOT trigger natHook).
+  out=$(run_in "$sfpi_dir/ws" "$LEAP" build NatLib PureLib) || { echo "build NatLib PureLib failed: $out"; exit 1; }
+  [ -f "$sfpi_dir/ws/.native-ran" ] || { echo "expected .native-ran from NatLib PureLib: $out"; exit 1; }
+  rm -f "$sfpi_dir/ws/.native-ran"
+  rm -rf "$sfpi_dir/ws/.lake/leap/natives-check"
+  txt=$(run_in "$sfpi_dir/ws" "$LEAP" lean PureLib.lean) || { echo "leap lean PureLib.lean failed: $txt"; exit 1; }
+  printf '%s\n' "$txt" | grep -qF "Using cached workspace plan." || { echo "expected cached plan hit for PureLib.lean: $txt"; exit 1; }
+  [ ! -e "$sfpi_dir/ws/.native-ran" ] || { echo "leap lean PureLib.lean triggered unrelated NatLib native hook"; exit 1; }
+  # Needed native library (`leap lean NatLib.lean`) STILL runs its own native hook when natives-check is absent.
+  out=$(run_in "$sfpi_dir/ws" "$LEAP" lean NatLib.lean) || { echo "leap lean NatLib.lean failed: $out"; exit 1; }
+  [ -f "$sfpi_dir/ws/.native-ran" ] || { echo "expected .native-ran for NatLib.lean: $out"; exit 1; }
+
+  # 1d. Exe + library sharing Shared.lean with different options (cross-target plan from `leap build sharedexe`).
+  exe_txt=$(run_in "$sfpi_dir/ws" "$LEAP" build sharedexe) || { echo "build sharedexe failed: $exe_txt"; exit 1; }
+  printf '%s\n' "$exe_txt" | grep -qF "SHARED_PP:true" || { echo "expected SHARED_PP:true for sharedexe: $exe_txt"; exit 1; }
+  fresh_txt=$(run_in "$sfpi_dir/ws" "$LEAP" lean --reconfigure Shared.lean) || { echo "fresh Shared.lean failed: $fresh_txt"; exit 1; }
+  printf '%s\n' "$fresh_txt" | grep -qF "SHARED_PP:false" || { echo "expected SHARED_PP:false on fresh Shared.lean: $fresh_txt"; exit 1; }
+  # Remove [file_spec] entry so only sharedexe's cross-target plan exists, then verify `leap lean Shared.lean` does NOT hijack sharedexe's options.
+  rm -rf "$sfpi_dir/ws/.lake/leap/plans"
+  out=$(run_in "$sfpi_dir/ws" "$LEAP" build sharedexe) || { echo "build sharedexe (2) failed: $out"; exit 1; }
+  lean_txt=$(run_in "$sfpi_dir/ws" "$LEAP" lean Shared.lean) || { echo "leap lean Shared.lean failed: $lean_txt"; exit 1; }
+  printf '%s\n' "$lean_txt" | grep -qF "SHARED_PP:false" || { echo "cross-target sharedexe hijacked leap lean Shared.lean: $lean_txt"; exit 1; }
+  # Second run hits the exact [file_spec] plan cache and preserves SHARED_PP:false.
+  lean_txt2=$(run_in "$sfpi_dir/ws" "$LEAP" lean Shared.lean) || { echo "repeat Shared.lean failed: $lean_txt2"; exit 1; }
+  printf '%s\n' "$lean_txt2" | grep -qF "Using cached workspace plan." || { echo "expected cached [file_spec] hit on repeat Shared.lean: $lean_txt2"; exit 1; }
+  printf '%s\n' "$lean_txt2" | grep -qF "SHARED_PP:false" || { echo "repeat leap lean Shared.lean lost SHARED_PP:false: $lean_txt2"; exit 1; }
+
+  # 2. Default-target executable sharing Shared.lean with a library under different options (default-plan hit path).
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$sfpi_dir/ws-defexe/lean-toolchain"
+  cat > "$sfpi_dir/ws-defexe/lakefile.lean" <<'LEAN'
+import Lake
+open Lake DSL
+
+package defexe
+
+lean_lib SharedLib where
+  roots := #[`Shared]
+  leanOptions := #[⟨`pp.all, false⟩]
+
+@[default_target]
+lean_exe sharedexe where
+  root := `Shared
+  leanOptions := #[⟨`pp.all, true⟩]
+LEAN
+  cp "$sfpi_dir/ws/Shared.lean" "$sfpi_dir/ws-defexe/Shared.lean"
+  def_txt=$(run_in "$sfpi_dir/ws-defexe" "$LEAP" build)
+  printf '%s\n' "$def_txt" | grep -qF "SHARED_PP:true" || { echo "expected SHARED_PP:true for default sharedexe: $def_txt"; exit 1; }
+  stock_txt=$(cd "$sfpi_dir/ws-defexe" && HOME="$sfpi_home" PATH="$TC:$PATH" "$TC/lake" lean Shared.lean 2>&1)
+  printf '%s\n' "$stock_txt" | grep -qF "SHARED_PP:false" || { echo "expected stock lake lean SHARED_PP:false: $stock_txt"; exit 1; }
+  def_lean_txt=$(run_in "$sfpi_dir/ws-defexe" "$LEAP" lean Shared.lean)
+  printf '%s\n' "$def_lean_txt" | grep -qF "SHARED_PP:false" || { echo "default-plan sharedexe hijacked leap lean Shared.lean: $def_lean_txt"; exit 1; }
+
+  echo "ok (default/cross-target custom action isolation, unrelated native drop, shared exe/lib option parity vs fresh and stock)"
+) 2>&1
+sfpi_rc=$?
+row single-file-plan-isolation $(( sfpi_rc == 0 )) "$sfpi_detail"
+rm -rf "$sfpi_dir" "$sfpi_home"
+
 # metadata-cache-invalidation: `System.FilePath.pathExists`/`metadata` on regular files must invalidate `UserCache`,
 # `dependency_set`, and warm importers on deletion/restoration/creation while preserving warm cache reuse when
 # unchanged; directory `metadata`/`isDir` and `readDir` observations fail closed so mutations never serve stale hits.
@@ -3624,7 +3780,6 @@ facet_rc=$?
 row lake-target-facets $(( facet_rc == 0 )) "$facet_detail"
 rm -rf "$facet_dir" "$facet_home"
 
-
 # olean-limits: stock .olean conversion respects each module's effective maxHeartbeats and maxRecDepth
 # (preserving explicit 0 = unlimited), rejects refusals atomically without partial commits or option leakage,
 # recovers cleanly via source retry (or typed failure in --olean-only), and routes post-commit failures through
@@ -3871,3 +4026,635 @@ PY
 ol_rc=$?
 row olean-limits $(( ol_rc == 0 )) "$ol_detail"
 rm -rf "$ol_dir" "$ol_home"
+
+# legacy-private-parser-import: non-`module` (legacy) files have `globalLevel == .private` and inherit
+# parser extensions transitively across non-public `meta import` edges behind `module` imports (cold & warm),
+# while `module` files reject non-public transitive syntax unless `import all` is explicit.
+lpi_dir="$w/lpi-ws"
+lpi_home="$w/home-lpi"
+mkdir -p "$lpi_dir/ws/App" "$lpi_home/.cache/leap/toolchains"
+ln -sfn "$set" "$lpi_home/.cache/leap/toolchains/$LEAN_ELAN"
+lpi_detail=$(
+  set -euo pipefail
+  LPI_BIN="$lpi_dir/bin"
+  mkdir -p "$LPI_BIN"
+  ln -sf "$BIN" "$LPI_BIN/leap"
+  LEAP="$LPI_BIN/leap"
+  run_lpi() {
+    (cd "$lpi_dir/ws" && env -u LEAP_TOOLCHAIN -u LEAP_LEAN_PATH -u LEAP_BUILD_CACHE -u LEAN_PATH \
+      HOME="$lpi_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" "$@") 2>&1
+  }
+
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$lpi_dir/ws/lean-toolchain"
+  cat > "$lpi_dir/ws/lakefile.toml" <<'TOML'
+name = "lpi"
+
+[[lean_lib]]
+name = "App"
+TOML
+  cat > "$lpi_dir/ws/App/Derive.lean" <<'LEAN'
+module
+
+public meta section
+macro "my_custom_cmd " n:ident : command => `(def $n : Nat := 77)
+end
+LEAN
+  cat > "$lpi_dir/ws/App/Mid.lean" <<'LEAN'
+module
+
+meta import App.Derive
+
+public section
+my_custom_cmd midVal
+end
+LEAN
+  cat > "$lpi_dir/ws/App/LegacyUser.lean" <<'LEAN'
+import App.Mid
+
+my_custom_cmd legacyVal
+
+#eval IO.println s!"LEGACY_OK={midVal + legacyVal}"
+LEAN
+  cat > "$lpi_dir/ws/App/ModNeg.lean" <<'LEAN'
+module
+
+import App.Mid
+
+my_custom_cmd modNegVal
+LEAN
+  cat > "$lpi_dir/ws/App/ModAll.lean" <<'LEAN'
+module
+
+import all App.Mid
+
+public section
+my_custom_cmd modAllVal
+end
+
+#eval IO.println s!"MODALL_OK={modAllVal}"
+LEAN
+
+  # 1. Cold build: legacy file sees syntax from `Mid`'s non-public `meta import App.Derive`.
+  t=$(run_lpi "$LEAP" build --no-olean App.LegacyUser)
+  printf '%s\n' "$t" | grep -qF "LEGACY_OK=154"
+
+  # 2. Warm cache: second build is up to date; editing legacy file rebuilds using cached `Mid`/`Derive`.
+  t=$(run_lpi "$LEAP" build --no-olean App.LegacyUser)
+  printf '%s\n' "$t" | grep -qF "Workspace modules up to date"
+  printf '\n-- warm edit\n' >> "$lpi_dir/ws/App/LegacyUser.lean"
+  t=$(run_lpi "$LEAP" build --no-olean App.LegacyUser)
+  printf '%s\n' "$t" | grep -qF "LEGACY_OK=154"
+
+  # 3. Module-mode negative control: `module` without `import all` must NOT see `App.Derive` syntax.
+  set +e
+  neg_out=$(run_lpi "$LEAP" build --no-olean App.ModNeg)
+  neg_rc=$?
+  set -e
+  [ "$neg_rc" -ne 0 ] || { echo "ModNeg unexpectedly succeeded: $neg_out"; exit 1; }
+  printf '%s\n' "$neg_out" | grep -qF "unexpected identifier"
+
+  # 4. Module-mode explicit `import all`: sees `Mid`'s direct private `meta import App.Derive` (cold & warm).
+  t=$(run_lpi "$LEAP" build --no-olean App.ModAll)
+  printf '%s\n' "$t" | grep -qF "MODALL_OK=77"
+  t=$(run_lpi "$LEAP" build --no-olean App.ModAll)
+  printf '%s\n' "$t" | grep -qF "Workspace modules up to date"
+
+  echo "ok (legacy transitive private parser import cold+warm, module negative control, explicit import all)"
+) 2>&1
+lpi_rc=$?
+row legacy-private-parser-import $(( lpi_rc == 0 )) "$lpi_detail"
+rm -rf "$lpi_dir" "$lpi_home"
+
+# delayed-mvar-let-preserve: two-pass `instantiate_mvars` + raw-goal `revert`/`assert`/`subst`/`rw ... at`
+# preserve delayed `syntheticOpaque` MVars across `mkForallFVars` (usedLetOnly := true), emit `FVarAlias`
+# info leaves so `linter.unusedVariables` tracks locals across `rw ... at`, and still drop genuinely
+# unused `let`s when no delayed MVar references the context (verified identically on stock Lean & Leap).
+dml_dir="$w/dml-ws"
+dml_home="$w/home-dml"
+mkdir -p "$dml_dir/ws/App" "$dml_home/.cache/leap/toolchains"
+ln -sfn "$set" "$dml_home/.cache/leap/toolchains/$LEAN_ELAN"
+dml_detail=$(
+  set -euo pipefail
+  DML_BIN="$dml_dir/bin"
+  mkdir -p "$DML_BIN"
+  ln -sf "$BIN" "$DML_BIN/leap"
+  LEAP="$DML_BIN/leap"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dml_dir/ws/lean-toolchain"
+  cat > "$dml_dir/ws/lakefile.toml" <<'TOML'
+name = "dml"
+
+[[lean_lib]]
+name = "App"
+TOML
+  cat > "$dml_dir/ws/App/Test.lean" <<'LEAN'
+import Lean
+
+open Lean Meta Elab Tactic
+
+elab "assert_mkforall_has_let " id:ident " := " want:ident : tactic => do
+  let g ← getMainGoal
+  g.withContext do
+    let lctx ← getLCtx
+    let fty ← mkForallFVars lctx.getFVars (← g.getType)
+    let mut cur := fty
+    let mut found := false
+    while cur.isForall || cur.isLet do
+      match cur with
+      | .forallE n _ b _ =>
+        if n == id.getId then found := true
+        cur := b
+      | .letE n _ _ b _ =>
+        if n == id.getId then found := true
+        cur := b
+      | _ => break
+    let expected := want.getId == `true
+    if found != expected then
+      throwError "mkForallFVars let `{id.getId}` presence mismatch: got {found}, expected {expected}"
+
+-- 1. Delayed syntheticOpaque MVar from `by have := hx; omega` survives `instantiateMVars` inside `have`.
+example (xs : List Nat) (hx : 0 < xs.length) (h0 : xs[0] = 0) : xs[0] = 0 := by
+  let u : Nat := 123
+  have h1 : xs[0]'(by have := hx; omega) = 0 := h0
+  assert_mkforall_has_let u := true
+  exact h1
+
+-- 2. `rw [h1] at h2` preserves `h1`'s delayed MVar AND emits `FVarAlias` info leaves so `u`
+--    used after the rewrite does not trigger a spurious `linter.unusedVariables` warning.
+set_option warningAsError true in
+set_option linter.unusedVariables true in
+example (xs : List Nat) (hx : 0 < xs.length) (h0 : xs[0] = 0) (h2 : xs[0] = 0) :
+    xs[0] = 0 ∧ 123 = 123 := by
+  let u : Nat := 123
+  have h1 : xs[0]'(by have := hx; omega) = 0 := h0
+  rw [h1] at h2
+  assert_mkforall_has_let u := true
+  have _ := h2
+  exact ⟨h0, show u = 123 from rfl⟩
+
+-- 3. Negative control: without a delayed MVar, `mkForallFVars` drops genuinely unused `let`.
+example (n : Nat) (h : n = n) : n = n := by
+  let _unused : Nat := 456
+  have h1 : n = n := by exact h
+  assert_mkforall_has_let _unused := false
+  exact h1
+LEAN
+
+  (cd "$dml_dir/ws" && PATH="$TC:$PATH" lake env lean App/Test.lean) >/dev/null
+  (cd "$dml_dir/ws" && env -u LEAP_TOOLCHAIN -u LEAP_LEAN_PATH -u LEAP_BUILD_CACHE -u LEAN_PATH \
+    HOME="$dml_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" "$LEAP" build --no-olean App.Test) >/dev/null
+  echo "ok (stock+Leap: delayed MVar preserved across have+rw, FVarAlias clean under warningAsError, negative control drops unused let)"
+) 2>&1
+dml_rc=$?
+row delayed-mvar-let-preserve $(( dml_rc == 0 )) "$dml_detail"
+rm -rf "$dml_dir" "$dml_home"
+
+# olean-adoption: stock .olean adoption preserves legitimate duplicate realizations (including behind private
+# imports, warm cached replay, and downstream public views), declines mismatched/non-Prop adoptions cleanly
+# before commit with typed `--olean-only` refusal (`kind == "adoption"`), keeps sibling builds healthy,
+# and recovers cleanly via source retry.
+oa_dir=$w/olean-adoption
+oa_home=$w/home-olean-adoption
+rm -rf "$oa_dir" "$oa_home"
+mkdir -p "$oa_dir" "$oa_home"
+oa_detail=$(
+  set -euo pipefail
+  python3 - "$BIN" "$TC" "$set" "$LEAN_ELAN" "$LEAN_TOOLCHAIN" "$oa_dir" "$oa_home" <<'PY'
+import json, os, shutil, subprocess as sp, sys
+from pathlib import Path
+
+BIN = Path(sys.argv[1])
+TC_BIN = Path(sys.argv[2])
+TC_SET = Path(sys.argv[3])
+ELAN_NAME = sys.argv[4]
+TOOLCHAIN = sys.argv[5]
+tmp = Path(sys.argv[6])
+home = Path(sys.argv[7])
+
+bindir = tmp / "bin"
+bindir.mkdir(parents=True, exist_ok=True)
+(bindir / "leap").symlink_to(BIN)
+(home / ".cache/leap/toolchains").mkdir(parents=True, exist_ok=True)
+(home / ".cache/leap/toolchains" / ELAN_NAME).symlink_to(TC_SET)
+if (Path.home() / ".elan").exists() and not (home / ".elan").exists():
+    (home / ".elan").symlink_to(Path.home() / ".elan")
+for sub in ("native", "prepared", "image-hashes"):
+    src = Path.home() / ".cache/leap" / sub
+    dst = home / ".cache/leap" / sub
+    if src.exists() and not dst.exists():
+        dst.symlink_to(src)
+
+ws = tmp / "ws"
+for d in ("Adopt", "Mismatch"):
+    (ws / d).mkdir(parents=True, exist_ok=True)
+(ws / "lean-toolchain").write_text(TOOLCHAIN + "\n")
+(ws / "lakefile.lean").write_text("""import Lake
+open Lake DSL
+
+package oleanadopt
+
+lean_lib Adopt
+lean_lib Mismatch
+""")
+
+# Suite 1: legitimate duplicate realization behind a private import + replay + public view.
+(ws / "Adopt/Base.lean").write_text("""module
+@[expose] public def adoptF : Nat → Nat
+  | 0 => 1
+  | n + 1 => adoptF n + 2
+""")
+(ws / "Adopt/Origin.lean").write_text("""module
+public import Adopt.Base
+public theorem origin_uses : adoptF 1 = 3 := by simp [adoptF]
+""")
+(ws / "Adopt/Mid.lean").write_text("""module
+import Adopt.Origin
+public import Adopt.Base
+public def adoptMidVal : Nat := 7
+""")
+(ws / "Adopt/Right.lean").write_text("""module
+public import Adopt.Mid
+public import Adopt.Base
+public theorem right_uses : adoptF 2 = 5 := by simp [adoptF]
+""")
+(ws / "Adopt/Top.lean").write_text("""module
+public import Adopt.Right
+public theorem top_ok : adoptF 2 = 5 := right_uses
+""")
+
+# Suite 2: non-Prop (Axiom, Axiom) and mismatched Def body behind a private import.
+(ws / "Mismatch/Origin.lean").write_text("""module
+public axiom dupVal : Nat
+@[expose] public def secretDef : Nat := 11
+""")
+(ws / "Mismatch/Mid.lean").write_text("""module
+import Mismatch.Origin
+public def misMidVal : Nat := 1
+""")
+(ws / "Mismatch/BadAxiom.lean").write_text("""module
+public import Mismatch.Mid
+public axiom dupVal : Nat
+""")
+(ws / "Mismatch/BadDef.lean").write_text("""module
+public import Mismatch.Mid
+@[expose] public def secretDef : Nat := 22
+""")
+(ws / "Mismatch/Sibling.lean").write_text("""module
+public import Mismatch.Mid
+public def sibOk : Nat := misMidVal + 1
+""")
+
+env = os.environ.copy()
+env["HOME"] = str(home)
+env["PATH"] = f"{bindir}:{TC_BIN}:{env['PATH']}"
+if (Path.home() / ".rustup").exists():
+    env.setdefault("RUSTUP_HOME", str(Path.home() / ".rustup"))
+
+def run(cmd, *, check=True):
+    p = sp.run(cmd, cwd=ws, env=env, text=True, stdout=sp.PIPE, stderr=sp.STDOUT)
+    if check and p.returncode != 0:
+        raise AssertionError(f"cmd failed ({p.returncode}): {cmd}\n{p.stdout}")
+    return p
+
+def read_rows(path):
+    rows = {}
+    if path.exists():
+        for line in path.read_text().splitlines():
+            if line.strip():
+                r = json.loads(line)
+                rows[r["module"]] = r
+    return rows
+
+# Stock Lake builds both suites.
+run(["lake", "build", "Adopt.Top", "Mismatch.BadAxiom", "Mismatch.BadDef", "Mismatch.Sibling"])
+
+# 1. Matching duplicate realization behind private import converts, stores k, and replays cleanly.
+run(["leap", "build", "--no-olean", "Adopt.Mid"])
+p_adopt = run(["leap", "build", "--olean-only", "Adopt.Top"])
+rows1 = read_rows(ws / ".lake/leap/build/status.jsonl")
+assert rows1.get("Adopt.Right", {}).get("olean") is True, (rows1.get("Adopt.Right"), p_adopt.stdout)
+assert rows1.get("Adopt.Top", {}).get("olean") is True, (rows1.get("Adopt.Top"), p_adopt.stdout)
+# Warm replay from user cache must pass pre-validation with 0 reconversions.
+shutil.rmtree(ws / ".lake/leap/build", ignore_errors=True)
+p_replay = run(["leap", "build", "--olean-only", "Adopt.Top"])
+assert "Converting Adopt.Right" not in p_replay.stdout and "Building Adopt.Right" not in p_replay.stdout, p_replay.stdout
+
+# 2. Mismatched non-Prop axiom pair & mismatched Def body refuse cleanly before commit with kind == "adoption".
+run(["leap", "build", "--no-olean", "Mismatch.Mid"])
+shutil.rmtree(ws / ".lake/leap/build", ignore_errors=True)
+p_ax = run(["leap", "build", "--olean-only", "Mismatch.BadAxiom"], check=False)
+assert p_ax.returncode != 0, f"non-Prop axiom adoption should fail:\n{p_ax.stdout}"
+r_ax = read_rows(ws / ".lake/leap/build/status.jsonl").get("Mismatch.BadAxiom")
+assert r_ax is not None and r_ax.get("stage") == "olean" and r_ax.get("kind") == "adoption", (r_ax, p_ax.stdout)
+
+shutil.rmtree(ws / ".lake/leap/build", ignore_errors=True)
+p_def = run(["leap", "build", "--olean-only", "Mismatch.BadDef"], check=False)
+assert p_def.returncode != 0, f"mismatched Def adoption should fail:\n{p_def.stdout}"
+r_def = read_rows(ws / ".lake/leap/build/status.jsonl").get("Mismatch.BadDef")
+assert r_def is not None and r_def.get("stage") == "olean" and r_def.get("kind") == "adoption", (r_def, p_def.stdout)
+
+# Sibling in the same build succeeds despite BadAxiom refusal (clean pre-commit rollback, zero poisoning).
+shutil.rmtree(ws / ".lake/leap/build", ignore_errors=True)
+p_sib = run(["leap", "build", "--olean-only", "Mismatch.BadAxiom", "Mismatch.Sibling"], check=False)
+assert p_sib.returncode != 0, p_sib.stdout
+rows_sib = read_rows(ws / ".lake/leap/build/status.jsonl")
+assert rows_sib.get("Mismatch.BadAxiom", {}).get("kind") == "adoption", rows_sib
+assert rows_sib.get("Mismatch.Sibling", {}).get("status") == "built" and rows_sib.get("Mismatch.Sibling", {}).get("olean") is True, (rows_sib, p_sib.stdout)
+
+# 3. Normal `leap build` rolls back the declined stand-in and retries cleanly from source:
+# BadAxiom builds cleanly from source, while BadDef fails in the kernel instead of silently adopting Origin's body.
+shutil.rmtree(ws / ".lake/leap/build", ignore_errors=True)
+p_retry_ax = run(["leap", "build", "Mismatch.BadAxiom"])
+r_retry_ax = read_rows(ws / ".lake/leap/build/status.jsonl").get("Mismatch.BadAxiom")
+assert r_retry_ax is not None and r_retry_ax.get("status") == "built" and not r_retry_ax.get("olean"), (r_retry_ax, p_retry_ax.stdout)
+assert "stand-in adoption mismatch for 'dupVal'" in p_retry_ax.stdout, p_retry_ax.stdout
+
+shutil.rmtree(ws / ".lake/leap/build", ignore_errors=True)
+p_retry_def = run(["leap", "build", "Mismatch.BadDef"], check=False)
+assert p_retry_def.returncode != 0, f"conflicting Def must not succeed from source:\n{p_retry_def.stdout}"
+r_retry_def = read_rows(ws / ".lake/leap/build/status.jsonl").get("Mismatch.BadDef")
+assert r_retry_def is not None and r_retry_def.get("status") == "failed" and not r_retry_def.get("olean"), (r_retry_def, p_retry_def.stdout)
+assert "stand-in adoption mismatch for 'secretDef'" in p_retry_def.stdout, p_retry_def.stdout
+
+print("ok (duplicate realization adopt+replay+view, non-Prop axiom & def mismatch typed refusal + sibling healthy + clean source retry)")
+PY
+) 2>&1
+oa_rc=$?
+row olean-adoption $(( oa_rc == 0 )) "$oa_detail"
+rm -rf "$oa_dir" "$oa_home"
+
+# sibling-catalog-parity: primed WorkspaceCatalog hits on sibling `.lean` files and seeds `natives-check` inline
+# without spawning LakeOptions, and matches `--reconfigure` on relative, `..`, `.`, `//`, `:facet`, and symlink paths.
+scp_dir="$w/scp-ws"
+scp_home="$w/home-scp"
+mkdir -p "$scp_dir/ws/Lib" "$scp_dir/ws/real/deep" "$scp_dir/outside" "$scp_home/.cache/leap/toolchains"
+ln -sfn "$set" "$scp_home/.cache/leap/toolchains/$LEAN_ELAN"
+scp_detail=$(
+  set -euo pipefail
+  SCP_BIN="$scp_dir/bin"
+  mkdir -p "$SCP_BIN"
+  ln -sf "$BIN" "$SCP_BIN/leap"
+  LEAP="$SCP_BIN/leap"
+  run_scp_in() {
+    local d=$1; shift
+    (cd "$d" && env -u LEAP_TOOLCHAIN -u LEAP_LEAN_PATH -u LEAP_BUILD_CACHE -u LEAN_PATH \
+      HOME="$scp_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" "$@") 2>&1
+  }
+  run_scp() { run_scp_in "$scp_dir/ws" "$@"; }
+
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$scp_dir/ws/lean-toolchain"
+  cat > "$scp_dir/ws/lakefile.toml" <<'TOML'
+name = "scp"
+defaultTargets = ["Lib"]
+
+[[lean_lib]]
+name = "Lib"
+TOML
+  cat > "$scp_dir/ws/Lib/A.lean" <<'LEAN'
+namespace Lib
+def valA : Nat := 11
+end Lib
+LEAN
+  cat > "$scp_dir/ws/Lib/B.lean" <<'LEAN'
+import Lib.A
+namespace Lib
+def valB : Nat := valA + 22
+end Lib
+LEAN
+  cat > "$scp_dir/outside/Target.lean" <<'LEAN'
+namespace Lib
+def valSym : Nat := 33
+end Lib
+LEAN
+  ln -s "$scp_dir/ws/real/deep" "$scp_dir/ws/link_dir"
+  ln -s "$scp_dir/outside/Target.lean" "$scp_dir/ws/Lib/Sym.lean"
+  ln -s "$scp_dir/ws/Lib/A.lean" "$scp_dir/ws/stray_link.lean"
+  ln -s "$scp_dir/ws" "$scp_dir/ws_link"
+
+  # 1. Prime workspace catalog with Lib/A.lean, then build sibling Lib/B.lean from cached catalog.
+  out_a=$(run_scp "$LEAP" build --no-olean Lib/A.lean)
+  printf '%s\n' "$out_a" | grep -qF "Resolving workspace..."
+  out_b=$(run_scp "$LEAP" build --no-olean Lib/B.lean)
+  printf '%s\n' "$out_b" | grep -qF "Using cached workspace plan."
+  if printf '%s\n' "$out_b" | grep -qF "Resolving workspace..."; then
+    echo "sibling Lib/B.lean unexpectedly respawned LakeOptions: $out_b"
+    exit 1
+  fi
+
+  # 2. Symlinked file inside library resolves lexically to `Lib.Sym` (both catalog and --reconfigure).
+  out_sym=$(run_scp "$LEAP" build --no-olean Lib/Sym.lean)
+  printf '%s\n' "$out_sym" | grep -qF "Using cached workspace plan."
+  grep -qF '"target":"Lib.Sym"' "$scp_dir/ws/.lake/leap/plan.json"
+  run_scp "$LEAP" build --reconfigure --no-olean Lib/Sym.lean >/dev/null
+  grep -qF '"target":"Lib.Sym"' "$scp_dir/ws/.lake/leap/plan.json"
+
+  # 3. External symlinked workspace root resolves to `Lib.B` and matches --reconfigure.
+  out_ext=$(run_scp "$LEAP" build --no-olean "$scp_dir/ws_link/Lib/B.lean")
+  printf '%s\n' "$out_ext" | grep -qF "Using cached workspace plan."
+  grep -qF '"target":"Lib.B"' "$scp_dir/ws/.lake/leap/plan.json"
+  run_scp "$LEAP" build --reconfigure --no-olean "$scp_dir/ws_link/Lib/B.lean" >/dev/null
+  grep -qF '"target":"Lib.B"' "$scp_dir/ws/.lake/leap/plan.json"
+
+  # 4. Parity check: primed catalog vs --reconfigure must both reject invalid `..`, `.`, stray symlink, and bad facets.
+  for spec in \
+    "missing/../Lib/B.lean" \
+    "link_dir/../Lib/B.lean" \
+    "./Lib/./B.lean" \
+    "stray_link.lean" \
+    "Lib/B.lean:bogus"
+  do
+    set +e
+    c_out=$(run_scp "$LEAP" build --no-olean "$spec")
+    c_rc=$?
+    r_out=$(run_scp "$LEAP" build --reconfigure --no-olean "$spec")
+    r_rc=$?
+    set -e
+    if [ "$c_rc" -eq 0 ] || [ "$r_rc" -eq 0 ]; then
+      echo "expected failure for '$spec' (catalog rc=$c_rc, reconf rc=$r_rc)"
+      printf 'catalog:\n%s\nreconf:\n%s\n' "$c_out" "$r_out"
+      exit 1
+    fi
+  done
+
+  # 5. Double-slash path falls back to LakeOptions so primed catalog matches --reconfigure identically.
+  out_ds_cat=$(run_scp "$LEAP" build --no-olean "Lib//B.lean")
+  printf '%s\n' "$out_ds_cat" | grep -qF "Resolving workspace..."
+  plan_ds_cat=$(cat "$scp_dir/ws/.lake/leap/plan.json")
+  run_scp "$LEAP" build --reconfigure --no-olean "Lib//B.lean" >/dev/null
+  plan_ds_rec=$(cat "$scp_dir/ws/.lake/leap/plan.json")
+  if [ "$plan_ds_cat" != "$plan_ds_rec" ]; then
+    echo "Lib//B.lean plan mismatch between catalog fallback and --reconfigure"
+    exit 1
+  fi
+
+  # 6. Valid `:facet` target succeeds cleanly through catalog fallback.
+  run_scp "$LEAP" build --no-olean Lib/B.lean:olean >/dev/null
+
+  # 7. Multi-native-library workspace: per-library `natives-check` cache serves subset sibling switches without
+  #    respawning LakeOptions, `:facet` fallbacks skip already-verified natives, C edits rebuild only the affected
+  #    library and seed `natives-check` inline, and precompiled `.so` count never duplicates across edits/switches.
+  nat_ws="$scp_dir/nat-ws"
+  mkdir -p "$nat_ws/c" "$nat_ws/NatA" "$nat_ws/NatB" "$nat_ws/App"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$nat_ws/lean-toolchain"
+  cat > "$nat_ws/c/a.c" <<'C'
+#include <stdint.h>
+uint32_t scp_nat_a(uint32_t x) { return x + 10; }
+C
+  cat > "$nat_ws/c/b.c" <<'C'
+#include <stdint.h>
+uint32_t scp_nat_b(uint32_t x) { return x + 20; }
+C
+  cat > "$nat_ws/lakefile.lean" <<'LEAN'
+import Lake
+open Lake DSL
+
+package scpnat
+
+target a.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "a.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "a.c"
+  buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"
+
+target b.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "b.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "b.c"
+  buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"
+
+lean_lib NatA where
+  precompileModules := true
+  moreLinkObjs := #[a.o]
+
+lean_lib NatB where
+  precompileModules := true
+  moreLinkObjs := #[b.o]
+
+@[default_target]
+lean_lib App
+LEAN
+  cat > "$nat_ws/NatA/Core.lean" <<'LEAN'
+namespace NatA
+@[extern "scp_nat_a"]
+opaque f (x : UInt32) : UInt32
+end NatA
+LEAN
+  cat > "$nat_ws/NatB/Core.lean" <<'LEAN'
+namespace NatB
+@[extern "scp_nat_b"]
+opaque g (x : UInt32) : UInt32
+end NatB
+LEAN
+  cat > "$nat_ws/App/Both.lean" <<'LEAN'
+import NatA.Core
+import NatB.Core
+#eval s!"BOTH={NatA.f 1},{NatB.g 2}"
+LEAN
+  cat > "$nat_ws/App/OnlyA1.lean" <<'LEAN'
+import NatA.Core
+#eval s!"A1={NatA.f 3}"
+LEAN
+  cat > "$nat_ws/App/OnlyA2.lean" <<'LEAN'
+import NatA.Core
+#eval s!"A2={NatA.f 4}"
+LEAN
+  cat > "$nat_ws/App/OnlyB.lean" <<'LEAN'
+import NatB.Core
+#eval s!"B={NatB.g 5}"
+LEAN
+
+  out_both=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/Both.lean)
+  printf '%s\n' "$out_both" | grep -qF "BOTH=11,22"
+  nc_count=$(find "$nat_ws/.lake/leap/natives-check" -mindepth 1 -maxdepth 1 -type d | wc -l)
+  [ "$nc_count" -eq 1 ] || { echo "expected 1 context-keyed natives-check dir after priming Both, got $nc_count"; exit 1; }
+  nc_rows=$(python3 -c 'import glob, json, sys; t = glob.glob(sys.argv[1] + "/*/table.json"); assert len(t) == 1; print(len(json.load(open(t[0]))["rows"]))' "$nat_ws/.lake/leap/natives-check")
+  [ "$nc_rows" -eq 2 ] || { echo "expected 2 rows in natives-check table.json, got $nc_rows"; exit 1; }
+  pre_count0=$(find "$scp_home/.cache/leap/native/precompiled" -name '*.so' | wc -l)
+  [ "$pre_count0" -eq 2 ] || { echo "expected 2 precompiled .so files after priming Both, got $pre_count0"; exit 1; }
+
+  # Subset sibling switches hit both WorkspaceCatalog and per-library natives-check (no new nc entries, no rebuild).
+  out_a1=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyA1.lean)
+  printf '%s\n' "$out_a1" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out_a1" | grep -qF "A1=13"
+  ! printf '%s\n' "$out_a1" | grep -qF "Building native libraries..." || { echo "OnlyA1 rebuilt natives: $out_a1"; exit 1; }
+  out_b=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyB.lean)
+  printf '%s\n' "$out_b" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out_b" | grep -qF "B=25"
+  ! printf '%s\n' "$out_b" | grep -qF "Building native libraries..." || { echo "OnlyB rebuilt natives: $out_b"; exit 1; }
+  nc_count2=$(find "$nat_ws/.lake/leap/natives-check" -mindepth 1 -maxdepth 1 -type d | wc -l)
+  [ "$nc_count2" -eq 1 ] || { echo "subset switches unexpectedly created extra natives-check dirs: $nc_count2"; exit 1; }
+
+  # `:facet` fallback skips inline native build when NatA is already verified.
+  out_facet=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyA1.lean:olean)
+  printf '%s\n' "$out_facet" | grep -qF "A1=13"
+  ! printf '%s\n' "$out_facet" | grep -qF "Building native libraries..." || { echo ":facet fallback rebuilt fresh natives: $out_facet"; exit 1; }
+
+  # C edit to a.c rebuilds ONLY NatA (leaving b.o untouched) and seeds NatA's natives-check inline for sibling OnlyA2.
+  st_b0=$(stat -c '%Y:%i' "$nat_ws/.lake/build/c/b.o")
+  sed -i 's/x + 10/x + 100/' "$nat_ws/c/a.c"
+  out_a1_new=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyA1.lean)
+  printf '%s\n' "$out_a1_new" | grep -qF "Building native libraries..."
+  printf '%s\n' "$out_a1_new" | grep -qF "A1=103"
+  st_b1=$(stat -c '%Y:%i' "$nat_ws/.lake/build/c/b.o")
+  [ "$st_b0" = "$st_b1" ] || { echo "editing a.c unexpectedly rebuilt b.o"; exit 1; }
+
+  # Sibling OnlyA2 right after build_natives hits seeded natives-check without rebuilding natives.
+  out_a2=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyA2.lean)
+  printf '%s\n' "$out_a2" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out_a2" | grep -qF "A2=104"
+  ! printf '%s\n' "$out_a2" | grep -qF "Building native libraries..." || { echo "OnlyA2 after build_natives rebuilt natives: $out_a2"; exit 1; }
+
+  # Deleting b.o while NatA stays fresh rebuilds ONLY NatB on App/Both.lean (leaving a.o untouched).
+  st_a0=$(stat -c '%Y:%i' "$nat_ws/.lake/build/c/a.o")
+  rm -f "$nat_ws/.lake/build/c/b.o"
+  out_both2=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/Both.lean)
+  printf '%s\n' "$out_both2" | grep -qF "BOTH=101,22"
+  st_a1=$(stat -c '%Y:%i' "$nat_ws/.lake/build/c/a.o")
+  [ "$st_a0" = "$st_a1" ] || { echo "rebuilding missing b.o unexpectedly rebuilt a.o"; exit 1; }
+
+  pre_count1=$(find "$scp_home/.cache/leap/native/precompiled" -name '*.so' | wc -l)
+  [ "$pre_count1" -eq 2 ] || { echo "precompiled .so count duplicated ($pre_count0 -> $pre_count1)"; exit 1; }
+  check_state_clean "$nat_ws/.lake/leap"
+
+  # Step 8: 9-library workspace (> plan_cache KEEP=8) must retain all 9 rows without self-eviction,
+  # hit warm with zero native rebuilds, and still invalidate when any C input changes.
+  nat9_ws="$scp_dir/nat9-ws"
+  mkdir -p "$nat9_ws/c" "$nat9_ws/App"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$nat9_ws/lean-toolchain"
+  {
+    printf 'import Lake\nopen Lake DSL\npackage scp_nat9\n'
+    for i in 1 2 3 4 5 6 7 8 9; do
+      mkdir -p "$nat9_ws/Nat$i"
+      printf '#include <stdint.h>\nuint32_t scp9_%d(uint32_t x) { return x + %d; }\n' "$i" "$i" > "$nat9_ws/c/lib$i.c"
+      printf 'target lib%d.o pkg : System.FilePath := do\n  let oFile := pkg.buildDir / "c" / "lib%d.o"\n  let srcJob ← inputTextFile <| pkg.dir / "c" / "lib%d.c"\n  buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"\n' "$i" "$i" "$i"
+      printf 'lean_lib Nat%d where\n  precompileModules := true\n  moreLinkObjs := #[lib%d.o]\n' "$i" "$i"
+      printf 'namespace Nat%d\n@[extern "scp9_%d"]\nopaque f (x : UInt32) : UInt32\nend Nat%d\n' "$i" "$i" "$i" > "$nat9_ws/Nat$i/Core.lean"
+    done
+    printf '@[default_target]\nlean_lib App\n'
+  } > "$nat9_ws/lakefile.lean"
+  {
+    for i in 1 2 3 4 5 6 7 8 9; do printf 'import Nat%d.Core\n' "$i"; done
+    printf '#eval s!"SUM9={Nat1.f 0 + Nat2.f 0 + Nat3.f 0 + Nat4.f 0 + Nat5.f 0 + Nat6.f 0 + Nat7.f 0 + Nat8.f 0 + Nat9.f 0}"\n'
+  } > "$nat9_ws/App/All9.lean"
+  printf 'import Nat1.Core\n#eval s!"ONE9={Nat1.f 0}"\n' > "$nat9_ws/App/Only1.lean"
+
+  out9_cold=$(run_scp_in "$nat9_ws" "$LEAP" build --no-olean App/All9.lean)
+  printf '%s\n' "$out9_cold" | grep -qF "SUM9=45"
+  nc9_rows=$(python3 -c 'import glob, json, sys; t = glob.glob(sys.argv[1] + "/*/table.json"); assert len(t) == 1; print(len(json.load(open(t[0]))["rows"]))' "$nat9_ws/.lake/leap/natives-check")
+  [ "$nc9_rows" -eq 9 ] || { echo "expected 9 rows in 9-lib natives-check table.json, got $nc9_rows"; exit 1; }
+  out9_warm=$(run_scp_in "$nat9_ws" "$LEAP" build --no-olean App/All9.lean)
+  printf '%s\n' "$out9_warm" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out9_warm" | grep -qF "SUM9=45"
+  ! printf '%s\n' "$out9_warm" | grep -qF "Building native libraries..." || { echo "9-lib warm hit self-evicted: $out9_warm"; exit 1; }
+  out9_one=$(run_scp_in "$nat9_ws" "$LEAP" build --no-olean App/Only1.lean)
+  printf '%s\n' "$out9_one" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out9_one" | grep -qF "ONE9=1"
+  ! printf '%s\n' "$out9_one" | grep -qF "Building native libraries..." || { echo "9-lib Only1 rebuilt natives: $out9_one"; exit 1; }
+  sed -i 's/x + 1/x + 101/' "$nat9_ws/c/lib1.c"
+  out9_edit=$(run_scp_in "$nat9_ws" "$LEAP" build --no-olean App/All9.lean)
+  printf '%s\n' "$out9_edit" | grep -qF "Building native libraries..."
+  printf '%s\n' "$out9_edit" | grep -qF "SUM9=145"
+  check_state_clean "$nat9_ws/.lake/leap"
+
+  echo "ok (sibling catalog hit, lexical symlink + external ws_link, primed-vs-reconfigure parity on .. / . / // / stray symlink / facets, per-library natives-check + 9-lib retention + inline build_natives seeding + partial native rebuild)"
+) 2>&1
+scp_rc=$?
+row sibling-catalog-parity $(( scp_rc == 0 )) "$scp_detail"
+rm -rf "$scp_dir" "$scp_home"

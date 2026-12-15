@@ -652,10 +652,35 @@ impl BuildKernel {
                     let kind = report_kind(report.as_ref(), &message);
                     StandInCheckError { kind, message, report }
                 })?;
-                if !w.refused.is_empty() || !w.refused_before.is_empty() {
+                if !w.kept.in_module() {
                     return Err(StandInCheckError {
                         kind: "kernel",
-                        message: format!("refusing stand-in check with {} stale refusals", w.refused.len() + w.refused_before.len()),
+                        message: "refusing stand-in check outside an active module".into(),
+                        report: None,
+                    });
+                }
+                if !w.refused.is_empty()
+                    || !w.refused_before.is_empty()
+                    || !w.absent.is_empty()
+                    || !w.kept.unresolved.is_empty()
+                    || !w.kept.preliminary_only.is_empty()
+                    || !w.kept.fallbacks.is_empty()
+                    || !w.kept.held.is_empty()
+                    || !w.kept.parked.is_empty()
+                {
+                    return Err(StandInCheckError {
+                        kind: "kernel",
+                        message: format!(
+                            "refusing stand-in check with stale kernel state (refused={}, refused_before={}, absent={}, unresolved={}, preliminary_only={}, fallbacks={}, held={}, parked={})",
+                            w.refused.len(),
+                            w.refused_before.len(),
+                            w.absent.len(),
+                            w.kept.unresolved.len(),
+                            w.kept.preliminary_only.len(),
+                            w.kept.fallbacks.len(),
+                            w.kept.held.len(),
+                            w.kept.parked.len(),
+                        ),
                         report: None,
                     });
                 }
@@ -663,15 +688,14 @@ impl BuildKernel {
                     let report = Some(super::report::Report::without_terms(super::report::Exception::Interrupted));
                     return Err(StandInCheckError { kind: "interrupted", message: "interrupted".into(), report });
                 }
-                w.settle_absent(st, env, cs, &[]);
-                let branch = w.branch.clone();
-                let env = Declarations::branch(env, branch.as_ref(), w.own_from);
-                w.kept.resolve(env);
-                let cs = w.kept.unchecked(st, cs, env);
                 if cs.is_empty() {
                     return Ok(());
                 }
-                let (packet, written) = Writer::transport_ordered_in(st, env.env, &cs);
+                let branch = w.branch.clone();
+                let env = Declarations::branch(env, branch.as_ref(), w.own_from);
+                // Every newly added stand-in declaration is strictly checked in this fresh module scope,
+                // never skipped via prior `Kept` keys or unresolved names.
+                let (packet, written) = Writer::transport_ordered_in(st, env.env, cs);
                 w.report = None;
                 w.request(&Request::CheckStrict(packet, limits.check_limit()));
                 match w.done_unless(limits.cancelled) {
@@ -1208,6 +1232,7 @@ impl BuildKernel {
                 w.answer()??;
                 w.installed = sections;
                 w.replayed = 0;
+                w.registered.clear();
                 Ok(())
             }
             #[cfg(test)]
@@ -1246,8 +1271,23 @@ impl BuildKernel {
         tail: &[(NativeModule, SectionAt, bool)],
     ) -> Result<(), String> {
         let Self::Background(old) = self else { unreachable!("file builds use the kernel process") };
+        let pid = old.endpoint.pid;
+        let trust_log = old.trust_log.clone();
+        self.restage_with(|| Self::start_inheriting(pid, trust_log.as_deref()), image, snapshot, tail)?;
+        if let Self::Background(new) = self { new.charge(); }
+        Ok(())
+    }
+
+    fn restage_with(
+        &mut self,
+        start: impl FnOnce() -> Result<Self, String>,
+        image: &std::path::Path,
+        snapshot: Vec<(u32, crate::artifact::Hash)>,
+        tail: &[(NativeModule, SectionAt, bool)],
+    ) -> Result<(), String> {
+        let Self::Background(old) = self else { unreachable!("file builds use the kernel process") };
         let replacement = (|| -> Result<Self, String> {
-            let mut new = Self::start_inheriting(old.endpoint.pid, old.trust_log.as_deref())?;
+            let mut new = start()?;
             new.load_bootstrap_image(image, snapshot.clone())?;
             let in_image: rustc_hash::FxHashSet<u32> = snapshot.iter().map(|&(k, _)| k).collect();
             let pending: Vec<(u32, String)> = old.registered.iter()
@@ -1270,12 +1310,11 @@ impl BuildKernel {
         old.request(&Request::Retire);
         let _ = old.answer();
         old.ended = true;
-        new.registered = std::mem::take(&mut old.registered);
+        // `new.registered` already holds `pending` (the modules registered on `new` outside `snapshot`).
         new.retired = std::mem::take(&mut old.retired);
         new.trust_log = old.trust_log.take();
         new.owns_trust_log = std::mem::replace(&mut old.owns_trust_log, false);
         new.earlier = old.earlier + old.reported;
-        new.charge();
         new.retired.extend(old.child.take());
         new.retired.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
         *self = Self::Background(new);
@@ -1410,14 +1449,20 @@ impl BuildKernel {
                 if matches!(provenance, Provenance::StandIn)
                     && (!w.refused.is_empty()
                         || !w.refused_before.is_empty()
+                        || !w.kept.unresolved.is_empty()
+                        || !w.kept.preliminary_only.is_empty()
                         || !w.kept.fallbacks.is_empty()
-                        || !w.kept.held.is_empty())
+                        || !w.kept.held.is_empty()
+                        || !w.kept.parked.is_empty())
                 {
                     return Err(format!(
-                        "refusing to commit stand-in with {} kernel refusals, {} fallbacks, {} held replacements",
+                        "refusing to commit stand-in with {} kernel refusals, {} unresolved, {} preliminary-only, {} fallbacks, {} held, {} parked",
                         w.refused.len() + w.refused_before.len(),
+                        w.kept.unresolved.len(),
+                        w.kept.preliminary_only.len(),
                         w.kept.fallbacks.len(),
                         w.kept.held.len(),
+                        w.kept.parked.len(),
                     ));
                 }
                 w.request(&Request::CommitModule(provenance));
@@ -2046,6 +2091,8 @@ impl Kept {
     fn begin_module(&mut self) {
         assert!(self.module.is_none());
         self.module = Some(Vec::new());
+        self.unresolved.clear();
+        self.tentative.clear();
         self.held.clear();
         self.fallbacks.clear();
         self.preliminary_only.clear();
@@ -2053,6 +2100,12 @@ impl Kept {
     }
     fn commit_module(&mut self) {
         self.module.take().expect("active module");
+        self.unresolved.clear();
+        self.tentative.clear();
+        self.held.clear();
+        self.fallbacks.clear();
+        self.preliminary_only.clear();
+        self.parked.clear();
     }
     fn rollback_module(&mut self) {
         for k in self.module.take().expect("active module") { self.confirmed.remove(&k); }
@@ -5575,5 +5628,396 @@ mod tests {
         assert_eq!(receive::<Response>(&mut cur2).unwrap().result.unwrap(), vec![1]);
         assert_eq!(receive::<Response>(&mut cur2).unwrap().result.unwrap(), vec![1]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn stand_in_fresh_scope_rejects_stale_unresolved_and_preliminary_state() {
+        use std::os::fd::AsRawFd;
+        let start_pair = || {
+            let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+            let client_rw = client.try_clone().unwrap();
+            let client_r = client;
+            let client_fd = client_r.as_raw_fd();
+            let server_rw = server.try_clone().unwrap();
+            let server_r = server;
+            let server_thread = std::thread::spawn(move || {
+                let mut ep = Endpoint::local();
+                let mut out = BufWriter::new(server_rw);
+                let mut inp = BufReader::new(server_r);
+                send(&mut out, &ep.response(Ok(ep.id.bytes().to_vec()), None, false)).unwrap();
+                let trust = std::sync::Mutex::new(TrustState::new());
+                let _ = requests(&mut test_kernel(), &mut inp, &mut out, &mut ep, &mut None, &trust);
+            });
+            let bk = Worker::ready(None, Box::new(client_rw), Box::new(client_r), client_fd).unwrap();
+            (bk, server_thread)
+        };
+
+        let (mut bk, server_thread) = start_pair();
+        let mut st = Store::empty();
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let type0 = st.sort(one);
+        let nat_n = st.names.of("ScopeNat");
+        let zero_n = st.names.of("ScopeNat.zero");
+        let target_n = st.names.of("Repeated.target");
+        let valid_n = st.names.of("Valid.ctrl");
+        let nat_e = st.cnst(nat_n, &[]);
+        let zero_e = st.cnst(zero_n, &[]);
+        let c_nat = Const { name: nat_n, lparams: vec![], ty: type0, kind: Kind::Axiom, unsafe_: false };
+        let c_zero = Const { name: zero_n, lparams: vec![], ty: nat_e, kind: Kind::Axiom, unsafe_: false };
+        let c_good_target = Const {
+            name: target_n,
+            lparams: vec![],
+            ty: nat_e,
+            kind: Kind::Def { value: zero_e, hints: Hints::Regular(0), all: Block::Alone, partial: false },
+            unsafe_: false,
+        };
+        let c_bad_target = Const {
+            name: target_n,
+            lparams: vec![],
+            ty: type0, // ill-typed: `zero_e : ScopeNat`, not `Type`
+            kind: Kind::Def { value: zero_e, hints: Hints::Regular(0), all: Block::Alone, partial: false },
+            unsafe_: false,
+        };
+        let c_valid = Const { name: valid_n, lparams: vec![], ty: st.prop(), kind: Kind::Axiom, unsafe_: false };
+
+        let mut env = Env::new(vec![c_nat.clone(), c_zero.clone()]);
+        let native = |index: u32| NativeModule { index, name: format!("S{index}"), imports: Vec::new(), partial_axioms: Vec::new() };
+        for idx in 0..4 {
+            bk.register_module(idx, &format!("S{idx}")).unwrap();
+        }
+
+        // 1. Stale `unresolved` from an earlier committed module MUST be cleared at `commit_module`
+        // and MUST NOT let pre-`begin_module` `published` skip strict checking of a same-named bad decl.
+        bk.begin_module(native(0)).unwrap();
+        bk.check(&st, &env, &[&c_nat, &c_zero]).unwrap();
+        // `c_good_target` is not in `env`, so `check_tentative` records `(target_n, None)` in `unresolved`.
+        bk.check_tentative(&st, &env, &[], &[&c_good_target], false, &Limits::NONE).unwrap();
+        if let BuildKernel::Background(w) = &bk {
+            assert!(w.kept.unresolved.iter().any(|&(n, _)| n == target_n));
+        }
+        bk.commit_module(Provenance::Source).unwrap();
+        if let BuildKernel::Background(w) = &bk {
+            assert!(w.kept.unresolved.is_empty(), "commit_module must clear unresolved names");
+            assert!(w.kept.tentative.is_empty(), "commit_module must clear tentative layers");
+        }
+
+        // Simulate `install_stand_in` publishing a same-named ill-typed decl BEFORE `begin_module`.
+        let bad_idx = env.push(c_bad_target.clone());
+        bk.published(&env, bad_idx);
+        bk.begin_module(native(1)).unwrap();
+        let err = bk.check_stand_in(&st, &env, &[&c_nat, &c_zero, &c_bad_target], &Limits::NONE).unwrap_err();
+        assert_eq!(err.kind, "kernel", "expected kernel rejection of ill-typed target, got {err:?}");
+        assert!(!bk.declared(&st, target_n), "atomic CheckStrict must roll back on refusal");
+        bk.rollback_module().unwrap();
+
+        // 2. Even if `Kept::confirmed` already holds `Confirmed::At(bad_idx)`, `check_stand_in` MUST still
+        // strictly check every newly added stand-in declaration unconditionally.
+        bk.begin_module(native(1)).unwrap();
+        if let BuildKernel::Background(w) = &mut bk {
+            w.kept.confirmed.insert(Confirmed::At(bad_idx));
+        }
+        let err = bk.check_stand_in(&st, &env, &[&c_nat, &c_zero, &c_bad_target], &Limits::NONE).unwrap_err();
+        assert_eq!(err.kind, "kernel", "check_stand_in must not skip via prior Kept::confirmed");
+        bk.rollback_module().unwrap();
+        if let BuildKernel::Background(w) = &mut bk {
+            w.kept.confirmed.remove(&Confirmed::At(bad_idx));
+        }
+
+        // 3. Outstanding preliminary_only / parked / unresolved state MUST block both `check_stand_in`
+        // and `commit_module(Provenance::StandIn)`.
+        let valid_idx = env.push(c_valid.clone());
+        bk.begin_module(native(2)).unwrap();
+        if let BuildKernel::Background(w) = &mut bk { w.kept.preliminary_only.insert(valid_idx); }
+        assert!(bk.check_stand_in(&st, &env, &[&c_valid], &Limits::NONE).is_err());
+        assert!(bk.commit_module(Provenance::StandIn).is_err());
+        bk.rollback_module().unwrap();
+
+        bk.begin_module(native(2)).unwrap();
+        bk.park([Installation { name: valid_n, index: valid_idx }]);
+        assert!(bk.check_stand_in(&st, &env, &[&c_valid], &Limits::NONE).is_err());
+        assert!(bk.commit_module(Provenance::StandIn).is_err());
+        bk.rollback_module().unwrap();
+
+        bk.begin_module(native(2)).unwrap();
+        bk.check_tentative(&st, &env, &[], &[&c_nat, &c_zero, &c_good_target], false, &Limits::NONE).unwrap();
+        assert!(bk.check_stand_in(&st, &env, &[&c_valid], &Limits::NONE).is_err());
+        assert!(bk.commit_module(Provenance::StandIn).is_err());
+        bk.rollback_module().unwrap();
+
+        // 4. Untouched valid stand-in control commits cleanly on the same worker.
+        bk.begin_module(native(3)).unwrap();
+        bk.check_stand_in(&st, &env, &[&c_valid], &Limits::NONE).unwrap();
+        let (_hash, section) = bk.commit_module(Provenance::StandIn).unwrap();
+        assert!(!section.is_empty());
+        assert!(bk.declared(&st, valid_n));
+
+        drop(bk);
+        server_thread.join().unwrap();
+
+        // 5. Non-module client control (`EnterRoot` / `RootKernels`): `published` outside a module
+        // MUST continue resolving `unresolved` entries into `Confirmed::At`.
+        let (mut bk_root, root_thread) = start_pair();
+        if let BuildKernel::Background(w) = &mut bk_root {
+            w.request(&Request::NewRoot);
+            w.done().unwrap();
+            w.request(&Request::EnterRoot { index: 0, name: "Root".into(), imports: Vec::new(), partial_axioms: Vec::new() });
+            w.done().unwrap();
+            assert!(!w.kept.in_module());
+        }
+        let mut root_env = Env::new(vec![]);
+        bk_root.check_tentative(&st, &root_env, &[], &[&c_valid], false, &Limits::NONE).unwrap();
+        let root_idx = root_env.push(c_valid.clone());
+        bk_root.published(&root_env, root_idx);
+        if let BuildKernel::Background(w) = &bk_root {
+            assert!(w.kept.unresolved.is_empty(), "non-module published must resolve unresolved entries");
+            assert!(w.kept.confirmed.contains(&Confirmed::At(root_idx)));
+        }
+        drop(bk_root);
+        root_thread.join().unwrap();
+    }
+
+    #[test]
+    fn ws_fallback_then_restage_with_pending_module_succeeds_and_checks_complete() {
+        use std::os::fd::AsRawFd;
+        use std::sync::{Arc, Mutex};
+        let dir = std::env::temp_dir().join(format!("leap-ws-fallback-restage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut st = Store::empty();
+        let decl = |st: &mut Store, sym: &str| {
+            let n = st.names.of(sym);
+            let ty = st.prop();
+            Const { name: n, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false }
+        };
+        let d_dep = decl(&mut st, "FbDep");
+        let d_pre = decl(&mut st, "FbPre");
+        let d_after = decl(&mut st, "FbAfter");
+        let d_pend1 = decl(&mut st, "FbPend1");
+        let d_pend2 = decl(&mut st, "FbPend2");
+
+        let make_section = |index: u32, mod_name: &str, c: &Const, fname: &str| {
+            let pkt = Writer::transport(&st, &[c]);
+            let mut reqs = Vec::new();
+            for r in [
+                Request::RegisterModule { index, name: mod_name.into() },
+                Request::BeginModule(NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new() }),
+                Request::Check(pkt, Vec::new()),
+                Request::CommitModule(Provenance::Source),
+                Request::Quit,
+            ] {
+                send(&mut reqs, &r).unwrap();
+            }
+            let mut out = Vec::new();
+            requests(&mut test_kernel(), &mut reqs.as_slice(), &mut out, &mut Endpoint::local(), &mut None, &Mutex::new(TrustState::new())).unwrap();
+            let mut cur = out.as_slice();
+            for _ in 0..3 { receive::<Response>(&mut cur).unwrap().result.unwrap(); }
+            let bytes = receive::<Response>(&mut cur).unwrap().result.unwrap();
+            let hash: crate::artifact::Hash = bytes[..32].try_into().unwrap();
+            let path = dir.join(fname);
+            std::fs::write(&path, &bytes[32..]).unwrap();
+            (
+                NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new() },
+                SectionAt { path, offset: 0, len: (bytes.len() - 32) as u64, hash },
+            )
+        };
+
+        let (m_dep, at_dep) = make_section(0, "Dep", &d_dep, "dep.sec");
+        let (m_pre, at_pre) = make_section(1, "Pre", &d_pre, "pre.sec");
+        let (m_after, at_after) = make_section(2, "BuiltAfter", &d_after, "after.sec");
+
+        let dep_img = dir.join("dep.image");
+        write_bootstrap_image(&dep_img, &BootstrapSections { partial_axioms: Vec::new(), sections: vec![(m_dep.clone(), at_dep.clone())] }, None).unwrap();
+        let ws_img = dir.join("ws.image");
+        write_bootstrap_image(
+            &ws_img,
+            &BootstrapSections { partial_axioms: Vec::new(), sections: vec![(m_dep.clone(), at_dep.clone()), (m_pre.clone(), at_pre.clone())] },
+            None,
+        ).unwrap();
+
+        let trust = Arc::new(Mutex::new(TrustState::new()));
+        let mut servers = Vec::new();
+        let mut start_worker = || -> Result<BuildKernel, String> {
+            let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+            let client_rw = client.try_clone().unwrap();
+            let client_fd = client.as_raw_fd();
+            let server_rw = server.try_clone().unwrap();
+            let t = trust.clone();
+            let handle = std::thread::spawn(move || {
+                let mut ep = Endpoint::local();
+                let mut out = BufWriter::new(server_rw);
+                let mut inp = BufReader::new(server);
+                send(&mut out, &ep.response(Ok(ep.id.bytes().to_vec()), None, false)).unwrap();
+                let _ = requests(&mut test_kernel(), &mut inp, &mut out, &mut ep, &mut None, &t);
+            });
+            servers.push(handle);
+            Worker::ready(None, Box::new(client_rw), Box::new(client), client_fd)
+        };
+
+        let mut bk = start_worker().unwrap();
+        // 1. Load workspace image [0, 1], register complement [2, 3, 4], allow preexisting [1, 2].
+        bk.load_bootstrap_image(&ws_img, vec![(0, at_dep.hash), (1, at_pre.hash)]).unwrap();
+        bk.register_modules(&[(2, "BuiltAfter".into()), (3, "StillPending".into()), (4, "PendingTwo".into())]).unwrap();
+        bk.allow_preexisting(vec![(1, at_pre.hash), (2, at_after.hash)]).unwrap();
+
+        // 2. Fallback: reload dep image [0], register all workspace modules [1, 2, 3, 4], replay 1 and 2.
+        bk.load_bootstrap_image(&dep_img, vec![(0, at_dep.hash)]).unwrap();
+        bk.register_modules(&[
+            (1, "Pre".into()),
+            (2, "BuiltAfter".into()),
+            (3, "StillPending".into()),
+            (4, "PendingTwo".into()),
+        ]).unwrap();
+        bk.import_section_async(NativeModule { index: m_pre.index, name: m_pre.name.clone(), imports: Vec::new(), partial_axioms: Vec::new() }, at_pre.clone()).unwrap();
+        bk.import_section_async(NativeModule { index: m_after.index, name: m_after.name.clone(), imports: Vec::new(), partial_axioms: Vec::new() }, at_after.clone()).unwrap();
+
+        // 3. Restage while modules 3 and 4 are still absent from the snapshot.
+        let restage1 = dir.join("restage-1.image");
+        bk.write_image(&restage1).unwrap();
+        let snap1 = bk.installed_sections().to_vec();
+        bk.restage_with(&mut start_worker, &restage1, snap1, &[]).expect("restage after ws fallback must succeed with pending modules");
+        if let BuildKernel::Background(w) = &bk {
+            assert_eq!(w.registered, vec![(3, "StillPending".into()), (4, "PendingTwo".into())]);
+        }
+
+        // 4. All prior declarations stay visible on the swapped zygote worker; a lane commits module 3, and the
+        //    zygote imports it before triggering a second restage while module 4 is still pending.
+        assert!(bk.declared(&st, d_dep.name));
+        assert!(bk.declared(&st, d_pre.name));
+        assert!(bk.declared(&st, d_after.name));
+        let (m_p3, at_p3) = make_section(3, "StillPending", &d_pend1, "pend1.sec");
+        trust.lock().unwrap().mark_committed(3, at_p3.hash);
+        bk.import_section_async(
+            NativeModule { index: m_p3.index, name: m_p3.name.clone(), imports: Vec::new(), partial_axioms: Vec::new() },
+            at_p3.clone(),
+        ).unwrap();
+        assert!(bk.declared(&st, d_pend1.name));
+
+        // 5. A second restage (with module 3 now in snapshot and module 4 still pending) also succeeds without
+        //    carrying stale or duplicate registrations across the swap, and module 4 checks completely.
+        let restage2 = dir.join("restage-2.image");
+        bk.write_image(&restage2).unwrap();
+        let snap2 = bk.installed_sections().to_vec();
+        bk.restage_with(&mut start_worker, &restage2, snap2, &[])
+            .expect("second restage must preserve clean pending registrations");
+        if let BuildKernel::Background(w) = &bk {
+            assert_eq!(w.registered, vec![(4, "PendingTwo".into())]);
+        }
+        let env = crate::env::Env::new(Vec::new());
+        bk.begin_module(NativeModule { index: 4, name: "PendingTwo".into(), imports: vec![(0, at_dep.hash), (1, at_pre.hash), (2, at_after.hash), (3, at_p3.hash)], partial_axioms: Vec::new() }).unwrap();
+        bk.check(&st, &env, &[&d_pend2]).unwrap();
+        let (_h4, _bytes4) = bk.commit_module(Provenance::Source).unwrap();
+        assert!(bk.declared(&st, d_dep.name));
+        assert!(bk.declared(&st, d_pre.name));
+        assert!(bk.declared(&st, d_after.name));
+        assert!(bk.declared(&st, d_pend1.name));
+        assert!(bk.declared(&st, d_pend2.name));
+
+        drop(bk);
+        for h in servers { h.join().unwrap(); }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_load_bootstrap_image_preserves_client_bookkeeping() {
+        use std::os::fd::AsRawFd;
+        use std::sync::{Arc, Mutex};
+        let dir = std::env::temp_dir().join(format!("leap-failed-reload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut st = Store::empty();
+        let decl = |st: &mut Store, sym: &str| {
+            let n = st.names.of(sym);
+            let ty = st.prop();
+            Const { name: n, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false }
+        };
+        let d_dep = decl(&mut st, "FrDep");
+        let d_pre = decl(&mut st, "FrPre");
+        let d_pend = decl(&mut st, "FrPend");
+        let make_section = |index: u32, mod_name: &str, c: &Const, fname: &str| {
+            let pkt = Writer::transport(&st, &[c]);
+            let mut reqs = Vec::new();
+            for r in [
+                Request::RegisterModule { index, name: mod_name.into() },
+                Request::BeginModule(NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new() }),
+                Request::Check(pkt, Vec::new()),
+                Request::CommitModule(Provenance::Source),
+                Request::Quit,
+            ] {
+                send(&mut reqs, &r).unwrap();
+            }
+            let mut out = Vec::new();
+            requests(&mut test_kernel(), &mut reqs.as_slice(), &mut out, &mut Endpoint::local(), &mut None, &Mutex::new(TrustState::new())).unwrap();
+            let mut cur = out.as_slice();
+            for _ in 0..3 { receive::<Response>(&mut cur).unwrap().result.unwrap(); }
+            let bytes = receive::<Response>(&mut cur).unwrap().result.unwrap();
+            let hash: crate::artifact::Hash = bytes[..32].try_into().unwrap();
+            let path = dir.join(fname);
+            std::fs::write(&path, &bytes[32..]).unwrap();
+            (
+                NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new() },
+                SectionAt { path, offset: 0, len: (bytes.len() - 32) as u64, hash },
+            )
+        };
+        let (m_dep, at_dep) = make_section(0, "Dep", &d_dep, "dep.sec");
+        let (m_pre, at_pre) = make_section(1, "Pre", &d_pre, "pre.sec");
+        let dep_img = dir.join("dep.image");
+        write_bootstrap_image(&dep_img, &BootstrapSections { partial_axioms: Vec::new(), sections: vec![(m_dep.clone(), at_dep.clone())] }, None).unwrap();
+
+        let trust = Arc::new(Mutex::new(TrustState::new()));
+        let mut servers = Vec::new();
+        let mut start_worker = || -> Result<BuildKernel, String> {
+            let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+            let client_rw = client.try_clone().unwrap();
+            let client_fd = client.as_raw_fd();
+            let server_rw = server.try_clone().unwrap();
+            let t = trust.clone();
+            let handle = std::thread::spawn(move || {
+                let mut ep = Endpoint::local();
+                let mut out = BufWriter::new(server_rw);
+                let mut inp = BufReader::new(server);
+                send(&mut out, &ep.response(Ok(ep.id.bytes().to_vec()), None, false)).unwrap();
+                let _ = requests(&mut test_kernel(), &mut inp, &mut out, &mut ep, &mut None, &t);
+            });
+            servers.push(handle);
+            Worker::ready(None, Box::new(client_rw), Box::new(client), client_fd)
+        };
+
+        let mut bk = start_worker().unwrap();
+        bk.load_bootstrap_image(&dep_img, vec![(0, at_dep.hash)]).unwrap();
+        bk.register_modules(&[(1, "Pre".into()), (2, "Pend".into())]).unwrap();
+        bk.allow_preexisting(vec![(1, at_pre.hash)]).unwrap();
+        bk.import_section_async(NativeModule { index: m_pre.index, name: m_pre.name.clone(), imports: Vec::new(), partial_axioms: Vec::new() }, at_pre.clone()).unwrap();
+
+        let installed_before = bk.installed_sections().to_vec();
+        let replayed_before = bk.replayed_since_image();
+        assert!(replayed_before > 0);
+        let registered_before = match &bk { BuildKernel::Background(w) => w.registered.clone(), _ => unreachable!() };
+
+        // Failed reload (missing image) must return Err and leave client installed/replayed/registered untouched.
+        let err = bk.load_bootstrap_image(&dir.join("does-not-exist.image"), vec![(0, at_dep.hash)]).unwrap_err();
+        assert!(!err.is_empty());
+        assert_eq!(bk.installed_sections(), installed_before.as_slice());
+        assert_eq!(bk.replayed_since_image(), replayed_before);
+        if let BuildKernel::Background(w) = &bk {
+            assert_eq!(w.registered, registered_before);
+        }
+
+        // Subsequent restage and checking of pending module 2 still succeed cleanly.
+        let restage_img = dir.join("restage-after-err.image");
+        bk.write_image(&restage_img).unwrap();
+        bk.restage_with(&mut start_worker, &restage_img, installed_before, &[]).unwrap();
+        let env = crate::env::Env::new(Vec::new());
+        bk.begin_module(NativeModule { index: 2, name: "Pend".into(), imports: vec![(0, at_dep.hash), (1, at_pre.hash)], partial_axioms: Vec::new() }).unwrap();
+        bk.check(&st, &env, &[&d_pend]).unwrap();
+        let _ = bk.commit_module(Provenance::Source).unwrap();
+        assert!(bk.declared(&st, d_dep.name));
+        assert!(bk.declared(&st, d_pre.name));
+        assert!(bk.declared(&st, d_pend.name));
+
+        drop(bk);
+        for h in servers { h.join().unwrap(); }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

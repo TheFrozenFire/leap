@@ -494,7 +494,7 @@ fn build_with(
         let mut prefixes = Vec::new();
         for &k in &order {
             let Some(module) = pexport.modules.get(&layout.names[k]) else { continue };
-            let prefix: Vec<_> = pexport.parser_sources(&module.imports).into_iter()
+            let prefix: Vec<_> = pexport.parser_sources(&module.imports, layout.module[k]).into_iter()
                 .take_while(|name| dependency_names.contains(name)).collect();
             if !seen.contains(&prefix) {
                 prefixes.push(prefix.iter().map(|&name| name.to_owned()).collect());
@@ -759,15 +759,19 @@ fn build_with(
         let blocker = project_imports().find(|&j| !held.present[j]);
         let upstream = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]);
         let failure = recovery.failure(m);
-        if failure.is_some_and(|f| f.kernel_lost) && cx.e.m.kernel.is_some() {
-            // The module's request was running when the kernel process ended: it builds with a kernel process of its
-            // own, so that if it ends that one too, no other module's kernel ends with it.
-            let own = cx.e.m.kernel_from_sources().unwrap_or_else(|e| panic!("{m}: a kernel process of its own: {e}"));
-            cx.e.m.kernel = Some(own);
-        }
         // A module of another lane's: its checkpoint, waited for. A lane the zygote forked waits for none: the zygote forks
         // it only once the imports of its module are published, so a missing one would never come.
         let theirs = lane.as_ref().is_some_and(|lane| !lane.owned[k]);
+        if needs_dedicated_kernel(failure, blocker.is_some(), theirs, cx.e.m.kernel.is_some()) {
+            // The module's request was running when the kernel process ended: it builds with a kernel process of its
+            // own, so that if it ends that one too, no other module's kernel ends with it. Record the active module
+            // before reconstruction so a persistent bootstrap/load EOF charges `m` instead of replaying without
+            // `active.json`.
+            recovery.enter(m, Phase::Build);
+            let own = cx.e.m.kernel_from_sources().unwrap_or_else(|e| panic!("{m}: a kernel process of its own: {e}"));
+            cx.e.m.kernel = Some(own);
+            recovery.leave();
+        }
         let cached = stripe.as_ref().and_then(|stripe| stripe.load(k, theirs && !recovery::in_lane()));
         if theirs && cached.is_none() {
             panic!("{m}: no checkpoint of it, which the module this lane builds imports");
@@ -2408,6 +2412,10 @@ impl OleanError {
         Self::Retryable { kind: None, reason }
     }
 
+    fn adoption(reason: String) -> Self {
+        Self::Retryable { kind: Some("adoption"), reason }
+    }
+
     fn kernel(err: crate::kernel::worker::StandInCheckError) -> Self {
         Self::Retryable {
             kind: Some(err.kind),
@@ -3005,7 +3013,7 @@ fn same_interfaces(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, cal
 /// artifact of its own (origin `StandIn`).
 fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::kernel::worker::Limits, stages: &mut Stages) -> Result<(), OleanError> {
     use crate::modules::Exported;
-    let StandIn { consts, wf, structural, visibility: v, records, parse, regions } = s;
+    let StandIn { consts, wf, structural, visibility: mut v, records, parse, regions } = s;
     let mut prev_wf: Vec<(Name, Option<crate::env::WfEqnInfo>)> = Vec::with_capacity(wf.len());
     let mut prev_structural: Vec<(Name, Option<crate::env::StructuralEqnInfo>)> = Vec::with_capacity(structural.len());
     let meta = &mut cx.e.m;
@@ -3059,17 +3067,27 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::
         for c in consts {
             let meta = &mut cx.e.m;
             let f = form.get(&c.name).copied().unwrap_or(Exported::AsIs);
-            // A realization the module's environment has can also belong to the stand-in, as Lean's import merges them.
-            if let Some(i) = meta.loaded_copy(c.name)
-                && let k = meta.env.at(&meta.st, i).clone()
-            {
-                let modules = meta.modules.as_mut().expect("the build's modules");
-                let m = modules.current.expect("the stand-in module");
-                modules.adopt(m, i, &k, f);
-                adopted.push(c);
+            let name = c.name;
+            // A realization or subsumed declaration from the module's import closure may be adopted only when
+            // correspondence and import/export view rules hold; serialize the already-installed `k`, never unchecked `c`.
+            if let Some(adoption) = meta.adopt_stand_in_const(&c, f, false).map_err(OleanError::adoption)? {
+                if adoption.export == Exported::Axiom && f != Exported::Axiom && v["module"] == true {
+                    let jname = crate::record::name_json(&meta.st.names, name);
+                    let axioms = v.as_object_mut().expect("visibility object")
+                        .entry("axioms")
+                        .or_insert_with(|| serde_json::json!([]));
+                    let arr = axioms.as_array_mut().expect("visibility axioms array");
+                    if !arr.contains(&jname) {
+                        arr.push(jname);
+                    }
+                }
+                adopted.push(adoption.installed);
+                if after_own.contains(&name) {
+                    let eq = cx.e.sparse_cases_on_eq_decl(name).map_err(|e| OleanError::retryable(format!("{e:?}")))?;
+                    cx.e.m.add_const(eq, Exported::AsIs);
+                }
                 continue;
             }
-            let name = c.name;
             meta.add_const(c, f);
             if after_own.contains(&name) {
                 let eq = cx.e.sparse_cases_on_eq_decl(name).map_err(|e| OleanError::retryable(format!("{e:?}")))?;
@@ -3634,6 +3652,15 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
     }
 }
 
+/// Whether this worker should reconstruct a dedicated kernel process for a module that previously lost its kernel
+/// mid-request: only while the module is still owned, unblocked, and has no permanent build/stand-in failure recorded.
+fn needs_dedicated_kernel(failure: Option<&recovery::Failure>, blocked: bool, theirs: bool, has_kernel: bool) -> bool {
+    has_kernel
+        && !blocked
+        && !theirs
+        && failure.is_some_and(|f| f.kernel_lost && f.build.is_none() && f.stand_in.is_none())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Head, compiled_form, first_difference, reads_no_argument, same_mask, same_sig, stock_differs};
@@ -3827,5 +3854,25 @@ mod tests {
         assert_eq!(super::classify_path_dependence(Some(false), &store, &embed_hash, "", &src), Some(true));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn needs_dedicated_kernel_only_for_active_unfailed_owned_retry() {
+        use super::super::recovery::{Cause, Failure};
+        assert!(!super::needs_dedicated_kernel(None, false, false, true));
+        let mut f = Failure::default();
+        assert!(!super::needs_dedicated_kernel(Some(&f), false, false, true));
+        f.kernel_lost = true;
+        assert!(super::needs_dedicated_kernel(Some(&f), false, false, true));
+        assert!(!super::needs_dedicated_kernel(Some(&f), true, false, true));
+        assert!(!super::needs_dedicated_kernel(Some(&f), false, true, true));
+        assert!(!super::needs_dedicated_kernel(Some(&f), false, false, false));
+        // Once a build or stand-in failure is recorded (including a failed dedicated reconstruction),
+        // skip reconstruction on the final replay that emits the failed status row.
+        f.build = Some(Cause::Panic("bootstrap EOF".into()));
+        assert!(!super::needs_dedicated_kernel(Some(&f), false, false, true));
+        f.build = None;
+        f.stand_in = Some(Cause::Panic("stand-in failed".into()));
+        assert!(!super::needs_dedicated_kernel(Some(&f), false, false, true));
     }
 }

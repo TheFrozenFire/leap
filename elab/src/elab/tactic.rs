@@ -546,16 +546,7 @@ impl<C: Core> Elab<C> {
             self.tac_rewrite(stx, &stx.arg(2), &stx.arg(3), &cfg, goals)?;
             if k != self.k.tactic_rewrite {
                 // `rw` is `rewrite` followed by `try (with_reducible rfl)`.
-                let s = self.save_elab();
-                let mut gs = goals.clone();
-                let old = self.m.transparency();
-                self.m.set_transparency(T::Reducible);
-                let ok = self.tac_rfl(&mut gs);
-                self.m.set_transparency(old);
-                match ok {
-                    Ok(()) => *goals = gs,
-                    Err(_) => self.restore_elab(&s),
-                }
+                let _ = self.backtracking(goals, |me, gs| me.with_transparency(T::Reducible, |me| me.tac_rfl(gs)))?;
             }
             return Ok(());
         }
@@ -621,7 +612,7 @@ impl<C: Core> Elab<C> {
             self.eval_tactic(&have, goals)?;
             for x in olds {
                 let g = self.main_goal(goals)?;
-                if let Ok(g2) = self.clear(g, x) {
+                if let Some(g2) = crate::meta::catch(self.clear(g, x).map(Some), |_| Ok(None))? {
                     goals[0] = g2;
                 }
             }
@@ -634,7 +625,7 @@ impl<C: Core> Elab<C> {
             items.push(Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]));
             let t = Syntax::node(self.k.anonymous_ctor, vec![Syntax::atom("⟨"), Syntax::node(self.k.null, items), Syntax::atom("⟩")]);
             self.tac_refine(&t, goals)?;
-            let _ = self.backtracking(goals, |me, gs| me.tac_trivial(gs));
+            let _ = self.backtracking(goals, |me, gs| me.tac_trivial(gs))?;
             return Ok(());
         }
         if k == kk.tactic_generalize {
@@ -666,17 +657,9 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_omega {
             // Lean's `evalOmega`: `assumption` first, at reducible and instance transparency, to avoid constructing
             // an unneeded proof.
-            let s = self.save_elab();
-            let mut gs = goals.clone();
-            let old = self.m.transparency();
-            self.m.set_transparency(T::Instances);
-            let r = self.tac_assumption(&mut gs);
-            self.m.set_transparency(old);
-            if r.is_ok() {
-                *goals = gs;
+            if self.backtracking(goals, |me, gs| me.with_transparency(T::Instances, |me| me.tac_assumption(gs)))?.is_ok() {
                 return Ok(());
             }
-            self.restore_elab(&s);
             let config = self.omega_config(&stx.arg(1), goals)?;
             // `omegaTactic`: all of `Init.Omega` is a dependency.
             let init_omega = self.m.n("Init.Omega");
@@ -855,7 +838,7 @@ impl<C: Core> Elab<C> {
                     continue;
                 }
                 let mut gs = vec![g];
-                if self.discarding(|me| me.backtracking(&mut gs, |me, gs| me.eval_tactic(&stx.arg(1), gs))).is_ok() {
+                if self.discarding(|me| me.backtracking(&mut gs, |me, gs| me.eval_tactic(&stx.arg(1), gs)))?.is_ok() {
                     any = true;
                 }
                 out.extend(gs);
@@ -873,7 +856,7 @@ impl<C: Core> Elab<C> {
             // Lean's `evalRepeat`: `t` until it fails, without recovery.
             return self.without_recover(|me| {
                 for _ in 0..100_000 {
-                    if me.backtracking(goals, |me, gs| me.eval_tactic(&stx.arg(1), gs)).is_err() {
+                    if me.backtracking(goals, |me, gs| me.eval_tactic(&stx.arg(1), gs))?.is_err() {
                         break;
                     }
                     if me.main_goal(goals).is_err() {
@@ -988,23 +971,11 @@ impl<C: Core> Elab<C> {
     /// Lean's `Tactic.orElse`: restore the state on a catchable failure. Resource errors and interrupts
     /// carry the messages logged by the tactic to the enclosing handler.
     fn eval_tactic_alternative(&mut self, stx: &Syntax, goals: &mut Goals) -> R<bool> {
-        let saved = self.save_elab();
-        let saved_goals = goals.clone();
-        let lctx = self.m.lctx();
-        match self.without_recover(|me| me.discarding(|me| me.eval_tactic(stx, goals))) {
-            Ok(()) => Ok(true),
-            Err(ex) if ex.is_runtime() => Err(ex),
-            Err(_) => {
-                self.restore_elab(&saved);
-                *goals = saved_goals;
-                self.m.set_lctx(lctx);
-                Ok(false)
-            }
-        }
+        Ok(self.backtracking(goals, |me, gs| {
+            me.without_recover(|me| me.discarding(|me| me.eval_tactic(stx, gs)))
+        })?.is_ok())
     }
 
-    /// Run `f` on the goals; on failure restore the state and the goals (Lean's tactic
-    /// `saveState`/`restore` around a `try`).
     /// Run `f`, whose failure's message the caller drops (`discarding_errors`).
     pub(super) fn discarding<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         self.discarding_errors += 1;
@@ -1013,27 +984,35 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Lean's `withoutRecover` sets the reader context for the entire tactic, including interpreted calls.
-
-    pub(super) fn backtracking(&mut self, goals: &mut Goals, f: impl FnOnce(&mut Self, &mut Goals) -> R<()>) -> R<()> {
+    /// Run `f` on `goals`. On a catchable failure, restore the state, goals, and local context and return
+    /// `Ok(Err(caught))` (Lean's `try ... catch` with `saveState`/`restore`). Runtime exceptions (resource limits
+    /// and interrupts) propagate as `Err(ex)` without restoring state so logged diagnostics remain intact.
+    pub(super) fn backtracking<T>(
+        &mut self,
+        goals: &mut Goals,
+        f: impl FnOnce(&mut Self, &mut Goals) -> R<T>,
+    ) -> R<Result<T, crate::meta::Caught>> {
         let s = self.save_elab();
         let saved_goals = goals.clone();
         let lctx = self.m.lctx();
-        let r = f(self, goals);
-        if let Err(e) = &r {
-            // A gap in native coverage would otherwise surface only as a later, different failure.
-            if self.trace
-                && let Some(msg) = e.error_msg()
-                && let msg = self.error_text(msg)
-                && msg.contains("not supported")
-            {
-                eprintln!("{:w$}backtracked over: {msg}", "", w = self.depth * 2);
+        match f(self, goals) {
+            Ok(v) => Ok(Ok(v)),
+            Err(ex) => {
+                let caught = ex.into_caught().map_err(crate::meta::Runtime::raise)?;
+                // A gap in native coverage would otherwise surface only as a later, different failure.
+                if self.trace
+                    && let crate::meta::Caught::Error(msg) = &caught
+                    && let msg = self.error_text(msg)
+                    && msg.contains("not supported")
+                {
+                    eprintln!("{:w$}backtracked over: {msg}", "", w = self.depth * 2);
+                }
+                self.restore_elab(&s);
+                *goals = saved_goals;
+                self.m.set_lctx(lctx);
+                Ok(Err(caught))
             }
-            self.restore_elab(&s);
-            *goals = saved_goals;
-            self.m.set_lctx(lctx);
         }
-        r
     }
 
     /// Lean's `evalAllGoals`: `t` on each goal, the new goals in order. Under `recover`, a goal `t` fails on is
@@ -2030,6 +2009,7 @@ impl<C: Core> Elab<C> {
             for lemma in self.matching_refl_lemmas(rel)? {
                 match self.finish_refl_lemma(g, lemma, false) {
                     Ok(()) => return Ok(()),
+                    Err(ex) if ex.is_runtime() => return Err(ex),
                     Err(ex) if first.is_none() => first = Some((self.elab_branch(&base), ex)),
                     Err(_) => {}
                 }
@@ -2070,7 +2050,11 @@ impl<C: Core> Elab<C> {
         let mut matching = Vec::new();
         for c in ctors {
             let e = self.m.st().cnst_l(c, us);
-            let applies = self.discarding(|me| me.apply_core(g, e).is_ok());
+            let applies = match self.discarding(|me| me.apply_core(g, e)) {
+                Ok(_) => true,
+                Err(ex) if ex.is_runtime() => return Err(ex),
+                Err(_) => false,
+            };
             self.restore_elab(&initial);
             if applies {
                 matching.push(c);
@@ -2163,7 +2147,7 @@ impl<C: Core> Elab<C> {
             me.backtracking(gs, |me, gs| me.without_recover(|me| me.eval_tactic(stx, gs)))
         };
         let closed_by_rfl = self.focus_goal(goals, |me, gs| {
-            if try_tactic(me, &rfl, gs).is_ok() { return Ok(true); }
+            if try_tactic(me, &rfl, gs)?.is_ok() { return Ok(true); }
             if let Some(hyp) = hypothesis {
                 let g = me.main_goal(gs)?;
                 let target = me.enter_goal(g);
@@ -2204,8 +2188,8 @@ impl<C: Core> Elab<C> {
         for g in std::mem::take(goals) {
             if self.m.is_assigned(g) { continue; }
             let mut one = vec![g];
-            if try_tactic(self, &rfl, &mut one).is_err() {
-                let _ = try_tactic(self, &assumption, &mut one);
+            if try_tactic(self, &rfl, &mut one)?.is_err() {
+                let _ = try_tactic(self, &assumption, &mut one)?;
             }
             remaining.extend(one);
         }
@@ -2216,15 +2200,16 @@ impl<C: Core> Elab<C> {
     /// `get_elem_tactic`: `first | done | assumption | get_elem_tactic_extensible | fail`.
     fn tac_get_elem(&mut self, goals: &mut Goals) -> R<()> {
         self.prune(goals);
-        if goals.is_empty() || self.backtracking(goals, |me, gs| me.tac_assumption(gs)).is_ok() {
+        if goals.is_empty() || self.backtracking(goals, |me, gs| me.tac_assumption(gs))?.is_ok() {
             return Ok(());
         }
-        self.backtracking(goals, |me, gs| me.get_elem_extensible(gs)).or_else(|_| {
-            self.throw_msg(crate::md![
-                "failed to prove index is valid, possible solutions:\n  - Use `have`-expressions to prove the index is valid\n  - Use `a[i]!` notation instead, runtime check is performed, and 'Panic' error message is produced if index is not valid\n  - Use `a[i]?` notation instead, result is an `Option` type\n  - Use `a[i]'h` notation instead, where `h` is a proof that index is valid\n",
-                MsgData::goals(goals),
-            ])
-        })
+        if self.backtracking(goals, |me, gs| me.get_elem_extensible(gs))?.is_ok() {
+            return Ok(());
+        }
+        self.throw_msg(crate::md![
+            "failed to prove index is valid, possible solutions:\n  - Use `have`-expressions to prove the index is valid\n  - Use `a[i]!` notation instead, runtime check is performed, and 'Panic' error message is produced if index is not valid\n  - Use `a[i]?` notation instead, result is an `Option` type\n  - Use `a[i]'h` notation instead, where `h` is a proof that index is valid\n",
+            MsgData::goals(goals),
+        ])
     }
 
     /// `get_elem_tactic_extensible`: the polymorphic range extension when imported, then the Fin rule,
@@ -2241,7 +2226,7 @@ impl<C: Core> Elab<C> {
         if self.m.visible_module_named(range) && self.backtracking(goals, |me, gs| {
             me.record_macro_alternative(ext, "Init.Data.Range.Polymorphic.GetElemTactic")?;
             me.get_elem_range(gs)
-        }).is_ok() {
+        })?.is_ok() {
             return Ok(());
         }
         // `apply lemma ‹_› (by second)` (`apply lemma; assumption; second`): the membership helpers of
@@ -2266,7 +2251,7 @@ impl<C: Core> Elab<C> {
                 if self.backtracking(goals, |me, gs| {
                     me.record_macro_alternative(ext, "Init.Data.Range.Polymorphic.Basic")?;
                     helper(me, gs, lemma, false)
-                }).is_ok() {
+                })?.is_ok() {
                     return Ok(());
                 }
             }
@@ -2275,7 +2260,7 @@ impl<C: Core> Elab<C> {
         if self.m.visible_module_named(legacy) && self.backtracking(goals, |me, gs| {
             me.record_macro_alternative(ext, "Init.Data.Range.Basic")?;
             helper(me, gs, "Membership.get_elem_helper", true)
-        }).is_ok() {
+        })?.is_ok() {
             return Ok(());
         }
         let fin_rule = |me: &mut Self, gs: &mut Goals| {
@@ -2296,13 +2281,13 @@ impl<C: Core> Elab<C> {
             gs.remove(0);
             Ok(())
         };
-        if self.backtracking(goals, fin_rule).is_ok() {
+        if self.backtracking(goals, fin_rule)?.is_ok() {
             return Ok(());
         }
         if self.backtracking(goals, |me, gs| {
             me.record_macro_alternative(ext, "Init.Tactics")?;
             me.tac_trivial(gs)
-        }).is_ok() {
+        })?.is_ok() {
             return Ok(());
         }
         let simp_arith = |me: &mut Self, gs: &mut Goals| {
@@ -2320,7 +2305,7 @@ impl<C: Core> Elab<C> {
             gs.remove(0);
             Ok(())
         };
-        if self.backtracking(goals, simp_arith).is_ok() {
+        if self.backtracking(goals, simp_arith)?.is_ok() {
             return Ok(());
         }
         self.backtracking(goals, |me, gs| {
@@ -2329,7 +2314,7 @@ impl<C: Core> Elab<C> {
             let init_omega = me.m.n("Init.Omega");
             me.record_extra_mod_use(init_omega, false)?;
             me.tac_omega(gs, Default::default())
-        })
+        })?.map_err(crate::meta::Caught::raise)
     }
 
     /// `Init.Data.Range.Polymorphic.GetElemTactic`'s extension: range membership rewrites, `Vector.size`
@@ -2344,7 +2329,7 @@ impl<C: Core> Elab<C> {
             let rule = Syntax::node(self.k.null, vec![none.clone(), id]);
             let rules = Syntax::node(self.k.null, vec![Syntax::atom("["), Syntax::node(self.k.null, vec![rule]), Syntax::atom("]")]);
             let rw = Syntax::node(self.k.tactic_rw, vec![Syntax::atom("rw"), none.clone(), rules, loc.clone()]);
-            let _ = self.backtracking(&mut main, |me, gs| me.eval_tactic(&rw, gs));
+            let _ = self.backtracking(&mut main, |me, gs| me.eval_tactic(&rw, gs))?;
         }
         let lemma_args = |me: &mut Self, names: &[&str]| {
             let lemmas = names.iter().map(|name| {
@@ -2359,14 +2344,14 @@ impl<C: Core> Elab<C> {
         let config = Syntax::node(self.k.null, vec![Syntax::node(self.k.null, vec![Syntax::node(self.k.null, vec![config])])]);
         let only = Syntax::node(self.k.null, vec![Syntax::atom("only")]);
         let dsimp = Syntax::node(self.k.tactic_dsimp, vec![Syntax::atom("dsimp"), config, none.clone(), only.clone(), dsimp_args, loc.clone()]);
-        let _ = self.backtracking(&mut main, |me, gs| me.tac_dsimp(&dsimp, gs));
+        let _ = self.backtracking(&mut main, |me, gs| me.tac_dsimp(&dsimp, gs))?;
         let simp_args = lemma_args(self, &[
             "Array.size_mkSlice_rco", "Array.size_mkSlice_rcc", "Array.size_mkSlice_rci",
             "Array.size_mkSlice_roo", "Array.size_mkSlice_roc", "Array.size_mkSlice_roi",
             "Array.size_mkSlice_rio", "Array.size_mkSlice_ric", "Array.size_mkSlice_rii",
         ]);
         let simp = Syntax::node(self.k.tactic_simp, vec![Syntax::atom("simp"), none.clone(), none.clone(), only, simp_args, none]);
-        let _ = self.backtracking(&mut main, |me, gs| me.tac_simp(&simp, gs));
+        let _ = self.backtracking(&mut main, |me, gs| me.tac_simp(&simp, gs))?;
         let omega = Syntax::node(self.k.tactic_omega, vec![Syntax::atom("omega")]);
         self.eval_tactic(&omega, &mut main)?;
         goals.splice(0..1, main);
@@ -2437,7 +2422,7 @@ impl<C: Core> Elab<C> {
                 for &eqn in &eqns {
                     let mut eq = me.ds_cident(eqn);
                     eq.1 = id.synth_info();
-                    if me.backtracking(gs, |me, gs| me.without_recover(|me| one(me, &eq, symm, gs))).is_ok() {
+                    if me.backtracking(gs, |me, gs| me.without_recover(|me| one(me, &eq, symm, gs)))?.is_ok() {
                         return Ok(());
                     }
                 }
@@ -2674,7 +2659,12 @@ impl<C: Core> Elab<C> {
         let (reverted, ng) = self.revert_clearing_aux(g, &all[at + 1..], true)?;
         let ng = self.assert_hyp(ng, xname, t_new, hv)?;
         let (inserted, ng) = self.intro_n(ng, 1, &[], false, true)?;
-        let (_, ng) = self.intro_n(ng, reverted.len(), &[], false, true)?;
+        let (reintroduced, ng) = self.intro_n(ng, reverted.len(), &[], false, true)?;
+        let ng_lctx = self.m.mdecl(ng).lctx;
+        for (&base, &id) in reverted.iter().zip(&reintroduced) {
+            let user_name = self.m.local_name(ng_lctx, id);
+            self.push_info_leaf(super::info_tree::Info::FVarAlias { user_name, id, base });
+        }
         self.enter_goal(ng);
         let ng = self.try_clear(ng, x);
         let mut gs = vec![ng];
@@ -2907,5 +2897,49 @@ mod tactic_term_tests {
             Ok(())
         }).unwrap();
         assert!(!el.err_to_sorry);
+    }
+
+    #[test]
+    fn backtracking_propagates_runtime_limits_and_preserves_diagnostics() {
+        use crate::meta::{Caught, Runtime, RuntimeLimit};
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let prop = el.m.st.prop();
+        let m1 = el.m.new_mvar(prop, MKind::SyntheticOpaque);
+        let g1 = el.mvar_id(m1);
+        let m2 = el.m.new_mvar(prop, MKind::SyntheticOpaque);
+        let g2 = el.mvar_id(m2);
+        let r = Syntax::missing();
+
+        // Ordinary catchable failure restores goals and discards logged messages.
+        let mut goals = vec![g1];
+        let caught: Result<(), Caught> = el.backtracking(&mut goals, |el, gs| {
+            el.log_at(&r, super::super::log::Severity::Information, "ordinary-attempt".into())?;
+            gs.push(g2);
+            err("ordinary failure")
+        }).unwrap();
+        assert!(matches!(caught, Err(Caught::Error(_))));
+        assert_eq!(goals, vec![g1]);
+        assert!(el.take_module_messages().is_empty());
+
+        // Heartbeat and recursion-depth limits propagate as Err without restoring messages or goals.
+        for (limit, tag, note) in [
+            (RuntimeLimit::Heartbeats, "(deterministic) timeout", "before-heartbeat"),
+            (RuntimeLimit::RecDepth, "maximum recursion depth has been reached", "before-rec-depth"),
+        ] {
+            let _ = crate::meta::take_swallowed();
+            let mut goals = vec![g1];
+            let res: R<Result<(), Caught>> = el.backtracking(&mut goals, |el, gs| {
+                el.log_at(&r, super::super::log::Severity::Information, note.into())?;
+                gs.push(g2);
+                Err(Runtime::limit(limit, tag).raise())
+            });
+            let err_ex = res.expect_err("runtime limit must propagate");
+            assert_eq!(err_ex.runtime_kind(), Some(limit));
+            assert_eq!(goals, vec![g1, g2], "runtime limit must not restore goals");
+            assert_eq!(el.take_module_messages(), [format!("1:0: info: {note}")]);
+            // Disarm the returned Runtime so Drop does not panic in test builds.
+            let _ = err_ex.into_caught().unwrap_err().report();
+            assert_eq!(crate::meta::take_swallowed(), 0);
+        }
     }
 }

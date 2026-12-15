@@ -10,6 +10,7 @@
 # PROFILE is one of:
 #   core-tests          pre-packed gen-GEN-KEY/core-tests.tar.zst (CI & nightly core + Lean tests)
 #   projects            pre-packed gen-GEN-KEY/projects.tar.zst (CI CompPoly/CompStark/Aeneas guards)
+#   cli                 deps/leap for the CLI smoke test and paired performance comparison
 #   checks              deps/leap + fixture-stock + ml-check (+ lake exe cache get) for shard-checks.sh
 #   mathlib[:WORKSPACE] on-the-fly stream for shard-mathlib.sh (cold Mathlib/project build + stock compare)
 #   milestone           deps/leap + ml-check + CompPoly packages (no .lake/build) for memory-milestone/run.sh
@@ -220,7 +221,10 @@ run_once() {
     local tmp_repo
     tmp_repo=$(mktemp -d)
     git clone --quiet --depth=1 --no-local "file://$REPO" "$tmp_repo"
-    git -C "$tmp_repo" fetch --quiet --depth=1 "file://$REPO" "$sha"
+    # The CLI comparison builds the merge's first parent on the same VM.
+    local depth=1
+    [ "$profile" != cli ] || depth=2
+    git -C "$tmp_repo" fetch --quiet --depth="$depth" "file://$REPO" "$sha"
     git -C "$tmp_repo" checkout --quiet --detach FETCH_HEAD
     tar -C "$tmp_repo" -cf - . | zstd -T4 -1 -q | vm_ssh_stream "$vm" 'rm -rf /home/agent/land.new && mkdir -p /home/agent/land.new && zstd -d -T4 | tar -xf - -C /home/agent/land.new && mv /home/agent/land/elab/target /home/agent/land.new/elab/target 2>/dev/null || true; rm -rf /home/agent/land && mv /home/agent/land.new /home/agent/land'
     rm -rf "$tmp_repo"
@@ -299,6 +303,9 @@ run_once() {
             fi
           done
         fi
+        ;;
+      cli)
+        tar -C "$lm_root" -cf - "deps/leap/$lmkey" | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         ;;
       checks)
         tar -C "$src" --exclude='.lake/build' --exclude='.lake/packages/*/.lake/build' -cf - \
@@ -413,7 +420,7 @@ run_once() {
         LEAP_TOOLCHAIN=/home/agent/code/leap-scratch/deps/leap/$lmkey ./native.sh $bin_rel
       "
       ;;
-    projects|mathlib|mathlib:*)
+    cli|projects|mathlib|mathlib:*)
       vm_ssh "$vm" "set -euo pipefail
         . /home/agent/.remote-env
         cd /home/agent/land/elab
