@@ -271,7 +271,6 @@ def heldOwners (st : HostStateM6) (o : U64) : Prop :=
 
 section HeldOwnersDistinctSection
 set_option autoImplicit false
-set_option maxRecDepth 20000
 namespace HeldOwnersDistinctProof
 
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Statement Layered.Sim Layered.Check Layered.Session Leap.Refinement.Fixpoint

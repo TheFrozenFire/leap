@@ -1,3 +1,4 @@
+import Model.ProofParts
 import Layered.Stateful.ModuleReplayTransfer
 import LeapRefinement.Transfer.Twin.InductiveDeclare
 import LeapRefinement.Transfer.Twin.ParseViewsLoops
@@ -74,7 +75,6 @@ def OpenImportInv (k₀ k : Model.KM) (M : Model.ModuleArg) : Prop :=
       k₀.marks }
 
 namespace ImportManifestRefsProof
-set_option maxRecDepth 8000
 open Leap.Refinement.Fixpoint
 open Layered.Check.ModuleCodec
 open Leap.EndStatement (arenaLen lookupDeclInMap)
@@ -201,7 +201,47 @@ open Leap.Host.Occurrence (Body MBody)
 open Leap.Statement (pureClosures)
 
 namespace ImportAccess
-private theorem get_packed_transfer_of_panic (k : Leap.Host.Generated.PageRecordKind)
+open scoped Model.ProofParts
+
+local macro "packed_panic_case " h:ident i:ident hpanic:ident hq:ident : tactic =>
+  `(tactic| (
+    obtain ⟨fo, hfo, $h⟩ := body_bind_lift_ok $h
+    unfold storage.Base.get_packed
+    rw [hfo, bind_ok]
+    cases fo with
+    | none => exact (body_lift_ok $h).1
+    | some fl =>
+      dsimp only at $h ⊢
+      by_cases hs : $i ≥ fl.sealed_len
+      · replace $h := (body_dite_pos hs).symm.trans $h
+        simp only [hs, ↓reduceIte]
+        exact (body_lift_ok $h).1
+      · replace $h := (body_dite_neg hs).symm.trans $h
+        simp only [hs, ↓reduceIte]
+        by_cases hp : $i < fl.prefix_len
+        · replace $h := (body_dite_pos hp).symm.trans $h
+          simp only [hp, ↓reduceIte]
+          obtain ⟨po, hpo, $h⟩ := body_bind_lift_ok $h
+          rw [hpo, bind_ok]
+          cases po with
+          | none => exact (body_lift_ok $h).1
+          | some pg =>
+            dsimp only at $h ⊢
+            obtain ⟨v, mid, hr, _⟩ := body_bind_ok $h
+            obtain ⟨t, hqe⟩ := body_read_ok hr
+            have hdec := Leap.Host.Accessors.pagesGet_decode
+              ($hq _ (by rw [hqe]; exact List.mem_cons_self))
+            rw [($hpanic)] at hdec
+            exact absurd hdec (by simp)
+        · replace $h := (body_dite_neg hp).symm.trans $h
+          simp only [hp, ↓reduceIte]
+          first
+          | exact (body_lift_ok $h).1
+          | obtain ⟨index, step, $h⟩ := body_bind_lift_ok $h
+            erw [step, bind_ok]
+            exact (body_lift_ok $h).1))
+
+start_proof get_packed_transfer_of_panic (k : Leap.Host.Generated.PageRecordKind)
     (hpanic : ∀ img i, k.record.decode img i = .fail .panic)
     {b : storage.Base k.Elem} {i : Usize} {own : Option InputId}
     {q rest : Cursor pureSignature} {o : Option k.Elem}
@@ -230,38 +270,11 @@ private theorem get_packed_transfer_of_panic (k : Leap.Host.Generated.PageRecord
       | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Option_Arc_Str_OptionArcStr.eq_body] at h
       | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.NameKey.eq_body] at h
       | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Univ.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.PackedNode.eq_body] at h) <;>
-  · obtain ⟨fo, hfo, h⟩ := body_bind_lift_ok h
-    unfold storage.Base.get_packed
-    rw [hfo, bind_ok]
-    cases fo with
-    | none => exact (body_lift_ok h).1
-    | some fl =>
-      dsimp only at h ⊢
-      by_cases hs : i ≥ fl.sealed_len
-      · replace h := (body_dite_pos hs).symm.trans h
-        simp only [hs, ↓reduceIte]
-        exact (body_lift_ok h).1
-      · replace h := (body_dite_neg hs).symm.trans h
-        simp only [hs, ↓reduceIte]
-        by_cases hp : i < fl.prefix_len
-        · replace h := (body_dite_pos hp).symm.trans h
-          simp only [hp, ↓reduceIte]
-          obtain ⟨po, hpo, h⟩ := body_bind_lift_ok h
-          rw [hpo, bind_ok]
-          cases po with
-          | none => exact (body_lift_ok h).1
-          | some pg =>
-            dsimp only at h ⊢
-            obtain ⟨v, mid, hr, _⟩ := body_bind_ok h
-            obtain ⟨t, hqe⟩ := body_read_ok hr
-            have hdec := Leap.Host.Accessors.pagesGet_decode
-              (hq _ (by rw [hqe]; exact List.mem_cons_self))
-            rw [hpanic] at hdec
-            exact absurd hdec (by simp)
-        · replace h := (body_dite_neg hp).symm.trans h
-          simp only [hp, ↓reduceIte]
-          exact (body_lift_ok h).1
+      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.PackedNode.eq_body] at h)
+  iterate 7 focus packed_panic_case h i hpanic hq
+
+finish_proof get_packed_transfer_of_panic := by
+  packed_panic_case h i hpanic hq
 
 private theorem get_transfer_of_panic (g : Leap.Host.Accessors.GetKind)
     (hpanic : ∀ img i, g.kind.record.decode img i = .fail .panic)
@@ -1466,7 +1479,6 @@ end
 
 
 section
-set_option maxRecDepth 8000
 open ImportManifestRefsProof
 open Leap.Refinement.Fixpoint
 open Layered.Check.ModuleCodec
@@ -6122,7 +6134,7 @@ private theorem validateRecheckedRows
   partial_induct parse.Input.mutual_definitions_loop0
   intro loop ih input iter result before hp wellFormed definitions call
   obtain ⟨⟨item, rest⟩, popped, call⟩ := bind_eq_ok call
-  try simp only [Aeneas.Std.uncurry_apply_pair] at call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
   obtain ⟨step, checked, call⟩ := bind_eq_ok call
   cases item with
   | none =>
@@ -6160,7 +6172,7 @@ private theorem validateRecheckedRows
       simp only at call
       cases Result.ok_injective call
       unwind checked
-      all_goals try (cases Result.ok_injective checked)
+      all_goals (cases Result.ok_injective checked)
       all_goals
         refine ⟨(by intro bad; cases bad), ?_⟩
         first
@@ -6186,7 +6198,7 @@ private theorem validateRecheckedRows
             next.dependencies = input.dependencies ∧
             nextDecls = defs ∧ nextNames = names ∧ nextScope = scope ∧ nextIter = rest := by
           unwind checked
-          all_goals try (cases Result.ok_injective checked)
+          all_goals (cases Result.ok_injective checked)
           have first := check_uninterpreted_expr_repStep hp.keys.keys.tables (by assumption)
           have next := check_uninterpreted_expr_repStep
             (by rw [first.fields.env]; exact hp.keys.keys.tables) (by assumption)
@@ -7140,7 +7152,7 @@ private theorem saveBlockSupport {s s' : scope_backend.Storage} {e d r : U32}
   intro prior
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block at call
   unwind call
-  all_goals (cases Result.ok_injective call; keep_scope_support prior)
+  (cases Result.ok_injective call; keep_scope_support prior)
 
 private theorem saveSubstSupport {s s' : scope_backend.Storage} {e v d r : U32}
     (call : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_subst s e v d r = .ok s') :
@@ -7158,7 +7170,7 @@ private theorem saveAbstractSupport {s s' : scope_backend.Storage} {e target dep
   intro prior
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract at call
   unwind call
-  all_goals (cases Result.ok_injective call; keep_scope_support prior)
+  (cases Result.ok_injective call; keep_scope_support prior)
 
 private theorem setArgsSupport {s s' : scope_backend.Storage} {vs : alloc.vec.Vec U32}
     (call : scope_backend.Storage.set_arguments s vs = .ok s') :
@@ -7189,7 +7201,7 @@ private theorem substLevelSupport {t : term.Terms} {l : U32} {ps us : Slice U32}
     ReplaySupport t out.2 := by
   unfold term.Terms.subst_level at call
   unwind call
-  all_goals (cases Result.ok_injective call; exact .refl _)
+  (cases Result.ok_injective call; exact .refl _)
 
 private theorem substLevelsLoopSupport (ps us : Slice U32) :
     ∀ it t keys out, term.Terms.instantiate_levels.subst_levels_loop ps us it t keys = .ok out →
@@ -7608,7 +7620,7 @@ private theorem abstractRangeGoSupport (bounds : U32 × U32) :
   all_goals steps_with (ih _ _ _ _ _)
   all_goals
     subst_pairs
-    try cases Result.ok_injective call
+    cases Result.ok_injective call
     first | exact .refl _ | assumption | join_scope_steps
 
 private theorem abstractRangeSupport {t t' : term.Terms} {e lo hi r : U32}
@@ -10136,7 +10148,7 @@ private theorem replayQuotientPacked {s s' : parse.Input} {rows : U32 → Option
     ArenasExtend s s' ∧ RepPacked s' rows ∧ ReplayTermBacking s.t s'.t := by
   unfold quotient.check_replayed at call
   cases kind : d.kind <;> simp only [kind] at call
-  all_goals try (simp at call)
+  all_goals (simp at call)
   simp only [lift, bind_ok] at call
   iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨spelling, _, call⟩ := bind_eq_ok call
@@ -11678,7 +11690,7 @@ private theorem recheckValidationViews {defs : alloc.vec.Vec (env.Decl × U32)} 
   partial_induct parse.Input.mutual_definitions_loop0
   intro loop ih input iter result call
   obtain ⟨⟨item, rest⟩, _, call⟩ := bind_eq_ok call
-  try simp only [Aeneas.Std.uncurry_apply_pair] at call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
   obtain ⟨step, checked, call⟩ := bind_eq_ok call
   cases item with
   | none =>
@@ -11715,7 +11727,7 @@ private theorem recheckValidationViews {defs : alloc.vec.Vec (env.Decl × U32)} 
         obtain ⟨state, ds, ns, sc, it⟩ := next
         have same : state.views = input.views ∧ ds = defs ∧ ns = names ∧ sc = scope ∧ it = rest := by
           unwind checked using [check_uninterpreted_expr_install_core]
-          all_goals try (cases Result.ok_injective checked)
+          all_goals (cases Result.ok_injective checked)
           have frame : InputInstallCoreEq _ input := InputInstallCoreEq.trans ‹_› ‹_›
           exact ⟨frame.2.2.2.2.2.2.2.1, rfl, rfl, rfl, rfl⟩
         obtain ⟨view, defsEq, namesEq, scopeEq, iterEq⟩ := same
@@ -13185,9 +13197,8 @@ private theorem ReplayEnvBacking.of_insert {ev ev' : env.Environment} {d : env.D
     obtain ⟨present, _, call⟩ := bind_eq_ok call
     split at call
     · unwind call
-      all_goals
-        cases Result.ok_injective call
-        exact kept
+      cases Result.ok_injective call
+      exact kept
     · obtain ⟨_, inserted, call⟩ := bind_eq_ok call
       cases Result.ok_injective call
       exact (env_put_decls_flat inserted).trans kept
@@ -13571,7 +13582,7 @@ private theorem replayMutualCheck {start : parse.Input} {k : Model.KM} {g : RepG
   partial_induct parse.Input.mutual_definitions_loop0
   intro loop ih input iter result prior definitions call
   obtain ⟨⟨item, rest⟩, popped, call⟩ := bind_eq_ok call
-  try simp only [Aeneas.Std.uncurry_apply_pair] at call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
   obtain ⟨step, checked, call⟩ := bind_eq_ok call
   cases item with
   | none =>
@@ -13602,7 +13613,7 @@ private theorem replayMutualCheck {start : parse.Input} {k : Model.KM} {g : RepG
       simp only at call
       cases Result.ok_injective call
       unwind checked
-      all_goals try (cases Result.ok_injective checked)
+      all_goals (cases Result.ok_injective checked)
       all_goals first
         | exact prior
         | exact prior.checkExpr (by assumption)
@@ -13620,7 +13631,7 @@ private theorem replayMutualCheck {start : parse.Input} {k : Model.KM} {g : RepG
         have kept : ReplayMutualInvariant start next k g ctr ∧
             nextDecls = defs ∧ nextNames = names ∧ nextScope = scope ∧ nextIter = rest := by
           unwind checked
-          all_goals try (cases Result.ok_injective checked)
+          all_goals (cases Result.ok_injective checked)
           have next := (prior.checkExpr (by assumption)).checkExpr (by assumption)
           have kept := Layered.Check.validate_definition_terms defKind (by assumption)
           exact ⟨by simpa only [kept] using next, rfl, rfl, rfl, rfl⟩
@@ -15365,7 +15376,7 @@ private theorem replay_quotient_run_frame {owner : Option InputId}
   rw [Twin.Body.Kernel.quotient.check_replayed.eq_body] at run
   unfold quotient.check_replayed
   cases kind : d.kind <;> rw [kind] at run
-  all_goals try dsimp only at run
+  all_goals dsimp only at run
   all_goals try exact (replay_panic_refuses run).elim
   obtain ⟨_, cloned, run⟩ := body_bind_lift_ok run
   obtain ⟨names, namesAt, run⟩ := body_bind_lift_ok run
@@ -15690,35 +15701,34 @@ private theorem replay_block_loop_run {owner : Option InputId}
                   refine replay_block_split_bind first (replay_block_split_bind tag ?_)
                   obtain ⟨item, _, memberRun, checkedRun⟩ := MBody.evalWith_bind_ok checkedRun
                   have returned := (MBody.evalWith_lift_ok checkedRun).1
-                  cases item <;> cases Result.ok_injective returned
-                  all_goals
-                    by_cases isQuot : isQuotient = true
-                    · rw [ite_eq_left isQuot]
-                      replace memberRun := (evalWith_dite_pos isQuot).symm.trans memberRun
-                      obtain ⟨row, rowAt, memberRun⟩ := bind_lift_ok memberRun
-                      obtain ⟨_, displayAt, memberRun⟩ := bind_lift_ok memberRun
-                      obtain ⟨⟨verdict, next⟩, _, quotRun, memberRun⟩ := bind_body_ok memberRun
-                      have rowOK := wellFormed row (List.mem_of_getElem? (vector_index_at rowAt))
-                      obtain ⟨accepted, frame⟩ := replay_quotient_run_frame packed rowOK legal quotRun
-                      cases verdict with
-                      | Err error =>
-                        cases Result.ok_injective (MBody.evalWith_lift_ok memberRun).1
-                        all_goals
-                          cases Result.ok_injective (MBody.evalWith_lift_ok run).1
-                          exact .inr ⟨groupSingle, (fun impossible => nomatch impossible), frame⟩
-                      | Ok result =>
-                        cases result
-                        have source := accepted rfl
-                        have nextViews : next.views = s.views := congrArg (·.views) frame.shape
-                        cases Result.ok_injective (MBody.evalWith_lift_ok memberRun).1
-                        all_goals
-                          refine Or.inl ⟨?_, frame.packed, views.congr nextViews, fun row mem =>
-                            (wellFormed row mem).mono packed frame.packed frame.growth⟩
-                          rw [rowAt, bind_ok, displayAt, bind_ok, source, bind_ok]
-                          simp only [Aeneas.Std.uncurry_apply_pair, bind_ok]
-                    · rw [ite_eq_right isQuot]
-                      cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg isQuot).symm.trans memberRun)).1
-                      all_goals exact .inl ⟨by simp only [bind_ok], packed, views, wellFormed⟩
+                  by_cases isQuot : isQuotient = true
+                  · rw [ite_eq_left isQuot]
+                    replace memberRun := (evalWith_dite_pos isQuot).symm.trans memberRun
+                    obtain ⟨row, rowAt, memberRun⟩ := bind_lift_ok memberRun
+                    obtain ⟨_, displayAt, memberRun⟩ := bind_lift_ok memberRun
+                    obtain ⟨⟨verdict, next⟩, _, quotRun, memberRun⟩ := bind_body_ok memberRun
+                    have rowOK := wellFormed row (List.mem_of_getElem? (vector_index_at rowAt))
+                    obtain ⟨accepted, frame⟩ := replay_quotient_run_frame packed rowOK legal quotRun
+                    cases verdict with
+                    | Err error =>
+                      cases Result.ok_injective (MBody.evalWith_lift_ok memberRun).1
+                      cases Result.ok_injective returned
+                      cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+                      exact .inr ⟨groupSingle, (fun impossible => nomatch impossible), frame⟩
+                    | Ok result =>
+                      cases result
+                      have source := accepted rfl
+                      have nextViews : next.views = s.views := congrArg (·.views) frame.shape
+                      cases Result.ok_injective (MBody.evalWith_lift_ok memberRun).1
+                      cases Result.ok_injective returned
+                      refine Or.inl ⟨?_, frame.packed, views.congr nextViews, fun row mem =>
+                        (wellFormed row mem).mono packed frame.packed frame.growth⟩
+                      rw [rowAt, bind_ok, displayAt, bind_ok, source, bind_ok]
+                      simp only [Aeneas.Std.uncurry_apply_pair, bind_ok]
+                  · rw [ite_eq_right isQuot]
+                    cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg isQuot).symm.trans memberRun)).1
+                    cases Result.ok_injective returned
+                    exact .inl ⟨by simp only [bind_ok], packed, views, wellFormed⟩
                 · rw [ite_eq_right isSingle]
                   cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg isSingle).symm.trans checkedRun)).1
                   exact .inl ⟨rfl, packed, views, wellFormed⟩

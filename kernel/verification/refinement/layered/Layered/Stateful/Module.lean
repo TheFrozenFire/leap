@@ -149,7 +149,7 @@ example : ByteBuf.writeBytes { bytes := [], pos := 3 } ([] : List UInt8) = { byt
 /-- `core::io::Write` on `ByteBuf` (`Types.lean:85-90`), parameterized by an `IoError` for position
 overflow (never hit on the `.Ok` path). -/
 def ByteBuf.writeInst (ioErr : core.io.error.Error) : core.io.write.Write ByteBuf where
-  write buf sl :=
+  write' buf sl :=
     let src := bytesOfU8List sl.val
     if buf.pos + src.length ≤ U64.max ∧ src.length ≤ Usize.max then
       .ok (.Ok ⟨BitVec.ofNat System.Platform.numBits src.length⟩, buf.writeBytes src)
@@ -165,7 +165,7 @@ def ByteBuf.writeInst (ioErr : core.io.error.Error) : core.io.write.Write ByteBu
 
 /-- `core::io::Seek` on `ByteBuf` (`Types.lean:74-79`). -/
 def ByteBuf.seekInst (ioErr : core.io.error.Error) : core.io.seek.Seek ByteBuf where
-  seek buf fromPos :=
+  seek' buf fromPos :=
     let target : Int := match fromPos with
       | .Start n => (n.val : Int)
       | .Current d => (buf.pos : Int) + d.val
@@ -4125,7 +4125,7 @@ theorem select_partial_axioms_loop_spec (arc : ArcGetMutLaw)
             simp only [Bind.bind, bind_ok] at call
             cases atKey : effective val1 with
             | none =>
-              try rw [atKey] at call
+              rw [atKey] at call
               obtain ⟨verdict, returned, call⟩ := bind_eq_ok call
               have rejected : verdict =
                   .Err (toStr "partial axiom has no installed declaration") :=
@@ -4136,7 +4136,7 @@ theorem select_partial_axioms_loop_spec (arc : ArcGetMutLaw)
               cases Result.ok_injective call
               exact ⟨effective, rows, frame, names, namesLen, rfl, fun hr => by cases hr⟩
             | some row =>
-              try rw [atKey] at call
+              rw [atKey] at call
               obtain ⟨verdict, returned, call⟩ := bind_eq_ok call
               have accepted : verdict = .Ok row := Result.ok_injective returned |>.symm
               subst accepted
@@ -10454,7 +10454,7 @@ theorem enter_module_view_sim_strong {s s' : parse.Input} {k : Model.KM} {g : Re
                 have h := (Result.ok_injective hb5).symm
                 unfold alloc.vec.Vec.is_empty at hbi
                 have hbiEq : bi = mv2.partial_definitions.val.isEmpty := (Result.ok_injective hbi).symm
-                rw [h, hbiEq]; cases mv2.partial_definitions.val.isEmpty <;> rfl
+                rw [h, hbiEq]
               rw [hb5Eq] at hcall2
               have ⟨s1, hrc, hcl, hrEq⟩ : ∃ s1,
                   (if !(mv2.partial_definitions.val.isEmpty) then
@@ -11874,7 +11874,7 @@ theorem register_installed_sim_impl {s s' : parse.Input} {rows : U32 → Option 
   obtain ⟨first, firstAt, hcall⟩ := bind_eq_ok hcall
   obtain ⟨⟨prepared, installed⟩, auxiliaries, hcall⟩ := bind_eq_ok hcall
   obtain ⟨⟨registered, changed⟩, writes, hcall⟩ := bind_eq_ok hcall
-  try simp only [Aeneas.Std.uncurry_apply_pair] at hcall
+  simp only [Aeneas.Std.uncurry_apply_pair] at hcall
   obtain ⟨self4, refreshed, hcall⟩ := bind_eq_ok hcall
   obtain ⟨generated, primaryVector, _, primaryTrace⟩ :=
     Layered.Check.register_primary_recursors _ _ _ _ _ _ _ primaries
@@ -13279,7 +13279,7 @@ private theorem intern_name_in_nameGet {ev ev' : env.Environment} {key : env.Nam
   | Vacant entry =>
     obtain ⟨⟨⟨key1, entry1⟩, wkb⟩, hwk, h⟩ := bind_eq_ok h
     have hkk : key1 = key := map_entry_with_key (hC := nameKey_clone) (he := hent) (hwk := hwk)
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨(s : Sum (String × env.NameKey × alloc.sync.Arc Str) (U32 × env.Environment × String)), hs, h⟩ :=
       bind_eq_ok h
     cases s with
@@ -13289,17 +13289,17 @@ private theorem intern_name_in_nameGet {ev ev' : env.Environment} {key : env.Nam
       | Root => exact hnotRoot hkk.symm
       | Str _ _ =>
         obtain ⟨⟨_, _⟩, -, hs⟩ := bind_eq_ok hs
-        try simp only [Aeneas.Std.uncurry_apply_pair] at hs
+        simp only [Aeneas.Std.uncurry_apply_pair] at hs
         cases Result.ok_injective hs
       | Num _ _ =>
         obtain ⟨⟨_, _⟩, -, hs⟩ := bind_eq_ok hs
-        try simp only [Aeneas.Std.uncurry_apply_pair] at hs
+        simp only [Aeneas.Std.uncurry_apply_pair] at hs
         cases Result.ok_injective hs
     | inl t =>
       obtain ⟨buf1, key2, display⟩ := t
-      try simp only [Aeneas.Std.uncurry_apply_pair] at h
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
       obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
-      try simp only [lift] at hi1
+      simp only [lift] at hi1
       cases Result.ok_injective hi1
       obtain ⟨⟨⟩, _, h⟩ := bind_eq_ok h
       obtain ⟨entry2, _, h⟩ := bind_eq_ok h
@@ -18566,7 +18566,7 @@ private theorem screen_copy_name_reads_route_marked {s : parse.Input} {key : U32
         subst b
         simp only [Bool.false_eq_true, ↓reduceIte] at call
         unwind call
-        all_goals cases Result.ok_injective call
+        cases Result.ok_injective call
 
 private theorem screen_copy_name_reads_route {s : parse.Input} {key : U32} {actual base : Model.Name}
     (denotes : DenotesName s key actual) (copy : Model.IsCopyOf base actual)
@@ -18611,7 +18611,7 @@ private theorem screen_copy_name_reads_route {s : parse.Input} {key : U32} {actu
         subst b
         simp only [Bool.false_eq_true, ↓reduceIte] at call
         unwind call
-        all_goals cases Result.ok_injective call
+        cases Result.ok_injective call
 
 theorem display_name_of_copy_route {s before out : parse.Input} {k : Model.KM}
     {rows : U32 → Option env.Decl} {key dst : U32}
@@ -18774,7 +18774,7 @@ private theorem display_plain_same {s before out : parse.Input} {rows : U32 → 
         obtain ⟨⟨parent, mid⟩, step, call⟩ := bind_eq_ok call
         obtain ⟨eq, kept⟩ := ih (by first | exact (Bool.or_eq_false_iff.mp plain).2 | exact plain) step
         rw [eq, kept] at call
-        try simp only [Aeneas.Std.uncurry_apply_pair] at call
+        simp only [Aeneas.Std.uncurry_apply_pair] at call
         split at call
         · exact Prod.mk.inj (Result.ok_injective call).symm
         · rename_i impossible
@@ -18837,7 +18837,7 @@ theorem screen_copy_name_reads_marked_route {s : parse.Input} {key : U32} {actua
         subst b
         simp only [Bool.false_eq_true, ↓reduceIte] at call
         unwind call
-        all_goals cases Result.ok_injective call
+        cases Result.ok_injective call
 
 
 /-- Display of a successfully screened declaration key uses its exact spelling or a stored copy route. -/
@@ -18892,7 +18892,7 @@ private theorem register_installed_singleton_trace {before out : parse.Input}
   obtain ⟨first, firstAt, call⟩ := bind_eq_ok call
   obtain ⟨⟨prepared, installed⟩, auxiliaries, call⟩ := bind_eq_ok call
   obtain ⟨⟨registered, changed⟩, written, call⟩ := bind_eq_ok call
-  try simp only [Aeneas.Std.uncurry_apply_pair] at call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
   obtain ⟨ready, refreshed, afterRefresh⟩ := bind_eq_ok call
   obtain ⟨generated, primaryVector, _, primaryTrace⟩ :=
     Layered.Check.register_primary_recursors _ _ _ _ _ _ _ primaries
@@ -22802,7 +22802,7 @@ private theorem block_display_plain_same {before out : parse.Input}
         obtain ⟨⟨parent, mid⟩, step, call⟩ := bind_eq_ok call
         obtain ⟨eq, kept⟩ := ih (by first | exact (Bool.or_eq_false_iff.mp plain).2 | exact plain) step
         rw [eq, kept] at call
-        try simp only [Aeneas.Std.uncurry_apply_pair] at call
+        simp only [Aeneas.Std.uncurry_apply_pair] at call
         split at call
         · exact Prod.mk.inj (Result.ok_injective call).symm
         · rename_i impossible
@@ -24013,7 +24013,7 @@ private theorem register_installed_without_types_trace {before out : parse.Input
   obtain ⟨first, firstAt, call⟩ := bind_eq_ok call
   obtain ⟨⟨prepared, installed⟩, auxiliaries, call⟩ := bind_eq_ok call
   obtain ⟨⟨registered, changed⟩, written, call⟩ := bind_eq_ok call
-  try simp only [Aeneas.Std.uncurry_apply_pair] at call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
   obtain ⟨ready, refreshed, afterRefresh⟩ := bind_eq_ok call
   obtain ⟨generated, primaryVector, _, primaryTrace⟩ :=
     Layered.Check.register_primary_recursors _ _ _ _ _ _ _ primaries
@@ -31944,6 +31944,7 @@ private theorem view_and_termKey_of_fields {enc : Encoder} {source : U32} {node 
     obtain ⟨hx, hy⟩ := hfields
     unfold lookupTermId at hx hy
     unfold parse.artifact.arena.Encoder.term_key
+    dsimp only
     rw [hx, bind_ok, hy, bind_ok]
   | Lam a b =>
     cases Result.ok_injective hunp
@@ -31952,6 +31953,7 @@ private theorem view_and_termKey_of_fields {enc : Encoder} {source : U32} {node 
     obtain ⟨hx, hy⟩ := hfields
     unfold lookupTermId at hx hy
     unfold parse.artifact.arena.Encoder.term_key
+    dsimp only
     rw [hx, bind_ok, hy, bind_ok]
   | Pi a b =>
     cases Result.ok_injective hunp
@@ -31960,6 +31962,7 @@ private theorem view_and_termKey_of_fields {enc : Encoder} {source : U32} {node 
     obtain ⟨hx, hy⟩ := hfields
     unfold lookupTermId at hx hy
     unfold parse.artifact.arena.Encoder.term_key
+    dsimp only
     rw [hx, bind_ok, hy, bind_ok]
   | Let a b c =>
     cases Result.ok_injective hunp
@@ -31968,6 +31971,7 @@ private theorem view_and_termKey_of_fields {enc : Encoder} {source : U32} {node 
     obtain ⟨hx, hy, hz⟩ := hfields
     unfold lookupTermId at hx hy hz
     unfold parse.artifact.arena.Encoder.term_key
+    dsimp only
     rw [hx, bind_ok, hy, bind_ok, hz, bind_ok]
   | Proj parent field child =>
     cases Result.ok_injective hunp
@@ -31976,6 +31980,7 @@ private theorem view_and_termKey_of_fields {enc : Encoder} {source : U32} {node 
     obtain ⟨rfl, rfl, hr⟩ := hfields
     unfold lookupTermId at hr
     unfold parse.artifact.arena.Encoder.term_key
+    dsimp only
     rw [hr, bind_ok]
   | Bound idx =>
     cases Result.ok_injective hunp
@@ -32051,18 +32056,21 @@ private theorem termKey_insert_fresh {enc enc' : Encoder} {fresh id h : U32}
     obtain ⟨x, hx, hkey⟩ := bind_eq_ok hkey
     obtain ⟨y, hy, hkey⟩ := bind_eq_ok hkey
     cases Result.ok_injective hkey
+    dsimp only
     rw [liftChild a x hx, bind_ok, liftChild b y hy, bind_ok]
   | Lam a b =>
     unfold parse.artifact.arena.Encoder.term_key at hkey ⊢
     obtain ⟨x, hx, hkey⟩ := bind_eq_ok hkey
     obtain ⟨y, hy, hkey⟩ := bind_eq_ok hkey
     cases Result.ok_injective hkey
+    dsimp only
     rw [liftChild a x hx, bind_ok, liftChild b y hy, bind_ok]
   | Pi a b =>
     unfold parse.artifact.arena.Encoder.term_key at hkey ⊢
     obtain ⟨x, hx, hkey⟩ := bind_eq_ok hkey
     obtain ⟨y, hy, hkey⟩ := bind_eq_ok hkey
     cases Result.ok_injective hkey
+    dsimp only
     rw [liftChild a x hx, bind_ok, liftChild b y hy, bind_ok]
   | Let a b c =>
     unfold parse.artifact.arena.Encoder.term_key at hkey ⊢
@@ -32070,11 +32078,13 @@ private theorem termKey_insert_fresh {enc enc' : Encoder} {fresh id h : U32}
     obtain ⟨y, hy, hkey⟩ := bind_eq_ok hkey
     obtain ⟨z, hz, hkey⟩ := bind_eq_ok hkey
     cases Result.ok_injective hkey
+    dsimp only
     rw [liftChild a x hx, bind_ok, liftChild b y hy, bind_ok, liftChild c z hz, bind_ok]
   | Proj p f c =>
     unfold parse.artifact.arena.Encoder.term_key at hkey ⊢
     obtain ⟨x, hx, hkey⟩ := bind_eq_ok hkey
     cases Result.ok_injective hkey
+    dsimp only
     rw [liftChild c x hx, bind_ok]
   | Bound _ | Free _ | «Sort» _ | Const _ _ | Nat | Str =>
     unfold parse.artifact.arena.Encoder.term_key at hkey ⊢
@@ -46934,49 +46944,47 @@ private theorem bootstrapReadDirectSpec (owners : Slice U32) :
     · simp only [parse.artifact.wire.Reader.remaining_len, lift, alloc.sync.Arc.deref, Std.bind_ok] at call
       unwind call
       all_goals cases Result.ok_injective call
-      all_goals
-        subst_vars
-        have empty : iter.end.val - iter.start.val = 0 := by omega
-        have rowSpec := bootstrapReadRowsOwned (owners := owners) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-          _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (by assumption) (by assumption)
-        obtain ⟨rows, parses, ownerReads, copies, nameEq, hashEq, tcEq, provEq, directEq, bytesEq,
-          namesEq, levelsEq, termsEq, declEq, nameBoundEq, levelRead⟩ := rowSpec
-        refine ⟨[], reader, by rw [empty]; rfl, by rw [directEq, List.append_nil],
-          nameEq, hashEq, tcEq, provEq, ?_⟩
-        unfold BootstrapReadTables
-        exact ⟨_, _, _, _, _, _, _, _, _, rows,
-          (by rwa [directEq]),
-          (by assumption),
-          (by rwa [namesEq]),
-          (by rwa [levelsEq]),
-          (by rwa [termsEq]),
-          (by assumption),
-          (by assumption),
-          (by simpa only [show (0#usize : Usize).val = 0 from rfl, Nat.sub_zero] using parses),
-          copies, ⟨_, by assumption, ownerReads⟩, bytesEq, (by rw [declEq]), (by rw [declEq]), nameBoundEq, levelRead⟩
+      subst_vars
+      have empty : iter.end.val - iter.start.val = 0 := by omega
+      have rowSpec := bootstrapReadRowsOwned (owners := owners) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+        _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (by assumption) (by assumption)
+      obtain ⟨rows, parses, ownerReads, copies, nameEq, hashEq, tcEq, provEq, directEq, bytesEq,
+        namesEq, levelsEq, termsEq, declEq, nameBoundEq, levelRead⟩ := rowSpec
+      refine ⟨[], reader, by rw [empty]; rfl, by rw [directEq, List.append_nil],
+        nameEq, hashEq, tcEq, provEq, ?_⟩
+      unfold BootstrapReadTables
+      exact ⟨_, _, _, _, _, _, _, _, _, rows,
+        (by rwa [directEq]),
+        (by assumption),
+        (by rwa [namesEq]),
+        (by rwa [levelsEq]),
+        (by rwa [termsEq]),
+        (by assumption),
+        (by assumption),
+        (by simpa only [show (0#usize : Usize).val = 0 from rfl, Nat.sub_zero] using parses),
+        copies, ⟨_, by assumption, ownerReads⟩, bytesEq, (by rw [declEq]), (by rw [declEq]), nameBoundEq, levelRead⟩
     · unwind call
       all_goals try cases Result.ok_injective call
-      all_goals
-        have extend : ∃ (w : U32) (after : parse.artifact.wire.Reader) (direct' : alloc.vec.Vec U32),
-            parse.artifact.wire.Reader.u32 reader = .ok (.Ok w, after) ∧
-            alloc.vec.Vec.push direct w = .ok direct' ∧
-            loop input image after seen seenCount module hash tc provenance nm count direct' it s =
-              .ok (Sum.inr (art, out, tail, seen', count')) :=
-          ⟨_, _, _, by assumption, by assumption, call⟩
-        obtain ⟨word, after, extended, hword, hvec, more⟩ := extend
-        have rest := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ more
-        obtain ⟨newDirect, afterDirect, parsed, stored, nameEq, hashEq, tcEq, provEq, tables⟩ := rest
-        have afterWord := ModuleCodec.reader_u32_fields hword
-        unfold Leap.EndStatement.ModuleWire.reads at afterWord
-        rw [imageReaderU32] at afterWord
-        have stepLeft : iter.end.val - iter.start.val = it.end.val - it.start.val + 1 := by
-          rw [nextEnd, nextStart]
-          omega
-        refine ⟨word.val :: newDirect, afterDirect, ?_, ?_, nameEq, hashEq, tcEq, provEq, tables⟩
-        · rw [stepLeft, readBootstrapDirect, cursor_bind_some afterWord, cursor_bind_some parsed]
-          rfl
-        · rw [stored, Layered.Check.vec_push_val hvec, List.map_append, List.append_assoc]
-          rfl
+      have extend : ∃ (w : U32) (after : parse.artifact.wire.Reader) (direct' : alloc.vec.Vec U32),
+          parse.artifact.wire.Reader.u32 reader = .ok (.Ok w, after) ∧
+          alloc.vec.Vec.push direct w = .ok direct' ∧
+          loop input image after seen seenCount module hash tc provenance nm count direct' it s =
+            .ok (Sum.inr (art, out, tail, seen', count')) :=
+        ⟨_, _, _, by assumption, by assumption, call⟩
+      obtain ⟨word, after, extended, hword, hvec, more⟩ := extend
+      have rest := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ more
+      obtain ⟨newDirect, afterDirect, parsed, stored, nameEq, hashEq, tcEq, provEq, tables⟩ := rest
+      have afterWord := ModuleCodec.reader_u32_fields hword
+      unfold Leap.EndStatement.ModuleWire.reads at afterWord
+      rw [imageReaderU32] at afterWord
+      have stepLeft : iter.end.val - iter.start.val = it.end.val - it.start.val + 1 := by
+        rw [nextEnd, nextStart]
+        omega
+      refine ⟨word.val :: newDirect, afterDirect, ?_, ?_, nameEq, hashEq, tcEq, provEq, tables⟩
+      · rw [stepLeft, readBootstrapDirect, cursor_bind_some afterWord, cursor_bind_some parsed]
+        rfl
+      · rw [stored, Layered.Check.vec_push_val hvec, List.map_append, List.append_assoc]
+        rfl
 
 private theorem bootstrapReadDirectExit (owners : Slice U32) :
     ∀ (input : parse.Input) (image : flat.Image) (reader : parse.artifact.wire.Reader) (seen : Slice U64)
