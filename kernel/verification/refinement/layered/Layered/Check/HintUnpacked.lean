@@ -425,11 +425,6 @@ theorem termHints_pop_backing {th th' : scope_backend.TermHints} {tag id : U32} 
     cases Result.ok_injective h
     refine ⟨rfl, by simp_all, by simp_all, HintBasesUnpacked.of_isNone ?_ ?_⟩ <;> simp_all
 
-theorem termHints_pop_unpacked {th th' : scope_backend.TermHints} {tag id : U32} {b : Bool}
-    (h : scope_backend.TermHints.pop th tag id = Result.ok (b, th')) :
-    HintBasesUnpacked th → HintBasesUnpacked th' :=
-  (termHints_pop_backing h).2.2.2
-
 local macro "scope_key_return " h:ident : tactic => `(tactic| (
   subst_pairs
   cases Result.ok_injective $h:ident
