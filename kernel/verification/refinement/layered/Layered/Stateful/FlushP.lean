@@ -5583,7 +5583,7 @@ local macro "replay_scope_freeze_packed" transfer:term : tactic => `(tactic| (
   rw [ite_eq_left ready]
   replace run := (body_dite_pos ready).symm.trans run))
 
-private theorem scope_freeze_src {o : Option InputId} {q rest : Cursor pureSignature}
+theorem scope_freeze_src {o : Option InputId} {q rest : Cursor pureSignature}
     {s : scope_backend.Storage} {out : Bool × scope_backend.Storage}
     (packed : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed.base)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
