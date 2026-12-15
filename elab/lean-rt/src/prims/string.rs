@@ -497,12 +497,15 @@ crate::prim! {
 crate::prim! {
     /// `String.markLinear`.
     pub(crate) fn s_mark_linear(rt, s: Obj<Str>) -> Obj<Str> {
+        rt.observe_str(s.borrow().addr());
         Ok(s.mark_linear())
     }
 }
 crate::prim! {
     /// `String.propagateMark (src : @& String) (dst)`: `dst`, marked linear when `src` is.
     pub(crate) fn s_propagate_mark(rt, src: Ref<Str>, dst: Obj<Str>) -> Obj<Str> {
+        rt.observe_str(src.addr());
+        rt.observe_str(dst.borrow().addr());
         Ok(dst.propagate_mark(src))
     }
 }

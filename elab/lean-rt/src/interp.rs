@@ -988,9 +988,9 @@ pub struct Rt<H: Host> {
     /// cache: runs under the same key number every imported function alike.
     pub(crate) directory_key: Option<blake3::Hash>,
     /// Address of the current module's `fileName` string object (`0` outside a module).
-    file_name_ptr: usize,
+    pub(crate) file_name_ptr: usize,
     /// Whether Lean code inspected the content, length, hash, or equality of the current module's `fileName`.
-    file_name_observed: bool,
+    pub(crate) file_name_observed: bool,
 }
 
 thread_local! {
@@ -2608,7 +2608,7 @@ impl<H: Host> Rt<H> {
     unsafe fn eval_bi2(&mut self, bi: Bi, a: [u64; 2]) -> R<Option<u64>> {
         if self.file_name_ptr != 0 {
             match bi {
-                Bi::StrEq | Bi::JsonString => {
+                Bi::StrEq => {
                     self.observe_str(a[0] as usize);
                     self.observe_str(a[1] as usize);
                 }

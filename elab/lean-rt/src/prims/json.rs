@@ -70,6 +70,8 @@ fn body(source: &str, at: &mut usize, acc: &str) -> Result<String, Error> {
 /// supplies them: `Parsec`'s result, the input at the position reached and the string or the error.
 #[inline(never)]
 pub fn string_body(acc: Obj, input: Obj) -> Obj {
+    crate::interp::observe_str_capi(acc.borrow().addr());
+    crate::interp::observe_str_capi(input.borrow().field(0).addr());
     let mut at = input.borrow().field(1).unbox();
     let value = body(input.borrow().field(0).str(), &mut at, acc.borrow().str());
     drop(acc);
