@@ -5390,7 +5390,7 @@ mod tests {
             let mut ep = Endpoint::local();
             let mut out = BufWriter::new(server_rw);
             let mut inp = BufReader::new(server_r);
-            send(&mut out, &ep.response(Ok(ep.id.to_bytes().to_vec()), None, false)).unwrap();
+            send(&mut out, &ep.response(Ok(ep.id.bytes().to_vec()), None, false)).unwrap();
             let trust = std::sync::Mutex::new(TrustState::new());
             let _ = requests(&mut test_kernel(), &mut inp, &mut out, &mut ep, &mut None, &trust);
         });
@@ -5399,13 +5399,14 @@ mod tests {
         let mut st = Store::empty();
         let one = st.lv.succ(crate::level::LevelStore::ZERO);
         let type0 = st.sort(one);
-        let nat_n = st.names.of("Nat");
-        let zero_n = st.names.of("Nat.zero");
-        let succ_n = st.names.of("Nat.succ");
+        let nat_n = st.names.of("MyNat");
+        let zero_n = st.names.of("MyNat.zero");
+        let succ_n = st.names.of("MyNat.succ");
         let nat_e = st.cnst(nat_n, &[]);
         let zero_e = st.cnst(zero_n, &[]);
         let succ_e = st.cnst(succ_n, &[]);
-        let succ_ty = st.pi(st.names.of("n"), crate::expr::Binder::Default, nat_e, nat_e);
+        let n_name = st.names.of("n");
+        let succ_ty = st.pi(n_name, crate::expr::BI::Default, nat_e, nat_e);
         let c_nat = Const { name: nat_n, lparams: vec![], ty: type0, kind: Kind::Axiom, unsafe_: false };
         let c_zero = Const { name: zero_n, lparams: vec![], ty: nat_e, kind: Kind::Axiom, unsafe_: false };
         let c_succ = Const { name: succ_n, lparams: vec![], ty: succ_ty, kind: Kind::Axiom, unsafe_: false };
@@ -5418,7 +5419,7 @@ mod tests {
             name: deep_n,
             lparams: vec![],
             ty: nat_e,
-            kind: Kind::Def { value: deep_val, hints: Hints::Regular(0), all: vec![deep_n], partial: false },
+            kind: Kind::Def { value: deep_val, hints: Hints::Regular(0), all: Block::Alone, partial: false },
             unsafe_: false,
         };
         let bad_n = st.names.of("Bad.def");
@@ -5426,7 +5427,7 @@ mod tests {
             name: bad_n,
             lparams: vec![],
             ty: type0, // wrong type: `zero_e : Nat`, not `Type`
-            kind: Kind::Def { value: zero_e, hints: Hints::Regular(0), all: vec![bad_n], partial: false },
+            kind: Kind::Def { value: zero_e, hints: Hints::Regular(0), all: Block::Alone, partial: false },
             unsafe_: false,
         };
         let env = Env::new(vec![c_nat.clone(), c_zero.clone(), c_succ.clone(), c_deep.clone(), c_bad.clone()]);
@@ -5441,7 +5442,7 @@ mod tests {
         let tight_hb = Limits { heartbeats: 10, max_rec_depth: 512, cancelled: &|| false };
         let err = bk.check_stand_in(&st, &env, &[&c_nat, &c_zero, &c_succ, &c_deep], &tight_hb).unwrap_err();
         assert_eq!(err.kind, "timeout", "expected timeout kind, got {err:?}");
-        assert!(matches!(err.report.as_ref().map(|r| &r.exception), Some(super::report::Exception::DeterministicTimeout)));
+        assert!(matches!(err.report.as_ref().map(|r| &r.exception), Some(crate::kernel::report::Exception::DeterministicTimeout)));
         assert!(!bk.declared(&st, nat_n), "atomic CheckStrict must roll back prefix on failure");
         assert!(!bk.declared(&st, deep_n));
         bk.rollback_module().unwrap();
@@ -5451,7 +5452,7 @@ mod tests {
         let tight_depth = Limits { heartbeats: 0, max_rec_depth: 1, cancelled: &|| false };
         let err = bk.check_stand_in(&st, &env, &[&c_nat, &c_zero, &c_succ, &c_deep], &tight_depth).unwrap_err();
         assert_eq!(err.kind, "maxRecDepth", "expected maxRecDepth kind, got {err:?}");
-        assert!(matches!(err.report.as_ref().map(|r| &r.exception), Some(super::report::Exception::DeepRecursion)));
+        assert!(matches!(err.report.as_ref().map(|r| &r.exception), Some(crate::kernel::report::Exception::DeepRecursion)));
         assert!(!bk.declared(&st, nat_n));
         bk.rollback_module().unwrap();
 
