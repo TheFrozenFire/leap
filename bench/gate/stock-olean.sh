@@ -2963,3 +2963,158 @@ LEAN
 dashd_rc=$?
 row lean-dash-d $(( dashd_rc == 0 )) "$dashd_detail"
 rm -rf "$dashd_dir" "$dashd_home"
+
+# dep-warning-replay: warm packed dependency-set warning replay parity across `leap build`, `leap lean`,
+# `leap env lean`, and `lean` shim (transitive import scoping, `--wfail`, target-only `warningAsError`,
+# stock-converted and `--no-olean` source builds, root-edit warm replay, and dep-edit invalidation).
+dwr_dir="$w/dwr"
+dwr_home="$w/home-dwr"
+mkdir -p "$dwr_dir/ws/App" "$dwr_dir/ws/.lake/packages/extdep/ExtDep" "$dwr_home/.cache/leap/toolchains" "$dwr_dir/bin"
+ln -sfn "$set" "$dwr_home/.cache/leap/toolchains/$LEAN_ELAN"
+for shared_cache in native prepared image-hashes; do
+  [ -e "$HOME/.cache/leap/$shared_cache" ] && ln -sfn "$HOME/.cache/leap/$shared_cache" "$dwr_home/.cache/leap/$shared_cache"
+done
+ln -sfn "$BIN" "$dwr_dir/bin/leap"
+ln -sfn "$BIN" "$dwr_dir/bin/lake"
+ln -sfn "$BIN" "$dwr_dir/bin/lean"
+
+dwr_detail=$(
+  set -euo pipefail
+  LEAP="$dwr_dir/bin/leap"
+  LEAN="$dwr_dir/bin/lean"
+  ws="$dwr_dir/ws"
+  run_in() {
+    (cd "$ws" && HOME="$dwr_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" "$@") 2>&1
+  }
+  expect_ok_has() {
+    local needle=$1; shift
+    local txt
+    txt=$(run_in "$@") || { echo "unexpected fail ($*): ${txt: -300}"; exit 1; }
+    printf '%s\n' "$txt" | grep -qF -- "$needle" || { echo "missing '$needle' in ($*): ${txt: -300}"; exit 1; }
+  }
+  expect_ok_lacks() {
+    local needle=$1; shift
+    local txt
+    txt=$(run_in "$@") || { echo "unexpected fail ($*): ${txt: -300}"; exit 1; }
+    if printf '%s\n' "$txt" | grep -qF -- "$needle"; then
+      echo "unexpected '$needle' in ($*): ${txt: -300}"; exit 1
+    fi
+  }
+  expect_fail_has() {
+    local needle=$1; shift
+    local txt rc=0
+    txt=$(run_in "$@") || rc=$?
+    [ "$rc" -ne 0 ] || { echo "expected fail ($*) got 0: ${txt: -300}"; exit 1; }
+    printf '%s\n' "$txt" | grep -qF -- "$needle" || { echo "missing '$needle' in fail ($*): ${txt: -300}"; exit 1; }
+  }
+
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$ws/lean-toolchain"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$ws/.lake/packages/extdep/lean-toolchain"
+  cat > "$ws/.lake/packages/extdep/lakefile.toml" <<'TOML'
+name = "extdep"
+defaultTargets = ["ExtDep"]
+[[lean_lib]]
+name = "ExtDep"
+TOML
+  cat > "$ws/.lake/packages/extdep/ExtDep/WarnA.lean" <<'LEAN'
+def extWarnA (unusedA : Nat) : Nat := 0
+LEAN
+  cat > "$ws/.lake/packages/extdep/ExtDep/CleanB.lean" <<'LEAN'
+def extCleanB : Nat := 1
+LEAN
+  cat > "$ws/.lake/packages/extdep/ExtDep.lean" <<'LEAN'
+import ExtDep.WarnA
+import ExtDep.CleanB
+LEAN
+  cat > "$ws/lakefile.toml" <<'TOML'
+name = "app"
+defaultTargets = ["App"]
+[leanOptions]
+warningAsError = true
+[[require]]
+name = "extdep"
+path = ".lake/packages/extdep"
+[[lean_lib]]
+name = "App"
+TOML
+  cat > "$ws/App/DepWarn.lean" <<'LEAN'
+section
+set_option warningAsError false
+def rootDepWarn (unusedR : Nat) : Nat := 0
+end
+LEAN
+  cat > "$ws/App/UsesA.lean" <<'LEAN'
+import ExtDep.WarnA
+def usesA : Nat := extWarnA 0
+LEAN
+  cat > "$ws/App/UsesB.lean" <<'LEAN'
+import ExtDep.CleanB
+def usesB : Nat := extCleanB
+LEAN
+  cat > "$ws/App/UsesRootDep.lean" <<'LEAN'
+import App.DepWarn
+def usesRoot : Nat := rootDepWarn 0
+LEAN
+  cat > "$ws/App/TargetWarn.lean" <<'LEAN'
+import ExtDep.WarnA
+def targetWarn (unusedT : Nat) : Nat := extWarnA 0
+LEAN
+  cat > "$ws/App.lean" <<'LEAN'
+import App.UsesA
+import App.UsesB
+import App.UsesRootDep
+LEAN
+
+  # 1. Prebuild stock `.olean`s, run cold `leap build` (converts ExtDep + packs dependency set) and verify warm replay.
+  (cd "$ws" && PATH="$TC:$PATH" "$TC/lake" build App) >/dev/null 2>&1
+  expect_ok_has "unusedA" "$LEAP" build App
+  # Warm build (packed dependency set hit from dependency-set.json): ExtDep.WarnA still replayed without failing under root WAE!
+  expect_ok_has "unusedA" "$LEAP" build App.UsesA
+  expect_fail_has "unusedA" "$LEAP" build --wfail App.UsesA
+  # Unimported dependency kept in dependencies.txt must NOT replay or fail App.UsesB!
+  expect_ok_lacks "unusedA" "$LEAP" build App.UsesB
+  expect_ok_lacks "unusedA" "$LEAP" build --wfail App.UsesB
+
+  # 2. `leap lean` (LakeSetup) replays transitive imported warnings (packed dep & cached root dep) and honors `--wfail`,
+  #    without promoting upstream warnings under target-only `-DwarningAsError=true`.
+  expect_ok_has "unusedA" "$LEAP" lean App/UsesA.lean
+  expect_ok_has "unusedA" "$LEAP" lean -DwarningAsError=true App/UsesA.lean
+  expect_fail_has "unusedA" "$LEAP" lean --wfail App/UsesA.lean
+  expect_ok_lacks "unusedA" "$LEAP" lean App/UsesB.lean
+  expect_ok_has "unusedR" "$LEAP" lean App/UsesRootDep.lean
+  expect_ok_has "unusedA" "$LEAP" lean .lake/packages/extdep/ExtDep/WarnA.lean
+
+  # 3. `leap env lean` / `lean` shim (RawLean) match stock `lake env lean`: no upstream dep replay, target own diagnostics still shown.
+  expect_ok_lacks "unusedA" "$LEAP" env lean App/UsesA.lean
+  expect_ok_lacks "unusedA" "$LEAN" App/UsesA.lean
+  expect_ok_lacks "unusedR" "$LEAP" env lean App/UsesRootDep.lean
+  expect_ok_lacks "unusedR" "$LEAN" App/UsesRootDep.lean
+  # Target own warning in RawLean: shown both cold and warm-cached, promoted by explicit -DwarningAsError=true, no upstream unusedA.
+  txt=$(run_in "$LEAP" env lean App/TargetWarn.lean)
+  printf '%s\n' "$txt" | grep -qF "unusedT"
+  if printf '%s\n' "$txt" | grep -qF "unusedA"; then echo "RawLean leaked upstream unusedA"; exit 1; fi
+  txt2=$(run_in "$LEAN" App/TargetWarn.lean)
+  printf '%s\n' "$txt2" | grep -qF "unusedT"
+  if printf '%s\n' "$txt2" | grep -qF "unusedA"; then echo "RawLean warm leaked upstream unusedA"; exit 1; fi
+  expect_fail_has "unusedT" "$LEAP" env lean -DwarningAsError=true App/TargetWarn.lean
+
+  # 4. Warm root-file edit rebuild over packed dependency set still replays ExtDep.WarnA.
+  printf '\ndef usesA2 : Nat := 2\n' >> "$ws/App/UsesA.lean"
+  expect_ok_has "unusedA" "$LEAP" build App.UsesA
+
+  # 5. `--no-olean` (pure Leap source build) packs & replays ExtDep.WarnA on warm builds too.
+  expect_ok_has "unusedA" "$LEAP" build --no-olean App.UsesA
+  expect_ok_has "unusedA" "$LEAP" build --no-olean App.UsesA
+
+  # 6. Fixing the warning in ExtDep/WarnA.lean invalidates Memo and clears warm replay (and `--wfail` passes).
+  cat > "$ws/.lake/packages/extdep/ExtDep/WarnA.lean" <<'LEAN'
+def extWarnA (_unusedA : Nat) : Nat := 0
+LEAN
+  expect_ok_lacks "unusedA" "$LEAP" build --no-olean --wfail App.UsesA
+  expect_ok_lacks "unusedA" "$LEAP" build --no-olean --wfail App.UsesA
+
+  echo "ok (cold/warm packed dep replay, transitive scoping, --wfail, target-only WAE, raw env lean isolation, root edit, --no-olean, dep edit invalidation)"
+) 2>&1
+dwr_rc=$?
+row dep-warning-replay $(( dwr_rc == 0 )) "$dwr_detail"
+rm -rf "$dwr_dir" "$dwr_home"
