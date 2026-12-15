@@ -3549,6 +3549,48 @@ private theorem Worker.Engine.apply (own : Option InputId) (t : term.Terms) (ev 
       fun ctx ht hk h => (nbe.diagnostic.Engine.diagnostic'.names_kept ctx _ _ _ diag ht hk h trivial).2,
       (nbe.diagnostic.Engine.diagnostic'.key_kept _ _ _ _ diag rfl).2⟩
 
+local macro "worker_family_stop " post:ident : tactic =>
+  `(tactic| (exact ⟨fun t ht h => ⟨trivial, (($post).2.1 t ht h).2, trivial, trivial⟩,
+        fun ctx ht hk h => ⟨trivial, (($post).2.2.1 ctx ht hk h).2, trivial, trivial⟩,
+        fun k h => ⟨trivial, (($post).2.2.2 k h).2, trivial, trivial⟩⟩))
+
+local macro "worker_family_tail " ih:ident legal:ident step:ident post:ident yes:ident run:ident : tactic =>
+  `(tactic| (
+    obtain ⟨_, cut⟩ := ($step).1
+    have tail := ($ih _ _ _ _ _ (MBody.evalWith_call_ok ((evalWith_dite_pos $yes).symm.trans $run))).2
+      (allReplies_suffix (cut ▸ $legal)) ⟨trivial, ($post).1.2, trivial, trivial⟩
+    exact ⟨fun t ht h => tail.2.1 t ht (($post).2.1 t ht h).2,
+      fun ctx ht hk h => tail.2.2.1 ctx ht hk (($post).2.2.1 ctx ht hk h).2,
+      fun k h => tail.2.2.2 k (($post).2.2.2 k h).2⟩))
+
+local macro "worker_family_loop " ih:ident legal:ident ready:ident run:ident : tactic =>
+  `(tactic| (
+    obtain ⟨⟨item, _⟩, _, run⟩ := bind_lift_ok $run
+    cases item
+    case none =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+      exact ⟨fun _ _ h => h, fun _ _ _ h => h, fun _ h => h⟩
+    iterate 4 obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+    have step := $ih _ _ _ _ _ call
+    have post := step.2 $legal ⟨($ready).2.1, trivial, trivial⟩
+    cases r
+    case Err =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+      worker_family_stop post
+    rename_i equal
+    by_cases yes : equal = true
+    case neg =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg yes).symm.trans run)).1
+      worker_family_stop post
+    worker_family_tail $ih $legal step post yes run))
+
+worker_member Engine.constructor_of_family_loop (iter, en, left, right) ih legal ready run =>
+  worker_family_loop ih legal ready run
+
+worker_member Engine.same_family_instance_loop (iter, en, left, right) ih legal ready run =>
+  worker_family_loop ih legal ready run
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -3642,6 +3684,12 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.apply.index
   · subst i
     exact Worker.Engine.apply own t e c hst x
+  by_cases member : i = Engine.constructor_of_family_loop.index
+  · subst i
+    exact Worker.Engine.constructor_of_family_loop own t e c hst x
+  by_cases member : i = Engine.same_family_instance_loop.index
+  · subst i
+    exact Worker.Engine.same_family_instance_loop own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
