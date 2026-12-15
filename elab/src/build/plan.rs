@@ -168,15 +168,31 @@ pub struct Module {
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "serverOptions")]
     pub server_options: Option<Box<RawValue>>,
     /// Set on the target module of `leap lean` when `weakLeanArgs` `-D`s were stripped to match stock `lake lean`
-    /// (`prepareLeanCommand` passes `mod.leanArgs` only): prevents reusing a `weakLeanArgs`-built stock `.olean`
-    /// or polluting `dependency_set`.
+    /// (`prepareLeanCommand` passes `mod.leanArgs` only), or on `rawLean` invocations: prevents reusing a
+    /// `weakLeanArgs`-built / default stock `.olean` or polluting `dependency_set`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not", rename = "skipStockOlean")]
     pub skip_stock_olean: bool,
-    /// Raw CLI `-D name=value` overrides passed to `leap lean` for this module, in command-line order.
-    /// Kept empty on normal plans; when non-empty, every entry is validated against Lean's option registry
-    /// and hashed into [`Plan::settings`] so default and overridden cache keys stay disjoint.
+    /// Raw CLI `-D name=value` overrides passed to `leap lean` / `lake env lean` / `lean` for this module,
+    /// in command-line order. Kept empty on normal plans; when non-empty, every entry is validated against
+    /// Lean's option registry and hashed into [`Plan::settings`] so default and overridden cache keys stay disjoint.
     #[serde(default, rename = "cliDefines", skip_serializing_if = "Vec::is_empty")]
     pub cli_defines: Vec<(String, String)>,
+    /// Whether this module is elaborated under raw `lean` / `lake env lean` semantics without Lake's
+    /// `--setup` options, package, or precompile flag.
+    #[serde(default, rename = "rawLean", skip_serializing_if = "is_false")]
+    pub raw_lean: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+impl Module {
+    /// Whether this module has an ad-hoc CLI invocation override (`rawLean`, `-D`, or stripped `weakLeanArgs`)
+    /// that must stay isolated from default workspace builds, stock `.olean` reuse, and shared dependency sets.
+    pub fn is_ad_hoc_override(&self) -> bool {
+        self.raw_lean || !self.cli_defines.is_empty() || self.skip_stock_olean
+    }
 }
 
 /// Lean's `Import`.
@@ -432,16 +448,15 @@ impl Plan {
     }
 
     /// The modules of the workspace's other packages, in the plan's order, excluding any module with
-    /// CLI `-D` overrides (and anything transitively importing one) so overridden targets under
-    /// `.lake/packages` never enter or pollute the shared dependency set.
+    /// ad-hoc CLI overrides (`rawLean` or `-D`) and anything transitively importing one, so overridden
+    /// targets under `.lake/packages` never enter or pollute the shared dependency set.
     pub fn dependencies(&self) -> Vec<&Module> {
-        let is_isolated = |m: &Module| !m.cli_defines.is_empty() || m.skip_stock_olean;
-        if !self.modules.iter().any(is_isolated) {
+        if !self.modules.iter().any(|m| m.is_ad_hoc_override()) {
             return self.modules.iter().filter(|m| m.package != self.root).collect();
         }
         let mut tainted: rustc_hash::FxHashSet<&str> = rustc_hash::FxHashSet::default();
         for m in &self.modules {
-            if is_isolated(m) || m.imports.iter().any(|i| tainted.contains(i.module.as_str())) {
+            if m.is_ad_hoc_override() || m.imports.iter().any(|i| tainted.contains(i.module.as_str())) {
                 tainted.insert(m.name.as_str());
             }
         }
@@ -458,19 +473,39 @@ impl Plan {
     pub fn settings(&self) -> std::collections::HashMap<String, Box<RawValue>> {
         let sync = synchronous_pass();
         self.modules.iter().map(|m| {
-            let defines = if m.weak_lean_args.is_empty() && m.lean_args.is_empty() {
-                Ok(m.cli_defines.clone())
+            let row = if m.raw_lean {
+                let val = if m.cli_defines.is_empty() {
+                    serde_json::json!({
+                        "settings": [],
+                        "package": serde_json::Value::Null,
+                        "precompile": false,
+                        "rawLean": true,
+                    })
+                } else {
+                    serde_json::json!({
+                        "settings": [],
+                        "package": serde_json::Value::Null,
+                        "precompile": false,
+                        "rawLean": true,
+                        "cliDefines": &m.cli_defines,
+                    })
+                };
+                RawValue::from_string(val.to_string()).expect("a module's settings")
             } else {
-                let mut combined = Vec::with_capacity(m.weak_lean_args.len() + m.lean_args.len());
-                combined.extend_from_slice(&m.weak_lean_args);
-                combined.extend_from_slice(&m.lean_args);
-                extract_lean_arg_defines(&combined, true).map(|mut defs| {
-                    defs.extend(m.cli_defines.iter().cloned());
-                    defs
-                })
+                let defines = if m.weak_lean_args.is_empty() && m.lean_args.is_empty() {
+                    Ok(m.cli_defines.clone())
+                } else {
+                    let mut combined = Vec::with_capacity(m.weak_lean_args.len() + m.lean_args.len());
+                    combined.extend_from_slice(&m.weak_lean_args);
+                    combined.extend_from_slice(&m.lean_args);
+                    extract_lean_arg_defines(&combined, true).map(|mut defs| {
+                        defs.extend(m.cli_defines.iter().cloned());
+                        defs
+                    })
+                };
+                settings_row_json(&m.settings, m.package.as_deref(), m.precompile, defines)
             };
-            let row = settings_row_json(&m.settings, m.package.as_deref(), m.precompile, defines);
-            (m.name.clone(), if sync && m.package == self.root { synchronous(Some(&row)) } else { row })
+            (m.name.clone(), if sync && !m.raw_lean && m.package == self.root { synchronous(Some(&row)) } else { row })
         }).collect()
     }
 
@@ -672,6 +707,22 @@ pub fn apply_cli_defines(module: &mut Module, defines: &[(String, String)]) {
     if defines.is_empty() {
         return;
     }
+    module.cli_defines = defines.to_vec();
+}
+
+/// Configure a single requested module for raw `lean` / `lake env lean` semantics: clear Lake's `--setup`
+/// options, precompile flag, and Lake-level warnings while preserving `module.package` for plan/layout
+/// classification (`Plan::settings` emits `"package": null` and `"rawLean": true`), and apply only explicit
+/// CLI `-D` overrides.
+pub fn apply_raw_lean(module: &mut Module, defines: &[(String, String)]) {
+    module.raw_lean = true;
+    module.settings = RawValue::from_string("[]".to_owned()).expect("empty settings");
+    module.precompile = false;
+    module.warnings.clear();
+    module.lean_args.clear();
+    module.weak_lean_args.clear();
+    module.server_options = None;
+    module.skip_stock_olean = true;
     module.cli_defines = defines.to_vec();
 }
 
@@ -1409,6 +1460,7 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
             server_options,
             skip_stock_olean: false,
             cli_defines: Vec::new(),
+            raw_lean: false,
         });
         Ok(())
     }
@@ -1752,6 +1804,7 @@ mod tests {
             server_options: None,
             skip_stock_olean: false,
             cli_defines: Vec::new(),
+            raw_lean: false,
         };
 
         // 1. olean_only with no natives.json must not panic, returns empty files, marks unverified,
@@ -1891,6 +1944,7 @@ mod tests {
             server_options: None,
             skip_stock_olean: false,
             cli_defines: Vec::new(),
+            raw_lean: false,
         };
         let mk_row = |lib: &str, hash: &str| NativeFile {
             package: "r".into(),
@@ -2068,6 +2122,7 @@ mod tests {
                     server_options: None,
                     skip_stock_olean: false,
                     cli_defines: Vec::new(),
+                    raw_lean: false,
                 },
                 Module {
                     name: "Root".into(),
@@ -2084,6 +2139,7 @@ mod tests {
                     server_options: Some(server_opts.clone()),
                     skip_stock_olean: false,
                     cli_defines: Vec::new(),
+                    raw_lean: false,
                 },
                 Module {
                     name: "Plain".into(),
@@ -2100,6 +2156,7 @@ mod tests {
                     server_options: None,
                     skip_stock_olean: false,
                     cli_defines: Vec::new(),
+                    raw_lean: false,
                 },
             ],
             env: Vec::new(),

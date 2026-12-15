@@ -560,21 +560,23 @@ mod tests {
         let path = dir.join("warm.bin");
         let bytes = vec![42u8; page * 32];
         std::fs::write(&path, &bytes).unwrap();
-        // Mapping a freshly written (page-cache-hot) file must have 0 present PTEs until touched.
+        // Keep the untouched page and the touched page in separate mappings of the same warm file with a
+        // gap in file offsets so Linux fault-around / large folios on one mapping cannot populate the other.
         let file = std::fs::File::open(&path).unwrap();
-        let (map, 0) = crate::artifact::map_immutable_range(&file, 0, bytes.len()).unwrap() else { panic!("aligned") };
+        let (untouched, 0) = crate::artifact::map_immutable_range(&file, 0, page).unwrap() else { panic!("aligned") };
+        let (touched, 0) = crate::artifact::map_immutable_range(&file, page * 20, page).unwrap() else { panic!("aligned") };
         let mut before = std::collections::BTreeMap::new();
         present_mappings(std::process::id(), page as u64, &mut before);
-        assert!(before.get(&path).is_none_or(Vec::is_empty), "untouched warm mapping should have no present PTEs");
-        // Touch page 20 and verify it is recorded while page 0 remains absent.
-        let val = std::hint::black_box(map[page * 20]);
+        assert!(before.get(&path).is_none_or(Vec::is_empty), "untouched warm mappings should have no present PTEs");
+        // Touch page 20 and verify it is recorded while page 0 in the separate untouched mapping remains absent.
+        let val = std::hint::black_box(touched[0]);
         assert_eq!(val, 42);
         let mut after = std::collections::BTreeMap::new();
         present_mappings(std::process::id(), page as u64, &mut after);
         let ranges = merge(after.get_mut(&path).expect("touched mapping present"), bytes.len() as u64);
         assert!(ranges.iter().any(|&(off, len)| off <= (page * 20) as u64 && off + len >= (page * 21) as u64));
         assert!(ranges.iter().all(|&(off, _)| off > 0), "untouched page 0 should not be recorded");
-        drop(map);
+        drop((untouched, touched));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

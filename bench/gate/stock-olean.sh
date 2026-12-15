@@ -2783,8 +2783,352 @@ LEAN
   expect_fail_has "$dashd_dir/ws-strong" "must be a natural number" "$LEAP" lean -Dweak.maxHeartbeats=bad WsStrong.lean
   expect_fail_has "$dashd_dir/ws-strong" "must be a natural number" "$LEAP" lean -DmaxHeartbeats=bad WsStrong.lean
 
-  echo "ok (standalone, Init-only, shims, two-phase weak/strong setup merge, dep package target, unchanged default set)"
+  # Reclaim intermediate dependency-set snapshots before section 4 so peak temp disk stays small.
+  rm -rf "$dashd_home/.cache/leap/sets" "$dashd_home/.cache/leap/snapshots" "$dashd_home/.cache/leap/startup"
+
+  # 4. Raw-lean shim mode (`leap env lean`, `lake env lean`, `lean` shim) vs Lake setup (`leap lean`):
+  #    - `ws-weak`: `leap env lean -Dweak.maxHeartbeats=bad` fails (no Lake setup override), matching stock `lake env lean`.
+  expect_fail_has "$dashd_dir/ws-weak" "must be a natural number" "$LEAP" env lean -Dweak.maxHeartbeats=bad WsWeak.lean
+  expect_fail_has "$dashd_dir/ws-weak" "must be a natural number" "$LEAN" -Dweak.maxHeartbeats=bad WsWeak.lean
+  expect_fail_has "$dashd_dir/ws-weak" "argument must contain '='" "$LEAP" env lean -Dfoo WsWeak.lean
+  expect_fail_has "$dashd_dir/ws-weak" "must be a natural number" "$LEAP" env lean -DmaxHeartbeats=abc WsWeak.lean
+  expect_fail_has "$dashd_dir/ws-weak" "unknown configuration option 'noSuchOpt'" "$LEAP" env lean -DnoSuchOpt=1 WsWeak.lean
+
+  #    - Looser workspace (`maxHeartbeats = 200000, warningAsError = false`):
+  #      explicit `20k` + `warningAsError=true` WIN under `leap env lean` / `lake env lean` / `lean` shim,
+  #      while `leap lean` matches stock `lake lean` (`--setup` overrides matching keys).
+  mkdir -p "$dashd_dir/ws-loose"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dashd_dir/ws-loose/lean-toolchain"
+  cat > "$dashd_dir/ws-loose/lakefile.toml" <<'TOML'
+name = "wsloose"
+defaultTargets = ["WsLoose"]
+[leanOptions]
+maxHeartbeats = 200000
+warningAsError = false
+[[lean_lib]]
+name = "WsLoose"
+TOML
+  cat > "$dashd_dir/ws-loose/WsLoose.lean" <<'LEAN'
+import Lean
+open Lean
+run_meta do
+  logInfo m!"LOOSE:{Lean.maxHeartbeats.get (← getOptions)}/we={Lean.warningAsError.get (← getOptions)}"
+def looseWarn (x : Nat) : Nat := 0
+LEAN
+  (cd "$dashd_dir/ws-loose" && "$TC/lake" build) >/dev/null 2>&1
+  run_in "$dashd_dir/ws-loose" "$LEAP" build >/dev/null
+  expect_ok_has "$dashd_dir/ws-loose" "LOOSE:200000/we=false" "$LEAP" lean -DmaxHeartbeats=20000 -DwarningAsError=true WsLoose.lean
+  expect_ok_has "$dashd_dir/ws-loose" "LOOSE:20000/we=false" "$LEAP" env lean -DmaxHeartbeats=20000 WsLoose.lean
+  expect_fail_has "$dashd_dir/ws-loose" "linter.unusedVariables" "$LEAP" env lean -DmaxHeartbeats=20000 -DwarningAsError=true WsLoose.lean
+  expect_fail_has "$dashd_dir/ws-loose" "linter.unusedVariables" "$LAKE" env lean -DmaxHeartbeats=20000 -DwarningAsError=true WsLoose.lean
+  expect_fail_has "$dashd_dir/ws-loose" "linter.unusedVariables" "$LEAN" -DmaxHeartbeats=20000 -DwarningAsError=true WsLoose.lean
+  expect_ok_has "$dashd_dir/ws-loose" "LOOSE:200000/we=false" "$LEAP" lean WsLoose.lean
+
+  #    - Strict workspace (`maxHeartbeats = 20000, warningAsError = true, autoImplicit = false`) + dep package (`maxHeartbeats = 50000`):
+  #      absent flags use raw Lean defaults; explicit flags work in both directions; prebuilt stock `.olean` and
+  #      warm default cache never bypass raw mode; dep settings and default `.lake/leap/set` stay preserved.
+  mkdir -p "$dashd_dir/ws-strict/App" "$dashd_dir/ws-strict/.lake/packages/sdep/SDep"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dashd_dir/ws-strict/lean-toolchain"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dashd_dir/ws-strict/.lake/packages/sdep/lean-toolchain"
+  cat > "$dashd_dir/ws-strict/.lake/packages/sdep/lakefile.toml" <<'TOML'
+name = "sdep"
+defaultTargets = ["SDep"]
+[leanOptions]
+maxHeartbeats = 50000
+[[lean_lib]]
+name = "SDep"
+TOML
+  cat > "$dashd_dir/ws-strict/.lake/packages/sdep/SDep/Base.lean" <<'LEAN'
+import Lean
+open Lean
+run_meta do logInfo m!"SBASE:{Lean.maxHeartbeats.get (← getOptions)}"
+LEAN
+  cat > "$dashd_dir/ws-strict/.lake/packages/sdep/SDep/Mid.lean" <<'LEAN'
+import Lean
+import SDep.Base
+open Lean
+run_meta do logInfo m!"SMID:{Lean.maxHeartbeats.get (← getOptions)}/we={Lean.warningAsError.get (← getOptions)}"
+LEAN
+  cat > "$dashd_dir/ws-strict/.lake/packages/sdep/SDep.lean" <<'LEAN'
+import SDep.Mid
+LEAN
+  cat > "$dashd_dir/ws-strict/lakefile.toml" <<'TOML'
+name = "strictapp"
+defaultTargets = ["App"]
+moreLeanArgs = ["-Dpp.all=true"]
+weakLeanArgs = ["-Dpp.explicit=true"]
+[leanOptions]
+maxHeartbeats = 20000
+warningAsError = true
+autoImplicit = false
+[[require]]
+name = "sdep"
+path = ".lake/packages/sdep"
+[[lean_lib]]
+name = "App"
+TOML
+  cat > "$dashd_dir/ws-strict/App/Clean.lean" <<'LEAN'
+import Lean
+import SDep.Mid
+open Lean
+run_meta do
+  logInfo m!"CLEAN:{Lean.maxHeartbeats.get (← getOptions)}/we={Lean.warningAsError.get (← getOptions)}/ai={Lean.Elab.autoImplicit.get (← getOptions)}/pp={Lean.pp.all.get (← getOptions)}/exp={Lean.pp.explicit.get (← getOptions)}"
+LEAN
+  cat > "$dashd_dir/ws-strict/App/Strict.lean" <<'LEAN'
+import Lean
+import SDep.Mid
+open Lean
+run_meta do
+  logInfo m!"STRICT:{Lean.maxHeartbeats.get (← getOptions)}/we={Lean.warningAsError.get (← getOptions)}/ai={Lean.Elab.autoImplicit.get (← getOptions)}"
+def strictWarn (x : Nat) : Nat := 0
+LEAN
+  cat > "$dashd_dir/ws-strict/App/AutoImp.lean" <<'LEAN'
+import SDep.Mid
+def autoId (x : α) : α := x
+#eval IO.println "AUTOIMP_OK"
+LEAN
+  cat > "$dashd_dir/ws-strict/App.lean" <<'LEAN'
+import App.Clean
+LEAN
+  cat > "$dashd_dir/ws-strict/ScratchImp.lean" <<'LEAN'
+import Lean
+import SDep.Mid
+open Lean
+run_meta do
+  logInfo m!"SCRIMP:{Lean.maxHeartbeats.get (← getOptions)}/we={Lean.warningAsError.get (← getOptions)}/ai={Lean.Elab.autoImplicit.get (← getOptions)}/pp={Lean.pp.all.get (← getOptions)}"
+def scrImpWarn (x : Nat) : Nat := 0
+LEAN
+  cat > "$dashd_dir/ws-strict/ScratchOnly.lean" <<'LEAN'
+import Lean
+open Lean
+run_meta do
+  logInfo m!"SCRONLY:{Lean.maxHeartbeats.get (← getOptions)}/we={Lean.warningAsError.get (← getOptions)}/ai={Lean.Elab.autoImplicit.get (← getOptions)}/pp={Lean.pp.all.get (← getOptions)}"
+def scrOnlyWarn (x : Nat) : Nat := 0
+LEAN
+  # Cold RawLean on declared dependency target: SDep.Base preserves Lake 50000, SDep.Mid runs raw 200000, no `.lake/leap/set` created
+  txt=$(run_in "$dashd_dir/ws-strict" "$LEAP" env lean .lake/packages/sdep/SDep/Mid.lean)
+  printf '%s\n' "$txt" | grep -qF "SBASE:50000"
+  printf '%s\n' "$txt" | grep -qF "SMID:200000/we=false"
+  [ ! -d "$dashd_dir/ws-strict/.lake/leap/set" ]
+
+  # Prebuild stock `.olean`s and warm default `leap build`
+  (cd "$dashd_dir/ws-strict" && "$TC/lake" build App) >/dev/null 2>&1
+  run_in "$dashd_dir/ws-strict" "$LEAP" build App >/dev/null
+  strict_set_before=$(cd "$dashd_dir/ws-strict/.lake/leap" && sha256sum dependency-set.json set/modules.txt set/artifacts/* | sha256sum)
+
+  # LakeSetup vs RawLean on prebuilt/warm Clean target (Path A cached plan + Path B -R reconfigure + shim warm)
+  # Also verifies LakeSetup keeps `moreLeanArgs` (`pp=true`) without `weakLeanArgs` (`exp=false`), while RawLean ignores both (`pp=false/exp=false`).
+  expect_ok_has "$dashd_dir/ws-strict" "CLEAN:20000/we=true/ai=false/pp=true/exp=false" "$LEAP" lean App/Clean.lean
+  expect_ok_has "$dashd_dir/ws-strict" "CLEAN:200000/we=false/ai=true/pp=false/exp=false" "$LEAP" env lean App/Clean.lean
+  expect_ok_has "$dashd_dir/ws-strict" "CLEAN:200000/we=false/ai=true/pp=false/exp=false" "$LEAP" -R env lean App/Clean.lean
+  expect_ok_has "$dashd_dir/ws-strict" "CLEAN:200000/we=false/ai=true/pp=false/exp=false" "$LAKE" env lean App/Clean.lean
+  expect_ok_has "$dashd_dir/ws-strict" "CLEAN:200000/we=false/ai=true/pp=false/exp=false" "$LEAN" App/Clean.lean
+  expect_fail_has "$dashd_dir/ws-strict" "heartbeats" "$LEAP" env lean -DmaxHeartbeats=1 App/Clean.lean
+  expect_ok_has "$dashd_dir/ws-strict" "CLEAN:20000/we=true/ai=false/pp=true/exp=false" "$LEAP" lean App/Clean.lean
+
+  # Strict warning + autoImplicit targets: LakeSetup fails, RawLean succeeds without flags and obeys explicit flags
+  expect_fail_has "$dashd_dir/ws-strict" "linter.unusedVariables" "$LEAP" lean App/Strict.lean
+  expect_ok_has "$dashd_dir/ws-strict" "STRICT:200000/we=false/ai=true" "$LEAP" env lean App/Strict.lean
+  expect_ok_has "$dashd_dir/ws-strict" "STRICT:200000/we=false/ai=true" "$LEAN" App/Strict.lean
+  expect_ok_has "$dashd_dir/ws-strict" "STRICT:20000/we=false/ai=true" "$LEAP" env lean -DmaxHeartbeats=20000 -DwarningAsError=false App/Strict.lean
+  expect_fail_has "$dashd_dir/ws-strict" "linter.unusedVariables" "$LEAP" env lean -DmaxHeartbeats=20000 -DwarningAsError=true App/Strict.lean
+  expect_fail_has "$dashd_dir/ws-strict" "heartbeats" "$LEAP" env lean -DmaxHeartbeats=1 -DwarningAsError=false App/Strict.lean
+  expect_fail_has "$dashd_dir/ws-strict" "Unknown identifier" "$LEAP" lean App/AutoImp.lean
+  expect_ok_has "$dashd_dir/ws-strict" "AUTOIMP_OK" "$LEAP" env lean App/AutoImp.lean
+  expect_ok_has "$dashd_dir/ws-strict" "AUTOIMP_OK" "$LEAN" App/AutoImp.lean
+
+  # Declared dependency target in RawLean: target runs raw, its dep SDep.Base preserves 50000, default set unchanged
+  expect_ok_has "$dashd_dir/ws-strict" "SMID:200000/we=false" "$LEAP" env lean .lake/packages/sdep/SDep/Mid.lean
+  expect_ok_has "$dashd_dir/ws-strict" "SMID:20000/we=false" "$LEAP" env lean -DmaxHeartbeats=20000 .lake/packages/sdep/SDep/Mid.lean
+  expect_ok_has "$dashd_dir/ws-strict" "SMID:50000/we=false" "$LEAP" lean -Dpp.all=true .lake/packages/sdep/SDep/Mid.lean
+  run_in "$dashd_dir/ws-strict" "$LEAP" lean .lake/packages/sdep/SDep/Mid.lean >/dev/null
+
+  # Workspace scratch files (with and without workspace imports): LakeSetup inherits rootLeanOptions+rootLeanArgs (fails on warning),
+  # while RawLean ignores rootLeanOptions+rootLeanArgs (`200000/we=false/ai=true/pp=false`) and honors explicit `-D`.
+  expect_fail_has "$dashd_dir/ws-strict" "linter.unusedVariables" "$LEAP" lean ScratchImp.lean
+  expect_fail_has "$dashd_dir/ws-strict" "linter.unusedVariables" "$LEAP" lean ScratchOnly.lean
+  expect_ok_has "$dashd_dir/ws-strict" "SCRIMP:200000/we=false/ai=true/pp=false" "$LEAP" env lean ScratchImp.lean
+  expect_ok_has "$dashd_dir/ws-strict" "SCRIMP:200000/we=false/ai=true/pp=false" "$LEAN" ScratchImp.lean
+  expect_fail_has "$dashd_dir/ws-strict" "linter.unusedVariables" "$LEAP" env lean -DwarningAsError=true ScratchImp.lean
+  expect_ok_has "$dashd_dir/ws-strict" "SCRONLY:200000/we=false/ai=true/pp=false" "$LEAP" env lean ScratchOnly.lean
+  expect_ok_has "$dashd_dir/ws-strict" "SCRONLY:200000/we=false/ai=true/pp=false" "$LEAN" ScratchOnly.lean
+  expect_fail_has "$dashd_dir/ws-strict" "linter.unusedVariables" "$LEAP" env lean -DwarningAsError=true ScratchOnly.lean
+
+  # Strict workspace default set and dependency-set.json stayed byte-for-byte unchanged
+  strict_set_after=$(cd "$dashd_dir/ws-strict/.lake/leap" && sha256sum dependency-set.json set/modules.txt set/artifacts/* | sha256sum)
+  [ "$strict_set_before" = "$strict_set_after" ] || { echo "strict workspace set or dependency-set.json changed"; exit 1; }
+
+  echo "ok (standalone, Init-only, shims, raw-lean vs setup, loose/strict workspaces, dep target, scratch, unchanged default sets)"
 ) 2>&1
 dashd_rc=$?
 row lean-dash-d $(( dashd_rc == 0 )) "$dashd_detail"
 rm -rf "$dashd_dir" "$dashd_home"
+
+# lake-config-coexistence: stock Lake and Leap must keep disjoint config caches (`.lake/config` vs `.lake/leap/config`)
+# across cold/warm `stock -> leap lean/build/test/lake-options -> stock`, root `lakefile.toml` + dep `lakefile.lean`
+# (`.lake/config/1/lakefile.olean`), native C `moreLinkObjs` + `lakefile.lean`, reverse `cold leap -> stock -> warm leap`,
+# and concurrent stock + Leap / Leap + Leap invocations.
+lcfg_dir="$w/lake-config-coexistence"
+lcfg_home="$w/home-lake-config-coexistence"
+mkdir -p "$lcfg_dir/bin" "$lcfg_home/.cache/leap/toolchains"
+ln -sfn "$set" "$lcfg_home/.cache/leap/toolchains/$LEAN_ELAN"
+for shared_cache in native prepared image-hashes; do
+  [ -e "$HOME/.cache/leap/$shared_cache" ] && ln -sfn "$HOME/.cache/leap/$shared_cache" "$lcfg_home/.cache/leap/$shared_cache"
+done
+ln -sfn "$BIN" "$lcfg_dir/bin/leap"
+ln -sfn "$BIN" "$lcfg_dir/bin/lean"
+ln -sfn "$BIN" "$lcfg_dir/bin/leap-elab"
+lcfg_detail=$(
+  set -euo pipefail
+  LEAP="$lcfg_dir/bin/leap"
+  LEAN="$lcfg_dir/bin/lean"
+  LEAP_ELAB="$lcfg_dir/bin/leap-elab"
+  snap_dir() {
+    local d=$1
+    if [ ! -d "$d" ]; then echo "ABSENT"; return; fi
+    (cd "$d" && find . -type f | LC_ALL=C sort | xargs -r sha256sum)
+  }
+  check_leap_traces() {
+    local d=$1 count=0
+    for t in "$d"/*/lakefile.olean.trace; do
+      [ -f "$t" ] || continue
+      count=$((count + 1))
+      grep -q '"leanHash": "leap-' "$t" || { echo "non-leap leanHash in $t"; exit 1; }
+    done
+    [ "$count" -gt 0 ] || { echo "no leap config traces under $d"; exit 1; }
+  }
+  run_lcfg() {
+    local dir=$1; shift
+    (cd "$dir" && HOME="$lcfg_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" "$@")
+  }
+
+  # 1. Root lakefile.toml + dep lakefile.lean (`.lake/config/1/lakefile.olean`): stock -> leap lean (cold & warm) -> stock
+  mkdir -p "$lcfg_dir/ws-dep/dep"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$lcfg_dir/ws-dep/dep/lean-toolchain"
+  cat > "$lcfg_dir/ws-dep/dep/lakefile.lean" <<'LEAN'
+import Lake
+open Lake DSL
+package depcfg
+@[default_target]
+lean_lib DepCfg
+LEAN
+  printf 'def depCfgVal : Nat := 7\n' > "$lcfg_dir/ws-dep/dep/DepCfg.lean"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$lcfg_dir/ws-dep/lean-toolchain"
+  cat > "$lcfg_dir/ws-dep/lakefile.toml" <<'TOML'
+name = "rootcfg"
+defaultTargets = ["RootCfg"]
+[[require]]
+name = "depcfg"
+path = "dep"
+[[lean_lib]]
+name = "RootCfg"
+TOML
+  printf 'import DepCfg\ndef rootCfgVal : Nat := depCfgVal + 1\n' > "$lcfg_dir/ws-dep/RootCfg.lean"
+
+  (cd "$lcfg_dir/ws-dep" && "$TC/lake" build) >/dev/null 2>&1
+  snap1=$(snap_dir "$lcfg_dir/ws-dep/.lake/config")
+  printf '%s\n' "$snap1" | grep -q "1/lakefile.olean"
+  run_lcfg "$lcfg_dir/ws-dep" "$LEAP" lean RootCfg.lean >/dev/null
+  [ "$(snap_dir "$lcfg_dir/ws-dep/.lake/config")" = "$snap1" ] || { echo "cold leap lean clobbered .lake/config/1"; exit 1; }
+  check_leap_traces "$lcfg_dir/ws-dep/.lake/leap/config"
+  warm1=$(run_lcfg "$lcfg_dir/ws-dep" "$LEAP" lean RootCfg.lean 2>&1)
+  printf '%s\n' "$warm1" | grep -q "Using cached workspace plan"
+  [ "$(snap_dir "$lcfg_dir/ws-dep/.lake/config")" = "$snap1" ] || { echo "warm leap lean clobbered .lake/config/1"; exit 1; }
+  run_lcfg "$lcfg_dir/ws-dep" "$LEAP" build >/dev/null
+  run_lcfg "$lcfg_dir/ws-dep" "$LEAP_ELAB" lake-options "$lcfg_dir/ws-dep" RootCfg >/dev/null
+  [ "$(snap_dir "$lcfg_dir/ws-dep/.lake/config")" = "$snap1" ] || { echo "leap build/lake-options clobbered .lake/config/1"; exit 1; }
+  (cd "$lcfg_dir/ws-dep" && "$TC/lake" build) >/dev/null 2>&1
+  [ "$(snap_dir "$lcfg_dir/ws-dep/.lake/config")" = "$snap1" ] || { echo "stock after leap had to rewrite .lake/config/1"; exit 1; }
+
+  # 2. Native preparation + lakefile.lean (root + script test driver)
+  mkdir -p "$lcfg_dir/ws-nat/c" "$lcfg_dir/ws-nat/NatCfg"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$lcfg_dir/ws-nat/lean-toolchain"
+  printf '#include <stdint.h>\nuint32_t lcfg_add(uint32_t a, uint32_t b) { return a + b; }\n' > "$lcfg_dir/ws-nat/c/add.c"
+  cat > "$lcfg_dir/ws-nat/lakefile.lean" <<'LEAN'
+import Lake
+open Lake DSL
+package natcfg
+target add.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "add.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "add.c"
+  buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"
+@[test_driver]
+script oktest do return 0
+lean_lib NatCfg where
+  precompileModules := true
+  moreLinkObjs := #[add.o]
+@[default_target]
+lean_lib NatUse where
+  roots := #[`NatUse]
+LEAN
+  cat > "$lcfg_dir/ws-nat/NatCfg/Basic.lean" <<'LEAN'
+namespace NatCfg
+@[extern "lcfg_add"]
+opaque add (a b : UInt32) : UInt32
+end NatCfg
+LEAN
+  printf 'import NatCfg.Basic\n' > "$lcfg_dir/ws-nat/NatCfg.lean"
+  printf 'import NatCfg\n#eval NatCfg.add 20 22\n' > "$lcfg_dir/ws-nat/NatUse.lean"
+
+  (cd "$lcfg_dir/ws-nat" && "$TC/lake" build) >/dev/null 2>&1
+  snap2=$(snap_dir "$lcfg_dir/ws-nat/.lake/config")
+  printf '%s\n' "$snap2" | grep -q "0/lakefile.olean"
+  run_lcfg "$lcfg_dir/ws-nat" "$LEAP" build >/dev/null
+  run_lcfg "$lcfg_dir/ws-nat" "$LEAP" build --reconfigure >/dev/null
+  run_lcfg "$lcfg_dir/ws-nat" "$LEAP" test >/dev/null
+  [ "$(snap_dir "$lcfg_dir/ws-nat/.lake/config")" = "$snap2" ] || { echo "native/test leap run clobbered .lake/config/0"; exit 1; }
+  check_leap_traces "$lcfg_dir/ws-nat/.lake/leap/config"
+  (cd "$lcfg_dir/ws-nat" && "$TC/lake" build) >/dev/null 2>&1
+  [ "$(snap_dir "$lcfg_dir/ws-nat/.lake/config")" = "$snap2" ] || { echo "stock after native leap rewrote .lake/config/0"; exit 1; }
+
+  # 3. Reverse order (cold Leap -> stock -> warm Leap) + concurrent stock & Leap
+  mkdir -p "$lcfg_dir/ws-rev/dep"
+  cp -a "$lcfg_dir/ws-dep/dep/lean-toolchain" "$lcfg_dir/ws-dep/dep/lakefile.lean" "$lcfg_dir/ws-dep/dep/DepCfg.lean" "$lcfg_dir/ws-rev/dep/"
+  cp -a "$lcfg_dir/ws-dep/lean-toolchain" "$lcfg_dir/ws-dep/lakefile.toml" "$lcfg_dir/ws-dep/RootCfg.lean" "$lcfg_dir/ws-rev/"
+  run_lcfg "$lcfg_dir/ws-rev" "$LEAP" lean RootCfg.lean >/dev/null
+  [ ! -e "$lcfg_dir/ws-rev/.lake/config" ] || { echo "cold leap created .lake/config"; exit 1; }
+  snap3_leap=$(snap_dir "$lcfg_dir/ws-rev/.lake/leap/config")
+  check_leap_traces "$lcfg_dir/ws-rev/.lake/leap/config"
+  (cd "$lcfg_dir/ws-rev" && "$TC/lake" build) >/dev/null 2>&1
+  snap3_stock=$(snap_dir "$lcfg_dir/ws-rev/.lake/config")
+  [ "$(snap_dir "$lcfg_dir/ws-rev/.lake/leap/config")" = "$snap3_leap" ] || { echo "stock modified .lake/leap/config"; exit 1; }
+  warm3=$(run_lcfg "$lcfg_dir/ws-rev" "$LEAP" lean RootCfg.lean 2>&1)
+  printf '%s\n' "$warm3" | grep -q "Using cached workspace plan"
+  [ "$(snap_dir "$lcfg_dir/ws-rev/.lake/config")" = "$snap3_stock" ] || { echo "warm leap modified .lake/config"; exit 1; }
+  [ "$(snap_dir "$lcfg_dir/ws-rev/.lake/leap/config")" = "$snap3_leap" ] || { echo "warm leap modified .lake/leap/config"; exit 1; }
+
+  (cd "$lcfg_dir/ws-rev" && "$TC/lake" build --reconfigure) >/dev/null 2>&1 &
+  p_s=$!
+  run_lcfg "$lcfg_dir/ws-rev" "$LEAP" lean --reconfigure RootCfg.lean >/dev/null 2>&1 &
+  p_l=$!
+  wait "$p_s" && wait "$p_l"
+  (cd "$lcfg_dir/ws-rev" && "$TC/lake" build) >/dev/null 2>&1
+  check_leap_traces "$lcfg_dir/ws-rev/.lake/leap/config"
+  run_lcfg "$lcfg_dir/ws-rev" "$LEAP" lean --reconfigure RootCfg.lean >/dev/null 2>&1 &
+  p_l1=$!
+  run_lcfg "$lcfg_dir/ws-rev" "$LEAP" lean --reconfigure RootCfg.lean >/dev/null 2>&1 &
+  p_l2=$!
+  wait "$p_l1" && wait "$p_l2"
+
+  # 4. Same-named user script (`lean --run LakeOptions.lean` and `leap env lean --run LakeOptions.lean`):
+  # must NEVER rewrite caller's `LEAN_GITHASH` or redirect user file IO under `.lake/config`.
+  printf 'STOCK-SENTINEL' > "$lcfg_dir/ws-dep/.lake/config/sentinel.txt"
+  cat > "$lcfg_dir/ws-dep/LakeOptions.lean" <<'LEAN'
+def main : IO Unit := do
+  let gh := (← IO.getEnv "LEAN_GITHASH").getD "<unset>"
+  let body ← IO.FS.readFile ".lake/config/sentinel.txt"
+  IO.println s!"user-script:gh={gh}:body={body}"
+LEAN
+  snap_user_before=$(snap_dir "$lcfg_dir/ws-dep/.lake/config")
+  user_out1=$(cd "$lcfg_dir/ws-dep" && HOME="$lcfg_home" LEAP_CACHE_URL=http://127.0.0.1:9 LEAN_GITHASH="caller-custom-hash" PATH="$TC:$PATH" "$LEAN" --run LakeOptions.lean)
+  [ "$user_out1" = "user-script:gh=caller-custom-hash:body=STOCK-SENTINEL" ] || { echo "lean --run LakeOptions.lean corrupted env/IO: $user_out1"; exit 1; }
+  user_out2=$(cd "$lcfg_dir/ws-dep" && HOME="$lcfg_home" LEAP_CACHE_URL=http://127.0.0.1:9 LEAN_GITHASH="caller-custom-hash" PATH="$TC:$PATH" "$LEAP" env lean --run LakeOptions.lean)
+  [ "$user_out2" = "user-script:gh=caller-custom-hash:body=STOCK-SENTINEL" ] || { echo "leap env lean --run LakeOptions.lean corrupted env/IO: $user_out2"; exit 1; }
+  [ "$(snap_dir "$lcfg_dir/ws-dep/.lake/config")" = "$snap_user_before" ] || { echo "user script LakeOptions.lean modified .lake/config"; exit 1; }
+  rm -f "$lcfg_dir/ws-dep/.lake/config/sentinel.txt" "$lcfg_dir/ws-dep/LakeOptions.lean"
+
+  echo "ok (stock->leap->stock, dep lakefile.lean, native+test, reverse leap->stock->leap, concurrent, user LakeOptions.lean)"
+) 2>&1
+lcfg_rc=$?
+row lake-config-coexistence $(( lcfg_rc == 0 )) "$lcfg_detail"
+rm -rf "$lcfg_dir" "$lcfg_home"
