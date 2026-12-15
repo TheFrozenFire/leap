@@ -33,7 +33,7 @@ theorem ReaderBinds.local_placement {H : Type} {inst : parse.artifact.SectionHas
     {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (arc : ArcGetMutLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
@@ -60,7 +60,7 @@ theorem ReaderBinds.local_placement {H : Type} {inst : parse.artifact.SectionHas
         leftMember.key = rightMember.key → left = right) := by
   obtain ⟨sectionId, blocks, _, sectionAt, directory, aligned, _, _, _, _, fresh, reserved⟩ :=
     call.reserved_payload_keys
-  obtain ⟨declarations, _, names, installed, packed⟩ := call.committed_rows arc mapErr mapErrOk table unmasked
+  obtain ⟨declarations, _, names, installed, packed⟩ := call.committed_rows arc mapErrOk table unmasked
   have distinct := names.symm ▸ call.replay.payload_prefix_fresh.2
   refine ⟨sectionId, blocks, declarations, sectionAt, directory, aligned, packed, installed, ?_, ?_⟩
   · intro address ordinal member located

@@ -308,7 +308,7 @@ theorem module_arms (fullInd : Bool) (C : CaptureData Nat) (O : Origins Nat) (Ba
       O.home₀ (O.orgRec (.submitted q)) = h → O.homeItem (O.orgRec (.submitted q)) = .submitted q →
       ¬ D.inDom (h.push (.submitted q)) → OrgInj O (h.push (.submitted q)) →
       CutWF (h.push (.submitted q)) → QuotUnique (h.push (.submitted q)) →
-      HomeRecordEvidence fullInd C O Base h q → HomeCaptures D h q hh →
+      HomeRecordEvidence fullInd C h q → HomeCaptures fullInd C D h q hh →
       ∃ W₁, Inv fullInd C O Base (D.extend (h.push (.submitted q)) W₁ hh)) ∧
     -- an item away from home: a submission, a placed submission or a certified replay
     (∀ D t₀ y (ht₀ : D.inDom t₀), Inv fullInd C O Base D → BaseMono Base D →

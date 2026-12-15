@@ -1,0 +1,155 @@
+module
+
+public import LeapRefinement.Transfer.Twin.InductiveFront
+
+/-! Legal-reply transfer for the recursor names of nested inductive groups. -/
+
+@[expose] public section
+
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
+open Leap.Refinement.Terms
+
+namespace Leap.Host.Transfer
+
+private abbrev RecursorIter :=
+  core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter inductive.Ind)
+
+private abbrev RecursorResult :=
+  core.result.Result (alloc.vec.Vec U32 × alloc.vec.Vec (U32 × U32)) (error_ast.Error error.Diagnostic)
+
+private def RecursorReads (ev : env.Environment) : Prop :=
+  NameReadsOK ev ∧ (∀ fm, ev.decls.deref.flat = some fm →
+    FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+
+private theorem RecursorReads.after_name {before after : env.Environment} {pre r : U32}
+    {part : Str} (wf : RecursorReads before) (run : before.str_name pre part = .ok (r, after)) :
+    RecursorReads after := by
+  obtain ⟨⟨names, keys, intern, nameMap⟩, decls⟩ := wf
+  have frame := str_name_backing run
+  have declsEq : after.decls = before.decls := congrArg (·.2.2.2.2) frame
+  exact ⟨nameBacking_reads frame names keys intern nameMap, declsEq.symm ▸ decls⟩
+
+/-- Intern both recursor names and check collisions before each recursive call. -/
+theorem inductive.Nested.recursor_names_loop_src {inds : Slice inductive.Ind}
+    {iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter inductive.Ind)}
+    {n : inductive.Nested} {input out : parse.Input}
+    {aux : alloc.vec.Vec U32} {recMap : alloc.vec.Vec (U32 × U32)}
+    {r : core.result.Result (alloc.vec.Vec U32 × alloc.vec.Vec (U32 × U32)) (error_ast.Error error.Diagnostic)}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    (names : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord input.env.names.base)
+    (keys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord input.env.name_keys.base)
+    (intern : ∀ fm, input.env.name_intern.flat = some fm →
+      FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (nameMap : ∀ fm, input.env.name_map.deref.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (decls : ∀ fm, input.env.decls.deref.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.Nested.recursor_names_loop inds iter n input aux recMap).eval
+      (Twin.Body.Kernel.inductive.Nested.recursor_names_loop inds iter n input aux recMap).entry q =
+        .ok ((r, out), rest)) :
+    inductive.Nested.recursor_names_loop inds iter n input aux recMap = .ok (r, out) := by
+  rw [Twin.Body.Kernel.inductive.Nested.recursor_names_loop.eq_body] at run
+  let spec (_ : Unit) (p : Slice inductive.Ind × RecursorIter × inductive.Nested × parse.Input ×
+      alloc.vec.Vec U32 × alloc.vec.Vec (U32 × U32))
+      (cursor : Cursor pureSignature) (out : RecursorResult × parse.Input) (_ : Cursor pureSignature) :=
+    let (inds, iter, n, input, aux, recMap) := p
+    RecursorReads input.env → AllReplies (LegalReply pureClosures own) cursor →
+      inductive.Nested.recursor_names_loop inds iter n input aux recMap = Result.ok out
+  refine Body.mutual_spec (spec := spec) _ ?_ () (inds, iter, n, input, aux, recMap)
+    q (r, out) rest run ⟨⟨names, keys, intern, nameMap⟩, decls⟩ legal
+  intro _ ⟨inds, iter, n, input, aux, recMap⟩ calls ih cursor out tail run wf legal
+  dsimp only at wf run ⊢
+  rw [inductive.Nested.recursor_names_loop.eq_def]
+  obtain ⟨⟨next, iter⟩, iterEq, run⟩ := bind_lift_ok run
+  rw [iterEq, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  cases next with
+  | none => exact (MBody.evalWith_lift_ok run).1
+  | some p =>
+    obtain ⟨idx, ind⟩ := p
+    dsimp only at run ⊢
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    obtain ⟨⟨old, e⟩, _, oldRun, run⟩ := bind_body_ok run
+    have oldEq := env.Environment.str_name_src wf.1.1 wf.1.2.1 wf.1.2.2.1 wf.1.2.2.2 legal oldRun
+    have wfOld := wf.after_name oldEq
+    obtain ⟨_, preOld⟩ := body_prefix _ _ oldRun
+    have legalOld := allReplies_suffix (preOld ▸ legal)
+    rw [oldEq, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    iterate 6
+      obtain ⟨_, stepEq, run⟩ := bind_lift_ok run
+      rw [stepEq, bind_ok]
+    obtain ⟨⟨new, e'⟩, _, newRun, run⟩ := bind_body_ok run
+    have newEq := env.Environment.str_name_src wfOld.1.1 wfOld.1.2.1 wfOld.1.2.2.1 wfOld.1.2.2.2
+      legalOld newRun
+    have wfNew := wfOld.after_name newEq
+    obtain ⟨_, preNew⟩ := body_prefix _ _ newRun
+    have legalNew := allReplies_suffix (preNew ▸ legalOld)
+    rw [newEq, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    obtain ⟨taken, _, takenRun, run⟩ := bind_body_ok run
+    have takenEq := env.Environment.taken_src wfNew.2 wfNew.1.2.1 legalNew takenRun
+    obtain ⟨_, preTaken⟩ := body_prefix _ _ takenRun
+    have legalTaken := allReplies_suffix (preTaken ▸ legalNew)
+    rw [takenEq, bind_ok]
+    by_cases collision : taken = true
+    · rw [ite_eq_left collision]
+      exact (MBody.evalWith_lift_ok ((evalWith_dite_pos collision).symm.trans run)).1
+    rw [ite_eq_right collision]
+    replace run := (evalWith_dite_neg collision).symm.trans run
+    obtain ⟨_, sliceEq, run⟩ := bind_lift_ok run
+    rw [sliceEq, bind_ok]
+    obtain ⟨⟨former, _⟩, formerEq, run⟩ := bind_lift_ok run
+    rw [formerEq, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    by_cases collision : former = true
+    · rw [ite_eq_left collision]
+      exact (MBody.evalWith_lift_ok ((evalWith_dite_pos collision).symm.trans run)).1
+    rw [ite_eq_right collision]
+    replace run := (evalWith_dite_neg collision).symm.trans run
+    obtain ⟨_, sliceEq, run⟩ := bind_lift_ok run
+    rw [sliceEq, bind_ok]
+    obtain ⟨⟨ctor, _⟩, ctorEq, run⟩ := bind_lift_ok run
+    rw [ctorEq, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    by_cases collision : ctor = true
+    · rw [ite_eq_left collision]
+      exact (MBody.evalWith_lift_ok ((evalWith_dite_pos collision).symm.trans run)).1
+    rw [ite_eq_right collision]
+    replace run := (evalWith_dite_neg collision).symm.trans run
+    obtain ⟨_, auxEq, run⟩ := bind_lift_ok run
+    rw [auxEq, bind_ok]
+    obtain ⟨_, mapEq, run⟩ := bind_lift_ok run
+    rw [mapEq, bind_ok]
+    exact ih () _ _ _ _ (MBody.evalWith_call_ok run) wfNew legalTaken
+
+/-- Replay the nested recursor-name scan starting from the public recursor names. -/
+theorem inductive.Nested.recursor_names_src {n : inductive.Nested} {inds : Slice inductive.Ind}
+    {recnames : Slice U32} {input out : parse.Input}
+    {r : core.result.Result (alloc.vec.Vec U32 × alloc.vec.Vec (U32 × U32)) (error_ast.Error error.Diagnostic)}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    (names : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord input.env.names.base)
+    (keys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord input.env.name_keys.base)
+    (intern : ∀ fm, input.env.name_intern.flat = some fm →
+      FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (nameMap : ∀ fm, input.env.name_map.deref.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (decls : ∀ fm, input.env.decls.deref.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.Nested.recursor_names n input inds recnames).eval
+      (Twin.Body.Kernel.inductive.Nested.recursor_names n input inds recnames).entry q = .ok ((r, out), rest)) :
+    n.recursor_names input inds recnames = .ok (r, out) := by
+  rw [Twin.Body.Kernel.inductive.Nested.recursor_names.eq_body] at run
+  rw [inductive.Nested.recursor_names.eq_def]
+  obtain ⟨_, namesEq, run⟩ := body_bind_lift_ok run
+  rw [namesEq, bind_ok]
+  dsimp only
+  iterate 3
+    obtain ⟨_, stepEq, run⟩ := body_bind_lift_ok run
+    rw [stepEq, bind_ok]
+  exact inductive.Nested.recursor_names_loop_src names keys intern nameMap decls legal run
+
+end Leap.Host.Transfer

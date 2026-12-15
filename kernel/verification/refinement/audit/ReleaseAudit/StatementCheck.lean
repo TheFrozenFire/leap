@@ -1,4 +1,5 @@
 import Lean
+import ReleaseAudit.Semantics
 
 open Lean Meta Elab Command
 
@@ -78,5 +79,68 @@ elab "#audit_statement_files " path:str thmId:ident " := " prfId:ident mods:iden
   unless (← IO.FS.readFile expected) == text do
     throwError "statement declarations changed; compare {expected} and {output}"
   logInfo m!"Checked {rows.size} imports and declarations of {mods.size} statement modules."
+
+/-- Project library roots whose reached declarations are emitted by `#audit_reached_declarations`. -/
+private def projectRoots : Array Name :=
+  #[`KernelModel, `Kernel, `SessionTheory, `Model, `ImageTheory,
+    `ModuleTheory, `LeapRefinement, `TransferProofs, `Layered, `Metalean, `ReleaseAudit]
+
+/-- External dependency roots intentionally excluded from the project declaration table.
+Any reached constant whose module root is in neither `projectRoots` nor `externalRoots` fails closed. -/
+private def externalRoots : Array Name :=
+  #[`Init, `Std, `Lean, `Mathlib, `Batteries, `Qq, `Aesop,
+    `ProofWidgets, `ImportGraph, `LeanSearchClient, `Plausible, `Aeneas]
+
+/-- Compare the declarations and imports of the listed statement modules together with every
+project-root declaration reached by `thmId`'s statement (sharing `contractReachable` with
+`ReleaseAudit.Semantics`) against the reviewed table at `path`. Fails closed on missing constants,
+missing module indices (except built-in `Quot` primitives), and unrecognized library roots; never
+omits a non-internal, non-derived project declaration for lacking source ranges. A mismatch leaves
+the current table beside the build artifacts. -/
+elab "#audit_reached_declarations " path:str thmId:ident mods:ident* : command => do
+  let rows ← liftTermElabM do
+    let env ← getEnv
+    let thm ← realizeGlobalConstNoOverloadWithInfo thmId
+    let ci ← getConstInfo thm
+    unless ci.isTheorem do throwErrorAt thmId "expected a theorem: {thm}"
+    let mut modSet : NameSet := {}
+    let mut rows := #[]
+    for m in mods do
+      modSet := modSet.insert m.getId
+      rows := rows ++ (← statementRows m.getId)
+    let (reached, missing) := contractReachable env #[thm]
+    unless missing.isEmpty do
+      throwError "reached statement constants missing from environment: {missing.qsort Name.lt}"
+    for name in reached.qsort Name.lt do
+      let some dci := env.find? name
+        | throwError "reached statement constant missing from environment: {name}"
+      let some idx := env.getModuleIdxFor? name
+        | if dci matches .quotInfo _ then continue
+          throwError "reached statement constant has no imported module index: {name}"
+      let mod := env.header.moduleNames[idx.toNat]!
+      let root := mod.getRoot
+      if !modSet.contains mod then
+        if externalRoots.contains root then continue
+        unless projectRoots.contains root do
+          throwError "reached statement constant {name} belongs to unclassified library root {root} (module {mod})"
+      let user := (privateToUserName? name).getD name
+      let range? ← rangeOf name
+      if user.isInternalDetail || isDerived env name dci then
+        match range? with
+        | none => continue
+        | some range =>
+          if (← rangeOf name.getPrefix) == some range then continue
+      let visibility := if isPrivateName name then "private" else "public"
+      let row := s!"{mod}\t{← kindOf name dci}\t{user}\t{visibility}"
+      unless rows.contains row do rows := rows.push row
+    return rows
+  let text := String.intercalate "\n" (rows.qsort (· < ·)).toList ++ "\n"
+  let expected : System.FilePath := path.getString
+  let output := System.FilePath.mk ".lake/build/release-audit" / expected.fileName.get!
+  IO.FS.createDirAll output.parent.get!
+  IO.FS.writeFile output text
+  unless (← IO.FS.readFile expected) == text do
+    throwError "statement declarations changed; compare {expected} and {output}"
+  logInfo m!"Checked {rows.size} imports and reached declarations for {thmId.getId}."
 
 end ReleaseAudit

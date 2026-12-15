@@ -195,9 +195,8 @@ def DrawOwner (c : U64) (ans : Option U64) (c' : U64) : Prop :=
 
 /-- Host draw-contract bridge for paired artifact checkpoint draws (`beginModuleArtifactDraw` /
 `importModuleArtifactDraw`): two consecutive `DrawOwner` steps from `c` with `ctr ≤ c.val`
-supply the exact strict-ordering premise `hdraws` of `begin_module_artifact_sim`,
-`import_open_module_artifact_sim`, `import_hashed_artifact_sim`, `import_realizes`, and
-`import_module_artifact_sim`. -/
+supply strict owner ordering (`ctr < o₁.val` and `o₁.val < o₂.val`) for serial draw-explicit
+artifact steps. -/
 theorem drawOwner_pair_strict {c mid c' : U64} {draw₁ draw₂ : Option U64} {ctr : Nat}
     (hctr : ctr ≤ c.val)
     (hd₁ : DrawOwner c draw₁ mid) (hd₂ : DrawOwner mid draw₂ c') :
@@ -236,7 +235,7 @@ theorem drawOwner_pair_strict {c mid c' : U64} {draw₁ draw₂ : Option U64} {c
 /-- What an `Ok bytes` return of `snapshot::write_bootstrap` produces (`snapshot.rs:49-58, 102-114`),
 parameterized over an arbitrary 10-bit `PtrEqReplies` record `r` via `Layered.Check.encodeReply r`
 (covering runs that answer two `Arc::ptr_eq` calls on equal images differently; the extracted
-`snapshot.encode.encode` call is included by `Layered.Check.encode_eq_some_reply`). -/
+`snapshot.encode.encode'` call is included by `Layered.Check.encode_eq_some_reply`). -/
 def WriteBootstrapBytes (inp : parse.Input) (secs : List (U32 × Model.Digest))
     (tc : Model.Digest) (bytes : List UInt8) : Prop :=
   ∃ (hsecs : secs.length ≤ Usize.max) (reg : alloc.vec.Vec Std.U8)
@@ -278,5 +277,76 @@ def receiverAccessM6 : CallM6 → ReceiverAccess
   | .nameNativeModule iid .. | .enterRootView iid .. | .beginModuleArtifact iid _
   | .commitModuleArtifact iid .. | .rollbackModuleArtifact iid _ | .importModuleArtifact iid ..
   | .freeze iid => .exclusive iid
+
+def CallM6.targetInput : CallM6 → Option InputId
+  | .session c => Leap.Statement.Call.targetInput c
+  | .newRoot _ | .loadBootstrapMapped .. | .loadBootstrapMappedRoot .. | .thaw .. => none
+  | .nameNativeModule iid .. | .enterRootView iid .. | .beginModuleArtifact iid _
+  | .commitModuleArtifact iid .. | .rollbackModuleArtifact iid _ | .importModuleArtifact iid ..
+  | .writeBootstrap iid .. | .freeze iid => some iid
+
+def EventM6.input? (ev : EventM6) : Option InputId :=
+  match ev.call, ev.ret with
+  | .session (.newInput _), iid => some iid
+  | .newRoot _, iid => some iid
+  | .thaw _ _, iid => some iid
+  | .loadBootstrapMapped .., .Ok iid => some iid
+  | .loadBootstrapMappedRoot .., .Ok iid => some iid
+  | c, _ => c.targetInput
+
+/-- Rank-based causal wiring of a finite acyclic family `F` (`stateful-layer-m6.md` §4.1):
+`rank` increases strictly along every step of every run and along every import or snapshot edge,
+covering concurrent processes sharing a cache or artifact store. -/
+structure DagWiring (F : List TranscriptM6) where
+  rank : Model.DagSite → Nat
+  rankStep : ∀ r s, rank ⟨r, s⟩ < rank ⟨r, s + 1⟩
+  importSrc : Model.DagSite → Option Model.DagSite
+  snapshotSrc : Model.DagSite → Option Model.DagSite
+  acyclic : ∀ s t, (importSrc s = some t ∨ snapshotSrc s = some t) → rank t < rank s
+  importMatch : ∀ (k i : Nat) (trK : TranscriptM6) (iid : InputId)
+      (arg : AbiModuleArg) (bytes : List UInt8) (hash : Model.Digest) (prov : Model.Provenance),
+      F[k]? = some trK →
+      trK[i]? = some (⟨.importModuleArtifact iid arg bytes hash, .Ok prov⟩ : EventM6) →
+      ∃ (t : Model.DagSite) (trJ : TranscriptM6) (iidJ : InputId) (cpJ : ModuleTokenId)
+        (argJ : AbiModuleArg) (provJ : Model.Provenance),
+        importSrc ⟨k, i⟩ = some t ∧ F[t.run]? = some trJ ∧
+        trJ[t.step]? = some (⟨.commitModuleArtifact iidJ cpJ argJ provJ, .Ok (bytes, hash)⟩ : EventM6)
+  snapshotMatch : ∀ (k i : Nat) (trK : TranscriptM6) (ev : EventM6)
+      (bytes : List UInt8) (secsL : List (U32 × Model.Digest))
+      (tcL : Model.Digest) (threads : NonZeroUsize) (iid' : InputId),
+      F[k]? = some trK → trK[i]? = some ev →
+      (ev = ⟨.loadBootstrapMapped bytes secsL tcL threads, .Ok iid'⟩ ∨
+       ev = ⟨.loadBootstrapMappedRoot bytes secsL tcL threads, .Ok iid'⟩) →
+      ∃ (t : Model.DagSite) (trJ : TranscriptM6) (iidJ : InputId) (pathJ : String)
+        (secsW : List (U32 × Model.Digest)) (tcW : Model.Digest),
+        snapshotSrc ⟨k, i⟩ = some t ∧ F[t.run]? = some trJ ∧
+        trJ[t.step]? = some (⟨.writeBootstrap iidJ pathJ secsW tcW, .Ok bytes⟩ : EventM6)
+
+/-- Whether an M6 event is a successful bootstrap load (either normal or root). -/
+def EventM6.IsOkLoad : EventM6 → Prop
+  | ⟨.loadBootstrapMapped .., .Ok _⟩ => True
+  | ⟨.loadBootstrapMappedRoot .., .Ok _⟩ => True
+  | _ => False
+
+/-- Site `⟨k, i⟩` is targeted as the snapshot source of some successful bootstrap load in `F`. -/
+def ReliedWrite {F : List TranscriptM6} (W : DagWiring F) (k i : Nat) : Prop :=
+  ∃ (s : Model.DagSite) (trS : TranscriptM6) (ev : EventM6),
+    W.snapshotSrc s = some ⟨k, i⟩ ∧ F[s.run]? = some trS ∧ trS[s.step]? = some ev ∧ ev.IsOkLoad
+
+/-- Strict site order induced by a rank-based `DagWiring`. -/
+def DagWiring.lt {F : List TranscriptM6} (W : DagWiring F) : Model.DagSite → Model.DagSite → Prop :=
+  InvImage (· < ·) W.rank
+
+theorem DagWiring.wf {F : List TranscriptM6} (W : DagWiring F) : WellFounded W.lt :=
+  InvImage.wf W.rank Nat.lt_wfRel.wf
+
+theorem DagWiring.runMono {F : List TranscriptM6} (W : DagWiring F) (r s₁ s₂ : Nat)
+    (h : s₁ < s₂) : W.lt ⟨r, s₁⟩ ⟨r, s₂⟩ := by
+  induction s₂ with
+  | zero => exact False.elim (Nat.not_lt_zero s₁ h)
+  | succ s₂ ih =>
+    rcases Nat.lt_succ_iff_lt_or_eq.mp h with hlt | rfl
+    · exact Nat.lt_trans (ih hlt) (W.rankStep r s₂)
+    · exact W.rankStep r s₁
 
 end Layered.Stateful

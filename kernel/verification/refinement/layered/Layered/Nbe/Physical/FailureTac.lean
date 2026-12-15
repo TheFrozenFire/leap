@@ -1,5 +1,7 @@
 import Layered.Nbe.Physical.Failure
 import Layered.Check.Unwind
+import LeapRefinement.Host.Twin.Aliases
+import LeapRefinement.Host.PureRun
 
 /-!
 # Closing refusal receipts
@@ -15,6 +17,8 @@ which carries no payload.
 namespace Layered.Nbe.Physical
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Leap.Host Leap.Host.Occurrence Leap.Statement Leap.EndStatement
+open Leap.Host.PureRun
 
 /-! ### Plain errors -/
 
@@ -155,6 +159,21 @@ theorem engine_lookup_err {en en' : nbe.Engine} {env1 : nbe.EnvId} {i : U32} {u 
     exact fail_lookup_plain hf
 
 /-- A refusal of the step budget is a plain error. -/
+theorem heartbeat_errP {q : Cursor pureSignature}
+    {en en' : nbe.Engine} {u : nbe.Fail}
+    (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.heartbeat en) q = ok (.Err u, en')) :
+    EngineFailurePlain en' := by
+  obtain ⟨rest, h⟩ := of_bodyAt h
+  unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.heartbeat at h
+  obtain ⟨⟨rb, b⟩, q1, hbeatT, h⟩ := body_bind_ok h
+  obtain ⟨hv, -⟩ := body_lift_ok h
+  cases rb with
+  | Ok _ => cases Result.ok_injective hv
+  | Err err =>
+    obtain ⟨⟨u1, en1⟩, hf, hv⟩ := bind_eq_ok hv
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hv)
+    exact fail_from_diag_plain hf
+
 theorem heartbeat_err {en en' : nbe.Engine} {u : nbe.Fail}
     (h : nbe.Engine.heartbeat en = Result.ok (.Err u, en')) : EngineFailurePlain en' := by
   unfold nbe.Engine.heartbeat at h
@@ -165,6 +184,38 @@ theorem heartbeat_err {en en' : nbe.Engine} {u : nbe.Fail}
     obtain ⟨⟨u1, en1⟩, hf, h⟩ := bind_eq_ok h
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact fail_from_diag_plain hf
+
+/-- `charge_probe_err` over the twin's pure core: its heartbeat (a poll site) enters through
+`heartbeat_errP`. -/
+theorem charge_probe_errP {q : Cursor pureSignature}
+    {en en' : nbe.Engine} {u : nbe.Fail}
+    (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe en) q = ok (.Err u, en')) :
+    EngineFailurePlain en' := by
+  obtain ⟨rest, h⟩ := of_bodyAt h
+  unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe at h
+  obtain ⟨⟨r1, en1⟩, q1, hhbT, h⟩ := body_bind_ok h
+  obtain ⟨h, -⟩ := body_lift_ok h
+  cases r1 with
+  | Err e1 =>
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact heartbeat_errP (bodyAt_of hhbT)
+  | Ok _ =>
+    change (match en1.probe with
+      | none => ok (core.result.Result.Ok (), en1)
+      | some left => _) = ok (.Err u, en') at h
+    cases hp : en1.probe with
+    | none => rw [hp] at h; cases Result.ok_injective h
+    | some left =>
+      rw [hp] at h
+      by_cases h0 : left = 0#u32
+      · simp only [h0, ↓reduceIte] at h
+        obtain ⟨d, -, h⟩ := bind_eq_ok h
+        obtain ⟨⟨u1, en2⟩, hf, h⟩ := bind_eq_ok h
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact fail_from_diag_plain hf
+      · simp only [h0, ↓reduceIte] at h
+        obtain ⟨i, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
 
 /-- `charge_probe` refuses only with a plain error: an exhausted step budget or argument probe. -/
 theorem charge_probe_err {en en' : nbe.Engine} {u : nbe.Fail}

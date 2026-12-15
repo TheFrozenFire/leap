@@ -136,22 +136,6 @@ theorem env_input_baseFrame {inp : parse.Input} {ev' : env.Environment}
       RowsKept inp.env ev' :=
   ⟨rfl, TermArenasExtend.refl _, ArenaExtends.refl _, IndexExtends.of_extends hxk, IndexExtends.of_extends hxn, hrows⟩
 
-theorem str_name_env {inp inp' : parse.Input} {pre n : U32} {part : Str}
-    (h : parse.Input.str_name inp pre part = Result.ok (n, inp')) :
-    env.Environment.str_name inp.env pre part = Result.ok (n, inp'.env) ∧ inp' = { inp with env := inp'.env } := by
-  unfold parse.Input.str_name at h
-  obtain ⟨⟨i, e⟩, he, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  exact ⟨he, rfl⟩
-
-theorem num_name_env {inp inp' : parse.Input} {pre n : U32} {part : num_bigint.biguint.BigUint}
-    (h : parse.Input.num_name inp pre part = Result.ok (n, inp')) :
-    env.Environment.num_name inp.env pre part = Result.ok (n, inp'.env) ∧ inp' = { inp with env := inp'.env } := by
-  unfold parse.Input.num_name at h
-  obtain ⟨⟨i, e⟩, he, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  exact ⟨he, rfl⟩
-
 theorem str_name_nameMapFlat {inp inp' : parse.Input} {pre n : U32} {part : Str} (hnt : NameTablesOK inp.env)
     (h : parse.Input.str_name inp pre part = Result.ok (n, inp')) :
     inp'.env.name_map.flat = inp.env.name_map.flat :=
@@ -400,13 +384,15 @@ theorem snapshot_for_checking_nameMap {ev : env.Environment} {p}
     (h : env.Environment.snapshot_for_checking ev = Result.ok p) : p.2.name_map = ev.name_map := by
   unfold env.Environment.snapshot_for_checking at h
   unwind h
-  all_goals (cases Result.ok_injective h; rfl)
+  cases Result.ok_injective h
+  rfl
 
 theorem retire_snapshot_nameMap {ev ev' : env.Environment} {lease : env.SnapshotLease}
     (h : env.Environment.retire_snapshot ev lease = Result.ok ev') : ev'.name_map = ev.name_map := by
   unfold env.Environment.retire_snapshot at h
   unwind h
-  all_goals (cases Result.ok_injective h; rfl)
+  cases Result.ok_injective h
+  rfl
 
 theorem release_batch_nameMap {inp out : parse.Input} {b : parse.Batch}
     (h : parse.Input.release_batch inp b = Result.ok out) : out.env.name_map = inp.env.name_map := by

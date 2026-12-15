@@ -1,6 +1,7 @@
 import Layered.Check.EnvTransaction
 import Layered.Check.InputBuilders
 import Layered.Check.NativeMatches
+import Layered.Check.TermArenasEq
 import Layered.Check.FlushBinds
 
 /-!
@@ -30,7 +31,7 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms
 namespace Layered.Check
 
 /-- A successful `Arena::drain_from` keeps the first `n` cells of an in-memory arena. -/
-theorem arena_drain_from_vals {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : ArcBaseGetMutLaw) {a a' : verified_arena.Arena α} {n : Usize}
+theorem arena_drain_from_vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a a' : verified_arena.Arena α} {n : Usize}
     {rem : alloc.vec.Vec α} (hwf : ArenaWF a)
     (h : verified_arena.Arena.drain_from a n = Result.ok (some rem, a')) :
     ArenaWF a' ∧ arenaVals a' = (arenaVals a).take n.val := by
@@ -53,7 +54,7 @@ theorem arena_drain_from_vals {α : Type} [Leap.EndStatement.ArenaRecord α] (hA
       have ht : a'.tail.val = a.tail.val.take (n.val - a.base.len.val) := by
         rw [← ha']; simp [hsub]
       have hlen : arenaLen a' = min n.val (arenaLen a) := by
-        show a'.base.len.val + a'.tail.val.length = _
+        change a'.base.len.val + a'.tail.val.length = _
         rw [hbase, ht, List.length_take]
         omega
       obtain ⟨hw', hv'⟩ := arena_wf_of_cells hwf (by rw [hbase]; exact hwf.base) (by omega)
@@ -73,7 +74,7 @@ theorem arena_drain_from_vals {α : Type} [Leap.EndStatement.ArenaRecord α] (hA
         split at h
         · cases Result.ok_injective h
         · obtain ⟨⟨base, back⟩, hex, h⟩ := bind_eq_ok h
-          obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok hArc hex
+          obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok arcBaseGetMutLaw hex
           obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
           split at h
           · rename_i hb2t
@@ -104,7 +105,7 @@ theorem arena_drain_from_vals {α : Type} [Leap.EndStatement.ArenaRecord α] (hA
             rw [← hbase'] at hl' hshape
             obtain ⟨hb', hc⟩ := arena_base_cut_cells hwf htail ht' (by omega) hl' hshape
             have hlen : arenaLen a' = n.val := by
-              show a'.base.len.val + a'.tail.val.length = _
+              change a'.base.len.val + a'.tail.val.length = _
               rw [hl', ht']; rfl
             obtain ⟨hw', hv'⟩ := arena_wf_of_cells hwf hb' (by omega) hc
             exact ⟨hw', by rw [hv', hlen]⟩
@@ -167,7 +168,7 @@ theorem settle_batch_loop_empty (b : parse.Batch) :
   sorry
 
 /-- `Input::flush` (`parse.rs`) on a drained input keeps its terms, environment, views and transaction. -/
-theorem flush_idle (hMapErr : MapErrOkLaw)
+theorem flush_idle
     {inp inp' : parse.Input} (hj : inp.jobs.val = [])
     (h : parse.Input.flush inp = Result.ok (.Ok (), inp')) :
     inp'.t = inp.t ∧ inp'.env = inp.env ∧ inp'.jobs.val = [] ∧
@@ -179,7 +180,7 @@ theorem flush_idle (hMapErr : MapErrOkLaw)
 /-- `Input::rollback` (`parse/transaction.rs:558-588`) with no batch in flight, to a checkpoint
 whose terms `t0` and environment `e0` the current ones extend, restores `t0`'s arenas and term-store
 invariants and an environment that agrees with `e0`, closing the checkpoint. -/
-theorem input_rollback_restores (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw) {inp inp' : parse.Input}
+theorem input_rollback_restores {inp inp' : parse.Input}
     {cp : parse.transaction.Checkpoint} {t0 : term.Terms} {e0 : env.Environment}
     {snaps : List env.Environment}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
@@ -221,13 +222,49 @@ theorem terms_checkpoint_spec {t : term.Terms} {cp : term.TermsCheckpoint}
       cp.storage.level_args.val = arenaLen t.scope.level_args ∧
       cp.storage.wide_masks.val = arenaLen t.scope.wide_masks ∧ cp.storage.nats.val = arenaLen t.scope.nats ∧
       cp.storage.strs.val = arenaLen t.scope.strs ∧ cp.levels.val = arenaLen t.u.levels := by
-  sorry
+  unfold term.Terms.checkpoint at h
+  obtain ⟨sc, hs, h⟩ := bind_eq_ok h
+  obtain ⟨levelCount, levels, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold scope_backend.Storage.checkpoint at hs
+  obtain ⟨_, packed, hs⟩ := bind_eq_ok hs
+  obtain ⟨_, extra, hs⟩ := bind_eq_ok hs
+  obtain ⟨_, levelArgs, hs⟩ := bind_eq_ok hs
+  obtain ⟨_, wideMasks, hs⟩ := bind_eq_ok hs
+  obtain ⟨_, nats, hs⟩ := bind_eq_ok hs
+  obtain ⟨_, strs, hs⟩ := bind_eq_ok hs
+  cases Result.ok_injective hs
+  exact ⟨arena_len_of_bounded hn.packed.bounded packed, arena_len_of_bounded hn.extra.bounded extra,
+    arena_len_of_bounded hn.level_args.bounded levelArgs, arena_len_of_bounded hn.wide_masks.bounded wideMasks,
+    arena_len_of_bounded hn.nats.bounded nats, arena_len_of_bounded hn.strs.bounded strs,
+    arena_len_of_bounded hl.bounded levels⟩
 
 /-! ### Module views across transactions -/
 
+/-- Clearing local view maps writes only those maps and the view generation. -/
+theorem clear_view_fields {before after : parse.views.ModuleViews}
+    (call : before.clear_view = Result.ok after) :
+    after = { before with «local» := after.local, minted := after.minted, generation := after.generation } := by
+  unfold parse.views.ModuleViews.clear_view at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    rfl
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    split at call
+    · iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      rfl
+    · iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      rfl
+
+/-- Clearing local view maps retains the active view. -/
 theorem clear_view_current {v v' : parse.views.ModuleViews}
-    (h : parse.views.ModuleViews.clear_view v = Result.ok v') : v'.current = v.current := by
-  sorry
+    (call : v.clear_view = Result.ok v') : v'.current = v.current := by
+  have current := congrArg parse.views.ModuleViews.current (clear_view_fields call)
+  exact current
 
 /-- `ModuleViews::begin` keeps the current view and records it in the mark. -/
 theorem views_begin_current {v v' : parse.views.ModuleViews} {mk : parse.views.ViewsMark}
@@ -250,6 +287,20 @@ theorem views_commit_current {v v' : parse.views.ModuleViews} {mark : parse.view
   · simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
     cases Result.ok_injective h
     exact hv
+
+/-- A commit to a mark taken outside a view leaves no current view. -/
+theorem views_commit_mark_inactive {v v' : parse.views.ModuleViews} {mark : parse.views.ViewsMark}
+    (commit : parse.views.ModuleViews.commit v mark = Result.ok v')
+    (inactive : mark.current = none) : v'.current = none := by
+  cases current : v.current with
+  | none => exact views_commit_current commit current
+  | some _ =>
+    unfold parse.views.ModuleViews.commit at commit
+    iterate 6 obtain ⟨_, _, commit⟩ := bind_eq_ok commit
+    simp only [inactive, current, core.option.Option.is_none, core.option.Option.is_some,
+      Option.isNone_none, Option.isSome_some, ↓reduceIte] at commit
+    iterate 2 obtain ⟨_, _, commit⟩ := bind_eq_ok commit
+    exact clear_view_current commit
 
 /-- `ModuleViews::rollback` to a mark taken outside a view leaves no current view. -/
 theorem views_rollback_current {v v' : parse.views.ModuleViews} {t : term.Terms} {ev : env.Environment}
@@ -463,6 +514,8 @@ theorem EnvOK.agree {t t' : term.Terms} {ev ev' : env.Environment} {ctx : synthe
     rw [arenaLen_agree h.namesWF hwN' hE.2.2.2.2.2.2.1]
     exact h.rowsNamed n d hd
   namesWF := hwN'
+  declsFlat := fun fm hfm => h.declsFlat fm (hE.2.1 ▸ hfm)
+  nameMapFlat := fun fm hfm => h.nameMapFlat fm (hE.2.2.2.1 ▸ hfm)
   quotKind := h.quotKind
 
 theorem keyDisplay_agree {ev ev' : env.Environment} (hw : ArenaWF ev.names)
@@ -504,20 +557,52 @@ theorem NameTablesOK.agree {ev ev' : env.Environment} (h : NameTablesOK ev) (hE 
     obtain ⟨d, hd, hc⟩ := hdisp i k hi hk
     exact ⟨d, by rw [keyDisplay_agree hwN hwN' hE.2.2.2.2.2.2.1]; exact hd, by rw [hcN]; exact hc⟩
 
-/-- The same names match a reference package over in-memory term stores with the same cells and an
-agreeing environment without a checking cache. -/
+private theorem nativeMatchOfArenaAgreement {t t' : term.Terms} {ev ev' : env.Environment}
+    {ctx : synthetic.Context} {n : U32}
+    (terms : TermArenasExtend t.scope t'.scope)
+    (levels : ArenaExtends t.u.levels t'.u.levels)
+    (agree : EnvAgrees ev' ev)
+    (names : ArenaWF ev.names) (names' : ArenaWF ev'.names)
+    (keys : ArenaWF ev.name_keys) (keys' : ArenaWF ev'.name_keys)
+    (receipt : NativeMatch t ev ctx n) :
+    NativeMatch t' ev' ctx n := by
+  apply NativeMatch.mono terms levels ?_ ?_ ?_ ?_ receipt
+  · intro i x read
+    rwa [arena_index_agree keys keys' agree.2.2.2.2.2.2.2 i]
+  · intro i x read
+    rwa [arena_index_agree names names' agree.2.2.2.2.2.2.1 i]
+  · intro text m read
+    rwa [resolve_agree agree ctx text]
+  · intro m d read
+    rwa [lookupDeclInMap_agree agree m]
+
+private theorem nativeMatchArenaAgreement {t t' : term.Terms} {ev ev' : env.Environment}
+    {ctx : synthetic.Context} {n : U32}
+    (store : TermStoreWF t.scope) (store' : TermStoreWF t'.scope)
+    (terms : TermArenasEq t'.scope t.scope)
+    (levels : arenaCell t'.u.levels = arenaCell t.u.levels) (agree : EnvAgrees ev' ev)
+    (names : ArenaWF ev.names) (names' : ArenaWF ev'.names)
+    (keys : ArenaWF ev.name_keys) (keys' : ArenaWF ev'.name_keys) :
+    (NativeMatch t' ev' ctx n ↔ NativeMatch t ev ctx n) :=
+  ⟨nativeMatchOfArenaAgreement (terms.extends store' store) (fun _ _ read => levels ▸ read)
+      agree.symm names' names keys' keys,
+    nativeMatchOfArenaAgreement (terms.symm.extends store store') (fun _ _ read => levels.symm ▸ read)
+      agree names names' keys keys'⟩
+
+/-- Agreeing environments and equal term and level arena values admit the same native receipts. -/
 def AuthorizedAgrees : Prop :=
   ∀ (t t' : term.Terms) (ev ev' : env.Environment) (ctx : synthetic.Context) (n : U32),
     StoreOK t.u.levels t.scope → StoreOK t'.u.levels t'.scope →
     LevelArenaWF t.u.levels → LevelArenaWF t'.u.levels →
-    termCell t'.scope = termCell t.scope → arenaCell t'.u.levels = arenaCell t.u.levels → EnvAgrees ev' ev →
+    TermArenasEq t'.scope t.scope → arenaCell t'.u.levels = arenaCell t.u.levels → EnvAgrees ev' ev →
     ev'.checking_cache = none → ev.checking_cache = none →
     ArenaWF ev.names → ArenaWF ev'.names →
     ArenaWF ev.name_keys → ArenaWF ev'.name_keys →
     (NativeMatch t' ev' ctx n ↔ NativeMatch t ev ctx n)
 
 theorem authorizedAgrees : AuthorizedAgrees := by
-  sorry
+  intro t t' ev ev' ctx n hok hok' _ _ terms levels agree _ _ names names' keys keys'
+  exact nativeMatchArenaAgreement hok.terms.store hok'.terms.store terms levels agree names names' keys keys'
 
 #print axioms authorizedAgrees
 
@@ -549,6 +634,19 @@ theorem bind_ok_of {α β : Type} {x : Result α} {f : α → Result β} {a : α
   subst hx
   simpa using hf
 
+/-- `bind_ok_of` with a fact about the intermediate value handed to the continuation. -/
+theorem bind_ok_step {α β : Type} {x : Result α} {f : α → Result β} {a : α} {b : β} {P : α → Prop}
+    (read : x = Result.ok a ∧ P a) (rest : P a → f a = Result.ok b) :
+    Aeneas.Std.bind x f = Result.ok b :=
+  bind_ok_of read.1 (rest read.2)
+
+/-- `bind_ok_step` carrying a fact about the final value as well. -/
+theorem bind_ok_path {α β : Type} {x : Result α} {f : α → Result β} {a : α} {b : β}
+    {P : α → Prop} {Q : β → Prop}
+    (read : x = Result.ok a ∧ P a) (tail : P a → f a = Result.ok b ∧ Q b) :
+    Aeneas.Std.bind x f = Result.ok b ∧ Q b :=
+  ⟨bind_ok_of read.1 (tail read.2).1, (tail read.2).2⟩
+
 open Classical in
 theorem dite_exists_congr {α β : Type} {P Q : α → Prop} (h : ∀ a, P a ↔ Q a) (f : α → β) :
     (if h : ∃ a, P a then some (f h.choose) else none) = (if h : ∃ a, Q a then some (f h.choose) else none) := by
@@ -556,25 +654,56 @@ theorem dite_exists_congr {α β : Type} {P Q : α → Prop} (h : ∀ a, P a ↔
   subst this
   rfl
 
-/-- Terms with the same node and level cells and an agreeing environment whose checking cache is empty or the same
-read the same world, given that the names matching a reference package agree.
+private noncomputable def staticWorldName (ev : env.Environment) (n : U32) : Result Str := do
+  let a ← env.Environment.impl.names ev
+  let i ← lift (UScalar.cast .Usize n)
+  let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+    alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord a i
+  Result.ok (alloc.sync.Arc.deref a1)
 
-Route: declarations: where `ev` has a dense slice, `get_opt` reads it and `hrows.dense` gives `rows n`; the target map
-gives `rows n` by `hrows.agree hE hc`; without a dense slice both read their maps. `authorized`: clearing only the
-checking cache keeps `NativeMatch` both ways at fixed terms (`.grow`, with unchanged arenas, raw rows and
-resolutions); apply that on each side, then `authorizedAgrees` (both caches empty) for the change of terms.
-`resolve_agree` gives `HeadsKept`. -/
+/-- Equal term and level arena values and an agreeing environment determine the same static world
+when the target checking cache is empty or agrees with the source. -/
 theorem staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
     (hok : StoreOK t.u.levels t.scope) (hok' : StoreOK t'.u.levels t'.scope)
-    (hlw : LevelArenaWF t.u.levels) (hlw' : LevelArenaWF t'.u.levels)
-    (hcN : termCell t'.scope = termCell t.scope)
+    (hterms : TermArenasEq t'.scope t.scope)
     (hcL : arenaCell t'.u.levels = arenaCell t.u.levels) (hE : EnvAgrees ev' ev)
     (hc : ev'.checking_cache = none ∨ ev'.checking_cache = ev.checking_cache) (hrows : EnvRows ev rows)
     (hwN : ArenaWF ev.names) (hwN' : ArenaWF ev'.names)
     (hwK : ArenaWF ev.name_keys) (hwK' : ArenaWF ev'.name_keys) :
     staticWorld t' ev' ctx kn = staticWorld t ev ctx kn := by
-  sorry
+  classical
+  have hcN := hterms.cells_eq hok'.terms.store hok.terms.store
+  have getOpt (n : U32) : env.Environment.get_opt ev' n = env.Environment.get_opt ev n :=
+    (env_get_opt_rows (hrows.agree hE hc) n).trans (env_get_opt_rows hrows n).symm
+  have names (n : U32) : staticWorldName ev' n = staticWorldName ev n := by
+    unfold staticWorldName env.Environment.impl.names
+    simp only [lift, alloc.sync.Arc.deref, bind_ok]
+    let i := UScalar.cast .Usize n
+    have read := arena_index_agree hwN hwN' hE.2.2.2.2.2.2.1 i
+    change verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ev'.names i =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ev.names i at read
+    rw [read]
+  have receipt (n : U32) : NativeMatch t' ev' ctx n ↔ NativeMatch t ev ctx n :=
+    nativeMatchArenaAgreement hok.terms.store hok'.terms.store hterms hcL hE hwN hwN' hwK hwK'
+  unfold staticWorld
+  rw [hcN, hcL]
+  congr 1
+  · funext n
+    rw [getOpt n]
+  · funext n
+    change (if h : ∃ op s, staticWorldName ev' n = .ok s ∧ native.Op.of s = .ok (some op)
+      then some h.choose else none) =
+      (if h : ∃ op s, staticWorldName ev n = .ok s ∧ native.Op.of s = .ok (some op)
+        then some h.choose else none)
+    rw [names n]
+  · funext n
+    apply propext
+    change ((∃ op s, staticWorldName ev' n = .ok s ∧ native.Op.of s = .ok (some op)) ∧ _) ↔
+      ((∃ op s, staticWorldName ev n = .ok s ∧ native.Op.of s = .ok (some op)) ∧ _)
+    rw [names n, receipt n]
 
 #print axioms staticWorld_agree
 #print axioms EnvOK.agree
@@ -584,7 +713,7 @@ theorem staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment}
 static world, environment invariant, name tables and term-store invariants, with the checkpoint closed
 (`parse/transaction.rs:558-588`). The checkpoint's journal entry `e0` agrees with `inpC`'s environment,
 as `env_begin_journaled` gives. -/
-theorem input_rollback_world (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
+theorem input_rollback_world
     {inp inpC inp' : parse.Input} {cp : parse.transaction.Checkpoint} {e0 : env.Environment}
     {snaps : List env.Environment} {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
@@ -664,7 +793,7 @@ theorem input_new_env {threads : core.num.nonzero.NonZero Usize core.num.niche_t
 checkpoint, builder calls, the inner commit, builder calls and the rollback of the outer checkpoint, the
 input reads the static world it read right after the outer checkpoint, keeps its invariants and is
 outside any transaction again. -/
-theorem nested_transaction_trace (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
+theorem nested_transaction_trace
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
     {i0 i1 i2 i3 i4 i5 i6 i7 : parse.Input} {cp cq : parse.transaction.Checkpoint} {kn0 kn : nbe.Known}
     (hnew : parse.Input.new threads = Result.ok i0) (hkn0 : nbe.Known.new i0.env i0.context = Result.ok kn0)

@@ -134,7 +134,7 @@ theorem storeInv_of_meta_replace
       ⟨out4.t, checks, alloc.vec.Vec.deref (alloc.vec.Vec.new _),
         alloc.vec.Vec.deref (alloc.vec.Vec.new _), alloc.vec.Vec.deref (alloc.vec.Vec.new _),
         out4.env, checks.verdict_known⟩
-    exact (view_class_rows_env hE4.table (vw := vw0) rfl (hcls4 vw0 rfl rfl)).symm
+    exact (view_class_rows_env hE4.table (vw := vw0) rfl rfl (hcls4 vw0 rfl rfl)).symm
   have hNotMeta : ∀ dm ∈ dsMeta, dm.name ≠ n := by
     intro dm hdm heq
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hdm
@@ -167,9 +167,9 @@ theorem storeInv_of_meta_replace
     change dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows4 n = some d4
     rw [foldl_update_eq_of_forall_ne (·.name) (fun x => x) dsMeta rows4 n hNotMeta, hr4]
   refine ⟨.Opaque, hslot, ?_, ?_⟩
-  · intro vw hvw _
+  · intro vw hvw empty
     obtain ⟨c', hc'⟩ := view_class_total hEOut (vw := vw) hvw n
-    have hcEq := view_class_rows_env hEOut.table hvw hc'
+    have hcEq := view_class_rows_env hEOut.table hvw empty hc'
     change c' = classOf ((rowsFinal n).map declInfo) at hcEq
     rw [hrFin] at hcEq
     rw [hr4] at hCls4Eq

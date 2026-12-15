@@ -431,6 +431,102 @@ theorem retagCells_below (S_new : Std.U32 → Bool) (k : Nat) :
     · exact retagCells_below S_new k cs (fun b hb => hcs b (List.mem_cons_of_mem _ hb)) a hmem
 end
 
+private theorem retag_neutral_names (node : Std.U32 → Option expr_ast.Node) (S_new : Std.U32 → Bool)
+    (h : CHead) (args : List CVal) (c : Std.U32)
+    (hh : CHeadNames node (retagHead S_new h) c ↔ CHeadNames node h c)
+    (hs : CValListNames node (retagSpine S_new args) c ↔ CValListNames node args c) :
+    CValNames node (retagVal S_new (.neutral h args)) c ↔ CValNames node (.neutral h args) c :=
+  ⟨fun hv => by cases hv with
+    | neuHead h1 => exact .neuHead (hh.mp h1)
+    | neuSpine hm h1 =>
+      obtain ⟨a, ha, haN⟩ := hs.mp ⟨_, hm, h1⟩
+      exact .neuSpine ha haN,
+   fun hv => by cases hv with
+    | neuHead h1 => exact .neuHead (hh.mpr h1)
+    | neuSpine hm h1 =>
+      obtain ⟨a, ha, haN⟩ := hs.mpr ⟨_, hm, h1⟩
+      exact .neuSpine ha haN⟩
+
+private theorem retag_lam_names (node : Std.U32 → Option expr_ast.Node) (S_new : Std.U32 → Bool)
+    (dom : Std.U32) (σ : CEnv) (body : Std.U32) (c : Std.U32)
+    (he : CEnvNames node (retagEnv S_new σ) c ↔ CEnvNames node σ c) :
+    CValNames node (retagVal S_new (.lam dom σ body)) c ↔ CValNames node (.lam dom σ body) c :=
+  ⟨fun hv => by cases hv with
+    | lamDom h1 => exact .lamDom h1
+    | lamBody h1 => exact .lamBody h1
+    | lamEnv h1 => exact .lamEnv (he.mp h1),
+   fun hv => by cases hv with
+    | lamDom h1 => exact .lamDom h1
+    | lamBody h1 => exact .lamBody h1
+    | lamEnv h1 => exact .lamEnv (he.mpr h1)⟩
+
+private theorem retag_pi_names (node : Std.U32 → Option expr_ast.Node) (S_new : Std.U32 → Bool)
+    (dom : Std.U32) (σ : CEnv) (body : Std.U32) (c : Std.U32)
+    (he : CEnvNames node (retagEnv S_new σ) c ↔ CEnvNames node σ c) :
+    CValNames node (retagVal S_new (.pi dom σ body)) c ↔ CValNames node (.pi dom σ body) c :=
+  ⟨fun hv => by cases hv with
+    | piDom h1 => exact .piDom h1
+    | piBody h1 => exact .piBody h1
+    | piEnv h1 => exact .piEnv (he.mp h1),
+   fun hv => by cases hv with
+    | piDom h1 => exact .piDom h1
+    | piBody h1 => exact .piBody h1
+    | piEnv h1 => exact .piEnv (he.mpr h1)⟩
+
+private theorem retag_lamType_names (node : Std.U32 → Option expr_ast.Node) (S_new : Std.U32 → Bool)
+    (d : CVal) (σ : CEnv) (body : Std.U32) (c : Std.U32)
+    (hd : CValNames node (retagVal S_new d) c ↔ CValNames node d c)
+    (he : CEnvNames node (retagEnv S_new σ) c ↔ CEnvNames node σ c) :
+    CValNames node (retagVal S_new (.lamType d σ body)) c ↔ CValNames node (.lamType d σ body) c :=
+  ⟨fun hv => by cases hv with
+    | lamTypeDom h1 => exact .lamTypeDom (hd.mp h1)
+    | lamTypeBody h1 => exact .lamTypeBody h1
+    | lamTypeEnv h1 => exact .lamTypeEnv (he.mp h1),
+   fun hv => by cases hv with
+    | lamTypeDom h1 => exact .lamTypeDom (hd.mpr h1)
+    | lamTypeBody h1 => exact .lamTypeBody h1
+    | lamTypeEnv h1 => exact .lamTypeEnv (he.mpr h1)⟩
+
+private theorem retag_spine_cons_names (node : Std.U32 → Option expr_ast.Node) (S_new : Std.U32 → Bool)
+    (x : CVal) (xs : List CVal) (c : Std.U32)
+    (hx : CValNames node (retagVal S_new x) c ↔ CValNames node x c)
+    (hTail : CValListNames node (retagSpine S_new xs) c ↔ CValListNames node xs c) :
+    CValListNames node (retagSpine S_new (x :: xs)) c ↔ CValListNames node (x :: xs) c :=
+  ⟨fun ⟨v, hv, hvN⟩ => by
+    simp only [retagSpine, List.mem_cons] at hv
+    rcases hv with rfl | hmem
+    · exact ⟨x, List.mem_cons_self .., hx.mp hvN⟩
+    · obtain ⟨a, ha, haN⟩ := hTail.mp ⟨v, hmem, hvN⟩
+      exact ⟨a, List.mem_cons_of_mem _ ha, haN⟩,
+   fun ⟨v, hv, hvN⟩ => by
+    simp only [List.mem_cons] at hv
+    rcases hv with he | hmem
+    · subst v
+      exact ⟨retagVal S_new x, List.mem_cons_self .., hx.mpr hvN⟩
+    · obtain ⟨a, ha, haN⟩ := hTail.mpr ⟨v, hmem, hvN⟩
+      exact ⟨a, List.mem_cons_of_mem _ ha, haN⟩⟩
+
+private theorem retag_cells_cons_names (node : Std.U32 → Option expr_ast.Node) (S_new : Std.U32 → Bool)
+    (x : CVal) (cs : List (Option CVal)) (c : Std.U32)
+    (hx : CValNames node (retagVal S_new x) c ↔ CValNames node x c)
+    (hTail : (∃ a, some a ∈ retagCells S_new cs ∧ CValNames node a c) ↔
+      (∃ a, some a ∈ cs ∧ CValNames node a c)) :
+    (∃ a, some a ∈ retagCells S_new (some x :: cs) ∧ CValNames node a c) ↔
+      (∃ a, some a ∈ (some x :: cs) ∧ CValNames node a c) :=
+  ⟨fun ⟨a, ha, haN⟩ => by
+    simp only [retagCells, List.mem_cons, Option.some.injEq] at ha
+    rcases ha with rfl | hmem
+    · exact ⟨x, List.mem_cons_self .., hx.mp haN⟩
+    · obtain ⟨b, hb, hbN⟩ := hTail.mp ⟨a, hmem, haN⟩
+      exact ⟨b, List.mem_cons_of_mem _ hb, hbN⟩,
+   fun ⟨a, ha, haN⟩ => by
+    simp only [List.mem_cons, Option.some.injEq] at ha
+    rcases ha with he | hmem
+    · subst a
+      exact ⟨retagVal S_new x, List.mem_cons_self .., hx.mpr haN⟩
+    · obtain ⟨b, hb, hbN⟩ := hTail.mpr ⟨a, hmem, haN⟩
+      exact ⟨b, List.mem_cons_of_mem _ hb, hbN⟩⟩
+
 /- `retagVal` preserves all declaration names (`CValNames`, `CHeadNames`, `CEnvNames`). -/
 mutual
 theorem retagHead_names_iff (node : Std.U32 → Option expr_ast.Node) (S_new : Std.U32 → Bool) :
@@ -452,68 +548,31 @@ theorem retagHead_names_iff (node : Std.U32 → Option expr_ast.Node) (S_new : S
        fun h => by cases h with
         | projOwner => exact .projOwner
         | projRecv h1 => exact .projRecv ((retagVal_names_iff node S_new recv c).mpr h1)⟩
+termination_by structural h => h
 
 theorem retagVal_names_iff (node : Std.U32 → Option expr_ast.Node) (S_new : Std.U32 → Bool) :
     ∀ (v : CVal) (c : Std.U32), CValNames node (retagVal S_new v) c ↔ CValNames node v c
   | .neutral h args, c =>
-      ⟨fun hv => by cases hv with
-        | neuHead h1 => exact .neuHead ((retagHead_names_iff node S_new h c).mp h1)
-        | neuSpine hm h1 =>
-          obtain ⟨a, ha, haN⟩ := (retagSpine_names_iff node S_new args c).mp ⟨_, hm, h1⟩
-          exact .neuSpine ha haN,
-       fun hv => by cases hv with
-        | neuHead h1 => exact .neuHead ((retagHead_names_iff node S_new h c).mpr h1)
-        | neuSpine hm h1 =>
-          obtain ⟨a, ha, haN⟩ := (retagSpine_names_iff node S_new args c).mpr ⟨_, hm, h1⟩
-          exact .neuSpine ha haN⟩
-  | .lam _ σ _, c =>
-      ⟨fun hv => by cases hv with
-        | lamDom h1 => exact .lamDom h1
-        | lamBody h1 => exact .lamBody h1
-        | lamEnv h1 => exact .lamEnv ((retagEnv_names_iff node S_new σ c).mp h1),
-       fun hv => by cases hv with
-        | lamDom h1 => exact .lamDom h1
-        | lamBody h1 => exact .lamBody h1
-        | lamEnv h1 => exact .lamEnv ((retagEnv_names_iff node S_new σ c).mpr h1)⟩
-  | .pi _ σ _, c =>
-      ⟨fun hv => by cases hv with
-        | piDom h1 => exact .piDom h1
-        | piBody h1 => exact .piBody h1
-        | piEnv h1 => exact .piEnv ((retagEnv_names_iff node S_new σ c).mp h1),
-       fun hv => by cases hv with
-        | piDom h1 => exact .piDom h1
-        | piBody h1 => exact .piBody h1
-        | piEnv h1 => exact .piEnv ((retagEnv_names_iff node S_new σ c).mpr h1)⟩
-  | .lamType d σ _, c =>
-      ⟨fun hv => by cases hv with
-        | lamTypeDom h1 => exact .lamTypeDom ((retagVal_names_iff node S_new d c).mp h1)
-        | lamTypeBody h1 => exact .lamTypeBody h1
-        | lamTypeEnv h1 => exact .lamTypeEnv ((retagEnv_names_iff node S_new σ c).mp h1),
-       fun hv => by cases hv with
-        | lamTypeDom h1 => exact .lamTypeDom ((retagVal_names_iff node S_new d c).mpr h1)
-        | lamTypeBody h1 => exact .lamTypeBody h1
-        | lamTypeEnv h1 => exact .lamTypeEnv ((retagEnv_names_iff node S_new σ c).mpr h1)⟩
+    retag_neutral_names node S_new h args c (retagHead_names_iff node S_new h c) (retagSpine_names_iff node S_new args c)
+  | .lam dom σ body, c =>
+    retag_lam_names node S_new dom σ body c (retagEnv_names_iff node S_new σ c)
+  | .pi dom σ body, c =>
+    retag_pi_names node S_new dom σ body c (retagEnv_names_iff node S_new σ c)
+  | .lamType d σ body, c =>
+    retag_lamType_names node S_new d σ body c (retagVal_names_iff node S_new d c) (retagEnv_names_iff node S_new σ c)
   | .sort _, _ => Iff.intro (fun h => nomatch h) (fun h => nomatch h)
   | .nat _, _ => Iff.intro (fun h => nomatch h) (fun h => nomatch h)
   | .str _, _ => Iff.intro (fun h => nomatch h) (fun h => nomatch h)
   | .unused, _ => Iff.intro (fun h => nomatch h) (fun h => nomatch h)
+termination_by structural v => v
 
 theorem retagSpine_names_iff (node : Std.U32 → Option expr_ast.Node) (S_new : Std.U32 → Bool) :
     ∀ (xs : List CVal) (c : Std.U32), CValListNames node (retagSpine S_new xs) c ↔ CValListNames node xs c
   | [], _ => Iff.intro (fun ⟨_, h, _⟩ => nomatch h) (fun ⟨_, h, _⟩ => nomatch h)
   | x :: xs, c =>
-      ⟨fun ⟨v, hv, hvN⟩ => by
-        simp only [retagSpine, List.mem_cons] at hv
-        rcases hv with rfl | hmem
-        · exact ⟨x, List.mem_cons_self .., (retagVal_names_iff node S_new x c).mp hvN⟩
-        · obtain ⟨a, ha, haN⟩ := (retagSpine_names_iff node S_new xs c).mp ⟨v, hmem, hvN⟩
-          exact ⟨a, List.mem_cons_of_mem _ ha, haN⟩,
-       fun ⟨v, hv, hvN⟩ => by
-        simp only [List.mem_cons] at hv
-        rcases hv with rfl | hmem
-        · exact ⟨retagVal S_new v, List.mem_cons_self .., (retagVal_names_iff node S_new v c).mpr hvN⟩
-        · obtain ⟨a, ha, haN⟩ := (retagSpine_names_iff node S_new xs c).mpr ⟨v, hmem, hvN⟩
-          exact ⟨a, List.mem_cons_of_mem _ ha, haN⟩⟩
+    retag_spine_cons_names node S_new x xs c
+      (retagVal_names_iff node S_new x c) (retagSpine_names_iff node S_new xs c)
+termination_by structural xs => xs
 
 theorem retagEnv_names_iff (node : Std.U32 → Option expr_ast.Node) (S_new : Std.U32 → Bool) :
     ∀ (σ : CEnv) (c : Std.U32), CEnvNames node (retagEnv S_new σ) c ↔ CEnvNames node σ c
@@ -526,6 +585,7 @@ theorem retagEnv_names_iff (node : Std.U32 → Option expr_ast.Node) (S_new : St
         | cell hm hN =>
           obtain ⟨a, ha, haN⟩ := (retagCells_names_iff node S_new cs c).mpr ⟨_, hm, hN⟩
           exact .cell ha haN⟩
+termination_by structural σ => σ
 
 theorem retagCells_names_iff (node : Std.U32 → Option expr_ast.Node) (S_new : Std.U32 → Bool) :
     ∀ (cs : List (Option CVal)) (c : Std.U32),
@@ -542,18 +602,10 @@ theorem retagCells_names_iff (node : Std.U32 → Option expr_ast.Node) (S_new : 
         obtain ⟨b, hb, hbN⟩ := (retagCells_names_iff node S_new cs c).mpr ⟨a, ha, haN⟩
         exact ⟨b, List.mem_cons_of_mem _ hb, hbN⟩⟩
   | some x :: cs, c =>
-      ⟨fun ⟨a, ha, haN⟩ => by
-        simp only [retagCells, List.mem_cons, Option.some.injEq] at ha
-        rcases ha with rfl | hmem
-        · exact ⟨x, List.mem_cons_self .., (retagVal_names_iff node S_new x c).mp haN⟩
-        · obtain ⟨b, hb, hbN⟩ := (retagCells_names_iff node S_new cs c).mp ⟨a, hmem, haN⟩
-          exact ⟨b, List.mem_cons_of_mem _ hb, hbN⟩,
-       fun ⟨a, ha, haN⟩ => by
-        simp only [List.mem_cons, Option.some.injEq] at ha
-        rcases ha with rfl | hmem
-        · exact ⟨retagVal S_new a, List.mem_cons_self .., (retagVal_names_iff node S_new a c).mpr haN⟩
-        · obtain ⟨b, hb, hbN⟩ := (retagCells_names_iff node S_new cs c).mpr ⟨a, hmem, haN⟩
-          exact ⟨b, List.mem_cons_of_mem _ hb, hbN⟩⟩
+    retag_cells_cons_names node S_new x cs c
+      (retagVal_names_iff node S_new x c) (retagCells_names_iff node S_new cs c)
+termination_by structural cs => cs
+
 end
 
 theorem retagCtx_names_iff (node : Std.U32 → Option expr_ast.Node) (S_new : Std.U32 → Bool)

@@ -109,7 +109,9 @@ theorem rigidBinder_skip {W : World} {L : LogicalWorld} {σ : CEnv} {n len : Nat
   refine ⟨hctx, fun i => ?_, hfm.extend _, fun sup h0 hσ =>
     hσ.push_unused h0 ⟨.sort (.succ .zero), .sortDF⟩⟩
   cases i using Fin.lastCases with
-  | last => exact .inl (by simp [LocalTele.letSubst, Subst.extend_last, Expr.subst])
+  | last =>
+    exact .inl ((Subst.extend_last sub (.sort .zero)).trans
+      (Subst.extend_last Ξ.letSubst (.sort .zero)).symm)
   | cast w =>
     simp only [LocalTele.letSubst, Subst.extend_castSucc]
     exact hsubEq w

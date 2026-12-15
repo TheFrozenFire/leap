@@ -45,7 +45,7 @@ def lam {n : Nat} : Expr ζ 0 n :=
 @[simp] theorem onFalse_subst {k m : Nat} (a b r : Expr ζ 0 k) (σ : Subst ζ 0 k m) :
     (onFalse P L X mod prf a b r).subst σ =
       onFalse P L X mod prf (a.subst σ) (b.subst σ) (r.subst σ) := by
-  simp [onFalse, Expr.subst]
+  simp [onFalse, Expr.subst_lam, Expr.subst_var]
 
 @[simp] theorem body_subst {k m : Nat} (a b r : Expr ζ 0 k) (σ : Subst ζ 0 k m) :
     (body P L X mod prf a b r).subst σ =
@@ -54,7 +54,7 @@ def lam {n : Nat} : Expr ζ 0 n :=
 
 @[simp] theorem lam_subst {k m : Nat} (σ : Subst ζ 0 k m) :
     (lam P L F X mod prf).subst σ = lam P L F X mod prf := by
-  simp [lam, Expr.subst]
+  simp [lam, Expr.subst_lam, Expr.subst_var]
 
 end EuclidHeads
 
@@ -112,7 +112,7 @@ theorem euclid_body_eval {ζ : Sigs} {E : Env ζ} {P : Peano E} {Bl : Bools E} {
     simp only [beq_self_eq_true, ite_true] at hp c2
     have c3 : E[(.nil : Ctx ζ 0 0 0)] ⊢
         .app (konst (X.eqNat P (P.lit 0) (P.lit 0)) (P.lit b)) p ≡ P.lit b : P.nat := by
-      simpa [Expr.subst] using inst3 hFix.constBeta heq (P.litTy b) (by simpa using hp)
+      simpa [Expr.subst_app, Expr.subst_lam, Expr.subst_forallE, Expr.subst_var] using inst3 hFix.constBeta heq (P.litTy b) (by simpa using hp)
     rw [Nat.gcd_zero_left]
     exact c1.trans (c2.trans c3)
   | succ a =>
@@ -122,7 +122,7 @@ theorem euclid_body_eval {ζ : Sigs} {E : Env ζ} {P : Peano E} {Bl : Bools E} {
     have c3 : E[(.nil : Ctx ζ 0 0 0)] ⊢
         .app (EuclidHeads.onFalse P L X mod prf (P.lit (a + 1)) (P.lit b) R) p ≡
         EuclidHeads.call P X mod prf (P.lit (a + 1)) (P.lit b) R p : P.nat := by
-      simpa [Expr.subst] using inst4 hEuc.onFalseBeta (P.litTy (a + 1)) (P.litTy b)
+      simpa [Expr.subst_app, Expr.subst_lam, Expr.subst_forallE, Expr.subst_var] using inst4 hEuc.onFalseBeta (P.litTy (a + 1)) (P.litTy b)
         (by simpa using hR) (by simpa using hp)
     have hy : E[(.nil : Ctx ζ 0 0 0)] ⊢
         X.pair P (ap₂ mod (P.lit b) (P.lit (a + 1))) (P.lit (a + 1)) ≡
@@ -215,7 +215,7 @@ abbrev bitsCtx : Ctx ζ 0 0 4 :=
 @[simp] theorem onFalse_subst {k m : Nat} (g x y r : Expr ζ 0 k) (σ : Subst ζ 0 k m) :
     (Bh.onFalse P Bl L X g x y r).subst σ =
       Bh.onFalse P Bl L X (g.subst σ) (x.subst σ) (y.subst σ) (r.subst σ) := by
-  simp [onFalse, Expr.subst]
+  simp [onFalse, Expr.subst_lam, Expr.subst_var]
 
 @[simp] theorem body_subst {k m : Nat} (g x y r : Expr ζ 0 k) (σ : Subst ζ 0 k m) :
     (Bh.body P Bl L X g x y r).subst σ =
@@ -224,7 +224,7 @@ abbrev bitsCtx : Ctx ζ 0 0 4 :=
 
 @[simp] theorem lam_subst {k m : Nat} (g : Expr ζ 0 k) (σ : Subst ζ 0 k m) :
     (Bh.lam P Bl L F X g).subst σ = Bh.lam P Bl L F X (g.subst σ) := by
-  simp [lam, Expr.subst]
+  simp [lam, Expr.subst_lam, Expr.subst_var]
 
 end BitsHeads
 
@@ -362,7 +362,7 @@ theorem bits_body_eval {ζ : Sigs} {E : Env ζ} {P : Peano E} {Bl : Bools E} {L 
         .app (konst (X.eqNat P (P.lit 0) (P.lit 0))
           (X.ifTrue P Bl L (ap fn ([Bl.lit false, Bl.lit true])) (P.lit b) (P.lit 0))) p ≡
         X.ifTrue P Bl L (ap fn ([Bl.lit false, Bl.lit true])) (P.lit b) (P.lit 0) : P.nat := by
-      simpa [Expr.subst] using inst3 hFix.constBeta heq hx.left (by simpa using hp)
+      simpa [Expr.subst_app, Expr.subst_lam, Expr.subst_forallE, Expr.subst_var] using inst3 hFix.constBeta heq hx.left (by simpa using hp)
     rw [Nat.bitwise.eq_def]
     simp only [ite_true]
     exact c1.trans (c2.trans (c3.trans hx))
@@ -373,7 +373,7 @@ theorem bits_body_eval {ζ : Sigs} {E : Env ζ} {P : Peano E} {Bl : Bools E} {L 
     have c3 : E[(.nil : Ctx ζ 0 0 0)] ⊢
         .app (Bh.onFalse P Bl L X fn (P.lit (a + 1)) (P.lit b) R) p ≡
         Bh.right P Bl L X fn (P.lit (a + 1)) (P.lit b) R p : P.nat := by
-      simpa [Expr.subst] using inst5 hBits.onFalseBeta hf (P.litTy (a + 1)) (P.litTy b)
+      simpa [Expr.subst_app, Expr.subst_lam, Expr.subst_forallE, Expr.subst_var] using inst5 hBits.onFalseBeta hf (P.litTy (a + 1)) (P.litTy b)
         (by simpa using hR) (by simpa using hp)
     have hy : E[(.nil : Ctx ζ 0 0 0)] ⊢
         X.pair P (ap₂ Bh.div (P.lit (a + 1)) (P.lit 2)) (ap₂ Bh.div (P.lit b) (P.lit 2)) ≡

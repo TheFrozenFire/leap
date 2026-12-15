@@ -38,7 +38,7 @@ theorem release_loop_frame : ∀ (i : parse.Input) (j : Usize) (i' : parse.Input
     rfl
 
 /-- A memory release rewrites at most the store pool of an unpacked input: both refusals return the input, and success trims no page. -/
-theorem release_checking_memory_frame (hArc : ArcGetMutLaw) {inp inp' : parse.Input}
+theorem release_checking_memory_frame {inp inp' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (hu : InputUnpacked inp)
     (h : parse.Input.release_checking_memory inp = Result.ok (r, inp')) : { inp' with stores := inp.stores } = inp := by
   unfold parse.Input.release_checking_memory at h
@@ -59,7 +59,7 @@ theorem release_checking_memory_frame (hArc : ArcGetMutLaw) {inp inp' : parse.In
         unfold InputUnpacked at hu ⊢
         rw [he, ht]
         exact hu
-      rw [trim_decoded_pages_unpacked hArc hui hi1]
+      rw [trim_decoded_pages_unpacked hui hi1]
       exact hfr
     · obtain ⟨_, _, h⟩ := bind_eq_ok h
       cases (Prod.mk.inj (Result.ok_injective h)).2; rfl
@@ -89,11 +89,11 @@ theorem InputCore.takeRelease {inp inp' : parse.Input} {rows : U32 → Option en
   obtain ⟨-, rfl⟩ := take_large_checking_release_eq h
   exact hc.congr rfl rfl rfl rfl rfl
 
-theorem InputCore.releaseMem (hArc : ArcGetMutLaw) {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
+theorem InputCore.releaseMem {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
     {k : Nat} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hc : InputCore inp rows k) (h : parse.Input.release_checking_memory inp = Result.ok (r, inp')) :
     InputCore inp' rows k := by
-  have hfr := release_checking_memory_frame hArc hc.unpacked h
+  have hfr := release_checking_memory_frame hc.unpacked h
   exact hc.congr (by rw [← hfr]) (by rw [← hfr]) (by rw [← hfr]) (by rw [← hfr]) (by rw [← hfr])
 
 theorem InputCore.viewOp {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {op : ViewCallOp}

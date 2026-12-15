@@ -13,7 +13,6 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Check
 
 namespace Layered.Session
 
-set_option maxHeartbeats 1000000 in
 -- Unwinding a branch of `install` takes more than the default budget: the extracted body has many nested binds.
 /-- Installing an unsafe declaration keeps the core. -/
 theorem InputCore.install_unsafe {inp out : parse.Input} {d : env.Decl} {value : Option U32} {thm fp : Bool}
@@ -22,7 +21,6 @@ theorem InputCore.install_unsafe {inp out : parse.Input} {d : env.Decl} {value :
     (h : parse.Input.install inp d value thm fp = Result.ok (r, out)) : ∃ rows', InputCore out rows' k := by
   sorry
 
-set_option maxHeartbeats 1000000 in
 -- Unwinding a branch of `install` takes more than the default budget: the extracted body has many nested binds.
 /-- Installing a safe partial declaration keeps the core. -/
 theorem InputCore.install_partial {inp out : parse.Input} {d : env.Decl} {value : Option U32} {thm fp : Bool}

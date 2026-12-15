@@ -18,7 +18,7 @@ accepts and decodes to `WriterRowsWith input reg r`.
 `Arc::ptr_eq` calls. Because a real host run may answer two `Arc::ptr_eq` calls on equal values
 differently, `imagePrefixAllReply`, `sharedBaseImageReply`, and `encodeReply` parameterize over an
 arbitrary 10-bit reply record `PtrEqReplies` with no hypothesis on the replies; `encode_eq_some_reply`
-pins `snapshot.encode.encode` to `encodeReply` unconditionally, and `shared_base_image_reply_coherent`
+pins `snapshot.encode.encode'` to `encodeReply` unconditionally, and `shared_base_image_reply_coherent`
 proves that under `SingleBaseImageCoherent` every reply tuple either takes the fresh branch or
 returns the unique coherent `baseImg`.
 
@@ -229,7 +229,7 @@ noncomputable def sharedBaseImageReply (r : PtrEqReplies) (input : parse.Input) 
     | none => Result.ok none
   | none => Result.ok none
 
-/-- Verbatim continuation of `snapshot.encode.encode` after `shared_base_image` (contains zero
+/-- Verbatim continuation of `snapshot.encode.encode'` after `shared_base_image` (contains zero
 `Arc::ptr_eq` calls). -/
 noncomputable def encodeBody {W : Type} (coreiowriteWriteInst : core.io.write.Write W)
     (coreioseekSeekInst : core.io.seek.Seek W) (input : parse.Input)
@@ -498,7 +498,7 @@ noncomputable def encodeBody {W : Type} (coreiowriteWriteInst : core.io.write.Wr
     | core.result.Result.Err e => Result.ok (core.result.Result.Err e)
   | core.result.Result.Err e => Result.ok (core.result.Result.Err e)
 
-/-- Reply-parametric unfolding of `snapshot.encode.encode` over `r : PtrEqReplies`. -/
+/-- Reply-parametric unfolding of `snapshot.encode.encode'` over `r : PtrEqReplies`. -/
 noncomputable def encodeReply {W : Type} (r : PtrEqReplies)
     (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
     (input : parse.Input) (bootstrap : Slice Std.U8) (source : U64 × U64) (w : W) :
@@ -740,14 +740,14 @@ theorem shared_base_image_eq_some_reply (input : parse.Input)
         unfold sharedBaseImageReply
         simp only [hr1, ho1, ha, ho2, ha1, ho3, hm, ho4, r1, Std.bind_ok, ↓reduceIte]; exact h
 
-/-- Unconditional source pin for `snapshot.encode.encode`: any returning call is realized by
+/-- Unconditional source pin for `snapshot.encode.encode'`: any returning call is realized by
 `encodeReply r` for some `r : PtrEqReplies`, with zero assumptions on `Arc::ptr_eq`. -/
 theorem encode_eq_some_reply {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
     (input : parse.Input) (bootstrap : Slice Std.U8) (source : U64 × U64) (w : W)
     (res : core.result.Result W core.io.error.Error)
-    (h : snapshot.encode.encode wi si input bootstrap source w = Result.ok res) :
+    (h : snapshot.encode.encode' wi si input bootstrap source w = Result.ok res) :
     ∃ r : PtrEqReplies, encodeReply r wi si input bootstrap source w = Result.ok res := by
-  unfold snapshot.encode.encode at h
+  unfold snapshot.encode.encode' at h
   obtain ⟨rw, hrw, h⟩ := bind_eq_ok h
   cases rw with
   | Err e =>
@@ -1196,7 +1196,7 @@ structure WriterSectionsAgree (input : parse.Input) (b : ByteArray) (dir : Direc
 /-- Branch-level specification of `encodeBody` for `base_img = none` (fresh branch) over any
 `bootstrap` slice and expected `reg : Option RegistryProjection`. -/
 def FreshWriterDecodes : Prop :=
-  SortUnstableByKeyLaw → SortUnstableByLaw →
+  SortUnstableByKeyLaw →
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
     (input : parse.Input) (bootstrap : Slice U8) (source : U64 × U64)
     (w0 w : W) (val : flat.writer.Writer W) {fp : U64} (boot : Bool)
@@ -1228,9 +1228,6 @@ def FreshWriterDecodes : Prop :=
       WriterRowsWith input reg V.rows ∧
       WriterSectionsAgree input (bytesOfL (abs w).bytes) d (u8ListToUInt8 bootstrap.val)
 
-
-theorem freshWriterDecodes : FreshWriterDecodes := by
-  sorry
 /-- Branch-level specification of `encodeBody` for `base_img = some baseImg` (extending branch) over
 any `bootstrap` slice and expected `reg : Option RegistryProjection`. -/
 def ExtendingWriterDecodes : Prop :=
@@ -1267,32 +1264,6 @@ def ExtendingWriterDecodes : Prop :=
       WriterRowsWith input reg V.rows ∧
       WriterSectionsAgree input (bytesOfL (abs w).bytes) d (u8ListToUInt8 bootstrap.val)
 
-
-theorem extendingWriterDecodes : ExtendingWriterDecodes := by
-  sorry
-/-- Top-level empty-registry encoder theorem covering BOTH fresh and extending branches, universally
-quantified over all `PtrEqReplies`, carrying `EncoderTablesOK` inductively for repeated restaging. -/
-def WriterDecodesAny : Prop :=
-  SortUnstableByKeyLaw → SortUnstableByLaw →
-  ∀ {W : Type} (r : PtrEqReplies) (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
-    (abs : W → FileSink) (input : parse.Input) (source : U64 × U64) (w0 w : W) {fp : U64},
-    SinkFollows wi si abs →
-    _root_.flat.fingerprint = Result.ok fp →
-    WriterStoreOK input →
-    (∃ baseOpt, SingleBaseImageCoherent input baseOpt ∧
-      ∀ img, baseOpt = some img → ExtendingBaseOK input img) →
-    encodeReply r wi si input (Slice.from ([] : List _) (by simp)) source w0 = Result.ok (.Ok w) →
-    (∀ (c : U64) secs, secs.length = 20 → (abs w).bytes = streamOf fp source c secs →
-      DirChecks (streamDir c.val secs) (bytesOfL (abs w).bytes)) →
-    ∃ d V,
-      loadDirectory (formatOf source fp) (bytesOfL (abs w).bytes) = .ok d ∧
-      Leap.Image.decode (formatOf source fp) (bytesOfL (abs w).bytes) = some V.rows ∧
-      EncoderTablesOK (bytesOfL (abs w).bytes) d V ∧
-      WriterRows input V.rows
-
-
-theorem writerDecodesAny : WriterDecodesAny := by
-  sorry
 /-- Top-level `snapshot::write_bootstrap` pipeline theorem (`encode_bootstrap_registry` followed by
 `encodeReply r` at `snapshot.BOOTSTRAP_SOURCE`), covering BOTH fresh and extending branches,
 universally quantified over all `PtrEqReplies`, carrying `EncoderTablesOK` inductively. -/
@@ -1321,52 +1292,5 @@ def WriteBootstrapDecodes : Prop :=
       WriterRowsWith input (some R) V.rows ∧
       WriterSectionsAgree input (bytesOfL (abs w).bytes) d (u8ListToUInt8 reg.val) ∧
       BootstrapRegistryOf input sections toolchain R
-
-/-- Assembly: `WriterDecodesAny` follows mechanically from `FreshWriterDecodes`,
-`ExtendingWriterDecodes`, and `shared_base_image_reply_coherent`. -/
-theorem writerDecodesAny_of_branches (hf : FreshWriterDecodes) (he : ExtendingWriterDecodes) :
-    WriterDecodesAny := by
-  intro hk hb W r wi si abs input source w0 w fp hs hfp hst ⟨baseOpt, hcoh, hbase⟩ henc hchk
-  unfold encodeReply at henc
-  obtain ⟨rw, hrw, henc⟩ := bind_eq_ok henc
-  cases rw with
-  | Err e => cases Result.ok_injective henc
-  | Ok val =>
-    obtain ⟨bimg, hbimg, henc⟩ := bind_eq_ok henc
-    cases bimg with
-    | none =>
-      obtain ⟨d, V, hd, hproj, hder, htab, hrows, -⟩ :=
-        hf hk hb wi si abs input (Slice.from ([] : List _) (by simp)) source w0 w val false none
-          hs hfp hst hrw henc hchk rfl
-      exact ⟨d, V, hd, Leap.Image.decode_eq_some.mpr ⟨V, hproj, hder, rfl⟩, htab, hrows⟩
-    | some img =>
-      have hbi : baseOpt = some img := shared_base_image_reply_coherent hcoh hbimg
-      obtain ⟨d, V, hd, hproj, hder, htab, hrows, -⟩ :=
-        he hk hb wi si abs input img (Slice.from ([] : List _) (by simp)) source w0 w val false none
-          hs hfp hst (hbase img hbi) hrw henc hchk rfl
-      exact ⟨d, V, hd, Leap.Image.decode_eq_some.mpr ⟨V, hproj, hder, rfl⟩, htab, hrows⟩
-
-/-- Source-level empty-registry `WriterDecodes` (dispatched through `encode_eq_some_reply` +
-`WriterDecodesAny`). -/
-def WriterDecodes : Prop :=
-  SortUnstableByKeyLaw → SortUnstableByLaw →
-  ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
-    (input : parse.Input) (source : U64 × U64) (w0 w : W) {fp : U64},
-    SinkFollows wi si abs →
-    _root_.flat.fingerprint = Result.ok fp →
-    WriterStoreOK input →
-    (∃ baseOpt, SingleBaseImageCoherent input baseOpt ∧
-      ∀ img, baseOpt = some img → ExtendingBaseOK input img) →
-    snapshot.encode.encode wi si input (Slice.from ([] : List _) (by simp)) source w0 = Result.ok (.Ok w) →
-    (∀ (c : U64) secs, secs.length = 20 → (abs w).bytes = streamOf fp source c secs →
-      DirChecks (streamDir c.val secs) (bytesOfL (abs w).bytes)) →
-    ∃ r, Leap.Image.decode (formatOf source fp) (bytesOfL (abs w).bytes) = some r ∧
-      WriterRows input r
-
-theorem writerDecodes_of_any (hany : WriterDecodesAny) : WriterDecodes := by
-  intro hk hb W wi si abs input source w0 w fp hs hfp hst hbase henc hchk
-  obtain ⟨r, hr⟩ := encode_eq_some_reply wi si input (Slice.from ([] : List _) (by simp)) source w0 (.Ok w) henc
-  obtain ⟨_, V, _, hdec, _, hrows⟩ := hany hk hb r wi si abs input source w0 w hs hfp hst hbase hr hchk
-  exact ⟨V.rows, hdec, hrows⟩
 
 end Layered.Check

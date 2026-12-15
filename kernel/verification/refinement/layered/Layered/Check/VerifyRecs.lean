@@ -44,7 +44,7 @@ theorem verify_rec_rhss_ok (v us : alloc.vec.Vec U32) (vals : List Lvl) (Id : Pr
   intro loop ih iter i rhss out h hok hlw hinst hus hid
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
   obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases o with
   | none =>
     cases Result.ok_injective h
@@ -54,7 +54,7 @@ theorem verify_rec_rhss_ok (v us : alloc.vec.Vec U32) (vals : List Lvl) (Id : Pr
   | some a =>
     simp only at h
     obtain ⟨⟨i1, t⟩, hinsta, h⟩ := bind_eq_ok h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨rhss1, hpush, h⟩ := bind_eq_ok h
     obtain ⟨hxN, hxL, hok1, hlw1, hinst1, hraw⟩ :=
       instantiate_levels_ok hok hlw (by rw [vec_deref_val]; exact hus) hinst hinsta
@@ -96,7 +96,7 @@ theorem verify_rec_rules_same (i : parse.Input) (i1 : U32) (v : alloc.vec.Vec U3
   intro loop ih iter seen out h i' hout hw hS
   subst hout
   obtain ⟨⟨o2, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   rcases zip_slice_next hnext with ⟨rfl, hemp⟩ | ⟨rhs, e, rfl, hfst, hsnd⟩
   · simp only at h
     cases Result.ok_injective h
@@ -106,7 +106,7 @@ theorem verify_rec_rules_same (i : parse.Input) (i1 : U32) (v : alloc.vec.Vec U3
     exact ⟨rfl, fun _ hp => by cases hp⟩
   · simp only at h
     obtain ⟨⟨b4, seen1⟩, hst, h⟩ := bind_eq_ok h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨hS1, hsame⟩ := same_term_ok i.t rhs e.rhs seen _ hst hw hS
     split at h
     · rename_i hb4
@@ -117,7 +117,7 @@ theorem verify_rec_rules_same (i : parse.Input) (i1 : U32) (v : alloc.vec.Vec U3
       · exact hsame hb4
       · exact hall p hp
     · unwind h
-      all_goals simp at h
+      simp at h
 
 #print axioms verify_rec_rules_same
 
@@ -164,7 +164,7 @@ theorem verify_rec_main_ok (input : parse.Input) (i : U32) (v : alloc.vec.Vec U3
   partial_induct inductive.verify_rec_loop0
   intro loop ih iter out h
   obtain ⟨⟨o2, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   rcases zip_slice_next hnext with ⟨rfl, hemp⟩ | ⟨a, e, rfl, hfst, hsnd⟩
   · simp only at h
     have hz : (sliceRest iter.fst).zip (sliceRest iter.snd) = [] := by
@@ -172,15 +172,15 @@ theorem verify_rec_main_ok (input : parse.Input) (i : U32) (v : alloc.vec.Vec U3
     rw [hz]
     refine ⟨fun _ hp => (by simp at hp), ?_⟩
     obtain ⟨⟨us, t⟩, hpl, h⟩ := bind_eq_ok h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨⟨actual_ty, t1⟩, hia, h⟩ := bind_eq_ok h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨iter2, hiter2, h⟩ := bind_eq_ok h
     obtain ⟨⟨i7, rhss1⟩, hl0, h⟩ := bind_eq_ok h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨seen, hseen, h⟩ := bind_eq_ok h
     obtain ⟨⟨b4, seen1⟩, hst, h⟩ := bind_eq_ok h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨s5, hs5, h⟩ := bind_eq_ok h
     -- the parameter levels and the instantiated type
     obtain ⟨hscT, hokT, hlwT, hinstT, hxLT⟩ := (terms_param_levels_steps hpl).ok hok hlw hinst
@@ -201,14 +201,14 @@ theorem verify_rec_main_ok (input : parse.Input) (i : U32) (v : alloc.vec.Vec U3
       simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
         std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hseen
       unwind hseen
-      all_goals (cases Result.ok_injective hseen; simp [SetMem, KernelModel.FiniteMap.empty])
+      cases Result.ok_injective hseen; simp [SetMem, KernelModel.FiniteMap.empty]
     have hw7 := hok7.terms.store
     obtain ⟨hS1, hsame⟩ := same_term_ok i7.t actual_ty i4 seen _ hst hw7 (fun k hk => absurd hk (hnone k))
     cases b4 with
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte] at hs5
       unwind hs5
-      all_goals (cases Result.ok_injective hs5; simp at h)
+      cases Result.ok_injective hs5; simp at h
     | true =>
       simp only [↓reduceIte] at hs5
       obtain ⟨i8, hi8, hs5⟩ := bind_eq_ok hs5
@@ -282,11 +282,11 @@ theorem verify_rec_main_ok (input : parse.Input) (i : U32) (v : alloc.vec.Vec U3
     split at hs2
     · cases Result.ok_injective hs2
       unwind h
-      all_goals simp at h
+      simp at h
     · split at hs2
       · cases Result.ok_injective hs2
         unwind h
-        all_goals simp at h
+        simp at h
       · rename_i hc hnf
         cases Result.ok_injective hs2
         obtain ⟨hpairs, hrest⟩ := ih iter1 out h
@@ -389,11 +389,11 @@ theorem verify_rec_ok {input input' : parse.Input} {actual : inductive.Rec} {gen
   case true =>
     simp only [↓reduceIte] at h1
     unwind h1
-    all_goals simp at h1
+    simp at h1
   simp only [Bool.false_eq_true, ↓reduceIte] at h1
   obtain ⟨it, hit, h2⟩ := bind_eq_ok h1
   obtain ⟨⟨o, it'⟩, hfind, h3⟩ := bind_eq_ok h2
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h3
+  simp only [Aeneas.Std.uncurry_apply_pair] at h3
   obtain ⟨r, hr, h4⟩ := bind_eq_ok h3
   unfold core.slice.Slice.iter at hit
   cases Result.ok_injective hit
@@ -402,7 +402,7 @@ theorem verify_rec_ok {input input' : parse.Input} {actual : inductive.Rec} {gen
     simp only [core.option.Option.ok_or] at hr
     cases Result.ok_injective hr
     unwind h4
-    all_goals simp at h4
+    simp at h4
   | some val =>
   simp only [core.option.Option.ok_or] at hr
   cases Result.ok_injective hr
@@ -414,10 +414,10 @@ theorem verify_rec_ok {input input' : parse.Input} {actual : inductive.Rec} {gen
   have hmem' : val ∈ generated.val := by simpa [sliceRest] using hmem
   simp only at h4
   split at h4
-  · unwind h4; all_goals simp at h4
+  · unwind h4; simp at h4
   rename_i hus
   split at h4
-  · unwind h4; all_goals simp at h4
+  · unwind h4; simp at h4
   rename_i hlen
   split at h4
   case h_2 => simp at h4
@@ -472,16 +472,16 @@ theorem verify_rec_ok {input input' : parse.Input} {actual : inductive.Rec} {gen
   case true =>
     simp only [↓reduceIte] at h7
     unwind h7
-    all_goals simp at h7
+    simp at h7
   simp only [Bool.false_eq_true, ↓reduceIte] at h7
   split at h7
-  · unwind h7; all_goals simp at h7
+  · unwind h7; simp at h7
   rename_i hrl
   obtain ⟨it2, hit2, h8⟩ := bind_eq_ok h7
   obtain ⟨iter, hiter, h9⟩ := bind_eq_ok h8
   obtain ⟨s3, hs3, h10⟩ := bind_eq_ok h9
   cases s3 with
-  | inl p => unwind h10; all_goals simp at h10
+  | inl p => unwind h10; simp at h10
   | inr i8 =>
   have hfin := Result.ok_injective h10
   simp only [Prod.mk.injEq] at hfin
@@ -604,7 +604,7 @@ theorem verify_recs_loop_ok (generated : Slice env.Decl) (names : Slice U32) :
   intro loop ih iter input out h hok hlw hinst hgen
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
   obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none =>
     cases Result.ok_injective h1
@@ -614,7 +614,7 @@ theorem verify_recs_loop_ok (generated : Slice env.Decl) (names : Slice U32) :
   | some actual =>
     simp only at h1
     obtain ⟨⟨r, input1⟩, hvr, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     cases r with
     | Err _ => cases Result.ok_injective h2
     | Ok u =>
@@ -665,17 +665,17 @@ theorem verify_recs_loop_ok (generated : Slice env.Decl) (names : Slice U32) :
 theorem filter_pops {I T P : Type} {it : core.iter.traits.iterator.Iterator I T} {rest : I → List T}
     (hit : NextPops it.next rest) {p : core.ops.function.FnMut P T Bool} {q : P → T → Bool}
     (hq : ∀ (c : P) x b c', p.call_mut c x = Result.ok (b, c') → b = q c x ∧ c' = c) :
-    NextPops (StdModel.filterNext it p) (fun f => (rest f.iter).filter (q f.predicate)) := by
+    NextPops (StdModel.filterNext it p) (fun f => (rest f.source).filter (q f.predicate)) := by
   suffices ∀ m out, StdModel.filterNext it p m = Result.ok out →
-      out.1 = ((rest m.iter).filter (q m.predicate)).head? ∧
-        (rest out.2.iter).filter (q out.2.predicate) = ((rest m.iter).filter (q m.predicate)).tail from
+      out.1 = ((rest m.source).filter (q m.predicate)).head? ∧
+        (rest out.2.source).filter (q out.2.predicate) = ((rest m.source).filter (q m.predicate)).tail from
     fun m m' o h => this m (o, m') h
   partial_induct StdModel.filterNext
   intro loop ih m out h
   obtain ⟨⟨item, it1⟩, hn, h1⟩ := bind_eq_ok h
   obtain ⟨ho, hrest⟩ := hit _ _ _ hn
   simp only [Aeneas.Std.uncurry_apply_pair] at h1
-  cases hr : rest m.iter with
+  cases hr : rest m.source with
   | nil =>
     rw [hr] at ho hrest
     subst ho

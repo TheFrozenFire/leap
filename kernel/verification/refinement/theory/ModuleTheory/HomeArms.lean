@@ -52,8 +52,8 @@ noncomputable def HomeBlockStep (fullInd : Bool) (C : CaptureData Nat) (h : Modu
     (∀ (nl : Nat) (η : Head W₁.ζ (.const .axiom nl)), ∃ η₀ : Head W₀.ζ (.const .axiom nl), η = η₀.map ext.sigs)
 
 /-- The evidence each home arm receives, by the kind of the submission. -/
-noncomputable def HomeRecordEvidence (fullInd : Bool) (C : CaptureData Nat) (O : Origins Nat)
-    (Base : BasePred) (h : ModuleCut Nat) (q : RecordView Nat) : Prop :=
+noncomputable def HomeRecordEvidence (fullInd : Bool) (C : CaptureData Nat)
+    (h : ModuleCut Nat) (q : RecordView Nat) : Prop :=
   let o : Placement := ⟨q.epoch, q.eventIdx, 0⟩
   match q.submittedSafe, q.submitted with
   | _, .mutualDefs _ .safe => False
@@ -108,7 +108,7 @@ theorem home_arm {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {Base 
     (atHome : O.homeItem (O.orgRec (.submitted q)) = .submitted q)
     (fresh : ¬ D.inDom (h.push (.submitted q))) (orgInj₁ : OrgInj id O (h.push (.submitted q)))
     (wf : CutWF C (h.push (.submitted q))) (unique : QuotUniqueAt id C (h.push (.submitted q)))
-    (ev : HomeRecordEvidence fullInd C O Base h q) (caps : HomeCaptures fullInd C D h q hh) :
+    (ev : HomeRecordEvidence fullInd C h q) (caps : HomeCaptures fullInd C D h q hh) :
     ∃ W₁ : TWorld, Inv fullInd C O Base (D.extend (h.push (.submitted q)) W₁ (TDiagramM.closes_push hh)) := by
   have shape := wf.submittedParts.2.2.1
   have cells : ∀ r ∈ h.rows id, InstalledCellsAgree C r := fun r hr =>
@@ -117,13 +117,11 @@ theorem home_arm {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {Base 
     ⟨np, ts⟩ | ⟨sig, k⟩ | ⟨ds, _ | _ | _⟩ <;>
   cases hs : q.submittedSafe <;>
   simp only [HomeRecordEvidence, hs, hq] at ev
-  all_goals first
-    | exact ev.elim
+  all_goals try first
     | exact home_flagged inv baseMono hh home₀ atHome fresh orgInj₁ wf cells hs caps
     | exact home_axiom inv baseMono hh home₀ atHome fresh orgInj₁ wf cells hs hq ev caps
     | exact home_def inv baseMono hh home₀ atHome fresh orgInj₁ wf cells hs hq ev caps
     | exact home_block inv baseMono hh home₀ atHome fresh orgInj₁ wf cells ev caps
-    | skip
   · -- a theorem
     refine home_opaque inv baseMono hh home₀ atHome fresh orgInj₁ wf cells hs ?_ (fun W₀ W₁ st => ?_)
       (by simp [submittedField, hq]) ev caps

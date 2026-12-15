@@ -904,11 +904,11 @@ theorem ReaderBinds.after_cells_eq_wireViews {H : Type} {inst : parse.artifact.S
     hEffTypes (payNames.symm ▸ distinct)
   obtain ⟨settled, flush, closedTerms⟩ := artifact_commit_terms call.closeModule
   have idleJobs := call.replay_idle arc mapErrOk table unmasked
-  have settledTerms := (flush_idle mapErr idleJobs flush).1
+  have settledTerms := (flush_idle idleJobs flush).1
   obtain ⟨_, inactive, jobs, _, _, _⟩ :=
     call.close_payload_rows arc mapErrOk openedRows mask active payTrace payNames
   have finalTerms : after.t = call.replayed.t :=
-    (call.publish.committed arc mapErr mapErrOk jobs inactive).2.2.2.1.trans
+    (call.publish.committed arc mapErrOk jobs inactive).2.2.2.1.trans
       (closedTerms.trans settledTerms)
   have hTablesToAfterLevels : ArenaExtends call.replay.afterTables.t.u.levels after.t.u.levels := by
     rw [finalTerms, ← dirTerms, ← afterTermsLevelsEq]

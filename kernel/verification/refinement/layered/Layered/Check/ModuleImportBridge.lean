@@ -784,6 +784,47 @@ private theorem chain_root_eq {k : Nat} {src : Fin (k + 1) → ModuleCut Nat}
       rw [srcPush j']; rfl
     exact hStep.symm.trans (ih j'.succ (by simp at hj ⊢; omega))
 
+/-- Source/target chain worlds, morphisms, and the `PlacedChain` over a fixed diagram `D'`
+realizing `t₀.imported blocks`. -/
+private theorem placed_chain_of_inv {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat}
+    {Base : BasePred} {D₀ D' : TDiagramM} (hLe : D₀.Le D') (inv' : Inv fullInd C O Base D')
+    {t₀ : ModuleCut Nat} {blocks : List (ReplayBlock Nat)} (hd' : D'.inDom (t₀.imported blocks))
+    {src : Fin (blocks.length + 1) → ModuleCut Nat} {srcItem : Fin blocks.length → ModuleItem Nat}
+    (srcIn₀ : ∀ j, D₀.inDom (src j))
+    (srcPush : ∀ j : Fin blocks.length, src j.succ = (src j.castSucc).push (srcItem j))
+    {eSrc eTgt : Nat}
+    (hSrcRoot : (src (Fin.last blocks.length)).root = .fresh eSrc)
+    (hTgtRoot : t₀.root = .fresh eTgt)
+    (hSameOrigin : ∀ (x : ModuleItem Nat) κ,
+      ∀ r ∈ x.rows id, ∀ r' ∈ (O.homeItem κ).rows id, O.org r.occ = O.org r'.occ → O.orgRec x = κ)
+    (hSameRec : ∀ j : Fin blocks.length, O.orgRec (.replay (blocks[j])) = O.orgRec (srcItem j))
+    {φ : Placement → Placement}
+    (hEmbed : ∀ j : Fin (blocks.length + 1),
+      OriginEmbedding id O (src j) (t₀.imported (blocks.take j.val)) φ) :
+    ∃ (srcIn : ∀ j, D'.inDom (src j))
+      (tgtIn : ∀ j : Fin (blocks.length + 1), D'.inDom (t₀.imported (blocks.take j.val)))
+      (mor : ∀ j, WMor (D'.world _ (srcIn j)) (D'.world _ (tgtIn j)) φ),
+      Nonempty (PlacedChain D' blocks.length src (fun j => t₀.imported (blocks.take j.val))
+        srcIn tgtIn φ mor) := by
+  have srcIn : ∀ j, D'.inDom (src j) := fun j => hLe.inDom (srcIn₀ j)
+  have tgtIn : ∀ j : Fin (blocks.length + 1), D'.inDom (t₀.imported (blocks.take j.val)) := by
+    intro j
+    have hPre : (t₀.imported (blocks.take j.val)).IsPrefix (t₀.imported blocks) := by
+      conv_rhs => rw [← List.take_append_drop j.val blocks, imported_append]
+      exact imported_isPrefix _ _
+    exact hPre.inDom hd'
+  have hc : Coherent D' O := inv'.coherent (fun _ x _ κ _ r hr r' hr' h => hSameOrigin x κ r hr r' hr' h)
+  have hMorEx : ∀ j : Fin (blocks.length + 1),
+      Nonempty (WMor (D'.world _ (srcIn j)) (D'.world _ (tgtIn j)) φ) := fun j =>
+    coherence hc inv'.fresh (src j) (srcIn j) ((chain_root_eq srcPush j).trans hSrcRoot)
+      _ (tgtIn j) ((imported_root t₀ (blocks.take j.val)).trans hTgtRoot) φ (hEmbed j)
+  let mor : ∀ j, WMor (D'.world _ (srcIn j)) (D'.world _ (tgtIn j)) φ := fun j => Classical.choice (hMorEx j)
+  have tgtPush : ∀ j : Fin blocks.length, t₀.imported (blocks.take j.succ.val) =
+      (t₀.imported (blocks.take j.castSucc.val)).push (.replay (blocks[j])) := fun j =>
+    imported_take_succ t₀ blocks j.isLt
+  exact ⟨srcIn, tgtIn, mor,
+    placedChain hc mor srcItem (fun j => .replay (blocks[j])) srcPush tgtPush hSameRec hEmbed⟩
+
 /-- End-to-end `PlacedChain` (`PlacedDelta` core) bridge for a returning acquisition (`ReceiverAt I a`):
 given a source block chain `src : Fin (k + 1) → ModuleCut Nat` in `D₀` (originating at a fresh cut)
 whose blocks correspond to `recv.localReturn.blocks` under one placement map `φ`, stepping
@@ -884,26 +925,8 @@ theorem import_section_placed_chain {LaterOp : Type → Type} {b : BuildIdentity
   intro l k tgt
   obtain ⟨D', hLe, hd', inv'⟩ :=
     import_section_replay_bridge recv arc mapErr mapErrOk preInput unmasked ht₀ inv₀ hMono hBlockStep
-  have srcIn : ∀ j, D'.inDom (src j) := fun j => hLe.inDom (srcIn₀ j)
-  have tgtIn : ∀ j : Fin (k + 1), D'.inDom (tgt j) := by
-    intro j
-    have hSplit : l.blocks = l.blocks.take j.val ++ l.blocks.drop j.val := (List.take_append_drop j.val l.blocks).symm
-    have hPre : (tgt j).IsPrefix (t₀.imported l.blocks) := by
-      dsimp only [tgt]
-      conv_rhs => rw [hSplit, imported_append]
-      exact imported_isPrefix _ _
-    exact hPre.inDom hd'
-  have hc : Coherent D' O := inv'.coherent (fun _ x _ κ _ r hr r' hr' h => hSameOrigin x κ r hr r' hr' h)
-  have hMorEx : ∀ j : Fin (k + 1), Nonempty (WMor (D'.world _ (srcIn j)) (D'.world _ (tgtIn j)) φ) := by
-    intro j
-    exact coherence hc inv'.fresh (src j) (srcIn j) ((chain_root_eq srcPush j).trans hSrcRoot)
-      (tgt j) (tgtIn j) ((imported_root t₀ (l.blocks.take j.val)).trans hTgtRoot) φ (hEmbed j)
-  let mor : ∀ j, WMor (D'.world _ (srcIn j)) (D'.world _ (tgtIn j)) φ := fun j => Classical.choice (hMorEx j)
-  have tgtPush : ∀ j : Fin k, tgt j.succ = (tgt j.castSucc).push (.replay (l.blocks[j])) := by
-    intro j
-    exact imported_take_succ t₀ l.blocks j.isLt
-  have hChain : Nonempty (PlacedChain D' k src tgt srcIn tgtIn φ mor) :=
-    placedChain hc mor srcItem (fun j => .replay (l.blocks[j])) srcPush tgtPush hSameRec hEmbed
+  obtain ⟨srcIn, tgtIn, mor, hChain⟩ :=
+    placed_chain_of_inv hLe inv' hd' srcIn₀ srcPush hSrcRoot hTgtRoot hSameOrigin hSameRec hEmbed
   exact ⟨D', hLe, hd', srcIn, tgtIn, inv', (inv'.ok _ hd').1, mor, hChain,
     fun j {_} η {_} ls v => recAllowed_mor (mor j) η ls v⟩
 
