@@ -3809,10 +3809,12 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     // Their entries are the images' objects, persistent: only the arrays made here go.
     let (entries_root, cold_root, ir_root) = (env::State::adopt(entries_root), cold_root.map(env::State::adopt), env::State::adopt(ir_root));
     let (ir_exts, ir_decls) = ir_summary(ir_root.ref_handle());
+    let exported_entries_hash = exported_part_hash(rt, &format!("{name}#exported"), Some(entries_root.ref_handle()))?;
+    let exported_cold_entries_hash = exported_part_hash(rt, &format!("{name}#cold-exported"), cold_root.as_ref().map(|r| r.ref_handle()))?;
     let entries = compact_entries(rt, name, entries_root.ref_handle())?;
     let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &format!("{name}#cold"), r.ref_handle())).transpose()?;
     let ir = compact_entries(rt, &format!("{name}#ir"), ir_root.ref_handle())?;
-    Ok((stock, ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls }, StockImages { olean, parts: n }, consumed))
+    Ok((stock, ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls, exported_entries_hash, exported_cold_entries_hash }, StockImages { olean, parts: n }, consumed))
 }
 
 /// The `.olean` image of a module of stock's build, kept for the process as [`stock_module`]'s are: names and terms

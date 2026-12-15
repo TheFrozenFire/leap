@@ -275,7 +275,7 @@ fn install_prefetched_artifact(
     warm_zygote: bool,
     allow_repack: bool,
 ) -> Option<([u64; 3], Option<crate::artifact::Hash>)> {
-    let PrefetchedArtifact { artifact, manifest, output, records } = prefetched;
+    let PrefetchedArtifact { artifact, manifest, mut output, records } = prefetched;
     let mut needs_repack = false;
     if let Some(manifest) = manifest {
         if artifact.header != cx.artifacts.header(k, artifact.header.origin) {
@@ -314,8 +314,8 @@ fn install_prefetched_artifact(
     if load_entries && !needs_repack {
         crate::elab::lean_meta::install_module_entries(
             &mut cx.e, module, &artifact, output.entries_immutable,
-            output.cold_entries_immutable, output.cold_entries_exts,
-            output.ir_immutable, output.ir_exts, output.ir_decls,
+            output.cold_entries_immutable, output.cold_entries_exts.take(),
+            output.ir_immutable, output.ir_exts.take(), output.ir_decls.take(),
         ).expect("read module entries");
     }
     let meta = &mut cx.e.m;
@@ -413,6 +413,9 @@ fn install_prefetched_artifact(
         if is_zygote && !meta.kernel_deferred.is_empty() {
             flush_deferred_kernel_in(meta);
         }
+        if !super::recovery::in_lane() {
+            let _ = meta.with_live_kernel(|_| Ok(()));
+        }
         let (mut added, unsafe_defs): (Vec<_>, Vec<_>) = meta.env.since(&meta.st, first_env).partition(|c| !c.unsafe_);
         added.extend(unsafe_defs);
         let native = cx.artifacts.native(k, meta.modules.as_ref().expect("the build's modules"));
@@ -421,7 +424,7 @@ fn install_prefetched_artifact(
         } else {
             crate::kernel::worker::Provenance::Source
         };
-        let checked = meta.with_live_kernel(|kernel| {
+        let checked = meta.kernel.as_mut().map(|kernel| {
             let res = kernel.begin_module(native.clone())
                 .and_then(|()| {
                     kernel.check_stand_in(&meta.st, &meta.env, &added, &crate::kernel::worker::Limits::NONE)
@@ -480,8 +483,8 @@ fn install_prefetched_artifact(
         if load_entries {
             crate::elab::lean_meta::install_module_entries(
                 &mut cx.e, module, &new_artifact, output.entries_immutable,
-                output.cold_entries_immutable, output.cold_entries_exts,
-                output.ir_immutable, output.ir_exts, output.ir_decls,
+                output.cold_entries_immutable, output.cold_entries_exts.take(),
+                output.ir_immutable, output.ir_exts.take(), output.ir_decls.take(),
             ).expect("read repacked module entries");
         }
         final_hash = new_hash;

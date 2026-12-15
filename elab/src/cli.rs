@@ -5533,7 +5533,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         let trans_info = if allow_interface {
             m.imports.iter().map(|i| {
                 let d = digests.get(i.module.as_str()).copied()?;
-                Some((crate::build::interface::ImportEdge { module: &i.module, public: i.public, all: i.all, meta: i.meta }, d))
+                Some((crate::build::interface::ImportEdge { module: &i.module, public: i.is_exported, all: i.import_all, meta: i.is_meta }, d))
             }).collect::<Option<Vec<_>>>().map(|edges| crate::build::interface::compute_import_and_trans(m.module, edges))
         } else {
             None
@@ -5637,7 +5637,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         let trans_info = if allow_interface {
             m.imports.iter().map(|imp| {
                 let d = final_digests.get(imp.module.as_str()).copied()?;
-                Some((crate::build::interface::ImportEdge { module: &imp.module, public: imp.public, all: imp.all, meta: imp.meta }, d))
+                Some((crate::build::interface::ImportEdge { module: &imp.module, public: imp.is_exported, all: imp.import_all, meta: imp.is_meta }, d))
             }).collect::<Option<Vec<_>>>().map(|edges| crate::build::interface::compute_import_and_trans(m.module, edges))
         } else {
             None
@@ -8479,6 +8479,7 @@ package dep
                 missing_reads: Vec::new(),
                 stock_files: Vec::new(),
                 path_dependent,
+                self_digests: None,
             },
         );
         let m_pure = mk_mod("Dep.Pure", &[]);

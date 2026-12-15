@@ -1819,7 +1819,7 @@ mod tests {
             index: root.join("index"),
             modules: root.join("modules"),
             stamps_dir: None,
-            file_stamps: RwLock::new(None),
+            file_stamps: std::sync::RwLock::new(None),
         };
         for d in [&ws.join("Pkg"), &build, &cache.store, &cache.index, &cache.modules] {
             std::fs::create_dir_all(d).unwrap();
