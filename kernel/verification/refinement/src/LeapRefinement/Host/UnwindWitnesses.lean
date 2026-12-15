@@ -2759,7 +2759,7 @@ private theorem witness_empty_unwind_caller (src : std.path.PathBuf) :
       (fun p l post heq c₁ a₁ hobs h hu u' hu' => by
         have hm : l ∈ hPreR := heq ▸ List.mem_append_right _ List.mem_cons_self
         simp [hPreR, witnessEmptyUnwindPre, wLogNew] at hm
-        rcases hm with rfl | rfl | rfl | rfl | rfl | rfl <;> try cases hobs
+        rcases hm with rfl | rfl | rfl | rfl | rfl | rfl <;> cases hobs
         simp [witnessDiscipline, cR] at hu hu'; omega)
   · rw [hlog_eq]; exact openCalls_append_normal hpreOpen hinnerR
 
@@ -2873,7 +2873,7 @@ theorem commitCp_unwind_admits_token_drop_and_bans_input_reuse
       · cases hobs
     · intro p l hp h hobs
       rcases hsplit p l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
-        try cases hobs
+        cases hobs
       · -- dropPublic (.token (0, 0)) after unwound commitCp: Live and not open!
         refine ⟨⟨[l0, l1, l2], l3, [l4, l5], rfl,
             ⟨.checkpoint 0, inp0, .Ok (0, 0), (inp1, .Ok cp), rfl, List.mem_singleton.mpr rfl⟩,
@@ -2900,7 +2900,7 @@ theorem commitCp_unwind_admits_token_drop_and_bans_input_reuse
           fun _ _ ho _ _ => by rw [hopen06] at ho; cases ho⟩
     · intro p l hp c args ret out hobs
       rcases hsplit p l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
-        try cases hobs
+        cases hobs
       · exact ⟨by simp [OpenCalls, l0, l1], [], [], rfl, fun _ h => nomatch h⟩
       · exact ⟨by simp [OpenCalls, l0, l1, l2, l3], [l0, l1], [], rfl, fun _ h => nomatch h⟩
     · intro p l hp _ p' l' hp' _
@@ -2921,12 +2921,12 @@ theorem commitCp_unwind_admits_token_drop_and_bans_input_reuse
       rw [hln l hm1, hln l' hm2]
     · intro p l hp c args hobs
       rcases hsplit p l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
-        try cases hobs
+        cases hobs
       exact ⟨by simp [OpenCalls, l0, l1, l2, l3, l4, l5], [l0, l1, l2, l3], [], rfl, fun _ h => nomatch h⟩
     · intro p l post heq c args hobs h hu l' hl'
       have hp : p ++ [l] <+: log := ⟨post, by simpa [List.append_assoc] using heq.symm⟩
       rcases hsplit p l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
-        try cases hobs
+        cases hobs
       have hpost : post = [l6, l7] := by
         have h1 : [l0, l1, l2, l3, l4] ++ l5 :: post = [l0, l1, l2, l3, l4] ++ l5 :: [l6, l7] := heq.symm
         exact (List.cons.inj (List.append_cancel_left h1)).2
