@@ -7464,27 +7464,6 @@ private theorem commit_checkpoint_failed_twin {s0 sMid : parse.Input}
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
       exact ⟨⟨eFl, rfl⟩, rfl⟩
 
-private theorem encodeReads_of_prepublish {s : parse.Input} {k : Model.KM}
-    {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
-    (rep : RepMPrePublish s k M g ctr) : Leap.Host.Transfer.EncodeReads s := by
-  let terms := rep.packed.terms.phys.store.terms.store
-  exact {
-    packed := terms.packed.base
-    extra := terms.extra.base
-    levelArgs := terms.level_args.base
-    wideMasks := terms.wide_masks.base
-    nats := terms.nats.base
-    strs := terms.strs.base
-    levels := rep.packed.terms.phys.levels.mem.base
-    decls := fun fm found => (rep.packed.declsFlat.flatOK fm found).1
-    names := rep.packed.keys.keys.tables.1.base
-    nameMap := fun fm found => (rep.packed.nameMapFlat.flatOK fm found).1
-    nameKeys := rep.packed.keys.keys.tables.2.1.base
-    closures := rep.views.viewsBases.2
-    identities := rep.views.identitiesFlatOK
-    nativeIndicesNone := rep.views.nativeIndicesFlatNone
-    copyOfNone := rep.views.copyMapsUnpacked.2 }
-
 private theorem no_fixed_copy_at_publication
     {s s1 : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {v : Model.View} {M : Model.ModuleArg} {rows : parse.artifact.arena.Rows}
@@ -7822,7 +7801,18 @@ theorem commit_encodes
               have hencSrc : parse.artifact.encode
                   parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher
                   s1 rawMod rawProv imports (alloc.vec.Vec.deref s.views.installed_blocks) () = .ok rEnc :=
-                Leap.Host.Transfer.parse.artifact.encode_src (encodeReads_of_prepublish hrep1)
+                let terms := hrep1.packed.terms.phys.store.terms.store
+                Leap.Host.Transfer.parse.artifact.encode_src
+                  terms.packed.base terms.extra.base terms.level_args.base
+                  terms.wide_masks.base terms.nats.base terms.strs.base
+                  hrep1.packed.terms.phys.levels.mem.base
+                  (fun fm found => (hrep1.packed.declsFlat.flatOK fm found).1)
+                  hrep1.packed.keys.keys.tables.1.base
+                  (fun fm found => (hrep1.packed.nameMapFlat.flatOK fm found).1)
+                  hrep1.packed.keys.keys.tables.2.1.base
+                  hrep1.views.viewsBases.2 hrep1.views.identitiesFlatOK
+                  (fun _ found => by rw [hrep1.views.nativeIndicesFlatNone] at found; cases found)
+                  (fun _ found => by rw [hrep1.views.copyMapsUnpacked.2] at found; cases found)
                   (SimpleReplies.allLegal hqEnc) (BodyRun.truncate hencRun)
               cases rEnc with
               | Err errEnc =>
