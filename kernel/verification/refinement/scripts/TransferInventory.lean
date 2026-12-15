@@ -42,7 +42,7 @@ private partial def exportHalves (env : Environment) (proof : Expr) :
 
 private def programOfExport (env : Environment) (exportName universal program : Name) :
     CoreM Name := do
-  let some proof := (env.find? exportName).bind ConstantInfo.value?
+  let some proof := (env.find? exportName).bind (·.value? (allowOpaque := true))
     | throwError "missing export {exportName}"
   let some (witness, soundness) := exportHalves env proof
     | throwError "{exportName} does not expose a witness and a universal proof"
