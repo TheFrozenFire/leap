@@ -556,7 +556,8 @@ theorem parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceT
   rw [hg', bind_ok]
   exact (body_lift_ok h).1
 
-/-- `Input::current_module_is` tests whether the current module index equals the argument. -/
+/-- `Input::current_module_is` tests whether the current ordinal equals the lookup of the supplied module in
+`views.modules`. -/
 theorem parse.views.Input.current_module_is_src {self : parse.Input} {module : U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
     (hmod : ∀ fm, self.views.modules.flat = some fm →
