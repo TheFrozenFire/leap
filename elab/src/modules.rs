@@ -1380,6 +1380,27 @@ impl Modules {
     }
     /// Add a module after the snapshot's (one a file build makes): its name, its imports as (module, public, import
     /// all, meta), and whether it is a `module` file. Its index is returned.
+    #[cfg(test)]
+    pub(crate) fn empty() -> Self {
+        Self {
+            current: None,
+            closures: Default::default(),
+            headers: Default::default(),
+            server: Default::default(),
+            by_module: Default::default(),
+            names: vec![].into(),
+            by_name: FxHashMap::default().into(),
+            imports: vec![].into(),
+            is_module: vec![].into(),
+            of_const: vec![].into(),
+            form: vec![].into(),
+            axioms: FxHashMap::default().into(),
+            adopted: FxHashMap::default().into(),
+            adopted_bits: Vec::new().into(),
+            state_gen: next_module_id(),
+        }
+    }
+
     pub fn add_module(&mut self, name: Name, imports: &[(u32, bool, bool, bool)], is_module: bool) -> u32 {
         std::rc::Rc::make_mut(&mut self.closures);
         self.headers = Default::default();

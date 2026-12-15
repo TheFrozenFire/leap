@@ -652,10 +652,35 @@ impl BuildKernel {
                     let kind = report_kind(report.as_ref(), &message);
                     StandInCheckError { kind, message, report }
                 })?;
-                if !w.refused.is_empty() || !w.refused_before.is_empty() {
+                if !w.kept.in_module() {
                     return Err(StandInCheckError {
                         kind: "kernel",
-                        message: format!("refusing stand-in check with {} stale refusals", w.refused.len() + w.refused_before.len()),
+                        message: "refusing stand-in check outside an active module".into(),
+                        report: None,
+                    });
+                }
+                if !w.refused.is_empty()
+                    || !w.refused_before.is_empty()
+                    || !w.absent.is_empty()
+                    || !w.kept.unresolved.is_empty()
+                    || !w.kept.preliminary_only.is_empty()
+                    || !w.kept.fallbacks.is_empty()
+                    || !w.kept.held.is_empty()
+                    || !w.kept.parked.is_empty()
+                {
+                    return Err(StandInCheckError {
+                        kind: "kernel",
+                        message: format!(
+                            "refusing stand-in check with stale kernel state (refused={}, refused_before={}, absent={}, unresolved={}, preliminary_only={}, fallbacks={}, held={}, parked={})",
+                            w.refused.len(),
+                            w.refused_before.len(),
+                            w.absent.len(),
+                            w.kept.unresolved.len(),
+                            w.kept.preliminary_only.len(),
+                            w.kept.fallbacks.len(),
+                            w.kept.held.len(),
+                            w.kept.parked.len(),
+                        ),
                         report: None,
                     });
                 }
@@ -663,15 +688,14 @@ impl BuildKernel {
                     let report = Some(super::report::Report::without_terms(super::report::Exception::Interrupted));
                     return Err(StandInCheckError { kind: "interrupted", message: "interrupted".into(), report });
                 }
-                w.settle_absent(st, env, cs, &[]);
-                let branch = w.branch.clone();
-                let env = Declarations::branch(env, branch.as_ref(), w.own_from);
-                w.kept.resolve(env);
-                let cs = w.kept.unchecked(st, cs, env);
                 if cs.is_empty() {
                     return Ok(());
                 }
-                let (packet, written) = Writer::transport_ordered_in(st, env.env, &cs);
+                let branch = w.branch.clone();
+                let env = Declarations::branch(env, branch.as_ref(), w.own_from);
+                // Every newly added stand-in declaration is strictly checked in this fresh module scope,
+                // never skipped via prior `Kept` keys or unresolved names.
+                let (packet, written) = Writer::transport_ordered_in(st, env.env, cs);
                 w.report = None;
                 w.request(&Request::CheckStrict(packet, limits.check_limit()));
                 match w.done_unless(limits.cancelled) {
@@ -1410,14 +1434,20 @@ impl BuildKernel {
                 if matches!(provenance, Provenance::StandIn)
                     && (!w.refused.is_empty()
                         || !w.refused_before.is_empty()
+                        || !w.kept.unresolved.is_empty()
+                        || !w.kept.preliminary_only.is_empty()
                         || !w.kept.fallbacks.is_empty()
-                        || !w.kept.held.is_empty())
+                        || !w.kept.held.is_empty()
+                        || !w.kept.parked.is_empty())
                 {
                     return Err(format!(
-                        "refusing to commit stand-in with {} kernel refusals, {} fallbacks, {} held replacements",
+                        "refusing to commit stand-in with {} kernel refusals, {} unresolved, {} preliminary-only, {} fallbacks, {} held, {} parked",
                         w.refused.len() + w.refused_before.len(),
+                        w.kept.unresolved.len(),
+                        w.kept.preliminary_only.len(),
                         w.kept.fallbacks.len(),
                         w.kept.held.len(),
+                        w.kept.parked.len(),
                     ));
                 }
                 w.request(&Request::CommitModule(provenance));
@@ -2046,6 +2076,8 @@ impl Kept {
     fn begin_module(&mut self) {
         assert!(self.module.is_none());
         self.module = Some(Vec::new());
+        self.unresolved.clear();
+        self.tentative.clear();
         self.held.clear();
         self.fallbacks.clear();
         self.preliminary_only.clear();
@@ -2053,6 +2085,12 @@ impl Kept {
     }
     fn commit_module(&mut self) {
         self.module.take().expect("active module");
+        self.unresolved.clear();
+        self.tentative.clear();
+        self.held.clear();
+        self.fallbacks.clear();
+        self.preliminary_only.clear();
+        self.parked.clear();
     }
     fn rollback_module(&mut self) {
         for k in self.module.take().expect("active module") { self.confirmed.remove(&k); }
@@ -5575,5 +5613,151 @@ mod tests {
         assert_eq!(receive::<Response>(&mut cur2).unwrap().result.unwrap(), vec![1]);
         assert_eq!(receive::<Response>(&mut cur2).unwrap().result.unwrap(), vec![1]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn stand_in_fresh_scope_rejects_stale_unresolved_and_preliminary_state() {
+        use std::os::fd::AsRawFd;
+        let start_pair = || {
+            let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+            let client_rw = client.try_clone().unwrap();
+            let client_r = client;
+            let client_fd = client_r.as_raw_fd();
+            let server_rw = server.try_clone().unwrap();
+            let server_r = server;
+            let server_thread = std::thread::spawn(move || {
+                let mut ep = Endpoint::local();
+                let mut out = BufWriter::new(server_rw);
+                let mut inp = BufReader::new(server_r);
+                send(&mut out, &ep.response(Ok(ep.id.bytes().to_vec()), None, false)).unwrap();
+                let trust = std::sync::Mutex::new(TrustState::new());
+                let _ = requests(&mut test_kernel(), &mut inp, &mut out, &mut ep, &mut None, &trust);
+            });
+            let bk = Worker::ready(None, Box::new(client_rw), Box::new(client_r), client_fd).unwrap();
+            (bk, server_thread)
+        };
+
+        let (mut bk, server_thread) = start_pair();
+        let mut st = Store::empty();
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let type0 = st.sort(one);
+        let nat_n = st.names.of("ScopeNat");
+        let zero_n = st.names.of("ScopeNat.zero");
+        let target_n = st.names.of("Repeated.target");
+        let valid_n = st.names.of("Valid.ctrl");
+        let nat_e = st.cnst(nat_n, &[]);
+        let zero_e = st.cnst(zero_n, &[]);
+        let c_nat = Const { name: nat_n, lparams: vec![], ty: type0, kind: Kind::Axiom, unsafe_: false };
+        let c_zero = Const { name: zero_n, lparams: vec![], ty: nat_e, kind: Kind::Axiom, unsafe_: false };
+        let c_good_target = Const {
+            name: target_n,
+            lparams: vec![],
+            ty: nat_e,
+            kind: Kind::Def { value: zero_e, hints: Hints::Regular(0), all: Block::Alone, partial: false },
+            unsafe_: false,
+        };
+        let c_bad_target = Const {
+            name: target_n,
+            lparams: vec![],
+            ty: type0, // ill-typed: `zero_e : ScopeNat`, not `Type`
+            kind: Kind::Def { value: zero_e, hints: Hints::Regular(0), all: Block::Alone, partial: false },
+            unsafe_: false,
+        };
+        let c_valid = Const { name: valid_n, lparams: vec![], ty: st.prop(), kind: Kind::Axiom, unsafe_: false };
+
+        let mut env = Env::new(vec![c_nat.clone(), c_zero.clone()]);
+        let native = |index: u32| NativeModule { index, name: format!("S{index}"), imports: Vec::new(), partial_axioms: Vec::new() };
+        for idx in 0..4 {
+            bk.register_module(idx, &format!("S{idx}")).unwrap();
+        }
+
+        // 1. Stale `unresolved` from an earlier committed module MUST be cleared at `commit_module`
+        // and MUST NOT let pre-`begin_module` `published` skip strict checking of a same-named bad decl.
+        bk.begin_module(native(0)).unwrap();
+        bk.check(&st, &env, &[&c_nat, &c_zero]).unwrap();
+        // `c_good_target` is not in `env`, so `check_tentative` records `(target_n, None)` in `unresolved`.
+        bk.check_tentative(&st, &env, &[], &[&c_good_target], false, &Limits::NONE).unwrap();
+        if let BuildKernel::Background(w) = &bk {
+            assert!(w.kept.unresolved.iter().any(|&(n, _)| n == target_n));
+        }
+        bk.commit_module(Provenance::Source).unwrap();
+        if let BuildKernel::Background(w) = &bk {
+            assert!(w.kept.unresolved.is_empty(), "commit_module must clear unresolved names");
+            assert!(w.kept.tentative.is_empty(), "commit_module must clear tentative layers");
+        }
+
+        // Simulate `install_stand_in` publishing a same-named ill-typed decl BEFORE `begin_module`.
+        let bad_idx = env.push(c_bad_target.clone());
+        bk.published(&env, bad_idx);
+        bk.begin_module(native(1)).unwrap();
+        let err = bk.check_stand_in(&st, &env, &[&c_nat, &c_zero, &c_bad_target], &Limits::NONE).unwrap_err();
+        assert_eq!(err.kind, "kernel", "expected kernel rejection of ill-typed target, got {err:?}");
+        assert!(!bk.declared(&st, target_n), "atomic CheckStrict must roll back on refusal");
+        bk.rollback_module().unwrap();
+
+        // 2. Even if `Kept::confirmed` already holds `Confirmed::At(bad_idx)`, `check_stand_in` MUST still
+        // strictly check every newly added stand-in declaration unconditionally.
+        bk.begin_module(native(1)).unwrap();
+        if let BuildKernel::Background(w) = &mut bk {
+            w.kept.confirmed.insert(Confirmed::At(bad_idx));
+        }
+        let err = bk.check_stand_in(&st, &env, &[&c_nat, &c_zero, &c_bad_target], &Limits::NONE).unwrap_err();
+        assert_eq!(err.kind, "kernel", "check_stand_in must not skip via prior Kept::confirmed");
+        bk.rollback_module().unwrap();
+        if let BuildKernel::Background(w) = &mut bk {
+            w.kept.confirmed.remove(&Confirmed::At(bad_idx));
+        }
+
+        // 3. Outstanding preliminary_only / parked / unresolved state MUST block both `check_stand_in`
+        // and `commit_module(Provenance::StandIn)`.
+        let valid_idx = env.push(c_valid.clone());
+        bk.begin_module(native(2)).unwrap();
+        if let BuildKernel::Background(w) = &mut bk { w.kept.preliminary_only.insert(valid_idx); }
+        assert!(bk.check_stand_in(&st, &env, &[&c_valid], &Limits::NONE).is_err());
+        assert!(bk.commit_module(Provenance::StandIn).is_err());
+        bk.rollback_module().unwrap();
+
+        bk.begin_module(native(2)).unwrap();
+        bk.park([Installation { name: valid_n, index: valid_idx }]);
+        assert!(bk.check_stand_in(&st, &env, &[&c_valid], &Limits::NONE).is_err());
+        assert!(bk.commit_module(Provenance::StandIn).is_err());
+        bk.rollback_module().unwrap();
+
+        bk.begin_module(native(2)).unwrap();
+        bk.check_tentative(&st, &env, &[], &[&c_nat, &c_zero, &c_good_target], false, &Limits::NONE).unwrap();
+        assert!(bk.check_stand_in(&st, &env, &[&c_valid], &Limits::NONE).is_err());
+        assert!(bk.commit_module(Provenance::StandIn).is_err());
+        bk.rollback_module().unwrap();
+
+        // 4. Untouched valid stand-in control commits cleanly on the same worker.
+        bk.begin_module(native(3)).unwrap();
+        bk.check_stand_in(&st, &env, &[&c_valid], &Limits::NONE).unwrap();
+        let (_hash, section) = bk.commit_module(Provenance::StandIn).unwrap();
+        assert!(!section.is_empty());
+        assert!(bk.declared(&st, valid_n));
+
+        drop(bk);
+        server_thread.join().unwrap();
+
+        // 5. Non-module client control (`EnterRoot` / `RootKernels`): `published` outside a module
+        // MUST continue resolving `unresolved` entries into `Confirmed::At`.
+        let (mut bk_root, root_thread) = start_pair();
+        if let BuildKernel::Background(w) = &mut bk_root {
+            w.request(&Request::NewRoot);
+            w.done().unwrap();
+            w.request(&Request::EnterRoot { index: 0, name: "Root".into(), imports: Vec::new(), partial_axioms: Vec::new() });
+            w.done().unwrap();
+            assert!(!w.kept.in_module());
+        }
+        let mut root_env = Env::new(vec![]);
+        bk_root.check_tentative(&st, &root_env, &[], &[&c_valid], false, &Limits::NONE).unwrap();
+        let root_idx = root_env.push(c_valid.clone());
+        bk_root.published(&root_env, root_idx);
+        if let BuildKernel::Background(w) = &bk_root {
+            assert!(w.kept.unresolved.is_empty(), "non-module published must resolve unresolved entries");
+            assert!(w.kept.confirmed.contains(&Confirmed::At(root_idx)));
+        }
+        drop(bk_root);
+        root_thread.join().unwrap();
     }
 }
