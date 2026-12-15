@@ -3693,6 +3693,86 @@ private theorem Worker.Engine.proof_only_structure (own : Option InputId) (t : t
     cases Result.ok_injective (MBody.evalWith_lift_ok run).1
     return_worker_kept found
 
+local macro "worker_eta_stop " phys:ident names:ident key:ident : tactic =>
+  `(tactic| (exact ⟨fun t ht h => ⟨trivial, ($phys) t ht h, trivial, trivial⟩,
+      fun ctx ht hk h hn => ⟨trivial, ($names) ctx ht hk h hn, trivial, trivial⟩,
+      fun k h => ⟨trivial, ($key) k h, trivial, trivial⟩⟩))
+
+worker_member Engine.conv_structure_eta_loop (iter, en, x, induct, params, start) ih legal ready run =>
+  obtain ⟨⟨item, _⟩, _, run⟩ := bind_lift_ok run
+  cases item
+  case none =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun _ _ h => h, fun _ _ _ h _ => h, fun _ h => h⟩
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+  have step := ih _ _ _ _ _ call
+  have post := step.2 legal ⟨ready.2.1, trivial, trivial, trivial⟩
+  cases r
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun t ht h => ⟨trivial, (post.2.1 t ht h).2, trivial, trivial⟩,
+      fun ctx ht hk h hn => ⟨trivial, (post.2.2.1 ctx ht hk h hn).2, trivial, trivial⟩,
+      fun k h => ⟨trivial, (post.2.2.2 k h).2, trivial, trivial⟩⟩
+  obtain ⟨_, cut⟩ := step.1
+  iterate 3 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨r, last⟩, _, call, run⟩ := bind_call_ok run
+  have child := ih _ _ _ _ _ call
+  have legal := allReplies_suffix (cut ▸ legal)
+  have next := child.2 legal ⟨post.1.2, trivial, trivial⟩
+  have phys := fun t ht h => (next.2.1 t ht (post.2.1 t ht h).2).2
+  have names := fun ctx ht hk h hn => (next.2.2.1 ctx ht hk (post.2.2.1 ctx ht hk h hn).2).2
+  have key := fun k h => (next.2.2.2 k (post.2.2.2 k h).2).2
+  cases r
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    worker_eta_stop phys names key
+  rename_i equal
+  by_cases yes : equal = true
+  case neg =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg yes).symm.trans run)).1
+    worker_eta_stop phys names key
+  obtain ⟨_, cut⟩ := child.1
+  have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok ((evalWith_dite_pos yes).symm.trans run))).2
+    (allReplies_suffix (cut ▸ legal)) ⟨trivial, next.1.2, trivial, trivial, trivial, trivial⟩
+  exact ⟨fun t ht h => tail.2.1 t ht (phys t ht h),
+    fun ctx ht hk h hn => tail.2.2.1 ctx ht hk (names ctx ht hk h hn) hn,
+    fun k h => tail.2.2.2 k (key k h)⟩
+
+set_option hygiene false in
+local macro "worker_eta_child" : tactic => `(tactic| (
+  obtain ⟨⟨r, next⟩, _, call, run⟩ := bind_call_ok run
+  have step := ih _ _ _ _ _ call
+  have post := step.2 legal (by repeat' first | exact fixed | exact trivial | constructor)
+  have kept : WorkerKept en next := kept.trans
+    ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+      (post.2.2.2 _ rfl).2⟩
+  cases r
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun t ht h => ⟨trivial, kept.1 t ht h.1⟩, fun ctx ht hk h => ⟨trivial, kept.2.1 ctx ht hk h.1⟩,
+      fun k h => ⟨trivial, kept.2.2.trans h.1⟩⟩
+  obtain ⟨_, cut⟩ := step.1
+  have legal := allReplies_suffix (cut ▸ legal)
+  have fixed := post.1.2))
+
+worker_member Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once
+    (capture, en, arg) ih legal ready run =>
+  have fixed := ready.2.1
+  have kept := WorkerKept.refl en
+  iterate 5 worker_eta_child
+  rename_i equal _
+  by_cases yes : equal = true
+  case neg =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg yes).symm.trans run)).1
+    exact ⟨fun t ht h => ⟨trivial, kept.1 t ht h.1⟩, fun ctx ht hk h => ⟨trivial, kept.2.1 ctx ht hk h.1⟩,
+      fun k h => ⟨trivial, kept.2.2.trans h.1⟩⟩
+  have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok ((evalWith_dite_pos yes).symm.trans run))).2
+    legal ⟨fixed, trivial, trivial⟩
+  exact ⟨fun t ht h => tail.2.1 t ht (kept.1 t ht h.1),
+    fun ctx ht hk h => tail.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h.1),
+    fun k h => tail.2.2.2 k (kept.2.2.trans h.1)⟩
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -3798,6 +3878,12 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.proof_only_structure.index
   · subst i
     exact Worker.Engine.proof_only_structure own t e c hst x
+  by_cases member : i = Engine.conv_structure_eta_loop.index
+  · subst i
+    exact Worker.Engine.conv_structure_eta_loop own t e c hst x
+  by_cases member : i = Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once.index
+  · subst i
+    exact Worker.Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
