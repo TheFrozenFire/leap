@@ -439,10 +439,6 @@ private abbrev SourceErrorState :=
     (std.collections.hash.map.HashMap U32 (Option U32) rustc_hash.FxBuildHasher alloc.alloc.Global) ×
     error.LocalContext × Usize
 
-/-- The guarded flat base of the input's declaration map: the only host read the source-error loops make. -/
-private abbrev SourceErrorFlat (input : parse.Input) : Prop :=
-  ∀ fm, input.env.decls.deref.flat = some fm →
-    FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries
 
 /-- A returning `source_error_loop2` run agrees with the source walk over `context.locals`: it rewrites each
 declaration's binder origin through `constructor_origin` and its binder through the recorded `origins`, and
@@ -452,7 +448,8 @@ theorem inductive.Nested.source_error_loop2_src
     {origins : std.collections.hash.map.HashMap U32 (Option U32) rustc_hash.FxBuildHasher alloc.alloc.Global}
     {context : error.LocalContext} {index : Usize}
     {own : Option InputId} {q rest : Cursor pureSignature} {out : error.LocalContext}
-    (flat : SourceErrorFlat input)
+    (flat : ∀ fm, input.env.decls.deref.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.inductive.Nested.source_error_loop2 n input origins context index).eval
       (Twin.Body.Kernel.inductive.Nested.source_error_loop2 n input origins context index).entry q =
@@ -530,10 +527,10 @@ theorem inductive.Nested.source_error_loop2_src
     | some origin =>
       rw [hbo] at run ⊢
       dsimp only at run ⊢
-      obtain ⟨p, hp, run⟩ := bind_body_ok run
+      obtain ⟨p, midP, hp, run⟩ := bind_body_ok run
       have hp' := inductive.Nested.constructor_origin_src flat legal hp
       obtain ⟨pre, hpre⟩ := body_prefix _ _ hp
-      have legalAfter : AllReplies (LegalReply pureClosures own) _ := by
+      have legalAfter : AllReplies (LegalReply pureClosures own) midP := by
         rw [hpre] at legal; exact allReplies_suffix legal
       rw [hp', bind_ok]
       obtain ⟨a, ha, run⟩ := bind_lift_ok run
@@ -593,15 +590,7 @@ theorem inductive.Nested.source_error_loop2_src
     cases Result.ok_injective stepEq
     exact (MBody.evalWith_lift_ok run).1
 
-private abbrev SourceErrorState :=
-  inductive.Nested × parse.Input ×
-    (std.collections.hash.map.HashMap U32 (Option U32) rustc_hash.FxBuildHasher alloc.alloc.Global) ×
-    error.LocalContext × Usize
 
-/-- The guarded flat base of the input's declaration map: the only host read the source-error loops make. -/
-private abbrev SourceErrorFlat (input : parse.Input) : Prop :=
-  ∀ fm, input.env.decls.deref.flat = some fm →
-    FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries
 
 /-- A returning `source_error_loop3` run agrees with the source walk over `lc.bound`: it rewrites each
 declaration's binder origin through `constructor_origin` and its binder through the recorded `origins`, and
@@ -611,7 +600,8 @@ theorem inductive.Nested.source_error_loop3_src
     {origins : std.collections.hash.map.HashMap U32 (Option U32) rustc_hash.FxBuildHasher alloc.alloc.Global}
     {lc : error.LocalContext} {index : Usize}
     {own : Option InputId} {q rest : Cursor pureSignature} {out : error.LocalContext}
-    (flat : SourceErrorFlat input)
+    (flat : ∀ fm, input.env.decls.deref.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.inductive.Nested.source_error_loop3 n input origins lc index).eval
       (Twin.Body.Kernel.inductive.Nested.source_error_loop3 n input origins lc index).entry q =
@@ -689,10 +679,10 @@ theorem inductive.Nested.source_error_loop3_src
     | some origin =>
       rw [hbo] at run ⊢
       dsimp only at run ⊢
-      obtain ⟨p, hp, run⟩ := bind_body_ok run
+      obtain ⟨p, midP, hp, run⟩ := bind_body_ok run
       have hp' := inductive.Nested.constructor_origin_src flat legal hp
       obtain ⟨pre, hpre⟩ := body_prefix _ _ hp
-      have legalAfter : AllReplies (LegalReply pureClosures own) _ := by
+      have legalAfter : AllReplies (LegalReply pureClosures own) midP := by
         rw [hpre] at legal; exact allReplies_suffix legal
       rw [hp', bind_ok]
       obtain ⟨a, ha, run⟩ := bind_lift_ok run
