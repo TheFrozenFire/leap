@@ -12762,7 +12762,7 @@ private theorem dag_step_local_bindCheckers {F : List TranscriptM6} {W : DagWiri
       have hlive : pre.inputs iid = some args.down.1 := input.1
       have hout : out = { args.down.1 with checkers := args.down.2 } := by
         simp only [pureM6Program, pureM6Impl, Leap.Host.Implementation.lift, Leap.Host.liftCore,
-          parse.Input.bind_checkers, Layered.Host.simplePackM6] at run
+          parse.Input.bind_checkers, Layered.Host.simplePackM6, Std.bind_ok] at run
         exact (congrArg Prod.fst (Result.ok_injective run)).symm
       simp only [Layered.Host.simpleLeaveStateM6] at leave
       have hpost : post = (pre.updateInput iid { args.down.1 with checkers := args.down.2 }).dropPool pid := by
@@ -12779,7 +12779,7 @@ private theorem dag_step_local_bindCheckers {F : List TranscriptM6} {W : DagWiri
     by_cases hxi : x = iid
     · subst hxi
       simp only [↓reduceIte]
-      exact (meaningOfInput_eq_of_mutual_arenasExtend (s₀ := inp') (s₁ := inp)
+      exact (meaningOfInput_eq_of_mutual_arenasExtend (s₀ := inp') (s := inp)
         (ArenasExtend.refl _) (ArenasExtend.refl _)).trans (hmsPre.1 x inp hlive).symm
     · simp only [hxi, ↓reduceIte]
       cases hx : pre.inputs x with
