@@ -82,9 +82,45 @@ theorem builtins.validate_plain_src {ev : env.Environment} {t : term.Terms} {ctx
       all_goals
         have impossible := (body_lift_ok before).1
         unwind impossible
-        all_goals cases Result.ok_injective impossible
+        cases Result.ok_injective impossible
 
-set_option maxHeartbeats 3000000 in
+private theorem bind5_err_terms {α β γ δ : Type} {t : term.Terms} {out : ValidationResult}
+    {x1 : Result α} {f2 : α → Result β} {f3 : β → Result γ} {f4 : γ → Result δ}
+    {f5 : δ → Result (error_ast.Error error.Diagnostic)}
+    (h : (do
+      let a ← x1
+      let b ← f2 a
+      let c ← f3 b
+      let d ← f4 c
+      let e ← f5 d
+      Result.ok (core.result.Result.Err e, t)) = Result.ok out) : out.2 = t := by
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  rfl
+
+private theorem bind5_err_inr {α β γ δ : Type} {t : term.Terms} {s1 : Unit ⊕ ValidationResult}
+    {x1 : Result α} {f2 : α → Result β} {f3 : β → Result γ} {f4 : γ → Result δ}
+    {f5 : δ → Result (error_ast.Error error.Diagnostic)}
+    (h : (do
+      let a ← x1
+      let b ← f2 a
+      let c ← f3 b
+      let d ← f4 c
+      let e ← f5 d
+      Result.ok (Sum.inr (core.result.Result.Err e, t))) = Result.ok s1) :
+    ∃ x : ValidationResult, s1 = Sum.inr x ∧ x.2 = t := by
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨_, rfl, rfl⟩
+
 /-- Non-computing validation preserves the terms on every returned verdict. -/
 theorem builtins.validate_plain_terms {ev : env.Environment}
     {t : term.Terms} {ctx : synthetic.Context} {d : env.Decl} {out : ValidationResult}
@@ -92,38 +128,60 @@ theorem builtins.validate_plain_terms {ev : env.Environment}
       (∃ value hints, d.kind = .Definition value hints) ∨ d.kind = .Opaque)
     (call : builtins.validate t ev ctx d = Result.ok out) :
     out.2 = t := by
-  unfold builtins.validate at call
-  rcases plain with flags | ⟨_, _, kind⟩ | kind
-  · simp only [env.Environment.impl.names, lift, bind_ok] at call
-    obtain ⟨_, _, call⟩ := bind_eq_ok call
-    simp only [alloc.sync.Arc.as_ref] at call
-    obtain ⟨quot, _, call⟩ := bind_eq_ok call
-    obtain ⟨shape, _, call⟩ := bind_eq_ok call
-    obtain ⟨route, fromShape, call⟩ := bind_eq_ok call
-    cases route with
-    | inr out' =>
-      have same : out' = out := Result.ok_injective call
-      subst out'
-      cases quot <;> cases shape <;>
-        simp only [Bool.false_eq_true, ↓reduceIte, bind_ok, Aeneas.Std.uncurry_apply_pair] at fromShape
-      all_goals
-        first
-        | exact (Prod.mk.inj (Sum.inr.inj (Result.ok_injective fromShape))).2.symm
-        | cases Result.ok_injective fromShape
-    | inl shape =>
+  rw [builtins.validate.eq_def] at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨route, routeEq, call⟩ := bind_eq_ok call
+  cases route with
+  | inr out' =>
+    cases Result.ok_injective call
+    unwind routeEq
+    all_goals cases Result.ok_injective routeEq
+    all_goals rfl
+  | inl shape =>
+    dsimp only at call
+    by_cases unsafeFlag : d.unsafe_ = true
+    · rw [ite_eq_left unsafeFlag] at call
+      exact bind5_err_terms call
+    rw [ite_eq_right unsafeFlag] at call
+    by_cases partialFlag : d.partial = true
+    · rw [ite_eq_left partialFlag] at call
+      exact bind5_err_terms call
+    rw [ite_eq_right partialFlag] at call
+    have kind : (∃ value hints, d.kind = .Definition value hints) ∨ d.kind = .Opaque := by
+      rcases plain with flags | kind
+      · exact (flags.elim unsafeFlag partialFlag).elim
+      · exact kind
+    cases shape with
+    | none =>
       dsimp only at call
-      rcases flags with unsafeFlag | partialFlag
-      · simp only [unsafeFlag, ↓reduceIte] at call
-        unwind call
-        all_goals exact (congrArg Prod.snd (Result.ok_injective call)).symm
-      · simp only [partialFlag, ↓reduceIte] at call
-        unwind call
-        all_goals exact (congrArg Prod.snd (Result.ok_injective call)).symm
-  all_goals rw [kind] at call
-  all_goals unwind call
-  all_goals first
-    | exact (congrArg Prod.snd (Result.ok_injective call)).symm
-    | contradiction
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      split at call
+      · cases Result.ok_injective call
+        rfl
+      · obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        rfl
+    | some p =>
+      rcases p with ⟨arity, shape⟩
+      simp only [Aeneas.Std.uncurry_apply_pair] at call
+      by_cases arityBad : (d.params.len != arity) = true
+      · rw [ite_eq_left arityBad] at call
+        exact bind5_err_terms call
+      · rw [ite_eq_right arityBad] at call
+        obtain ⟨s1, hs1, call⟩ := bind_eq_ok call
+        have hs1' : ∃ x : ValidationResult, s1 = Sum.inr x ∧ x.2 = t := by
+          rcases kind with ⟨_, _, kind⟩ | kind <;> rw [kind] at hs1
+          all_goals
+            cases shape
+            all_goals exact bind5_err_inr hs1
+        obtain ⟨x, rfl, terms⟩ := hs1'
+        cases Result.ok_injective call
+        exact terms
 
 /-- Replay signature validation when the declaration kind or flags skip the expected-type check. -/
 theorem parse.validate_signature_noncomputing_src
