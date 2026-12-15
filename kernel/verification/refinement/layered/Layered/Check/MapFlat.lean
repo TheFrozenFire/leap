@@ -16,30 +16,6 @@ open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint Layere
 
 namespace Layered.Session
 
-/-- Interning never packs the interner's base map. -/
-theorem interner_insert_flat {K V : Type} {hH : core.hash.Hash K}
-    {hE : core.cmp.Eq K} {hS : storage.StableHash K} {hC : core.clone.Clone K} {P : storage.PageRecord (K × V)}
-    {m m' : verified_interner.Interner K V} {k : K} {v : V}
-    (h : verified_interner.Interner.insert hH hE hS hC P m k v = Result.ok m') : m'.base.flat = m.base.flat := by
-  unfold verified_interner.Interner.insert at h
-  split at h
-  · obtain ⟨_, -, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h; rfl
-  obtain ⟨b, -, h⟩ := bind_eq_ok h
-  split at h
-  · split at h
-    · obtain ⟨_, -, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h; rfl
-    · obtain ⟨⟨base, back⟩, hex, h⟩ := bind_eq_ok h
-      obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok (fun x o gb hg => arcGetMutLaw x o gb hg) hex
-      obtain ⟨m1, hm1, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h
-      change (back m1).flat = _
-      rw [hback]
-      exact Leap.Image.map_insert_flat hm1
-  · obtain ⟨_, -, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h; rfl
-
 theorem level_store_intern_flat {a a' : verified_arena.Arena level_ast.Univ}
     {m m' : verified_interner.Interner level_ast.Univ U32} {n : level_ast.Univ} {o : Option U32}
     (h : verified_level_store.intern a m n = Result.ok (o, a', m')) : m'.base.flat = m.base.flat := by
@@ -81,7 +57,7 @@ theorem level_store_intern_flat {a a' : verified_arena.Arena level_ast.Univ}
           obtain ⟨_, _, h⟩ := bind_eq_ok h
           obtain ⟨m1, hm1, h⟩ := bind_eq_ok h
           cases Result.ok_injective h
-          exact interner_insert_flat hm1
+          exact Leap.Host.Transfer.verified_interner.Interner.insert_flat hm1
     | inr p =>
       have hp := hsEq p rfl
       cases Result.ok_injective h

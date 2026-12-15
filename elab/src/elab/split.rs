@@ -173,6 +173,7 @@ impl<C: Core> Elab<C> {
                     let saved = self.save_elab();
                     match self.split_match_core(g, m) {
                         Ok(goals) => return Ok(Some(goals)),
+                        Err(SplitMatchError::Elaboration(ex)) if ex.is_runtime() => return Err(ex),
                         Err(ex) => {
                             self.restore_elab(&saved);
                             self.goal_type(g);
@@ -275,8 +276,10 @@ impl<C: Core> Elab<C> {
     fn commit_split(&mut self, run: impl FnOnce(&mut Self) -> R<Option<Goals>>) -> R<Option<Goals>> {
         let saved = self.save_elab();
         let result = run(self);
-        if !matches!(result, Ok(Some(_))) {
-            self.restore_elab(&saved);
+        match &result {
+            Ok(Some(_)) => {}
+            Err(ex) if ex.is_runtime() => {}
+            Ok(None) | Err(_) => self.restore_elab(&saved),
         }
         result
     }

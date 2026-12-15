@@ -601,6 +601,58 @@ worker_member Engine.eval_app_loop3 (en, env1, args, n, levels, cls, i, buf, k) 
 worker_member Engine.eval_app_loop4 (en, env1, args, n, levels, cls, i, buf) ih legal ready run =>
   worker_array i ih legal ready run
 
+local macro "worker_writeback " ih:ident legal:ident ready:ident run:ident : tactic =>
+  `(tactic| (
+    obtain ⟨⟨r, cap, _, _, back⟩, _, step, finish⟩ := bind_call_ok $run
+    cases Result.ok_injective (MBody.evalWith_lift_ok finish).1
+    have post := ($ih _ _ _ _ _ step).2 $legal (by
+      repeat' first | exact ($ready).1 | exact trivial | constructor)
+    refine ⟨?_, ?_, ?_⟩
+    · intro t ht h
+      have p := post.2.1 t ht h
+      exact ⟨p.1, p.2.2.2.2 cap p.2.1⟩
+    · intro c ht hk h
+      have p := post.2.2.1 c ht hk h
+      exact ⟨p.1, p.2.2.2.2 cap p.2.1⟩
+    · intro k h
+      have p := post.2.2.2 k h
+      exact ⟨p.1, p.2.2.2.2 cap p.2.1⟩))
+
+worker_member Engine.conv_pis (en, left, right) ih legal ready run =>
+  worker_writeback ih legal ready run
+
+worker_member Engine.conv_lambdas (en, left, right) ih legal ready run =>
+  worker_writeback ih legal ready run
+
+local macro "worker_capture_back " ih:ident legal:ident ready:ident run:ident : tactic =>
+  `(tactic| (
+    obtain ⟨⟨r, l, u, en⟩, _, step, finish⟩ := bind_call_ok $run
+    cases Result.ok_injective (MBody.evalWith_lift_ok finish).1
+    have post := ($ih _ _ _ _ _ step).2 $legal (by
+      repeat' first | exact ($ready).1 | exact trivial | constructor)
+    refine ⟨?_, ?_, ?_⟩
+    · intro t ht h
+      have p := post.2.1 t ht h
+      exact ⟨p.1, p.2.2.2, fun _ _ => h, fun _ _ => h, fun _ live => live⟩
+    · intro c ht hk h
+      have p := post.2.2.1 c ht hk h
+      exact ⟨p.1, p.2.2.2, fun _ _ => h, fun _ _ => h, fun _ live => live⟩
+    · intro k h
+      have p := post.2.2.2 k h
+      exact ⟨p.1, p.2.2.2, fun _ _ => h, fun _ _ => h, fun _ live => live⟩))
+
+worker_member Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut
+    (cap, unitArg) ih legal ready run =>
+  rcases cap with ⟨left, right, en, depth⟩
+  cases unitArg
+  worker_capture_back ih legal ready run
+
+worker_member Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut
+    (cap, unitArg) ih legal ready run =>
+  rcases cap with ⟨left, right, en, depth⟩
+  cases unitArg
+  worker_capture_back ih legal ready run
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -682,6 +734,18 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.eval_app_loop4.index
   · subst i
     exact Worker.Engine.eval_app_loop4 own t e c hst x
+  by_cases member : i = Engine.conv_pis.index
+  · subst i
+    exact Worker.Engine.conv_pis own t e c hst x
+  by_cases member : i = Engine.conv_lambdas.index
+  · subst i
+    exact Worker.Engine.conv_lambdas own t e c hst x
+  by_cases member : i = Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index
+  · subst i
+    exact Worker.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut own t e c hst x
+  by_cases member : i = Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index
+  · subst i
+    exact Worker.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut own t e c hst x
   sorry
 
 private theorem worker_run (own : Option InputId) (t : term.Terms) (e : env.Environment) (c : synthetic.Context)

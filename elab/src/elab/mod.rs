@@ -179,8 +179,18 @@ pub struct LocalAttrs {
 /// Definitions `compileDecls` compiles once the command has added them, with what it reports of their errors, at the
 /// reference Lean compiles them at (a definition's `preDef.ref`), which its messages take their position from. A
 /// realization's (`realizeConst`'s) compiles in the environment of the constant it was realized for.
+/// Auxiliary declarations and compilation queue entries drained by `commit_command_aux`.
 #[derive(Clone)]
-struct CompileGroup {
+pub(super) struct CommandAuxCommit {
+    pub(super) mark: usize,
+    pub(super) aux_decls: Vec<decl::AuxDecl>,
+    pub(super) compile_queue: Vec<(usize, CompileGroup)>,
+    pub(super) inline_marks: Vec<(usize, (Name, u8, bool))>,
+    pub(super) implemented_by: Vec<(usize, (Name, Name))>,
+}
+
+#[derive(Clone)]
+pub(super) struct CompileGroup {
     names: Vec<Name>,
     errors: CompileErrors,
     reference: Syntax,
@@ -588,6 +598,9 @@ pub struct Elab<C: Core> {
     pub auto_bound_forbidden: Vec<Name>,
     /// The auxiliary declarations the current declaration's elaboration added, in order.
     pub aux_decls: ModuleList<decl::AuxDecl>,
+    /// Entries drained by `commit_command_aux` while a Lean command runs, so `restore_env` / `env_forward` can undo
+    /// or replay commits that happened inside a speculative checkpoint.
+    pub(super) command_aux_commits: Vec<CommandAuxCommit>,
     /// Declaration groups and their compiler diagnostic policies, in elaboration order.
     compile_queue: Vec<CompileGroup>,
     /// `afterCompilation` attributes and the syntax declaration ranges that follow them.
@@ -982,6 +995,7 @@ impl<C: Core> Elab<C> {
             auto_bound: None,
             auto_bound_forbidden: Vec::new(),
             aux_decls: ModuleList::new(&module_marks, ListKind::Declarations),
+            command_aux_commits: Vec::new(),
             compile_queue: Vec::new(),
             after_compile: Vec::new(),
             after_compile_ranges: Default::default(),
@@ -1248,6 +1262,7 @@ impl<C: Core> Elab<C> {
         self.auto_bound = None;
         self.auto_bound_forbidden.clear();
         self.aux_decls.clear();
+        self.command_aux_commits.clear();
         std::rc::Rc::make_mut(&mut self.aux_rec_decls).clear();
         self.simp_unify_failed.clear();
         self.simp_const_thms_decl.clear();

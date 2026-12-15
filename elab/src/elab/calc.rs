@@ -198,6 +198,7 @@ impl<C: Core> Elab<C> {
                 });
                 match extended {
                     Ok(Some(val)) => return Ok(val),
+                    Err(ex) if ex.is_runtime() => return Err(ex),
                     Err(_) => self.restore_elab(&saved),
                     Ok(None) => {}
                 }

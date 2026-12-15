@@ -47,7 +47,7 @@ impl<C: Core> Elab<C> {
         }
         let s = self.save_elab();
         match self.ext_1(g, pats, depth - 1) {
-            Err(_) if !fail_if_unchanged => {
+            Err(ex) if !fail_if_unchanged && !ex.is_runtime() => {
                 self.restore_elab(&s);
                 Ok((0, vec![g]))
             }
@@ -143,14 +143,18 @@ impl<C: Core> Elab<C> {
                 })();
                 self.m.exit_depth();
                 self.m.restore(saved);
-                r.unwrap_or(false)
+                crate::meta::catch(r, |_| Ok(false))?
             };
             if fits {
                 let c = self.const_fresh(name);
-                if let Ok(mut gs) = self.apply_core(g, c) {
-                    // `newGoals := .all`: the new goals in the order they were made.
-                    gs.sort();
-                    return Ok(gs);
+                match self.apply_core(g, c) {
+                    Ok(mut gs) => {
+                        // `newGoals := .all`: the new goals in the order they were made.
+                        gs.sort();
+                        return Ok(gs);
+                    }
+                    Err(ex) if ex.is_runtime() => return Err(ex),
+                    Err(_) => {}
                 }
             }
             self.restore_elab(&s);
