@@ -34,6 +34,19 @@ open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer Leap.Ho
 open Leap.Statement Leap.EndStatement Leap.Refinement.Terms
 open Layered.Terms Layered.Check Layered.Stateful
 
+/-- Share the proof once the generated matches have reduced to the same non-Pi goal. -/
+private meta def shareNonPiGoal : Lean.Elab.Tactic.TacticM Unit := do
+  let goal :: pending ← Lean.Elab.Tactic.getGoals | throwError "expected a non-Pi loop goal"
+  let target ← goal.getType
+  let context ← goal.getDecl
+  for other in pending do
+    other.withContext do
+      let otherContext ← other.getDecl
+      unless context.lctx.getFVarIds == otherContext.lctx.getFVarIds && target == (← other.getType) do
+        throwError "non-Pi loop goals differ"
+      other.assign (Lean.mkMVar goal)
+  Lean.Elab.Tactic.setGoals [goal]
+
 private theorem allFalsePolls_split_left {q mid rest u2 : Cursor pureSignature}
     (hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
     (h2 : mid = u2 ++ rest) :
@@ -1097,18 +1110,7 @@ resume_proof inductive_positive_false_poll_sim_gen := by
     dsimp only at nodeRun ⊢
     revert nodeRun
     clear * - tok₀ e0 arg0 tailRun ck1 hwf1 hfr1 hrec1 hlegA
-  -- Outside the Pi case, both generated matches reduce to the same loop body.
-  run_tac
-    let goal :: pending ← Lean.Elab.Tactic.getGoals | throwError "expected a non-Pi loop goal"
-    let target ← goal.getType
-    let context ← goal.getDecl
-    for other in pending do
-      other.withContext do
-        let otherContext ← other.getDecl
-        unless context.lctx.getFVarIds == otherContext.lctx.getFVarIds && target == (← other.getType) do
-          throwError "non-Pi loop goals differ"
-        other.assign (Lean.mkMVar goal)
-    Lean.Elab.Tactic.setGoals [goal]
+  run_tac shareNonPiGoal
 
 resume_proof inductive_positive_false_poll_sim_gen := by
   obtain ⟨⟨o1, ck2⟩, midB, iaRun, s2Run⟩ := bind_body_ok nodeRun
@@ -1844,20 +1846,20 @@ start_proof checker_telescope_check_ctor_false_poll_proof
   change Aeneas.Std.bind (term.Terms.Insts.CoreOpsDerefDerefStorage.deref _) _ = _ ∧ _
   obtain ⟨sc, hsc, run⟩ := bind_lift_ok run
   change Result.ok c0.en.t.scope = Result.ok sc at hsc; cases Result.ok_injective hsc
-  obtain ⟨nv, mid1, vRun, run⟩ := bind_body_ok run
+  obtain ⟨nv, mid1, vRun, nodeTail⟩ := bind_body_ok run
   obtain ⟨u1, pre1⟩ := body_prefix _ _ vRun
   have hv := scope_backend.Storage.view_node_src hwf0.storeWF.packed hwf0.storeWF.extra hleg0 vRun
   have hleg1 := allReplies_suffix (pre1 ▸ hleg0)
   have hfalse1 := allFalsePolls_split_right hfalse0 pre1
   erw [show term.Terms.Insts.CoreOpsDerefDerefStorage.deref c0.en.t = Result.ok c0.en.t.scope from rfl, bind_ok,
     hv, bind_ok]
-  clear * - tok₀ bk0 bk1 bk2 bk3 c0 ih value finish run consumed hwf0 ni ns nc nv0 ni1 nf ns1 ns2 nv1 ns3 nb nv2 nv hleg1 hfalse1
+  clear * - tok₀ bk0 bk1 bk2 bk3 c0 ih value finish nodeTail consumed hwf0 ni ns nc nv0 ni1 nf ns1 ns2 nv1 ns3 nb nv2 nv hleg1 hfalse1
 
-finish_proof checker_telescope_check_ctor_false_poll_proof := by
-  cases nv with
-  | Pi a b1 =>
-    dsimp only at run ⊢
-    obtain ⟨⟨dom, t1⟩, mid2, sRun, run⟩ := bind_body_ok run
+resume_proof checker_telescope_check_ctor_false_poll_proof := by
+  cases nv
+  case' Pi a b1 =>
+    dsimp only at nodeTail ⊢
+    obtain ⟨⟨dom, t1⟩, mid2, sRun, run⟩ := bind_body_ok nodeTail
     obtain ⟨u2, pre2⟩ := body_prefix _ _ sRun
     obtain ⟨hsSrc, ht1, hu1, hpre1⟩ := terms_subst_many_flat_src (TermsFlatWF.of_evalTransferWF hwf0) hleg1 sRun
     have hleg2 := allReplies_suffix (pre2 ▸ hleg1)
@@ -1905,9 +1907,14 @@ finish_proof checker_telescope_check_ctor_false_poll_proof := by
              c1, nxt1, vals1, b1) mid3 value finish (MBody.evalWith_call_ok run)).2
             hwf2 hleg3 hfalse3
         exact ⟨ihSrc, hwf3, (hfr1.trans hfr2).trans hfr3, fun h => hrec3 (hrec2 h)⟩
-  | _ =>
-    dsimp only at run ⊢
-    obtain ⟨⟨restE, t1⟩, mid2, sRun, run⟩ := bind_body_ok run
+  all_goals
+    dsimp only at nodeTail ⊢
+    revert nodeTail
+    clear * - hwf0 hleg1
+  run_tac shareNonPiGoal
+
+finish_proof checker_telescope_check_ctor_false_poll_proof := by
+    obtain ⟨⟨restE, t1⟩, mid2, sRun, run⟩ := bind_body_ok nodeTail
     obtain ⟨hsSrc, ht1, hu1, hpre1⟩ := terms_subst_many_flat_src (TermsFlatWF.of_evalTransferWF hwf0) hleg1 sRun
     have fin := (MBody.evalWith_lift_ok run).1
     cases Result.ok_injective fin
