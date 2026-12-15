@@ -1831,23 +1831,6 @@ private theorem teleWF_subst_rr {ζ : Sigs} {E : Env ζ} {ℓ a b k : Nat}
       obtain ⟨u, _, hAu⟩ := hA
       exact .snoc hSub' ⟨u, trivial, hAu.substitution hLift⟩
 
-private theorem ctx_substN_substN_rr {ζ : Sigs} {ℓ a b c : Nat}
-    (σ₁ : Subst ζ ℓ a b) (σ₂ : Subst ζ ℓ b c) {k : Nat} (Δ : Ctx ζ ℓ a (a + k)) :
-    Ctx.substN σ₂ k (Ctx.substN σ₁ k Δ) = Ctx.substN (Subst.comp σ₁ σ₂) k Δ := by
-  induction Δ using Tele.addInduction with
-  | nil => rfl
-  | snoc m Δ' A ih =>
-    change (Ctx.substN σ₂ m (Ctx.substN σ₁ m Δ')).snoc ((A.subst (σ₁.liftN m)).subst (σ₂.liftN m)) =
-      (Ctx.substN (Subst.comp σ₁ σ₂) m Δ').snoc (A.subst ((Subst.comp σ₁ σ₂).liftN m))
-    rw [ih, Expr.subst_subst]
-    congr 1; congr 1
-    funext v; cases v using Fin.addCases with
-    | left q =>
-      simp only [Subst.comp, Subst.liftN_castAdd, Expr.wkN_eq_rename, Expr.rename_subst, Expr.subst_rename]
-      congr 1; funext u
-      simp [Subst.precomp, Subst.rename, Ren.wkN, Subst.liftN_castAdd, Expr.wkN_eq_rename]
-    | right r => simp [Subst.comp]
-
 private theorem ctxWF_to_teleWF_rr {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {ℓ n : Nat}
     {Γ : Ctx ζ ℓ 0 n} (h : E[Γ] ⊢[K] ok) : TeleWFR E K (fun _ => True) .nil Γ := by
   induction Γ with
@@ -1857,13 +1840,6 @@ private theorem ctxWF_to_teleWF_rr {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     | snoc h' hA =>
       obtain ⟨u, hAu⟩ := hA
       exact .snoc (ih h') ⟨u, trivial, by rwa [Tele.nil_append]⟩
-
-private theorem ren_liftN_castAdd_rr {m n : Nat} (ρ : Ren m n) :
-    ∀ (k : Nat) (v : Var m), Ren.liftN ρ k (v.castAdd k) = (ρ v).castAdd k
-  | 0, _ => rfl
-  | k + 1, v => by
-    change (Ren.liftN ρ k).lift (v.castAdd k).castSucc = ((ρ v).castAdd k).castSucc
-    rw [Ren.lift_castSucc, ren_liftN_castAdd_rr ρ k v]
 
 private theorem ren_liftN_natAdd_rr {m n : Nat} (ρ : Ren m n) :
     ∀ (k : Nat) (r : Fin k), Ren.liftN ρ k (Fin.natAdd m r) = Fin.natAdd n r
@@ -2649,7 +2625,7 @@ private theorem ctx_substN_renameN_rr {ζ : Sigs} {ℓ a b c k : Nat} (ρ : Ren 
     funext v; cases v using Fin.addCases with
     | left q =>
       change σ.liftN m (ρ.liftN m (q.castAdd m)) = _
-      rw [ren_liftN_castAdd_rr, Subst.liftN_castAdd, Subst.liftN_castAdd]; rfl
+      rw [ren_liftN_castAdd_apply, Subst.liftN_castAdd, Subst.liftN_castAdd]; rfl
     | right r =>
       change σ.liftN m (ρ.liftN m (Fin.natAdd a r)) = _
       rw [ren_liftN_natAdd_rr, Subst.liftN_var, Subst.liftN_var]
@@ -2899,7 +2875,7 @@ theorem blockOf_stage_recField_inv_aux (P : Pred) (b : BlockDecl) (syn : BlockSy
     | left q =>
       change Subst.liftN _ recArity (Ren.liftN _ recArity (Fin.castAdd recArity q)) =
         .var (Ren.liftN wkG recArity (Fin.castAdd recArity q))
-      rw [ren_liftN_castAdd_rr, Subst.liftN_castAdd, ren_liftN_castAdd_rr]
+      rw [ren_liftN_castAdd_apply, Subst.liftN_castAdd, ren_liftN_castAdd_apply]
       exact (congrArg (Expr.wkN · recArity) (congrFun hσCancel q)).trans (Expr.wkN_eq_rename _ _)
     | right r =>
       change Subst.liftN _ recArity (Ren.liftN _ recArity (Fin.natAdd _ r)) =
@@ -3006,7 +2982,7 @@ private theorem pi_sortType_rename_rr {ζ : Sigs} {ι : IndSig} (I : Inductive �
   have hq : (⟨q.val, by have := q.isLt; omega⟩ : Fin (a + k)) = Fin.castAdd k ⟨q.val, by have := q.isLt; omega⟩ :=
     Fin.ext rfl
   change Expr.var (Ren.liftN ρ k ⟨q.val, _⟩) = _
-  rw [hq, ren_liftN_castAdd_rr]
+  rw [hq, ren_liftN_castAdd_apply]
   exact congrArg Expr.var (Fin.ext (hρ q))
 
 /-- The recursive field's stage entry type is a Π over the mapped recursive telescope into the block's sort type. -/
