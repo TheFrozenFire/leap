@@ -1631,10 +1631,9 @@ local macro "let_guard_child" : tactic => `(tactic| (
     have legal := allReplies_suffix (cut ▸ legal)
     have ready : TEUCFrame.holds t ev c next := post.1.2))
 
--- Select continuations directly from the generated compound body.
+-- Select continuations directly from the generated member bodies.
 open Lean Meta Elab Term in
 local elab "worker_branch_body " phase:ident : term => do
-  let some e := (← getConstInfo ``Engine.infer_compound.member).value? | throwError "missing infer_compound body"
   let rec select (e : Expr) (steps : List (Name × Nat)) : MetaM Expr := do
     lambdaTelescope e fun xs body => do
       let body := body.consumeMData
@@ -1645,6 +1644,10 @@ local elab "worker_branch_body " phase:ident : term => do
   let step := (``MBody.bind, 0)
   let success := (``core.result.Result.casesOn, 1)
   let yes := (``dite, 1)
+  if phase.getId == `cold then
+    let some e := (← getConstInfo ``Engine.conv_cold.member).value? | throwError "missing cold conversion body"
+    return ← select e ([step, success, (``Option.casesOn, 1), step, step, step, step, (``MBody.bind, 1)])
+  let some e := (← getConstInfo ``Engine.infer_compound.member).value? | throwError "missing infer_compound body"
   let shared := [step, (``scope_backend.PackedKind.casesOn, 6), step, step, step, step, step, step, step,
     (``dite, 0), (``MBody.bind, 1), yes, yes, step, step, yes, step]
   match phase.getId with
@@ -5941,6 +5944,121 @@ private theorem Worker.Engine.eval_app_loop1 (own : Option InputId) (t : term.Te
     exact ⟨fun _ _ h _ _ _ _ _ _ => ⟨trivial, h⟩, fun _ _ _ h _ _ _ _ _ _ _ _ _ => ⟨trivial, h⟩,
       fun _ h _ _ _ _ _ _ => ⟨trivial, h⟩⟩
 
+set_option hygiene false in
+local macro "worker_cold_continue" : tactic => `(tactic| (
+  cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+  exact ⟨kept, fixed⟩))
+
+set_option hygiene false in
+local macro "worker_cold_map" : tactic => `(tactic| (
+  obtain ⟨⟨_, last⟩, _, call, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ call).2 legal ⟨fixed, trivial, trivial⟩
+  have kept : WorkerKept en last := kept.trans
+    ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+      (post.2.2.2 _ rfl).2⟩
+  obtain ⟨_, _, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
+  cases Result.ok_injective ret
+  exact kept))
+
+set_option hygiene false in
+local macro "worker_cold_nat" : tactic => `(tactic| (
+  obtain ⟨⟨r, last⟩, _, mk, run⟩ := bind_body_ok run
+  have src := Ext.nat_constructor_src (evalTransferWF_of_teuc hst fixed) legal mk
+  have kept : WorkerKept en last := kept.trans
+    ⟨fun t ht h => (nbe.Engine.nat_constructor.phys_kept t _ _ _ src ht h).2,
+      fun ctx ht hk h => (nbe.Engine.nat_constructor.names_kept ctx _ _ _ src ht hk h).2,
+      (nbe.Engine.nat_constructor.key_kept _ _ _ _ src rfl).2⟩
+  cases r <;> worker_family_exit))
+
+set_option hygiene false in
+local macro "worker_cold_string" : tactic => `(tactic| (
+  worker_frame_child (exact kept)
+  rename_i expanded _
+  cases expanded
+  case none => worker_cold_continue
+  obtain ⟨⟨r, last⟩, _, call, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ call).2 legal ⟨fixed, trivial⟩
+  have kept : WorkerKept en last := kept.trans
+    ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+      (post.2.2.2 _ rfl).2⟩
+  cases r <;> worker_family_exit))
+
+private noncomputable def workerColdRoute := worker_branch_body cold
+
+private theorem worker_cold_route (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.conv_cold.index)
+    (a : core.result.Result (Option Bool) nbe.Fail × nbe.Engine) (left right : nbe.Val) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q route _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c a.2 →
+        WorkerKept x.1 a.2 →
+        route.elim (fun p => WorkerKept x.1 p ∧ TEUCFrame.holds t ev c p)
+          (fun p => WorkerKept x.1 p.2))
+      (workerColdRoute x a left right) := by
+  intro calls ih q route pos run legal fixed kept
+  unfold workerColdRoute at run
+  let en := x.1
+  cases left
+  case Neutral =>
+    cases right
+    case Lam => worker_cold_map
+    case Nat => worker_cold_nat
+    case Str => worker_cold_string
+    all_goals worker_cold_continue
+  case Lam =>
+    cases right
+    case Neutral | Lam => worker_cold_map
+    all_goals worker_cold_continue
+  case Nat =>
+    cases right
+    case Neutral => worker_cold_nat
+    all_goals worker_cold_continue
+  case Str =>
+    cases right
+    case Neutral => worker_cold_string
+    all_goals worker_cold_continue
+  all_goals worker_cold_continue
+
+private theorem Worker.Engine.conv_cold (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.conv_cold.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.conv_cold.index x)
+      (members Engine.conv_cold.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.conv_cold own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rcases x with ⟨en, x, y⟩
+  rw [show members Engine.conv_cold.index = Engine.conv_cold.member from member_eq% Engine.conv_cold.index] at run
+  unfold Engine.conv_cold.member at run
+  worker_result_frame en out
+  have fixed := ready.1
+  have kept := WorkerKept.refl en
+  worker_frame_child (exact kept)
+  rename_i decision _
+  cases decision
+  case some => worker_family_exit
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨left, read, run⟩ := bind_lift_ok run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨right, read', run⟩ := bind_lift_ok run
+  clear read read'
+  obtain ⟨route, pos, branch, finish⟩ := MBody.evalWith_bind_ok run
+  have post := worker_cold_route own t ev c hst (en, x, y) (.Ok none, next) left right
+    calls ih _ route pos branch legal fixed kept
+  cases route
+  case inr =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok finish).1
+    exact post
+  obtain ⟨_, cut⟩ := member_prefix (fun i y a w b call => (ih i y a w b call).1) _ _ branch
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨kept, fixed⟩ := post
+  have run := finish
+  iterate 2
+    worker_frame_child (exact kept)
+    rename_i equal _
+    by_cases yes : equal = true
+    · replace run := (evalWith_dite_pos yes).symm.trans run
+      worker_family_exit
+    replace run := (evalWith_dite_neg yes).symm.trans run
+  worker_cold_map
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -6190,6 +6308,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.eval_app_loop1.index
   · subst i
     exact Worker.Engine.eval_app_loop1 own t e c hst x
+  by_cases member : i = Engine.conv_cold.index
+  · subst i
+    exact Worker.Engine.conv_cold own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
