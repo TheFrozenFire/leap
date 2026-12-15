@@ -3200,9 +3200,11 @@ impl Workspace {
         std::fs::write(&list, names).unwrap_or_else(|e| fail(&format!("{}: {e}", list.display())));
         let _ = std::fs::remove_file(&out);
         let leap = std::env::current_exe().expect("this executable");
+        let res = resolver(&self.base, &[]);
+        let githash = resolver_githash(&res);
         let args = [String::from("stock"), list.display().to_string(), out.display().to_string(), self.prefix.display().to_string(),
             String::from(STOCK_GITHASH)];
-        let (code, _, output) = run_main(&resolver(&self.base, &[]), "LakeOptions", &args, &leap, &self.dir, &[("LAKE_NO_CACHE", "1".into())]);
+        let (code, _, output) = run_main(&res, "LakeOptions", &args, &leap, &self.dir, &[("LAKE_NO_CACHE", "1".into()), ("LEAN_GITHASH", githash)]);
         if code != 0 {
             // Stock's builds are taken when Lake can tell they are up to date; otherwise the modules build from source.
             eprintln!("warning: the check of stock's .olean files failed: {}", String::from_utf8_lossy(&output).trim());
@@ -3477,8 +3479,10 @@ impl Workspace {
         let leap = std::env::current_exe().expect("this executable");
         let (sysroot, search) = self.prepare_lake_sysroot(&leap);
         let args = [String::from("driver"), kind.into(), out.display().to_string(), sysroot.display().to_string()];
-        let (code, _, output) = run_main(&resolver(&self.base, &[]), "LakeOptions", &args, &leap, &self.dir,
-            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search)]);
+        let res = resolver(&self.base, &[]);
+        let githash = resolver_githash(&res);
+        let (code, _, output) = run_main(&res, "LakeOptions", &args, &leap, &self.dir,
+            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search), ("LEAN_GITHASH", githash)]);
         if code != 0 {
             std::io::Write::write_all(&mut std::io::stderr(), format_resolver_output(&output).as_bytes()).expect("print the resolver's output");
             exit_clean(1);
@@ -3494,8 +3498,10 @@ impl Workspace {
         let (sysroot, search) = self.prepare_lake_sysroot(&leap);
         let args: Vec<String> = ["script", package, name, &sysroot.display().to_string()].into_iter().map(String::from)
             .chain(args.iter().cloned()).collect();
-        run_main_live(&resolver(&self.base, &[]), "LakeOptions", &args, &leap, &self.dir,
-            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search)])
+        let res = resolver(&self.base, &[]);
+        let githash = resolver_githash(&res);
+        run_main_live(&res, "LakeOptions", &args, &leap, &self.dir,
+            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search), ("LEAN_GITHASH", githash)])
     }
 
     /// Run any custom Lake `target` declarations requested directly (e.g. `leap build auditModules`).
@@ -3508,8 +3514,10 @@ impl Workspace {
         let leap = std::env::current_exe().expect("this executable");
         let (sysroot, search) = self.prepare_lake_sysroot(&leap);
         let args = [String::from("custom-targets"), list.display().to_string(), sysroot.display().to_string()];
-        let (code, _, output) = run_main(&resolver(&self.base, &[]), "LakeOptions", &args, &leap, &self.dir,
-            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search)]);
+        let res = resolver(&self.base, &[]);
+        let githash = resolver_githash(&res);
+        let (code, _, output) = run_main(&res, "LakeOptions", &args, &leap, &self.dir,
+            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search), ("LEAN_GITHASH", githash)]);
         if !output.is_empty() && (code != 0 || cfg.show_info()) {
             let formatted = format_resolver_output(&output);
             match cfg.stream {
@@ -3828,12 +3836,31 @@ impl Workspace {
         Some((trace["idx"].as_u64()?, trace["name"].as_str()?.to_string(), trace["leanHash"].as_str()?.to_string()))
     }
 
-    /// Leap's elaborations of the workspace's `lakefile.lean`s, made by the resolver (`.lake/config/IDX`, their traces'
-    /// githash `githash`), kept in the user cache for any workspace with the same resolver, package, index and file
-    /// ([`Workspace::seed_lake_configs`]).
+    /// Exclusive advisory lock on the workspace directory, matching `LakeOptions.withWorkspaceLock` so concurrent
+    /// Leap processes never race between seeding/storing `.lake/leap/config` and loading the workspace.
+    fn lock_workspace_dir(&self) -> Option<std::fs::File> {
+        let file = std::fs::File::open(&self.dir).ok()?;
+        loop {
+            match file.lock() {
+                Ok(()) => return Some(file),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return None,
+            }
+        }
+    }
+
+    /// Leap's isolated Lake configuration cache directory (`.lake/leap/config`), disjoint from stock Lake's `.lake/config`.
+    fn lake_config_dir(&self) -> PathBuf {
+        self.state.join("config")
+    }
+
+    /// Leap's elaborations of the workspace's `lakefile.lean`s, made by the resolver (`.lake/leap/config/IDX`, their
+    /// traces' githash `githash`), kept in the user cache for any workspace with the same resolver, package, index and
+    /// file ([`Workspace::seed_lake_configs`]).
     fn store_lake_configs(&self, githash: &str) {
+        let _lock = self.lock_workspace_dir();
         let configs = self.lean_configs();
-        let Ok(dirs) = std::fs::read_dir(self.dir.join(".lake/config")) else { return };
+        let Ok(dirs) = std::fs::read_dir(self.lake_config_dir()) else { return };
         for dir in dirs.flatten().map(|d| d.path()) {
             let (olean, trace) = (dir.join("lakefile.olean"), dir.join("lakefile.olean.trace"));
             let Some((idx, name, hash)) = Self::lake_config_trace(&trace) else { continue };
@@ -3843,7 +3870,7 @@ impl Workspace {
                 .map(|base| base.join(idx.to_string())) else { continue };
             if std::fs::read(entry.join("lakefile.olean.trace")).ok() == std::fs::read(&trace).ok() { continue; }
             // Written beside its place and renamed into it, so that an entry exists only whole.
-            let staging = entry.with_extension(format!("tmp{}", std::process::id()));
+            let staging = entry.with_extension(format!("tmp-{}", unique_suffix()));
             let _ = std::fs::remove_dir_all(&staging);
             let written = std::fs::create_dir_all(&staging).is_ok()
                 && copy_writable(&olean, &staging.join("lakefile.olean")) && copy_writable(&trace, &staging.join("lakefile.olean.trace"));
@@ -3852,12 +3879,13 @@ impl Workspace {
         }
     }
 
-    /// The user cache's elaborations of the workspace's `lakefile.lean`s ([`Workspace::store_lake_configs`]) put where
-    /// Lake looks for them (`.lake/config/IDX`), unless that place has one of leap's already (its trace's githash
-    /// `githash`). Lake takes one only when its trace is the one Lake expects of the package (index, name, Lean
-    /// githash, file hash, options) and elaborates the file otherwise, as it does without one. Copies, not links:
-    /// Lake rewrites a trace in place.
+    /// The user cache's elaborations of the workspace's `lakefile.lean`s ([`Workspace::store_lake_configs`]) put in
+    /// Leap's isolated config cache (`.lake/leap/config/IDX`), unless that place has one of leap's already (its
+    /// trace's githash `githash`). Never reads or writes stock Lake's `.lake/config`. Lake takes one only when its
+    /// trace is the one Lake expects of the package (index, name, Lean githash, file hash, options) and elaborates the
+    /// file otherwise, as it does without one. Copies, not links: Lake rewrites a trace in place.
     fn seed_lake_configs(&self, githash: &str) {
+        let _lock = self.lock_workspace_dir();
         let mut seeded = rustc_hash::FxHashSet::default();
         for (name, file) in self.lean_configs() {
             let Some(base) = Self::lake_config_entry(githash, &name, &file) else { continue };
@@ -3865,16 +3893,25 @@ impl Workspace {
             let is_root = name == "[anonymous]";
             for entry in entries.flatten().map(|e| e.path()) {
                 let Some((idx, cached_name, cached_hash)) = Self::lake_config_trace(&entry.join("lakefile.olean.trace")) else { continue };
-                if cached_hash != githash || cached_name != name || (idx == 0) != is_root || !seeded.insert(idx) { continue; }
-                let dir = self.dir.join(".lake/config").join(idx.to_string());
-                if Self::lake_config_trace(&dir.join("lakefile.olean.trace")).is_some_and(|(_, _, hash)| hash == githash) { continue; }
+                if cached_hash != githash || cached_name != name || (idx == 0) != is_root || !entry.join("lakefile.olean").is_file() || !seeded.insert(idx) { continue; }
+                let dir = self.lake_config_dir().join(idx.to_string());
+                if Self::lake_config_trace(&dir.join("lakefile.olean.trace")).is_some_and(|(_, _, hash)| hash == githash)
+                    && dir.join("lakefile.olean").is_file()
+                {
+                    continue;
+                }
                 if std::fs::create_dir_all(&dir).is_err() { continue; }
+                let mut ok = true;
                 for f in ["lakefile.olean", "lakefile.olean.trace"] {
-                    let staging = dir.join(format!("{f}.tmp{}", std::process::id()));
+                    let staging = dir.join(format!("{f}.tmp-{}", unique_suffix()));
                     if !copy_writable(&entry.join(f), &staging) || std::fs::rename(&staging, dir.join(f)).is_err() {
                         let _ = std::fs::remove_file(&staging);
+                        ok = false;
                         break;
                     }
+                }
+                if !ok {
+                    let _ = std::fs::remove_file(dir.join("lakefile.olean.trace"));
                 }
             }
         }
@@ -3897,9 +3934,10 @@ impl Workspace {
         let (sysroot, search) = self.prepare_lake_sysroot(&leap);
         let args: Vec<String> = ["update".to_string(), sysroot.display().to_string()].into_iter().chain(packages.iter().cloned()).collect();
         let resolver = self.prepared_resolver(cfg);
+        let githash = resolver_githash(&resolver);
         clear_any_transient();
         run_main_live(&resolver, "LakeOptions", &args, &leap, &self.dir,
-            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search), ("MATHLIB_NO_CACHE_ON_UPDATE", "1".into())])
+            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search), ("MATHLIB_NO_CACHE_ON_UPDATE", "1".into()), ("LEAN_GITHASH", githash)])
     }
 
     /// Whether the workspace's manifest has a package named `name`.
@@ -4658,7 +4696,7 @@ fn resolver(base: &Path, env: &[(&str, String)]) -> PathBuf {
 }
 
 /// The githash the resolver of the set `resolver` runs with (`LEAN_GITHASH`): `leap-KEY`, KEY the resolver's key. Lake's
-/// configuration caches (`.lake/config/N/lakefile.olean`) carry it in their trace: the resolver imports only the caches
+/// configuration caches (`.lake/leap/config/N/lakefile.olean`) carry it in their trace: the resolver imports only the caches
 /// it wrote, and elaborates a lakefile whose cache another toolchain wrote, stock's included.
 fn resolver_githash(resolver: &Path) -> String {
     format!("leap-{}", resolver.parent().and_then(Path::file_name).expect("the resolver's key").to_string_lossy())
@@ -5154,12 +5192,24 @@ fn run_program_core(
     let mut build = Command::new(std::env::current_exe().expect("this executable"));
     own_build(&mut build);
     build.arg("build").arg("--plan").arg(dir.join("plan.json")).arg(set).arg(&out).arg("Leap.RunMain").arg("--app-path").arg(app)
-        .arg("--run-main").args(args).env_remove("LEAP_LEAN_PATH").env_remove("LEAP_OBSERVED_UNTIL");
+        .arg("--run-main").args(args)
+        .env_remove("LEAP_LEAN_PATH")
+        .env_remove("LEAP_OBSERVED_UNTIL")
+        .env_remove("LEAP_LAKE_CONFIG_FROM")
+        .env_remove("LEAP_LAKE_CONFIG_TO");
     for (k, v) in env {
         match v {
             Some(v) => { build.env(k, v); }
             None => { build.env_remove(k); }
         }
+    }
+    if module == "LakeOptions" {
+        // Structurally isolate LakeOptions from stock Lake's `.lake/config`: every resolver invocation uses
+        // Leap's own `LEAN_GITHASH` and redirects `<ws>/.lake/config` into `<ws>/.lake/leap/config`.
+        build
+            .env("LEAN_GITHASH", resolver_githash(set))
+            .env("LEAP_LAKE_CONFIG_FROM", cwd.join(".lake/config"))
+            .env("LEAP_LAKE_CONFIG_TO", cwd.join(".lake/leap/config"));
     }
     let follow = live.then(|| Follow { path: out.join("Leap.RunMain.run"), offset: 0 });
     let stdin = if pipe_stdin { Stdio::piped() } else if live { Stdio::inherit() } else { Stdio::null() };
@@ -6936,6 +6986,81 @@ mod tests {
         assert_eq!(super::lake_main(&s(&["env", "lean", "--help"])), 0);
         assert_eq!(super::lake_main(&s(&["env", "lean", "--version"])), 0);
         assert_eq!(super::lake_main(&s(&["env", "true"])), 0);
+    }
+
+    #[test]
+    fn lake_config_seed_and_store_isolate_stock_dir() {
+        let tmp = super::TempDir::new("leap-lake-cfg-iso");
+        let ws_dir = tmp.path().join("ws");
+        let dep_dir = ws_dir.join("dep");
+        std::fs::create_dir_all(&dep_dir).unwrap();
+        std::fs::write(ws_dir.join("lakefile.lean"), "import Lake
+open Lake DSL
+package rootpkg
+").unwrap();
+        std::fs::write(dep_dir.join("lakefile.lean"), "import Lake
+open Lake DSL
+package dep
+").unwrap();
+        std::fs::write(
+            ws_dir.join("lake-manifest.json"),
+            r#"{"version":"1.1.0","packagesDir":".lake/packages","packages":[{"type":"path","name":"dep","dir":"dep","configFile":"lakefile.lean"}],"name":"rootpkg","lakeDir":".lake"}"#,
+        )
+        .unwrap();
+
+        // Populate stock `.lake/config/{0,1}` with sentinel bytes that Leap must never touch or consume.
+        let stock0 = ws_dir.join(".lake/config/0");
+        let stock1 = ws_dir.join(".lake/config/1");
+        std::fs::create_dir_all(&stock0).unwrap();
+        std::fs::create_dir_all(&stock1).unwrap();
+        let stock_olean0 = b"STOCK-OLEAN-0";
+        let stock_trace0 = br#"{"idx":0,"name":"[anonymous]","leanHash":"stock-hash"}"#;
+        let stock_olean1 = b"STOCK-OLEAN-1";
+        let stock_trace1 = br#"{"idx":1,"name":"dep","leanHash":"stock-hash"}"#;
+        std::fs::write(stock0.join("lakefile.olean"), stock_olean0).unwrap();
+        std::fs::write(stock0.join("lakefile.olean.trace"), stock_trace0).unwrap();
+        std::fs::write(stock1.join("lakefile.olean"), stock_olean1).unwrap();
+        std::fs::write(stock1.join("lakefile.olean.trace"), stock_trace1).unwrap();
+
+        let ws = super::Workspace {
+            dir: ws_dir.clone(),
+            state: ws_dir.join(".lake/leap"),
+            base: tmp.path().join("base"),
+            prefix: tmp.path().join("prefix"),
+            cached_plan: std::cell::Cell::new(false),
+            inline_natives: std::cell::RefCell::new(None),
+            plan_entry: std::cell::RefCell::new(None),
+            plan_store: std::cell::RefCell::new(super::JoinOnDrop(None)),
+            pack_prewarm: std::cell::RefCell::new(super::JoinOnDrop(None)),
+        };
+
+        let githash = format!("leap-test-{}", super::unique_suffix());
+        let leap1 = ws.lake_config_dir().join("1");
+        std::fs::create_dir_all(&leap1).unwrap();
+        let leap_olean1 = b"LEAP-OLEAN-1";
+        let leap_trace1 = format!(r#"{{"idx":1,"name":"dep","leanHash":"{githash}"}}"#);
+        std::fs::write(leap1.join("lakefile.olean"), leap_olean1).unwrap();
+        std::fs::write(leap1.join("lakefile.olean.trace"), &leap_trace1).unwrap();
+
+        // Store from `.lake/leap/config` into user cache, wipe `.lake/leap/config`, and seed back.
+        ws.store_lake_configs(&githash);
+        std::fs::remove_dir_all(ws.lake_config_dir()).unwrap();
+        ws.seed_lake_configs(&githash);
+
+        // Leap's isolated config was restored under `.lake/leap/config/1`.
+        assert_eq!(std::fs::read(leap1.join("lakefile.olean")).unwrap(), leap_olean1);
+        assert_eq!(std::fs::read_to_string(leap1.join("lakefile.olean.trace")).unwrap(), leap_trace1);
+
+        // Stock's `.lake/config/{0,1}` remained completely untouched.
+        assert_eq!(std::fs::read(stock0.join("lakefile.olean")).unwrap(), stock_olean0);
+        assert_eq!(std::fs::read(stock0.join("lakefile.olean.trace")).unwrap(), stock_trace0);
+        assert_eq!(std::fs::read(stock1.join("lakefile.olean")).unwrap(), stock_olean1);
+        assert_eq!(std::fs::read(stock1.join("lakefile.olean.trace")).unwrap(), stock_trace1);
+
+        // Clean up the test entry in user cache.
+        if let Some(entry) = super::Workspace::lake_config_entry(&githash, "dep", &dep_dir.join("lakefile.lean")) {
+            let _ = std::fs::remove_dir_all(entry);
+        }
     }
 
     #[test]

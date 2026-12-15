@@ -71,6 +71,11 @@ pub struct Io {
     observed_frozen: bool,
     /// True while builtin static-relative `include_str` is resolving and reading its file relative to `ctx.fileName`.
     source_relative_read: bool,
+    /// Optional directory prefix redirect `(from_prefixes, to_prefix)`: paths under any `from` prefix (after
+    /// lexical normalization against `current_dir`) are rewritten to `to_prefix/rel` for filesystem operations and
+    /// observations. Used by `LakeOptions` so Lake's `.lake/config` cache lives under `.lake/leap/config`,
+    /// completely disjoint from stock Lake's `.lake/config`.
+    path_redirect: Option<(Vec<std::path::PathBuf>, std::path::PathBuf)>,
 }
 
 /// One file read observed during elaboration: the raw path Lean passed to `IO.FS.Handle.mk`, its cwd-anchored
@@ -122,6 +127,30 @@ fn absolute(path: &str) -> std::path::PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.into())
 }
 
+/// Path `path`, absolute against the current directory.
+fn absolute_path(path: &std::path::Path) -> std::path::PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Path `path`, lexically normalized against the current directory (collapsing `.` and `..` without touching disk).
+fn lexical_abs(path: &std::path::Path) -> std::path::PathBuf {
+    use std::path::{Component, PathBuf};
+    let abs = absolute_path(path);
+    let mut out = PathBuf::new();
+    for c in abs.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !matches!(out.components().next_back(), None | Some(Component::RootDir | Component::Prefix(_))) {
+                    out.pop();
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
 /// Record with `f` what Lean code observes, while recording.
 fn observe<H: Host>(rt: &mut Rt<H>, f: impl FnOnce(&mut Observed)) {
     rt.io.record(f);
@@ -158,10 +187,47 @@ impl Io {
     fn is_observing(&self) -> bool {
         self.observed.is_some() && !self.observed_frozen
     }
-    fn note_rename(&mut self, dst: &str) {
-        if self.observed_until.as_ref().is_some_and(|until| absolute(dst) == *until) {
+    fn note_rename(&mut self, dst: &std::path::Path) {
+        if self.observed_until.as_ref().is_some_and(|until| absolute_path(dst) == *until) {
             self.observed_frozen = true;
         }
+    }
+    /// Redirect filesystem paths under any prefix in `froms` to the matching path under `to`.
+    pub fn set_path_redirect(&mut self, froms: Vec<std::path::PathBuf>, to: std::path::PathBuf) {
+        let mut norm_froms = Vec::with_capacity(froms.len());
+        for f in froms {
+            let nf = lexical_abs(&f);
+            if !norm_froms.contains(&nf) {
+                norm_froms.push(nf);
+            }
+        }
+        let norm_to = lexical_abs(&to);
+        if norm_froms.is_empty() {
+            self.path_redirect = None;
+        } else {
+            self.path_redirect = Some((norm_froms, norm_to));
+        }
+    }
+    /// Remove any active filesystem path redirect.
+    pub fn clear_path_redirect(&mut self) {
+        self.path_redirect = None;
+    }
+    /// Resolve `raw` through any active directory prefix redirect, returning `(resolved_path, was_redirected)`.
+    pub(crate) fn resolve_path(&self, raw: &std::path::Path) -> (std::path::PathBuf, bool) {
+        let Some((froms, to)) = &self.path_redirect else {
+            return (raw.to_path_buf(), false);
+        };
+        let abs = lexical_abs(raw);
+        for from in froms {
+            if let Ok(rel) = abs.strip_prefix(from) {
+                let target = if rel.as_os_str().is_empty() { to.clone() } else { to.join(rel) };
+                return (target, true);
+            }
+        }
+        (raw.to_path_buf(), false)
+    }
+    fn is_redirect_root(&self, resolved: &std::path::Path) -> bool {
+        self.path_redirect.as_ref().is_some_and(|(_, to)| resolved == to)
     }
     /// The current standard streams, which revert to the process's.
     pub fn take_streams(&mut self) -> [Option<Obj>; 3] {
@@ -317,24 +383,11 @@ pub(crate) fn user_fail(msg: &str) -> R<Obj> {
     fail(Obj::ctor(18, [Obj::string(msg)], 0))
 }
 
-/// `s` as a C string, or the error `mk_embedded_nul_error` gives when it has a NUL byte.
-fn c_str(s: Ref) -> Result<CString, R<Obj>> {
-    crate::interp::observe_str_capi(s.addr());
-    CString::new(s.str()).map_err(|_| fail(embedded_nul_error(s)))
-}
 /// `mk_embedded_nul_error`: the error of string `s`, which has a NUL byte, as a C string.
 pub(crate) fn embedded_nul_error(s: Ref) -> Obj {
     let mut e = Obj::ctor(Kind::InvalidArgument as u8, [Obj::<Opt<Any>>::some(s.to_owned()).erase(), Obj::string("string contains NUL bytes")], 4);
     e.set_scalar_field(2, 0, libc::EINVAL as u32);
     e
-}
-macro_rules! c_str {
-    ($s:expr) => {
-        match c_str($s) {
-            Ok(c) => c,
-            Err(e) => return e,
-        }
-    };
 }
 
 /// `s` as a file-system path, or the error `mk_embedded_nul_error` gives when it has a NUL byte.
@@ -343,9 +396,13 @@ fn fs_path(s: Ref<'_>) -> Result<&std::path::Path, R<Obj>> {
     let text = s.str();
     if text.as_bytes().contains(&0) { Err(fail(embedded_nul_error(s))) } else { Ok(std::path::Path::new(text)) }
 }
+fn resolved_fs_path<H: Host>(rt: &Rt<H>, s: Ref<'_>) -> Result<(std::path::PathBuf, bool), R<Obj>> {
+    let p = fs_path(s)?;
+    Ok(rt.io.resolve_path(p))
+}
 macro_rules! fs_path {
-    ($s:expr) => {
-        match fs_path($s) {
+    ($rt:expr, $s:expr) => {
+        match resolved_fs_path($rt, $s) {
             Ok(p) => p,
             Err(e) => return e,
         }
@@ -412,7 +469,12 @@ crate::prim! {
 crate::prim! {
     /// `IO.FS.Handle.mk (path : @&) (mode : FS.Mode) (world)`.
     pub(crate) fn handle_mk(rt, path: Ref, mode: u8, _w: Erased) -> Obj {
-        let p = c_str!(path);
+        use std::os::unix::ffi::OsStrExt;
+        let (resolved, redirected) = fs_path!(rt, path);
+        let p = match CString::new(resolved.as_os_str().as_bytes()) {
+            Ok(c) => c,
+            Err(_) => return fail(embedded_nul_error(path)),
+        };
         let (flags, fmode) = match mode {
             0 => (libc::O_RDONLY, c"r"),
             1 => (libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC, c"w"),
@@ -421,8 +483,8 @@ crate::prim! {
             _ => (libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND, c"a"),
         };
         if matches!(mode, 0 | 3) {
-            let raw = std::path::PathBuf::from(path.str());
-            let abs = absolute(path.str());
+            let raw = if redirected { resolved.clone() } else { std::path::PathBuf::from(path.str()) };
+            let abs = absolute_path(&resolved);
             let source_relative = rt.io.source_relative_read;
             observe(rt, |o| {
                 o.read.insert(abs.clone());
@@ -430,7 +492,7 @@ crate::prim! {
             });
         }
         // Opening a regular file, or creating one, does not wait for another process (a FIFO's open does).
-        let regular = std::fs::metadata(path.str()).map_or(true, |m| m.is_file());
+        let regular = std::fs::metadata(&resolved).map_or(true, |m| m.is_file());
         let open = move || Stream::open(&p, flags, fmode, regular);
         let stream = if regular { open() } else { crate::tasks::blocking(rt, open)? };
         match stream {
@@ -663,14 +725,17 @@ crate::prim! {
     /// `IO.Prim.setAccessRights (path : @&) (mode : UInt32)`.
     pub(crate) fn chmod(rt, path: Ref, mode: u32, _w: Erased) -> Obj {
         use std::os::unix::fs::PermissionsExt;
-        io_status(std::fs::set_permissions(fs_path!(path), std::fs::Permissions::from_mode(mode)), Some(path))
+        let (p, _) = fs_path!(rt, path);
+        io_status(std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)), Some(path))
     }
 }
 crate::prim! {
     /// `IO.FS.realPath (path)`: the canonical path, or "no such file" with no details.
     pub(crate) fn real_path(rt, path: Obj, _w: Erased) -> Obj {
-        observe(rt, |o| { o.real.insert(absolute(path.borrow().str())); });
-        let r = std::fs::canonicalize(fs_path!(path.borrow()));
+        let (p, _) = fs_path!(rt, path.borrow());
+        let abs = absolute_path(&p);
+        observe(rt, |o| { o.real.insert(abs); });
+        let r = std::fs::canonicalize(&p);
         let Ok(r) = r else {
             let mut e = Obj::ctor(Kind::NoFileOrDirectory as u8, [path, Obj::string("")], 4);
             e.set_scalar_field(2, 0, libc::ENOENT as u32);
@@ -682,8 +747,10 @@ crate::prim! {
 crate::prim! {
     /// `System.FilePath.readDir (path : @&)`: `IO.FS.DirEntry` { root, fileName } of every entry but `.` and `..`.
     pub(crate) fn read_dir(rt, path: Ref, _w: Erased) -> Obj {
-        observe(rt, |o| { o.listed.insert(absolute(path.str())); });
-        let dir = match std::fs::read_dir(fs_path!(path)) {
+        let (p, _) = fs_path!(rt, path);
+        let abs = absolute_path(&p);
+        observe(rt, |o| { o.listed.insert(abs); });
+        let dir = match std::fs::read_dir(&p) {
             Ok(dir) => dir,
             Err(e) => return fail(io_error(os_code(&e), Some(path))),
         };
@@ -705,8 +772,16 @@ fn system_time(sec: i64, nsec: i64) -> Obj {
 /// following a final symbolic link or not.
 fn metadata_of<H: Host>(rt: &mut Rt<H>, path: Ref, follow: bool) -> R<Obj> {
     use std::os::unix::fs::MetadataExt;
-    let p = fs_path!(path);
-    let st = match if follow { std::fs::metadata(p) } else { std::fs::symlink_metadata(p) } {
+    let (p, redirected) = fs_path!(rt, path);
+    let abs = absolute_path(&p);
+    observe(rt, |o| {
+        if follow {
+            o.stat.insert(abs.clone());
+        } else {
+            o.lstat.insert(abs.clone());
+        }
+    });
+    let st = match if follow { std::fs::metadata(&p) } else { std::fs::symlink_metadata(&p) } {
         Ok(st) => st,
         Err(e) => {
             if follow && e.kind() == std::io::ErrorKind::NotFound {
@@ -714,8 +789,7 @@ fn metadata_of<H: Host>(rt: &mut Rt<H>, path: Ref, follow: bool) -> R<Obj> {
                 // missing file fails here before `handle_mk` ever runs; record it in `read_details` as an observed
                 // absence. `symlinkMetadata` (`follow = false`) is tracked via `o.lstat` instead so a dangling
                 // symlink replacing an absent path is never conflated with `ENOENT`.
-                let raw = std::path::PathBuf::from(path.str());
-                let abs = absolute(path.str());
+                let raw = if redirected { p.clone() } else { std::path::PathBuf::from(path.str()) };
                 let source_relative = rt.io.source_relative_read;
                 observe(rt, |o| {
                     o.read_details.insert(ObservedRead { raw, abs, source_relative });
@@ -737,32 +811,41 @@ fn metadata_of<H: Host>(rt: &mut Rt<H>, path: Ref, follow: bool) -> R<Obj> {
 crate::prim! {
     /// `System.FilePath.metadata (path : @&)`.
     pub(crate) fn metadata(rt, path: Ref, _w: Erased) -> Obj {
-        observe(rt, |o| { o.stat.insert(absolute(path.str())); });
         metadata_of(rt, path, true)
     }
 }
 crate::prim! {
     /// `System.FilePath.symlinkMetadata (path : @&)`.
     pub(crate) fn symlink_metadata(rt, path: Ref, _w: Erased) -> Obj {
-        observe(rt, |o| { o.lstat.insert(absolute(path.str())); });
         metadata_of(rt, path, false)
     }
 }
 crate::prim! {
     pub(crate) fn create_dir(rt, path: Ref, _w: Erased) -> Obj {
-        io_status(std::fs::create_dir(fs_path!(path)), Some(path))
+        let (p, redirected) = fs_path!(rt, path);
+        // When `IO.FS.createDirAll` creates the redirected root itself (e.g. `.lake/config` -> `.lake/leap/config`),
+        // its intermediate parent (`.lake/leap`) may not exist yet because Lean only created `.lake`.
+        if redirected && rt.io.is_redirect_root(&p) {
+            if let Some(parent) = p.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+        }
+        io_status(std::fs::create_dir(&p), Some(path))
     }
 }
 crate::prim! {
     pub(crate) fn remove_dir(rt, path: Ref, _w: Erased) -> Obj {
-        io_status(std::fs::remove_dir(fs_path!(path)), Some(path))
+        let (p, _) = fs_path!(rt, path);
+        io_status(std::fs::remove_dir(&p), Some(path))
     }
 }
 crate::prim! {
     /// `IO.FS.rename (old new : @&)`.
     pub(crate) fn rename(rt, from: Ref, to: Ref, _w: Erased) -> Obj {
-        let Err(e) = std::fs::rename(fs_path!(from), fs_path!(to)) else {
-            rt.io.note_rename(to.str());
+        let (from_p, _) = fs_path!(rt, from);
+        let (to_p, _) = fs_path!(rt, to);
+        let Err(e) = std::fs::rename(&from_p, &to_p) else {
+            rt.io.note_rename(&to_p);
             return unit();
         };
         let both = Obj::string(&format!("{} and/or {}", from.str(), to.str()));
@@ -772,12 +855,15 @@ crate::prim! {
 crate::prim! {
     /// `IO.FS.hardLink (orig link : @&)`.
     pub(crate) fn hard_link(rt, orig: Ref, link: Ref, _w: Erased) -> Obj {
-        uv_status(std::fs::hard_link(fs_path!(orig), fs_path!(link)), Some(orig))
+        let (orig_p, _) = fs_path!(rt, orig);
+        let (link_p, _) = fs_path!(rt, link);
+        uv_status(std::fs::hard_link(&orig_p, &link_p), Some(orig))
     }
 }
 crate::prim! {
     pub(crate) fn remove_file(rt, path: Ref, _w: Erased) -> Obj {
-        uv_status(std::fs::remove_file(fs_path!(path)), Some(path))
+        let (p, _) = fs_path!(rt, path);
+        uv_status(std::fs::remove_file(&p), Some(path))
     }
 }
 /// `uv_os_tmpdir` joined with libuv's pattern for temporary names: `$TMPDIR/tmp.XXXXXX`, or under `TMP`, `TEMP`,
@@ -840,7 +926,8 @@ crate::prim! {
 crate::prim! {
     /// `IO.Process.setCurrentDir (path : @&)`.
     pub(crate) fn set_current_dir(rt, path: Ref, _w: Erased) -> Obj {
-        io_status(std::env::set_current_dir(fs_path!(path)), Some(path))
+        let (p, _) = fs_path!(rt, path);
+        io_status(std::env::set_current_dir(&p), Some(path))
     }
 }
 crate::prim! {
@@ -895,7 +982,14 @@ fn c_text(s: Ref) -> CString {
 /// removed (`none`).
 fn child_env(inherit: bool, env: Ref) -> Vec<CString> {
     use std::os::unix::ffi::OsStrExt;
-    let mut vars: Vec<(Vec<u8>, Vec<u8>)> = if inherit { std::env::vars_os().map(|(k, v)| (k.as_bytes().to_vec(), v.as_bytes().to_vec())).collect() } else { Vec::new() };
+    let mut vars: Vec<(Vec<u8>, Vec<u8>)> = if inherit {
+        std::env::vars_os()
+            .filter(|(k, _)| k != "LEAP_LAKE_CONFIG_FROM" && k != "LEAP_LAKE_CONFIG_TO")
+            .map(|(k, v)| (k.as_bytes().to_vec(), v.as_bytes().to_vec()))
+            .collect()
+    } else {
+        Vec::new()
+    };
     for i in 0..env.array_size() {
         let entry = env.array_get(i);
         let key = c_text(entry.field(0)).into_bytes();
@@ -1127,11 +1221,11 @@ mod tests {
         assert!(io.is_observing());
 
         io.record(|o| { o.env.insert("BEFORE".into()); });
-        io.note_rename("/tmp/other-file.json");
+        io.note_rename(std::path::Path::new("/tmp/other-file.json"));
         assert!(io.is_observing());
         io.record(|o| { o.env.insert("STILL_BEFORE".into()); });
 
-        io.note_rename("/tmp/leap-observed-until-test.json");
+        io.note_rename(std::path::Path::new("/tmp/leap-observed-until-test.json"));
         assert!(!io.is_observing());
         io.record(|o| { o.env.insert("AFTER".into()); });
 
@@ -1144,10 +1238,51 @@ mod tests {
         // Subsequent recording starts unfrozen with no leftover `until` path.
         io.start_observing(None);
         assert!(io.is_observing());
-        io.note_rename("/tmp/leap-observed-until-test.json");
+        io.note_rename(std::path::Path::new("/tmp/leap-observed-until-test.json"));
         assert!(io.is_observing());
         io.record(|o| { o.env.insert("NEXT".into()); });
         let next = io.take_observed().expect("next observations");
         assert!(next.env.contains("NEXT"));
+    }
+
+    #[test]
+    fn path_redirect_isolates_lake_config_tree() {
+        let mut io = Io::default();
+        io.set_path_redirect(
+            vec![
+                std::path::PathBuf::from("/ws/.lake/config"),
+                std::path::PathBuf::from("/real-ws/.lake/config"),
+            ],
+            std::path::PathBuf::from("/ws/.lake/leap/config"),
+        );
+        assert_eq!(
+            io.resolve_path(std::path::Path::new("/ws/.lake/config")),
+            (std::path::PathBuf::from("/ws/.lake/leap/config"), true),
+        );
+        assert_eq!(
+            io.resolve_path(std::path::Path::new("/ws/.lake/config/1/lakefile.olean")),
+            (std::path::PathBuf::from("/ws/.lake/leap/config/1/lakefile.olean"), true),
+        );
+        assert_eq!(
+            io.resolve_path(std::path::Path::new("/real-ws/.lake/config/0/lakefile.olean.trace")),
+            (std::path::PathBuf::from("/ws/.lake/leap/config/0/lakefile.olean.trace"), true),
+        );
+        assert_eq!(
+            io.resolve_path(std::path::Path::new("/ws/.lake/sub/../config/1/lakefile.olean")),
+            (std::path::PathBuf::from("/ws/.lake/leap/config/1/lakefile.olean"), true),
+        );
+        // Sibling and escaped paths must never redirect.
+        assert_eq!(
+            io.resolve_path(std::path::Path::new("/ws/.lake/config2/1/lakefile.olean")),
+            (std::path::PathBuf::from("/ws/.lake/config2/1/lakefile.olean"), false),
+        );
+        assert_eq!(
+            io.resolve_path(std::path::Path::new("/ws/.lake/config/../build/lib.olean")),
+            (std::path::PathBuf::from("/ws/.lake/config/../build/lib.olean"), false),
+        );
+        assert_eq!(
+            io.resolve_path(std::path::Path::new("/other/.lake/config/0/lakefile.olean")),
+            (std::path::PathBuf::from("/other/.lake/config/0/lakefile.olean"), false),
+        );
     }
 }

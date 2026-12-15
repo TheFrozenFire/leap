@@ -22,6 +22,8 @@ unsafe def loadConfigHere (installPath : String) : IO LoadConfig := do
     pure (some install)
   let some lean := lean? | throw <| IO.userError "Lean installation not found"
   let lakeEnv ← (Lake.Env.compute (.ofLean install) lean elan?).toIO IO.userError
+  if !lakeEnv.githashOverride.startsWith "leap-" then
+    throw <| IO.userError s!"LakeOptions requires a Leap LEAN_GITHASH override (got '{lakeEnv.githashOverride}')"
   return { lakeEnv, wsDir := ← IO.currentDir }
 
 /-- `x` with the workspace directory `wsDir` locked: Lake writes the manifest while it loads or updates the workspace,
