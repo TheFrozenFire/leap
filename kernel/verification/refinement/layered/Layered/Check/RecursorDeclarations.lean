@@ -354,7 +354,23 @@ theorem forall₂_zip_zip_fst {α β γ ρ : Type} {P : α × β → ρ → Prop
 #print axioms infos_split
 #print axioms MinorCert.ruleIn
 
-/-- `inductive::recursor_declarations` (`inductive.rs:1098-1127`): in the checker `ck`, the block's
+private theorem recursor_params_small
+    {N : scope_backend.Storage} {locals : alloc.vec.Vec (U32 × Option U32)}
+    {params : List U32} {pqs : List (U32 × RawTerm)} {limit : U32}
+    (ordered : pqs.Pairwise (fun a b => a.1.val < b.1.val))
+    (decoded : List.Forall₂ (VarOK N locals) params pqs) (beforeMotive : locals.val.length ≤ limit.val) :
+    pqs.length < 2 ^ 32 := by
+  have count := pairwise_lt_length_le (l := pqs.map (·.1.val)) (N := locals.val.length)
+    (by rw [List.pairwise_map]; exact ordered)
+    (by
+      intro n hn
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hn
+      obtain ⟨_, found⟩ := forall₂_mem_right decoded hq
+      exact found.lt_len)
+  rw [List.length_map] at count
+  exact (count.trans beforeMotive).trans_lt limit.hBounds
+
+/-- `inductive::recursor_declarations`: in the checker `ck`, the block's
 parameters, motive infos and minor premises are opened as fresh locals in order, and each family gets
 its recursor declaration (`DeclOut`) over them. -/
 theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {inds : Slice inductive.Ind}
@@ -395,33 +411,27 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
       TeleScoped (fun _ => False) pqs := by
   unfold inductive.recursor_declarations at h
   obtain ⟨⟨reclevels, t⟩, hpl, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨i0, hi0, h⟩ := bind_eq_ok h
-  rw [hi0, bind_ok] at h
+  obtain ⟨first, firstRead, h⟩ := bind_eq_ok h
+  have firstEq := Result.ok_injective (firstRead.symm.trans hi0)
+  subst first
   obtain ⟨⟨r, ck1⟩, hbl, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases r with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok params =>
-  simp only at h
   obtain ⟨⟨r1, ck2⟩, hmi, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases r1 with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok infos =>
-  simp only at h
   obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
   obtain ⟨m, hm, h⟩ := bind_eq_ok h
   obtain ⟨motives, hmots, h⟩ := bind_eq_ok h
   obtain ⟨⟨r2, ck3⟩, hmp, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases r2 with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok val2 =>
   obtain ⟨minors, ctor_args⟩ := val2
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨⟨decls0, ck4⟩, hdecl, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
   have h' := Result.ok_injective h
   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
   obtain ⟨hd, hc4⟩ := h'
@@ -501,18 +511,7 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
       (Is.map (·.2.2)) := hmq.imp fun _ _ hv => hv.grow hq3.xN hq3.locals
   have hMiv : List.Forall₂ (VarOK ck3.en.t.scope ck3.en.locals) (alloc.vec.Vec.deref minors).val Mq := by
     rw [hdmi]; exact hMq
-  have hsP : pqs.length < 2 ^ 32 := by
-    have hl := pairwise_lt_length_le (l := pqs.map (·.1.val)) (N := ck1.en.locals.val.length)
-      (by rw [List.pairwise_map]; exact hrunP.2)
-      (by
-        intro n hn
-        obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hn
-        obtain ⟨v, hv⟩ := forall₂_mem_right hrunP.1 hq
-        exact hv.lt_len)
-    simp only [List.length_map] at hl
-    have h1 := hfrM _ (hord iq0 hiq0).2
-    have : iq0.2.2.1.val < 2 ^ 32 := by scalar_tac
-    omega
+  have hsP := recursor_params_small hrunP.2 hrunP.1 (hfrM _ (hord iq0 hiq0).2)
   have hsM : (Is.map (·.2.2)).length < 2 ^ 32 :=
     length_lt_of_pairwise_pos hmopw fun q hq => by
       obtain ⟨iq, hiq, rfl⟩ := List.mem_map.mp hq
