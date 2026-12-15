@@ -2061,10 +2061,27 @@ def validate_and_classify_mode(
 
     cli_dispatchers = {"leap", "lake", "lean"}
     run_program = 'Some("run-program")'
+    kernel_worker = 'Some("kernel-worker")'
     handoff_schema_valid = False
     if site_index is not None:
+        dispatch_list = site_index.get("dispatch")
         rm_list = site_index.get("rootModes")
         ms = site_index.get("modeSummary")
+        if not isinstance(dispatch_list, list) or len(dispatch_list) == 0:
+            mode_errs.append(f"{mode_name}: siteIndex.dispatch missing or empty")
+            cmd_patterns: set[str] = set()
+        else:
+            cmd_patterns = {
+                arm["pattern"]
+                for arm in dispatch_list
+                if isinstance(arm, dict)
+                and isinstance(arm.get("owner"), str)
+                and isinstance(arm.get("pattern"), str)
+                and arm["owner"].split("::", 1)[1:] == ["command"]
+            }
+            if run_program not in cmd_patterns or kernel_worker not in cmd_patterns:
+                mode_errs.append(f"{mode_name}: siteIndex.dispatch::command missing required run-program or kernel-worker arm")
+        expected_root_modes = sorted(cli_dispatchers | cmd_patterns) if cmd_patterns else []
         if (
             not isinstance(rm_list, list)
             or not all(isinstance(m, str) for m in rm_list)
@@ -2074,11 +2091,14 @@ def validate_and_classify_mode(
             rm_set: set[str] = set()
         else:
             rm_set = set(rm_list)
-            if not (cli_dispatchers | {run_program}).issubset(rm_set):
-                mode_errs.append(f"{mode_name}: siteIndex.rootModes missing required CLI dispatchers or run-program")
+            if expected_root_modes and rm_list != expected_root_modes:
+                mode_errs.append(
+                    f"{mode_name}: siteIndex.rootModes differs from CLI dispatchers union dispatch::command arms "
+                    f"(missing={sorted(set(expected_root_modes) - rm_set)}, extra={sorted(rm_set - set(expected_root_modes))})"
+                )
+            if not (cli_dispatchers | {run_program, kernel_worker}).issubset(rm_set):
+                mode_errs.append(f"{mode_name}: siteIndex.rootModes missing required CLI, run-program, or kernel-worker mode")
             internal_modes = rm_set - cli_dispatchers
-            if not (internal_modes - {run_program}):
-                mode_errs.append(f"{mode_name}: siteIndex.rootModes missing internal modes")
             expected_roots = (
                 sorted(cli_dispatchers | {run_program})
                 if mode_name == "cli"
@@ -2619,6 +2639,11 @@ def run_self_test(repo: Path) -> int:
             (root / d).mkdir(parents=True)
 
         si = {
+            "dispatch": [
+                {"owner": "leap_elab[8e78]::command", "pattern": 'Some("build")', "body": "src/main.rs:60:1: 60:20"},
+                {"owner": "leap_elab[8e78]::command", "pattern": 'Some("kernel-worker")', "body": "src/main.rs:64:1: 64:20"},
+                {"owner": "leap_elab[8e78]::command", "pattern": 'Some("run-program")', "body": "src/main.rs:68:1: 68:20"},
+            ],
             "rootModes": ['Some("build")', 'Some("kernel-worker")', 'Some("run-program")', "lake", "lean", "leap"],
             "modeSummary": {
                 'Some("build")': {"reachedNodes": 20, "indirectSites": 2, "withoutCandidates": 0, "processHandoffs": ['Some("kernel-worker")']},
@@ -2850,6 +2875,35 @@ def run_self_test(repo: Path) -> int:
             peer_ops={"leap_kernel[435e]::parse::{impl#5}::new", "leap_kernel[435e]::snapshot::path"},
         )
         assert (not comp_cl4) and any("without per-mode disposition" in x for x in b_cl4), f"4h nonzero per-mode unresolved accepted: {b_cl4}"
+
+        # 4i. Consistently omitting a dispatch::command arm (kernel-worker or build) from rootModes,
+        #     modeSummary, and worker roots/counts MUST fail closed even when mode tables are mutually consistent
+        for omitted in ('Some("kernel-worker")', 'Some("build")'):
+            si_omit = copy.deepcopy(si)
+            si_omit["rootModes"] = [m for m in si_omit["rootModes"] if m != omitted]
+            si_omit["modeSummary"].pop(omitted)
+            for info in si_omit["modeSummary"].values():
+                info["processHandoffs"] = []
+            si_omit["typedKernelSites"][1]["referencedFrom"] = ['Some("run-program")']
+            si_omit["monoBoundary"][1]["referencedFrom"] = ['Some("run-program")']
+            si_omit_path = root / f"summary/leap-elab/sites_omit_{omitted[6:10]}.json"
+            si_omit_path.write_text(json.dumps(si_omit))
+            si_omit_sha = sha256_file(si_omit_path)
+            ew_omit = {
+                "consumer": "elaborator-worker",
+                "coverage": "established",
+                "roots": sorted(set(si_omit["rootModes"]) - {"lake", "lean", "leap"}),
+                "processHandoffModes": [],
+                "unresolvedByMode": {m: 0 for m in sorted(set(si_omit["rootModes"]) - {"lake", "lean", "leap"})},
+                "siteIndex": {"path": f"summary/leap-elab/{si_omit_path.name}", "sha256": si_omit_sha},
+                "otherCompiledOperations": [],
+                "operationsWithReferences": {
+                    "leap_kernel[435e]::snapshot::path": {"typedSites": [1], "compiledSites": [1]},
+                },
+            }
+            c_om, b_om = [], []
+            _, _, _, comp_om = validate_and_classify_mode("elaborator-worker", ew_omit, root, op_to_abi, c_om, b_om)
+            assert (not comp_om) and any("dispatch::command arms" in x for x in b_om), f"4i omitted {omitted} accepted: {b_om}"
 
         # 5. Corrupted archive.sha256, tampered files.json, wrong kernelTree, wrong KERNEL_BASE_ABI
         arch = root / "fake.tar.zst"
