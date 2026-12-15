@@ -293,6 +293,51 @@ private theorem m6CoarseBody_pure_beginModuleArtifact (iid : InputId) (arg : Abi
     m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
   exact h
 
+private theorem m6CoarseBody_pure_commitModuleArtifact_source (iid : InputId) (cp : ModuleTokenId) (arg : AbiModuleArg)
+    (args : ArgsM6 (.commitModuleArtifact iid cp arg .source)) (cs : Cursor pureSignature)
+    (ret : CallReturnM6 (.commitModuleArtifact iid cp arg .source)) (out : WritebackM6 (.commitModuleArtifact iid cp arg .source) args ret)
+    (h : (m6CoarseBody (.commitModuleArtifact iid cp arg .source) args).eval (m6CoarseBody (.commitModuleArtifact iid cp arg .source) args).entry cs =
+      .ok ((m6EntryCode (.commitModuleArtifact iid cp arg .source) args).pack ⟨ret, out⟩, List.nil)) :
+    pureM6Program.entry (.commitModuleArtifact iid cp arg .source) (argsM6ToSimple (.commitModuleArtifact iid cp arg .source) args) cs =
+      .ok (simplePackM6 (.commitModuleArtifact iid cp arg .source) (argsM6ToSimple (.commitModuleArtifact iid cp arg .source) args) ret
+        (writebackM6ToSimple (.commitModuleArtifact iid cp arg .source) args ret out), List.nil) := by
+  rcases args with ⟨⟨inp, mcp, rawMod⟩⟩
+  rcases out with ⟨inp', raw⟩
+  dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
+    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6, SimpleOutputM6,
+    Layered.Stateful.abiProvenance, Leap.EndStatement.abiProvenance] at h ⊢
+  exact h
+
+private theorem m6CoarseBody_pure_commitModuleArtifact_standIn (iid : InputId) (cp : ModuleTokenId) (arg : AbiModuleArg)
+    (args : ArgsM6 (.commitModuleArtifact iid cp arg .standIn)) (cs : Cursor pureSignature)
+    (ret : CallReturnM6 (.commitModuleArtifact iid cp arg .standIn)) (out : WritebackM6 (.commitModuleArtifact iid cp arg .standIn) args ret)
+    (h : (m6CoarseBody (.commitModuleArtifact iid cp arg .standIn) args).eval (m6CoarseBody (.commitModuleArtifact iid cp arg .standIn) args).entry cs =
+      .ok ((m6EntryCode (.commitModuleArtifact iid cp arg .standIn) args).pack ⟨ret, out⟩, List.nil)) :
+    pureM6Program.entry (.commitModuleArtifact iid cp arg .standIn) (argsM6ToSimple (.commitModuleArtifact iid cp arg .standIn) args) cs =
+      .ok (simplePackM6 (.commitModuleArtifact iid cp arg .standIn) (argsM6ToSimple (.commitModuleArtifact iid cp arg .standIn) args) ret
+        (writebackM6ToSimple (.commitModuleArtifact iid cp arg .standIn) args ret out), List.nil) := by
+  rcases args with ⟨⟨inp, mcp, rawMod⟩⟩
+  rcases out with ⟨inp', raw⟩
+  dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
+    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6, SimpleOutputM6,
+    Layered.Stateful.abiProvenance, Leap.EndStatement.abiProvenance] at h ⊢
+  exact h
+
+private theorem m6CoarseBody_pure_commitModuleArtifact_stockBootstrap (iid : InputId) (cp : ModuleTokenId) (arg : AbiModuleArg)
+    (args : ArgsM6 (.commitModuleArtifact iid cp arg .stockBootstrap)) (cs : Cursor pureSignature)
+    (ret : CallReturnM6 (.commitModuleArtifact iid cp arg .stockBootstrap)) (out : WritebackM6 (.commitModuleArtifact iid cp arg .stockBootstrap) args ret)
+    (h : (m6CoarseBody (.commitModuleArtifact iid cp arg .stockBootstrap) args).eval (m6CoarseBody (.commitModuleArtifact iid cp arg .stockBootstrap) args).entry cs =
+      .ok ((m6EntryCode (.commitModuleArtifact iid cp arg .stockBootstrap) args).pack ⟨ret, out⟩, List.nil)) :
+    pureM6Program.entry (.commitModuleArtifact iid cp arg .stockBootstrap) (argsM6ToSimple (.commitModuleArtifact iid cp arg .stockBootstrap) args) cs =
+      .ok (simplePackM6 (.commitModuleArtifact iid cp arg .stockBootstrap) (argsM6ToSimple (.commitModuleArtifact iid cp arg .stockBootstrap) args) ret
+        (writebackM6ToSimple (.commitModuleArtifact iid cp arg .stockBootstrap) args ret out), List.nil) := by
+  rcases args with ⟨⟨inp, mcp, rawMod⟩⟩
+  rcases out with ⟨inp', raw⟩
+  dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
+    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6, SimpleOutputM6,
+    Layered.Stateful.abiProvenance, Leap.EndStatement.abiProvenance] at h ⊢
+  exact h
+
 private theorem m6CoarseBody_pure_commitModuleArtifact (iid : InputId) (cp : ModuleTokenId) (arg : AbiModuleArg) (prov : Model.Provenance)
     (args : ArgsM6 (.commitModuleArtifact iid cp arg prov)) (cs : Cursor pureSignature)
     (ret : CallReturnM6 (.commitModuleArtifact iid cp arg prov)) (out : WritebackM6 (.commitModuleArtifact iid cp arg prov) args ret)
@@ -301,9 +346,10 @@ private theorem m6CoarseBody_pure_commitModuleArtifact (iid : InputId) (cp : Mod
     pureM6Program.entry (.commitModuleArtifact iid cp arg prov) (argsM6ToSimple (.commitModuleArtifact iid cp arg prov) args) cs =
       .ok (simplePackM6 (.commitModuleArtifact iid cp arg prov) (argsM6ToSimple (.commitModuleArtifact iid cp arg prov) args) ret
         (writebackM6ToSimple (.commitModuleArtifact iid cp arg prov) args ret out), List.nil) := by
-  dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
-    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
-  exact h
+  cases prov with
+  | source => exact m6CoarseBody_pure_commitModuleArtifact_source iid cp arg args cs ret out h
+  | standIn => exact m6CoarseBody_pure_commitModuleArtifact_standIn iid cp arg args cs ret out h
+  | stockBootstrap => exact m6CoarseBody_pure_commitModuleArtifact_stockBootstrap iid cp arg args cs ret out h
 
 private theorem m6CoarseBody_pure_rollbackModuleArtifact (iid : InputId) (cp : ModuleTokenId)
     (args : ArgsM6 (.rollbackModuleArtifact iid cp)) (cs : Cursor pureSignature)
@@ -1074,12 +1120,11 @@ private theorem m6Code_fileDisciplined (σ : ConcurrentRuntimeM6) :
         (siteEntry_noFileSite k a) hpref hfile
     | abi c args =>
       rw [σ.pinned.abi]
+      intro evs rep final hpref hfile
       by_cases hwb : ∃ iid path secs tc, c = .writeBootstrap iid path secs tc
       · obtain ⟨iid, path, secs, tc, rfl⟩ := hwb
-        intro evs rep final hpref hfile
         exact (Leap.Host.WriteBootstrapPublication.write_bootstrap_gen_prefix hpref).1 hfile
-      · intro evs rep final hpref hfile
-        exact Leap.Host.WriteBootstrapPublication.fileDisciplined_of_readsWithin
+      · exact Leap.Host.WriteBootstrapPublication.fileDisciplined_of_readsWithin
           (m6NonWriteBootstrap_noFileSite c args (fun iid path secs tc heq => hwb ⟨iid, path, secs, tc, heq⟩))
           hpref hfile
   · intro path
