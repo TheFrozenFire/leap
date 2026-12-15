@@ -558,6 +558,23 @@ impl Held {
 /// What the zygote takes modules from the user's cache with: the cache, the key and artifacts of the set the build is
 /// over, the plan's Lake settings by module, and whether it takes only leap's own builds (`--no-olean`:
 /// [`super::user_cache::leap_built`]).
+/// File inside the checkpoints directory recording status rows for pre-verified cached modules
+/// already held in `PrefixHolder` (one `INDEX\tJSON_ROW\n` line per module), avoiding thousands of
+/// per-module checkpoint directories and disk round-trips on warm incremental daemon builds.
+pub(super) const PREPUBLISHED_FILE: &str = "prepublished.jsonl";
+
+/// One already-held workspace prefix module whose `UserCache` entry, `.oleap` header/manifest, and
+/// `reads`/`stock_files` were validated by the invoking CLI for this build.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(super) struct PreverifiedHeld {
+    pub(super) index: usize,
+    pub(super) artifact: crate::artifact::Hash,
+    pub(super) public_hash: crate::artifact::Hash,
+    pub(super) kernel_hash: Option<crate::artifact::Hash>,
+    pub(super) is_stand_in: bool,
+    pub(super) messages: String,
+}
+
 pub(super) struct CacheInputs<'a> {
     pub(super) cache: &'a super::user_cache::UserCache,
     pub(super) base: crate::artifact::Hash,
@@ -725,7 +742,7 @@ impl<'a> Zygote<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(cx: &'a mut Cx, layout: &'a Layout, selected: &[bool], lanes: &super::recovery::Lanes,
                       held: &'a mut Held, cache: Option<CacheInputs<'a>>, dep_kernel_cache: Option<DepKernelCache>,
-                      defer_kernel_init: bool) -> Self {
+                      defer_kernel_init: bool, preverified_held: &[PreverifiedHeld]) -> Self {
         let stripe = Stripe::lane(lanes.checkpoints.clone(), 0, lanes.count);
         withdraw_stale(&stripe, cx, layout, selected);
         let (_, lane) = stripe.plan(layout, selected, &held.present);
@@ -758,7 +775,29 @@ impl<'a> Zygote<'a> {
             }
             Vec::new()
         };
-        let to_key: Vec<usize> = (layout.deps..n).filter(|&k| cache.is_some() && selected[k]).collect();
+        let mut preverified_mask = vec![false; n];
+        if !preverified_held.is_empty() {
+            let mut by_idx: Vec<Option<&PreverifiedHeld>> = vec![None; n];
+            for hit in preverified_held {
+                if hit.index >= layout.deps && hit.index < n {
+                    by_idx[hit.index] = Some(hit);
+                }
+            }
+            for k in layout.deps..n {
+                if let Some(hit) = by_idx[k]
+                    && selected[k]
+                    && held.present[k]
+                    && !lane.is_published(k)
+                    && cx.artifacts.present_hash(k) == Some(hit.artifact)
+                    && layout.imports[k].iter().all(|&(j, _)| j < layout.deps || preverified_mask[j])
+                {
+                    preverified_mask[k] = true;
+                }
+            }
+        }
+        let to_key: Vec<usize> = (layout.deps..n)
+            .filter(|&k| cache.is_some() && selected[k] && !preverified_mask[k])
+            .collect();
         let keys = super::par::map(&to_key, |&k| {
             let c = cache.as_ref().expect("the user's cache");
             let settings = c.settings.get(&layout.names[k]).map_or("", |raw| raw.get());
@@ -1109,6 +1148,78 @@ impl<'a> Zygote<'a> {
         });
         self.published[j] = Some(info);
         info
+    }
+
+    /// Publish the downward-closed prefix of already-held modules pre-verified by the invoking CLI:
+    /// records them in memory, writes non-empty `.messages` files, streams their rows to `progress.jsonl`
+    /// in one buffered write, and persists `checkpoints/prepublished.jsonl` for `lanes::finish` without
+    /// creating thousands of per-module checkpoint directories or hardlinking cached artifacts.
+    pub(super) fn publish_preverified_held(&mut self, hits: &[PreverifiedHeld]) {
+        if hits.is_empty() {
+            return;
+        }
+        let n = self.layout.names.len();
+        let mut by_idx: Vec<Option<&PreverifiedHeld>> = vec![None; n];
+        for hit in hits {
+            if hit.index >= self.layout.deps && hit.index < n {
+                by_idx[hit.index] = Some(hit);
+            }
+        }
+        let mut accepted = vec![false; n];
+        let mut progress_buf = String::new();
+        let mut prepublished_buf = String::new();
+        for k in self.layout.deps..n {
+            let Some(hit) = by_idx[k] else { continue };
+            if !self.lane.selected[k]
+                || !self.held.present[k]
+                || self.lane.is_published(k)
+                || self.cx.artifacts.present_hash(k) != Some(hit.artifact)
+                || !self.layout.imports[k].iter().all(|&(j, _)| j < self.layout.deps || accepted[j])
+            {
+                continue;
+            }
+            accepted[k] = true;
+            let m = &self.layout.names[k];
+            if !hit.messages.is_empty() {
+                let file = self.cx.out.join(format!("{m}.messages"));
+                fs::write(&file, &hit.messages).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+            }
+            self.needs_verify[k] = false;
+            self.cached_from_user[k] = true;
+            let mut row = serde_json::json!({
+                "module": m,
+                "status": "built",
+                "artifact": crate::artifact::hex(&hit.artifact),
+                "publicHash": crate::artifact::hex(&hit.public_hash),
+                "cached": true,
+                "onStandIns": false,
+            });
+            if let Some(kh) = hit.kernel_hash {
+                row["kernelHash"] = serde_json::json!(crate::artifact::hex(&kh));
+            }
+            if hit.is_stand_in {
+                row["olean"] = serde_json::json!(true);
+            }
+            let line = format!("{row}\n");
+            progress_buf.push_str(&line);
+            prepublished_buf.push_str(&format!("{k}\t{line}"));
+            self.published[k] = Some(Some(PublishedInfo {
+                artifact: hit.artifact,
+                public_hash: hit.public_hash,
+                kernel_hash: hit.kernel_hash,
+                stand_in: hit.is_stand_in,
+            }));
+            self.reported[k] = true;
+            self.lane.set_published(k);
+        }
+        if !prepublished_buf.is_empty() {
+            let path = self.stripe.dir.join(PREPUBLISHED_FILE);
+            fs::write(&path, prepublished_buf.as_bytes()).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        }
+        if !progress_buf.is_empty() {
+            std::io::Write::write_all(&mut self.progress, progress_buf.as_bytes()).expect("write prepublished progress");
+            let _ = std::io::Write::flush(&mut self.progress);
+        }
     }
 
     /// Publish the modules the user's cache has among those ready (unpublished, unclaimed, their imports published), as
@@ -2572,10 +2683,18 @@ fn publish(dir: &Path, k: usize, row: &Value) {
 }
 
 /// Once every lane of a build ended: publish `row(name)` for each selected module (by build index) that no lane
-/// published, so that the build has a status row for every module.
-pub(super) fn publish_unbuilt(dir: &Path, names: &[String], selected: &[bool], row: impl Fn(&str) -> Value) {
+/// published (and is not in `prepublished`), so that the build has a status row for every module.
+pub(super) fn publish_unbuilt(
+    dir: &Path,
+    names: &[String],
+    selected: &[bool],
+    prepublished: &rustc_hash::FxHashSet<usize>,
+    row: impl Fn(&str) -> Value,
+) {
     for (k, name) in names.iter().enumerate() {
-        if selected[k] && !published(dir, k) { publish(dir, k, &row(name)); }
+        if selected[k] && !prepublished.contains(&k) && !published(dir, k) {
+            publish(dir, k, &row(name));
+        }
     }
 }
 

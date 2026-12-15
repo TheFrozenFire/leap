@@ -1320,8 +1320,20 @@ pub(super) mod lanes {
     /// and merge traces when instruction counting is enabled.
     pub(crate) fn finish(lane_set: &super::Lanes, out: &Path, selected: &[bool]) {
         let super::Lanes { count: lanes, root, checkpoints, names } = lane_set;
+        // Load any pre-verified cached prefix rows written in bulk by the warm daemon zygote.
+        let mut prepublished_rows: rustc_hash::FxHashMap<usize, String> = Default::default();
+        if let Ok(text) = fs::read_to_string(checkpoints.join(super::super::checkpoint::PREPUBLISHED_FILE)) {
+            for line in text.lines() {
+                if let Some((idx_str, row)) = line.split_once('\t')
+                    && let Ok(k) = idx_str.parse::<usize>()
+                {
+                    prepublished_rows.insert(k, format!("{row}\n"));
+                }
+            }
+        }
+        let prepublished_keys: rustc_hash::FxHashSet<usize> = prepublished_rows.keys().copied().collect();
         // Every lane ended: a module none published (every lane that could build it ended for good) still gets its row.
-        super::super::checkpoint::publish_unbuilt(checkpoints, names, selected,
+        super::super::checkpoint::publish_unbuilt(checkpoints, names, selected, &prepublished_keys,
             |module| super::unbuilt_row(module, "every lane ended before building it".into()));
         let mut stderr = std::io::stderr().lock();
         for i in 0..*lanes {
@@ -1329,12 +1341,14 @@ pub(super) mod lanes {
             std::io::copy(&mut log, &mut stderr).expect("copy a lane's log");
         }
         drop(stderr);
-        // Status rows in build order, from the checkpoints every lane published.
-        let mut rows: Vec<(usize, String)> = fs::read_dir(checkpoints).expect("lane checkpoints").filter_map(|e| {
-            let e = e.ok()?;
-            let k: usize = e.file_name().to_str()?.parse().ok()?;
-            Some((k, fs::read_to_string(e.path().join("status.json")).ok()?))
-        }).collect();
+        // Status rows in build order, from the checkpoints every lane published plus any bulk prepublished rows.
+        for e in fs::read_dir(checkpoints).expect("lane checkpoints").flatten() {
+            let Some(k) = e.file_name().to_str().and_then(|s| s.parse::<usize>().ok()) else { continue };
+            if let Ok(text) = fs::read_to_string(e.path().join("status.json")) {
+                prepublished_rows.insert(k, text);
+            }
+        }
+        let mut rows: Vec<(usize, String)> = prepublished_rows.into_iter().collect();
         rows.sort_by_key(|r| r.0);
         fs::write(out.join("status.jsonl"), rows.into_iter().map(|r| r.1).collect::<String>()).expect("write status.jsonl");
         // Each module's outputs, from the lane that built it.

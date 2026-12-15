@@ -452,23 +452,40 @@ impl Plan {
         serde_json::from_slice(&text).unwrap_or_else(|e| panic!("{}: a Lake build plan: {e}", path.display()))
     }
 
-    /// The modules of the workspace's other packages, in the plan's order, excluding any module with
+    /// The modules of the workspace's other packages in canonical topological order, excluding any module with
     /// ad-hoc CLI overrides (`rawLean` or `-D`) and anything transitively importing one, so overridden
-    /// targets under `.lake/packages` never enter or pollute the shared dependency set.
+    /// targets under `.lake/packages` never enter or pollute the shared dependency set and sibling targets
+    /// sharing the same dependency closure produce identical `dependency-set.json` memos.
     pub fn dependencies(&self) -> Vec<&Module> {
-        if !self.modules.iter().any(|m| m.is_ad_hoc_override()) {
-            return self.modules.iter().filter(|m| m.package != self.root).collect();
-        }
-        let mut tainted: rustc_hash::FxHashSet<&str> = rustc_hash::FxHashSet::default();
-        for m in &self.modules {
-            if m.is_ad_hoc_override() || m.imports.iter().any(|i| tainted.contains(i.module.as_str())) {
-                tainted.insert(m.name.as_str());
+        let deps: Vec<&Module> = if !self.modules.iter().any(|m| m.is_ad_hoc_override()) {
+            self.modules.iter().filter(|m| m.package != self.root).collect()
+        } else {
+            let mut tainted: rustc_hash::FxHashSet<&str> = rustc_hash::FxHashSet::default();
+            for m in &self.modules {
+                if m.is_ad_hoc_override() || m.imports.iter().any(|i| tainted.contains(i.module.as_str())) {
+                    tainted.insert(m.name.as_str());
+                }
             }
+            self.modules
+                .iter()
+                .filter(|m| m.package != self.root && !tainted.contains(m.name.as_str()))
+                .collect()
+        };
+        if deps.len() <= 1 {
+            return deps;
         }
-        self.modules
+        let index: rustc_hash::FxHashMap<&str, usize> = deps
             .iter()
-            .filter(|m| m.package != self.root && !tainted.contains(m.name.as_str()))
-            .collect()
+            .enumerate()
+            .map(|(k, m)| (m.name.as_str(), k))
+            .collect();
+        let ids: Vec<usize> = (0..deps.len()).collect();
+        let order = crate::artifact::canonical_order(
+            &ids,
+            &|k| deps[k].imports.iter().filter_map(|i| index.get(i.module.as_str()).copied()).collect(),
+            &|k| deps[k].name.clone(),
+        );
+        order.into_iter().map(|k| deps[k]).collect()
     }
 
     /// Each module's Lake settings, as the meta layer reads a module's (`lean_meta::begin_module`): its options, its
@@ -3416,5 +3433,52 @@ mod tests {
         ));
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn dependencies_order_is_canonical_across_input_orders() {
+        use super::Plan;
+        let mk_mod = |name: &str, pkg: &str, imps: &[&str]| {
+            serde_json::json!({
+                "name": name,
+                "file": format!("{name}.lean"),
+                "package": pkg,
+                "module": false,
+                "imports": imps.iter().map(|&m| serde_json::json!({
+                    "module": m,
+                    "isExported": false,
+                    "importAll": false,
+                    "isMeta": false,
+                })).collect::<Vec<_>>(),
+                "settings": [],
+                "precompile": false,
+            })
+        };
+        let make_plan = |mods: Vec<serde_json::Value>| -> Plan {
+            serde_json::from_value(serde_json::json!({
+                "root": "root",
+                "targets": [],
+                "modules": mods,
+                "env": [],
+                "natives": [],
+            }))
+            .expect("valid test plan")
+        };
+        let p1 = make_plan(vec![
+            mk_mod("Dep.Z", "dep", &[]),
+            mk_mod("Dep.A", "dep", &[]),
+            mk_mod("Dep.M", "dep", &["Dep.Z"]),
+            mk_mod("Root.One", "root", &["Dep.M", "Dep.A"]),
+        ]);
+        let p2 = make_plan(vec![
+            mk_mod("Dep.A", "dep", &[]),
+            mk_mod("Dep.Z", "dep", &[]),
+            mk_mod("Dep.M", "dep", &["Dep.Z"]),
+            mk_mod("Root.Two", "root", &["Dep.A", "Dep.M"]),
+        ]);
+        let d1: Vec<&str> = p1.dependencies().into_iter().map(|m| m.name.as_str()).collect();
+        let d2: Vec<&str> = p2.dependencies().into_iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(d1, vec!["Dep.A", "Dep.Z", "Dep.M"]);
+        assert_eq!(d1, d2);
     }
 }

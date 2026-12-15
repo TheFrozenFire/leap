@@ -493,6 +493,17 @@ impl DependencySet {
     /// artifacts were checked against their hashes as they entered it (a build writes each under its content's hash, a
     /// download's are checked as it unpacks them), so the set takes them as they are.
     pub fn write(dir: &Path, base: &DependencySet, store: &Path, modules: &[(String, Hash)], head: &Path, layers: Option<Layers>) {
+        Self::write_from_stores(dir, base, &[store], modules, head, layers);
+    }
+
+    fn write_from_stores(
+        dir: &Path,
+        base: &DependencySet,
+        stores: &[&Path],
+        modules: &[(String, Hash)],
+        head: &Path,
+        layers: Option<Layers>,
+    ) {
         // Written in a unique sibling staging directory and renamed into place, so a set exists only complete.
         let staging = sibling_temp(dir, "tmp");
         let artifacts = staging.join("artifacts");
@@ -504,7 +515,7 @@ impl DependencySet {
             manifest.push_str(&format!("{} {}\n", a.header.module, crate::artifact::hex(&a.hash)));
         }
         for (module, hash) in modules {
-            links.push((crate::artifact::path(store, hash), *hash));
+            links.push((resolve_artifact_path(stores, hash), *hash));
             manifest.push_str(&format!("{module} {}\n", crate::artifact::hex(hash)));
         }
         // A set names an artifact once: the store's entry of a hash that recurs is its first link.
@@ -549,11 +560,11 @@ impl DependencySet {
     /// beside its place and renamed into it, `modules.txt` last, and the artifacts it no longer names go. At each step,
     /// the artifacts its `modules.txt` names are there. A set of another artifact format, or none, is written afresh. It
     /// is `leap build`'s, layered over `base`.
-    pub fn update(dir: &Path, base: &DependencySet, store: &Path, modules: &[(String, Hash)], head: &Path) {
+    pub fn update(dir: &Path, base: &DependencySet, stores: &[&Path], modules: &[(String, Hash)], head: &Path) {
         let format = format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()));
         if !Self::is_complete(dir) {
             if dir.exists() { retire_dir(dir); }
-            return DependencySet::write(dir, base, store, modules, head, Some(Layers::over(base)));
+            return Self::write_from_stores(dir, base, stores, modules, head, Some(Layers::over(base)));
         }
         let _update_guard = lock_update(dir, true);
         let artifacts = dir.join("artifacts");
@@ -569,7 +580,7 @@ impl DependencySet {
             manifest.push_str(&format!("{module} {}\n", crate::artifact::hex(hash)));
             let to = crate::artifact::path(&artifacts, hash);
             if named.insert(to.clone()) && !present.contains(&to) {
-                links.push((crate::artifact::path(store, hash), to));
+                links.push((resolve_artifact_path(stores, hash), to));
             }
         }
         super::par::map(&links, |(from, to)| link_artifact(from, to));
@@ -615,6 +626,18 @@ impl DependencySet {
             });
         }
     }
+}
+
+/// Locate `hash` across candidate artifact `stores` in priority order (falling back to the last store if absent so
+/// callers produce the standard error path).
+fn resolve_artifact_path(stores: &[&Path], hash: &Hash) -> PathBuf {
+    for store in stores {
+        let p = crate::artifact::path(store, hash);
+        if p.exists() {
+            return p;
+        }
+    }
+    crate::artifact::path(stores[0], hash)
 }
 
 /// The artifact `from` at `to` in a set's store: a hard link on the same filesystem, a copy across filesystems (a set
@@ -860,14 +883,14 @@ mod tests {
         let h3 = make_art("Mod.Shared", b"v3");
 
         let target = dir.join("set");
-        DependencySet::update(&target, &base, &store, &[("Mod.Shared".into(), h1)], &head);
+        DependencySet::update(&target, &base, &[&store], &[("Mod.Shared".into(), h1)], &head);
         let reader = DependencySet::load(&target);
         assert_eq!(reader.modules.len(), 1);
         assert_eq!(reader.modules[0].hash, h1);
 
         // Concurrent replacement while `reader` is alive: `modules.txt` advances to `h2`,
         // but `h1` must stay readable on disk for `reader`.
-        DependencySet::update(&target, &base, &store, &[("Mod.Shared".into(), h2)], &head);
+        DependencySet::update(&target, &base, &[&store], &[("Mod.Shared".into(), h2)], &head);
         assert!(crate::artifact::path(&target.join("artifacts"), &h1).is_file(), "old artifact must stay while reader holds lease");
         assert!(crate::artifact::path(&target.join("artifacts"), &h2).is_file());
         let opened = reader.modules[0].open();
@@ -879,7 +902,7 @@ mod tests {
         drop(opened);
         drop(reader);
         drop(reader2);
-        DependencySet::update(&target, &base, &store, &[("Mod.Shared".into(), h3)], &head);
+        DependencySet::update(&target, &base, &[&store], &[("Mod.Shared".into(), h3)], &head);
         assert!(!crate::artifact::path(&target.join("artifacts"), &h1).exists(), "h1 should be pruned with no active readers");
         assert!(!crate::artifact::path(&target.join("artifacts"), &h2).exists(), "h2 should be pruned with no active readers");
         assert!(crate::artifact::path(&target.join("artifacts"), &h3).is_file());

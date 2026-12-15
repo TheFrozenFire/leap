@@ -236,6 +236,7 @@ pub(super) fn run_warm_lanes(
     olean_only: bool,
     native_keys: std::collections::HashMap<String, String>,
     cache_source: &Path,
+    preverified_held: &[super::checkpoint::PreverifiedHeld],
 ) -> i32 {
     let selected = layout.closure(only);
     let order: Vec<usize> = (layout.deps..layout.names.len()).filter(|&k| selected[k]).collect();
@@ -278,6 +279,7 @@ pub(super) fn run_warm_lanes(
         already_warmed: true,
         defer_kernel_init: false,
         bootstrap_lease: None,
+        preverified_held,
     };
     let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || run_build_body(run)));
     match built {
@@ -322,6 +324,7 @@ struct BuildBody<'a> {
     already_warmed: bool,
     defer_kernel_init: bool,
     bootstrap_lease: Option<&'a DependencyImage>,
+    preverified_held: &'a [super::checkpoint::PreverifiedHeld],
 }
 
 /// Build in `lanes` forked from this process once it has loaded the dependencies, which the lanes then share: the
@@ -808,6 +811,7 @@ fn build_with(
         already_warmed: false,
         defer_kernel_init,
         bootstrap_lease: bootstrap_lease.as_ref(),
+        preverified_held: &[],
     });
     if !recovery::in_lane() && std::env::var_os("LEAP_PROFILE_BUILD").is_none() {
         drop(cx.e.m.kernel.take());
@@ -851,6 +855,7 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
         already_warmed,
         defer_kernel_init,
         bootstrap_lease,
+        preverified_held,
     } = body;
     let workspace = std::env::current_dir().unwrap_or_default();
     let set_hashes: Vec<crate::artifact::Hash> = set.modules.iter().map(|m| m.hash).collect();
@@ -879,7 +884,8 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
             && dep_kernel_cache.is_none()
             && cached.is_some())
             .then_some(cache_source);
-        let mut zygote = super::checkpoint::Zygote::new(cx, layout, &selected, lanes, held, cached, dep_kernel_cache, defer_kernel_init);
+        let mut zygote = super::checkpoint::Zygote::new(cx, layout, &selected, lanes, held, cached, dep_kernel_cache, defer_kernel_init, preverified_held);
+        zygote.publish_preverified_held(preverified_held);
         zygote.publish_cached();
         if zygote.stale_prefix {
             drop(zygote);

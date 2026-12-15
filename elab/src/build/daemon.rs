@@ -290,6 +290,19 @@ impl DaemonSpec {
     }
 }
 
+/// One workspace module already validated by the invoking CLI's `cached_prefix` pass
+/// (exact `.lean` source hash, direct-import effective hashes, exact `.oleap` header/manifest,
+/// and `reads`/`missing_reads`/`stock_files`).
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct PreverifiedHit {
+    pub(crate) module: String,
+    pub(crate) artifact: Hash,
+    pub(crate) public_hash: Hash,
+    pub(crate) kernel_hash: Option<Hash>,
+    pub(crate) is_stand_in: bool,
+    pub(crate) messages: String,
+}
+
 /// One `leap build` invocation submitted to `BuildDaemon`.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct BuildRequest {
@@ -302,6 +315,8 @@ pub(crate) struct BuildRequest {
     /// Full caller environment as raw OS byte pairs (sent only over the in-memory Unix socket;
     /// never persisted to disk or logged).
     pub(crate) env: Vec<(Vec<u8>, Vec<u8>)>,
+    /// Exact-manifest workspace cache hits already validated by the invoking CLI for this build.
+    pub(crate) preverified_hits: Vec<PreverifiedHit>,
 }
 
 impl std::fmt::Debug for BuildRequest {
@@ -314,6 +329,7 @@ impl std::fmt::Debug for BuildRequest {
             .field("targets", &self.targets)
             .field("jobs", &self.jobs)
             .field("env", &format_args!("<{} vars>", self.env.len()))
+            .field("preverified_hits", &self.preverified_hits.len())
             .finish()
     }
 }
@@ -372,7 +388,7 @@ fn probe(sock_path: &Path) -> bool {
 }
 
 fn write_frame<T: serde::Serialize>(w: &mut impl Write, val: &T) -> std::io::Result<()> {
-    let bytes = serde_json::to_vec(val).expect("serialize daemon frame");
+    let bytes = bincode::serialize(val).expect("serialize daemon frame");
     w.write_all(&(bytes.len() as u32).to_le_bytes())?;
     w.write_all(&bytes)?;
     w.flush()
@@ -384,7 +400,7 @@ fn read_frame<T: serde::de::DeserializeOwned>(r: &mut impl Read) -> std::io::Res
     let len = u32::from_le_bytes(len_buf) as usize;
     let mut buf = vec![0u8; len];
     r.read_exact(&mut buf)?;
-    serde_json::from_slice(&buf).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    bincode::deserialize(&buf).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
 /// Ensure the `BuildDaemon` matching `spec` is running, then submit `req` to it.
@@ -707,6 +723,65 @@ impl BuildBase {
     }
 }
 
+fn apply_plan_natives_and_precompiled(
+    resolved: &super::plan::ResolvedNatives,
+    settings: &HashMap<String, Box<serde_json::value::RawValue>>,
+) {
+    if !resolved.files.is_empty() {
+        lean_meta::precompiled::set_natives(resolved.files.clone());
+    }
+    #[derive(serde::Deserialize)]
+    struct Precompile { precompile: bool }
+    let precompiled: Vec<String> = settings
+        .iter()
+        .filter(|(m, row)| {
+            !resolved.unverified_modules.contains(m.as_str())
+                && serde_json::from_str::<Precompile>(row.get())
+                    .expect("a resolved module's precompile flag")
+                    .precompile
+        })
+        .map(|(m, _)| m.clone())
+        .collect();
+    if !precompiled.is_empty() {
+        lean_meta::precompiled::set_precompiled(precompiled);
+    }
+}
+
+fn workspace_natives_fingerprint(
+    resolved: &super::plan::ResolvedNatives,
+    set: &DependencySet,
+) -> Hash {
+    let base_names: FxHashSet<&str> = set.names().collect();
+    let mut entries: Vec<(&str, &Path, Option<&str>)> = resolved
+        .files
+        .iter()
+        .filter(|(m, _)| !base_names.contains(m.as_str()))
+        .map(|(m, p)| (m.as_str(), p.as_path(), resolved.fingerprints.get(m).map(String::as_str)))
+        .collect();
+    entries.sort_unstable_by_key(|(m, _, _)| *m);
+    let mut unv: Vec<&str> = resolved
+        .unverified_modules
+        .iter()
+        .filter(|m| !base_names.contains(m.as_str()))
+        .map(String::as_str)
+        .collect();
+    unv.sort_unstable();
+    let mut h = blake3::Hasher::new();
+    for (m, p, fp) in entries {
+        h.update(m.as_bytes()).update(b"\0");
+        h.update(p.as_os_str().as_encoded_bytes()).update(b"\0");
+        if let Some(fp) = fp {
+            h.update(fp.as_bytes());
+        }
+        h.update(b"\0");
+    }
+    h.update(b"|unv|");
+    for m in unv {
+        h.update(m.as_bytes()).update(b"\0");
+    }
+    *h.finalize().as_bytes()
+}
+
 /// Content hash of the workspace module graph structure that `PrefixHolder` registers in `Modules` and `Kernel`.
 fn layout_fingerprint(layout: &Layout) -> Hash {
     let bytes = bincode::serialize(&(
@@ -748,10 +823,15 @@ struct HolderInit {
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 enum HolderCmd {
     Extend {
+        plan_path: PathBuf,
         new_modules: Vec<RegisteredModule>,
         delta_prefix: Vec<CachedModuleSpec>,
     },
-    Run { req: BuildRequest, uncached_count: usize },
+    Run {
+        req: BuildRequest,
+        uncached_count: usize,
+        preverified_held: Vec<checkpoint::PreverifiedHeld>,
+    },
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -770,6 +850,7 @@ struct PrefixHolderHandle {
     deps: usize,
     extensible: bool,
     layout_key: Hash,
+    ws_natives_key: Hash,
     cwd: PathBuf,
     leap_only: bool,
     /// Workspace modules registered in `PrefixHolder` at indices `deps .. deps + ws_modules.len()`.
@@ -786,20 +867,27 @@ struct ReusePlan {
     new_modules: Vec<RegisteredModule>,
     delta_prefix: Vec<CachedModuleSpec>,
     needed_holder_indices: Vec<usize>,
+    req_to_holder: Vec<usize>,
 }
 
 /// Check whether `holder` can serve `layout` (either identically or by extending its workspace graph
 /// with newly-seen sibling/target modules), verifying that every overlapping module keeps its exact
 /// header/imports and every already-installed overlapping module still matches `analysis.exact_hits`.
+#[allow(clippy::too_many_arguments)]
 fn plan_holder_reuse(
     holder: &PrefixHolderHandle,
     layout: &Layout,
     layout_key: Hash,
+    ws_natives_key: Hash,
     analysis: &CacheAnalysis,
     cwd: &Path,
     leap_only: bool,
 ) -> Option<ReusePlan> {
-    if !holder.is_alive() || holder.cwd != cwd || holder.leap_only != leap_only {
+    if !holder.is_alive()
+        || holder.cwd != cwd
+        || holder.leap_only != leap_only
+        || holder.ws_natives_key != ws_natives_key
+    {
         return None;
     }
     if layout.deps != holder.deps {
@@ -873,6 +961,7 @@ fn plan_holder_reuse(
         new_modules,
         delta_prefix,
         needed_holder_indices,
+        req_to_holder,
     })
 }
 
@@ -907,6 +996,9 @@ struct CacheAnalysis {
 
 /// Analyze `UserCache` hits in topological waves for `layout` to determine which cached workspace prefix
 /// modules `PrefixHolder` should hold and whether an existing `PrefixHolder` is still valid.
+/// Reuses `preverified` exact-manifest hits validated by the invoking CLI for downward-closed prefixes,
+/// avoiding redundant `.lean` reads and `.oleap` manifest re-checks on warm builds.
+#[allow(clippy::too_many_arguments)]
 fn analyze_workspace_cache(
     set: &DependencySet,
     layout: &Layout,
@@ -915,77 +1007,98 @@ fn analyze_workspace_cache(
     native_keys: &HashMap<String, String>,
     cwd: &Path,
     leap_only: bool,
+    preverified: &FxHashMap<&str, &PreverifiedHit>,
 ) -> CacheAnalysis {
-    let cache = UserCache::open();
-    let canon_ws = super::user_cache::canonical_path(cwd);
-    cache.preload_stamps(&canon_ws);
     let n = layout.names.len();
-    let base = set.toolchain_key();
-    let set_hashes: Vec<Hash> = set.modules.iter().map(|m| m.hash).collect();
-    let base_artifacts = Artifacts::new(cache.store().to_path_buf(), set, layout, Vec::new());
-
-    // Compute per-module keys in parallel.
-    let all_mods: Vec<usize> = (layout.deps..n).collect();
-    let module_keys: Vec<Hash> = super::par::map(&all_mods, |&k| {
-        let m = &layout.names[k];
-        let s = settings.get(m).map_or("", |raw| raw.get());
-        let nk = native_keys.get(m).map(String::as_str);
-        driver::module_cache_key(layout, &base, k, s, nk)
-    });
-
     let mut exact_hits: Vec<Option<(Hash, Hash, bool)>> = vec![None; n];
-    // Wave-by-wave topological cache lookup for workspace modules.
-    let mut in_deg = vec![0usize; n];
-    let mut importers = vec![Vec::new(); n];
-    for k in layout.deps..n {
-        for &(j, _) in &layout.imports[k] {
-            if j >= layout.deps {
-                in_deg[k] += 1;
-                importers[j].push(k);
+    if !preverified.is_empty() {
+        for k in layout.deps..n {
+            if let Some(hit) = preverified.get(layout.names[k].as_str())
+                && layout.imports[k].iter().all(|&(j, _)| j < layout.deps || exact_hits[j].is_some())
+            {
+                exact_hits[k] = Some((hit.artifact, hit.public_hash, hit.is_stand_in));
             }
         }
     }
-    let mut ready: Vec<usize> = (layout.deps..n).filter(|&k| in_deg[k] == 0).collect();
-    while !ready.is_empty() {
-        let wave = std::mem::take(&mut ready);
-        let hits = super::par::map(&wave, |&k| {
-            let mod_key = &module_keys[k - layout.deps];
-            let effective = |j: usize, all: bool| -> Option<Hash> {
-                let (art, pub_h, _) = exact_hits[j]?;
-                if j >= layout.dep_end && layout.module[j] && !all { Some(pub_h) } else { Some(art) }
-            };
-            let ckey = driver::cache_key(layout, mod_key, &set_hashes, k, effective)?;
-            let entry = cache.lookup_in(&ckey, &layout.files[k], cwd, leap_only)?;
-            if native_keys.get(&layout.names[k]).is_some_and(|nk| nk.starts_with("u:"))
-                && layout.oleans[k].is_none()
-                && super::user_cache::stand_in(&cache, &entry)
-            {
-                return None;
-            }
-            // Only install modules into `PrefixHolder` whose artifact header + manifest already match
-            // verbatim (early-cutoff repacks are handled in `BuildRunner`'s `Zygote` in <1ms).
-            let art = Artifact::open(cache.store(), &entry.artifact).ok()?;
-            let expected_header = base_artifacts.header(k, art.header.origin);
-            let expected_manifest = base_artifacts
-                .manifest_of(k, |j| exact_hits[j].map(|(h, _, s)| (h, s)))
-                .ok()?;
-            if art.header != expected_header || art.manifest().ok()? != expected_manifest {
-                return None;
-            }
-            let is_stand_in = super::user_cache::stand_in(&cache, &entry);
-            Some((entry.artifact, entry.public_hash, is_stand_in))
+
+    // Only look up workspace modules not already covered by `preverified`.
+    let remaining: Vec<usize> = (layout.deps..n).filter(|&k| exact_hits[k].is_none()).collect();
+    if !remaining.is_empty() {
+        let cache = UserCache::open();
+        let canon_ws = super::user_cache::canonical_path(cwd);
+        cache.preload_stamps(&canon_ws);
+        let base = set.toolchain_key();
+        let set_hashes: Vec<Hash> = set.modules.iter().map(|m| m.hash).collect();
+        let base_artifacts = Artifacts::new(cache.store().to_path_buf(), set, layout, Vec::new());
+
+        let rem_keys: Vec<(Hash, PathBuf, PathBuf)> = super::par::map(&remaining, |&k| {
+            let m = &layout.names[k];
+            let s = settings.get(m).map_or("", |raw| raw.get());
+            let nk = native_keys.get(m).map(String::as_str);
+            let mk = driver::module_cache_key(layout, &base, k, s, nk);
+            let norm_src = super::user_cache::normalize_source(&layout.files[k]);
+            let real_src = super::user_cache::canonical_path(&norm_src);
+            (mk, norm_src, real_src)
         });
-        for (k, hit) in wave.into_iter().zip(hits) {
-            exact_hits[k] = hit;
-            if hit.is_some() {
-                for &d in &importers[k] {
-                    in_deg[d] -= 1;
-                    if in_deg[d] == 0 {
-                        ready.push(d);
+        let mut module_keys: Vec<Option<(Hash, PathBuf, PathBuf)>> = vec![None; n];
+        for (&k, info) in remaining.iter().zip(rem_keys) {
+            module_keys[k] = Some(info);
+        }
+
+        // Wave-by-wave topological cache lookup for unverified workspace modules.
+        let mut in_deg = vec![0usize; n];
+        let mut importers = vec![Vec::new(); n];
+        for &k in &remaining {
+            for &(j, _) in &layout.imports[k] {
+                if j >= layout.deps && exact_hits[j].is_none() {
+                    in_deg[k] += 1;
+                    importers[j].push(k);
+                }
+            }
+        }
+        let mut ready: Vec<usize> = remaining.iter().copied().filter(|&k| in_deg[k] == 0).collect();
+        while !ready.is_empty() {
+            let wave = std::mem::take(&mut ready);
+            let hits = super::par::map(&wave, |&k| {
+                let (mod_key, norm_src, real_src) = module_keys[k].as_ref()?;
+                let effective = |j: usize, all: bool| -> Option<Hash> {
+                    let (art, pub_h, _) = exact_hits[j]?;
+                    if j >= layout.dep_end && layout.module[j] && !all { Some(pub_h) } else { Some(art) }
+                };
+                let ckey = driver::cache_key(layout, mod_key, &set_hashes, k, effective)?;
+                let entry = cache.lookup_in_precomputed(&ckey, norm_src, real_src, &canon_ws, leap_only)?;
+                if native_keys.get(&layout.names[k]).is_some_and(|nk| nk.starts_with("u:"))
+                    && layout.oleans[k].is_none()
+                    && super::user_cache::stand_in(&cache, &entry)
+                {
+                    return None;
+                }
+                // Only install modules into `PrefixHolder` whose artifact header + manifest already match
+                // verbatim (early-cutoff repacks are handled in `BuildRunner`'s `Zygote` in <1ms).
+                let art = Artifact::open(cache.store(), &entry.artifact).ok()?;
+                let expected_header = base_artifacts.header(k, art.header.origin);
+                let expected_manifest = base_artifacts
+                    .manifest_of(k, |j| exact_hits[j].map(|(h, _, s)| (h, s)))
+                    .ok()?;
+                if art.header != expected_header || art.manifest().ok()? != expected_manifest {
+                    return None;
+                }
+                let is_stand_in = super::user_cache::stand_in(&cache, &entry);
+                Some((entry.artifact, entry.public_hash, is_stand_in))
+            });
+            for (k, hit) in wave.into_iter().zip(hits) {
+                exact_hits[k] = hit;
+                if hit.is_some() {
+                    for &d in &importers[k] {
+                        in_deg[d] -= 1;
+                        if in_deg[d] == 0 {
+                            ready.push(d);
+                        }
                     }
                 }
             }
         }
+        cache.flush_and_release_stamps();
     }
 
     let mut uncached_modules = Vec::new();
@@ -1019,7 +1132,6 @@ fn analyze_workspace_cache(
         }
     }
 
-    cache.flush_and_release_stamps();
     CacheAnalysis { exact_hits, needed_prefix, uncached_modules }
 }
 
@@ -1166,6 +1278,15 @@ fn handle_request(
         let layout = Layout::plan(&base.set, &plan);
         let selected = layout.closure(&req.targets);
         let layout_key = layout_fingerprint(&layout);
+        let ws_natives_key = workspace_natives_fingerprint(&resolved, &base.set);
+        let preverified_by_name: FxHashMap<&str, &PreverifiedHit> = if attempt == 0 {
+            req.preverified_hits
+                .iter()
+                .map(|hit| (hit.module.as_str(), hit))
+                .collect()
+        } else {
+            FxHashMap::default()
+        };
         let analysis = analyze_workspace_cache(
             &base.set,
             &layout,
@@ -1174,6 +1295,7 @@ fn handle_request(
             &resolved.fingerprints,
             &req.cwd,
             plan.leap_only,
+            &preverified_by_name,
         );
 
         if analysis.needed_prefix.is_empty() {
@@ -1181,7 +1303,7 @@ fn handle_request(
             // fork a one-shot `BuildRunner` directly from `BuildBase` so cold and full-rebuild runs
             // avoid spawning a throwaway holder and its extra kernel process.
             let holder_still_valid = holder_slot.as_ref().is_some_and(|h| {
-                plan_holder_reuse(h, &layout, layout_key, &analysis, &req.cwd, plan.leap_only).is_some()
+                plan_holder_reuse(h, &layout, layout_key, ws_natives_key, &analysis, &req.cwd, plan.leap_only).is_some()
             });
             if !holder_still_valid
                 && let Some(old) = holder_slot.take()
@@ -1205,13 +1327,14 @@ fn handle_request(
         }
 
         let reuse_plan = holder_slot.as_ref().and_then(|h| {
-            plan_holder_reuse(h, &layout, layout_key, &analysis, &req.cwd, plan.leap_only)
+            plan_holder_reuse(h, &layout, layout_key, ws_natives_key, &analysis, &req.cwd, plan.leap_only)
         });
 
-        let needed_holder_indices: Vec<usize> = if let Some(rp) = reuse_plan {
+        let (needed_holder_indices, req_to_holder): (Vec<usize>, Vec<usize>) = if let Some(rp) = reuse_plan {
             let h = holder_slot.as_mut().expect("active prefix holder");
             if !rp.new_modules.is_empty() || !rp.delta_prefix.is_empty() {
                 let cmd = HolderCmd::Extend {
+                    plan_path: req.plan_path.clone(),
                     new_modules: rp.new_modules.clone(),
                     delta_prefix: rp.delta_prefix.clone(),
                 };
@@ -1233,29 +1356,35 @@ fn handle_request(
                             h.rejected_prefix.insert(m.index);
                         }
                     }
-                    rp.needed_holder_indices
+                    (rp.needed_holder_indices, rp.req_to_holder)
                 } else {
                     if let Some(old) = holder_slot.take() {
                         old.kill_and_reap();
                     }
-                    match spawn_prefix_holder(base, req, &layout, layout_key, plan.leap_only, analysis.needed_prefix.clone(), daemon_fds) {
+                    match spawn_prefix_holder(base, req, &layout, layout_key, ws_natives_key, plan.leap_only, analysis.needed_prefix.clone(), daemon_fds) {
                         Ok(new_h) => *holder_slot = Some(new_h),
                         Err(e) => return BuildResponse::Error(e),
                     }
-                    analysis.needed_prefix.iter().map(|m| m.index).collect()
+                    (
+                        analysis.needed_prefix.iter().map(|m| m.index).collect(),
+                        (0..layout.names.len()).collect(),
+                    )
                 }
             } else {
-                rp.needed_holder_indices
+                (rp.needed_holder_indices, rp.req_to_holder)
             }
         } else {
             if let Some(old) = holder_slot.take() {
                 old.kill_and_reap();
             }
-            match spawn_prefix_holder(base, req, &layout, layout_key, plan.leap_only, analysis.needed_prefix.clone(), daemon_fds) {
+            match spawn_prefix_holder(base, req, &layout, layout_key, ws_natives_key, plan.leap_only, analysis.needed_prefix.clone(), daemon_fds) {
                 Ok(h) => *holder_slot = Some(h),
                 Err(e) => return BuildResponse::Error(e),
             }
-            analysis.needed_prefix.iter().map(|m| m.index).collect()
+            (
+                analysis.needed_prefix.iter().map(|m| m.index).collect(),
+                (0..layout.names.len()).collect(),
+            )
         };
 
         let h = holder_slot.as_mut().expect("active prefix holder");
@@ -1263,9 +1392,36 @@ fn handle_request(
             .iter()
             .filter(|k| !h.installed.contains_key(k))
             .count();
+        let preverified_held: Vec<checkpoint::PreverifiedHeld> = if preverified_by_name.is_empty() {
+            Vec::new()
+        } else {
+            (layout.deps..layout.names.len())
+                .filter_map(|k_req| {
+                    if !selected[k_req] {
+                        return None;
+                    }
+                    let k_holder = req_to_holder[k_req];
+                    let hit = preverified_by_name.get(layout.names[k_req].as_str())?;
+                    if h.installed.get(&k_holder) != Some(&hit.artifact) {
+                        return None;
+                    }
+                    Some(checkpoint::PreverifiedHeld {
+                        index: k_holder,
+                        artifact: hit.artifact,
+                        public_hash: hit.public_hash,
+                        kernel_hash: hit.kernel_hash,
+                        is_stand_in: hit.is_stand_in,
+                        messages: hit.messages.clone(),
+                    })
+                })
+                .collect()
+        };
+        let mut runner_req = req.clone();
+        runner_req.preverified_hits.clear();
         let cmd = HolderCmd::Run {
-            req: req.clone(),
+            req: runner_req,
             uncached_count: analysis.uncached_modules.len() + skipped_prefix,
+            preverified_held,
         };
         if let Err(e) = write_frame(&mut h.sock, &cmd) {
             if let Some(old) = holder_slot.take() {
@@ -1331,11 +1487,13 @@ fn handle_request(
     BuildResponse::Error("build prefix changed concurrently during retry".into())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_prefix_holder(
     base: &mut BuildBase,
     req: &BuildRequest,
     layout: &Layout,
     layout_key: Hash,
+    ws_natives_key: Hash,
     leap_only: bool,
     initial_cached: Vec<CachedModuleSpec>,
     daemon_fds: &mut (Option<UnixListener>, Option<std::fs::File>),
@@ -1396,6 +1554,7 @@ fn spawn_prefix_holder(
                         deps: layout.deps,
                         extensible: layout.dep_end == layout.deps,
                         layout_key,
+                        ws_natives_key,
                         cwd: req.cwd.clone(),
                         leap_only,
                         ws_modules,
@@ -1539,6 +1698,7 @@ fn run_direct_runner_child(base: &mut BuildBase, req: BuildRequest, uncached_cou
     let plan = Plan::load(&req.plan_path);
     let resolved = plan.resolve_natives_for_run(&req.plan_path);
     let settings = plan.settings();
+    apply_plan_natives_and_precompiled(&resolved, &settings);
     let layout = Layout::plan(&base.set, &plan);
     let selected = layout.closure(&req.targets);
     let (all_ws, all_ws_u32) = attach_workspace_layout(base, &layout);
@@ -1589,6 +1749,7 @@ fn run_direct_runner_child(base: &mut BuildBase, req: BuildRequest, uncached_cou
         plan.olean_only,
         resolved.fingerprints,
         &base.cache_source,
+        &[],
     );
     if code != DAEMON_STALE_PREFIX {
         recovery::lanes::finish(&lane_set, &req.out_dir, &selected);
@@ -1614,7 +1775,9 @@ fn run_prefix_holder_child(
         Err(_) => leap_sys::process::exit_now(1),
     };
     let plan = Plan::load(&init.plan_path);
+    let resolved = plan.resolve_natives_for_run(&init.plan_path);
     let settings = plan.settings();
+    apply_plan_natives_and_precompiled(&resolved, &settings);
     let mut layout = Layout::plan(&base.set, &plan);
     let (all_ws, all_ws_u32) = attach_workspace_layout(base, &layout);
 
@@ -1656,7 +1819,13 @@ fn run_prefix_holder_child(
             Err(_) => leap_sys::process::exit_now(0),
         };
         match cmd {
-            HolderCmd::Extend { new_modules, delta_prefix } => {
+            HolderCmd::Extend { plan_path, new_modules, delta_prefix } => {
+                if !new_modules.is_empty() || !delta_prefix.is_empty() {
+                    let ext_plan = Plan::load(&plan_path);
+                    let ext_resolved = ext_plan.resolve_natives_for_run(&plan_path);
+                    let ext_settings = ext_plan.settings();
+                    apply_plan_natives_and_precompiled(&ext_resolved, &ext_settings);
+                }
                 let mut ok = true;
                 if !new_modules.is_empty() {
                     let old_len = layout.names.len();
@@ -1725,7 +1894,7 @@ fn run_prefix_holder_child(
                     leap_sys::process::exit_now(if ok { 0 } else { 1 });
                 }
             }
-            HolderCmd::Run { req, uncached_count } => {
+            HolderCmd::Run { req, uncached_count, preverified_held } => {
                 if let Some(kernel) = &mut base.cx.e.m.kernel {
                     if !kernel.alive() || (!kernel_frozen && kernel.publish_frozen().is_err()) {
                         leap_sys::process::exit_now(1);
@@ -1753,6 +1922,7 @@ fn run_prefix_holder_child(
                             &mut held,
                             req,
                             uncached_count,
+                            &preverified_held,
                             k_prefix_pid,
                             k_prefix_trust_log,
                             &kernel_path,
@@ -1952,6 +2122,7 @@ fn run_build_runner_child(
     held: &mut Held,
     req: BuildRequest,
     uncached_count: usize,
+    preverified_held: &[checkpoint::PreverifiedHeld],
     k_prefix_pid: Option<u32>,
     k_prefix_trust_log: Option<PathBuf>,
     kernel_path: &Path,
@@ -2028,6 +2199,7 @@ fn run_build_runner_child(
     let plan = Plan::load(&req.plan_path);
     let resolved = plan.resolve_natives_for_run(&req.plan_path);
     let settings = plan.settings();
+    apply_plan_natives_and_precompiled(&resolved, &settings);
     let fresh_layout = Layout::plan(&base.set, &plan);
     let mut fresh_by_name: FxHashMap<&str, (PathBuf, Option<PathBuf>)> =
         FxHashMap::with_capacity_and_hasher(fresh_layout.names.len(), Default::default());
@@ -2065,6 +2237,7 @@ fn run_build_runner_child(
         plan.olean_only,
         resolved.fingerprints,
         &base.cache_source,
+        preverified_held,
     );
     if code != DAEMON_STALE_PREFIX {
         recovery::lanes::finish(&lane_set, &req.out_dir, &selected);
@@ -2143,6 +2316,7 @@ mod tests {
             targets: vec!["M".into()],
             jobs: None,
             env: vec![(b"SECRET_TOKEN".to_vec(), b"super-secret-value".to_vec())],
+            preverified_hits: Vec::new(),
         };
         let dbg = format!("{req:?}");
         assert!(!dbg.contains("super-secret-value"), "Debug must redact env values: {dbg}");
@@ -2274,6 +2448,7 @@ mod tests {
         use super::{CacheAnalysis, CachedModuleSpec, Layout, PrefixHolderHandle, RegisteredModule, layout_fingerprint, plan_holder_reuse};
         use rustc_hash::{FxHashMap, FxHashSet};
         use std::os::unix::net::UnixStream;
+        use std::path::Path;
 
         let make_layout = |ws: &[(&str, Vec<(usize, &str)>, bool)]| -> Layout {
             let mut names = vec!["Init".to_owned()];
@@ -2312,7 +2487,8 @@ mod tests {
         let (sock, _peer) = UnixStream::pair().unwrap();
         let (_rx, cancel_tx) = std::io::pipe().unwrap();
         let pid = std::process::id() as libc::pid_t;
-        let pidfd = leap_sys::process::pidfd_open(pid).unwrap();
+        let (dummy_fd, _dummy_tx) = std::io::pipe().unwrap();
+        let pidfd = std::os::fd::OwnedFd::from(dummy_fd);
         let h_shared = [1u8; 32];
         let h_only_a = [2u8; 32];
         let h_only_b = [3u8; 32];
@@ -2341,6 +2517,7 @@ mod tests {
             deps: 1,
             extensible: true,
             layout_key: layout_fingerprint(&lay_a),
+            ws_natives_key: [0u8; 32],
             cwd: PathBuf::from("/ws"),
             leap_only: false,
             ws_modules,
@@ -2363,7 +2540,7 @@ mod tests {
             ],
             uncached_modules: vec![3],
         };
-        let rp = plan_holder_reuse(&holder, &lay_b, layout_fingerprint(&lay_b), &analysis_b, Path::new("/ws"), false)
+        let rp = plan_holder_reuse(&holder, &lay_b, layout_fingerprint(&lay_b), [0u8; 32], &analysis_b, Path::new("/ws"), false)
             .expect("sibling target must reuse holder");
         assert_eq!(rp.new_modules.len(), 2, "OnlyB and TargetB should be appended");
         assert_eq!(rp.new_modules[0].name, "OnlyB");
@@ -2372,6 +2549,7 @@ mod tests {
         assert_eq!(rp.new_modules[1].imports, vec![(4, "p".to_owned())]);
         assert_eq!(rp.delta_prefix.len(), 1, "Shared is already installed; only OnlyB needs restore");
         assert_eq!(rp.delta_prefix[0].index, 4);
+        assert_eq!(rp.req_to_holder, vec![0, 1, 4, 5]);
 
         // Apply extension to holder state, then return to Target A -> zero new modules, zero restores.
         for m in rp.new_modules {
@@ -2389,10 +2567,11 @@ mod tests {
             ],
             uncached_modules: vec![3],
         };
-        let rp_ret = plan_holder_reuse(&holder, &lay_a, layout_fingerprint(&lay_a), &analysis_a, Path::new("/ws"), false)
+        let rp_ret = plan_holder_reuse(&holder, &lay_a, layout_fingerprint(&lay_a), [0u8; 32], &analysis_a, Path::new("/ws"), false)
             .expect("returning to Target A must reuse holder");
         assert!(rp_ret.new_modules.is_empty());
         assert!(rp_ret.delta_prefix.is_empty(), "returning to Target A must restore zero modules");
+        assert_eq!(rp_ret.req_to_holder, vec![0, 1, 2, 3]);
 
         // Changing Shared's installed hash must invalidate the holder.
         let analysis_stale = CacheAnalysis {
@@ -2401,7 +2580,7 @@ mod tests {
             uncached_modules: vec![3],
         };
         assert!(
-            plan_holder_reuse(&holder, &lay_a, layout_fingerprint(&lay_a), &analysis_stale, Path::new("/ws"), false).is_none(),
+            plan_holder_reuse(&holder, &lay_a, layout_fingerprint(&lay_a), [0u8; 32], &analysis_stale, Path::new("/ws"), false).is_none(),
             "stale installed module must invalidate holder"
         );
 
@@ -2412,8 +2591,14 @@ mod tests {
             ("TargetB", vec![(2, "p")], false),
         ]);
         assert!(
-            plan_holder_reuse(&holder, &lay_b_hdr, layout_fingerprint(&lay_b_hdr), &analysis_b, Path::new("/ws"), false).is_none(),
+            plan_holder_reuse(&holder, &lay_b_hdr, layout_fingerprint(&lay_b_hdr), [0u8; 32], &analysis_b, Path::new("/ws"), false).is_none(),
             "changed is_module header must invalidate holder"
+        );
+
+        // Changing workspace native libraries must invalidate the holder.
+        assert!(
+            plan_holder_reuse(&holder, &lay_a, layout_fingerprint(&lay_a), [7u8; 32], &analysis_a, Path::new("/ws"), false).is_none(),
+            "changed workspace native fingerprint must invalidate holder"
         );
 
         // Mark exited so Drop doesn't kill our own test PID.

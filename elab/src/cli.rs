@@ -3377,7 +3377,15 @@ impl Workspace {
             let in_base: rustc_hash::FxHashSet<&str> = base_set.names().collect();
             let built: Vec<_> = built_modules(&run_out).into_iter().filter(|(m, _)| !in_base.contains(m.as_str())).collect();
             let made = self.with_earlier(&base_set, &run_out, built);
-            crate::build::deps::DependencySet::update(&self.set(), &base_set, &run_out.join("artifacts"), &made, &base.join("head.jsonl"));
+            let run_store = run_out.join("artifacts");
+            let user_store = crate::build::user_cache::UserCache::open().store().to_path_buf();
+            crate::build::deps::DependencySet::update(
+                &self.set(),
+                &base_set,
+                &[run_store.as_path(), user_store.as_path()],
+                &made,
+                &base.join("head.jsonl"),
+            );
         }
         // The modules converted from stock's `.olean` files, in this build's own output directory.
         let from_oleans: usize = std::fs::read_to_string(run_out.join("status.jsonl"))
@@ -3532,7 +3540,7 @@ impl Workspace {
         let settings = plan.settings();
         let hits = cached_prefix(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir, cfg.no_olean, true, Some(&plan.root));
         if hits.len() == unbuilt.len() {
-            let hits: Vec<(String, crate::build::user_cache::Entry)> = hits.into_iter().map(|(m, _, entry)| (m, entry)).collect();
+            let hits: Vec<(String, crate::build::user_cache::Entry)> = hits.into_iter().map(|(m, _, entry, _)| (m, entry)).collect();
             cached_build(&cache, out, &hits);
             if !is_deps && !unbuilt.is_empty() {
                 let n = unbuilt.len();
@@ -3548,7 +3556,7 @@ impl Workspace {
             }
             dep_failed
         } else {
-            let cached: rustc_hash::FxHashSet<&str> = hits.iter().map(|(m, _, _)| m.as_str()).collect();
+            let cached: rustc_hash::FxHashSet<&str> = hits.iter().map(|(m, _, _, _)| m.as_str()).collect();
             let (run_plan_guard, oleans) = self.plan_oleans(plan, native_files, &unbuilt, &cached, cfg);
             if cfg.olean_only && oleans == 0 && !has_any_cached_artifact(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir, Some(&plan.root)) {
                 std::fs::create_dir_all(out).expect("create the build directory");
@@ -3572,12 +3580,27 @@ impl Workspace {
             let targets: Vec<String> = scheduled.iter().filter(|m| !present.contains(m.as_str())).cloned().collect();
             let log_path = out.with_extension("log");
             let daemon_inputs = use_daemon.then(|| {
-                let run_plan = crate::build::plan::Plan::load(run_plan_guard.path());
-                let resolved = run_plan.resolve_natives_for_run(run_plan_guard.path());
+                // Scope Tier 1 `DaemonSpec` natives/precompiled strictly to modules in `base_set` (`present`),
+                // so sibling workspace targets sharing the same dependency set share one persistent `BuildDaemon`.
+                // Workspace-level natives and precompiled flags are applied in `PrefixHolder` / `BuildRunner`.
+                let (matched_natives, verified_natives) = plan.match_native_rows(native_files);
+                let unverified_modules = plan.unverified_native_modules(&verified_natives);
+                let base_natives: std::collections::BTreeMap<String, PathBuf> = matched_natives
+                    .into_iter()
+                    .filter_map(|r| Some((r.modules, r.file?)))
+                    .flat_map(|(modules, file)| modules.into_iter().map(move |m| (m, file.clone())))
+                    .filter(|(m, _)| present.contains(m.as_str()))
+                    .collect();
+                let base_native_keys: std::collections::BTreeMap<String, String> = native_keys
+                    .iter()
+                    .filter(|(m, _)| present.contains(m.as_str()))
+                    .map(|(m, k)| (m.clone(), k.clone()))
+                    .collect();
                 #[derive(serde::Deserialize)]
                 struct Precompile { precompile: bool }
                 let mut precompiled: Vec<String> = settings.iter()
-                    .filter(|(m, row)| !resolved.unverified_modules.contains(m.as_str())
+                    .filter(|(m, row)| present.contains(m.as_str())
+                        && !unverified_modules.contains(m.as_str())
                         && serde_json::from_str::<Precompile>(row.get()).expect("a resolved module's precompile flag").precompile)
                     .map(|(m, _)| m.clone())
                     .collect();
@@ -3594,10 +3617,21 @@ impl Workspace {
                     build_cache: std::env::var("LEAP_BUILD_CACHE").ok(),
                     elab_sync: std::env::var("LEAP_ELAB_SYNC").ok(),
                     cgroup: crate::build::daemon::effective_resource_limits(),
-                    natives: resolved.files.into_iter().collect(),
-                    native_keys: resolved.fingerprints.into_iter().collect(),
+                    natives: base_natives,
+                    native_keys: base_native_keys,
                     precompiled,
                 };
+                let preverified_hits: Vec<crate::build::daemon::PreverifiedHit> = hits
+                    .iter()
+                    .map(|(m, _, entry, meta)| crate::build::daemon::PreverifiedHit {
+                        module: m.clone(),
+                        artifact: entry.artifact,
+                        public_hash: entry.public_hash,
+                        kernel_hash: meta.kernel_hash,
+                        is_stand_in: meta.is_stand_in,
+                        messages: entry.messages.clone(),
+                    })
+                    .collect();
                 let req = crate::build::daemon::BuildRequest {
                     plan_path: run_plan_guard.path().to_path_buf(),
                     out_dir: out.to_path_buf(),
@@ -3606,6 +3640,7 @@ impl Workspace {
                     targets: targets.clone(),
                     jobs: cfg.jobs,
                     env: crate::build::daemon::capture_caller_env(),
+                    preverified_hits,
                 };
                 (spec, req)
             });
@@ -5579,6 +5614,12 @@ fn portable_pack_indices(
     kept
 }
 
+#[derive(Clone, Copy)]
+struct CachedArtifactMeta {
+    kernel_hash: Option<crate::artifact::Hash>,
+    is_stand_in: bool,
+}
+
 /// [`cached_artifacts`], with each module's key in the user's cache.
 fn cached_entries(cache: &crate::build::user_cache::UserCache, base: &crate::build::deps::DependencySet,
     modules: &[&crate::build::plan::Module], settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
@@ -5586,31 +5627,53 @@ fn cached_entries(cache: &crate::build::user_cache::UserCache, base: &crate::bui
     workspace: &Path, leap_only: bool, check_stock_oleans: bool) -> Option<Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>>
 {
     let entries = cached_prefix(cache, base, modules, settings, native_keys, workspace, leap_only, check_stock_oleans, None);
-    (entries.len() == modules.len()).then_some(entries)
+    (entries.len() == modules.len()).then(|| entries.into_iter().map(|(m, k, e, _)| (m, k, e)).collect())
 }
 
 /// The user cache's entries of those of `modules` (an import order over the set `base`) it has with each import's
 /// effective hash (public interface hash for root-package `module` files imported without `import all`, full artifact
-/// hash otherwise) and an exact manifest matching the current artifact hashes: a module whose import it lacks, it lacks.
-/// Hashes module sources in parallel, resolves candidate index entries in topological order, and validates all
-/// manifests and `stock_files`/`reads` in parallel (falling back sequentially only on any invalidated module and its dependents).
+/// hash otherwise) and an exact header + manifest matching the current artifact hashes: a module whose import it lacks,
+/// it lacks. Hashes module sources in parallel, resolves candidate index entries in topological order, and validates all
+/// headers, manifests, and `stock_files`/`reads` in parallel (falling back sequentially only on any invalidated module
+/// and its dependents).
 fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::build::deps::DependencySet,
     modules: &[&crate::build::plan::Module], settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
     native_keys: &std::collections::HashMap<String, String>,
-    workspace: &Path, leap_only: bool, check_stock_oleans: bool, root_pkg: Option<&Option<String>>) -> Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>
+    workspace: &Path, leap_only: bool, check_stock_oleans: bool, root_pkg: Option<&Option<String>>)
+    -> Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry, CachedArtifactMeta)>
 {
     if modules.is_empty() {
         return Vec::new();
     }
     let key = base.toolchain_key();
-    fn manifest_matches(
+    fn verify_artifact(
         store: &Path,
+        base_key: &crate::artifact::Hash,
+        m: &crate::build::plan::Module,
         artifact: &crate::artifact::Hash,
         expected: &rustc_hash::FxHashMap<&str, crate::artifact::Hash>,
-    ) -> bool {
-        crate::artifact::Artifact::map(&crate::artifact::path(store, artifact), artifact)
-            .and_then(|a| a.manifest())
-            .is_ok_and(|manifest| manifest.iter().all(|imp| expected.get(imp.module.as_str()) == Some(&imp.hash)))
+    ) -> Option<CachedArtifactMeta> {
+        let art = crate::artifact::Artifact::map(&crate::artifact::path(store, artifact), artifact).ok()?;
+        if art.header.module != m.name || art.header.base != *base_key {
+            return None;
+        }
+        if art.header.direct.len() != m.imports.len()
+            || !art.header.direct.iter().zip(&m.imports).all(|(got, exp)| {
+                got.module == exp.module
+                    && got.public == exp.is_exported
+                    && got.all == exp.import_all
+                    && got.meta == exp.is_meta
+            })
+        {
+            return None;
+        }
+        let manifest = art.manifest().ok()?;
+        if !manifest.iter().all(|imp| expected.get(imp.module.as_str()) == Some(&imp.hash)) {
+            return None;
+        }
+        let kernel_hash = art.place(crate::artifact::Section::Kernel).ok().map(|(_, _, kh)| kh);
+        let is_stand_in = art.header.origin == crate::artifact::Origin::StandIn;
+        Some(CachedArtifactMeta { kernel_hash, is_stand_in })
     }
 
     let canon_ws = crate::build::user_cache::canonical_path(workspace);
@@ -5677,7 +5740,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         candidates.push(Some((cache_key, cand)));
     }
 
-    // Phase 3: validate all candidate entries' exact manifests, `stock_files`, `reads`, and `missing_reads` in parallel.
+    // Phase 3: validate all candidate entries' exact headers, manifests, `stock_files`, `reads`, and `missing_reads` in parallel.
     let mut had_candidate = vec![false; modules.len()];
     let mut active_indices = Vec::new();
     let mut active_cands = Vec::new();
@@ -5685,25 +5748,24 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         if let Some((ck, cand)) = slot {
             had_candidate[i] = true;
             active_indices.push((i, ck));
-            active_cands.push(cand);
+            active_cands.push((modules[i], cand));
         }
     }
-    let validated_active: Vec<Option<crate::build::user_cache::Entry>> =
-        crate::build::par::map(&active_cands, |cand| {
-            // Only treat `cand` as an exact-manifest no-op hit if its recorded import closure matches the
-            // current artifact hashes (otherwise `Zygote` repacks or rechecks it cleanly).
-            if !manifest_matches(cache.store(), &cand.artifact, &artifact_hashes) {
-                return None;
-            }
+    let validated_active: Vec<Option<(crate::build::user_cache::Entry, CachedArtifactMeta)>> =
+        crate::build::par::map(&active_cands, |(m, cand)| {
+            // Only treat `cand` as an exact-manifest no-op hit if its recorded header and import closure match
+            // the current artifact hashes (otherwise `Zygote` repacks or rechecks it cleanly).
+            let meta = verify_artifact(cache.store(), &key, m, &cand.artifact, &artifact_hashes)?;
             // Validate using borrowed references without cloning `CandidateEntry`.
-            cache.validate_candidate_ref(cand, &canon_ws)
+            let entry = cache.validate_candidate_ref(cand, &canon_ws)?;
+            Some((entry, meta))
         });
-    let mut validated: Vec<Option<(crate::artifact::Hash, crate::build::user_cache::Entry)>> =
+    let mut validated: Vec<Option<(crate::artifact::Hash, crate::build::user_cache::Entry, CachedArtifactMeta)>> =
         (0..modules.len()).map(|_| None).collect();
     let mut any_failed = false;
     for ((i, ck), entry) in active_indices.into_iter().zip(validated_active) {
-        if let Some(e) = entry {
-            validated[i] = Some((ck, e));
+        if let Some((e, meta)) = entry {
+            validated[i] = Some((ck, e, meta));
         } else {
             any_failed = true;
         }
@@ -5714,7 +5776,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         return modules
             .iter()
             .zip(validated)
-            .filter_map(|(m, slot)| slot.map(|(ck, e)| (m.name.clone(), ck, e)))
+            .filter_map(|(m, slot)| slot.map(|(ck, e, meta)| (m.name.clone(), ck, e, meta)))
             .collect();
     }
 
@@ -5730,10 +5792,10 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         if !dep_tainted && !had_candidate[i] {
             continue;
         }
-        if !dep_tainted && let Some((ck, e)) = slot {
+        if !dep_tainted && let Some((ck, e, meta)) = slot {
             final_artifact_hashes.insert(&m.name, e.artifact);
             final_public_hashes.insert(&m.name, e.public_hash);
-            entries.push((m.name.clone(), ck, e));
+            entries.push((m.name.clone(), ck, e, meta));
             continue;
         }
         tainted.insert(&m.name);
@@ -5755,14 +5817,14 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         {
             continue;
         }
-        // Only treat `entry` as an exact-manifest no-op hit if its recorded import closure matches the
-        // current artifact hashes (otherwise `Zygote` repacks or rechecks it cleanly).
-        if !manifest_matches(cache.store(), &entry.artifact, &final_artifact_hashes) {
+        // Only treat `entry` as an exact-manifest no-op hit if its recorded header and import closure match
+        // the current artifact hashes (otherwise `Zygote` repacks or rechecks it cleanly).
+        let Some(meta) = verify_artifact(cache.store(), &key, m, &entry.artifact, &final_artifact_hashes) else {
             continue;
-        }
+        };
         final_artifact_hashes.insert(&m.name, entry.artifact);
         final_public_hashes.insert(&m.name, entry.public_hash);
-        entries.push((m.name.clone(), ck, entry));
+        entries.push((m.name.clone(), ck, entry, meta));
     }
     entries
 }
