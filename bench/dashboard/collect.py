@@ -11,6 +11,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import span
+from passes import lean_regressions
 closure_board = __import__('closure-board')
 sys.path.insert(0, str(HERE))
 import velocity
@@ -220,6 +221,7 @@ def validation(out):
         'commitTime': commit_time(sha), 'incomplete': sorted(parts - complete) if parts and complete else [],
         'files': files, 'kernel': kernel_check(out), 'guards': guards(out, sha),
         'selfhost': selfhost(out),
+        'leanRegressions': lean_regressions(out) if 'leap-build' in complete else {},
     }
 
 

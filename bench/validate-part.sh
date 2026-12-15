@@ -24,7 +24,8 @@
 #                   free or a write to a freed cell (it aborts the build) or a segmentation fault in the meta layer
 #   leap-build      leap's own build of a tiny workspace, a root package with one local dependency, both with a
 #                   lakefile.lean, built cold and run (bench/leap-build/smoke.sh): OUT/leap-build/log, and
-#                   OUT/leap-build/smoke.report when it did not pass.
+#                   OUT/leap-build/smoke.report when it did not pass. Standalone stock-accepted files and their
+#                   Leap exit codes go in OUT/leap-build/regressions.tsv, with FILE.report for each failure.
 #   selfhost [TEST...] the toolchain leap builds itself (deps/leap/DIR, leapmeta-key.py's, LEAP_TOOLCHAIN), and over
 #                   it the Lean-test sample TESTs and Lean core's guard modules: OUT/selfhost/{tests,core}, or
 #                   OUT/selfhost/report when the toolchain did not build.
