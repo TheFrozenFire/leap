@@ -146,11 +146,11 @@ impl Version {
         Indexed { from, branches, history }
     }
 
-    /// Local-bearing expression metavariable assignments active at this version, below `limit`.
+    /// Local-bearing expression metavariable assignments active at this version in `start..limit`.
     /// Maintained lazily along the trail so elaboration pays nothing when no tactic info is projected,
     /// and kept incrementally synced across trail mutations and rollbacks so adjacent live conversions
     /// preserve structural sharing of the `im::OrdMap`.
-    pub(super) fn fvar_assignments(&self, m: &Meta, history: &mut History, limit: u32) -> im::OrdMap<u32, Expr> {
+    pub(super) fn fvar_assignments(&self, m: &Meta, history: &mut History, start: u32, limit: u32) -> im::OrdMap<u32, Expr> {
         let mut cursor = self;
         let mut branches = smallvec::SmallVec::<[&Branch; 4]>::new();
         while let Some(branch) = cursor.0.branch.get() {
@@ -160,7 +160,10 @@ impl Version {
         let from = cursor.0.trail;
         history.sync(m);
         let ex = &m.st.ex;
-        let fvars = history.fvars.get_or_insert_with(|| FVarHistory::new(m));
+        if history.fvars.as_ref().is_some_and(|h| h.start != start) {
+            history.fvars = None;
+        }
+        let fvars = history.fvars.get_or_insert_with(|| FVarHistory::new(m, start));
         while fvars.cursor > 0 && fvars.log[fvars.cursor - 1].pos >= from {
             fvars.cursor -= 1;
             let step = &fvars.log[fvars.cursor];
@@ -180,7 +183,7 @@ impl Version {
         let mut map = fvars.cursor_map.clone();
         for branch in branches.into_iter().rev() {
             for change in branch.writes[branch.start..].iter().rev() {
-                if let Change::Assignment(i, val) = *change {
+                if let Change::Assignment(i, val) = *change && i >= start {
                     match val.filter(|&e| ex.has_fvar(e)) {
                         Some(e) => { map.insert(i, e); }
                         None => { map.remove(&i); }
@@ -231,6 +234,7 @@ struct FVarStep {
 }
 
 struct FVarHistory {
+    start: u32,
     root_state_id: u64,
     undo_epoch: u64,
     tip_len: usize,
@@ -243,19 +247,20 @@ struct FVarHistory {
 }
 
 impl FVarHistory {
-    fn new(m: &Meta) -> Self {
+    fn new(m: &Meta, start: u32) -> Self {
         let ex = &m.st.ex;
         let mut tip_map = im::OrdMap::new();
-        for (i, &slot) in m.massign.iter().enumerate() {
+        for (i, &slot) in m.massign.iter().enumerate().skip(start as usize) {
             if let Some(e) = slot && ex.has_fvar(e) {
                 tip_map.insert(i as u32, e);
             }
         }
         let mut log = Vec::new();
-        Self::collect_steps(m, 0, &mut log);
+        Self::collect_steps(m, start, 0, &mut log);
         let cursor = log.len();
         let cursor_map = tip_map.clone();
         Self {
+            start,
             root_state_id: m.root_state_id(),
             undo_epoch: m.undo_epoch,
             tip_len: m.trail.len(),
@@ -267,7 +272,7 @@ impl FVarHistory {
     }
 
     /// Append all fvar-bearing assignment transitions in `m.trail[from..m.trail.len()]` in increasing `pos` order.
-    fn collect_steps(m: &Meta, from: usize, out: &mut Vec<FVarStep>) {
+    fn collect_steps(m: &Meta, floor: u32, from: usize, out: &mut Vec<FVarStep>) {
         let to = m.trail.len();
         if from >= to { return; }
         let ex = &m.st.ex;
@@ -279,6 +284,7 @@ impl FVarHistory {
                 Undo::SetAssignment(i, old) | Undo::Reassign(i, old) => (i, Some(old)),
                 _ => continue,
             };
+            if i < floor { continue; }
             let after = next_assign.insert(i, before).unwrap_or_else(|| m.assignment(i));
             let before_fvar = before.filter(|&e| ex.has_fvar(e));
             let after_fvar = after.filter(|&e| ex.has_fvar(e));
@@ -306,7 +312,7 @@ impl FVarHistory {
             changed = true;
         }
         let added_start = self.log.len();
-        Self::collect_steps(m, common, &mut self.log);
+        Self::collect_steps(m, self.start, common, &mut self.log);
         for step in &self.log[added_start..] {
             match step.after {
                 Some(e) => { self.tip_map.insert(step.mvar, e); }

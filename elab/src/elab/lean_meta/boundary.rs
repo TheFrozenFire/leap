@@ -2774,7 +2774,10 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     rt.host.forward_depth += 1;
     let scope = super::messages::enter(rt, super::messages::Caller::Command(csref.to_owned()));
     let outer_view = super::enter_caller(rt, csref);
+    let start = rt.elab().m.num_mvars() as u32;
+    let outer_start = rt.elab().m.replace_declaration_start(start);
     let r = forwarded_command(rt, syntax, cctx, csref, &stx, entry);
+    rt.elab().m.replace_declaration_start(outer_start);
     super::leave_caller(rt, outer_view);
     let messages = super::messages::leave(rt, scope);
     rt.host.forward_depth = forward_depth;

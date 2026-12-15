@@ -155,6 +155,8 @@ pub trait Core: 'static {
     fn reset(&mut self);
     /// `reset` of a declaration's settings only, its terms, contexts and metavariables kept.
     fn reset_settings(&mut self);
+    /// Switch the range of assignments visible to the current declaration's tactic info.
+    fn replace_declaration_start(&mut self, start: u32) -> u32;
     /// Hide the declaration being elaborated and the constants its command added (the target first).
     fn set_hidden(&mut self, hidden: &[Name]);
     /// Add an auxiliary declaration the current declaration's elaboration made: `find` returns it, ahead of the
@@ -958,6 +960,9 @@ impl Core for Meta {
 
     fn reset(&mut self) {
         Meta::reset(self)
+    }
+    fn replace_declaration_start(&mut self, start: u32) -> u32 {
+        std::mem::replace(&mut self.declaration_start, start)
     }
     fn reset_settings(&mut self) {
         Meta::reset_settings(self)
