@@ -621,49 +621,6 @@ fn build_with(
     let mut save_lane_learning = false;
     let out: &Path = if let Some(lanes) = lanes {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
-        // Pre-warm the most common module `settings` JSON (e.g. Mathlib's) BEFORE warming `dependency_states`
-        // so forked lanes match `file_setup` and keep all zygote-warmed dependency extension states.
-        {
-            let mut counts: FxHashMap<Option<&str>, usize> = FxHashMap::default();
-            for &k in &order {
-                let s = settings.get(&layout.names[k]).map(|raw| raw.get());
-                *counts.entry(s).or_default() += 1;
-            }
-            if let Some((&common, _)) = counts.iter().max_by_key(|&(_, &c)| c) {
-                crate::elab::lean_meta::warm_import_settings(&mut cx.e, common);
-            }
-        }
-        // Hot scoped extensions' states for the dependency-image imports every lane's target starts with, folded once here.
-        let mut entered_target = None;
-        for target in crate::elab::lean_meta::parser_decode_cover_targets(&cx.e, &planned_modules) {
-            if entered_target != Some(target) {
-                let mod_name = cx.e.m.modules.as_ref().expect("the build's modules").name(target);
-                enter_module_name(&mut cx, mod_name);
-                entered_target = Some(target);
-                cx.e.lean_meta_warm_image_parser_decodes();
-                cx.e.lean_meta_warm_source_map_base();
-            }
-        }
-        for (ext_name, target, layer) in crate::elab::lean_meta::scoped_prefixes(&cx.e, &planned_modules) {
-            if entered_target != Some(target) {
-                let mod_name = cx.e.m.modules.as_ref().expect("the build's modules").name(target);
-                enter_module_name(&mut cx, mod_name);
-                entered_target = Some(target);
-                cx.e.lean_meta_warm_image_parser_decodes();
-                cx.e.lean_meta_warm_source_map_base();
-            }
-            cx.e.lean_meta_warm_scoped_prefix(ext_name, layer);
-        }
-        if entered_target.is_some() {
-            cx.e.lean_meta_warm_scoped_setups();
-            crate::elab::lean_meta::warm_unmodified_export_empty(&mut cx.e);
-            if let Ok(aliases) = crate::elab::lean_meta::parser::registered_aliases(&mut cx.e) {
-                cx.ps.import_aliases(aliases);
-            }
-            crate::elab::lean_meta::on_zygote_restore(&cx.e, "", true);
-            cx.e.m.root_kernels.close();
-        }
-        crate::elab::lean_meta::freeze_import_layers();
         let dep_kernel_cache = (matches!(inputs, super::Inputs::Plan { .. })
             && !toolchain
             && parser_bootstrap.is_none()
@@ -679,9 +636,11 @@ fn build_with(
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached, dep_kernel_cache);
         zygote.publish_cached();
         if zygote.remaining_unpublished() > 1 {
+            zygote.warm_for_multi_lane(&settings);
             zygote.build_image_caches();
             crate::elab::return_freed_memory();
         }
+        crate::elab::lean_meta::freeze_import_layers();
         super::startup_files::record(inputs, &started_list);
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         if *startup_only {
@@ -1915,12 +1874,12 @@ pub(super) fn enter_module_engine(cx: &mut Cx, m: &str) -> crate::name::Name {
     name
 }
 
-pub(super) fn enter_module_restore(cx: &mut Cx, m: &str) -> crate::name::Name {
+pub(super) fn enter_module_restore(cx: &mut Cx, m: &str, warm_views: bool) -> crate::name::Name {
     cx.e.m.project_opts = Default::default();
     cx.e.project_options.clear();
     cx.e.m.opts = cx.e.m.project_opts;
     let name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, m);
-    cx.e.m.enter_module_for_restore(name);
+    cx.e.m.enter_module_for_restore(name, warm_views);
     cx.e.refused_consts.clear();
     cx.e.simp_const_thms.clear();
     name
