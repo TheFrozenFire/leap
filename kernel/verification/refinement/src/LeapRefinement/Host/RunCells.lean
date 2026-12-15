@@ -5,9 +5,10 @@ public import LeapRefinement.Host.RunDraws
 /-!
 # Mutex cells along a run
 
-The `std::sync::Mutex` cell counter never decreases along a run on a well-behaved host, so every `Mutex::new` a run
-returns names a cell no earlier `Mutex::new` returned. In particular the result receivers of two checking-pool
-handles (`Handle(Mutex::new(receiver))`) are distinct cells.
+The `std::sync::Mutex` cell counter never decreases along a run on a well-behaved host, so every `Mutex::new`
+that allocates from the monotonic counter names a cell no earlier such `Mutex::new` returned (while the static
+cell-`0` alternative of `.mutexNew .idle` leaves the counter and positive cells unchanged). In particular the
+result receivers of two checking-pool handles (`Handle(Mutex::new(receiver))`) are distinct cells.
 -/
 
 @[expose] public section

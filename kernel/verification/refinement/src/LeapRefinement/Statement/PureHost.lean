@@ -476,8 +476,9 @@ inductive ReplyOK (closures : PureClosures)
       ReplyOK closures owner σ ⟨.arcStrongCount k, a, r, t⟩ σ
   | arcPtrEqImage {σ a r t} :
       ReplyOK closures owner σ ⟨.arcPtrEqImage, a, r, t⟩ σ
-  /-- Coarse overapproximation for private checking-pool creation; fine replay proves actual
-  named `Checkers.Own` with a fresh positive idle-mutex cell. -/
+  /-- Coarse mutex read for idle-list creation; the named `Checkers.Own` wrapper is derived from
+  the lowered `parse.checkers.pool` body, and positive cell freshness holds on the fresh-allocation
+  alternative of `SiteEffect`. -/
   | idleMutexNew {σ a r t} :
       ReplyOK closures owner σ ⟨.idleMutexNew, a, r, t⟩ σ
   -- 8. Page cache
