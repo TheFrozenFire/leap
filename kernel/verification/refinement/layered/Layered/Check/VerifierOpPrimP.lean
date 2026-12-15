@@ -51,7 +51,7 @@ private theorem term_apps_loop_srcP {t : term.Terms} {f : U32}
     obtain ⟨⟨f', t'⟩, mid, appRun, run⟩ := bind_body_ok run
     rw [Twin.Body.Kernel.term.Terms.app.eq_body] at appRun
     have nodeEq := Leap.Host.Transfer.term.Terms.node_src store.terms.store levels.mem
-      store.hints.hintBasesUnpacked legal appRun
+      legal appRun
     have appEq : t.app f arg = Result.ok (f', t') := nodeEq
     obtain ⟨store', _, hu', _⟩ := terms_node_store_ok store nodeEq
     obtain ⟨_, cut⟩ := body_prefix _ _ appRun
@@ -164,7 +164,7 @@ theorem c {rows Δ} {v w : native.Verifier} {n r : U32}
     obtain ⟨s, hs, call⟩ := body_bind_lift_ok call
     obtain ⟨⟨i, t⟩, _, hc, call⟩ := body_bind_ok call
     have hcEq := Leap.Host.Transfer.term.Terms.constant_src hv.store.terms.store hv.levels.mem
-      hv.store.hints.hintBasesUnpacked legal hc
+      legal hc
     rw [hs, bind_ok, hcEq, bind_ok]
     exact (body_lift_ok call).1
   exact VF.c hv src
@@ -182,7 +182,7 @@ theorem lit {rows Δ} {v w : native.Verifier} {k r : U32}
     obtain ⟨a, ha, call⟩ := body_bind_lift_ok call
     obtain ⟨⟨i, t⟩, _, hn, call⟩ := body_bind_ok call
     have hnEq := Leap.Host.Transfer.term.Terms.node_src hv.store.terms.store hv.levels.mem
-      hv.store.hints.hintBasesUnpacked legal hn
+      legal hn
     rw [hbu, bind_ok, ha, bind_ok, hnEq, bind_ok]
     exact (body_lift_ok call).1
   exact VF.lit hv src
@@ -198,7 +198,7 @@ theorem prop {rows Δ} {v w : native.Verifier} {r : U32}
     unfold native.Verifier.prop
     obtain ⟨⟨i, t⟩, _, hn, call⟩ := body_bind_ok call
     have hnEq := Leap.Host.Transfer.term.Terms.node_src hv.store.terms.store hv.levels.mem
-      hv.store.hints.hintBasesUnpacked legal hn
+      legal hn
     rw [hnEq, bind_ok]
     exact (body_lift_ok call).1
   exact VF.prop hv src
@@ -215,7 +215,7 @@ theorem c1 {rows Δ} {v w : native.Verifier} {n r : U32} {k : Usize}
     obtain ⟨lv, hlv, call⟩ := body_bind_lift_ok call
     obtain ⟨⟨i, t⟩, _, hc, call⟩ := body_bind_ok call
     have hcEq := Leap.Host.Transfer.term.Terms.constant_src hv.store.terms.store hv.levels.mem
-      hv.store.hints.hintBasesUnpacked legal hc
+      legal hc
     rw [hlv, bind_ok]
     simp only [hcEq, bind_ok]
     exact (body_lift_ok call).1
@@ -233,7 +233,7 @@ theorem hole {rows Δ} {v w : native.Verifier} {r : U32 × U32}
     obtain ⟨i, hi, call⟩ := body_bind_lift_ok call
     obtain ⟨⟨i1, t⟩, _, hn, call⟩ := body_bind_ok call
     have hnEq := Leap.Host.Transfer.term.Terms.node_src hv.store.terms.store hv.levels.mem
-      hv.store.hints.hintBasesUnpacked legal hn
+      legal hn
     rw [hi, bind_ok, hnEq, bind_ok]
     exact (body_lift_ok call).1
   exact VF.hole hv src
@@ -266,7 +266,7 @@ theorem arrow {rows Δ} {v w : native.Verifier} {dom body r : U32}
     unfold native.Verifier.arrow
     obtain ⟨⟨i, t⟩, _, hn, call⟩ := body_bind_ok call
     have hnEq := Leap.Host.Transfer.term.Terms.node_src hv.store.terms.store hv.levels.mem
-      hv.store.hints.hintBasesUnpacked legal hn
+      legal hn
     rw [hnEq, bind_ok]
     exact (body_lift_ok call).1
   exact VF.arrow hv src hd hb
@@ -283,7 +283,7 @@ theorem konst {rows Δ} {v w : native.Verifier} {dom body r : U32}
     unfold native.Verifier.konst
     obtain ⟨⟨i, t⟩, _, hn, call⟩ := body_bind_ok call
     have hnEq := Leap.Host.Transfer.term.Terms.node_src hv.store.terms.store hv.levels.mem
-      hv.store.hints.hintBasesUnpacked legal hn
+      legal hn
     rw [hnEq, bind_ok]
     exact (body_lift_ok call).1
   exact VF.konst hv src hd hb
@@ -356,7 +356,7 @@ theorem lam_node {rows Δ} {v : native.Verifier} {d b i : U32} {t : term.Terms}
     Step v { v with en := { v.en with t } } ∧ VS rows Δ { v with en := { v.en with t } } ∧
       Live { v with en := { v.en with t } } i :=
   VF.lam_node hv (Leap.Host.Transfer.term.Terms.node_src hv.store.terms.store hv.levels.mem
-    hv.store.hints.hintBasesUnpacked legal call) hd hb
+    legal call) hd hb
 
 theorem fix_functional_live {rows Δ ev} {v : native.Verifier} {u : U32} {over : Bool}
     {res : Option (Option U32 × U32)} {o : Option InputId} {q rest : Cursor pureSignature}

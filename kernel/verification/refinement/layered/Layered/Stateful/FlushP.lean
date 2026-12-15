@@ -1955,16 +1955,6 @@ private theorem workerDeclarationLoop_full_postP
       termLevelMapFlat := fun fm hfm => by
         rw [sameT] at hfm
         exact flat fm hfm
-      hintHeadsFlat := fun fm hfm => by
-        rw [sameT] at hfm
-        change t.scope.hints.heads.base.flat = some fm at hfm
-        rw [phys.store.hints.headsFlat] at hfm
-        cases hfm
-      hintPrevFlat := fun fm hfm => by
-        rw [sameT] at hfm
-        change t.scope.hints.previous.base.flat = some fm at hfm
-        rw [phys.store.hints.prevFlat] at hfm
-        cases hfm
       namesWF := sameEnv ▸ envOK.namesWF
       declsFlat := sameEnv ▸ envOK.declsFlat
       nameMapFlat := sameEnv ▸ envOK.nameMapFlat
@@ -2273,7 +2263,7 @@ theorem check_one_phys_frameP
         (run : let b := Twin.Body.Kernel.term.Terms.rewind child base
           b.eval b.entry p = .ok (out, tail)) : child.rewind base = .ok out :=
       Leap.Host.Transfer.term.Terms.rewind_src childOK.store.terms.store
-        childOK.store.hints.hintBasesUnpacked childLevelMap legal run
+        childLevelMap legal run
     have clearFrame (run : let b := (Twin.Body.Kernel.nbe.Store.clear checked).bind (fun store =>
             (Twin.Body.Kernel.term.Terms.rewind child base).bind (fun terms =>
               Body.lift (Result.ok ((terms, store, core.result.Result.Ok ()), budgetDone))))
@@ -7782,7 +7772,6 @@ theorem rep_rollback_ownedP
     obtain ⟨rewound, _, rewind, run⟩ := body_bind_ok run
     have rewindSource := Leap.Host.Transfer.term.Terms.rewind_unpacked_src
       frozenPhysical.store.terms.store
-      frozenPhysical.store.hints.hintBasesUnpacked
       frozenUnpacked.2.2.2.2.2.2.2.2.1 legal rewind
     have legal := cursor_after legal rewind
     obtain ⟨scratch, forgotten, run⟩ := body_bind_lift_ok run
@@ -7834,7 +7823,7 @@ theorem rep_rollback_ownedP
       dependency_undo := undoTail, string_package := m.cp.string_package, views := views }
     have idle : ViewsIdle beforeRefresh rest.length := viewsIdle.congr rfl rfl
     have refreshedSource := Leap.Host.Transfer.parse.views.Input.refresh_context_idle_src
-      (s := beforeRefresh) (force := true) idle.current idle.localMap.1 nameFlat declFlat legal refresh
+      (s := beforeRefresh) (force := true) idle.current nameFlat declFlat legal refresh
     have done := (body_lift_ok run).1
     have source : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s') := by
       unfold parse.transaction.Input.rollback
@@ -8929,14 +8918,6 @@ theorem query_loop_simP
       termLevelsWF := hck1T ▸ hrep.phys.terms.levels.mem
       termLevelMapFlat := fun fm hfm => by
         rw [hck1T] at hfm; exact hrep.phys.levelMapBase fm hfm
-      hintHeadsFlat := fun fm hfm => by
-        rw [hck1T] at hfm
-        change s.t.scope.hints.heads.base.flat = some fm at hfm
-        rw [hrep.phys.terms.store.hints.headsFlat] at hfm; cases hfm
-      hintPrevFlat := fun fm hfm => by
-        rw [hck1T] at hfm
-        change s.t.scope.hints.previous.base.flat = some fm at hfm
-        rw [hrep.phys.terms.store.hints.prevFlat] at hfm; cases hfm
       namesWF := hck1Env ▸ hrep.phys.keys.tables.1
       declsFlat := hck1Env ▸ hrep.phys.declsFlat
       nameMapFlat := hck1Env ▸ hrep.phys.nameMapFlat
@@ -9318,7 +9299,6 @@ private theorem query_checkStringLiterals_step {o : Option InputId} {q rest : Cu
   have hsrc : s.check_string_literals e = .ok (r, s') :=
     Leap.Host.Transfer.parse.Input.check_string_literals_src wf.packed wf.extra wf.level_args
       hrep.phys.terms.levels.mem hrep.phys.keys.tables.1 hrep.phys.nameMapFlat hrep.phys.declsFlat
-      (fun _ _ _ _ hf => by rw [hrep.phys.localFlatNone] at hf; cases hf)
       hrep.phys.closuresFlat legal run
   obtain ⟨same, ready, admitted, mono, _⟩ :=
     check_string_literals_flag hrep.phys.keys.tables hrep.phys.terms.store.terms

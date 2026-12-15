@@ -9610,7 +9610,7 @@ private theorem dag_step_local_session_node {F : List TranscriptM6} {W : DagWiri
         Layered.Host.simplePackM6, Layered.Host.SimpleOutputM6, simplePack, SimpleOutput] using run
     have hop : parse.Input.node s nd = .ok (ret, out) :=
       Leap.Host.Transfer.parse.Input.node_src hpacked.terms.phys.store.terms.store
-        hpacked.terms.phys.levels.mem hpacked.terms.phys.store.hints.hintBasesUnpacked
+        hpacked.terms.phys.levels.mem
         (Leap.Host.PureRun.SimpleReplies.allLegal replies) hrun'
     have hda : DenotationArenasOK s := ⟨hpacked.keys.keys, hpacked.terms.phys, hpacked.termNames⟩
     obtain ⟨hnd, htn, hshape⟩ := input_node_nodeNamesIn hda hop
@@ -11901,9 +11901,6 @@ private theorem dag_step_local_session_viewOp {F : List TranscriptM6} {W : DagWi
             Layered.Host.simplePackM6, Layered.Host.SimpleOutputM6, simplePack, SimpleOutput] using run
         have hop : parse.views.Input.declaration_name s n = .ok (ret, out) :=
           Leap.Host.Transfer.parse.views.Input.declaration_name_src
-            (fun fm hf => by rw [hlocFlat] at hf; cases hf)
-            (fun fm hf => by rw [hcopyMaps.2] at hf; cases hf)
-            (fun fm hf => by rw [hcopyMaps.1] at hf; cases hf)
             (fun fm hf => (hpacked.declsFlat.flatOK fm hf).1)
             hclosFlat
             hpacked.keys.keys.tables.1.base
@@ -11922,8 +11919,6 @@ private theorem dag_step_local_session_viewOp {F : List TranscriptM6} {W : DagWi
             Layered.Host.simplePackM6, Layered.Host.SimpleOutputM6, simplePack, SimpleOutput] using run
         have hop : parse.views.Input.display_name s n = .ok (ret, out) :=
           Leap.Host.Transfer.parse.views.Input.display_name_src
-            (fun fm hf => by rw [hcopyMaps.2] at hf; cases hf)
-            (fun fm hf => by rw [hcopyMaps.1] at hf; cases hf)
             hpacked.keys.keys.tables.1.base
             hpacked.keys.keys.tables.2.1.base
             (fun fm hf => (hpacked.nameInternFlat.flatOK fm hf).1)

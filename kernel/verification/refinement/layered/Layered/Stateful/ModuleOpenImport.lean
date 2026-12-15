@@ -1503,7 +1503,7 @@ private theorem import_publish_closed
       U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
       PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord run.closed.views.artifacts arg.index
       (alloc.sync.Arc.new packed) = .ok run.registry :=
-    mapInsert_panic_PairU32ArcInstalled run.insertLegal run.insert.truncate
+    Leap.Host.Accessors.mapInsert_U32_Arc_Installed_EqU32_CloneU32_PairU32ArcInstalled run.insertLegal run.insert.truncate
   have closedFixed disp actual nm
       (route : lookupModU32 run.closed.views.copy_of actual = .ok (some disp))
       (distinct : actual ≠ disp) (named : DenotesName run.closed disp nm)

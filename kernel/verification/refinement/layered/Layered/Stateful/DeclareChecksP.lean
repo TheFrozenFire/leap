@@ -182,7 +182,7 @@ private theorem Uninterp.twinNat_src {cc} {p : UArgs} {a : Option U32 × alloc.v
   obtain ⟨_, spellings, run⟩ := bind_lift_ok run
   rw [spellings, bind_ok]
   obtain ⟨_, _, lookup, run⟩ := bind_body_ok run
-  rw [parse.Input.literal_dependencies_src wf.nameMap wf.declMap wf.localMap wf.closures wf.names legal lookup,
+  rw [parse.Input.literal_dependencies_src wf.nameMap wf.declMap wf.closures wf.names legal lookup,
     bind_ok]
   obtain ⟨_, pre⟩ := body_prefix _ _ lookup
   obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run
@@ -197,7 +197,7 @@ private theorem Uninterp.twinStr_src {cc} {p : UArgs} {a : Option U32 × alloc.v
   unfold Uninterp.sourceStr
   obtain ⟨⟨_, _⟩, _, lookup, run⟩ := bind_body_ok run
   have source := parse.Input.string_literal_support_src (s := p.2.2.2.1) wf.terms.packed wf.terms.extra
-    wf.terms.level_args wf.levels wf.names wf.nameMap wf.declMap wf.localMap wf.closures legal lookup
+    wf.terms.level_args wf.levels wf.names wf.nameMap wf.declMap wf.closures legal lookup
   rw [source, bind_ok]
   obtain ⟨_, pre⟩ := body_prefix _ _ lookup
   obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run

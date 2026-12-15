@@ -28,8 +28,6 @@ private theorem transferWF_of_stores {en en' : nbe.Engine} (wf : EvalTransferWF 
   { storeWF := ht.symm ▸ wf.storeWF
     termLevelsWF := ht.symm ▸ wf.termLevelsWF
     termLevelMapFlat := ht.symm ▸ wf.termLevelMapFlat
-    hintHeadsFlat := ht.symm ▸ wf.hintHeadsFlat
-    hintPrevFlat := ht.symm ▸ wf.hintPrevFlat
     namesWF := he.symm ▸ wf.namesWF
     declsFlat := he.symm ▸ wf.declsFlat
     nameMapFlat := he.symm ▸ wf.nameMapFlat
@@ -62,8 +60,6 @@ private theorem TermFrameRunPost.of_teuc
     { storeWF := ht.symm ▸ wf.storeWF
       termLevelsWF := ht.symm ▸ wf.termLevelsWF
       termLevelMapFlat := ht.symm ▸ wf.termLevelMapFlat
-      hintHeadsFlat := ht.symm ▸ wf.hintHeadsFlat
-      hintPrevFlat := ht.symm ▸ wf.hintPrevFlat
       namesWF := he.symm ▸ wf.namesWF
       declsFlat := he.symm ▸ wf.declsFlat
       nameMapFlat := he.symm ▸ wf.nameMapFlat

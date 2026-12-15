@@ -26232,7 +26232,7 @@ private theorem selectAllLoopLocal {views : parse.views.ModuleViews} {terms : te
       | some copy =>
         dsimp only at nextAt
         split at nextAt
-        · refine ⟨(Leap.Image.map_insert_flat nextAt).trans inv.1, ?_⟩
+        · refine ⟨(map_insert_flat nextAt).trans inv.1, ?_⟩
           intro d c read
           have lookup (k : U32) : lookupModU32 next k =
               if k = display then .ok (some copy) else lookupModU32 loc k :=
@@ -38175,7 +38175,7 @@ private theorem freeze_level_loop_src {o : Option InputId} {q rest : Cursor pure
         (m := base) (key := key) (value := copy) hf legal insert
       have hflat : ∀ fm, base'.flat = some fm →
           FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
-        fun fm hfm => hf fm ((Leap.Image.map_insert_flat insertSource).symm.trans hfm)
+        fun fm hfm => hf fm ((map_insert_flat insertSource).symm.trans hfm)
       have afterInsert := freeze_cursor_after legal insert
       obtain ⟨stepValue, midEq⟩ := MBody.evalWith_lift_ok stepRun
       obtain ⟨after, arithmetic, stepEq⟩ := bind_eq_ok stepValue
@@ -38661,7 +38661,7 @@ private theorem freezeSeals_post {s : parse.Input} {k : Model.KM} {g : RepGhost}
 
 /-- Replays the generated `snapshot.thaw.thaw'` prefix up to `refresh_context`, yielding a
 page-equivalent `frOut` satisfying `RepFrozen frOut k s₀` whose source `thaw` reduces to
-`refresh_context mid false` with all flat-base preconditions ready for `refresh_context_packed_src`. -/
+`refresh_context mid false` with all flat-base preconditions ready for `parse.views.Input.refresh_context_src`. -/
 theorem thaw_body_before_refresh {fr : snapshot.thaw.Frozen} {k : Model.FrozenK}
     {s₀ s' : parse.Input} {threads : NonZeroUsize}
     {o : Option InputId} {q rest : Cursor pureSignature}
@@ -45564,7 +45564,6 @@ theorem from_image_sim (w64 : System.Platform.numBits = 64)
         have hmEq := Result.ok_injective hm
         rw [← hmEq] at hfm
         exact (nameMapOK.flatOK fm (by simpa [evDisplay, alloc.sync.Arc.deref] using hfm)).1)
-      (fun _ _ _ fm hfm => by rw [hUnpInit.2.2.2.2.2.2.2.2.2.1] at hfm; cases hfm)
       (fun m hm fm hfm => by
         unfold env.Environment.impl.decls at hm
         have hmEq := Result.ok_injective hm
@@ -49264,7 +49263,7 @@ private theorem BootstrapNativeInv.register {k : Model.KM} {s out : parse.Input}
         exact (rawEq (Layered.Sim.strToUTF8?_inj (same ▸ htext) parsed)).elim
       · exact ⟨before, h⟩
   · obtain ⟨_, _, _, wroteIdx, _⟩ := bootstrapNativeCalls registered
-    exact (Layered.Check.map_insert_flat wroteIdx).trans prior.indicesFlat
+    exact (map_insert_flat wroteIdx).trans prior.indicesFlat
 
 private theorem BootstrapNativeInv.to_rep {k : Model.KM} {s : parse.Input} {keys : List U32} {root : Bool}
     (prior : BootstrapNativeInv k s keys) (inv : Model.KM.Inv k)
@@ -49422,7 +49421,7 @@ private theorem BootstrapRegistryView.register {k : Model.KM} {keys : List U32} 
     heldNative.transfer (by rw [viewFrame]) (by rw [viewFrame]),
     (map_insert_undo_none _ _ _ _ (by rw [rename]; exact prior.modulesUndo) register.moduleIndexInsert).1,
     (map_insert_undo_none _ _ _ _ (by rw [rename]; exact prior.namesUndo) register.nameInsert).1,
-    (Layered.Check.map_insert_flat register.nameInsert).trans (by rw [rename]; exact prior.ordinalsFlat),
+    (map_insert_flat register.nameInsert).trans (by rw [rename]; exact prior.ordinalsFlat),
     by rw [shape]; exact base_push_flat_none (by rw [rename]; exact prior.namesFlat) register.nameAppend,
     by rw [shape]; exact base_push_flat_none (by rw [rename]; exact prior.closuresFlat) register.closureAppend,
     by rw [shape]; exact base_push_flat_none (by rw [rename]; exact prior.identitiesFlat) register.identityAppend⟩

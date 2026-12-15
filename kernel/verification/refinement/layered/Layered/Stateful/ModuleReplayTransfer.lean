@@ -615,8 +615,6 @@ private theorem replay_check_relocation_src {own : Option InputId} {s : parse.In
     exact (body_lift_ok ran).1
 
 private theorem replay_declaration_name_src {own : Option InputId} {s : parse.Input} {key : U32}
-    (localNone : s.views.local.flat = none) (copyNone : s.views.copy_of.flat = none)
-    (mintNone : s.views.minted.flat = none)
     (decls : ∀ fm, s.env.decls.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (closures : FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
@@ -631,10 +629,7 @@ private theorem replay_declaration_name_src {own : Option InputId} {s : parse.In
   intro q rest out legal ran
   rw [Twin.Body.Kernel.parse.views.Input.replay_declaration_name.eq_body] at ran
   unfold parse.views.Input.replay_declaration_name
-  exact parse.views.Input.view_declaration_name_src
-    (fun fm flat => by rw [localNone] at flat; cases flat)
-    (fun fm flat => by rw [copyNone] at flat; cases flat)
-    (fun fm flat => by rw [mintNone] at flat; cases flat) decls closures names keys interner map legal ran
+  exact parse.views.Input.view_declaration_name_src decls closures names keys interner map legal ran
 
 
 private def ReplayDirectoryOK (s : parse.Input) : Prop :=
@@ -1615,8 +1610,8 @@ private theorem replay_directory_block_with_backing {owner : Option InputId}
           exact ⟨source, p.str_name source⟩)
         (fun s key p q rest out legal ran => by
           have backing := p
-          obtain ⟨_, _, loc, mint, copies, closure, names, keys, intern, display, decls⟩ := backing
-          have source := replay_declaration_name_src loc copies mint decls closure names keys intern display
+          obtain ⟨_, _, _, _, _, closure, names, keys, intern, display, decls⟩ := backing
+          have source := replay_declaration_name_src decls closure names keys intern display
             q rest out legal ran
           exact ⟨source, p.replay_name source⟩)
         (fun _ _ _ p => replay_check_relocation_src p.2.2.2.2.2.2.1)
@@ -1674,7 +1669,7 @@ private theorem replay_construct_artifact_src {s : parse.Input} {node : expr_ast
     scope_backend.Storage.construct_artifact s.t.scope node leaf = .ok (fresh, scope) ∧
       ReplayTermsOK { s with t := { s.t with scope } } := by
   obtain ⟨store, hints, names, decls⟩ := physical
-  have call := scope_backend.Storage.construct_artifact_src store hints legal run
+  have call := scope_backend.Storage.construct_artifact_src store legal run
   have source : s.t.scope.node node leaf true = .ok (fresh, scope) := call
   have preserved := (construct_artifact_backing (t := s.t) call).1
   have wf := Layered.Terms.storage_node_spec store source
@@ -2118,7 +2113,7 @@ private theorem replay_spelling_src {o : Option InputId} {s : parse.Input} {text
     ReplayTransfer o (Twin.Body.Kernel.parse.views.Input.spelling s text)
       (parse.views.Input.spelling s text) := by
   intro q rest out legal ran
-  apply parse.views.Input.spelling_src ?_ (fun _ _ _ => phys.2.1) ?_
+  apply parse.views.Input.spelling_src ?_ ?_
     (fun _ _ => phys.2.2.2.1) legal ran
   · intro m found fm flat
     change Result.ok s.env.name_map.deref = Result.ok m at found

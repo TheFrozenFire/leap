@@ -61,9 +61,7 @@ theorem evalTransferWF_withTerms_levels {en : nbe.Engine} {t' : term.Terms}
   { h with
     storeWF := ht.storeWF
     termLevelsWF := ht.levelsWF
-    termLevelMapFlat := hlm
-    hintHeadsFlat := ht.hints.heads
-    hintPrevFlat := ht.hints.previous }
+    termLevelMapFlat := hlm }
 
 private theorem staticTransferWF_of_evalTransferWF {en : nbe.Engine} (h : EvalTransferWF en) :
     StaticTransferWF en.t en.env :=
@@ -79,8 +77,6 @@ private theorem evalTransferWF_of_teuc_from {en en' : nbe.Engine}
   { storeWF := hteuc.1.symm ▸ h.storeWF
     termLevelsWF := hteuc.1.symm ▸ h.termLevelsWF
     termLevelMapFlat := hteuc.1.symm ▸ h.termLevelMapFlat
-    hintHeadsFlat := hteuc.1.symm ▸ h.hintHeadsFlat
-    hintPrevFlat := hteuc.1.symm ▸ h.hintPrevFlat
     namesWF := hteuc.2.1.symm ▸ h.namesWF
     declsFlat := hteuc.2.1.symm ▸ h.declsFlat
     nameMapFlat := hteuc.2.1.symm ▸ h.nameMapFlat
@@ -807,9 +803,7 @@ theorem engine_export_level_flat_sim
       { hwf1 with
         storeWF := hlwf.2.2.2.symm ▸ hwf1.storeWF
         termLevelsWF := hlwf.1
-        termLevelMapFlat := hlwf.2.1
-        hintHeadsFlat := hlwf.2.2.2.symm ▸ hwf1.hintHeadsFlat
-        hintPrevFlat := hlwf.2.2.2.symm ▸ hwf1.hintPrevFlat },
+        termLevelMapFlat := hlwf.2.1 },
       ⟨rfl, rfl, ⟨by rw [hlwf.2.2.2], by rw [hlwf.2.2.2], by rw [hlwf.2.2.2], by rw [hlwf.2.2.2],
         by rw [hlwf.2.2.2], by rw [hlwf.2.2.2],
         Layered.Check.arenaVals_prefix_of_extends hwf1.termLevelsWF hlwf.1 hlwf.2.2.1⟩⟩,

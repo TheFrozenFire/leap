@@ -1548,10 +1548,6 @@ theorem inductive.dependencies.check_loop8_src
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hnm : ∀ fm, (alloc.sync.Arc.deref i.env.name_map).flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hloc : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash i.views.local = ok len → len ≠ 0#usize →
-      ∀ fm, i.views.local.flat = some fm →
-      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hpacked : FlatBaseOK PageRecordKind.PackedNode.record dw.terms.scope.packed.base)
     (hextra : FlatBaseOK PageRecordKind.ArrayU322.record dw.terms.scope.extra.base)
     (hstrs : FlatBaseOK PageRecordKind.ArcString.record dw.terms.scope.strs.base)
@@ -1625,7 +1621,7 @@ theorem inductive.dependencies.check_loop8_src
         dsimp only
         obtain ⟨d1, hd1, sRun⟩ := bind_lift_ok sRun
         obtain ⟨⟨walk, sn1, nd1, m1⟩, midD, hdecl, sRun⟩ := bind_body_ok sRun
-        have hdecl' := Leap.Host.Transfer.inductive.dependencies.DependencyWalk.declaration_resolving_src hnm hloc hqO hdecl
+        have hdecl' := Leap.Host.Transfer.inductive.dependencies.DependencyWalk.declaration_resolving_src hnm hqO hdecl
         have hwalkT : walk.terms = dw.terms := (declaration_resolving_terms hdecl').trans hterms
         obtain ⟨pD, hpD⟩ := body_prefix _ _ hdecl
         have hqD : AllReplies (LegalReply pureClosures own) midD := allReplies_suffix (hpD ▸ hqO)
@@ -1821,10 +1817,6 @@ theorem inductive.dependencies.check_src
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hnm : ∀ fm, (alloc.sync.Arc.deref input.env.name_map).flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hloc : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash input.views.local = ok len → len ≠ 0#usize →
-      ∀ fm, input.views.local.flat = some fm →
-      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hpacked : FlatBaseOK PageRecordKind.PackedNode.record input.t.scope.packed.base)
     (hextra : FlatBaseOK PageRecordKind.ArrayU322.record input.t.scope.extra.base)
     (hstrs : FlatBaseOK PageRecordKind.ArcString.record input.t.scope.strs.base)
@@ -1882,7 +1874,7 @@ theorem inductive.dependencies.check_src
     obtain ⟨⟨dw2, idx, seen2⟩, hl7, h⟩ := body_bind_lift_ok h
     have hdw2T : dw2.terms = input.t := (check_loop7_terms _ _ _ _ _ hl7).trans hdw1T
     obtain ⟨s, _, hl8, h⟩ := body_bind_ok h
-    have hl8' := inductive.dependencies.check_loop8_src hnames hdecls hnm hloc
+    have hl8' := inductive.dependencies.check_loop8_src hnames hdecls hnm
       (hdw2T.symm ▸ hpacked) (hdw2T.symm ▸ hextra) (hdw2T.symm ▸ hstrs) hq1 hl8
     rw [hhs1, bind_ok, bind_ok, ← hseen0Eq, hl6, bind_ok]
     simp only [Aeneas.Std.uncurry_apply_pair]

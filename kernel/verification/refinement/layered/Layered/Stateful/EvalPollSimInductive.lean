@@ -97,7 +97,7 @@ theorem terms_max_engine {en : nbe.Engine} {a b i : U32} {t' : term.Terms} (hwf 
   cases Result.ok_injective h
   obtain ⟨hw, hfm⟩ := Ext.universes_max_wf hwf.termLevelsWF hwf.termLevelMapFlat hu
   have ext := universes_max_extends hwf.termLevelsWF hu
-  refine ⟨evalTransferWF_withTerms_levels hwf ⟨hwf.storeWF, hw, ⟨hwf.hintHeadsFlat, hwf.hintPrevFlat⟩⟩ hfm,
+  refine ⟨evalTransferWF_withTerms_levels hwf ⟨hwf.storeWF, hw⟩ hfm,
     rfl, rfl, ?_⟩
   exact ⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
     List.prefix_refl _, arenaVals_prefix_of_extends hwf.termLevelsWF hw ext⟩
@@ -670,8 +670,6 @@ theorem checker_with_safety_entry {own : Option InputId} {t : term.Terms} {ev : 
     { storeWF := by rw [ht]; exact terms.storeWF
       termLevelsWF := by rw [ht]; exact terms.levelsWF
       termLevelMapFlat := by rw [ht]; exact levelMap
-      hintHeadsFlat := by rw [ht]; exact terms.hints.heads
-      hintPrevFlat := by rw [ht]; exact terms.hints.previous
       namesWF := by rw [henv]; exact names
       declsFlat := by rw [henv]; exact decls
       nameMapFlat := by rw [henv]; exact nameMap
@@ -3271,7 +3269,7 @@ theorem terms_param_levels_engine {en : nbe.Engine} {ps : Slice U32} {ls : alloc
   obtain ⟨⟨ls0, u⟩, hu, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   obtain ⟨hw, hfm⟩ := Ext.universes_param_levels_wf hwf.termLevelsWF hwf.termLevelMapFlat hu
-  refine ⟨evalTransferWF_withTerms_levels hwf ⟨hwf.storeWF, hw, ⟨hwf.hintHeadsFlat, hwf.hintPrevFlat⟩⟩ hfm,
+  refine ⟨evalTransferWF_withTerms_levels hwf ⟨hwf.storeWF, hw⟩ hfm,
     rfl, rfl, ?_⟩
   exact ⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
     List.prefix_refl _, arenaVals_prefix_of_extends hwf.termLevelsWF hw (ext.cells hwf.termLevelsWF hw)⟩

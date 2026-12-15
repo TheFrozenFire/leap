@@ -11,7 +11,7 @@ import Layered.Check.PackageContext
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Terms
 open Leap.EndStatement (arenaLen lookupDeclInMap)
 
 namespace Layered.Check.ModuleCodec

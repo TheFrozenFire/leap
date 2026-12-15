@@ -1238,11 +1238,6 @@ private theorem restore_partial_definitions_unmask_full
       unfold env.Environment.impl.name_map at hm
       cases Result.ok_injective hm
       exact (packed.nameMapFlat.flatOK fm (hnd1.2.1 ▸ hfm)).1
-    have hfmL1 : ∀ fm, mv1.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-      intro fm hfm
-      rw [hmv1Eq] at hfm; dsimp only at hfm
-      rw [localFlat] at hfm; cases hfm
     have hfmD1 : ∀ m, env.Environment.impl.decls e1 = .ok m → ∀ fm, m.flat = some fm →
         FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
       intro m hm fm hfm
@@ -1252,7 +1247,7 @@ private theorem restore_partial_definitions_unmask_full
     have hclo1 : FlatBaseOK GetKind.VecU64.kind.record mv1.closures := by
       rw [hmv1Eq]; exact closures
     have hrcSrc : parse.views.Input.refresh_context { sFl with env := e1, views := mv1 } true = .ok s2_0 :=
-      refresh_context_packed_src hfmN1 hfmL1 hfmD1 hclo1 hq2 (BodyRun.truncate hccRun')
+      Leap.Host.Transfer.parse.views.Input.refresh_context_src hfmN1 hfmD1 (fun _ _ => hclo1) hq2 (BodyRun.truncate hccRun')
     obtain ⟨hs2Shape, hgenGt, hgenEq, hcached2⟩ := EnterViewProof.refresh_context_true_gen_gt hrcSrc
     have hs2Eq : s2_0 = { sFl with
         env := e1
@@ -3255,10 +3250,6 @@ theorem commit_close_after_flush_core
     cases Result.ok_injective hm
     have hfl : e5.name_map.flat = sFl.env.name_map.flat := by rw [he5Eq]; dsimp only; rw [hnd2.2.1]
     exact (packed.nameMapFlat.flatOK fm (hfl ▸ hfm)).1
-  have hfmL4 : ∀ fm, s4.views.«local».flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-    intro fm hfm; rw [hs4Eq] at hfm; dsimp only at hfm; rw [hmvEq] at hfm; dsimp only at hfm
-    rw [hlocFlat] at hfm; cases hfm
   have hfmD4 : ∀ m, env.Environment.impl.decls s4.env = .ok m → ∀ fm, m.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
     intro m hm fm hfm
@@ -3269,7 +3260,7 @@ theorem commit_close_after_flush_core
   have hclo4 : FlatBaseOK GetKind.VecU64.kind.record s4.views.closures := by
     rw [hs4Eq]; dsimp only; rw [hmvEq]; dsimp only; rw [hs2ViewsBase.2.2.2.2.2.2.2.1]; exact closeViews.viewsBases.2
   have hrcSrc4 : parse.views.Input.refresh_context s4 false = .ok s3 :=
-    refresh_context_packed_src hfmN4 hfmL4 hfmD4 hclo4 hqClose (BodyRun.truncate hrcRun)
+    Leap.Host.Transfer.parse.views.Input.refresh_context_src hfmN4 hfmD4 (fun _ _ => hclo4) hqClose (BodyRun.truncate hrcRun)
   obtain ⟨hs3Shape, _, hgenLe3, hctx3⟩ := refresh_context_progress hrcSrc4
   have hcached3 : CachedContextOK s3 := by
     exact refresh_context_cached_of_wf (by rw [hs4Eq]; exact context2.1)
@@ -7847,7 +7838,7 @@ theorem commit_encodes
                     s1.views.artifacts rawMod.index (alloc.sync.Arc.new
                       ({ «name» := rawName, hash := sec.hash, toolchain := rawMod.toolchain,
                          provenance := rawProv, direct := imports.direct, rows := installedRows } : parse.artifact.Installed)) = .ok mArt :=
-                  mapInsert_panic_PairU32ArcInstalled (SimpleReplies.allLegal hqIns) (BodyRun.truncate hinsRun)
+                  Leap.Host.Accessors.mapInsert_U32_Arc_Installed_EqU32_CloneU32_PairU32ArcInstalled (SimpleReplies.allLegal hqIns) (BodyRun.truncate hinsRun)
                 -- Step 9: Outer `commit_artifact_checkpoint` on `mcp.publication`!
                 obtain ⟨⟨r4, sFinal⟩, uOut, uTail, rfl, houtRun, hrun⟩ := BodyRun.bind hrun
                 obtain ⟨rsOut, hqOut, _⟩ := SimpleReplies.split hqOuter

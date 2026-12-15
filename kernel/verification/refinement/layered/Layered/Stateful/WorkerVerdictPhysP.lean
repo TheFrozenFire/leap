@@ -177,12 +177,6 @@ private theorem WorkerVerdictPost.withTerms {rows : U32 → Option env.Decl} {en
     storeWF := ht'.store.terms.store
     termLevelsWF := ht'.levels.mem
     termLevelMapFlat := fun fm hfm => hwf.termLevelMapFlat fm (hmap.symm.trans hfm)
-    hintHeadsFlat := fun fm hfm => by
-      change t'.scope.hints.heads.base.flat = some fm at hfm
-      rw [ht'.store.hints.headsFlat] at hfm; cases hfm
-    hintPrevFlat := fun fm hfm => by
-      change t'.scope.hints.previous.base.flat = some fm at hfm
-      rw [ht'.store.hints.prevFlat] at hfm; cases hfm
     namesWF := hwf.namesWF
     declsFlat := hwf.declsFlat
     nameMapFlat := hwf.nameMapFlat
@@ -664,8 +658,6 @@ private theorem evalTransferWF_of_same_arenas {en en' : nbe.Engine}
   storeWF := ht ▸ hwf.storeWF
   termLevelsWF := ht ▸ hwf.termLevelsWF
   termLevelMapFlat := ht ▸ hwf.termLevelMapFlat
-  hintHeadsFlat := ht ▸ hwf.hintHeadsFlat
-  hintPrevFlat := ht ▸ hwf.hintPrevFlat
   namesWF := henv ▸ hwf.namesWF
   declsFlat := henv ▸ hwf.declsFlat
   nameMapFlat := henv ▸ hwf.nameMapFlat
@@ -1181,8 +1173,7 @@ private theorem workerTerms_node_post {own : Option InputId} {rows : U32 → Opt
     WorkerVerdictPost rows en { en with t := t' } ∧
       e.val < termLen t'.scope ∧
       AllReplies (LegalReply pureClosures own) rest := by
-  have hsrc := Leap.Host.Transfer.term.Terms.node_src hwf.storeWF hwf.termLevelsWF
-    hp.terms.store.hints.hintBasesUnpacked legal run
+  have hsrc := Leap.Host.Transfer.term.Terms.node_src hwf.storeWF hwf.termLevelsWF legal run
   obtain ⟨ht', hpre, hb, htn⟩ := terms_node_terms_frame hp.terms hsrc
   obtain ⟨_, cut⟩ := body_prefix _ _ run
   exact ⟨WorkerVerdictPost.withTerms hwf hp ht' hpre (terms_node_mapKeep hsrc)
@@ -1294,8 +1285,7 @@ resume_proof workerDiagnosticExprLoop_physP := by
         obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok instRun
         cases Result.ok_injective finish
         have hInstSrc := Leap.Host.Transfer.term.Terms.instantiate_levels_src
-          hp2.wf.storeWF hp2.phys.terms.store.hints.hintBasesUnpacked
-          hp2.wf.termLevelsWF hp2.wf.termLevelMapFlat legalAfterLevels instantiateRun
+          hp2.wf.storeWF hp2.wf.termLevelsWF hp2.wf.termLevelMapFlat legalAfterLevels instantiateRun
         have he2 : e.val < termLen en2.t.scope := Nat.lt_of_lt_of_le he (hp2.termLenLe hp)
         obtain ⟨ht2, hpre2, hb2⟩ := terms_instantiate_levels_terms_frame hp2.phys.terms he2 hlevels' hInstSrc
         have hp3 := WorkerVerdictPost.withTerms (rows := rows) hp2.wf hp2.phys ht2 hpre2
@@ -1308,7 +1298,7 @@ resume_proof workerDiagnosticExprLoop_physP := by
     obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok run
     cases Result.ok_injective finish
     have hSubSrc := Leap.Host.Transfer.term.Terms.subst_many_src
-      hp1.wf.storeWF hp1.phys.terms.store.hints.hintBasesUnpacked legalAfterInst substRun
+      hp1.wf.storeWF legalAfterInst substRun
     have hvals1 : ∀ v ∈ (alloc.vec.Vec.deref values).val, v.val < termLen mid.t.scope := by
       intro v hv
       apply Nat.lt_of_lt_of_le (hvals v ?_) (hp1.termLenLe hp)
@@ -1505,20 +1495,13 @@ private theorem workerDiagnosticTerm_physP {own : Option InputId} {rows : U32 �
       obtain ⟨⟨outE, t'⟩, q2, nodeRun, run⟩ := body_bind_ok run
       obtain ⟨done, rfl⟩ := body_lift_ok run
       cases Result.ok_injective done
-      have hsrc := Leap.Host.Transfer.term.Terms.node_src hp1.wf.storeWF hp1.wf.termLevelsWF
-        hp1.phys.terms.store.hints.hintBasesUnpacked legal1 nodeRun
+      have hsrc := Leap.Host.Transfer.term.Terms.node_src hp1.wf.storeWF hp1.wf.termLevelsWF legal1 nodeRun
       obtain ⟨ht', hpre, hb2, htn⟩ := terms_node_terms_frame hp1.phys.terms hsrc
       obtain ⟨_, cut2⟩ := body_prefix _ _ nodeRun
       have hwf2 : EvalTransferWF { en1 with t := t' } := {
         storeWF := ht'.store.terms.store
         termLevelsWF := ht'.levels.mem
         termLevelMapFlat := fun fm hfm => hp1.wf.termLevelMapFlat fm ((terms_node_mapKeep hsrc).symm.trans hfm)
-        hintHeadsFlat := fun fm hfm => by
-          change t'.scope.hints.heads.base.flat = some fm at hfm
-          rw [ht'.store.hints.headsFlat] at hfm; cases hfm
-        hintPrevFlat := fun fm hfm => by
-          change t'.scope.hints.previous.base.flat = some fm at hfm
-          rw [ht'.store.hints.prevFlat] at hfm; cases hfm
         namesWF := hp1.wf.namesWF
         declsFlat := hp1.wf.declsFlat
         nameMapFlat := hp1.wf.nameMapFlat

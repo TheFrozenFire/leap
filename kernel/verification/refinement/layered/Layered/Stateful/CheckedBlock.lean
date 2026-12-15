@@ -921,7 +921,7 @@ private theorem check_block_with_store_run_frame {s taken checked : parse.Input}
     have same : input5.views = taken.views := core5.frame.1
     exact ⟨fun len => same ▸ entry.views.localMap len, fun current => same ▸ entry.views.closures current⟩
   obtain ⟨⟨answer, out⟩, q₁₀, validate, hrun⟩ := body_bind_ok hrun
-  have validateSrc := Leap.Host.Transfer.inductive.validate_all_src store5 views5.localMap views5.closures hq₉ validate
+  have validateSrc := Leap.Host.Transfer.inductive.validate_all_src store5 views5.closures hq₉ validate
   obtain ⟨-, -, core6, packed6⟩ := validate_all_neutral_frame core5 track5 validateSrc
   obtain ⟨mapped, q₁₁, map, hrun⟩ := body_bind_ok hrun
   obtain ⟨h, -⟩ := body_lift_ok hrun

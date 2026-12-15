@@ -91,8 +91,6 @@ theorem EvalTransferWF.of_fixed_t_env {en en' : nbe.Engine} (hwf : EvalTransferW
   storeWF := ht ▸ hwf.storeWF
   termLevelsWF := ht ▸ hwf.termLevelsWF
   termLevelMapFlat := ht ▸ hwf.termLevelMapFlat
-  hintHeadsFlat := ht ▸ hwf.hintHeadsFlat
-  hintPrevFlat := ht ▸ hwf.hintPrevFlat
   namesWF := henv ▸ hwf.namesWF
   declsFlat := henv ▸ hwf.declsFlat
   nameMapFlat := henv ▸ hwf.nameMapFlat

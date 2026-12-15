@@ -602,7 +602,7 @@ resume_proof importExpressionLoop_frame := by
       obtain ⟨⟨id, terms⟩, outTail, nodeRun, done⟩ := bind_body_ok write
       have nodeEq := Leap.Host.Transfer.term.Terms.node_src
         frame.1.target.store.terms.store frame.1.target.levels.mem
-        frame.1.target.store.hints.hintBasesUnpacked rebuilt.2 nodeRun
+        rebuilt.2 nodeRun
       obtain ⟨pref, cut⟩ := body_prefix _ _ nodeRun
       obtain ⟨out, rfl⟩ := MBody.evalWith_lift_ok done
       obtain ⟨⟨_, memo⟩, _, out⟩ := bind_eq_ok out
@@ -635,7 +635,7 @@ finish_proof importExpressionLoop_frame := by
     obtain ⟨⟨id, terms⟩, termTail, constRun, done⟩ := bind_body_ok rebuild
     have constEq := Leap.Host.Transfer.term.Terms.constant_src
       readyFrame.1.target.store.terms.store readyFrame.1.target.levels.mem
-      readyFrame.1.target.store.hints.hintBasesUnpacked legalArgs constRun
+      legalArgs constRun
     obtain ⟨pref, cut⟩ := body_prefix _ _ constRun
     obtain ⟨out, rfl⟩ := MBody.evalWith_lift_ok done
     obtain ⟨⟨_, memo⟩, _, out⟩ := bind_eq_ok out
