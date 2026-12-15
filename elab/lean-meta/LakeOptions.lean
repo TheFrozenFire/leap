@@ -46,8 +46,8 @@ unsafe def update (installPath : String) (packages : List String) : IO Unit := d
   let toUpdate := packages.foldl (·.insert <| stringToLegalOrSimpleName ·) {}
   let some _ ← withWorkspaceLock config.wsDir (updateManifest config toUpdate).toBaseIO | IO.Process.exit 1
 
-/-- Serialize a Lake `LeanOptions` map, tagging each entry with whether the Lean frontend declares it. -/
-def leanOptionsJ (frontend : OptionDecls) (opts : Lake.LeanOptions) : Json :=
+/-- Serialize a `LeanOptions` map, tagging each entry with whether the Lean frontend declares it. -/
+def leanOptionsJ (frontend : OptionDecls) (opts : LeanOptions) : Json :=
   Json.arr <| opts.values.toArray.map fun (key, value) => Json.mkObj [
     ("name", key.toString), ("value", toJson value),
     ("frontend", frontend.contains (key.replacePrefix `weak .anonymous))]
