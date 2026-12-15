@@ -23,7 +23,7 @@ for tree in "$RUNNER_TEMP/base" "$GITHUB_WORKSPACE"; do
   (
     cd "$tree/elab"
     echo "Building $(git rev-parse HEAD)"
-    cargo build --locked --release --bin leap-elab
+    cargo build --locked --release --bins
     ./native.sh
     ln -s leap-elab target/release/leap
   )

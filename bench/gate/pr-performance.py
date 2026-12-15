@@ -18,6 +18,18 @@ ROUNDS = 4
 BOUNDS = {"wall": (10, 50), "memory": LIMITS["memory"]}
 
 
+def check_modules(rows, edit):
+    # The executable launcher is written even on a complete module cache hit.
+    for name in ("Root", "Main"):
+        module, = [r for r in rows if r["module"] == name]
+        if module["status"] != "built" or module.get("olean") or module.get("standIn"):
+            raise ValueError(f"{name} did not build from source or its cache: {module}")
+        if edit and name == "Root" and module.get("cached"):
+            raise ValueError("The edited Root module was served from cache")
+        if not edit and not module.get("cached"):
+            raise ValueError(f"The unchanged build rebuilt {name}")
+
+
 def measure(binary, stat, edit):
     start = time.monotonic_ns()
     peak = 0
@@ -34,10 +46,8 @@ def measure(binary, stat, edit):
     print(output, end="")
     if proc.returncode:
         raise SystemExit(proc.returncode)
-    if edit and "Built Root " not in output:
-        raise SystemExit("The edited Root module was not rebuilt")
-    if not edit and "Built " in output:
-        raise SystemExit("The unchanged build rebuilt modules")
+    rows = (json.loads(line) for line in Path(".lake/leap/build/status.jsonl").read_text().splitlines())
+    check_modules(list(rows), edit)
     if not peak:
         raise SystemExit("No memory samples for this build")
     return {"wall": wall, "memory": peak}

@@ -40,6 +40,9 @@ jobs:
         if: ${{ !cancelled() }}
         run: git show "$BASE:bench/gate/unsafe-budget.py" | python3 - check "$BASE" HEAD
         shell: bash
+      - name: Test performance reporting
+        if: ${{ !cancelled() }}
+        run: python3 bench/gate/test_pr_performance.py
 
   tests:
     name: Compilation and tests
@@ -77,8 +80,10 @@ jobs:
       - name: Install pinned Lean and Rust
         run: bash bench/gate/pr-toolchains.sh
       - name: Build both revisions against the same published toolchain
+        id: build
         run: bash bench/gate/pr-build.sh
       - name: Exercise dependency builds, native calls and invalidation
         run: bash bench/leap-build/smoke.sh
       - name: Compare edits and warm builds
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 bench/gate/pr-performance.py
