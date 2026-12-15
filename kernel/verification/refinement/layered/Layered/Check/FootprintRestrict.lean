@@ -3154,20 +3154,6 @@ private theorem lift_quotMkAt_snoc_keep {ζ : Sigs} {sig : Sig} {E : Env ζ}
   exact ⟨.there ηq, hext.resolve_mono _ _ h1, hext.coord_mono _ _ h2,
     hext.resolve_mono _ _ h3, hext.coord_mono _ _ h4⟩
 
-theorem exprDenotes_pi_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
-    {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {srcLevels : Nat → Option level_ast.Univ}
-    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
-    {φ : U32 → Option (Var n)} {e dom cod : U32} {t : Expr ζ ps.length n}
-    (hNode : nodes e.val = some (.Pi dom cod))
-    (h : ExprDenotes E .all B nodes srcLevels ps hnd Ξ φ e t) :
-    ∃ (d' : Expr ζ ps.length n) (b' : Expr ζ ps.length (n + 1)),
-      t = .forallE d' b' ∧
-      ExprDenotes E .all B nodes srcLevels ps hnd Ξ φ dom d' ∧
-      ExprDenotes E .all B nodes srcLevels ps hnd (Ξ.snocVar d') (Leap.EndStatement.liftFree φ) cod b' := by
-  cases h with
-  | pi h1 hd hb => rw [hNode] at h1; cases h1; exact ⟨_, _, rfl, hd, hb⟩
-  | _ => simp_all
-
 theorem exprDenotes_const_nil_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {srcLevels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
