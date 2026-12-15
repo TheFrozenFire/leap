@@ -2578,8 +2578,8 @@ private theorem onceLockInitPage_none_unlock (k : PageRecordKind)
     (hr11 : (onceLockInitPageTail k c page values2).next fr =
       .read (.mutexUnlock (.residents k)) g res)
     (hlock : ∀ g₀ t, ⟨.mutexLock (.residents k), c.residents, .Ok g₀, t⟩ ∈ q →
-      ResidentsParkedOK k c.image g₀.val) :
-    ResidentsParkedOK k c.image g.val := by
+      g₀.cell = c.residents.cell ∧ ResidentsParkedOK k c.image g₀.val) :
+    g.cell = c.residents.cell ∧ ResidentsParkedOK k c.image g.val := by
   obtain ⟨bytes, t₃, q4, _, _, hq4, rfl, h12, hr12⟩ :=
     StepsTo.of_bind_read_ne (by intro hc; cases hc) h11 hr11
   obtain ⟨r2, t₄, q5, _, _, hq5, rfl, h13, hr13⟩ :=
@@ -2592,7 +2592,7 @@ private theorem onceLockInitPage_none_unlock (k : PageRecordKind)
     cases Result.ok_injective hunwrap2
     have hmem₂ : ⟨.mutexLock (.residents k), c.residents, .Ok g₂, t₄⟩ ∈ q :=
       hsuf.subset (by rw [hq4, hq5]; exact List.mem_cons_of_mem _ List.mem_cons_self)
-    have hok₂ : ResidentsParkedOK k c.image g₂.val := hlock g₂ t₄ hmem₂
+    obtain ⟨hcell₂, hok₂⟩ := hlock g₂ t₄ hmem₂
     obtain ⟨a2, _, _, hderef2, rfl, h15, hr15⟩ := StepsTo.of_bind_lift_read h14 hr14
     have ha2_eq := deref_mut_eq_ok hderef2
     subst ha2_eq
@@ -2603,12 +2603,13 @@ private theorem onceLockInitPage_none_unlock (k : PageRecordKind)
     obtain ⟨vd, _, _, _, rfl, h18, hr18⟩ := StepsTo.of_bind_lift_read h17 hr17
     rcases StepsTo.of_bind_read_step h18 hr18 with ⟨rfl, -, -, harg_eq⟩ | ⟨_, _, _, _, _, -, rfl, _, hr19⟩
     · cases eq_of_heq harg_eq
-      exact hok₂
+      exact ⟨hcell₂, hok₂⟩
     · exact (body_lift_next_read_false hr19).elim
 
 /-- Every `.mutexUnlock (.residents k)` issued by `onceLockInitCode k .page (c, page)` preserves
-`ResidentsParkedOK k c.image`, provided every prior `.mutexLock (.residents k)` reply on `c.residents`
-in `q` carried a `ResidentsParkedOK k c.image` map. -/
+`ResidentsParkedOK k c.image` and unlocks `c.residents.cell`, provided every prior
+`.mutexLock (.residents k)` reply on `c.residents` in `q` carried `c.residents.cell` and a
+`ResidentsParkedOK k c.image` map. -/
 theorem onceLockInitPage_stepsTo_unlock (k : PageRecordKind)
     {c : storage.page_cache.Cache k.Elem} {page : Usize}
     {q mid : Cursor Generated.signature}
@@ -2619,8 +2620,8 @@ theorem onceLockInitPage_stepsTo_unlock (k : PageRecordKind)
     (hr : (onceLockInitCode k .page (c, page)).next fr =
       .read (.mutexUnlock (.residents k)) g res)
     (hlock : ∀ g₀ t, ⟨.mutexLock (.residents k), c.residents, .Ok g₀, t⟩ ∈ q →
-      ResidentsParkedOK k c.image g₀.val) :
-    ResidentsParkedOK k c.image g.val := by
+      g₀.cell = c.residents.cell ∧ ResidentsParkedOK k c.image g₀.val) :
+    g.cell = c.residents.cell ∧ ResidentsParkedOK k c.image g.val := by
   obtain ⟨fr', res', h0, hr0⟩ := stepsTo_read_of_eq (onceLockInitCode_page_eq k (c, page)) h hr
   unfold onceLockInitPageBody at h0 hr0
   obtain ⟨r, t₁, q1, _, _, hq1, rfl, h1, hr1⟩ :=
@@ -2631,15 +2632,14 @@ theorem onceLockInitPage_stepsTo_unlock (k : PageRecordKind)
   | Ok g₀' =>
     simp only [core.result.Result.unwrap] at hunwrap
     cases Result.ok_injective hunwrap
-    have hok₀ : ResidentsParkedOK k c.image g₀.val :=
-      hlock g₀ t₁ (hq1 ▸ List.mem_cons_self)
+    obtain ⟨hcell₀, hok₀⟩ := hlock g₀ t₁ (hq1 ▸ List.mem_cons_self)
     obtain ⟨a, _, _, hderef, rfl, h3, hr3⟩ := StepsTo.of_bind_lift_read h2 hr2
     have ha_eq := deref_mut_eq_ok hderef
     subst ha_eq
     obtain ⟨⟨opt1, parked1⟩, _, _, hrem, rfl, h4, hr4⟩ := StepsTo.of_bind_lift_read h3 hr3
     rcases StepsTo.of_bind_read_step h4 hr4 with ⟨rfl, -, -, harg_eq⟩ | ⟨u, t₂, q2, _, _, hq2, rfl, h5, hr5⟩
     · cases eq_of_heq harg_eq
-      exact (residentsParkedOK_remove hok₀ hrem).1
+      exact ⟨hcell₀, (residentsParkedOK_remove hok₀ hrem).1⟩
     · cases opt1 with
       | some val =>
         exact (body_lift_next_read_false hr5).elim
@@ -3491,8 +3491,8 @@ theorem pagesTrim_stepsTo_getMutBack (tags : PageTags) (k : PageRecordKind)
     · obtain ⟨_, hr_fin⟩ := body_bind_inr_read hr1
       exact (body_lift_next_read_false hr_fin).elim
 
-/-- Every `.mutexUnlock (.residents k)` issued by `Twin.fineOp (.pagesTrim k) (p, lim)` preserves
-`ResidentsParkedOK k p.cache.image`. -/
+/-- Every `.mutexUnlock (.residents k)` issued by `Twin.fineOp (.pagesTrim k) (p, lim)` unlocks
+`p.cache.residents.cell` and preserves `ResidentsParkedOK k p.cache.image`. -/
 theorem pagesTrim_stepsTo_unlock (tags : PageTags) (k : PageRecordKind)
     {p : storage.page_cache.Pages k.Elem} {lim : Usize}
     {q mid : Cursor Generated.signature} {fr : (Twin.fineOp (.pagesTrim k) (p, lim)).Frame}
@@ -3500,13 +3500,13 @@ theorem pagesTrim_stepsTo_unlock (tags : PageTags) (k : PageRecordKind)
     (hp : CacheTagged tags p.cache)
     (hexcl : ∀ reply t, ⟨.exclusive (.pageCache k), p.cache, reply, t⟩ ∈ q → ArcReplyOK p.cache reply)
     (hlock : ∀ g₀ t, ⟨.mutexLock (.residents k), p.cache.residents, .Ok g₀, t⟩ ∈ q →
-      ResidentsParkedOK k p.cache.image g₀.val)
+      g₀.cell = p.cache.residents.cell ∧ ResidentsParkedOK k p.cache.image g₀.val)
     (hc : TrimCursorOK tags k q)
     (h : StepsTo (Twin.fineOp (.pagesTrim k) (p, lim)).step
       (Twin.fineOp (.pagesTrim k) (p, lim)).entry q fr mid)
     (hr : (Twin.fineOp (.pagesTrim k) (p, lim)).next fr =
       .read (.mutexUnlock (.residents k)) g res) :
-    ResidentsParkedOK k p.cache.image g.val := by
+    g.cell = p.cache.residents.cell ∧ ResidentsParkedOK k p.cache.image g.val := by
   rcases p with ⟨pc⟩
   obtain ⟨fr', res', h0, hr0⟩ := stepsTo_read_of_eq (twin_fineOp_pagesTrim_eq k ⟨pc⟩ lim) h hr
   unfold pagesTrimBody at h0 hr0
@@ -3529,7 +3529,7 @@ theorem pagesTrim_stepsTo_unlock (tags : PageTags) (k : PageRecordKind)
       | Ok g₀' =>
         simp only [core.result.Result.unwrap] at hunw
         cases Result.ok_injective hunw
-        have hok₀ := hlock g₀ t₂ (by rw [hq1, hq2]; exact List.mem_cons_of_mem _ List.mem_cons_self)
+        obtain ⟨hcell₀, hok₀⟩ := hlock g₀ t₂ (by rw [hq1, hq2]; exact List.mem_cons_of_mem _ List.mem_cons_self)
         obtain ⟨a_d, _, _, hderef, rfl, hfl3, hrf3⟩ := StepsTo.of_bind_lift_read hfl2 hrf2
         have had_eq := deref_mut_eq_ok hderef
         subst had_eq
@@ -3563,7 +3563,7 @@ theorem pagesTrim_stepsTo_unlock (tags : PageTags) (k : PageRecordKind)
           rcases StepsTo.of_bind_read_step hU hrU with
             ⟨rfl, -, -, harg_eq⟩ | ⟨_, _, _, _, _, -, rfl, _, hr_fin⟩
           · cases eq_of_heq harg_eq
-            exact h1_out.2
+            exact ⟨hcell₀, h1_out.2⟩
           · exact (body_lift_next_read_false hr_fin).elim
     · obtain ⟨_, hr_fin⟩ := body_bind_inr_read hr1
       exact (body_lift_next_read_false hr_fin).elim
