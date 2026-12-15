@@ -2849,17 +2849,10 @@ impl Workspace {
         leap: &Path,
         dir: &Path,
         prefix: &Path,
-        package: &str,
-        library: &str,
     ) -> PathBuf {
-        let spec = format!("{package} {library}");
-        state.join("natives-check").join(plan_cache::key(
-            resolver,
-            leap,
-            dir,
-            prefix,
-            std::slice::from_ref(&spec),
-        ))
+        state
+            .join("natives-check")
+            .join(plan_cache::context_key(resolver, leap, dir, prefix))
     }
 
     fn store_native_check_rows(
@@ -2875,20 +2868,21 @@ impl Workspace {
         if !plan_cache::can_cache(obs) {
             return;
         }
-        let encoded: Vec<(PathBuf, Vec<u8>)> = rows
+        let encoded: Vec<(String, Vec<u8>)> = rows
             .iter()
             .filter(|r| r.up_to_date)
             .filter_map(|r| {
-                let entry = Self::native_check_entry_in(state, resolver, leap, dir, prefix, &r.package, &r.library);
+                let spec = format!("{} {}", r.package, r.library);
                 let bytes = serde_json::to_vec(r).ok()?;
-                Some((entry, bytes))
+                Some((spec, bytes))
             })
             .collect();
         if encoded.is_empty() {
             return;
         }
-        let pairs: Vec<(&Path, &[u8])> = encoded.iter().map(|(p, b)| (p.as_path(), b.as_slice())).collect();
-        let _ = plan_cache::store_values(&pairs, obs, given);
+        let entry = Self::native_check_entry_in(state, resolver, leap, dir, prefix);
+        let pairs: Vec<(&str, &[u8])> = encoded.iter().map(|(k, b)| (k.as_str(), b.as_slice())).collect();
+        let _ = plan_cache::store_keyed_values(&entry, &pairs, obs, given);
     }
 
     /// Resolve `targets` in pure Rust from the cached target-independent [`WorkspaceCatalog`] when valid,
@@ -3815,19 +3809,23 @@ impl Workspace {
         given.push(on);
         given.push(("LAKE_NO_CACHE", "1".into()));
         given.push(("PATH", search.clone()));
+        let entry = Self::native_check_entry_in(&self.state, &res, &leap, &self.dir, &self.prefix);
+        let spec_keys: Vec<String> = specs.iter().map(|(pkg, lib)| format!("{pkg} {lib}")).collect();
+        let key_refs: Vec<&str> = spec_keys.iter().map(String::as_str).collect();
+        let cached: std::collections::HashMap<String, Vec<u8>> =
+            plan_cache::lookup_keyed_values(&entry, &key_refs, &given).into_iter().collect();
         let mut found: Vec<CheckedNative> = Vec::new();
         let mut missing: Vec<String> = Vec::new();
-        for &(pkg, lib) in &specs {
-            let entry = Self::native_check_entry_in(&self.state, &res, &leap, &self.dir, &self.prefix, pkg, lib);
-            if let Some(bytes) = plan_cache::lookup_value(&entry, &given)
-                && let Ok(row) = serde_json::from_slice::<CheckedNative>(&bytes)
+        for (&(pkg, lib), key) in specs.iter().zip(&spec_keys) {
+            if let Some(bytes) = cached.get(key)
+                && let Ok(row) = serde_json::from_slice::<CheckedNative>(bytes)
                 && row.up_to_date
                 && row.package == pkg
                 && row.library == lib
             {
                 found.push(row);
             } else {
-                missing.push(format!("{pkg} {lib}"));
+                missing.push(key.clone());
             }
         }
         if missing.is_empty() || cached_only {
