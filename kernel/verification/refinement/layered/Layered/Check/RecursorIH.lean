@@ -262,7 +262,7 @@ theorem indHead_foldl_defeq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat
   have hbody : (indHeadSpec E η s ls).body.subst
       (fun i : Fin (ι.nparams + ι.nindices s) => args[i.val]'(by omega)) =
       .ind η s ls (fun p => args[p.val]'(by omega)) (fun i => args[ι.nparams + i.val]'(by omega)) := by
-    simp [indHeadSpec, Expr.subst]
+    rfl
   exact hbody ▸ hsat
 
 #print axioms indHead_foldl_defeq
@@ -654,7 +654,7 @@ theorem typeEq_wk_snoc' {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metalean.Ct
   induction h using Relation.TransGen.trans_induction_on with
   | single d =>
     obtain ⟨u, d⟩ := d
-    exact .ofDefEq (by simpa [Expr.wk, Expr.wkFrom, Expr.rename] using d.wk D)
+    exact .ofDefEq (d.wk D)
   | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
 
 /-- Entrywise convertible contexts have convertible variable types. -/
@@ -694,6 +694,16 @@ theorem foldl_app_rename {ζ : Sigs} {ℓ m n : Nat} (ρ : Ren m n) :
     rw [foldl_app_rename ρ rest (.app h a)]
     rfl
 
+private theorem rename_bound_args_wk {ζ : Sigs} {ℓ n k : Nat} :
+    (List.ofFn fun i : Fin k => (Expr.var (Fin.natAdd n i) : Expr ζ ℓ (n + k))).map
+      (fun e => e.rename (Ren.wkFrom (n + k))) =
+    List.ofFn fun i : Fin k => (Expr.var (Fin.natAdd n i.castSucc) : Expr ζ ℓ (n + k + 1)) := by
+  rw [List.map_ofFn]
+  apply congrArg List.ofFn
+  funext i
+  change Expr.var (Ren.wkFrom (n + k) (Fin.natAdd n i)) = Expr.var (Fin.natAdd n i.castSucc)
+  exact congrArg Expr.var ((Ren.wkFrom_of_lt _ (Fin.isLt _)).trans (Fin.ext rfl))
+
 /-- `applyBound` as a left fold of the bound variables over the weakened head. -/
 theorem applyBound_eq_foldl {ζ : Sigs} {ℓ n : Nat} (e : Expr ζ ℓ n) :
     ∀ k : Nat, e.applyBound k =
@@ -702,15 +712,8 @@ theorem applyBound_eq_foldl {ζ : Sigs} {ℓ n : Nat} (e : Expr ζ ℓ n) :
   | k + 1 => by
     rw [Expr.applyBound, applyBound_eq_foldl e k, List.ofFn_succ_last, List.foldl_append]
     simp only [List.foldl_cons, List.foldl_nil]
-    congr 1
-    · rw [Expr.wk, Expr.wkFrom, foldl_app_rename, List.map_ofFn]
-      congr 1
-      apply List.ofFn_inj.mpr
-      funext i
-      simp only [Function.comp_apply, Expr.rename]
-      congr 1
-      apply Fin.ext
-      simp [Ren.wkFrom]
+    rw [Expr.wk, Expr.wkFrom, foldl_app_rename, rename_bound_args_wk]
+    rfl
 
 
 #print axioms applyBound_eq_foldl

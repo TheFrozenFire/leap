@@ -146,31 +146,6 @@ theorem PiPeel.literal {W : World} {T : LocalTable} {Δ : Ctx} {nodes : Nat → 
 
 #print axioms PiPeel.literal
 
-private theorem exprDenotes_pi_inv' {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
-    {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {srcLevels : Nat → Option level_ast.Univ}
-    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
-    {φ : U32 → Option (Var n)} {e dom cod : U32} {t : Expr ζ ps.length n}
-    (hNode : nodes e.val = some (.Pi dom cod))
-    (h : ExprDenotes E .all B nodes srcLevels ps hnd Ξ φ e t) :
-    ∃ (d' : Expr ζ ps.length n) (b' : Expr ζ ps.length (n + 1)),
-      t = .forallE d' b' ∧
-      ExprDenotes E .all B nodes srcLevels ps hnd Ξ φ dom d' ∧
-      ExprDenotes E .all B nodes srcLevels ps hnd (Ξ.snocVar d') (liftFree φ) cod b' := by
-  cases h with
-  | pi h1 hd hb => rw [hNode] at h1; cases h1; exact ⟨_, _, rfl, hd, hb⟩
-  | _ => simp_all
-
-private theorem exprProjTeleOK_pi_inv' {ζ : Sigs} {E : Env ζ}
-    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
-    {nodes : Nat → Option expr_ast.Node} {ℓ n : Nat} {e d b : U32}
-    {d' : Expr ζ ℓ n} {b' : Expr ζ ℓ (n + 1)}
-    (hnd : nodes e.val = some (.Pi d b))
-    (hpt : ExprProjTeleOK E B nodes e (.forallE d' b')) :
-    ExprProjTeleOK E B nodes d d' ∧ ExprProjTeleOK E B nodes b b' := by
-  cases hpt with
-  | pi hnd' hd hb => rw [hnd] at hnd'; cases hnd'; exact ⟨hd, hb⟩
-  | const hnd' | natLit hnd' | strLit hnd' => rw [hnd] at hnd'; cases hnd'
-
 theorem liftFreeN_none' {n : Nat} (d : Nat) :
     liftFreeN (n := n) d (fun _ => none) = fun _ => none := by
   funext fv
@@ -233,8 +208,8 @@ theorem piPeel_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀ : Ctx
     subst hraEq hrbEq
     cases hcR with
     | @pi _ ca cb _ _ hcc hca hcb =>
-    obtain ⟨d', b', rfl, hdd, hdb'⟩ := exprDenotes_pi_inv' hcc hd
-    obtain ⟨hpd, hpb⟩ := exprProjTeleOK_pi_inv' hcc hpt
+    obtain ⟨d', b', rfl, hdd, hdb'⟩ := exprDenotes_pi_inv hcc hd
+    obtain ⟨hpd, hpb⟩ := exprProjTeleOK_pi_inv hcc hpt
     obtain ⟨u0, ht0⟩ := ht
     obtain ⟨⟨u, hdT⟩, hbT⟩ := DefeqR.forallE_inv ht0
     -- the domain, read with the locals opened so far
@@ -373,8 +348,8 @@ theorem exprDenotes_peel {L : LogicalWorld} {n : Nat} (Γ : Metalean.Ctx L.ζ L.
     cases hab
     cases hc' with
     | @pi _ ca cb _ _ hcc hca hcb =>
-    obtain ⟨d', b', rfl, -, hdb⟩ := exprDenotes_pi_inv' hcc hd'
-    obtain ⟨-, hpb⟩ := exprProjTeleOK_pi_inv' hcc hpt'
+    obtain ⟨d', b', rfl, -, hdb⟩ := exprDenotes_pi_inv hcc hd'
+    obtain ⟨-, hpb⟩ := exprProjTeleOK_pi_inv hcc hpt'
     rw [liftFree_none] at hdb
     exact ⟨Δ.snoc d', cb, b, b', rawPiPeel_succ hR', hcb, hdb, hpb, heq⟩
 
@@ -472,7 +447,7 @@ theorem indHead_apps_typeEq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat
     have h1 : ∀ p : Fin ι.nparams, Fin.append ps is ⟨p.val, by omega⟩ = ps p := fun p => Fin.append_left ps is p
     have h2 : ∀ i : Fin (ι.nindices s), Fin.append ps is ⟨ι.nparams + i.val, by omega⟩ = is i :=
       fun i => Fin.append_right ps is i
-    simp [indHeadSpec, Expr.subst, h1, h2]
+    simp only [indHeadSpec, Expr.subst_ind, Expr.subst_var, h1, h2]
   obtain ⟨_, _, -, -, hsort⟩ := DefeqR.ind_inv h
   have hind := hsort.conv h
   have key : ∀ X : Expr ζ ℓ n, X = (indHeadSpec E η s ls).body.subst (Fin.append ps is) →
@@ -899,8 +874,8 @@ theorem fieldPeel_read {L : LogicalWorld} {gs : Option inductive.Gadgets}
     intro clos Γ c t hclos hpw hfr hloc hΓ ht hcR hmb hd hpt
     cases hcR with
     | @pi _ ca cb _ _ hcc hca hcb =>
-    obtain ⟨d', b', rfl, hdd, hdb'⟩ := exprDenotes_pi_inv' hcc hd
-    obtain ⟨hpd, hpb⟩ := exprProjTeleOK_pi_inv' hcc hpt
+    obtain ⟨d', b', rfl, hdd, hdb'⟩ := exprDenotes_pi_inv hcc hd
+    obtain ⟨hpd, hpb⟩ := exprProjTeleOK_pi_inv hcc hpt
     obtain ⟨u0, ht0⟩ := ht
     obtain ⟨⟨u, hdT⟩, hbT⟩ := DefeqR.forallE_inv ht0
     have hnd : (pre.map (·.1)).Nodup :=

@@ -150,7 +150,15 @@ partial def walk (inst : Name) (getOwnEqn : MetaM (Option Name)) (hyps : FVarIdS
   if [``BodyImplementation.lift, ``MBodyImpl.lift, ``MBodyImpl.call].contains c then
     let _ ← argNamed e (if c == ``MBodyImpl.call then `arg else `original)
     return
-  if c == ``BodyImplementation.bind || c == ``MBodyImpl.bind then
+  if c == ``BodyImplementation.bind || c == ``MBodyImpl.bind || c == ``BodyImplementation.bindBody || c == ``MBodyImpl.bindBody then
+    if c == ``BodyImplementation.bindBody || c == ``MBodyImpl.bindBody then
+      let left ← argNamed e `left
+      let right ← argNamed e `right
+      let hl ← argNamed e `hl
+      let hr ← argNamed e `hr
+      unless hl.isAppOfArity ``Eq.refl 2 && hl.appArg! == left && hr.isLambda && right.isLambda &&
+          hr.bindingBody!.isAppOfArity ``Eq.refl 2 && hr.bindingBody!.appArg! == right.bindingBody! do
+        throwError "expected pointwise reflexivity on both bodies"
     walk inst getOwnEqn hyps (← argNamed e `f)
     walk inst getOwnEqn hyps (← argNamed e `g)
   else if c == ``BodyImplementation.of_eq then
@@ -189,7 +197,12 @@ partial def walkProof (inst : Name) (getOwnEqn : MetaM (Option Name)) (hyps : FV
     unless minors.size == ind.ctors.length do throwError "{c} is not fully applied in {p}"
     for m in minors do
       let (inner, m) ← enter hyps m false
-      unless m.isAppOf ``BodyImplementation.recovers || m.isAppOf ``MBodyImpl.recovers do
+      if m.isAppOfArity ``BodyImplementation.recoversBody 7 || m.isAppOfArity ``MBodyImpl.recoversBody 11 then
+        let b ← argNamed m `b
+        let h ← argNamed m `h
+        unless h.isAppOfArity ``Eq.refl 2 && h.appArg! == b do
+          throwError "expected reflexivity on the case body"
+      else unless m.isAppOf ``BodyImplementation.recovers || m.isAppOf ``MBodyImpl.recovers do
         throwError "a case of {c} is not a combinator tree's recovery: {m}"
       walk inst getOwnEqn inner (← argNamed m `self)
     return
@@ -409,7 +422,13 @@ def checkRecovery (inst n : Name)
     checkFamily inst v
     return
   let targetHead? ← recoveryTargetHead t.type
-  if v.isAppOf ``BodyImplementation.recovers || v.isAppOf ``MBodyImpl.recovers then
+  if v.isAppOf ``BodyImplementation.recovers || v.isAppOf ``MBodyImpl.recovers ||
+      v.isAppOfArity ``BodyImplementation.recoversBody 7 || v.isAppOfArity ``MBodyImpl.recoversBody 11 then
+    if v.isAppOfArity ``BodyImplementation.recoversBody 7 || v.isAppOfArity ``MBodyImpl.recoversBody 11 then
+      let b ← argNamed v `b
+      let h ← argNamed v `h
+      unless h.isAppOfArity ``Eq.refl 2 && h.appArg! == b && b.getAppFn.isConstOf n.getPrefix do
+        throwError "{n} needs a reflexive comparison with its own body"
     let cache ← IO.mkRef (none : Option (Option Name))
     let getOwnEqn : MetaM (Option Name) := do
       if let some res := ← cache.get then return res

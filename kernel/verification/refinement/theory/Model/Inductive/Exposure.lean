@@ -1772,7 +1772,7 @@ private theorem classifyDefAuxHead_base {ζ : Sigs} {ℓ : Nat} :
     rw [show η₀.map (defAuxSigPre ζ ℓ (k + 1)) = (η₀.map (defAuxSigPre ζ ℓ k)).there from rfl]
     simp only [classifyDefAuxHead_base k η₀]
 
-private theorem classifyDefAuxHead_aux {ζ : Sigs} {ℓ : Nat} :
+theorem classifyDefAuxHead_aux {ζ : Sigs} {ℓ : Nat} :
     ∀ (k : Nat) (a : Fin k),
       classifyDefAuxHead (ζ := ζ) (ℓ := ℓ) k (defAuxHeadAux ζ ℓ k a) = .inr ⟨a, rfl⟩
   | k + 1, a => by

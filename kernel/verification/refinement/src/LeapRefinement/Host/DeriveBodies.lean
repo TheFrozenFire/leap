@@ -566,6 +566,8 @@ partial def bodyOf (e : Expr) : MetaM Expr := do
   -- signature alone.
   if c == ``BodyImplementation.lift then return mkAppN (mkConst ``Body.lift) #[args[0]!, args[2]!, args[3]!]
   if c == ``BodyImplementation.read then return mkAppN (mkConst ``Body.read) #[args[0]!, args[2]!, args[3]!]
+  if c == ``BodyImplementation.bindBody then
+    return mkAppN (mkConst ``Body.bind) #[args[0]!, args[2]!, args[3]!, args[8]!, args[9]!]
   if c == ``BodyImplementation.bind then
     return mkAppN (mkConst ``Body.bind) #[args[0]!, args[2]!, args[3]!, ← bodyOf args[6]!, ← mapFun args[7]! bodyOf]
   if c == ``BodyImplementation.of_eq then return ← bodyOf args[6]!
@@ -599,6 +601,8 @@ partial def bodyOfM (e : Expr) : MetaM Expr := do
   if c == ``MBodyImpl.lift then return mkAppN (mkConst ``MBody.lift) (group () ++ #[args[6]!, args[7]!])
   if c == ``MBodyImpl.read then return mkAppN (mkConst ``MBody.read) (group () ++ #[args[6]!, args[7]!])
   if c == ``MBodyImpl.call then return mkAppN (mkConst ``MBody.call) (group () ++ #[args[6]!, args[7]!])
+  if c == ``MBodyImpl.bindBody then
+    return mkAppN (mkConst ``MBody.bind) (group () ++ #[args[6]!, args[7]!, args[12]!, args[13]!])
   if c == ``MBodyImpl.bind then
     return mkAppN (mkConst ``MBody.bind)
       (group () ++ #[args[6]!, args[7]!, ← bodyOfM args[10]!, ← mapFun args[11]! bodyOfM])
@@ -768,8 +772,16 @@ def mkImplDite (impl : Name) (ty : Expr) (c inst t e : Expr) : Expr :=
   let a := ty.getAppArgs
   mkAppN (mkConst (impl ++ `dite)) (implPrefix impl ty ++ #[a[a.size - 2]!, a[a.size - 1]!, c, inst, t, e])
 
-def mkImplBind (impl : Name) (ty : Expr) (α β first next f g : Expr) : Expr :=
-  mkAppN (mkConst (impl ++ `bind)) (implPrefix impl ty ++ #[α, β, first, next, f, g])
+/-- Certify each ordinary recovery bind once its children have been derived. -/
+def mkImplBind (recovers : Bool) (impl : Name) (ty : Expr) (α β first next f g : Expr) : MetaM Expr := do
+  let args := implPrefix impl ty ++ #[α, β, first, next, f, g]
+  unless recovers do
+    return mkAppN (mkConst (impl ++ `bind)) args
+  let project := if impl == ``Leap.Host.Occurrence.MBodyImpl then bodyOfM else bodyOf
+  let left ← project f
+  let right ← mapFun (← instantiateMVars g) project
+  let bind := mkAppN (mkConst (impl ++ `bindBody)) args
+  return mkApp4 bind left right (← mkEqRefl left) (← mapFun right mkEqRefl)
 
 def handleEqRec (impl : Name) (ty body : Expr) (args : Array Expr) (goal : MVarId)
     (deriveFn : MVarId → TacticM Unit) : TacticM Bool := do
@@ -839,7 +851,7 @@ def handleIte (cx : Context) (impl : Name) (ty body head : Expr) (args : Array E
 
 /-- A match on `d`: the `casesOn` of `d`'s type, whose body is the `casesOn` of the cases' bodies and whose recovery
 is the `casesOn` of theirs. -/
-def deriveCases (deriveFn : Option Local → MVarId → TacticM Unit) (loc : Option Local) (goal : MVarId) (ty body d : Expr) : TacticM Unit := do
+def deriveCases (recovers : Bool) (deriveFn : Option Local → MVarId → TacticM Unit) (loc : Option Local) (goal : MVarId) (ty body d : Expr) : TacticM Unit := do
   let dType ← whnf (← inferType d)
   let .const ind us := dType.getAppFn | throwError "match on {d} : {dType}"
   let .inductInfo info ← getConstInfo ind | throwError "match on {d} : {dType}"
@@ -878,7 +890,14 @@ def deriveCases (deriveFn : Option Local → MVarId → TacticM Unit) (loc : Opt
   let bodyLevel ← getLevel bodyType
   let elim := elimWithLevel bodyLevel
   let rec fieldAux (proj : Expr) (alt orig : Expr) : Nat → MetaM Expr
-    | 0 => return mkAppN proj (prefixArgs ++ #[orig, alt])
+    | 0 => do
+      let args := prefixArgs ++ #[orig, alt]
+      if recovers then
+        let b ← if impl.isConstOf ``Leap.Host.Occurrence.MBodyImpl then bodyOfM alt else bodyOf alt
+        if proj == bodyField then return b
+        let bridge := mkAppN (mkConst (impl.constName! ++ `recoversBody)) args
+        return mkApp2 bridge b (← mkEqRefl b)
+      return mkAppN proj args
     | n + 1 =>
       match alt, orig with
       | .lam nm d ba bi, .lam _ _ bo _ =>
@@ -1162,9 +1181,9 @@ partial def deriveStep (cx : Context) (loc : Option Local) (goal : MVarId) : Tac
       let binderName := if next.isLambda then next.bindingName! else `a
       let sub2Ty := mkForall binderName .default α (implType impl ty β (mkApp next (.bvar 0)))
       let sub2 ← mkFreshExprSyntheticOpaqueMVar sub2Ty
-      goal.assign (mkImplBind impl ty α β first next sub1 sub2)
       derive cx loc sub1.mvarId!
       derive cx loc sub2.mvarId!
+      goal.assign (← mkImplBind cx.recovers impl ty α β first next sub1 sub2)
       return
     if head.isConstOf ``Bind.bind || head.isConstOf ``Aeneas.Std.bind then
       let subs ← goal.apply (← mkConstWithFreshMVarLevels (impl ++ `bind))
@@ -1223,7 +1242,7 @@ partial def deriveStep (cx : Context) (loc : Option Local) (goal : MVarId) : Tac
           let m ← mkFreshExprSyntheticOpaqueMVar (mkApp ty.appFn! next)
           goal.assign (← mkExpectedTypeHint m (← goal.getType))
           return ← derive cx loc m.mvarId!
-        return ← deriveCases (derive cx) loc goal ty body d
+        return ← deriveCases cx.recovers (derive cx) loc goal ty body d
     unless head.isConstOf ``ite || head.isConstOf ``dite do
       let detail ← match head with
         | .const c _ => pure m!" {c}, definition {(← getConstInfo c).isDefinition}, matcher {← isMatcher c}, {args.size} arguments{if c == ``Eq.rec then m!", motive {args[2]!}" else m!""}"
@@ -1274,7 +1293,11 @@ partial def ensureCore (cx : Context) (f : Name) (us : List Level) (static : Arr
     let implementation ← instantiateMVars mvar
     if cx.recovers then
       let value ← forallTelescope (← inferType key) fun xs _ => do
-        mkLambdaFVars xs (← mkAppM ``Leap.Host.Occurrence.BodyImplementation.recovers #[mkAppN implementation xs])
+        let impl := mkAppN implementation xs
+        let core := mkAppN (mkConst nm) xs
+        let recovery ← mkAppM ``Leap.Host.Occurrence.BodyImplementation.recovers #[impl]
+        let bridge := mkAppN (mkConst ``Leap.Host.Occurrence.BodyImplementation.recoversBody) recovery.getAppArgs
+        mkLambdaFVars xs (mkApp2 bridge core (← mkEqRefl core))
       declareTheorem (nm ++ `recovers) (← recoversType cx.sig cx.call key (mkConst nm)) value
     else
       let value ← forallTelescope (← inferType key) fun xs _ => do
@@ -1395,8 +1418,11 @@ def mutualMember (cx : Context) (f0 : Name) (j : Nat) : TacticM Unit := do
       let (type, value) ← withLocalDeclD `p A fun p => do
         let recovers ← mkAppM ``Leap.Host.Occurrence.MBodyImpl.recovers #[mkApp member p]
         let ty ← inferType recovers
-        let stated := mkAppN ty.getAppFn (ty.getAppArgs.set! (ty.getAppNumArgs - 1) (mkApp (mkConst localName) p))
-        pure (← mkForallFVars #[p] stated, ← mkLambdaFVars #[p] recovers)
+        let core := mkApp (mkConst localName) p
+        let stated := mkAppN ty.getAppFn (ty.getAppArgs.set! (ty.getAppNumArgs - 1) core)
+        let recover := mkAppN (mkConst ``Leap.Host.Occurrence.MBodyImpl.recoversBody) recovers.getAppArgs
+        let bridge := mkApp2 recover core (← mkEqRefl core)
+        pure (← mkForallFVars #[p] stated, ← mkLambdaFVars #[p] bridge)
       declareTheorem (localName ++ `recovers) type value
     else
       let type ← withLocalDeclD `p A fun p => do

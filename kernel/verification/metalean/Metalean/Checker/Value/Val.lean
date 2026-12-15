@@ -1334,7 +1334,7 @@ private theorem coherent_by_size {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) :
       (∀ vh : VHead, sizeOf vh = k → VHeadCoherentStmt E vh) := by
   intro k
   induction k using Nat.strong_induction_on with
-  | h k ih =>
+  | ind k ih =>
     refine ⟨?_, ?_, ?_⟩
     · intro v hv
       exact val_coherent_step hE v

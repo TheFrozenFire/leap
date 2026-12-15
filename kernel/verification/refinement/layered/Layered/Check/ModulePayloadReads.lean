@@ -43,7 +43,7 @@ private theorem block_payload_loop {block : parse.artifact.decls.BlockReader} {i
   intro index reader declarations within
   generalize measured : size.val - index.val = remaining
   induction remaining using Nat.strong_induction_on generalizing index reader declarations with
-  | h remaining ih =>
+  | ind remaining ih =>
     intro call
     by_cases more : index.val < size.val
     · have hstep := call
@@ -125,7 +125,7 @@ private theorem read_payload_blocks_loop
   intro index block input reader
   generalize measured : directory.groups.val.length - block.val = remaining
   induction remaining using Nat.strong_induction_on generalizing index block input reader with
-  | h remaining ih =>
+  | ind remaining ih =>
     intro call
     rw [parse.artifact.decls.read_blocks_loop] at call
     split at call

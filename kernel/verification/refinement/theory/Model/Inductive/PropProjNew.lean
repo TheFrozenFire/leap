@@ -1206,7 +1206,7 @@ private theorem mem_supportOfT_lt (fs : List OpenBinderT) :
     ∀ (g j : Nat), j ∈ supportOfT fs g → j < g := by
   intro g
   induction g using Nat.strong_induction_on with
-  | h g ih =>
+  | ind g ih =>
     intro j hj
     rw [mem_supportOfT_iff] at hj
     rcases hj with hdir | ⟨j', hj', hsub⟩
@@ -1260,7 +1260,7 @@ private theorem supportOfT_trans (fs : List OpenBinderT) :
     ∀ (g j' j : Nat), j' ∈ supportOfT fs g → j ∈ supportOfT fs j' → j ∈ supportOfT fs g := by
   intro g
   induction g using Nat.strong_induction_on with
-  | h g ih =>
+  | ind g ih =>
     intro j' j hj' hj
     rw [mem_supportOfT_iff] at hj' ⊢
     rcases hj' with hdir | ⟨k, hk, hkj'⟩
@@ -1276,7 +1276,7 @@ private theorem mem_supportOfT_iff_rawSupport {t : Term} {ps fs : List OpenBinde
   constructor
   · intro hj
     induction g using Nat.strong_induction_on generalizing j with
-    | h g ih =>
+    | ind g ih =>
       rw [mem_supportOfT_iff] at hj
       rcases hj with hdir | ⟨j', hj', hsub⟩
       · obtain ⟨hlt, d, hdm, hav⟩ := (directSupportT_iff_raw hbind hnd hcl g hg j).mp hdir
@@ -2986,7 +2986,7 @@ theorem support_restore_ctxEquiv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (
     exact hstrong g.val g.isLt
   intro gn
   induction gn using Nat.strong_induction_on with
-  | h gn ih =>
+  | ind gn ih =>
     intro hg
     let g : Fin ev.nf := ⟨gn, hg⟩
     let L := supportFinsT (syn.pubFields s c) g.val

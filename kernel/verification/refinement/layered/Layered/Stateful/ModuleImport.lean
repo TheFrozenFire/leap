@@ -6251,7 +6251,7 @@ private theorem splitBlockDecoding {br : parse.artifact.decls.BlockReader} {s s'
   intro index reader declarations inBounds
   generalize measured : size.val - index.val = remaining
   induction remaining using Nat.strong_induction_on generalizing index reader declarations with
-  | h remaining ih =>
+  | ind remaining ih =>
     intro call
     by_cases more : index.val < size.val
     · have step := call
