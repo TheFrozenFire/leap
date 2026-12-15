@@ -315,6 +315,9 @@ pub struct MetaHost<C: Core> {
     forwarding_parser_entries: bool,
     /// Lake's module settings and raw import options, keyed by the resolved configuration.
     file_setup: Option<(String, Obj<lean_rt::views::LeapLakeSetup>)>,
+    /// Lean's built-in frontend `OptionDecls` captured after startup initializers (before any user module
+    /// initializers run), matching stock `Lean/Shell.lean:271` phase-1 lookup and `LakeOptions.lean:53`.
+    frontend_option_decls: Option<Obj<lean_rt::views::TreeImpl<lean_rt::views::Name, Any>>>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
     options_memo: FxHashMap<(Vec<(String, String)>, Vec<(String, String)>), Obj<lean_rt::views::Options>>,
     /// The environment's native library, when Lean code runs from native code (`native_mode`).
@@ -2028,6 +2031,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         lean_commands: 0,
         forwarding_parser_entries: false,
         file_setup: None,
+        frontend_option_decls: None,
         options_memo: FxHashMap::default(),
         native_lib: None,
         native_stale: Vec::new(),
@@ -2186,7 +2190,7 @@ impl<C: Core> Meta<C> {
             for i in 0..im.modules().len() {
                 let mod_name = im.module_name(i);
                 let module = lean_rt::name::to_string(mod_name);
-                if !precompiled::stock_precompiled(&im.modules()[i].path, &module) { continue; }
+                if !precompiled::is_precompiled(&module) && !precompiled::stock_precompiled(&im.modules()[i].path, &module) { continue; }
                 let ir_root = im.modules()[i].ir.root();
                 if let (Some(decls), Some(image)) = (lean_rt::images::Images::entries(ir_root, "Lean.IR.declMapExt"), images.get(&NameRef(mod_name))) {
                     let content = image.hash;
@@ -2329,6 +2333,8 @@ impl<C: Core> Meta<C> {
         if file_build() {
             let attr = lean_rt::calls::macro_attribute(&mut rt).expect("the macro attribute");
             rt.host.macro_extension = Some(env::State::of(attr.borrow().ext().ext().to_env_extension().erase()));
+            let decls = lean_rt::calls::get_option_decls(&mut rt, lean_rt::typed::Erased).expect("frontend option declarations");
+            rt.host.frontend_option_decls = Some(io_value(&mut rt, decls, "frontend option declarations").expect("frontend option declarations"));
         }
         let builtins = lean_rt::calls::do_elem_builtin_table(&mut rt, lean_rt::typed::Erased).expect("builtin do elaborator table");
         rt.host.do_builtins = Some(io_value(&mut rt, builtins, "builtin do elaborators").expect("builtin do elaborators"));
@@ -3575,15 +3581,17 @@ pub fn record_file_reads<C: Core>(e: &mut Elab<C>) {
     }
 }
 
-/// The files Lean code opened for reading since [`record_file_reads`], each once by canonical path, which ends the
-/// recording.
-pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Vec<std::path::PathBuf> {
-    let Some(mut meta) = Meta::enter(e) else { return Vec::new() };
-    let observed = meta.rt.io.take_observed().unwrap_or_default();
-    let mut reads: Vec<_> = observed.read.into_iter().map(|file| std::fs::canonicalize(&file).unwrap_or(file)).collect();
-    reads.sort();
-    reads.dedup();
-    reads
+/// The files Lean code opened for reading since [`record_file_reads`], preserving raw vs cwd-anchored lexical
+/// paths and builtin static-relative `include_str` provenance, which ends the recording. Returns `None` (declining
+/// cache publication) if the meta runtime or observation state is unavailable, or if elaboration observed
+/// `symlinkMetadata` (`lstat`), which distinguishes dangling symlinks from absent paths and is not tracked by `UserCache`.
+pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Option<Vec<lean_rt::prims::io::ObservedRead>> {
+    let mut meta = Meta::enter(e)?;
+    let observed = meta.rt.io.take_observed()?;
+    if !observed.lstat.is_empty() {
+        return None;
+    }
+    Some(observed.read_details.into_iter().collect())
 }
 
 /// Whether Lean code inspected the current module's source `fileName` string during elaboration, clearing the tracker.
@@ -7308,7 +7316,11 @@ impl<C: Core> Elab<C> {
             Some(err(e.clone()))
         } else {
             let prev_file_obs = is_builtin_include_str.then(|| meta.rt.file_name_observed());
+            let prev_src_rel = is_builtin_include_str.then(|| meta.rt.io.set_source_relative_read(true));
             let r = meta.lean_meta_term_go(&kind, stx, expected, &fs);
+            if let Some(prev) = prev_src_rel {
+                meta.rt.io.set_source_relative_read(prev);
+            }
             if let Some(prev) = prev_file_obs && r.is_ok() {
                 meta.rt.set_file_name_observed(prev);
             }

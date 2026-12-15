@@ -274,15 +274,15 @@ rm -rf "$w/mathlib" "$w/home-mathlib"
 
 # LSP end-to-end on a `lake build`-only workspace: open Tiny/B.lean via `leap serve` and wait for fileProgress.
 lsp_open() {
-  local name=$1 dir=$2 mode=$3 home=$w/home-${HOME_NAME:-$1}
+  local name=$1 dir=$2 mode=$3 rel=${4:-Tiny/B.lean} home=$w/home-${HOME_NAME:-$1}
   mkdir -p "$home/.cache/leap/toolchains"
   ln -sfn "$set" "$home/.cache/leap/toolchains/$LEAN_ELAN"
   HOME="$home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-    python3 - "$BIN" "$dir" "$mode" > "$out/$name.log" 2>&1 <<'PY'
+    python3 - "$BIN" "$dir" "$mode" "$rel" > "$out/$name.log" 2>&1 <<'PY'
 import json, os, pathlib, select, subprocess, sys, time
 
-bin_path, ws_dir, mode = sys.argv[1], pathlib.Path(sys.argv[2]).resolve(), sys.argv[3]
-b_path = ws_dir / "Tiny" / "B.lean"
+bin_path, ws_dir, mode, rel = sys.argv[1], pathlib.Path(sys.argv[2]).resolve(), sys.argv[3], sys.argv[4]
+b_path = ws_dir / rel
 b_uri = b_path.as_uri()
 b_text = b_path.read_text()
 
@@ -349,6 +349,7 @@ send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": open_params}
 diags = None
 saw_progress = False
 saw_empty_progress = False
+saw_dep_build = False
 done = False
 while time.time() < deadline:
     msg = recv(deadline)
@@ -357,6 +358,10 @@ while time.time() < deadline:
     m = msg.get("method")
     if m == "textDocument/publishDiagnostics" and msg["params"].get("uri") == b_uri:
         diags = msg["params"].get("diagnostics", [])
+        for d in diags:
+            dm = d.get("message", "")
+            if "Loading prebuilt dependencies" in dm or "Building dependencies" in dm:
+                saw_dep_build = True
         if saw_empty_progress:
             done = True
             break
@@ -377,11 +382,14 @@ try:
     proc.wait(timeout=10)
 except subprocess.TimeoutExpired:
     proc.kill()
+stderr_text = proc.stderr.read().decode("utf-8", "replace")
 errs = [d for d in (diags or []) if d.get("severity", 1) == 1]
-if not done:
-    sys.stderr.write(proc.stderr.read().decode("utf-8", "replace")[-2000:])
-print(json.dumps({"done": done, "errors": len(errs), "firstError": errs[0]["message"] if errs else None}))
-sys.exit(0 if done else 1)
+infos = [d.get("message", "") for d in (diags or []) if d.get("severity") == 3]
+panicked = "panicked at" in stderr_text
+if not done or panicked:
+    sys.stderr.write(stderr_text[-2000:])
+print(json.dumps({"done": done, "errors": len(errs), "infos": infos, "panicked": panicked, "firstError": errs[0]["message"] if errs else None, "sawDepBuild": saw_dep_build}))
+sys.exit(0 if (done and not panicked) else 1)
 PY
 }
 
@@ -407,12 +415,16 @@ cp -r "$w/base" "$w/lsp-always"
 lsp_open lsp-always "$w/lsp-always" always; code=$?
 n=$(converted "$w/lsp-always")
 errs=$(python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read().splitlines()[-1]); print(d["errors"])' "$out/lsp-always.log" 2>/dev/null || echo 99)
-t0=$(stat -c %Y "$w/lsp-always/.lake/leap/build/status.jsonl" 2>/dev/null || echo 0)
+ino0=$(stat -c '%i' "$w/lsp-always/.lake/leap/build/status.jsonl" 2>/dev/null || echo 0)
+touch "$w/lsp-always/.lake/leap/build/.no-republish-sentinel"
 HOME_NAME=lsp-always lsp_open lsp-always-again "$w/lsp-always" always; acode=$?
-t1=$(stat -c %Y "$w/lsp-always/.lake/leap/build/status.jsonl" 2>/dev/null || echo 1)
-aerrs=$(python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read().splitlines()[-1]); print(d["errors"])' "$out/lsp-always-again.log" 2>/dev/null || echo 99)
-[ $code = 0 ] && [ "$errs" = 0 ] && [ "$n" -ge 1 ] && [ $acode = 0 ] && [ "$aerrs" = 0 ] && [ "$t0" = "$t1" ]
-row lsp-always $(( $? == 0 )) "exit $code, errors $errs, $n converted; reopen exit $acode, errors $aerrs, mtime $t0==$t1"
+ino1=$(stat -c '%i' "$w/lsp-always/.lake/leap/build/status.jsonl" 2>/dev/null || echo 1)
+reopen_ok=0
+[ -f "$w/lsp-always/.lake/leap/build/.no-republish-sentinel" ] && [ "$ino0" != "0" ] && [ "$ino0" = "$ino1" ] \
+  && python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read().splitlines()[-1]); assert d["done"] and not d["panicked"] and d["errors"]==0 and not d["sawDepBuild"]' "$out/lsp-always-again.log" 2>/dev/null \
+  && reopen_ok=1
+[ $code = 0 ] && [ "$errs" = 0 ] && [ "$n" -ge 1 ] && [ $acode = 0 ] && [ "$reopen_ok" = 1 ]
+row lsp-always $(( $? == 0 )) "exit $code, errors $errs, $n converted; reopen exit $acode, sentinel+inode($ino0==$ino1) ok=$reopen_ok"
 rm -rf "$w/lsp-always" "$w/home-lsp-always"
 
 # path-olean: stock .olean conversions isolate unequal-length checkouts and distinct lexical symlinks sharing one
@@ -813,3 +825,1488 @@ PY
 )
 row path-source $(( $? == 0 )) "$ps_detail"
 rm -rf "$w/ps-A" "$w/ps-checkout-B" "$w/home-ps-shared"
+
+# path-symlink: stock Lake parity for symlinked workspaces and individual symlinked `.lean` files with unequal
+# adjacent `include_str` data, numeric-only observations, symlink retargeting while old targets remain on disk,
+# portable cross-checkout `include_str` hits, editor (`leap serve`) direct+imported views, and `leap cache pack`
+# transitive isolation.
+mkdir -p "$w/psym-shared" "$w/psym-targets"
+printf 'from-target-dir\n' > "$w/psym-shared/data.txt"
+cat > "$w/psym-shared/Embed.lean" <<'LEAN'
+import Lean
+namespace SymPkg
+open Lean Elab Term
+elab "sym_file!" : term => return mkStrLit (← getFileName)
+def theFile : String := sym_file!
+def theData : String := (include_str "data.txt").trimAscii.toString
+#eval IO.println s!"EMBED_FILE={theFile} EMBED_DATA={theData}"
+end SymPkg
+LEAN
+cat > "$w/psym-shared/EmbedLen.lean" <<'LEAN'
+import Lean
+namespace SymPkg
+open Lean Elab Term
+elab "sym_len!" : term => return mkNatLit (← getFileName).utf8ByteSize
+def theLen : Nat := sym_len!
+end SymPkg
+LEAN
+cat > "$w/psym-shared/IncludeOnly.lean" <<'LEAN'
+namespace SymPkg
+def inclData : String := (include_str "data.txt").trimAscii.toString
+end SymPkg
+LEAN
+cat > "$w/psym-targets/v1.lean" <<'LEAN'
+import Lean
+namespace SymPkg
+open Lean Elab Term
+elab "sym_real_len!" : term => do return mkNatLit (← IO.FS.realPath (← getFileName)).toString.utf8ByteSize
+def realLen : Nat := sym_real_len!
+end SymPkg
+LEAN
+cp "$w/psym-targets/v1.lean" "$w/psym-targets/longer-v2.lean"
+
+make_psym_ws() {
+  local d=$1 data_text=$2 use_links=$3
+  mkdir -p "$d/SymPkg"
+  cp "$repo/elab/lean-meta/lean-toolchain" "$d/lean-toolchain"
+  cat > "$d/lakefile.toml" <<'TOML'
+name = "SymPkg"
+defaultTargets = ["SymPkg"]
+
+[[lean_lib]]
+name = "SymPkg"
+TOML
+  cat > "$d/SymPkg.lean" <<'LEAN'
+import SymPkg.Pure
+import SymPkg.Embed
+import SymPkg.EmbedLen
+import SymPkg.IncludeOnly
+import SymPkg.Obs
+LEAN
+  cat > "$d/SymPkg/Pure.lean" <<'LEAN'
+namespace SymPkg
+def pureVal : Nat := 13
+end SymPkg
+LEAN
+  cat > "$d/SymPkg/Obs.lean" <<'LEAN'
+import SymPkg.Pure
+import SymPkg.Embed
+import SymPkg.EmbedLen
+import SymPkg.IncludeOnly
+import Lean
+namespace SymPkg
+open Lean Elab Command
+run_cmd logInfo m!"OBS|FILE={theFile}|LEN={theLen}|DATA={theData}|INCL={inclData}|PURE={pureVal}"
+end SymPkg
+LEAN
+  printf '%s\n' "$data_text" > "$d/SymPkg/data.txt"
+  if [ "$use_links" = 1 ]; then
+    ln -s "$w/psym-shared/Embed.lean" "$d/SymPkg/Embed.lean"
+    ln -s "$w/psym-shared/EmbedLen.lean" "$d/SymPkg/EmbedLen.lean"
+    ln -s "$w/psym-shared/IncludeOnly.lean" "$d/SymPkg/IncludeOnly.lean"
+  else
+    cp "$w/psym-shared/Embed.lean" "$d/SymPkg/Embed.lean"
+    cp "$w/psym-shared/EmbedLen.lean" "$d/SymPkg/EmbedLen.lean"
+    cp "$w/psym-shared/IncludeOnly.lean" "$d/SymPkg/IncludeOnly.lean"
+  fi
+}
+
+# 1. Symlinked workspace (psym-link -> psym-real): stock Lake vs clean Leap + warm hit across link/real.
+make_psym_ws "$w/psym-real" "from-real-ws" 0
+ln -s "$w/psym-real" "$w/psym-link"
+(cd "$w/psym-link" && "$TC/lake" build SymPkg) > "$out/psym-lake-linkws.log" 2>&1; c_sym_lkl=$?
+HOME_NAME=psym-linkws build psym-linkws "$w/psym-link" --no-olean; c_sym_lwl=$?
+rm -rf "$w/psym-real/.lake/leap"
+HOME_NAME=psym-linkws build psym-realws-warm "$w/psym-real" --no-olean; c_sym_lwr=$?
+
+# 2. Individual symlinked `.lean` files with unequal adjacent `data.txt`: stock Lake vs clean Leap + portable cross-checkout hit + warm hits.
+make_psym_ws "$w/psym-ws-1" "from-ws-1" 1
+make_psym_ws "$w/psym-ws-checkout-2" "from-ws-2" 1
+make_psym_ws "$w/psym-ws-3" "from-ws-1" 1
+(cd "$w/psym-ws-1" && "$TC/lake" build SymPkg) > "$out/psym-lake-ws1.log" 2>&1; c_sym_lk1=$?
+(cd "$w/psym-ws-checkout-2" && "$TC/lake" build SymPkg) > "$out/psym-lake-ws2.log" 2>&1; c_sym_lk2=$?
+HOME_NAME=psym-shared build psym-ws1 "$w/psym-ws-1" --no-olean; c_sym_w1=$?
+HOME_NAME=psym-shared build psym-ws3 "$w/psym-ws-3" --no-olean; c_sym_w3=$?
+cp "$w/psym-ws-3/.lake/leap/build/status.jsonl" "$out/psym-ws3.status.jsonl" 2>/dev/null || true
+HOME_NAME=psym-shared build psym-ws2 "$w/psym-ws-checkout-2" --no-olean; c_sym_w2=$?
+cp "$w/psym-ws-checkout-2/.lake/leap/build/status.jsonl" "$out/psym-ws2.status.jsonl" 2>/dev/null || true
+rm -rf "$w/psym-ws-1/.lake/leap" "$w/psym-ws-checkout-2/.lake/leap"
+HOME_NAME=psym-shared build psym-ws2-warm "$w/psym-ws-checkout-2" --no-olean; c_sym_w2w=$?
+HOME_NAME=psym-shared build psym-ws1-warm "$w/psym-ws-1" --no-olean; c_sym_w1w=$?
+cp "$w/psym-ws-1/.lake/leap/build/status.jsonl" "$out/psym-ws1-warm.status.jsonl" 2>/dev/null || true
+
+# 3. Retargeting both `.lean` source symlink (identical bytes!) and adjacent `data.txt` symlink while old targets remain on disk.
+mkdir -p "$w/psym-ret/SymPkg"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-ret/lean-toolchain"
+cat > "$w/psym-ret/lakefile.toml" <<'TOML'
+name = "SymPkg"
+defaultTargets = ["SymPkg"]
+
+[[lean_lib]]
+name = "SymPkg"
+TOML
+printf 'ret-v1\n' > "$w/psym-ret/d1.txt"
+printf 'ret-v2\n' > "$w/psym-ret/d2.txt"
+ln -s "../d1.txt" "$w/psym-ret/SymPkg/data.txt"
+ln -s "$w/psym-shared/IncludeOnly.lean" "$w/psym-ret/SymPkg/IncludeOnly.lean"
+ln -s "$w/psym-targets/v1.lean" "$w/psym-ret/SymPkg/RealObs.lean"
+cat > "$w/psym-ret/SymPkg.lean" <<'LEAN'
+import SymPkg.IncludeOnly
+import SymPkg.RealObs
+import Lean
+namespace SymPkg
+open Lean Elab Command
+run_cmd logInfo m!"RET|INCL={inclData}|REALLEN={realLen}"
+end SymPkg
+LEAN
+HOME_NAME=psym-ret build psym-ret-1 "$w/psym-ret" --no-olean; c_sym_r1=$?
+ln -sfn "../d2.txt" "$w/psym-ret/SymPkg/data.txt"
+ln -sfn "$w/psym-targets/longer-v2.lean" "$w/psym-ret/SymPkg/RealObs.lean"
+HOME_NAME=psym-ret build psym-ret-2 "$w/psym-ret" --no-olean; c_sym_r2=$?
+cp "$w/psym-ret/.lake/leap/build/status.jsonl" "$out/psym-ret-2.status.jsonl" 2>/dev/null || true
+
+# 4. Editor (`leap serve`): direct open of symlinked `SymPkg/Embed.lean` + open of `SymPkg/Obs.lean` importing symlinked modules.
+HOME="$w/home-psym-shared" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+  python3 - "$BIN" "$w/psym-ws-checkout-2" > "$out/psym-lsp.log" 2>&1 <<'PY'
+import json, os, pathlib, select, subprocess, sys, time
+bin_path, ws_dir = sys.argv[1], pathlib.Path(sys.argv[2])
+def open_and_collect(target_rel):
+    target = ws_dir / target_rel
+    uri = "file://" + str(target)
+    text = target.read_text()
+    proc = subprocess.Popen(
+        ["bash", "-c", 'exec -a leap "$0" serve', bin_path],
+        cwd=str(ws_dir), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+    )
+    def send(msg):
+        body = json.dumps(msg).encode("utf-8")
+        proc.stdin.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
+        proc.stdin.flush()
+    rx = bytearray()
+    def recv(deadline):
+        while True:
+            sep = rx.find(b"\r\n\r\n")
+            if sep != -1:
+                hdrs = {}
+                for line in rx[:sep].decode("ascii", "replace").split("\r\n"):
+                    k, _, v = line.partition(":")
+                    hdrs[k.strip().lower()] = v.strip()
+                n = int(hdrs.get("content-length", "0"))
+                end = sep + 4 + n
+                if len(rx) >= end:
+                    body = bytes(rx[sep + 4:end]); del rx[:end]
+                    return json.loads(body.decode("utf-8"))
+            rem = deadline - time.time()
+            if rem <= 0 or not select.select([proc.stdout], [], [], rem)[0]:
+                return None
+            chunk = os.read(proc.stdout.fileno(), 65536)
+            if not chunk: return None
+            rx.extend(chunk)
+    send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"processId": None, "rootUri": "file://" + str(ws_dir), "capabilities": {}}})
+    deadline = time.time() + 90
+    while (m := recv(deadline)) is not None:
+        if m.get("id") == 1: break
+    send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+    send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+        "textDocument": {"uri": uri, "languageId": "lean4", "version": 1, "text": text},
+        "dependencyBuildMode": "always",
+    }})
+    diags, saw_progress, saw_empty, done = [], False, False, False
+    while time.time() < deadline:
+        m = recv(deadline)
+        if m is None: break
+        method = m.get("method")
+        if method == "textDocument/publishDiagnostics" and m["params"].get("uri") == uri:
+            diags = m["params"].get("diagnostics", [])
+            if saw_empty:
+                done = True; break
+        elif method == "$/lean/fileProgress" and m["params"].get("textDocument", {}).get("uri") == uri:
+            pl = m["params"].get("processing", [])
+            if any(p.get("kind", 1) == 1 for p in pl):
+                saw_progress = True; saw_empty = False
+            else:
+                saw_empty = True
+                if saw_progress or diags or any(p.get("kind") == 2 for p in pl):
+                    done = True; break
+    send({"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": None})
+    send({"jsonrpc": "2.0", "method": "exit", "params": None})
+    try: proc.wait(timeout=10)
+    except subprocess.TimeoutExpired: proc.kill()
+    return {"done": done, "messages": [d.get("message", "") for d in diags], "errors": [d.get("message", "") for d in diags if d.get("severity", 1) == 1]}
+direct = open_and_collect("SymPkg/Embed.lean")
+imported = open_and_collect("SymPkg/Obs.lean")
+print(json.dumps({"direct": direct, "imported": imported}))
+sys.exit(0 if direct["done"] and imported["done"] else 1)
+PY
+c_sym_lsp=$?
+
+# 5. Release dependency `leap cache pack` isolation on symlinked dependency modules (portable IncludeOnly kept,
+# path-dependent EmbedLen + transitive UsesEmbed omitted).
+mkdir -p "$w/psym-pack/dep-repo/SymDep" "$w/psym-pack/app/App" "$w/psym-pack/out"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-pack/dep-repo/lean-toolchain"
+cat > "$w/psym-pack/dep-repo/lakefile.toml" <<'TOML'
+name = "SymDep"
+defaultTargets = ["SymDep"]
+
+[[lean_lib]]
+name = "SymDep"
+TOML
+cat > "$w/psym-pack/dep-repo/SymDep/Pure.lean" <<'LEAN'
+namespace SymDep
+def depPure : Nat := 5
+end SymDep
+LEAN
+printf 'from-dep-dir\n' > "$w/psym-pack/dep-repo/SymDep/data.txt"
+ln -s "$w/psym-shared/IncludeOnly.lean" "$w/psym-pack/dep-repo/SymDep/IncludeOnly.lean"
+ln -s "$w/psym-shared/EmbedLen.lean" "$w/psym-pack/dep-repo/SymDep/EmbedLen.lean"
+cat > "$w/psym-pack/dep-repo/SymDep/UsesEmbed.lean" <<'LEAN'
+import SymDep.EmbedLen
+namespace SymDep
+def usesLen : Nat := SymPkg.theLen + 1
+end SymDep
+LEAN
+cat > "$w/psym-pack/dep-repo/SymDep.lean" <<'LEAN'
+import SymDep.Pure
+import SymDep.IncludeOnly
+import SymDep.EmbedLen
+import SymDep.UsesEmbed
+LEAN
+(cd "$w/psym-pack/dep-repo" && git init -q && git config user.email t@t && git config user.name t && git add -A && git commit -qm init)
+dep_rev=$(git -C "$w/psym-pack/dep-repo" rev-parse HEAD)
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-pack/app/lean-toolchain"
+cat > "$w/psym-pack/app/lakefile.toml" <<TOML
+name = "App"
+defaultTargets = ["App"]
+
+[[require]]
+name = "SymDep"
+git = "$w/psym-pack/dep-repo"
+rev = "$dep_rev"
+
+[[lean_lib]]
+name = "App"
+TOML
+cat > "$w/psym-pack/app/App.lean" <<'LEAN'
+import SymDep
+def appVal : Nat := SymDep.depPure + SymDep.usesLen
+LEAN
+HOME_NAME=psym-pack build psym-pack-build "$w/psym-pack/app" --no-olean; c_sym_pb=$?
+HOME="$w/home-psym-pack" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+  bash -c 'cd "$1" && exec -a leap "$2" cache pack "$3"' _ "$w/psym-pack/app" "$BIN" "$w/psym-pack/out" \
+  > "$out/psym-pack.log" 2>&1; c_sym_pk=$?
+
+# 6. Symlinked package dir (`ws/Pkg -> external/Pkg`) reading workspace-relative `data.txt` (`IO.FS.readFile "data.txt"`)
+# both directly and as a dependency (verifying `dependency-set.json` stamps `ws/data.txt`, not `external/data.txt`),
+# plus portable reuse from a real directory into a symlinked directory.
+mkdir -p "$w/psym-cwd/ext/CwdPkg" "$w/psym-cwd/ws-sym" "$w/psym-cwd/ws-real/CwdPkg"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-cwd/ws-sym/lean-toolchain"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-cwd/ws-real/lean-toolchain"
+cat > "$w/psym-cwd/ext/CwdPkg/ReadCwd.lean" <<'LEAN'
+import Lean
+namespace CwdPkg
+open Lean Elab Term
+elab "read_cwd_data!" : term => do
+  return mkStrLit (← IO.FS.readFile "data.txt").trimAscii.toString
+def cwdData : String := read_cwd_data!
+#eval IO.println s!"CWDDATA={cwdData}"
+end CwdPkg
+LEAN
+cp "$w/psym-cwd/ext/CwdPkg/ReadCwd.lean" "$w/psym-cwd/ws-real/CwdPkg/ReadCwd.lean"
+for d in "$w/psym-cwd/ws-sym" "$w/psym-cwd/ws-real"; do
+  cat > "$d/lakefile.toml" <<'TOML'
+name = "CwdPkg"
+defaultTargets = ["CwdPkg"]
+
+[[lean_lib]]
+name = "CwdPkg"
+TOML
+  cat > "$d/CwdPkg.lean" <<'LEAN'
+import CwdPkg.ReadCwd
+LEAN
+done
+ln -s "$w/psym-cwd/ext/CwdPkg" "$w/psym-cwd/ws-sym/CwdPkg"
+printf 'A\n' > "$w/psym-cwd/ext/data.txt"
+printf 'A\n' > "$w/psym-cwd/ws-sym/data.txt"
+printf 'A\n' > "$w/psym-cwd/ws-real/data.txt"
+# Record in ws-real (real dir), then build ws-sym (symlinked dir) with A -> portable hit; then change ONLY
+# ws-sym/data.txt to B while ext/data.txt stays A -> MUST MISS and observe B (never external/data.txt).
+HOME_NAME=psym-cwd build psym-cwd-real "$w/psym-cwd/ws-real" --no-olean; c_sym_cr=$?
+HOME_NAME=psym-cwd build psym-cwd-sym1 "$w/psym-cwd/ws-sym" --no-olean; c_sym_cs1=$?
+cp "$w/psym-cwd/ws-sym/.lake/leap/build/status.jsonl" "$out/psym-cwd-sym1.status.jsonl" 2>/dev/null || true
+printf 'B\n' > "$w/psym-cwd/ws-sym/data.txt"
+HOME_NAME=psym-cwd build psym-cwd-sym2 "$w/psym-cwd/ws-sym" --no-olean; c_sym_cs2=$?
+cp "$w/psym-cwd/ws-sym/.lake/leap/build/status.jsonl" "$out/psym-cwd-sym2.status.jsonl" 2>/dev/null || true
+# Also verify `dependency-set.json` memo stamps `ws/data.txt` (not `ext/data.txt`) for a dependency whose
+# package directory is a symlink (`ws-dep-app/dep-pkg/CwdPkg -> ext/CwdPkg`):
+mkdir -p "$w/psym-cwd/dep-pkg" "$w/psym-cwd/app"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-cwd/dep-pkg/lean-toolchain"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-cwd/app/lean-toolchain"
+cat > "$w/psym-cwd/dep-pkg/lakefile.toml" <<'TOML'
+name = "CwdPkg"
+defaultTargets = ["CwdPkg"]
+
+[[lean_lib]]
+name = "CwdPkg"
+TOML
+ln -s "$w/psym-cwd/ext/CwdPkg" "$w/psym-cwd/dep-pkg/CwdPkg"
+cat > "$w/psym-cwd/dep-pkg/CwdPkg.lean" <<'LEAN'
+import CwdPkg.ReadCwd
+LEAN
+cat > "$w/psym-cwd/app/lakefile.toml" <<'TOML'
+name = "CwdApp"
+defaultTargets = ["CwdApp"]
+
+[[require]]
+name = "CwdPkg"
+path = "../dep-pkg"
+
+[[lean_lib]]
+name = "CwdApp"
+TOML
+cat > "$w/psym-cwd/app/CwdApp.lean" <<'LEAN'
+import CwdPkg.ReadCwd
+import Lean
+open Lean Elab Command
+run_cmd logInfo m!"APPCWD={CwdPkg.cwdData}"
+LEAN
+printf 'A\n' > "$w/psym-cwd/app/data.txt"
+find "$w/psym-cwd" -type f -exec touch -d '10 seconds ago' {} +
+HOME_NAME=psym-cwd-dep build psym-cwd-app1 "$w/psym-cwd/app" --no-olean; c_sym_ca1=$?
+HOME_NAME=psym-cwd-dep build psym-cwd-app2 "$w/psym-cwd/app" --no-olean; c_sym_ca2=$?
+cp "$w/psym-cwd/app/.lake/leap/dependency-set.json" "$out/psym-cwd-app-memo.json" 2>/dev/null || true
+printf 'B\n' > "$w/psym-cwd/app/data.txt"
+HOME_NAME=psym-cwd-dep build psym-cwd-app3 "$w/psym-cwd/app" --no-olean; c_sym_ca3=$?
+
+# 7. Default library `LibA` (`srcDir = "srcA"`) and non-default library `LibB` (`srcDir = "srcB"`) symlinking to one
+# shared file with distinct adjacent data: cold vs warm-after-A `leap lean srcB/LibB/M.lean` and `leap serve` MUST
+# choose `LibB` (`from-B`), never hijacking to cached default `LibA` (`from-A`).
+mkdir -p "$w/psym-nd/shared" "$w/psym-nd/ws/srcA/LibA" "$w/psym-nd/ws/srcB/LibB"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-nd/ws/lean-toolchain"
+cat > "$w/psym-nd/ws/lakefile.toml" <<'TOML'
+name = "NonDef"
+defaultTargets = ["LibA"]
+
+[[lean_lib]]
+name = "LibA"
+srcDir = "srcA"
+
+[[lean_lib]]
+name = "LibB"
+srcDir = "srcB"
+TOML
+cat > "$w/psym-nd/shared/M.lean" <<'LEAN'
+import Lean
+open Lean Elab Term
+elab "nd_info!" : term => do
+  let f ← getFileName
+  let m := (← getEnv).mainModule
+  return mkStrLit s!"MOD={m}|FILE={f}"
+def info : String := nd_info!
+def adj : String := (include_str "data.txt").trimAscii.toString
+#eval IO.println s!"ND|{info}|ADJ={adj}"
+LEAN
+printf 'from-target\n' > "$w/psym-nd/shared/data.txt"
+printf 'from-A\n' > "$w/psym-nd/ws/srcA/LibA/data.txt"
+printf 'from-B\n' > "$w/psym-nd/ws/srcB/LibB/data.txt"
+ln -s "$w/psym-nd/shared/M.lean" "$w/psym-nd/ws/srcA/LibA/M.lean"
+ln -s "$w/psym-nd/shared/M.lean" "$w/psym-nd/ws/srcB/LibB/M.lean"
+cat > "$w/psym-nd/ws/srcA/LibA.lean" <<'LEAN'
+import LibA.M
+LEAN
+cat > "$w/psym-nd/ws/srcB/LibB.lean" <<'LEAN'
+import LibB.M
+LEAN
+# Cold `leap lean srcB/LibB/M.lean` (no cached default plan yet):
+mkdir -p "$w/home-psym-nd/.cache/leap/toolchains"
+ln -sfn "$set" "$w/home-psym-nd/.cache/leap/toolchains/$LEAN_ELAN"
+HOME="$w/home-psym-nd" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+  bash -c 'cd "$1" && exec -a leap "$2" lean srcB/LibB/M.lean' _ "$w/psym-nd/ws" "$BIN" \
+  > "$out/psym-nd-cold.log" 2>&1; c_sym_ndc=$?
+# Now warm default target `LibA` ONLY, then run warm `leap lean srcB/LibB/M.lean` AND open `srcB/LibB/M.lean` in LSP:
+rm -rf "$w/psym-nd/ws/.lake/leap"
+HOME_NAME=psym-nd build psym-nd-warmA "$w/psym-nd/ws" --no-olean; c_sym_nda=$?
+HOME="$w/home-psym-nd" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+  bash -c 'cd "$1" && exec -a leap "$2" lean srcB/LibB/M.lean' _ "$w/psym-nd/ws" "$BIN" \
+  > "$out/psym-nd-warm.log" 2>&1; c_sym_ndw=$?
+HOME="$w/home-psym-nd" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+  python3 - "$BIN" "$w/psym-nd/ws" > "$out/psym-nd-lsp.log" 2>&1 <<'PY'
+import json, os, pathlib, select, subprocess, sys, time
+bin_path, ws_dir = sys.argv[1], pathlib.Path(sys.argv[2])
+target = ws_dir / "srcB/LibB/M.lean"
+uri = "file://" + str(target)
+proc = subprocess.Popen(
+    ["bash", "-c", 'exec -a leap "$0" serve', bin_path],
+    cwd=str(ws_dir), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+)
+def send(msg):
+    body = json.dumps(msg).encode("utf-8")
+    proc.stdin.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
+    proc.stdin.flush()
+rx = bytearray()
+def recv(deadline):
+    while True:
+        sep = rx.find(b"\r\n\r\n")
+        if sep != -1:
+            hdrs = {}
+            for line in rx[:sep].decode("ascii", "replace").split("\r\n"):
+                k, _, v = line.partition(":")
+                hdrs[k.strip().lower()] = v.strip()
+            n = int(hdrs.get("content-length", "0"))
+            end = sep + 4 + n
+            if len(rx) >= end:
+                body = bytes(rx[sep + 4:end]); del rx[:end]
+                return json.loads(body.decode("utf-8"))
+        rem = deadline - time.time()
+        if rem <= 0 or not select.select([proc.stdout], [], [], rem)[0]:
+            return None
+        chunk = os.read(proc.stdout.fileno(), 65536)
+        if not chunk: return None
+        rx.extend(chunk)
+send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"processId": None, "rootUri": "file://" + str(ws_dir), "capabilities": {}}})
+deadline = time.time() + 90
+while (m := recv(deadline)) is not None:
+    if m.get("id") == 1: break
+send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+    "textDocument": {"uri": uri, "languageId": "lean4", "version": 1, "text": target.read_text()},
+    "dependencyBuildMode": "always",
+}})
+diags, saw_progress, saw_empty, done = [], False, False, False
+while time.time() < deadline:
+    m = recv(deadline)
+    if m is None: break
+    method = m.get("method")
+    if method == "textDocument/publishDiagnostics" and m["params"].get("uri") == uri:
+        diags = m["params"].get("diagnostics", [])
+        if saw_empty:
+            done = True; break
+    elif method == "$/lean/fileProgress" and m["params"].get("textDocument", {}).get("uri") == uri:
+        pl = m["params"].get("processing", [])
+        if any(p.get("kind", 1) == 1 for p in pl):
+            saw_progress = True; saw_empty = False
+        else:
+            saw_empty = True
+            if saw_progress or diags or any(p.get("kind") == 2 for p in pl):
+                done = True; break
+send({"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": None})
+send({"jsonrpc": "2.0", "method": "exit", "params": None})
+try: proc.wait(timeout=10)
+except subprocess.TimeoutExpired: proc.kill()
+print(json.dumps({"done": done, "messages": [d.get("message", "") for d in diags], "errors": [d.get("message", "") for d in diags if d.get("severity", 1) == 1]}))
+sys.exit(0 if done else 1)
+PY
+c_sym_ndl=$?
+
+# 8. Temporary `IO.Process.setCurrentDir` into `sub` before relative reads (positive AND absent) with decoy at
+# workspace root: must decline caching so editing/creating the actual `sub/...` file after warmup is never masked
+# by the decoy at `ws/...`.
+mkdir -p "$w/psym-cd/ws/CdPkg" "$w/psym-cd/ws/sub"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-cd/ws/lean-toolchain"
+cat > "$w/psym-cd/ws/lakefile.toml" <<'TOML'
+name = "CdPkg"
+defaultTargets = ["CdPkg"]
+
+[[lean_lib]]
+name = "CdPkg"
+TOML
+printf 'decoy\n' > "$w/psym-cd/ws/data.txt"
+printf 'sub-v1\n' > "$w/psym-cd/ws/sub/data.txt"
+cat > "$w/psym-cd/ws/CdPkg/Pos.lean" <<'LEAN'
+import Lean
+namespace CdPkg
+open Lean Elab Term
+elab "cd_pos!" : term => do
+  let orig ← IO.currentDir
+  IO.Process.setCurrentDir (orig / "sub")
+  let txt ← try IO.FS.readFile "data.txt" finally IO.Process.setCurrentDir orig
+  return mkStrLit txt.trimAscii.toString
+def posVal : String := cd_pos!
+#eval IO.println s!"CDPOS={posVal}"
+end CdPkg
+LEAN
+cat > "$w/psym-cd/ws/CdPkg/Absent.lean" <<'LEAN'
+import Lean
+namespace CdPkg
+open Lean Elab Term
+elab "cd_absent!" : term => do
+  let orig ← IO.currentDir
+  IO.Process.setCurrentDir (orig / "sub")
+  let txt ← try
+      let s ← IO.FS.readFile "opt.txt"
+      pure s.trimAscii.toString
+    catch _ => pure "missing"
+    finally IO.Process.setCurrentDir orig
+  return mkStrLit txt
+def absentVal : String := cd_absent!
+#eval IO.println s!"CDABS={absentVal}"
+end CdPkg
+LEAN
+cat > "$w/psym-cd/ws/CdPkg/AbsentHandle.lean" <<'LEAN'
+import Lean
+namespace CdPkg
+open Lean Elab Term
+elab "cd_absent_handle!" : term => do
+  let orig ← IO.currentDir
+  IO.Process.setCurrentDir (orig / "sub")
+  let txt ← try
+      let h ← IO.FS.Handle.mk "opt2.txt" .read
+      let s ← h.readToEnd
+      pure s.trimAscii.toString
+    catch _ => pure "missing2"
+    finally IO.Process.setCurrentDir orig
+  return mkStrLit txt
+def absentHandleVal : String := cd_absent_handle!
+#eval IO.println s!"CDABSH={absentHandleVal}"
+end CdPkg
+LEAN
+cat > "$w/psym-cd/ws/CdPkg/SymlinkMeta.lean" <<'LEAN'
+import Lean
+namespace CdPkg
+open Lean Elab Term
+elab "lstat_probe!" : term => do
+  let txt ← try
+      let m ← System.FilePath.symlinkMetadata "dangling.txt"
+      pure (if m.type == .symlink then "dangling-link" else "other")
+    catch _ => pure "absent"
+  return mkStrLit txt
+def lstatVal : String := lstat_probe!
+#eval IO.println s!"LSTAT={lstatVal}"
+end CdPkg
+LEAN
+cat > "$w/psym-cd/ws/CdPkg.lean" <<'LEAN'
+import CdPkg.Pos
+import CdPkg.Absent
+import CdPkg.AbsentHandle
+import CdPkg.SymlinkMeta
+LEAN
+HOME_NAME=psym-cd build psym-cd-1 "$w/psym-cd/ws" --no-olean; c_sym_cd1=$?
+printf 'sub-v2\n' > "$w/psym-cd/ws/sub/data.txt"
+printf 'created\n' > "$w/psym-cd/ws/sub/opt.txt"
+printf 'created2\n' > "$w/psym-cd/ws/sub/opt2.txt"
+ln -s "does-not-exist-target" "$w/psym-cd/ws/dangling.txt"
+HOME_NAME=psym-cd build psym-cd-2 "$w/psym-cd/ws" --no-olean; c_sym_cd2=$?
+
+psym_detail=$(python3 - "$w" "$out" "$c_sym_lkl" "$c_sym_lwl" "$c_sym_lwr" \
+  "$c_sym_lk1" "$c_sym_lk2" "$c_sym_w1" "$c_sym_w2" "$c_sym_w3" "$c_sym_w1w" "$c_sym_w2w" \
+  "$c_sym_r1" "$c_sym_r2" "$c_sym_lsp" "$c_sym_pb" "$c_sym_pk" \
+  "$c_sym_cr" "$c_sym_cs1" "$c_sym_cs2" "$c_sym_ca1" "$c_sym_ca2" "$c_sym_ca3" \
+  "$c_sym_ndc" "$c_sym_nda" "$c_sym_ndw" "$c_sym_ndl" "$c_sym_cd1" "$c_sym_cd2" <<'PY'
+import json, re, sys
+from pathlib import Path
+w, out = Path(sys.argv[1]), Path(sys.argv[2])
+codes = [int(x) for x in sys.argv[3:]]
+if any(c != 0 for c in codes):
+    print(f"FAIL nonzero exit codes {codes}"); sys.exit(1)
+
+def extract_obs(log_name):
+    txt = (out / f"{log_name}.log").read_text()
+    m = re.search(r"OBS\|FILE=([^|\n]+)\|LEN=(\d+)\|DATA=([^|\n]+)\|INCL=([^|\n]+)\|PURE=(\d+)", txt)
+    assert m, f"missing OBS line in {log_name}.log"
+    return m.group(0), m.groups()
+
+def status(name):
+    return {r["module"]: r for r in (json.loads(l) for l in (out / f"{name}.status.jsonl").read_text().splitlines() if l.strip())}
+
+# 1. Symlinked workspace: exact parity with Stock Lake + warm reuse across link/real.
+lk_l, lk_lg = extract_obs("psym-lake-linkws")
+lp_l, _ = extract_obs("psym-linkws")
+lp_rw, _ = extract_obs("psym-realws-warm")
+assert lp_l == lk_l, f"link-ws mismatch: leap={lp_l} vs stock={lk_l}"
+assert lk_lg[0] == str(w / "psym-real/SymPkg/Embed.lean"), f"unexpected real-ws path: {lk_lg}"
+assert lp_rw == lk_l and "Workspace modules up to date" in (out / "psym-realws-warm.log").read_text()
+
+# 2. Individual symlinked `.lean` files with unequal adjacent `data.txt`: exact Stock Lake parity + portable cross-checkout hit + no thrash.
+lk1, lk1g = extract_obs("psym-lake-ws1")
+lk2, lk2g = extract_obs("psym-lake-ws2")
+lp1, _ = extract_obs("psym-ws1")
+lp2, _ = extract_obs("psym-ws2")
+lp3, lp3g = extract_obs("psym-ws3")
+lp1w, _ = extract_obs("psym-ws1-warm")
+lp2w, _ = extract_obs("psym-ws2-warm")
+assert lp1 == lk1, f"ws1 mismatch: leap={lp1} vs stock={lk1}"
+assert lp2 == lk2, f"ws2 mismatch: leap={lp2} vs stock={lk2}"
+assert lk1g[0] == str(w / "psym-ws-1/SymPkg/Embed.lean") and lk1g[2] == "from-ws-1" and lk1g[3] == "from-ws-1"
+assert lk2g[0] == str(w / "psym-ws-checkout-2/SymPkg/Embed.lean") and lk2g[2] == "from-ws-2" and lk2g[3] == "from-ws-2"
+assert lp3g[0] == str(w / "psym-ws-3/SymPkg/Embed.lean") and lp3g[2] == "from-ws-1" and lp3g[3] == "from-ws-1"
+assert "from-target-dir" not in (out / "psym-ws1.log").read_text() and "from-target-dir" not in (out / "psym-ws2.log").read_text()
+s2, s3 = status("psym-ws2"), status("psym-ws3")
+assert s2["SymPkg.Pure"].get("cached") is True, "ws2 Pure must portably hit"
+assert not s2["SymPkg.Embed"].get("cached") and not s2["SymPkg.EmbedLen"].get("cached") and not s2["SymPkg.IncludeOnly"].get("cached"), f"ws2 must rebuild Embed/EmbedLen/IncludeOnly: {s2}"
+assert s3["SymPkg.Pure"].get("cached") is True and s3["SymPkg.IncludeOnly"].get("cached") is True, f"ws3 Pure+IncludeOnly must portably hit from ws1: {s3}"
+assert not s3["SymPkg.Embed"].get("cached") and not s3["SymPkg.EmbedLen"].get("cached"), f"ws3 Embed/EmbedLen must rebuild: {s3}"
+assert lp1w == lk1 and lp2w == lk2
+assert "Workspace modules up to date" in (out / "psym-ws2-warm.log").read_text(), "ws2-warm did not hit all cached modules"
+s1w = status("psym-ws1-warm")
+assert s1w["SymPkg.Pure"].get("cached") is True and s1w["SymPkg.Embed"].get("cached") is True and s1w["SymPkg.EmbedLen"].get("cached") is True, f"ws1-warm thrashed path-dependent modules: {s1w}"
+
+# 3. Retargeting both `.lean` source symlink (identical bytes) and `data.txt` symlink while old targets remain on disk.
+r1_txt = (out / "psym-ret-1.log").read_text()
+r2_txt = (out / "psym-ret-2.log").read_text()
+v1_len = len(str(w / "psym-targets/v1.lean"))
+v2_len = len(str(w / "psym-targets/longer-v2.lean"))
+assert v1_len != v2_len
+assert f"RET|INCL=ret-v1|REALLEN={v1_len}" in r1_txt, f"ret-1 wrong: {r1_txt}"
+assert f"RET|INCL=ret-v2|REALLEN={v2_len}" in r2_txt, f"ret-2 stale after retarget: {r2_txt}"
+sr2 = status("psym-ret-2")
+assert not sr2["SymPkg.IncludeOnly"].get("cached") and not sr2["SymPkg.RealObs"].get("cached"), f"retarget hit stale cache: {sr2}"
+assert (w / "psym-ret/d1.txt").is_file() and (w / "psym-targets/v1.lean").is_file(), "old targets must still exist on disk"
+
+# 4. Editor (`leap serve`): direct symlinked file AND imported symlinked modules match Stock Lake / CLI.
+lsp = json.loads((out / "psym-lsp.log").read_text().splitlines()[-1])
+assert not lsp["direct"]["errors"] and not lsp["imported"]["errors"], f"lsp errors: {lsp}"
+direct_all = "\n".join(lsp["direct"]["messages"])
+imported_all = "\n".join(lsp["imported"]["messages"])
+assert f"EMBED_FILE={w / 'psym-ws-checkout-2/SymPkg/Embed.lean'} EMBED_DATA=from-ws-2" in direct_all, f"lsp direct wrong: {direct_all}"
+assert "from-target-dir" not in direct_all and "psym-shared" not in direct_all
+assert lk2 in imported_all, f"lsp imported mismatch: want {lk2}, got {imported_all}"
+
+# 5. Release dependency pack isolation: Pure + IncludeOnly (2 modules) packed, EmbedLen + UsesEmbed + SymDep (3 path-dependent) omitted.
+pack_txt = (out / "psym-pack.log").read_text()
+assert "2 modules, 3 path-dependent omitted" in pack_txt, f"unexpected pack output: {pack_txt}"
+
+# 6. Symlinked package dir (`ws/Pkg -> ext/Pkg`) workspace-relative read (`data.txt`): portable hit from real dir
+# with A, then changing ONLY ws-sym/data.txt -> B (while ext/data.txt stays A) MUST miss and observe B.
+assert "CWDDATA=A" in (out / "psym-cwd-real.log").read_text()
+assert "CWDDATA=A" in (out / "psym-cwd-sym1.log").read_text()
+assert status("psym-cwd-sym1")["CwdPkg.ReadCwd"].get("cached") is True, "portable cwd read from real dir into symlinked dir should hit when ws-sym/data.txt == A"
+assert "CWDDATA=B" in (out / "psym-cwd-sym2.log").read_text(), "ws-sym/data.txt change A->B missed (stale external/data.txt?)"
+assert not status("psym-cwd-sym2")["CwdPkg.ReadCwd"].get("cached"), "CwdPkg.ReadCwd must rebuild when ws-sym/data.txt changes to B"
+cwd_memo = json.loads((out / "psym-cwd-app-memo.json").read_text())
+cwd_memo_paths = [f for f, _ in cwd_memo["files"]]
+assert str(w / "psym-cwd/app/data.txt") in cwd_memo_paths, f"dependency-set memo missing app/data.txt: {cwd_memo_paths}"
+assert str(w / "psym-cwd/ext/data.txt") not in cwd_memo_paths, f"dependency-set memo stamped wrong ext/data.txt: {cwd_memo_paths}"
+assert "APPCWD=A" in (out / "psym-cwd-app2.log").read_text()
+assert "APPCWD=B" in (out / "psym-cwd-app3.log").read_text(), "settled dependency-set memo failed to invalidate on app/data.txt A->B"
+
+# 7. Default LibA (srcDir=srcA) vs non-default LibB (srcDir=srcB) symlinking to one file: cold/warm `leap lean`
+# and `leap serve` MUST choose LibB (from-B), never hijacking to warmed default LibA (from-A).
+want_a = f"ND|MOD=LibA.M|FILE={w / 'psym-nd/ws/srcA/LibA/M.lean'}|ADJ=from-A"
+want_b = f"ND|MOD=LibB.M|FILE={w / 'psym-nd/ws/srcB/LibB/M.lean'}|ADJ=from-B"
+assert want_b in (out / "psym-nd-cold.log").read_text(), f"cold leap lean LibB wrong: {(out / 'psym-nd-cold.log').read_text()}"
+assert want_a in (out / "psym-nd-warmA.log").read_text(), f"warm LibA wrong: {(out / 'psym-nd-warmA.log').read_text()}"
+assert want_b in (out / "psym-nd-warm.log").read_text(), f"warm-after-A leap lean LibB hijacked: {(out / 'psym-nd-warm.log').read_text()}"
+ndl = json.loads((out / "psym-nd-lsp.log").read_text().splitlines()[-1])
+assert not ndl["errors"], f"non-default LibB LSP errors: {ndl}"
+assert want_b in "\n".join(ndl["messages"]), f"non-default LibB LSP hijacked: {ndl}"
+
+# 8. Temporary `IO.Process.setCurrentDir` positive + absent (`readFile` and `Handle.mk`) reads with workspace-root decoy,
+# plus `symlinkMetadata` (`lstat`) absent -> dangling symlink:
+cd1 = (out / "psym-cd-1.log").read_text()
+cd2 = (out / "psym-cd-2.log").read_text()
+assert "CDPOS=sub-v1" in cd1 and "CDABS=missing" in cd1 and "CDABSH=missing2" in cd1 and "LSTAT=absent" in cd1, f"psym-cd-1 wrong: {cd1}"
+assert "CDPOS=sub-v2" in cd2, f"psym-cd-2 stale after sub/data.txt edit (decoy ws/data.txt masked?): {cd2}"
+assert "CDABS=created" in cd2, f"psym-cd-2 stale after sub/opt.txt creation (readFile/metadata ENOENT missed?): {cd2}"
+assert "CDABSH=created2" in cd2, f"psym-cd-2 stale after sub/opt2.txt creation (Handle.mk ENOENT missed?): {cd2}"
+assert "LSTAT=dangling-link" in cd2, f"psym-cd-2 stale after dangling symlink replaced absent path (lstat cached?): {cd2}"
+
+print(f"link-ws/ws1/ws2 exact Lake parity, ws3 portable include_str hit, retarget v1({v1_len})->v2({v2_len}) ok, LSP direct+import ok, pack 2+3 omitted ok, symdir cwd A->B ok, non-default srcDir cold+warm+LSP ok, setCurrentDir decoy ok")
+PY
+)
+row path-symlink $(( $? == 0 )) "$psym_detail"
+rm -rf "$w/psym-shared" "$w/psym-targets" "$w/psym-real" "$w/psym-link" "$w/psym-ws-1" "$w/psym-ws-checkout-2" "$w/psym-ws-3" "$w/psym-ret" "$w/psym-pack" "$w/psym-cwd" "$w/psym-nd" "$w/psym-cd" "$w/home-psym-linkws" "$w/home-psym-shared" "$w/home-psym-ret" "$w/home-psym-pack" "$w/home-psym-cwd" "$w/home-psym-cwd-dep" "$w/home-psym-nd" "$w/home-psym-cd"
+
+# native-olean-only & lsp-native-never-always: pure-C native fixtures (root + dependency package) prebuilt with stock `lake build`.
+make_native_fixture() {
+  local dir=$1
+  rm -rf "$dir" && mkdir -p "$dir/c" "$dir/NatLib"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dir/lean-toolchain"
+  cat > "$dir/c/add.c" <<'E'
+#include <stdint.h>
+uint32_t natlib_add(uint32_t a, uint32_t b) { return a + b + 10; }
+E
+  cat > "$dir/c/add2.c" <<'E'
+#include <stdint.h>
+uint32_t natlib_add(uint32_t a, uint32_t b) { return a + b + 30; }
+E
+  cat > "$dir/lakefile.lean" <<'E'
+import Lake
+open Lake DSL
+
+package natproj
+
+target add.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "add.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "add.c"
+  buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"
+
+target add2.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "add2.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "add2.c"
+  buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"
+
+lean_lib NatLib where
+  precompileModules := true
+  moreLinkObjs := #[add.o]
+
+lean_lib NatUse where
+  roots := #[`NatUse]
+
+@[default_target]
+lean_lib NatPure where
+  roots := #[`NatPure]
+E
+  cat > "$dir/NatLib/Basic.lean" <<'E'
+namespace NatLib
+@[extern "natlib_add"]
+opaque add (a b : UInt32) : UInt32
+end NatLib
+E
+  cat > "$dir/NatLib.lean" <<'E'
+import NatLib.Basic
+E
+  cat > "$dir/NatUse.lean" <<'E'
+import NatLib
+#eval NatLib.add 2 3
+E
+  cat > "$dir/NatPure.lean" <<'E'
+#eval 42
+E
+  (cd "$dir" && "$TC/lake" build NatLib NatUse NatPure) > "$out/native-lake.log" 2>&1
+}
+
+make_dep_native_fixture() {
+  local root=$1
+  rm -rf "$root" && mkdir -p "$root/dep_nat/c" "$root/dep_nat/DepNat" "$root/app"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$root/dep_nat/lean-toolchain"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$root/app/lean-toolchain"
+  cat > "$root/dep_nat/c/add.c" <<'E'
+#include <stdint.h>
+uint32_t depnat_add(uint32_t a, uint32_t b) { return a + b + 10; }
+E
+  cat > "$root/dep_nat/lakefile.lean" <<'E'
+import Lake
+open Lake DSL
+
+package depnat
+
+target add.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "add.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "add.c"
+  buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"
+
+@[default_target]
+lean_lib DepNat where
+  precompileModules := true
+  moreLinkObjs := #[add.o]
+E
+  cat > "$root/dep_nat/DepNat/Basic.lean" <<'E'
+namespace DepNat
+@[extern "depnat_add"]
+opaque add (a b : UInt32) : UInt32
+end DepNat
+E
+  cat > "$root/dep_nat/DepNat.lean" <<'E'
+import DepNat.Basic
+E
+  cat > "$root/app/lakefile.lean" <<E
+import Lake
+open Lake DSL
+
+package appproj
+
+require depnat from "$root/dep_nat"
+
+@[default_target]
+lean_lib App where
+  roots := #[\`App]
+E
+  cat > "$root/app/App.lean" <<'E'
+import DepNat
+#eval DepNat.add 2 3
+E
+  (cd "$root/app" && "$TC/lake" update && "$TC/lake" build DepNat App) > "$out/native-dep-lake.log" 2>&1
+}
+
+make_materialized_native_fixture() {
+  local dir=$1
+  rm -rf "$dir" && mkdir -p "$dir/c" "$dir/NatMat"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dir/lean-toolchain"
+  cat > "$dir/c/add.c" <<'E'
+#include <stdint.h>
+uint32_t natmat_add(uint32_t a, uint32_t b) { return a + b + 10; }
+E
+  cat > "$dir/lakefile.lean" <<'E'
+import Lake
+open Lake DSL
+
+package natmatproj
+
+target add.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "add.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "add.c"
+  buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"
+
+lean_lib NatMat where
+  precompileModules := true
+  moreLinkObjs := #[add.o]
+
+lean_lib NatMid where
+  roots := #[`NatMid]
+
+@[default_target]
+lean_lib NatTop where
+  roots := #[`NatTop]
+E
+  cat > "$dir/NatMat/Basic.lean" <<'E'
+import Lean
+namespace NatMat
+@[extern "natmat_add"]
+opaque add (a b : UInt32) : UInt32
+open Lean Elab Term in
+elab "natmat_add% " a:num b:num : term => do
+  let v := add a.getNat.toUInt32 b.getNat.toUInt32
+  return mkRawNatLit v.toNat
+end NatMat
+E
+  cat > "$dir/NatMat.lean" <<'E'
+import NatMat.Basic
+E
+  cat > "$dir/NatMid.lean" <<'E'
+import NatMat.Basic
+def natMidVal : Nat := natmat_add% 2 3
+E
+  cat > "$dir/NatTop.lean" <<'E'
+import NatMid
+#eval natMidVal
+E
+  (cd "$dir" && "$TC/lake" build NatMat NatMid NatTop) > "$out/native-mat-lake.log" 2>&1
+}
+
+check_lsp_json() {
+  python3 - "$@" <<'PY'
+import json, sys
+path, mode = sys.argv[1], sys.argv[2]
+d = json.loads(open(path).read().splitlines()[-1])
+assert d["done"] and not d["panicked"], f"incomplete/panicked: {d}"
+if mode == "ok":
+    expected = sys.argv[3]
+    assert d["errors"] == 0 and d["infos"] == [expected], f"expected infos=[{expected!r}]: {d}"
+elif mode == "missing-prim":
+    forbidden = sys.argv[3:]
+    err = d.get("firstError") or ""
+    assert d["errors"] >= 1 and "missing primitive" in err, f"expected missing primitive error: {d}"
+    for bad in forbidden:
+        assert bad not in d["infos"], f"stale info {bad!r} in {d}"
+elif mode == "reopen-ok":
+    expected = sys.argv[3]
+    assert not d["sawDepBuild"], f"unexpected dep build on reopen: {d}"
+    assert d["errors"] == 0 and d["infos"] == [expected], f"expected reopen infos=[{expected!r}]: {d}"
+elif mode == "stale-error":
+    forbidden = sys.argv[3:]
+    err = d.get("firstError") or ""
+    assert d["errors"] >= 1 and ("out of date" in err or "missing primitive" in err), f"expected stale/missing error: {d}"
+    for bad in forbidden:
+        assert bad not in d["infos"], f"stale info {bad!r} in {d}"
+elif mode == "reopen-missing-prim":
+    forbidden = sys.argv[3:]
+    err = d.get("firstError") or ""
+    assert not d["sawDepBuild"], f"unexpected dep build on reopen: {d}"
+    assert d["errors"] >= 1 and "missing primitive" in err, f"expected missing primitive error: {d}"
+    for bad in forbidden:
+        assert bad not in d["infos"], f"stale info {bad!r} in {d}"
+else:
+    raise ValueError(mode)
+PY
+}
+
+check_state_clean() {
+  python3 - "$1" <<'PY'
+import pathlib, sys
+state = pathlib.Path(sys.argv[1])
+leaked = [p.name for p in state.iterdir()
+          if ".tmp-" in p.name or p.name.startswith((
+              "plan-run-", "meta-", "stock-modules-", "stock-oleans-", "build-", "natives-check-", "natives-list-", "natives-built", "build-old-"))]
+assert not leaked, f"leaked temps: {leaked}"
+for sub in ("natives-check", "stock-check"):
+    nc = state / sub
+    if nc.is_dir():
+        entries = [p for p in nc.iterdir() if p.name != ".lock"]
+        assert len(entries) <= 8, f"{sub} entries={len(entries)}"
+        for p in entries:
+            assert p.is_dir() and len(p.name) == 32 and all(c in "0123456789abcdef" for c in p.name), f"bad {sub} dir {p.name}"
+PY
+}
+
+make_native_fixture "$w/native-base" || {
+  row native-olean-only 0 "lake build of native fixture failed"
+  row lsp-native-never-always 0 "lake build of native fixture failed"
+}
+if [ -f "$w/native-base/.lake/build/c/add.o" ]; then
+  # native-olean-only:
+  # 1) cold --olean-only never builds natives or writes natives*.json or panics;
+  # 2) missing add.o under --olean-only does not rebuild or panic;
+  # 3) normal build builds & links natives and evaluates C FFI (15);
+  # 4) editing ONLY c/add.c (+10 -> +20) with .o/.so/Lean untouched: --olean-only does no native work & no stale 15;
+  #    normal CLI rebuilds & invalidates module cache -> 25 (matching clean);
+  # 5) swapping moreLinkObjs add.o -> add2.o (+30) with add.o still on disk & (package, library) unchanged:
+  #    --olean-only does not build add2.o & no stale 25; normal CLI builds add2.o & invalidates cache -> 35;
+  # 6) deleting add2.o: --olean-only rejects stale natives.json without rebuilding; normal rebuild restores 35;
+  # 7) dependency package (dep_nat): editing ONLY dep_nat/c/add.c (+10 -> +20) invalidates --olean-only (no rebuild/stale 15)
+  #    and normal CLI rebuilds dep_nat + dependency_set + App -> 25.
+  cp -r "$w/native-base" "$w/nat-cli"
+  nat_o="$w/nat-cli/.lake/build/c/add.o"
+  nat_o2="$w/nat-cli/.lake/build/c/add2.o"
+  st0=$(stat -c '%Y:%i' "$nat_o")
+  HOME_NAME=nat-cli build nat-olean-cold "$w/nat-cli" --no-ansi --olean-only NatLib NatUse NatPure; c1=$?
+  st1=$(stat -c '%Y:%i' "$nat_o")
+  no_nat1=0
+  [ "$st0" = "$st1" ] && [ ! -e "$w/nat-cli/.lake/leap/natives.json" ] && [ ! -e "$w/nat-cli/.lake/leap/natives-built.json" ] \
+    && ! grep -q "Building native libraries" "$out/nat-olean-cold.log" && ! grep -q "panicked at" "$out/nat-olean-cold.log" && no_nat1=1
+  rm -f "$nat_o"
+  HOME_NAME=nat-cli build nat-olean-missing "$w/nat-cli" --no-ansi --olean-only NatLib; c2=$?
+  no_nat2=0
+  [ ! -e "$nat_o" ] && [ ! -e "$w/nat-cli/.lake/leap/natives.json" ] && ! grep -q "panicked at" "$out/nat-olean-missing.log" && no_nat2=1
+  HOME_NAME=nat-cli build nat-normal-after "$w/nat-cli" --no-ansi NatUse; c3=$?
+  ok3=0
+  [ -f "$nat_o" ] && [ -f "$w/nat-cli/.lake/leap/natives.json" ] && grep -q "info: NatUse.lean:.*15" "$out/nat-normal-after.log" && ok3=1
+
+  # Edit ONLY c/add.c (+10 -> +20), leaving .o/.so and Lean files untouched.
+  cat > "$w/nat-cli/c/add.c" <<'E'
+#include <stdint.h>
+uint32_t natlib_add(uint32_t a, uint32_t b) { return a + b + 20; }
+E
+  st_c0=$(stat -c '%Y:%i' "$nat_o")
+  HOME_NAME=nat-cli build nat-cedit-olean "$w/nat-cli" --no-ansi --olean-only NatUse; c4a=$?
+  st_c1=$(stat -c '%Y:%i' "$nat_o")
+  ok_cedit_o=0
+  [ "$st_c0" = "$st_c1" ] && ! grep -q "info: NatUse.lean:.*15" "$out/nat-cedit-olean.log" \
+    && ! grep -q "panicked at" "$out/nat-cedit-olean.log" && ok_cedit_o=1
+  HOME_NAME=nat-cli build nat-cedit-norm "$w/nat-cli" --no-ansi NatUse; c4b=$?
+  ok_cedit_n=0
+  [ $c4b = 0 ] && grep -q "info: NatUse.lean:.*25" "$out/nat-cedit-norm.log" \
+    && ! grep -q "info: NatUse.lean:.*15" "$out/nat-cedit-norm.log" && ok_cedit_n=1
+
+  # Swap moreLinkObjs add.o -> add2.o (+30), leaving old add.o intact and (package, library) unchanged.
+  sed -i 's/moreLinkObjs := #\[add.o\]/moreLinkObjs := #[add2.o]/' "$w/nat-cli/lakefile.lean"
+  HOME_NAME=nat-cli build nat-swap-olean "$w/nat-cli" --no-ansi --olean-only NatUse; c5a=$?
+  ok_swap_o=0
+  [ ! -e "$nat_o2" ] && ! grep -q "info: NatUse.lean:.*25" "$out/nat-swap-olean.log" \
+    && ! grep -q "panicked at" "$out/nat-swap-olean.log" && ok_swap_o=1
+  HOME_NAME=nat-cli build nat-swap-norm "$w/nat-cli" --no-ansi NatUse; c5b=$?
+  ok_swap_n=0
+  [ $c5b = 0 ] && [ -f "$nat_o2" ] && grep -q "info: NatUse.lean:.*35" "$out/nat-swap-norm.log" \
+    && ! grep -q "info: NatUse.lean:.*25" "$out/nat-swap-norm.log" && ok_swap_n=1
+
+  # Delete add2.o -> stale rejection under --olean-only, then normal rebuild.
+  rm -f "$nat_o2"
+  HOME_NAME=nat-cli build nat-stale-olean "$w/nat-cli" --no-ansi --olean-only NatLib; c6a=$?
+  ok_stale_o=0
+  [ $c6a = 0 ] && [ ! -e "$nat_o2" ] && ! grep -q "panicked at" "$out/nat-stale-olean.log" && ok_stale_o=1
+  HOME_NAME=nat-cli build nat-stale-rebuild "$w/nat-cli" --no-ansi NatUse; c6b=$?
+  ok_stale_n=0
+  [ $c6b = 0 ] && [ -f "$nat_o2" ] && grep -q "info: NatUse.lean:.*35" "$out/nat-stale-rebuild.log" && ok_stale_n=1
+  clean_cli=0
+  check_state_clean "$w/nat-cli/.lake/leap" && clean_cli=1
+
+  # Dependency package with native C library.
+  ok_dep_cli=0
+  if make_dep_native_fixture "$w/nat-dep-cli"; then
+    HOME_NAME=nat-cli build nat-dep-init "$w/nat-dep-cli/app" --no-ansi App; dc1=$?
+    cat > "$w/nat-dep-cli/dep_nat/c/add.c" <<'E'
+#include <stdint.h>
+uint32_t depnat_add(uint32_t a, uint32_t b) { return a + b + 20; }
+E
+    dep_o="$w/nat-dep-cli/dep_nat/.lake/build/c/add.o"
+    dst0=$(stat -c '%Y:%i' "$dep_o")
+    HOME_NAME=nat-cli build nat-dep-olean "$w/nat-dep-cli/app" --no-ansi --olean-only App; dc2=$?
+    dst1=$(stat -c '%Y:%i' "$dep_o")
+    HOME_NAME=nat-cli build nat-dep-norm "$w/nat-dep-cli/app" --no-ansi App; dc3=$?
+    [ $dc1 = 0 ] && grep -q "info: App.lean:.*15" "$out/nat-dep-init.log" \
+      && [ "$dst0" = "$dst1" ] && ! grep -q "info: App.lean:.*15" "$out/nat-dep-olean.log" \
+      && ! grep -q "panicked at" "$out/nat-dep-olean.log" \
+      && [ $dc3 = 0 ] && grep -q "info: App.lean:.*25" "$out/nat-dep-norm.log" \
+      && check_state_clean "$w/nat-dep-cli/app/.lake/leap" \
+      && ok_dep_cli=1
+  fi
+  [ $c1 = 0 ] && [ $no_nat1 = 1 ] && [ $c2 = 0 ] && [ $no_nat2 = 1 ] && [ $c3 = 0 ] && [ $ok3 = 1 ] \
+    && [ $ok_cedit_o = 1 ] && [ $ok_cedit_n = 1 ] && [ $ok_swap_o = 1 ] && [ $ok_swap_n = 1 ] \
+    && [ $ok_stale_o = 1 ] && [ $ok_stale_n = 1 ] && [ $clean_cli = 1 ] && [ $ok_dep_cli = 1 ]
+  row native-olean-only $(( $? == 0 )) "cold($c1,$no_nat1) miss($c2,$no_nat2) norm($c3,$ok3) cedit($ok_cedit_o,$ok_cedit_n) swap($ok_swap_o,$ok_swap_n) stale($ok_stale_o,$ok_stale_n) clean($clean_cli) dep($ok_dep_cli)"
+  rm -rf "$w/nat-cli" "$w/nat-dep-cli" "$w/home-nat-cli"
+
+  # lsp-native-never-always:
+  # - LSP never converts without building natives or panicking, strictly produces missing-primitive error & no stale #eval;
+  # - Reopen under never proves no child build/republication via sentinel file + status.jsonl inode + sawDepBuild==False;
+  # - LSP always builds natives -> 15;
+  # - Editing ONLY c/add.c (+10 -> +20): never does no native work & no stale 15, always -> 25;
+  # - Swapping moreLinkObjs add.o -> add2.o (+30) with add.o intact: never does no native work & no stale 25, always -> 35;
+  # - Deleting add2.o: stale never does no native work & no stale 35, stale always -> 35;
+  # - Dependency package dep_nat: always -> 15, edit dep_nat/c/add.c (+10 -> +20) -> never (no native work, no stale 15) -> always -> 25.
+  cp -r "$w/native-base" "$w/nat-lsp"
+  nat_o="$w/nat-lsp/.lake/build/c/add.o"
+  nat_o2="$w/nat-lsp/.lake/build/c/add2.o"
+  st0=$(stat -c '%Y:%i' "$nat_o")
+  HOME_NAME=nat-lsp lsp_open nat-lsp-pure "$w/nat-lsp" never NatPure.lean; l1=$?
+  HOME_NAME=nat-lsp lsp_open nat-lsp-use-never "$w/nat-lsp" never NatUse.lean; l2=$?
+  st1=$(stat -c '%Y:%i' "$nat_o")
+  ino1=$(stat -c '%i' "$w/nat-lsp/.lake/leap/build/status.jsonl" 2>/dev/null || echo 0)
+  touch "$w/nat-lsp/.lake/leap/build/.no-republish-sentinel"
+  HOME_NAME=nat-lsp lsp_open nat-lsp-use-never2 "$w/nat-lsp" never NatUse.lean; l3=$?
+  ino2=$(stat -c '%i' "$w/nat-lsp/.lake/leap/build/status.jsonl" 2>/dev/null || echo 1)
+  ok_never=0
+  [ $l1 = 0 ] && [ $l2 = 0 ] && [ $l3 = 0 ] && [ "$st0" = "$st1" ] \
+    && [ -f "$w/nat-lsp/.lake/leap/build/.no-republish-sentinel" ] && [ "$ino1" != "0" ] && [ "$ino1" = "$ino2" ] \
+    && [ ! -e "$w/nat-lsp/.lake/leap/natives.json" ] && [ ! -e "$w/nat-lsp/.lake/leap/natives-built.json" ] \
+    && check_lsp_json "$out/nat-lsp-pure.log" ok 42 2>/dev/null \
+    && check_lsp_json "$out/nat-lsp-use-never.log" missing-prim 15 2>/dev/null \
+    && check_lsp_json "$out/nat-lsp-use-never2.log" reopen-missing-prim 15 2>/dev/null \
+    && ok_never=1
+  HOME_NAME=nat-lsp lsp_open nat-lsp-use-always "$w/nat-lsp" always NatUse.lean; l4=$?
+  ok_always=0
+  [ $l4 = 0 ] && [ -f "$w/nat-lsp/.lake/leap/natives.json" ] \
+    && check_lsp_json "$out/nat-lsp-use-always.log" ok 15 2>/dev/null \
+    && ok_always=1
+
+  # Edit ONLY c/add.c (+10 -> +20) with .o/.so/Lean untouched.
+  cat > "$w/nat-lsp/c/add.c" <<'E'
+#include <stdint.h>
+uint32_t natlib_add(uint32_t a, uint32_t b) { return a + b + 20; }
+E
+  lc_st0=$(stat -c '%Y:%i' "$nat_o")
+  HOME_NAME=nat-lsp lsp_open nat-lsp-cedit-never "$w/nat-lsp" never NatUse.lean; l5a=$?
+  lc_st1=$(stat -c '%Y:%i' "$nat_o")
+  ok_cedit_lsp=0
+  HOME_NAME=nat-lsp lsp_open nat-lsp-cedit-always "$w/nat-lsp" always NatUse.lean; l5b=$?
+  [ $l5a = 0 ] && [ "$lc_st0" = "$lc_st1" ] \
+    && check_lsp_json "$out/nat-lsp-cedit-never.log" missing-prim 15 2>/dev/null \
+    && [ $l5b = 0 ] && check_lsp_json "$out/nat-lsp-cedit-always.log" ok 25 2>/dev/null \
+    && ok_cedit_lsp=1
+
+  # Swap moreLinkObjs add.o -> add2.o (+30) with old add.o intact and (package, library) unchanged.
+  sed -i 's/moreLinkObjs := #\[add.o\]/moreLinkObjs := #[add2.o]/' "$w/nat-lsp/lakefile.lean"
+  HOME_NAME=nat-lsp lsp_open nat-lsp-swap-never "$w/nat-lsp" never NatUse.lean; l6a=$?
+  ok_swap_never=0
+  [ $l6a = 0 ] && [ ! -e "$nat_o2" ] && check_lsp_json "$out/nat-lsp-swap-never.log" stale-error 15 25 2>/dev/null && ok_swap_never=1
+  HOME_NAME=nat-lsp lsp_open nat-lsp-swap-always "$w/nat-lsp" always NatUse.lean; l6b=$?
+  ok_swap_always=0
+  [ $l6b = 0 ] && [ -f "$nat_o2" ] && check_lsp_json "$out/nat-lsp-swap-always.log" ok 35 2>/dev/null && ok_swap_always=1
+
+  # Delete add2.o -> stale never vs stale always.
+  rm -f "$nat_o2"
+  HOME_NAME=nat-lsp lsp_open nat-lsp-stale-never "$w/nat-lsp" never NatUse.lean; l7=$?
+  ok_sn=0
+  [ $l7 = 0 ] && [ ! -e "$nat_o2" ] && check_lsp_json "$out/nat-lsp-stale-never.log" missing-prim 15 25 35 2>/dev/null && ok_sn=1
+  HOME_NAME=nat-lsp lsp_open nat-lsp-stale-always "$w/nat-lsp" always NatUse.lean; l8=$?
+  ok_sa=0
+  [ $l8 = 0 ] && [ -f "$nat_o2" ] && check_lsp_json "$out/nat-lsp-stale-always.log" ok 35 2>/dev/null && ok_sa=1
+  clean_lsp=0
+  check_state_clean "$w/nat-lsp/.lake/leap" && clean_lsp=1
+
+  # Dependency package dep_nat in LSP (always -> 15, edit dep_nat/c/add.c -> never -> always -> 25).
+  ok_dep_lsp=0
+  if make_dep_native_fixture "$w/nat-dep-lsp"; then
+    HOME_NAME=nat-lsp lsp_open nat-dep-lsp-always1 "$w/nat-dep-lsp/app" always App.lean; dl1=$?
+    cat > "$w/nat-dep-lsp/dep_nat/c/add.c" <<'E'
+#include <stdint.h>
+uint32_t depnat_add(uint32_t a, uint32_t b) { return a + b + 20; }
+E
+    dep_o="$w/nat-dep-lsp/dep_nat/.lake/build/c/add.o"
+    dst0=$(stat -c '%Y:%i' "$dep_o")
+    HOME_NAME=nat-lsp lsp_open nat-dep-lsp-never "$w/nat-dep-lsp/app" never App.lean; dl2=$?
+    dst1=$(stat -c '%Y:%i' "$dep_o")
+    HOME_NAME=nat-lsp lsp_open nat-dep-lsp-always2 "$w/nat-dep-lsp/app" always App.lean; dl3=$?
+    [ $dl1 = 0 ] && check_lsp_json "$out/nat-dep-lsp-always1.log" ok 15 2>/dev/null \
+      && [ $dl2 = 0 ] && [ "$dst0" = "$dst1" ] && check_lsp_json "$out/nat-dep-lsp-never.log" missing-prim 15 2>/dev/null \
+      && [ $dl3 = 0 ] && check_lsp_json "$out/nat-dep-lsp-always2.log" ok 25 2>/dev/null \
+      && check_state_clean "$w/nat-dep-lsp/app/.lake/leap" \
+      && ok_dep_lsp=1
+  fi
+  # Materialized native-derived Lean constant (`NatMid.natMidVal` computed via `NatMat.add` at elab time,
+  # imported by `NatTop` which never calls `NatMat.add` directly):
+  # Phase A: fresh stock stand-in under never (15, reopen skips child build) -> edit ONLY c/add.c (+10 -> +20)
+  #          -> never refuses stale 15 without building natives -> always recovers 25.
+  # Phase B: after always (25, warm .lake/leap/set + natives.json) -> edit ONLY c/add.c (+20 -> +30)
+  #          -> never refuses stale 25 without building natives -> always recovers 35.
+  ok_mat_lsp=0
+  if make_materialized_native_fixture "$w/nat-mat-lsp"; then
+    mat_o="$w/nat-mat-lsp/.lake/build/c/add.o"
+    mst0=$(stat -c '%Y:%i' "$mat_o")
+    HOME_NAME=nat-lsp lsp_open nat-mat-never1 "$w/nat-mat-lsp" never NatTop.lean; ml1=$?
+    mst1=$(stat -c '%Y:%i' "$mat_o")
+    mino1=$(stat -c '%i' "$w/nat-mat-lsp/.lake/leap/build/status.jsonl" 2>/dev/null || echo 0)
+    touch "$w/nat-mat-lsp/.lake/leap/build/.no-republish-sentinel"
+    HOME_NAME=nat-lsp lsp_open nat-mat-never2 "$w/nat-mat-lsp" never NatTop.lean; ml2=$?
+    mino2=$(stat -c '%i' "$w/nat-mat-lsp/.lake/leap/build/status.jsonl" 2>/dev/null || echo 1)
+    mat_reopen_ok=0
+    [ -f "$w/nat-mat-lsp/.lake/leap/build/.no-republish-sentinel" ] && [ "$mino1" != "0" ] && [ "$mino1" = "$mino2" ] \
+      && [ ! -e "$w/nat-mat-lsp/.lake/leap/natives.json" ] && mat_reopen_ok=1
+
+    cat > "$w/nat-mat-lsp/c/add.c" <<'E'
+#include <stdint.h>
+uint32_t natmat_add(uint32_t a, uint32_t b) { return a + b + 20; }
+E
+    mst2=$(stat -c '%Y:%i' "$mat_o")
+    HOME_NAME=nat-lsp lsp_open nat-mat-cedit1-never "$w/nat-mat-lsp" never NatTop.lean; ml3=$?
+    mst3=$(stat -c '%Y:%i' "$mat_o")
+    HOME_NAME=nat-lsp lsp_open nat-mat-cedit1-always "$w/nat-mat-lsp" always NatTop.lean; ml4=$?
+
+    cat > "$w/nat-mat-lsp/c/add.c" <<'E'
+#include <stdint.h>
+uint32_t natmat_add(uint32_t a, uint32_t b) { return a + b + 30; }
+E
+    mst4=$(stat -c '%Y:%i' "$mat_o")
+    HOME_NAME=nat-lsp lsp_open nat-mat-cedit2-never "$w/nat-mat-lsp" never NatTop.lean; ml5=$?
+    mst5=$(stat -c '%Y:%i' "$mat_o")
+    HOME_NAME=nat-lsp lsp_open nat-mat-cedit2-always "$w/nat-mat-lsp" always NatTop.lean; ml6=$?
+
+    [ $ml1 = 0 ] && [ $ml2 = 0 ] && [ "$mst0" = "$mst1" ] && [ "$mat_reopen_ok" = 1 ] \
+      && check_lsp_json "$out/nat-mat-never1.log" ok 15 2>/dev/null \
+      && check_lsp_json "$out/nat-mat-never2.log" reopen-ok 15 2>/dev/null \
+      && [ $ml3 = 0 ] && [ "$mst2" = "$mst3" ] && check_lsp_json "$out/nat-mat-cedit1-never.log" stale-error 15 2>/dev/null \
+      && [ $ml4 = 0 ] && check_lsp_json "$out/nat-mat-cedit1-always.log" ok 25 2>/dev/null \
+      && [ $ml5 = 0 ] && [ "$mst4" = "$mst5" ] && check_lsp_json "$out/nat-mat-cedit2-never.log" stale-error 15 25 2>/dev/null \
+      && [ $ml6 = 0 ] && check_lsp_json "$out/nat-mat-cedit2-always.log" ok 35 2>/dev/null \
+      && check_state_clean "$w/nat-mat-lsp/.lake/leap" \
+      && ok_mat_lsp=1
+  fi
+  [ $ok_never = 1 ] && [ $ok_always = 1 ] && [ $ok_cedit_lsp = 1 ] && [ $ok_swap_never = 1 ] \
+    && [ $ok_swap_always = 1 ] && [ $ok_sn = 1 ] && [ $ok_sa = 1 ] && [ $clean_lsp = 1 ] && [ $ok_dep_lsp = 1 ] && [ $ok_mat_lsp = 1 ]
+  row lsp-native-never-always $(( $? == 0 )) "never($ok_never) always($ok_always) cedit($ok_cedit_lsp) swap($ok_swap_never,$ok_swap_always) stale($ok_sn,$ok_sa) clean($clean_lsp) dep($ok_dep_lsp) mat($ok_mat_lsp)"
+  rm -rf "$w/nat-lsp" "$w/nat-dep-lsp" "$w/nat-mat-lsp" "$w/home-nat-lsp"
+fi
+rm -rf "$w/native-base"
+
+# concurrent-plans:
+# Wave 1: concurrent CLI (normal, --no-olean, --olean-only, same-key, >KEEP distinct targets) + LSP (never, always)
+#         on one workspace without clobbering plan flags, panicking on eviction/refresh, or leaking temps.
+# Wave 2: concurrent ACTUAL module replacement (repeatedly editing & rebuilding Mod.Shared into .lake/leap/set)
+#         while concurrent CLI builds and LSP sessions read Mod.User importing Mod.Shared without ENOENT or panics.
+mkdir -p "$w/conc/Mod"
+printf '%s\n' "$LEAN_TOOLCHAIN" > "$w/conc/lean-toolchain"
+{
+  echo 'import Lake'
+  echo 'open Lake DSL'
+  echo 'package concproj'
+  echo '@[default_target]'
+  echo 'lean_lib Mod.M0 where'
+  echo '  roots := #[`Mod.M0]'
+  for i in $(seq 1 10); do
+    echo "lean_lib Mod.M$i where"
+    echo "  roots := #[\`Mod.M$i]"
+  done
+  echo 'lean_lib Mod.Shared where'
+  echo '  roots := #[`Mod.Shared]'
+  echo 'lean_lib Mod.User where'
+  echo '  roots := #[`Mod.User]'
+} > "$w/conc/lakefile.lean"
+for i in $(seq 0 10); do
+  printf 'def m%d : Nat := %d\n#eval m%d\n' "$i" "$i" "$i" > "$w/conc/Mod/M$i.lean"
+done
+printf 'def sharedVal : Nat := 100\n' > "$w/conc/Mod/Shared.lean"
+printf 'import Mod.Shared\n#eval sharedVal\n' > "$w/conc/Mod/User.lean"
+if (cd "$w/conc" && "$TC/lake" build Mod.M0 Mod.M1 Mod.M2 Mod.M3 Mod.M4 Mod.M5 Mod.M6 Mod.M7 Mod.M8 Mod.M9 Mod.M10 Mod.Shared Mod.User) > "$out/conc-lake.log" 2>&1; then
+  # Warm resolver and lsp-server once so all concurrent processes race directly on plan_cache, build, and set.
+  HOME_NAME=conc build conc-warm "$w/conc" --no-ansi --olean-only Mod.M0 >/dev/null 2>&1 || true
+  HOME_NAME=conc lsp_open conc-warm-lsp "$w/conc" never Mod/M0.lean >/dev/null 2>&1 || true
+  rm -rf "$w/conc/.lake/leap"
+  conc_pids=()
+  for i in 1 2 3 4 5; do
+    HOME_NAME=conc build "conc-norm-$i" "$w/conc" --no-ansi "Mod.M$i" &
+    conc_pids+=($!)
+  done
+  for i in 6 7; do
+    HOME_NAME=conc build "conc-noolean-$i" "$w/conc" --no-ansi --no-olean "Mod.M$i" &
+    conc_pids+=($!)
+  done
+  for i in 8 9; do
+    HOME_NAME=conc build "conc-oleanonly-$i" "$w/conc" --no-ansi --olean-only "Mod.M$i" &
+    conc_pids+=($!)
+  done
+  HOME_NAME=conc build conc-same-norm "$w/conc" --no-ansi Mod.M10 & conc_pids+=($!)
+  HOME_NAME=conc build conc-same-noolean "$w/conc" --no-ansi --no-olean Mod.M10 & conc_pids+=($!)
+  HOME_NAME=conc build conc-same-oleanonly "$w/conc" --no-ansi --olean-only Mod.M10 & conc_pids+=($!)
+  HOME_NAME=conc lsp_open conc-lsp-never "$w/conc" never Mod/M0.lean & conc_pids+=($!)
+  HOME_NAME=conc lsp_open conc-lsp-always "$w/conc" always Mod/M1.lean & conc_pids+=($!)
+  conc_fail=0
+  for pid in "${conc_pids[@]}"; do
+    wait "$pid" || conc_fail=$((conc_fail + 1))
+  done
+
+  # Wave 2: seed Mod.Shared + Mod.User, then race writer replacing Mod.Shared's artifact in .lake/leap/set
+  # against concurrent CLI builds of Mod.User and concurrent LSP sessions reading Mod.User.
+  HOME_NAME=conc build conc-repl-seed "$w/conc" --no-ansi Mod.User || conc_fail=$((conc_fail + 1))
+  repl_pids=()
+  (
+    for v in 101 102 103 104 105; do
+      printf 'def sharedVal : Nat := %d\n' "$v" > "$w/conc/Mod/Shared.lean.tmp"
+      mv "$w/conc/Mod/Shared.lean.tmp" "$w/conc/Mod/Shared.lean"
+      HOME_NAME=conc build "conc-repl-writer-$v" "$w/conc" --no-ansi --no-olean Mod.Shared || exit 1
+    done
+  ) & repl_pids+=($!)
+  for r in 1 2 3 4; do
+    HOME_NAME=conc build "conc-repl-cli-$r" "$w/conc" --no-ansi --no-olean Mod.User & repl_pids+=($!)
+    HOME_NAME=conc lsp_open "conc-repl-lsp-$r" "$w/conc" never Mod/User.lean & repl_pids+=($!)
+  done
+  repl_fail=0
+  for pid in "${repl_pids[@]}"; do
+    wait "$pid" || repl_fail=$((repl_fail + 1))
+  done
+  HOME_NAME=conc lsp_open conc-repl-lsp-final "$w/conc" never Mod/User.lean || repl_fail=$((repl_fail + 1))
+
+  conc_check=$(python3 - "$out" "$w/conc/.lake/leap" <<'PY' 2>&1
+import json, pathlib, sys
+out, state = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+for p in sorted(out.glob("conc-*.log")):
+    txt = p.read_text(errors="replace")
+    assert "panicked at" not in txt, f"panic in {p.name}"
+    assert "No such file or directory" not in txt, f"ENOENT in {p.name}: {txt[-400:]}"
+for name in ("conc-noolean-6.log", "conc-noolean-7.log", "conc-same-noolean.log"):
+    txt = (out / name).read_text(errors="replace")
+    assert "from stock .olean" not in txt, f"--no-olean used stock olean in {name}"
+for name, expected in (("conc-lsp-never.log", ["0"]), ("conc-lsp-always.log", ["1"])):
+    d = json.loads((out / name).read_text().splitlines()[-1])
+    assert d["done"] and not d["panicked"] and d["errors"] == 0 and d["infos"] == expected, f"{name}: {d}"
+valid_vals = {str(v) for v in range(100, 106)}
+for r in range(1, 5):
+    name = f"conc-repl-lsp-{r}.log"
+    d = json.loads((out / name).read_text().splitlines()[-1])
+    assert d["done"] and not d["panicked"], f"{name}: {d}"
+    if d["errors"] == 0:
+        assert len(d["infos"]) == 1 and d["infos"][0] in valid_vals, f"{name} unexpected infos: {d}"
+    else:
+        err = d.get("firstError") or ""
+        assert d["errors"] == 1 and ("the dependency set changed while the file opened" in err or "Dependencies are out of date" in err), f"{name} unexpected error: {d}"
+dfinal = json.loads((out / "conc-repl-lsp-final.log").read_text().splitlines()[-1])
+assert dfinal["done"] and not dfinal["panicked"] and dfinal["errors"] == 0 and dfinal["infos"] == ["105"], f"final: {dfinal}"
+plans = state / "plans"
+entries = [p for p in plans.iterdir() if p.name != ".lock"]
+assert 1 <= len(entries) <= 8, f"plan_cache entries={len(entries)}"
+for p in entries:
+    assert p.is_dir() and len(p.name) == 32 and all(c in "0123456789abcdef" for c in p.name), f"bad plan dir {p.name}"
+    for f in ("plan.json", "observed.json", "snapshot.json"):
+        json.loads((p / f).read_text())
+leaked = [p.name for p in state.iterdir()
+          if ".tmp-" in p.name or p.name.startswith((
+              "plan-run-", "meta-", "stock-modules-", "stock-oleans-", "build-", "natives-check-", "natives-list-", "natives-built", "build-old-"))]
+assert not leaked, f"leaked temps: {leaked}"
+print(f"ok ({len(entries)} plan entries, wave2 replacement ok, 0 leaks)")
+PY
+  ); conc_py=$?
+  [ "$conc_fail" = 0 ] && [ "$repl_fail" = 0 ] && [ "$conc_py" = 0 ]
+  row concurrent-plans $(( $? == 0 )) "wave1 failed $conc_fail of ${#conc_pids[@]}; wave2 failed $repl_fail of ${#repl_pids[@]}; $conc_check"
+else
+  row concurrent-plans 0 "lake build of conc fixture failed"
+fi
+rm -rf "$w/conc" "$w/home-conc"
+
+# CLI `-Dname=value` support for `leap lean` (standalone, scratch, declared target, declared dependency under
+# `.lake/packages`), matching stock Lean 4.36 two-phase validation (`Shell.lean:264-276`), exact-key setup merge
+# (`Elab/Frontend.lean:306`), `reparseOptions`, stock `.olean` isolation, and dependency-set isolation.
+dashd_dir="$w/dashd"
+dashd_home="$w/home-dashd"
+mkdir -p "$dashd_dir" "$dashd_home/.cache/leap/toolchains" "$dashd_dir/bin"
+ln -sfn "$set" "$dashd_home/.cache/leap/toolchains/$LEAN_ELAN"
+for shared_cache in native prepared image-hashes; do
+  [ -e "$HOME/.cache/leap/$shared_cache" ] && ln -sfn "$HOME/.cache/leap/$shared_cache" "$dashd_home/.cache/leap/$shared_cache"
+done
+ln -sfn "$BIN" "$dashd_dir/bin/leap"
+ln -sfn "$BIN" "$dashd_dir/bin/lake"
+ln -sfn "$BIN" "$dashd_dir/bin/lean"
+
+dashd_detail=$(
+  set -euo pipefail
+  LEAP="$dashd_dir/bin/leap"
+  LAKE="$dashd_dir/bin/lake"
+  LEAN="$dashd_dir/bin/lean"
+  run_in() {
+    local d=$1; shift
+    (cd "$d" && HOME="$dashd_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" "$@") 2>&1
+  }
+  expect_ok_has() {
+    local d=$1 needle=$2; shift 2
+    local txt
+    txt=$(run_in "$d" "$@") || { echo "unexpected fail ($*): ${txt: -300}"; exit 1; }
+    printf '%s\n' "$txt" | grep -qF -- "$needle" || { echo "missing '$needle' in ($*): ${txt: -300}"; exit 1; }
+  }
+  expect_fail_has() {
+    local d=$1 needle=$2; shift 2
+    local txt rc=0
+    txt=$(run_in "$d" "$@") || rc=$?
+    [ "$rc" -ne 0 ] || { echo "expected fail ($*) got 0: ${txt: -300}"; exit 1; }
+    printf '%s\n' "$txt" | grep -qF -- "$needle" || { echo "missing '$needle' in fail ($*): ${txt: -300}"; exit 1; }
+  }
+
+  # 1. Standalone (`import Lean` + Init-only) + shims + two-phase validation + `weak.Elab.async=false`
+  mkdir -p "$dashd_dir/standalone"
+  cat > "$dashd_dir/standalone/Check.lean" <<'LEAN'
+import Lean
+open Lean
+run_meta do
+  logInfo m!"A:{Lean.maxHeartbeats.get (← getOptions)}/{(← readThe Core.Context).maxHeartbeats}/async={Lean.Elab.async.get (← getOptions)}"
+set_option maxHeartbeats 31415 in
+run_meta do
+  logInfo m!"B:{Lean.maxHeartbeats.get (← getOptions)}/{(← readThe Core.Context).maxHeartbeats}"
+run_meta do
+  logInfo m!"C:{Lean.maxHeartbeats.get (← getOptions)}/{(← readThe Core.Context).maxHeartbeats}"
+LEAN
+  cat > "$dashd_dir/standalone/InitOnly.lean" <<'LEAN'
+def sumTo : Nat → Nat | 0 => 0 | n + 1 => (n + 1) + sumTo n
+theorem heavy : sumTo 15 = 120 ∧ (∀ a b c d : Nat, a + b + c + d = d + c + b + a) := by
+  constructor
+  · decide
+  · intro a b c d; omega
+LEAN
+  expect_ok_has "$dashd_dir/standalone" "A:200000/200000000/async=true" "$LEAP" lean Check.lean
+  expect_fail_has "$dashd_dir/standalone" "heartbeats" "$LEAP" lean -DmaxHeartbeats=1 Check.lean
+  txt=$(run_in "$dashd_dir/standalone" "$LEAP" lean -DmaxHeartbeats=20000 Check.lean)
+  printf '%s\n' "$txt" | grep -qF "A:20000/20000000/async=true"
+  printf '%s\n' "$txt" | grep -qF "B:31415/31415000"
+  printf '%s\n' "$txt" | grep -qF "C:20000/20000000"
+  expect_ok_has "$dashd_dir/standalone" "A:20000/20000000/async=true" "$LEAP" lean -D maxHeartbeats=20000 Check.lean
+  expect_ok_has "$dashd_dir/standalone" "A:20000/20000000/async=true" "$LEAP" lean -Dweak.maxHeartbeats=bad -Dweak.maxHeartbeats=20000 Check.lean
+  expect_fail_has "$dashd_dir/standalone" "must be a natural number" "$LEAP" lean -DmaxHeartbeats=bad -DmaxHeartbeats=20000 Check.lean
+  expect_ok_has "$dashd_dir/standalone" "A:200000/200000000/async=false" "$LEAP" lean -Dweak.Elab.async=false Check.lean
+  expect_fail_has "$dashd_dir/standalone" "argument must contain '='" "$LEAP" lean -Dfoo Check.lean
+  expect_fail_has "$dashd_dir/standalone" "unknown configuration option 'noSuchOpt'" "$LEAP" lean -DnoSuchOpt=1 Check.lean
+  expect_fail_has "$dashd_dir/standalone" "unknown option" "$LEAP" build -DmaxHeartbeats=20000
+  expect_ok_has "$dashd_dir/standalone" "A:200000/200000000/async=true" "$LEAP" lean Check.lean
+  expect_ok_has "$dashd_dir/standalone" "A:20000/20000000/async=true" "$LAKE" env lean -DmaxHeartbeats=20000 Check.lean
+  expect_ok_has "$dashd_dir/standalone" "A:20000/20000000/async=true" "$LEAN" -DmaxHeartbeats=20000 Check.lean
+  expect_ok_has "$dashd_dir/standalone" "Built InitOnly" "$LEAP" lean -DmaxHeartbeats=20000 InitOnly.lean
+  expect_fail_has "$dashd_dir/standalone" "heartbeats" "$LEAP" lean -DmaxHeartbeats=1 InitOnly.lean
+
+  # 2. Workspace with external dependency under `.lake/packages/extdep`:
+  #    - custom option visibility (`extdep.flag` invalid->valid when imported, rejected when unimported, weak ignored)
+  #    - prebuilt stock `.olean` + warm default cache + cached-plan Path A & `--reconfigure` Path B
+  #    - overridden declared dependency target `.lake/packages/extdep/ExtDep/Mid.lean` excluded from dependency_set
+  #    - scratch file importing `ExtDep.Mid`
+  mkdir -p "$dashd_dir/ws/App" "$dashd_dir/ws/.lake/packages/extdep/ExtDep"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dashd_dir/ws/lean-toolchain"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dashd_dir/ws/.lake/packages/extdep/lean-toolchain"
+  cat > "$dashd_dir/ws/.lake/packages/extdep/lakefile.toml" <<'TOML'
+name = "extdep"
+defaultTargets = ["ExtDep"]
+[[lean_lib]]
+name = "ExtDep"
+TOML
+  cat > "$dashd_dir/ws/.lake/packages/extdep/ExtDep/Base.lean" <<'LEAN'
+import Lean
+register_option extdep.flag : Bool := { defValue := false, descr := "custom option" }
+open Lean
+run_meta do logInfo m!"BASE:{Lean.maxHeartbeats.get (← getOptions)}"
+LEAN
+  cat > "$dashd_dir/ws/.lake/packages/extdep/ExtDep/Mid.lean" <<'LEAN'
+import Lean
+import ExtDep.Base
+open Lean
+run_meta do
+  logInfo m!"MID:{Lean.maxHeartbeats.get (← getOptions)}/{(← readThe Core.Context).maxHeartbeats}/flag={extdep.flag.get (← getOptions)}"
+LEAN
+  cat > "$dashd_dir/ws/.lake/packages/extdep/ExtDep/Top.lean" <<'LEAN'
+import ExtDep.Mid
+def extTop : Nat := 1
+LEAN
+  cat > "$dashd_dir/ws/.lake/packages/extdep/ExtDep.lean" <<'LEAN'
+import ExtDep.Top
+LEAN
+  cat > "$dashd_dir/ws/lakefile.toml" <<'TOML'
+name = "app"
+defaultTargets = ["App"]
+[[require]]
+name = "extdep"
+path = ".lake/packages/extdep"
+[[lean_lib]]
+name = "App"
+TOML
+  cat > "$dashd_dir/ws/App/Main.lean" <<'LEAN'
+import Lean
+import ExtDep.Mid
+open Lean
+run_meta do
+  logInfo m!"MAIN:{Lean.maxHeartbeats.get (← getOptions)}/{(← readThe Core.Context).maxHeartbeats}/flag={extdep.flag.get (← getOptions)}"
+LEAN
+  cat > "$dashd_dir/ws/App/NoDep.lean" <<'LEAN'
+import Lean
+open Lean
+run_meta do logInfo m!"NODEP:{Lean.maxHeartbeats.get (← getOptions)}"
+LEAN
+  cat > "$dashd_dir/ws/App.lean" <<'LEAN'
+import App.Main
+import App.NoDep
+LEAN
+  cat > "$dashd_dir/ws/Scratch.lean" <<'LEAN'
+import Lean
+import ExtDep.Mid
+open Lean
+run_meta do logInfo m!"SCR:{Lean.maxHeartbeats.get (← getOptions)}/{(← readThe Core.Context).maxHeartbeats}"
+LEAN
+
+  # Cold overridden run on declared dependency target under `.lake/packages/extdep`
+  txt=$(run_in "$dashd_dir/ws" "$LEAP" lean -DmaxHeartbeats=20000 .lake/packages/extdep/ExtDep/Mid.lean)
+  printf '%s\n' "$txt" | grep -qF "BASE:200000"
+  printf '%s\n' "$txt" | grep -qF "MID:20000/20000000/flag=false"
+  [ ! -d "$dashd_dir/ws/.lake/leap/set" ]
+
+  # Prebuild stock `.olean`s and prime default workspace build
+  (cd "$dashd_dir/ws" && "$TC/lake" build) >/dev/null 2>&1
+  run_in "$dashd_dir/ws" "$LEAP" build >/dev/null
+  set_before=$(cd "$dashd_dir/ws/.lake/leap" && sha256sum dependency-set.json set/modules.txt set/artifacts/* | sha256sum)
+
+  # Overridden dependency target under warm workspace: must NOT vanish as present in dependency_set!
+  expect_fail_has "$dashd_dir/ws" "heartbeats" "$LEAP" lean -DmaxHeartbeats=1 .lake/packages/extdep/ExtDep/Mid.lean
+  expect_ok_has "$dashd_dir/ws" "MID:20000/20000000/flag=false" "$LEAP" lean -DmaxHeartbeats=20000 .lake/packages/extdep/ExtDep/Mid.lean
+  expect_ok_has "$dashd_dir/ws" "MID:200000/200000000/flag=true" "$LEAP" lean -Dextdep.flag=bad -Dextdep.flag=true .lake/packages/extdep/ExtDep/Mid.lean
+  run_in "$dashd_dir/ws" "$LEAP" lean .lake/packages/extdep/ExtDep/Mid.lean >/dev/null
+
+  # Declared root target with prebuilt stock `.olean` + warm cache (Path A cached plan & Path B --reconfigure)
+  expect_ok_has "$dashd_dir/ws" "MAIN:200000/200000000/flag=false" "$LEAP" lean App/Main.lean
+  expect_fail_has "$dashd_dir/ws" "heartbeats" "$LEAP" lean -DmaxHeartbeats=1 App/Main.lean
+  expect_fail_has "$dashd_dir/ws" "heartbeats" "$LEAP" lean --reconfigure -DmaxHeartbeats=1 App/Main.lean
+  expect_ok_has "$dashd_dir/ws" "MAIN:20000/20000000/flag=true" "$LEAP" lean -DmaxHeartbeats=20000 -Dextdep.flag=bad -Dextdep.flag=true App/Main.lean
+  expect_ok_has "$dashd_dir/ws" "MAIN:200000/200000000/flag=false" "$LEAP" lean App/Main.lean
+
+  # Option visibility: unimported custom option fails unless weak-prefixed
+  expect_fail_has "$dashd_dir/ws" "unknown configuration option 'extdep.flag'" "$LEAP" lean -Dextdep.flag=true App/NoDep.lean
+  expect_ok_has "$dashd_dir/ws" "NODEP:200000" "$LEAP" lean -Dweak.extdep.flag=true App/NoDep.lean
+
+  # Scratch file inside workspace
+  expect_fail_has "$dashd_dir/ws" "heartbeats" "$LEAP" lean -DmaxHeartbeats=1 Scratch.lean
+  expect_ok_has "$dashd_dir/ws" "SCR:20000/20000000" "$LEAP" lean -DmaxHeartbeats=20000 Scratch.lean
+  expect_ok_has "$dashd_dir/ws" "SCR:200000/200000000" "$LEAP" lean Scratch.lean
+
+  # Default workspace set and dependency-set.json memo stayed byte-for-byte unchanged
+  set_after=$(cd "$dashd_dir/ws/.lake/leap" && sha256sum dependency-set.json set/modules.txt set/artifacts/* | sha256sum)
+  [ "$set_before" = "$set_after" ] || { echo "default workspace set or dependency-set.json changed"; exit 1; }
+
+  # 3. Exact-key setup merge: strong CLI vs weak Lake setup AND weak CLI vs strong/weak Lake setup
+  mkdir -p "$dashd_dir/ws-weak" "$dashd_dir/ws-strong"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dashd_dir/ws-weak/lean-toolchain"
+  cat > "$dashd_dir/ws-weak/lakefile.toml" <<'TOML'
+name = "wsweak"
+defaultTargets = ["WsWeak"]
+[leanOptions]
+weak.maxHeartbeats = 20000
+[[lean_lib]]
+name = "WsWeak"
+TOML
+  cat > "$dashd_dir/ws-weak/WsWeak.lean" <<'LEAN'
+import Lean
+open Lean
+run_meta do logInfo m!"WEAK:{Lean.maxHeartbeats.get (← getOptions)}"
+LEAN
+  expect_ok_has "$dashd_dir/ws-weak" "WEAK:12345" "$LEAP" lean -DmaxHeartbeats=12345 WsWeak.lean
+  expect_ok_has "$dashd_dir/ws-weak" "WEAK:20000" "$LEAP" lean -Dweak.maxHeartbeats=bad WsWeak.lean
+
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dashd_dir/ws-strong/lean-toolchain"
+  cat > "$dashd_dir/ws-strong/lakefile.toml" <<'TOML'
+name = "wsstrong"
+defaultTargets = ["WsStrong"]
+[leanOptions]
+maxHeartbeats = 20000
+[[lean_lib]]
+name = "WsStrong"
+TOML
+  cat > "$dashd_dir/ws-strong/WsStrong.lean" <<'LEAN'
+import Lean
+open Lean
+run_meta do logInfo m!"STRONG:{Lean.maxHeartbeats.get (← getOptions)}/pp={Lean.pp.all.get (← getOptions)}"
+LEAN
+  expect_ok_has "$dashd_dir/ws-strong" "STRONG:20000/pp=true" "$LEAP" lean -DmaxHeartbeats=1 -Dpp.all=true WsStrong.lean
+  expect_fail_has "$dashd_dir/ws-strong" "must be a natural number" "$LEAP" lean -Dweak.maxHeartbeats=bad WsStrong.lean
+  expect_fail_has "$dashd_dir/ws-strong" "must be a natural number" "$LEAP" lean -DmaxHeartbeats=bad WsStrong.lean
+
+  echo "ok (standalone, Init-only, shims, two-phase weak/strong setup merge, dep package target, unchanged default set)"
+) 2>&1
+dashd_rc=$?
+row lean-dash-d $(( dashd_rc == 0 )) "$dashd_detail"
+rm -rf "$dashd_dir" "$dashd_home"
