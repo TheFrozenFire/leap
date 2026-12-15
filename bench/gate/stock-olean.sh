@@ -1715,7 +1715,7 @@ import pathlib, sys
 state = pathlib.Path(sys.argv[1])
 leaked = [p.name for p in state.iterdir()
           if ".tmp-" in p.name or p.name.startswith((
-              "plan-run-", "meta-", "stock-modules-", "stock-oleans-", "build-", "natives-check-", "natives-list-", "natives-built", "build-old-"))]
+              "plan-run-", "meta-", "stock-modules-", "stock-oleans-", "build-", "natives-check-", "natives-list-", "natives-built", "natives-after-obs-", "build-old-"))]
 assert not leaked, f"leaked temps: {leaked}"
 for sub in ("natives-check", "stock-check"):
     nc = state / sub
@@ -2077,7 +2077,7 @@ for p in entries:
         json.loads((p / f).read_text())
 leaked = [p.name for p in state.iterdir()
           if ".tmp-" in p.name or p.name.startswith((
-              "plan-run-", "meta-", "stock-modules-", "stock-oleans-", "build-", "natives-check-", "natives-list-", "natives-built", "build-old-"))]
+              "plan-run-", "meta-", "stock-modules-", "stock-oleans-", "build-", "natives-check-", "natives-list-", "natives-built", "natives-after-obs-", "build-old-"))]
 assert not leaked, f"leaked temps: {leaked}"
 print(f"ok ({len(entries)} plan entries, wave2 replacement ok, 0 leaks)")
 PY
@@ -4489,13 +4489,19 @@ LEAN
   # 6. Valid `:facet` target succeeds cleanly through catalog fallback.
   run_scp "$LEAP" build --no-olean Lib/B.lean:olean >/dev/null
 
-  # 7. Native workspace: priming SibA seeds `natives-check` inline so sibling SibB hits both catalog and natives-check.
+  # 7. Multi-native-library workspace: per-library `natives-check` cache serves subset sibling switches without
+  #    respawning LakeOptions, `:facet` fallbacks skip already-verified natives, C edits rebuild only the affected
+  #    library and seed `natives-check` inline, and precompiled `.so` count never duplicates across edits/switches.
   nat_ws="$scp_dir/nat-ws"
-  mkdir -p "$nat_ws/c" "$nat_ws/NatLib"
+  mkdir -p "$nat_ws/c" "$nat_ws/NatA" "$nat_ws/NatB" "$nat_ws/App"
   printf '%s\n' "$LEAN_TOOLCHAIN" > "$nat_ws/lean-toolchain"
-  cat > "$nat_ws/c/add.c" <<'C'
+  cat > "$nat_ws/c/a.c" <<'C'
 #include <stdint.h>
-uint32_t scp_nat_add(uint32_t a, uint32_t b) { return a + b + 10; }
+uint32_t scp_nat_a(uint32_t x) { return x + 10; }
+C
+  cat > "$nat_ws/c/b.c" <<'C'
+#include <stdint.h>
+uint32_t scp_nat_b(uint32_t x) { return x + 20; }
 C
   cat > "$nat_ws/lakefile.lean" <<'LEAN'
 import Lake
@@ -4503,45 +4509,109 @@ open Lake DSL
 
 package scpnat
 
-target add.o pkg : System.FilePath := do
-  let oFile := pkg.buildDir / "c" / "add.o"
-  let srcJob ← inputTextFile <| pkg.dir / "c" / "add.c"
+target a.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "a.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "a.c"
   buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"
 
-@[default_target]
-lean_lib NatLib where
-  precompileModules := true
-  moreLinkObjs := #[add.o]
-LEAN
-  cat > "$nat_ws/NatLib/Basic.lean" <<'LEAN'
-namespace NatLib
-@[extern "scp_nat_add"]
-opaque add (a b : UInt32) : UInt32
-end NatLib
-LEAN
-  cat > "$nat_ws/NatLib/SibA.lean" <<'LEAN'
-import NatLib.Basic
-#eval s!"SIBA={NatLib.add 1 2}"
-LEAN
-  cat > "$nat_ws/NatLib/SibB.lean" <<'LEAN'
-import NatLib.Basic
-#eval s!"SIBB={NatLib.add 2 3}"
-LEAN
-  out_na=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean NatLib/SibA.lean)
-  printf '%s\n' "$out_na" | grep -qF "SIBA=13"
-  [ -d "$nat_ws/.lake/leap/natives-check" ] && [ -n "$(ls -A "$nat_ws/.lake/leap/natives-check")" ] || {
-    echo "expected inline natives-check cache entry after priming SibA"
-    exit 1
-  }
-  out_nb=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean NatLib/SibB.lean)
-  printf '%s\n' "$out_nb" | grep -qF "Using cached workspace plan."
-  printf '%s\n' "$out_nb" | grep -qF "SIBB=15"
-  if printf '%s\n' "$out_nb" | grep -qF "Building native libraries..."; then
-    echo "sibling NatLib/SibB.lean unexpectedly rebuilt natives: $out_nb"
-    exit 1
-  fi
+target b.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "b.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "b.c"
+  buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"
 
-  echo "ok (sibling catalog hit, lexical symlink + external ws_link, primed-vs-reconfigure parity on .. / . / // / stray symlink / facets, inline natives-check seeding)"
+lean_lib NatA where
+  precompileModules := true
+  moreLinkObjs := #[a.o]
+
+lean_lib NatB where
+  precompileModules := true
+  moreLinkObjs := #[b.o]
+
+@[default_target]
+lean_lib App
+LEAN
+  cat > "$nat_ws/NatA/Core.lean" <<'LEAN'
+namespace NatA
+@[extern "scp_nat_a"]
+opaque f (x : UInt32) : UInt32
+end NatA
+LEAN
+  cat > "$nat_ws/NatB/Core.lean" <<'LEAN'
+namespace NatB
+@[extern "scp_nat_b"]
+opaque g (x : UInt32) : UInt32
+end NatB
+LEAN
+  cat > "$nat_ws/App/Both.lean" <<'LEAN'
+import NatA.Core
+import NatB.Core
+#eval s!"BOTH={NatA.f 1},{NatB.g 2}"
+LEAN
+  cat > "$nat_ws/App/OnlyA1.lean" <<'LEAN'
+import NatA.Core
+#eval s!"A1={NatA.f 3}"
+LEAN
+  cat > "$nat_ws/App/OnlyA2.lean" <<'LEAN'
+import NatA.Core
+#eval s!"A2={NatA.f 4}"
+LEAN
+  cat > "$nat_ws/App/OnlyB.lean" <<'LEAN'
+import NatB.Core
+#eval s!"B={NatB.g 5}"
+LEAN
+
+  out_both=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/Both.lean)
+  printf '%s\n' "$out_both" | grep -qF "BOTH=11,22"
+  nc_count=$(find "$nat_ws/.lake/leap/natives-check" -mindepth 1 -maxdepth 1 -type d | wc -l)
+  [ "$nc_count" -eq 2 ] || { echo "expected 2 per-library natives-check entries after priming Both, got $nc_count"; exit 1; }
+  pre_count0=$(find "$scp_home/.cache/leap/native/precompiled" -name '*.so' | wc -l)
+  [ "$pre_count0" -eq 2 ] || { echo "expected 2 precompiled .so files after priming Both, got $pre_count0"; exit 1; }
+
+  # Subset sibling switches hit both WorkspaceCatalog and per-library natives-check (no new nc entries, no rebuild).
+  out_a1=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyA1.lean)
+  printf '%s\n' "$out_a1" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out_a1" | grep -qF "A1=13"
+  ! printf '%s\n' "$out_a1" | grep -qF "Building native libraries..." || { echo "OnlyA1 rebuilt natives: $out_a1"; exit 1; }
+  out_b=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyB.lean)
+  printf '%s\n' "$out_b" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out_b" | grep -qF "B=25"
+  ! printf '%s\n' "$out_b" | grep -qF "Building native libraries..." || { echo "OnlyB rebuilt natives: $out_b"; exit 1; }
+  nc_count2=$(find "$nat_ws/.lake/leap/natives-check" -mindepth 1 -maxdepth 1 -type d | wc -l)
+  [ "$nc_count2" -eq 2 ] || { echo "subset switches unexpectedly created extra natives-check entries: $nc_count2"; exit 1; }
+
+  # `:facet` fallback skips inline native build when NatA is already verified.
+  out_facet=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyA1.lean:olean)
+  printf '%s\n' "$out_facet" | grep -qF "A1=13"
+  ! printf '%s\n' "$out_facet" | grep -qF "Building native libraries..." || { echo ":facet fallback rebuilt fresh natives: $out_facet"; exit 1; }
+
+  # C edit to a.c rebuilds ONLY NatA (leaving b.o untouched) and seeds NatA's natives-check inline for sibling OnlyA2.
+  st_b0=$(stat -c '%Y:%i' "$nat_ws/.lake/build/c/b.o")
+  sed -i 's/x + 10/x + 100/' "$nat_ws/c/a.c"
+  out_a1_new=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyA1.lean)
+  printf '%s\n' "$out_a1_new" | grep -qF "Building native libraries..."
+  printf '%s\n' "$out_a1_new" | grep -qF "A1=103"
+  st_b1=$(stat -c '%Y:%i' "$nat_ws/.lake/build/c/b.o")
+  [ "$st_b0" = "$st_b1" ] || { echo "editing a.c unexpectedly rebuilt b.o"; exit 1; }
+
+  # Sibling OnlyA2 right after build_natives hits seeded natives-check without rebuilding natives.
+  out_a2=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyA2.lean)
+  printf '%s\n' "$out_a2" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out_a2" | grep -qF "A2=104"
+  ! printf '%s\n' "$out_a2" | grep -qF "Building native libraries..." || { echo "OnlyA2 after build_natives rebuilt natives: $out_a2"; exit 1; }
+
+  # Deleting b.o while NatA stays fresh rebuilds ONLY NatB on App/Both.lean (leaving a.o untouched).
+  st_a0=$(stat -c '%Y:%i' "$nat_ws/.lake/build/c/a.o")
+  rm -f "$nat_ws/.lake/build/c/b.o"
+  out_both2=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/Both.lean)
+  printf '%s\n' "$out_both2" | grep -qF "BOTH=101,22"
+  st_a1=$(stat -c '%Y:%i' "$nat_ws/.lake/build/c/a.o")
+  [ "$st_a0" = "$st_a1" ] || { echo "rebuilding missing b.o unexpectedly rebuilt a.o"; exit 1; }
+
+  pre_count1=$(find "$scp_home/.cache/leap/native/precompiled" -name '*.so' | wc -l)
+  [ "$pre_count1" -eq 2 ] || { echo "precompiled .so count duplicated ($pre_count0 -> $pre_count1)"; exit 1; }
+  check_state_clean "$nat_ws/.lake/leap"
+
+  echo "ok (sibling catalog hit, lexical symlink + external ws_link, primed-vs-reconfigure parity on .. / . / // / stray symlink / facets, per-library natives-check + inline build_natives seeding + partial native rebuild)"
 ) 2>&1
 scp_rc=$?
 row sibling-catalog-parity $(( scp_rc == 0 )) "$scp_detail"

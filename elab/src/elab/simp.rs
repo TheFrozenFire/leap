@@ -3209,8 +3209,10 @@ impl<C: Core> Elab<C> {
         let t = self.m.transparency();
         self.m.set_transparency(T::Reducible);
         let r = (|| {
+            // `preprocessProof` leaves `inferType h` uninstantiated so `¬ ?m` becomes `eq_false` rather than
+            // `Bool.of_not_eq_true`; `whnf_r` in `preprocess_go` instantiates an outer metavariable, and `thm_keys`
+            // instantiates the resulting equation before indexing.
             let t = self.m.infer(h)?;
-            let t = self.m.instantiate_mvars(t);
             if !self.m.is_prop(t)? {
                 return self.throw_msg(crate::md![
                     "Invalid simp theorem: Expected a proposition, but found",
@@ -5003,6 +5005,7 @@ impl<C: Core> Elab<C> {
         self.m.enter_depth();
         let r = (|| {
             let t = self.m.infer(val)?;
+            let t = self.m.instantiate_mvars(t);
             let n = self.expected_num_args(t)?.0;
             let (_, _, ty) = self.meta_telescope(t, n)?;
             let ty = self.m.whnf(ty)?;
