@@ -1,11 +1,8 @@
 # Pull request checks
 
-Open a pull request against `main`. GitHub runs **Leap PR** on the proposed merge and cancels superseded runs when you push. Open **Checks** and select a failed job to see its command and diagnostics. Push fixes to the same branch. A green check leaves the pull request open for review.
+Open a pull request against `main`. A maintainer reviews the commit before starting two parallel checks. A push needs a fresh review and run. GitHub shows the results on the tested commit. Passing both checks leaves the PR open.
 
-- **Landing guards** checks for unintended reversions, mismatched generated calls and changes to heartbeat accounting or unsafe budgets. The checks come from the base revision.
-- **Compilation and tests** checks all Rust targets, builds LeapMeta and runs the elaborator and runtime tests. The toolchain versions live in [rust-toolchain.toml](elab/rust-toolchain.toml) and [lean-toolchain](elab/lean-meta/lean-toolchain).
-- **CLI smoke and performance** tests native calls and dependency invalidation, then measures `leap build` after an edit and again with no changes. The Actions summary shows both medians, percentage changes and raw samples. Each pair uses the same runner, fixture and published toolchain data, with separate caches. The order alternates over four pairs.
+- **Leap / Internal CI** runs the landing guards and compilation check, then the [internal CI gate](bench/gate/gate.sh). It checks Lean core, Lean tests, Rust tests and selected CompPoly, CompStark and Aeneas modules with their imports. A failed check identifies the failing stage or tests.
+- **Leap / CLI smoke and performance** tests native calls and invalidation, then measures `leap build` on a [small project](bench/leap-build/root) after an edit and again with no changes. Four pairs alternate the base and proposed merge on one VM, with separate caches. The check shows the changes in median elapsed time and peak anonymous and shared memory.
 
-A regression turns the check red when the medians and at least three pairs exceed both thresholds. Wall time must grow by more than 10% and 50 ms. Peak anonymous and shared memory must grow by more than 3% and 16 MiB. If a change affects the toolchain format or LeapMeta, ask a maintainer to run the comparison with matching dependency sets.
-
-These measurements cover the [small CLI project](bench/leap-build/root). The [internal landing and validation suites](bench/remote/README.md#land) also exercise Lean core, Lean tests and verification projects using private snapshots. Maintainers use the usual landing process for those checks.
+A performance regression fails the second check when both the medians and at least three pairs exceed both thresholds. Wall time must grow by more than 10% and 50 ms. Memory must grow by more than 3% and 16 MiB. Ask the maintainer for the raw measurements or additional failure diagnostics.
