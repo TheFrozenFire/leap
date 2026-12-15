@@ -2060,6 +2060,12 @@ impl<'a> Zygote<'a> {
             (cfg.cache_source.clone(), format!("{}-image-{abi}", crate::artifact::hex(&set_key)))
         };
         if super::cache::snapshot_complete(&super::cache::cache_root(&cache_source).join(&cache_key), &cache_key) {
+            if self.ws_kernel_capture.is_some()
+                && let Err(e) = self.install_missing_dep_sections(dep_end, &dep_hashes, true)
+            {
+                eprintln!("workspace kernel dep boundary prep skipped: {e}");
+                self.ws_kernel_capture = None;
+            }
             self.dep_kernel_boundary_done = true;
             self.flush_deferred_workspace_kernel();
             return;
@@ -3139,14 +3145,30 @@ fn publish_kernel_image_with_lease(
 }
 
 pub(super) fn hash_dep_sections(dep_sections: &[(u32, crate::artifact::Hash)]) -> crate::artifact::Hash {
+    let mut sorted: Vec<(u32, crate::artifact::Hash)> = dep_sections.to_vec();
+    sorted.sort_unstable_by_key(|&(idx, _)| idx);
     let mut h = blake3::Hasher::new();
     h.update(b"leap-dep-sections-v1\0");
-    h.update(&(dep_sections.len() as u64).to_le_bytes());
-    for &(idx, hash) in dep_sections {
+    h.update(&(sorted.len() as u64).to_le_bytes());
+    for (idx, hash) in sorted {
         h.update(&idx.to_le_bytes());
         h.update(&hash);
     }
     *h.finalize().as_bytes()
+}
+
+fn same_dep_section_set(a: &[(u32, crate::artifact::Hash)], b: &[(u32, crate::artifact::Hash)]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    if a == b {
+        return true;
+    }
+    let mut sa: Vec<(u32, crate::artifact::Hash)> = a.to_vec();
+    let mut sb: Vec<(u32, crate::artifact::Hash)> = b.to_vec();
+    sa.sort_unstable_by_key(|&(idx, _)| idx);
+    sb.sort_unstable_by_key(|&(idx, _)| idx);
+    sa == sb
 }
 
 fn validate_ws_manifest_against_sections(
@@ -3158,7 +3180,7 @@ fn validate_ws_manifest_against_sections(
         || manifest.dep_count != dep_sections.len()
         || manifest.dep_sections_hash != hash_dep_sections(dep_sections)
         || sections.len() != dep_sections.len() + manifest.modules.len()
-        || &sections[..dep_sections.len()] != dep_sections
+        || !same_dep_section_set(&sections[..dep_sections.len()], dep_sections)
     {
         return false;
     }
