@@ -2376,7 +2376,12 @@ impl<C: Core> Elab<C> {
     pub(super) fn install_const(&mut self, c: crate::env::Const, exported: crate::modules::Exported) -> R<()> {
         self.note_added(c.name);
         self.supersede_hidden_names(&[c.name])?;
+        // A deferred kernel check belongs to this declaration's scope, even after a
+        // local option has expired or a branch has restored another installation.
+        let name = c.name;
         self.m.add_const(c, exported);
+        let limits = crate::kernel::worker::Limits::from_options(self.m.opts());
+        self.m.limit_pending_declarations(&[name], limits.heartbeats, limits.max_rec_depth);
         Ok(())
     }
 

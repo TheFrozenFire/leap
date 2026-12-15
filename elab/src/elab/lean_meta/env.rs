@@ -12133,6 +12133,7 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, d: Ref<'_>, check: bo
     match added {
         Ok(names) => {
             let module = rt.elab().module;
+            rt.elab().m.limit_pending_declarations(&names, limits.heartbeats, limits.max_rec_depth);
             let installations = installed(rt, names.iter().copied());
             let epoch = rt.host.exts.enter_constants_epoch(module, env.epoch(), &installations);
             let mut out = with_epoch(rt, env, epoch);
@@ -12391,6 +12392,9 @@ fn check_staged_add_decl<C: Core>(
     rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, lean::Options>, aux: &mut Vec<crate::elab::decl::AuxDecl>, mutual: bool,
 ) -> R<Option<Obj>> {
     use crate::elab::decl::{AuxDecl, AuxKind};
+    let (_, heartbeats) = super::boundary::core_heartbeat_budget(call.ctx);
+    let max_rec_depth = super::boundary::core_recursion_depth(call.ctx).limit.unwrap_or(0);
+    let limits = crate::kernel::worker::Limits { heartbeats, max_rec_depth, cancelled: &|| false };
     let elab = rt.elab();
     let names: Vec<_> = aux.iter().map(|x| x.name).collect();
     if let [name] = names.as_slice()
@@ -12414,7 +12418,7 @@ fn check_staged_add_decl<C: Core>(
             d.constant()
         }).collect();
         let batch: Vec<_> = decls.iter().collect();
-        if let Err(error) = elab.check_staged_aux(&batch, mutual) {
+        if let Err(error) = elab.check_staged_aux(&batch, mutual, &limits) {
             let report = elab.m.take_kernel_report();
             StagedRefusal::Kernel(report, super::messages::ex_text(rt, &error))
         } else {
@@ -12433,7 +12437,7 @@ fn check_staged_add_decl<C: Core>(
         }
         _ => None,
     };
-    let axiom = elab.add_as_axiom_with(&names, at_type, |me, a| me.check_staged_aux(&[a], false).is_ok());
+    let axiom = elab.add_as_axiom_with(&names, at_type, |me, a| me.check_staged_aux(&[a], false, &limits).is_ok());
     let mut retained = None;
     if let Some(axiom) = axiom {
         let name = axiom.name;
@@ -12615,12 +12619,10 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             }
             return super::boundary::meta_error(rt, &msg);
         }
-        if async_check {
-            let core_ctx = call.ctx;
-            let (_, heartbeats) = super::boundary::core_heartbeat_budget(core_ctx);
-            let max_rec_depth = super::boundary::core_recursion_depth(core_ctx).limit.unwrap_or(0);
-            rt.elab().m.limit_pending_declarations(&names, heartbeats, max_rec_depth);
-        }
+        // A synchronous check can also be replayed after its tentative layer is retracted.
+        let (_, heartbeats) = super::boundary::core_heartbeat_budget(call.ctx);
+        let max_rec_depth = super::boundary::core_recursion_depth(call.ctx).limit.unwrap_or(0);
+        rt.elab().m.limit_pending_declarations(&names, heartbeats, max_rec_depth);
         added_constants(rt, &names, state)?;
         return Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase());
     }
