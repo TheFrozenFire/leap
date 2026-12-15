@@ -3591,6 +3591,108 @@ worker_member Engine.constructor_of_family_loop (iter, en, left, right) ih legal
 worker_member Engine.same_family_instance_loop (iter, en, left, right) ih legal ready run =>
   worker_family_loop ih legal ready run
 
+worker_member Engine.proof_only_structure_loop (iter, en, ty, start) ih legal ready run =>
+  obtain ⟨⟨item, _⟩, _, run⟩ := bind_lift_ok run
+  cases item
+  case none =>
+    obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+    have post := (ih _ _ _ _ _ call).2 legal ⟨ready.2.1, trivial⟩
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun t ht h => post.2.1 t ht h, fun ctx ht hk h => post.2.2.1 ctx ht hk h,
+      fun k h => post.2.2.2 k h⟩
+  iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+  have step := ih _ _ _ _ _ call
+  have post := step.2 legal ⟨ready.2.1, trivial⟩
+  cases r
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    worker_family_stop post
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨pi, _, run⟩ := bind_lift_ok run
+  by_cases yes : pi = true
+  case neg =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg yes).symm.trans run)).1
+    worker_family_stop post
+  obtain ⟨_, cut⟩ := step.1
+  obtain ⟨⟨r, last⟩, _, call, run⟩ := bind_call_ok ((evalWith_dite_pos yes).symm.trans run)
+  have child := ih _ _ _ _ _ call
+  have legal := allReplies_suffix (cut ▸ legal)
+  have next := child.2 legal ⟨post.1.2, trivial, trivial⟩
+  have kept : WorkerKept en last :=
+    ⟨fun t ht h => (next.2.1 t ht (post.2.1 t ht h).2).2,
+      fun ctx ht hk h => (next.2.2.1 ctx ht hk (post.2.2.1 ctx ht hk h).2).2,
+      (next.2.2.2 _ (post.2.2.2 _ rfl).2).2⟩
+  cases r
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun t ht h => ⟨trivial, kept.1 t ht h, trivial, trivial⟩,
+      fun ctx ht hk h => ⟨trivial, kept.2.1 ctx ht hk h, trivial, trivial⟩,
+      fun k h => ⟨trivial, kept.2.2.trans h, trivial, trivial⟩⟩
+  obtain ⟨_, cut⟩ := child.1
+  have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 (allReplies_suffix (cut ▸ legal))
+    ⟨trivial, next.1.2, trivial, trivial⟩
+  exact ⟨fun t ht h => tail.2.1 t ht (kept.1 t ht h),
+    fun ctx ht hk h => tail.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h),
+    fun k h => tail.2.2.2 k (kept.2.2.trans h)⟩
+
+private theorem Worker.Engine.proof_only_structure (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.proof_only_structure.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.proof_only_structure.index x)
+      (members Engine.proof_only_structure.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.proof_only_structure own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rcases x with ⟨en, n, ls, sp⟩
+  rw [show members Engine.proof_only_structure.index = Engine.proof_only_structure.member from member_eq% Engine.proof_only_structure.index] at run
+  unfold Engine.proof_only_structure.member at run
+  obtain ⟨⟨r, first⟩, _, decl, run⟩ := bind_body_ok run
+  have src := Ext.decl_src (evalTransferWF_of_teuc hst ready.1) legal decl
+  have found : WorkerKept en first :=
+    ⟨fun t ht h => (nbe.Engine.decl.phys_kept t _ _ _ src ht h).2,
+      fun ctx ht hk h => (nbe.Engine.decl.names_kept ctx _ _ _ src ht hk h).2,
+      (nbe.Engine.decl.key_kept _ _ _ _ src rfl).2⟩
+  cases r
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    return_worker_kept found
+  rename_i d
+  obtain ⟨_, cut⟩ := body_prefix _ _ decl
+  have legal := allReplies_suffix (cut ▸ legal)
+  have fixed := (WF.nbe.Engine.decl.teuc_wf t ev c _ _ _ ready.1 src).2
+  dsimp only at run
+  cases kind : d.kind <;> rw [kind] at run
+  case Inductive =>
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨⟨r, second⟩, _, call, run⟩ := bind_call_ok run
+    have step := ih _ _ _ _ _ call
+    have post := step.2 legal ⟨fixed, trivial, trivial⟩
+    have kept : WorkerKept en second := found.trans
+      ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+        (post.2.2.2 _ rfl).2⟩
+    cases r
+    case Err =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+      return_worker_kept kept
+    obtain ⟨_, cut⟩ := step.1
+    iterate 3 obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨res, _, loop, run⟩ := bind_call_ok run
+    have tail := (ih _ _ _ _ _ loop).2 (allReplies_suffix (cut ▸ legal))
+      ⟨trivial, post.1.2, trivial, trivial⟩
+    cases res
+    case inl =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+      exact ⟨fun t ht h => tail.2.1 t ht (kept.1 t ht h),
+        fun ctx ht hk h => tail.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h),
+        fun k h => tail.2.2.2 k (kept.2.2.trans h)⟩
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun t ht h => ⟨(tail.2.1 t ht (kept.1 t ht h)).1, (tail.2.1 t ht (kept.1 t ht h)).2.1⟩,
+      fun ctx ht hk h => ⟨(tail.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h)).1,
+        (tail.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h)).2.1⟩,
+      fun k h => ⟨trivial, (tail.2.2.2 k (kept.2.2.trans h)).2.1⟩⟩
+  all_goals
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    return_worker_kept found
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -3690,6 +3792,12 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.same_family_instance_loop.index
   · subst i
     exact Worker.Engine.same_family_instance_loop own t e c hst x
+  by_cases member : i = Engine.proof_only_structure_loop.index
+  · subst i
+    exact Worker.Engine.proof_only_structure_loop own t e c hst x
+  by_cases member : i = Engine.proof_only_structure.index
+  · subst i
+    exact Worker.Engine.proof_only_structure own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
