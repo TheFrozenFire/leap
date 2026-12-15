@@ -2563,6 +2563,76 @@ worker_member Engine.is_prop_type (en, ty) ih legal ready run =>
   cases Result.ok_injective ret
   return_worker_kept done
 
+worker_member Engine.local (en, i) ih legal ready run =>
+  obtain ⟨index, _, run⟩ := bind_lift_ok run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨s, branch, run⟩ := bind_lift_ok run
+  cases s with
+  | inr ans =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    split at branch <;> try split at branch
+    all_goals cases Result.ok_injective branch
+    exact ⟨fun _ _ h => ⟨trivial, h⟩, fun _ _ _ h => ⟨trivial, h⟩, fun _ h => ⟨trivial, h⟩⟩
+  | inl u =>
+    cases u
+    obtain ⟨⟨r, next⟩, _, call, run⟩ := bind_call_ok run
+    have post := (ih _ _ _ _ _ call).2 legal ⟨ready.1, trivial⟩
+    have front : WorkerKept en next :=
+      ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+        (post.2.2.2 _ rfl).2⟩
+    have ret := (MBody.evalWith_lift_ok run).1
+    cases r
+    case Err =>
+      cases Result.ok_injective ret
+      return_worker_kept front
+    by_cases grow : alloc.vec.Vec.len next.local_values ≤ index
+    case pos =>
+      replace ret := (ite_eq_left grow).symm.trans ret
+      iterate 2 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+      obtain ⟨⟨_, _⟩, _, ret⟩ := bind_eq_ok ret
+      cases Result.ok_injective ret
+      return_worker_kept front
+    replace ret := (ite_eq_right grow).symm.trans ret
+    obtain ⟨⟨_, _⟩, _, ret⟩ := bind_eq_ok ret
+    cases Result.ok_injective ret
+    return_worker_kept front
+
+worker_member Engine.make_local (en, i) ih legal ready run =>
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨entry, read, run⟩ := bind_lift_ok run
+  cases entry with
+  | none =>
+    obtain ⟨⟨_, _⟩, failRun, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
+    cases Result.ok_injective ret
+    exact ⟨fun t ht h => nbe.Engine.fail_str.phys_kept t _ _ _ failRun ht h,
+      fun ctx ht hk h => nbe.Engine.fail_str.names_kept ctx _ _ _ failRun ht hk h,
+      fun k h => nbe.Engine.fail_str.key_kept k _ _ _ failRun h⟩
+  | some pair =>
+    obtain ⟨hit, _, lookup, run⟩ := bind_body_ok run
+    cases hit
+    case some => quiet_worker run
+    obtain ⟨_, cut⟩ := body_prefix _ _ lookup
+    obtain ⟨⟨r, next⟩, _, call, run⟩ := bind_call_ok run
+    have post := (ih _ _ _ _ _ call).2 (allReplies_suffix (cut ▸ legal)) ⟨ready.1, trivial, trivial⟩
+    have ret := (MBody.evalWith_lift_ok run).1
+    cases r
+    case Err =>
+      cases Result.ok_injective ret
+      exact ⟨fun t ht h => post.2.1 t ht h, fun ctx ht hk h => post.2.2.1 ctx ht hk h,
+        fun k h => post.2.2.2 k h⟩
+    obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    obtain ⟨⟨_, _⟩, make, ret⟩ := bind_eq_ok ret
+    obtain ⟨_, pushed, ret⟩ := bind_eq_ok ret
+    obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    cases Result.ok_injective ret
+    refine ⟨?_, fun ctx ht hk h => ⟨trivial,
+      (nbe.Engine.push.names_kept ctx _ _ _ make ht hk (post.2.2.1 ctx ht hk h).2 trivial).2⟩,
+      fun k h => ⟨trivial, (nbe.Engine.push.key_kept k _ _ _ make (post.2.2.2 k h).2).2⟩⟩
+    intro t ht h
+    have kept := (nbe.Engine.push.phys_kept t _ _ _ make ht (post.2.1 t ht h).2 trivial).2
+    have bound := (locals_get_fact t read h.2.2.1).2
+    exact ⟨trivial, kept.1, ⟨kept.2.1.1, locals_push_in pushed kept.2.1 bound⟩, kept.2.2⟩
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -2593,6 +2663,12 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.is_prop_type.index
   · subst i
     exact Worker.Engine.is_prop_type own t e c hst x
+  by_cases member : i = Engine.local.index
+  · subst i
+    exact Worker.Engine.local own t e c hst x
+  by_cases member : i = Engine.make_local.index
+  · subst i
+    exact Worker.Engine.make_local own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
