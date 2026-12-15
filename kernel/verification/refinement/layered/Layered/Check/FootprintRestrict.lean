@@ -3363,11 +3363,6 @@ private theorem indOpenCertSound_of_clean {W W₀ : World} {S_drop : U32 → Boo
       hAg.knownMatch c.hInf hCl.2.2.2.2 c.huns L_ps (hAg_ps.of_sub (fun _ _ => trivial))
       rfl rfl c.d Γ ρ Ξ φ sub hΓ hctx hsub hβ hLoc c.hσB c.hσNoSub hfm hRep
 
-/-- Non-circular derivation of the `nativeSound` obligation for a newly authorized `Nat` op
-definition `nNew`: when masked, strengthens `Derives (S₂.W.withoutAuth nNew) Δn (.conv ...)` into
-`maskWorld (S₂.W.withoutAuth nNew) S_drop₂` via `derives_strengthen_cond`; then applies
-`derives_sound` (`MotiveConv`) against the already-constructed `WorldAgreesC` for
-`W₂_cur.withoutAuth nNew`. -/
 private theorem map_binary_arrow {ζ ζ' : Sigs} {ℓ : Nat} (pre : ζ ⟶ ζ')
     (domain result : Expr ζ ℓ 0) :
     (Expr.forallE domain (.forallE domain.wk result.wk.wk)).map pre =
@@ -3383,6 +3378,11 @@ private theorem inst_binary_codomain {ζ : Sigs} {ℓ : Nat} (domain result argu
   exact congrArg₂ Expr.forallE (Expr.inst_wk domain argument)
     (congrArg Expr.wk (Expr.inst_wk result argument))
 
+/-- Non-circular derivation of the `nativeSound` obligation for a newly authorized `Nat` op
+definition `nNew`: when masked, strengthens `Derives (S₂.W.withoutAuth nNew) Δn (.conv ...)` into
+`maskWorld (S₂.W.withoutAuth nNew) S_drop₂` via `derives_strengthen_cond`; then applies
+`derives_sound` (`MotiveConv`) against the already-constructed `WorldAgreesC` for
+`W₂_cur.withoutAuth nNew`. -/
 private theorem nativeSound_of_derives_conv {S₁ S₂ : RawState}
     {S_drop₂ : U32 → Bool} {W₁_cur : World} {L₀ : LogicalWorld}
     {nNew : U32} {dNew : DeclInfo} {occNew : Occurrence}
@@ -5528,9 +5528,6 @@ private noncomputable def step_snocInductive_drop
   have hAtomic : ∀ r ∈ rows, Keep r.2.2.1 = Keep r₀.2.2.1 := fun r hr => hClosed.2.2.2.1 r hr r₀ hr₀
   have hOldRes : ∀ n, ¬ (∃ r ∈ rows, r.1 = n) → S₂.resOcc n = S₁.resOcc n :=
     hMono.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  have hNotInRows : ∀ {n : U32} {occ : Occurrence}, R.B.resolve n = some occ → ¬ (∃ r ∈ rows, r.1 = n) := by
-    intro n occ hr ⟨r, hrm, hEq⟩
-    subst hEq; rw [(hFreshFull r hrm).1] at hr; cases hr
   have hResOccInd := snocInductive_resOcc R hRoleInj hNamesNodup hRowsSafe hOldRes hMono
   have hQuotCoordInd := snocInductive_quotCoord R hRoleInj hMono
   have hBuildIndAgrees := @snocInductive_agrees S₁ S₂ ι rows hRoleInj hNamesNodup hOccsNodup
@@ -5706,9 +5703,6 @@ private noncomputable def step_snocInductive_keep_finish
     fun r hr => freshOcc_of_rawStepMono hMono hResSub' R.hCoordDom' ⟨r, hr, rfl⟩ (hRowsSafe r hr).2.2.2
   have hOldRes : ∀ n, ¬ (∃ r ∈ rows, r.1 = n) → S₂.resOcc n = S₁.resOcc n :=
     hMono.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  have hNotInRows : ∀ {n : U32} {occ : Occurrence}, R.B.resolve n = some occ → ¬ (∃ r ∈ rows, r.1 = n) := by
-    intro n occ hr ⟨r, hrm, hEq⟩
-    subst hEq; rw [(hFreshFull r hrm).1] at hr; cases hr
   have hResOccInd := snocInductive_resOcc R hRoleInj hNamesNodup hRowsSafe hOldRes hMono
   have hQuotCoordInd := snocInductive_quotCoord R hRoleInj hMono
   have hBuildIndAgrees := @snocInductive_agrees S₁ S₂ ι rows hRoleInj hNamesNodup hOccsNodup
