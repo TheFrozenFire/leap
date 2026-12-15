@@ -583,6 +583,59 @@ def DenotesBlockInputs (s : parse.Input) (inds : List inductive.Ind)
       ((ctors.filter (fun c => c.induct == ind.d.«name»)).zipIdx) t.ctors)
     inds b.types
 
+/-- The acceptance test that every former and constructor of an inductive block is safe. -/
+abbrev blockSafeB (b : Model.BlockDecl) : Bool :=
+  b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)
+
+/-- `check_ind_metadata` and `check_ctor_params` give every former and constructor the first former's `unsafe_`
+flag; under `DenotesBlockInputs` the block's all-safe test is then the negation of that shared flag. -/
+theorem blockSafeB_of_uniform {s : parse.Input} {inds : List inductive.Ind} {ctors : List inductive.Ctor}
+    {hdr : inductive.BlockHeader} {b : Model.BlockDecl} {u : Bool}
+    (hden : DenotesBlockInputs s inds ctors hdr b)
+    (hinds : ∀ i ∈ inds, i.d.unsafe_ = u) (hctors : ∀ c ∈ ctors, c.d.unsafe_ = u) :
+    blockSafeB b = !u := by
+  unfold blockSafeB
+  obtain ⟨hne, -, -, -, -, -, -, -, hrows⟩ := hden
+  have hctorsF : ∀ (ind : inductive.Ind), ∀ p ∈ (ctors.filter (fun c => c.induct == ind.d.«name»)).zipIdx,
+      p.1.d.unsafe_ = u := fun _ p hp =>
+    hctors _ (List.mem_of_mem_filter (List.fst_mem_of_mem_zipIdx hp))
+  have hc : ∀ (l : List (inductive.Ctor × Nat)) (cds : List Model.CtorDecl) (R : inductive.Ctor × Nat → Model.CtorDecl → Prop),
+      (∀ p ∈ l, p.1.d.unsafe_ = u) → (∀ p cd, R p cd → p.1.d.unsafe_ = cd.unsafeFlag) →
+      List.Forall₂ R l cds → ∀ cd ∈ cds, cd.unsafeFlag = u := by
+    intro l cds R hl hR h2
+    induction h2 with
+    | nil => intro cd hcd; cases hcd
+    | cons hab _ ih =>
+      intro cd hcd
+      rcases List.mem_cons.mp hcd with rfl | hmem
+      · rw [← hR _ _ hab]; exact hl _ List.mem_cons_self
+      · exact ih (fun p hp => hl p (List.mem_cons_of_mem _ hp)) cd hmem
+  have htype : ∀ t ∈ b.types, t.unsafeFlag = u ∧ ∀ cd ∈ t.ctors, cd.unsafeFlag = u := by
+    clear hne
+    generalize b.types = ts at hrows ⊢
+    induction hrows with
+    | nil => intro t ht; cases ht
+    | cons hab _ ih =>
+      intro t ht
+      rcases List.mem_cons.mp ht with rfl | hmem
+      · obtain ⟨-, -, -, -, -, -, -, hu, hcs⟩ := hab
+        refine ⟨?_, hc _ _ _ (hctorsF _) (fun p cd h => h.2.2.2.2.2.2.2) hcs⟩
+        rw [← hu]; exact hinds _ List.mem_cons_self
+      · exact ih (fun i hi => hinds i (List.mem_cons_of_mem _ hi)) _ hmem
+  have hbne : b.types ≠ [] := by
+    intro hnil; rw [hnil] at hrows; cases hrows with
+    | nil => exact hne rfl
+  cases u with
+  | false =>
+    simp only [Bool.not_false, List.all_eq_true, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true]
+    intro t ht
+    obtain ⟨h1, h2⟩ := htype t ht
+    exact ⟨h1, fun cd hcd => by simpa using h2 cd hcd⟩
+  | true =>
+    obtain ⟨t, ht⟩ := List.exists_mem_of_ne_nil _ hbne
+    simp only [Bool.not_true, List.all_eq_false]
+    exact ⟨t, ht, by simp [(htype t ht).1]⟩
+
 /-! ### §1.3 Identical inductive redeclaration (`declaration/identical.rs`) -/
 
 /-- `identical_redeclaration` on `Declaration.Inductive` is read-only and sound for
