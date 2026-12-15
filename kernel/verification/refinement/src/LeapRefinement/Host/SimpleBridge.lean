@@ -540,7 +540,7 @@ theorem sessionDropState_fresh {st st' : HostState} {d : SessionDrop} (hf : PubF
     (h : sessionDropState st d = some st') : PubFresh st' := by
   obtain ⟨hi, ht⟩ := hf
   cases d <;> simp only [sessionDropState, Option.some.injEq] at h <;> subst h <;>
-    refine ⟨fun i hne => ?_, fun x y hne => ?_⟩ <;> (try simp only [setKey] at hne ⊢) <;>
+    refine ⟨fun i hne => ?_, fun x y hne => ?_⟩ <;> simp only [setKey] at hne ⊢ <;>
     (try split_ifs at hne) <;> first | exact hi _ hne | exact ht _ _ hne | simp at hne
 
 
