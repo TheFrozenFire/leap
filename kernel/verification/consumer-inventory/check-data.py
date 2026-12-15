@@ -46,17 +46,27 @@ def check(record, data, binaries):
         require(checksum(native / f"{name}.jsonl") == lib["recordsSha256"], f"native descriptors differ: {name}")
     operations = {s["callee"] for s in sites["typedKernelSites"]}
     operations.update(s["callee"] for s in sites["monoBoundary"] if s["callee"].startswith("leap_kernel["))
-    root_modes_list = sites.get("rootModes")
-    require(isinstance(root_modes_list, list) and all(isinstance(m, str) for m in root_modes_list)
-            and root_modes_list == sorted(set(root_modes_list)),
-            "rootModes must be a sorted unique list of mode names")
-    root_modes = set(root_modes_list)
+    dispatch = sites.get("dispatch")
+    require(isinstance(dispatch, list) and len(dispatch) > 0, "dispatch must be a non-empty list")
+    command_patterns = {
+        arm["pattern"]
+        for arm in dispatch
+        if isinstance(arm, dict)
+        and isinstance(arm.get("owner"), str)
+        and isinstance(arm.get("pattern"), str)
+        and arm["owner"].split("::", 1)[1:] == ["command"]
+    }
     cli_dispatchers = {"leap", "lake", "lean"}
     run_program = 'Some("run-program")'
-    require((cli_dispatchers | {run_program}).issubset(root_modes),
-            "rootModes missing required CLI dispatchers or run-program mode")
+    kernel_worker = 'Some("kernel-worker")'
+    require(run_program in command_patterns and kernel_worker in command_patterns,
+            "dispatch command arms missing required run-program or kernel-worker mode")
+    expected_root_modes = sorted(cli_dispatchers | command_patterns)
+    root_modes_list = sites.get("rootModes")
+    require(isinstance(root_modes_list, list) and root_modes_list == expected_root_modes,
+            "rootModes differs from CLI dispatchers union dispatch::command arms")
+    root_modes = set(root_modes_list)
     internal_modes = root_modes - cli_dispatchers
-    require(bool(internal_modes - {run_program}), "rootModes missing internal modes")
     expected_roots_by_consumer = {
         "cli": sorted(cli_dispatchers | {run_program}),
         "elaborator-worker": sorted(internal_modes | {run_program}),
