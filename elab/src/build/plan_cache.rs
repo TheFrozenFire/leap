@@ -497,48 +497,67 @@ pub fn lookup_value_with_observed(entry: &Path, given: &[(&str, String)]) -> Opt
 
 /// Store cached JSON `value_bytes` alongside `observed` at `entry`, evicting entries beyond [`KEEP`].
 pub fn store_value(entry: &Path, value_bytes: &[u8], observed: &Observed, given: &[(&str, String)]) -> bool {
-    let Some(snapshot) = snapshot_with(observed, &HashSet::new(), None, given) else { return false };
-    let Some(dir) = entry.parent() else { return false };
-    if std::fs::create_dir_all(dir).is_err() {
-        return false;
+    store_values(&[(entry, value_bytes)], observed, given)
+}
+
+/// Store multiple cached JSON `(entry, value_bytes)` pairs sharing `observed` with a single snapshot computation,
+/// evicting entries beyond [`KEEP`] in each entry's parent directory.
+pub fn store_values(entries: &[(&Path, &[u8])], observed: &Observed, given: &[(&str, String)]) -> bool {
+    if entries.is_empty() {
+        return true;
     }
+    let Some(snapshot) = snapshot_with(observed, &HashSet::new(), None, given) else { return false };
     let observed_bytes = serde_json::to_vec(observed).expect("observations as JSON");
     let snapshot_bytes = serde_json::to_vec(&snapshot).expect("a snapshot as JSON");
-    let work = entry.with_extension(format!("tmp-{}", unique_suffix()));
-    let _ = std::fs::remove_dir_all(&work);
-    if std::fs::create_dir_all(&work).is_err()
-        || std::fs::write(work.join("value.json"), value_bytes).is_err()
-        || std::fs::write(work.join("observed.json"), &observed_bytes).is_err()
-        || std::fs::write(work.join("snapshot.json"), &snapshot_bytes).is_err()
-    {
+    let mut all_ok = true;
+    for &(entry, value_bytes) in entries {
+        let Some(dir) = entry.parent() else {
+            all_ok = false;
+            continue;
+        };
+        if std::fs::create_dir_all(dir).is_err() {
+            all_ok = false;
+            continue;
+        }
+        let work = entry.with_extension(format!("tmp-{}", unique_suffix()));
         let _ = std::fs::remove_dir_all(&work);
-        return false;
-    }
-    let Ok(_guard) = lock_dir(dir, true) else {
-        let _ = std::fs::remove_dir_all(&work);
-        return false;
-    };
-    if entry.exists() {
-        let _ = std::fs::remove_dir_all(entry);
-    }
-    if std::fs::rename(&work, entry).is_err() {
-        let _ = std::fs::remove_dir_all(&work);
-        return false;
-    }
-    let _ = File::open(entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
-    if let Ok(read_dir) = std::fs::read_dir(dir) {
-        let mut others: Vec<(std::time::SystemTime, PathBuf)> = read_dir
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p != entry && is_entry_name(p) && p.join("snapshot.json").is_file())
-            .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(std::time::SystemTime::UNIX_EPOCH), p))
-            .collect();
-        others.sort_by(|a, b| b.0.cmp(&a.0));
-        for (_, old) in others.into_iter().skip(KEEP.saturating_sub(1)) {
-            let _ = std::fs::remove_dir_all(old);
+        if std::fs::create_dir_all(&work).is_err()
+            || std::fs::write(work.join("value.json"), value_bytes).is_err()
+            || std::fs::write(work.join("observed.json"), &observed_bytes).is_err()
+            || std::fs::write(work.join("snapshot.json"), &snapshot_bytes).is_err()
+        {
+            let _ = std::fs::remove_dir_all(&work);
+            all_ok = false;
+            continue;
+        }
+        let Ok(_guard) = lock_dir(dir, true) else {
+            let _ = std::fs::remove_dir_all(&work);
+            all_ok = false;
+            continue;
+        };
+        if entry.exists() {
+            let _ = std::fs::remove_dir_all(entry);
+        }
+        if std::fs::rename(&work, entry).is_err() {
+            let _ = std::fs::remove_dir_all(&work);
+            all_ok = false;
+            continue;
+        }
+        let _ = File::open(entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+        if let Ok(read_dir) = std::fs::read_dir(dir) {
+            let mut others: Vec<(std::time::SystemTime, PathBuf)> = read_dir
+                .filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p != entry && is_entry_name(p) && p.join("snapshot.json").is_file())
+                .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(std::time::SystemTime::UNIX_EPOCH), p))
+                .collect();
+            others.sort_by(|a, b| b.0.cmp(&a.0));
+            for (_, old) in others.into_iter().skip(KEEP.saturating_sub(1)) {
+                let _ = std::fs::remove_dir_all(old);
+            }
         }
     }
-    true
+    all_ok
 }
 
 /// Add what `more` observed to `o`: its observations, and the processes it started that `o` has not.
@@ -843,5 +862,23 @@ mod tests {
         std::os::unix::fs::symlink(&t2, &link).unwrap();
         assert!(t1.is_file(), "old target stays present on disk");
         assert!(lookup(&entry, &[]).is_none(), "retargeting symlinked source must miss plan cache");
+    }
+
+    #[test]
+    fn store_values_writes_per_key_entries_from_one_snapshot() {
+        let dir = Dir::new("store-values");
+        let watched = dir.0.join("c_src.c");
+        std::fs::write(&watched, "int x = 1;\n").unwrap();
+        let mut obs = Observed::default();
+        obs.read.insert(watched.clone());
+        let cache_dir = dir.0.join("natives-check");
+        let e1 = cache_dir.join("00000000000000000000000000000001");
+        let e2 = cache_dir.join("00000000000000000000000000000002");
+        assert!(store_values(&[(e1.as_path(), b"{\"lib\":\"A\"}"), (e2.as_path(), b"{\"lib\":\"B\"}")], &obs, &[]));
+        assert_eq!(lookup_value(&e1, &[]).as_deref(), Some(b"{\"lib\":\"A\"}".as_slice()));
+        assert_eq!(lookup_value(&e2, &[]).as_deref(), Some(b"{\"lib\":\"B\"}".as_slice()));
+        std::fs::write(&watched, "int x = 2;\n").unwrap();
+        assert!(lookup_value(&e1, &[]).is_none());
+        assert!(lookup_value(&e2, &[]).is_none());
     }
 }

@@ -25,7 +25,7 @@
 - Leap’s kernel can time out on proofs that stock Lean accepts at the same heartbeat limit. When comparing two applications of the same function, Leap can unfold the function body and repeat work for every copy of an argument. This affects some generated proofs. If you hit this timeout, check the unchanged proof with stock Lean.
 - Reusing a stock `.olean` checks its declarations under the module’s effective `maxHeartbeats` and `maxRecDepth` settings (keeping explicit `0` unlimited). If the kernel refuses a stock `.olean`, Leap discards it cleanly and builds the module from source instead of accepting partial results or leaking options into later modules.
 - When a `module` file declares a constant with a different definition than a same-named constant imported only privately through an intermediate module, Leap rejects the conflicting definition rather than allowing two distinct definitions of the same name in one import closure. When reusing stock `.olean` files, a conflicting non-`Prop` axiom declines reuse and rebuilds from source.
-- Switching between sibling source files or named targets in a workspace reuses a cached target-independent workspace catalog and seeds native freshness checks inline, avoiding repeated Lake resolver invocations.
+- Switching between sibling source files or named targets in a workspace reuses a cached target-independent workspace catalog, caches native freshness checks per library (seeded inline by both workspace resolution and native builds), and rebuilds only unverified native libraries.
 
 ## 4.36-0.6
 
