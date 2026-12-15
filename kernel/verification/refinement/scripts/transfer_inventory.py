@@ -231,11 +231,19 @@ def report_exports(export_roots, bodies, indexed, canonical, in_scope, proved, r
         export: reached_from({canonical(root) for root in roots}, bodies)
         for export, roots in export_roots.items()
     }
+    if set.union(*reached.values()) != bodies.keys():
+        raise ValueError("the export roots do not account for every walked body")
     groups = {**reached, "shared": set.intersection(*reached.values())}
     for export, members in groups.items():
         required = in_scope & members
         covered = proved & members
         missing = required - covered
+        equations = defaultdict(set)
+        for name in covered:
+            for equation in indexed[name]:
+                if equation.kind == "transfer" and equation.status == "clean":
+                    equations[equation.name].add(name)
+        shared_coverage = set().union(*(names for names in equations.values() if len(names) > 1))
         report = {
             "reached_instantiations": len(members),
             "required_instantiations": len(required),
@@ -247,10 +255,8 @@ def report_exports(export_roots, bodies, indexed, canonical, in_scope, proved, r
                 for name in missing
             ),
             "recorded_borrow_instantiations": len(recorded & members),
-            "covering_equations": len({
-                e.name for name in covered for e in indexed[name]
-                if e.kind == "transfer" and e.status == "clean"
-            }),
+            "covering_equations": len(equations),
+            "covered_by_shared_equation": len(shared_coverage),
         }
         for metric, count in report.items():
             print("SUMMARY", f"export.{export}.{metric}", count, sep="\t")
@@ -354,6 +360,9 @@ def main():
     roots, raw_bodies, aliases, equations, export_roots = read_inventory(build.stdout)
     if len(export_roots) != 2:
         raise ValueError("the Lean inventory did not enumerate both exports")
+    for line in build.stdout.splitlines():
+        if line.startswith("EXPORT\t"):
+            print(line)
     roots, bodies, instance = identify_instances(roots, raw_bodies, aliases)
     indexed, unmatched = equation_index(equations, instance)
     missing, unreached_proofs, invalid = write_report(roots, bodies, indexed, unmatched, instance, export_roots)
