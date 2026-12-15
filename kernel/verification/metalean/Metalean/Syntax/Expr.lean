@@ -165,6 +165,8 @@ def wkFrom (cut : Nat) (e : Expr ζ ℓ n) : Expr ζ ℓ (n + 1) :=
 
 def wk (e : Expr ζ ℓ n) : Expr ζ ℓ (n + 1) := e.wkFrom n
 
+theorem wk_sort (u : Level ℓ) : (Expr.sort u : Expr ζ ℓ n).wk = .sort u := rfl
+
 def wkN (e : Expr ζ ℓ n) : (k : Nat) → Expr ζ ℓ (n + k)
   | 0 => e
   | k + 1 => (e.wkN k).wk
