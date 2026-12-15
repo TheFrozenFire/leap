@@ -20755,11 +20755,7 @@ private theorem block_route_flat_from_s4 {s₁ cur end1 before3 declared checked
   exact ⟨recursive, hS6.toBlockStageCore, hS6.fresh, hS6.stageRows, block_flat_input_frame hfront.frame hgen, hLit,
     hEntry, (by simpa only [vec_deref_val] using hIdxLen), hResBound.trans_le hLevelGrow,
     (fun lv hlv => (hIdxBound lv hlv).trans_le hLevelGrow), hRow.denotes, hFresh, hNamesIn,
-    (by
-      have hf := hfront.frame
-      unfold BlockInputFrame at hf
-      have hb : cur.base_verdicts = s₁.base_verdicts := by rw [hf]
-      exact hb ▸ generate_inner_verdicts_from_phys (block_flat_generate_accepted hgen)),
+    hfront.stage.kept.1 ▸ generate_inner_verdicts_from_phys (block_flat_generate_accepted hgen),
     fun _ => ⟨hS6, syn, rfl, rfl, rfl, hLayout, hRef.1, hRecRefs,
       block_route_flat_host_ev hLayout hPrimNd hPub.1 (fun j c => (hPubEq j c).2.1) hGadgetsOK
         hReads2
