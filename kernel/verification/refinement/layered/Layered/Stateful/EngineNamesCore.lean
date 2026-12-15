@@ -1,4 +1,5 @@
 import Layered.Stateful.EngineNamesHelpers
+import Model.ProofParts
 
 /-! Name bounds across the evaluator’s mutual fixpoint. -/
 
@@ -84,6 +85,41 @@ theorem names_bind_inv {α β : Type} [KeepsNames α] [KeepsNames β] {t : Names
 
 open Lean Elab Meta Command Tactic
 
+/-- Marks a call hypothesis whose frame facts have already been recorded. -/
+def NamesFactDone (P : Prop) : Prop := P
+
+/-- A goal deferred to a later part while recording call facts of a returned case. -/
+def NamesFactsStage (P : Prop) : Prop := P
+
+/-- A goal deferred to a later part for one unwound branch of a callback body. -/
+def NamesCallbackStage (P : Prop) : Prop := P
+
+/-- A goal deferred to a later part at the close of an unwound callback branch. -/
+def NamesCallbackCloseStage (P : Prop) : Prop := P
+
+/-- A call-frame premise obligation deferred to a later part. -/
+def NamesObligStage (P : Prop) : Prop := P
+
+/-- Clear already-recorded `NamesFactDone` call hypotheses except `Vec.index_mut` and `Vec.push`
+which leaf slot closers may reference. -/
+elab "names_clear_done_calls" : tactic => withMainContext do
+  let mut toClear : Array FVarId := #[]
+  for ld in ← getLCtx do
+    if ld.isImplementationDetail then continue
+    let ty ← instantiateMVars ld.type
+    if ty.isAppOfArity ``NamesFactDone 1 then
+      let inner := ty.appArg!
+      if let some (_, lhs, _) := inner.eq? then
+        if lhs.isAppOf ``alloc.vec.Vec.index_mut || lhs.isAppOf ``alloc.vec.Vec.push then
+          continue
+      toClear := toClear.push ld.fvarId
+  for fid in toClear.reverse do
+    try
+      let g ← getMainGoal
+      let g' ← g.tryClear fid
+      replaceMainGoal [g']
+    catch _ => pure ()
+
 
 /-- Select the successful slot update whose writeback appears in the goal. -/
 elab "names_slot_write" : tactic => withMainContext do
@@ -91,7 +127,8 @@ elab "names_slot_write" : tactic => withMainContext do
   unless tgt.isAppOf ``SlotNamesIn do throwError "expected a slot name invariant"
   let writeback := tgt.appArg!.getAppFn
   for ld in ← getLCtx do
-    let some (_, lhs, rhs) := ld.type.eq? | continue
+    let ty := if ld.type.isAppOfArity ``NamesFactDone 1 then ld.type.appArg! else ld.type
+    let some (_, lhs, rhs) := ty.eq? | continue
     unless lhs.isAppOf ``alloc.vec.Vec.index_mut && rhs.isAppOf ``Result.ok do continue
     let x := rhs.appArg!
     unless x.isAppOf ``Prod.mk && x.appArg! == writeback do continue
@@ -105,6 +142,13 @@ theorem decl_params_slice_names {N : Nat} {d : env.Decl} (h : DeclNamesIn N d) :
     SliceIn N d.params.deref := by
   intro p hp
   exact h.2.1 p (by simpa [alloc.vec.Vec.deref, Slice.from_val] using hp)
+
+private theorem decl_result_params_names {c : NamesFrameContext}
+    {p : core.result.Result env.Decl nbe.Fail × nbe.Engine} {d : env.Decl}
+    (h : KeepsNames.keeps c p) (e : p.1 = .Ok d) : SliceIn c.count d.params.deref := by
+  have hd := (keeps_names_pair c p.1 p.2).mp h |>.1
+  rw [e] at hd
+  exact decl_params_slice_names hd
 
 theorem slice_first_name_mem {s : Slice U32} {n : U32}
     (h : core.slice.Slice.first s = .ok (some n)) : n ∈ s.val :=
@@ -150,34 +194,156 @@ elab "names_decide_true" : tactic => withMainContext do
     return
   throwError "no successful boolean test for the equality"
 
+/-- Unfold name-invariant relations on the goal and only the hypotheses mentioning non-context
+variables of the goal (filtering out `NamesFrameContext` so unrelated call facts are not unfolded). -/
+elab "names_core_unfold_rel" : tactic => withMainContext do
+  evalTactic (← `(tactic| try names_simp))
+  let gs ← getGoals
+  if gs.isEmpty then return
+  withMainContext do
+    let tgt ← instantiateMVars (← getMainTarget)
+    let isNonCtx := fun (x : FVarId) => do
+      return !(← inferType (.fvar x)).isConstOf ``NamesFrameContext
+    let mut vars ← (collectFVars {} tgt).fvarIds.filterM isNonCtx
+    -- Propagate through equalities, memberships, and tuple/result links so destructured
+    -- components still unfold their enclosing DeclNamesIn / KeepsNames hypothesis.
+    for _ in [:3] do
+      let prevSize := vars.size
+      for ld in ← getLCtx do
+        if ld.isImplementationDetail then continue
+        let ty ← instantiateMVars ld.type
+        unless ← isProp ty do continue
+        if ty.isAppOf ``NamesFactDone then continue
+        let link := ty.isAppOf ``Eq || ty.isAppOf ``HEq || ty.isAppOf ``Membership.mem || ty.isAppOf ``SliceIn
+        if !link then continue
+        if (ty.find? fun e => e.isFVar && vars.contains e.fvarId!).isSome then
+          for x in (collectFVars {} ty).fvarIds do
+            if !vars.contains x && (← isNonCtx x) then
+              vars := vars.push x
+      if vars.size == prevSize then break
+    let mut targets : Array Term := #[]
+    for ld in ← getLCtx do
+      if ld.isImplementationDetail then continue
+      unless ← isProp ld.type do continue
+      if ld.type.isAppOf ``NamesFactDone then continue
+      if (ld.type.find? fun e => e.isFVar && vars.contains e.fvarId!).isSome then
+        targets := targets.push (← Term.exprToSyntax ld.toExpr)
+    unless targets.isEmpty do
+      evalTactic (← `(tactic| try names_simp at $[$targets:term]*))
+
+private theorem keeps_names_prod_iff {α β : Type} [KeepsNames α] [KeepsNames β]
+    (c : NamesFrameContext) (p : α × β) :
+    KeepsNames.keeps c p ↔ KeepsNames.keeps c p.1 ∧ KeepsNames.keeps c p.2 := Iff.rfl
+
+/-- Split `KeepsNames.keeps c v` for tuple-typed writeback hypotheses, and apply any resulting
+writeback function frame `KeepsNames.keeps c f` to arguments `x` where `f x` occurs in the goal. -/
+elab "names_apply_back_frames" : tactic => withMainContext do
+  let mut prodHyps : Array Term := #[]
+  for ld in ← getLCtx do
+    if ld.isImplementationDetail then continue
+    let ty ← instantiateMVars ld.type
+    unless ty.isAppOfArity ``KeepsNames.keeps 4 do continue
+    let valTy ← whnfR (← inferType ty.appArg!)
+    if valTy.isAppOfArity ``Prod 2 && (valTy.find? fun e => e.isForall).isSome then
+      prodHyps := prodHyps.push (← Term.exprToSyntax ld.toExpr)
+  unless prodHyps.isEmpty do
+    evalTactic (← `(tactic| try simp only [keeps_names_prod_iff] at $[$prodHyps:term]*))
+    evalTactic (← `(tactic| try casesm* _ ∧ _))
+  withMainContext do
+    let tgt ← instantiateMVars (← getMainTarget)
+    for ld in ← getLCtx do
+      if ld.isImplementationDetail then continue
+      let ty ← instantiateMVars ld.type
+      unless ty.isAppOfArity ``KeepsNames.keeps 4 do continue
+      let f := ty.appArg!
+      unless (← whnfR (← inferType f)).isForall do continue
+      let found ← IO.mkRef (#[] : Array Expr)
+      forEachExpr tgt fun e => do
+        if e.isApp then
+          if ← withTransparency .reducible (isDefEq e.appFn! f) then
+            found.modify (·.push e.appArg!)
+      for x in ← found.get do
+        let hb ← Term.exprToSyntax ld.toExpr
+        let xs ← Term.exprToSyntax x
+        evalTactic (← `(tactic| try have := $hb $xs (by assumption)))
+
+macro "names_core_normalize" : tactic =>
+  `(tactic|
+    (try phys_subst_small
+     try names_split_pairs
+     names_apply_back_frames
+     names_core_unfold_rel
+     try casesm* _ ∧ _
+     try phys_subst_small
+     try phys_subst_fields
+     try casesm* _ ∧ _
+     try names_simp
+     repeat' first | assumption | rfl | apply And.intro))
+
+/-- Fast head-guarded non-normalizing closers for call-frame and return obligations.
+Avoids unfolding `KeepsNames.keeps` against unrelated hypotheses or mismatched heads. -/
+elab "names_core_fast" : tactic => withMainContext do
+  let tgt ← instantiateMVars (← getMainTarget)
+  let tgt := tgt.consumeMData
+  -- 1. Syntactic/reducible assumption first (never unfolds `KeepsNames.keeps` across 50 hypotheses).
+  let saved ← saveState
+  try evalTactic (← `(tactic| with_reducible assumption)); return
+  catch _ => saved.restore
+  -- 2. `names_direct` only when the target is one of its relation heads and its carrier argument
+  -- is not a giant struct/constructor literal.
+  let directHead := tgt.isAppOf ``KeepsNames.keeps || tgt.isAppOf ``EngineNamesIn ||
+    tgt.isAppOf ``ViewNamesIn || tgt.isAppOf ``StoreNamesIn
+  let hasStructLit (e : Expr) : Bool :=
+    (e.find? fun sub =>
+      sub.isConstOf ``Kernel.nbe.Engine.mk || sub.isConstOf ``Kernel.nbe.Store.mk).isSome
+  if directHead && tgt.isApp && !hasStructLit tgt.appArg! then
+    let saved ← saveState
+    try evalTactic (← `(tactic| names_direct)); return
+    catch _ => saved.restore
+  -- 3. `LT.lt`: `const_name_of_packed`
+  if tgt.isAppOf ``LT.lt then
+    let saved ← saveState
+    try
+      evalTactic (← `(tactic| exact const_name_of_packed (by assumption) (by assumption) (by assumption) (by assumption)))
+      return
+    catch _ => saved.restore
+  -- 4. `SliceIn`: `decl_params_slice_names` / `decl_result_params_names`
+  if tgt.isAppOf ``SliceIn then
+    let saved ← saveState
+    try evalTactic (← `(tactic| exact decl_params_slice_names (by assumption))); return
+    catch _ => saved.restore
+    let saved ← saveState
+    try evalTactic (← `(tactic| exact decl_result_params_names ‹_› ‹_›)); return
+    catch _ => saved.restore
+  -- 5. `Eq`: `with_reducible rfl` / `names_decide_true`
+  if tgt.isAppOf ``Eq then
+    let saved ← saveState
+    try evalTactic (← `(tactic| with_reducible rfl)); return
+    catch _ => saved.restore
+    let saved ← saveState
+    try evalTactic (← `(tactic| names_decide_true)); return
+    catch _ => saved.restore
+  -- 6. Contradictory boolean hypotheses (`phys_bool_absurd`)
+  evalTactic (← `(tactic| phys_bool_absurd))
+
+
 macro "names_core_close" : tactic =>
   `(tactic| first
-    | names_direct | assumption
-    | exact const_name_of_packed (by assumption) (by assumption) (by assumption) (by assumption) | phys_bool_absurd | with_reducible rfl
-    | exact decl_params_slice_names (by assumption)
-    | names_decide_true
-    | (phys_clear_calls; names_normalize; all_goals first | names_slot_write | names_close_leaf | names_closure_rebuild))
+    | names_core_fast
+    | (names_clear_done_calls; phys_clear_calls; names_core_normalize; all_goals first | names_slot_write | names_close_leaf | names_closure_rebuild))
 
-def namesCoreAssertFact (proof : Expr) : TacticM Unit :=
-  namesRecordFact proof fun ob => do
+/-- Close an obligation with `names_core_fast`, or defer it to a `NamesObligStage` part. -/
+def namesCoreAssertFact (parts : Model.ProofParts.ProofParts) (proof : Expr) : TacticM Unit :=
+  namesRecordFact proof fun _ => do
     let saved ← saveState
-    try evalTactic (← `(tactic| names_core_close))
+    try evalTactic (← `(tactic| names_core_fast))
     catch _ =>
       saved.restore
-      let shown ← withMainContext do ppExpr (← instantiateMVars (← ob.getType))
-      let residue ← namesResidue ob
-      let decl ← Term.getDeclName?
-      let details ← ob.withContext do
-        let target ← instantiateMVars (← ob.getType)
-        let xs ← (collectFVars {} target).fvarIds.filterM fun x => do
-          return !(← inferType (.fvar x)).isConstOf ``NamesFrameContext
-        let mut lines : Array MessageData := #[]
-        for ld in ← getLCtx do
-          if ld.type.approxDepth.toNat > 28 then continue
-          if ld.type.find? (fun e => e.isFVar && xs.contains e.fvarId!) |>.isSome then
-            lines := lines.push m!"{ld.userName}: {← ppExpr ld.type}"
-        pure (MessageData.joinSep lines.toList m!"\n")
-      throwError "[{decl}] name obligation not discharged: {shown}{residue}\n{details}"
+      let g ← getMainGoal
+      let target := (← instantiateMVars (← g.getType)).consumeMData
+      let g ← g.replaceTargetDefEq (mkApp (mkConst ``NamesObligStage) target)
+      parts.defer #[] g
+      replaceMainGoal []
 
 /-- The frame for a component, instantiated at its getter or at the function in the
 admissibility motive. The getter selects the handle premises in both places. -/
@@ -223,41 +389,82 @@ def namesCoreFrameOf (frames : Expr) (fn : Expr) (args : Array Expr) (t : Expr) 
       return some (← EvaluatorFrame.getterFrame n frames, #[t] ++ args.extract 1 args.size)
   namesFrameOf none none fn args t
 
-mutual
+/-- A goal deferred to a later part at the close of a returned case. -/
+def NamesCloseStage (P : Prop) : Prop := P
 
-/-- Record what the frames of the body's returned calls conclude, including callbacks. -/
-partial def namesCoreFacts (frames : Expr) (callbacks : Bool) (t ht hk : Expr) (skip : Array FVarId) :
-    TacticM Unit := do
+/-- A goal deferred to a later part at one piece of a returned case's carrier obligation. -/
+def NamesLeafStage (P : Prop) : Prop := P
+
+/-- Defer the main goal, generalized over its local context, to the next part, marked with the
+stage `marker` it resumes at. -/
+def deferNamesCoreGoal (parts : Model.ProofParts.ProofParts) (marker : Option Name) : TacticM Unit := do
+  let mut g ← getMainGoal
+  let target := (← instantiateMVars (← g.getType)).consumeMData
+  if let some m := marker then
+    g ← g.replaceTargetDefEq (mkApp (mkConst m) target)
+  else if target.isForall || target.isLet then throwError "deferred goal is a binder: {target}"
+  parts.defer #[] g
+  replaceMainGoal []
+
+/-- `names_core_close`, except that the pieces its last alternative leaves to the leaf closers
+remain as goals. -/
+def namesCloseSplit : TacticM Unit := do
+  let saved ← saveState
+  try evalTactic (← `(tactic| names_core_fast))
+  catch _ =>
+    saved.restore
+    evalTactic (← `(tactic| (names_clear_done_calls; phys_clear_calls; names_core_normalize)))
+
+/-- Close one piece of a returned case's carrier obligation, as a step of its own. -/
+def closeNamesLeaf (parts : Model.ProofParts.ProofParts) : TacticM Unit := do
+  unless ← parts.takeStep do
+    deferNamesCoreGoal parts ``NamesLeafStage
+    return
+  let saved ← saveState
+  try evalTactic (← `(tactic| first | names_slot_write | names_close_leaf | names_closure_rebuild))
+  catch _ =>
+    saved.restore
+    let shown ← withMainContext do ppGoal (← getMainGoal)
+    let decl ← Term.getDeclName?
+    throwError "[{decl}] name goal not closed:\n{shown}"
+
+/-- The returned value of a case keeps the carriers, from the facts recorded about its calls. -/
+def closeNamesCore (parts : Model.ProofParts.ProofParts) (call : Ident) : TacticM Unit := do
+  exposeNamesReturn call
+  let saved ← saveState
+  try namesCloseSplit
+  catch _ =>
+    saved.restore
+    let residue ← namesResidue (← getMainGoal)
+    let decl ← Term.getDeclName?
+    throwError "[{decl}] name goal not closed:{residue}"
+  for g in ← getGoals do
+    setGoals [g]
+    closeNamesLeaf parts
+  setGoals []
+
+/-- Mark a hypothesis as already processed by `namesCoreFacts`. -/
+def markNamesFactDone (h : FVarId) : TacticM Unit := do
+  let g ← getMainGoal
+  let ty ← g.withContext do instantiateMVars (← h.getDecl).type
+  if ty.isAppOf ``NamesFactDone then return
+  let g' ← g.changeLocalDecl h (mkApp (mkConst ``NamesFactDone) ty)
+  replaceMainGoal [g']
+
+/-- Record what the frames of the body's returned calls conclude, one call per proof step.
+Returns `true` when every call in the current goal has been processed, `false` if the remaining
+calls were deferred to a later part. -/
+partial def namesCoreFactsStep (parts : Model.ProofParts.ProofParts) (frames : Expr) (callbacks : Bool)
+    (t ht hk : Expr) (deferStage : Name) : TacticM Bool := do
   let hyps ← withMainContext do return (← getLCtx).getFVarIds
-  let step : FVarId → TacticM Unit := fun h => do
-    let info ← withMainContext do
-      let some ld := (← getLCtx).find? h | return none
-      let ty ← instantiateMVars ld.type
-      let some (_, lhs, rhs) := ty.eq? | return none
-      unless rhs.isAppOf ``Result.ok do return none
-      return some (lhs.consumeMData, rhs)
-    let some (lhs, rhs) := info | return
-    let head := lhs.getAppFn.constName?.getD .anonymous
-    if callbacks && (head == ``nbe.Engine.guarded || head == ``nbe.Engine.under) then
-      namesCallback frames (head == ``nbe.Engine.under) h ht hk
-      return
-    let frame ← withMainContext do namesCoreFrameOf frames lhs.getAppFn lhs.getAppArgs t
-    if let some (frame, args) := frame then
-      namesCoreAssertFact (mkApp4 (mkAppN frame args) rhs.appArg! (.fvar h) ht hk)
-    -- a fact lemma adds what the frame does not say: for a call without a frame, or one whose
-    -- frame leaves out a handle range it returns
-    namesCoreAddCallFact lhs t h
-  -- a call's frame may need what a call listed after it in the context concludes (a case split
-  -- moves the facts it depends on to the end), so the calls are taken in dependency order: after
-  -- each call whose returned variables occur in its arguments
   let pending ← withMainContext do
     hyps.filterM fun h => do
-      if skip.contains h then return false
-      let some (_, lhs, rhs) := (← h.getDecl).type.eq? | return false
+      let ty ← instantiateMVars (← h.getDecl).type
+      if ty.isAppOf ``NamesFactDone then return false
+      let some (_, lhs, rhs) := ty.eq? | return false
       return rhs.isAppOf ``Result.ok && !lhs.isAppOf ``Result.ok && !lhs.isAppOf ``Aeneas.Std.bind
+  if pending.isEmpty then return true
   let edges ← withMainContext do
-    -- Tuple destructuring can introduce fresh names related to a call's result by an
-    -- equation. A later call can depend on one of those names instead of the result itself.
     let mut aliases : Array (FVarId × Array FVarId) := #[]
     for ld in ← getLCtx do
       let some (_, lhs, rhs) := ld.type.eq? | continue
@@ -269,8 +476,6 @@ partial def namesCoreFacts (frames : Expr) (callbacks : Bool) (t ht hk : Expr) (
       let some ld := (← getLCtx).find? h | return (h, #[], #[])
       let ty ← instantiateMVars ld.type
       let some (_, lhs, rhs) := ty.eq? | return (h, #[], #[])
-      unless rhs.isAppOf ``Result.ok do return (h, #[], #[])
-      -- the unwound remainder of the body (a `bind` chain) is no call, and has no order
       if lhs.isAppOf ``Aeneas.Std.bind then return (h, #[], #[])
       let mut defs := (collectFVars {} rhs).fvarIds
       let mut i := 0
@@ -280,69 +485,169 @@ partial def namesCoreFacts (frames : Expr) (callbacks : Bool) (t ht hk : Expr) (
             defs := defs ++ parts.filter (!defs.contains ·)
         i := i + 1
       return (h, (collectFVars {} lhs).fvarIds, defs)
-  let mut done : Array FVarId := #[]
-  let mut rest := edges
-  while !rest.isEmpty do
-    let ready := rest.filter fun (h, uses, _) =>
-      !(rest.any fun (h', _, defs) => h' != h && uses.any defs.contains)
-    let next := if ready.isEmpty then #[rest[0]!] else ready
-    for (h, _, _) in next do
-      step h
-      done := done.push h
-    rest := rest.filter fun (h, _, _) => !done.contains h
-
-/-- A callback's result keeps the carriers: unwind its body and close it from its calls' frames. -/
-partial def namesCallback (frames : Expr) (under : Bool) (h : FVarId) (ht hk : Expr) :
-    TacticM Unit := do
-  let lem := if under then ``under_keeps_names else ``guarded_keeps_names
-  let proof ← withMainContext do mkAppM lem #[.fvar h, ht, hk]
-  let g ← getMainGoal
-  let (newGoal, keep, hen) ← withMainContext do
-    let ty ← inferType proof
-    let (mvars, _, concl) ← forallMetaTelescope ty
-    let factName ← mkFreshUserName `namesCallback
-    let g' ← g.assert factName concl (mkAppN proof mvars)
-    let (_, g'') ← g'.intro1P
-    return (g'', mvars[0]!.mvarId!, mvars[1]!.mvarId!)
-  setGoals [hen]
-  evalTactic (← `(tactic| names_core_close))
-  setGoals [keep]
-  -- the callback's own steps are new; the enclosing body's steps are not its business
-  let outer ← keep.withContext do return (← getLCtx).getFVarIds
-  let callback := mkIdent `callback
-  if under then
-    evalTactic (← `(tactic| intro input x output hin $callback:ident))
+  let ready := edges.filter fun (h, uses, _) =>
+    !(edges.any fun (h', _, defs) => h' != h && uses.any defs.contains)
+  let (h, _, _) := if ready.isEmpty then edges[0]! else ready[0]!
+  let info ← withMainContext do
+    let some ld := (← getLCtx).find? h | return none
+    let ty ← instantiateMVars ld.type
+    let some (_, lhs, rhs) := ty.eq? | return none
+    unless rhs.isAppOf ``Result.ok do return none
+    return some (lhs.consumeMData, rhs)
+  let some (lhs, rhs) := info | do
+    markNamesFactDone h
+    return false
+  let head := lhs.getAppFn.constName?.getD .anonymous
+  if callbacks && (head == ``nbe.Engine.guarded || head == ``nbe.Engine.under) then
+    let under := head == ``nbe.Engine.under
+    let lem := if under then ``under_keeps_names else ``guarded_keeps_names
+    let proof ← withMainContext do mkAppM lem #[.fvar h, ht, hk]
+    let g ← getMainGoal
+    let (newGoal, keep, hen) ← withMainContext do
+      let ty ← inferType proof
+      let (mvars, _, concl) ← forallMetaTelescope ty
+      let factName ← mkFreshUserName `namesCallback
+      let g' ← g.assert factName concl (mkAppN proof mvars)
+      let (_, g'') ← g'.intro1P
+      return (g'', mvars[0]!.mvarId!, mvars[1]!.mvarId!)
+    -- Mark outer call done on the continuation goal.
+    setGoals [newGoal]
+    markNamesFactDone h
+    let newGoal ← getMainGoal
+    setGoals [hen]
+    let saved ← saveState
+    try evalTactic (← `(tactic| names_core_fast))
+    catch _ =>
+      saved.restore
+      deferNamesCoreGoal parts ``NamesObligStage
+    setGoals [keep]
+    -- Mark all outer call hypotheses as done in the callback goal so only the callback's own
+    -- calls are processed when its unwound branches resume.
+    let outerCalls ← withMainContext do
+      (← getLCtx).getFVarIds.filterM fun x => do
+        let ty ← instantiateMVars (← x.getDecl).type
+        if ty.isAppOf ``NamesFactDone then return false
+        let some (_, l, r) := ty.eq? | return false
+        return r.isAppOf ``Result.ok && !l.isAppOf ``Result.ok && !l.isAppOf ``Aeneas.Std.bind
+    for x in outerCalls do
+      markNamesFactDone x
+    let callback := mkIdent `callback
+    if under then
+      evalTactic (← `(tactic| intro input x output hin $callback:ident))
+    else
+      evalTactic (← `(tactic| intro input output hin $callback:ident))
+    evalTactic (← `(tactic| core_opaque (try dsimp only at $callback:ident)))
+    evalTactic (← `(tactic| unwind $callback:ident))
+    let cbGoals ← getGoals
+    for cbGoal in cbGoals do
+      setGoals [cbGoal]
+      deferNamesCoreGoal parts ``NamesCallbackStage
+    setGoals [newGoal]
+    if edges.size > 1 then
+      deferNamesCoreGoal parts deferStage
+      return false
+    return true
+  let frame ← withMainContext do namesCoreFrameOf frames lhs.getAppFn lhs.getAppArgs t
+  if let some (frame, args) := frame then
+    namesCoreAssertFact parts (mkApp4 (mkAppN frame args) rhs.appArg! (.fvar h) ht hk)
+  namesCoreAddCallFact lhs t h
+  markNamesFactDone h
+  if edges.size > 1 then
+    if ← parts.takeStep then
+      namesCoreFactsStep parts frames callbacks t ht hk deferStage
+    else
+      deferNamesCoreGoal parts deferStage
+      return false
   else
-    evalTactic (← `(tactic| intro input output hin $callback:ident))
-  evalTactic (← `(tactic| core_opaque (try dsimp only at $callback:ident)))
-  evalTactic (← `(tactic| unwind $callback:ident))
-  let goals ← getGoals
-  for goal in goals do
-    setGoals [goal]
-    finishNamesCore callback frames false outer
-  setGoals [newGoal]
+    return true
 
-/-- Close one returned case of a component body. -/
-partial def finishNamesCore (call : Ident) (frames : Expr) (callbacks : Bool) (skip : Array FVarId := #[]) :
-    TacticM Unit := do
-  if ← EvaluatorFrame.closeImpossible call then return
+/-- Record the facts of one returned case of a component body; returns `true` when ready to close,
+`false` when impossible (already closed) or when remaining calls were deferred. -/
+def recordNamesCoreFacts (parts : Model.ProofParts.ProofParts) (call : Ident) (frames : Expr)
+    (callbacks : Bool) (deferStage : Name) (checkImpossible : Bool := true) : TacticM Bool := do
+  if checkImpossible then
+    if ← EvaluatorFrame.closeImpossible call then return false
   let (t, ht, hk) ← namesFrameContext
-  namesCoreFacts frames callbacks t ht hk skip
-  exposeNamesReturn call
-  let saved ← saveState
-  try evalTactic (← `(tactic| names_core_close))
-  catch _ =>
-    saved.restore
-    let residue ← namesResidue (← getMainGoal)
-    let decl ← Term.getDeclName?
-    throwError "[{decl}] name goal not closed:{residue}"
+  namesCoreFactsStep parts frames callbacks t ht hk deferStage
 
-end
+/-- The private theorem holding part `i` of the generated theorem `thm`. -/
+def namesCorePartName (env : Environment) (thm : Name) (i : Nat) : Name :=
+  mkPrivateName env (.num (thm ++ `corePart) i)
+
+/-- The walk steps one part of a generated theorem takes before it defers the remaining goals. -/
+def namesCorePartSteps : Nat := 1
+
+/-- Add the next part of the generated theorem `thm`. The first part runs `start` on the statement,
+a later one runs `resume` on the goals the previous part left pending while its step budget lasts.
+Goals left at the end of the budget become `continuation` premises of the part; the part without
+any adds `thm` itself. -/
+def elabNamesCorePart (thm : Name) (statement : TermElabM Term)
+    (start resume : Model.ProofParts.ProofParts → TacticM Unit) : TermElabM Unit :=
+  Term.withDeclName thm do
+    let env ← getEnv
+    let mut part := 0
+    while env.contains (namesCorePartName env thm part) do part := part + 1
+    let steps ← IO.mkRef namesCorePartSteps
+    let parts : Model.ProofParts.ProofParts := ⟨some steps, ← IO.mkRef #[]⟩
+    let prove (tac : TacticM Unit) (target : Expr) : TermElabM Expr := do
+      let proof ← mkFreshExprSyntheticOpaqueMVar target
+      let open_ ← Tactic.run proof.mvarId! (Tactic.withoutRecover tac)
+      Term.synthesizeSyntheticMVarsNoPostponing
+      unless open_.isEmpty do throwError "{thm}: the walk left {open_.length} goals open"
+      instantiateMVars proof
+    let (target, proof) ← if part == 0 then do
+        let target ← instantiateMVars (← Term.elabType (← statement))
+        Term.synthesizeSyntheticMVarsNoPostponing
+        let target ← instantiateMVars target
+        pure (target, ← prove (start parts) target)
+      else do
+        let prev := namesCorePartName env thm (part - 1)
+        let mut ty := (← getConstInfo prev).type
+        let mut body := mkConst prev
+        while ty.isForall && ty.bindingName! == `continuation do
+          let premise := ty.bindingDomain!
+          let arg ← if (← steps.get) == 0 then do
+              let hole := mkFVar (← mkFreshFVarId)
+              parts.deferred.modify (·.push (hole, premise))
+              pure hole
+            else prove (do
+                let mut g ← getMainGoal
+                while (← g.getType).consumeMData.isForall || (← g.getType).consumeMData.isLet do
+                  g := (← g.intro1P).2
+                replaceMainGoal [g]
+                resume parts) premise
+          body := mkApp body arg
+          ty := ty.bindingBody!
+        pure (ty, body)
+    let deferred ← parts.deferred.get
+    let mut type := target
+    let mut value := proof.abstract (deferred.map Prod.fst)
+    for (_, ty) in deferred.reverse do
+      type := mkForall `continuation .implicit ty type
+      value := mkLambda `continuation .implicit ty value
+    if type.hasMVar || value.hasMVar then throwError "{thm}: open metavariables in a proof part"
+    addDecl (.thmDecl {
+      «name» := if deferred.isEmpty then thm else namesCorePartName env thm part
+      levelParams := [], type, value })
+
+/-- Elaborate the parts of the generated theorem `thm`, each by its own command `part`, until the
+theorem exists. A part that fails reports its error and ends the sequence. -/
+def elabNamesCoreParts (thm : Name) (part : Syntax) : CommandElabM Unit := do
+  let mut i := 0
+  while !(← getEnv).contains thm do
+    elabCommand part
+    if !(← getEnv).contains thm && !(← getEnv).contains (namesCorePartName (← getEnv) thm i) then return
+    i := i + 1
 
 /-- Walk a component body: a bound branch first shows its value keeps the carriers, then the rest
-continues from that fact. -/
-partial def runCoreNames (call : Ident) (frames : Expr) (fuel : Nat) : TacticM Unit := do
+continues from that fact. A walk step beyond the part's step budget defers its goal to the next
+part. -/
+partial def runCoreNames (parts : Model.ProofParts.ProofParts) (call : Ident) (frames : Expr) (fuel : Nat) :
+    TacticM Unit := do
   if fuel == 0 then throwError "name frame proof did not terminate"
+  unless ← parts.takeStep do
+    deferNamesCoreGoal parts none
+    return
   let next ← withMainContext do
     let decl ← getLocalDeclFromUserName call.getId
     let some (_, lhs, rhs) := (← instantiateMVars decl.type).eq? | return false
@@ -396,7 +701,7 @@ partial def runCoreNames (call : Ident) (frames : Expr) (fuel : Nat) : TacticM U
     | [left, right] =>
       setGoals [left]
       evalTactic (← `(tactic| clear $call:ident; intro boundValue $call:ident))
-      runCoreNames call frames (fuel - 1)
+      runCoreNames parts call frames (fuel - 1)
       let leftGoals ← getGoals
       setGoals [right]
       let frame := mkIdent (← mkFreshUserName `joinedFrame)
@@ -414,7 +719,7 @@ partial def runCoreNames (call : Ident) (frames : Expr) (fuel : Nat) : TacticM U
         evalTactic (← `(tactic| clear $call:ident; intro boundValue $frame:ident $call:ident))
       evalTactic (← `(tactic| try simp only [keeps_names_pair, keeps_names_inl, keeps_names_inr] at $frame:ident))
       evalTactic (← `(tactic| try casesm* KeepsNames.keeps _ _ ∧ _))
-      runCoreNames call frames (fuel - 1)
+      runCoreNames parts call frames (fuel - 1)
       setGoals (leftGoals ++ (← getGoals))
     | _ => throwError "unexpected number of name obligations"
   else
@@ -424,47 +729,111 @@ partial def runCoreNames (call : Ident) (frames : Expr) (fuel : Nat) : TacticM U
       let mut remaining := #[]
       for goal in goals do
         setGoals [goal]
-        runCoreNames call frames (fuel - 1)
+        runCoreNames parts call frames (fuel - 1)
         remaining := remaining ++ (← getGoals).toArray
       setGoals remaining.toList
-    else
-      finishNamesCore call frames true
+    else if ← recordNamesCoreFacts parts call frames true ``NamesFactsStage then
+      -- the close is a step of its own: a goal deferred here resumes with its facts recorded
+      if ← parts.takeStep then closeNamesCore parts call
+      else deferNamesCoreGoal parts ``NamesCloseStage
 
-elab "core_names_close " call:ident " from " frames:ident : tactic => do
-  let framesE ← withMainContext do return (← getLocalDeclFromUserName frames.getId).toExpr
-  evalTactic (← `(tactic| core_opaque expose_tuple_aliases))
-  -- the walk itself runs with the core block's aliases kept opaque
-  -- and with the helpers that have a frame kept as calls, so that their frames apply
+/-- Run `x` with the core block's aliases kept opaque and with the helpers that have a frame kept
+as calls, so that their frames apply. -/
+def withCoreNamesUnfold {α : Type} (x : TacticM α) : TacticM α :=
   withCanUnfoldPred (fun cfg info => do
     if (`Proof.Core).isPrefixOf info.name && info.name != ``Proof.Core.Functions then
       return false
     if (← getEnv).contains (info.name ++ `names_kept) then return false
-    canUnfoldDefault cfg info) (runCoreNames call framesE 500)
+    canUnfoldDefault cfg info) x
+
+/-- Walk the body behind `call`. -/
+def coreNamesWalk (parts : Model.ProofParts.ProofParts) (call : Ident) : TacticM Unit := do
+  let frames ← withMainContext do return (← getLocalDeclFromUserName `frames).toExpr
+  withCoreNamesUnfold (runCoreNames parts call frames 500)
+
+/-- Continue a deferred goal at the stage it is marked with. -/
+def coreNamesResume (parts : Model.ProofParts.ProofParts) (call : Ident) : TacticM Unit := do
+  let g ← getMainGoal
+  let target := (← instantiateMVars (← g.getType)).consumeMData
+  if target.isAppOfArity ``NamesFactsStage 1 then
+    discard parts.takeStep
+    replaceMainGoal [← g.replaceTargetDefEq target.appArg!]
+    let frames ← withMainContext do return (← getLocalDeclFromUserName `frames).toExpr
+    withCoreNamesUnfold do
+      if ← recordNamesCoreFacts parts call frames true ``NamesFactsStage false then
+        if ← parts.takeStep then closeNamesCore parts call
+        else deferNamesCoreGoal parts ``NamesCloseStage
+  else if target.isAppOfArity ``NamesCallbackStage 1 then
+    discard parts.takeStep
+    replaceMainGoal [← g.replaceTargetDefEq target.appArg!]
+    let frames ← withMainContext do return (← getLocalDeclFromUserName `frames).toExpr
+    let cbCall := mkIdent `callback
+    withCoreNamesUnfold do
+      if ← recordNamesCoreFacts parts cbCall frames false ``NamesCallbackStage true then
+        if ← parts.takeStep then closeNamesCore parts cbCall
+        else deferNamesCoreGoal parts ``NamesCallbackCloseStage
+  else if target.isAppOfArity ``NamesCallbackCloseStage 1 then
+    discard parts.takeStep
+    replaceMainGoal [← g.replaceTargetDefEq target.appArg!]
+    withCoreNamesUnfold (closeNamesCore parts (mkIdent `callback))
+  else if target.isAppOfArity ``NamesObligStage 1 then
+    discard parts.takeStep
+    replaceMainGoal [← g.replaceTargetDefEq target.appArg!]
+    withCoreNamesUnfold do
+      let saved ← saveState
+      try namesCloseSplit
+      catch _ =>
+        saved.restore
+        let residue ← namesResidue (← getMainGoal)
+        let decl ← Term.getDeclName?
+        throwError "[{decl}] name obligation not discharged:{residue}"
+      for g' in ← getGoals do
+        setGoals [g']
+        closeNamesLeaf parts
+      setGoals []
+  else if target.isAppOfArity ``NamesCloseStage 1 then
+    discard parts.takeStep
+    replaceMainGoal [← g.replaceTargetDefEq target.appArg!]
+    withCoreNamesUnfold (closeNamesCore parts call)
+  else if target.isAppOfArity ``NamesLeafStage 1 then
+    replaceMainGoal [← g.replaceTargetDefEq target.appArg!]
+    withCoreNamesUnfold (closeNamesLeaf parts)
+  else coreNamesWalk parts call
+
+/-- The next part of `C.names_step`: the first part unfolds the body and starts the walk, a later
+one continues the walk on the goals the previous part left pending. -/
+elab "names_core_part " n:ident : command => liftTermElabM do
+  let component := n.getId
+  let frame := mkIdent (component ++ `names_frame)
+  let body := mkIdent (component ++ `body)
+  let eqBody := mkIdent (component ++ `eq_body)
+  let fs := mkIdent `fs
+  let frames := mkIdent `frames
+  let call := mkIdent `call
+  elabNamesCorePart (component ++ `names_step)
+    (`(∀ {$fs : Proof.Core.Functions} ($frames : CoreNamesFrames $fs), $frame (Proof.Core.body $fs)))
+    (fun parts => do
+      evalTactic (← `(tactic|
+        (intro $fs $frames
+         unfold $frame
+         intro c
+         intros
+         name_phys_call $call
+         rw [$eqBody:term] at $call:ident
+         core_opaque dsimp only [$body:term] at $call:ident
+         try simp only [scope_backend.PackedNode.binary, scope_backend.PackedNode.unary,
+           scope_backend.PackedNode.impl.kind, scope_backend.PackedNode.extra_index, names_packed_kind_eq,
+           names_packed_kind_ne, bind_ok, bind_tc_ok, decide_eq_true_eq, ne_eq, ite_not, core.option.Option.as_mut, core.option.Option.as_ref,
+           core.option.Option.take] at $call:ident
+         core_opaque expose_tuple_aliases)))
+      coreNamesWalk parts call)
+    (fun parts => coreNamesResume parts call)
 
 elab "names_core_steps " ns:ident* : command => do
   for n in ns do
-    let component := n.getId
-    let getter := mkIdent component
+    let getter := mkIdent n.getId
     elabCommand (← `(command| core_names_type $getter))
-    let body := mkIdent (component ++ `body)
-    let eqBody := mkIdent (component ++ `eq_body)
-    let frame := mkIdent (component ++ `names_frame)
-    let step := mkIdent (component ++ `names_step)
-    let cpf := mkIdent `CoreNamesFrames
-    elabCommand (← `(command|
-      theorem $step:ident {fs : Proof.Core.Functions} (frames : $cpf:ident fs) :
-          $frame (Proof.Core.body fs) := by
-        unfold $frame
-        intro c
-        intros
-        name_phys_call call
-        rw [$eqBody:term] at call
-        core_opaque dsimp only [$body:term] at call
-        try simp only [scope_backend.PackedNode.binary, scope_backend.PackedNode.unary,
-          scope_backend.PackedNode.impl.kind, scope_backend.PackedNode.extra_index, names_packed_kind_eq,
-          names_packed_kind_ne, bind_ok, bind_tc_ok, decide_eq_true_eq, ne_eq, ite_not, core.option.Option.as_mut, core.option.Option.as_ref,
-          core.option.Option.take] at call
-        core_names_close call from frames))
+    elabNamesCoreParts (n.getId ++ `names_step) (← `(command| names_core_part $getter))
 
 /-- Elaborate the step theorems of the `i`-th of `n` slices of the evaluator block. -/
 elab "names_core_slice " i:num n:num : command => do
