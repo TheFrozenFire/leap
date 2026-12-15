@@ -430,18 +430,157 @@ theorem inductive.check_block_closed_loop0_src
       simp [closedEq]
       exact Result.ok_injective done
 
-/-- `check_block_closed` (`inductive.rs:821-836`) on the `.Generated` route, the only one `check_block` takes
-for a session block: a legal twin run is the source's result. The `Export` loops are not covered. -/
-theorem inductive.check_block_closed_generated_src {input : parse.Input} {inds : Slice inductive.Ind}
-    {ctors : Slice inductive.Ctor} {records : inductive.BlockRecords} {own : Option InputId} {q rest : Cursor pureSignature}
+/-- `check_block_closed_loop1_loop0` checks that each recursor rule's RHS is closed; a legal twin run is the
+source's result. -/
+theorem inductive.check_block_closed_loop1_loop0_src
+    {iter : core.slice.iter.Iter env.Rule} {input : parse.Input}
+    {recs : alloc.vec.Vec inductive.Rec} {i : U32}
+    {v : alloc.vec.Vec U32} {i1 : U32} {i2 i3 i4 i5 : Usize}
+    {rules : alloc.vec.Vec env.Rule} {b : Bool} {i6 : U32} {b1 b2 : Bool}
+    {o : Option (alloc.sync.Arc env.Identity)} {v1 : alloc.vec.Vec U32}
+    {iter1 : core.slice.iter.Iter inductive.Rec}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : _root_.Sum Unit (core.result.Result Unit (error_ast.Error error.Diagnostic))}
+    (names : ArenaWF input.env.names) (packed : ArenaWF input.t.scope.packed)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.check_block_closed_loop1_loop0
+        iter input recs i v i1 i2 i3 i4 i5 rules b i6 b1 b2 o v1 iter1).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.check_block_closed_loop1_loop0
+        iter input recs i v i1 i2 i3 i4 i5 rules b i6 b1 b2 o v1 iter1).entry q = ok (r, rest)) :
+    inductive.check_block_closed_loop1_loop0
+      iter input recs i v i1 i2 i3 i4 i5 rules b i6 b1 b2 o v1 iter1 = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.check_block_closed_loop1_loop0.eq_body] at h
+  let spec : Unit →
+      (core.slice.iter.Iter env.Rule × parse.Input × alloc.vec.Vec inductive.Rec × U32 ×
+        alloc.vec.Vec U32 × U32 × Usize × Usize × Usize × Usize × alloc.vec.Vec env.Rule ×
+        Bool × U32 × Bool × Bool × Option (alloc.sync.Arc env.Identity) × alloc.vec.Vec U32 ×
+        core.slice.iter.Iter inductive.Rec) →
+      Cursor pureSignature → _root_.Sum Unit (core.result.Result Unit (error_ast.Error error.Diagnostic)) →
+      Cursor pureSignature → Prop :=
+    fun _ p q w _ =>
+      ArenaWF p.2.1.env.names → ArenaWF p.2.1.t.scope.packed →
+      AllReplies (LegalReply pureClosures own) q →
+      inductive.check_block_closed_loop1_loop0 p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1
+        p.2.2.2.2.2.1 p.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.1
+        p.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.1
+        p.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 = ok w
+  refine Body.mutual_spec (spec := spec) _ ?_
+    () (iter, input, recs, i, v, i1, i2, i3, i4, i5, rules, b, i6, b1, b2, o, v1, iter1)
+    q r rest h names packed hq
+  intro _ p callCore hcall q0 w0 mid0 hrun names0 packed0 hq0
+  obtain ⟨it, inp, rcs, n, ps, ty, j2, j3, j4, j5, rls, fl, j6, fl1, fl2, oid, all, it1⟩ := p
+  dsimp only at hrun names0 packed0 ⊢
+  rw [inductive.check_block_closed_loop1_loop0]
+  obtain ⟨⟨o1, it2⟩, hnext, hrun⟩ := bind_lift_ok hrun
+  rw [hnext, bind_ok]
+  cases o1 with
+  | none => exact (MBody.evalWith_lift_ok hrun).1
+  | some rule =>
+    dsimp only at hrun
+    obtain ⟨res, mid1, closedRun, hrun⟩ := bind_body_ok hrun
+    have closedEq := parse.Input.check_closed_src names0 packed0 hq0 closedRun
+    obtain ⟨pre1, hpre1⟩ := body_prefix _ _ closedRun
+    have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hpre1 ▸ hq0)
+    rw [closedEq, bind_ok]
+    cases res with
+    | Ok _ =>
+      exact hcall () (it2, inp, rcs, n, ps, ty, j2, j3, j4, j5, rls, fl, j6, fl1, fl2, oid, all, it1)
+        _ _ _ (MBody.evalWith_call_ok hrun) names0 packed0 hq1
+    | Err _ =>
+      exact (MBody.evalWith_lift_ok hrun).1
+
+/-- `check_block_closed_loop1` checks that each exported recursor's type and rules are closed; a legal twin
+run is the source's result. -/
+theorem inductive.check_block_closed_loop1_src
+    {iter : core.slice.iter.Iter inductive.Rec} {input : parse.Input}
+    {recs : alloc.vec.Vec inductive.Rec} {own : Option InputId}
+    {q rest : Cursor pureSignature}
+    {r : _root_.Sum Unit (core.result.Result Unit (error_ast.Error error.Diagnostic))}
+    (names : ArenaWF input.env.names) (packed : ArenaWF input.t.scope.packed)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.check_block_closed_loop1 iter input recs).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.check_block_closed_loop1 iter input recs).entry q =
+        ok (r, rest)) :
+    inductive.check_block_closed_loop1 iter input recs = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.check_block_closed_loop1.eq_body] at h
+  let spec : Unit →
+      (core.slice.iter.Iter inductive.Rec × parse.Input × alloc.vec.Vec inductive.Rec) →
+      Cursor pureSignature → _root_.Sum Unit (core.result.Result Unit (error_ast.Error error.Diagnostic)) →
+      Cursor pureSignature → Prop :=
+    fun _ p q w _ =>
+      ArenaWF p.2.1.env.names → ArenaWF p.2.1.t.scope.packed →
+      AllReplies (LegalReply pureClosures own) q →
+      inductive.check_block_closed_loop1 p.1 p.2.1 p.2.2 = ok w
+  refine Body.mutual_spec (spec := spec) _ ?_ () (iter, input, recs) q r rest h names packed hq
+  intro _ ⟨it, inp, rcs⟩ callCore hcall q0 w0 mid0 hrun names0 packed0 hq0
+  dsimp only at hrun names0 packed0 ⊢
+  rw [inductive.check_block_closed_loop1]
+  obtain ⟨⟨o, it1⟩, hnext, hrun⟩ := bind_lift_ok hrun
+  rw [hnext, bind_ok]
+  cases o with
+  | none => exact (MBody.evalWith_lift_ok hrun).1
+  | some rec =>
+    dsimp only at hrun
+    obtain ⟨r1, mid1, closedRun, hrun⟩ := bind_body_ok hrun
+    have closedEq := parse.Input.check_closed_src names0 packed0 hq0 closedRun
+    obtain ⟨pre1, hpre1⟩ := body_prefix _ _ closedRun
+    have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hpre1 ▸ hq0)
+    rw [closedEq, bind_ok]
+    obtain ⟨s, midS, sRun, hrun⟩ := MBody.evalWith_bind_ok hrun
+    cases r1 with
+    | Err e =>
+      dsimp only at sRun ⊢
+      obtain ⟨hs, _⟩ := MBody.evalWith_lift_ok sRun
+      cases Result.ok_injective hs
+      rw [bind_ok]
+      exact (MBody.evalWith_lift_ok hrun).1
+    | Ok _ =>
+      dsimp only at sRun ⊢
+      cases hk : rec.d.kind with
+      | Recursor i i1 i2 i3 rules b i4 =>
+        rw [hk] at sRun
+        dsimp only at sRun ⊢
+        obtain ⟨it2, hit2, sRun⟩ := bind_lift_ok sRun
+        obtain ⟨s1, mid2, innerRun, sRun⟩ := bind_body_ok sRun
+        have innerEq := inductive.check_block_closed_loop1_loop0_src names0 packed0 hq1 innerRun
+        obtain ⟨pre2, hpre2⟩ := body_prefix _ _ innerRun
+        have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hpre2 ▸ hq1)
+        rw [hit2, bind_ok, innerEq, bind_ok]
+        cases s1 with
+        | inl _ =>
+          dsimp only at sRun ⊢
+          obtain ⟨hs, hmid⟩ := MBody.evalWith_lift_ok sRun
+          cases Result.ok_injective hs
+          rw [bind_ok]
+          exact hcall () (it1, inp, rcs) _ _ _ (MBody.evalWith_call_ok hrun) names0 packed0 (hmid ▸ hq2)
+        | inr r2 =>
+          dsimp only at sRun ⊢
+          obtain ⟨hs, _⟩ := MBody.evalWith_lift_ok sRun
+          cases Result.ok_injective hs
+          rw [bind_ok]
+          exact (MBody.evalWith_lift_ok hrun).1
+      | Axiom | Definition _ _ | Opaque _ | Quot _ | Inductive _ _ _ _ _ _ _ _ _ | Constructor _ _ _ =>
+        rw [hk] at sRun
+        dsimp only at sRun ⊢
+        obtain ⟨hs, hmid⟩ := MBody.evalWith_lift_ok sRun
+        cases Result.ok_injective hs
+        rw [bind_ok]
+        exact hcall () (it1, inp, rcs) _ _ _ (MBody.evalWith_call_ok hrun) names0 packed0 (hmid ▸ hq1)
+
+/-- `check_block_closed` (`inductive.rs:821-836`): a legal twin run on either `.Generated` or `.Export`
+recursors is the source's result. -/
+theorem inductive.check_block_closed_src {input : parse.Input} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {records : inductive.BlockRecords} {own : Option InputId}
+    {q rest : Cursor pureSignature}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hgen : records = .Generated) (names : ArenaWF input.env.names) (packed : ArenaWF input.t.scope.packed)
+    (names : ArenaWF input.env.names) (packed : ArenaWF input.t.scope.packed)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.inductive.check_block_closed input inds ctors records).eval
       (Leap.Host.Twin.Body.Kernel.inductive.check_block_closed input inds ctors records).entry q =
         ok (r, rest)) :
     inductive.check_block_closed input inds ctors records = ok r := by
-  subst hgen
   rw [Leap.Host.Twin.Body.Kernel.inductive.check_block_closed.eq_body] at h
   obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
   obtain ⟨m, hm, h⟩ := body_bind_lift_ok h
@@ -450,11 +589,25 @@ theorem inductive.check_block_closed_generated_src {input : parse.Input} {inds :
   obtain ⟨c, hc, h⟩ := body_bind_lift_ok h
   obtain ⟨s, mid, loopRun, h⟩ := body_bind_ok h
   have loopEq := inductive.check_block_closed_loop0_src names packed hq loopRun
+  obtain ⟨pre0, hpre0⟩ := body_prefix _ _ loopRun
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre0 ▸ hq)
   unfold inductive.check_block_closed
   rw [hi, bind_ok, hm, bind_ok, hi1, bind_ok, hm1, bind_ok, hc, bind_ok, loopEq, bind_ok]
   cases s with
-  | inl _ => exact (body_lift_ok h).1
-  | inr e => exact (body_lift_ok h).1
+  | inl _ =>
+    dsimp only at h ⊢
+    cases records with
+    | Generated => exact (body_lift_ok h).1
+    | Export recs =>
+      dsimp only at h ⊢
+      obtain ⟨iter1, hiter1, h⟩ := body_bind_lift_ok h
+      obtain ⟨s1, _, loop1Run, h⟩ := body_bind_ok h
+      have loop1Eq := inductive.check_block_closed_loop1_src names packed hq1 loop1Run
+      rw [hiter1, bind_ok, loop1Eq, bind_ok]
+      cases s1 with
+      | inl _ => exact (body_lift_ok h).1
+      | inr _ => exact (body_lift_ok h).1
+  | inr _ => exact (body_lift_ok h).1
 
 derive_transfer_source Leap.Host.Transfer.InductiveFront.name_map_get_src
   from Leap.Host.Twin.Body.Kernel.storage.Map.get.i1040473751.LeapRefinement.Host.Twin.Bodies.L000_3
@@ -1090,7 +1243,7 @@ theorem
 
 
 /-- `check_ctor`'s formatting closure (`inductive.rs:1602-1604`): the captured environment's names arena holds the
-inductive's name at the closure's captured index; the rest is pure formatting. -/
+constructor's name at the closure's captured index; the rest is pure formatting. -/
 theorem inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticString.call_once_src
     {c : inductive.check_ctor.closure_1} {u : error_ast.Error error.Diagnostic}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : String}
