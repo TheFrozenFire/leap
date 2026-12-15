@@ -2550,29 +2550,6 @@ private theorem l014_cancel_head_type_step (own : Option InputId)
   | Const constant levels _ =>
     exact (ih Engine.const_type.index (en, constant, levels) q out rest (MBody.evalWith_call_ok run)).2 legal ready
 
-private theorem l014_map_some_err {e : nbe.Fail} {next₂ : nbe.Engine}
-    {res : core.result.Result (Option nbe.V) nbe.Fail} {en' : nbe.Engine}
-    (h : (let (r1, self2) := (core.result.Result.Err e, next₂)
-      do
-      let r2 ← core.result.Result.map
-        (core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption nbe.V) r1 ()
-      Result.ok (r2, self2)) = Result.ok (res, en')) :
-    Result.ok (core.result.Result.Err e, next₂) = Result.ok (res, en') := by
-  simp only [core.result.Result.map, bind_ok] at h
-  exact h
-
-private theorem l014_map_some_ok {v : nbe.V} {next₂ : nbe.Engine}
-    {res : core.result.Result (Option nbe.V) nbe.Fail} {en' : nbe.Engine}
-    (h : (let (r1, self2) := (core.result.Result.Ok v, next₂)
-      do
-      let r2 ← core.result.Result.map
-        (core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption nbe.V) r1 ()
-      Result.ok (r2, self2)) = Result.ok (res, en')) :
-    Result.ok (core.result.Result.Ok (some v), next₂) = Result.ok (res, en') := by
-  simp only [core.result.Result.map,
-    core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption.call_once, bind_ok] at h
-  exact h
-
 private theorem l014_cancel_unfold_body_step (own : Option InputId)
     (x : In Engine.unfold_body.index) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.unfold_body.index x)
