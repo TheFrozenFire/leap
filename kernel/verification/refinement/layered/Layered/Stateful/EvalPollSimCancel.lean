@@ -8888,6 +8888,152 @@ private theorem l014_cancel_k_constructor_step (own : Option InputId)
     all_goals family_stop
   all_goals family_stop
 
+private theorem nat_constructor_abort {en next : nbe.Engine} {v value : nbe.V}
+    {q rest : Cursor pureSignature}
+    (run : (Engine.nat_constructor en v).eval (Engine.nat_constructor en v).entry q =
+      .ok ((.Ok value, next), rest)) : next.aborted = en.aborted := by
+  rw [Engine.nat_constructor.eq_body] at run
+  iterate 4 obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨zero, _, run⟩ := body_bind_lift_ok run
+  by_cases yes : zero = true
+  case' pos => replace run := (body_dite_pos yes).symm.trans run
+  case' neg => replace run := (body_dite_neg yes).symm.trans run
+  all_goals
+    obtain ⟨⟨r, first⟩, _, known, run⟩ := body_bind_ok run
+    cases r
+    case Err => cases (Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)).1
+    have same := known_success_frame known
+    subst first
+    obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+    obtain ⟨⟨_, named⟩, _, mk, run⟩ := body_bind_ok run
+    have finish := (body_lift_ok run).1
+    have mode : Rec.RecModeFrame.holds named.native named.wanted named.aborted named.probe
+        ((core.result.Result.Ok value : core.result.Result nbe.V nbe.Fail), next) := by cancel_mode finish
+    exact mode.2.2.2.1.trans (named_abort_frame mk)
+
+set_option hygiene false in
+local macro "cancel_map_step" : tactic => `(tactic| (
+  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ call).2 legal ready
+  obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+  obtain ⟨_, mapRun, ret⟩ := bind_eq_ok ret
+  cases Result.ok_injective ret
+  unfold core.result.Result.map at mapRun
+  cases r
+  case Err =>
+    cases Result.ok_injective mapRun
+    exact post
+  obtain ⟨_, _, mapRun⟩ := bind_eq_ok mapRun
+  cases Result.ok_injective mapRun
+  exact post))
+
+set_option hygiene false in
+local macro "cancel_cold_nat" : tactic => `(tactic| (
+  obtain ⟨⟨r, first⟩, _, mk, run⟩ := bind_body_ok run
+  obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+  cases r
+  case Err =>
+    cases Result.ok_injective ret
+    exact .quiet (by reads_within) mk (fun h => by cases h)
+  cases Result.ok_injective ret
+  exact .quiet (by reads_within) mk (fun _ => (nat_constructor_abort mk).trans ready)))
+
+set_option hygiene false in
+local macro "cancel_cold_string" : tactic => `(tactic| (
+  checked_child
+  rename_i expanded _
+  cases expanded
+  case none => family_stop
+  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ call).2 legal ready
+  obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+  cases r <;> cases Result.ok_injective ret <;> exact post))
+
+-- Select the value comparison before the structure and unit fallbacks.
+open Lean Meta Elab Term in
+local elab "cold_route_body" : term => do
+  let some e := (← getConstInfo ``Engine.conv_cold.member).value? | throwError "missing cold conversion body"
+  let step := (``MBody.bind, 0)
+  cancelContinuation e ([step, (``core.result.Result.casesOn, 1), (``Option.casesOn, 1),
+    step, step, step, step, (``MBody.bind, 1)])
+
+private noncomputable def coldRoute := cold_route_body
+
+private theorem cold_route_cancel (own : Option InputId) (x : In Engine.conv_cold.index)
+    (a : core.result.Result (Option Bool) nbe.Fail × nbe.Engine) (left right : nbe.Val) :
+    MBodySpec (L014CancelSpec own)
+      (fun q route pos => AllReplies (LegalReply pureClosures own) q → a.2.aborted = false →
+        CancelMemberPost (route.elim (cancelExit false)
+          (fun p => cancelExit (resultFailed p.1) p.2)) q pos)
+      (coldRoute x a left right) := by
+  intro calls ih q route pos run legal ready
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  unfold coldRoute at run
+  cases left
+  case Neutral =>
+    cases right
+    case Lam => cancel_map_step
+    case Nat => cancel_cold_nat
+    case Str => cancel_cold_string
+    all_goals family_stop
+  case Lam =>
+    cases right
+    case Neutral | Lam => cancel_map_step
+    all_goals family_stop
+  case Nat =>
+    cases right
+    case Neutral => cancel_cold_nat
+    all_goals family_stop
+  case Str =>
+    cases right
+    case Neutral => cancel_cold_string
+    all_goals family_stop
+  all_goals family_stop
+
+private theorem l014_cancel_conv_cold_step (own : Option InputId)
+    (x : In Engine.conv_cold.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.conv_cold.index x)
+      (members Engine.conv_cold.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  rcases x with ⟨en, x, y⟩
+  intro legal ready
+  change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
+  rw [show members Engine.conv_cold.index = Engine.conv_cold.member from
+    member_eq% Engine.conv_cold.index] at run
+  unfold Engine.conv_cold.member at run
+  checked_child
+  rename_i decision _
+  cases decision
+  case some => family_stop
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨left, read, run⟩ := bind_lift_ok run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨right, read', run⟩ := bind_lift_ok run
+  clear read read'
+  obtain ⟨route, pos, branch, run⟩ := MBody.evalWith_bind_ok run
+  have post := cold_route_cancel own (en, x, y) (.Ok none, next) left right
+    calls ih mid route pos branch legal ready
+  cases route
+  case inr =>
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective ret
+    exact post
+  obtain ⟨_, cut⟩ := member_prefix consumed _ _ branch
+  refine cancel_compose_after_false cut (post.false_of_success cut rfl) (member_prefix consumed _ _ run) ?_
+  have legal := allReplies_suffix (cut ▸ legal)
+  have ready := post.1 rfl
+  iterate 2
+    checked_child
+    rename_i equal _
+    by_cases yes : equal = true
+    · replace run := (evalWith_dite_pos yes).symm.trans run
+      family_stop
+    replace run := (evalWith_dite_neg yes).symm.trans run
+  cancel_map_step
+
 private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x : In i) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
   by_cases member : i = Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index
@@ -9172,6 +9318,9 @@ private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x
   by_cases member : i = Engine.k_constructor.index
   · subst i
     exact l014_cancel_k_constructor_step own x
+  by_cases member : i = Engine.conv_cold.index
+  · subst i
+    exact l014_cancel_conv_cold_step own x
   by_cases member : i = Engine.eval_under_args.index
   · subst i
     exact l014_cancel_eval_under_args_step own x
