@@ -65,6 +65,13 @@ private theorem view_node_lt {t : term.Terms} {e : U32} {nv : scope_backend.Node
   rw [cast_usize_val] at hc
   exact ArenaWF.some_lt hw.packed hc
 
+private theorem vec_push_mem {v v' : alloc.vec.Vec U32} {y : U32}
+    (h : alloc.vec.Vec.push v y = Result.ok v') :
+    ∀ x ∈ v.val, x ∈ v'.val := by
+  intro x hx
+  rw [Layered.Nbe.vec_push h]
+  exact List.mem_append_left _ hx
+
 private theorem walk_roots_lt {names : Slice U32} {t : term.Terms} {natLit strLit : Bool}
     (hw : TermStoreWF t.scope) :
     ∀ (todo : alloc.vec.Vec U32)
@@ -98,10 +105,92 @@ private theorem walk_roots_lt {names : Slice U32} {t : term.Terms} {natLit strLi
   · simp only [hb, ↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
     peel h as ⟨nv, hview⟩
     have he := view_node_lt hw hview
-    cases nv <;> unwind h using [Layered.Nbe.vec_push]
-    all_goals first
-      | (cases Result.ok_injective h; cases hfalse)
-      | exact finish _ he h (by intro x hx; clear_steps; simp_all)
+    cases nv with
+    | Const _ _ =>
+      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+      obtain ⟨b1, -, hs1⟩ := bind_eq_ok hs1
+      cases b1 with
+      | true =>
+        simp only [↓reduceIte] at hs1
+        cases Result.ok_injective hs1
+        obtain ⟨s2, hs2, h⟩ := bind_eq_ok h; cases Result.ok_injective hs2
+        obtain ⟨s3, hs3, h⟩ := bind_eq_ok h; cases Result.ok_injective hs3
+        cases Result.ok_injective h; cases hfalse
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+        cases Result.ok_injective hs1
+        obtain ⟨s2, hs2, h⟩ := bind_eq_ok h; cases Result.ok_injective hs2
+        obtain ⟨s3, hs3, h⟩ := bind_eq_ok h; cases Result.ok_injective hs3
+        exact finish todo1 he h (fun _ hx => hx)
+    | App _ _ | Lam _ _ | Pi _ _ =>
+      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h; cases Result.ok_injective hs1
+      obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+      obtain ⟨todo3, hp1, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨todo4, hp2, hs2⟩ := bind_eq_ok hs2
+      cases Result.ok_injective hs2
+      obtain ⟨s3, hs3, h⟩ := bind_eq_ok h; cases Result.ok_injective hs3
+      exact finish todo4 he h (fun x hx => vec_push_mem hp2 _ (vec_push_mem hp1 _ hx))
+    | Let _ _ _ =>
+      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+      obtain ⟨todo2, hp1, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨todo3, hp2, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨todo4, hp3, hs1⟩ := bind_eq_ok hs1
+      cases Result.ok_injective hs1
+      obtain ⟨s2, hs2, h⟩ := bind_eq_ok h; cases Result.ok_injective hs2
+      obtain ⟨s3, hs3, h⟩ := bind_eq_ok h; cases Result.ok_injective hs3
+      exact finish todo4 he h (fun x hx => vec_push_mem hp3 _ (vec_push_mem hp2 _ (vec_push_mem hp1 _ hx)))
+    | Proj _ _ _ =>
+      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+      obtain ⟨b1, -, hs1⟩ := bind_eq_ok hs1
+      cases b1 with
+      | true =>
+        simp only [↓reduceIte] at hs1
+        cases Result.ok_injective hs1
+        obtain ⟨s2, hs2, h⟩ := bind_eq_ok h; cases Result.ok_injective hs2
+        obtain ⟨s3, hs3, h⟩ := bind_eq_ok h; cases Result.ok_injective hs3
+        cases Result.ok_injective h; cases hfalse
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+        obtain ⟨todo2, hp1, hs1⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1
+        obtain ⟨s2, hs2, h⟩ := bind_eq_ok h; cases Result.ok_injective hs2
+        obtain ⟨s3, hs3, h⟩ := bind_eq_ok h; cases Result.ok_injective hs3
+        exact finish todo2 he h (vec_push_mem hp1)
+    | Nat =>
+      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+      cases natLit with
+      | true =>
+        simp only [↓reduceIte] at hs1
+        cases Result.ok_injective hs1
+        obtain ⟨s2, hs2, h⟩ := bind_eq_ok h; cases Result.ok_injective hs2
+        obtain ⟨s3, hs3, h⟩ := bind_eq_ok h; cases Result.ok_injective hs3
+        cases Result.ok_injective h; cases hfalse
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+        cases Result.ok_injective hs1
+        obtain ⟨s2, hs2, h⟩ := bind_eq_ok h; cases Result.ok_injective hs2
+        obtain ⟨s3, hs3, h⟩ := bind_eq_ok h; cases Result.ok_injective hs3
+        exact finish todo1 he h (fun _ hx => hx)
+    | Str =>
+      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+      cases strLit with
+      | true =>
+        simp only [↓reduceIte] at hs1
+        cases Result.ok_injective hs1
+        obtain ⟨s2, hs2, h⟩ := bind_eq_ok h; cases Result.ok_injective hs2
+        obtain ⟨s3, hs3, h⟩ := bind_eq_ok h; cases Result.ok_injective hs3
+        cases Result.ok_injective h; cases hfalse
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+        cases Result.ok_injective hs1
+        obtain ⟨s2, hs2, h⟩ := bind_eq_ok h; cases Result.ok_injective hs2
+        obtain ⟨s3, hs3, h⟩ := bind_eq_ok h; cases Result.ok_injective hs3
+        exact finish todo1 he h (fun _ hx => hx)
+    | _ =>
+      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h; cases Result.ok_injective hs1
+      obtain ⟨s2, hs2, h⟩ := bind_eq_ok h; cases Result.ok_injective hs2
+      obtain ⟨s3, hs3, h⟩ := bind_eq_ok h; cases Result.ok_injective hs3
+      exact finish todo1 he h (fun _ hx => hx)
   · simp only [hb] at h
     exact finish todo1 (hseen e (hbf (by simpa using hb))) h (fun _ hx => hx)
 
