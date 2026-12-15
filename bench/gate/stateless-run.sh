@@ -13,7 +13,9 @@
 #   cli                 deps/leap for the CLI smoke test and paired performance comparison
 #   checks              deps/leap + fixture-stock + ml-check (+ lake exe cache get) for shard-checks.sh
 #   mathlib[:WORKSPACE] on-the-fly stream for shard-mathlib.sh (cold Mathlib/project build + stock compare)
-#   milestone           deps/leap + ml-check + CompPoly packages (no .lake/build) for memory-milestone/run.sh
+#   milestone[:REF]     deps/leap + ml-check + CompPoly packages (no .lake/build) for memory-milestone/run.sh; with REF,
+#                       the matched reference revision bench/gate/shard-milestone.sh measures beside SHA, its toolchain
+#                       set too when it has one
 #   snap-rebuild        verif-elab/comppoly-env/{modules,meta} only, for snap-rebuild.sh (`leap-elab build-env`)
 {
 set -euo pipefail
@@ -64,6 +66,17 @@ lm_root=$src
 if [ ! -s "$src/deps/leap/$lmkey/format" ] && [ -s "$HOME/code/leap-scratch/deps/leap/$lmkey/format" ]; then
   lm_root=$SHARED
 fi
+# A milestone shard's matched reference (milestone:REF): its toolchain set, where the generation or the working copy has
+# it. Without one the reference's measurement fails and the verdict marks its comparison incomplete.
+ref_set=
+case $profile in
+  milestone:*)
+    ref_lmkey=$(python3 -B "$HERE/../remote/leapmeta-key.py" dir "${profile#milestone:}")
+    for root in "$src" "$SHARED"; do
+      [ "$ref_lmkey" = "$lmkey" ] || [ -n "$ref_set" ] || [ ! -s "$root/deps/leap/$ref_lmkey/format" ] || ref_set=$root/deps/leap/$ref_lmkey
+    done
+    ;;
+esac
 
 # Ensure base snapshot exists (does not rebuild if already ready; watch-main refreshes it on key changes).
 if ! boat snapshots --json 2>/dev/null | jq -e --arg n "$SNAP" '.named[] | select(.name == $n and .status == "ready")' >/dev/null 2>&1; then
@@ -360,10 +373,11 @@ run_once() {
           fi
         fi
         ;;
-      milestone)
+      milestone|milestone:*)
         tar -C "$src" --exclude='*/.lake/build' --exclude='.lake/build' -cf - \
           $("$HERE/inputs.sh" milestone lmkey="$lmkey" | grep -v '^deps/leap/') | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         tar -C "$lm_root" -cf - "deps/leap/$lmkey" | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
+        [ -z "$ref_set" ] || tar -C "${ref_set%/deps/leap/*}" -cf - "deps/leap/${ref_set##*/}" | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         ;;
       snap-rebuild)
         tar -C "$src" -cf - $("$HERE/inputs.sh" snap-rebuild) \
@@ -393,7 +407,7 @@ run_once() {
   # Every input of the profile is on the VM before the shard's long part (inputs.txt): a missing one fails the shard in
   # seconds, in its data step, not after its build.
   local inputs=$inputs_file missing
-  case $profile in mathlib|mathlib:*) ;; *) "$HERE/inputs.sh" "$profile" lmkey="$lmkey" > "$inputs" ;; esac
+  case $profile in mathlib|mathlib:*) ;; milestone:*) "$HERE/inputs.sh" milestone lmkey="$lmkey" > "$inputs" ;; *) "$HERE/inputs.sh" "$profile" lmkey="$lmkey" > "$inputs" ;; esac
   missing=$(vm_ssh "$vm" 'cd /home/agent/code/leap-scratch && while read -r p; do [ -e "$p" ] || echo "$p"; done' < "$inputs")
   rm -f "$inputs"
   [ -z "$missing" ] || { phase=data; echo "stateless-run: $name lacks its inputs on the VM: $(echo $missing)" >&2; return 1; }
@@ -427,7 +441,7 @@ run_once() {
         LEAP_TOOLCHAIN=/home/agent/code/leap-scratch/deps/leap/$lmkey ./native.sh $bin_rel
       "
       ;;
-    milestone|snap-rebuild)
+    milestone|milestone:*|snap-rebuild)
       # memory-milestone/run.sh builds its own native library; snap-rebuild runs build-env without native code.
       ;;
   esac

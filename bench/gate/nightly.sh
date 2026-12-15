@@ -127,12 +127,21 @@ stock_machine_keys() {
     | jq -r 'select(.exit == 0 and (.machine.kernel // "") != "" and .peakCgroup != null and .peakPss != null) | "\(.machine.cpu)\t\(.machine.kernel)"' \
     | sort -u
 }
+# Each shard's wall time is judged against a matched reference measured right after it on the same VM
+# (bench/gate/shard-milestone.sh): the revision of the newest earlier nightly whose same shard measured successfully on
+# this Mathlib pin and Lean version, whatever its verdict and machine (verdict.py's milestone_reference), named in
+# OUT/SHARD.reference (`none` without one, which leaves the wall time incomplete).
 milestone_shard() {
-  start "$1" milestone measure --env "STOCK_KEYS=$(stock_machine_keys "$2")" bash -c 'bench/memory-milestone/run.sh leap "$1" "$2"
+  local reference profile=milestone
+  reference=$(python3 -B -c 'import sys; from pathlib import Path; sys.path.insert(0, "bench/gate"); import verdict
+print(verdict.milestone_reference(Path(sys.argv[1]), sys.argv[2], sys.argv[3], verdict.lean_version(sys.argv[4])) or "none")' "$out" "$1" "$pin" "$sha")
+  echo "$reference" > "$out/$1.reference"
+  [ "$reference" = none ] || profile=milestone:$reference
+  start "$1" "$profile" measure --env "STOCK_KEYS=$(stock_machine_keys "$2")" bash -c 'bench/gate/shard-milestone.sh "$1" "$2" "$3"
     status=$?
     key="$(bench/cpu-id.sh)"$'\''\t'\''"$(uname -r)"
     grep -qxF -- "$key" <<< "$STOCK_KEYS" || bench/memory-milestone/run.sh stock "$1" "$2/stock" || true
-    exit "$status"' _ "$2" "$out/$1"
+    exit "$status"' _ "$2" "$out/$1" "$reference"
 }
 milestone_shard memory-milestone root
 milestone_shard memory-milestone-user user
