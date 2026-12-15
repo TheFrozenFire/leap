@@ -31,37 +31,6 @@ private theorem arc_exclusive_mut_fst2 {T : Type} {a : alloc.sync.Arc T}
   simp [alloc.sync.Arc.get_mut.source, core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at h
   rw [← h]
 
-/-- `Map::insert` never writes `.flat`: every return is a record update of `local`, `removed`, `len` or `undo`. -/
-private theorem map_insert_flat {K V : Type} {hash : core.hash.Hash K} {eq : core.cmp.Eq K}
-    {sh : storage.StableHash K} {cl : core.clone.Clone K} {rec : storage.PageRecord (K × V)}
-    {m m' : storage.Map K V} {k : K} {v : V}
-    (h : storage.Map.insert hash eq sh cl rec m k v = ok m') : m'.flat = m.flat := by
-  unfold storage.Map.insert at h
-  obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  cases s with
-  | inr mm =>
-    cases Result.ok_injective h
-    split at hs
-    · dsimp only at hs
-      split at hs
-      · obtain ⟨⟨_, hm⟩, -, hs⟩ := bind_eq_ok hs
-        cases Result.ok_injective hs; rfl
-      · simp at hs
-    · simp at hs
-  | inl u =>
-    obtain ⟨i, -, h⟩ := bind_eq_ok h
-    obtain ⟨o, -, h⟩ := bind_eq_ok h
-    obtain ⟨uk, -, h⟩ := bind_eq_ok h
-    obtain ⟨⟨removed, hs'⟩, -, h⟩ := bind_eq_ok h
-    obtain ⟨⟨old, hm⟩, -, h⟩ := bind_eq_ok h
-    cases uk with
-    | none => cases Result.ok_injective h; rfl
-    | some key1 =>
-      obtain ⟨⟨o1, amb⟩, -, h⟩ := bind_eq_ok h
-      obtain ⟨⟨mu, ub⟩, -, h⟩ := bind_eq_ok h
-      obtain ⟨w, -, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h; rfl
-
 /-- `verified_level_store.intern` keeps the level arena well formed and the interner's base map flat-backed: a
 refusal returns both unchanged, and the push path extends the arena below `Usize.MAX` and inserts into a map whose
 `flat` it keeps. -/
@@ -126,7 +95,7 @@ theorem verified_level_store.intern_wf {source : verified_arena.Arena level_ast.
                     cases Result.ok_injective hins
                     rw [arc_exclusive_mut_snd hex m1]
                     rw [arc_exclusive_mut_fst2 hex] at hmi
-                    exact map_insert_flat hmi
+                    exact storage.Map.insert_flat hmi
                 · simp only [hb2, ↓reduceIte, Bool.false_eq_true] at hins
                   obtain ⟨u, hu, hins⟩ := bind_eq_ok hins
                   cases Result.ok_injective hins
@@ -212,7 +181,7 @@ theorem verified_level_store.intern_wf {source : verified_arena.Arena level_ast.
                     cases Result.ok_injective hins
                     rw [arc_exclusive_mut_snd hex m1]
                     rw [arc_exclusive_mut_fst2 hex] at hmi
-                    exact map_insert_flat hmi
+                    exact storage.Map.insert_flat hmi
                 · simp only [hb2, ↓reduceIte, Bool.false_eq_true] at hins
                   obtain ⟨u, hu, hins⟩ := bind_eq_ok hins
                   cases Result.ok_injective hins
