@@ -1423,6 +1423,7 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
     // Deterministic DFS matching `LakeOptions.visit`: post-order emit, cycle check, Lake warnings.
     let mut done: FxHashSet<String> = FxHashSet::default();
     let mut rows: Vec<Module> = Vec::new();
+    let mut row_natives: Vec<Option<(String, String)>> = Vec::new();
 
     #[allow(clippy::too_many_arguments)]
     fn visit(
@@ -1435,6 +1436,7 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
         visiting: &mut FxHashSet<String>,
         done: &mut FxHashSet<String>,
         rows: &mut Vec<Module>,
+        row_natives: &mut Vec<Option<(String, String)>>,
     ) -> Result<(), String> {
         if done.contains(name) {
             return Ok(());
@@ -1507,11 +1509,29 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
                     };
                     warnings.push(msg);
                 }
-                visit(&imp.module, false, meta, seed_idx, find_ws_lib, scanned, visiting, done, rows)?;
+                visit(&imp.module, false, meta, seed_idx, find_ws_lib, scanned, visiting, done, rows, row_natives)?;
             }
         }
         visiting.remove(name);
         done.insert(name.to_owned());
+        let native_owner = match mref {
+            ModRef::Seed(i) => {
+                let s = &meta.seed_modules[i];
+                if let Some(lib) = meta.libs.iter().find(|l| l.pkg_base_name == s.pkg_base_name && l.name == s.lib_name) {
+                    lib.has_natives.then(|| (lib.pkg_base_name.clone(), lib.name.clone()))
+                } else {
+                    find_ws_lib(name).and_then(|li| {
+                        let lib = &meta.libs[li];
+                        lib.has_natives.then(|| (lib.pkg_base_name.clone(), lib.name.clone()))
+                    })
+                }
+            }
+            ModRef::Lib(i) => {
+                let lib = &meta.libs[i];
+                lib.has_natives.then(|| (lib.pkg_base_name.clone(), lib.name.clone()))
+            }
+        };
+        row_natives.push(native_owner);
         rows.push(Module {
             name: name.to_owned(),
             file,
@@ -1535,7 +1555,7 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
     let mut visiting: FxHashSet<String> = FxHashSet::default();
     for t in &meta.targets {
         for name in &t.modules {
-            visit(name, true, &meta, &seed_idx, &mut find_ws_lib, &scanned, &mut visiting, &mut done, &mut rows)?;
+            visit(name, true, &meta, &seed_idx, &mut find_ws_lib, &scanned, &mut visiting, &mut done, &mut rows, &mut row_natives)?;
         }
     }
     for name in &kept_names {
@@ -1545,27 +1565,24 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
         }
         let prev_len = rows.len();
         visiting.clear();
-        if visit(name, false, &meta, &seed_idx, &mut find_ws_lib, &scanned, &mut visiting, &mut done, &mut rows).is_err() {
+        if visit(name, false, &meta, &seed_idx, &mut find_ws_lib, &scanned, &mut visiting, &mut done, &mut rows, &mut row_natives).is_err() {
             for dropped in rows.drain(prev_len..) {
                 done.remove(&dropped.name);
             }
+            row_natives.drain(prev_len..);
         }
     }
 
     // Group planned modules whose library has native inputs (`hasNatives`).
     let mut natives: Vec<Natives> = Vec::new();
-    for row in &rows {
-        let Some(li) = find_ws_lib(&row.name) else { continue };
-        let lib = &meta.libs[li];
-        if !lib.has_natives {
-            continue;
-        }
-        if let Some(entry) = natives.iter_mut().find(|n| n.package == lib.pkg_base_name && n.library == lib.name) {
+    for (row, owner) in rows.iter().zip(row_natives.into_iter()) {
+        let Some((package, library)) = owner else { continue };
+        if let Some(entry) = natives.iter_mut().find(|n| n.package == package && n.library == library) {
             entry.modules.push(row.name.clone());
         } else {
             natives.push(Natives {
-                package: lib.pkg_base_name.clone(),
-                library: lib.name.clone(),
+                package,
+                library,
                 modules: vec![row.name.clone()],
             });
         }
@@ -1711,15 +1728,40 @@ fn collect_lib_modules(
     Some(mods)
 }
 
-/// Match `Lake.Workspace.findModuleBySrc?` against `catalog`, returning `(mod_name, optional_exe_seed)`.
-/// Returns `Some(None)` if `path` is definitely outside every library/exe, `Some(Some(...))` on a clean match,
-/// or `None` if an unusual component requires falling back to `LakeOptions`.
+/// Synthesize the exact `SeedModuleMeta` for `mod_name` belonging to library `lib`, matching `LakeOptions.seedModJ`.
+fn seed_from_lib(lib: &LibMeta, mod_name: &str) -> SeedModuleMeta {
+    let parts = split_lean_name(mod_name);
+    let file = mod_to_file_path(&lib.src_dir, &parts);
+    let rel_file = rel_path_from(&lib.pkg_dir, &file);
+    SeedModuleMeta {
+        name: mod_name.to_owned(),
+        file,
+        rel_file,
+        pkg_id: lib.pkg_id.clone(),
+        pkg_base_name: lib.pkg_base_name.clone(),
+        pkg_key_name: lib.pkg_key_name.clone(),
+        pkg_pretty_name: lib.pkg_pretty_name.clone(),
+        lib_name: lib.name.clone(),
+        settings: lib.settings.clone(),
+        lean_args: lib.lean_args.clone(),
+        weak_lean_args: lib.weak_lean_args.clone(),
+        server_options: lib.server_options.clone(),
+        precompile: lib.precompile,
+        allow_non_modules: lib.allow_non_modules,
+        requires_module_system: lib.requires_module_system,
+        has_natives: lib.has_natives,
+    }
+}
+
+/// Match `Lake.Workspace.findModuleBySrc?` against `catalog`, returning `(mod_name, exact_seed)` for the matched
+/// library or executable. Returns `Some(None)` if `path` is definitely outside every library/exe, `Some(Some(...))`
+/// on a clean match, or `None` if an unusual component requires falling back to `LakeOptions`.
 fn find_module_by_src<'a>(
     catalog: &'a WorkspaceCatalog,
     parsed_libs: &[ParsedLib<'a>],
     path: &Path,
     cwd: &Path,
-) -> Option<Option<(String, Option<&'a SeedModuleMeta>)>> {
+) -> Option<Option<(String, SeedModuleMeta)>> {
     let path_clean = normalize_lexical(cwd, path);
     let path_stem = path_clean.with_extension("");
     for pkg in &catalog.packages {
@@ -1737,14 +1779,16 @@ fn find_module_by_src<'a>(
                     return None;
                 }
                 if plib.is_buildable_module(&parts) {
-                    return Some(Some((parts.join("."), None)));
+                    let mod_name = parts.join(".");
+                    let seed = seed_from_lib(plib.lib, &mod_name);
+                    return Some(Some((mod_name, seed)));
                 }
             }
         }
         for exe in catalog.exes.iter().filter(|e| e.pkg_base_name == pkg.base_name) {
             let exe_stem = normalize_lexical(cwd, &exe.root_src_stem);
             if path_stem == exe_stem {
-                return Some(Some((exe.root.name.clone(), Some(&exe.root))));
+                return Some(Some((exe.root.name.clone(), exe.root.clone())));
             }
         }
     }
@@ -1756,14 +1800,14 @@ fn find_target_module<'a>(
     catalog: &'a WorkspaceCatalog,
     parsed_libs: &[ParsedLib<'a>],
     mod_name: &str,
-) -> Option<(String, Option<&'a SeedModuleMeta>)> {
+) -> Option<(String, SeedModuleMeta)> {
     let parts = split_lean_name(mod_name);
     for pkg in &catalog.packages {
         if let Some(exe) = catalog.exes.iter().find(|e| e.pkg_base_name == pkg.base_name && e.root.name == mod_name) {
-            return Some((exe.root.name.clone(), Some(&exe.root)));
+            return Some((exe.root.name.clone(), exe.root.clone()));
         }
-        if parsed_libs.iter().any(|l| l.lib.pkg_base_name == pkg.base_name && l.is_buildable_module(&parts)) {
-            return Some((mod_name.to_owned(), None));
+        if let Some(plib) = parsed_libs.iter().find(|l| l.lib.pkg_base_name == pkg.base_name && l.is_buildable_module(&parts)) {
+            return Some((mod_name.to_owned(), seed_from_lib(plib.lib, mod_name)));
         }
     }
     None
@@ -1812,13 +1856,17 @@ pub fn resolve_targets_from_catalog(
                 let Some(mods) = collect_lib_modules(lib, cwd, false, &mut listed_dirs, &mut checked_paths) else {
                     return CatalogResolve::Fallback;
                 };
+                for m in &mods {
+                    push_seed(&seed_from_lib(lib, m), &mut seed_modules, &mut seen_seeds);
+                }
                 resolved_targets.push(Target { target: lib.name.clone(), modules: mods, exe: None });
             } else if root_pkg.custom_targets.iter().any(|c| c == name) {
                 return CatalogResolve::Fallback;
             } else if let Some(exe) = catalog.exes.iter().find(|e| e.pkg_base_name == root_pkg.base_name && e.root.name == *name) {
                 push_seed(&exe.root, &mut seed_modules, &mut seen_seeds);
                 resolved_targets.push(Target { target: name.clone(), modules: vec![exe.root.name.clone()], exe: None });
-            } else if parsed_libs.iter().any(|l| l.lib.pkg_base_name == root_pkg.base_name && l.is_buildable_module(&split_lean_name(name))) {
+            } else if let Some(plib) = parsed_libs.iter().find(|l| l.lib.pkg_base_name == root_pkg.base_name && l.is_buildable_module(&split_lean_name(name))) {
+                push_seed(&seed_from_lib(plib.lib, name), &mut seed_modules, &mut seen_seeds);
                 resolved_targets.push(Target { target: name.clone(), modules: vec![name.clone()], exe: None });
             } else {
                 return CatalogResolve::Fallback;
@@ -1835,9 +1883,7 @@ pub fn resolve_targets_from_catalog(
                     return CatalogResolve::Fallback;
                 }
                 if let Some((mod_name, seed)) = find_target_module(catalog, &parsed_libs, rest) {
-                    if let Some(s) = seed {
-                        push_seed(s, &mut seed_modules, &mut seen_seeds);
-                    }
+                    push_seed(&seed, &mut seed_modules, &mut seen_seeds);
                     resolved_targets.push(Target { target: mod_name.clone(), modules: vec![mod_name], exe: None });
                     continue;
                 }
@@ -1850,9 +1896,7 @@ pub fn resolve_targets_from_catalog(
                 match find_module_by_src(catalog, &parsed_libs, &lex_path, cwd) {
                     None => return CatalogResolve::Fallback,
                     Some(Some((mod_name, seed))) => {
-                        if let Some(s) = seed {
-                            push_seed(s, &mut seed_modules, &mut seen_seeds);
-                        }
+                        push_seed(&seed, &mut seed_modules, &mut seen_seeds);
                         resolved_targets.push(Target { target: mod_name.clone(), modules: vec![mod_name], exe: None });
                         continue;
                     }
@@ -1865,9 +1909,7 @@ pub fn resolve_targets_from_catalog(
                             match find_module_by_src(catalog, &parsed_libs, &canon, cwd) {
                                 None => return CatalogResolve::Fallback,
                                 Some(Some((mod_name, seed))) => {
-                                    if let Some(s) = seed {
-                                        push_seed(s, &mut seed_modules, &mut seen_seeds);
-                                    }
+                                    push_seed(&seed, &mut seed_modules, &mut seen_seeds);
                                     resolved_targets.push(Target { target: mod_name.clone(), modules: vec![mod_name], exe: None });
                                     continue;
                                 }
@@ -1902,6 +1944,9 @@ pub fn resolve_targets_from_catalog(
                 let Some(mods) = collect_lib_modules(lib, cwd, false, &mut listed_dirs, &mut checked_paths) else {
                     return CatalogResolve::Fallback;
                 };
+                for m in &mods {
+                    push_seed(&seed_from_lib(lib, m), &mut seed_modules, &mut seen_seeds);
+                }
                 resolved_targets.push(Target { target: lib.name.clone(), modules: mods, exe: None });
                 continue;
             }
@@ -1912,9 +1957,7 @@ pub fn resolve_targets_from_catalog(
                 return CatalogResolve::Fallback;
             }
             if let Some((mod_name, seed)) = find_target_module(catalog, &parsed_libs, spec) {
-                if let Some(s) = seed {
-                    push_seed(s, &mut seed_modules, &mut seen_seeds);
-                }
+                push_seed(&seed, &mut seed_modules, &mut seen_seeds);
                 resolved_targets.push(Target { target: mod_name.clone(), modules: vec![mod_name], exe: None });
                 continue;
             }
@@ -1923,12 +1966,14 @@ pub fn resolve_targets_from_catalog(
     }
 
     // Match `LakeOptions.workspaceMeta`: compute `rootModules` when `kept` (`dependencies.txt`) is non-empty.
+    // Both `catalog.exes` and `catalog.libs` store per-package entries reversed (`findModule?` order); iterate
+    // `.rev()` to match `LakeOptions.rootModules` (`ws.root.leanExes` forward, then `ws.root.leanLibs` forward).
     let mut root_modules: Vec<String> = Vec::new();
     let has_kept = !is_no_targets
         && kept_path.is_file()
         && std::fs::read_to_string(kept_path).is_ok_and(|t| t.lines().any(|l| !l.is_empty()));
     if has_kept {
-        for exe in catalog.exes.iter().filter(|e| e.pkg_base_name == catalog.root_base_name) {
+        for exe in catalog.exes.iter().filter(|e| e.pkg_base_name == catalog.root_base_name).rev() {
             push_seed(&exe.root, &mut seed_modules, &mut seen_seeds);
             root_modules.push(exe.root.name.clone());
         }
@@ -1936,6 +1981,9 @@ pub fn resolve_targets_from_catalog(
             let Some(mods) = collect_lib_modules(lib, cwd, true, &mut listed_dirs, &mut checked_paths) else {
                 return CatalogResolve::Fallback;
             };
+            for m in &mods {
+                push_seed(&seed_from_lib(lib, m), &mut seed_modules, &mut seen_seeds);
+            }
             root_modules.extend(mods);
         }
     }
@@ -2820,6 +2868,229 @@ mod tests {
                 matches!(resolve_targets_from_catalog(&catalog, &[spec.to_owned()], &kept, &tmp), CatalogResolve::Fallback),
                 "expected Fallback for `{spec}`"
             );
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn workspace_catalog_preserves_exact_library_seed_and_root_exe_order_on_overlap() {
+        use super::{CatalogResolve, WorkspaceCatalog, resolve_targets_from_catalog};
+        let tmp = std::env::temp_dir().join(format!("leap-catalog-overlap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("srcA/Foo")).unwrap();
+        std::fs::create_dir_all(tmp.join("srcB/Foo")).unwrap();
+        std::fs::create_dir_all(tmp.join("exe1")).unwrap();
+        std::fs::create_dir_all(tmp.join("exe2")).unwrap();
+        std::fs::create_dir_all(tmp.join("dep/Dep")).unwrap();
+
+        std::fs::write(tmp.join("dep/Dep/Base.lean"), "def base := 0\n").unwrap();
+        std::fs::write(tmp.join("srcA/Foo/Sibling.lean"), "def sibling := 0\n").unwrap();
+        std::fs::write(tmp.join("srcA/Foo/Bar.lean"), "def fromA := 1\n").unwrap();
+        std::fs::write(tmp.join("srcB/Foo/Bar.lean"), "import Dep.Base\ndef fromB := 2\n").unwrap();
+        std::fs::write(tmp.join("exe1/SharedMain.lean"), "import Dep.Base\ndef main1 := 1\n").unwrap();
+        std::fs::write(tmp.join("exe2/SharedMain.lean"), "def main2 := 2\n").unwrap();
+
+        // In `lakefile.lean`: LibB declared first (lower priority), LibA declared second (higher priority);
+        // exeFirst declared first, exeSecond declared second. `catalog.libs` and `catalog.exes` store each
+        // package's entries reversed (matching `LakeOptions.workspaceMeta`).
+        let catalog: WorkspaceCatalog = serde_json::from_value(serde_json::json!({
+            "root": "ws",
+            "rootBaseName": "ws",
+            "libs": [
+                {
+                    "pkgId": "ws",
+                    "pkgBaseName": "ws",
+                    "pkgKeyName": "ws",
+                    "pkgPrettyName": "ws",
+                    "pkgDir": tmp.display().to_string(),
+                    "name": "LibA",
+                    "srcDir": tmp.join("srcA").display().to_string(),
+                    "roots": ["Foo"],
+                    "globs": [{"kind": "submodules", "name": "Foo"}],
+                    "settings": [["autoImplicit", true]],
+                    "leanArgs": ["-DA=1"],
+                    "precompile": false,
+                    "allowNonModules": true,
+                    "requiresModuleSystem": false,
+                    "hasNatives": false
+                },
+                {
+                    "pkgId": "ws",
+                    "pkgBaseName": "ws",
+                    "pkgKeyName": "ws",
+                    "pkgPrettyName": "ws",
+                    "pkgDir": tmp.display().to_string(),
+                    "name": "LibB",
+                    "srcDir": tmp.join("srcB").display().to_string(),
+                    "roots": ["Foo"],
+                    "globs": [{"kind": "submodules", "name": "Foo"}],
+                    "settings": [["autoImplicit", false]],
+                    "leanArgs": ["-DB=1"],
+                    "precompile": false,
+                    "allowNonModules": true,
+                    "requiresModuleSystem": false,
+                    "hasNatives": true
+                },
+                {
+                    "pkgId": "dep",
+                    "pkgBaseName": "dep",
+                    "pkgKeyName": "dep",
+                    "pkgPrettyName": "dep",
+                    "pkgDir": tmp.join("dep").display().to_string(),
+                    "name": "Dep",
+                    "srcDir": tmp.join("dep").display().to_string(),
+                    "roots": ["Dep"],
+                    "globs": [{"kind": "submodules", "name": "Dep"}],
+                    "settings": [],
+                    "precompile": false,
+                    "allowNonModules": true,
+                    "requiresModuleSystem": false,
+                    "hasNatives": false
+                }
+            ],
+            "exes": [
+                {
+                    "pkgBaseName": "ws",
+                    "pkgKeyName": "ws",
+                    "name": "exeSecond",
+                    "file": tmp.join(".lake/build/bin/exeSecond").display().to_string(),
+                    "rootSrcStem": tmp.join("exe2/SharedMain").display().to_string(),
+                    "root": {
+                        "name": "SharedMain",
+                        "file": tmp.join("exe2/SharedMain.lean").display().to_string(),
+                        "relFile": "exe2/SharedMain.lean",
+                        "pkgId": "ws",
+                        "pkgBaseName": "ws",
+                        "pkgKeyName": "ws",
+                        "pkgPrettyName": "ws",
+                        "libName": "exeSecond",
+                        "settings": [["autoImplicit", true]],
+                        "leanArgs": ["-DEXE=2"],
+                        "precompile": false,
+                        "allowNonModules": true,
+                        "requiresModuleSystem": false,
+                        "hasNatives": false
+                    }
+                },
+                {
+                    "pkgBaseName": "ws",
+                    "pkgKeyName": "ws",
+                    "name": "exeFirst",
+                    "file": tmp.join(".lake/build/bin/exeFirst").display().to_string(),
+                    "rootSrcStem": tmp.join("exe1/SharedMain").display().to_string(),
+                    "root": {
+                        "name": "SharedMain",
+                        "file": tmp.join("exe1/SharedMain.lean").display().to_string(),
+                        "relFile": "exe1/SharedMain.lean",
+                        "pkgId": "ws",
+                        "pkgBaseName": "ws",
+                        "pkgKeyName": "ws",
+                        "pkgPrettyName": "ws",
+                        "libName": "exeFirst",
+                        "settings": [["autoImplicit", false]],
+                        "leanArgs": ["-DEXE=1"],
+                        "precompile": false,
+                        "allowNonModules": true,
+                        "requiresModuleSystem": false,
+                        "hasNatives": false
+                    }
+                }
+            ],
+            "packages": [
+                {"baseName": "ws", "keyName": "ws", "defaultTargets": ["LibB"], "customTargets": []},
+                {"baseName": "dep", "keyName": "dep", "defaultTargets": ["Dep"], "customTargets": []}
+            ],
+            "env": [],
+            "rootLeanOptions": [],
+            "rootLeanArgs": [],
+            "moreGlobalServerArgs": [],
+            "rootServerOptions": []
+        }))
+        .unwrap();
+
+        let no_kept = tmp.join("no-dependencies.txt");
+        let with_kept = tmp.join("dependencies.txt");
+        std::fs::write(&with_kept, "Dep.Base\n").unwrap();
+
+        for kept in [&no_kept, &with_kept] {
+            // 1. Explicit lower-priority source file (`srcB/Foo/Bar.lean`) must pick `srcB/Foo/Bar.lean`,
+            // LibB's options/args, and LibB's natives — never LibA!
+            match resolve_targets_from_catalog(&catalog, &[tmp.join("srcB/Foo/Bar.lean").display().to_string()], kept, &tmp) {
+                CatalogResolve::Resolved { plan, .. } => {
+                    let bar = plan.modules.iter().find(|m| m.name == "Foo.Bar").expect("Foo.Bar");
+                    assert_eq!(bar.file, tmp.join("srcB/Foo/Bar.lean"));
+                    assert_eq!(bar.settings.get(), r#"[["autoImplicit",false]]"#);
+                    assert_eq!(bar.lean_args, vec!["-DB=1"]);
+                    assert!(plan.modules.iter().any(|m| m.name == "Dep.Base"), "srcB/Foo/Bar imports Dep.Base");
+                    assert_eq!(plan.natives.len(), 1);
+                    assert_eq!(plan.natives[0].library, "LibB");
+                }
+                _ => panic!("expected srcB/Foo/Bar.lean resolution"),
+            }
+
+            // 2. Explicit lower-priority library target (`LibB`) must pick `srcB/Foo/Bar.lean`, LibB options/args & natives.
+            match resolve_targets_from_catalog(&catalog, &[String::from("LibB")], kept, &tmp) {
+                CatalogResolve::Resolved { plan, .. } => {
+                    let bar = plan.modules.iter().find(|m| m.name == "Foo.Bar").expect("Foo.Bar");
+                    assert_eq!(bar.file, tmp.join("srcB/Foo/Bar.lean"));
+                    assert_eq!(bar.settings.get(), r#"[["autoImplicit",false]]"#);
+                    assert_eq!(bar.lean_args, vec!["-DB=1"]);
+                    assert_eq!(plan.natives.len(), 1);
+                    assert_eq!(plan.natives[0].library, "LibB");
+                }
+                _ => panic!("expected LibB resolution"),
+            }
+
+            // 3. Explicit higher-priority library target (`LibA`) must pick `srcA/Foo/Bar.lean`, LibA options/args & NO natives,
+            // even with `dependencies.txt` where LibB comes earlier in `rootModules`.
+            match resolve_targets_from_catalog(&catalog, &[String::from("LibA")], kept, &tmp) {
+                CatalogResolve::Resolved { plan, .. } => {
+                    let bar = plan.modules.iter().find(|m| m.name == "Foo.Bar").expect("Foo.Bar");
+                    assert_eq!(bar.file, tmp.join("srcA/Foo/Bar.lean"));
+                    assert_eq!(bar.settings.get(), r#"[["autoImplicit",true]]"#);
+                    assert_eq!(bar.lean_args, vec!["-DA=1"]);
+                    assert!(plan.natives.is_empty());
+                }
+                _ => panic!("expected LibA resolution"),
+            }
+
+            // 4. Plain / `+` ambiguous module name (`Foo.Bar` / `+Foo.Bar`) picks highest-priority LibA (matching Lake).
+            for spec in ["Foo.Bar", "+Foo.Bar"] {
+                match resolve_targets_from_catalog(&catalog, &[spec.to_owned()], kept, &tmp) {
+                    CatalogResolve::Resolved { plan, .. } => {
+                        let bar = plan.modules.iter().find(|m| m.name == "Foo.Bar").expect("Foo.Bar");
+                        assert_eq!(bar.file, tmp.join("srcA/Foo/Bar.lean"));
+                        assert_eq!(bar.settings.get(), r#"[["autoImplicit",true]]"#);
+                        assert_eq!(bar.lean_args, vec!["-DA=1"]);
+                    }
+                    _ => panic!("expected {spec} resolution"),
+                }
+            }
+
+            // 5. Default targets (`LibB`) must also seed LibB.
+            match resolve_targets_from_catalog(&catalog, &[], kept, &tmp) {
+                CatalogResolve::Resolved { plan, .. } => {
+                    let bar = plan.modules.iter().find(|m| m.name == "Foo.Bar").expect("Foo.Bar");
+                    assert_eq!(bar.file, tmp.join("srcB/Foo/Bar.lean"));
+                    assert_eq!(bar.settings.get(), r#"[["autoImplicit",false]]"#);
+                }
+                _ => panic!("expected default target LibB resolution"),
+            }
+        }
+
+        // 6. Root exe seed order with `dependencies.txt`: `exeFirst` (declared first in `ws.root.leanExes`,
+        // imports `Dep.Base`) must be seeded before `exeSecond` (declared second, does NOT import `Dep.Base`).
+        // Remove `srcB/Foo/Bar.lean`'s import of `Dep.Base` so `Dep.Base` is kept ONLY if `exeFirst` seeds `SharedMain`.
+        std::fs::write(tmp.join("srcB/Foo/Bar.lean"), "def fromB := 2\n").unwrap();
+        match resolve_targets_from_catalog(&catalog, &[tmp.join("srcA/Foo/Sibling.lean").display().to_string()], &with_kept, &tmp) {
+            CatalogResolve::Resolved { plan, .. } => {
+                assert!(
+                    plan.modules.iter().any(|m| m.name == "Dep.Base"),
+                    "exeFirst must seed SharedMain before exeSecond in rootModules so Dep.Base stays kept"
+                );
+            }
+            _ => panic!("expected sibling resolution with root exe kept check"),
         }
 
         let _ = std::fs::remove_dir_all(&tmp);
