@@ -494,7 +494,7 @@ fn build_with(
         let mut prefixes = Vec::new();
         for &k in &order {
             let Some(module) = pexport.modules.get(&layout.names[k]) else { continue };
-            let prefix: Vec<_> = pexport.parser_sources(&module.imports).into_iter()
+            let prefix: Vec<_> = pexport.parser_sources(&module.imports, layout.module[k]).into_iter()
                 .take_while(|name| dependency_names.contains(name)).collect();
             if !seen.contains(&prefix) {
                 prefixes.push(prefix.iter().map(|&name| name.to_owned()).collect());

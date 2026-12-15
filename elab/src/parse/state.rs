@@ -197,17 +197,32 @@ impl Export {
     }
     /// Visible sources of parser entries, in Lean's postorder. Both traversals include empty modules:
     /// their exports decide visibility and their private imports can decide the order of two visible sources.
-    pub fn parser_sources<'s>(&'s self, imports: &'s [Import]) -> Vec<&'s str> {
+    ///
+    /// Matches Lean's `importModulesCore` (`Lean/Elab/Import.lean`, `Lean/Environment.lean`):
+    /// - Under `module` (`is_module == true`, `globalLevel` is `.exported`/`.server`): an ordinary import
+    ///   exposes public imports, and `import all` exposes every direct import, with private access
+    ///   continuing only across further `import all` edges.
+    /// - Outside `module` (`is_module == false`, `globalLevel == .private`): `importAll` stays `true`
+    ///   across every transitive edge regardless of `public` / `import all` annotations.
+    pub fn parser_sources<'s>(&'s self, imports: &'s [Import], is_module: bool) -> Vec<&'s str> {
         let graph = &self.graph;
-        // An ordinary import exposes public imports. An `import all` exposes every direct
-        // import, with private access continuing only across further `import all` edges.
+        let private_level = !is_module;
         let mut access = vec![0u8; graph.nodes.len()];
-        let mut stack: Vec<_> = imports.iter().filter_map(|e| Some((*graph.index.get(&e.module)?, e.all))).collect();
+        let mut stack: Vec<_> = imports
+            .iter()
+            .filter_map(|e| Some((*graph.index.get(&e.module)?, private_level || e.all)))
+            .collect();
         while let Some((i, all)) = stack.pop() {
             let level = if all { 2 } else { 1 };
             if access[i] >= level { continue; }
             access[i] = level;
-            stack.extend(graph.nodes[i].imports.iter().filter(|e| e.exported || all).map(|e| (e.module, all && e.all)));
+            stack.extend(
+                graph.nodes[i]
+                    .imports
+                    .iter()
+                    .filter(|e| e.exported || all)
+                    .map(|e| (e.module, private_level || (all && e.all))),
+            );
         }
         let mut order = Vec::new();
         let mut done = vec![false; graph.nodes.len()];
@@ -243,10 +258,44 @@ mod tests {
         export.add("Private".into(), module(vec![edges("Hidden", false, true)]));
         export.add("Inner".into(), module(vec![edges("Visible", false, false)]));
         export.add("A".into(), module(vec![edges("B", true, false), edges("B", false, true)]));
-        assert_eq!(export.parser_sources(&[ordinary("A")]), ["B", "A"]);
+        assert_eq!(export.parser_sources(&[ordinary("A")], true), ["B", "A"]);
         for paths in [[ordinary("A"), edges("A", false, true)], [edges("A", false, true), ordinary("A")]] {
-            assert_eq!(export.parser_sources(&paths), ["Private", "Visible", "Inner", "B", "A"]);
+            assert_eq!(export.parser_sources(&paths, true), ["Private", "Visible", "Inner", "B", "A"]);
         }
+        // Legacy (non-`module`) root has `globalLevel == .private`: every transitive edge is visible,
+        // including non-public `meta import` chains behind a `module` file.
+        assert_eq!(
+            export.parser_sources(&[ordinary("A")], false),
+            ["Hidden", "Private", "Visible", "Inner", "B", "A"]
+        );
+    }
+
+    #[test]
+    fn legacy_root_sees_transitive_private_imports_while_module_root_requires_import_all() {
+        let edges = |name: &str, exported, all| Import { module: name.into(), exported, all };
+        let mut export = Export::default();
+        let module = |imports| Module { imports, entries: vec![(None, Entry::Kind(Name(3)))] };
+        // `ProjectionReplay` (`module`) has a non-public `meta import Derive`, which itself has a
+        // non-public `import DeepPrivate`.
+        export.add("DeepPrivate".into(), module(vec![]));
+        export.add("Derive".into(), module(vec![edges("DeepPrivate", false, false)]));
+        export.add("ProjectionReplay".into(), module(vec![edges("Derive", false, false)]));
+        // Legacy consumer (no `module`): sees both `Derive` and `DeepPrivate` transitively.
+        assert_eq!(
+            export.parser_sources(&[ordinary("ProjectionReplay")], false),
+            ["DeepPrivate", "Derive", "ProjectionReplay"]
+        );
+        // `module` consumer without `import all`: cannot see non-public `Derive`.
+        assert_eq!(
+            export.parser_sources(&[ordinary("ProjectionReplay")], true),
+            ["ProjectionReplay"]
+        );
+        // `module` consumer with explicit `import all ProjectionReplay`: sees `Derive` (direct private
+        // import of `ProjectionReplay`), but stops before `Derive`'s own non-public `DeepPrivate`.
+        assert_eq!(
+            export.parser_sources(&[edges("ProjectionReplay", false, true)], true),
+            ["Derive", "ProjectionReplay"]
+        );
     }
 
     #[test]
@@ -260,25 +309,26 @@ mod tests {
         export.add("B".into(), module(&["A"], &[]));
         export.add("C".into(), module(&["B"], &["B"]));
         let imports = vec![ordinary("C"), ordinary("A"), ordinary("Missing"), ordinary("Missing")];
-        assert_eq!(export.parser_sources(&imports), ["A", "B", "C", "Missing"]);
-        assert_eq!(export.parser_sources(&[ordinary("C")]), ["B", "C"]);
+        assert_eq!(export.parser_sources(&imports, true), ["A", "B", "C", "Missing"]);
+        assert_eq!(export.parser_sources(&[ordinary("C")], true), ["B", "C"]);
+        assert_eq!(export.parser_sources(&[ordinary("C")], false), ["A", "B", "C"]);
         let saved = export.remove("C").unwrap();
-        assert_eq!(export.parser_sources(&imports), ["C", "A", "Missing"]);
+        assert_eq!(export.parser_sources(&imports, true), ["C", "A", "Missing"]);
         export.add("C".into(), saved);
-        assert_eq!(export.parser_sources(&imports), ["A", "B", "C", "Missing"]);
+        assert_eq!(export.parser_sources(&imports, true), ["A", "B", "C", "Missing"]);
         export.add("C".into(), module(&["A"], &["A"]));
-        assert_eq!(export.parser_sources(&imports), ["A", "C", "Missing"]);
+        assert_eq!(export.parser_sources(&imports, true), ["A", "C", "Missing"]);
         export.add("C".into(), module(&["Ghost"], &["Ghost"]));
-        assert_eq!(export.parser_sources(&[ordinary("C")]), ["Ghost", "C"]);
+        assert_eq!(export.parser_sources(&[ordinary("C")], true), ["Ghost", "C"]);
         export.add("Ghost".into(), module(&["A"], &["A"]));
-        assert_eq!(export.parser_sources(&[ordinary("C")]), ["A", "Ghost", "C"]);
+        assert_eq!(export.parser_sources(&[ordinary("C")], true), ["A", "Ghost", "C"]);
         let mut empty = module(&["Ghost"], &["Ghost"]);
         empty.entries.clear();
         export.add("Bridge".into(), empty);
-        assert_eq!(export.parser_sources(&[ordinary("Bridge"), ordinary("B")]), ["A", "Ghost", "Bridge", "B"]);
+        assert_eq!(export.parser_sources(&[ordinary("Bridge"), ordinary("B")], true), ["A", "Ghost", "Bridge", "B"]);
         export.omit_empty_dependencies(&["Bridge".into()]);
-        assert_eq!(export.parser_sources(&[ordinary("Bridge")]), ["A", "Ghost"]);
+        assert_eq!(export.parser_sources(&[ordinary("Bridge")], true), ["A", "Ghost"]);
         let restored = Export::from_modules(export.builtin, export.modules);
-        assert_eq!(restored.parser_sources(&[ordinary("C")]), ["A", "Ghost", "C"]);
+        assert_eq!(restored.parser_sources(&[ordinary("C")], true), ["A", "Ghost", "C"]);
     }
 }
