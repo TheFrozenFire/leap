@@ -656,8 +656,8 @@ fn build_with(
         if zygote.remaining_unpublished() > 1 {
             zygote.warm_for_multi_lane(&settings);
             zygote.build_image_caches();
-            crate::elab::return_freed_memory();
         }
+        crate::elab::return_freed_memory();
         crate::elab::lean_meta::freeze_import_layers();
         super::startup_files::record(inputs, &started_list);
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
