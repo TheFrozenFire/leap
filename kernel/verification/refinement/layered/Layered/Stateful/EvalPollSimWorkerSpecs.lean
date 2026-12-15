@@ -4066,6 +4066,77 @@ private theorem Worker.Engine.major_premise_loop (own : Option InputId) (t : ter
       fun ctx ht hk h => tail.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h),
       fun k h => tail.2.2.2 k (kept.2.2.trans h)⟩
 
+worker_member Engine.ty_pi (en, ty) ih legal ready run =>
+  obtain ⟨route, mid, step, run⟩ := MBody.evalWith_bind_ok run
+  have early : route.elim (fun t => t = ty) (fun out =>
+      workerPhys Engine.ty_pi.index (en, ty) out ∧ workerNames Engine.ty_pi.index (en, ty) out ∧
+      workerKey Engine.ty_pi.index (en, ty) out) := by
+    cases ty
+    case Value =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+      rfl
+    obtain ⟨view, observe, step⟩ := bind_lift_ok step
+    obtain ⟨p, _, read, step⟩ := bind_body_ok step
+    obtain ⟨pk, kind, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok step).1
+    obtain ⟨pi, test, ret⟩ := bind_eq_ok ret
+    by_cases yes : pi = true
+    case neg =>
+      rw [ite_eq_right yes] at ret
+      cases Result.ok_injective ret
+      rfl
+    rw [ite_eq_left yes] at ret
+    obtain ⟨⟨dom, body⟩, binary, ret⟩ := bind_eq_ok ret
+    cases Result.ok_injective ret
+    refine ⟨?_, fun _ _ _ h => ⟨fun _ _ => trivial, h⟩, fun _ h => ⟨trivial, h⟩⟩
+    intro t ht h _
+    have hv := nbe.Engine.view.phys_kept t en view observe ht h
+    have src := Leap.Host.Transfer.nbe.View.impl.packed_src (hv.1 ▸ ht.store.terms.store.packed) legal read
+    have hp := view_packed_fact t src hv ht
+    have isPi : pk = .Pi := by
+      subst pi
+      cases pk <;> first | rfl | cases Result.ok_injective test
+    subst pk
+    exact ⟨fun _ eq => by cases eq; exact worker_binder_bounds kind rfl binary t hp.2, h⟩
+  cases route
+  case inr =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact early
+  change _ = ty at early
+  subst ty
+  obtain ⟨_, cut⟩ := member_prefix (fun j y a w b call => (ih j y a w b call).1) _ _ step
+  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+  have child := ih _ _ _ _ _ call
+  have valid := allReplies_suffix (cut ▸ legal)
+  have post := child.2 valid ready
+  cases r
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun t ht h hp => post.2.1 t ht h hp, fun ctx ht hk h => post.2.2.1 ctx ht hk h,
+      fun k h => post.2.2.2 k h⟩
+  obtain ⟨_, cut⟩ := child.1
+  obtain ⟨⟨r, last⟩, _, call, run⟩ := bind_call_ok run
+  have tail := (ih _ _ _ _ _ call).2 (allReplies_suffix (cut ▸ valid)) ⟨post.1.2, trivial⟩
+  have ret := (MBody.evalWith_lift_ok run).1
+  cases r
+  case Err =>
+    cases Result.ok_injective ret
+    exact ⟨fun t ht h hp => tail.2.1 t ht (post.2.1 t ht h hp).2,
+      fun ctx ht hk h => tail.2.2.1 ctx ht hk (post.2.2.1 ctx ht hk h).2,
+      fun k h => tail.2.2.2 k (post.2.2.2 k h).2⟩
+  obtain ⟨view, observe, ret⟩ := bind_eq_ok ret
+  obtain ⟨node, read, ret⟩ := bind_eq_ok ret
+  cases node <;> cases Result.ok_injective ret
+  all_goals
+    refine ⟨?_, fun ctx ht hk h => ⟨fun _ _ => trivial, (tail.2.2.1 ctx ht hk (post.2.2.1 ctx ht hk h).2).2⟩,
+      fun k h => ⟨trivial, (tail.2.2.2 k (post.2.2.2 k h).2).2⟩⟩
+    intro t ht h hp
+    have frame := (tail.2.1 t ht (post.2.1 t ht h hp).2).2
+    refine ⟨?_, frame⟩
+    intro _ eq
+    cases eq
+  all_goals
+    first | exact trivial | exact (nbe.View.val.phys_kept t _ _ _ read ht (nbe.Engine.view.phys_kept t last view observe ht frame)).2
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -4204,6 +4275,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.major_premise_loop.index
   · subst i
     exact Worker.Engine.major_premise_loop own t e c hst x
+  by_cases member : i = Engine.ty_pi.index
+  · subst i
+    exact Worker.Engine.ty_pi own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
