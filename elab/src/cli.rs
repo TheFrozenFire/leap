@@ -306,6 +306,9 @@ struct BuildCfg {
     /// Convert existing up-to-date stock `.olean` files and reuse cached artifacts only; never elaborate from source
     /// (`--olean-only`, used by LSP `dependencyBuildMode = "never"`).
     olean_only: bool,
+    /// Whether cached/packed upstream dependency diagnostics are replayed (true for `leap build` / `leap lean` /
+    /// `leap exe` / `leap test`, matching Lake's build monitor; false for raw `leap env lean` / `lean` shim).
+    replay_deps: bool,
 }
 
 impl BuildCfg {
@@ -330,6 +333,7 @@ impl BuildCfg {
             use_ansi,
             no_olean: opts.no_olean,
             olean_only: opts.olean_only,
+            replay_deps: true,
         }
     }
 
@@ -2268,15 +2272,19 @@ fn build_standalone_file(
         .arg(&out)
         .arg(&module_name)
         .env("LEAP_BUILD_LANES", cfg.jobs.unwrap_or(1).to_string());
+    let requested = std::slice::from_ref(&module_name);
+    let scope = ReportScope::new(&plan, requested);
     let failed = run_build_streaming(
         build.current_dir(display_root).stdin(Stdio::null()),
         &out,
         &temp.path().join("build.log"),
         display_root,
         &plan,
+        0,
         1,
         cfg,
         false,
+        &scope,
     );
     if failed.is_empty() { 0 } else { 1 }
 }
@@ -2346,10 +2354,13 @@ fn run_leap_lean(
     workspace: &Path,
     workspace_explicit: bool,
     file: &str,
-    cfg: BuildCfg,
+    mut cfg: BuildCfg,
     defines: &[(String, String)],
     mode: LeanInvocationMode,
 ) -> i32 {
+    if mode == LeanInvocationMode::RawLean {
+        cfg.replay_deps = false;
+    }
     let resolved = resolve_lean_file(file, workspace, workspace_explicit);
     if !resolved.is_file() {
         fail(&format!("{file}: No such file or directory"));
@@ -3014,7 +3025,7 @@ impl Workspace {
                     all_targets.push(m.clone());
                 }
             }
-            failed = self.run(plan, &native_files, &native_keys, &self.base, &run_out, &all_targets, &all_wanted, cfg, true);
+            failed = self.run(plan, &native_files, &native_keys, &self.base, &[], &run_out, &all_targets, modules, &all_wanted, cfg, true);
             base = self.dependency_set(plan, &native_keys, cfg.no_olean, true);
             if base.is_some() && !has_ad_hoc { self.keep(&dependencies); }
         } else {
@@ -3024,15 +3035,18 @@ impl Workspace {
                 log_progress(cfg, &format!("Dependencies cached ({n} {noun})."));
             }
             if !has_ad_hoc && (base.is_some() || dependencies.is_empty()) { self.keep(&dependencies); }
-            let base_dir = base.as_deref().unwrap_or(self.base.as_path());
-            let own_failed = self.run(plan, &native_files, &native_keys, base_dir, &run_out, modules, &all_wanted, cfg, false);
+            let (base_dir, packed_msgs): (&Path, &[(String, String)]) = match base.as_ref() {
+                Some(p) => (p.dir.as_path(), p.messages.as_slice()),
+                None => (self.base.as_path(), &[]),
+            };
+            let own_failed = self.run(plan, &native_files, &native_keys, base_dir, packed_msgs, &run_out, modules, modules, &all_wanted, cfg, false);
             for m in own_failed {
                 if !failed.contains(&m) {
                     failed.push(m);
                 }
             }
         }
-        let base = base.unwrap_or_else(|| self.base.clone());
+        let base = base.map(|p| p.dir).unwrap_or_else(|| self.base.clone());
         if update_set {
             let _set_lock = lock_file(&self.state.join(".set.lock"), true)
                 .unwrap_or_else(|e| fail(&format!("{}: {e}", self.state.join(".set.lock").display())));
@@ -3127,8 +3141,10 @@ impl Workspace {
         native_files: &[crate::build::plan::NativeFile],
         native_keys: &std::collections::HashMap<String, String>,
         base: &Path,
+        packed_msgs: &[(String, String)],
         out: &Path,
-        modules: &[String],
+        scheduled: &[String],
+        requested: &[String],
         wanted: &[&crate::build::plan::Module],
         cfg: BuildCfg,
         is_deps: bool,
@@ -3138,7 +3154,57 @@ impl Workspace {
         let _ = std::fs::remove_file(out.with_extension("log"));
         let base_set = load_set(base);
         let present: rustc_hash::FxHashSet<&str> = base_set.names().collect();
+        let scope = ReportScope::new(plan, requested);
         let unbuilt: Vec<_> = wanted.iter().copied().filter(|m| !present.contains(m.name.as_str())).collect();
+
+        // Replay diagnostics and Lake plan warnings for packed dependency-set modules in the transitive
+        // import closure of `requested`, matching stock Lake's per-command trace replay without re-reading
+        // every dependency from `UserCache`.
+        let mut dep_failed: Vec<String> = Vec::new();
+        let mut replayed_count: usize = 0;
+        if cfg.replay_deps && (!packed_msgs.is_empty() || wanted.iter().any(|m| !m.warnings.is_empty())) {
+            let msg_map: rustc_hash::FxHashMap<&str, &str> =
+                packed_msgs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            let to_replay: Vec<(&crate::build::plan::Module, &str)> = wanted
+                .iter()
+                .copied()
+                .filter(|m| present.contains(m.name.as_str()) && scope.needed.contains(m.name.as_str()))
+                .filter_map(|m| {
+                    let raw = msg_map.get(m.name.as_str()).copied().unwrap_or("");
+                    (!raw.is_empty() || !m.warnings.is_empty()).then_some((m, raw))
+                })
+                .collect();
+            if !to_replay.is_empty() {
+                replayed_count = to_replay.len();
+                let total = replayed_count + unbuilt.len();
+                let files: rustc_hash::FxHashMap<&str, &Path> =
+                    plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
+                let plan_warnings: rustc_hash::FxHashMap<&str, &[String]> = plan
+                    .modules
+                    .iter()
+                    .filter(|m| !m.warnings.is_empty())
+                    .map(|m| (m.name.as_str(), m.warnings.as_slice()))
+                    .collect();
+                for (i, (m, raw)) in to_replay.into_iter().enumerate() {
+                    let row = serde_json::json!({"module": m.name, "status": "built", "cached": true});
+                    if let Some(failed_mod) = emit_status_row_with_messages(
+                        &self.dir,
+                        &files,
+                        &plan_warnings,
+                        &row,
+                        raw,
+                        i + 1,
+                        total,
+                        cfg,
+                        is_deps,
+                        &scope,
+                    ) {
+                        dep_failed.push(failed_mod);
+                    }
+                }
+            }
+        }
+
         let cache = crate::build::user_cache::UserCache::open();
         let settings = plan.settings();
         let hits = cached_prefix(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir, cfg.no_olean, true);
@@ -3150,14 +3216,26 @@ impl Workspace {
                 let noun = if n == 1 { "module" } else { "modules" };
                 log_progress(cfg, &format!("Workspace modules up to date ({n} {noun} cached)."));
             }
-            report_build_rows(&self.dir, plan, out, cfg, is_deps)
+            let total = replayed_count + unbuilt.len();
+            let own_failed = report_build_rows(&self.dir, plan, out, replayed_count, total, cfg, is_deps, &scope);
+            for m in own_failed {
+                if !dep_failed.contains(&m) {
+                    dep_failed.push(m);
+                }
+            }
+            dep_failed
         } else {
             let cached: rustc_hash::FxHashSet<&str> = hits.iter().map(|(m, _, _)| m.as_str()).collect();
             let (run_plan_guard, oleans) = self.plan_oleans(plan, native_files, &unbuilt, &cached, cfg);
             if cfg.olean_only && oleans == 0 && !has_any_cached_artifact(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir) {
                 std::fs::create_dir_all(out).expect("create the build directory");
                 std::fs::write(out.join("status.jsonl"), "").expect("write empty status");
-                return unbuilt.iter().map(|m| m.name.clone()).collect();
+                for m in &unbuilt {
+                    if scope.needed.contains(m.name.as_str()) && !dep_failed.contains(&m.name) {
+                        dep_failed.push(m.name.clone());
+                    }
+                }
+                return dep_failed;
             }
             if !is_deps && !cfg.olean_only {
                 let n = unbuilt.len();
@@ -3166,7 +3244,7 @@ impl Workspace {
             }
             let mut build = Command::new(std::env::current_exe().expect("this executable"));
             own_build(&mut build);
-            let targets: Vec<&str> = modules.iter().filter(|m| !present.contains(m.as_str())).map(String::as_str).collect();
+            let targets: Vec<&str> = scheduled.iter().filter(|m| !present.contains(m.as_str())).map(String::as_str).collect();
             build.arg("build").arg("--plan").arg(run_plan_guard.path()).arg(base).arg(out);
             if targets.len() > 16 {
                 let targets_file = out.with_extension("targets");
@@ -3181,6 +3259,7 @@ impl Workspace {
             }
             // While the build runs, this process holds none of the sets it read to plan it.
             let unbuilt = unbuilt.len();
+            let total = replayed_count + unbuilt;
             drop(targets);
             drop(cached);
             drop(hits);
@@ -3190,15 +3269,17 @@ impl Workspace {
             release_loaded_sets();
             crate::elab::return_freed_memory();
             self.join_pack_prewarm();
-            let failed = run_build_streaming(
+            let own_failed = run_build_streaming(
                 build.current_dir(&self.dir).stdin(Stdio::null()),
                 out,
                 &out.with_extension("log"),
                 &self.dir,
                 plan,
-                unbuilt,
+                replayed_count,
+                total,
                 cfg,
                 is_deps,
+                &scope,
             );
             drop(run_plan_guard);
             // The modules the build took from the user's cache, which it lists only when verbose.
@@ -3207,7 +3288,12 @@ impl Workspace {
                 let built = unbuilt.saturating_sub(cached);
                 log_line(cfg, &format!("{cached} {} cached, {built} built", if cached == 1 { "module" } else { "modules" }));
             }
-            failed
+            for m in own_failed {
+                if !dep_failed.contains(&m) {
+                    dep_failed.push(m);
+                }
+            }
+            dep_failed
         }
     }
 
@@ -3761,7 +3847,7 @@ impl Workspace {
         native_keys: &std::collections::HashMap<String, String>,
         leap_only: bool,
         check_stock_oleans: bool,
-    ) -> Option<PathBuf> {
+    ) -> Option<PackedDeps> {
         let dependencies = plan.dependencies();
         if dependencies.is_empty() { return None; }
         let settings = plan.settings();
@@ -3793,6 +3879,8 @@ impl Workspace {
             files: Vec<(PathBuf, crate::build::plan_cache::Stamp)>,
             #[serde(default)]
             missing: Vec<PathBuf>,
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            messages: Vec<(String, String)>,
         }
         let remembered = std::fs::read(&memo).ok().and_then(|bytes| serde_json::from_slice::<Memo>(&bytes).ok())
             .filter(|m| m.inputs == inputs && crate::build::deps::DependencySet::is_complete(&m.set))
@@ -3800,7 +3888,7 @@ impl Workspace {
             .filter(|m| crate::build::par::map(&m.files.iter().collect::<Vec<_>>(), |(file, s)| {
                 s.settled(m.taken) && crate::build::plan_cache::stamp(file) == Some(*s)
             }).into_iter().all(|held| held));
-        if let Some(m) = remembered { return Some(m.set); }
+        if let Some(m) = remembered { return Some(PackedDeps { dir: m.set, messages: m.messages }); }
         let taken = crate::build::plan_cache::now();
         let base = load_set(&self.base);
         let cache = crate::build::user_cache::UserCache::open();
@@ -3815,7 +3903,14 @@ impl Workspace {
         let order = crate::artifact::canonical_order(&(0..dependencies.len()).collect::<Vec<_>>(),
             &|k| dependencies[k].imports.iter().filter_map(|i| index.get(i.module.as_str()).copied()).collect(),
             &|k| dependencies[k].name.clone());
-        let modules: Vec<(String, crate::artifact::Hash)> = order.into_iter().map(|k| (entries[k].0.clone(), entries[k].2.artifact)).collect();
+        let modules: Vec<(String, crate::artifact::Hash)> = order.iter().map(|&k| (entries[k].0.clone(), entries[k].2.artifact)).collect();
+        let messages: Vec<(String, String)> = order
+            .iter()
+            .filter_map(|&k| {
+                let (ref name, _, ref entry) = entries[k];
+                (!entry.messages.is_empty()).then(|| (name.clone(), entry.messages.clone()))
+            })
+            .collect();
         // Named by its modules and its layers over the toolchain.
         let mut key = blake3::Hasher::new();
         for hash in base.modules.iter().map(|m| &m.hash).chain(modules.iter().map(|(_, h)| h)) { key.update(hash); }
@@ -3829,12 +3924,19 @@ impl Workspace {
         if plan.modules.iter().all(|m| !m.is_ad_hoc_override())
             && let Some(stamps) = stamps
         {
-            let m = Memo { inputs, set: dir.clone(), taken, files: files.into_iter().zip(stamps).collect(), missing };
+            let m = Memo {
+                inputs,
+                set: dir.clone(),
+                taken,
+                files: files.into_iter().zip(stamps).collect(),
+                missing,
+                messages: messages.clone(),
+            };
             let staging = memo.with_extension(format!("tmp-{}", unique_suffix()));
             std::fs::write(&staging, serde_json::to_vec(&m).expect("the memo as JSON")).expect("write the dependency set's memo");
             std::fs::rename(&staging, &memo).expect("write the dependency set's memo");
         }
-        Some(dir)
+        Some(PackedDeps { dir, messages })
     }
 
     /// The release server's keys of the workspace's dependency packages that the root's manifest pins by git
@@ -4258,7 +4360,69 @@ impl Drop for ActiveChildGuard {
     }
 }
 
-/// Format and write one module's status row (and its messages, if any) in Lake's format.
+/// Packed workspace dependency set directory together with the sparse non-empty diagnostic messages
+/// recorded for its modules, so warm builds can replay upstream dependency warnings without re-reading
+/// every dependency's `UserCache` entry.
+struct PackedDeps {
+    dir: PathBuf,
+    messages: Vec<(String, String)>,
+}
+
+/// User-requested target scope for diagnostic reporting and failure gating, kept distinct from
+/// opportunistic build scheduling (such as rebuilding unrelated kept dependencies to pack the
+/// shared dependency set on a dependency-set miss).
+struct ReportScope<'a> {
+    targets: rustc_hash::FxHashSet<&'a str>,
+    needed: rustc_hash::FxHashSet<&'a str>,
+}
+
+impl<'a> ReportScope<'a> {
+    fn new(plan: &'a Plan, requested_targets: &'a [String]) -> Self {
+        let targets = requested_targets.iter().map(String::as_str).collect();
+        let needed = transitive_module_closure(plan, requested_targets);
+        Self { targets, needed }
+    }
+}
+
+/// Transitive import closure of `roots` within `plan.modules`, used to scope diagnostic replay and
+/// failure gating to modules actually imported by (or equal to) the user-requested targets.
+fn transitive_module_closure<'a>(plan: &'a Plan, roots: &[String]) -> rustc_hash::FxHashSet<&'a str> {
+    let by_name: rustc_hash::FxHashMap<&'a str, usize> = plan
+        .modules
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.name.as_str(), i))
+        .collect();
+    let mut visited: rustc_hash::FxHashSet<&'a str> = Default::default();
+    let mut stack: Vec<usize> = Vec::new();
+    for root in roots {
+        if let Some(&idx) = by_name.get(root.as_str()) {
+            stack.push(idx);
+        } else {
+            let unescaped = root.replace(['«', '»'], "");
+            if let Some(&idx) = by_name.get(unescaped.as_str()) {
+                stack.push(idx);
+            }
+        }
+    }
+    while let Some(i) = stack.pop() {
+        let m = &plan.modules[i];
+        if !visited.insert(m.name.as_str()) {
+            continue;
+        }
+        for imp in &m.imports {
+            if let Some(&j) = by_name.get(imp.module.as_str())
+                && !visited.contains(plan.modules[j].name.as_str())
+            {
+                stack.push(j);
+            }
+        }
+    }
+    visited
+}
+
+/// Format and write one module's status row (and its messages, if any) in Lake's format, reading
+/// its messages from `out/{module}.messages`.
 /// Returns `Some(module)` if the module failed (including under `--wfail` / `--iofail` / `--fail-level`).
 #[allow(clippy::too_many_arguments)]
 fn emit_status_row(
@@ -4271,6 +4435,25 @@ fn emit_status_row(
     total: usize,
     cfg: BuildCfg,
     is_deps: bool,
+    scope: &ReportScope<'_>,
+) -> Option<String> {
+    let m = row["module"].as_str()?;
+    let messages = std::fs::read_to_string(out.join(format!("{m}.messages"))).unwrap_or_default();
+    emit_status_row_with_messages(display_root, files, plan_warnings, row, &messages, index, total, cfg, is_deps, scope)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_status_row_with_messages(
+    display_root: &Path,
+    files: &rustc_hash::FxHashMap<&str, &Path>,
+    plan_warnings: &rustc_hash::FxHashMap<&str, &[String]>,
+    row: &serde_json::Value,
+    messages: &str,
+    index: usize,
+    total: usize,
+    cfg: BuildCfg,
+    is_deps: bool,
+    scope: &ReportScope<'_>,
 ) -> Option<String> {
     use std::io::Write;
     let status = row["status"].as_str();
@@ -4278,25 +4461,32 @@ fn emit_status_row(
         return None;
     }
     let m = row["module"].as_str().expect("a status row's module");
+    let stripped = m.replace(['«', '»'], "");
+    let in_needed = scope.needed.contains(m) || scope.needed.contains(stripped.as_str());
+    if !in_needed {
+        return None;
+    }
+    let is_target = scope.targets.contains(m) || scope.targets.contains(stripped.as_str());
     let denom = total.max(index);
     let progress = format!("[{index}/{denom}]");
-    let stripped = m.replace(['«', '»'], "");
     let file = files
         .get(stripped.as_str())
         .map(|f| f.strip_prefix(display_root).unwrap_or(f).display().to_string())
         .unwrap_or_default();
-    let messages = std::fs::read_to_string(out.join(format!("{m}.messages"))).unwrap_or_default();
     let mut lines: Vec<(&'static str, String)> = plan_warnings
         .get(stripped.as_str())
         .map(|ws| ws.iter().map(|w| ("warning", w.clone())).collect())
         .unwrap_or_default();
-    lines.extend(lake_messages(&messages, &file));
+    lines.extend(lake_messages(messages, &file));
     let max_lv = lines.iter().map(|(severity, _)| LogLevel::of_severity(severity)).max();
     let has_error = max_lv == Some(LogLevel::Error);
-    let log_failed = max_lv.is_some_and(|lv| lv >= cfg.fail_level);
+    let cached = row["cached"] == true;
+    if !cfg.replay_deps && cached && status == Some("built") && !has_error && !is_target {
+        return None;
+    }
+    let log_failed = (cfg.replay_deps || is_target) && max_lv.is_some_and(|lv| lv >= cfg.fail_level);
     let row_failed = status != Some("built") || has_error || log_failed;
     let has_output = row_failed || max_lv.is_some_and(|lv| lv >= cfg.out_level);
-    let cached = row["cached"] == true;
     let show_cached = cfg.is_verbose();
     let _ = is_deps;
     let show_job = has_output || (cfg.show_progress() && (!cached || show_cached));
@@ -4385,12 +4575,16 @@ fn format_status_header(
 }
 
 /// Emit all rows already present in `out/status.jsonl` (used for the `cached_build` fast path).
+#[allow(clippy::too_many_arguments)]
 fn report_build_rows(
     display_root: &Path,
     plan: &Plan,
     out: &Path,
+    index_offset: usize,
+    total: usize,
     cfg: BuildCfg,
     is_deps: bool,
+    scope: &ReportScope<'_>,
 ) -> Vec<String> {
     let files: rustc_hash::FxHashMap<&str, &Path> = plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
     let plan_warnings: rustc_hash::FxHashMap<&str, &[String]> = plan
@@ -4403,10 +4597,10 @@ fn report_build_rows(
     let rows: Vec<serde_json::Value> = text.lines().filter(|l| !l.trim().is_empty())
         .map(|l| serde_json::from_str::<serde_json::Value>(l).expect("a status row"))
         .collect();
-    let total = rows.len();
+    let total = total.max(index_offset + rows.len());
     let mut failed = Vec::new();
     for (i, row) in rows.iter().enumerate() {
-        if let Some(m) = emit_status_row(display_root, &files, &plan_warnings, out, row, i + 1, total, cfg, is_deps) {
+        if let Some(m) = emit_status_row(display_root, &files, &plan_warnings, out, row, index_offset + i + 1, total, cfg, is_deps, scope) {
             failed.push(m);
         }
     }
@@ -4422,9 +4616,11 @@ fn run_build_streaming(
     log_path: &Path,
     display_root: &Path,
     plan: &Plan,
+    index_offset: usize,
     total: usize,
     cfg: BuildCfg,
     is_deps: bool,
+    scope: &ReportScope<'_>,
 ) -> Vec<String> {
     use std::io::{Read, Seek, SeekFrom};
     check_received_signal();
@@ -4469,7 +4665,7 @@ fn run_build_streaming(
                 let Some(module) = row["module"].as_str() else { continue };
                 if !seen_modules.insert(module.to_owned()) { continue; }
                 *seen += 1;
-                if let Some(m) = emit_status_row(display_root, &files, &plan_warnings, out, &row, *seen, total, cfg, is_deps) {
+                if let Some(m) = emit_status_row(display_root, &files, &plan_warnings, out, &row, index_offset + *seen, total, cfg, is_deps, scope) {
                     failed.push(m);
                 }
             }
@@ -5978,7 +6174,7 @@ fn ws_imports_up_to_date(
         ws.base.clone()
     } else {
         match ws.dependency_set(plan, native_keys, false, false) {
-            Some(dir) => dir,
+            Some(packed) => packed.dir,
             None => return false,
         }
     };
@@ -6098,8 +6294,8 @@ fn ws_has_any_cached_import(
 ) -> bool {
     let base_dir = if plan.dependencies().is_empty() {
         ws.base.clone()
-    } else if let Some(dir) = ws.dependency_set(plan, native_keys, false, false) {
-        dir
+    } else if let Some(packed) = ws.dependency_set(plan, native_keys, false, false) {
+        packed.dir
     } else {
         let base_set = load_set(&ws.base);
         let deps: Vec<&crate::build::plan::Module> = plan.modules.iter().filter(|m| m.package != plan.root).collect();
@@ -6389,7 +6585,7 @@ pub(crate) fn resolve_lsp_document_with_progress(
         if valid_set_modules(&ws_set).is_some() {
             ws_set
         } else if let Some(dep_set) = ws.dependency_set(&plan, &native_keys, false, false) {
-            dep_set
+            dep_set.dir
         } else {
             base_toolchain
         }
@@ -7792,5 +7988,154 @@ package dep
         assert_eq!(mid_val["package"], serde_json::Value::Null);
         assert_eq!(mid_val["settings"], serde_json::json!([]));
         assert_eq!(mid_val["cliDefines"], serde_json::json!([["maxHeartbeats", "20000"], ["warningAsError", "true"]]));
+    }
+
+    #[test]
+    fn transitive_module_closure_and_replay_deps_filter() {
+        let mk_mod = |name: &str, pkg: &str, imports: &[&str]| crate::build::plan::Module {
+            name: name.into(),
+            file: std::path::PathBuf::from(format!("{name}.lean")),
+            package: Some(pkg.into()),
+            module: false,
+            imports: imports
+                .iter()
+                .map(|m| crate::build::plan::Import {
+                    module: (*m).into(),
+                    import_all: false,
+                    is_exported: true,
+                    is_meta: false,
+                })
+                .collect(),
+            settings: serde_json::value::RawValue::from_string("[]".into()).unwrap(),
+            precompile: false,
+            warnings: Vec::new(),
+            olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
+            cli_defines: Vec::new(),
+            raw_lean: false,
+        };
+        let plan = super::Plan {
+            root: Some("app".into()),
+            targets: Vec::new(),
+            modules: vec![
+                mk_mod("Ext.WarnA", "ext", &[]),
+                mk_mod("Ext.CleanB", "ext", &[]),
+                mk_mod("App.UsesA", "app", &["Ext.WarnA"]),
+                mk_mod("App.UsesB", "app", &["Ext.CleanB"]),
+            ],
+            env: Vec::new(),
+            natives: Vec::new(),
+            native_files: None,
+            leap_only: false,
+            olean_only: false,
+            custom_targets: Vec::new(),
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
+            more_global_server_args: Vec::new(),
+            root_server_options: None,
+        };
+        let closure_a = super::transitive_module_closure(&plan, &["App.UsesA".into()]);
+        assert!(closure_a.contains("App.UsesA"));
+        assert!(closure_a.contains("Ext.WarnA"));
+        assert!(!closure_a.contains("Ext.CleanB"));
+        assert!(!closure_a.contains("App.UsesB"));
+
+        let closure_b = super::transitive_module_closure(&plan, &["App.UsesB".into()]);
+        assert!(closure_b.contains("App.UsesB"));
+        assert!(closure_b.contains("Ext.CleanB"));
+        assert!(!closure_b.contains("Ext.WarnA"));
+
+        // Verify emit_status_row_with_messages honors replay_deps and fail_level (--wfail).
+        let files: rustc_hash::FxHashMap<&str, &std::path::Path> =
+            plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
+        let plan_warnings: rustc_hash::FxHashMap<&str, &[String]> = Default::default();
+        let warn_msg = "1:14: warning: Variable name `x` is not explicitly referenced.";
+        let err_msg = "1:0: error: unknown identifier `bad`";
+        let row_warn_cached = serde_json::json!({"module": "Ext.WarnA", "status": "built", "cached": true});
+        let row_warn_fresh = serde_json::json!({"module": "Ext.WarnA", "status": "built", "cached": false});
+        let req_a = vec!["App.UsesA".to_owned()];
+        let req_b = vec!["App.UsesB".to_owned()];
+        let scope_a = super::ReportScope::new(&plan, &req_a);
+        let scope_b = super::ReportScope::new(&plan, &req_b);
+
+        // LakeSetup / leap build with default fail_level (Error): in-closure warning replayed, does not fail.
+        let mut opts_default = super::CliOptions::default();
+        opts_default.verbosity = super::Verbosity::Quiet;
+        let cfg_default = super::BuildCfg::new(super::LogStream::Other, &opts_default);
+        assert!(cfg_default.replay_deps);
+        assert_eq!(
+            super::emit_status_row_with_messages(
+                std::path::Path::new("."), &files, &plan_warnings, &row_warn_cached, warn_msg, 1, 2, cfg_default, false, &scope_a
+            ),
+            None
+        );
+
+        // LakeSetup / leap build with --wfail (fail_level = Warning): in-closure warning fails `App.UsesA`.
+        let mut opts_wfail = super::CliOptions::default();
+        opts_wfail.fail_level = super::LogLevel::Warning;
+        opts_wfail.verbosity = super::Verbosity::Quiet;
+        let cfg_wfail = super::BuildCfg::new(super::LogStream::Other, &opts_wfail);
+        assert_eq!(
+            super::emit_status_row_with_messages(
+                std::path::Path::new("."), &files, &plan_warnings, &row_warn_cached, warn_msg, 1, 2, cfg_wfail, false, &scope_a
+            ),
+            Some("Ext.WarnA".to_owned())
+        );
+
+        // Unrelated scheduled-only dependency (`Ext.WarnA` during dep-miss build of `App.UsesB`):
+        // must NEVER fail `--wfail` or leak into raw lean whether cached or fresh.
+        assert_eq!(
+            super::emit_status_row_with_messages(
+                std::path::Path::new("."), &files, &plan_warnings, &row_warn_cached, warn_msg, 1, 3, cfg_wfail, true, &scope_b
+            ),
+            None
+        );
+        assert_eq!(
+            super::emit_status_row_with_messages(
+                std::path::Path::new("."), &files, &plan_warnings, &row_warn_fresh, warn_msg, 1, 3, cfg_wfail, true, &scope_b
+            ),
+            None
+        );
+
+        // RawLean (replay_deps = false): non-target dep warning does not fail (cached or fresh).
+        let mut cfg_raw = cfg_wfail;
+        cfg_raw.replay_deps = false;
+        assert_eq!(
+            super::emit_status_row_with_messages(
+                std::path::Path::new("."), &files, &plan_warnings, &row_warn_cached, warn_msg, 1, 2, cfg_raw, false, &scope_a
+            ),
+            None
+        );
+        assert_eq!(
+            super::emit_status_row_with_messages(
+                std::path::Path::new("."), &files, &plan_warnings, &row_warn_fresh, warn_msg, 1, 2, cfg_raw, true, &scope_a
+            ),
+            None
+        );
+        // RawLean still fails on in-closure dependency compile errors and on target diagnostics/errors.
+        let row_dep_err = serde_json::json!({"module": "Ext.CleanB", "status": "failed", "cached": false});
+        assert_eq!(
+            super::emit_status_row_with_messages(
+                std::path::Path::new("."), &files, &plan_warnings, &row_dep_err, err_msg, 1, 2, cfg_raw, true, &scope_b
+            ),
+            Some("Ext.CleanB".to_owned())
+        );
+        let target_row = serde_json::json!({"module": "App.UsesA", "status": "built", "cached": true});
+        assert_eq!(
+            super::emit_status_row_with_messages(
+                std::path::Path::new("."), &files, &plan_warnings, &target_row, warn_msg, 1, 1, cfg_raw, false, &scope_a
+            ),
+            Some("App.UsesA".to_owned())
+        );
+        let target_err_row = serde_json::json!({"module": "App.UsesB", "status": "failed", "cached": false});
+        assert_eq!(
+            super::emit_status_row_with_messages(
+                std::path::Path::new("."), &files, &plan_warnings, &target_err_row, err_msg, 2, 2, cfg_raw, true, &scope_b
+            ),
+            Some("App.UsesB".to_owned())
+        );
     }
 }
