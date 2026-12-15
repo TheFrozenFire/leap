@@ -4429,6 +4429,106 @@ private theorem Worker.Engine.observe_whnf (own : Option InputId) (t : term.Term
     exact ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
       (post.2.2.2 _ rfl).2⟩
 
+set_option hygiene false in
+local macro "worker_trial_commit" : tactic => `(tactic| (
+  obtain ⟨⟨_, _⟩, _, finish⟩ := bind_eq_ok finish
+  obtain ⟨_, loop, finish⟩ := bind_eq_ok finish
+  cases Result.ok_injective finish
+  refine ⟨?_, ?_, kept.2.2⟩
+  · intro t ht h
+    have old := kept.1 t ht h
+    exact ⟨old.1, nbe.reduction.Engine.scoped_whnf_loop.phys_kept t _ _ _ loop ht old.2.1, old.2.2⟩
+  · intro ctx ht hk h
+    obtain ⟨ht', env, packed, extra, store, fail⟩ := kept.2.1 ctx ht hk h
+    exact ⟨ht', env, packed, extra, nbe.reduction.Engine.scoped_whnf_loop.names_kept ctx _ _ _ loop ht hk store, fail⟩))
+
+private theorem Worker.reduction.Engine.scoped_whnf (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In reduction.Engine.scoped_whnf.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c reduction.Engine.scoped_whnf.index x)
+      (members reduction.Engine.scoped_whnf.index x) := by
+  apply worker_step (ArbL014.Teuc.reduction.Engine.scoped_whnf own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rcases x with ⟨en, v⟩
+  rw [show members reduction.Engine.scoped_whnf.index = reduction.Engine.scoped_whnf.member from member_eq% reduction.Engine.scoped_whnf.index] at run
+  unfold reduction.Engine.scoped_whnf.member at run
+  suffices kept : WorkerKept en out.2 by
+    exact ⟨fun t ht h => ⟨by cases out.1 <;> exact trivial, kept.1 t ht h⟩,
+      fun ctx ht hk h => ⟨by cases out.1 <;> exact trivial, kept.2.1 ctx ht hk h⟩,
+      fun k h => ⟨trivial, kept.2.2.trans h⟩⟩
+  obtain ⟨checkpoint, capture, run⟩ := bind_lift_ok run
+  obtain ⟨first, _, run⟩ := bind_lift_ok run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨trial, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨r, next⟩, mid, step, run⟩ := bind_call_ok run
+  obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok run
+  have post := (ih _ _ _ _ _ step).2 legal ⟨ready.1, trivial⟩
+  have kept : WorkerKept en next :=
+    ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+      (post.2.2.2 _ rfl).2⟩
+  obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+  obtain ⟨admission, _, finish⟩ := bind_eq_ok finish
+  obtain ⟨s, branch, finish⟩ := bind_eq_ok finish
+  cases r with
+  | Err _ =>
+    cases Result.ok_injective branch
+    worker_trial_commit
+  | Ok val =>
+    obtain ⟨_, _, branch⟩ := bind_eq_ok branch
+    obtain ⟨choice, selected, branch⟩ := bind_eq_ok branch
+    have keep : choice = .inl next.s → WorkerKept en out.2 := by
+      rintro rfl
+      cases Result.ok_injective branch
+      worker_trial_commit
+    split at selected
+    · dsimp only at selected
+      split at selected
+      · obtain ⟨cleared, _, selected⟩ := bind_eq_ok selected
+        obtain ⟨restored, restore, selected⟩ := bind_eq_ok selected
+        cases Result.ok_injective selected
+        cases Result.ok_injective branch
+        cases Result.ok_injective finish
+        exact ⟨fun t ht h => nbe.reduction.ReductionCheckpoint.restore.phys_kept t _ _ _ _ _ restore ht
+            (nbe.reduction.ReductionCheckpoint.new.phys_kept t _ _ capture ht h) (kept.1 t ht h),
+          fun ctx ht hk h => nbe.reduction.ReductionCheckpoint.restore.names_kept ctx _ _ _ _ _ restore ht hk
+            (nbe.reduction.ReductionCheckpoint.new.names_kept ctx _ _ capture ht hk h) (kept.2.1 ctx ht hk h),
+          nbe.reduction.ReductionCheckpoint.restore.key_kept _ _ _ _ _ _ restore kept.2.2⟩
+      · exact keep (Result.ok_injective selected).symm
+    · exact keep (Result.ok_injective selected).symm
+
+private theorem Worker.reduction.Engine.scoped_eval (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In reduction.Engine.scoped_eval.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c reduction.Engine.scoped_eval.index x)
+      (members reduction.Engine.scoped_eval.index x) := by
+  apply worker_step (ArbL014.Teuc.reduction.Engine.scoped_eval own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rcases x with ⟨en, env₁, e, p⟩
+  rw [show members reduction.Engine.scoped_eval.index = reduction.Engine.scoped_eval.member from member_eq% reduction.Engine.scoped_eval.index] at run
+  unfold reduction.Engine.scoped_eval.member at run
+  iterate 6 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨same, _, run⟩ := bind_lift_ok run
+  obtain ⟨s, branch, tail⟩ := bind_lift_ok run
+  have miss : s = .inl () → workerPhys reduction.Engine.scoped_eval.index (en, env₁, e, p) out ∧
+      workerNames reduction.Engine.scoped_eval.index (en, env₁, e, p) out ∧
+      workerKey reduction.Engine.scoped_eval.index (en, env₁, e, p) out := by
+    rintro rfl
+    obtain ⟨⟨r, next⟩, mid, guardRun, run⟩ := MBody.evalWith_bind_ok tail
+    have post : workerPhys reduction.Engine.scoped_eval.index (en, env₁, e, p) (r, next) ∧
+        workerNames reduction.Engine.scoped_eval.index (en, env₁, e, p) (r, next) ∧
+        workerKey reduction.Engine.scoped_eval.index (en, env₁, e, p) (r, next) := by worker_memo_guard
+    have ret := (MBody.evalWith_lift_ok run).1
+    cases r
+    case Ok => obtain ⟨_, _, ret⟩ := bind_eq_ok ret; cases Result.ok_injective ret; exact post
+    cases Result.ok_injective ret
+    exact post
+  cases same
+  case false => exact miss (Result.ok_injective branch).symm
+  rw [ite_eq_left rfl] at branch
+  split at branch
+  · cases Result.ok_injective branch
+    cases Result.ok_injective (MBody.evalWith_lift_ok tail).1
+    exact ⟨fun _ _ h _ => ⟨trivial, h⟩, fun _ _ _ h _ => ⟨trivial, h⟩, fun _ h => ⟨trivial, h⟩⟩
+  exact miss (Result.ok_injective branch).symm
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -4588,6 +4688,12 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.observe_whnf.index
   · subst i
     exact Worker.Engine.observe_whnf own t e c hst x
+  by_cases member : i = reduction.Engine.scoped_whnf.index
+  · subst i
+    exact Worker.reduction.Engine.scoped_whnf own t e c hst x
+  by_cases member : i = reduction.Engine.scoped_eval.index
+  · subst i
+    exact Worker.reduction.Engine.scoped_eval own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
