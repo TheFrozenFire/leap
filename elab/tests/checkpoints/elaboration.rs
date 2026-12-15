@@ -707,3 +707,10 @@ fn forwarded_tactic_info_survives_the_next_declaration() {
     assert!(messages.contains("Variable name `unused` is not explicitly referenced"), "{messages}");
     assert_eq!(messages.matches("is not explicitly referenced").count(), 1, "{messages}");
 }
+
+#[test]
+fn outer_tactic_info_resumes_after_nested_commands() {
+    let project = check_project(&[("Aeneas", include_str!("../fixtures/resumed_tactic_info.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/Aeneas.messages")).unwrap_or_default();
+    assert!(!messages.contains("is not explicitly referenced"), "{messages}");
+}
