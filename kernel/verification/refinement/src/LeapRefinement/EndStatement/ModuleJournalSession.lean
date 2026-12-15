@@ -150,7 +150,7 @@ theorem advance_no_savedFrame {s : Journal} {ev : CallEvent} {o : Obs} (h : o �
     (idx : Nat) (iid : InputId) (fr : FrameState) : o ≠ .savedFrame idx iid fr := by
   rcases ev with ⟨call, pre, ret, post, obs⟩
   unfold advance advanceAt at h
-  cases call <;> simp only at h <;> (repeat' split at h) <;> (try simp_all)
+  cases call <;> simp only at h <;> (repeat' split at h) <;> (simp_all)
   all_goals (rcases h with rfl | rfl <;> simp)
 
 /-- The bookkeeping after a session call leaves the M1 journal alone. -/
@@ -175,7 +175,7 @@ theorem afterSession_saved {LaterOp : Type → Type} {J : ModuleJournal} {pre : 
     (((J.afterSession (LaterOp := LaterOp) pre idx call ret post).1).saved t).isSome := by
   unfold ModuleJournal.afterSession
   repeat' split
-  all_goals (try simp only)
+  all_goals (simp only)
   all_goals (try split) <;> simp_all
 
 /-- The observations with no M1 counterpart. -/
