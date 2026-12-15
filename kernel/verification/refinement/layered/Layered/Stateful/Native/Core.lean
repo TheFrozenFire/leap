@@ -1,3 +1,4 @@
+import Model.ProofParts
 import Model.Native.Ops
 import LeapRefinement.Terms.Store
 import Layered.Terms.MetaCell
@@ -49,6 +50,8 @@ open Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 open Model.Native
 
 namespace Layered.Stateful.Native
+
+open scoped Model.ProofParts
 
 /-! ### 1. Nat-free physical world, masked world, and verifier state -/
 
@@ -1767,58 +1770,6 @@ theorem VRead.cleanTerm_nil {L : LogicalWorld} {v : native.Verifier} {S_drop : U
   refine ⟨fun c hc => (hct c hc).2, fun idx hf => ?_, fun hs => hstr hs⟩
   exact False.elim (exprDenotes_noFree_of_none hden (fun _ => rfl) idx hf)
 
-/-- A handle that avoids every bound index from `k` on decodes with loose indices below `k`. -/
-private theorem maxBound_le_of_avoids {W : Layered.Nbe.World} {nodes : Nat → Option expr_ast.Node}
-    (hW : ∀ e, W.node e = nodes e.val) {e : U32} {r : RawTerm} (hr : RawTermDenotes nodes e r) :
-    ∀ k, (∀ i, k ≤ i → Avoids W e i) → r.maxBound ≤ k := by
-  induction hr with
-  | @bound e idx hc =>
-    intro k hk
-    simp only [RawTerm.maxBound]
-    by_contra hlt
-    have h := hk idx.val (by omega)
-    cases h <;> simp_all
-  | free _ | sort _ | const _ | natLit _ | strLit _ => intro k _; simp [RawTerm.maxBound]
-  | @app e f a rf ra hc _ _ ih1 ih2 =>
-    intro k hk
-    have hav : ∀ i, k ≤ i → Avoids W f i ∧ Avoids W a i := fun i hi => by
-      have h := hk i hi; cases h <;> simp_all
-    simp only [RawTerm.maxBound]
-    exact Nat.max_le.mpr ⟨ih1 k (fun i hi => (hav i hi).1), ih2 k (fun i hi => (hav i hi).2)⟩
-  | @lam e t b rt rb hc _ _ ih1 ih2 =>
-    intro k hk
-    have hav : ∀ i, k ≤ i → Avoids W t i ∧ Avoids W b (i + 1) := fun i hi => by
-      have h := hk i hi; cases h <;> simp_all
-    have h2 := ih2 (k + 1) fun i hi => by
-      obtain ⟨j, rfl⟩ : ∃ j, i = j + 1 := ⟨i - 1, by omega⟩
-      exact (hav j (by omega)).2
-    simp only [RawTerm.maxBound]
-    exact Nat.max_le.mpr ⟨ih1 k (fun i hi => (hav i hi).1), by omega⟩
-  | @pi e t b rt rb hc _ _ ih1 ih2 =>
-    intro k hk
-    have hav : ∀ i, k ≤ i → Avoids W t i ∧ Avoids W b (i + 1) := fun i hi => by
-      have h := hk i hi; cases h <;> simp_all
-    have h2 := ih2 (k + 1) fun i hi => by
-      obtain ⟨j, rfl⟩ : ∃ j, i = j + 1 := ⟨i - 1, by omega⟩
-      exact (hav j (by omega)).2
-    simp only [RawTerm.maxBound]
-    exact Nat.max_le.mpr ⟨ih1 k (fun i hi => (hav i hi).1), by omega⟩
-  | @letE e t v b rt rv rb hc _ _ _ ih1 ih2 ih3 =>
-    intro k hk
-    have hav : ∀ i, k ≤ i → Avoids W t i ∧ Avoids W v i ∧ Avoids W b (i + 1) := fun i hi => by
-      have h := hk i hi; cases h <;> simp_all
-    have h3 := ih3 (k + 1) fun i hi => by
-      obtain ⟨j, rfl⟩ : ∃ j, i = j + 1 := ⟨i - 1, by omega⟩
-      exact (hav j (by omega)).2.2
-    simp only [RawTerm.maxBound]
-    exact Nat.max_le.mpr ⟨ih1 k (fun i hi => (hav i hi).1),
-      Nat.max_le.mpr ⟨ih2 k (fun i hi => (hav i hi).2.1), by omega⟩⟩
-  | @proj e nm idx s rs hc _ ih =>
-    intro k hk
-    have hav : ∀ i, k ≤ i → Avoids W s i := fun i hi => by
-      have h := hk i hi; cases h <;> simp_all
-    simp only [RawTerm.maxBound]
-    exact ih k hav
 
 private theorem localTeleOfCtx_letSubst {ζ : Sigs} {ℓ : Nat} :
     ∀ {k : Nat} (Γ : Metalean.Ctx ζ ℓ 0 k), (localTeleOfCtx Γ).letSubst = Subst.id
@@ -1926,7 +1877,7 @@ private theorem rename_closedTyped_vclosedProj
     .nil
     ⟨T, by simpa [LocalTele.toCtx, LocalTele.letSubst, he, Expr.subst_id] using ht₀⟩
 
-private theorem exprDenotes_rename_vclosedProj
+start_proof exprDenotes_rename_vclosedProj
     {L : LogicalWorld} {nodes : Nat → Option expr_ast.Node}
     {psL : List U32} {hndL : psL.Nodup}
     {n₁ m₁ : Nat} {Ξ₁ : LocalTele L.ζ psL.length n₁ m₁} {φ₁ : U32 → Option (Var n₁)}
@@ -1941,41 +1892,42 @@ private theorem exprDenotes_rename_vclosedProj
       (∀ fv v, φ₁ fv = some v → φ₂ fv = some (ρ v)) →
       ExprDenotes L.E .all L.B nodes L.srcLevels List.nil List.nodup_nil Ξ₂ φ₂ e ((hpsL ▸ E_e).rename ρ) ∧
       ExprProjTeleOK L.E L.B nodes e ((hpsL ▸ E_e).rename ρ) := by
-  induction hden with
-  | bound hlt hc =>
+  induction hden
+  case bound n₁ _ _ _ _ idx hlt hc =>
     intro hpsL; subst hpsL
     intro n₂ m₂ Ξ₂ φ₂ ρ d r _ _ hr hmb hd₁ hd₂ hρb _
-    cases hr with
-    | bound hc' =>
-      rw [hc] at hc'; cases hc'
-      simp only [RawTerm.maxBound] at hmb
-      simp only [Expr.rename, hρb _ hmb]
-      exact ⟨.bound (by omega) hc, .bound hc⟩
-    | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
-  | free hc hv =>
+    obtain rfl := Layered.Check.rawTermDenotes_bound_inv hc hr
+    have hi : idx.val < d := hmb
+    have hren : (@Expr.var L.ζ 0 n₁ ⟨n₁ - 1 - idx.val, by omega⟩).rename ρ =
+        .var ⟨n₂ - 1 - idx.val, by omega⟩ := by
+      rw [← Expr.subst_vars, Expr.subst_var]
+      exact congrArg Expr.var (hρb idx.val hi)
+    rw [hren]
+    exact ⟨.bound (Nat.lt_of_lt_of_le hi hd₂) hc, .bound hc⟩
+  case free hc hv =>
     intro hpsL; subst hpsL
     intro n₂ m₂ Ξ₂ φ₂ ρ d r _ _ _ _ _ _ _ hφ
     exact ⟨.free hc (hφ _ _ hv), .free hc⟩
-  | sort hc hl =>
+  case sort hc hl =>
     intro hpsL; subst hpsL
     intro n₂ m₂ Ξ₂ φ₂ ρ d r _ _ _ _ _ _ _ _
     exact ⟨.sort hc hl, .sort hc⟩
-  | const hc hres hco hl hd =>
+  case const hc hres hco hl hd =>
     intro hpsL; subst hpsL
     intro n₂ m₂ Ξ₂ φ₂ ρ d r _ _ _ _ _ _ _ _
     rw [Expr.wkClosed_rename]
     exact ⟨.const hc hres hco hl hd, .const hc⟩
-  | natLit hc hl =>
+  case natLit hc hl =>
     intro hpsL; subst hpsL
     intro n₂ m₂ Ξ₂ φ₂ ρ d r _ _ _ _ _ _ _ _
     rw [Expr.wkClosed_rename]
     exact ⟨.natLit hc hl, .natLit hc⟩
-  | strLit hc hl =>
+  case strLit hc hl =>
     intro hpsL; subst hpsL
     intro n₂ m₂ Ξ₂ φ₂ ρ d r _ _ _ _ _ _ _ _
     rw [Expr.wkClosed_rename]
     exact ⟨.strLit hc hl, .strLit hc⟩
-  | @app n₁ _ _ _ _ _ _ _ _ hc _ _ ih1 ih2 =>
+  case app n₁ _ _ _ _ _ _ _ _ hc _ _ ih1 ih2 =>
     intro hpsL; subst hpsL
     intro n₂ m₂ Ξ₂ φ₂ ρ d r hpt hcp hr hmb hd₁ hd₂ hρb hφ
     cases hcp with
@@ -2000,135 +1952,147 @@ private theorem exprDenotes_rename_vclosedProj
         | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
       | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
     | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
-  | @lam n₁ _ _ φ₁ _ _ _ _ _ hc _ _ ih1 ih2 =>
-    intro hpsL; subst hpsL
-    intro n₂ m₂ Ξ₂ φ₂ ρ d r hpt hcp hr hmb hd₁ hd₂ hρb hφ
-    cases hcp with
-    | closedTyped hE hd₀ hp₀ ht₀ =>
-      rw [hE, Expr.rename_rename]
-      have hEq : ρ.comp (Fin.elim0 : Ren 0 n₁) = (Fin.elim0 : Ren 0 n₂) :=
-        funext fun (v : Fin 0) => v.elim0
-      rw [hEq]
-      exact rename_closedTyped_vclosedProj hd₀ hp₀ ht₀ hr
-    | lam hc' hcd hcb =>
-      rw [hc] at hc'; cases hc'
-      cases hpt with
-      | lam hc3 pt pb =>
-        rw [hc] at hc3; cases hc3
-        cases hr with
-        | lam hc'' rt rb =>
-          rw [hc] at hc''; cases hc''
-          simp only [RawTerm.maxBound, Nat.max_le] at hmb
-          obtain ⟨dt, pt'⟩ := ih1 rfl pt hcd rt hmb.1 hd₁ hd₂ hρb hφ
-          have hρb' : ∀ i (hi : i < d + 1), ρ.lift ⟨n₁ + 1 - 1 - i, by omega⟩ = ⟨n₂ + 1 - 1 - i, by omega⟩ := by
-            intro i hi
-            cases i with
-            | zero => simp [Ren.lift, Fin.last]
-            | succ j =>
-              have h1 : (⟨n₁ + 1 - 1 - (j + 1), by omega⟩ : Var (n₁ + 1)) =
-                  Fin.castSucc ⟨n₁ - 1 - j, by omega⟩ := Fin.ext (by dsimp; omega)
-              rw [h1, Ren.lift_castSucc, hρb j (by omega)]
-              exact Fin.ext (by dsimp; omega)
-          have hφ' : ∀ fv u0, liftFree φ₁ fv = some u0 → liftFree φ₂ fv = some (ρ.lift u0) := by
-            intro fv u0 hu0
-            simp only [liftFree, Option.map_eq_some_iff] at hu0 ⊢
-            obtain ⟨v₀, hv₀, rfl⟩ := hu0
-            exact ⟨ρ v₀, hφ fv v₀ hv₀, (Ren.lift_castSucc ρ v₀).symm⟩
-          obtain ⟨db, pb'⟩ := ih2 rfl (Ξ₂ := Ξ₂.snocVar _) pb hcb rb (by omega) (by omega) (by omega) hρb' hφ'
-          exact ⟨.lam hc dt db, .lam hc pt' pb'⟩
-        | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
-      | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
-    | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
-  | @pi n₁ _ _ φ₁ _ _ _ _ _ hc _ _ ih1 ih2 =>
-    intro hpsL; subst hpsL
-    intro n₂ m₂ Ξ₂ φ₂ ρ d r hpt hcp hr hmb hd₁ hd₂ hρb hφ
-    cases hcp with
-    | closedTyped hE hd₀ hp₀ ht₀ =>
-      rw [hE, Expr.rename_rename]
-      have hEq : ρ.comp (Fin.elim0 : Ren 0 n₁) = (Fin.elim0 : Ren 0 n₂) :=
-        funext fun (v : Fin 0) => v.elim0
-      rw [hEq]
-      exact rename_closedTyped_vclosedProj hd₀ hp₀ ht₀ hr
-    | pi hc' hcd hcb =>
-      rw [hc] at hc'; cases hc'
-      cases hpt with
-      | pi hc3 pt pb =>
-        rw [hc] at hc3; cases hc3
-        cases hr with
-        | pi hc'' rt rb =>
-          rw [hc] at hc''; cases hc''
-          simp only [RawTerm.maxBound, Nat.max_le] at hmb
-          obtain ⟨dt, pt'⟩ := ih1 rfl pt hcd rt hmb.1 hd₁ hd₂ hρb hφ
-          have hρb' : ∀ i (hi : i < d + 1), ρ.lift ⟨n₁ + 1 - 1 - i, by omega⟩ = ⟨n₂ + 1 - 1 - i, by omega⟩ := by
-            intro i hi
-            cases i with
-            | zero => simp [Ren.lift, Fin.last]
-            | succ j =>
-              have h1 : (⟨n₁ + 1 - 1 - (j + 1), by omega⟩ : Var (n₁ + 1)) =
-                  Fin.castSucc ⟨n₁ - 1 - j, by omega⟩ := Fin.ext (by dsimp; omega)
-              rw [h1, Ren.lift_castSucc, hρb j (by omega)]
-              exact Fin.ext (by dsimp; omega)
-          have hφ' : ∀ fv u0, liftFree φ₁ fv = some u0 → liftFree φ₂ fv = some (ρ.lift u0) := by
-            intro fv u0 hu0
-            simp only [liftFree, Option.map_eq_some_iff] at hu0 ⊢
-            obtain ⟨v₀, hv₀, rfl⟩ := hu0
-            exact ⟨ρ v₀, hφ fv v₀ hv₀, (Ren.lift_castSucc ρ v₀).symm⟩
-          obtain ⟨db, pb'⟩ := ih2 rfl (Ξ₂ := Ξ₂.snocVar _) pb hcb rb (by omega) (by omega) (by omega) hρb' hφ'
-          exact ⟨.pi hc dt db, .pi hc pt' pb'⟩
-        | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
-      | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
-    | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
-  | @letE n₁ _ _ φ₁ _ _ _ _ _ _ _ hc _ _ _ ih1 ih2 ih3 =>
-    intro hpsL; subst hpsL
-    intro n₂ m₂ Ξ₂ φ₂ ρ d r hpt hcp hr hmb hd₁ hd₂ hρb hφ
-    cases hcp with
-    | closedTyped hE hd₀ hp₀ ht₀ =>
-      rw [hE, Expr.rename_rename]
-      have hEq : ρ.comp (Fin.elim0 : Ren 0 n₁) = (Fin.elim0 : Ren 0 n₂) :=
-        funext fun (v : Fin 0) => v.elim0
-      rw [hEq]
-      exact rename_closedTyped_vclosedProj hd₀ hp₀ ht₀ hr
-    | letE hc' hct hcv hcb =>
-      rw [hc] at hc'; cases hc'
-      cases hpt with
-      | letE hc3 pt pv pb =>
-        rw [hc] at hc3; cases hc3
-        cases hr with
-        | letE hc'' rt rv rb =>
-          rw [hc] at hc''; cases hc''
-          simp only [RawTerm.maxBound, Nat.max_le] at hmb
-          obtain ⟨dt, pt'⟩ := ih1 rfl pt hct rt hmb.1 hd₁ hd₂ hρb hφ
-          obtain ⟨dv, pv'⟩ := ih2 rfl pv hcv rv hmb.2.1 hd₁ hd₂ hρb hφ
-          have hρb' : ∀ i (hi : i < d + 1), ρ.lift ⟨n₁ + 1 - 1 - i, by omega⟩ = ⟨n₂ + 1 - 1 - i, by omega⟩ := by
-            intro i hi
-            cases i with
-            | zero => simp [Ren.lift, Fin.last]
-            | succ j =>
-              have h1 : (⟨n₁ + 1 - 1 - (j + 1), by omega⟩ : Var (n₁ + 1)) =
-                  Fin.castSucc ⟨n₁ - 1 - j, by omega⟩ := Fin.ext (by dsimp; omega)
-              rw [h1, Ren.lift_castSucc, hρb j (by omega)]
-              exact Fin.ext (by dsimp; omega)
-          have hφ' : ∀ fv u0, liftFree φ₁ fv = some u0 → liftFree φ₂ fv = some (ρ.lift u0) := by
-            intro fv u0 hu0
-            simp only [liftFree, Option.map_eq_some_iff] at hu0 ⊢
-            obtain ⟨v₀, hv₀, rfl⟩ := hu0
-            exact ⟨ρ v₀, hφ fv v₀ hv₀, (Ren.lift_castSucc ρ v₀).symm⟩
-          obtain ⟨db, pb'⟩ := ih3 rfl (Ξ₂ := Ξ₂.snocLet _ _) pb hcb rb (by omega) (by omega) (by omega) hρb' hφ'
-          exact ⟨.letE hc dt dv db, .letE hc pt' pv' pb'⟩
-        | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
-      | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
-    | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
-  | proj hc _ _ _ _ _ _ _ _ _ _ _ =>
+  case' proj hc _ _ _ _ _ _ _ _ _ _ _ =>
     intro hpsL; subst hpsL
     intro n₂ m₂ Ξ₂ φ₂ ρ d r _ hcp hr _ _ _ _ _
-    cases hcp with
-    | closedTyped hE hd₀ hp₀ ht₀ =>
-      rw [hE, Expr.rename_rename]
-      have hEq : ρ.comp (Fin.elim0 : Ren 0 _) = (Fin.elim0 : Ren 0 n₂) :=
-        funext fun (v : Fin 0) => v.elim0
-      rw [hEq]
-      exact rename_closedTyped_vclosedProj hd₀ hp₀ ht₀ hr
+    revert hc Ξ₂ hcp hr
+  case' letE n₁ _ _ φ₁ _ _ _ _ _ _ _ hc _ _ _ ih1 ih2 ih3 =>
+    intro hpsL; subst hpsL
+    intro n₂ m₂ Ξ₂ φ₂ ρ d r hpt hcp hr hmb hd₁ hd₂ hρb hφ
+    revert hc Ξ₂ hcp hr hpt hmb hρb hφ
+  case' pi n₁ _ _ φ₁ _ _ _ _ _ hc _ _ ih1 ih2 =>
+    intro hpsL; subst hpsL
+    intro n₂ m₂ Ξ₂ φ₂ ρ d r hpt hcp hr hmb hd₁ hd₂ hρb hφ
+    revert hc Ξ₂ hcp hr hpt hmb hρb hφ
+  case' lam n₁ _ _ φ₁ _ _ _ _ _ hc _ _ ih1 ih2 =>
+    intro hpsL; subst hpsL
+    intro n₂ m₂ Ξ₂ φ₂ ρ d r hpt hcp hr hmb hd₁ hd₂ hρb hφ
+    revert hc Ξ₂ hcp hr hpt hmb hρb hφ
+
+resume_proof exprDenotes_rename_vclosedProj := by
+  cases hcp with
+  | closedTyped hE hd₀ hp₀ ht₀ =>
+    rw [hE, Expr.rename_rename]
+    have hEq : ρ.comp (Fin.elim0 : Ren 0 n₁) = (Fin.elim0 : Ren 0 n₂) :=
+      funext fun (v : Fin 0) => v.elim0
+    rw [hEq]
+    exact rename_closedTyped_vclosedProj hd₀ hp₀ ht₀ hr
+  | lam hc' hcd hcb =>
+    rw [hc] at hc'; cases hc'
+    cases hpt with
+    | lam hc3 pt pb =>
+      rw [hc] at hc3; cases hc3
+      cases hr with
+      | lam hc'' rt rb =>
+        rw [hc] at hc''; cases hc''
+        simp only [RawTerm.maxBound, Nat.max_le] at hmb
+        obtain ⟨dt, pt'⟩ := ih1 rfl pt hcd rt hmb.1 hd₁ hd₂ hρb hφ
+        have hρb' : ∀ i (_ : i < d + 1), ρ.lift ⟨n₁ + 1 - 1 - i, by omega⟩ = ⟨n₂ + 1 - 1 - i, by omega⟩ := by
+          intro i hi
+          cases i with
+          | zero => simp [Ren.lift, Fin.last]
+          | succ j =>
+            have h1 : (⟨n₁ + 1 - 1 - (j + 1), by omega⟩ : Var (n₁ + 1)) =
+                Fin.castSucc ⟨n₁ - 1 - j, by omega⟩ := Fin.ext (by dsimp; omega)
+            rw [h1, Ren.lift_castSucc, hρb j (by omega)]
+            exact Fin.ext (by dsimp; omega)
+        have hφ' : ∀ fv u0, liftFree φ₁ fv = some u0 → liftFree φ₂ fv = some (ρ.lift u0) := by
+          intro fv u0 hu0
+          simp only [liftFree, Option.map_eq_some_iff] at hu0 ⊢
+          obtain ⟨v₀, hv₀, rfl⟩ := hu0
+          exact ⟨ρ v₀, hφ fv v₀ hv₀, (Ren.lift_castSucc ρ v₀).symm⟩
+        obtain ⟨db, pb'⟩ := ih2 rfl (Ξ₂ := Ξ₂.snocVar _) pb hcb rb (by omega) (by omega) (by omega) hρb' hφ'
+        exact ⟨.lam hc dt db, .lam hc pt' pb'⟩
+      | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
     | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+  | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+
+resume_proof exprDenotes_rename_vclosedProj := by
+  cases hcp with
+  | closedTyped hE hd₀ hp₀ ht₀ =>
+    rw [hE, Expr.rename_rename]
+    have hEq : ρ.comp (Fin.elim0 : Ren 0 n₁) = (Fin.elim0 : Ren 0 n₂) :=
+      funext fun (v : Fin 0) => v.elim0
+    rw [hEq]
+    exact rename_closedTyped_vclosedProj hd₀ hp₀ ht₀ hr
+  | pi hc' hcd hcb =>
+    rw [hc] at hc'; cases hc'
+    cases hpt with
+    | pi hc3 pt pb =>
+      rw [hc] at hc3; cases hc3
+      cases hr with
+      | pi hc'' rt rb =>
+        rw [hc] at hc''; cases hc''
+        simp only [RawTerm.maxBound, Nat.max_le] at hmb
+        obtain ⟨dt, pt'⟩ := ih1 rfl pt hcd rt hmb.1 hd₁ hd₂ hρb hφ
+        have hρb' : ∀ i (_ : i < d + 1), ρ.lift ⟨n₁ + 1 - 1 - i, by omega⟩ = ⟨n₂ + 1 - 1 - i, by omega⟩ := by
+          intro i hi
+          cases i with
+          | zero => simp [Ren.lift, Fin.last]
+          | succ j =>
+            have h1 : (⟨n₁ + 1 - 1 - (j + 1), by omega⟩ : Var (n₁ + 1)) =
+                Fin.castSucc ⟨n₁ - 1 - j, by omega⟩ := Fin.ext (by dsimp; omega)
+            rw [h1, Ren.lift_castSucc, hρb j (by omega)]
+            exact Fin.ext (by dsimp; omega)
+        have hφ' : ∀ fv u0, liftFree φ₁ fv = some u0 → liftFree φ₂ fv = some (ρ.lift u0) := by
+          intro fv u0 hu0
+          simp only [liftFree, Option.map_eq_some_iff] at hu0 ⊢
+          obtain ⟨v₀, hv₀, rfl⟩ := hu0
+          exact ⟨ρ v₀, hφ fv v₀ hv₀, (Ren.lift_castSucc ρ v₀).symm⟩
+        obtain ⟨db, pb'⟩ := ih2 rfl (Ξ₂ := Ξ₂.snocVar _) pb hcb rb (by omega) (by omega) (by omega) hρb' hφ'
+        exact ⟨.pi hc dt db, .pi hc pt' pb'⟩
+      | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+    | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+  | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+
+resume_proof exprDenotes_rename_vclosedProj := by
+  cases hcp with
+  | closedTyped hE hd₀ hp₀ ht₀ =>
+    rw [hE, Expr.rename_rename]
+    have hEq : ρ.comp (Fin.elim0 : Ren 0 n₁) = (Fin.elim0 : Ren 0 n₂) :=
+      funext fun (v : Fin 0) => v.elim0
+    rw [hEq]
+    exact rename_closedTyped_vclosedProj hd₀ hp₀ ht₀ hr
+  | letE hc' hct hcv hcb =>
+    rw [hc] at hc'; cases hc'
+    cases hpt with
+    | letE hc3 pt pv pb =>
+      rw [hc] at hc3; cases hc3
+      cases hr with
+      | letE hc'' rt rv rb =>
+        rw [hc] at hc''; cases hc''
+        simp only [RawTerm.maxBound, Nat.max_le] at hmb
+        obtain ⟨dt, pt'⟩ := ih1 rfl pt hct rt hmb.1 hd₁ hd₂ hρb hφ
+        obtain ⟨dv, pv'⟩ := ih2 rfl pv hcv rv hmb.2.1 hd₁ hd₂ hρb hφ
+        have hρb' : ∀ i (_ : i < d + 1), ρ.lift ⟨n₁ + 1 - 1 - i, by omega⟩ = ⟨n₂ + 1 - 1 - i, by omega⟩ := by
+          intro i hi
+          cases i with
+          | zero => simp [Ren.lift, Fin.last]
+          | succ j =>
+            have h1 : (⟨n₁ + 1 - 1 - (j + 1), by omega⟩ : Var (n₁ + 1)) =
+                Fin.castSucc ⟨n₁ - 1 - j, by omega⟩ := Fin.ext (by dsimp; omega)
+            rw [h1, Ren.lift_castSucc, hρb j (by omega)]
+            exact Fin.ext (by dsimp; omega)
+        have hφ' : ∀ fv u0, liftFree φ₁ fv = some u0 → liftFree φ₂ fv = some (ρ.lift u0) := by
+          intro fv u0 hu0
+          simp only [liftFree, Option.map_eq_some_iff] at hu0 ⊢
+          obtain ⟨v₀, hv₀, rfl⟩ := hu0
+          exact ⟨ρ v₀, hφ fv v₀ hv₀, (Ren.lift_castSucc ρ v₀).symm⟩
+        obtain ⟨db, pb'⟩ := ih3 rfl (Ξ₂ := Ξ₂.snocLet _ _) pb hcb rb (by omega) (by omega) (by omega) hρb' hφ'
+        exact ⟨.letE hc dt dv db, .letE hc pt' pv' pb'⟩
+      | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+    | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+  | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+
+finish_proof exprDenotes_rename_vclosedProj := by
+  cases hcp with
+  | closedTyped hE hd₀ hp₀ ht₀ =>
+    rw [hE, Expr.rename_rename]
+    have hEq : ρ.comp (Fin.elim0 : Ren 0 _) = (Fin.elim0 : Ren 0 n₂) :=
+      funext fun (v : Fin 0) => v.elim0
+    rw [hEq]
+    exact rename_closedTyped_vclosedProj hd₀ hp₀ ht₀ hr
+  | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
 
 private theorem VRead.wk_heq {L : LogicalWorld} {v : native.Verifier} {S_drop : U32 → Bool}
     {g : GenContextC} {K₀ : U32 → Prop}
@@ -2141,7 +2105,7 @@ private theorem VRead.wk_heq {L : LogicalWorld} {v : native.Verifier} {S_drop : 
   obtain ⟨hnd, hlt, hav, hct, hstr, hden, hpt, hcp⟩ := h
   obtain ⟨r, hr⟩ := exprDenotes_raw hden
   have hmb : r.maxBound ≤ 0 :=
-    maxBound_le_of_avoids (W := natFreeWorld v.en.t v.en.env v.en.known) (fun _ => rfl) hr 0 (fun i _ => hav i)
+    Layered.Check.maxBound_le_of_avoids (W := natFreeWorld v.en.t v.en.env v.en.known) (fun _ => rfl) hr (fun i _ => hav i)
   have hm : ps.length + 1 = (ps ++ [p]).length := by simp
   obtain rfl : E' = E_e.rename (fun v => ⟨v.val, by omega⟩) :=
     eq_of_heq (hE'.trans (rename_succ_heq hm E_e).symm)
@@ -2190,28 +2154,28 @@ private theorem raw_noFree_of_denotes_none {ζ : Sigs} {E : Env ζ} {K : HeadRul
   induction hd with
   | bound _ hc =>
     intro r _ hr p d
-    cases hr with | bound hc' => rfl | _ => simp [hc] at *
+    cases hr with | bound hc' => rfl | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
   | free hc hv =>
     intro r hnone; rw [hnone] at hv; cases hv
   | sort hc _ =>
     intro r _ hr p d
-    cases hr with | sort _ => rfl | _ => simp [hc] at *
+    cases hr with | sort _ => rfl | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
   | const hc _ _ _ _ =>
     intro r _ hr p d
-    cases hr with | const _ => rfl | _ => simp [hc] at *
+    cases hr with | const _ => rfl | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
   | natLit hc _ =>
     intro r _ hr p d
-    cases hr with | natLit _ => rfl | _ => simp [hc] at *
+    cases hr with | natLit _ => rfl | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
   | strLit hc _ =>
     intro r _ hr p d
-    cases hr with | strLit _ => rfl | _ => simp [hc] at *
+    cases hr with | strLit _ => rfl | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
   | app hc _ _ ih1 ih2 =>
     intro r hnone hr p d
     cases hr with
     | app hc' hf ha =>
       rw [hc] at hc'; cases hc'
       simp [RawTerm.close, ih1 hnone hf p d, ih2 hnone ha p d]
-    | _ => simp [hc] at *
+    | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
   | lam hc _ _ ih1 ih2 =>
     intro r hnone hr p d
     cases hr with
@@ -2219,7 +2183,7 @@ private theorem raw_noFree_of_denotes_none {ζ : Sigs} {E : Env ζ} {K : HeadRul
       rw [hc] at hc'; cases hc'
       simp [RawTerm.close, ih1 hnone ht p d,
         ih2 (fun fv => by simp only [liftFree, hnone, Option.map_none]) hb p (d + 1)]
-    | _ => simp [hc] at *
+    | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
   | pi hc _ _ ih1 ih2 =>
     intro r hnone hr p d
     cases hr with
@@ -2227,7 +2191,7 @@ private theorem raw_noFree_of_denotes_none {ζ : Sigs} {E : Env ζ} {K : HeadRul
       rw [hc] at hc'; cases hc'
       simp [RawTerm.close, ih1 hnone ht p d,
         ih2 (fun fv => by simp only [liftFree, hnone, Option.map_none]) hb p (d + 1)]
-    | _ => simp [hc] at *
+    | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
   | letE hc _ _ _ ih1 ih2 ih3 =>
     intro r hnone hr p d
     cases hr with
@@ -2235,14 +2199,14 @@ private theorem raw_noFree_of_denotes_none {ζ : Sigs} {E : Env ζ} {K : HeadRul
       rw [hc] at hc'; cases hc'
       simp [RawTerm.close, ih1 hnone ht p d, ih2 hnone hv p d,
         ih3 (fun fv => by simp only [liftFree, hnone, Option.map_none]) hb p (d + 1)]
-    | _ => simp [hc] at *
+    | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
   | proj hc _ _ _ _ _ _ _ _ _ _ ih =>
     intro r hnone hr p d
     cases hr with
     | proj hc' hs =>
       rw [hc] at hc'; cases hc'
       simp [RawTerm.close, ih hnone hs p d]
-    | _ => simp [hc] at *
+    | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
 
 private theorem rawDenotes_inv_bound {nodes e idx} (h : RawTermDenotes nodes e (.bound idx)) :
     ∃ j : U32, nodes e.val = some (.Bound j) ∧ j.val = idx := by
@@ -3021,8 +2985,8 @@ theorem v_arrow {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
   obtain ⟨hnd, hlt, havD, hctD, hstrD, hdenD, hptD, hcpD⟩ := hd.mono hext
   obtain ⟨-, -, havB, hctB, hstrB, hdenB, hptB, hcpB⟩ := hb.mono hext
   have hmbB : rb.maxBound ≤ 0 :=
-    maxBound_le_of_avoids (W := natFreeWorld w.en.t w.en.env w.en.known) (fun _ => rfl)
-      (hrb.mono hext.cells) 0 (fun j _ => havB j)
+    Layered.Check.maxBound_le_of_avoids (W := natFreeWorld w.en.t w.en.env w.en.known) (fun _ => rfl)
+      (hrb.mono hext.cells) (fun j _ => havB j)
   obtain ⟨hdenBw, hptBw⟩ := exprDenotes_rename_vclosedProj hdenB rfl hptB hcpB
     (hrb.mono hext.cells) hmbB (Nat.zero_le _) (Nat.zero_le _)
     (fun _ hi => absurd hi (Nat.not_lt_zero _))
@@ -3069,8 +3033,8 @@ theorem v_konst {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
   obtain ⟨hnd, hlt, havD, hctD, hstrD, hdenD, hptD, hcpD⟩ := hd.mono hext
   obtain ⟨-, -, havB, hctB, hstrB, hdenB, hptB, hcpB⟩ := hb.mono hext
   have hmbB : rb.maxBound ≤ 0 :=
-    maxBound_le_of_avoids (W := natFreeWorld w.en.t w.en.env w.en.known) (fun _ => rfl)
-      (hrb.mono hext.cells) 0 (fun j _ => havB j)
+    Layered.Check.maxBound_le_of_avoids (W := natFreeWorld w.en.t w.en.env w.en.known) (fun _ => rfl)
+      (hrb.mono hext.cells) (fun j _ => havB j)
   obtain ⟨hdenBw, hptBw⟩ := exprDenotes_rename_vclosedProj hdenB rfl hptB hcpB
     (hrb.mono hext.cells) hmbB (Nat.zero_le _) (Nat.zero_le _)
     (fun _ hi => absurd hi (Nat.not_lt_zero _))
@@ -3116,7 +3080,7 @@ private theorem v_binder_body {L : LogicalWorld} {v w : native.Verifier} {S_drop
   obtain ⟨-, -, havB, hctB, hstrB, hdenB, hptB, hcpB⟩ := hb.mono hext
   have hrbW := hrb.mono hext.cells
   have hmbB : rb.maxBound ≤ 0 :=
-    maxBound_le_of_avoids (W := natFreeWorld w.en.t w.en.env w.en.known) (fun _ => rfl) hrbW 0 (fun j _ => havB j)
+    Layered.Check.maxBound_le_of_avoids (W := natFreeWorld w.en.t w.en.env w.en.known) (fun _ => rfl) hrbW (fun j _ => havB j)
   have hmbCl : (rb.close p 0).maxBound ≤ 1 := by
     have := Layered.Check.maxBound_close_le p rb 0
     omega
@@ -3208,12 +3172,12 @@ theorem v_pi {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     cases hct with
     | piDom hc' h => rw [hcell] at hc'; cases hc'; exact hctD c h
     | piBody hc' h => rw [hcell] at hc'; cases hc'; exact hct1 c h
-    | _ => simp [hcell] at *
+    | _ => simp only [hcell, Option.some.injEq, reduceCtorEq] at *
   · intro hs
     cases hs with
     | piDom hc' h => rw [hcell] at hc'; cases hc'; exact hstrD h
     | piBody hc' h => rw [hcell] at hc'; cases hc'; exact hstr1 h
-    | _ => simp [hcell] at *
+    | _ => simp only [hcell, Option.some.injEq, reduceCtorEq] at *
 
 theorem v_lam {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
@@ -3253,12 +3217,12 @@ theorem v_lam {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     cases hct with
     | lamDom hc' h => rw [hcell] at hc'; cases hc'; exact hctD c h
     | lamBody hc' h => rw [hcell] at hc'; cases hc'; exact hct1 c h
-    | _ => simp [hcell] at *
+    | _ => simp only [hcell, Option.some.injEq, reduceCtorEq] at *
   · intro hs
     cases hs with
     | lamDom hc' h => rw [hcell] at hc'; cases hc'; exact hstrD h
     | lamBody hc' h => rw [hcell] at hc'; cases hc'; exact hstr1 h
-    | _ => simp [hcell] at *
+    | _ => simp only [hcell, Option.some.injEq, reduceCtorEq] at *
 
 /-! ### Twin-to-source transfers and Twin builder wrappers (`v_*P`) -/
 
@@ -4228,11 +4192,24 @@ private def SchemaConstSafeProp (W : Layered.Nbe.World) (Δ : Layered.Nbe.Ctx) (
       ∃ d, W.decl c = some d ∧ d.Safe ∧ d.params.length = k
   | _ => True
 
--- Induction over the full `Derives` relation (~70 constructors) with `all_goals`.
+private theorem schemaConstArity_app {node c k e f a}
+    (app : node e = some (.App f a)) (used : SchemaConstArity node c k e) :
+    SchemaConstArity node c k f ∨ SchemaConstArity node c k a := by
+  cases used with
+  | fn hc hf => rw [app] at hc; cases hc; exact .inl hf
+  | arg hc ha => rw [app] at hc; cases hc; exact .inr ha
+  | _ => simp only [app, Option.some.injEq, reduceCtorEq] at *
+
+private theorem schemaConstArity_node {node c k e n}
+    (cell : node e = some n) (used : SchemaConstArity node c k e) :
+    match n with
+    | .Const .. | .Lam .. | .Pi .. | .App .. => True
+    | _ => False := by
+  cases used <;> simp_all <;> subst n <;> exact True.intro
+
 private theorem schema_const_safe {W Δ form c k} (derivation : Derives W Δ form) :
     SchemaConstSafeProp W Δ c k form := by
-  induction derivation <;> simp only [SchemaConstSafeProp] at *
-  all_goals try trivial
+  induction derivation <;> try exact True.intro
   case inferConst hnode hargs hdecl hlen hfull _ _ =>
     cases ‹Grade› with
     | full =>
@@ -4244,20 +4221,56 @@ private theorem schema_const_safe {W Δ form c k} (derivation : Derives W Δ for
         exact ⟨_, hdecl, (hfull rfl).1 huns, hlen.trans ((world_args_length hargs).trans hkl)⟩
       | _ => simp [hnode] at *
     | io => trivial
-  case inferAgree =>
-    split <;> simp_all
+  case inferAgree ih => cases ‹Grade› <;> exact ih
+  case checkValueBase ih _ _ _ => exact ih
+  case checkValueLamSame hnode _ _ _ _ _ _ ih => exact fun hu h => ih hu (schemaConstArity_lam_body hnode h)
+  case checkValueLamDiff hnode _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih =>
+    exact fun hu h => ih hu (schemaConstArity_lam_body hnode h)
   case appFullLamClosed h1 h2 _ _ _ _ _ _ _ _ _ _ _ _ _ ihB ihA _ _ =>
     intro huns used
-    cases used with
-    | fn hc' hf => rw [h1] at hc'; cases hc'; exact ihB huns (schemaConstArity_lam_body h2 hf)
-    | arg hc' ha => rw [h1] at hc'; cases hc'; exact ihA huns ha
-    | _ => simp [h1] at *
-  all_goals
-    try split
-    all_goals
-      first
-      | trivial
-      | (intro huns used; cases used <;> simp_all)
+    exact (schemaConstArity_app h1 used).elim
+      (fun hf => ihB huns (schemaConstArity_lam_body h2 hf)) (ihA huns)
+  case appFullUses h1 _ _ _ _ _ _ _ _ _ ihF _ _ ihA _ _ _ _ =>
+    exact fun hu h => (schemaConstArity_app h1 h).elim (ihF hu) (ihA hu)
+  case appFullAvoids h1 _ _ _ _ _ _ _ _ _ ihF _ _ ihA _ _ _ =>
+    exact fun hu h => (schemaConstArity_app h1 h).elim (ihF hu) (ihA hu)
+  case lamFull hnode _ _ _ _ _ _ _ _ _ _ _ ih =>
+    exact fun hu h => ih hu (schemaConstArity_lam_body hnode h)
+  case inferPi hnode _ _ _ _ _ _ _ ihD _ _ ihB _ =>
+    cases ‹Grade› with
+    | io => exact True.intro
+    | full =>
+      intro hu used
+      cases used with
+      | piDom hc h => rw [hnode] at hc; cases hc; exact ihD hu h
+      | piBody hc h => rw [hnode] at hc; cases hc; exact ihB hu h
+      | _ => simp only [hnode, Option.some.injEq, reduceCtorEq] at *
+  case letFull hnode _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+    exact fun _ h => False.elim (schemaConstArity_node hnode h)
+  case inferBound hnode _ _ _ =>
+    cases ‹Grade› with
+    | io => exact True.intro
+    | full => exact fun _ h => False.elim (schemaConstArity_node hnode h)
+  case inferFree hnode _ _ =>
+    cases ‹Grade› with
+    | io => exact True.intro
+    | full => exact fun _ h => False.elim (schemaConstArity_node hnode h)
+  case inferSort hnode _ _ =>
+    cases ‹Grade› with
+    | io => exact True.intro
+    | full => exact fun _ h => False.elim (schemaConstArity_node hnode h)
+  case inferStr hnode _ _ =>
+    cases ‹Grade› with
+    | io => exact True.intro
+    | full => exact fun _ h => False.elim (schemaConstArity_node hnode h)
+  case inferNat hnode _ _ =>
+    cases ‹Grade› with
+    | io => exact True.intro
+    | full => exact fun _ h => False.elim (schemaConstArity_node hnode h)
+  case inferProj hnode _ _ _ _ _ _ =>
+    cases ‹Grade› with
+    | io => exact True.intro
+    | full => exact fun _ h => False.elim (schemaConstArity_node hnode h)
 
 theorem schemaConstArity_mono {nodes nodes' : U32 → Option expr_ast.Node}
     (hn : ∀ i x, nodes i = some x → nodes' i = some x) {c k e}
@@ -4899,9 +4912,50 @@ theorem typed_closedCheckP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe
   rw [Twin.Body.Kernel.native.Verifier.typed.eq_body] at hcall
   exact holds_closedCheckP hst hW htele hty he he legal hcall
 
-/-- Twin `Verifier.congruence f ty` checks `∀ a b : Nat, f a b : ty` (reflexive `ClosedCheck`
-over `tele2 P.N P.N`). -/
-theorem congruence_closedCheckP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+/-- Check equality over a concrete telescope. Supplying both lengths by reflexivity
+makes the casts for the telescope and its projected names reduce independently. -/
+theorem holds_listCheck {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {ctx : Slice (U32 × U32)} {xs : List (U32 × U32)} {n : Nat} {Γ : Metalean.Ctx L.ζ 0 0 n}
+    {ty lhs rhs : U32} {T lhsE rhsE : Expr L.ζ 0 n}
+    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
+    (hn : xs.length = n) (hp : (xs.map Prod.fst).length = n)
+    (htele : VTeles L v S_drop g K₀ xs (hn.symm ▸ Γ))
+    (hty : VRead L v S_drop g K₀ (xs.map Prod.fst) (Eq.mpr (congrArg (Metalean.Ctx L.ζ 0 0) hp) Γ) ty (Eq.mpr (congrArg (Expr L.ζ 0) hp) T))
+    (hlhs : VRead L v S_drop g K₀ (xs.map Prod.fst) (Eq.mpr (congrArg (Metalean.Ctx L.ζ 0 0) hp) Γ) lhs (Eq.mpr (congrArg (Expr L.ζ 0) hp) lhsE))
+    (hrhs : VRead L v S_drop g K₀ (xs.map Prod.fst) (Eq.mpr (congrArg (Metalean.Ctx L.ζ 0 0) hp) Γ) rhs (Eq.mpr (congrArg (Expr L.ζ 0) hp) rhsE))
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.holds v ctx ty lhs rhs).eval
+      (Twin.Body.Kernel.native.Verifier.holds v ctx ty lhs rhs).entry q = .ok ((some (), w), rest)) (hctx : ctx.val = xs) :
+    ∃ G', VState G' Δ w ∧ VExt v w ∧ w.next = v.next ∧ ClosedCheck L.E Γ T lhsE rhsE := by
+  subst n
+  subst xs
+  exact holds_closedCheckP (Γ := Γ) (T := T) (lhsE := lhsE) (rhsE := rhsE) hst hW htele hty hlhs hrhs legal hcall
+
+/-- Check typing over a concrete telescope with the same two length witnesses as
+`holds_listCheck`. -/
+theorem typed_listCheck {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {ctx : Slice (U32 × U32)} {xs : List (U32 × U32)} {n : Nat} {Γ : Metalean.Ctx L.ζ 0 0 n}
+    {ty e : U32} {T eE : Expr L.ζ 0 n}
+    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
+    (hn : xs.length = n) (hp : (xs.map Prod.fst).length = n)
+    (htele : VTeles L v S_drop g K₀ xs (hn.symm ▸ Γ))
+    (hty : VRead L v S_drop g K₀ (xs.map Prod.fst) (Eq.mpr (congrArg (Metalean.Ctx L.ζ 0 0) hp) Γ) ty (Eq.mpr (congrArg (Expr L.ζ 0) hp) T))
+    (he : VRead L v S_drop g K₀ (xs.map Prod.fst) (Eq.mpr (congrArg (Metalean.Ctx L.ζ 0 0) hp) Γ) e (Eq.mpr (congrArg (Expr L.ζ 0) hp) eE))
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.typed v ctx ty e).eval
+      (Twin.Body.Kernel.native.Verifier.typed v ctx ty e).entry q = .ok ((some (), w), rest)) (hctx : ctx.val = xs) :
+    ∃ G', VState G' Δ w ∧ VExt v w ∧ w.next = v.next ∧ ClosedCheck L.E Γ T eE eE := by
+  subst n
+  subst xs
+  exact typed_closedCheckP (Γ := Γ) (T := T) (eE := eE) hst hW htele hty he legal hcall
+
+start_proof congruence_closedCheckP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {f ty : U32} {fE tyE : Expr L.ζ 0 0}
@@ -4941,6 +4995,9 @@ theorem congruence_closedCheckP {v w : native.Verifier} {G : Ghost} {Δ : Layere
     VRead.wk (hrX.mono hx3) hpy hplt2
   obtain ⟨hst4, hx4, hn4, hrE⟩ :=
     v_app2P hst3 (cfootprint_of_vext hfootF hx13) hkeptF hheadF hrX3 hrY legal3 happ
+  revert hst4 hx4 hn4 hrE hx13 hW3 hplt1 hplt2 hpy hrN hty legal4 hn3
+
+finish_proof congruence_closedCheckP_parts := by
   have hW4 := hst3.vworld_mono hW3 hx4
   have hx24 := hx3.trans hx4
   have hpx4 : px.val < v4.next.val := Nat.lt_of_lt_of_le hplt1 hx24.nextLe
@@ -4955,5 +5012,26 @@ theorem congruence_closedCheckP {v w : native.Verifier} {G : Ghost} {Δ : Layere
       (eE := ap₂ (Model.Native.w fE) (Model.Native.v (k := 2) 0) (Model.Native.v (k := 2) 1))
       hst4 hW4 (by exact htele) (by exact hty4) (by exact hrE) legal4 hcall
   exact ⟨G', hst', (hx13.trans hx4).trans hx', by rw [hn', hn4, hn3, hn2, hn1], hcc⟩
+
+/-- Twin `Verifier.congruence f ty` checks `∀ a b : Nat, f a b : ty` (reflexive `ClosedCheck`
+over `tele2 P.N P.N`). -/
+theorem congruence_closedCheckP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {f ty : U32} {fE tyE : Expr L.ζ 0 0}
+    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
+    (hfootF : CFootprint (maskedNatFree v S_drop) g K₀ f) (hkeptF : S_drop f = false)
+    (hheadF : DenotesHead L f 0 fE)
+    (hty : VRead L v S_drop g K₀ List.nil .nil ty tyE)
+    (hnext : v.next.val + 2 < 2 ^ 32)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.congruence v f ty).eval
+      (Twin.Body.Kernel.native.Verifier.congruence v f ty).entry q = .ok ((some (), w), rest)) :
+    ∃ G', VState G' Δ w ∧ VExt v w ∧ w.next.val = v.next.val + 2 ∧
+      ClosedCheck L.E (tele2 P.N P.N) (Model.Native.w tyE)
+        (ap₂ (Model.Native.w fE) (Model.Native.v 0) (Model.Native.v 1))
+        (ap₂ (Model.Native.w fE) (Model.Native.v 0) (Model.Native.v 1)) :=
+  congruence_closedCheckP_parts hst hW hfootF hkeptF hheadF hty hnext legal hcall
 
 end Layered.Stateful.Native

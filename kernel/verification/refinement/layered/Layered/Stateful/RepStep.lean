@@ -1,3 +1,4 @@
+import Model.ProofParts
 import Layered.Stateful.Query
 import Layered.Check.WorkerCalls
 import Layered.Check.CheckBlockBasics
@@ -35,6 +36,8 @@ open Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refin
 open Layered.Terms Layered.Check Layered.Session Layered.Sim
 
 namespace Layered.Stateful
+
+open scoped Model.ProofParts
 
 /-! ### 1. `RepFieldsEq` and `RepStep` -/
 
@@ -354,7 +357,7 @@ theorem RepJobs.of_repFields {s s' : parse.Input} {k : Model.K} {g : RepGhost}
         cases hdec : e.decl with
         | «axiom» sig u =>
           rw [hdec] at hbm
-          cases u <;> simp only [JobBodyMatches] at hbm ⊢ <;> exact hbm
+          cases u <;> simp only [JobBodyMatches] at hbm ⊢ ; exact hbm
         | definition sig v h sf =>
           rw [hdec] at hbm
           cases sf <;> simp only [JobBodyMatches] at hbm ⊢
@@ -664,7 +667,17 @@ theorem check_dependencies_stringPackageOK {a b : parse.Input} {root : U32}
       have hma : MarkedB a.dependencies u := ((markEq u).1 hmu).resolve_left hunot
       exact natVisCongr he hv (hnat u n (by simpa [DepMarked, plain] using hma) (ht ▸ hcu)) nm hnm
 
-private theorem check_uninterpreted_expr_loop0_repStep (params : Slice U32)
+local macro "close_uninterpreted_branch " inspect:ident hnt:ident : tactic =>
+  `(tactic| (
+    all_goals
+      cases Result.ok_injective $inspect:ident
+      first
+      | exact True.intro
+      | exact RepStep.refl _
+      | exact string_literal_support_repStep $hnt:ident ‹_›
+      | (clear_steps; simp_all only [ueOut]; exact RepStep.refl _)))
+
+start_proof check_uninterpreted_expr_loop0_repStep (params : Slice U32)
     (scope : Slice (U32 × Usize)) (root : U32) (rejects_unsafe : Bool) (m : scope_backend.Meta) :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input)
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
@@ -674,19 +687,139 @@ private theorem check_uninterpreted_expr_loop0_repStep (params : Slice U32)
       RepStep self (litOut res) := by
   partial_induct parse.Input.check_uninterpreted_expr_loop0
   intro loop ih todo self seen res hnt h
-  unwind h using [check_uninterpreted_expr_loop0_loop0_eq']
-  all_goals first
-    | (cases Result.ok_injective h
-       first
-       | exact string_literal_support_repStep hnt ‹_›
-       | (clear_steps; simp_all only [litOut, ueOut]; exact RepStep.refl _))
-    | exact ih _ _ _ _ hnt h
-    | (have hs := string_literal_support_repStep hnt ‹_›
-       exact hs.trans (ih _ _ _ _ (by rw [hs.fields.env]; exact hnt) h))
-    | (have hEq := ‹ueOut _ = self›
-       simp only [ueOut] at hEq
-       have h1 := ih _ _ _ _ (by rw [hEq]; exact hnt) h
-       rwa [hEq] at h1)
+  peel h as ⟨step, _ignored⟩
+  obtain ⟨entry, remaining⟩ := step
+  cases entry
+  case none =>
+    cases Result.ok_injective h
+    exact RepStep.refl _
+  rename_i e
+  peel h as ⟨insertion, _ignored⟩
+  obtain ⟨fresh, next⟩ := insertion
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  split at h
+  case isFalse => exact ih _ _ _ _ hnt h
+  peel h as ⟨store, _ignored⟩
+  peel h as ⟨node, _ignored⟩
+  obtain ⟨step, inspect, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  suffices frame : (match step with
+      | .inl _ => True
+      | .inr (.inl payload) => RepStep self payload.1
+      | .inr (.inr payload) => RepStep self payload.2) by
+    cases step with
+    | inl payload =>
+      rcases payload with ⟨seen, todo, a, b⟩
+      peel h as ⟨todo₁, _ignored⟩
+      peel h as ⟨todo₂, _ignored⟩
+      simp only [bind_ok, Aeneas.Std.uncurry_apply_pair] at h
+      exact ih todo₂ self seen res hnt h
+    | inr selected =>
+      cases selected with
+      | inl payload =>
+        rcases payload with ⟨state, seen, todo⟩
+        have hn : NameTablesOK state.env := by rw [frame.fields.env]; exact hnt
+        simp only [bind_ok, Aeneas.Std.uncurry_apply_pair] at h
+        exact frame.trans (ih todo state seen res hn h)
+      | inr payload =>
+        simp only [bind_ok] at h
+        cases Result.ok_injective h
+        exact frame
+  clear * - inspect node hnt
+  cases node
+
+resume_proof check_uninterpreted_expr_loop0_repStep := by
+  cases Result.ok_injective inspect
+  exact RepStep.refl _
+
+resume_proof check_uninterpreted_expr_loop0_repStep := by
+  cases Result.ok_injective inspect
+  exact RepStep.refl _
+
+resume_proof check_uninterpreted_expr_loop0_repStep := by
+  unwind inspect
+  close_uninterpreted_branch inspect hnt
+
+resume_proof check_uninterpreted_expr_loop0_repStep := by
+  dsimp only at inspect
+  obtain ⟨names, _, inspect⟩ := bind_eq_ok inspect
+  obtain ⟨entry, lookup, inspect⟩ := bind_eq_ok inspect
+  clear lookup
+  cases entry
+  case none =>
+    rw [ite_eq_left (show core.option.Option.is_none (none : Option (alloc.sync.Arc Str)) = true from rfl)] at inspect
+    peel inspect as ⟨error, _ignored⟩
+    cases Result.ok_injective inspect
+    exact RepStep.refl _
+  case' some text =>
+    rw [ite_eq_right (show core.option.Option.is_none (some text) ≠ true from Bool.false_ne_true)] at inspect
+    clear * - inspect hnt
+
+resume_proof check_uninterpreted_expr_loop0_repStep := by
+  obtain ⟨iterator, _, inspect⟩ := bind_eq_ok inspect
+  obtain ⟨⟨found, tail⟩, search, inspect⟩ := bind_eq_ok inspect
+  clear search
+  cases found
+  case some =>
+    unwind inspect using [check_uninterpreted_expr_loop0_loop0_eq']
+    close_uninterpreted_branch inspect hnt
+  clear * - inspect hnt
+
+resume_proof check_uninterpreted_expr_loop0_repStep := by
+  obtain ⟨selected, select, inspect⟩ := bind_eq_ok inspect
+  suffices unchanged : (match selected with
+      | .inl _ => True
+      | .inr payload => payload.2 = self.t) by
+    cases selected with
+    | inl payload =>
+      rcases payload with ⟨seen, todo, arity⟩
+      dsimp only at inspect
+      unwind inspect using [check_uninterpreted_expr_loop0_loop0_eq']
+      close_uninterpreted_branch inspect hnt
+    | inr payload =>
+      rcases payload with ⟨error, terms⟩
+      change terms = self.t at unchanged
+      subst terms
+      simp only [bind_ok] at inspect
+      cases Result.ok_injective inspect
+      exact RepStep.refl _
+  clear * - select
+
+resume_proof check_uninterpreted_expr_loop0_repStep := by
+  unwind select
+  all_goals
+    cases Result.ok_injective select
+    first | exact True.intro | rfl
+
+resume_proof check_uninterpreted_expr_loop0_repStep := by
+  cases Result.ok_injective inspect
+  exact True.intro
+
+resume_proof check_uninterpreted_expr_loop0_repStep := by
+  cases Result.ok_injective inspect
+  exact True.intro
+
+resume_proof check_uninterpreted_expr_loop0_repStep := by
+  cases Result.ok_injective inspect
+  exact True.intro
+
+resume_proof check_uninterpreted_expr_loop0_repStep := by
+  iterate 3 peel inspect as ⟨todo, _ignored⟩
+  cases Result.ok_injective inspect
+  exact RepStep.refl _
+
+resume_proof check_uninterpreted_expr_loop0_repStep := by
+  unwind inspect
+  close_uninterpreted_branch inspect hnt
+
+resume_proof check_uninterpreted_expr_loop0_repStep := by
+  peel inspect as ⟨entry, _ignored⟩
+  cases entry <;> (cases Result.ok_injective inspect; exact RepStep.refl _)
+
+finish_proof check_uninterpreted_expr_loop0_repStep := by
+  peel inspect as ⟨step, literal⟩
+  obtain ⟨result, state⟩ := step
+  have kept := string_literal_support_repStep hnt literal
+  cases result <;> (cases Result.ok_injective inspect; exact kept)
 
 /-- `check_uninterpreted_expr` is a `RepStep` on every verdict (`Ok` and `Err`). -/
 theorem check_uninterpreted_expr_repStep {s s' : parse.Input}
@@ -763,26 +896,152 @@ private theorem dependency_transaction_present {s : parse.Input}
     (flag : core.option.Option.is_some s.transaction = true) (h : s.transaction = none) : False := by
   simp [h, core.option.Option.is_some] at flag
 
-private theorem dep_loop_fields : ∀ (todo : alloc.vec.Vec U32) (s : parse.Input) out,
+private theorem dependency_mark_tail {α : Type} {e : U32}
+    {old transactional : Bool} {undo : alloc.vec.Vec Usize} {todo : alloc.vec.Vec U32}
+    {next : alloc.vec.Vec Usize → alloc.vec.Vec U32 → Result α} {out : α}
+    (h : (if old then next undo todo else do
+      let undo' ← if transactional then
+          alloc.vec.Vec.push undo (UScalar.cast .Usize e)
+        else Result.ok undo
+      let todo' ← alloc.vec.Vec.push todo e
+      next undo' todo') = .ok out) :
+    ∃ undo' todo', (transactional = false → undo' = undo) ∧ next undo' todo' = .ok out := by
+  cases old with
+  | true =>
+    simp only [↓reduceIte] at h
+    exact ⟨undo, todo, fun _ => rfl, h⟩
+  | false =>
+    cases transactional with
+    | true =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨undo', _, h⟩ := bind_eq_ok h
+      obtain ⟨todo', _, h⟩ := bind_eq_ok h
+      exact ⟨undo', todo', fun impossible => (Bool.false_ne_true impossible.symm).elim, h⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at h
+      obtain ⟨todo', _, h⟩ := bind_eq_ok h
+      exact ⟨undo, todo', fun _ => rfl, h⟩
+
+local macro "close_dep_shape " run:ident start:ident : tactic =>
+  `(tactic| (
+    all_goals
+      cases Result.ok_injective $run:ident
+      first
+      | exact True.intro
+      | exact DependencyFields.of_fields (.refl _)
+      | exact DependencyFields.of_fields ‹RepFieldsEq _ _›
+      | (refine DependencyFields.update $start:ident _ _ _ (fun ht => ?_) (fun ht => ?_)
+         · repeat' first | exact ht | apply memo_replace_tail (by assumption)
+         · first | rfl | exact (dependency_transaction_present (s := $start:ident) (by assumption) ht).elim)))
+
+start_proof dep_loop_fields : ∀ (todo : alloc.vec.Vec U32) (s : parse.Input) out,
     parse.Input.check_dependencies_loop_loop todo s = .ok out → DependencyFields s out.2.1 := by
   partial_induct parse.Input.check_dependencies_loop_loop
   intro loop ih todo s out h
-  unwind h using [string_literal_support_fields]
-  all_goals first
-    | (cases Result.ok_injective h
-       first
-       | exact .of_fields ‹RepFieldsEq _ _›
-       | exact .of_fields (.refl _)
-       | (refine DependencyFields.update s _ _ _ (fun ht => ?_) (fun ht => ?_)
-          · repeat' first | exact ht | apply memo_replace_tail (by assumption)
-          · first | rfl | exact (dependency_transaction_present (s := s) (by assumption) ht).elim))
-    | exact ih _ _ _ h
-    | exact (DependencyFields.of_fields ‹RepFieldsEq _ _›).trans (ih _ _ _ h)
-    | (have rest := ih _ _ _ h
-       refine DependencyFields.trans ?_ rest
-       refine DependencyFields.update s _ _ _ (fun ht => ?_) (fun ht => ?_)
-       · repeat' first | exact ht | apply memo_replace_tail (by assumption)
-       · first | rfl | exact (dependency_transaction_present (s := s) (by assumption) ht).elim)
+  peel h as ⟨step, _ignored⟩
+  obtain ⟨entry, remaining⟩ := step
+  cases entry
+  case none =>
+    cases Result.ok_injective h
+    exact .of_fields (.refl _)
+  peel h as ⟨store, _ignored⟩
+  peel h as ⟨node, _ignored⟩
+  obtain ⟨step, inspect, h⟩ := bind_eq_ok h
+  suffices frame : (match step with
+      | .inl _ => True
+      | .inr (.inl payload) => DependencyFields s payload.1
+      | .inr (.inr payload) => DependencyFields s payload.2.1) by
+    cases step with
+    | inl payload =>
+      rcases payload with ⟨pending, a, b⟩
+      obtain ⟨next, mark, h⟩ := bind_eq_ok h
+      have marks : match next with
+          | .inl payload => DependencyFields s payload.1
+          | .inr payload => DependencyFields s payload.2.1 := by
+        unwind mark
+        close_dep_shape mark s
+      cases next with
+      | inl payload =>
+        rcases payload with ⟨state, remaining⟩
+        exact marks.trans (ih remaining state out h)
+      | inr payload =>
+        cases Result.ok_injective h
+        exact marks
+    | inr selected =>
+      cases selected with
+      | inl payload =>
+        rcases payload with ⟨state, remaining⟩
+        simp only [bind_ok] at h
+        exact frame.trans (ih remaining state out h)
+      | inr payload =>
+        simp only [bind_ok] at h
+        cases Result.ok_injective h
+        exact frame
+  clear * - inspect node s
+  cases node
+
+resume_proof dep_loop_fields := by
+  close_dep_shape inspect s
+
+resume_proof dep_loop_fields := by
+  close_dep_shape inspect s
+
+resume_proof dep_loop_fields := by
+  close_dep_shape inspect s
+
+resume_proof dep_loop_fields := by
+  unwind inspect
+  close_dep_shape inspect s
+
+resume_proof dep_loop_fields := by
+  close_dep_shape inspect s
+
+resume_proof dep_loop_fields := by
+  close_dep_shape inspect s
+
+resume_proof dep_loop_fields := by
+  close_dep_shape inspect s
+
+resume_proof dep_loop_fields := by
+  dsimp only at inspect
+  peel inspect as ⟨step₁, mark₁⟩
+  obtain ⟨old₁, memo₁⟩ := step₁
+  obtain ⟨⟨memo, undo, todo⟩, save₁, inspect⟩ := bind_eq_ok inspect
+  obtain ⟨undo₁, todo₁, undoEq₁, done₁⟩ :=
+    dependency_mark_tail (next := fun u t => Result.ok (memo₁, u, t)) save₁
+  obtain ⟨rfl, rfl, rfl⟩ := Result.ok_injective done₁
+  peel inspect as ⟨step₂, mark₂⟩
+  obtain ⟨old₂, memo₂⟩ := step₂
+  obtain ⟨⟨memo, undo, todo⟩, save₂, inspect⟩ := bind_eq_ok inspect
+  obtain ⟨undo₂, todo₂, undoEq₂, done₂⟩ :=
+    dependency_mark_tail (next := fun u t => Result.ok (memo₂, u, t)) save₂
+  obtain ⟨rfl, rfl, rfl⟩ := Result.ok_injective done₂
+  peel inspect as ⟨step₃, mark₃⟩
+  obtain ⟨old₃, memo₃⟩ := step₃
+  unwind inspect
+  all_goals
+    cases Result.ok_injective inspect
+    apply DependencyFields.update
+    · exact memo_replace_tail mark₃ ∘ memo_replace_tail mark₂ ∘ memo_replace_tail mark₁
+    · intro noTransaction
+      have inactive : core.option.Option.is_some s.transaction = false := by
+        rw [noTransaction]
+        rfl
+      first
+      | exact (undoEq₂ inactive).trans (undoEq₁ inactive)
+      | exact (dependency_transaction_present (s := s) (by assumption) noTransaction).elim
+
+resume_proof dep_loop_fields := by
+  unwind inspect
+  close_dep_shape inspect s
+
+resume_proof dep_loop_fields := by
+  unwind inspect
+  close_dep_shape inspect s
+
+finish_proof dep_loop_fields := by
+  unwind inspect using [string_literal_support_fields]
+  close_dep_shape inspect s
 
 private theorem mark_dependency_dep_fields {s s' : parse.Input} {e : U32} {old : Bool}
     (h : parse.Input.mark_dependency s e = .ok (old, s')) : DependencyFields s s' := by
@@ -808,13 +1067,12 @@ private theorem check_dependencies_fields {s s' : parse.Input} {e : U32}
   obtain ⟨old, marked⟩ := product
   have hf := (DependencyFields.update s deps s.dependency_undo s.dep_todo
     (memo_cover_tail hcover) (fun _ => rfl)).trans (mark_dependency_dep_fields hmark)
-  try dsimp only at hcall
   cases old with
   | true =>
     cases Result.ok_injective hcall
     exact hf
   | false =>
-    try simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at hcall
+    simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at hcall
     peel hcall as ⟨product, _ignored⟩
     obtain ⟨todo, rest⟩ := product
     peel hcall as ⟨cleared, _ignored⟩

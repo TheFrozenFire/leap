@@ -60,7 +60,7 @@ theorem definitely_positive_lvlEval {source : verified_arena.Arena level_ast.Uni
     simp only [U32.cast_Usize_val_eq, hi] at hn
     rw [hn] at h
     dsimp only at h
-    split at h <;> try (simp at h)
+    split at h <;> (simp at h)
     split at h <;> try (simp at h)
     obtain ⟨left, hl, h⟩ := bind_eq_ok h
     cases left
@@ -82,7 +82,7 @@ theorem definitely_positive_lvlEval {source : verified_arena.Arena level_ast.Uni
     simp only [U32.cast_Usize_val_eq, hi] at hn
     rw [hn] at h
     dsimp only at h
-    split at h <;> try (simp at h)
+    split at h <;> (simp at h)
     split at h <;> try (simp at h)
     intro φ
     have hp := ihb h φ

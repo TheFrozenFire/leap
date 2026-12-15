@@ -204,47 +204,10 @@ private theorem Uninterp.twinStr_src {cc} {p : UArgs} {a : Option U32 × alloc.v
   exact ⟨done, allReplies_suffix (pre ▸ legal)⟩
 
 set_option hygiene false in
-/-- Replay the unsafe-dependency gate shared by projections and constants: on a rejecting scan of an unsafe
-dependency, read its name and format the rejection; otherwise pass the scan state through. -/
-local macro "unsafe_gate" : tactic => `(tactic| (
-  by_cases rejects : p.2.2.2.2.2.1 = true
-  · rw [ite_eq_left rejects]
-    replace gate := (evalWith_dite_pos rejects).symm.trans gate
-    by_cases flagged : d.unsafe_ = true
-    · rw [ite_eq_left flagged]
-      replace gate := (evalWith_dite_pos flagged).symm.trans gate
-      obtain ⟨pool, poolEq, gate⟩ := bind_lift_ok gate
-      have samePool : pool = p.2.2.2.1.env.names := (Result.ok_injective poolEq).symm
-      subst samePool
-      rw [poolEq, bind_ok]
-      obtain ⟨i, castEq, gate⟩ := bind_lift_ok gate
-      rw [castEq, bind_ok]
-      obtain ⟨text, _, read, gate⟩ := bind_body_ok gate
-      have source : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-          alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord p.2.2.2.1.env.names i = .ok text :=
-        arena_index_transfer .ArcStr wf.names.base legal read
-      rw [source, bind_ok]
-      obtain ⟨_, pre⟩ := body_prefix _ _ read
-      obtain ⟨fmt, rfl⟩ := MBody.evalWith_lift_ok gate
-      rw [fmt, bind_ok, bind_ok_of eq]
-      exact ⟨done, allReplies_suffix (pre ▸ legal)⟩
-    · rw [ite_eq_right flagged]
-      obtain ⟨fmt, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg flagged).symm.trans gate)
-      rw [fmt, bind_ok, bind_ok_of eq]
-      exact ⟨done, legal⟩
-  · rw [ite_eq_right rejects]
-    obtain ⟨fmt, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg rejects).symm.trans gate)
-    rw [fmt, bind_ok, bind_ok_of eq]
-    exact ⟨done, legal⟩))
-
-private theorem Uninterp.twinProjDep_src {cc} {p : UArgs} {a : Option U32 × alloc.vec.Vec U32} {a₁ : Bool × std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
-    {nm arg : U32} {r} {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : DepsReads p.2.2.2.1) (legal : ScanLegal o q)
-    (run : (Uninterp.twinProjDep p a a₁ nm arg).evalWith cc
-      (Uninterp.twinProjDep p a a₁ nm arg).entry q = .ok (r, rest)) :
-    Uninterp.sourceProjDep p.2.2.2.1 p.2.2.2.2.2.1 a.2 a₁.2 nm arg = .ok r ∧ ScanLegal o rest := by
-  unfold Uninterp.twinProjDep at run
-  unfold Uninterp.sourceProjDep
+/-- Replay the dependency lookup shared by projections and constants, then its unsafe gate: on a rejecting
+scan of an unsafe dependency, read its name and format the rejection; otherwise pass the scan state
+through. -/
+local macro "dependency_gate" : tactic => `(tactic| (
   obtain ⟨res, _, dep, run⟩ := bind_body_ok run
   rw [parse.views.Input.get_dependency_src wf.declMap wf.closures wf.names legal dep, bind_ok]
   obtain ⟨_, pre⟩ := body_prefix _ _ dep
@@ -261,15 +224,40 @@ private theorem Uninterp.twinProjDep_src {cc} {p : UArgs} {a : Option U32 × all
     dsimp only at work ⊢
     obtain ⟨_, _, gate, work⟩ := MBody.evalWith_bind_ok work
     obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok work
-    unsafe_gate
+    by_cases rejects : p.2.2.2.2.2.1 = true
+    · rw [ite_eq_left rejects]
+      replace gate := (evalWith_dite_pos rejects).symm.trans gate
+      by_cases flagged : d.unsafe_ = true
+      · rw [ite_eq_left flagged]
+        replace gate := (evalWith_dite_pos flagged).symm.trans gate
+        obtain ⟨pool, poolEq, gate⟩ := bind_lift_ok gate
+        have samePool : pool = p.2.2.2.1.env.names := (Result.ok_injective poolEq).symm
+        subst samePool
+        rw [poolEq, bind_ok]
+        obtain ⟨i, castEq, gate⟩ := bind_lift_ok gate
+        rw [castEq, bind_ok]
+        obtain ⟨text, _, read, gate⟩ := bind_body_ok gate
+        have source : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+            alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord p.2.2.2.1.env.names i = .ok text :=
+          arena_index_transfer .ArcStr wf.names.base legal read
+        rw [source, bind_ok]
+        obtain ⟨_, pre⟩ := body_prefix _ _ read
+        obtain ⟨fmt, rfl⟩ := MBody.evalWith_lift_ok gate
+        rw [fmt, bind_ok, bind_ok_of eq]
+        exact ⟨done, allReplies_suffix (pre ▸ legal)⟩
+      · rw [ite_eq_right flagged]
+        obtain ⟨fmt, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg flagged).symm.trans gate)
+        rw [fmt, bind_ok, bind_ok_of eq]
+        exact ⟨done, legal⟩
+    · rw [ite_eq_right rejects]
+      obtain ⟨fmt, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg rejects).symm.trans gate)
+      rw [fmt, bind_ok, bind_ok_of eq]
+      exact ⟨done, legal⟩))
 
-private theorem Uninterp.twinProj_src {cc} {p : UArgs} {a : Option U32 × alloc.vec.Vec U32} {a₁ : Bool × std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
-    {nm arg : U32} {r} {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : DepsReads p.2.2.2.1) (legal : ScanLegal o q)
-    (run : (Uninterp.twinProj p a a₁ nm arg).evalWith cc (Uninterp.twinProj p a a₁ nm arg).entry q = .ok (r, rest)) :
-    Uninterp.sourceProj p.2.2.2.1 p.2.2.2.2.2.1 a.2 a₁.2 nm arg = .ok r ∧ ScanLegal o rest := by
-  rw [Uninterp.twinProj_split] at run
-  rw [Uninterp.sourceProj_split]
+set_option hygiene false in
+/-- Replay the name-pool lookup shared by projections and constants: a missing name passes the scan state
+through, a present one continues with `next`. -/
+local macro "name_lookup " next:ident : tactic => `(tactic| (
   obtain ⟨pool, poolEq, run⟩ := bind_lift_ok run
   have samePool : pool = p.2.2.2.1.env.names := (Result.ok_injective poolEq).symm
   subst samePool
@@ -288,7 +276,26 @@ private theorem Uninterp.twinProj_src {cc} {p : UArgs} {a : Option U32 × alloc.
     obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos missing).symm.trans run)
     exact ⟨done, legal⟩
   · rw [ite_eq_right missing]
-    exact Uninterp.twinProjDep_src wf legal ((evalWith_dite_neg missing).symm.trans run)
+    exact $next wf legal ((evalWith_dite_neg missing).symm.trans run)))
+
+private theorem Uninterp.twinProjDep_src {cc} {p : UArgs} {a : Option U32 × alloc.vec.Vec U32} {a₁ : Bool × std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {nm arg : U32} {r} {o : Option InputId} {q rest : Cursor pureSignature}
+    (wf : DepsReads p.2.2.2.1) (legal : ScanLegal o q)
+    (run : (Uninterp.twinProjDep p a a₁ nm arg).evalWith cc
+      (Uninterp.twinProjDep p a a₁ nm arg).entry q = .ok (r, rest)) :
+    Uninterp.sourceProjDep p.2.2.2.1 p.2.2.2.2.2.1 a.2 a₁.2 nm arg = .ok r ∧ ScanLegal o rest := by
+  unfold Uninterp.twinProjDep at run
+  unfold Uninterp.sourceProjDep
+  dependency_gate
+
+private theorem Uninterp.twinProj_src {cc} {p : UArgs} {a : Option U32 × alloc.vec.Vec U32} {a₁ : Bool × std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {nm arg : U32} {r} {o : Option InputId} {q rest : Cursor pureSignature}
+    (wf : DepsReads p.2.2.2.1) (legal : ScanLegal o q)
+    (run : (Uninterp.twinProj p a a₁ nm arg).evalWith cc (Uninterp.twinProj p a a₁ nm arg).entry q = .ok (r, rest)) :
+    Uninterp.sourceProj p.2.2.2.1 p.2.2.2.2.2.1 a.2 a₁.2 nm arg = .ok r ∧ ScanLegal o rest := by
+  rw [Uninterp.twinProj_split] at run
+  rw [Uninterp.sourceProj_split]
+  name_lookup Uninterp.twinProjDep_src
 
 private theorem Uninterp.twinConstLookup_src {cc} {p : UArgs} {a : Option U32 × alloc.vec.Vec U32}
     {a₁ : Bool × std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global} {nm : U32} {r} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -298,23 +305,7 @@ private theorem Uninterp.twinConstLookup_src {cc} {p : UArgs} {a : Option U32 ×
     Uninterp.sourceConstLookup p.2.2.2.1 p.2.2.2.2.2.1 a.2 a₁.2 nm = .ok r ∧ ScanLegal o rest := by
   unfold Uninterp.twinConstLookup at run
   unfold Uninterp.sourceConstLookup
-  obtain ⟨res, _, dep, run⟩ := bind_body_ok run
-  rw [parse.views.Input.get_dependency_src wf.declMap wf.closures wf.names legal dep, bind_ok]
-  obtain ⟨_, pre⟩ := body_prefix _ _ dep
-  replace legal := allReplies_suffix (pre ▸ legal)
-  obtain ⟨_, _, work, run⟩ := MBody.evalWith_bind_ok run
-  obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run
-  cases res with
-  | Err =>
-    dsimp only at work ⊢
-    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok work
-    rw [bind_ok_of eq]
-    exact ⟨done, legal⟩
-  | Ok d =>
-    dsimp only at work ⊢
-    obtain ⟨_, _, gate, work⟩ := MBody.evalWith_bind_ok work
-    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok work
-    unsafe_gate
+  dependency_gate
 
 private theorem Uninterp.twinConstArgs_src {cc} {p : UArgs} {e : U32} {s : scope_backend.Storage} {nm : U32}
     {empty : Bool} {seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
@@ -437,25 +428,7 @@ private theorem Uninterp.twinConst_src {cc} {p : UArgs} {a : Option U32 × alloc
       empty = .ok r ∧ ScanLegal o rest := by
   rw [Uninterp.twinConst_split] at run
   rw [Uninterp.sourceConst_split]
-  obtain ⟨pool, poolEq, run⟩ := bind_lift_ok run
-  have samePool : pool = p.2.2.2.1.env.names := (Result.ok_injective poolEq).symm
-  subst samePool
-  rw [poolEq, bind_ok]
-  obtain ⟨i, castEq, run⟩ := bind_lift_ok run
-  rw [castEq, bind_ok]
-  obtain ⟨found, _, inspect, run⟩ := bind_body_ok run
-  have source : verified_arena.Arena.try_get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
-      p.2.2.2.1.env.names i = .ok found :=
-    arena_try_get_transfer .ArcStr wf.names.base legal inspect
-  rw [source, bind_ok]
-  obtain ⟨_, pre⟩ := body_prefix _ _ inspect
-  replace legal := allReplies_suffix (pre ▸ legal)
-  by_cases missing : core.option.Option.is_none found = true
-  · rw [ite_eq_left missing]
-    obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos missing).symm.trans run)
-    exact ⟨done, legal⟩
-  · rw [ite_eq_right missing]
-    exact Uninterp.twinConstFound_src wf legal ((evalWith_dite_neg missing).symm.trans run)
+  name_lookup Uninterp.twinConstFound_src
 
 private theorem Uninterp.twinNode_src {cc} {p : UArgs} {a : Option U32 × alloc.vec.Vec U32} {e : U32}
     {a₁ : Bool × std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global} {s : scope_backend.Storage} {node : scope_backend.NodeView} {r}
@@ -530,7 +503,7 @@ private theorem Uninterp.sourceNode_reads {params : Slice U32} {scope : ScopeMap
     unfold Uninterp.sourceSort at h
     unwind h
     all_goals cases Result.ok_injective h
-    all_goals exact wf
+    exact wf
   case Proj =>
     rw [Uninterp.sourceProj_split] at h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -548,11 +521,12 @@ private theorem Uninterp.sourceNode_reads {params : Slice U32} {scope : ScopeMap
     unfold Uninterp.sourceNat at h
     unwind h
     all_goals cases Result.ok_injective h
-    all_goals exact wf
+    exact wf
   all_goals
     unwind h
-    all_goals cases Result.ok_injective h
-    all_goals exact wf
+    first
+      | (cases Result.ok_injective h; exact wf)
+      | cases Result.ok_injective h
 
 private theorem uninterpreted_loop_src {params : Slice U32} {scope : ScopeMap} {todo : ExprTodo}
     {s : parse.Input} {root : U32}
@@ -612,12 +586,11 @@ private theorem uninterpreted_loop_src {params : Slice U32} {scope : ScopeMap} {
       · dsimp only at actionEq ⊢
         rw [bind_ok_of actionEq, bind_ok_of nextEq]
         unwind actionEq
-        all_goals
-          cases Result.ok_injective actionEq
-          dsimp only at nextEq
-          cases Result.ok_injective nextEq
-          dsimp only at run ⊢
-          exact ih () _ _ _ _ (MBody.evalWith_call_ok run) wf legal
+        cases Result.ok_injective actionEq
+        dsimp only at nextEq
+        cases Result.ok_injective nextEq
+        dsimp only at run ⊢
+        exact ih () _ _ _ _ (MBody.evalWith_call_ok run) wf legal
       · dsimp only at actionEq ⊢
         cases Result.ok_injective actionEq
         rw [bind_ok, bind_ok_of nextEq]

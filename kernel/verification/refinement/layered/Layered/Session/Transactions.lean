@@ -249,10 +249,10 @@ theorem arena_truncate_backing {α : Type} {a a' : verified_arena.Arena α} {n :
     obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     split at h
     · obtain ⟨base1, hb1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-      try dsimp only at h
+      dsimp only at h
       obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact ⟨rfl, by simp only [hback]; exact base_truncate_isNone hb1⟩
-    · try dsimp only at h
+    · dsimp only at h
       obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact ⟨rfl, by simp only [hback]⟩
   · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨rfl, rfl⟩
@@ -675,32 +675,32 @@ theorem InputCore.checkpointAfterFlush {inp inp' : parse.Input} {rows : U32 → 
   obtain ⟨r0, -, h⟩ := bind_eq_ok h
   cases r0 with
   | Err e =>
-    try simp only at h
+    simp only at h
     obtain ⟨e1, -, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact hc
   | Ok o =>
-    try simp only at h
+    simp only at h
     obtain ⟨t, ht, h⟩ := bind_eq_ok h
     have hf := hc.freeze ht
     obtain ⟨⟨r1, e⟩, hbeg, h⟩ := bind_eq_ok h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     cases r1 with
     | Err e1 =>
-      try simp only at h
+      simp only at h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       have he := begin_transaction_err hbeg
       subst he
       exact hf.envAgree (envAgrees_cache _) (.inl rfl) hc.keys.tables.1 hc.keys.tables.2.1 ⟨rfl, rfl⟩ rfl
     | Ok n =>
-      try simp only at h
+      simp only at h
       obtain ⟨im, -, h⟩ := bind_eq_ok h
       obtain ⟨im1, -, h⟩ := bind_eq_ok h
       obtain ⟨im2, -, h⟩ := bind_eq_ok h
       obtain ⟨⟨mark, mv⟩, hmv, h⟩ := bind_eq_ok h
-      try simp only [Aeneas.Std.uncurry_apply_pair] at h
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
       obtain ⟨⟨parent, o'⟩, -, h⟩ := bind_eq_ok h
-      try simp only [Aeneas.Std.uncurry_apply_pair] at h
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
       obtain ⟨tc, -, h⟩ := bind_eq_ok h
       obtain ⟨deps, -, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)

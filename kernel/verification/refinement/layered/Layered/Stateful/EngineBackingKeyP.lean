@@ -16,7 +16,6 @@ open Leap.Host.Occurrence (Body MBody)
 open Layered.Check Layered.Stateful Layered.Session Layered.Stateful.BackingKey
 open Lean Elab Tactic Meta Command
 
-set_option maxRecDepth 20000
 set_option autoImplicit false
 
 noncomputable section
@@ -104,39 +103,37 @@ elab "derive_backing_members " membersName:ident specName:ident inputName:ident 
     Layered.Stateful.KeyDispatch.keyMemberNames value
   unless names.size == count.getNat do throwError "wrong number of members ({names.size})"
   for i in [:names.size] do
-    let idx := Syntax.mkNumLit (toString i)
+    let memberName := names[i]!
+    let idxIdent := mkIdent (memberName.getPrefix ++ `index)
     let step := mkIdent (membersName.getId ++ Name.mkSimple s!"backingMember{i}")
-    let body := mkIdent names[i]!
+    let body := mkIdent memberName
     elabCommand (← `(command|
-      private theorem $step (o : Option InputId) (x : $inputName $idx:num) :
-          Leap.Host.Occurrence.MBodySpec ($specName o) ($specName o $idx:num x) ($membersName $idx:num x) := by
+      private theorem $step (o : Option InputId) (x : $inputName $idxIdent) :
+          Leap.Host.Occurrence.MBodySpec ($specName o) ($specName o $idxIdent x) ($membersName $idxIdent x) := by
         intro cc ih q out rest run
         refine ⟨mbody_evalWith_prefix (fun i x q' o' r' h => (ih i x q' o' r' h).1) _ _ run,
           fun legal k held => ?_⟩
+        rw [key_member_eq% $membersName $idxIdent $body] at run
         key_member_run run $body x
         keep_backing_member run ih legal k))
 
 derive_backing_members Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members MemberSpec EIn 147
 
-elab "close_scoped_backing_members " group:ident : tactic => do
-  let goals ← getGoals
-  unless goals.length == 147 do throwError "expected one goal per evaluator member"
-  for (goal, i) in goals.zipIdx do
-    setGoals [goal]
-    withMainContext do
-      let memberId := mkIdent (group.getId ++ Name.mkSimple s!"backingMember{i}")
-      let frameDecl ← realizeGlobalConstNoOverloadWithInfo memberId
-      let proof ← mkAppM frameDecl #[← getFVarFromUserName `o]
-      unless ← isDefEq (← goal.getType) (← inferType proof) do
-        throwError "wrong backing-key lemma for member {i}"
-      goal.assign proof
-  setGoals []
+elab "close_scoped_backing_members " group:ident : tactic => withMainContext do
+  let oExpr ← getFVarFromUserName `o
+  let groupName ← realizeGlobalConstNoOverloadWithInfo group
+  let some value := (← getConstInfo groupName).value? | throwError "missing group body"
+  let names ← Layered.Stateful.KeyDispatch.keyMemberNames value
+  let proof ← Layered.Stateful.KeyDispatch.evaluatorFamily (← getMainTarget) fun owner => do
+    let some i := names.idxOf? (owner ++ `member) | throwError "unknown member {owner}"
+    let memberId := mkIdent (group.getId ++ Name.mkSimple s!"backingMember{i}")
+    let frameDecl ← realizeGlobalConstNoOverloadWithInfo memberId
+    return mkApp (mkConst frameDecl) oExpr
+  closeMainGoal `close_scoped_backing_members proof
 
 theorem scopeBackingFrame (o : Option InputId) : ScopeBacking o := by
   intro i x q out rest run
   refine Body.mutual_spec (spec := MemberSpec o) eMembers ?_ i x q out rest run
-  intro j
-  fin_cases j
   close_scoped_backing_members Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members
 
 private theorem backingQuoteMember_0 (o : Option InputId) (x : QIn 0) :

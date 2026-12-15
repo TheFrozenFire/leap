@@ -289,7 +289,7 @@ theorem moduleGraph_consumes_pair {LaterOp : Type → Type} {b : BuildIdentity}
   rcases ev with ⟨_, event, _, _, _, _⟩
   change event = .moduleOp op at call
   cases call
-  cases op <;> try cases owned
+  cases op <;> cases owned
   case refl.commitArtifact.refl =>
     obtain ⟨_, _, _, run⟩ := step
     exact movePair.consumes run

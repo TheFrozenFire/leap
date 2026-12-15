@@ -306,7 +306,7 @@ theorem pi_children_lt {t : term.Terms} (ht : TermsPhysOK t) {e a b : U32}
     obtain ⟨x, hx⟩ := rawTermDenotes_cell ha
     obtain ⟨y, hy⟩ := rawTermDenotes_cell hb
     exact ⟨termCell_some_lt ht.store.terms.store.packed hx, termCell_some_lt ht.store.terms.store.packed hy⟩
-  | _ => all_goals (rename_i hn; rw [hc] at hn; cases hn)
+  | _ => rename_i hn; rw [hc] at hn; cases hn
 
 /-- `Checker.pi` returns the whnf of its argument with its domain and body, all in range. -/
 theorem checker_pi_step {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
@@ -494,7 +494,7 @@ private theorem param_levels_loop_frame (names : verified_arena.Arena (alloc.syn
       unfold term.Terms.level
       rw [same, intern]
       simp only [bind_ok]
-      try rfl
+      rfl
     have pBound : p.val < arenaLen names := hps p (by rw [order]; exact List.mem_cons_self ..)
     obtain ⟨ht1, hn1, pre1, hl⟩ := terms_level_phys_frame (u := .Param p) ht hn pBound level
     have hle := (terms_prefix_lens ht ht1 pre1).2

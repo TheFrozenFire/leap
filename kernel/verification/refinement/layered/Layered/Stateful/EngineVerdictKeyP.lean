@@ -847,40 +847,36 @@ elab "derive_key_members " membersName:ident specName:ident inputName:ident coun
     Layered.Stateful.KeyDispatch.keyMemberNames value
   unless names.size == count.getNat do throwError "wrong number of members ({names.size})"
   for i in [:names.size] do
-    let idx := Syntax.mkNumLit (toString i)
+    let memberName := names[i]!
+    let idxIdent := mkIdent (memberName.getPrefix ++ `index)
     let step := mkIdent (membersName.getId ++ Name.mkSimple s!"keyMember{i}")
-    let body := mkIdent names[i]!
+    let body := mkIdent memberName
     elabCommand (← `(command|
-      private theorem $step (x : $inputName $idx:num) :
-          Leap.Host.Occurrence.MBodySpec $specName ($specName $idx:num x) ($membersName $idx:num x) := by
+      private theorem $step (x : $inputName $idxIdent) :
+          Leap.Host.Occurrence.MBodySpec $specName ($specName $idxIdent x) ($membersName $idxIdent x) := by
         intro cc ih q out rest run k held
         project_key_input held
+        rw [key_member_eq% $membersName $idxIdent $body] at run
         key_member_run run $body x
         keep_key_member run ih k))
 
 
-set_option maxRecDepth 1200 in
 derive_key_members Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members MemberSpec EIn 147
 
-elab "close_scoped_key_members " group:ident : tactic => do
-  let goals ← getGoals
-  unless goals.length == 147 do throwError "expected one goal per evaluator member"
-  for (goal, i) in goals.zipIdx do
-    setGoals [goal]
-    withMainContext do
-      let memberId := mkIdent (group.getId ++ Name.mkSimple s!"keyMember{i}")
-      let frameDecl ← realizeGlobalConstNoOverloadWithInfo memberId
-      let proof ← mkConstWithFreshMVarLevels frameDecl
-      unless ← isDefEq (← goal.getType) (← inferType proof) do
-        throwError "wrong verdict-key lemma for member {i}"
-      goal.assign proof
-  setGoals []
+elab "close_scoped_key_members " group:ident : tactic => withMainContext do
+  let groupName ← realizeGlobalConstNoOverloadWithInfo group
+  let some value := (← getConstInfo groupName).value? | throwError "missing group body"
+  let names ← Layered.Stateful.KeyDispatch.keyMemberNames value
+  let proof ← Layered.Stateful.KeyDispatch.evaluatorFamily (← getMainTarget) fun owner => do
+    let some i := names.idxOf? (owner ++ `member) | throwError "unknown member {owner}"
+    let memberId := mkIdent (group.getId ++ Name.mkSimple s!"keyMember{i}")
+    let frameDecl ← realizeGlobalConstNoOverloadWithInfo memberId
+    return mkConst frameDecl
+  closeMainGoal `close_scoped_key_members proof
 
 private theorem scopeKeyFrame : ScopeKey := by
   intro i x q out rest run
   refine Body.mutual_spec (spec := MemberSpec) members ?_ i x q out rest run
-  intro j
-  fin_cases j
   close_scoped_key_members Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members
 
 

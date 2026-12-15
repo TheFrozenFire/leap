@@ -261,7 +261,7 @@ theorem open_loop0_loop0_ok (n q : Usize) :
     cases nv with
     | Lam ty b =>
       simp only at hspec
-      try dsimp only at hs1
+      dsimp only at hs1
       obtain ⟨⟨c1, v1⟩, hin, hs1⟩ := bind_eq_ok hs1
       obtain ⟨rfl, rfl, rfl⟩ : c1 = ck ∧ v1 = ls1 ∧ b = b' := by simpa using hs1
       by_cases hq : q = 0#usize
@@ -276,7 +276,7 @@ theorem open_loop0_loop0_ok (n q : Usize) :
         exact .lamLater hq hspec hst
     | Let ty v b =>
       simp only at hspec
-      try dsimp only at hs1
+      dsimp only at hs1
       obtain ⟨⟨c1, v1⟩, hin, hs1⟩ := bind_eq_ok hs1
       obtain ⟨rfl, rfl, rfl⟩ : c1 = ck ∧ v1 = ls1 ∧ b = b' := by simpa using hs1
       by_cases hq : q = 0#usize
@@ -292,7 +292,7 @@ theorem open_loop0_loop0_ok (n q : Usize) :
         exact .letLater hq hspec hst
     | _ =>
       exfalso
-      try dsimp only at hs1
+      dsimp only at hs1
       iterate 6 obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
       have := Result.ok_injective hs1
       simp at this

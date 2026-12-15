@@ -264,7 +264,7 @@ theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t :
                   · simp only [hi5, ↓reduceIte, core.bool.Bool.then_some] at h8
                     exact ⟨Option.some.inj (Result.ok_injective h8), by rw [hc2, hi5]⟩
                   · simp [hi5, core.bool.Bool.then_some] at h8
-                | _ => all_goals (simp [core.bool.Bool.then_some] at h8)
+                | _ => simp [core.bool.Bool.then_some] at h8
               cases binary with
               | false =>
                 simp only [Bool.false_eq_true, ↓reduceIte] at hs1
@@ -283,10 +283,9 @@ theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t :
                   exact ⟨d, value, hints, sort, body, l, p, hr, hk, hu, hp, hpv, hcv, hcs, hcl,
                     (fun h => by cases h), fun _ => ⟨a1, b1, hcb, by rw [hb1]; rfl⟩⟩
                 | _ =>
-                  all_goals
-                    have hs1e := (Result.ok_injective hs2).symm
-                    subst hs1e
-                    cases Result.ok_injective h7
+                  have hs1e := (Result.ok_injective hs2).symm
+                  subst hs1e
+                  cases Result.ok_injective h7
           | _ => cases Result.ok_injective h4
         | _ => cases Result.ok_injective h3
       · simp [hu, hp] at h2

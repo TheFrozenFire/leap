@@ -50,7 +50,7 @@ private theorem replayed_quotient_publication_frame {input after : parse.Input} 
     Layered.Check.DeclsKept input.env after.env ∧ after.views = input.views ∧ replayControlFields after = replayControlFields input := by
   unfold quotient.check_replayed at call
   cases kind : row.kind <;> simp only [kind] at call
-  all_goals try (simp at call)
+  all_goals simp at call
   case Quot k =>
     simp only [lift, bind_ok] at call
     iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -387,7 +387,7 @@ private theorem ArtifactRegistrationTrace.artifact_cons {dir : parse.artifact.de
     ArtifactRegistrationTrace dir ((idx, key, display) :: rest) before.views after := by
   unfold parse.views.Input.register_artifact_declaration at write
   obtain ⟨⟨flag, views⟩, registered, write⟩ := bind_eq_ok write
-  try simp only [Aeneas.Std.uncurry_apply_pair] at write
+  simp only [Aeneas.Std.uncurry_apply_pair] at write
   have viewsAt : middle.views = views := by
     split at write
     · rw [(refresh_context_progress write).1]

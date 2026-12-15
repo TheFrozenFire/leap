@@ -362,13 +362,13 @@ private theorem check_block_literals_loop0_outer_eq :
   partial_induct inductive.check_block_literals_loop0
   intro loop ih iter input s h
   obtain ⟨⟨o, iter1⟩, _, h1⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none => cases Result.ok_injective h1; exact InputOuterEq.refl _
   | some d =>
     simp only at h1
     obtain ⟨⟨r, input1⟩, hcs, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     have hf := check_string_literals_outer_eq hcs
     cases r with
     | Ok _ => exact (ih iter1 input1 s h2).trans hf
@@ -395,13 +395,13 @@ private theorem check_block_literals_loop1_outer_eq :
   partial_induct inductive.check_block_literals_loop1
   intro loop ih iter input recs s h
   obtain ⟨⟨o, iter1⟩, _, h1⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none => cases Result.ok_injective h1; exact InputOuterEq.refl _
   | some r =>
     simp only at h1
     obtain ⟨⟨r1, input1⟩, hcs, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     have hf := check_string_literals_outer_eq hcs
     obtain ⟨s1, hs1, h3⟩ := bind_eq_ok h2
     cases r1 with
@@ -544,7 +544,7 @@ private theorem nested_bind_outer_eq {ns : inductive.Nested} {s s' : parse.Input
     GenFrame s' s := by
   unfold inductive.Nested.bind at hb
   unwind hb
-  all_goals (cases Result.ok_injective hb; exact GenFrame.refl _)
+  cases Result.ok_injective hb; exact GenFrame.refl _
 
 private theorem nested_add_auxiliary_ctor_outer_eq {self : inductive.Nested} {input : parse.Input}
     {j aux : U32} {idx : Usize} {cn : U32} {us params : Slice U32}
@@ -806,7 +806,7 @@ private theorem check_restored_outer_eq {s s' : parse.Input} {d : env.Decl} {r0}
     GenFrame s' s := by
   unfold inductive.check_restored at hc
   unwind hc
-  all_goals (cases Result.ok_injective hc; exact GenFrame.refl _)
+  cases Result.ok_injective hc; exact GenFrame.refl _
 
 private theorem check_all_restored_outer_eq {s s' : parse.Input} {ds : Slice env.Decl} {r0} {c c' : nbe.Store}
     (hc : inductive.check_all_restored s c ds = Result.ok (r0, s', c')) :
@@ -855,7 +855,7 @@ private theorem inductive_replace_outer_eq {s s' : parse.Input} {d : env.Decl}
     GenFrame s' s := by
   unfold inductive.replace at hr
   unwind hr
-  all_goals (cases Result.ok_injective hr; exact GenFrame.refl _)
+  cases Result.ok_injective hr; exact GenFrame.refl _
 
 private theorem install_rules_loop_outer_eq :
     ∀ (it : core.slice.iter.Iter env.Decl) (s s' : parse.Input),
@@ -2537,7 +2537,7 @@ private theorem identical_ctor_occupancy (i : parse.Input) (ib : declaration.Ind
     simp only [List.head?_cons] at head
     subst o
     obtain ⟨⟨_, used'⟩, _, h⟩ := bind_eq_ok h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     split at h
     · simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok] at h
       obtain ⟨b, found, h⟩ := bind_eq_ok h
@@ -2582,7 +2582,7 @@ private theorem identical_block_occupancy (i : parse.Input) (ib : declaration.In
   | nil =>
     rw [old, List.head?_nil] at head
     subst o
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     split at h
     · rename_i hOccupied
       simp only [List.flatMap_nil, List.any_nil, Bool.or_false, hOccupied]
@@ -2607,7 +2607,7 @@ private theorem identical_block_occupancy (i : parse.Input) (ib : declaration.In
     subst o
     obtain ⟨names', _, h⟩ := bind_eq_ok h
     obtain ⟨⟨_, used'⟩, _, h⟩ := bind_eq_ok h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     split at h
     · simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok] at h
       obtain ⟨present, found, h⟩ := bind_eq_ok h
@@ -2633,7 +2633,7 @@ private theorem identical_block_occupancy (i : parse.Input) (ib : declaration.In
       | inl state =>
         obtain ⟨j, ib', used'', occ', miss'⟩ := state
         obtain ⟨rfl, rfl, next⟩ := hf
-        try simp only [Aeneas.Std.uncurry_apply_pair] at remaining
+        simp only [Aeneas.Std.uncurry_apply_pair] at remaining
         rw [ih _ _ _ _ _ _ remaining, next, elems, occEq, tail]
         simp only [List.tail_cons, List.flatMap_cons, List.any_append, List.any_cons, Bool.or_assoc]
     · obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -2763,7 +2763,7 @@ private theorem identical_mutual_occupancy {input : parse.Input} {defs : Slice d
       · rfl
       · exact ((nonempty.mp present) empty).elim
     · rename_i nonzero
-      try dsimp only at finish
+      dsimp only at finish
       split at finish
       · obtain ⟨_, _, finish⟩ := bind_eq_ok finish
         cases Result.ok_injective finish
@@ -2858,7 +2858,7 @@ private theorem redeclaration_occupancy {i : parse.Input} {d : declaration.Decla
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       unwind h
       all_goals cases Result.ok_injective h
-      all_goals simp
+      simp
 
 /-- A declaration that is not an identical redeclaration is accepted by the inner checker only when none
 of its names is declared yet: each arm (`install` for axioms, definitions, theorems and opaques,
@@ -3123,7 +3123,7 @@ theorem input_install_views_frame
         have same : err.2 = i := by
           unwind valueCall
           all_goals cases Result.ok_injective valueCall
-          all_goals rfl
+          rfl
         cases Result.ok_injective call
         exact same ▸ ⟨rfl, rfl, rfl⟩
       | inl v =>
@@ -3183,7 +3183,7 @@ theorem declare_inner_views_frame
     unfold parse.Input.finish_package at h
     unwind h
     all_goals cases Result.ok_injective h
-    all_goals exact InputOuterEq.refl _
+    exact InputOuterEq.refl _
   rcases declare_inner_arms h with ⟨_, rfl⟩ | ⟨_, arm⟩
   · exact ⟨rfl, rfl, rfl⟩
   · cases d with

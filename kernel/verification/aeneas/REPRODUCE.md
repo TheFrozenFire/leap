@@ -1,6 +1,6 @@
-# Reproducing the Aeneas Extraction and Unified Lean 4.36.0-rc2 Refinement Workspace
+# Reproducing the Aeneas Extraction and Unified Lean 4.36.0 Refinement Workspace
 
-`kernel/verification/refinement/` is the unified Lean `v4.36.0-rc2` Lake workspace that builds the Aeneas-extracted Rust kernel (`Kernel`), the verified metatheory and Lean value kernel (`Metalean`, required by relative path `../metalean`), and the handwritten proofs (`LeapRefinement` and `Layered`) together without modifying `kernel/verification/metalean/`.
+`kernel/verification/refinement/` is the unified Lean `v4.36.0` Lake workspace that builds the Aeneas-extracted Rust kernel (`Kernel`), the verified metatheory and Lean value kernel (`Metalean`, required by relative path `../metalean`), and the handwritten proofs (`LeapRefinement` and `Layered`) together without modifying `kernel/verification/metalean/`.
 
 - Generated output lives strictly under `kernel/verification/refinement/generated/` (marked `generated/** linguist-generated=true` in `kernel/verification/refinement/.gitattributes`).
 - The two proof libraries live under `kernel/verification/refinement/src/` and `kernel/verification/refinement/layered/`.
@@ -13,7 +13,9 @@
   ```
 - **Charon:** `zksecurity/charon-pp` branch `leap-kernel` (`charon 0.1.308`).
 - **Aeneas:** `zksecurity/aeneas-pp` at the revision `kernel/verification/refinement/lakefile.toml` pins for its Lean library (`subDir = "backends/lean"`). Build the `aeneas` binary from that same revision; `translate.sh` refuses any other.
-- **Lean + Mathlib:** `leanprover/lean4:v4.36.0-rc2` with Mathlib `v4.36.0-rc2` (matching `kernel/verification/metalean/lean-toolchain`).
+- **Lean + Mathlib:** `leanprover/lean4:v4.36.0` with Mathlib `v4.36.0` (matching `kernel/verification/metalean/lean-toolchain`).
+
+The Aeneas fork’s standalone Lake configuration defaults to Mathlib `v4.36.0-rc2`. When building from `kernel/verification/refinement`, Lake uses the root manifest’s direct Mathlib dependency (`inputRev` of `v4.36.0`, `inherited` set to `false`, commit `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`). Run `lake env printenv LEAN_PATH` there to locate the Mathlib library under `../metalean/.lake/packages/mathlib`, then check the resolved revision with `git -C ../metalean/.lake/packages/mathlib rev-parse HEAD`.
 
 ## 2. One-command extraction and build
 
@@ -36,13 +38,13 @@ The script extracts the pinned Rust commit with `-Coverflow-checks=no` and no Ru
 2. Copies `Types.lean`, `Funs.lean` and both external declaration templates into `kernel/verification/refinement/generated/Kernel/` and checks the templates against the reviewed external declarations and models.
 3. Records the commit, the sources digest (every file under the kernel's `src`, its Cargo files and `build.rs`, then `translate.sh` and `selection.txt`), the generated digest, the Charon version, the Aeneas revision and the Lean toolchain in `kernel/verification/refinement/generated/Kernel/Generated.stamp`. `audit/check-image.py` recomputes both digests.
 
-## 5. Extraction controls and micro-pass audit (`aeneas-pp @ 755b4921`)
+## 5. Extraction controls and micro-pass audit (`aeneas-pp @ 9197b3f6`)
 
 Every extraction via `extract-refinement.sh` first runs `check-two-read-control.sh` against the pinned `CHARON` and `AENEAS` binaries, checking that two consecutive identical calls both directly to an opaque function (`two_opaque_reads`) and through a transparent wrapper (`two_wrapped_reads`) remain two distinct monadic binds in `Control/Funs.lean`.
 
 Two flags shape the image after the micro-passes, in the Lean printer (`src/extract`, `src/Translate.ml`), and leave the pure terms the audit below covers unchanged. With `-lean-factor-mutual Kernel.Monotonicity`, the 147-member evaluator group is emitted as one explicit fixpoint pack built from `Kernel.Monotonicity` (an open body per member, the pack via `aeneas_fix%`, per-member equations via `derive_fix_eq`); the seven other mutually recursive groups remain Lean `mutual` blocks; singleton recursive definitions keep `partial_fixpoint` and take their monotonicity proof from the prelude. `-lean-seal ITEM` (one per `seal` line of `selection.txt`) emits ITEM's body as `ITEM.source`, an opaque `ITEM.sealed` with its projection to the source, the definition `ITEM` through the sealed value, and the theorem `ITEM.eq_source`.
 
-Complete audit of `src/pure/PureMicroPasses.ml` (`passes` lines 13–244 and post-list stages lines 397–601) in `zksecurity/aeneas-pp @ 755b4921d7b089a3145aaf2eee7307e304d269cc` under `translate.sh` flags (`-backend lean -split-files -strict-joins -loops-to-rec -filter-trait-methods -sequential -subdir Kernel -namespace Kernel -lean-factor-mutual Kernel.Monotonicity`, plus one `-lean-seal` per `seal` line of `selection.txt`; Lean config in `src/Main.ml:542–552`, `src/Config.ml:217,286,301,315,329,344,355,371`). Columns record whether each pass can **Add**, **Remove**, **Merge**, or **Reorder** monadic binds (`Let (true, ...)`) along an execution path:
+Complete audit of `src/pure/PureMicroPasses.ml` (`passes` lines 13–244 and post-list stages lines 397–601) in `zksecurity/aeneas-pp @ 9197b3f6554f9e376013ce15a65cf3917d6ff401` under `translate.sh` flags (`-backend lean -split-files -strict-joins -loops-to-rec -filter-trait-methods -sequential -subdir Kernel -namespace Kernel -lean-factor-mutual Kernel.Monotonicity`, plus one `-lean-seal` per `seal` line of `selection.txt`; Lean config in `src/Main.ml:542–552`, `src/Config.ml:217,286,301,315,329,344,355,371`). Columns record whether each pass can **Add**, **Remove**, **Merge**, or **Reorder** monadic binds (`Let (true, ...)`) along an execution path:
 
 | # | Line | Pass / stage | Active | Add | Remove | Merge | Reorder | Mechanism & source lines |
 |---|---|---|---|---|---|---|---|---|

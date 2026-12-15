@@ -422,7 +422,7 @@ private theorem fingerprint_expr_loop_src {o : Option InputId} {input : parse.In
             rw [ite_eq_left hashing]
             obtain ⟨digest, _, hashRun, hashTail⟩ := MBody.evalWith_bind_ok viewTail
             refine replay_fingerprint_bind (x := digest) ?_ (fun _ => (MBody.evalWith_lift_ok hashTail).1)
-            cases view <;> try dsimp only
+            cases view <;> dsimp only
             all_goals try exact (MBody.evalWith_lift_ok hashRun).1
             case «Sort» u =>
               obtain ⟨_, seed, afterSeed⟩ := bind_lift_ok hashRun

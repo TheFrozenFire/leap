@@ -197,7 +197,7 @@ theorem ind_app_some {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.
       obtain ⟨x, hx, hrx⟩ := forall2_mem_right hd hr'
       have hx' : x ∈ s4.val := by rw [hs4v, hs2v]; exact hx
       exact has_occ_false hrx (hocc x hx')
-  | _ => all_goals (dsimp only at h; cases (Prod.mk.inj (Result.ok_injective h)).1)
+  | _ => dsimp only at h; cases (Prod.mk.inj (Result.ok_injective h)).1
 
 #print axioms ind_app_some
 

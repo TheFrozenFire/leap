@@ -453,6 +453,16 @@ local macro "rewindValue" : tactic => `(tactic| (
        try dsimp only at run ⊢)
     | dsimp only [Aeneas.Std.uncurry, Function.uncurry] at run ⊢))
 
+#decompose scope_backend.Storage.rewind RewindC.split
+  afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (letAt 0 (branch 0 (letAt 0 (branch 0 (afterLets (branch 0 (letAt 2 (full))))))))))))))))))))) => RewindC.cols
+  afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (letAt 0 (full))))))))))))))) => RewindC.fast
+  afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (full))))))))))))))) => RewindC.tail
+
+#decompose Twin.Body.Kernel.scope_backend.Storage.rewind RewindT.split
+  argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 3 (argArg 3 (lam 1 (argArg 3 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 3 (full))))))))))))))))))))))))))))))))))))))))))))))))))))) => RewindT.cols
+  argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 3 (full))))))))))))))))))))))))))))))))))))))) => RewindT.fast
+  argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (full)))))))))))))))))))))))))))))))))))))))) => RewindT.tail
+
 open Lean Elab Tactic Meta in
 /-- One replay step of `Storage.rewind`, chosen by the shape of the twin body in `run`. -/
 local elab "rewindStep" : tactic => withMainContext do
@@ -474,25 +484,16 @@ local elab "rewindStep" : tactic => withMainContext do
       let valueTy ← whnfR (← inferType first.getAppArgs.back!)
       if valueTy.getAppNumArgs == 1 &&
           (valueTy.appArg!.isAppOfArity ``Prod 2) &&
+          (valueTy.appArg!.appFn!.appArg!.isConstOf ``Bool) &&
           (valueTy.appArg!.appArg!.isConstOf ``scope_backend.TermHints) then
         evalTactic (← `(tactic| rewindPair))
       else evalTactic (← `(tactic| first | rewindLift | rewindValue))
     else evalTactic (← `(tactic| first | rewindBind | rewindValue))
-  else if (fn.constName?.map (·.toString.endsWith "RewindT.cols")).getD false then
+  else if fn.isConstOf ``RewindT.cols then
     evalTactic (← `(tactic| rewindCols))
-  else if (fn.constName?.map (·.toString.startsWith "Leap.Host.Twin.")).getD false then
+  else if (fn.constName?.map (`Leap.Host.Twin).isPrefixOf).getD false then
     evalTactic (← `(tactic| first | rewindCall | rewindValue))
   else evalTactic (← `(tactic| rewindValue))
-
-#decompose scope_backend.Storage.rewind RewindC.split
-  afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (letAt 0 (branch 0 (letAt 0 (branch 0 (afterLets (branch 0 (letAt 2 (full))))))))))))))))))))) => RewindC.cols
-  afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (letAt 0 (full))))))))))))))) => RewindC.fast
-  afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (full))))))))))))))) => RewindC.tail
-
-#decompose Twin.Body.Kernel.scope_backend.Storage.rewind RewindT.split
-  argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 3 (argArg 3 (lam 1 (argArg 3 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 3 (full))))))))))))))))))))))))))))))))))))))))))))))))))))) => RewindT.cols
-  argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 3 (full))))))))))))))))))))))))))))))))))))))) => RewindT.fast
-  argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (argArg 3 (lam 1 (argArg 4 (lam 1 (full)))))))))))))))))))))))))))))))))))))))) => RewindT.tail
 
 /-- The column truncations of the rewind fast path, each guarded by the previous one. -/
 private theorem rewind_cols_src
@@ -538,10 +539,8 @@ private theorem rewind_tail_src
   unfold RewindC.tail
   repeat' rewindStep
 
-set_option pp.maxSteps 700 in
--- The generated rewind nests the fast path, fallback, and per-column truncation branches.
 /-- Replay the term-store rewind, including cache release and the hint-removal loop. -/
-theorem scope_backend.Storage.rewind_hints_unpacked_src
+theorem scope_backend.Storage.rewind_unpacked_src
     {s : scope_backend.Storage} {cp : scope_backend.StorageCheckpoint} {out : Bool × scope_backend.Storage}
     {o : Option InputId} {q rest : Cursor pureSignature}
     (wf : TermStoreWF s) (hints : HintBasesUnpacked s.hints)
@@ -555,17 +554,6 @@ theorem scope_backend.Storage.rewind_hints_unpacked_src
     | exact rewind_fast_src legal run
     | exact rewind_tail_src wf hints legal run
     | rewindStep
-
-/-- Replay the term-store rewind, including cache release and the hint-removal loop. -/
-theorem scope_backend.Storage.rewind_unpacked_src
-    {s : scope_backend.Storage} {cp : scope_backend.StorageCheckpoint} {out : Bool × scope_backend.Storage}
-    {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (hints : HintBasesUnpacked s.hints)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.rewind s cp).eval
-      (Twin.Body.Kernel.scope_backend.Storage.rewind s cp).entry q = Result.ok (out, rest)) :
-    s.rewind cp = Result.ok out :=
-  scope_backend.Storage.rewind_hints_unpacked_src wf hints legal run
 
 private abbrev LevelMap := storage.Map level_ast.Univ U32
 private abbrev LevelMapBackingOK (s : LevelMap) :=
@@ -752,7 +740,7 @@ private theorem rewind_nodes_src {t out : term.Terms} {cp : scope_backend.Storag
       obtain ⟨_, lifted, run⟩ := body_bind_lift_ok run
       rw [lifted, bind_ok]
     obtain ⟨⟨_, _⟩, _, storage, run⟩ := body_bind_ok run
-    refine (bind_ok_of (scope_backend.Storage.rewind_hints_unpacked_src wf hints legal storage)).trans ?_
+    refine (bind_ok_of (scope_backend.Storage.rewind_unpacked_src wf hints legal storage)).trans ?_
     exact (body_lift_ok run).1
   refine ⟨source, ?_⟩
   unfold term.Terms.rewind_nodes at source

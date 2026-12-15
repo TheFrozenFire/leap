@@ -517,7 +517,7 @@ private theorem sessionArgsAt_input_some {st : HostState} {c : Call} {args : Ses
     (hacc : receiverAccess c = .exclusive iid ∨ receiverAccess c = .shared iid) :
     (st.inputs iid).isSome := by
   cases c <;> simp only [receiverAccess, reduceCtorEq, or_self] at hacc
-  all_goals rcases hacc with h | h <;> try cases h
+  all_goals rcases hacc with h | h <;> cases h
   all_goals simp only [sessionArgsAt] at hargs
   all_goals try (rw [hargs]; rfl)
   all_goals

@@ -1,16 +1,18 @@
+import Model.ProofParts
 import Layered.Stateful.CheckerTermFrameLeaves
 import Layered.Stateful.EvalPollSimChecker
 
 set_option autoImplicit false
-set_option maxRecDepth 4000
 
 namespace Layered.Stateful.EvalPollSim
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Leap.Host.Twin.Body.Kernel.nbe
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer
 open Leap.Statement Leap.EndStatement
 open Layered.Check Layered.Stateful.EvalPollSim.Rec
 open Layered.Stateful.EvalPollSim.WF Layered.Stateful.EvalPollSim.RecL014
+open scoped Model.ProofParts
 
 /-- The state carried between generated readback and diagnostic calls. The
 backing relation supplies unpacked hint bases at the next call. -/
@@ -93,7 +95,7 @@ private theorem l014_apply_term_frame_run
     TermFrameRunPost keeps en en' := by
   rw [Twin.Body.Kernel.nbe.Engine.apply.eq_body] at run
   have post := (l014_rec_uncond own en.t en.env en.context (WF.EvalTransferWF.toStatic wf)
-    (8 : Fin 147) (en, f, a) q (res, en') rest run).2 legal
+    Engine.apply.index (en, f, a) q (res, en') rest run).2 legal
       ⟨⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩, trivial, trivial⟩ false ⟨mode, trivial, trivial⟩
   exact .of_teuc laws wf post.1.2 post.2.2
 
@@ -109,7 +111,7 @@ private theorem l014_instantiate_term_frame_run
     TermFrameRunPost keeps en en' := by
   rw [Twin.Body.Kernel.nbe.Engine.instantiate.eq_body] at run
   have post := (l014_rec_uncond own en.t en.env en.context (WF.EvalTransferWF.toStatic wf)
-    (19 : Fin 147) (en, p, a) q (res, en') rest run).2 legal
+    Engine.instantiate.index (en, p, a) q (res, en') rest run).2 legal
       ⟨⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩, trivial, trivial⟩ false ⟨mode, trivial, trivial⟩
   exact .of_teuc laws wf post.1.2 post.2.2
 
@@ -125,7 +127,7 @@ private theorem l014_lam_domain_term_frame_run
     TermFrameRunPost keeps en en' := by
   rw [Twin.Body.Kernel.nbe.Engine.lam_domain.eq_body] at run
   have post := (l014_rec_uncond own en.t en.env en.context (WF.EvalTransferWF.toStatic wf)
-    (35 : Fin 147) (en, v) q (res, en') rest run).2 legal
+    Engine.lam_domain.index (en, v) q (res, en') rest run).2 legal
       ⟨⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩, trivial⟩ false ⟨mode, trivial⟩
   exact .of_teuc laws wf post.1.2 post.2.2
 
@@ -275,7 +277,93 @@ private theorem binder_failure_run_post
   exact .of_teuc laws wf step
     (mode.of_eq fields.2.1 fields.2.2.1 fields.2.2.2.1 fields.2.2.2.2)
 
-private theorem quote_step (own : Option InputId) {keeps : term.Terms → term.Terms → Prop}
+private theorem quote_binder_node_post
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {before en : nbe.Engine} {depth : U32} {node : expr_ast.Node}
+    {out : U32 × term.Terms}
+    (post : TermFrameRunPost keeps before en)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.term.Terms.node en.t node).eval
+      (Twin.Body.Kernel.term.Terms.node en.t node).entry q = .ok (out, rest)) :
+    TermFrameRunPost keeps before { en with d := depth, t := out.2 } := by
+  have step := term_node_run_post laws (en := { en with d := depth })
+    (transferWF_of_stores post.wf rfl rfl rfl) post.mode legal run
+  exact ⟨step.wf, step.mode, post.backing.trans step.backing, laws.trans post.kept step.kept⟩
+
+local macro "quote_binder_return " laws:ident r₂:ident run:ident en₃:ident d':ident
+    wholePost:ident legal₂:ident : tactic =>
+  `(tactic| (
+      cases $r₂:ident with
+      | Err _ =>
+        obtain ⟨⟨_, _⟩, fail, finish⟩ := bind_eq_ok (MBody.evalWith_lift_ok $run:ident).1
+        obtain ⟨_, engineEq⟩ := Prod.mk.inj (Result.ok_injective finish)
+        rw [← engineEq]
+        have failPost := binder_failure_run_post $laws:ident (en := { $en₃:ident with d := $d':ident })
+          (transferWF_of_stores ($wholePost:ident).wf rfl rfl rfl) ($wholePost:ident).mode fail
+        exact ⟨failPost.wf, failPost.mode,
+          ($wholePost:ident).backing.trans failPost.backing,
+          ($laws:ident).trans ($wholePost:ident).kept failPost.kept⟩
+      | Ok body =>
+        obtain ⟨_, _, run⟩ := bind_lift_ok $run:ident
+        obtain ⟨_, _, run⟩ := bind_lift_ok run
+        obtain ⟨isLam, _, run⟩ := bind_lift_ok run
+        by_cases isLamTrue : isLam = true
+        · replace run := (evalWith_dite_pos isLamTrue).symm.trans run
+          obtain ⟨⟨_, _⟩, _, node, run⟩ := bind_body_ok run
+          obtain ⟨_, engineEq⟩ := Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok run).1)
+          rw [← engineEq]
+          clear * - $laws:ident $wholePost:ident $legal₂:ident node
+          exact quote_binder_node_post $laws:ident $wholePost:ident $legal₂:ident node
+        · replace run := (evalWith_dite_neg isLamTrue).symm.trans run
+          obtain ⟨⟨_, _⟩, _, node, run⟩ := bind_body_ok run
+          obtain ⟨_, engineEq⟩ := Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok run).1)
+          rw [← engineEq]
+          clear * - $laws:ident $wholePost:ident $legal₂:ident node
+          exact quote_binder_node_post $laws:ident $wholePost:ident $legal₂:ident node))
+
+local macro "quote_binder_step " keeps:ident laws:ident ih:ident legal:ident wf:ident mode:ident
+    hints:ident v:ident en:ident run:ident : tactic =>
+  `(tactic| (
+      obtain ⟨⟨r, en₀⟩, mid, domain, run⟩ := bind_body_ok $run:ident
+      obtain ⟨_, pre⟩ := body_prefix _ _ domain
+      have legal₀ := allReplies_suffix (pre ▸ $legal:ident)
+      have evalDomain := l014_lam_domain_term_frame_run $laws:ident $wf:ident $mode:ident $legal:ident domain
+      cases r with
+      | Err _ =>
+        obtain ⟨_, engineEq⟩ := Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok run).1)
+        rw [← engineEq]
+        exact evalDomain
+      | Ok dom =>
+        obtain ⟨⟨r₁, en₁⟩, mid₁, call, run⟩ := bind_call_ok run
+        obtain ⟨⟨_, pre₁⟩, readDomain⟩ := $ih:ident (0 : Fin 4) (en₀, dom) mid (r₁, en₁) mid₁ call
+        have domainPost := evalDomain.trans $laws:ident
+          (readDomain legal₀ evalDomain.wf evalDomain.mode (evalDomain.backing.hintBasesUnpacked $hints:ident))
+        have legal₁ := allReplies_suffix (pre₁ ▸ legal₀)
+        cases r₁ with
+        | Err _ =>
+          obtain ⟨_, engineEq⟩ := Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok run).1)
+          rw [← engineEq]
+          exact domainPost
+        | Ok domExpr =>
+          obtain ⟨⟨arg, en₂⟩, fresh, run⟩ := bind_lift_ok run
+          have freshPost := domainPost.trans $laws:ident (fresh_run_post $laws:ident domainPost.wf domainPost.mode fresh)
+          obtain ⟨d, _, run⟩ := bind_lift_ok run
+          obtain ⟨⟨r₂, en₃⟩, mid₂, call, run⟩ := bind_call_ok run
+          obtain ⟨⟨_, pre₂⟩, readBody⟩ := $ih:ident (2 : Fin 4) ({ en₂ with d := d }, $v:ident, arg)
+            mid₁ (r₂, en₃) mid₂ call
+          have bodyPost := readBody legal₁
+            ⟨freshPost.wf.1, freshPost.wf.2, freshPost.wf.3, freshPost.wf.4, freshPost.wf.5,
+             freshPost.wf.6, freshPost.wf.7, freshPost.wf.8, freshPost.wf.9, freshPost.wf.10⟩
+            freshPost.mode (freshPost.backing.hintBasesUnpacked $hints:ident)
+          have wholePost : TermFrameRunPost $keeps:ident $en:ident en₃ :=
+            ⟨bodyPost.wf, bodyPost.mode,
+              freshPost.backing.trans bodyPost.backing, ($laws:ident).trans freshPost.kept bodyPost.kept⟩
+          have legal₂ := allReplies_suffix (pre₂ ▸ legal₁)
+          obtain ⟨d', _, run⟩ := bind_lift_ok run
+          quote_binder_return $laws:ident r₂ run en₃ d' wholePost legal₂))
+
+start_proof quote_step (own : Option InputId) {keeps : term.Terms → term.Terms → Prop}
     (laws : CheckerTermFrame keeps) :
     ∀ i x, MBodySpec (quoteTermRunSpec own keeps) (quoteTermRunSpec own keeps i x)
       (Twin.Body.Kernel.nbe.Engine.quote.members i x) := by
@@ -311,174 +399,7 @@ private theorem quote_step (own : Option InputId) {keeps : term.Terms → term.T
       obtain ⟨_, _, finish⟩ := bind_eq_ok finish
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
       exact ⟨transferWF_of_stores post.wf rfl rfl rfl, post.mode, post.backing, post.kept⟩
-  | ⟨1, _⟩ =>
-    rcases x with ⟨v, en⟩
-    rcases out with ⟨res, en'⟩
-    dsimp only [quoteEngineIn, quoteEngineOut] at wf mode hints ⊢
-    change (Twin.Body.Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.member
-      (v, en)).evalWith calls _ q = .ok ((res, en'), rest) at run
-    unfold Twin.Body.Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.member at run
-    obtain ⟨view, viewEq, run⟩ := bind_lift_ok run
-    obtain ⟨val, _, run⟩ := bind_lift_ok run
-    cases val with
-    | Neutral head spine =>
-      obtain ⟨result, mid, step, run⟩ := MBody.evalWith_bind_ok run
-      obtain ⟨_, pre⟩ := member_prefix consumed _ _ step
-      have legal₁ := allReplies_suffix (pre ▸ legal)
-      have readHead : TermFrameRunPost keeps en (match result with
-          | .inl out => out.1
-          | .inr out => out.2) := by
-        cases head with
-        | Var level _ =>
-          by_cases outOfScope : level >= en.d
-          · replace step := (evalWith_dite_pos outOfScope).symm.trans step
-            obtain ⟨⟨_, _⟩, fail, finish⟩ := bind_eq_ok (MBody.evalWith_lift_ok step).1
-            cases Result.ok_injective finish
-            exact fail_str_run_post laws wf mode fail
-          · replace step := (evalWith_dite_neg outOfScope).symm.trans step
-            obtain ⟨_, _, step⟩ := bind_lift_ok step
-            obtain ⟨_, _, step⟩ := bind_lift_ok step
-            obtain ⟨⟨_, _⟩, _, node, step⟩ := bind_body_ok step
-            cases Result.ok_injective (MBody.evalWith_lift_ok step).1
-            exact term_node_run_post laws wf mode legal node
-        | Local id =>
-          obtain ⟨_, _, step⟩ := bind_lift_ok step
-          obtain ⟨_, _, step⟩ := bind_lift_ok step
-          obtain ⟨⟨_, _⟩, _, node, step⟩ := bind_body_ok step
-          cases Result.ok_injective (MBody.evalWith_lift_ok step).1
-          exact term_node_run_post laws wf mode legal node
-        | Proj _ _ target =>
-          obtain ⟨⟨r, en₁⟩, mid, call, step⟩ := bind_call_ok step
-          obtain ⟨⟨_, pre⟩, post⟩ := ih (0 : Fin 4) (en, target) q (r, en₁) mid call
-          have readTarget := post legal wf mode hints
-          cases r with
-          | Err _ =>
-            cases Result.ok_injective (MBody.evalWith_lift_ok step).1
-            exact readTarget
-          | Ok _ =>
-            obtain ⟨⟨_, _⟩, _, node, step⟩ := bind_body_ok step
-            cases Result.ok_injective (MBody.evalWith_lift_ok step).1
-            exact readTarget.trans laws
-              (term_node_run_post laws readTarget.wf readTarget.mode (allReplies_suffix (pre ▸ legal)) node)
-        | Const _ _ _ =>
-          obtain ⟨view₁, viewEq₁, step⟩ := bind_lift_ok step
-          cases Result.ok_injective (viewEq.symm.trans viewEq₁)
-          obtain ⟨_, _, step⟩ := bind_lift_ok step
-          obtain ⟨_, _, step⟩ := bind_lift_ok step
-          obtain ⟨⟨_, _⟩, mid, levels, step⟩ := bind_body_ok step
-          obtain ⟨_, pre⟩ := body_prefix _ _ levels
-          have readLevels := quote_levels_run_post laws wf mode legal levels
-          obtain ⟨⟨_, _⟩, _, constant, step⟩ := bind_body_ok step
-          cases Result.ok_injective (MBody.evalWith_lift_ok step).1
-          exact readLevels.trans laws
-            (term_constant_run_post laws readLevels.wf readLevels.mode (allReplies_suffix (pre ▸ legal)) constant)
-      cases result with
-      | inr out =>
-        rcases out with ⟨_, _⟩
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok run).1)
-        exact readHead
-      | inl out =>
-        rcases out with ⟨en₁, head₁, spine₁, expr⟩
-        obtain ⟨_, _, run⟩ := bind_lift_ok run
-        obtain ⟨spineNodes, _, run⟩ := bind_lift_ok run
-        obtain ⟨len, _, run⟩ := bind_lift_ok run
-        obtain ⟨finish, mid₂, readSpine, run⟩ := bind_call_ok run
-        have post := (ih (3 : Fin 4) ({ start := 0#usize, «end» := len }, en₁, expr, spineNodes.start)
-          mid finish mid₂ readSpine).2 legal₁ readHead.wf readHead.mode
-            (readHead.backing.hintBasesUnpacked hints)
-        cases finish with
-        | inl finish =>
-          rcases finish with ⟨_, _⟩
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok run).1)
-          exact readHead.trans laws post
-        | inr finish =>
-          rcases finish with ⟨_, _⟩
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok run).1)
-          exact readHead.trans laws post
-    | «Sort» _ =>
-      obtain ⟨⟨_, _⟩, mid, level, run⟩ := bind_body_ok run
-      obtain ⟨_, pre⟩ := body_prefix _ _ level
-      have readLevel := engine_export_level_term_frame_run laws wf mode legal level
-      obtain ⟨⟨_, _⟩, _, node, run⟩ := bind_body_ok run
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok run).1)
-      exact readLevel.trans laws
-        (term_node_run_post laws readLevel.wf readLevel.mode (allReplies_suffix (pre ▸ legal)) node)
-    | Nat _ =>
-      obtain ⟨_, _, run⟩ := bind_lift_ok run
-      obtain ⟨_, _, run⟩ := bind_lift_ok run
-      obtain ⟨_, _, run⟩ := bind_lift_ok run
-      obtain ⟨⟨_, _⟩, _, node, run⟩ := bind_body_ok run
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok run).1)
-      exact term_node_run_post laws wf mode legal node
-    | Str _ =>
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok run).1)
-      exact .of_terms laws wf mode rfl
-    | Unused =>
-      obtain ⟨⟨_, _⟩, fail, finish⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
-      exact fail_str_run_post laws wf mode fail
-    | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ =>
-      obtain ⟨⟨r, en₀⟩, mid, domain, run⟩ := bind_body_ok run
-      obtain ⟨_, pre⟩ := body_prefix _ _ domain
-      have legal₀ := allReplies_suffix (pre ▸ legal)
-      have evalDomain := l014_lam_domain_term_frame_run laws wf mode legal domain
-      cases r with
-      | Err _ =>
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok run).1)
-        exact evalDomain
-      | Ok dom =>
-        obtain ⟨⟨r₁, en₁⟩, mid₁, call, run⟩ := bind_call_ok run
-        obtain ⟨⟨_, pre₁⟩, readDomain⟩ := ih (0 : Fin 4) (en₀, dom) mid (r₁, en₁) mid₁ call
-        have domainPost := evalDomain.trans laws
-          (readDomain legal₀ evalDomain.wf evalDomain.mode (evalDomain.backing.hintBasesUnpacked hints))
-        have legal₁ := allReplies_suffix (pre₁ ▸ legal₀)
-        cases r₁ with
-        | Err _ =>
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok run).1)
-          exact domainPost
-        | Ok domExpr =>
-          obtain ⟨⟨arg, en₂⟩, fresh, run⟩ := bind_lift_ok run
-          have freshPost := domainPost.trans laws (fresh_run_post laws domainPost.wf domainPost.mode fresh)
-          obtain ⟨d, _, run⟩ := bind_lift_ok run
-          obtain ⟨⟨r₂, en₃⟩, mid₂, call, run⟩ := bind_call_ok run
-          obtain ⟨⟨_, pre₂⟩, readBody⟩ := ih (2 : Fin 4) ({ en₂ with d := d }, v, arg)
-            mid₁ (r₂, en₃) mid₂ call
-          have bodyPost := readBody legal₁
-            ⟨freshPost.wf.1, freshPost.wf.2, freshPost.wf.3, freshPost.wf.4, freshPost.wf.5,
-             freshPost.wf.6, freshPost.wf.7, freshPost.wf.8, freshPost.wf.9, freshPost.wf.10⟩
-            freshPost.mode (freshPost.backing.hintBasesUnpacked hints)
-          have wholePost : TermFrameRunPost keeps en en₃ :=
-            ⟨bodyPost.wf, bodyPost.mode,
-              freshPost.backing.trans bodyPost.backing, laws.trans freshPost.kept bodyPost.kept⟩
-          have legal₂ := allReplies_suffix (pre₂ ▸ legal₁)
-          obtain ⟨d', _, run⟩ := bind_lift_ok run
-          cases r₂ with
-          | Err _ =>
-            obtain ⟨⟨_, _⟩, fail, finish⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
-            have failPost := binder_failure_run_post laws (en := { en₃ with d := d' })
-              (transferWF_of_stores wholePost.wf rfl rfl rfl) wholePost.mode fail
-            exact ⟨failPost.wf, failPost.mode,
-              wholePost.backing.trans failPost.backing, laws.trans wholePost.kept failPost.kept⟩
-          | Ok body =>
-            obtain ⟨_, _, run⟩ := bind_lift_ok run
-            obtain ⟨_, _, run⟩ := bind_lift_ok run
-            obtain ⟨isLam, _, run⟩ := bind_lift_ok run
-            by_cases isLamTrue : isLam = true
-            · replace run := (evalWith_dite_pos isLamTrue).symm.trans run
-              obtain ⟨⟨_, _⟩, _, node, run⟩ := bind_body_ok run
-              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok run).1)
-              have step := term_node_run_post laws (en := { en₃ with d := d' })
-                (transferWF_of_stores wholePost.wf rfl rfl rfl) wholePost.mode legal₂ node
-              exact ⟨step.wf, step.mode,
-                wholePost.backing.trans step.backing, laws.trans wholePost.kept step.kept⟩
-            · replace run := (evalWith_dite_neg isLamTrue).symm.trans run
-              obtain ⟨⟨_, _⟩, _, node, run⟩ := bind_body_ok run
-              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok run).1)
-              have step := term_node_run_post laws (en := { en₃ with d := d' })
-                (transferWF_of_stores wholePost.wf rfl rfl rfl) wholePost.mode legal₂ node
-              exact ⟨step.wf, step.mode,
-                wholePost.backing.trans step.backing, laws.trans wholePost.kept step.kept⟩
+  | ⟨1, _⟩ => ?closure
   | ⟨2, _⟩ =>
     rcases x with ⟨en, v, arg⟩
     rcases out with ⟨res, en'⟩
@@ -555,6 +476,127 @@ private theorem quote_step (own : Option InputId) {keeps : term.Terms → term.T
             appStep.mode ((step.backing.trans appStep.backing).hintBasesUnpacked hints)
         exact (step.trans laws appStep).trans laws loop
   | ⟨n + 4, h⟩ => exact absurd h (by omega)
+
+resume_proof quote_step := by
+  rcases x with ⟨v, en⟩
+  rcases out with ⟨res, en'⟩
+  dsimp only [quoteEngineIn, quoteEngineOut] at wf mode hints ⊢
+  change (Twin.Body.Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.member
+    (v, en)).evalWith calls _ q = .ok ((res, en'), rest) at run
+  unfold Twin.Body.Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.member at run
+  obtain ⟨view, viewEq, run⟩ := bind_lift_ok run
+  obtain ⟨val, _, run⟩ := bind_lift_ok run
+  cases val
+  case «Sort» =>
+    obtain ⟨⟨_, _⟩, mid, level, run⟩ := bind_body_ok run
+    obtain ⟨_, pre⟩ := body_prefix _ _ level
+    have readLevel := engine_export_level_term_frame_run laws wf mode legal level
+    obtain ⟨⟨_, _⟩, _, node, run⟩ := bind_body_ok run
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok run).1)
+    exact readLevel.trans laws
+      (term_node_run_post laws readLevel.wf readLevel.mode (allReplies_suffix (pre ▸ legal)) node)
+  case Nat =>
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨⟨_, _⟩, _, node, run⟩ := bind_body_ok run
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok run).1)
+    exact term_node_run_post laws wf mode legal node
+  case Str =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok run).1)
+    exact .of_terms laws wf mode rfl
+  case Unused =>
+    obtain ⟨⟨_, _⟩, fail, finish⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+    exact fail_str_run_post laws wf mode fail
+  case' Lam | Pi | LamType =>
+    clear * - laws ih legal wf mode hints v en run
+  case' Neutral head _ _ =>
+    clear * - laws ih consumed legal wf mode hints en head viewEq run
+
+resume_proof quote_step := by
+  obtain ⟨result, mid, step, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨_, pre⟩ := member_prefix consumed _ _ step
+  have legal₁ := allReplies_suffix (pre ▸ legal)
+  have readHead : TermFrameRunPost keeps en (match result with
+      | .inl out => out.1
+      | .inr out => out.2) := by
+    cases head with
+    | Var level _ =>
+      by_cases outOfScope : level >= en.d
+      · replace step := (evalWith_dite_pos outOfScope).symm.trans step
+        obtain ⟨⟨_, _⟩, fail, finish⟩ := bind_eq_ok (MBody.evalWith_lift_ok step).1
+        cases Result.ok_injective finish
+        exact fail_str_run_post laws wf mode fail
+      · replace step := (evalWith_dite_neg outOfScope).symm.trans step
+        obtain ⟨_, _, step⟩ := bind_lift_ok step
+        obtain ⟨_, _, step⟩ := bind_lift_ok step
+        obtain ⟨⟨_, _⟩, _, node, step⟩ := bind_body_ok step
+        cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+        exact term_node_run_post laws wf mode legal node
+    | Local id =>
+      obtain ⟨_, _, step⟩ := bind_lift_ok step
+      obtain ⟨_, _, step⟩ := bind_lift_ok step
+      obtain ⟨⟨_, _⟩, _, node, step⟩ := bind_body_ok step
+      cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+      exact term_node_run_post laws wf mode legal node
+    | Proj _ _ target =>
+      obtain ⟨⟨r, en₁⟩, mid, call, step⟩ := bind_call_ok step
+      obtain ⟨⟨_, pre⟩, post⟩ := ih (0 : Fin 4) (en, target) q (r, en₁) mid call
+      have readTarget := post legal wf mode hints
+      cases r with
+      | Err _ =>
+        cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+        exact readTarget
+      | Ok _ =>
+        obtain ⟨⟨_, _⟩, _, node, step⟩ := bind_body_ok step
+        cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+        exact readTarget.trans laws
+          (term_node_run_post laws readTarget.wf readTarget.mode (allReplies_suffix (pre ▸ legal)) node)
+    | Const _ _ _ =>
+      obtain ⟨view₁, viewEq₁, step⟩ := bind_lift_ok step
+      cases Result.ok_injective (viewEq.symm.trans viewEq₁)
+      obtain ⟨_, _, step⟩ := bind_lift_ok step
+      obtain ⟨_, _, step⟩ := bind_lift_ok step
+      obtain ⟨⟨_, _⟩, mid, levels, step⟩ := bind_body_ok step
+      obtain ⟨_, pre⟩ := body_prefix _ _ levels
+      have readLevels := quote_levels_run_post laws wf mode legal levels
+      obtain ⟨⟨_, _⟩, _, constant, step⟩ := bind_body_ok step
+      cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+      exact readLevels.trans laws
+        (term_constant_run_post laws readLevels.wf readLevels.mode (allReplies_suffix (pre ▸ legal)) constant)
+  cases result with
+  | inr out =>
+    rcases out with ⟨_, _⟩
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok run).1)
+    exact readHead
+  | inl out =>
+    rcases out with ⟨en₁, head₁, spine₁, expr⟩
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨spineNodes, _, run⟩ := bind_lift_ok run
+    obtain ⟨len, _, run⟩ := bind_lift_ok run
+    obtain ⟨finish, mid₂, readSpine, run⟩ := bind_call_ok run
+    have post := (ih (3 : Fin 4) ({ start := 0#usize, «end» := len }, en₁, expr, spineNodes.start)
+      mid finish mid₂ readSpine).2 legal₁ readHead.wf readHead.mode
+        (readHead.backing.hintBasesUnpacked hints)
+    cases finish with
+    | inl finish =>
+      rcases finish with ⟨_, _⟩
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok run).1)
+      exact readHead.trans laws post
+    | inr finish =>
+      rcases finish with ⟨_, _⟩
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok run).1)
+      exact readHead.trans laws post
+
+resume_proof quote_step := by
+  quote_binder_step keeps laws ih legal wf mode hints v en run
+
+resume_proof quote_step := by
+  quote_binder_step keeps laws ih legal wf mode hints v en run
+
+finish_proof quote_step := by
+  quote_binder_step keeps laws ih legal wf mode hints v en run
 
 /-- Readback in recorded mode preserves each relation closed under checker
 term writes across both returning verdicts. -/
@@ -824,7 +866,7 @@ private theorem l014_ty_value_term_frame_run
     TermFrameRunPost keeps en en' := by
   rw [Twin.Body.Kernel.nbe.Engine.ty_value.eq_body] at run
   have post := (l014_rec_uncond own en.t en.env en.context (WF.EvalTransferWF.toStatic wf)
-    (30 : Fin 147) (en, ty) q (res, en') rest run).2 legal
+    Engine.ty_value.index (en, ty) q (res, en') rest run).2 legal
       ⟨⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩, trivial⟩ false ⟨mode, trivial⟩
   exact .of_teuc laws wf post.1.2 post.2.2
 
@@ -1226,7 +1268,7 @@ private theorem l014_sort_level_term_frame_run
     TermFrameRunPost keeps en en' := by
   rw [Twin.Body.Kernel.nbe.Engine.sort_level.eq_body] at run
   have post := (l014_rec_uncond own en.t en.env en.context (WF.EvalTransferWF.toStatic wf)
-    (25 : Fin 147) (en, v) q (res, en') rest run).2 legal
+    Engine.sort_level.index (en, v) q (res, en') rest run).2 legal
       ⟨⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩, trivial⟩ false ⟨mode, trivial⟩
   exact .of_teuc laws wf post.1.2 post.2.2
 
@@ -1303,7 +1345,7 @@ private theorem l014_infer_term_frame_run
     TermFrameRunPost keeps en en' := by
   rw [Twin.Body.Kernel.nbe.Engine.infer.eq_body] at run
   have post := (l014_rec_uncond own en.t en.env en.context (WF.EvalTransferWF.toStatic wf)
-    (20 : Fin 147) (en, check₁, env₁, e) q (res, en') rest run).2 legal
+    Engine.infer.index (en, check₁, env₁, e) q (res, en') rest run).2 legal
       ⟨⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩, trivial, trivial, trivial⟩
       false ⟨mode, trivial, trivial, trivial⟩
   exact .of_teuc laws wf post.1.2 post.2.2

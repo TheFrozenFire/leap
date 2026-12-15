@@ -13,7 +13,7 @@ encoding + publishing a module artifact (`commit_module_artifact`) (`stateful-la
 
 namespace Layered.Stateful
 
-open ModuleRollbackProof (basePages rollbackModel)
+open ModuleRollbackProof (rollbackModel)
 
 section
 
@@ -792,9 +792,8 @@ private theorem maskRow_nil_map (l : List Model.Row) : l.map (Model.maskRow []) 
 private theorem repPacked_congr_other {s s' : parse.Input} {rows : U32 → Option env.Decl}
     (p : RepPacked s rows)
     (ht : s'.t = s.t) (henv : s'.env = s.env)
-    (hbase : s'.views.base = s.views.base) (hown : s'.views.owners = s.views.owners)
-    (hdep : s'.dependencies = s.dependencies) (hsm : s'.stream_memo = s.stream_memo)
-    (hrec : s'.recording_deps = s.recording_deps) :
+    (hown : s'.views.owners = s.views.owners)
+    (hdep : s'.dependencies = s.dependencies) :
     RepPacked s' rows := by
   refine {
     envRows := by rw [henv]; exact p.envRows
@@ -2803,35 +2802,6 @@ private theorem rollback_congr_failed_ok {s out : parse.Input} {cp : parse.trans
   rw [hs3', bind_ok]
   exact hcall
 
-/-- Helper: `DeclIdentityOK` transports across `k.flushed`. -/
-private theorem declIdentityOK_flushed {s : parse.Input} {k : Model.KM} {rows : U32 → Option env.Decl}
-    (h : DeclIdentityOK s k.toK.entries rows) : DeclIdentityOK s k.flushed.toK.entries rows := by
-  intro n d hd
-  have h0 := h n d hd
-  have hmem : ∀ e ∈ k.toK.entries, { e with checked := true } ∈ k.flushed.toK.entries := by
-    intro e he
-    simp only [Model.KM.flushed, Model.KM.toK, List.mem_map] at he ⊢
-    obtain ⟨me, hme, rfl⟩ := he
-    exact ⟨{ me with checked := true }, ⟨me, hme, rfl⟩, by cases me; rfl⟩
-  cases hi : d.identity with
-  | none => trivial
-  | some idv =>
-    rw [hi] at h0
-    cases idv with
-    | Inductive _ _ _ _ _ _ _ _ => exact h0
-    | Constructor _ _ _ _ => exact h0
-    | Theorem _ =>
-      obtain ⟨e, he, sig, v, hed, hsig⟩ := h0
-      exact ⟨{ e with checked := true }, hmem e he, sig, v, hed, hsig⟩
-    | Body val isThm =>
-      cases isThm with
-      | true =>
-        obtain ⟨e, he, sig, v, hed, hsig, hv⟩ := h0
-        exact ⟨{ e with checked := true }, hmem e he, sig, v, hed, hsig, hv⟩
-      | false =>
-        obtain ⟨e, he, sig, v, u, hed, hsig, hv, hu⟩ := h0
-        exact ⟨{ e with checked := true }, hmem e he, sig, v, u, hed, hsig, hv, hu⟩
-
 /-- Helper: build `Model.KM.Inv` for the dummy failed state used to invoke public `rollback_repM_sim`
 on the outer `publication` mark after `commit_module_inner_for_encode_sim_strong` succeeds. -/
 private theorem km_inv_dummy_outer {k : Model.KM} {mIn mOut : Model.Mark} {ms : List Model.Mark}
@@ -3072,7 +3042,7 @@ private theorem rollback_prepublish_outer
   have hExtFailed : ArenasExtend s' { s' with transaction_failed := true } :=
     (arenasExtend_of_eq rfl rfl rfl).1
   have hpackedFailed : RepPacked { s' with transaction_failed := true } g'.rows :=
-    repPacked_congr_other hrep'.packed rfl rfl rfl rfl rfl rfl rfl
+    repPacked_congr_other hrep'.packed rfl rfl rfl rfl
   have hrepDummy : RepMFailed { s' with transaction_failed := true } kDummy g' ctr := {
     failed := ⟨rfl, rfl⟩
     packed := hpackedFailed
@@ -3126,138 +3096,6 @@ private theorem rollback_prepublish_outer
 
 /-! ### Section 7D: Inner module commit and freeze frames -/
 
-private theorem terms_freeze_basePages_local {t tf : term.Terms}
-    {names : verified_arena.Arena (alloc.sync.Arc Str)}
-    (hphys : TermsPhysOK t) (hnames : TermNamesIn t names)
-    (hfz : term.Terms.freeze t = .ok tf) :
-    basePages tf.scope.packed.base = basePages t.scope.packed.base ∧
-    basePages tf.scope.extra.base = basePages t.scope.extra.base ∧
-    basePages tf.scope.level_args.base = basePages t.scope.level_args.base ∧
-    basePages tf.scope.wide_masks.base = basePages t.scope.wide_masks.base ∧
-    basePages tf.scope.nats.base = basePages t.scope.nats.base ∧
-    basePages tf.scope.strs.base = basePages t.scope.strs.base ∧
-    basePages tf.scope.free_bounds.base = basePages t.scope.free_bounds.base ∧
-    basePages tf.u.levels.base = basePages t.u.levels.base := by
-  have hfz0 := hfz
-  unfold term.Terms.freeze at hfz0
-  obtain ⟨⟨b, sc⟩, scCall, hfz0⟩ := bind_eq_ok hfz0
-  obtain ⟨_, hassert, hfz0⟩ := bind_eq_ok hfz0
-  obtain ⟨u, uCall, hfz0⟩ := bind_eq_ok hfz0
-  have htEq := (Result.ok_injective hfz0).symm
-  rw [htEq]
-  have hbTrue : b = true := massert_ok hassert
-  subst hbTrue
-  have levelPages : basePages u.levels.base = basePages t.u.levels.base := by
-    unfold term.Universes.freeze at uCall
-    obtain ⟨⟨b0, l0⟩, hl0, uCall⟩ := bind_eq_ok uCall
-    obtain ⟨_, _, uCall⟩ := bind_eq_ok uCall
-    obtain ⟨⟨b1, m1⟩, _, uCall⟩ := bind_eq_ok uCall
-    obtain ⟨_, _, uCall⟩ := bind_eq_ok uCall
-    cases Result.ok_injective uCall
-    exact arenaFreezePages_local hphys.store.terms.levelsWF hl0
-  unfold scope_backend.Storage.freeze at scCall
-  obtain ⟨leased1, _, scCall⟩ := bind_eq_ok scCall
-  cases leased1 with
-  | true => cases (Prod.mk.inj (Result.ok_injective scCall)).1
-  | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte] at scCall
-    obtain ⟨leased2, _, scCall⟩ := bind_eq_ok scCall
-    cases leased2 with
-    | true => cases (Prod.mk.inj (Result.ok_injective scCall)).1
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte] at scCall
-      obtain ⟨leased3, _, scCall⟩ := bind_eq_ok scCall
-      cases leased3 with
-      | true => cases (Prod.mk.inj (Result.ok_injective scCall)).1
-      | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte] at scCall
-        obtain ⟨sc1, hflush, scCall⟩ := bind_eq_ok scCall
-        obtain ⟨⟨flag, p⟩, hp, scCall⟩ := bind_eq_ok scCall
-        obtain ⟨⟨extra, args, masks, nats, strs, bounds, hints, successful⟩, rest, scCall⟩ := bind_eq_ok scCall
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective scCall)
-        obtain ⟨⟨fb, ft, ftb, rfl⟩, _, afterFlush⟩ := Layered.Terms.flush_free_tail_spec hphys.store.terms hflush
-        have flushBase := (Layered.Stateful.flush_free_tail_backing hflush).2.1
-        have wf := hphys.store.terms.store
-        have packedPages := arenaFreezePages_local wf.packed hp
-        have aux : basePages extra.base = basePages t.scope.extra.base ∧
-            basePages args.base = basePages t.scope.level_args.base ∧
-            basePages masks.base = basePages t.scope.wide_masks.base ∧
-            basePages nats.base = basePages t.scope.nats.base ∧
-            basePages strs.base = basePages t.scope.strs.base ∧
-            basePages bounds.base = basePages t.scope.free_bounds.base := by
-          unwind rest
-          all_goals
-            first
-            | (have impossible := congrArg (fun x => x.2.2.2.2.2.2.2) (Result.ok_injective rest); cases impossible; done)
-            | (cases Result.ok_injective rest
-               exact ⟨arenaFreezePages_local wf.extra (by assumption),
-                 arenaFreezePages_local wf.level_args (by assumption),
-                 arenaFreezePages_local wf.wide_masks (by assumption),
-                 arenaFreezePages_local wf.nats (by assumption),
-                 arenaFreezePages_local wf.strs (by assumption),
-                 (arenaFreezePages_local afterFlush.store.free_bounds (by assumption)).trans (congrArg basePages flushBase)⟩)
-        exact ⟨packedPages, aux.1, aux.2.1, aux.2.2.1, aux.2.2.2.1, aux.2.2.2.2.1, aux.2.2.2.2.2, levelPages⟩
-
-private theorem terms_rewind_basePages_local {tf tout : term.Terms} {cp : term.TermsCheckpoint}
-    (hfzPhys : TermsPhysOK tf) (hrw : term.Terms.rewind tf cp = .ok tout) :
-    basePages tout.scope.packed.base = basePages tf.scope.packed.base ∧
-    basePages tout.scope.extra.base = basePages tf.scope.extra.base ∧
-    basePages tout.scope.level_args.base = basePages tf.scope.level_args.base ∧
-    basePages tout.scope.wide_masks.base = basePages tf.scope.wide_masks.base ∧
-    basePages tout.scope.nats.base = basePages tf.scope.nats.base ∧
-    basePages tout.scope.strs.base = basePages tf.scope.strs.base ∧
-    basePages tout.scope.free_bounds.base = basePages tf.scope.free_bounds.base ∧
-    basePages tout.u.levels.base = basePages tf.u.levels.base := by
-  have hrw0 := hrw
-  unfold term.Terms.rewind at hrw0
-  obtain ⟨mid, nodeCall, hrw0⟩ := bind_eq_ok hrw0
-  obtain ⟨u, levelCall, hrw0⟩ := bind_eq_ok hrw0
-  have htEq := (Result.ok_injective hrw0).symm
-  rw [htEq]
-  unfold term.Terms.rewind_nodes at nodeCall
-  iterate 3 obtain ⟨_, _, nodeCall⟩ := bind_eq_ok nodeCall
-  obtain ⟨⟨_, sc⟩, rewind, nodeCall⟩ := bind_eq_ok nodeCall
-  obtain ⟨_, checked, nodeCall⟩ := bind_eq_ok nodeCall
-  rw [massert_ok checked] at rewind
-  cases Result.ok_injective nodeCall
-  obtain ⟨_, _, _, packed, extra, args, masks, nats, strs, bounds, _⟩ :=
-    storage_rewind_post hfzPhys.store.terms.store.free_bounds hfzPhys.store.terms.freeBounds.sorted rewind
-  unfold term.Universes.rewind at levelCall
-  obtain ⟨⟨_, a, _⟩, rewound, levelCall⟩ := bind_eq_ok levelCall
-  obtain ⟨_, _, levelCall⟩ := bind_eq_ok levelCall
-  cases Result.ok_injective levelCall
-  unfold verified_level_store.rewind at rewound
-  obtain ⟨⟨removed, a'⟩, drained, rewound⟩ := bind_eq_ok rewound
-  have levelPages : basePages a.base = basePages tf.u.levels.base := by
-    cases removed with
-    | none => cases Result.ok_injective rewound; exact arenaDrainPages_local drained
-    | some _ => obtain ⟨_, _, rewound⟩ := bind_eq_ok rewound; cases Result.ok_injective rewound; exact arenaDrainPages_local drained
-  exact ⟨arenaTruncatePages_local packed, arenaTruncatePages_local extra, arenaTruncatePages_local args,
-    arenaTruncatePages_local masks, arenaTruncatePages_local nats, arenaTruncatePages_local strs,
-    arenaTruncatePages_local bounds, levelPages⟩
-
-private theorem env_rollback_basePages_local {e eout : env.Environment} {nmLen : Usize}
-    (hwNm : ArenaWF e.names) (hwNk : ArenaWF e.name_keys)
-    (henv : env.Environment.rollback_transaction e nmLen = .ok eout) :
-    basePages eout.names.base = basePages e.names.base ∧
-    basePages eout.name_keys.base = basePages e.name_keys.base := by
-  unfold env.Environment.rollback_transaction at henv
-  iterate 11 obtain ⟨_, _, henv⟩ := bind_eq_ok henv
-  obtain ⟨⟨_, _⟩, freezeNames, henv⟩ := bind_eq_ok henv
-  obtain ⟨_, _, henv⟩ := bind_eq_ok henv
-  obtain ⟨⟨_, _⟩, freezeKeys, henv⟩ := bind_eq_ok henv
-  obtain ⟨_, _, henv⟩ := bind_eq_ok henv
-  obtain ⟨⟨_, _⟩, cutNames, henv⟩ := bind_eq_ok henv
-  obtain ⟨_, _, henv⟩ := bind_eq_ok henv
-  obtain ⟨⟨_, _⟩, cutKeys, henv⟩ := bind_eq_ok henv
-  obtain ⟨_, _, henv⟩ := bind_eq_ok henv
-  have heEq := (Result.ok_injective henv).symm
-  rw [heEq]
-  exact ⟨(arenaTruncatePages_local cutNames).trans (arenaFreezePages_local hwNm freezeNames),
-    (arenaTruncatePages_local cutKeys).trans (arenaFreezePages_local hwNk freezeKeys)⟩
-
-
-set_option maxHeartbeats 2500000 in
 /-- Finish the physical close after a successful flush, restoring masked rows and
 committing the inner checkpoint. The writer and importer supply the same physical
 relations on the input to close. -/
@@ -3850,70 +3688,12 @@ theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Digest}
   have hdepsTail2 : MemoTailClear s2.dependencies :=
     rollback_depsTail hp.depsTail (hsmInCp.symm ▸ hinner)
   -- Transport `SingleBaseImage` across `s → s2 → sf`
-  have hSingleStep1 : ∀ img, SingleBaseImage s img → SingleBaseImage s2 img := by
-    intro img himg
-    have htfPages := terms_freeze_basePages_local hp.terms.phys hp.termNames hfz1_call
-    have hrwPages := terms_rewind_basePages_local hfz1Phys hrw1_call
-    have henvPages := env_rollback_basePages_local hp.keys.keys.tables.1 hp.keys.keys.tables.2.1 henv1
-    have hdeclsFlat : s2.env.decls.flat = s.env.decls.flat :=
-      hag1.2.1.trans (hjEnv0.2.1 smIn.e0 (by simp))
-    have hnmFlat : s2.env.name_map.flat = s.env.name_map.flat :=
-      hag1.2.2.2.1.trans (hjEnv0.2.2.2.1 smIn.e0 (by simp))
-    have hniFlat : s2.env.name_intern.flat = s.env.name_intern.flat :=
-      hag1.2.2.2.2.2.1.trans (hjEnv0.2.2.2.2.2.1 smIn.e0 (by simp))
-    have hlmFlat : s2.t.u.map.base.flat = s.t.u.map.base.flat :=
-      (Layered.Session.terms_rewind_map_flat hrw1_call).trans
-        (Layered.Session.terms_freeze_map_flat hfz1_call)
-    have hintsAt : s2.t.scope.hints.packed = s.t.scope.hints.packed :=
-      hrw1Back.2.1.trans hfz1Back.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-    obtain ⟨p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15⟩ := himg
-    exact ⟨basePagesMatch_congr (hrwPages.1.trans htfPages.1) p1,
-      basePagesMatch_congr (hrwPages.2.1.trans htfPages.2.1) p2,
-      basePagesMatch_congr (hrwPages.2.2.1.trans htfPages.2.2.1) p3,
-      basePagesMatch_congr (hrwPages.2.2.2.1.trans htfPages.2.2.2.1) p4,
-      basePagesMatch_congr (hrwPages.2.2.2.2.1.trans htfPages.2.2.2.2.1) p5,
-      basePagesMatch_congr (hrwPages.2.2.2.2.2.1.trans htfPages.2.2.2.2.2.1) p6,
-      basePagesMatch_congr (hrwPages.2.2.2.2.2.2.1.trans htfPages.2.2.2.2.2.2.1) p7,
-      basePagesMatch_congr (hrwPages.2.2.2.2.2.2.2.trans htfPages.2.2.2.2.2.2.2) p8,
-      basePagesMatch_congr henvPages.1 p9,
-      basePagesMatch_congr henvPages.2 p10,
-      by dsimp only; rw [hlmFlat]; exact p11,
-      by dsimp only; rw [hnmFlat]; exact p12,
-      by dsimp only; rw [hniFlat]; exact p13,
-      by dsimp only; rw [hdeclsFlat]; exact p14,
-      by rw [hintsAt]; exact p15⟩
-  have hSingleStep2 : ∀ img, SingleBaseImage s2 img → SingleBaseImage sf img := by
-    intro img himg
-    have htfPages := terms_freeze_basePages_local ht2Phys htn2 hfz2
-    have hrwPages := terms_rewind_basePages_local hfz2Phys hrw2
-    have henvPages := env_rollback_basePages_local hwNm2 hwNk2 henv2
-    have hdeclsFlat : sf.env.decls.flat = s2.env.decls.flat :=
-      hag2.2.1.trans (hjEnv1.2.1 smOut.e0 (by simp))
-    have hnmFlat : sf.env.name_map.flat = s2.env.name_map.flat :=
-      hag2.2.2.2.1.trans (hjEnv1.2.2.2.1 smOut.e0 (by simp))
-    have hniFlat : sf.env.name_intern.flat = s2.env.name_intern.flat :=
-      hag2.2.2.2.2.2.1.trans (hjEnv1.2.2.2.2.2.1 smOut.e0 (by simp))
-    have hlmFlat : sf.t.u.map.base.flat = s2.t.u.map.base.flat :=
-      (Layered.Session.terms_rewind_map_flat hrw2).trans
-        (Layered.Session.terms_freeze_map_flat hfz2)
-    have hintsAt : sf.t.scope.hints.packed = s2.t.scope.hints.packed :=
-      hrw2Back.2.1.trans hfz2Back.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-    obtain ⟨p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15⟩ := himg
-    exact ⟨basePagesMatch_congr (hrwPages.1.trans htfPages.1) p1,
-      basePagesMatch_congr (hrwPages.2.1.trans htfPages.2.1) p2,
-      basePagesMatch_congr (hrwPages.2.2.1.trans htfPages.2.2.1) p3,
-      basePagesMatch_congr (hrwPages.2.2.2.1.trans htfPages.2.2.2.1) p4,
-      basePagesMatch_congr (hrwPages.2.2.2.2.1.trans htfPages.2.2.2.2.1) p5,
-      basePagesMatch_congr (hrwPages.2.2.2.2.2.1.trans htfPages.2.2.2.2.2.1) p6,
-      basePagesMatch_congr (hrwPages.2.2.2.2.2.2.1.trans htfPages.2.2.2.2.2.2.1) p7,
-      basePagesMatch_congr (hrwPages.2.2.2.2.2.2.2.trans htfPages.2.2.2.2.2.2.2) p8,
-      basePagesMatch_congr henvPages.1 p9,
-      basePagesMatch_congr henvPages.2 p10,
-      by dsimp only; rw [hlmFlat]; exact p11,
-      by dsimp only; rw [hnmFlat]; exact p12,
-      by dsimp only; rw [hniFlat]; exact p13,
-      by dsimp only; rw [hdeclsFlat]; exact p14,
-      by rw [hintsAt]; exact p15⟩
+  have hSingleStep1 := (ModuleRollbackProof.rollbackPackedImage hp hm' (hsmInCp.symm ▸ hinner)).1
+  have hSingleStep2 : ∀ img, SingleBaseImage s2 img → SingleBaseImage sf img :=
+    ModuleRollbackProof.rollbackImage ht2Phys htn2 hwNm2 hwNk2
+      (hag2.2.1.trans (hjEnv1.2.1 smOut.e0 (by simp)))
+      (hag2.2.2.2.1.trans (hjEnv1.2.2.2.1 smOut.e0 (by simp)))
+      (hag2.2.2.2.2.2.1.trans (hjEnv1.2.2.2.2.2.1 smOut.e0 (by simp))) houter
   have hlenMs : srest.length = ms.length := by
     have hlen := hm'.model.lenEq; simp only [hkMarks, List.length_cons] at hlen; omega
   have horder : ∀ n ∈ ms, n.len ≤ mOut.len := fun n hn => by
@@ -4135,6 +3915,62 @@ theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Digest}
       identityOK := hrepOut.identityOK
       prefixSafeRowRefs := hrepOut.prefixSafeRowRefs }⟩
 
+private theorem installed_unmasked {sFl sOut : parse.Input} {k : Model.KM}
+    {g : RepGhost} {ctr : Nat} {v : Model.View} {idx : Model.ModIdx}
+    (rep : RepM sFl k g ctr) (inv : k.Inv) (active : k.view = some v) (owner : v.module = idx)
+    (back : ArenasExtend sOut sFl)
+    (blocks : List.Forall₂
+      (fun blk e => List.Forall₂ (fun h r => DenotesName sOut h r.name) blk.val e.wireRows)
+      sFl.views.installed_blocks.val (k.entries.filter (·.owner == some idx))) :
+    ∀ blk ∈ sFl.views.installed_blocks.val, ∀ h ∈ blk.val,
+      unmaskedRows sFl.views.partial_definitions.val g.rows h = g.rows h := by
+  intro blk present h member
+  obtain ⟨entry, found, block⟩ := Model.forall₂_mem_left blocks present
+  obtain ⟨row, inWire, denoted⟩ := Model.forall₂_mem_left block member
+  obtain ⟨inEntries, owned⟩ := List.mem_filter.mp found
+  have rowOwner := Model.KM.ownerOf_of_mem inv inEntries ((entry.wireRows_mem_iff row).mp inWire)
+  rw [beq_iff_eq.mp owned, ← owner] at rowOwner
+  apply unmaskedRows_of_not_mem
+  intro d hd same
+  obtain ⟨mask, inMask, _, _, _, named, _⟩ := Model.forall₂_mem_left rep.views.maskedExact hd
+  rw [same] at named
+  have eq := named.functional (denoted.mono back)
+  exact rep.views.maskOwners v active mask inMask (eq.symm ▸ rowOwner)
+
+private theorem unmasked_rec_display
+    {sFl sOut : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (hrepFl : RepM sFl k g ctr)
+    (hkeysOut : sOut.env.name_keys = sFl.env.name_keys)
+    (hdomSame : ∀ h, (unmaskedRows sFl.views.partial_definitions.val g.rows h).isSome ↔ (g.rows h).isSome)
+    (hlookCopOf : ∀ x, lookupModU32 sOut.views.copy_of x = lookupModU32 sFl.views.copy_of x)
+    (hExtOutFl : ArenasExtend sOut sFl) :
+    RecDisplaySuffixAt sOut (unmaskedRows sFl.views.partial_definitions.val g.rows)
+      (sFl.views.installed_blocks.val.flatMap (·.val)) := by
+  let rows2 := unmaskedRows sFl.views.partial_definitions.val g.rows
+  have hndPds := hrepFl.views.maskedNodup
+  intro x d par suf sufStr oh opar dnH dnPar hmem hx hpar hrec hcell hsuf hcoX hcoP hdnH hdnP
+  have hxOld : g.rows x = some d := by
+    have hout : ∀ d0 ∈ sFl.views.partial_definitions.val, d0.«name» ≠ x := by
+      intro d0 hd0 heq
+      rw [← heq] at hx
+      change unmaskedRows sFl.views.partial_definitions.val g.rows d0.«name» = some d at hx
+      rw [unmaskedRows_of_mem hndPds hd0] at hx
+      cases Option.some.inj hx
+      obtain ⟨_, _, _, _, _, _, _, hk⟩ := hrec
+      have hp := (hrepFl.views.maskedDeclOK d hd0).plain
+      rw [hk] at hp; exact hp.elim
+    simpa only [unmaskedRows_of_not_mem hout] using hx
+  have hparOld : ∃ dPar, g.rows par = some dPar := by
+    obtain ⟨dP, hdP⟩ := hpar
+    change rows2 par = some dP at hdP
+    have present : (rows2 par).isSome := by rw [hdP]; rfl
+    exact Option.isSome_iff_exists.mp ((hdomSame par).mp present)
+  have hcellOld : arenaCell sFl.env.name_keys x.val = some (.Str par suf) := by
+    rw [← hkeysOut]; exact hcell
+  rw [hlookCopOf] at hcoX hcoP
+  exact hrepFl.views.recDisplaySuffix x d par suf sufStr oh opar dnH dnPar hmem hxOld hparOld
+    hrec hcellOld hsuf hcoX hcoP (hdnH.mono hExtOutFl) (hdnP.mono hExtOutFl)
+
 private theorem commit_module_inner_for_encode_sim_strong
     {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
@@ -4291,7 +4127,7 @@ private theorem commit_module_inner_for_encode_sim_strong
       have hsame : sMid0 = { sMid with views := { sMid.views with installed_blocks := alloc.vec.Vec.new _ } } := by
         cases sMid0; dsimp only [sMid, s0] at hMidViews ⊢; congr 1
       rw [hsame]
-      exact repPacked_congr_other hp rfl rfl rfl rfl rfl rfl rfl
+      exact repPacked_congr_other hp rfl rfl rfl rfl
     have hMid0Marks : RepMarksM sMid0 kMid ⟨g.rows, smIn :: smOut :: srest⟩ ctr := by
       have hm := hMidPacked.2
       have hsame : sMid0 = { sMid with views := { sMid.views with installed_blocks := alloc.vec.Vec.new _ } } := by
@@ -4571,78 +4407,9 @@ private theorem commit_module_inner_for_encode_sim_strong
         have hbf := (hblks hnatV).2
         rw [hvMod] at hbf
         exact hbf.imp fun blk e hfl => hfl.imp fun h r hdn => hdn.mono hExtFlOut
-      -- Every handle in `installed_blocks` is unmasked (`g'.rows h = g.rows h`)
-      have hblkSameRow : ∀ blk ∈ s.views.installed_blocks.val, ∀ h ∈ blk.val, g'.rows h = g.rows h := by
-        intro blk hblk h hh
-        have hout : ∀ d ∈ sFl.views.partial_definitions.val, d.«name» ≠ h := by
-          intro d hd heq
-          obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hblk
-          have hltE : i < (k'.entries.filter (·.owner == some M.index)).length :=
-            hblksForall.length_eq ▸ (List.getElem?_eq_some_iff.mp hi).1
-          let e := (k'.entries.filter (·.owner == some M.index))[i]'hltE
-          have hfl := forall₂_getElem? hblksForall hi (List.getElem?_eq_getElem hltE)
-          obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hh
-          have hltR : j < e.wireRows.length := hfl.length_eq ▸ (List.getElem?_eq_some_iff.mp hj).1
-          let r := e.wireRows[j]'hltR
-          have hdnR : DenotesName sOut h r.name :=
-            forall₂_getElem? (R := fun h r => DenotesName sOut h r.name) hfl hj (List.getElem?_eq_getElem hltR)
-          have heMem : e ∈ k.flushed.entries ∧ e.owner = some M.index := by
-            have := List.mem_filter.mp (List.getElem_mem hltE)
-            exact ⟨this.1, by simpa using this.2⟩
-          have hrInRows : r ∈ e.rows :=
-            (Model.wireRows_perm e.decl e.rows).subset (List.getElem_mem hltR)
-          have hownR : k.flushed.ownerOf r.name = some M.index := by
-            unfold Model.KM.ownerOf
-            cases hfind : k.flushed.entries.find? (fun e' => e'.rows.any (·.name == r.name)) with
-            | none =>
-              exfalso
-              have := List.find?_eq_none.mp hfind e heMem.1
-              simp only [List.any_eq_true, beq_iff_eq, not_exists, not_and] at this
-              exact this r hrInRows rfl
-            | some e' =>
-              have he'Mem := List.mem_of_find?_eq_some hfind
-              have hany := List.find?_some (p := fun e' : Model.MEntry => e'.rows.any (·.name == r.name)) hfind
-              obtain ⟨r', hr', hr'Eq⟩ := List.any_eq_true.mp hany
-              have hr'Name : r'.name = r.name := by simpa using hr'Eq
-              have hndAll := Model.KM.allRows_names_nodup hinvFl
-              rw [Model.allRows_toK] at hndAll
-              have heEq : e' = e := Model.entry_eq_of_names_nodup hndAll he'Mem heMem.1 hr' hrInRows hr'Name
-              rw [heEq]; exact heMem.2
-          obtain ⟨mi, hmi⟩ := List.mem_iff_getElem?.mp hd
-          have hltM : mi < k.flushed.masked.length :=
-            hrepFl.views.maskedExact.length_eq ▸ (List.getElem?_eq_some_iff.mp hmi).1
-          let m := k.flushed.masked[mi]'hltM
-          obtain ⟨_, _, _, hdnM, _⟩ := forall₂_getElem? hrepFl.views.maskedExact hmi (List.getElem?_eq_getElem hltM)
-          rw [heq] at hdnM
-          have hnmEq : m.actualName = r.name := DenotesName.functional hdnM (hdnR.mono hExtOutFl)
-          have hneOwn := hrepFl.views.maskOwners v hkv m (List.getElem_mem hltM)
-          rw [hnmEq, hvMod] at hneOwn
-          exact hneOwn hownR
-        exact unmaskedRows_of_not_mem hout
-      -- `RecDisplaySuffixAt sOut g'.rows (s.views.installed_blocks.val.flatMap (·.val))`
-      have hrecSuf : RecDisplaySuffixAt sOut g'.rows (s.views.installed_blocks.val.flatMap (·.val)) := by
-        intro x d par suf sufStr oh opar dnH dnPar hmem hx hpar hrec hcell hsuf hcoX hcoP hdnH hdnP
-        have hxOld : g.rows x = some d := by
-          have hout : ∀ d0 ∈ sFl.views.partial_definitions.val, d0.«name» ≠ x := by
-            intro d0 hd0 heq
-            rw [← heq] at hx
-            change unmaskedRows sFl.views.partial_definitions.val g.rows d0.«name» = some d at hx
-            rw [unmaskedRows_of_mem hndPds hd0] at hx
-            cases Option.some.inj hx
-            obtain ⟨_, _, _, _, _, _, _, hk⟩ := hrec
-            have hp := (hrepFl.views.maskedDeclOK d hd0).plain
-            rw [hk] at hp; exact hp.elim
-          simpa only [g', rows2, unmaskedRows_of_not_mem hout] using hx
-        have hparOld : ∃ dPar, g.rows par = some dPar := by
-          obtain ⟨dP, hdP⟩ := hpar
-          change rows2 par = some dP at hdP
-          have present : (rows2 par).isSome := by rw [hdP]; rfl
-          exact Option.isSome_iff_exists.mp ((hdomSame par).mp present)
-        have hcellOld : arenaCell sFl.env.name_keys x.val = some (.Str par suf) := by
-          rw [← hkeysOut]; exact hcell
-        rw [hlookCopOf] at hcoX hcoP
-        exact hrepFl.views.recDisplaySuffix x d par suf sufStr oh opar dnH dnPar hmem hxOld hparOld
-          hrec hcellOld hsuf hcoX hcoP (hdnH.mono hExtOutFl) (hdnP.mono hExtOutFl)
+      have hblkSameRow := installed_unmasked (sFl := sFl) hrepFl hinvFl hkvFl hvMod hExtOutFl hblksForall
+      have hrecSuf := unmasked_rec_display (sFl := sFl) (sOut := sOut)
+        hrepFl hkeysOut hdomSame hlookCopOf hExtOutFl
       -- Outer rollback conclusion
       have hcheckedOut : ∀ e ∈ k.entries.take mOut.len, e.checked = true := by
         have := hrep.marks.model.markChecked 1 (by rw [hgMarks]; simp)
@@ -5257,6 +5024,183 @@ private theorem from_owned_loop3_bytes :
           rw [hrec, hb4, hb3, hb2, hb1, hrf1, hrf2, hrf3]
           simp [List.append_assoc]
 
+private theorem decode_owned_table_bytes
+    {names levels terms decls displays : Slice U32} {params : Slice Bool}
+    {addrs : Slice (Array U8 32#usize × U32)} {nameBound : Nat}
+    {buf2 buf3 buf4 buf5 buf6 buf7 buf8 : alloc.vec.Vec U8} {i5 i8 i12 i15 : U32}
+    (hdeclBnd : ∀ h ∈ decls.val, h.val < nameBound)
+    (hdispBnd : ∀ d ∈ displays.val, d.val < nameBound)
+    (hZipL : (levels.val.zip params.val).length = levels.val.length)
+    (hZipD : ((decls.val.zip displays.val).zip addrs.val).length = decls.val.length)
+    (hi5v : i5.val = names.val.length)
+    (hi8v : i8.val = levels.val.length)
+    (hi12v : i12.val = terms.val.length)
+    (hi15v : i15.val = decls.val.length)
+    (hB2 : buf2.val = (core.num.U32.to_le_bytes i5).val ++
+      names.val.flatMap (fun w => (core.num.U32.to_le_bytes w).val))
+    (hB3 : buf3.val = buf2.val ++ (core.num.U32.to_le_bytes i8).val)
+    (hB4 : buf4.val = buf3.val ++ (levels.val.zip params.val).flatMap
+      (fun e => (core.num.U32.to_le_bytes e.1).val ++ [if e.2 then 1#u8 else 0#u8]))
+    (hB5 : buf5.val = buf4.val ++ (core.num.U32.to_le_bytes i12).val)
+    (hB6 : buf6.val = buf5.val ++ terms.val.flatMap (fun w => (core.num.U32.to_le_bytes w).val))
+    (hB7 : buf7.val = buf6.val ++ (core.num.U32.to_le_bytes i15).val)
+    (hB8 : buf8.val = buf7.val ++ ((decls.val.zip displays.val).zip addrs.val).flatMap
+      (fun e => (core.num.U32.to_le_bytes e.1.1).val ++ (core.num.U32.to_le_bytes e.1.2).val ++
+        e.2.1.val ++ (core.num.U32.to_le_bytes e.2.2).val)) :
+      Leap.Image.decodeArtifactTables nameBound (Layered.Check.u8ListToUInt8 (alloc.vec.Vec.deref buf8).val) =
+        some (names.val.map (·.val),
+          (levels.val.zip params.val).map (fun e => (e.1.val, if e.2 then 1 else 0)),
+          terms.val.map (·.val),
+          ((decls.val.zip displays.val).zip addrs.val).map
+            (fun e => ⟨e.1.1.val, e.1.2.val, Layered.Check.u8ListToUInt8 e.2.1.val, e.2.2.val⟩)) := by
+  let u8 := Layered.Check.u8ListToUInt8
+  have hu8App : ∀ a b, u8 (a ++ b) = u8 a ++ u8 b := fun a b => List.map_append ..
+  have hu8Flat : ∀ {α : Type} (l : List α) (f : α → List U8),
+      u8 (l.flatMap f) = (l.map (fun x => u8 (f x))).flatten := by
+    intro α l f; induction l with
+    | nil => rfl
+    | cons x xs ih => simp only [List.flatMap_cons, List.map_cons, List.flatten_cons, hu8App, ih]
+  have hfm : ∀ {α β : Type} (l : List α) (f : α → List β),
+      (l.map f).flatten = l.flatMap f := by
+    intro α β l f; induction l with
+    | nil => rfl
+    | cons x xs ih => simp only [List.map_cons, List.flatten_cons, List.flatMap_cons, ih]
+  let nChunks := names.val.map (fun w => Layered.Check.le32 w.val)
+  let lChunks := (levels.val.zip params.val).map (fun e => Layered.Check.le32 e.1.val ++ [if e.2 then 1 else 0])
+  let tChunks := terms.val.map (fun w => Layered.Check.le32 w.val)
+  let dChunks := ((decls.val.zip displays.val).zip addrs.val).map
+    (fun e => Layered.Check.le32 e.1.1.val ++ Layered.Check.le32 e.1.2.val ++ u8 e.2.1.val ++ Layered.Check.le32 e.2.2.val)
+  have hBytesEq : u8 (alloc.vec.Vec.deref buf8).val =
+      Layered.Check.le32 names.val.length ++ nChunks.flatten ++
+      (Layered.Check.le32 levels.val.length ++ lChunks.flatten ++
+      (Layered.Check.le32 terms.val.length ++ tChunks.flatten ++
+      (Layered.Check.le32 decls.val.length ++ dChunks.flatten))) := by
+    have hu8Le : ∀ w : U32, u8 (core.num.U32.to_le_bytes w).val = Layered.Check.le32 w.val :=
+      u8ListToUInt8_to_le_bytes_local
+    have hLMap : (levels.val.zip params.val).map
+        (fun e => Layered.Check.le32 e.1.val ++ u8 [if e.2 then 1#u8 else 0#u8]) = lChunks :=
+      List.map_congr_left fun e _ => by cases e.2 <;> rfl
+    simp only [alloc.vec.Vec.deref, Slice.from_val]
+    rw [hB8, hB7, hB6, hB5, hB4, hB3, hB2]
+    simp only [hu8App, hu8Le, hi5v, hi8v, hi12v, hi15v, hu8Flat, List.append_assoc]
+    rw [hLMap]
+    simp only [nChunks, tChunks, dChunks, List.append_assoc]
+  have hNC : nChunks.flatten.length = 4 * names.val.length := by
+    have : nChunks.flatten = names.val.flatMap (fun w => Layered.Check.le32 w.val) := hfm ..
+    rw [this]; induction names.val with
+    | nil => simp
+    | cons _ xs ih => simp [List.flatMap_cons, Layered.Check.le32_length, ih]; omega
+  have hLC : lChunks.flatten.length = 5 * levels.val.length := by
+    have : lChunks.flatten = (levels.val.zip params.val).flatMap
+        (fun e => Layered.Check.le32 e.1.val ++ [if e.2 then 1 else 0]) := hfm ..
+    rw [this, ← hZipL]; induction (levels.val.zip params.val) with
+    | nil => simp
+    | cons _ xs ih => simp [List.flatMap_cons, Layered.Check.le32_length, ih]; omega
+  have hTC : tChunks.flatten.length = 4 * terms.val.length := by
+    have : tChunks.flatten = terms.val.flatMap (fun w => Layered.Check.le32 w.val) := hfm ..
+    rw [this]; induction terms.val with
+    | nil => simp
+    | cons _ xs ih => simp [List.flatMap_cons, Layered.Check.le32_length, ih]; omega
+  have hDC : dChunks.flatten.length = 44 * decls.val.length := by
+    have : dChunks.flatten = ((decls.val.zip displays.val).zip addrs.val).flatMap
+        (fun e => Layered.Check.le32 e.1.1.val ++ Layered.Check.le32 e.1.2.val ++ u8 e.2.1.val ++ Layered.Check.le32 e.2.2.val) := hfm ..
+    rw [this, ← hZipD]; induction ((decls.val.zip displays.val).zip addrs.val) with
+    | nil => simp
+    | cons x xs ih =>
+      have hlen32 : (u8 x.2.1.val).length = 32 := by
+        simp only [u8, Layered.Check.u8ListToUInt8, List.length_map]; exact x.2.1.property
+      simp only [List.flatMap_cons, List.length_append, List.length_cons,
+        Layered.Check.le32_length, hlen32, ih]
+      omega
+  have hReadU32Tbl : ∀ (xs : List U32) (rest : List UInt8),
+      xs.length < 2 ^ 32 →
+      (xs.map (fun w => Layered.Check.le32 w.val)).flatten.length = 4 * xs.length →
+      Leap.Image.readU32Table (Layered.Check.le32 xs.length ++
+        (xs.map (fun w => Layered.Check.le32 w.val)).flatten ++ rest) =
+        some (xs.map (·.val), rest) := by
+    intro xs rest hlt hflen
+    unfold Leap.Image.readU32Table
+    rw [List.append_assoc, Layered.Check.cursor_bind_some
+      (Layered.Check.readCount_le32 hlt (by rw [List.length_append, hflen]; omega))]
+    exact Layered.Check.mapM_read_chunks (p := Leap.Image.readU32) (List.range xs.length)
+      (xs.map (fun w => Layered.Check.le32 w.val)) (xs.map (·.val))
+      (by simp) (by simp)
+      (fun k hk hy r => by
+        simp only [List.getElem_map]
+        exact Layered.Check.readU32_le32 (xs[k]'(by simpa using hk)).hBounds r) rest
+  have hReadLvlTbl : ∀ (rest : List UInt8),
+      Leap.Image.readLevelTable (Layered.Check.le32 levels.val.length ++ lChunks.flatten ++ rest) =
+        some ((levels.val.zip params.val).map (fun e => (e.1.val, if e.2 then 1 else 0)), rest) := by
+    intro rest
+    unfold Leap.Image.readLevelTable
+    rw [List.append_assoc, Layered.Check.cursor_bind_some
+      (Layered.Check.readCount_le32 (by rw [← hi8v]; exact i8.hBounds)
+        (by rw [List.length_append, hLC]; omega))]
+    exact Layered.Check.mapM_read_chunks
+      (p := (do pure ((← Leap.Image.readU32), (← Leap.Image.readByte)) : Leap.Image.Cursor (Nat × Nat)))
+      (List.range levels.val.length)
+      lChunks ((levels.val.zip params.val).map (fun e => (e.1.val, if e.2 then 1 else 0)))
+      (by simp [lChunks, hZipL]) (by simp [lChunks])
+      (fun k hk hy r => by
+        simp only [lChunks, List.getElem_map]
+        rw [List.append_assoc, Layered.Check.cursor_bind_some
+          (Layered.Check.readU32_le32 ((levels.val.zip params.val)[k]'(by simpa [lChunks] using hk)).1.hBounds _)]
+        simp only [List.singleton_append]
+        rw [Layered.Check.cursor_bind_some (Layered.Check.readByte_cons _ r)]
+        cases ((levels.val.zip params.val)[k]'(by simpa [lChunks] using hk)).2 <;> rfl) rest
+  have hReadRow : ∀ (e : (U32 × U32) × (Array U8 32#usize × U32)) (r : List UInt8),
+      e.1.1.val < nameBound → e.1.2.val < nameBound →
+      Leap.Image.readRow nameBound
+        (Layered.Check.le32 e.1.1.val ++ Layered.Check.le32 e.1.2.val ++ u8 e.2.1.val ++ Layered.Check.le32 e.2.2.val ++ r) =
+        some ((⟨e.1.1.val, e.1.2.val, u8 e.2.1.val, e.2.2.val⟩ : Leap.Image.BootRow), r) := by
+    intro e r h1 h2
+    unfold Leap.Image.readRow Leap.Image.readId
+    simp only [List.append_assoc]
+    rw [Layered.Check.cursor_bind_some (by
+      rw [Layered.Check.cursor_bind_some (Layered.Check.readU32_le32 e.1.1.hBounds _)]
+      have hnot : ¬ e.1.1.val ≥ nameBound := by omega
+      simp [hnot]; rfl)]
+    rw [Layered.Check.cursor_bind_some (by
+      rw [Layered.Check.cursor_bind_some (Layered.Check.readU32_le32 e.1.2.hBounds _)]
+      have hnot : ¬ e.1.2.val ≥ nameBound := by omega
+      simp [hnot]; rfl)]
+    have hlen32 : (u8 e.2.1.val).length = 32 := by
+      simp only [u8, Layered.Check.u8ListToUInt8, List.length_map]; exact e.2.1.property
+    rw [Layered.Check.cursor_bind_some (by simpa [hlen32] using Layered.Check.take_append (u8 e.2.1.val) _)]
+    rw [Layered.Check.cursor_bind_some (Layered.Check.readU32_le32 e.2.2.hBounds r)]
+    rfl
+  unfold Leap.Image.decodeArtifactTables
+  change ((((Leap.Image.readU32Table >>= fun ns => Leap.Image.readLevelTable >>= fun ls =>
+    Leap.Image.readU32Table >>= fun ts => Leap.Image.readCount 44 >>= fun n =>
+    (List.range n).mapM (fun _ => Leap.Image.readRow nameBound) >>= fun rows =>
+    pure (ns, ls, ts, rows)) (u8 (alloc.vec.Vec.deref buf8).val))).bind
+    fun p => if p.2 = [] then some p.1 else none) = _
+  rw [hBytesEq]
+  rw [Layered.Check.cursor_bind_some (hReadU32Tbl names.val _ (by rw [← hi5v]; exact i5.hBounds) hNC)]
+  rw [Layered.Check.cursor_bind_some (hReadLvlTbl _)]
+  rw [Layered.Check.cursor_bind_some (hReadU32Tbl terms.val _ (by rw [← hi12v]; exact i12.hBounds) hTC)]
+  rw [Layered.Check.cursor_bind_some (Layered.Check.readCount_le32 (by rw [← hi15v]; exact i15.hBounds)
+    (by rw [hDC]; omega))]
+  have hRowsM := Layered.Check.mapM_read_chunks (p := Leap.Image.readRow nameBound)
+    (List.range decls.val.length) dChunks
+    (((decls.val.zip displays.val).zip addrs.val).map
+      (fun e => (⟨e.1.1.val, e.1.2.val, u8 e.2.1.val, e.2.2.val⟩ : Leap.Image.BootRow)))
+    (by simp [dChunks, hZipD]) (by simp [dChunks])
+    (fun k hk hy r => by
+      simp only [dChunks, List.getElem_map]
+      have hk' : k < ((decls.val.zip displays.val).zip addrs.val).length := by simpa [dChunks] using hk
+      let e := ((decls.val.zip displays.val).zip addrs.val)[k]'hk'
+      have he1 : e.1.1 ∈ decls.val := by
+        have := List.of_mem_zip (List.of_mem_zip (List.getElem_mem hk')).1
+        exact this.1
+      have he2 : e.1.2 ∈ displays.val := by
+        have := List.of_mem_zip (List.of_mem_zip (List.getElem_mem hk')).1
+        exact this.2
+      exact hReadRow e r (hdeclBnd _ he1) (hdispBnd _ he2)) ([] : List UInt8)
+  rw [List.append_nil] at hRowsM
+  rw [Layered.Check.cursor_bind_some hRowsM]
+  rfl
+
 private theorem mappedArtifactRows_encoded_tables_decode
     {names levels terms decls displays : Slice U32} {params : Slice Bool}
     {addrs : Slice (Array U8 32#usize × U32)} {nb lb tb : Usize}
@@ -5591,153 +5535,8 @@ private theorem mappedArtifactRows_encoded_tables_decode
       congr 1; apply Slice.ext
       simp [Slice.from_val, List.slice, alloc.vec.Vec.len]
     refine ⟨alloc.vec.Vec.deref buf8, hTbl, ?_⟩
-    let u8 := Layered.Check.u8ListToUInt8
-    have hu8App : ∀ a b, u8 (a ++ b) = u8 a ++ u8 b := fun a b => List.map_append ..
-    have hu8Flat : ∀ {α : Type} (l : List α) (f : α → List U8),
-        u8 (l.flatMap f) = (l.map (fun x => u8 (f x))).flatten := by
-      intro α l f; induction l with
-      | nil => rfl
-      | cons x xs ih => simp only [List.flatMap_cons, List.map_cons, List.flatten_cons, hu8App, ih]
-    have hfm : ∀ {α β : Type} (l : List α) (f : α → List β),
-        (l.map f).flatten = l.flatMap f := by
-      intro α β l f; induction l with
-      | nil => rfl
-      | cons x xs ih => simp only [List.map_cons, List.flatten_cons, List.flatMap_cons, ih]
-    let nChunks := names.val.map (fun w => Layered.Check.le32 w.val)
-    let lChunks := (levels.val.zip params.val).map (fun e => Layered.Check.le32 e.1.val ++ [if e.2 then 1 else 0])
-    let tChunks := terms.val.map (fun w => Layered.Check.le32 w.val)
-    let dChunks := ((decls.val.zip displays.val).zip addrs.val).map
-      (fun e => Layered.Check.le32 e.1.1.val ++ Layered.Check.le32 e.1.2.val ++ u8 e.2.1.val ++ Layered.Check.le32 e.2.2.val)
-    have hBytesEq : u8 (alloc.vec.Vec.deref buf8).val =
-        Layered.Check.le32 names.val.length ++ nChunks.flatten ++
-        (Layered.Check.le32 levels.val.length ++ lChunks.flatten ++
-        (Layered.Check.le32 terms.val.length ++ tChunks.flatten ++
-        (Layered.Check.le32 decls.val.length ++ dChunks.flatten))) := by
-      have hu8Le : ∀ w : U32, u8 (core.num.U32.to_le_bytes w).val = Layered.Check.le32 w.val :=
-        u8ListToUInt8_to_le_bytes_local
-      have hLMap : (levels.val.zip params.val).map
-          (fun e => Layered.Check.le32 e.1.val ++ u8 [if e.2 then 1#u8 else 0#u8]) = lChunks :=
-        List.map_congr_left fun e _ => by cases e.2 <;> rfl
-      simp only [alloc.vec.Vec.deref, Slice.from_val]
-      rw [hB8, hB7, hB6, hB5, hB4, hB3, hB2]
-      simp only [hu8App, hu8Le, hi5v, hi8v, hi12v, hi15v, hu8Flat, List.append_assoc]
-      rw [hLMap]
-      simp only [nChunks, tChunks, dChunks, List.append_assoc]
-    have hNC : nChunks.flatten.length = 4 * names.val.length := by
-      have : nChunks.flatten = names.val.flatMap (fun w => Layered.Check.le32 w.val) := hfm ..
-      rw [this]; induction names.val with
-      | nil => simp
-      | cons _ xs ih => simp [List.flatMap_cons, Layered.Check.le32_length, ih]; omega
-    have hLC : lChunks.flatten.length = 5 * levels.val.length := by
-      have : lChunks.flatten = (levels.val.zip params.val).flatMap
-          (fun e => Layered.Check.le32 e.1.val ++ [if e.2 then 1 else 0]) := hfm ..
-      rw [this, ← hZipL]; induction (levels.val.zip params.val) with
-      | nil => simp
-      | cons _ xs ih => simp [List.flatMap_cons, Layered.Check.le32_length, ih]; omega
-    have hTC : tChunks.flatten.length = 4 * terms.val.length := by
-      have : tChunks.flatten = terms.val.flatMap (fun w => Layered.Check.le32 w.val) := hfm ..
-      rw [this]; induction terms.val with
-      | nil => simp
-      | cons _ xs ih => simp [List.flatMap_cons, Layered.Check.le32_length, ih]; omega
-    have hDC : dChunks.flatten.length = 44 * decls.val.length := by
-      have : dChunks.flatten = ((decls.val.zip displays.val).zip addrs.val).flatMap
-          (fun e => Layered.Check.le32 e.1.1.val ++ Layered.Check.le32 e.1.2.val ++ u8 e.2.1.val ++ Layered.Check.le32 e.2.2.val) := hfm ..
-      rw [this, ← hZipD]; induction ((decls.val.zip displays.val).zip addrs.val) with
-      | nil => simp
-      | cons x xs ih =>
-        have hlen32 : (u8 x.2.1.val).length = 32 := by
-          simp only [u8, Layered.Check.u8ListToUInt8, List.length_map]; exact x.2.1.property
-        simp only [List.flatMap_cons, List.length_append, List.length_cons,
-          Layered.Check.le32_length, hlen32, ih]
-        omega
-    have hReadU32Tbl : ∀ (xs : List U32) (rest : List UInt8),
-        xs.length < 2 ^ 32 →
-        (xs.map (fun w => Layered.Check.le32 w.val)).flatten.length = 4 * xs.length →
-        Leap.Image.readU32Table (Layered.Check.le32 xs.length ++
-          (xs.map (fun w => Layered.Check.le32 w.val)).flatten ++ rest) =
-          some (xs.map (·.val), rest) := by
-      intro xs rest hlt hflen
-      unfold Leap.Image.readU32Table
-      rw [List.append_assoc, Layered.Check.cursor_bind_some
-        (Layered.Check.readCount_le32 hlt (by rw [List.length_append, hflen]; omega))]
-      exact Layered.Check.mapM_read_chunks (p := Leap.Image.readU32) (List.range xs.length)
-        (xs.map (fun w => Layered.Check.le32 w.val)) (xs.map (·.val))
-        (by simp) (by simp)
-        (fun k hk hy r => by
-          simp only [List.getElem_map]
-          exact Layered.Check.readU32_le32 (xs[k]'(by simpa using hk)).hBounds r) rest
-    have hReadLvlTbl : ∀ (rest : List UInt8),
-        Leap.Image.readLevelTable (Layered.Check.le32 levels.val.length ++ lChunks.flatten ++ rest) =
-          some ((levels.val.zip params.val).map (fun e => (e.1.val, if e.2 then 1 else 0)), rest) := by
-      intro rest
-      unfold Leap.Image.readLevelTable
-      rw [List.append_assoc, Layered.Check.cursor_bind_some
-        (Layered.Check.readCount_le32 (by rw [← hi8v]; exact i8.hBounds)
-          (by rw [List.length_append, hLC]; omega))]
-      exact Layered.Check.mapM_read_chunks
-        (p := (do pure ((← Leap.Image.readU32), (← Leap.Image.readByte)) : Leap.Image.Cursor (Nat × Nat)))
-        (List.range levels.val.length)
-        lChunks ((levels.val.zip params.val).map (fun e => (e.1.val, if e.2 then 1 else 0)))
-        (by simp [lChunks, hZipL]) (by simp [lChunks])
-        (fun k hk hy r => by
-          simp only [lChunks, List.getElem_map]
-          rw [List.append_assoc, Layered.Check.cursor_bind_some
-            (Layered.Check.readU32_le32 ((levels.val.zip params.val)[k]'(by simpa [lChunks] using hk)).1.hBounds _)]
-          simp only [List.singleton_append]
-          rw [Layered.Check.cursor_bind_some (Layered.Check.readByte_cons _ r)]
-          cases ((levels.val.zip params.val)[k]'(by simpa [lChunks] using hk)).2 <;> rfl) rest
-    have hReadRow : ∀ (e : (U32 × U32) × (Array U8 32#usize × U32)) (r : List UInt8),
-        e.1.1.val < nameBound → e.1.2.val < nameBound →
-        Leap.Image.readRow nameBound
-          (Layered.Check.le32 e.1.1.val ++ Layered.Check.le32 e.1.2.val ++ u8 e.2.1.val ++ Layered.Check.le32 e.2.2.val ++ r) =
-          some ((⟨e.1.1.val, e.1.2.val, u8 e.2.1.val, e.2.2.val⟩ : Leap.Image.BootRow), r) := by
-      intro e r h1 h2
-      unfold Leap.Image.readRow Leap.Image.readId
-      simp only [List.append_assoc]
-      rw [Layered.Check.cursor_bind_some (by
-        rw [Layered.Check.cursor_bind_some (Layered.Check.readU32_le32 e.1.1.hBounds _)]
-        have hnot : ¬ e.1.1.val ≥ nameBound := by omega
-        simp [hnot]; rfl)]
-      rw [Layered.Check.cursor_bind_some (by
-        rw [Layered.Check.cursor_bind_some (Layered.Check.readU32_le32 e.1.2.hBounds _)]
-        have hnot : ¬ e.1.2.val ≥ nameBound := by omega
-        simp [hnot]; rfl)]
-      have hlen32 : (u8 e.2.1.val).length = 32 := by
-        simp only [u8, Layered.Check.u8ListToUInt8, List.length_map]; exact e.2.1.property
-      rw [Layered.Check.cursor_bind_some (by simpa [hlen32] using Layered.Check.take_append (u8 e.2.1.val) _)]
-      rw [Layered.Check.cursor_bind_some (Layered.Check.readU32_le32 e.2.2.hBounds r)]
-      rfl
-    unfold Leap.Image.decodeArtifactTables
-    change ((((Leap.Image.readU32Table >>= fun ns => Leap.Image.readLevelTable >>= fun ls =>
-      Leap.Image.readU32Table >>= fun ts => Leap.Image.readCount 44 >>= fun n =>
-      (List.range n).mapM (fun _ => Leap.Image.readRow nameBound) >>= fun rows =>
-      pure (ns, ls, ts, rows)) (u8 (alloc.vec.Vec.deref buf8).val))).bind
-      fun p => if p.2 = [] then some p.1 else none) = _
-    rw [hBytesEq]
-    rw [Layered.Check.cursor_bind_some (hReadU32Tbl names.val _ (by rw [← hi5v]; exact i5.hBounds) hNC)]
-    rw [Layered.Check.cursor_bind_some (hReadLvlTbl _)]
-    rw [Layered.Check.cursor_bind_some (hReadU32Tbl terms.val _ (by rw [← hi12v]; exact i12.hBounds) hTC)]
-    rw [Layered.Check.cursor_bind_some (Layered.Check.readCount_le32 (by rw [← hi15v]; exact i15.hBounds)
-      (by rw [hDC]; omega))]
-    have hRowsM := Layered.Check.mapM_read_chunks (p := Leap.Image.readRow nameBound)
-      (List.range decls.val.length) dChunks
-      (((decls.val.zip displays.val).zip addrs.val).map
-        (fun e => (⟨e.1.1.val, e.1.2.val, u8 e.2.1.val, e.2.2.val⟩ : Leap.Image.BootRow)))
-      (by simp [dChunks, hZipD]) (by simp [dChunks])
-      (fun k hk hy r => by
-        simp only [dChunks, List.getElem_map]
-        have hk' : k < ((decls.val.zip displays.val).zip addrs.val).length := by simpa [dChunks] using hk
-        let e := ((decls.val.zip displays.val).zip addrs.val)[k]'hk'
-        have he1 : e.1.1 ∈ decls.val := by
-          have := List.of_mem_zip (List.of_mem_zip (List.getElem_mem hk')).1
-          exact this.1
-        have he2 : e.1.2 ∈ displays.val := by
-          have := List.of_mem_zip (List.of_mem_zip (List.getElem_mem hk')).1
-          exact this.2
-        exact hReadRow e r (hdeclBnd _ he1) (hdispBnd _ he2)) ([] : List UInt8)
-    rw [List.append_nil] at hRowsM
-    rw [Layered.Check.cursor_bind_some hRowsM]
-    rfl
+    exact decode_owned_table_bytes hdeclBnd hdispBnd hZipL hZipD hi5v hi8v hi12v hi15v hB2 hB3 hB4 hB5 hB6
+      hB7 hB8
 
 theorem installedRows_from_owned_matches
     {s : parse.Input} {k : Model.KM} {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
@@ -7521,7 +7320,7 @@ private theorem rollback_empty_blocks_failed_src
     {mIn mOut : Model.Mark} {ms : List Model.Mark}
     {smIn smOut : SavedMark} {srest : List SavedMark}
     {rRb : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hrep : RepMFailed s k g ctr) (hinv : Model.KM.Inv k)
+    (hrep : RepMFailed s k g ctr)
     (hkMarks : k.marks = mIn :: mOut :: ms) (hgMarks : g.marks = smIn :: smOut :: srest)
     (hmInView : mIn.view = none) (hsmInCp : smIn.cp = mcp.module)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) (used ++ rest))
@@ -7530,7 +7329,7 @@ private theorem rollback_empty_blocks_failed_src
       used rest (rRb, s2)) :
     parse.transaction.Input.rollback s mcp.module = .ok (rRb, s2) := by
   let s0 : parse.Input := { s with views := { s.views with installed_blocks := alloc.vec.Vec.new _ } }
-  have hp0 : RepPacked s0 g.rows := repPacked_congr_other hrep.packed rfl rfl rfl rfl rfl rfl rfl
+  have hp0 : RepPacked s0 g.rows := repPacked_congr_other hrep.packed rfl rfl rfl rfl
   have hm0 : RepMarksM s0 k ⟨g.rows, smIn :: smOut :: srest⟩ ctr := by
     have hm' : RepMarksM s k ⟨g.rows, smIn :: smOut :: srest⟩ ctr := by cases g; cases hgMarks; exact hrep.marks
     exact { hm' with
@@ -7686,7 +7485,112 @@ private theorem encodeReads_of_prepublish {s : parse.Input} {k : Model.KM}
     nativeIndicesNone := rep.views.nativeIndicesFlatNone
     copyOfNone := rep.views.copyMapsUnpacked.2 }
 
-set_option maxHeartbeats 400000 in
+private theorem no_fixed_copy_at_publication
+    {s s1 : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {v : Model.View} {M : Model.ModuleArg} {rows : parse.artifact.arena.Rows}
+    (hrep : RepM s k g ctr) (hkv : k.view = some v) (hvMod : v.module = M.index)
+    (hExt1 : ArenasExtend s s1) (back : ArenasExtend s1 s)
+    (copyOfAgree : ∀ x, lookupModU32 s1.views.copy_of x = lookupModU32 s.views.copy_of x)
+    (keys : NameKeysOK s1.env)
+    (hdeclsDen : List.Forall₂ (fun h r => DenotesName s1 h r.name) rows.declarations.val
+      ((k.flushed.entries.filter (·.owner == some M.index)).flatMap (·.wireRows)))
+    (noFixedRelocation : ∀ actual disp nm, actual ∈ rows.declarations.val →
+      lookupModU32 s1.views.copy_of actual = .ok (some disp) →
+      DenotesName s1 disp nm → nm ∈ fixedSupportNames → actual = disp) :
+    ∀ disp actual nm, lookupModU32 s1.views.copy_of actual = .ok (some disp) →
+      actual ≠ disp → DenotesName s1 disp nm → nm ∈ fixedSupportNames → False := by
+  intro disp actual nm hco distinctive named fixed
+  have earlier : lookupModU32 s.views.copy_of actual = .ok (some disp) :=
+    copyOfAgree actual ▸ hco
+  obtain ⟨ownerView, copiedName, active, copied, owns⟩ :=
+    hrep.views.fixedSupportCopyOwner disp actual nm earlier distinctive
+      (named.mono back) fixed
+  have sameView := Option.some.inj (active.symm.trans hkv)
+  have owner : k.flushed.ownerOf copiedName = some M.index := by
+    rw [Model.KM.ownerOf_flushed]
+    simpa only [sameView, hvMod] using owns
+  unfold Model.KM.ownerOf at owner
+  obtain ⟨entry, found, owned⟩ := Option.bind_eq_some_iff.mp owner
+  have member : entry ∈ k.flushed.entries.filter (·.owner == some M.index) :=
+    List.mem_filter.mpr ⟨List.mem_of_find?_eq_some found, by simp [owned]⟩
+  have hasRow : entry.rows.any (fun row => row.name == copiedName) = true := List.find?_some
+    (p := fun (e : Model.MEntry) => e.rows.any (fun row => row.name == copiedName)) found
+  obtain ⟨row, inEntry, sameName⟩ := List.any_eq_true.mp hasRow
+  have inPayload := List.mem_flatMap.mpr ⟨entry, member, (entry.wireRows_mem_iff row).mpr inEntry⟩
+  obtain ⟨key, keyMem, denotes⟩ := Model.forall₂_mem_right hdeclsDen inPayload
+  have rowName : row.name = copiedName := by simpa using sameName
+  have sameKey := DenotesName.inj keys (rowName ▸ denotes) (copied.mono hExt1)
+  exact distinctive (noFixedRelocation actual disp nm (sameKey ▸ keyMem) hco named fixed)
+
+private theorem failed_inner_commit
+    {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
+    {s s1 : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {mcp : parse.artifact.ModuleCheckpoint}
+    {mIn mOut : Model.Mark} {ms : List Model.Mark}
+    {smIn smOut : SavedMark} {srest : List SavedMark}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : RepMFailed s k g ctr) (htx : s.transaction = some mcp.module.owner)
+    (hkMarks : k.marks = mIn :: mOut :: ms) (hgMarks : g.marks = smIn :: smOut :: srest)
+    (hmInV : mIn.view = none) (hsmInCp : smIn.cp = mcp.module)
+    (hqIn : SimpleReplies pureSessionProgram.closures o rs used rs')
+    (hinRun : BodyRun (Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint
+      { s with views := { s.views with installed_blocks := alloc.vec.Vec.new _ } }
+      mcp.module) used rest (r, s1)) :
+    ∃ e, r = .Err e ∧ parse.transaction.Input.rollback s mcp.module = .ok (.Ok (), s1) := by
+  rw [Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint.eq_body] at hinRun
+  obtain ⟨⟨rCp, sMid⟩, uCp, uRb1, rfl, hcpRun, hinRun⟩ := BodyRun.bind hinRun
+  obtain ⟨rsCp, hqCp, hqRb1⟩ := SimpleReplies.split hqIn
+  -- Prove `rCp = .Err _` and `sMid = s0` (whether `closes = true` or `closes = false`)
+  let s0 : parse.Input := { s with views := { s.views with installed_blocks := alloc.vec.Vec.new _ } }
+  obtain ⟨⟨eCp, rfl⟩, rfl⟩ := commit_checkpoint_failed_twin (s0 := s0) hrep.failed.1 htx hcpRun
+  obtain ⟨⟨rRb1, sMid1⟩, hrb1Run, hinFin⟩ := BodyRun.bind_lift hinRun
+  have hrb1Src : parse.transaction.Input.rollback s mcp.module = .ok (rRb1, sMid1) :=
+    rollback_empty_blocks_failed_src hrep hkMarks hgMarks hmInV hsmInCp
+      (used := uRb1) (rest := []) (by rw [List.append_nil]; exact SimpleReplies.allLegal hqRb1)
+      (by
+        change (Twin.Body.Kernel.parse.transaction.Input.rollback s0 mcp.module).eval
+          (Twin.Body.Kernel.parse.transaction.Input.rollback s0 mcp.module).entry (uRb1 ++ []) = .ok ((rRb1, sMid1), [])
+        rw [List.append_nil]; exact BodyRun.truncate hrb1Run)
+  have hrRb1Ok : rRb1 = .Ok () := rollback_returns_ok_of_tx htx hrb1Src
+  subst hrRb1Ok
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hinFin)
+  exact ⟨_, rfl, hrb1Src⟩
+
+private theorem failed_outer_rollback
+    {o : Option InputId} {uAfterIn rest : Cursor pureSignature} {rs rs' : ReplyState}
+    {s s1 sFinal : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {mcp : parse.artifact.ModuleCheckpoint}
+    {mIn mOut : Model.Mark} {ms : List Model.Mark}
+    {smIn smOut : SavedMark} {srest : List SavedMark}
+    {rRb2 : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : RepMFailed s k g ctr)
+    (hkMarks : k.marks = mIn :: mOut :: ms) (hgMarks : g.marks = smIn :: smOut :: srest)
+    (hmInV : mIn.view = none) (hmOutV : mOut.view = none)
+    (hsmInCp : smIn.cp = mcp.module) (hsmOutCp : smOut.cp = mcp.publication)
+    (hrb1Src : parse.transaction.Input.rollback s mcp.module = .ok (.Ok (), s1))
+    (hqAfterIn : SimpleReplies pureSessionProgram.closures o rs uAfterIn rs')
+    (hrb2Run : BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback s1 mcp.publication)
+      uAfterIn rest (rRb2, sFinal)) :
+    parse.artifact.Input.rollback_module_artifact s mcp = .ok (rRb2, sFinal) := by
+  have hm1 : RepMarksM s k ⟨g.rows, smIn :: smOut :: srest⟩ ctr := by cases g; cases hgMarks; exact hrep.marks
+  have hIdleIn : smIn.cp.views.current = none := by
+    have hcur := (hm1.markViews 0 smIn mIn rfl (by rw [hkMarks]; rfl)).2.viewMatch.1.mpr hmInV
+    exact (hm1.mark 0 smIn rfl).viewsMark.2.2.2.1.trans hcur
+  have hIdleOut : smOut.cp.views.current = none := by
+    have hcur := (hm1.markViews 1 smOut mOut rfl (by rw [hkMarks]; rfl)).2.viewMatch.1.mpr hmOutV
+    exact (hm1.mark 1 smOut rfl).viewsMark.2.2.2.1.trans hcur
+  have hrb2Src : parse.transaction.Input.rollback s1 mcp.publication = .ok (rRb2, sFinal) :=
+    hsmOutCp ▸ rollback_body_packed_src_after_one hrep.packed hm1 hkMarks hIdleIn hIdleOut
+      (hsmInCp.symm ▸ hrb1Src) (used := uAfterIn) (rest := [])
+      (by rw [List.append_nil]; exact SimpleReplies.allLegal hqAfterIn)
+      (by
+        rw [hsmOutCp]
+        change (Twin.Body.Kernel.parse.transaction.Input.rollback s1 mcp.publication).eval
+          (Twin.Body.Kernel.parse.transaction.Input.rollback s1 mcp.publication).entry (uAfterIn ++ []) = .ok ((rRb2, sFinal), [])
+        rw [List.append_nil]; exact BodyRun.truncate hrb2Run)
+  unfold parse.artifact.Input.rollback_module_artifact
+  rw [hrb1Src, bind_ok]; exact hrb2Src
+
 /-- Writer lemma W (`commit_encodes`, `stateful-layer-m6.md` §5.2): simulates the generated
 `commit_module_artifact` body over `BodyRun` and `SimpleReplies` (`ensure_publishes`, owns-check,
 inner `commit_artifact_checkpoint`, `artifact_commit_imports`, `artifact_encode_sim`, and outer
@@ -7769,42 +7673,20 @@ theorem commit_encodes
     obtain ⟨rOwn, hOwn, hrun⟩ := BodyRun.lift_bind hrun
     cases rOwn with
     | Err errOwn =>
-      have htxNe : s.transaction ≠ some mcp.module.owner := by
-        intro htx
-        unfold parse.transaction.Input.owns_checkpoint at hOwn
-        rw [htx] at hOwn
-        simp only [core.option.Option.Insts.CoreCmpPartialEqOption.eq,
-          core.cmp.impls.PartialEqU64.eq, liftFun2, decide_true, bind_ok, ↓reduceIte] at hOwn
-        cases Result.ok_injective hOwn
+      have htxNe : s.transaction ≠ some mcp.module.owner :=
+        fun htx => by cases (ModuleRollbackProof.ownsCheckpointTransaction hOwn).mpr htx
       obtain ⟨hfin, -⟩ := BodyRun.lift hrun
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
       exact ⟨k, g, (fun _ h => by cases h),
         (fun _ _ => .inl ⟨.inr htxNe, rfl, rfl, rfl, .commitModuleUnowned, hrep⟩)⟩
     | Ok uOwn =>
       cases uOwn
-      have htx : s.transaction = some mcp.module.owner := by
-        unfold parse.transaction.Input.owns_checkpoint at hOwn
-        cases hst : s.transaction with
-        | none =>
-          rw [hst] at hOwn
-          simp only [core.option.Option.Insts.CoreCmpPartialEqOption.eq,
-            Bool.false_eq_true, ↓reduceIte, bind_ok] at hOwn
-          obtain ⟨_, _, hOwn⟩ := bind_eq_ok hOwn
-          cases Result.ok_injective hOwn
-        | some w =>
-          rw [hst] at hOwn
-          simp only [core.option.Option.Insts.CoreCmpPartialEqOption.eq,
-            core.cmp.impls.PartialEqU64.eq, liftFun2, bind_ok] at hOwn
-          by_cases hw : w = mcp.module.owner
-          · subst hw; rfl
-          · simp only [hw, decide_false, Bool.false_eq_true, ↓reduceIte] at hOwn
-            obtain ⟨_, _, hOwn⟩ := bind_eq_ok hOwn
-            cases Result.ok_injective hOwn
+      have htx := (ModuleRollbackProof.ownsCheckpointTransaction hOwn).mp rfl
       obtain ⟨mIn, mOut, ms, smIn, smOut, srest, hkMarks, hgMarks, hmInK, hmOutK, hsmInCp, hsmOutCp⟩ :=
         hkind htx
       have hmp := hinv.marksPaired
       rw [hkMarks] at hmp
-      have ⟨hmLenEq, hmInV, hmOutV, hmInMask, hmOutMask⟩ :
+      have ⟨_, hmInV, hmOutV, hmInMask, hmOutMask⟩ :
           mIn.len = mOut.len ∧ mIn.view = none ∧ mOut.view = none ∧ mIn.masked = [] ∧ mOut.masked = [] := by
         cases hmp with
         | session h => rw [hmInK] at h; cases h
@@ -7872,44 +7754,11 @@ theorem commit_encodes
             -- Inner `commit_artifact_checkpoint` on a failed state ALWAYS fails in `flush` and rolls back `mcp.module`!
             obtain ⟨⟨r2, s1⟩, uIn, uAfterIn, rfl, hinRun, hrun⟩ := BodyRun.bind hrun
             obtain ⟨rsIn, hqIn, hqAfterIn⟩ := SimpleReplies.split hqAfterImp
-            rw [Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint.eq_body] at hinRun
-            obtain ⟨⟨rCp, sMid⟩, uCp, uRb1, rfl, hcpRun, hinRun⟩ := BodyRun.bind hinRun
-            obtain ⟨rsCp, hqCp, hqRb1⟩ := SimpleReplies.split hqIn
-            -- Prove `rCp = .Err _` and `sMid = s0` (whether `closes = true` or `closes = false`)
-            let s0 : parse.Input := { s with views := { s.views with installed_blocks := alloc.vec.Vec.new _ } }
-            obtain ⟨⟨eCp, rfl⟩, rfl⟩ := commit_checkpoint_failed_twin (s0 := s0) hrep.failed.1 htx hcpRun
-            obtain ⟨⟨rRb1, sMid1⟩, hrb1Run, hinFin⟩ := BodyRun.bind_lift hinRun
-            have hrb1Src : parse.transaction.Input.rollback s mcp.module = .ok (rRb1, sMid1) :=
-              rollback_empty_blocks_failed_src hrep hinv hkMarks hgMarks hmInV hsmInCp
-                (used := uRb1) (rest := []) (by rw [List.append_nil]; exact SimpleReplies.allLegal hqRb1)
-                (by
-                  change (Twin.Body.Kernel.parse.transaction.Input.rollback s0 mcp.module).eval
-                    (Twin.Body.Kernel.parse.transaction.Input.rollback s0 mcp.module).entry (uRb1 ++ []) = .ok ((rRb1, sMid1), [])
-                  rw [List.append_nil]; exact BodyRun.truncate hrb1Run)
-            have hrRb1Ok : rRb1 = .Ok () := rollback_returns_ok_of_tx htx hrb1Src
-            subst hrRb1Ok
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hinFin)
+            obtain ⟨_, rfl, hrb1Src⟩ := failed_inner_commit hrep htx hkMarks hgMarks hmInV hsmInCp hqIn hinRun
             -- Now `commit_hashed_artifact` takes the `.Err` branch and rolls back `mcp.publication`!
             obtain ⟨⟨rRb2, sFinal⟩, hrb2Run, hfin⟩ := BodyRun.bind_lift hrun
-            have hm1 : RepMarksM s k ⟨g.rows, smIn :: smOut :: srest⟩ ctr := by cases g; cases hgMarks; exact hrep.marks
-            have hIdleIn : smIn.cp.views.current = none := by
-              have hcur := (hm1.markViews 0 smIn mIn rfl (by rw [hkMarks]; rfl)).2.viewMatch.1.mpr hmInV
-              exact (hm1.mark 0 smIn rfl).viewsMark.2.2.2.1.trans hcur
-            have hIdleOut : smOut.cp.views.current = none := by
-              have hcur := (hm1.markViews 1 smOut mOut rfl (by rw [hkMarks]; rfl)).2.viewMatch.1.mpr hmOutV
-              exact (hm1.mark 1 smOut rfl).viewsMark.2.2.2.1.trans hcur
-            have hrb2Src : parse.transaction.Input.rollback sMid1 mcp.publication = .ok (rRb2, sFinal) :=
-              hsmOutCp ▸ rollback_body_packed_src_after_one hrep.packed hm1 hkMarks hIdleIn hIdleOut
-                (hsmInCp.symm ▸ hrb1Src) (used := uAfterIn) (rest := [])
-                (by rw [List.append_nil]; exact SimpleReplies.allLegal hqAfterIn)
-                (by
-                  rw [hsmOutCp]
-                  change (Twin.Body.Kernel.parse.transaction.Input.rollback sMid1 mcp.publication).eval
-                    (Twin.Body.Kernel.parse.transaction.Input.rollback sMid1 mcp.publication).entry (uAfterIn ++ []) = .ok ((rRb2, sFinal), [])
-                  rw [List.append_nil]; exact BodyRun.truncate hrb2Run)
-            have hrbModSrc : parse.artifact.Input.rollback_module_artifact s mcp = .ok (rRb2, sFinal) := by
-              unfold parse.artifact.Input.rollback_module_artifact
-              rw [hrb1Src, bind_ok]; exact hrb2Src
+            have hrbModSrc := failed_outer_rollback (mcp := mcp) hrep hkMarks hgMarks hmInV hmOutV
+              hsmInCp hsmOutCp hrb1Src hqAfterIn hrb2Run
             obtain ⟨g', hrRb2Ok, hgfMarks, hExtF, hExtB, hrep'⟩ :=
               commit_module_refused_of_rollback_step
                 (by simp only [hfail, ↓reduceIte]; exact hrep) hinv htx hkMarks hgMarks hmInK hmOutK
@@ -7978,10 +7827,6 @@ theorem commit_encodes
               cases rEnc with
               | Err errEnc =>
                 obtain ⟨⟨rRb, sFinal⟩, hrbRun, hfin⟩ := BodyRun.bind_lift hrun
-                have hIdleOut : smOut.cp.views.current = none := by
-                  have hm' : RepMarksM s k ⟨g.rows, smIn :: smOut :: srest⟩ ctr := by cases g; cases hgMarks; exact hrep.marks
-                  have hcur := (hm'.markViews 1 smOut mOut rfl (by rw [hkMarks]; rfl)).2.viewMatch.1.mpr hmOutV
-                  exact (hm'.mark 1 smOut rfl).viewsMark.2.2.2.1.trans hcur
                 have hm1' : RepMarksM s1 k1 ⟨g1.rows, EnterViewProof.clearMarkDeps smOut :: srest.map EnterViewProof.clearMarkDeps⟩ ctr := by
                   cases g1; dsimp only at hg1Marks; rw [← List.map_cons, ← hg1Marks]; exact hrep1.marks
                 have hrbSrc : parse.transaction.Input.rollback s1 mcp.publication = .ok (rRb, sFinal) := by
@@ -8034,7 +7879,7 @@ theorem commit_encodes
                     hdeclBnd, hnameBnd, hlvlBnd, hlvlLen, hlvlClosed, noFixedRelocation⟩ :=
                   artifact_encode_sim_strong (blake3 := blake3M6) (blocks := alloc.vec.Vec.deref s.views.installed_blocks)
                     hrep1 hpreInv hquot1
-                    hmod.indexEq hmod.nameEq hmod.toolchainEq
+                    hmod.indexEq hmod.nameEq
                     ⟨hnative, hrep1.views.pendingUnpublished⟩ rfl
                     himps1 (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using hblksForall)
                     (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using hrecSuf)
@@ -8082,32 +7927,9 @@ theorem commit_encodes
                     hpackSrc hdeclsDen hdeclBnd hnameBnd hlvlBnd hlvlClosed
                 have hinvFl : Model.KM.Inv k.flushed := Model.KM.inv_flushed hinv hFlushOK
                 have hs1RootFalse : s1.root = false := hrep1.views.rootFlag.trans hkRootFalse
-                have hNoFixedCopy1 : ∀ disp actual nm,
-                    lookupModU32 s1.views.copy_of actual = .ok (some disp) →
-                    actual ≠ disp → DenotesName s1 disp nm → nm ∈ fixedSupportNames → False :=
-                  by
-                    intro disp actual nm hco distinctive named fixed
-                    have earlier : lookupModU32 s.views.copy_of actual = .ok (some disp) :=
-                      hextra1.copyOfAgree actual ▸ hco
-                    obtain ⟨ownerView, copiedName, active, copied, owns⟩ :=
-                      hrep.views.fixedSupportCopyOwner disp actual nm earlier distinctive
-                        (named.mono hextra1.arenasBack) fixed
-                    have sameView := Option.some.inj (active.symm.trans hkv)
-                    have owner : k.flushed.ownerOf copiedName = some M.index := by
-                      rw [Model.KM.ownerOf_flushed]
-                      simpa only [sameView, hvMod] using owns
-                    unfold Model.KM.ownerOf at owner
-                    obtain ⟨entry, found, owned⟩ := Option.bind_eq_some_iff.mp owner
-                    have member : entry ∈ k1.entries.filter (·.owner == some M.index) :=
-                      List.mem_filter.mpr ⟨List.mem_of_find?_eq_some found, by simp [owned]⟩
-                    have hasRow : entry.rows.any (fun row => row.name == copiedName) = true := List.find?_some
-                      (p := fun (e : Model.MEntry) => e.rows.any (fun row => row.name == copiedName)) found
-                    obtain ⟨row, inEntry, sameName⟩ := List.any_eq_true.mp hasRow
-                    have inPayload := List.mem_flatMap.mpr ⟨entry, member, (entry.wireRows_mem_iff row).mpr inEntry⟩
-                    obtain ⟨key, keyMem, denotes⟩ := Model.forall₂_mem_right hdeclsDen inPayload
-                    have rowName : row.name = copiedName := by simpa using sameName
-                    have sameKey := DenotesName.inj hrep1.packed.keys.keys (rowName ▸ denotes) (copied.mono hExt1)
-                    exact distinctive (noFixedRelocation actual disp nm (sameKey ▸ keyMem) hco named fixed)
+                have hNoFixedCopy1 := no_fixed_copy_at_publication (M := M) (rows := rows)
+                  hrep hkv hvMod hExt1 hextra1.arenasBack hextra1.copyOfAgree hrep1.packed.keys.keys
+                  hdeclsDen noFixedRelocation
                 obtain ⟨hr4Ok, hExtOut, hrepFinal⟩ :=
                   commit_outer_publication_sim hrep1 hextra1 hinvFl.artifactsClosed
                     (fun e he => by
@@ -8126,15 +7948,7 @@ theorem commit_encodes
                   intro e he hown r0 hr0 fn hfn
                   exact hnoCopy1 { e with checked := true }
                     (List.mem_map.mpr ⟨e, he, rfl⟩) hown r0 hr0 fn hfn
-                have hsecFl : Model.SectionOf k.flushed M σ := by
-                  have hdep : Model.depRowOf k1 σ = Model.depRowOf k.flushed σ := by
-                    funext s0 i0; unfold Model.depRowOf Model.KM.artifactByName; rfl
-                  have hrefsI : Model.RefsInstalled k.flushed M σ := by
-                    simpa only [k1, Model.RefsInstalled, Model.KM.nativeNameOf, Model.KM.artifactOf,
-                      Model.closureOf'] using hsec1.1
-                  have hrefsB : Model.RefsInBounds k.flushed σ := by
-                    simpa only [k1, Model.RefsInBounds, Model.KM.artifactByName] using hsec1.2.1
-                  exact ⟨hrefsI, hrefsB, by simpa only [k1, hdep] using hsec1.2.2⟩
+                have hsecFl : Model.SectionOf k.flushed M σ := hsec1
                 have hStep : Model.KM.Step blake3M6 k (.commitModule M (provenanceOfRaw rawProv))
                     (.section (bytesOfU8List sec.bytes.val) (digestOfArray sec.hash)) kFinal := by
                   have hkFinalEq : kFinal =

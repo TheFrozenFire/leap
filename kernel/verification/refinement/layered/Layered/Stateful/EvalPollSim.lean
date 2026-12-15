@@ -73,7 +73,8 @@ four polling `check.Checker.telescope` instantiations.
    `arcGetMut`, discharged under `EvalTransferWF`); `Checker.{with_safety, new, continuing}`
    additionally read `cancelNever` (and `env.name_map` when `ctx.live = true`); `Checker.local`
    (calling `nbe.Engine.push_local`) and `Checker.bind` are row-T transfer-only with no
-   `cancelPoll` (and their source physical frames are proved in `EngineFrame.lean:3484-3633`).
+   `cancelPoll`. Their source physical frames follow from `checker_local_terms_phys_frame` and
+   `checker_bind_phys_frame`.
 7. **Self-chaining names half (`*NamesRunSpec`, §7):** Strengthened locally with
    `EngineNamesBacking` (`EvalTransferWF`, `EngineTermsPhysOK`, `EnvRows`, `EnvHandlesIn`),
    leaving `EvalTransferWF` minimal on the false-poll/cancellation half so zero-rank private heads
@@ -617,8 +618,8 @@ def CheckerContinuingSimSpec : Prop :=
 
 /-- Row-T transfer specification for `check.Checker.local` (calls
 `nbe.Engine.push_local` + `term.Terms.node`; reaches no `cancelPoll`). Physical and name
-preservation are supplied by pairing this transfer with `EngineFrame.checker_local_terms_phys_frame`
-(`EngineFrame.lean:3602`), restated in run form by `CheckerLocalNamesRunSpec` below. -/
+preservation are supplied by pairing this transfer with `checker_local_terms_phys_frame`,
+restated in run form by `CheckerLocalNamesRunSpec` below. -/
 def CheckerLocalTransferSpec : Prop :=
   ∀ {own : Option InputId} {used : Cursor pureSignature}
     {ck ck' : check.Checker} {ty : U32} {val binder : Option U32} {out : U32},
@@ -631,7 +632,7 @@ def CheckerLocalTransferSpec : Prop :=
 
 /-- Row-T transfer specification for `check.Checker.bind` (reaches no
 `cancelPoll`). Physical and name preservation are supplied by pairing this transfer with
-`EngineFrame.checker_bind_frame` / `checker_bind_phys_frame` (`EngineFrame.lean:3484-3551`),
+`checker_bind_frame` and `checker_bind_phys_frame`,
 restated in run form by `CheckerBindNamesRunSpec` below. -/
 def CheckerBindTransferSpec : Prop :=
   ∀ {own : Option InputId} {used : Cursor pureSignature}

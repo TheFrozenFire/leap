@@ -303,11 +303,13 @@ theorem check_block_generated_name_map_total {input out : parse.Input}
   have he : recorded.env = input.env := by
     unfold parse.Input.take_package_store at htake
     unwind htake
-    all_goals (cases Result.ok_injective htake; rfl)
+    cases Result.ok_injective htake
+    rfl
   have hout : after.env = checkedInput.env := by
     unfold parse.Input.return_package_verdicts at hreturn
     unwind hreturn
-    all_goals (cases Result.ok_injective hreturn; rfl)
+    cases Result.ok_injective hreturn
+    rfl
   rw [hout]
   exact check_block_store_generated_total hcheck (he.symm ▸ total)
 

@@ -156,7 +156,7 @@ theorem OwnerRegistrations.artifact_cons {before middle : parse.Input} {after : 
     OwnerRegistrations (key :: rest) before.views after := by
   unfold parse.views.Input.register_artifact_declaration at write
   obtain ⟨⟨flag, views⟩, registered, write⟩ := bind_eq_ok write
-  try simp only [Aeneas.Std.uncurry_apply_pair] at write
+  simp only [Aeneas.Std.uncurry_apply_pair] at write
   have hviews : middle.views = views := by
     split at write
     · rw [(refresh_context_progress write).1]
@@ -360,7 +360,7 @@ theorem register_installed_blocks {before after : parse.Input} {names types : Sl
   obtain ⟨first, firstAt, call⟩ := bind_eq_ok call
   obtain ⟨⟨prepared, installed⟩, auxiliaries, call⟩ := bind_eq_ok call
   obtain ⟨⟨registered, changed⟩, rows, call⟩ := bind_eq_ok call
-  try simp only [Aeneas.Std.uncurry_apply_pair] at call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
   obtain ⟨self4, refreshed, call⟩ := bind_eq_ok call
   have hs4 : self4.views = registered.views ∧ self4.env = registered.env ∧ self4.t = registered.t := by
     split at refreshed

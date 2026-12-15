@@ -145,21 +145,20 @@ theorem intern_bound_loop0_spec (s : scope_backend.Storage) (i : U32) (hash : U6
         · clear hs1
           wind h
           all_goals try (cases Result.ok_injective h; rfl)
-          all_goals
-            cases Result.ok_injective h
-            clear ih
-            obtain ⟨hxw, -⟩ := try_from_result_ok (by assumption) (by assumption)
-            have hwb := hwf.wideMasksBound
-            gather_store_facts hwf
-            have hu := u32_max_le_usize_max
-            have hU32 : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
-            refine nodeSpec_of_fresh (commit_packed' hwf (by omega) (by omega) (by assumption)
-              (.same hwf.extra) (.same hwf.nats) (.same hwf.strs)
-              ⟨hwf.level_args, .refl _, hwf.levelArgsBound⟩ ?_ rfl ⟨_, rfl, NodeSame.refl _⟩)
-            subst_vars
-            simp only [u32_wide_sub_one, u32_wide_low_val, ge_iff_le, UScalar.le_equiv, not_le] at *
-            obtain ⟨st, -, hl⟩ := SideStep.push hwf.wide_masks (by omega) (by assumption)
-            exact ⟨st.wf, st.ext, by simp at *; omega⟩
+          cases Result.ok_injective h
+          clear ih
+          obtain ⟨hxw, -⟩ := try_from_result_ok (by assumption) (by assumption)
+          have hwb := hwf.wideMasksBound
+          gather_store_facts hwf
+          have hu := u32_max_le_usize_max
+          have hU32 : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
+          refine nodeSpec_of_fresh (commit_packed' hwf (by omega) (by omega) (by assumption)
+            (.same hwf.extra) (.same hwf.nats) (.same hwf.strs)
+            ⟨hwf.level_args, .refl _, hwf.levelArgsBound⟩ ?_ rfl ⟨_, rfl, NodeSame.refl _⟩)
+          subst_vars
+          simp only [u32_wide_sub_one, u32_wide_low_val, ge_iff_le, UScalar.le_equiv, not_le] at *
+          obtain ⟨st, -, hl⟩ := SideStep.push hwf.wide_masks (by omega) (by assumption)
+          exact ⟨st.wf, st.ext, by simp at *; omega⟩
         · simp only [lift, bind_ok] at h
           rcases ite_ok h with ⟨hm, h⟩ | ⟨hm, h⟩
           · wind h

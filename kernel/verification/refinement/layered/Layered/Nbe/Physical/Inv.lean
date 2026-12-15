@@ -366,7 +366,7 @@ theorem WorldMatches.binder_avoids {W : World} {en : nbe.Engine} (hw : WorldMatc
   rcases hnd with hnd | hnd <;>
   · obtain ⟨N, hN⟩ := hw.nodeAvoids e _ hnd
     cases hN <;> simp_all
-    all_goals exact ⟨⟨_, ‹Avoids W d _›⟩, ⟨_, ‹Avoids W b _›⟩⟩
+    exact ⟨⟨_, ‹Avoids W d _›⟩, ⟨_, ‹Avoids W b _›⟩⟩
 
 theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
     (hw : WorldMatches W en)
