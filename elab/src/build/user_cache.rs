@@ -44,6 +44,25 @@ impl UserCache {
         Self::module_key_of(env!("LEAP_BUILD_ID"), base, module, source, settings)
     }
 
+    /// Like [`UserCache::module_key`], folding in `native_key` when the module belongs to or transitively imports a
+    /// library with native link inputs. When `native_key` is `None` (pure-Lean modules), returns the exact same hash
+    /// as [`UserCache::module_key`].
+    pub(crate) fn module_key_with_natives(
+        base: &Hash,
+        module: &str,
+        source: &[u8],
+        settings: &str,
+        native_key: Option<&str>,
+    ) -> Hash {
+        let mk = Self::module_key(base, module, source, settings);
+        let Some(nk) = native_key else { return mk };
+        let mut h = blake3::Hasher::new_derive_key("leap module cache v3: module+natives");
+        h.update(&mk);
+        h.update(&(nk.len() as u64).to_le_bytes());
+        h.update(nk.as_bytes());
+        *h.finalize().as_bytes()
+    }
+
     /// [`UserCache::module_key`] as the binary of build identity `build` computes it.
     fn module_key_of(build: &str, base: &Hash, module: &str, source: &[u8], settings: &str) -> Hash {
         let mut h = blake3::Hasher::new_derive_key("leap module cache v3: module");
@@ -198,6 +217,11 @@ mod tests {
         assert!(!cache.has_module(&own_module), "another binary's entry marks this one's module");
         let own = UserCache::key(&own_module, &imports);
         assert!(cache.lookup(&own, &root.join("M.lean")).is_none(), "another binary's entry serves this one");
+        assert_eq!(UserCache::module_key_with_natives(&base, "M", b"def x := 1", "[]", None), own_module);
+        let nat_a = UserCache::module_key_with_natives(&base, "M", b"def x := 1", "[]", Some("aaa"));
+        let nat_b = UserCache::module_key_with_natives(&base, "M", b"def x := 1", "[]", Some("bbb"));
+        assert_ne!(nat_a, own_module);
+        assert_ne!(nat_a, nat_b);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

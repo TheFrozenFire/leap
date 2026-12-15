@@ -406,6 +406,7 @@ pub(super) struct CacheInputs<'a> {
     pub(super) base: crate::artifact::Hash,
     pub(super) set_hashes: &'a [crate::artifact::Hash],
     pub(super) settings: &'a std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
+    pub(super) native_keys: &'a std::collections::HashMap<String, String>,
     pub(super) leap_only: bool,
 }
 
@@ -561,7 +562,8 @@ impl<'a> Zygote<'a> {
         let keys = super::par::map(&to_key, |&k| {
             let c = cache.as_ref().expect("the user's cache");
             let settings = c.settings.get(&layout.names[k]).map_or("", |raw| raw.get());
-            let key = super::driver::module_cache_key(layout, &c.base, k, settings);
+            let native_key = c.native_keys.get(&layout.names[k]).map(String::as_str);
+            let key = super::driver::module_cache_key(layout, &c.base, k, settings, native_key);
             (key, c.cache.has_module(&key))
         });
         let (mut module_keys, mut unrecorded) = (vec![None; n], vec![false; n]);
@@ -673,6 +675,11 @@ impl<'a> Zygote<'a> {
                 let artifact = |j| imports.iter().find(|&&(i, _)| i == j).and_then(|&(_, hash)| hash);
                 super::driver::cache_key(layout, module, c.set_hashes, k, artifact).and_then(|key| c.cache.lookup(&key, &layout.files[k]))
                     .filter(|entry| !c.leap_only || super::user_cache::leap_built(c.cache, entry))
+                    .filter(|entry| {
+                        !(c.native_keys.get(&layout.names[k]).is_some_and(|nk| nk.starts_with("u:"))
+                            && layout.oleans[k].is_none()
+                            && super::user_cache::stand_in(c.cache, entry))
+                    })
             });
             for (k, entry) in ready.into_iter().zip(entries) {
                 let Some(entry) = entry else {

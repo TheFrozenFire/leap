@@ -2357,11 +2357,53 @@ fn lock_file(path: &Path, exclusive: bool) -> std::io::Result<std::fs::File> {
     }
 }
 
+/// Atomically publish directory `src` into `dest` while preserving the previous `dest` on any failure:
+/// never deletes `dest` if retiring it fails, and restores the retired `dest` if renaming `src` into `dest` fails.
+fn publish_dir_preserving_old(src: &Path, dest: &Path) -> Result<(), String> {
+    if !src.exists() {
+        return Err(format!("staging build output {} does not exist", src.display()));
+    }
+    let parent = dest.parent().ok_or_else(|| format!("{}: missing parent directory", dest.display()))?;
+    let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("build");
+    let backup = if dest.exists() {
+        let old = parent.join(format!("{name}-old-{}", unique_suffix()));
+        std::fs::rename(dest, &old)
+            .map_err(|e| format!("retire {} -> {}: {e}", dest.display(), old.display()))?;
+        Some(old)
+    } else {
+        None
+    };
+    if let Err(err) = std::fs::rename(src, dest) {
+        let mut msg = format!("publish {} -> {}: {err}", src.display(), dest.display());
+        if let Some(ref old) = backup {
+            if let Err(rb_err) = std::fs::rename(old, dest) {
+                msg.push_str(&format!(" (rollback {} -> {} failed: {rb_err})", old.display(), dest.display()));
+            }
+        }
+        return Err(msg);
+    }
+    if let Some(old) = backup {
+        let _ = std::fs::remove_dir_all(&old);
+    }
+    Ok(())
+}
+
 /// One library's native build outputs as `LakeOptions natives` / inline `LakeOptions meta` writes them.
 #[derive(serde::Deserialize, serde::Serialize, Clone, Debug)]
 struct BuiltNative {
     package: String,
     library: String,
+    objects: Vec<PathBuf>,
+    libraries: Vec<PathBuf>,
+}
+
+/// One library's read-only freshness check result from `LakeOptions natives-check`.
+#[derive(serde::Deserialize, serde::Serialize, Clone, Debug)]
+struct CheckedNative {
+    package: String,
+    library: String,
+    #[serde(rename = "upToDate")]
+    up_to_date: bool,
     objects: Vec<PathBuf>,
     libraries: Vec<PathBuf>,
 }
@@ -2674,19 +2716,22 @@ impl Workspace {
     }
 
     fn build_with_exes(&self, plan: &Plan, modules: &[String], cfg: BuildCfg, update_set: bool, link_exes: bool) -> bool {
-        let native_files = if cfg.olean_only {
-            self.available_natives(plan).0
+        let (native_files, verified_natives) = if cfg.olean_only {
+            self.available_natives(plan)
         } else {
             let nf = self.natives(plan, cfg);
             self.custom_targets(plan, cfg);
-            nf
+            let verified: rustc_hash::FxHashSet<(String, String)> =
+                nf.iter().map(|r| (r.package.clone(), r.library.clone())).collect();
+            (nf, verified)
         };
+        let native_keys = plan.native_fingerprints(&native_files, &verified_natives);
         if modules.is_empty() {
             return finish_report(&[], cfg);
         }
         let dependencies: Vec<&crate::build::plan::Module> = plan.modules.iter().filter(|m| m.package != plan.root).collect();
         let mut failed: Vec<String> = Vec::new();
-        let mut base = self.dependency_set(plan, cfg.no_olean);
+        let mut base = self.dependency_set(plan, &native_keys, cfg.no_olean, true);
         if !cfg.no_cache && !cfg.olean_only {
             if dependencies.is_empty() {
                 // A workspace that imports none of its dependency packages yet has them ready for when it does.
@@ -2695,7 +2740,7 @@ impl Workspace {
                 let what = dependencies_label(&dependencies);
                 match self.fetch_dependencies(plan, cfg) {
                     crate::build::dependency_cache::Got::Missing => log_line(cfg, &format!("{what} not in the leap cache")),
-                    _ => base = self.dependency_set(plan, cfg.no_olean),
+                    _ => base = self.dependency_set(plan, &native_keys, cfg.no_olean, true),
                 }
             }
         }
@@ -2725,8 +2770,8 @@ impl Workspace {
                     all_targets.push(m.clone());
                 }
             }
-            failed = self.run(plan, &native_files, &self.base, &run_out, &all_targets, &all_wanted, cfg, true);
-            base = self.dependency_set(plan, cfg.no_olean);
+            failed = self.run(plan, &native_files, &native_keys, &self.base, &run_out, &all_targets, &all_wanted, cfg, true);
+            base = self.dependency_set(plan, &native_keys, cfg.no_olean, true);
             if base.is_some() { self.keep(&dependencies); }
         } else {
             if !dependencies.is_empty() {
@@ -2736,7 +2781,7 @@ impl Workspace {
             }
             if base.is_some() || dependencies.is_empty() { self.keep(&dependencies); }
             let base_dir = base.as_deref().unwrap_or(self.base.as_path());
-            let own_failed = self.run(plan, &native_files, base_dir, &run_out, modules, &all_wanted, cfg, false);
+            let own_failed = self.run(plan, &native_files, &native_keys, base_dir, &run_out, modules, &all_wanted, cfg, false);
             for m in own_failed {
                 if !failed.contains(&m) {
                     failed.push(m);
@@ -2759,7 +2804,9 @@ impl Workspace {
         let refused = olean_refusals(&[run_out.with_extension("log")]);
         // Publish this invocation's build directory and log to `.lake/leap/build` and `.lake/leap/build.log` under a
         // short lock so external inspection scripts see the latest completed build without interfering with concurrent runs.
-        self.publish_build_output(&run_out, &mut run_out_guard, &mut run_log_guard);
+        if let Err(err) = self.publish_build_output(&run_out, &mut run_out_guard, &mut run_log_guard) {
+            log_warn(cfg, &format!("warning: failed to publish build output: {err}"));
+        }
         if from_oleans > 0 {
             let noun = if from_oleans == 1 { "module" } else { "modules" };
             log_line(cfg, &format!("{from_oleans} {noun} from stock .olean files (`--no-olean` builds them with leap)"));
@@ -2794,41 +2841,34 @@ impl Workspace {
     }
 
     /// Move this invocation's `run_out` (`build-<tag>`) and `run_out.log` into `.lake/leap/build` and
-    /// `.lake/leap/build.log` under a short workspace lock, retiring any previous `build` directory cleanly.
-    fn publish_build_output(&self, run_out: &Path, run_out_guard: &mut TempPath, run_log_guard: &mut TempPath) {
-        let Ok(_lock) = lock_file(&self.state.join(".build-publish.lock"), true) else { return };
+    /// `.lake/leap/build.log` under a short workspace lock, preserving the previous complete `build` directory
+    /// and returning an error if publication fails.
+    fn publish_build_output(
+        &self,
+        run_out: &Path,
+        run_out_guard: &mut TempPath,
+        run_log_guard: &mut TempPath,
+    ) -> Result<(), String> {
+        let lock_path = self.state.join(".build-publish.lock");
+        let _lock = lock_file(&lock_path, true).map_err(|e| format!("{}: {e}", lock_path.display()))?;
         let first = self.state.join("dependencies");
         if first.exists() {
             let _ = std::fs::remove_dir_all(&first);
         }
         let _ = std::fs::remove_file(first.with_extension("log"));
         let dest = self.state.join("build");
-        let retired = if dest.exists() {
-            let old = self.state.join(format!("build-old-{}", unique_suffix()));
-            if std::fs::rename(&dest, &old).is_ok() {
-                Some(old)
-            } else {
-                let _ = std::fs::remove_dir_all(&dest);
-                None
-            }
-        } else {
-            None
-        };
-        if run_out.exists() && std::fs::rename(run_out, &dest).is_ok() {
-            run_out_guard.disarm();
-        }
-        if let Some(old) = retired {
-            let _ = std::fs::remove_dir_all(&old);
-        }
+        publish_dir_preserving_old(run_out, &dest)?;
+        run_out_guard.disarm();
         let run_log = run_out.with_extension("log");
         let dest_log = dest.with_extension("log");
         if run_log.is_file() {
-            if std::fs::rename(&run_log, &dest_log).is_ok() {
-                run_log_guard.disarm();
-            }
-        } else {
+            std::fs::rename(&run_log, &dest_log)
+                .map_err(|e| format!("rename {} -> {}: {e}", run_log.display(), dest_log.display()))?;
+            run_log_guard.disarm();
+        } else if dest_log.exists() {
             let _ = std::fs::remove_file(&dest_log);
         }
+        Ok(())
     }
 
     /// The build of `modules` over the set `base` in `out`, made afresh (a build's directory holds that build's outputs
@@ -2841,6 +2881,7 @@ impl Workspace {
         &self,
         plan: &Plan,
         native_files: &[crate::build::plan::NativeFile],
+        native_keys: &std::collections::HashMap<String, String>,
         base: &Path,
         out: &Path,
         modules: &[String],
@@ -2855,7 +2896,8 @@ impl Workspace {
         let present: rustc_hash::FxHashSet<&str> = base_set.names().collect();
         let unbuilt: Vec<_> = wanted.iter().copied().filter(|m| !present.contains(m.name.as_str())).collect();
         let cache = crate::build::user_cache::UserCache::open();
-        let hits = cached_prefix(&cache, &base_set, &unbuilt, &plan.settings(), cfg.no_olean);
+        let settings = plan.settings();
+        let hits = cached_prefix(&cache, &base_set, &unbuilt, &settings, native_keys, cfg.no_olean, true);
         if hits.len() == unbuilt.len() {
             let hits: Vec<(String, crate::build::user_cache::Entry)> = hits.into_iter().map(|(m, _, entry)| (m, entry)).collect();
             cached_build(&cache, out, &hits);
@@ -2868,7 +2910,7 @@ impl Workspace {
         } else {
             let cached: rustc_hash::FxHashSet<&str> = hits.iter().map(|(m, _, _)| m.as_str()).collect();
             let (run_plan_guard, oleans) = self.plan_oleans(plan, native_files, &unbuilt, &cached, cfg);
-            if cfg.olean_only && oleans == 0 && !has_any_cached_artifact(&cache, &base_set, &unbuilt, &plan.settings()) {
+            if cfg.olean_only && oleans == 0 && !has_any_cached_artifact(&cache, &base_set, &unbuilt, &settings, native_keys) {
                 std::fs::create_dir_all(out).expect("create the build directory");
                 std::fs::write(out.join("status.jsonl"), "").expect("write empty status");
                 return unbuilt.iter().map(|m| m.name.clone()).collect();
@@ -3003,64 +3045,138 @@ impl Workspace {
         serde_json::from_str(&text).unwrap_or_else(|e| fail(&format!("{}: {e}", out.display())))
     }
 
+    /// Read-only Lake check (`LakeOptions natives-check`, `noBuild := true`) of whether `plan.natives` are up to
+    /// date with their sources, Lakefiles (`moreLinkObjs`/`moreLinkLibs`/`extern_lib`), and dependency packages,
+    /// cached under `.lake/leap/natives-check/` by `plan_cache` observations so warm checks take <1ms without
+    /// spawning Lake and any C source or lakefile edit immediately invalidates the cache without running any compiler.
+    fn check_natives_up_to_date(&self, plan: &Plan) -> Option<Vec<CheckedNative>> {
+        if plan.natives.is_empty() {
+            return Some(Vec::new());
+        }
+        // Read-only: never create or mutate `.lake/leap/bin/lean` or headers here. If the Lake sysroot does not
+        // exist yet, no leap native build has populated it, so fail closed.
+        let bin = self.state.join("bin");
+        if !bin.join("lean").exists() {
+            return None;
+        }
+        if !program_set_cached(&self.base, "resolver", LAKE_OPTIONS) {
+            return None;
+        }
+        let leap = std::env::current_exe().ok()?;
+        let on = ("LEAP_TOOLCHAIN", self.base.display().to_string());
+        let res = resolver(&self.base, std::slice::from_ref(&on));
+        let mut specs: Vec<String> = plan
+            .natives
+            .iter()
+            .map(|n| format!("{} {}", n.package, n.library))
+            .collect();
+        specs.sort();
+        specs.dedup();
+        let search = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+        let mut given = resolver_given(&res).to_vec();
+        given.push(on);
+        given.push(("LAKE_NO_CACHE", "1".into()));
+        given.push(("PATH", search.clone()));
+        let entry = self
+            .state
+            .join("natives-check")
+            .join(plan_cache::key(&res, &leap, &self.dir, &self.prefix, &specs));
+        if let Some(bytes) = plan_cache::lookup_value(&entry, &given)
+            && let Ok(rows) = serde_json::from_slice::<Vec<CheckedNative>>(&bytes)
+        {
+            return Some(rows);
+        }
+        let tag = unique_suffix();
+        let list = self.state.join(format!("natives-check-list-{tag}.txt"));
+        let out = self.state.join(format!("natives-check-out-{tag}.json"));
+        let out_tmp = PathBuf::from(format!("{}.tmp", out.display()));
+        let _list_guard = TempPath::new(list.clone());
+        let _out_guard = TempPath::new(out.clone());
+        let _out_tmp_guard = TempPath::new(out_tmp.clone());
+        std::fs::write(&list, format!("{}\n", specs.join("\n"))).ok()?;
+        let args = [
+            String::from("natives-check"),
+            list.display().to_string(),
+            out.display().to_string(),
+            self.state.display().to_string(),
+        ];
+        let (code, observed, _) = run_main(&res, "LakeOptions", &args, &leap, &self.dir, &given);
+        if code != 0 {
+            return None;
+        }
+        let bytes = std::fs::read(&out).ok()?;
+        let rows: Vec<CheckedNative> = serde_json::from_slice(&bytes).ok()?;
+        if rows.iter().all(|r| r.up_to_date)
+            && let Some(mut obs) = observed
+            && plan_cache::can_cache(&obs)
+        {
+            for temp in [&list, &out, &out_tmp] {
+                let canon = std::path::absolute(temp).unwrap_or_else(|_| temp.clone());
+                for p in [temp, &canon] {
+                    obs.read.remove(p);
+                    obs.stat.remove(p);
+                    obs.lstat.remove(p);
+                    obs.real.remove(p);
+                }
+            }
+            let _ = plan_cache::store_value(&entry, &bytes, &obs, &given);
+        }
+        Some(rows)
+    }
+
     /// Already-built, verified native mappings in `.lake/leap/natives.json` matching `plan.natives` whose linked
-    /// `.so` files and input stamps still hold. Never builds natives and never panics when `natives.json` is absent
-    /// or stale.
+    /// `.so` files, recorded input stamps, Lake `noBuild` freshness (`c/add.c`, `lakefile.lean`, dependency C sources),
+    /// and exact resolved link input path lists all hold. Never builds natives and never panics when absent or stale.
     fn available_natives(&self, plan: &Plan) -> (Vec<crate::build::plan::NativeFile>, rustc_hash::FxHashSet<(String, String)>) {
         if plan.natives.is_empty() {
             return (Vec::new(), Default::default());
         }
         let path = self.state.join("natives.json");
-        let Ok(_lock) = lock_file(&self.state.join(".natives.lock"), false) else {
-            return (Vec::new(), Default::default());
+        let rows: Vec<crate::build::plan::NativeFile> = {
+            let Ok(_lock) = lock_file(&self.state.join(".natives.lock"), false) else {
+                return (Vec::new(), Default::default());
+            };
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                return (Vec::new(), Default::default());
+            };
+            let Ok(rows) = serde_json::from_str::<Vec<crate::build::plan::NativeFile>>(&text) else {
+                return (Vec::new(), Default::default());
+            };
+            rows
         };
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let (candidates, _) = plan.match_native_rows(&rows);
+        if candidates.is_empty() {
             return (Vec::new(), Default::default());
-        };
-        let Ok(rows) = serde_json::from_str::<Vec<crate::build::plan::NativeFile>>(&text) else {
-            return (Vec::new(), Default::default());
-        };
-        plan.match_native_rows(&rows)
-    }
-
-    /// Whether every library in `plan.natives` already has a fresh verified entry in `.lake/leap/natives.json`.
-    fn natives_complete(&self, plan: &Plan) -> bool {
-        if plan.natives.is_empty() {
-            return true;
         }
-        let (_, verified) = self.available_natives(plan);
-        plan.natives.iter().all(|n| verified.contains(&(n.package.clone(), n.library.clone())))
-    }
-
-    /// Merge `updates` into `.lake/leap/natives-built.json` keyed by `(package, library)` under `.natives.lock`.
-    fn merge_natives_built(&self, updates: &[BuiltNative]) {
-        if updates.is_empty() {
-            return;
-        }
-        let Ok(_lock) = lock_file(&self.state.join(".natives.lock"), true) else { return };
-        let path = self.state.join("natives-built.json");
-        let mut rows: Vec<BuiltNative> = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
-        for u in updates {
-            if let Some(slot) = rows.iter_mut().find(|r| r.package == u.package && r.library == u.library) {
-                *slot = u.clone();
-            } else {
-                rows.push(u.clone());
+        let Some(checked) = self.check_natives_up_to_date(plan) else {
+            return (Vec::new(), Default::default());
+        };
+        let mut matched = Vec::new();
+        let mut verified = rustc_hash::FxHashSet::default();
+        for row in candidates {
+            let Some(c) = checked.iter().find(|c| c.package == row.package && c.library == row.library && c.up_to_date) else {
+                continue;
+            };
+            let expected_inputs: Vec<PathBuf> = c
+                .objects
+                .iter()
+                .chain(&c.libraries)
+                .map(|p| self.dir.join(p))
+                .collect();
+            if row.matches_input_paths(&expected_inputs) && row.is_fresh() {
+                verified.insert((row.package.clone(), row.library.clone()));
+                matched.push(row);
             }
         }
-        if let Ok(bytes) = serde_json::to_vec(&rows) {
-            let _ = write_atomic(&path, &bytes);
-        }
+        (matched, verified)
     }
 
     /// The native inputs of the plan's libraries that take more than their modules ([`Plan::natives`]), built by Lake's
     /// build of the workspace (`LakeOptions`' `natives`, the [`resolver`] run in the workspace with Lake's release
     /// caches off and leap as the `lean` the targets' programs find: [`lean_main`]): each library's extra dependency
-    /// targets, and its link objects and libraries linked into one shared library ([`link_natives`]), recorded in
-    /// `.lake/leap/natives.json` (keyed by `(package, library)`, never deleting unrelated libraries) and returned for
-    /// embedding into this invocation's build plan.
+    /// targets, and its link objects and libraries linked coherently into one shared library ([`link_natives_coherent`]),
+    /// recorded in `.lake/leap/natives.json` (keyed by `(package, library)`, never deleting unrelated libraries) and
+    /// returned for embedding into this invocation's build plan.
     fn natives(&self, plan: &Plan, cfg: BuildCfg) -> Vec<crate::build::plan::NativeFile> {
         if plan.natives.is_empty() {
             return Vec::new();
@@ -3075,28 +3191,18 @@ impl Workspace {
                 })
             })
         };
-        let built = if let Some(rows) = inline.filter(|rows| covers_all(rows)) {
-            self.merge_natives_built(&rows);
-            rows
-        } else if !cfg.reconfigure
-            && self.cached_plan.get()
-            && plan.natives.iter().all(|n| plan.root.as_deref() != Some(n.package.as_str()))
-            && let Some(rows) = {
-                let _lock = lock_file(&self.state.join(".natives.lock"), false).ok();
-                std::fs::read_to_string(self.state.join("natives-built.json"))
-                    .ok()
-                    .and_then(|text| serde_json::from_str::<Vec<BuiltNative>>(&text).ok())
-                    .filter(|rows| covers_all(rows))
+        if let Some(rows) = inline.filter(|rows| covers_all(rows)) {
+            return self.link_natives_of(plan, &rows);
+        }
+        if !cfg.reconfigure {
+            let (avail, verified) = self.available_natives(plan);
+            if plan.natives.iter().all(|n| verified.contains(&(n.package.clone(), n.library.clone()))) {
+                return avail;
             }
-        {
-            rows
-        } else {
-            log_progress(cfg, "Building native libraries...");
-            let rows = self.build_natives(plan, cfg);
-            self.merge_natives_built(&rows);
-            rows
-        };
-        self.link_natives_of(plan, &built)
+        }
+        log_progress(cfg, "Building native libraries...");
+        let rows = self.build_natives(plan, cfg);
+        self.link_natives_of(plan, &rows)
     }
 
     /// Prepare a Lake sysroot under `.lake/leap` (`bin/lean` -> leap, `include/lean` headers) atomically and return
@@ -3212,25 +3318,28 @@ impl Workspace {
             .unwrap_or_else(|e| fail(&format!("{}: {e}", built.display())))
     }
 
-    /// Link each library of `plan.natives` from `built`, atomically merge the resulting [`NativeFile`] rows into
-    /// `.lake/leap/natives.json` keyed by `(package, library)`, and return this plan's rows.
+    /// Link each library of `plan.natives` from `built` with coherent input verification through publication,
+    /// atomically merge the resulting [`NativeFile`] rows into `.lake/leap/natives.json` keyed by `(package, library)`,
+    /// and return this plan's rows.
     fn link_natives_of(&self, plan: &Plan, built: &[BuiltNative]) -> Vec<crate::build::plan::NativeFile> {
         let rows: Vec<crate::build::plan::NativeFile> = plan.natives.iter().map(|n| {
             let b = built.iter().find(|b| b.package == n.package && b.library == n.library)
                 .unwrap_or_else(|| fail(&format!("the resolver built no natives of {} {}", n.package, n.library)));
             let objects: Vec<PathBuf> = b.objects.iter().map(|p| self.dir.join(p)).collect();
             let libraries: Vec<PathBuf> = b.libraries.iter().map(|p| self.dir.join(p)).collect();
-            let file = (!objects.is_empty() || !libraries.is_empty()).then(|| link_natives(&objects, &libraries));
-            let inputs: Vec<crate::build::plan::NativeInput> = objects.iter().chain(&libraries).map(|p| {
-                let st = plan_cache::stamp(p).unwrap_or_else(|| fail(&format!("{}: missing native link input", p.display())));
-                let (len, modified, dev, ino) = st.parts();
-                crate::build::plan::NativeInput { path: p.clone(), len, modified, dev, ino }
-            }).collect();
+            let (file, hash, inputs) = if !objects.is_empty() || !libraries.is_empty() {
+                let (lib, hex, inputs) = link_natives(&objects, &libraries)
+                    .unwrap_or_else(|e| fail(&format!("linking natives of {} {}: {e}", n.package, n.library)));
+                (Some(lib), hex, inputs)
+            } else {
+                (None, String::new(), Vec::new())
+            };
             crate::build::plan::NativeFile {
                 package: n.package.clone(),
                 library: n.library.clone(),
                 modules: n.modules.clone(),
                 file,
+                hash,
                 inputs,
             }
         }).collect();
@@ -3321,7 +3430,13 @@ impl Workspace {
     /// `.lake/leap/dependency-set.json` remembers the set with what decided it: the plan's dependency modules (names,
     /// files, settings, headers) and the stamps of their sources and of the files their elaboration read
     /// (`plan_cache::Stamp`); while those hold, the set is the remembered one, and the sources are not read again.
-    fn dependency_set(&self, plan: &Plan, leap_only: bool) -> Option<PathBuf> {
+    fn dependency_set(
+        &self,
+        plan: &Plan,
+        native_keys: &std::collections::HashMap<String, String>,
+        leap_only: bool,
+        check_stock_oleans: bool,
+    ) -> Option<PathBuf> {
         let dependencies = plan.dependencies();
         if dependencies.is_empty() { return None; }
         let settings = plan.settings();
@@ -3332,6 +3447,14 @@ impl Workspace {
         for m in &dependencies {
             for part in [m.name.as_bytes(), m.file.as_os_str().as_encoded_bytes(), settings[&m.name].get().as_bytes()] {
                 inputs.update(&(part.len() as u64).to_le_bytes()).update(part);
+            }
+            if let Some(nk) = native_keys.get(&m.name) {
+                inputs.update(&[1u8]).update(&(nk.len() as u64).to_le_bytes()).update(nk.as_bytes());
+                if check_stock_oleans && nk.starts_with("u:") {
+                    inputs.update(&[u8::from(m.olean.is_some())]);
+                }
+            } else {
+                inputs.update(&[0u8]);
             }
             for i in &m.imports { inputs.update(i.module.as_bytes()).update(i.flags().as_bytes()).update(b"\0"); }
             inputs.update(&[u8::from(m.module)]);
@@ -3348,7 +3471,7 @@ impl Workspace {
         let taken = crate::build::plan_cache::now();
         let base = load_set(&self.base);
         let cache = crate::build::user_cache::UserCache::open();
-        let entries = cached_entries(&cache, &base, &dependencies, &settings, leap_only)?;
+        let entries = cached_entries(&cache, &base, &dependencies, &settings, native_keys, leap_only, check_stock_oleans)?;
         let files: Vec<PathBuf> = dependencies.iter().map(|m| m.file.clone())
             .chain(entries.iter().flat_map(|(_, _, e)| e.reads.iter().cloned())).collect();
         let stamps: Option<Vec<_>> = crate::build::par::map(&files, |f| crate::build::plan_cache::stamp(f)).into_iter().collect();
@@ -3371,7 +3494,7 @@ impl Workspace {
         }
         if let Some(stamps) = stamps {
             let m = Memo { inputs, set: dir.clone(), taken, files: files.into_iter().zip(stamps).collect() };
-            let staging = memo.with_extension(format!("tmp{}", std::process::id()));
+            let staging = memo.with_extension(format!("tmp-{}", unique_suffix()));
             std::fs::write(&staging, serde_json::to_vec(&m).expect("the memo as JSON")).expect("write the dependency set's memo");
             std::fs::rename(&staging, &memo).expect("write the dependency set's memo");
         }
@@ -3542,7 +3665,9 @@ impl Workspace {
     /// has them: the exit status.
     fn cache_get(&self, cfg: BuildCfg) -> i32 {
         let plan = self.plan(&[], cfg);
-        if !plan.dependencies().is_empty() && self.dependency_set(&plan, cfg.no_olean).is_some() {
+        let (rows, verified) = self.available_natives(&plan);
+        let native_keys = plan.native_fingerprints(&rows, &verified);
+        if !plan.dependencies().is_empty() && self.dependency_set(&plan, &native_keys, cfg.no_olean, true).is_some() {
             log_line(cfg, "the workspace's dependencies are in the local cache");
             return 0;
         }
@@ -3565,8 +3690,10 @@ impl Workspace {
         let plan = self.plan(&[], cfg);
         let dependencies = plan.dependencies();
         if dependencies.is_empty() { fail("the workspace has no dependencies to pack"); }
+        let (native_rows, verified_natives) = self.available_natives(&plan);
+        let native_keys = plan.native_fingerprints(&native_rows, &verified_natives);
         let cache = crate::build::user_cache::UserCache::open();
-        let entries = cached_entries(&cache, &load_set(&self.base), &dependencies, &plan.settings(), true)
+        let entries = cached_entries(&cache, &load_set(&self.base), &dependencies, &plan.settings(), &native_keys, true, true)
             .unwrap_or_else(|| fail("the user's cache lacks a dependency module: build the workspace (`leap build`) first"));
         let root = crate::elab::lean_meta::cache_dir();
         let mut files = Vec::with_capacity(2 * entries.len());
@@ -4103,17 +4230,19 @@ fn lake_messages(messages: &str, file: &str) -> Vec<(&'static str, String)> {
 /// every one; with `leap_only`, every one leap's own build ([`crate::build::user_cache::leap_built`]).
 fn cached_artifacts(cache: &crate::build::user_cache::UserCache, base: &crate::build::deps::DependencySet,
     modules: &[&crate::build::plan::Module], settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
-    leap_only: bool) -> Option<Vec<(String, crate::build::user_cache::Entry)>>
+    native_keys: &std::collections::HashMap<String, String>,
+    leap_only: bool, check_stock_oleans: bool) -> Option<Vec<(String, crate::build::user_cache::Entry)>>
 {
-    Some(cached_entries(cache, base, modules, settings, leap_only)?.into_iter().map(|(m, _, entry)| (m, entry)).collect())
+    Some(cached_entries(cache, base, modules, settings, native_keys, leap_only, check_stock_oleans)?.into_iter().map(|(m, _, entry)| (m, entry)).collect())
 }
 
 /// [`cached_artifacts`], with each module's key in the user's cache.
 fn cached_entries(cache: &crate::build::user_cache::UserCache, base: &crate::build::deps::DependencySet,
     modules: &[&crate::build::plan::Module], settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
-    leap_only: bool) -> Option<Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>>
+    native_keys: &std::collections::HashMap<String, String>,
+    leap_only: bool, check_stock_oleans: bool) -> Option<Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>>
 {
-    let entries = cached_prefix(cache, base, modules, settings, leap_only);
+    let entries = cached_prefix(cache, base, modules, settings, native_keys, leap_only, check_stock_oleans);
     (entries.len() == modules.len()).then_some(entries)
 }
 
@@ -4121,7 +4250,8 @@ fn cached_entries(cache: &crate::build::user_cache::UserCache, base: &crate::bui
 /// artifact the set's or an entry's before it ([`cached_entries`] of each): a module whose import it lacks, it lacks.
 fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::build::deps::DependencySet,
     modules: &[&crate::build::plan::Module], settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
-    leap_only: bool) -> Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>
+    native_keys: &std::collections::HashMap<String, String>,
+    leap_only: bool, check_stock_oleans: bool) -> Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>
 {
     let key = base.toolchain_key();
     let mut hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
@@ -4131,9 +4261,24 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         let Some(imports) = m.imports.iter().map(|i| hashes.get(i.module.as_str()).copied()).collect::<Option<Vec<_>>>() else { continue };
         let Ok(source) = std::fs::read(&m.file) else { continue };
         let module_key = crate::build::user_cache::UserCache::key(
-            &crate::build::user_cache::UserCache::module_key(&key, &m.name, &source, settings[&m.name].get()), &imports);
+            &crate::build::user_cache::UserCache::module_key_with_natives(
+                &key,
+                &m.name,
+                &source,
+                settings[&m.name].get(),
+                native_keys.get(&m.name).map(String::as_str),
+            ),
+            &imports,
+        );
         let Some(entry) = cache.lookup(&module_key, &m.file) else { continue };
         if leap_only && !crate::build::user_cache::leap_built(cache, &entry) { continue; }
+        if check_stock_oleans
+            && native_keys.get(&m.name).is_some_and(|k| k.starts_with("u:"))
+            && m.olean.is_none()
+            && crate::build::user_cache::stand_in(cache, &entry)
+        {
+            continue;
+        }
         hashes.insert(&m.name, entry.artifact);
         entries.push((m.name.clone(), module_key, entry));
     }
@@ -4712,7 +4857,7 @@ fn run_program_core(
         }
     }
     let follow = live.then(|| Follow { path: out.join("Leap.RunMain.run"), offset: 0 });
-    let stdin = if pipe_stdin { Stdio::piped() } else { Stdio::inherit() };
+    let stdin = if pipe_stdin { Stdio::piped() } else if live { Stdio::inherit() } else { Stdio::null() };
     quiet_build_with_poll(build.current_dir(cwd).stdin(stdin), &out, &dir.join("build.log"), follow, on_poll);
     let row: serde_json::Value = serde_json::from_str(std::fs::read_to_string(out.join("status.jsonl")).expect("the run's status").trim())
         .expect("the run's status row");
@@ -4742,25 +4887,116 @@ const LEAN_HEADERS: [(&str, &str); 6] = [
     ("lean_libuv.h", include_str!("../lean-sysroot/include/lean/lean_libuv.h")),
 ];
 
-fn link_natives(objects: &[PathBuf], libraries: &[PathBuf]) -> PathBuf {
-    let mut key = blake3::Hasher::new();
-    for file in objects.iter().chain(libraries) {
-        key.update(&std::fs::read(file).unwrap_or_else(|e| fail(&format!("{}: {e}", file.display()))));
-        key.update(&[0]);
+/// Link `objects` and `libraries` into a content-addressed `.so` under `dest_dir` with coherent input verification:
+/// stamps every input before reading, copies the exact hashed bytes into a private per-link staging directory so the
+/// linker can only consume the bytes hashed into the `.so` key, and verifies every input's stamp and bytes still match
+/// after linking before returning `(lib_path, hex_hash, inputs)`. Retries up to 4 times if an input is replaced mid-link
+/// and fails closed if inputs remain unstable.
+fn link_natives_coherent(
+    objects: &[PathBuf],
+    libraries: &[PathBuf],
+    dest_dir: &Path,
+    mut link_fn: impl FnMut(&[PathBuf], &[PathBuf], &Path) -> Result<(), String>,
+) -> Result<(PathBuf, String, Vec<crate::build::plan::NativeInput>), String> {
+    std::fs::create_dir_all(dest_dir).map_err(|e| format!("{}: {e}", dest_dir.display()))?;
+    const MAX_ATTEMPTS: usize = 4;
+    for _attempt in 0..MAX_ATTEMPTS {
+        let mut pre_stamps = Vec::with_capacity(objects.len() + libraries.len());
+        for p in objects.iter().chain(libraries) {
+            let st = plan_cache::stamp(p)
+                .ok_or_else(|| format!("{}: missing native link input", p.display()))?;
+            pre_stamps.push((p.clone(), st));
+        }
+        let work = dest_dir.join(format!("link-work-{}", unique_suffix()));
+        let _work_guard = TempPath::new(work.clone());
+        std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+
+        let mut key = blake3::Hasher::new();
+        let mut file_hashes = Vec::with_capacity(pre_stamps.len());
+        let mut staged_objects = Vec::with_capacity(objects.len());
+        let mut staged_libraries = Vec::with_capacity(libraries.len());
+        let mut changed = false;
+
+        for (idx, (orig, pre_st)) in pre_stamps.iter().enumerate() {
+            let Ok(bytes) = std::fs::read(orig) else {
+                changed = true;
+                break;
+            };
+            if plan_cache::stamp(orig) != Some(*pre_st) {
+                changed = true;
+                break;
+            }
+            let h = blake3::hash(&bytes);
+            file_hashes.push(h);
+            key.update(&bytes);
+            key.update(&[0]);
+            let slot = work.join(idx.to_string());
+            std::fs::create_dir_all(&slot).map_err(|e| format!("{}: {e}", slot.display()))?;
+            let fname = orig.file_name().unwrap_or_else(|| std::ffi::OsStr::new("input.o"));
+            let staged = slot.join(fname);
+            std::fs::write(&staged, &bytes).map_err(|e| format!("{}: {e}", staged.display()))?;
+            if idx < objects.len() {
+                staged_objects.push(staged);
+            } else {
+                staged_libraries.push(staged);
+            }
+        }
+        if changed {
+            continue;
+        }
+        let hex = key.finalize().to_hex()[..32].to_owned();
+        let lib = dest_dir.join(format!("{hex}.so"));
+        if !lib.is_file() {
+            let tmp = dest_dir.join(format!("{hex}.so.tmp-{}", unique_suffix()));
+            let mut tmp_guard = TempPath::new(tmp.clone());
+            link_fn(&staged_objects, &staged_libraries, &tmp)?;
+            std::fs::rename(&tmp, &lib).map_err(|e| format!("{}: {e}", lib.display()))?;
+            tmp_guard.disarm();
+        }
+        let coherent = pre_stamps.iter().zip(&file_hashes).all(|((orig, pre_st), expected_h)| {
+            plan_cache::stamp(orig) == Some(*pre_st)
+                && std::fs::read(orig).is_ok_and(|cur| blake3::hash(&cur) == *expected_h)
+        });
+        if !coherent {
+            continue;
+        }
+        let inputs = pre_stamps
+            .into_iter()
+            .map(|(path, st)| {
+                let (len, modified, dev, ino) = st.parts();
+                crate::build::plan::NativeInput { path, len, modified, dev, ino }
+            })
+            .collect();
+        return Ok((lib, hex, inputs));
     }
-    let lib = crate::elab::lean_meta::cache_dir().join("native/libraries").join(format!("{}.so", &key.finalize().to_hex()[..32]));
-    if lib.is_file() { return lib; }
-    std::fs::create_dir_all(lib.parent().expect("the libraries' directory")).unwrap_or_else(|e| fail(&format!("{}: {e}", lib.display())));
-    // Linked beside its place and renamed into it, so that a library exists only complete. The inputs are one group: an
-    // archive's members are taken for any input's undefined symbols, whatever their order (lean-cvc5 lists libcadical.a
-    // before the libcvc5.a that needs it), as Lean's lld takes them.
-    let tmp = lib.with_extension(format!("so.tmp-{}", unique_suffix()));
-    let status = Command::new("cc").arg("-shared").arg("-o").arg(&tmp)
-        .arg("-Wl,--start-group").args(objects).args(libraries).arg("-Wl,--end-group")
-        .args(cxx_runtime(objects)).status().unwrap_or_else(|e| fail(&format!("cc: {e}")));
-    if !status.success() { fail(&format!("linking the natives of {}: cc {status}", objects.iter().chain(libraries).map(|f| f.display().to_string()).collect::<Vec<_>>().join(" "))); }
-    std::fs::rename(&tmp, &lib).unwrap_or_else(|e| fail(&format!("{}: {e}", lib.display())));
-    lib
+    Err(format!(
+        "native link inputs changed concurrently across {MAX_ATTEMPTS} link attempts: {}",
+        objects.iter().chain(libraries).map(|f| f.display().to_string()).collect::<Vec<_>>().join(" ")
+    ))
+}
+
+fn link_natives(
+    objects: &[PathBuf],
+    libraries: &[PathBuf],
+) -> Result<(PathBuf, String, Vec<crate::build::plan::NativeInput>), String> {
+    let dest_dir = crate::elab::lean_meta::cache_dir().join("native/libraries");
+    link_natives_coherent(objects, libraries, &dest_dir, |staged_objs, staged_libs, tmp| {
+        let status = Command::new("cc")
+            .arg("-shared")
+            .arg("-o")
+            .arg(tmp)
+            .arg("-Wl,--start-group")
+            .args(staged_objs)
+            .args(staged_libs)
+            .arg("-Wl,--end-group")
+            .args(cxx_runtime(staged_objs))
+            .status()
+            .map_err(|e| format!("cc: {e}"))?;
+        if !status.success() {
+            return Err(format!("cc exited with {status}"));
+        }
+        Ok(())
+    })
 }
 
 /// The C++ runtime that the C++ among `objects` needs, as the link's arguments, from their undefined symbols: libc++'s
@@ -5013,6 +5249,8 @@ fn find_lake_workspace(start: &Path) -> Option<PathBuf> {
 }
 
 fn valid_set_modules(dir: &Path) -> Option<rustc_hash::FxHashSet<String>> {
+    let _reader = crate::build::deps::acquire_reader_lease(dir);
+    let _update = crate::build::deps::lock_update(dir, false);
     let format = std::fs::read_to_string(dir.join("format")).ok()?;
     if format.trim() != crate::artifact::hex(&crate::artifact::toolchain()) {
         return None;
@@ -5063,11 +5301,8 @@ fn try_workspace_plan_with_progress(
     crate::build::lsp_env::lsp_phase("plan: cache miss");
     on_progress("Resolving workspace...");
     let _ = std::fs::create_dir_all(&ws.state);
-    let meta_out = ws.state.join(format!("meta-lsp-{}.json", unique_suffix()));
-    let _meta_guard = TempPath::new(meta_out.clone());
-    let _meta_tmp_guard = TempPath::new(PathBuf::from(format!("{}.tmp", meta_out.display())));
-    let _ = std::fs::remove_file(&meta_out);
-    let _ = std::fs::remove_file(format!("{}.tmp", meta_out.display()));
+    let meta_dir = TempDir::new("leap-lsp-meta");
+    let meta_out = meta_dir.path().join("meta.json");
     let mut args = vec![
         String::from("meta"),
         meta_out.display().to_string(),
@@ -5206,21 +5441,30 @@ fn ws_imports_up_to_date(
     ws: &Workspace,
     plan: &Plan,
     visited: &rustc_hash::FxHashSet<String>,
+    verified_natives: &rustc_hash::FxHashSet<(String, String)>,
+    native_keys: &std::collections::HashMap<String, String>,
     require_natives: bool,
 ) -> bool {
-    if require_natives && !ws.natives_complete(plan) {
+    if require_natives
+        && !plan.natives.iter().all(|n| verified_natives.contains(&(n.package.clone(), n.library.clone())))
+    {
         return false;
     }
     let ws_set_dir = ws.set();
-    let Ok(format) = std::fs::read_to_string(ws_set_dir.join("format")) else {
-        return false;
+    let _reader_lease = crate::build::deps::acquire_reader_lease(&ws_set_dir);
+    let (format, manifest) = {
+        let _update_guard = crate::build::deps::lock_update(&ws_set_dir, false);
+        let Ok(format) = std::fs::read_to_string(ws_set_dir.join("format")) else {
+            return false;
+        };
+        let Ok(manifest) = std::fs::read_to_string(ws_set_dir.join("modules.txt")) else {
+            return false;
+        };
+        (format, manifest)
     };
     if format.trim() != crate::artifact::hex(&crate::artifact::toolchain()) {
         return false;
     }
-    let Ok(manifest) = std::fs::read_to_string(ws_set_dir.join("modules.txt")) else {
-        return false;
-    };
     let mut ws_entries: Vec<(&str, crate::artifact::Hash)> = Vec::new();
     for line in manifest.lines() {
         let Some((module, hex)) = line.split_once(' ') else {
@@ -5234,7 +5478,7 @@ fn ws_imports_up_to_date(
     let base_dir = if plan.dependencies().is_empty() {
         ws.base.clone()
     } else {
-        match ws.dependency_set(plan, false) {
+        match ws.dependency_set(plan, native_keys, false, false) {
             Some(dir) => dir,
             None => return false,
         }
@@ -5271,7 +5515,7 @@ fn ws_imports_up_to_date(
     }
     let cache = crate::build::user_cache::UserCache::open();
     let settings = plan.settings();
-    let Some(hits) = cached_artifacts(&cache, &base_set, &needed_own, &settings, false) else {
+    let Some(hits) = cached_artifacts(&cache, &base_set, &needed_own, &settings, native_keys, false, false) else {
         return false;
     };
     hits.iter()
@@ -5283,6 +5527,7 @@ fn has_any_cached_artifact(
     base: &crate::build::deps::DependencySet,
     modules: &[&crate::build::plan::Module],
     settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
+    native_keys: &std::collections::HashMap<String, String>,
 ) -> bool {
     let key = base.toolchain_key();
     let mut hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
@@ -5293,7 +5538,15 @@ fn has_any_cached_artifact(
             continue;
         };
         let module_key = crate::build::user_cache::UserCache::key(
-            &crate::build::user_cache::UserCache::module_key(&key, &m.name, &source, settings[&m.name].get()), &imports);
+            &crate::build::user_cache::UserCache::module_key_with_natives(
+                &key,
+                &m.name,
+                &source,
+                settings[&m.name].get(),
+                native_keys.get(&m.name).map(String::as_str),
+            ),
+            &imports,
+        );
         if let Some(entry) = cache.lookup(&module_key, &m.file) {
             hashes.insert(&m.name, entry.artifact);
             return true;
@@ -5306,16 +5559,17 @@ fn ws_has_any_cached_import(
     ws: &Workspace,
     plan: &Plan,
     visited: &rustc_hash::FxHashSet<String>,
+    native_keys: &std::collections::HashMap<String, String>,
 ) -> bool {
     let base_dir = if plan.dependencies().is_empty() {
         ws.base.clone()
-    } else if let Some(dir) = ws.dependency_set(plan, false) {
+    } else if let Some(dir) = ws.dependency_set(plan, native_keys, false, false) {
         dir
     } else {
         let base_set = load_set(&ws.base);
         let deps: Vec<&crate::build::plan::Module> = plan.modules.iter().filter(|m| m.package != plan.root).collect();
         let cache = crate::build::user_cache::UserCache::open();
-        return has_any_cached_artifact(&cache, &base_set, &deps, &plan.settings());
+        return has_any_cached_artifact(&cache, &base_set, &deps, &plan.settings(), native_keys);
     };
     let base_set = load_set(&base_dir);
     let base_names: rustc_hash::FxHashSet<&str> = base_set.names().collect();
@@ -5328,7 +5582,7 @@ fn ws_has_any_cached_import(
         return true;
     }
     let cache = crate::build::user_cache::UserCache::open();
-    has_any_cached_artifact(&cache, &base_set, &needed_own, &plan.settings())
+    has_any_cached_artifact(&cache, &base_set, &needed_own, &plan.settings(), native_keys)
 }
 
 /// Resolve dependency set, module name, Lake module settings, and natives for an open LSP document,
@@ -5509,13 +5763,16 @@ pub(crate) fn resolve_lsp_document_with_progress(
     let ws_set = ws.set();
     let mut dep_build_error: Option<String> = None;
     let never = matches!(build_mode, crate::lsp::protocol::DependencyBuildMode::Never);
+    let (mut native_rows, mut verified_natives) = ws.available_natives(&plan);
+    let mut native_keys = plan.native_fingerprints(&native_rows, &verified_natives);
+    let mut ran_dep_build = false;
     let set_dir = if needed_ws_imports.is_empty() {
         base_toolchain
     } else {
-        let up_to_date = ws_imports_up_to_date(&ws, &plan, &visited, !never);
+        let up_to_date = ws_imports_up_to_date(&ws, &plan, &visited, &verified_natives, &native_keys, !never);
         if !up_to_date {
             let run_olean_only = never
-                && (ws.has_lake_build() || ws_has_any_cached_import(&ws, &plan, &visited));
+                && (ws.has_lake_build() || ws_has_any_cached_import(&ws, &plan, &visited, &native_keys));
             if !never || run_olean_only {
                 on_progress(if run_olean_only {
                     "Loading prebuilt dependencies..."
@@ -5546,6 +5803,7 @@ pub(crate) fn resolve_lsp_document_with_progress(
                     use std::os::unix::process::CommandExt;
                     cmd.arg0("leap");
                 }
+                ran_dep_build = true;
                 if let Err(err) = run_lsp_dep_build(&mut cmd, on_progress, is_cancelled)
                     && !run_olean_only
                 {
@@ -5553,9 +5811,13 @@ pub(crate) fn resolve_lsp_document_with_progress(
                 }
             }
         }
+        if ran_dep_build && !never {
+            (native_rows, verified_natives) = ws.available_natives(&plan);
+            native_keys = plan.native_fingerprints(&native_rows, &verified_natives);
+        }
         if valid_set_modules(&ws_set).is_some() {
             ws_set
-        } else if let Some(dep_set) = ws.dependency_set(&plan, false) {
+        } else if let Some(dep_set) = ws.dependency_set(&plan, &native_keys, false, false) {
             dep_set
         } else {
             base_toolchain
@@ -5563,7 +5825,6 @@ pub(crate) fn resolve_lsp_document_with_progress(
     };
 
     crate::build::lsp_env::lsp_phase("setup: dependency set");
-    let (native_rows, verified_natives) = ws.available_natives(&plan);
     let natives: Vec<(String, String)> = native_rows
         .into_iter()
         .filter_map(|r| Some((r.modules, r.file?)))
@@ -5628,6 +5889,94 @@ mod tests {
         assert_eq!(line, expected);
         assert!(line.starts_with("leap "));
         assert!(line.contains(&format!(", Lean {}, artifact format ", super::LEAN_VERSION)));
+    }
+
+    #[test]
+    fn link_natives_coherent_retries_on_mid_link_replacement_and_fails_closed() {
+        let root = std::env::temp_dir().join(format!("leap-link-coherent-{}", super::unique_suffix()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dest = root.join("libs");
+        std::fs::create_dir_all(&dest).unwrap();
+        let obj = root.join("add.o");
+        std::fs::write(&obj, b"object-v1").unwrap();
+
+        let mut calls = 0usize;
+        let (lib, hex, inputs) = super::link_natives_coherent(
+            std::slice::from_ref(&obj),
+            &[],
+            &dest,
+            |staged_objs, _, tmp| {
+                calls += 1;
+                let staged_bytes = std::fs::read(&staged_objs[0]).unwrap();
+                if calls == 1 {
+                    assert_eq!(staged_bytes, b"object-v1");
+                    std::fs::write(&obj, b"object-v2-replaced-mid-link").unwrap();
+                } else {
+                    assert_eq!(staged_bytes, b"object-v2-replaced-mid-link");
+                }
+                std::fs::write(tmp, &staged_bytes).unwrap();
+                Ok(())
+            },
+        ).expect("retry should succeed once input stabilizes");
+        assert_eq!(calls, 2, "must retry after mid-link replacement");
+        let mut expected_hasher = blake3::Hasher::new();
+        expected_hasher.update(b"object-v2-replaced-mid-link");
+        expected_hasher.update(&[0]);
+        let expected_hex = expected_hasher.finalize().to_hex()[..32].to_owned();
+        assert_eq!(hex, expected_hex);
+        assert_eq!(std::fs::read(&lib).unwrap(), b"object-v2-replaced-mid-link");
+        assert_eq!(inputs.len(), 1);
+        assert_eq!(inputs[0].len, b"object-v2-replaced-mid-link".len() as u64);
+
+        std::fs::write(&obj, b"object-v3-unstable").unwrap();
+        let mut mut_calls = 0usize;
+        let err = super::link_natives_coherent(
+            std::slice::from_ref(&obj),
+            &[],
+            &dest,
+            |staged_objs, _, tmp| {
+                mut_calls += 1;
+                std::fs::write(tmp, std::fs::read(&staged_objs[0]).unwrap()).unwrap();
+                std::fs::write(&obj, format!("mutating-{mut_calls}")).unwrap();
+                Ok(())
+            },
+        );
+        assert!(err.is_err(), "unstable inputs across all retries must fail closed");
+        assert_eq!(mut_calls, 4, "must exhaust all retry attempts before failing closed");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn publish_dir_preserving_old_restores_previous_on_failure() {
+        let root = std::env::temp_dir().join(format!("leap-publish-rollback-{}", super::unique_suffix()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dest = root.join("build");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("status.jsonl"), "previous-complete\n").unwrap();
+
+        let missing = root.join("build-missing");
+        assert!(super::publish_dir_preserving_old(&missing, &dest).is_err());
+        assert_eq!(std::fs::read_to_string(dest.join("status.jsonl")).unwrap(), "previous-complete\n");
+
+        let src = root.join("build-new");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("status.jsonl"), "new-complete\n").unwrap();
+        super::publish_dir_preserving_old(&src, &dest).unwrap();
+        assert_eq!(std::fs::read_to_string(dest.join("status.jsonl")).unwrap(), "new-complete\n");
+        let backups: Vec<_> = std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("build-old-"))
+            .collect();
+        assert!(backups.is_empty(), "backup must be cleaned after successful publish");
+
+        assert!(super::publish_dir_preserving_old(&root, &dest).is_err());
+        assert_eq!(
+            std::fs::read_to_string(dest.join("status.jsonl")).unwrap(),
+            "new-complete\n",
+            "previous complete output must be rolled back when second rename fails"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

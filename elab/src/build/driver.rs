@@ -302,7 +302,8 @@ fn build_with(
     let targets: Vec<_> = (full_deps..layout.names.len()).filter(|&k| selected[k]).map(|k| layout.names[k].as_str()).collect();
     let deps = out.join("deps");
     std::fs::create_dir_all(&deps).expect("create OUT/deps");
-    let (mut settings, leap_only, olean_only, skip_precompile) = match inputs {
+    let _set_reader_lease = super::deps::acquire_reader_lease(&set.dir);
+    let (mut settings, leap_only, olean_only, skip_precompile, native_keys) = match inputs {
         super::Inputs::Stock { project, .. } => {
             let mut settings = super::options::resolve(project, lake_workspace, &targets);
             if super::plan::synchronous_pass() {
@@ -311,17 +312,13 @@ fn build_with(
                     settings.insert(m.to_owned(), row);
                 }
             }
-            (settings, false, false, rustc_hash::FxHashSet::default())
+            (settings, false, false, rustc_hash::FxHashSet::default(), std::collections::HashMap::new())
         }
         super::Inputs::Plan { plan, .. } => {
             let rows = super::plan::Plan::load(plan);
-            crate::elab::lean_meta::precompiled::set_natives(rows.native_files(plan));
-            let skip = if rows.olean_only {
-                rows.unverified_native_modules_for_run(plan)
-            } else {
-                rustc_hash::FxHashSet::default()
-            };
-            (rows.settings(), rows.leap_only, rows.olean_only, skip)
+            let resolved = rows.resolve_natives_for_run(plan);
+            crate::elab::lean_meta::precompiled::set_natives(resolved.files);
+            (rows.settings(), rows.leap_only, rows.olean_only, resolved.unverified_modules, resolved.fingerprints)
         }
     };
     #[derive(serde::Deserialize)]
@@ -677,7 +674,7 @@ fn build_with(
                 cache_source: cache_source.to_path_buf(),
                 dep_end: layout.dep_end,
             });
-        let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings, leap_only });
+        let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings, native_keys: &native_keys, leap_only });
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached, dep_kernel_cache);
         zygote.publish_cached();
         if zygote.remaining_unpublished() > 1 {
@@ -853,12 +850,20 @@ fn build_with(
         } else {
             let settings = settings.remove(m);
             // The module's module key and key in the user's cache, and the cache's artifact of it.
-            let module_key = cache.as_ref().map(|_| module_cache_key(&layout, &base, k, settings.as_deref().map_or("", |raw| raw.get())));
+            let module_key = cache.as_ref().map(|_| module_cache_key(&layout, &base, k, settings.as_deref().map_or("", |raw| raw.get()), native_keys.get(m).map(String::as_str)));
             let key = module_key.as_ref().and_then(|module| cache_key(&layout, module, &set_hashes, k, |j| cx.artifacts.artifact(j)));
             let hit = cache.as_ref().zip(key.as_ref()).and_then(|(cache, key)| {
                 let entry = cache.lookup(key, &layout.files[k])?;
                 // `--no-olean`: neither a stand-in of stock's build nor a module built over one.
                 if leap_only && !super::user_cache::leap_built(cache, &entry) { return None; }
+                // Under `--olean-only`, never serve a cached stock `.olean` stand-in for a module with unverified
+                // native libraries once stock Lake no longer considers that `.olean` up to date (e.g. after a C edit).
+                if native_keys.get(m).is_some_and(|k| k.starts_with("u:"))
+                    && layout.oleans[k].is_none()
+                    && super::user_cache::stand_in(cache, &entry)
+                {
+                    return None;
+                }
                 cache.fetch(&entry.artifact, &cx.artifacts.dir);
                 Some(entry)
             });
@@ -1813,9 +1818,15 @@ pub(super) struct Cx {
 
 /// Module `k`'s module key in the user's cache over the toolchain's set of key `base`: its source and its Lake settings
 /// `settings`.
-pub(super) fn module_cache_key(layout: &Layout, base: &crate::artifact::Hash, k: usize, settings: &str) -> crate::artifact::Hash {
+pub(super) fn module_cache_key(
+    layout: &Layout,
+    base: &crate::artifact::Hash,
+    k: usize,
+    settings: &str,
+    native_key: Option<&str>,
+) -> crate::artifact::Hash {
     let source = std::fs::read(&layout.files[k]).unwrap_or_default();
-    super::user_cache::UserCache::module_key(base, &layout.names[k], &source, settings)
+    super::user_cache::UserCache::module_key_with_natives(base, &layout.names[k], &source, settings, native_key)
 }
 
 /// Module `k`'s key in the user's cache from its module key `module` and its imports' artifacts, the set's (`set_hashes`)

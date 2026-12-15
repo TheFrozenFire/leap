@@ -448,6 +448,94 @@ pub fn store_rows(entry: &Path, rows: &serde_json::Map<String, serde_json::Value
     }
 }
 
+/// Look up cached JSON bytes at `entry` (`value.json`, `observed.json`, `snapshot.json`) when every recorded
+/// observation still holds. Safe under concurrent stores/eviction and refreshes unsettled snapshots under `.lock`.
+pub fn lookup_value(entry: &Path, given: &[(&str, String)]) -> Option<Vec<u8>> {
+    let dir = entry.parent()?;
+    if !dir.is_dir() {
+        return None;
+    }
+    let (observed_bytes, snapshot_bytes, value_bytes) = {
+        let _guard = lock_dir(dir, false).ok()?;
+        let observed_bytes = std::fs::read(entry.join("observed.json")).ok()?;
+        let snapshot_bytes = std::fs::read(entry.join("snapshot.json")).ok()?;
+        let value_bytes = std::fs::read(entry.join("value.json")).ok()?;
+        (observed_bytes, snapshot_bytes, value_bytes)
+    };
+    let observed: Observed = serde_json::from_slice(&observed_bytes).ok()?;
+    let recorded: Snapshot = serde_json::from_slice(&snapshot_bytes).ok()?;
+    let now = snapshot_with(&observed, &HashSet::new(), Some(&recorded), given)?;
+    if !now.same(&recorded) {
+        return None;
+    }
+    if !recorded.settled() {
+        if let Ok(snap_bytes) = serde_json::to_vec(&now)
+            && let Ok(_guard) = lock_dir(dir, true)
+            && std::fs::read(entry.join("observed.json")).ok().as_deref() == Some(observed_bytes.as_slice())
+            && std::fs::read(entry.join("value.json")).ok().as_deref() == Some(value_bytes.as_slice())
+        {
+            let staging = entry.join(format!("snapshot.json.tmp-{}", unique_suffix()));
+            if std::fs::write(&staging, &snap_bytes).is_ok() {
+                if std::fs::rename(&staging, entry.join("snapshot.json")).is_err() {
+                    let _ = std::fs::remove_file(&staging);
+                }
+            } else {
+                let _ = std::fs::remove_file(&staging);
+            }
+            let _ = File::open(entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+        }
+    } else if let Ok(_guard) = lock_dir(dir, false) {
+        let _ = File::open(entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    }
+    Some(value_bytes)
+}
+
+/// Store cached JSON `value_bytes` alongside `observed` at `entry`, evicting entries beyond [`KEEP`].
+pub fn store_value(entry: &Path, value_bytes: &[u8], observed: &Observed, given: &[(&str, String)]) -> bool {
+    let Some(snapshot) = snapshot_with(observed, &HashSet::new(), None, given) else { return false };
+    let Some(dir) = entry.parent() else { return false };
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let observed_bytes = serde_json::to_vec(observed).expect("observations as JSON");
+    let snapshot_bytes = serde_json::to_vec(&snapshot).expect("a snapshot as JSON");
+    let work = entry.with_extension(format!("tmp-{}", unique_suffix()));
+    let _ = std::fs::remove_dir_all(&work);
+    if std::fs::create_dir_all(&work).is_err()
+        || std::fs::write(work.join("value.json"), value_bytes).is_err()
+        || std::fs::write(work.join("observed.json"), &observed_bytes).is_err()
+        || std::fs::write(work.join("snapshot.json"), &snapshot_bytes).is_err()
+    {
+        let _ = std::fs::remove_dir_all(&work);
+        return false;
+    }
+    let Ok(_guard) = lock_dir(dir, true) else {
+        let _ = std::fs::remove_dir_all(&work);
+        return false;
+    };
+    if entry.exists() {
+        let _ = std::fs::remove_dir_all(entry);
+    }
+    if std::fs::rename(&work, entry).is_err() {
+        let _ = std::fs::remove_dir_all(&work);
+        return false;
+    }
+    let _ = File::open(entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    if let Ok(read_dir) = std::fs::read_dir(dir) {
+        let mut others: Vec<(std::time::SystemTime, PathBuf)> = read_dir
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p != entry && is_entry_name(p) && p.join("snapshot.json").is_file())
+            .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(std::time::SystemTime::UNIX_EPOCH), p))
+            .collect();
+        others.sort_by(|a, b| b.0.cmp(&a.0));
+        for (_, old) in others.into_iter().skip(KEEP.saturating_sub(1)) {
+            let _ = std::fs::remove_dir_all(old);
+        }
+    }
+    true
+}
+
 /// Add what `more` observed to `o`: its observations, and the processes it started that `o` has not.
 pub fn merge(o: &mut Observed, more: Observed) {
     o.read.extend(more.read);
