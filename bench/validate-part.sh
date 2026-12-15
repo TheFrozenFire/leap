@@ -104,6 +104,35 @@ case $part in
     mkdir -p "$d"
     (cd "$tree" && bash bench/leap-build/smoke.sh) > "$d/log" 2>&1 || true
     [ "$(tail -1 "$d/log")" = 'leap-build smoke: pass' ] || tail -40 "$d/log" > "$d/smoke.report"
+    # Standalone Lean regressions run against both CLIs, outside any workspace and with a fresh Leap cache.
+    # A stock failure invalidates the reference. A Leap failure is a measured coverage miss.
+    if [ -d "$tree/bench/leap-build/regressions" ]; then
+      source "$tree/bench/lean-version.sh"
+      export ELAN_HOME=${ELAN_HOME:-$HOME/.elan}
+      export RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}
+      export CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
+      stock=$ELAN_HOME/toolchains/$LEAN_ELAN/bin/lean
+      export LEAP_TOOLCHAIN
+      LEAP_TOOLCHAIN=$(bash "$tree/bench/leap-toolchain.sh" "$tree")
+      tmp=$(mktemp -d)
+      trap 'rm -rf "$tmp"' EXIT
+      unset LEAN_PATH LEAP_LEAN_PATH LEAP_BUILD_CACHE
+      cd "$tmp"
+      mkdir home
+      ln -s "$bin" leap
+      for src in "$tree"/bench/leap-build/regressions/*.lean; do
+        file=${src##*/}
+        cp "$src" "$file"
+        timeout -k 5 120 "$stock" "$file"
+        status=0
+        HOME="$tmp/home" timeout -k 5 120 ./leap lean "$file" > "$d/$file.log" 2>&1 || status=$?
+        if [ "$status" != 0 ]; then
+          { echo "leap lean $file exited $status"; tail -40 "$d/$file.log"; } > "$d/$file.report"
+        fi
+        printf '%s\t%s\n' "$file" "$status" >> "$d/regressions.tsv.tmp"
+      done
+      mv "$d/regressions.tsv.tmp" "$d/regressions.tsv"
+    fi
     ;;
   selfhost)
     # The complete toolchain from this run's pinned data supplies the runtime and the parser bootstrap.
