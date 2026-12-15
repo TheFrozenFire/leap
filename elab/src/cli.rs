@@ -2809,6 +2809,7 @@ impl Workspace {
                 scanned_files,
                 listed_dirs,
                 checked_paths,
+                real_paths,
             } => {
                 if !is_no_targets {
                     let _ = write_atomic(diag_plan_path, &plan_bytes);
@@ -2827,6 +2828,9 @@ impl Workspace {
                 for path in checked_paths {
                     plan_obs.stat.insert(path.clone());
                     plan_obs.lstat.insert(path);
+                }
+                for path in real_paths {
+                    plan_obs.real.insert(path);
                 }
                 self.cached_plan.set(true);
                 *self.inline_natives.borrow_mut() = None;

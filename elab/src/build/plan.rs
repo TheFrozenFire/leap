@@ -1614,6 +1614,7 @@ pub enum CatalogResolve {
         scanned_files: Vec<PathBuf>,
         listed_dirs: Vec<PathBuf>,
         checked_paths: Vec<PathBuf>,
+        real_paths: Vec<PathBuf>,
     },
     UnknownTarget,
     Failed(String),
@@ -1633,21 +1634,35 @@ fn is_plain_name(s: &str) -> bool {
     !s.is_empty() && s.split('.').all(is_plain_ident)
 }
 
-/// Anchor `path` against `base` and drop `.` components without popping `..` or resolving symlinks.
-/// Returns `None` if `base` or `path` contains a `..` (`ParentDir`) component so the caller falls back to
-/// `LakeOptions`, preserving Linux / Lean `System.FilePath.normalize` semantics (where `missing/../Lib/Foo.lean`
-/// fails with ENOENT and `symlink-dir/../Lib/Foo.lean` resolves relative to the symlink target's parent).
-fn normalize_no_parent_pop(base: &Path, path: &Path) -> Option<PathBuf> {
-    let joined = if path.is_absolute() { path.to_path_buf() } else { base.join(path) };
-    let mut out = PathBuf::new();
-    for comp in joined.components() {
-        match comp {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => return None,
-            other => out.push(other.as_os_str()),
-        }
+/// Join `path` onto `base` matching `Lake.joinRelative` without collapsing `.`, `..`, `//`, or trailing `/`.
+/// Returns `None` if `base` or `path` contains `.` (other than `path == "."`), `..`, `//`, or a trailing `/`
+/// so the caller falls back to `LakeOptions`, preserving exact Linux / `LakeOptions.resolveFileModule?` parity.
+fn join_clean_path(base: &Path, path: &Path) -> Option<PathBuf> {
+    let is_clean = |s: &str| {
+        !s.is_empty()
+            && !s.contains("//")
+            && (s == "/" || !s.ends_with('/'))
+            && !s.split('/').any(|seg| seg == "." || seg == "..")
+    };
+    let p = path.to_str()?;
+    if path.is_absolute() {
+        return is_clean(p).then(|| PathBuf::from(p));
     }
-    Some(out)
+    let b = base.to_str()?;
+    if !is_clean(b) {
+        return None;
+    }
+    if p == "." {
+        return Some(PathBuf::from(b));
+    }
+    if !is_clean(p) {
+        return None;
+    }
+    if b == "/" {
+        Some(PathBuf::from(format!("/{p}")))
+    } else {
+        Some(PathBuf::from(format!("{b}/{p}")))
+    }
 }
 
 /// Walk `dir` matching `Lean.forEachModuleInDir`, appending discovered module names prefixed by `prefix` into `out`
@@ -1702,7 +1717,7 @@ fn collect_lib_modules(
     listed_dirs: &mut Vec<PathBuf>,
     checked_paths: &mut Vec<PathBuf>,
 ) -> Option<Vec<String>> {
-    let src_dir = normalize_no_parent_pop(cwd, &lib.src_dir)?;
+    let src_dir = join_clean_path(cwd, &lib.src_dir)?;
     let mut mods = Vec::new();
     for g in &lib.globs {
         match g.kind.as_str() {
@@ -1764,12 +1779,12 @@ fn find_module_by_src<'a>(
     path: &Path,
     cwd: &Path,
 ) -> Option<Option<(String, SeedModuleMeta)>> {
-    let path_clean = normalize_no_parent_pop(cwd, path)?;
+    let path_clean = join_clean_path(cwd, path)?;
     let path_stem = path_clean.with_extension("");
     for pkg in &catalog.packages {
         // `Package.findModuleBySrc?`: `leanLibs.findSomeRev?` (already stored reversed in `catalog.libs`) then `leanExes.findSomeRev?`.
         for plib in parsed_libs.iter().filter(|l| l.lib.pkg_base_name == pkg.base_name) {
-            let src_dir = normalize_no_parent_pop(cwd, &plib.lib.src_dir)?;
+            let src_dir = join_clean_path(cwd, &plib.lib.src_dir)?;
             if let Ok(rel) = path_clean.strip_prefix(&src_dir) {
                 let Some(rel_str) = rel.to_str() else { return None };
                 let Some(without_ext) = rel_str.strip_suffix(".lean") else { continue };
@@ -1788,7 +1803,7 @@ fn find_module_by_src<'a>(
             }
         }
         for exe in catalog.exes.iter().filter(|e| e.pkg_base_name == pkg.base_name) {
-            let exe_stem = normalize_no_parent_pop(cwd, &exe.root_src_stem)?;
+            let exe_stem = join_clean_path(cwd, &exe.root_src_stem)?;
             if path_stem == exe_stem {
                 return Some(Some((exe.root.name.clone(), exe.root.clone())));
             }
@@ -1833,6 +1848,7 @@ pub fn resolve_targets_from_catalog(
     let mut seen_seeds: rustc_hash::FxHashSet<String> = rustc_hash::FxHashSet::default();
     let mut listed_dirs: Vec<PathBuf> = Vec::new();
     let mut checked_paths: Vec<PathBuf> = Vec::new();
+    let mut real_paths: Vec<PathBuf> = Vec::new();
     let push_seed = |seed: &SeedModuleMeta, seed_modules: &mut Vec<SeedModuleMeta>, seen_seeds: &mut rustc_hash::FxHashSet<String>| {
         if seen_seeds.insert(seed.name.clone()) {
             seed_modules.push(seed.clone());
@@ -1875,7 +1891,7 @@ pub fn resolve_targets_from_catalog(
             }
         }
     } else {
-        let Some(cwd_clean) = normalize_no_parent_pop(cwd, Path::new("")) else {
+        let Some(cwd_clean) = join_clean_path(cwd, Path::new(".")) else {
             return CatalogResolve::Fallback;
         };
         for spec in targets {
@@ -1893,9 +1909,12 @@ pub fn resolve_targets_from_catalog(
                 }
                 return CatalogResolve::UnknownTarget;
             }
-            // Existing file path check, matching `LakeOptions.resolveSpec`. Never pop `..` lexically before `stat`:
-            // if `spec` contains `..`, fall back to `LakeOptions` so Linux/Lean `System.FilePath.normalize` decides.
-            let Some(lex_path) = normalize_no_parent_pop(cwd, Path::new(spec)) else {
+            if spec == "." {
+                return CatalogResolve::Fallback;
+            }
+            // Existing file path check, matching `LakeOptions.resolveSpec`: never collapse `.`, `..`, `//`, or
+            // trailing `/` lexically before `stat`; fall back to `LakeOptions` so Linux/Lean semantics decide.
+            let Some(lex_path) = join_clean_path(cwd, Path::new(spec)) else {
                 return CatalogResolve::Fallback;
             };
             checked_paths.push(lex_path.clone());
@@ -1912,6 +1931,7 @@ pub fn resolve_targets_from_catalog(
                             && let Ok(canon) = std::fs::canonicalize(&lex_path)
                             && !canon.is_dir()
                         {
+                            real_paths.push(lex_path.clone());
                             checked_paths.push(canon.clone());
                             match find_module_by_src(catalog, &parsed_libs, &canon, cwd) {
                                 None => return CatalogResolve::Fallback,
@@ -2014,7 +2034,7 @@ pub fn resolve_targets_from_catalog(
     match resolve_from_meta(meta, kept_path, cwd) {
         Ok((plan, scanned_files)) => {
             let plan_bytes = serde_json::to_vec(&plan).expect("serialize build plan");
-            CatalogResolve::Resolved { plan, plan_bytes, scanned_files, listed_dirs, checked_paths }
+            CatalogResolve::Resolved { plan, plan_bytes, scanned_files, listed_dirs, checked_paths, real_paths }
         }
         Err(msg) => CatalogResolve::Failed(msg),
     }
@@ -3104,16 +3124,23 @@ mod tests {
     }
 
     #[test]
-    fn catalog_falls_back_on_parent_dir_paths_without_popping_dotdot() {
+    fn catalog_preserves_path_and_symlink_parity() {
         use super::*;
-        let tmp = std::env::temp_dir().join(format!("leap-catalog-dotdot-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("leap-catalog-parity-{}", std::process::id()));
+        let ws = tmp.join("ws");
         let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(tmp.join("Lib")).unwrap();
-        std::fs::create_dir_all(tmp.join("real/deep")).unwrap();
-        std::fs::write(tmp.join("Lib/Foo.lean"), "def foo := 1
-").unwrap();
+        std::fs::create_dir_all(ws.join("Lib")).unwrap();
+        std::fs::create_dir_all(ws.join("real/deep")).unwrap();
+        std::fs::create_dir_all(tmp.join("outside")).unwrap();
+        std::fs::write(ws.join("Lib/Foo.lean"), "def foo := 1\n").unwrap();
+        std::fs::write(tmp.join("outside/Target.lean"), "def sym := 2\n").unwrap();
         #[cfg(unix)]
-        std::os::unix::fs::symlink(tmp.join("real/deep"), tmp.join("link_dir")).unwrap();
+        {
+            std::os::unix::fs::symlink(ws.join("real/deep"), ws.join("link_dir")).unwrap();
+            std::os::unix::fs::symlink(tmp.join("outside/Target.lean"), ws.join("Lib/Sym.lean")).unwrap();
+            std::os::unix::fs::symlink(ws.join("Lib/Foo.lean"), ws.join("stray_link.lean")).unwrap();
+            std::os::unix::fs::symlink(&ws, tmp.join("ws_link")).unwrap();
+        }
 
         let catalog: WorkspaceCatalog = serde_json::from_value(serde_json::json!({
             "root": "pkg",
@@ -3123,9 +3150,9 @@ mod tests {
                 "pkgBaseName": "pkg",
                 "pkgKeyName": "pkg",
                 "pkgPrettyName": "pkg",
-                "pkgDir": tmp.display().to_string(),
+                "pkgDir": ws.display().to_string(),
                 "name": "Lib",
-                "srcDir": tmp.display().to_string(),
+                "srcDir": ws.display().to_string(),
                 "roots": ["Lib"],
                 "globs": [{ "kind": "submodules", "name": "Lib" }],
                 "settings": [],
@@ -3144,35 +3171,63 @@ mod tests {
             "rootServerOptions": []
         }))
         .unwrap();
-        let no_kept = tmp.join("no-dependencies.txt");
+        let no_kept = ws.join("no-dependencies.txt");
 
-        // Plain relative path and `.` path still resolve through the catalog.
+        // Clean relative path resolves through the catalog.
         assert!(matches!(
-            resolve_targets_from_catalog(&catalog, &[String::from("Lib/Foo.lean")], &no_kept, &tmp),
-            CatalogResolve::Resolved { .. }
-        ));
-        assert!(matches!(
-            resolve_targets_from_catalog(&catalog, &[String::from("./Lib/./Foo.lean")], &no_kept, &tmp),
+            resolve_targets_from_catalog(&catalog, &[String::from("Lib/Foo.lean")], &no_kept, &ws),
             CatalogResolve::Resolved { .. }
         ));
 
-        // `missing/../Lib/Foo.lean` MUST fall back rather than lexically popping `missing/..` into `Lib/Foo.lean`.
-        assert!(matches!(
-            resolve_targets_from_catalog(&catalog, &[String::from("missing/../Lib/Foo.lean")], &no_kept, &tmp),
-            CatalogResolve::Fallback
-        ));
-        // `link_dir/../Lib/Foo.lean` (symlink to `real/deep`) MUST fall back rather than popping `link_dir/..`.
+        // `.`, `..`, `//`, and trailing `/` must fall back to LakeOptions (matching Linux `FilePath.normalize`).
+        for spec in [
+            "./Lib/Foo.lean",
+            "Lib/./Foo.lean",
+            "Lib//Foo.lean",
+            "Lib/Foo.lean/",
+            "missing/../Lib/Foo.lean",
+            "link_dir/../Lib/Foo.lean",
+        ] {
+            assert!(
+                matches!(
+                    resolve_targets_from_catalog(&catalog, &[String::from(spec)], &no_kept, &ws),
+                    CatalogResolve::Fallback
+                ),
+                "expected Fallback for {spec}"
+            );
+        }
+
         #[cfg(unix)]
-        assert!(matches!(
-            resolve_targets_from_catalog(&catalog, &[String::from("link_dir/../Lib/Foo.lean")], &no_kept, &tmp),
-            CatalogResolve::Fallback
-        ));
+        {
+            // Symlinked file inside library resolves lexically to `Lib.Sym`, not its outside target.
+            match resolve_targets_from_catalog(&catalog, &[String::from("Lib/Sym.lean")], &no_kept, &ws) {
+                CatalogResolve::Resolved { plan, .. } => {
+                    assert_eq!(plan.targets[0].target, "Lib.Sym");
+                    assert_eq!(plan.modules[0].file, ws.join("Lib/Sym.lean"));
+                }
+                _ => panic!("expected Lib/Sym.lean to resolve lexically to Lib.Sym"),
+            }
+            // Symlink inside workspace root outside every library must NOT canonicalize to `Lib.Foo`.
+            assert!(matches!(
+                resolve_targets_from_catalog(&catalog, &[String::from("stray_link.lean")], &no_kept, &ws),
+                CatalogResolve::Fallback
+            ));
+            // Path through an external symlinked workspace root resolves via `canonicalize` and records `real_paths`.
+            let ext_spec = tmp.join("ws_link/Lib/Foo.lean");
+            match resolve_targets_from_catalog(&catalog, &[ext_spec.display().to_string()], &no_kept, &ws) {
+                CatalogResolve::Resolved { plan, real_paths, .. } => {
+                    assert_eq!(plan.targets[0].target, "Lib.Foo");
+                    assert!(real_paths.contains(&ext_spec));
+                }
+                _ => panic!("expected external symlinked workspace path to resolve"),
+            }
+        }
 
-        // A library whose `srcDir` contains `..` MUST also fall back.
+        // A library whose `srcDir` contains `..` or `.` segments must also fall back.
         let mut dotdot_catalog = catalog.clone();
-        dotdot_catalog.libs[0].src_dir = tmp.join("real/../Lib");
+        dotdot_catalog.libs[0].src_dir = ws.join("real/../Lib");
         assert!(matches!(
-            resolve_targets_from_catalog(&dotdot_catalog, &[String::from("Lib/Foo.lean")], &no_kept, &tmp),
+            resolve_targets_from_catalog(&dotdot_catalog, &[String::from("Lib/Foo.lean")], &no_kept, &ws),
             CatalogResolve::Fallback
         ));
 
