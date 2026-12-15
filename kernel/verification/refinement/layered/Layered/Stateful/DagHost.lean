@@ -675,6 +675,7 @@ theorem concurrentRuntimeM6_pool_lookup_survives (σ : ConcurrentRuntimeM6)
       rLeave.public.pools pid = some ch ∧ pid < rLeave.public.nextPoolId by
     exact hwalk _ inner rEnter (by simpa using hMid) ([] : List _) rfl rfl hlookup hltEnter
   intro hist v rCur hrem
+  clear hMid
   induction hrem with
   | nil => intro u _ _ hcur hltCur; exact ⟨hcur, hltCur⟩
   | @cons hist r0 l r1 rest _ step _ ih =>
@@ -731,74 +732,50 @@ theorem concurrentRuntimeM6_pool_lookup_survives (σ : ConcurrentRuntimeM6)
           obtain ⟨_, prior', inner', hhistEq, hinner'⟩ := σ.bracketed.1 hist l hprefL _ args' ret' out' hobs
           rw [hhist] at hhistEq
           -- Compare the position of `l`'s `enterABI` in `hist = prior ++ ⟨owner, .enterABI c args⟩ :: u`.
-          by_cases hle : prior'.length < prior.length
-          · -- `l`'s `enterABI` occurred strictly inside `prior`, so `l.activation` was already open at `owner`'s entry.
-            have htake := congrArg (List.take prior.length) hhistEq
-            rw [List.take_left] at htake
-            have hpriorSplit : prior = prior' ++ ⟨l.activation, .enterABI (.bindCheckers iid' pid) args'⟩ ::
-                inner'.take (prior.length - prior'.length - 1) := by
-              rw [htake, List.take_append]
-              have hlen1 : prior'.length ≤ prior.length := Nat.le_of_lt hle
-              rw [List.take_of_length_le hlen1]
-              cases hsub : prior.length - prior'.length with
-              | zero => omega
-              | succ k =>
-                have hk : k = prior.length - prior'.length - 1 := by omega
-                rw [List.take_succ_cons, hk]
-            have hactOpenAtOwner : (l.activation, .exclusive pid) ∈ OpenPublicPoolM6 prior := by
-              rw [hpriorSplit]
-              exact openPublicPool_mem_after_enter prior' _ l.activation (.bindCheckers iid' pid) args'
-                fun l'' hl'' hact'' => hinner' l'' (List.mem_of_mem_take hl'') hact''
-            have hprefOwner : prior ++ [⟨owner, .enterABI c args⟩] <+: σ.log := by
-              refine ⟨inner ++ ⟨owner, .leaveABI c args ret out⟩ :: later, ?_⟩
-              simp [hlog, List.append_assoc]
-            have hdisjOwner := (σ.disjoint.1 prior ⟨owner, .enterABI c args⟩ hprefOwner c args rfl).2.2
-            rcases hacc with hs | he
-            · rw [hs] at hdisjOwner; exact hdisjOwner l.activation hactOpenAtOwner
-            · rw [he] at hdisjOwner; exact (hdisjOwner l.activation).1 hactOpenAtOwner
-          · -- `l`'s `enterABI` cannot be at `prior.length` (`l.activation ≠ owner`), so it lies inside `u`.
-            have hgt : prior.length < prior'.length := by
-              rcases Nat.eq_or_lt_of_le (Nat.le_of_not_lt hle) with heqLen | hlt
-              · have hget := congrArg (fun xs => xs[prior.length]?) hhistEq
-                simp only [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self,
-                  List.getElem?_cons_zero] at hget
-                rw [← heqLen] at hget
-                simp only [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self,
-                  List.getElem?_cons_zero, Option.some.injEq] at hget
-                exact absurd (congrArg Label.activation hget.symm) hneOwner
-              · exact hlt
-            have hdrop := congrArg (List.drop (prior.length + 1)) hhistEq
-            simp only [List.drop_append, List.drop_of_length_le (Nat.le_succ _),
-              Nat.add_sub_cancel_left, List.drop_succ_cons, List.drop_zero, List.nil_append] at hdrop
-            have huSplit : u = (prior'.drop (prior.length + 1)) ++
-                ⟨l.activation, .enterABI (.bindCheckers iid' pid) args'⟩ :: inner' := by
-              rw [hdrop, List.drop_append_of_le_length (Nat.succ_le_of_lt hgt)]
-            have hprior'Eq : prior' = prior ++ ⟨owner, .enterABI c args⟩ :: prior'.drop (prior.length + 1) := by
-              have htake' := congrArg (List.take prior'.length) hhistEq
-              rw [List.take_left] at htake'
-              rw [htake', List.take_append_of_le_length (Nat.le_of_lt hgt)]
-              have hsub' : prior'.length - prior.length = (prior'.length - (prior.length + 1)) + 1 := by omega
-              rw [hsub', List.take_succ_cons]
-              have huTake : u.take (prior'.length - (prior.length + 1)) = prior'.drop (prior.length + 1) := by
-                rw [huSplit, List.take_append_of_le_length (by simp; omega)]
-                simp [List.take_of_length_le]
-              rw [huTake]
-            have hownerOpenAtAct : (owner, poolAccessM6 c) ∈ OpenPublicPoolM6 prior' := by
-              rw [hprior'Eq]
-              exact openPublicPool_mem_after_enter prior (prior'.drop (prior.length + 1)) owner c args
-                fun l'' hl'' hact'' => hinner l''
-                  (hsplit ▸ List.mem_append_left _ (huSplit ▸ List.mem_append_left _ hl'')) hact''
-            have hprefAct : prior' ++ [⟨l.activation, .enterABI (.bindCheckers iid' pid) args'⟩] <+: σ.log := by
-              refine ⟨inner' ++ l :: (rest ++ ⟨owner, .leaveABI c args ret out⟩ :: later), ?_⟩
-              have h1 : hist ++ l :: (rest ++ ⟨owner, .leaveABI c args ret out⟩ :: later) = σ.log := by
-                simp [hlog, hhist, hsplit, List.append_assoc]
-              rw [← h1, hhist, hhistEq]; simp [List.append_assoc]
-            have hdisjAct := (σ.disjoint.1 prior' ⟨l.activation, .enterABI (.bindCheckers iid' pid) args'⟩
-              hprefAct (.bindCheckers iid' pid) args' rfl).2.2
-            simp only [poolAccessM6] at hdisjAct
-            rcases hacc with hs | he
-            · rw [hs] at hownerOpenAtAct; exact (hdisjAct owner).2 hownerOpenAtAct
-            · rw [he] at hownerOpenAtAct; exact (hdisjAct owner).1 hownerOpenAtAct
+          rcases List.append_eq_append_iff.mp hhistEq with ⟨mid, hprior'Eq, hmid⟩ | ⟨mid, hpriorEq, hmid⟩
+          · -- `prior' = prior ++ mid` and `⟨owner, .enterABI c args⟩ :: u = mid ++ ⟨l.activation, ...⟩ :: inner'`
+            cases mid with
+            | nil =>
+              simp only [List.nil_append, List.cons.injEq] at hmid
+              exact absurd (congrArg Label.activation hmid.1.symm) hneOwner
+            | cons x mid' =>
+              simp only [List.cons_append, List.cons.injEq] at hmid
+              obtain ⟨rfl, huSplit⟩ := hmid
+              have hownerOpenAtAct : (owner, poolAccessM6 c) ∈ OpenPublicPoolM6 prior' := by
+                rw [hprior'Eq]
+                exact openPublicPool_mem_after_enter prior mid' owner c args
+                  fun l'' hl'' hact'' => hinner l''
+                    (hsplit ▸ List.mem_append_left _ (huSplit ▸ List.mem_append_left _ hl'')) hact''
+              have hprefAct : prior' ++ [⟨l.activation, .enterABI (.bindCheckers iid' pid) args'⟩] <+: σ.log := by
+                refine ⟨inner' ++ l :: (rest ++ ⟨owner, .leaveABI c args ret out⟩ :: later), ?_⟩
+                have h1 : hist ++ l :: (rest ++ ⟨owner, .leaveABI c args ret out⟩ :: later) = σ.log := by
+                  simp [hlog, hhist, hsplit, List.append_assoc]
+                rw [← h1, hhist, hhistEq]; simp [List.append_assoc]
+              have hdisjAct := (σ.disjoint.1 prior' ⟨l.activation, .enterABI (.bindCheckers iid' pid) args'⟩
+                hprefAct (.bindCheckers iid' pid) args' rfl).2.2
+              simp only [poolAccessM6] at hdisjAct
+              rcases hacc with hs | he
+              · rw [hs] at hownerOpenAtAct; exact (hdisjAct owner).2 hownerOpenAtAct
+              · rw [he] at hownerOpenAtAct; exact (hdisjAct owner).1 hownerOpenAtAct
+          · -- `prior = prior' ++ mid` and `⟨l.activation, ...⟩ :: inner' = mid ++ ⟨owner, .enterABI c args⟩ :: u`
+            cases mid with
+            | nil =>
+              simp only [List.nil_append, List.cons.injEq] at hmid
+              exact absurd (congrArg Label.activation hmid.1) hneOwner
+            | cons x mid' =>
+              simp only [List.cons_append, List.cons.injEq] at hmid
+              obtain ⟨rfl, hinner'Eq⟩ := hmid
+              have hactOpenAtOwner : (l.activation, .exclusive pid) ∈ OpenPublicPoolM6 prior := by
+                rw [hpriorEq]
+                exact openPublicPool_mem_after_enter prior' mid' l.activation (.bindCheckers iid' pid) args'
+                  fun l'' hl'' hact'' => hinner' l'' (hinner'Eq ▸ List.mem_append_left _ hl'') hact''
+              have hprefOwner : prior ++ [⟨owner, .enterABI c args⟩] <+: σ.log := by
+                refine ⟨inner ++ ⟨owner, .leaveABI c args ret out⟩ :: later, ?_⟩
+                simp [hlog, List.append_assoc]
+              have hdisjOwner := (σ.disjoint.1 prior ⟨owner, .enterABI c args⟩ hprefOwner c args rfl).2.2
+              rcases hacc with hs | he
+              · rw [hs] at hdisjOwner; exact hdisjOwner l.activation hactOpenAtOwner
+              · rw [he] at hdisjOwner; exact (hdisjOwner l.activation).1 hactOpenAtOwner
         · rw [hprops.2.2 pid hltCur fun iid' heq => hbind ⟨iid', heq⟩, hcur]
       | _ =>
         rw [hobs] at hp; rw [hp]; exact hcur
