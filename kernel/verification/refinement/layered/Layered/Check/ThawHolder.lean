@@ -64,9 +64,12 @@ theorem thaw_parts {fr : alloc.sync.Arc snapshot.thaw.Frozen}
   obtain ⟨ht, henv⟩ := thaw_views_keeps_terms_env hv
   obtain ⟨hnames, hkeys⟩ := from_loaded_name_arenas he
   have refreshed := (refresh_context_progress h).1
-  have termsEq : inp.t = input1.t := congrArg parse.Input.t refreshed
-  have envEq : inp.env = input1.env := congrArg parse.Input.env refreshed
-  have verdictsEq : inp.base_verdicts = p := congrArg parse.Input.base_verdicts refreshed
+  have termsEq := congrArg parse.Input.t refreshed
+  change inp.t = input1.t at termsEq
+  have envEq := congrArg parse.Input.env refreshed
+  change inp.env = input1.env at envEq
+  have verdictsEq := congrArg parse.Input.base_verdicts refreshed
+  change inp.base_verdicts = p at verdictsEq
   rw [termsEq, envEq, verdictsEq, ht, henv, hnames, hkeys]
   refine ⟨hs, ⟨b, hb, ha⟩, ⟨b1, hb1, ha1⟩, ⟨b2, hb2, ha2⟩, ?_⟩
   simp only [BuiltinClone] at hp
