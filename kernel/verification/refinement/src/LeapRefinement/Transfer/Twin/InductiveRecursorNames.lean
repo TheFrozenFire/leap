@@ -152,4 +152,45 @@ theorem inductive.Nested.recursor_names_src {n : inductive.Nested} {inds : Slice
     rw [stepEq, bind_ok]
   exact inductive.Nested.recursor_names_loop_src names keys intern nameMap decls legal run
 
+/-- `validate_all`'s formatting closure (`inductive.rs:1041`): the captured environment's names arena holds the
+record's name at the closure's captured index; the rest is pure formatting. -/
+theorem
+    inductive.validate_all.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once_src
+    {c : inductive.validate_all.closure} {u : Unit}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : String}
+    (hw : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord c.1.names.base)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.validate_all.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once
+        c u).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.validate_all.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once
+        c u).entry q = ok (r, rest)) :
+    inductive.validate_all.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once c u = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.validate_all.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once.eq_body] at h
+  unfold inductive.validate_all.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once
+  change Std.bind (env.Environment.impl.names c.1) _ = ok r
+  obtain ⟨a, ha, h⟩ := body_bind_lift_ok h
+  have haEq : a = c.1.names := (Result.ok_injective ha).symm
+  subst haEq
+  rw [ha]
+  rw [bind_ok]
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi]
+  rw [bind_ok]
+  obtain ⟨args, mid, hr, h⟩ := body_bind_ok h
+  have hr' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord c.1.names i = ok args :=
+    arena_index_transfer .ArcStr hw hq hr
+  rw [hr']
+  rw [bind_ok]
+  obtain ⟨a1, h1, h⟩ := body_bind_lift_ok h
+  rw [h1]
+  rw [bind_ok]
+  obtain ⟨a2, h2, h⟩ := body_bind_lift_ok h
+  rw [h2]
+  rw [bind_ok]
+  obtain ⟨s, h3, h⟩ := body_bind_lift_ok h
+  rw [h3]
+  rw [bind_ok]
+  exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
