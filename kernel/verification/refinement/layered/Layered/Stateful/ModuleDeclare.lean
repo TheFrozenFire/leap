@@ -4435,8 +4435,7 @@ theorem BlockInputNeutral.of_repM {s : parse.Input} {k : Model.KM} {g : RepGhost
       context := ContextWellFormed.of_cached hrep.caches.cached
       views :=
         { localMap := fun _ _ _ fm hfm => by rw [hrep.views.localFlatNone] at hfm; cases hfm
-          closures := fun _ _ => hrep.views.viewsBases.2
-          copyMapsUnpacked := hrep.views.copyMapsUnpacked }
+          closures := fun _ _ => hrep.views.viewsBases.2 }
       nameMapTotal := nameTotal
       spellingRoute := routeTotal }
 
@@ -9392,8 +9391,6 @@ theorem declare_wrapper_repM_P {s s' : parse.Input} {k : Model.KM} {g : RepGhost
     have hq3 := allReplies_suffix (hu3 ▸ hq2)
     have hscrSrc := DeclareTransfer.screen_copy_names_src
       hrep.packed.keys.keys.tables.1.base hrep.packed.keys.keys.tables.2.1.base
-      (fun fm hf => by change s.views.copy_of.flat = some fm at hf; rw [hrep.views.copyMapsUnpacked.2] at hf; cases hf)
-      (fun fm hf => by change s.views.minted.flat = some fm at hf; rw [hrep.views.copyMapsUnpacked.1] at hf; cases hf)
       hq2 hscrRun
     obtain ⟨⟨answer, outC⟩, mid4, hdisp, h⟩ := body_bind_ok h
     obtain ⟨u4, hu4⟩ := body_prefix _ _ hdisp
@@ -9623,8 +9620,8 @@ private theorem install_flagged_packed_run {s s₁ : parse.Input}
     refine ⟨fun _ _ => hs1 ▸ hsp, fun h => by rw [hans] at h; cases h⟩
   rw [Twin.Body.Kernel.parse.Input.install.eq_body] at hrun
   obtain ⟨rScr, mid1, hscrRun, hrun⟩ := body_bind_ok hrun
-  have hscrSrc := Leap.Host.Transfer.parse.views.Input.reject_copy_name_src hky hnm
-    hrep.views.copyMapsUnpacked.1 hrep.views.copyMapsUnpacked.2 hq hscrRun
+  have hscrSrc := Leap.Host.Transfer.parse.views.Input.reject_copy_name_src hky.base hnm.base
+    hq hscrRun
   obtain ⟨_, hpre1⟩ := body_prefix _ _ hscrRun
   have hq1 := allReplies_suffix (hpre1 ▸ hq)
   cases rScr with
@@ -12122,7 +12119,6 @@ theorem declare_noninductive_repM_runP {blake3 : List UInt8 → Model.Digest}
           (fun fm hf => (hp.declsFlat.flatOK fm hf).1)
           (fun _ _ _ fm hf => by rw [hrep.views.localFlatNone] at hf; cases hf)
           (fun _ _ => hrep.views.viewsBases.2)
-          hrep.views.copyMapsUnpacked.1 hrep.views.copyMapsUnpacked.2
           (allReplies_suffix (hpreId ▸ hq)) run
       obtain ⟨hrEq, hs'Eq⟩ := transaction_result_eq htx
       cases answer with
