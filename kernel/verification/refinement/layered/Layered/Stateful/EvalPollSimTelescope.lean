@@ -986,7 +986,7 @@ resume_proof inductive_positive_false_poll_sim_gen := by
       have hfalseA := allFalsePolls_split_right hfalseS2 preA
       rw [show term.Terms.Insts.CoreOpsDerefDerefStorage.deref (withTokenChecker tok₀ ck1).en.t = Result.ok ck1.en.t.scope from rfl, bind_ok,
         hv, bind_ok]
-      clear * - tok₀ e0 arg0 ih finish run consumed resV ckV ck1 hwf1 hfr1 hrec1 mid4 s2Run hleg4 hfalse4 nv hlegA hfalseA
+      revert s2Run hlegA hfalseA
 
 resume_proof inductive_positive_false_poll_sim_gen := by
   cases nv
@@ -1111,7 +1111,6 @@ resume_proof inductive_positive_false_poll_sim_gen := by
     Lean.Elab.Tactic.setGoals [goal]
 
 resume_proof inductive_positive_false_poll_sim_gen := by
-  intro s2Run
   obtain ⟨⟨o1, ck2⟩, midB, iaRun, s2Run⟩ := bind_body_ok s2Run
   obtain ⟨uB, preB⟩ := body_prefix _ _ iaRun
   obtain ⟨hiaSrc, hck2eq⟩ := inductive_ind_app_flat_src tok₀ hwf1 hlegA iaRun
@@ -1541,6 +1540,7 @@ resume_proof check_ctor_cb_false_poll_sim := by
       have ha1' : env.Environment.impl.names ck1.en.env = Result.ok a1 := ha1
       unfold env.Environment.impl.names at ha1'; cases Result.ok_injective ha1'
       obtain ⟨i3, hi3, s4Run⟩ := body_bind_lift_ok s4Run
+      revert hi2 hi3 s4Run
 
 resume_proof check_ctor_cb_false_poll_sim := by
       obtain ⟨a2, _, ixRun, s4Run⟩ := body_bind_ok s4Run
@@ -1550,6 +1550,9 @@ resume_proof check_ctor_cb_false_poll_sim := by
       obtain ⟨a4, ha4, fin⟩ := bind_eq_ok fin
       obtain ⟨a5, ha5, fin⟩ := bind_eq_ok fin
       obtain ⟨s5, hs5, fin⟩ := bind_eq_ok fin
+      revert hix ha3 ha4 ha5 hs5 fin
+
+resume_proof check_ctor_cb_false_poll_sim := by
       obtain ⟨s6, hs6, fin⟩ := bind_eq_ok fin
       obtain ⟨e2, he2, fin⟩ := bind_eq_ok fin
       cases Result.ok_injective fin
