@@ -986,7 +986,7 @@ pub fn source_traced(name: &str, file: &Path, olean: &Path) -> bool {
 }
 
 /// Slim workspace metadata emitted by `LakeOptions meta` so the driver can scan all module headers in parallel in Rust.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceMeta {
     pub root: Option<String>,
@@ -995,6 +995,10 @@ pub struct WorkspaceMeta {
     pub seed_modules: Vec<SeedModuleMeta>,
     pub root_modules: Vec<String>,
     pub libs: Vec<LibMeta>,
+    #[serde(default)]
+    pub exes: Vec<ExeMeta>,
+    #[serde(default)]
+    pub packages: Vec<PkgMeta>,
     pub env: Vec<(String, Option<String>)>,
     #[serde(default)]
     pub custom_targets: Vec<CustomTarget>,
@@ -1008,9 +1012,72 @@ pub struct WorkspaceMeta {
     pub root_server_options: Option<Box<RawValue>>,
 }
 
+/// Target-independent workspace metadata persisted in `.lake/leap/workspace-meta` so switching to a sibling
+/// `.lean` file or another named target resolves targets and scans headers directly in Rust without re-running
+/// `LakeOptions meta`.
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceCatalog {
+    pub root: Option<String>,
+    pub root_base_name: String,
+    pub libs: Vec<LibMeta>,
+    pub exes: Vec<ExeMeta>,
+    pub packages: Vec<PkgMeta>,
+    pub env: Vec<(String, Option<String>)>,
+    #[serde(default)]
+    pub root_lean_options: Option<Box<RawValue>>,
+    #[serde(default)]
+    pub root_lean_args: Vec<String>,
+    #[serde(default)]
+    pub more_global_server_args: Vec<String>,
+    #[serde(default)]
+    pub root_server_options: Option<Box<RawValue>>,
+}
+
+impl WorkspaceMeta {
+    pub fn to_catalog(&self) -> WorkspaceCatalog {
+        WorkspaceCatalog {
+            root: self.root.clone(),
+            root_base_name: self.root_base_name.clone(),
+            libs: self.libs.clone(),
+            exes: self.exes.clone(),
+            packages: self.packages.clone(),
+            env: self.env.clone(),
+            root_lean_options: self.root_lean_options.clone(),
+            root_lean_args: self.root_lean_args.clone(),
+            more_global_server_args: self.more_global_server_args.clone(),
+            root_server_options: self.root_server_options.clone(),
+        }
+    }
+}
+
+/// A workspace executable target in `Workspace.findTargetModule?` search order (packages forward, `leanExes` reversed).
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ExeMeta {
+    pub pkg_base_name: String,
+    pub pkg_key_name: String,
+    pub name: String,
+    pub file: PathBuf,
+    pub root_src_stem: PathBuf,
+    pub root: SeedModuleMeta,
+}
+
+/// Package-level target metadata in `ws.packages` order.
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct PkgMeta {
+    pub base_name: String,
+    pub key_name: String,
+    #[serde(default)]
+    pub default_targets: Vec<String>,
+    #[serde(default)]
+    pub custom_targets: Vec<String>,
+}
+
 /// Metadata for a target or root module resolved directly by Lake (`resolveTargets` / `rootModules`), covering both
 /// library modules and executable roots.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SeedModuleMeta {
     pub name: String,
@@ -1035,7 +1102,7 @@ pub struct SeedModuleMeta {
 }
 
 /// A workspace library in `Workspace.findModule?` search order (packages forward, each package's `leanLibs` reversed).
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct LibMeta {
     pub pkg_id: Option<String>,
@@ -1061,7 +1128,7 @@ pub struct LibMeta {
 }
 
 /// A Lake library module glob (`Lake.Glob`).
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, Clone)]
 pub struct GlobMeta {
     pub kind: String,
     pub name: String,
@@ -1520,6 +1587,382 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
         root_server_options: meta.root_server_options.filter(|so| so.get() != "[]"),
     };
     Ok((plan, read_files))
+}
+
+/// Outcome of resolving CLI targets directly from a cached [`WorkspaceCatalog`].
+pub enum CatalogResolve {
+    Resolved {
+        plan: Plan,
+        plan_bytes: Vec<u8>,
+        scanned_files: Vec<PathBuf>,
+        listed_dirs: Vec<PathBuf>,
+        checked_paths: Vec<PathBuf>,
+    },
+    UnknownTarget,
+    Failed(String),
+    Fallback,
+}
+
+/// Whether `s` is a plain ASCII Lean identifier component that `Lean.Name.toString` never wraps in `«...»`.
+fn is_plain_ident(s: &str) -> bool {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else { return false };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '\'')
+}
+
+/// Whether `s` is a plain dot-separated Lean module name (`A.B.C`) requiring no guillemet escaping.
+fn is_plain_name(s: &str) -> bool {
+    !s.is_empty() && s.split('.').all(is_plain_ident)
+}
+
+/// Normalize `.` and `..` lexically and anchor relative paths against `base` (matching Lake's `FilePath.normalize`
+/// without resolving symlinks).
+fn normalize_lexical(base: &Path, path: &Path) -> PathBuf {
+    let joined = if path.is_absolute() { path.to_path_buf() } else { base.join(path) };
+    let mut out = PathBuf::new();
+    for comp in joined.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => { out.pop(); }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Walk `dir` matching `Lean.forEachModuleInDir`, appending discovered module names prefixed by `prefix` into `out`
+/// and recording every directory listed in `listed_dirs` and every child stat in `checked_paths`.
+/// Returns `Ok(true)` on success, `Ok(false)` if any filename component needs full Lean name escaping (caller should
+/// fall back to `LakeOptions`), or `Err(())` if `dir` could not be read.
+fn walk_modules_in_dir(
+    dir: &Path,
+    prefix: &str,
+    out: &mut Vec<String>,
+    listed_dirs: &mut Vec<PathBuf>,
+    checked_paths: &mut Vec<PathBuf>,
+) -> Result<bool, ()> {
+    let rd = std::fs::read_dir(dir).map_err(|_| ())?;
+    listed_dirs.push(dir.to_path_buf());
+    let mut entries: Vec<(String, PathBuf)> = Vec::new();
+    for entry in rd {
+        let entry = entry.map_err(|_| ())?;
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else { return Ok(false) };
+        entries.push((name, entry.path()));
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, path) in entries {
+        checked_paths.push(path.clone());
+        let Ok(meta) = std::fs::metadata(&path) else { continue };
+        if meta.is_dir() {
+            if !is_plain_ident(&name) {
+                return Ok(false);
+            }
+            let next_prefix = if prefix.is_empty() { name } else { format!("{prefix}.{name}") };
+            if !walk_modules_in_dir(&path, &next_prefix, out, listed_dirs, checked_paths)? {
+                return Ok(false);
+            }
+        } else if let Some(stem) = name.strip_suffix(".lean") {
+            if !is_plain_ident(stem) {
+                return Ok(false);
+            }
+            let full = if prefix.is_empty() { stem.to_owned() } else { format!("{prefix}.{stem}") };
+            out.push(full);
+        }
+    }
+    Ok(true)
+}
+
+/// Expand `lib.globs` matching `Lake.LeanLib.getModuleArray`. When `ignore_missing_dir` is true (as in
+/// `LakeOptions.rootModules`), unreadable glob directories are skipped (after recording their stat in `checked_paths`);
+/// otherwise they trigger `None` so the caller falls back to `LakeOptions`.
+fn collect_lib_modules(
+    lib: &LibMeta,
+    cwd: &Path,
+    ignore_missing_dir: bool,
+    listed_dirs: &mut Vec<PathBuf>,
+    checked_paths: &mut Vec<PathBuf>,
+) -> Option<Vec<String>> {
+    let src_dir = normalize_lexical(cwd, &lib.src_dir);
+    let mut mods = Vec::new();
+    for g in &lib.globs {
+        match g.kind.as_str() {
+            "one" => mods.push(g.name.clone()),
+            "submodules" | "andSubmodules" => {
+                if g.kind == "andSubmodules" {
+                    mods.push(g.name.clone());
+                }
+                let parts = split_lean_name(&g.name);
+                let mut dir = src_dir.clone();
+                for part in &parts {
+                    dir.push(part);
+                }
+                checked_paths.push(dir.clone());
+                match walk_modules_in_dir(&dir, &g.name, &mut mods, listed_dirs, checked_paths) {
+                    Ok(true) => {}
+                    Ok(false) => return None,
+                    Err(()) if ignore_missing_dir => {}
+                    Err(()) => return None,
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(mods)
+}
+
+/// Match `Lake.Workspace.findModuleBySrc?` against `catalog`, returning `(mod_name, optional_exe_seed)`.
+/// Returns `Some(None)` if `path` is definitely outside every library/exe, `Some(Some(...))` on a clean match,
+/// or `None` if an unusual component requires falling back to `LakeOptions`.
+fn find_module_by_src<'a>(
+    catalog: &'a WorkspaceCatalog,
+    parsed_libs: &[ParsedLib<'a>],
+    path: &Path,
+    cwd: &Path,
+) -> Option<Option<(String, Option<&'a SeedModuleMeta>)>> {
+    let path_clean = normalize_lexical(cwd, path);
+    let path_stem = path_clean.with_extension("");
+    for pkg in &catalog.packages {
+        // `Package.findModuleBySrc?`: `leanLibs.findSomeRev?` (already stored reversed in `catalog.libs`) then `leanExes.findSomeRev?`.
+        for plib in parsed_libs.iter().filter(|l| l.lib.pkg_base_name == pkg.base_name) {
+            let src_dir = normalize_lexical(cwd, &plib.lib.src_dir);
+            if let Ok(rel) = path_clean.strip_prefix(&src_dir) {
+                let Some(rel_str) = rel.to_str() else { return None };
+                let Some(without_ext) = rel_str.strip_suffix(".lean") else { continue };
+                let parts: Vec<&str> = without_ext.split('/').filter(|s| !s.is_empty()).collect();
+                if parts.is_empty() {
+                    continue;
+                }
+                if !parts.iter().all(|c| is_plain_ident(c)) {
+                    return None;
+                }
+                if plib.is_buildable_module(&parts) {
+                    return Some(Some((parts.join("."), None)));
+                }
+            }
+        }
+        for exe in catalog.exes.iter().filter(|e| e.pkg_base_name == pkg.base_name) {
+            let exe_stem = normalize_lexical(cwd, &exe.root_src_stem);
+            if path_stem == exe_stem {
+                return Some(Some((exe.root.name.clone(), Some(&exe.root))));
+            }
+        }
+    }
+    Some(None)
+}
+
+/// Match `Lake.Workspace.findTargetModule?` against `catalog`: per package in order, `leanExes` reversed then `leanLibs` reversed.
+fn find_target_module<'a>(
+    catalog: &'a WorkspaceCatalog,
+    parsed_libs: &[ParsedLib<'a>],
+    mod_name: &str,
+) -> Option<(String, Option<&'a SeedModuleMeta>)> {
+    let parts = split_lean_name(mod_name);
+    for pkg in &catalog.packages {
+        if let Some(exe) = catalog.exes.iter().find(|e| e.pkg_base_name == pkg.base_name && e.root.name == mod_name) {
+            return Some((exe.root.name.clone(), Some(&exe.root)));
+        }
+        if parsed_libs.iter().any(|l| l.lib.pkg_base_name == pkg.base_name && l.is_buildable_module(&parts)) {
+            return Some((mod_name.to_owned(), None));
+        }
+    }
+    None
+}
+
+/// Resolve `targets` directly from a validated [`WorkspaceCatalog`] in pure Rust, returning `Fallback` for any
+/// target syntax (facets `:`, `@pkg`, `pkg/target`, custom targets, non-ASCII escaped names, unknown bare names)
+/// that should be handled authoritatively by `LakeOptions meta`.
+pub fn resolve_targets_from_catalog(
+    catalog: &WorkspaceCatalog,
+    targets: &[String],
+    kept_path: &Path,
+    cwd: &Path,
+) -> CatalogResolve {
+    if catalog.packages.is_empty() {
+        return CatalogResolve::Fallback;
+    }
+    let parsed_libs: Vec<ParsedLib<'_>> = catalog.libs.iter().map(ParsedLib::new).collect();
+    let mut resolved_targets: Vec<Target> = Vec::new();
+    let mut seed_modules: Vec<SeedModuleMeta> = Vec::new();
+    let mut seen_seeds: rustc_hash::FxHashSet<String> = rustc_hash::FxHashSet::default();
+    let mut listed_dirs: Vec<PathBuf> = Vec::new();
+    let mut checked_paths: Vec<PathBuf> = Vec::new();
+    let push_seed = |seed: &SeedModuleMeta, seed_modules: &mut Vec<SeedModuleMeta>, seen_seeds: &mut rustc_hash::FxHashSet<String>| {
+        if seen_seeds.insert(seed.name.clone()) {
+            seed_modules.push(seed.clone());
+        }
+    };
+
+    let is_no_targets = targets.len() == 1 && targets[0] == "--no-targets";
+    if is_no_targets {
+        // Empty targets & root_modules, matching `LakeOptions.workspaceMeta` for `--no-targets`.
+    } else if targets.is_empty() {
+        let Some(root_pkg) = catalog.packages.iter().find(|p| p.base_name == catalog.root_base_name) else {
+            return CatalogResolve::Fallback;
+        };
+        for name in &root_pkg.default_targets {
+            if let Some(exe) = catalog.exes.iter().find(|e| e.pkg_base_name == root_pkg.base_name && e.name == *name) {
+                push_seed(&exe.root, &mut seed_modules, &mut seen_seeds);
+                resolved_targets.push(Target {
+                    target: exe.name.clone(),
+                    modules: vec![exe.root.name.clone()],
+                    exe: Some(Exe { root: exe.root.name.clone(), file: exe.file.clone() }),
+                });
+            } else if let Some(lib) = catalog.libs.iter().find(|l| l.pkg_base_name == root_pkg.base_name && l.name == *name) {
+                let Some(mods) = collect_lib_modules(lib, cwd, false, &mut listed_dirs, &mut checked_paths) else {
+                    return CatalogResolve::Fallback;
+                };
+                resolved_targets.push(Target { target: lib.name.clone(), modules: mods, exe: None });
+            } else if root_pkg.custom_targets.iter().any(|c| c == name) {
+                return CatalogResolve::Fallback;
+            } else if let Some(exe) = catalog.exes.iter().find(|e| e.pkg_base_name == root_pkg.base_name && e.root.name == *name) {
+                push_seed(&exe.root, &mut seed_modules, &mut seen_seeds);
+                resolved_targets.push(Target { target: name.clone(), modules: vec![exe.root.name.clone()], exe: None });
+            } else if parsed_libs.iter().any(|l| l.lib.pkg_base_name == root_pkg.base_name && l.is_buildable_module(&split_lean_name(name))) {
+                resolved_targets.push(Target { target: name.clone(), modules: vec![name.clone()], exe: None });
+            } else {
+                return CatalogResolve::Fallback;
+            }
+        }
+    } else {
+        let cwd_clean = normalize_lexical(cwd, Path::new(""));
+        for spec in targets {
+            if spec.is_empty() || spec.starts_with('@') {
+                return CatalogResolve::Fallback;
+            }
+            if let Some(rest) = spec.strip_prefix('+') {
+                if rest.contains(':') || !is_plain_name(rest) {
+                    return CatalogResolve::Fallback;
+                }
+                if let Some((mod_name, seed)) = find_target_module(catalog, &parsed_libs, rest) {
+                    if let Some(s) = seed {
+                        push_seed(s, &mut seed_modules, &mut seen_seeds);
+                    }
+                    resolved_targets.push(Target { target: mod_name.clone(), modules: vec![mod_name], exe: None });
+                    continue;
+                }
+                return CatalogResolve::UnknownTarget;
+            }
+            // Existing file path check, matching `LakeOptions.resolveSpec` lines 170-181.
+            let lex_path = normalize_lexical(cwd, Path::new(spec));
+            checked_paths.push(lex_path.clone());
+            if let Ok(meta) = std::fs::metadata(&lex_path) && !meta.is_dir() {
+                match find_module_by_src(catalog, &parsed_libs, &lex_path, cwd) {
+                    None => return CatalogResolve::Fallback,
+                    Some(Some((mod_name, seed))) => {
+                        if let Some(s) = seed {
+                            push_seed(s, &mut seed_modules, &mut seen_seeds);
+                        }
+                        resolved_targets.push(Target { target: mod_name.clone(), modules: vec![mod_name], exe: None });
+                        continue;
+                    }
+                    Some(None) => {
+                        if !lex_path.starts_with(&cwd_clean)
+                            && let Ok(canon) = std::fs::canonicalize(spec)
+                            && !canon.is_dir()
+                        {
+                            checked_paths.push(canon.clone());
+                            match find_module_by_src(catalog, &parsed_libs, &canon, cwd) {
+                                None => return CatalogResolve::Fallback,
+                                Some(Some((mod_name, seed))) => {
+                                    if let Some(s) = seed {
+                                        push_seed(s, &mut seed_modules, &mut seen_seeds);
+                                    }
+                                    resolved_targets.push(Target { target: mod_name.clone(), modules: vec![mod_name], exe: None });
+                                    continue;
+                                }
+                                Some(None) => {}
+                            }
+                        }
+                        // File exists but is not part of any library/exe; if it has multiple path separators
+                        // (e.g. an absolute scratch file path passed by `leap lean`), Lake also rejects it as
+                        // `unknown target`, so return `UnknownTarget` without spawning `LakeOptions`.
+                        if spec.matches('/').count() >= 2 && !spec.contains(':') {
+                            return CatalogResolve::UnknownTarget;
+                        }
+                        return CatalogResolve::Fallback;
+                    }
+                }
+            }
+            if spec.contains('/') || spec.contains(':') || !is_plain_name(spec) {
+                return CatalogResolve::Fallback;
+            }
+            // Bare target name in exact `resolveTargetInWs` precedence order:
+            // exe -> lib -> custom target -> package -> module.
+            if let Some(exe) = catalog.exes.iter().find(|e| e.name == *spec) {
+                push_seed(&exe.root, &mut seed_modules, &mut seen_seeds);
+                resolved_targets.push(Target {
+                    target: exe.name.clone(),
+                    modules: vec![exe.root.name.clone()],
+                    exe: Some(Exe { root: exe.root.name.clone(), file: exe.file.clone() }),
+                });
+                continue;
+            }
+            if let Some(lib) = catalog.libs.iter().find(|l| l.name == *spec) {
+                let Some(mods) = collect_lib_modules(lib, cwd, false, &mut listed_dirs, &mut checked_paths) else {
+                    return CatalogResolve::Fallback;
+                };
+                resolved_targets.push(Target { target: lib.name.clone(), modules: mods, exe: None });
+                continue;
+            }
+            if catalog.packages.iter().any(|p| p.custom_targets.iter().any(|c| c == spec)) {
+                return CatalogResolve::Fallback;
+            }
+            if catalog.packages.iter().any(|p| p.base_name == *spec || p.key_name == *spec) {
+                return CatalogResolve::Fallback;
+            }
+            if let Some((mod_name, seed)) = find_target_module(catalog, &parsed_libs, spec) {
+                if let Some(s) = seed {
+                    push_seed(s, &mut seed_modules, &mut seen_seeds);
+                }
+                resolved_targets.push(Target { target: mod_name.clone(), modules: vec![mod_name], exe: None });
+                continue;
+            }
+            return CatalogResolve::Fallback;
+        }
+    }
+
+    // Match `LakeOptions.workspaceMeta`: compute `rootModules` when `kept` (`dependencies.txt`) is non-empty.
+    let mut root_modules: Vec<String> = Vec::new();
+    let has_kept = !is_no_targets
+        && kept_path.is_file()
+        && std::fs::read_to_string(kept_path).is_ok_and(|t| t.lines().any(|l| !l.is_empty()));
+    if has_kept {
+        for exe in catalog.exes.iter().filter(|e| e.pkg_base_name == catalog.root_base_name) {
+            push_seed(&exe.root, &mut seed_modules, &mut seen_seeds);
+            root_modules.push(exe.root.name.clone());
+        }
+        for lib in catalog.libs.iter().filter(|l| l.pkg_base_name == catalog.root_base_name).rev() {
+            let Some(mods) = collect_lib_modules(lib, cwd, true, &mut listed_dirs, &mut checked_paths) else {
+                return CatalogResolve::Fallback;
+            };
+            root_modules.extend(mods);
+        }
+    }
+
+    let meta = WorkspaceMeta {
+        root: catalog.root.clone(),
+        root_base_name: catalog.root_base_name.clone(),
+        targets: resolved_targets,
+        seed_modules,
+        root_modules,
+        libs: catalog.libs.clone(),
+        exes: catalog.exes.clone(),
+        packages: catalog.packages.clone(),
+        env: catalog.env.clone(),
+        custom_targets: Vec::new(),
+        root_lean_options: catalog.root_lean_options.clone(),
+        root_lean_args: catalog.root_lean_args.clone(),
+        more_global_server_args: catalog.more_global_server_args.clone(),
+        root_server_options: catalog.root_server_options.clone(),
+    };
+    match resolve_from_meta(meta, kept_path, cwd) {
+        Ok((plan, scanned_files)) => {
+            let plan_bytes = serde_json::to_vec(&plan).expect("serialize build plan");
+            CatalogResolve::Resolved { plan, plan_bytes, scanned_files, listed_dirs, checked_paths }
+        }
+        Err(msg) => CatalogResolve::Failed(msg),
+    }
 }
 
 #[cfg(test)]

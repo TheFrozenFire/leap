@@ -1868,22 +1868,18 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
             }
         }
     } else {
+        // Pack the whole shared DependencySet (`DEPENDENCY_IMAGES`) rather than only this target's `roots` closure,
+        // so successive sibling files with different import subsets reuse one read-only `MADV_RANDOM` pack instead of
+        // writing a new ~2 GiB pack per target and thrashing `prune_region_packs`. Section lookup remains keyed by
+        // section content hash and `image_index::imported` still loads only `roots`'s import closure.
         DEPENDENCY_IMAGES.with(|deps| {
             let deps = deps.borrow();
-            let mut seen = rustc_hash::FxHashSet::default();
-            let mut stack: Vec<String> = roots.to_vec();
-            while let Some(name) = stack.pop() {
-                if !seen.insert(name.clone()) { continue; }
-                let d = deps.get(&name).or_else(|| toolchain.as_ref().and_then(|t| t.get(&name)));
-                let Some(d) = d else { continue };
+            let mut push_dep = |name: &str, d: &DependencyImage| {
                 mod_count += 1;
-                for imp in &d.header.direct {
-                    if !seen.contains(&imp.module) { stack.push(imp.module.clone()); }
-                }
                 for sec in [crate::artifact::Section::Entries, crate::artifact::Section::ColdEntries, crate::artifact::Section::Ir] {
                     if sec == crate::artifact::Section::ColdEntries && !d.directory.has_section(sec) { continue; }
                     if sec == crate::artifact::Section::Ir {
-                        let want_ir = complete || toolchain.as_ref().is_some_and(|t| t.contains_key(&name)) || !toolchain_module(&name);
+                        let want_ir = complete || toolchain.as_ref().is_some_and(|t| t.contains_key(name)) || !toolchain_module(name);
                         if !want_ir || !d.directory.has_section(sec) { continue; }
                     }
                     if let Ok((off, len, hash)) = d.directory.place(sec)
@@ -1892,6 +1888,29 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
                     {
                         raw.push((hash, d.path.clone(), off, len));
                     }
+                }
+            };
+            if !deps.is_empty() {
+                for (name, d) in deps.iter() {
+                    push_dep(name, d);
+                }
+                if complete && let Some(t) = toolchain.as_ref() {
+                    for (name, d) in t.iter() {
+                        if !deps.contains_key(name) {
+                            push_dep(name, d);
+                        }
+                    }
+                }
+            } else {
+                let mut seen = rustc_hash::FxHashSet::default();
+                let mut stack: Vec<String> = roots.to_vec();
+                while let Some(name) = stack.pop() {
+                    if !seen.insert(name.clone()) { continue; }
+                    let Some(d) = toolchain.as_ref().and_then(|t| t.get(&name)) else { continue };
+                    for imp in &d.header.direct {
+                        if !seen.contains(&imp.module) { stack.push(imp.module.clone()); }
+                    }
+                    push_dep(&name, d);
                 }
             }
         });
@@ -4276,11 +4295,17 @@ pub fn native_env(args: &[String]) {
 pub(crate) fn run_main<C: Core>(e: &mut Elab<C>, args: &[String], app_path: &str, observed: &std::path::Path) -> Result<u32, String> {
     let mut meta = Meta::enter(e).ok_or("running `main` needs the meta layer")?;
     let until = std::env::var_os("LEAP_OBSERVED_UNTIL").map(std::path::PathBuf::from);
-    meta.rt.io.start_observing(until);
+    let after_rename = std::env::var_os("LEAP_OBSERVED_AFTER_RENAME").map(std::path::PathBuf::from);
+    let after_out = std::env::var_os("LEAP_OBSERVED_AFTER_OUT").map(std::path::PathBuf::from);
+    meta.rt.io.start_observing_with_after(until, after_rename);
     let result = env::run_module_main(&mut meta.rt, args, app_path).map_err(|lean_rt::interp::Trap(msg)| msg);
     let record = meta.rt.io.take_observed().expect("the program's observations");
+    let after_record = meta.rt.io.take_observed_after();
     let code = result?;
     std::fs::write(observed, serde_json::to_vec(&record).expect("observations as JSON")).expect("write the program's observations");
+    if let (Some(path), Some(after)) = (after_out, after_record) {
+        let _ = std::fs::write(&path, serde_json::to_vec(&after).expect("post-build observations as JSON"));
+    }
     Ok(code)
 }
 

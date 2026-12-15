@@ -283,109 +283,15 @@ unsafe def buildNativesLines (ws : Workspace) (lines : Array String) (out : Syst
   IO.FS.writeFile tmp (Json.arr rows).compress
   IO.FS.rename tmp out
 
-/-- Emit slim workspace metadata (packages, libraries, globs, target roots) to `out` so the Rust driver scans all
-module headers in parallel; when `nativesOut` is non-empty, read reached `PACKAGE LIBRARY` lines from stdin and build
-their native inputs inside the already-loaded workspace without a second resolver invocation. -/
-unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : System.FilePath) (specs : List String) : IO Unit := do
-  let frontend ← getOptionDecls
-  let noTargets := specs == ["--no-targets"]
-  let (targets, custom) ← if noTargets then pure (#[], #[]) else resolveTargets ws specs
-  let kept ← if noTargets then pure #[] else if (← keep.pathExists) then IO.FS.lines keep else pure #[]
-  let rootMods ← if kept.isEmpty then pure #[] else rootModules ws
-  let mut seeds : Array Json := #[]
-  let mut seenSeeds : NameSet := {}
-  for (_, mods) in targets do
-    for mod in mods do
-      unless seenSeeds.contains mod.name do
-        seenSeeds := seenSeeds.insert mod.name
-        seeds := seeds.push (seedModJ frontend mod)
-  for mod in rootMods do
-    unless seenSeeds.contains mod.name do
-      seenSeeds := seenSeeds.insert mod.name
-      seeds := seeds.push (seedModJ frontend mod)
-  -- Emit libraries in exact `Workspace.findModule?` search order: packages forward, each package's libs reversed.
-  let mut libs : Array Json := #[]
-  for pkg in ws.packages do
-    for lib in pkg.leanLibs.reverse do
-      libs := libs.push <| Json.mkObj [
-        ("pkgId", toJson pkg.id?),
-        ("pkgBaseName", toJson pkg.baseName),
-        ("pkgKeyName", toJson pkg.keyName),
-        ("pkgPrettyName", toJson pkg.prettyName),
-        ("pkgDir", toJson pkg.dir.toString),
-        ("name", toJson lib.name),
-        ("srcDir", toJson lib.srcDir.toString),
-        ("roots", toJson (lib.config.roots.map (·.toString))),
-        ("globs", Json.arr (lib.config.globs.map globJ)),
-        ("settings", libSettingsJ frontend lib),
-        ("leanArgs", toJson lib.leanArgs),
-        ("weakLeanArgs", toJson lib.weakLeanArgs),
-        ("serverOptions", libServerSettingsJ frontend lib),
-        ("precompile", toJson lib.precompileModules),
-        ("allowNonModules", toJson lib.allowNonModules),
-        ("requiresModuleSystem", toJson lib.requiresModuleSystem),
-        ("hasNatives", toJson (hasNatives lib))
-      ]
-  let env := ws.augmentedEnvVars.map fun (name, value) => Json.arr #[toJson name, toJson value]
-  let customTargets := custom.map fun (pkg, target) => Json.mkObj [("package", toJson pkg), ("target", toJson target)]
-  let payload := (Json.mkObj [
-    ("root", toJson ws.root.id?),
-    ("rootBaseName", toJson ws.root.baseName),
-    ("targets", Json.arr (targets.map (·.1))),
-    ("seedModules", Json.arr seeds),
-    ("rootModules", toJson (rootMods.map (·.name.toString))),
-    ("libs", Json.arr libs),
-    ("env", Json.arr env),
-    ("customTargets", Json.arr customTargets),
-    ("rootLeanOptions", leanOptionsJ frontend ws.leanOptions),
-    ("rootLeanArgs", toJson ws.leanArgs),
-    ("moreGlobalServerArgs", toJson ws.root.moreGlobalServerArgs),
-    ("rootServerOptions", leanOptionsJ frontend ws.serverOptions)
-  ]).compress
-  let tmp := System.FilePath.mk (out.toString ++ ".tmp")
-  IO.FS.writeFile tmp payload
-  IO.FS.rename tmp out
-  if !nativesOut.toString.isEmpty then
-    let stdin ← IO.getStdin
-    let input ← stdin.readToEnd
-    let reqLines := input.splitOn "\n" |>.map (fun s => s.trimAscii.toString) |>.filter (!·.isEmpty) |>.toArray
-    if !reqLines.isEmpty then
-      let install ← LeanInstall.get nativesSysroot (collocated := true)
-      let ws := { ws with lakeEnv := { ws.lakeEnv with lean := install, lake := .ofLean install, noCache := true } }
-      buildNativesLines ws reqLines nativesOut
-
-/-- Build custom Lake `target` declarations listed in `targetsFile` (one `PACKAGE TARGET` line each). -/
-unsafe def customTargets (ws : Workspace) (targetsFile : System.FilePath) : IO Unit := do
-  let specs ← (← IO.FS.lines targetsFile).mapM fun line => do
-    let [pkg, target] := line.splitOn " " | throw <| IO.userError s!"{targetsFile}: a line is a package and a target"
-    let some p := ws.packages.find? (·.baseName.toString == pkg) | throw <| IO.userError s!"no package {pkg} in {ws.dir}"
-    let some decl := p.findTargetDecl? target.toName | throw <| IO.userError s!"no target {target} in package {pkg}"
-    unless decl.kind.isAnonymous do
-      throw <| IO.userError s!"{target} in package {pkg} is not a custom target"
-    return (p, decl.name)
-  let _ ← ws.runBuild do
-    let jobs ← specs.mapM fun (pkg, name) => withCurrPackage pkg do
-      return (← (pkg.target name).fetch).toOpaque
-    return Job.mixArray jobs
-
-/-- The libraries the file `libraries` lists, a line `PACKAGE LIBRARY` each: each one's extra dependency targets built
-(its `extraDep` facet: `needs`, `extraDepTargets`, its package's), and what its precompiled modules' native code links
-(`moreLinkObjs`, `moreLinkLibs`, its package's `extern_lib`s as static libraries) built, by Lake's build of the
-workspace; written to the file `out`, a row per library: its package and name, `objects` and `libraries`. -/
-unsafe def natives (ws : Workspace) (libraries out : System.FilePath) : IO Unit := do
-  let lines := (← IO.FS.lines libraries).map (fun s => s.trimAscii.toString) |>.filter (!·.isEmpty)
-  buildNativesLines ws lines out
-
 /-- `x` with the jobs it starts kept from the build's monitor, which would count an out-of-date module's job as the
 build's failure. -/
 def unmonitored (x : FetchM α) : FetchM α := .ofFn fun fetch pkg? stack store ctx log => do
   x.toFn fetch pkg? stack store { ctx with registeredJobs := ← mkJobQueue } log
 
-/-- Check whether each library in `libraries` (`PACKAGE LIBRARY` lines) has all native inputs up to date under Lake's
+/-- Check whether each `PACKAGE LIBRARY` spec in `lines` has all native inputs up to date under Lake's
 `noBuild := true` without running any compiler or build action, writing `[{"package", "library", "upToDate", "objects",
 "libraries"}]` atomically to `out`. -/
-unsafe def nativesCheck (ws : Workspace) (libraries out : System.FilePath) : IO Unit := do
-  let lines := (← IO.FS.lines libraries).map (fun s => s.trimAscii.toString) |>.filter (!·.isEmpty)
+unsafe def nativesCheckLines (ws : Workspace) (lines : Array String) (out : System.FilePath) : IO Unit := do
   let libs ← lines.mapM fun line => do
     let [pkg, lib] := line.splitOn " " | throw <| IO.userError s!"natives-check: a line is a package and a library: `{line}`"
     let some p := ws.packages.find? (·.baseName.toString == pkg) | throw <| IO.userError s!"no package {pkg} in {ws.dir}"
@@ -422,6 +328,132 @@ unsafe def nativesCheck (ws : Workspace) (libraries out : System.FilePath) : IO 
   let tmp := System.FilePath.mk (out.toString ++ ".tmp")
   IO.FS.writeFile tmp (Json.arr rows).compress
   IO.FS.rename tmp out
+
+/-- Emit slim workspace metadata (packages, libraries, globs, target roots) to `out` so the Rust driver scans all
+module headers in parallel; when `nativesOut` is non-empty, read reached `PACKAGE LIBRARY` lines from stdin, build
+their native inputs inside the already-loaded workspace without a second resolver invocation, and immediately run a
+`noBuild` freshness check (`nativesOut ++ ".check"`) so subsequent cached-plan builds skip spawning `natives-check`. -/
+unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : System.FilePath) (specs : List String) : IO Unit := do
+  let frontend ← getOptionDecls
+  let noTargets := specs == ["--no-targets"]
+  let (targets, custom) ← if noTargets then pure (#[], #[]) else resolveTargets ws specs
+  let kept ← if noTargets then pure #[] else if (← keep.pathExists) then IO.FS.lines keep else pure #[]
+  let rootMods ← if kept.isEmpty then pure #[] else rootModules ws
+  let mut seeds : Array Json := #[]
+  let mut seenSeeds : NameSet := {}
+  for (_, mods) in targets do
+    for mod in mods do
+      unless seenSeeds.contains mod.name do
+        seenSeeds := seenSeeds.insert mod.name
+        seeds := seeds.push (seedModJ frontend mod)
+  for mod in rootMods do
+    unless seenSeeds.contains mod.name do
+      seenSeeds := seenSeeds.insert mod.name
+      seeds := seeds.push (seedModJ frontend mod)
+  -- Emit libraries and executables in exact `Workspace.findModule?`/`findTargetModule?` search order:
+  -- packages forward, each package's libs/exes reversed.
+  let mut libs : Array Json := #[]
+  let mut exes : Array Json := #[]
+  let mut packages : Array Json := #[]
+  for pkg in ws.packages do
+    let customDecls := pkg.targetDecls.filterMap fun d =>
+      if d.kind.isAnonymous then some d.name.toString else none
+    packages := packages.push <| Json.mkObj [
+      ("baseName", toJson pkg.baseName),
+      ("keyName", toJson pkg.keyName),
+      ("defaultTargets", toJson (pkg.defaultTargets.map (·.toString))),
+      ("customTargets", toJson customDecls)
+    ]
+    for lib in pkg.leanLibs.reverse do
+      libs := libs.push <| Json.mkObj [
+        ("pkgId", toJson pkg.id?),
+        ("pkgBaseName", toJson pkg.baseName),
+        ("pkgKeyName", toJson pkg.keyName),
+        ("pkgPrettyName", toJson pkg.prettyName),
+        ("pkgDir", toJson pkg.dir.toString),
+        ("name", toJson lib.name),
+        ("srcDir", toJson lib.srcDir.toString),
+        ("roots", toJson (lib.config.roots.map (·.toString))),
+        ("globs", Json.arr (lib.config.globs.map globJ)),
+        ("settings", libSettingsJ frontend lib),
+        ("leanArgs", toJson lib.leanArgs),
+        ("weakLeanArgs", toJson lib.weakLeanArgs),
+        ("serverOptions", libServerSettingsJ frontend lib),
+        ("precompile", toJson lib.precompileModules),
+        ("allowNonModules", toJson lib.allowNonModules),
+        ("requiresModuleSystem", toJson lib.requiresModuleSystem),
+        ("hasNatives", toJson (hasNatives lib))
+      ]
+    for exe in pkg.leanExes.reverse do
+      exes := exes.push <| Json.mkObj [
+        ("pkgBaseName", toJson pkg.baseName),
+        ("pkgKeyName", toJson pkg.keyName),
+        ("name", toJson exe.name),
+        ("file", toJson exe.file.toString),
+        ("rootSrcStem", toJson (exe.root.srcPath "").toString),
+        ("root", seedModJ frontend exe.root)
+      ]
+  let env := ws.augmentedEnvVars.map fun (name, value) => Json.arr #[toJson name, toJson value]
+  let customTargets := custom.map fun (pkg, target) => Json.mkObj [("package", toJson pkg), ("target", toJson target)]
+  let payload := (Json.mkObj [
+    ("root", toJson ws.root.id?),
+    ("rootBaseName", toJson ws.root.baseName),
+    ("targets", Json.arr (targets.map (·.1))),
+    ("seedModules", Json.arr seeds),
+    ("rootModules", toJson (rootMods.map (·.name.toString))),
+    ("libs", Json.arr libs),
+    ("exes", Json.arr exes),
+    ("packages", Json.arr packages),
+    ("env", Json.arr env),
+    ("customTargets", Json.arr customTargets),
+    ("rootLeanOptions", leanOptionsJ frontend ws.leanOptions),
+    ("rootLeanArgs", toJson ws.leanArgs),
+    ("moreGlobalServerArgs", toJson ws.root.moreGlobalServerArgs),
+    ("rootServerOptions", leanOptionsJ frontend ws.serverOptions)
+  ]).compress
+  let tmp := System.FilePath.mk (out.toString ++ ".tmp")
+  IO.FS.writeFile tmp payload
+  IO.FS.rename tmp out
+  if !nativesOut.toString.isEmpty then
+    let stdin ← IO.getStdin
+    let input ← stdin.readToEnd
+    let reqLines := input.splitOn "\n" |>.map (fun s => s.trimAscii.toString) |>.filter (!·.isEmpty) |>.toArray
+    if !reqLines.isEmpty then
+      let install ← LeanInstall.get nativesSysroot (collocated := true)
+      let ws := { ws with lakeEnv := { ws.lakeEnv with lean := install, lake := .ofLean install, noCache := true } }
+      buildNativesLines ws reqLines nativesOut
+      let checkLines := reqLines.qsort (· < ·) |>.foldl (init := #[]) fun acc s =>
+        if acc.back? == some s then acc else acc.push s
+      nativesCheckLines ws checkLines (System.FilePath.mk (nativesOut.toString ++ ".check"))
+
+/-- Build custom Lake `target` declarations listed in `targetsFile` (one `PACKAGE TARGET` line each). -/
+unsafe def customTargets (ws : Workspace) (targetsFile : System.FilePath) : IO Unit := do
+  let specs ← (← IO.FS.lines targetsFile).mapM fun line => do
+    let [pkg, target] := line.splitOn " " | throw <| IO.userError s!"{targetsFile}: a line is a package and a target"
+    let some p := ws.packages.find? (·.baseName.toString == pkg) | throw <| IO.userError s!"no package {pkg} in {ws.dir}"
+    let some decl := p.findTargetDecl? target.toName | throw <| IO.userError s!"no target {target} in package {pkg}"
+    unless decl.kind.isAnonymous do
+      throw <| IO.userError s!"{target} in package {pkg} is not a custom target"
+    return (p, decl.name)
+  let _ ← ws.runBuild do
+    let jobs ← specs.mapM fun (pkg, name) => withCurrPackage pkg do
+      return (← (pkg.target name).fetch).toOpaque
+    return Job.mixArray jobs
+
+/-- The libraries the file `libraries` lists, a line `PACKAGE LIBRARY` each: each one's extra dependency targets built
+(its `extraDep` facet: `needs`, `extraDepTargets`, its package's), and what its precompiled modules' native code links
+(`moreLinkObjs`, `moreLinkLibs`, its package's `extern_lib`s as static libraries) built, by Lake's build of the
+workspace; written to the file `out`, a row per library: its package and name, `objects` and `libraries`. -/
+unsafe def natives (ws : Workspace) (libraries out : System.FilePath) : IO Unit := do
+  let lines := (← IO.FS.lines libraries).map (fun s => s.trimAscii.toString) |>.filter (!·.isEmpty)
+  buildNativesLines ws lines out
+
+/-- Check whether each library in `libraries` (`PACKAGE LIBRARY` lines) has all native inputs up to date under Lake's
+`noBuild := true` without running any compiler or build action, writing `[{"package", "library", "upToDate", "objects",
+"libraries"}]` atomically to `out`. -/
+unsafe def nativesCheck (ws : Workspace) (libraries out : System.FilePath) : IO Unit := do
+  let lines := (← IO.FS.lines libraries).map (fun s => s.trimAscii.toString) |>.filter (!·.isEmpty)
+  nativesCheckLines ws lines out
 
 /-- The modules the file `modules` lists whose `.olean` files Lake's build would take as they are: its no-build check of
 each module's artifacts against its source, its imports' artifacts, its options and the toolchain, whose githash is
