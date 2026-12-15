@@ -19,15 +19,6 @@ namespace Layered.Check
 def RootMarked (a : parse.Input) (r : U32) : Prop :=
   DepMarked a r ∨ QuietLeaf (termCell a.t.scope) r
 
-private theorem owner_index' {v : alloc.vec.Vec U32} {i : Usize} {x : U32}
-    (h : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) v i = Result.ok x) :
-    v.val[i.val]? = some x := by
-  rw [alloc.vec.Vec.index_slice_index] at h
-  unfold alloc.vec.Vec.index_usize at h
-  cases hg : v.val[i.val]? with
-  | none => rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at h; exact absurd h (by simp)
-  | some y => rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at h; cases Result.ok_injective h; rfl
-
 /-- The monotonic walk's loop (`parse.rs`) keeps every mark of the stream memo. -/
 theorem dep_mono_loop_marks
     {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
