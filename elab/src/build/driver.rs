@@ -2238,6 +2238,7 @@ fn strict_kernel_recheck_and_repack(
     env: &crate::env::Env,
     native: crate::kernel::worker::NativeModule,
     added: &[&crate::env::Const],
+    limits: &crate::kernel::worker::Limits<'_>,
     src: &crate::artifact::Artifact,
     header: &crate::artifact::Header,
     manifest: &[crate::artifact::ImportRef<'_>],
@@ -2247,7 +2248,7 @@ fn strict_kernel_recheck_and_repack(
         .begin_module(native)
         .and_then(|()| {
             kernel
-                .check_stand_in(st, env, added, &crate::kernel::worker::Limits::NONE)
+                .check_stand_in(st, env, added, limits)
                 .map_err(|e| e.message)
         })
         .and_then(|()| kernel.commit_module(crate::kernel::worker::Provenance::Source));
@@ -2331,7 +2332,15 @@ fn recheck_or_repack_cached(
     }
 
     // Subcase 2b: an upstream private declaration or unexposed def changed its kernel section;
-    // skip parse/elaborate/compile and strictly re-check `Section::Constants` directly in `leap-kernel`.
+    // skip parse/elaborate/compile and strictly re-check `Section::Constants` directly in `leap-kernel`
+    // under the module's recorded uniform effective limits (falling back to source if limits were scoped
+    // per-declaration or unavailable).
+    let Some(kl) = output.kernel_limits else { return CutoffOutcome::Fallback };
+    let recheck_limits = crate::kernel::worker::Limits {
+        heartbeats: kl.heartbeats,
+        max_rec_depth: kl.max_rec_depth,
+        cancelled: &|| false,
+    };
     let Ok(const_bytes) = src.section(Section::Constants) else { return CutoffOutcome::Fallback };
     enter_module_restore(cx, m, true);
     let meta = &mut cx.e.m;
@@ -2359,7 +2368,7 @@ fn recheck_or_repack_cached(
     let manifest = cx.artifacts.manifest_refs(k);
     let checked = match &mut meta.kernel {
         Some(kernel) => strict_kernel_recheck_and_repack(
-            kernel, &meta.st, &meta.env, native, &added, &src, &header, &manifest, &cx.artifacts.dir,
+            kernel, &meta.st, &meta.env, native, &added, &recheck_limits, &src, &header, &manifest, &cx.artifacts.dir,
         ),
         None => Ok(None),
     };
@@ -3696,7 +3705,7 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::
         let ir_exts = regions.as_ref().map(|r| r.ir_exts.clone());
         let ir_decls = regions.as_ref().map(|r| r.ir_decls.clone());
         let data = ModuleData { imports: parse.imports.clone(), parser: super::equiv::parser_entries(&cx.e.m.st.names, &parse),
-            visibility: v, renames: Vec::new(), recursion: cx.e.recursion_json(first), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone() };
+            visibility: v, renames: Vec::new(), recursion: cx.e.recursion_json(first), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone(), kernel_limits: None };
         let artifact = olean_error_fault("post-commit-store", m)
             .and_then(|()| store_artifact(cx, k, crate::artifact::Origin::StandIn, &const_refs, &parsed_records, &data, regions.as_ref(), section))
             .map_err(|reason| OleanError::irreversible(None, reason))?;
@@ -4001,6 +4010,17 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
 #[allow(clippy::too_many_arguments)]
 fn commit_module(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate::env::Const], records: &[crate::record::Record], parser: &crate::parse::state::Module,
     our_parser: &serde_json::Value, our_visibility: &serde_json::Value, region: Option<crate::elab::lean_meta::ExportedRegions>, stages: &mut Stages) -> Result<(), Status> {
+    let default_limit = crate::kernel::worker::Limits::from_options(&cx.e.m.project_opts).check_limit();
+    let kernel_limits = cx
+        .e
+        .m
+        .kernel
+        .as_ref()
+        .and_then(|kernel| kernel.uniform_recorded_limit(&cx.e.m.env, consts, default_limit))
+        .map(|l| super::module_data::KernelLimits {
+            heartbeats: l.heartbeats,
+            max_rec_depth: l.max_rec_depth,
+        });
     let i0 = crate::instr::count_with_workers();
     let section = match cx.e.m.kernel.as_mut().map(|kernel| kernel.commit_module(crate::kernel::worker::Provenance::Source)) {
         Some(Ok(section)) => section,
@@ -4009,7 +4029,7 @@ fn commit_module(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate:
     };
     stages.check += crate::instr::count_with_workers() - i0;
     let i0 = crate::instr::raw();
-    if let Err(reason) = write_artifact(cx, m, k, start, consts, records, parser, our_parser, our_visibility, region, section) {
+    if let Err(reason) = write_artifact(cx, m, k, start, consts, records, parser, our_parser, our_visibility, region, section, kernel_limits) {
         return Err(Status::Failed { stage: "write", command: None, line: None, kind: None, reason });
     }
     stages.write += crate::instr::raw() - i0;
@@ -4020,7 +4040,8 @@ fn commit_module(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate:
 /// install its Lean entries from there for the modules after it.
 #[allow(clippy::too_many_arguments)]
 fn write_artifact(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate::env::Const], records: &[crate::record::Record], module: &crate::parse::state::Module,
-    parser: &serde_json::Value, visibility: &serde_json::Value, regions: Option<crate::elab::lean_meta::ExportedRegions>, kernel: (crate::artifact::Hash, Vec<u8>)) -> Result<(), String> {
+    parser: &serde_json::Value, visibility: &serde_json::Value, regions: Option<crate::elab::lean_meta::ExportedRegions>, kernel: (crate::artifact::Hash, Vec<u8>),
+    kernel_limits: Option<super::module_data::KernelLimits>) -> Result<(), String> {
     let names = &cx.e.m.st.names;
     let name = |n| crate::record::name_json(names, n);
     let renames = cx.renamed.get(&(k as u32)).into_iter().flatten().map(|&(stock, ours)| (name(stock), name(ours))).collect();
@@ -4032,7 +4053,7 @@ fn write_artifact(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate
     let ir_exts = regions.as_ref().map(|r| r.ir_exts.clone());
     let ir_decls = regions.as_ref().map(|r| r.ir_decls.clone());
     let data = ModuleData { imports: module.imports.clone(), parser: parser.clone(),
-        visibility: visibility.clone(), renames, recursion: cx.e.recursion_json(start), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone() };
+        visibility: visibility.clone(), renames, recursion: cx.e.recursion_json(start), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone(), kernel_limits };
     // A forked lane without a stock comparison builds this single module and exits immediately; skip
     // re-opening the artifact, installing its entries, and updating root-kernel sources that die with the lane.
     let terminal_lane = recovery::in_lane() && cx.reference.is_none();
@@ -4461,12 +4482,12 @@ mod tests {
             let (mut kernel, handle) = BuildKernel::start_in_process_for_test(None);
             kernel.register_modules(&[(0, "M".into())]).unwrap();
             let res = super::strict_kernel_recheck_and_repack(
-                &mut kernel, &st, &env, native(), &[&bad_thm], &src, &header, &[], &out_ok,
+                &mut kernel, &st, &env, native(), &[&bad_thm], &crate::kernel::worker::Limits::NONE, &src, &header, &[], &out_ok,
             );
             assert!(matches!(res, Ok(None)), "refused theorem must fall back cleanly, got {res:?}");
             assert!(!kernel.declared(&st, bad_name), "refused theorem must not leave a replacement axiom in the kernel");
             let ok = super::strict_kernel_recheck_and_repack(
-                &mut kernel, &st, &env, native(), &[&good_ax], &src, &header, &[], &out_ok,
+                &mut kernel, &st, &env, native(), &[&good_ax], &crate::kernel::worker::Limits::NONE, &src, &header, &[], &out_ok,
             );
             assert!(matches!(ok, Ok(Some(_))), "kernel must remain usable after clean rollback, got {ok:?}");
             drop(kernel);
@@ -4479,7 +4500,7 @@ mod tests {
             let (mut kernel, handle) = BuildKernel::start_in_process_for_test(Some(2));
             kernel.register_modules(&[(0, "M".into())]).unwrap();
             let res = super::strict_kernel_recheck_and_repack(
-                &mut kernel, &st, &env, native(), &[&good_ax], &src, &header, &[], &out_ok,
+                &mut kernel, &st, &env, native(), &[&good_ax], &crate::kernel::worker::Limits::NONE, &src, &header, &[], &out_ok,
             );
             assert!(res.is_err(), "lost kernel response must be treated as irreversible error, got {res:?}");
             drop(kernel);
@@ -4492,7 +4513,7 @@ mod tests {
             let (mut kernel, handle) = BuildKernel::start_in_process_for_test(None);
             kernel.register_modules(&[(0, "M".into())]).unwrap();
             let res = super::strict_kernel_recheck_and_repack(
-                &mut kernel, &st, &env, native(), &[&good_ax], &src, &header, &[], &not_a_dir,
+                &mut kernel, &st, &env, native(), &[&good_ax], &crate::kernel::worker::Limits::NONE, &src, &header, &[], &not_a_dir,
             );
             match res {
                 Err(msg) => assert!(msg.contains("repack after kernel commit failed"), "unexpected error: {msg}"),
@@ -4502,6 +4523,113 @@ mod tests {
             let _ = handle.join();
         }
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn strict_kernel_recheck_enforces_effective_limits_and_uniform_limit_gate() {
+        use crate::artifact::{Artifact, Header, Origin, Section};
+        use crate::env::{Block, Const, Env, Hints, Kind, Store};
+        use crate::kernel::worker::{BuildKernel, CheckLimit, Limits, NativeModule};
+
+        let root = std::env::temp_dir().join(format!("leap-driver-recheck-limits-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = root.join("store");
+        let out_ok = root.join("out-ok");
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::create_dir_all(&out_ok).unwrap();
+
+        let header = Header { module: "M".into(), origin: Origin::Built, base: [2; 32], direct: Vec::new() };
+        let src_hash = crate::artifact::store(
+            &store,
+            &header,
+            &[],
+            &[
+                (Section::Constants, b"consts"),
+                (Section::Records, b"recs"),
+                (Section::Module, b"{}"),
+                (Section::Kernel, b"old-kernel"),
+            ],
+        )
+        .unwrap();
+        let src = Artifact::open(&store, &src_hash).unwrap();
+
+        let mut st = Store::empty();
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let type0 = st.sort(one);
+        let nat_n = st.names.of("MyNat");
+        let zero_n = st.names.of("MyNat.zero");
+        let succ_n = st.names.of("MyNat.succ");
+        let nat_e = st.cnst(nat_n, &[]);
+        let zero_e = st.cnst(zero_n, &[]);
+        let succ_e = st.cnst(succ_n, &[]);
+        let n_name = st.names.of("n");
+        let succ_ty = st.pi(n_name, crate::expr::BI::Default, nat_e, nat_e);
+        let c_nat = Const { name: nat_n, lparams: vec![], ty: type0, kind: Kind::Axiom, unsafe_: false };
+        let c_zero = Const { name: zero_n, lparams: vec![], ty: nat_e, kind: Kind::Axiom, unsafe_: false };
+        let c_succ = Const { name: succ_n, lparams: vec![], ty: succ_ty, kind: Kind::Axiom, unsafe_: false };
+        let mut deep_val = zero_e;
+        for _ in 0..48 {
+            deep_val = st.app(succ_e, deep_val);
+        }
+        let deep_n = st.names.of("Deep.val");
+        let c_deep = Const {
+            name: deep_n,
+            lparams: vec![],
+            ty: nat_e,
+            kind: Kind::Def { value: deep_val, hints: Hints::Regular(0), all: Block::Alone, partial: false },
+            unsafe_: false,
+        };
+        let env = Env::new(vec![c_nat.clone(), c_zero.clone(), c_succ.clone(), c_deep.clone()]);
+        let batch = [&c_nat, &c_zero, &c_succ, &c_deep];
+        let native = || NativeModule { index: 0, name: "M".into(), imports: Vec::new(), partial_axioms: Vec::new() };
+
+        let (mut kernel, handle) = BuildKernel::start_in_process_for_test(None);
+        kernel.register_modules(&[(0, "M".into())]).unwrap();
+
+        // 1. Uniform recorded limits gate: missing limit -> None; scoped overrides -> None; uniform -> Some.
+        let default_lim = CheckLimit { heartbeats: 200_000_000, max_rec_depth: 512 };
+        assert_eq!(kernel.uniform_recorded_limit(&env, &[], default_lim), Some(default_lim));
+        assert_eq!(kernel.uniform_recorded_limit(&env, &batch, default_lim), None, "missing limit must fail closed");
+        for i in 0..4 {
+            kernel.limit_pending(i, 50_000, 128);
+        }
+        assert_eq!(
+            kernel.uniform_recorded_limit(&env, &batch, default_lim),
+            Some(CheckLimit { heartbeats: 50_000, max_rec_depth: 128 }),
+        );
+        kernel.limit_pending(3, 10_000, 128);
+        assert_eq!(
+            kernel.uniform_recorded_limit(&env, &batch, default_lim),
+            None,
+            "scoped per-declaration override must force source fallback",
+        );
+
+        // 2. Low heartbeat limit refuses `c_deep` cleanly (falling back to source) and rolls back.
+        let tight_hb = Limits { heartbeats: 10, max_rec_depth: 512, cancelled: &|| false };
+        let res_hb = super::strict_kernel_recheck_and_repack(
+            &mut kernel, &st, &env, native(), &batch, &tight_hb, &src, &header, &[], &out_ok,
+        );
+        assert!(matches!(res_hb, Ok(None)), "tight heartbeat limit must refuse and fall back, got {res_hb:?}");
+        assert!(!kernel.declared(&st, deep_n));
+
+        // 3. Low maxRecDepth refuses `c_deep` cleanly (falling back to source) and rolls back.
+        let tight_depth = Limits { heartbeats: 0, max_rec_depth: 1, cancelled: &|| false };
+        let res_depth = super::strict_kernel_recheck_and_repack(
+            &mut kernel, &st, &env, native(), &batch, &tight_depth, &src, &header, &[], &out_ok,
+        );
+        assert!(matches!(res_depth, Ok(None)), "tight maxRecDepth must refuse and fall back, got {res_depth:?}");
+        assert!(!kernel.declared(&st, deep_n));
+
+        // 4. Generous effective limits accept and repack cleanly on the same kernel.
+        let generous = Limits { heartbeats: 200_000_000, max_rec_depth: 512, cancelled: &|| false };
+        let res_ok = super::strict_kernel_recheck_and_repack(
+            &mut kernel, &st, &env, native(), &batch, &generous, &src, &header, &[], &out_ok,
+        );
+        assert!(matches!(res_ok, Ok(Some(_))), "generous limits must accept and repack, got {res_ok:?}");
+
+        drop(kernel);
+        let _ = handle.join();
         let _ = std::fs::remove_dir_all(&root);
     }
 

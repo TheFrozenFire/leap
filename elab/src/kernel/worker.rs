@@ -1042,6 +1042,38 @@ impl BuildKernel {
         }
     }
 
+    /// If every declaration in `consts` has a recorded per-declaration check limit in the open module
+    /// transaction and all share one uniform `(heartbeats, max_rec_depth)`, return it; return
+    /// `Some(default_limit)` for an empty module, and `None` when any declaration has no recorded limit
+    /// or scoped `set_option` overrides differ across declarations.
+    pub(crate) fn uniform_recorded_limit(
+        &self,
+        env: &Env,
+        consts: &[&Const],
+        default_limit: CheckLimit,
+    ) -> Option<CheckLimit> {
+        match self {
+            Self::Background(w) => {
+                if consts.is_empty() {
+                    return Some(default_limit);
+                }
+                let mut uniform: Option<CheckLimit> = None;
+                for c in consts {
+                    let idx = env.index_of(c.name)?;
+                    let lim = *w.limits.get(&idx)?;
+                    match uniform {
+                        None => uniform = Some(lim),
+                        Some(prev) if prev == lim => {}
+                        Some(_) => return None,
+                    }
+                }
+                uniform
+            }
+            #[cfg(test)]
+            Self::Local(_) => Some(default_limit),
+        }
+    }
+
     pub fn finish(&mut self) -> Result<(), String> {
         match self {
             Self::Background(w) => w.finish(),

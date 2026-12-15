@@ -3792,6 +3792,7 @@ mod stand_in_validation_tests {
                 ir_decls: None,
                 cold_entries_immutable: None,
                 cold_entries_exts: None,
+                kernel_limits: None,
             };
             let mod_bytes = serde_json::to_vec(&data).unwrap();
             let header = Header {

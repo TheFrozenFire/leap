@@ -404,6 +404,7 @@ mod tests {
             ir_decls: Some(vec![]),
             cold_entries_immutable: None,
             cold_entries_exts: None,
+            kernel_limits: None,
         };
         let mod_bytes = serde_json::to_vec(&data).unwrap();
 

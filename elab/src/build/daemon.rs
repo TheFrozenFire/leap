@@ -3,8 +3,8 @@
 //!
 //! Two-tier process hierarchy:
 //! - Tier 1 (`BuildDaemon`): loads the base dependency set (toolchain or toolchain + Mathlib) once,
-//!   compiles dependency parser entries, builds shared image caches, and listens on a per-spec Linux
-//!   abstract Unix socket until idle for [`IDLE`].
+//!   compiles dependency parser entries, builds shared image caches, and listens on a per-spec private
+//!   Unix domain socket (`0o700` user-owned directory) until idle for [`IDLE`].
 //! - Tier 2 (`PrefixHolder`): forked from Tier 1 for the active workspace, registers the workspace
 //!   layout, warms common module settings and scoped extension states, and restores the cached
 //!   workspace prefix modules needed by uncached targets.
@@ -32,8 +32,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::linux::net::SocketAddrExt;
-use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -47,7 +47,7 @@ const FORK_PROXY_UNCACHED_LIMIT: usize = 32;
 const CMD_PROBE: u8 = b'P';
 const CMD_BUILD: u8 = b'B';
 
-/// Identity of a Tier 1 `BuildDaemon`. Any difference produces a distinct abstract socket.
+/// Identity of a Tier 1 `BuildDaemon`. Any difference produces a distinct private Unix socket.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct DaemonSpec {
     pub(crate) build_id: String,
@@ -68,12 +68,81 @@ pub(crate) struct DaemonSpec {
     pub(crate) precompiled: Vec<String>,
 }
 
+/// Ensure `dir` exists as a real (non-symlink) directory owned by `uid` with mode `0o700` (no group/other access),
+/// preventing other local users from connecting to or squatting on the daemon's Unix domain socket.
+fn ensure_private_socket_dir(dir: &Path, uid: u32) -> Result<(), String> {
+    match std::fs::symlink_metadata(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let mut builder = std::fs::DirBuilder::new();
+            builder.recursive(true).mode(0o700);
+            builder
+                .create(dir)
+                .map_err(|e| format!("create daemon socket dir {}: {e}", dir.display()))?;
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        }
+        Err(e) => return Err(format!("stat daemon socket dir {}: {e}", dir.display())),
+        Ok(_) => {}
+    }
+    let meta = std::fs::symlink_metadata(dir)
+        .map_err(|e| format!("stat daemon socket dir {}: {e}", dir.display()))?;
+    if !meta.file_type().is_dir() {
+        return Err(format!("daemon socket dir {} is not a directory", dir.display()));
+    }
+    if meta.uid() != uid {
+        return Err(format!(
+            "daemon socket dir {} is owned by uid {}, expected {}",
+            dir.display(),
+            meta.uid(),
+            uid
+        ));
+    }
+    if meta.mode() & 0o077 != 0 {
+        return Err(format!(
+            "daemon socket dir {} has unsafe permissions {:o} (expected 0700)",
+            dir.display(),
+            meta.mode() & 0o7777
+        ));
+    }
+    Ok(())
+}
+
 impl DaemonSpec {
-    fn socket_name(&self) -> String {
-        let uid = leap_sys::process::effective_uid();
+    fn socket_hash(&self) -> String {
         let bytes = serde_json::to_vec(self).expect("serialize DaemonSpec");
         let digest = blake3::hash(&bytes);
-        format!("leap-build-daemon-{uid}-{}", &digest.to_hex()[..32])
+        digest.to_hex()[..24].to_owned()
+    }
+
+    /// Return `(socket_path, lock_path)` inside a `0o700` directory owned by the invoking user,
+    /// staying within Linux's 108-byte `sun_path` limit.
+    fn socket_paths(&self) -> Result<(PathBuf, PathBuf), String> {
+        const MAX_SUN_PATH: usize = 100;
+        let uid = leap_sys::process::effective_uid();
+        let hash = self.socket_hash();
+        let sock_name = format!("{hash}.sock");
+        let lock_name = format!("{hash}.lock");
+
+        let primary_dir = self.cache_dir.join("d");
+        let primary_sock = primary_dir.join(&sock_name);
+        if primary_sock.as_os_str().len() <= MAX_SUN_PATH {
+            ensure_private_socket_dir(&primary_dir, uid)?;
+            return Ok((primary_sock, primary_dir.join(&lock_name)));
+        }
+
+        if let Some(xdg) = std::env::var_os("XDG_RUNTIME_DIR")
+            && !xdg.is_empty()
+        {
+            let xdg_dir = PathBuf::from(xdg).join("leap-d");
+            let xdg_sock = xdg_dir.join(&sock_name);
+            if xdg_sock.as_os_str().len() <= MAX_SUN_PATH {
+                ensure_private_socket_dir(&xdg_dir, uid)?;
+                return Ok((xdg_sock, xdg_dir.join(&lock_name)));
+            }
+        }
+
+        let fallback_dir = PathBuf::from(format!("/tmp/leap-d-{uid}"));
+        ensure_private_socket_dir(&fallback_dir, uid)?;
+        Ok((fallback_dir.join(&sock_name), fallback_dir.join(&lock_name)))
     }
 }
 
@@ -152,12 +221,8 @@ impl Submission {
     }
 }
 
-fn address(name: &str) -> SocketAddr {
-    SocketAddr::from_abstract_name(name).expect("abstract socket name")
-}
-
-fn probe(name: &str) -> bool {
-    let Ok(mut stream) = UnixStream::connect_addr(&address(name)) else { return false };
+fn probe(sock_path: &Path) -> bool {
+    let Ok(mut stream) = UnixStream::connect(sock_path) else { return false };
     let _ = stream.write_all(&[CMD_PROBE]);
     true
 }
@@ -179,13 +244,13 @@ fn read_frame<T: serde::de::DeserializeOwned>(r: &mut impl Read) -> std::io::Res
 }
 
 /// Ensure the `BuildDaemon` matching `spec` is running, then submit `req` to it.
-/// If the daemon exits right at the idle boundary between `probe` and `connect_addr`, retry
+/// If the daemon exits right at the idle boundary between `probe` and `connect`, retry
 /// connecting once (before any `CMD_BUILD` byte is sent, so a started build is never replayed).
 pub(crate) fn submit(spec: DaemonSpec, req: &BuildRequest) -> Result<Submission, String> {
     let mut stream = None;
     for attempt in 0..2 {
-        let sock_name = ensure_daemon(&spec)?;
-        match UnixStream::connect_addr(&address(&sock_name)) {
+        let sock_path = ensure_daemon(&spec)?;
+        match UnixStream::connect(&sock_path) {
             Ok(s) => {
                 stream = Some(s);
                 break;
@@ -208,10 +273,10 @@ pub(crate) fn submit(spec: DaemonSpec, req: &BuildRequest) -> Result<Submission,
     Ok(Submission { stream })
 }
 
-fn ensure_daemon(spec: &DaemonSpec) -> Result<String, String> {
-    let name = spec.socket_name();
-    if probe(&name) {
-        return Ok(name);
+fn ensure_daemon(spec: &DaemonSpec) -> Result<PathBuf, String> {
+    let (sock_path, _) = spec.socket_paths()?;
+    if probe(&sock_path) {
+        return Ok(sock_path);
     }
     let _ = std::fs::create_dir_all(&spec.cache_dir);
     let mut cmd = std::process::Command::new(&spec.exe);
@@ -251,13 +316,13 @@ fn ensure_daemon(spec: &DaemonSpec) -> Result<String, String> {
         stdin.write_all(&payload).map_err(|e| format!("write build daemon spec: {e}"))?;
     }
     loop {
-        if probe(&name) {
+        if probe(&sock_path) {
             std::mem::forget(child);
-            return Ok(name);
+            return Ok(sock_path);
         }
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            if probe(&name) {
-                return Ok(name);
+            if probe(&sock_path) {
+                return Ok(sock_path);
             }
             return Err(format!("build daemon exited ({status}) before listening"));
         }
@@ -711,23 +776,52 @@ pub fn serve() -> i32 {
         }
     };
     drop(input);
-    let Ok(listener) = UnixListener::bind_addr(&address(&spec.socket_name())) else {
-        return 0;
+    let Ok((sock_path, lock_path)) = spec.socket_paths() else {
+        return 1;
     };
+    let lock_file = match std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .open(&lock_path)
+    {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("leap-build-daemon: open lock {}: {e}", lock_path.display());
+            return 1;
+        }
+    };
+    match lock_file.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => return 0,
+        Err(std::fs::TryLockError::Error(e)) => {
+            eprintln!("leap-build-daemon: lock {}: {e}", lock_path.display());
+            return 1;
+        }
+    }
+    let _ = std::fs::remove_file(&sock_path);
+    let Ok(listener) = UnixListener::bind(&sock_path) else {
+        return 1;
+    };
+    let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600));
     let mut base = match BuildBase::load(&spec) {
         Ok(base) => base,
         Err(err) => {
             fail_connections(&listener, &err);
+            let _ = std::fs::remove_file(&sock_path);
             return 1;
         }
     };
     base.prepare_forks();
     listener.set_nonblocking(true).expect("nonblocking daemon listener");
+    let mut daemon_fds = (Some(listener), Some(lock_file));
 
     let mut holder: Option<PrefixHolderHandle> = None;
     let mut idle_since = Instant::now();
     loop {
-        match listener.accept() {
+        let accepted = daemon_fds.0.as_ref().expect("daemon listener").accept();
+        match accepted {
             Ok((mut stream, _)) => {
                 let _ = stream.set_nonblocking(false);
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
@@ -743,7 +837,7 @@ pub fn serve() -> i32 {
                     Ok(r) => r,
                     Err(_) => continue,
                 };
-                let resp = handle_request(&mut base, &mut holder, &req, &stream);
+                let resp = handle_request(&mut base, &mut holder, &req, &stream, &mut daemon_fds);
                 let _ = write_frame(&mut stream, &resp);
                 idle_since = Instant::now();
             }
@@ -757,16 +851,19 @@ pub fn serve() -> i32 {
                     if let Some(h) = holder.take() {
                         h.kill_and_reap();
                     }
+                    let _ = std::fs::remove_file(&sock_path);
                     lean_meta::finish_run::<crate::meta::Meta>();
                     return 0;
                 }
-                let _ = leap_sys::process::poll_read(listener.as_raw_fd(), 100);
+                let listener_fd = daemon_fds.0.as_ref().expect("daemon listener").as_raw_fd();
+                let _ = leap_sys::process::poll_read(listener_fd, 100);
             }
             Err(e) => {
                 eprintln!("leap-build-daemon: accept: {e}");
                 if let Some(h) = holder.take() {
                     h.kill_and_reap();
                 }
+                let _ = std::fs::remove_file(&sock_path);
                 return 1;
             }
         }
@@ -797,6 +894,7 @@ fn handle_request(
     holder_slot: &mut Option<PrefixHolderHandle>,
     req: &BuildRequest,
     client_stream: &UnixStream,
+    daemon_fds: &mut (Option<UnixListener>, Option<std::fs::File>),
 ) -> BuildResponse {
     for attempt in 0..2 {
         let plan = Plan::load(&req.plan_path);
@@ -832,7 +930,7 @@ fn handle_request(
             if let Some(old) = holder_slot.take() {
                 old.kill_and_reap();
             }
-            match spawn_prefix_holder(base, req, layout_key, plan.leap_only, analysis.needed_prefix.clone()) {
+            match spawn_prefix_holder(base, req, layout_key, plan.leap_only, analysis.needed_prefix.clone(), daemon_fds) {
                 Ok(h) => *holder_slot = Some(h),
                 Err(e) => return BuildResponse::Error(e),
             }
@@ -860,7 +958,7 @@ fn handle_request(
                     if let Some(old) = holder_slot.take() {
                         old.kill_and_reap();
                     }
-                    match spawn_prefix_holder(base, req, layout_key, plan.leap_only, analysis.needed_prefix.clone()) {
+                    match spawn_prefix_holder(base, req, layout_key, plan.leap_only, analysis.needed_prefix.clone(), daemon_fds) {
                         Ok(new_h) => *holder_slot = Some(new_h),
                         Err(e) => return BuildResponse::Error(e),
                     }
@@ -948,12 +1046,15 @@ fn spawn_prefix_holder(
     layout_key: Hash,
     leap_only: bool,
     initial_cached: Vec<CachedModuleSpec>,
+    daemon_fds: &mut (Option<UnixListener>, Option<std::fs::File>),
 ) -> Result<PrefixHolderHandle, String> {
     let (mut parent_sock, child_sock) = UnixStream::pair().map_err(|e| format!("holder socketpair: {e}"))?;
     let (cancel_rx, cancel_tx) = std::io::pipe().map_err(|e| format!("holder cancel pipe: {e}"))?;
     super::memory::collapse_heap();
     match recovery::fork_child("a build prefix holder") {
         Forked::Child => {
+            drop(daemon_fds.0.take());
+            drop(daemon_fds.1.take());
             drop(parent_sock);
             drop(cancel_tx);
             run_prefix_holder_child(base, child_sock, cancel_rx);
@@ -1440,7 +1541,7 @@ fn run_build_runner_child(
 
 #[cfg(test)]
 mod tests {
-    use super::{BuildRequest, DaemonSpec, WaitEvent, compute_env_updates, wait_runner_fds};
+    use super::{BuildRequest, DaemonSpec, WaitEvent, compute_env_updates, ensure_private_socket_dir, wait_runner_fds};
     use std::collections::BTreeMap;
     use std::ffi::OsString;
     use std::io::Write;
@@ -1537,10 +1638,29 @@ mod tests {
         let with_bc = DaemonSpec { build_cache: Some("/tmp/bc-a".into()), ..base_spec.clone() };
         let with_sync = DaemonSpec { elab_sync: Some("1".into()), ..base_spec.clone() };
         let with_cg = DaemonSpec { cgroup: Some("0::/user.slice/b.scope".into()), ..base_spec.clone() };
-        assert_ne!(base_spec.socket_name(), with_bc.socket_name());
-        assert_ne!(base_spec.socket_name(), with_sync.socket_name());
-        assert_ne!(base_spec.socket_name(), with_cg.socket_name());
-        assert_ne!(with_bc.socket_name(), with_sync.socket_name());
+        assert_ne!(base_spec.socket_hash(), with_bc.socket_hash());
+        assert_ne!(base_spec.socket_hash(), with_sync.socket_hash());
+        assert_ne!(base_spec.socket_hash(), with_cg.socket_hash());
+        assert_ne!(with_bc.socket_hash(), with_sync.socket_hash());
+
+        // 1b. Peer isolation: socket directory enforces 0o700 and rejects group/world permissions or symlinks.
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let root = std::env::temp_dir().join(format!("leap-daemon-sockdir-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let uid = leap_sys::process::effective_uid();
+            let ok_dir = root.join("private");
+            ensure_private_socket_dir(&ok_dir, uid).unwrap();
+            assert_eq!(std::fs::symlink_metadata(&ok_dir).unwrap().mode() & 0o777, 0o700);
+            let wide_dir = root.join("wide");
+            std::fs::create_dir_all(&wide_dir).unwrap();
+            std::fs::set_permissions(&wide_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(ensure_private_socket_dir(&wide_dir, uid).is_err(), "0755 socket dir must be rejected");
+            let link_dir = root.join("link");
+            std::os::unix::fs::symlink(&ok_dir, &link_dir).unwrap();
+            assert!(ensure_private_socket_dir(&link_dir, uid).is_err(), "symlink socket dir must be rejected");
+            let _ = std::fs::remove_dir_all(&root);
+        }
 
         // 2. Cancel-at-completion: exit_fd becomes ready AND a cancel byte is queued on the holder pipe.
         //    `wait_runner_fds` reports `Exited` (preferring runner completion), leaving the cancel byte

@@ -15,10 +15,10 @@ name=$(cd "$repo" && python3 -B bench/remote/leapmeta-key.py dir HEAD)
 
 work=$(mktemp -d)
 cleanup() {
-  python3 - "$work/home/.cache/leap" <<'CLEAN' || true
+  python3 - "$work/home/.cache/leap" "$work/clean-home/.cache/leap" <<'CLEAN' || true
 import os, signal, sys, time
-cache_dir = os.path.realpath(sys.argv[1]) if os.path.exists(sys.argv[1]) else None
-if not cache_dir:
+cache_dirs = {os.path.realpath(p) for p in sys.argv[1:] if os.path.exists(p)}
+if not cache_dirs:
     sys.exit(0)
 def find_all():
     pids = []
@@ -28,7 +28,7 @@ def find_all():
         pid = int(entry)
         try:
             argv = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\x00")
-            if len(argv) >= 2 and argv[1] == b"build-daemon" and os.path.realpath(os.readlink(f"/proc/{pid}/cwd")) == cache_dir:
+            if len(argv) >= 2 and argv[1] == b"build-daemon" and os.path.realpath(os.readlink(f"/proc/{pid}/cwd")) in cache_dirs:
                 pids.append(pid)
         except OSError:
             pass
@@ -136,6 +136,22 @@ open Lean Elab Command
 run_cmd do
   let v := (← IO.getEnv "LEAP_TEST_COLOR").getD "none"
   logInfo m!"COLOR={v}"
+""")
+
+# Effective kernel limits during Subcase 2b: uniform low limit rechecks under recorded limit;
+# scoped per-declaration overrides fall back to full source elaboration.
+write("Proj/LowLimit.lean", """module
+public import Proj.Hub
+
+set_option maxRecDepth 64
+public theorem low_limit_thm (n : Nat) : n + 0 = n := mainThm n
+""")
+write("Proj/ScopedLimit.lean", """module
+public import Proj.Hub
+
+public def scopedDefault : Nat := 1
+set_option maxHeartbeats 50000 in
+public theorem scopedTight (n : Nat) : n + 0 = n := mainThm n
 """)
 
 cache_dir = os.path.realpath(os.path.join(os.environ["HOME"], ".cache/leap"))
@@ -256,6 +272,10 @@ for i in range(1, 11):
     assert row.get("cutoff") is not True, f"Proj.Mod{i} must not skip kernel recheck: {row}"
     assert row["artifact"] != r2a[f"Proj.Mod{i}"]["artifact"], f"Proj.Mod{i} must emit newly checked artifact"
     assert row["instructions"]["parse"] == 0, f"Proj.Mod{i} must skip parsing during Subcase 2b: {row}"
+assert r2b["Proj.LowLimit"].get("rechecked") is True, f"uniform low-limit module should recheck under recorded limit: {r2b['Proj.LowLimit']}"
+assert not r2b["Proj.ScopedLimit"].get("cached") and not r2b["Proj.ScopedLimit"].get("rechecked") and not r2b["Proj.ScopedLimit"].get("cutoff"), (
+    f"scoped per-declaration limits must fall back to source elaboration on Subcase 2b: {r2b['Proj.ScopedLimit']}"
+)
 assert find_daemon_pids() == [daemon_pid], "Subcase 2b should reuse the live build-daemon"
 
 # 5. Soundness: introducing sorry changes exportedAxiomsExt -> invalidates downstream modules
@@ -425,6 +445,25 @@ run_cmd do
 build("LEAP_BUILD_CACHE alt", env_overrides={"LEAP_BUILD_CACHE": alt_bc}, env_unset=("LEAP_ELAB_SYNC", "LEAP_TEST_COLOR"))
 pids_after_bc = find_daemon_pids()
 assert len(pids_after_bc) == 3 and daemon_pid in pids_after_bc, f"expected distinct daemon for LEAP_BUILD_CACHE, got {pids_after_bc}"
+
+# 13. Low-limit clean vs incremental parity: a failing maxRecDepth module must fail identically in clean and incremental builds.
+deep_succ = "Nat.succ (" * 48 + "0" + ")" * 48
+write("Proj/TooDeep.lean", f"""module
+public import Proj.Hub
+
+set_option maxRecDepth 1
+public def tooDeep : Nat := {deep_succ}
+""")
+r_inc_fail = build("low-limit incremental failure", expect_ok=False, env_unset=("LEAP_ELAB_SYNC", "LEAP_BUILD_CACHE", "LEAP_TEST_COLOR"))
+assert r_inc_fail["Proj.TooDeep"]["status"] == "failed", f"expected TooDeep failure incrementally: {r_inc_fail['Proj.TooDeep']}"
+clean_home = os.path.join(os.path.dirname(proj), "clean-home")
+os.makedirs(os.path.join(clean_home, ".cache/leap/toolchains"), exist_ok=True)
+tc_src = os.readlink(os.path.join(cache_dir, "toolchains", os.listdir(os.path.join(cache_dir, "toolchains"))[0]))
+tc_name = os.listdir(os.path.join(cache_dir, "toolchains"))[0]
+os.symlink(tc_src, os.path.join(clean_home, ".cache/leap/toolchains", tc_name))
+r_clean_fail = build("low-limit clean failure", expect_ok=False, env_overrides={"HOME": clean_home}, env_unset=("LEAP_ELAB_SYNC", "LEAP_BUILD_CACHE", "LEAP_TEST_COLOR"))
+assert r_clean_fail["Proj.TooDeep"]["status"] == "failed", f"expected TooDeep failure cleanly: {r_clean_fail['Proj.TooDeep']}"
+assert r_clean_fail["Proj.LowLimit"]["status"] == "built" and r_clean_fail["Proj.ScopedLimit"]["status"] == "built"
 
 print("leap-build early-cutoff: pass")
 PY
