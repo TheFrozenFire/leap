@@ -321,87 +321,17 @@ private theorem baseIndex_agree_of_panic_PairU32ArcInstalled {own : Option Input
     exact packed_agree_of_panic_core .PairU32ArcInstalled (fun _ _ => rfl)
       (Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Arc_Installed_PairU32ArcInstalled.eq_body b i)
 
-set_option hygiene false in
-local macro "prove_mapGet_agree_panic" hidx:ident
-    " loopFn " loopFn:ident " loopEq " loopEq:ident
-    " baseFn " baseFn:ident " baseEq " baseEq:ident
-    " getEq " getEq:ident : tactic =>
-  `(tactic| (
-    have hloop : ∀ m key val slots hash s remaining b slots1,
-        PureReplyAgreement own
-          (($loopFn m key val slots hash s remaining b slots1).eval
-            ($loopFn m key val slots hash s remaining b slots1).entry) := by
-      intro m key val slots hash s remaining b slots1
-      rw [$loopEq:ident]
-      refine PrefixAgreement.mutual (fun _ _ => True) ?_ trivial
-      intro i state; cases i; intro calls oracle
-      refine MemberAgreement.introCore fun _ => ?_
-      refine PrefixAgreement.mdite (fun _ => ?_) (fun _ => PrefixAgreement.mlift)
-      refine PrefixAgreement.mbind PrefixAgreement.mlift fun entry _ _ _ _ => ?_
-      refine PrefixAgreement.mbind ?_ fun step _ _ _ _ => ?_
-      · refine PrefixAgreement.mdite (fun _ => PrefixAgreement.mlift) fun _ => ?_
-        refine PrefixAgreement.mbind PrefixAgreement.mlift fun _ _ _ _ _ => ?_
-        refine PrefixAgreement.mbind PrefixAgreement.mlift fun i1 _ _ _ _ => ?_
-        refine PrefixAgreement.mbind ?_ fun _ _ _ _ _ => PrefixAgreement.mlift
-        refine PrefixAgreement.mdite (fun _ => ?_) (fun _ => PrefixAgreement.mlift)
-        refine PrefixAgreement.mbind PrefixAgreement.mlift fun _ _ _ _ _ => ?_
-        refine PrefixAgreement.mbind PrefixAgreement.mlift fun _ _ _ _ _ => ?_
-        refine PrefixAgreement.mbind PrefixAgreement.mlift fun _ _ _ _ _ => ?_
-        refine PrefixAgreement.mbind PrefixAgreement.mlift fun _ _ _ _ _ => ?_
-        refine PrefixAgreement.mbind PrefixAgreement.mlift fun _ _ _ _ _ => ?_
-        refine PrefixAgreement.mbind (PrefixAgreement.membed $hidx) fun _ _ _ _ _ => PrefixAgreement.mlift
-      · cases step with
-        | inl _ => exact PrefixAgreement.mlift
-        | inr next => exact PrefixAgreement.mcall (oracle () next) trivial
-    have hbase : ∀ m key, PureReplyAgreement own (($baseFn m key).eval ($baseFn m key).entry) := by
-      intro m key
-      rw [$baseEq:ident]
-      refine PrefixAgreement.bind PrefixAgreement.lift fun fo _ _ _ => ?_
-      cases fo with
-      | none => exact PrefixAgreement.lift
-      | some val =>
-        refine PrefixAgreement.bind PrefixAgreement.lift fun fm _ _ _ => ?_
-        cases fm.lookup with
-        | MappedHash slots =>
-          refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
-          refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
-          refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
-          refine PrefixAgreement.bind (hloop _ _ _ _ _ _ _ _ _) fun _ _ _ _ => PrefixAgreement.lift
-        | MappedDense index =>
-          refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
-          refine PrefixAgreement.bind PrefixAgreement.lift fun d _ _ _ => ?_
-          cases d with
-          | none => exact PrefixAgreement.lift
-          | some _ =>
-            refine PrefixAgreement.bind PrefixAgreement.lift fun g _ _ _ => ?_
-            cases g with
-            | none => exact PrefixAgreement.lift
-            | some _ =>
-              refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
-              refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
-              refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
-              refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
-              exact PrefixAgreement.bind $hidx fun _ _ _ _ => PrefixAgreement.lift
-    rw [$getEq:ident]
-    refine PrefixAgreement.bind PrefixAgreement.lift fun lo _ _ _ => ?_
-    cases lo with
-    | some _ => exact PrefixAgreement.lift
-    | none =>
-      refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
-      refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
-      exact PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => hbase _ _))
-
 private theorem mapGet_agree_PairU32U32 {own : Option InputId}
     {m : storage.Map U32 U32} {key : U32} :
     PureReplyAgreement own
       ((Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).eval
         (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).entry) := by
   prove_mapGet_agree_panic baseIndex_agree_of_panic_PairU32U32
-    loopFn Twin.Body.Kernel.storage.Map.get_base_loop.U32_EqU32_Blanket_PairU32U32
-    loopEq Twin.Body.Kernel.storage.Map.get_base_loop.U32_EqU32_Blanket_PairU32U32.eq_body
-    baseFn Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32
-    baseEq Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32.eq_body
-    getEq Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32.eq_body
+    Twin.Body.Kernel.storage.Map.get_base_loop.U32_EqU32_Blanket_PairU32U32
+    Twin.Body.Kernel.storage.Map.get_base_loop.U32_EqU32_Blanket_PairU32U32.eq_body
+    Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32
+    Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32.eq_body
+    Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32.eq_body
 
 private theorem mapGet_agree_PairU32ArcInstalled {own : Option InputId}
     {m : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)} {key : U32} :
@@ -409,11 +339,11 @@ private theorem mapGet_agree_PairU32ArcInstalled {own : Option InputId}
       ((Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled m key).eval
         (Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled m key).entry) := by
   prove_mapGet_agree_panic baseIndex_agree_of_panic_PairU32ArcInstalled
-    loopFn Twin.Body.Kernel.storage.Map.get_base_loop.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled
-    loopEq Twin.Body.Kernel.storage.Map.get_base_loop.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
-    baseFn Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled
-    baseEq Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
-    getEq Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
+    Twin.Body.Kernel.storage.Map.get_base_loop.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled
+    Twin.Body.Kernel.storage.Map.get_base_loop.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
+    Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled
+    Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
+    Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
 
 /-! ### 4. Read-backing bundle for `parse.artifact.encode` -/
 
