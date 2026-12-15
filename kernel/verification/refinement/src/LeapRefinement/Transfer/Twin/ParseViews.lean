@@ -356,7 +356,9 @@ theorem quotient.prerequisite_of_src {input : parse.Input} {text : Str}
     (hnm : ∀ fm, (alloc.sync.Arc.deref input.env.name_map).flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord
         (alloc.sync.Arc.deref fm).entries)
-    (hloc : ∀ fm, input.views.local.flat = some fm →
+    (hloc : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash input.views.local = ok len → len ≠ 0#usize →
+      ∀ fm, input.views.local.flat = some fm →
       FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord
         (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -387,7 +389,7 @@ theorem quotient.prerequisite_of_src {input : parse.Input} {text : Str}
       simp only [hbool, ↓reduceIte]
       obtain ⟨v, mid2, hvis, h⟩ := body_bind_ok h
       have hvis' : parse.views.Input.visible_constant input val = ok v :=
-        parse.views.Input.visible_constant_src (fun _ _ _ => hloc) hq1 hvis
+        parse.views.Input.visible_constant_src hloc hq1 hvis
       rw [hvis', bind_ok]
       exact (body_lift_ok h).1
     · replace h := (body_dite_neg hbool).symm.trans h
@@ -406,7 +408,9 @@ theorem inductive.dependencies.DependencyWalk.declaration_resolving_src
     (hnm : ∀ fm, (alloc.sync.Arc.deref input.env.name_map).flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord
         (alloc.sync.Arc.deref fm).entries)
-    (hloc : ∀ fm, input.views.local.flat = some fm →
+    (hloc : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash input.views.local = ok len → len ≠ 0#usize →
+      ∀ fm, input.views.local.flat = some fm →
       FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord
         (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)

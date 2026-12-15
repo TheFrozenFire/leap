@@ -1560,7 +1560,9 @@ theorem inductive.dependencies.check_loop8_src
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hnm : ∀ fm, (alloc.sync.Arc.deref i.env.name_map).flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hloc : ∀ fm, i.views.local.flat = some fm →
+    (hloc : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash i.views.local = ok len → len ≠ 0#usize →
+      ∀ fm, i.views.local.flat = some fm →
       FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hpacked : FlatBaseOK PageRecordKind.PackedNode.record dw.terms.scope.packed.base)
     (hextra : FlatBaseOK PageRecordKind.ArrayU322.record dw.terms.scope.extra.base)
@@ -1831,7 +1833,9 @@ theorem inductive.dependencies.check_src
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hnm : ∀ fm, (alloc.sync.Arc.deref input.env.name_map).flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hloc : ∀ fm, input.views.local.flat = some fm →
+    (hloc : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash input.views.local = ok len → len ≠ 0#usize →
+      ∀ fm, input.views.local.flat = some fm →
       FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hpacked : FlatBaseOK PageRecordKind.PackedNode.record input.t.scope.packed.base)
     (hextra : FlatBaseOK PageRecordKind.ArrayU322.record input.t.scope.extra.base)
