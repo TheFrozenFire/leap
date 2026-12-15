@@ -7,12 +7,11 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-# Compiler-generated auxiliary declarations whose names, numbering, or cross-declaration cache
-# reuse are elaborator-internal. Each is hashed by its semantic content (levels, shape, types,
-# and bodies for definitions) and folded into every referencing declaration instead of being
-# pinned by name.
-AUX_THEOREM_RE = re.compile(r"^(?:_proof|_simp)_\d+(?:_\d+)*$")
-AUX_DEF_RE = re.compile(r"^(?:match|_sparseCasesOn)_\d+(?:_\d+)*$")
+# Cross-check patterns for compiler-generated auxiliary declarations marked by ReleaseAudit.Semantics.
+# A marked declaration must match its kind's expected internal spelling; unmarked declarations keep
+# their exact names even if a user chooses the same spelling.
+AUX_THEOREM_RE = re.compile(r"(?:_proof|_simp)_\d+(?:_\d+)*")
+AUX_DEF_RE = re.compile(r"(?:match|_sparseCasesOn)_\d+(?:_\d+)*")
 
 
 def digest(value):
@@ -32,18 +31,7 @@ def category_of(shape):
     return shape if isinstance(shape, str) else shape[0]
 
 
-def is_generated_aux(name, category, roots):
-    if name in roots:
-        return False
-    leaf = name.rsplit(".", 1)[-1]
-    if category == "theorem":
-        return bool(AUX_THEOREM_RE.match(leaf))
-    if category == "definition":
-        return bool(AUX_DEF_RE.match(leaf))
-    return False
-
-
-def summarize(source, destination):
+def summarize(source, aux_source, destination):
     lines = []
     modules = defaultdict(list)
     decls = {}
@@ -61,34 +49,58 @@ def summarize(source, destination):
                 raise ValueError(f"duplicate declaration in contract export: {name}")
             decls[name] = decl
 
-    aux_category = {}
-    primary_names = []
-    for name, (_, _, _, shape, _, _) in decls.items():
-        cat = category_of(shape)
-        if is_generated_aux(name, cat, roots):
-            aux_category[name] = cat
-        else:
-            primary_names.append(name)
+    aux_list = json.loads(aux_source.read_text())
+    if not isinstance(aux_list, list) or any(not isinstance(n, str) for n in aux_list):
+        raise ValueError("generated auxiliary list must be a JSON list of strings")
+    if len(set(aux_list)) != len(aux_list):
+        raise ValueError("duplicate declaration in generated auxiliary list")
 
+    aux_category = {}
+    for name in aux_list:
+        if name in roots:
+            raise ValueError(f"root declaration cannot be canonicalized as generated auxiliary: {name}")
+        if name not in decls:
+            raise ValueError(f"generated auxiliary absent from contract export: {name}")
+        cat = category_of(decls[name][3])
+        leaf = name.rsplit(".", 1)[-1]
+        if cat == "theorem":
+            if not AUX_THEOREM_RE.fullmatch(leaf):
+                raise ValueError(f"marked auxiliary theorem has unexpected spelling: {name}")
+        elif cat == "definition":
+            if not AUX_DEF_RE.fullmatch(leaf):
+                raise ValueError(f"marked auxiliary definition has unexpected spelling: {name}")
+        else:
+            raise ValueError(f"generated auxiliary must be theorem or definition, got {cat}: {name}")
+        aux_category[name] = cat
+
+    primary_names = [name for name in decls if name not in aux_category]
     aux_fp = {}
     aux_state = {}
 
-    def hash_nodes(decl_name, nodes):
-        # Replace local node numbers with content hashes. Two elaborators can share
-        # identical subterms differently without changing the declaration.
-        hashes = []
-        for op, payload in nodes:
+    def hash_terms(decl_name, nodes, term_roots):
+        # Hash only nodes reachable from term_roots and reject detached nodes so malformed
+        # inputs cannot mark an orphan auxiliary as referenced.
+        memo = {}
+        visiting = set()
+
+        def hash_node(idx):
+            if idx in memo:
+                return memo[idx]
+            if idx in visiting:
+                raise ValueError(f"{decl_name}: cyclic expression node {idx}")
+            visiting.add(idx)
+            op, payload = nodes[idx]
             if op == "app":
-                expr = [op, *(hashes[i] for i in payload)]
+                expr = [op, *(hash_node(i) for i in payload)]
             elif op in ("pi", "lam"):
                 binder, convention, dom, body = arguments(payload, 4)
-                expr = [op, binder, convention, hashes[dom], hashes[body]]
+                expr = [op, binder, convention, hash_node(dom), hash_node(body)]
             elif op == "let":
                 binder, ty, val, body = arguments(payload, 4)
-                expr = [op, binder, hashes[ty], hashes[val], hashes[body]]
+                expr = [op, binder, hash_node(ty), hash_node(val), hash_node(body)]
             elif op == "proj":
                 struct, field, body = arguments(payload, 3)
-                expr = [op, struct, field, hashes[body]]
+                expr = [op, struct, field, hash_node(body)]
             elif op == "const":
                 const_name, const_levels = arguments(payload, 2)
                 if const_name in aux_category:
@@ -99,8 +111,15 @@ def summarize(source, destination):
                 expr = [op, payload]
             else:
                 raise ValueError(f"{decl_name}: unknown expression {op}")
-            hashes.append(digest(expr))
-        return hashes
+            visiting.remove(idx)
+            h = digest(expr)
+            memo[idx] = h
+            return h
+
+        root_hashes = [hash_node(i) for i in term_roots]
+        if len(memo) != len(nodes):
+            raise ValueError(f"{decl_name}: {len(nodes) - len(memo)} unreachable expression node(s)")
+        return root_hashes, hash_node
 
     def compute_aux(name):
         st = aux_state.get(name, 0)
@@ -110,17 +129,17 @@ def summarize(source, destination):
             raise ValueError(f"cyclic generated auxiliary declaration: {name}")
         aux_state[name] = 1
         _, _, levels, shape, roots_of_terms, nodes = decls[name]
-        hashes = hash_nodes(name, nodes)
-        fp = digest([levels, shape, [hashes[i] for i in roots_of_terms]])
+        root_hashes, _ = hash_terms(name, nodes, roots_of_terms)
+        fp = digest([levels, shape, root_hashes])
         aux_fp[name] = fp
         aux_state[name] = 2
         return fp
 
     for name in primary_names:
         module, _, levels, shape, roots_of_terms, nodes = decls[name]
-        hashes = hash_nodes(name, nodes)
+        root_hashes, hash_node = hash_terms(name, nodes, roots_of_terms)
         category = category_of(shape)
-        fingerprint = digest([levels, shape, [hashes[i] for i in roots_of_terms]])
+        fingerprint = digest([levels, shape, root_hashes])
         # Keep mathematical predicates, traces and their constructor fields individually
         # reviewable. The exact reached implementation in other modules is grouped by module.
         package = module.split(".", 1)[0]
@@ -133,7 +152,7 @@ def summarize(source, destination):
                 pos = 0
                 while nodes[i][0] == "pi":
                     binder, mode, dom, i = arguments(nodes[i][1], 4)
-                    lines.append(f"binder\t{name}\t{pos:03d}\t{binder}\t{mode.rsplit('.', 1)[-1]}\t{hashes[dom]}")
+                    lines.append(f"binder\t{name}\t{pos:03d}\t{binder}\t{mode.rsplit('.', 1)[-1]}\t{hash_node(dom)}")
                     pos += 1
         if package == "SessionTheory" or not individual:
             modules[module].append((name, fingerprint))
@@ -148,4 +167,4 @@ def summarize(source, destination):
 
 
 if __name__ == "__main__":
-    summarize(Path(sys.argv[1]), Path(sys.argv[2]))
+    summarize(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]))
