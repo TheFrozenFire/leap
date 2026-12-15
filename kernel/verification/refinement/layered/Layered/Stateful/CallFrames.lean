@@ -1070,14 +1070,6 @@ theorem input_new_rep {threads : NonZeroUsize} {s : parse.Input}
 
 /-! ### Helpers for the transaction steps -/
 
-private theorem map_begin_undo {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} {SH : storage.StableHash K}
-    {m m' : storage.Map K V} (h : storage.Map.begin H E SH m = Result.ok m') : m' = { m with undo := m'.undo } := by
-  unfold storage.Map.begin at h
-  split at h
-  · cases Result.ok_injective h; rfl
-  · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-    cases Result.ok_injective h; rfl
-
 private theorem map_commit_undo {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} {SH : storage.StableHash K}
     {m m' : storage.Map K V} (h : storage.Map.commit H E SH m = Result.ok m') : m' = { m with undo := m'.undo } := by
   unfold storage.Map.commit at h
@@ -1879,7 +1871,7 @@ private theorem save_subst_key {s s' : scope_backend.Storage} {e v d r : U32}
   all_goals scope_key_return run
 
 -- The scope traversal unfolds every node shape and its recursive returns.
-theorem scope_shift_preserves {α : Type} (read : scope_backend.Storage → α)
+private theorem scope_shift_preserves {α : Type} (read : scope_backend.Storage → α)
     (intern : ∀ {s sh r}, scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s sh = .ok r →
       read r.2 = read s) (amount : U32) :
     ∀ (s : scope_backend.Storage) (e cutoff : U32) (out : Option U32 × scope_backend.Storage),
@@ -1955,28 +1947,12 @@ theorem scope_shift_preserves {α : Type} (read : scope_backend.Storage → α)
         cases Result.ok_injective h
         exact hread
 
-private theorem scope_shift_key (amount : U32) :
-    ∀ (s : scope_backend.Storage) (e cutoff : U32) (out : Option U32 × scope_backend.Storage),
-      verified_scope_engine.shift scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e cutoff amount = .ok out →
-        scopeKey out.2 = scopeKey s :=
-  scope_shift_preserves scopeKey store_intern_key amount
-
-
-private theorem scope_shift_key' {s : scope_backend.Storage} {e cutoff amount : U32}
-    {out : Option U32 × scope_backend.Storage}
-    (h : verified_scope_engine.shift scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e cutoff amount = .ok out) :
-    scopeKey out.2 = scopeKey s :=
-  scope_shift_key amount s e cutoff out h
-
 -- Block substitution unfolds each node shape and its memo updates.
 theorem scope_block_preserves {α : Type} (read : scope_backend.Storage → α)
     (intern : ∀ {s sh r}, scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s sh = .ok r →
       read r.2 = read s)
     (save : ∀ {s s' e d r}, scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block
-      s e d r = .ok s' → read s' = read s)
-    (shift : ∀ {s e cutoff amount out},
-      verified_scope_engine.shift scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e cutoff amount = .ok out →
-        read out.2 = read s) :
+      s e d r = .ok s' → read s' = read s) :
     ∀ (s : scope_backend.Storage) (e d : U32) (out : Option U32 × scope_backend.Storage),
       verified_scope_engine.block scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e d = .ok out →
         read out.2 = read s := by
@@ -2007,7 +1983,7 @@ theorem scope_block_preserves {α : Type} (read : scope_backend.Storage → α)
               obtain ⟨value, -, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
               obtain ⟨⟨res, s1⟩, hsh, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
               cases Result.ok_injective hst
-              exact shift hsh
+              exact scope_shift_preserves read intern _ _ _ _ _ hsh
             | false =>
               cases Result.ok_injective hst; rfl
         | Rigid _ =>
@@ -2074,7 +2050,7 @@ private theorem scope_block_key :
     ∀ (s : scope_backend.Storage) (e d : U32) (out : Option U32 × scope_backend.Storage),
       verified_scope_engine.block scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e d = .ok out →
         scopeKey out.2 = scopeKey s :=
-  scope_block_preserves scopeKey store_intern_key save_block_key scope_shift_key'
+  scope_block_preserves scopeKey store_intern_key save_block_key
 
 
 -- Single substitution unfolds each node shape and its memo updates.
@@ -2083,9 +2059,7 @@ theorem scope_subst_preserves {α : Type} (read : scope_backend.Storage → α)
       read r.2 = read s)
     (save : ∀ {s s' e v d r}, scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_subst
       s e v d r = .ok s' → read s' = read s)
-    (shift : ∀ {s e cutoff amount out},
-      verified_scope_engine.shift scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e cutoff amount = .ok out →
-        read out.2 = read s) (v : U32) :
+    (v : U32) :
     ∀ (s : scope_backend.Storage) (e d : U32) (out : Option U32 × scope_backend.Storage),
       verified_scope_engine.subst scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e v d = .ok out →
         read out.2 = read s := by
@@ -2109,7 +2083,7 @@ theorem scope_subst_preserves {α : Type} (read : scope_backend.Storage → α)
           | true =>
             obtain ⟨⟨res, s1⟩, hsh, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
             cases Result.ok_injective hst
-            exact shift hsh
+            exact scope_shift_preserves read intern _ _ _ _ _ hsh
           | false =>
             cases Result.ok_injective hst; rfl
         | Rigid _ =>
@@ -2176,7 +2150,7 @@ private theorem scope_subst_key (v : U32) :
     ∀ (s : scope_backend.Storage) (e d : U32) (out : Option U32 × scope_backend.Storage),
       verified_scope_engine.subst scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e v d = .ok out →
         scopeKey out.2 = scopeKey s :=
-  scope_subst_preserves scopeKey store_intern_key save_subst_key scope_shift_key' v
+  scope_subst_preserves scopeKey store_intern_key save_subst_key v
 
 
 private theorem scope_single_key {s s' : scope_backend.Storage} {e v d : U32}
