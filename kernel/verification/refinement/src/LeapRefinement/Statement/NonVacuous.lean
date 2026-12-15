@@ -14089,58 +14089,6 @@ theorem non_vacuous_of_host {b : BuildIdentity} (host : ExtractionAndHostPremise
     NonVacuous (Runs b) :=
   ⟨non_vacuous_good host, non_vacuous_bad host⟩
 
-open Metalean Metalean.Checker.Value in
-/-- `NonVacuous (Runs b) ∧ ∀ tr, Runs b tr → SoundTranscript tr` unfolds to the right-hand side, which spells out
-both definitions. -/
-theorem kernel_sound_statement_refold (b : BuildIdentity) :
-    (NonVacuous (Runs b) ∧ ∀ (tr : Transcript), Runs b tr → SoundTranscript tr) ↔
-    (((∃ (threads : NonZeroUsize) (iid : InputId) (nD l1 eProp eType : U32),
-    let sig : Kernel.declaration.Signature :=
-      ⟨nD, alloc.vec.Vec.from List.nil (by simp [Usize.max]), eType⟩
-    let d : Kernel.declaration.Declaration := .Definition sig eProp .Abbrev .Safe
-    Runs b ([
-      ⟨.newInput threads, iid⟩,
-      ⟨.strName iid 0#u32 "D", nD⟩,
-      ⟨.level iid (.Succ 0#u32), l1⟩,
-      ⟨.node iid (.«Sort» 0#u32), eProp⟩,
-      ⟨.node iid (.«Sort» l1), eType⟩,
-      ⟨.declare iid d, .Ok ()⟩,
-      ⟨.flush iid, .Ok ()⟩
-    ])) ∧
-  (∃ (threads : NonZeroUsize) (iid : InputId) (nD eProp : U32) (err : KernelError),
-    let sig : Kernel.declaration.Signature :=
-      ⟨nD, alloc.vec.Vec.from List.nil (by simp [Usize.max]), eProp⟩
-    let d : Kernel.declaration.Declaration := .Definition sig eProp .Abbrev .Safe
-    Runs b ([
-      ⟨.newInput threads, iid⟩,
-      ⟨.strName iid 0#u32 "D", nD⟩,
-      ⟨.node iid (.«Sort» 0#u32), eProp⟩,
-      ⟨.declare iid d, .Ok ()⟩,
-      ⟨.flush iid, .Err err⟩
-    ]))) ∧
-    ∀ (tr : Transcript), Runs b tr →
-      ∃ ms, Readable tr ms ∧
-      ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId → Σ ζ : Sigs, Σ E : Env ζ, Roles E),
-        (∀ i (hi : i ≤ tr.length) iid,
-          let E := (envAt i hi iid).2.1
-          let ρ := (envAt i hi iid).2.2
-          EnvWF E ∧
-          Realizes E ρ (accepted (tr.take i) ms iid) ∧
-          (∀ j ev, j < i → tr[j]? = some ev → ev.input = iid → ev.SinceLastRollback tr j i →
-            InspectAnswerHolds E ρ (accepted (tr.take i) ms iid) (ms (j + 1) iid) ev) ∧
-          (∀ ds', ds'.Sublist (accepted (tr.take i) ms iid) →
-            DepClosed (accepted (tr.take i) ms iid) ds' → StandardAxioms ds' →
-            ∃ (ζ' : Sigs) (E' : Env ζ') (ρ' : Roles E'),
-              EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E')) ∧
-        (∀ j (hj : j < tr.length) ev, tr[j]? = some ev →
-          QueryAnswerHolds (envAt (j + 1) hj ev.input).2.1 (envAt (j + 1) hj ev.input).2.2
-            (ms (j + 1) ev.input) ev) ∧
-        (∀ i₀ i (hi₀ : i₀ ≤ tr.length) (hi : i ≤ tr.length) iid,
-          i₀ ≤ i → NoRollbackBetween tr iid i₀ i →
-          EnvExtends (envAt i₀ hi₀ iid).2.1 (envAt i₀ hi₀ iid).2.2
-            (envAt i hi iid).2.1 (envAt i hi iid).2.2)) :=
-  Iff.rfl
-
 end Leap.Statement
 
 end -- @[expose] public section

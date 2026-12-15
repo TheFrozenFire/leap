@@ -689,38 +689,8 @@ theorem nbe.View.delta_rank.ext_sim
     (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.View.delta_rank vw v).eval
       (Twin.Body.Kernel.nbe.View.delta_rank vw v).entry q = Result.ok (r, rest)) :
-    nbe.View.delta_rank vw v = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r := by
-  refine ⟨?_, trivial, trivial⟩
-  rw [Twin.Body.Kernel.nbe.View.delta_rank.eq_body] at run
-  unfold nbe.View.delta_rank
-  obtain ⟨v1, hv1, run⟩ := body_bind_lift_ok run
-  rw [hv1, bind_ok]
-  cases v1 with
-  | Neutral hd sp =>
-    cases hd with
-    | Const n ls cls =>
-      cases cls with
-      | Definition =>
-        obtain ⟨ie, hie, run⟩ := body_bind_lift_ok run
-        simp only [hie, bind_ok]
-        by_cases he : ie = true
-        · replace run := (body_dite_pos he).symm.trans run
-          simp only [he, ↓reduceIte]
-          obtain ⟨m, hm, run⟩ := body_bind_lift_ok run
-          rw [hm, bind_ok]
-          obtain ⟨o, _, hg, run⟩ := body_bind_ok run
-          have hg' := Leap.Host.Accessors.mapGet_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl
-            (fun fm hfm => by
-              have hm' : m = alloc.sync.Arc.deref vw.env.decls := (Result.ok_injective hm).symm
-              rw [hm', hvw.2] at hfm; exact hst.declsFlat fm hfm) hleg hg
-          rw [hg', bind_ok]
-          exact (body_lift_ok run).1
-        · replace run := (body_dite_neg he).symm.trans run
-          simp only [he, ↓reduceIte, Bool.false_eq_true]
-          exact (body_lift_ok run).1
-      | _ => exact (body_lift_ok run).1
-    | _ => exact (body_lift_ok run).1
-  | _ => exact (body_lift_ok run).1
+    nbe.View.delta_rank vw v = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
+  ⟨nbe.View.delta_rank_src (by rw [hvw.2]; exact hst.declsFlat) hleg run, trivial, trivial⟩
 
 theorem nbe.View.quot_family.ext_sim
     (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
@@ -730,62 +700,10 @@ theorem nbe.View.quot_family.ext_sim
     (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
     (run : (Twin.Body.Kernel.nbe.View.quot_family vw n binders domain).eval
       (Twin.Body.Kernel.nbe.View.quot_family vw n binders domain).entry q = Result.ok (r, rest)) :
-    nbe.View.quot_family vw n binders domain = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r := by
-  refine ⟨?_, trivial⟩
-  rw [Twin.Body.Kernel.nbe.View.quot_family.eq_body] at run
-  unfold nbe.View.quot_family
-  obtain ⟨o, mid1, hdecl, run⟩ := body_bind_ok run
-  have hdecl' := nbe.View.decl_src (by rw [hvw.2]; exact hst.declsFlat) hleg hdecl
-  have ⟨_, hu1⟩ := Body.eval_suffix _ _ _ _ _ hdecl
-  have hq1 := allReplies_suffix (hu1 ▸ hleg)
-  rw [hdecl', bind_ok]
-  cases o with
-  | none => exact (body_lift_ok run).1
-  | some val =>
-    dsimp only at run ⊢
-    obtain ⟨s, mid2, hloop0, run⟩ := body_bind_ok run
-    have hloop0' := nbe.View.quot_family_loop0_src
-      (by change FlatBaseOK _ vw.t.scope.packed.base; rw [hvw.1]; exact hst.storeWF.packed.base) hq1 hloop0
-    have ⟨_, hu2⟩ := Body.eval_suffix _ _ _ _ _ hloop0
-    have hq2 := allReplies_suffix (hu2 ▸ hq1)
-    rw [hloop0', bind_ok]
-    cases s with
-    | inr _ => exact (body_lift_ok run).1
-    | inl e =>
-      dsimp only at run ⊢
-      obtain ⟨s1, mid3, hdom, run⟩ := body_bind_ok run
-      have hdom' : (if domain then do
-          let p ← nbe.View.impl.packed vw e
-          let pk ← scope_backend.PackedNode.impl.kind p
-          let b ← core.cmp.PartialEq.ne.trait_default
-            scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind pk scope_backend.PackedKind.Pi
-          if b then Result.ok (Sum.inr none)
-          else do
-            let (e1, _) ← scope_backend.PackedNode.binary p
-            Result.ok (Sum.inl e1)
-        else Result.ok (Sum.inl e)) = Result.ok s1 := by
-        cases domain with
-        | false =>
-          replace hdom := (body_dite_neg (by decide : ¬ (false = true))).symm.trans hdom
-          exact (body_lift_ok hdom).1
-        | true =>
-          replace hdom := (body_dite_pos rfl).symm.trans hdom
-          obtain ⟨p, _, hp, hdom⟩ := body_bind_ok hdom
-          have hp' := nbe.View.impl.packed_src (hvw.1 ▸ hst.storeWF.packed) hq2 hp
-          simp only [↓reduceIte, hp', bind_ok]
-          exact (body_lift_ok hdom).1
-      have ⟨_, hu3⟩ := Body.eval_suffix _ _ _ _ _ hdom
-      have hq3 := allReplies_suffix (hu3 ▸ hq2)
-      rw [hdom', bind_ok]
-      cases s1 with
-      | inr _ => exact (body_lift_ok run).1
-      | inl e1 =>
-        dsimp only at run ⊢
-        obtain ⟨p, _, hloop1, run⟩ := body_bind_ok run
-        have hloop1' := nbe.View.quot_family_loop1_src
-          (by change FlatBaseOK _ vw.t.scope.packed.base; rw [hvw.1]; exact hst.storeWF.packed.base) hq3 hloop1
-        rw [hloop1', bind_ok]
-        exact (body_lift_ok run).1
+    nbe.View.quot_family vw n binders domain = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
+  ⟨nbe.View.quot_family_src
+    (by rw [hvw.1]; exact hst.storeWF.packed.base)
+    (by rw [hvw.2]; exact hst.declsFlat) hleg run, trivial⟩
 
 theorem scope_backend.Storage.mask_from_packed.ext_sim
     (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
