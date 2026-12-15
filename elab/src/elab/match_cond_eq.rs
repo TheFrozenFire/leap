@@ -23,10 +23,10 @@ impl<C: Core> Elab<C> {
             }
             let goal = self.intros(goal)?;
             let mut gs = vec![goal];
-            if self.backtracking(&mut gs, |me, gs| me.tac_eq_refl(gs)).is_err() {
+            if self.backtracking(&mut gs, |me, gs| me.tac_eq_refl(gs))?.is_err() {
                 let label = self.m.st_ref().names.display(matcher).to_string();
                 self.delta_target(&[matcher], &label, &mut gs)?;
-                let g = self.heq_of_eq(gs[0]);
+                let g = self.heq_of_eq(gs[0])?;
                 // An explicit stack visits subgoals in the same order as subgoals.forM.
                 let mut pending = vec![(g, 0u32)];
                 while let Some((g, depth)) = pending.pop() {
@@ -56,12 +56,12 @@ impl<C: Core> Elab<C> {
             self.mvar_id(ng)
         };
         let mut gs = vec![g];
-        if self.backtracking(&mut gs, |me, gs| me.tac_eq_refl(gs)).is_ok() { return Ok(gs); }
+        if self.backtracking(&mut gs, |me, gs| me.tac_eq_refl(gs))?.is_ok() { return Ok(gs); }
         if self.backtracking(&mut gs, |me, gs| {
             if !me.contradiction_with_gen_diseq(g, true)? { return err("contradiction failed"); }
             gs.clear();
             Ok(())
-        }).is_ok() { return Ok(gs); }
+        })?.is_ok() { return Ok(gs); }
         let offset = self.m.n("Nat.Internal.elimOffset");
         let target = self.goal_type(g);
         if self.mentions_any(target, &[offset]) {
@@ -72,15 +72,15 @@ impl<C: Core> Elab<C> {
             && self.backtracking(&mut gs, |me, gs| {
                 *gs = me.meta_cases(g, x, &[], false, None)?.into_iter().map(|s| s.g).collect();
                 Ok(())
-            }).is_ok()
+            })?.is_ok()
         { return Ok(gs); }
         if let Some(info) = self.m.st_ref().head_const(lhs).and_then(|n| self.m.info().sparse_cases_on.get(&n)).cloned()
-            && self.backtracking(&mut gs, |me, gs| { *gs = me.sparse_equation_goals(g, lhs, &info)?; Ok(()) }).is_ok()
+            && self.backtracking(&mut gs, |me, gs| { *gs = me.sparse_equation_goals(g, lhs, &info)?; Ok(()) })?.is_ok()
         { return Ok(gs); }
         let ite = self.m.k().ite;
         let dite = self.m.k().dite;
         if self.mentions_any(target, &[ite, dite]) {
-            if self.backtracking(&mut gs, |me, gs| me.lean_builtin_tactic("Leap.simplifyOrSplitMatcherIf", gs)).is_ok() {
+            if self.backtracking(&mut gs, |me, gs| me.lean_builtin_tactic("Leap.simplifyOrSplitMatcherIf", gs))?.is_ok() {
                 return Ok(gs);
             }
         } else {
@@ -94,7 +94,7 @@ impl<C: Core> Elab<C> {
             if let Some((_, x, rhs)) = self.match_eq(ty)?
                 && let E::FVar(x) = self.m.st_ref().get(x)
                 && !self.depends_on(rhs, x)
-                && self.backtracking(&mut gs, |me, gs| { gs[0] = me.subst(g, x)?; Ok(()) }).is_ok()
+                && self.backtracking(&mut gs, |me, gs| { gs[0] = me.subst(g, x)?; Ok(()) })?.is_ok()
             { return Ok(gs); }
         }
         self.throw_msg(crate::md![

@@ -3635,6 +3635,7 @@ impl<C: Core> Elab<C> {
             })));
             self.m.exit_zeta_delta(zeta);
             self.m.set_lctx(lctx);
+            let ok = ok?;
             // A proof that still has metavariables is no discharge.
             let proof = self.m.instantiate_mvars(g);
             return Ok((ok.is_ok() && !self.m.st_ref().has_mvar(proof)).then_some(proof));

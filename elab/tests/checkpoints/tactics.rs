@@ -618,3 +618,10 @@ fn split_backward_discharge_restarts_the_cache_under_binders() {
 fn guard_hyp_handles_leading_implicit_binders() {
     check_project(&[("CompPoly", include_str!("../fixtures/guard_hyp_implicit_binder.lean"))]);
 }
+
+/// `repeat'`, `repeat`, `any_goals`, and `try` propagate runtime-limit exceptions (heartbeat timeout and
+/// `maxRecDepth`) with their logged diagnostics intact, while ordinary tactic failures still backtrack.
+#[test]
+fn tactics_propagate_runtime_limits_and_backtrack_ordinary_errors() {
+    check_project(&[("CompPoly", include_str!("../fixtures/tactic_runtime_propagation.lean"))]);
+}

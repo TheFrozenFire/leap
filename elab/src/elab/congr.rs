@@ -48,6 +48,7 @@ impl<C: Core> Elab<C> {
                 }
                 Ok(())
             }
+            Err(ex) if ex.is_runtime() => Err(ex),
             Err(_) => {
                 self.restore_elab(&s);
                 self.congr_post(g, out)
@@ -76,12 +77,12 @@ impl<C: Core> Elab<C> {
 
     /// `congrPre`: convert homogeneous `HEq`, then try `refl`, `hrefl`, and assumption.
     fn congr_pre(&mut self, goal: u32) -> R<Option<u32>> {
-        let goal = self.heq_of_eq(goal);
+        let goal = self.heq_of_eq(goal)?;
         let target = self.congr_target(goal)?;
         let (head, args) = self.m.st_ref().app_args(target);
         if self.m.st_ref().is_const_of(head, self.m.k().eq)
             && let [ty, lhs, rhs] = args.as_slice()
-            && self.m.is_def_eq(*lhs, *rhs).unwrap_or(false)
+            && crate::meta::catch(self.m.is_def_eq(*lhs, *rhs), |_| Ok(false))?
         {
             let level = match self.m.st_ref().get(head) {
                 E::Const(_, levels) => self.m.st_ref().lv.list_get(levels)[0],
@@ -91,11 +92,11 @@ impl<C: Core> Elab<C> {
             self.m.assign(goal, proof);
             return Ok(None);
         }
-        if self.try_congr_const(goal, "HEq.refl", |goals| goals.is_empty()).is_some() {
+        if self.try_congr_const(goal, "HEq.refl", |goals| goals.is_empty())?.is_some() {
             return Ok(None);
         }
         let mut goals = vec![goal];
-        if self.backtracking(&mut goals, |el, goals| el.tac_assumption_pub(goals)).is_ok() {
+        if self.backtracking(&mut goals, |el, goals| el.tac_assumption_pub(goals))?.is_ok() {
             return Ok(None);
         }
         Ok(Some(goal))
@@ -103,48 +104,54 @@ impl<C: Core> Elab<C> {
 
     /// Apply a constant for a congruence step, committing only when it leaves
     /// the expected number of subgoals.
-    fn try_congr_const(&mut self, goal: u32, name: &str, accept: impl FnOnce(&Goals) -> bool) -> Option<Goals> {
+    fn try_congr_const(&mut self, goal: u32, name: &str, accept: impl FnOnce(&Goals) -> bool) -> R<Option<Goals>> {
         let saved = self.save_elab();
         let ctx = self.m.lctx();
         let constant = self.m.n(name);
         let term = self.const_fresh(constant);
-        if let Ok(goals) = self.discarding(|el| el.apply_core(goal, term))
-            && accept(&goals)
-        {
-            return Some(goals);
+        match self.discarding(|el| el.apply_core(goal, term)) {
+            Ok(goals) if accept(&goals) => return Ok(Some(goals)),
+            Err(ex) if ex.is_runtime() => return Err(ex),
+            Ok(_) | Err(_) => {}
         }
         self.restore_elab(&saved);
         self.m.set_lctx(ctx);
-        None
+        Ok(None)
     }
 
     /// Lean's `MVarId.eqOfHEq`: attempt `apply eq_of_heq`.
-    fn eq_of_heq(&mut self, goal: u32) -> u32 {
-        self.try_congr_const(goal, "eq_of_heq", |goals| goals.len() == 1)
-            .map_or(goal, |goals| goals[0])
+    fn eq_of_heq(&mut self, goal: u32) -> R<u32> {
+        Ok(self.try_congr_const(goal, "eq_of_heq", |goals| goals.len() == 1)?
+            .map_or(goal, |goals| goals[0]))
     }
 
     /// Lean's `MVarId.heqOfEq`: attempt `apply heq_of_eq`.
-    pub(super) fn heq_of_eq(&mut self, goal: u32) -> u32 {
-        self.try_congr_const(goal, "heq_of_eq", |goals| goals.len() == 1)
-            .map_or(goal, |goals| goals[0])
+    pub(super) fn heq_of_eq(&mut self, goal: u32) -> R<u32> {
+        Ok(self.try_congr_const(goal, "heq_of_eq", |goals| goals.len() == 1)?
+            .map_or(goal, |goals| goals[0]))
     }
 
     /// `congrCore`: try `congr?`, `hcongr?`, then `implies_congr`.
     fn congr_core(&mut self, g: u32) -> R<Goals> {
         let saved = self.save_elab();
         let ctx = self.m.lctx();
-        if let Ok(Some(goals)) = self.discarding(|el| el.congr_simp_goals(g)) {
-            return Ok(goals);
+        match self.discarding(|el| el.congr_simp_goals(g)) {
+            Ok(Some(goals)) => return Ok(goals),
+            Err(ex) if ex.is_runtime() => return Err(ex),
+            Ok(None) | Err(_) => {
+                self.restore_elab(&saved);
+                self.m.set_lctx(ctx);
+            }
         }
-        self.restore_elab(&saved);
-        self.m.set_lctx(ctx);
-        if let Ok(Some(goals)) = self.discarding(|el| el.hcongr_goals(g)) {
-            return Ok(goals);
+        match self.discarding(|el| el.hcongr_goals(g)) {
+            Ok(Some(goals)) => return Ok(goals),
+            Err(ex) if ex.is_runtime() => return Err(ex),
+            Ok(None) | Err(_) => {
+                self.restore_elab(&saved);
+                self.m.set_lctx(ctx);
+            }
         }
-        self.restore_elab(&saved);
-        self.m.set_lctx(ctx);
-        if let Some(mut goals) = self.try_congr_const(g, "implies_congr", |goals| goals.len() >= 2) {
+        if let Some(mut goals) = self.try_congr_const(g, "implies_congr", |goals| goals.len() >= 2)? {
             goals.truncate(2);
             return Ok(goals);
         }
@@ -189,7 +196,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `MVarId.hcongr?`: on `HEq (f xs) rhs`, the `hcongr` theorem of `f` at `xs`'s arity
     /// applied, its equations of the arguments the new goals. `None` when it does not apply.
     fn hcongr_goals(&mut self, g: u32) -> R<Option<Goals>> {
-        let g = self.eq_of_heq(g);
+        let g = self.eq_of_heq(g)?;
         let t = self.congr_target(g)?;
         let (h, args) = self.m.st_ref().app_args(t);
         if !self.m.st_ref().is_const_of(h, self.m.k().heq) || args.len() != 4 {
