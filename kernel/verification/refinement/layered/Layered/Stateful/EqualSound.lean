@@ -402,7 +402,14 @@ private theorem equal_level_loop_checked :
              · intro q hq
                simp only [*, List.mem_append, List.mem_singleton, true_or]
              · refine .inr ⟨_, _, level_read readA, level_read readB, ?_⟩
-               dsimp only)
+               first
+               | (solve | dsimp only)
+               | (dsimp only
+                  first
+                  | assumption
+                  | exact walk.settled (_, _) (by simp only [*, List.mem_append, List.mem_singleton, or_true])
+                  | (refine And.intro ?_ ?_ <;>
+                     exact walk.settled (_, _) (by simp only [*, List.mem_append, List.mem_singleton, or_true, true_or]))))
 
 private def LevelMemoOK (t : term.Terms) (eq : declaration.identical.Equal) : Prop :=
   ∀ x y, SetMem eq.levels (x, y) → LevelPairOK t (fun a b => SetMem eq.levels (a, b)) x y
