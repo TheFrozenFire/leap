@@ -12446,6 +12446,9 @@ theorem dag_step_local_simple {F : List TranscriptM6} {W : DagWiring F}
     by_cases isViewOp : ∃ j op ret, ev = ⟨.session (.viewOp j op), ret⟩
     · obtain ⟨j, op, ret, rfl⟩ := isViewOp
       exact dag_step_local_session_viewOp hFk hevAt hstep hsim hmsPre hmsPost hsync hmarks hfrozens
+    by_cases isReleaseMem : ∃ j ret, ev = ⟨.session (.releaseMem j), ret⟩
+    · obtain ⟨j, ret, rfl⟩ := isReleaseMem
+      exact dag_step_local_session_releaseMem hFk hevAt hstep hsim hmsPre hmsPost hsync hmarks hfrozens
     sorry
 
 /-- Simple-host single-step leaf for an `Ok` `importModuleArtifact` event (wrapping `dag_step_import`
