@@ -4200,4 +4200,72 @@ theorem inductive_recursor_declarations_success {own : Option InputId} {ck : che
       rintro ⟨x, hx⟩
       cases hx
 
+/-- The fourth section of `generate_inner` (`inductive.rs`), from the checker's start to the end of
+`recursor_declarations`, simulates the source at the source token of its checker. -/
+theorem recursor_declarations_section_sim {own : Option InputId} {t : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {st : nbe.Store} {ps : alloc.vec.Vec U32} {unsafe_ : Bool}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))} {recnames recps levels : Slice U32} {k : Bool}
+    {elim : U32}
+    (terms : TermsFlatWF t) (levelMap : Layered.Nbe.LevelMapFlatOK t.u) (names : ArenaWF ev.names)
+    (decls : ∀ fm, (alloc.sync.Arc.deref ev.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (nameMap : NameMapFlatOK ev) (storeLevels : ArenaWF st.u.levels)
+    (storeMap : Layered.Nbe.LevelMapFlatOK st.u) :
+    BodySim own ((Twin.Body.Kernel.check.Checker.with_safety t ev ctx st ps unsafe_).bind fun ck =>
+        Twin.Body.Kernel.inductive.recursor_declarations ck inds ctors shapes recnames recps levels k elim)
+      (Aeneas.Std.bind (check.Checker.with_safety t ev ctx st ps unsafe_) fun ck =>
+        inductive.recursor_declarations ck inds ctors shapes recnames recps levels k elim)
+      (fun a b => ∃ tok, b = TokMap.tmap tok a ∧ EvalTransferWF a.2.en) := by
+  refine BodySim.bind (R := fun ck b => ∃ tok, b = withTokenChecker tok ck ∧ EvalTransferWF ck.en)
+    (fun q ck rest run legal _ => ?_) fun ck b hb => ?_
+  · obtain ⟨tok, src, wf, -⟩ := checker_with_safety_entry terms levelMap names decls nameMap storeLevels storeMap
+      legal run
+    exact ⟨_, src, tok, rfl, wf⟩
+  · obtain ⟨tok, rfl, wf⟩ := hb
+    intro q w rest run legal hfalse
+    obtain ⟨b, src, rfl, post⟩ := inductive_recursor_declarations_false_poll_sim tok wf q w rest run legal hfalse
+    exact ⟨_, src, tok, rfl, post.1⟩
+
+/-- The fourth section of `generate_inner` is accepted when `recursor_declarations` returns `Ok`: the checker starts
+ready from a quiet start, and the section's polls answered `false`. -/
+theorem recursor_declarations_section_success {own : Option InputId} {t : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {st : nbe.Store} {ps : alloc.vec.Vec U32} {unsafe_ : Bool}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))} {recnames recps levels : Slice U32} {k : Bool}
+    {elim : U32} (nameMap : NameMapFlatOK ev) :
+    BodySuccess own ((Twin.Body.Kernel.check.Checker.with_safety t ev ctx st ps unsafe_).bind fun ck =>
+        Twin.Body.Kernel.inductive.recursor_declarations ck inds ctors shapes recnames recps levels k elim)
+      okResult (fun r => r.2.en.aborted = false) := by
+  refine BodySuccess.bind (accept₁ := fun _ => True) (ready₁ := fun ck : check.Checker => ck.en.aborted = false)
+    (fun q ck rest run legal _ => ⟨allFalsePolls_of_quiet (by reads_within) run, ?_⟩)
+    (fun ck ready => inductive_recursor_declarations_success ready) fun _ h => absurd trivial h
+  obtain ⟨used, -, legalUsed, exact⟩ := eval_to_consumed _ legal run
+  exact (checker_with_safety_sim (fun _ => nameMap) legalUsed exact).choose_spec.2.2.1.1
+
+/-- An accepted fourth section of `generate_inner` is the source section at a source token, and leaves a ready
+checker. -/
+theorem recursor_declarations_section_accepted {own : Option InputId} {t : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {st : nbe.Store} {ps : alloc.vec.Vec U32} {unsafe_ : Bool}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))} {recnames recps levels : Slice U32} {k : Bool}
+    {elim : U32} {q rest : Cursor pureSignature}
+    {w : core.result.Result (alloc.vec.Vec env.Decl) (error_ast.Error error.Diagnostic) × check.Checker}
+    (terms : TermsFlatWF t) (levelMap : Layered.Nbe.LevelMapFlatOK t.u) (names : ArenaWF ev.names)
+    (decls : ∀ fm, (alloc.sync.Arc.deref ev.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (nameMap : NameMapFlatOK ev) (storeLevels : ArenaWF st.u.levels)
+    (storeMap : Layered.Nbe.LevelMapFlatOK st.u)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : let stage := (Twin.Body.Kernel.check.Checker.with_safety t ev ctx st ps unsafe_).bind fun ck =>
+        Twin.Body.Kernel.inductive.recursor_declarations ck inds ctors shapes recnames recps levels k elim
+      stage.eval stage.entry q = .ok (w, rest))
+    (accepted : okResult w) :
+    ∃ b, (Aeneas.Std.bind (check.Checker.with_safety t ev ctx st ps unsafe_) fun ck =>
+        inductive.recursor_declarations ck inds ctors shapes recnames recps levels k elim) = .ok b ∧
+      (∃ tok, b = TokMap.tmap tok w ∧ EvalTransferWF w.2.en) ∧ w.2.en.aborted = false :=
+  FalsePollSim.accepted
+    (recursor_declarations_section_sim terms levelMap names decls nameMap storeLevels storeMap q w rest run)
+    (recursor_declarations_section_success nameMap q w rest run) legal accepted
+
 end Layered.Stateful.EvalPollSim
