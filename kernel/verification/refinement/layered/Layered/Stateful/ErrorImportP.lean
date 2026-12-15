@@ -901,27 +901,6 @@ theorem error_import_terms_frameP
     cases (Prod.mk.inj (Result.ok_injective done)).2
     exact ⟨frame.1.target, frame.1.targetNames, frame.1.grows, frame.2⟩
 
-/-- Importing a diagnostic preserves the caller’s physical frame and backing. -/
-theorem error_import_phys_frameP
-    {names : verified_arena.Arena (alloc.sync.Arc Str)} {base out : term.Terms}
-    {o : Option InputId} {q rest : Cursor pureSignature}
-    {err err' : error_ast.Error error.Diagnostic}
-    (baseOK : TermsPhysOK base) (baseNames : TermNamesIn base names)
-    (flat : base.u.map.base.flat = none)
-    (errOK : ErrorPhysOK err names)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := Twin.Body.Kernel.error.ErrorDiagnostic.import err base
-      b.eval b.entry q = .ok ((err', out), rest)) :
-    TermsPhysOK out ∧ TermNamesIn out names ∧ TermsPrefix base out ∧ TermsBackingKept base out := by
-  have baseMap : LevelMapBaseOK base := by
-    intro fm h
-    rw [flat] at h
-    cases h
-  obtain ⟨phys, names, pre, frame⟩ :=
-    error_import_terms_frameP baseOK baseNames baseMap errOK legal run
-  exact ⟨phys, names, pre, frame.backing⟩
-
-
 private theorem attachProvisionals_frame
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {src base : term.Terms}
     {o : Option InputId} {q rest : Cursor pureSignature}
