@@ -1881,6 +1881,8 @@ pub struct Meta {
     pub(crate) kernel_deferred: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt, bool)>,
     /// Dependency module indices whose kernel section was already preinstalled into the zygote's kernel worker.
     pub(crate) kernel_preinstalled: rustc_hash::FxHashSet<u32>,
+    /// Workspace module indices preinstalled from a cached workspace-prefix kernel image.
+    pub(crate) ws_kernel_preinstalled: rustc_hash::FxHashSet<u32>,
     /// The records `add_entry` added since each open overlay (`Core::enter_entries`) began, innermost last, each with
     /// its layer: what the native run itself added, which stays when the overlay's entries go.
     pub overlay_entries: Vec<Vec<(crate::record::RecordLayer, crate::record::Record)>>,
@@ -2163,6 +2165,7 @@ impl Meta {
             kernel_lane_extra: Vec::new(),
             kernel_deferred: Vec::new(),
             kernel_preinstalled: Default::default(),
+            ws_kernel_preinstalled: Default::default(),
             overlay_entries: Vec::new(),
             simp_only_overlay: None,
             record_layer: crate::record::MODULE_LAYER,

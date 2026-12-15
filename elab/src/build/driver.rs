@@ -589,16 +589,19 @@ fn build_with(
         Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
         Err(reason) => Some(reason),
     };
-    if cx.e.m.kernel.is_some() {
-        install_dependencies(&mut cx, bootstrap_lease.as_ref().expect("the dependencies' kernel image"));
-    }
-    if let Some(kernel) = &mut cx.e.m.kernel {
-        // The kernel knows the build's own modules by their index here, which their sections name.
-        let mods: Vec<(u32, String)> = (layout.deps..layout.names.len())
-            .map(|k| (k as u32, layout.names[k].clone()))
-            .collect();
-        kernel.register_modules(&mods).expect("register the build's modules");
-        cx.e.m.root_kernels.sources.registered.extend(mods);
+    let defer_kernel_init = lanes.is_some() && program_extra.is_empty() && cx.e.m.kernel.is_some();
+    if !defer_kernel_init {
+        if cx.e.m.kernel.is_some() {
+            install_dependencies(&mut cx, bootstrap_lease.as_ref().expect("the dependencies' kernel image"));
+        }
+        if let Some(kernel) = &mut cx.e.m.kernel {
+            // The kernel knows the build's own modules by their index here, which their sections name.
+            let mods: Vec<(u32, String)> = (layout.deps..layout.names.len())
+                .map(|k| (k as u32, layout.names[k].clone()))
+                .collect();
+            kernel.register_modules(&mods).expect("register the build's modules");
+            cx.e.m.root_kernels.sources.registered.extend(mods);
+        }
     }
     // Restore any split-off program suffix modules over the cached base snapshot.
     for (idx, (dep_mod, _)) in program_extra.iter().enumerate() {
@@ -621,49 +624,6 @@ fn build_with(
     let mut save_lane_learning = false;
     let out: &Path = if let Some(lanes) = lanes {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
-        // Pre-warm the most common module `settings` JSON (e.g. Mathlib's) BEFORE warming `dependency_states`
-        // so forked lanes match `file_setup` and keep all zygote-warmed dependency extension states.
-        {
-            let mut counts: FxHashMap<Option<&str>, usize> = FxHashMap::default();
-            for &k in &order {
-                let s = settings.get(&layout.names[k]).map(|raw| raw.get());
-                *counts.entry(s).or_default() += 1;
-            }
-            if let Some((&common, _)) = counts.iter().max_by_key(|&(_, &c)| c) {
-                crate::elab::lean_meta::warm_import_settings(&mut cx.e, common);
-            }
-        }
-        // Hot scoped extensions' states for the dependency-image imports every lane's target starts with, folded once here.
-        let mut entered_target = None;
-        for target in crate::elab::lean_meta::parser_decode_cover_targets(&cx.e, &planned_modules) {
-            if entered_target != Some(target) {
-                let mod_name = cx.e.m.modules.as_ref().expect("the build's modules").name(target);
-                enter_module_name(&mut cx, mod_name);
-                entered_target = Some(target);
-                cx.e.lean_meta_warm_image_parser_decodes();
-                cx.e.lean_meta_warm_source_map_base();
-            }
-        }
-        for (ext_name, target, layer) in crate::elab::lean_meta::scoped_prefixes(&cx.e, &planned_modules) {
-            if entered_target != Some(target) {
-                let mod_name = cx.e.m.modules.as_ref().expect("the build's modules").name(target);
-                enter_module_name(&mut cx, mod_name);
-                entered_target = Some(target);
-                cx.e.lean_meta_warm_image_parser_decodes();
-                cx.e.lean_meta_warm_source_map_base();
-            }
-            cx.e.lean_meta_warm_scoped_prefix(ext_name, layer);
-        }
-        if entered_target.is_some() {
-            cx.e.lean_meta_warm_scoped_setups();
-            crate::elab::lean_meta::warm_unmodified_export_empty(&mut cx.e);
-            if let Ok(aliases) = crate::elab::lean_meta::parser::registered_aliases(&mut cx.e) {
-                cx.ps.import_aliases(aliases);
-            }
-            crate::elab::lean_meta::on_zygote_restore(&cx.e, "", true);
-            cx.e.m.root_kernels.close();
-        }
-        crate::elab::lean_meta::freeze_import_layers();
         let dep_kernel_cache = (matches!(inputs, super::Inputs::Plan { .. })
             && !toolchain
             && parser_bootstrap.is_none()
@@ -676,12 +636,29 @@ fn build_with(
                 dep_end: layout.dep_end,
             });
         let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings, native_keys: &native_keys, leap_only });
-        let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached, dep_kernel_cache);
+        let ws_kernel_source = (defer_kernel_init
+            && matches!(inputs, super::Inputs::Plan { .. })
+            && !toolchain
+            && parser_bootstrap.is_none()
+            && dep_kernel_cache.is_none()
+            && cached.is_some())
+            .then_some(cache_source);
+        let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached, dep_kernel_cache, defer_kernel_init);
         zygote.publish_cached();
+        let _ws_kernel_lease = if defer_kernel_init {
+            zygote.init_kernel_image(
+                bootstrap_lease.as_ref().expect("the dependencies' kernel image"),
+                ws_kernel_source,
+            )
+        } else {
+            None
+        };
         if zygote.remaining_unpublished() > 1 {
+            zygote.warm_for_multi_lane(&settings);
             zygote.build_image_caches();
             crate::elab::return_freed_memory();
         }
+        crate::elab::lean_meta::freeze_import_layers();
         super::startup_files::record(inputs, &started_list);
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         if *startup_only {
@@ -698,6 +675,7 @@ fn build_with(
                 if code == 0 && matches!(inputs, super::Inputs::Plan { .. }) && !toolchain && parser_bootstrap.is_none() {
                     zygote.save_dependency_kernel_image(&set, cache_source, layout.dep_end);
                 }
+                zygote.finish_pending_ws_kernel_restage();
                 crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
                 drop(zygote);
                 drop(cx.e.m.kernel.take());
@@ -1518,7 +1496,7 @@ pub(super) fn encode_kernel_sections_pairs(sections: &[(u32, crate::artifact::Ha
 }
 
 /// Decode `sections.bin` into `(index, hash)` pairs in the image's recorded replay order.
-fn decode_kernel_sections(bytes: &[u8]) -> Option<Vec<(u32, crate::artifact::Hash)>> {
+pub(super) fn decode_kernel_sections(bytes: &[u8]) -> Option<Vec<(u32, crate::artifact::Hash)>> {
     if bytes.len() % 36 != 0 { return None; }
     let mut out = Vec::with_capacity(bytes.len() / 36);
     for chunk in bytes.chunks_exact(36) {
@@ -1764,8 +1742,8 @@ pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet
 
 /// The dependencies' kernel image in the build cache and the kernel sections it replays.
 pub(super) struct DependencyImage {
-    lease: super::cache::Lease,
-    sections: Vec<(u32, crate::artifact::Hash)>,
+    pub(super) lease: super::cache::Lease,
+    pub(super) sections: Vec<(u32, crate::artifact::Hash)>,
 }
 
 /// Install the dependencies in the build's kernel from their image ([`prepare_dependencies`]).
@@ -1959,12 +1937,12 @@ pub(super) fn enter_module_engine(cx: &mut Cx, m: &str) -> crate::name::Name {
     name
 }
 
-pub(super) fn enter_module_restore(cx: &mut Cx, m: &str) -> crate::name::Name {
+pub(super) fn enter_module_restore(cx: &mut Cx, m: &str, warm_views: bool) -> crate::name::Name {
     cx.e.m.project_opts = Default::default();
     cx.e.project_options.clear();
     cx.e.m.opts = cx.e.m.project_opts;
     let name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, m);
-    cx.e.m.enter_module_for_restore(name);
+    cx.e.m.enter_module_for_restore(name, warm_views);
     cx.e.refused_consts.clear();
     cx.e.simp_const_thms.clear();
     name

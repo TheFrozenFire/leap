@@ -5477,4 +5477,103 @@ mod tests {
         drop(bk);
         server_thread.join().unwrap();
     }
+
+    #[test]
+    fn ws_fallback_after_fork_replays_preexisting_and_non_prefix_without_post_fork_allow_preexisting() {
+        use std::sync::Mutex;
+        let dir = std::env::temp_dir().join(format!("leap-ws-fallback-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut st = crate::env::Store::empty();
+        let decl = |st: &mut crate::env::Store, sym: &str| {
+            let n = st.names.of(sym);
+            let ty = st.prop();
+            crate::env::Const { name: n, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false }
+        };
+        let d_dep = decl(&mut st, "DepA");
+        let d_pre = decl(&mut st, "PreB");
+        let d_non = decl(&mut st, "NonPrefixC");
+        let make_section = |index: u32, mod_name: &str, c: &crate::env::Const, fname: &str| {
+            let pkt = Writer::transport(&st, &[c]);
+            let mut reqs = Vec::new();
+            for r in [
+                Request::RegisterModule { index, name: mod_name.into() },
+                Request::BeginModule(NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new() }),
+                Request::Check(pkt, Vec::new()),
+                Request::CommitModule(Provenance::Source),
+                Request::Quit,
+            ] {
+                send(&mut reqs, &r).unwrap();
+            }
+            let mut out = Vec::new();
+            requests(&mut test_kernel(), &mut reqs.as_slice(), &mut out, &mut Endpoint::local(), &mut None, &Mutex::new(TrustState::new())).unwrap();
+            let mut cur = out.as_slice();
+            for _ in 0..3 { receive::<Response>(&mut cur).unwrap().result.unwrap(); }
+            let bytes = receive::<Response>(&mut cur).unwrap().result.unwrap();
+            let hash: crate::artifact::Hash = bytes[..32].try_into().unwrap();
+            let path = dir.join(fname);
+            std::fs::write(&path, &bytes[32..]).unwrap();
+            (NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new() }, SectionAt { path, offset: 0, len: (bytes.len() - 32) as u64, hash })
+        };
+        let (m_dep, at_dep) = make_section(0, "Dep", &d_dep, "dep.sec");
+        let (m_pre, at_pre) = make_section(1, "Pre", &d_pre, "pre.sec");
+        let (m_non, at_non) = make_section(2, "NonPrefix", &d_non, "non.sec");
+        let dep_img = dir.join("dep.image");
+        write_bootstrap_image(&dep_img, &BootstrapSections { partial_axioms: Vec::new(), sections: vec![(m_dep.clone(), at_dep.clone())] }, None).unwrap();
+        let ws_img = dir.join("ws.image");
+        write_bootstrap_image(&ws_img, &BootstrapSections { partial_axioms: Vec::new(), sections: vec![(m_dep.clone(), at_dep.clone()), (m_pre.clone(), at_pre.clone())] }, None).unwrap();
+
+        let trust = Mutex::new(TrustState::new());
+        let mut kernel = test_kernel();
+        // Phase 1: startup loads ws_img, registers non-prefix module 2, and allows preexisting module 1 BEFORE any Fork.
+        let mut reqs1 = Vec::new();
+        for r in [
+            Request::LoadBootstrapImage(ws_img, vec![(0, at_dep.hash), (1, at_pre.hash)]),
+            Request::RegisterModules(vec![(2, "NonPrefix".into())]),
+            Request::AllowPreexisting(vec![(1, at_pre.hash)]),
+            Request::Quit,
+        ] {
+            send(&mut reqs1, &r).unwrap();
+        }
+        let mut out1 = Vec::new();
+        requests(&mut kernel, &mut reqs1.as_slice(), &mut out1, &mut Endpoint::local(), &mut None, &trust).unwrap();
+        let mut cur1 = out1.as_slice();
+        for _ in 0..3 { assert!(receive::<Response>(&mut cur1).unwrap().result.is_ok()); }
+
+        // Phase 2: simulate a round-0 fork setting `build_started = true` and a lane committing non-prefix module 2.
+        {
+            let mut t = trust.lock().unwrap();
+            t.mark_started();
+            t.mark_committed(2, at_non.hash);
+        }
+
+        // Phase 3: stale prefix member triggers fallback AFTER build_started:
+        // - AllowPreexisting is rejected (proving pre-fork registration is required)
+        // - LoadBootstrapImage(dep_img) + RegisterModules([1, 2]) + ImportSection(pre 1) + ImportSection(non-prefix 2)
+        //   succeeds and keeps DepA, PreB, and NonPrefixC all declared.
+        let mut reqs2 = Vec::new();
+        for r in [
+            Request::AllowPreexisting(vec![(1, at_pre.hash)]),
+            Request::LoadBootstrapImage(dep_img, vec![(0, at_dep.hash)]),
+            Request::RegisterModules(vec![(1, "Pre".into()), (2, "NonPrefix".into())]),
+            Request::ImportSection(NativeModule { index: m_pre.index, name: m_pre.name.clone(), imports: Vec::new(), partial_axioms: Vec::new() }, at_pre),
+            Request::ImportSection(NativeModule { index: m_non.index, name: m_non.name.clone(), imports: Vec::new(), partial_axioms: Vec::new() }, at_non),
+            Request::Declared(name(&st, d_dep.name)),
+            Request::Declared(name(&st, d_pre.name)),
+            Request::Declared(name(&st, d_non.name)),
+            Request::Quit,
+        ] {
+            send(&mut reqs2, &r).unwrap();
+        }
+        let mut out2 = Vec::new();
+        requests(&mut kernel, &mut reqs2.as_slice(), &mut out2, &mut Endpoint::local(), &mut None, &trust).unwrap();
+        let mut cur2 = out2.as_slice();
+        let err_allow = receive::<Response>(&mut cur2).unwrap().result.unwrap_err();
+        assert!(err_allow.contains("after build started"), "unexpected allow error: {err_allow}");
+        for _ in 0..4 { assert!(receive::<Response>(&mut cur2).unwrap().result.is_ok()); }
+        assert_eq!(receive::<Response>(&mut cur2).unwrap().result.unwrap(), vec![1]);
+        assert_eq!(receive::<Response>(&mut cur2).unwrap().result.unwrap(), vec![1]);
+        assert_eq!(receive::<Response>(&mut cur2).unwrap().result.unwrap(), vec![1]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
