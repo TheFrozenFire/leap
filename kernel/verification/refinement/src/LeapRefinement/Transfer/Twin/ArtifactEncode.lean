@@ -1745,4 +1745,62 @@ theorem parse.artifact.encode_src
       inp module provenance imports blocks hasher)
     hAgree hrun hq
 
+/-- A returning pure run of `InstalledRows::from_owned_loop` on a cursor of legal replies gives the source
+equation. The loop appends the committed display name of each declaration; `input` and `r` are unchanged
+across recursive calls. -/
+theorem parse.artifact.InstalledRows.from_owned_loop_src {input : parse.Input}
+    {r : parse.artifact.arena.Rows} {display_names : alloc.vec.Vec U32} {i : Usize}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : alloc.vec.Vec U32}
+    (hcopy : ∀ fm, input.views.copy_of.flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned_loop input r display_names i).eval
+      (Leap.Host.Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned_loop input r display_names i).entry q = ok (out, rest)) :
+    parse.artifact.InstalledRows.from_owned_loop input r display_names i = ok out := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned_loop.eq_body] at h
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (p : parse.Input × parse.artifact.arena.Rows × alloc.vec.Vec U32 × Usize)
+      (q' : Cursor pureSignature) (w : alloc.vec.Vec U32) (_ : Cursor pureSignature) =>
+      (∀ fm, p.1.views.copy_of.flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
+      AllReplies (LegalReply pureClosures own) q' →
+      parse.artifact.InstalledRows.from_owned_loop p.1 p.2.1 p.2.2.1 p.2.2.2 = ok w)
+    _ ?_ () (input, r, display_names, i) q out rest h hcopy hq
+  intro _ ⟨inp, rows, names, idx⟩ _ ih q' w' mid' hrun hcopy' hq'
+  dsimp only at hrun hcopy' ⊢
+  by_cases hlt : idx < rows.declarations.len
+  · replace hrun := (evalWith_dite_pos hlt).symm.trans hrun
+    obtain ⟨i2, h1, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨i3, mid1, hcd, hrun⟩ := bind_body_ok hrun
+    obtain ⟨u1, hu1⟩ := body_prefix _ _ hcd
+    have hq1 := allReplies_suffix (hu1 ▸ hq')
+    have hcd' : parse.views.Input.committed_display_name inp i2 = ok i3 :=
+      parse.views.Input.committed_display_name_encode_src hcopy' hq' hcd
+    obtain ⟨names1, hpush, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨i4, hinc, hrun⟩ := bind_lift_ok hrun
+    rw [parse.artifact.InstalledRows.from_owned_loop.eq_def, ite_eq_left hlt, h1, bind_ok, hcd', bind_ok,
+      hpush, bind_ok, hinc, bind_ok]
+    exact ih () (inp, rows, names1, i4) mid1 w' mid' (MBody.evalWith_call_ok hrun) hcopy' hq1
+  · replace hrun := (evalWith_dite_neg hlt).symm.trans hrun
+    rw [parse.artifact.InstalledRows.from_owned_loop.eq_def, ite_eq_right hlt]
+    exact (MBody.evalWith_lift_ok hrun).1
+
+/-- A returning pure run of `InstalledRows::from_owned` on a cursor of legal replies gives the source equation.
+It only calls the display-name loop and then builds the artifact rows. -/
+theorem parse.artifact.InstalledRows.from_owned_src {input : parse.Input}
+    {rows : parse.artifact.arena.Rows} {addresses : Slice (Array U8 32#usize × U32)}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : parse.artifact.InstalledRows}
+    (hcopy : ∀ fm, input.views.copy_of.flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned input rows addresses).eval
+      (Leap.Host.Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned input rows addresses).entry q = ok (out, rest)) :
+    parse.artifact.InstalledRows.from_owned input rows addresses = ok out := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned.eq_body] at h
+  unfold parse.artifact.InstalledRows.from_owned
+  obtain ⟨display_names1, mid, hloop, h⟩ := body_bind_ok h
+  dsimp only
+  rw [parse.artifact.InstalledRows.from_owned_loop_src hcopy hq hloop, bind_ok]
+  exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
