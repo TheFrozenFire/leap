@@ -4,7 +4,7 @@ import ReleaseAudit.Coverage
 namespace ReleaseAudit
 open Aeneas Aeneas.Std Leap.EndStatement Leap.Statement Layered.Stateful Layered.Host
 
-/-- Every `AbiEntry` permitted by `InventoryModeledM6`: the session entries, the twelve M6-only
+/-- Every `AbiEntry` permitted by `InventoryModeledM6`: the session entries, the fifteen M6-only
 entries, and the stateless exempt entry `.snapshotPath`. -/
 def modeledEntriesM6 : List AbiEntry :=
   .snapshotPath ::
@@ -13,7 +13,8 @@ def modeledEntriesM6 : List AbiEntry :=
        .beginModuleArtifact, .commitModuleArtifact, .rollbackModuleArtifact,
        .importModuleArtifact, .snapshotWriteBootstrap,
        .snapshotLoadBootstrapMapped, .snapshotLoadBootstrapMappedRoot,
-       .snapshotFreeze, .snapshotThaw])
+       .snapshotFreeze, .snapshotThaw,
+       .checkerPool, .checkersClone, .bindCheckers])
 
 private theorem callM6_entry_mem (c : CallM6) : c.entry ∈ modeledEntriesM6 := by
   cases c with
@@ -74,6 +75,9 @@ theorem inventoryModeledM6_iff (b : BuildIdentity) :
       · exact ⟨.loadBootstrapMappedRoot ([]) ([]) (Vector.replicate 32 0) (.mkUsize ⟨1#usize, by decide⟩), rfl⟩
       · exact ⟨.freeze 0, rfl⟩
       · exact ⟨.thaw 0 (.mkUsize ⟨1#usize, by decide⟩), rfl⟩
+      · exact ⟨.checkerPool "", rfl⟩
+      · exact ⟨.cloneCheckers 0, rfl⟩
+      · exact ⟨.bindCheckers 0 0, rfl⟩
 
 /-- Negative check: `Input::count` (`.count`) is explicitly rejected by `InventoryModeledM6`. -/
 theorem modeledEntriesM6_rejects_count : modeledEntriesM6.contains .count = false := by
@@ -159,7 +163,7 @@ private partial def withSymbolicCtors {α : Type} (indName : Name) (k : Expr →
   return out
 
 open Lean Elab Command Meta in
-/-- Emit and verify the elaborated `(AbiEntry, KernelDecl, status)` table for all 42 `AbiEntry`
+/-- Emit and verify the elaborated `(AbiEntry, KernelDecl, status)` table for all 45 `AbiEntry`
 constructors directly from Lean using free-variable symbolic constructors of `CallM6`/`Call`/
 `InspectOp`/`ViewCallOp` (never dummy values), plus `snapshot.path` and
 `Kernel.parse.Input.impl.count`. -/

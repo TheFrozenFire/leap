@@ -1,5 +1,8 @@
 abi_entry	kernel_decl	status
 beginModuleArtifact	parse.artifact.Input.begin_module_artifact	modeled
+bindCheckers	parse.Input.bind_checkers	modeled
+checkerPool	parse.checkers.pool	modeled
+checkersClone	parse.checkers.Checkers.Insts.CoreCloneClone.clone	modeled
 checkpoint	parse.transaction.Input.checkpoint	modeled
 commitCheckpoint	parse.transaction.Input.commit_checkpoint	modeled
 commitModuleArtifact	parse.artifact.io.Input.commit_module_artifact	modeled
@@ -33,7 +36,7 @@ snapshotFreeze	snapshot.thaw.freeze	modeled
 snapshotLoadBootstrapMapped	snapshot.load_bootstrap_mapped	modeled
 snapshotLoadBootstrapMappedRoot	snapshot.load_bootstrap_mapped_root	modeled
 snapshotPath	snapshot.path	exempt
-snapshotThaw	snapshot.thaw.thaw	modeled
+snapshotThaw	snapshot.thaw.thaw'	modeled
 snapshotWriteBootstrap	snapshot.write_bootstrap	modeled
 strName	parse.Input.str_name	modeled
 takeLargeCheckingRelease	parse.Input.take_large_checking_release	modeled
