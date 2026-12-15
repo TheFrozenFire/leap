@@ -64,7 +64,7 @@ derive_transfer_source Leap.Host.Transfer.verified_arena.Arena.get_univ_encode_s
   from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.get.i821694334.LeapRefinement.Host.Twin.Bodies.L000_4
   with "0.0"
 
--- Reads `decls` (guarded flat map) and `views.identities`.
+-- Reads `decls` (guarded flat map).
 derive_transfer_source Leap.Host.Transfer.storage.Map.get_base_decls_L000_6_encode_src
   from Leap.Host.Twin.Body.Kernel.storage.Map.get_base.i668714140.LeapRefinement.Host.Twin.Bodies.L000_6
   with "0"
@@ -77,32 +77,10 @@ derive_transfer_source Leap.Host.Transfer.storage.Map.contains_key_decls_L000_6_
   from Leap.Host.Twin.Body.Kernel.storage.Map.contains_key.i2632023131.LeapRefinement.Host.Twin.Bodies.L000_6
   with "0"
 
-derive_transfer_source Leap.Host.Transfer.parse.views.Input.declaration_identity_encode_src
-  from Leap.Host.Twin.Body.Kernel.parse.views.Input.declaration_identity
-  with "0.1.0" "0.31.10"
-
 -- Reads `views.native_indices` (guarded flat map, discharged by `flat = none`).
 derive_transfer_source Leap.Host.Transfer.parse.views.Input.native_module_index_encode_src
   from Leap.Host.Twin.Body.Kernel.parse.views.Input.native_module_index
   with "0.31.8"
-
--- Reads `views.copy_of` (guarded flat map, discharged by `flat = none`).
-derive_transfer_source Leap.Host.Transfer.storage.Map.get_base_copy_of_L000_6_encode_src
-  from Leap.Host.Twin.Body.Kernel.storage.Map.get_base.i3639011747.LeapRefinement.Host.Twin.Bodies.L000_6
-  with "0"
-
-derive_transfer_source Leap.Host.Transfer.storage.Map.get_copy_of_L000_6_encode_src
-  from Leap.Host.Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_6
-  with "0"
-
-derive_transfer_source Leap.Host.Transfer.parse.views.Input.committed_display_name_encode_src
-  from Leap.Host.Twin.Body.Kernel.parse.views.Input.committed_display_name
-  with "0.31.15"
-
--- Reads `views.closures`.
-derive_transfer_source Leap.Host.Transfer.parse.views.ModuleViews.includes_encode_src
-  from Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.includes
-  with "0.4"
 
 /-! ### 2b. `PureReplyAgreement` for `storage.Map.get` on `Arc Str → U32` (`env.name_map`) -/
 
@@ -345,6 +323,141 @@ private theorem mapGet_agree_PairU32ArcInstalled {own : Option InputId}
     Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
     Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
 
+private theorem baseIndex_agree_of_panic_VecU64 {own : Option InputId}
+    {b : storage.Base (alloc.vec.Vec U64)} {i : Usize} :
+    PureReplyAgreement own
+      ((Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Vec_U64_VecU64 b i).eval
+        (Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Vec_U64_VecU64 b i).entry) := by
+  rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Vec_U64_VecU64.eq_body]
+  refine PrefixAgreement.bind ?_ fun _ _ _ _ => PrefixAgreement.lift
+  change PureReplyAgreement own
+    ((Leap.Host.Twin.Body.Kernel.storage.Base.get.Vec_U64_VecU64 b i).eval
+      (Leap.Host.Twin.Body.Kernel.storage.Base.get.Vec_U64_VecU64 b i).entry)
+  rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Vec_U64_VecU64.eq_body]
+  refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
+  cases vo with
+  | some _ => exact PrefixAgreement.lift
+  | none =>
+    refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
+    exact packed_agree_of_panic_core .VecU64 (fun _ _ => rfl)
+      (Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Vec_U64_VecU64.eq_body b i)
+
+private theorem baseIndex_agree_of_panic_OptionArcStr {own : Option InputId}
+    {b : storage.Base (Option (alloc.sync.Arc Str))} {i : Usize} :
+    PureReplyAgreement own
+      ((Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Option_Arc_Str_OptionArcStr b i).eval
+        (Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Option_Arc_Str_OptionArcStr b i).entry) := by
+  rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Option_Arc_Str_OptionArcStr.eq_body]
+  refine PrefixAgreement.bind ?_ fun _ _ _ _ => PrefixAgreement.lift
+  change PureReplyAgreement own
+    ((Leap.Host.Twin.Body.Kernel.storage.Base.get.Option_Arc_Str_OptionArcStr b i).eval
+      (Leap.Host.Twin.Body.Kernel.storage.Base.get.Option_Arc_Str_OptionArcStr b i).entry)
+  rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Option_Arc_Str_OptionArcStr.eq_body]
+  refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
+  cases vo with
+  | some _ => exact PrefixAgreement.lift
+  | none =>
+    refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
+    exact packed_agree_of_panic_core .OptionArcStr (fun _ _ => rfl)
+      (Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Option_Arc_Str_OptionArcStr.eq_body b i)
+
+private theorem mapGet_agree_PairU32U32_L000_6 {own : Option InputId}
+    {m : storage.Map U32 U32} {key : U32} :
+    PureReplyAgreement own
+      ((Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_6 m key).eval
+        (Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_6 m key).entry) := by
+  prove_mapGet_agree_panic baseIndex_agree_of_panic_PairU32U32
+    Twin.Body.Kernel.storage.Map.get_base_loop.i4057340134.LeapRefinement.Host.Twin.Bodies.L000_6
+    Twin.Body.Kernel.storage.Map.get_base_loop.i4057340134.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
+    Twin.Body.Kernel.storage.Map.get_base.i3639011747.LeapRefinement.Host.Twin.Bodies.L000_6
+    Twin.Body.Kernel.storage.Map.get_base.i3639011747.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
+    Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
+
+private theorem includes_agree {own : Option InputId}
+    {self : parse.views.ModuleViews} {current owner : U32} :
+    PureReplyAgreement own
+      ((Twin.Body.Kernel.parse.views.ModuleViews.includes self current owner).eval
+        (Twin.Body.Kernel.parse.views.ModuleViews.includes self current owner).entry) := by
+  rw [Twin.Body.Kernel.parse.views.ModuleViews.includes.eq_body]
+  refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+  refine PrefixAgreement.bind baseIndex_agree_of_panic_VecU64 fun _ _ _ _ => PrefixAgreement.lift
+
+/-- A returning legal-reply Twin run of `parse.views.ModuleViews.includes` agrees with the source
+closure lookup without a flat-base premise (`VecU64.decode` panics on `pagesGet`). -/
+theorem parse.views.ModuleViews.includes_encode_src {own : Option InputId}
+    {self : parse.views.ModuleViews} {current owner : U32}
+    {q rest : Cursor pureSignature} {res : Bool}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (hrun : (Twin.Body.Kernel.parse.views.ModuleViews.includes self current owner).eval
+      (Twin.Body.Kernel.parse.views.ModuleViews.includes self current owner).entry q = ok (res, rest)) :
+    parse.views.ModuleViews.includes self current owner = ok res :=
+  PrefixAgreement.source_eq (Twin.Body.Kernel.parse.views.ModuleViews.includes.recovers self current owner)
+    includes_agree hrun hq
+
+private theorem declaration_identity_agree {own : Option InputId}
+    {self : parse.Input} {nm : U32}
+    (hdecls : ∀ fm, self.env.decls.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
+    PureReplyAgreement own
+      ((Twin.Body.Kernel.parse.views.Input.declaration_identity self nm).eval
+        (Twin.Body.Kernel.parse.views.Input.declaration_identity self nm).entry) := by
+  rw [Twin.Body.Kernel.parse.views.Input.declaration_identity.eq_body]
+  refine PrefixAgreement.bind PrefixAgreement.lift fun o _ _ _ => ?_
+  cases o with
+  | none =>
+    refine PrefixAgreement.bind PrefixAgreement.lift fun o1 _ _ _ => ?_
+    refine PrefixAgreement.bind (by cases o1 with
+      | none => exact PrefixAgreement.lift
+      | some _ => exact PrefixAgreement.lift) fun s _ _ _ => ?_
+    cases s with
+    | inl _ =>
+      refine PrefixAgreement.bind PrefixAgreement.lift fun m _ _ hm => ?_
+      have hmEq : m = self.env.decls := by
+        have hv := (body_lift_ok hm).1
+        unfold env.Environment.impl.decls at hv
+        exact (Result.ok_injective hv).symm
+      refine PrefixAgreement.bind
+        (storage.Map.contains_key_decls_L000_6_encode_src.agreement (hmEq ▸ hdecls))
+        fun _ _ _ _ => PrefixAgreement.lift
+    | inr _ => exact PrefixAgreement.lift
+  | some _ =>
+    refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+    refine PrefixAgreement.bind baseIndex_agree_of_panic_OptionArcStr fun _ _ _ _ => PrefixAgreement.lift
+
+/-- A returning legal-reply Twin run of `parse.views.Input.declaration_identity` agrees with the
+source under only the guarded declaration-map backing invariant (`OptionArcStr.decode` panics on
+`pagesGet`). -/
+theorem parse.views.Input.declaration_identity_encode_src {own : Option InputId}
+    {self : parse.Input} {nm : U32} {q rest : Cursor pureSignature}
+    {res : Option parse.DeclarationIdentity}
+    (hdecls : ∀ fm, self.env.decls.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (hrun : (Twin.Body.Kernel.parse.views.Input.declaration_identity self nm).eval
+      (Twin.Body.Kernel.parse.views.Input.declaration_identity self nm).entry q = ok (res, rest)) :
+    parse.views.Input.declaration_identity self nm = ok res :=
+  PrefixAgreement.source_eq (Twin.Body.Kernel.parse.views.Input.declaration_identity.recovers self nm)
+    (declaration_identity_agree hdecls) hrun hq
+
+private theorem committed_display_name_agree {own : Option InputId}
+    {self : parse.Input} {nm : U32} :
+    PureReplyAgreement own
+      ((Twin.Body.Kernel.parse.views.Input.committed_display_name self nm).eval
+        (Twin.Body.Kernel.parse.views.Input.committed_display_name self nm).entry) := by
+  rw [Twin.Body.Kernel.parse.views.Input.committed_display_name.eq_body]
+  exact PrefixAgreement.bind mapGet_agree_PairU32U32_L000_6 fun _ _ _ _ => PrefixAgreement.lift
+
+/-- A returning legal-reply Twin run of `parse.views.Input.committed_display_name` agrees with the
+source without a flat-base premise (`PairU32U32.decode` panics on `pagesGet`). -/
+theorem parse.views.Input.committed_display_name_encode_src {own : Option InputId}
+    {self : parse.Input} {nm : U32} {q rest : Cursor pureSignature} {res : U32}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (hrun : (Twin.Body.Kernel.parse.views.Input.committed_display_name self nm).eval
+      (Twin.Body.Kernel.parse.views.Input.committed_display_name self nm).entry q = ok (res, rest)) :
+    parse.views.Input.committed_display_name self nm = ok res :=
+  PrefixAgreement.source_eq (Twin.Body.Kernel.parse.views.Input.committed_display_name.recovers self nm)
+    committed_display_name_agree hrun hq
+
 /-! ### 4. Compositional `AgreePost` chain and source transfers up to `parse.artifact.encode` -/
 
 private theorem literal_dependency_names_agree {own : Option InputId}
@@ -389,8 +502,7 @@ theorem nbe.literal_dependency_names_src {own : Option InputId}
     (literal_dependency_names_agree hnm) hrun hq
 
 private theorem artifact_imports_agree {own : Option InputId}
-    {s : parse.Input} {mod dep : U32}
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord s.views.closures) :
+    {s : parse.Input} {mod dep : U32} :
     PureReplyAgreement own
       ((Twin.Body.Kernel.parse.views.Input.artifact_imports s mod dep).eval
         (Twin.Body.Kernel.parse.views.Input.artifact_imports s mod dep).entry) := by
@@ -404,23 +516,30 @@ private theorem artifact_imports_agree {own : Option InputId}
     | none => exact PrefixAgreement.lift
     | some d1 =>
       refine PrefixAgreement.dite (fun _ => ?_) (fun _ => PrefixAgreement.lift)
-      exact parse.views.ModuleViews.includes_encode_src.agreement hclosures
+      exact includes_agree
+
+/-- A returning legal-reply Twin run of `parse.views.Input.artifact_imports` agrees with the source
+without flat-base premises (`PairU32U32` and `VecU64` both panic on `pagesGet`). -/
+theorem parse.views.Input.artifact_imports_src {own : Option InputId}
+    {s : parse.Input} {mod dep : U32} {q rest : Cursor pureSignature} {res : Bool}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (hrun : (Twin.Body.Kernel.parse.views.Input.artifact_imports s mod dep).eval
+      (Twin.Body.Kernel.parse.views.Input.artifact_imports s mod dep).entry q = ok (res, rest)) :
+    parse.views.Input.artifact_imports s mod dep = ok res :=
+  PrefixAgreement.source_eq (Twin.Body.Kernel.parse.views.Input.artifact_imports.recovers s mod dep)
+    artifact_imports_agree hrun hq
 
 private theorem imported_declaration_agree {own : Option InputId}
     {s : parse.Input} {importing nm : U32}
     (hdecls : ∀ fm, s.env.decls.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord s.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord s.views.identities)
     (hnative : ∀ fm, s.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     PureReplyAgreement own
       ((Twin.Body.Kernel.parse.artifact.imported_declaration s importing nm).eval
         (Twin.Body.Kernel.parse.artifact.imported_declaration s importing nm).entry) := by
   rw [Twin.Body.Kernel.parse.artifact.imported_declaration.eq_body]
-  refine PrefixAgreement.bind
-    (parse.views.Input.declaration_identity_encode_src.agreement hdecls hidentities)
-    fun o _ _ _ => ?_
+  refine PrefixAgreement.bind (declaration_identity_agree hdecls) fun o _ _ _ => ?_
   cases o with
   | none => exact PrefixAgreement.lift
   | some val =>
@@ -436,19 +555,17 @@ private theorem imported_declaration_agree {own : Option InputId}
       | none => exact PrefixAgreement.lift
       | some v1 =>
         dsimp only
-        refine PrefixAgreement.bind (artifact_imports_agree hclosures) fun b _ _ _ => ?_
+        refine PrefixAgreement.bind artifact_imports_agree fun b _ _ _ => ?_
         refine PrefixAgreement.dite (fun _ => ?_) (fun _ => PrefixAgreement.lift)
         refine PrefixAgreement.bind mapGet_agree_PairU32ArcInstalled fun _ _ _ _ => PrefixAgreement.lift
 
 /-- A returning legal-reply Twin run of `parse.artifact.imported_declaration` agrees with the source
-resolution under the declaration, closure, identity, and native-index backing invariants. -/
+resolution under the declaration and native-index backing invariants. -/
 theorem parse.artifact.imported_declaration_src {own : Option InputId}
     {s : parse.Input} {importing nm : U32} {q rest : Cursor pureSignature}
     {res : Option (U32 × U32 × alloc.sync.Arc parse.artifact.Installed)}
     (hdecls : ∀ fm, s.env.decls.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord s.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord s.views.identities)
     (hnative : ∀ fm, s.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -456,7 +573,7 @@ theorem parse.artifact.imported_declaration_src {own : Option InputId}
       (Twin.Body.Kernel.parse.artifact.imported_declaration s importing nm).entry q = ok (res, rest)) :
     parse.artifact.imported_declaration s importing nm = ok res :=
   PrefixAgreement.source_eq (Twin.Body.Kernel.parse.artifact.imported_declaration.recovers s importing nm)
-    (imported_declaration_agree hdecls hclosures hidentities hnative) hrun hq
+    (imported_declaration_agree hdecls hnative) hrun hq
 
 private theorem Encoder.name_loop0_agree {own : Option InputId}
     {e : parse.artifact.arena.Encoder} {root root1 : U32} {pending : alloc.vec.Vec U32}
@@ -746,8 +863,6 @@ private theorem Encoder.declaration_agree {own : Option InputId}
     {e : parse.artifact.arena.Encoder} {nm : U32}
     (hdecls : ∀ fm, e.input.env.decls.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord e.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord e.input.views.identities)
     (hnative : ∀ fm, e.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     AgreePost own
@@ -763,7 +878,7 @@ private theorem Encoder.declaration_agree {own : Option InputId}
     cases e.addresses with
     | none =>
       refine AgreePost.bind
-        (AgreePost.of_agree (imported_declaration_agree hdecls hclosures hidentities hnative)) fun _ _ => ?_
+        (AgreePost.of_agree (imported_declaration_agree hdecls hnative)) fun _ _ => ?_
       exact AgreePost.lift fun _ hv => by
         obtain ⟨r0, _, hv⟩ := bind_eq_ok hv
         cases r0 with
@@ -797,7 +912,7 @@ private theorem Encoder.declaration_agree {own : Option InputId}
           exact AgreePost.lift fun _ hv => by cases Result.ok_injective hv; trivial
         | none =>
           refine AgreePost.bind
-            (AgreePost.of_agree (imported_declaration_agree hdecls hclosures hidentities hnative)) fun _ _ => ?_
+            (AgreePost.of_agree (imported_declaration_agree hdecls hnative)) fun _ _ => ?_
           exact AgreePost.lift fun _ hv => by
             obtain ⟨r0, _, hv⟩ := bind_eq_ok hv
             cases r0 with
@@ -828,14 +943,12 @@ private theorem Encoder.declaration_agree {own : Option InputId}
               cases Result.ok_injective hv; rfl
 
 /-- A returning legal-reply Twin run of `Encoder::declaration` agrees with the source encoder under
-the declaration, closure, identity, and native-index backing invariants. -/
+the declaration and native-index backing invariants. -/
 theorem parse.artifact.arena.Encoder.declaration_src {own : Option InputId}
     {e : parse.artifact.arena.Encoder} {nm : U32} {q rest : Cursor pureSignature}
     {res : core.result.Result parse.artifact.wire.Row (error_ast.Error error.Diagnostic) × parse.artifact.arena.Encoder}
     (hdecls : ∀ fm, e.input.env.decls.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord e.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord e.input.views.identities)
     (hnative : ∀ fm, e.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -843,7 +956,7 @@ theorem parse.artifact.arena.Encoder.declaration_src {own : Option InputId}
       (Twin.Body.Kernel.parse.artifact.arena.Encoder.declaration e nm).entry q = ok (res, rest)) :
     parse.artifact.arena.Encoder.declaration e nm = ok res :=
   PrefixAgreement.source_eq (Twin.Body.Kernel.parse.artifact.arena.Encoder.declaration.recovers e nm)
-    (Encoder.declaration_agree hdecls hclosures hidentities hnative).agree hrun hq
+    (Encoder.declaration_agree hdecls hnative).agree hrun hq
 
 private theorem Encoder.write_term_loop_agree {own : Option InputId}
     {e : parse.artifact.arena.Encoder} {nm : U32}
@@ -899,8 +1012,6 @@ private theorem Encoder.address_literal_support_loop_agree {own : Option InputId
     {t e1 im im1 im2 i1 nz c v b b1 sm b2 v1 p p1 a i2 nm v2 hm nm1 v3 hm1 nm2 v4 o v5 b3 b4 o1 mv f b5 o2}
     (hdecls : ∀ fm, self.input.env.decls.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord self.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord self.input.views.identities)
     (hnative : ∀ fm, self.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     AgreePost own
@@ -930,7 +1041,7 @@ private theorem Encoder.address_literal_support_loop_agree {own : Option InputId
         cases Result.ok_injective hv; exact hst
     | Ok nm =>
       refine AgreePost.mbind
-        (AgreePost.membed (Encoder.declaration_agree (hst ▸ hdecls) (hst ▸ hclosures) (hst ▸ hidentities) (hst ▸ hnative)))
+        (AgreePost.membed (Encoder.declaration_agree (hst ▸ hdecls) (hst ▸ hnative)))
         fun d hd => ?_
       exact AgreePost.mlift fun _ hv => by
         rcases d with ⟨rd, ed⟩
@@ -944,7 +1055,7 @@ private theorem Encoder.address_literal_support_loop_agree {own : Option InputId
     | inr nxt => exact AgreePost.mcall (oracle _) hstep
 
 /-- A returning legal-reply Twin run of `Encoder::address_literal_support_loop` agrees with the
-source loop under the declaration, closure, identity, and native-index backing invariants. -/
+source loop under the declaration and native-index backing invariants. -/
 theorem parse.artifact.arena.Encoder.address_literal_support_loop_src {own : Option InputId}
     {self : parse.artifact.arena.Encoder} {string : Bool}
     {nat : Array (Option U32) 3#usize} {text : Array (Option U32) 10#usize}
@@ -955,8 +1066,6 @@ theorem parse.artifact.arena.Encoder.address_literal_support_loop_src {own : Opt
       parse.artifact.arena.Encoder}
     (hdecls : ∀ fm, self.input.env.decls.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord self.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord self.input.views.identities)
     (hnative : ∀ fm, self.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -969,7 +1078,7 @@ theorem parse.artifact.arena.Encoder.address_literal_support_loop_src {own : Opt
   PrefixAgreement.source_eq
     (Twin.Body.Kernel.parse.artifact.arena.Encoder.address_literal_support_loop.recovers
       self string nat text names i t e1 im im1 im2 i1 nz c v b b1 sm b2 v1 p p1 a i2 nm v2 hm nm1 v3 hm1 nm2 v4 o v5 b3 b4 o1 mv f b5 o2)
-    (Encoder.address_literal_support_loop_agree hdecls hclosures hidentities hnative).agree hrun hq
+    (Encoder.address_literal_support_loop_agree hdecls hnative).agree hrun hq
 
 private theorem Encoder.address_literal_support_agree {own : Option InputId}
     {self : parse.artifact.arena.Encoder} {string : Bool}
@@ -977,8 +1086,6 @@ private theorem Encoder.address_literal_support_agree {own : Option InputId}
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnm : ∀ fm, self.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord self.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord self.input.views.identities)
     (hnative : ∀ fm, self.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     AgreePost own
@@ -991,14 +1098,14 @@ private theorem Encoder.address_literal_support_agree {own : Option InputId}
     fun _ => ?_
   refine AgreePost.bind (AgreePost.of_agree (literal_dependency_names_agree hnm)) fun _ _ => ?_
   refine AgreePost.bind (AgreePost.lift fun _ _ => trivial) fun _ _ => ?_
-  refine AgreePost.bind (Encoder.address_literal_support_loop_agree hdecls hclosures hidentities hnative) fun res hres => ?_
+  refine AgreePost.bind (Encoder.address_literal_support_loop_agree hdecls hnative) fun res hres => ?_
   exact AgreePost.lift fun _ hv => by
     cases res with
     | inl _ => cases Result.ok_injective hv; exact hres
     | inr _ => cases Result.ok_injective hv; exact hres
 
 /-- A returning legal-reply Twin run of `Encoder::address_literal_support` agrees with the source
-encoder under the declaration, name-map, closure, identity, and native-index backing invariants. -/
+encoder under the declaration, name-map, and native-index backing invariants. -/
 theorem parse.artifact.arena.Encoder.address_literal_support_src {own : Option InputId}
     {self : parse.artifact.arena.Encoder} {string : Bool} {q rest : Cursor pureSignature}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.artifact.arena.Encoder}
@@ -1006,8 +1113,6 @@ theorem parse.artifact.arena.Encoder.address_literal_support_src {own : Option I
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnm : ∀ fm, self.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord self.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord self.input.views.identities)
     (hnative : ∀ fm, self.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -1016,7 +1121,7 @@ theorem parse.artifact.arena.Encoder.address_literal_support_src {own : Option I
     parse.artifact.arena.Encoder.address_literal_support self string = ok res :=
   PrefixAgreement.source_eq
     (Twin.Body.Kernel.parse.artifact.arena.Encoder.address_literal_support.recovers self string)
-    (Encoder.address_literal_support_agree hdecls hnm hclosures hidentities hnative).agree hrun hq
+    (Encoder.address_literal_support_agree hdecls hnm hnative).agree hrun hq
 
 private theorem Encoder.write_term_agree {own : Option InputId}
     {self : parse.artifact.arena.Encoder} {node : expr_ast.Node}
@@ -1026,8 +1131,6 @@ private theorem Encoder.write_term_agree {own : Option InputId}
     (hnm : ∀ fm, self.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord self.input.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord self.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord self.input.views.identities)
     (hnative : ∀ fm, self.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     AgreePost own
@@ -1060,7 +1163,7 @@ private theorem Encoder.write_term_agree {own : Option InputId}
           obtain ⟨_, _, hv⟩ := bind_eq_ok hv
           cases Result.ok_injective hv; exact ha
     | Const nm lvls =>
-      refine AgreePost.bind (Encoder.declaration_agree hdecls hclosures hidentities hnative) fun a2 ha2 => ?_
+      refine AgreePost.bind (Encoder.declaration_agree hdecls hnative) fun a2 ha2 => ?_
       cases a2.1 with
       | Err _ => exact AgreePost.lift fun _ hv => by cases Result.ok_injective hv; exact ha2
       | Ok _ =>
@@ -1085,7 +1188,7 @@ private theorem Encoder.write_term_agree {own : Option InputId}
         iterate 7 obtain ⟨_, _, hv⟩ := bind_eq_ok hv
         cases Result.ok_injective hv; rfl
     | Proj nm _ _ =>
-      refine AgreePost.bind (Encoder.declaration_agree hdecls hclosures hidentities hnative) fun a ha => ?_
+      refine AgreePost.bind (Encoder.declaration_agree hdecls hnative) fun a ha => ?_
       exact AgreePost.lift fun _ hv => by
         rcases a with ⟨ra, ea⟩
         cases ra with
@@ -1094,7 +1197,7 @@ private theorem Encoder.write_term_agree {own : Option InputId}
           iterate 5 obtain ⟨_, _, hv⟩ := bind_eq_ok hv
           cases Result.ok_injective hv; exact ha
     | Nat _ =>
-      refine AgreePost.bind (Encoder.address_literal_support_agree hdecls hnm hclosures hidentities hnative) fun a1 ha1 => ?_
+      refine AgreePost.bind (Encoder.address_literal_support_agree hdecls hnm hnative) fun a1 ha1 => ?_
       exact AgreePost.lift fun _ hv => by
         rcases a1 with ⟨ra1, ea1⟩
         cases ra1 with
@@ -1105,7 +1208,7 @@ private theorem Encoder.write_term_agree {own : Option InputId}
           obtain ⟨⟨r1, _⟩, _, hv⟩ := bind_eq_ok hv
           cases r1 <;> (cases Result.ok_injective hv; exact ha1)
     | Str _ =>
-      refine AgreePost.bind (Encoder.address_literal_support_agree hdecls hnm hclosures hidentities hnative) fun a1 ha1 => ?_
+      refine AgreePost.bind (Encoder.address_literal_support_agree hdecls hnm hnative) fun a1 ha1 => ?_
       exact AgreePost.lift fun _ hv => by
         rcases a1 with ⟨ra1, ea1⟩
         cases ra1 with
@@ -1127,7 +1230,7 @@ private theorem Encoder.write_term_agree {own : Option InputId}
            cases Result.ok_injective hv; rfl)
 
 /-- A returning legal-reply Twin run of `Encoder::write_term` agrees with the source encoder under
-the level, declaration, name-map, name-keys, closure, identity, and native-index backing invariants. -/
+the level, declaration, name-map, name-keys, and native-index backing invariants. -/
 theorem parse.artifact.arena.Encoder.write_term_src {own : Option InputId}
     {self : parse.artifact.arena.Encoder} {node : expr_ast.Node} {q rest : Cursor pureSignature}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.artifact.arena.Encoder}
@@ -1137,8 +1240,6 @@ theorem parse.artifact.arena.Encoder.write_term_src {own : Option InputId}
     (hnm : ∀ fm, self.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord self.input.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord self.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord self.input.views.identities)
     (hnative : ∀ fm, self.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -1147,7 +1248,7 @@ theorem parse.artifact.arena.Encoder.write_term_src {own : Option InputId}
     parse.artifact.arena.Encoder.write_term self node = ok res :=
   PrefixAgreement.source_eq
     (Twin.Body.Kernel.parse.artifact.arena.Encoder.write_term.recovers self node)
-    (Encoder.write_term_agree hlevels hdecls hnm hnameKeys hclosures hidentities hnative).agree hrun hq
+    (Encoder.write_term_agree hlevels hdecls hnm hnameKeys hnative).agree hrun hq
 
 private theorem Encoder.record_term_agree {own : Option InputId}
     {self : parse.artifact.arena.Encoder} {expr : U32} {key : expr_ast.Node}
@@ -1157,8 +1258,6 @@ private theorem Encoder.record_term_agree {own : Option InputId}
     (hnm : ∀ fm, self.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord self.input.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord self.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord self.input.views.identities)
     (hnative : ∀ fm, self.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     AgreePost own
@@ -1176,7 +1275,7 @@ private theorem Encoder.record_term_agree {own : Option InputId}
     | Err _ => exact AgreePost.lift fun _ hv => by cases Result.ok_injective hv; rfl
     | Ok _ =>
       refine AgreePost.bind
-        (Encoder.write_term_agree hlevels hdecls hnm hnameKeys hclosures hidentities hnative) fun a1 ha1 => ?_
+        (Encoder.write_term_agree hlevels hdecls hnm hnameKeys hnative) fun a1 ha1 => ?_
       exact AgreePost.lift fun _ hv => by
         rcases a1 with ⟨ra1, ea1⟩
         cases ra1 with
@@ -1187,7 +1286,7 @@ private theorem Encoder.record_term_agree {own : Option InputId}
           cases Result.ok_injective hv; exact ha1
 
 /-- A returning legal-reply Twin run of `Encoder::record_term` agrees with the source encoder under
-the level, declaration, name-map, name-keys, closure, identity, and native-index backing invariants. -/
+the level, declaration, name-map, name-keys, and native-index backing invariants. -/
 theorem parse.artifact.arena.Encoder.record_term_src {own : Option InputId}
     {self : parse.artifact.arena.Encoder} {expr : U32} {key : expr_ast.Node}
     {q rest : Cursor pureSignature}
@@ -1198,8 +1297,6 @@ theorem parse.artifact.arena.Encoder.record_term_src {own : Option InputId}
     (hnm : ∀ fm, self.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord self.input.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord self.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord self.input.views.identities)
     (hnative : ∀ fm, self.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -1208,7 +1305,7 @@ theorem parse.artifact.arena.Encoder.record_term_src {own : Option InputId}
     parse.artifact.arena.Encoder.record_term self expr key = ok res :=
   PrefixAgreement.source_eq
     (Twin.Body.Kernel.parse.artifact.arena.Encoder.record_term.recovers self expr key)
-    (Encoder.record_term_agree hlevels hdecls hnm hnameKeys hclosures hidentities hnative).agree hrun hq
+    (Encoder.record_term_agree hlevels hdecls hnm hnameKeys hnative).agree hrun hq
 
 private theorem Encoder.term_loop_agree {own : Option InputId}
     {ret : alloc.vec.Vec (U32 × Bool)} {e : parse.artifact.arena.Encoder} {root : U32}
@@ -1224,8 +1321,6 @@ private theorem Encoder.term_loop_agree {own : Option InputId}
     (hnm : ∀ fm, e.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord e.input.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord e.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord e.input.views.identities)
     (hnative : ∀ fm, e.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     AgreePost own
@@ -1273,7 +1368,7 @@ private theorem Encoder.term_loop_agree {own : Option InputId}
           fun key _ => ?_
         refine AgreePost.mbind
           (AgreePost.membed (Encoder.record_term_agree (hst ▸ hlevels) (hst ▸ hdecls) (hst ▸ hnm)
-            (hst ▸ hnameKeys) (hst ▸ hclosures) (hst ▸ hidentities) (hst ▸ hnative)))
+            (hst ▸ hnameKeys) (hst ▸ hnative)))
           fun a5 ha5 => ?_
         exact AgreePost.mlift fun _ hv => by
           rcases a5 with ⟨ra5, ea5⟩
@@ -1341,8 +1436,6 @@ theorem parse.artifact.arena.Encoder.term_loop_src {own : Option InputId}
     (hnm : ∀ fm, e.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord e.input.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord e.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord e.input.views.identities)
     (hnative : ∀ fm, e.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -1352,7 +1445,7 @@ theorem parse.artifact.arena.Encoder.term_loop_src {own : Option InputId}
   PrefixAgreement.source_eq
     (Twin.Body.Kernel.parse.artifact.arena.Encoder.term_loop.recovers ret e root)
     (Encoder.term_loop_agree hpacked hextra hlevelArgs hwideMasks hnats hstrs hlevels
-      hdecls hnm hnameKeys hclosures hidentities hnative).agree hrun hq
+      hdecls hnm hnameKeys hnative).agree hrun hq
 
 private theorem Encoder.term_agree {own : Option InputId}
     {e : parse.artifact.arena.Encoder} {root : U32}
@@ -1368,8 +1461,6 @@ private theorem Encoder.term_agree {own : Option InputId}
     (hnm : ∀ fm, e.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord e.input.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord e.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord e.input.views.identities)
     (hnative : ∀ fm, e.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     AgreePost own
@@ -1379,7 +1470,7 @@ private theorem Encoder.term_agree {own : Option InputId}
   rw [Twin.Body.Kernel.parse.artifact.arena.Encoder.term.eq_body]
   exact AgreePost.bind (AgreePost.lift fun _ _ => trivial) fun _ _ =>
     Encoder.term_loop_agree hpacked hextra hlevelArgs hwideMasks hnats hstrs hlevels
-      hdecls hnm hnameKeys hclosures hidentities hnative
+      hdecls hnm hnameKeys hnative
 
 /-- A returning legal-reply Twin run of `Encoder::term` agrees with the source encoder under the
 term-store, level, environment, and view backing invariants read by term encoding. -/
@@ -1398,8 +1489,6 @@ theorem parse.artifact.arena.Encoder.term_src {own : Option InputId}
     (hnm : ∀ fm, e.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord e.input.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord e.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord e.input.views.identities)
     (hnative : ∀ fm, e.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -1408,7 +1497,7 @@ theorem parse.artifact.arena.Encoder.term_src {own : Option InputId}
     parse.artifact.arena.Encoder.term e root = ok res :=
   PrefixAgreement.source_eq (Twin.Body.Kernel.parse.artifact.arena.Encoder.term.recovers e root)
     (Encoder.term_agree hpacked hextra hlevelArgs hwideMasks hnats hstrs hlevels
-      hdecls hnm hnameKeys hclosures hidentities hnative).agree hrun hq
+      hdecls hnm hnameKeys hnative).agree hrun hq
 
 private theorem decls.write_names_loop_agree {own : Option InputId}
     {list : Slice U32} {writer : parse.artifact.wire.Writer} {e : parse.artifact.arena.Encoder}
@@ -1416,8 +1505,6 @@ private theorem decls.write_names_loop_agree {own : Option InputId}
     (hdecls : ∀ fm, e.input.env.decls.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord e.input.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord e.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord e.input.views.identities)
     (hnative : ∀ fm, e.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     AgreePost own
@@ -1439,7 +1526,7 @@ private theorem decls.write_names_loop_agree {own : Option InputId}
     | .inr r1 => r1.2.input = e.input) ?_ fun step hstep => ?_
   · refine AgreePost.mdite (fun _ => ?_) (fun _ => ?_)
     · refine AgreePost.mbind
-        (AgreePost.membed (Encoder.declaration_agree (hst ▸ hdecls) (hst ▸ hclosures) (hst ▸ hidentities) (hst ▸ hnative)))
+        (AgreePost.membed (Encoder.declaration_agree (hst ▸ hdecls) (hst ▸ hnative)))
         fun a ha => ?_
       exact AgreePost.mlift fun _ hv => by rcases a with ⟨ra, ea⟩; cases ra <;> (cases Result.ok_injective hv; exact ha.trans hst)
     · refine AgreePost.mbind (AgreePost.membed (Encoder.name_agree (hst ▸ hnameKeys))) fun a ha => ?_
@@ -1461,7 +1548,7 @@ private theorem decls.write_names_loop_agree {own : Option InputId}
     | inr _ => exact AgreePost.mcall (oracle _) hs2
 
 /-- A returning legal-reply Twin run of `decls.write_names_loop` agrees with the source loop under
-the declaration, name-keys, closure, identity, and native-index backing invariants. -/
+the declaration, name-keys, and native-index backing invariants. -/
 theorem parse.artifact.decls.write_names_loop_src {own : Option InputId}
     {list : Slice U32} {writer : parse.artifact.wire.Writer} {e : parse.artifact.arena.Encoder}
     {declarations : Bool} {i : Usize} {i1 : parse.Input} {q rest : Cursor pureSignature}
@@ -1471,8 +1558,6 @@ theorem parse.artifact.decls.write_names_loop_src {own : Option InputId}
     (hdecls : ∀ fm, e.input.env.decls.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord e.input.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord e.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord e.input.views.identities)
     (hnative : ∀ fm, e.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -1481,7 +1566,7 @@ theorem parse.artifact.decls.write_names_loop_src {own : Option InputId}
     parse.artifact.decls.write_names_loop list writer e declarations i i1 = ok res :=
   PrefixAgreement.source_eq
     (Twin.Body.Kernel.parse.artifact.decls.write_names_loop.recovers list writer e declarations i i1)
-    (decls.write_names_loop_agree hdecls hnameKeys hclosures hidentities hnative).agree hrun hq
+    (decls.write_names_loop_agree hdecls hnameKeys hnative).agree hrun hq
 
 private theorem decls.write_names_agree {own : Option InputId}
     {writer : parse.artifact.wire.Writer} {list : Slice U32}
@@ -1489,8 +1574,6 @@ private theorem decls.write_names_agree {own : Option InputId}
     (hdecls : ∀ fm, encoder.input.env.decls.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord encoder.input.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord encoder.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord encoder.input.views.identities)
     (hnative : ∀ fm, encoder.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     AgreePost own
@@ -1502,12 +1585,12 @@ private theorem decls.write_names_agree {own : Option InputId}
   cases a.1 with
   | Err _ => exact AgreePost.lift fun _ hv => by cases Result.ok_injective hv; rfl
   | Ok _ =>
-    refine AgreePost.bind (decls.write_names_loop_agree hdecls hnameKeys hclosures hidentities hnative) fun res hres => ?_
+    refine AgreePost.bind (decls.write_names_loop_agree hdecls hnameKeys hnative) fun res hres => ?_
     exact AgreePost.lift fun _ hv => by
       cases res <;> (cases Result.ok_injective hv; exact hres)
 
 /-- A returning legal-reply Twin run of `decls.write_names` agrees with the source encoder under the
-declaration, name-keys, closure, identity, and native-index backing invariants. -/
+declaration, name-keys, and native-index backing invariants. -/
 theorem parse.artifact.decls.write_names_src {own : Option InputId}
     {writer : parse.artifact.wire.Writer} {list : Slice U32}
     {encoder : parse.artifact.arena.Encoder} {declarations : Bool} {q rest : Cursor pureSignature}
@@ -1516,8 +1599,6 @@ theorem parse.artifact.decls.write_names_src {own : Option InputId}
     (hdecls : ∀ fm, encoder.input.env.decls.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord encoder.input.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord encoder.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord encoder.input.views.identities)
     (hnative : ∀ fm, encoder.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -1526,7 +1607,7 @@ theorem parse.artifact.decls.write_names_src {own : Option InputId}
     parse.artifact.decls.write_names writer list encoder declarations = ok res :=
   PrefixAgreement.source_eq
     (Twin.Body.Kernel.parse.artifact.decls.write_names.recovers writer list encoder declarations)
-    (decls.write_names_agree hdecls hnameKeys hclosures hidentities hnative).agree hrun hq
+    (decls.write_names_agree hdecls hnameKeys hnative).agree hrun hq
 
 private theorem decls.write_decl_loop_agree {own : Option InputId}
     {encoder : parse.artifact.arena.Encoder} {writer : parse.artifact.wire.Writer}
@@ -1543,8 +1624,6 @@ private theorem decls.write_decl_loop_agree {own : Option InputId}
     (hnm : ∀ fm, encoder.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord encoder.input.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord encoder.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord encoder.input.views.identities)
     (hnative : ∀ fm, encoder.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     AgreePost own
@@ -1563,7 +1642,7 @@ private theorem decls.write_decl_loop_agree {own : Option InputId}
     (fun _ => AgreePost.mlift fun _ hv => by cases Result.ok_injective hv; exact hst)
   refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
   refine AgreePost.mbind
-    (AgreePost.membed (Encoder.declaration_agree (hst ▸ hdecls) (hst ▸ hclosures) (hst ▸ hidentities) (hst ▸ hnative)))
+    (AgreePost.membed (Encoder.declaration_agree (hst ▸ hdecls) (hst ▸ hnative)))
     fun a1 ha1 => ?_
   have ha1' : a1.2.input = encoder.input := ha1.trans hst
   refine AgreePost.mbind (P := fun s =>
@@ -1581,8 +1660,7 @@ private theorem decls.write_decl_loop_agree {own : Option InputId}
         refine AgreePost.mbind
           (AgreePost.membed (Encoder.term_agree (ha1' ▸ hpacked) (ha1' ▸ hextra) (ha1' ▸ hlevelArgs)
             (ha1' ▸ hwideMasks) (ha1' ▸ hnats) (ha1' ▸ hstrs) (ha1' ▸ hlevels)
-            (ha1' ▸ hdecls) (ha1' ▸ hnm) (ha1' ▸ hnameKeys) (ha1' ▸ hclosures)
-            (ha1' ▸ hidentities) (ha1' ▸ hnative)))
+            (ha1' ▸ hdecls) (ha1' ▸ hnm) (ha1' ▸ hnameKeys) (ha1' ▸ hnative)))
           fun a5 ha5 => ?_
         exact AgreePost.mlift fun _ hv => by
           rcases a5 with ⟨ra5, ea5⟩
@@ -1617,8 +1695,6 @@ theorem parse.artifact.decls.write_decl_loop_src {own : Option InputId}
     (hnm : ∀ fm, encoder.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord encoder.input.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord encoder.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord encoder.input.views.identities)
     (hnative : ∀ fm, encoder.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -1632,7 +1708,7 @@ theorem parse.artifact.decls.write_decl_loop_src {own : Option InputId}
     (Twin.Body.Kernel.parse.artifact.decls.write_decl_loop.recovers
       encoder writer i v i1 params indices motives minors rules k induct b b1 o i2 i3 i4)
     (decls.write_decl_loop_agree hpacked hextra hlevelArgs hwideMasks hnats hstrs hlevels
-      hdecls hnm hnameKeys hclosures hidentities hnative).agree hrun hq
+      hdecls hnm hnameKeys hnative).agree hrun hq
 
 private theorem decls.write_decl_agree {own : Option InputId}
     {encoder : parse.artifact.arena.Encoder} {writer : parse.artifact.wire.Writer}
@@ -1649,8 +1725,6 @@ private theorem decls.write_decl_agree {own : Option InputId}
     (hnm : ∀ fm, encoder.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord encoder.input.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord encoder.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord encoder.input.views.identities)
     (hnative : ∀ fm, encoder.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     AgreePost own
@@ -1660,14 +1734,14 @@ private theorem decls.write_decl_agree {own : Option InputId}
   rw [Twin.Body.Kernel.parse.artifact.decls.write_decl.eq_body]
   refine AgreePost.bind (AgreePost.lift fun _ _ => trivial) fun _ _ => ?_
   refine AgreePost.bind (AgreePost.lift fun _ _ => trivial) fun _ _ => ?_
-  refine AgreePost.bind (decls.write_names_agree hdecls hnameKeys hclosures hidentities hnative) fun a ha => ?_
+  refine AgreePost.bind (decls.write_names_agree hdecls hnameKeys hnative) fun a ha => ?_
   cases a.1 with
   | Err _ => exact AgreePost.lift fun _ hv => by cases Result.ok_injective hv; exact ha
   | Ok _ =>
     refine AgreePost.bind
       (Encoder.term_agree (ha ▸ hpacked) (ha ▸ hextra) (ha ▸ hlevelArgs) (ha ▸ hwideMasks)
         (ha ▸ hnats) (ha ▸ hstrs) (ha ▸ hlevels) (ha ▸ hdecls) (ha ▸ hnm)
-        (ha ▸ hnameKeys) (ha ▸ hclosures) (ha ▸ hidentities) (ha ▸ hnative))
+        (ha ▸ hnameKeys) (ha ▸ hnative))
       fun a2 ha2 => ?_
     have ha2' : a2.2.input = encoder.input := ha2.trans ha
     cases a2.1 with
@@ -1687,7 +1761,7 @@ private theorem decls.write_decl_agree {own : Option InputId}
           refine AgreePost.bind
             (Encoder.term_agree (ha2' ▸ hpacked) (ha2' ▸ hextra) (ha2' ▸ hlevelArgs) (ha2' ▸ hwideMasks)
               (ha2' ▸ hnats) (ha2' ▸ hstrs) (ha2' ▸ hlevels) (ha2' ▸ hdecls) (ha2' ▸ hnm)
-              (ha2' ▸ hnameKeys) (ha2' ▸ hclosures) (ha2' ▸ hidentities) (ha2' ▸ hnative))
+              (ha2' ▸ hnameKeys) (ha2' ▸ hnative))
             fun a3 ha3 => ?_
           exact AgreePost.lift fun _ hv => by
             rcases a3 with ⟨ra3, ea3⟩
@@ -1716,8 +1790,7 @@ private theorem decls.write_decl_agree {own : Option InputId}
             | Err _ => exact AgreePost.lift fun _ hv => by cases Result.ok_injective hv; exact ha2'
             | Ok _ =>
               refine AgreePost.bind
-                (decls.write_names_agree (ha2' ▸ hdecls) (ha2' ▸ hnameKeys)
-                  (ha2' ▸ hclosures) (ha2' ▸ hidentities) (ha2' ▸ hnative))
+                (decls.write_names_agree (ha2' ▸ hdecls) (ha2' ▸ hnameKeys) (ha2' ▸ hnative))
                 fun r4 hr4 => ?_
               have hr4' : r4.2.2.input = encoder.input := hr4.trans ha2'
               cases r4.1 with
@@ -1730,8 +1803,7 @@ private theorem decls.write_decl_agree {own : Option InputId}
                 | Err _ => exact AgreePost.lift fun _ hv => by cases Result.ok_injective hv; exact hr4'
                 | Ok _ =>
                   refine AgreePost.bind
-                    (decls.write_names_agree (hr4' ▸ hdecls) (hr4' ▸ hnameKeys)
-                      (hr4' ▸ hclosures) (hr4' ▸ hidentities) (hr4' ▸ hnative))
+                    (decls.write_names_agree (hr4' ▸ hdecls) (hr4' ▸ hnameKeys) (hr4' ▸ hnative))
                     fun r6 hr6 => ?_
                   have hr6' : r6.2.2.input = encoder.input := hr6.trans hr4'
                   cases r6.1 with
@@ -1754,7 +1826,7 @@ private theorem decls.write_decl_agree {own : Option InputId}
         | Constructor _ _ _ =>
           refine AgreePost.bind (AgreePost.lift fun _ _ => trivial) fun _ _ => ?_
           refine AgreePost.bind
-            (Encoder.declaration_agree (ha2' ▸ hdecls) (ha2' ▸ hclosures) (ha2' ▸ hidentities) (ha2' ▸ hnative))
+            (Encoder.declaration_agree (ha2' ▸ hdecls) (ha2' ▸ hnative))
             fun r2 hr2 => ?_
           exact AgreePost.lift fun _ hv => by
             rcases r2 with ⟨rr2, er2⟩
@@ -1788,7 +1860,7 @@ private theorem decls.write_decl_agree {own : Option InputId}
                 | Ok _ =>
                   refine AgreePost.bind (AgreePost.lift fun _ _ => trivial) fun _ _ => ?_
                   refine AgreePost.bind
-                    (Encoder.declaration_agree (ha2' ▸ hdecls) (ha2' ▸ hclosures) (ha2' ▸ hidentities) (ha2' ▸ hnative))
+                    (Encoder.declaration_agree (ha2' ▸ hdecls) (ha2' ▸ hnative))
                     fun r6 hr6 => ?_
                   have hr6' : r6.2.input = encoder.input := hr6.trans ha2'
                   cases r6.1 with
@@ -1802,8 +1874,7 @@ private theorem decls.write_decl_agree {own : Option InputId}
                       refine AgreePost.bind
                         (decls.write_decl_loop_agree (hr6' ▸ hpacked) (hr6' ▸ hextra) (hr6' ▸ hlevelArgs)
                           (hr6' ▸ hwideMasks) (hr6' ▸ hnats) (hr6' ▸ hstrs) (hr6' ▸ hlevels)
-                          (hr6' ▸ hdecls) (hr6' ▸ hnm) (hr6' ▸ hnameKeys) (hr6' ▸ hclosures)
-                          (hr6' ▸ hidentities) (hr6' ▸ hnative))
+                          (hr6' ▸ hdecls) (hr6' ▸ hnm) (hr6' ▸ hnameKeys) (hr6' ▸ hnative))
                         fun res hres => ?_
                       exact AgreePost.lift fun _ hv => by
                         cases res <;> (cases Result.ok_injective hv; exact hres.trans hr6')
@@ -1833,8 +1904,7 @@ private theorem decls.write_decl_agree {own : Option InputId}
               refine AgreePost.bind
                 (Encoder.term_agree (hstep ▸ hpacked) (hstep ▸ hextra) (hstep ▸ hlevelArgs)
                   (hstep ▸ hwideMasks) (hstep ▸ hnats) (hstep ▸ hstrs) (hstep ▸ hlevels)
-                  (hstep ▸ hdecls) (hstep ▸ hnm) (hstep ▸ hnameKeys) (hstep ▸ hclosures)
-                  (hstep ▸ hidentities) (hstep ▸ hnative))
+                  (hstep ▸ hdecls) (hstep ▸ hnm) (hstep ▸ hnameKeys) (hstep ▸ hnative))
                 fun a3 ha3 => ?_
               exact AgreePost.lift fun _ hv => by
                 rcases a3 with ⟨ra3, ea3⟩
@@ -1858,16 +1928,14 @@ private theorem decls.write_decl_agree {own : Option InputId}
                 | Err _ => exact AgreePost.lift fun _ hv => by cases Result.ok_injective hv; exact hstep
                 | Ok _ =>
                   refine AgreePost.bind
-                    (decls.write_names_agree (hstep ▸ hdecls) (hstep ▸ hnameKeys)
-                      (hstep ▸ hclosures) (hstep ▸ hidentities) (hstep ▸ hnative))
+                    (decls.write_names_agree (hstep ▸ hdecls) (hstep ▸ hnameKeys) (hstep ▸ hnative))
                     fun r3 hr3 => ?_
                   have hr3' : r3.2.2.input = encoder.input := hr3.trans hstep
                   cases r3.1 with
                   | Err _ => exact AgreePost.lift fun _ hv => by cases Result.ok_injective hv; exact hr3'
                   | Ok _ =>
                     refine AgreePost.bind
-                      (decls.write_names_agree (hr3' ▸ hdecls) (hr3' ▸ hnameKeys)
-                        (hr3' ▸ hclosures) (hr3' ▸ hidentities) (hr3' ▸ hnative))
+                      (decls.write_names_agree (hr3' ▸ hdecls) (hr3' ▸ hnameKeys) (hr3' ▸ hnative))
                       fun r4 hr4 => ?_
                     exact AgreePost.lift fun _ hv => by
                       rcases r4 with ⟨rr4, w4, e4⟩
@@ -1883,7 +1951,7 @@ private theorem decls.write_decl_agree {own : Option InputId}
             | Constructor _ _ _ _ =>
               refine AgreePost.bind (AgreePost.lift fun _ _ => trivial) fun _ _ => ?_
               refine AgreePost.bind
-                (Encoder.declaration_agree (hstep ▸ hdecls) (hstep ▸ hclosures) (hstep ▸ hidentities) (hstep ▸ hnative))
+                (Encoder.declaration_agree (hstep ▸ hdecls) (hstep ▸ hnative))
                 fun r2 hr2 => ?_
               exact AgreePost.lift fun _ hv => by
                 rcases r2 with ⟨rr2, er2⟩
@@ -1921,8 +1989,6 @@ theorem parse.artifact.decls.write_decl_src {own : Option InputId}
     (hnm : ∀ fm, encoder.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord encoder.input.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord encoder.input.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord encoder.input.views.identities)
     (hnative : ∀ fm, encoder.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -1932,7 +1998,7 @@ theorem parse.artifact.decls.write_decl_src {own : Option InputId}
   PrefixAgreement.source_eq
     (Twin.Body.Kernel.parse.artifact.decls.write_decl.recovers encoder writer decl)
     (decls.write_decl_agree hpacked hextra hlevelArgs hwideMasks hnats hstrs hlevels
-      hdecls hnm hnameKeys hclosures hidentities hnative).agree hrun hq
+      hdecls hnm hnameKeys hnative).agree hrun hq
 
 private theorem decls.write_block_loop_agree {own : Option InputId}
     {names : Slice U32} {inp : parse.Input} {encoder : parse.artifact.arena.Encoder}
@@ -1944,8 +2010,6 @@ private theorem decls.write_block_loop_agree {own : Option InputId}
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord inp.env.names.base)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord inp.env.name_keys.base)
-    (hcopyOf : ∀ fm, inp.views.copy_of.flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hEpacked : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.packed.base)
     (hEextra : FlatBaseOK ArrayU322.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.extra.base)
     (hElevelArgs : FlatBaseOK U32.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.level_args.base)
@@ -1958,8 +2022,6 @@ private theorem decls.write_block_loop_agree {own : Option InputId}
     (hEnm : ∀ fm, encoder.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hEnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord encoder.input.env.name_keys.base)
-    (hEclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord encoder.input.views.closures)
-    (hEidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord encoder.input.views.identities)
     (hEnative : ∀ fm, encoder.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     AgreePost own
@@ -1988,8 +2050,7 @@ private theorem decls.write_block_loop_agree {own : Option InputId}
     | Err _ => exact AgreePost.mlift fun _ hv => by cases Result.ok_injective hv; exact heqSt
     | Ok decl =>
       refine AgreePost.mbind
-        (AgreePost.membed (AgreePost.of_agree
-          (parse.views.Input.committed_display_name_encode_src.agreement (hstEq ▸ hcopyOf))))
+        (AgreePost.membed (AgreePost.of_agree committed_display_name_agree))
         fun disp _ => ?_
       refine AgreePost.mbind
         (AgreePost.membed (AgreePost.of_agree
@@ -2060,8 +2121,7 @@ private theorem decls.write_block_loop_agree {own : Option InputId}
                         (AgreePost.membed (decls.write_decl_agree
                           (ha6' ▸ hEpacked) (ha6' ▸ hEextra) (ha6' ▸ hElevelArgs) (ha6' ▸ hEwideMasks)
                           (ha6' ▸ hEnats) (ha6' ▸ hEstrs) (ha6' ▸ hElevels) (ha6' ▸ hEdecls)
-                          (ha6' ▸ hEnm) (ha6' ▸ hEnameKeys) (ha6' ▸ hEclosures)
-                          (ha6' ▸ hEidentities) (ha6' ▸ hEnative)))
+                          (ha6' ▸ hEnm) (ha6' ▸ hEnameKeys) (ha6' ▸ hEnative)))
                         fun a15 ha15 => ?_
                       exact AgreePost.mlift fun _ hv => by
                         rcases a15 with ⟨ra15, ea15, pa15⟩
@@ -2093,8 +2153,6 @@ theorem parse.artifact.decls.write_block_loop_src {own : Option InputId}
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord inp.env.names.base)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord inp.env.name_keys.base)
-    (hcopyOf : ∀ fm, inp.views.copy_of.flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hEpacked : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.packed.base)
     (hEextra : FlatBaseOK ArrayU322.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.extra.base)
     (hElevelArgs : FlatBaseOK U32.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.level_args.base)
@@ -2107,8 +2165,6 @@ theorem parse.artifact.decls.write_block_loop_src {own : Option InputId}
     (hEnm : ∀ fm, encoder.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hEnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord encoder.input.env.name_keys.base)
-    (hEclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord encoder.input.views.closures)
-    (hEidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord encoder.input.views.identities)
     (hEnative : ∀ fm, encoder.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -2121,9 +2177,9 @@ theorem parse.artifact.decls.write_block_loop_src {own : Option InputId}
   PrefixAgreement.source_eq
     (Twin.Body.Kernel.parse.artifact.decls.write_block_loop.recovers
       names inp encoder directory payload d group earlier i1 i2 i3)
-    (decls.write_block_loop_agree hdecls hnames hnameKeys hcopyOf
+    (decls.write_block_loop_agree hdecls hnames hnameKeys
       hEpacked hEextra hElevelArgs hEwideMasks hEnats hEstrs hElevels
-      hEdecls hEnm hEnameKeys hEclosures hEidentities hEnative).agree hrun hq
+      hEdecls hEnm hEnameKeys hEnative).agree hrun hq
 
 private theorem decls.write_block_agree {own : Option InputId}
     {inp : parse.Input} {names : Slice U32} {address : Array Std.U8 32#usize}
@@ -2132,8 +2188,6 @@ private theorem decls.write_block_agree {own : Option InputId}
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord inp.env.names.base)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord inp.env.name_keys.base)
-    (hcopyOf : ∀ fm, inp.views.copy_of.flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hEpacked : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.packed.base)
     (hEextra : FlatBaseOK ArrayU322.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.extra.base)
     (hElevelArgs : FlatBaseOK U32.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.level_args.base)
@@ -2146,8 +2200,6 @@ private theorem decls.write_block_agree {own : Option InputId}
     (hEnm : ∀ fm, encoder.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hEnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord encoder.input.env.name_keys.base)
-    (hEclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord encoder.input.views.closures)
-    (hEidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord encoder.input.views.identities)
     (hEnative : ∀ fm, encoder.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     AgreePost own
@@ -2173,9 +2225,9 @@ private theorem decls.write_block_agree {own : Option InputId}
       refine AgreePost.bind (AgreePost.lift fun _ _ => trivial) fun _ _ => ?_
       refine AgreePost.bind (AgreePost.lift fun _ _ => trivial) fun _ _ => ?_
       refine AgreePost.bind
-        (decls.write_block_loop_agree hdecls hnames hnameKeys hcopyOf
+        (decls.write_block_loop_agree hdecls hnames hnameKeys
           hEpacked hEextra hElevelArgs hEwideMasks hEnats hEstrs hElevels
-          hEdecls hEnm hEnameKeys hEclosures hEidentities hEnative)
+          hEdecls hEnm hEnameKeys hEnative)
         fun res hres => ?_
       exact AgreePost.lift fun _ hv => by
         cases res <;> (cases Result.ok_injective hv; exact hres)
@@ -2192,8 +2244,6 @@ theorem parse.artifact.decls.write_block_src {own : Option InputId}
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord inp.env.names.base)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord inp.env.name_keys.base)
-    (hcopyOf : ∀ fm, inp.views.copy_of.flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hEpacked : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.packed.base)
     (hEextra : FlatBaseOK ArrayU322.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.extra.base)
     (hElevelArgs : FlatBaseOK U32.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.level_args.base)
@@ -2206,8 +2256,6 @@ theorem parse.artifact.decls.write_block_src {own : Option InputId}
     (hEnm : ∀ fm, encoder.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hEnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord encoder.input.env.name_keys.base)
-    (hEclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord encoder.input.views.closures)
-    (hEidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord encoder.input.views.identities)
     (hEnative : ∀ fm, encoder.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -2216,9 +2264,9 @@ theorem parse.artifact.decls.write_block_src {own : Option InputId}
     parse.artifact.decls.write_block inp names address encoder directory payload = ok res :=
   PrefixAgreement.source_eq
     (Twin.Body.Kernel.parse.artifact.decls.write_block.recovers inp names address encoder directory payload)
-    (decls.write_block_agree hdecls hnames hnameKeys hcopyOf
+    (decls.write_block_agree hdecls hnames hnameKeys
       hEpacked hEextra hElevelArgs hEwideMasks hEnats hEstrs hElevels
-      hEdecls hEnm hEnameKeys hEclosures hEidentities hEnative).agree hrun hq
+      hEdecls hEnm hEnameKeys hEnative).agree hrun hq
 
 private theorem block_address_loop0_loop0_agree {own : Option InputId}
     {block : Slice U32} {inp : parse.Input} {i : U32} {a : Array Std.U8 32#usize}
@@ -2228,8 +2276,6 @@ private theorem block_address_loop0_loop0_agree {own : Option InputId}
     (hdecls : ∀ fm, inp.env.decls.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord inp.env.names.base)
-    (hcopyOf : ∀ fm, inp.views.copy_of.flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hEpacked : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.packed.base)
     (hEextra : FlatBaseOK ArrayU322.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.extra.base)
     (hElevelArgs : FlatBaseOK U32.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.level_args.base)
@@ -2242,8 +2288,6 @@ private theorem block_address_loop0_loop0_agree {own : Option InputId}
     (hEnm : ∀ fm, encoder.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hEnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord encoder.input.env.name_keys.base)
-    (hEclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord encoder.input.views.closures)
-    (hEidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord encoder.input.views.identities)
     (hEnative : ∀ fm, encoder.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     PureReplyAgreement own
@@ -2258,8 +2302,7 @@ private theorem block_address_loop0_loop0_agree {own : Option InputId}
   refine AgreePost.mdite (fun _ => ?_) (fun _ => AgreePost.mlift fun _ _ => trivial)
   refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun nm _ => ?_
   refine AgreePost.mbind
-    (AgreePost.membed (AgreePost.of_agree
-      (parse.views.Input.committed_display_name_encode_src.agreement (hstEq ▸ hcopyOf))))
+    (AgreePost.membed (AgreePost.of_agree committed_display_name_agree))
     fun disp _ => ?_
   refine AgreePost.mbind (AgreePost.membed (Encoder.name_agree (heqSt ▸ hEnameKeys))) fun a2 ha2 => ?_
   have ha2' : a2.2.input = encoder.input := ha2.trans heqSt
@@ -2285,8 +2328,7 @@ private theorem block_address_loop0_loop0_agree {own : Option InputId}
             (AgreePost.membed (decls.write_decl_agree
               (ha2' ▸ hEpacked) (ha2' ▸ hEextra) (ha2' ▸ hElevelArgs) (ha2' ▸ hEwideMasks)
               (ha2' ▸ hEnats) (ha2' ▸ hEstrs) (ha2' ▸ hElevels) (ha2' ▸ hEdecls)
-              (ha2' ▸ hEnm) (ha2' ▸ hEnameKeys) (ha2' ▸ hEclosures)
-              (ha2' ▸ hEidentities) (ha2' ▸ hEnative)))
+              (ha2' ▸ hEnm) (ha2' ▸ hEnameKeys) (ha2' ▸ hEnative)))
             fun a5 ha5 => ?_
           exact AgreePost.mlift fun _ hv => by
             rcases a5 with ⟨ra5, ea5, da5⟩
@@ -2313,8 +2355,6 @@ theorem parse.artifact.block_address_loop0_loop0.i3642003788_src {own : Option I
     (hdecls : ∀ fm, inp.env.decls.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord inp.env.names.base)
-    (hcopyOf : ∀ fm, inp.views.copy_of.flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hEpacked : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.packed.base)
     (hEextra : FlatBaseOK ArrayU322.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.extra.base)
     (hElevelArgs : FlatBaseOK U32.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.level_args.base)
@@ -2327,8 +2367,6 @@ theorem parse.artifact.block_address_loop0_loop0.i3642003788_src {own : Option I
     (hEnm : ∀ fm, encoder.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hEnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord encoder.input.env.name_keys.base)
-    (hEclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord encoder.input.views.closures)
-    (hEidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord encoder.input.views.identities)
     (hEnative : ∀ fm, encoder.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -2341,9 +2379,9 @@ theorem parse.artifact.block_address_loop0_loop0.i3642003788_src {own : Option I
   PrefixAgreement.source_eq
     (Twin.Body.Kernel.parse.artifact.block_address_loop0_loop0.i3642003788.LeapRefinement.Host.Twin.Bodies.L046_0.recovers
       block inp i a hasher row encoder declarations i1)
-    (block_address_loop0_loop0_agree hdecls hnames hcopyOf
+    (block_address_loop0_loop0_agree hdecls hnames
       hEpacked hEextra hElevelArgs hEwideMasks hEnats hEstrs hElevels
-      hEdecls hEnm hEnameKeys hEclosures hEidentities hEnative) hrun hq
+      hEdecls hEnm hEnameKeys hEnative) hrun hq
 
 private theorem block_address_loop0_agree {own : Option InputId}
     {block : Slice U32}
@@ -2364,12 +2402,8 @@ private theorem block_address_loop0_agree {own : Option InputId}
     (hnm : ∀ fm, inp.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord inp.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord inp.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord inp.views.identities)
     (hnative : ∀ fm, inp.views.native_indices.flat = some fm →
-      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (hcopyOf : ∀ fm, inp.views.copy_of.flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     PureReplyAgreement own
       ((Twin.Body.Kernel.parse.artifact.block_address_loop0.i4131862669.LeapRefinement.Host.Twin.Bodies.L046_0
           block known inp i a hasher members row).eval
@@ -2404,12 +2438,11 @@ private theorem block_address_loop0_agree {own : Option InputId}
     | Ok _ =>
       refine PrefixAgreement.mbind
         (PrefixAgreement.membed (block_address_loop0_loop0_agree
-          (hst ▸ hdecls) (hst ▸ hnames) (hst ▸ hcopyOf)
+          (hst ▸ hdecls) (hst ▸ hnames)
           (hEncInput ▸ hpacked) (hEncInput ▸ hextra) (hEncInput ▸ hlevelArgs)
           (hEncInput ▸ hwideMasks) (hEncInput ▸ hnats) (hEncInput ▸ hstrs)
           (hEncInput ▸ hlevels) (hEncInput ▸ hdecls) (hEncInput ▸ hnm)
-          (hEncInput ▸ hnameKeys) (hEncInput ▸ hclosures)
-          (hEncInput ▸ hidentities) (hEncInput ▸ hnative)))
+          (hEncInput ▸ hnameKeys) (hEncInput ▸ hnative)))
         fun _ _ _ _ _ => PrefixAgreement.mlift
 
 /-- A returning legal-reply Twin run of `block_address_loop0` agrees with the source loop under the
@@ -2434,12 +2467,8 @@ theorem parse.artifact.block_address_loop0.i4131862669_src {own : Option InputId
     (hnm : ∀ fm, inp.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord inp.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord inp.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord inp.views.identities)
     (hnative : ∀ fm, inp.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (hcopyOf : ∀ fm, inp.views.copy_of.flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (hrun : (Twin.Body.Kernel.parse.artifact.block_address_loop0.i4131862669.LeapRefinement.Host.Twin.Bodies.L046_0
         block known inp i a hasher members row).eval
@@ -2451,7 +2480,7 @@ theorem parse.artifact.block_address_loop0.i4131862669_src {own : Option InputId
     (Twin.Body.Kernel.parse.artifact.block_address_loop0.i4131862669.LeapRefinement.Host.Twin.Bodies.L046_0.recovers
       block known inp i a hasher members row)
     (block_address_loop0_agree hpacked hextra hlevelArgs hwideMasks hnats hstrs hlevels
-      hdecls hnames hnm hnameKeys hclosures hidentities hnative hcopyOf) hrun hq
+      hdecls hnames hnm hnameKeys hnative) hrun hq
 
 private theorem block_address_agree {own : Option InputId}
     {inp : parse.Input} {module : parse.artifact.Module} {block : Slice U32}
@@ -2470,12 +2499,8 @@ private theorem block_address_agree {own : Option InputId}
     (hnm : ∀ fm, inp.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord inp.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord inp.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord inp.views.identities)
     (hnative : ∀ fm, inp.views.native_indices.flat = some fm →
-      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (hcopyOf : ∀ fm, inp.views.copy_of.flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     PureReplyAgreement own
       ((Twin.Body.Kernel.parse.artifact.block_address.i3308205512.LeapRefinement.Host.Twin.Bodies.L046_0
           inp module block known hasher).eval
@@ -2484,7 +2509,7 @@ private theorem block_address_agree {own : Option InputId}
   rw [Twin.Body.Kernel.parse.artifact.block_address.i3308205512.LeapRefinement.Host.Twin.Bodies.L046_0.eq_body]
   exact PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ =>
     block_address_loop0_agree hpacked hextra hlevelArgs hwideMasks hnats hstrs hlevels
-      hdecls hnames hnm hnameKeys hclosures hidentities hnative hcopyOf
+      hdecls hnames hnm hnameKeys hnative
 
 /-- A returning legal-reply Twin run of `block_address` agrees with the source address computation
 under the backing invariants read by artifact block addressing. -/
@@ -2506,12 +2531,8 @@ theorem parse.artifact.block_address.i3308205512_src {own : Option InputId}
     (hnm : ∀ fm, inp.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord inp.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord inp.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord inp.views.identities)
     (hnative : ∀ fm, inp.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (hcopyOf : ∀ fm, inp.views.copy_of.flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (hrun : (Twin.Body.Kernel.parse.artifact.block_address.i3308205512.LeapRefinement.Host.Twin.Bodies.L046_0
         inp module block known hasher).eval
@@ -2523,7 +2544,7 @@ theorem parse.artifact.block_address.i3308205512_src {own : Option InputId}
     (Twin.Body.Kernel.parse.artifact.block_address.i3308205512.LeapRefinement.Host.Twin.Bodies.L046_0.recovers
       inp module block known hasher)
     (block_address_agree hpacked hextra hlevelArgs hwideMasks hnats hstrs hlevels
-      hdecls hnames hnm hnameKeys hclosures hidentities hnative hcopyOf) hrun hq
+      hdecls hnames hnm hnameKeys hnative) hrun hq
 
 private theorem encode_loop0_loop0_agree {own : Option InputId}
     {module : parse.artifact.Module} {blocks : Slice (alloc.vec.Vec U32)} {inp : parse.Input}
@@ -2546,12 +2567,8 @@ private theorem encode_loop0_loop0_agree {own : Option InputId}
     (hnm : ∀ fm, inp.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord inp.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord inp.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord inp.views.identities)
     (hnative : ∀ fm, inp.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (hcopyOf : ∀ fm, inp.views.copy_of.flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hEpacked : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.packed.base)
     (hEextra : FlatBaseOK ArrayU322.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.extra.base)
     (hElevelArgs : FlatBaseOK U32.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.level_args.base)
@@ -2564,8 +2581,6 @@ private theorem encode_loop0_loop0_agree {own : Option InputId}
     (hEnm : ∀ fm, encoder.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hEnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord encoder.input.env.name_keys.base)
-    (hEclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord encoder.input.views.closures)
-    (hEidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord encoder.input.views.identities)
     (hEnative : ∀ fm, encoder.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     PureReplyAgreement own
@@ -2583,8 +2598,7 @@ private theorem encode_loop0_loop0_agree {own : Option InputId}
     (AgreePost.membed (AgreePost.of_agree (block_address_agree
       (hstEq ▸ hpacked) (hstEq ▸ hextra) (hstEq ▸ hlevelArgs) (hstEq ▸ hwideMasks)
       (hstEq ▸ hnats) (hstEq ▸ hstrs) (hstEq ▸ hlevels) (hstEq ▸ hdecls)
-      (hstEq ▸ hnames) (hstEq ▸ hnm) (hstEq ▸ hnameKeys) (hstEq ▸ hclosures)
-      (hstEq ▸ hidentities) (hstEq ▸ hnative) (hstEq ▸ hcopyOf))))
+      (hstEq ▸ hnames) (hstEq ▸ hnm) (hstEq ▸ hnameKeys) (hstEq ▸ hnative))))
     fun raddr _ => ?_
   refine AgreePost.mbind (P := fun s =>
     match s with
@@ -2595,11 +2609,10 @@ private theorem encode_loop0_loop0_agree {own : Option InputId}
     | Ok addr =>
       refine AgreePost.mbind
         (AgreePost.membed (decls.write_block_agree
-          (hstEq ▸ hdecls) (hstEq ▸ hnames) (hstEq ▸ hnameKeys) (hstEq ▸ hcopyOf)
+          (hstEq ▸ hdecls) (hstEq ▸ hnames) (hstEq ▸ hnameKeys)
           (heqSt ▸ hEpacked) (heqSt ▸ hEextra) (heqSt ▸ hElevelArgs) (heqSt ▸ hEwideMasks)
           (heqSt ▸ hEnats) (heqSt ▸ hEstrs) (heqSt ▸ hElevels) (heqSt ▸ hEdecls)
-          (heqSt ▸ hEnm) (heqSt ▸ hEnameKeys) (heqSt ▸ hEclosures)
-          (heqSt ▸ hEidentities) (heqSt ▸ hEnative)))
+          (heqSt ▸ hEnm) (heqSt ▸ hEnameKeys) (heqSt ▸ hEnative)))
         fun a3 ha3 => ?_
       exact AgreePost.mlift fun _ hv => by
         rcases a3 with ⟨ra3, ea3, da3, pa3⟩
@@ -2644,12 +2657,8 @@ theorem parse.artifact.encode_loop0_loop0.i2869485258_src {own : Option InputId}
     (hnm : ∀ fm, inp.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord inp.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord inp.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord inp.views.identities)
     (hnative : ∀ fm, inp.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (hcopyOf : ∀ fm, inp.views.copy_of.flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hEpacked : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.packed.base)
     (hEextra : FlatBaseOK ArrayU322.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.extra.base)
     (hElevelArgs : FlatBaseOK U32.Insts.Leap_kernelStoragePageRecord encoder.input.t.scope.level_args.base)
@@ -2662,8 +2671,6 @@ theorem parse.artifact.encode_loop0_loop0.i2869485258_src {own : Option InputId}
     (hEnm : ∀ fm, encoder.input.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hEnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord encoder.input.env.name_keys.base)
-    (hEclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord encoder.input.views.closures)
-    (hEidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord encoder.input.views.identities)
     (hEnative : ∀ fm, encoder.input.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -2677,9 +2684,9 @@ theorem parse.artifact.encode_loop0_loop0.i2869485258_src {own : Option InputId}
     (Twin.Body.Kernel.parse.artifact.encode_loop0_loop0.i2869485258.LeapRefinement.Host.Twin.Bodies.L046_0.recovers
       module blocks inp i a provenance imports hasher known_addresses names i1 encoder directory payload addresses i2)
     (encode_loop0_loop0_agree hpacked hextra hlevelArgs hwideMasks hnats hstrs hlevels
-      hdecls hnames hnm hnameKeys hclosures hidentities hnative hcopyOf
+      hdecls hnames hnm hnameKeys hnative
       hEpacked hEextra hElevelArgs hEwideMasks hEnats hEstrs hElevels
-      hEdecls hEnm hEnameKeys hEclosures hEidentities hEnative) hrun hq
+      hEdecls hEnm hEnameKeys hEnative) hrun hq
 
 private theorem encode_loop0_agree {own : Option InputId}
     {module : parse.artifact.Module} {blocks : Slice (alloc.vec.Vec U32)} {inp : parse.Input}
@@ -2701,12 +2708,8 @@ private theorem encode_loop0_agree {own : Option InputId}
     (hnm : ∀ fm, inp.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord inp.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord inp.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord inp.views.identities)
     (hnative : ∀ fm, inp.views.native_indices.flat = some fm →
-      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (hcopyOf : ∀ fm, inp.views.copy_of.flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     PureReplyAgreement own
       ((Twin.Body.Kernel.parse.artifact.encode_loop0.i2540487936.LeapRefinement.Host.Twin.Bodies.L046_0
           module blocks inp i a provenance imports hasher references known_addresses names i1).eval
@@ -2740,13 +2743,11 @@ private theorem encode_loop0_agree {own : Option InputId}
         (PrefixAgreement.membed (encode_loop0_loop0_agree
           (hst ▸ hpacked) (hst ▸ hextra) (hst ▸ hlevelArgs) (hst ▸ hwideMasks)
           (hst ▸ hnats) (hst ▸ hstrs) (hst ▸ hlevels) (hst ▸ hdecls)
-          (hst ▸ hnames) (hst ▸ hnm) (hst ▸ hnameKeys) (hst ▸ hclosures)
-          (hst ▸ hidentities) (hst ▸ hnative) (hst ▸ hcopyOf)
+          (hst ▸ hnames) (hst ▸ hnm) (hst ▸ hnameKeys) (hst ▸ hnative)
           (hEncInput ▸ hpacked) (hEncInput ▸ hextra) (hEncInput ▸ hlevelArgs)
           (hEncInput ▸ hwideMasks) (hEncInput ▸ hnats) (hEncInput ▸ hstrs)
           (hEncInput ▸ hlevels) (hEncInput ▸ hdecls) (hEncInput ▸ hnm)
-          (hEncInput ▸ hnameKeys) (hEncInput ▸ hclosures)
-          (hEncInput ▸ hidentities) (hEncInput ▸ hnative)))
+          (hEncInput ▸ hnameKeys) (hEncInput ▸ hnative)))
         fun _ _ _ _ _ => PrefixAgreement.mlift
 
 /-- A returning legal-reply Twin run of `encode_loop0` agrees with the source loop under the
@@ -2775,12 +2776,8 @@ theorem parse.artifact.encode_loop0.i2540487936_src {own : Option InputId}
     (hnm : ∀ fm, inp.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord inp.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord inp.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord inp.views.identities)
     (hnative : ∀ fm, inp.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (hcopyOf : ∀ fm, inp.views.copy_of.flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (hrun : (Twin.Body.Kernel.parse.artifact.encode_loop0.i2540487936.LeapRefinement.Host.Twin.Bodies.L046_0
         module blocks inp i a provenance imports hasher references known_addresses names i1).eval
@@ -2792,7 +2789,7 @@ theorem parse.artifact.encode_loop0.i2540487936_src {own : Option InputId}
     (Twin.Body.Kernel.parse.artifact.encode_loop0.i2540487936.LeapRefinement.Host.Twin.Bodies.L046_0.recovers
       module blocks inp i a provenance imports hasher references known_addresses names i1)
     (encode_loop0_agree hpacked hextra hlevelArgs hwideMasks hnats hstrs hlevels
-      hdecls hnames hnm hnameKeys hclosures hidentities hnative hcopyOf) hrun hq
+      hdecls hnames hnm hnameKeys hnative) hrun hq
 
 /-- A returning legal-reply Twin run of `parse.artifact.encode` on a pre-publish input state
 agrees with the source `parse.artifact.encode` under its direct backing invariants. -/
@@ -2819,12 +2816,8 @@ theorem parse.artifact.encode_src
     (hnm : ∀ fm, inp.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hnameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord inp.env.name_keys.base)
-    (hclosures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord inp.views.closures)
-    (hidentities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord inp.views.identities)
     (hnative : ∀ fm, inp.views.native_indices.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (hcopyOf : ∀ fm, inp.views.copy_of.flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (hrun :
       (Twin.Body.Kernel.parse.artifact.encode.i3339980759.LeapRefinement.Host.Twin.Bodies.L046_0
@@ -2842,20 +2835,17 @@ theorem parse.artifact.encode_src
     refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
     refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
     exact encode_loop0_agree hpacked hextra hlevelArgs hwideMasks hnats hstrs hlevels
-      hdecls hnames hnm hnameKeys hclosures hidentities hnative hcopyOf
+      hdecls hnames hnm hnameKeys hnative
   exact PrefixAgreement.source_eq
     (Twin.Body.Kernel.parse.artifact.encode.i3339980759.LeapRefinement.Host.Twin.Bodies.L046_0.recovers
       inp module provenance imports blocks hasher)
     hAgree hrun hq
 
 /-- A returning pure run of `InstalledRows::from_owned_loop` on a cursor of legal replies gives the source
-equation. The loop appends the committed display name of each declaration; `input` and `r` are unchanged
-across recursive calls. -/
+equation without a flat-base premise (`PairU32U32.decode` panics on `pagesGet`). -/
 theorem parse.artifact.InstalledRows.from_owned_loop_src {input : parse.Input}
     {r : parse.artifact.arena.Rows} {display_names : alloc.vec.Vec U32} {i : Usize}
     {own : Option InputId} {q rest : Cursor pureSignature} {out : alloc.vec.Vec U32}
-    (hcopy : ∀ fm, input.views.copy_of.flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned_loop input r display_names i).eval
       (Leap.Host.Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned_loop input r display_names i).entry q = ok (out, rest)) :
@@ -2864,13 +2854,11 @@ theorem parse.artifact.InstalledRows.from_owned_loop_src {input : parse.Input}
   refine Body.mutual_spec
     (spec := fun (_ : Unit) (p : parse.Input × parse.artifact.arena.Rows × alloc.vec.Vec U32 × Usize)
       (q' : Cursor pureSignature) (w : alloc.vec.Vec U32) (_ : Cursor pureSignature) =>
-      (∀ fm, p.1.views.copy_of.flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
       AllReplies (LegalReply pureClosures own) q' →
       parse.artifact.InstalledRows.from_owned_loop p.1 p.2.1 p.2.2.1 p.2.2.2 = ok w)
-    _ ?_ () (input, r, display_names, i) q out rest h hcopy hq
-  intro _ ⟨inp, rows, names, idx⟩ _ ih q' w' mid' hrun hcopy' hq'
-  dsimp only at hrun hcopy' ⊢
+    _ ?_ () (input, r, display_names, i) q out rest h hq
+  intro _ ⟨inp, rows, names, idx⟩ _ ih q' w' mid' hrun hq'
+  dsimp only at hrun ⊢
   by_cases hlt : idx < rows.declarations.len
   · replace hrun := (evalWith_dite_pos hlt).symm.trans hrun
     obtain ⟨i2, h1, hrun⟩ := bind_lift_ok hrun
@@ -2878,23 +2866,21 @@ theorem parse.artifact.InstalledRows.from_owned_loop_src {input : parse.Input}
     obtain ⟨u1, hu1⟩ := body_prefix _ _ hcd
     have hq1 := allReplies_suffix (hu1 ▸ hq')
     have hcd' : parse.views.Input.committed_display_name inp i2 = ok i3 :=
-      parse.views.Input.committed_display_name_encode_src hcopy' hq' hcd
+      parse.views.Input.committed_display_name_encode_src hq' hcd
     obtain ⟨names1, hpush, hrun⟩ := bind_lift_ok hrun
     obtain ⟨i4, hinc, hrun⟩ := bind_lift_ok hrun
     rw [parse.artifact.InstalledRows.from_owned_loop.eq_def, ite_eq_left hlt, h1, bind_ok, hcd', bind_ok,
       hpush, bind_ok, hinc, bind_ok]
-    exact ih () (inp, rows, names1, i4) mid1 w' mid' (MBody.evalWith_call_ok hrun) hcopy' hq1
+    exact ih () (inp, rows, names1, i4) mid1 w' mid' (MBody.evalWith_call_ok hrun) hq1
   · replace hrun := (evalWith_dite_neg hlt).symm.trans hrun
     rw [parse.artifact.InstalledRows.from_owned_loop.eq_def, ite_eq_right hlt]
     exact (MBody.evalWith_lift_ok hrun).1
 
-/-- A returning pure run of `InstalledRows::from_owned` on a cursor of legal replies gives the source equation.
-It only calls the display-name loop and then builds the artifact rows. -/
+/-- A returning pure run of `InstalledRows::from_owned` on a cursor of legal replies gives the source
+equation without a flat-base premise (`PairU32U32.decode` panics on `pagesGet`). -/
 theorem parse.artifact.InstalledRows.from_owned_src {input : parse.Input}
     {rows : parse.artifact.arena.Rows} {addresses : Slice (Array U8 32#usize × U32)}
     {own : Option InputId} {q rest : Cursor pureSignature} {out : parse.artifact.InstalledRows}
-    (hcopy : ∀ fm, input.views.copy_of.flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned input rows addresses).eval
       (Leap.Host.Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned input rows addresses).entry q = ok (out, rest)) :
@@ -2903,7 +2889,7 @@ theorem parse.artifact.InstalledRows.from_owned_src {input : parse.Input}
   unfold parse.artifact.InstalledRows.from_owned
   obtain ⟨display_names1, mid, hloop, h⟩ := body_bind_ok h
   dsimp only
-  rw [parse.artifact.InstalledRows.from_owned_loop_src hcopy hq hloop, bind_ok]
+  rw [parse.artifact.InstalledRows.from_owned_loop_src hq hloop, bind_ok]
   exact (body_lift_ok h).1
 
 end Leap.Host.Transfer

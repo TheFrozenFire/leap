@@ -144,6 +144,52 @@ theorem checker_with_safety_sim {own : Option InputId} {used : Cursor pureSignat
   cases Result.ok_injective (body_lift_ok run).1
   exact ⟨{ en := { en with budget := sourceBudget }, gadgets := none }, rfl, ⟨heq, rfl⟩, hrec, ht, henv⟩
 
+/-- Keeping the verdicts of a context leaves a store's universes. -/
+theorem store_keep_verdicts_universes {s s' : nbe.Store} {known : nbe.Known}
+    (call : nbe.Store.keep_verdicts_for s known = .ok s') : s'.u = s.u := by
+  unfold nbe.Store.keep_verdicts_for at call
+  obtain ⟨value, step, call⟩ := bind_eq_ok call
+  split at call
+  · obtain ⟨value, step, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    rfl
+  · cases Result.ok_injective call
+    rfl
+
+/-- A default store's universes are the default universes. -/
+theorem store_default_universes {s : nbe.Store}
+    (call : nbe.Store.Insts.CoreDefaultDefault.default = .ok s) :
+    term.Universes.Insts.CoreDefaultDefault.default = .ok s.u := by
+  unfold nbe.Store.Insts.CoreDefaultDefault.default at call
+  obtain ⟨u, defaulted, call⟩ := bind_eq_ok call
+  iterate 51 obtain ⟨value, step, call⟩ := bind_eq_ok call
+  unfold nbe.Store.init at call
+  simp only [nbe.Slot.new, lift, bind_ok] at call
+  iterate 4 obtain ⟨value, step, call⟩ := bind_eq_ok call
+  obtain ⟨⟨verdicts, store⟩, step, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  exact defaulted
+
+/-- A checker keeps the universes of the store it starts from. -/
+theorem checker_with_safety_universes {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {st : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
+    (call : check.Checker.with_safety t ev ctx st params unsafe_ = .ok ck) :
+    ck.en.s.u = st.u := by
+  unfold check.Checker.with_safety at call
+  obtain ⟨s₁, localAt, call⟩ := bind_eq_ok call
+  obtain ⟨en, engine, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  have kept : s₁.u = st.u := by
+    unfold nbe.Store.new_local_context at localAt
+    iterate 3 obtain ⟨value, step, localAt⟩ := bind_eq_ok localAt
+    cases Result.ok_injective localAt
+    rfl
+  unfold nbe.Engine.new at engine
+  unwind engine using [store_keep_verdicts_universes]
+  all_goals
+    cases Result.ok_injective engine
+    exact Eq.trans ‹_ = s₁.u› kept
+
 theorem checkerWithSafetySimSpec_proved : CheckerWithSafetySimSpec :=
   fun hflat legal run => checker_with_safety_sim hflat legal run
 
