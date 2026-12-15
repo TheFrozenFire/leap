@@ -2964,6 +2964,175 @@ dashd_rc=$?
 row lean-dash-d $(( dashd_rc == 0 )) "$dashd_detail"
 rm -rf "$dashd_dir" "$dashd_home"
 
+# lake-config-coexistence: stock Lake and Leap must keep disjoint config caches (`.lake/config` vs `.lake/leap/config`)
+# across cold/warm `stock -> leap lean/build/test/lake-options -> stock`, root `lakefile.toml` + dep `lakefile.lean`
+# (`.lake/config/1/lakefile.olean`), native C `moreLinkObjs` + `lakefile.lean`, reverse `cold leap -> stock -> warm leap`,
+# and concurrent stock + Leap / Leap + Leap invocations.
+lcfg_dir="$w/lake-config-coexistence"
+lcfg_home="$w/home-lake-config-coexistence"
+mkdir -p "$lcfg_dir/bin" "$lcfg_home/.cache/leap/toolchains"
+ln -sfn "$set" "$lcfg_home/.cache/leap/toolchains/$LEAN_ELAN"
+for shared_cache in native prepared image-hashes; do
+  [ -e "$HOME/.cache/leap/$shared_cache" ] && ln -sfn "$HOME/.cache/leap/$shared_cache" "$lcfg_home/.cache/leap/$shared_cache"
+done
+ln -sfn "$BIN" "$lcfg_dir/bin/leap"
+ln -sfn "$BIN" "$lcfg_dir/bin/lean"
+ln -sfn "$BIN" "$lcfg_dir/bin/leap-elab"
+lcfg_detail=$(
+  set -euo pipefail
+  LEAP="$lcfg_dir/bin/leap"
+  LEAN="$lcfg_dir/bin/lean"
+  LEAP_ELAB="$lcfg_dir/bin/leap-elab"
+  snap_dir() {
+    local d=$1
+    if [ ! -d "$d" ]; then echo "ABSENT"; return; fi
+    (cd "$d" && find . -type f | LC_ALL=C sort | xargs -r sha256sum)
+  }
+  check_leap_traces() {
+    local d=$1 count=0
+    for t in "$d"/*/lakefile.olean.trace; do
+      [ -f "$t" ] || continue
+      count=$((count + 1))
+      grep -q '"leanHash": "leap-' "$t" || { echo "non-leap leanHash in $t"; exit 1; }
+    done
+    [ "$count" -gt 0 ] || { echo "no leap config traces under $d"; exit 1; }
+  }
+  run_lcfg() {
+    local dir=$1; shift
+    (cd "$dir" && HOME="$lcfg_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" "$@")
+  }
+
+  # 1. Root lakefile.toml + dep lakefile.lean (`.lake/config/1/lakefile.olean`): stock -> leap lean (cold & warm) -> stock
+  mkdir -p "$lcfg_dir/ws-dep/dep"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$lcfg_dir/ws-dep/dep/lean-toolchain"
+  cat > "$lcfg_dir/ws-dep/dep/lakefile.lean" <<'LEAN'
+import Lake
+open Lake DSL
+package depcfg
+@[default_target]
+lean_lib DepCfg
+LEAN
+  printf 'def depCfgVal : Nat := 7\n' > "$lcfg_dir/ws-dep/dep/DepCfg.lean"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$lcfg_dir/ws-dep/lean-toolchain"
+  cat > "$lcfg_dir/ws-dep/lakefile.toml" <<'TOML'
+name = "rootcfg"
+defaultTargets = ["RootCfg"]
+[[require]]
+name = "depcfg"
+path = "dep"
+[[lean_lib]]
+name = "RootCfg"
+TOML
+  printf 'import DepCfg\ndef rootCfgVal : Nat := depCfgVal + 1\n' > "$lcfg_dir/ws-dep/RootCfg.lean"
+
+  (cd "$lcfg_dir/ws-dep" && "$TC/lake" build) >/dev/null 2>&1
+  snap1=$(snap_dir "$lcfg_dir/ws-dep/.lake/config")
+  printf '%s\n' "$snap1" | grep -q "1/lakefile.olean"
+  run_lcfg "$lcfg_dir/ws-dep" "$LEAP" lean RootCfg.lean >/dev/null
+  [ "$(snap_dir "$lcfg_dir/ws-dep/.lake/config")" = "$snap1" ] || { echo "cold leap lean clobbered .lake/config/1"; exit 1; }
+  check_leap_traces "$lcfg_dir/ws-dep/.lake/leap/config"
+  warm1=$(run_lcfg "$lcfg_dir/ws-dep" "$LEAP" lean RootCfg.lean 2>&1)
+  printf '%s\n' "$warm1" | grep -q "Using cached workspace plan"
+  [ "$(snap_dir "$lcfg_dir/ws-dep/.lake/config")" = "$snap1" ] || { echo "warm leap lean clobbered .lake/config/1"; exit 1; }
+  run_lcfg "$lcfg_dir/ws-dep" "$LEAP" build >/dev/null
+  run_lcfg "$lcfg_dir/ws-dep" "$LEAP_ELAB" lake-options "$lcfg_dir/ws-dep" RootCfg >/dev/null
+  [ "$(snap_dir "$lcfg_dir/ws-dep/.lake/config")" = "$snap1" ] || { echo "leap build/lake-options clobbered .lake/config/1"; exit 1; }
+  (cd "$lcfg_dir/ws-dep" && "$TC/lake" build) >/dev/null 2>&1
+  [ "$(snap_dir "$lcfg_dir/ws-dep/.lake/config")" = "$snap1" ] || { echo "stock after leap had to rewrite .lake/config/1"; exit 1; }
+
+  # 2. Native preparation + lakefile.lean (root + script test driver)
+  mkdir -p "$lcfg_dir/ws-nat/c" "$lcfg_dir/ws-nat/NatCfg"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$lcfg_dir/ws-nat/lean-toolchain"
+  printf '#include <stdint.h>\nuint32_t lcfg_add(uint32_t a, uint32_t b) { return a + b; }\n' > "$lcfg_dir/ws-nat/c/add.c"
+  cat > "$lcfg_dir/ws-nat/lakefile.lean" <<'LEAN'
+import Lake
+open Lake DSL
+package natcfg
+target add.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "add.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "add.c"
+  buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"
+@[test_driver]
+script oktest do return 0
+lean_lib NatCfg where
+  precompileModules := true
+  moreLinkObjs := #[add.o]
+@[default_target]
+lean_lib NatUse where
+  roots := #[`NatUse]
+LEAN
+  cat > "$lcfg_dir/ws-nat/NatCfg/Basic.lean" <<'LEAN'
+namespace NatCfg
+@[extern "lcfg_add"]
+opaque add (a b : UInt32) : UInt32
+end NatCfg
+LEAN
+  printf 'import NatCfg.Basic\n' > "$lcfg_dir/ws-nat/NatCfg.lean"
+  printf 'import NatCfg\n#eval NatCfg.add 20 22\n' > "$lcfg_dir/ws-nat/NatUse.lean"
+
+  (cd "$lcfg_dir/ws-nat" && "$TC/lake" build) >/dev/null 2>&1
+  snap2=$(snap_dir "$lcfg_dir/ws-nat/.lake/config")
+  printf '%s\n' "$snap2" | grep -q "0/lakefile.olean"
+  run_lcfg "$lcfg_dir/ws-nat" "$LEAP" build >/dev/null
+  run_lcfg "$lcfg_dir/ws-nat" "$LEAP" build --reconfigure >/dev/null
+  run_lcfg "$lcfg_dir/ws-nat" "$LEAP" test >/dev/null
+  [ "$(snap_dir "$lcfg_dir/ws-nat/.lake/config")" = "$snap2" ] || { echo "native/test leap run clobbered .lake/config/0"; exit 1; }
+  check_leap_traces "$lcfg_dir/ws-nat/.lake/leap/config"
+  (cd "$lcfg_dir/ws-nat" && "$TC/lake" build) >/dev/null 2>&1
+  [ "$(snap_dir "$lcfg_dir/ws-nat/.lake/config")" = "$snap2" ] || { echo "stock after native leap rewrote .lake/config/0"; exit 1; }
+
+  # 3. Reverse order (cold Leap -> stock -> warm Leap) + concurrent stock & Leap
+  mkdir -p "$lcfg_dir/ws-rev/dep"
+  cp -a "$lcfg_dir/ws-dep/dep/lean-toolchain" "$lcfg_dir/ws-dep/dep/lakefile.lean" "$lcfg_dir/ws-dep/dep/DepCfg.lean" "$lcfg_dir/ws-rev/dep/"
+  cp -a "$lcfg_dir/ws-dep/lean-toolchain" "$lcfg_dir/ws-dep/lakefile.toml" "$lcfg_dir/ws-dep/RootCfg.lean" "$lcfg_dir/ws-rev/"
+  run_lcfg "$lcfg_dir/ws-rev" "$LEAP" lean RootCfg.lean >/dev/null
+  [ ! -e "$lcfg_dir/ws-rev/.lake/config" ] || { echo "cold leap created .lake/config"; exit 1; }
+  snap3_leap=$(snap_dir "$lcfg_dir/ws-rev/.lake/leap/config")
+  check_leap_traces "$lcfg_dir/ws-rev/.lake/leap/config"
+  (cd "$lcfg_dir/ws-rev" && "$TC/lake" build) >/dev/null 2>&1
+  snap3_stock=$(snap_dir "$lcfg_dir/ws-rev/.lake/config")
+  [ "$(snap_dir "$lcfg_dir/ws-rev/.lake/leap/config")" = "$snap3_leap" ] || { echo "stock modified .lake/leap/config"; exit 1; }
+  warm3=$(run_lcfg "$lcfg_dir/ws-rev" "$LEAP" lean RootCfg.lean 2>&1)
+  printf '%s\n' "$warm3" | grep -q "Using cached workspace plan"
+  [ "$(snap_dir "$lcfg_dir/ws-rev/.lake/config")" = "$snap3_stock" ] || { echo "warm leap modified .lake/config"; exit 1; }
+  [ "$(snap_dir "$lcfg_dir/ws-rev/.lake/leap/config")" = "$snap3_leap" ] || { echo "warm leap modified .lake/leap/config"; exit 1; }
+
+  (cd "$lcfg_dir/ws-rev" && "$TC/lake" build --reconfigure) >/dev/null 2>&1 &
+  p_s=$!
+  run_lcfg "$lcfg_dir/ws-rev" "$LEAP" lean --reconfigure RootCfg.lean >/dev/null 2>&1 &
+  p_l=$!
+  wait "$p_s" && wait "$p_l"
+  (cd "$lcfg_dir/ws-rev" && "$TC/lake" build) >/dev/null 2>&1
+  check_leap_traces "$lcfg_dir/ws-rev/.lake/leap/config"
+  run_lcfg "$lcfg_dir/ws-rev" "$LEAP" lean --reconfigure RootCfg.lean >/dev/null 2>&1 &
+  p_l1=$!
+  run_lcfg "$lcfg_dir/ws-rev" "$LEAP" lean --reconfigure RootCfg.lean >/dev/null 2>&1 &
+  p_l2=$!
+  wait "$p_l1" && wait "$p_l2"
+
+  # 4. Same-named user script (`lean --run LakeOptions.lean` and `leap env lean --run LakeOptions.lean`):
+  # must NEVER rewrite caller's `LEAN_GITHASH` or redirect user file IO under `.lake/config`.
+  printf 'STOCK-SENTINEL' > "$lcfg_dir/ws-dep/.lake/config/sentinel.txt"
+  cat > "$lcfg_dir/ws-dep/LakeOptions.lean" <<'LEAN'
+def main : IO Unit := do
+  let gh := (← IO.getEnv "LEAN_GITHASH").getD "<unset>"
+  let body ← IO.FS.readFile ".lake/config/sentinel.txt"
+  IO.println s!"user-script:gh={gh}:body={body}"
+LEAN
+  snap_user_before=$(snap_dir "$lcfg_dir/ws-dep/.lake/config")
+  user_out1=$(cd "$lcfg_dir/ws-dep" && HOME="$lcfg_home" LEAP_CACHE_URL=http://127.0.0.1:9 LEAN_GITHASH="caller-custom-hash" PATH="$TC:$PATH" "$LEAN" --run LakeOptions.lean)
+  [ "$user_out1" = "user-script:gh=caller-custom-hash:body=STOCK-SENTINEL" ] || { echo "lean --run LakeOptions.lean corrupted env/IO: $user_out1"; exit 1; }
+  user_out2=$(cd "$lcfg_dir/ws-dep" && HOME="$lcfg_home" LEAP_CACHE_URL=http://127.0.0.1:9 LEAN_GITHASH="caller-custom-hash" PATH="$TC:$PATH" "$LEAP" env lean --run LakeOptions.lean)
+  [ "$user_out2" = "user-script:gh=caller-custom-hash:body=STOCK-SENTINEL" ] || { echo "leap env lean --run LakeOptions.lean corrupted env/IO: $user_out2"; exit 1; }
+  [ "$(snap_dir "$lcfg_dir/ws-dep/.lake/config")" = "$snap_user_before" ] || { echo "user script LakeOptions.lean modified .lake/config"; exit 1; }
+  rm -f "$lcfg_dir/ws-dep/.lake/config/sentinel.txt" "$lcfg_dir/ws-dep/LakeOptions.lean"
+
+  echo "ok (stock->leap->stock, dep lakefile.lean, native+test, reverse leap->stock->leap, concurrent, user LakeOptions.lean)"
+) 2>&1
+lcfg_rc=$?
+row lake-config-coexistence $(( lcfg_rc == 0 )) "$lcfg_detail"
+rm -rf "$lcfg_dir" "$lcfg_home"
+
 # metadata-cache-invalidation: `System.FilePath.pathExists`/`metadata` on regular files must invalidate `UserCache`,
 # `dependency_set`, and warm importers on deletion/restoration/creation while preserving warm cache reuse when
 # unchanged; directory `metadata`/`isDir` and `readDir` observations fail closed so mutations never serve stale hits.
