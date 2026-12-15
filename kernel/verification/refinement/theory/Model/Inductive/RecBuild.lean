@@ -5,20 +5,14 @@ Released under Apache 2.0 license as described in the file LICENSE.
 module
 
 public import Model.Inductive.RecRows
+meta import Model.ProofParts
 
 /-!
-# Recursor telescope builders, G1–G5, and `blockOf_recursor_rowReadsT` (milestone 1c §3 / IT §9)
+# Recursor telescope builders (milestone 1c §3 / IT §9)
 
-Builds the restored recursor prefix, types, and reduction rules for every generated recursor row
-(primary and auxiliary) of `blockOf P b syn bev`:
-- Section 1: Generic `Reads`/`TeleReads` renaming (`reads_rename_closedAt`, `reads_rename_ofCtx`,
-  `TeleReads.rename`), `CtxEquiv` helpers, and `teleReads_ofTypes_ctxEquiv`.
-- Section 2: Shared recursor-prefix builders (`restore_genP_tele`, `restore_indices_tele`,
-  `restore_major_term`, `restore_M_tele`, `restore_ctor_fields_tele`, `restore_minor_term`,
-  `restore_m_tele`, `restore_prefix_tele`).
-- Section 3: Recursor type reading and conversion (**G1 + G5** `genRec_type_reads`) and rule
-  reading, typing, and redex conversion (**G2 + G4 + G5** `genRec_rules_reads`).
-- Section 4: Assembling `blockOf_recursor_rowReadsT`.
+The renaming and context-equivalence lemmas transport readings from a small telescope to the
+recursor prefix. The builders restore parameters, indices, the major premise, motives, constructor
+fields and recursive hypotheses for both primary and auxiliary members of `blockOf P b syn bev`.
 -/
 
 @[expose] public section
@@ -67,7 +61,7 @@ theorem reads_rename_closedAt {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
       simp only [Subst.lift_last]
       exact congrArg Expr.var (Fin.ext (by simp [Ren.liftN, Ren.lift]))
     | cast v =>
-      simp only [Subst.lift_castSucc, Expr.wk, Expr.wkFrom, Expr.rename]
+      simp only [Subst.lift_castSucc, Expr.wk, Expr.wkFrom, Expr.rename.var]
       exact congrArg Expr.var (Fin.ext (by
         simp [Ren.liftN, Ren.lift, Ren.wkFrom, (Ren.liftN r d v).isLt]))
   have hRenLiftCast : ∀ {p q : Nat} (ρ' : Ren p q) (k : Nat) (v : Fin p),
@@ -102,7 +96,7 @@ theorem reads_rename_closedAt {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     | bound hlt =>
       have hv : (⟨a + d - 1 - i, by omega⟩ : Var (a + d)) =
           Fin.natAdd a ⟨d - 1 - i, by omega⟩ := Fin.ext (by simp; omega)
-      simp only [Expr.rename, hv, hRenLiftNat]
+      simp only [Expr.rename.var, hv, hRenLiftNat]
       have hv2 : Fin.natAdd b (⟨d - 1 - i, by omega⟩ : Fin d) =
           ⟨b + d - 1 - i, by omega⟩ := Fin.ext (by simp; omega)
       rw [hv2]
@@ -116,7 +110,7 @@ theorem reads_rename_closedAt {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
       | some v =>
         simp only [hy, Option.map_some, Option.some.injEq] at hφ₁
         subst hφ₁
-        simp only [Expr.rename, hRenLiftCast]
+        simp only [Expr.rename.var, hRenLiftCast]
         exact .free (by simp [hφ y v hy])
   | sort l =>
     intro _ _ _ _ _ _ _ _ _ _ _ hrd _
@@ -225,7 +219,7 @@ theorem reads_rename_closedAt {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
       rw [hcomm s'] at hsty2
       have hpsEq : (Expr.ind η sSort ls (fun p => (ps_raw p).subst Ξ₁.letSubst) hi.elim).subst τ =
           .ind η sSort ls (fun p => ((ps_raw p).rename (Ren.liftN r d)).subst Ξ₂.letSubst) hi.elim := by
-        simp only [Expr.subst]
+        simp only [Expr.subst_ind]
         congr 1
         · funext p; exact hcomm (ps_raw p)
         · funext j; exact hi.elim j
@@ -356,7 +350,7 @@ theorem substWF_lift_var {ζ : Sigs} {E : Env ζ} {ℓ n₁ n₂ : Nat}
       congr 1; funext u
       simp [Ren.comp, Ren.lift, Ren.wkFrom, u.isLt, (r u).isLt]
     rw [hget]
-    simpa only [Ren.lift_castSucc, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom, (r w).isLt, ↓reduceDIte] using hw
+    simpa only [Ren.lift_castSucc, Expr.wk, Expr.wkFrom, Expr.rename.var, Ren.wkFrom, (r w).isLt, ↓reduceDIte] using hw
 
 /-- `Ctx.renameN r` distributes over `Tele.snoc .nil A ++ Δ`. -/
 private theorem ctx_renameN_snoc_nil {ζ : Sigs} {ℓ a b k : Nat}
@@ -633,7 +627,7 @@ theorem ctx_substN_var_eq_renameN {ζ : Sigs} {ℓ a b k : Nat}
     rw [ih, ← Expr.subst_vars]
     congr 1; congr 1
     funext v; cases v using Fin.addCases with
-    | left q => rw [Subst.liftN_castAdd, hrenCast, Expr.wkN_eq_rename, Expr.rename]; rfl
+    | left q => rw [Subst.liftN_castAdd, hrenCast, Expr.wkN_eq_rename, Expr.rename.var]; rfl
     | right j => rw [Subst.liftN_var, hrenNat]
 
 /-- Generic `Ctx.ofTypes` telescope builder: if `bs.length = K` and each binder `k : Fin K` has
@@ -726,7 +720,7 @@ theorem genTerm_toTerm?_eq_close_of_noPriv (priv : Nat → Name) :
 
 end ReadsRename
 
-/-! ### 2. Shared recursor-prefix builders (`P`, `indices`, `major`, `M`, `fields`, `minor`, `m`) -/
+/-! ### 2. Shared recursor-prefix builders (`P`, `indices`, `major`, `M`, fields and recursive hypotheses) -/
 
 section PrefixBuilders
 
@@ -1036,7 +1030,7 @@ theorem restore_indices_tele_base {rs : List Row} (hlay : BlockLayoutPos P.rows 
   refine ⟨Δ_raw.castEnd (congrArg (bev.fe.np + ·) hnidx), hcastTR _ Δ_raw htr_raw, ?_⟩
   have hEq_cast := hcastCE (congrArg (bev.fe.np + ·) hnidx) _ _ hEq_raw
   have hIdxAlignAux : ∀ (sS : Fin b.types.length ⊕ Fin syn.registry.length)
-      (hjFrom : j = fromSortIdx b.types.length syn.registry.length sS)
+      (_ : j = fromSortIdx b.types.length syn.registry.length sS)
       (hn : bev.fe.nidx j = (blockSig P b syn bev).allNindices sS),
       CtxEquiv E₁
         ((E₁.get .here).block.params{rLs} ++ (((bev.fe.indices j).map stepSig){rLs}).castEnd (congrArg (bev.fe.np + ·) hn))
@@ -1525,13 +1519,21 @@ theorem restore_indices_tele (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev 
     rw [← ctx_substN_var_eq_renameN]
     have h := Env.allIndexTele_subst (E := E₁) (η := .here) (ls := rLs) (s := sSort)
       (ps := .var) (σ := fun q => .var (r q))
-    simpa only [Expr.subst] using h
+    simpa only [Expr.subst_var] using h
   rwa [hIdxRen] at hCE
 
-/-- Restore `majorTerm j = OpenTermH.apps (.const (syn.genSorts j).family blockLevels)
-(OpenTermH.vars syn.genP ++ OpenTermH.vars (syn.genSorts j).indices)` in any well-formed context `Γ`
-with `CtxEquiv E₁ Γ Γ_tgt`, parameter variables at `0 .. np-1`, and index variables at `n_idx .. n_idx + ni - 1`. -/
-theorem restore_major_term (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+open scoped Model.ProofParts
+
+private theorem reads_ind_head {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+    {ρ : Roles E pre} {ι : IndSig} {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts}
+    {n : Name} {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ)
+    (hco : ρ.coord n = some (.ind η s)) :
+    ρ.head n (List.ofFn ls) = some (indHeadSpec E η s ls).term := by
+  simp only [Roles.head, Bind.bind, hco, Option.bind_some, Roles.denote, listToFinFun,
+    List.length_ofFn, ↓reduceDIte, Option.map_some, Option.some.injEq]
+  congr 1; congr 1; funext k; simp
+
+start_proof restore_major_term_parts (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (ctorNames : Fin syn.registry.length → List Name)
     (j : Fin (memberCountT b syn.registry))
@@ -1582,7 +1584,6 @@ theorem restore_major_term (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : 
   intro I E₁ ρ₁ rLs hnd_rec M sSort blockLs majorG ps is
   have hE₁ : EnvWF E₁ := blockOf_envWF P b syn bev hlay
   have hB := hE₁.inductiveWF .here
-  have hΓ_tgt : E₁[Γ_tgt] ⊢ ok := ctxEquiv_wf_right hEq hΓ
   have hPlen : syn.genP.length = bev.fe.np := bev.reads.2.2.2.2.2.2.1.1
   have hIdxLen : (syn.genSorts j).indices.length = (blockSig P b syn bev).allNindices sSort := by
     have h1 := blockSig_allNindices_toSortIdx P b syn bev j
@@ -1637,8 +1638,8 @@ theorem restore_major_term (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : 
   have hsp : majorG.spine = (.const (syn.genSorts j).family blockLs,
       OpenTermH.vars syn.genP ++ OpenTermH.vars (syn.genSorts j).indices) :=
     openTerm_spine_apps_rb (.const (syn.genSorts j).family blockLs) rfl _
-  have hgoS : ∀ (sS : Fin b.types.length ⊕ Fin syn.registry.length)
-      (hjFrom : j = fromSortIdx b.types.length syn.registry.length sS)
+  suffices hgoS : ∀ (sS : Fin b.types.length ⊕ Fin syn.registry.length)
+      (_ : j = fromSortIdx b.types.length syn.registry.length sS)
       (hn : (blockSig P b syn bev).allNindices sSort = (blockSig P b syn bev).allNindices sS),
       ∃ (g_maj : GenTerm) (t_maj : Term)
         (e_maj : Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length n_ctx),
@@ -1647,358 +1648,419 @@ theorem restore_major_term (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : 
         GenTerm.toTerm? g_maj = some t_maj ∧
         Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx) t_maj e_maj ∧
         (E₁[Γ_tgt] ⊢ e_maj ≡ (E₁.get .here).block.sortType .here sS rLs ps
-          (fun i => is (i.cast hn.symm)) : .sort bev.fe.level{rLs}) := by
-    intro sS hjFrom hn
-    cases sS with
-    | inl s =>
-      have hjEq : j = Fin.castAdd syn.registry.length s := hjFrom
-      have hsSortEq : sSort = .inl s := by dsimp only [sSort]; rw [hjFrom, toSortIdx_fromSortIdx]
-      have hfamS : (syn.genSorts j).family = .name (b.types[s]).sig.name := by
-        have hfam1 := hfam
-        rw [hjEq] at hfam1
-        simp only [famHead, memberHeadT, s.isLt, ↓reduceDIte, Fin.val_castAdd, Option.map_some,
-          SessionHead.toGen, Option.some.injEq] at hfam1
-        rw [hjEq]; exact hfam1
-      have hnoPriv : genTermNoPriv majorG := by
-        dsimp only [majorG]
-        rw [hfamS, genTermNoPriv_apps_iff]
-        refine ⟨trivial, fun x hx => ?_⟩
-        rcases List.mem_append.mp hx with h1 | h1 <;>
-        · simp only [OpenTermH.vars, List.mem_map] at h1
-          obtain ⟨_, _, rfl⟩ := h1; trivial
-      have hrestEq : restoreExprT syn.genP M.template M.recName majorG = some majorG :=
-        restoreExprT_eq_of_noPriv syn.genP M.template M.recName (fun _ => ⟨rfl, rfl⟩) hnoPriv
-      have hhdTerm : GenTerm.toTerm? (.const (syn.genSorts j).family blockLs) =
-          some (.const (b.types[s]).sig.name blockLs) := by rw [hfamS]; rfl
-      have hargsTerm : (OpenTermH.vars syn.genP ++ OpenTermH.vars (syn.genSorts j).indices).mapM GenTerm.toTerm? =
-          some ((syn.genP.map fun p => Term.free p.1) ++ ((syn.genSorts j).indices.map fun p => Term.free p.1)) := by
-        rw [list_mapM_append_iff]
-        exact ⟨_, _, genTerm_toTerm?_mapM_free_vars syn.genP, genTerm_toTerm?_mapM_free_vars (syn.genSorts j).indices, rfl⟩
-      have htoT : GenTerm.toTerm? majorG =
-          some (((syn.genP.map fun p => Term.free p.1) ++ ((syn.genSorts j).indices.map fun p => Term.free p.1)).foldl
-            Term.app (.const (b.types[s]).sig.name blockLs)) :=
-        genTerm_toTerm?_apps hhdTerm hargsTerm
-      let H := indHeadSpec E₁ .here s rLs
-      have hco : ρ₁.coord (b.types[s]).sig.name = some (.ind .here s) :=
-        blockRoles_coord_former P b syn bev hlay s
-      have hhd : ρ₁.head (b.types[s]).sig.name (List.ofFn rLs) = some H.term := by
-        simp only [Roles.head, Bind.bind, hco, Option.bind_some, Roles.denote, listToFinFun,
-          List.length_ofFn, ↓reduceDIte, Option.map_some, Option.some.injEq]
-        congr 1; congr 1; funext k; simp
-      have hhdRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx)
-          (.const (b.types[s]).sig.name blockLs) H.term.wkClosed :=
-        .const (blockLevels_denotes P b syn bev hlay) hhd
-      have hargsRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx)
-          (((syn.genP.map fun p => Term.free p.1) ++ ((syn.genSorts j).indices.map fun p => Term.free p.1)).foldl
-            Term.app (.const (b.types[s]).sig.name blockLs))
-          (H.term.wkClosed.apps (Fin.append ps (fun i => is (i.cast hn.symm)))) := by
-        rw [List.foldl_append, Expr.apps_append]
-        have h1 := reads_apps_fin (by simp [hPlen]) hhdRd hpsRd
-        refine reads_apps_fin (by simp [hIdxLen, hn]) h1 (fun i => ?_)
-        have h2 := hisRd (i.cast hn.symm)
-        simpa using h2
-      have hHwf := indHeadSpec_wf (η := .here) (s := s) (ls := rLs) hE₁
-      have hIdxSub : ∀ i : Fin ((blockSig P b syn bev).nindices s),
-          E₁[Γ_tgt] ⊢ is (i.cast hn.symm) :
-            (E₁.get .here).block.indexType rLs s ps (fun i' => is (i'.cast hn.symm)) i := by
-        intro i
-        have h1 := hIdxTy (i.cast hn.symm)
-        have hIdxEnt : (E₁.allIndexTele .here rLs sSort ps).entry
-              (p := n_ctx + (i.cast hn.symm).val) (Nat.le_add_right _ _)
-              (Nat.add_lt_add_left (i.cast hn.symm).isLt _) =
-            ((Ctx.entry ((E₁.get .here).block.indices s) (p := bev.fe.np + i.val)
-              (Nat.le_add_right _ _) (Nat.add_lt_add_left i.isLt _)){rLs}).subst (Subst.liftN ps i.val) := by
-          have hgo : ∀ (sX : (blockSig P b syn bev).SortIdx) (hsX : sX = .inl s)
-              (hni : (blockSig P b syn bev).allNindices sX = (blockSig P b syn bev).nindices s),
-              (E₁.allIndexTele .here rLs sX ps).entry
-                (p := n_ctx + (i.cast hni.symm).val) (Nat.le_add_right _ _)
-                (Nat.add_lt_add_left (i.cast hni.symm).isLt _) =
-              ((Ctx.entry ((E₁.get .here).block.indices s) (p := bev.fe.np + i.val)
-                (Nat.le_add_right _ _) (Nat.add_lt_add_left i.isLt _)){rLs}).subst (Subst.liftN ps i.val) := by
-            intro sX hsX hni; subst hsX
-            change (Ctx.substN ps _ (((E₁.get .here).block.indices s){rLs})).entry _ _ = _
-            rw [Ctx.entry_substN (hb' := Nat.le_add_right _ _) (hp' := Nat.add_lt_add_left i.isLt _),
-              Ctx.entry_instL]
-          exact hgo sSort hsSortEq hn
-        rw [hIdxEnt, Expr.subst_subst] at h1
-        have hi_lt : i.val < (blockSig P b syn bev).allNindices (toSortIdx b.types.length syn.registry.length j) := by
-          have h1 := i.isLt; dsimp only [sSort] at hn; change _ = (blockSig P b syn bev).nindices s at hn; omega
-        unfold Inductive.indexType
-        convert h1 using 2
-        · funext v; cases v using Fin.addCases with
-          | left q =>
-            simp only [Subst.comp, Subst.liftN_castAdd, Expr.wkN_eq_rename, Expr.rename_subst, Fin.append_left]
-            rw [show Subst.precomp _ (Ren.wkN i.val) = Subst.id from
-              funext fun u => by simp [Subst.precomp, Ren.wkN, Fin.append_left, Subst.id], Expr.subst_id]
-          | right r =>
-            simp only [Subst.comp, Subst.liftN_var, Expr.subst, Fin.append_right]; rfl
-        · exact congrArg (InstLevel.inst rLs) (Ctx.proj_eq_entry i _)
-      have hargSub : E₁[Γ_tgt] ⊢ Fin.append ps (fun i => is (i.cast hn.symm)) ⊣ H.tele := by
-        intro v; cases v using Fin.addCases with
-        | left q =>
-          simp only [Fin.append_left]
-          have hv := hSubP q
-          have hget : H.tele.get (Fin.castAdd ((blockSig P b syn bev).nindices s) q) =
-              (((E₁.get .here).block.params{rLs}).get q).rename (Fin.castAdd _) := by
-            change ((E₁.get .here).block.params ++ (E₁.get .here).block.indices s){rLs}.get _ = _
-            rw [Ctx.instL_append]
-            have hL := Ctx.get_eq_entry_rename
-              ((E₁.get .here).block.params{rLs} ++ ((E₁.get .here).block.indices s){rLs})
-              (Fin.castAdd ((blockSig P b syn bev).nindices s) q) q.val (by have := q.isLt; omega) rfl
-            have hR := Ctx.get_eq_entry_rename ((E₁.get .here).block.params{rLs}) q q.val q.isLt rfl
-            rw [hL, hR, Expr.rename_rename, Ctx.entry_append_left _ _ (Nat.zero_le _) q.isLt]
-            congr 1
-          change E₁[Γ_tgt] ⊢ ps q : (H.tele.get (Fin.castAdd ((blockSig P b syn bev).nindices s) q)).subst _
-          rw [hget, Expr.rename_subst]
-          convert hv using 2
-          funext u; simp [Subst.precomp, Fin.append_left]; rfl
-        | right i =>
-          simp only [Fin.append_right]
-          have hv := hIdxSub i
-          have hget : H.tele.get (Fin.natAdd (blockSig P b syn bev).nparams i) =
-              ((Ctx.entry ((E₁.get .here).block.indices s) (p := bev.fe.np + i.val)
-                (Nat.le_add_right _ _) (Nat.add_lt_add_left i.isLt _)){rLs}).rename
-                (Fin.castLE (Nat.add_le_add_left i.isLt.le _)) := by
-            change ((E₁.get .here).block.params ++ (E₁.get .here).block.indices s){rLs}.get _ = _
-            rw [Ctx.instL_append]
-            conv_lhs => rw [Ctx.get_eq_entry_rename _ _ (bev.fe.np + i.val) (by have := i.isLt; change _ < bev.fe.np + (blockSig P b syn bev).nindices s; omega) rfl,
-              Ctx.entry_append_right _ _ (Nat.zero_le _) (Nat.le_add_right _ _) (Nat.add_lt_add_left i.isLt _)]
-            rw [Ctx.entry_instL]
-          change E₁[Γ_tgt] ⊢ is (i.cast hn.symm) : (H.tele.get (Fin.natAdd (blockSig P b syn bev).nparams i)).subst _
-          rw [hget, Expr.rename_subst]
-          unfold Inductive.indexType at hv
-          convert hv using 2
-          · funext w; cases w using Fin.addCases with
-            | left q => simp [Subst.precomp, Fin.append_left]
-            | right prev =>
-              simp only [Subst.precomp, Fin.append_right]
-              have h1 : Fin.castLE (Nat.add_le_add_left i.isLt.le bev.fe.np) (Fin.natAdd bev.fe.np prev) =
-                  Fin.natAdd bev.fe.np (prev.castLE i.isLt.le) := Fin.ext (by simp)
-              rw [h1, Fin.append_right]
-          · exact congrArg (InstLevel.inst rLs) (Ctx.proj_eq_entry i _).symm
-      have hsat := headSpec_saturate_beta H (Fin.append ps (fun i => is (i.cast hn.symm))) hHwf.1 hHwf.2 hargSub
-      have hbodyEq : H.body.subst (Fin.append ps (fun i => is (i.cast hn.symm))) =
-          (E₁.get .here).block.sortType .here (.inl s) rLs ps (fun i => is (i.cast hn.symm)) := by
-        simp only [H, indHeadSpec, Inductive.sortType, Expr.subst]
-        congr 1
-        · funext v
-          have hv : (⟨v.val, by have := v.isLt; omega⟩ : Fin (bev.fe.np + (blockSig P b syn bev).nindices s)) =
-              Fin.castAdd ((blockSig P b syn bev).nindices s) v := Fin.ext rfl
-          change Fin.append ps (fun i => is (i.cast hn.symm)) _ = _
-          rw [hv, Fin.append_left]
-        · funext v
-          have hv : (⟨bev.fe.np + v.val, Nat.add_lt_add_left v.isLt bev.fe.np⟩ :
-                Fin (bev.fe.np + (blockSig P b syn bev).nindices s)) =
-              Fin.natAdd bev.fe.np v := Fin.ext rfl
-          change Fin.append ps (fun i => is (i.cast hn.symm)) _ = _
-          rw [hv, Fin.append_right]
-      have hretEq : H.ret.subst (Fin.append ps (fun i => is (i.cast hn.symm))) = .sort bev.fe.level{rLs} := rfl
-      have hsat' : E₁[Γ_tgt] ⊢ H.term.wkClosed.apps (Fin.append ps (fun i => is (i.cast hn.symm))) ≡
-          (E₁.get .here).block.sortType .here (.inl s) rLs ps (fun i => is (i.cast hn.symm)) :
-          .sort bev.fe.level{rLs} := by
-        exact hbodyEq ▸ hretEq ▸ hsat
-      exact ⟨majorG, _, _, hrestEq, hmajorCl, htoT, hargsRd, hsat'⟩
-    | inr a =>
-      have hjEq : j = Fin.natAdd b.types.length a := hjFrom
-      have hsSortEq : sSort = .inr a := by dsimp only [sSort]; rw [hjFrom, toSortIdx_fromSortIdx]
-      let e := bev.entry a
-      have hfamA : (syn.genSorts j).family = .privFam a.val := by
-        have hfam1 := hfam
-        rw [hjEq] at hfam1
-        have hnotlt : ¬ (b.types.length + a.val < b.types.length) := by omega
-        simp only [famHead, memberHeadT, Fin.val_natAdd, hnotlt, ↓reduceDIte, Nat.add_sub_cancel_left,
-          a.isLt, ↓reduceIte, Option.map_some, SessionHead.toGen, Option.some.injEq] at hfam1
-        rw [hjEq]; exact hfam1
-      have hPsub_Γ : E₁[(LocalTele.ofCtx Γ).toCtx] ⊢ (fun q => (ps q).subst (LocalTele.ofCtx Γ).letSubst) ⊣
-          (E₁.get .here).block.params{rLs} := by
-        rw [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst]
-        intro q; simpa only [Expr.subst_id] using ctxEquiv_toLeft hEq (hSubP q)
-      obtain ⟨g_hd, t_hd, hinst, ht_hd, hrd_hd⟩ := auxTemplate_reads_ind P b syn bev hlay a
-        (Ξ := LocalTele.ofCtx Γ) (φ := localMapT pref n_ctx)
-        (vs := OpenTermH.vars syn.genP) (ts := syn.genP.map fun p => Term.free p.1)
-        (by simp [OpenTermH.vars, hPlen]) (genTerm_toTerm?_free_vars syn.genP)
-        (by rwa [localTele_ofCtx_toCtx]) hpsRd hPsub_Γ
-      have hrestEq : restoreExprT syn.genP M.template M.recName majorG =
-          some (g_hd.apps (OpenTermH.vars (syn.genSorts j).indices)) := by
-        have hsp' : majorG.spine = (.const (.privFam a.val) blockLs,
-            OpenTermH.vars syn.genP ++ OpenTermH.vars (syn.genSorts j).indices) := by
-          rw [hsp, hfamA]
-        rw [restoreExprT_const_spine syn.genP M.template M.recName hsp']
-        have hmapM : (OpenTermH.vars syn.genP ++ OpenTermH.vars (syn.genSorts j).indices).mapM
-            (restoreExprT syn.genP M.template M.recName) =
-            some (OpenTermH.vars syn.genP ++ OpenTermH.vars (syn.genSorts j).indices) := by
-          rw [list_mapM_append_iff]
-          exact ⟨_, _, restoreExprT_free_vars .., restoreExprT_free_vars .., rfl⟩
-        have hrecN : M.recName (.privFam a.val) = none := rfl
-        have htplA : M.template (.privFam a.val) =
-            some (auxTemplate syn.genP (syn.registry[a]).key (syn.registry[a]).key.containerOcc) := by
-          simp [M, restoreMaps, a.isLt]
-        rw [hrecN, htplA]
-        simp only [OpenTermH.vars, List.length_append, List.length_map, Nat.le_add_right, ↓reduceIte]
-        change Option.bind ((OpenTermH.vars syn.genP ++ OpenTermH.vars (syn.genSorts j).indices).mapM
-          (restoreExprT syn.genP M.template M.recName)) _ = _
-        rw [hmapM, Option.bind_some]
-        have htake : (OpenTermH.vars syn.genP ++ OpenTermH.vars (syn.genSorts j).indices).take syn.genP.length =
-            OpenTermH.vars syn.genP := by simp [OpenTermH.vars]
-        have hdrop : (OpenTermH.vars syn.genP ++ OpenTermH.vars (syn.genSorts j).indices).drop syn.genP.length =
-            OpenTermH.vars (syn.genSorts j).indices := by simp [OpenTermH.vars]
-        rw [htake, hdrop, hinst]; rfl
-      have hcl_res : (g_hd.apps (OpenTermH.vars (syn.genSorts j).indices)).ClosedAt 0 :=
-        restoreExprT_closedAt syn.genP M.template M.recName
-          (restoreMaps_template_props P b syn bev ctorNames)
-          majorG.treeSize (Nat.le_refl _) hrestEq hmajorCl
-      have htoT : GenTerm.toTerm? (g_hd.apps (OpenTermH.vars (syn.genSorts j).indices)) =
-          some (((syn.genSorts j).indices.map fun p => Term.free p.1).foldl Term.app t_hd) :=
-        genTerm_toTerm?_apps ht_hd (genTerm_toTerm?_mapM_free_vars (syn.genSorts j).indices)
-      let us' : Fin e.J.nlevels → Level syn.recUniverses.length := fun k => (e.us k){rLs}
-      let auxPs : Fin e.J.nparams → Expr _ syn.recUniverses.length n_ctx :=
-        fun q => ((auxParams P b syn bev a q){rLs}).subst ps
-      let H := indHeadSpec E₁ (.there e.η) e.sort us'
-      have hrd_all : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx)
-          (((syn.genSorts j).indices.map fun p => Term.free p.1).foldl Term.app t_hd)
-          ((H.term.wkClosed.apps auxPs).apps (fun i : Fin (e.J.nindices e.sort) =>
-            is ((i.cast e.nidx_eq).cast hn.symm))) := by
-        have hlenC : ((syn.genSorts j).indices.map fun p => Term.free p.1).length = e.J.nindices e.sort := by
-          rw [List.length_map, hIdxLen, hn]; exact e.nidx_eq.symm
-        refine reads_apps_fin hlenC hrd_hd (fun i => ?_)
-        have h1 := hisRd ((i.cast e.nidx_eq).cast hn.symm)
-        simpa using h1
-      have hHwf := indHeadSpec_wf (η := .there e.η) (s := e.sort) (ls := us') hE₁
-      have hauxPsEq : (E₁.get .here).block.auxParams .here a rLs ps = auxPs :=
-        funext fun q => Layered.Check.auxParams_here_var P.E I a rLs ps q
-      have hauxPsTy : ∀ q : Fin e.J.nparams,
-          E₁[Γ_tgt] ⊢ auxPs q : (E₁.get (.there e.η)).block.paramType us' auxPs q := by
-        intro q
-        have h := hB.auxParams_typed a q hpsTy
-        have hauxL : (E₁.get .here).block.auxLevels a rLs = us' := rfl
-        rwa [hauxPsEq, hauxL] at h
-      have hauxSub : E₁[Γ_tgt] ⊢ auxPs ⊣ (E₁.get (.there e.η)).block.params{us'} :=
-        params_substWF hauxPsTy
-      have hisAuxTy : ∀ i : Fin (e.J.nindices e.sort),
-          E₁[Γ_tgt] ⊢ is ((i.cast e.nidx_eq).cast hn.symm) :
-            (E₁.get (.there e.η)).block.indexType us' e.sort auxPs
-              (fun i' => is ((i'.cast e.nidx_eq).cast hn.symm)) i := by
-        intro i
-        have h1 := hIdxTy ((i.cast e.nidx_eq).cast hn.symm)
-        have hIdxEnt : (E₁.allIndexTele .here rLs sSort ps).entry
-              (p := n_ctx + ((i.cast e.nidx_eq).cast hn.symm).val) (Nat.le_add_right _ _)
-              (Nat.add_lt_add_left ((i.cast e.nidx_eq).cast hn.symm).isLt _) =
-            ((Ctx.entry ((E₁.get (.there e.η)).block.indices e.sort) (p := e.J.nparams + i.val)
-              (Nat.le_add_right _ _) (Nat.add_lt_add_left i.isLt _)){us'}).subst (Subst.liftN auxPs i.val) := by
-          have hgo : ∀ (sX : (blockSig P b syn bev).SortIdx) (hsX : sX = .inr a)
-              (hni : (blockSig P b syn bev).allNindices sX = (blockSig P b syn bev).allNindices (.inr a)),
-              (E₁.allIndexTele .here rLs sX ps).entry
-                (p := n_ctx + ((i.cast e.nidx_eq).cast hni.symm).val) (Nat.le_add_right _ _)
-                (Nat.add_lt_add_left ((i.cast e.nidx_eq).cast hni.symm).isLt _) =
-              ((Ctx.entry ((E₁.get (.there e.η)).block.indices e.sort) (p := e.J.nparams + i.val)
-                (Nat.le_add_right _ _) (Nat.add_lt_add_left i.isLt _)){us'}).subst (Subst.liftN auxPs i.val) := by
-            intro sX hsX hni; subst hsX
-            have hcastEnt : ∀ {a₀ m₁ m₂ : Nat} (hm : m₁ = m₂)
-                (D : Ctx (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length a₀ m₁)
-                {p : Nat} (ha : a₀ ≤ p) (hb : p < m₂),
-                Ctx.entry (D.castEnd hm) ha hb = Ctx.entry D ha (hm ▸ hb) := by
-              intro _ _ _ hm _ _ _ _; subst hm; rfl
-            unfold Env.allIndexTele Inductive.indexTele
-            dsimp only
-            rw [hcastEnt]
-            have hSub := Ctx.entry_substN (σ := auxPs) (k := e.J.nindices e.sort)
-              (Γ := ((E₁.get (.there e.η)).block.indices e.sort){us'})
-              (hb := Nat.le_add_right _ _) (hp := Nat.add_lt_add_left i.isLt _)
-              (hb' := Nat.le_add_right _ _) (hp' := Nat.add_lt_add_left i.isLt _)
-            rw [← Ctx.entry_instL] at hSub
-            have hAuxEq : ((E₁.get .here).block.auxParams .here a rLs ps) = auxPs := hauxPsEq
-            rw [hAuxEq]
-            exact hSub
-          exact hgo sSort hsSortEq hn
-        rw [hIdxEnt, Expr.subst_subst] at h1
-        unfold Inductive.indexType
-        convert h1 using 2
-        · funext v; cases v using Fin.addCases with
-          | left q =>
-            simp only [Subst.comp, Subst.liftN_castAdd, Expr.wkN_eq_rename, Expr.rename_subst, Fin.append_left]
-            rw [show Subst.precomp _ (Ren.wkN i.val) = Subst.id from
-              funext fun u => by simp [Subst.precomp, Ren.wkN, Fin.append_left, Subst.id], Expr.subst_id]
-          | right r =>
-            simp only [Subst.comp, Subst.liftN_var, Expr.subst, Fin.append_right]; rfl
-        · exact congrArg (InstLevel.inst us') (Ctx.proj_eq_entry i _)
-      have hargSub : E₁[Γ_tgt] ⊢ Fin.append auxPs (fun i => is ((i.cast e.nidx_eq).cast hn.symm)) ⊣ H.tele := by
-        intro v; cases v using Fin.addCases with
-        | left q =>
-          simp only [Fin.append_left]
-          have hv := hauxSub q
-          have hget : H.tele.get (Fin.castAdd (e.J.nindices e.sort) q) =
-              (((E₁.get (.there e.η)).block.params{us'}).get q).rename (Fin.castAdd _) := by
-            change ((E₁.get (.there e.η)).block.params ++ (E₁.get (.there e.η)).block.indices e.sort){us'}.get _ = _
-            rw [Ctx.instL_append]
-            have hL := Ctx.get_eq_entry_rename
-              ((E₁.get (.there e.η)).block.params{us'} ++ ((E₁.get (.there e.η)).block.indices e.sort){us'})
-              (Fin.castAdd (e.J.nindices e.sort) q) q.val (by have := q.isLt; omega) rfl
-            have hR := Ctx.get_eq_entry_rename ((E₁.get (.there e.η)).block.params{us'}) q q.val q.isLt rfl
-            rw [hL, hR, Expr.rename_rename, Ctx.entry_append_left _ _ (Nat.zero_le _) q.isLt]
-            congr 1
-          change E₁[Γ_tgt] ⊢ auxPs q : (H.tele.get (Fin.castAdd (e.J.nindices e.sort) q)).subst _
-          rw [hget, Expr.rename_subst]
-          convert hv using 2
-          funext u; simp [Subst.precomp, Fin.append_left]
-        | right i =>
-          simp only [Fin.append_right]
-          have hv := hisAuxTy i
-          have hget : H.tele.get (Fin.natAdd e.J.nparams i) =
-              ((Ctx.entry ((E₁.get (.there e.η)).block.indices e.sort) (p := e.J.nparams + i.val)
-                (Nat.le_add_right _ _) (Nat.add_lt_add_left i.isLt _)){us'}).rename
-                (Fin.castLE (Nat.add_le_add_left i.isLt.le _)) := by
-            change ((E₁.get (.there e.η)).block.params ++ (E₁.get (.there e.η)).block.indices e.sort){us'}.get _ = _
-            rw [Ctx.instL_append]
-            conv_lhs => rw [Ctx.get_eq_entry_rename _ _ (e.J.nparams + i.val) (by have := i.isLt; omega) rfl,
-              Ctx.entry_append_right _ _ (Nat.zero_le _) (Nat.le_add_right _ _) (Nat.add_lt_add_left i.isLt _)]
-            rw [Ctx.entry_instL]
-          change E₁[Γ_tgt] ⊢ is ((i.cast e.nidx_eq).cast hn.symm) : (H.tele.get (Fin.natAdd e.J.nparams i)).subst _
-          rw [hget, Expr.rename_subst]
-          unfold Inductive.indexType at hv
-          convert hv using 2
-          · funext w; cases w using Fin.addCases with
-            | left q => simp [Subst.precomp, Fin.append_left]
-            | right prev =>
-              simp only [Subst.precomp, Fin.append_right]
-              have h1 : Fin.castLE (Nat.add_le_add_left i.isLt.le e.J.nparams) (Fin.natAdd e.J.nparams prev) =
-                  Fin.natAdd e.J.nparams (prev.castLE i.isLt.le) := Fin.ext (by simp)
-              rw [h1, Fin.append_right]
-          · exact congrArg (InstLevel.inst us') (Ctx.proj_eq_entry i _).symm
-      have hsat := headSpec_saturate_beta H (Fin.append auxPs (fun i => is ((i.cast e.nidx_eq).cast hn.symm))) hHwf.1 hHwf.2 hargSub
-      have happsEq : H.term.wkClosed.apps (Fin.append auxPs (fun i => is ((i.cast e.nidx_eq).cast hn.symm))) =
-          (H.term.wkClosed.apps auxPs).apps (fun i => is ((i.cast e.nidx_eq).cast hn.symm)) :=
-        Expr.apps_append H.term.wkClosed auxPs _
-      have hbodyEq : H.body.subst (Fin.append auxPs (fun i => is ((i.cast e.nidx_eq).cast hn.symm))) =
-          (E₁.get .here).block.sortType .here (.inr a) rLs ps (fun i => is (i.cast hn.symm)) := by
-        simp only [H, indHeadSpec, Inductive.sortType, Expr.subst, hauxPsEq]
-        have hauxL : (E₁.get .here).block.auxLevels a rLs = us' := rfl
-        rw [hauxL]
-        congr 1
-        · funext q
-          have hq : (⟨q.val, _⟩ : Fin (e.J.nparams + e.J.nindices e.sort)) = Fin.castAdd _ q := Fin.ext rfl
-          rw [hq, Fin.append_left]
-        · funext i
-          have hi : (⟨e.J.nparams + i.val, _⟩ : Fin (e.J.nparams + e.J.nindices e.sort)) = Fin.natAdd _ i := Fin.ext rfl
-          rw [hi, Fin.append_right]; rfl
-      have hretEq : H.ret.subst (Fin.append auxPs (fun i => is ((i.cast e.nidx_eq).cast hn.symm))) =
-          .sort bev.fe.level{rLs} := by
-        simp only [H, indHeadSpec, Expr.subst, Expr.sort.injEq]
-        have hblk : (E₁.get (.there e.η)).block.level = (P.E.get e.η).block.level := by
-          change ((P.E.get e.η).map (.step .refl)).block.level = (P.E.get e.η).block.level
-          rw [Entry.block_map]; rfl
-        rw [hblk, ← Level.inst_inst, e.level_eq]
-      have hsat' : E₁[Γ_tgt] ⊢ (H.term.wkClosed.apps auxPs).apps (fun i => is ((i.cast e.nidx_eq).cast hn.symm)) ≡
-          (E₁.get .here).block.sortType .here (.inr a) rLs ps (fun i => is (i.cast hn.symm)) :
-          .sort bev.fe.level{rLs} := by
-        convert hsat using 1
-        · exact happsEq.symm
-        · exact hbodyEq.symm
-        · exact hretEq.symm
-      exact ⟨_, _, _, hrestEq, hcl_res, htoT, hrd_all, hsat'⟩
-  obtain ⟨g_maj, t_maj, e_maj, hrest, hcl, htoT, hrd, hconv⟩ :=
-    hgoS sSort (fromSortIdx_toSortIdx b.types.length syn.registry.length j).symm rfl
-  exact ⟨g_maj, t_maj, e_maj, hrest, hcl, htoT, hrd, by simpa using hconv⟩
+          (fun i => is (i.cast hn.symm)) : .sort bev.fe.level{rLs}) by
+    obtain ⟨g_maj, t_maj, e_maj, hrest, hcl, htoT, hrd, hconv⟩ :=
+      hgoS sSort (fromSortIdx_toSortIdx b.types.length syn.registry.length j).symm rfl
+    exact ⟨g_maj, t_maj, e_maj, hrest, hcl, htoT, hrd, by simpa using hconv⟩
+  intro sS hjFrom hn
+  cases sS
+  all_goals clear * - hB hfam hpsTy hmajorCl hsp hE₁ hPlen hIdxLen hpsRd hisRd hjFrom hn hSubP hIdxTy hΓ hEq
+              hnd_pref hlen hprefP hidx_le hprefIdx
 
+resume_proof restore_major_term_parts := by
+  rename_i s
+  have hjEq : j = Fin.castAdd syn.registry.length s := hjFrom
+  have hsSortEq : sSort = .inl s := by dsimp only [sSort]; rw [hjFrom, toSortIdx_fromSortIdx]
+  have hfamS : (syn.genSorts j).family = .name (b.types[s]).sig.name := by
+    have hfam1 := hfam
+    rw [hjEq] at hfam1
+    simp only [famHead, memberHeadT, s.isLt, ↓reduceDIte, Fin.val_castAdd, Option.map_some,
+      SessionHead.toGen, Option.some.injEq] at hfam1
+    rw [hjEq]; exact hfam1
+  have hnoPriv : genTermNoPriv majorG := by
+    dsimp only [majorG]
+    rw [hfamS, genTermNoPriv_apps_iff]
+    refine ⟨trivial, fun x hx => ?_⟩
+    rcases List.mem_append.mp hx with h1 | h1 <;>
+    · simp only [OpenTermH.vars, List.mem_map] at h1
+      obtain ⟨_, _, rfl⟩ := h1; trivial
+  have hrestEq : restoreExprT syn.genP M.template M.recName majorG = some majorG :=
+    restoreExprT_eq_of_noPriv syn.genP M.template M.recName (fun _ => ⟨rfl, rfl⟩) hnoPriv
+  have hhdTerm : GenTerm.toTerm? (.const (syn.genSorts j).family blockLs) =
+      some (.const (b.types[s]).sig.name blockLs) := by rw [hfamS]; rfl
+  have hargsTerm : (OpenTermH.vars syn.genP ++ OpenTermH.vars (syn.genSorts j).indices).mapM GenTerm.toTerm? =
+      some ((syn.genP.map fun p => Term.free p.1) ++ ((syn.genSorts j).indices.map fun p => Term.free p.1)) := by
+    rw [list_mapM_append_iff]
+    exact ⟨_, _, genTerm_toTerm?_mapM_free_vars syn.genP, genTerm_toTerm?_mapM_free_vars (syn.genSorts j).indices, rfl⟩
+  have htoT : GenTerm.toTerm? majorG =
+      some (((syn.genP.map fun p => Term.free p.1) ++ ((syn.genSorts j).indices.map fun p => Term.free p.1)).foldl
+        Term.app (.const (b.types[s]).sig.name blockLs)) :=
+    genTerm_toTerm?_apps hhdTerm hargsTerm
+  clear * - hrestEq hmajorCl htoT hIdxTy hSubP hE₁ hn hsSortEq hPlen hIdxLen hpsRd hisRd
+
+resume_proof restore_major_term_parts := by
+  let H := indHeadSpec E₁ .here s rLs
+  have hhd := reads_ind_head rLs (blockRoles_coord_former P b syn bev hlay s)
+  have hhdRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx)
+      (.const (b.types[s]).sig.name blockLs) H.term.wkClosed :=
+    .const (blockLevels_denotes P b syn bev hlay) hhd
+  have hargsRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx)
+      (((syn.genP.map fun p => Term.free p.1) ++ ((syn.genSorts j).indices.map fun p => Term.free p.1)).foldl
+        Term.app (.const (b.types[s]).sig.name blockLs))
+      (H.term.wkClosed.apps (Fin.append ps (fun i => is (i.cast hn.symm)))) := by
+    rw [List.foldl_append, Expr.apps_append]
+    have h1 := reads_apps_fin (by simp [hPlen]) hhdRd hpsRd
+    refine reads_apps_fin (by simp [hIdxLen, hn]) h1 (fun i => ?_)
+    have h2 := hisRd (i.cast hn.symm)
+    simpa using h2
+  clear * - hrestEq hmajorCl htoT hargsRd hIdxTy hSubP hE₁ hn hsSortEq
+
+resume_proof restore_major_term_parts := by
+  have hHwf := indHeadSpec_wf (η := .here) (s := s) (ls := rLs) hE₁
+  have hIdxSub : ∀ i : Fin ((blockSig P b syn bev).nindices s),
+      E₁[Γ_tgt] ⊢ is (i.cast hn.symm) :
+        (E₁.get .here).block.indexType rLs s ps (fun i' => is (i'.cast hn.symm)) i := by
+    intro i
+    have h1 := hIdxTy (i.cast hn.symm)
+    have hIdxEnt : (E₁.allIndexTele .here rLs sSort ps).entry
+          (p := n_ctx + (i.cast hn.symm).val) (Nat.le_add_right _ _)
+          (Nat.add_lt_add_left (i.cast hn.symm).isLt _) =
+        ((Ctx.entry ((E₁.get .here).block.indices s) (p := bev.fe.np + i.val)
+          (Nat.le_add_right _ _) (Nat.add_lt_add_left i.isLt _)){rLs}).subst (Subst.liftN ps i.val) := by
+      have hgo : ∀ (sX : (blockSig P b syn bev).SortIdx) (_ : sX = .inl s)
+          (hni : (blockSig P b syn bev).allNindices sX = (blockSig P b syn bev).nindices s),
+          (E₁.allIndexTele .here rLs sX ps).entry
+            (p := n_ctx + (i.cast hni.symm).val) (Nat.le_add_right _ _)
+            (Nat.add_lt_add_left (i.cast hni.symm).isLt _) =
+          ((Ctx.entry ((E₁.get .here).block.indices s) (p := bev.fe.np + i.val)
+            (Nat.le_add_right _ _) (Nat.add_lt_add_left i.isLt _)){rLs}).subst (Subst.liftN ps i.val) := by
+        intro sX hsX hni; subst hsX
+        change (Ctx.substN ps _ (((E₁.get .here).block.indices s){rLs})).entry _ _ = _
+        rw [Ctx.entry_substN (hb' := Nat.le_add_right _ _) (hp' := Nat.add_lt_add_left i.isLt _),
+          Ctx.entry_instL]
+      exact hgo sSort hsSortEq hn
+    rw [hIdxEnt, Expr.subst_subst] at h1
+    unfold Inductive.indexType
+    convert h1 using 2
+    · funext v; cases v using Fin.addCases with
+      | left q =>
+        simp only [Subst.comp, Subst.liftN_castAdd, Expr.wkN_eq_rename, Expr.rename_subst, Fin.append_left]
+        rw [show Subst.precomp _ (Ren.wkN i.val) = Subst.id from
+          funext fun u => by simp [Subst.precomp, Ren.wkN, Fin.append_left, Subst.id], Expr.subst_id]
+      | right r =>
+        simp only [Subst.comp, Subst.liftN_var, Expr.subst_var, Fin.append_right]; rfl
+    · exact congrArg (InstLevel.inst rLs) (Ctx.proj_eq_entry i _)
+  have hargSub : E₁[Γ_tgt] ⊢ Fin.append ps (fun i => is (i.cast hn.symm)) ⊣ H.tele := by
+    intro v; cases v using Fin.addCases with
+    | left q =>
+      simp only [Fin.append_left]
+      have hv := hSubP q
+      have hget : H.tele.get (Fin.castAdd ((blockSig P b syn bev).nindices s) q) =
+          (((E₁.get .here).block.params{rLs}).get q).rename (Fin.castAdd _) := by
+        change ((E₁.get .here).block.params ++ (E₁.get .here).block.indices s){rLs}.get _ = _
+        rw [Ctx.instL_append]
+        have hL := Ctx.get_eq_entry_rename
+          ((E₁.get .here).block.params{rLs} ++ ((E₁.get .here).block.indices s){rLs})
+          (Fin.castAdd ((blockSig P b syn bev).nindices s) q) q.val (by have := q.isLt; omega) rfl
+        have hR := Ctx.get_eq_entry_rename ((E₁.get .here).block.params{rLs}) q q.val q.isLt rfl
+        rw [hL, hR, Expr.rename_rename, Ctx.entry_append_left _ _ (Nat.zero_le _) q.isLt]
+        congr 1
+      change E₁[Γ_tgt] ⊢ ps q : (H.tele.get (Fin.castAdd ((blockSig P b syn bev).nindices s) q)).subst _
+      rw [hget, Expr.rename_subst]
+      convert hv using 2
+      funext u; simp [Subst.precomp, Fin.append_left]; rfl
+    | right i =>
+      simp only [Fin.append_right]
+      have hv := hIdxSub i
+      have hget : H.tele.get (Fin.natAdd (blockSig P b syn bev).nparams i) =
+          ((Ctx.entry ((E₁.get .here).block.indices s) (p := bev.fe.np + i.val)
+            (Nat.le_add_right _ _) (Nat.add_lt_add_left i.isLt _)){rLs}).rename
+            (Fin.castLE (Nat.add_le_add_left i.isLt.le _)) := by
+        change ((E₁.get .here).block.params ++ (E₁.get .here).block.indices s){rLs}.get _ = _
+        rw [Ctx.instL_append]
+        conv_lhs => rw [Ctx.get_eq_entry_rename _ _ (bev.fe.np + i.val) (by have := i.isLt; change _ < bev.fe.np + (blockSig P b syn bev).nindices s; omega) rfl,
+          Ctx.entry_append_right _ _ (Nat.zero_le _) (Nat.le_add_right _ _) (Nat.add_lt_add_left i.isLt _)]
+        rw [Ctx.entry_instL]
+      change E₁[Γ_tgt] ⊢ is (i.cast hn.symm) : (H.tele.get (Fin.natAdd (blockSig P b syn bev).nparams i)).subst _
+      rw [hget, Expr.rename_subst]
+      unfold Inductive.indexType at hv
+      convert hv using 2
+      · funext w; cases w using Fin.addCases with
+        | left q => simp [Subst.precomp, Fin.append_left]
+        | right prev =>
+          simp only [Subst.precomp, Fin.append_right]
+          have h1 : Fin.castLE (Nat.add_le_add_left i.isLt.le bev.fe.np) (Fin.natAdd bev.fe.np prev) =
+              Fin.natAdd bev.fe.np (prev.castLE i.isLt.le) := Fin.ext (by simp)
+          rw [h1, Fin.append_right]
+      · exact congrArg (InstLevel.inst rLs) (Ctx.proj_eq_entry i _).symm
+  have hsat := headSpec_saturate_beta H (Fin.append ps (fun i => is (i.cast hn.symm))) hHwf.1 hHwf.2 hargSub
+  have hbodyEq : H.body.subst (Fin.append ps (fun i => is (i.cast hn.symm))) =
+      (E₁.get .here).block.sortType .here (.inl s) rLs ps (fun i => is (i.cast hn.symm)) := by
+    simp only [H, indHeadSpec, Inductive.sortType, Expr.subst_ind, Expr.subst_var]
+    congr 1
+    · funext v
+      have hv : (⟨v.val, by have := v.isLt; omega⟩ : Fin (bev.fe.np + (blockSig P b syn bev).nindices s)) =
+          Fin.castAdd ((blockSig P b syn bev).nindices s) v := Fin.ext rfl
+      change Fin.append ps (fun i => is (i.cast hn.symm)) _ = _
+      rw [hv, Fin.append_left]
+    · funext v
+      have hv : (⟨bev.fe.np + v.val, Nat.add_lt_add_left v.isLt bev.fe.np⟩ :
+            Fin (bev.fe.np + (blockSig P b syn bev).nindices s)) =
+          Fin.natAdd bev.fe.np v := Fin.ext rfl
+      change Fin.append ps (fun i => is (i.cast hn.symm)) _ = _
+      rw [hv, Fin.append_right]
+  have hretEq : H.ret.subst (Fin.append ps (fun i => is (i.cast hn.symm))) = .sort bev.fe.level{rLs} := rfl
+  have hsat' : E₁[Γ_tgt] ⊢ H.term.wkClosed.apps (Fin.append ps (fun i => is (i.cast hn.symm))) ≡
+      (E₁.get .here).block.sortType .here (.inl s) rLs ps (fun i => is (i.cast hn.symm)) :
+      .sort bev.fe.level{rLs} := by
+    exact hbodyEq ▸ hretEq ▸ hsat
+  exact ⟨majorG, _, _, hrestEq, hmajorCl, htoT, hargsRd, hsat'⟩
+
+resume_proof restore_major_term_parts := by
+  rename_i a
+  have hjEq : j = Fin.natAdd b.types.length a := hjFrom
+  have hsSortEq : sSort = .inr a := by dsimp only [sSort]; rw [hjFrom, toSortIdx_fromSortIdx]
+  let e := bev.entry a
+  have hfamA : (syn.genSorts j).family = .privFam a.val := by
+    have hfam1 := hfam
+    rw [hjEq] at hfam1
+    have hnotlt : ¬ (b.types.length + a.val < b.types.length) := by omega
+    simp only [famHead, memberHeadT, Fin.val_natAdd, hnotlt, ↓reduceDIte, Nat.add_sub_cancel_left,
+      a.isLt, ↓reduceIte, Option.map_some, SessionHead.toGen, Option.some.injEq] at hfam1
+    rw [hjEq]; exact hfam1
+  have hPsub_Γ : E₁[(LocalTele.ofCtx Γ).toCtx] ⊢ (fun q => (ps q).subst (LocalTele.ofCtx Γ).letSubst) ⊣
+      (E₁.get .here).block.params{rLs} := by
+    rw [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst]
+    intro q; simpa only [Expr.subst_id] using ctxEquiv_toLeft hEq (hSubP q)
+  obtain ⟨g_hd, t_hd, hinst, ht_hd, hrd_hd⟩ := auxTemplate_reads_ind P b syn bev hlay a
+    (Ξ := LocalTele.ofCtx Γ) (φ := localMapT pref n_ctx)
+    (vs := OpenTermH.vars syn.genP) (ts := syn.genP.map fun p => Term.free p.1)
+    (by simp [OpenTermH.vars, hPlen]) (genTerm_toTerm?_free_vars syn.genP)
+    (by rw [localTele_ofCtx_toCtx]; exact hΓ) hpsRd hPsub_Γ
+  have hrestEq : restoreExprT syn.genP M.template M.recName majorG =
+      some (g_hd.apps (OpenTermH.vars (syn.genSorts j).indices)) := by
+    have hsp' : majorG.spine = (.const (.privFam a.val) blockLs,
+        OpenTermH.vars syn.genP ++ OpenTermH.vars (syn.genSorts j).indices) := by
+      rw [hsp, hfamA]
+    rw [restoreExprT_const_spine syn.genP M.template M.recName hsp']
+    have hmapM : (OpenTermH.vars syn.genP ++ OpenTermH.vars (syn.genSorts j).indices).mapM
+        (restoreExprT syn.genP M.template M.recName) =
+        some (OpenTermH.vars syn.genP ++ OpenTermH.vars (syn.genSorts j).indices) := by
+      rw [list_mapM_append_iff]
+      exact ⟨_, _, restoreExprT_free_vars .., restoreExprT_free_vars .., rfl⟩
+    have hrecN : M.recName (.privFam a.val) = none := rfl
+    have htplA : M.template (.privFam a.val) =
+        some (auxTemplate syn.genP (syn.registry[a]).key (syn.registry[a]).key.containerOcc) := by
+      simp [M, restoreMaps, a.isLt]
+    rw [hrecN, htplA]
+    simp only [OpenTermH.vars, List.length_append, List.length_map, Nat.le_add_right, ↓reduceIte]
+    change Option.bind ((OpenTermH.vars syn.genP ++ OpenTermH.vars (syn.genSorts j).indices).mapM
+      (restoreExprT syn.genP M.template M.recName)) _ = _
+    rw [hmapM, Option.bind_some]
+    have htake : (OpenTermH.vars syn.genP ++ OpenTermH.vars (syn.genSorts j).indices).take syn.genP.length =
+        OpenTermH.vars syn.genP := by simp [OpenTermH.vars]
+    have hdrop : (OpenTermH.vars syn.genP ++ OpenTermH.vars (syn.genSorts j).indices).drop syn.genP.length =
+        OpenTermH.vars (syn.genSorts j).indices := by simp [OpenTermH.vars]
+    rw [htake, hdrop, hinst]; rfl
+  have hcl_res : (g_hd.apps (OpenTermH.vars (syn.genSorts j).indices)).ClosedAt 0 :=
+    restoreExprT_closedAt syn.genP M.template M.recName
+      (restoreMaps_template_props P b syn bev ctorNames)
+      majorG.treeSize (Nat.le_refl _) hrestEq hmajorCl
+  have htoT : GenTerm.toTerm? (g_hd.apps (OpenTermH.vars (syn.genSorts j).indices)) =
+      some (((syn.genSorts j).indices.map fun p => Term.free p.1).foldl Term.app t_hd) :=
+    genTerm_toTerm?_apps ht_hd (genTerm_toTerm?_mapM_free_vars (syn.genSorts j).indices)
+  let us' : Fin e.J.nlevels → Level syn.recUniverses.length := fun k => (e.us k){rLs}
+  let auxPs : Fin e.J.nparams → Expr _ syn.recUniverses.length n_ctx :=
+    fun q => ((auxParams P b syn bev a q){rLs}).subst ps
+  let H := indHeadSpec E₁ (.there e.η) e.sort us'
+  have hrd_all : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx)
+      (((syn.genSorts j).indices.map fun p => Term.free p.1).foldl Term.app t_hd)
+      ((H.term.wkClosed.apps auxPs).apps (fun i : Fin (e.J.nindices e.sort) =>
+        is ((i.cast e.nidx_eq).cast hn.symm))) := by
+    have hlenC : ((syn.genSorts j).indices.map fun p => Term.free p.1).length = e.J.nindices e.sort := by
+      rw [List.length_map, hIdxLen, hn]; exact e.nidx_eq.symm
+    refine reads_apps_fin hlenC hrd_hd (fun i => ?_)
+    have h1 := hisRd ((i.cast e.nidx_eq).cast hn.symm)
+    simpa using h1
+
+  clear * - hsSortEq hcl_res htoT hrd_all hrestEq hE₁ hB hIdxTy hn hpsTy
+
+finish_proof restore_major_term_parts := by
+  have hHwf := indHeadSpec_wf (η := .there e.η) (s := e.sort) (ls := us') hE₁
+  have hauxPsEq : (E₁.get .here).block.auxParams .here a rLs ps = auxPs :=
+    funext fun q => Layered.Check.auxParams_here_var P.E I a rLs ps q
+  have hauxPsTy : ∀ q : Fin e.J.nparams,
+      E₁[Γ_tgt] ⊢ auxPs q : (E₁.get (.there e.η)).block.paramType us' auxPs q := by
+    intro q
+    have h := hB.auxParams_typed a q hpsTy
+    have hauxL : (E₁.get .here).block.auxLevels a rLs = us' := rfl
+    rwa [hauxPsEq, hauxL] at h
+  have hauxSub : E₁[Γ_tgt] ⊢ auxPs ⊣ (E₁.get (.there e.η)).block.params{us'} :=
+    params_substWF hauxPsTy
+  have hisAuxTy : ∀ i : Fin (e.J.nindices e.sort),
+      E₁[Γ_tgt] ⊢ is ((i.cast e.nidx_eq).cast hn.symm) :
+        (E₁.get (.there e.η)).block.indexType us' e.sort auxPs
+          (fun i' => is ((i'.cast e.nidx_eq).cast hn.symm)) i := by
+    intro i
+    have h1 := hIdxTy ((i.cast e.nidx_eq).cast hn.symm)
+    have hIdxEnt : (E₁.allIndexTele .here rLs sSort ps).entry
+          (p := n_ctx + ((i.cast e.nidx_eq).cast hn.symm).val) (Nat.le_add_right _ _)
+          (Nat.add_lt_add_left ((i.cast e.nidx_eq).cast hn.symm).isLt _) =
+        ((Ctx.entry ((E₁.get (.there e.η)).block.indices e.sort) (p := e.J.nparams + i.val)
+          (Nat.le_add_right _ _) (Nat.add_lt_add_left i.isLt _)){us'}).subst (Subst.liftN auxPs i.val) := by
+      have hgo : ∀ (sX : (blockSig P b syn bev).SortIdx) (_ : sX = .inr a)
+          (hni : (blockSig P b syn bev).allNindices sX = (blockSig P b syn bev).allNindices (.inr a)),
+          (E₁.allIndexTele .here rLs sX ps).entry
+            (p := n_ctx + ((i.cast e.nidx_eq).cast hni.symm).val) (Nat.le_add_right _ _)
+            (Nat.add_lt_add_left ((i.cast e.nidx_eq).cast hni.symm).isLt _) =
+          ((Ctx.entry ((E₁.get (.there e.η)).block.indices e.sort) (p := e.J.nparams + i.val)
+            (Nat.le_add_right _ _) (Nat.add_lt_add_left i.isLt _)){us'}).subst (Subst.liftN auxPs i.val) := by
+        intro sX hsX hni; subst hsX
+        have hcastEnt : ∀ {a₀ m₁ m₂ : Nat} (hm : m₁ = m₂)
+            (D : Ctx (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length a₀ m₁)
+            {p : Nat} (ha : a₀ ≤ p) (hb : p < m₂),
+            Ctx.entry (D.castEnd hm) ha hb = Ctx.entry D ha (hm ▸ hb) := by
+          intro _ _ _ hm _ _ _ _; subst hm; rfl
+        unfold Env.allIndexTele Inductive.indexTele
+        dsimp only
+        rw [hcastEnt]
+        have hSub := Ctx.entry_substN (σ := auxPs) (k := e.J.nindices e.sort)
+          (Γ := ((E₁.get (.there e.η)).block.indices e.sort){us'})
+          (hb := Nat.le_add_right _ _) (hp := Nat.add_lt_add_left i.isLt _)
+          (hb' := Nat.le_add_right _ _) (hp' := Nat.add_lt_add_left i.isLt _)
+        rw [← Ctx.entry_instL] at hSub
+        have hAuxEq : ((E₁.get .here).block.auxParams .here a rLs ps) = auxPs := hauxPsEq
+        rw [hAuxEq]
+        exact hSub
+      exact hgo sSort hsSortEq hn
+    rw [hIdxEnt, Expr.subst_subst] at h1
+    unfold Inductive.indexType
+    convert h1 using 2
+    · funext v; cases v using Fin.addCases with
+      | left q =>
+        simp only [Subst.comp, Subst.liftN_castAdd, Expr.wkN_eq_rename, Expr.rename_subst, Fin.append_left]
+        rw [show Subst.precomp _ (Ren.wkN i.val) = Subst.id from
+          funext fun u => by simp [Subst.precomp, Ren.wkN, Fin.append_left, Subst.id], Expr.subst_id]
+      | right r =>
+        simp only [Subst.comp, Subst.liftN_var, Expr.subst_var, Fin.append_right]; rfl
+    · exact congrArg (InstLevel.inst us') (Ctx.proj_eq_entry i _)
+  have hargSub : E₁[Γ_tgt] ⊢ Fin.append auxPs (fun i => is ((i.cast e.nidx_eq).cast hn.symm)) ⊣ H.tele := by
+    intro v; cases v using Fin.addCases with
+    | left q =>
+      simp only [Fin.append_left]
+      have hv := hauxSub q
+      have hget : H.tele.get (Fin.castAdd (e.J.nindices e.sort) q) =
+          (((E₁.get (.there e.η)).block.params{us'}).get q).rename (Fin.castAdd _) := by
+        change ((E₁.get (.there e.η)).block.params ++ (E₁.get (.there e.η)).block.indices e.sort){us'}.get _ = _
+        rw [Ctx.instL_append]
+        have hL := Ctx.get_eq_entry_rename
+          ((E₁.get (.there e.η)).block.params{us'} ++ ((E₁.get (.there e.η)).block.indices e.sort){us'})
+          (Fin.castAdd (e.J.nindices e.sort) q) q.val (by have := q.isLt; omega) rfl
+        have hR := Ctx.get_eq_entry_rename ((E₁.get (.there e.η)).block.params{us'}) q q.val q.isLt rfl
+        rw [hL, hR, Expr.rename_rename, Ctx.entry_append_left _ _ (Nat.zero_le _) q.isLt]
+        congr 1
+      change E₁[Γ_tgt] ⊢ auxPs q : (H.tele.get (Fin.castAdd (e.J.nindices e.sort) q)).subst _
+      rw [hget, Expr.rename_subst]
+      convert hv using 2
+      funext u; simp [Subst.precomp, Fin.append_left]
+    | right i =>
+      simp only [Fin.append_right]
+      have hv := hisAuxTy i
+      have hget : H.tele.get (Fin.natAdd e.J.nparams i) =
+          ((Ctx.entry ((E₁.get (.there e.η)).block.indices e.sort) (p := e.J.nparams + i.val)
+            (Nat.le_add_right _ _) (Nat.add_lt_add_left i.isLt _)){us'}).rename
+            (Fin.castLE (Nat.add_le_add_left i.isLt.le _)) := by
+        change ((E₁.get (.there e.η)).block.params ++ (E₁.get (.there e.η)).block.indices e.sort){us'}.get _ = _
+        rw [Ctx.instL_append]
+        conv_lhs => rw [Ctx.get_eq_entry_rename _ _ (e.J.nparams + i.val) (by have := i.isLt; omega) rfl,
+          Ctx.entry_append_right _ _ (Nat.zero_le _) (Nat.le_add_right _ _) (Nat.add_lt_add_left i.isLt _)]
+        rw [Ctx.entry_instL]
+      change E₁[Γ_tgt] ⊢ is ((i.cast e.nidx_eq).cast hn.symm) : (H.tele.get (Fin.natAdd e.J.nparams i)).subst _
+      rw [hget, Expr.rename_subst]
+      unfold Inductive.indexType at hv
+      convert hv using 2
+      · funext w; cases w using Fin.addCases with
+        | left q => simp [Subst.precomp, Fin.append_left]
+        | right prev =>
+          simp only [Subst.precomp, Fin.append_right]
+          have h1 : Fin.castLE (Nat.add_le_add_left i.isLt.le e.J.nparams) (Fin.natAdd e.J.nparams prev) =
+              Fin.natAdd e.J.nparams (prev.castLE i.isLt.le) := Fin.ext (by simp)
+          rw [h1, Fin.append_right]
+      · exact congrArg (InstLevel.inst us') (Ctx.proj_eq_entry i _).symm
+  have hsat := headSpec_saturate_beta H (Fin.append auxPs (fun i => is ((i.cast e.nidx_eq).cast hn.symm))) hHwf.1 hHwf.2 hargSub
+  have happsEq : H.term.wkClosed.apps (Fin.append auxPs (fun i => is ((i.cast e.nidx_eq).cast hn.symm))) =
+      (H.term.wkClosed.apps auxPs).apps (fun i => is ((i.cast e.nidx_eq).cast hn.symm)) :=
+    Expr.apps_append H.term.wkClosed auxPs _
+  have hbodyEq : H.body.subst (Fin.append auxPs (fun i => is ((i.cast e.nidx_eq).cast hn.symm))) =
+      (E₁.get .here).block.sortType .here (.inr a) rLs ps (fun i => is (i.cast hn.symm)) := by
+    simp only [H, indHeadSpec, Inductive.sortType, Expr.subst_ind, Expr.subst_var, hauxPsEq]
+    have hauxL : (E₁.get .here).block.auxLevels a rLs = us' := rfl
+    rw [hauxL]
+    congr 1
+    · funext q
+      have hq : (⟨q.val, _⟩ : Fin (e.J.nparams + e.J.nindices e.sort)) = Fin.castAdd _ q := Fin.ext rfl
+      rw [hq, Fin.append_left]
+    · funext i
+      have hi : (⟨e.J.nparams + i.val, _⟩ : Fin (e.J.nparams + e.J.nindices e.sort)) = Fin.natAdd _ i := Fin.ext rfl
+      rw [hi, Fin.append_right]; rfl
+  have hretEq : H.ret.subst (Fin.append auxPs (fun i => is ((i.cast e.nidx_eq).cast hn.symm))) =
+      .sort bev.fe.level{rLs} := by
+    simp only [H, indHeadSpec, Expr.subst_sort, Expr.sort.injEq]
+    have hblk : (E₁.get (.there e.η)).block.level = (P.E.get e.η).block.level := by
+      change ((P.E.get e.η).map (.step .refl)).block.level = (P.E.get e.η).block.level
+      rw [Entry.block_map]; rfl
+    rw [hblk, ← Level.inst_inst, e.level_eq]
+  have hsat' : E₁[Γ_tgt] ⊢ (H.term.wkClosed.apps auxPs).apps (fun i => is ((i.cast e.nidx_eq).cast hn.symm)) ≡
+      (E₁.get .here).block.sortType .here (.inr a) rLs ps (fun i => is (i.cast hn.symm)) :
+      .sort bev.fe.level{rLs} := by
+    convert hsat using 1
+    · exact happsEq.symm
+    · exact hbodyEq.symm
+    · exact hretEq.symm
+  exact ⟨_, _, _, hrestEq, hcl_res, htoT, hrd_all, hsat'⟩
+
+/-- Restore `majorTerm j = OpenTermH.apps (.const (syn.genSorts j).family blockLevels)
+(OpenTermH.vars syn.genP ++ OpenTermH.vars (syn.genSorts j).indices)` in any well-formed context `Γ`
+with `CtxEquiv E₁ Γ Γ_tgt`, parameter variables at `0 .. np-1`, and index variables at `n_idx .. n_idx + ni - 1`. -/
+theorem restore_major_term (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+    {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
+    (ctorNames : Fin syn.registry.length → List Name)
+    (j : Fin (memberCountT b syn.registry))
+    {n_ctx n_idx : Nat} {pref : List Nat} (hlen : pref.length = n_ctx) (hnd_pref : pref.Nodup)
+    (hnp_le : bev.fe.np ≤ n_ctx)
+    (hprefP : ∀ q : Fin bev.fe.np, pref[q.val]'(by omega) = (syn.genP[q.val]'(by
+      have := bev.reads.2.2.2.2.2.2.1.1; omega)).1)
+    (hidx_le : n_idx + (blockSig P b syn bev).allNindices (toSortIdx b.types.length syn.registry.length j) ≤ n_ctx)
+    (hprefIdx : ∀ i : Fin ((blockSig P b syn bev).allNindices (toSortIdx b.types.length syn.registry.length j)),
+      pref[n_idx + i.val]'(by omega) = ((syn.genSorts j).indices[i.val]'(by
+        have h1 := blockSig_allNindices_toSortIdx P b syn bev j
+        have h2 := (bev.reads.2.2.2.2.2.2.2 j).1
+        omega)).1)
+    {Γ Γ_tgt : Ctx (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length 0 n_ctx}
+    (hEq : CtxEquiv (P.E.snoc (.inductive (blockOf P b syn bev))) Γ Γ_tgt)
+    (hΓ : (P.E.snoc (.inductive (blockOf P b syn bev)))[Γ] ⊢ ok)
+    (hSubP : (P.E.snoc (.inductive (blockOf P b syn bev)))[Γ_tgt] ⊢
+      (fun q : Fin bev.fe.np => .var (Fin.castLE hnp_le q)) ⊣
+        ((P.E.snoc (.inductive (blockOf P b syn bev))).get .here).block.params{recLs P b syn bev hlay})
+    (hIdxTy : ∀ i : Fin ((blockSig P b syn bev).allNindices (toSortIdx b.types.length syn.registry.length j)),
+      (P.E.snoc (.inductive (blockOf P b syn bev)))[Γ_tgt] ⊢
+        (.var ⟨n_idx + i.val, by omega⟩ : Expr _ syn.recUniverses.length n_ctx) :
+        ((P.E.snoc (.inductive (blockOf P b syn bev))).allIndexTele .here (recLs P b syn bev hlay)
+          (toSortIdx b.types.length syn.registry.length j) (fun q => .var (Fin.castLE hnp_le q))
+          |>.entry (p := n_ctx + i.val) (Nat.le_add_right _ _) (Nat.add_lt_add_left i.isLt _)).subst
+          (Fin.append Subst.id fun prev : Fin i.val => .var ⟨n_idx + prev.val, by omega⟩)) :
+    let I := blockOf P b syn bev
+    let E₁ := P.E.snoc (.inductive I)
+    let ρ₁ := blockRoles P b syn bev
+    let rLs := recLs P b syn bev hlay
+    let hnd_rec := recUniverses_nodup P b syn hlay
+    let M := restoreMaps b syn ctorNames
+    let sSort := toSortIdx b.types.length syn.registry.length j
+    let blockLs := syn.universes.map ULevel.param
+    let majorG := OpenTermH.apps (.const (syn.genSorts j).family blockLs)
+      (OpenTermH.vars syn.genP ++ OpenTermH.vars (syn.genSorts j).indices)
+    let ps : Fin (blockSig P b syn bev).nparams → Expr _ syn.recUniverses.length n_ctx :=
+      fun q => .var (Fin.castLE hnp_le q)
+    let is : Fin ((blockSig P b syn bev).allNindices sSort) → Expr _ syn.recUniverses.length n_ctx :=
+      fun i => .var ⟨n_idx + i.val, by have hi := i.isLt; dsimp [sSort] at hi; omega⟩
+    ∃ (g_maj : GenTerm) (t_maj : Term)
+      (e_maj : Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length n_ctx),
+      restoreExprT syn.genP M.template M.recName majorG = some g_maj ∧
+      g_maj.ClosedAt 0 ∧
+      GenTerm.toTerm? g_maj = some t_maj ∧
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx) t_maj e_maj ∧
+      (E₁[Γ_tgt] ⊢ e_maj ≡ (E₁.get .here).block.sortType .here sSort rLs ps is : .sort bev.fe.level{rLs}) :=
+  restore_major_term_parts P b syn bev hlay ctorNames j hlen hnd_pref hnp_le hprefP hidx_le hprefIdx hEq hΓ hSubP hIdxTy
 /-! ### 2c. Generator binder-id `Nodup` decompositions & `restore_M_tele` -/
 
 private theorem flatMap_append_perm {α β : Type} (f g : α → List β) :
@@ -2288,7 +2350,7 @@ theorem restore_motive_term (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev :
         E₁.allIndexTele .here rLs sSort (fun q => .var (Fin.castLE hnp_le q)) := by
       have h := Env.allIndexTele_subst (E := E₁) (η := .here) (ls := rLs) (s := sSort)
         (ps := .var) (σ := fun q => .var (Fin.castLE hnp_le q))
-      simpa only [Expr.subst] using h
+      simpa only [Expr.subst_var] using h
     rwa [hSubstEq] at hSub
   have hΓIdxWF : E₁[Γ ++ Δ_idx] ⊢ ok := ctxEquiv_wf_left hEq_idx hIdxTgtWF
   let nI := (blockSig P b syn bev).allNindices sSort
@@ -2327,7 +2389,7 @@ theorem restore_motive_term (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev :
       rwa [← Expr.subst_vars] at hv
     intro q
     have h1 := (hSubP q).substitution hwk
-    rw [Expr.subst, Expr.subst_subst] at h1
+    rw [Expr.subst_var, Expr.subst_subst] at h1
     exact h1
   have hIdxTy_I : ∀ i : Fin nI,
       E₁[Γ_tgt ++ E₁.allIndexTele .here rLs sSort (fun q => .var (Fin.castLE hnp_le q))] ⊢
@@ -2356,12 +2418,12 @@ theorem restore_motive_term (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev :
     convert hv using 2
     funext v; cases v using Fin.addCases with
     | left u =>
-      simp only [Subst.comp, Subst.liftN_castAdd, Expr.wkN_eq_rename, Expr.rename_subst, Expr.subst,
+      simp only [Subst.comp, Subst.liftN_castAdd, Expr.wkN_eq_rename, Expr.rename_subst, Expr.subst_var,
         Subst.precomp, Ren.wkN]
       rw [Fin.append_left]
       rfl
     | right r =>
-      simp only [Subst.comp, Subst.liftN_var, Expr.subst]
+      simp only [Subst.comp, Subst.liftN_var, Expr.subst_var]
       rw [Fin.append_right]
       exact congrArg Expr.var (Fin.ext (by simp))
   obtain ⟨g_maj, t_maj, e_maj, hrest_maj, hcl_maj, ht_maj, hrd_maj, hconv_maj⟩ :=
@@ -2408,7 +2470,7 @@ theorem restore_motive_term (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev :
   have hpsWkEq : (fun q : Fin (blockSig P b syn bev).nparams =>
         (.var (Fin.castLE hnp_le q) : Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length n_ctx).wkN nI) =
       fun q => .var (Fin.castLE (Nat.le_trans hnp_le (Nat.le_add_right n_ctx nI)) q) := by
-    funext q; simp [Expr.wkN_eq_rename, Expr.rename]; rfl
+    funext q; simp [Expr.wkN_eq_rename, Expr.rename.var]; rfl
   have hEq_mot : CtxEquiv E₁ (Γ ++ Δ_idx.snoc e_maj)
       (Γ_tgt ++ (E₁.allIndexTele .here rLs sSort (fun q => .var (Fin.castLE hnp_le q))).snoc
         ((E₁.get .here).block.sortType .here sSort rLs
@@ -2711,7 +2773,7 @@ theorem restore_M_tele (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bloc
           E₁.auxMotiveBinders .here rLs rL) := hEq_Ma
     rwa [Tele.append_assoc] at hEq'
 
-/-! ### 2d. `ctxEquiv_teleTake`, `restore_ctor_fields_small`, `restore_ctor_fields_tele`, and `restore_ih_tele_and_indices_base` -/
+/-! ### 2d. `ctxEquiv_teleTake`, `restore_ctor_fields_small`, and `restore_ctor_fields_tele` -/
 
 private theorem ctxEquiv_teleTake {ζ : Sigs} {E : Env ζ} {ℓ a n : Nat}
     {Γ₁ Γ₂ : Ctx ζ ℓ 0 a} {Δ₁ Δ₂ : Ctx ζ ℓ a (a + n)}
@@ -2820,13 +2882,13 @@ theorem restoreExpr_reads_conv_ofCtx (P : Pred) (b : BlockDecl) (syn : BlockSyn 
     intro v
     rw [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst, localTele_ofCtx_letSubst]
     have hv := hΓ.var v
-    exact ⟨Γ.get v, by simpa [Subst.id, extMap, axMap, Expr.subst_id] using hv⟩
+    exact ⟨Γ.get v, hv⟩
   have hTy' : E₁[(LocalTele.ofCtx Γ).toCtx] ⊢
       ((extMap P b syn bev (e.subst (LocalTele.ofCtx Γ_exp).letSubst)){rLs}).subst Subst.id : T := by
     rw [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst, Expr.subst_id, Expr.subst_id]
     exact hTy
   obtain ⟨t', e', ht', hrd', hconv'⟩ :=
-    restoreExpr_reads_conv P b syn bev hlay ctorNames t.treeSize (Nat.le_refl _)
+    restoreExpr_reads_conv P b syn bev hlay ctorNames
       hrest hpl hav (by rwa [localTele_ofCtx_toCtx]) hτ hlet hrd hTy'
   rw [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst, localTele_ofCtx_letSubst,
     Expr.subst_id, Expr.subst_id, Expr.subst_id] at hconv'
@@ -3121,9 +3183,7 @@ theorem apps_arg_typed_rb {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ �
     | last => exact ⟨A, ha⟩
     | cast j => exact apps_arg_typed_rb hf j
 
-/-- Restore `ih.args` and `ih.indices` at the small base context `Γ_P ++ teleTake Δ_f_small g`
-where `Δ_f_small` comes from `restore_ctor_fields_small`. -/
-theorem restore_ih_small (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+start_proof restore_ih_small_parts (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (ctorNames : Fin syn.registry.length → List Name)
     (sSort : (blockSig P b syn bev).SortIdx)
@@ -3203,7 +3263,7 @@ theorem restore_ih_small (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
   obtain ⟨_, _, _, hgenWF, _, _, _, _⟩ := hgen
   have hgcMem : gc ∈ (syn.genSorts j).ctors := List.mem_of_getElem? hgc
   have hihMem : ih ∈ gc.ihs := List.getElem_mem hih_lt
-  obtain ⟨⟨hfl0, _⟩, _, ⟨hihLen0, hihSpec⟩⟩ := genCtor_reads_spec P b syn bev hlay j c_exp gc hgc
+  obtain ⟨⟨_, _⟩, _, ⟨_, hihSpec⟩⟩ := genCtor_reads_spec P b syn bev hlay j c_exp gc hgc
   obtain ⟨_, _, hihAvAll⟩ := genCtor_avoidsPriv P b syn bev hlay j c_exp gc hgc
   obtain ⟨hargsAv, hidxAv⟩ := hihAvAll ih hihMem
   obtain ⟨hfieldsLen, hfieldsGet⟩ := list_mapM_getElem hfields_rest
@@ -3240,9 +3300,13 @@ theorem restore_ih_small (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
   have hkSpec := hihSpec k_ev
   have hihField : ih.field.val = g.val := hkSpec.1
   have hspecMatch := hkSpec.2
+  clear * - hPwf hgenWF hgcMem hihMem hargsAv hidxAv hprefEq hargsNames hidxMapLen hidxMapGet hihField
+    hspecMatch hEq_f_small hargsMapGet hargsMapLen hlay
+
+resume_proof restore_ih_small_parts := by
   -- Destruct `ev.exit g` (known to be `.recursive` by `ev.recFields_get_isRec k_ev`):
   have hisRec : ev.isRec g = true := ev.recFields_get_isRec k_ev
-  have hExitRec : ∃ (hT : ih.target = ev.recTargetFin k_ev)
+  have hExitRec : ∃ (_ : ih.target = ev.recTargetFin k_ev)
       (hargsLen : ih.args.length = recArity)
       (hidxLen : ih.indices.length = bev.fe.nidx (ev.recTargetFin k_ev)),
       (∀ i : Fin recArity,
@@ -3297,7 +3361,7 @@ theorem restore_ih_small (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
                      ih.args.map Prod.fst) (bev.fe.np + g.val + arity))
                    (OpenTerm.close bev.priv it') (κ i))) →
         (ev.exit g = ex) →
-        (∃ (hT : ih.target = ev.recTargetFin k_ev)
+        (∃ (_ : ih.target = ev.recTargetFin k_ev)
           (hargsLen : ih.args.length = recArity)
           (hidxLen : ih.indices.length = bev.fe.nidx (ev.recTargetFin k_ev)),
           (∀ i : Fin recArity,
@@ -3335,7 +3399,7 @@ theorem restore_ih_small (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
         obtain ⟨hT, hargsLen, hidxLen, hA, hI⟩ := hmatch
         have hsub : ∀ (rx : Leap.SessionTheory.RecExit bev.fe g.val),
             rx = ⟨arity, t', Δ, κ⟩ →
-            ∃ (hT' : ih.target = rx.target)
+            ∃ (_ : ih.target = rx.target)
               (hargsLen' : ih.args.length = rx.arity)
               (hidxLen' : ih.indices.length = bev.fe.nidx rx.target),
               (∀ i : Fin rx.arity,
@@ -3366,6 +3430,10 @@ theorem restore_ih_small (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
     exact hgo (ev.exit g) hspecMatch rfl
   obtain ⟨hT, hargsLen, hidxLen, hArgsRd, hIdxRd⟩ := hExitRec
   refine ⟨hihField, hT, hargsNames, by omega, ?_⟩
+  clear * - hPwf hgenWF hgcMem hihMem hargsAv hidxAv hprefEq hargsNames hidxMapLen hidxMapGet hEq_f_small
+    hargsMapGet hargsMapLen hArgsRd hIdxRd hisRec hargsLen hidxLen hlay
+
+resume_proof restore_ih_small_parts := by
   -- `Nodup` of `pref_g ++ ih.args.map Prod.fst`:
   have hPFAnd : (pref_g ++ ih.args.map Prod.fst).Nodup := by
     rw [hprefEq]
@@ -3439,6 +3507,10 @@ theorem restore_ih_small (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
     have h1 := ctxWF_teleTake_rb hFullExpWF (i.val + 1) i.isLt
     rw [teleTake_succ (ev.recTele k_ev) i] at h1
     cases h1 with | snoc _ hA => exact hA
+  clear * - hargsAv hidxAv hprefEq hargsNames hidxMapLen hidxMapGet hargsMapGet hargsMapLen hArgsRd hIdxRd
+    hargsLen hidxLen hPFAnd hEq_g hconvExp hExpΦ_g_wf hRecTeleAt hlay hNoRecToAll
+
+resume_proof restore_ih_small_parts := by
   -- Build `Δ_args` step-by-step via `restoreExpr_reads_conv_ofCtx`:
   have hgo : ∀ (m : Nat) (hm : m ≤ recArity),
       ∃ Δ_m : Ctx (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length
@@ -3534,6 +3606,10 @@ theorem restore_ih_small (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
   rw [teleTake_full] at hExtFullWF hEq_args
   have hΓargsWF : E₁[Γ_g ++ Δ_args] ⊢ ok := ctxEquiv_wf_left hEq_args hExtFullWF
   refine ⟨Δ_args, htr_args, hEq_args, ?_⟩
+  clear * - hΓargsWF hconvExp hEq_args hIdxRd hidxAv hidxMapGet hidxMapLen hidxLen hargsNames hprefEq hlay
+    hNoRecToAll
+
+finish_proof restore_ih_small_parts := by
   -- Restore each `ih.indices[i]` using `apps_arg_typed_rb` + `pi_body_isType_rb` on `hconvExp.right`:
   have ⟨uBody, hAppsExpTy⟩ := pi_body_isType_rb (ev.recTele k_ev) hconvExp.right
   have hExpMapFull : (extMapCtx P b syn bev (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
@@ -3544,7 +3620,6 @@ theorem restore_ih_small (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
     unfold extMapCtx
     rw [axMapCtx_append, axMapCtx_append, Ctx.instL_append, Ctx.instL_append]
     exact congrArg (fun X => X ++ _ ++ _) (congrArg (InstLevel.inst rLs) (extMapCtx_paramsUp_rb P b syn bev))
-  intro i
   obtain ⟨it', hitEq, hitCl, hitPl, hitRd⟩ := hIdxRd i
   have hitAv : it'.AvoidsPriv bev.priv := hidxAv i.val (by omega) it' hitEq
   have hrestI : restoreExprT syn.genP (restoreMaps b syn ctorNames).template
@@ -3583,6 +3658,80 @@ theorem restore_ih_small (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
       (localMapT (pref_g ++ args'.map Prod.fst) (bev.fe.np + g.val + recArity)) t_i e_i := by
     rwa [hprefEq, hargsNames]
   exact ⟨t_i, e_i, (extMap P b syn bev T_exp){rLs}, hcl_i, ht_i, hrd_i', hconv_i⟩
+
+/-- Restore `ih.args` and `ih.indices` at the small base context `Γ_P ++ teleTake Δ_f_small g`
+where `Δ_f_small` comes from `restore_ctor_fields_small`. -/
+theorem restore_ih_small (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+    {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
+    (ctorNames : Fin syn.registry.length → List Name)
+    (sSort : (blockSig P b syn bev).SortIdx)
+    (c : Fin ((blockSig P b syn bev).allNctors sSort))
+    (gc : GenCtorT (memberCountT b syn.registry))
+    (hgc : (syn.genSorts (fromSortIdx b.types.length syn.registry.length sSort)).ctors[(toExpCtorIdx P b syn bev sSort c).val]? = some gc)
+    (fields' : List (OpenBinderH GenHead))
+    (hfields_rest : gc.fields.mapM (fun p =>
+      (restoreExprT syn.genP (restoreMaps b syn ctorNames).template
+        (restoreMaps b syn ctorNames).recName p.2).map (p.1, ·)) = some fields')
+    (Δ_f_small : Ctx (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length
+      bev.fe.np (bev.fe.np + (bev.ctor (fromSortIdx b.types.length syn.registry.length sSort)
+        (toExpCtorIdx P b syn bev sSort c)).nf))
+    (hEq_f_small : CtxEquiv (P.E.snoc (.inductive (blockOf P b syn bev)))
+      (((P.E.snoc (.inductive (blockOf P b syn bev))).get .here).block.params{recLs P b syn bev hlay} ++ Δ_f_small)
+      (((P.E.snoc (.inductive (blockOf P b syn bev))).get .here).block.params{recLs P b syn bev hlay} ++
+        (extMapCtx P b syn bev (bev.ctor (fromSortIdx b.types.length syn.registry.length sSort)
+          (toExpCtorIdx P b syn bev sSort c)).Φ){recLs P b syn bev hlay}))
+    (k : Fin ((blockSig P b syn bev).allCtorNIhs sSort c))
+    (args' : List (OpenBinderH GenHead)) (indices' : List GenTerm)
+    (hih_lt : k.val < gc.ihs.length)
+    (hargs_rest : (gc.ihs[k.val]'hih_lt).args.mapM (fun p =>
+      (restoreExprT syn.genP (restoreMaps b syn ctorNames).template
+        (restoreMaps b syn ctorNames).recName p.2).map (p.1, ·)) = some args')
+    (hidx_rest : (gc.ihs[k.val]'hih_lt).indices.mapM
+      (restoreExprT syn.genP (restoreMaps b syn ctorNames).template
+        (restoreMaps b syn ctorNames).recName) = some indices') :
+    let I := blockOf P b syn bev
+    let E₁ := P.E.snoc (.inductive I)
+    let ρ₁ := blockRoles P b syn bev
+    let rLs := recLs P b syn bev hlay
+    let hnd_rec := recUniverses_nodup P b syn hlay
+    let j := fromSortIdx b.types.length syn.registry.length sSort
+    let c_exp := toExpCtorIdx P b syn bev sSort c
+    let ev := bev.ctor j c_exp
+    let k_ev : Fin ev.recFields.length := ⟨k.val, by
+      cases sSort with
+      | inl s => exact k.isLt
+      | inr a => exact k.isLt⟩
+    let g := ev.recFields[k_ev]
+    let recArity := ev.recArity k_ev
+    let Γ_g := (E₁.get .here).block.params{rLs} ++ teleTake Δ_f_small g.val g.isLt.le
+    let pref_g := syn.genP.map Prod.fst ++ (fields'.take g.val).map Prod.fst
+    let hlen_g : pref_g.length = bev.fe.np + g.val := by
+      have h1 := bev.reads.2.2.2.2.2.2.1.1
+      have ⟨⟨hfl, _⟩, _, _⟩ := genCtor_reads_spec P b syn bev hlay j c_exp gc hgc
+      have ⟨hml, _⟩ := list_mapM_getElem hfields_rest
+      have hgLt : g.val < ev.nf := g.isLt
+      simp only [pref_g, List.length_append, List.length_map, List.length_take]
+      dsimp only [ev] at hgLt ⊢; omega
+    let ih := gc.ihs[k.val]'hih_lt
+    ih.field.val = g.val ∧
+    ih.target = ev.recTargetFin k_ev ∧
+    args'.map Prod.fst = ih.args.map Prod.fst ∧
+    ∃ (hidxLen' : indices'.length = bev.fe.nidx (ev.recTargetFin k_ev))
+      (Δ_args : Ctx (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length
+        (bev.fe.np + g.val) (bev.fe.np + g.val + recArity)),
+      TeleReads E₁ .all ρ₁ syn.recUniverses hnd_rec pref_g hlen_g Γ_g args' Δ_args ∧
+      CtxEquiv E₁ (Γ_g ++ Δ_args)
+        ((E₁.get .here).block.params{rLs} ++ (extMapCtx P b syn bev (teleTake ev.Φ g.val g.isLt.le)){rLs} ++
+          (extMapCtx P b syn bev (ev.recTele k_ev)){rLs}) ∧
+      ∀ i : Fin (bev.fe.nidx (ev.recTargetFin k_ev)),
+        ∃ (t_i : Term) (e_i T_i : Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length
+            (bev.fe.np + g.val + recArity)),
+          (indices'[i.val]'(by omega)).ClosedAt 0 ∧
+          GenTerm.toTerm? (indices'[i.val]'(by omega)) = some t_i ∧
+          Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ_g ++ Δ_args))
+            (localMapT (pref_g ++ args'.map Prod.fst) (bev.fe.np + g.val + recArity)) t_i e_i ∧
+          (E₁[Γ_g ++ Δ_args] ⊢ e_i ≡ (extMap P b syn bev (ev.recIndices k_ev i)){rLs} : T_i) :=
+  restore_ih_small_parts P b syn bev hlay ctorNames sSort c gc hgc fields' hfields_rest Δ_f_small hEq_f_small k args' indices' hih_lt hargs_rest hidx_rest
 
 /-- Unified recursive-field argument telescope for primary and auxiliary constructors. -/
 def allIhArgTele {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
@@ -3843,10 +3992,7 @@ theorem subst_liftN_var_eq_ren_liftN {ζ : Sigs} {ℓ a b : Nat}
       rw [Subst.lift_castSucc, Ren.lift_castSucc, subst_liftN_var_eq_ren_liftN ρ k]
       simp [Expr.wk]
 
-/-- Restore `ih.args` and `ih.indices` in any well-formed context `Γ ++ Δ_f` whose prefix
-contains `syn.genP` and whose fields match `dec.srcFields sSort c`. Aligns directly with
-`allIhArgTele` and `allIhArgIndices`. -/
-theorem restore_ih_tele_and_indices (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+start_proof restore_ih_tele_and_indices_parts (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (ctorNames : Fin syn.registry.length → List Name)
     (sSort : (blockSig P b syn bev).SortIdx)
@@ -3901,7 +4047,7 @@ theorem restore_ih_tele_and_indices (P : Pred) (b : BlockDecl) (syn : BlockSyn b
       simp only [pref_f, List.length_append, List.length_map, hlen]
       dsimp only [arity, ι] at hnf ⊢; omega
     let psVar : Fin ι.nparams → Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (n_ctx + arity) :=
-      fun q => .var ⟨q.val, by have := q.isLt; dsimp [ι, blockSig] at *; omega⟩
+      fun q => .var ⟨q.val, Nat.lt_of_lt_of_le q.isLt (hnp_le.trans (Nat.le_add_right _ _))⟩
     let fdsVar : Fin (ι.allCtorNfields sSort c) → Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (n_ctx + arity) :=
       fun f => .var ⟨n_ctx + ((dec.ctorPerm sSort c).toLean ⟨f.val, by have hf := f.isLt; dsimp [ι, arity, IndSig.allCtorArity] at hf ⊢; omega⟩).val,
         by have hlt := ((dec.ctorPerm sSort c).toLean ⟨f.val, by have hf := f.isLt; dsimp [ι, arity, IndSig.allCtorArity] at hf ⊢; omega⟩).isLt; dsimp [ι, arity] at hlt ⊢; omega⟩
@@ -3942,7 +4088,7 @@ theorem restore_ih_tele_and_indices (P : Pred) (b : BlockDecl) (syn : BlockSyn b
   have hnidxEq : ι.allNindices target = bev.fe.nidx (ev.recTargetFin k_ev) := by
     rw [← htargetEq]; exact blockSig_allNindices_toSortIdx P b syn bev (ev.recTargetFin k_ev)
   -- Step 1: Small field restoration and small IH restoration:
-  obtain ⟨Δ_f_small, hfNames, htr_f_small, hEq_f_small, hEq_pub⟩ :=
+  obtain ⟨Δ_f_small, hfNames, _, hEq_f_small, hEq_pub⟩ :=
     restore_ctor_fields_small P b syn bev hlay ctorNames sSort c gc hgc fields' hfields_rest
   obtain ⟨hihField, hihTgt, hargsNames, hidxLenSmall, Δ_args_small, htr_args_small, hEq_args_small, hIdxSmall⟩ :=
     restore_ih_small P b syn bev hlay ctorNames sSort c gc hgc fields' hfields_rest
@@ -3951,11 +4097,16 @@ theorem restore_ih_tele_and_indices (P : Pred) (b : BlockDecl) (syn : BlockSyn b
     blockDecor_ihFieldPos_val P b syn bev sSort c k
   refine ⟨hihField.trans hfieldPosEq.symm, hihTgt ▸ htargetEq, hargsNames, by
     dsimp only [ev, j, c_exp, k_ev] at hidxLenSmall hnidxEq ⊢; omega, ?_⟩
+  clear * - hfieldPosEq hprefP hfresh hSubP hEq_f hΓfWF hgc hih_lt hfresh_args hlen hlay hnp_le hE₁ hPlen hnf
+    hrecArityEq hnidxEq Δ_f_small hfNames hEq_f_small hEq_pub hargsNames Δ_args_small htr_args_small
+    hEq_args_small hIdxSmall
+
+resume_proof restore_ih_tele_and_indices_parts := by
   -- Step 2: Build renamings `wkG`, `r_pub`, and `r_g = r_pub ∘ wkG`:
   let pubCtx : Ctx (P.ζ.snoc (.inductive ι)) syn.universes.length 0 (ι.nparams + arity) :=
     (E₁.get .here).block.params ++ dec.srcFields sSort c
   let wkG : Ren (bev.fe.np + g.val) (ι.nparams + arity) :=
-    fun v => ⟨v.val, by have := v.isLt; have := g.isLt; dsimp [ι, blockSig] at *; omega⟩
+    Fin.castLE (Nat.add_le_add_left (show g.val ≤ arity by rw [hnf]; exact g.isLt.le) bev.fe.np)
   let r_pub : Ren (ι.nparams + arity) (n_ctx + arity) := Ren.liftN (Fin.castLE hnp_le) arity
   let r_g : Ren (bev.fe.np + g.val) (n_ctx + arity) := r_pub.comp wkG
   -- Explicit formula for `r_g`:
@@ -4041,11 +4192,17 @@ theorem restore_ih_tele_and_indices (P : Pred) (b : BlockDecl) (syn : BlockSyn b
         (fun v : Var (ι.nparams + arity) => (Expr.var (r_pub v) : Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (n_ctx + arity))) =
         fun v => Expr.var (r_g v) := funext fun _ => rfl
     rwa [hsubEq] at h1
+  clear * - hprefP hfresh hEq_f hΓfWF hgc hih_lt hfresh_args hlen hlay hE₁ hPlen hnf hrecArityEq hnidxEq
+    hfNames hEq_f_small hargsNames Δ_args_small htr_args_small hEq_args_small hIdxSmall pubCtx wkG r_pub r_g
+    hr_g_lt hr_g_ge hSubPub Γ_g hSubRg
+
+resume_proof restore_ih_tele_and_indices_parts := by
   -- Step 4: `localMapT` compatibility for `r_g`, and freshness of `args'` in `pref_f`:
   have hgen : GenRestoreOK P.rows b syn rs :=
     hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   obtain ⟨_, _, _, hgenWF, _, _, _, _⟩ := hgen
   have hgcMem : gc ∈ (syn.genSorts j).ctors := List.mem_of_getElem? hgc
+  let ih := gc.ihs[k.val]'hih_lt
   have hihMem : ih ∈ gc.ihs := List.getElem_mem hih_lt
   have hCtorNd := genIds_ctor_nodup syn.genP syn.genSorts hgenWF.1 j gc hgcMem
   have hPFnd : (syn.genP.map Prod.fst ++ gc.fields.map Prod.fst).Nodup := by
@@ -4146,6 +4303,11 @@ theorem restore_ih_tele_and_indices (P : Pred) (b : BlockDecl) (syn : BlockSyn b
     rw [List.nodup_append] at hFA_nd
     intro hmf
     exact hFA_nd.2.2 _ hmf _ (List.mem_map.mpr ⟨y, hy, rfl⟩) rfl
+  clear * - hEq_f hΓfWF hgc hih_lt hlen hlay hE₁ hPlen hnf hrecArityEq hnidxEq hEq_f_small hargsNames
+    Δ_args_small htr_args_small hEq_args_small hIdxSmall pubCtx wkG r_pub r_g hSubPub Γ_g hSubRg hFA_nd
+    hmap_rg hfresh_args'
+
+resume_proof restore_ih_tele_and_indices_parts := by
   -- Step 5: Rename `htr_args_small` along `r_g`:
   have hExtG_wf : E₁[(E₁.get .here).block.params{rLs} ++
       (extMapCtx P b syn bev (teleTake ev.Φ g.val g.isLt.le)){rLs} ++
@@ -4211,10 +4373,15 @@ theorem restore_ih_tele_and_indices (P : Pred) (b : BlockDecl) (syn : BlockSyn b
           Ctx.renameN r_g (D.castEnd (congrArg (bev.fe.np + g.val + ·) h2)) := by
       intro _ _ _ h1 h2 h3 _; subst h1; subst h2; rfl
     have hlenA : ev.recArity k_ev = args'.length := by
-      have h1 := htr_args_small.length_eq; omega
+      exact hrecArityEq.trans hargsLenEq.symm
     exact hgo2 hlenA hrecArityEq hargsLenEq Δ_args_small
   have htr_args : TeleReads E₁ .all ρ₁ syn.recUniverses hnd_rec pref_f hlen_f (Γ ++ Δ_f) args' Δ_args :=
     hΔ_args_eq ▸ hcastTR (congrArg (n_ctx + arity + ·) hargsLenEq) _ htr_args_ren
+  clear * - hEq_f hΓfWF hgc hih_lt hlen hlay hE₁ hPlen hnf hrecArityEq hnidxEq hEq_f_small hargsNames
+    Δ_args_small hEq_args_small hIdxSmall pubCtx wkG r_pub r_g hSubPub Γ_g hSubRg hFA_nd hmap_rg hfresh_args'
+    hExtG_wf hSmallArgsWF hargsLenEq Δ_args_cast Δ_args htr_args
+
+resume_proof restore_ih_tele_and_indices_parts := by
   -- Step 6: Chain `CtxEquiv` from `Γ ++ Δ_f ++ Δ_args` through `stageRecTele` to `allIhArgTele`:
   let stageRecTele : Ctx (P.ζ.snoc (.inductive ι)) syn.universes.length (ι.nparams + arity) (ι.nparams + arity + recArity) :=
     (Ctx.renameN wkG (extMapCtx P b syn bev (ev.recTele k_ev))).castEnd (congrArg (ι.nparams + arity + ·) hrecArityEq)
@@ -4311,18 +4478,24 @@ theorem restore_ih_tele_and_indices (P : Pred) (b : BlockDecl) (syn : BlockSyn b
     have h1 := ctxEquiv_substN hΓfWF hSubPub hStageCE_rLs (by rwa [ctx_substN_var_eq_renameN])
     rw [ctx_substN_var_eq_renameN, allIhArgTele_instL, allIhArgTele_subst] at h1
     rwa [hlsEq, hpsEq, hfdsEq, hrecFdsEq] at h1
+  let Γ_tgtF := Γ_tgt ++ Ctx.substN (fun q : Fin bev.fe.np => .var (Fin.castLE hnp_le q)) arity ((dec.srcFields sSort c){rLs})
   have hCE_final : CtxEquiv E₁ (Γ ++ Δ_f ++ Δ_args)
       (Γ_tgtF ++ allIhArgTele E₁ .here rLs psVar sSort c fdsVar recFdsVar k) := by
     have h1 := ctxEquiv_trans hCE_toStage hCE_stageToBlock
     exact ctxEquiv_trans h1 (ctxEquiv_append_same_right hEq_f (ctxEquiv_wf_right h1 hΓΔargsWF))
   refine ⟨Δ_args, htr_args, hCE_final, ?_⟩
+  clear * - hgc hih_lt hlen hlay hE₁ hPlen hnf hrecArityEq hnidxEq hargsNames Δ_args_small hIdxSmall pubCtx
+    wkG r_pub r_g hSubPub Γ_g hSubRg hFA_nd hmap_rg hfresh_args' hargsLenEq Δ_args_cast Δ_args stageRecTele
+    hpsEq hfdsEq hrecFdsEq hlsEq hStageIdx hSmallArgsCastWF hΓΔargsWF hCE_toStage hΓstageWF htr_args
+
+resume_proof restore_ih_tele_and_indices_parts := by
   -- Step 7: Rename each index reading & defeq along `r_g.liftN recArity`, then chain with `hStageIdx`:
   have hSubRgLift : E₁[Γ ++ Δ_f ++ Δ_args] ⊢ (fun v => .var (r_g.liftN recArity v)) ⊣ (Γ_g ++ Δ_args_cast) := by
     have h1 := substWF_liftN_rb hSubRg (by rwa [ctx_substN_var_eq_renameN])
     rwa [ctx_substN_var_eq_renameN, subst_liftN_var_eq_ren_liftN] at h1
   have hSubPubLift : E₁[Γ ++ Δ_f ++ Ctx.renameN r_pub (stageRecTele{rLs})] ⊢
       (fun v => .var (r_pub.liftN recArity v)) ⊣ (pubCtx{rLs} ++ stageRecTele{rLs}) := by
-    have h1 := substWF_liftN_rb hSubPub (by rwa [ctx_substN_var_eq_renameN])
+    have h1 := substWF_liftN_rb hSubPub (by rw [ctx_substN_var_eq_renameN]; exact hΓstageWF)
     rwa [ctx_substN_var_eq_renameN, subst_liftN_var_eq_ren_liftN] at h1
   have hmap_rg_lift : ∀ (id : Nat) (v : Var (bev.fe.np + g.val + recArity)),
       localMapT (syn.genP.map Prod.fst ++ (fields'.take g.val).map Prod.fst ++ args'.map Prod.fst)
@@ -4412,8 +4585,12 @@ theorem restore_ih_tele_and_indices (P : Pred) (b : BlockDecl) (syn : BlockSyn b
               Fin.natAdd (bev.fe.np + g.val) ⟨pos - (bev.fe.np + g.val), by omega⟩ := Fin.ext (by simp; omega)
           rw [h1, ren_liftN_natAdd_rb]; rfl
       · simp at hlm
+  clear * - hih_lt hlen hE₁ hPlen hnf hrecArityEq hnidxEq Δ_args_small hIdxSmall pubCtx wkG r_pub r_g Γ_g
+    hargsLenEq Δ_args stageRecTele hpsEq hfdsEq hrecFdsEq hlsEq hStageIdx hSmallArgsCastWF hΓΔargsWF
+    hCE_toStage hSubRgLift hSubPubLift hmap_rg_lift
+
+resume_proof restore_ih_tele_and_indices_parts := by
   -- For each index `i`:
-  intro i
   let i_ev : Fin (bev.fe.nidx (ev.recTargetFin k_ev)) := i.cast hnidxEq
   obtain ⟨t_i, e_i_small, T_i_small, hcl_i, ht_i, hrd_i_small, hconv_i_small⟩ := hIdxSmall i_ev
   -- Cast `e_i_small` across `hrecArityEq` (definitional on both branches, explicit via helper):
@@ -4449,17 +4626,9 @@ theorem restore_ih_tele_and_indices (P : Pred) (b : BlockDecl) (syn : BlockSyn b
       (T_i_small.rename (Fin.cast (congrArg (bev.fe.np + g.val + ·) hrecArityEq))).rename (r_g.liftN recArity) := by
     have h1 := hconv_i_cast.substitution hSubRgLift
     rwa [Expr.subst_vars, Expr.subst_vars, Expr.subst_vars] at h1
-  -- Transport `hStageIdx i` along `rLs`, `r_pub.liftN recArity`, and `ctxEquiv_toLeft hCE_toStage`:
-  obtain ⟨T_stage, hStageI⟩ := hStageIdx i
-  have hStageI_rLs := hStageI.instLevel rLs
-  change E₁[(pubCtx ++ stageRecTele){rLs}] ⊢ _ ≡ _ : _ at hStageI_rLs
-  rw [Ctx.instL_append rLs pubCtx] at hStageI_rLs
-  have hStageI_sub := hStageI_rLs.substitution hSubPubLift
-  rw [allIhArgIndices_instL, ← subst_liftN_var_eq_ren_liftN, allIhArgIndices_subst,
-    subst_liftN_var_eq_ren_liftN, Expr.subst_vars, Expr.subst_vars] at hStageI_sub
-  -- Align the LHS of `hStageI_sub` with the RHS of `hconv_i_ren`:
+  -- Align the staged index with the right side of `hconv_i_ren`.
   have hLhsEq : ((((extMap P b syn bev (ev.recIndices k_ev i_ev)).rename
-        ((Fin.cast (by cases sSort <;> rfl)).comp (wkG.liftN (ev.recArity k_ev)))){rLs}).rename
+        ((Fin.cast (congrArg (ι.nparams + arity + ·) hrecArityEq)).comp (wkG.liftN (ev.recArity k_ev)))){rLs}).rename
         (r_pub.liftN recArity)) =
       (((extMap P b syn bev (ev.recIndices k_ev i_ev)){rLs}).rename
         (Fin.cast (congrArg (bev.fe.np + g.val + ·) hrecArityEq))).rename (r_g.liftN recArity) := by
@@ -4471,15 +4640,25 @@ theorem restore_ih_tele_and_indices (P : Pred) (b : BlockDecl) (syn : BlockSyn b
       intro _ _ hm; subst hm
       exact (ren_liftN_comp_rb r_pub wkG _).symm
     exact hgo6 hrecArityEq
+  clear * - hLhsEq hcl_i ht_i hrd_i_ren hconv_i_ren hStageIdx hSubPubLift hlsEq hpsEq hfdsEq hrecFdsEq
+    hCE_toStage hE₁ hΓΔargsWF wkG
+
+finish_proof restore_ih_tele_and_indices_parts := by
+  -- Transport `hStageIdx i` along `rLs`, `r_pub.liftN recArity`, and `ctxEquiv_toLeft hCE_toStage`:
+  obtain ⟨T_stage, hStageI⟩ := hStageIdx i
+  have hStageI_rLs := hStageI.instLevel rLs
+  change E₁[(pubCtx ++ stageRecTele){rLs}] ⊢ _ ≡ _ : _ at hStageI_rLs
+  rw [Ctx.instL_append rLs pubCtx] at hStageI_rLs
+  have hStageI_sub := hStageI_rLs.substitution hSubPubLift
+  rw [allIhArgIndices_instL, ← subst_liftN_var_eq_ren_liftN, allIhArgIndices_subst,
+    subst_liftN_var_eq_ren_liftN, Expr.subst_vars, Expr.subst_vars] at hStageI_sub
   have hStageI_sub' : E₁[Γ ++ Δ_f ++ Ctx.renameN r_pub (stageRecTele{rLs})] ⊢
       (((extMap P b syn bev (ev.recIndices k_ev i_ev)){rLs}).rename
         (Fin.cast (congrArg (bev.fe.np + g.val + ·) hrecArityEq))).rename (r_g.liftN recArity) ≡
       allIhArgIndices E₁ .here rLs psVar sSort c fdsVar recFdsVar k i :
       (T_stage{rLs}).rename (r_pub.liftN recArity) := by
     rw [hlsEq, hpsEq, hfdsEq, hrecFdsEq] at hStageI_sub
-    have hcastEq : i.cast (by have h1 := blockSig_allNindices_toSortIdx P b syn bev (ev.recTargetFin k_ev); cases sSort <;> exact h1) = i_ev :=
-      Fin.ext rfl
-    rw [hcastEq, hLhsEq] at hStageI_sub
+    rw [← hLhsEq]
     exact hStageI_sub
   have hStageI_onΓ := ctxEquiv_toLeft hCE_toStage hStageI_sub'
   have hTyEq : E₁[Γ ++ Δ_f ++ Δ_args] ⊢
@@ -4487,6 +4666,91 @@ theorem restore_ih_tele_and_indices (P : Pred) (b : BlockDecl) (syn : BlockSyn b
       (T_stage{rLs}).rename (r_pub.liftN recArity) typ :=
     Defeq.uniqTy hE₁ hΓΔargsWF hconv_i_ren.right hStageI_onΓ.left
   exact ⟨t_i, _, _, hcl_i, ht_i, hrd_i_ren, (TypeEq.conv hTyEq hconv_i_ren).trans hStageI_onΓ⟩
+
+/-- Restore `ih.args` and `ih.indices` in any well-formed context `Γ ++ Δ_f` whose prefix
+contains `syn.genP` and whose fields match `dec.srcFields sSort c`. Aligns directly with
+`allIhArgTele` and `allIhArgIndices`. -/
+theorem restore_ih_tele_and_indices (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+    {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
+    (ctorNames : Fin syn.registry.length → List Name)
+    (sSort : (blockSig P b syn bev).SortIdx)
+    (c : Fin ((blockSig P b syn bev).allNctors sSort))
+    (gc : GenCtorT (memberCountT b syn.registry))
+    (hgc : (syn.genSorts (fromSortIdx b.types.length syn.registry.length sSort)).ctors[(toExpCtorIdx P b syn bev sSort c).val]? = some gc)
+    (fields' : List (OpenBinderH GenHead))
+    (hfields_rest : gc.fields.mapM (fun p =>
+      (restoreExprT syn.genP (restoreMaps b syn ctorNames).template
+        (restoreMaps b syn ctorNames).recName p.2).map (p.1, ·)) = some fields')
+    {n_ctx : Nat} {pref : List Nat} (hlen : pref.length = n_ctx)
+    (hnp_le : bev.fe.np ≤ n_ctx)
+    (hprefP : ∃ rest, pref = syn.genP.map Prod.fst ++ rest)
+    (hfresh : ∀ x ∈ gc.fields, x.1 ∉ pref)
+    {Γ Γ_tgt : Ctx (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length 0 n_ctx}
+    {Δ_f : Ctx (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length
+      n_ctx (n_ctx + (blockSig P b syn bev).allCtorArity sSort c)}
+    (hEq_f : CtxEquiv (P.E.snoc (.inductive (blockOf P b syn bev))) (Γ ++ Δ_f)
+      (Γ_tgt ++ Ctx.substN (fun q : Fin bev.fe.np => .var (Fin.castLE hnp_le q))
+        ((blockSig P b syn bev).allCtorArity sSort c)
+        (((blockDecor P b syn bev).srcFields sSort c){recLs P b syn bev hlay})))
+    (hΓfWF : (P.E.snoc (.inductive (blockOf P b syn bev)))[Γ ++ Δ_f] ⊢ ok)
+    (hSubP : (P.E.snoc (.inductive (blockOf P b syn bev)))[Γ_tgt] ⊢
+      (fun q : Fin bev.fe.np => .var (Fin.castLE hnp_le q)) ⊣
+        ((P.E.snoc (.inductive (blockOf P b syn bev))).get .here).block.params{recLs P b syn bev hlay})
+    (k : Fin ((blockSig P b syn bev).allCtorNIhs sSort c))
+    (args' : List (OpenBinderH GenHead)) (indices' : List GenTerm)
+    (hih_lt : k.val < gc.ihs.length)
+    (hargs_rest : (gc.ihs[k.val]'hih_lt).args.mapM (fun p =>
+      (restoreExprT syn.genP (restoreMaps b syn ctorNames).template
+        (restoreMaps b syn ctorNames).recName p.2).map (p.1, ·)) = some args')
+    (hidx_rest : (gc.ihs[k.val]'hih_lt).indices.mapM
+      (restoreExprT syn.genP (restoreMaps b syn ctorNames).template
+        (restoreMaps b syn ctorNames).recName) = some indices')
+    (hfresh_args : ∀ x ∈ (gc.ihs[k.val]'hih_lt).args, x.1 ∉ pref) :
+    let I := blockOf P b syn bev
+    let E₁ := P.E.snoc (.inductive I)
+    let ρ₁ := blockRoles P b syn bev
+    let dec := blockDecor P b syn bev
+    let ι := blockSig P b syn bev
+    let rLs := recLs P b syn bev hlay
+    let hnd_rec := recUniverses_nodup P b syn hlay
+    let arity := ι.allCtorArity sSort c
+    let recArity := ι.allCtorIhArity sSort c k
+    let target := ι.allCtorIhTarget sSort c k
+    let pref_f := pref ++ fields'.map Prod.fst
+    let hlen_f : pref_f.length = n_ctx + arity := by
+      have ⟨⟨hfl, _⟩, _, _⟩ := genCtor_reads_spec P b syn bev hlay
+        (fromSortIdx b.types.length syn.registry.length sSort) (toExpCtorIdx P b syn bev sSort c) gc hgc
+      have ⟨hml, _⟩ := list_mapM_getElem hfields_rest
+      have hnf := blockSig_allCtorArity_eq_nf P b syn bev sSort c
+      simp only [pref_f, List.length_append, List.length_map, hlen]
+      dsimp only [arity, ι] at hnf ⊢; omega
+    let psVar : Fin ι.nparams → Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (n_ctx + arity) :=
+      fun q => .var ⟨q.val, by have := q.isLt; dsimp [ι, blockSig] at *; omega⟩
+    let fdsVar : Fin (ι.allCtorNfields sSort c) → Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (n_ctx + arity) :=
+      fun f => .var ⟨n_ctx + ((dec.ctorPerm sSort c).toLean ⟨f.val, by have hf := f.isLt; dsimp [ι, arity, IndSig.allCtorArity] at hf ⊢; omega⟩).val,
+        by have hlt := ((dec.ctorPerm sSort c).toLean ⟨f.val, by have hf := f.isLt; dsimp [ι, arity, IndSig.allCtorArity] at hf ⊢; omega⟩).isLt; dsimp [ι, arity] at hlt ⊢; omega⟩
+    let recFdsVar : Fin (ι.allCtorNrecFields sSort c) → Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (n_ctx + arity) :=
+      fun r => .var ⟨n_ctx + ((dec.ctorPerm sSort c).toLean ⟨ι.allCtorNfields sSort c + r.val, by have hr := r.isLt; dsimp [ι, arity, IndSig.allCtorArity] at hr ⊢; omega⟩).val,
+        by have hlt := ((dec.ctorPerm sSort c).toLean ⟨ι.allCtorNfields sSort c + r.val, by have hr := r.isLt; dsimp [ι, arity, IndSig.allCtorArity] at hr ⊢; omega⟩).isLt; dsimp [ι, arity] at hlt ⊢; omega⟩
+    let ih := gc.ihs[k.val]'hih_lt
+    ih.field.val = ((dec.ctorPerm sSort c).toLean (ι.allCtorIhFieldPos sSort c k)).val ∧
+    toSortIdx b.types.length syn.registry.length ih.target = target ∧
+    args'.map Prod.fst = ih.args.map Prod.fst ∧
+    ∃ (hidxLen' : indices'.length = ι.allNindices target)
+      (Δ_args : Ctx (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (n_ctx + arity) (n_ctx + arity + recArity)),
+      TeleReads E₁ .all ρ₁ syn.recUniverses hnd_rec pref_f hlen_f (Γ ++ Δ_f) args' Δ_args ∧
+      CtxEquiv E₁ (Γ ++ Δ_f ++ Δ_args)
+        (Γ_tgt ++ Ctx.substN (fun q : Fin bev.fe.np => .var (Fin.castLE hnp_le q)) arity ((dec.srcFields sSort c){rLs}) ++
+          allIhArgTele E₁ .here rLs psVar sSort c fdsVar recFdsVar k) ∧
+      ∀ i : Fin (ι.allNindices target),
+        ∃ (t_i : Term) (e_i T_i : Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (n_ctx + arity + recArity)),
+          (indices'[i.val]'(by omega)).ClosedAt 0 ∧
+          GenTerm.toTerm? (indices'[i.val]'(by omega)) = some t_i ∧
+          Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ ++ Δ_f ++ Δ_args))
+            (localMapT (pref_f ++ args'.map Prod.fst) (n_ctx + arity + recArity)) t_i e_i ∧
+          (E₁[Γ ++ Δ_f ++ Δ_args] ⊢ e_i ≡
+            allIhArgIndices E₁ .here rLs psVar sSort c fdsVar recFdsVar k i : T_i) :=
+  restore_ih_tele_and_indices_parts P b syn bev hlay ctorNames sSort c gc hgc fields' hfields_rest hlen hnp_le hprefP hfresh hEq_f hΓfWF hSubP k args' indices' hih_lt hargs_rest hidx_rest hfresh_args
 
 end PrefixBuilders
 

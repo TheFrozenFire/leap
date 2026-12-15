@@ -5865,7 +5865,7 @@ theorem foldl_app_defeq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat}
       Defeq.appDF hDSort hBSort hPiTy ha hBInst
     exact foldl_app_defeq hE hΓ rest hAppEq hTy
 
-/-- Weakening a closed denoted expression (`Ξ = .nil`, `φ = fun _ => none`) to any valid
+/-- Weakening a closed denoted expression (`Ξ = .nil`, `φ = fun _ => none`) to any
 `varTele Γ` context (`wkClosed`). -/
 theorem exprDenotes_wkClosed {ζ : Sigs} {E : Env ζ}
     {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
@@ -5873,7 +5873,6 @@ theorem exprDenotes_wkClosed {ζ : Sigs} {E : Env ζ}
     {ps : List U32} {hnodup : ps.Nodup}
     {n : Nat} (Γ : Metalean.Ctx ζ ps.length 0 n) (φ : U32 → Option (Var n))
     {e : U32} {e' : Expr ζ ps.length 0} {r : RawTerm}
-    (_hΓ : E[Γ] ⊢ ok)
     (hr : RawTermDenotes nodes e r)
     (hd : ExprDenotes E .all B nodes levels ps hnodup .nil (fun _ => none) e e')
     (hp : ExprProjTeleOK E B nodes e e')
@@ -6847,7 +6846,7 @@ theorem exposeStep_defeq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
             (fun l' l u₂ hM hu₂ _ => hM.2.apply hus hu₂) hvD u V' V hu hrV (rawLvlMap_symm hmapV) hV'_lvls
         have hP0 : ExprProjTeleOK E B nodes u v₀{lsFun} :=
           ExprProjTeleOK.instL lsFun (exprProjTeleOK_rename hvP u V' V hu hrV (rawLvlMap_symm hmapV))
-        exact exprDenotes_wkClosed Γm φm hΓ hu hD0 hP0 ⟨ty₀{lsFun}, hDefEq0.right⟩
+        exact exprDenotes_wkClosed Γm φm hu hD0 hP0 ⟨ty₀{lsFun}, hDefEq0.right⟩
       have hRestDen := forall₂_rawTerm_denotes hfr hfd hfp
       obtain ⟨hD2, hP2⟩ := exprDenotes_foldl_app_of_raw hRestDen hV'Den hR2
       refine ⟨args'.foldl .app (v₀{lsFun}).wkClosed, u1, hmb2, hD2, hP2, hSpineEq.right, ?_⟩
@@ -7716,67 +7715,6 @@ private theorem rawUnivEval_mono {src₀ src₁ : Nat → Option level_ast.Univ}
   | max hc _ _ ih1 ih2 => exact .max (hlev _ _ hc) ih1 ih2
   | imax hc _ _ ih1 ih2 => exact .imax (hlev _ _ hc) ih1 ih2
 
-private theorem nodesAvoids_of_ext {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
-    {B : BindingTable E pre} {nodes₀ nodes₁ : Nat → Option expr_ast.Node}
-    (hnd : ∀ e nd, nodes₀ e = some nd → nodes₁ e = some nd)
-    {ℓ n : Nat} {e : U32} {e' : Expr ζ ℓ n}
-    (hpt : ExprProjTeleOK E B nodes₀ e e') :
-    ∀ {k : Nat}, NodesAvoids nodes₁ e k → NodesAvoids nodes₀ e k := by
-  induction hpt with
-  | bound hc =>
-    intro k hav; cases hav with
-    | bound hc1 hne =>
-      have := hnd _ _ hc; rw [hc1] at this; cases this
-      exact .bound hc hne
-    | free hc1 | sort hc1 | const hc1 | nat hc1 | str hc1
-    | app hc1 _ _ | lam hc1 _ _ | pi hc1 _ _ | letE hc1 _ _ _ | proj hc1 _ =>
-      have := hnd _ _ hc; rw [hc1] at this; cases this
-  | free hc => intro _ _; exact .free hc
-  | sort hc => intro _ _; exact .sort hc
-  | const hc => intro _ _; exact .const hc
-  | natLit hc => intro _ _; exact .nat hc
-  | strLit hc => intro _ _; exact .str hc
-  | app hc _ _ ih1 ih2 =>
-    intro k hav; cases hav with
-    | app hc1 h1 h2 =>
-      have := hnd _ _ hc; rw [hc1] at this; cases this
-      exact .app hc (ih1 h1) (ih2 h2)
-    | bound hc1 _ | free hc1 | sort hc1 | const hc1 | nat hc1 | str hc1
-    | lam hc1 _ _ | pi hc1 _ _ | letE hc1 _ _ _ | proj hc1 _ =>
-      have := hnd _ _ hc; rw [hc1] at this; cases this
-  | lam hc _ _ ih1 ih2 =>
-    intro k hav; cases hav with
-    | lam hc1 h1 h2 =>
-      have := hnd _ _ hc; rw [hc1] at this; cases this
-      exact .lam hc (ih1 h1) (ih2 h2)
-    | bound hc1 _ | free hc1 | sort hc1 | const hc1 | nat hc1 | str hc1
-    | app hc1 _ _ | pi hc1 _ _ | letE hc1 _ _ _ | proj hc1 _ =>
-      have := hnd _ _ hc; rw [hc1] at this; cases this
-  | pi hc _ _ ih1 ih2 =>
-    intro k hav; cases hav with
-    | pi hc1 h1 h2 =>
-      have := hnd _ _ hc; rw [hc1] at this; cases this
-      exact .pi hc (ih1 h1) (ih2 h2)
-    | bound hc1 _ | free hc1 | sort hc1 | const hc1 | nat hc1 | str hc1
-    | app hc1 _ _ | lam hc1 _ _ | letE hc1 _ _ _ | proj hc1 _ =>
-      have := hnd _ _ hc; rw [hc1] at this; cases this
-  | letE hc _ _ _ ih1 ih2 ih3 =>
-    intro k hav; cases hav with
-    | letE hc1 h1 h2 h3 =>
-      have := hnd _ _ hc; rw [hc1] at this; cases this
-      exact .letE hc (ih1 h1) (ih2 h2) (ih3 h3)
-    | bound hc1 _ | free hc1 | sort hc1 | const hc1 | nat hc1 | str hc1
-    | app hc1 _ _ | lam hc1 _ _ | pi hc1 _ _ | proj hc1 _ =>
-      have := hnd _ _ hc; rw [hc1] at this; cases this
-  | proj hc _ _ _ _ _ _ _ _ ih =>
-    intro k hav; cases hav with
-    | proj hc1 h1 =>
-      have := hnd _ _ hc; rw [hc1] at this; cases this
-      exact .proj hc (ih h1)
-    | bound hc1 _ | free hc1 | sort hc1 | const hc1 | nat hc1 | str hc1
-    | app hc1 _ _ | lam hc1 _ _ | pi hc1 _ _ | letE hc1 _ _ _ =>
-      have := hnd _ _ hc; rw [hc1] at this; cases this
-
 private theorem piBodyAt_of_ext {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {B : BindingTable E pre} {nodes₀ nodes₁ : Nat → Option expr_ast.Node}
     (hnd : ∀ e nd, nodes₀ e = some nd → nodes₁ e = some nd)
@@ -7802,13 +7740,6 @@ private theorem piBodyAt_of_ext {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ 
     | bound hc0 | free hc0 | sort hc0 | const hc0 | natLit hc0 | strLit hc0
     | app hc0 _ _ | lam hc0 _ _ | letE hc0 _ _ _ | proj hc0 _ _ _ _ _ _ _ _ =>
       have heq := hnd _ _ hc0; rw [hc] at heq; cases heq
-
-private theorem perm_teleMatch_map {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ₁) {ℓ a k : Nat}
-    {p : Perm k} {Δ₁ Δ₂ : Metalean.Ctx ζ₀ ℓ a (a + k)}
-    (hm : p.TeleMatch Δ₁ Δ₂) : p.TeleMatch (Δ₁.map pre) (Δ₂.map pre) := by
-  intro j
-  have hj := hm j
-  rw [tele_entry_map, tele_entry_map, ← Expr.map_rename, ← Expr.map_rename, ← Expr.map_rename, hj]
 
 /-- A checker table extension is a theory table extension of the same tables read at `U32`. -/
 theorem tableExt_tableT {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁}
