@@ -16,6 +16,40 @@ open Layered.Terms Layered.Check Layered.Session Layered.Sim
 
 namespace Layered.Stateful
 
+/-! ### Shared handle/name well-formedness bundles for `inductive.{Ind,Ctor,Nested}` -/
+
+/-- Expression and level handles of an `inductive.Ind` lie in range of `t`. -/
+def IndHandlesIn (t : term.Terms) (ind : inductive.Ind) : Prop :=
+  DeclHandlesIn t ind.d
+
+/-- Name handles of an `inductive.Ind` (including `ctors` and `all`) lie below `nLen`. -/
+def IndNamesIn (nLen : Nat) (ind : inductive.Ind) : Prop :=
+  DeclNamesIn nLen ind.d ∧
+  (∀ c ∈ ind.ctors.val, c.val < nLen) ∧
+  (∀ a ∈ ind.all.val, a.val < nLen)
+
+/-- Expression and level handles of an `inductive.Ctor` lie in range of `t`. -/
+def CtorHandlesIn (t : term.Terms) (c : inductive.Ctor) : Prop :=
+  DeclHandlesIn t c.d
+
+/-- Name handles of an `inductive.Ctor` (including `induct`) lie below `nLen`. -/
+def CtorNamesIn (nLen : Nat) (c : inductive.Ctor) : Prop :=
+  DeclNamesIn nLen c.d ∧ c.induct.val < nLen
+
+/-- Name-blind term/level well-formedness of an `inductive.Nested` state against `t`.
+Holds for both ordinary nested discovery (`local_names = none`) and zero-rank template runs
+(`local_names = some _`) where synthetic auxiliary names sit outside `env.names`. -/
+structure NestedTermsWF (nst : inductive.Nested) (t : term.Terms) : Prop where
+  locals : LocalsIn nst.locals t.scope
+  params : ∀ p ∈ nst.params.val, p.val < termLen t.scope
+  levels : ∀ l ∈ nst.levels.val, l.val < arenaLen t.u.levels
+  inds : ∀ ind ∈ nst.inds.val, IndHandlesIn t ind
+  ctors : ∀ c ∈ nst.ctors.val, CtorHandlesIn t c
+  mapping : ∀ p ∈ nst.mapping.val, p.2.val < termLen t.scope
+  groups : ∀ g ∈ nst.groups.val, g.val ≤ nst.mapping.val.length
+  replaced : ∀ p ∈ nst.replaced.contents.entries,
+    p.1.val < termLen t.scope ∧ p.2.val < termLen t.scope
+
 /-- Extending the terms with their backing kept transports the common read facts. -/
 theorem RepStoreCore.of_terms_growth {s : parse.Input} {t : term.Terms}
     {rows : U32 → Option env.Decl} (core : RepStoreCore s rows)

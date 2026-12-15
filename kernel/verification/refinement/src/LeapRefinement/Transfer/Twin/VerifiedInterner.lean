@@ -600,6 +600,43 @@ theorem verified_arena.Arena.drain_from.i1000815313_src
       · rw [ite_eq_right hemp]
         exact (body_lift_ok ((body_dite_neg hemp).symm.trans h)).1
 
+/-- `verified_interner.Interner.insert` preserves the flat backing map of `self.base`. -/
+theorem verified_interner.Interner.insert_flat {K V : Type}
+    {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K} {C : core.clone.Clone K}
+    {P : storage.PageRecord (K × V)} {self next : verified_interner.Interner K V}
+    {key : K} {value : V}
+    (h : verified_interner.Interner.insert H E S C P self key value = ok next) :
+    (alloc.sync.Arc.deref next.base).flat = (alloc.sync.Arc.deref self.base).flat := by
+  unfold verified_interner.Interner.insert at h
+  by_cases hp : self.private = true
+  · rw [ite_eq_left hp] at h
+    obtain ⟨⟨_, hm⟩, _, h⟩ := bind_eq_ok h
+    have hnext : next = { self with tail := hm } := (Result.ok_injective h).symm
+    rw [hnext]
+  · rw [ite_eq_right hp] at h
+    obtain ⟨b, _, h⟩ := bind_eq_ok h
+    by_cases hb : b = true
+    · rw [ite_eq_left hb] at h
+      by_cases hl : self.leases > 0#usize
+      · rw [ite_eq_left hl] at h
+        obtain ⟨⟨_, hm⟩, _, h⟩ := bind_eq_ok h
+        have hnext : next = { self with tail := hm } := (Result.ok_injective h).symm
+        rw [hnext]
+      · rw [ite_eq_right hl] at h
+        obtain ⟨⟨m, back⟩, hex, h⟩ := bind_eq_ok h
+        obtain ⟨m1, hins, h⟩ := bind_eq_ok h
+        have hnext : next = { self with base := back m1 } := (Result.ok_injective h).symm
+        have hfst : m = self.base := arc_exclusive_mut_fst hex
+        have hsnd : back m1 = m1 := arc_exclusive_mut_snd hex m1
+        rw [hnext]
+        change (alloc.sync.Arc.deref (back m1)).flat = (alloc.sync.Arc.deref self.base).flat
+        rw [hsnd, ← hfst]
+        exact storage.Map.insert_flat hins
+    · rw [ite_eq_right hb] at h
+      obtain ⟨⟨_, hm⟩, _, h⟩ := bind_eq_ok h
+      have hnext : next = { self with tail := hm } := (Result.ok_injective h).symm
+      rw [hnext]
+
 /-- `verified_interner.Interner.remove` preserves the flat backing map of `self.base`. -/
 theorem verified_interner.Interner.remove_flat {K V : Type}
     {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K} {C : core.clone.Clone K}
