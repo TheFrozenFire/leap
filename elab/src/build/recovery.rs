@@ -736,6 +736,8 @@ impl Recovery {
         self.failures.get(module)
     }
 
+    pub fn active(&self) -> bool { self.dir.is_some() }
+
     pub fn replaying(&self) -> bool { !self.failures.is_empty() }
 
     pub fn enter(&self, module: &str, phase: Phase) {
