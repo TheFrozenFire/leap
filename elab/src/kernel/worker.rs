@@ -4785,6 +4785,39 @@ mod tests {
     }
 
     #[test]
+    fn fork_async_reports_a_kernel_process_that_ended() {
+        // Locate the compiled `leap-elab` binary next to `target/<profile>/deps/<test-bin>`.
+        let bin = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent()?.parent().map(|d| d.join("leap-elab")))
+            .filter(|p| p.is_file());
+        let Some(bin) = bin else { return };
+        let mut kernel = BuildKernel::start_bin(&bin).unwrap();
+        kernel.publish_frozen().unwrap();
+        let name = |n: &str| format!("leap-test-fork-{}-{n}", std::process::id());
+        let (session, _) = kernel.fork_async(&name("alive")).unwrap();
+        session.cancel();
+        let pid = kernel.worker_pid().unwrap();
+        leap_sys::process::kill(pid as i32, false).unwrap();
+        while kernel.alive() { std::thread::sleep(std::time::Duration::from_millis(10)); }
+        // No process answers at the fork socket.
+        let err = kernel.fork_async(&name("gone")).unwrap_err();
+        assert!(!err.is_empty());
+        // One that takes the request and hangs up, as a kernel process that ends while answering does.
+        use std::os::linux::net::SocketAddrExt;
+        let address = std::os::unix::net::SocketAddr::from_abstract_name(fork_socket(pid)).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind_addr(&address).unwrap();
+        let hang_up = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut op = [0u8; 1];
+            stream.read_exact(&mut op).unwrap();
+        });
+        let err = kernel.fork_async(&name("hung-up")).unwrap_err();
+        hang_up.join().unwrap();
+        assert!(err.starts_with("kernel fork"), "{err}");
+    }
+
+    #[test]
     fn root_session_runs_on_existing_kernel_process_and_survives_task_thread_exit() {
         // Locate the compiled `leap-elab` binary next to `target/<profile>/deps/<test-bin>`.
         let bin = std::env::current_exe()

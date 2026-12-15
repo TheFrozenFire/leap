@@ -420,6 +420,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
         fs::write(lanes.root.join("startup.jsonl"), format!("{unit}\n")).expect("write the lanes' startup unit");
     }
     let mut recorder = track_mem.then(|| super::memory::Recorder::new(out, false));
+    let oom_start = oom_kills();
     let works: Vec<PathBuf> = (0..lanes.count).map(|i| {
         let work = lanes.root.join(format!(".recovery-{i}"));
         fs::create_dir_all(&work).expect("create a lane's recovery directory");
@@ -540,7 +541,14 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 if !zygote.claim(i) { break; }
                 idle.remove(&i);
                 let oom = *oom_batch.get_or_insert_with(oom_kills);
-                let kernel = zygote.fork_kernel(i);
+                let kernel = match zygote.fork_kernel(i) {
+                    Ok(kernel) => kernel,
+                    Err(why) => {
+                        let code = end_without_kernel(&why, oom_start, lanes, &works, &mut running, &mut leaving, &mut watch);
+                        if let Some(recorder) = &recorder { recorder.save(None); }
+                        return Fork::Parent(code);
+                    }
+                };
                 let cur_len = crate::elab::lean_meta::externs_reached_len();
                 let externs_stale = lane_externs_len[i] != cur_len;
                 lane_externs_len[i] = cur_len;
@@ -656,13 +664,45 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                     let cur_len = crate::elab::lean_meta::externs_reached_len();
                     let externs_stale = lane_externs_len[i] != cur_len;
                     lane_externs_len[i] = cur_len;
-                    let kernel = zygote.fork_kernel(i);
+                    let kernel = match zygote.fork_kernel(i) {
+                        Ok(kernel) => kernel,
+                        Err(why) => {
+                            let code = end_without_kernel(&why, oom_start, lanes, &works, &mut running, &mut leaving, &mut watch);
+                            if let Some(recorder) = &recorder { recorder.save(None); }
+                            return Fork::Parent(code);
+                        }
+                    };
                     if let Some(i) = fork(i, zygote.module_of(i), kernel, &failures[i], &mut lane_dirty[i], externs_stale, oom, &mut running, &mut watch[i]) { return Fork::Lane(i); }
                     zygote.clear_kernel_lane_extra();
                 }
             }
         }
     }
+}
+
+/// The build's exit code when its kernel process could not open a lane's kernel session.
+const KERNEL_SESSION_LOST: i32 = 1;
+
+/// End the build when its kernel process could not open a lane's kernel session (`why`): no lane can check a module.
+/// Each running lane's process is killed and reaped, its kernel session cancelled and its work abandoned, the module it
+/// was in failing; each lane done with its module is reaped. No lane checks or publishes anything after, and the build
+/// exits with [`KERNEL_SESSION_LOST`]. `oom_before`: the system's OOM kills when the lanes started, for the report.
+fn end_without_kernel(why: &str, oom_before: Option<u64>, lanes: &Lanes, works: &[PathBuf],
+    running: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>, leaving: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>,
+    watch: &mut [Watch]) -> i32 {
+    let oom = oom_before.zip(oom_kills()).map(|(a, b)| b.saturating_sub(a)).filter(|&n| n > 0);
+    eprintln!("error: the build's kernel process could not open a kernel session ({why}){}: the build stops",
+        oom.map_or(String::new(), |n| format!("; the system killed {n} processes for lack of memory since the lanes started")));
+    for (pid, process) in running.drain() {
+        std::mem::take(&mut watch[process.lane]).kill_kernel();
+        leap_sys::process::kill_and_reap(pid);
+        let stripe = super::checkpoint::Stripe::lane(lanes.checkpoints.clone(), process.lane, lanes.count);
+        abandon_lane(&stripe, &lanes.names, &works[process.lane].join("active.json"), KERNEL_SESSION_LOST);
+    }
+    for (pid, _) in leaving.drain() {
+        leap_sys::process::kill_and_reap(pid);
+    }
+    KERNEL_SESSION_LOST
 }
 
 pub(super) fn remove_outputs(out: &Path, module: &str) -> std::io::Result<()> {
@@ -866,5 +906,46 @@ mod lanes {
             "perModule": true}));
         for unit in startup.into_iter().chain(units) { text += &format!("{unit}\n"); }
         fs::write(out.join("trace.jsonl"), text).expect("write trace.jsonl");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A kernel process that cannot open a lane's session ends the build: every lane's process is killed and reaped, the
+    /// module a running lane was in fails and its stripe is abandoned, and the build's code is nonzero.
+    #[test]
+    fn a_lost_kernel_session_ends_the_build_with_its_lanes() {
+        let root = std::env::temp_dir().join(format!("leap-kernel-loss-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let lanes = Lanes { count: 2, root: root.clone(), checkpoints: root.join("checkpoints"), names: vec!["A".into(), "B".into()] };
+        fs::create_dir_all(&lanes.checkpoints).unwrap();
+        let works: Vec<PathBuf> = (0..2).map(|i| {
+            let work = root.join(format!(".recovery-{i}"));
+            fs::create_dir_all(&work).unwrap();
+            work
+        }).collect();
+        fs::write(works[0].join("active.json"), serde_json::to_vec(&Position { module: "B".into(), phase: Phase::Build }).unwrap()).unwrap();
+        let child = || std::process::Command::new("sleep").arg("600").spawn().unwrap().id() as libc::pid_t;
+        let process = |lane| LaneProcess { lane, pidfd: fs::File::open("/dev/null").unwrap().into(), done: None };
+        let (building, ending) = (child(), child());
+        let mut running = rustc_hash::FxHashMap::default();
+        running.insert(building, process(0));
+        let mut leaving = rustc_hash::FxHashMap::default();
+        leaving.insert(ending, process(1));
+        let mut watch: Vec<Watch> = (0..2).map(|_| Watch::default()).collect();
+        let code = end_without_kernel("open a kernel session for lane 0: kernel fork read: Connection reset by peer", None,
+            &lanes, &works, &mut running, &mut leaving, &mut watch);
+        assert_ne!(code, 0);
+        assert!(running.is_empty() && leaving.is_empty());
+        for pid in [building, ending] {
+            assert_eq!(leap_sys::process::try_wait(pid), Err(libc::ECHILD), "lane process {pid} reaped");
+        }
+        let row: serde_json::Value = serde_json::from_slice(&fs::read(lanes.checkpoints.join("1/status.json")).unwrap()).unwrap();
+        assert_eq!(row["module"], "B");
+        assert_eq!(row["status"], "failed");
+        assert!(lanes.checkpoints.join("gone-0").is_file());
+        fs::remove_dir_all(&root).unwrap();
     }
 }
