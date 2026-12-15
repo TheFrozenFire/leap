@@ -225,7 +225,6 @@ import Layered.Stateful.EvalPollSimWorkerSpecs
 import Layered.Stateful.PureSim
 import Layered.Stateful.ModuleFlush
 import Layered.Stateful.M6Unreached
-import Layered.Check.DeclareDecls
 import Layered.Check.JobsReady
 import Layered.Check.ModuleDirectImports
 import Layered.Check.ModuleManifestWrites
