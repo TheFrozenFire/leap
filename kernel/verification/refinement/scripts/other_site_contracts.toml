@@ -14,6 +14,7 @@ modules = [
   "Layered.Stateful.DeclareSignatureP",
   "Layered.Stateful.DeclareValidationP",
   "Layered.Stateful.FlushP",
+  "Layered.Stateful.InductiveFrontP",
   "Layered.Stateful.InductiveRunP",
   "Layered.Stateful.PureSim",
 ]
@@ -67,6 +68,9 @@ theorems = [
   { theorem = "Layered.Check.check_block_recorded_holderP" },
   { theorem = "Layered.Stateful.check_block_neutral_runP" },
 ]
+
+[contracts."Kernel.inductive.validate_all"]
+theorems = [{ theorem = "Leap.Host.Transfer.inductive.validate_all_src" }]
 
 [contracts."Kernel.native.Verifier.holds"]
 theorems = [{ theorem = "Layered.Check.nativeHolds_positive_callsP" }]
