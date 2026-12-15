@@ -824,11 +824,25 @@ impl BuildKernel {
         let env = Declarations::branch(env, w.branch.as_ref(), w.own_from);
         w.kept.resolve(env);
         let Some(i) = env.index_of(n) else { return Ok(None) };
-        if let Some(fallback) = w.kept.fallbacks.get(&i) {
-            let c = env.env.at(st, i).clone();
-            return Ok(Some(fallback.replacement(st, &c)));
-        }
-        Ok(w.kept.held.get(&i).filter(|_| w.kept.confirmed.contains(&Confirmed::Held(i))).cloned().map(Some))
+        Ok(w.kept.checked_replacement(st, env.env, i))
+    }
+
+    /// The checked axioms that differ from the elaborator's preliminary declarations
+    /// in the selected branch. The query has already finished the pending checks.
+    pub(super) fn checked_axioms(&mut self, st: &mut Store, env: &Env) -> Vec<Const> {
+        let w = match self {
+            Self::Background(w) => w,
+            #[cfg(test)]
+            Self::Local(_) => return Vec::new(),
+        };
+        if w.kept.held.is_empty() && w.kept.fallbacks.is_empty() { return Vec::new(); }
+        let view = Declarations::branch(env, w.branch.as_ref(), w.own_from);
+        w.kept.resolve(view);
+        let held = w.kept.held.keys().filter(|&i| !w.kept.fallbacks.contains_key(i));
+        held.chain(w.kept.fallbacks.keys()).copied()
+            .filter(|&i| view.index_of(env.name_at(i)) == Some(i))
+            .filter_map(|i| w.kept.checked_replacement(st, env, i).flatten())
+            .collect()
     }
 
     /// Lean's `Kernel.whnf`, `Kernel.isDefEq` or `Kernel.check` (`Kernel::query`): the auxiliary declarations `aux` in a transaction
@@ -1793,6 +1807,14 @@ impl Kept {
         if new && let Some(module) = &mut self.module { module.push(k); }
         new
     }
+    fn checked_replacement(&self, st: &mut Store, env: &Env, i: usize) -> Option<Option<Const>> {
+        if let Some(fallback) = self.fallbacks.get(&i) {
+            let c = env.at(st, i).clone();
+            return Some(fallback.replacement(st, &c));
+        }
+        self.held.get(&i).filter(|_| self.confirmed.contains(&Confirmed::Held(i))).cloned().map(Some)
+    }
+
     /// What a check of `c` confirms: the environment's constant at its name's position, the axiom held for that
     /// position, or the name the environment does not have; nothing for another constant of a name the environment
     /// has.

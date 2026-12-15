@@ -5010,17 +5010,17 @@ lean_rt::prim! {
         let checked = if has_extra {
             None
         } else {
-            in_environments_view(rt, |rt| realize::with_environment(rt, checked_env, |rt| {
+            with_kernel_environment(rt, checked_env, |rt| {
                 if hidden(rt, checked_env, n) || rt.elab().m.find_kernel(n).is_none() { return Ok(None); }
                 let replacement = rt.elab().m.checked_kernel_replacement(n).map_err(|e| lean_rt::interp::Trap(format!("{e:?}")))?;
                 if let Some(c) = replacement {
                     return Ok(Some(c.map_or_else(|| Obj::scalar(0), |c| some_obj(encode_constant_info(&mut rt.host, &c)))));
                 }
-                let Some(i) = rt.elab().m.env().index_of(n) else { return Ok(None) };
+                let Some(crate::meta::Resolved::Indexed { i, .. }) = rt.elab().m.resolve_kernel(n) else { return Ok(None) };
                 if !rt.host.exts.preliminary_consts.contains_key(&i) { return Ok(None); }
                 let c = rt.elab().m.find_kernel(n).unwrap().clone();
                 Ok(Some(some_obj(encode_constant_info(&mut rt.host, &c))))
-            }))?
+            })?
         };
         if let Some(checked) = checked { return Ok(checked); }
         find_constant(rt, checked_env, name)
@@ -6341,10 +6341,25 @@ fn query_projection<C: Core>(m: &mut C, terms: &mut [crate::expr::Expr], op: cra
     })
 }
 
+/// A query takes its environment as a value. Even two environments that
+/// contain the same names can select different installations of those names.
+fn with_kernel_environment<C: Core, T>(
+    rt: &mut Rt<H<C>>, env: Env<'_>, query: impl FnOnce(&mut Rt<H<C>>) -> R<T>,
+) -> R<T> {
+    if !env.engine() { return query(rt); }
+    realize::with_environment(rt, env, |rt| {
+        let view = hidden_constants(rt, env.epoch());
+        let outer = rt.elab().m.replace_branch_view(view);
+        let result = query(rt);
+        super::leave_caller(rt, outer);
+        result
+    })
+}
+
 fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, lctx: Ref<'_, lean::LocalContext>, args: &[Ref<'_>], op: crate::kernel::Op) -> R<Obj> {
     drop(rt.elab().m.take_kernel_report());
     let saved = rt.elab().m.lctx();
-    let result = (|| {
+    let result = with_kernel_environment(rt, env, |rt| {
         let ctx = super::state::to_ctx_typed(rt, lctx)?;
         rt.elab().m.set_lctx(ctx);
         let terms = args[..op.arity()].iter().map(|&t| super::handles::to_expr(&mut rt.host, t)).collect::<R<Vec<_>>>()?;
@@ -6353,7 +6368,7 @@ fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, lctx: Ref<'_, lean::Lo
             return Ok(result);
         }
         Ok(rt.elab().m.kernel_query(&terms, op).map_err(KernelRefusal::Engine))
-    })();
+    });
     rt.elab().m.set_lctx(saved);
     Ok(match result? {
         Ok(crate::kernel::Answer::Whnf(e)) => Obj::ctor(1, [expr(&mut rt.host, e).erase()], 0),
@@ -6374,7 +6389,7 @@ lean_rt::prim! {
 fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, lctx: Ref<'_, lean::LocalContext>, term: Ref<'_>) -> R<Obj> {
     drop(rt.elab().m.take_kernel_report());
     let saved = rt.elab().m.lctx();
-    let result = (|| {
+    let result = with_kernel_environment(rt, env, |rt| {
         let ctx = super::state::to_ctx_typed(rt, lctx)?;
         rt.elab().m.set_lctx(ctx);
         let e = super::handles::to_expr(&mut rt.host, term)?;
@@ -6402,7 +6417,7 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, lctx: Ref<'_, lean:
             }
         }
         Ok(rt.elab().m.check_with_kernel(e).map_err(KernelRefusal::Engine))
-    })();
+    });
     rt.elab().m.set_lctx(saved);
     if rt.trace_frames {
         eprintln!("[kernel] check {}", if result.is_ok() { "passed" } else { "rejected" });
