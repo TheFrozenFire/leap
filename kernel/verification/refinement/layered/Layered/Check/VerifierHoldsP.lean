@@ -1118,7 +1118,7 @@ private theorem workerQuote_neutral {o : Option InputId} {rows : U32 → Option 
     exact ⟨G1, hp1, hout1, fun W T S F hX hT hW hP => hcl1 W T S F hX hT hW hP.1,
       fun W T F hX hT hW hL hP => hli1 W T F hX hT hW hL hP.1, hfa1⟩
 
-private noncomputable def quoteBinderBody (en : nbe.Engine) (v : nbe.V) :
+noncomputable def quoteBinderBody (en : nbe.Engine) (v : nbe.V) :
     MBody pureSignature (Fin 4) QuoteIn QuoteResult (QuoteResult 1) :=
   (MBody.ofBody (Twin.Body.Kernel.nbe.Engine.lam_domain en v)).bind fun domain =>
     core.result.Result.casesOn domain.1

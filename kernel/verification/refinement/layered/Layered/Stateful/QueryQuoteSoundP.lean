@@ -376,41 +376,6 @@ private theorem workerQuoteSound_member3 {o : Option InputId} {rows : U32 → Op
         · rw [hp12.d]; exact hb'
         · rw [hp12.ghost.valOrigin hr']; exact ha'
 
--- The Lam, Pi, and LamType cases share this continuation after the value read.
-private noncomputable def quoteBinderBody (en : nbe.Engine) (v : nbe.V) :
-    MBody pureSignature (Fin 4) QuoteIn QuoteResult (QuoteResult 1) :=
-  (MBody.ofBody (Twin.Body.Kernel.nbe.Engine.lam_domain en v)).bind fun domain =>
-    core.result.Result.casesOn domain.1
-      (fun ty =>
-        (MBody.call 0 (domain.2, ty)).bind fun quotedTy =>
-          core.result.Result.casesOn quotedTy.1
-            (fun val =>
-              (MBody.lift (quotedTy.2.fresh quotedTy.2.d ty)).bind fun fresh =>
-                (MBody.lift (lift (fresh.2.d.wrapping_add 1#u32))).bind fun depth =>
-                  (MBody.call 2 ({ fresh.2 with d := depth }, v, fresh.1)).bind fun quotedBody =>
-                    (MBody.lift (lift (quotedBody.2.d.wrapping_sub 1#u32))).bind fun depth =>
-                      let en := { quotedBody.2 with d := depth }
-                      core.result.Result.casesOn quotedBody.1
-                        (fun body =>
-                          (MBody.lift en.view).bind fun view =>
-                            (MBody.lift (view.val v)).bind fun slot =>
-                              (MBody.lift (match slot with
-                                | .Lam .. => Result.ok true
-                                | _ => Result.ok false)).bind fun lam =>
-                                if _ : lam = true then
-                                  (MBody.ofBody (Twin.Body.Kernel.term.Terms.node en.t (.Lam val body))).bind fun p =>
-                                    MBody.lift (let (index, terms) := p
-                                      Result.ok (.Ok index, { en with t := terms }))
-                                else
-                                  (MBody.ofBody (Twin.Body.Kernel.term.Terms.node en.t (.Pi val body))).bind fun p =>
-                                    MBody.lift (let (index, terms) := p
-                                      Result.ok (.Ok index, { en with t := terms })))
-                        (fun _ => MBody.lift do
-                          let (f, failed) ← nbe.diagnostic.Engine.binder_failure en ty
-                          Result.ok (.Err f, failed)))
-            (fun err => MBody.lift (Result.ok (.Err err, quotedTy.2))))
-      (fun err => MBody.lift (Result.ok (.Err err, domain.2)))
-
 private theorem quote_below_succ {a : CVal} {n m : Nat}
     (h : a.Below n) (hm : m = n + 1) : a.Below m := by
   rw [hm]
@@ -428,11 +393,11 @@ private theorem workerQuoteSound_binder {o : Option InputId} {rows : U32 → Opt
     (hsv : (EngineRd en).slotVal v = some slot)
     (hshape : (∃ d σ b, a = .lam d σ b) ∨ IsPi a)
     (h : body.evalWith calls body.entry q = .ok ((r, en'), rest))
-    (bodyEq : body = quoteBinderBody en v) :
+    (bodyEq : body = VerifierHoldsImpl.quoteBinderBody en v) :
     ∃ G', ReadbackPostIn true rows G Δ en en' G' ∧ QuoteOut r en' ∧
       ∀ g e, r = .Ok e → MotiveQuote g en' G' Δ en.d.val a e := by
   rw [bodyEq] at h
-  unfold quoteBinderBody at h
+  unfold VerifierHoldsImpl.quoteBinderBody at h
   obtain ⟨⟨r0, en1⟩, q₁, hld, h⟩ := bind_body_ok h
   have domain : LamDomainSpec (engineWorld en) (fun en v => bodyAt (Twin.Body.Kernel.nbe.Engine.lam_domain en v) q) :=
     Knot.engine_lam_domain_soundP (engineWorld en) o q legal
@@ -993,7 +958,7 @@ private theorem workerQuoteSound_member1 {o : Option InputId} {rows : U32 → Op
       (fun _ h => by cases h) (fun _ h => by cases h) (fun h => by cases h)
     dsimp only at h
     refine workerQuoteSound_binder ih legal flat hinv ho hr hb ha hsv hshape h ?_
-    unfold quoteBinderBody
+    unfold VerifierHoldsImpl.quoteBinderBody
     rfl
 
 /-- Legal Twin execution of `nbe.Engine.quote` establishes `ReadbackPostIn`, term bound,
