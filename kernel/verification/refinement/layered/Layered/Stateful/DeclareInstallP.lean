@@ -2050,7 +2050,7 @@ resume_proof quotientPrimitiveReach := by
     cases Result.ok_injective returned
     exact ⟨rfl, staged, rfl⟩
   rename_i eqKey
-  try dsimp only
+  dsimp only
   refine runStep eqRun ?_
   intro found cursor read eqRun
   have formerAt := env.Environment.get_src declsFlat phys.keys.tables.1 legal read
@@ -2490,7 +2490,7 @@ private theorem builtins.validate_quot_src {ev : env.Environment} {t : term.Term
       all_goals
         have impossible := (body_lift_ok before).1
         unwind impossible
-        all_goals cases Result.ok_injective impossible
+        cases Result.ok_injective impossible
 
 private theorem quotient_name_cell_src {a : verified_arena.Arena (alloc.sync.Arc Str)} {i : Usize}
     {owner : Option InputId} {q rest : Cursor pureSignature} {v : alloc.sync.Arc Str}

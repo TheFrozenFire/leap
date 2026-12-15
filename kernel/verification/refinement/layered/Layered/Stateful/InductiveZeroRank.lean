@@ -723,10 +723,9 @@ private theorem instantiateParamsLoopTerms :
         (fun p member => (argsIn p (sliceRest_tail_mem tail member)).trans_le termsLe)
       exact ⟨shape, post, pre.trans pre', kept.trans kept', good⟩
     | _ =>
-      all_goals
-        obtain ⟨_, _, call⟩ := bind_eq_ok call
-        cases Result.ok_injective call
-        exact ⟨rfl, phys, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, fun _ impossible => by cases impossible⟩
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      exact ⟨rfl, phys, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, fun _ impossible => by cases impossible⟩
 
 /-- `Nested.instantiate_params`: substitutes `params` into leading `Pi`s of `e`, mutating only
 `s.t` and preserving `TermsPhysOK`, `TermsPrefix`, and `TermsMetaKept` without global `TermNamesIn`. -/
