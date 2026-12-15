@@ -506,7 +506,7 @@ impl DependencySet {
         }
         super::par::map(&links, |(from, to)| link_artifact(from, to));
         let replace = |name: &str, bytes: &[u8]| {
-            let staging = dir.join(format!("{name}.tmp"));
+            let staging = dir.join(format!("{name}.tmp-{}", std::process::id()));
             std::fs::write(&staging, bytes).unwrap_or_else(|e| panic!("{}: {e}", staging.display()));
             std::fs::rename(&staging, dir.join(name)).unwrap_or_else(|e| panic!("{}: {e}", dir.join(name).display()));
         };
@@ -546,6 +546,7 @@ impl DependencySet {
 fn link_artifact(from: &Path, to: &Path) {
     match std::fs::hard_link(from, to) {
         Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && to.is_file() => {}
         Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
             std::fs::copy(from, to).unwrap_or_else(|e| panic!("{}: {e}", to.display()));
         }

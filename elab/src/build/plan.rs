@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::path::{Path, PathBuf};
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Clone)]
 pub struct Plan {
     /// The workspace's root package.
     pub root: Option<String>,
@@ -28,6 +28,57 @@ pub struct Plan {
     /// Custom Lake `target` declarations requested directly (e.g. `leap build auditModules`).
     #[serde(default, rename = "customTargets")]
     pub custom_targets: Vec<CustomTarget>,
+    /// Resolved native library mappings for this build invocation, embedded directly into a per-invocation plan file
+    /// so child builds never race on a shared `natives.json` and `--olean-only` builds never panic when natives are
+    /// absent or stale.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "nativeFiles")]
+    pub native_files: Option<Vec<NativeFile>>,
+}
+
+/// One library's linked native inputs, persisted in `.lake/leap/natives.json` and embedded in a build's plan.
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct NativeFile {
+    #[serde(default)]
+    pub package: String,
+    #[serde(default)]
+    pub library: String,
+    pub modules: Vec<String>,
+    pub file: Option<PathBuf>,
+    /// Link inputs (`objects` and `libraries`) with their file stamps when `file` was linked, so stale mappings
+    /// (deleted `.so` or modified/removed `.o`/`.a`/`.so` inputs) are rejected.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<NativeInput>,
+}
+
+/// One link input of a [`NativeFile`] with its file stamp at link time.
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct NativeInput {
+    pub path: PathBuf,
+    pub len: u64,
+    pub modified: i64,
+    pub dev: u64,
+    pub ino: u64,
+}
+
+impl NativeFile {
+    /// Whether this native mapping carries package/library identity, any linked shared library still exists on disk,
+    /// and every recorded link input still exists with the same stamp.
+    pub fn is_fresh(&self) -> bool {
+        if self.package.is_empty() || self.library.is_empty() {
+            return false;
+        }
+        if let Some(ref file) = self.file {
+            if !file.is_file() {
+                return false;
+            }
+        } else if !self.inputs.is_empty() {
+            return false;
+        }
+        self.inputs.iter().all(|inp| {
+            super::plan_cache::stamp(&inp.path)
+                .is_some_and(|s| s.matches(inp.len, inp.modified, inp.dev, inp.ino))
+        })
+    }
 }
 
 /// A custom Lake `target` declaration ([`Plan::custom_targets`]).
@@ -38,7 +89,7 @@ pub struct CustomTarget {
 }
 
 /// A library that takes more than its modules ([`Plan::natives`]), with its planned modules.
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Clone)]
 pub struct Natives {
     pub package: String,
     pub library: String,
@@ -46,7 +97,7 @@ pub struct Natives {
 }
 
 /// A target as Lake's command line resolves its name.
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Clone)]
 pub struct Target {
     pub target: String,
     pub modules: Vec<String>,
@@ -60,7 +111,7 @@ pub struct Exe {
     pub file: PathBuf,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Clone)]
 pub struct Module {
     pub name: String,
     pub file: PathBuf,
@@ -98,17 +149,89 @@ impl Import {
 }
 
 impl Plan {
-    /// Each module of a library of [`Plan::natives`] whose link inputs make a shared library, with that library's file,
-    /// as `natives.json` beside the plan at `path` names them (`leap build`'s natives step).
-    pub fn native_files(&self, path: &Path) -> std::collections::HashMap<String, PathBuf> {
-        if self.natives.is_empty() { return Default::default(); }
-        #[derive(Deserialize)]
-        struct Row { modules: Vec<String>, file: Option<PathBuf> }
+    /// Match each library in [`Plan::natives`] against `rows`, keeping only fresh rows whose `(package, library)`
+    /// matches and whose linked `.so` and input stamps still hold. Each returned [`NativeFile`] carries the current
+    /// plan's `modules` list rather than any stale module list from an earlier build.
+    pub fn match_native_rows(&self, rows: &[NativeFile]) -> (Vec<NativeFile>, rustc_hash::FxHashSet<(String, String)>) {
+        let mut matched = Vec::new();
+        let mut verified = rustc_hash::FxHashSet::default();
+        for n in &self.natives {
+            if let Some(row) = rows.iter().find(|r| r.package == n.package && r.library == n.library && r.is_fresh()) {
+                verified.insert((n.package.clone(), n.library.clone()));
+                matched.push(NativeFile {
+                    package: n.package.clone(),
+                    library: n.library.clone(),
+                    modules: n.modules.clone(),
+                    file: row.file.clone(),
+                    inputs: row.inputs.clone(),
+                });
+            }
+        }
+        (matched, verified)
+    }
+
+    /// Modules belonging to any library in [`Plan::natives`] whose `(package, library)` is not in `verified`.
+    /// Excluding these from `precompiled` when natives have not been built prevents `dlopen(RTLD_NOW)` from aborting
+    /// on unresolved native C symbols under `--olean-only` / LSP `dependencyBuildMode: "never"`.
+    pub fn unverified_native_modules(&self, verified: &rustc_hash::FxHashSet<(String, String)>) -> rustc_hash::FxHashSet<String> {
+        let mut out = rustc_hash::FxHashSet::default();
+        for n in &self.natives {
+            if !verified.contains(&(n.package.clone(), n.library.clone())) {
+                for m in &n.modules {
+                    out.insert(m.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// Resolve this plan's verified native rows and verified `(package, library)` set for a child build at `path`.
+    fn resolve_native_rows_for_run(&self, path: &Path) -> (Vec<NativeFile>, rustc_hash::FxHashSet<(String, String)>, bool) {
+        if self.natives.is_empty() {
+            return (Vec::new(), Default::default(), false);
+        }
+        if let Some(ref rows) = self.native_files {
+            let (matched, verified) = self.match_native_rows(rows);
+            return (matched, verified, false);
+        }
         let file = path.with_file_name("natives.json");
-        let rows: Vec<Row> = serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display())))
+        if self.olean_only {
+            let Ok(text) = std::fs::read_to_string(&file) else {
+                return (Vec::new(), Default::default(), false);
+            };
+            let Ok(rows) = serde_json::from_str::<Vec<NativeFile>>(&text) else {
+                return (Vec::new(), Default::default(), false);
+            };
+            let (matched, verified) = self.match_native_rows(&rows);
+            return (matched, verified, false);
+        }
+        let rows: Vec<NativeFile> = serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display())))
             .unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+        if rows.iter().all(|r| !r.package.is_empty() && !r.library.is_empty()) {
+            let (matched, verified) = self.match_native_rows(&rows);
+            (matched, verified, false)
+        } else {
+            (rows, Default::default(), true)
+        }
+    }
+
+    /// Each module of a library of [`Plan::natives`] whose link inputs make a shared library, with that library's file,
+    /// from [`Plan::native_files`] when embedded or from `natives.json` beside the plan at `path`. Under
+    /// [`Plan::olean_only`], missing or stale `natives.json` yields an empty map instead of panicking.
+    pub fn native_files(&self, path: &Path) -> std::collections::HashMap<String, PathBuf> {
+        let (rows, _, _) = self.resolve_native_rows_for_run(path);
         rows.into_iter().filter_map(|r| Some((r.modules, r.file?)))
             .flat_map(|(modules, file)| modules.into_iter().map(move |m| (m, file.clone()))).collect()
+    }
+
+    /// Modules of [`Plan::natives`] whose native libraries are unavailable for a child build at `path`.
+    pub fn unverified_native_modules_for_run(&self, path: &Path) -> rustc_hash::FxHashSet<String> {
+        let (_, verified, legacy) = self.resolve_native_rows_for_run(path);
+        if legacy {
+            Default::default()
+        } else {
+            self.unverified_native_modules(&verified)
+        }
     }
 
     pub fn load(path: &Path) -> Plan {
@@ -863,6 +986,7 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
         leap_only: false,
         olean_only: false,
         custom_targets: meta.custom_targets,
+        native_files: None,
     };
     Ok((plan, read_files))
 }
@@ -1036,6 +1160,90 @@ mod tests {
         })).unwrap();
         let err = resolve_from_meta(meta_cycle, &root.join("missing.txt"), &root).err().unwrap();
         assert_eq!(err, "import cycle at App.Main");
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn native_files_olean_only_and_stale_rejection() {
+        use super::{NativeFile, NativeInput, Natives, Plan};
+        let root = std::env::temp_dir().join(format!("leap-plan-natives-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let plan_path = root.join("plan.json");
+        let obj = root.join("add.o");
+        let so = root.join("lib.so");
+        std::fs::write(&obj, b"obj-v1").unwrap();
+        std::fs::write(&so, b"so-v1").unwrap();
+        let st = crate::build::plan_cache::stamp(&obj).unwrap();
+        let (len, modified, dev, ino) = st.parts();
+
+        // 1. olean_only with no natives.json must not panic and returns empty map.
+        let mut plan = Plan {
+            root: Some("r".into()),
+            targets: Vec::new(),
+            modules: Vec::new(),
+            env: Vec::new(),
+            natives: vec![Natives {
+                package: "r".into(),
+                library: "NatLib".into(),
+                modules: vec!["NatLib.Basic".into(), "NatLib".into()],
+            }],
+            leap_only: false,
+            olean_only: true,
+            custom_targets: Vec::new(),
+            native_files: None,
+        };
+        assert!(plan.native_files(&plan_path).is_empty());
+        assert!(plan.unverified_native_modules_for_run(&plan_path).contains("NatLib.Basic"));
+
+        // 2. Embedded native_files = Some(vec![]) does not read natives.json and does not panic.
+        plan.olean_only = false;
+        plan.native_files = Some(Vec::new());
+        assert!(plan.native_files(&plan_path).is_empty());
+
+        // 3. Matching fresh row uses current plan.natives modules (not stale row.modules).
+        let fresh_row = NativeFile {
+            package: "r".into(),
+            library: "NatLib".into(),
+            modules: vec!["NatLib.StaleOnly".into()],
+            file: Some(so.clone()),
+            inputs: vec![NativeInput { path: obj.clone(), len, modified, dev, ino }],
+        };
+        let other_row = NativeFile {
+            package: "other".into(),
+            library: "OtherLib".into(),
+            modules: vec!["Other".into()],
+            file: Some(so.clone()),
+            inputs: vec![NativeInput { path: obj.clone(), len, modified, dev, ino }],
+        };
+        plan.native_files = Some(vec![other_row.clone(), fresh_row.clone()]);
+        let map = plan.native_files(&plan_path);
+        assert_eq!(map.get("NatLib.Basic"), Some(&so));
+        assert_eq!(map.get("NatLib"), Some(&so));
+        assert!(!map.contains_key("NatLib.StaleOnly"), "stale module list must not be reused");
+        assert!(!map.contains_key("Other"), "unrelated library must not be loaded");
+        assert!(plan.unverified_native_modules_for_run(&plan_path).is_empty());
+
+        // 4. Modifying input object invalidates the mapping.
+        std::fs::write(&obj, b"obj-v2-changed-len").unwrap();
+        assert!(plan.native_files(&plan_path).is_empty(), "changed input stamp must invalidate mapping");
+        assert!(plan.unverified_native_modules_for_run(&plan_path).contains("NatLib.Basic"));
+
+        // 5. Deleting linked .so invalidates the mapping.
+        let st2 = crate::build::plan_cache::stamp(&obj).unwrap();
+        let (len2, modified2, dev2, ino2) = st2.parts();
+        let fresh_row2 = NativeFile {
+            package: "r".into(),
+            library: "NatLib".into(),
+            modules: vec!["NatLib.Basic".into()],
+            file: Some(so.clone()),
+            inputs: vec![NativeInput { path: obj.clone(), len: len2, modified: modified2, dev: dev2, ino: ino2 }],
+        };
+        plan.native_files = Some(vec![fresh_row2]);
+        assert_eq!(plan.native_files(&plan_path).get("NatLib.Basic"), Some(&so));
+        std::fs::remove_file(&so).unwrap();
+        assert!(plan.native_files(&plan_path).is_empty(), "deleted .so must invalidate mapping");
 
         std::fs::remove_dir_all(&root).unwrap();
     }

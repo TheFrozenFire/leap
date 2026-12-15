@@ -273,15 +273,15 @@ rm -rf "$w/mathlib" "$w/home-mathlib"
 
 # LSP end-to-end on a `lake build`-only workspace: open Tiny/B.lean via `leap serve` and wait for fileProgress.
 lsp_open() {
-  local name=$1 dir=$2 mode=$3 home=$w/home-${HOME_NAME:-$1}
+  local name=$1 dir=$2 mode=$3 rel=${4:-Tiny/B.lean} home=$w/home-${HOME_NAME:-$1}
   mkdir -p "$home/.cache/leap/toolchains"
   ln -sfn "$set" "$home/.cache/leap/toolchains/$LEAN_ELAN"
   HOME="$home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-    python3 - "$BIN" "$dir" "$mode" > "$out/$name.log" 2>&1 <<'PY'
+    python3 - "$BIN" "$dir" "$mode" "$rel" > "$out/$name.log" 2>&1 <<'PY'
 import json, os, pathlib, select, subprocess, sys, time
 
-bin_path, ws_dir, mode = sys.argv[1], pathlib.Path(sys.argv[2]).resolve(), sys.argv[3]
-b_path = ws_dir / "Tiny" / "B.lean"
+bin_path, ws_dir, mode, rel = sys.argv[1], pathlib.Path(sys.argv[2]).resolve(), sys.argv[3], sys.argv[4]
+b_path = ws_dir / rel
 b_uri = b_path.as_uri()
 b_text = b_path.read_text()
 
@@ -376,11 +376,14 @@ try:
     proc.wait(timeout=10)
 except subprocess.TimeoutExpired:
     proc.kill()
+stderr_text = proc.stderr.read().decode("utf-8", "replace")
 errs = [d for d in (diags or []) if d.get("severity", 1) == 1]
-if not done:
-    sys.stderr.write(proc.stderr.read().decode("utf-8", "replace")[-2000:])
-print(json.dumps({"done": done, "errors": len(errs), "firstError": errs[0]["message"] if errs else None}))
-sys.exit(0 if done else 1)
+infos = [d.get("message", "") for d in (diags or []) if d.get("severity") == 3]
+panicked = "panicked at" in stderr_text
+if not done or panicked:
+    sys.stderr.write(stderr_text[-2000:])
+print(json.dumps({"done": done, "errors": len(errs), "infos": infos, "panicked": panicked, "firstError": errs[0]["message"] if errs else None}))
+sys.exit(0 if (done and not panicked) else 1)
 PY
 }
 
@@ -413,3 +416,203 @@ aerrs=$(python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read().split
 [ $code = 0 ] && [ "$errs" = 0 ] && [ "$n" -ge 1 ] && [ $acode = 0 ] && [ "$aerrs" = 0 ] && [ "$t0" = "$t1" ]
 row lsp-always $(( $? == 0 )) "exit $code, errors $errs, $n converted; reopen exit $acode, errors $aerrs, mtime $t0==$t1"
 rm -rf "$w/lsp-always" "$w/home-lsp-always"
+
+# native-olean-only & lsp-native-never-always: pure-C native fixture prebuilt with stock `lake build`.
+make_native_fixture() {
+  local dir=$1
+  rm -rf "$dir" && mkdir -p "$dir/c" "$dir/NatLib"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dir/lean-toolchain"
+  cat > "$dir/c/add.c" <<'E'
+#include <stdint.h>
+uint32_t natlib_add(uint32_t a, uint32_t b) { return a + b + 10; }
+E
+  cat > "$dir/lakefile.lean" <<'E'
+import Lake
+open Lake DSL
+
+package natproj
+
+target add.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "add.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "add.c"
+  buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"
+
+lean_lib NatLib where
+  precompileModules := true
+  moreLinkObjs := #[add.o]
+
+lean_lib NatUse where
+  roots := #[`NatUse]
+
+@[default_target]
+lean_lib NatPure where
+  roots := #[`NatPure]
+E
+  cat > "$dir/NatLib/Basic.lean" <<'E'
+namespace NatLib
+@[extern "natlib_add"]
+opaque add (a b : UInt32) : UInt32
+end NatLib
+E
+  cat > "$dir/NatLib.lean" <<'E'
+import NatLib.Basic
+E
+  cat > "$dir/NatUse.lean" <<'E'
+import NatLib
+#eval NatLib.add 2 3
+E
+  cat > "$dir/NatPure.lean" <<'E'
+#eval 42
+E
+  (cd "$dir" && "$TC/lake" build NatLib NatUse NatPure) > "$out/native-lake.log" 2>&1
+}
+
+make_native_fixture "$w/native-base" || {
+  row native-olean-only 0 "lake build of native fixture failed"
+  row lsp-native-never-always 0 "lake build of native fixture failed"
+}
+if [ -f "$w/native-base/.lake/build/c/add.o" ]; then
+  # native-olean-only: cold --olean-only never triggers inline native builds or writes natives*.json or panics;
+  # missing add.o under --olean-only does not rebuild or panic; normal build after --olean-only builds & links
+  # natives and evaluates C FFI; stale natives.json is rejected under --olean-only and rebuilt under normal build.
+  cp -r "$w/native-base" "$w/nat-cli"
+  nat_o="$w/nat-cli/.lake/build/c/add.o"
+  st0=$(stat -c '%Y:%i' "$nat_o")
+  HOME_NAME=nat-cli build nat-olean-cold "$w/nat-cli" --no-ansi --olean-only NatLib NatUse NatPure; c1=$?
+  st1=$(stat -c '%Y:%i' "$nat_o")
+  no_nat1=0
+  [ "$st0" = "$st1" ] && [ ! -e "$w/nat-cli/.lake/leap/natives.json" ] && [ ! -e "$w/nat-cli/.lake/leap/natives-built.json" ] \
+    && ! grep -q "Building native libraries" "$out/nat-olean-cold.log" && ! grep -q "panicked at" "$out/nat-olean-cold.log" && no_nat1=1
+  rm -f "$nat_o"
+  HOME_NAME=nat-cli build nat-olean-missing "$w/nat-cli" --no-ansi --olean-only NatLib; c2=$?
+  no_nat2=0
+  [ ! -e "$nat_o" ] && [ ! -e "$w/nat-cli/.lake/leap/natives.json" ] && ! grep -q "panicked at" "$out/nat-olean-missing.log" && no_nat2=1
+  printf '\n#eval NatLib.add 10 20\n' >> "$w/nat-cli/NatUse.lean"
+  HOME_NAME=nat-cli build nat-normal-after "$w/nat-cli" --no-ansi NatUse; c3=$?
+  ok3=0
+  [ -f "$nat_o" ] && [ -f "$w/nat-cli/.lake/leap/natives.json" ] && grep -q "info: NatUse.lean:.*40" "$out/nat-normal-after.log" && ok3=1
+  rm -f "$nat_o"
+  HOME_NAME=nat-cli build nat-stale-olean "$w/nat-cli" --no-ansi --olean-only NatLib; c4=$?
+  ok4=0
+  [ ! -e "$nat_o" ] && ! grep -q "panicked at" "$out/nat-stale-olean.log" && ok4=1
+  printf '\n#eval NatLib.add 30 40\n' >> "$w/nat-cli/NatUse.lean"
+  HOME_NAME=nat-cli build nat-stale-rebuild "$w/nat-cli" --no-ansi NatUse; c5=$?
+  ok5=0
+  [ -f "$nat_o" ] && grep -q "info: NatUse.lean:.*80" "$out/nat-stale-rebuild.log" && ok5=1
+  [ $c1 = 0 ] && [ $no_nat1 = 1 ] && [ $c2 = 0 ] && [ $no_nat2 = 1 ] && [ $c3 = 0 ] && [ $ok3 = 1 ] && [ $c4 = 0 ] && [ $ok4 = 1 ] && [ $c5 = 0 ] && [ $ok5 = 1 ]
+  row native-olean-only $(( $? == 0 )) "cold($c1,$no_nat1) missing($c2,$no_nat2) normal($c3,$ok3) stale-olean($c4,$ok4) stale-rebuild($c5,$ok5)"
+  rm -rf "$w/nat-cli" "$w/home-nat-cli"
+
+  # lsp-native-never-always: LSP never converts without building natives or panicking, reopen skips child build,
+  # then LSP always builds natives and evaluates C FFI (both after never and after stale natives.json).
+  cp -r "$w/native-base" "$w/nat-lsp"
+  nat_o="$w/nat-lsp/.lake/build/c/add.o"
+  st0=$(stat -c '%Y:%i' "$nat_o")
+  HOME_NAME=nat-lsp lsp_open nat-lsp-pure "$w/nat-lsp" never NatPure.lean; l1=$?
+  HOME_NAME=nat-lsp lsp_open nat-lsp-use-never "$w/nat-lsp" never NatUse.lean; l2=$?
+  st1=$(stat -c '%Y:%i' "$nat_o")
+  mt1=$(stat -c '%Y.%N' "$w/nat-lsp/.lake/leap/build/status.jsonl" 2>/dev/null || echo 0)
+  sleep 0.05
+  HOME_NAME=nat-lsp lsp_open nat-lsp-use-never2 "$w/nat-lsp" never NatUse.lean; l3=$?
+  mt2=$(stat -c '%Y.%N' "$w/nat-lsp/.lake/leap/build/status.jsonl" 2>/dev/null || echo 1)
+  ok_never=0
+  [ $l1 = 0 ] && [ $l2 = 0 ] && [ $l3 = 0 ] && [ "$st0" = "$st1" ] && [ "$mt1" = "$mt2" ] \
+    && [ ! -e "$w/nat-lsp/.lake/leap/natives.json" ] && [ ! -e "$w/nat-lsp/.lake/leap/natives-built.json" ] \
+    && python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read().splitlines()[-1]); assert d["errors"]==0 and d["infos"]==["42"]' "$out/nat-lsp-pure.log" 2>/dev/null \
+    && ok_never=1
+  HOME_NAME=nat-lsp lsp_open nat-lsp-use-always "$w/nat-lsp" always NatUse.lean; l4=$?
+  ok_always=0
+  [ $l4 = 0 ] && [ -f "$w/nat-lsp/.lake/leap/natives.json" ] \
+    && python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read().splitlines()[-1]); assert d["errors"]==0 and d["infos"]==["15"]' "$out/nat-lsp-use-always.log" 2>/dev/null \
+    && ok_always=1
+  rm -f "$nat_o"
+  HOME_NAME=nat-lsp lsp_open nat-lsp-stale-never "$w/nat-lsp" never NatUse.lean; l5=$?
+  ok_sn=0
+  [ $l5 = 0 ] && [ ! -e "$nat_o" ] && ok_sn=1
+  HOME_NAME=nat-lsp lsp_open nat-lsp-stale-always "$w/nat-lsp" always NatUse.lean; l6=$?
+  ok_sa=0
+  [ $l6 = 0 ] && [ -f "$nat_o" ] \
+    && python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read().splitlines()[-1]); assert d["errors"]==0 and d["infos"]==["15"]' "$out/nat-lsp-stale-always.log" 2>/dev/null \
+    && ok_sa=1
+  [ $ok_never = 1 ] && [ $ok_always = 1 ] && [ $ok_sn = 1 ] && [ $ok_sa = 1 ]
+  row lsp-native-never-always $(( $? == 0 )) "never($l1/$l2/$l3,$ok_never) always($l4,$ok_always) stale-never($l5,$ok_sn) stale-always($l6,$ok_sa)"
+  rm -rf "$w/nat-lsp" "$w/home-nat-lsp"
+fi
+rm -rf "$w/native-base"
+
+# concurrent-plans: concurrent CLI (normal, --no-olean, --olean-only, same-key, >KEEP distinct targets) + LSP
+# (never, always) on one workspace without clobbering plan flags, panicking on eviction/refresh, or leaking temps.
+mkdir -p "$w/conc/Mod"
+printf '%s\n' "$LEAN_TOOLCHAIN" > "$w/conc/lean-toolchain"
+{
+  echo 'import Lake'
+  echo 'open Lake DSL'
+  echo 'package concproj'
+  echo '@[default_target]'
+  echo 'lean_lib Mod.M0 where'
+  echo '  roots := #[`Mod.M0]'
+  for i in $(seq 1 10); do
+    echo "lean_lib Mod.M$i where"
+    echo "  roots := #[\`Mod.M$i]"
+  done
+} > "$w/conc/lakefile.lean"
+for i in $(seq 0 10); do
+  printf 'def m%d : Nat := %d\n#eval m%d\n' "$i" "$i" "$i" > "$w/conc/Mod/M$i.lean"
+done
+if (cd "$w/conc" && "$TC/lake" build Mod.M0 Mod.M1 Mod.M2 Mod.M3 Mod.M4 Mod.M5 Mod.M6 Mod.M7 Mod.M8 Mod.M9 Mod.M10) > "$out/conc-lake.log" 2>&1; then
+  # Warm resolver and lsp-server once so all 14 concurrent processes race directly on plan_cache, build, and set.
+  HOME_NAME=conc build conc-warm "$w/conc" --no-ansi --olean-only Mod.M0 >/dev/null 2>&1 || true
+  HOME_NAME=conc lsp_open conc-warm-lsp "$w/conc" never Mod/M0.lean >/dev/null 2>&1 || true
+  rm -rf "$w/conc/.lake/leap"
+  conc_pids=()
+  for i in 1 2 3 4 5; do
+    HOME_NAME=conc build "conc-norm-$i" "$w/conc" --no-ansi "Mod.M$i" &
+    conc_pids+=($!)
+  done
+  for i in 6 7; do
+    HOME_NAME=conc build "conc-noolean-$i" "$w/conc" --no-ansi --no-olean "Mod.M$i" &
+    conc_pids+=($!)
+  done
+  for i in 8 9; do
+    HOME_NAME=conc build "conc-oleanonly-$i" "$w/conc" --no-ansi --olean-only "Mod.M$i" &
+    conc_pids+=($!)
+  done
+  HOME_NAME=conc build conc-same-norm "$w/conc" --no-ansi Mod.M10 & conc_pids+=($!)
+  HOME_NAME=conc build conc-same-noolean "$w/conc" --no-ansi --no-olean Mod.M10 & conc_pids+=($!)
+  HOME_NAME=conc build conc-same-oleanonly "$w/conc" --no-ansi --olean-only Mod.M10 & conc_pids+=($!)
+  HOME_NAME=conc lsp_open conc-lsp-never "$w/conc" never Mod/M0.lean & conc_pids+=($!)
+  HOME_NAME=conc lsp_open conc-lsp-always "$w/conc" always Mod/M1.lean & conc_pids+=($!)
+  conc_fail=0
+  for pid in "${conc_pids[@]}"; do
+    wait "$pid" || conc_fail=$((conc_fail + 1))
+  done
+  conc_check=$(python3 - "$out" "$w/conc/.lake/leap" <<'PY' 2>&1
+import json, pathlib, sys
+out, state = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+for p in sorted(out.glob("conc-*.log")):
+    txt = p.read_text(errors="replace")
+    assert "panicked at" not in txt, f"panic in {p.name}"
+for name in ("conc-noolean-6.log", "conc-noolean-7.log", "conc-same-noolean.log"):
+    txt = (out / name).read_text(errors="replace")
+    assert "from stock .olean" not in txt, f"--no-olean used stock olean in {name}"
+for name, expected in (("conc-lsp-never.log", ["0"]), ("conc-lsp-always.log", ["1"])):
+    d = json.loads((out / name).read_text().splitlines()[-1])
+    assert d["done"] and not d["panicked"] and d["errors"] == 0 and d["infos"] == expected, f"{name}: {d}"
+plans = state / "plans"
+entries = [p for p in plans.iterdir() if p.name != ".lock"]
+assert 1 <= len(entries) <= 8, f"plan_cache entries={len(entries)}"
+for p in entries:
+    assert p.is_dir() and len(p.name) == 32 and all(c in "0123456789abcdef" for c in p.name), f"bad plan dir {p.name}"
+    for f in ("plan.json", "observed.json", "snapshot.json"):
+        json.loads((p / f).read_text())
+leaked = [p.name for p in state.iterdir() if ".tmp-" in p.name or p.name.startswith(("plan-run-", "meta-", "stock-", "build-"))]
+assert not leaked, f"leaked temps: {leaked}"
+print(f"ok ({len(entries)} plan entries, 0 leaks)")
+PY
+  ); conc_py=$?
+  [ "$conc_fail" = 0 ] && [ "$conc_py" = 0 ]
+  row concurrent-plans $(( $? == 0 )) "failed $conc_fail of ${#conc_pids[@]}; $conc_check"
+else
+  row concurrent-plans 0 "lake build of conc fixture failed"
+fi
+rm -rf "$w/conc" "$w/home-conc"

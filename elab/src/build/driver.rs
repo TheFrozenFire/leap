@@ -302,7 +302,7 @@ fn build_with(
     let targets: Vec<_> = (full_deps..layout.names.len()).filter(|&k| selected[k]).map(|k| layout.names[k].as_str()).collect();
     let deps = out.join("deps");
     std::fs::create_dir_all(&deps).expect("create OUT/deps");
-    let (mut settings, leap_only, olean_only) = match inputs {
+    let (mut settings, leap_only, olean_only, skip_precompile) = match inputs {
         super::Inputs::Stock { project, .. } => {
             let mut settings = super::options::resolve(project, lake_workspace, &targets);
             if super::plan::synchronous_pass() {
@@ -311,18 +311,24 @@ fn build_with(
                     settings.insert(m.to_owned(), row);
                 }
             }
-            (settings, false, false)
+            (settings, false, false, rustc_hash::FxHashSet::default())
         }
         super::Inputs::Plan { plan, .. } => {
             let rows = super::plan::Plan::load(plan);
             crate::elab::lean_meta::precompiled::set_natives(rows.native_files(plan));
-            (rows.settings(), rows.leap_only, rows.olean_only)
+            let skip = if rows.olean_only {
+                rows.unverified_native_modules_for_run(plan)
+            } else {
+                rustc_hash::FxHashSet::default()
+            };
+            (rows.settings(), rows.leap_only, rows.olean_only, skip)
         }
     };
     #[derive(serde::Deserialize)]
     struct Precompile { precompile: bool }
     crate::elab::lean_meta::precompiled::set_precompiled(settings.iter()
-        .filter(|(_, row)| serde_json::from_str::<Precompile>(row.get()).expect("a resolved module's precompile flag").precompile)
+        .filter(|(m, row)| !skip_precompile.contains(m.as_str())
+            && serde_json::from_str::<Precompile>(row.get()).expect("a resolved module's precompile flag").precompile)
         .map(|(m, _)| m.clone()));
     let static_roots: Vec<String> = if program_extra.is_empty() {
         layout.roots(&order).into_iter().map(str::to_owned).collect()
