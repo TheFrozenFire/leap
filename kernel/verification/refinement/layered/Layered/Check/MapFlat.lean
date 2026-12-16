@@ -2,7 +2,7 @@ import Layered.Check.InputShape
 import LeapRefinement.Image.Install
 import Layered.Check.EnvTransaction
 import Layered.Check.Instantiate
-import LeapRefinement.Transfer.Twin.VerifiedInterner
+import LeapRefinement.Terms.MapBacking
 
 /-!
 # The level map's base stays unpacked
@@ -12,33 +12,9 @@ Interning and removal write an interner's base map only through `Arc::get_mut`, 
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint Layered.Check
+open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint Leap.Refinement.Terms Layered.Check
 
 namespace Layered.Session
-
-/-- Interning never packs the interner's base map. -/
-theorem interner_insert_flat {K V : Type} {hH : core.hash.Hash K}
-    {hE : core.cmp.Eq K} {hS : storage.StableHash K} {hC : core.clone.Clone K} {P : storage.PageRecord (K × V)}
-    {m m' : verified_interner.Interner K V} {k : K} {v : V}
-    (h : verified_interner.Interner.insert hH hE hS hC P m k v = Result.ok m') : m'.base.flat = m.base.flat := by
-  unfold verified_interner.Interner.insert at h
-  split at h
-  · obtain ⟨_, -, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h; rfl
-  obtain ⟨b, -, h⟩ := bind_eq_ok h
-  split at h
-  · split at h
-    · obtain ⟨_, -, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h; rfl
-    · obtain ⟨⟨base, back⟩, hex, h⟩ := bind_eq_ok h
-      obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok (fun x o gb hg => arcGetMutLaw x o gb hg) hex
-      obtain ⟨m1, hm1, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h
-      change (back m1).flat = _
-      rw [hback]
-      exact Leap.Image.map_insert_flat hm1
-  · obtain ⟨_, -, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h; rfl
 
 theorem level_store_intern_flat {a a' : verified_arena.Arena level_ast.Univ}
     {m m' : verified_interner.Interner level_ast.Univ U32} {n : level_ast.Univ} {o : Option U32}
@@ -103,11 +79,6 @@ theorem terms_succ_map_flat {t t' : term.Terms} {a r : U32}
   cases Result.ok_injective h
   exact universes_level_flat hu
 
-theorem map_remove_flat {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K}
-    {C : core.clone.Clone K} {P : storage.PageRecord (K × V)} {m m' : storage.Map K V} {k : K} {b : Bool}
-    (h : storage.Map.remove H E S C P m k = Result.ok (b, m')) : m'.flat = m.flat :=
-  Leap.Image.map_remove_flat h
-
 theorem level_rewind_loop_flat :
     ∀ (hints : verified_interner.Interner level_ast.Univ U32) (removed : alloc.vec.Vec level_ast.Univ)
       (out : verified_interner.Interner level_ast.Univ U32),
@@ -121,7 +92,7 @@ theorem level_rewind_loop_flat :
   · obtain ⟨⟨o, removed1⟩, _, h⟩ := bind_eq_ok h
     obtain ⟨node, _, h⟩ := bind_eq_ok h
     obtain ⟨⟨_, hints1⟩, hr, h⟩ := bind_eq_ok h
-    exact (ih _ _ _ h).trans (Leap.Host.Transfer.verified_interner.Interner.remove_flat hr)
+    exact (ih _ _ _ h).trans (interner_remove_flat hr)
 
 theorem terms_rewind_map_flat {t t' : term.Terms} {mark : term.TermsCheckpoint}
     (h : term.Terms.rewind t mark = Result.ok t') : t'.u.map.base.flat = t.u.map.base.flat := by

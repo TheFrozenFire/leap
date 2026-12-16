@@ -1332,7 +1332,6 @@ private theorem import_close_accepted
     (healthy : replayed.transaction_failed = false) (empty : replayed.jobs.val = [])
     (blocks : replayed.views.installed_blocks = alloc.vec.Vec.new _)
     {ord : U32} (current : replayed.views.current = some ord)
-    (localFlat : replayed.views.«local».flat = none)
     (replies : SimpleReplies pureSessionProgram.closures o rs used rs')
     (run : BodyRun (Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint replayed mcp.module)
       used rest (.Ok (), closed)) :
@@ -1402,7 +1401,7 @@ private theorem import_close_accepted
   obtain ⟨closedRep, extra, growth, _, copies, domain⟩ :=
     commit_import_inner_physical (g := gReplay) packed partialShape live caches identity
       (import_replay_marks_append marks) views healthy modelHealthy empty caches.entry.2 deferred
-      blocks localFlat absent maskedFind maskedFlags distinct native active stack shape inactiveTail savedInactive
+      blocks absent maskedFind maskedFlags distinct native active stack shape inactiveTail savedInactive
       current replies (innerToken.symm ▸ run)
   have closedModel : { kReplay with view := none, masked := [], marks := outMark :: k₀.marks } =
       { k₀.flushed with entries := k₀.flushed.entries ++ installed, marks := outMark :: k₀.marks } := by
@@ -1450,7 +1449,8 @@ private theorem import_pack_matches
   obtain ⟨wireOrder, declBounds, nameBounds, closedLevels⟩ :=
     import_close_artifact_tables prior rep.packed growth ordered declKeys names levels
   obtain ⟨levelBounds, levelClosed⟩ := import_artifact_level_evidence (s := run.closed) closedLevels
-  have packed := installedRows_from_owned_twin_src rep.views.copyMapsUnpacked.2 run.pack
+  have packed := Leap.Host.Transfer.parse.artifact.InstalledRows.from_owned_src
+    run.packLegal (BodyRun.truncate run.pack)
   have checked := installedRows_from_owned_matches (rawProv := tag) (direct := run.imports.direct) (rawHash := hash)
     rep moduleArg.nameEq moduleArg.toolchainEq run.ownName direct packed
     (by rwa [moduleEntries]) declBounds nameBounds levelBounds levelClosed
@@ -1502,7 +1502,7 @@ private theorem import_publish_closed
       U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
       PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord run.closed.views.artifacts arg.index
       (alloc.sync.Arc.new packed) = .ok run.registry :=
-    mapInsert_panic_PairU32ArcInstalled run.insertLegal run.insert.truncate
+    Leap.Host.Accessors.mapInsert_U32_Arc_Installed_EqU32_CloneU32_PairU32ArcInstalled run.insertLegal run.insert.truncate
   have closedFixed disp actual nm
       (route : lookupModU32 run.closed.views.copy_of actual = .ok (some disp))
       (distinct : actual ≠ disp) (named : DenotesName run.closed disp nm)
@@ -2726,7 +2726,7 @@ theorem import_realizes
   obtain ⟨wirePrefix, bytesEq, provEq, manifest⟩ :=
     replay_manifest_input openedInv henc parsed matchingName matchingToolchain tag direct
   have encoded : Model.Encodes σ (wirePrefix ++ bytesOfU8List run.payload.remaining.val) := bytesEq ▸ henc
-  obtain ⟨replaySource, localFlat⟩ :=
+  obtain ⟨replaySource, _⟩ :=
     import_replay_success_src openedRep _ _ _ _ run.replayLegal run.replay.truncate
   obtain ⟨growReplay, ν, new, replayRows, packed, kept, origins, references, realized, noncopy,
     _, rowCount, addresses, addressCount, handles, identities, nameBounds, declBounds,
@@ -2828,7 +2828,7 @@ theorem import_realizes
   have ⟨closedRep, extra, growth, copies, domain⟩ :=
     import_close_accepted openedInv openedRep validMask openMarks innerToken installedOpen
       packed partialShape live caches (by simpa only [Model.KM.toK, List.map_append] using identity) rollbackMarks views
-      safeReplay idle blocks current localFlat run.closeLegal run.closeModule
+      safeReplay idle blocks current run.closeLegal run.closeModule
   change RepMPrePublish run.closed kClosed M gClosed openedCtr at closedRep
   have owned := import_close_owned_entries (kClosed := kClosed) hinv openedInv.2.2.1 openedInv.2.2.2.2.2.1
     rfl installedOpen

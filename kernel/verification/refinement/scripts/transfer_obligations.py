@@ -30,6 +30,7 @@ from transfer_inventory import (
 
 from run_contracts import run_lean
 from transfer_borrows import check_borrow_mapping
+from transfer_restrictions import check_restriction_mapping
 
 
 # Accessors.get_packed_transfer discharges the direct page-read cases from
@@ -235,7 +236,10 @@ def report_borrow_callers(bodies, sites, indexed, records):
         seen.remove(boundary)
         callers_of_boundaries.update(seen)
         for caller in sorted(seen):
-            checked = sorted(proof.name for proof in indexed[caller] if proof.status == "clean")
+            checked = sorted(
+                proof.name for proof in indexed[caller]
+                if proof.status == "clean" and proof.arg_shape == "unrestricted"
+            )
             scope = "other-site" if sites[caller] - TRANSFER_SITES else "transfer"
             if bodies[caller].auxiliary:
                 scope = "auxiliary"
@@ -254,7 +258,10 @@ def main():
     sites = transitive_sites(bodies)
     scoped, _, _, candidates, proved = transfer_candidates(bodies, sites, indexed)
     records, _ = check_borrow_mapping(roots, bodies, sites, candidates, proved, instance)
-    missing = candidates - proved - records.keys()
+    restriction_records, _ = check_restriction_mapping(
+        roots, bodies, candidates, indexed, proved, set(records)
+    )
+    missing = candidates - proved - records.keys() - restriction_records.keys()
     page_bodies = {name for name in scoped if "pagesGet" in sites[name]}
     unexpected = {
         name for name in page_bodies if "pagesGet" in bodies[name].sites and source_name(name) != PAGE_PRIMITIVE
@@ -285,7 +292,10 @@ def main():
 
     for name in sorted(bodies):
         if "arcGetMut" in bodies[name].sites:
-            checked = sorted(proof.name for proof in indexed[name] if proof.status == "clean")
+            checked = sorted(
+                proof.name for proof in indexed[name]
+                if proof.status == "clean" and proof.arg_shape == "unrestricted"
+            )
             print("BORROW", source_name(name), name, "transfer" if name in scoped else "other-site",
                   *checked, sep="\t")
 

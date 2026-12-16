@@ -6,6 +6,8 @@ import LeapRefinement.Transfer.Twin.VerifiedInterner
 import LeapRefinement.Transfer.Twin.VerifiedLeafScope
 import LeapRefinement.Transfer.Twin.Env
 import LeapRefinement.Transfer.Twin.Synthetic
+import LeapRefinement.Transfer.Twin.FixedInputReplay
+import LeapRefinement.Host.Twin.Bodies.L014_1
 
 /-! Source replay for building expressions during declaration validation. -/
 
@@ -15,114 +17,13 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
 open Leap.Refinement.Terms Leap.Host.Accessors Layered.Stateful
 
-private theorem scope_backend.Storage.find_hinted_loop0_src
-    {next : Option U32} {s : scope_backend.Storage} {hash : U64} {includeBase leaf : Bool}
-    {node : expr_ast.Node} {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32}
-    (wf : TermStoreWF s)
-    (previous : (alloc.sync.Arc.deref s.hints.previous.base).flat = none)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.find_hinted_loop0 next s hash includeBase node leaf).eval
-      (Twin.Body.Kernel.scope_backend.Storage.find_hinted_loop0 next s hash includeBase node leaf).entry q =
-        Result.ok (out, rest)) :
-    scope_backend.Storage.find_hinted_loop0 next s hash includeBase node leaf = Result.ok out := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.find_hinted_loop0.eq_body] at run
-  let spec : (i : Unit) → (Option U32 × scope_backend.Storage × U64 × Bool × expr_ast.Node × Bool) →
-      Cursor pureSignature → Option U32 → Cursor pureSignature → Prop :=
-    fun _ p q out _ =>
-      TermStoreWF p.2.1 →
-      (alloc.sync.Arc.deref p.2.1.hints.previous.base).flat = none →
-      AllReplies (LegalReply pureSessionProgram.closures o) q →
-      scope_backend.Storage.find_hinted_loop0 p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2 =
-        Result.ok out
-  refine Body.mutual_spec (spec := spec) _ ?_ () (next, s, hash, includeBase, node, leaf) q out rest run
-    wf previous legal
-  intro _ ⟨next', s', hash', hInclude', node', leaf'⟩ callCore ih q' out' rest' run' wf' previous' legal'
-  dsimp only at run' wf' previous' ⊢
-  rw [scope_backend.Storage.find_hinted_loop0.eq_def]
-  cases next' with
-  | none =>
-    cases hInclude' with
-    | false =>
-      dsimp only at run' ⊢
-      exact (MBody.evalWith_lift_ok run').1
-    | true =>
-      dsimp only at run' ⊢
-      obtain ⟨entry, read, run'⟩ := bind_lift_ok run'
-      rw [read, bind_ok]
-      cases entry with
-      | none => exact (MBody.evalWith_lift_ok run').1
-      | some val =>
-        dsimp only at run' ⊢
-        obtain ⟨index, deref, run'⟩ := bind_lift_ok run'
-        obtain ⟨iter, candidates, run'⟩ := bind_lift_ok run'
-        obtain ⟨found, _, search, run'⟩ := bind_body_ok run'
-        have source := scope_backend.Storage.find_hinted_loop0_loop0_src
-          wf'.packed wf'.extra wf'.level_args wf'.nats wf'.strs legal' search
-        simp only [↓reduceIte, deref, candidates, source, bind_ok]
-        exact (MBody.evalWith_lift_ok run').1
-  | some id =>
-    dsimp only at run' ⊢
-    obtain ⟨matched, midMatch, check, run'⟩ := bind_body_ok run'
-    rw [scope_backend.Storage.matches_hint_src wf'.packed wf'.extra wf'.level_args
-      wf'.nats wf'.strs legal' check, bind_ok]
-    by_cases found : matched = true
-    · rw [ite_eq_left found]
-      exact (MBody.evalWith_lift_ok ((evalWith_dite_pos found).symm.trans run')).1
-    · rw [ite_eq_right found]
-      replace run' := (evalWith_dite_neg found).symm.trans run'
-      obtain ⟨_, preMatch⟩ := body_prefix _ _ check
-      have legalMatch := allReplies_suffix (preMatch ▸ legal')
-      obtain ⟨nextId, midNext, get, run'⟩ := bind_body_ok run'
-      rw [verified_interner.Interner.get_U32_src (fun _ flat => by rw [previous'] at flat; cases flat)
-        legalMatch get, bind_ok]
-      obtain ⟨_, preNext⟩ := body_prefix _ _ get
-      exact ih () (nextId, s', hash', hInclude', node', leaf') _ _ _
-        (MBody.evalWith_call_ok run') wf' previous' (allReplies_suffix (preNext ▸ legalMatch))
-
-private theorem scope_backend.Storage.find_hinted_src
-    {s : scope_backend.Storage} {hash : U64} {includeBase leaf : Bool}
-    {node : expr_ast.Node} {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32}
-    (wf : TermStoreWF s)
-    (heads : (alloc.sync.Arc.deref s.hints.heads.base).flat = none)
-    (previous : (alloc.sync.Arc.deref s.hints.previous.base).flat = none)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.find_hinted s hash includeBase node leaf).eval
-      (Twin.Body.Kernel.scope_backend.Storage.find_hinted s hash includeBase node leaf).entry q =
-        Result.ok (out, rest)) :
-    s.find_hinted hash includeBase node leaf = Result.ok out := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.find_hinted.eq_body] at run
-  rw [scope_backend.Storage.find_hinted.eq_def]
-  obtain ⟨tag, cast, run⟩ := body_bind_lift_ok run
-  rw [cast, bind_ok]
-  obtain ⟨next, mid, get, run⟩ := body_bind_ok run
-  have source :
-      (if includeBase then
-        verified_interner.Interner.get U32.Insts.CoreHashHash core.cmp.EqU32
-          U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
-          PairU32U32.Insts.Leap_kernelStoragePageRecord s.hints.heads tag
-      else
-        verified_interner.Interner.get_local U32.Insts.CoreHashHash core.cmp.EqU32
-          U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 s.hints.heads tag) = Result.ok next := by
-    by_cases hInclude : includeBase = true
-    · rw [ite_eq_left hInclude]
-      exact verified_interner.Interner.get_U32_src (fun _ flat => by rw [heads] at flat; cases flat)
-        legal ((body_dite_pos hInclude).symm.trans get)
-    · rw [ite_eq_right hInclude]
-      exact (body_lift_ok ((body_dite_neg hInclude).symm.trans get)).1
-  rw [source, bind_ok]
-  obtain ⟨_, pre⟩ := body_prefix _ _ get
-  exact scope_backend.Storage.find_hinted_loop0_src wf previous
-    (allReplies_suffix (pre ▸ legal)) run
-
 set_option hygiene false in
-local macro "nodeInsert " bases:term : tactic => `(tactic| (
+local macro "nodeInsert" : tactic => `(tactic| (
   dsimp only [Aeneas.Std.uncurry_apply_pair] at run ⊢
   obtain ⟨_, cast, run⟩ := body_bind_lift_ok run
   rw [cast, bind_ok]
   obtain ⟨_, _, insert, run⟩ := body_bind_ok run
-  have source := scope_backend.TermHints.insert_src
-    (fun _ flat => by rw [($bases).1] at flat; cases flat)
-    (fun _ flat => by rw [($bases).2] at flat; cases flat) legal insert
+  have source := scope_backend.TermHints.insert_src legal insert
   rw [source, bind_ok]
   exact (body_lift_ok run).1
 ))
@@ -147,7 +48,7 @@ local macro "prepareNodeLookup" : tactic => `(tactic| (
     obtain ⟨_, includeRun, search⟩ := body_bind_lift_ok search
     rw [includeRun, bind_ok]
     obtain ⟨_, _, find, search⟩ := body_bind_ok search
-    rw [scope_backend.Storage.find_hinted_src wf bases.1 bases.2 legal find, bind_ok]
+    rw [scope_backend.Storage.find_hinted_src wf.packed wf.extra wf.level_args wf.nats wf.strs legal find, bind_ok]
     exact (body_lift_ok search).1
   obtain ⟨_, preLookup⟩ := body_prefix _ _ search
   replace legal := allReplies_suffix (preLookup ▸ legal)
@@ -190,7 +91,7 @@ local macro "nodeArm" : tactic => `(tactic| (
         subst phase
         simp only [bind_ok, ite_true, Aeneas.Std.uncurry_apply_pair]
       · exact (body_lift_ok run).1
-      · nodeInsert (Layered.Check.HintUnpacked.storage_push_node_slow_unpacked slowSource bases)
+      · nodeInsert
     | some res =>
       dsimp only at push ⊢
       cases res
@@ -200,13 +101,13 @@ local macro "nodeArm" : tactic => `(tactic| (
         subst phase
         simp only [bind_ok, ite_true, Aeneas.Std.uncurry_apply_pair]
       · exact (body_lift_ok run).1
-      · nodeInsert (Layered.Check.HintUnpacked.storage_try_push_inline_unpacked inlineSource bases)
+      · nodeInsert
 ))
 
 private theorem scope_backend.Storage.node_bound_src {a : U32}
     {s : scope_backend.Storage} {leaf : Bool}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32 × scope_backend.Storage}
-    (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.node s (.Bound a) leaf true).eval
       (Twin.Body.Kernel.scope_backend.Storage.node s (.Bound a) leaf true).entry q =
@@ -217,7 +118,7 @@ private theorem scope_backend.Storage.node_bound_src {a : U32}
 private theorem scope_backend.Storage.node_sort_src {a : U32}
     {s : scope_backend.Storage} {leaf : Bool}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32 × scope_backend.Storage}
-    (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.node s (.Sort a) leaf true).eval
       (Twin.Body.Kernel.scope_backend.Storage.node s (.Sort a) leaf true).entry q =
@@ -228,7 +129,7 @@ private theorem scope_backend.Storage.node_sort_src {a : U32}
 private theorem scope_backend.Storage.node_const_src {a : U32} {us : expr_ast.universe_args.UniverseArgs}
     {s : scope_backend.Storage} {leaf : Bool}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32 × scope_backend.Storage}
-    (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.node s (.Const a us) leaf true).eval
       (Twin.Body.Kernel.scope_backend.Storage.node s (.Const a us) leaf true).entry q =
@@ -239,7 +140,7 @@ private theorem scope_backend.Storage.node_const_src {a : U32} {us : expr_ast.un
 private theorem scope_backend.Storage.node_app_src {a b : U32}
     {s : scope_backend.Storage} {leaf : Bool}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32 × scope_backend.Storage}
-    (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.node s (.App a b) leaf true).eval
       (Twin.Body.Kernel.scope_backend.Storage.node s (.App a b) leaf true).entry q =
@@ -250,7 +151,7 @@ private theorem scope_backend.Storage.node_app_src {a b : U32}
 private theorem scope_backend.Storage.node_lam_src {a b : U32}
     {s : scope_backend.Storage} {leaf : Bool}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32 × scope_backend.Storage}
-    (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.node s (.Lam a b) leaf true).eval
       (Twin.Body.Kernel.scope_backend.Storage.node s (.Lam a b) leaf true).entry q =
@@ -261,7 +162,7 @@ private theorem scope_backend.Storage.node_lam_src {a b : U32}
 private theorem scope_backend.Storage.node_pi_src {a b : U32}
     {s : scope_backend.Storage} {leaf : Bool}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32 × scope_backend.Storage}
-    (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.node s (.Pi a b) leaf true).eval
       (Twin.Body.Kernel.scope_backend.Storage.node s (.Pi a b) leaf true).entry q =
@@ -272,7 +173,7 @@ private theorem scope_backend.Storage.node_pi_src {a b : U32}
 private theorem scope_backend.Storage.node_let_src {a b c : U32}
     {s : scope_backend.Storage} {leaf : Bool}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32 × scope_backend.Storage}
-    (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.node s (.Let a b c) leaf true).eval
       (Twin.Body.Kernel.scope_backend.Storage.node s (.Let a b c) leaf true).entry q =
@@ -283,7 +184,7 @@ private theorem scope_backend.Storage.node_let_src {a b c : U32}
 private theorem scope_backend.Storage.node_proj_src {a b c : U32}
     {s : scope_backend.Storage} {leaf : Bool}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32 × scope_backend.Storage}
-    (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.node s (.Proj a b c) leaf true).eval
       (Twin.Body.Kernel.scope_backend.Storage.node s (.Proj a b c) leaf true).entry q =
@@ -294,7 +195,7 @@ private theorem scope_backend.Storage.node_proj_src {a b c : U32}
 private theorem scope_backend.Storage.node_nat_src {a : alloc.sync.Arc num_bigint.biguint.BigUint}
     {s : scope_backend.Storage} {leaf : Bool}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32 × scope_backend.Storage}
-    (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.node s (.Nat a) leaf true).eval
       (Twin.Body.Kernel.scope_backend.Storage.node s (.Nat a) leaf true).entry q =
@@ -305,7 +206,7 @@ private theorem scope_backend.Storage.node_nat_src {a : alloc.sync.Arc num_bigin
 private theorem scope_backend.Storage.node_str_src {a : alloc.sync.Arc String}
     {s : scope_backend.Storage} {leaf : Bool}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32 × scope_backend.Storage}
-    (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.node s (.Str a) leaf true).eval
       (Twin.Body.Kernel.scope_backend.Storage.node s (.Str a) leaf true).entry q =
@@ -317,7 +218,7 @@ private theorem scope_backend.Storage.node_str_src {a : alloc.sync.Arc String}
 private theorem scope_backend.Storage.node_src
     {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32 × scope_backend.Storage}
-    (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.node s node leaf true).eval
       (Twin.Body.Kernel.scope_backend.Storage.node s node leaf true).entry q = Result.ok (out, rest)) :
@@ -327,35 +228,34 @@ private theorem scope_backend.Storage.node_src
     rw [Twin.Body.Kernel.scope_backend.Storage.node.eq_body] at run
     rw [scope_backend.Storage.node.eq_def]
     exact scope_backend.Storage.free_variable_src wf.packed legal run
-  case Bound => exact scope_backend.Storage.node_bound_src wf bases legal run
-  case «Sort» => exact scope_backend.Storage.node_sort_src wf bases legal run
-  case Const => exact scope_backend.Storage.node_const_src wf bases legal run
-  case App => exact scope_backend.Storage.node_app_src wf bases legal run
-  case Lam => exact scope_backend.Storage.node_lam_src wf bases legal run
-  case Pi => exact scope_backend.Storage.node_pi_src wf bases legal run
-  case Let => exact scope_backend.Storage.node_let_src wf bases legal run
-  case Proj => exact scope_backend.Storage.node_proj_src wf bases legal run
-  case Nat => exact scope_backend.Storage.node_nat_src wf bases legal run
-  case Str => exact scope_backend.Storage.node_str_src wf bases legal run
+  case Bound => exact scope_backend.Storage.node_bound_src wf legal run
+  case «Sort» => exact scope_backend.Storage.node_sort_src wf legal run
+  case Const => exact scope_backend.Storage.node_const_src wf legal run
+  case App => exact scope_backend.Storage.node_app_src wf legal run
+  case Lam => exact scope_backend.Storage.node_lam_src wf legal run
+  case Pi => exact scope_backend.Storage.node_pi_src wf legal run
+  case Let => exact scope_backend.Storage.node_let_src wf legal run
+  case Proj => exact scope_backend.Storage.node_proj_src wf legal run
+  case Nat => exact scope_backend.Storage.node_nat_src wf legal run
+  case Str => exact scope_backend.Storage.node_str_src wf legal run
 
 /-- Replay an artifact node write with scratch hint maps and an optional packed hint index. -/
 theorem scope_backend.Storage.construct_artifact_src
     {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32 × scope_backend.Storage}
-    (wf : TermStoreWF s) (hints : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.construct_artifact s node leaf).eval
       (Twin.Body.Kernel.scope_backend.Storage.construct_artifact s node leaf).entry q =
         Result.ok (out, rest)) :
     s.construct_artifact node leaf = Result.ok out := by
   rw [Twin.Body.Kernel.scope_backend.Storage.construct_artifact.eq_body] at run
-  exact scope_backend.Storage.node_src wf hints legal run
+  exact scope_backend.Storage.node_src wf legal run
 
 private theorem scope_backend.Storage.construct_src {s : scope_backend.Storage} {node : expr_ast.Node}
     {source : verified_arena.Arena level_ast.Univ}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32 × scope_backend.Storage}
     (terms : TermStoreWF s) (levels : ArenaWF source)
-    (bases : HintBasesUnpacked s.hints)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.construct s node source).eval
       (Twin.Body.Kernel.scope_backend.Storage.construct s node source).entry q = Result.ok (out, rest)) :
@@ -371,15 +271,14 @@ private theorem scope_backend.Storage.construct_src {s : scope_backend.Storage} 
     obtain ⟨_, _, params, run⟩ := body_bind_ok run
     rw [verified_leaf_scope.parameters_src levels legal params, bind_ok]
     obtain ⟨_, pre⟩ := body_prefix _ _ params
-    exact scope_backend.Storage.node_src terms bases (allReplies_suffix (pre ▸ legal)) run
+    exact scope_backend.Storage.node_src terms (allReplies_suffix (pre ▸ legal)) run
   · rw [ite_eq_right inRange]
     exact (body_lift_ok ((body_dite_neg inRange).symm.trans run)).1
 
-/-- Replay a term write using the occupied arenas, the packed hint index and the unpacked mutable hint maps. -/
+/-- Replay a term write using the occupied arenas and the packed hint index. -/
 theorem term.Terms.node_src {t : term.Terms} {node : expr_ast.Node}
     {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
     (terms : TermStoreWF t.scope) (levels : ArenaWF t.u.levels)
-    (bases : HintBasesUnpacked t.scope.hints)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.term.Terms.node t node).eval
       (Twin.Body.Kernel.term.Terms.node t node).entry q = Result.ok (out, rest)) :
@@ -387,14 +286,13 @@ theorem term.Terms.node_src {t : term.Terms} {node : expr_ast.Node}
   rw [Twin.Body.Kernel.term.Terms.node.eq_body] at run
   rw [term.Terms.node.eq_def]
   obtain ⟨⟨_, _⟩, _, construct, run⟩ := body_bind_ok run
-  rw [scope_backend.Storage.construct_src terms levels bases legal construct, bind_ok]
+  rw [scope_backend.Storage.construct_src terms levels legal construct, bind_ok]
   exact (body_lift_ok run).1
 
 /-- Replay the write of a constant expression with its universe arguments. -/
 theorem term.Terms.constant_src {t : term.Terms} {nm : U32} {us : Slice U32}
     {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
     (terms : TermStoreWF t.scope) (levels : ArenaWF t.u.levels)
-    (bases : HintBasesUnpacked t.scope.hints)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.term.Terms.constant t nm us).eval
       (Twin.Body.Kernel.term.Terms.constant t nm us).entry q = Result.ok (out, rest)) :
@@ -403,7 +301,7 @@ theorem term.Terms.constant_src {t : term.Terms} {nm : U32} {us : Slice U32}
   rw [term.Terms.constant.eq_def]
   obtain ⟨_, args, run⟩ := body_bind_lift_ok run
   rw [args, bind_ok]
-  exact term.Terms.node_src terms levels bases legal run
+  exact term.Terms.node_src terms levels legal run
 
 set_option hygiene false in
 local macro "read_bound_lift" : tactic => `(tactic| (
@@ -412,11 +310,9 @@ local macro "read_bound_lift" : tactic => `(tactic| (
 ))
 
 set_option hygiene false in
-local macro "record_bound_hint " bases:term : tactic => `(tactic| (
+local macro "record_bound_hint" : tactic => `(tactic| (
   obtain ⟨_, _, record, run⟩ := bind_body_ok run
-  have source := scope_backend.TermHints.insert_src
-    (fun _ flat => by rw [($bases).1] at flat; cases flat)
-    (fun _ flat => by rw [($bases).2] at flat; cases flat) legal record
+  have source := scope_backend.TermHints.insert_src legal record
   refine (bind_ok_of source).trans ?_
   exact (MBody.evalWith_lift_ok run).1
 ))
@@ -434,7 +330,7 @@ local macro "with_bound_slot " body:tacticSeq : tactic => `(tactic| (
 private theorem intern_bound_loop_src {s : scope_backend.Storage} {next : Option U32}
     {i tag : U32} {hash : U64} {out : Option U32 × scope_backend.Storage}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.intern_bound_loop0 next s i hash tag).eval
       (Twin.Body.Kernel.scope_backend.Storage.intern_bound_loop0 next s i hash tag).entry q =
@@ -445,13 +341,13 @@ private theorem intern_bound_loop_src {s : scope_backend.Storage} {next : Option
       (q : Cursor pureSignature) (out : Option U32 × scope_backend.Storage) (finish : Cursor pureSignature) :=
     let (next, s, i, hash, tag) := p
     (∃ used, q = used ++ finish) ∧
-      (TermStoreWF s → HintBasesUnpacked s.hints →
+      (TermStoreWF s →
         AllReplies (LegalReply pureSessionProgram.closures o) q →
         scope_backend.Storage.intern_bound_loop0 next s i hash tag = Result.ok out)
-  apply (Body.mutual_spec (spec := spec) _ ?_ () (next, s, i, hash, tag) q out rest run).2 wf bases legal
+  apply (Body.mutual_spec (spec := spec) _ ?_ () (next, s, i, hash, tag) q out rest run).2 wf legal
   intro _ ⟨next, s, i, hash, tag⟩ cc ih cursor out tail run
   refine ⟨member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ run, ?_⟩
-  intro wf bases legal
+  intro wf legal
   rw [scope_backend.Storage.intern_bound_loop0.eq_def]
   cases next with
   | some id =>
@@ -471,13 +367,12 @@ private theorem intern_bound_loop_src {s : scope_backend.Storage} {next : Option
     | inr _ => exact (MBody.evalWith_lift_ok run).1
     | inl _ =>
       obtain ⟨_, _, previous, run⟩ := bind_body_ok run
-      rw [verified_interner.Interner.get_U32_src (fun _ flat => by rw [bases.2] at flat; cases flat)
-        legal previous, bind_ok]
+      rw [verified_interner.Interner.get_U32_src legal previous, bind_ok]
       obtain ⟨_, pre⟩ := body_prefix _ _ previous
       replace legal := allReplies_suffix (pre ▸ legal)
       obtain ⟨next, copied, run⟩ := bind_lift_ok run
       rw [copied, bind_ok]
-      exact (ih () (next, s, i, hash, tag) _ _ _ (MBody.evalWith_call_ok run)).2 wf bases legal
+      exact (ih () (next, s, i, hash, tag) _ _ _ (MBody.evalWith_call_ok run)).2 wf legal
   | none =>
     dsimp only at run ⊢
     obtain ⟨hints, loaded, run⟩ := bind_lift_ok run
@@ -506,7 +401,7 @@ private theorem intern_bound_loop_src {s : scope_backend.Storage} {next : Option
           replace run := (evalWith_dite_pos small).symm.trans run
           with_bound_slot
             iterate 4 read_bound_lift
-            record_bound_hint bases
+            record_bound_hint
         · rw [ite_eq_right small]
           replace run := (evalWith_dite_neg small).symm.trans run
           by_cases wide : i < 64#u32
@@ -528,7 +423,7 @@ private theorem intern_bound_loop_src {s : scope_backend.Storage} {next : Option
                 · rw [ite_eq_right full]
                   replace run := (evalWith_dite_neg full).symm.trans run
                   iterate 7 read_bound_lift
-                  record_bound_hint bases
+                  record_bound_hint
           · rw [ite_eq_right wide]
             replace run := (evalWith_dite_neg wide).symm.trans run
             read_bound_lift
@@ -539,7 +434,7 @@ private theorem intern_bound_loop_src {s : scope_backend.Storage} {next : Option
               replace run := (evalWith_dite_pos inline).symm.trans run
               with_bound_slot
                 iterate 3 read_bound_lift
-                record_bound_hint bases
+                record_bound_hint
             · rw [ite_eq_right inline]
               replace run := (evalWith_dite_neg inline).symm.trans run
               obtain ⟨⟨idx, storage⟩, _, slow, run⟩ := bind_body_ok run
@@ -550,12 +445,12 @@ private theorem intern_bound_loop_src {s : scope_backend.Storage} {next : Option
               replace legal := allReplies_suffix (pre ▸ legal)
               cases idx with
               | none => exact (MBody.evalWith_lift_ok run).1
-              | some index => record_bound_hint (Layered.Check.HintUnpacked.storage_push_node_slow_unpacked source bases)
+              | some index => record_bound_hint
 
-/-- Replay bound-variable interning when the mutable hint bases are unpacked. -/
+/-- Replay bound-variable interning on a well-formed term store. -/
 private theorem scope_backend.Storage.intern_bound_src {s : scope_backend.Storage} {i : U32}
     {out : Option U32 × scope_backend.Storage} {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.intern_bound s i).eval
       (Twin.Body.Kernel.scope_backend.Storage.intern_bound s i).entry q = Result.ok (out, rest)) :
@@ -566,13 +461,12 @@ private theorem scope_backend.Storage.intern_bound_src {s : scope_backend.Storag
     obtain ⟨_, lifted, run⟩ := body_bind_lift_ok run
     rw [lifted, bind_ok]
   obtain ⟨_, _, heads, run⟩ := body_bind_ok run
-  rw [verified_interner.Interner.get_U32_src (fun _ flat => by rw [bases.1] at flat; cases flat)
-    legal heads, bind_ok]
+  rw [verified_interner.Interner.get_U32_src legal heads, bind_ok]
   obtain ⟨_, pre⟩ := body_prefix _ _ heads
   replace legal := allReplies_suffix (pre ▸ legal)
   obtain ⟨_, copied, run⟩ := body_bind_lift_ok run
   rw [copied, bind_ok]
-  exact intern_bound_loop_src wf bases legal run
+  exact intern_bound_loop_src wf legal run
 
 private theorem binary_inline_hint_frame {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {a b : U32} {out : Option (Option U32) × scope_backend.Storage}
@@ -610,7 +504,7 @@ private noncomputable def binaryPush (kind : scope_backend.PackedKind) (a b : U3
 private theorem intern_binary_loop_src {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {word hash : U64} {a b tag : U32} {len : Usize} {inc : Bool} {next : Option U32}
     {out : BinaryScanOut} {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.intern_binary_loop0 s kind binder word a b len hash tag inc next).eval
       (Twin.Body.Kernel.scope_backend.Storage.intern_binary_loop0 s kind binder word a b len hash tag inc next).entry q =
@@ -620,14 +514,14 @@ private theorem intern_binary_loop_src {s : scope_backend.Storage} {kind : scope
   let spec (_ : Unit) (p : BinaryScanArgs) (q : Cursor pureSignature) (out : BinaryScanOut) (finish : Cursor pureSignature) :=
     let (s, kind, binder, word, a, b, len, hash, tag, inc, next) := p
     (∃ used, q = used ++ finish) ∧
-      (TermStoreWF s → HintBasesUnpacked s.hints →
+      (TermStoreWF s →
         AllReplies (LegalReply pureSessionProgram.closures o) q →
         s.intern_binary_loop0 kind binder word a b len hash tag inc next = Result.ok out)
   apply (Body.mutual_spec (spec := spec) _ ?_ () (s, kind, binder, word, a, b, len, hash, tag, inc, next)
-    q out rest run).2 wf bases legal
+    q out rest run).2 wf legal
   intro _ ⟨s, kind, binder, word, a, b, len, hash, tag, inc, next⟩ cc ih cursor out tail run
   refine ⟨member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ run, ?_⟩
-  intro wf bases legal
+  intro wf legal
   rw [scope_backend.Storage.intern_binary_loop0.eq_def]
   obtain ⟨route, _, work, finish⟩ := MBody.evalWith_bind_ok run
   cases next with
@@ -652,8 +546,7 @@ private theorem intern_binary_loop_src {s : scope_backend.Storage} {kind : scope
       exact (MBody.evalWith_lift_ok finish).1
     | inl _ =>
       obtain ⟨_, _, prev, work⟩ := bind_body_ok work
-      rw [verified_interner.Interner.get_U32_src (fun _ flat => by rw [bases.2] at flat; cases flat)
-        legal prev, bind_ok]
+      rw [verified_interner.Interner.get_U32_src legal prev, bind_ok]
       obtain ⟨_, pre⟩ := body_prefix _ _ prev
       replace legal := allReplies_suffix (pre ▸ legal)
       obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok work
@@ -661,7 +554,7 @@ private theorem intern_binary_loop_src {s : scope_backend.Storage} {kind : scope
       refine (bind_ok_of eq).trans ?_
       cases Result.ok_injective routeEq
       exact (ih () (s, kind, binder, word, a, b, len, hash, tag, inc, next) _ _ _
-        (MBody.evalWith_call_ok finish)).2 wf bases legal
+        (MBody.evalWith_call_ok finish)).2 wf legal
   | none =>
     dsimp only at work ⊢
     obtain ⟨cache, afterLookup, lookup, afterCache⟩ := MBody.evalWith_bind_ok work
@@ -701,13 +594,11 @@ private theorem intern_binary_loop_src {s : scope_backend.Storage} {kind : scope
         have source := scope_backend.Storage.push_binary_inline_src
           wf.packed wf.wide_masks wf.free_bounds legal pushed
         rw [source, bind_ok]
-        obtain ⟨keepHint, same⟩ := binary_inline_hint_frame source
+        obtain ⟨_, same⟩ := binary_inline_hint_frame source
         obtain ⟨_, pre⟩ := body_prefix _ _ pushed
         replace legal := allReplies_suffix (pre ▸ legal)
         obtain ⟨stage, afterChoice, choose, work⟩ := MBody.evalWith_bind_ok work
         have advance : binaryPush chosenKind a b inlineResult sc = Result.ok stage ∧
-            (∀ (storage : scope_backend.Storage) (index : U32),
-              stage = .inl (storage, index) → HintBasesUnpacked storage.hints) ∧
             AllReplies (LegalReply pureSessionProgram.closures o) afterChoice := by
           cases inlineResult with
           | some found =>
@@ -715,16 +606,11 @@ private theorem intern_binary_loop_src {s : scope_backend.Storage} {kind : scope
             | none =>
               obtain ⟨source, rfl⟩ := MBody.evalWith_lift_ok choose
               obtain rfl := Result.ok_injective source
-              refine ⟨source, ?_, legal⟩
-              intro _ _ hit
-              cases hit
+              exact ⟨source, legal⟩
             | some index =>
               obtain ⟨source, rfl⟩ := MBody.evalWith_lift_ok choose
               obtain rfl := Result.ok_injective source
-              refine ⟨source, ?_, legal⟩
-              intro _ _ hit
-              cases hit
-              exact keepHint.symm ▸ bases
+              exact ⟨source, legal⟩
           | none =>
             have sameStorage : sc = s := same rfl
             subst sc
@@ -738,16 +624,12 @@ private theorem intern_binary_loop_src {s : scope_backend.Storage} {kind : scope
             all_goals
               obtain ⟨source, rfl⟩ := MBody.evalWith_lift_ok choose
               obtain rfl := Result.ok_injective source
-              refine ⟨?_, ?_, legal⟩
-              · dsimp only [binaryPush]
-                refine (bind_ok_of nodeRun).trans ?_
-                refine (bind_ok_of slowSource).trans ?_
-                exact source
-              · intro storage' index h
-                first
-                | cases h; exact Layered.Check.HintUnpacked.storage_push_node_slow_unpacked slowSource bases
-                | cases h
-        obtain ⟨sourceChoice, goodHints, legal⟩ := advance
+              refine ⟨?_, legal⟩
+              dsimp only [binaryPush]
+              refine (bind_ok_of nodeRun).trans ?_
+              refine (bind_ok_of slowSource).trans ?_
+              exact source
+        obtain ⟨sourceChoice, legal⟩ := advance
         refine (bind_bind_ok_of sourceChoice).trans ?_
         obtain ⟨committed, _, commit, work⟩ := MBody.evalWith_bind_ok work
         cases stage with
@@ -765,10 +647,7 @@ private theorem intern_binary_loop_src {s : scope_backend.Storage} {kind : scope
           obtain ⟨storage, index⟩ := out
           dsimp only at commit ⊢
           obtain ⟨_, _, ins, commit⟩ := bind_body_ok commit
-          have valid := goodHints storage index rfl
-          have sourceIns := scope_backend.TermHints.insert_src
-            (fun _ flat => by rw [valid.1] at flat; cases flat)
-            (fun _ flat => by rw [valid.2] at flat; cases flat) legal ins
+          have sourceIns := scope_backend.TermHints.insert_src legal ins
           refine (bind_bind_bind_ok_of sourceIns).trans ?_
           obtain ⟨commitEq, rfl⟩ := MBody.evalWith_lift_ok commit
           refine (bind_bind_ok_of commitEq).trans ?_
@@ -782,7 +661,7 @@ private theorem intern_binary_loop_src {s : scope_backend.Storage} {kind : scope
 private theorem scope_backend.Storage.intern_binary_src {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {word : U64} {a b : U32} {out : Option U32 × scope_backend.Storage}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.intern_binary s kind binder word a b).eval
       (Twin.Body.Kernel.scope_backend.Storage.intern_binary s kind binder word a b).entry q = Result.ok (out, rest)) :
@@ -827,7 +706,7 @@ private theorem scope_backend.Storage.intern_binary_src {s : scope_backend.Stora
     by_cases included : inc = true
     · replace heads := (body_dite_pos included).symm.trans heads
       obtain ⟨_, _, entry, heads⟩ := body_bind_ok heads
-      have eq := verified_interner.Interner.get_U32_src (fun _ flat => by rw [bases.1] at flat; cases flat) legal entry
+      have eq := verified_interner.Interner.get_U32_src legal entry
       rw [ite_eq_left included, eq, bind_ok]
       exact (body_lift_ok heads).1
     · rw [ite_eq_right included]
@@ -836,14 +715,14 @@ private theorem scope_backend.Storage.intern_binary_src {s : scope_backend.Stora
   obtain ⟨_, before⟩ := body_prefix _ _ heads
   replace legal := allReplies_suffix (before ▸ legal)
   obtain ⟨phase, _, loop, run⟩ := body_bind_ok run
-  rw [intern_binary_loop_src wf bases legal loop, bind_ok]
+  rw [intern_binary_loop_src wf legal loop, bind_ok]
   cases phase <;> exact (body_lift_ok run).1
 
 /-- Replay scope-store interning using the mapped arenas and the packed and mutable hint tables. -/
 theorem scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_src
     {s : scope_backend.Storage} {shape : scope_store.Shape}
     {out : Option U32 × scope_backend.Storage} {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape).eval
       (Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape).entry q =
@@ -852,15 +731,15 @@ theorem scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_src
   rw [Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern.eq_body] at run
   rw [scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern.eq_def]
   cases shape <;> dsimp only at run ⊢
-  case Bound => exact scope_backend.Storage.intern_bound_src wf bases legal run
-  case App => exact scope_backend.Storage.intern_binary_src wf bases legal run
+  case Bound => exact scope_backend.Storage.intern_bound_src wf legal run
+  case App => exact scope_backend.Storage.intern_binary_src wf legal run
   case Bind lambda a b =>
     by_cases isLambda : lambda = true
     · rw [ite_eq_left isLambda]
-      exact scope_backend.Storage.intern_binary_src wf bases legal
+      exact scope_backend.Storage.intern_binary_src wf legal
         ((body_dite_pos isLambda).symm.trans run)
     · rw [ite_eq_right isLambda]
-      exact scope_backend.Storage.intern_binary_src wf bases legal
+      exact scope_backend.Storage.intern_binary_src wf legal
         ((body_dite_neg isLambda).symm.trans run)
   case Rigid =>
     obtain ⟨_, cast, run⟩ := body_bind_lift_ok run
@@ -874,26 +753,29 @@ theorem scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_src
     rw [made, bind_ok]
     cases candidate with
     | none => exact (body_lift_ok run).1
-    | some _ => exact scope_backend.Storage.node_src wf bases legal run
+    | some _ => exact scope_backend.Storage.node_src wf legal run
 
 private theorem nodeSpec_storeWF {s : scope_backend.Storage} {node : expr_ast.Node}
     {out : Option U32 × scope_backend.Storage} (wf : TermStoreWF s)
-    (spec : Layered.Terms.NodeSpec s node out) : TermStoreWF out.2 := by
+    (spec : Layered.Terms.NodeSpec s node out) : TermStoreWF out.2 ∧ TermArenasExtend s out.2 := by
   obtain ⟨index, next⟩ := out
   cases index with
-  | none => rw [show next = s from spec]; exact wf
-  | some _ => exact spec.1
+  | none =>
+    have heq : next = s := spec
+    subst heq
+    exact ⟨wf, TermArenasExtend.refl _⟩
+  | some _ => exact ⟨spec.1, spec.2.1⟩
 
-/-- Scope-store interning preserves the well-formedness of the returned store. -/
+/-- Scope-store interning preserves the well-formedness and extends the arenas of the returned store. -/
 theorem scope_intern_storeWF {s : scope_backend.Storage} {shape : scope_store.Shape}
     {out : Option U32 × scope_backend.Storage} (wf : TermStoreWF s)
     (call : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = Result.ok out) :
-    TermStoreWF out.2 := by
+    TermStoreWF out.2 ∧ TermArenasExtend s out.2 := by
   cases shape with
   | Rigid key =>
     obtain ⟨index, next⟩ := out
     rw [Layered.Terms.intern_rigid_same call]
-    exact wf
+    exact ⟨wf, TermArenasExtend.refl _⟩
   | Bound index =>
     exact nodeSpec_storeWF wf (Layered.Terms.intern_bound_spec wf call)
   | App a b =>
@@ -1149,41 +1031,191 @@ theorem close_atom_of_intern_src {store : scope_backend.Storage} {e target depth
     (fun _ p => close_atom_member reads intern memo p) () (store, e, target, depth) q out rest run).2 pre
     legal
 
-private theorem scope_intern_unpacked_replay {s : scope_backend.Storage} {shape : scope_store.Shape}
+private theorem scope_intern_wf_replay {s : scope_backend.Storage} {shape : scope_store.Shape}
     {out : CloseOut} {o : Option InputId} {q rest : Cursor pureSignature}
-    (pre : TermStoreWF s ∧ HintBasesUnpacked s.hints)
+    (pre : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape).eval
       (Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape).entry q =
         Result.ok (out, rest)) :
     scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = Result.ok out ∧
-      TermStoreWF out.2 ∧ HintBasesUnpacked out.2.hints := by
-  have source := scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_src pre.1 pre.2 legal run
-  obtain ⟨index, next⟩ := out
-  exact ⟨source, scope_intern_storeWF pre.1 source,
-    Layered.Check.HintUnpacked.storage_intern_unpacked source pre.2⟩
+      TermStoreWF out.2 := by
+  have source := scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_src pre legal run
+  exact ⟨source, (scope_intern_storeWF pre source).1⟩
 
-private theorem scope_save_abstract_unpacked {s s' : scope_backend.Storage} {e target depth x : U32}
-    (pre : TermStoreWF s ∧ HintBasesUnpacked s.hints)
+private theorem scope_save_abstract_wf {s s' : scope_backend.Storage} {e target depth x : U32}
+    (pre : TermStoreWF s)
     (call : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract s e target depth x =
-      Result.ok s') : TermStoreWF s' ∧ HintBasesUnpacked s'.hints := by
+      Result.ok s') : TermStoreWF s' := by
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract at call
   obtain ⟨_, _, returns⟩ := bind_eq_ok call
   cases Result.ok_injective returns
-  exact ⟨{ pre.1 with }, pre.2⟩
+  exact { pre with }
 
-/-- Replay `Storage.close` on a well-formed store with unpacked hint bases, keeping both facts. -/
+/-- Replay `verified_scope_engine.close_atom` on a well-formed store, keeping `TermStoreWF`. -/
+theorem verified_scope_engine.close_atom_src {store : scope_backend.Storage} {e target depth : U32}
+    {out : Option U32 × scope_backend.Storage} {owner : Option InputId} {q rest : Cursor pureSignature}
+    (wf : TermStoreWF store)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures owner) q)
+    (run : (Twin.Body.Kernel.verified_scope_engine.close_atom.i931303122.LeapRefinement.Host.Twin.Bodies.L012_1
+        store e target depth).eval
+      (Twin.Body.Kernel.verified_scope_engine.close_atom.i931303122.LeapRefinement.Host.Twin.Bodies.L012_1
+        store e target depth).entry q = Result.ok (out, rest)) :
+    verified_scope_engine.close_atom scope_backend.Storage.Insts.Leap_kernelScope_storeStore
+      store e target depth = Result.ok out ∧ TermStoreWF out.2 := by
+  rw [CloseT.split] at run
+  exact (Body.mutual_spec (spec := CloseSpec TermStoreWF owner) _
+    (fun _ p => close_atom_member (fun _ h => ⟨h.packed, h.extra, h.free_bounds⟩)
+      scope_intern_wf_replay scope_save_abstract_wf p) () (store, e, target, depth) q out rest run).2 wf legal
+
+/-- Replay `Storage.close` on a well-formed store, keeping `TermStoreWF`. -/
 theorem close_unpacked_src {store : scope_backend.Storage} {e target depth : U32}
     {out : Option U32 × scope_backend.Storage} {owner : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF store) (hints : HintBasesUnpacked store.hints)
+    (wf : TermStoreWF store)
     (legal : AllReplies (LegalReply pureSessionProgram.closures owner) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.close store e target depth).eval
       (Twin.Body.Kernel.scope_backend.Storage.close store e target depth).entry q = Result.ok (out, rest)) :
     scope_backend.Storage.close store e target depth = Result.ok out ∧
-      TermStoreWF out.2 ∧ HintBasesUnpacked out.2.hints :=
-  close_atom_of_intern_src (Inv := fun s => TermStoreWF s ∧ HintBasesUnpacked s.hints)
-    (fun _ h => ⟨h.1.packed, h.1.extra, h.1.free_bounds⟩)
-    scope_intern_unpacked_replay scope_save_abstract_unpacked ⟨wf, hints⟩ legal run
+      TermStoreWF out.2 := by
+  rw [Twin.Body.Kernel.scope_backend.Storage.close.eq_body] at run
+  rw [scope_backend.Storage.close.eq_def]
+  exact verified_scope_engine.close_atom_src wf legal run
+
+/-- Replay `term.Terms.app` under direct term-store and level-arena invariants. -/
+theorem term.Terms.app_src {t : term.Terms} {f a : U32}
+    {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
+    (hstore : TermStoreWF t.scope) (hlevels : ArenaWF t.u.levels)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.term.Terms.app t f a).eval
+      (Twin.Body.Kernel.term.Terms.app t f a).entry q = Result.ok (out, rest)) :
+    t.app f a = Result.ok out := by
+  rw [Twin.Body.Kernel.term.Terms.app.eq_body] at run
+  exact term.Terms.node_src hstore hlevels legal run
+
+/-- Replay `term.Terms.apps_loop` under direct term-store and level-arena invariants. -/
+theorem term.Terms.apps_loop_src {t : term.Terms} {f : U32}
+    {iter : core.slice.iter.Iter U32} {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
+    (hstore : TermStoreWF t.scope) (hlevels : ArenaWF t.u.levels)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.term.Terms.apps_loop iter t f).eval
+      (Twin.Body.Kernel.term.Terms.apps_loop iter t f).entry q = Result.ok (out, rest)) :
+    term.Terms.apps_loop iter t f = Result.ok out := by
+  rw [Twin.Body.Kernel.term.Terms.apps_loop.eq_body] at run
+  let spec : (i : Unit) → (core.slice.iter.Iter U32 × term.Terms × U32) →
+      Cursor pureSignature → U32 × term.Terms → Cursor pureSignature → Prop :=
+    fun _ p q out _ => TermStoreWF p.2.1.scope → ArenaWF p.2.1.u.levels →
+      AllReplies (LegalReply pureSessionProgram.closures o) q →
+      term.Terms.apps_loop p.1 p.2.1 p.2.2 = Result.ok out
+  refine Body.mutual_spec (spec := spec) _ ?_ () (iter, t, f) q out rest run hstore hlevels legal
+  intro _ ⟨iter, t, f⟩ calls ih q out rest run hstore hlevels legal
+  dsimp only at run ⊢
+  rw [term.Terms.apps_loop.eq_def]
+  obtain ⟨⟨next, tail⟩, nextRun, run⟩ := bind_lift_ok run
+  rw [nextRun, bind_ok]
+  cases next with
+  | none => exact (MBody.evalWith_lift_ok run).1
+  | some arg =>
+    obtain ⟨⟨f', t'⟩, mid, applyRun, run⟩ := bind_body_ok run
+    have source := term.Terms.app_src hstore hlevels legal applyRun
+    obtain ⟨hu, post⟩ := Layered.Terms.terms_node_spec hstore source
+    simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
+    obtain ⟨_, preApply⟩ := body_prefix _ _ applyRun
+    exact ih () (tail, t', f') mid out rest (MBody.evalWith_call_ok run)
+      post.1 (hu.symm ▸ hlevels) (allReplies_suffix (preApply ▸ legal))
+
+/-- Replay `term.Terms.apps` under direct term-store and level-arena invariants. -/
+theorem term.Terms.apps_src {t : term.Terms} {f : U32} {args : Slice U32}
+    {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
+    (hstore : TermStoreWF t.scope) (hlevels : ArenaWF t.u.levels)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.term.Terms.apps t f args).eval
+      (Twin.Body.Kernel.term.Terms.apps t f args).entry q = Result.ok (out, rest)) :
+    t.apps f args = Result.ok out := by
+  rw [Twin.Body.Kernel.term.Terms.apps.eq_body] at run
+  rw [term.Terms.apps.eq_def]
+  obtain ⟨_, iter, run⟩ := body_bind_lift_ok run
+  rw [iter, bind_ok]
+  exact term.Terms.apps_loop_src hstore hlevels legal run
+
+/-- Any invariant and reflexive, transitive relation preserved by `term.Terms.node (.App _ _)` are preserved by `term.Terms.apps_loop`. -/
+private theorem term.Terms.apps_loop_preserve {Inv : term.Terms → Prop} {Rel : term.Terms → term.Terms → Prop}
+    (hRefl : ∀ t, Rel t t) (hTrans : ∀ {a b c}, Rel a b → Rel b c → Rel a c)
+    (hStep : ∀ {t : term.Terms} {f a f' : U32} {t' : term.Terms},
+      Inv t → t.node (.App f a) = Result.ok (f', t') → Inv t' ∧ Rel t t') :
+    ∀ iter t f out, Inv t → term.Terms.apps_loop iter t f = Result.ok out →
+      Inv out.2 ∧ Rel t out.2 := by
+  partial_induct term.Terms.apps_loop
+  intro loop ih iter t f out pre call
+  obtain ⟨⟨next, tail⟩, _, call⟩ := bind_eq_ok call
+  cases next with
+  | none =>
+    cases Result.ok_injective call
+    exact ⟨pre, hRefl t⟩
+  | some arg =>
+    obtain ⟨⟨f', t'⟩, app, call⟩ := bind_eq_ok call
+    obtain ⟨post, r1⟩ := hStep pre app
+    obtain ⟨fin, r2⟩ := ih tail t' f' out post call
+    exact ⟨fin, hTrans r1 r2⟩
+
+/-- Any invariant and reflexive, transitive relation preserved by `term.Terms.node (.App _ _)` are preserved by `term.Terms.apps`. -/
+theorem term.Terms.apps_preserve {Inv : term.Terms → Prop} {Rel : term.Terms → term.Terms → Prop}
+    (hRefl : ∀ t, Rel t t) (hTrans : ∀ {a b c}, Rel a b → Rel b c → Rel a c)
+    (hStep : ∀ {t : term.Terms} {f a f' : U32} {t' : term.Terms},
+      Inv t → t.node (.App f a) = Result.ok (f', t') → Inv t' ∧ Rel t t')
+    {t : term.Terms} {f : U32} {args : Slice U32} {out : U32 × term.Terms}
+    (pre : Inv t) (hsrc : t.apps f args = Result.ok out) :
+    Inv out.2 ∧ Rel t out.2 := by
+  rw [term.Terms.apps.eq_def] at hsrc
+  obtain ⟨iter, _, call⟩ := bind_eq_ok hsrc
+  exact term.Terms.apps_loop_preserve hRefl hTrans hStep iter t f out pre call
+
+/-- Replay `term.scope_adapter.close` under direct term-store and level-arena invariants. -/
+theorem term.scope_adapter.close_src {t : term.Terms} {e var depth : U32}
+    {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
+    (hstore : TermStoreWF t.scope) (hlevels : ArenaWF t.u.levels)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.term.scope_adapter.close t e var depth).eval
+      (Twin.Body.Kernel.term.scope_adapter.close t e var depth).entry q = Result.ok (out, rest)) :
+    term.scope_adapter.close t e var depth = Result.ok out := by
+  rw [Twin.Body.Kernel.term.scope_adapter.close.eq_body] at run
+  rw [term.scope_adapter.close.eq_def]
+  obtain ⟨⟨_, _⟩, _, node, run⟩ := body_bind_ok run
+  have source := term.Terms.node_src hstore hlevels legal node
+  obtain ⟨_, post⟩ := Layered.Terms.terms_node_spec hstore source
+  simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨_, before⟩ := body_prefix _ _ node
+  replace legal := allReplies_suffix (before ▸ legal)
+  obtain ⟨⟨_, _⟩, _, abstract, run⟩ := body_bind_ok run
+  have closeSrc := (close_unpacked_src post.1 legal abstract).1
+  simp only [closeSrc, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  exact (body_lift_ok run).1
+
+/-- Replay `term.Terms.abstract_free` under direct term-store and level-arena invariants. -/
+theorem term.Terms.abstract_free_src {t : term.Terms} {e var depth : U32}
+    {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
+    (hstore : TermStoreWF t.scope) (hlevels : ArenaWF t.u.levels)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.term.Terms.abstract_free t e var depth).eval
+      (Twin.Body.Kernel.term.Terms.abstract_free t e var depth).entry q = Result.ok (out, rest)) :
+    t.abstract_free e var depth = Result.ok out := by
+  rw [Twin.Body.Kernel.term.Terms.abstract_free.eq_body] at run
+  rw [term.Terms.abstract_free.eq_def]
+  obtain ⟨store, derefRun, run⟩ := body_bind_lift_ok run
+  have storeEq : store = t.scope := (Result.ok_injective derefRun).symm
+  subst store
+  rw [derefRun, bind_ok]
+  obtain ⟨bound, _, probe, run⟩ := body_bind_ok run
+  rw [scope_backend.Storage.free_at_flat_src hstore.packed.base hstore.free_bounds.base legal probe,
+    bind_ok]
+  by_cases absent : bound ≤ var
+  · rw [ite_eq_left absent]
+    have finish := (body_lift_ok ((body_dite_pos absent).symm.trans run)).1
+    cases Result.ok_injective finish
+    rfl
+  rw [ite_eq_right absent]
+  replace run := (body_dite_neg absent).symm.trans run
+  obtain ⟨_, before⟩ := body_prefix _ _ probe
+  exact term.scope_adapter.close_src hstore hlevels (allReplies_suffix (before ▸ legal)) run
 
 
 end Leap.Host.Transfer

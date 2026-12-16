@@ -1,4 +1,5 @@
 import LeapRefinement.Transfer.Twin.BuiltinsM4
+import LeapRefinement.Transfer.Twin.ParseArtifact
 import Layered.Stateful.Module
 import Layered.Stateful.ModuleCheckpoint
 
@@ -376,531 +377,9 @@ private theorem repM_of_views_change_marks {s : parse.Input} {mv' : parse.views.
 
 /-! ### 4. Unconditional panic-decoder Twin-to-source transfer helpers -/
 
-private theorem decode_panic_PairU32ArcInstalled :
-    ∀ img i, (Leap.Host.Accessors.GetKind.PairU32ArcInstalled).kind.record.decode img i = .fail .panic :=
-  fun _ _ => rfl
-
-private theorem decode_panic_PairU32ArcStr :
-    ∀ img i, (Leap.Host.Accessors.GetKind.PairU32ArcStr).kind.record.decode img i = .fail .panic :=
-  fun _ _ => rfl
-
-private theorem decode_panic_PairU32U32 :
-    ∀ img i, (Leap.Host.Accessors.GetKind.PairU32U32).kind.record.decode img i = .fail .panic :=
-  fun _ _ => rfl
-
-private theorem decode_panic_PairU32VecU32 :
-    ∀ img i, (Leap.Host.Accessors.GetKind.PairU32VecU32).kind.record.decode img i = .fail .panic :=
-  fun _ _ => rfl
-
 private theorem decode_panic_VecU32 :
     ∀ img i, (Leap.Host.Accessors.GetKind.VecU32).kind.record.decode img i = .fail .panic :=
   fun _ _ => rfl
-
-set_option hygiene false in
-local macro "prove_mapGet_entry" getKind:term " with " hpanic:ident : tactic =>
-  `(tactic| (
-    by_cases he : entry = 0#u64
-    · rw [dite_eq_left he] at hX; simp only [he, ↓reduceIte]; exact (MBody.evalWith_lift_ok hX).1
-    · rw [dite_eq_right he] at hX; simp only [he, ↓reduceIte]
-      obtain ⟨i, hi, hX⟩ := bind_lift_ok hX
-      obtain ⟨i1, hi1, hX⟩ := bind_lift_ok hX
-      rw [hi, bind_ok, hi1, bind_ok]
-      obtain ⟨s2, mid2, hY, hX⟩ := MBody.evalWith_bind_ok hX
-      refine bind_ok_of (a := s2) ?_ ?_
-      · by_cases hh : i1 = hash
-        · rw [dite_eq_left hh] at hY; simp only [hh, ↓reduceIte]
-          obtain ⟨i2, hi2, hY⟩ := bind_lift_ok hY
-          obtain ⟨o, ho, hY⟩ := bind_lift_ok hY
-          obtain ⟨id, hid, hY⟩ := bind_lift_ok hY
-          obtain ⟨fm, hfm, hY⟩ := bind_lift_ok hY
-          obtain ⟨i3, hi3, hY⟩ := bind_lift_ok hY
-          obtain ⟨kv, mid3, hidx, hY⟩ := bind_body_ok hY
-          rw [hi2, bind_ok, ho, bind_ok, hid, bind_ok, hfm, bind_ok, hi3, bind_ok]
-          cases Result.ok_injective hfm
-          have hidx' := ImportAccess.baseIndex_of_panic $getKind $hpanic hq hidx
-          rw [hidx', bind_ok]
-          obtain ⟨k, v⟩ := kv
-          exact (MBody.evalWith_lift_ok hY).1
-        · rw [dite_eq_right hh] at hY; simp only [hh, ↓reduceIte]; exact (MBody.evalWith_lift_ok hY).1
-      · cases s2 <;> exact (MBody.evalWith_lift_ok hX).1))
-
-set_option hygiene false in
-local macro "prove_mapGet_loop" getKind:term " with " hpanic:ident
-    " loopFn " fnLoop:ident " loopEq " eqLoop:ident : tactic =>
-  `(tactic| (
-    have hloop_fn : ∀ {m key val slots hash s remaining b slots1 q rest w},
-        AllReplies (LegalReply pureClosures own) q →
-        ($fnLoop m key val slots hash s remaining b slots1).eval
-          ($fnLoop m key val slots hash s remaining b slots1).entry q = .ok (w, rest) →
-        storage.Map.get_base_loop U32.Insts.CoreHashHash core.cmp.EqU32
-          (core.borrow.Borrow.Blanket U32) (Leap.Host.Accessors.GetKind.kind $getKind).record m key val slots hash s remaining b slots1 = .ok w := by
-      intro m key val slots hash s remaining b slots1 q rest w hq h
-      rw [$eqLoop:ident] at h
-      refine (Body.mutual_spec (spec := fun _ (a : _ × _ × _ × _ × _ × _ × _ × _ × _) q w rest =>
-        (∃ used, q = used ++ rest) ∧
-        (AllReplies (LegalReply pureClosures own) q →
-          storage.Map.get_base_loop U32.Insts.CoreHashHash core.cmp.EqU32
-            (core.borrow.Borrow.Blanket U32) (Leap.Host.Accessors.GetKind.kind $getKind).record a.1 a.2.1 a.2.2.1 a.2.2.2.1 a.2.2.2.2.1
-            a.2.2.2.2.2.1 a.2.2.2.2.2.2.1 a.2.2.2.2.2.2.2.1 a.2.2.2.2.2.2.2.2 = .ok w))
-        _ ?_ () (m, key, val, slots, hash, s, remaining, b, slots1) q w rest h).2 hq
-      intro _ a calls hcc q w rest run
-      refine ⟨member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ run, ?_⟩
-      intro hq
-      obtain ⟨m, key, val, slots, hash, s, remaining, b, slots1⟩ := a
-      rw [storage.Map.get_base_loop.eq_1]
-      dsimp only at run ⊢
-      by_cases hr : remaining > 0#usize
-      · replace run := (evalWith_dite_pos hr).symm.trans run
-        simp only [hr, ↓reduceIte]
-        obtain ⟨entry, hentry, run⟩ := bind_lift_ok run
-        rw [hentry, bind_ok]
-        obtain ⟨s1, mid1, hX, run2⟩ := MBody.evalWith_bind_ok run
-        refine bind_ok_of (a := s1) ?_ ?_
-        · prove_mapGet_entry $getKind with $hpanic:ident
-        · cases s1 with
-          | inl o => exact (MBody.evalWith_lift_ok run2).1
-          | inr t =>
-            obtain ⟨u2, hu2⟩ := member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ hX
-            exact (hcc () t _ _ _ (MBody.evalWith_call_ok run2)).2 (allReplies_suffix (hu2 ▸ hq))
-      · replace run := (evalWith_dite_neg hr).symm.trans run
-        simp only [hr, ↓reduceIte]
-        exact (MBody.evalWith_lift_ok run).1))
-
-set_option hygiene false in
-local macro "prove_mapGet_base" getKind:term " with " hpanic:ident
-    " baseFn " fnBase:ident " baseEq " eqBase:ident : tactic =>
-  `(tactic| (
-    have hbase_fn : ∀ {m key q rest o},
-        AllReplies (LegalReply pureClosures own) q →
-        ($fnBase m key).eval ($fnBase m key).entry q = .ok (o, rest) →
-        storage.Map.get_base U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-          U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-          (core.borrow.Borrow.Blanket U32) (Leap.Host.Accessors.GetKind.kind $getKind).record m key = .ok o := by
-      intro m key q rest o hq h
-      rw [$eqBase:ident] at h
-      unfold storage.Map.get_base
-      obtain ⟨fo, hfo, h⟩ := body_bind_lift_ok h
-      rw [hfo, bind_ok]
-      cases fo with
-      | none => exact (body_lift_ok h).1
-      | some val =>
-        dsimp only at h ⊢
-        obtain ⟨fm, hfmv, h⟩ := body_bind_lift_ok h
-        rw [hfmv, bind_ok]
-        cases Result.ok_injective hfmv
-        generalize hl : (alloc.sync.Arc.deref val).lookup = lk at h ⊢
-        cases lk with
-        | MappedHash slots =>
-          dsimp only at h ⊢
-          obtain ⟨s1, hs1, h⟩ := body_bind_lift_ok h
-          obtain ⟨hh, hhh, h⟩ := body_bind_lift_ok h
-          obtain ⟨st, hst, h⟩ := body_bind_lift_ok h
-          obtain ⟨r, mid, hloop, h⟩ := body_bind_ok h
-          rw [hs1, bind_ok, hhh, bind_ok, hst, bind_ok, hloop_fn hq hloop, bind_ok]
-          cases r <;> exact (body_lift_ok h).1
-        | MappedDense index =>
-          dsimp only at h ⊢
-          obtain ⟨sl, hsl, h⟩ := body_bind_lift_ok h
-          obtain ⟨d, hd, h⟩ := body_bind_lift_ok h
-          rw [hsl, bind_ok, hd, bind_ok]
-          cases d with
-          | none => exact (body_lift_ok h).1
-          | some v1 =>
-            dsimp only at h ⊢
-            obtain ⟨g, hg, h⟩ := body_bind_lift_ok h
-            rw [hg, bind_ok]
-            cases g with
-            | none => exact (body_lift_ok h).1
-            | some v2 =>
-              dsimp only at h ⊢
-              by_cases hz : v2 = 0#u32
-              · replace h := (body_dite_pos hz).symm.trans h; simp only [hz, ↓reduceIte]; exact (body_lift_ok h).1
-              · replace h := (body_dite_neg hz).symm.trans h; simp only [hz, ↓reduceIte]
-                obtain ⟨fm1, hfm1, h⟩ := body_bind_lift_ok h
-                obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
-                obtain ⟨i1, hi1, h⟩ := body_bind_lift_ok h
-                obtain ⟨kv, mid, hidx, h⟩ := body_bind_ok h
-                first | rw [hfm1, bind_ok] | rw [bind_ok]
-                rw [hi, bind_ok, hi1, bind_ok]
-                cases Result.ok_injective hfm1
-                rw [ImportAccess.baseIndex_of_panic $getKind $hpanic hq hidx, bind_ok]
-                obtain ⟨k, v⟩ := kv
-                exact (body_lift_ok h).1))
-
-set_option hygiene false in
-local macro "prove_mapGet_panic" getKind:term " with " hpanic:ident
-    " loopFn " fnLoop:ident " loopEq " eqLoop:ident
-    " baseFn " fnBase:ident " baseEq " eqBase:ident
-    " getEq " getEq:ident : tactic =>
-  `(tactic| (
-    prove_mapGet_loop $getKind with $hpanic:ident loopFn $fnLoop:ident loopEq $eqLoop:ident
-    prove_mapGet_base $getKind with $hpanic:ident baseFn $fnBase:ident baseEq $eqBase:ident
-    rw [$getEq:ident] at h
-    unfold storage.Map.get
-    obtain ⟨lo, hlo, h⟩ := body_bind_lift_ok h
-    rw [hlo, bind_ok]
-    cases lo with
-    | none =>
-      dsimp only at h ⊢
-      by_cases hn : core.option.Option.is_none m.flat = true
-      · replace h := (body_dite_pos hn).symm.trans h; simp only [hn, ↓reduceIte]; exact (body_lift_ok h).1
-      · replace h := (body_dite_neg hn).symm.trans h; simp only [hn, ↓reduceIte, Bool.false_eq_true]
-        obtain ⟨c, hc, h⟩ := body_bind_lift_ok h
-        rw [hc, bind_ok]
-        by_cases hcc : c = true
-        · replace h := (body_dite_pos hcc).symm.trans h; simp only [hcc, ↓reduceIte]; exact (body_lift_ok h).1
-        · replace h := (body_dite_neg hcc).symm.trans h; simp only [hcc, ↓reduceIte, Bool.false_eq_true]
-          exact hbase_fn hq h
-    | some v => dsimp only at h ⊢; exact (body_lift_ok h).1))
-
-private theorem mapGet_panic_PairU32ArcInstalled {own : Option InputId}
-    {m : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)} {key : U32}
-    {q rest : Cursor pureSignature} {o : Option (alloc.sync.Arc parse.artifact.Installed)}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled m key).eval
-      (Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled m key).entry q =
-      .ok (o, rest)) :
-    lookupArtifactMap m key = .ok o := by
-  unfold lookupArtifactMap
-  prove_mapGet_panic .PairU32ArcInstalled with decode_panic_PairU32ArcInstalled
-    loopFn Twin.Body.Kernel.storage.Map.get_base_loop.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled
-    loopEq Twin.Body.Kernel.storage.Map.get_base_loop.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
-    baseFn Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled
-    baseEq Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
-    getEq Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
-
-private theorem mapGet_panic_PairU32ArcStr {own : Option InputId}
-    {m : storage.Map U32 (alloc.sync.Arc Str)} {key : U32}
-    {q rest : Cursor pureSignature} {o : Option (alloc.sync.Arc Str)}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.get.U32_Arc_Str_EqU32_Blanket_PairU32ArcStr m key).eval
-      (Twin.Body.Kernel.storage.Map.get.U32_Arc_Str_EqU32_Blanket_PairU32ArcStr m key).entry q =
-      .ok (o, rest)) :
-    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      (core.borrow.Borrow.Blanket U32) PairU32ArcStr.Insts.Leap_kernelStoragePageRecord m key = .ok o := by
-  prove_mapGet_panic .PairU32ArcStr with decode_panic_PairU32ArcStr
-    loopFn Twin.Body.Kernel.storage.Map.get_base_loop.U32_Arc_Str_EqU32_Blanket_PairU32ArcStr
-    loopEq Twin.Body.Kernel.storage.Map.get_base_loop.U32_Arc_Str_EqU32_Blanket_PairU32ArcStr.eq_body
-    baseFn Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Str_EqU32_Blanket_PairU32ArcStr
-    baseEq Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Str_EqU32_Blanket_PairU32ArcStr.eq_body
-    getEq Twin.Body.Kernel.storage.Map.get.U32_Arc_Str_EqU32_Blanket_PairU32ArcStr.eq_body
-
-private theorem mapGet_panic_PairU32U32 {own : Option InputId}
-    {m : storage.Map U32 U32} {key : U32}
-    {q rest : Cursor pureSignature} {o : Option U32}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).eval
-      (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).entry q =
-      .ok (o, rest)) :
-    lookupModU32 m key = .ok o := by
-  unfold lookupModU32
-  prove_mapGet_panic .PairU32U32 with decode_panic_PairU32U32
-    loopFn Twin.Body.Kernel.storage.Map.get_base_loop.U32_EqU32_Blanket_PairU32U32
-    loopEq Twin.Body.Kernel.storage.Map.get_base_loop.U32_EqU32_Blanket_PairU32U32.eq_body
-    baseFn Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32
-    baseEq Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32.eq_body
-    getEq Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32.eq_body
-
-private theorem mapGet_panic_PairU32VecU32 {own : Option InputId}
-    {m : storage.Map U32 (alloc.vec.Vec U32)} {key : U32}
-    {q rest : Cursor pureSignature} {o : Option (alloc.vec.Vec U32)}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.get.U32_Vec_EqU32_Blanket_PairU32VecU32 m key).eval
-      (Twin.Body.Kernel.storage.Map.get.U32_Vec_EqU32_Blanket_PairU32VecU32 m key).entry q =
-      .ok (o, rest)) :
-    lookupCopiesMap m key = .ok o := by
-  unfold lookupCopiesMap
-  prove_mapGet_panic .PairU32VecU32 with decode_panic_PairU32VecU32
-    loopFn Twin.Body.Kernel.storage.Map.get_base_loop.U32_Vec_EqU32_Blanket_PairU32VecU32
-    loopEq Twin.Body.Kernel.storage.Map.get_base_loop.U32_Vec_EqU32_Blanket_PairU32VecU32.eq_body
-    baseFn Twin.Body.Kernel.storage.Map.get_base.U32_Vec_EqU32_Blanket_PairU32VecU32
-    baseEq Twin.Body.Kernel.storage.Map.get_base.U32_Vec_EqU32_Blanket_PairU32VecU32.eq_body
-    getEq Twin.Body.Kernel.storage.Map.get.U32_Vec_EqU32_Blanket_PairU32VecU32.eq_body
-
-theorem mapContainsKey_panic_PairU32U32 {own : Option InputId}
-    {m : storage.Map U32 U32} {key : U32} {q rest : Cursor pureSignature} {b : Bool}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.contains_key.i2134027708.LeapRefinement.Host.Twin.Bodies.L000_7 m key).eval
-      (Twin.Body.Kernel.storage.Map.contains_key.i2134027708.LeapRefinement.Host.Twin.Bodies.L000_7 m key).entry q =
-      .ok (b, rest)) :
-    storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord m key = .ok b := by
-  rw [Twin.Body.Kernel.storage.Map.contains_key.i2134027708.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body] at h
-  unfold storage.Map.contains_key
-  obtain ⟨o, _, hg, h⟩ := body_bind_ok h
-  have hg' := mapGet_panic_PairU32U32 hq hg
-  unfold lookupModU32 at hg'
-  rw [hg', bind_ok]
-  exact (body_lift_ok h).1
-
-private theorem mapContainsKey_panic_PairU32ArcInstalled {own : Option InputId}
-    {m : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)} {key : U32}
-    {q rest : Cursor pureSignature} {b : Bool}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.contains_key.i1197088208.LeapRefinement.Host.Twin.Bodies.L006_3 m key).eval
-      (Twin.Body.Kernel.storage.Map.contains_key.i1197088208.LeapRefinement.Host.Twin.Bodies.L006_3 m key).entry q =
-      .ok (b, rest)) :
-    storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      (core.borrow.Borrow.Blanket U32) PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord m key = .ok b := by
-  rw [Twin.Body.Kernel.storage.Map.contains_key.i1197088208.LeapRefinement.Host.Twin.Bodies.L006_3.eq_body] at h
-  unfold storage.Map.contains_key
-  obtain ⟨o, _, hg, h⟩ := body_bind_ok h
-  have hg' := mapGet_panic_PairU32ArcInstalled hq hg
-  unfold lookupArtifactMap at hg'
-  rw [hg', bind_ok]
-  exact (body_lift_ok h).1
-
-theorem mapInsert_panic_PairU32ArcInstalled {own : Option InputId}
-    {m m' : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)} {key : U32}
-    {val : alloc.sync.Arc parse.artifact.Installed} {q rest : Cursor pureSignature}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.insert.i4233408301.LeapRefinement.Host.Twin.Bodies.L006_3 m key val).eval
-      (Twin.Body.Kernel.storage.Map.insert.i4233408301.LeapRefinement.Host.Twin.Bodies.L006_3 m key val).entry q =
-      .ok (m', rest)) :
-    storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      core.clone.CloneU32 PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord m key val = .ok m' := by
-  rw [Twin.Body.Kernel.storage.Map.insert.i4233408301.LeapRefinement.Host.Twin.Bodies.L006_3.eq_body] at h
-  unfold storage.Map.insert
-  obtain ⟨s, hs, h⟩ := body_bind_lift_ok h
-  simp only [hs, bind_ok]
-  cases s with
-  | inr res => exact (body_lift_ok h).1
-  | inl u =>
-    cases u
-    obtain ⟨i, mid, hi, h⟩ := body_bind_ok h
-    have hi' : (if core.option.Option.is_some m.flat = true then do
-        let b2 ← storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
-          U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
-          U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
-          PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord m key
-        if b2 = true then Result.ok m.len else Result.ok (Usize.wrapping_add m.len 1#usize)
-      else Result.ok m.len) = .ok i := by
-      by_cases hfl : core.option.Option.is_some m.flat = true
-      · replace hi := (body_dite_pos hfl).symm.trans hi
-        simp only [hfl, ↓reduceIte]
-        obtain ⟨b2, _, hb2, hi⟩ := body_bind_ok hi
-        rw [mapContainsKey_panic_PairU32ArcInstalled hq hb2, bind_ok]
-        exact (body_lift_ok hi).1
-      · replace hi := (body_dite_neg hfl).symm.trans hi
-        simp only [hfl]
-        exact (body_lift_ok hi).1
-    dsimp only
-    rw [hi', bind_ok]
-    exact (body_lift_ok h).1
-
-theorem mapInsert_panic_PairU32U32 {own : Option InputId}
-    {m m' : storage.Map U32 U32} {key val : U32} {q rest : Cursor pureSignature}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.insert.i3266835177.LeapRefinement.Host.Twin.Bodies.L000_7 m key val).eval
-      (Twin.Body.Kernel.storage.Map.insert.i3266835177.LeapRefinement.Host.Twin.Bodies.L000_7 m key val).entry q =
-      .ok (m', rest)) :
-    storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      core.clone.CloneU32 PairU32U32.Insts.Leap_kernelStoragePageRecord m key val = .ok m' := by
-  rw [Twin.Body.Kernel.storage.Map.insert.i3266835177.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body] at h
-  unfold storage.Map.insert
-  obtain ⟨s, hs, h⟩ := body_bind_lift_ok h
-  simp only [hs, bind_ok]
-  cases s with
-  | inr res => exact (body_lift_ok h).1
-  | inl u =>
-    cases u
-    obtain ⟨i, mid, hi, h⟩ := body_bind_ok h
-    have hi' : (if core.option.Option.is_some m.flat = true then do
-        let b2 ← storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
-          U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
-          U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
-          PairU32U32.Insts.Leap_kernelStoragePageRecord m key
-        if b2 = true then Result.ok m.len else Result.ok (Usize.wrapping_add m.len 1#usize)
-      else Result.ok m.len) = .ok i := by
-      by_cases hfl : core.option.Option.is_some m.flat = true
-      · replace hi := (body_dite_pos hfl).symm.trans hi
-        simp only [hfl, ↓reduceIte]
-        obtain ⟨b2, _, hb2, hi⟩ := body_bind_ok hi
-        rw [mapContainsKey_panic_PairU32U32 hq hb2, bind_ok]
-        exact (body_lift_ok hi).1
-      · replace hi := (body_dite_neg hfl).symm.trans hi
-        simp only [hfl]
-        exact (body_lift_ok hi).1
-    dsimp only
-    rw [hi', bind_ok]
-    exact (body_lift_ok h).1
-
-theorem mapGet_panic_PairU32VecU32_L000_7 {own : Option InputId}
-    {m : storage.Map U32 (alloc.vec.Vec U32)} {key : U32}
-    {q rest : Cursor pureSignature} {o : Option (alloc.vec.Vec U32)}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.get.i3752543803.LeapRefinement.Host.Twin.Bodies.L000_7 m key).eval
-      (Twin.Body.Kernel.storage.Map.get.i3752543803.LeapRefinement.Host.Twin.Bodies.L000_7 m key).entry q =
-      .ok (o, rest)) :
-    lookupCopiesMap m key = .ok o := by
-  unfold lookupCopiesMap
-  prove_mapGet_panic .PairU32VecU32 with decode_panic_PairU32VecU32
-    loopFn Twin.Body.Kernel.storage.Map.get_base_loop.i3261090930.LeapRefinement.Host.Twin.Bodies.L000_7
-    loopEq Twin.Body.Kernel.storage.Map.get_base_loop.i3261090930.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
-    baseFn Twin.Body.Kernel.storage.Map.get_base.i4110251375.LeapRefinement.Host.Twin.Bodies.L000_7
-    baseEq Twin.Body.Kernel.storage.Map.get_base.i4110251375.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
-    getEq Twin.Body.Kernel.storage.Map.get.i3752543803.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
-
-theorem mapContainsKey_panic_PairU32VecU32_L000_7 {own : Option InputId}
-    {m : storage.Map U32 (alloc.vec.Vec U32)} {key : U32} {q rest : Cursor pureSignature} {b : Bool}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.contains_key.i2242172520.LeapRefinement.Host.Twin.Bodies.L000_7 m key).eval
-      (Twin.Body.Kernel.storage.Map.contains_key.i2242172520.LeapRefinement.Host.Twin.Bodies.L000_7 m key).entry q =
-      .ok (b, rest)) :
-    storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      (core.borrow.Borrow.Blanket U32) PairU32VecU32.Insts.Leap_kernelStoragePageRecord m key = .ok b := by
-  rw [Twin.Body.Kernel.storage.Map.contains_key.i2242172520.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body] at h
-  unfold storage.Map.contains_key
-  obtain ⟨o, _, hg, h⟩ := body_bind_ok h
-  have hg' := mapGet_panic_PairU32VecU32_L000_7 hq hg
-  unfold lookupCopiesMap at hg'
-  rw [hg', bind_ok]
-  exact (body_lift_ok h).1
-
-theorem mapInsert_panic_PairU32VecU32_L000_7 {own : Option InputId}
-    {m m' : storage.Map U32 (alloc.vec.Vec U32)} {key : U32} {val : alloc.vec.Vec U32}
-    {q rest : Cursor pureSignature}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.insert.i1433144149.LeapRefinement.Host.Twin.Bodies.L000_7 m key val).eval
-      (Twin.Body.Kernel.storage.Map.insert.i1433144149.LeapRefinement.Host.Twin.Bodies.L000_7 m key val).entry q =
-      .ok (m', rest)) :
-    storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      core.clone.CloneU32 PairU32VecU32.Insts.Leap_kernelStoragePageRecord m key val = .ok m' := by
-  rw [Twin.Body.Kernel.storage.Map.insert.i1433144149.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body] at h
-  unfold storage.Map.insert
-  obtain ⟨s, hs, h⟩ := body_bind_lift_ok h
-  simp only [hs, bind_ok]
-  cases s with
-  | inr res => exact (body_lift_ok h).1
-  | inl u =>
-    cases u
-    obtain ⟨i, mid, hi, h⟩ := body_bind_ok h
-    have hi' : (if core.option.Option.is_some m.flat = true then do
-        let b2 ← storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
-          U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
-          U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
-          PairU32VecU32.Insts.Leap_kernelStoragePageRecord m key
-        if b2 = true then Result.ok m.len else Result.ok (Usize.wrapping_add m.len 1#usize)
-      else Result.ok m.len) = .ok i := by
-      by_cases hfl : core.option.Option.is_some m.flat = true
-      · replace hi := (body_dite_pos hfl).symm.trans hi
-        simp only [hfl, ↓reduceIte]
-        obtain ⟨b2, _, hb2, hi⟩ := body_bind_ok hi
-        rw [mapContainsKey_panic_PairU32VecU32_L000_7 hq hb2, bind_ok]
-        exact (body_lift_ok hi).1
-      · replace hi := (body_dite_neg hfl).symm.trans hi
-        simp only [hfl]
-        exact (body_lift_ok hi).1
-    dsimp only
-    rw [hi', bind_ok]
-    exact (body_lift_ok h).1
-
-private theorem mapGet_panic_PairU32U32_L000_6 {own : Option InputId}
-    {m : storage.Map U32 U32} {key : U32}
-    {q rest : Cursor pureSignature} {o : Option U32}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_6 m key).eval
-      (Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_6 m key).entry q =
-      .ok (o, rest)) :
-    lookupModU32 m key = .ok o := by
-  unfold lookupModU32
-  prove_mapGet_panic .PairU32U32 with decode_panic_PairU32U32
-    loopFn Twin.Body.Kernel.storage.Map.get_base_loop.i4057340134.LeapRefinement.Host.Twin.Bodies.L000_6
-    loopEq Twin.Body.Kernel.storage.Map.get_base_loop.i4057340134.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
-    baseFn Twin.Body.Kernel.storage.Map.get_base.i3639011747.LeapRefinement.Host.Twin.Bodies.L000_6
-    baseEq Twin.Body.Kernel.storage.Map.get_base.i3639011747.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
-    getEq Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
-
-private theorem mapGet_panic_PairU32ArcStr_L000_6 {own : Option InputId}
-    {m : storage.Map U32 (alloc.sync.Arc Str)} {key : U32}
-    {q rest : Cursor pureSignature} {o : Option (alloc.sync.Arc Str)}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.get.i2329875610.LeapRefinement.Host.Twin.Bodies.L000_6 m key).eval
-      (Twin.Body.Kernel.storage.Map.get.i2329875610.LeapRefinement.Host.Twin.Bodies.L000_6 m key).entry q =
-      .ok (o, rest)) :
-    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      (core.borrow.Borrow.Blanket U32) PairU32ArcStr.Insts.Leap_kernelStoragePageRecord m key = .ok o := by
-  prove_mapGet_panic .PairU32ArcStr with decode_panic_PairU32ArcStr
-    loopFn Twin.Body.Kernel.storage.Map.get_base_loop.i3128946715.LeapRefinement.Host.Twin.Bodies.L000_6
-    loopEq Twin.Body.Kernel.storage.Map.get_base_loop.i3128946715.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
-    baseFn Twin.Body.Kernel.storage.Map.get_base.i2124819790.LeapRefinement.Host.Twin.Bodies.L000_6
-    baseEq Twin.Body.Kernel.storage.Map.get_base.i2124819790.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
-    getEq Twin.Body.Kernel.storage.Map.get.i2329875610.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
-
-private theorem mapContainsKey_panic_PairU32U32_L000_6 {own : Option InputId}
-    {m : storage.Map U32 U32} {key : U32} {q rest : Cursor pureSignature} {b : Bool}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.contains_key.i2134027708.LeapRefinement.Host.Twin.Bodies.L000_6 m key).eval
-      (Twin.Body.Kernel.storage.Map.contains_key.i2134027708.LeapRefinement.Host.Twin.Bodies.L000_6 m key).entry q =
-      .ok (b, rest)) :
-    storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord m key = .ok b := by
-  rw [Twin.Body.Kernel.storage.Map.contains_key.i2134027708.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body] at h
-  unfold storage.Map.contains_key
-  obtain ⟨o, _, hg, h⟩ := body_bind_ok h
-  have hg' := mapGet_panic_PairU32U32_L000_6 hq hg
-  unfold lookupModU32 at hg'
-  rw [hg', bind_ok]
-  exact (body_lift_ok h).1
-
-private theorem mapContainsKey_panic_PairU32ArcStr_L000_6 {own : Option InputId}
-    {m : storage.Map U32 (alloc.sync.Arc Str)} {key : U32} {q rest : Cursor pureSignature} {b : Bool}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.contains_key.i3697110665.LeapRefinement.Host.Twin.Bodies.L000_6 m key).eval
-      (Twin.Body.Kernel.storage.Map.contains_key.i3697110665.LeapRefinement.Host.Twin.Bodies.L000_6 m key).entry q =
-      .ok (b, rest)) :
-    storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      (core.borrow.Borrow.Blanket U32) PairU32ArcStr.Insts.Leap_kernelStoragePageRecord m key = .ok b := by
-  rw [Twin.Body.Kernel.storage.Map.contains_key.i3697110665.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body] at h
-  unfold storage.Map.contains_key
-  obtain ⟨o, _, hg, h⟩ := body_bind_ok h
-  rw [mapGet_panic_PairU32ArcStr_L000_6 hq hg, bind_ok]
-  exact (body_lift_ok h).1
-
-private theorem mapInsert_panic_PairU32ArcStr_L000_6 {own : Option InputId}
-    {m m' : storage.Map U32 (alloc.sync.Arc Str)} {key : U32}
-    {val : alloc.sync.Arc Str} {q rest : Cursor pureSignature}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.insert.i98388396.LeapRefinement.Host.Twin.Bodies.L000_6 m key val).eval
-      (Twin.Body.Kernel.storage.Map.insert.i98388396.LeapRefinement.Host.Twin.Bodies.L000_6 m key val).entry q =
-      .ok (m', rest)) :
-    storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      core.clone.CloneU32 PairU32ArcStr.Insts.Leap_kernelStoragePageRecord m key val = .ok m' := by
-  rw [Twin.Body.Kernel.storage.Map.insert.i98388396.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body] at h
-  unfold storage.Map.insert
-  obtain ⟨s, hs, h⟩ := body_bind_lift_ok h
-  simp only [hs, bind_ok]
-  cases s with
-  | inr res => exact (body_lift_ok h).1
-  | inl u =>
-    cases u
-    obtain ⟨i, _, hi, h⟩ := body_bind_ok h
-    have hi' : (if core.option.Option.is_some m.flat = true then do
-        let b2 ← storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
-          U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
-          U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
-          PairU32ArcStr.Insts.Leap_kernelStoragePageRecord m key
-        if b2 = true then Result.ok m.len else Result.ok (Usize.wrapping_add m.len 1#usize)
-      else Result.ok m.len) = .ok i := by
-      by_cases hfl : core.option.Option.is_some m.flat = true
-      · replace hi := (body_dite_pos hfl).symm.trans hi
-        simp only [hfl, ↓reduceIte]
-        obtain ⟨b2, _, hb2, hi⟩ := body_bind_ok hi
-        rw [mapContainsKey_panic_PairU32ArcStr_L000_6 hq hb2, bind_ok]
-        exact (body_lift_ok hi).1
-      · replace hi := (body_dite_neg hfl).symm.trans hi
-        simp only [hfl]
-        exact (body_lift_ok hi).1
-    dsimp only
-    rw [hi', bind_ok]
-    exact (body_lift_ok h).1
 
 private theorem mapContainsKey_unpacked_PairArcStrU32_L000_6
     {m : storage.Map (alloc.sync.Arc Str) U32} {key : Str} {q rest : Cursor pureSignature} {b : Bool}
@@ -935,122 +414,6 @@ private theorem mapContainsKey_unpacked_PairArcStrU32_L000_6
   rw [hgSrc, bind_ok]
   exact (body_lift_ok h).1
 
-private theorem mapInsert_unpacked_PairArcStrU32_L000_6
-    {m m' : storage.Map (alloc.sync.Arc Str) U32} {key : alloc.sync.Arc Str} {val : U32}
-    {q rest : Cursor pureSignature}
-    (hflat : m.flat = none)
-    (h : (Twin.Body.Kernel.storage.Map.insert.i3505436252.LeapRefinement.Host.Twin.Bodies.L000_6 m key val).eval
-      (Twin.Body.Kernel.storage.Map.insert.i3505436252.LeapRefinement.Host.Twin.Bodies.L000_6 m key val).entry q =
-      .ok (m', rest)) :
-    storage.Map.insert (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
-      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
-      (core.clone.CloneArc Str) PairArcStrU32.Insts.Leap_kernelStoragePageRecord m key val = .ok m' := by
-  rw [Twin.Body.Kernel.storage.Map.insert.i3505436252.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body] at h
-  unfold storage.Map.insert
-  obtain ⟨s, hs, h⟩ := body_bind_lift_ok h
-  simp only [hs, bind_ok]
-  cases s with
-  | inr res => exact (body_lift_ok h).1
-  | inl u =>
-    cases u
-    obtain ⟨i, _, hi, h⟩ := body_bind_ok h
-    have hnotSome : ¬ core.option.Option.is_some m.flat = true := by simp [hflat, core.option.Option.is_some]
-    replace hi := (body_dite_neg hnotSome).symm.trans hi
-    have hi' : (if core.option.Option.is_some m.flat = true then do
-        let b2 ← storage.Map.contains_key
-          (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-          (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
-          alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
-          (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-          (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
-          alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
-          (core.borrow.Borrow.Blanket (alloc.sync.Arc Str))
-          PairArcStrU32.Insts.Leap_kernelStoragePageRecord m key
-        if b2 = true then Result.ok m.len else Result.ok (Usize.wrapping_add m.len 1#usize)
-      else Result.ok m.len) = .ok i := by
-      simp only [hnotSome]
-      exact (body_lift_ok hi).1
-    dsimp only
-    rw [hi', bind_ok]
-    obtain ⟨o, ho, h⟩ := body_bind_lift_ok h
-    obtain ⟨uk, huk, h⟩ := body_bind_lift_ok h
-    erw [ho, bind_ok, huk, bind_ok]
-    exact (body_lift_ok h).1
-
-/-- Replays the generated `parse.views.Input.name_native_module` body to its source call when
-`native_indices` is unpacked (`flat = none`), or directly to `(.Err _, s)` when already failed. -/
-theorem name_native_module_twin_src {own : Option InputId}
-    {s s' : parse.Input} {modIdx : U32} {modName : Str}
-    {q rest : Cursor pureSignature}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hflat : s.views.native_indices.flat = none)
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.parse.views.Input.name_native_module s modIdx modName).eval
-      (Twin.Body.Kernel.parse.views.Input.name_native_module s modIdx modName).entry q =
-      .ok ((r, s'), rest)) :
-    parse.views.Input.name_native_module s modIdx modName = .ok (r, s') := by
-  rw [Twin.Body.Kernel.parse.views.Input.name_native_module.eq_body] at h
-  unfold parse.views.Input.name_native_module
-  obtain ⟨rReady, hReady, h⟩ := body_bind_lift_ok h
-  rw [hReady, bind_ok]
-  cases rReady with
-  | Err e => exact (body_lift_ok h).1
-  | Ok _ =>
-    by_cases htx : core.option.Option.is_some s.transaction = true
-    · replace h := (body_dite_pos htx).symm.trans h
-      simp only [htx, ↓reduceIte]
-      exact (body_lift_ok h).1
-    · replace h := (body_dite_neg htx).symm.trans h
-      simp only [htx]
-      obtain ⟨bEmp, hbEmp, h⟩ := body_bind_lift_ok h
-      rw [hbEmp, bind_ok]
-      by_cases hbEmpT : bEmp = true
-      · replace h := (body_dite_pos hbEmpT).symm.trans h
-        simp only [hbEmpT, ↓reduceIte]
-        exact (body_lift_ok h).1
-      · replace h := (body_dite_neg hbEmpT).symm.trans h
-        simp only [hbEmpT]
-        obtain ⟨bMod, _, hbMod, h⟩ := body_bind_ok h
-        rw [mapContainsKey_panic_PairU32U32_L000_6 hq hbMod, bind_ok]
-        obtain ⟨_, hpre⟩ := body_prefix _ _ hbMod
-        have hq := allReplies_suffix (hpre ▸ hq)
-        by_cases hbModT : bMod = true
-        · replace h := (body_dite_pos hbModT).symm.trans h
-          simp only [hbModT, ↓reduceIte]
-          exact (body_lift_ok h).1
-        · replace h := (body_dite_neg hbModT).symm.trans h
-          simp only [hbModT]
-          obtain ⟨bNat, _, hbNat, h⟩ := body_bind_ok h
-          rw [mapContainsKey_panic_PairU32ArcStr_L000_6 hq hbNat, bind_ok]
-          obtain ⟨_, hpre⟩ := body_prefix _ _ hbNat
-          have hq := allReplies_suffix (hpre ▸ hq)
-          by_cases hbNatT : bNat = true
-          · replace h := (body_dite_pos hbNatT).symm.trans h
-            simp only [hbNatT, ↓reduceIte]
-            exact (body_lift_ok h).1
-          · replace h := (body_dite_neg hbNatT).symm.trans h
-            simp only [hbNatT]
-            obtain ⟨bIdx, _, hbIdx, h⟩ := body_bind_ok h
-            rw [mapContainsKey_unpacked_PairArcStrU32_L000_6 hflat hbIdx, bind_ok]
-            obtain ⟨_, hpre⟩ := body_prefix _ _ hbIdx
-            have hq := allReplies_suffix (hpre ▸ hq)
-            by_cases hbIdxT : bIdx = true
-            · replace h := (body_dite_pos hbIdxT).symm.trans h
-              simp only [hbIdxT, ↓reduceIte]
-              exact (body_lift_ok h).1
-            · replace h := (body_dite_neg hbIdxT).symm.trans h
-              simp only [hbIdxT]
-              obtain ⟨arcNm, harcNm, h⟩ := body_bind_lift_ok h
-              rw [harcNm, bind_ok]
-              obtain ⟨arcCl, harcCl, h⟩ := body_bind_lift_ok h
-              rw [harcCl, bind_ok]
-              obtain ⟨nm', _, hnm', h⟩ := body_bind_ok h
-              rw [mapInsert_panic_PairU32ArcStr_L000_6 hq hnm', bind_ok]
-              obtain ⟨ni', _, hni', h⟩ := body_bind_ok h
-              rw [mapInsert_unpacked_PairArcStrU32_L000_6 hflat hni', bind_ok]
-              exact (body_lift_ok h).1
-
 /-- On a poisoned input (`transaction_failed = true`), `name_native_module` refuses at
 `transaction_ready` and leaves the input unchanged. -/
 theorem name_native_module_failed_twin {s s' : parse.Input} {modIdx : U32} {modName : Str}
@@ -1080,77 +443,8 @@ private theorem native_module_name_twin_src {own : Option InputId}
   rw [Twin.Body.Kernel.parse.views.Input.native_module_name.eq_body] at h
   unfold parse.views.Input.native_module_name
   obtain ⟨a, _, hg, h⟩ := body_bind_ok h
-  rw [mapGet_panic_PairU32ArcStr hq hg, bind_ok]
+  rw [Leap.Host.Accessors.mapGet_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr hq hg, bind_ok]
   exact (body_lift_ok h).1
-
-private theorem installed_import_twin_src {own : Option InputId}
-    {s : parse.Input} {entry : parse.artifact.manifest.Import} {tc : Array Std.U8 32#usize}
-    {q rest : Cursor pureSignature}
-    {r : core.result.Result (alloc.sync.Arc parse.artifact.Installed) (error_ast.Error error.Diagnostic)}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.parse.artifact.installed_import s entry tc).eval
-      (Twin.Body.Kernel.parse.artifact.installed_import s entry tc).entry q = .ok (r, rest)) :
-    parse.artifact.installed_import s entry tc = .ok r := by
-  rw [Twin.Body.Kernel.parse.artifact.installed_import.eq_body] at h
-  unfold parse.artifact.installed_import
-  obtain ⟨a, _, hg, h⟩ := body_bind_ok h
-  have hg' := mapGet_panic_PairU32ArcInstalled hq hg
-  unfold lookupArtifactMap at hg'
-  rw [hg', bind_ok]
-  exact (body_lift_ok h).1
-
-private theorem resolved_imports_new_loop_twin_src {own : Option InputId}
-    {entries : Slice parse.artifact.manifest.Import} {s : parse.Input}
-    {modIdx : U32} {tc : Array Std.U8 32#usize}
-    {mods : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed)}
-    {dir : alloc.vec.Vec U32} {i : Usize}
-    {q rest : Cursor pureSignature}
-    {r : core.result.Result parse.artifact.ResolvedImports (error_ast.Error error.Diagnostic)}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.parse.artifact.ResolvedImports.new_loop entries s modIdx tc mods dir i).eval
-      (Twin.Body.Kernel.parse.artifact.ResolvedImports.new_loop entries s modIdx tc mods dir i).entry q =
-      .ok (r, rest)) :
-    parse.artifact.ResolvedImports.new_loop entries s modIdx tc mods dir i = .ok r := by
-  rw [Twin.Body.Kernel.parse.artifact.ResolvedImports.new_loop.eq_body] at h
-  refine (Body.mutual_spec (spec := fun _ (a : _ × _ × _ × _ × _ × _ × _) q r rest =>
-    (∃ used, q = used ++ rest) ∧
-    (AllReplies (LegalReply pureClosures own) q →
-      parse.artifact.ResolvedImports.new_loop a.1 a.2.1 a.2.2.1 a.2.2.2.1 a.2.2.2.2.1
-        a.2.2.2.2.2.1 a.2.2.2.2.2.2 = .ok r))
-    _ ?_ () (entries, s, modIdx, tc, mods, dir, i) q r rest h).2 hq
-  intro _ a calls hcc q r rest run
-  refine ⟨member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ run, ?_⟩
-  intro hq
-  obtain ⟨entries, s, modIdx, tc, mods, dir, i⟩ := a
-  rw [parse.artifact.ResolvedImports.new_loop.eq_1]
-  dsimp only at run ⊢
-  by_cases hlt : i < entries.len
-  · replace run := (evalWith_dite_pos hlt).symm.trans run
-    simp only [hlt, ↓reduceIte]
-    obtain ⟨entry, hentry, run⟩ := bind_lift_ok run
-    rw [hentry, bind_ok]
-    by_cases hself : entry.module = modIdx
-    · replace run := (evalWith_dite_pos hself).symm.trans run
-      simp only [hself, ↓reduceIte]
-      exact (MBody.evalWith_lift_ok run).1
-    · replace run := (evalWith_dite_neg hself).symm.trans run
-      simp only [hself, ↓reduceIte]
-      obtain ⟨r1, mid, himp, run⟩ := bind_body_ok run
-      rw [installed_import_twin_src hq himp, bind_ok]
-      obtain ⟨_, hpre⟩ := body_prefix _ _ himp
-      have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre ▸ hq)
-      cases r1 with
-      | Err e => dsimp only; exact (MBody.evalWith_lift_ok run).1
-      | Ok art =>
-        dsimp only
-        obtain ⟨mods1, hmods1, run⟩ := bind_lift_ok run
-        obtain ⟨dir1, hdir1, run⟩ := bind_lift_ok run
-        obtain ⟨i1, hi1, run⟩ := bind_lift_ok run
-        rw [hmods1, bind_ok, hdir1, bind_ok, hi1, bind_ok]
-        exact (hcc () _ _ _ _ (MBody.evalWith_call_ok run)).2 hq1
-  · replace run := (evalWith_dite_neg hlt).symm.trans run
-    simp only [hlt, ↓reduceIte]
-    exact (MBody.evalWith_lift_ok run).1
 
 theorem resolve_imports_twin_src {own : Option InputId}
     {rawMod : parse.artifact.Module} {s : parse.Input} {q rest : Cursor pureSignature}
@@ -1159,35 +453,9 @@ theorem resolve_imports_twin_src {own : Option InputId}
     (h : (Twin.Body.Kernel.parse.artifact.Module.resolve_imports rawMod s).eval
       (Twin.Body.Kernel.parse.artifact.Module.resolve_imports rawMod s).entry q = .ok (r, rest)) :
     parse.artifact.Module.resolve_imports rawMod s = .ok r := by
-  rw [Twin.Body.Kernel.parse.artifact.Module.resolve_imports.eq_body,
-      Twin.Body.Kernel.parse.artifact.ResolvedImports.new.eq_body] at h
-  unfold parse.artifact.Module.resolve_imports parse.artifact.ResolvedImports.new
-  exact resolved_imports_new_loop_twin_src hq h
-
-private theorem current_module_is_twin_src {own : Option InputId}
-    {s : parse.Input} {modIdx : U32} {q rest : Cursor pureSignature} {b : Bool}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.parse.views.Input.current_module_is s modIdx).eval
-      (Twin.Body.Kernel.parse.views.Input.current_module_is s modIdx).entry q = .ok (b, rest)) :
-    parse.views.Input.current_module_is s modIdx = .ok b := by
-  rw [Twin.Body.Kernel.parse.views.Input.current_module_is.eq_body] at h
-  unfold parse.views.Input.current_module_is core.option.Option.is_some_and
-  cases hcur : s.views.current with
-  | none =>
-    rw [hcur] at h
-    exact (body_lift_ok h).1
-  | some curOrd =>
-    rw [hcur] at h
-    dsimp only at h ⊢
-    erw [Twin.Body.Kernel.parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at h
-    erw [parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-    simp only [Aeneas.Std.uncurry_apply_pair]
-    obtain ⟨o, _, hg, h⟩ := body_bind_ok h
-    have hg' := mapGet_panic_PairU32U32 hq hg
-    unfold lookupModU32 at hg'
-    change (do let o1 ← _; _) = Result.ok b
-    rw [hg', bind_ok]
-    exact (body_lift_ok h).1
+  rw [Twin.Body.Kernel.parse.artifact.Module.resolve_imports.eq_body] at h
+  unfold parse.artifact.Module.resolve_imports
+  exact Leap.Host.Transfer.parse.artifact.ResolvedImports.new_src hq h
 
 theorem artifact_commit_imports_twin_src {own : Option InputId}
     {s : parse.Input} {rawMod : parse.artifact.Module} {q rest : Cursor pureSignature}
@@ -1199,7 +467,7 @@ theorem artifact_commit_imports_twin_src {own : Option InputId}
   rw [Twin.Body.Kernel.parse.artifact.Input.artifact_commit_imports.eq_body] at h
   unfold parse.artifact.Input.artifact_commit_imports
   obtain ⟨b, mid, hcm, h⟩ := body_bind_ok h
-  rw [current_module_is_twin_src hq hcm, bind_ok]
+  rw [Leap.Host.Transfer.parse.views.Input.current_module_is_src hq hcm, bind_ok]
   obtain ⟨_, hpre1⟩ := body_prefix _ _ hcm
   have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre1 ▸ hq)
   by_cases hb : b = true
@@ -1421,215 +689,6 @@ local macro "replay_arena_truncate_packed" kind:term " using " equation:ident : 
   · rw [ite_eq_right isEmpty]
     exact (body_lift_ok ((body_dite_neg isEmpty).symm.trans run)).1))
 
-private abbrev HintFreezeArgs :=
-    std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global ×
-    Bool × Usize × storage.Map U32 U32 × Usize × std.collections.hash.map.Iter U32 U32
-
-private theorem hint_freeze_loop_src {o : Option InputId} {q rest : Cursor pureSignature}
-    {args : HintFreezeArgs} {out : storage.Map U32 U32}
-    (flat : args.2.2.2.1.flat = none)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := (Twin.Body.Kernel.verified_interner.Interner.freeze_loop.i3348346675.LeapRefinement.Host.Twin.Bodies.L002_6
-          args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2.1 args.2.2.2.2.2)
-      b.eval b.entry q = .ok (out, rest)) :
-    verified_interner.Interner.freeze_loop U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.marker.CopyU32 core.clone.CloneU32
-      PairU32U32.Insts.Leap_kernelStoragePageRecord
-      args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2.1 args.2.2.2.2.2 = .ok out := by
-  dsimp only at run
-  rw [Twin.Body.Kernel.verified_interner.Interner.freeze_loop.i3348346675.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body] at run
-  refine Body.mutual_spec
-    (spec := fun (_ : Unit) (args : HintFreezeArgs) qc result _ =>
-      args.2.2.2.1.flat = none →
-      AllReplies (LegalReply pureSessionProgram.closures o) qc →
-      verified_interner.Interner.freeze_loop U32.Insts.CoreHashHash core.cmp.EqU32
-        U32.Insts.Leap_kernelStorageStableHash core.marker.CopyU32 core.clone.CloneU32
-        PairU32U32.Insts.Leap_kernelStoragePageRecord
-        args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2.1 args.2.2.2.2.2 = .ok result)
-    _ ?_ () _ q out rest run flat legal
-  intro _ args calls ih start result tail run hf legal
-  obtain ⟨hm, privateMap, leases, base, remaining, iter⟩ := args
-  dsimp only at run ⊢ hf
-  rw [verified_interner.Interner.freeze_loop]
-  dsimp only
-  obtain ⟨step, mid, stepRun, tailRun⟩ := MBody.evalWith_bind_ok run
-  by_cases positive : remaining > 0#usize
-  · replace stepRun := (evalWith_dite_pos positive).symm.trans stepRun
-    obtain ⟨⟨entry, iter'⟩, popRun, stepRun⟩ := bind_lift_ok stepRun
-    simp only [positive, ↓reduceIte, popRun, bind_ok]
-    cases entry with
-    | none =>
-      obtain ⟨eq, eqMid⟩ := MBody.evalWith_lift_ok stepRun
-      cases Result.ok_injective eq
-      simp only [Aeneas.Std.uncurry_apply_pair, bind_ok]
-      exact (MBody.evalWith_lift_ok tailRun).1
-    | some candidate =>
-      rcases candidate with ⟨key, value⟩
-      obtain ⟨copy, cloneRun, stepRun⟩ := bind_lift_ok stepRun
-      obtain ⟨base', nextCursor, insert, stepRun⟩ := bind_body_ok stepRun
-      have insertSource := Leap.Host.Accessors.mapInsert_U32_EqU32_CloneU32_PairU32U32
-        (m := base) (key := key) (value := copy) (by intro fm hfm; rw [hf] at hfm; cases hfm) legal insert
-      have hflat : base'.flat = none := (Leap.Image.map_insert_flat insertSource).trans hf
-      obtain ⟨front, eq⟩ := body_prefix _ _ insert
-      have afterInsert : AllReplies (LegalReply pureSessionProgram.closures o) nextCursor := by
-        rw [eq] at legal; exact allReplies_suffix legal
-      obtain ⟨stepValue, midEq⟩ := MBody.evalWith_lift_ok stepRun
-      obtain ⟨after, arithmetic, stepEq⟩ := bind_eq_ok stepValue
-      cases Result.ok_injective stepEq
-      subst mid
-      have sameCopy : copy = value := (Result.ok_injective cloneRun).symm
-      subst copy
-      simp only [Aeneas.Std.uncurry_apply_pair, insertSource, arithmetic, bind_ok]
-      exact ih () _ _ _ _ (MBody.evalWith_call_ok tailRun) hflat afterInsert
-  · replace stepRun := (evalWith_dite_neg positive).symm.trans stepRun
-    obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok stepRun
-    cases Result.ok_injective eq
-    simpa only [positive, ↓reduceIte, bind_ok] using (MBody.evalWith_lift_ok tailRun).1
-
-private abbrev LevelFreezeArgs :=
-    std.collections.hash.map.HashMap level_ast.Univ U32 rustc_hash.FxBuildHasher alloc.alloc.Global ×
-    Bool × Usize × storage.Map level_ast.Univ U32 × Usize × std.collections.hash.map.Iter level_ast.Univ U32
-
-private theorem level_freeze_loop_packed_src {o : Option InputId} {q rest : Cursor pureSignature}
-    {args : LevelFreezeArgs} {out : storage.Map level_ast.Univ U32}
-    (flatOK : ∀ fm, args.2.2.2.1.flat = some fm →
-      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := (Twin.Body.Kernel.verified_interner.Interner.freeze_loop.i3739530747.LeapRefinement.Host.Twin.Bodies.L000_11
-          args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2.1 args.2.2.2.2.2)
-      b.eval b.entry q = .ok (out, rest)) :
-    verified_interner.Interner.freeze_loop level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
-      level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreMarkerCopy core.clone.CloneU32
-      PairUnivU32.Insts.Leap_kernelStoragePageRecord
-      args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2.1 args.2.2.2.2.2 = .ok out := by
-  dsimp only at run
-  rw [Twin.Body.Kernel.verified_interner.Interner.freeze_loop.i3739530747.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body] at run
-  refine Body.mutual_spec
-    (spec := fun (_ : Unit) (args : LevelFreezeArgs) qc result _ =>
-      (∀ fm, args.2.2.2.1.flat = some fm →
-        FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
-      AllReplies (LegalReply pureSessionProgram.closures o) qc →
-      verified_interner.Interner.freeze_loop level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
-        level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreMarkerCopy core.clone.CloneU32
-        PairUnivU32.Insts.Leap_kernelStoragePageRecord
-        args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2.1 args.2.2.2.2.2 = .ok result)
-    _ ?_ () _ q out rest run flatOK legal
-  intro _ args calls ih start result tail run hf legal
-  obtain ⟨hm, privateMap, leases, base, remaining, iter⟩ := args
-  dsimp only at run ⊢ hf
-  rw [verified_interner.Interner.freeze_loop]
-  dsimp only
-  obtain ⟨step, mid, stepRun, tailRun⟩ := MBody.evalWith_bind_ok run
-  by_cases positive : remaining > 0#usize
-  · replace stepRun := (evalWith_dite_pos positive).symm.trans stepRun
-    obtain ⟨⟨entry, iter'⟩, popRun, stepRun⟩ := bind_lift_ok stepRun
-    simp only [positive, ↓reduceIte, popRun, bind_ok]
-    cases entry with
-    | none =>
-      obtain ⟨eq, eqMid⟩ := MBody.evalWith_lift_ok stepRun
-      cases Result.ok_injective eq
-      simp only [Aeneas.Std.uncurry_apply_pair, bind_ok]
-      exact (MBody.evalWith_lift_ok tailRun).1
-    | some candidate =>
-      rcases candidate with ⟨key, value⟩
-      obtain ⟨copy, cloneRun, stepRun⟩ := bind_lift_ok stepRun
-      obtain ⟨base', nextCursor, insert, stepRun⟩ := bind_body_ok stepRun
-      have insertSource := Leap.Host.Accessors.mapInsert_Univ_U32_PairUnivU32
-        (m := base) (key := key) (value := copy) hf legal insert
-      have hflat : ∀ fm, base'.flat = some fm →
-          FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
-        fun fm hfm => hf fm ((Leap.Image.map_insert_flat insertSource).symm.trans hfm)
-      obtain ⟨front, eq⟩ := body_prefix _ _ insert
-      have afterInsert : AllReplies (LegalReply pureSessionProgram.closures o) nextCursor := by
-        rw [eq] at legal; exact allReplies_suffix legal
-      obtain ⟨stepValue, midEq⟩ := MBody.evalWith_lift_ok stepRun
-      obtain ⟨after, arithmetic, stepEq⟩ := bind_eq_ok stepValue
-      cases Result.ok_injective stepEq
-      subst mid
-      have sameCopy : copy = value := (Result.ok_injective cloneRun).symm
-      subst copy
-      simp only [Aeneas.Std.uncurry_apply_pair, insertSource, arithmetic, bind_ok]
-      exact ih () _ _ _ _ (MBody.evalWith_call_ok tailRun) hflat afterInsert
-  · replace stepRun := (evalWith_dite_neg positive).symm.trans stepRun
-    obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok stepRun
-    cases Result.ok_injective eq
-    simpa only [positive, ↓reduceIte, bind_ok] using (MBody.evalWith_lift_ok tailRun).1
-
-private theorem hint_freeze_src {o : Option InputId} {q rest : Cursor pureSignature}
-    {s : verified_interner.Interner U32 U32} {out : Bool × verified_interner.Interner U32 U32}
-    (flat : s.base.flat = none)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := Twin.Body.Kernel.verified_interner.Interner.freeze.i1696678116.LeapRefinement.Host.Twin.Bodies.L002_6 s
-      b.eval b.entry q = .ok (out, rest)) :
-    verified_interner.Interner.freeze U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.marker.CopyU32 core.clone.CloneU32
-      PairU32U32.Insts.Leap_kernelStoragePageRecord s = .ok out := by
-  dsimp only at run
-  rw [Twin.Body.Kernel.verified_interner.Interner.freeze.i1696678116.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body] at run
-  obtain ⟨empty, hEmpty, run⟩ := body_bind_lift_ok run
-  unfold verified_interner.Interner.freeze
-  rw [hEmpty, bind_ok]
-  by_cases h : empty = true
-  · rw [ite_eq_left h]; exact (body_lift_ok ((body_dite_pos h).symm.trans run)).1
-  · rw [ite_eq_right h]; replace run := (body_dite_neg h).symm.trans run
-    by_cases privateBase : s.private = true
-    · rw [ite_eq_left privateBase]; exact (body_lift_ok ((body_dite_pos privateBase).symm.trans run)).1
-    · rw [ite_eq_right privateBase]; replace run := (body_dite_neg privateBase).symm.trans run
-      by_cases leased : s.leases > 0#usize
-      · rw [ite_eq_left leased]; exact (body_lift_ok ((body_dite_pos leased).symm.trans run)).1
-      · rw [ite_eq_right leased]; replace run := (body_dite_neg leased).symm.trans run
-        obtain ⟨view, _, borrow, run⟩ := body_bind_ok run
-        rw [Leap.Host.Accessors.arc_exclusive_mut_transfer .hintMap legal borrow, bind_ok]
-        have borrowed := Leap.Host.Accessors.arc_exclusive_mut_transfer .hintMap legal borrow
-        have hview := Result.ok_injective (borrowed.symm.trans (exclusive_source _))
-        have legal := cursor_after legal borrow
-        subst view
-        obtain ⟨len, hlen, run⟩ := body_bind_lift_ok run
-        obtain ⟨iter, hiter, run⟩ := body_bind_lift_ok run
-        obtain ⟨updated, _, recurse, run⟩ := body_bind_ok run
-        have eq := hint_freeze_loop_src (args := (s.tail, s.private, s.leases, s.base, len, iter)) flat legal recurse
-        simp only [Aeneas.Std.uncurry_apply_pair, hlen, hiter, bind_ok]
-        rw [eq, bind_ok]
-        exact (body_lift_ok run).1
-
-private theorem level_freeze_packed_src {o : Option InputId} {q rest : Cursor pureSignature}
-    {s : verified_interner.Interner level_ast.Univ U32} {out : Bool × verified_interner.Interner level_ast.Univ U32}
-    (flatOK : ∀ fm, s.base.flat = some fm →
-      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := Twin.Body.Kernel.verified_interner.Interner.freeze.i1455831908.LeapRefinement.Host.Twin.Bodies.L000_11 s
-      b.eval b.entry q = .ok (out, rest)) :
-    verified_interner.Interner.freeze level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
-      level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreMarkerCopy core.clone.CloneU32
-      PairUnivU32.Insts.Leap_kernelStoragePageRecord s = .ok out := by
-  dsimp only at run
-  rw [Twin.Body.Kernel.verified_interner.Interner.freeze.i1455831908.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body] at run
-  obtain ⟨empty, hEmpty, run⟩ := body_bind_lift_ok run
-  unfold verified_interner.Interner.freeze
-  rw [hEmpty, bind_ok]
-  by_cases h : empty = true
-  · rw [ite_eq_left h]; exact (body_lift_ok ((body_dite_pos h).symm.trans run)).1
-  · rw [ite_eq_right h]; replace run := (body_dite_neg h).symm.trans run
-    by_cases privateBase : s.private = true
-    · rw [ite_eq_left privateBase]; exact (body_lift_ok ((body_dite_pos privateBase).symm.trans run)).1
-    · rw [ite_eq_right privateBase]; replace run := (body_dite_neg privateBase).symm.trans run
-      by_cases leased : s.leases > 0#usize
-      · rw [ite_eq_left leased]; exact (body_lift_ok ((body_dite_pos leased).symm.trans run)).1
-      · rw [ite_eq_right leased]; replace run := (body_dite_neg leased).symm.trans run
-        obtain ⟨view, _, borrow, run⟩ := body_bind_ok run
-        rw [Leap.Host.Accessors.arc_exclusive_mut_transfer .levelInterner legal borrow, bind_ok]
-        have borrowed := Leap.Host.Accessors.arc_exclusive_mut_transfer .levelInterner legal borrow
-        have hview := Result.ok_injective (borrowed.symm.trans (exclusive_source _))
-        have legal := cursor_after legal borrow
-        subst view
-        obtain ⟨len, hlen, run⟩ := body_bind_lift_ok run
-        obtain ⟨iter, hiter, run⟩ := body_bind_lift_ok run
-        obtain ⟨updated, _, recurse, run⟩ := body_bind_ok run
-        have eq := level_freeze_loop_packed_src (args := (s.tail, s.private, s.leases, s.base, len, iter)) flatOK legal recurse
-        simp only [Aeneas.Std.uncurry_apply_pair, hlen, hiter, bind_ok]
-        rw [eq, bind_ok]
-        exact (body_lift_ok run).1
-
 private theorem base_append_level_src {base : storage.Base level_ast.Univ}
     {tail : alloc.vec.Vec level_ast.Univ} {q rest : Cursor pureSignature}
     {out : storage.Base level_ast.Univ × alloc.vec.Vec level_ast.Univ}
@@ -1645,73 +704,6 @@ private theorem arena_freeze_level_src {o : Option InputId} {a : verified_arena.
       b.eval b.entry q = .ok (out, rest)) :
     verified_arena.Arena.freeze a = .ok out := by
   replay_arena_freeze_packed .levelBase with base_append_level_src using Twin.Body.Kernel.verified_arena.Arena.freeze.i2547216067.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body
-
-private theorem free_tail_loop_src {o : Option InputId} {q rest : Cursor pureSignature}
-    {s out : scope_backend.Storage} {start stop i : Usize}
-    (flat : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed.base)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := Twin.Body.Kernel.scope_backend.Storage.flush_free_tail_loop s start stop i
-      b.eval b.entry q = .ok (out, rest)) :
-    scope_backend.Storage.flush_free_tail_loop s start stop i = .ok out := by
-  dsimp only at run
-  rw [Twin.Body.Kernel.scope_backend.Storage.flush_free_tail_loop.eq_body] at run
-  refine Body.mutual_spec
-    (spec := fun (_ : Unit) (args : scope_backend.Storage × Usize × Usize × Usize) qc result _ =>
-      FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord args.1.packed.base →
-      AllReplies (LegalReply pureSessionProgram.closures o) qc →
-      scope_backend.Storage.flush_free_tail_loop args.1 args.2.1 args.2.2.1 args.2.2.2 = .ok result)
-    _ ?_ () (s, start, stop, i) q out rest run flat legal
-  intro _ args calls ih startCursor result tail run hf legal
-  obtain ⟨inp, lower, upper, index⟩ := args
-  dsimp only at run ⊢
-  rw [scope_backend.Storage.flush_free_tail_loop]
-  by_cases inside : index < upper
-  · replace run := (evalWith_dite_pos inside).symm.trans run
-    obtain ⟨node, mid, read, run⟩ := bind_body_ok run
-    have readSource : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord inp.packed index = .ok node :=
-      Leap.Host.Accessors.arena_index_transfer .PackedNode (a := inp.packed) (i := index) hf legal read
-    obtain ⟨front, eq⟩ := body_prefix _ _ read
-    have afterRead : AllReplies (LegalReply pureSessionProgram.closures o) mid := by
-      rw [eq] at legal; exact allReplies_suffix legal
-    obtain ⟨bound, free, run⟩ := bind_lift_ok run
-    obtain ⟨arena, arenaCall, run⟩ := bind_lift_ok run
-    obtain ⟨next, nextCall, run⟩ := bind_lift_ok run
-    have recursive := ih () _ _ _ _ (MBody.evalWith_call_ok run) hf afterRead
-    rw [ite_eq_left inside, readSource, bind_ok, free, bind_ok]
-    change (do
-      let storage ← _
-      let next ← lift (index.wrapping_add 1#usize)
-      scope_backend.Storage.flush_free_tail_loop { inp with free_bounds := storage } lower upper next) =
-        .ok result
-    simp only [arenaCall, nextCall, bind_tc_ok]
-    exact recursive
-  · replace run := (evalWith_dite_neg inside).symm.trans run
-    exact (by simpa only [inside, ↓reduceIte] using (MBody.evalWith_lift_ok run).1)
-
-private theorem free_tail_src {o : Option InputId} {q rest : Cursor pureSignature}
-    {s out : scope_backend.Storage}
-    (packed : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed.base)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := Twin.Body.Kernel.scope_backend.Storage.flush_free_tail s
-      b.eval b.entry q = .ok (out, rest)) :
-    scope_backend.Storage.flush_free_tail s = .ok out := by
-  dsimp only at run
-  rw [Twin.Body.Kernel.scope_backend.Storage.flush_free_tail.eq_body] at run
-  obtain ⟨empty, hEmpty, run⟩ := body_bind_lift_ok run
-  unfold scope_backend.Storage.flush_free_tail
-  rw [hEmpty, bind_ok]
-  by_cases h : empty = true
-  · rw [ite_eq_left h]; exact (body_lift_ok ((body_dite_pos h).symm.trans run)).1
-  · rw [ite_eq_right h]; replace run := (body_dite_neg h).symm.trans run
-    obtain ⟨_, len, run⟩ := body_bind_lift_ok run
-    obtain ⟨_, bound, run⟩ := body_bind_lift_ok run
-    obtain ⟨_, minRun, run⟩ := body_bind_lift_ok run
-    obtain ⟨flushed, _, hflush, run⟩ := body_bind_ok run
-    have same := free_tail_loop_src packed legal hflush
-    simp only [len, bound, minRun, bind_ok]
-    rw [same, bind_ok]
-    exact (body_lift_ok run).1
 
 private theorem universes_freeze_packed_src {o : Option InputId} {q rest : Cursor pureSignature}
     {u out : term.Universes}
@@ -1732,109 +724,8 @@ private theorem universes_freeze_packed_src {o : Option InputId} {q rest : Curso
   change (massert (ready = true) >>= _) = .ok out
   rw [readyRun, bind_tc_ok]
   obtain ⟨mapOut, _, interner, run⟩ := body_bind_ok run
-  rw [level_freeze_packed_src mapFlatOK legal interner, bind_ok]
+  rw [Leap.Host.Transfer.verified_interner.Interner.freeze.i1455831908_src mapFlatOK legal interner, bind_ok]
   exact (body_lift_ok run).1
-
-private theorem base_append_packed_src {base : storage.Base scope_backend.PackedNode}
-    {tail : alloc.vec.Vec scope_backend.PackedNode} {q rest : Cursor pureSignature}
-    {out : storage.Base scope_backend.PackedNode × alloc.vec.Vec scope_backend.PackedNode}
-    (run : let b := Twin.Body.Kernel.storage.Base.append.i2092928578.LeapRefinement.Host.Twin.Bodies.L002_6 base tail
-      b.eval b.entry q = .ok (out, rest)) :
-    storage.Base.append base tail = .ok out := by
-  replay_base_append_packed .packed using Twin.Body.Kernel.storage.Base.append.i2092928578.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
-
-private theorem arena_freeze_packed_src {o : Option InputId} {a : verified_arena.Arena scope_backend.PackedNode}
-    {q rest : Cursor pureSignature} {out : Bool × verified_arena.Arena scope_backend.PackedNode}
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := Twin.Body.Kernel.verified_arena.Arena.freeze.i3142323339.LeapRefinement.Host.Twin.Bodies.L002_6 a
-      b.eval b.entry q = .ok (out, rest)) :
-    verified_arena.Arena.freeze a = .ok out := by
-  replay_arena_freeze_packed .packedBase with base_append_packed_src using Twin.Body.Kernel.verified_arena.Arena.freeze.i3142323339.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
-
-private theorem base_append_pair_src {base : storage.Base (Array U32 2#usize)}
-    {tail : alloc.vec.Vec (Array U32 2#usize)} {q rest : Cursor pureSignature}
-    {out : storage.Base (Array U32 2#usize) × alloc.vec.Vec (Array U32 2#usize)}
-    (run : let b := Twin.Body.Kernel.storage.Base.append.i4136462744.LeapRefinement.Host.Twin.Bodies.L000_8 base tail
-      b.eval b.entry q = .ok (out, rest)) :
-    storage.Base.append base tail = .ok out := by
-  replay_base_append_packed .pair using Twin.Body.Kernel.storage.Base.append.i4136462744.LeapRefinement.Host.Twin.Bodies.L000_8.eq_body
-
-private theorem arena_freeze_pair_src {o : Option InputId} {a : verified_arena.Arena (Array U32 2#usize)}
-    {q rest : Cursor pureSignature} {out : Bool × verified_arena.Arena (Array U32 2#usize)}
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := Twin.Body.Kernel.verified_arena.Arena.freeze.i1212831201.LeapRefinement.Host.Twin.Bodies.L000_8 a
-      b.eval b.entry q = .ok (out, rest)) :
-    verified_arena.Arena.freeze a = .ok out := by
-  replay_arena_freeze_packed .pairBase with base_append_pair_src using Twin.Body.Kernel.verified_arena.Arena.freeze.i1212831201.LeapRefinement.Host.Twin.Bodies.L000_8.eq_body
-
-private theorem base_append_level_args_src {base : storage.Base U32}
-    {tail : alloc.vec.Vec U32} {q rest : Cursor pureSignature}
-    {out : storage.Base U32 × alloc.vec.Vec U32}
-    (run : let b := Twin.Body.Kernel.storage.Base.append.i1315402836.LeapRefinement.Host.Twin.Bodies.L002_6 base tail
-      b.eval b.entry q = .ok (out, rest)) :
-    storage.Base.append base tail = .ok out := by
-  replay_base_append_packed .levelArgs using Twin.Body.Kernel.storage.Base.append.i1315402836.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
-
-private theorem arena_freeze_level_args_src {o : Option InputId} {a : verified_arena.Arena U32}
-    {q rest : Cursor pureSignature} {out : Bool × verified_arena.Arena U32}
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := Twin.Body.Kernel.verified_arena.Arena.freeze.i82244405.LeapRefinement.Host.Twin.Bodies.L002_6 a
-      b.eval b.entry q = .ok (out, rest)) :
-    verified_arena.Arena.freeze a = .ok out := by
-  replay_arena_freeze_packed .levelArgsBase with base_append_level_args_src using Twin.Body.Kernel.verified_arena.Arena.freeze.i82244405.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
-
-private theorem base_append_wide_masks_src {base : storage.Base U64}
-    {tail : alloc.vec.Vec U64} {q rest : Cursor pureSignature}
-    {out : storage.Base U64 × alloc.vec.Vec U64}
-    (run : let b := Twin.Body.Kernel.storage.Base.append.i590386116.LeapRefinement.Host.Twin.Bodies.L002_6 base tail
-      b.eval b.entry q = .ok (out, rest)) :
-    storage.Base.append base tail = .ok out := by
-  replay_base_append_packed .wideMasks using Twin.Body.Kernel.storage.Base.append.i590386116.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
-
-private theorem arena_freeze_wide_masks_src {o : Option InputId} {a : verified_arena.Arena U64}
-    {q rest : Cursor pureSignature} {out : Bool × verified_arena.Arena U64}
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := Twin.Body.Kernel.verified_arena.Arena.freeze.i3878722405.LeapRefinement.Host.Twin.Bodies.L002_6 a
-      b.eval b.entry q = .ok (out, rest)) :
-    verified_arena.Arena.freeze a = .ok out := by
-  replay_arena_freeze_packed .wideMasksBase with base_append_wide_masks_src using Twin.Body.Kernel.verified_arena.Arena.freeze.i3878722405.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
-
-private theorem base_append_nats_src {base : storage.Base (alloc.sync.Arc num_bigint.biguint.BigUint)}
-    {tail : alloc.vec.Vec (alloc.sync.Arc num_bigint.biguint.BigUint)} {q rest : Cursor pureSignature}
-    {out : storage.Base (alloc.sync.Arc num_bigint.biguint.BigUint) ×
-      alloc.vec.Vec (alloc.sync.Arc num_bigint.biguint.BigUint)}
-    (run : let b := Twin.Body.Kernel.storage.Base.append.i3149401678.LeapRefinement.Host.Twin.Bodies.L002_6 base tail
-      b.eval b.entry q = .ok (out, rest)) :
-    storage.Base.append base tail = .ok out := by
-  replay_base_append_packed .nats using Twin.Body.Kernel.storage.Base.append.i3149401678.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
-
-private theorem arena_freeze_nats_src {o : Option InputId}
-    {a : verified_arena.Arena (alloc.sync.Arc num_bigint.biguint.BigUint)}
-    {q rest : Cursor pureSignature}
-    {out : Bool × verified_arena.Arena (alloc.sync.Arc num_bigint.biguint.BigUint)}
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := Twin.Body.Kernel.verified_arena.Arena.freeze.i3901739823.LeapRefinement.Host.Twin.Bodies.L002_6 a
-      b.eval b.entry q = .ok (out, rest)) :
-    verified_arena.Arena.freeze a = .ok out := by
-  replay_arena_freeze_packed .natsBase with base_append_nats_src using Twin.Body.Kernel.verified_arena.Arena.freeze.i3901739823.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
-
-private theorem base_append_strs_src {base : storage.Base (alloc.sync.Arc String)}
-    {tail : alloc.vec.Vec (alloc.sync.Arc String)} {q rest : Cursor pureSignature}
-    {out : storage.Base (alloc.sync.Arc String) × alloc.vec.Vec (alloc.sync.Arc String)}
-    (run : let b := Twin.Body.Kernel.storage.Base.append.i3031011712.LeapRefinement.Host.Twin.Bodies.L002_6 base tail
-      b.eval b.entry q = .ok (out, rest)) :
-    storage.Base.append base tail = .ok out := by
-  replay_base_append_packed .strs using Twin.Body.Kernel.storage.Base.append.i3031011712.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
-
-private theorem arena_freeze_strs_src {o : Option InputId}
-    {a : verified_arena.Arena (alloc.sync.Arc String)}
-    {q rest : Cursor pureSignature}
-    {out : Bool × verified_arena.Arena (alloc.sync.Arc String)}
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := Twin.Body.Kernel.verified_arena.Arena.freeze.i303975177.LeapRefinement.Host.Twin.Bodies.L002_6 a
-      b.eval b.entry q = .ok (out, rest)) :
-    verified_arena.Arena.freeze a = .ok out := by
-  replay_arena_freeze_packed .strsBase with base_append_strs_src using Twin.Body.Kernel.verified_arena.Arena.freeze.i303975177.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
 
 private theorem base_append_name_src {base : storage.Base (alloc.sync.Arc Str)}
     {tail : alloc.vec.Vec (alloc.sync.Arc Str)} {q rest : Cursor pureSignature}
@@ -1884,122 +775,6 @@ private theorem truncate_rollback_keys_src {s : verified_arena.Arena env.NameKey
     s.truncate n = .ok out := by
   replay_arena_truncate_packed .nameKeyBase using Twin.Body.Kernel.verified_arena.Arena.truncate.i433173454.LeapRefinement.Host.Twin.Bodies.L000_1.eq_body
 
-private noncomputable abbrev scopeFreezeTail (s : scope_backend.Storage) (packedReady : Bool) :
-    Result (verified_arena.Arena (Array U32 2#usize) × verified_arena.Arena U32 ×
-      verified_arena.Arena U64 × verified_arena.Arena (alloc.sync.Arc num_bigint.biguint.BigUint) ×
-      verified_arena.Arena (alloc.sync.Arc String) × verified_arena.Arena (Array U32 2#usize) ×
-      scope_backend.TermHints × Bool) :=
-  if packedReady then do
-    let (b4, a7) ← verified_arena.Arena.freeze s.extra
-    if b4 then
-      let (b5, a8) ← verified_arena.Arena.freeze s.level_args
-      if b5 then
-        let (b6, a9) ← verified_arena.Arena.freeze s.wide_masks
-        if b6 then
-          let (b7, a10) ← verified_arena.Arena.freeze s.nats
-          if b7 then
-            let (b8, a11) ← verified_arena.Arena.freeze s.strs
-            if b8 then
-              let (b9, a12) ← verified_arena.Arena.freeze s.free_bounds
-              if b9 then
-                let (b10, i) ← verified_interner.Interner.freeze U32.Insts.CoreHashHash
-                  core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash core.marker.CopyU32
-                  core.clone.CloneU32 PairU32U32.Insts.Leap_kernelStoragePageRecord s.hints.heads
-                if b10 then
-                  let (ok2, i1) ← verified_interner.Interner.freeze U32.Insts.CoreHashHash
-                    core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash core.marker.CopyU32
-                    core.clone.CloneU32 PairU32U32.Insts.Leap_kernelStoragePageRecord s.hints.previous
-                  Result.ok (a7, a8, a9, a10, a11, a12, { s.hints with heads := i, previous := i1 }, ok2)
-                else Result.ok (a7, a8, a9, a10, a11, a12, { s.hints with heads := i }, false)
-              else Result.ok (a7, a8, a9, a10, a11, a12, s.hints, false)
-            else Result.ok (a7, a8, a9, a10, a11, s.free_bounds, s.hints, false)
-          else Result.ok (a7, a8, a9, a10, s.strs, s.free_bounds, s.hints, false)
-        else Result.ok (a7, a8, a9, s.nats, s.strs, s.free_bounds, s.hints, false)
-      else Result.ok (a7, a8, s.wide_masks, s.nats, s.strs, s.free_bounds, s.hints, false)
-    else Result.ok (a7, s.level_args, s.wide_masks, s.nats, s.strs, s.free_bounds, s.hints, false)
-  else Result.ok (s.extra, s.level_args, s.wide_masks, s.nats, s.strs, s.free_bounds, s.hints, false)
-
-set_option hygiene false in
-local macro "replay_leased" : tactic => `(tactic| (
-  obtain ⟨leased, hleased, run⟩ := body_bind_lift_ok run
-  rw [hleased, bind_ok]
-  by_cases held : leased = true
-  · rw [ite_eq_left held]; exact (body_lift_ok ((body_dite_pos held).symm.trans run)).1
-  rw [ite_eq_right held]
-  replace run := (body_dite_neg held).symm.trans run))
-
-set_option hygiene false in
-local macro "replay_scope_freeze_packed" transfer:term : tactic => `(tactic| (
-  obtain ⟨frozen, _, freeze, run⟩ := body_bind_ok run
-  have same := $transfer legal freeze
-  have legal := cursor_after legal freeze
-  obtain ⟨flag, arena⟩ := frozen
-  simp only [same, bind_ok, Aeneas.Std.uncurry_apply_pair]
-  by_cases ready : flag = true
-  case neg => rw [ite_eq_right ready]; exact (body_lift_ok ((body_dite_neg ready).symm.trans run)).1
-  rw [ite_eq_left ready]
-  replace run := (body_dite_pos ready).symm.trans run))
-
-set_option hygiene false in
-local macro "replay_scope_freeze_hint" transfer:term " with " backing:term : tactic => `(tactic| (
-  obtain ⟨frozen, _, freeze, run⟩ := body_bind_ok run
-  have same := $transfer $backing legal freeze
-  have legal := cursor_after legal freeze
-  obtain ⟨flag, arena⟩ := frozen
-  simp only [same, bind_ok, Aeneas.Std.uncurry_apply_pair]
-  by_cases ready : flag = true
-  case neg => rw [ite_eq_right ready]; exact (body_lift_ok ((body_dite_neg ready).symm.trans run)).1
-  rw [ite_eq_left ready]
-  replace run := (body_dite_pos ready).symm.trans run))
-
-private theorem scope_freeze_packed_src {o : Option InputId} {q rest : Cursor pureSignature}
-    {s : scope_backend.Storage} {out : Bool × scope_backend.Storage}
-    (packed : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed.base)
-    (hints : s.hints.heads.base.flat = none ∧ s.hints.previous.base.flat = none)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := Twin.Body.Kernel.scope_backend.Storage.freeze s
-      b.eval b.entry q = .ok (out, rest)) :
-    scope_backend.Storage.freeze s = .ok out := by
-  dsimp only at run
-  rw [Twin.Body.Kernel.scope_backend.Storage.freeze.eq_body] at run
-  unfold scope_backend.Storage.freeze
-  replay_leased
-  replay_leased
-  replay_leased
-  obtain ⟨s', _, flush, run⟩ := body_bind_ok run
-  have flushed := free_tail_src packed legal flush
-  rw [flushed, bind_ok]
-  have legal := cursor_after legal flush
-  obtain ⟨_, _, _, _, _, shape⟩ := Layered.Stateful.flush_free_tail_backing flushed
-  obtain ⟨heads, prev⟩ := hints
-  have headsFlat : s'.hints.heads.base.flat = none := by rw [shape]; exact heads
-  have prevFlat : s'.hints.previous.base.flat = none := by rw [shape]; exact prev
-  obtain ⟨packedOut, _, packedFreeze, run⟩ := body_bind_ok run
-  rw [arena_freeze_packed_src legal packedFreeze, bind_ok]
-  have legal := cursor_after legal packedFreeze
-  obtain ⟨ready, arena⟩ := packedOut
-  obtain ⟨tailOut, _, run, ret⟩ := body_bind_ok run
-  have tail : scopeFreezeTail s' ready = .ok tailOut := by
-    unfold scopeFreezeTail
-    by_cases hasPacked : ready = true
-    · rw [ite_eq_left hasPacked]
-      replace run := (body_dite_pos hasPacked).symm.trans run
-      replay_scope_freeze_packed arena_freeze_pair_src
-      replay_scope_freeze_packed arena_freeze_level_args_src
-      replay_scope_freeze_packed arena_freeze_wide_masks_src
-      replay_scope_freeze_packed arena_freeze_nats_src
-      replay_scope_freeze_packed arena_freeze_strs_src
-      replay_scope_freeze_packed arena_freeze_pair_src
-      replay_scope_freeze_hint hint_freeze_src with headsFlat
-      obtain ⟨last, _, hz, run⟩ := body_bind_ok run
-      rw [hint_freeze_src prevFlat legal hz, bind_ok]
-      exact (body_lift_ok run).1
-    · rw [ite_eq_right hasPacked]
-      exact (body_lift_ok ((body_dite_neg hasPacked).symm.trans run)).1
-  change (scopeFreezeTail s' ready >>= _) = .ok out
-  rw [tail, bind_tc_ok]
-  exact (body_lift_ok ret).1
-
 private theorem terms_freeze_packed_src {o : Option InputId} {q rest : Cursor pureSignature}
     {s : parse.Input} {rows : U32 → Option env.Decl} {out : term.Terms}
     (hp : RepPacked s rows)
@@ -2011,7 +786,7 @@ private theorem terms_freeze_packed_src {o : Option InputId} {q rest : Cursor pu
   rw [Twin.Body.Kernel.term.Terms.freeze.eq_body] at run
   unfold term.Terms.freeze
   obtain ⟨frozen, _, froz, run⟩ := body_bind_ok run
-  rw [scope_freeze_packed_src hp.packedNodesBase hp.hintBasesUnpacked legal froz, bind_ok]
+  rw [scope_freeze_src hp.packedNodesBase legal froz, bind_ok]
   have legal := cursor_after legal froz
   rcases frozen with ⟨ready, scope⟩
   obtain ⟨_, readyRun, run⟩ := body_bind_lift_ok run
@@ -2092,77 +867,6 @@ private theorem rollback_idle_views_src {q rest : Cursor pureSignature}
   rw [ite_eq_right noView]
   exact (body_lift_ok ((body_dite_neg noView).symm.trans run)).1
 
-private theorem refresh_context_loop_packed_src {self : parse.Input}
-    {iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter Str)}
-    {names out : Array (Option U32) 25#usize} {own : Option InputId}
-    {q rest : Cursor pureSignature}
-    (hfmN : ∀ m, env.Environment.impl.name_map self.env = .ok m → ∀ fm, m.flat = some fm →
-      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hfmL : ∀ fm, self.views.«local».flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hfmD : ∀ m, env.Environment.impl.decls self.env = .ok m → ∀ fm, m.flat = some fm →
-      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hfmC : FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record self.views.closures)
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.parse.views.Input.refresh_context_loop iter self names).eval
-      (Twin.Body.Kernel.parse.views.Input.refresh_context_loop iter self names).entry q = .ok (out, rest)) :
-    parse.views.Input.refresh_context_loop iter self names = .ok out := by
-  rw [Twin.Body.Kernel.parse.views.Input.refresh_context_loop.eq_body] at h
-  refine (Body.mutual_spec (spec := fun _ (p : _ × parse.Input × _) q out rest =>
-    (∃ used, q = used ++ rest) ∧
-    (p.2.1 = self → AllReplies (LegalReply pureClosures own) q →
-      parse.views.Input.refresh_context_loop p.1 p.2.1 p.2.2 = .ok out))
-    _ ?_ () (iter, self, names) q out rest h).2 rfl hq
-  intro _ ⟨it, s0, hs⟩ cc hcc q out rest run
-  refine ⟨member_prefix (fun i x q w mid h0 => (hcc i x q w mid h0).1) _ _ run, ?_⟩
-  intro hself hq
-  dsimp only at hself; subst hself
-  rw [parse.views.Input.refresh_context_loop.eq_1]
-  dsimp only at run ⊢
-  obtain ⟨⟨step, it'⟩, hstep, run⟩ := bind_lift_ok run
-  rw [hstep, bind_ok]
-  simp only [Aeneas.Std.uncurry_apply_pair]
-  cases step with
-  | none => exact (MBody.evalWith_lift_ok run).1
-  | some p =>
-    obtain ⟨idx, text⟩ := p
-    dsimp only at run ⊢
-    obtain ⟨nm, mid, hsp, run⟩ := bind_body_ok run
-    have hsp' := Leap.Host.Transfer.parse.views.Input.spelling_src hfmN (fun _ _ _ => hfmL) hfmD (fun _ _ => hfmC) hq hsp
-    change Std.bind (parse.views.Input.spelling s0 text) (fun o1 =>
-      Std.bind (hs.update idx o1) (fun a =>
-      parse.views.Input.refresh_context_loop it' s0 a)) = Result.ok out
-    rw [hsp', bind_ok]
-    obtain ⟨hs', hup, run⟩ := bind_lift_ok run
-    rw [hup, bind_ok]
-    obtain ⟨_, hpre⟩ := body_prefix _ _ hsp
-    exact (hcc () (it', s0, hs') mid out rest (MBody.evalWith_call_ok run)).2 rfl
-      (allReplies_suffix (hpre ▸ hq))
-
-theorem refresh_context_packed_src {self out : parse.Input} {force : Bool}
-    {own : Option InputId} {q rest : Cursor pureSignature}
-    (hfmN : ∀ m, env.Environment.impl.name_map self.env = .ok m → ∀ fm, m.flat = some fm →
-      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hfmL : ∀ fm, self.views.«local».flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hfmD : ∀ m, env.Environment.impl.decls self.env = .ok m → ∀ fm, m.flat = some fm →
-      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hfmC : FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record self.views.closures)
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.parse.views.Input.refresh_context self force).eval
-      (Twin.Body.Kernel.parse.views.Input.refresh_context self force).entry q = .ok (out, rest)) :
-    parse.views.Input.refresh_context self force = .ok out := by
-  rw [Twin.Body.Kernel.parse.views.Input.refresh_context.eq_body] at h
-  unfold parse.views.Input.refresh_context
-  obtain ⟨sp, hsp, h⟩ := body_bind_lift_ok h
-  obtain ⟨it, hit, h⟩ := body_bind_lift_ok h
-  obtain ⟨en, hen, h⟩ := body_bind_lift_ok h
-  obtain ⟨ns, _, hloop, h⟩ := body_bind_ok h
-  have hloop' := refresh_context_loop_packed_src hfmN hfmL hfmD hfmC hq hloop
-  change Std.bind (lift synthetic.SPELLINGS.to_slice) _ = .ok out
-  rw [hsp, bind_ok, hit, bind_ok, hen, bind_ok, hloop', bind_ok]
-  exact (body_lift_ok h).1
-
 /-- Helper: `storage.Map.Insts.CoreDefaultDefault.default` has `flat = none`. -/
 private theorem map_default_flat_none {K V : Type} {m : storage.Map K V}
     (hm : storage.Map.Insts.CoreDefaultDefault.default K V = .ok m) : m.flat = none := by
@@ -2220,7 +924,6 @@ private theorem views_rollback_idle_closures_local
 private theorem terms_freeze_packed_src_raw {o : Option InputId} {q rest : Cursor pureSignature}
     {t out : term.Terms}
     (hPacked : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord t.scope.packed.base)
-    (hHints : t.scope.hints.heads.base.flat = none ∧ t.scope.hints.previous.base.flat = none)
     (hLevelMap : ∀ fm, t.u.map.base.flat = some fm →
       FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
@@ -2231,7 +934,7 @@ private theorem terms_freeze_packed_src_raw {o : Option InputId} {q rest : Curso
   rw [Twin.Body.Kernel.term.Terms.freeze.eq_body] at run
   unfold term.Terms.freeze
   obtain ⟨frozen, _, froz, run⟩ := body_bind_ok run
-  rw [scope_freeze_packed_src hPacked hHints legal froz, bind_ok]
+  rw [scope_freeze_src hPacked legal froz, bind_ok]
   have legal := cursor_after legal froz
   rcases frozen with ⟨ready, scope⟩
   obtain ⟨_, readyRun, run⟩ := body_bind_lift_ok run
@@ -2245,7 +948,6 @@ private theorem rollback_body_packed_src_raw {o : Option InputId} {used rest : C
     {s s' : parse.Input} {m : SavedMark} {srest : List SavedMark}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hPacked : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.t.scope.packed.base)
-    (hHints : s.t.scope.hints.heads.base.flat = none ∧ s.t.scope.hints.previous.base.flat = none)
     (hTerms : TermsPhysOK s.t) (hTermNames : TermNamesIn s.t s.env.names)
     (hLevelMap : ∀ fm, s.t.u.map.base.flat = some fm →
       FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
@@ -2285,7 +987,7 @@ private theorem rollback_body_packed_src_raw {o : Option InputId} {used rest : C
     have frozenRun := freeze
     rw [termsEq] at frozenRun
     have frozenSource : term.Terms.freeze s.t = .ok frozen :=
-      terms_freeze_packed_src_raw hPacked hHints hLevelMap hq frozenRun
+      terms_freeze_packed_src_raw hPacked hLevelMap hq frozenRun
     have frozenPhysical := (terms_freeze_phys_frame hTerms hTermNames frozenSource).1
     have frozenMapFlat : frozen.u.map.base.flat = s.t.u.map.base.flat :=
       Layered.Session.terms_freeze_map_flat frozenSource
@@ -2296,7 +998,6 @@ private theorem rollback_body_packed_src_raw {o : Option InputId} {used rest : C
     obtain ⟨rewound, _, rewind, hrun⟩ := body_bind_ok hrun
     have rewindSource := Leap.Host.Transfer.term.Terms.rewind_src
       frozenPhysical.store.terms.store
-      frozenPhysical.store.hints.hintBasesUnpacked
       frozenLevelsOK legal rewind
     have legal := cursor_after legal rewind
     obtain ⟨scratch, forgotten, hrun⟩ := body_bind_lift_ok hrun
@@ -2363,11 +1064,8 @@ private theorem rollback_body_packed_src_raw {o : Option InputId} {used rest : C
       unfold env.Environment.impl.decls at hmp
       cases Result.ok_injective hmp
       exact hDeclsFlat fm (hdeclsFlat.symm.trans hfm)
-    have hfmL : ∀ fm, views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-      intro fm hfm; rw [hlocFlat] at hfm; cases hfm
     obtain ⟨refreshed, _, refresh, hrun⟩ := body_bind_ok hrun
-    have refreshedSource := refresh_context_packed_src hfmN hfmL hfmD hcloOK' legal refresh
+    have refreshedSource := Leap.Host.Transfer.parse.views.Input.refresh_context_src hfmN hfmD (fun _ _ => hcloOK') legal refresh
     have rollEnvSourcePlain : env.Environment.rollback_transaction scratch.env m.cp.names = .ok ev := by
       have hcc : env.Environment.rollback_transaction scratch.env m.cp.names =
           env.Environment.rollback_transaction { scratch.env with checking_cache := none } m.cp.names := by
@@ -2455,7 +1153,7 @@ theorem rollback_body_packed_src_after_one {o : Option InputId} {used rest : Cur
     exact (hpw1.2.2 smOut.inpC.views (by simp) smIn.inpC.views (by simp)).closures
   have hCloOKOut : FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record smOut.inpC.views.closures :=
     (hm.markViews 1 smOut mOut rfl (by rw [hkm]; rfl)).2.viewsBases.2
-  exact rollback_body_packed_src_raw terms1.store.terms.store.packed.base terms1.store.hints.hintBasesUnpacked
+  exact rollback_body_packed_src_raw terms1.store.terms.store.packed.base
     terms1 hTermNames1 (fun fm hfm => (hp.levelMapFlat.flatOK fm (hLevelMap1 ▸ hfm)).1)
     hNamesWF1 hKeysWF1 (fun fm hfm => (hp.declsFlat.flatOK fm (hDeclsFlat1 ▸ hfm)).1)
     (fun fm hfm => (hp.nameMapFlat.flatOK fm (hNameMapFlat1 ▸ hfm)).1)
@@ -2930,133 +1628,6 @@ section
 
 open Leap.Host.Accessors
 
-private theorem mapGetBase_panic_PairU32U32 {own : Option InputId}
-    {m : storage.Map U32 U32} {key : U32} {q rest : Cursor pureSignature} {o : Option U32}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32 m key).eval
-      (Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32 m key).entry q = .ok (o, rest)) :
-    storage.Map.get_base U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
-      PairU32U32.Insts.Leap_kernelStoragePageRecord m key = .ok o := by
-  have hloop_fn : ∀ {m key val slots hash s remaining b slots1 q rest w},
-      AllReplies (LegalReply pureClosures own) q →
-      (Twin.Body.Kernel.storage.Map.get_base_loop.U32_EqU32_Blanket_PairU32U32 m key val slots hash s remaining b slots1).eval
-        (Twin.Body.Kernel.storage.Map.get_base_loop.U32_EqU32_Blanket_PairU32U32 m key val slots hash s remaining b slots1).entry q = .ok (w, rest) →
-      storage.Map.get_base_loop U32.Insts.CoreHashHash core.cmp.EqU32
-        (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord
-        m key val slots hash s remaining b slots1 = .ok w := by
-    intro m key val slots hash s remaining b slots1 q rest w hq h
-    rw [Twin.Body.Kernel.storage.Map.get_base_loop.U32_EqU32_Blanket_PairU32U32.eq_body] at h
-    refine (Body.mutual_spec (spec := fun (_ : Unit) (p : _ × _ × _ × _ × _ × _ × _ × _ × _) q w mid =>
-      (∃ pre, q = pre ++ mid) ∧
-      (AllReplies (LegalReply pureClosures own) q →
-        storage.Map.get_base_loop U32.Insts.CoreHashHash core.cmp.EqU32
-          (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord
-          p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2 = .ok w))
-      _ ?_ () (m, key, val, slots, hash, s, remaining, b, slots1) q w rest h).2 hq
-    intro _ ⟨m, key, val, slots, hash, s, remaining, b, slots1⟩ cc hcc q w mid run
-    refine ⟨member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ run, ?_⟩
-    intro hq
-    rw [storage.Map.get_base_loop.eq_def]
-    by_cases hr : remaining > 0#usize
-    · replace run := (evalWith_dite_pos hr).symm.trans run
-      simp only [hr, ↓reduceIte]
-      obtain ⟨slot, hsl, run⟩ := bind_lift_ok run
-      rw [hsl, bind_ok]
-      obtain ⟨s1, mid1, hX, run2⟩ := MBody.evalWith_bind_ok run
-      refine bind_ok_of (a := s1) ?_ ?_
-      · by_cases hs0 : slot = 0#u64
-        · replace hX := (evalWith_dite_pos hs0).symm.trans hX
-          simp only [hs0, ↓reduceIte]; exact (MBody.evalWith_lift_ok hX).1
-        · replace hX := (evalWith_dite_neg hs0).symm.trans hX
-          simp only [hs0, ↓reduceIte]
-          obtain ⟨i, hi, hX⟩ := bind_lift_ok hX
-          obtain ⟨i1, hi1, hX⟩ := bind_lift_ok hX
-          rw [hi, bind_ok, hi1, bind_ok]
-          obtain ⟨s2, mid2, hY, hX⟩ := MBody.evalWith_bind_ok hX
-          refine bind_ok_of (a := s2) ?_ ?_
-          · by_cases hh : i1 = hash
-            · replace hY := (evalWith_dite_pos hh).symm.trans hY
-              simp only [hh, ↓reduceIte]
-              obtain ⟨i2, hi2, hY⟩ := bind_lift_ok hY
-              obtain ⟨o, ho, hY⟩ := bind_lift_ok hY
-              obtain ⟨id0, hid, hY⟩ := bind_lift_ok hY
-              obtain ⟨fm, hfm, hY⟩ := bind_lift_ok hY
-              obtain ⟨i3, hi3, hY⟩ := bind_lift_ok hY
-              obtain ⟨kv, _, hidx, hY⟩ := bind_body_ok hY
-              rw [hi2, bind_ok, ho, bind_ok, hid, bind_ok, hfm, bind_ok, hi3, bind_ok]
-              cases Result.ok_injective hfm
-              have hidx' := ImportAccess.baseIndex_of_panic .PairU32U32 decode_panic_PairU32U32 hq hidx
-              change storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
-                PairU32U32.Insts.Leap_kernelStoragePageRecord _ _ = .ok kv at hidx'
-              rw [hidx', bind_ok]
-              obtain ⟨k, v⟩ := kv
-              exact (MBody.evalWith_lift_ok hY).1
-            · replace hY := (evalWith_dite_neg hh).symm.trans hY
-              simp only [hh, ↓reduceIte]; exact (MBody.evalWith_lift_ok hY).1
-          · cases s2 <;> exact (MBody.evalWith_lift_ok hX).1
-      · cases s1 with
-        | inl o => exact (MBody.evalWith_lift_ok run2).1
-        | inr t =>
-          obtain ⟨u2, hu2⟩ := member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ hX
-          exact (hcc () t _ _ _ (MBody.evalWith_call_ok run2)).2 (allReplies_suffix (hu2 ▸ hq))
-    · replace run := (evalWith_dite_neg hr).symm.trans run
-      simp only [hr, ↓reduceIte]; exact (MBody.evalWith_lift_ok run).1
-  rw [Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32.eq_body] at h
-  unfold storage.Map.get_base
-  obtain ⟨fo, hfo, h⟩ := body_bind_lift_ok h
-  rw [hfo, bind_ok]
-  cases fo with
-  | none => exact (body_lift_ok h).1
-  | some val =>
-    dsimp only at h ⊢
-    obtain ⟨fm, hfmv, h⟩ := body_bind_lift_ok h
-    rw [hfmv, bind_ok]
-    cases Result.ok_injective hfmv
-    generalize hl : (alloc.sync.Arc.deref val).lookup = lk at h ⊢
-    cases lk with
-    | MappedHash slots =>
-      dsimp only at h ⊢
-      obtain ⟨s1, hs1, h⟩ := body_bind_lift_ok h
-      obtain ⟨hh, hhh, h⟩ := body_bind_lift_ok h
-      obtain ⟨st, hst, h⟩ := body_bind_lift_ok h
-      obtain ⟨r, _, hloop, h⟩ := body_bind_ok h
-      rw [hs1, bind_ok, hhh, bind_ok, hst, bind_ok, hloop_fn hq hloop, bind_ok]
-      cases r <;> exact (body_lift_ok h).1
-    | MappedDense index =>
-      dsimp only at h ⊢
-      obtain ⟨sl, hsl, h⟩ := body_bind_lift_ok h
-      obtain ⟨d, hd, h⟩ := body_bind_lift_ok h
-      rw [hsl, bind_ok, hd, bind_ok]
-      cases d with
-      | none => exact (body_lift_ok h).1
-      | some pos =>
-        dsimp only at h ⊢
-        obtain ⟨o1, ho1, h⟩ := body_bind_lift_ok h
-        rw [ho1, bind_ok]
-        cases o1 with
-        | none => exact (body_lift_ok h).1
-        | some i0 =>
-          dsimp only at h ⊢
-          by_cases hi0 : i0 = 0#u32
-          · replace h := (body_dite_pos hi0).symm.trans h
-            simp only [hi0, ↓reduceIte]; exact (body_lift_ok h).1
-          · replace h := (body_dite_neg hi0).symm.trans h
-            simp only [hi0, ↓reduceIte]
-            obtain ⟨fm2, hfm2, h⟩ := body_bind_lift_ok h
-            obtain ⟨i1, hi1, h⟩ := body_bind_lift_ok h
-            obtain ⟨i2, hi2, h⟩ := body_bind_lift_ok h
-            obtain ⟨kv, _, hidx, h⟩ := body_bind_ok h
-            cases Result.ok_injective hfm2
-            rw [bind_ok, hi1, bind_ok, hi2, bind_ok]
-            have hidx' := ImportAccess.baseIndex_of_panic .PairU32U32 decode_panic_PairU32U32 hq hidx
-            change storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
-              PairU32U32.Insts.Leap_kernelStoragePageRecord _ _ = .ok kv at hidx'
-            rw [hidx', bind_ok]
-            obtain ⟨k, v⟩ := kv
-            exact (body_lift_ok h).1
-
 private theorem mapRemove_panic_PairU32U32 {own : Option InputId}
     {m m' : storage.Map U32 U32} {key : U32} {b : Bool} {q rest : Cursor pureSignature}
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -3074,7 +1645,7 @@ private theorem mapRemove_panic_PairU32U32 {own : Option InputId}
   | inr p => exact (body_lift_ok h).1
   | inl _ =>
     obtain ⟨b1, mid1, hck, h⟩ := body_bind_ok h
-    have hck' := mapContainsKey_panic_PairU32U32 hq hck
+    have hck' := Leap.Host.Accessors.mapContainsKey_U32_EqU32_Blanket_PairU32U32 hq hck
     have hq1 := cursor_after hq hck
     rw [hck', bind_ok]
     by_cases hb1 : b1 = true
@@ -3082,7 +1653,7 @@ private theorem mapRemove_panic_PairU32U32 {own : Option InputId}
       rw [ite_eq_left hb1]
       obtain ⟨rem, hrem, h⟩ := body_bind_lift_ok h
       obtain ⟨o, _, hgb, h⟩ := body_bind_ok h
-      have hgb' := mapGetBase_panic_PairU32U32 hq1 hgb
+      have hgb' := Leap.Host.Accessors.mapGetBase_U32_EqU32_Blanket_PairU32U32 hq1 hgb
       rw [hrem, bind_ok, hgb', bind_ok]
       exact (body_lift_ok h).1
     · replace h := (body_dite_neg hb1).symm.trans h
@@ -3102,8 +1673,7 @@ private theorem mapIndex_panic_PairU32VecU32 {own : Option InputId}
   rw [Twin.Body.Kernel.storage.Map.Insts.CoreOpsIndexIndexShared0QV.index.U32_Vec_EqU32_Blanket_PairU32VecU32.eq_body] at h
   unfold storage.Map.Insts.CoreOpsIndexIndexShared0QV.index
   obtain ⟨o, _, hg, h⟩ := body_bind_ok h
-  have hg' := mapGet_panic_PairU32VecU32 hq hg
-  unfold lookupCopiesMap at hg'
+  have hg' := Leap.Host.Accessors.mapGet_U32_Vec_EqU32_Blanket_PairU32VecU32 hq hg
   rw [hg', bind_ok]
   exact (body_lift_ok h).1
 
@@ -3745,7 +2315,7 @@ private theorem canonical_ranks_loop0_packed_src
         have parentsEq : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
             alloc.vec.VecU32.Insts.Leap_kernelStoragePageRecord mv'.parents index = .ok parents := by
           rw [hpar]
-          have h0 := ImportAccess.baseIndex_of_panic .VecU32 decode_panic_VecU32 legal readRun
+          have h0 := Leap.Host.Accessors.baseIndex_of_panic .VecU32 decode_panic_VecU32 legal readRun
           dsimp only [GetKind.kind] at h0; exact h0
         have legalRead := cursor_after legal readRun
         obtain ⟨deref, derefEq, updateRun⟩ := bind_lift_ok updateRun
@@ -4120,7 +2690,7 @@ private theorem select_all_loop_ghost_src
           dsimp only at hloc ⊢
           by_cases hne : (chosen != disp) = true
           · rw [dite_eq_left hne] at hloc; rw [ite_eq_left hne]
-            exact mapInsert_panic_PairU32U32 hq2 (MBody.evalWith_ofBody_ok hloc)
+            exact Leap.Host.Accessors.mapInsert_U32_EqU32_CloneU32_PairU32U32 hq2 (MBody.evalWith_ofBody_ok hloc)
           · rw [dite_eq_right hne] at hloc; rw [ite_eq_right hne]
             exact (MBody.evalWith_lift_ok hloc).1
       obtain ⟨i2, hi2, hrun⟩ := bind_lift_ok hrun
@@ -4346,7 +2916,6 @@ theorem rollback_body_packed_src {o : Option InputId} {used rest : Cursor pureSi
     obtain ⟨rewound, _, rewind, hrun⟩ := body_bind_ok hrun
     have rewindSource := Leap.Host.Transfer.term.Terms.rewind_src
       frozenPhysical.store.terms.store
-      frozenPhysical.store.hints.hintBasesUnpacked
       frozenLevelsOK legal rewind
     have legal := cursor_after legal rewind
     have hmk0 := hm.mark 0 m rfl
@@ -4444,11 +3013,8 @@ theorem rollback_body_packed_src {o : Option InputId} {used rest : Cursor pureSi
     have legal := cursor_after legal rollViews
     have hcloOK : FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record views.closures := by
       rw [hcloEq]; exact hmv0.viewsBases.2
-    have hfmL : ∀ fm, views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-      intro fm hfm; rw [hlocFlat] at hfm; cases hfm
     obtain ⟨refreshed, _, refresh, hrun⟩ := body_bind_ok hrun
-    have refreshedSource := refresh_context_packed_src hfmN hfmL hfmD hcloOK legal refresh
+    have refreshedSource := Leap.Host.Transfer.parse.views.Input.refresh_context_src hfmN hfmD (fun _ _ => hcloOK) legal refresh
     have rollEnvSourcePlain : env.Environment.rollback_transaction scratch.env m.cp.names = .ok ev := by
       have hcc : env.Environment.rollback_transaction scratch.env m.cp.names =
           env.Environment.rollback_transaction { scratch.env with checking_cache := none } m.cp.names := by
@@ -4584,10 +3150,9 @@ private theorem select_partial_axioms_loop0_packed_src
     obtain ⟨mod0, disp0⟩ := p
     simp only [Aeneas.Std.uncurry_apply_pair] at hrun ⊢
     obtain ⟨o1, mid1, hmod, hrun⟩ := bind_body_ok hrun
-    have hmod' := mapGet_panic_PairU32U32 hq0 hmod
+    have hmod' := Leap.Host.Accessors.mapGet_U32_EqU32_Blanket_PairU32U32 hq0 hmod
     have hq1 := cursor_after hq0 hmod
     obtain ⟨r0, hr0, hrun⟩ := bind_lift_ok hrun
-    unfold lookupModU32 at hmod'
     rw [hmod', bind_ok, hr0, bind_ok]
     cases r0 with
     | Err _ => exact (MBody.evalWith_lift_ok hrun).1
@@ -4604,11 +3169,10 @@ private theorem select_partial_axioms_loop0_packed_src
         by_cases hb : b = true
         · rw [dite_eq_left hb] at hrun; rw [ite_eq_left hb]
           obtain ⟨o2, mid3, hcop, hrun⟩ := bind_body_ok hrun
-          have hcop' := mapGet_panic_PairU32VecU32 hq2 hcop
+          have hcop' := Leap.Host.Accessors.mapGet_U32_Vec_EqU32_Blanket_PairU32VecU32 hq2 hcop
           have hq3 := cursor_after hq2 hcop
           obtain ⟨n, hn0, hrun⟩ := bind_lift_ok hrun
           obtain ⟨r1, hr1, hrun⟩ := bind_lift_ok hrun
-          unfold lookupCopiesMap at hcop'
           rw [hcop', bind_ok, hn0, bind_ok, hr1, bind_ok]
           cases r1 with
           | Err _ => exact (MBody.evalWith_lift_ok hrun).1
@@ -4784,9 +3348,8 @@ private theorem add_module_loop_packed_src
   · rw [dite_eq_left hlt] at hrun; rw [ite_eq_left hlt]
     obtain ⟨imp, himp, hrun⟩ := bind_lift_ok hrun
     obtain ⟨o, mid1, hmod, hrun⟩ := bind_body_ok hrun
-    have hmod' := mapGet_panic_PairU32U32 hq0 hmod
+    have hmod' := Leap.Host.Accessors.mapGet_U32_EqU32_Blanket_PairU32U32 hq0 hmod
     have hq1 := cursor_after hq0 hmod
-    unfold lookupModU32 at hmod'
     rw [himp, bind_ok, hmod', bind_ok]
     cases o with
     | none => exact (MBody.evalWith_lift_ok hrun).1
@@ -4819,7 +3382,7 @@ theorem baseIndex_panic_OptionArcStr {own : Option InputId}
       (Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i2730804279.LeapRefinement.Host.Twin.Bodies.L000_7 b i).entry q = .ok (v, rest)) :
     storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
       core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord b i = .ok v :=
-  ImportAccess.baseIndex_of_panic .OptionArcStr (fun _ _ => rfl) hq h
+  Leap.Host.Accessors.baseIndex_of_panic .OptionArcStr (fun _ _ => rfl) hq h
 
 private theorem usize_max_ge_u32 : U32.max ≤ Usize.max := by
   rcases System.Platform.numBits_eq with h | h <;>
@@ -7027,7 +5590,6 @@ private theorem refresh_and_clear_selected
     {own : Option InputId} {mid5 rest : Cursor pureSignature}
     (bHasPart : Bool)
     (hrep : RepM s k g ctr) (hndSpa : EnvNonDeclEq e1 s.env)
-    (hmv2LocFlat : mv2.«local».flat = none)
     (hclo2 : FlatBaseOK GetKind.VecU64.kind.record mv2.closures)
     (hq5 : AllReplies (LegalReply pureClosures own) mid5)
     (hrun :
@@ -7053,9 +5615,6 @@ private theorem refresh_and_clear_selected
     unfold env.Environment.impl.name_map at hm
     cases Result.ok_injective hm
     exact (hrep.packed.nameMapFlat.flatOK fm (hndSpa.2.1 ▸ hfm)).1
-  have hfmL1 : ∀ fm, mv2.«local».flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
-    fun fm hfm => by rw [hmv2LocFlat] at hfm; cases hfm
   have hfmD1 : ∀ m, env.Environment.impl.decls e1 = .ok m → ∀ fm, m.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
     intro m hm fm hfm
@@ -7066,7 +5625,7 @@ private theorem refresh_and_clear_selected
   · rw [body_dite_pos hb5t] at hrun
     obtain ⟨s1, _, hcc, hrun⟩ := body_bind_ok hrun
     rw [Twin.Body.Kernel.parse.transaction.Input.clear_checking_stores_for_mask.eq_body] at hcc
-    have hccSrc := refresh_context_packed_src hfmN1 hfmL1 hfmD1 hclo2 hq5 hcc
+    have hccSrc := Leap.Host.Transfer.parse.views.Input.refresh_context_src hfmN1 hfmD1 (fun _ _ => hclo2) hq5 hcc
     have htail := (body_lift_ok hrun).1
     obtain ⟨s2, hs2, htail⟩ := bind_eq_ok htail
     obtain ⟨hrEq, hs'Eq⟩ := Prod.mk.inj (Result.ok_injective htail)
@@ -7074,7 +5633,7 @@ private theorem refresh_and_clear_selected
     exact ⟨hrEq.symm, s1, by rw [ite_eq_left hb5t]; exact hccSrc, hs2⟩
   · rw [body_dite_neg hb5t] at hrun
     obtain ⟨s1, _, hrc, hrun⟩ := body_bind_ok hrun
-    have hrcSrc := refresh_context_packed_src hfmN1 hfmL1 hfmD1 hclo2 hq5 hrc
+    have hrcSrc := Leap.Host.Transfer.parse.views.Input.refresh_context_src hfmN1 hfmD1 (fun _ _ => hclo2) hq5 hrc
     have htail := (body_lift_ok hrun).1
     obtain ⟨s2, hs2, htail⟩ := bind_eq_ok htail
     obtain ⟨hrEq, hs'Eq⟩ := Prod.mk.inj (Result.ok_injective htail)
@@ -7370,7 +5929,7 @@ private theorem enter_module_view_twin_sim
           have hq2 := cursor_after hq1 haddCall
           rw [Twin.Body.Kernel.parse.views.ModuleViews.add_module.eq_body] at haddCall
           obtain ⟨bMod, midA1, hbModCall, haddCall⟩ := body_bind_ok haddCall
-          have hbModSrc := mapContainsKey_panic_PairU32U32 hq1 hbModCall
+          have hbModSrc := Leap.Host.Accessors.mapContainsKey_U32_EqU32_Blanket_PairU32U32 hq1 hbModCall
           have hqA1 := cursor_after hq1 hbModCall
           by_cases hbModT : bMod = true
           · rw [body_dite_pos hbModT] at haddCall
@@ -7501,12 +6060,12 @@ private theorem enter_module_view_twin_sim
                   subst hmvLoopEq; dsimp only at haddCall
                   obtain ⟨b2, hb2Push, haddCall⟩ := body_bind_lift_ok haddCall
                   obtain ⟨oNm, midA4, hoNmCall, haddCall⟩ := body_bind_ok haddCall
-                  have hoNmSrc := mapGet_panic_PairU32ArcStr hqA3 hoNmCall
+                  have hoNmSrc := Leap.Host.Accessors.mapGet_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr hqA3 hoNmCall
                   have hqA4 := cursor_after hqA3 hoNmCall
                   obtain ⟨oNmC, hoNmC, haddCall⟩ := body_bind_lift_ok haddCall
                   obtain ⟨b3, hb3Push, haddCall⟩ := body_bind_lift_ok haddCall
                   obtain ⟨mMod, midA5, hmModCall, haddCall⟩ := body_bind_ok haddCall
-                  have hmModSrc := mapInsert_panic_PairU32U32 hqA4 hmModCall
+                  have hmModSrc := Leap.Host.Accessors.mapInsert_U32_EqU32_CloneU32_PairU32U32 hqA4 hmModCall
                   have hqA5 := cursor_after hqA4 hmModCall
                   obtain ⟨name1, hname1, haddCall⟩ := body_bind_lift_ok haddCall
                   have hname1Eq : name1 = modName := by
@@ -7674,7 +6233,7 @@ private theorem enter_module_view_twin_sim
                     rw [← hs'Eq]
                     exact ⟨hf, hb, (fun h => by cases h), fun _ _ => hrep4⟩
                   | Ok _ =>
-                    obtain ⟨hmv2Eq, hmv2LocFlat⟩ := hmv2Rel.2 rfl
+                    obtain ⟨hmv2Eq, _⟩ := hmv2Rel.2 rfl
                     dsimp only at hrun
                     obtain ⟨iCur, hiCur, hrun⟩ := body_bind_lift_ok hrun
                     obtain ⟨oId, mid5, hoIdCall, hrun⟩ := body_bind_ok hrun
@@ -7685,7 +6244,7 @@ private theorem enter_module_view_twin_sim
                     have hclo2 : FlatBaseOK GetKind.VecU64.kind.record mv2.closures := by
                       rw [hmv2Eq, hmv1Eq]; exact hb2Flat
                     obtain ⟨hrOk, s1, hs1Eq, hs'Cl⟩ :=
-                      refresh_and_clear_selected (vDir := vDir) bHasPart hrep hndSpa hmv2LocFlat hclo2 hq5 hrun
+                      refresh_and_clear_selected (vDir := vDir) bHasPart hrep hndSpa hclo2 hq5 hrun
                     subst hrOk
                     have hmv1Rep : mv1.repeated = s.views.repeated := by rw [hmv1Eq]
                     have hsGCall := replay_entered_view (mOrd1 := mOrd1)
@@ -8588,7 +7147,7 @@ theorem begin_module_artifact_failed_twin
       obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective hfin)
       exact ⟨⟨e, hr.symm⟩, hs'.symm⟩
 
-/-- Composes `thaw_body_before_refresh` with `refresh_context_packed_src` so a generated
+/-- Composes `thaw_body_before_refresh` with `parse.views.Input.refresh_context_src` so a generated
 `snapshot.thaw.thaw'` run yields a page-equivalent `frOut` satisfying `RepFrozen frOut k s₀`
 and `snapshot.thaw.thaw' frOut threads = .ok s'`. -/
 theorem thaw_body_to_src {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK}
@@ -8600,10 +7159,10 @@ theorem thaw_body_to_src {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.F
       (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw' fr threads).entry q = .ok (s', rest)) :
     ∃ frOut : alloc.sync.Arc snapshot.thaw.Frozen,
       RepFrozen frOut k s₀ ∧ snapshot.thaw.thaw' frOut threads = .ok s' := by
-  obtain ⟨frOut, mid, qTail, hfrOut, hlegalTail, hrefRun, hthawOfRef, hfmN, hfmL, hfmD, hfmC⟩ :=
+  obtain ⟨frOut, mid, qTail, hfrOut, hlegalTail, hrefRun, hthawOfRef, hfmN, hfmD, hfmC⟩ :=
     thaw_body_before_refresh hfr legal run
   have hrefSrc : parse.views.Input.refresh_context mid false = .ok s' :=
-    refresh_context_packed_src hfmN hfmL hfmD hfmC hlegalTail hrefRun
+    Leap.Host.Transfer.parse.views.Input.refresh_context_src hfmN hfmD (fun _ _ => hfmC) hlegalTail hrefRun
   exact ⟨frOut, hfrOut, hthawOfRef hrefSrc⟩
 
 end

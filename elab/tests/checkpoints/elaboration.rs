@@ -370,6 +370,13 @@ fn let_rec_parameter_info() {
     check_project(&[("CompPoly", include_str!("../fixtures/let_rec_parameter_info.lean"))]);
 }
 
+/// Syntax commands (`elab`, `elab_rules`) wrap their bodies in `BodyInfo` like `def`, so `let rec` parameters
+/// inside `do` with tactics match stock's `unusedVariables` linter while genuine unused variables still warn.
+#[test]
+fn elab_let_rec_body_info() {
+    check_project(&[("CompPoly", include_str!("../fixtures/elab_let_rec_body_info.lean"))]);
+}
+
 /// A delayed let value records the uses of its binders when it is elaborated after the body.
 #[test]
 fn let_delayed_binder_info() {
@@ -713,4 +720,15 @@ fn outer_tactic_info_resumes_after_nested_commands() {
     let project = check_project(&[("Aeneas", include_str!("../fixtures/resumed_tactic_info.lean"))]);
     let messages = std::fs::read_to_string(project.0.join("out/Aeneas.messages")).unwrap_or_default();
     assert!(!messages.contains("is not explicitly referenced"), "{messages}");
+}
+
+/// Lean starts each liftTermElabM with its own Core budget, including native Meta calls.
+#[test]
+fn lifted_term_uses_its_own_heartbeat_origin() {
+    check_project(&[("Aeneas", include_str!("../fixtures/lift_term_budget.lean"))]);
+}
+
+#[test]
+fn class_test_respects_reducibility_and_draws_the_telescope_names() {
+    check_project(&[("Aeneas", include_str!("../fixtures/class_telescope.lean"))]);
 }

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Switching to a sibling target in the same workspace reuses the cached kernel state of shared modules instead of replaying every upstream module from scratch.
+- First-use builds over existing stock `.olean` files batch small modules per lane, compile precompiled dependency modules in parallel, skip redundant initializer and elaboration-view setup when not needed, and check stock `.olean` freshness inside the initial workspace resolver pass.
+- Incremental interface-cache repacking resets the kernel worker's name memo across forked sessions so repacked modules resolve constant names cleanly, and withdrawing a stale checkpoint no longer resurrects from queued directory events or loops re-publishing the same cached entry.
+- Sibling target switches and single-file edits reuse the workspace dependency set's shared region pack, startup prefetch list, and kernel-equivalent baseline workspace kernel images across private `module` edits without repacking unchanged intermediate modules, preserve header-only tracking for scanned sibling `.lean` files, deduplicate read-only Git queries within a command, canonicalize dependency-set memos, defer full dependency parser compilation for single-module rebuilds, and update `.lake/leap/set` without re-reading unchanged artifacts.
+- Incremental interface-cache repacking decodes candidate artifacts and runs kernel checks concurrently across parallel kernel-worker sessions instead of serially on the zygote, while installing repacked modules lazily into the build environment.
+- Parallel builds synchronize cached kernel imports inside lanes (forwarding commits across kernel restages and falling back cleanly if a module was already begun), drain replayed lane imports before checking, and propagate pipelined zygote import errors instead of dropping them, fixing concurrent-worktree `kernel artifact import is not installed` and `is entered already` errors.
+
+## 4.36-0.7
+
 - `leap lean` accepts `-Dname=value` and `-D name=value` for the requested file. Changing these flags keeps the project's default build cache separate.
 - Kernel checks retain each declaration's heartbeat and recursion limits through deferred checks and replay. Kernel queries use the checked declarations from the requested environment.
 - Workspace builds and the editor track changes to native libraries, symlinked sources and files read during elaboration. Cached stock modules are tied to the workspace and the artifacts used to build them.
@@ -25,13 +34,19 @@
 - Leap’s kernel can time out on proofs that stock Lean accepts at the same heartbeat limit. When comparing two applications of the same function, Leap can unfold the function body and repeat work for every copy of an argument. This affects some generated proofs. If you hit this timeout, check the unchanged proof with stock Lean.
 - Reusing a stock `.olean` checks its declarations under the module’s effective `maxHeartbeats` and `maxRecDepth` settings (keeping explicit `0` unlimited). If the kernel refuses a stock `.olean`, Leap discards it cleanly and builds the module from source instead of accepting partial results or leaking options into later modules.
 - When a `module` file declares a constant with a different definition than a same-named constant imported only privately through an intermediate module, Leap rejects the conflicting definition rather than allowing two distinct definitions of the same name in one import closure. When reusing stock `.olean` files, a conflicting non-`Prop` axiom declines reuse and rebuilds from source.
-- Switching between sibling source files or named targets in a workspace reuses a cached target-independent workspace catalog, caches native freshness checks per library (seeded inline by both workspace resolution and native builds), and rebuilds only unverified native libraries.
+- When you switch between sibling files or build targets, Leap reuses the workspace catalog and checks each native library for changes. Workspaces with more than eight native libraries can reuse those checks across builds.
 - Falling back from a stale workspace kernel snapshot clears stale client-side module registrations so subsequent kernel restaging and worker retirement succeed with complete checking.
 - Dedicated kernel reconstruction records the active module before starting, and repeated kernel losses without an active module stop after a bounded number of retries with an error instead of replaying indefinitely.
 - Leap follows Lean 4.36 when closing auxiliary theorems over local variables. It skips redundant checks when the context has no dependent let bindings, reducing heartbeat use in generated proofs.
 - Parallel builds account for cgroup memory limits. When a worker is killed during concurrent builds and the system records an out-of-memory kill, Leap retries the affected module up to twice with fewer workers.
 - Simp theorem preprocessing leaves inferred proposition types uninstantiated before matching negation shapes, matching Lean's `preprocessProof` so `by_contra` hypotheses on boolean equalities rewrite via `eq_false` and allow `↓reduceIte` to fire.
 - Auxiliary declarations and compilation queue entries created during a Lean command are restored across speculative environment rollbacks and tactic-state replays even when a nested Lean callback commits them inside a rolled-back branch. User command elaborators also run under the module-scoped `_private.<Module>.0` auxiliary name generator, matching Lean's `Command.mkState` and preventing cross-module collisions on `_proof_*` / `match_*` names.
+- Tactics that backtrack, including `repeat`, `repeat'`, `try`, `first` and `any_goals`, stop on interrupts and on heartbeat or recursion limits. Leap preserves the diagnostics from the interrupted attempt.
+- `leap lean` reuses valid cached workspace plans across targets for owned source files without invoking Lake, stripping unrelated custom targets, executables, and native libraries while keeping default `.lake/leap/` state and dependency memos isolated from `-D` overrides; repeat edits validate unchanged cached inputs via compact per-workspace file stamps.
+- Stock `.olean` conversion preserves well-founded and structural recursion metadata so downstream source builds can realize `.induct` and `.mutual_induct` principles, and adopts already-public realized theorems behind private imports cleanly.
+- Leap can use more memory than stock Lean. In one large project, a full rebuild peaked at 16 GB where stock Lean peaked at 8 GB, and rebuilding modules that traverse every declaration in a large import closure peaked at 3.9–5.2 GB where stock Lean peaked at 1.5 GB.
+- Leap elaborates the proofs within a module one at a time. On modules with many independent proofs, the wait after an edit can be up to twice as long as with stock Lean, which elaborates them in parallel.
+- In the editor, opening a file in a large project can take several times longer than with stock Lean: in one project, 50 s instead of 6 s. In files with more than about a thousand lines, the wait after an edit can be two to four times longer than with stock Lean, and after saving an edit, switching to a file that imports it can take four times longer.
 
 ## 4.36-0.6
 

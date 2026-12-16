@@ -281,6 +281,137 @@ theorem get_transfer (g : GetKind) {b : storage.Base g.kind.Elem} {i : Usize} {o
       dsimp only at h ⊢
       exact (body_lift_ok h).1
 
+/-- The twin's `Base::index` core at each kind `Base::get` is called at. -/
+noncomputable def twinBaseIndex : (g : GetKind) → storage.Base g.kind.Elem → Usize → Body pureSignature g.kind.Elem
+  | .PairArcStrU32 =>
+    Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_Arc_Str_U32_PairArcStrU32
+  | .PairNameKeyU32 =>
+    Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_NameKey_U32_PairNameKeyU32
+  | .PairU32ArcDecl =>
+    Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Arc_Decl_PairU32ArcDecl
+  | .PairU32ArcInstalled =>
+    Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Arc_Installed_PairU32ArcInstalled
+  | .PairU32ArcStr =>
+    Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Arc_Str_PairU32ArcStr
+  | .PairU32U32 =>
+    Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_PairU32U32
+  | .PairU32VecU32 =>
+    Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Vec_PairU32VecU32
+  | .PairUnivU32 =>
+    Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_Univ_U32_PairUnivU32
+  | .U32 => Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.U32
+  | .ArcStr => Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Arc_Str_ArcStr
+  | .VecU32 => Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Vec_U32_VecU32
+  | .VecU64 => Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Vec_U64_VecU64
+  | .OptionArcStr =>
+    Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Option_Arc_Str_OptionArcStr
+
+/-- A returning pure run of `Base::get_packed` on a legal cursor gives the source equation without a
+`FlatBaseOK` premise whenever the record kind's decoder always panics, ruling out a returning `pagesGet`. -/
+theorem get_packed_transfer_of_panic (k : PageRecordKind)
+    (hpanic : ∀ img i, k.record.decode img i = .fail .panic)
+    {b : storage.Base k.Elem} {i : Usize} {own : Option InputId}
+    {q rest : Cursor pureSignature} {o : Option k.Elem}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (twinGetPacked k b i).eval (twinGetPacked k b i).entry q = ok (o, rest)) :
+    storage.Base.get_packed k.record b i = ok o := by
+  rw [twinGetPacked_eq_body] at h
+  obtain ⟨fo, hfo, h⟩ := body_bind_lift_ok h
+  unfold storage.Base.get_packed
+  rw [hfo, bind_ok]
+  cases fo with
+  | none => exact (body_lift_ok h).1
+  | some fl =>
+    dsimp only at h ⊢
+    by_cases hs : i ≥ fl.sealed_len
+    · replace h := (body_dite_pos hs).symm.trans h
+      simp only [hs, ↓reduceIte]
+      exact (body_lift_ok h).1
+    · replace h := (body_dite_neg hs).symm.trans h
+      simp only [hs, ↓reduceIte]
+      by_cases hp : i < fl.prefix_len
+      · replace h := (body_dite_pos hp).symm.trans h
+        simp only [hp, ↓reduceIte]
+        obtain ⟨po, hpo, h⟩ := body_bind_lift_ok h
+        rw [hpo, bind_ok]
+        cases po with
+        | none => exact (body_lift_ok h).1
+        | some pg =>
+          dsimp only at h ⊢
+          obtain ⟨(v : k.Elem), _, hr, _⟩ := body_bind_ok h
+          obtain ⟨t, hqe⟩ := body_read_ok hr
+          have hdec := pagesGet_decode (hq _ (by rw [hqe]; exact List.mem_cons_self ..))
+          rw [hpanic] at hdec
+          exact absurd hdec (by simp)
+      · replace h := (body_dite_neg hp).symm.trans h
+        simp only [hp, ↓reduceIte]
+        cases hsp : pageKindSplitsElse k <;> rw [hsp] at h <;> dsimp only [twinGetPackedElse, ite_true, ite_false] at h
+        · exact (body_lift_ok h).1
+        · obtain ⟨i1, hi1, h⟩ := body_bind_lift_ok h
+          have hi1' :
+              core.slice.Slice.partition_point
+                (storage.Base.get_packed.closure.Insts.CoreOpsFunctionFnMutTupleShared1ChunkBool k.record)
+                fl.chunks.deref i = ok i1 := hi1
+          rw [hi1', bind_ok]
+          exact (body_lift_ok h).1
+
+/-- A returning pure run of `Base::get` on a legal cursor gives the source equation without a
+`FlatBaseOK` premise whenever the record kind's decoder always panics. -/
+theorem get_transfer_of_panic (g : GetKind)
+    (hpanic : ∀ img i, g.kind.record.decode img i = .fail .panic)
+    {b : storage.Base g.kind.Elem} {i : Usize} {own : Option InputId}
+    {q rest : Cursor pureSignature} {o : Option g.kind.Elem}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (twinGet g b i).eval (twinGet g b i).entry q = ok (o, rest)) :
+    storage.Base.get g.kind.record b i = ok o := by
+  cases g <;> simp only [twinGet] at h <;> (first | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_Arc_Str_U32_PairArcStrU32.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_NameKey_U32_PairNameKeyU32.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Arc_Decl_PairU32ArcDecl.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Arc_Installed_PairU32ArcInstalled.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Arc_Str_PairU32ArcStr.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_PairU32U32.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Vec_PairU32VecU32.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_Univ_U32_PairUnivU32.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.U32.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Arc_Str_ArcStr.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Vec_U32_VecU32.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Vec_U64_VecU64.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Option_Arc_Str_OptionArcStr.eq_body] at h) <;>
+  · obtain ⟨vo, hvo, h⟩ := body_bind_lift_ok h
+    unfold storage.Base.get
+    dsimp only
+    rw [hvo, bind_ok]
+    cases vo with
+    | none =>
+      dsimp only at h ⊢
+      by_cases hn : core.option.Option.is_none b.flat = true
+      · replace h := (body_dite_pos hn).symm.trans h
+        simp only [hn, ↓reduceIte]
+        exact (body_lift_ok h).1
+      · replace h := (body_dite_neg hn).symm.trans h
+        simp only [hn, ↓reduceIte, Bool.false_eq_true]
+        exact get_packed_transfer_of_panic _ hpanic hq h
+    | some v =>
+      dsimp only at h ⊢
+      exact (body_lift_ok h).1
+
+/-- A returning pure run of `Base::index` on a legal cursor gives the source equation without a
+`FlatBaseOK` premise whenever the record kind's decoder always panics. -/
+theorem baseIndex_of_panic (g : GetKind)
+    (hpanic : ∀ img i, g.kind.record.decode img i = .fail .panic)
+    {b : storage.Base g.kind.Elem} {i : Usize} {own : Option InputId}
+    {q rest : Cursor pureSignature} {v : g.kind.Elem}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (twinBaseIndex g b i).eval (twinBaseIndex g b i).entry q = ok (v, rest)) :
+    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index g.kind.record b i = ok v := by
+  unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
+  cases g <;> simp only [twinBaseIndex] at h <;>
+    (first
+      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_Arc_Str_U32_PairArcStrU32.eq_body] at h
+      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_NameKey_U32_PairNameKeyU32.eq_body] at h
+      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Arc_Decl_PairU32ArcDecl.eq_body] at h
+      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Arc_Installed_PairU32ArcInstalled.eq_body] at h
+      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Arc_Str_PairU32ArcStr.eq_body] at h
+      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_PairU32U32.eq_body] at h
+      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Vec_PairU32VecU32.eq_body] at h
+      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_Univ_U32_PairUnivU32.eq_body] at h
+      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.U32.eq_body] at h
+      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Arc_Str_ArcStr.eq_body] at h
+      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Vec_U32_VecU32.eq_body] at h
+      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Vec_U64_VecU64.eq_body] at h
+      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Option_Arc_Str_OptionArcStr.eq_body] at h) <;>
+  · obtain ⟨o, _, hg, h⟩ := body_bind_ok h
+    rw [get_transfer_of_panic _ hpanic hq hg, bind_ok]
+    exact (body_lift_ok h).1
+
 /-- The page record kinds whose `Base::get_with_tail` (through `Arena::get`, `Arena::index`, `Arena::try_get`) the kernel
 calls. -/
 inductive TailKind where
@@ -600,57 +731,33 @@ theorem baseIndex_PairU32ArcDecl {b} {i : Usize} {own : Option InputId} {q rest 
   rw [hg', bind_ok]
   exact (body_lift_ok h2).1
 
-/-- `Base::index` at `PairU32ArcInstalled`. -/
+/-- `Base::index` at `PairU32ArcInstalled` (`PairU32ArcInstalled.decode` panics). -/
 theorem baseIndex_PairU32ArcInstalled {b} {i : Usize} {own : Option InputId} {q rest : Cursor pureSignature} {v}
-    (hb : FlatBaseOK Kernel.PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord b)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Arc_Installed_PairU32ArcInstalled b i).eval (Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Arc_Installed_PairU32ArcInstalled b i).entry q = ok (v, rest)) :
-    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index Kernel.PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord b i = ok v := by
-  rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Arc_Installed_PairU32ArcInstalled.eq_body] at h
-  unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
-  obtain ⟨o, mid, hg, h2⟩ := body_bind_ok h
-  have hg' : storage.Base.get Kernel.PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord b i = ok o := get_transfer .PairU32ArcInstalled hb hq hg
-  rw [hg', bind_ok]
-  exact (body_lift_ok h2).1
+    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index Kernel.PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord b i = ok v :=
+  baseIndex_of_panic .PairU32ArcInstalled (fun _ _ => rfl) hq h
 
-/-- `Base::index` at `PairU32ArcStr`. -/
+/-- `Base::index` at `PairU32ArcStr` (`PairU32ArcStr.decode` panics). -/
 theorem baseIndex_PairU32ArcStr {b} {i : Usize} {own : Option InputId} {q rest : Cursor pureSignature} {v}
-    (hb : FlatBaseOK Kernel.PairU32ArcStr.Insts.Leap_kernelStoragePageRecord b)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Arc_Str_PairU32ArcStr b i).eval (Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Arc_Str_PairU32ArcStr b i).entry q = ok (v, rest)) :
-    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index Kernel.PairU32ArcStr.Insts.Leap_kernelStoragePageRecord b i = ok v := by
-  rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Arc_Str_PairU32ArcStr.eq_body] at h
-  unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
-  obtain ⟨o, mid, hg, h2⟩ := body_bind_ok h
-  have hg' : storage.Base.get Kernel.PairU32ArcStr.Insts.Leap_kernelStoragePageRecord b i = ok o := get_transfer .PairU32ArcStr hb hq hg
-  rw [hg', bind_ok]
-  exact (body_lift_ok h2).1
+    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index Kernel.PairU32ArcStr.Insts.Leap_kernelStoragePageRecord b i = ok v :=
+  baseIndex_of_panic .PairU32ArcStr (fun _ _ => rfl) hq h
 
-/-- `Base::index` at `PairU32U32`. -/
+/-- `Base::index` at `PairU32U32` (`PairU32U32.decode` panics). -/
 theorem baseIndex_PairU32U32 {b} {i : Usize} {own : Option InputId} {q rest : Cursor pureSignature} {v}
-    (hb : FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord b)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_PairU32U32 b i).eval (Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_PairU32U32 b i).entry q = ok (v, rest)) :
-    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord b i = ok v := by
-  rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_PairU32U32.eq_body] at h
-  unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
-  obtain ⟨o, mid, hg, h2⟩ := body_bind_ok h
-  have hg' : storage.Base.get Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord b i = ok o := get_transfer .PairU32U32 hb hq hg
-  rw [hg', bind_ok]
-  exact (body_lift_ok h2).1
+    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord b i = ok v :=
+  baseIndex_of_panic .PairU32U32 (fun _ _ => rfl) hq h
 
-/-- `Base::index` at `PairU32VecU32`. -/
+/-- `Base::index` at `PairU32VecU32` (`PairU32VecU32.decode` panics). -/
 theorem baseIndex_PairU32VecU32 {b} {i : Usize} {own : Option InputId} {q rest : Cursor pureSignature} {v}
-    (hb : FlatBaseOK Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord b)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Vec_PairU32VecU32 b i).eval (Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Vec_PairU32VecU32 b i).entry q = ok (v, rest)) :
-    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord b i = ok v := by
-  rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Vec_PairU32VecU32.eq_body] at h
-  unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
-  obtain ⟨o, mid, hg, h2⟩ := body_bind_ok h
-  have hg' : storage.Base.get Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord b i = ok o := get_transfer .PairU32VecU32 hb hq hg
-  rw [hg', bind_ok]
-  exact (body_lift_ok h2).1
+    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord b i = ok v :=
+  baseIndex_of_panic .PairU32VecU32 (fun _ _ => rfl) hq h
 
 /-- `Base::index` at `PairUnivU32`. -/
 theorem baseIndex_PairUnivU32 {b} {i : Usize} {own : Option InputId} {q rest : Cursor pureSignature} {v}
@@ -1023,7 +1130,6 @@ theorem mapGetBaseLoop_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl {own : Option I
 
 theorem mapGetBaseLoop_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.sync.Arc Kernel.parse.artifact.Installed)} {key : Aeneas.Std.U32} {val : Aeneas.Std.alloc.sync.Arc (Kernel.storage.FlatMap Aeneas.Std.U32 (Aeneas.Std.alloc.sync.Arc Kernel.parse.artifact.Installed))} {slots : Aeneas.Std.Slice Aeneas.Std.U64} {hash : Aeneas.Std.U32} {s : Aeneas.Std.Usize} {remaining : Aeneas.Std.Usize} {b : Kernel.storage.Base (Aeneas.Std.U32 × Aeneas.Std.alloc.sync.Arc Kernel.parse.artifact.Installed)} {slots1 : Kernel.storage.packed.HashSlots} {q rest : Cursor pureSignature}
     {w : Option ((Aeneas.Std.alloc.sync.Arc Kernel.parse.artifact.Installed)) ⊕ Unit}
-    (hb : FlatBaseOK Kernel.PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref val).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Map.get_base_loop.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled m key val slots hash s remaining b slots1).eval (Leap.Host.Twin.Body.Kernel.storage.Map.get_base_loop.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled m key val slots hash s remaining b slots1).entry q = ok (w, rest)) :
     Kernel.storage.Map.get_base_loop Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 (Kernel.core.borrow.Borrow.Blanket Aeneas.Std.U32) Kernel.PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord m key val slots hash s remaining b slots1 = ok w := by
@@ -1031,15 +1137,14 @@ theorem mapGetBaseLoop_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled {own 
   refine (Body.mutual_spec (σ := pureSignature) (I := Unit) (In := fun _ => (Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.sync.Arc Kernel.parse.artifact.Installed)) × (Aeneas.Std.U32) × (Aeneas.Std.alloc.sync.Arc (Kernel.storage.FlatMap Aeneas.Std.U32 (Aeneas.Std.alloc.sync.Arc Kernel.parse.artifact.Installed))) × (Aeneas.Std.Slice Aeneas.Std.U64) × (Aeneas.Std.U32) × (Aeneas.Std.Usize) × (Aeneas.Std.Usize) × (Kernel.storage.Base (Aeneas.Std.U32 × Aeneas.Std.alloc.sync.Arc Kernel.parse.artifact.Installed)) × (Kernel.storage.packed.HashSlots))
     (Out := fun _ => Option ((Aeneas.Std.alloc.sync.Arc Kernel.parse.artifact.Installed)) ⊕ Unit)
     (spec := fun (_ : Unit) (p : (Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.sync.Arc Kernel.parse.artifact.Installed)) × (Aeneas.Std.U32) × (Aeneas.Std.alloc.sync.Arc (Kernel.storage.FlatMap Aeneas.Std.U32 (Aeneas.Std.alloc.sync.Arc Kernel.parse.artifact.Installed))) × (Aeneas.Std.Slice Aeneas.Std.U64) × (Aeneas.Std.U32) × (Aeneas.Std.Usize) × (Aeneas.Std.Usize) × (Kernel.storage.Base (Aeneas.Std.U32 × Aeneas.Std.alloc.sync.Arc Kernel.parse.artifact.Installed)) × (Kernel.storage.packed.HashSlots)) (q : Cursor pureSignature) (w : Option ((Aeneas.Std.alloc.sync.Arc Kernel.parse.artifact.Installed)) ⊕ Unit) mid =>
-      (∃ used, q = used ++ mid) ∧ (AllReplies (LegalReply pureClosures own) q → p.2.2.1 = val →
+      (∃ used, q = used ++ mid) ∧ (AllReplies (LegalReply pureClosures own) q →
         Kernel.storage.Map.get_base_loop Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 (Kernel.core.borrow.Borrow.Blanket Aeneas.Std.U32) Kernel.PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2 = ok w))
-    _ ?_ () (m, key, val, slots, hash, s, remaining, b, slots1) q w rest h).2 hq rfl
+    _ ?_ () (m, key, val, slots, hash, s, remaining, b, slots1) q w rest h).2 hq
   intro _ p cc hcc q w mid run
   have hpre := member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ run
-  refine ⟨hpre, fun hq hval => ?_⟩
+  refine ⟨hpre, fun hq => ?_⟩
   obtain ⟨m, key, v0, slots, hash, s, remaining, b, slots1⟩ := p
-  dsimp only at hval run ⊢
-  subst v0
+  dsimp only at run ⊢
   rw [storage.Map.get_base_loop]
   by_cases hr : remaining > 0#usize
   · replace run := (evalWith_dite_pos hr).symm.trans run
@@ -1047,24 +1152,6 @@ theorem mapGetBaseLoop_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled {own 
     obtain ⟨entry, hentry, run⟩ := bind_lift_ok run
     rw [hentry, bind_ok]
     obtain ⟨s1, mid1, hX, run2⟩ := MBody.evalWith_bind_ok run
-    have hval_t : ∀ t, s1 = Sum.inr t → t.2.2.1 = val := by
-      intro t ht
-      subst ht
-      have hX' := hX
-      by_cases he : entry = 0#u64
-      · rw [dite_eq_left he] at hX'
-        cases Result.ok_injective (MBody.evalWith_lift_ok hX').1
-      · rw [dite_eq_right he] at hX'
-        obtain ⟨i, -, hX'⟩ := bind_lift_ok hX'
-        obtain ⟨i1, -, hX'⟩ := bind_lift_ok hX'
-        obtain ⟨s2, mid2, -, hX'⟩ := MBody.evalWith_bind_ok hX'
-        have hl := (MBody.evalWith_lift_ok hX').1
-        cases s2 with
-        | inl _ =>
-          simp only [lift, bind_ok] at hl
-          cases Result.ok_injective hl
-          rfl
-        | inr o => cases Result.ok_injective hl
     obtain ⟨u1, hu1⟩ := member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ hX
     have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu1 ▸ hq)
     refine (bind_ok_of (a := s1) ?_).trans ?_
@@ -1091,8 +1178,8 @@ theorem mapGetBaseLoop_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled {own 
             rw [hi2, bind_ok, ho, bind_ok, hid, bind_ok, hfm, bind_ok, hi3, bind_ok]
             cases Result.ok_injective hfm
             have hidx' : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
-                Kernel.PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref val).entries i3 = ok kv :=
-              baseIndex_PairU32ArcInstalled hb hq hidx
+                Kernel.PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref v0).entries i3 = ok kv :=
+              baseIndex_PairU32ArcInstalled hq hidx
             rw [hidx', bind_ok]
             obtain ⟨k, v⟩ := kv
             exact (MBody.evalWith_lift_ok hY).1
@@ -1104,15 +1191,13 @@ theorem mapGetBaseLoop_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled {own 
       | inl o =>
         exact (MBody.evalWith_lift_ok run2).1
       | inr t =>
-        obtain ⟨u2, hu2⟩ := member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ hX
-        exact (hcc () t _ _ _ (MBody.evalWith_call_ok run2)).2 (allReplies_suffix (hu2 ▸ hq)) (hval_t t rfl)
+        exact (hcc () t _ _ _ (MBody.evalWith_call_ok run2)).2 hq1
   · replace run := (evalWith_dite_neg hr).symm.trans run
     simp only [hr, ↓reduceIte]
     exact (MBody.evalWith_lift_ok run).1
 
 theorem mapGetBaseLoop_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.sync.Arc Aeneas.Std.Str)} {key : Aeneas.Std.U32} {val : Aeneas.Std.alloc.sync.Arc (Kernel.storage.FlatMap Aeneas.Std.U32 (Aeneas.Std.alloc.sync.Arc Aeneas.Std.Str))} {slots : Aeneas.Std.Slice Aeneas.Std.U64} {hash : Aeneas.Std.U32} {s : Aeneas.Std.Usize} {remaining : Aeneas.Std.Usize} {b : Kernel.storage.Base (Aeneas.Std.U32 × Aeneas.Std.alloc.sync.Arc Aeneas.Std.Str)} {slots1 : Kernel.storage.packed.HashSlots} {q rest : Cursor pureSignature}
     {w : Option ((Aeneas.Std.alloc.sync.Arc Aeneas.Std.Str)) ⊕ Unit}
-    (hb : FlatBaseOK Kernel.PairU32ArcStr.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref val).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Map.get_base_loop.U32_Arc_Str_EqU32_Blanket_PairU32ArcStr m key val slots hash s remaining b slots1).eval (Leap.Host.Twin.Body.Kernel.storage.Map.get_base_loop.U32_Arc_Str_EqU32_Blanket_PairU32ArcStr m key val slots hash s remaining b slots1).entry q = ok (w, rest)) :
     Kernel.storage.Map.get_base_loop Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 (Kernel.core.borrow.Borrow.Blanket Aeneas.Std.U32) Kernel.PairU32ArcStr.Insts.Leap_kernelStoragePageRecord m key val slots hash s remaining b slots1 = ok w := by
@@ -1120,15 +1205,14 @@ theorem mapGetBaseLoop_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr {own : Option Inp
   refine (Body.mutual_spec (σ := pureSignature) (I := Unit) (In := fun _ => (Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.sync.Arc Aeneas.Std.Str)) × (Aeneas.Std.U32) × (Aeneas.Std.alloc.sync.Arc (Kernel.storage.FlatMap Aeneas.Std.U32 (Aeneas.Std.alloc.sync.Arc Aeneas.Std.Str))) × (Aeneas.Std.Slice Aeneas.Std.U64) × (Aeneas.Std.U32) × (Aeneas.Std.Usize) × (Aeneas.Std.Usize) × (Kernel.storage.Base (Aeneas.Std.U32 × Aeneas.Std.alloc.sync.Arc Aeneas.Std.Str)) × (Kernel.storage.packed.HashSlots))
     (Out := fun _ => Option ((Aeneas.Std.alloc.sync.Arc Aeneas.Std.Str)) ⊕ Unit)
     (spec := fun (_ : Unit) (p : (Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.sync.Arc Aeneas.Std.Str)) × (Aeneas.Std.U32) × (Aeneas.Std.alloc.sync.Arc (Kernel.storage.FlatMap Aeneas.Std.U32 (Aeneas.Std.alloc.sync.Arc Aeneas.Std.Str))) × (Aeneas.Std.Slice Aeneas.Std.U64) × (Aeneas.Std.U32) × (Aeneas.Std.Usize) × (Aeneas.Std.Usize) × (Kernel.storage.Base (Aeneas.Std.U32 × Aeneas.Std.alloc.sync.Arc Aeneas.Std.Str)) × (Kernel.storage.packed.HashSlots)) (q : Cursor pureSignature) (w : Option ((Aeneas.Std.alloc.sync.Arc Aeneas.Std.Str)) ⊕ Unit) mid =>
-      (∃ used, q = used ++ mid) ∧ (AllReplies (LegalReply pureClosures own) q → p.2.2.1 = val →
+      (∃ used, q = used ++ mid) ∧ (AllReplies (LegalReply pureClosures own) q →
         Kernel.storage.Map.get_base_loop Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 (Kernel.core.borrow.Borrow.Blanket Aeneas.Std.U32) Kernel.PairU32ArcStr.Insts.Leap_kernelStoragePageRecord p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2 = ok w))
-    _ ?_ () (m, key, val, slots, hash, s, remaining, b, slots1) q w rest h).2 hq rfl
+    _ ?_ () (m, key, val, slots, hash, s, remaining, b, slots1) q w rest h).2 hq
   intro _ p cc hcc q w mid run
   have hpre := member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ run
-  refine ⟨hpre, fun hq hval => ?_⟩
+  refine ⟨hpre, fun hq => ?_⟩
   obtain ⟨m, key, v0, slots, hash, s, remaining, b, slots1⟩ := p
-  dsimp only at hval run ⊢
-  subst v0
+  dsimp only at run ⊢
   rw [storage.Map.get_base_loop]
   by_cases hr : remaining > 0#usize
   · replace run := (evalWith_dite_pos hr).symm.trans run
@@ -1136,24 +1220,6 @@ theorem mapGetBaseLoop_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr {own : Option Inp
     obtain ⟨entry, hentry, run⟩ := bind_lift_ok run
     rw [hentry, bind_ok]
     obtain ⟨s1, mid1, hX, run2⟩ := MBody.evalWith_bind_ok run
-    have hval_t : ∀ t, s1 = Sum.inr t → t.2.2.1 = val := by
-      intro t ht
-      subst ht
-      have hX' := hX
-      by_cases he : entry = 0#u64
-      · rw [dite_eq_left he] at hX'
-        cases Result.ok_injective (MBody.evalWith_lift_ok hX').1
-      · rw [dite_eq_right he] at hX'
-        obtain ⟨i, -, hX'⟩ := bind_lift_ok hX'
-        obtain ⟨i1, -, hX'⟩ := bind_lift_ok hX'
-        obtain ⟨s2, mid2, -, hX'⟩ := MBody.evalWith_bind_ok hX'
-        have hl := (MBody.evalWith_lift_ok hX').1
-        cases s2 with
-        | inl _ =>
-          simp only [lift, bind_ok] at hl
-          cases Result.ok_injective hl
-          rfl
-        | inr o => cases Result.ok_injective hl
     obtain ⟨u1, hu1⟩ := member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ hX
     have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu1 ▸ hq)
     refine (bind_ok_of (a := s1) ?_).trans ?_
@@ -1180,8 +1246,8 @@ theorem mapGetBaseLoop_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr {own : Option Inp
             rw [hi2, bind_ok, ho, bind_ok, hid, bind_ok, hfm, bind_ok, hi3, bind_ok]
             cases Result.ok_injective hfm
             have hidx' : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
-                Kernel.PairU32ArcStr.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref val).entries i3 = ok kv :=
-              baseIndex_PairU32ArcStr hb hq hidx
+                Kernel.PairU32ArcStr.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref v0).entries i3 = ok kv :=
+              baseIndex_PairU32ArcStr hq hidx
             rw [hidx', bind_ok]
             obtain ⟨k, v⟩ := kv
             exact (MBody.evalWith_lift_ok hY).1
@@ -1193,15 +1259,13 @@ theorem mapGetBaseLoop_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr {own : Option Inp
       | inl o =>
         exact (MBody.evalWith_lift_ok run2).1
       | inr t =>
-        obtain ⟨u2, hu2⟩ := member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ hX
-        exact (hcc () t _ _ _ (MBody.evalWith_call_ok run2)).2 (allReplies_suffix (hu2 ▸ hq)) (hval_t t rfl)
+        exact (hcc () t _ _ _ (MBody.evalWith_call_ok run2)).2 hq1
   · replace run := (evalWith_dite_neg hr).symm.trans run
     simp only [hr, ↓reduceIte]
     exact (MBody.evalWith_lift_ok run).1
 
 theorem mapGetBaseLoop_U32_EqU32_Blanket_PairU32U32 {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 Aeneas.Std.U32} {key : Aeneas.Std.U32} {val : Aeneas.Std.alloc.sync.Arc (Kernel.storage.FlatMap Aeneas.Std.U32 Aeneas.Std.U32)} {slots : Aeneas.Std.Slice Aeneas.Std.U64} {hash : Aeneas.Std.U32} {s : Aeneas.Std.Usize} {remaining : Aeneas.Std.Usize} {b : Kernel.storage.Base (Aeneas.Std.U32 × Aeneas.Std.U32)} {slots1 : Kernel.storage.packed.HashSlots} {q rest : Cursor pureSignature}
     {w : Option (Aeneas.Std.U32) ⊕ Unit}
-    (hb : FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref val).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Map.get_base_loop.U32_EqU32_Blanket_PairU32U32 m key val slots hash s remaining b slots1).eval (Leap.Host.Twin.Body.Kernel.storage.Map.get_base_loop.U32_EqU32_Blanket_PairU32U32 m key val slots hash s remaining b slots1).entry q = ok (w, rest)) :
     Kernel.storage.Map.get_base_loop Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 (Kernel.core.borrow.Borrow.Blanket Aeneas.Std.U32) Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord m key val slots hash s remaining b slots1 = ok w := by
@@ -1209,15 +1273,14 @@ theorem mapGetBaseLoop_U32_EqU32_Blanket_PairU32U32 {own : Option InputId} {m : 
   refine (Body.mutual_spec (σ := pureSignature) (I := Unit) (In := fun _ => (Kernel.storage.Map Aeneas.Std.U32 Aeneas.Std.U32) × (Aeneas.Std.U32) × (Aeneas.Std.alloc.sync.Arc (Kernel.storage.FlatMap Aeneas.Std.U32 Aeneas.Std.U32)) × (Aeneas.Std.Slice Aeneas.Std.U64) × (Aeneas.Std.U32) × (Aeneas.Std.Usize) × (Aeneas.Std.Usize) × (Kernel.storage.Base (Aeneas.Std.U32 × Aeneas.Std.U32)) × (Kernel.storage.packed.HashSlots))
     (Out := fun _ => Option (Aeneas.Std.U32) ⊕ Unit)
     (spec := fun (_ : Unit) (p : (Kernel.storage.Map Aeneas.Std.U32 Aeneas.Std.U32) × (Aeneas.Std.U32) × (Aeneas.Std.alloc.sync.Arc (Kernel.storage.FlatMap Aeneas.Std.U32 Aeneas.Std.U32)) × (Aeneas.Std.Slice Aeneas.Std.U64) × (Aeneas.Std.U32) × (Aeneas.Std.Usize) × (Aeneas.Std.Usize) × (Kernel.storage.Base (Aeneas.Std.U32 × Aeneas.Std.U32)) × (Kernel.storage.packed.HashSlots)) (q : Cursor pureSignature) (w : Option (Aeneas.Std.U32) ⊕ Unit) mid =>
-      (∃ used, q = used ++ mid) ∧ (AllReplies (LegalReply pureClosures own) q → p.2.2.1 = val →
+      (∃ used, q = used ++ mid) ∧ (AllReplies (LegalReply pureClosures own) q →
         Kernel.storage.Map.get_base_loop Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 (Kernel.core.borrow.Borrow.Blanket Aeneas.Std.U32) Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2 = ok w))
-    _ ?_ () (m, key, val, slots, hash, s, remaining, b, slots1) q w rest h).2 hq rfl
+    _ ?_ () (m, key, val, slots, hash, s, remaining, b, slots1) q w rest h).2 hq
   intro _ p cc hcc q w mid run
   have hpre := member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ run
-  refine ⟨hpre, fun hq hval => ?_⟩
+  refine ⟨hpre, fun hq => ?_⟩
   obtain ⟨m, key, v0, slots, hash, s, remaining, b, slots1⟩ := p
-  dsimp only at hval run ⊢
-  subst v0
+  dsimp only at run ⊢
   rw [storage.Map.get_base_loop]
   by_cases hr : remaining > 0#usize
   · replace run := (evalWith_dite_pos hr).symm.trans run
@@ -1225,24 +1288,6 @@ theorem mapGetBaseLoop_U32_EqU32_Blanket_PairU32U32 {own : Option InputId} {m : 
     obtain ⟨entry, hentry, run⟩ := bind_lift_ok run
     rw [hentry, bind_ok]
     obtain ⟨s1, mid1, hX, run2⟩ := MBody.evalWith_bind_ok run
-    have hval_t : ∀ t, s1 = Sum.inr t → t.2.2.1 = val := by
-      intro t ht
-      subst ht
-      have hX' := hX
-      by_cases he : entry = 0#u64
-      · rw [dite_eq_left he] at hX'
-        cases Result.ok_injective (MBody.evalWith_lift_ok hX').1
-      · rw [dite_eq_right he] at hX'
-        obtain ⟨i, -, hX'⟩ := bind_lift_ok hX'
-        obtain ⟨i1, -, hX'⟩ := bind_lift_ok hX'
-        obtain ⟨s2, mid2, -, hX'⟩ := MBody.evalWith_bind_ok hX'
-        have hl := (MBody.evalWith_lift_ok hX').1
-        cases s2 with
-        | inl _ =>
-          simp only [lift, bind_ok] at hl
-          cases Result.ok_injective hl
-          rfl
-        | inr o => cases Result.ok_injective hl
     obtain ⟨u1, hu1⟩ := member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ hX
     have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu1 ▸ hq)
     refine (bind_ok_of (a := s1) ?_).trans ?_
@@ -1269,8 +1314,8 @@ theorem mapGetBaseLoop_U32_EqU32_Blanket_PairU32U32 {own : Option InputId} {m : 
             rw [hi2, bind_ok, ho, bind_ok, hid, bind_ok, hfm, bind_ok, hi3, bind_ok]
             cases Result.ok_injective hfm
             have hidx' : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
-                Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref val).entries i3 = ok kv :=
-              baseIndex_PairU32U32 hb hq hidx
+                Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref v0).entries i3 = ok kv :=
+              baseIndex_PairU32U32 hq hidx
             rw [hidx', bind_ok]
             obtain ⟨k, v⟩ := kv
             exact (MBody.evalWith_lift_ok hY).1
@@ -1282,15 +1327,13 @@ theorem mapGetBaseLoop_U32_EqU32_Blanket_PairU32U32 {own : Option InputId} {m : 
       | inl o =>
         exact (MBody.evalWith_lift_ok run2).1
       | inr t =>
-        obtain ⟨u2, hu2⟩ := member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ hX
-        exact (hcc () t _ _ _ (MBody.evalWith_call_ok run2)).2 (allReplies_suffix (hu2 ▸ hq)) (hval_t t rfl)
+        exact (hcc () t _ _ _ (MBody.evalWith_call_ok run2)).2 hq1
   · replace run := (evalWith_dite_neg hr).symm.trans run
     simp only [hr, ↓reduceIte]
     exact (MBody.evalWith_lift_ok run).1
 
 theorem mapGetBaseLoop_U32_Vec_EqU32_Blanket_PairU32VecU32 {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.vec.Vec Aeneas.Std.U32)} {key : Aeneas.Std.U32} {val : Aeneas.Std.alloc.sync.Arc (Kernel.storage.FlatMap Aeneas.Std.U32 (Aeneas.Std.alloc.vec.Vec Aeneas.Std.U32))} {slots : Aeneas.Std.Slice Aeneas.Std.U64} {hash : Aeneas.Std.U32} {s : Aeneas.Std.Usize} {remaining : Aeneas.Std.Usize} {b : Kernel.storage.Base (Aeneas.Std.U32 × Aeneas.Std.alloc.vec.Vec Aeneas.Std.U32)} {slots1 : Kernel.storage.packed.HashSlots} {q rest : Cursor pureSignature}
     {w : Option ((Aeneas.Std.alloc.vec.Vec Aeneas.Std.U32)) ⊕ Unit}
-    (hb : FlatBaseOK Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref val).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Map.get_base_loop.U32_Vec_EqU32_Blanket_PairU32VecU32 m key val slots hash s remaining b slots1).eval (Leap.Host.Twin.Body.Kernel.storage.Map.get_base_loop.U32_Vec_EqU32_Blanket_PairU32VecU32 m key val slots hash s remaining b slots1).entry q = ok (w, rest)) :
     Kernel.storage.Map.get_base_loop Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 (Kernel.core.borrow.Borrow.Blanket Aeneas.Std.U32) Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord m key val slots hash s remaining b slots1 = ok w := by
@@ -1298,15 +1341,14 @@ theorem mapGetBaseLoop_U32_Vec_EqU32_Blanket_PairU32VecU32 {own : Option InputId
   refine (Body.mutual_spec (σ := pureSignature) (I := Unit) (In := fun _ => (Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.vec.Vec Aeneas.Std.U32)) × (Aeneas.Std.U32) × (Aeneas.Std.alloc.sync.Arc (Kernel.storage.FlatMap Aeneas.Std.U32 (Aeneas.Std.alloc.vec.Vec Aeneas.Std.U32))) × (Aeneas.Std.Slice Aeneas.Std.U64) × (Aeneas.Std.U32) × (Aeneas.Std.Usize) × (Aeneas.Std.Usize) × (Kernel.storage.Base (Aeneas.Std.U32 × Aeneas.Std.alloc.vec.Vec Aeneas.Std.U32)) × (Kernel.storage.packed.HashSlots))
     (Out := fun _ => Option ((Aeneas.Std.alloc.vec.Vec Aeneas.Std.U32)) ⊕ Unit)
     (spec := fun (_ : Unit) (p : (Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.vec.Vec Aeneas.Std.U32)) × (Aeneas.Std.U32) × (Aeneas.Std.alloc.sync.Arc (Kernel.storage.FlatMap Aeneas.Std.U32 (Aeneas.Std.alloc.vec.Vec Aeneas.Std.U32))) × (Aeneas.Std.Slice Aeneas.Std.U64) × (Aeneas.Std.U32) × (Aeneas.Std.Usize) × (Aeneas.Std.Usize) × (Kernel.storage.Base (Aeneas.Std.U32 × Aeneas.Std.alloc.vec.Vec Aeneas.Std.U32)) × (Kernel.storage.packed.HashSlots)) (q : Cursor pureSignature) (w : Option ((Aeneas.Std.alloc.vec.Vec Aeneas.Std.U32)) ⊕ Unit) mid =>
-      (∃ used, q = used ++ mid) ∧ (AllReplies (LegalReply pureClosures own) q → p.2.2.1 = val →
+      (∃ used, q = used ++ mid) ∧ (AllReplies (LegalReply pureClosures own) q →
         Kernel.storage.Map.get_base_loop Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 (Kernel.core.borrow.Borrow.Blanket Aeneas.Std.U32) Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2 = ok w))
-    _ ?_ () (m, key, val, slots, hash, s, remaining, b, slots1) q w rest h).2 hq rfl
+    _ ?_ () (m, key, val, slots, hash, s, remaining, b, slots1) q w rest h).2 hq
   intro _ p cc hcc q w mid run
   have hpre := member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ run
-  refine ⟨hpre, fun hq hval => ?_⟩
+  refine ⟨hpre, fun hq => ?_⟩
   obtain ⟨m, key, v0, slots, hash, s, remaining, b, slots1⟩ := p
-  dsimp only at hval run ⊢
-  subst v0
+  dsimp only at run ⊢
   rw [storage.Map.get_base_loop]
   by_cases hr : remaining > 0#usize
   · replace run := (evalWith_dite_pos hr).symm.trans run
@@ -1314,24 +1356,6 @@ theorem mapGetBaseLoop_U32_Vec_EqU32_Blanket_PairU32VecU32 {own : Option InputId
     obtain ⟨entry, hentry, run⟩ := bind_lift_ok run
     rw [hentry, bind_ok]
     obtain ⟨s1, mid1, hX, run2⟩ := MBody.evalWith_bind_ok run
-    have hval_t : ∀ t, s1 = Sum.inr t → t.2.2.1 = val := by
-      intro t ht
-      subst ht
-      have hX' := hX
-      by_cases he : entry = 0#u64
-      · rw [dite_eq_left he] at hX'
-        cases Result.ok_injective (MBody.evalWith_lift_ok hX').1
-      · rw [dite_eq_right he] at hX'
-        obtain ⟨i, -, hX'⟩ := bind_lift_ok hX'
-        obtain ⟨i1, -, hX'⟩ := bind_lift_ok hX'
-        obtain ⟨s2, mid2, -, hX'⟩ := MBody.evalWith_bind_ok hX'
-        have hl := (MBody.evalWith_lift_ok hX').1
-        cases s2 with
-        | inl _ =>
-          simp only [lift, bind_ok] at hl
-          cases Result.ok_injective hl
-          rfl
-        | inr o => cases Result.ok_injective hl
     obtain ⟨u1, hu1⟩ := member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ hX
     have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu1 ▸ hq)
     refine (bind_ok_of (a := s1) ?_).trans ?_
@@ -1358,8 +1382,8 @@ theorem mapGetBaseLoop_U32_Vec_EqU32_Blanket_PairU32VecU32 {own : Option InputId
             rw [hi2, bind_ok, ho, bind_ok, hid, bind_ok, hfm, bind_ok, hi3, bind_ok]
             cases Result.ok_injective hfm
             have hidx' : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
-                Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref val).entries i3 = ok kv :=
-              baseIndex_PairU32VecU32 hb hq hidx
+                Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref v0).entries i3 = ok kv :=
+              baseIndex_PairU32VecU32 hq hidx
             rw [hidx', bind_ok]
             obtain ⟨k, v⟩ := kv
             exact (MBody.evalWith_lift_ok hY).1
@@ -1371,8 +1395,7 @@ theorem mapGetBaseLoop_U32_Vec_EqU32_Blanket_PairU32VecU32 {own : Option InputId
       | inl o =>
         exact (MBody.evalWith_lift_ok run2).1
       | inr t =>
-        obtain ⟨u2, hu2⟩ := member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ hX
-        exact (hcc () t _ _ _ (MBody.evalWith_call_ok run2)).2 (allReplies_suffix (hu2 ▸ hq)) (hval_t t rfl)
+        exact (hcc () t _ _ _ (MBody.evalWith_call_ok run2)).2 hq1
   · replace run := (evalWith_dite_neg hr).symm.trans run
     simp only [hr, ↓reduceIte]
     exact (MBody.evalWith_lift_ok run).1
@@ -1723,20 +1746,17 @@ theorem mapGetBase_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl {own : Option Input
             exact (body_lift_ok h).1
 
 theorem mapGetBase_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.sync.Arc Kernel.parse.artifact.Installed)} {key : Aeneas.Std.U32} {q rest : Cursor pureSignature} {o}
-    (hfm : ∀ fm, m.flat = some fm → FlatBaseOK Kernel.PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled m key).eval (Leap.Host.Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled m key).entry q = ok (o, rest)) :
     Kernel.storage.Map.get_base Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash (Kernel.core.borrow.Borrow.Blanket Aeneas.Std.U32) Kernel.PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord m key = ok o := by
   rw [Leap.Host.Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body] at h
   unfold storage.Map.get_base
   obtain ⟨fo, hfo, h⟩ := body_bind_lift_ok h
-  have hflat := as_ref_ok hfo
   rw [hfo, bind_ok]
   cases fo with
   | none => exact (body_lift_ok h).1
   | some val =>
     dsimp only at h ⊢
-    have hbase := hfm val hflat
     obtain ⟨fm, hfmv, h⟩ := body_bind_lift_ok h
     rw [hfmv, bind_ok]
     cases Result.ok_injective hfmv
@@ -1748,7 +1768,7 @@ theorem mapGetBase_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled {own : Op
       obtain ⟨hh, hhh, h⟩ := body_bind_lift_ok h
       obtain ⟨st, hst, h⟩ := body_bind_lift_ok h
       obtain ⟨r, mid, hloop, h⟩ := body_bind_ok h
-      have hloop' := by first | exact mapGetBaseLoop_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled hbase hq hloop
+      have hloop' := mapGetBaseLoop_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled hq hloop
       rw [hs1, bind_ok, hhh, bind_ok, hst, bind_ok, hloop', bind_ok]
       cases r <;> exact (body_lift_ok h).1
     | MappedDense index =>
@@ -1781,26 +1801,23 @@ theorem mapGetBase_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled {own : Op
             cases Result.ok_injective hfm1
             have hidx' : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
                 Kernel.PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref val).entries i1 = ok kv :=
-              baseIndex_PairU32ArcInstalled hbase hq hidx
+              baseIndex_PairU32ArcInstalled hq hidx
             rw [hidx', bind_ok]
             obtain ⟨k, v⟩ := kv
             exact (body_lift_ok h).1
 
 theorem mapGetBase_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.sync.Arc Aeneas.Std.Str)} {key : Aeneas.Std.U32} {q rest : Cursor pureSignature} {o}
-    (hfm : ∀ fm, m.flat = some fm → FlatBaseOK Kernel.PairU32ArcStr.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Str_EqU32_Blanket_PairU32ArcStr m key).eval (Leap.Host.Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Str_EqU32_Blanket_PairU32ArcStr m key).entry q = ok (o, rest)) :
     Kernel.storage.Map.get_base Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash (Kernel.core.borrow.Borrow.Blanket Aeneas.Std.U32) Kernel.PairU32ArcStr.Insts.Leap_kernelStoragePageRecord m key = ok o := by
   rw [Leap.Host.Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Str_EqU32_Blanket_PairU32ArcStr.eq_body] at h
   unfold storage.Map.get_base
   obtain ⟨fo, hfo, h⟩ := body_bind_lift_ok h
-  have hflat := as_ref_ok hfo
   rw [hfo, bind_ok]
   cases fo with
   | none => exact (body_lift_ok h).1
   | some val =>
     dsimp only at h ⊢
-    have hbase := hfm val hflat
     obtain ⟨fm, hfmv, h⟩ := body_bind_lift_ok h
     rw [hfmv, bind_ok]
     cases Result.ok_injective hfmv
@@ -1812,7 +1829,7 @@ theorem mapGetBase_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr {own : Option InputId
       obtain ⟨hh, hhh, h⟩ := body_bind_lift_ok h
       obtain ⟨st, hst, h⟩ := body_bind_lift_ok h
       obtain ⟨r, mid, hloop, h⟩ := body_bind_ok h
-      have hloop' := by first | exact mapGetBaseLoop_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr hbase hq hloop
+      have hloop' := mapGetBaseLoop_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr hq hloop
       rw [hs1, bind_ok, hhh, bind_ok, hst, bind_ok, hloop', bind_ok]
       cases r <;> exact (body_lift_ok h).1
     | MappedDense index =>
@@ -1845,26 +1862,23 @@ theorem mapGetBase_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr {own : Option InputId
             cases Result.ok_injective hfm1
             have hidx' : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
                 Kernel.PairU32ArcStr.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref val).entries i1 = ok kv :=
-              baseIndex_PairU32ArcStr hbase hq hidx
+              baseIndex_PairU32ArcStr hq hidx
             rw [hidx', bind_ok]
             obtain ⟨k, v⟩ := kv
             exact (body_lift_ok h).1
 
 theorem mapGetBase_U32_EqU32_Blanket_PairU32U32 {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 Aeneas.Std.U32} {key : Aeneas.Std.U32} {q rest : Cursor pureSignature} {o}
-    (hfm : ∀ fm, m.flat = some fm → FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32 m key).eval (Leap.Host.Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32 m key).entry q = ok (o, rest)) :
     Kernel.storage.Map.get_base Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash (Kernel.core.borrow.Borrow.Blanket Aeneas.Std.U32) Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord m key = ok o := by
   rw [Leap.Host.Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32.eq_body] at h
   unfold storage.Map.get_base
   obtain ⟨fo, hfo, h⟩ := body_bind_lift_ok h
-  have hflat := as_ref_ok hfo
   rw [hfo, bind_ok]
   cases fo with
   | none => exact (body_lift_ok h).1
   | some val =>
     dsimp only at h ⊢
-    have hbase := hfm val hflat
     obtain ⟨fm, hfmv, h⟩ := body_bind_lift_ok h
     rw [hfmv, bind_ok]
     cases Result.ok_injective hfmv
@@ -1876,7 +1890,7 @@ theorem mapGetBase_U32_EqU32_Blanket_PairU32U32 {own : Option InputId} {m : Kern
       obtain ⟨hh, hhh, h⟩ := body_bind_lift_ok h
       obtain ⟨st, hst, h⟩ := body_bind_lift_ok h
       obtain ⟨r, mid, hloop, h⟩ := body_bind_ok h
-      have hloop' := by first | exact mapGetBaseLoop_U32_EqU32_Blanket_PairU32U32 hbase hq hloop
+      have hloop' := mapGetBaseLoop_U32_EqU32_Blanket_PairU32U32 hq hloop
       rw [hs1, bind_ok, hhh, bind_ok, hst, bind_ok, hloop', bind_ok]
       cases r <;> exact (body_lift_ok h).1
     | MappedDense index =>
@@ -1909,26 +1923,23 @@ theorem mapGetBase_U32_EqU32_Blanket_PairU32U32 {own : Option InputId} {m : Kern
             cases Result.ok_injective hfm1
             have hidx' : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
                 Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref val).entries i1 = ok kv :=
-              baseIndex_PairU32U32 hbase hq hidx
+              baseIndex_PairU32U32 hq hidx
             rw [hidx', bind_ok]
             obtain ⟨k, v⟩ := kv
             exact (body_lift_ok h).1
 
 theorem mapGetBase_U32_Vec_EqU32_Blanket_PairU32VecU32 {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.vec.Vec Aeneas.Std.U32)} {key : Aeneas.Std.U32} {q rest : Cursor pureSignature} {o}
-    (hfm : ∀ fm, m.flat = some fm → FlatBaseOK Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Map.get_base.U32_Vec_EqU32_Blanket_PairU32VecU32 m key).eval (Leap.Host.Twin.Body.Kernel.storage.Map.get_base.U32_Vec_EqU32_Blanket_PairU32VecU32 m key).entry q = ok (o, rest)) :
     Kernel.storage.Map.get_base Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash (Kernel.core.borrow.Borrow.Blanket Aeneas.Std.U32) Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord m key = ok o := by
   rw [Leap.Host.Twin.Body.Kernel.storage.Map.get_base.U32_Vec_EqU32_Blanket_PairU32VecU32.eq_body] at h
   unfold storage.Map.get_base
   obtain ⟨fo, hfo, h⟩ := body_bind_lift_ok h
-  have hflat := as_ref_ok hfo
   rw [hfo, bind_ok]
   cases fo with
   | none => exact (body_lift_ok h).1
   | some val =>
     dsimp only at h ⊢
-    have hbase := hfm val hflat
     obtain ⟨fm, hfmv, h⟩ := body_bind_lift_ok h
     rw [hfmv, bind_ok]
     cases Result.ok_injective hfmv
@@ -1940,7 +1951,7 @@ theorem mapGetBase_U32_Vec_EqU32_Blanket_PairU32VecU32 {own : Option InputId} {m
       obtain ⟨hh, hhh, h⟩ := body_bind_lift_ok h
       obtain ⟨st, hst, h⟩ := body_bind_lift_ok h
       obtain ⟨r, mid, hloop, h⟩ := body_bind_ok h
-      have hloop' := by first | exact mapGetBaseLoop_U32_Vec_EqU32_Blanket_PairU32VecU32 hbase hq hloop
+      have hloop' := mapGetBaseLoop_U32_Vec_EqU32_Blanket_PairU32VecU32 hq hloop
       rw [hs1, bind_ok, hhh, bind_ok, hst, bind_ok, hloop', bind_ok]
       cases r <;> exact (body_lift_ok h).1
     | MappedDense index =>
@@ -1973,7 +1984,7 @@ theorem mapGetBase_U32_Vec_EqU32_Blanket_PairU32VecU32 {own : Option InputId} {m
             cases Result.ok_injective hfm1
             have hidx' : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
                 Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref val).entries i1 = ok kv :=
-              baseIndex_PairU32VecU32 hbase hq hidx
+              baseIndex_PairU32VecU32 hq hidx
             rw [hidx', bind_ok]
             obtain ⟨k, v⟩ := kv
             exact (body_lift_ok h).1
@@ -2167,7 +2178,6 @@ theorem mapGet_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl {own : Option InputId} 
     exact (body_lift_ok h).1
 
 theorem mapGet_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.sync.Arc Kernel.parse.artifact.Installed)} {key : Aeneas.Std.U32} {q rest : Cursor pureSignature} {o}
-    (hfm : ∀ fm, m.flat = some fm → FlatBaseOK Kernel.PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled m key).eval (Leap.Host.Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled m key).entry q = ok (o, rest)) :
     Kernel.storage.Map.get Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash (Kernel.core.borrow.Borrow.Blanket Aeneas.Std.U32) Kernel.PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord m key = ok o := by
@@ -2192,13 +2202,12 @@ theorem mapGet_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled {own : Option
         exact (body_lift_ok h).1
       · replace h := (body_dite_neg hcc).symm.trans h
         simp only [hcc, ↓reduceIte, Bool.false_eq_true]
-        exact mapGetBase_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled hfm hq h
+        exact mapGetBase_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled hq h
   | some v =>
     dsimp only at h ⊢
     exact (body_lift_ok h).1
 
 theorem mapGet_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.sync.Arc Aeneas.Std.Str)} {key : Aeneas.Std.U32} {q rest : Cursor pureSignature} {o}
-    (hfm : ∀ fm, m.flat = some fm → FlatBaseOK Kernel.PairU32ArcStr.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Map.get.U32_Arc_Str_EqU32_Blanket_PairU32ArcStr m key).eval (Leap.Host.Twin.Body.Kernel.storage.Map.get.U32_Arc_Str_EqU32_Blanket_PairU32ArcStr m key).entry q = ok (o, rest)) :
     Kernel.storage.Map.get Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash (Kernel.core.borrow.Borrow.Blanket Aeneas.Std.U32) Kernel.PairU32ArcStr.Insts.Leap_kernelStoragePageRecord m key = ok o := by
@@ -2223,13 +2232,12 @@ theorem mapGet_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr {own : Option InputId} {m
         exact (body_lift_ok h).1
       · replace h := (body_dite_neg hcc).symm.trans h
         simp only [hcc, ↓reduceIte, Bool.false_eq_true]
-        exact mapGetBase_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr hfm hq h
+        exact mapGetBase_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr hq h
   | some v =>
     dsimp only at h ⊢
     exact (body_lift_ok h).1
 
 theorem mapGet_U32_EqU32_Blanket_PairU32U32 {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 Aeneas.Std.U32} {key : Aeneas.Std.U32} {q rest : Cursor pureSignature} {o}
-    (hfm : ∀ fm, m.flat = some fm → FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).eval (Leap.Host.Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).entry q = ok (o, rest)) :
     Kernel.storage.Map.get Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash (Kernel.core.borrow.Borrow.Blanket Aeneas.Std.U32) Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord m key = ok o := by
@@ -2254,13 +2262,12 @@ theorem mapGet_U32_EqU32_Blanket_PairU32U32 {own : Option InputId} {m : Kernel.s
         exact (body_lift_ok h).1
       · replace h := (body_dite_neg hcc).symm.trans h
         simp only [hcc, ↓reduceIte, Bool.false_eq_true]
-        exact mapGetBase_U32_EqU32_Blanket_PairU32U32 hfm hq h
+        exact mapGetBase_U32_EqU32_Blanket_PairU32U32 hq h
   | some v =>
     dsimp only at h ⊢
     exact (body_lift_ok h).1
 
 theorem mapGet_U32_Vec_EqU32_Blanket_PairU32VecU32 {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.vec.Vec Aeneas.Std.U32)} {key : Aeneas.Std.U32} {q rest : Cursor pureSignature} {o}
-    (hfm : ∀ fm, m.flat = some fm → FlatBaseOK Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Map.get.U32_Vec_EqU32_Blanket_PairU32VecU32 m key).eval (Leap.Host.Twin.Body.Kernel.storage.Map.get.U32_Vec_EqU32_Blanket_PairU32VecU32 m key).entry q = ok (o, rest)) :
     Kernel.storage.Map.get Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash (Kernel.core.borrow.Borrow.Blanket Aeneas.Std.U32) Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord m key = ok o := by
@@ -2285,7 +2292,7 @@ theorem mapGet_U32_Vec_EqU32_Blanket_PairU32VecU32 {own : Option InputId} {m : K
         exact (body_lift_ok h).1
       · replace h := (body_dite_neg hcc).symm.trans h
         simp only [hcc, ↓reduceIte, Bool.false_eq_true]
-        exact mapGetBase_U32_Vec_EqU32_Blanket_PairU32VecU32 hfm hq h
+        exact mapGetBase_U32_Vec_EqU32_Blanket_PairU32VecU32 hq h
   | some v =>
     dsimp only at h ⊢
     exact (body_lift_ok h).1
@@ -2366,47 +2373,43 @@ theorem mapContainsKey_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl {own : Option I
   exact (body_lift_ok h).1
 
 theorem mapContainsKey_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.sync.Arc Kernel.parse.artifact.Installed)} {key : Aeneas.Std.U32} {q rest : Cursor pureSignature} {b : Bool}
-    (hfm : ∀ fm, m.flat = some fm → FlatBaseOK Kernel.PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Map.contains_key.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled m key).eval (Leap.Host.Twin.Body.Kernel.storage.Map.contains_key.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled m key).entry q = ok (b, rest)) :
     Kernel.storage.Map.contains_key Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash (Kernel.core.borrow.Borrow.Blanket Aeneas.Std.U32) Kernel.PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord m key = ok b := by
   rw [Leap.Host.Twin.Body.Kernel.storage.Map.contains_key.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body] at h
   unfold storage.Map.contains_key
   obtain ⟨o, mid, hg, h⟩ := body_bind_ok h
-  rw [mapGet_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled hfm hq hg, bind_ok]
+  rw [mapGet_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled hq hg, bind_ok]
   exact (body_lift_ok h).1
 
 theorem mapContainsKey_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.sync.Arc Aeneas.Std.Str)} {key : Aeneas.Std.U32} {q rest : Cursor pureSignature} {b : Bool}
-    (hfm : ∀ fm, m.flat = some fm → FlatBaseOK Kernel.PairU32ArcStr.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Map.contains_key.U32_Arc_Str_EqU32_Blanket_PairU32ArcStr m key).eval (Leap.Host.Twin.Body.Kernel.storage.Map.contains_key.U32_Arc_Str_EqU32_Blanket_PairU32ArcStr m key).entry q = ok (b, rest)) :
     Kernel.storage.Map.contains_key Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash (Kernel.core.borrow.Borrow.Blanket Aeneas.Std.U32) Kernel.PairU32ArcStr.Insts.Leap_kernelStoragePageRecord m key = ok b := by
   rw [Leap.Host.Twin.Body.Kernel.storage.Map.contains_key.U32_Arc_Str_EqU32_Blanket_PairU32ArcStr.eq_body] at h
   unfold storage.Map.contains_key
   obtain ⟨o, mid, hg, h⟩ := body_bind_ok h
-  rw [mapGet_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr hfm hq hg, bind_ok]
+  rw [mapGet_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr hq hg, bind_ok]
   exact (body_lift_ok h).1
 
 theorem mapContainsKey_U32_EqU32_Blanket_PairU32U32 {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 Aeneas.Std.U32} {key : Aeneas.Std.U32} {q rest : Cursor pureSignature} {b : Bool}
-    (hfm : ∀ fm, m.flat = some fm → FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Map.contains_key.U32_EqU32_Blanket_PairU32U32 m key).eval (Leap.Host.Twin.Body.Kernel.storage.Map.contains_key.U32_EqU32_Blanket_PairU32U32 m key).entry q = ok (b, rest)) :
     Kernel.storage.Map.contains_key Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash (Kernel.core.borrow.Borrow.Blanket Aeneas.Std.U32) Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord m key = ok b := by
   rw [Leap.Host.Twin.Body.Kernel.storage.Map.contains_key.U32_EqU32_Blanket_PairU32U32.eq_body] at h
   unfold storage.Map.contains_key
   obtain ⟨o, mid, hg, h⟩ := body_bind_ok h
-  rw [mapGet_U32_EqU32_Blanket_PairU32U32 hfm hq hg, bind_ok]
+  rw [mapGet_U32_EqU32_Blanket_PairU32U32 hq hg, bind_ok]
   exact (body_lift_ok h).1
 
 theorem mapContainsKey_U32_Vec_EqU32_Blanket_PairU32VecU32 {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.vec.Vec Aeneas.Std.U32)} {key : Aeneas.Std.U32} {q rest : Cursor pureSignature} {b : Bool}
-    (hfm : ∀ fm, m.flat = some fm → FlatBaseOK Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Map.contains_key.U32_Vec_EqU32_Blanket_PairU32VecU32 m key).eval (Leap.Host.Twin.Body.Kernel.storage.Map.contains_key.U32_Vec_EqU32_Blanket_PairU32VecU32 m key).entry q = ok (b, rest)) :
     Kernel.storage.Map.contains_key Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash (Kernel.core.borrow.Borrow.Blanket Aeneas.Std.U32) Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord m key = ok b := by
   rw [Leap.Host.Twin.Body.Kernel.storage.Map.contains_key.U32_Vec_EqU32_Blanket_PairU32VecU32.eq_body] at h
   unfold storage.Map.contains_key
   obtain ⟨o, mid, hg, h⟩ := body_bind_ok h
-  rw [mapGet_U32_Vec_EqU32_Blanket_PairU32VecU32 hfm hq hg, bind_ok]
+  rw [mapGet_U32_Vec_EqU32_Blanket_PairU32VecU32 hq hg, bind_ok]
   exact (body_lift_ok h).1
 
 theorem mapContainsKey_Univ_U32_Blanket_PairUnivU32 {own : Option InputId} {m : Kernel.storage.Map Kernel.level_ast.Univ Aeneas.Std.U32} {key : Kernel.level_ast.Univ} {q rest : Cursor pureSignature} {b : Bool}
@@ -2518,7 +2521,6 @@ theorem mapInsert_U32_Arc_Decl_EqU32_CloneU32_PairU32ArcDecl {own : Option Input
 
 theorem mapInsert_U32_Arc_Installed_EqU32_CloneU32_PairU32ArcInstalled {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.sync.Arc Kernel.parse.artifact.Installed)} {key : Aeneas.Std.U32} {value : Aeneas.Std.alloc.sync.Arc Kernel.parse.artifact.Installed}
     {q rest : Cursor pureSignature} {m'}
-    (hfm : ∀ fm, m.flat = some fm → FlatBaseOK Kernel.PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Map.insert.U32_Arc_Installed_EqU32_CloneU32_PairU32ArcInstalled m key value).eval (Leap.Host.Twin.Body.Kernel.storage.Map.insert.U32_Arc_Installed_EqU32_CloneU32_PairU32ArcInstalled m key value).entry q = ok (m', rest)) :
     Kernel.storage.Map.insert Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash Aeneas.Std.core.clone.CloneU32 Kernel.PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord m key value = ok m' := by
@@ -2536,7 +2538,7 @@ theorem mapInsert_U32_Arc_Installed_EqU32_CloneU32_PairU32ArcInstalled {own : Op
     · rw [dite_eq_left hb] at hi
       simp only [hb, ↓reduceIte]
       obtain ⟨c, mid2, hc, hi⟩ := body_bind_ok hi
-      first | rw [mapContainsKey_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled hfm hq hc, bind_ok]
+      rw [mapContainsKey_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled hq hc, bind_ok]
       exact (body_lift_ok hi).1
     · rw [dite_eq_right hb] at hi
       simp only [hb, ↓reduceIte, Bool.false_eq_true]
@@ -2547,7 +2549,6 @@ theorem mapInsert_U32_Arc_Installed_EqU32_CloneU32_PairU32ArcInstalled {own : Op
 
 theorem mapInsert_U32_Arc_Str_EqU32_CloneU32_PairU32ArcStr {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.sync.Arc Aeneas.Std.Str)} {key : Aeneas.Std.U32} {value : Aeneas.Std.alloc.sync.Arc Aeneas.Std.Str}
     {q rest : Cursor pureSignature} {m'}
-    (hfm : ∀ fm, m.flat = some fm → FlatBaseOK Kernel.PairU32ArcStr.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Map.insert.U32_Arc_Str_EqU32_CloneU32_PairU32ArcStr m key value).eval (Leap.Host.Twin.Body.Kernel.storage.Map.insert.U32_Arc_Str_EqU32_CloneU32_PairU32ArcStr m key value).entry q = ok (m', rest)) :
     Kernel.storage.Map.insert Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash Aeneas.Std.core.clone.CloneU32 Kernel.PairU32ArcStr.Insts.Leap_kernelStoragePageRecord m key value = ok m' := by
@@ -2565,7 +2566,7 @@ theorem mapInsert_U32_Arc_Str_EqU32_CloneU32_PairU32ArcStr {own : Option InputId
     · rw [dite_eq_left hb] at hi
       simp only [hb, ↓reduceIte]
       obtain ⟨c, mid2, hc, hi⟩ := body_bind_ok hi
-      first | rw [mapContainsKey_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr hfm hq hc, bind_ok]
+      rw [mapContainsKey_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr hq hc, bind_ok]
       exact (body_lift_ok hi).1
     · rw [dite_eq_right hb] at hi
       simp only [hb, ↓reduceIte, Bool.false_eq_true]
@@ -2576,7 +2577,6 @@ theorem mapInsert_U32_Arc_Str_EqU32_CloneU32_PairU32ArcStr {own : Option InputId
 
 theorem mapInsert_U32_EqU32_CloneU32_PairU32U32 {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 Aeneas.Std.U32} {key : Aeneas.Std.U32} {value : Aeneas.Std.U32}
     {q rest : Cursor pureSignature} {m'}
-    (hfm : ∀ fm, m.flat = some fm → FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Map.insert.U32_EqU32_CloneU32_PairU32U32 m key value).eval (Leap.Host.Twin.Body.Kernel.storage.Map.insert.U32_EqU32_CloneU32_PairU32U32 m key value).entry q = ok (m', rest)) :
     Kernel.storage.Map.insert Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash Aeneas.Std.core.clone.CloneU32 Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord m key value = ok m' := by
@@ -2594,7 +2594,7 @@ theorem mapInsert_U32_EqU32_CloneU32_PairU32U32 {own : Option InputId} {m : Kern
     · rw [dite_eq_left hb] at hi
       simp only [hb, ↓reduceIte]
       obtain ⟨c, mid2, hc, hi⟩ := body_bind_ok hi
-      first | rw [mapContainsKey_U32_EqU32_Blanket_PairU32U32 hfm hq hc, bind_ok]
+      rw [mapContainsKey_U32_EqU32_Blanket_PairU32U32 hq hc, bind_ok]
       exact (body_lift_ok hi).1
     · rw [dite_eq_right hb] at hi
       simp only [hb, ↓reduceIte, Bool.false_eq_true]
@@ -2605,7 +2605,6 @@ theorem mapInsert_U32_EqU32_CloneU32_PairU32U32 {own : Option InputId} {m : Kern
 
 theorem mapInsert_U32_EqU32_cloneInst_CopyU32_PairU32U32 {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 Aeneas.Std.U32} {key : Aeneas.Std.U32} {value : Aeneas.Std.U32}
     {q rest : Cursor pureSignature} {m'}
-    (hfm : ∀ fm, m.flat = some fm → FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Map.insert.U32_EqU32_cloneInst_CopyU32_PairU32U32 m key value).eval (Leap.Host.Twin.Body.Kernel.storage.Map.insert.U32_EqU32_cloneInst_CopyU32_PairU32U32 m key value).entry q = ok (m', rest)) :
     Kernel.storage.Map.insert Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash Aeneas.Std.core.marker.CopyU32.cloneInst Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord m key value = ok m' := by
@@ -2623,7 +2622,7 @@ theorem mapInsert_U32_EqU32_cloneInst_CopyU32_PairU32U32 {own : Option InputId} 
     · rw [dite_eq_left hb] at hi
       simp only [hb, ↓reduceIte]
       obtain ⟨c, mid2, hc, hi⟩ := body_bind_ok hi
-      first | rw [mapContainsKey_U32_EqU32_Blanket_PairU32U32 hfm hq hc, bind_ok]
+      rw [mapContainsKey_U32_EqU32_Blanket_PairU32U32 hq hc, bind_ok]
       exact (body_lift_ok hi).1
     · rw [dite_eq_right hb] at hi
       simp only [hb, ↓reduceIte, Bool.false_eq_true]
@@ -2634,7 +2633,6 @@ theorem mapInsert_U32_EqU32_cloneInst_CopyU32_PairU32U32 {own : Option InputId} 
 
 theorem mapInsert_U32_Vec_EqU32_CloneU32_PairU32VecU32 {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.vec.Vec Aeneas.Std.U32)} {key : Aeneas.Std.U32} {value : Aeneas.Std.alloc.vec.Vec Aeneas.Std.U32}
     {q rest : Cursor pureSignature} {m'}
-    (hfm : ∀ fm, m.flat = some fm → FlatBaseOK Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.storage.Map.insert.U32_Vec_EqU32_CloneU32_PairU32VecU32 m key value).eval (Leap.Host.Twin.Body.Kernel.storage.Map.insert.U32_Vec_EqU32_CloneU32_PairU32VecU32 m key value).entry q = ok (m', rest)) :
     Kernel.storage.Map.insert Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash Aeneas.Std.core.clone.CloneU32 Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord m key value = ok m' := by
@@ -2652,7 +2650,7 @@ theorem mapInsert_U32_Vec_EqU32_CloneU32_PairU32VecU32 {own : Option InputId} {m
     · rw [dite_eq_left hb] at hi
       simp only [hb, ↓reduceIte]
       obtain ⟨c, mid2, hc, hi⟩ := body_bind_ok hi
-      first | rw [mapContainsKey_U32_Vec_EqU32_Blanket_PairU32VecU32 hfm hq hc, bind_ok]
+      rw [mapContainsKey_U32_Vec_EqU32_Blanket_PairU32VecU32 hq hc, bind_ok]
       exact (body_lift_ok hi).1
     · rw [dite_eq_right hb] at hi
       simp only [hb, ↓reduceIte, Bool.false_eq_true]

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Six-root comparison of a commit before landing.
-#   six-roots export VM TREE COMMIT OUT   build the six checked roots of COMMIT on Boat VM VM in its build tree TREE
+# Release-claim comparison of a commit before landing (over the exports and conditionals
+# registered in audit/ReleaseAudit/Claims.lean).
+#   six-roots export VM TREE COMMIT OUT   build the checked claim roots of COMMIT on Boat VM VM in its build tree TREE
 #                                         (a kernel/verification directory with warm .lake output, not a git checkout)
 #                                         and fetch the export to OUT/COMMIT.jsonl.gz and OUT/COMMIT-axioms.tsv
 #   six-roots compare OUT OLD NEW         compare the exports of OLD and NEW in OUT; tables go to OUT
@@ -36,7 +37,7 @@ export)
   # A failed deletion, or a file that survives it, ends the export before any build starts.
   boat ssh "$vm" -- "rm -f $status $outputs && for f in $status $outputs; do test ! -e \$f || exit 1; done && systemd-run --user --unit=six-$commit --collect bash -lc 'cd $tree/refinement &&
     export HOME=/home/agent PATH=/home/agent/.elan/bin:\$PATH LAKE_ARTIFACT_CACHE=true LAKE_CACHE_DIR=/home/agent/.cache/rk-lake LEAN_NUM_THREADS=2 &&
-    lake build Layered.Check.Transaction Layered.Check.FootprintConsistent Layered.Check.KernelConsistent LeapRefinement ReleaseAudit.Check LeapRefinement.SixExport > .lake/six-$commit.log 2>&1;
+    lake build Layered.Check.Transaction Layered.Check.FootprintConsistent Layered.Check.ParseSoundness Layered.Check.KernelConsistent LeapRefinement ReleaseAudit.Check LeapRefinement.SixExport > .lake/six-$commit.log 2>&1;
     echo \$? > $status; rm -f src/LeapRefinement/SixExport.lean'" >/dev/null
   until s=$(boat ssh "$vm" -- "cat $status" 2>/dev/null) && [[ $s =~ ^[0-9]+$ ]]; do
     sleep 60

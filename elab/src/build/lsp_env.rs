@@ -809,7 +809,7 @@ impl LspBase {
     /// Open a session of the base's kernel at the abstract socket `name`, for the worker about to be forked.
     pub(crate) fn fork_kernel(&mut self, name: &str) -> Result<(), String> {
         match self.cx.e.m.kernel.as_mut() {
-            Some(kernel) => kernel.fork(name).map(drop),
+            Some(kernel) => kernel.fork(name, 1).map(drop),
             None => Ok(()),
         }
     }
@@ -1479,13 +1479,11 @@ impl LspSession {
                     extra_diags.push(fatal_header_diagnostic(file_map, cmd_start, reason));
                 } else {
                     let refusals = kernel.take_refusals();
-                    if let Ok(refusal_msgs) = self
-                        .cx
-                        .e
-                        .report_kernel_refusals_messages(refusals, &mut self.consts)
-                    {
-                        cmd_msgs.extend(refusal_msgs);
-                    }
+                    cmd_msgs.extend(
+                        self.cx
+                            .e
+                            .report_kernel_refusals_messages(refusals, &mut self.consts),
+                    );
                 }
             }
 

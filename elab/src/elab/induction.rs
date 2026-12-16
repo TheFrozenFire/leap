@@ -502,7 +502,8 @@ impl<C: Core> Elab<C> {
         }
         let target = self.goal_type(g);
         let h = self.m.st().fvar(h);
-        let rev = if symm { h } else { self.mk_eq_symm(h)? };
+        let h = if symm { self.mk_eq_symm(h)? } else { h };
+        let rev = self.mk_eq_symm(h)?;
         let E::App(size, _) = self.m.st_ref().get(a) else { unreachable!("sizeOf application") };
         let eq = self.mk_congr_arg(size, rev)?;
         let lt_self = self.mk_app_m("Nat.lt_of_lt_of_eq", &[hlt, eq])?;
@@ -554,10 +555,11 @@ impl<C: Core> Elab<C> {
                     } else {
                         if try_acyclic {
                             let saved = me.save_elab();
-                            if matches!(me.acyclic(g, h, a, b), Ok(true)) {
-                                return Ok(None);
+                            match me.acyclic(g, h, a, b) {
+                                Ok(true) => return Ok(None),
+                                Err(ex) if ex.is_runtime() => return Err(ex),
+                                Ok(false) | Err(_) => me.restore_elab(&saved),
                             }
-                            me.restore_elab(&saved);
                         }
                         me.throw_msg(crate::md!["Dependent elimination failed: Failed to solve equation", MsgData::indent_expr(hty)])
                     }
@@ -687,11 +689,11 @@ impl<C: Core> Elab<C> {
                 let eq = self.mk_eq(a[1], a[3])?;
                 let g2 = self.assert_hyp(g, xn, eq, pf)?;
                 let (_, g3) = self.intro_n(g2, 1, &[xn], false, true)?;
-                g = self.clear(g3, x).unwrap_or(g3);
+                g = crate::meta::catch(self.clear(g3, x), |_| Ok(g3))?;
             }
         }
         let mut one = vec![g];
-        let _ = self.backtracking(&mut one, |me, gs| me.tac_assumption_pub(gs));
+        let _ = self.backtracking(&mut one, |me, gs| me.tac_assumption_pub(gs))?;
         goals.splice(0..1, one);
         Ok(())
     }

@@ -377,7 +377,8 @@ impl Meta {
                 if c.unsafe_ != k.unsafe_ || x != y {
                     return Err(format!("stand-in adoption mismatch for '{name}': theorem block or safety differs from imported declaration"));
                 }
-                let needs_same_proof = replay || (is_module && export == Exported::AsIs && seen_in_m != Some(false));
+                let already_exposed = seen_in_m == Some(false) || modules.exported_as_is_in(loaded, i);
+                let needs_same_proof = replay || (is_module && export == Exported::AsIs && !already_exposed);
                 if needs_same_proof {
                     let c_val = self.env.thm_value(&self.st, a);
                     let k_val = self.env.thm_value(&self.st, b);
@@ -439,12 +440,9 @@ impl Meta {
         Ok(Some(adoption))
     }
 
-    /// Take up `c`, a constant the current module realizes, as the environment's constant of its name when a module
-    /// its environment has added an identical one (Lean merges such realizations on import), exported as `export`:
-    /// whether it did. Identical as Lean's `subsumesInfo` has it: the same universe parameters and kind, types
-    /// alpha-equivalent, and the same value but for a theorem's.
-    pub fn adopt_const(&mut self, c: &Const, export: Exported) -> bool {
-        let Some(i) = self.loaded_copy(c.name) else { return false };
+    /// Whether `c` matches the loaded environment constant at index `i` closely enough to be adopted
+    /// (`subsumesInfo`: same universe parameters, safety, kind, value, and alpha-equivalent type).
+    pub fn can_adopt_const_at(&mut self, i: usize, c: &Const) -> bool {
         let k = self.env.at(&self.st, i).clone();
         let st = &mut self.st;
         let mut persist = |e: Expr| st.persist(e).expect("the persistent segment is full");
@@ -457,9 +455,18 @@ impl Meta {
         };
         // `subsumesInfo`: the types `==`, which is alpha equivalence (binder names aside).
         let ty = persist(c.ty);
-        if !same_value || c.lparams != k.lparams || c.unsafe_ != k.unsafe_ || !alpha_eq(&self.st, ty, k.ty, &mut rustc_hash::FxHashSet::default()) {
+        same_value && c.lparams == k.lparams && c.unsafe_ == k.unsafe_ && alpha_eq(&self.st, ty, k.ty, &mut rustc_hash::FxHashSet::default())
+    }
+    /// Take up `c`, a constant the current module realizes, as the environment's constant of its name when a module
+    /// its environment has added an identical one (Lean merges such realizations on import), exported as `export`:
+    /// whether it did. Identical as Lean's `subsumesInfo` has it: the same universe parameters and kind, types
+    /// alpha-equivalent, and the same value but for a theorem's.
+    pub fn adopt_const(&mut self, c: &Const, export: Exported) -> bool {
+        let Some(i) = self.loaded_copy(c.name) else { return false };
+        if !self.can_adopt_const_at(i, c) {
             return false;
         }
+        let k = self.env.at(&self.st, i).clone();
         let Some(modules) = &mut self.modules else { return false };
         let m = modules.current.expect("adopt_const outside a module");
         modules.adopt(m, i, &k, export);
@@ -751,6 +758,73 @@ impl Meta {
         self.synth.change_view(m);
     }
 
+    /// Lightweight `enter_module` for `.olean` stand-in conversion (`driver::enter_stand_in`): sets up module
+    /// identity, visibility, import ranks, and repeated-constant pointers without building the full elaboration
+    /// `info.views` / `inst_trie` / `synth` state. Call [`Self::ensure_stand_in_elaboration_view`] lazily only when
+    /// a stand-in module actually runs `MetaM` (`no_index` simp keys) or realizes `sparse_cases_on`.
+    pub fn enter_module_for_stand_in(&mut self, module: Name) {
+        self.settle_record_layers();
+        self.root_kernels.close();
+        self.entries_changed();
+        let modules = self.modules.as_mut().expect("enter_module_for_stand_in without the snapshot's modules");
+        let m = modules.index(module).unwrap_or_else(|| panic!("module {} not in the environment", self.st.names.display(module)));
+        modules.current = Some(m);
+        self.kernel_pending.clear();
+        let rank = modules.import_rank(m);
+        let visible = modules.visible(m);
+        self.import_rank = rank.into();
+        self.xcache.clear_answers();
+        self.xcands.clear();
+        self.lasting.begin_module();
+        self.hb.units = crate::units::cost();
+        self.hb.remainder = 0;
+        let ranked = |i: usize| self.import_rank.get(modules.of_const(i) as usize).map_or(0, |&r| r.wrapping_add(1));
+        let repeated: Vec<usize> = self.env.repeated()
+            .filter_map(|(_, is)| {
+                let latest = |whole: bool| is.iter().map(|&i| i as usize)
+                    .filter(|&i| modules.seen_as(&visible, i, || false).is_some_and(|axiom| !axiom || !whole))
+                    .max_by_key(|&i| ranked(i));
+                latest(true).or_else(|| latest(false))
+            })
+            .collect();
+        for i in repeated {
+            self.env.point(i);
+        }
+        self.import_revision = Some((self.env.revision(), self.env.len()));
+        self.loaded = Some(modules.loaded(m));
+        self.clear_local_instance_suffix();
+        self.environment_generation += 1;
+        self.visible_constants = Some(visible.clone());
+        self.visible = Some(visible);
+        self.restore_view_only = true;
+    }
+
+    /// Complete the elaboration view setup skipped by [`Self::enter_module_for_stand_in`] when a stand-in module
+    /// needs `MetaM` (`no_index` simp keys) or `sparse_cases_on` realization.
+    pub fn ensure_stand_in_elaboration_view(&mut self) {
+        if !self.restore_view_only {
+            return;
+        }
+        let Some((m, module, visible)) = self.modules.as_ref().and_then(|modules| {
+            let m = modules.current?;
+            let visible = self.visible.clone().unwrap_or_else(|| modules.visible(m));
+            Some((m, modules.name(m), visible))
+        }) else { return };
+        self.restore_view_only = false;
+        self.clear_local_instance_suffix();
+        let modules = self.modules.as_ref().expect("modules");
+        self.import_all_modules = modules.view(&visible).into_iter()
+            .filter_map(|(n, _)| (n != module && visible.private(modules.index(n).expect("visible module"))).then_some(n)).collect();
+        self.info.module_view_with_rank(&self.st.names, modules, &visible, Some(&self.import_rank), true);
+        self.xcache.red_version = self.info.red.version();
+        self.environment_generation += 1;
+        self.visible_constants = Some(visible.clone());
+        self.visible = Some(visible);
+        self.initialize_instance_view();
+        self.synth.view = 0;
+        self.synth.change_view(m);
+    }
+
     /// Lightweight `enter_module` used when the build zygote restores a finished artifact: updates
     /// `modules.current`, `loaded`, `visible`, and warms `info.views.project_views` for forked lanes,
     /// while skipping elaboration-only work (`import_rank`, repeated-constant resolution, `import_all_modules`,
@@ -1014,6 +1088,7 @@ mod tests {
         let ax_def_n = meta.st.names.of("Origin.ax_def");
         let dup_opaque_n = meta.st.names.of("Origin.dup_opaque");
         let dup_thm_n = meta.st.names.of("Origin.dup_thm");
+        let pub_realized_thm_n = meta.st.names.of("Origin.pub_realized_thm");
         let priv_thm_n = meta.st.names.of("Origin.priv_thm");
         let prop_ax_n = meta.st.names.of("Origin.prop_ax");
         let nat_ax_n = meta.st.names.of("Origin.nat_ax");
@@ -1047,6 +1122,7 @@ mod tests {
         meta.add_const(mk_def(ax_def_n, zero), Exported::Axiom);
         meta.add_const(mk_opaque(dup_opaque_n, zero), Exported::AsIs);
         meta.add_const(mk_thm(dup_thm_n, pf1), Exported::Axiom);
+        meta.add_const(mk_thm(pub_realized_thm_n, pf1), Exported::AsIs);
         meta.add_const(mk_thm(priv_thm_n, pf1), Exported::Absent);
         meta.add_const(Const { name: prop_ax_n, lparams: vec![], ty: my_prop, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
         meta.add_const(Const { name: nat_ax_n, lparams: vec![], ty: my_nat, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
@@ -1066,6 +1142,17 @@ mod tests {
         assert_eq!(adopted_def.export, Exported::AsIs);
         let adopted_op = meta.adopt_stand_in_const(&mk_opaque(dup_opaque_n, zero), Exported::AsIs, false).unwrap().unwrap();
         assert!(matches!(adopted_op.installed.kind, Kind::Opaque { value, .. } if value == zero));
+        // Duplicate realized theorem already exported `AsIs` by privately-imported `Origin` adopts installed `pf1`
+        // (even when `PrivStandIn`'s stock proof `pf2` has different private auxiliaries), and replay still rejects `pf2`.
+        assert!(!meta.sees_name(pub_realized_thm_n));
+        let adopted_pub_thm = meta.adopt_stand_in_const(&mk_thm(pub_realized_thm_n, pf2), Exported::AsIs, false).unwrap().unwrap();
+        assert_eq!(adopted_pub_thm.export, Exported::AsIs);
+        match &adopted_pub_thm.installed.kind {
+            Kind::Thm { value, .. } => assert_eq!(value.expect_ready(), pf1, "must serialize installed proof pf1, not unchecked pf2"),
+            other => panic!("expected Thm, got {other:?}"),
+        }
+        assert!(meta.adopt_stand_in_const(&mk_thm(pub_realized_thm_n, pf2), Exported::AsIs, true).is_err(), "replay must reject unchecked pf2");
+        assert!(meta.adopt_stand_in_const(&mk_thm(pub_realized_thm_n, pf1), Exported::AsIs, true).unwrap().is_some());
 
         // 2. Direct stand-in tests for matching/mismatched adoption & private/public view rules.
         meta.enter_module(direct_stand_in_m);

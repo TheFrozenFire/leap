@@ -463,7 +463,7 @@ private theorem flushPhysical_congr_blocks {s : parse.Input} {blks : alloc.vec.V
     FlushPhysical { s with views := { s.views with installed_blocks := blks } } rows :=
   ⟨h.terms, h.termNames, h.envRows, h.keys, h.envNames, h.envHandles, h.quotValid,
     h.unleased, h.compactNone, h.levelMapBase, h.hintIndex, h.depsTail,
-    h.nameMapFlat, h.declsFlat, h.localFlatNone, h.closuresFlat⟩
+    h.nameMapFlat, h.declsFlat, h.closuresFlat⟩
 
 private theorem flushInput_congr_blocks {s : parse.Input} {blks : alloc.vec.Vec (alloc.vec.Vec U32)}
     {k : Model.K} {g : RepGhost}
@@ -1075,7 +1075,6 @@ private theorem restore_partial_definitions_unmask_full
     (live : EnvOK sFl.t sFl.env synthetic.Context.LIVE g.rows)
     (context : ContextWellFormed sFl) (declsClosed : DeclsClosed sFl.t sFl.env)
     (identity : DeclIdentityOK sFl kFl.toK.entries g.rows)
-    (localFlat : sFl.views.«local».flat = none)
     (closures : FlatBaseOK GetKind.VecU64.kind.record sFl.views.closures)
     (maskedNodup : (sFl.views.partial_definitions.val.map (·.«name»)).Nodup)
     (maskedExact : List.Forall₂
@@ -1238,11 +1237,6 @@ private theorem restore_partial_definitions_unmask_full
       unfold env.Environment.impl.name_map at hm
       cases Result.ok_injective hm
       exact (packed.nameMapFlat.flatOK fm (hnd1.2.1 ▸ hfm)).1
-    have hfmL1 : ∀ fm, mv1.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-      intro fm hfm
-      rw [hmv1Eq] at hfm; dsimp only at hfm
-      rw [localFlat] at hfm; cases hfm
     have hfmD1 : ∀ m, env.Environment.impl.decls e1 = .ok m → ∀ fm, m.flat = some fm →
         FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
       intro m hm fm hfm
@@ -1252,7 +1246,7 @@ private theorem restore_partial_definitions_unmask_full
     have hclo1 : FlatBaseOK GetKind.VecU64.kind.record mv1.closures := by
       rw [hmv1Eq]; exact closures
     have hrcSrc : parse.views.Input.refresh_context { sFl with env := e1, views := mv1 } true = .ok s2_0 :=
-      refresh_context_packed_src hfmN1 hfmL1 hfmD1 hclo1 hq2 (BodyRun.truncate hccRun')
+      Leap.Host.Transfer.parse.views.Input.refresh_context_src hfmN1 hfmD1 (fun _ _ => hclo1) hq2 (BodyRun.truncate hccRun')
     obtain ⟨hs2Shape, hgenGt, hgenEq, hcached2⟩ := EnterViewProof.refresh_context_true_gen_gt hrcSrc
     have hs2Eq : s2_0 = { sFl with
         env := e1
@@ -3066,7 +3060,6 @@ private theorem rollback_prepublish_outer
     marks := hdummyMarks
     caches := ⟨hrep'.caches.baseHolder, hrep'.caches.constant⟩
     localFlatNone := hrep'.views.localFlatNone
-    copyMapsUnpacked := hrep'.views.copyMapsUnpacked
     closuresFlatOK := hrep'.views.viewsBases.2 }
   have htx : s'.transaction = some mcp.publication.owner := by
     rw [hrep'.marks.transaction, hgMarks]; simp [EnterViewProof.clearMarkDeps, hsmOutCp]
@@ -3113,7 +3106,6 @@ theorem commit_close_after_flush_core
     (hnotFailed : kFl.failed = false)
     (hnoDeferred : deferredIndices kFl.toK.entries = [])
     (hJobsFlEmpty : sFl.jobs.val = [])
-    (hlocalFlat : sFl.views.«local».flat = none)
     (hartNoneM : kFl.artifactOf M.index = none)
     (hmaskedFind : ∀ m ∈ kFl.masked,
       ∃ r, Model.findRow kFl.toK.entries m.actualName = some r ∧ r = m.original)
@@ -3175,7 +3167,7 @@ theorem commit_close_after_flush_core
   obtain ⟨hs2Shape, hs2PdsEmpty, hrows2, hnd2, hkeys2, hj2, hlen2, hkept2, hps2, hlive2,
       hdc2, hhandles2, hnames2, hquot2, hid2, context2, hgenLe2, hcompat2⟩ :=
     restore_partial_definitions_unmask_full packed partialShape live caches.context caches.declsClosed declIdentity
-      hlocalFlat closeViews.viewsBases.2 closeViews.maskedNodup closeViews.maskedExact closeViews.maskedDeclOK
+      closeViews.viewsBases.2 closeViews.maskedNodup closeViews.maskedExact closeViews.maskedDeclOK
       maskedFlags rfl hMaskedIdFl hMaskedTy hqRest hrestRun
 
   have ⟨hN2, hNM2, hNK2, hNI2, hC2, hW2, hDF2, _, _, _⟩ := hnd2
@@ -3255,10 +3247,6 @@ theorem commit_close_after_flush_core
     cases Result.ok_injective hm
     have hfl : e5.name_map.flat = sFl.env.name_map.flat := by rw [he5Eq]; dsimp only; rw [hnd2.2.1]
     exact (packed.nameMapFlat.flatOK fm (hfl ▸ hfm)).1
-  have hfmL4 : ∀ fm, s4.views.«local».flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-    intro fm hfm; rw [hs4Eq] at hfm; dsimp only at hfm; rw [hmvEq] at hfm; dsimp only at hfm
-    rw [hlocFlat] at hfm; cases hfm
   have hfmD4 : ∀ m, env.Environment.impl.decls s4.env = .ok m → ∀ fm, m.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
     intro m hm fm hfm
@@ -3269,7 +3257,7 @@ theorem commit_close_after_flush_core
   have hclo4 : FlatBaseOK GetKind.VecU64.kind.record s4.views.closures := by
     rw [hs4Eq]; dsimp only; rw [hmvEq]; dsimp only; rw [hs2ViewsBase.2.2.2.2.2.2.2.1]; exact closeViews.viewsBases.2
   have hrcSrc4 : parse.views.Input.refresh_context s4 false = .ok s3 :=
-    refresh_context_packed_src hfmN4 hfmL4 hfmD4 hclo4 hqClose (BodyRun.truncate hrcRun)
+    Leap.Host.Transfer.parse.views.Input.refresh_context_src hfmN4 hfmD4 (fun _ _ => hclo4) hqClose (BodyRun.truncate hrcRun)
   obtain ⟨hs3Shape, _, hgenLe3, hctx3⟩ := refresh_context_progress hrcSrc4
   have hcached3 : CachedContextOK s3 := by
     exact refresh_context_cached_of_wf (by rw [hs4Eq]; exact context2.1)
@@ -4356,7 +4344,7 @@ private theorem commit_module_inner_for_encode_sim_strong
       obtain ⟨hrepOut, hextraFl, hExtFlOut, hkeysOut, hlookArt, _, hdomSame⟩ :=
         commit_close_after_flush_core hrepFl.packed hrepFl.partialShape hrepFl.live (.of_caches hrepFl.caches)
           hrepFl.identityOK hrepFl.marks (repViewsCloseInput_of_views hrepFl.views hnative hkv hvMod)
-          hrepFl.notFailed.2 hnoDeferred hJobsFlEmpty hrepFl.views.localFlatNone
+          hrepFl.notFailed.2 hnoDeferred hJobsFlEmpty
           hartNoneM hmaskedFind hmaskedFlags (Model.KM.allRows_names_nodup hinvFl) hnative
           ⟨hkv, hvMod, hvRoot, fun o => by
             rw [hvClo]; simp [Model.closureOf, Model.closureOf', Model.KM.flushed]⟩
@@ -4526,32 +4514,6 @@ private theorem blake3M6_section_hash (bs : Slice Std.U8) (h : Array Std.U8 32#u
     rw [UScalar.ofNatCore_val_eq, UInt8.toNat_ofNat', Nat.mod_eq_of_lt hb]
   simp only [Function.comp_def, hrt, List.map_id]
 
-private theorem committed_display_name_twin_src {s : parse.Input} {nm res : U32}
-    {q rest : Cursor pureSignature}
-    (hflat : s.views.copy_of.flat = none)
-    (h : (Twin.Body.Kernel.parse.views.Input.committed_display_name s nm).eval
-      (Twin.Body.Kernel.parse.views.Input.committed_display_name s nm).entry q = .ok (res, rest)) :
-    parse.views.Input.committed_display_name s nm = .ok res := by
-  rw [Twin.Body.Kernel.parse.views.Input.committed_display_name.eq_body] at h
-  obtain ⟨o, _, hget, h⟩ := body_bind_ok h
-  have hgetSrc : lookupModU32 s.views.copy_of nm = .ok o := by
-    rw [Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body] at hget
-    unfold lookupModU32 storage.Map.get
-    obtain ⟨o0, ho0, hget⟩ := body_bind_lift_ok hget
-    rw [ho0, bind_ok]
-    cases o0 with
-    | some val => exact (body_lift_ok hget).1
-    | none =>
-      have hisn : core.option.Option.is_none s.views.copy_of.flat = true := by rw [hflat]; rfl
-      replace hget := (body_dite_pos hisn).symm.trans hget
-      have hnone := (body_lift_ok hget).1
-      simp only [hisn, ↓reduceIte]
-      exact hnone
-  unfold parse.views.Input.committed_display_name
-  unfold lookupModU32 at hgetSrc
-  rw [hgetSrc, bind_ok]
-  exact (body_lift_ok h).1
-
 private theorem committed_display_name_lookup {s : parse.Input} {nm disp : U32}
     (h : parse.views.Input.committed_display_name s nm = .ok disp) :
     ∃ od, lookupModU32 s.views.copy_of nm = .ok od ∧ od.getD nm = disp := by
@@ -4569,51 +4531,6 @@ private theorem committed_display_name_lookup {s : parse.Input} {nm disp : U32}
     simp only [core.option.OptionShared0T.copied] at ho1
     cases Result.ok_injective ho1
     exact hdisp
-
-private theorem installedRows_from_owned_loop_twin_src {s : parse.Input}
-    {rows : parse.artifact.arena.Rows} (hflat : s.views.copy_of.flat = none) :
-    ∀ {disp disp' : alloc.vec.Vec U32} {i : Usize} {q rest : Cursor pureSignature},
-      (Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned_loop s rows disp i).eval
-        (Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned_loop s rows disp i).entry q =
-        .ok (disp', rest) →
-      parse.artifact.InstalledRows.from_owned_loop s rows disp i = .ok disp' := by
-  intro disp disp' i q rest h
-  rw [Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned_loop.eq_body] at h
-  refine Body.mutual_spec (spec := fun _ (p : parse.Input × parse.artifact.arena.Rows × alloc.vec.Vec U32 × Usize) _ out _ =>
-    p.1.views.copy_of.flat = none → parse.artifact.InstalledRows.from_owned_loop p.1 p.2.1 p.2.2.1 p.2.2.2 = .ok out)
-    _ ?_ () (s, rows, disp, i) q disp' rest h hflat
-  intro _ ⟨s0, r0, d0, i0⟩ cc hcc q0 out0 rest0 run hf0
-  rw [parse.artifact.InstalledRows.from_owned_loop]
-  dsimp only at run ⊢
-  by_cases hlt : i0 < alloc.vec.Vec.len r0.declarations
-  · rw [dite_eq_left hlt] at run; rw [ite_eq_left hlt]
-    obtain ⟨i2, hi2, run⟩ := bind_lift_ok run
-    obtain ⟨i3, mid, hi3, run⟩ := bind_body_ok run
-    have hi3Src := committed_display_name_twin_src hf0 hi3
-    obtain ⟨d1, hd1, run⟩ := bind_lift_ok run
-    obtain ⟨i4, hi4, run⟩ := bind_lift_ok run
-    rw [hi2, bind_ok, hi3Src, bind_ok, hd1, bind_ok, hi4, bind_ok]
-    exact hcc () (s0, r0, d1, i4) mid out0 rest0 (MBody.evalWith_call_ok run) hf0
-  · rw [dite_eq_right hlt] at run; rw [ite_eq_right hlt]
-    exact (MBody.evalWith_lift_ok run).1
-
-theorem installedRows_from_owned_twin_src {s : parse.Input}
-    {rows : parse.artifact.arena.Rows} {addrs : Slice (Array Std.U8 32#usize × U32)}
-    {used rest : Cursor pureSignature} {installed : parse.artifact.InstalledRows}
-    (hflat : s.views.copy_of.flat = none)
-    (h : BodyRun (Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned s rows addrs)
-      used rest installed) :
-    parse.artifact.InstalledRows.from_owned s rows addrs = .ok installed := by
-  change (Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned s rows addrs).eval
-    (Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned s rows addrs).entry (used ++ rest) =
-    .ok (installed, rest) at h
-  rw [Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned.eq_body] at h
-  unfold parse.artifact.InstalledRows.from_owned
-  dsimp only
-  obtain ⟨disp1, _, hloop, h⟩ := body_bind_ok h
-  have hloopSrc := installedRows_from_owned_loop_twin_src hflat hloop
-  rw [hloopSrc, bind_ok]
-  exact (body_lift_ok h).1
 
 private theorem installed_rows_pack_local {input : parse.Input} {rows : parse.artifact.arena.Rows}
     {addresses : Slice (Array U8 32#usize × U32)} {installed : parse.artifact.InstalledRows}
@@ -5782,7 +5699,7 @@ theorem commit_import_inner_physical
     (empty : s.jobs.val = []) (complete : s.clique = none)
     (noDeferred : deferredIndices k.toK.entries = [])
     (blocks : s.views.installed_blocks = alloc.vec.Vec.new _)
-    (localFlat : s.views.«local».flat = none) (absent : k.artifactOf M.index = none)
+    (absent : k.artifactOf M.index = none)
     (maskedFind : ∀ m ∈ k.masked,
       ∃ r, Model.findRow k.toK.entries m.actualName = some r ∧ r = m.original)
     (maskedFlags : ∀ m ∈ k.masked, m.original.partialFlag = true ∧ m.original.unsafeFlag = false)
@@ -5880,7 +5797,7 @@ theorem commit_import_inner_physical
       rw [← blocks]
     obtain ⟨rep, extra, growth, _, artifact, copies, domain⟩ :=
       commit_close_after_flush_core packed partialShape live caches declIdentity marks closeViews
-        modelHealthy noDeferred empty localFlat absent maskedFind maskedFlags rowNames native active
+        modelHealthy noDeferred empty absent maskedFind maskedFlags rowNames native active
         hkMarks hgMarks tailInactive savedInactive current clearedBlocks (SimpleReplies.allLegal restoreReplies)
         (SimpleReplies.allLegal envReplies) (SimpleReplies.allLegal refreshReplies)
         restore commitEnv namesAt levelsAt exprsAt viewsAt clearAt refresh
@@ -7600,9 +7517,7 @@ private theorem encode_of_prepublish
     hrep.packed.keys.keys.tables.1.base
     (fun fm found => (hrep.packed.nameMapFlat.flatOK fm found).1)
     hrep.packed.keys.keys.tables.2.1.base
-    hrep.views.viewsBases.2 hrep.views.identitiesFlatOK
     (fun _ found => by rw [hrep.views.nativeIndicesFlatNone] at found; cases found)
-    (fun _ found => by rw [hrep.views.copyMapsUnpacked.2] at found; cases found)
     hq hrun
 
 /-- Writer lemma W (`commit_encodes`, `stateful-layer-m6.md` §5.2): simulates the generated
@@ -7902,7 +7817,8 @@ theorem commit_encodes
                 obtain ⟨rsPack, hqPack, hqAfterPack⟩ := SimpleReplies.split hqAfterEnc
                 have hpackSrc : parse.artifact.InstalledRows.from_owned s1 rows (alloc.vec.Vec.deref addrs) =
                     .ok installedRows :=
-                  installedRows_from_owned_twin_src hrep1.views.copyMapsUnpacked.2 hpackRun
+                  Leap.Host.Transfer.parse.artifact.InstalledRows.from_owned_src
+                    (SimpleReplies.allLegal hqPack) (BodyRun.truncate hpackRun)
                 -- Step 8: Build `parse.artifact.Installed` & `storage.Map.insert` into `s1.views.artifacts`
                 obtain ⟨rawName, hrawName, hrun⟩ := BodyRun.lift_bind hrun
                 obtain ⟨rawArc, hrawArc, hrun⟩ := BodyRun.lift_bind hrun
@@ -7919,7 +7835,7 @@ theorem commit_encodes
                     s1.views.artifacts rawMod.index (alloc.sync.Arc.new
                       ({ «name» := rawName, hash := sec.hash, toolchain := rawMod.toolchain,
                          provenance := rawProv, direct := imports.direct, rows := installedRows } : parse.artifact.Installed)) = .ok mArt :=
-                  mapInsert_panic_PairU32ArcInstalled (SimpleReplies.allLegal hqIns) (BodyRun.truncate hinsRun)
+                  Leap.Host.Accessors.mapInsert_U32_Arc_Installed_EqU32_CloneU32_PairU32ArcInstalled (SimpleReplies.allLegal hqIns) (BodyRun.truncate hinsRun)
                 -- Step 9: Outer `commit_artifact_checkpoint` on `mcp.publication`!
                 obtain ⟨⟨r4, sFinal⟩, uOut, uTail, rfl, houtRun, hrun⟩ := BodyRun.bind hrun
                 obtain ⟨rsOut, hqOut, _⟩ := SimpleReplies.split hqOuter

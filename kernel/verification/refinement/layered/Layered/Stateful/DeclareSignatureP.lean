@@ -2404,7 +2404,7 @@ private theorem named_const_eval_wf {ck : check.Checker}
     (pre : EvalTransferWF ck.en) (next : TermsFlatWF out.2.en.t)
     (levels : out.2.en.t.u = ck.en.t.u) (frame : EngineStepFrame ck.en out.2.en)
     (store : out.2.en.s = ck.en.s) : EvalTransferWF out.2.en :=
-  ⟨next.storeWF, next.levelsWF, levels ▸ pre.termLevelMapFlat, next.hints.heads, next.hints.previous,
+  ⟨next.storeWF, next.levelsWF, levels ▸ pre.termLevelMapFlat,
     frame.1.symm ▸ pre.namesWF, frame.1.symm ▸ pre.declsFlat, frame.1.symm ▸ pre.nameMapFlat,
     store.symm ▸ pre.storeLevelsWF, store.symm ▸ pre.storeLevelMapFlat⟩
 
@@ -2432,8 +2432,7 @@ private theorem expected_named_const_flat_src {ck : check.Checker} {nm : Str} {u
     (withBudget ck budget).named_const nm us = Result.ok (out.1, withBudget out.2 budget) ∧
       EvalTransferWF out.2.en ∧ EngineStepFrame ck.en out.2.en := by
   obtain ⟨source, post, universes, frame, store⟩ := check.Checker.named_const_flat_src
-    pre.namesWF pre.nameMapFlat pre.declsFlat pre.storeWF pre.termLevelsWF pre.hintHeadsFlat
-    pre.hintPrevFlat legal run
+    pre.namesWF pre.nameMapFlat pre.declsFlat pre.storeWF pre.termLevelsWF legal run
   exact ⟨checker_named_const_budget source,
     named_const_eval_wf (ck := ck) (out := out) pre post universes frame store, frame⟩
 
@@ -3411,7 +3410,6 @@ private theorem validate_flat_after_shape {t : term.Terms} {ev : env.Environment
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (terms : TermStoreWF t.scope) (levels : LevelArenaWF t.u.levels)
     (levelMap : Layered.Nbe.LevelMapFlatOK t.u)
-    (hints : HintBasesFlatOK t.scope.hints)
     (hshapeEq : builtins.reserved_shape nm = Result.ok (some (arity, shape)))
     (legal : AllReplies (LegalReply pureClosures o) q)
     (run : let b : Body pureSignature (ReservedVerdict × term.Terms) :=
@@ -3490,10 +3488,9 @@ private theorem validate_flat_after_shape {t : term.Terms} {ev : env.Environment
   replace legal := legal_after_body legal mk
   obtain ⟨⟨verdict, checked⟩, _, signatureRun, run⟩ := body_bind_ok run
   have storeScope := congrArg term.Terms.scope initialTerms |>.trans scope
-  have hints' : HintBasesFlatOK ck.en.t.scope.hints := by rw [storeScope]; exact hints
   have wf : EvalTransferWF ck.en :=
     ⟨storeScope.symm ▸ terms, initialTerms.symm ▸ nextLevels.mem, initialTerms.symm ▸ nextMap,
-      hints'.heads, hints'.previous, initialEnv.symm ▸ names, initialEnv.symm ▸ declMap,
+      initialEnv.symm ▸ names, initialEnv.symm ▸ declMap,
       initialEnv.symm ▸ nameMap, initialUniverses.symm ▸ (Layered.Nbe.Physical.store_default_levels store).mem,
       initialUniverses.symm ▸ (Layered.Nbe.store_default_spec store).1.clearable.uFlat⟩
   obtain ⟨signature, checkedMap⟩ :=
@@ -3526,7 +3523,6 @@ theorem builtins.validate_flat_run {t : term.Terms} {ev : env.Environment}
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (terms : TermStoreWF t.scope) (levels : LevelArenaWF t.u.levels)
     (levelMap : Layered.Nbe.LevelMapFlatOK t.u)
-    (hints : HintBasesFlatOK t.scope.hints)
     (legal : AllReplies (LegalReply pureClosures o) q)
     (run : (Twin.Body.Kernel.builtins.validate t ev ctx row).eval
       (Twin.Body.Kernel.builtins.validate t ev ctx row).entry q = Result.ok (out, rest)) :
@@ -3617,7 +3613,7 @@ theorem builtins.validate_flat_run {t : term.Terms} {ev : env.Environment}
         | inl _ =>
           have hshapeEq : builtins.reserved_shape nm = Result.ok (some (arity, shape)) :=
             shapeRun.trans (congrArg Result.ok (hRouteInl _ rfl))
-          exact validate_flat_after_shape names nameMap declMap terms levels levelMap hints hshapeEq legal run
+          exact validate_flat_after_shape names nameMap declMap terms levels levelMap hshapeEq legal run
       clear run
       revert shapeMatch
       cases shape with
@@ -3712,12 +3708,11 @@ theorem builtins.validate_flat_src {t : term.Terms} {ev : env.Environment}
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (terms : TermStoreWF t.scope) (levels : LevelArenaWF t.u.levels)
     (levelMap : Layered.Nbe.LevelMapFlatOK t.u)
-    (hints : HintBasesFlatOK t.scope.hints)
     (legal : AllReplies (LegalReply pureClosures o) q)
     (run : (Twin.Body.Kernel.builtins.validate t ev ctx row).eval
       (Twin.Body.Kernel.builtins.validate t ev ctx row).entry q = Result.ok (out, rest)) :
     builtins.validate t ev ctx row = Result.ok out :=
-  (builtins.validate_flat_run names nameMap declMap terms levels levelMap hints legal run).1
+  (builtins.validate_flat_run names nameMap declMap terms levels levelMap legal run).1
 
 end MappedInductiveSignature
 

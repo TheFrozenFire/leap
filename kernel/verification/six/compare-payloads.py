@@ -1,4 +1,4 @@
-"""Itemise owner fields and payloads independently in the complete six-root export."""
+"""Itemise owner fields and payloads independently in the complete release-claim export."""
 import csv, gzip, hashlib, json, subprocess, sys
 from pathlib import Path
 out=Path(sys.argv[1]); old,new=sys.argv[2:]

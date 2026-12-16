@@ -14,6 +14,7 @@ modules = [
   "Layered.Stateful.DeclareSignatureP",
   "Layered.Stateful.DeclareValidationP",
   "Layered.Stateful.FlushP",
+  "Layered.Stateful.InductiveFrontP",
   "Layered.Stateful.InductiveRunP",
   "Layered.Stateful.PureSim",
 ]
@@ -46,13 +47,13 @@ theorems = [
 
 [contracts."Kernel.declaration.Input.declare_inner"]
 theorems = [
-  { theorem = "Layered.Stateful.declare_axiom_armP" },
-  { theorem = "Layered.Stateful.declare_definition_armP" },
-  { theorem = "Layered.Stateful.declare_inductive_armP" },
-  { theorem = "Layered.Stateful.declare_mutual_armP" },
-  { theorem = "Layered.Stateful.declare_opaque_armP" },
-  { theorem = "Layered.Stateful.declare_quotient_armP" },
-  { theorem = "Layered.Stateful.declare_theorem_armP" },
+  { theorem = "Layered.Stateful.declare_axiom_armP", restriction = "Declaration.Axiom arm" },
+  { theorem = "Layered.Stateful.declare_definition_armP", restriction = "Declaration.Definition arm" },
+  { theorem = "Layered.Stateful.declare_inductive_armP", restriction = "Declaration.Inductive arm" },
+  { theorem = "Layered.Stateful.declare_mutual_armP", restriction = "Declaration.MutualDefinitions arm" },
+  { theorem = "Layered.Stateful.declare_opaque_armP", restriction = "Declaration.Opaque arm" },
+  { theorem = "Layered.Stateful.declare_quotient_armP", restriction = "Declaration.Quotient arm" },
+  { theorem = "Layered.Stateful.declare_theorem_armP", restriction = "Declaration.Theorem arm" },
 ]
 
 [contracts."Kernel.inductive.add_typed"]
@@ -67,6 +68,9 @@ theorems = [
   { theorem = "Layered.Check.check_block_recorded_holderP" },
   { theorem = "Layered.Stateful.check_block_neutral_runP" },
 ]
+
+[contracts."Kernel.inductive.validate_all"]
+theorems = [{ theorem = "Leap.Host.Transfer.inductive.validate_all_src" }]
 
 [contracts."Kernel.native.Verifier.holds"]
 theorems = [{ theorem = "Layered.Check.nativeHolds_positive_callsP" }]

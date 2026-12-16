@@ -17,9 +17,10 @@
 use super::plan::Plan;
 use lean_rt::prims::io::{Observed, Spawn};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// How many entries a workspace keeps: the most recently used.
@@ -215,8 +216,86 @@ fn is_query(s: &Spawn) -> bool {
     }
 }
 
+#[derive(PartialEq, Eq, Hash, Clone)]
+struct SpawnKey {
+    cmd: String,
+    args: Vec<String>,
+    cwd: PathBuf,
+    env: Vec<(String, Option<String>)>,
+    inherit_env: bool,
+}
+
+impl SpawnKey {
+    fn of(s: &Spawn) -> Self {
+        Self {
+            cmd: s.cmd.clone(),
+            args: s.args.clone(),
+            cwd: s.cwd.clone(),
+            env: s.env.clone(),
+            inherit_env: s.inherit_env,
+        }
+    }
+}
+
+#[derive(Default)]
+struct QueryCacheState {
+    depth: usize,
+    epoch: u64,
+    entries: HashMap<SpawnKey, (Option<i32>, String)>,
+}
+
+static QUERY_CACHE: Mutex<Option<QueryCacheState>> = Mutex::new(None);
+
+/// Scoped memoization of read-only Git queries ([`run_query`]) across the plan, catalog, and `natives-check`
+/// cache lookups of one CLI command. Cleared on [`invalidate_query_cache`] and when the last scope drops.
+pub struct QueryScope(());
+
+impl QueryScope {
+    pub fn enter() -> Self {
+        let mut guard = QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let state = guard.get_or_insert_with(QueryCacheState::default);
+        state.depth += 1;
+        Self(())
+    }
+}
+
+impl Drop for QueryScope {
+    fn drop(&mut self) {
+        let mut guard = QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(state) = guard.as_mut() {
+            state.depth = state.depth.saturating_sub(1);
+            if state.depth == 0 {
+                state.entries.clear();
+                state.epoch = state.epoch.wrapping_add(1);
+            }
+        }
+    }
+}
+
+/// Discard memoized read-only Git query results (called around subprocesses that may mutate the workspace).
+pub fn invalidate_query_cache() {
+    let mut guard = QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(state) = guard.as_mut() {
+        state.entries.clear();
+        state.epoch = state.epoch.wrapping_add(1);
+    }
+}
+
 /// Query `s` run again as the resolver ran it: its exit status and the hash of its output.
 fn run_query(s: &Spawn) -> (Option<i32>, String) {
+    let cached_key = {
+        let guard = QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        match guard.as_ref() {
+            Some(state) if state.depth > 0 => {
+                let key = SpawnKey::of(s);
+                if let Some(hit) = state.entries.get(&key) {
+                    return hit.clone();
+                }
+                Some((key, state.epoch))
+            }
+            _ => None,
+        }
+    };
     let mut c = std::process::Command::new(&s.cmd);
     c.args(&s.args).current_dir(&s.cwd).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     if !s.inherit_env {
@@ -228,10 +307,20 @@ fn run_query(s: &Spawn) -> (Option<i32>, String) {
             None => c.env_remove(name),
         };
     }
-    match c.output() {
+    let res = match c.output() {
         Ok(out) => (out.status.code(), blake3::hash(&out.stdout).to_hex().to_string()),
         Err(_) => (None, String::new()),
+    };
+    if let Some((key, epoch)) = cached_key {
+        let mut guard = QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(state) = guard.as_mut()
+            && state.depth > 0
+            && state.epoch == epoch
+        {
+            state.entries.insert(key, res.clone());
+        }
     }
+    res
 }
 
 /// What the observations `o` of a run that made `plan` give now, the environment variables of `given` (those the run
@@ -256,7 +345,10 @@ fn snapshot_with(o: &Observed, sources: &HashSet<&Path>, recorded: Option<&Snaps
             (r.stamps.get(i) == Some(&Some(s)) && s.settled(r.taken)).then(|| r.read[i].clone())
         });
         let content = kept.unwrap_or_else(|| match std::fs::read(path) {
-            Ok(bytes) if sources.contains(path.as_path()) || std::fs::canonicalize(path).is_ok_and(|c| sources.contains(c.as_path())) =>
+            Ok(bytes)
+                if recorded.is_some_and(|r| matches!(r.read.get(i), Some(Content::Header(_))))
+                    || sources.contains(path.as_path())
+                    || std::fs::canonicalize(path).is_ok_and(|c| sources.contains(c.as_path())) =>
                 Content::Header(format!("{:?}", std::str::from_utf8(&bytes).map(super::plan::parse_imports))),
             Ok(bytes) => Content::Hash(blake3::hash(&bytes).to_hex().to_string()),
             Err(_) => Content::Kind(kind(std::fs::metadata(path))),
@@ -482,15 +574,27 @@ pub fn refresh(entry: &Path, given: &[(&str, String)]) {
     if !plans.is_dir() {
         return;
     }
-    let (observed_bytes, plan_bytes) = {
+    let (observed_bytes, plan_bytes, prev_snap_bytes) = {
         let Ok(_guard) = lock_dir(plans, false) else { return };
         let Ok(observed_bytes) = std::fs::read(entry.join("observed.json")) else { return };
         let Ok(plan_bytes) = std::fs::read(entry.join("plan.json")) else { return };
-        (observed_bytes, plan_bytes)
+        let prev_snap_bytes = std::fs::read(entry.join("snapshot.json")).ok();
+        (observed_bytes, plan_bytes, prev_snap_bytes)
     };
     let Ok(observed) = serde_json::from_slice::<Observed>(&observed_bytes) else { return };
     let Ok(plan) = serde_json::from_slice::<Plan>(&plan_bytes) else { return };
-    let Some(snapshot) = snapshot(&observed, &plan, None, given) else { return };
+    let mut sources: HashSet<&Path> = plan.modules.iter().map(|m| m.file.as_path()).collect();
+    if let Some(prev) = prev_snap_bytes
+        .as_deref()
+        .and_then(|b| serde_json::from_slice::<Snapshot>(b).ok())
+    {
+        for (path, content) in observed.read.iter().zip(&prev.read) {
+            if matches!(content, Content::Header(_)) {
+                sources.insert(path.as_path());
+            }
+        }
+    }
+    let Some(snapshot) = snapshot_with(&observed, &sources, None, given) else { return };
     let Ok(snap_bytes) = serde_json::to_vec(&snapshot) else { return };
     if let Ok(_guard) = lock_dir(plans, true)
         && std::fs::read(entry.join("observed.json")).ok().as_deref() == Some(observed_bytes.as_slice())
@@ -680,12 +784,14 @@ struct KeyedSnapshot {
 #[derive(Serialize, Deserialize)]
 struct KeyedRow {
     value: Vec<u8>,
-    snap: usize,
+    base_snap: usize,
+    lib_snap: usize,
     seq: u64,
 }
 
 /// Look up cached JSON values for `keys` in a context-keyed table at `entry`, validating each referenced
-/// observation snapshot at most once per call (and settling any unsettled snapshots opportunistically).
+/// base and per-row observation snapshot at most once per call (and settling any unsettled snapshots
+/// opportunistically). A row hits iff both its shared base snapshot and its per-row snapshot match.
 pub fn lookup_keyed_values(entry: &Path, keys: &[&str], given: &[(&str, String)]) -> Vec<(String, Vec<u8>)> {
     if keys.is_empty() {
         return Vec::new();
@@ -700,25 +806,25 @@ pub fn lookup_keyed_values(entry: &Path, keys: &[&str], given: &[(&str, String)]
     let Ok(mut table) = serde_json::from_slice::<KeyedTable>(&raw) else { return Vec::new() };
     let mut checked: std::collections::HashMap<usize, Option<Snapshot>> = std::collections::HashMap::new();
     let mut settled_any = false;
+    let mut check_snap = |snap_idx: usize| -> bool {
+        if let Some(cached) = checked.get(&snap_idx) {
+            return cached.is_some();
+        }
+        let res = table.snaps.get(snap_idx).and_then(|ks| {
+            let now = snapshot_with(&ks.observed, &HashSet::new(), Some(&ks.snapshot), given)?;
+            now.same(&ks.snapshot).then_some(now)
+        });
+        if res.is_some() && table.snaps.get(snap_idx).is_some_and(|ks| !ks.snapshot.settled()) {
+            settled_any = true;
+        }
+        let ok = res.is_some();
+        checked.insert(snap_idx, res);
+        ok
+    };
     let mut hits = Vec::new();
     for &key in keys {
         let Some(row) = table.rows.get(key) else { continue };
-        let snap_idx = row.snap;
-        let valid = if let Some(cached) = checked.get(&snap_idx) {
-            cached.is_some()
-        } else {
-            let res = table.snaps.get(snap_idx).and_then(|ks| {
-                let now = snapshot_with(&ks.observed, &HashSet::new(), Some(&ks.snapshot), given)?;
-                now.same(&ks.snapshot).then_some(now)
-            });
-            if res.is_some() && table.snaps.get(snap_idx).is_some_and(|ks| !ks.snapshot.settled()) {
-                settled_any = true;
-            }
-            let ok = res.is_some();
-            checked.insert(snap_idx, res);
-            ok
-        };
-        if valid {
+        if check_snap(row.base_snap) && check_snap(row.lib_snap) {
             hits.push((key.to_owned(), row.value.clone()));
         }
     }
@@ -753,24 +859,39 @@ pub fn lookup_keyed_values(entry: &Path, keys: &[&str], given: &[(&str, String)]
     hits
 }
 
-/// Merge `(key, value_bytes)` rows sharing `observed` into the context-keyed table at `entry` with a single
-/// snapshot computation, bounding row retention at [`MAX_KEYED_ROWS`] (LRU), compacting unreferenced snapshots,
-/// and bounding context entries in `entry`'s parent directory at [`KEEP`].
-pub fn store_keyed_values(entry: &Path, rows: &[(&str, &[u8])], observed: &Observed, given: &[(&str, String)]) -> bool {
-    store_keyed_values_capped(entry, rows, observed, given, MAX_KEYED_ROWS)
+/// Merge `(key, value_bytes, row_observed)` rows sharing `base_observed` into the context-keyed table at `entry`
+/// (snapshotting `base_observed` once and each row's isolated observations independently), bounding row retention
+/// at [`MAX_KEYED_ROWS`] (LRU), compacting unreferenced snapshots, and bounding context entries in `entry`'s
+/// parent directory at [`KEEP`].
+pub fn store_keyed_values(
+    entry: &Path,
+    base_observed: &Observed,
+    rows: &[(&str, &[u8], &Observed)],
+    given: &[(&str, String)],
+) -> bool {
+    store_keyed_values_capped(entry, base_observed, rows, given, MAX_KEYED_ROWS)
 }
 
 fn store_keyed_values_capped(
     entry: &Path,
-    rows: &[(&str, &[u8])],
-    observed: &Observed,
+    base_observed: &Observed,
+    rows: &[(&str, &[u8], &Observed)],
     given: &[(&str, String)],
     max_rows: usize,
 ) -> bool {
     if rows.is_empty() {
         return true;
     }
-    let Some(snapshot) = snapshot_with(observed, &HashSet::new(), None, given) else { return false };
+    let Some(base_snapshot) = snapshot_with(base_observed, &HashSet::new(), None, given) else { return false };
+    let mut prepared: Vec<(&str, &[u8], &Observed, Snapshot)> = Vec::with_capacity(rows.len());
+    for &(k, v, row_obs) in rows {
+        if let Some(snap) = snapshot_with(row_obs, &HashSet::new(), None, given) {
+            prepared.push((k, v, row_obs, snap));
+        }
+    }
+    if prepared.is_empty() {
+        return false;
+    }
     let Some(dir) = entry.parent() else { return false };
     if std::fs::create_dir_all(dir).is_err() {
         return false;
@@ -781,12 +902,14 @@ fn store_keyed_values_capped(
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
-    let snap_idx = table.snaps.len();
-    table.snaps.push(KeyedSnapshot { observed: observed.clone(), snapshot });
-    for &(k, v) in rows {
+    let base_idx = table.snaps.len();
+    table.snaps.push(KeyedSnapshot { observed: base_observed.clone(), snapshot: base_snapshot });
+    for (k, v, row_obs, row_snap) in prepared {
+        let lib_idx = table.snaps.len();
+        table.snaps.push(KeyedSnapshot { observed: row_obs.clone(), snapshot: row_snap });
         let seq = table.next_seq;
         table.next_seq = table.next_seq.wrapping_add(1);
-        table.rows.insert(k.to_owned(), KeyedRow { value: v.to_vec(), snap: snap_idx, seq });
+        table.rows.insert(k.to_owned(), KeyedRow { value: v.to_vec(), base_snap: base_idx, lib_snap: lib_idx, seq });
     }
     if table.rows.len() > max_rows {
         let mut by_age: Vec<(u64, String)> = table.rows.iter().map(|(k, r)| (r.seq, k.clone())).collect();
@@ -799,7 +922,10 @@ fn store_keyed_values_capped(
     // Compact snapshots to only those still referenced by surviving rows.
     let mut used = vec![false; table.snaps.len()];
     for row in table.rows.values() {
-        if let Some(slot) = used.get_mut(row.snap) {
+        if let Some(slot) = used.get_mut(row.base_snap) {
+            *slot = true;
+        }
+        if let Some(slot) = used.get_mut(row.lib_snap) {
             *slot = true;
         }
     }
@@ -813,7 +939,8 @@ fn store_keyed_values_capped(
     }
     table.snaps = new_snaps;
     for row in table.rows.values_mut() {
-        row.snap = remap[row.snap];
+        row.base_snap = remap[row.base_snap];
+        row.lib_snap = remap[row.lib_snap];
     }
     let Ok(bytes) = serde_json::to_vec(&table) else { return false };
     if entry.is_dir() {
@@ -1149,38 +1276,66 @@ mod tests {
     #[test]
     fn keyed_values_retain_more_than_keep_rows_with_independent_snapshots_and_bounds() {
         let dir = Dir::new("keyed-values");
-        let watched_batch = dir.0.join("batch.c");
-        let watched_solo = dir.0.join("solo.c");
-        std::fs::write(&watched_batch, "int b = 1;\n").unwrap();
-        std::fs::write(&watched_solo, "int s = 1;\n").unwrap();
-        let mut obs_batch = Observed::default();
-        obs_batch.read.insert(watched_batch.clone());
-        let mut obs_solo = Observed::default();
-        obs_solo.read.insert(watched_solo.clone());
+        let base_file = dir.0.join("lakefile.lean");
+        let shared_h = dir.0.join("common.h");
+        let a_file = dir.0.join("a.c");
+        let b_file = dir.0.join("b.c");
+        std::fs::write(&base_file, "-- lakefile v1\n").unwrap();
+        std::fs::write(&shared_h, "#define X 1\n").unwrap();
+        std::fs::write(&a_file, "int a = 1;\n").unwrap();
+        std::fs::write(&b_file, "int b = 1;\n").unwrap();
+        let mut obs_base = Observed::default();
+        obs_base.read.insert(base_file.clone());
+        let mut obs_a = Observed::default();
+        obs_a.read.insert(shared_h.clone());
+        obs_a.read.insert(a_file.clone());
+        let mut obs_b = Observed::default();
+        obs_b.read.insert(shared_h.clone());
+        obs_b.read.insert(b_file.clone());
 
         let cache_dir = dir.0.join("natives-check");
         let ctx = cache_dir.join("00000000000000000000000000000001");
-        // Store 12 rows (> KEEP=8) in one batch and verify zero self-eviction.
+        // Store 12 rows (> KEEP=8) in one batch with isolated per-row observations.
         let owned: Vec<(String, Vec<u8>)> = (1..=12)
             .map(|i| (format!("pkg Nat{i}"), format!("{{\"lib\":\"Nat{i}\"}}").into_bytes()))
             .collect();
-        let pairs: Vec<(&str, &[u8])> = owned.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
-        assert!(store_keyed_values(&ctx, &pairs, &obs_batch, &[]));
+        let rows: Vec<(&str, &[u8], &Observed)> = owned
+            .iter()
+            .enumerate()
+            .map(|(idx, (k, v))| (k.as_str(), v.as_slice(), if idx == 0 { &obs_a } else { &obs_b }))
+            .collect();
+        assert!(store_keyed_values(&ctx, &obs_base, &rows, &[]));
         let keys: Vec<&str> = owned.iter().map(|(k, _)| k.as_str()).collect();
-        let hits = lookup_keyed_values(&ctx, &keys, &[]);
-        assert_eq!(hits.len(), 12, "all 12 rows (> KEEP=8) must survive in one context entry");
+        assert_eq!(lookup_keyed_values(&ctx, &keys, &[]).len(), 12);
 
-        // Store an independently observed row; editing batch.c must invalidate batch rows but keep solo valid.
-        assert!(store_keyed_values(&ctx, &[("pkg Solo", b"{\"lib\":\"Solo\"}")], &obs_solo, &[]));
-        std::fs::write(&watched_batch, "int b = 2;\n").unwrap();
-        let after_edit = lookup_keyed_values(&ctx, &["pkg Nat1", "pkg Nat12", "pkg Solo"], &[]);
-        assert_eq!(after_edit, vec![("pkg Solo".to_owned(), b"{\"lib\":\"Solo\"}".to_vec())]);
+        // Editing exclusive a.c invalidates only Nat1; Nat2..Nat12 remain warm.
+        std::fs::write(&a_file, "int a = 2;\n").unwrap();
+        let after_a = lookup_keyed_values(&ctx, &["pkg Nat1", "pkg Nat2", "pkg Nat12"], &[]);
+        assert_eq!(after_a.len(), 2);
+        assert!(after_a.iter().any(|(k, _)| k == "pkg Nat2"));
+        assert!(after_a.iter().any(|(k, _)| k == "pkg Nat12"));
+
+        // Editing shared common.h invalidates remaining rows too.
+        std::fs::write(&shared_h, "#define X 2\n").unwrap();
+        assert!(lookup_keyed_values(&ctx, &["pkg Nat2", "pkg Nat12"], &[]).is_empty());
+
+        // Re-store fresh rows and verify editing shared base_file invalidates all rows.
+        assert!(store_keyed_values(&ctx, &obs_base, &[("pkg A", b"A", &obs_a), ("pkg B", b"B", &obs_b)], &[]));
+        assert_eq!(lookup_keyed_values(&ctx, &["pkg A", "pkg B"], &[]).len(), 2);
+        std::fs::write(&base_file, "-- lakefile v2\n").unwrap();
+        assert!(lookup_keyed_values(&ctx, &["pkg A", "pkg B"], &[]).is_empty());
 
         // Bounded retention: cap at 4 rows drops oldest rows and compacts unreferenced snapshots.
         assert!(store_keyed_values_capped(
             &ctx,
-            &[("pkg K1", b"1"), ("pkg K2", b"2"), ("pkg K3", b"3"), ("pkg K4", b"4"), ("pkg K5", b"5")],
-            &obs_solo,
+            &obs_base,
+            &[
+                ("pkg K1", b"1", &obs_b),
+                ("pkg K2", b"2", &obs_b),
+                ("pkg K3", b"3", &obs_b),
+                ("pkg K4", b"4", &obs_b),
+                ("pkg K5", b"5", &obs_b),
+            ],
             &[],
             4,
         ));
@@ -1188,7 +1343,8 @@ mod tests {
         assert_eq!(table.rows.len(), 4);
         assert!(!table.rows.contains_key("pkg K1"));
         assert!(table.rows.contains_key("pkg K5"));
-        assert_eq!(table.snaps.len(), 1, "unreferenced batch snapshot must be compacted away");
+        // 1 shared base_snap + 4 per-row lib_snaps = 5 surviving snapshots (older ones compacted away).
+        assert_eq!(table.snaps.len(), 5, "unreferenced snapshots must be compacted away");
     }
 
     #[test]
@@ -1228,5 +1384,38 @@ mod tests {
         // Header change invalidates lookup_for_file.
         std::fs::write(&real_file, "import Init\ndef a := 1\n").unwrap();
         assert!(lookup_for_file(&plans_dir, &ctx, &real_file, &[], &[]).is_none());
+    }
+
+    #[test]
+    fn scanned_sibling_header_files_survive_body_edits_and_invalidate_on_header_change() {
+        let dir = Dir::new("scanned-sibling-headers");
+        let d = dir.path();
+        let target = d.join("A.lean");
+        let sibling = d.join("B.lean");
+        std::fs::write(&target, "def a := 1\n").unwrap();
+        std::fs::write(&sibling, "import Init\ndef b := 1\n").unwrap();
+
+        let p = plan(d);
+        let plan_bytes = serde_json::to_vec(&p).unwrap();
+        let mut o = Observed::default();
+        o.read.insert(target.clone());
+        o.read.insert(sibling.clone());
+        // Pass both `plan.modules` and extra header-scanned sibling files in `sources`.
+        let sources = vec![target.clone(), sibling.clone()];
+        let entry = d.join("plans").join(key(d, d, d, d, &[String::from("A")]));
+        assert!(store_bytes(&entry, &plan_bytes, &sources, &o, &[]));
+
+        // Editing sibling's body below its imports keeps the plan valid.
+        std::fs::write(&sibling, "import Init\ndef b := 2\n-- body edit\n").unwrap();
+        assert!(lookup(&entry, &[]).is_some(), "sibling body edit must not invalidate cached plan");
+
+        // Refreshing the snapshot preserves header-only tracking for scanned sibling files.
+        refresh(&entry, &[]);
+        std::fs::write(&sibling, "import Init\ndef b := 3\n").unwrap();
+        assert!(lookup(&entry, &[]).is_some(), "refresh must preserve sibling header-only tracking");
+
+        // Editing sibling's import header invalidates the cached plan.
+        std::fs::write(&sibling, "import Init\nimport Std\ndef b := 3\n").unwrap();
+        assert!(lookup(&entry, &[]).is_none(), "sibling header edit must invalidate cached plan");
     }
 }

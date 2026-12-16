@@ -10,19 +10,10 @@ without depending on `CallFrames`, `Transactions`, or `NativeVerdicts`. -/
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Terms
 open Layered.Check Layered.Stateful Layered.Terms
 
 namespace Layered.Check.HintUnpacked
-
-private theorem arc_exclusive_mut_eq {T : Type} {a : alloc.sync.Arc T} {t : T} {back : T → alloc.sync.Arc T}
-    (h : verified_exclusive.arc_exclusive_mut a = Result.ok (t, back)) : t = a ∧ ∀ y, back y = y := by
-  unfold verified_exclusive.arc_exclusive_mut at h
-  rw [alloc.sync.Arc.get_mut.eq_source] at h
-  simp only [alloc.sync.Arc.get_mut.source, bind_ok, core.option.Option.expect0Mut1T0,
-    core.option.Option.unwrapMut0T0, Aeneas.Std.uncurry_apply_pair] at h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  exact ⟨rfl, fun _ => rfl⟩
 
 /-- Inserting into an interner keeps its leases and whether its base map is mapped. -/
 theorem interner_insert_backing {K V : Type} {hH : core.hash.Hash K} {hE : core.cmp.Eq K}
@@ -412,7 +403,7 @@ theorem interner_remove_exact_backing {K V : Type} {hh : core.hash.Hash K} {he :
     (h : verified_interner.Interner.remove_exact hh he hs hc pr I k = Result.ok (b, I')) :
     I'.leases = I.leases ∧ I'.base.flat.isNone = I.base.flat.isNone := by
   unfold verified_interner.Interner.remove_exact at h
-  unwind h using [arc_exclusive_mut_eq, Leap.Image.map_remove_flat]
+  unwind h using [arc_exclusive_mut_eq, map_remove_flat]
   all_goals (cases Result.ok_injective h; simp_all)
 
 theorem termHints_pop_backing {th th' : scope_backend.TermHints} {tag id : U32} {b : Bool}
@@ -424,11 +415,6 @@ theorem termHints_pop_backing {th th' : scope_backend.TermHints} {tag id : U32} 
   all_goals
     cases Result.ok_injective h
     refine ⟨rfl, by simp_all, by simp_all, HintBasesUnpacked.of_isNone ?_ ?_⟩ <;> simp_all
-
-theorem termHints_pop_unpacked {th th' : scope_backend.TermHints} {tag id : U32} {b : Bool}
-    (h : scope_backend.TermHints.pop th tag id = Result.ok (b, th')) :
-    HintBasesUnpacked th → HintBasesUnpacked th' :=
-  (termHints_pop_backing h).2.2.2
 
 local macro "scope_key_return " h:ident : tactic => `(tactic| (
   subst_pairs

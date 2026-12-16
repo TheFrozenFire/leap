@@ -29,7 +29,7 @@ private theorem put_decls_flat {ev ev' : env.Environment} {d : alloc.sync.Arc en
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hdm)
     unfold alloc.sync.Arc.make_mut at hmm
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmm)
-    exact Leap.Image.map_insert_flat hins
+    exact map_insert_flat hins
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨⟨m1, back⟩, hdm, h⟩ := bind_eq_ok h
@@ -42,7 +42,7 @@ private theorem put_decls_flat {ev ev' : env.Environment} {d : alloc.sync.Arc en
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hdm)
     unfold alloc.sync.Arc.make_mut at hmm
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmm)
-    exact Leap.Image.map_insert_flat hins
+    exact map_insert_flat hins
 
 /-- `inductive::replace` (`inductive.rs:2173-2175`): a legal twin run gives the source's result. -/
 theorem inductive.replace_src {input out : parse.Input} {d : env.Decl}
@@ -264,7 +264,7 @@ theorem inductive.verify_recs_loop1_src {iter : core.slice.iter.Iter U32}
     have flat1 : ∀ fm, m1.flat = some fm →
         FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries := by
       intro fm hf
-      rw [storage.Map.remove_flat remEq] at hf
+      rw [map_remove_flat remEq] at hf
       exact flat fm hf
     obtain ⟨_, pre⟩ := body_prefix _ _ remRun
     exact ih () (it1, m1) _ _ _ (MBody.evalWith_call_ok run0) flat1 (allReplies_suffix (pre ▸ legal0))

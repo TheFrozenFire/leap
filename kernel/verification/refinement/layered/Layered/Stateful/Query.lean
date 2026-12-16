@@ -5320,37 +5320,42 @@ private theorem verifierSuccBacking {t t' : term.Terms} {l out : U32}
   cases Result.ok_injective h
   exact kept
 
-private theorem validation_named_const_backing {ck : check.Checker} {nm : Str} {us : Slice U32}
+private theorem validationNamedConstFrame {keeps : term.Terms → term.Terms → Prop}
+    (laws : CheckerTermFrame keeps) {ck : check.Checker} {nm : Str} {us : Slice U32}
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
-    (h : check.Checker.named_const ck nm us = .ok out) : TermsBackingKept ck.en.t out.2.en.t := by
+    (h : check.Checker.named_const ck nm us = .ok out) : keeps ck.en.t out.2.en.t := by
   unfold check.Checker.named_const at h
-  unwind h using [verifierConstBacking]
-  all_goals query_backing_return h
+  let verifierConst := @recursorConstantFrame keeps laws
+  unwind h using [verifierConst]
+  all_goals rec_terms_return h keeps laws
 
-private theorem validation_local_backing {ck : check.Checker} {ty : U32} {value binder : Option U32}
-    {out : U32 × check.Checker} (h : check.Checker.local ck ty value binder = .ok out) :
-    TermsBackingKept ck.en.t out.2.en.t := queryCheckerLocalBacking (e := out.1) h
-
-private theorem validation_succ_backing {t : term.Terms} {l : U32} {out : U32 × term.Terms}
-    (h : term.Terms.succ t l = .ok out) : TermsBackingKept t out.2 :=
-  verifierSuccBacking (out := out.1) h
+private theorem validationSuccFrame {keeps : term.Terms → term.Terms → Prop}
+    (laws : CheckerTermFrame keeps) {t : term.Terms} {l : U32} {out : U32 × term.Terms}
+    (h : term.Terms.succ t l = .ok out) : keeps t out.2 := by
+  unfold term.Terms.succ term.Universes.succ at h
+  obtain ⟨step, call, h⟩ := bind_eq_ok h
+  obtain ⟨i, u⟩ := step
+  have leveled : term.Terms.level t (.Succ l) = .ok (i, { t with u }) := by
+    simp only [term.Terms.level, call, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  cases Result.ok_injective h
+  exact laws.level leveled
 
 open Layered.Session.ValidateHelpers
 
 -- Follow the reserved-name tests in ValidateMap. At each nested sum, retain the
 -- outstanding return equations and the backing frame up to the common sort nodes.
 
-start_proof validation_expected_type_backing {ck ck' : check.Checker} {nm : Str} {u : U32}
+start_proof validationExpectedTypeFrame {keeps : term.Terms → term.Terms → Prop}
+    (laws : CheckerTermFrame keeps) (binds : CheckerBindFrame keeps) {ck ck' : check.Checker} {nm : Str} {u : U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (h : builtins.expected_type ck nm u = .ok (r, ck')) : TermsBackingKept ck.en.t ck'.en.t := by
+    (h : builtins.expected_type ck nm u = .ok (r, ck')) : keeps ck.en.t ck'.en.t := by
   unfold builtins.expected_type at h
   obtain ⟨⟨one, t⟩, h0, h⟩ := bind_eq_ok h
   obtain ⟨⟨prop, t1⟩, h1', h⟩ := bind_eq_ok h
   obtain ⟨⟨type_, t2⟩, h2', h⟩ := bind_eq_ok h
   obtain ⟨⟨sort_u, t3⟩, h3', h⟩ := bind_eq_ok h
-  have ht3 : TermsBackingKept ck.en.t t3 :=
-    ((validation_succ_backing h0).trans (queryNodeBacking h1')).trans
-      ((queryNodeBacking h2').trans (queryNodeBacking h3'))
+  have ht3 : keeps ck.en.t t3 :=
+    (laws.trans ((laws.trans (validationSuccFrame laws h0) (laws.node h1'))) ((laws.trans (laws.node h2') (laws.node h3'))))
   by_cases h1 : nm = toStr "False"
   · subst h1; have h := peel_str_eq h; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ht3
   have h := peel_str_ne h1 h
@@ -5364,16 +5369,16 @@ start_proof validation_expected_type_backing {ck ck' : check.Checker} {nm : Str}
   · subst h4; have h := peel_str_eq h; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ht3
   have h := peel_str_ne h4 h
   by_cases h5 : nm = toStr "True.intro"
-  · subst h5; have h := peel_str_eq h; obtain ⟨_, -, h⟩ := bind_eq_ok h; exact ht3.trans (validation_named_const_backing h)
+  · subst h5; have h := peel_str_eq h; obtain ⟨_, -, h⟩ := bind_eq_ok h; exact (laws.trans ht3 (validationNamedConstFrame laws h))
   have h := peel_str_ne h5 h
   by_cases h6 : nm = toStr "Nat.zero"
-  · subst h6; have h := peel_str_eq h; obtain ⟨_, -, h⟩ := bind_eq_ok h; exact ht3.trans (validation_named_const_backing h)
+  · subst h6; have h := peel_str_eq h; obtain ⟨_, -, h⟩ := bind_eq_ok h; exact (laws.trans ht3 (validationNamedConstFrame laws h))
   have h := peel_str_ne h6 h
   by_cases h7 : nm = toStr "Nat.succ"
   · subst h7; have h := peel_str_eq h
     obtain ⟨_, -, h⟩ := bind_eq_ok h
     obtain ⟨⟨r0, ck1⟩, hnc, h⟩ := bind_eq_ok h
-    have hck1 : TermsBackingKept ck.en.t ck1.en.t := ht3.trans (validation_named_const_backing hnc)
+    have hck1 : keeps ck.en.t ck1.en.t := (laws.trans ht3 (validationNamedConstFrame laws hnc))
     cases r0 with
     | Err _ => obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hck1
     | Ok val =>
@@ -5381,19 +5386,19 @@ start_proof validation_expected_type_backing {ck ck' : check.Checker} {nm : Str}
       obtain ⟨_, -, h⟩ := bind_eq_ok h
       obtain ⟨⟨_, ck3⟩, hb, h⟩ := bind_eq_ok h
       obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact (hck1.trans (validation_local_backing hl)).trans (queryBindBacking hb)
-  clear * - ht3 h h7
+      exact (laws.trans ((laws.trans hck1 (checkerLocalFrame laws hl))) (CheckerBindFrame.step binds hb))
+  clear * - laws binds ht3 h h7
 
-resume_proof validation_expected_type_backing := by
+resume_proof validationExpectedTypeFrame := by
   have h := peel_str_ne h7 h
   by_cases h8 : nm = toStr "Bool.false"
   · subst h8; have h := peel_str_sum_eq h; rw [bind_ok] at h
-    obtain ⟨_, -, h⟩ := bind_eq_ok h; exact ht3.trans (validation_named_const_backing h)
+    obtain ⟨_, -, h⟩ := bind_eq_ok h; exact (laws.trans ht3 (validationNamedConstFrame laws h))
   have h := peel_str_sum_ne h8 h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   by_cases h9 : nm = toStr "Bool.true"
   · subst h9; have hs := peel_str_eq hs; cases Result.ok_injective hs
-    obtain ⟨_, -, h⟩ := bind_eq_ok h; exact ht3.trans (validation_named_const_backing h)
+    obtain ⟨_, -, h⟩ := bind_eq_ok h; exact (laws.trans ht3 (validationNamedConstFrame laws h))
   have hs := peel_str_ne h9 hs
   by_cases h10 : nm = toStr "Eq"
   · subst h10; have hs := peel_str_sum_eq hs; rw [bind_ok] at hs
@@ -5405,8 +5410,7 @@ resume_proof validation_expected_type_backing := by
     obtain ⟨⟨_, ck4⟩, hb, hs⟩ := bind_eq_ok hs
     cases Result.ok_injective hs
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact (((ht3.trans (validation_local_backing hl1)).trans (validation_local_backing hl2)).trans
-      (validation_local_backing hl3)).trans (queryBindBacking hb)
+    exact (laws.trans ((laws.trans ((laws.trans ((laws.trans ht3 (checkerLocalFrame laws hl1))) (checkerLocalFrame laws hl2))) (checkerLocalFrame laws hl3))) (CheckerBindFrame.step binds hb))
   have hs := peel_str_sum_ne h10 hs
   obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
   by_cases h11 : nm = toStr "Eq.refl"
@@ -5416,8 +5420,7 @@ resume_proof validation_expected_type_backing := by
     have hs := peel_str_ne h10 hs
     obtain ⟨_, -, hs⟩ := bind_eq_ok hs
     obtain ⟨⟨r0, ck3⟩, hnc, hs⟩ := bind_eq_ok hs
-    have hck3 := ((ht3.trans (validation_local_backing hl1)).trans (validation_local_backing hl2)).trans
-      (validation_named_const_backing hnc)
+    have hck3 := (laws.trans ((laws.trans ((laws.trans ht3 (checkerLocalFrame laws hl1))) (checkerLocalFrame laws hl2))) (validationNamedConstFrame laws hnc))
     cases r0 with
     | Err _ =>
       cases Result.ok_injective hs; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hck3
@@ -5428,10 +5431,10 @@ resume_proof validation_expected_type_backing := by
       obtain ⟨⟨_, ck4⟩, hb, hs⟩ := bind_eq_ok hs
       cases Result.ok_injective hs
       obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact (hck3.trans (verifierAppsBacking happs)).trans (queryBindBacking hb)
-  clear * - ht3 h hs hs1 h11
+      exact (laws.trans ((laws.trans hck3 (recursorAppsFrame laws happs))) (CheckerBindFrame.step binds hb))
+  clear * - laws binds ht3 h hs hs1 h11
 
-resume_proof validation_expected_type_backing := by
+resume_proof validationExpectedTypeFrame := by
   have hs1 := peel_str_ne h11 hs1
   by_cases h12 : nm = toStr "Nonempty"
   · subst h12; have hs1 := peel_str_sum_eq hs1; rw [bind_ok] at hs1
@@ -5441,7 +5444,7 @@ resume_proof validation_expected_type_backing := by
     obtain ⟨⟨_, ck2⟩, hb, hs1⟩ := bind_eq_ok hs1
     cases Result.ok_injective hs1; cases Result.ok_injective hs
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact (ht3.trans (validation_local_backing hl1)).trans (queryBindBacking hb)
+    exact (laws.trans ((laws.trans ht3 (checkerLocalFrame laws hl1))) (CheckerBindFrame.step binds hb))
   have hs1 := peel_str_sum_ne h12 hs1
   obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
   by_cases h13 : nm = toStr "Nonempty.intro"
@@ -5450,7 +5453,7 @@ resume_proof validation_expected_type_backing := by
     have hs1 := peel_str_ne h12 hs1
     obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
     obtain ⟨⟨r0, ck2⟩, hnc, hs1⟩ := bind_eq_ok hs1
-    have hck2 := (ht3.trans (validation_local_backing hl1)).trans (validation_named_const_backing hnc)
+    have hck2 := (laws.trans ((laws.trans ht3 (checkerLocalFrame laws hl1))) (validationNamedConstFrame laws hnc))
     cases r0 with
     | Err _ =>
       cases Result.ok_injective hs1; cases Result.ok_injective hs
@@ -5463,7 +5466,7 @@ resume_proof validation_expected_type_backing := by
       obtain ⟨⟨_, ck4⟩, hb, hs1⟩ := bind_eq_ok hs1
       cases Result.ok_injective hs1; cases Result.ok_injective hs
       obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ((hck2.trans (queryAppBacking happ)).trans (validation_local_backing hl3)).trans (queryBindBacking hb)
+      exact (laws.trans ((laws.trans ((laws.trans hck2 (recursorAppTermFrame laws happ))) (checkerLocalFrame laws hl3))) (CheckerBindFrame.step binds hb))
   have hs2 := peel_str_ne h13 hs2
   by_cases h14 : nm = toStr "Classical.choice"
   · subst h14; have hs2 := peel_str_eq hs2; cases Result.ok_injective hs2
@@ -5471,7 +5474,7 @@ resume_proof validation_expected_type_backing := by
     have hs1 := peel_str_ne h12 hs1
     obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
     obtain ⟨⟨r0, ck2⟩, hnc, hs1⟩ := bind_eq_ok hs1
-    have hck2 := (ht3.trans (validation_local_backing hl1)).trans (validation_named_const_backing hnc)
+    have hck2 := (laws.trans ((laws.trans ht3 (checkerLocalFrame laws hl1))) (validationNamedConstFrame laws hnc))
     cases r0 with
     | Err _ =>
       cases Result.ok_injective hs1; cases Result.ok_injective hs
@@ -5484,10 +5487,10 @@ resume_proof validation_expected_type_backing := by
       obtain ⟨⟨_, ck4⟩, hb, hs1⟩ := bind_eq_ok hs1
       cases Result.ok_injective hs1; cases Result.ok_injective hs
       obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ((hck2.trans (queryAppBacking happ)).trans (validation_local_backing hl3)).trans (queryBindBacking hb)
-  clear * - ht3 h hs hs1 hs2 h14
+      exact (laws.trans ((laws.trans ((laws.trans hck2 (recursorAppTermFrame laws happ))) (checkerLocalFrame laws hl3))) (CheckerBindFrame.step binds hb))
+  clear * - laws binds ht3 h hs hs1 hs2 h14
 
-resume_proof validation_expected_type_backing := by
+resume_proof validationExpectedTypeFrame := by
   have hs2 := peel_str_ne h14 hs2
   by_cases h15 : nm = toStr "Iff"
   · subst h15; have hs2 := peel_str_sum_eq hs2; rw [bind_ok] at hs2
@@ -5498,7 +5501,7 @@ resume_proof validation_expected_type_backing := by
     obtain ⟨⟨_, ck3⟩, hb, hs2⟩ := bind_eq_ok hs2
     cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ((ht3.trans (validation_local_backing hl1)).trans (validation_local_backing hl2)).trans (queryBindBacking hb)
+    exact (laws.trans ((laws.trans ((laws.trans ht3 (checkerLocalFrame laws hl1))) (checkerLocalFrame laws hl2))) (CheckerBindFrame.step binds hb))
   have hs2 := peel_str_sum_ne h15 hs2
   obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
   by_cases h16 : nm = toStr "Iff.intro"
@@ -5508,8 +5511,7 @@ resume_proof validation_expected_type_backing := by
     have hs2 := peel_str_ne h15 hs2
     obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
     obtain ⟨⟨r0, ck3⟩, hnc, hs2⟩ := bind_eq_ok hs2
-    have hck3 := ((ht3.trans (validation_local_backing hl1)).trans (validation_local_backing hl2)).trans
-      (validation_named_const_backing hnc)
+    have hck3 := (laws.trans ((laws.trans ((laws.trans ht3 (checkerLocalFrame laws hl1))) (checkerLocalFrame laws hl2))) (validationNamedConstFrame laws hnc))
     cases r0 with
     | Err _ =>
       cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
@@ -5530,10 +5532,7 @@ resume_proof validation_expected_type_backing := by
       obtain ⟨⟨_, ck10⟩, hb10, hs2⟩ := bind_eq_ok hs2
       cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
       obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact (((((((hck3.trans (verifierAppsBacking happs)).trans (validation_local_backing hl4)).trans
-        (queryBindBacking hb5)).trans (validation_local_backing hl6)).trans
-        (queryBindBacking hb7)).trans (validation_local_backing hl8)).trans
-        (validation_local_backing hl9)).trans (queryBindBacking hb10)
+      exact (laws.trans ((laws.trans ((laws.trans ((laws.trans ((laws.trans ((laws.trans ((laws.trans ((laws.trans hck3 (recursorAppsFrame laws happs))) (checkerLocalFrame laws hl4))) (CheckerBindFrame.step binds hb5))) (checkerLocalFrame laws hl6))) (CheckerBindFrame.step binds hb7))) (checkerLocalFrame laws hl8))) (checkerLocalFrame laws hl9))) (CheckerBindFrame.step binds hb10))
   have hs3 := peel_str_ne h16 hs3
   by_cases h17 : nm = toStr "propext"
   · subst h17; have hs3 := peel_str_eq hs3; cases Result.ok_injective hs3
@@ -5542,8 +5541,7 @@ resume_proof validation_expected_type_backing := by
     have hs2 := peel_str_ne h15 hs2
     obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
     obtain ⟨⟨r0, ck3⟩, hnc, hs2⟩ := bind_eq_ok hs2
-    have hck3 := ((ht3.trans (validation_local_backing hl1)).trans (validation_local_backing hl2)).trans
-      (validation_named_const_backing hnc)
+    have hck3 := (laws.trans ((laws.trans ((laws.trans ht3 (checkerLocalFrame laws hl1))) (checkerLocalFrame laws hl2))) (validationNamedConstFrame laws hnc))
     cases r0 with
     | Err _ =>
       cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
@@ -5555,8 +5553,7 @@ resume_proof validation_expected_type_backing := by
       obtain ⟨⟨_, ck4⟩, hl4, hs2⟩ := bind_eq_ok hs2
       obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
       obtain ⟨⟨r1, ck5⟩, hnc1, hs2⟩ := bind_eq_ok hs2
-      have hck5 := ((hck3.trans (verifierAppsBacking happs)).trans (validation_local_backing hl4)).trans
-        (validation_named_const_backing hnc1)
+      have hck5 := (laws.trans ((laws.trans ((laws.trans hck3 (recursorAppsFrame laws happs))) (checkerLocalFrame laws hl4))) (validationNamedConstFrame laws hnc1))
       cases r1 with
       | Err _ =>
         cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
@@ -5568,10 +5565,10 @@ resume_proof validation_expected_type_backing := by
         obtain ⟨⟨_, ck6⟩, hb6, hs2⟩ := bind_eq_ok hs2
         cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
         obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact (hck5.trans (verifierAppsBacking happs1)).trans (queryBindBacking hb6)
-  clear * - ht3 h hs hs1 hs2 hs3 h17
+        exact (laws.trans ((laws.trans hck5 (recursorAppsFrame laws happs1))) (CheckerBindFrame.step binds hb6))
+  clear * - laws binds ht3 h hs hs1 hs2 hs3 h17
 
-finish_proof validation_expected_type_backing := by
+finish_proof validationExpectedTypeFrame := by
   have hs3 := peel_str_ne h17 hs3
   by_cases h18 : nm = toStr "Quot.sound"
   · subst h18
@@ -5587,10 +5584,7 @@ finish_proof validation_expected_type_backing := by
     obtain ⟨⟨_, ck6⟩, hl6, hs3⟩ := bind_eq_ok hs3
     obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
     obtain ⟨⟨r0, ck7⟩, hnc7, hs3⟩ := bind_eq_ok hs3
-    have hck7 := (((((((ht3.trans (validation_local_backing hl1)).trans (validation_local_backing hl2)).trans
-      (validation_local_backing hl3)).trans (queryBindBacking hb4)).trans
-      (validation_local_backing hl5)).trans (verifierAppsBacking ha4)).trans
-      (validation_local_backing hl6)).trans (validation_named_const_backing hnc7)
+    have hck7 := (laws.trans ((laws.trans ((laws.trans ((laws.trans ((laws.trans ((laws.trans ((laws.trans ((laws.trans ht3 (checkerLocalFrame laws hl1))) (checkerLocalFrame laws hl2))) (checkerLocalFrame laws hl3))) (CheckerBindFrame.step binds hb4))) (checkerLocalFrame laws hl5))) (recursorAppsFrame laws ha4))) (checkerLocalFrame laws hl6))) (validationNamedConstFrame laws hnc7))
     cases r0 with
     | Err _ =>
       cases Result.ok_injective hs3; cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
@@ -5600,7 +5594,7 @@ finish_proof validation_expected_type_backing := by
       obtain ⟨⟨_, t5⟩, ha5, hs3⟩ := bind_eq_ok hs3
       obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
       obtain ⟨⟨r1, ck8⟩, hnc8, hs3⟩ := bind_eq_ok hs3
-      have hck8 := (hck7.trans (verifierAppsBacking ha5)).trans (validation_named_const_backing hnc8)
+      have hck8 := (laws.trans ((laws.trans hck7 (recursorAppsFrame laws ha5))) (validationNamedConstFrame laws hnc8))
       cases r1 with
       | Err _ =>
         cases Result.ok_injective hs3; cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
@@ -5612,8 +5606,7 @@ finish_proof validation_expected_type_backing := by
         obtain ⟨⟨_, t7⟩, ha7, hs3⟩ := bind_eq_ok hs3
         obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
         obtain ⟨⟨r2, ck9⟩, hnc9, hs3⟩ := bind_eq_ok hs3
-        have hck9 := ((hck8.trans (verifierAppsBacking ha6)).trans (verifierAppsBacking ha7)).trans
-          (validation_named_const_backing hnc9)
+        have hck9 := (laws.trans ((laws.trans ((laws.trans hck8 (recursorAppsFrame laws ha6))) (recursorAppsFrame laws ha7))) (validationNamedConstFrame laws hnc9))
         cases r2 with
         | Err _ =>
           cases Result.ok_injective hs3; cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
@@ -5625,7 +5618,7 @@ finish_proof validation_expected_type_backing := by
           obtain ⟨⟨_, ck10⟩, hb10, hs3⟩ := bind_eq_ok hs3
           cases Result.ok_injective hs3; cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
           obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          exact (hck9.trans (verifierAppsBacking ha8)).trans (queryBindBacking hb10)
+          exact (laws.trans ((laws.trans hck9 (recursorAppsFrame laws ha8))) (CheckerBindFrame.step binds hb10))
   · have hs3 := peel_str_ne h18 hs3
     obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
     obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
@@ -5633,38 +5626,40 @@ finish_proof validation_expected_type_backing := by
     obtain ⟨p, hnc, hs3⟩ := bind_eq_ok hs3
     cases Result.ok_injective hs3; cases Result.ok_injective hs2; cases Result.ok_injective hs1; cases Result.ok_injective hs
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ht3.trans (validation_named_const_backing hnc)
+    exact (laws.trans ht3 (validationNamedConstFrame laws hnc))
 
-private theorem validation_check_signature_backing {ck : check.Checker} {nm : Str} {u ty : U32}
+private theorem validationCheckSignatureFrame {keeps : term.Terms → term.Terms → Prop}
+    (laws : CheckerTermFrame keeps) (binds : CheckerBindFrame keeps) {ck : check.Checker} {nm : Str} {u ty : U32}
     {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker}
-    (h : builtins.check_signature ck nm u ty = .ok out) : TermsBackingKept ck.en.t out.2.en.t := by
+    (h : builtins.check_signature ck nm u ty = .ok out) : keeps ck.en.t out.2.en.t := by
   unfold builtins.check_signature at h
   obtain ⟨⟨r, ck1⟩, expected, h⟩ := bind_eq_ok h
-  have kept := validation_expected_type_backing expected
+  have kept := validationExpectedTypeFrame laws binds expected
   cases r <;> simp only at h
   all_goals unwind h
-  all_goals query_backing_return h
+  all_goals rec_terms_return h keeps laws
 
-private theorem validate_level_backing {t : term.Terms} {u : level_ast.Univ} {out : U32 × term.Terms}
-    (h : term.Terms.level t u = .ok out) : TermsBackingKept t out.2 :=
-  (terms_level_backing (l := out.1) h).2
-
-private theorem validate_checker_backing {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+private theorem validateCheckerFrame {keeps : term.Terms → term.Terms → Prop}
+    (laws : CheckerTermFrame keeps) {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {s : nbe.Store} {ps : alloc.vec.Vec U32} {ck : check.Checker}
-    (h : check.Checker.new t ev ctx s ps = .ok ck) : TermsBackingKept t ck.en.t :=
-  queryBackingOfEqual (checker_new_terms h)
+    (h : check.Checker.new t ev ctx s ps = .ok ck) : keeps t ck.en.t :=
+  laws.of_eq (checker_new_terms h)
 
-private theorem validate_into_parts_backing {ck : check.Checker} {out : term.Terms × nbe.Store}
-    (h : check.Checker.into_parts ck = .ok out) : TermsBackingKept ck.en.t out.1 :=
-  queryBackingOfEqual (Layered.Session.into_parts_terms (s := out.2) h)
+private theorem validateIntoPartsFrame {keeps : term.Terms → term.Terms → Prop}
+    (laws : CheckerTermFrame keeps) {ck : check.Checker} {out : term.Terms × nbe.Store}
+    (h : check.Checker.into_parts ck = .ok out) : keeps ck.en.t out.1 :=
+  laws.of_eq (Layered.Session.into_parts_terms (s := out.2) h)
 
-private theorem validate_take_backing {t : term.Terms} {out : term.Terms × term.Terms}
-    (h : core.mem.take term.Terms.Insts.CoreDefaultDefault t = .ok out) : TermsBackingKept t out.1 :=
-  queryBackingOfEqual (Layered.Session.mem_take_terms (z := out.2) h)
+private theorem validateTakeFrame {keeps : term.Terms → term.Terms → Prop}
+    (laws : CheckerTermFrame keeps) {t : term.Terms} {out : term.Terms × term.Terms}
+    (h : core.mem.take term.Terms.Insts.CoreDefaultDefault t = .ok out) : keeps t out.1 :=
+  laws.of_eq (Layered.Session.mem_take_terms (z := out.2) h)
 
-start_proof builtins_validate_backing_proof {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
-    {d : env.Decl} {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × term.Terms}
-    (h : builtins.validate t ev ctx d = .ok out) : TermsBackingKept t out.2 := by
+start_proof builtins_validate_frame_proof {keeps : term.Terms → term.Terms → Prop}
+    (laws : CheckerTermFrame keeps) (binds : CheckerBindFrame keeps) {t : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {d : env.Decl}
+    {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × term.Terms}
+    (h : builtins.validate t ev ctx d = .ok out) : keeps t out.2 := by
   unfold builtins.validate at h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
@@ -5683,78 +5678,89 @@ start_proof builtins_validate_backing_proof {t : term.Terms} {ev : env.Environme
       | none =>
         simp only [bind_ok, Aeneas.Std.uncurry_apply_pair, ↓reduceIte] at selectRun
         cases Result.ok_injective selectRun
-        query_backing_return selectedTail
+        rec_terms_return selectedTail keeps laws
       | some shape =>
         simp only [bind_ok, Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at selectRun
         cases Result.ok_injective selectRun
   case' inl shape =>
-    clear * - nm d shape selectedTail t ev ctx out
+    clear * - laws binds nm d shape selectedTail t ev ctx out
 
-resume_proof builtins_validate_backing_proof := by
+resume_proof builtins_validate_frame_proof := by
   dsimp only at selectedTail
   ite_split selectedTail
   case pos =>
     unwind selectedTail
-    query_backing_return selectedTail
+    rec_terms_return selectedTail keeps laws
   ite_split selectedTail
   case pos =>
     unwind selectedTail
-    query_backing_return selectedTail
+    rec_terms_return selectedTail keeps laws
   cases shape
   case none =>
     dsimp only at selectedTail
     obtain ⟨isQuot, -, quotTail⟩ := bind_eq_ok selectedTail
     cases isQuot <;> simp only [Bool.false_eq_true, ↓reduceIte] at quotTail
     all_goals unwind quotTail
-    all_goals query_backing_return quotTail
+    all_goals rec_terms_return quotTail keeps laws
   case' some reserved =>
     obtain ⟨arity, reservedShape⟩ := reserved
     change (if (d.params.len != arity) = true then _ else _) = Result.ok out at selectedTail
     ite_split selectedTail
     case pos =>
       unwind selectedTail
-      query_backing_return selectedTail
+      rec_terms_return selectedTail keeps laws
     obtain ⟨checkedShape, shapeRun, signatureTail⟩ := bind_eq_ok selectedTail
     cases checkedShape
     case' inl pass =>
-      clear * - arity signatureTail
+      clear * - laws binds arity signatureTail
     case' inr error =>
       cases Result.ok_injective signatureTail
-      apply queryBackingOfEqual
+      apply laws.of_eq
       clear * - reservedShape shapeRun
 
   swap
 
-resume_proof builtins_validate_backing_proof := by
+resume_proof builtins_validate_frame_proof := by
   dsimp only at signatureTail
   obtain ⟨levelPair, levelRun, afterLevel⟩ := bind_eq_ok signatureTail
   obtain ⟨levelTerms, u⟩ := levelPair
-  have kept : TermsBackingKept t levelTerms := by
+  have kept : keeps t levelTerms := by
     ite_split levelRun
     case pos =>
       obtain ⟨i, -, afterIndex⟩ := bind_eq_ok levelRun
       obtain ⟨levelResult, makeLevel, returnLevel⟩ := bind_eq_ok afterIndex
       obtain ⟨newLevel, store⟩ := levelResult
       cases Result.ok_injective returnLevel
-      exact validate_level_backing makeLevel
+      exact laws.level makeLevel
     case neg =>
-      query_backing_return levelRun
-  unwind afterLevel using [validation_check_signature_backing, validate_checker_backing,
-    validate_into_parts_backing, validate_take_backing]
-  query_backing_return afterLevel
+      rec_terms_return levelRun keeps laws
+  let checkSignature := @validationCheckSignatureFrame keeps laws binds
+  let newChecker := @validateCheckerFrame keeps laws
+  let intoParts := @validateIntoPartsFrame keeps laws
+  let take := @validateTakeFrame keeps laws
+  unwind afterLevel using [checkSignature, newChecker, intoParts, take]
+  rec_terms_return afterLevel keeps laws
 
-finish_proof builtins_validate_backing_proof := by
+finish_proof builtins_validate_frame_proof := by
   cases reservedShape
   all_goals
     repeat' (first | ite_split shapeRun | unwind_step shapeRun)
   all_goals cases Result.ok_injective shapeRun
   all_goals rfl
 
+/-- Built-in signature validation preserves any checker term frame that `bind` also preserves, on both verdicts. -/
+theorem builtins_validate_frame {keeps : term.Terms → term.Terms → Prop}
+    (laws : CheckerTermFrame keeps) (binds : CheckerBindFrame keeps) {t : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {d : env.Decl}
+    {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × term.Terms}
+    (h : builtins.validate t ev ctx d = .ok out) : keeps t out.2 :=
+  builtins_validate_frame_proof laws binds h
+
 /-- Built-in signature validation preserves the leases and backing of the caller's term store. -/
 theorem builtins_validate_backing {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {d : env.Decl} {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × term.Terms}
     (h : builtins.validate t ev ctx d = .ok out) : TermsBackingKept t out.2 :=
-  builtins_validate_backing_proof h
+  builtins_validate_frame checkerBackingFrame checkerBindBacking h
 
 private theorem termsSubstFrame {keeps : term.Terms → term.Terms → Prop}
     (laws : CheckerTermFrame keeps) {t t' : term.Terms} {body value result : U32}

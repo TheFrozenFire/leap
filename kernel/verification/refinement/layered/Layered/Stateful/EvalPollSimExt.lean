@@ -91,8 +91,6 @@ theorem EvalTransferWF.of_fixed_t_env {en en' : nbe.Engine} (hwf : EvalTransferW
   storeWF := ht ▸ hwf.storeWF
   termLevelsWF := ht ▸ hwf.termLevelsWF
   termLevelMapFlat := ht ▸ hwf.termLevelMapFlat
-  hintHeadsFlat := ht ▸ hwf.hintHeadsFlat
-  hintPrevFlat := ht ▸ hwf.hintPrevFlat
   namesWF := henv ▸ hwf.namesWF
   declsFlat := henv ▸ hwf.declsFlat
   nameMapFlat := henv ▸ hwf.nameMapFlat
@@ -977,6 +975,16 @@ theorem universes_imax_wf {u u' : term.Universes} {a b r : U32}
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   exact make_imax_wf hw hfm him
+
+theorem universes_max_wf {u u' : term.Universes} {a b r : U32}
+    (hw : ArenaWF u.levels) (hfm : Layered.Nbe.LevelMapFlatOK u)
+    (h : term.Universes.max u a b = Result.ok (r, u')) :
+    ArenaWF u'.levels ∧ Layered.Nbe.LevelMapFlatOK u' := by
+  unfold term.Universes.max at h
+  obtain ⟨⟨o, src', hnt'⟩, hmx, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact make_max_wf hw hfm hmx
 
 theorem universes_param_levels_wf {u u' : term.Universes} {ps : Slice U32} {r : alloc.vec.Vec U32}
     (hw : ArenaWF u.levels) (hfm : Layered.Nbe.LevelMapFlatOK u)

@@ -461,46 +461,6 @@ theorem verifier_oneP {rows G Δ en t one} {o : Option InputId} {q rest : Cursor
   obtain ⟨st, ext⟩ := state.terms growth
   exact ⟨st, growth, scopeEq, st.levels.zeroAt0, hOne, hMap, ext⟩
 
-private theorem drainLevels_src' {s : verified_arena.Arena level_ast.Univ} {n : Usize}
-    {out : Option (alloc.vec.Vec level_ast.Univ) × verified_arena.Arena level_ast.Univ}
-    {o : Option InputId} {q rest : Cursor pureSignature}
-    (legal : AllReplies (LegalReply pureClosures o) q)
-    (run : (Twin.Body.Kernel.verified_arena.Arena.drain_from.i1000815313.LeapRefinement.Host.Twin.Bodies.L001_8 s n).eval
-      (Twin.Body.Kernel.verified_arena.Arena.drain_from.i1000815313.LeapRefinement.Host.Twin.Bodies.L001_8 s n).entry q =
-        .ok (out, rest)) :
-    s.drain_from n = .ok out := by
-  rw [Twin.Body.Kernel.verified_arena.Arena.drain_from.i1000815313.LeapRefinement.Host.Twin.Bodies.L001_8.eq_body] at run
-  rw [verified_arena.Arena.drain_from.eq_def]
-  obtain ⟨_, base, run⟩ := body_bind_lift_ok run
-  rw [base, bind_ok]
-  obtain ⟨length, len, run⟩ := body_bind_lift_ok run
-  rw [len, bind_ok]
-  by_cases tailOnly : n ≥ length
-  · rw [ite_eq_left tailOnly]
-    simpa only [base, len, bind_ok] using (body_lift_ok ((body_dite_pos tailOnly).symm.trans run)).1
-  rw [ite_eq_right tailOnly]
-  replace run := (body_dite_neg tailOnly).symm.trans run
-  by_cases isPrivate : s.private = true
-  · rw [ite_eq_left isPrivate]
-    exact (body_lift_ok ((body_dite_pos isPrivate).symm.trans run)).1
-  rw [ite_eq_right isPrivate]
-  replace run := (body_dite_neg isPrivate).symm.trans run
-  obtain ⟨empty, test, run⟩ := body_bind_lift_ok run
-  rw [test, bind_ok]
-  by_cases isEmpty : empty = true
-  · rw [ite_eq_left isEmpty]
-    replace run := (body_dite_pos isEmpty).symm.trans run
-    by_cases leased : s.leases > 0#usize
-    · rw [ite_eq_left leased]
-      exact (body_lift_ok ((body_dite_pos leased).symm.trans run)).1
-    rw [ite_eq_right leased]
-    replace run := (body_dite_neg leased).symm.trans run
-    obtain ⟨_, _, borrow, run⟩ := body_bind_ok run
-    rw [arc_exclusive_mut_transfer .levelBase legal borrow, bind_ok]
-    exact (body_lift_ok run).1
-  · rw [ite_eq_right isEmpty]
-    exact (body_lift_ok ((body_dite_neg isEmpty).symm.trans run)).1
-
 private theorem rewind_levels_loop_frameP {s out : LevelInterner} {removed : alloc.vec.Vec level_ast.Univ}
     {o : Option InputId} {q rest : Cursor pureSignature}
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -550,7 +510,7 @@ theorem term_universes_rewind_frameP {s out : term.Universes} {len : Usize}
   simp only [massert, ↓reduceIte, bind_ok] at fin
   cases Result.ok_injective fin
   obtain ⟨⟨removed, src1⟩, mid, drain, rewind⟩ := body_bind_ok rewind
-  have hDrain := drainLevels_src' legal drain
+  have hDrain := Leap.Host.Transfer.verified_arena.Arena.drain_from.i1000815313_src legal drain
   cases removed with
   | none =>
     obtain ⟨fin2, _⟩ := body_lift_ok rewind
@@ -601,7 +561,7 @@ theorem verifier_rewind_frameP {entry built out : term.Terms} {cp : term.TermsCh
       rw [lifted, bind_ok]
     obtain ⟨⟨_, _⟩, _, storage, rwNodes⟩ := body_bind_ok rwNodes
     rw [Leap.Host.Transfer.scope_backend.Storage.rewind_unpacked_src
-      ext.1.terms.store ⟨ext.1.hints.headsFlat, ext.1.hints.prevFlat⟩ legal storage, bind_ok]
+      ext.1.terms.store legal storage, bind_ok]
     exact (body_lift_ok rwNodes).1
   obtain ⟨_, front⟩ := body_prefix _ _ rwNodes
   obtain ⟨u', _, rwLevels, run⟩ := body_bind_ok run

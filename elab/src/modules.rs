@@ -317,6 +317,27 @@ mod tests {
     }
 
     #[test]
+    fn rollback_module_consts_clears_entries_and_adoptions() {
+        let mut st = Store::empty();
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
+            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
+        let dep = modules.add_module(st.names.of("Dep"), &[], true);
+        let target = modules.add_module(st.names.of("Target"), &[(dep, true, true, false)], true);
+        let dummy = Const { name: st.names.of("c0"), lparams: vec![], ty: st.prop(), kind: Kind::Axiom, unsafe_: false };
+        modules.push_const(dep, 0, &dummy, Exported::AsIs);
+        let start = modules.of_const.len();
+        modules.push_const(target, start, &dummy, Exported::AsIs);
+        modules.adopt(target, 0, &dummy, Exported::Axiom);
+
+        modules.rollback_module_consts(target, start);
+        assert!(!modules.by_module.contains_key(&target));
+        assert!(!modules.adopted.contains_key(&0));
+        assert_eq!(modules.of_const[start], crate::info::ALWAYS);
+        assert_eq!(modules.form[start], Exported::Absent);
+        assert_eq!(modules.of_const[0], dep);
+    }
+
+    #[test]
     fn effective_imports_follow_lean_import_rules() {
         let mut st = Store::empty();
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
@@ -1471,6 +1492,28 @@ impl Modules {
         self.current = Some(ours);
         self.state_gen = next_module_id();
     }
+    /// Roll back constants and adoptions added for module `m` from env index `start` onward.
+    pub fn rollback_module_consts(&mut self, m: u32, start: usize) {
+        self.by_module.remove(&m);
+        let mut emptied = Vec::new();
+        for (&idx, owners) in self.adopted.iter_mut() {
+            owners.retain(|(owner, _)| *owner != m);
+            if owners.is_empty() {
+                emptied.push(idx);
+            }
+        }
+        for idx in emptied {
+            self.adopted.remove(&idx);
+            clear_adopted_bit(&mut self.adopted_bits, idx as usize);
+        }
+        for i in start..self.of_const.len() {
+            if self.of_const[i] == m {
+                self.of_const[i] = crate::info::ALWAYS;
+                self.form[i] = Exported::Absent;
+            }
+        }
+        self.state_gen = next_module_id();
+    }
     /// Whether module `m` stands in for an earlier module of its name (`stand_in`).
     pub fn is_stand_in(&self, m: u32) -> bool {
         self.names[..m as usize].contains(&self.names[m as usize])
@@ -1774,6 +1817,24 @@ impl Modules {
             Exported::Absent => None,
         }
     }
+    /// Whether the `i`-th constant is already exported as `Exported::AsIs` (or by a non-`module` file) by any module
+    /// in `loaded`. Used when validating duplicate theorem realizations behind private imports so an already-public
+    /// realization can be adopted without leaking a module-private theorem body.
+    pub fn exported_as_is_in(&self, loaded: &ModuleSet, i: usize) -> bool {
+        let owner = self.of_const[i];
+        if loaded.contains(owner) && (self.form[i] == Exported::AsIs || !self.is_module[owner as usize]) {
+            return true;
+        }
+        if !self.has_adopted(i) {
+            return false;
+        }
+        self.adopted.get(&(i as u32)).is_some_and(|adopters| {
+            adopters
+                .iter()
+                .any(|&(m, form)| loaded.contains(m) && (form == Exported::AsIs || !self.is_module[m as usize]))
+        })
+    }
+
     /// The `i`-th constant `c` as a declaration seeing `v` sees it: itself, its axiom form, or nothing.
     #[inline]
     pub fn as_seen<'a>(&'a self, v: &ModuleSet, i: usize, c: &'a Const) -> Option<&'a Const> {

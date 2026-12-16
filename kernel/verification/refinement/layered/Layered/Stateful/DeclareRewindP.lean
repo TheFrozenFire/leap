@@ -14,108 +14,6 @@ open Leap.Refinement.Terms Leap.Host.Accessors Layered.Stateful
 
 private abbrev InternerU32 := verified_interner.Interner U32 U32
 
-/-- Replay the hint rollback for one removed term in a store with unpacked hint maps. -/
-theorem scope_backend.TermHints.pop_unpacked_src
-    {hints : scope_backend.TermHints} {tag id : U32}
-    {out : Bool × scope_backend.TermHints} {o : Option InputId} {q rest : Cursor pureSignature}
-    (unpacked : (alloc.sync.Arc.deref hints.heads.base).flat = none ∧
-      (alloc.sync.Arc.deref hints.previous.base).flat = none)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.TermHints.pop hints tag id).eval
-      (Twin.Body.Kernel.scope_backend.TermHints.pop hints tag id).entry q = Result.ok (out, rest)) :
-    hints.pop tag id = Result.ok out := by
-  rw [Twin.Body.Kernel.scope_backend.TermHints.pop.eq_body] at run
-  rw [scope_backend.TermHints.pop.eq_def]
-  obtain ⟨_, _, headRead, run⟩ := body_bind_ok run
-  rw [verified_interner.Interner.get_U32_src
-    (fun _ flat => by rw [unpacked.1] at flat; cases flat) legal headRead, bind_ok]
-  obtain ⟨same, compare, run⟩ := body_bind_lift_ok run
-  rw [compare, bind_ok]
-  by_cases different : same = true
-  · rw [ite_eq_left different]
-    exact (body_lift_ok ((body_dite_pos different).symm.trans run)).1
-  rw [ite_eq_right different]
-  replace run := (body_dite_neg different).symm.trans run
-  obtain ⟨_, before⟩ := body_prefix _ _ headRead
-  replace legal := allReplies_suffix (before ▸ legal)
-  obtain ⟨older, _, olderRead, run⟩ := body_bind_ok run
-  rw [verified_interner.Interner.get_U32_src
-    (fun _ flat => by rw [unpacked.2] at flat; cases flat) legal olderRead, bind_ok]
-  obtain ⟨_, before⟩ := body_prefix _ _ olderRead
-  replace legal := allReplies_suffix (before ▸ legal)
-  cases older with
-  | none =>
-    dsimp only
-    obtain ⟨⟨_, _⟩, _, removed, run⟩ := body_bind_ok run
-    have source := verified_interner.Interner.remove_exact.i1859673287_src
-      (fun _ flat => by rw [unpacked.1] at flat; cases flat) legal removed
-    simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
-    exact (body_lift_ok run).1
-  | some older =>
-    dsimp only
-    obtain ⟨_, _, insert, run⟩ := body_bind_ok run
-    erw [verified_interner.Interner.insert_U32_src
-      (fun _ flat => by rw [unpacked.1] at flat; cases flat) legal insert, bind_ok]
-    obtain ⟨_, before⟩ := body_prefix _ _ insert
-    replace legal := allReplies_suffix (before ▸ legal)
-    obtain ⟨⟨_, _⟩, _, removed, run⟩ := body_bind_ok run
-    have source := verified_interner.Interner.remove_exact.i1859673287_src
-      (fun _ flat => by rw [unpacked.2] at flat; cases flat) legal removed
-    simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
-    exact (body_lift_ok run).1
-
-/-- Replay the newest-first hint removals against unpacked hint maps. -/
-theorem scope_backend.Storage.rewind_loop_unpacked_src
-    {s : scope_backend.Storage} {sc : scope_backend.StorageCheckpoint} {keep id : Usize}
-    {out : Sum scope_backend.Storage scope_backend.Storage}
-    {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (hints : HintBasesUnpacked s.hints)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.rewind_loop s sc keep id).eval
-      (Twin.Body.Kernel.scope_backend.Storage.rewind_loop s sc keep id).entry q = Result.ok (out, rest)) :
-    s.rewind_loop sc keep id = Result.ok out := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.rewind_loop.eq_body] at run
-  let spec (_ : Unit) (p : scope_backend.Storage × scope_backend.StorageCheckpoint × Usize × Usize)
-      (q : Cursor pureSignature) (out : Sum scope_backend.Storage scope_backend.Storage)
-      (_ : Cursor pureSignature) : Prop :=
-    let (s, sc, keep, id) := p
-    TermStoreWF s → HintBasesUnpacked s.hints →
-      AllReplies (LegalReply pureSessionProgram.closures o) q →
-      s.rewind_loop sc keep id = Result.ok out
-  refine Body.mutual_spec (spec := spec) _ ?_ () (s, sc, keep, id) q out rest run wf hints legal
-  intro _ ⟨s, sc, keep, id⟩ cc ih q out rest run wf hints legal
-  rw [scope_backend.Storage.rewind_loop.eq_def]
-  by_cases removing : id > sc.packed
-  · rw [ite_eq_left removing]
-    replace run := (evalWith_dite_pos removing).symm.trans run
-    obtain ⟨next, sub, run⟩ := bind_lift_ok run
-    rw [sub, bind_ok]
-    obtain ⟨index, castIndex, run⟩ := bind_lift_ok run
-    rw [castIndex, bind_ok]
-    obtain ⟨_, _, fingerprint, run⟩ := bind_body_ok run
-    rw [scope_backend.Storage.fingerprint_packed_src wf.packed wf.extra wf.level_args wf.nats wf.strs
-      legal fingerprint, bind_ok]
-    obtain ⟨_, before⟩ := body_prefix _ _ fingerprint
-    replace legal := allReplies_suffix (before ▸ legal)
-    obtain ⟨_, castTag, run⟩ := bind_lift_ok run
-    rw [castTag, bind_ok]
-    obtain ⟨index', castAgain, run⟩ := bind_lift_ok run
-    have sameIndex : index' = index := Result.ok_injective (castAgain.symm.trans castIndex)
-    subst index'
-    obtain ⟨⟨good, hints'⟩, _, pop, run⟩ := bind_body_ok run
-    have popped := scope_backend.TermHints.pop_unpacked_src hints legal pop
-    simp only [popped, bind_ok, Aeneas.Std.uncurry_apply_pair]
-    by_cases removed : good = true
-    · rw [ite_eq_left removed]
-      replace run := (evalWith_dite_pos removed).symm.trans run
-      obtain ⟨_, before⟩ := body_prefix _ _ pop
-      exact ih () ({ s with hints := hints' }, sc, keep, next) _ _ _ (MBody.evalWith_call_ok run)
-        (by exact { wf with }) (Layered.Check.HintUnpacked.termHints_pop_unpacked popped hints) (allReplies_suffix (before ▸ legal))
-    · rw [ite_eq_right removed]
-      exact (MBody.evalWith_lift_ok ((evalWith_dite_neg removed).symm.trans run)).1
-  · rw [ite_eq_right removing]
-    exact (MBody.evalWith_lift_ok ((evalWith_dite_neg removing).symm.trans run)).1
-
 /-- Cache release empties the map independently of the capacity reply. -/
 theorem verified_cache.Cache.release_src {c out : verified_cache.Cache} {q rest : Cursor pureSignature}
     (run : (Twin.Body.Kernel.verified_cache.Cache.release c).eval
@@ -309,8 +207,7 @@ local macro "rewindCall" : tactic => `(tactic| (
     | exact truncateWideMasks_src legal run
     | exact truncateNats_src legal run
     | exact truncateStrs_src legal run
-    | exact scope_backend.Storage.rewind_loop_unpacked_src (by exact { wf with })
-        (Layered.Check.HintUnpacked.termHints_clear_unpacked (by assumption) hints) legal run))
+    | exact scope_backend.Storage.rewind_loop_src wf.packed wf.extra wf.level_args wf.nats wf.strs legal run))
 
 set_option hygiene false in
 /-- Split the lifted hint-clearing pair of `Storage.rewind`. -/
@@ -412,7 +309,7 @@ private theorem rewind_tail_src
     {s : scope_backend.Storage} {cp : scope_backend.StorageCheckpoint}
     {c c1 c2 : verified_cache.Cache} {v : alloc.vec.Vec U32} {keep : Usize}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (hints : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     {value : Unit ⊕ Bool × scope_backend.Storage} {out : Bool × scope_backend.Storage}
     (run : (RewindT.tail s cp c c1 c2 v keep value).eval (RewindT.tail s cp c c1 c2 v keep value).entry q =
@@ -426,7 +323,7 @@ private theorem rewind_tail_src
 theorem scope_backend.Storage.rewind_unpacked_src
     {s : scope_backend.Storage} {cp : scope_backend.StorageCheckpoint} {out : Bool × scope_backend.Storage}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (hints : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.rewind s cp).eval
       (Twin.Body.Kernel.scope_backend.Storage.rewind s cp).entry q = Result.ok (out, rest)) :
@@ -435,12 +332,12 @@ theorem scope_backend.Storage.rewind_unpacked_src
   rw [RewindC.split]
   repeat' first
     | exact rewind_fast_src legal run
-    | exact rewind_tail_src wf hints legal run
+    | exact rewind_tail_src wf legal run
     | rewindStep
 
 private theorem rewind_nodes_src {t out : term.Terms} {cp : scope_backend.StorageCheckpoint}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF t.scope) (hints : HintBasesUnpacked t.scope.hints)
+    (wf : TermStoreWF t.scope)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.term.Terms.rewind_nodes t cp).eval
       (Twin.Body.Kernel.term.Terms.rewind_nodes t cp).entry q = Result.ok (out, rest)) :
@@ -452,7 +349,7 @@ private theorem rewind_nodes_src {t out : term.Terms} {cp : scope_backend.Storag
       obtain ⟨_, lifted, run⟩ := body_bind_lift_ok run
       rw [lifted, bind_ok]
     obtain ⟨⟨_, _⟩, _, storage, run⟩ := body_bind_ok run
-    refine (bind_ok_of (scope_backend.Storage.rewind_unpacked_src wf hints legal storage)).trans ?_
+    refine (bind_ok_of (scope_backend.Storage.rewind_unpacked_src wf legal storage)).trans ?_
     exact (body_lift_ok run).1
   refine ⟨source, ?_⟩
   unfold term.Terms.rewind_nodes at source
@@ -463,7 +360,7 @@ private theorem rewind_nodes_src {t out : term.Terms} {cp : scope_backend.Storag
 /-- Replay the node and universe rewind, including a worker fork backed by preexisting terms. -/
 theorem term.Terms.rewind_src {t out : term.Terms} {cp : term.TermsCheckpoint}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF t.scope) (hints : HintBasesUnpacked t.scope.hints)
+    (wf : TermStoreWF t.scope)
     (levels : ∀ fm, t.u.map.base.flat = some fm →
       FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
@@ -473,7 +370,7 @@ theorem term.Terms.rewind_src {t out : term.Terms} {cp : term.TermsCheckpoint}
   rw [Twin.Body.Kernel.term.Terms.rewind.eq_body] at run
   rw [term.Terms.rewind.eq_def]
   obtain ⟨_, _, rewindNodes, run⟩ := body_bind_ok run
-  obtain ⟨source, universes⟩ := rewind_nodes_src wf hints legal rewindNodes
+  obtain ⟨source, universes⟩ := rewind_nodes_src wf legal rewindNodes
   rw [source, bind_ok]
   obtain ⟨_, front⟩ := body_prefix _ _ rewindNodes
   obtain ⟨_, _, rewindLevels, run⟩ := body_bind_ok run
@@ -483,12 +380,12 @@ theorem term.Terms.rewind_src {t out : term.Terms} {cp : term.TermsCheckpoint}
 /-- Replay validation's rewind of the node and universe stores. -/
 theorem term.Terms.rewind_unpacked_src {t out : term.Terms} {cp : term.TermsCheckpoint}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF t.scope) (hints : HintBasesUnpacked t.scope.hints)
+    (wf : TermStoreWF t.scope)
     (levels : t.u.map.base.flat = none) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.term.Terms.rewind t cp).eval
       (Twin.Body.Kernel.term.Terms.rewind t cp).entry q = Result.ok (out, rest)) :
     t.rewind cp = Result.ok out := by
-  refine term.Terms.rewind_src wf hints ?_ legal run
+  refine term.Terms.rewind_src wf ?_ legal run
   intro fm found
   rw [levels] at found
   cases found

@@ -5,6 +5,7 @@ public import LeapRefinement.Host.Twin.Bodies.L033_0
 public import LeapRefinement.Transfer.Twin.Storage
 public import LeapRefinement.Transfer.Twin.Term
 public import LeapRefinement.Terms.ArenaWF
+public import LeapRefinement.Terms.MapBacking
 
 /-! Transfers for the `verified_interner` sources. `Interner::get` looks in the `tail` map first and, on a
 miss, reads through the `base` arena into the `Map` page store; its premise is the `FlatMapOK`-shaped
@@ -51,12 +52,11 @@ theorem verified_interner.Interner.get_src
   | some val => exact (body_lift_ok h).1
 
 /-- A returning pure run of `Interner::get` at the `U32`/`U32` instantiation (`TermHints`' interner) gives the
-source equation: the `tail` hash-map lookup, and on a miss the `base` deref and one `Map::get`. -/
+source equation: the `tail` hash-map lookup, and on a miss the `base` deref and one `Map::get`. No flat-base
+premise is needed because `PairU32U32` decodes to `.fail .panic`. -/
 theorem verified_interner.Interner.get_U32_src
     {self : verified_interner.Interner U32 U32} {key : U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : Option U32}
-    (hfm : ∀ fm, (alloc.sync.Arc.deref self.base).flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.verified_interner.Interner.get.i2660750862.LeapRefinement.Host.Twin.Bodies.L000_11
         self key).eval
@@ -75,27 +75,8 @@ theorem verified_interner.Interner.get_U32_src
     have hm' : alloc.sync.Arc.deref self.base = m := Result.ok_injective hm
     subst hm'
     rw [hm, bind_ok]
-    exact mapGet_U32_EqU32_Blanket_PairU32U32 hfm hq h
+    exact mapGet_U32_EqU32_Blanket_PairU32U32 hq h
   | some val => exact (body_lift_ok h).1
-
-/-- The exclusive borrow returns the same base it was given. -/
-private theorem arc_exclusive_mut_fst {T : Type} {a : alloc.sync.Arc T} {r}
-    (h : verified_exclusive.arc_exclusive_mut a = ok r) : r.1 = a := by
-  unfold verified_exclusive.arc_exclusive_mut at h
-  rw [alloc.sync.Arc.get_mut.eq_source] at h
-  simp [alloc.sync.Arc.get_mut.source, core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at h
-  rw [← h]
-
-/-- The write-back of `arc_exclusive_mut` on the source is the identity: the underlying
-`Arc::get_mut` never returns `none` there, so its restore function puts back what it was given. -/
-private theorem arc_exclusive_mut_snd {T : Type} {a : alloc.sync.Arc T}
-    {r : T × (T → alloc.sync.Arc T)}
-    (h : verified_exclusive.arc_exclusive_mut a = ok r) : ∀ x, r.2 x = x := by
-  unfold verified_exclusive.arc_exclusive_mut at h
-  rw [alloc.sync.Arc.get_mut.eq_source] at h
-  simp [alloc.sync.Arc.get_mut.source, core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at h
-  intro x
-  rw [← h]
 
 /-- A returning pure run of `Interner::insert` at the `Univ`/`U32` instantiation on a cursor of legal
 replies gives the source equation: the `private` tail insert, or the `is_empty`/`leases` branches, the
@@ -163,13 +144,12 @@ theorem verified_interner.Interner.insert_src
 
 /-- A returning pure run of `Interner::insert` at the `U32`/`U32` instantiation (`TermHints`' interner) gives
 the source equation: the `private` tail insert, or the `is_empty`/`leases` branches, the last of which
-takes the exclusive borrow, inserts through `Map::insert` and puts it back. -/
+takes the exclusive borrow, inserts through `Map::insert` and puts it back. No flat-base premise is
+needed because `PairU32U32` decodes to `.fail .panic`. -/
 theorem verified_interner.Interner.insert_U32_src
     {self : verified_interner.Interner U32 U32} {key : U32} {value : U32}
     {own : Option InputId} {q rest : Cursor pureSignature}
     {r : verified_interner.Interner U32 U32}
-    (hfm : ∀ fm, (alloc.sync.Arc.deref self.base).flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.verified_interner.Interner.insert.i255101086.LeapRefinement.Host.Twin.Bodies.L000_11
         self key value).eval
@@ -202,14 +182,10 @@ theorem verified_interner.Interner.insert_U32_src
         obtain ⟨u1, hu1⟩ := body_prefix _ _ hex
         have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu1 ▸ hq)
         obtain ⟨e2, mid2, hins, h⟩ := body_bind_ok h
-        have hfm' : ∀ fm, (alloc.sync.Arc.deref e1.1).flat = some fm →
-            FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-          rw [arc_exclusive_mut_fst hex']
-          exact hfm
         have hins' : Kernel.storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
             U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
             PairU32U32.Insts.Leap_kernelStoragePageRecord e1.1 key value = ok e2 :=
-          mapInsert_U32_EqU32_CloneU32_PairU32U32 hfm' hq1 hins
+          mapInsert_U32_EqU32_CloneU32_PairU32U32 hq1 hins
         rw [hex', bind_ok]
         change Std.bind (Kernel.storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
               U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
@@ -600,45 +576,6 @@ theorem verified_arena.Arena.drain_from.i1000815313_src
       · rw [ite_eq_right hemp]
         exact (body_lift_ok ((body_dite_neg hemp).symm.trans h)).1
 
-/-- `verified_interner.Interner.remove` preserves the flat backing map of `self.base`. -/
-theorem verified_interner.Interner.remove_flat {K V : Type}
-    {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K} {C : core.clone.Clone K}
-    {P : storage.PageRecord (K × V)} {self next : verified_interner.Interner K V}
-    {key : K} {found : Bool}
-    (h : verified_interner.Interner.remove H E S C P self key = ok (found, next)) :
-    (alloc.sync.Arc.deref next.base).flat = (alloc.sync.Arc.deref self.base).flat := by
-  unfold verified_interner.Interner.remove at h
-  obtain ⟨⟨o, hm⟩, _, h⟩ := bind_eq_ok h
-  simp only [Aeneas.Std.uncurry_apply_pair] at h
-  by_cases h1 : core.option.Option.is_some o = true
-  · rw [ite_eq_left h1] at h
-    have hnext : next = { self with tail := hm } := congrArg Prod.snd (Result.ok_injective h).symm
-    rw [hnext]
-  · rw [ite_eq_right h1] at h
-    by_cases h2 : self.private = true
-    · rw [ite_eq_left h2] at h
-      have hnext : next = { self with tail := hm } := congrArg Prod.snd (Result.ok_injective h).symm
-      rw [hnext]
-    · rw [ite_eq_right h2] at h
-      by_cases h3 : self.leases > 0#usize
-      · rw [ite_eq_left h3] at h
-        have hnext : next = { self with tail := hm } := congrArg Prod.snd (Result.ok_injective h).symm
-        rw [hnext]
-      · rw [ite_eq_right h3] at h
-        obtain ⟨⟨m, back⟩, hex, h⟩ := bind_eq_ok h
-        simp only [Aeneas.Std.uncurry_apply_pair] at h
-        obtain ⟨⟨_, m1⟩, hrem, h⟩ := bind_eq_ok h
-        simp only [Aeneas.Std.uncurry_apply_pair] at h
-        have hnext : next = { self with base := back m1, tail := hm } :=
-          congrArg Prod.snd (Result.ok_injective h).symm
-        rw [hnext]
-        have hm1 : m1.flat = m.flat := storage.Map.remove_flat hrem
-        have hfst : m = self.base := arc_exclusive_mut_fst hex
-        have hsnd : back m1 = m1 := arc_exclusive_mut_snd hex m1
-        change (alloc.sync.Arc.deref (back m1)).flat = (alloc.sync.Arc.deref self.base).flat
-        rw [hsnd, ← hfst]
-        exact hm1
-
 /-- A returning pure run of `Interner::remove` at the `Univ`/`U32` instantiation on a cursor of legal
 replies gives the source equation. -/
 theorem verified_interner.Interner.remove.i704839353_src
@@ -698,13 +635,12 @@ theorem verified_interner.Interner.remove.i704839353_src
         exact (body_lift_ok h).1
 
 /-- A returning pure run of `Interner::remove_exact` at the `U32`/`U32` hint-interner instantiation on a
-cursor of legal replies gives the source equation. -/
+cursor of legal replies gives the source equation. No flat-base premise is needed because `PairU32U32`
+decodes to `.fail .panic`. -/
 theorem verified_interner.Interner.remove_exact.i1859673287_src
     {self : verified_interner.Interner U32 U32} {key : U32}
     {own : Option InputId} {q rest : Cursor pureSignature}
     {r : Bool × verified_interner.Interner U32 U32}
-    (hfm : ∀ fm, (alloc.sync.Arc.deref self.base).flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.verified_interner.Interner.remove_exact.i1859673287.LeapRefinement.Host.Twin.Bodies.L000_11
         self key).eval
@@ -739,16 +675,11 @@ theorem verified_interner.Interner.remove_exact.i1859673287_src
         dsimp only at hs ⊢
         obtain ⟨u2, hu2⟩ := body_prefix _ _ hex
         have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hu2 ▸ hq)
-        have hfm' : ∀ fm, m.flat = some fm →
-            FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-          have hfst : m = self.base := arc_exclusive_mut_fst hex'
-          rw [hfst]
-          exact hfm
         obtain ⟨a2, _, hrem, hs⟩ := body_bind_ok hs
         have hrem' : storage.Map.remove U32.Insts.CoreHashHash core.cmp.EqU32
             U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
             PairU32U32.Insts.Leap_kernelStoragePageRecord m key = ok a2 :=
-          storage.Map.remove.i457470440_src hfm' hq2 hrem
+          storage.Map.remove.i457470440_src hq2 hrem
         rw [hrem', bind_ok]
         exact (body_lift_ok hs).1
       · rw [ite_eq_right hl]
@@ -761,7 +692,7 @@ theorem verified_interner.Interner.remove_exact.i1859673287_src
       subst hm'
       rw [hm, bind_ok]
       obtain ⟨o, _, hget, h⟩ := body_bind_ok h
-      rw [mapGet_U32_EqU32_Blanket_PairU32U32 hfm hq1 hget, bind_ok]
+      rw [mapGet_U32_EqU32_Blanket_PairU32U32 hq1 hget, bind_ok]
       exact (body_lift_ok h).1
 
 /-- A returning pure run of `verified_level_store::rewind_loop` on a cursor of legal replies gives the
@@ -812,7 +743,7 @@ theorem verified_level_store.rewind_loop_src
     rw [hrem', bind_ok]
     simp only [Aeneas.Std.uncurry_apply_pair]
     dsimp only at hrun ⊢
-    have hflat1 := verified_interner.Interner.remove_flat hrem'
+    have hflat1 := interner_remove_flat hrem'
     have hfm1 : ∀ fm, (alloc.sync.Arc.deref hints1.base).flat = some fm →
         FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
       fun fm hf => hfm' fm (hflat1 ▸ hf)
@@ -871,15 +802,13 @@ theorem term.Universes.rewind_src {self : term.Universes} {len : Usize}
   exact (body_lift_ok h).1
 
 /-- A returning pure run of `Interner::freeze_loop` at the `U32`/`U32` hint-interner instantiation gives the
-source equation. Each iteration inserts one entry from the tail map into `base` while preserving `base.flat`
-via `storage.Map.insert_flat`. -/
+source equation. No flat-base premise is needed because `PairU32U32` decodes to `.fail .panic`, so no legal
+returning run can reach a `pagesGet` read during `Map::insert`. -/
 theorem verified_interner.Interner.freeze_loop.i3348346675_src
     {hm : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {b : Bool} {i : Usize} {base : storage.Map U32 U32} {remaining : Usize}
     {entries : std.collections.hash.map.Iter U32 U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : storage.Map U32 U32}
-    (hfm : ∀ fm, base.flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.verified_interner.Interner.freeze_loop.i3348346675.LeapRefinement.Host.Twin.Bodies.L002_6
         hm b i base remaining entries).eval
@@ -894,18 +823,16 @@ theorem verified_interner.Interner.freeze_loop.i3348346675_src
       (p : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global ×
         Bool × Usize × storage.Map U32 U32 × Usize × std.collections.hash.map.Iter U32 U32)
       (q' : Cursor pureSignature) (r' : storage.Map U32 U32) _ =>
-      (∀ fm, p.2.2.2.1.flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
       AllReplies (LegalReply pureClosures own) q' →
       verified_interner.Interner.freeze_loop U32.Insts.CoreHashHash core.cmp.EqU32
         U32.Insts.Leap_kernelStorageStableHash core.marker.CopyU32 core.clone.CloneU32
         PairU32U32.Insts.Leap_kernelStoragePageRecord p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1
         p.2.2.2.2.2 = ok r')
-    _ ?_ () (hm, b, i, base, remaining, entries) q r rest h hfm hq
-  intro _ ⟨hm', b', i', base', rem', ent'⟩ _ ih q' r' mid' hrun hfm' hq'
+    _ ?_ () (hm, b, i, base, remaining, entries) q r rest h hq
+  intro _ ⟨hm', b', i', base', rem', ent'⟩ _ ih q' r' mid' hrun hq'
   rw [verified_interner.Interner.freeze_loop.eq_def]
   obtain ⟨s, mid1, hs, hrun⟩ := MBody.evalWith_bind_ok hrun
-  dsimp only at hs hrun hfm' ⊢
+  dsimp only at hs hrun ⊢
   by_cases hrem : rem' > 0#usize
   · rw [ite_eq_left hrem]
     replace hs := (evalWith_dite_pos hrem).symm.trans hs
@@ -930,7 +857,7 @@ theorem verified_interner.Interner.freeze_loop.i3348346675_src
       have hins' : storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
           U32.Insts.Leap_kernelStorageStableHash core.marker.CopyU32.cloneInst
           PairU32U32.Insts.Leap_kernelStoragePageRecord base' key t = ok base1 :=
-        mapInsert_U32_EqU32_cloneInst_CopyU32_PairU32U32 hfm' hq' hins
+        mapInsert_U32_EqU32_cloneInst_CopyU32_PairU32U32 hq' hins
       rw [hins', bind_ok]
       have hs' := (MBody.evalWith_lift_ok hs).1
       rw [hs', bind_ok]
@@ -938,16 +865,12 @@ theorem verified_interner.Interner.freeze_loop.i3348346675_src
       have hsVal : s = Sum.inr (hm', b', i', base1, rem1, ent1) := (Result.ok_injective hsEq).symm
       subst hsVal
       dsimp only at hrun ⊢
-      have hflat1 : base1.flat = base'.flat := storage.Map.insert_flat hins'
-      have hfm1 : ∀ fm, base1.flat = some fm →
-          FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
-        fun fm hf => hfm' fm (hflat1 ▸ hf)
       obtain ⟨u2, hu2⟩ := body_prefix _ _ hins
       have hmidEq : mid1 = mid2 := (MBody.evalWith_lift_ok hs).2
       have hq1 : AllReplies (LegalReply pureClosures own) mid1 := by
         rw [hmidEq]
         exact allReplies_suffix (hu2 ▸ hq')
-      exact ih () (hm', b', i', base1, rem1, ent1) mid1 r' mid' (MBody.evalWith_call_ok hrun) hfm1 hq1
+      exact ih () (hm', b', i', base1, rem1, ent1) mid1 r' mid' (MBody.evalWith_call_ok hrun) hq1
   · rw [ite_eq_right hrem]
     replace hs := (evalWith_dite_neg hrem).symm.trans hs
     have hs' := (MBody.evalWith_lift_ok hs).1
@@ -958,13 +881,12 @@ theorem verified_interner.Interner.freeze_loop.i3348346675_src
 
 /-- A returning pure run of `Interner::freeze` at the `U32`/`U32` hint-interner instantiation gives the source
 equation: on a non-empty, non-private, unleased interner it borrows `self.base` exclusively, drains `self.tail`
-into it via `freeze_loop`, and restores the base while resetting `tail`. -/
+into it via `freeze_loop`, and restores the base while resetting `tail`. No flat-base premise is needed because
+`PairU32U32` decodes to `.fail .panic`. -/
 theorem verified_interner.Interner.freeze.i1696678116_src
     {self : verified_interner.Interner U32 U32}
     {own : Option InputId} {q rest : Cursor pureSignature}
     {r : Bool × verified_interner.Interner U32 U32}
-    (hfm : ∀ fm, (alloc.sync.Arc.deref self.base).flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.verified_interner.Interner.freeze.i1696678116.LeapRefinement.Host.Twin.Bodies.L002_6
         self).eval
@@ -1000,17 +922,12 @@ theorem verified_interner.Interner.freeze.i1696678116_src
         dsimp only at h ⊢
         obtain ⟨u1, hu1⟩ := body_prefix _ _ hex
         have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu1 ▸ hq)
-        have hfm' : ∀ fm, base.flat = some fm →
-            FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-          have hfst : base = self.base := arc_exclusive_mut_fst hex'
-          rw [hfst]
-          exact hfm
         obtain ⟨rem, hrem, h⟩ := body_bind_lift_ok h
         rw [hrem, bind_ok]
         obtain ⟨ent, hent, h⟩ := body_bind_lift_ok h
         rw [hent, bind_ok]
         obtain ⟨base1, _, hloop, h⟩ := body_bind_ok h
-        rw [verified_interner.Interner.freeze_loop.i3348346675_src hfm' hq1 hloop, bind_ok]
+        rw [verified_interner.Interner.freeze_loop.i3348346675_src hq1 hloop, bind_ok]
         exact (body_lift_ok h).1
 
 /-- A returning pure run of `term.Terms.succ` on a cursor of legal replies gives the source equation by
@@ -1049,7 +966,7 @@ theorem term.Terms.max_src {self : term.Terms} {a b : U32}
 
 /-- A returning pure run of `Interner::freeze_loop` at the `level_ast.Univ`/`U32` level-interner
 instantiation gives the source equation. Each iteration inserts one tail entry into `base` and
-transports the guarded flat-map invariant via `storage.Map.insert_flat`. -/
+transports the guarded flat-map invariant via `map_insert_flat`. -/
 theorem verified_interner.Interner.freeze_loop.i3739530747_src
     {hm : std.collections.hash.map.HashMap level_ast.Univ U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {b : Bool} {i : Usize} {base : storage.Map level_ast.Univ U32} {rem : Usize}
@@ -1111,7 +1028,7 @@ theorem verified_interner.Interner.freeze_loop.i3739530747_src
       rw [hins', bind_ok]
       obtain ⟨u1, hu1⟩ := body_prefix _ _ hins
       have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu1 ▸ hq')
-      have hflat1 : base1.flat = base'.flat := storage.Map.insert_flat hins'
+      have hflat1 : base1.flat = base'.flat := map_insert_flat hins'
       have hfm1 : ∀ fm, base1.flat = some fm →
           FlatBaseOK PageRecordKind.PairUnivU32.record (alloc.sync.Arc.deref fm).entries := by
         intro fm hf; exact hfm' fm (hflat1 ▸ hf)

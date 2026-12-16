@@ -966,3 +966,94 @@ run_meta do
 fn command_aux_survives_speculative_commit_rollback() {
     check_project(&[("CompPoly", include_str!("../fixtures/command_aux_backtrack.lean"))]);
 }
+
+/// Two parallel `leap build` runs in separate worktrees sharing one `~/.cache/leap` at default parallelism both pass
+/// cleanly without kernel import races, duplicate-module errors, or skipped kernel restages.
+#[test]
+fn concurrent_worktree_builds_sharing_user_cache_both_pass() {
+    use std::fs;
+    let fixture = Project::temporary("concurrent-worktrees");
+    let root = &fixture.0;
+    let (leap, leap_home, elan) = leap_install(root);
+    let lakefile = "import Lake\nopen Lake DSL\n\npackage shared\n\n@[default_target]\nlean_lib Shared\n";
+    let toolchain = concat!(env!("LEAN_TOOLCHAIN"), "\n");
+
+    let mut files: Vec<(String, String)> = vec![
+        ("lean-toolchain".into(), toolchain.into()),
+        ("lakefile.lean".into(), lakefile.into()),
+        ("Shared/Base.lean".into(), "def sharedBase : Nat := 7\n".into()),
+    ];
+    for i in 0..6 {
+        files.push((
+            format!("Shared/Mid{i}.lean"),
+            format!("import Shared.Base\ndef sharedMid{i} : Nat := sharedBase + {i}\n"),
+        ));
+    }
+    for i in 0..6 {
+        let j = (i + 1) % 6;
+        files.push((
+            format!("Shared/Hi{i}.lean"),
+            format!("import Shared.Mid{i}\nimport Shared.Mid{j}\ndef sharedHi{i} : Nat := sharedMid{i} + sharedMid{j}\n"),
+        ));
+    }
+    let mut top = String::new();
+    for i in 0..6 {
+        top.push_str(&format!("import Shared.Hi{i}\n"));
+    }
+    top.push_str("theorem sharedTop : sharedHi0 + sharedHi1 + sharedHi2 + sharedHi3 + sharedHi4 + sharedHi5 = 114 := rfl\n");
+    files.push(("Shared.lean".into(), top));
+
+    let ws1 = root.join("wt1");
+    let ws2 = root.join("wt2");
+    for ws in [&ws1, &ws2] {
+        fs::create_dir_all(ws.join("Shared")).unwrap();
+        for (rel, body) in &files {
+            fs::write(ws.join(rel), body).unwrap();
+        }
+    }
+
+    let spawn_build = |ws: &std::path::Path| {
+        let mut command = Command::new(&leap);
+        command.env("HOME", &leap_home)
+            .env("XDG_CACHE_HOME", leap_home.join(".cache"))
+            .env("ELAN_HOME", &elan)
+            .env("LEAP_BUILD_CACHE", run_cache())
+            .env("LAKE_NO_CACHE", "1")
+            .env("LEAP_KERNEL_RESTAGE_BYTES", "1")
+            .env_remove("LEAP_BUILD_LANES")
+            .env_remove("LEAN_PATH")
+            .env_remove("LEAP_LEAN_PATH")
+            .current_dir(ws)
+            .args(["build"]);
+        command
+    };
+
+    // Launch both worktrees simultaneously on the same shared user cache (with a slight stagger on the second so its
+    // lanes encounter mid-build cache hits written by the first worktree).
+    let (out1, out2) = std::thread::scope(|s| {
+        let h1 = s.spawn(|| {
+            let mut c = spawn_build(&ws1);
+            run_fixture_command(&mut c)
+        });
+        let h2 = s.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let mut c = spawn_build(&ws2);
+            run_fixture_command(&mut c)
+        });
+        (h1.join().unwrap(), h2.join().unwrap())
+    });
+
+    for (label, ws, output) in [("wt1", &ws1, out1), ("wt2", &ws2, out2)] {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let log = fs::read_to_string(ws.join(".lake/leap/build.log")).unwrap_or_default();
+        assert!(output.status.success(), "{label} failed:\nstdout:\n{stdout}\nstderr:\n{stderr}\nlog:\n{log}");
+        assert!(!stdout.contains("kernel artifact import is not installed"), "{label} stdout:\n{stdout}");
+        assert!(!stderr.contains("kernel artifact import is not installed"), "{label} stderr:\n{stderr}");
+        assert!(!log.contains("kernel artifact import is not installed"), "{label} log:\n{log}");
+        assert!(!stdout.contains("is entered already"), "{label} stdout:\n{stdout}");
+        assert!(!stderr.contains("is entered already"), "{label} stderr:\n{stderr}");
+        assert!(!log.contains("is entered already"), "{label} log:\n{log}");
+        assert!(!log.contains("must contain exactly the requested modules in replay order"), "{label} log:\n{log}");
+    }
+}
