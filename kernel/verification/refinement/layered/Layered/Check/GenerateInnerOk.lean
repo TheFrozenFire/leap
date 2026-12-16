@@ -1172,7 +1172,7 @@ resume_proof generate_inner_ok_parts := by
   have hlen := hcerts.length_eq
   have hg7 : GadgetsInv ck7.en.t rows3 ck7.gadgets := by rw [with_safety_gadgets hws7]; exact gadgetsInv_none
   obtain ⟨G8, self, _, _, _, _, _, _, _, _, _, _, _, hq8, _, _, hsn, _, _, _, _, _, _, _, _, hcertsM, hIs, _, _, _,
-    hMiv, hMivLen, _, _, hcertsMin, hR, _, hdo, hTPR⟩ :=
+    hMiv, hMivLen, _, _, hcertsMin, hR, _, hdo, hTPR, -⟩ :=
     recursor_declarations_ok hrd hinv7 ho7 htys7 (by simpa only [vec_deref_val] using hcrs7)
       (by simpa only [vec_deref_val] using hlen) hrlen hcls7 hg7
   have hcounts := recursor_declarations_counts hrd hinv7 ho7 htys7 (by simpa only [vec_deref_val] using hcrs7)

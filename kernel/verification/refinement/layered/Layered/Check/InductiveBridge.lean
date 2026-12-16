@@ -7,6 +7,7 @@ import Layered.Check.RecursorRule
 import Layered.Check.EnvGrow
 import Layered.Check.Continuing
 import Layered.Check.SuppliedRows
+import Layered.Check.FootprintClosure
 import Layered.Nbe.NbeSoundness
 import Layered.Nbe.Sound.NatOpEquations
 import LeapRefinement.EndStatement.Realizes
@@ -1888,6 +1889,22 @@ theorem CTermHasStr.termHasLit {node : U32 → Option expr_ast.Node} {e : U32}
     (lit : CTermHasStr node e) : TermHasLit node strGate e := by
   induction lit with
   | str cell => exact .str rfl cell
+  | projRecv cell _ ih => exact .projRecv cell ih
+  | appL cell _ ih => exact .appL cell ih
+  | appR cell _ ih => exact .appR cell ih
+  | lamDom cell _ ih => exact .lamDom cell ih
+  | lamBody cell _ ih => exact .lamBody cell ih
+  | piDom cell _ ih => exact .piDom cell ih
+  | piBody cell _ ih => exact .piBody cell ih
+  | letTy cell _ ih => exact .letTy cell ih
+  | letVal cell _ ih => exact .letVal cell ih
+  | letBody cell _ ih => exact .letBody cell ih
+
+/-- A natural number reachable in the term DAG is a literal at the natural number gate. -/
+theorem CTermHasNat.termHasLit {node : U32 → Option expr_ast.Node} {e : U32}
+    (lit : CTermHasNat node e) : TermHasLit node ⟨true, false⟩ e := by
+  induction lit with
+  | nat cell => exact .nat rfl cell
   | projRecv cell _ ih => exact .projRecv cell ih
   | appL cell _ ih => exact .appL cell ih
   | appR cell _ ih => exact .appR cell ih
@@ -7291,13 +7308,13 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
   | peel hc hRA hRB hRopen hAv hInd hg walk ih =>
     exact posWalk_read_peel hE hGS hc hRA hRB hRopen hAv hInd (hg.imp fun _ h => h.2) ih
 
-/-- **Constructor-telescope bridge (`Ctors.CtorTele` → `Metalean.TeleWF` + `TypeEq` + Per-Binder
+/-- **Constructor-telescope bridge (`Ctors.CtorTele` → `Metalean.TeleWF` + written type equality + Per-Binder
 Correspondence):** unconditionally converts an accepted syntactic `CtorTele` walk on a well-typed
 constructor type `e'` into a `Metalean` telescope `Δ_ctor : Ctx ζ ps.length n (n + xs.length)` with
 `TeleWF E (fun _ => True) Γ Δ_ctor`, per-binder peeled domain handles `doms` and step states
 `states` denoting directly to `Metalean.Ctx.entry (Γ ++ Δ_ctor) (n + k)` under `liftFreeN k φ`,
 residual target `ef'` denoting `ef` under `liftFreeN xs.length φ`, and
-`E[Γ] ⊢ e' ≡ Δ_ctor.pi ef' typ`. -/
+`e' = Δ_ctor.pi ef'`. -/
 theorem ctorTele_to_fields {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
@@ -7329,13 +7346,13 @@ theorem ctorTele_to_fields {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
         ExprDenotes E .all B nodes levels ps hnodup (varTele (Γ ++ Δ_ctor)) (liftFreeN xs.length φ) ef ef' ∧
         ExprProjTeleOK E B nodes ef ef' ∧
         (E[Γ ++ Δ_ctor] ⊢ ef' : .sort uf) ∧
-        (E[Γ] ⊢ e' ≡ Δ_ctor.pi ef' typ) := by
+        (e' = Δ_ctor.pi ef') := by
   induction hct with
   | stop _ _ =>
     intro n Γ φ e' u _ hD hP hTy
     exact ⟨[], rfl, [_], rfl, .nil, e', u, rfl, rfl, .nil,
       fun _ hk => absurd hk (Nat.not_lt_zero _),
-      hD, hP, hTy, TypeEq.ofDefEq hTy⟩
+      hD, hP, hTy, rfl⟩
   | @pi s s' s'' e a b x ef xs' hc hPstep _ ih =>
     intro n Γ φ e' u hΓ hD hP hTy
     cases hD with
@@ -7354,8 +7371,8 @@ theorem ctorTele_to_fields {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
         have hWFpre : TeleWF E (fun _ => True) Γ Δ_pre := teleWF_cons trivial hA hWFrest
         have hAppPre : Γ ++ Δ_pre = Γ.snoc A ++ Δ_rest := by
           dsimp only [Δ_pre]; rw [← Tele.append_assoc]; rfl
-        have hPiPre : E[Γ] ⊢ .forallE A B' ≡ Δ_pre.pi ef' typ := by
-          rw [ctx_pi_cons]; exact TypeEq.forallE_cod hA hEqRest
+        have hPiPre : Expr.forallE A B' = Δ_pre.pi ef' := by
+          rw [ctx_pi_cons, hEqRest]
         have hBindPre : ∀ (k : Nat) (hk : k < (x :: xs').length),
             let Δ_k : Metalean.Ctx ζ ps.length 0 (n + k) :=
               (splitTele0 (p := n + k) (q := (x :: xs').length - k)
@@ -7446,7 +7463,7 @@ theorem ctorTele_to_fields {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
                 (fun fv => (liftFreeN (x :: xs').length φ fv).map (fun v => v.cast hmlen.symm)) ef ef' ∧
               ExprProjTeleOK E B nodes ef ef' ∧
               (E[Γ ++ Δ_ctor] ⊢ ef' : .sort uf) ∧
-              (E[Γ] ⊢ .forallE A B' ≡ Δ_ctor.pi ef' typ) := by
+              (Expr.forallE A B' = Δ_ctor.pi ef') := by
           intro m hm hmlen; subst hm
           have hφEq : liftFreeN xs'.length (liftFree φ) =
               fun fv => (liftFreeN (x :: xs').length φ fv).map (fun v => v.cast hmlen.symm) := by
@@ -8359,6 +8376,36 @@ theorem worldAgrees_extend_step_lifted {W₀ W₁ : World} {g₀ g₁ : GenConte
     (nativeSound_lift_step hL₀ stepPre hext hNativeSplit)
     (propProjMotiveOK_lift_step hL₀ stepPre hext hdecInj hReflect hPropSplit)
 
+/-- An axiom row reads at its coordinate whenever the entry there has the denoted type. -/
+theorem rowReadsAsC_axiom {L : LogicalWorld} {d : DeclInfo} {occ : Occurrence}
+    {hnd : d.params.Nodup} {ℓ : Nat} (eq : ℓ = d.params.length)
+    {η : Head L.ζ (.const .axiom ℓ)} {u : Level ℓ} {A : Expr L.ζ ℓ 0}
+    (kind : d.kind = .Axiom) (coord : L.B.coord occ = some (.const .axiom ℓ η))
+    (ty : (L.E.get η).constType = A)
+    (read : ExprDenotes L.E .all L.B L.nodes L.srcLevels d.params hnd .nil (fun _ => none)
+      d.ty (eq ▸ A))
+    (proj : ExprProjTeleOK L.E L.B L.nodes d.ty (eq ▸ A : Expr L.ζ d.params.length 0))
+    (typed : L.E[.nil] ⊢ A : .sort u) : RowReadsAsC L d occ := by
+  subst ℓ
+  refine ⟨.const .axiom d.params.length η, hnd, A, u,
+    coord, read, proj, typed, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro ℓ ls hlen
+    dsimp only
+    let lsFun : Param d.params.length → Level ℓ := fun i => ls[i.val]'(by have := i.isLt; omega)
+    refine ⟨.const η lsFun, ?_, ?_⟩
+    · simp [denoteCoord, Leap.EndStatement.listToFinFun, hlen, lsFun]
+    · have hinst := Defeq.instLevel lsFun typed
+      have hconst := Defeq.constDF (E := L.E) (Γ := .nil) (η := η)
+        (ls := lsFun) (l := u{lsFun})
+        (by simpa [ty, Expr.wkClosed] using hinst)
+      rw [← ty]
+      simpa [Expr.wkClosed] using hconst
+  · intro _ _ hk; rw [kind] at hk; cases hk
+  · intro _ _ _ _ _ _ _ _ _ hk; rw [kind] at hk; cases hk
+  · intro _ _ _ hk; rw [kind] at hk; cases hk
+  · intro _ _ _ _ _ _ _ hk; rw [kind] at hk; cases hk
+  · intro _ hk; rw [kind] at hk; cases hk
+
 /-- `RowReadsAsC` for a newly admitted `Axiom` declaration at
 `E₁ = E₀.snoc (.axiom ty₀)`, `rc = .const .axiom d.params.length .here`. -/
 theorem rowReadsAsC_new_axiom {ζ₀ : Sigs} {E₀ : Env ζ₀}
@@ -8376,23 +8423,8 @@ theorem rowReadsAsC_new_axiom {ζ₀ : Sigs} {E₀ : Env ζ₀}
     (htyTy : (E₀.snoc (.axiom ty₀))[.nil] ⊢ ty₀.map (.step .refl) : .sort u) :
     RowReadsAsC (LogicalWorld.mk (ζ₀.snoc (.const .axiom d.params.length))
       (E₀.snoc (.axiom ty₀)) hE₁ pre₁ B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁) d occ := by
-  refine ⟨.const .axiom d.params.length .here, hnd, ty₀.map (.step .refl), u,
-    hco, htyD, htyP, htyTy, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro ℓ ls hlen
-    dsimp only
-    let lsFun : Param d.params.length → Level ℓ := fun i => ls[i.val]'(by have := i.isLt; omega)
-    refine ⟨.const .here lsFun, ?_, ?_⟩
-    · simp [denoteCoord, Leap.EndStatement.listToFinFun, hlen, lsFun]
-    · have hinst := Defeq.instLevel lsFun htyTy
-      simpa [Entry.constType, Entry.map, Env.get, Expr.wkClosed] using
-        (Defeq.constDF (E := E₀.snoc (.axiom ty₀)) (Γ := .nil) (η := .here)
-          (ls := lsFun) (l := u{lsFun})
-          (by simpa [Entry.constType, Entry.map, Env.get, Expr.wkClosed] using hinst))
-  · intro _ _ hk; rw [hKind] at hk; cases hk
-  · intro _ _ _ _ _ _ _ _ _ hk; rw [hKind] at hk; cases hk
-  · intro _ _ _ hk; rw [hKind] at hk; cases hk
-  · intro _ _ _ _ _ _ _ hk; rw [hKind] at hk; cases hk
-  · intro _ hk; rw [hKind] at hk; cases hk
+  exact rowReadsAsC_axiom (hnd := hnd) (A := ty₀.map (.step .refl)) (u := u) rfl
+    hKind hco rfl htyD htyP htyTy
 
 /-- `RowReadsAsC` for a newly admitted `Opaque` declaration at
 `E₁ = E₀.snoc (.opaque ty₀)`, `rc = .const .opaque d.params.length .here`. -/
