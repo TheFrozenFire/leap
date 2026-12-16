@@ -158,63 +158,10 @@ theorem exprProjTeleOK_drop {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Val
 noncomputable def _root_.Layered.Nbe.LogicalWorld.drop (L : LogicalWorld) (D : U32 → Prop) (S : Lean.Name → Prop) : LogicalWorld :=
   { L with B := L.B.drop D S }
 
-/-- A row reads the same once the binding table forgets names its terms and its kind never mention. -/
-theorem rowReadsAsC_drop {L : LogicalWorld} {D : U32 → Prop} {S : Lean.Name → Prop}
-    (hS : ∀ sp ∈ litSpellings, ¬ S sp) {d : DeclInfo} {occ : Occurrence} (h : RowReadsAsC L d occ)
-    (hty : ∃ raw, RawTermDenotes L.nodes d.ty raw ∧ ∀ c, ConstIn c raw → ¬ D c)
-    (hval : ∀ val hints, d.kind = .Definition val hints →
-      ∃ raw, RawTermDenotes L.nodes val raw ∧ ∀ c, ConstIn c raw → ¬ D c)
-    (hind : ∀ np ni ctors rec refl nst all res idx, d.kind = .Inductive np ni ctors rec refl nst all res idx →
-      ∀ c ∈ ctors.val, ¬ D c)
-    (hctor : ∀ ind np nf, d.kind = .Constructor ind np nf → ¬ D ind)
-    (hrec : ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
-      ¬ D ind ∧ ∀ r ∈ rules.val, ¬ D r.ctor ∧
-        ∃ raw, RawTermDenotes L.nodes r.rhs raw ∧ ∀ c, ConstIn c raw → ¬ D c) :
-    RowReadsAsC (L.drop D S) d occ := by
-  obtain ⟨rc, hnd, ty₀, u, hco, hden, hpt, htyp, hcoord, hdef, hindC, hctorC, hrecC, hquot⟩ := h
-  obtain ⟨rt, hrt, hav⟩ := hty
-  refine ⟨rc, hnd, ty₀, u, hco, exprDenotes_drop hS hden rt hrt hav, exprProjTeleOK_drop hpt rt hrt hav, htyp,
-    hcoord, fun val hints hk hsafe => ?_, fun np ni ctors rec refl nst all res idx hk => ?_,
-    fun ind np nf hk => ?_, fun np ni nm nmin rules k ind hk => ?_, hquot⟩
-  · obtain ⟨v₀, hv, hvp, hvt, hvc⟩ := hdef val hints hk hsafe
-    obtain ⟨rv, hrv, havv⟩ := hval val hints hk
-    exact ⟨v₀, exprDenotes_drop hS hv rv hrv havv, exprProjTeleOK_drop hvp rv hrv havv, hvt, hvc⟩
-  · obtain ⟨ι, η, sSort, dec, h1, h2, h3, h4, h5, ⟨hct, hcs⟩, h7⟩ := hindC np ni ctors rec refl nst all res idx hk
-    refine ⟨ι, η, sSort, dec, h1, h2, h3, h4, h5, ⟨hct, fun j hj => ?_⟩, h7⟩
-    obtain ⟨occC, hr, hc⟩ := hcs j hj
-    exact ⟨occC, (drop_resolve (B := L.B) (S := S) (hind _ _ _ _ _ _ _ _ _ hk _ (List.getElem_mem hj))).trans hr, hc⟩
-  · obtain ⟨ι, η, sSort, c, occInd, h1, h2, h3, h4, h5, h6⟩ := hctorC ind np nf hk
-    refine ⟨ι, η, sSort, c, occInd, h1, (drop_resolve (B := L.B) (S := S) (hctor _ _ _ hk)).trans h2, h3, h4, h5,
-      fun hl hu hi dec hdec => ?_⟩
-    obtain ⟨hEq, hw⟩ := h6 hl hu hi dec hdec
-    exact ⟨hEq, writtenCtorTele_table _ hw⟩
-  · obtain ⟨ι, η, sSort, dec, occInd, hpsLen, h1, h2, h3, h4, h5, h6, h7, h8, h9, hrs⟩ :=
-      hrecC np ni nm nmin rules k ind hk
-    obtain ⟨hindD, hrulesD⟩ := hrec np ni nm nmin rules k ind hk
-    refine ⟨ι, η, sSort, dec, occInd, hpsLen, h1, h2, (drop_resolve (B := L.B) (S := S) hindD).trans h3, h4, h5, h6, h7, h8,
-      h9, ?_⟩
-    dsimp only at hrs ⊢
-    intro r hr
-    obtain ⟨c, occC, rhs₀, hnf, hres, hco', hdenR, hptR, htyR, hdefR⟩ := hrs r hr
-    obtain ⟨hcD, rr, hrr, havr⟩ := hrulesD r hr
-    exact ⟨c, occC, rhs₀, hnf, (drop_resolve (B := L.B) (S := S) hcD).trans hres, hco', exprDenotes_drop hS hdenR rr hrr havr,
-      exprProjTeleOK_drop hptR rr hrr havr, htyR, hdefR⟩
 
 
-/-- The fixed spellings `g` resolves to a dropped name. -/
-def DroppedSpelling (g : GenContextC) (D : U32 → Prop) (sp : Lean.Name) : Prop := ∃ n, g.resolve sp = some n ∧ D n
 
-/-- The spellings the builtin and literal clauses of `WorldAgreesC` read their support from. -/
-def builtinSpellings : List Lean.Name :=
-  litSpellings ++ [`Nat, `Bool, `Bool.true, `Bool.false, `String]
 
-theorem cFootprint_sub {W W' : Layered.Nbe.World} {g : GenContextC} {K : U32 → Prop}
-    (hedge : ∀ n m, CRowEdge W' n m → CRowEdge W n m) {n : U32} (h : CFootprint W' g K n) :
-    CFootprint W g K n := by
-  induction h with
-  | ofKey hk => exact .ofKey hk
-  | ofSpelling hs => exact .ofSpelling hs
-  | step _ he ih => exact .step ih (hedge _ _ he)
 
 
 

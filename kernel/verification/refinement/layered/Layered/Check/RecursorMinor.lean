@@ -25,24 +25,7 @@ open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
 namespace Layered.Check
 
-theorem PeelRaw.toRawPiPeel {r r' : RawTerm} {n : Nat} (h : PeelRaw r n r') :
-    rawPiPeel r n = some r' ∧ ∀ j < n, ∃ a b, rawPiPeel r j = some (.pi a b) := by
-  induction h with
-  | zero => exact ⟨by rename_i r; cases r <;> rfl, fun _ hj => absurd hj (Nat.not_lt_zero _)⟩
-  | @succ ra rb rbF m _ ih =>
-    refine ⟨by simpa [Layered.Check.rawPiPeel] using ih.1, fun j hj => ?_⟩
-    cases j with
-    | zero => exact ⟨ra, rb, rfl⟩
-    | succ j =>
-      obtain ⟨a, b, hab⟩ := ih.2 j (by omega)
-      exact ⟨a, b, by simpa [Layered.Check.rawPiPeel] using hab⟩
 
-theorem PeelRaw.maxBound_le {r r' : RawTerm} {n : Nat} (h : PeelRaw r n r') : r'.maxBound ≤ r.maxBound + n := by
-  induction h with
-  | zero => omega
-  | @succ ra rb rbF m _ ih =>
-    simp only [RawTerm.maxBound]
-    omega
 
 
 

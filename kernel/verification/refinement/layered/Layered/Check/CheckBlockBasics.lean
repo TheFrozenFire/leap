@@ -867,22 +867,6 @@ theorem check_block_with_store_loop_mem :
     rw [ih _ _ _ h2 q, hm q, hcons, List.map_cons, List.mem_cons]
     tauto
 
-/-- The world of an engine over grown terms extends the world of the same engine over the terms before. -/
-theorem terms_grow_world {ctx : synthetic.Context} {rows : U32 → Option env.Decl} {t t' : term.Terms}
-    {ev : env.Environment} (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels)
-    (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev ctx rows)
-    (hxN : TermArenasExtend t.scope t'.scope) (hxL : ArenaExtends t.u.levels t'.u.levels)
-    {en : nbe.Engine} (ht : en.t = t') (hev : en.env = ev) (hctx : en.context = ctx) :
-    WorldExtends (engineWorld { en with t := t }) (engineWorld en) :=
-  engineWorld_extends_grow (by rw [ht]; exact hxN) (by rw [ht]; exact hxL) (by rw [hev]; exact hE.table)
-    (by rw [hev]; exact hE'.table) (fun _ _ h => h)
-    (ArenaExtends.refl _) rfl
-    (fun n ha => by
-      change NativeMatch t en.env en.context n at ha
-      rw [ht, hev, hctx]
-      rw [hev, hctx] at ha
-      rw [nativeAuthorizedFrame t t' ev ctx rows n hok hlw hE hxN hxL]
-      exact ha)
 
 
 end Layered.Check

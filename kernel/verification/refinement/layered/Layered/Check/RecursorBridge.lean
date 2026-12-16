@@ -1014,14 +1014,6 @@ theorem exposeStep_const_none {nodes : Nat → Option expr_ast.Node} {levels : N
     cases hhead
     exact hrow d hd value hints hk
 
-/-- A positivity walk opening no locals over a term headed by a constant without a definition row stays put. -/
-theorem posSteps_const_nil {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
-    {rows : U32 → Option env.Decl} {Avoid Indep : RawTerm → Prop} {r r' : RawTerm} {n : U32} {us : List U32}
-    (h : PosSteps nodes levels rows Avoid Indep r List.nil r') (hhead : (RawTerm.spine r).1 = .const n us)
-    (hrow : ∀ d, rows n = some d → ∀ value hints, d.kind ≠ .Definition value hints) : r' = r := by
-  cases h with
-  | refl => rfl
-  | expose hs _ => exact absurd hs (exposeStep_const_none hhead hrow)
 
 
 /-- Instantiating a constant-headed application keeps its head and instantiates its arguments. -/

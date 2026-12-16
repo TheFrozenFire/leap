@@ -318,12 +318,6 @@ theorem for_context_verdicts {t ev ctx} {s out : nbe.Store}
     rw [clear] at hm
     cases hm
 
-/-- A worker selects its store using the context captured at dispatch. -/
-theorem worker_for_context_verdicts {t ev gen names ctx} {s out : nbe.Store}
-    (hc : synthetic.Context.new gen names = Result.ok ctx) (owner : HolderOK t ev s.verdict_known s.native)
-    (hs : nbe.Store.for_context s ctx = Result.ok out) :
-    VerdictsOK t ev ctx out.native ∧ HolderOK t ev out.verdict_known out.native :=
-  (for_context_verdicts (knownResolutions_of_context_new hc) owner hs).2
 
 
 
