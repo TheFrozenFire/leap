@@ -1,5 +1,6 @@
 import Model.ProofParts
 import Layered.Stateful.ModuleReplayTransfer
+import LeapRefinement.Transfer.Twin.ParseArtifact
 import LeapRefinement.Transfer.Twin.InductiveDeclare
 import LeapRefinement.Transfer.Twin.ParseViewsLoops
 import LeapRefinement.Transfer.Twin.Quotient
@@ -593,253 +594,7 @@ theorem replay_check_member_src {owner : Option InputId} {s : parse.Input}
 
 end
 
-private theorem import_native_index_src {owner : Option InputId}
-    {s : parse.Input} {spelling : Str} {q rest : Cursor pureSignature} {value : Option U32}
-    (flat : ∀ fm, s.views.native_indices.flat = some fm →
-      Leap.Refinement.Terms.FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (legal : AllReplies (LegalReply pureClosures owner) q)
-    (ran : (Twin.Body.Kernel.parse.views.Input.native_module_index s spelling).eval
-      (Twin.Body.Kernel.parse.views.Input.native_module_index s spelling).entry q = .ok (value, rest)) :
-    parse.views.Input.native_module_index s spelling = .ok value := by
-  rw [Twin.Body.Kernel.parse.views.Input.native_module_index.eq_body] at ran
-  unfold parse.views.Input.native_module_index
-  obtain ⟨index, _, read, finish⟩ := body_bind_ok ran
-  have source := Leap.Host.Accessors.mapGet_Arc_Str_U32_Global_ArcStr_BorrowArc_PairArcStrU32 flat legal read
-  rw [source, bind_ok]
-  exact (body_lift_ok finish).1
-
 end ImportAccess
-
-
-private theorem read_references_loop_src {owner : Option InputId} {s : parse.Input}
-    (native : ∀ {spelling q rest value},
-      AllReplies (LegalReply pureClosures owner) q →
-      (Twin.Body.Kernel.parse.views.Input.native_module_index s spelling).eval
-        (Twin.Body.Kernel.parse.views.Input.native_module_index s spelling).entry q = .ok (value, rest) →
-      parse.views.Input.native_module_index s spelling = .ok value)
-    (visible : ∀ {s m d q rest value},
-      AllReplies (LegalReply pureClosures owner) q →
-      (Twin.Body.Kernel.parse.views.Input.artifact_imports s m d).eval
-        (Twin.Body.Kernel.parse.views.Input.artifact_imports s m d).entry q = .ok (value, rest) →
-      parse.views.Input.artifact_imports s m d = .ok value)
-    (lookup : ∀ {m key q rest value},
-      AllReplies (LegalReply pureClosures owner) q →
-      (Twin.Body.Kernel.storage.Map.get.i3282431651.LeapRefinement.Host.Twin.Bodies.L000_5 m key).eval
-        (Twin.Body.Kernel.storage.Map.get.i3282431651.LeapRefinement.Host.Twin.Bodies.L000_5 m key).entry q =
-        .ok (value, rest) →
-      lookupArtifactMap m key = .ok value)
-    {reader : parse.artifact.wire.Reader}
-    {module : U32} {toolchain : Array U8 32#usize}
-    {count : Usize} {references : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed)}
-    {seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
-    {i : Usize} {q rest : Cursor pureSignature} {out}
-    (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.parse.artifact.manifest.read_references_loop reader s module toolchain count references seen i).eval
-      (Twin.Body.Kernel.parse.artifact.manifest.read_references_loop reader s module toolchain count references seen i).entry q =
-      .ok (out, rest)) :
-    parse.artifact.manifest.read_references_loop reader s module toolchain count references seen i = .ok out := by
-  rw [Twin.Body.Kernel.parse.artifact.manifest.read_references_loop.eq_body] at run
-  refine (Body.mutual_spec (spec := fun _ (a : _ × _ × _ × _ × _ × _ × _ × _) q result rest =>
-    (∃ used, q = used ++ rest) ∧
-    (a.2.1 = s → AllReplies (LegalReply pureClosures owner) q →
-      parse.artifact.manifest.read_references_loop a.1 a.2.1 a.2.2.1 a.2.2.2.1 a.2.2.2.2.1
-        a.2.2.2.2.2.1 a.2.2.2.2.2.2.1 a.2.2.2.2.2.2.2 = .ok result)) _
-    ?_ () (reader, s, module, toolchain, count, references, seen, i) q out rest run).2 rfl legal
-  intro _ args calls ih start result stop run
-  refine ⟨member_prefix (fun c args q value rest call => (ih c args q value rest call).1) _ _ run, ?_⟩
-  intro inputEq legal
-  obtain ⟨reader, input, module, tc, count, refs, seen, i⟩ := args
-  dsimp only at inputEq
-  subst input
-  rw [parse.artifact.manifest.read_references_loop.eq_1]
-  dsimp only at run ⊢
-  by_cases more : i < count
-  · replace run := (evalWith_dite_pos more).symm.trans run
-    simp only [more, ↓reduceIte]
-    obtain ⟨⟨decoded, afterText⟩, text, run⟩ := bind_lift_ok run
-    rw [text, bind_ok]
-    obtain ⟨step, mid, stepRun, tailRun⟩ := MBody.evalWith_bind_ok run
-    have stays : ∃ used, start = used ++ mid :=
-      member_prefix (fun c a q value rest call => (ih c a q value rest call).1) _ _ stepRun
-    obtain ⟨_, cursorEq⟩ := stays
-    have legalTail := allReplies_suffix (cursorEq ▸ legal)
-    refine Layered.Check.bind_ok_step (a := step)
-      (P := fun found => ∀ next, found = .inr next → next.2.1 = s) ?_ ?_
-    · cases decoded with
-      | Err _ =>
-        have stepAt := (MBody.evalWith_lift_ok stepRun).1
-        exact ⟨stepAt, fun b hb => by
-          have impossible := Result.ok_injective (stepAt.trans (congrArg Result.ok hb))
-          cases impossible⟩
-      | Ok spelling =>
-        obtain ⟨⟨hashValue, afterHash⟩, hash, stepRun⟩ := bind_lift_ok stepRun
-        obtain ⟨read, _, readRun, finish⟩ := MBody.evalWith_bind_ok stepRun
-        have readEq : read = step := by
-          cases read <;> exact Result.ok_injective (MBody.evalWith_lift_ok finish).1
-        dsimp only
-        refine Layered.Check.bind_ok_path (b := step) (P := fun _ => True)
-          (Q := fun found => ∀ next, found = .inr next → next.2.1 = s)
-          ⟨hash, trivial⟩ (fun _ => ?_)
-        refine Layered.Check.bind_ok_path (a := read) (b := step)
-          (P := fun found => ∀ next, found = .inr next → next.2.1 = s)
-          (Q := fun found => ∀ next, found = .inr next → next.2.1 = s) ?_ ?_
-        · cases hashValue with
-          | Err _ =>
-            have readAt := (MBody.evalWith_lift_ok readRun).1
-            exact ⟨readAt, fun b hb => by
-              have impossible := Result.ok_injective (readAt.trans (congrArg Result.ok hb))
-              cases impossible⟩
-          | Ok expected =>
-            dsimp only
-            obtain ⟨index, cursor, nativeRun, readRun⟩ := bind_body_ok readRun
-            have nativeAt := native legal nativeRun
-            obtain ⟨registered, converted, readRun⟩ := bind_lift_ok readRun
-            obtain ⟨_, cut⟩ := body_prefix _ _ nativeRun
-            have legalVisible := allReplies_suffix (cut ▸ legal)
-            refine Layered.Check.bind_ok_path (b := read) (P := fun _ => True)
-              (Q := fun found => ∀ next, found = .inr next → next.2.1 = s)
-              ⟨nativeAt, trivial⟩ (fun _ => ?_)
-            refine Layered.Check.bind_ok_path (b := read) (P := fun _ => True)
-              (Q := fun found => ∀ next, found = .inr next → next.2.1 = s)
-              ⟨converted, trivial⟩ (fun _ => ?_)
-            cases registered with
-            | Err _ =>
-              have readAt := (MBody.evalWith_lift_ok readRun).1
-              refine ⟨readAt, ?_⟩
-              intro b hb
-              obtain ⟨_, _, impossible⟩ := bind_eq_ok (readAt.trans (congrArg Result.ok hb))
-              cases (Result.ok_injective impossible)
-            | Ok key =>
-              dsimp only
-              obtain ⟨inClosure, cursor', importsRun, readRun⟩ := bind_body_ok readRun
-              have visibleAt := visible legalVisible importsRun
-              obtain ⟨_, cut'⟩ := body_prefix _ _ importsRun
-              have legalMap := allReplies_suffix (cut' ▸ legalVisible)
-              refine Layered.Check.bind_ok_path (b := read) (P := fun _ => True)
-                (Q := fun found => ∀ next, found = .inr next → next.2.1 = s)
-                ⟨visibleAt, trivial⟩ (fun _ => ?_)
-              by_cases included : inClosure = true
-              · replace readRun := (evalWith_dite_pos included).symm.trans readRun
-                simp only [included, ↓reduceIte]
-                obtain ⟨⟨changed, seen'⟩, inserted, readRun⟩ := bind_lift_ok readRun
-                refine Layered.Check.bind_ok_path (b := read) (P := fun _ => True)
-                  (Q := fun found => ∀ next, found = .inr next → next.2.1 = s)
-                  ⟨inserted, trivial⟩ (fun _ => ?_)
-                by_cases unique : changed = true
-                · replace readRun := (evalWith_dite_pos unique).symm.trans readRun
-                  simp only [unique]
-                  obtain ⟨entry, _, mapRun, readRun⟩ := bind_body_ok readRun
-                  have entryAt := lookup legalMap mapRun
-                  unfold lookupArtifactMap at entryAt
-                  refine Layered.Check.bind_ok_path (b := read) (P := fun _ => True)
-                    (Q := fun found => ∀ next, found = .inr next → next.2.1 = s)
-                    ⟨entryAt, trivial⟩
-                    (fun _ => ⟨(MBody.evalWith_lift_ok readRun).1, ?_⟩)
-                  intro b hb
-                  have last := (MBody.evalWith_lift_ok readRun).1
-                  obtain ⟨returned, _, result⟩ := bind_eq_ok (last.trans (congrArg Result.ok hb))
-                  cases returned with
-                  | Err _ =>
-                    obtain ⟨_, _, impossible⟩ := bind_eq_ok result
-                    cases (Result.ok_injective impossible)
-                  | Ok art =>
-                    obtain ⟨_, _, result⟩ := bind_eq_ok result
-                    obtain ⟨_, _, result⟩ := bind_eq_ok result
-                    obtain ⟨pairing, checked, result⟩ := bind_eq_ok result
-                    cases pairing with
-                    | inl rd =>
-                      obtain ⟨_, _, result⟩ := bind_eq_ok result
-                      cases (Result.ok_injective result)
-                    | inr paired =>
-                      have same := Sum.inr.inj (Result.ok_injective result)
-                      subst b
-                      split at checked
-                      · cases (Result.ok_injective checked)
-                      · obtain ⟨_, _, checked⟩ := bind_eq_ok checked
-                        obtain ⟨_, _, checked⟩ := bind_eq_ok checked
-                        obtain ⟨_, _, checked⟩ := bind_eq_ok checked
-                        split at checked
-                        · cases (Result.ok_injective checked)
-                        · obtain ⟨_, _, checked⟩ := bind_eq_ok checked
-                          obtain ⟨_, _, checked⟩ := bind_eq_ok checked
-                          obtain ⟨_, _, checked⟩ := bind_eq_ok checked
-                          cases Result.ok_injective checked
-                          rfl
-                · replace readRun := (evalWith_dite_neg unique).symm.trans readRun
-                  simp only [unique]
-                  have last := (MBody.evalWith_lift_ok readRun).1
-                  refine ⟨last, ?_⟩
-                  intro b hb
-                  obtain ⟨_, _, impossible⟩ := bind_eq_ok (last.trans (congrArg Result.ok hb))
-                  cases (Result.ok_injective impossible)
-              · replace readRun := (evalWith_dite_neg included).symm.trans readRun
-                simp only [included]
-                have last := (MBody.evalWith_lift_ok readRun).1
-                refine ⟨last, ?_⟩
-                intro b hb
-                obtain ⟨_, _, impossible⟩ := bind_eq_ok (last.trans (congrArg Result.ok hb))
-                cases (Result.ok_injective impossible)
-        · intro preserved
-          exact ⟨(MBody.evalWith_lift_ok finish).1, fun b hb => preserved b (readEq.trans hb)⟩
-    · intro kept
-      cases hs : step with
-      | inl _ => exact (MBody.evalWith_lift_ok (hs ▸ tailRun)).1
-      | inr b => exact (ih () _ _ _ _ (MBody.evalWith_call_ok (hs ▸ tailRun))).2 (kept b hs) legalTail
-  · replace run := (evalWith_dite_neg more).symm.trans run
-    simp only [more, ↓reduceIte]
-    exact (MBody.evalWith_lift_ok run).1
-
-private theorem read_references_src {owner : Option InputId} {s : parse.Input}
-    (native : ∀ {spelling q rest value},
-      AllReplies (LegalReply pureClosures owner) q →
-      (Twin.Body.Kernel.parse.views.Input.native_module_index s spelling).eval
-        (Twin.Body.Kernel.parse.views.Input.native_module_index s spelling).entry q = .ok (value, rest) →
-      parse.views.Input.native_module_index s spelling = .ok value)
-    (visible : ∀ {s m d q rest value},
-      AllReplies (LegalReply pureClosures owner) q →
-      (Twin.Body.Kernel.parse.views.Input.artifact_imports s m d).eval
-        (Twin.Body.Kernel.parse.views.Input.artifact_imports s m d).entry q = .ok (value, rest) →
-      parse.views.Input.artifact_imports s m d = .ok value)
-    (lookup : ∀ {m key q rest value},
-      AllReplies (LegalReply pureClosures owner) q →
-      (Twin.Body.Kernel.storage.Map.get.i3282431651.LeapRefinement.Host.Twin.Bodies.L000_5 m key).eval
-        (Twin.Body.Kernel.storage.Map.get.i3282431651.LeapRefinement.Host.Twin.Bodies.L000_5 m key).entry q =
-        .ok (value, rest) →
-      lookupArtifactMap m key = .ok value)
-    {reader : parse.artifact.wire.Reader}
-    {arg : parse.artifact.Module} {q rest : Cursor pureSignature} {out}
-    (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.parse.artifact.manifest.read_references reader s arg).eval
-      (Twin.Body.Kernel.parse.artifact.manifest.read_references reader s arg).entry q =
-      .ok (out, rest)) :
-    parse.artifact.manifest.read_references reader s arg = .ok out := by
-  rw [Twin.Body.Kernel.parse.artifact.manifest.read_references.eq_body] at run
-  rw [parse.artifact.manifest.read_references.eq_1]
-  obtain ⟨⟨read, reader'⟩, count, run⟩ := body_bind_lift_ok run
-  rw [count, bind_ok]
-  cases read with
-  | Err err => exact (body_lift_ok run).1
-  | Ok n =>
-    dsimp only at run ⊢
-    obtain ⟨seen, init, run⟩ := body_bind_lift_ok run
-    obtain ⟨a, _, loop, finish⟩ := body_bind_ok run
-    have readLoop := read_references_loop_src native visible lookup legal loop
-    exact Layered.Check.bind_ok_of init (Layered.Check.bind_ok_of readLoop (body_lift_ok finish).1)
-
-/-- Replay's reference reader uses the native spelling index and installed artifact registry. -/
-private theorem replay_read_references {owner : Option InputId}
-    {s : parse.Input} {arg : parse.artifact.Module} {rd : parse.artifact.wire.Reader}
-    {q rest : Cursor pureSignature} {out} {k : Model.KM} {rows : U32 → Option env.Decl}
-    (views : RepViews s k rows)
-    (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.parse.artifact.manifest.read_references rd s arg).eval
-      (Twin.Body.Kernel.parse.artifact.manifest.read_references rd s arg).entry q = .ok (out, rest)) :
-    parse.artifact.manifest.read_references rd s arg = .ok out := by
-  apply read_references_src (owner := owner) ?_ ?_ ?_ legal run
-  · intro spelling q rest value legal run
-    exact ImportAccess.import_native_index_src (fun fm impossible => by rw [views.nativeIndicesFlatNone] at impossible; cases impossible) legal run
-  · exact fun legal run => Leap.Host.Transfer.parse.views.Input.artifact_imports_src legal run
-  · exact fun legal run => Leap.Host.Accessors.mapGet_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled legal run
 
 
 end
@@ -14312,7 +14067,8 @@ private theorem replay_prefix_refusal_or_block_continuation {owner : Option Inpu
   rw [Twin.Body.Kernel.parse.artifact.replay.eq_body] at run
   rw [parse.artifact.replay.eq_1]
   obtain ⟨⟨read, afterRefs⟩, _, refsRun, run⟩ := body_bind_ok run
-  have refsAt := replay_read_references rep.views legal refsRun
+  have refsAt := Leap.Host.Transfer.parse.artifact.manifest.read_references_src
+    (fun fm impossible => by rw [rep.views.nativeIndicesFlatNone] at impossible; cases impossible) legal refsRun
   have legal := replay_source_replies legal refsRun
   refine replay_prefix_bind refsAt ?_
   cases read with
@@ -14332,7 +14088,13 @@ private theorem replay_prefix_refusal_or_block_continuation {owner : Option Inpu
     have emptyLevels : LocalUniversesOK input.t.u.levels initial := by
       simp [LocalUniversesOK, initialLevels, initialFlags]
     obtain ⟨⟨read, afterTables, tableTail, tableRows⟩, _, tablesRun, run⟩ := body_bind_ok run
-    have tablesAt := ImportTransfer.read_tables_src rep.packed _ _ _ legal tablesRun
+    have tablesAt := Leap.Host.Transfer.parse.artifact.arena.read_tables_src
+      rep.packed.namesBase rep.packed.nameKeysBase
+      (fun fm hf => (rep.packed.nameInternFlat.flatOK fm hf).1)
+      (fun fm hf => (rep.packed.nameMapFlat.flatOK fm hf).1)
+      rep.packed.terms.phys.levels.mem
+      (fun fm hf => (rep.packed.levelMapFlat.flatOK fm hf).1)
+      legal tablesRun
     have legal := replay_source_replies legal tablesRun
     refine replay_prefix_bind tablesAt ?_
     obtain ⟨growTables, packedTables, journalTables, namesTables, depNameTables, levelsTables, depLevelTables,
@@ -14892,7 +14654,18 @@ private theorem replay_block_loop_run {owner : Option InputId}
     obtain ⟨_, offset, run⟩ := bind_lift_ok run
     refine replay_block_split_bind offset ?_
     obtain ⟨⟨decoded, tail⟩, _, decode, run⟩ := bind_body_ok run
-    have read := ImportTransfer.declaration_src packed views.localFlat views.closures _ _ _ legal decode
+    have read := Leap.Host.Transfer.parse.artifact.decls.BlockReader.declaration_src
+      (fun fm hf => (packed.nameMapFlat.flatOK fm hf).1)
+      (fun fm hf => (packed.declsFlat.flatOK fm hf).1)
+      (fun _ _ => views.closures)
+      packed.keys.keys.tables.1
+      packed.terms.phys.store.terms.store.packed
+      packed.terms.phys.store.terms.store.free_bounds
+      packed.terms.phys.store.terms.store.wide_masks
+      packed.terms.phys.store.terms.store.extra
+      packed.terms.phys.store.terms.store.level_args
+      packed.terms.phys.levels.mem.base
+      legal decode
     have nextLegal := replay_source_replies legal decode
     refine replay_block_split_bind read ?_
     cases decoded with
@@ -15002,7 +14775,11 @@ private theorem replay_block_loop_run {owner : Option InputId}
             · rw [ite_eq_left isFormer]
               replace linkRun := (evalWith_dite_pos isFormer).symm.trans linkRun
               obtain ⟨validated, _, checkLinks, linkRun⟩ := bind_body_ok linkRun
-              have linked := ImportTransfer.validate_links_src packed views.localFlat views.closures _ _ _ legal checkLinks
+              have linked := Leap.Host.Transfer.parse.artifact.decls.validate_inductive_links_src
+                (fun fm hf => (packed.declsFlat.flatOK fm hf).1)
+                (fun _ _ => views.closures)
+                packed.keys.keys.tables.1
+                legal checkLinks
               apply And.imp (fun h => Layered.Check.bind_ok_of linked h) id
               cases validated with
               | Ok _ =>
@@ -15348,7 +15125,8 @@ theorem import_replay_success_src {owner : Option InputId}
   rw [Twin.Body.Kernel.parse.artifact.replay.eq_body] at run
   rw [parse.artifact.replay.eq_1]
   obtain ⟨⟨read, afterRefs⟩, _, refsRun, run⟩ := body_bind_ok run
-  have refsAt := replay_read_references rep.views legal refsRun
+  have refsAt := Leap.Host.Transfer.parse.artifact.manifest.read_references_src
+    (fun fm impossible => by rw [rep.views.nativeIndicesFlatNone] at impossible; cases impossible) legal refsRun
   have legal := replay_source_replies legal refsRun
   apply And.imp (Layered.Check.bind_ok_of refsAt) id
   cases read with
@@ -15366,7 +15144,13 @@ theorem import_replay_success_src {owner : Option InputId}
     have emptyLevels : LocalUniversesOK input.t.u.levels initial := by
       simp [LocalUniversesOK, initialLevels, initialFlags]
     obtain ⟨⟨read, afterTables, tableTail, tableRows⟩, _, tablesRun, run⟩ := body_bind_ok run
-    have tablesAt := ImportTransfer.read_tables_src rep.packed _ _ _ legal tablesRun
+    have tablesAt := Leap.Host.Transfer.parse.artifact.arena.read_tables_src
+      rep.packed.namesBase rep.packed.nameKeysBase
+      (fun fm hf => (rep.packed.nameInternFlat.flatOK fm hf).1)
+      (fun fm hf => (rep.packed.nameMapFlat.flatOK fm hf).1)
+      rep.packed.terms.phys.levels.mem
+      (fun fm hf => (rep.packed.levelMapFlat.flatOK fm hf).1)
+      legal tablesRun
     have legal := replay_source_replies legal tablesRun
     apply And.imp (Layered.Check.bind_ok_of tablesAt) id
     cases read with
@@ -15475,7 +15259,12 @@ theorem import_replay_success_src {owner : Option InputId}
                 obtain ⟨_, namesAt, run⟩ := body_bind_lift_ok run
                 obtain ⟨_, _, literalsRun, finish⟩ := body_bind_ok run
                 exact Layered.Check.bind_ok_of namesAt (Layered.Check.bind_ok_of
-                  (ImportTransfer.literal_dependencies_src packedBlocks localBlocks closureBlocks _ _ _ legal literalsRun)
+                  (Leap.Host.Transfer.parse.Input.literal_dependencies_src
+                    (fun fm hf => (packedBlocks.nameMapFlat.flatOK fm hf).1)
+                    (fun fm hf => (packedBlocks.declsFlat.flatOK fm hf).1)
+                    (fun _ _ => closureBlocks)
+                    packedBlocks.keys.keys.tables.1
+                    legal literalsRun)
                   (body_lift_ok finish).1)
               · replace run := (body_dite_neg isString).symm.trans run
                 simp only [isString]
@@ -15485,7 +15274,12 @@ theorem import_replay_success_src {owner : Option InputId}
                   obtain ⟨_, namesAt, run⟩ := body_bind_lift_ok run
                   obtain ⟨_, _, literalsRun, finish⟩ := body_bind_ok run
                   exact Layered.Check.bind_ok_of namesAt (Layered.Check.bind_ok_of
-                    (ImportTransfer.literal_dependencies_src packedBlocks localBlocks closureBlocks _ _ _ legal literalsRun)
+                    (Leap.Host.Transfer.parse.Input.literal_dependencies_src
+                    (fun fm hf => (packedBlocks.nameMapFlat.flatOK fm hf).1)
+                    (fun fm hf => (packedBlocks.declsFlat.flatOK fm hf).1)
+                    (fun _ _ => closureBlocks)
+                    packedBlocks.keys.keys.tables.1
+                    legal literalsRun)
                     (body_lift_ok finish).1)
                 · replace run := (body_dite_neg isNat).symm.trans run
                   simp only [isNat]
