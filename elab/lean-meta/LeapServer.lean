@@ -809,8 +809,7 @@ def encodeModuleRefs (version : Nat) (modName : String) (header : SnapInput)
             usages := existing.usages ++ info.usages
           }
         | none => some info
-    for (k, v) in decls do
-      mergedDecls := mergedDecls.insert k v
+    mergedDecls := mergedDecls.insertMany decls
   let directImports := collectImports ⟨header.stx⟩
   let importsJson := directImports.map fun i =>
     Json.mkObj [
