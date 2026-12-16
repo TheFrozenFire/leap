@@ -532,10 +532,11 @@ def psBogusHAppend : HAppend (Cursor pureSignature) (Cursor pureSignature) (Curs
 
 theorem ps_bodyrun_custom_append {own : Option Leap.EndStatement.InputId} {m : storage.Map U32 U32} {key : U32}
     {used rest : Cursor pureSignature} {o : Option U32}
-    (_hq : AllReplies (LegalReply pureClosures own) (@HAppend.hAppend _ _ _ psBogusHAppend used rest))
+    (_hq : AllReplies (LegalReply pureClosures own)
+      (@HAppend.hAppend (Cursor pureSignature) (Cursor pureSignature) (Cursor pureSignature) psBogusHAppend used rest))
     (_h : (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).eval
       (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).entry
-      (@HAppend.hAppend _ _ _ psBogusHAppend used rest) = .ok (o, rest)) :
+      (@HAppend.hAppend (Cursor pureSignature) (Cursor pureSignature) (Cursor pureSignature) psBogusHAppend used rest) = .ok (o, rest)) :
     storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
       U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
       (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord m key = .ok o := sorry
