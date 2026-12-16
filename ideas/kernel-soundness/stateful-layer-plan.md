@@ -205,13 +205,13 @@ The end statement is `kernel_sound` in [kernel-end-statement-leap.md](kernel-end
 
 ## 4. State per milestone
 
-Both exports reach the same 10 admitted proofs in [M3](stateful-layer-m3-inductive.md#open-proofs-behind-the-checked-block), one in `L/Stateful/CheckedBlock.lean` and nine in `L/Stateful/Inductive.lean`. Paths here are relative to `kernel/verification/refinement/`, with `L/` standing for `layered/Layered/`.
+Both exports reach the same nine admitted proofs in [M3](stateful-layer-m3-inductive.md#open-proofs-behind-the-checked-block), one in `L/Stateful/CheckedBlock.lean` and eight in `L/Stateful/Inductive.lean`. Paths here are relative to `kernel/verification/refinement/`, with `L/` standing for `layered/Layered/`.
 
 The table groups the remaining work by proof argument. The numbers identify the same tasks across landings. Dependencies describe the facts needed to finish each row. Proofs can proceed against the [stage statements](stateful-layer-m3-inductive.md#22-stage-by-stage) before their suppliers land.
 
 | Milestone | Owner | Work | Depends on |
 |---|---|---|---|
-| 3. Insert formers and check constructor bounds | Evaluator | Prove `block_stage_declare_formers` and the physical part of `block_stage_ctors`. Track generations, caches, leases and seed references before assuming the cone. | `block_stage_formers` |
+| 3. Check constructor bounds | Evaluator | Prove the physical part of `block_stage_ctors`. Track generations, caches, leases and seed references before assuming the cone. | `block_stage_formers` and `block_stage_declare_formers` |
 | 4. Interpret the constructors | Evaluator | Apply `stage_world_agrees` to the expanded family. Match each annotation strip and its stopping point to the cached gadgets. Complete `block_stage_ctors` with field counts, positivity, exits and return types. | `former_evidence` and 3 |
 | 5. Check elimination | Evaluator | Prove `block_stage_elimination`, including the elimination flags, allowed result universe and `knownTexts_head` for fresh universes. Reuse the expanded world. | 4 |
 | 6. Install recursors | Evaluator | Prove the store and installation part of `block_stage_generate`. Follow declarations, computation rules and the returned table in both lease modes. | 3, 5 |
