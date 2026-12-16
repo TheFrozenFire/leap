@@ -4,7 +4,7 @@ This file is the reconciled paper plan of milestone 6 of the [stateful layer pla
 
 The kernel sources under `kernel/src` correspond to the extraction identified by `kernel/verification/refinement/generated/Kernel/Generated.stamp`. The Lean definitions and proofs live under `kernel/verification/refinement`. The elaborator call sites in §1 describe the consumer under `elab/src`. A kernel source match alone cannot establish which calls a deployed executable makes.
 
-The proof of `kernel_sound_dag` depends on the shared M3 checked-block proofs and the M4 worker induction in [plan §4](stateful-layer-plan.md#4-state-per-milestone). Neither export reaches an additional admission in the module, snapshot or DAG proofs. [Production applicability](stateful-layer-plan.md#deployment-coverage) remains open for all deployed modes, including the clients of the kernel worker.
+The open dependencies of `kernel_sound_dag` are the shared M3 checked-block proofs in [plan §4](stateful-layer-plan.md#4-state-per-milestone). Neither export reaches an additional admission in the module, snapshot or DAG proofs. [Production applicability](stateful-layer-plan.md#deployment-coverage) remains open for all deployed modes, including the clients of the kernel worker.
 
 ---
 
@@ -831,7 +831,7 @@ For any `CheckerTermFrame keeps`, `engine_quote_term_frame_run` allows an unread
 
 On a sort error, `typeExpected_or_noStorage` shows that the checker either keeps the original diagnostic or constructs one without attached storage. Given the incoming `EngineNamesOK`, both paths give `ErrorPhysOK`, as does an inference error. On success `workerExportLevel_physP` carries the frame through level export. Both exits preserve the environment and context, extend the terms by `TermsPrefix` and return `EngineTermsPhysOK`.
 
-The two evaluator calls use `engine_infer_worker_phys_runP` and `engine_whnf_worker_phys_runP`. These frames and diagnostic evaluation depend on the open `worker_member_steps` induction. For diagnostic quotation, `engine_quote_worker_phys_runP` uses the same induction through `worker_run`. Diagnostic readback reaches evaluation through the term case of `engine_ty_value_worker_phys_runP`. These proofs must handle diagnostics on failure even though the acceptance argument excludes that branch.
+The two evaluator calls use `engine_infer_worker_phys_runP` and `engine_whnf_worker_phys_runP`. These frames and diagnostic evaluation use `worker_run`, proved by mutual induction over the evaluator members. For diagnostic quotation, `engine_quote_worker_phys_runP` applies it to the evaluator calls within the quotation run. Diagnostic readback reaches evaluation through the term case of `engine_ty_value_worker_phys_runP`. These proofs must handle diagnostics on failure even though the acceptance argument excludes that branch.
 
 **Polls on successful sort inference.** In `EvalPollSimCancel.lean`, `checker_infer_sort_success_false_polls` takes `ck.en.aborted = false`, a legal cursor, the actual successful `infer_sort` evaluation and a cut `q = used ++ rest`. It concludes `AllFalsePolls used`. There is no condition on later poll answers. Split the consumed replies into the segments for inference, sort reduction and level export. `infer_term_success_infer` recovers the successful `infer` run with the same returned engine and suffix. The error mapper preserves the error tag, so `level_of_sort` also succeeded. Inverting its verdict gives a successful `sort_level`. Each success verdict is a lift and consumes no replies.
 

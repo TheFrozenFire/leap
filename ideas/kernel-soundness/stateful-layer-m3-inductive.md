@@ -340,9 +340,9 @@ Both exports use `check_block_neutral_runP`. Its frame covers both verdicts. The
 
 - **Both exits (binder).** Prove `generate_nested_run_frame` on the legal generation run, including refusal and cancellation. Preserve arena growth, `NeutralFailCore` and `BlockPackedFrame`. On success also establish `CacheTracked`, the former lookups, retention of the caller’s rows, recursor name and term bounds, and the result and index level bounds. The frame must hold independently of any accepted replay.
 - **Nested acceptance (binder).** In `generate_nested_accepted_replay` prove the `may_have_nested = true` case from the legal run at the front’s output. Recover the observed save reply and the exact generated package, output state and checker store (§1.7).
-- **Lowering (Writer 2).** Prove `LoweredBlock.denotes` from the original neutral input, the lowering equations, the change to the terms alone and distinctness of the reserved names. Exhibit one model block for the submitted signatures and the lowered inputs, with constructors in family order.
+- **Lowering (evaluator).** Prove `LoweredBlock.denotes` from the original neutral input, the lowering equations, the change to the terms alone and distinctness of the reserved names. Exhibit one model block for the submitted signatures and the lowered inputs, with constructors in family order.
 
-**Writer 2** owns the 15 [admissions reached in `Inductive.lean`](stateful-layer-plan.md#4-state-per-milestone). The table marks those names in bold. The other entries describe supporting proofs, including the individual nested stages behind the two route statements.
+[Plan §4](stateful-layer-plan.md#4-state-per-milestone) assigns the 15 admissions reached in `Inductive.lean`. The table marks those names in bold. The other entries describe supporting proofs, including the individual nested stages behind the two route statements.
 
 | Paper step | What remains to prove |
 |---|---|
