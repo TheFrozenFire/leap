@@ -64,6 +64,42 @@ theorem t_indexed_unresolved (f : Nat → Fin 147)
         (Body.mutual Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members (f n) x).entry q = .ok (out, rest) → True) :
     True := trivial
 
+-- 3b. Direct `with_saved_decls` run + callback `∀` over `generate_auxiliary` (post-P1 3-guard shape)
+theorem t_save_decls_callback_bridge {s s' : parse.Input}
+    {cap cap' : inductive.generate_nested.closure_1}
+    {r : core.result.Result (Bool × Bool × U32 × alloc.vec.Vec U32 × alloc.vec.Vec env.Decl)
+      (error_ast.Error error.Diagnostic)}
+    {own : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    (_run : (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
+      s cap).eval
+      (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
+      s cap).entry q = .ok ((r, s', cap'), rest))
+    (_haux : ∀ saved ev reply q₁ mid r₁ s₁ checks₁,
+      Leap.Host.Transfer.ArcReplyOK s.env.decls reply →
+      Layered.Stateful.saveDeclsReply s.env reply = .ok (saved, ev) →
+      AllReplies (LegalReply pureClosures own) q₁ →
+      (Twin.Body.Kernel.inductive.generate_auxiliary
+        { s with env := ev, transaction_failed := true } cap.1 cap.2.1 cap.2.2.1 cap.2.2.2.1
+        (alloc.vec.Vec.deref cap.2.2.2.2.1) (alloc.vec.Vec.deref cap.2.2.2.2.2)).eval
+        (Twin.Body.Kernel.inductive.generate_auxiliary
+        { s with env := ev, transaction_failed := true } cap.1 cap.2.1 cap.2.2.1 cap.2.2.2.1
+        (alloc.vec.Vec.deref cap.2.2.2.2.1) (alloc.vec.Vec.deref cap.2.2.2.2.2)).entry q₁ =
+        .ok ((r₁, s₁, checks₁), mid) →
+      r₁ = r →
+      inductive.generate_auxiliary
+        { s with env := ev, transaction_failed := true } cap.1 cap.2.1 cap.2.2.1 cap.2.2.2.1
+        (alloc.vec.Vec.deref cap.2.2.2.2.1) (alloc.vec.Vec.deref cap.2.2.2.2.2) =
+        .ok (r₁, s₁, checks₁) ∧
+      (∀ val, r₁ = .Ok val →
+        ∀ restored, env.Environment.restore_decls s₁.env saved = .ok restored →
+          (∀ m, env.Environment.impl.name_map restored = .ok m → ∀ fm, m.flat = some fm →
+            Leap.Refinement.Terms.FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
+          (∀ m, env.Environment.impl.decls restored = .ok m → ∀ fm, m.flat = some fm →
+            Leap.Refinement.Terms.FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
+          (∀ current, s₁.views.current = some current →
+            Leap.Refinement.Terms.FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record s₁.views.closures))) :
+    True := trivial
+
 -- 4. hgenRun: forall whose conclusion is `Exists q rest, legal ∧ run`
 theorem t_hgenRun
     (_hgenRun : ∀ (s : parse.Input) (checks : nbe.Store)
@@ -337,7 +373,7 @@ DECLS = [
     "CallbackTests.t_direct_indexed",
     "CallbackTests.t_indexed_cb",
     "CallbackTests.t_indexed_unresolved",
-    "Layered.Stateful.with_saved_decls_gen_aux_of_twin",
+    "CallbackTests.t_save_decls_callback_bridge",
     "CallbackTests.t_hgenRun",
     "CallbackTests.t_composite",
     "CallbackTests.t_wrapper_def",
@@ -625,8 +661,8 @@ def test_run_contracts():
         ["Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members", "indexed-unresolved"]
     ]
 
-    assert results["Layered.Stateful.with_saved_decls_gen_aux_of_twin"][2] == [[saved, "direct", "unrestricted", None]]
-    assert results["Layered.Stateful.with_saved_decls_gen_aux_of_twin"][3] == [[aux, "callback"]]
+    assert results["CallbackTests.t_save_decls_callback_bridge"][2] == [[saved, "direct", "unrestricted", None]]
+    assert results["CallbackTests.t_save_decls_callback_bridge"][3] == [[aux, "callback"]]
 
     assert results["CallbackTests.t_hgenRun"][2] == []
     assert results["CallbackTests.t_hgenRun"][3] == [[inner, "callback"]]

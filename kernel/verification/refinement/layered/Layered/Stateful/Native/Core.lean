@@ -3323,7 +3323,7 @@ theorem verifier_app_srcP {v w : native.Verifier} {f i : U32} {args : Slice U32}
   rw [Twin.Body.Kernel.native.Verifier.app.eq_body] at call
   unfold native.Verifier.app
   obtain ⟨⟨j, t⟩, _, ha, call⟩ := body_bind_ok call
-  have haEq := Layered.Check.term_apps_srcP store levels legal ha
+  have haEq := Leap.Host.Transfer.term.Terms.apps_src store.terms.store levels.mem legal ha
   rw [haEq, bind_ok]
   exact (body_lift_ok call).1
 

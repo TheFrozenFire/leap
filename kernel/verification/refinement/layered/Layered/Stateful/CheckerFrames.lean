@@ -117,7 +117,7 @@ private theorem checker_certify_locals {ck ck' : check.Checker} {e w : U32}
             obtain ⟨_, _, h⟩ := bind_eq_ok h
             cases Result.ok_injective h; exact hl3
 
-/-- `Checker.whnf` preserves the source-local vector `ck.en.locals`. -/
+/-- `Checker::whnf` keeps the engine's local-context stack unchanged on both accepted and refused exits. -/
 theorem checker_whnf_locals {ck ck' : check.Checker} {e : U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (h : check.Checker.whnf ck e = .ok (r, ck')) : ck'.en.locals = ck.en.locals := by
@@ -133,7 +133,7 @@ theorem checker_whnf_locals {ck ck' : check.Checker} {e : U32}
     | Err _ => cases Result.ok_injective h; exact hl2.trans hl1
     | Ok _ => cases Result.ok_injective h; exact hl2.trans hl1
 
-/-- `Checker.pi` preserves the source-local vector `ck.en.locals`. -/
+/-- `Checker::pi` keeps the engine's local-context stack unchanged on both accepted and refused exits. -/
 theorem checker_pi_locals {ck ck' : check.Checker} {e : U32}
     {r : core.result.Result (U32 × U32 × U32) (error_ast.Error error.Diagnostic)}
     (h : check.Checker.pi ck e = .ok (r, ck')) : ck'.en.locals = ck.en.locals := by
@@ -151,7 +151,7 @@ theorem checker_pi_locals {ck ck' : check.Checker} {e : U32}
       iterate 6 (obtain ⟨_, _, h⟩ := bind_eq_ok h)
       cases Result.ok_injective h; exact hl1
 
-/-- `Checker.checked_local` appends to `ck.en.locals` and on `.Ok i` records `(ty, none)` with `i` as a free variable at the prior length. -/
+/-- `Checker::checked_local` only extends the local-context stack, and on acceptance appends `(ty, none)` and returns a `.Free` handle pointing at the new slot. -/
 theorem checker_checked_local_locals {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
     {ty : U32} {binder : Option U32} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (hp : EnginePhysOK rows ck.en)
