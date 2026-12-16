@@ -1593,6 +1593,7 @@ private theorem zero_rank_family_outer_eq {i o n np all aux us ps target target'
     unwind h0 using [zero_rank_template_outer_eq, nested_replace_ctors_outer_eq, found, ctorFrame]
     all_goals first
       | (have frame := ih _ _ _ _ _ h0; clear_steps; simp_all only [zeroRankCtorInput, zeroRankFindInput])
+      | (cases Result.ok_injective h0; clear_steps; simp_all only [zeroRankCtorInput, zeroRankFindInput]; done)
       | (cases Result.ok_injective h0; clear_steps; simp_all only [zeroRankCtorInput, zeroRankFindInput]; chain_gen_frame)
   unfold inductive.Nested.zero_rank_nested_family at h
   unwind h
