@@ -484,6 +484,7 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<MetaHost<C>>, caller: Caller) -> SavedS
 pub(super) fn leave<C: Core>(rt: &mut Rt<MetaHost<C>>, saved: SavedScope) -> RuntimeResult<()> {
     let caller = std::mem::replace(&mut rt.host.message_scope, saved.caller).expect("suspended Lean caller");
     let messages = std::mem::replace(&mut rt.elab().messages, saved.messages);
+    rt.elab().messages.suppressed_kernel_refusals.append(messages.suppressed_kernel_refusals);
     if let Some(log) = messages.lean { caller.set(rt, log)?; }
     if let Some(tasks) = messages.snapshot_tasks { caller.set_tasks(rt, tasks)?; }
     Ok(())
@@ -979,9 +980,9 @@ fn match_sync_kernel_refusal(obj: Ref<'_>, targets: &[(Obj, String)], depth: usi
     }
 }
 
-/// Observe `Lean.logAt` / `Lean.Elab.logException` when a synchronous `addDecl` kernel refusal occurred in the
+/// Observe `Lean.Elab.logException` when a synchronous `addDecl` kernel refusal occurred in the
 /// current command, scoping `log_at_kernel_refusal` around the original IR call.
-pub(super) fn observe_log_at<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) -> RuntimeResult<u64> {
+pub(super) fn observe_log_exception<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) -> RuntimeResult<u64> {
     if !rt.host.has_elab() || rt.host.sync_kernel_refusals.is_empty() {
         return rt.fallback(args);
     }
@@ -998,12 +999,54 @@ pub(super) fn observe_log_at<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) ->
     out
 }
 
+/// Observe `Lean.logAt` at error severity (`MessageSeverity.error` = 2) when a synchronous `addDecl`
+/// kernel refusal occurred in the current command, scoping `log_at_kernel_refusal` around the IR call.
+pub(super) fn observe_log_at<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) -> RuntimeResult<u64> {
+    if !rt.host.has_elab() || rt.host.sync_kernel_refusals.is_empty() {
+        return rt.fallback(args);
+    }
+    let matched = (0..args.len()).find_map(|i| {
+        let obj = rt.object_arg(args, i)?;
+        let reason = match_sync_kernel_refusal(obj, &rt.host.sync_kernel_refusals, 0)?;
+        Some((i, reason))
+    });
+    let Some((idx, reason)) = matched else {
+        return rt.fallback(args);
+    };
+    let is_error = match rt.object_arg(args, idx + 1) {
+        Some(o) => o.is_scalar() && o.unbox() == 2,
+        None => args.get(idx + 1) == Some(&2),
+    };
+    if !is_error {
+        return rt.fallback(args);
+    }
+    let prev = rt.host.log_at_kernel_refusal.replace(reason);
+    let out = rt.fallback(args);
+    rt.host.log_at_kernel_refusal = prev;
+    out
+}
+
 /// When `Lean.logAt` checks `MessageData.hasSyntheticSorry` on an error carrying a synchronous kernel refusal
 /// and suppresses the diagnostic (`true`), record the refusal so the build still fails without altering stock
 /// message output.
 pub(super) fn observe_has_synthetic_sorry<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) -> RuntimeResult<u64> {
     let out = rt.fallback(args)?;
     if out != 0 && rt.host.has_elab() && let Some(reason) = rt.host.log_at_kernel_refusal.clone() {
+        rt.elab().messages.push_suppressed_kernel_refusal(reason);
+    }
+    Ok(out)
+}
+
+/// When `CoreM.logMessage` or `CommandElabM.logMessage` checks `MessageData.hasTag` under `suppressElabErrors`
+/// on an error carrying a synchronous kernel refusal and suppresses it (`false`), record the refusal so the
+/// build still fails without altering stock message output.
+pub(super) fn observe_has_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) -> RuntimeResult<u64> {
+    let depth = rt.host.has_tag_depth;
+    rt.host.has_tag_depth = depth + 1;
+    let out = rt.fallback(args);
+    rt.host.has_tag_depth = depth;
+    let out = out?;
+    if depth == 0 && out == 0 && rt.host.has_elab() && let Some(reason) = rt.host.log_at_kernel_refusal.clone() {
         rt.elab().messages.push_suppressed_kernel_refusal(reason);
     }
     Ok(out)
