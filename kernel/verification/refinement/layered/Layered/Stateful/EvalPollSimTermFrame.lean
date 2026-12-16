@@ -1268,7 +1268,9 @@ private theorem l014_sort_level_term_frame_run
       ⟨⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩, trivial⟩ false ⟨mode, trivial⟩
   exact .of_teuc laws wf post.1.2 post.2.2
 
-private theorem verdict_run_post
+/-- Diagnostic verdict handling preserves any `CheckerTermFrame` relation and term backing across
+both `.Ok` and `.Err` (including native-stop, `exception`, and `attach`) in recorded mode. -/
+theorem verdict_run_post
     {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
     {α : Type} {own : Option InputId} {q rest : Cursor pureSignature}
     {en en' : nbe.Engine} {r : core.result.Result α nbe.Fail}
