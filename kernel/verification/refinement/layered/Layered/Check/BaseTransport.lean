@@ -282,20 +282,6 @@ theorem seal_get_with_prefix {T : Type} (inst : storage.PageRecord T) {b b' : st
         · simp only [h1, h2, ↓reduceIte]
           rw [tileGet_append_old _ htile rfl (by omega)]
 
-/-- A base's image cache, if any, is a handle of some page family whose two rules hold and whose
-records end, with a page, within `usize`. -/
-def CacheFamily {T : Type} (inst : storage.PageRecord T) (b : storage.Base T) : Prop :=
-  ∀ fl p, b.flat = some fl → fl.pages = some p →
-    ∃ (image : alloc.sync.Arc flat.Image) (len : Usize),
-      Leap.Image.PagesHandle inst image len p ∧ Leap.Image.PagesFamilyReturn inst image len ∧
-      Leap.Image.PagesFamilyHostReads inst image len ∧ len.val + 64 ≤ Usize.max
-
-/-- The layout an arena's reads rely on: its base's layout, and the whole arena within `usize`
-(`get_with_tail` reads the tail at a wrapped index). -/
-structure ArenaLayout {T : Type} (a : verified_arena.Arena T) : Prop where
-  base : BaseLayout a.base
-  bounded : a.base.len.val + a.tail.val.length ≤ Usize.max
-
 /-- `append` of a tail that fits: onto the materialized values of a plain base, onto the flat
 tail of a flat one. -/
 theorem base_append {T : Type} {b b' : storage.Base T} {tail tail' : alloc.vec.Vec T}
@@ -339,10 +325,5 @@ theorem base_append {T : Type} {b b' : storage.Base T} {tail tail' : alloc.vec.V
       · cases Result.ok_injective happ
         exact ⟨hlen', rfl, rfl, _, rfl, by simp⟩
       · simp at happ
-
-/-- An in-memory arena has the layout and no cache. -/
-theorem ArenaWF.layout {T : Type} [Leap.EndStatement.ArenaRecord T] {a : verified_arena.Arena T} (h : ArenaWF a) :
-    ArenaLayout a ∧ CacheFamily Leap.EndStatement.ArenaRecord.record a.base := by
-  sorry
 
 end Layered.Check
