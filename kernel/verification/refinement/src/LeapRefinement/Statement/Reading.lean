@@ -19,21 +19,22 @@ open Aeneas.Std Leap.EndStatement
 open Model (Name ULevel Term Hints Rule QuotKind Kind Row Signature Safety CtorDecl IndDecl
   MutualDef Decl)
 
-/-- What each handle of one input stands for at one point of a transcript. -/
+/-- Partial interpretation mapping a kernel state's integer handles to abstract names, universe levels, and syntax trees. -/
 structure Meaning where
   «name» : U32 → Option Name
   level : U32 → Option ULevel
   term : U32 → Option Term
 
-/-- Extension order on `Meaning` (pointwise extension of all three partial maps). -/
+/-- Pointwise extension order on handle interpretations: `m₂` agrees with `m₁` on every handle where `m₁` is defined. -/
 def Meaning.le (m₁ m₂ : Meaning) : Prop :=
   (∀ h v, m₁.name h = some v → m₂.name h = some v) ∧
   (∀ h v, m₁.level h = some v → m₂.level h = some v) ∧
   (∀ h v, m₁.term h = some v → m₂.term h = some v)
 
+/-- `LE` notation instance for pointwise handle-interpretation extension (`Meaning.le`). -/
 instance : LE Meaning := ⟨Meaning.le⟩
 
-/-- Decode a raw `Kernel.level_ast.Univ` in meaning `m`. -/
+/-- Decodes a raw extracted universe-level node into an abstract `ULevel` tree using handle interpretation `m`. -/
 def Meaning.readUniv (m : Meaning) : Kernel.level_ast.Univ → Option ULevel
   | .Zero => some .zero
   | .Param n => (m.name n).map .param
@@ -41,7 +42,7 @@ def Meaning.readUniv (m : Meaning) : Kernel.level_ast.Univ → Option ULevel
   | .Max u v => do pure (.max (← m.level u) (← m.level v))
   | .IMax u v => do pure (.imax (← m.level u) (← m.level v))
 
-/-- Decode a raw `Kernel.expr_ast.Node` in meaning `m`. -/
+/-- Decodes a raw extracted expression node into an abstract `Term` tree using handle interpretation `m`. -/
 def Meaning.readNode (m : Meaning) : Kernel.expr_ast.Node → Option Term
   | .Bound i => some (.bound i.val)
   | .Free i => some (.free i.val)
@@ -58,7 +59,7 @@ def Meaning.readNode (m : Meaning) : Kernel.expr_ast.Node → Option Term
   | .Nat k => some (.natLit k.val)
   | .Str s => some (.strLit s)
 
-/-- Decode a raw `Kernel.env.NameKey` in meaning `m`. -/
+/-- Decodes a raw extracted name key into an abstract hierarchical `Name` using handle interpretation `m`. -/
 def Meaning.readNameKey (m : Meaning) : Kernel.env.NameKey → Option Name
   | .Root => some .anonymous
   | .Str pfx s => do
@@ -69,8 +70,7 @@ def Meaning.readNameKey (m : Meaning) : Kernel.env.NameKey → Option Name
       let p ← m.name pfx
       pure (.num p k.val)
 
-/-- A builder call's returned handle stands for the tree built from its arguments' meanings in `m`
-(never satisfied vacuously by `none = none`, §1.2). -/
+/-- Every handle returned by a name, level, or expression builder call denotes the abstract tree built from its arguments' interpretations. -/
 def BuilderAgrees (m : InputId → Meaning) (ev : Event) (m' : InputId → Meaning) : Prop :=
   match ev.call, ev.ret with
   | .strName iid pfx s, h =>
@@ -83,8 +83,7 @@ def BuilderAgrees (m : InputId → Meaning) (ev : Event) (m' : InputId → Meani
       ∃ t, (m iid).readNode nd = some t ∧ (m' iid).term h = some t
   | _, _ => True
 
-/-- An inspection of a name, level, or node returns the key/level/node matching the handle's
-meaning in `m` (§1.2). -/
+/-- Every inspection of an interned name, level, or expression node returns a raw value decoding to the handle's interpretation. -/
 def InspectionAgrees (m : InputId → Meaning) (ev : Event) : Prop :=
   match ev.call, ev.ret with
   | .inspect iid (.nameKey h), nk =>
@@ -97,43 +96,51 @@ def InspectionAgrees (m : InputId → Meaning) (ev : Event) : Prop :=
 
 /-! ### Decoding raw ABI declaration and row structures in a `Meaning` (§1.9) -/
 
+/-- Decodes a raw declaration signature (name, universe parameters, and type) using handle interpretation `m`. -/
 def Meaning.readSig (m : Meaning) (s : Kernel.declaration.Signature) : Option Signature := do
   let nm ← m.name s.«name»
   let params ← s.params.val.mapM m.name
   let type ← m.term s.ty
   pure ⟨nm, params, type⟩
 
+/-- Decodes a raw reducibility hint (`Opaque`, `Abbrev`, or `Regular` height) into the model's `Hints`. -/
 def Meaning.readHints : Kernel.env.Hints → Hints
   | .Opaque => .opaque
   | .Abbrev => .abbrev
   | .Regular h => .regular h.val
 
+/-- Decodes a raw declaration safety flag (`Safe`, `Unsafe`, or `Partial`) into the model's `Safety`. -/
 def Meaning.readSafety : Kernel.declaration.Safety → Safety
   | .Safe => .safe
   | .Unsafe => .«unsafe»
   | .Partial => .«partial»
 
+/-- Decodes a raw quotient member kind (`Type`, `Constructor`, `Lift`, or `Induction`) into the model's `QuotKind`. -/
 def Meaning.readQuotKind : Kernel.declaration.QuotientKind → QuotKind
   | .«Type» => .type
   | .Constructor => .ctor
   | .Lift => .lift
   | .Induction => .ind
 
+/-- Decodes a raw inductive constructor declaration using handle interpretation `m`. -/
 def Meaning.readCtorDecl (m : Meaning) (c : Kernel.declaration.Constructor) : Option CtorDecl := do
   let sig ← m.readSig c.signature
   pure { sig, fields := c.fields.val, unsafeFlag := c.unsafe_ }
 
+/-- Decodes a raw inductive type declaration and its constructors using handle interpretation `m`. -/
 def Meaning.readIndDecl (m : Meaning) (ind : Kernel.declaration.Inductive) : Option IndDecl := do
   let sig ← m.readSig ind.signature
   let ctors ← ind.constructors.val.mapM m.readCtorDecl
   pure { sig, indices := ind.indices.val, ctors, unsafeFlag := ind.unsafe_ }
 
+/-- Decodes one member of a raw mutual definition block using handle interpretation `m`. -/
 def Meaning.readMutualDef (m : Meaning) (md : Kernel.declaration.MutualDefinition) :
     Option MutualDef := do
   let sig ← m.readSig md.signature
   let value ← m.term md.value
   pure { sig, value, hints := Meaning.readHints md.hints }
 
+/-- Decodes a raw submitted `Declaration` into the model's abstract `Decl` using handle interpretation `m`. -/
 def Meaning.readDecl (m : Meaning) : Kernel.declaration.Declaration → Option Decl
   | .Axiom s u => do pure (.axiom (← m.readSig s) u)
   | .Definition s v h sf => do
@@ -148,9 +155,11 @@ def Meaning.readDecl (m : Meaning) : Kernel.declaration.Declaration → Option D
       let ds ← defs.val.mapM m.readMutualDef
       pure (.mutualDefs ds (Meaning.readSafety sf))
 
+/-- Decodes a raw recursor computation rule (constructor name, field count, and right-hand side) using `m`. -/
 def Meaning.readRule (m : Meaning) (r : Kernel.env.Rule) : Option Rule := do
   pure { ctor := ← m.name r.ctor, nfields := r.nfields.val, rhs := ← m.term r.rhs }
 
+/-- Parses the string tag stored in an environment quotient row (`"type"`, `"ctor"`, `"lift"`, `"ind"`). -/
 def Meaning.readQuotStr (s : String) : Option QuotKind :=
   match s with
   | "type" => some .type
@@ -159,9 +168,7 @@ def Meaning.readQuotStr (s : String) : Option QuotKind :=
   | "ind" => some .ind
   | _ => none
 
-/-- Decode a raw `Kernel.env.Kind` in `m`. Note `Kernel.env.Kind.Quot` carries only the quotient
-kind string (not family/`Eq` names), so `.quotient qk .anonymous .anonymous` is produced;
-`RowMatchesE` matches only `qk`. -/
+/-- Decodes a raw installed declaration kind (`Kernel.env.Kind`) using handle interpretation `m`. -/
 def Meaning.readKind (m : Meaning) : Kernel.env.Kind → Option Kind
   | .Axiom => some .axiom
   | .Definition v h => do pure (.definition (← m.term v) (Meaning.readHints h))
@@ -175,11 +182,12 @@ def Meaning.readKind (m : Meaning) : Kernel.env.Kind → Option Kind
         (← m.name ind))
   | .Quot s => do pure (.quotient (← Meaning.readQuotStr s) .anonymous .anonymous)
 
+/-- Decodes a raw installed environment row (`Kernel.env.Decl`) into an abstract `Row` using `m`. -/
 def Meaning.readRow (m : Meaning) (d : Kernel.env.Decl) : Option Row := do
   pure ⟨← m.name d.«name», ← d.params.val.mapM m.name, ← m.term d.ty, ← m.readKind d.kind,
     d.unsafe_, d.«partial»⟩
 
-/-- All primary names submitted by a declaration (`Declaration::names`, `declaration.rs:138-163`). -/
+/-- Primary names introduced directly by declaration `d` (excluding generated recursors). -/
 def Decl.primaryNames (d : Decl) : List Name :=
   (Decl.sigs d).map (·.name)
 

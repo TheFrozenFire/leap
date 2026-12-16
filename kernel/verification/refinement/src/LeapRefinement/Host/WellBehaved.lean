@@ -22,12 +22,11 @@ open Aeneas Aeneas.Std Kernel Leap.Host Leap.Host.Generated Leap.Host.Occurrence
 
 /-! ### Hosts and law groups -/
 
-/-- A host for ABI `A`: which resource transitions it allows at a label in position `pos` of a log whose atomic
-execution is `atom`. -/
+/-- Operating-environment transition relation for ABI `A`: specifies which host resource changes are permitted at each event of a process log. -/
 structure Host (A : ABI) where
   cell : {p : Nat} → AtomicExecution p → (pos : Nat) → CellState p → Label A p → CellState p → Prop
 
-/-- The groups the host's laws fall in. -/
+/-- Categories of host operations governed by separate behavioral laws (memory, threads, unwinding, synchronization, limits, files, reference counts, and public boundary). -/
 inductive LawGroup where
   /-- Capacities, `Store::size`, `decoded_bytes`, `mapped::aligned`. -/
   | memory
@@ -96,7 +95,7 @@ def LimitsFrame {A : ABI} {p : Nat} (s : CellState p) (l : Label A p) (t : CellS
         ∀ k, k ≠ .scope → t.heap.next k = s.heap.next k
   | _ => ∀ k, t.heap.next k = s.heap.next k
 
-/-- The reference row of a label: `CellStep`'s, with the limits labels' cell effect weakened to `LimitsFrame`. -/
+/-- Reference transition relation for one host event: obeys `CellStep` on all groups except `limits`, where only a frame condition (`LimitsFrame`) is required. -/
 structure RefStep {A : ABI} {p : Nat} (atom : AtomicExecution p) (pos : Nat)
     (s : CellState p) (l : Label A p) (t : CellState p) : Prop where
   draw : DrawAt s.draws l t.draws
@@ -105,12 +104,12 @@ structure RefStep {A : ABI} {p : Nat} (atom : AtomicExecution p) (pos : Nat)
     atom.event pos = some ⟨l.activation.lane, predecessors, l.action⟩
   readSource : ∀ loc src bit, l.observation = .poll loc src bit → atom.source pos = src
 
-/-- `H` obeys the reference rows at the labels of group `g`. -/
+/-- Holds when every transition allowed by host `H` for events in law group `g` satisfies the reference rule `RefStep`. -/
 def Host.Obeys {A : ABI} (H : Host A) (g : LawGroup) : Prop :=
   ∀ {p : Nat} (atom : AtomicExecution p) (pos : Nat) (s : CellState p) (l : Label A p) (t : CellState p),
     l.group = g → H.cell atom pos s l t → RefStep atom pos s l t
 
-/-- A well-behaved host: at the labels of each law group, every transition it allows satisfies the reference row. -/
+/-- Holds when host `H` obeys the reference rules across all eight law groups. -/
 structure WellBehavedHost {A : ABI} (H : Host A) : Prop where
   memory : H.Obeys .memory
   threads : H.Obeys .threads
@@ -266,7 +265,7 @@ theorem refHost_wellBehaved (A : ABI) : WellBehavedHost (refHost A) := by
 
 /-! ### Runs -/
 
-/-- One step of a run on host `H`: the public state, the resources and the activation stacks move as the label says. -/
+/-- One transition of a process run on host `H`, updating the public handle table, host resources, and active call stacks together. -/
 structure HostStep {A : ABI} {p : Nat} {code : CodeTable A} (H : Host A) (ops : PublicOps A p)
     (atom : AtomicExecution p) (history : List (Label A p))
     (s : Resources code p) (l : Label A p) (t : Resources code p) : Prop where
@@ -274,8 +273,7 @@ structure HostStep {A : ABI} {p : Nat} {code : CodeTable A} (H : Host A) (ops : 
   cells : H.cell atom history.length s.cells l t.cells
   stack : ActivationStep s.activations l t.activations
 
-/-- A run of build `b`'s session process on host `H`: its log, and the resources before each label
-(`states 0` at the start, `states log.length` at the end), with one host step between each adjacent pair. -/
+/-- One single-process execution of build `b` on host `H`, starting from the empty state, executing the pinned session entry code, and stepping via `HostStep`. -/
 structure Run (b : BuildIdentity) (H : Host sessionABI) where
   p : Nat
   code : CodeTable sessionABI
@@ -291,11 +289,11 @@ structure Run (b : BuildIdentity) (H : Host sessionABI) where
 def Run.filesAt {b : BuildIdentity} {H : Host sessionABI} (r : Run b H) (j : Nat) : FileState :=
   (r.states j).cells.files
 
-/-- The returned public calls of a run, in return order. -/
+/-- Return-ordered transcript of all normally returning public calls in run `r`. -/
 def Run.transcript {b : BuildIdentity} {H : Host sessionABI} (r : Run b H) : Leap.Statement.Transcript :=
   (projectLeaveReturns r.log).map fun x => (⟨x.1, x.2⟩ : Leap.Statement.Event)
 
-/-- The caller of a run respects Rust's ownership discipline at the public boundary. -/
+/-- Holds when the caller of run `r` obeys Rust borrowing, call-return pairing, and no-reuse-after-unwind for session handles. -/
 abbrev Run.WellBehavedCaller {b : BuildIdentity} {H : Host sessionABI} (r : Run b H) : Prop :=
   Leap.Statement.WellBehavedCaller sessionDiscipline r.log
 

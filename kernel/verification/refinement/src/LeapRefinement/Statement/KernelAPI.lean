@@ -18,26 +18,25 @@ namespace Leap.EndStatement
 
 /-! ### Handles and kernel types -/
 
-/-- Fresh logical identifier assigned to each normally returned `Input::new` creation (§1.1). -/
+/-- Logical identifier of a live Rust kernel state object (`Input`) returned by creation calls. -/
 abbrev InputId := Nat
 
-/-- Fresh logical identifier `(eventIdx, slot)` assigned to each owned checkpoint token (§1.1). -/
+/-- Logical identifier `(eventIdx, slot)` of an owned transaction checkpoint token. -/
 abbrev TokenId := Nat × Nat
 
-/-- Extracted `core::num::NonZeroUsize` type. -/
+/-- Extracted Rust `core::num::NonZeroUsize` type used for worker thread counts. -/
 abbrev NonZeroUsize :=
   _root_.core.num.nonzero.NonZero Usize _root_.core.num.niche_types.NonZeroUsizeInner
 
-/-- Extracted `num_bigint::BigUint` type (modelled in `Kernel.TypesExternal` as `{ val : Nat }`). -/
+/-- Extracted arbitrary-precision unsigned integer type (`num_bigint::BigUint`), modeled as a natural number. -/
 abbrev BigUint := _root_.num_bigint.biguint.BigUint
 
-/-- Extracted kernel error type `Error<Diagnostic>`. -/
+/-- Extracted kernel error type (`Error<Diagnostic>`) returned when a fallible call refuses. -/
 abbrev KernelError := Kernel.error_ast.Error Kernel.error.Diagnostic
 
 /-! ### The public calls (`Call`) and what each returns (`CallReturn`) -/
 
-/-- Read-only inspections of one input (§1.1 M4): a row, a name key or text, a level or node
-cell, an arena count, or a view answer. -/
+/-- Read-only inspections of a kernel state: declarations, interned names, universe levels, expression nodes, arena sizes, and module-view queries. -/
 inductive InspectOp where
   | getDecl (n : U32)
   | nameKey (n : U32)
@@ -51,7 +50,7 @@ inductive InspectOp where
   | repeated (n : U32)
   | viewGeneration
 
-/-- The ABI return of an inspection. -/
+/-- Return type of each read-only inspection operation. -/
 abbrev InspectOp.Ret : InspectOp → Type
   | .getDecl _ => core.result.Result Kernel.env.Decl KernelError
   | .nameKey _ => Kernel.env.NameKey
@@ -65,13 +64,12 @@ abbrev InspectOp.Ret : InspectOp → Type
   | .repeated _ => Bool
   | .viewGeneration => U64
 
-/-- Naming calls of the current view (§1.1 M4): the name to declare a display name under, which
-may mint a copy, and the display name of a name. -/
+/-- Module-view naming calls: map a display name to its internal declaration name (possibly minting a copy) or back to its display name. -/
 inductive ViewCallOp where
   | declarationName (n : U32)
   | displayName (n : U32)
 
-/-- The public calls of one kernel session. -/
+/-- Public API calls modeled for a single-process kernel session (builders, declarations, flush, checkpoints, queries, inspections, view naming, and memory release). -/
 inductive Call where
   -- Tier 1 (M1): creation, builders, declaration submission, flush
   | newInput (threads : NonZeroUsize)
@@ -95,7 +93,7 @@ inductive Call where
   | releaseMem (iid : InputId)
   | takeRelease (iid : InputId)
 
-/-- Dependent ABI return type of every normally returning call (§1.1). -/
+/-- Dependent return type for each normally returning single-session kernel call. -/
 abbrev CallReturn : Call → Type
   | .newInput _          => InputId
   | .strName _ _ _       => U32
@@ -123,14 +121,15 @@ open Leap.EndStatement
 
 /-! ### Transcripts -/
 
-/-- One returned public call in a transcript. -/
+/-- One normally returning public call paired with its return value. -/
 structure Event where
   call : Call
   ret : CallReturn call
 
+/-- A return-ordered sequence of completed single-session kernel calls. -/
 abbrev Transcript := List Event
 
-/-- The input targeted by a call (`none` for `newInput`, whose created `InputId` is its return). -/
+/-- The kernel state identifier targeted by a call, or `none` for `newInput` (which returns its fresh identifier). -/
 def Call.targetInput : Call → Option InputId
   | .newInput _ => none
   | .strName iid _ _ | .numName iid _ _ | .level iid _ | .node iid _
@@ -140,6 +139,7 @@ def Call.targetInput : Call → Option InputId
   | .inspect iid _ | .viewOp iid _
   | .releaseMem iid | .takeRelease iid => some iid
 
+/-- The kernel state identifier associated with an event (the created handle for `newInput`, otherwise the call's target handle). -/
 def Event.input (ev : Event) : InputId :=
   match ev.call, ev.ret with
   | .newInput _, iid => iid

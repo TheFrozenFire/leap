@@ -18,8 +18,7 @@ namespace Leap.Statement
 
 open Aeneas.Std Leap.EndStatement
 
-/-- `tr` is what some run of build `b` showed: the normally returning public calls (including
-concurrent overlapping spans on distinct receivers under Rust's aliasing rule), in return order. -/
+/-- Holds when `tr` is the return-ordered list of normally returning public calls from a single-process run of the extracted kernel on a well-behaved host and caller. -/
 def Runs (b : BuildIdentity) (tr : Transcript) : Prop :=
   ∃ (H : Host sessionABI) (_ : WellBehavedHost H) (r : Run b H),
     b.kernel = extractedImage ∧ r.WellBehavedCaller ∧ r.transcript = tr
