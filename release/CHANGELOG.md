@@ -37,7 +37,6 @@
 - Stock `.olean` conversion preserves well-founded and structural recursion metadata so downstream source builds can realize `.induct` and `.mutual_induct` principles, and adopts already-public realized theorems behind private imports cleanly.
 - Leap can use more memory than stock Lean. In one large project, a full rebuild peaked at 16 GB where stock Lean peaked at 8 GB, and rebuilding modules that traverse every declaration in a large import closure peaked at 3.9–5.2 GB where stock Lean peaked at 1.5 GB.
 - Leap elaborates the proofs within a module one at a time. On modules with many independent proofs, the wait after an edit can be up to twice as long as with stock Lean, which elaborates them in parallel.
-- The unused-variables linter can warn about parameters of a `let rec` inside a `do` block in the body of `elab`, `elab_rules`, `macro` or `macro_rules`, even when they are used.
 
 ## 4.36-0.6
 
