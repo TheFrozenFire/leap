@@ -243,6 +243,16 @@ impl UserCache {
         }
     }
 
+    /// Whether the workspace file-stamp table is currently loaded in memory.
+    pub(crate) fn stamps_loaded(&self) -> bool {
+        self.file_stamps.read().is_ok_and(|g| g.is_some())
+    }
+
+    /// Cheap check whether the cache's index directory has at least one entry.
+    pub(crate) fn has_index_entries(&self) -> bool {
+        std::fs::read_dir(&self.index).ok().and_then(|mut it| it.next()).is_some()
+    }
+
     fn verify_blake3(&self, path: &Path, expected_hex: &str, canon_ws: Option<&Path>) -> bool {
         if let (Some(dir), Some(ws)) = (&self.stamps_dir, canon_ws) {
             if let Ok(guard) = self.file_stamps.read()
@@ -1845,6 +1855,7 @@ mod tests {
             pub_hash: [11; 32],
             meta_hash: [12; 32],
             all_hash: [13; 32],
+            kernel_pub_hash: [14; 32],
         };
 
         assert!(cache.record_with_interface(

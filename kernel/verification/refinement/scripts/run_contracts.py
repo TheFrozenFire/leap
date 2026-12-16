@@ -40,10 +40,15 @@ def inspect_declarations(modules, names):
         declarations.write_text("".join(f"{name}\n" for name in sorted(names)))
         output = run_lean(probe, {"LEAP_RUN_CONTRACT_DECLARATIONS": str(declarations)})
     checks = {}
+    fuel_seen = set()
     for line in output.splitlines():
         if line.startswith("CONTRACT\t"):
             name, status, axioms, runs, callbacks = json.loads(line.split("\t", 1)[1])
             checks[name] = (status, axioms, runs, callbacks)
+        elif line.startswith("FUEL_EXHAUSTED\t"):
+            if line not in fuel_seen:
+                fuel_seen.add(line)
+                print(line)
     if checks.keys() != names:
         raise ValueError("Lean did not report every mapped declaration")
     return checks

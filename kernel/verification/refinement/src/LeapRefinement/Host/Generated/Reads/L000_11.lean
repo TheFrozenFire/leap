@@ -8,6 +8,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_11 Kernel.scope_backend.TermHints.insert
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_11 Kernel.scope_backend.TermHints.pop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_11 Kernel.snapshot.STAGING_LOCK
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_11 Kernel.snapshot.Staged.Insts.CoreOpsDropDrop.drop
@@ -19,5 +20,4 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_11 Kernel.s
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_11 Kernel.synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_11 Kernel.synthetic.resolve
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_11 Kernel.term.Universes.freeze
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_11 Kernel.verified_cache.Cache.release
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L000_11

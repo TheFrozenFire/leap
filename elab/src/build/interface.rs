@@ -21,19 +21,23 @@ use num_bigint::Sign;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// A module's own interface digests at Lake's three visibility levels (independent of its import manifest hashes).
+/// A module's own interface digests at Lake's three visibility levels (independent of its import manifest hashes),
+/// plus `kernel_pub_hash` covering every non-proof kernel semantics reachable from exported declarations so a
+/// downstream `module` build without `import all` can soundly reuse an earlier kernel-equivalent baseline artifact
+/// without repacking intermediate modules.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct SelfDigests {
     pub(crate) pub_hash: Hash,
     pub(crate) meta_hash: Hash,
     pub(crate) all_hash: Hash,
+    pub(crate) kernel_pub_hash: Hash,
 }
 
 impl SelfDigests {
-    /// Fallback for legacy or prebuilt artifacts without recorded interface digests: treats all three levels as the
-    /// artifact's full hash so no false cache hit is possible.
+    /// Fallback for legacy or prebuilt artifacts without recorded interface digests: treats all levels as the
+    /// artifact's full hash so no false cache hit or baseline reuse is possible.
     pub(crate) fn opaque(hash: Hash) -> Self {
-        Self { pub_hash: hash, meta_hash: hash, all_hash: hash }
+        Self { pub_hash: hash, meta_hash: hash, all_hash: hash, kernel_pub_hash: hash }
     }
 }
 
@@ -43,6 +47,7 @@ impl Serialize for SelfDigests {
             crate::artifact::hex(&self.pub_hash),
             crate::artifact::hex(&self.meta_hash),
             crate::artifact::hex(&self.all_hash),
+            crate::artifact::hex(&self.kernel_pub_hash),
         ];
         arr.serialize(s)
     }
@@ -50,9 +55,21 @@ impl Serialize for SelfDigests {
 
 impl<'de> Deserialize<'de> for SelfDigests {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let [p, m, a]: [String; 3] = Deserialize::deserialize(d)?;
+        let arr: Vec<String> = Deserialize::deserialize(d)?;
         let parse = |s: &str| crate::artifact::of_hex(s).map_err(serde::de::Error::custom);
-        Ok(Self { pub_hash: parse(&p)?, meta_hash: parse(&m)?, all_hash: parse(&a)? })
+        match arr.as_slice() {
+            [p, m, a] => {
+                let all_hash = parse(a)?;
+                Ok(Self { pub_hash: parse(p)?, meta_hash: parse(m)?, all_hash, kernel_pub_hash: all_hash })
+            }
+            [p, m, a, k] => Ok(Self {
+                pub_hash: parse(p)?,
+                meta_hash: parse(m)?,
+                all_hash: parse(a)?,
+                kernel_pub_hash: parse(k)?,
+            }),
+            _ => Err(serde::de::Error::custom(format!("expected 3 or 4 self digest hashes, got {}", arr.len()))),
+        }
     }
 }
 
@@ -903,7 +920,7 @@ pub(crate) fn compute_self_digests(input: &DigestInputs<'_>) -> SelfDigests {
     let is_module = input.visibility.get("module").and_then(|v| v.as_bool()).unwrap_or(false);
     let has_unknown = input.visibility.get("unknown").and_then(|v| v.as_array()).is_some_and(|a| !a.is_empty());
     if !is_module || has_unknown {
-        return SelfDigests { pub_hash: all_hash, meta_hash: all_hash, all_hash };
+        return SelfDigests { pub_hash: all_hash, meta_hash: all_hash, all_hash, kernel_pub_hash: all_hash };
     }
 
     // Classify every constant's export form from `visibility`.
@@ -1014,8 +1031,173 @@ pub(crate) fn compute_self_digests(input: &DigestInputs<'_>) -> SelfDigests {
         meta_h.update(&[0]);
     }
     let meta_hash = *meta_h.finalize().as_bytes();
+    let kernel_pub_hash = compute_kernel_pub_hash(input, &pub_hash, &exported_names);
 
-    SelfDigests { pub_hash, meta_hash, all_hash }
+    SelfDigests { pub_hash, meta_hash, all_hash, kernel_pub_hash }
+}
+
+fn collect_expr_consts(st: &Store, root: crate::expr::Expr, out: &mut FxHashSet<Name>) {
+    use crate::expr::E;
+    let mut stack = vec![root];
+    let mut seen: FxHashSet<crate::expr::Expr> = FxHashSet::default();
+    while let Some(e) = stack.pop() {
+        if !seen.insert(e) {
+            continue;
+        }
+        match st.get(e) {
+            E::Const(n, _) => {
+                out.insert(n);
+            }
+            E::Proj(s, _, y) => {
+                out.insert(s);
+                stack.push(y);
+            }
+            E::App(f, a) => {
+                stack.push(f);
+                stack.push(a);
+            }
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+                stack.push(t);
+                stack.push(b);
+            }
+            E::Let(_, t, v, b, _) => {
+                stack.push(t);
+                stack.push(v);
+                stack.push(b);
+            }
+            E::MData(_, y) => stack.push(y),
+            E::BVar(_) | E::FVar(_) | E::MVar(_) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) => {}
+        }
+    }
+}
+
+/// Compute `kernel_pub_hash`: commits to `pub_hash`, every non-theorem constant transitively reachable from any
+/// exported declaration (preserving full bodies of non-exposed `public def`s and any private helpers they call), and
+/// every reachable theorem's signature plus direct/local-transitive axiom/sorry footprint (while ignoring unreferenced
+/// private theorems and axiom-preserving proof term edits).
+fn compute_kernel_pub_hash(input: &DigestInputs<'_>, pub_hash: &Hash, exported_names: &FxHashSet<Name>) -> Hash {
+    use crate::env::Kind;
+    let local_by_name: FxHashMap<Name, &Const> = input.consts.iter().map(|&c| (c.name, c)).collect();
+
+    // 1. Reachability closure of all constants reachable from exported declarations without unfolding theorem proofs.
+    let mut kernel_needed: FxHashSet<Name> = FxHashSet::default();
+    let mut queue: Vec<Name> = Vec::new();
+    for &c in input.consts {
+        if exported_names.contains(&c.name) && kernel_needed.insert(c.name) {
+            queue.push(c.name);
+        }
+    }
+    let mut refs = FxHashSet::default();
+    while let Some(n) = queue.pop() {
+        let Some(&c) = local_by_name.get(&n) else { continue };
+        refs.clear();
+        collect_expr_consts(input.st, c.ty, &mut refs);
+        match &c.kind {
+            Kind::Axiom | Kind::Quot(_) | Kind::Thm { .. } => {}
+            Kind::Def { value, .. } | Kind::Opaque { value, .. } => {
+                collect_expr_consts(input.st, *value, &mut refs);
+            }
+            Kind::Induct { all, ctors, .. } => {
+                for &x in all.iter().chain(ctors.iter()) {
+                    refs.insert(x);
+                }
+            }
+            Kind::Ctor { induct, .. } => {
+                refs.insert(*induct);
+            }
+            Kind::Rec { all, rules, .. } => {
+                for &x in all {
+                    refs.insert(x);
+                }
+                for r in rules {
+                    refs.insert(r.ctor);
+                    collect_expr_consts(input.st, r.rhs, &mut refs);
+                }
+            }
+        }
+        for dep in refs.drain() {
+            if local_by_name.contains_key(&dep) && kernel_needed.insert(dep) {
+                queue.push(dep);
+            }
+        }
+    }
+
+    // 2. For every reachable theorem, collect its transitive axiom/sorry footprint (across local constants and direct
+    //    references to axioms in `input.env`).
+    let mut axiom_memo: FxHashMap<Name, Vec<String>> = FxHashMap::default();
+    let mut thm_axioms: Vec<(String, Vec<String>)> = Vec::new();
+    for &c in input.consts {
+        if !kernel_needed.contains(&c.name) || !matches!(c.kind, Kind::Thm { .. }) {
+            continue;
+        }
+        let mut seen_local: FxHashSet<Name> = FxHashSet::default();
+        let mut work = vec![c.name];
+        let mut found: FxHashSet<String> = FxHashSet::default();
+        while let Some(cur) = work.pop() {
+            if !seen_local.insert(cur) {
+                continue;
+            }
+            if let Some(cached) = axiom_memo.get(&cur) {
+                found.extend(cached.iter().cloned());
+                continue;
+            }
+            if let Some(&lc) = local_by_name.get(&cur) {
+                if matches!(lc.kind, Kind::Axiom) {
+                    found.insert(crate::record::name_json(&input.st.names, cur).to_string());
+                    continue;
+                }
+                refs.clear();
+                collect_expr_consts(input.st, lc.ty, &mut refs);
+                if let Some(val) = input.env.value(input.st, lc) {
+                    collect_expr_consts(input.st, val, &mut refs);
+                }
+                for dep in refs.drain() {
+                    if local_by_name.contains_key(&dep) {
+                        work.push(dep);
+                    } else if input.env.get(input.st, dep).is_some_and(|ec| matches!(ec.kind, Kind::Axiom))
+                        || input.st.names.display(dep) == "sorryAx"
+                    {
+                        found.insert(crate::record::name_json(&input.st.names, dep).to_string());
+                    }
+                }
+            }
+        }
+        let mut sorted: Vec<String> = found.into_iter().collect();
+        sorted.sort();
+        axiom_memo.insert(c.name, sorted.clone());
+        thm_axioms.push((crate::record::name_json(&input.st.names, c.name).to_string(), sorted));
+    }
+
+    // 3. Serialize reachable constants (erasing theorem proofs only) and hash with `pub_hash` + theorem axiom sets.
+    let mut kernel_consts: Vec<Const> = Vec::with_capacity(kernel_needed.len());
+    for &c in input.consts {
+        if !kernel_needed.contains(&c.name) {
+            continue;
+        }
+        if matches!(c.kind, Kind::Thm { .. }) {
+            kernel_consts.push(c.exported_axiom());
+        } else {
+            kernel_consts.push(c.clone());
+        }
+    }
+    let kernel_refs: Vec<&Const> = kernel_consts.iter().collect();
+    let kernel_const_bytes = super::const_section::write_with_eqns(
+        input.st,
+        &kernel_refs,
+        input.env,
+        |n| kernel_needed.contains(&n),
+    );
+
+    let mut h = blake3::Hasher::new_derive_key("leap interface self kernel pub v1");
+    h.update(pub_hash);
+    h.update(blake3::hash(&kernel_const_bytes).as_bytes());
+    h.update(&(thm_axioms.len() as u64).to_le_bytes());
+    for (name, axioms) in &thm_axioms {
+        h.update(&(name.len() as u64).to_le_bytes());
+        h.update(name.as_bytes());
+        hash_str_slice(&mut h, axioms);
+    }
+    *h.finalize().as_bytes()
 }
 
 #[cfg(test)]
@@ -1113,7 +1295,46 @@ mod tests {
 
         assert_eq!(d1.pub_hash, d2.pub_hash, "private decl, theorem proof, and DeclRanges must not change pub_hash");
         assert_eq!(d1.meta_hash, d2.meta_hash, "private decl and theorem proof without IR change must not change meta_hash");
+        assert_eq!(d1.kernel_pub_hash, d2.kernel_pub_hash, "private theorem and axiom-preserving proof edit must not change kernel_pub_hash");
         assert_ne!(d1.all_hash, d2.all_hash, "all_hash must change so import all / non-module rebuilds");
+
+        // Changing a non-exposed public def body preserves pub_hash but MUST change kernel_pub_hash.
+        let vis_nonexposed = serde_json::json!({
+            "module": true,
+            "absent": [],
+            "axioms": [crate::record::name_json(&st.names, pub_def.name), crate::record::name_json(&st.names, pub_thm_v1.name)],
+        });
+        let pub_def_ne_v2 = Const {
+            kind: Kind::Def { value: st.nat_lit(77), hints: Hints::Regular(1), all: Block::Alone, partial: false },
+            ..pub_def.clone()
+        };
+        let d_ne1 = compute_self_digests(&DigestInputs {
+            header: &header, st: &st, env: &env, consts: &[&pub_def, &pub_thm_v1], records: &rec_v1, parser: &parser,
+            visibility: &vis_nonexposed, recursion: &serde_json::json!([]), partial_axioms: &[],
+            constants_bytes: b"ne1", records_bytes: b"r1", module_data_bytes: b"m1", regions: None,
+        });
+        let d_ne2 = compute_self_digests(&DigestInputs {
+            header: &header, st: &st, env: &env, consts: &[&pub_def_ne_v2, &pub_thm_v1], records: &rec_v1, parser: &parser,
+            visibility: &vis_nonexposed, recursion: &serde_json::json!([]), partial_axioms: &[],
+            constants_bytes: b"ne2", records_bytes: b"r1", module_data_bytes: b"m1", regions: None,
+        });
+        assert_eq!(d_ne1.pub_hash, d_ne2.pub_hash, "non-exposed public def body edit preserves pub_hash");
+        assert_ne!(d_ne1.kernel_pub_hash, d_ne2.kernel_pub_hash, "non-exposed public def body edit must invalidate kernel_pub_hash");
+
+        // Changing a public theorem's proof to depend on `sorryAx` preserves pub_hash but MUST change kernel_pub_hash.
+        let sorry_name = st.names.of("sorryAx");
+        let sorry_expr = st.cnst(sorry_name, &[]);
+        let pub_thm_sorry = Const {
+            kind: Kind::Thm { value: LazyExpr::ready(sorry_expr), all: Block::Alone },
+            ..pub_thm_v1.clone()
+        };
+        let d_sorry = compute_self_digests(&DigestInputs {
+            header: &header, st: &st, env: &env, consts: &[&pub_def, &pub_thm_sorry], records: &rec_v1, parser: &parser,
+            visibility: &vis_v1, recursion: &serde_json::json!([]), partial_axioms: &[],
+            constants_bytes: b"sorry", records_bytes: b"r1", module_data_bytes: b"m1", regions: None,
+        });
+        assert_eq!(d1.pub_hash, d_sorry.pub_hash, "theorem proof edit to sorry preserves pub_hash");
+        assert_ne!(d1.kernel_pub_hash, d_sorry.kernel_pub_hash, "introducing sorryAx in a public theorem must invalidate kernel_pub_hash");
 
         // Changing a public def body MUST change pub_hash.
         let pub_def_v2 = Const {
@@ -1160,15 +1381,15 @@ mod tests {
     #[test]
     fn import_trace_follows_lake_module_rules() {
         let a_v1 = ModuleDigests {
-            self_d: SelfDigests { pub_hash: [1; 32], meta_hash: [2; 32], all_hash: [3; 32] },
+            self_d: SelfDigests { pub_hash: [1; 32], meta_hash: [2; 32], all_hash: [3; 32], kernel_pub_hash: [4; 32] },
             trans_d: TransDigests { pub_hash: [10; 32], meta_hash: [20; 32], all_hash: [30; 32], legacy_hash: [40; 32] },
         };
         let a_priv_edit = ModuleDigests {
-            self_d: SelfDigests { pub_hash: [1; 32], meta_hash: [2; 32], all_hash: [99; 32] },
+            self_d: SelfDigests { pub_hash: [1; 32], meta_hash: [2; 32], all_hash: [99; 32], kernel_pub_hash: [4; 32] },
             trans_d: a_v1.trans_d,
         };
         let a_meta_edit = ModuleDigests {
-            self_d: SelfDigests { pub_hash: [1; 32], meta_hash: [88; 32], all_hash: [99; 32] },
+            self_d: SelfDigests { pub_hash: [1; 32], meta_hash: [88; 32], all_hash: [99; 32], kernel_pub_hash: [4; 32] },
             trans_d: a_v1.trans_d,
         };
 
@@ -1190,7 +1411,7 @@ mod tests {
 
         // Transitive: B does `public import A`, C does `import B` vs `import all B` vs non-`module`.
         let b_v1 = ModuleDigests {
-            self_d: SelfDigests { pub_hash: [5; 32], meta_hash: [6; 32], all_hash: [7; 32] },
+            self_d: SelfDigests { pub_hash: [5; 32], meta_hash: [6; 32], all_hash: [7; 32], kernel_pub_hash: [8; 32] },
             trans_d: compute_import_and_trans(true, [(edge_pub, a_v1)]).1,
         };
         let b_after_priv = ModuleDigests {

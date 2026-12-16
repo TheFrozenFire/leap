@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Switching to a sibling target in the same workspace reuses the cached kernel state of shared modules instead of replaying every upstream module from scratch.
+- First-use builds over existing stock `.olean` files batch small modules per lane, compile precompiled dependency modules in parallel, skip redundant initializer and elaboration-view setup when not needed, and check stock `.olean` freshness inside the initial workspace resolver pass.
+- Incremental interface-cache repacking resets the kernel worker's name memo across forked sessions so repacked modules resolve constant names cleanly, and withdrawing a stale checkpoint no longer resurrects from queued directory events or loops re-publishing the same cached entry.
+- Sibling target switches and single-file edits reuse the workspace dependency set's shared region pack, startup prefetch list, and kernel-equivalent baseline workspace kernel images across private `module` edits without repacking unchanged intermediate modules, preserve header-only tracking for scanned sibling `.lean` files, deduplicate read-only Git queries within a command, canonicalize dependency-set memos, defer full dependency parser compilation for single-module rebuilds, and update `.lake/leap/set` without re-reading unchanged artifacts.
+
+## 4.36-0.7
+
 - `leap lean` accepts `-Dname=value` and `-D name=value` for the requested file. Changing these flags keeps the project's default build cache separate.
 - Kernel checks retain each declaration's heartbeat and recursion limits through deferred checks and replay. Kernel queries use the checked declarations from the requested environment.
 - Workspace builds and the editor track changes to native libraries, symlinked sources and files read during elaboration. Cached stock modules are tied to the workspace and the artifacts used to build them.
@@ -37,6 +44,7 @@
 - Stock `.olean` conversion preserves well-founded and structural recursion metadata so downstream source builds can realize `.induct` and `.mutual_induct` principles, and adopts already-public realized theorems behind private imports cleanly.
 - Leap can use more memory than stock Lean. In one large project, a full rebuild peaked at 16 GB where stock Lean peaked at 8 GB, and rebuilding modules that traverse every declaration in a large import closure peaked at 3.9–5.2 GB where stock Lean peaked at 1.5 GB.
 - Leap elaborates the proofs within a module one at a time. On modules with many independent proofs, the wait after an edit can be up to twice as long as with stock Lean, which elaborates them in parallel.
+- In the editor, opening a file in a large project can take several times longer than with stock Lean: in one project, 50 s instead of 6 s. In files with more than about a thousand lines, the wait after an edit can be two to four times longer than with stock Lean, and after saving an edit, switching to a file that imports it can take four times longer.
 
 ## 4.36-0.6
 

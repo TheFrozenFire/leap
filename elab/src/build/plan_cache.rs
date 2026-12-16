@@ -17,9 +17,10 @@
 use super::plan::Plan;
 use lean_rt::prims::io::{Observed, Spawn};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// How many entries a workspace keeps: the most recently used.
@@ -215,8 +216,86 @@ fn is_query(s: &Spawn) -> bool {
     }
 }
 
+#[derive(PartialEq, Eq, Hash, Clone)]
+struct SpawnKey {
+    cmd: String,
+    args: Vec<String>,
+    cwd: PathBuf,
+    env: Vec<(String, Option<String>)>,
+    inherit_env: bool,
+}
+
+impl SpawnKey {
+    fn of(s: &Spawn) -> Self {
+        Self {
+            cmd: s.cmd.clone(),
+            args: s.args.clone(),
+            cwd: s.cwd.clone(),
+            env: s.env.clone(),
+            inherit_env: s.inherit_env,
+        }
+    }
+}
+
+#[derive(Default)]
+struct QueryCacheState {
+    depth: usize,
+    epoch: u64,
+    entries: HashMap<SpawnKey, (Option<i32>, String)>,
+}
+
+static QUERY_CACHE: Mutex<Option<QueryCacheState>> = Mutex::new(None);
+
+/// Scoped memoization of read-only Git queries ([`run_query`]) across the plan, catalog, and `natives-check`
+/// cache lookups of one CLI command. Cleared on [`invalidate_query_cache`] and when the last scope drops.
+pub struct QueryScope(());
+
+impl QueryScope {
+    pub fn enter() -> Self {
+        let mut guard = QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let state = guard.get_or_insert_with(QueryCacheState::default);
+        state.depth += 1;
+        Self(())
+    }
+}
+
+impl Drop for QueryScope {
+    fn drop(&mut self) {
+        let mut guard = QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(state) = guard.as_mut() {
+            state.depth = state.depth.saturating_sub(1);
+            if state.depth == 0 {
+                state.entries.clear();
+                state.epoch = state.epoch.wrapping_add(1);
+            }
+        }
+    }
+}
+
+/// Discard memoized read-only Git query results (called around subprocesses that may mutate the workspace).
+pub fn invalidate_query_cache() {
+    let mut guard = QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(state) = guard.as_mut() {
+        state.entries.clear();
+        state.epoch = state.epoch.wrapping_add(1);
+    }
+}
+
 /// Query `s` run again as the resolver ran it: its exit status and the hash of its output.
 fn run_query(s: &Spawn) -> (Option<i32>, String) {
+    let cached_key = {
+        let guard = QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        match guard.as_ref() {
+            Some(state) if state.depth > 0 => {
+                let key = SpawnKey::of(s);
+                if let Some(hit) = state.entries.get(&key) {
+                    return hit.clone();
+                }
+                Some((key, state.epoch))
+            }
+            _ => None,
+        }
+    };
     let mut c = std::process::Command::new(&s.cmd);
     c.args(&s.args).current_dir(&s.cwd).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     if !s.inherit_env {
@@ -228,10 +307,20 @@ fn run_query(s: &Spawn) -> (Option<i32>, String) {
             None => c.env_remove(name),
         };
     }
-    match c.output() {
+    let res = match c.output() {
         Ok(out) => (out.status.code(), blake3::hash(&out.stdout).to_hex().to_string()),
         Err(_) => (None, String::new()),
+    };
+    if let Some((key, epoch)) = cached_key {
+        let mut guard = QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(state) = guard.as_mut()
+            && state.depth > 0
+            && state.epoch == epoch
+        {
+            state.entries.insert(key, res.clone());
+        }
     }
+    res
 }
 
 /// What the observations `o` of a run that made `plan` give now, the environment variables of `given` (those the run
@@ -256,7 +345,10 @@ fn snapshot_with(o: &Observed, sources: &HashSet<&Path>, recorded: Option<&Snaps
             (r.stamps.get(i) == Some(&Some(s)) && s.settled(r.taken)).then(|| r.read[i].clone())
         });
         let content = kept.unwrap_or_else(|| match std::fs::read(path) {
-            Ok(bytes) if sources.contains(path.as_path()) || std::fs::canonicalize(path).is_ok_and(|c| sources.contains(c.as_path())) =>
+            Ok(bytes)
+                if recorded.is_some_and(|r| matches!(r.read.get(i), Some(Content::Header(_))))
+                    || sources.contains(path.as_path())
+                    || std::fs::canonicalize(path).is_ok_and(|c| sources.contains(c.as_path())) =>
                 Content::Header(format!("{:?}", std::str::from_utf8(&bytes).map(super::plan::parse_imports))),
             Ok(bytes) => Content::Hash(blake3::hash(&bytes).to_hex().to_string()),
             Err(_) => Content::Kind(kind(std::fs::metadata(path))),
@@ -482,15 +574,27 @@ pub fn refresh(entry: &Path, given: &[(&str, String)]) {
     if !plans.is_dir() {
         return;
     }
-    let (observed_bytes, plan_bytes) = {
+    let (observed_bytes, plan_bytes, prev_snap_bytes) = {
         let Ok(_guard) = lock_dir(plans, false) else { return };
         let Ok(observed_bytes) = std::fs::read(entry.join("observed.json")) else { return };
         let Ok(plan_bytes) = std::fs::read(entry.join("plan.json")) else { return };
-        (observed_bytes, plan_bytes)
+        let prev_snap_bytes = std::fs::read(entry.join("snapshot.json")).ok();
+        (observed_bytes, plan_bytes, prev_snap_bytes)
     };
     let Ok(observed) = serde_json::from_slice::<Observed>(&observed_bytes) else { return };
     let Ok(plan) = serde_json::from_slice::<Plan>(&plan_bytes) else { return };
-    let Some(snapshot) = snapshot(&observed, &plan, None, given) else { return };
+    let mut sources: HashSet<&Path> = plan.modules.iter().map(|m| m.file.as_path()).collect();
+    if let Some(prev) = prev_snap_bytes
+        .as_deref()
+        .and_then(|b| serde_json::from_slice::<Snapshot>(b).ok())
+    {
+        for (path, content) in observed.read.iter().zip(&prev.read) {
+            if matches!(content, Content::Header(_)) {
+                sources.insert(path.as_path());
+            }
+        }
+    }
+    let Some(snapshot) = snapshot_with(&observed, &sources, None, given) else { return };
     let Ok(snap_bytes) = serde_json::to_vec(&snapshot) else { return };
     if let Ok(_guard) = lock_dir(plans, true)
         && std::fs::read(entry.join("observed.json")).ok().as_deref() == Some(observed_bytes.as_slice())
@@ -1280,5 +1384,38 @@ mod tests {
         // Header change invalidates lookup_for_file.
         std::fs::write(&real_file, "import Init\ndef a := 1\n").unwrap();
         assert!(lookup_for_file(&plans_dir, &ctx, &real_file, &[], &[]).is_none());
+    }
+
+    #[test]
+    fn scanned_sibling_header_files_survive_body_edits_and_invalidate_on_header_change() {
+        let dir = Dir::new("scanned-sibling-headers");
+        let d = dir.path();
+        let target = d.join("A.lean");
+        let sibling = d.join("B.lean");
+        std::fs::write(&target, "def a := 1\n").unwrap();
+        std::fs::write(&sibling, "import Init\ndef b := 1\n").unwrap();
+
+        let p = plan(d);
+        let plan_bytes = serde_json::to_vec(&p).unwrap();
+        let mut o = Observed::default();
+        o.read.insert(target.clone());
+        o.read.insert(sibling.clone());
+        // Pass both `plan.modules` and extra header-scanned sibling files in `sources`.
+        let sources = vec![target.clone(), sibling.clone()];
+        let entry = d.join("plans").join(key(d, d, d, d, &[String::from("A")]));
+        assert!(store_bytes(&entry, &plan_bytes, &sources, &o, &[]));
+
+        // Editing sibling's body below its imports keeps the plan valid.
+        std::fs::write(&sibling, "import Init\ndef b := 2\n-- body edit\n").unwrap();
+        assert!(lookup(&entry, &[]).is_some(), "sibling body edit must not invalidate cached plan");
+
+        // Refreshing the snapshot preserves header-only tracking for scanned sibling files.
+        refresh(&entry, &[]);
+        std::fs::write(&sibling, "import Init\ndef b := 3\n").unwrap();
+        assert!(lookup(&entry, &[]).is_some(), "refresh must preserve sibling header-only tracking");
+
+        // Editing sibling's import header invalidates the cached plan.
+        std::fs::write(&sibling, "import Init\nimport Std\ndef b := 3\n").unwrap();
+        assert!(lookup(&entry, &[]).is_none(), "sibling header edit must invalidate cached plan");
     }
 }

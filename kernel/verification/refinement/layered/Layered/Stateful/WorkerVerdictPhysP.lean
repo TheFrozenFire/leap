@@ -1923,8 +1923,8 @@ resume_proof workerDiagnosticExprLoop_physP := by
         obtain ⟨⟨e2, t2⟩, afterI, instantiateRun, instRun⟩ := bind_body_ok instRun
         obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok instRun
         cases Result.ok_injective finish
-        have hInstSrc := Leap.Host.Transfer.term.Terms.instantiate_levels_src
-          hp2.wf.storeWF hp2.wf.termLevelsWF hp2.wf.termLevelMapFlat legalAfterLevels instantiateRun
+        have hInstSrc := (Leap.Host.Transfer.term.Terms.instantiate_levels_src
+          hp2.wf.storeWF hp2.wf.termLevelsWF hp2.wf.termLevelMapFlat legalAfterLevels instantiateRun).1
         have he2 : e.val < termLen en2.t.scope := Nat.lt_of_lt_of_le he (hp2.termLenLe hp)
         obtain ⟨ht2, hpre2, hb2⟩ := terms_instantiate_levels_terms_frame hp2.phys.terms he2 hlevels' hInstSrc
         have hp3 := WorkerVerdictPost.withTerms (rows := rows) hp2.wf hp2.phys ht2 hpre2
@@ -1936,8 +1936,8 @@ resume_proof workerDiagnosticExprLoop_physP := by
     obtain ⟨⟨e2, t2⟩, afterSub, substRun, run⟩ := bind_body_ok run
     obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok run
     cases Result.ok_injective finish
-    have hSubSrc := Leap.Host.Transfer.term.Terms.subst_many_src
-      hp1.wf.storeWF legalAfterInst substRun
+    have hSubSrc := (Leap.Host.Transfer.term.Terms.subst_many_src
+      hp1.wf.storeWF legalAfterInst substRun).1
     have hvals1 : ∀ v ∈ (alloc.vec.Vec.deref values).val, v.val < termLen mid.t.scope := by
       intro v hv
       apply Nat.lt_of_lt_of_le (hvals v ?_) (hp1.termLenLe hp)
