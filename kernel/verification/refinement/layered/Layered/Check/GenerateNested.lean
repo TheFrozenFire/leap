@@ -2160,6 +2160,33 @@ private theorem SavedDeclState.generate_auxiliary {before : DeclMap} {inp out : 
     rw [he] at tracked
     exact tracked
 
+/-- Restoring declarations after `inductive::generate_auxiliary` recovers the saved declaration lookup table
+and flat base under either branch of `save_decls` (an in-place `Map.begin` undo checkpoint or a cloned map). -/
+theorem generate_auxiliary_restore_state {before active restored : env.Environment}
+    {inp0 inp1 : parse.Input} {saved : env.SavedDecls}
+    {checks checksOut : nbe.Store} {nst : inductive.Nested} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {auxNames : Slice U32} {recmap : Slice (U32 × U32)}
+    {recursive reflexive : Bool} {res : U32} {ils : alloc.vec.Vec U32} {decls : alloc.vec.Vec env.Decl}
+    (hsave : (saved.map = some before.decls ∧ active.decls = before.decls) ∨
+      (saved.map = none ∧ storage.Map.begin U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash before.decls = Result.ok active.decls))
+    (hinp0 : inp0.env = active)
+    (hgen : inductive.generate_auxiliary inp0 checks nst inds ctors auxNames recmap =
+      Result.ok (.Ok (recursive, reflexive, res, ils, decls), inp1, checksOut))
+    (hrestore : env.Environment.restore_decls inp1.env saved = Result.ok restored) :
+    (∀ n, lookupDeclInMap restored.decls n = lookupDeclInMap before.decls n) ∧
+    restored.checking_cache = none ∧ restored.names = inp1.env.names ∧
+    restored.name_map = inp1.env.name_map ∧ restored.name_keys = inp1.env.name_keys ∧
+    restored.name_intern = inp1.env.name_intern ∧
+    restored.compact_name_intern = inp1.env.compact_name_intern ∧
+    restored.decls.flat = before.decls.flat := by
+  have hst : SavedDeclState before.decls inp0.env.decls saved := by
+    unfold SavedDeclState
+    rcases hsave with ⟨hm, hd⟩ | ⟨hm, hbeg⟩
+    · rw [hm, hinp0, hd]
+    · rw [hm, hinp0]; exact decl_checkpoint_begin hbeg
+  exact restore_decls_state (hst.generate_auxiliary hgen) hrestore
+
 /-- `with_saved_decls` around the auxiliary generation of `generate_nested` (`parse.rs`): the auxiliary run
 starts from the input with its declarations saved and the transaction marked failed, and afterwards the
 declarations read as the saved ones, the checking cache is empty, and the names, terms and the rest are the auxiliary
