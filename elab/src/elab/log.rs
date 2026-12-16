@@ -230,6 +230,8 @@ impl<C: Core> Elab<C> {
         self.throw_msg(data)
     }
 
+    pub(crate) fn own_error_count(&self) -> usize { self.messages.own_errors() }
+
     pub(crate) fn log_at(&mut self, reference: &Syntax, severity: Severity, msg: MessageData) -> R<()> {
         let reference = if reference.head_pos().is_some() { reference } else { self.get_ref() }.clone();
         self.emit_message(&reference, severity, msg, None)
