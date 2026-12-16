@@ -5,7 +5,7 @@
 # caller passes the restricted argument value is a reviewed fact.
 
 [restrictions."Kernel.scope_backend.Storage.node"]
-theorem = "_private.Layered.Stateful.DeclareNodeP.0.Layered.Stateful.scope_backend.Storage.node_src"
+theorem = "_private.Layered.Stateful.DeclareNodeP.0.Leap.Host.Transfer.scope_backend.Storage.node_src"
 restriction = "use_hints = true (reviewed at DeclareNodeP:251,272,754)"
 callers = [
   "Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern",
