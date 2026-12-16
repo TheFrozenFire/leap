@@ -2536,7 +2536,7 @@ private theorem otherTransferSource {c : Call} {args : SimpleArgs c} {out : Simp
       exact Leap.Host.Transfer.parse.views.Input.declaration_name_src
         (fun fm hf => by
           rw [hdecls] at hf; exact nomatch hf)
-        (views_idle_closures_flatBaseOK hidle)
+        (fun _ _ => views_idle_closures_flatBaseOK hidle)
         hnamesWF.base hkeysWF.base
         (fun fm hf => by rw [hintern] at hf; exact nomatch hf)
         (fun fm hf => by rw [hmap] at hf; exact nomatch hf)
