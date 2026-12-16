@@ -119,19 +119,6 @@ private theorem primMap_ctxWF (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev
     (primMap_teleWF P b syn bev (ctxWF_to_teleWF hΓ))).appendCtxWF .nil
   simpa [primMapCtx, axMapCtx, Tele.map, Tele.nil_append] using h
 
-private theorem axMapCtx_entry {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ a b p : Nat} (pre : ζ₀ ⟶ ζ₁)
-    (target : Fin k → {ℓ' : Nat} → (Fin ℓ₀ → Level ℓ') → Expr ζ₁ ℓ' 0)
-    (Δ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a b) (h1 : a ≤ p) (h2 : p < b) :
-    (axMapCtx pre target Δ).entry h1 h2 = axMap pre target (Δ.entry h1 h2) := by
-  induction Δ with
-  | nil => omega
-  | @snoc n Δ' A ih =>
-    by_cases hpn : p = n
-    · subst hpn; simp [axMapCtx, Tele.map, Ctx.entry]
-    · have hlt : p < n := by omega
-      simp only [axMapCtx, Tele.map, Ctx.entry, hpn, ↓reduceDIte]
-      exact ih hlt
-
 private theorem ctx_entry_castEnd {ζ : Sigs} {ℓ a b₁ b₂ p : Nat} (h : b₁ = b₂)
     (Γ : Ctx ζ ℓ a b₁) (h1 : a ≤ p) (h2 : p < b₂) :
     Ctx.entry (Γ.castEnd h) h1 h2 = Ctx.entry Γ h1 (h ▸ h2) := by
@@ -313,24 +300,6 @@ private theorem blockDecor_ctorPerm_toLean_ord (P : Pred) (b : BlockDecl) (syn :
   · rfl
   · rename_i h; exact absurd q.isLt h
 
-private theorem axMapCtx_teleTake {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ a n : Nat} (pre : ζ₀ ⟶ ζ₁)
-    (target : Fin k → {ℓ' : Nat} → (Fin ℓ₀ → Level ℓ') → Expr ζ₁ ℓ' 0)
-    (Δ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a (a + n)) (m : Nat) (hm : m ≤ n) :
-    axMapCtx pre target (teleTake Δ m hm) = teleTake (axMapCtx pre target Δ) m hm := by
-  have hsplit : ∀ (d : Nat) {c : Nat} (hac : a ≤ c) (Ψ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a (c + d)),
-      axMapCtx pre target (Tele.split hac d Ψ).1 = (Tele.split hac d (axMapCtx pre target Ψ)).1 := by
-    intro d; induction d with
-    | zero => intro _ _ _; rfl
-    | succ d ih =>
-      intro _ hac Ψ; cases Ψ with
-      | nil => omega
-      | snoc Ψ' A => exact ih hac Ψ'
-  have hcast : ∀ {n₁ n₂ : Nat} (hn : n₁ = n₂) (Ψ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a n₁),
-      axMapCtx pre target (Ψ.castEnd hn) = (axMapCtx pre target Ψ).castEnd hn := by
-    intro _ _ hn _; subst hn; rfl
-  unfold teleTake
-  rw [hsplit (n - m) (Nat.le_add_right a m), hcast]
-
 private theorem tele_split_append_take {ζ : Sigs} {ℓ a n : Nat}
     (G₀ : Ctx ζ ℓ 0 a) (D : Ctx ζ ℓ a (a + n)) (k : Nat) (hk : k ≤ n) :
     (Tele.split (Nat.zero_le (a + k)) (n - k)
@@ -386,12 +355,6 @@ theorem teleAt_teleOfFn {ζ : Sigs} {ℓ a : Nat} :
       have hEq : teleAt (teleOfFn (n + 1) f) k.castSucc = teleAt (teleOfFn n fun j => f j.castSucc) k :=
         congrArg (fun (Ψ : Ctx ζ ℓ a (a + k.val + 1)) => match Ψ with | .snoc _ A => A) (h1.symm.trans (h3.trans h2))
       rw [hEq, teleAt_teleOfFn]
-
-private theorem axMapCtx_teleAt {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ a n : Nat} (pre : ζ₀ ⟶ ζ₁)
-    (target : Fin k → {ℓ' : Nat} → (Fin ℓ₀ → Level ℓ') → Expr ζ₁ ℓ' 0)
-    (Δ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a (a + n)) (i : Fin n) :
-    teleAt (axMapCtx pre target Δ) i = axMap pre target (teleAt Δ i) := by
-  rw [teleTake_entry, teleTake_entry, axMapCtx_entry]
 
 private theorem teleAt_map_supp {ζ₁ ζ₂ : Sigs} {ℓ a n : Nat} (pre : ζ₁ ⟶ ζ₂)
     (Δ : Ctx ζ₁ ℓ a (a + n)) (i : Fin n) :
