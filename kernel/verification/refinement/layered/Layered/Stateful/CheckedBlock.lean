@@ -303,7 +303,7 @@ theorem BlockInputNeutral.param_levels {s : parse.Input} {k : Model.K} {g : RepG
       checkers := envGrow hin.checkers
       marks := ⟨hin.marks.holders, hin.marks.savedUndo, hin.marks.journaled, hin.marks.readers,
         hin.marks.transaction, hin.marks.depUndo, hin.marks.outermost⟩
-      views := ⟨hin.views.localMap, hin.views.closures⟩
+      views := ⟨hin.views.closures⟩
       identity := hin.identity.of_arenasExtend grow
       forward := fun r mem => by
         obtain ⟨h, raw, row, den⟩ := hin.forward r mem
@@ -700,8 +700,7 @@ theorem BlockStageCore.of_split {s taken : parse.Input} {k : Model.K} {g : RepGh
       frame := ⟨rfl, rfl, rfl, rfl, rfl⟩
       kept := ⟨rfl, rfl⟩
       marks := core.marks
-      views := ⟨fun len => sameViews ▸ hin.views.localMap len,
-        fun current => sameViews ▸ hin.views.closures current⟩
+      views := ⟨fun current => sameViews ▸ hin.views.closures current⟩
       nameMapTotal := sameEnv ▸ hin.nameMapTotal
       spellingRoute := hin.spellingRoute.of_frame sameViews (fun text _ => by rw [sameEnv])
       context := CachedContextOK.congr hin.caches.cached sameEnv (by rw [shape]) (by rw [shape]) sameViews
@@ -993,7 +992,7 @@ private theorem check_block_with_store_stages {s taken : parse.Input} {k : Model
     obtain ⟨_, store5, _⟩ := core5.table
     have views5 : BlockViewReads input5 := by
       have same : input5.views = taken.views := core5.frame.1
-      exact ⟨fun len => same ▸ entry.views.localMap len, fun current => same ▸ entry.views.closures current⟩
+      exact ⟨fun current => same ▸ entry.views.closures current⟩
     have validateSrc := Leap.Host.Transfer.inductive.validate_all_src store5 views5.closures hq validate
     obtain ⟨-, -, core6, packed6⟩ := validate_all_neutral_frame core5 track5 validateSrc
     exact ⟨validateSrc, core6, packed6⟩
