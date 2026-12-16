@@ -7249,65 +7249,6 @@ private theorem nested_new_mapping {s s' : parse.Input} {checks checks' : nbe.St
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, localNames, empty, -⟩ := nestedNewCall h
   exact ⟨localNames, by simp [NestedMappingOK, empty]⟩
 
-/-- The non-template name allocator skips every former already in the expanded block. -/
-private theorem auxiliary_name_loop_mapping (j : U32) :
-    ∀ (self : inductive.Nested) (inp : parse.Input)
-      (out : inductive.Nested × parse.Input × U32),
-      inductive.Nested.auxiliary_name_loop self inp j = .ok out →
-      out.1 = { self with next := out.1.next } ∧
-        ∀ i ∈ self.inds.val, i.d.name ≠ out.2.2 := by
-  partial_induct inductive.Nested.auxiliary_name_loop
-  intro loop ih self inp out run
-  dsimp only at run
-  iterate 10 obtain ⟨_, _, run⟩ := bind_eq_ok run
-  obtain ⟨taken, _, run⟩ := bind_eq_ok run
-  cases taken
-  · simp only [Bool.false_eq_true, ↓reduceIte] at run
-    obtain ⟨it, hit, run⟩ := bind_eq_ok run
-    obtain ⟨⟨occurs, it'⟩, hoccurs, run⟩ := bind_eq_ok run
-    cases occurs
-    · cases Result.ok_injective run
-      refine ⟨rfl, ?_⟩
-      unfold core.slice.Slice.iter at hit
-      cases Result.ok_injective hit
-      intro i hi
-      have hall := any_false (Q := fun ind : inductive.Ind => ind.d.name ≠ _) slice_pops
-        (fun ind b n' test => by
-          change Result.ok (decide (ind.d.name = _), _) = .ok (b, n') at test
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective test)
-          exact ⟨rfl, fun no => of_decide_eq_false no⟩) _ _ _ hoccurs rfl
-      exact hall i (by simpa [sliceRest, alloc.vec.Vec.deref, Slice.from_val] using hi)
-    · obtain ⟨fields, fresh⟩ := ih _ _ _ run
-      exact ⟨fields, fresh⟩
-  · simp only [↓reduceIte] at run
-    obtain ⟨fields, fresh⟩ := ih _ _ _ run
-    exact ⟨fields, fresh⟩
-
-private theorem fresh_local_name_none {self out : inductive.Nested} {len : Usize} {r}
-    (hnone : self.local_names = none)
-    (h : inductive.Nested.fresh_local_name self len = .ok (r, out)) :
-    r = .Ok none ∧ out = self := by
-  unfold inductive.Nested.fresh_local_name core.option.Option.as_mut at h
-  simp only [hnone, bind_ok] at h
-  have eq : { self with local_names := none } = self := by cases self; simp_all
-  change Result.ok (.Ok none, { self with local_names := none }) = .ok (r, out) at h
-  rw [eq] at h
-  exact Prod.mk.inj (Result.ok_injective h).symm
-
-private theorem auxiliary_name_mapping {self out : inductive.Nested} {inp inp' : parse.Input} {j aux : U32}
-    (hnone : self.local_names = none)
-    (h : inductive.Nested.auxiliary_name self inp j = .ok (.Ok aux, out, inp')) :
-    out = { self with next := out.next } ∧
-      ∀ i ∈ self.inds.val, i.d.name ≠ aux := by
-  unfold inductive.Nested.auxiliary_name at h
-  iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨r, mid⟩, fresh, h⟩ := bind_eq_ok h
-  obtain ⟨verdict, same⟩ := fresh_local_name_none hnone fresh
-  rw [verdict, same] at h
-  obtain ⟨⟨_, _, _⟩, run, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  exact auxiliary_name_loop_mapping j _ _ _ run
-
 private theorem add_auxiliary_ctor_mapping_fields {self out : inductive.Nested} {inp inp' : parse.Input}
     {j aux cn : U32} {idx : Usize} {us params : Slice U32} {slot : U32}
     (hnone : self.local_names = none)
@@ -7321,7 +7262,7 @@ private theorem add_auxiliary_ctor_mapping_fields {self out : inductive.Nested} 
   | Ok d =>
     iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨⟨r, scratch⟩, fresh, h⟩ := bind_eq_ok h
-    obtain ⟨eq, same⟩ := fresh_local_name_none hnone fresh
+    obtain ⟨eq, same⟩ := freshLocalNameNone hnone fresh
     subst r
     subst scratch
     unwind h
@@ -8177,7 +8118,7 @@ theorem nested_add_auxiliary_ctor_sim {nst nst' : inductive.Nested} {s s' : pars
     subst cd
     iterate 2 obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
     obtain ⟨⟨answer, mid⟩, fresh, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨verdict, same⟩ := fresh_local_name_none hnst.noLocalNames fresh
+    obtain ⟨verdict, same⟩ := freshLocalNameNone hnst.noLocalNames fresh
     subst answer
     subst mid
     simp only at hcall
@@ -8326,7 +8267,7 @@ private theorem auxiliaryNameCore {nst nst' : inductive.Nested} {s s' : parse.In
   unfold inductive.Nested.auxiliary_name at call
   iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨⟨answer, mid⟩, fresh, call⟩ := bind_eq_ok call
-  obtain ⟨verdict, same⟩ := fresh_local_name_none noneLocal fresh
+  obtain ⟨verdict, same⟩ := freshLocalNameNone noneLocal fresh
   rw [verdict, same] at call
   obtain ⟨⟨next, after, aux⟩, run, call⟩ := bind_eq_ok call
   cases Result.ok_injective call

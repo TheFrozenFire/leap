@@ -1119,7 +1119,8 @@ private theorem nestedRecNamesLoop (inds : Slice inductive.Ind) (nst : inductive
           simp only [List.length_append, List.length_cons, List.length_nil] at len
           omega
 
-private theorem freshLocalNameNone {nst nst' : inductive.Nested} {len : Usize} {r}
+/-- Without a local name supply, requesting a name returns none and leaves the state unchanged. -/
+theorem freshLocalNameNone {nst nst' : inductive.Nested} {len : Usize} {r}
     (noneLocal : nst.local_names = none)
     (h : inductive.Nested.fresh_local_name nst len = .ok (r, nst')) :
     r = .Ok none ∧ nst' = nst := by
@@ -1130,21 +1131,62 @@ private theorem freshLocalNameNone {nst nst' : inductive.Nested} {len : Usize} {
   rw [eq] at h
   exact Prod.mk.inj (Result.ok_injective h).symm
 
+/-- The non-template name allocator skips every former already in the expanded block. -/
+private theorem auxiliary_name_loop_mapping (j : U32) :
+    ∀ (self : inductive.Nested) (inp : parse.Input)
+      (out : inductive.Nested × parse.Input × U32),
+      inductive.Nested.auxiliary_name_loop self inp j = .ok out →
+      out.1 = { self with next := out.1.next } ∧
+        ∀ i ∈ self.inds.val, i.d.name ≠ out.2.2 := by
+  partial_induct inductive.Nested.auxiliary_name_loop
+  intro loop ih self inp out run
+  dsimp only at run
+  iterate 10 obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨taken, _, run⟩ := bind_eq_ok run
+  cases taken
+  · simp only [Bool.false_eq_true, ↓reduceIte] at run
+    obtain ⟨it, hit, run⟩ := bind_eq_ok run
+    obtain ⟨⟨occurs, it'⟩, hoccurs, run⟩ := bind_eq_ok run
+    cases occurs
+    · cases Result.ok_injective run
+      refine ⟨rfl, ?_⟩
+      unfold core.slice.Slice.iter at hit
+      cases Result.ok_injective hit
+      intro i hi
+      have hall := any_false (Q := fun ind : inductive.Ind => ind.d.name ≠ _) slice_pops
+        (fun ind b n' test => by
+          change Result.ok (decide (ind.d.name = _), _) = .ok (b, n') at test
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective test)
+          exact ⟨rfl, fun no => of_decide_eq_false no⟩) _ _ _ hoccurs rfl
+      exact hall i (by simpa [sliceRest, alloc.vec.Vec.deref, Slice.from_val] using hi)
+    · obtain ⟨fields, fresh⟩ := ih _ _ _ run
+      exact ⟨fields, fresh⟩
+  · simp only [↓reduceIte] at run
+    obtain ⟨fields, fresh⟩ := ih _ _ _ run
+    exact ⟨fields, fresh⟩
+
+/-- The non-template auxiliary allocator changes only the counter and skips all existing formers. -/
+theorem auxiliary_name_mapping {self out : inductive.Nested} {inp inp' : parse.Input} {j aux : U32}
+    (hnone : self.local_names = none)
+    (h : inductive.Nested.auxiliary_name self inp j = .ok (.Ok aux, out, inp')) :
+    out = { self with next := out.next } ∧
+      ∀ i ∈ self.inds.val, i.d.name ≠ aux := by
+  unfold inductive.Nested.auxiliary_name at h
+  iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r, mid⟩, fresh, h⟩ := bind_eq_ok h
+  obtain ⟨verdict, same⟩ := freshLocalNameNone hnone fresh
+  rw [verdict, same] at h
+  obtain ⟨⟨_, _, _⟩, run, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact auxiliary_name_loop_mapping j _ _ _ run
+
 private theorem auxNameFresh {nst nst' : inductive.Nested} {inp out : parse.Input} {j aux : U32}
     (noneLocal : nst.local_names = none)
     (ht : NameTablesOK inp.env) (hc : inp.env.compact_name_intern = none)
     (h : inductive.Nested.auxiliary_name nst inp j = .ok (.Ok aux, nst', out)) :
     out = { inp with env := out.env } ∧
       NestedNameFrame inp.env out.env ∧ NestedName out.env aux ∧ nst'.local_names = none := by
-  have loopNone : ∀ (start : inductive.Nested) (s : parse.Input) r,
-      inductive.Nested.auxiliary_name_loop start s j = .ok r →
-      start.local_names = none → r.1.local_names = none := by
-    partial_induct inductive.Nested.auxiliary_name_loop
-    intro loop ih start s r h initial
-    unwind h
-    all_goals first
-      | (cases Result.ok_injective h; exact initial)
-      | exact ih _ _ _ h initial
+  have fieldsOut := (auxiliary_name_mapping noneLocal h).1
   unfold inductive.Nested.auxiliary_name at h
   iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨r, nst0⟩, fresh, h⟩ := bind_eq_ok h
@@ -1153,7 +1195,7 @@ private theorem auxNameFresh {nst nst' : inductive.Nested} {inp out : parse.Inpu
   obtain ⟨⟨nst1, s1, n⟩, call, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   obtain ⟨fields, names, nested⟩ := auxNameLoopFrame j _ _ _ call ht hc
-  exact ⟨fields, names, nested, loopNone _ _ _ call noneLocal⟩
+  exact ⟨fields, names, nested, by rw [fieldsOut]; exact noneLocal⟩
 
 /-- `Nested.instantiate_params` mutates only the term store `t`. -/
 theorem nestedInstantiateFields {ns : inductive.Nested} {inp out : parse.Input}
@@ -3160,28 +3202,6 @@ private theorem auxCtorLoopPrepared (us params : Slice U32) (j aux : U32) (rows 
       · exact (show self.ctors.val <+: self1.ctors.val by rw [appended]; exact List.prefix_append ..).trans prefix2
       · conv_lhs => rw [fields2, fields]
 
-private theorem auxNameState {a b : inductive.Nested} {inp out : parse.Input} {j aux : U32}
-    (localNone : a.local_names = none)
-    (h : inductive.Nested.auxiliary_name a inp j = .ok (.Ok aux, b, out)) :
-    b = { a with next := b.next } := by
-  have work : ∀ (self : inductive.Nested) (inp : parse.Input) r,
-      inductive.Nested.auxiliary_name_loop self inp j = .ok r →
-      r.1 = { self with next := r.1.next } := by
-    partial_induct inductive.Nested.auxiliary_name_loop
-    intro loop ih self inp r h
-    unwind h
-    all_goals first
-      | (cases Result.ok_injective h; rfl)
-      | (have fields := ih _ _ _ h; exact fields)
-  unfold inductive.Nested.auxiliary_name at h
-  iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨r, a1⟩, fresh, h⟩ := bind_eq_ok h
-  obtain ⟨returned, same⟩ := freshLocalNameNone localNone fresh
-  rw [returned, same] at h
-  obtain ⟨⟨nst1, inp1, n⟩, call, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  exact work _ _ _ call
-
 private theorem NestedPrepared.withMap {rows self inp pqs} {aux nested : U32}
     {mapping : alloc.vec.Vec (U32 × U32)}
     (prior : NestedPrepared rows self inp pqs)
@@ -3233,7 +3253,7 @@ private theorem addAuxPrepared {self next : inductive.Nested} {inp out : parse.I
       | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
       | Ok n =>
         obtain ⟨fields1, names1, auxNamed, local1⟩ := auxNameFresh prior.locals prior.tables prior.compact named
-        have selfFields := auxNameState prior.locals named
+        have selfFields := (auxiliary_name_mapping prior.locals named).1
         have pass1 : NestedInputNames inp inp1 := ⟨by rw [fields1], names1⟩
         have eqT : inp1.t = inp.t := by rw [fields1]
         have grow1 : TermsGrow inp.t inp1.t := by rw [eqT]; exact .refl _
