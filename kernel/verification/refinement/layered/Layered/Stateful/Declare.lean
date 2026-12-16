@@ -1089,62 +1089,6 @@ theorem env_insert_backing {a b : env.Environment} {d : env.Decl}
     cases Result.ok_injective call
     exact running rfl
 
-
-open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement in
-/-- Install a declaration and replay the spelling refresh in an idle module view. -/
-theorem insert_decl_arc_idle_src {s out : parse.Input} {rows : U32 → Option env.Decl}
-    {d : alloc.sync.Arc env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    {o : Option InputId} {q rest : Cursor pureSignature}
-    (rowsOK : EnvRows s.env rows) (names : ArenaWF s.env.names)
-    (noFlat : s.env.decls.flat = none) (nameMapFlat : s.env.name_map.flat = none)
-    (idle : s.views.current = none)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.parse.Input.insert_decl_arc s d).eval
-      (Twin.Body.Kernel.parse.Input.insert_decl_arc s d).entry q = .ok ((r, out), rest)) :
-    parse.Input.insert_decl_arc s d = .ok (r, out) := by
-  rw [Twin.Body.Kernel.parse.Input.insert_decl_arc.eq_body] at run
-  rw [parse.Input.insert_decl_arc.eq_def]
-  obtain ⟨row, rowRun, run⟩ := body_bind_lift_ok run
-  have rowEq : row = d.deref := (Result.ok_injective rowRun).symm
-  subst row
-  rw [rowRun, bind_ok]
-  obtain ⟨⟨answer, ev⟩, mid, insert, run⟩ := body_bind_ok run
-  have inserted := Leap.Host.Transfer.env.Environment.insert_arc_src
-    (by
-      intro fm flat
-      have impossible : none = some fm := noFlat.symm.trans flat
-      cases impossible) names legal insert
-  rw [inserted, bind_ok]
-  simp only [Aeneas.Std.uncurry_apply_pair]
-  cases answer with
-  | Err err => exact (body_lift_ok run).1
-  | Ok u =>
-    cases u
-    have srcInsert : s.env.insert d.deref = .ok (.Ok (), ev) := by
-      unfold env.Environment.insert
-      simp only [lift, bind_ok]
-      exact inserted
-    have nameTables := (env_insert_rows rowsOK srcInsert).2.2
-    have declsFlat := (env_insert_backing srcInsert).1.trans noFlat
-    have nextNameMapFlat : ev.name_map.flat = none := nameTables.2.1.symm ▸ nameMapFlat
-    have nextNames : ArenaWF ev.names := nameTables.1.symm ▸ names
-    obtain ⟨_, pre⟩ := body_prefix _ _ insert
-    have legalMid := allReplies_suffix (pre ▸ legal)
-    obtain ⟨spelling, midSpelling, check, run⟩ := body_bind_ok run
-    rw [Leap.Host.Transfer.synthetic.is_spelling_src nextNames legalMid check, bind_ok]
-    by_cases refresh : spelling = true
-    · rw [ite_eq_left refresh]
-      replace run := (body_dite_pos refresh).symm.trans run
-      obtain ⟨_, preCheck⟩ := body_prefix _ _ check
-      have legalRefresh := allReplies_suffix (preCheck ▸ legalMid)
-      obtain ⟨_, _, refreshRun, run⟩ := body_bind_ok run
-      have sourceRefresh := Leap.Host.Transfer.parse.views.Input.refresh_context_idle_src
-        (s := { s with env := ev }) idle nextNameMapFlat declsFlat legalRefresh refreshRun
-      rw [sourceRefresh, bind_ok]
-      exact (body_lift_ok run).1
-    · rw [ite_eq_right refresh]
-      exact (body_lift_ok ((body_dite_neg refresh).symm.trans run)).1
-
 /-- Installing an absent row preserves the common reads and the packed-storage frame. -/
 theorem insert_decl_core_phys {s s' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
     (phys : RepStoreCore s rows)

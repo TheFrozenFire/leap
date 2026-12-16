@@ -596,12 +596,10 @@ theorem ViewsIdle.begin {inp : parse.Input} {k : Nat} {mark : parse.views.ViewsM
   obtain ⟨_, -, hb⟩ := bind_eq_ok hb
   obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hb)
   obtain ⟨hfr, u, v, hu, hv, hnone, hsome⟩ := owner_begin_frame hom
-  obtain ⟨v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, copyMaps, localFlat, copiesFlat,
-    closuresUp⟩ := h
+  obtain ⟨v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, closuresUp⟩ := h
   refine ⟨v1, v2, v3, v4, v5.begin hm3, v6.begin hm4, by rw [hfr]; exact v7, by rw [hfr]; exact v8,
     by rw [hfr]; exact v9, by rw [hfr]; exact v10, fun n => by rw [hfr]; exact v11 n, v12, ?_,
-    ⟨copyMaps.1, (Leap.Image.map_begin_flat hm4).trans copyMaps.2⟩,
-    localFlat, (Leap.Image.map_begin_flat hm3).trans copiesFlat, closuresUp⟩
+    closuresUp⟩
   change match om.undo with
     | none => k + 1 = 0
     | some u => 0 < k + 1 ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate (k + 1) (0#usize, 0#usize)
@@ -785,8 +783,7 @@ theorem ViewsIdle.commit {inp : parse.Input} {k : Nat} {mark : parse.views.Views
   obtain ⟨om, hom, hb⟩ := bind_eq_ok hb
   obtain ⟨m3, hm3, hb⟩ := bind_eq_ok hb
   obtain ⟨m4, hm4, hb⟩ := bind_eq_ok hb
-  obtain ⟨v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, copyMaps, localFlat, copiesFlat,
-    closuresUp⟩ := h
+  obtain ⟨v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, closuresUp⟩ := h
   dsimp only at hb
   simp only [hm, v2, core.option.Option.is_none, core.option.Option.is_some, Option.isNone_none,
     Option.isSome_none, ↓reduceIte, Bool.false_eq_true] at hb
@@ -794,8 +791,7 @@ theorem ViewsIdle.commit {inp : parse.Input} {k : Nat} {mark : parse.views.Views
   obtain ⟨hfr, u, hu, hcases⟩ := owner_commit_frame hom
   refine ⟨v1, by simp, v3, v4, v5.commit hm3, v6.commit hm4, by rw [hfr]; exact v7, by rw [hfr]; exact v8,
     by rw [hfr]; exact v9, by rw [hfr]; exact v10, fun n => by rw [hfr]; exact v11 n, v12, ?_,
-    ⟨copyMaps.1, (Leap.Image.map_commit_flat hm4).trans copyMaps.2⟩,
-    localFlat, (Leap.Image.map_commit_flat hm3).trans copiesFlat, closuresUp⟩
+    closuresUp⟩
   change match om.undo with
     | none => k = 0
     | some u => 0 < k ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate k (0#usize, 0#usize)
