@@ -539,11 +539,6 @@ def witnessLocalMap : Nat → Option LocalCode
   | 2 => some ⟨1, .sort .zero, some 4#u32⟩
   | _ => none
 
-/-- Variable/local environment for `witnessLocalMap` in `witnessCtx1`:
-`Free 0 ↦ .var 0` (`h : D`) and `Free 1 ↦ P.wk` (`: Prop`). -/
-def witnessRho1 : VarMap sig3 0 1 :=
-  ((VarMap.empty (ζ := sig3) (ℓ := 0)).wk.extendLoc 0 (.var ⟨0, by decide⟩)).extendLoc 1
-    ((Expr.const headP3 ls0).wk)
 
 
 

@@ -3854,29 +3854,6 @@ private theorem prepareNested {rows : U32 → Option env.Decl} {inp inp1 : parse
       cases hmem
   exact ⟨pqs, G1, shape1, grow1, ih, checksHolder, vk, store1⟩
 
-/-- A safe nested prefix passes its original safety flag to the generated block. -/
-theorem nested_prefix_safe {rows : U32 → Option env.Decl} {inp inp1 inp2 : parse.Input}
-    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {nst nst1 nst2 : inductive.Nested}
-    {G : Ghost} {checks checks1 : nbe.Store} {nested : Usize}
-    (hok : StoreOK inp.t.u.levels inp.t.scope) (hw : LevelArenaWF inp.t.u.levels) (hi : InstOK inp.t)
-    (env : EnvOK inp.t inp.env inp.context rows) (names : NameMapTotal inp.env)
-    (route : SpellingRouteTotal inp) (cache : CachedContextOK inp)
-    (holder : HolderOK inp.t inp.env checks.verdict_known checks.native)
-    (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
-    (store : StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G checks inp.env)
-    (tables : NameTablesOK inp.env) (compact : inp.env.compact_name_intern = none)
-    (indsOK : ∀ i ∈ inds.val, DeclFacts inp.t inp.env i.d)
-    (ctorsOK : ∀ c ∈ ctors.val, DeclFacts inp.t inp.env c.d ∧ c.fields.val ≤ 2 ^ 32)
-    (safeI : ∀ i ∈ inds.val, i.d.unsafe_ = false) (safeC : ∀ c ∈ ctors.val, c.d.unsafe_ = false)
-    (hnew : inductive.Nested.new inp checks inds ctors = .ok (.Ok nst, inp1, checks1))
-    (hreplace : inductive.Nested.replace_ctors nst inp1 = .ok (.Ok (), nst1, inp2))
-    (hcount : inductive.Nested.set_nested_count nst1 nested = .ok nst2) :
-    nst2.unsafe_ = false := by
-  obtain ⟨_, _, _, _, prior, _, _, _⟩ :=
-    prepareNested hok hw hi env names route cache holder base store tables compact indsOK ctorsOK safeI safeC hnew
-  obtain ⟨_, _, replaced⟩ := replaceCtorsPrepared hreplace prior
-  rw [(setNestedCount hcount).1]
-  exact replaced.safe
 
 
 /-- The nested pass of `generate_nested` on a block it finds nested occurrences in, from a clean idle input
@@ -3933,75 +3910,6 @@ def NestedPrefixFrame : Prop :=
     NestedRestoreOK inpR.t nst2 ∧ (∀ p ∈ recmap.val, RecGood inpR.env p.2) ∧
     SpellingRouteTotal inpR ∧ inpR.env.compact_name_intern = none
 
-theorem nestedPrefixFrame : NestedPrefixFrame := by
-  intro rows inp inp1 inp2 inpR inds ctors recnames nst nst1 nst2 nested auxrecnames recmap G checks checks1
-    hok hw hi env names route cache holder base store tables compact indsOK ctorsOK safeI safeC len good
-    hnew hreplace hmapping hcount hrec
-  obtain ⟨pqs, G1, shape1, grow1, ih, checksHolder, vk, store1⟩ :=
-    prepareNested hok hw hi env names route cache holder base store tables compact indsOK ctorsOK safeI safeC hnew
-  have pass1 := NestedInputNames.onlyTerms tables compact shape1
-  obtain ⟨hok1, hw1, hi1, hx1, hl1⟩ := grow1 hok hw hi
-  have env1 := ih.env
-  obtain ⟨grow2, pass2, prior2⟩ := replaceCtorsPrepared hreplace ih
-  obtain ⟨setFields, setInds⟩ := setNestedCount hcount
-  have prior3 : NestedPrepared rows nst2 inp2 pqs := by
-    let vals := nst2.inds
-    have eq : nst2 = { nst1 with inds := vals } := setFields
-    have count : vals.val = nst1.inds.val.map (fun d => { d with nested }) := setInds
-    rw [eq]
-    refine ⟨prior2.store, prior2.level, prior2.inst, prior2.env, prior2.tables, prior2.compact, prior2.locals,
-      prior2.safe, prior2.restore, ?_, prior2.ctors, prior2.memo⟩
-    intro i mem
-    change i ∈ vals.val at mem
-    rw [count] at mem
-    obtain ⟨old, oldMem, rfl⟩ := List.mem_map.mp mem
-    exact prior2.inds old oldMem
-  let pass12 := pass1.trans pass2
-  have good2 : ∀ n ∈ recnames.val, RecGood inp2.env n :=
-    fun n mem => (good n mem).mono tables.1 pass12.env.tables.1 pass12.env.names
-  obtain ⟨shapeR, namesR, countR, recGood, recMapGood⟩ :=
-    nestedRecNames hrec prior3.tables prior3.compact len good2
-  have frameR : NestedInputNames inp2 inpR := ⟨by rw [shapeR], namesR⟩
-  have eqT : inpR.t = inp2.t := by rw [shapeR]
-  have growthR : TermsGrow inp2.t inpR.t := by rw [eqT]; exact .refl _
-  have final := prior3.advance frameR growthR
-  have pass1R := pass2.trans frameR
-  have pass := pass1.trans pass1R
-  have grow1R := grow2.trans growthR
-  have grow := grow1.trans grow1R
-  obtain ⟨_, _, _, hx1R, hl1R⟩ := grow1R hok1 hw1 hi1
-  obtain ⟨_, _, _, hxR, hlR⟩ := grow hok hw hi
-  have views : inpR.views = inp.views := by rw [pass.fields]
-  have ctx1 : inp1.context = inp.context := by rw [shape1]
-  have ctx : inpR.context = inp.context := by rw [pass.fields]
-  have cachedR := pass.cached cache
-  have sameKnown : nbe.Known.new inpR.env inpR.context = nbe.Known.new inp.env inp.context := by
-    rw [ctx, known_new_nonlive cache.2.1, known_new_nonlive cache.2.1]
-  have finalHolder := checksHolder.grow hx1R hl1R (IndexExtends.of_extends pass1R.env.keys)
-    (IndexExtends.of_extends pass1R.env.names) pass1R.rowsKept
-  have baseSame : inpR.base_verdicts = inp.base_verdicts := by rw [pass.fields]
-  have finalBase : HolderOK inpR.t inpR.env inpR.base_verdicts.1 inpR.base_verdicts.2 := by
-    rw [baseSame]
-    exact base.grow hxR hlR (IndexExtends.of_extends pass.env.keys) (IndexExtends.of_extends pass.env.names) pass.rowsKept
-  have worldGrow := staticWorld_extends_grow cache.2.1 (ctx1 ▸ env1) (ctx ▸ final.env)
-    hx1R hl1R pass1R.env.names pass1R.env.keys (fun _ _ h => h) (kn := inp.context.known)
-  have native : NativeOK (staticWorld inpR.t inpR.env inp.context inp.context.known) ⟨checks1, inp1.env⟩ := by
-    have resolution : KnownResolutions inpR.env inp.context inp.context.known := ctx ▸ cachedR.1
-    exact (finalHolder _ (vk.symm ▸ resolution.headsAt)).nativeOK_static
-  have storeR := StoreInv.env_grow (store1.mono_world_of_native worldGrow native)
-    (ctx1 ▸ env1) (ctx ▸ final.env) (fun _ _ h => h)
-  refine ⟨pass.fields, views, grow, pass.env.names, final.env, sameKnown, pass.env.declarations.1,
-    pass.env.total names, final.tables, pass.env.growth, (fun _ => ⟨final.tables.1, pass.env.names⟩),
-    pass.env.keys, pass.env.journaled, cachedR, finalHolder, finalBase, ⟨G1, storeR⟩, ?_, ?_,
-    countR, recGood, ⟨pqs, final.restore⟩, recMapGood, pass.route route, final.compact⟩
-  · intro j mem
-    obtain ⟨facts, safe⟩ := final.inds j mem
-    obtain ⟨raw, read, _⟩ := facts.1
-    exact ⟨rawTermDenotes_lt final.store.terms.store read, facts, safe⟩
-  · intro c mem
-    obtain ⟨facts, bound, safe⟩ := final.ctors c mem
-    obtain ⟨raw, read, _⟩ := facts.1
-    exact ⟨rawTermDenotes_lt final.store.terms.store read, ⟨facts, bound⟩, safe⟩
 
 /-! ### Zero-rank template growth and rewind -/
 

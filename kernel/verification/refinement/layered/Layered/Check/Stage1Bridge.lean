@@ -608,21 +608,6 @@ termination_by structural cs => cs
 
 end
 
-theorem retagCtx_names_iff (node : Std.U32 → Option expr_ast.Node) (S_new : Std.U32 → Bool)
-    (Δ : Ctx) (c : Std.U32) : CCtxNames node (retagCtx S_new Δ) c ↔ CCtxNames node Δ c := by
-  constructor
-  · rintro ⟨i, l', hl', h⟩
-    simp only [retagCtx, retagLocals, Option.map_eq_some_iff] at hl'
-    obtain ⟨l, hl, rfl⟩ := hl'
-    refine ⟨i, l, hl, ?_⟩
-    rcases h with hty | hval
-    · exact .inl ((retagVal_names_iff node S_new l.ty c).mp hty)
-    · exact .inr hval
-  · rintro ⟨i, l, hl, h⟩
-    refine ⟨i, retagLocal S_new l, by simp [retagCtx, retagLocals, hl], ?_⟩
-    rcases h with hty | hval
-    · exact .inl ((retagVal_names_iff node S_new l.ty c).mpr hty)
-    · exact .inr hval
 
 /-! ### 2. B2-2: Stage-1 `Derives` Transfer (`derives_rekind_stage1`) -/
 

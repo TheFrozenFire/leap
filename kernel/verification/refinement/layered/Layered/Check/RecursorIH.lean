@@ -308,62 +308,6 @@ theorem family_spine_indices {L : LogicalWorld} {n : Nat} {Γ : Metalean.Ctx L.�
   exact ⟨argHs, args', hargsLen, hfr, hfd, hfp, hidx⟩
 
 
-/-- **A reopened shape over its reopening locals.** `shape_reopen_read` with the reopening locals read through the base
-map rather than stacked: the arguments bind over the frame as a telescope convertible over it to `Xq`. -/
-theorem shape_reopen_read_base {L : LogicalWorld} {gs : Option inductive.Gadgets}
-    (hG : ∀ g, gs = some g → GadgetsSound L g.unary.val g.binary.val)
-    {oqs args : List (U32 × RawTerm)}
-    {Pq : Metalean.Ctx L.ζ L.ps.length 0 (0 + ((oqs.map (·.1)).reverse).length)}
-    {Xq : Metalean.Ctx L.ζ L.ps.length (0 + ((oqs.map (·.1)).reverse).length)
-      (0 + ((oqs.map (·.1)).reverse).length + ((args.map (·.1)).reverse).length)}
-    {Fq : Expr L.ζ L.ps.length (0 + ((oqs.map (·.1)).reverse).length + ((args.map (·.1)).reverse).length)}
-    {rbM rbF : RawTerm} (hmbM : rbM.maxBound ≤ oqs.length)
-    {c' : U32} {T : Expr L.ζ L.ps.length (0 + ((oqs.map (·.1)).reverse).length)}
-    (hc' : RawTermDenotes L.nodes c' rbM)
-    (hcD0 : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Pq) (fun _ => none) c' T)
-    (hcP0 : ExprProjTeleOK L.E L.B L.nodes c' T) (hPok : L.E[Pq] ⊢ ok) (hTEq : L.E[Pq] ⊢ T ≡ Xq.pi Fq typ)
-    (hfp : FieldPeel gs rbM oqs args rbF)
-    (hpw : (oqs ++ args).Pairwise (fun a b => a.1.val < b.1.val))
-    (hloc : ∀ q ∈ args, ∃ h, RawTermDenotes L.nodes h q.2) :
-    ∃ (ΔA : Metalean.Ctx L.ζ L.ps.length (0 + ((oqs.map (·.1)).reverse).length)
-        (0 + ((oqs.map (·.1)).reverse).length + ((args.map (·.1)).reverse).length))
-      (tF : Expr L.ζ L.ps.length (0 + ((oqs.map (·.1)).reverse).length + ((args.map (·.1)).reverse).length)),
-      BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup
-        (extendFreeStack (k := 0) (fun _ => none) ((oqs.map (·.1)).reverse)) List.nil (varTele Pq) args
-        ((args.map (·.1)).reverse) ΔA (varTele (Pq ++ ΔA)) ∧
-      L.E[Pq ++ ΔA] ⊢ ok ∧ CtxEquiv L.E (Pq ++ ΔA) (Pq ++ Xq) ∧
-      L.E[Pq ++ ΔA] ⊢ tF ≡ Fq typ ∧ (∀ q ∈ args, q.2.maxBound = 0) ∧
-      ∃ cEnd, RawTermDenotes L.nodes cEnd rbF ∧
-        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (Pq ++ ΔA)) (fun _ => none) cEnd tF ∧
-        ExprProjTeleOK L.E L.B L.nodes cEnd tF := by
-  obtain ⟨ΔA, tF, hA, hbind, hokA, hctx, htF, hmbq, cEnd, hcR, hcD, hcP⟩ :=
-    shape_reopen_read hG hmbM hc' hcD0 hcP0 hPok hTEq hfp (by simp) hpw hloc
-  have hC : ((oqs ++ args).map (·.1)).reverse = (args.map (·.1)).reverse ++ (oqs.map (·.1)).reverse := by simp
-  have h₁ : 0 + ((List.nil : List U32) ++ (oqs.map (·.1)).reverse).length =
-      0 + ((oqs.map (·.1)).reverse).length + (List.nil : List U32).length :=
-    rfl
-  have h₂ : 0 + (((oqs ++ args).map (·.1)).reverse).length =
-      0 + ((oqs.map (·.1)).reverse).length + ((args.map (·.1)).reverse).length := by simp; omega
-  obtain ⟨ΔA', hbind', heq⟩ := BindRawDenotes.unstack (L := L) (k := 0) (φ₀ := fun _ => none) ((oqs.map (·.1)).reverse)
-    args List.nil ((args.map (fun q : U32 × RawTerm => q.1)).reverse)
-    (((oqs ++ args).map (fun q : U32 × RawTerm => q.1)).reverse) Pq ΔA (varTele (Pq ++ ΔA)) h₁ h₂ hC
-    hbind (fun q hq hm => by
-      obtain ⟨p, hp, hpq⟩ := List.mem_map.mp (List.mem_reverse.mp hm)
-      have := (List.pairwise_append.mp hpw).2.2 p hp q hq
-      rw [hpq] at this; exact Nat.lt_irrefl _ this)
-  have hΔq : ctxRecast rfl h₁ Pq = Pq := rfl
-  rw [hΔq] at hbind' heq
-  rw [heq] at hbind'
-  have hokA' : L.E[Pq ++ ΔA'] ⊢ ok := by rw [← heq]; exact ctxWF_recast h₂ hokA
-  have hctx' := ctxEquiv_recast h₂ hctx
-  rw [heq, ctxRecast_append (rfl : 0 + ((oqs.map (·.1)).reverse).length = _) h₂, teleRecast_trans] at hctx'
-  have hcD' := exprDenotes_recast h₂ hcD
-  rw [heq] at hcD'
-  have htF' := typeEq_recast h₂ htF
-  rw [heq, exprRecast_trans] at htF'
-  refine ⟨ΔA', exprRecast rfl h₂ tF, hbind', hokA', hctx', htF', hmbq, cEnd, hcR, ?_,
-    exprProjTeleOK_recast h₂ hcP⟩
-  simpa using hcD'
 
 
 /-- A binder list read over a variable frame ends at the frame extended by its telescope. -/
@@ -407,36 +351,6 @@ theorem ctx_append_cancel_left {ζ : Sigs} {ℓ n : Nat} (Γ : Metalean.Ctx ζ �
       injection h' with _ h1 h2
       rw [ih h1, h2]
 
-/-- **A reopened shape's arguments in a minor premise's frame.** Arguments bound over a frame `Δq` (the reopening
-locals read through the base map) as a telescope convertible over `Δq` to `Xq` bind over any frame `Γm` that `Δq`
-renames into along a typed `ρ`, as a telescope convertible over `Γm` to `Xq` substituted along `ρ`. -/
-theorem args_into_frame {L : LogicalWorld} {M K : Nat} {Δq : Metalean.Ctx L.ζ L.ps.length 0 M}
-    {φq : U32 → Option (Var M)} {args : List (U32 × RawTerm)}
-    {ΔA Xq : Metalean.Ctx L.ζ L.ps.length M (M + ((args.map (·.1)).reverse).length)}
-    (hbind : BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φq List.nil (varTele Δq) args
-      ((args.map (·.1)).reverse) ΔA (varTele (Δq ++ ΔA)))
-    (hokA : L.E[Δq ++ ΔA] ⊢ ok) (hctx : CtxEquiv L.E (Δq ++ ΔA) (Δq ++ Xq))
-    (hmbq : ∀ q ∈ args, q.2.maxBound = 0)
-    {Γm : Metalean.Ctx L.ζ L.ps.length 0 K} (hΓm : L.E[Γm] ⊢ ok) (ρ : Ren M K)
-    (hρ : L.E[Γm] ⊢ (fun v => Expr.var (ρ v) : Subst L.ζ L.ps.length M K) ⊣ Δq)
-    {φm : U32 → Option (Var K)} (hφ : ∀ fv v, φq fv = some v → φm fv = some (ρ v))
-    (hfr : ∀ q ∈ args, φm q.1 = none) :
-    BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φm List.nil (varTele Γm) args
-      ((args.map (·.1)).reverse) (Ctx.substN (fun v => Expr.var (ρ v)) ((args.map (·.1)).reverse).length ΔA)
-      (varTele (Γm ++ Ctx.substN (fun v => Expr.var (ρ v)) ((args.map (·.1)).reverse).length ΔA)) ∧
-    L.E[Γm ++ Ctx.substN (fun v => Expr.var (ρ v)) ((args.map (·.1)).reverse).length ΔA] ⊢ ok ∧
-    CtxEquiv L.E (Γm ++ Ctx.substN (fun v => Expr.var (ρ v)) ((args.map (·.1)).reverse).length ΔA)
-      (Γm ++ Ctx.substN (fun v => Expr.var (ρ v)) ((args.map (·.1)).reverse).length Xq) := by
-  obtain ⟨Δ', hb⟩ := bindRaw_rename_base (Γ₁ := Δq) (Γ₂ := Γm) ρ hρ hφ args List.nil ((args.map (·.1)).reverse)
-    .nil ΔA (varTele (Δq ++ ΔA)) hbind (by simpa using hokA) List.nodup_nil hmbq hfr
-  rw [Tele.nil_append] at hb
-  have hfin := eq_of_heq (BindRawDenotes.final_eq hb Γm rfl HEq.rfl)
-  have hΔ' : Δ' = Ctx.substN (fun v => Expr.var (ρ v)) ((args.map (·.1)).reverse).length ΔA := by
-    have h2 := congrArg LocalTele.toCtx hfin
-    rw [varTele_toCtx, varTele_toCtx] at h2
-    exact ctx_append_cancel_left Γm _ h2.symm
-  subst hΔ'
-  exact ⟨hb, (TeleWF.substitution hρ (teleWF_of_ok hokA)).appendCtxWF hΓm, ctxEquiv_substN hρ hΓm hctx hokA⟩
 
 
 /-- A local found by `freeMapOfList` is the list's local at the found position. -/
@@ -474,170 +388,10 @@ theorem spine_const_of_substBlock (args : List RawTerm) (hargs : ∀ a ∈ args,
   | .letE _ _ _, h | .proj _ _ _, h => by simp [RawTerm.substBlock, RawTerm.spine] at h
 
 
-/-- **A family's indices in a minor premise's frame.** The index handles of a reopened shape's family, read in the
-frame `Γm` extended by the renamed argument telescope, read as terms convertible to the field's indices renamed
-along `ρ`. -/
-theorem idx_into_frame {L : LogicalWorld} {M K : Nat} {Δq : Metalean.Ctx L.ζ L.ps.length 0 M}
-    {oqs args : List (U32 × RawTerm)}
-    {ΔA : Metalean.Ctx L.ζ L.ps.length M (M + ((args.map (·.1)).reverse).length)}
-    (hokA : L.E[Δq ++ ΔA] ⊢ ok)
-    (hlen : (oqs ++ args).length = M + ((args.map (·.1)).reverse).length) (hM : oqs.length = M)
-    (hpw : (oqs ++ args).Pairwise (fun a b => a.1.val < b.1.val))
-    {rbF : RawTerm} {cEnd : U32} {tF : Expr L.ζ L.ps.length (M + ((args.map (·.1)).reverse).length)}
-    (hcR : RawTermDenotes L.nodes cEnd rbF)
-    (hcD : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (Δq ++ ΔA)) (fun _ => none) cEnd tF)
-    (hcP : ExprProjTeleOK L.E L.B L.nodes cEnd tF)
-    {ι : IndSig} {η : Head L.ζ (.inductive ι)} {t : Fin ι.nsorts} {ls : Fin ι.nlevels → Level L.ps.length}
-    {ps' : Fin ι.nparams → Expr L.ζ L.ps.length (M + ((args.map (·.1)).reverse).length)}
-    {idx' : Fin (ι.nindices t) → Expr L.ζ L.ps.length (M + ((args.map (·.1)).reverse).length)}
-    (htF : L.E[Δq ++ ΔA] ⊢ tF ≡ .ind η t ls ps' idx' typ)
-    {nI : U32} {us : List U32}
-    (hhead : (RawTerm.spine (rbF.substBlock ((oqs ++ args).map fun q => RawTerm.free q.1) 0)).1 = .const nI us)
-    (hslen : (RawTerm.spine (rbF.substBlock ((oqs ++ args).map fun q => RawTerm.free q.1) 0)).2.length =
-      ι.nparams + ι.nindices t)
-    {occ : Occurrence} (hres : L.B.resolve nI = some occ) (hco : L.B.coord occ = some (.ind η t))
-    {idxHs : List U32}
-    (hidxH : List.Forall₂ (RawTermDenotes L.nodes) idxHs
-      ((RawTerm.spine (rbF.substBlock ((oqs ++ args).map fun q => RawTerm.free q.1) 0)).2.drop ι.nparams))
-    {Γm : Metalean.Ctx L.ζ L.ps.length 0 K} (ρ : Ren M K)
-    (hρ : L.E[Γm] ⊢ (fun v => Expr.var (ρ v) : Subst L.ζ L.ps.length M K) ⊣ Δq)
-    {φm : U32 → Option (Var K)} (hφ : ∀ (j : Nat) (hj : j < oqs.length), φm (oqs[j]'hj).1 = some (ρ ⟨j, by omega⟩)) :
-    ∃ idxR : List (Expr L.ζ L.ps.length (K + ((args.map (·.1)).reverse).length)),
-      List.Forall₂ (ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup
-        (varTele (Γm ++ Ctx.substN (fun v => Expr.var (ρ v)) ((args.map (·.1)).reverse).length ΔA))
-        (extendFreeStack φm ((args.map (·.1)).reverse))) idxHs idxR ∧
-      List.Forall₂ (ExprProjTeleOK L.E L.B L.nodes) idxHs idxR ∧
-      ∃ hR : idxR.length = ι.nindices t, ∀ i : Fin (ι.nindices t), ∃ T,
-        L.E[Γm ++ Ctx.substN (fun v => Expr.var (ρ v)) ((args.map (·.1)).reverse).length ΔA] ⊢
-          idxR[i.val]'(by omega) ≡ (idx' i).rename (ρ.liftN ((args.map (·.1)).reverse).length) : T := by
-  have hargsFree : ∀ x ∈ ((oqs ++ args).map fun q => RawTerm.free q.1), ∃ fv, x = .free fv := by
-    intro x hx; obtain ⟨q, -, rfl⟩ := List.mem_map.mp hx; exact ⟨_, rfl⟩
-  have hhead0 := spine_const_of_substBlock _ hargsFree 0 rbF hhead
-  have hsp := spine_substBlock_const ((oqs ++ args).map fun q => RawTerm.free q.1) 0 rbF hhead0
-  have hslen0 : (RawTerm.spine rbF).2.length = ι.nparams + ι.nindices t := by
-    rw [hsp] at hslen; simpa using hslen
-  obtain ⟨argHs, args', hargsLen, hfrB, hfdB, hfpB, hidxEq⟩ :=
-    family_spine_indices hokA hcR hcD hcP htF hhead0 hslen0 hres hco
-  -- the instantiated family has no loose bound variables
-  have hmbF : (rbF.substBlock ((oqs ++ args).map fun q => RawTerm.free q.1) 0).maxBound = 0 := by
-    have h1 := exprDenotes_maxBound_le hcD hcR
-    have := rawTerm_substBlock_free_maxBound (fvs := (oqs ++ args).map (·.1)) (r := rbF)
-      (by simp at hlen h1 ⊢; omega)
-    simpa [List.map_map, Function.comp_def] using this
-  have hmbArgs := (rawTerm_spine_maxBound _ hmbF).2
-  rw [hsp] at hidxH hmbArgs
-  have haR : ((args.map (·.1)).reverse).length = args.length := by simp
-  have hlen' : oqs.length + args.length = M + args.length := by simp at hlen; omega
-  -- the free map of the canonical frame against the minor premise's
-  have hndA : ((args.map (·.1)).reverse).Nodup := by
-    rw [List.nodup_reverse]
-    exact List.pairwise_map.mpr ((List.pairwise_append.mp hpw).2.1.imp fun h he => by
-      rw [he] at h; exact Nat.lt_irrefl _ h)
-  have hφmap : ∀ fv v, freeMapOfList (oqs ++ args) hlen fv = some v →
-      extendFreeStack φm ((args.map (·.1)).reverse) fv = some (ρ.liftN ((args.map (·.1)).reverse).length v) := by
-    intro fv v hv
-    have hspec := freeMapOfList_spec hlen hv
-    by_cases hvo : v.val < oqs.length
-    · rw [List.getElem_append_left hvo] at hspec
-      subst hspec
-      have hnot : (oqs[v.val]'hvo).1 ∉ (args.map (·.1)).reverse := by
-        intro hm
-        obtain ⟨q, hq, hqe⟩ := List.mem_map.mp (List.mem_reverse.mp hm)
-        have := (List.pairwise_append.mp hpw).2.2 _ (List.getElem_mem hvo) q hq
-        rw [hqe] at this; exact Nat.lt_irrefl _ this
-      rw [extendFreeStack_not_mem φm _ _ hnot, hφ v.val hvo]
-      simp only [Option.map_some, Option.some.injEq]
-      apply Fin.ext
-      rw [ren_liftN_val]
-      simp [show v.val < M by omega]
-    · have hi : v.val - oqs.length < args.length := by omega
-      rw [List.getElem_append_right (by omega)] at hspec
-      subst hspec
-      have hidx : ((args.map (·.1)).reverse)[args.length - 1 - (v.val - oqs.length)]'(by omega) =
-          (args[v.val - oqs.length]'hi).1 := by
-        have hix : args.length - 1 - (args.length - 1 - (v.val - oqs.length)) = v.val - oqs.length := by omega
-        simp [List.getElem_reverse, hix]
-      rw [← hidx, extendFreeStack_getElem φm _ hndA _ (by omega)]
-      congr 1
-      apply Fin.ext
-      rw [ren_liftN_val]
-      simp only [List.length_reverse, List.length_map]
-      split
-      · omega
-      · omega
-  have hσ := SubstWF.liftN (teleWF_of_ok hokA) hρ
-  have hlenH : idxHs.length = ι.nindices t := by
-    rw [hidxH.length_eq]; simp [hslen0]
-  have hone : ∀ i : Fin (ι.nindices t),
-      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup
-        (varTele (Γm ++ Ctx.substN (fun v => Expr.var (ρ v)) ((args.map (·.1)).reverse).length ΔA))
-        (extendFreeStack φm ((args.map (·.1)).reverse)) (idxHs[i.val]'(by omega))
-        ((args'[ι.nparams + i.val]'(by omega)).rename (ρ.liftN ((args.map (·.1)).reverse).length)) ∧
-      ExprProjTeleOK L.E L.B L.nodes (idxHs[i.val]'(by omega))
-        ((args'[ι.nparams + i.val]'(by omega)).rename (ρ.liftN ((args.map (·.1)).reverse).length)) ∧
-      ∃ T, L.E[Γm ++ Ctx.substN (fun v => Expr.var (ρ v)) ((args.map (·.1)).reverse).length ΔA] ⊢
-        (args'[ι.nparams + i.val]'(by omega)).rename (ρ.liftN ((args.map (·.1)).reverse).length) ≡
-          (idx' i).rename (ρ.liftN ((args.map (·.1)).reverse).length) : T := by
-    intro i
-    have hAH : argHs.length = ι.nparams + ι.nindices t := by rw [hfrB.length_eq, hslen0]
-    have hB := hfrB.get (i := ι.nparams + i.val) (by omega) (by omega)
-    have hD := hfdB.get (i := ι.nparams + i.val) (by omega) (by omega)
-    have hP := hfpB.get (i := ι.nparams + i.val) (by omega) (by omega)
-    have hI := hidxH.get (i := i.val) (by omega) (by simp; omega)
-    simp only [List.get_eq_getElem, List.getElem_drop, List.getElem_map] at hB hD hP hI
-    have hsub := exprDenotes_substBlock_free (Γ := Δq ++ ΔA) hlen hpw hD hP hB hI
-    obtain ⟨T, hT⟩ := hidxEq i
-    have hren := exprDenotes_rename_base (Γ₁ := Δq) (Δ := ΔA) ρ hρ (teleWF_of_ok hokA) hokA hsub.1 hsub.2 hI
-      (hmbArgs _ (List.mem_map_of_mem (List.getElem_mem _))) ⟨T, hT.left⟩ hφmap
-    have hT' := hT.substitution hσ
-    rw [Subst.liftN_vars, Expr.subst_vars, Expr.subst_vars] at hT'
-    exact ⟨hren.1, hren.2, _, hT'⟩
-  refine ⟨List.ofFn fun i : Fin (ι.nindices t) =>
-      (args'[ι.nparams + i.val]'(by omega)).rename (ρ.liftN ((args.map (·.1)).reverse).length), ?_, ?_, by simp,
-    fun i => ?_⟩
-  · rw [List.forall₂_iff_get]
-    refine ⟨by simp [hlenH], fun j h1 h2 => ?_⟩
-    simp only [List.get_eq_getElem, List.getElem_ofFn]
-    exact (hone ⟨j, by omega⟩).1
-  · rw [List.forall₂_iff_get]
-    refine ⟨by simp [hlenH], fun j h1 h2 => ?_⟩
-    simp only [List.get_eq_getElem, List.getElem_ofFn]
-    exact (hone ⟨j, by omega⟩).2.1
-  · simp only [List.getElem_ofFn]
-    exact (hone i).2.2
 
 
-theorem closeStack_free_not_mem {x : U32} : ∀ (cs : List U32) (d : Nat), x ∉ cs → closeStack (.free x) cs d = .free x
-  | [], _, _ => rfl
-  | y :: ys, d, h => by
-    have hne : x ≠ y := fun he => h (he ▸ List.mem_cons_self)
-    simp only [closeStack, RawTerm.close, hne, ↓reduceIte]
-    exact closeStack_free_not_mem ys (d + 1) (fun hm => h (List.mem_cons_of_mem _ hm))
 
-/-- Spine congruence: a typed application is convertible to the same head applied to arguments each convertible at
-every type of the original argument. -/
-theorem apps_congr_defeq' {ζ : Sigs} {E : Env ζ} {ℓ n m : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
-    {f t : Expr ζ ℓ n} {as₁ as₂ : Fin m → Expr ζ ℓ n}
-    (ha : ∀ (i : Fin m) {T}, E[Γ] ⊢ as₁ i : T → E[Γ] ⊢ as₁ i ≡ as₂ i : T)
-    (ht : E[Γ] ⊢ f.apps as₁ : t) :
-    E[Γ] ⊢ f.apps as₁ ≡ f.apps as₂ : t := by
-  induction m generalizing t with
-  | zero => exact ht
-  | succ m ih =>
-    rw [Expr.apps_last] at ht
-    rw [Expr.apps_last, Expr.apps_last]
-    have ⟨_, _, hft, hat, hres⟩ := Defeq.app_inv ht
-    have ⟨_, hπ⟩ := hft.regular
-    have ⟨⟨_, ht₁⟩, ⟨_, ht'⟩⟩ := hπ.forallE_inv
-    have hf' := ih (fun i {_} h => ha i.castSucc h) hft
-    have ha' := ha (Fin.last m) hat
-    exact hres.symm.conv (.appDF ht₁ ht' hf' ha' (ht'.inst_congr ha'))
 
-/-- Arguments convertible at some type are convertible at every type of the first. -/
-theorem defeq_at_every_type {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
-    (hΓ : E[Γ] ⊢ ok) {a b T₀ : Expr ζ ℓ n} (h : E[Γ] ⊢ a ≡ b : T₀) {T : Expr ζ ℓ n} (ha : E[Γ] ⊢ a : T) :
-    E[Γ] ⊢ a ≡ b : T :=
-  TypeEq.conv (Defeq.uniqTy hE hΓ h.left ha) h
 
 theorem typeEq_wk_snoc' {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
     (D : Expr ζ ℓ n) {t₁ t₂ : Expr ζ ℓ n} (h : E[Γ] ⊢ t₁ ≡ t₂ typ) :
@@ -694,24 +448,9 @@ private theorem rename_bound_args_wk {ζ : Sigs} {ℓ n k : Nat} :
   change Expr.var (Ren.wkFrom (n + k) (Fin.natAdd n i)) = Expr.var (Fin.natAdd n i.castSucc)
   exact congrArg Expr.var ((Ren.wkFrom_of_lt _ (Fin.isLt _)).trans (Fin.ext rfl))
 
-/-- `applyBound` as a left fold of the bound variables over the weakened head. -/
-theorem applyBound_eq_foldl {ζ : Sigs} {ℓ n : Nat} (e : Expr ζ ℓ n) :
-    ∀ k : Nat, e.applyBound k =
-      (List.ofFn fun i : Fin k => (Expr.var (Fin.natAdd n i) : Expr ζ ℓ (n + k))).foldl .app (e.wkN k)
-  | 0 => rfl
-  | k + 1 => by
-    rw [Expr.applyBound, applyBound_eq_foldl e k, List.ofFn_succ_last, List.foldl_append]
-    simp only [List.foldl_cons, List.foldl_nil]
-    rw [Expr.wk, Expr.wkFrom, foldl_app_rename, rename_bound_args_wk]
-    rfl
 
 
 
-/-- An induction hypothesis's return type over its field's arguments: the motive `vM` at the indices `idxs`, applied
-to the field `vF` at the arguments. -/
-def ihRet {ζ : Sigs} {ℓ K : Nat} (a : Nat) {ni : Nat} (vM vF : Var K) (idxs : Fin ni → Expr ζ ℓ (K + a)) :
-    Expr ζ ℓ (K + a) :=
-  .app (((Expr.var vM : Expr ζ ℓ K).wkN a).apps idxs) ((Expr.var vF : Expr ζ ℓ K).applyBound a)
 
 
 

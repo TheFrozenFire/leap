@@ -878,16 +878,6 @@ private theorem nativeMatchArenaAgreement {t t' : term.Terms} {ev ev' : env.Envi
     nativeMatchOfArenaAgreement (terms.symm.extends store store') (fun _ _ read => levels.symm ▸ read)
       agree names names' keys keys'⟩
 
-/-- Agreeing environments and equal term and level arena values admit the same native receipts. -/
-def AuthorizedAgrees : Prop :=
-  ∀ (t t' : term.Terms) (ev ev' : env.Environment) (ctx : synthetic.Context) (n : U32),
-    StoreOK t.u.levels t.scope → StoreOK t'.u.levels t'.scope →
-    LevelArenaWF t.u.levels → LevelArenaWF t'.u.levels →
-    TermArenasEq t'.scope t.scope → arenaCell t'.u.levels = arenaCell t.u.levels → EnvAgrees ev' ev →
-    ev'.checking_cache = none → ev.checking_cache = none →
-    ArenaWF ev.names → ArenaWF ev'.names →
-    ArenaWF ev.name_keys → ArenaWF ev'.name_keys →
-    (NativeMatch t' ev' ctx n ↔ NativeMatch t ev ctx n)
 
 
 
