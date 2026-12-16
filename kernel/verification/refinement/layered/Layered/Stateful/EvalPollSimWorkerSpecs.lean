@@ -1648,6 +1648,10 @@ local elab "worker_branch_body " phase:ident : term => do
   let step := (``MBody.bind, 0)
   let success := (``core.result.Result.casesOn, 1)
   let yes := (``dite, 1)
+  if phase.getId == `typeBinder then
+    let some e := (← getConstInfo ``Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.member).value? | throwError "missing type level body"
+    let arm ← select e ([step, success, step, step, (``nbe.Val.casesOn, 5)])
+    return ← lambdaTelescope arm fun xs body => mkLambdaFVars (xs.filter fun x => body.containsFVar x.fvarId!) body
   if phase.getId == `cold then
     let some e := (← getConstInfo ``Engine.conv_cold.member).value? | throwError "missing cold conversion body"
     return ← select e ([step, success, (``Option.casesOn, 1), step, step, step, step, (``MBody.bind, 1)])
@@ -3783,13 +3787,15 @@ local macro "worker_binder_restore" : tactic => `(tactic| (
         fun ctx ht hk h => (nbe.diagnostic.Engine.binder_failure.names_kept ctx _ _ _ failure ht hk h).2,
         (nbe.diagnostic.Engine.binder_failure.key_kept _ _ _ _ failure rfl).2⟩
     cases Result.ok_injective ret
-    exact done
+    first
+    | exact done
+    | exact ⟨done, (WF.nbe.diagnostic.Engine.binder_failure.teuc_wf t ev c _ _ _ live failure).2⟩
   rw [ite_eq_right err] at ret
   cases Result.ok_injective ret
-  exact restored))
+  first | exact restored | exact ⟨restored, live⟩))
 
 set_option hygiene false in
-local macro "worker_binder_tail " step:term : tactic => `(tactic| (
+local macro "worker_binder_enter " step:term : tactic => `(tactic| (
   obtain ⟨⟨arg, fresh⟩, make, run⟩ := bind_lift_ok $step
   have freshReady := (WF.nbe.Engine.fresh.teuc_wf t ev c _ _ _ _ fixed make).2
   have front : WorkerKept en fresh := kept.trans
@@ -3805,7 +3811,11 @@ local macro "worker_binder_tail " step:term : tactic => `(tactic| (
       (inside.2.2.2 _ ⟨rfl, trivial⟩).2⟩
   obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok run
   obtain ⟨decr, _, ret⟩ := bind_eq_ok ret
-  obtain ⟨failed, _, ret⟩ := bind_eq_ok ret
+  obtain ⟨failed, _, ret⟩ := bind_eq_ok ret))
+
+set_option hygiene false in
+local macro "worker_binder_tail " step:term : tactic => `(tactic| (
+  worker_binder_enter $step
   worker_binder_restore))
 
 private theorem Worker.Engine.fields_are_proofs (own : Option InputId) (t : term.Terms) (ev : env.Environment)
@@ -6195,6 +6205,12 @@ private theorem Worker.Engine.eval_compound (own : Option InputId) (t : term.Ter
     fun ctx ht hk h hp => tail.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h) (bound ctx ht hk h hp),
     fun k h => tail.2.2.2 k (kept.2.2.trans h)⟩
 
+private theorem worker_value_type_expected {en next : nbe.Engine} {v : nbe.V} {err : nbe.Fail}
+    (failRun : nbe.Engine.value_type_expected en v = .ok (err, next)) : WorkerKept en next :=
+  ⟨fun t ht h => (nbe.Engine.value_type_expected.phys_kept t _ _ _ failRun ht h).2,
+    fun ctx ht hk h => (nbe.Engine.value_type_expected.names_kept ctx _ _ _ failRun ht hk h).2,
+    (nbe.Engine.value_type_expected.key_kept _ _ _ _ failRun rfl).2⟩
+
 private theorem Worker.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once (own : Option InputId)
     (t : term.Terms) (ev : env.Environment) (c : synthetic.Context) (hst : StaticTransferWF t ev)
     (x : In Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once.index) :
@@ -6226,9 +6242,74 @@ private theorem Worker.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTu
   all_goals
     obtain ⟨⟨_, _⟩, failRun, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
     cases Result.ok_injective ret
-    exact ⟨fun t ht h => (nbe.Engine.value_type_expected.phys_kept t _ _ _ failRun ht h).2,
-      fun ctx ht hk h => (nbe.Engine.value_type_expected.names_kept ctx _ _ _ failRun ht hk h).2,
-      (nbe.Engine.value_type_expected.key_kept _ _ _ _ failRun rfl).2⟩
+    exact worker_value_type_expected failRun
+
+private noncomputable def workerTypeBinder := worker_branch_body typeBinder
+
+private theorem worker_type_binder (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (en : nbe.Engine) (v : nbe.V) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q →
+        TEUCFrame.holds t ev c en → WorkerKept en out.2) (workerTypeBinder (.Ok v, en) v) := by
+  intro calls ih q out rest run legal fixed
+  unfold workerTypeBinder at run
+  have kept := WorkerKept.refl en
+  iterate 2 worker_frame_child (exact kept)
+  obtain ⟨⟨res, final⟩, pos, underRun, run⟩ := MBody.evalWith_bind_ok run
+  have ended : WorkerKept en final ∧ TEUCFrame.holds t ev c final := by
+    worker_binder_enter underRun
+    have live : TEUCFrame.holds t ev c { inner with d := decr } := inside.1.2
+    worker_binder_restore
+  cases res
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ended.1
+  obtain ⟨_, cut⟩ := member_prefix (fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1) _ _ underRun
+  obtain ⟨⟨_, _⟩, _, imaxRun, run⟩ := bind_body_ok run
+  have up := Ext.universes_imax_src (evalTransferWF_of_teuc hst ended.2) (allReplies_suffix (cut ▸ legal)) imaxRun
+  cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+  refine ⟨ended.1.1, ?_, ended.1.2.2⟩
+  intro ctx ht hk h
+  obtain ⟨ht', env, packed, extra, ⟨levels, slots⟩, fail⟩ := ended.1.2.1 ctx ht hk h
+  exact ⟨ht', env, packed, extra, ⟨(term.Universes.imax.names_kept ctx _ _ _ _ up ht hk levels).2, slots⟩, fail⟩
+
+private theorem Worker.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once (own : Option InputId)
+    (t : term.Terms) (ev : env.Environment) (c : synthetic.Context) (hst : StaticTransferWF t ev)
+    (x : In Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.index x)
+      (members Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rcases x with ⟨v, en⟩
+  rw [show members Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.index = Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.member from
+    member_eq% Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.index] at run
+  unfold Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.member at run
+  worker_result_frame en out
+  have fixed := ready.2
+  have kept := WorkerKept.refl en
+  worker_frame_child (exact kept)
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨node, _, run⟩ := bind_lift_ok run
+  cases node
+  case Neutral =>
+    worker_frame_child (exact kept)
+    have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ⟨fixed, trivial, trivial⟩
+    exact kept.trans ⟨fun t ht h => (tail.2.1 t ht h).2,
+      fun ctx ht hk h => (tail.2.2.1 ctx ht hk h).2, (tail.2.2.2 _ rfl).2⟩
+  case Pi | LamType =>
+    exact kept.trans (worker_type_binder own t ev c hst _ _ calls ih _ _ _ run legal fixed)
+  case «Sort» =>
+    obtain ⟨⟨_, _⟩, _, succ, run⟩ := bind_body_ok run
+    have up := Ext.universes_succ_src (evalTransferWF_of_teuc hst fixed) legal succ
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    refine ⟨kept.1, ?_, kept.2.2⟩
+    intro ctx ht hk h
+    obtain ⟨ht', env, packed, extra, ⟨levels, slots⟩, fail⟩ := kept.2.1 ctx ht hk h
+    exact ⟨ht', env, packed, extra, ⟨(term.Universes.succ.names_kept ctx _ _ _ up ht hk levels).2, slots⟩, fail⟩
+  all_goals
+    obtain ⟨⟨_, _⟩, failRun, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
+    cases Result.ok_injective ret
+    exact kept.trans (worker_value_type_expected failRun)
 
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
@@ -6239,6 +6320,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.value_type.index
   · subst i
     exact Worker.Engine.value_type own t e c hst x
+  by_cases member : i = Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.index
+  · subst i
+    exact Worker.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once own t e c hst x
   by_cases member : i = Engine.type_level.index
   · subst i
     exact Worker.Engine.type_level own t e c hst x
