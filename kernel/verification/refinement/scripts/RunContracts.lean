@@ -87,7 +87,7 @@ private partial def fromPremise (fuel : Nat) (premise : Expr) : MetaM (Array (Na
   return #[]
 
 private def indexedMembersCallback (family index : Expr) : MetaM (Array (Name × String)) := do
-  let some declName := family.constName? | return #[(``Lean.Name.anonymous, "indexed-unresolved")]
+  let some declName := family.constName? | return #[(.anonymous, "indexed-unresolved")]
   unless declName.toString.startsWith twinPrefix && declName.getString! == "members" do
     return #[(declName, "indexed-unresolved")]
   let some value := ((← getEnv).find? declName).bind ConstantInfo.value?
@@ -103,6 +103,17 @@ private def indexedMembersCallback (family index : Expr) : MetaM (Array (Name ×
     return members.map (·, "indexed-callback")
   return #[(declName, "indexed-unresolved")]
 
+private def isRunHead (n : Name) : Bool :=
+  n == `Leap.Host.Occurrence.Body.eval ||
+  n == `Leap.Host.PureRun.bodyAt ||
+  n == `Leap.Host.Occurrence.MBody.evalWith
+
+private def mentionsRunHead (e : Expr) : Bool :=
+  (e.find? fun sub =>
+    match sub with
+    | .const n _ => isRunHead n
+    | _ => false).isSome
+
 private partial def bodiesOfCallback (fuel : Nat) (body : Expr) : MetaM (Array (Name × String)) := do
   let body := body.consumeMData.headBeta
   if let .letE _ _ value body _ := body then
@@ -115,11 +126,11 @@ private partial def bodiesOfCallback (fuel : Nat) (body : Expr) : MetaM (Array (
   if head == `Leap.Host.Occurrence.MBody.ofBody then
     return ← bodiesOfCallback fuel body.appArg!
   if head == `Leap.Host.Occurrence.Body.bind || head == `Leap.Host.Occurrence.MBody.bind then
-    return #[]
+    return #[(head, "callback-unresolved")]
   if let some next ← unfoldDefinition? body then
-    if fuel == 0 then return #[(head, "unresolved")]
+    if fuel == 0 then return #[(head, "callback-unresolved")]
     return ← bodiesOfCallback (fuel - 1) next
-  return #[]
+  return #[(.anonymous, "callback-unresolved")]
 
 private partial def returningBodyCallback (fuel : Nat) (run : Expr) : MetaM (Array (Name × String)) := do
   let run := run.consumeMData.headBeta
@@ -133,11 +144,13 @@ private partial def returningBodyCallback (fuel : Nat) (run : Expr) : MetaM (Arr
     else if head == `Leap.Host.Occurrence.MBody.evalWith then some 6
     else none
   if let some position := bodyPosition then
-    let some body := args[position]? | return #[]
-    return ← bodiesOfCallback 16 body
+    let some body := args[position]? | return #[(head, "callback-unresolved")]
+    let found ← bodiesOfCallback 16 body
+    if found.isEmpty then return #[(.anonymous, "callback-unresolved")]
+    return found
   if head == `Aeneas.Std.bind || head == `Leap.Host.bindCore then return #[]
   if let some next ← unfoldDefinition? run then
-    if fuel == 0 then return #[(head, "unresolved")]
+    if fuel == 0 then return #[(head, "callback-unresolved")]
     return ← returningBodyCallback (fuel - 1) next
   return #[]
 
@@ -157,19 +170,17 @@ private partial def scanRunsInCallback (fuel : Nat) (expr : Expr) : MetaM (Array
       for x in xs do
         out := out ++ (← scanRunsInCallback fuel (← inferType x))
       return out ++ (← scanRunsInCallback fuel body)
-  if expr.isAppOfArity ``And 2 then
+  if expr.isAppOfArity ``And 2 || expr.isAppOfArity ``Or 2 || expr.isAppOfArity ``Iff 2 then
     return (← scanRunsInCallback fuel (expr.getArg! 0)) ++
       (← scanRunsInCallback fuel (expr.getArg! 1))
+  if expr.isAppOfArity ``Not 1 then
+    return ← scanRunsInCallback fuel (expr.getArg! 0)
   if let some (_, lhs, rhs) := expr.eq? then
-    if rhs.isAppOf `Aeneas.Std.Result.ok then
-      return ← returningBodyCallback 16 lhs
-    if lhs.isAppOf `Aeneas.Std.Result.ok then
-      return ← returningBodyCallback 16 rhs
-    return #[]
+    return (← returningBodyCallback 16 lhs) ++ (← returningBodyCallback 16 rhs)
   if let some unfolded ← unfoldDefinition? expr then
     let unfolded := unfolded.consumeMData.headBeta
     if unfolded.eq?.isSome || unfolded.isLet then
-      if fuel == 0 then return #[(expr.getAppFn.constName?.getD .anonymous, "unresolved")]
+      if fuel == 0 then return #[(expr.getAppFn.constName?.getD .anonymous, "callback-unresolved")]
       return ← scanRunsInCallback (fuel - 1) unfolded
   return #[]
 
@@ -179,15 +190,31 @@ private partial def callbacksFromPremise (unfoldFuel : Nat) (inStruct : Bool) (p
   if let .letE _ _ value body _ := premise then
     return ← callbacksFromPremise unfoldFuel inStruct (body.instantiate1 value)
   if premise.isForall then
-    return ← scanRunsInCallback 12 premise
-  if premise.isAppOfArity ``And 2 then
+    let found ← scanRunsInCallback 12 premise
+    if found.isEmpty && mentionsRunHead premise then
+      return #[(.anonymous, "callback-unresolved")]
+    return found
+  if premise.isAppOfArity ``Not 1 then
+    let inner := premise.getArg! 0
+    let found ← scanRunsInCallback 12 inner
+    if found.isEmpty && mentionsRunHead inner then
+      return #[(.anonymous, "callback-unresolved")]
+    return found
+  if premise.isAppOfArity ``Exists 2 then
+    return ← lambdaTelescope (premise.getArg! 1) fun xs body => do
+      let mut out := #[]
+      for x in xs do
+        out := out ++ (← callbacksFromPremise unfoldFuel inStruct (← inferType x))
+      return out ++ (← callbacksFromPremise unfoldFuel inStruct body)
+  if premise.isAppOfArity ``And 2 || premise.isAppOfArity ``Or 2 || premise.isAppOfArity ``Iff 2 then
     return (← callbacksFromPremise unfoldFuel inStruct (premise.getArg! 0)) ++
       (← callbacksFromPremise unfoldFuel inStruct (premise.getArg! 1))
   let fn := premise.getAppFn
   if !inStruct && (← isProp premise) then
     if let some fnName := fn.constName? then
       let env ← getEnv
-      if isStructure env fnName && fnName != ``And && fnName != ``Exists && fnName != ``Prod then
+      if isStructure env fnName && fnName != ``And && fnName != ``Exists && fnName != ``Prod &&
+          fnName != ``Or && fnName != ``Iff then
         let ctor := getStructureCtor env fnName
         let args := premise.getAppArgs
         if ctor.numParams ≤ args.size then
@@ -200,7 +227,9 @@ private partial def callbacksFromPremise (unfoldFuel : Nat) (inStruct : Bool) (p
             return out
   if unfoldFuel > 0 then
     if let some unfolded ← withTransparency .all (unfoldDefinition? premise) then
-      if unfolded.isForall || unfolded.isAppOf ``And || unfolded.isLet then
+      if unfolded.isForall || unfolded.isAppOf ``And || unfolded.isAppOf ``Or ||
+          unfolded.isAppOf ``Iff || unfolded.isAppOf ``Not || unfolded.isAppOf ``Exists ||
+          unfolded.isLet then
         return ← callbacksFromPremise (unfoldFuel - 1) inStruct unfolded
       else if !inStruct then
         return ← callbacksFromPremise (unfoldFuel - 1) inStruct unfolded
