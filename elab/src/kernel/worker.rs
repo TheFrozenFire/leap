@@ -6124,13 +6124,13 @@ mod tests {
             Request::BeginModule(m1),
             Request::CheckStrict(pkt_m1, h(0)),
             Request::CommitModule(Provenance::Source),
-            Request::Fork("unused-session".into()),
+            Request::Fork("unused-session".into(), 0),
         ] {
             send(&mut reqs2, &r).unwrap();
         }
         let mut out2 = Vec::new();
         let stop1 = requests(&mut kernel, &mut reqs2.as_slice(), &mut out2, &mut ep, &mut frozen, &trust).unwrap();
-        assert_eq!(stop1, Stop::Fork("unused-session".into()));
+        assert_eq!(stop1, Stop::Fork("unused-session".into(), 0));
         let mut cur = out2.as_slice();
         for _ in 0..3 { receive::<Response>(&mut cur).unwrap().result.unwrap(); }
 
