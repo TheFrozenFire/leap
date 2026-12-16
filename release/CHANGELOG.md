@@ -14,6 +14,7 @@
 - Public and kernel interface digests hash constants structurally (ignoring store interning IDs, hash-consing sharing, and hygienic macro-scope counters), canonicalize unordered records and exported extension entries, and omit stock's `privateConstKindsExt` in favor of hashing original axiom kinds directly, so the first private edit to a module after converting stock `.olean` files hits the incremental interface cache without cascading downstream rebuilds.
 - Parallel builds wake the zygote installer whenever `publish_cached` marks a ready module uncached, a stale checkpoint is withdrawn, or a deferred import settles synchronously, preventing `no lane running and no module ready while some are unpublished` panics on partial-cache worktree builds.
 - Auxiliary declaration naming matches stock Lean 4.36's `auxDeclNGen` semantics across `where finally`, `realizeConst` and memoized cross-branch realization replays, `autoParam`, `unsafe` elaboration, `fun_induction`/`fun_cases`, structure/elaborator command-level forks, and MData-preserving `auxLemmasExt` caching, eliminating stock `.olean` conversion mismatches such as `ByteArray.utf8DecodeChar?.assemble₁._proof_3`.
+- A program that walks every declaration of a project built from source by Leap can find a few more declarations than with stock Lean: 87 more of about 182,600 on one large verification project. Commands still exit normally; only the declaration count differs.
 
 ## 4.36-0.7
 
