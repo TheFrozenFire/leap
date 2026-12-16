@@ -407,7 +407,11 @@ fn suppressed_kernel_refusal_fails_build_without_artifact() {
             .into_iter()
             .find(|r| r["module"] == module)
             .unwrap_or_else(|| panic!("{label}: no status row\n{stderr}"));
+        let messages = std::fs::read_to_string(out.join(format!("{module}.messages"))).unwrap_or_default();
+        assert!(!messages.contains("error:"), "{label}: expected Lean.logAt to suppress diagnostic (not an elaboration error): {messages}\n{stderr}");
         assert_eq!(row["status"], "failed", "{label}: expected failed status, got {row}\n{stderr}");
+        let reason = row["reason"].as_str().unwrap_or("");
+        assert!(reason.contains("badSuppressedKernelRefusal") || reason.contains("type mismatch"), "{label}: unexpected failure reason: {row}\n{stderr}");
         assert!(row.get("artifact").is_none() || row["artifact"].is_null(), "{label}: artifact must not be published: {row}");
         assert!(artifacts(&out).is_empty(), "{label}: no artifact should be recorded in status.jsonl");
     }
