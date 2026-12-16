@@ -331,7 +331,7 @@ local macro "instantiate_cache_finish" : tactic => `(tactic| (
            try simp only [Aeneas.Std.uncurry_apply_pair] at run ⊢)
   obtain ⟨⟨_, _, _⟩, _, go, run⟩ := body_bind_ok run
   have source := (term.Terms.instantiate_levels.go_src_with_wf (run := go)
-    (legal := legal) (terms := wf.1) (levels := wf.2.1) (levelMap := wf.2.2)).1
+    (legal := legal) (terms := by exact wf.1) (levels := by exact wf.2.1) (levelMap := by exact wf.2.2)).1
   erw [source, bind_ok]
   exact (body_lift_ok run).1
 ))
