@@ -47166,21 +47166,33 @@ private theorem block_generate_during_save_core {s₀ s entry out : parse.Input}
   have hck4 := checker_with_safety_phys phys5.terms phys5.termNames phys5.envRows phys5.envNames phys5.keys
     hS5.contextNames hst4 hRecPsB hStart4
   obtain ⟨hck4T, hck4E, -⟩ := checker_with_safety_fields hStart4
-  obtain ⟨hEnd4, hpre4, hEnv4, hGenOK⟩ := recursor_declarations_sim hck4
+  obtain ⟨hEnd4, hpre4, hEnv4, hGenOK⟩ := recursor_declarations_sim
+    (inds := inds.deref) (ctors := ctors.deref) (shapes := shapes.deref)
+    (recnames := aux.deref) (recps := recPs.deref) (levels := levels.deref) hck4
     (fun ind hind => by
+      rw [vec_deref_val] at hind
       rw [hck4T, hck4E]
       exact ⟨declHandlesIn_of_prefix (hwf.1 ind hind).1 phys0.terms phys5.terms hExt05.1,
         ⟨(hwf.1 ind hind).2.1.grow_bound hNameLe05,
          fun c hc => ((hwf.1 ind hind).2.2.1 c hc).trans_le hNameLe05,
          fun a ha => ((hwf.1 ind hind).2.2.2 a ha).trans_le hNameLe05⟩⟩)
     (fun c hc => by
+      rw [vec_deref_val] at hc
       rw [hck4T, hck4E]
       exact ⟨declHandlesIn_of_prefix (hwf.2 c hc).1 phys0.terms phys5.terms hExt05.1,
         ⟨(hwf.2 c hc).2.1.grow_bound hNameLe05, ((hwf.2 c hc).2.2).trans_le hNameLe05⟩⟩)
-    (fun sh hsh o ho e n he => hck4T.symm ▸ (hShapeBounds2 sh hsh o ho e n he).trans_le hTermLe25)
-    (fun n hn => hck4E.symm ▸ (hauxBounds n hn).trans_le hNameLe05)
-    (fun p hp => hck4E.symm ▸ hRecPsB p hp)
-    (fun l hl => hck4T.symm ▸ (hlv1 l hl).trans_le hLvlLe15)
+    (fun sh hsh o ho e n he => by
+      rw [vec_deref_val] at hsh
+      exact hck4T.symm ▸ (hShapeBounds2 sh hsh o ho e n he).trans_le hTermLe25)
+    (fun n hn => by
+      rw [vec_deref_val] at hn
+      exact hck4E.symm ▸ (hauxBounds n hn).trans_le hNameLe05)
+    (fun p hp => by
+      rw [vec_deref_val] at hp
+      exact hck4E.symm ▸ hRecPsB p hp)
+    (fun l hl => by
+      rw [vec_deref_val] at hl
+      exact hck4T.symm ▸ (hlv1 l hl).trans_le hLvlLe15)
     (hck4T.symm ▸ hElimB) hRun4
   obtain ⟨-, hGenBounds⟩ := hGenOK generated rfl
   have hGenHandles : ∀ d ∈ generated.val, DeclHandlesIn end4.en.t d := fun d hd => (hGenBounds d hd).1
@@ -47645,7 +47657,8 @@ private theorem nested_unsafe_after_save {reply : env.Environment → DeclMapRep
         obtain ⟨journal, _, entryFlat, _, _, _, _, _⟩ := hjour
         obtain ⟨_, overlayEq, flatEq⟩ := journaled_rollback _ _ _ _ lawfulKey_u32 journal rollbackRun
         have hflEq : rolled.flat = fc.input3.env.decls.flat := flatEq.trans entryFlat.symm
-        unfold storage.Map.impl.len at hsize ⊢
+        change (let b := core.option.Option.is_none fc.input3.env.decls.flat;
+          if b then std.collections.hash.map.HashMap.len fc.input3.env.decls.local else .ok fc.input3.env.decls.len) = .ok size at hsize
         change (let b := core.option.Option.is_none rolled.flat;
           if b then std.collections.hash.map.HashMap.len rolled.local else .ok rolled.len) = .ok size
         rw [hflEq]
@@ -48083,7 +48096,7 @@ private theorem BlockStageCore.install_rules {s₀ cur out : parse.Input} {g : R
                     have h2 : rowsAfter g.rows (ds ++ recs.val.map Layered.Check.clearRules) d.name = some x2 := by
                       rw [rowsAfter_append, ← Layered.Check.clearRules_name (d := d)]
                       simpa [rowsAfter] using hx2
-                    rw [h1, h2]; rfl
+                    rw [h1, h2]; simp only [bind_ok, core.option.Option.is_some]
                   · have hmw : n ∉ (recs.val.map Layered.Check.clearRules).map (·.name) := by
                       simpa [List.map_map, Function.comp_def, Layered.Check.clearRules_name] using hm
                     have hne1 : ∀ d ∈ recs.val, d.name ≠ n := fun d hd he => hm (List.mem_map.mpr ⟨d, hd, he⟩)
@@ -49081,6 +49094,14 @@ private theorem restore_nonconst_step {nst : inductive.Nested} {recmap : Slice (
   cases inp
   exact hcall
 
+private theorem ite_ok_pos {α : Type} {c : Prop} [Decidable c] {t e : Result α} {r : α}
+    (hc : c) (h : (if c then t else e) = .ok r) : t = .ok r := by
+  rwa [ite_eq_left hc] at h
+
+private theorem ite_ok_neg {α : Type} {c : Prop} [Decidable c] {t e : Result α} {r : α}
+    (hc : ¬ c) (h : (if c then t else e) = .ok r) : e = .ok r := by
+  rwa [ite_eq_right hc] at h
+
 private theorem restore_exposed_hasConst {entry : parse.Input} {saved : env.SavedDecls}
     {rows : U32 → Option env.Decl} {nst : inductive.Nested} {recmap : Slice (U32 × U32)}
     {sc0 : scope_backend.Storage} {pqs : List (U32 × RawTerm)} {h target : U32}
@@ -49163,11 +49184,8 @@ private theorem restore_exposed_hasConst {entry : parse.Input} {saved : env.Save
         ∃ rOut, RawTermDenotes (termCell outInp.t.scope) val rOut ∧ rawHasConst target rOut = true := by
       intro t1 aux nf rNf hs3Eq hauxNz hext1 ht1 hrNf hhasNf
       rw [hs3Eq] at hs1
-      have hauxNe0 : aux ≠ 0#u32 := fun heq => hauxNz (congrArg UScalar.val heq)
-      dsimp only at hs1
-      split_ifs at hs1 with hcond
-      swap
-      · exact absurd hauxNe0 hcond
+      have hauxNe0 : (aux != 0#u32) = true := bne_iff_ne.mpr (fun heq => hauxNz (congrArg UScalar.val heq))
+      have hs1 := ite_ok_pos hauxNe0 hs1
       obtain ⟨s4, hs4, hs1⟩ := bind_eq_ok hs1
       have hs4v := args_deref hargsOK hs4
       have hlenGe : ¬ (Slice.len s4 < nst.np) := by
@@ -50044,9 +50062,7 @@ private theorem restore_rec_apps_unmapped {entry : parse.Input} {saved : env.Sav
           simpa [sliceRest, vec_deref_val, hctorNone] using this
         rw [hoC] at hs3
         cases Result.ok_injective hs3
-        dsimp only at hs1
-        split_ifs at hs1 with hcond
-        · exact absurd rfl hcond
+        have hs1 := ite_ok_neg (by decide : ¬ ((0#u32 != 0#u32) = true)) hs1
         cases Result.ok_injective hs1
         cases inp
         exact hcall
