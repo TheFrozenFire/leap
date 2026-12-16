@@ -345,11 +345,11 @@ Both exports use `check_block_neutral_runP`. Its frame covers both verdicts. The
 - **Both exits (binder).** Prove `generate_nested_run_frame` on the legal generation run, including refusal and cancellation. Preserve arena growth, `NeutralFailCore` and `BlockPackedFrame`. On success also establish `CacheTracked`, the former lookups, retention of the caller’s rows, recursor name and term bounds, and the result and index level bounds. The frame must hold independently of any accepted replay. At N3 apply `with_saved_decls_gen_aux_run_of_twin` to the saved call to obtain the accepted replay and the refusal frame in the table below.
 - **Nested acceptance (binder).** In `generate_nested_accepted_replay` prove the `may_have_nested = true` case from the legal run at the front’s output. Recover the observed save reply and the exact generated package, output state and checker store (§1.7).
 
-[Plan §4](stateful-layer-plan.md#4-state-per-milestone) assigns the 13 admissions reached in `Inductive.lean`. The table marks those names in bold. The other entries describe supporting proofs, including the individual nested stages behind the two route statements.
+[Plan §4](stateful-layer-plan.md#4-state-per-milestone) assigns the 11 admissions reached in `Inductive.lean`. The table marks those names in bold. The other entries describe supporting proofs, including the individual nested stages behind the two route statements.
 
 | Paper step | What remains to prove |
 |---|---|
-| Route selection and generation, §§2.2–2.4 | Justify the flat choice with **`may_have_nested_sound`** and **`block_stage_route_flat`**. For the nested routes use `generate_nested_reply_frame` for `BlockInputFrame` on acceptance. Use the actual generation run for the frame on both exits. |
+| Route selection and generation, §§2.2–2.4 | For the nested routes use `generate_nested_reply_frame` for `BlockInputFrame` on acceptance. Use the actual generation run for the frame on both exits. |
 | S2–S6, §§2.2–2.3 | Prove **`block_stage_formers`** and **`block_stage_declare_formers`** for the check and insertion of the formers. Use the constructor checks for **`block_stage_ctors`**, the elimination flags for **`block_stage_elimination`** and the recursor checks for **`block_stage_generate`**. Supply **`block_catalogue`** and **`block_flat_reference_post`**. |
 | N1–N3, §§1.5, 2.4 | Prove `block_stage_discover`, `block_stage_group_names` and `block_stage_auxiliary` in group order. At N3 apply `with_saved_decls_gen_aux_accepted_of_twin` on acceptance and prove the refusal frame on the actual run, including cancellation. Keep the saved token through auxiliary generation, restoration on success and discard on refusal. Compose the verdicts across save and restore with `VerdictsFrom.trans` in the nested route. |
 | N4, §2.2 | In `InductiveZeroRank.lean` prove the scratch-term frames for `zero_rank_param_locals_terms_frame` and `nested_new_template_terms_frame`, then `check_zero_rank_inner_terms_frame`. When the check triggers, prove `zero_rank_nested_family_spec` and use the rank from `zero_rank_check_acyclic_spec` (§2.4). Recover the frame after rewind on either verdict. Apply the ordered-starts argument below only for the rank witness. |
@@ -671,26 +671,11 @@ For `RepRows.strLitSafe`, account for all ten support names of every safe row co
 
 ### 2.3 Routing
 
-The displayed flat case specializes the caller’s rows to the session. For an active module view use the forward witnesses of the effective rows with the corresponding catalogue.
+**The search.** From `may_have_nested = false`, `may_have_nested_sound` obtains the parameter prefix of the first former and each constructor, the two literal tests and `NoNestedContainerHit` for every peeled constructor body. In the depth-first walk each memoized node has its exact occurrence bit, all its children in the memo and no hit at that node. Each child of a pending completion is already memoized or lies above that completion on the stack. Popping a completion therefore supplies the child facts needed to check the application spine and update the memo.
 
-```lean
-/-- When `may_have_nested` answers `false`, the discovery run of the nested route would create no
-auxiliary for any catalogue of rows of the same seeds, so the flat run is the nested run with an empty
-registry. -/
-theorem block_stage_route_flat
-    (hstage : BlockStageNeutral s₁ g (Model.allRows k.entries) [] cur checks)             -- the rows `cur` denotes
-    (hden : DenotesBlockInputs cur inds ctors header b)             -- the submitted block
-    (hwf : BlockInputsWF cur inds ctors)
-    (hunivs : ∀ i₀ rest, inds = i₀ :: rest → Forall₂ (DenotesName cur) i₀.d.params ps)
-    (hseeds : Forall₂ (Forall₂ (fun c seed => (c.sig.type.toOpen.toClosedDExpr).bind (peelPis b.params) = some seed))
-      (b.types.map (·.ctors)) seeds)                                -- the seeds of the submitted constructors
-    (hmay : inductive.may_have_nested cur inds ctors .Generated = ok false) :
-    ∀ containers, ContainerCatalogueT (logical k.entries) (b.types.map (·.sig.name)) containers seeds →
-      ReplaceQueueAt (containerFn containers) ((b.types.map (·.sig.name)).map .name) SessionHead.priv
-        sessionLitSupport b.params (ps.map RawUniv.param) [] seeds seeds []
-```
+**The empty registry.** `block_stage_route_flat` takes `BlockStageNeutral` at the caller’s rows, the input denotation and bounds, the actual peeled seeds and the negative search result. For any `ContainerCatalogueT` over `rows.filter Model.Row.safe`, it gives `ReplaceQueueAt` with the seeds unchanged and both registries empty. At `block_route_flat_from_s4` rewrite by `hin.rowsSafe` to supply the catalogue over `logical k.entries`. The same proof applies to an active module view.
 
-*Sketch.* `false` gives: the first former has `np` leading syntactic Πs (`:3660`), each constructor has them (`:3666-3669`), and no application node below them is a `nested_container_hit` whose parameter prefix mentions the block (`:3721-3736`). `Nested::replace_uncached` creates an auxiliary exactly at such a node, through the same function (`:2963-2969`, with `skip_containers = []` for a block's own run). `mentions` is `has_occ` on the nodes visited, with the same literal and projection-owner cases (`:3687-3695, :3744` against `:245-255`). So `ReplaceBodyAt` is the identity on every seed and the queue stays empty for every catalogue of rows of `logical k.entries` (`ContainerCatalogueT`): its containers are former rows, which the screen sees through the stage invariant's row denotation. A list that called some other head a container could make the queue allocate, so the statement is not for arbitrary `containers`; the catalogue itself comes from the acceptance of the stage that checks the submitted constructors (`BlockSeedRefs`, `block_catalogue`). The converse is not needed: when the answer is `true` the kernel runs the nested route, and `nnested = 0` is then an error (`:3775-3777`), so an accepted nested run has `registry ≠ []`.
+Use the stage’s forward row denotation to identify a catalogued former with the raw head seen by the search. Transfer a block mention in its parameter prefix along the spine, including literal support and projection owners. Such a mention would give the excluded hit. Induction on the denoted seed thus gives identity replacement for every body, and induction on the queue preserves the empty registry. When the search returns true, the kernel takes the nested route and refuses an empty registry.
 
 ### 2.4 The intra-call invariant
 
