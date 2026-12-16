@@ -211,15 +211,15 @@ The table groups the remaining work by proof argument. The numbers identify the 
 
 | Milestone | Owner | Work | Depends on |
 |---|---|---|---|
-| 3. Insert formers and check constructor bounds | Writer 2 | Prove `block_stage_declare_formers` and the physical part of `block_stage_ctors`. Track generations, caches, leases and seed references before assuming the cone. | `block_stage_formers` |
+| 3. Insert formers and check constructor bounds | Evaluator | Prove `block_stage_declare_formers` and the physical part of `block_stage_ctors`. Track generations, caches, leases and seed references before assuming the cone. | `block_stage_formers` |
 | 4. Interpret the constructors | Evaluator | Apply `stage_world_agrees` to the expanded family. Match each annotation strip and its stopping point to the cached gadgets. Complete `block_stage_ctors` with field counts, positivity, exits and return types. | `former_evidence` and 3 |
-| 5. Check elimination | Writer 2 | Prove `block_stage_elimination`, including the elimination flags, allowed result universe and `knownTexts_head` for fresh universes. Reuse the expanded world. | 4 |
-| 6. Install recursors | Writer 2 | Prove the store and installation part of `block_stage_generate`. Follow declarations, computation rules and the returned table in both lease modes. | 3, 5 |
-| 7. Justify generated recursors | Writer 2 | Complete `block_stage_generate` by matching generated types and rules to the package and supplying the evidence at each host. | `former_evidence` and 4–6 |
+| 5. Check elimination | Evaluator | Prove `block_stage_elimination`, including the elimination flags, allowed result universe and `knownTexts_head` for fresh universes. Reuse the expanded world. | 4 |
+| 6. Install recursors | Evaluator | Prove the store and installation part of `block_stage_generate`. Follow declarations, computation rules and the returned table in both lease modes. | 3, 5 |
+| 7. Justify generated recursors | Evaluator | Complete `block_stage_generate` by matching generated types and rules to the package and supplying the evidence at each host. | `former_evidence` and 4–6 |
 | 8. Bound references in written types | Neutral worker | Prove the written-type part of `block_flat_reference_post` for the submitted formers and constructors. | Flat choice and constructor facts from 3–4 |
 | 9. Trace generated references | Neutral worker | Complete `block_flat_reference_post`. Bound references through generation (`generate_inner_cone_reachable`), head exposure and substitution. Prove `block_resolution_witness_accepted` for both routes. | 7, 8 and the shared validation helper from 18 for the witness |
 | 10. Identify nested containers | Transfer lead | Reuse the container lookup from `block_catalogue` and the packed frames to relate replacement to the queue and registry in `block_stage_discover`. | Entry invariant and front checks |
-| 11. Partition and name the groups | Transfer lead | Finish `block_stage_discover` with dimensions and the auxiliary constructor map. Prove `block_stage_group_names` using the group order and reservation frames. | 10, conditional on seed references |
+| 11. Partition and name the groups | Writer 2 | Finish `block_stage_discover` with dimensions and the auxiliary constructor map. Prove `block_stage_group_names` using the group order and reservation frames. | 10, conditional on seed references |
 | 12. Replay nested generation | Binder | Complete `generate_nested_accepted_replay` for the nested branch with the observed save reply and the exact generated package, output state and checker store. | [Generation and save frames](stateful-layer-m3-inductive.md#17-run-premises-on-the-block-route), flat replay |
 | 13. Generate under the saved table | Binder | For `block_stage_auxiliary`, apply the expanded block proofs, extract the container level equation from the loop and restore the original declarations. | 7, flat references from 9, 11, 12 |
 | 14. Restore the recursor package | Binder | Complete `block_stage_auxiliary` by substituting the original types, names and rules and bounding the restored references (`restore_recursors_cone_reachable`). | 13 |
