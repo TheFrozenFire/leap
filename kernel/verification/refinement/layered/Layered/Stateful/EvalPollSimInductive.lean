@@ -5251,6 +5251,32 @@ theorem inductive_check_computation_rules_success {own : Option InputId}
   refine BodySuccess.lift_bind fun _ _ => ?_
   exact fun q w rest run => inductive_check_computation_rules_loop_success nameMap run
 
+/-- Accepted legal run of `inductive::check_computation_rules` replays to the source function and preserves the
+input's environment, views, and flat term/store well-formedness. -/
+theorem inductive_check_computation_rules_accepted {own : Option InputId}
+    {input out : parse.Input} {checks outStore : nbe.Store} {recs : Slice env.Decl}
+    {q rest : Cursor pureSignature}
+    (terms : TermsFlatWF input.t) (levelMap : Layered.Nbe.LevelMapFlatOK input.t.u)
+    (names : ArenaWF input.env.names)
+    (decls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (nameMap : NameMapFlatOK input.env)
+    (storeLevels : ArenaWF checks.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK checks.u)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.check_computation_rules input checks recs).eval
+      (Twin.Body.Kernel.inductive.check_computation_rules input checks recs).entry q =
+        .ok ((.Ok (), out, outStore), rest)) :
+    inductive.check_computation_rules input checks recs = .ok (.Ok (), out, outStore) ∧
+      out.env = input.env ∧ out.views = input.views ∧
+      TermsFlatWF out.t ∧ Layered.Nbe.LevelMapFlatOK out.t.u ∧
+      ArenaWF outStore.u.levels ∧ Layered.Nbe.LevelMapFlatOK outStore.u := by
+  obtain ⟨b, hsrc, ⟨hb, henv, hviews, hsec⟩, -⟩ := FalsePollSim.accepted
+    (inductive_check_computation_rules_false_poll_sim_wf
+      ⟨terms, levelMap, names, decls, nameMap, storeLevels, storeMap⟩ _ _ _ run)
+    (inductive_check_computation_rules_success nameMap _ _ _ run) legal ⟨(), rfl⟩
+  subst hb
+  exact ⟨hsrc, henv, hviews, hsec.1, hsec.2.1, hsec.2.2.2.2.2.1, hsec.2.2.2.2.2.2⟩
+
 /-! ### Flat assembly: `generate_inner` and `generate` -/
 
 private theorem checker_continuing_universes {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
