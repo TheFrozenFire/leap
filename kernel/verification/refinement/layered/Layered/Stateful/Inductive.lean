@@ -10039,6 +10039,94 @@ theorem BlockStageCore.of_terms_growth {s₀ s s' : parse.Input} {g : RepGhost} 
       context := h.context
       checksPhys := checksPhys }
 
+/-- Inserting two row lists in turn is inserting their concatenation. -/
+private theorem rowsAfter_append (rows : U32 → Option env.Decl) (ds ds' : List env.Decl) :
+    rowsAfter rows (ds ++ ds') = rowsAfter (rowsAfter rows ds) ds' := by
+  simp [rowsAfter, List.foldl_append]
+
+/-- m3-inductive §2.2 at the physical stage: an accepted row insertion keeps the stage, with the row appended to the
+stage rows; its name was absent. -/
+private theorem BlockStageCore.insert_decl {s₀ s s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
+    {ds : List env.Decl} {checks : nbe.Store} {d : env.Decl}
+    (h : BlockStageCore s₀ g rows ds s checks)
+    (namesOK : DeclNamesIn (arenaLen s.env.names) d) (handlesOK : DeclHandlesIn s.t d)
+    (notQuot : ∀ q, d.kind ≠ .Quot q)
+    (call : parse.Input.insert_decl s d = .ok (.Ok (), s')) :
+    BlockStageCore s₀ g rows (ds ++ [d]) s' checks ∧ ArenasExtend s s' ∧ s'.t = s.t ∧
+      s'.env.names = s.env.names ∧ rowsAfter g.rows ds d.name = none := by
+  obtain ⟨storage, grow, packed, absent⟩ :=
+    insert_decl_core_phys h.store namesOK handlesOK (fun q hq => (notQuot q hq).elim) call
+  obtain ⟨record, _⟩ := insert_decl_frame call
+  have ins := insert_decl_env call
+  obtain ⟨_, table, names, nameMap, _, _⟩ := env_insert_rows h.store.envRows ins
+  obtain ⟨_, holders, _, savedUndo, _, written⟩ := env_insert_backing ins
+  have terms : s'.t = s.t := by rw [record]
+  have keep {n row} (hit : rowsAfter g.rows ds n = some row) :
+      Function.update (rowsAfter g.rows ds) d.name (some d) n = some row := by
+    have ne : n ≠ d.name := by intro eq; rw [eq, absent] at hit; cases hit
+    simpa only [Function.update_of_ne ne] using hit
+  have kept : RowsKept s.env s'.env := by
+    intro n row read
+    have hit := Result.ok_injective ((h.store.envRows.map n).symm.trans read)
+    exact ⟨row, (table.map n).trans (congrArg Result.ok (keep hit)), .refl _⟩
+  have lookup : ∀ text, nameGet s'.env text = nameGet s.env text := by
+    intro text; unfold nameGet; rw [nameMap]
+  have rowsEq : rowsAfter g.rows (ds ++ [d]) = Function.update (rowsAfter g.rows ds) d.name (some d) := by
+    rw [rowsAfter_append]; rfl
+  refine ⟨?_, grow, terms, names, absent⟩
+  exact
+    { unpoisoned := by rw [record]; exact h.unpoisoned
+      arenas := h.arenas.trans grow
+      store := rowsEq ▸ storage
+      packed := h.packed.trans packed
+      forward := fun r hr => by
+        obtain ⟨n, raw, present, den⟩ := h.forward r hr
+        exact ⟨n, raw, rowsEq ▸ keep present, den.mono grow⟩
+      caches := ⟨by
+          rw [show s'.base_verdicts = s.base_verdicts by rw [record]]
+          exact h.caches.baseHolder.grow grow.2.2.1 grow.2.2.2.1
+            (IndexExtends.of_extends grow.2.2.2.2.2) (IndexExtends.of_extends grow.2.2.2.2.1) kept,
+        by rw [show s'.recording_deps = s.recording_deps by rw [record]]; exact h.caches.constant.1,
+        written h.caches.constant.2⟩
+      frame := by rw [record]; exact h.frame
+      kept := by rw [record]; exact h.kept
+      marks :=
+        { holders := by rw [holders]; exact h.marks.holders
+          savedUndo := by rw [savedUndo]; exact h.marks.savedUndo
+          journaled := env_insert_journaled h.marks.journaled ins
+          readers := by rw [record]; exact h.marks.readers
+          transaction := by rw [record]; exact h.marks.transaction
+          depUndo := by
+            intro m hm; unfold DepUndoAt
+            rw [show s'.dependencies = s.dependencies by rw [record],
+              show s'.dependency_undo = s.dependency_undo by rw [record]]
+            exact h.marks.depUndo m hm
+          outermost := by rw [record]; exact h.marks.outermost }
+      views := by rw [record]; exact ⟨h.views.closures⟩
+      nameMapTotal := fun text => by rw [lookup]; exact h.nameMapTotal text
+      spellingRoute := h.spellingRoute.of_frame (by rw [record]) (fun text _ => lookup text)
+      context := by
+        have track := CacheTrack.start h.context h.spellingRoute h.nameMapTotal h.store.envRows
+          h.store.keys.tables
+        have arcCall : parse.Input.insert_decl_arc s (alloc.sync.Arc.new d) = .ok (.Ok (), s') := by
+          unfold parse.Input.insert_decl at call
+          simpa only [lift, bind_ok] using call
+        obtain ⟨_, tracked, _⟩ := track.insert_decl_arc arcCall
+        exact tracked.cached
+      checksPhys := by rw [terms, names]; exact h.checksPhys }
+
+/-- A name is unset after the insertions exactly when it was unset before and no inserted row has it. -/
+private theorem rowsAfter_none_iff (r : U32 → Option env.Decl) (ds : List env.Decl) (n : U32) :
+    rowsAfter r ds n = none ↔ r n = none ∧ n ∉ ds.map (·.name) := by
+  induction ds generalizing r with
+  | nil => simp [rowsAfter]
+  | cons d ds ih =>
+    change rowsAfter (Function.update r d.name (some d)) ds n = none ↔ _
+    rw [ih]
+    by_cases hn : n = d.name
+    · subst hn; simp
+    · simp [hn]
+
 /-- m3-inductive §1.5: the cached context used by a checker refers only to interned names. -/
 private theorem cached_context_names_in {s : parse.Input} {rows : U32 → Option env.Decl}
     (hc : CachedContextOK s) (hrows : EnvRows s.env rows) (hnt : NameTablesOK s.env)
@@ -17912,6 +18000,283 @@ private theorem block_stage_formers {mode : BlockStageMode} {s cur : parse.Input
       den nameEq lvlEq paired hresult hin hinv hsp next envEq ctxEq known table safe post.inv gadInv
       hclosed hprimaryRoots (cone hQ) hinputs.2.1 (psEq.symm ▸ hparams.2) hall sortLevel levelEq certs noValues polar
 
+private theorem BlockStageCoreDuringSave.insert_decl {s₀ s s₁ cur cur' : parse.Input} {saved : env.SavedDecls}
+    {g : RepGhost} {ds : List env.Decl} {checks : nbe.Store} {d : env.Decl}
+    (h : BlockStageCoreDuringSave s₀ s saved g s₁ (rowsAfter g.rows ds) cur checks)
+    (namesOK : DeclNamesIn (arenaLen cur.env.names) d) (handlesOK : DeclHandlesIn cur.t d)
+    (notQuot : ∀ q, d.kind ≠ .Quot q)
+    (call : parse.Input.insert_decl cur d = .ok (.Ok (), cur')) :
+    BlockStageCoreDuringSave s₀ s saved g s₁ (rowsAfter g.rows (ds ++ [d])) cur' checks ∧
+      ArenasExtend cur cur' ∧ cur'.t = cur.t ∧ cur'.env.names = cur.env.names ∧ ContextProgress cur' cur ∧
+      rowsAfter g.rows ds d.name = none := by
+  sorry
+
+/-- m3-inductive §2.2 at the physical stage, in either storage representation: an accepted row insertion keeps the
+stage, with the row appended to the stage rows; its name was absent. -/
+private theorem BlockStageCoreAt.insert_decl {mode : BlockStageMode} {s₀ s s' : parse.Input} {g : RepGhost}
+    {rows : List Model.Row} {ds : List env.Decl} {checks : nbe.Store} {d : env.Decl}
+    (h : BlockStageCoreAt mode s₀ g rows ds s checks)
+    (namesOK : DeclNamesIn (arenaLen s.env.names) d) (handlesOK : DeclHandlesIn s.t d)
+    (notQuot : ∀ q, d.kind ≠ .Quot q)
+    (call : parse.Input.insert_decl s d = .ok (.Ok (), s')) :
+    BlockStageCoreAt mode s₀ g rows (ds ++ [d]) s' checks ∧ ArenasExtend s s' ∧ s'.t = s.t ∧
+      s'.env.names = s.env.names ∧ rowsAfter g.rows ds d.name = none := by
+  cases mode with
+  | outer => exact BlockStageCore.insert_decl h namesOK handlesOK notQuot call
+  | saved before entry save =>
+    obtain ⟨stage, grow, terms, names, _, absent⟩ :=
+      BlockStageCoreDuringSave.insert_decl h namesOK handlesOK notQuot call
+    exact ⟨stage, grow, terms, names, absent⟩
+
+/-- The former loop at the physical stage: on the accepted path each remaining former's row is installed at an absent
+name, keeping the stage. -/
+private theorem blockStageCoreAtFormersLoop {mode : BlockStageMode} {s₀ : parse.Input} {g : RepGhost}
+    {rows : List Model.Row} {checks : nbe.Store}
+    (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor) (names : alloc.vec.Vec U32) (recursive : Bool)
+    (res : U32) {first : inductive.Ind} (hfirst : inds.val[0]? = some first) :
+    ∀ (it : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind) (core.slice.iter.Iter U32))
+      (s s' : parse.Input),
+      inductive.declare_checked_inductives_loop inds ctors (alloc.vec.Vec.deref names) it s recursive res =
+        .ok (.inl s') →
+      ∀ ds, BlockStageCoreAt mode s₀ g rows ds s checks →
+      (∀ i ∈ sliceRest it.fst, IndHandlesIn s.t i ∧ IndNamesIn (arenaLen s.env.names) i) →
+      (∀ n ∈ names.val, n.val < arenaLen s.env.names) →
+      res.val < arenaLen s.t.u.levels →
+      (∀ idx ∈ sliceRest it.snd, idx.val < arenaLen s.t.u.levels) →
+      let new := ((sliceRest it.fst).zip (sliceRest it.snd)).map fun p =>
+        blockFormerRow first p.1 names recursive res p.2
+      BlockStageCoreAt mode s₀ g rows (ds ++ new) s' checks ∧ ArenasExtend s s' ∧ s'.t = s.t ∧
+        s'.env.names = s.env.names ∧ ContextProgress s' s ∧ (new.map (·.name)).Nodup ∧
+        ∀ d ∈ new, rowsAfter g.rows ds d.name = none := by
+  partial_induct inductive.declare_checked_inductives_loop
+  intro loop ih it s s' call ds stage formers allNames resBound indices
+  obtain ⟨⟨next, nextIt⟩, step, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  rcases zip_slice_next step with ⟨rfl, ends⟩ | ⟨ind, idx, rfl, fstRest, sndRest⟩
+  · cases Result.ok_injective call
+    have empty : (sliceRest it.fst).zip (sliceRest it.snd) = [] := by
+      rcases ends with h | h <;> simp [h]
+    intro new
+    have newNil : new = [] := by simp [new, empty]
+    rw [newNil, List.append_nil]
+    exact ⟨stage, ArenasExtend.refl _, rfl, rfl, ContextProgress.refl _, List.nodup_nil, fun _ h => by cases h⟩
+  · obtain ⟨_, _, call1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨b, _, call2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call1
+    obtain ⟨branch, choose, rest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call2
+    cases b with
+    | true =>
+      simp only [↓reduceIte] at choose
+      obtain ⟨_, _, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+      cases Result.ok_injective choose
+      cases Result.ok_injective rest
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at choose
+      obtain ⟨d, cloneDecl, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+      obtain ⟨idCtors, cloneIdCtors, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+      obtain ⟨idAll, cloneIdAll, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+      obtain ⟨identity, mkIdentity, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+      obtain ⟨head, readHead, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+      obtain ⟨rowCtors, cloneCtors, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+      obtain ⟨rowNames, copyNames, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+      obtain ⟨⟨r, s₁⟩, insert, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+      cases r with
+      | Err e =>
+        cases Result.ok_injective choose
+        cases Result.ok_injective rest
+      | Ok u =>
+        cases u
+        rw [← Result.ok_injective choose] at rest
+        cases decl_clone_eq cloneDecl
+        rw [vec_clone_ok (fun _ => rfl)] at cloneCtors cloneIdCtors cloneIdAll
+        cases Result.ok_injective cloneCtors
+        cases Result.ok_injective cloneIdCtors
+        cases Result.ok_injective cloneIdAll
+        cases Result.ok_injective mkIdentity
+        have headEq : first = head := by
+          have read : inds.val[0]? = some head := by
+            simpa using Layered.Terms.slice_index_usize_val readHead
+          rw [hfirst] at read
+          exact Option.some.inj read
+        subst headEq
+        have namesEq : rowNames = names :=
+          alloc.vec.Vec.ext _ _ (by simpa [alloc.vec.Vec.deref] using slice_to_vec_u32 copyNames)
+        subst namesEq
+        rw [fstRest] at formers
+        rw [sndRest] at indices
+        obtain ⟨handles, goodNames⟩ := formers ind List.mem_cons_self
+        let row := blockFormerRow first ind rowNames recursive res idx
+        have insertRow : parse.Input.insert_decl s row = .ok (.Ok (), s₁) := insert
+        have namesIn : DeclNamesIn (arenaLen s.env.names) row :=
+          ⟨goodNames.1.1, goodNames.1.2.1, goodNames.2.1, fun n mem => allNames n mem⟩
+        have handlesIn : DeclHandlesIn s.t row := ⟨handles.1, resBound, indices idx List.mem_cons_self⟩
+        obtain ⟨stage₁, grow, termEq, nameEq, absent⟩ :=
+          BlockStageCoreAt.insert_decl stage namesIn handlesIn (by intro q h; cases h) insertRow
+        have tail : loop nextIt s₁ recursive res = .ok (.inl s') := rest
+        have progress₁ := (insert_decl_frame insertRow).2
+        obtain ⟨stage', tailGrow, tailTerms, tailNames, tailProgress, tailNodup, tailFresh⟩ :=
+          ih nextIt s₁ s' tail (ds ++ [row]) stage₁
+          (fun i mem => by rw [termEq, nameEq]; exact formers i (List.mem_cons_of_mem _ mem))
+          (fun n mem => by rw [nameEq]; exact allNames n mem)
+          (termEq.symm ▸ resBound)
+          (fun l mem => termEq.symm ▸ indices l (List.mem_cons_of_mem _ mem))
+        simp only [fstRest, sndRest, List.zip_cons_cons, List.map_cons] at stage' tailNodup tailFresh ⊢
+        refine ⟨by simpa using stage', grow.trans tailGrow, tailTerms.trans termEq, tailNames.trans nameEq,
+          tailProgress.trans progress₁, ?_, ?_⟩
+        · refine List.nodup_cons.mpr ⟨?_, tailNodup⟩
+          intro mem
+          obtain ⟨d', hd', eq⟩ := List.mem_map.mp mem
+          have fresh := tailFresh d' hd'
+          rw [rowsAfter_append, rowsAfter_none_iff] at fresh
+          exact fresh.2 (by simp only [List.map_cons, List.map_nil, List.mem_singleton]; exact eq)
+        · intro d' mem
+          rcases List.mem_cons.mp mem with rfl | later
+          · exact absent
+          · have fresh := tailFresh d' later
+            rw [rowsAfter_append, rowsAfter_none_iff] at fresh
+            exact fresh.1
+
+
+/-- S3 at the physical stage, in either storage representation (`inductive.declare_checked_inductives`): on the
+accepted path the block's former rows are installed in order at absent names, keeping the stage. -/
+private theorem BlockStageCoreAt.declare_checked_inductives {mode : BlockStageMode} {s₀ s s' : parse.Input}
+    {g : RepGhost} {rows : List Model.Row} {ds : List env.Decl} {checks : nbe.Store}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {names idx : alloc.vec.Vec U32}
+    {recursive : Bool} {res : U32} {first : inductive.Ind}
+    (stage : BlockStageCoreAt mode s₀ g rows ds s checks) (hwf : BlockInputsWF s inds.val ctors.val)
+    (hfirst : inds.val[0]? = some first) (hnames : ∀ n ∈ names.val, n.val < arenaLen s.env.names)
+    (hres : res.val < arenaLen s.t.u.levels) (hidx : ∀ l ∈ idx.val, l.val < arenaLen s.t.u.levels)
+    (hcall : inductive.declare_checked_inductives s inds ctors (alloc.vec.Vec.deref names) recursive res
+      (alloc.vec.Vec.deref idx) = .ok (.Ok (), s')) :
+    let new := blockFormerRows first inds names recursive res idx
+    BlockStageCoreAt mode s₀ g rows (ds ++ new) s' checks ∧ ArenasExtend s s' ∧ s'.t = s.t ∧
+      s'.env.names = s.env.names ∧ ContextProgress s' s ∧ (new.map (·.name)).Nodup ∧
+      ∀ d ∈ new, rowsAfter g.rows ds d.name = none := by
+  unfold inductive.declare_checked_inductives at hcall
+  obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨opt, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases opt with
+  | none =>
+    obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases (Prod.mk.inj (Result.ok_injective hcall)).1
+  | some _ =>
+    obtain ⟨it, iterCall, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    unfold core.slice.Slice.iter at iterCall
+    cases Result.ok_injective iterCall
+    obtain ⟨zip, zipCall, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    simp only [core.iter.traits.iterator.Iterator.zip.trait_default,
+      core.iter.traits.iterator.Iterator.zip.default,
+      SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at zipCall
+    cases Result.ok_injective zipCall
+    obtain ⟨out, step, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases out with
+    | inr p =>
+      cases Result.ok_injective hcall
+      obtain ⟨e, he⟩ := declare_checked_inductives_loop_err inds ctors _ _ _ _ _ _ step _ _ rfl
+      cases he
+    | inl q =>
+      cases Result.ok_injective hcall
+      have loop := blockStageCoreAtFormersLoop inds ctors names recursive res hfirst _ s s' step ds stage
+        (by simpa [sliceRest] using hwf.1) hnames hres (by simpa [sliceRest, alloc.vec.Vec.deref] using hidx)
+      simpa [sliceRest, blockFormerRows, alloc.vec.Vec.deref] using loop
+
+/-- The former loop on the accepted path: each remaining former with an index level carries its family's constructor list. -/
+private theorem declareCheckedInductivesLoopCtorLists (inds : Slice inductive.Ind)
+    (ctors : Slice inductive.Ctor) (names : Slice U32) :
+    ∀ (it : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind) (core.slice.iter.Iter U32))
+      (s : parse.Input) (recursive : Bool) (res : U32) (s' : parse.Input),
+      inductive.declare_checked_inductives_loop inds ctors names it s recursive res = .ok (.inl s') →
+      ∀ i ∈ (sliceRest it.fst).zip (sliceRest it.snd),
+        i.1.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.1.d.name)).map (·.d.name) := by
+  partial_induct inductive.declare_checked_inductives_loop
+  intro loop ih it s recursive res s' call
+  obtain ⟨⟨next, nextIt⟩, step, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  rcases zip_slice_next step with ⟨rfl, ends⟩ | ⟨ind, idx, rfl, fstRest, sndRest⟩
+  · have empty : (sliceRest it.fst).zip (sliceRest it.snd) = [] := by
+      rcases ends with h | h <;> simp [h]
+    rw [empty]
+    intro _ h
+    cases h
+  · obtain ⟨v, hv, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨b, hb, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨branch, choose, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    cases b with
+    | true =>
+      simp only [↓reduceIte] at choose
+      obtain ⟨_, _, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+      cases Result.ok_injective choose
+      cases Result.ok_injective call
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at choose
+      have hvv : v.val = (ctors.val.filter fun c => decide (c.induct = ind.d.name)).map (·.d.name) := by
+        unfold inductive.ctors_of at hv
+        obtain ⟨it', hit, hv⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hv
+        unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hit
+        cases Result.ok_injective hit
+        simpa [sliceRest, alloc.vec.Vec.new] using ctors_of_loop_val ind.d.name _ _ _ hv
+      have hctors : ind.ctors.val = (ctors.val.filter fun c => decide (c.induct = ind.d.name)).map (·.d.name) := by
+        rw [← hvv, vec_u32_ne_false hb]
+      iterate 7 obtain ⟨_, _, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+      obtain ⟨⟨r, s₁⟩, _, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+      cases r with
+      | Err e =>
+        cases Result.ok_injective choose
+        cases Result.ok_injective call
+      | Ok u =>
+        cases Result.ok_injective choose
+        have tail : loop nextIt s₁ recursive res = .ok (.inl s') := by
+          simpa using call
+        rw [fstRest, sndRest, List.zip_cons_cons]
+        intro i mem
+        rcases List.mem_cons.mp mem with rfl | later
+        · exact hctors
+        · exact ih nextIt s₁ recursive res s' tail i later
+
+/-- On the accepted path (`inductive.declare_checked_inductives`) each former with an index level has, as its
+constructor list, the block's constructors of its family in order. -/
+private theorem declare_checked_inductives_ctor_lists {s s' : parse.Input} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {names idx : Slice U32} {recursive : Bool} {res : U32}
+    (hcall : inductive.declare_checked_inductives s inds ctors names recursive res idx = .ok (.Ok (), s'))
+    (hlen : idx.val.length = inds.val.length) :
+    ∀ i ∈ inds.val, i.ctors.val = (ctors.val.filter (·.induct == i.d.name)).map (·.d.name) := by
+  suffices h : ∀ i ∈ inds.val,
+      i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name) by
+    intro i mem
+    rw [h i mem]
+    congr 2
+    funext c
+    exact (beq_eq_decide c.induct i.d.name).symm
+  unfold inductive.declare_checked_inductives at hcall
+  obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨opt, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases opt with
+  | none =>
+    obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases (Prod.mk.inj (Result.ok_injective hcall)).1
+  | some _ =>
+    obtain ⟨it, iterCall, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    unfold core.slice.Slice.iter at iterCall
+    cases Result.ok_injective iterCall
+    obtain ⟨zip, zipCall, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    simp only [core.iter.traits.iterator.Iterator.zip.trait_default,
+      core.iter.traits.iterator.Iterator.zip.default,
+      SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at zipCall
+    cases Result.ok_injective zipCall
+    obtain ⟨out, step, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases out with
+    | inr p =>
+      cases Result.ok_injective hcall
+      obtain ⟨e, he⟩ := declare_checked_inductives_loop_err inds ctors _ _ _ _ _ _ step _ _ rfl
+      cases he
+    | inl q =>
+      cases Result.ok_injective hcall
+      have lists := declareCheckedInductivesLoopCtorLists inds ctors names _ s recursive res _ step
+      intro i mem
+      obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem mem
+      have hk' : k < idx.val.length := hlen ▸ hk
+      have hz : k < (inds.val.zip idx.val).length := by simp [hk, hk']
+      have mem' := List.getElem_mem hz
+      rw [List.getElem_zip] at mem'
+      exact lists (inds.val[k], idx.val[k]) (by simpa [sliceRest] using mem')
+
 /-- m3-inductive §2.2 S3. Only the former rows are installed. S4 consumes the recursive scan
 and closes the ordinary-exit part of the nonrecursive clause. The checker store keeps its tag
 from S2. A spelling insertion advances the generation past that tag, and an insertion at the
@@ -17956,6 +18321,17 @@ private theorem block_stage_declare_formers {mode : BlockStageMode}
           r.kind = .former b.params (roots.arity j.val) ((b.types[j]).ctors.map (·.sig.name))
             recursive refl nst
             (List.ofFn fun j => Model.SessionHead.close priv (heads j)) resL idxL) := by
+  intro ds
+  obtain ⟨wf, hfirst, -, -⟩ := hinputs
+  have nameBound : ∀ n ∈ names.val, n.val < arenaLen cur.env.names := by
+    rw [hnames]
+    intro n mem
+    obtain ⟨i, hi, rfl⟩ := List.mem_map.mp mem
+    exact (wf.1 i hi).2.1.1
+  obtain ⟨stage, grow, _, _, progress, nodup, _⟩ :=
+    BlockStageCoreAt.declare_checked_inductives hcore wf hfirst nameBound hresBound hidxBounds hrun
+  refine ⟨by simpa using stage, progress, grow, nodup, hlevels.imp (fun _ _ h => h.mono grow), ?_⟩
+  intro hu
   sorry
 
 /-- m3-inductive §2.2 S4. Continue S2's checker, open the positive constructor telescopes and
