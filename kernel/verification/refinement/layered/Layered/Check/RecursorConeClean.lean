@@ -25,35 +25,13 @@ namespace Layered.Check
 
 /-! ### Pure `ConstIn` syntax lemmas -/
 
-/-- Closing a free variable does not change the constants occurring in a raw term. -/
+/-- An unannotated term mentions only names already present before stripping annotations. -/
 private theorem constIn_unannotates {un bin : List (Option U32)} {r r' : RawTerm}
     (h : Unannotates un bin r r') {c : U32} (hc : ConstIn c r') : ConstIn c r := by
   induction h with
   | done _ _ => exact hc
   | unary _ _ ih => exact .inr (ih hc)
   | binary _ _ ih => exact .inl (.inr (ih hc))
-
-private theorem constIn_close : ∀ {r : RawTerm} {x : U32} {d : Nat} {c : U32},
-    ConstIn c (r.close x d) ↔ ConstIn c r
-  | .bound _, _, _, _ => Iff.rfl
-  | .free v, x, d, c => by
-    unfold RawTerm.close
-    split <;> simp [ConstIn]
-  | .sort _, _, _, _ => Iff.rfl
-  | .const _ _, _, _, _ => Iff.rfl
-  | .app f a, x, d, c => by
-    simp only [RawTerm.close, ConstIn, constIn_close (r := f), constIn_close (r := a)]
-  | .lam t b, x, d, c => by
-    simp only [RawTerm.close, ConstIn, constIn_close (r := t), constIn_close (r := b)]
-  | .pi t b, x, d, c => by
-    simp only [RawTerm.close, ConstIn, constIn_close (r := t), constIn_close (r := b)]
-  | .letE t v b, x, d, c => by
-    simp only [RawTerm.close, ConstIn, constIn_close (r := t), constIn_close (r := v),
-      constIn_close (r := b)]
-  | .proj _ _ s, x, d, c => by
-    simp only [RawTerm.close, ConstIn, constIn_close (r := s)]
-  | .natLit _, _, _, _ => Iff.rfl
-  | .strLit _, _, _, _ => Iff.rfl
 
 /-- Level mapping preserves the constants occurring in a raw term. -/
 private theorem constIn_rawLvlMap {R : U32 → U32 → Prop} {r r' : RawTerm}
@@ -71,15 +49,6 @@ private theorem constIn_rawLvlMap {R : U32 → U32 → Prop} {r r' : RawTerm}
   | proj _ ihs => exact hc.imp id ihs
   | _ => exact hc
 
-/-- Constants of a left-folded application spine are those of the head or of an argument. -/
-private theorem constIn_foldl_app {f : RawTerm} {args : List RawTerm} {c : U32} :
-    ConstIn c (args.foldl .app f) ↔ ConstIn c f ∨ ∃ a ∈ args, ConstIn c a := by
-  induction args generalizing f with
-  | nil => simp
-  | cons a rest ih =>
-    simp only [List.foldl_cons, ih, ConstIn, List.mem_cons, exists_eq_or_imp]
-    tauto
-
 /-- Constants of the spine head or arguments are constants of the original raw term. -/
 private theorem constIn_spine : ∀ {r : RawTerm} {c : U32},
     (ConstIn c (RawTerm.spine r).1 ∨ ∃ a ∈ (RawTerm.spine r).2, ConstIn c a) → ConstIn c r
@@ -95,30 +64,6 @@ private theorem constIn_spine : ∀ {r : RawTerm} {c : U32},
   | .natLit _, _, h | .strLit _, _, h => by
     simp only [RawTerm.spine, List.not_mem_nil, false_and, exists_false, or_false] at h
     exact h
-
-/-- The constants of `bindRaw lam xs b` are exactly those of the binder types in `xs` and of `b`. -/
-private theorem constIn_bindRaw {lam : Bool} {xs : List (U32 × RawTerm)} {b : RawTerm} {c : U32} :
-    ConstIn c (bindRaw lam xs b) ↔ (∃ q ∈ xs, ConstIn c q.2) ∨ ConstIn c b := by
-  induction xs with
-  | nil => simp [bindRaw]
-  | cons q rest ih =>
-    constructor
-    · intro hc
-      have hstep : ConstIn c q.2 ∨ ConstIn c ((bindRaw lam rest b).close q.1 0) := by
-        cases lam <;> exact hc
-      rcases hstep with hq | hb
-      · exact .inl ⟨q, List.mem_cons_self, hq⟩
-      · rcases ih.mp (constIn_close.mp hb) with ⟨p, hp, hcp⟩ | hcb
-        · exact .inl ⟨p, List.mem_cons_of_mem _ hp, hcp⟩
-        · exact .inr hcb
-    · intro hc
-      have hstep : ConstIn c q.2 ∨ ConstIn c ((bindRaw lam rest b).close q.1 0) := by
-        rcases hc with ⟨p, hp, hcp⟩ | hb
-        · rcases List.mem_cons.mp hp with rfl | hmem
-          · exact .inl hcp
-          · exact .inr (constIn_close.mpr (ih.mpr (.inl ⟨p, hmem, hcp⟩)))
-        · exact .inr (constIn_close.mpr (ih.mpr (.inr hb)))
-      cases lam <;> exact hstep
 
 /-- Peeling `n` Π-binders commutes with closing a free variable. -/
 private theorem peelRaw_close : ∀ {n : Nat} {r rb : RawTerm} {x : U32} {d : Nat},
