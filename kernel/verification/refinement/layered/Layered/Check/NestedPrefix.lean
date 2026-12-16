@@ -3307,17 +3307,20 @@ private theorem savedSpineOfApps {t t1 t2 : term.Terms} {n f v : U32} {us args :
   obtain ⟨rs, pairs, bounds⟩ := forall₂_choose (zero.mono (t' := t1) ext)
   exact ⟨n, us.val, rs, (apps_store_ok hok read pairs apps).2.2.2, bounds⟩
 
+private def savedContext (a : inductive.Nested) :=
+  (a.ps, a.np, a.levels, a.params, a.locals)
+
 private inductive ReplaceSteps (rows : U32 → Option env.Decl) :
     inductive.Nested → parse.Input → inductive.Nested → parse.Input → Prop where
   | keep {a b : inductive.Nested} {s t : parse.Input}
       (arena : TermArenasExtend s.t.scope t.t.scope) (names : ArenaExtends s.env.names t.env.names)
       (inds : b.inds = a.inds) (ctors : b.ctors = a.ctors) (mapping : b.mapping = a.mapping)
-      (ps : b.ps = a.ps) : ReplaceSteps rows a s b t
+      (ps : savedContext b = savedContext a) : ReplaceSteps rows a s b t
   | add {a b : inductive.Nested} {s t : parse.Input}
       (arena : TermArenasExtend s.t.scope t.t.scope) (names : ArenaExtends s.env.names t.env.names)
       (i : inductive.Ind) (v : U32) (cs : List inductive.Ctor)
       (inds : b.inds.val = a.inds.val ++ [i]) (ctors : b.ctors.val = a.ctors.val ++ cs)
-      (mapping : b.mapping.val = a.mapping.val ++ [(i.d.name, v)]) (ps : b.ps = a.ps)
+      (mapping : b.mapping.val = a.mapping.val ++ [(i.d.name, v)]) (ps : savedContext b = savedContext a)
       (spine : SavedSpine t.t v) (fresh : ∀ j ∈ a.inds.val, j.d.name ≠ i.d.name)
       (absent : rows i.d.name = none) (display : NestedName t.env i.d.name)
       (params : i.d.params = a.ps) (part : i.d.«partial» = false)
@@ -3459,7 +3462,7 @@ private theorem addAuxPrepared {u} {self next : inductive.Nested} {inp out : par
                   rw [mapEq]
                   exact List.mem_append_right _ List.mem_cons_self
                 refine ReplaceSteps.add ((allTerms.trans grow4 prior.store prior.level prior.inst).2.2.2.1)
-                  ((pass1.trans pass3).trans pass4).env.names _ nested cs inc ?_ ?_ eq
+                  ((pass1.trans pass3).trans pass4).env.names _ nested cs inc ?_ ?_ (by change savedContext self2 = _; rw [stateEq, selfFields]; rfl)
                   (spine.mono tail) fresh (absent rows (prior.env.table.kept names1.declarations))
                   auxNamedOut ((Result.ok_injective psEq).symm.trans eq) rfl ?_
                 · rwa [oldCtors] at added
@@ -4058,6 +4061,18 @@ private inductive CtorWalk (rows : U32 → Option env.Decl) (np : Nat) :
       (later : CtorWalk rows np (k + 1) { b with ctors := cs } t d u) :
       CtorWalk rows np k a s d u
 
+private theorem ReplaceSteps.fixed {rows a s b t} (h : ReplaceSteps rows a s b t) :
+    savedContext b = savedContext a := by
+  induction h with
+  | keep _ _ _ _ _ eq | add _ _ _ _ _ _ _ _ eq => exact eq
+  | trans _ _ l r => exact r.trans l
+
+private theorem CtorWalk.fixed {rows np k a s b t} (h : CtorWalk rows np k a s b t) :
+    savedContext b = savedContext a := by
+  induction h with
+  | done => rfl
+  | step _ _ _ _ _ _ _ body _ _ _ ih => exact ih.trans body.fixed
+
 private theorem ReplaceSteps.ctorPrefix {rows a s b t} (h : ReplaceSteps rows a s b t) :
     a.ctors.val <+: b.ctors.val := by
   induction h with
@@ -4070,6 +4085,44 @@ private theorem ReplaceSteps.slot {rows a s b t} (h : ReplaceSteps rows a s b t)
   obtain ⟨tail, e⟩ := h.ctorPrefix
   rw [← e, List.getElem?_append_left (List.getElem?_eq_some_iff.mp read).choose]
   exact read
+
+private theorem CtorWalk.preserve {rows np k a s b t} (h : CtorWalk rows np k a s b t)
+    (P : env.Environment → List inductive.Ind → List inductive.Ctor → List (U32 × U32) → Prop)
+    (keep : ∀ {ev ev' : env.Environment} {is cs ms}, ArenaExtends ev.names ev'.names →
+      P ev is cs ms → P ev' is cs ms)
+    (add : ∀ {ev is cs ms} (i : inductive.Ind) (v : U32) (extra : List inductive.Ctor),
+      P ev is cs ms → (∀ j ∈ is, j.d.name ≠ i.d.name) → rows i.d.name = none →
+      NestedName ev i.d.name → i.d.params = a.ps → i.d.«partial» = false →
+      (∀ c ∈ extra, c.induct = i.d.name ∧ c.d.params = a.ps ∧ c.d.«partial» = false ∧
+        c.d.identity = none ∧ NestedName ev c.d.name) →
+      P ev (is ++ [i]) (cs ++ extra) (ms ++ [(i.d.name, v)]))
+    (write : ∀ {ev is cs ms} (j : Nat) (c : inductive.Ctor) (ty : U32), P ev is cs ms →
+      cs[j]? = some c → P ev is (cs.set j { c with d := { c.d with ty } }) ms)
+    (start : P s.env a.inds.val a.ctors.val a.mapping.val) :
+    P t.env b.inds.val b.ctors.val b.mapping.val := by
+  have step {x y u v} (hxy : ReplaceSteps rows x u y v) (ps : x.ps = a.ps)
+      (hx : P u.env x.inds.val x.ctors.val x.mapping.val) :
+      P v.env y.inds.val y.ctors.val y.mapping.val := by
+    induction hxy with
+    | keep _ names is cs ms _ => rw [is, cs, ms]; exact keep names hx
+    | add _ names i val extra is cs ms _ _ fresh absent display params part suffix =>
+      rw [is, cs, ms]
+      rw [ps] at params suffix
+      exact add i val extra (keep names hx) fresh absent display params part suffix
+    | trans left _ ihl ihr => exact ihr ((congrArg Prod.fst left.fixed).trans ps) (ihl ps hx)
+  suffices ∀ {k x u}, CtorWalk rows np k x u b t → x.ps = a.ps →
+      P u.env x.inds.val x.ctors.val x.mapping.val → P t.env b.inds.val b.ctors.val b.mapping.val from
+    this h rfl start
+  intro k x u walk
+  clear h start
+  induction walk with
+  | done => exact fun _ init => init
+  | step c _ ty cs slot _ _ body changeCs _ _ ih =>
+    intro ps hx
+    apply ih ((congrArg Prod.fst body.fixed).trans ps)
+    dsimp only
+    rw [changeCs]
+    exact write _ c ty (step body ps hx) (body.slot slot)
 
 private theorem ReplaceSteps.arena {rows a s b t} (h : ReplaceSteps rows a s b t) :
     TermArenasExtend s.t.scope t.t.scope := by
@@ -4173,6 +4226,117 @@ private theorem HasHead.mentions {t : term.Terms} {e n : U32} (hit : HasHead t e
   | letBody h _ ih => exact .letB h ih
   | projOwner h => exact .projOwner h
   | projRecv h _ ih => exact .projArg h ih
+
+private theorem CtorWalk.formers {rows np k a s b t} (h : CtorWalk rows np k a s b t)
+    (empty : a.mapping.val = []) :
+    ∃ extra, b.inds.val = a.inds.val ++ extra ∧
+      List.Forall₂ (fun (i : inductive.Ind) (p : U32 × U32) =>
+        i.d.name = p.1 ∧ rows i.d.name = none ∧ (∀ j ∈ a.inds.val, j.d.name ≠ i.d.name) ∧
+        i.d.params = a.ps ∧ i.d.«partial» = false ∧ NestedName t.env i.d.name) extra b.mapping.val := by
+  apply h.preserve (fun ev is _ ms => ∃ extra, is = a.inds.val ++ extra ∧
+      List.Forall₂ (fun (i : inductive.Ind) (p : U32 × U32) =>
+        i.d.name = p.1 ∧ rows i.d.name = none ∧ (∀ j ∈ a.inds.val, j.d.name ≠ i.d.name) ∧
+        i.d.params = a.ps ∧ i.d.«partial» = false ∧ NestedName ev i.d.name) extra ms)
+  · rintro ev ev' is cs ms ext ⟨extra, eq, pairs⟩
+    refine ⟨extra, eq, pairs.imp ?_⟩
+    rintro i p ⟨nm, abs, fresh, ps, part, display⟩
+    exact ⟨nm, abs, fresh, ps, part, display.mono ext⟩
+  · rintro ev is cs ms i v suffix ⟨extra, eq, pairs⟩ fresh absent display ps part _
+    subst is
+    exact ⟨extra ++ [i], List.append_assoc .., forall₂_append' pairs (.cons
+      ⟨rfl, absent, fun j hj => fresh j (List.mem_append_left _ hj), ps, part, display⟩ .nil)⟩
+  · exact fun _ _ _ old _ => old
+  · exact ⟨[], by simp [empty]⟩
+
+private theorem CtorWalk.ctorNames {rows np k a s b t} (h : CtorWalk rows np k a s b t) :
+    a.ctors.val.map (·.d.name) <+: b.ctors.val.map (·.d.name) := by
+  apply h.preserve (fun _ _ cs _ => a.ctors.val.map (·.d.name) <+: cs.map (·.d.name))
+  · exact fun _ old => old
+  · intro ev is cs ms i v extra old _ _ _ _ _ _
+    rw [List.map_append]
+    exact old.trans (List.prefix_append ..)
+  · intro ev is cs ms j c ty old slot
+    rw [List.map_set]
+    change _ <+: (cs.map (·.d.name)).set j c.d.name
+    obtain ⟨hj, rfl⟩ := List.getElem?_eq_some_iff.mp slot
+    have lt : j < (cs.map (·.d.name)).length := by simpa
+    rw [← List.getElem_map (f := fun c : inductive.Ctor => c.d.name) (h := lt), List.set_getElem_self]
+    exact old
+  · exact List.prefix_refl _
+
+private def CtorSource (ev : env.Environment) (a : inductive.Nested) (c : inductive.Ctor) : Prop :=
+  (∃ d ∈ a.ctors.val, c.induct = d.induct ∧ c.d.params = d.d.params ∧
+    c.d.«partial» = d.d.«partial» ∧ c.d.identity = d.d.identity) ∨
+  (c.d.params = a.ps ∧ c.d.«partial» = false ∧ c.d.identity = none ∧ NestedName ev c.d.name)
+
+private theorem CtorWalk.sources {rows np k a s b t} (h : CtorWalk rows np k a s b t) :
+    ∀ c ∈ b.ctors.val, CtorSource t.env a c := by
+  apply h.preserve (fun ev _ cs _ => ∀ c ∈ cs, CtorSource ev a c)
+  · intro ev ev' is cs ms ext old c mem
+    rcases old c mem with orig | ⟨ps, part, iden, named⟩
+    · exact .inl orig
+    · exact .inr ⟨ps, part, iden, named.mono ext⟩
+  · intro ev is cs ms i v extra old _ _ _ _ _ suffix c mem
+    rcases List.mem_append.mp mem with prior | new
+    · exact old c prior
+    · exact .inr (suffix c new).2
+  · intro ev is cs ms j c ty old slot d mem
+    rcases List.mem_or_eq_of_mem_set mem with before | rfl
+    · exact old d before
+    · exact old c (List.mem_of_getElem? slot)
+  · exact fun c mem => .inl ⟨c, mem, rfl, rfl, rfl, rfl⟩
+
+private def FamilyParents (is : List inductive.Ind) (ps : List U32) : Prop :=
+  ps = is.flatMap fun i => ps.filter (· == i.d.name)
+
+private theorem FamilyParents.append {is : List inductive.Ind} {ps qs : List U32}
+    (ordered : FamilyParents is ps) (i : inductive.Ind)
+    (fresh : ∀ j ∈ is, j.d.name ≠ i.d.name) (extra : ∀ n ∈ qs, n = i.d.name) :
+    FamilyParents (is ++ [i]) (ps ++ qs) := by
+  have none : ps.filter (· == i.d.name) = [] := by
+    refine List.filter_eq_nil_iff.mpr fun n hn eq => ?_
+    rw [show ps = _ from ordered] at hn
+    obtain ⟨j, hj, inside⟩ := List.mem_flatMap.mp hn
+    exact fresh j hj ((eq_of_beq (List.mem_filter.mp inside).2).symm.trans (eq_of_beq eq))
+  have same : is.flatMap (fun j => (ps ++ qs).filter (· == j.d.name)) =
+      is.flatMap (fun j => ps.filter (· == j.d.name)) := by
+    simp only [List.flatMap_def]
+    apply congrArg List.flatten
+    apply List.map_congr_left
+    intro j hj
+    have skip : qs.filter (· == j.d.name) = [] := by
+      exact List.filter_eq_nil_iff.mpr fun n hn eq => fresh j hj ((eq_of_beq eq).symm.trans (extra n hn))
+    rw [List.filter_append, skip, List.append_nil]
+  have all : qs.filter (· == i.d.name) = qs :=
+    List.filter_eq_self.mpr fun n hn => by simp [extra n hn]
+  unfold FamilyParents
+  rw [List.flatMap_append, same, List.flatMap_singleton, List.filter_append, none, all, List.nil_append]
+  exact congrArg (· ++ qs) ordered
+
+private theorem CtorWalk.order {rows np k a s b t} (h : CtorWalk rows np k a s b t)
+    (ordered : FamilyParents a.inds.val (a.ctors.val.map (·.induct))) :
+    FamilyParents b.inds.val (b.ctors.val.map (·.induct)) := by
+  apply h.preserve (fun _ is cs _ => FamilyParents is (cs.map (·.induct)))
+  · exact fun _ old => old
+  · intro ev is cs ms i v extra old fresh _ _ _ _ suffix
+    rw [List.map_append]
+    apply old.append i fresh
+    intro n hn
+    obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hn
+    exact (suffix c hc).1
+  · intro ev is cs ms j c ty old slot
+    rw [List.map_set]
+    change FamilyParents is ((cs.map (·.induct)).set j c.induct)
+    obtain ⟨hj, rfl⟩ := List.getElem?_eq_some_iff.mp slot
+    have lt : j < (cs.map (·.induct)).length := by simpa
+    rw [← List.getElem_map (f := fun c : inductive.Ctor => c.induct) (h := lt), List.set_getElem_self]
+    exact old
+  · exact ordered
+
+private theorem NestedName.display {ev n} (h : NestedName ev n) :
+    ∃ text, arenaCell ev.names n.val = some text ∧ ¬ SpellingText text := by
+  obtain ⟨_, text, cell, named⟩ := h
+  exact ⟨text, cell, named.not_spelling⟩
 
 private theorem replaceCtorsPrepared {u rows self next inp out pqs}
     (h : inductive.Nested.replace_ctors self inp = .ok (.Ok (), next, out))
@@ -4278,7 +4442,9 @@ private theorem NestedPrepared.initial {u : Bool} {rows : U32 → Option env.Dec
 
 /-- Constructor replacement preserves the saved parameter telescope, the safety flag and
 the field bound. Expanded types are closed, saved applications have no loose arguments,
-and each submitted constructor has enough leading products at the point it is read. -/
+and each submitted constructor has enough leading products at the point it is read.
+New formers correspond to the mapping suffix. Constructor order and metadata survive replacement,
+and a nonempty mapping leaves a mapped occurrence in a submitted family. -/
 theorem nested_replace_ctors_scoped {u : Bool} {rows : U32 → Option env.Decl} {inp out : parse.Input}
     {nst next : inductive.Nested} {pqs : List (U32 × RawTerm)}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hw : LevelArenaWF inp.t.u.levels) (hi : InstOK inp.t)
@@ -4298,21 +4464,42 @@ theorem nested_replace_ctors_scoped {u : Bool} {rows : U32 → Option env.Decl} 
       ∀ a ∈ args, a.looseBound = 0) ∧
     (next.mapping.val ≠ [] → ∃ orig ∈ nst.ctors.val, ∃ c ∈ next.ctors.val,
       c.induct = orig.induct ∧ ∃ p ∈ next.mapping.val, Layered.Sim.MentionsName out.t c.d.ty p.1) ∧
-    ∀ c ∈ nst.ctors.val, ∃ (mid : term.Terms) (arity : Usize), TermArenasExtend inp.t.scope mid.scope ∧
-      inductive.pi_arity mid c.d.ty = .ok arity ∧ pqs.length ≤ arity.val := by
+    (∀ c ∈ nst.ctors.val, ∃ (mid : term.Terms) (arity : Usize), TermArenasExtend inp.t.scope mid.scope ∧
+      inductive.pi_arity mid c.d.ty = .ok arity ∧ pqs.length ≤ arity.val) ∧
+    (next.ps = nst.ps ∧ next.np = nst.np ∧ next.levels = nst.levels ∧ next.params = nst.params ∧ next.locals = nst.locals) ∧
+    (nst.ctors.val.map (·.d.name) <+: next.ctors.val.map (·.d.name)) ∧
+    (∃ extra, next.inds.val = nst.inds.val ++ extra ∧
+      List.Forall₂ (fun (i : inductive.Ind) (p : U32 × U32) =>
+        i.d.name = p.1 ∧ rows i.d.name = none ∧ (∀ j ∈ nst.inds.val, j.d.name ≠ i.d.name) ∧
+        i.d.params = nst.ps ∧ i.d.«partial» = false ∧
+        ∃ text, arenaCell out.env.names i.d.name.val = some text ∧ ¬ SpellingText text) extra next.mapping.val) ∧
+    (∀ c ∈ next.ctors.val,
+      (∃ d ∈ nst.ctors.val, c.induct = d.induct ∧ c.d.params = d.d.params ∧
+        c.d.«partial» = d.d.«partial» ∧ c.d.identity = d.d.identity) ∨
+      (c.d.params = nst.ps ∧ c.d.«partial» = false ∧ c.d.identity = none ∧
+        ∃ text, arenaCell out.env.names c.d.name.val = some text ∧ ¬ SpellingText text)) ∧
+    (nst.ctors.val.map (·.induct) = nst.inds.val.flatMap (fun i => (nst.ctors.val.map (·.induct)).filter (· == i.d.name)) →
+      next.ctors.val.map (·.induct) = next.inds.val.flatMap (fun i => (next.ctors.val.map (·.induct)).filter (· == i.d.name))) := by
   have restore : NestedRestoreAt inp.t.scope nst pqs :=
     ⟨openRunBound opened hok.terms.store, opened, tele, by simp only [mapping, List.not_mem_nil, false_implies, implies_true]⟩
   have prior := NestedPrepared.initial hok hw hi env tables compact localNames safe restore memo inds ctors
   obtain ⟨post, walk⟩ := (replaceCtorsPrepared run prior).2.2
   refine ⟨post.restore, post.safe, fun i h => ⟨(post.inds i h).1.1, (post.inds i h).2⟩,
     fun c h => ⟨(post.ctors c h).1.1, (post.ctors c h).2⟩,
-    walk.spines (by simp [mapping]), ?_, ?_⟩
+    walk.spines (by simp [mapping]), ?_, ?_, ?_⟩
   · intro nonempty
     obtain ⟨_, _, c, c', orig, final, same, p, mem, named⟩ := walk.firstHit mapping nonempty
     exact ⟨c, List.mem_of_getElem? orig, c', List.mem_of_getElem? final, same, p, mem, named.mentions⟩
-  intro c hc
-  obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hc
-  exact walk.arity (Nat.zero_le j) hj
+  · intro c hc
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hc
+    exact walk.arity (Nat.zero_le j) hj
+  obtain ⟨extra, eq, pairs⟩ := walk.formers mapping
+  refine ⟨by simpa only [savedContext, Prod.mk.injEq] using walk.fixed, walk.ctorNames,
+    ⟨extra, eq, pairs.imp ?_⟩, ?_, walk.order⟩
+  · rintro i p ⟨nm, abs, fresh, ps, part, display⟩
+    exact ⟨nm, abs, fresh, ps, part, display.display⟩
+  · intro c hc
+    exact (walk.sources c hc).imp_right fun ⟨ps, part, ident, named⟩ => ⟨ps, part, ident, named.display⟩
 
 private theorem prepareNested {u : Bool} {rows : U32 → Option env.Decl} {inp inp1 : parse.Input}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {nst : inductive.Nested}

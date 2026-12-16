@@ -37575,6 +37575,70 @@ private theorem block_discovery_seeds {cur mid : parse.Input} {inds : List induc
   obtain ⟨_, raw⟩ := front_ctor_raw den c hc
   exact ⟨body, block_peel_before_growth (grow.2.2.1.trans ext) raw peel⟩
 
+private theorem block_ctor_eq_of_families {xs ys : List inductive.Ctor}
+    (order : xs.map (·.induct) = ys.map (·.induct))
+    (families : ∀ n : U32, xs.filter (·.induct == n) = ys.filter (·.induct == n)) : xs = ys := by
+  induction xs generalizing ys with
+  | nil => simpa using order.symm
+  | cons c cs ih =>
+    cases ys with
+    | nil => cases order
+    | cons d ds =>
+      obtain ⟨parent, tail⟩ := List.cons.inj order
+      have head := families c.induct
+      simp only [List.filter_cons, ← parent, BEq.rfl, ↓reduceIte] at head
+      cases (List.cons.inj head).1
+      refine congrArg (List.cons c) (ih tail fun n => ?_)
+      have same := families n
+      simp only [List.filter_cons] at same
+      split at same
+      · exact (List.cons.inj same).2
+      · exact same
+
+private theorem block_family_order_iff {is : List inductive.Ind} {cs : List inductive.Ctor} :
+    CtorsFamilyMajor is cs ↔
+      cs.map (·.induct) = is.flatMap (fun i => (cs.map (·.induct)).filter (· == i.d.name)) := by
+  let group := fun i : inductive.Ind => cs.filter (·.induct == i.d.name)
+  have project : (is.flatMap group).map (·.induct) =
+      is.flatMap (fun i => (cs.map (·.induct)).filter (· == i.d.name)) := by
+    simp only [group, List.map_flatMap, List.filter_map, Function.comp_def]
+  rw [← project]
+  constructor
+  · exact fun h => congrArg (List.map (·.induct)) h
+  intro order
+  apply block_ctor_eq_of_families order
+  intro n
+  have len := congrArg (fun xs => (xs.filter (· == n)).length) order
+  simp only [List.filter_map, Function.comp_def, List.length_map] at len
+  apply List.Sublist.eq_of_length _ len
+  by_cases mem : n ∈ cs.map (·.induct)
+  · rw [order, List.mem_map] at mem
+    obtain ⟨c, hc, rfl⟩ := mem
+    obtain ⟨i, hi, inside⟩ := List.mem_flatMap.mp hc
+    have eq := eq_of_beq (List.mem_filter.mp inside).2
+    rw [eq]
+    obtain ⟨l, r, rfl⟩ := List.append_of_mem hi
+    have sub : List.Sublist (group i) ((l ++ i :: r).flatMap group) := by
+      rw [List.flatMap_append, List.flatMap_cons]
+      exact (List.sublist_append_left ..).trans (List.sublist_append_right ..)
+    have filtered := sub.filter (fun c => c.induct == i.d.name)
+    simpa only [group, List.filter_filter, Bool.and_self] using filtered
+  · have nil : cs.filter (·.induct == n) = [] :=
+      List.filter_eq_nil_iff.mpr fun c hc eq => mem (List.mem_map.mpr ⟨c, hc, eq_of_beq eq⟩)
+    rw [nil]
+    exact List.nil_sublist _
+
+private theorem block_nonfixed_name {out : parse.Input} {n : U32}
+    (keys : NameKeysOK out.env)
+    (display : ∃ text, arenaCell out.env.names n.val = some text ∧ ¬ SpellingText text) :
+    ∃ nm, DenotesName out n nm ∧ nm ∉ Leap.EndStatement.fixedSpellings := by
+  obtain ⟨text, cell, no⟩ := display
+  obtain ⟨nm, named⟩ := denotesName_total_of_wf (s := out) (n := n) keys
+    (by rw [← keys.tables.2.2.1]; exact keys.tables.1.some_lt cell)
+  refine ⟨nm, named, fun fixed => ?_⟩
+  obtain ⟨spelling, found⟩ := spelledName_cell keys.tables ((HostBridge.fixedSpellings_iff_spelledNames nm).mp fixed) named
+  exact no (Option.some.inj (found.symm.trans cell) ▸ spelling)
+
 private theorem block_discovery_scoped {s cur mid out : parse.Input} {g : RepGhost}
     {rows : List Model.Row} {checks : nbe.Store} {nst nst' : inductive.Nested}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
@@ -37586,7 +37650,11 @@ private theorem block_discovery_scoped {s cur mid out : parse.Input} {g : RepGho
     (memo : nst.replaced.contents.entries = [])
     (opened : OpenedRun mid.t.scope nst.locals nst.params.val qs) (tele : TeleScoped (fun _ => False) qs)
     (size : qs.length = b.params) (den : DenotesBlockInputs cur inds.val ctors.val hdr b)
-    (blockSafe : blockSafeB b = true)
+    (blockSafe : blockSafeB b = true) (order : CtorsFamilyMajor inds.val ctors.val)
+    (paramI : ∀ i ∈ inds.val, i.d.params = nst.ps) (paramC : ∀ c ∈ ctors.val, c.d.params = nst.ps)
+    (ids : ∀ c ∈ ctors.val, c.d.identity = none)
+    (fresh : BlockStageFresh g inds ctors List.nil)
+    (keys : NameKeysOK out.env) (growth : ArenasExtend cur out)
     (hclosedInds : ∀ i ∈ inds.val, TermClosed cur.t i.d.ty)
     (hclosedCtors : ∀ c ∈ ctors.val, TermClosed cur.t c.d.ty)
     (hfieldsC : ∀ c ∈ ctors.val, c.fields.val ≤ 2 ^ 32)
@@ -37599,10 +37667,24 @@ private theorem block_discovery_scoped {s cur mid out : parse.Input} {g : RepGho
       ∀ a ∈ args, a.looseBound = 0) ∧
     (nst'.mapping.val ≠ [] → ∃ i ∈ inds.val, ∃ c ∈ nst'.ctors.val, c.induct = i.d.name ∧
       ∃ p ∈ nst'.mapping.val, MentionsName out.t c.d.ty p.1) ∧
-    ∃ seeds, BlockSeeds b seeds := by
+    (∃ seeds, BlockSeeds b seeds) ∧
+    (nst'.ps = nst.ps ∧ nst'.np = nst.np ∧ nst'.levels = nst.levels ∧
+      nst'.params = nst.params ∧ nst'.locals = nst.locals) ∧
+    (ctors.val.map (·.d.name) <+: nst'.ctors.val.map (·.d.name)) ∧
+    CtorsFamilyMajor nst'.inds.val nst'.ctors.val ∧
+    (∀ i ∈ nst'.inds.val, i.d.«partial» = false ∧ i.d.params = nst'.ps) ∧
+    (∀ c ∈ nst'.ctors.val, c.d.«partial» = false ∧ c.d.params = nst'.ps ∧ c.d.identity = none) ∧
+    BlockFormerAbsent g nst'.inds.deref ∧
+    nst'.inds.val.take b.types.length = inds.val ∧
+    nst'.inds.val.length = b.types.length + nst'.mapping.val.length ∧
+    ∀ a : Fin nst'.mapping.val.length, ∃ i nm,
+      nst'.inds.val[b.types.length + a.val]? = some i ∧ i.d.name = nst'.mapping.val[a].1 ∧
+      DenotesName out i.d.name nm ∧ nm ∉ b.types.map (·.sig.name) ∧ nm ∉ Leap.EndStatement.fixedSpellings ∧
+      ∀ c ∈ nst'.ctors.val, c.induct = i.d.name →
+        ∃ cn, DenotesName out c.d.name cn ∧ cn ∉ Leap.EndStatement.fixedSpellings := by
   obtain ⟨indFlags, ctorFlags⟩ := block_discovery_flags den blockSafe
   have phys := stage.store.terms
-  have env := EnvOK.of_live_cached stage.stageLive stage.context stage.nameMapTotal stage.spellingRoute
+  have env : EnvOK mid.t mid.env mid.context g.rows := EnvOK.of_live_cached stage.stageLive stage.context stage.nameMapTotal stage.spellingRoute
   have goodI : ∀ i ∈ nst.inds.val, DeclFacts mid.t mid.env i.d ∧ i.d.unsafe_ = false := by
     intro i hi
     have mem := is ▸ hi
@@ -37616,16 +37698,62 @@ private theorem block_discovery_scoped {s cur mid out : parse.Input} {g : RepGho
     have flags := ctorFlags c mem
     exact ⟨⟨termClosed_mono (hclosedCtors c mem) grow.2.2.1, fun _ _ _ => flags,
       (wf.ctors c hc).1.1⟩, hfieldsC c mem, flags.1⟩
-  obtain ⟨rest, saf, fi, fc, spines, hit, arity⟩ := nested_replace_ctors_scoped phys.store phys.levels phys.inst env stage.store.keys.tables
-    stage.store.compactNone wf.noLocalNames safe mapping memo opened tele goodI goodC run
+  obtain ⟨rest, saf, fi, fc, spines, hit, arity, fixed, names, ⟨extra, expanded, pairs⟩, sources, parentOrder⟩ :=
+    nested_replace_ctors_scoped phys.store phys.levels phys.inst env stage.store.keys.tables
+      stage.store.compactNone wf.noLocalNames safe mapping memo opened tele goodI goodC run
   rw [cs, size] at arity
-  refine ⟨rest, saf, fi, fc, spines, ?_, block_discovery_seeds den hclosedCtors grow arity⟩
-  intro nonempty
-  obtain ⟨orig, mem, c, hc, parent, mention⟩ := hit nonempty
-  have parentMem := den.2.2.2.2.2.2.1 orig (cs ▸ mem)
-  rw [den.2.2.1] at parentMem
-  obtain ⟨i, hi, eq⟩ := List.mem_map.mp parentMem
-  exact ⟨i, hi, c, hc, parent.trans eq.symm, mention⟩
+  rw [cs] at names sources
+  rw [is] at expanded pairs
+  rw [cs, is] at parentOrder
+  have len := den.2.2.2.2.2.2.2.2.length_eq
+  refine ⟨rest, saf, fi, fc, spines, ?_, block_discovery_seeds den hclosedCtors grow arity,
+    fixed, names, block_family_order_iff.mpr (parentOrder (block_family_order_iff.mp order)),
+    ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro nonempty
+    obtain ⟨orig, mem, c, hc, parent, mention⟩ := hit nonempty
+    have parentMem := den.2.2.2.2.2.2.1 orig (cs ▸ mem)
+    rw [den.2.2.1] at parentMem
+    obtain ⟨i, hi, eq⟩ := List.mem_map.mp parentMem
+    exact ⟨i, hi, c, hc, parent.trans eq.symm, mention⟩
+  · intro i hi
+    rw [expanded] at hi
+    rw [fixed.1]
+    rcases List.mem_append.mp hi with orig | aux
+    · exact ⟨(indFlags i orig).2, paramI i orig⟩
+    obtain ⟨_, _, _, _, _, params, part, _⟩ := Layered.Check.forall₂_mem_left_mem pairs aux
+    exact ⟨part, params⟩
+  · intro c hc
+    rw [fixed.1]
+    rcases sources c hc with ⟨d, hd, _, ps, part, iden⟩ | ⟨ps, part, iden, _⟩
+    · exact ⟨part.trans (ctorFlags d hd).2, ps.trans (paramC d hd), iden.trans (ids d hd)⟩
+    · exact ⟨part, ps, iden⟩
+  · intro i hi
+    rw [vec_deref_val, expanded] at hi
+    rcases List.mem_append.mp hi with orig | aux
+    · exact fresh.2 _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_map_of_mem orig)))
+    obtain ⟨_, _, _, absent, _⟩ := Layered.Check.forall₂_mem_left_mem pairs aux
+    exact absent
+  · rw [expanded, ← len, List.take_left]
+  · rw [expanded, List.length_append, len, pairs.length_eq]
+  intro a
+  have lt := a.isLt.trans_eq pairs.length_eq.symm
+  let i := extra[a.val]'lt
+  obtain ⟨eq, _, distinct, _, _, display⟩ := HostBridge.forall₂_getElem pairs a.val lt a.isLt
+  obtain ⟨nm, named, nonfixed⟩ := block_nonfixed_name (out := out) keys display
+  refine ⟨i, nm, ?_, eq, named, ?_, nonfixed, ?_⟩
+  · rw [expanded, ← len, List.getElem?_append_right (by omega), Nat.add_sub_cancel_left]
+    exact List.getElem?_eq_getElem lt
+  · intro mem
+    obtain ⟨d, hd, rfl⟩ := List.mem_map.mp mem
+    obtain ⟨j, hj, rel⟩ := HostBridge.forall₂_mem_right den.2.2.2.2.2.2.2.2 hd
+    exact distinct j hj (DenotesName.inj keys (rel.1.1.mono growth) named)
+  intro c hc parent
+  rcases sources c hc with ⟨d, hd, eqParent, _⟩ | ⟨_, _, _, shown⟩
+  · have parentMem := den.2.2.2.2.2.2.1 d hd
+    rw [den.2.2.1] at parentMem
+    obtain ⟨j, hj, nameEq⟩ := List.mem_map.mp parentMem
+    exact (distinct j hj (nameEq.trans (eqParent.symm.trans parent))).elim
+  · exact block_nonfixed_name (out := out) keys shown
 
 /-- m3-inductive §2.2 N1. Discovery produces the catalogue, the registry and the expanded trees.
 Container coordinates and arities are read from the host before N3 builds its constructor evidence.
