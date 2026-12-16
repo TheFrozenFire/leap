@@ -84,7 +84,7 @@ pub(super) fn outer<C: Core>(rt: &mut Rt<H<C>>) -> R<Obj<List<lean::CommandScope
             .map(|d| (e.scopes[d].id, if d == 0 { Name::ANON } else { e.scopes[d - 1].header }))
             .collect()
     };
-    let keep = rt.host.outer_scopes.iter().zip(&keys).take_while(|(c, &(id, header))| c.0 == id && c.1 == header).count();
+    let keep = rt.host.outer_scopes.iter().zip(&keys).take_while(|(c, (id, header))| c.0 == *id && c.1 == *header).count();
     rt.host.outer_scopes.truncate(keep);
     if keep == keys.len() {
         return Ok(rt.host.outer_scopes.last().map_or_else(|| Obj::list_of(std::iter::empty()), |c| c.3.clone()));
@@ -211,7 +211,10 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: Ref<List<lean::Comman
         univs.reverse();
         scope.univs = univs;
         let same_vars = h.section_vars.as_ref().is_some_and(|(_, (ds, us))| {
-            ds.borrow().same(p.var_decls()) && us.borrow().same(p.var_u_ids())
+            let ds = ds.borrow();
+            let pds = p.var_decls();
+            (ds.same(pds) || (ds.len() == pds.len() && ds.iter().zip(pds.iter()).all(|(a, b)| a.same(b))))
+                && us.borrow().same(p.var_u_ids())
         });
         if same_vars {
             let (cached_decls, cached_uids) = h.section_vars.as_ref().expect("checked").0.clone();

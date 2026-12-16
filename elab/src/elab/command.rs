@@ -714,6 +714,18 @@ impl<C: Core> Elab<C> {
             if !super::lean_meta::in_file_build() {
                 return Ok(());
             }
+            if let crate::syntax::Node::Node(_, args) = &*syntax.0
+                && let Some(body) = args.get(1)
+                && let crate::syntax::Node::Node(body_kind, body_args) = &*body.0
+                && body_args.len() == 2
+                && let crate::syntax::Node::Atom(val) = &*body_args[0].0
+                && self.m.st_ref().names.display(*body_kind) == "Lean.Parser.Command.commentBody"
+            {
+                let Some(range) = self.declaration_range(syntax) else { return Ok(()); };
+                if self.lean_meta_add_module_doc(val, range)? {
+                    return Ok(());
+                }
+            }
             return self.with_ref(syntax, |me| me.lean_builtin_command_syntax("Lean.Elab.Command.elabModuleDoc", "module doc", false, syntax));
         }
         if kind == self.k.init_quot {
@@ -3098,6 +3110,7 @@ impl<C: Core> Elab<C> {
                 self.push_scope(header, ns)?;
                 self.activate_scoped(ns);
             }
+            self.lean_meta_sync_macro_scopes();
         } else if k == self.k.section || k == self.k.noncomputable_section {
             let id = c.arg(c.nargs() - 1).arg(0).ident_name();
             if let Some(id) = id {
@@ -3150,6 +3163,7 @@ impl<C: Core> Elab<C> {
                 let layer = self.m.local_entry_layer();
                 self.scope_effect(ParserEffect::Activate(self.scope.active[i], layer));
             }
+            self.lean_meta_sync_macro_scopes();
         } else if k == self.k.variable {
             // Lean's `elabVariable`: `optional visibility >> "variable" >> many1 bracketedBinder`.
             let mut binders = Vec::new();

@@ -198,8 +198,8 @@ pub(super) fn section_variables_of<C: Core>(
             .take_while(|((a, b), (ua, ub))| std::rc::Rc::ptr_eq(&a.0, &b.0) && a.1 == b.1 && ua == ub)
             .count();
         for i in 0..prefix {
-            ds.push(cached_ds.borrow().get(i).to_owned());
-            us.push(cached_us.borrow().get(i).to_owned());
+            ds.push(cached_ds.borrow().get(i).expect("cached section var decl").to_owned());
+            us.push(cached_us.borrow().get(i).expect("cached section var uid").to_owned());
         }
     }
     for d in &decls[prefix..] {
