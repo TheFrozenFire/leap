@@ -402,6 +402,33 @@ theorem noFrees_of_closed {en : nbe.Engine} {e : U32} (hc : TermClosed en.t e) :
   obtain ⟨raw, hr, h0⟩ := hc
   exact (freeBound_zero_iff_noFrees (fun _ => rfl) hr).mp h0
 
+private theorem noFree_of_raw {N : Nat → Option expr_ast.Node} {e : U32} {raw : RawTerm}
+    (den : RawTermDenotes N e raw) (closed : ∀ i, ¬ CTermFrees (fun u => N u.val) e i) :
+    Layered.Nbe.NoFree (fun u => N u.val) e := by
+  induction den with
+  | bound cell => exact .bound cell
+  | free cell => exact (closed _ (.free cell)).elim
+  | sort cell => exact .sort cell
+  | const cell => exact .const cell
+  | app cell _ _ ihF ihA =>
+    exact .app cell (ihF fun i h => closed i (.appL cell h)) (ihA fun i h => closed i (.appR cell h))
+  | lam cell _ _ ihD ihB =>
+    exact .lam cell (ihD fun i h => closed i (.lamDom cell h)) (ihB fun i h => closed i (.lamBody cell h))
+  | pi cell _ _ ihD ihB =>
+    exact .pi cell (ihD fun i h => closed i (.piDom cell h)) (ihB fun i h => closed i (.piBody cell h))
+  | letE cell _ _ _ ihT ihV ihB =>
+    exact .letE cell (ihT fun i h => closed i (.letTy cell h)) (ihV fun i h => closed i (.letVal cell h))
+      (ihB fun i h => closed i (.letBody cell h))
+  | proj cell _ ih => exact .proj cell (ih fun i h => closed i (.projRecv cell h))
+  | natLit cell => exact .nat cell
+  | strLit cell => exact .str cell
+
+/-- A closed term has no free locals in its physical expression tree. -/
+theorem TermClosed.noFree {t : term.Terms} {e : U32} (closed : TermClosed t e) :
+    Layered.Nbe.NoFree (fun u => termCell t.scope u.val) e := by
+  obtain ⟨raw, den, bound⟩ := closed
+  exact noFree_of_raw den ((freeBound_zero_iff_noFrees (fun _ => rfl) den).mp bound)
+
 /-- The world of an engine whose rows are closed is closed under its own rows without new names. -/
 theorem worldSubClosed_engine {en : nbe.Engine} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     (hE : EnvOK en.t en.env ctx rows) : WorldSubClosed (engineWorld en) (engineWorld en) (fun _ => false) where
