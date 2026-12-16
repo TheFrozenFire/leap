@@ -1292,18 +1292,6 @@ private theorem CheckerTwinPhysPost.termLen_le {rows : U32 → Option env.Decl} 
     termLen e0.t.scope ≤ termLen e1.t.scope :=
   termLen_le_of_prefix hp.terms.store.terms.store p.phys.1.terms.store.terms.store p.phys.2.1
 
-private theorem CheckerTwinPhysPost.levelLen_le {rows : U32 → Option env.Decl} {e0 e1 : nbe.Engine}
-    (hp : EngineTermsPhysOK e0) (p : CheckerTwinPhysPost rows e0 e1) :
-    arenaLen e0.t.u.levels ≤ arenaLen e1.t.u.levels := by
-  have h0 := arenaVals_length hp.terms.levels.mem
-  have h1 := arenaVals_length p.phys.1.terms.levels.mem
-  have hle := p.phys.2.1.levels.length_le
-  omega
-
-private theorem CheckerTwinPhysPost.of_en_eq {rows : U32 → Option env.Decl} {e0 e1 e2 : nbe.Engine}
-    (h : e1 = e0) (p : CheckerTwinPhysPost rows e1 e2) : CheckerTwinPhysPost rows e0 e2 :=
-  h ▸ p
-
 private theorem vec_push_mem {α : Type} {v v' : alloc.vec.Vec α} {x : α}
     (h : alloc.vec.Vec.push v x = .ok v') : ∀ y ∈ v'.val, y ∈ v.val ∨ y = x := by
   unfold alloc.vec.Vec.push at h
@@ -2395,33 +2383,6 @@ private theorem positive_err_lift6 {own : Option InputId} {ι : Type _} {A R : �
         let e1 ← m6 x1 x2 x3 x4 x5
         Result.ok (Sum.inr (core.result.Result.Err e1, ck1)))) := by
   refine TwinPhys.lift fun z hz => ?_
-  obtain ⟨_, _, hz⟩ := bind_eq_ok hz
-  obtain ⟨_, _, hz⟩ := bind_eq_ok hz
-  obtain ⟨_, _, hz⟩ := bind_eq_ok hz
-  obtain ⟨_, _, hz⟩ := bind_eq_ok hz
-  obtain ⟨_, _, hz⟩ := bind_eq_ok hz
-  obtain ⟨e1, _, hz⟩ := bind_eq_ok hz
-  cases Result.ok_injective hz
-  exact hq e1
-
-private theorem positive_err_lift7 {own : Option InputId} {ι : Type _} {A R : ι → Type _}
-    {spec : ∀ i, A i → Cursor pureSignature → R i → Cursor pureSignature → Prop}
-    {ck1 : check.Checker}
-    {α₁ α₂ α₃ α₄ α₅ α₆ : Type} {β : Type}
-    {Q : Sum β (core.result.Result (Option (U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic) × check.Checker) → Prop}
-    {m1 : Result α₁} {m2 : α₁ → Result α₂} {m3 : α₁ → α₂ → Result α₃}
-    {m4 : α₁ → α₂ → α₃ → Result α₄} {m5 : α₁ → α₂ → α₃ → α₄ → Result α₅}
-    {m6 : α₁ → α₂ → α₃ → α₄ → α₅ → Result α₆}
-    {m7 : α₁ → α₂ → α₃ → α₄ → α₅ → α₆ → Result (error_ast.Error error.Diagnostic)}
-    (hq : ∀ e1, Q (.inr (.Err e1, ck1))) :
-    MBodySpec spec (TwinPhys own Q)
-      (.lift (do
-        let x1 ← m1; let x2 ← m2 x1; let x3 ← m3 x1 x2
-        let x4 ← m4 x1 x2 x3; let x5 ← m5 x1 x2 x3 x4
-        let x6 ← m6 x1 x2 x3 x4 x5; let e1 ← m7 x1 x2 x3 x4 x5 x6
-        Result.ok (Sum.inr (core.result.Result.Err e1, ck1)))) := by
-  refine TwinPhys.lift fun z hz => ?_
-  obtain ⟨_, _, hz⟩ := bind_eq_ok hz
   obtain ⟨_, _, hz⟩ := bind_eq_ok hz
   obtain ⟨_, _, hz⟩ := bind_eq_ok hz
   obtain ⟨_, _, hz⟩ := bind_eq_ok hz
@@ -7318,16 +7279,6 @@ private theorem SaveGenState.of_fresh_universe_level {s₀ s s₁ cur : parse.In
 
 /-! ### During-save assembly of `generate_inner`, `generate`, `generate_auxiliary`, and `with_saved_decls_gen_aux_run_of_twin` -/
 
-private theorem body_bind_eval_of {α β : Type} {b : Body pureSignature α} {g : α → Body pureSignature β}
-    {q mid rest : Cursor pureSignature} {a : α} {bval : β}
-    (h1 : b.eval b.entry q = .ok (a, mid))
-    (h2 : (g a).eval (g a).entry mid = .ok (bval, rest)) :
-    (b.bind g).eval (b.bind g).entry q = .ok (bval, rest) := by
-  rw [Body.bind_eval_ok_iff]
-  unfold bindCore
-  rw [h1, bind_ok]
-  exact h2
-
 private theorem declNamesIn_mono {n m : Nat} {d : env.Decl} (h : DeclNamesIn n d) (hle : n ≤ m) :
     DeclNamesIn m d := by
   refine ⟨h.1.trans_le hle, fun p hp => (h.2.1 p hp).trans_le hle, ?_⟩
@@ -8655,19 +8606,7 @@ theorem with_saved_decls_gen_aux_run_of_twin {s₀ s s' : parse.Input}
       obtain ⟨hfail, hchk1, hfwd⟩ := generate_auxiliary_twin_refusal_frame hopen hstage.marks.journaled
         hnst1 haux1 hrm1 legal₁ auxRun
       obtain ⟨hneutral, hpacked⟩ := discard_decls_neutral hstage hact hfail hfwd hdiscard
-      have hdiscN : discarded.names = inner₁.env.names ∧ discarded.name_keys = inner₁.env.name_keys := by
-        unfold env.Environment.discard_decls at hdiscard
-        split at hdiscard
-        · simp only [lift, bind_ok] at hdiscard
-          obtain ⟨_, _, hdiscard⟩ := bind_eq_ok hdiscard
-          obtain ⟨⟨_, _⟩, _, hdiscard⟩ := bind_eq_ok hdiscard
-          obtain ⟨_, _, hdiscard⟩ := bind_eq_ok hdiscard
-          cases Result.ok_injective hdiscard
-          exact ⟨rfl, rfl⟩
-        · simp only [core.mem.drop, bind_ok] at hdiscard
-          obtain ⟨_, _, hdiscard⟩ := bind_eq_ok hdiscard
-          cases Result.ok_injective hdiscard
-          exact ⟨rfl, rfl⟩
+      have hdiscN := discard_decls_name_arenas hdiscard
       have hgrowEntry : Layered.Sim.ArenasExtend s { s with env := ev, transaction_failed := true } := by
         have hback := save_decls_reply_backing hreply hsave
         dsimp only [Layered.Sim.ArenasExtend, NamesPrefix]

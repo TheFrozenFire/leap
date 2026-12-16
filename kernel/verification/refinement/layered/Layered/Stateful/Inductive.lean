@@ -10691,7 +10691,7 @@ private theorem BlockStageNeutral.open_save {s₀ s : parse.Input} {g : RepGhost
       storeInv := storeInvariant }
 
 /-- Discarding the declaration save changes only declaration-map bookkeeping. -/
-private theorem discard_decls_name_arenas {ev ev' : env.Environment} {saved : env.SavedDecls}
+theorem discard_decls_name_arenas {ev ev' : env.Environment} {saved : env.SavedDecls}
     (h : env.Environment.discard_decls ev saved = .ok ev') : ev'.names = ev.names ∧ ev'.name_keys = ev.name_keys := by
   unfold env.Environment.discard_decls at h
   split at h
