@@ -259,6 +259,7 @@ theorem RepStoreCore.of_decl_update {inp inp' : parse.Input}
   obtain ⟨grow, reads, packed⟩ := RepStoreReads.of_decl_update phys.reads envRows terms names nameMap nameKeys
     intern declFlat compact deps hd hn quotValid
   exact ⟨grow, RepStoreCore.of_reads reads unleased, packed⟩
+
 /-- A scope-only term extension preserves the storage representation and the base image. -/
 theorem BlockPackedFrame.of_scope_growth {s : parse.Input} {sc : scope_backend.Storage}
     {rows : U32 → Option env.Decl} (core : RepStoreCore s rows)
