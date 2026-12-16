@@ -905,12 +905,18 @@ impl LspSession {
         }
         lean_meta::add_build_module(&config.module_name);
         lsp_phase("open: dependency set partition");
-        let store = config.set_dir.join("artifacts");
-        let prefetched: Vec<checkpoint::PrefetchedArtifact> = super::par::map(&extra, |m| {
-            checkpoint::prefetch_artifact(&store, &m.header.module, &m.hash, checkpoint::Verify::Skip)
+        // Read only `is_module` in parallel, dropping each `Artifact` immediately so we never hold
+        // more than worker-count file descriptors open at once (`EMFILE` on >1000-module closures).
+        let extra_is_module: Vec<bool> = super::par::map(&extra, |m| {
+            let a = m.open();
+            let data: super::deps::SetModuleData = crate::json::from_slice_deep(
+                a.section(crate::artifact::Section::Module)
+                    .unwrap_or_else(|e| panic!("{}: {e}", m.header.module)),
+            )
+            .expect("restored module data");
+            data.is_module()
         });
-        let extra_is_module: Vec<bool> = prefetched.iter().map(checkpoint::PrefetchedArtifact::is_module).collect();
-        lsp_phase("open: prefetch workspace imports");
+        lsp_phase("open: extra module flags");
         let layout = build_session_layout(
             &base_deps,
             &extra,
@@ -960,19 +966,100 @@ impl LspSession {
         }
 
         lsp_phase("open: session modules");
-        // Restore strict transitive root-package imports (if any) from `set_dir/artifacts`.
-        for (idx, (dep_mod, pf)) in extra.iter().zip(prefetched).enumerate() {
-            let k = layout.deps + idx;
-            if checkpoint::restore_lsp_prefetched(&mut cx, k, &dep_mod.header.module, &dep_mod.hash, pf).is_none() {
-                return Err((
-                    0,
-                    format!(
-                        "stale or incompatible artifact for imported module {}",
-                        dep_mod.header.module
-                    ),
-                ));
+        // Restore strict transitive root-package imports (if any) from `set_dir/artifacts` using a
+        // bounded sliding-window prefetcher (keeps open FDs and memory bounded on 1000+-module closures).
+        if !extra.is_empty() {
+            const WINDOW: usize = 16;
+            let workers = std::thread::available_parallelism()
+                .map(|n| n.get().clamp(1, 4))
+                .unwrap_or(2)
+                .min(extra.len());
+            let store = config.set_dir.join("artifacts");
+            struct Shared {
+                next_produce: usize,
+                next_consume: usize,
+                cancel: bool,
+                slots: Vec<Option<checkpoint::PrefetchedArtifact>>,
             }
-            cx.e.reset();
+            let shared = std::sync::Mutex::new(Shared {
+                next_produce: 0,
+                next_consume: 0,
+                cancel: false,
+                slots: (0..WINDOW).map(|_| None).collect(),
+            });
+            let cv = std::sync::Condvar::new();
+            let mut restore_err: Option<(usize, String)> = None;
+            std::thread::scope(|s| {
+                for _ in 0..workers {
+                    let shared = &shared;
+                    let cv = &cv;
+                    let extra_ref = &extra;
+                    let store_ref = &store;
+                    s.spawn(move || loop {
+                        let idx = {
+                            let mut g = shared.lock().unwrap();
+                            loop {
+                                if g.cancel || g.next_produce >= extra_ref.len() {
+                                    return;
+                                }
+                                if g.next_produce - g.next_consume < WINDOW {
+                                    let i = g.next_produce;
+                                    g.next_produce += 1;
+                                    break i;
+                                }
+                                g = cv.wait(g).unwrap();
+                            }
+                        };
+                        let m = &extra_ref[idx];
+                        let pf = checkpoint::prefetch_artifact(
+                            store_ref,
+                            &m.header.module,
+                            &m.hash,
+                            checkpoint::Verify::Skip,
+                        );
+                        let mut g = shared.lock().unwrap();
+                        if g.cancel {
+                            return;
+                        }
+                        g.slots[idx % WINDOW] = Some(pf);
+                        cv.notify_all();
+                    });
+                }
+                for (idx, dep_mod) in extra.iter().enumerate() {
+                    let pf = {
+                        let mut g = shared.lock().unwrap();
+                        loop {
+                            if let Some(val) = g.slots[idx % WINDOW].take() {
+                                g.next_consume = idx + 1;
+                                cv.notify_all();
+                                break val;
+                            }
+                            g = cv.wait(g).unwrap();
+                        }
+                    };
+                    let k = layout.deps + idx;
+                    if checkpoint::restore_lsp_prefetched(&mut cx, k, &dep_mod.header.module, &dep_mod.hash, pf).is_none() {
+                        let mut g = shared.lock().unwrap();
+                        g.cancel = true;
+                        for slot in &mut g.slots {
+                            *slot = None;
+                        }
+                        cv.notify_all();
+                        restore_err = Some((
+                            0,
+                            format!(
+                                "stale or incompatible artifact for imported module {}",
+                                dep_mod.header.module
+                            ),
+                        ));
+                        break;
+                    }
+                    cx.e.reset();
+                }
+            });
+            if let Some(err) = restore_err {
+                return Err(err);
+            }
         }
 
         lsp_phase("open: workspace imports");
