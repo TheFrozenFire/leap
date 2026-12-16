@@ -334,6 +334,11 @@ impl<C: Core> Elab<C> {
         let n_alts = mi.alt_num_params.len();
         let names: Vec<Name> = (1..=n_alts).map(|i| self.m.st().names.str(m, &format!("congr_eq_{i}"))).collect();
         if self.m.find(names[0]).is_some() {
+            if !self.contains_on_branch(names[0]) {
+                self.replay_realization_of(names[0]);
+                self.note_realized(names[0]);
+                self.aux_name_idx += 1;
+            }
             return Ok(names);
         }
         // `genMatchCongrEqns` works with `etaStruct := .none`, as `getEquationsFor` does: a structure discriminant

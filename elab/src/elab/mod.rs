@@ -701,6 +701,12 @@ pub struct Elab<C: Core> {
     equation_views: predef::EquationViews,
     /// The realizations on the current declaration's branch.
     pub(in crate::elab) branch_realized: rustc_hash::FxHashSet<Name>,
+    /// Inside `realize_const` for an imported constant (`importRealizationCtx?.env`): module-local caches start empty
+    /// at the floor and non-imported constants realized earlier in this module are not yet on this realization branch.
+    pub(in crate::elab) in_imported_realization: bool,
+    pub(in crate::elab) realization_local_consts: rustc_hash::FxHashSet<Name>,
+    pub(in crate::elab) realization_matcher_floor: usize,
+    pub(in crate::elab) realization_aux_lemma_floor: usize,
     /// The command's constants Lean code declared again after going back from the environment of their earlier
     /// constant (`supersede_hidden`).
     pub(in crate::elab) superseded: rustc_hash::FxHashSet<Name>,
@@ -1034,6 +1040,10 @@ impl<C: Core> Elab<C> {
             private_realizations: Default::default(),
             unsafe_cliques: Default::default(),
             branch_realized: Default::default(),
+            in_imported_realization: false,
+            realization_local_consts: Default::default(),
+            realization_matcher_floor: 0,
+            realization_aux_lemma_floor: 0,
             superseded: Default::default(),
             refused_consts: Vec::new(),
             realized_undo: Vec::new(),
@@ -3286,6 +3296,7 @@ impl<C: Core> Elab<C> {
 #[derive(Clone, Copy)]
 pub struct AuxLemma {
     pub name: Name,
+    pub ty: Expr,
     pub private: bool,
     pub defeq: bool,
 }

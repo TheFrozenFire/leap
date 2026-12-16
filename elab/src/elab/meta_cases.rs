@@ -941,7 +941,8 @@ impl<C: Core> Elab<C> {
     /// Lean's `sparseCasesOnCacheExt` lookup: the module's sparse `casesOn` of `ind` with arms for `ctors` and
     /// matching `SparseCasesOnKey.isPrivate` (`isModule && !isExporting`).
     fn find_sparse_cases_on(&mut self, ind: Name, ctors: &[Name], is_private: bool) -> R<Option<Name>> {
-        for entry in self.module_matchers.to_vec().into_iter().rev() {
+        let floor = self.realization_matcher_floor.min(self.module_matchers.len());
+        for entry in self.module_matchers[floor..].to_vec().into_iter().rev() {
             let n = entry.name;
             if self.m.branch_hides(n) {
                 continue;

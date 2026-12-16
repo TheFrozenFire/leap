@@ -543,12 +543,17 @@ impl<C: Core> Elab<C> {
     /// unconditionally saving and restoring the caller's generator even when `base` is unchanged.
     /// Matches `Core.State`'s fresh `auxDeclNGen` inside `realizeConst` and `Meta.realizeValue`.
     pub fn with_fresh_aux_name_base<T>(&mut self, base: Name, f: impl FnOnce(&mut Self) -> T) -> T {
+        let cmd_prefix = self.mk_private_name(Name::ANON);
+        let from_cmd = self.aux_name_base == cmd_prefix && self.aux_name_parents.is_empty();
+        if from_cmd {
+            self.command_aux_name_idx = self.aux_name_idx;
+        }
         let saved = std::mem::replace(&mut self.aux_name_base, base);
         let saved_idx = std::mem::replace(&mut self.aux_name_idx, 1);
         let saved_parents = std::mem::take(&mut self.aux_name_parents);
         let r = f(self);
         self.aux_name_base = saved;
-        self.aux_name_idx = saved_idx;
+        self.aux_name_idx = if from_cmd { self.command_aux_name_idx } else { saved_idx };
         self.aux_name_parents = saved_parents;
         r
     }
@@ -587,10 +592,22 @@ impl<C: Core> Elab<C> {
         // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
         let start = self.realization_start();
+        let imported_owner = self.m.module_of(owner).is_some();
+        let prev_imp = self.in_imported_realization;
+        if imported_owner { self.in_imported_realization = true; }
+        let prev_local = if imported_owner { std::mem::take(&mut self.realization_local_consts) } else { Default::default() };
+        let prev_mfloor = if imported_owner { std::mem::replace(&mut self.realization_matcher_floor, matchers) } else { self.realization_matcher_floor };
+        let prev_afloor = if imported_owner { std::mem::replace(&mut self.realization_aux_lemma_floor, aux_lemmas) } else { self.realization_aux_lemma_floor };
         // A private constant's auxiliary declarations are named under the realizing module, as Lean re-privatizes the
         // prefix: two modules that realize it independently declare distinct auxiliaries, which an importer of both takes.
         let base = if self.m.st_ref().names.is_private(key) { self.mk_private_name(key) } else { key };
         let r = self.as_realization_of(owner, |me| me.in_task_log(|me| me.with_realization_quot_context(|me| me.with_fresh_aux_name_base(base, realize))));
+        self.in_imported_realization = prev_imp;
+        if imported_owner {
+            self.realization_local_consts = prev_local;
+            self.realization_matcher_floor = prev_mfloor;
+            self.realization_aux_lemma_floor = prev_afloor;
+        }
         if fresh && r.is_ok() {
             self.memoize_realization(key, start);
             let made = self.realized_by[&key].consts.clone();
@@ -1441,6 +1458,9 @@ impl<C: Core> Elab<C> {
     /// declarations outside any declaration's `withDeclName`; its index carried to the rest of the file.
     pub(crate) fn with_command_aux_names<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let command_prefix = self.mk_private_name(Name::ANON);
+        if self.aux_name_base == command_prefix && self.aux_name_parents.is_empty() {
+            return f(self);
+        }
         let idx = self.command_aux_name_idx;
         let saved = (
             std::mem::replace(&mut self.aux_name_base, command_prefix),
@@ -2249,7 +2269,12 @@ impl<C: Core> Elab<C> {
 
     pub(in crate::elab) fn fork_command_aux_names(&mut self, n: usize) {
         if self.m.opts().elab_async {
-            self.command_aux_name_idx += n;
+            let cmd_prefix = self.mk_private_name(Name::ANON);
+            if self.aux_name_base == cmd_prefix && self.aux_name_parents.is_empty() {
+                self.aux_name_idx += n;
+            } else {
+                self.command_aux_name_idx += n;
+            }
         }
     }
 

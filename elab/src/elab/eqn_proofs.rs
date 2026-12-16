@@ -188,6 +188,9 @@ impl<C: Core> Elab<C> {
     /// Lean's `Environment.contains n` (`skipRealize := true`): `n` is a constant of this branch, not one an earlier
     /// declaration's asynchronous proof realized only there (the command's frontend linters see those).
     pub(in crate::elab) fn contains_on_branch(&self, n: Name) -> bool {
+        if self.in_imported_realization && self.m.module_of(n).is_none() && !self.realization_local_consts.contains(&n) {
+            return false;
+        }
         self.m.find(n).is_some() && !self.dropped_realized.contains(&n)
             && !(self.async_realized.contains(&n) && !self.branch_realized.contains(&n) && !self.linter_realized.contains(&n))
     }
@@ -202,6 +205,9 @@ impl<C: Core> Elab<C> {
 
     /// `n` realized on the current branch.
     pub(in crate::elab) fn note_realized(&mut self, n: Name) {
+        if self.in_imported_realization {
+            self.realization_local_consts.insert(n);
+        }
         self.dropped_realized.remove(&n);
         let old = (self.branch_realized.contains(&n), self.async_realized.contains(&n));
         self.branch_realized.insert(n);
@@ -803,8 +809,14 @@ impl<C: Core> Elab<C> {
 
     /// Lean's reserved name actions for `n` when it is not a constant yet: realize the lemmas it names.
     pub(in crate::elab) fn realize_reserved(&mut self, n: Name) -> R<()> {
+        if self.contains_on_branch(n) {
+            self.replay_realization_of(n);
+            return Ok(());
+        }
         if self.m.find(n).is_some() {
             self.replay_realization_of(n);
+            self.note_realized(n);
+            self.aux_name_idx += 1;
             return Ok(());
         }
         match self.reserved_name(n) {

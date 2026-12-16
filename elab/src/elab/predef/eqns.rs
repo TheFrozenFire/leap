@@ -241,7 +241,13 @@ impl<C: Core> Elab<C> {
         if self.m.find(name).is_some() {
             // `env.contains` sees this branch's constants: the `eq_def` of a non-recursive definition that an earlier
             // declaration's asynchronous proof realized is made again here only when asked to (`nonRec`).
-            if self.contains_on_branch(name) || non_rec || self.is_recursive_definition(c) {
+            if self.contains_on_branch(name) {
+                return Ok(Some(name));
+            }
+            if non_rec || self.is_recursive_definition(c) {
+                self.replay_realization_of(name);
+                self.note_realized(name);
+                self.aux_name_idx += 1;
                 return Ok(Some(name));
             }
             return Ok(None);

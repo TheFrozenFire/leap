@@ -2266,7 +2266,8 @@ impl<C: Core> Elab<C> {
     /// Lean's `matcherExt` lookup first tries the current privacy, then public matchers in a private context.
     fn find_module_matcher(&self, value: Expr, private: bool, compile: bool) -> Option<Name> {
         let mut public_match = None;
-        for entry in self.module_matchers.iter().rev() {
+        let floor = self.realization_matcher_floor.min(self.module_matchers.len());
+        for entry in self.module_matchers[floor..].iter().rev() {
             // A matcher of an environment Lean code went back from is not the caller's (`Meta::branch_hides`).
             if !self.m.info().matchers.contains_key(&entry.name) || self.m.branch_hides(entry.name) {
                 continue;
