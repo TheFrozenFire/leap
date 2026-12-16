@@ -20762,10 +20762,11 @@ private def GenHeadClosed (C : Model.Name → Prop) (nreg : Nat) : GenHead → P
   | .privFam _ | .privCtor _ _ => True
 
 private theorem genTerm_allHeads_openAt {Q : GenHead → Prop} {xs : List Nat} {t : GenTerm}
-    (ht : GenTerm.AllHeads Q t) : GenTerm.AllHeads Q (t.openAt xs) :=
-  genTerm_allHeads_mapVars
-    (fun d i => by split <;> trivial)
-    (fun _ _ => trivial) 0 ht
+    (ht : GenTerm.AllHeads Q t) : GenTerm.AllHeads Q (t.openAt xs) := by
+  unfold OpenTermH.openAt
+  refine genTerm_allHeads_mapVars ?_ ?_ 0 ht
+  · intro d i; split <;> trivial
+  · intro _ _; trivial
 
 private theorem genTerm_allHeads_instLamsT {Q : GenHead → Prop} :
     ∀ (vs : List GenTerm) (t out : GenTerm),
@@ -21015,6 +21016,7 @@ private theorem genTerm_toTerm?_allHeads {C : Model.Name → Prop} {nreg : Nat} 
 private theorem list_mapM_mem {α β : Type} {f : α → Option β} {xs : List α} {ys : List β}
     (h : xs.mapM f = some ys) : ∀ y ∈ ys, ∃ x ∈ xs, f x = some y := by
   have hrel := List.mapM_eq_some_iff_forall₂.mp h
+  clear h
   induction hrel with
   | nil => intro _ hy; cases hy
   | cons hhd _ ih =>
