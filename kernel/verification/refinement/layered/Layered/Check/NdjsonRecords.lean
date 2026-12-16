@@ -87,51 +87,7 @@ private theorem base_decl_fields {inp : parse.Input} {v : json.Value} {kind : en
 
 
 
-/-- The quotient entry admits only the four required fields, so the declaration
-it hands to `quotient::declare` has clear safety flags and no identity. -/
-theorem quotient_add_safe_frame {inp inp' : parse.Input} {v : json.Value}
-    (h : quotient.add inp v = Result.ok (.Ok (), inp')) :
-    ∃ (kind : Str) (s : String) (d : env.Decl),
-      core.convert.IntoFrom.into alloc.string.String.Insts.CoreConvertFromShared0Str kind = Result.ok s ∧
-      parse.Input.base_decl inp v (.Quot s) = Result.ok (.Ok d) ∧
-      quotient.declare inp d kind = Result.ok (.Ok (), inp') ∧
-      d.kind = .Quot s ∧ d.unsafe_ = false ∧ d.«partial» = false ∧ d.identity = none := by
-  unfold quotient.add at h
-  obtain ⟨keys, keysAt, h⟩ := bind_eq_ok h
-  obtain ⟨r, shape, h⟩ := bind_eq_ok h
-  cases r with
-  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-  | Ok accepted =>
-    obtain ⟨r1, -, h⟩ := bind_eq_ok h
-    cases r1 with
-    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-    | Ok v1 =>
-      obtain ⟨r2, -, h⟩ := bind_eq_ok h
-      cases r2 with
-      | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-      | Ok val =>
-        obtain ⟨kind, -, h⟩ := bind_eq_ok h
-        obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-        obtain ⟨r3, hr3, h⟩ := bind_eq_ok h
-        cases r3 with
-        | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-        | Ok d =>
-          have keyList : keys.val = [toStr "name", toStr "levelParams", toStr "type", toStr "kind"] := by
-            cases Result.ok_injective keysAt
-            rfl
-          obtain ⟨⟨declKind, partialFlag, identity, _⟩, flag, flagAt, flagAbsent⟩ := base_decl_fields hr3
-          exact ⟨kind, s1, d, hs1, hr3, h, declKind,
-            flagAbsent (ndjson_quotient_no_unsafe shape keyList flagAt), partialFlag, identity⟩
 
-/-- `quotient::add` (`quotient.rs:9-15`) reads the quotient kind and declares the record's declaration,
-built by `base_decl` with that kind, with `quotient::declare`. -/
-theorem quotient_add_frame {inp inp' : parse.Input} {v : json.Value}
-    (h : quotient.add inp v = Result.ok (.Ok (), inp')) :
-    ∃ (kind : Str) (s : String) (d : env.Decl),
-      core.convert.IntoFrom.into alloc.string.String.Insts.CoreConvertFromShared0Str kind = Result.ok s ∧
-      parse.Input.base_decl inp v (.Quot s) = Result.ok (.Ok d) ∧ quotient.declare inp d kind = Result.ok (.Ok (), inp') := by
-  obtain ⟨kind, s, d, spelling, base, declared, _⟩ := quotient_add_safe_frame h
-  exact ⟨kind, s, d, spelling, base, declared⟩
 
 
 end Layered.Check

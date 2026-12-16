@@ -3861,29 +3861,6 @@ private theorem prepareNested {u : Bool} {rows : U32 → Option env.Decl} {inp i
       cases hmem
   exact ⟨pqs, G1, shape1, grow1, ih, checksHolder, vk, store1⟩
 
-/-- A safe nested prefix passes its original safety flag to the generated block. -/
-theorem nested_prefix_safe {rows : U32 → Option env.Decl} {inp inp1 inp2 : parse.Input}
-    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {nst nst1 nst2 : inductive.Nested}
-    {G : Ghost} {checks checks1 : nbe.Store} {nested : Usize}
-    (hok : StoreOK inp.t.u.levels inp.t.scope) (hw : LevelArenaWF inp.t.u.levels) (hi : InstOK inp.t)
-    (env : EnvOK inp.t inp.env inp.context rows) (names : NameMapTotal inp.env)
-    (route : SpellingRouteTotal inp) (cache : CachedContextOK inp)
-    (holder : HolderOK inp.t inp.env checks.verdict_known checks.native)
-    (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
-    (store : StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G checks inp.env)
-    (tables : NameTablesOK inp.env) (compact : inp.env.compact_name_intern = none)
-    (indsOK : ∀ i ∈ inds.val, DeclFacts inp.t inp.env i.d)
-    (ctorsOK : ∀ c ∈ ctors.val, DeclFacts inp.t inp.env c.d ∧ c.fields.val ≤ 2 ^ 32)
-    (safeI : ∀ i ∈ inds.val, i.d.unsafe_ = false) (safeC : ∀ c ∈ ctors.val, c.d.unsafe_ = false)
-    (hnew : inductive.Nested.new inp checks inds ctors = .ok (.Ok nst, inp1, checks1))
-    (hreplace : inductive.Nested.replace_ctors nst inp1 = .ok (.Ok (), nst1, inp2))
-    (hcount : inductive.Nested.set_nested_count nst1 nested = .ok nst2) :
-    nst2.unsafe_ = false := by
-  obtain ⟨_, _, _, _, prior, _, _, _⟩ :=
-    prepareNested (vs := checks.native) hok hw hi env names route cache holder base store tables compact indsOK ctorsOK safeI safeC hnew
-  obtain ⟨_, _, replaced⟩ := replaceCtorsPrepared hreplace prior
-  rw [(setNestedCount hcount).1]
-  exact replaced.safe
 
 
 /-- The nested pass of `generate_nested` on a block it finds nested occurrences in, from a clean idle input
@@ -3937,47 +3914,6 @@ def NestedPrefixFrameAt (u : Bool) : Prop :=
       i.d.unsafe_ = u) ∧
     (∀ c ∈ nst2.ctors.val, c.d.ty.val < termLen inpR.t.scope ∧
       (DeclFacts inpR.t inpR.env c.d ∧ c.fields.val ≤ 2 ^ 32) ∧ c.d.unsafe_ = u) ∧
-    nst2.inds.val.length ≤ auxrecnames.val.length ∧ (∀ n ∈ auxrecnames.val, RecGood inpR.env n) ∧
-    NestedRestoreOK inpR.t nst2 ∧ (∀ p ∈ recmap.val, RecGood inpR.env p.2) ∧
-    SpellingRouteTotal inpR ∧ inpR.env.compact_name_intern = none
-
-def NestedPrefixFrame : Prop :=
-  ∀ (rows : U32 → Option env.Decl) (inp inp1 inp2 inpR : parse.Input) (inds : Slice inductive.Ind)
-    (ctors : Slice inductive.Ctor) (recnames : Slice U32) (nst nst1 nst2 : inductive.Nested) (nested : Usize)
-    (auxrecnames : alloc.vec.Vec U32) (recmap : alloc.vec.Vec (U32 × U32)) (G : Ghost) (checks checks1 : nbe.Store),
-    StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
-    EnvOK inp.t inp.env inp.context rows →
-    NameMapTotal inp.env → SpellingRouteTotal inp →
-    CachedContextOK inp →
-    HolderOK inp.t inp.env checks.verdict_known checks.native →
-    HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 →
-    StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G checks inp.env →
-    NameTablesOK inp.env → inp.env.compact_name_intern = none →
-    (∀ i ∈ inds.val, DeclFacts inp.t inp.env i.d) →
-    (∀ c ∈ ctors.val, DeclFacts inp.t inp.env c.d ∧ c.fields.val ≤ 2 ^ 32) →
-    (∀ i ∈ inds.val, i.d.unsafe_ = false) → (∀ c ∈ ctors.val, c.d.unsafe_ = false) →
-    inds.val.length ≤ recnames.val.length → (∀ rn ∈ recnames.val, RecGood inp.env rn) →
-    inductive.Nested.new inp checks inds ctors = Result.ok (.Ok nst, inp1, checks1) →
-    inductive.Nested.replace_ctors nst inp1 = Result.ok (.Ok (), nst1, inp2) → nst1.mapping.val ≠ [] →
-    inductive.Nested.set_nested_count nst1 nested = Result.ok nst2 →
-    inductive.Nested.recursor_names nst2 inp2 inds recnames = Result.ok (.Ok (auxrecnames, recmap), inpR) →
-    inpR = { inp with t := inpR.t, env := inpR.env } ∧
-    inpR.views = inp.views ∧
-    TermsGrow inp.t inpR.t ∧ ArenaExtends inp.env.names inpR.env.names ∧
-    EnvOK inpR.t inpR.env inpR.context rows ∧
-    nbe.Known.new inpR.env inpR.context = nbe.Known.new inp.env inp.context ∧
-    inpR.env.decls = inp.env.decls ∧
-    NameMapTotal inpR.env ∧ NameTablesOK inpR.env ∧
-    NamesGrow inp.env inpR.env ∧ NamesKeep inp.env inpR.env ∧ ArenaExtends inp.env.name_keys inpR.env.name_keys ∧
-    (∀ snaps, EnvJournaled inp.env snaps → EnvJournaled inpR.env snaps) ∧
-    CachedContextOK inpR ∧
-    HolderOK inpR.t inpR.env checks1.verdict_known checks1.native ∧
-    HolderOK inpR.t inpR.env inpR.base_verdicts.1 inpR.base_verdicts.2 ∧
-    (∃ G', StoreInv (staticWorld inpR.t inpR.env inp.context inp.context.known) G' checks1 inpR.env) ∧
-    (∀ i ∈ nst2.inds.val, i.d.ty.val < termLen inpR.t.scope ∧ DeclFacts inpR.t inpR.env i.d ∧
-      i.d.unsafe_ = false) ∧
-    (∀ c ∈ nst2.ctors.val, c.d.ty.val < termLen inpR.t.scope ∧
-      (DeclFacts inpR.t inpR.env c.d ∧ c.fields.val ≤ 2 ^ 32) ∧ c.d.unsafe_ = false) ∧
     nst2.inds.val.length ≤ auxrecnames.val.length ∧ (∀ n ∈ auxrecnames.val, RecGood inpR.env n) ∧
     NestedRestoreOK inpR.t nst2 ∧ (∀ p ∈ recmap.val, RecGood inpR.env p.2) ∧
     SpellingRouteTotal inpR ∧ inpR.env.compact_name_intern = none
@@ -4051,12 +3987,6 @@ theorem nestedPrefixFrameAt (u : Bool) : NestedPrefixFrameAt u := by
     obtain ⟨facts, bound, safe⟩ := final.ctors c mem
     obtain ⟨raw, read, _⟩ := facts.1
     exact ⟨rawTermDenotes_lt final.store.terms.store read, ⟨facts, bound⟩, safe⟩
-
-/-- `NestedPrefixFrame` is the `u = false` instance of `NestedPrefixFrameAt`. -/
-theorem nestedPrefixFrame : NestedPrefixFrame :=
-  fun rows inp inp1 inp2 inpR inds ctors recnames nst nst1 nst2 nested auxrecnames recmap G checks checks1 =>
-    nestedPrefixFrameAt false rows inp inp1 inp2 inpR inds ctors recnames nst nst1 nst2 nested auxrecnames
-      recmap G checks.native checks checks1
 
 /-! ### Zero-rank template growth and rewind -/
 

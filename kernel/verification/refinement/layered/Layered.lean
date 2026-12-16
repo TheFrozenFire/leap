@@ -4,7 +4,6 @@ import Layered.Host.FineProgramM6
 import Layered.Check.AddTyped
 import Layered.Check.AddTypedRecords
 import Layered.Check.AddTypedFlat
-import Layered.Check.ArenaShrink
 import Layered.Check.BuiltinsValidateFrame
 import Layered.Check.CheckBlockBasics
 import Layered.Check.ValidateFrameProof
