@@ -10,6 +10,8 @@
 
 2026-12-05 — Amended: X1's first capture hypothesis is the agreement of each installed capture with its row's cells below the row's roots, in place of equality of the cells. This weakens a premise of the module theorem.
 
+The [standalone proof of `module_arms`](https://github.com/zksecurity/leap/blob/row24-two-process-witness/kernel/verification/refinement/theory/ModuleTheory/ModuleTheorem.lean) gives the Lean statement for this design. The [stateful DAG theorem](stateful-layer-m6.md) uses the transport and coupling lemmas it imports directly or through the quotient proof. It has no dependency on the standalone module theorem.
+
 This is the pure half of the module and artifact milestone. It is Lean over Metalean's rules and over the pure objects of the [session interface](session-interface.md) and the [module interface](module-interface.md); it mentions no Rust state, no bytes and no extracted code. It proves that a coupled diagram of worlds can be extended at a record whose step was justified at another cut: at a larger cut of the same input, at a second build of the same content, and at a receiver that replays a section. The [session theory](session-theory.md) and the [inductive theory](inductive-theory.md) justify a step at the cut where the checker ran; this plan moves it.
 
 The placement and world-morphism results below are relative to a selection. The DAG proof instantiates a different source relation: `DagWiring` supplies earlier producer sites, and `deps_correspond` uses the writer’s and receiver’s certified sections to construct the renaming. See [the DAG induction](stateful-layer-m6.md#42-proof-architecture-dag_trace_sim-lemma-d-and-lemma-d).
