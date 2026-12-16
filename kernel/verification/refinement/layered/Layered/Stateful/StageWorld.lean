@@ -476,35 +476,6 @@ private theorem stage_spells {W : World} {g : GenContextC} {resolve : U32 → Op
       simp only [row, good.1, good.2, and_self, ↓reduceIte]
       exact ⟨o, rfl⟩
 
-private theorem stage_axiom_row {L : LogicalWorld} {d : DeclInfo} {occ : Occurrence}
-    {hnd : d.params.Nodup} {ℓ : Nat} (eq : ℓ = d.params.length)
-    {η : Head L.ζ (.const .axiom ℓ)} {u : Level ℓ} {A : Expr L.ζ ℓ 0}
-    (kind : d.kind = .Axiom) (coord : L.B.coord occ = some (.const .axiom ℓ η))
-    (ty : (L.E.get η).constType = A)
-    (read : ExprDenotes L.E .all L.B L.nodes L.srcLevels d.params hnd .nil (fun _ => none)
-      d.ty (eq ▸ A))
-    (proj : ExprProjTeleOK L.E L.B L.nodes d.ty (eq ▸ A : Expr L.ζ d.params.length 0))
-    (typed : L.E[.nil] ⊢ A : .sort u) : RowReadsAsC L d occ := by
-  subst ℓ
-  refine ⟨.const .axiom d.params.length η, hnd, A, u,
-    coord, read, proj, typed, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro ℓ ls hlen
-    dsimp only
-    let lsFun : Param d.params.length → Level ℓ := fun i => ls[i.val]'(by have := i.isLt; omega)
-    refine ⟨.const η lsFun, ?_, ?_⟩
-    · simp [denoteCoord, Leap.EndStatement.listToFinFun, hlen, lsFun]
-    · have hinst := Defeq.instLevel lsFun typed
-      have hconst := Defeq.constDF (E := L.E) (Γ := .nil) (η := η)
-        (ls := lsFun) (l := u{lsFun})
-        (by simpa [ty, Expr.wkClosed] using hinst)
-      rw [← ty]
-      simpa [Expr.wkClosed] using hconst
-  · intro _ _ hk; rw [kind] at hk; cases hk
-  · intro _ _ _ _ _ _ _ _ _ hk; rw [kind] at hk; cases hk
-  · intro _ _ _ hk; rw [kind] at hk; cases hk
-  · intro _ _ _ _ _ _ _ hk; rw [kind] at hk; cases hk
-  · intro _ hk; rw [kind] at hk; cases hk
-
 private theorem stage_cast_map {ζ ζ' : Sigs} {m n : Nat} (e : m = n)
     (x : Expr ζ m 0) (f : Sigs.Prefix ζ ζ') :
     (e ▸ x.map f : Expr ζ' n 0) = (e ▸ x : Expr ζ n 0).map f := by
@@ -537,7 +508,7 @@ private theorem stage_read {P : Model.Pred} {ν : Model.Renaming} {W : World} {g
     exact params
   have nd := nodup_of_decode pair hnd
   let pre := axEnvPrefix P.E fe.A k (Nat.le_refl k)
-  refine stage_axiom_row (hnd := nd) (A := (fe.A j).map pre.sigs) (u := fe.uA j)
+  refine rowReadsAsC_axiom (hnd := nd) (A := (fe.A j).map pre.sigs) (u := fe.uA j)
     pair.length_eq.symm kind coord ?_ ?_ ?_ ?_
   · unfold pre
     rw [axEnvPrefix_sigs]
@@ -599,6 +570,8 @@ theorem stage_world_agrees {P : Model.Pred} {ν : Model.Renaming} {W : World} {g
       (∀ sp, B.support sp = (g.resolve sp).bind fun h => B.resolve h) ∧
       (∀ {ι} (η : Head _ (.inductive ι)), B.indDecor η =
         (Model.axRoles P.ρ fe.A family hi hf k (Nat.le_refl _)).indDecor η) ∧
+      BindingTableExtends (predBindingTable P ν g decodeName C hc.decodeInj) B
+        (axEnvPrefix P.E fe.A k (Nat.le_refl k)) ∧
       WorldAgreesC (stageWorld W C decodeName (List.ofFn headOf)) g K
         { ζ := _
           E := Leap.SessionTheory.axEnv P.E fe.A
@@ -618,7 +591,7 @@ theorem stage_world_agrees {P : Model.Pred} {ν : Model.Renaming} {W : World} {g
   let pre := axEnvPrefix P.E fe.A k (Nat.le_refl k)
   obtain ⟨B, resolve, cone, head, slot, decor, ext⟩ :=
     stage_table fe g hc.decodeInj hHosts hi hf hheadInj hheadsOut
-  refine ⟨B, resolve, cone, head, slot, decor, ?_⟩
+  refine ⟨B, resolve, cone, head, slot, decor, ext, ?_⟩
   let old := predBindingTable P ν g decodeName C hc.decodeInj
   have base := worldAgreesC_of_hosts (K := K) (ps := ps) (hnd := hpsnd) (u := u) (p := p)
     hc hHosts hClosed hNatVer

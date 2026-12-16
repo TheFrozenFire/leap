@@ -8361,6 +8361,36 @@ theorem worldAgrees_extend_step_lifted {W₀ W₁ : World} {g₀ g₁ : GenConte
     (nativeSound_lift_step hL₀ stepPre hext hNativeSplit)
     (propProjMotiveOK_lift_step hL₀ stepPre hext hdecInj hReflect hPropSplit)
 
+/-- An axiom row reads at its coordinate whenever the entry there has the denoted type. -/
+theorem rowReadsAsC_axiom {L : LogicalWorld} {d : DeclInfo} {occ : Occurrence}
+    {hnd : d.params.Nodup} {ℓ : Nat} (eq : ℓ = d.params.length)
+    {η : Head L.ζ (.const .axiom ℓ)} {u : Level ℓ} {A : Expr L.ζ ℓ 0}
+    (kind : d.kind = .Axiom) (coord : L.B.coord occ = some (.const .axiom ℓ η))
+    (ty : (L.E.get η).constType = A)
+    (read : ExprDenotes L.E .all L.B L.nodes L.srcLevels d.params hnd .nil (fun _ => none)
+      d.ty (eq ▸ A))
+    (proj : ExprProjTeleOK L.E L.B L.nodes d.ty (eq ▸ A : Expr L.ζ d.params.length 0))
+    (typed : L.E[.nil] ⊢ A : .sort u) : RowReadsAsC L d occ := by
+  subst ℓ
+  refine ⟨.const .axiom d.params.length η, hnd, A, u,
+    coord, read, proj, typed, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro ℓ ls hlen
+    dsimp only
+    let lsFun : Param d.params.length → Level ℓ := fun i => ls[i.val]'(by have := i.isLt; omega)
+    refine ⟨.const η lsFun, ?_, ?_⟩
+    · simp [denoteCoord, Leap.EndStatement.listToFinFun, hlen, lsFun]
+    · have hinst := Defeq.instLevel lsFun typed
+      have hconst := Defeq.constDF (E := L.E) (Γ := .nil) (η := η)
+        (ls := lsFun) (l := u{lsFun})
+        (by simpa [ty, Expr.wkClosed] using hinst)
+      rw [← ty]
+      simpa [Expr.wkClosed] using hconst
+  · intro _ _ hk; rw [kind] at hk; cases hk
+  · intro _ _ _ _ _ _ _ _ _ hk; rw [kind] at hk; cases hk
+  · intro _ _ _ hk; rw [kind] at hk; cases hk
+  · intro _ _ _ _ _ _ _ hk; rw [kind] at hk; cases hk
+  · intro _ hk; rw [kind] at hk; cases hk
+
 /-- `RowReadsAsC` for a newly admitted `Axiom` declaration at
 `E₁ = E₀.snoc (.axiom ty₀)`, `rc = .const .axiom d.params.length .here`. -/
 theorem rowReadsAsC_new_axiom {ζ₀ : Sigs} {E₀ : Env ζ₀}
@@ -8378,23 +8408,8 @@ theorem rowReadsAsC_new_axiom {ζ₀ : Sigs} {E₀ : Env ζ₀}
     (htyTy : (E₀.snoc (.axiom ty₀))[.nil] ⊢ ty₀.map (.step .refl) : .sort u) :
     RowReadsAsC (LogicalWorld.mk (ζ₀.snoc (.const .axiom d.params.length))
       (E₀.snoc (.axiom ty₀)) hE₁ pre₁ B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁) d occ := by
-  refine ⟨.const .axiom d.params.length .here, hnd, ty₀.map (.step .refl), u,
-    hco, htyD, htyP, htyTy, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro ℓ ls hlen
-    dsimp only
-    let lsFun : Param d.params.length → Level ℓ := fun i => ls[i.val]'(by have := i.isLt; omega)
-    refine ⟨.const .here lsFun, ?_, ?_⟩
-    · simp [denoteCoord, Leap.EndStatement.listToFinFun, hlen, lsFun]
-    · have hinst := Defeq.instLevel lsFun htyTy
-      simpa [Entry.constType, Entry.map, Env.get, Expr.wkClosed] using
-        (Defeq.constDF (E := E₀.snoc (.axiom ty₀)) (Γ := .nil) (η := .here)
-          (ls := lsFun) (l := u{lsFun})
-          (by simpa [Entry.constType, Entry.map, Env.get, Expr.wkClosed] using hinst))
-  · intro _ _ hk; rw [hKind] at hk; cases hk
-  · intro _ _ _ _ _ _ _ _ _ hk; rw [hKind] at hk; cases hk
-  · intro _ _ _ hk; rw [hKind] at hk; cases hk
-  · intro _ _ _ _ _ _ _ hk; rw [hKind] at hk; cases hk
-  · intro _ hk; rw [hKind] at hk; cases hk
+  exact rowReadsAsC_axiom (hnd := hnd) (A := ty₀.map (.step .refl)) (u := u) rfl
+    hKind hco rfl htyD htyP htyTy
 
 /-- `RowReadsAsC` for a newly admitted `Opaque` declaration at
 `E₁ = E₀.snoc (.opaque ty₀)`, `rc = .const .opaque d.params.length .here`. -/

@@ -663,13 +663,15 @@ private theorem former_index_reads {W : World} {T : LocalTable} {ctx : Ctx} {S :
       (by rw [varTele_toCtx]; exact wfPre)
       ⟨.sort u, by rw [varTele_toCtx, varTele_letSubst, Expr.subst_id]; exact typed⟩
 
-private theorem former_domain_schema {en : nbe.Engine} {T : LocalTable} {Δ : Ctx}
+private theorem former_domain_schema {gate : LitGate} {en : nbe.Engine} {T : LocalTable} {Δ : Ctx}
     {w ef : U32} {xs : List (U32 × U32)}
     (steps : TeleStepsClean (engineWorld en) T Δ (termCell en.t.scope) w xs ef)
-    (start : TermHasLit (engineWorld en).node strGate w → ∃ i, (engineWorld en).StringTypeSchema i)
+    (start : TermHasLit (engineWorld en).node gate w → (gate.nat = true ∧ ∃ n, (engineWorld en).ReservedSafe (engineWorld en).known.nat n) ∨
+      (gate.str = true ∧ ∃ i, (engineWorld en).StringTypeSchema i))
     (cells : ∀ k (hk : k < xs.length), ∃ i, termCell en.t.scope (xs[k]'hk).1.val = some (.Free i)) :
-    ∀ k (hk : k < xs.length), TermHasLit (engineWorld en).node strGate (xs[k]'hk).2 →
-      ∃ i, (engineWorld en).StringTypeSchema i := by
+    ∀ k (hk : k < xs.length), TermHasLit (engineWorld en).node gate (xs[k]'hk).2 →
+      (gate.nat = true ∧ ∃ n, (engineWorld en).ReservedSafe (engineWorld en).known.nat n) ∨
+      (gate.str = true ∧ ∃ i, (engineWorld en).StringTypeSchema i) := by
   induction steps with
   | stop => intro k hk; cases hk
   | @pi e a b x e2 e3 ef xs rb rx cell body arg inst step _ ih =>
@@ -682,11 +684,30 @@ private theorem former_domain_schema {en : nbe.Engine} {T : LocalTable} {Δ : Ct
       rcases step with rfl | ⟨cert, -⟩
       · obtain ⟨i, free⟩ := cells 0 (Nat.zero_lt_succ _)
         have eq : rx = .free i := arg.functional (.free free)
-        have raw := Layered.Nbe.RawTermDenotes.hasLit (g := strGate) inst reached
+        have raw := Layered.Nbe.RawTermDenotes.hasLit (g := gate) inst reached
         exact start (.piBody cell (Layered.Nbe.RawTermDenotes.termHasLit body (RawHasLit.substBlock
           (fun y hy => by simp only [List.mem_singleton] at hy; subst y; rw [eq]; exact id) raw)))
       · obtain ⟨_, _, _, _, _, _, _, _, inf, -⟩ := cert
-        exact Replays.inferFull_stringSchema inf reached
+        exact Derives.inferFullLit (g := gate) inf.derives_current reached
+
+/-- A literal in a selected former domain has the support required by full inference,
+including domains exposed by reduction along the telescope. -/
+theorem former_binder_lit {gate : LitGate} {en : nbe.Engine} {T : LocalTable} {Δ : Ctx}
+    {gs : Option inductive.Gadgets} {params : alloc.vec.Vec U32}
+    {ty : U32} {np : Nat} {xs : List (U32 × U32)} {ul : Lvl}
+    {l : U32} (cert : FormerCertCleanAt (engineWorld en) T Δ en gs params ty np xs ul l) :
+    ∀ k (hk : k < xs.length), TermHasLit (engineWorld en).node gate (xs[k]'hk).2 →
+      (gate.nat = true ∧ ∃ n, (engineWorld en).ReservedSafe (engineWorld en).known.nat n) ∨
+      (gate.str = true ∧ ∃ i, (engineWorld en).StringTypeSchema i) := by
+  have cells := cert.binder_cells
+  obtain ⟨_, _, _, _, _, inf, _, first, steps, -⟩ := cert
+  refine former_domain_schema steps ?_ (fun k hk => by
+    obtain ⟨i, cell, -⟩ := cells k hk
+    exact ⟨i, cell⟩)
+  rcases first with rfl | ⟨changed, -⟩
+  · exact Derives.inferFullLit (g := gate) inf.derives_current
+  · obtain ⟨_, _, _, _, _, _, _, _, inf', -⟩ := changed
+    exact Derives.inferFullLit (g := gate) inf'.derives_current
 
 private theorem former_binder_schema {en : nbe.Engine} {T : LocalTable} {Δ : Ctx}
     {gs : Option inductive.Gadgets} {params : alloc.vec.Vec U32}
@@ -694,15 +715,10 @@ private theorem former_binder_schema {en : nbe.Engine} {T : LocalTable} {Δ : Ct
     {l : U32} (cert : FormerCertCleanAt (engineWorld en) T Δ en gs params ty np xs ul l) :
     ∀ k (hk : k < xs.length), TermHasLit (engineWorld en).node strGate (xs[k]'hk).2 →
       ∃ i, (engineWorld en).StringTypeSchema i := by
-  have cells := cert.binder_cells
-  obtain ⟨_, _, _, _, _, inf, _, first, steps, -⟩ := cert
-  refine former_domain_schema steps ?_ (fun k hk => by
-    obtain ⟨i, cell, -⟩ := cells k hk
-    exact ⟨i, cell⟩)
-  rcases first with rfl | ⟨changed, -⟩
-  · exact Replays.inferFull_stringSchema inf
-  · obtain ⟨_, _, _, _, _, _, _, _, inf', -⟩ := changed
-    exact Replays.inferFull_stringSchema inf'
+  intro k hk lit
+  rcases former_binder_lit (gate := strGate) cert k hk lit with ⟨eq, -⟩ | ⟨-, schema⟩
+  · cases eq
+  · exact schema
 
 private theorem former_slot_schema {en : nbe.Engine} {xa : U32 × U32}
     {idx pt : U32} {o : Option U32}

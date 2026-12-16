@@ -1800,6 +1800,7 @@ private theorem node_eq {nodes : Nat → Option expr_ast.Node} {e : U32} {a b : 
     (h : nodes e.val = some a) (h' : nodes e.val = some b) : a = b :=
   Option.some.inj (h.symm.trans h')
 
+/-- Read a physical term at the host by matching its explicit heads and fixed literal support. -/
 theorem exprDenotes_to_reads_stage {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {B : BindingTable E pre} {ρ : Model.Roles E pre}
     {ν : Model.Renaming} {priv privHost : Nat → Model.Name}
@@ -2324,6 +2325,7 @@ theorem reads_to_exprDenotes_open {P : Model.Pred} {ν : Model.Renaming} {W : La
       (ihs Ξ agree (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm])) hlv
         (fun h => hnat h) (fun text h => hstr text h) hrs) hty hst htp
 
+/-- Transfer a predecessor reading with no free variables to the physical binding table. -/
 theorem reads_to_exprDenotes {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
     {g : GenContextC} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
     (hc : PhysWorldCoupled W g decodeName C)
@@ -2344,6 +2346,7 @@ theorem reads_to_exprDenotes {P : Model.Pred} {ν : Model.Renaming} {W : Layered
   exact reads_to_exprDenotes_open hc hps Ξ (φ := fun _ => none) (ψ := fun _ => none)
     (fun _ => rfl) ht hmentions hlv hnat hstr hreads
 
+/-- Transfer projection witnesses by matching inductive coordinates of the open term’s heads. -/
 theorem exprProjTeleOK_iff_projTeleOK_stage {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {B : BindingTable E pre} {ρ : Model.Roles E pre}
     {ν : Model.Renaming} {priv privHost : Nat → Model.Name}
