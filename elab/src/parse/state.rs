@@ -54,6 +54,8 @@ struct ImportGraph {
 struct ImportNode {
     name: String,
     imports: Vec<Import<usize>>,
+    /// Global `Entry::Category` declarations defined by this module (`ns.is_none()`).
+    global_cats: Vec<Name>,
     /// An immutable dependency whose import fold is the identity.
     empty_dependency: bool,
 }
@@ -62,7 +64,7 @@ impl ImportGraph {
     fn intern(&mut self, name: &str) -> usize {
         if let Some(&i) = self.index.get(name) { return i; }
         let i = self.nodes.len();
-        self.nodes.push(ImportNode { name: name.into(), imports: Vec::new(), empty_dependency: false });
+        self.nodes.push(ImportNode { name: name.into(), imports: Vec::new(), global_cats: Vec::new(), empty_dependency: false });
         self.index.insert(name.into(), i);
         i
     }
@@ -72,7 +74,12 @@ impl ImportGraph {
         let imports = module.imports.iter().map(|edge| Import {
             module: self.intern(&edge.module), exported: edge.exported, all: edge.all,
         }).collect();
+        let global_cats: Vec<Name> = module.entries.iter().filter_map(|(ns, e)| match e {
+            Entry::Category { cat, .. } if ns.is_none() => Some(*cat),
+            _ => None,
+        }).collect();
         self.nodes[i].imports = imports;
+        self.nodes[i].global_cats = global_cats;
         self.nodes[i].empty_dependency = false;
     }
 
@@ -160,6 +167,7 @@ impl Export {
         let module = self.modules.remove(name)?;
         let node = &mut self.graph.nodes[self.graph.index[name]];
         node.imports.clear();
+        node.global_cats.clear();
         node.empty_dependency = false;
         Some(module)
     }
@@ -182,6 +190,22 @@ impl Export {
     }
 
     /// The modules every importer of module `m` sees before it: those `m` imports publicly, and theirs, transitively.
+    /// Collect every global parser category (`Entry::Category` with `ns.is_none()`) in `m`'s public import closure.
+    pub fn public_global_categories(&self, m: &str, out: &mut rustc_hash::FxHashSet<Name>) {
+        let graph = &self.graph;
+        let Some(&root) = graph.index.get(m) else { return };
+        let mut seen = vec![false; graph.nodes.len()];
+        let mut stack: Vec<usize> = graph.nodes[root].imports.iter().filter(|e| e.exported).map(|e| e.module).collect();
+        while let Some(i) = stack.pop() {
+            if std::mem::replace(&mut seen[i], true) { continue; }
+            let node = &graph.nodes[i];
+            if !node.global_cats.is_empty() {
+                out.extend(node.global_cats.iter().copied());
+            }
+            stack.extend(node.imports.iter().filter(|e| e.exported).map(|e| e.module));
+        }
+    }
+
     pub fn public_closure(&self, m: &str) -> Vec<&str> {
         let graph = &self.graph;
         let Some(&root) = graph.index.get(m) else { return Vec::new() };

@@ -274,6 +274,14 @@ impl OomTracker {
     }
 }
 
+fn read_committed_pos(work: &Path) -> Option<(Option<u64>, Option<u64>)> {
+    let text = fs::read_to_string(work.join("committed.pos")).ok()?;
+    let mut it = text.split_whitespace();
+    let s: u64 = it.next()?.parse().ok()?;
+    let t: u64 = it.next()?.parse().ok()?;
+    Some((Some(s), Some(t)))
+}
+
 fn file_len_if_present(path: &Path) -> Option<u64> {
     fs::metadata(path).ok().map(|m| m.len())
 }
@@ -731,8 +739,9 @@ fn plan_oom_retry(was_concurrent: bool, prior_retries: u8) -> OomAction {
 /// pipe readable once it is done with its module (a byte) or ends otherwise (none), and scheduling metadata.
 struct LaneProcess {
     lane: usize,
-    module: usize,
+    modules: Vec<usize>,
     is_olean: bool,
+    olean_bytes: u64,
     pidfd: std::os::fd::OwnedFd,
     done: Option<std::io::PipeReader>,
     forked_at: std::time::Instant,
@@ -790,15 +799,16 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
     let mut lane_had_skips = vec![false; lanes.count];
     let mut lane_externs_len = vec![usize::MAX; lanes.count];
     // In the lane: its index; in the parent: none, with the lane running.
-    let fork = |i: usize, module: usize, is_olean: bool, kernel: Option<(String, crate::kernel::worker::EndpointId)>, failures: &Failures,
+    let fork = |i: usize, modules: Vec<usize>, is_olean: bool, olean_bytes: u64, kernel: Option<(String, crate::kernel::worker::EndpointId)>, failures: &Failures,
                 dirty: &mut bool, had_skips: &mut bool, externs_stale: bool, solo: bool,
                 oom_tracker: &mut OomTracker,
                 running: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>, watch: &mut Watch| -> Option<usize> {
         let work = &works[i];
+        let module = modules[0];
         let mod_name = &lanes.names[module];
         let mod_failure = failures.get(mod_name);
-        if *dirty || mod_failure.is_some() || *had_skips {
-            for f in ["active.json", "panic.txt"] { remove_if_present(&work.join(f)).expect("clear a lane's position"); }
+        if *dirty || mod_failure.is_some() || *had_skips || modules.len() > 1 {
+            for f in ["active.json", "panic.txt", "committed.pos"] { remove_if_present(&work.join(f)).expect("clear a lane's position"); }
             let skips = work.join("skips.json");
             if let Some(f) = mod_failure {
                 let mut one = BTreeMap::new();
@@ -838,6 +848,12 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 leap_sys::process::set_env_var(RECOVERY, work);
                 if let Some((name, _)) = &kernel { leap_sys::process::set_env_var("LEAP_BUILD_KERNEL", name); }
                 leap_sys::process::set_env_var("LEAP_BUILD_MODULE", module.to_string());
+                if modules.len() > 1 {
+                    let list: String = modules.iter().map(|k| k.to_string()).collect::<Vec<_>>().join(",");
+                    leap_sys::process::set_env_var("LEAP_BUILD_MODULES", list);
+                } else {
+                    leap_sys::process::remove_env_var("LEAP_BUILD_MODULES");
+                }
                 Some(i)
             }
             Forked::Parent(pid, pidfd) => {
@@ -848,8 +864,9 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 }
                 running.insert(pid, LaneProcess {
                     lane: i,
-                    module,
+                    modules,
                     is_olean,
+                    olean_bytes,
                     pidfd,
                     done: Some(done_read),
                     forked_at: std::time::Instant::now(),
@@ -882,7 +899,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                     oom_tracker.consume_since(process.oom_at_fork);
                 }
             }
-            outside_kernel_losses.remove(&process.module);
+            for &k in &process.modules { outside_kernel_losses.remove(&k); }
             idle.insert(process.lane);
         }
         any
@@ -904,7 +921,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
         let mut install_paused = false;
         for round in 0..2 {
             if round == 1 {
-                install_paused = zygote.install(&mut || reap_leaving(&mut leaving, &mut idle, &mut oom_tracker, &mut outside_kernel_losses));
+                        install_paused = zygote.install(&mut || reap_leaving(&mut leaving, &mut idle, &mut oom_tracker, &mut outside_kernel_losses));
                 if let Some(path) = &census {
                     if installs % 1000 == 0 { zygote.census(path, installs); }
                     installs += 1;
@@ -947,7 +964,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 let cur_len = crate::elab::lean_meta::externs_reached_len();
                 let externs_stale = lane_externs_len[i] != cur_len;
                 lane_externs_len[i] = cur_len;
-                if let Some(i) = fork(i, k, zygote.has_olean(k), kernel, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, true, &mut oom_tracker, &mut running, &mut watch[i]) { return Fork::Lane(i); }
+                if let Some(i) = fork(i, vec![k], zygote.has_olean(k), zygote.olean_size(k), kernel, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, true, &mut oom_tracker, &mut running, &mut watch[i]) { return Fork::Lane(i); }
                 zygote.clear_kernel_lane_extra();
                 break;
             }
@@ -976,21 +993,60 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                         break;
                     }
                 }
+                const MAX_INFLIGHT_OLEAN_BYTES: u64 = 96 << 20;
+                const SMALL_OLEAN_BYTES: u64 = 4 << 20;
+                const BATCH_ITEM_CAP: u64 = 1 << 20;
+                const BATCH_TOTAL_CAP: u64 = 3 << 20;
+                // While a retired kernel worker still drains lingering sessions after a restage, keep new forks within
+                // `max_source_lanes` (8 on 16c) so two workers never carry 12+12 concurrent sessions simultaneously.
+                if zygote.has_retired_kernel() && running.len() + leaving.len() >= admission.max_source_lanes {
+                    break;
+                }
+                let inflight_bytes: u64 = running.values().chain(leaving.values()).map(|p| p.olean_bytes).sum();
+                let heavy_full = running.len() >= 2 && inflight_bytes >= MAX_INFLIGHT_OLEAN_BYTES;
                 let running_source = running.values().filter(|p| !p.is_olean).count()
                     + leaving.values().filter(|p| !p.is_olean).count();
-                let source_full = running_source >= admission.max_source_lanes;
-                let claimed = if source_full {
+                let source_full = running_source >= admission.max_source_lanes || heavy_full;
+                let claimed = if heavy_full {
+                    zygote.claim_olean_within(i, SMALL_OLEAN_BYTES, |k| solo_retry_set.contains(&k))
+                } else if source_full {
                     zygote.claim_olean(i, |k| solo_retry_set.contains(&k))
                 } else {
                     zygote.claim(i, |k| solo_retry_set.contains(&k))
                 };
                 if !claimed { break; }
                 idle.remove(&i);
-                let mod_k = zygote.module_of(i);
+                let mod_k = zygote.modules_of(i)[0];
                 let is_olean = zygote.has_olean(mod_k);
+                let mod_bytes = zygote.olean_size(mod_k);
                 let ready_after = zygote.ready_count(|k| solo_retry_set.contains(&k));
-                let threads = kernel_threads_for_lane(cores, running.len(), ready_after, false);
-                let kernel = match zygote.fork_kernel(i, threads) {
+                if is_olean && mod_bytes <= BATCH_ITEM_CAP && failures.get(&lanes.names[mod_k]).is_none() && ready_after > 0 {
+                    let other_idle = admission.max_lanes.saturating_sub(running.len() + leaving.len() + 1);
+                    let max_batch = (1 + ready_after / (other_idle + 1)).min(8);
+                    if max_batch > 1 {
+                        zygote.extend_olean_batch(
+                            i,
+                            max_batch,
+                            BATCH_ITEM_CAP,
+                            BATCH_TOTAL_CAP,
+                            |k| solo_retry_set.contains(&k) || failures.get(&lanes.names[k]).is_some(),
+                        );
+                    }
+                }
+                let batch_modules = zygote.modules_of(i).to_vec();
+                let batch_bytes: u64 = batch_modules.iter().map(|&mk| zygote.olean_size(mk)).sum();
+                let ready_after_batch = ready_after.saturating_sub(batch_modules.len().saturating_sub(1));
+                // Keep wide phases at 1 checking thread per session so `kernel-worker` stays lean (~16-24 threads),
+                // and scale up to 4-8 threads only in narrow/tail phases (`demand <= 4`) or on very large `.olean`s.
+                let demand = running.len().saturating_add(1).saturating_add(ready_after_batch);
+                let threads = if demand <= 4 {
+                    kernel_threads_for_lane(cores, running.len(), ready_after_batch, false)
+                } else if is_olean && mod_bytes >= (32 << 20) {
+                    (if demand <= 6 { 4 } else { 2 }).min(cores.max(1))
+                } else {
+                    1
+                };
+                        let kernel = match zygote.fork_kernel(i, threads) {
                     Ok(kernel) => kernel,
                     Err(why) => {
                         let code = end_without_kernel(&why, oom_tracker.kills_since_start(), lanes, out, &works, &mut running, &mut leaving, &mut watch);
@@ -1001,7 +1057,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 let cur_len = crate::elab::lean_meta::externs_reached_len();
                 let externs_stale = lane_externs_len[i] != cur_len;
                 lane_externs_len[i] = cur_len;
-                if let Some(i) = fork(i, mod_k, is_olean, kernel, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, false, &mut oom_tracker, &mut running, &mut watch[i]) { return Fork::Lane(i); }
+                        if let Some(i) = fork(i, batch_modules, is_olean, batch_bytes, kernel, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, false, &mut oom_tracker, &mut running, &mut watch[i]) { return Fork::Lane(i); }
                 zygote.clear_kernel_lane_extra();
             }
             held_back = held_by_memory;
@@ -1072,7 +1128,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             if n == 1 {
                 let i = process.lane;
                 zygote.lane_ended(i);
-                zygote.lane_free(i);
+                let _ = zygote.unclaim_all(i);
                 // Its kernel session's memory goes with it, before another process takes the lane.
                 std::mem::take(&mut watch[i]).kill_kernel();
                 leaving.insert(pid, process);
@@ -1092,7 +1148,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                         oom_tracker.consume_since(process.oom_at_fork);
                     }
                 }
-                outside_kernel_losses.remove(&process.module);
+                for &k in &process.modules { outside_kernel_losses.remove(&k); }
                 idle.insert(process.lane);
                 continue;
             }
@@ -1100,20 +1156,40 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             let i = process.lane;
             lane_dirty[i] = true;
             watch[i].kill_kernel();
-            let k = process.module;
-            debug_assert_eq!(k, zygote.module_of(i));
+            let mut unpublished = Vec::new();
+            let mut published_any = false;
+            for &mk in &process.modules {
+                if zygote.is_published(mk) {
+                    outside_kernel_losses.remove(&mk);
+                    published_any = true;
+                } else {
+                    unpublished.push(mk);
+                }
+            }
             let result = leap_sys::process::wait_status(status);
             let oom_evidence = !watch[i].stopped
                 && result.signal() == Some(libc::SIGKILL)
                 && oom_tracker.consume_since(process.oom_at_fork);
+            if unpublished.is_empty() {
+                zygote.lane_ended(i);
+                zygote.lane_free(i);
+                idle.insert(i);
+                continue;
+            }
+            let k = unpublished[0];
+            for &trailing_k in &unpublished[1..] {
+                zygote.unclaim_module(trailing_k);
+            }
+            zygote.retain_single_module(i, k);
+            let (status_len, trace_len) = if published_any {
+                read_committed_pos(&works[i]).unwrap_or((
+                    file_len_if_present(&lanes.root.join(i.to_string()).join("status.jsonl")),
+                    file_len_if_present(&lanes.root.join(i.to_string()).join("trace.jsonl")),
+                ))
+            } else {
+                (process.status_len, process.trace_len)
+            };
             if oom_evidence {
-                if zygote.is_published(k) {
-                    outside_kernel_losses.remove(&k);
-                    zygote.lane_ended(i);
-                    zygote.lane_free(i);
-                    idle.insert(i);
-                    continue;
-                }
                 let prior = oom_retries.get(&k).copied().unwrap_or(0);
                 match plan_oom_retry(process.was_concurrent, prior) {
                     OomAction::RetryReduced { attempt } | OomAction::RetrySolo { attempt } => {
@@ -1125,13 +1201,12 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                             "module {name}: build worker received SIGKILL with cgroup OOM counter evidence during concurrent build (attempt {attempt}/{MAX_OOM_RETRIES}); retrying {} (max lanes {new_cap})",
                             if solo_next { "solo" } else { "at reduced concurrency" },
                         );
-                        for f in ["active.json", "panic.txt"] {
+                        for f in ["active.json", "panic.txt", "committed.pos"] {
                             remove_if_present(&works[i].join(f)).expect("clear a lane's position");
                         }
-                        rollback_lane_attempt(&lanes.root.join(i.to_string()), out, name, process.status_len, process.trace_len)
+                        rollback_lane_attempt(&lanes.root.join(i.to_string()), out, name, status_len, trace_len)
                             .expect("rollback partial lane attempt");
-                        let released = zygote.unclaim(i);
-                        debug_assert_eq!(released, k);
+                        let _ = zygote.unclaim_all(i);
                         if solo_next && solo_retry_set.insert(k) {
                             solo_retry.push_back(k);
                         }
@@ -1154,10 +1229,10 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 &lanes.root.join(i.to_string()),
             ).expect("supervise a lane");
             match replay {
-                Some(NEXT_MODULE) => { outside_kernel_losses.remove(&k); zygote.lane_free(i); idle.insert(i); }
+                Some(NEXT_MODULE) => { outside_kernel_losses.remove(&k); let _ = zygote.unclaim_all(i); idle.insert(i); }
                 Some(code) => {
                     outside_kernel_losses.remove(&k);
-                    zygote.lane_free(i);
+                    let _ = zygote.unclaim_all(i);
                     if code != 0 {
                         finalize_terminal_lane_exit(
                             lanes,
@@ -1165,22 +1240,22 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                             i,
                             k,
                             &works[i].join("active.json"),
-                            process.status_len,
-                            process.trace_len,
+                            status_len,
+                            trace_len,
                             code,
                         ).expect("finalize terminal lane exit");
                     }
                     codes[i] = Some(code);
                 }
-                // The lane replays the module it claimed, without what it faulted in.
                 None => {
                     if !zygote.is_published(k) {
-                        rollback_lane_attempt(&lanes.root.join(i.to_string()), out, &lanes.names[k], process.status_len, process.trace_len)
+                        rollback_lane_attempt(&lanes.root.join(i.to_string()), out, &lanes.names[k], status_len, trace_len)
                             .expect("rollback partial lane attempt");
                     }
                     let cur_len = crate::elab::lean_meta::externs_reached_len();
                     let externs_stale = lane_externs_len[i] != cur_len;
                     lane_externs_len[i] = cur_len;
+                    let is_olean = zygote.has_olean(k);
                     let ready_after = zygote.ready_count(|m| solo_retry_set.contains(&m));
                     let threads = kernel_threads_for_lane(cores, running.len(), ready_after, process.solo);
                     let kernel = match zygote.fork_kernel(i, threads) {
@@ -1191,7 +1266,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                             return Fork::Parent(code);
                         }
                     };
-                    if let Some(i) = fork(i, k, process.is_olean, kernel, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, process.solo, &mut oom_tracker, &mut running, &mut watch[i]) { return Fork::Lane(i); }
+                    if let Some(i) = fork(i, vec![k], is_olean, zygote.olean_size(k), kernel, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, process.solo, &mut oom_tracker, &mut running, &mut watch[i]) { return Fork::Lane(i); }
                     zygote.clear_kernel_lane_extra();
                 }
             }
@@ -1222,7 +1297,7 @@ fn end_without_kernel(why: &str, oom_kills_since_start: Option<u64>, lanes: &Lan
             lanes,
             out,
             process.lane,
-            process.module,
+            process.modules[0],
             &works[process.lane].join("active.json"),
             process.status_len,
             process.trace_len,
@@ -1284,6 +1359,18 @@ impl Recovery {
             remove_if_present(&dir.join("active.json")).expect("clear build position");
         }
     }
+
+    /// Record exact committed `status.jsonl` / `trace.jsonl` byte lengths after publishing a module inside a batched
+    /// lane so an abnormal exit in a later module of the batch preserves already-published rows.
+    pub fn record_committed(&self, lane_dir: &Path) {
+        if let Some(dir) = &self.dir {
+            let s = file_len_if_present(&lane_dir.join("status.jsonl")).unwrap_or(0);
+            let t = file_len_if_present(&lane_dir.join("trace.jsonl")).unwrap_or(0);
+            let tmp = dir.join("committed.pos.tmp");
+            let _ = fs::write(&tmp, format!("{s} {t}"));
+            let _ = fs::rename(&tmp, dir.join("committed.pos"));
+        }
+    }
 }
 
 /// A build split over lanes, processes forked from the one that loaded the dependencies ([`super::fork_lanes`]), each
@@ -1294,7 +1381,7 @@ mod lanes {
 
     const MAX_LANES: usize = 8;
     /// Maximum concurrent lanes when converting lightweight stock `.olean` files on 16+ core machines.
-    const MAX_OLEAN_LANES: usize = 16;
+    const MAX_OLEAN_LANES: usize = 10;
     /// Memory reserved for the zygote, kernel worker, and headroom before dividing the remainder among lanes.
     const BASE_MEMORY: u64 = 1 << 30;
     /// The memory a lane needs: the largest of the three projects' full builds at 8 lanes, CompStark's, peaks at 9.5 GiB
@@ -1495,7 +1582,7 @@ mod tests {
         }).collect();
         fs::write(works[0].join("active.json"), serde_json::to_vec(&Position { module: "B".into(), phase: Phase::Build }).unwrap()).unwrap();
         let child = || std::process::Command::new("sleep").arg("600").spawn().unwrap().id() as libc::pid_t;
-        let process = |lane| LaneProcess { lane, module: 1, is_olean: false, pidfd: fs::File::open("/dev/null").unwrap().into(), done: None, forked_at: std::time::Instant::now(), was_concurrent: true, solo: false, oom_at_fork: None, status_len: None, trace_len: None };
+        let process = |lane| LaneProcess { lane, modules: vec![1], is_olean: false, olean_bytes: 0, pidfd: fs::File::open("/dev/null").unwrap().into(), done: None, forked_at: std::time::Instant::now(), was_concurrent: true, solo: false, oom_at_fork: None, status_len: None, trace_len: None };
         let (building, ending) = (child(), child());
         let mut running = rustc_hash::FxHashMap::default();
         running.insert(building, process(0));
@@ -1582,7 +1669,7 @@ mod tests {
 
         // Stock `.olean` conversions reserve 256 MiB instead of 1280 MiB and scale to 16 lanes on 16c.
         assert_eq!(lanes::plan_counts(16, 32 * gib, 100, 0), (8, 8));
-        assert_eq!(lanes::plan_counts(16, 32 * gib, 100, 100), (16, 8));
+        assert_eq!(lanes::plan_counts(16, 32 * gib, 100, 100), (12, 8));
         assert_eq!(lanes::plan_counts(8, 32 * gib, 100, 100), (8, 8));
         assert_eq!(lanes::plan_counts(16, 4 * gib, 100, 100), (12, 2));
         let mut mix = AdmissionController::with_source_cap(16, 8);

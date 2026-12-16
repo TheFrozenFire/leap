@@ -134,7 +134,7 @@ fn constant<C: Core>(h: &mut H<C>, info: Ref<lean::ConstantInfo>) -> Result<Cons
         V::CtorInfo(c) => c.val().to_constant_val(),
         V::RecInfo(c) => c.val().to_constant_val(),
     };
-    let what = lean_rt::name::to_string(cv.name());
+    let what = || lean_rt::name::to_string(cv.name());
     let name = native_name_ref(h, cv.name());
     let lparams = names(h, cv.level_params());
     let ty = expr(h, cv.type_())?;
@@ -149,7 +149,7 @@ fn constant<C: Core>(h: &mut H<C>, info: Ref<lean::ConstantInfo>) -> Result<Cons
             };
             // `DefinitionSafety`: unsafe, safe, partial.
             let safety = v.safety();
-            if safety > 2 { return Err(format!("{what}: definition safety {safety}")); }
+            if safety > 2 { return Err(format!("{}: definition safety {safety}", what())); }
             let all = Block::of(name, names(h, v.all()));
             (Kind::Def { value: expr(h, v.value())?, hints, all, partial: safety == 2 }, safety == 0)
         }
@@ -163,7 +163,7 @@ fn constant<C: Core>(h: &mut H<C>, info: Ref<lean::ConstantInfo>) -> Result<Cons
         }
         V::QuotInfo(c) => {
             let kind = c.val().kind();
-            if kind > 3 { return Err(format!("{what}: quotient kind {kind}")); }
+            if kind > 3 { return Err(format!("{}: quotient kind {kind}", what())); }
             (Kind::Quot(kind), false)
         }
         V::InductInfo(c) => {
@@ -349,21 +349,26 @@ fn order(st: &crate::env::Store, consts: Vec<Const>) -> Result<Vec<Const>, Strin
     for m in &mut members { m.sort_by_key(|&i| rank(&consts[i])); }
     // The units each unit waits for: those of the module's constants its members mention.
     let mut waits: Vec<FxHashSet<usize>> = vec![FxHashSet::default(); consts.len()];
+    let mut seen: FxHashSet<crate::expr::Expr> = FxHashSet::default();
+    let mut todo: Vec<crate::expr::Expr> = Vec::new();
     for (i, c) in consts.iter().enumerate() {
-        let mut todo: Vec<crate::expr::Expr> = [Some(c.ty), c.value_if_ready()].into_iter().flatten().collect();
+        let ui = unit[i];
+        todo.clear();
+        todo.push(c.ty);
+        if let Some(v) = c.value_if_ready() { todo.push(v); }
         if let Kind::Rec { rules, all, .. } = &c.kind {
             todo.extend(rules.iter().map(|r| r.rhs));
-            waits[unit[i]].extend(all.iter().filter_map(|n| index.get(n)).map(|&j| unit[j]));
+            waits[ui].extend(all.iter().filter_map(|n| index.get(n)).map(|&j| unit[j]));
         }
         if let Kind::Ctor { induct, .. } = &c.kind && let Some(&j) = index.get(induct) {
-            waits[unit[i]].insert(unit[j]);
+            waits[ui].insert(unit[j]);
         }
-        let mut seen = FxHashSet::default();
+        seen.clear();
         while let Some(e) = todo.pop() {
             if !seen.insert(e) { continue; }
             use crate::expr::E;
             match st.ex.get(e) {
-                E::Const(n, _) => if let Some(&j) = index.get(&n) { waits[unit[i]].insert(unit[j]); },
+                E::Const(n, _) => if let Some(&j) = index.get(&n) { waits[ui].insert(unit[j]); },
                 E::App(f, a) => todo.extend([f, a]),
                 E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([t, b]),
                 E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
@@ -372,25 +377,48 @@ fn order(st: &crate::env::Store, consts: Vec<Const>) -> Result<Vec<Const>, Strin
             }
         }
     }
-    for (u, w) in waits.iter_mut().enumerate() { w.remove(&u); }
-    // Kahn's order over units, in the `.olean`'s order among the ready ones.
+    let units: Vec<usize> = (0..consts.len()).filter(|&u| unit[u] == u).collect();
+    let mut indeg = vec![0usize; consts.len()];
+    let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); consts.len()];
+    for &u in &units {
+        waits[u].remove(&u);
+        indeg[u] = waits[u].len();
+        for &w in &waits[u] {
+            dependents[w].push(u);
+        }
+    }
+    // Kahn's order over units: exact wave-by-wave ascending `.olean` sweep (units unblocked earlier in a wave are
+    // placed in the same pass if their index > u, otherwise in the next pass — identical to the original sweep).
     let mut placed = vec![false; consts.len()];
     let mut out_order = Vec::with_capacity(consts.len());
-    let units: Vec<usize> = (0..consts.len()).filter(|&u| unit[u] == u).collect();
+    let mut cur: std::collections::BinaryHeap<std::cmp::Reverse<usize>> =
+        units.iter().copied().filter(|&u| indeg[u] == 0).map(std::cmp::Reverse).collect();
+    let mut next: Vec<usize> = Vec::new();
     let mut left = units.len();
-    while left > 0 {
-        let before = left;
-        for &u in &units {
-            if placed[u] || waits[u].iter().any(|&w| !placed[w]) { continue; }
+    while !cur.is_empty() {
+        while let Some(std::cmp::Reverse(u)) = cur.pop() {
             placed[u] = true;
             left -= 1;
             out_order.extend(members[u].iter().copied());
+            for &d in &dependents[u] {
+                indeg[d] -= 1;
+                if indeg[d] == 0 {
+                    if d > u {
+                        cur.push(std::cmp::Reverse(d));
+                    } else {
+                        next.push(d);
+                    }
+                }
+            }
         }
-        if left == before {
-            let stuck = units.iter().find(|&&u| !placed[u]).copied().expect("a unit left");
-            let n = consts[stuck].name;
-            return Err(format!("its constants mention each other in a cycle (one: {})", st.names.display(n)));
+        for d in next.drain(..) {
+            cur.push(std::cmp::Reverse(d));
         }
+    }
+    if left > 0 {
+        let stuck = units.iter().find(|&&u| !placed[u]).copied().expect("a unit left");
+        let n = consts[stuck].name;
+        return Err(format!("its constants mention each other in a cycle (one: {})", st.names.display(n)));
     }
     let mut slots: Vec<Option<Const>> = consts.into_iter().map(Some).collect();
     Ok(out_order.into_iter().map(|i| slots[i].take().expect("each constant once")).collect())
