@@ -9974,6 +9974,345 @@ private theorem nested_new_template_twin_terms_frame {s inp out : parse.Input}
       fun c hc => declHandlesIn_of_prefix (hctors c (hv3Val ▸ hc)) ht p1.phys.1.terms hpre12,
       by simp [alloc.vec.Vec.new], by simp [alloc.vec.Vec.new], by simp [hhmEmpty]⟩, rfl⟩
 
+private theorem zero_rank_nested_family_loop0_loop0_twin_frame {s inp : parse.Input}
+    {rowMap : U32 → Option env.Decl} {k_all g_auxs us p_args : Slice U32}
+    {iter : core.slice.iter.Iter (U32 × U32)} {nst0 : inductive.Nested} {ip : parse.Input}
+    {kn0 : Usize} {tm : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {ki : alloc.vec.Vec inductive.Ind} {kc : alloc.vec.Vec inductive.Ctor} {tc : nbe.Store}
+    {n0 : inductive.Nested} {fp : alloc.vec.Vec (U32 × U32)} {own : Option InputId}
+    {q0 q1 : Cursor pureSignature}
+    {res : Sum (alloc.vec.Vec (Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor) × parse.Input ×
+        std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+      (core.result.Result (alloc.vec.Vec (Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor))
+        (error_ast.Error error.Diagnostic) × parse.Input ×
+        std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global)}
+    (hp : RepStoreCore s rowMap)
+    (hinp : inp = { s with t := inp.t })
+    (ht : TermsPhysOK inp.t) (hmeta : TermsMetaKept s.t inp.t)
+    (hpArgs : ∀ p ∈ p_args.val, p.val < termLen inp.t.scope)
+    (hip : ip = { inp with t := ip.t }) (ht0 : TermsPhysOK ip.t)
+    (hpre0 : TermsPrefix inp.t ip.t) (hmeta0 : TermsMetaKept inp.t ip.t)
+    (hn0 : NestedTermsWF n0 ip.t) (hiter0 : ∀ p ∈ sliceRest iter, p.2.val < termLen ip.t.scope)
+    (leg0 : AllReplies (LegalReply pureClosures own) q0)
+    (l00Run : (Twin.Body.Kernel.inductive.Nested.zero_rank_nested_family_loop0_loop0 k_all g_auxs us p_args
+      iter nst0 ip kn0 tm ki kc tc n0 fp).eval
+    (Twin.Body.Kernel.inductive.Nested.zero_rank_nested_family_loop0_loop0 k_all g_auxs us p_args
+      iter nst0 ip kn0 tm ki kc tc n0 fp).entry q0 = .ok (res, q1)) :
+    (let oIp := Sum.elim (fun x => x.2.1) (fun x => x.2.1) res
+     oIp = { ip with t := oIp.t } ∧ TermsPhysOK oIp.t ∧ TermsPrefix ip.t oIp.t ∧ TermsMetaKept ip.t oIp.t) ∧
+    AllReplies (LegalReply pureClosures own) q1 := by
+  have henv : inp.env = s.env := by rw [hinp]
+  have hdeclMap : ∀ fm, (alloc.sync.Arc.deref inp.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
+    fun fm hfm => hp.declMap fm (henv ▸ hfm)
+  have hnameMap : NameMapFlatOK inp.env := fun fm hfm => hp.nameMap fm (henv ▸ hfm)
+  have hnamesWF : ArenaWF inp.env.names := henv.symm ▸ hp.keys.tables.1
+  rw [Twin.Body.Kernel.inductive.Nested.zero_rank_nested_family_loop0_loop0.eq_body] at l00Run
+  let spec (_ : Unit)
+      (p : Slice U32 × Slice U32 × Slice U32 × Slice U32 ×
+        core.slice.iter.Iter (U32 × U32) × inductive.Nested × parse.Input × Usize ×
+        std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global ×
+        alloc.vec.Vec inductive.Ind × alloc.vec.Vec inductive.Ctor × nbe.Store ×
+        inductive.Nested × alloc.vec.Vec (U32 × U32))
+      (start : Cursor pureSignature)
+      (val : Sum (alloc.vec.Vec (Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor) × parse.Input ×
+          std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+        (core.result.Result (alloc.vec.Vec (Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor))
+          (error_ast.Error error.Diagnostic) × parse.Input ×
+          std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global))
+      (finish : Cursor pureSignature) : Prop :=
+    p.2.2.2.1 = p_args →
+    p.2.2.2.2.2.2.1 = { inp with t := p.2.2.2.2.2.2.1.t } → TermsPhysOK p.2.2.2.2.2.2.1.t →
+    TermsPrefix inp.t p.2.2.2.2.2.2.1.t → TermsMetaKept inp.t p.2.2.2.2.2.2.1.t →
+    NestedTermsWF p.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.1.t →
+    (∀ x ∈ sliceRest p.2.2.2.2.1, x.2.val < termLen p.2.2.2.2.2.2.1.t.scope) →
+    TwinPhys own (fun v =>
+      let oIp := Sum.elim (fun x => x.2.1) (fun x => x.2.1) v
+      oIp = { p.2.2.2.2.2.2.1 with t := oIp.t } ∧ TermsPhysOK oIp.t ∧
+        TermsPrefix p.2.2.2.2.2.2.1.t oIp.t ∧ TermsMetaKept p.2.2.2.2.2.2.1.t oIp.t) start val finish
+  refine Body.mutual_spec (spec := spec) _ ?_ ()
+    (k_all, g_auxs, us, p_args, iter, nst0, ip, kn0, tm, ki, kc, tc, n0, fp) q0 res q1 l00Run
+    rfl hip ht0 hpre0 hmeta0 hn0 hiter0 leg0
+  intro _ ⟨kaA, gaA, usA, paA, it, nstA, ipA, knA, tmA, kiA, kcA, tcA, nA, fpA⟩ calls hcalls
+    start value finish lrun hpaA hipA htA hpreA hmetaA hnA hiterA
+  dsimp only at hpaA hipA htA hpreA hmetaA hnA hiterA
+  subst paA
+  refine (?_ : MBodySpec spec (TwinPhys own fun v =>
+    let oIp := Sum.elim (fun x => x.2.1) (fun x => x.2.1) v
+    oIp = { ipA with t := oIp.t } ∧ TermsPhysOK oIp.t ∧ TermsPrefix ipA.t oIp.t ∧ TermsMetaKept ipA.t oIp.t) _)
+    calls hcalls start value finish lrun
+  refine TwinPhys.lift_bind fun x hx => ?_
+  rcases x with ⟨o, it1⟩
+  obtain ⟨ho, hrest1⟩ := slice_next_rest hx
+  cases o with
+  | none =>
+    exact TwinPhys.lift fun z hz => by
+      obtain ⟨_, _, hz⟩ := bind_eq_ok hz
+      obtain ⟨_, _, hz⟩ := bind_eq_ok hz
+      obtain ⟨_, _, hz⟩ := bind_eq_ok hz
+      obtain ⟨_, _, hz⟩ := bind_eq_ok hz
+      cases Result.ok_injective hz
+      exact ⟨rfl, htA, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
+  | some pair =>
+    rcases pair with ⟨t_aux, t_occ⟩
+    have hoccA : t_occ.val < termLen ipA.t.scope := hiterA (t_aux, t_occ) (List.mem_of_mem_head? ho.symm)
+    have hlmA : Layered.Nbe.LevelMapFlatOK ipA.t.u := fun fm hfm =>
+      hp.levelMap fm (hmeta.mapFlat.symm.trans (hmetaA.mapFlat.symm.trans hfm))
+    refine TwinPhys.bind
+      (Q := fun w => TermsPhysOK w.2 ∧ TermsPrefix ipA.t w.2 ∧ TermsMetaKept ipA.t w.2 ∧
+        ∀ e', w.1 = .Ok e' → e'.val < termLen w.2.scope)
+      (TwinPhys.ofBody fun qA w mid cpRun leg => by
+        have hcp := inductive.copy_levels_src htA.store.terms.store htA.levels.mem hlmA leg cpRun
+        obtain ⟨_, cut⟩ := body_prefix _ _ cpRun
+        exact ⟨copy_levels_terms_frame htA hoccA hcp, allReplies_suffix (cut ▸ leg)⟩) fun w => ?_
+    rcases w with ⟨rcp, t1⟩
+    rintro ⟨ht1, hpre1, hmeta1, hok1⟩
+    refine TwinPhys.bind
+      (Q := fun s1 => match s1 with
+        | Sum.inl p1 => p1.2 = { ipA with t := p1.2.t } ∧ TermsPhysOK p1.2.t ∧
+            TermsPrefix ipA.t p1.2.t ∧ TermsMetaKept ipA.t p1.2.t
+        | Sum.inr t1' => t1'.2.1 = { ipA with t := t1'.2.1.t } ∧ TermsPhysOK t1'.2.1.t ∧
+            TermsPrefix ipA.t t1'.2.1.t ∧ TermsMetaKept ipA.t t1'.2.1.t ∧
+            t1'.2.2.2.2.2.2.2.1 = nA ∧ t1'.2.2.2.2.2.2.2.2.2 = it1)
+      ?_ fun s1 hs1 => ?_
+    · cases rcp with
+      | Err _ =>
+        exact TwinPhys.lift fun z hz => by
+          cases Result.ok_injective hz
+          exact ⟨rfl, ht1, hpre1, hmeta1⟩
+      | Ok val =>
+        have hval1 := hok1 val rfl
+        have hlm1 : Layered.Nbe.LevelMapFlatOK t1.u := fun fm hfm => hlmA fm (hmeta1.mapFlat.symm.trans hfm)
+        have hn1 : NestedTermsWF nA t1 := nestedTermsWF_of_prefix hnA htA ht1 hpre1
+        refine TwinPhys.bind
+          (Q := fun w => w.2 = { ipA with t := w.2.t } ∧ TermsPhysOK w.2.t ∧
+            TermsPrefix t1 w.2.t ∧ TermsMetaKept t1 w.2.t ∧ w.1.val < termLen w.2.t.scope)
+          (TwinPhys.ofBody fun qB w mid bRun leg => by
+            have henvA : ({ ipA with t := t1 } : parse.Input).env = inp.env := by dsimp only; rw [hipA]
+            have hb := inductive_nested_bind_src (input := { ipA with t := t1 })
+              ⟨ht1.store.terms.store, ht1.levels.mem⟩ hlm1
+              (by rw [henvA]; exact hnamesWF) (fun fm hfm => hdeclMap fm (by rw [← henvA]; exact hfm))
+              (by rw [henvA]; exact hnameMap) leg bRun
+            obtain ⟨_, cut⟩ := body_prefix _ _ bRun
+            obtain ⟨hsh, ht2, hpre2, hmeta2, hcl⟩ := nested_bind_terms_frame (s := { ipA with t := t1 }) ht1 hn1 hval1 hb
+            exact ⟨⟨by rw [hsh], ht2, hpre2, hmeta2, hcl⟩, allReplies_suffix (cut ▸ leg)⟩) fun w => ?_
+        rcases w with ⟨closed, inp1⟩
+        rintro ⟨hsh1, ht2, hpre2, hmeta2, hcl2⟩
+        dsimp only at hsh1 ht2 hpre2 hmeta2 hcl2
+        refine TwinPhys.lift_bind fun s2 hs2 => ?_
+        have hs2Bound : ∀ p ∈ s2.val, p.val < termLen inp1.t.scope := by
+          intro p hp'
+          have hpMem : p ∈ p_args.val := by
+            unfold core.slice.index.Slice.index core.slice.index.SliceIndexRangeToUsizeSlice at hs2
+            dsimp only at hs2
+            unfold core.slice.index.SliceIndexRangeToUsizeSlice.index at hs2
+            split at hs2
+            · cases Result.ok_injective hs2
+              simp only [Slice.from_val, List.slice, List.drop_zero] at hp'
+              exact List.mem_of_mem_take hp'
+            · simp at hs2
+          exact (hpArgs p hpMem).trans_le (termLen_le_of_prefix ht.store.terms.store ht2.store.terms.store
+            (hpreA.trans (hpre1.trans hpre2)))
+        refine TwinPhys.bind
+          (Q := fun w => w.2 = { inp1 with t := w.2.t } ∧ TermsPhysOK w.2.t ∧
+            TermsPrefix inp1.t w.2.t ∧ TermsMetaKept inp1.t w.2.t)
+          (TwinPhys.ofBody fun qC w mid ipRun leg => by
+            have hipSrc := inductive.Nested.instantiate_params_src ht2.store.terms.store leg ipRun
+            obtain ⟨_, cut⟩ := body_prefix _ _ ipRun
+            obtain ⟨hsh3, ht3, hpre3, hmeta3, _⟩ := nested_instantiate_params_frame ht2 hcl2 hs2Bound hipSrc
+            exact ⟨⟨hsh3, ht3, hpre3, hmeta3⟩, allReplies_suffix (cut ▸ leg)⟩) fun w => ?_
+        rcases w with ⟨rip, inp2⟩
+        rintro ⟨hsh2, ht3, hpre3, hmeta3⟩
+        dsimp only at hsh2 ht3 hpre3 hmeta3
+        have hshAll : inp2 = { ipA with t := inp2.t } := by rw [hsh2, hsh1]
+        have hpreAll := hpre1.trans (hpre2.trans hpre3)
+        have hmetaAll := hmeta1.trans (hmeta2.trans hmeta3)
+        refine TwinPhys.bind
+          (Q := fun s3 => match s3 with
+            | Sum.inl p1 => p1.2 = { ipA with t := p1.2.t } ∧ TermsPhysOK p1.2.t ∧
+                TermsPrefix ipA.t p1.2.t ∧ TermsMetaKept ipA.t p1.2.t
+            | Sum.inr t1' => t1'.2.1 = { ipA with t := t1'.2.1.t } ∧ TermsPhysOK t1'.2.1.t ∧
+                TermsPrefix ipA.t t1'.2.1.t ∧ TermsMetaKept ipA.t t1'.2.1.t ∧
+                t1'.2.2.2.2.2.2.2.1 = nA ∧ t1'.2.2.2.2.2.2.2.2.2 = it1)
+          ?_ fun s3 hs3 => by cases s3 <;> exact TwinPhys.lift fun z hz => by cases Result.ok_injective hz; exact hs3
+        cases rip with
+        | Err _ =>
+          exact TwinPhys.lift fun z hz => by
+            cases Result.ok_injective hz
+            exact ⟨hshAll, ht3, hpreAll, hmetaAll⟩
+        | Ok val1 =>
+          refine TwinPhys.bind (Q := fun _ => True)
+            (TwinPhys.ofBody fun qD _ mid fRun leg => by
+              obtain ⟨_, cut⟩ := body_prefix _ _ fRun
+              exact ⟨trivial, allReplies_suffix (cut ▸ leg)⟩) fun o1 _ => ?_
+          cases o1 with
+          | none =>
+            exact TwinPhys.lift fun z hz => by
+              obtain ⟨_, _, hz⟩ := bind_eq_ok hz
+              cases Result.ok_injective hz
+              exact ⟨hshAll, ht3, hpreAll, hmetaAll⟩
+          | some _ =>
+            exact TwinPhys.lift fun z hz => by
+              obtain ⟨⟨_, _⟩, _, hz⟩ := bind_eq_ok hz
+              obtain ⟨_, _, hz⟩ := bind_eq_ok hz
+              cases Result.ok_injective hz
+              exact ⟨hshAll, ht3, hpreAll, hmetaAll, rfl, rfl⟩
+    · cases s1 with
+      | inl p1 =>
+        exact TwinPhys.lift fun z hz => by cases Result.ok_injective hz; exact hs1
+      | inr t1' =>
+        obtain ⟨hshB, htB, hpreB, hmetaB, hnEq, hitEq⟩ := hs1
+        refine TwinPhys.call fun qD w mid hspec leg => ?_
+        have hpreInB := hpreA.trans hpreB
+        have hmetaInB := hmetaA.trans hmetaB
+        have hnB : NestedTermsWF t1'.2.2.2.2.2.2.2.1 t1'.2.1.t := by
+          rw [hnEq]; exact nestedTermsWF_of_prefix hnA htA htB hpreB
+        have hiterB : ∀ x ∈ sliceRest t1'.2.2.2.2.2.2.2.2.2, x.2.val < termLen t1'.2.1.t.scope := by
+          rw [hitEq]
+          intro x hx
+          exact (hiterA x (sliceRest_tail_mem hrest1 hx)).trans_le
+            (termLen_le_of_prefix htA.store.terms.store htB.store.terms.store hpreB)
+        have hshB' : t1'.2.1 = { inp with t := t1'.2.1.t } := by rw [hshB, hipA]
+        obtain ⟨⟨hshC, htC, hpreC, hmetaC⟩, legC⟩ :=
+          hspec rfl hshB' htB hpreInB hmetaInB hnB hiterB leg
+        dsimp only at hshC htC hpreC hmetaC
+        exact ⟨⟨by rw [hshC, hshB], htC, hpreB.trans hpreC, hmetaB.trans hmetaC⟩, legC⟩
+private theorem zero_rank_nested_family_loop0_loop1_twin_frame {inp : parse.Input}
+    {rowMap : U32 → Option env.Decl} {k_all : Slice U32}
+    {rIt : core.ops.range.Range Usize} {nstA : inductive.Nested} {knpA : Usize}
+    {tmapA : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {ki : alloc.vec.Vec inductive.Ind}
+    {kc : alloc.vec.Vec inductive.Ctor} {j j1 i1 i2 : U32} {it1 : core.slice.iter.Iter U32}
+    {v v1 cs : alloc.vec.Vec U32} {params indices i3 params1 indices1 : Usize}
+    {ctorsV : alloc.vec.Vec U32} {b b1 b2 b3 : Bool} {i4 i5 : U32}
+    {o : Option (alloc.sync.Arc env.Identity)} {own : Option InputId} {q0 q1 : Cursor pureSignature}
+    {res : Sum (parse.Input × alloc.vec.Vec inductive.Ind × alloc.vec.Vec inductive.Ctor)
+      (core.result.Result (alloc.vec.Vec (Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor))
+        (error_ast.Error error.Diagnostic) × parse.Input)}
+    (hdeclMap : ∀ fm, (alloc.sync.Arc.deref inp.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hnamesWF : ArenaWF inp.env.names)
+    (hrows : EnvRows inp.env rowMap) (hhandles : EnvHandlesIn inp.t rowMap)
+    (hd0 : DeclHandlesIn inp.t (env.Decl.mk i1 v i2
+      (env.Kind.Inductive params indices ctorsV b b1 i3 v1 i4 i5) b2 b3 o))
+    (hki0 : ∀ i ∈ ki.val, IndHandlesIn inp.t i) (hkc0 : ∀ c ∈ kc.val, CtorHandlesIn inp.t c)
+    (leg0 : AllReplies (LegalReply pureClosures own) q0)
+    (l01Run : (Twin.Body.Kernel.inductive.Nested.zero_rank_nested_family_loop0_loop1 k_all rIt nstA inp knpA tmapA
+      ki kc j it1 j1 i1 v i2 params indices ctorsV b b1 i3 v1 i4 i5 b2 b3 o params1 indices1 cs).eval
+    (Twin.Body.Kernel.inductive.Nested.zero_rank_nested_family_loop0_loop1 k_all rIt nstA inp knpA tmapA
+      ki kc j it1 j1 i1 v i2 params indices ctorsV b b1 i3 v1 i4 i5 b2 b3 o params1 indices1 cs).entry q0 =
+      .ok (res, q1)) :
+    (Sum.elim (fun p => p.1 = inp ∧ (∀ i ∈ p.2.1.val, IndHandlesIn inp.t i) ∧ (∀ c ∈ p.2.2.val, CtorHandlesIn inp.t c))
+      (fun p => p.2 = inp) res) ∧
+    AllReplies (LegalReply pureClosures own) q1 := by
+  rw [Twin.Body.Kernel.inductive.Nested.zero_rank_nested_family_loop0_loop1.eq_body] at l01Run
+  let postL01 := Sum.elim
+    (fun p : parse.Input × alloc.vec.Vec inductive.Ind × alloc.vec.Vec inductive.Ctor =>
+      p.1 = inp ∧ (∀ i ∈ p.2.1.val, IndHandlesIn inp.t i) ∧ (∀ c ∈ p.2.2.val, CtorHandlesIn inp.t c))
+    (fun p : core.result.Result (alloc.vec.Vec (Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor))
+        (error_ast.Error error.Diagnostic) × parse.Input => p.2 = inp)
+  let spec (_ : Unit)
+      (p : Slice U32 × core.ops.range.Range Usize × inductive.Nested × parse.Input × Usize ×
+        std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global ×
+        alloc.vec.Vec inductive.Ind × alloc.vec.Vec inductive.Ctor × U32 ×
+        core.slice.iter.Iter U32 × U32 × U32 × alloc.vec.Vec U32 × U32 ×
+        Usize × Usize × alloc.vec.Vec U32 × Bool × Bool × Usize × alloc.vec.Vec U32 × U32 × U32 ×
+        Bool × Bool × Option (alloc.sync.Arc env.Identity) × Usize × Usize × alloc.vec.Vec U32)
+      (start : Cursor pureSignature)
+      (val : Sum (parse.Input × alloc.vec.Vec inductive.Ind × alloc.vec.Vec inductive.Ctor)
+        (core.result.Result (alloc.vec.Vec (Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor))
+          (error_ast.Error error.Diagnostic) × parse.Input))
+      (finish : Cursor pureSignature) : Prop :=
+    p.2.2.2.1 = inp →
+    DeclHandlesIn inp.t (env.Decl.mk p.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.1
+      p.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+      (env.Kind.Inductive p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1)
+      p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+      p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+      p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1) →
+    (∀ i ∈ p.2.2.2.2.2.2.1.val, IndHandlesIn inp.t i) →
+    (∀ c ∈ p.2.2.2.2.2.2.2.1.val, CtorHandlesIn inp.t c) →
+    TwinPhys own postL01 start val finish
+  refine Body.mutual_spec (spec := spec) _ ?_ ()
+    (k_all, rIt, nstA, inp, knpA, tmapA, ki, kc, j, it1, j1, i1, v, i2, params, indices, ctorsV,
+     b, b1, i3, v1, i4, i5, b2, b3, o, params1, indices1, cs) q0 res q1 l01Run rfl hd0 hki0 hkc0 leg0
+  intro _ ⟨kaA, itA, _, ipA, _, _, kiA, kcA, _, _, _, i1A, vA, i2A, pA, idxA, csA, bA, b1A, i3A, v1A, i4A, i5A, b2A, b3A, oA, _, _, _⟩
+    calls hcalls start value finish lrun hipA hdA hkiA hkcA
+  dsimp only at hipA hdA hkiA hkcA
+  refine (?_ : MBodySpec spec (TwinPhys own postL01) _) calls hcalls start value finish lrun
+  subst ipA
+  refine TwinPhys.lift_bind fun x _ => ?_
+  rcases x with ⟨oC, itB⟩
+  cases oC with
+  | none =>
+    exact TwinPhys.lift fun z hz => by
+      obtain ⟨_, _, hz⟩ := bind_eq_ok hz
+      obtain ⟨ki1, hpush, hz⟩ := bind_eq_ok hz
+      cases Result.ok_injective hz
+      refine ⟨rfl, fun x hx => ?_, hkcA⟩
+      unfold alloc.vec.Vec.push at hpush; dsimp only at hpush
+      split at hpush
+      · cases Result.ok_injective hpush
+        rcases (by simpa using hx : x ∈ kiA.val ∨ _) with h1 | rfl
+        · exact hkiA x h1
+        · exact hdA
+      · simp at hpush
+  | some cidx =>
+    refine TwinPhys.lift_bind fun cn _ => ?_
+    refine TwinPhys.bind (Q := fun rG => env.Environment.get inp.env cn = .ok rG)
+      (TwinPhys.ofBody fun qG w mid gRun leg => by
+        obtain ⟨_, cut⟩ := body_prefix _ _ gRun
+        exact ⟨env.Environment.get_src hdeclMap hnamesWF leg gRun, allReplies_suffix (cut ▸ leg)⟩) fun rG hrG => ?_
+    refine TwinPhys.bind
+      (Q := fun sG => match sG with
+        | Sum.inl _ => True
+        | Sum.inr tG => tG.2.1 = inp ∧
+            DeclHandlesIn inp.t (env.Decl.mk tG.2.2.2.2.2.2.2.2.2.1 tG.2.2.2.2.2.2.2.2.2.2.1
+              tG.2.2.2.2.2.2.2.2.2.2.2.1
+              (env.Kind.Inductive tG.2.2.2.2.2.2.2.2.2.2.2.2.1 tG.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+                tG.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 tG.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+                tG.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 tG.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+                tG.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 tG.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+                tG.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1)
+              tG.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+              tG.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+              tG.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1) ∧
+            (∀ i ∈ tG.2.2.2.2.1.val, IndHandlesIn inp.t i) ∧
+            (∀ c ∈ tG.2.2.2.2.2.1.val, CtorHandlesIn inp.t c))
+      ?_ fun sG hsG => ?_
+    · cases rG with
+      | Err _ => exact TwinPhys.lift fun z hz => by cases Result.ok_injective hz; trivial
+      | Ok val =>
+        exact TwinPhys.lift fun z hz => by
+          obtain ⟨cnd, hcnd, hz⟩ := bind_eq_ok hz
+          have hcndEq : cnd = val := decl_clone_eq hcnd
+          subst cnd
+          have hvalIn : DeclHandlesIn inp.t val := env_get_ok_handles hrows hhandles hrG
+          cases hck : val.kind with
+          | Constructor _ _ _ =>
+            simp only [hck] at hz
+            obtain ⟨kc1, hpush, hz⟩ := bind_eq_ok hz
+            cases Result.ok_injective hz
+            refine ⟨rfl, hdA, hkiA, fun c hc => ?_⟩
+            unfold alloc.vec.Vec.push at hpush; dsimp only at hpush
+            split at hpush
+            · cases Result.ok_injective hpush
+              rcases (by simpa using hc : c ∈ kcA.val ∨ _) with h1 | rfl
+              · exact hkcA c h1
+              · exact hvalIn
+            · simp at hpush
+          | _ =>
+            simp only [hck] at hz
+            obtain ⟨_, _, hz⟩ := bind_eq_ok hz; cases Result.ok_injective hz; trivial
+    · cases sG with
+      | inl _ => exact TwinPhys.lift fun z hz => by cases Result.ok_injective hz; rfl
+      | inr tG =>
+        refine TwinPhys.call fun qH w mid hspec leg =>
+          hspec hsG.1 hsG.2.1 hsG.2.2.1 hsG.2.2.2 leg
 private theorem zero_rank_nested_family_twin_terms_frame {s inp out : parse.Input}
     {rowMap : U32 → Option env.Decl} {nst : inductive.Nested} {k_np : Usize}
     {k_all g_auxs us p_args : Slice U32}
@@ -10005,335 +10344,6 @@ private theorem zero_rank_nested_family_twin_terms_frame {s inp out : parse.Inpu
   have hrows : EnvRows inp.env rowMap := henv.symm ▸ hp.envRows
   have hhandles : EnvHandlesIn inp.t rowMap := fun n d hr =>
     declHandlesIn_of_prefix (hp.envHandles n d hr) hp.terms ht hpre
-  -- Inner loop 0: copy_levels → Nested.bind → Nested.instantiate_params → find_nested_key
-  have hloop00 : ∀ {iter : core.slice.iter.Iter (U32 × U32)} {nst0 : inductive.Nested} {ip : parse.Input}
-      {kn0 : Usize} {tm : _}
-      {ki : alloc.vec.Vec inductive.Ind} {kc : alloc.vec.Vec inductive.Ctor} {tc : nbe.Store}
-      {n0 : inductive.Nested} {fp : alloc.vec.Vec (U32 × U32)} {q0 q1 : Cursor pureSignature}
-      {res : Sum (alloc.vec.Vec (Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor) × parse.Input ×
-          std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
-        (core.result.Result (alloc.vec.Vec (Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor))
-          (error_ast.Error error.Diagnostic) × parse.Input ×
-          std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global)},
-      ip = { inp with t := ip.t } → TermsPhysOK ip.t → TermsPrefix inp.t ip.t → TermsMetaKept inp.t ip.t →
-      NestedTermsWF n0 ip.t → (∀ p ∈ sliceRest iter, p.2.val < termLen ip.t.scope) →
-      AllReplies (LegalReply pureClosures own) q0 →
-      (Twin.Body.Kernel.inductive.Nested.zero_rank_nested_family_loop0_loop0 k_all g_auxs us p_args
-        iter nst0 ip kn0 tm ki kc tc n0 fp).eval
-      (Twin.Body.Kernel.inductive.Nested.zero_rank_nested_family_loop0_loop0 k_all g_auxs us p_args
-        iter nst0 ip kn0 tm ki kc tc n0 fp).entry q0 = .ok (res, q1) →
-      (let oIp := Sum.elim (fun x => x.2.1) (fun x => x.2.1) res
-       oIp = { ip with t := oIp.t } ∧ TermsPhysOK oIp.t ∧ TermsPrefix ip.t oIp.t ∧ TermsMetaKept ip.t oIp.t) ∧
-      AllReplies (LegalReply pureClosures own) q1 := by
-    intro iter nst0 ip kn0 tm ki kc tc n0 fp q0 q1 res hip ht0 hpre0 hmeta0 hn0 hiter0 leg0 l00Run
-    rw [Twin.Body.Kernel.inductive.Nested.zero_rank_nested_family_loop0_loop0.eq_body] at l00Run
-    let spec (_ : Unit)
-        (p : Slice U32 × Slice U32 × Slice U32 × Slice U32 ×
-          core.slice.iter.Iter (U32 × U32) × inductive.Nested × parse.Input × Usize ×
-          std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global ×
-          alloc.vec.Vec inductive.Ind × alloc.vec.Vec inductive.Ctor × nbe.Store ×
-          inductive.Nested × alloc.vec.Vec (U32 × U32))
-        (start : Cursor pureSignature)
-        (val : Sum (alloc.vec.Vec (Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor) × parse.Input ×
-            std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
-          (core.result.Result (alloc.vec.Vec (Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor))
-            (error_ast.Error error.Diagnostic) × parse.Input ×
-            std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global))
-        (finish : Cursor pureSignature) : Prop :=
-      p.2.2.2.1 = p_args →
-      p.2.2.2.2.2.2.1 = { inp with t := p.2.2.2.2.2.2.1.t } → TermsPhysOK p.2.2.2.2.2.2.1.t →
-      TermsPrefix inp.t p.2.2.2.2.2.2.1.t → TermsMetaKept inp.t p.2.2.2.2.2.2.1.t →
-      NestedTermsWF p.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.1.t →
-      (∀ x ∈ sliceRest p.2.2.2.2.1, x.2.val < termLen p.2.2.2.2.2.2.1.t.scope) →
-      TwinPhys own (fun v =>
-        let oIp := Sum.elim (fun x => x.2.1) (fun x => x.2.1) v
-        oIp = { p.2.2.2.2.2.2.1 with t := oIp.t } ∧ TermsPhysOK oIp.t ∧
-          TermsPrefix p.2.2.2.2.2.2.1.t oIp.t ∧ TermsMetaKept p.2.2.2.2.2.2.1.t oIp.t) start val finish
-    refine Body.mutual_spec (spec := spec) _ ?_ ()
-      (k_all, g_auxs, us, p_args, iter, nst0, ip, kn0, tm, ki, kc, tc, n0, fp) q0 res q1 l00Run
-      rfl hip ht0 hpre0 hmeta0 hn0 hiter0 leg0
-    intro _ ⟨kaA, gaA, usA, paA, it, nstA, ipA, knA, tmA, kiA, kcA, tcA, nA, fpA⟩ calls hcalls
-      start value finish lrun hpaA hipA htA hpreA hmetaA hnA hiterA
-    dsimp only at hpaA hipA htA hpreA hmetaA hnA hiterA
-    subst paA
-    refine (?_ : MBodySpec spec (TwinPhys own fun v =>
-      let oIp := Sum.elim (fun x => x.2.1) (fun x => x.2.1) v
-      oIp = { ipA with t := oIp.t } ∧ TermsPhysOK oIp.t ∧ TermsPrefix ipA.t oIp.t ∧ TermsMetaKept ipA.t oIp.t) _)
-      calls hcalls start value finish lrun
-    refine TwinPhys.lift_bind fun x hx => ?_
-    rcases x with ⟨o, it1⟩
-    obtain ⟨ho, hrest1⟩ := slice_next_rest hx
-    cases o with
-    | none =>
-      exact TwinPhys.lift fun z hz => by
-        obtain ⟨_, _, hz⟩ := bind_eq_ok hz
-        obtain ⟨_, _, hz⟩ := bind_eq_ok hz
-        obtain ⟨_, _, hz⟩ := bind_eq_ok hz
-        obtain ⟨_, _, hz⟩ := bind_eq_ok hz
-        cases Result.ok_injective hz
-        exact ⟨rfl, htA, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
-    | some pair =>
-      rcases pair with ⟨t_aux, t_occ⟩
-      have hoccA : t_occ.val < termLen ipA.t.scope := hiterA (t_aux, t_occ) (List.mem_of_mem_head? ho.symm)
-      have hlmA : Layered.Nbe.LevelMapFlatOK ipA.t.u := fun fm hfm =>
-        hp.levelMap fm (hmeta.mapFlat.symm.trans (hmetaA.mapFlat.symm.trans hfm))
-      refine TwinPhys.bind
-        (Q := fun w => TermsPhysOK w.2 ∧ TermsPrefix ipA.t w.2 ∧ TermsMetaKept ipA.t w.2 ∧
-          ∀ e', w.1 = .Ok e' → e'.val < termLen w.2.scope)
-        (TwinPhys.ofBody fun qA w mid cpRun leg => by
-          have hcp := inductive.copy_levels_src htA.store.terms.store htA.levels.mem hlmA leg cpRun
-          obtain ⟨_, cut⟩ := body_prefix _ _ cpRun
-          exact ⟨copy_levels_terms_frame htA hoccA hcp, allReplies_suffix (cut ▸ leg)⟩) fun w => ?_
-      rcases w with ⟨rcp, t1⟩
-      rintro ⟨ht1, hpre1, hmeta1, hok1⟩
-      refine TwinPhys.bind
-        (Q := fun s1 => match s1 with
-          | Sum.inl p1 => p1.2 = { ipA with t := p1.2.t } ∧ TermsPhysOK p1.2.t ∧
-              TermsPrefix ipA.t p1.2.t ∧ TermsMetaKept ipA.t p1.2.t
-          | Sum.inr t1' => t1'.2.1 = { ipA with t := t1'.2.1.t } ∧ TermsPhysOK t1'.2.1.t ∧
-              TermsPrefix ipA.t t1'.2.1.t ∧ TermsMetaKept ipA.t t1'.2.1.t ∧
-              t1'.2.2.2.2.2.2.2.1 = nA ∧ t1'.2.2.2.2.2.2.2.2.2 = it1)
-        ?_ fun s1 hs1 => ?_
-      · cases rcp with
-        | Err _ =>
-          exact TwinPhys.lift fun z hz => by
-            cases Result.ok_injective hz
-            exact ⟨rfl, ht1, hpre1, hmeta1⟩
-        | Ok val =>
-          have hval1 := hok1 val rfl
-          have hlm1 : Layered.Nbe.LevelMapFlatOK t1.u := fun fm hfm => hlmA fm (hmeta1.mapFlat.symm.trans hfm)
-          have hn1 : NestedTermsWF nA t1 := nestedTermsWF_of_prefix hnA htA ht1 hpre1
-          refine TwinPhys.bind
-            (Q := fun w => w.2 = { ipA with t := w.2.t } ∧ TermsPhysOK w.2.t ∧
-              TermsPrefix t1 w.2.t ∧ TermsMetaKept t1 w.2.t ∧ w.1.val < termLen w.2.t.scope)
-            (TwinPhys.ofBody fun qB w mid bRun leg => by
-              have henvA : ({ ipA with t := t1 } : parse.Input).env = inp.env := by dsimp only; rw [hipA]
-              have hb := inductive_nested_bind_src (input := { ipA with t := t1 })
-                ⟨ht1.store.terms.store, ht1.levels.mem⟩ hlm1
-                (by rw [henvA]; exact hnamesWF) (fun fm hfm => hdeclMap fm (by rw [← henvA]; exact hfm))
-                (by rw [henvA]; exact hnameMap) leg bRun
-              obtain ⟨_, cut⟩ := body_prefix _ _ bRun
-              obtain ⟨hsh, ht2, hpre2, hmeta2, hcl⟩ := nested_bind_terms_frame (s := { ipA with t := t1 }) ht1 hn1 hval1 hb
-              exact ⟨⟨by rw [hsh], ht2, hpre2, hmeta2, hcl⟩, allReplies_suffix (cut ▸ leg)⟩) fun w => ?_
-          rcases w with ⟨closed, inp1⟩
-          rintro ⟨hsh1, ht2, hpre2, hmeta2, hcl2⟩
-          dsimp only at hsh1 ht2 hpre2 hmeta2 hcl2
-          refine TwinPhys.lift_bind fun s2 hs2 => ?_
-          have hs2Bound : ∀ p ∈ s2.val, p.val < termLen inp1.t.scope := by
-            intro p hp'
-            have hpMem : p ∈ p_args.val := by
-              unfold core.slice.index.Slice.index core.slice.index.SliceIndexRangeToUsizeSlice at hs2
-              dsimp only at hs2
-              unfold core.slice.index.SliceIndexRangeToUsizeSlice.index at hs2
-              split at hs2
-              · cases Result.ok_injective hs2
-                simp only [Slice.from_val, List.slice, List.drop_zero] at hp'
-                exact List.mem_of_mem_take hp'
-              · simp at hs2
-            exact (hpArgs p hpMem).trans_le (termLen_le_of_prefix ht.store.terms.store ht2.store.terms.store
-              (hpreA.trans (hpre1.trans hpre2)))
-          refine TwinPhys.bind
-            (Q := fun w => w.2 = { inp1 with t := w.2.t } ∧ TermsPhysOK w.2.t ∧
-              TermsPrefix inp1.t w.2.t ∧ TermsMetaKept inp1.t w.2.t)
-            (TwinPhys.ofBody fun qC w mid ipRun leg => by
-              have hipSrc := inductive.Nested.instantiate_params_src ht2.store.terms.store leg ipRun
-              obtain ⟨_, cut⟩ := body_prefix _ _ ipRun
-              obtain ⟨hsh3, ht3, hpre3, hmeta3, _⟩ := nested_instantiate_params_frame ht2 hcl2 hs2Bound hipSrc
-              exact ⟨⟨hsh3, ht3, hpre3, hmeta3⟩, allReplies_suffix (cut ▸ leg)⟩) fun w => ?_
-          rcases w with ⟨rip, inp2⟩
-          rintro ⟨hsh2, ht3, hpre3, hmeta3⟩
-          dsimp only at hsh2 ht3 hpre3 hmeta3
-          have hshAll : inp2 = { ipA with t := inp2.t } := by rw [hsh2, hsh1]
-          have hpreAll := hpre1.trans (hpre2.trans hpre3)
-          have hmetaAll := hmeta1.trans (hmeta2.trans hmeta3)
-          refine TwinPhys.bind
-            (Q := fun s3 => match s3 with
-              | Sum.inl p1 => p1.2 = { ipA with t := p1.2.t } ∧ TermsPhysOK p1.2.t ∧
-                  TermsPrefix ipA.t p1.2.t ∧ TermsMetaKept ipA.t p1.2.t
-              | Sum.inr t1' => t1'.2.1 = { ipA with t := t1'.2.1.t } ∧ TermsPhysOK t1'.2.1.t ∧
-                  TermsPrefix ipA.t t1'.2.1.t ∧ TermsMetaKept ipA.t t1'.2.1.t ∧
-                  t1'.2.2.2.2.2.2.2.1 = nA ∧ t1'.2.2.2.2.2.2.2.2.2 = it1)
-            ?_ fun s3 hs3 => by cases s3 <;> exact TwinPhys.lift fun z hz => by cases Result.ok_injective hz; exact hs3
-          cases rip with
-          | Err _ =>
-            exact TwinPhys.lift fun z hz => by
-              cases Result.ok_injective hz
-              exact ⟨hshAll, ht3, hpreAll, hmetaAll⟩
-          | Ok val1 =>
-            refine TwinPhys.bind (Q := fun _ => True)
-              (TwinPhys.ofBody fun qD _ mid fRun leg => by
-                obtain ⟨_, cut⟩ := body_prefix _ _ fRun
-                exact ⟨trivial, allReplies_suffix (cut ▸ leg)⟩) fun o1 _ => ?_
-            cases o1 with
-            | none =>
-              exact TwinPhys.lift fun z hz => by
-                obtain ⟨_, _, hz⟩ := bind_eq_ok hz
-                cases Result.ok_injective hz
-                exact ⟨hshAll, ht3, hpreAll, hmetaAll⟩
-            | some _ =>
-              exact TwinPhys.lift fun z hz => by
-                obtain ⟨⟨_, _⟩, _, hz⟩ := bind_eq_ok hz
-                obtain ⟨_, _, hz⟩ := bind_eq_ok hz
-                cases Result.ok_injective hz
-                exact ⟨hshAll, ht3, hpreAll, hmetaAll, rfl, rfl⟩
-      · cases s1 with
-        | inl p1 =>
-          exact TwinPhys.lift fun z hz => by cases Result.ok_injective hz; exact hs1
-        | inr t1' =>
-          obtain ⟨hshB, htB, hpreB, hmetaB, hnEq, hitEq⟩ := hs1
-          refine TwinPhys.call fun qD w mid hspec leg => ?_
-          have hpreInB := hpreA.trans hpreB
-          have hmetaInB := hmetaA.trans hmetaB
-          have hnB : NestedTermsWF t1'.2.2.2.2.2.2.2.1 t1'.2.1.t := by
-            rw [hnEq]; exact nestedTermsWF_of_prefix hnA htA htB hpreB
-          have hiterB : ∀ x ∈ sliceRest t1'.2.2.2.2.2.2.2.2.2, x.2.val < termLen t1'.2.1.t.scope := by
-            rw [hitEq]
-            intro x hx
-            exact (hiterA x (sliceRest_tail_mem hrest1 hx)).trans_le
-              (termLen_le_of_prefix htA.store.terms.store htB.store.terms.store hpreB)
-          have hshB' : t1'.2.1 = { inp with t := t1'.2.1.t } := by rw [hshB, hipA]
-          obtain ⟨⟨hshC, htC, hpreC, hmetaC⟩, legC⟩ :=
-            hspec rfl hshB' htB hpreInB hmetaInB hnB hiterB leg
-          dsimp only at hshC htC hpreC hmetaC
-          exact ⟨⟨by rw [hshC, hshB], htC, hpreB.trans hpreC, hmetaB.trans hmetaC⟩, legC⟩
-  -- Inner loop 1: env.Environment.get for constructors of a container inductive
-  have hloop01 : ∀ {rIt : core.ops.range.Range Usize} {nstA : inductive.Nested} {knpA : Usize}
-      {tmapA : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
-      {ki : alloc.vec.Vec inductive.Ind}
-      {kc : alloc.vec.Vec inductive.Ctor} {j j1 i1 i2 : U32} {it1 : core.slice.iter.Iter U32}
-      {v v1 cs : alloc.vec.Vec U32} {params indices i3 params1 indices1 : Usize}
-      {ctorsV : alloc.vec.Vec U32} {b b1 b2 b3 : Bool} {i4 i5 : U32}
-      {o : Option (alloc.sync.Arc env.Identity)} {q0 q1 : Cursor pureSignature}
-      {res : Sum (parse.Input × alloc.vec.Vec inductive.Ind × alloc.vec.Vec inductive.Ctor)
-        (core.result.Result (alloc.vec.Vec (Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor))
-          (error_ast.Error error.Diagnostic) × parse.Input)},
-      DeclHandlesIn inp.t (env.Decl.mk i1 v i2
-        (env.Kind.Inductive params indices ctorsV b b1 i3 v1 i4 i5) b2 b3 o) →
-      (∀ i ∈ ki.val, IndHandlesIn inp.t i) → (∀ c ∈ kc.val, CtorHandlesIn inp.t c) →
-      AllReplies (LegalReply pureClosures own) q0 →
-      (Twin.Body.Kernel.inductive.Nested.zero_rank_nested_family_loop0_loop1 k_all rIt nstA inp knpA tmapA
-        ki kc j it1 j1 i1 v i2 params indices ctorsV b b1 i3 v1 i4 i5 b2 b3 o params1 indices1 cs).eval
-      (Twin.Body.Kernel.inductive.Nested.zero_rank_nested_family_loop0_loop1 k_all rIt nstA inp knpA tmapA
-        ki kc j it1 j1 i1 v i2 params indices ctorsV b b1 i3 v1 i4 i5 b2 b3 o params1 indices1 cs).entry q0 =
-        .ok (res, q1) →
-      (match res with
-        | Sum.inl (iOut, kiOut, kcOut) =>
-            iOut = inp ∧ (∀ i ∈ kiOut.val, IndHandlesIn inp.t i) ∧ (∀ c ∈ kcOut.val, CtorHandlesIn inp.t c)
-        | Sum.inr (_, iOut) => iOut = inp) ∧
-      AllReplies (LegalReply pureClosures own) q1 := by
-    intro rIt nstA knpA tmapA ki kc j j1 i1 i2 it1 v v1 cs params indices i3 params1 indices1 ctorsV b b1 b2 b3 i4 i5 o
-      q0 q1 res hd0 hki0 hkc0 leg0 l01Run
-    rw [Twin.Body.Kernel.inductive.Nested.zero_rank_nested_family_loop0_loop1.eq_body] at l01Run
-    let postL01 := fun res : Sum (parse.Input × alloc.vec.Vec inductive.Ind × alloc.vec.Vec inductive.Ctor)
-        (core.result.Result (alloc.vec.Vec (Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor))
-          (error_ast.Error error.Diagnostic) × parse.Input) =>
-      match res with
-      | Sum.inl (iOut, kiOut, kcOut) =>
-          iOut = inp ∧ (∀ i ∈ kiOut.val, IndHandlesIn inp.t i) ∧ (∀ c ∈ kcOut.val, CtorHandlesIn inp.t c)
-      | Sum.inr (_, iOut) => iOut = inp
-    let spec (_ : Unit)
-        (p : Slice U32 × core.ops.range.Range Usize × inductive.Nested × parse.Input × Usize ×
-          std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global ×
-          alloc.vec.Vec inductive.Ind × alloc.vec.Vec inductive.Ctor × U32 ×
-          core.slice.iter.Iter U32 × U32 × U32 × alloc.vec.Vec U32 × U32 ×
-          Usize × Usize × alloc.vec.Vec U32 × Bool × Bool × Usize × alloc.vec.Vec U32 × U32 × U32 ×
-          Bool × Bool × Option (alloc.sync.Arc env.Identity) × Usize × Usize × alloc.vec.Vec U32)
-        (start : Cursor pureSignature)
-        (val : Sum (parse.Input × alloc.vec.Vec inductive.Ind × alloc.vec.Vec inductive.Ctor)
-          (core.result.Result (alloc.vec.Vec (Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor))
-            (error_ast.Error error.Diagnostic) × parse.Input))
-        (finish : Cursor pureSignature) : Prop :=
-      p.2.2.2.1 = inp →
-      DeclHandlesIn inp.t (env.Decl.mk p.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.1
-        p.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-        (env.Kind.Inductive p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-          p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-          p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-          p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-          p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1)
-        p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-        p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-        p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1) →
-      (∀ i ∈ p.2.2.2.2.2.2.1.val, IndHandlesIn inp.t i) →
-      (∀ c ∈ p.2.2.2.2.2.2.2.1.val, CtorHandlesIn inp.t c) →
-      TwinPhys own postL01 start val finish
-    refine Body.mutual_spec (spec := spec) _ ?_ ()
-      (k_all, rIt, nstA, inp, knpA, tmapA, ki, kc, j, it1, j1, i1, v, i2, params, indices, ctorsV,
-       b, b1, i3, v1, i4, i5, b2, b3, o, params1, indices1, cs) q0 res q1 l01Run rfl hd0 hki0 hkc0 leg0
-    intro _ ⟨kaA, itA, _, ipA, _, _, kiA, kcA, _, _, _, i1A, vA, i2A, pA, idxA, csA, bA, b1A, i3A, v1A, i4A, i5A, b2A, b3A, oA, _, _, _⟩
-      calls hcalls start value finish lrun hipA hdA hkiA hkcA
-    dsimp only at hipA hdA hkiA hkcA
-    refine (?_ : MBodySpec spec (TwinPhys own postL01) _) calls hcalls start value finish lrun
-    subst ipA
-    refine TwinPhys.lift_bind fun x _ => ?_
-    rcases x with ⟨oC, itB⟩
-    cases oC with
-    | none =>
-      exact TwinPhys.lift fun z hz => by
-        obtain ⟨_, _, hz⟩ := bind_eq_ok hz
-        obtain ⟨ki1, hpush, hz⟩ := bind_eq_ok hz
-        cases Result.ok_injective hz
-        refine ⟨rfl, fun x hx => ?_, hkcA⟩
-        unfold alloc.vec.Vec.push at hpush; dsimp only at hpush
-        split at hpush
-        · cases Result.ok_injective hpush
-          rcases (by simpa using hx : x ∈ kiA.val ∨ _) with h1 | rfl
-          · exact hkiA x h1
-          · exact hdA
-        · simp at hpush
-    | some cidx =>
-      refine TwinPhys.lift_bind fun cn _ => ?_
-      refine TwinPhys.bind (Q := fun rG => env.Environment.get inp.env cn = .ok rG)
-        (TwinPhys.ofBody fun qG w mid gRun leg => by
-          obtain ⟨_, cut⟩ := body_prefix _ _ gRun
-          exact ⟨env.Environment.get_src hdeclMap hnamesWF leg gRun, allReplies_suffix (cut ▸ leg)⟩) fun rG hrG => ?_
-      refine TwinPhys.bind
-        (Q := fun sG => match sG with
-          | Sum.inl _ => True
-          | Sum.inr tG => tG.2.1 = inp ∧
-              DeclHandlesIn inp.t (env.Decl.mk tG.2.2.2.2.2.2.2.2.2.1 tG.2.2.2.2.2.2.2.2.2.2.1
-                tG.2.2.2.2.2.2.2.2.2.2.2.1
-                (env.Kind.Inductive tG.2.2.2.2.2.2.2.2.2.2.2.2.1 tG.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-                  tG.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 tG.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-                  tG.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 tG.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-                  tG.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 tG.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-                  tG.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1)
-                tG.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-                tG.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-                tG.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1) ∧
-              (∀ i ∈ tG.2.2.2.2.1.val, IndHandlesIn inp.t i) ∧
-              (∀ c ∈ tG.2.2.2.2.2.1.val, CtorHandlesIn inp.t c))
-        ?_ fun sG hsG => ?_
-      · cases rG with
-        | Err _ => exact TwinPhys.lift fun z hz => by cases Result.ok_injective hz; trivial
-        | Ok val =>
-          exact TwinPhys.lift fun z hz => by
-            obtain ⟨cnd, hcnd, hz⟩ := bind_eq_ok hz
-            have hcndEq : cnd = val := decl_clone_eq hcnd
-            subst cnd
-            have hvalIn : DeclHandlesIn inp.t val := env_get_ok_handles hrows hhandles hrG
-            cases hck : val.kind with
-            | Constructor _ _ _ =>
-              simp only [hck] at hz
-              obtain ⟨kc1, hpush, hz⟩ := bind_eq_ok hz
-              cases Result.ok_injective hz
-              refine ⟨rfl, hdA, hkiA, fun c hc => ?_⟩
-              unfold alloc.vec.Vec.push at hpush; dsimp only at hpush
-              split at hpush
-              · cases Result.ok_injective hpush
-                rcases (by simpa using hc : c ∈ kcA.val ∨ _) with h1 | rfl
-                · exact hkcA c h1
-                · exact hvalIn
-              · simp at hpush
-            | _ =>
-              simp only [hck] at hz
-              obtain ⟨_, _, hz⟩ := bind_eq_ok hz; cases Result.ok_injective hz; trivial
-      · cases sG with
-        | inl _ => exact TwinPhys.lift fun z hz => by cases Result.ok_injective hz; rfl
-        | inr tG =>
-          refine TwinPhys.call fun qH w mid hspec leg =>
-            hspec hsG.1 hsG.2.1 hsG.2.2.1 hsG.2.2.2 leg
-  -- Outer loop 0: collect k_inds/k_ctors, then new_template → replace_ctors → loop0_loop0
   rw [Twin.Body.Kernel.inductive.Nested.zero_rank_nested_family.eq_body] at run
   obtain ⟨it0, _, run⟩ := body_bind_lift_ok run
   rw [Twin.Body.Kernel.inductive.Nested.zero_rank_nested_family_loop0.eq_body] at run
@@ -10438,7 +10448,8 @@ private theorem zero_rank_nested_family_twin_terms_frame {s inp out : parse.Inpu
               | Sum.inr p2 => p2.2.1 = { inp2 with t := p2.2.1.t } ∧ TermsPhysOK p2.2.1.t ∧
                   TermsPrefix inp2.t p2.2.1.t ∧ TermsMetaKept inp2.t p2.2.1.t)
             (TwinPhys.ofBody fun qL w mid l00Run leg => by
-              obtain ⟨hw, legW⟩ := hloop00 hsh12 ht2 hpre12 hmeta12 hn2 (by rw [hit2Rest]; exact hn2.mapping) leg l00Run
+              obtain ⟨hw, legW⟩ := zero_rank_nested_family_loop0_loop0_twin_frame hp hinp ht hmeta hpArgs
+                hsh12 ht2 hpre12 hmeta12 hn2 (by rw [hit2Rest]; exact hn2.mapping) leg l00Run
               cases w with
               | inl _ => exact ⟨hw, legW⟩
               | inr _ => exact ⟨hw, legW⟩) fun s2 hs2 => ?_
@@ -10467,15 +10478,14 @@ private theorem zero_rank_nested_family_twin_terms_frame {s inp out : parse.Inpu
         | Inductive pA idxA csA bA b1A i3A v1A i4A i5A =>
           refine TwinPhys.lift_bind fun csC _ => ?_
           refine TwinPhys.bind
-            (Q := fun sL => match sL with
-              | Sum.inl (iOut, kiOut, kcOut) =>
-                  iOut = inp ∧ (∀ i ∈ kiOut.val, IndHandlesIn inp.t i) ∧ (∀ c ∈ kcOut.val, CtorHandlesIn inp.t c)
-              | Sum.inr (_, iOut) => iOut = inp)
+            (Q := Sum.elim (fun p => p.1 = inp ∧ (∀ i ∈ p.2.1.val, IndHandlesIn inp.t i) ∧ (∀ c ∈ p.2.2.val, CtorHandlesIn inp.t c))
+              (fun p => p.2 = inp))
             (TwinPhys.ofBody fun qL w mid l01Run leg => by
               have hvalEq : val = env.Decl.mk val.name val.params val.ty
                   (env.Kind.Inductive pA idxA csA bA b1A i3A v1A i4A i5A) val.unsafe_ val.partial val.identity := by
                 cases val; dsimp only at hvk; rw [hvk]
-              exact hloop01 (hvalEq ▸ hvalIn) hkiA hkcA leg l01Run) fun sL hsL => ?_
+              exact zero_rank_nested_family_loop0_loop1_twin_frame hdeclMap hnamesWF hrows hhandles
+                (hvalEq ▸ hvalIn) hkiA hkcA leg l01Run) fun sL hsL => ?_
           cases sL with
           | inr pR =>
             exact TwinPhys.lift fun z hz => by
