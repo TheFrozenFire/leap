@@ -5480,8 +5480,16 @@ impl<C: Core> Elab<C> {
 
     /// Run stock's command linters on the info trees collected by the file frontend.
     pub(crate) fn lean_meta_frontend_linters(&mut self, stx: &crate::syntax::Syntax) -> R<()> {
-        let _ = self.lean_meta_frontend_linters_with_trees(stx)?;
-        Ok(())
+        let r = self.lean_meta_frontend_linters_with_trees(stx).map(|_| ());
+        self.info.trees.clear();
+        self.info.assignment.clear();
+        if let Some(mut m) = Meta::<C>::enter_alone() {
+            m.rt.host.frozen_mctxs.forget_tactics();
+        }
+        if self.in_file && lean_rt::obj::release_unused_small_objects() != 0 {
+            crate::elab::return_freed_memory();
+        }
+        r
     }
 
     /// Run stock's command linters and also return the converted frozen Lean `InfoTree`s for the LSP

@@ -2412,6 +2412,21 @@ mod tests {
                 let lean_frozen = lean_rt::calls::freeze_info_tree(rt, tree_orig.clone()).unwrap();
                 rt.host.info_conv = None;
                 assert!(obj_eq(rust_frozen.borrow().erase(), lean_frozen.borrow().erase()), "freeze_info_tree_in mismatch");
+
+                // 5. Frozen trees short-circuit pointer-identically and are swept once external readers drop them.
+                rt.host.frozen_mctxs.insert_frozen_tree(rust_frozen.borrow());
+                assert!(rt.host.frozen_mctxs.is_frozen_tree(rust_frozen.borrow()));
+                let uniq2 = Obj::<lean::Name>::of_str("_uniq");
+                let ngen2 = Obj::<lean::Name>::of_str("_leap_test_ngen2");
+                rt.host.info_conv = Some(Box::new(Conv::new([uniq2.clone(), uniq2.clone(), uniq2, ngen2], [4000, 5000, 6000], Obj::scalar(0), Some(empty_m.clone()), None, false, false)));
+                let refrozen = freeze_info_tree_in(rt, None, rust_frozen.borrow()).unwrap();
+                rt.host.info_conv = None;
+                assert!(refrozen.borrow().same(rust_frozen.borrow()), "already-frozen tree should short-circuit");
+                drop(refrozen);
+                let frozen_addr = rust_frozen.borrow().addr();
+                drop(rust_frozen);
+                rt.host.frozen_mctxs.forget_tactics();
+                assert!(!rt.host.frozen_mctxs.frozen_trees.contains_key(&frozen_addr), "unreferenced frozen tree should be swept");
             });
         }).unwrap().join().unwrap();
     }
