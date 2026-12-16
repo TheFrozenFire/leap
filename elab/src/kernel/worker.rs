@@ -2343,7 +2343,7 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
     loop {
         match requests(kernel.as_mut().unwrap(), &mut input, &mut output, &mut endpoint, &mut frozen, process_trust())? {
             Stop::Fork(name, threads) => {
-                let session = open_session(kernel.as_mut().unwrap(), &mut frozen, &mut endpoint.changed, &name, threads);
+                let session = open_session(kernel.as_mut().unwrap(), &mut frozen, &mut endpoint.changed, endpoint.replayed_count, &name, threads);
                 send(&mut output, &endpoint.response(session.map(|id| id.bytes()), None, false))?;
             }
             Stop::StartWriteImage(path, sections) => {
@@ -2854,6 +2854,7 @@ fn publish_frozen(
     match leap_kernel::snapshot::freeze(input) {
         Ok(f) => {
             kernel.input = leap_kernel::snapshot::thaw(&f, threads);
+            kernel.to = super::ToKernel::new();
             *LATEST_FROZEN.lock().unwrap() = Some((f.clone(), replayed_count));
             *frozen = Some(f);
             *changed = false;
@@ -3093,10 +3094,9 @@ fn start_write_image(
 
 /// Open a session for a client that connects at the abstract socket `name`, from the base's input as it is now: frozen
 /// again when a request changed it since the last freeze, the base going on with a thaw of it.
-fn open_session(kernel: &mut Kernel, frozen: &mut Option<std::sync::Arc<leap_kernel::snapshot::Frozen>>, changed: &mut bool, name: &str, threads: usize) -> Result<EndpointId, String> {
+fn open_session(kernel: &mut Kernel, frozen: &mut Option<std::sync::Arc<leap_kernel::snapshot::Frozen>>, changed: &mut bool, replayed_count: usize, name: &str, threads: usize) -> Result<EndpointId, String> {
     if *changed || frozen.is_none() {
-        let count = LATEST_FROZEN.lock().unwrap().as_ref().map_or(0, |(_, c)| *c);
-        publish_frozen(kernel, frozen, changed, count)?;
+        publish_frozen(kernel, frozen, changed, replayed_count)?;
     }
     open_session_from_frozen(frozen.clone().expect("the frozen base"), name, threads)
 }
@@ -3276,6 +3276,9 @@ fn requests(
     // The decoder's zero level and empty level list survive request-local arena resets.
     initial.lv.checkpoint();
     let mut store = Some(initial);
+    // `kernel.to` maps `store`'s name/level/term handles into `kernel.input`; every fresh `Store` starts with a fresh
+    // memo so `Stop::Fork` / `Stop::StartWriteImage` returning out of `requests` never leaves stale handles behind.
+    kernel.to = super::ToKernel::new();
     let mut module = ModuleTransaction(None);
     let mut tentative = Tentative(Vec::new());
     let mut retiring = false;
@@ -6049,5 +6052,102 @@ mod tests {
         drop(bk);
         for h in servers { h.join().unwrap(); }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_strict_after_fork_does_not_reuse_stale_name_memo() {
+        use std::sync::Mutex;
+
+        // Build three modules whose constant names deliberately assign colliding `Store::names` IDs
+        // once a `Stop::Fork` return drops `requests`'s local `Store` and creates a fresh `Store::empty()`.
+        let mut st1 = Store::empty();
+        let a_base = st1.names.of("Pkg.Alpha.Base");
+        let a_prop = st1.prop();
+        let c_base = Const { name: a_base, lparams: vec![], ty: a_prop, kind: Kind::Axiom, unsafe_: false };
+        let pkt_m0 = Writer::transport(&st1, &[&c_base]);
+
+        let mut st2 = Store::empty();
+        // Intern an unrelated prefix first so `Pkg.Other.Helper` occupies the low name IDs in pass 1.
+        let other = st2.names.of("Pkg.Other.Helper");
+        let a_base2 = st2.names.of("Pkg.Alpha.Base");
+        let c_other = Const {
+            name: other,
+            lparams: vec![],
+            ty: st2.cnst(a_base2, &[]),
+            kind: Kind::Axiom,
+            unsafe_: false,
+        };
+        let pkt_m1 = Writer::transport(&st2, &[&c_other]);
+
+        let mut st3 = Store::empty();
+        // In pass 2 (fresh `Store`), `Pkg.Alpha.Base` gets interned at the same low IDs that belonged to
+        // `Pkg.Other` in pass 1; a stale `kernel.to.names` would rewrite `Pkg.Alpha.Base` into `Pkg.Other.Base`.
+        let a_base3 = st3.names.of("Pkg.Alpha.Base");
+        let leaf = st3.names.of("Pkg.Gamma.Leaf");
+        let c_leaf = Const {
+            name: leaf,
+            lparams: vec![],
+            ty: st3.cnst(a_base3, &[]),
+            kind: Kind::Axiom,
+            unsafe_: false,
+        };
+        let pkt_m2 = Writer::transport(&st3, &[&c_leaf]);
+
+        let mut kernel = test_kernel();
+        let mut ep = Endpoint::local();
+        let mut frozen = None;
+        let trust = Mutex::new(TrustState::new());
+
+        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() };
+        let mut reqs1 = Vec::new();
+        for r in [
+            Request::RegisterModules(vec![(0, "M0".into()), (1, "M1".into()), (2, "M2".into())]),
+            Request::BeginModule(m0.clone()),
+            Request::CheckStrict(pkt_m0, h(0)),
+            Request::CommitModule(Provenance::Source),
+        ] {
+            send(&mut reqs1, &r).unwrap();
+        }
+        let mut out1 = Vec::new();
+        let stop0 = requests(&mut kernel, &mut reqs1.as_slice(), &mut out1, &mut ep, &mut frozen, &trust).unwrap();
+        assert_eq!(stop0, Stop::Closed);
+        let mut cur = out1.as_slice();
+        for _ in 0..3 { receive::<Response>(&mut cur).unwrap().result.unwrap(); }
+        let m0_bytes = receive::<Response>(&mut cur).unwrap().result.unwrap();
+        let m0_hash: crate::artifact::Hash = m0_bytes[..32].try_into().unwrap();
+
+        // Pass 1: check M1 (populating `kernel.to.names` with `Pkg.Other.Helper` at low IDs) then `Fork`.
+        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, m0_hash)], partial_axioms: Vec::new() };
+        let mut reqs2 = Vec::new();
+        for r in [
+            Request::BeginModule(m1),
+            Request::CheckStrict(pkt_m1, h(0)),
+            Request::CommitModule(Provenance::Source),
+            Request::Fork("unused-session".into(), 0),
+        ] {
+            send(&mut reqs2, &r).unwrap();
+        }
+        let mut out2 = Vec::new();
+        let stop1 = requests(&mut kernel, &mut reqs2.as_slice(), &mut out2, &mut ep, &mut frozen, &trust).unwrap();
+        assert_eq!(stop1, Stop::Fork("unused-session".into(), 0));
+        let mut cur = out2.as_slice();
+        for _ in 0..3 { receive::<Response>(&mut cur).unwrap().result.unwrap(); }
+
+        // Pass 2: fresh `Store` in `requests` on the same `kernel`; checking M2 must resolve `Pkg.Alpha.Base` cleanly.
+        let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(0, m0_hash)], partial_axioms: Vec::new() };
+        let mut reqs3 = Vec::new();
+        for r in [
+            Request::BeginModule(m2),
+            Request::CheckStrict(pkt_m2, h(0)),
+            Request::CommitModule(Provenance::Source),
+            Request::Quit,
+        ] {
+            send(&mut reqs3, &r).unwrap();
+        }
+        let mut out3 = Vec::new();
+        let stop2 = requests(&mut kernel, &mut reqs3.as_slice(), &mut out3, &mut ep, &mut frozen, &trust).unwrap();
+        assert_eq!(stop2, Stop::Quit);
+        let mut cur = out3.as_slice();
+        for _ in 0..3 { receive::<Response>(&mut cur).unwrap().result.unwrap(); }
     }
 }

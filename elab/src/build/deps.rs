@@ -124,7 +124,7 @@ impl Module {
 const SET_INDEX: &str = "set-index.bin";
 const SET_INDEX_VERSION: u32 = 1;
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct SetIndexEntry {
     hash: Hash,
     header: Header,
@@ -580,7 +580,24 @@ impl DependencySet {
         };
         let total = base.modules.len() + modules.len();
         if total >= 16 {
+            // Reuse cached `(header, directory)` metadata from the previous valid `set-index.bin` for unchanged
+            // content-addressed artifacts instead of re-opening every kept module's `.oleap` file from disk.
+            let toolchain = crate::artifact::toolchain();
+            let existing: rustc_hash::FxHashMap<Hash, SetIndexEntry> = std::fs::read(dir.join("modules.txt"))
+                .ok()
+                .and_then(|prev_manifest| {
+                    let prev_count = prev_manifest.split(|&b| b == b'\n').filter(|l| !l.is_empty()).count();
+                    let prev_hash = *blake3::hash(&prev_manifest).as_bytes();
+                    try_read_set_index(&dir.join(SET_INDEX), &toolchain, &prev_hash, prev_count)
+                })
+                .map(|idx| idx.modules.into_iter().map(|e| (e.hash, e)).collect())
+                .unwrap_or_default();
             let extra = super::par::map(modules, |(module, hash)| {
+                if let Some(cached) = existing.get(hash)
+                    && cached.header.module == *module
+                {
+                    return cached.clone();
+                }
                 let path = crate::artifact::path(&artifacts, hash);
                 let (header, directory) = Artifact::header(&path).unwrap_or_else(|e| panic!("{module}: {e}"));
                 assert_eq!(header.module, *module, "{}: modules.txt names {module} for artifact {}", dir.display(), crate::artifact::hex(hash));

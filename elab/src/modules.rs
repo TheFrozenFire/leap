@@ -317,6 +317,27 @@ mod tests {
     }
 
     #[test]
+    fn rollback_module_consts_clears_entries_and_adoptions() {
+        let mut st = Store::empty();
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
+            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
+        let dep = modules.add_module(st.names.of("Dep"), &[], true);
+        let target = modules.add_module(st.names.of("Target"), &[(dep, true, true, false)], true);
+        let dummy = Const { name: st.names.of("c0"), lparams: vec![], ty: st.prop(), kind: Kind::Axiom, unsafe_: false };
+        modules.push_const(dep, 0, &dummy, Exported::AsIs);
+        let start = modules.of_const.len();
+        modules.push_const(target, start, &dummy, Exported::AsIs);
+        modules.adopt(target, 0, &dummy, Exported::Axiom);
+
+        modules.rollback_module_consts(target, start);
+        assert!(!modules.by_module.contains_key(&target));
+        assert!(!modules.adopted.contains_key(&0));
+        assert_eq!(modules.of_const[start], crate::info::ALWAYS);
+        assert_eq!(modules.form[start], Exported::Absent);
+        assert_eq!(modules.of_const[0], dep);
+    }
+
+    #[test]
     fn effective_imports_follow_lean_import_rules() {
         let mut st = Store::empty();
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
@@ -1469,6 +1490,28 @@ impl Modules {
         std::rc::Rc::make_mut(&mut self.closures).get_mut().retain(|_, closure| !closure.contains(stand_in));
         self.headers = Default::default();
         self.current = Some(ours);
+        self.state_gen = next_module_id();
+    }
+    /// Roll back constants and adoptions added for module `m` from env index `start` onward.
+    pub fn rollback_module_consts(&mut self, m: u32, start: usize) {
+        self.by_module.remove(&m);
+        let mut emptied = Vec::new();
+        for (&idx, owners) in self.adopted.iter_mut() {
+            owners.retain(|(owner, _)| *owner != m);
+            if owners.is_empty() {
+                emptied.push(idx);
+            }
+        }
+        for idx in emptied {
+            self.adopted.remove(&idx);
+            clear_adopted_bit(&mut self.adopted_bits, idx as usize);
+        }
+        for i in start..self.of_const.len() {
+            if self.of_const[i] == m {
+                self.of_const[i] = crate::info::ALWAYS;
+                self.form[i] = Exported::Absent;
+            }
+        }
         self.state_gen = next_module_id();
     }
     /// Whether module `m` stands in for an earlier module of its name (`stand_in`).
