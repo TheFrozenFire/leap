@@ -54,9 +54,9 @@ theorem foldl_update_nodup_get {r : U32 → Option env.Decl} :
     simp only [List.map_cons, List.nodup_cons] at hnd
     rcases List.mem_cons.mp hd with rfl | hd
     · rw [List.foldl_cons]
-      have hfold : List.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) =>
-          Function.update r d.name (some d)) (Function.update r x.name (some x)) xs d.name =
-          Function.update r x.name (some x) d.name :=
+      have hfold : List.foldl (fun (r : U32 → Option env.Decl) (e : env.Decl) =>
+          Function.update r e.name (some e)) (Function.update r d.name (some d)) xs d.name =
+          Function.update r d.name (some d) d.name :=
         foldl_update_eq_of_forall_ne (·.name) (fun x => x) xs _ d.name
           (fun y hy he => hnd.1 (he ▸ List.mem_map_of_mem hy))
       rw [hfold]
