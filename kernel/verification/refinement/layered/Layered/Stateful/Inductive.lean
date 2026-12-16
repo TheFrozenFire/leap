@@ -51850,20 +51850,6 @@ private theorem denotesTerm_toClosedDExpr_constNames {s : parse.Input} {e : U32}
     obtain ⟨d1, hd1, hc1⟩ := ih hr1 hcl
     exact ⟨.proj (.name _) _ d1, by simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, hd1]; rfl, hc1⟩
 
-private theorem inv_logical_unique {k : Model.K} (hinv : Model.Inv k)
-    {r₁ r₂ : Model.Row} (h₁ : r₁ ∈ Model.logical k.entries) (h₂ : r₂ ∈ Model.logical k.entries)
-    (hnm : r₁.name = r₂.name) : r₁ = r₂ := by
-  have hInv0 : Model.Inv ⟨k.entries, [], false⟩ :=
-    ⟨hinv.rows, hinv.checks, hinv.spelled, hinv.refsInCone, ⟨.nil, fun _ h => nomatch h⟩⟩
-  have hnd : ((Model.allRows k.entries).map (·.name)).Nodup := Model.Inv.allRows_names_nodup hInv0
-  obtain ⟨i₁, hi₁, rfl⟩ := List.getElem_of_mem (List.mem_filter.mp h₁).1
-  obtain ⟨i₂, hi₂, rfl⟩ := List.getElem_of_mem (List.mem_filter.mp h₂).1
-  have heq : ((Model.allRows k.entries).map (·.name))[i₁]'(by rw [List.length_map]; exact hi₁) =
-      ((Model.allRows k.entries).map (·.name))[i₂]'(by rw [List.length_map]; exact hi₂) := by
-    simp only [List.getElem_map]; exact hnm
-  have hiEq : i₁ = i₂ := (List.Nodup.getElem_inj_iff hnd).mp heq
-  subst hiEq; rfl
-
 private theorem old_ind_siblings_safe {s₁ : parse.Input} {k : Model.K} {g : RepGhost} {rows : List Model.Row}
     (hin : BlockInputNeutral s₁ k g rows) (hinv : Model.Inv k)
     {n : U32} {d : env.Decl} {p ni : Usize} {cs : alloc.vec.Vec U32} {r rf : Bool} {nst' : Usize}
@@ -51889,7 +51875,7 @@ private theorem old_ind_siblings_safe {s₁ : parse.Input} {k : Model.K} {g : Re
       obtain ⟨hu', hp'⟩ := hEntrySafe row hrow; simp only [hu', hp', Bool.not_false, Bool.and_self]⟩
   obtain ⟨rowS, hrowSGet, hSigS, _, _, hrowSKind⟩ := hFormersM sFin
   have hrowSMem : rowS ∈ Model.logical k.entries := hRowInLog rowS (List.mem_of_getElem? hrowSGet)
-  have hrowSEq : rowS = r0 := inv_logical_unique hinv hrowSMem hr0Log (hSigS.1.symm.trans hSig.1)
+  have hrowSEq : rowS = r0 := Model.row_eq_of_name_eq_nodup (block_logical_nodup hinv) hrowSMem hr0Log (hSigS.1.symm.trans hSig.1)
   subst hrowSEq
   rw [hrowSKind] at hk0
   cases hk0
@@ -51976,7 +51962,7 @@ private theorem block_no_str_old_allow {s₁ front : parse.Input} {k : Model.K} 
         subst dc
         have hnmEq : rC.name = r0.name := DenotesName.functional
           (hin.store.envRows.names n d hgn ▸ hdenC.name) (hin.store.envRows.names n d hgn ▸ hden0.name)
-        have hrEq0 : rC = r0 := inv_logical_unique hinv hrCLog hr0Log hnmEq
+        have hrEq0 : rC = r0 := Model.row_eq_of_name_eq_nodup (block_logical_nodup hinv) hrCLog hr0Log hnmEq
         subst hrEq0
         exact .inr ⟨indM, npM, nfM, hkC⟩
     obtain ⟨de, hde, hconst⟩ := denotesTerm_toClosedDExpr_constNames hden0.type hrOld (freeBound_eq_zero_iff.mp hclOld)
@@ -52301,8 +52287,8 @@ private theorem block_generate_nested_no_str_tail
     rw [RawTermDenotes.functional hrhs (hr0.mono hxNCOut.cells)]
     exact hNLC.2 np ni nm nmin rules k' ind hk rl hrl r0 hr0
 
-/-- When a safe block's submitted former/constructor types and all safe prior rows contain no `.Str` literal,
-neither the flat nor the nested branch of `generateNestedReply` can introduce a `.Str` literal in any generated recursor. -/
+/-- Decompose the nested branch of `generateNestedReply` (when `may_have_nested` returns `true`)
+into its sequential kernel calls (`Nested::new` through `install_rules`). -/
 private theorem generateNestedReply_nested_parts {reply : env.Environment → DeclMapReply}
     {front cur : parse.Input} {checks outStore : nbe.Store}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
@@ -52507,13 +52493,13 @@ private theorem block_generate_nested_no_str {reply : env.Environment → DeclMa
     obtain ⟨recStage, -, hFreshProv, -, -, -, -, hIdxLenCur, -, -, -, -, -, -, -, -, -, -, hSafeR, -⟩ := hroute
     obtain ⟨-, syn, -, -, -, -, hWrittenSafe, -, -, -⟩ := hSafeR hsafe
     obtain ⟨inp0, inpC, hentry, hd0, hc0, hn0, hm0, hk0, hi0env, haux, hRestored, hd4, hc4, hn4, hm4, hk4, hi4,
-      hCompactEntry, hCompactRestored, hCachedRestored, hFlat0, hFlat4⟩ :=
+      hCompactEntry, -, hCachedRestored, hFlat0, hFlat4⟩ :=
       with_saved_decls_gen_aux_reply_aux_frame (hreply inputR.env) hsaved' rfl
     have hFrontEnv : EnvOK front.t front.env front.context g.rows :=
       EnvOK.of_live_cached hstN.stageLive hstN.context hstN.nameMapTotal hstN.spellingRoute
-    obtain ⟨inpA, inpB, genAux, ilsA, -, -, GR, hok0, hlw0, hinst0, hLive0, hTables0, hCompact0, hT0,
+    obtain ⟨inpA, inpB, genAux, ilsA, GR, hok0, hlw0, hinst0, hLive0, hTables0, hCompact0, hT0,
       hHolder0, hBase0, hStore0, hgenAux, hContainer, hRestore, hGrow0A, hGrowAB, hGrowCOut,
-      hNamesRA, hTablesA, hRowsA, -, -, -, -, -, hGrowFrontCur, -, -, -, -, -⟩ :=
+      hNamesRA, hTablesA, hRowsA, hGrowFrontCur⟩ :=
       generate_nested_nested_core hstN.store.terms.store hstN.store.terms.levels hstN.store.terms.inst
         hFrontEnv hstN.nameMapTotal hstN.spellingRoute hstN.context hstN.holder hstN.caches.baseHolder
         hW0 hstW0 hstN.store.keys.tables hstN.store.compactNone
@@ -52521,7 +52507,7 @@ private theorem block_generate_nested_no_str {reply : env.Environment → DeclMa
         (fun i hi => (hIndFacts i hi).2) (fun c hc => (hCtorFacts c hc).2.2.1)
         hrecLen (fun rn hrn => hrecGood rn (by simpa only [vec_deref_val] using hrn))
         hnew hrc hset hrecnames hentry hd0 hc0 hn0 hm0 hk0 hi0env haux hRestored hd4 hc4 hn4 hm4 hk4 hi4
-        hCompactEntry hCompactRestored hCachedRestored hFlat0 hFlat4 hzr hreset hdeclInds horiginal hocc
+        hCompactEntry hCachedRestored hFlat0 hFlat4 hzr hreset hdeclInds horiginal hocc
         hinS.2.1 hdeclCtors hwithout hdeclare hcheckRestored hcompRules hinstall
     obtain ⟨-, -, -, hxNFrontCur, -⟩ := hGrowFrontCur hstN.store.terms.store hstN.store.terms.levels hstN.store.terms.inst
     obtain ⟨hRowsNL, hRowsInd⟩ := block_no_str_old_allow hin hinv hfront.stage.arenas hNoStrOld
@@ -52581,9 +52567,9 @@ private theorem block_generate_nested_no_str {reply : env.Environment → DeclMa
       hTablesR hIndR hCtorR' hLenR hGoodR hRestoreLitR hRecmapR hgenAux hContainer hRestore
       hGrow0A hGrowAB hGrowCOut hNamesRA hTablesA hRowsA
 
-/-- When a safe block defines `Nat`, `Nat.zero`, or `Nat.succ` (as validated by `hresM`), it is the flat
-non-nested `Nat` block with 0 parameters, 0 indices, and 2 constructors (`Nat.zero`, `Nat.succ`), so neither
-its submitted types nor its generated recursor can contain any `.Nat` literal. -/
+/-- Structural facts for an already-installed `Nat`/`Bool` reserved row (`Nat`, `Nat.zero`, `Nat.succ`,
+`Bool`, `Bool.true`, `Bool.false`): not a definition, not a recursor, not a 1-constructor inductive,
+and its type mentions only `Nat.rec` and `natBoolReservedNames` with no `.Nat`/`.Str` literals. -/
 private theorem old_natBool_row_props {s₁ : parse.Input} {k : Model.K} {d : env.Decl} {r1 : Model.Row} {nm : Model.Name}
     (hden1 : DenotesRow s₁ d r1) (hres1 : Model.ReservedOK (Model.logical k.entries) r1)
     (hr1Nm : r1.name = nm) (hnmNB : nm ∈ natBoolReservedNames) :

@@ -8,10 +8,12 @@ import Layered.Check.InferHeads
 /-!
 # Cone Closure of Generated Recursors (`inductive.rs`: `recursor_declarations`)
 
-Proves that every constant occurring in a generated recursor's type or computation rule right-hand
-side satisfies `SafeAllowed (engineWorld ck.en) K`, assuming `ConeWorld (engineWorld ck.en) K True`,
-`Δ.unsafe_ = false`, and cone closure of the block's former and constructor types, names, and
-safe non-partial definition rows unfolded during positivity checking (`ExposeStep`).
+Proves that every leaf (constant, projection owner, nat literal, or string literal) occurring in
+a generated recursor's type or computation rule right-hand side satisfies `AllowedLeaf (engineWorld ck.en)
+K AllowNat AllowStr`, assuming `ConeWorld (engineWorld ck.en) K AllowNat AllowStr`, `Δ.unsafe_ = false`,
+and leaf closure of the block's former and constructor types, names, and safe non-partial definition rows
+unfolded during positivity checking (`ExposeStep`). The constant-only specialization
+`recursor_declarations_cone` instantiates `ConeWorld (engineWorld ck.en) K True True`.
 -/
 
 set_option autoImplicit false
@@ -25,13 +27,13 @@ namespace Layered.Check
 
 /-- A leaf of a raw term tracked by cone and literal closure: a constant/projection owner,
 a natural literal, or a string literal. -/
-inductive LeafKind where
+inductive ConeLeaf where
   | const (c : U32)
   | nat
   | str
 
 /-- The leaf `x` occurs in a raw term (as a constant, projection owner, `.natLit`, or `.strLit`). -/
-def LeafIn (x : LeafKind) : RawTerm → Prop
+def LeafIn (x : ConeLeaf) : RawTerm → Prop
   | .const n _ => x = .const n
   | .proj n _ s => x = .const n ∨ LeafIn x s
   | .app f a | .lam f a | .pi f a => LeafIn x f ∨ LeafIn x a
@@ -42,7 +44,7 @@ def LeafIn (x : LeafKind) : RawTerm → Prop
 
 /-- Two-colored leaf allowance: constants/projection owners satisfy `SafeAllowed W K`,
 `.natLit` requires `AllowNat`, and `.strLit` requires `AllowStr`. -/
-def AllowedLeaf (W : World) (K : U32 → Prop) (AllowNat AllowStr : Prop) : LeafKind → Prop
+def AllowedLeaf (W : World) (K : U32 → Prop) (AllowNat AllowStr : Prop) : ConeLeaf → Prop
   | .const c => SafeAllowed W K c
   | .nat => AllowNat
   | .str => AllowStr
@@ -137,7 +139,7 @@ theorem cTermHasStr_iff_leafIn {node : U32 → Option expr_ast.Node} {nodes : Na
   simpa [rawHasLit_iff_leafIn] using (⟨Layered.Nbe.RawTermDenotes.hasLit h, rawHasLit_to_termHasLit h⟩ :
     TermHasLit (fun u => nodes u.val) ⟨false, true⟩ e ↔ RawHasLit ⟨false, true⟩ raw)
 
-private theorem leafIn_shift {x : LeafKind} : ∀ {t : RawTerm} {k a : Nat}, LeafIn x (t.shift k a) → LeafIn x t
+private theorem leafIn_shift {x : ConeLeaf} : ∀ {t : RawTerm} {k a : Nat}, LeafIn x (t.shift k a) → LeafIn x t
   | .bound _, _, _, h => by simp [RawTerm.shift, LeafIn] at h
   | .free _, _, _, h => h
   | .app _ _, _, _, h | .lam _ _, _, _, h | .pi _ _, _, _, h => by
@@ -150,7 +152,7 @@ private theorem leafIn_shift {x : LeafKind} : ∀ {t : RawTerm} {k a : Nat}, Lea
   | .sort _, _, _, h | .const _ _, _, _, h | .natLit _, _, _, h | .strLit _, _, _, h => by
     simp only [RawTerm.shift] at h; exact h
 
-private theorem leafIn_substBlock {x : LeafKind} {args : List RawTerm} :
+private theorem leafIn_substBlock {x : ConeLeaf} {args : List RawTerm} :
     ∀ {t : RawTerm} {d : Nat}, LeafIn x (t.substBlock args d) → LeafIn x t ∨ ∃ a ∈ args, LeafIn x a
   | .bound k, d, h => by
     simp only [RawTerm.substBlock] at h
@@ -183,13 +185,13 @@ private theorem leafIn_substBlock {x : LeafKind} {args : List RawTerm} :
 
 /-- An unannotated term mentions only leaves already present before stripping annotations. -/
 private theorem leafIn_unannotates {un bin : List (Option U32)} {r r' : RawTerm}
-    (h : Unannotates un bin r r') {c : LeafKind} (hc : LeafIn c r') : LeafIn c r := by
+    (h : Unannotates un bin r r') {c : ConeLeaf} (hc : LeafIn c r') : LeafIn c r := by
   induction h with
   | done _ _ => exact hc
   | unary _ _ ih => exact .inr (ih hc)
   | binary _ _ ih => exact .inl (.inr (ih hc))
 
-private theorem leafIn_close : ∀ {r : RawTerm} {x : U32} {d : Nat} {c : LeafKind},
+private theorem leafIn_close : ∀ {r : RawTerm} {x : U32} {d : Nat} {c : ConeLeaf},
     LeafIn c (r.close x d) ↔ LeafIn c r
   | .bound _, _, _, _ => Iff.rfl
   | .free v, x, d, c => by
@@ -213,7 +215,7 @@ private theorem leafIn_close : ∀ {r : RawTerm} {x : U32} {d : Nat} {c : LeafKi
 
 /-- Level mapping preserves the constants occurring in a raw term. -/
 private theorem leafIn_rawLvlMap {R : U32 → U32 → Prop} {r r' : RawTerm}
-    (h : RawLvlMap R r r') {c : LeafKind} (hc : LeafIn c r') : LeafIn c r := by
+    (h : RawLvlMap R r r') {c : ConeLeaf} (hc : LeafIn c r') : LeafIn c r := by
   induction h with
   | const _ => exact hc
   | app _ _ ihf iha => exact hc.imp ihf iha
@@ -228,7 +230,7 @@ private theorem leafIn_rawLvlMap {R : U32 → U32 → Prop} {r r' : RawTerm}
   | _ => exact hc
 
 /-- Constants of a left-folded application spine are those of the head or of an argument. -/
-private theorem leafIn_foldl_app {f : RawTerm} {args : List RawTerm} {c : LeafKind} :
+private theorem leafIn_foldl_app {f : RawTerm} {args : List RawTerm} {c : ConeLeaf} :
     LeafIn c (args.foldl .app f) ↔ LeafIn c f ∨ ∃ a ∈ args, LeafIn c a := by
   induction args generalizing f with
   | nil => simp
@@ -237,7 +239,7 @@ private theorem leafIn_foldl_app {f : RawTerm} {args : List RawTerm} {c : LeafKi
     tauto
 
 /-- Constants of the spine head or arguments are constants of the original raw term. -/
-private theorem leafIn_spine : ∀ {r : RawTerm} {c : LeafKind},
+private theorem leafIn_spine : ∀ {r : RawTerm} {c : ConeLeaf},
     (LeafIn c (RawTerm.spine r).1 ∨ ∃ a ∈ (RawTerm.spine r).2, LeafIn c a) → LeafIn c r
   | .app f a, c, h => by
     simp only [RawTerm.spine] at h
@@ -253,7 +255,7 @@ private theorem leafIn_spine : ∀ {r : RawTerm} {c : LeafKind},
     exact h
 
 /-- The constants of `bindRaw lam xs b` are exactly those of the binder types in `xs` and of `b`. -/
-private theorem leafIn_bindRaw {lam : Bool} {xs : List (U32 × RawTerm)} {b : RawTerm} {c : LeafKind} :
+private theorem leafIn_bindRaw {lam : Bool} {xs : List (U32 × RawTerm)} {b : RawTerm} {c : ConeLeaf} :
     LeafIn c (bindRaw lam xs b) ↔ (∃ q ∈ xs, LeafIn c q.2) ∨ LeafIn c b := by
   induction xs with
   | nil => simp [bindRaw]
@@ -298,7 +300,7 @@ private theorem peelRaw_close : ∀ {n : Nat} {r rb : RawTerm} {x : U32} {d : Na
     | _ => simp only [RawTerm.close] at h; cases h
 
 /-- Constants of a Π-peeled body are constants of the original raw term. -/
-private theorem leafIn_peelRaw {r rb : RawTerm} {n : Nat} (h : PeelRaw r n rb) {c : LeafKind}
+private theorem leafIn_peelRaw {r rb : RawTerm} {n : Nat} (h : PeelRaw r n rb) {c : ConeLeaf}
     (hc : LeafIn c rb) : LeafIn c r := by
   induction h with
   | zero => exact hc
@@ -343,7 +345,7 @@ private theorem leafIn_fieldPeel {gs : Option inductive.Gadgets} {r rb : RawTerm
     · exact .inr (ih.1 q hq c hc)
 
 /-- Constants of `substBlock` with only `.free` terms are constants of the original term. -/
-private theorem leafIn_substBlock_frees {r : RawTerm} {qs : List (U32 × RawTerm)} {d : Nat} {c : LeafKind}
+private theorem leafIn_substBlock_frees {r : RawTerm} {qs : List (U32 × RawTerm)} {d : Nat} {c : ConeLeaf}
     (hc : LeafIn c (r.substBlock (qs.map fun q => RawTerm.free q.1) d)) : LeafIn c r := by
   rcases leafIn_substBlock hc with hr | ⟨a, ha, hca⟩
   · exact hr
@@ -353,7 +355,7 @@ private theorem leafIn_substBlock_frees {r : RawTerm} {qs : List (U32 × RawTerm
 /-- `ExposeStep` preserves a predicate `P` on constants whenever safe non-partial definition bodies
 preserve `P`. -/
 private theorem leafIn_exposeStep {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
-    {rows : U32 → Option env.Decl} {P : LeafKind → Prop}
+    {rows : U32 → Option env.Decl} {P : ConeLeaf → Prop}
     (hDef : ∀ n d val hints, rows n = some d → d.unsafe_ = false → d.«partial» = false →
       d.kind = .Definition val hints → P (.const n) →
       ∀ vraw, RawTermDenotes nodes val vraw → ∀ c, LeafIn c vraw → P c)
@@ -384,7 +386,7 @@ private theorem leafIn_exposeStep {nodes : Nat → Option expr_ast.Node} {levels
 /-- `PosSteps` preserves a predicate `P` on constants in all peeled binder domains and the final
 residual, given `hDef`. -/
 private theorem leafIn_posSteps {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
-    {rows : U32 → Option env.Decl} {Avoid Indep : RawTerm → Prop} {P : LeafKind → Prop}
+    {rows : U32 → Option env.Decl} {Avoid Indep : RawTerm → Prop} {P : ConeLeaf → Prop}
     (hDef : ∀ n d val hints, rows n = some d → d.unsafe_ = false → d.«partial» = false →
       d.kind = .Definition val hints → P (.const n) →
       ∀ vraw, RawTermDenotes nodes val vraw → ∀ c, LeafIn c vraw → P c)
@@ -437,7 +439,7 @@ theorem ctorCert_shapes_leafIn {rows : U32 → Option env.Decl} {W : World} {T :
     {ck0 ck' : check.Checker} {c : inductive.Ctor} {inds : Slice inductive.Ind}
     {params levels : Slice U32} {ul : Lvl}
     {shapes : alloc.vec.Vec (Option (U32 × Usize))} {cr : inductive.Ctor × RawTerm × List (Option (RawTerm × Nat))}
-    {P : LeafKind → Prop}
+    {P : ConeLeaf → Prop}
     (hu : Δ.unsafe_ = false)
     (hDef : ∀ n d val hints, rows n = some d → d.unsafe_ = false → d.«partial» = false →
       d.kind = .Definition val hints → P (.const n) →
@@ -586,7 +588,7 @@ theorem ctorCert_shapes_constIn {rows : U32 → Option env.Decl} {W : World} {T 
       ∀ (k : Nat) (rsh : RawTerm) (nargs : Nat),
         cr.2.2[k]? = some (some (rsh, nargs)) →
         ∀ rb, PeelRaw rsh (i0.params.val + k) rb → ∀ cn, ConstIn cn rb → P cn := by
-  let PL : LeafKind → Prop := fun | .const cn => P cn | .nat => True | .str => True
+  let PL : ConeLeaf → Prop := fun | .const cn => P cn | .nat => True | .str => True
   have hL := ctorCert_shapes_leafIn (P := PL) hu
     (fun n d val hints hr hdu hdp hdk hPn vraw hvraw x hx => by
       cases x with
@@ -605,7 +607,7 @@ theorem ctorCert_shapes_constIn {rows : U32 → Option env.Decl} {W : World} {T 
 whenever the peeled field shape is `P`-closed. -/
 private theorem recIH_leafIn {gs : Option inductive.Gadgets} {np : Nat} {inds : List inductive.Ind}
     {levels : List U32} {pqs mqs oqs : List (U32 × RawTerm)} {fq : U32 × RawTerm}
-    {rsh : RawTerm} {nargs : Nat} {r : RecRaw} {ihq : U32 × RawTerm} {P : LeafKind → Prop}
+    {rsh : RawTerm} {nargs : Nat} {r : RecRaw} {ihq : U32 × RawTerm} {P : ConeLeaf → Prop}
     (h : RecIH gs np inds levels pqs mqs oqs fq rsh nargs r ihq)
     (hSh : ∀ rbM, PeelRaw rsh oqs.length rbM → ∀ c, LeafIn c rbM → P c) :
     (∀ q ∈ r.2.2.2, ∀ c, LeafIn c q.2 → P c) ∧
@@ -636,7 +638,7 @@ private theorem recIH_leafIn {gs : Option inductive.Gadgets} {np : Nat} {inds : 
 
 /-- `MinorWalk` lifts `P`-closure from peeled field shapes to every recursive field entry and IH. -/
 private theorem minorWalk_leafIn {gs : Option inductive.Gadgets} {np : Nat} {inds : List inductive.Ind}
-    {levels : List U32} {pqs mqs : List (U32 × RawTerm)} {P : LeafKind → Prop} :
+    {levels : List U32} {pqs mqs : List (U32 × RawTerm)} {P : ConeLeaf → Prop} :
     ∀ {oqs fqs : List (U32 × RawTerm)} {shs : List (Option (RawTerm × Nat))}
       {w : List (RecRaw × (U32 × RawTerm))},
       MinorWalk gs np inds levels pqs mqs oqs fqs shs w →
@@ -666,7 +668,7 @@ private theorem minorCert_leafIn {self : inductive.Recursors} {nodes : scope_bac
     {inds : List inductive.Ind} {levels : List U32} {pqs mqs : List (U32 × RawTerm)}
     {cr : inductive.Ctor × RawTerm × List (Option (RawTerm × Nat))} {minor : U32}
     {args : alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32)}
-    {op : List (U32 × RawTerm)} {P : LeafKind → Prop}
+    {op : List (U32 × RawTerm)} {P : ConeLeaf → Prop}
     (hnp : pqs.length = np)
     (hMin : MinorCert nodes locals gs n0 np inds levels pqs mqs cr minor args op)
     (hCty : ∀ c, LeafIn c cr.2.1 → P c)
@@ -752,7 +754,7 @@ private theorem declOut_leafIn {self : inductive.Recursors} {inds : List inducti
     {N : scope_backend.Storage} {Pv Mv Miv : List (U32 × RawTerm)}
     {Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec)}
     {Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))}
-    {np nInds : Usize} {k : Bool} {d : env.Decl} {ik : inductive.Ind × Nat} {P : LeafKind → Prop}
+    {np nInds : Usize} {k : Bool} {d : env.Decl} {ik : inductive.Ind × Nat} {P : ConeLeaf → Prop}
     (hDecl : DeclOut self inds N Pv Mv Miv
       (Pv.map fun q => RawTerm.free q.1) (Mv.map fun q => RawTerm.free q.1)
       (Miv.map fun q => RawTerm.free q.1) Rs Is np nInds k d ik)
@@ -839,26 +841,26 @@ def RawConstIn (nodes : scope_backend.Storage) (e : U32) (P : U32 → Prop) : Pr
   ∃ raw, RawTermDenotes (termCell nodes) e raw ∧ ∀ c, ConstIn c raw → P c
 
 /-- A term of the arena whose raw term has every leaf satisfying `P`. -/
-def RawLeafIn (nodes : scope_backend.Storage) (e : U32) (P : LeafKind → Prop) : Prop :=
+def RawLeafIn (nodes : scope_backend.Storage) (e : U32) (P : ConeLeaf → Prop) : Prop :=
   ∃ raw, RawTermDenotes (termCell nodes) e raw ∧ ∀ x, LeafIn x raw → P x
 
 private def LocalsLeafIn (nodes : scope_backend.Storage) (locals : List (U32 × Option U32))
-    (P : LeafKind → Prop) (F : Nat → Prop) : Prop :=
+    (P : ConeLeaf → Prop) (F : Nat → Prop) : Prop :=
   ∀ k ty val, locals[k]? = some (ty, val) → F k →
     RawLeafIn nodes ty P ∧ ∀ e, val = some e → RawLeafIn nodes e P
 
-private theorem RawLeafIn.mono {a b : scope_backend.Storage} {e : U32} {P : LeafKind → Prop}
+private theorem RawLeafIn.mono {a b : scope_backend.Storage} {e : U32} {P : ConeLeaf → Prop}
     (h : RawLeafIn a e P) (hx : TermArenasExtend a b) : RawLeafIn b e P := by
   obtain ⟨raw, hr, hp⟩ := h
   exact ⟨raw, hr.mono hx.cells, hp⟩
 
-private theorem RawLeafIn.of_raw {nodes : scope_backend.Storage} {e : U32} {raw : RawTerm} {P : LeafKind → Prop}
+private theorem RawLeafIn.of_raw {nodes : scope_backend.Storage} {e : U32} {raw : RawTerm} {P : ConeLeaf → Prop}
     (h : RawLeafIn nodes e P) (hr : RawTermDenotes (termCell nodes) e raw) : ∀ x, LeafIn x raw → P x := by
   obtain ⟨raw', hr', hp⟩ := h
   rw [RawTermDenotes.functional hr hr']; exact hp
 
 private theorem LocalsLeafIn.grow {a b : scope_backend.Storage} {L L' : List (U32 × Option U32)}
-    {P : LeafKind → Prop} {F : Nat → Prop} (h : LocalsLeafIn a L P F) (hx : TermArenasExtend a b)
+    {P : ConeLeaf → Prop} {F : Nat → Prop} (h : LocalsLeafIn a L P F) (hx : TermArenasExtend a b)
     (hl : ∃ added, L' = L ++ added) (hF : ∀ i, F i → i < L.length) : LocalsLeafIn b L' P F := by
   obtain ⟨added, rfl⟩ := hl
   intro k ty val hk hFk
@@ -867,7 +869,7 @@ private theorem LocalsLeafIn.grow {a b : scope_backend.Storage} {L L' : List (U3
   exact ⟨hty.mono hx, fun e he => (hval e he).mono hx⟩
 
 private theorem LocalsLeafIn.push {a : scope_backend.Storage} {L : List (U32 × Option U32)}
-    {P : LeafKind → Prop} {F : Nat → Prop} {ty : U32} (h : LocalsLeafIn a L P F)
+    {P : ConeLeaf → Prop} {F : Nat → Prop} {ty : U32} (h : LocalsLeafIn a L P F)
     (hF : ∀ i, F i → i < L.length) (hty : RawLeafIn a ty P) :
     LocalsLeafIn a (L ++ [(ty, none)]) P (fun i => F i ∨ i = L.length) := by
   intro k t0 val hk hFk
@@ -890,14 +892,14 @@ private theorem engineWorld_decl_eq_of_env {en₁ en₂ : nbe.Engine} (h : en₁
   exact hg en₁.env en₂.env h
 
 private theorem allowedLeaf_of_decl_eq {W₁ W₂ : World} {K : U32 → Prop}
-    {AllowNat AllowStr : Prop} (h : W₁.decl = W₂.decl) {x : LeafKind} :
+    {AllowNat AllowStr : Prop} (h : W₁.decl = W₂.decl) {x : ConeLeaf} :
     AllowedLeaf W₁ K AllowNat AllowStr x ↔ AllowedLeaf W₂ K AllowNat AllowStr x := by
   cases x with
   | const c => simp only [AllowedLeaf, SafeAllowed, SafeDecl, h]
   | nat | str => exact Iff.rfl
 
 private theorem allowedLeaf_of_env_eq {en₁ en₂ : nbe.Engine} {K : U32 → Prop}
-    {AllowNat AllowStr : Prop} (h : en₁.env = en₂.env) {x : LeafKind} :
+    {AllowNat AllowStr : Prop} (h : en₁.env = en₂.env) {x : ConeLeaf} :
     AllowedLeaf (engineWorld en₁) K AllowNat AllowStr x ↔ AllowedLeaf (engineWorld en₂) K AllowNat AllowStr x :=
   allowedLeaf_of_decl_eq (engineWorld_decl_eq_of_env h)
 
@@ -1931,7 +1933,7 @@ private theorem recursor_declarations_cone_finish
     {minors : List U32} {ctor_args : List CtorArgsT} {opens : List (List (U32 × RawTerm))}
     {Mq : List (U32 × RawTerm)}
     {Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec)}
-    {decls : List env.Decl} {P : LeafKind → Prop}
+    {decls : List env.Decl} {P : ConeLeaf → Prop}
     (hlenP : pqs.length = i0.params.val)
     (hlen : ctors.length = shapes.length)
     (hcr : List.Forall₂ (CtorRaw ck2.en.t.scope) (ctors.zip shapes) crs)

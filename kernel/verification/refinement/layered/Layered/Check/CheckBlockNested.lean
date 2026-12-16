@@ -92,44 +92,6 @@ private theorem insertDeclBase {inp out : parse.Input} {d : env.Decl} {r}
     out.base_verdicts = inp.base_verdicts := by
   rw [(insert_decl_frame h).1]
 
-private theorem declare_constructorsBase {inp out : parse.Input} {ctors : Slice inductive.Ctor}
-    {np : Usize} {r}
-    (h : inductive.declare_constructors inp ctors np = Result.ok (r, out)) :
-    out.base_verdicts = inp.base_verdicts := by
-  have loopKeeps : ∀ (iter : core.slice.iter.Iter inductive.Ctor) (s : parse.Input) res,
-      inductive.declare_constructors_loop iter s np = Result.ok res → res.2.base_verdicts = s.base_verdicts := by
-    partial_induct inductive.declare_constructors_loop
-    intro loop ih iter s res run
-    unwind run using [insertDeclBase]
-    all_goals first
-      | (cases Result.ok_injective run; first | rfl | assumption)
-      | exact (ih _ _ _ run).trans (by assumption)
-  unfold inductive.declare_constructors at h
-  unwind h
-  exact loopKeeps _ _ _ h
-
-private theorem declare_checked_inductivesBase {inp out : parse.Input} {inds : Slice inductive.Ind}
-    {ctors : Slice inductive.Ctor} {names : Slice U32} {recursive : Bool} {result : U32} {ils : Slice U32} {r}
-    (h : inductive.declare_checked_inductives inp inds ctors names recursive result ils = Result.ok (r, out)) :
-    out.base_verdicts = inp.base_verdicts := by
-  have loopKeeps : ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind)
-      (core.slice.iter.Iter U32)) (s : parse.Input) res,
-      inductive.declare_checked_inductives_loop inds ctors names iter s recursive result = Result.ok res →
-      (litOut res).base_verdicts = s.base_verdicts := by
-    partial_induct inductive.declare_checked_inductives_loop
-    intro loop ih iter s res run
-    unwind run using [insertDeclBase]
-    all_goals first
-      | (cases Result.ok_injective run; first | rfl | assumption)
-      | exact (ih _ _ _ run).trans (by assumption)
-  unfold inductive.declare_checked_inductives at h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; rfl)
-    | (cases Result.ok_injective h
-       have frame := loopKeeps _ _ _ (by assumption)
-       exact frame)
-
 private theorem capturedNatReserved {inp : parse.Input} {rows : U32 → Option env.Decl}
     (env : EnvOK inp.t inp.env inp.context rows) (cached : CachedContextOK inp)
     (names : NameMapTotal inp.env) (route : SpellingRouteTotal inp) :
@@ -186,76 +148,12 @@ theorem declareInductivesFrame {inp out : parse.Input} {inds : Slice inductive.I
   iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
   exact preserve _ _ _ _ h track
 
-private theorem declareCompact {inp out : parse.Input} {decls : Slice env.Decl} {r}
-    (h : inductive.declare inp decls = .ok (r, out)) :
-    out.env.compact_name_intern = inp.env.compact_name_intern := by
-  have preserve : ∀ it inp (out : DeclareResult), inductive.declare_loop it inp = .ok out →
-      out.2.env.compact_name_intern = inp.env.compact_name_intern := by
-    partial_induct inductive.declare_loop
-    intro loop ih it inp out run
-    unwind run using [insert_decl_compact]
-    all_goals first
-      | (cases Result.ok_injective run; clear_steps; first | rfl | assumption)
-      | exact (ih _ _ _ run).trans (by clear_steps; assumption)
-  unfold inductive.declare at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  exact preserve _ _ _ h
-
-private theorem installRulesCompact {inp out : parse.Input} {decls : Slice env.Decl} {checks checks' : nbe.Store}
-    (h : inductive.install_rules inp checks decls = .ok (out, checks')) :
-    out.env.compact_name_intern = inp.env.compact_name_intern := by
-  have preserve : ∀ it inp out, inductive.install_rules_loop it inp = .ok out →
-      out.env.compact_name_intern = inp.env.compact_name_intern := by
-    partial_induct inductive.install_rules_loop
-    intro loop ih iter inp out run
-    obtain ⟨⟨item, _⟩, _, run⟩ := bind_eq_ok run
-    cases item with
-    | none => cases Result.ok_injective run; rfl
-    | some d =>
-      obtain ⟨_, _, run⟩ := bind_eq_ok run
-      obtain ⟨_, replace, run⟩ := bind_eq_ok run
-      exact (ih _ _ _ run).trans (replace_env_fields replace).2.2.2
-  unfold inductive.install_rules at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, step, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  exact preserve _ _ _ step
-
-
-private theorem checkRestoredEnv {inp out : parse.Input} {checks checks' : nbe.Store}
-    {d : env.Decl} {r}
-    (h : inductive.check_restored inp checks d = .ok (r, out, checks')) :
-    out.env = inp.env := by
-  unfold inductive.check_restored at h
-  unwind h
-  cases Result.ok_injective h
-  rfl
-
-private theorem checkAllRestoredEnv {inp out : parse.Input} {checks checks' : nbe.Store}
-    {decls : Slice env.Decl} {r}
-    (h : inductive.check_all_restored inp checks decls = .ok (r, out, checks')) :
-    out.env = inp.env := by
-  have preserve : ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input) (checks : nbe.Store) out,
-      inductive.check_all_restored_loop iter inp checks = .ok out →
-      out.2.1.env = inp.env := by
-    partial_induct inductive.check_all_restored_loop
-    intro loop ih iter inp checks out run
-    unwind run using [checkRestoredEnv]
-    all_goals first
-      | (cases Result.ok_injective run; first | rfl | assumption)
-      | exact (ih _ _ _ _ run).trans (by assumption)
-  unfold inductive.check_all_restored at h
-  unwind h
-  exact preserve _ _ _ _ h
-
 /-! ### The nested path -/
 
 
 /-- Core post-prefix proof for the nested branch of `inductive::generate_nested` (independent of how
-`save_decls` obtained its saved-declarations frame): carries `TermsGrow`, `EnvOK`, `RowOK`, and the
-auxiliary/restored intermediate states `inp0`, `inpA`, `inpB`, `inpC` through zero-rank, public
-constructor/occurrence checks, restored recursor checks, computation rules, and rule installation. -/
+`save_decls` obtained its saved-declarations frame): carries `TermsGrow`, `RowOK`, and the auxiliary
+and restored intermediate states `inp0`, `inpA`, `inpB`, `inpC` through the full nested run. -/
 theorem generate_nested_nested_core {W0 : Nbe.World}
     {rows : U32 → Option env.Decl} {input out inp1 inp2 inputR inp0 inpC input4 input5 input6 input7
       input8 input9 input10 input11 input12 : parse.Input}
@@ -297,7 +195,6 @@ theorem generate_nested_nested_core {W0 : Nbe.World}
     (hn4 : input4.env.names = inpC.env.names) (hm4 : input4.env.name_map = inpC.env.name_map)
     (hk4 : input4.env.name_keys = inpC.env.name_keys) (hi4 : input4.env.name_intern = inpC.env.name_intern)
     (hCompactEntry : inp0.env.compact_name_intern = inputR.env.compact_name_intern)
-    (hCompactRestored : input4.env.compact_name_intern = inpC.env.compact_name_intern)
     (hCachedRestored : CachedContextOK inpC → CachedContextOK input4)
     (hFlat0 : inp0.env.decls.flat = inputR.env.decls.flat)
     (hFlat4 : input4.env.decls.flat = inputR.env.decls.flat)
@@ -313,8 +210,7 @@ theorem generate_nested_nested_core {W0 : Nbe.World}
     (hcheckRestored : inductive.check_all_restored input10 checks6 (alloc.vec.Vec.deref decls) = Result.ok (.Ok (), input11, checks7))
     (hcompRules : inductive.check_computation_rules input11 checks7 (alloc.vec.Vec.deref decls) = Result.ok (.Ok (), input12, checks8))
     (hinstall : inductive.install_rules input12 checks8 (alloc.vec.Vec.deref decls) = Result.ok (out, checksOut)) :
-    ∃ (inpA inpB : parse.Input) (generated : alloc.vec.Vec env.Decl) (ilsA : alloc.vec.Vec U32)
-      (ck5 : check.Checker) (t7 : term.Terms) (GR : Ghost),
+    ∃ (inpA inpB : parse.Input) (generated : alloc.vec.Vec env.Decl) (ilsA : alloc.vec.Vec U32) (GR : Ghost),
       StoreOK inp0.t.u.levels inp0.t.scope ∧ LevelArenaWF inp0.t.u.levels ∧ InstOK inp0.t ∧
       EnvOK inp0.t inp0.env synthetic.Context.LIVE rows ∧ NameTablesOK inp0.env ∧
       inp0.env.compact_name_intern = none ∧ CacheTrack inp0 inp0 ∧
@@ -328,12 +224,7 @@ theorem generate_nested_nested_core {W0 : Nbe.World}
       TermsGrow inp0.t inpA.t ∧ TermsGrow inpA.t inpB.t ∧ TermsGrow inpC.t out.t ∧
       ArenaExtends inputR.env.names inpA.env.names ∧ NameTablesOK inpA.env ∧
       (∀ d ∈ generated.val, RowOK inpA.t inpA.env d) ∧
-      t7.scope = ck5.en.t.scope ∧ ArenaExtends ck5.en.t.u.levels t7.u.levels ∧
-      ∃ R : U32 → Option env.Decl, (∀ n d0, rows n = some d0 → R n = some d0) ∧
-        EnvOK out.t out.env out.context R ∧ TermsGrow input.t out.t ∧
-        res.val < arenaLen out.t.u.levels ∧ ArenaExtends input.env.names out.env.names ∧
-        NameTablesOK out.env ∧ out.env.compact_name_intern = none ∧
-        ∀ W, NativeOK W ⟨checksOut, out.env⟩ → StoreInv W Ghost.init checksOut out.env := by
+      TermsGrow input.t out.t := by
   obtain ⟨hR, _, hGrowR, hNamesR, hEnvR, _, hDeclR, hTotalR, hTablesR, hKeyGrowR, hNameKeepR, hKeysR, hJournalR,
     hCacheR, hHolderR, hBaseR, ⟨GR, hInvR⟩, hIndR, hCtorR, hLenR, hGoodR, ⟨pqsR0, hRestoreR0⟩, hRecmapR, hRouteR,
     hCompactR, nSafe⟩ :=
@@ -486,8 +377,10 @@ theorem generate_nested_nested_core {W0 : Nbe.World}
     ((hE.live_of_nameTables hnt).grow hxN4 hlw.mem hlw4.mem hxL4).restored oldLookups4 hc4 names4 tables4
       hFlat4I hMapFlat4
   have env4 := input_context_envOK env4live cache4 total4 route4 (show parse.views.Input.context input4 = .ok input4.context from rfl)
-  have baseBefore2 : before2.base_verdicts = inp0.base_verdicts := declare_checked_inductivesBase (inp := { inp0 with t := end1.en.t }) hdecInds
-  have baseBefore3 : before3.base_verdicts = before2.base_verdicts := declare_constructorsBase (inp := { before2 with t := end2.en.t }) hdecCtors
+  have baseBefore2 : before2.base_verdicts = inp0.base_verdicts :=
+    declare_checked_inductives_input_field parse.Input.base_verdicts (fun h => insertDeclBase h) (inp := { inp0 with t := end1.en.t }) hdecInds
+  have baseBefore3 : before3.base_verdicts = before2.base_verdicts :=
+    declare_constructors_input_field parse.Input.base_verdicts (fun h => insertDeclBase h) (inp := { before2 with t := end2.en.t }) hdecCtors
   have baseA : inpA.base_verdicts = inputR.base_verdicts := by
     rw [frameA, baseBefore3, baseBefore2, hbv0]
   have baseC : inpC.base_verdicts = inputR.base_verdicts := by rw [shapeC, shapeB, baseA]
@@ -562,7 +455,7 @@ theorem generate_nested_nested_core {W0 : Nbe.World}
   have terms6 : input6.t = input5.t := by rw [shape6]
   have base6 : input6.base_verdicts = input5.base_verdicts := by rw [shape6]
   have env6 := terms6.symm ▸ (next6 env5 live5)
-  obtain ⟨T6, compact6⟩ := declareInductivesFrame hdeclInds T5
+  obtain ⟨T6, -⟩ := declareInductivesFrame hdeclInds T5
   have cache6 := T6.cached
   have nat6 := capturedNatReserved env6 cache6 T6.total T6.route
   have hEntry6 := hEntry5.afterDeclare env6 (terms6.symm ▸ live6) sub6 terms6 names6 keys6 base6 cache6
@@ -614,39 +507,14 @@ theorem generate_nested_nested_core {W0 : Nbe.World}
   have T10 := declare_trackP cacheTracked_trackPred hdeclare T9
   have cache10 := T10.cached
   have nat10 := capturedNatReserved env10 cache10 T10.total T10.route
-  obtain ⟨dsOut, _, growOut, growCOut, resOut, _, _, _, _, namesOut, tablesOut, storeOut, subOut, _, envOut⟩ :=
+  obtain ⟨_, _, growOut, growCOut, -⟩ :=
     generate_nested_restored_ok hok hlw hinst hE hnt hi0 hfs hcfs growIC namesIC tablesC resC rowsC
       oldLookups4 hFlat4I hMapFlat4 hc4 hn4 hm4 hk4 hi4 hinpC shape5 grow45 hEntry5 ⟨_, hCheck4⟩
       cache6 cache10 (fun _ => nat6) (fun _ => nat10) ctorSafety hdeclInds horiginal hocc hdeclCtors
       hwithout hdeclare hcheckRestored hcompRules hinstall
-  have compact2 := (declare_checked_inductives_compact hdecInds).trans hCompact0
-  have compact3 := (declare_constructors_compact hdecCtors).trans compact2
-  have compact7 : e7.compact_name_intern = none := by
-    split at hbranch
-    · cases Result.ok_injective hbranch
-      exact compact3
-    · obtain ⟨⟨_, next⟩, fresh, hbranch⟩ := bind_eq_ok hbranch
-      obtain ⟨_, _, hbranch⟩ := bind_eq_ok hbranch
-      obtain ⟨⟨_, _⟩, _, hbranch⟩ := bind_eq_ok hbranch
-      cases Result.ok_injective hbranch
-      have track2 := declare_checked_inductives_trackP cacheTracked_trackPred hdecInds
-        (CacheTracked.congr (show CacheTracked inp0 from ⟨inp0, T0⟩) rfl rfl rfl rfl)
-      have track3 := declare_constructors_trackP cacheTracked_trackPred hdecCtors
-        (track2.congr rfl rfl rfl rfl)
-      have before3Tables : NameTablesOK before3.env := track3.elim fun _ T => T.tables
-      exact fresh_universe_compact before3Tables compact3 fresh
-  have compactA : inpA.env.compact_name_intern = none := by
-    rw [installRulesCompact hinstallA, check_computation_rules_frame hcheckA, declareCompact hdeclareA]
-    exact compact7
-  have compactC : inpC.env.compact_name_intern = none := by rw [shapeC, shapeB]; exact compactA
-
-  have compactOut : out.env.compact_name_intern = none := by
-    rw [installRulesCompact hinstall, check_computation_rules_frame hcompRules, checkAllRestoredEnv hcheckRestored,
-      declareCompact hdeclare, declare_constructors_compact hdeclCtors, eq8, compact6, env5eq]
-    exact hCompactRestored.trans compactC
-  exact ⟨inpA, inpB, generated, ilsA, end3, t7, GR, hok0, hlw0, hinst0,
+  exact ⟨inpA, inpB, generated, ilsA, GR, hok0, hlw0, hinst0,
     hEnv0.live_of_nameTables hTables0, hTables0, hCompact0, T0, hHolder0, hBase0, hStore0,
-    hgenerate, hContainer, hRestore, grow0A, growAB, growCOut, namesRA, tablesA, rowsA,
-    scope7, growL7, _, subOut, envOut, growOut, resOut, namesOut, tablesOut, compactOut, storeOut⟩
+    hgenerate, hContainer, hRestore, grow0A, growAB, growCOut, namesRA, tablesA, rowsA, growOut⟩
+
 
 end Layered.Check
