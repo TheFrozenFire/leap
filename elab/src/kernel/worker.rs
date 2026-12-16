@@ -661,7 +661,7 @@ impl BuildKernel {
         worker.request(&Request::BeginModule(native));
         worker.done()?;
         let has_check = if let Some(bytes) = packet {
-            worker.request(&Request::CheckStrict(bytes, CheckLimit::NONE));
+            worker.request(&Request::CheckStrict(bytes, Limits::NONE.check_limit()));
             true
         } else {
             false

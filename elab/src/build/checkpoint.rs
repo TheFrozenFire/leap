@@ -2180,10 +2180,7 @@ impl<'a> Zygote<'a> {
                 if self.iface_hit[k] && self.baseline_overrides[k].is_none() && self.cx.e.m.kernel.is_some()
                     && let Some(hash) = item.hash
                 {
-                    let Some(prefetched) = prefetch_artifact(&item.store, &self.layout.names[k], &hash, verify) else {
-                        self.withdraw_stale_install(k);
-                        continue;
-                    };
+                    let prefetched = prefetch_artifact(&item.store, &self.layout.names[k], &hash, verify);
                     match self.classify_async_repack(k, &prefetched) {
                         None => {
                             self.withdraw_stale_install(k);
