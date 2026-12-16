@@ -27904,6 +27904,7 @@ private theorem block_stage_discover {s cur mid out : parse.Input} {k : Model.K}
     (hfresh : BlockStageFresh g inds ctors List.nil)
     (hnestedNames : ∀ n ∈ inds.val.map (·.d.name) ++ ctors.val.map (·.d.name),
       env.Environment.has_root cur.env n (toStr "_nested") = .ok false)
+    (horderIn : CtorsFamilyMajor inds.val ctors.val)
     (hgadgets : BlockStageGadgets cur unary binary)
     (hnew : inductive.Nested.new cur checks inds ctors = .ok (.Ok nst, mid, checks'))
     (hreplace : inductive.Nested.replace_ctors nst mid = .ok (.Ok (), nst', out)) :
@@ -27916,18 +27917,27 @@ private theorem block_stage_discover {s cur mid out : parse.Input} {k : Model.K}
     (ctors.val.map (·.d.name)) <+: (nst'.ctors.val.map (·.d.name)) ∧
     (nst'.mapping.val.map Prod.fst).Nodup ∧
     BlockFormerAbsent g (alloc.vec.Vec.deref nst'.inds) ∧
+    ((∀ i ∈ nst'.inds.val, i.d.unsafe_ = false ∧ i.d.«partial» = false) ∧
+      (∀ c ∈ nst'.ctors.val, c.d.unsafe_ = false ∧ c.d.«partial» = false ∧ c.d.identity = none)) ∧
+    ((∀ i₀, inds.val[0]? = some i₀ → nst'.ps = i₀.d.params) ∧
+      (∀ i ∈ nst'.inds.val.drop b.types.length, i.d.params = nst'.ps)) ∧
+    CtorsFamilyMajor nst'.inds.val nst'.ctors.val ∧
+    (nst'.mapping.val ≠ List.nil →
+      ∃ c ∈ nst'.ctors.val, c.induct ∈ inds.val.map (·.d.name) ∧
+        ∃ a ∈ nst'.mapping.val.map Prod.fst, MentionsName out.t c.d.ty a) ∧
     ∃ (containers : List (Model.Name × ContainerAt SessionHead Model.Name))
       (seeds : List (List (DExpr SessionHead))) (reg : Registry)
       (roots : BlockExpandedRoots b reg) (priv : Nat → Model.Name)
       (ctorNames : Fin reg.length → List Model.Name) (P : List OpenBinderT),
       BlockRegistryDenotes roots out nst' priv ∧ BlockPrimaryRoots roots ∧ BlockSeeds b seeds ∧
       BlockExpandedRootScope roots out (alloc.vec.Vec.deref nst'.inds) priv ∧
-      (BlockSeedRefs (logical k.entries) b seeds → BlockExpandedRootCone roots k sp rs) ∧
+      (BlockSeedRefs (logical k.entries) b seeds → ∀ rs', BlockExpandedRootCone roots k sp rs') ∧
       (BlockSeedRefs (logical k.entries) b seeds →
         (∃ gp : GroupPartition (logical k.entries) reg, BlockGroupsMatch nst' gp) ∧
         BlockAuxCtorMap (logical k.entries) roots out nst' ctorNames ∧
         BlockDiscoveryLayout (logical k.entries) b ps containers seeds reg roots) ∧
       P.length = b.params ∧ (P.map Prod.fst).Nodup ∧ BlockStageParams out priv nst'.params nst'.locals P ∧
+      (∀ h0 : 0 < memberCountT b reg, ParamOpenAt unary binary (roots.former ⟨0, h0⟩) 0 P) ∧
       BlockPrimaryFormersDenote out (alloc.vec.Vec.deref nst'.inds) b ∧
       (BlockSeedRefs (logical k.entries) b seeds →
         ContainerCatalogueT (logical k.entries) (b.types.map (·.sig.name)) containers seeds) ∧
@@ -27950,7 +27960,7 @@ private theorem block_stage_group_names {s cur out : parse.Input} {k : Model.K} 
     (hclosedInds : ∀ i ∈ nst.inds.val, TermClosed cur.t i.d.ty)
     (habsent : BlockFormerAbsent g (alloc.vec.Vec.deref nst.inds))
     (hrootScope : BlockExpandedRootScope roots cur (alloc.vec.Vec.deref nst.inds) priv)
-    (hrootCone : Q → BlockExpandedRootCone roots k sp rs)
+    (hrootCone : Q → ∀ rs', BlockExpandedRootCone roots k sp rs')
     (hclosedCtors : ∀ c ∈ nst.ctors.val, TermClosed cur.t c.d.ty)
     (hreg : BlockRegistryDenotes roots cur nst priv) (hnonempty : nst.mapping.val ≠ List.nil)
     (hgroups : Q → ∃ gp : GroupPartition (logical k.entries) reg, BlockGroupsMatch nst gp)
@@ -27976,7 +27986,7 @@ private theorem block_stage_group_names {s cur out : parse.Input} {k : Model.K} 
     BlockRegistryDenotes roots out nst' priv ∧
     BlockFormerAbsent g (alloc.vec.Vec.deref nst'.inds) ∧
     BlockExpandedRootScope roots out (alloc.vec.Vec.deref nst'.inds) priv ∧
-    (Q → BlockExpandedRootCone roots k sp rs) ∧
+    (Q → ∀ rs', BlockExpandedRootCone roots k sp rs') ∧
     (Q → BlockStageGroupOrder (logical k.entries) roots nst' order ∧
       BlockAuxCtorMap (logical k.entries) roots out nst' ctorNames) ∧
     BlockStageParams out priv nst'.params nst'.locals P ∧
@@ -31620,13 +31630,21 @@ private theorem block_stage_auxiliary {s cur out : parse.Input} {k : Model.K} {g
     (hprimaryRoots : BlockPrimaryRoots roots)
     (habsent : BlockFormerAbsent g (alloc.vec.Vec.deref nst.inds))
     (hrootScope : BlockExpandedRootScope roots cur (alloc.vec.Vec.deref nst.inds) priv)
-    (hrootCone : Q → BlockExpandedRootCone roots k sp rs)
+    (hrootCone : Q → ∀ rs', BlockExpandedRootCone roots k sp rs')
     (hctorMap : Q → BlockAuxCtorMap (logical k.entries) roots cur nst ctorNames)
     (hsavedParams : BlockStageParams cur priv nst.params nst.locals P)
     (hparamDims : P.length = b.params ∧ (P.map Prod.fst).Nodup)
+    (hparamOpen : ∀ h0 : 0 < memberCountT b reg, ParamOpenAt unary binary (roots.former ⟨0, h0⟩) 0 P)
     (hsubmitted : inds.val.length = b.types.length ∧
       nst.inds.val.take b.types.length = inds.val.map (fun d => { d with nested := alloc.vec.Vec.len nst.mapping }))
     (hwf : BlockInputsWF cur inds.val ctors.val)
+    (hauxFlags : (∀ i ∈ nst.inds.val, i.d.unsafe_ = false ∧ i.d.«partial» = false) ∧
+      (∀ c ∈ nst.ctors.val, c.d.unsafe_ = false ∧ c.d.«partial» = false ∧ c.d.identity = none))
+    (hauxParams : ∀ i ∈ nst.inds.val, i.d.params = nst.ps)
+    (horder : CtorsFamilyMajor nst.inds.val nst.ctors.val)
+    (hhasAuxOcc : ∃ c ∈ nst.ctors.val, c.induct ∈ inds.val.map (·.d.name) ∧
+      ∃ a ∈ nst.mapping.val.map Prod.fst, MentionsName cur.t c.d.ty a)
+    (hcat : Q → ContainerCatalogueT (logical k.entries) (b.types.map (·.sig.name)) containers seeds)
     (hsafe : nst.unsafe_ = false) (hps : ps.Nodup)
     (hunivs : List.Forall₂ (DenotesName cur) nst.ps.val ps)
     (hnp : nst.np.val = b.params) (hlevels : BlockStageLevels cur nst.levels ps)
@@ -31634,6 +31652,11 @@ private theorem block_stage_auxiliary {s cur out : parse.Input} {k : Model.K} {g
     (hrec : BlockPrimaryRecNames cur recnames b)
     (hauxNames : aux.val = recnames.val ++ recmap.val.map Prod.fst)
     (hmapLength : recmap.val.length = reg.length)
+    (hrecAbsent : ∀ n ∈ recnames.val ++ recmap.val.map Prod.snd, g.rows n = none)
+    (hrecFreshModel : ∀ n ∈ recnames.val ++ recmap.val.map Prod.snd,
+      ∀ nm, DenotesName cur n nm → FreshName k.entries nm)
+    (hrecNodup : (recnames.val ++ recmap.val.map Prod.snd ++ inds.val.map (·.d.name) ++
+      ctors.val.map (·.d.name)).Nodup)
     (hmap : ∀ a : Fin reg.length, ∃ first old new, b.types[0]? = some first ∧
       recmap.val[a.val]? = some (old, new) ∧ aux.val[b.types.length + a.val]? = some old ∧
       DenotesName cur old (.str (priv a.val) "rec") ∧
@@ -31644,6 +31667,7 @@ private theorem block_stage_auxiliary {s cur out : parse.Input} {k : Model.K} {g
     BlockStageNeutral s g rows List.nil out scratch ∧ ArenasExtend cur out ∧ NestedWF nst out ∧
     BlockExpandedRootScope roots out (alloc.vec.Vec.deref nst.inds) priv ∧
     restoredRaw.val.map (·.name) = recnames.val ++ recmap.val.map Prod.snd ∧
+    (∀ d ∈ restoredRaw.val, Layered.Check.RowOK out.t out.env d) ∧
     (nst.mapping.val.map Prod.fst).Nodup ∧ res.val < arenaLen out.t.u.levels ∧ recursive = true ∧
     idx.val.length = b.types.length ∧ (∀ lv ∈ idx.val, lv.val < arenaLen out.t.u.levels) ∧
     BlockStageLevels out nst.levels ps ∧ BlockStageGadgets out unary binary ∧
@@ -31675,6 +31699,7 @@ private theorem block_stage_auxiliary {s cur out : parse.Input} {k : Model.K} {g
        else ∃ n, recUniverses = n :: ps ∧ n ∉ ps ∧ elim = .param n) ∧
       (Q → BlockPublicCtorAuxFree b reg priv →
         BlockGeneratorInput ps unary binary P trees genP sorts ∧
+        BlockGeneratorHeads (BlockGeneratorName k b sp) reg.length genP sorts ∧
         (∀ n, resolve (.name n) = n) ∧ (∀ a, resolve (.privFam a) = priv a) ∧
         let generated := GenerateViewsT genP sorts (ps.map ULevel.param) (recUniverses.map ULevel.param)
           recUniverses elim kFlag
@@ -31685,21 +31710,365 @@ private theorem block_stage_auxiliary {s cur out : parse.Input} {k : Model.K} {g
         BlockAtHosts k b sp rs (fun host ν => ∀ privHost,
           ∃ fe, BlockFormerReadings host ν ps roots privHost result hps fe ∧
             BlockFormerBinderReadings host ν ps hps privHost fe genP (fun j => (sorts j).indices) ∧
+            BlockParamSupport k b sp rs priv P ∧
             BlockEntryLevelAt host ν ps (reg := reg) fe ∧
             ∀ (hi : Function.Injective (blockHostNames b reg.length ν privHost))
               (hf : ∀ j, host.ρ.coord (blockHostNames b reg.length ν privHost j) = none),
+              ∀ (counts : ∀ j : Fin b.types.length, (b.types[j]).ctors.length = ctorsOfT roots.outss j.val)
+                (L : BlockSupportLists b) (inc : BlockSupportInc fe.np L), BlockSupportOrder L inc →
+                (∀ j c, BlockSupportCovers (trees.fields (Fin.castAdd reg.length j) (Fin.cast (counts j) c)) (L j c)) →
               ∃ ctor dims, BlockExpandedReadings host ν ps P trees privHost hps fe hi hf ctor dims ∧
-                BlockEliminationAt (P := host) (ps := ps) trees onlyProp fe ctor dims ∧
-                ∀ (pub : BlockPublicCtors b)
-                  (hcounts : ∀ j : Fin b.types.length, (b.types[j]).ctors.length = ctorsOfT roots.outss j.val),
-                  BlockPublicCtorsLayout P pub →
-                  ∀ hiPub hfPub pubCtor,
-                    BlockPublicReadings host ν ps unary binary pub hps privHost fe hiPub hfPub pubCtor →
-                    (∀ j c, (pubCtor j c).nf = (pub.fields j c).length) →
-                    ∀ hnf, BlockSupportAt host ν ps hps P trees pub privHost fe hiPub hfPub hi hf ctor
-                      pubCtor hcounts hnf))
+                BlockExpSupportAt host ν ps hps P trees privHost fe hi hf counts L inc ctor ∧
+                BlockEliminationAt (P := host) (ps := ps) trees onlyProp fe ctor dims))
       := by
-  sorry
+  -- 1. Unwind `withSavedDeclsGenAuxReply` and `inductive.generate_auxiliary`
+  unfold withSavedDeclsGenAuxReply at hrun
+  obtain ⟨⟨saved, ev⟩, hsave, hrun⟩ := bind_eq_ok hrun
+  obtain ⟨⟨rAux, s1, checks1⟩, hauxRun, hrun⟩ := bind_eq_ok hrun
+  cases rAux with
+  | Err _ =>
+    obtain ⟨e1, -, hrun⟩ := bind_eq_ok hrun
+    cases (Prod.mk.inj (Result.ok_injective hrun)).1
+  | Ok auxVal =>
+    obtain ⟨e1, hrestore, hrun⟩ := bind_eq_ok hrun
+    obtain ⟨s2, hrefresh, hrun⟩ := bind_eq_ok hrun
+    obtain ⟨hOkEq, rfl, hCapEq⟩ := Prod.mk.inj (Result.ok_injective hrun)
+    cases core.result.Result.Ok.inj hOkEq
+    have hScratchEq : checks1 = scratch := congrArg Prod.fst hCapEq
+    subst hScratchEq
+    let entry : parse.Input := { cur with env := ev, transaction_failed := true }
+    -- Unwind `inductive.generate_auxiliary`
+    unfold inductive.generate_auxiliary at hauxRun
+    obtain ⟨⟨rGen, generatedAt, scratchGen⟩, hgenWrap, hauxRun⟩ := bind_eq_ok hauxRun
+    obtain ⟨rGen1, hmapErr1, hauxRun⟩ := bind_eq_ok hauxRun
+    cases rGen with
+    | Err _ =>
+      unfold core.result.Result.map_err at hmapErr1
+      obtain ⟨_, -, hmapErr1⟩ := bind_eq_ok hmapErr1
+      cases Result.ok_injective hmapErr1
+      cases (Prod.mk.inj (Result.ok_injective hauxRun)).1
+    | Ok genVal =>
+      cases Result.ok_injective hmapErr1
+      obtain ⟨generatedRaw, rec', refl', res', fullIdx⟩ := genVal
+      obtain ⟨⟨rLvl, midLvl⟩, hcheckLvl, hauxRun⟩ := bind_eq_ok hauxRun
+      cases rLvl with
+      | Err _ => cases (Prod.mk.inj (Result.ok_injective hauxRun)).1
+      | Ok _ =>
+        obtain ⟨sIdx, hIdxSlice, hauxRun⟩ := bind_eq_ok hauxRun
+        obtain ⟨idx1, hIdxToVec, hauxRun⟩ := bind_eq_ok hauxRun
+        obtain ⟨⟨rRest, midRest⟩, hrestRun, hauxRun⟩ := bind_eq_ok hauxRun
+        obtain ⟨rRest1, hmapErr2, hauxRun⟩ := bind_eq_ok hauxRun
+        cases rRest with
+        | Err _ =>
+          unfold core.result.Result.map_err at hmapErr2
+          obtain ⟨_, -, hmapErr2⟩ := bind_eq_ok hmapErr2
+          cases Result.ok_injective hmapErr2
+          cases (Prod.mk.inj (Result.ok_injective hauxRun)).1
+        | Ok restVal =>
+          cases Result.ok_injective hmapErr2
+          obtain ⟨hValEq, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hauxRun)
+          cases core.result.Result.Ok.inj hValEq
+          have hgenInner : inductive.generate_inner entry checks (alloc.vec.Vec.deref nst.inds)
+              (alloc.vec.Vec.deref nst.ctors) (alloc.vec.Vec.deref aux) =
+              .ok (.Ok (generatedRaw, recursive, reflexive, res, fullIdx), generatedAt, scratch) :=
+            block_flat_generate_accepted hgenWrap
+          -- 2. Open the save: `BlockStageNeutralDuringSave` at `entry`
+          obtain ⟨hact, hEntryStage, hEntryCached⟩ := hmid.open_save hreply hsave
+          have hSavedShape := save_decls_reply_environment hreply hsave
+          have hEntryNames : ev.names = cur.env.names := by rw [hSavedShape]
+          have hEntryWritten : entry.env.written = cur.env.written := by dsimp only [entry]; rw [hSavedShape]
+          -- 3. Unwind `generate_inner` into S2–S6 via `generate_inner_calls`
+          obtain ⟨t1, first, univs, levels, params, locals1, binders1, locals2, binders2, names, shapes,
+            onlyProp, kFlag, recPs, elim, p1, ck1, end1, t2, checks1', before2, p2, ck2, end2, t4,
+            checks2, before3, p3, ck3, end3, t6, checks3, t7, e7, p4, ck4, end4, t9, checks4, depCtx,
+            known, without, declared, checked, rulesChecks, hi, hUnivs, hNames, hl1, hb1, hl2, hb2,
+            hLevels, hStart1, hRun1, hParts1, hRecursive, hDeclare2, hStart2, hRun2, hParts2,
+            hDeclare3, hStart3, hRun3, hK, hParts3, hUniv, hStart4, hRun4, hParts4, hDepCtx, hKnown,
+            hDeps, hWithout, hDeclare4, hRules, hInstall⟩ := generate_inner_calls hgenInner
+          have hFirstAt : nst.inds.val[0]? = some first := by
+            have hi' := Layered.Nbe.slice_index_usize_eq hi
+            simpa only [vec_deref_val] using hi'
+          have hNamesVal : names.val = nst.inds.val.map (·.d.name) := by
+            simpa only [vec_deref_val] using hNames
+          have hFirstSafe : first.d.unsafe_ = false := (hauxFlags.1 first (List.mem_of_getElem? hFirstAt)).1
+          have hFirstParams : first.d.params = nst.ps := hauxParams first (List.mem_of_getElem? hFirstAt)
+          subst univs locals1 binders1 locals2 binders2
+          simp only [check.Checker.into_parts] at hParts1 hParts2 hParts3 hParts4
+          rcases Result.ok_injective hParts1 with ⟨⟩
+          rcases Result.ok_injective hParts2 with ⟨⟩
+          rcases Result.ok_injective hParts3 with ⟨⟩
+          rcases Result.ok_injective hParts4 with ⟨⟩
+          rw [p1.ctx_eq, hFirstSafe] at hStart1
+          rw [p2.ctx_eq, hFirstSafe] at hStart2
+          rw [p3.ctx_eq, hFirstSafe] at hStart3
+          rw [p4.ctx_eq, hFirstSafe] at hStart4
+          have hSel1 := p1.selectStore; rw [p1.ctx_eq] at hSel1
+          have hSel2 := p2.selectStore; rw [p2.ctx_eq] at hSel2
+          have hSel3 := p3.selectStore; rw [p3.ctx_eq] at hSel3
+          have hSel4 := p4.selectStore; rw [p4.ctx_eq] at hSel4
+          have hDepCtx' := input_context_eq hDepCtx; rw [hDepCtx'] at hKnown
+          have hkVal := block_flat_k_value hK
+          have hEntryInputs : BlockStageInputs entry (alloc.vec.Vec.deref nst.inds)
+              (alloc.vec.Vec.deref nst.ctors) first false :=
+            block_nested_entry_inputs hnst hauxFlags hFirstAt hEntryNames
+          have hEntryPrimary : BlockPrimaryFormersDenote entry (alloc.vec.Vec.deref nst.inds) b :=
+            block_nested_entry_primary hprimary hEntryNames
+          have hEntryRoots : BlockStageRootsDenote roots entry (alloc.vec.Vec.deref nst.inds)
+              (alloc.vec.Vec.deref nst.ctors) priv :=
+            block_nested_entry_roots hreg hEntryNames
+          have hEntryGadgets : BlockStageGadgets entry unary binary :=
+            block_nested_entry_gadgets hgadgets hSavedShape
+          have hEntryScope : BlockExpandedRootScope roots entry (alloc.vec.Vec.deref nst.inds) priv :=
+            block_nested_entry_scope hrootScope hEntryNames
+          have hFirstParamCount : first.params.val = b.params := by
+            have hbPos : 0 < b.types.length := by
+              cases hb : b.types with
+              | nil =>
+                have hlen0 : nst.inds.val.take 0 = [] := by simp
+                have := hprimary.length_eq; simp [hb] at this
+                -- `b.types` is nonempty because `nst.inds[0]? = some first` and `hmap` gives `b.types[0]? = some _`
+                obtain ⟨a0⟩ : Nonempty (Fin reg.length) := ⟨⟨0, List.length_pos_of_ne_nil hnonempty⟩⟩
+                obtain ⟨f0, -, -, hf0, -⟩ := hmap a0
+                rw [hb] at hf0; cases hf0
+              | cons _ _ => simp
+            have h0 := (List.forall₂_iff_get.mp hprimary).2 0 (by rw [List.length_take]; omega) hbPos
+            have hget : (nst.inds.val.take b.types.length)[0]'(by rw [List.length_take]; omega) = first := by
+              have h1 := List.getElem?_take (l := nst.inds.val) (i := b.types.length) (j := 0)
+              simp only [hbPos, ↓reduceIte, hFirstAt] at h1
+              exact Option.some.inj (List.getElem?_eq_getElem _ |>.symm.trans h1)
+            simpa [hget] using h0.2.1
+          -- 4. S2 (`block_stage_formers`) + Block 4g (`P_s2 = P`)
+          obtain ⟨-, hEnv2, hCtx2, hTag2, hLocals2, hLv2, hResBound2, hIdxBound2, hIdxLen2, -, hS2safe⟩ :=
+            block_stage_formers (mode := .saved cur saved) (rs := rs) (Q := Q) hsp hinv
+              (BlockStageAt.toCore (mode := .saved cur saved) hEntryStage)
+              hEntryInputs (by simpa only [vec_deref_val] using hclosedInds) hEntryPrimary
+              ⟨hFirstParamCount, hFirstParams ▸ (hunivs.imp fun _ _ hd => denotesName_entry hEntryNames hd)⟩
+              hps hEntryRoots hprimaryRoots
+              (fun _ => ⟨hin, hEntryStage, habsent, fun _ => hEntryScope, fun q _ => hrootCone q rs, hEntryGadgets⟩)
+              hLevels hSel1 hStart1 hRun1
+          obtain ⟨hS2, hGad2, hChecked2, hLogical2, hLiterals2, hKnown2, ⟨G1, Δ1, hInv1⟩,
+            result, indexLevels, P_s2, indices2, hRes2, hIndices2, hIndicesLen2, hRootsFields2,
+            hPCount2, hPOrder2, hParams2, hPublicP2, hFormersOpen2, hReads2⟩ := hS2safe rfl
+          have hExt2 : ArenasExtend entry { entry with t := end1.en.t } :=
+            block_flat_formers_arenas hEntryStage.toBlockStageCore hEntryInputs hLevels hSel1 hStart1 hRun1
+          have hbPos : 0 < b.types.length := by
+            obtain ⟨f0, -, -, hf0, -⟩ := hmap ⟨0, List.length_pos_of_ne_nil hnonempty⟩
+            cases hb : b.types with | nil => rw [hb] at hf0; cases hf0 | cons _ _ => simp
+          have h0Mem : 0 < memberCountT b reg := Nat.lt_of_lt_of_le hbPos (Nat.le_add_right ..)
+          have hParamsEq : P_s2 = P := by
+            have hP_from_s2 : BlockStageParams { entry with t := end1.en.t } priv params end1.en.locals P :=
+              check_formers_and_domains_paramOpenAt (cur := { entry with t := t1 })
+                (checker_with_safety_terms hStart1) (checker_with_safety_env hStart1)
+                (checker_with_safety_context hStart1) (checker_with_safety_locals hStart1)
+                (checker_with_safety_gadgets hStart1)
+                (block_stage_checker_phys hEntryStage hLevels hSel1 hStart1)
+                (hEntryStage.store.keys) (block_stage_gadgets_param_levels hEntryGadgets hLevels)
+                hFirstAt ((hEntryRoots.2.1 ⟨0, h0Mem⟩).2.2.1.mono_param_levels hLevels)
+                (former_public priv _ (hChecked2 ⟨0, h0Mem⟩).1) (hparamOpen h0Mem)
+                (hparamDims.1.trans hFirstParamCount.symm) hRun1
+            have hPpub1 : ∀ p ∈ P, (OpenTerm.close priv p.2).toOpen = p.2 :=
+              (paramOpenAt_props (priv := priv) (hparamOpen h0Mem)
+                (former_public priv _ (hChecked2 ⟨0, h0Mem⟩).1)
+                (block_primary_former0_closed hprimaryRoots hbPos)).1
+            exact blockStageParams_eq_of_public hParams2 hP_from_s2 hPublicP2 hPpub1
+          subst hParamsEq
+          -- 5. S3 (`block_stage_declare_formers`)
+          have hInputs2 := block_flat_inputs_mono hEntryStage.store hS2.store hExt2 hEntryInputs
+          have hPrimary2 := block_flat_primary_mono hExt2 hEntryPrimary
+          have hRoots2 := block_flat_roots_mono hExt2 hEntryRoots
+          have hClosed2 : ∀ i ∈ (alloc.vec.Vec.deref nst.inds).val, TermClosed end1.en.t i.d.ty :=
+            fun i hi => termClosed_mono (hclosedInds i (by simpa only [vec_deref_val] using hi)) hExt2.2.2.1
+          obtain ⟨-, hProgress3, hExt3, hDistinct3, hLv3, hS3safe⟩ :=
+            block_stage_declare_formers (mode := .saved cur saved) (BlockStageAt.toCore hS2) hTag2
+              ⟨rfl, hEnv2, hCtx2⟩ hLv2 hInputs2 hClosed2 hPrimary2 hRoots2 hNames hIdxLen2 hResBound2 hIdxBound2
+              (fun _ => ⟨hS2, hKnown2, hInv1, hGad2⟩) hDeclare2
+          obtain ⟨hS3, hRetained1, hGad3, heads3, formerRows3, hHeads3, hFormerRows3, hFormerMeta3⟩ := hS3safe rfl
+          -- 6. S4 (`block_stage_ctors`) + Block 3 (`recursive = true` unconditionally)
+          have hExt23 := hExt2.trans hExt3
+          have hInputs3 := block_flat_inputs_mono hEntryStage.store hS3.store hExt23 hEntryInputs
+          have hRoots3 := block_flat_roots_mono hExt23 hEntryRoots
+          have hClosedCtors3 : ∀ c ∈ (alloc.vec.Vec.deref nst.ctors).val, TermClosed before2.t c.d.ty :=
+            fun c hc => termClosed_mono (hclosedCtors c (by simpa only [vec_deref_val] using hc)) hExt23.2.2.1
+          have hTag1 : end1.en.s.generation = some end1.en.context.generation := by rw [hCtx2]; exact hTag2
+          have termLe3 : termLen end1.en.t.scope ≤ termLen before2.t.scope :=
+            (terms_prefix_lens hS2.store.terms hS3.store.terms hExt3.1).1
+          have hLocals3 : LocalsIn end1.en.locals before2.t.scope := by
+            intro p hp; obtain ⟨hty, hval⟩ := hLocals2 p hp
+            exact ⟨hty.trans_le termLe3, fun v hv => (hval v hv).trans_le termLe3⟩
+          have hParams3 := BlockStageParams.grow (locals' := end1.en.locals) hParams2 hExt3 ⟨List.nil, by simp⟩
+          have hRes3 := hRes2.mono hExt3
+          have hParamBounds3 := block_param_bounds hS3.store.terms.store.terms.store hParams3
+          have hResBound3 := block_level_bound hS3.store.terms.levels.mem hRes3
+          obtain ⟨-, hEnv4, hCtx4, hTag4, hProgress4, hLv4, hLocals4, hExt4, hShapeBounds4, hS4safe⟩ :=
+            block_stage_ctors (mode := .saved cur saved) (rs := rs) (Q := Q) hsp
+              (BlockStageAt.toCore hS3) hinv hInputs3 hClosedCtors3 hRoots3 hIdxLen2 hDistinct3 hLv3
+              hRecursive hDeclare2 hNamesVal
+              (fun he => absurd he hnonempty) (fun he => absurd he hnonempty)
+              hLocals3 hParamBounds3 hResBound3 hFirstParamCount
+              ((hFirstParams ▸ (hunivs.imp fun _ _ hd => denotesName_entry hEntryNames hd)).imp fun _ _ h => h.mono hExt23)
+              hps
+              (fun _ => ⟨hin, hS3, hInv1, habsent,
+                fun i hi => (hauxParams i (by simpa only [vec_deref_val] using hi)).trans hFirstParams.symm,
+                hprimaryRoots, hChecked2, hLogical2, hLiterals2, fun _ => hEntryScope.mono hExt23,
+                fun q _ => hrootCone q rs, hRetained1, hGad3, hParams3, hPublicP2, ⟨hPCount2, hPOrder2⟩, hRes3⟩)
+              hSel2 hStart2 hRun2 hDeclare3
+          obtain ⟨hS4, ⟨G2, Δ2, hInv2, hRetained2⟩, hGad4, hParams4, -, trees, hTreesIf, hOrdinary,
+            hShapes4, hCounts4, hLists4, hShLen4, hReads4, -⟩ := hS4safe rfl
+          have hRecTrue : recursive = true :=
+            recursive_true_of_hasAuxOcc hS2.store hS3.store hExt2 hExt3 hNamesVal hsubmitted hreg hhasAuxOcc
+              hDistinct3 hRecursive hStart2 hRun2
+          -- 7. S5 (`block_stage_elimination`)
+          have hExt234 := hExt23.trans hExt4
+          have hInputs4 := block_flat_inputs_mono hEntryStage.store hS4.store hExt234 hEntryInputs
+          have hRoots4 := block_flat_roots_mono hExt234 hEntryRoots
+          have hTag2' : end2.en.s.generation = some end2.en.context.generation := by rw [hCtx4]; exact hTag4
+          have hRes4 := hRes3.mono hExt4
+          have hParamBounds4 := block_param_bounds hS4.store.terms.store.terms.store hParams4
+          have hResBound4 := block_level_bound hS4.store.terms.levels.mem hRes4
+          obtain ⟨-, hTag5, hLv5, ⟨recUniverses, elimLevel, hRecPs5, hElim5, hRecUnivs5⟩, hS5safe⟩ :=
+            block_stage_elimination (mode := .saved cur saved) (rs := rs) hsp
+              (BlockStageAt.toCore hS4) hinv hTag2' hInputs4 hRoots4 hLocals4 hParamBounds4 hResBound4 hLv4
+              ((hFirstParams ▸ (hunivs.imp fun _ _ hd => denotesName_entry hEntryNames hd)).imp fun _ _ h => h.mono hExt234)
+              hps
+              (fun _ => ⟨hS4, hInv2, hTreesIf, hCounts4, hParams4, hRetained2, hGad4, hRes4⟩)
+              hSel3 hStart3 hRun3 hkVal hUniv
+          obtain ⟨hS5, hGad5, hKFlag, hReads5⟩ := hS5safe rfl
+          have hExt5 := block_flat_elim_arenas hS4.toBlockStageCore hInputs4 hLocals4 hParamBounds4
+            hSel3 hStart3 hRun3 hUniv
+          have hExt2345 := hExt234.trans hExt5
+          have hInputs5 := block_flat_inputs_mono hEntryStage.store hS5.store hExt2345 hEntryInputs
+          have hRoots5 := block_flat_roots_mono hExt2345 hEntryRoots
+          have hTerms45 := (terms_prefix_lens hS4.store.terms hS5.store.terms hExt5.1).1
+          have hShapeBounds5 : ∀ sh ∈ shapes.val, ∀ o ∈ sh.val, ∀ e n, o = some (e, n) → e.val < termLen t7.scope :=
+            fun sh hs o ho e n he => (hShapeBounds4 sh hs o ho e n he).trans_le hTerms45
+          -- 8. S6 (`block_stage_generate`)
+          obtain ⟨resolve, hResolve⟩ := block_nested_resolve_exists hEntryNames hExt2345 hrec hauxNames
+            hmapLength hmap hreg hEntryRoots
+          obtain ⟨-, hGenRaw6, hS6safe⟩ :=
+            block_stage_generate (mode := .saved cur saved) (rs := rs)
+              (recnames := alloc.vec.Vec.deref aux) (resolve := resolve) (result := result)
+              hps hsp (BlockStageAt.toCore hS5) hTag5 hInputs5 hRoots5 hShapeBounds5 hLv5 hRecPs5 hElim5
+              hResolve
+              (fun _ => ⟨hS5, hTreesIf, hShapes4.mono hExt5, hGad5, hChecked2, hin, hinv,
+                by rw [vec_deref_val, hauxNames, List.length_append, hrec.1, List.length_map, hmapLength]; rfl,
+                hCounts4, fun _ => hEntryScope.mono hExt2345, hLists4,
+                block_flat_primary_mono hExt2345 hEntryPrimary, hShLen4⟩)
+              hSel4 hStart4 hRun4 hKnown hDeps hWithout hDeclare4 hRules hInstall
+          obtain ⟨hS6, hRecRefs6, genP, sorts, hGenerator, hGeneratedDen, hGenPEq, hIndicesNoPriv,
+            hViewLvls, hGenHeads, -, hReads6⟩ := hS6safe rfl
+          have hExt6 := block_route_nested_stage6_arenas hS4.toBlockStageCore hS5.toBlockStageCore hExt5
+            hInputs5 hShapeBounds4 hResolve hRecPs5 hLv5 hElim5 (fun d hd => (hGenRaw6 d hd).2.2.2.2)
+            hSel4 hStart4 hRun4 hWithout hDeclare4 hRules hInstall
+          have hExtGen := hExt2345.trans hExt6
+          -- 9. Container levels (`check_container_levels` → Block 2)
+          have hEntryLevelAt : Q → BlockAtHosts k b sp rs (fun host ν => ∀ privHost fe,
+              BlockFormerReadings host ν ps roots privHost result hps fe →
+              BlockEntryLevelAt host ν ps (reg := reg) fe) := fun hq =>
+            block_entry_level_at_of_check hsp hin hinv hmid hEntryStage hS6 hExtGen hreg
+              (hdiscovery hq) (hcat hq) (hdims hq) (hRes2.mono (hExt3.trans (hExt4.trans (hExt5.trans hExt6))))
+              hcheckLvl
+          have hExtLvl : ArenasExtend generatedAt midLvl :=
+            check_container_levels_arenas hS6.toBlockStageCore hcheckLvl
+          -- 10. Restoration (`restore_recursors` → Blocks 5b, 5c, 5d)
+          have hIdxEq : idx.val = fullIdx.val.take b.types.length :=
+            block_nested_idx_take hsubmitted.1 hIdxSlice hIdxToVec
+          have hRestNames : restoredRaw.val.map (·.name) = recnames.val ++ recmap.val.map Prod.snd :=
+            restore_recursors_names_ordered hS6.toBlockStageCore hExtLvl hrec hauxNames hmapLength hmap
+              hGenRaw6 hgenInner hrestRun
+          have hRestRowOK : ∀ d ∈ restoredRaw.val, Layered.Check.RowOK midRest.t midRest.env d :=
+            restore_recursors_rowOK hprimaryRoots hbPos (hparamOpen h0Mem) hsavedParams hreg
+              (block_nested_params_lt hnst hparamDims.1) (hExtGen.trans hExtLvl)
+              hS6.store.terms.store (hmid.store.keys) (hS6.store.keys)
+              hmapLength (fun a => let ⟨f, o, n, hf, hm, _, _, hn⟩ := hmap a; ⟨f, o, n, hf, hm, hn⟩)
+              (block_generated_rows_rowOK hS6 hGenRaw6) hrestRun
+          have hExtRest : ArenasExtend midLvl midRest :=
+            restore_recursors_arenas hS6.toBlockStageCore hExtLvl hrestRun
+          -- 11. Restore saved declarations (`restore_decls` + `refresh_context` → Block 1)
+          have hReset : ∃ before, nbe.Store.reset_keeping_verdicts before = .ok scratch :=
+            install_rules_reset hInstall
+          have hMidCore : BlockStageCoreDuringSave s cur saved g entry
+              (rowsAfter g.rows (blockFormerRows first (alloc.vec.Vec.deref nst.inds) names recursive res fullIdx ++
+                blockCtorRows first (alloc.vec.Vec.deref nst.ctors) ++ generatedRaw.val))
+              midRest scratch :=
+            block_nested_mid_core_during_save hS6.toBlockStageCore hExtLvl hExtRest hcheckLvl hrestRun
+          obtain ⟨hExtOut, hStageOut⟩ := hmid.restore_saved hact rfl hEntryWritten hMidCore
+            (block_nested_context_progress hgenInner hcheckLvl hrestRun)
+            (block_nested_verdicts_from hEntryStage hS6 hInstall)
+            hReset hrestore hrefresh
+          -- 12. Model-level restoration (`BlockRestoreLayout`, `BlockPackageLevels`, `DenotesGeneratedMember`)
+          have hGenPAligned : genP = P.map OpenBinderT.toGen :=
+            hGenPEq h0Mem (hparamDims.1.trans hFirstParamCount.symm) (hparamOpen h0Mem)
+          have hModelRest : Q → BlockPublicCtorAuxFree b reg priv →
+              ∃ (restored : List GeneratedMemberG) (pkg : GeneratedPackageT),
+                let generated := GenerateViewsT genP sorts (ps.map ULevel.param) (recUniverses.map ULevel.param)
+                  recUniverses elimLevel kFlag
+                BlockRestoreLayout (logical k.entries) b reg genP generated restored pkg ctorNames ∧
+                BlockPackageLevels pkg ∧
+                List.Forall₂ (DenotesGeneratedMember out (GenHead.close (fun _ => .anonymous)))
+                  restoredRaw.val restored := by
+            intro hq hauxFree
+            have hHeads := hGenHeads hnonempty (hrootCone hq List.nil)
+            have hIhPub := block_ih_public (hTreesIf hq hauxFree) hEntryScope
+            obtain ⟨restored, pkg, hRestT, hPkg, hRestDen⟩ :=
+              nested_restore_recursors_denotes hGenPAligned
+                (paramOpenAt_props (priv := priv) (hparamOpen h0Mem)
+                  (former_public priv _ (hChecked2 ⟨0, h0Mem⟩).1)
+                  (block_primary_former0_closed hprimaryRoots hbPos)).1
+                (by rw [hnp, hGenPAligned, List.length_map, hparamDims.1])
+                hmid.store.keys hreg (block_aux_ctor_map_lookup (hctorMap hq) hResolve)
+                (block_discovery_abs_noPriv (hdiscovery hq))
+                hmapLength (block_recmap_resolve hmap hResolve) hResolve.1 hResolve.2.1
+                (block_nested_restore_disjoint hS6 hrecAbsent hrecFreshModel hrecNodup hreg hmap hResolve)
+                hsavedParams rfl rfl (hExtGen.trans hExtLvl) hS6.store.terms.store
+                (nestedRestoreAt_of_paramOpenAt hprimaryRoots hbPos (hparamOpen h0Mem) hsavedParams hreg
+                  (block_nested_params_lt hnst hparamDims.1) (hExtGen.trans hExtLvl))
+                (block_generated_valid_of_heads hGenerator hHeads hIndicesNoPriv hIhPub (hdiscovery hq) hGenPAligned)
+                (hGeneratedDen.imp fun _ _ hd => hd.mono hExtLvl) hrestRun
+            have hRestLvls : BlockViewLevels restored :=
+              blockViewLevels_of_restoreViewsT hViewLvls hRestT
+                (block_restore_view_levels_premises hGenerator hHeads (hdiscovery hq) (hctorMap hq)
+                  hrecAbsent hrecFreshModel hrecNodup hmap hGenPAligned hViewLvls hRestT)
+            have hPkgLvls : BlockPackageLevels pkg := blockPackageLevels_of_views hRestLvls hPkg
+            have hOutDen : List.Forall₂ (DenotesGeneratedMember out (GenHead.close (fun _ => .anonymous)))
+                restoredRaw.val restored :=
+              denotesGeneratedMember_after_restore_decls hRestDen hrestore hrefresh
+            exact ⟨restored, pkg, ⟨hnonempty, hRestT, hPkg, block_restore_layout_ctors (hctorMap hq)⟩,
+              hPkgLvls, hOutDen⟩
+          -- 13. Assemble all outputs of `block_stage_auxiliary`
+          classical
+          let restoredChoice : List GeneratedMemberG :=
+            if h : Q ∧ BlockPublicCtorAuxFree b reg priv then (hModelRest h.1 h.2).choose else List.nil
+          let pkgChoice : GeneratedPackageT :=
+            if h : Q ∧ BlockPublicCtorAuxFree b reg priv then (hModelRest h.1 h.2).choose_spec.choose else List.nil
+          refine ⟨hStageOut, hExtOut, hnst.mono hExtOut, hrootScope.mono hExtOut, hRestNames,
+            block_rowOK_after_restore_decls hRestRowOK hrestore hrefresh,
+            hreg.2.2, (hRes2.mono (hExt3.trans (hExt4.trans (hExt5.trans (hExt6.trans (hExtLvl.trans hExtRest)))))).bound_out hrestore hrefresh,
+            hRecTrue, by rw [hIdxEq, List.length_take, hIdxLen2]; omega,
+            block_idx_bounds_after_restore hIdxEq hIdxBound2 hExtOut,
+            hlevels.mono hExtOut, hgadgets.mono hExtOut,
+            saved, ev, generatedAt, scratch, first, names, fullIdx, generatedRaw, result, indexLevels,
+            trees, onlyProp, kFlag, recUniverses, elimLevel, genP, sorts, restoredChoice, pkgChoice, resolve,
+            hsave, hFirstAt, hNamesVal, hEntryStage, hgenInner, hS6, hIdxEq,
+            block_res_denotes_after_restore hRes2 hExtOut,
+            block_idx_denotes_after_restore hIndices2 hIdxEq hExtOut,
+            hIndicesLen2, hparamDims.1, hparamDims.2, hsavedParams.mono hExtOut,
+            hTreesIf, hKFlag, hRecUnivs5, fun hq hauxFree => ?_⟩
+          have hMR := (hModelRest hq hauxFree).choose_spec.choose_spec
+          have hPair : Q ∧ BlockPublicCtorAuxFree b reg priv := ⟨hq, hauxFree⟩
+          refine ⟨hGenerator, hGenHeads hnonempty (hrootCone hq List.nil), hResolve.1, hResolve.2.1,
+            hGeneratedDen, by simpa only [restoredChoice, pkgChoice, hPair, ↓reduceDIte] using hMR.1,
+            by simpa only [restoredChoice, pkgChoice, hPair, ↓reduceDIte] using hMR.2.1,
+            by simpa only [restoredChoice, pkgChoice, hPair, ↓reduceDIte] using hMR.2.2, ?_⟩
+          -- Combine host readings from S2, S4, S5, S6, and `check_container_levels`
+          intro refs support host ν hosts stable fresh privHost
+          obtain ⟨fe, hfe, hbind2, hparamSupp⟩ := hReads2 hq refs support host ν hosts stable fresh privHost
+          have hbind6 := hReads6 refs support host ν hosts stable fresh privHost fe hfe
+          have hentry := hEntryLevelAt hq refs support host ν hosts stable fresh privHost fe hfe
+          have hexp := hReads4 hq hauxFree refs support host ν hosts stable fresh privHost fe hfe hbind2.1 hparamSupp
+          have helim := hReads5 refs support host ν hosts stable fresh privHost fe hfe
+          refine ⟨fe, hfe, hbind6, hparamSupp, hentry, fun hi hf counts L inc hord hcov => ?_⟩
+          obtain ⟨ctor, dims, hctor, hsupp⟩ := hexp hi hf counts L inc hord hcov
+          exact ⟨ctor, dims, hctor, hsupp, helim hi hf ctor dims hctor⟩
 
 private abbrev BlockStagePublicHost {b : BlockDecl} {reg : Registry}
     (roots : BlockExpandedRoots b reg) (ps unary binary : List Model.Name)
@@ -39587,14 +39956,16 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
     originalCtors, occurrences, declareCtors⟩ := calls
   clear hrun
   obtain ⟨stage2, nst2, closedI2, closedC2, safe2, univs2, np2, levels2, gadgets2,
-    ninds2, take2, cPrefix2, _, absent2, containers, seeds, reg, roots, priv, ctorNames, P,
-    reg2, primaryRoots, seedShape, scope2, cone2, discovery2, pLen, pOrder, params2,
-    primary2, _, dims2⟩ :=
+    ninds2, take2, cPrefix2, _, absent2, auxFlags2, auxParams2, order2, hasAuxOcc2,
+    containers, seeds, reg, roots, priv, ctorNames, P,
+    reg2, primaryRoots, seedShape, scope2, cone2, discovery2, pLen, pOrder, params2, paramOpen2,
+    primary2, cat2, dims2⟩ :=
     block_stage_discover (rs := rs) hsp hin hinv hst hfront.inputs.1 hhdr
       hden (by simpa only [is, vec_deref_val] using hfront.closed.1)
       (by simpa only [cs, vec_deref_val] using hfront.closed.2) hps hsafe
       (fun c hc => (hfront.inputs.2.2.2 c hc).2.2) hfresh
-      (by simpa only [is, cs, vec_deref_val] using hfront.nestedFree) hGadgets opening replaced
+      (by simpa only [is, cs, vec_deref_val] using hfront.nestedFree)
+      (by simpa only [is, cs, vec_deref_val] using hfront.order) hGadgets opening replaced
   have nstNonempty : nst.mapping.val ≠ List.nil := by
     intro he
     apply hNonzero
@@ -39614,7 +39985,8 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
     simpa [BlockPrimaryFormersDenote, is, ← ninds2] using h
   let Q := BlockSeedRefs (logical k.entries) b seeds
   obtain ⟨stage3, nst3, closedI3, closedC3, safe3, univs3, np3, levels3, gadgets3,
-    reg3, absent3, scope3, cone3, group3, params3, take3, recNames3, auxNames, recLength, _, _, _, recMap⟩ :=
+    reg3, absent3, scope3, cone3, group3, params3, take3, recNames3, auxNames, recLength,
+    recAbsent3, recFresh3, recNodup3, recMap⟩ :=
     block_stage_group_names (recnames := ns) (Q := Q) stage2 nst2 closedI2 absent2 scope2 cone2 closedC2
       reg2 nstNonempty (fun h => (discovery2 h).1) (fun h => (discovery2 h).2.1)
       params2 primaryAs2 ⟨ninds2, take2⟩ cPrefix2 safe2 univs2 np2 levels2 gadgets2
@@ -39638,15 +40010,29 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
     have ht := (terms_prefix_lens stage2.store.terms hz.terms grow.1).1
     have hl := arenaLen_le_of_extends stage2.store.terms.levels.mem hz.terms.levels.mem grow.2.2.2.1
     exact block_nested_dims_mono counted ht hl (dims2 q refs support host ν hosts stable fresh)
-  obtain ⟨stage4, g4, nst4, scope4, _, mappingDistinct, -, recTrue, idxLen, idxBounds4,
+  have hAuxFlags3 : (∀ i ∈ nst'.inds.val, i.d.unsafe_ = false ∧ i.d.«partial» = false) ∧
+      (∀ c ∈ nst'.ctors.val, c.d.unsafe_ = false ∧ c.d.«partial» = false ∧ c.d.identity = none) :=
+    setNestedCount_auxFlags counted auxFlags2
+  have hAuxParams3 : ∀ i ∈ nst'.inds.val, i.d.params = nst'.ps :=
+    setNestedCount_auxParams counted auxParams2 take2
+      (fun i hi => (hfront.metadata i (by simpa only [is, vec_deref_val] using hi)).2.2)
+      (by simpa only [is, vec_deref_val] using hfront.inputs.2.1)
+  have hOrder3 : CtorsFamilyMajor nst'.inds.val nst'.ctors.val :=
+    setNestedCount_order counted order2
+  have hHasAuxOcc3 : ∃ c ∈ nst'.ctors.val, c.induct ∈ is.val.map (·.d.name) ∧
+      ∃ a ∈ nst'.mapping.val.map Prod.fst, MentionsName input3.t c.d.ty a :=
+    setNestedCount_hasAuxOcc counted g3 (hasAuxOcc2 nstNonempty)
+  obtain ⟨stage4, g4, nst4, scope4, _, _, mappingDistinct, -, recTrue, idxLen, idxBounds4,
     levels4, gadgets4, saved, ev, generatedAt, scratchGen, expFirst, expNames, fullIdx,
     generatedRaw, resultU, indexLevels, trees, onlyProp, kFlag, recPs, elim, genP, sorts,
     restoredModel, pkg, resolve, _, _, _, _, _, _, _, result4, _, _, pLen4, pOrder4, params4, layout4, _, _, _⟩ :=
     block_stage_auxiliary hsp stage3 hin hinv (hreply _) nst3 closedI3 closedC3
       (fun h => (discovery2 h).2.2) reg3 regNonempty primary3 primaryRoots absent3 scope3
-      cone3 (fun h => (group3 h).2) params3 ⟨pLen, pOrder⟩ ⟨ninds2, take3⟩
+      cone3 (fun h => (group3 h).2) params3 ⟨pLen, pOrder⟩ paramOpen2 ⟨ninds2, take3⟩
       (block_flat_inputs_mono hfront.stage.store stage3.store g13 hinS).1
-      safe3 hfront.universes univs3 np3 levels3 gadgets3 recNames3 auxNames recLength recMap
+      hAuxFlags3 hAuxParams3 hOrder3 hHasAuxOcc3 cat2
+      safe3 hfront.universes univs3 np3 levels3 gadgets3 recNames3 auxNames recLength
+      recAbsent3 recFresh3 recNodup3 recMap
       (dimsAt stage3.store g3) savedEq'
   subst rec
   obtain ⟨seedsOK, hAuxFree⟩ :=
