@@ -5955,7 +5955,7 @@ private theorem SaveGenState.toStageCore {s₀ s s₁ cur : parse.Input} {saved 
     (h : SaveGenState s₀ s saved g s₁ rowsIn rowsMid cur checks) :
     BlockStageCoreDuringSave s₀ s saved g s₁ rowsMid cur checks :=
   ⟨h.arenas₀, h.arenas₁, repStoreCoreDuringSave_iff_in.mp h.store, h.packed, h.caches, h.frame,
-   h.outer, h.journal, h.views, h.nameMapTotal, h.spellingRoute, h.context, h.checksPhys⟩
+   h.outer, h.journal, h.views, h.nameMapTotal, h.spellingRoute, h.context, h.ctxNames, h.checksPhys⟩
 
 private theorem SaveGenState.toFail {s₀ s s₁ cur : parse.Input} {saved : env.SavedDecls}
     {g : RepGhost} {rowsIn rowsMid : U32 → Option env.Decl} {checks : nbe.Store}
@@ -5984,10 +5984,10 @@ private theorem SaveGenState.of_open_save {s₀ s : parse.Input} {g : RepGhost} 
     let entry := { s with env := ev, transaction_failed := true }
     SavedDeclsActive s saved entry ∧
       SaveGenState s₀ s saved g entry (rowsAfter g.rows ds) (rowsAfter g.rows ds) entry checks := by
-  obtain ⟨hact, hcore, _, hctxNames⟩ := hstage.open_save hreply hsave
+  obtain ⟨hact, hcore, -⟩ := hstage.open_save hreply hsave
   exact ⟨hact, ⟨hcore.arenas₀, hcore.arenas₁, repStoreCoreDuringSave_iff_in.mpr hcore.store,
     fun _ _ h => h, hcore.packed, hcore.caches, hcore.frame, hcore.outer, hcore.journal,
-    hcore.views, hcore.nameMapTotal, hcore.spellingRoute, hcore.context, hctxNames,
+    hcore.views, hcore.nameMapTotal, hcore.spellingRoute, hcore.context, hcore.contextNames,
     hcore.checksPhys, storeLevels, storeMap⟩⟩
 
 private theorem SaveGenState.of_terms_growth {s₀ s s₁ cur : parse.Input} {saved : env.SavedDecls}
