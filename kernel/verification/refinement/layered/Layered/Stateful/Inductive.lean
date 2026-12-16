@@ -23997,10 +23997,6 @@ private theorem denotesGeneratedMember_mono {s s' : parse.Input} {resolve : GenH
     rawRules, owner, np, ni, nm, nmin, hkind, howner.mono hext, hnp, hni, hnm, hnmin,
     hrules.imp fun _ _ hr => ⟨hr.1.mono hext, hr.2.1, hr.2.2.imp fun _ ht => ⟨ht.1, ht.2.mono hext⟩⟩⟩
 
-private theorem rowsAfter_append (r : U32 → Option env.Decl) (a b : List env.Decl) :
-    rowsAfter r (a ++ b) = rowsAfter (rowsAfter r a) b := by
-  simp only [rowsAfter, List.foldl_append]
-
 private theorem rowsAfter_mem_some {r : U32 → Option env.Decl} {xs : List env.Decl} {n : U32}
     (h : n ∈ xs.map (·.name)) : ∃ d ∈ xs, rowsAfter r xs n = some d := by
   obtain ⟨x, hx, rfl⟩ := List.mem_map.mp h
@@ -24310,9 +24306,8 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
     (restoredRowsRestored d (by simpa only [vec_deref_val] using hd)).computationHandles
       entryRestored.storeOK.terms.store
   -- Step 3: check_computation_rules
-  obtain ⟨shapeRules, _, _, _, _, _, provRules, entryRules⟩ :=
+  obtain ⟨shapeRules, _, _, _, _, _, provRules, entryRules, safeHeadsRules⟩ :=
     computationRulesFrame _ _ _ _ _ _ hcheckRules entryRestored compHandles
-  have safeHeadsRules := computation_rules_safe_heads hcheckRules entryRestored compHandles
   have growDeclRestored := growDecl.trans growRestoredA
   have termLenDeclRestored := (terms_prefix_lens hmid.store.terms storeRestored.terms growDeclRestored.1).1
   have lvlLenDeclRestored := arenaLen_le_of_extends hmid.store.terms.levels.mem
