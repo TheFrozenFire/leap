@@ -232,7 +232,7 @@ The table groups remaining work by the proof argument and the machinery it can r
 | 19. Remove unused block proofs | 3b | Check callers and remove unused source generation and save frames, identity and reference lemmas and `NameScoping` orphans. | 12 and caller decisions from 9, 13–18 |
 | 20. Remove unused flush and module proofs | 3b | Trace users of the source flush, queued jobs, settlement and module commit proofs. Remove unused branches together with their admitted leaves. | 15 and the module and session caller checks |
 | 21. Clear remaining unused libraries | 3b | Check base transport, pages, reader, installation, container levels and module fuel. Remove unused branches and the standalone theory libraries Astra and Fable agree to retire after Wave 1 review. | 20 and remaining caller checks |
-| 23. Audit the release | Wave 1 | Separate the DAG statement, retire the two conditional session claims, check both statements, [replay on stock Lean 4.36](#milestone-and-release-audits) and compare manifests and per-export axioms. Require zero `sorryAx` dependencies across the library. | Prepare against the pin, finish after 1–21 |
+| 23. Audit the release | Wave 1 | Separate the DAG statement, retire the two conditional session claims, check both statements, [replay on stock Lean 4.36](#milestone-and-release-audits) and compare manifests and per-export axioms. Require zero `sorryAx` dependencies across the library. Compare the [reviewed sources](production-applicability.md#1-which-sources-and-calls-the-check-covers) with the release and renew the four verdicts. | Prepare against the pin, finish after 1–21 |
 
 **What the walks miss.** `scripts/end_walk.lean` reports 114 admissions outside both export proofs (`UNREACHED_SORRIES`). Of these, 27 are in `Inductive.lean` and `InductiveZeroRank.lean` and 87 in `L/Check/` and `L/Session/`. An admission hides the calls its proof will make. For example, the two nested routes hide the individual stages, and `fresh_universe_ok` needs `knownTexts_head`. The two `StageWorld.lean` admissions in 4 and 16 lie outside the walk’s imports. Check the full library as well as both walks.
 
@@ -403,7 +403,7 @@ The read-site bounds of the bodies (§4.1 item 6) are proved in `Host/ReadsWithi
 
 #### Deployment coverage
 
-Wave 1 checks production applicability for the CLI, build, language server and kernel worker. Astra reviews the boundary and Fable reviews the verdicts. [M6 §1](stateful-layer-m6.md#1-call-alphabet-and-release-coverage) gives the checks for both exports, and [production-applicability.md](production-applicability.md) records the per-mode verdicts and source evidence.
+[What Leap’s kernel guarantee covers](production-applicability.md) explains the results for builds, the command line, the language server and the kernel worker. At each release, repeat the [checks for both theorems](stateful-layer-m6.md#1-call-alphabet-and-release-coverage) on the code that ships.
 
 1. Match the kernel source and extraction inputs to the pin, including the effective dependencies and build settings that affect kernel code. Trust the Rust compiler. Compare the kernel entry points used by the configured caller sources with the session or module alphabet.
 2. For the DAG theorem, match each successful import or image load to the earlier commit or write that produced the bytes. Include pre-existing artifacts and worker handoffs. Assume outside actors leave Leap’s files and processes alone. Leap’s own selection and publication of bytes must preserve the match.
