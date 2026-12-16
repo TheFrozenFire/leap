@@ -38,11 +38,10 @@ admission, `Entry.SetSupported`, a `WorldAgreesC` extension, and `DeclStreamStep
    - `recAllowed_of_generate_phase3`: discharges `I.RecAllowed ls l` across all elimination
      branches (`b = true` Prop elimination, `Terms.positive`, 0-constructor empty family, and
      single-constructor `b = false` + `FieldsFixedOrProp` subsingleton).
-   - `formers_of_generate_inner`: bridges Phase 1 of `generate_inner_ok` (`FormerCert`s +
-     `GadgetsInv`) via `gadgetsSound_of_gadgetsInv`, `former_binders_distinct_of_pairwise`,
-     and `formerCert_to_teleWF` to derive `GadgetsSound`, unified
-     `TeleWF` for `I.params` and `I.indices`, `LvlDenotes` for `I.level`, and former
-     `ExprDenotes` / `TypeEq` directly from the Rust certificates.
+   - `formers_of_selected_walks` reads each selected Phase 1 telescope in the masked world,
+     unifies the parameter contexts and retains the local map and domain reading of each index.
+     `formers_of_generate_inner` chooses those walks from the clean certificates and projects
+     gadget soundness, the unified telescopes, the result level and the former typings.
    - `ordinary_block_admit_and_setSupported`: packages `inductiveBlockWF_ordinary` +
      `envWF_snoc_inductive_of_famAx` + `setSmall_of_ordinary` + `setSupported_of_ordinary`.
    - `nat_block_admit_and_setSupported` and `bool_block_admit_and_setSupported`: closed-form
@@ -1056,13 +1055,9 @@ theorem formers_of_selected_walks
     exact ⟨Δ_idx_s, ty_s', hWFi_on0, hTyD_s, hTyP_s, hTyEq_s.trans hPiEq,
       former_index_reads (by omega) hPref_s hWFp_s hWFi_s hCtxEq⟩
 
-/-- **Phase-1 Type-Former Bridge (`generate_inner_ok` → `GadgetsSound` + unified `TeleWF` +
-former `ExprDenotes`/`TypeEq`):** directly invokes `gadgetsSound_of_gadgetsInv`,
-`formerCert_to_teleWF_inv`, `unannotates_defeq`, `binderLocal_of_open_eval`, and
-`paramCert_to_typeEq` on Phase 1's indexed `FormerCertClean` + `BinderPolarity` certificates and
-`GadgetsInv`, deriving `GadgetsSound`, unified `I.params` and `I.indices` telescopes, `LvlDenotes`
-for `I.level`, and `ExprDenotes`/`TypeEq` for every type former `inds.val[s].d.ty` with zero
-`FormerCleanWitness` or `ParamUnifyWitness` assumptions. -/
+/-- Choose one telescope walk per former from Phase 1's clean certificates and project
+`formers_of_selected_walks` to gadget soundness, the unified parameter and index telescopes,
+the result level and the type equality of every former. -/
 theorem formers_of_generate_inner
     {rows : U32 → Option env.Decl}
     {ck1 : check.Checker} {G1 : Ghost} {Δ1 : Ctx} {ul : Lvl}
