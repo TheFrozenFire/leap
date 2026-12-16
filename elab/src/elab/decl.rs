@@ -596,8 +596,14 @@ impl<C: Core> Elab<C> {
         let prev_imp = self.in_imported_realization;
         if imported_owner { self.in_imported_realization = true; }
         let prev_local = if imported_owner { std::mem::take(&mut self.realization_local_consts) } else { Default::default() };
-        let prev_mfloor = if imported_owner { std::mem::replace(&mut self.realization_matcher_floor, matchers) } else { self.realization_matcher_floor };
-        let prev_afloor = if imported_owner { std::mem::replace(&mut self.realization_aux_lemma_floor, aux_lemmas) } else { self.realization_aux_lemma_floor };
+        let saved_branch = std::mem::take(&mut self.branch_realized);
+        let (mcap, acap) = if imported_owner {
+            (0, 0)
+        } else {
+            self.realization_snap.get(&owner).map_or((matchers, aux_lemmas), |&(m, a)| (m.min(matchers), a.min(aux_lemmas)))
+        };
+        let prev_mskip = std::mem::replace(&mut self.realization_matcher_skip, (mcap, matchers));
+        let prev_askip = std::mem::replace(&mut self.realization_aux_lemma_skip, (acap, aux_lemmas));
         // A private constant's auxiliary declarations are named under the realizing module, as Lean re-privatizes the
         // prefix: two modules that realize it independently declare distinct auxiliaries, which an importer of both takes.
         let base = if self.m.st_ref().names.is_private(key) { self.mk_private_name(key) } else { key };
@@ -605,15 +611,19 @@ impl<C: Core> Elab<C> {
         self.in_imported_realization = prev_imp;
         if imported_owner {
             self.realization_local_consts = prev_local;
-            self.realization_matcher_floor = prev_mfloor;
-            self.realization_aux_lemma_floor = prev_afloor;
         }
-        if fresh && r.is_ok() {
+        self.branch_realized = saved_branch;
+        self.realization_matcher_skip = prev_mskip;
+        self.realization_aux_lemma_skip = prev_askip;
+        let fresh_made = if fresh && r.is_ok() {
             self.memoize_realization(key, start);
             let made = self.realized_by[&key].consts.clone();
             for &n in made.iter() { self.note_realization_owner(n, owner); }
             self.bind_native_realization(&made);
-        }
+            Some(made)
+        } else {
+            None
+        };
         let replayed = if fresh { None } else { self.realized_by.get(&key).map(|r| r.consts.clone()) };
         if let Some(made) = &replayed {
             self.replayed.extend(made.iter().copied());
@@ -624,6 +634,9 @@ impl<C: Core> Elab<C> {
         self.set_exporting(exporting);
         if fresh {
             self.note_realized(key);
+            if let Some(made) = &fresh_made {
+                for &n in made.iter() { self.note_realized(n); }
+            }
             self.aux_name_idx += 1;
         }
         // The memoized realization replayed here: one a branch the environment left made is the module's again,

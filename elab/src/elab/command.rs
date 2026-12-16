@@ -824,8 +824,9 @@ impl<C: Core> Elab<C> {
         self.module_aux_lemmas.clear();
         self.in_imported_realization = false;
         self.realization_local_consts.clear();
-        self.realization_matcher_floor = 0;
-        self.realization_aux_lemma_floor = 0;
+        self.realization_matcher_skip = (0, 0);
+        self.realization_aux_lemma_skip = (0, 0);
+        self.realization_snap.clear();
         self.extra_mod_uses_of.clear();
         self.lean_handlers.clear();
         self.macro_candidates_of.clear();

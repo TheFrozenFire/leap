@@ -705,8 +705,9 @@ pub struct Elab<C: Core> {
     /// at the floor and non-imported constants realized earlier in this module are not yet on this realization branch.
     pub(in crate::elab) in_imported_realization: bool,
     pub(in crate::elab) realization_local_consts: rustc_hash::FxHashSet<Name>,
-    pub(in crate::elab) realization_matcher_floor: usize,
-    pub(in crate::elab) realization_aux_lemma_floor: usize,
+    pub(in crate::elab) realization_matcher_skip: (usize, usize),
+    pub(in crate::elab) realization_aux_lemma_skip: (usize, usize),
+    pub(in crate::elab) realization_snap: rustc_hash::FxHashMap<Name, (usize, usize)>,
     /// The command's constants Lean code declared again after going back from the environment of their earlier
     /// constant (`supersede_hidden`).
     pub(in crate::elab) superseded: rustc_hash::FxHashSet<Name>,
@@ -1042,8 +1043,9 @@ impl<C: Core> Elab<C> {
             branch_realized: Default::default(),
             in_imported_realization: false,
             realization_local_consts: Default::default(),
-            realization_matcher_floor: 0,
-            realization_aux_lemma_floor: 0,
+            realization_matcher_skip: (0, 0),
+            realization_aux_lemma_skip: (0, 0),
+            realization_snap: rustc_hash::FxHashMap::default(),
             superseded: Default::default(),
             refused_consts: Vec::new(),
             realized_undo: Vec::new(),

@@ -315,9 +315,10 @@ impl<C: Core> Elab<C> {
     /// context, then the latest public one.
     pub(crate) fn cached_aux_lemma(&mut self, lparams: &[Name], ty: Expr, private: bool, defeq: bool) -> Option<Name> {
         let keys: &[bool] = if private { &[true, false] } else { &[false] };
-        let floor = self.realization_aux_lemma_floor.min(self.module_aux_lemmas.len());
+        let (skip_lo, skip_hi) = self.realization_aux_lemma_skip;
         for &want in keys {
-            let native = self.module_aux_lemmas[floor..].iter().rev().find_map(|l| {
+            let native = self.module_aux_lemmas.iter().enumerate().rev().find_map(|(idx, l)| {
+                if idx >= skip_lo && idx < skip_hi { return None; }
                 if l.private != want || l.defeq != defeq { return None; }
                 if !self.m.contains(l.name) { return None; }
                 self.alpha_eq(l.ty, ty).then_some(l.name)

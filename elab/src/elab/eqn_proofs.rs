@@ -34,6 +34,8 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn enable_realizations(&mut self, c: Name) {
         self.equation_views.enable(c, &self.m.info().red);
         self.enable_realization_context(c);
+        let snap = (self.module_matchers.len(), self.module_aux_lemmas.len());
+        self.realization_snap.entry(c).or_insert(snap);
     }
 
     /// [`Self::enable_realizations`] for Lean code's `enableRealizationsForConst`, whose environment has `c` at
