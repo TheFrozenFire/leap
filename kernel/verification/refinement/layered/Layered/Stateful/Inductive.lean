@@ -248,7 +248,7 @@ theorem Unannotates.nameHandles {unary binary : List (Option U32)} {raw raw' : R
     (h : Unannotates unary binary raw raw') :
     ∀ a ∈ raw'.nameHandles, a ∈ raw.nameHandles := by
   induction h with
-  | refl => intro a ha; exact ha
+  | done _ _ => intro a ha; exact ha
   | unary _ _ ih => intro a ha; exact List.mem_append.mpr (Or.inr (ih a ha))
   | binary _ _ ih =>
     intro a ha
@@ -18883,97 +18883,12 @@ private theorem former_exit {mode : BlockStageMode} {s cur : parse.Input}
     exact BlockStageNeutralDuringSave.mk core (by simp) (by simp) live' stage.spelling held
       ⟨_, _, inv, fun _ => ext⟩
 
-private theorem gadget_view_grow {a b : scope_backend.Storage} {e : U32} {view : scope_backend.NodeView}
-    (grow : TermArenasExtend a b) (read : scope_backend.Storage.view_node a e = .ok view) :
-    scope_backend.Storage.view_node b e = .ok view := by
-  simp only [scope_backend.Storage.view_node.eq_def, lift, bind_ok] at read ⊢
-  obtain ⟨pn, packed, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
-  have packed' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord b.packed (UScalar.cast .Usize e) = .ok pn :=
-    arena_index_of_cell (grow.packed _ _ (arenaCell_of_index packed))
-  rw [packed', bind_ok]
-  simp only [scope_backend.Storage.view_packed.eq_def, scope_backend.PackedNode.decode_view.eq_def] at read ⊢
-  cases kind : pn.kind <;> rw [kind] at read <;> try exact read
-  all_goals
-    simp only [scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once,
-      lift, bind_ok] at read ⊢
-    obtain ⟨data, extra, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
-    have extra' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        ArrayU322.Insts.Leap_kernelStoragePageRecord b.extra (UScalar.cast .Usize pn.b) = .ok data :=
-      arena_index_of_cell (grow.extra _ _ (arenaCell_of_index extra))
-    rw [extra', bind_ok]
-    exact read
-
-private theorem gadget_call_grow {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
-    {text : Str} {binary : Bool} {o : Option U32}
-    (nodes : TermArenasExtend t.scope t'.scope) (levels : ArenaExtends t.u.levels t'.u.levels)
-    (read : inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call
-      (ev, ctx, t) (text, binary) = .ok o) :
-    inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call
-      (ev, ctx, t') (text, binary) = .ok o := by
-  erw [inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call.eq_def] at read ⊢
-  dsimp! only at read ⊢
-  simp only [
-    term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at read ⊢
-  obtain ⟨nm, resolve, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
-  rw [resolve, bind_ok]
-  cases nm <;> try exact read
-  dsimp only at read ⊢
-  obtain ⟨m, hm, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
-  obtain ⟨d, hd, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
-  rw [hm, bind_ok, hd, bind_ok]
-  cases d <;> try exact read
-  rename_i decl
-  dsimp only at read ⊢
-  cases kind : (alloc.sync.Arc.deref decl).kind <;> rw [kind] at read <;> try exact read
-  dsimp only at read ⊢
-  iterate 3
-    split at read
-    · rename_i yes; rw [ite_eq_left yes]; exact read
-    rename_i no
-    rw [ite_eq_right no]
-  obtain ⟨v, hv, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
-  rw [gadget_view_grow nodes hv, bind_ok]
-  cases v <;> try exact read
-  dsimp only at read ⊢
-  obtain ⟨dom, hdom, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
-  rw [gadget_view_grow nodes hdom, bind_ok]
-  cases dom <;> try exact read
-  dsimp only at read ⊢
-  rename_i l
-  obtain ⟨level, hl, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
-  have hl' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      level_ast.Univ.Insts.Leap_kernelStoragePageRecord t'.u.levels (UScalar.cast .Usize l) = .ok level :=
-    arena_index_of_cell (levels _ _ (arenaCell_of_index hl))
-  rw [hl', bind_ok]
-  obtain ⟨matchesParam, matched, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
-  rw [matched, bind_ok]
-  cases matchesParam <;> simp only [Bool.false_eq_true, ↓reduceIte] at read ⊢
-  · exact read
-  cases binary <;> simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at read ⊢
-  · obtain ⟨last, hlast, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
-    rw [gadget_view_grow nodes hlast, bind_ok]
-    exact read
-  · obtain ⟨body, hb, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
-    obtain ⟨middle, hmid, hb⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hb
-    rw [gadget_view_grow nodes hmid, bind_ok, hb, bind_ok]
-    cases body <;> try exact read
-    dsimp only at read ⊢
-    obtain ⟨last, hlast, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
-    rw [gadget_view_grow nodes hlast, bind_ok]
-    exact read
-
 private theorem BlockStageGadgets.grow {cur : parse.Input} {t : term.Terms}
     {unary binary : List Model.Name} (h : BlockStageGadgets cur unary binary)
     (grow : ArenasExtend cur { cur with t }) : BlockStageGadgets { cur with t } unary binary := by
   obtain ⟨g, read, us, bs⟩ := h
   refine ⟨g, ?_, us.imp (fun _ _ d => d.mono grow), bs.imp (fun _ _ d => d.mono grow)⟩
-  change inductive.Gadgets.find t cur.env cur.context = _
-  unfold inductive.Gadgets.find at read ⊢
-  iterate 4
-    obtain ⟨_, call, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
-    rw [gadget_call_grow grow.2.2.1 grow.2.2.2.1 call, bind_ok]
-  exact read
+  exact gadgets_find_grow grow.2.2.1 grow.2.2.2.1 read
 
 private theorem block_former_primary {cur : parse.Input} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg}

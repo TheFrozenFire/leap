@@ -114,7 +114,7 @@ theorem generate_phase2 {ctxW : synthetic.Context} {rows1 : U32 → Option env.D
       obtain ⟨G2, Δ2', hinv2, ho2, -, hloc2, -, ht2, hev2, hctx2, -, -, hpar2, huns2, hpart2⟩ :=
         phase_selected_reset ho1 hE1 hkn hKO hg hne hsel native nativeOld hNat hc2
       exact ⟨G2, Δ2', hinv2, fun h => absurd h hr, ho2, hloc2, ht2, hev2, hctx2, hpar2, huns2, hpart2⟩
-  obtain ⟨G3, hq3, -, hcerts⟩ := check_ctors_ok hcc
+  obtain ⟨G3, hq3, -, -, hcerts⟩ := check_ctors_ok hcc
     (fun x hx => ⟨(hsafe x hx).trans huns2.symm, ho2.decodes (by rw [ht2]; exact hctys x hx)⟩) hinv2 ho2
     (by rw [ht2]; exact hrl) (by rw [ht2, hloc2]; exact hps) (by rw [hloc2]; exact hvfp)
     (fun g hg => by rw [checker_continuing_gadgets hc2] at hg; cases hg)
@@ -287,7 +287,7 @@ theorem ctorTele_shapes {W : World} {T : LocalTable} {Δ : Ctx}
         simp
       exact ih rb0 hrb0 hrb0c (by rw [hs1]; exact hTP.take _) (fun _ => hs1) hvq.2 rs (by rw [hsh]; exact hrs)
         hrsc
-    · obtain ⟨-, -, -, ⟨g, -, hUn⟩, -, hpos⟩ := hFd (Nat.le_of_not_lt hlt)
+    · obtain ⟨-, -, -, ⟨g, -, -, hUn⟩, -, hpos⟩ := hFd (Nat.le_of_not_lt hlt)
       have hqS : ∀ i, FreeIn i q.2 → addQs (fun _ => False) s.1 i.val := fun i hi =>
         hraS i (freeIn_unannotates hUn hi)
       have hTs' : TeleScoped (fun _ => False) s'.1 := by
@@ -295,7 +295,7 @@ theorem ctorTele_shapes {W : World} {T : LocalTable} {Δ : Ctx}
       have hpre' : s'.1.length ≤ np.val → s'.1 = pqs.take s'.1.length := fun hle => by
         rw [hs', List.length_append, List.length_singleton] at hle
         omega
-      obtain ⟨cA, cB, nm, po, -, -, -, -, -, -, -, -, -, hxN, -, hlB, ⟨-, hscope⟩, hsh⟩ := hpos rfl
+      obtain ⟨cA, cB, nm, po, -, -, -, -, -, -, -, -, -, hxN, -, hlB, -, ⟨-, hscope⟩, hsh⟩ := hpos rfl
       rcases hsh with ⟨-, hsh, -⟩ | ⟨fam, xs', i3, pps, rfam, hpo, hsh, -, hpps, hfam, hi3⟩
       · exact ih rb0 hrb0 hrb0c hTs' hpre' hvq.2 (rs ++ [none])
           (by rw [hsh]; exact List.rel_append hrs (.cons trivial .nil))
