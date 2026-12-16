@@ -757,22 +757,25 @@ theorem scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_src
 
 private theorem nodeSpec_storeWF {s : scope_backend.Storage} {node : expr_ast.Node}
     {out : Option U32 × scope_backend.Storage} (wf : TermStoreWF s)
-    (spec : Layered.Terms.NodeSpec s node out) : TermStoreWF out.2 := by
+    (spec : Layered.Terms.NodeSpec s node out) : TermStoreWF out.2 ∧ TermArenasExtend s out.2 := by
   obtain ⟨index, next⟩ := out
   cases index with
-  | none => rw [show next = s from spec]; exact wf
-  | some _ => exact spec.1
+  | none =>
+    have heq : next = s := spec
+    subst heq
+    exact ⟨wf, TermArenasExtend.refl _⟩
+  | some _ => exact ⟨spec.1, spec.2.1⟩
 
-/-- Scope-store interning preserves the well-formedness of the returned store. -/
+/-- Scope-store interning preserves the well-formedness and extends the arenas of the returned store. -/
 theorem scope_intern_storeWF {s : scope_backend.Storage} {shape : scope_store.Shape}
     {out : Option U32 × scope_backend.Storage} (wf : TermStoreWF s)
     (call : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = Result.ok out) :
-    TermStoreWF out.2 := by
+    TermStoreWF out.2 ∧ TermArenasExtend s out.2 := by
   cases shape with
   | Rigid key =>
     obtain ⟨index, next⟩ := out
     rw [Layered.Terms.intern_rigid_same call]
-    exact wf
+    exact ⟨wf, TermArenasExtend.refl _⟩
   | Bound index =>
     exact nodeSpec_storeWF wf (Layered.Terms.intern_bound_spec wf call)
   | App a b =>
@@ -1038,7 +1041,7 @@ private theorem scope_intern_wf_replay {s : scope_backend.Storage} {shape : scop
     scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = Result.ok out ∧
       TermStoreWF out.2 := by
   have source := scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_src pre legal run
-  exact ⟨source, scope_intern_storeWF pre source⟩
+  exact ⟨source, (scope_intern_storeWF pre source).1⟩
 
 private theorem scope_save_abstract_wf {s s' : scope_backend.Storage} {e target depth x : U32}
     (pre : TermStoreWF s)
@@ -1134,8 +1137,8 @@ theorem term.Terms.apps_src {t : term.Terms} {f : U32} {args : Slice U32}
   rw [iter, bind_ok]
   exact term.Terms.apps_loop_src hstore hlevels legal run
 
-/-- Any invariant and transitive relation preserved by `term.Terms.node (.App _ _)` are preserved by `term.Terms.apps_loop`. -/
-theorem term.Terms.apps_loop_preserve {Inv : term.Terms → Prop} {Rel : term.Terms → term.Terms → Prop}
+/-- Any invariant and reflexive, transitive relation preserved by `term.Terms.node (.App _ _)` are preserved by `term.Terms.apps_loop`. -/
+private theorem term.Terms.apps_loop_preserve {Inv : term.Terms → Prop} {Rel : term.Terms → term.Terms → Prop}
     (hRefl : ∀ t, Rel t t) (hTrans : ∀ {a b c}, Rel a b → Rel b c → Rel a c)
     (hStep : ∀ {t : term.Terms} {f a f' : U32} {t' : term.Terms},
       Inv t → t.node (.App f a) = Result.ok (f', t') → Inv t' ∧ Rel t t') :
@@ -1154,7 +1157,7 @@ theorem term.Terms.apps_loop_preserve {Inv : term.Terms → Prop} {Rel : term.Te
     obtain ⟨fin, r2⟩ := ih tail t' f' out post call
     exact ⟨fin, hTrans r1 r2⟩
 
-/-- Any invariant and transitive relation preserved by `term.Terms.node (.App _ _)` are preserved by `term.Terms.apps`. -/
+/-- Any invariant and reflexive, transitive relation preserved by `term.Terms.node (.App _ _)` are preserved by `term.Terms.apps`. -/
 theorem term.Terms.apps_preserve {Inv : term.Terms → Prop} {Rel : term.Terms → term.Terms → Prop}
     (hRefl : ∀ t, Rel t t) (hTrans : ∀ {a b c}, Rel a b → Rel b c → Rel a c)
     (hStep : ∀ {t : term.Terms} {f a f' : U32} {t' : term.Terms},
@@ -1165,22 +1168,6 @@ theorem term.Terms.apps_preserve {Inv : term.Terms → Prop} {Rel : term.Terms �
   rw [term.Terms.apps.eq_def] at hsrc
   obtain ⟨iter, _, call⟩ := bind_eq_ok hsrc
   exact term.Terms.apps_loop_preserve hRefl hTrans hStep iter t f out pre call
-
-private theorem storage_free_at_src {s : scope_backend.Storage}
-    {e out : U32} {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.free_at s e).eval
-      (Twin.Body.Kernel.scope_backend.Storage.free_at s e).entry q = Result.ok (out, rest)) :
-    s.free_at e = Result.ok out := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.free_at.eq_body] at run
-  rw [scope_backend.Storage.free_at.eq_def]
-  obtain ⟨_, cast, run⟩ := body_bind_lift_ok run
-  rw [cast, bind_ok]
-  obtain ⟨_, _, read, run⟩ := body_bind_ok run
-  erw [arena_index_transfer .PackedNode wf.packed.base legal read, bind_ok]
-  obtain ⟨_, pre⟩ := body_prefix _ _ read
-  exact FixedInputReplay.scope_backend.Storage.free_from_packed_src wf.free_bounds.base
-    (allReplies_suffix (pre ▸ legal)) run
 
 /-- Replay `term.scope_adapter.close` under direct term-store and level-arena invariants. -/
 theorem term.scope_adapter.close_src {t : term.Terms} {e var depth : U32}
@@ -1218,7 +1205,8 @@ theorem term.Terms.abstract_free_src {t : term.Terms} {e var depth : U32}
   subst store
   rw [derefRun, bind_ok]
   obtain ⟨bound, _, probe, run⟩ := body_bind_ok run
-  rw [storage_free_at_src hstore legal probe, bind_ok]
+  rw [scope_backend.Storage.free_at_flat_src hstore.packed.base hstore.free_bounds.base legal probe,
+    bind_ok]
   by_cases absent : bound ≤ var
   · rw [ite_eq_left absent]
     have finish := (body_lift_ok ((body_dite_pos absent).symm.trans run)).1

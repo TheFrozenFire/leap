@@ -673,42 +673,11 @@ private def ScopeSelectionOK (s₀ : scope_backend.Storage) : ScopeSelection →
   | .inl p => ScopeReplayOK s₀ p.1
   | .inr p => ScopeReplayOK s₀ p.2
 
-private theorem nodeSpec_wf_extend {s : scope_backend.Storage} {node : expr_ast.Node}
-    {out : Option U32 × scope_backend.Storage} (wf : TermStoreWF s)
-    (spec : Layered.Terms.NodeSpec s node out) : TermStoreWF out.2 ∧ TermArenasExtend s out.2 := by
-  obtain ⟨index, next⟩ := out
-  cases index with
-  | none =>
-    have heq : next = s := spec
-    subst heq
-    exact ⟨wf, TermArenasExtend.refl _⟩
-  | some _ => exact ⟨spec.1, spec.2.1⟩
-
 private theorem scope_intern_wf {s₀ s s' : scope_backend.Storage} {shape : scope_store.Shape}
     {out : Option U32} (wf : ScopeReplayOK s₀ s)
     (source : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = Result.ok (out, s')) :
     ScopeReplayOK s₀ s' := by
-  have hwfExt : TermStoreWF s' ∧ TermArenasExtend s s' := by
-    cases shape with
-    | Rigid key =>
-      rw [Layered.Terms.intern_rigid_same source]
-      exact ⟨wf.1, TermArenasExtend.refl _⟩
-    | Bound index =>
-      exact nodeSpec_wf_extend wf.1 (Layered.Terms.intern_bound_spec wf.1 source)
-    | App a b =>
-      exact nodeSpec_wf_extend wf.1 (Layered.Terms.intern_binary_spec (.inl rfl) wf.1 source)
-    | Bind lambda a b =>
-      cases lambda
-      · exact nodeSpec_wf_extend wf.1 (Layered.Terms.intern_binary_spec (.inr (.inr rfl)) wf.1 source)
-      · exact nodeSpec_wf_extend wf.1 (Layered.Terms.intern_binary_spec (.inr (.inl rfl)) wf.1 source)
-    | Let a v b =>
-      unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern at source
-      simp only [scope_backend.make_node, bind_ok] at source
-      exact nodeSpec_wf_extend wf.1 (Layered.Terms.storage_node_spec wf.1 source)
-    | Proj n i a =>
-      unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern at source
-      simp only [scope_backend.make_node, bind_ok] at source
-      exact nodeSpec_wf_extend wf.1 (Layered.Terms.storage_node_spec wf.1 source)
+  have hwfExt := scope_intern_storeWF wf.1 source
   exact ⟨hwfExt.1, wf.2.trans hwfExt.2⟩
 
 set_option hygiene false in

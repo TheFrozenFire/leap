@@ -161,17 +161,6 @@ theorem _root_.Leap.Host.Transfer.check.Checker.named_const_flat_src
 
 /-! ### `Storage.Insts.Leap_kernelScope_storeStore.intern` under `TermStoreWF` -/
 
-private theorem nodeSpec_wf_extend {s : scope_backend.Storage} {node : expr_ast.Node}
-    {out : Option U32 × scope_backend.Storage} (wf : TermStoreWF s)
-    (spec : Layered.Terms.NodeSpec s node out) : TermStoreWF out.2 ∧ TermArenasExtend s out.2 := by
-  obtain ⟨index, next⟩ := out
-  cases index with
-  | none =>
-    have heq : next = s := spec
-    subst heq
-    exact ⟨wf, TermArenasExtend.refl _⟩
-  | some _ => exact ⟨spec.1, spec.2.1⟩
-
 theorem scope_intern_flat_src
     {s : scope_backend.Storage} {shape : scope_store.Shape}
     {out : Option U32 × scope_backend.Storage} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -183,46 +172,9 @@ theorem scope_intern_flat_src
       TermStoreWF out.2 ∧ TermArenasExtend s out.2 := by
   have call := Leap.Host.Transfer.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_src
     pre legal run
-  have hwfExt : TermStoreWF out.2 ∧ TermArenasExtend s out.2 := by
-    cases shape with
-    | Rigid key =>
-      obtain ⟨idx, next⟩ := out
-      rw [Layered.Terms.intern_rigid_same call]
-      exact ⟨pre, TermArenasExtend.refl _⟩
-    | Bound index =>
-      exact nodeSpec_wf_extend pre (Layered.Terms.intern_bound_spec pre call)
-    | App a b =>
-      exact nodeSpec_wf_extend pre (Layered.Terms.intern_binary_spec (.inl rfl) pre call)
-    | Bind lambda a b =>
-      cases lambda
-      · exact nodeSpec_wf_extend pre (Layered.Terms.intern_binary_spec (.inr (.inr rfl)) pre call)
-      · exact nodeSpec_wf_extend pre (Layered.Terms.intern_binary_spec (.inr (.inl rfl)) pre call)
-    | Let a v b =>
-      unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern at call
-      simp only [scope_backend.make_node, bind_ok] at call
-      exact nodeSpec_wf_extend pre (Layered.Terms.storage_node_spec pre call)
-    | Proj n i a =>
-      unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern at call
-      simp only [scope_backend.make_node, bind_ok] at call
-      exact nodeSpec_wf_extend pre (Layered.Terms.storage_node_spec pre call)
-  exact ⟨call, hwfExt.1, hwfExt.2⟩
+  exact ⟨call, Leap.Host.Transfer.scope_intern_storeWF pre call⟩
 
 /-! ### `Terms.abstract_range` and `Terms.abstract_free` under `TermsFlatWF` -/
-
-private theorem free_at_flat_src {s : scope_backend.Storage}
-    {e out : U32} {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (legal : AllReplies (LegalReply pureClosures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.free_at s e).eval
-      (Twin.Body.Kernel.scope_backend.Storage.free_at s e).entry q = Result.ok (out, rest)) :
-    s.free_at e = Result.ok out := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.free_at.eq_body] at run
-  rw [scope_backend.Storage.free_at.eq_def]
-  obtain ⟨_, cast, run⟩ := body_bind_lift_ok run
-  rw [cast, bind_ok]
-  obtain ⟨_, _, read, run⟩ := body_bind_ok run
-  erw [arena_index_transfer .PackedNode wf.packed.base legal read, bind_ok]
-  obtain ⟨_, pre⟩ := body_prefix _ _ read
-  exact FixedInputReplay.scope_backend.Storage.free_from_packed_src wf.free_bounds.base (allReplies_suffix (pre ▸ legal)) run
 
 private abbrev RangeMemoFlat :=
   std.collections.hash.map.HashMap (U32 × U32) U32 rustc_hash.FxBuildHasher alloc.alloc.Global
@@ -417,7 +369,7 @@ theorem _root_.Leap.Host.Transfer.term.Terms.abstract_range.go_src {t : term.Ter
   refine bind_ok_and derefRun ?_
   let wf := pre.storeWF
   obtain ⟨bound, _, free, run⟩ := bind_body_ok run
-  refine bind_ok_and (free_at_flat_src wf legal free) ?_
+  refine bind_ok_and (Leap.Host.Transfer.scope_backend.Storage.free_at_flat_src wf.packed.base wf.free_bounds.base legal free) ?_
   obtain ⟨_, preFree⟩ := body_prefix _ _ free
   replace legal := allReplies_suffix (preFree ▸ legal)
   by_cases closed : bound ≤ lo
@@ -479,7 +431,7 @@ theorem terms_abstract_free_flat_src {t : term.Terms} {e var depth : U32}
   subst store
   rw [derefRun, bind_ok]
   obtain ⟨bound, _, probe, run⟩ := body_bind_ok run
-  rw [free_at_flat_src pre.storeWF legal probe, bind_ok]
+  rw [Leap.Host.Transfer.scope_backend.Storage.free_at_flat_src pre.storeWF.packed.base pre.storeWF.free_bounds.base legal probe, bind_ok]
   by_cases absent : bound ≤ var
   · rw [ite_eq_left absent]
     have finish := (body_lift_ok ((body_dite_pos absent).symm.trans run)).1
