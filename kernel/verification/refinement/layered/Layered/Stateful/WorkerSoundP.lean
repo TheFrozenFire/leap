@@ -333,32 +333,6 @@ private theorem workerRowCoupled {s : parse.Input} {ev : env.Environment}
     unfold quotKindOfStr? at kind
     split at kind <;> cases kind <;> simp
 
-private theorem workerRawNoFree {N : Nat → Option expr_ast.Node} {e : U32} {raw : RawTerm}
-    (den : RawTermDenotes N e raw) (closed : ∀ i, ¬ CTermFrees (fun u => N u.val) e i) :
-    Layered.Nbe.NoFree (fun u => N u.val) e := by
-  induction den with
-  | bound cell => exact .bound cell
-  | free cell => exact (closed _ (.free cell)).elim
-  | sort cell => exact .sort cell
-  | const cell => exact .const cell
-  | app cell _ _ ihF ihA =>
-    exact .app cell (ihF fun i h => closed i (.appL cell h)) (ihA fun i h => closed i (.appR cell h))
-  | lam cell _ _ ihD ihB =>
-    exact .lam cell (ihD fun i h => closed i (.lamDom cell h)) (ihB fun i h => closed i (.lamBody cell h))
-  | pi cell _ _ ihD ihB =>
-    exact .pi cell (ihD fun i h => closed i (.piDom cell h)) (ihB fun i h => closed i (.piBody cell h))
-  | letE cell _ _ _ ihT ihV ihB =>
-    exact .letE cell (ihT fun i h => closed i (.letTy cell h)) (ihV fun i h => closed i (.letVal cell h))
-      (ihB fun i h => closed i (.letBody cell h))
-  | proj cell _ ih => exact .proj cell (ih fun i h => closed i (.projRecv cell h))
-  | natLit cell => exact .nat cell
-  | strLit cell => exact .str cell
-
-private theorem workerClosed_noFree {t : term.Terms} {e : U32} (closed : TermClosed t e) :
-    Layered.Nbe.NoFree (fun u => termCell t.scope u.val) e := by
-  obtain ⟨raw, den, bound⟩ := closed
-  exact workerRawNoFree den ((freeBound_zero_iff_noFrees (fun _ => rfl) den).mp bound)
-
 private theorem workerLevelsAgree {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {l : U32} {u : Layered.Nbe.Lvl}
     (read : (staticWorld t ev ctx kn).level l = some u) :
@@ -1659,10 +1633,10 @@ start_proof worker_declDerivesCert_sound_proof
         r' ∈ rules.val → NoFree W.node r'.rhs) := by
     intro h _ d _ _ hd
     obtain ⟨raw, hraw, rfl⟩ := staticWorld_decl_some hsnapE.1 hd
-    exact ⟨workerClosed_noFree (hEnvOK.tyClosed h raw hraw),
-      fun v hs hk => workerClosed_noFree (hEnvOK.valueClosed h raw v hs hraw hk),
+    exact ⟨Layered.Check.TermClosed.noFree (hEnvOK.tyClosed h raw hraw),
+      fun v hs hk => Layered.Check.TermClosed.noFree (hEnvOK.valueClosed h raw v hs hraw hk),
       fun np ni nm nmin rules k ind rl hk hr =>
-        workerClosed_noFree (hEnvOK.rhsClosed h raw np ni nm nmin rules k ind rl hraw hk hr)⟩
+        Layered.Check.TermClosed.noFree (hEnvOK.rhsClosed h raw np ni nm nmin rules k ind rl hraw hk hr)⟩
   have hConeRow : ∀ h r, r ∈ C → decodeName h = some r.name →
       ∃ d, W.decl h = some d ∧ PhysRowCoupled (nodesOfWorld W) (srcLevelsOfWorld W) decodeName d r := by
     intro h r hrC hdec
@@ -1756,7 +1730,7 @@ resume_proof worker_declDerivesCert_sound_proof := by
       hdenRow.params.imp fun _ _ h => workerDecodeName_of h
     have hty : PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName job.decl.ty row.type :=
       workerTermTree hdenRow.type
-    have hnoFreeTy : NoFree W.node job.decl.ty := workerClosed_noFree jobOK.closed.1
+    have hnoFreeTy : NoFree W.node job.decl.ty := Layered.Check.TermClosed.noFree jobOK.closed.1
     -- Dispatch the 4 safe declaration kinds of `JobBodyMatches`
     cases hdecl : e.decl <;> rw [hdecl] at hbody hRowOf hmentions hnatL hstrL
     all_goals try exact hbody.elim
@@ -1798,7 +1772,7 @@ resume_proof worker_declDerivesCert_sound_proof := by
         have hvTree : PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName vh v :=
           workerTermTree hdenV
         have hnoFreeV : NoFree W.node vh :=
-          workerClosed_noFree (jobOK.closed.2 vh (by simp [hvalSome]))
+          Layered.Check.TermClosed.noFree (jobOK.closed.2 vh (by simp [hvalSome]))
         have hcert' : DeclDerivesCert W job.decl (some vh) false := by
           simpa only [hvalSome, hthmFalse] using hcert
         exact constCheckEv_of_derives (val := some v) hc hHosts hClosed hKeepClosed hNatVer hcert'
@@ -1829,7 +1803,7 @@ resume_proof worker_declDerivesCert_sound_proof := by
       have hvTree : PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName vh v :=
         workerTermTree hdenV
       have hnoFreeV : NoFree W.node vh :=
-        workerClosed_noFree (jobOK.closed.2 vh (by simp [hvalSome]))
+        Layered.Check.TermClosed.noFree (jobOK.closed.2 vh (by simp [hvalSome]))
       have hcert' : DeclDerivesCert W job.decl (some vh) true := by
         simpa only [hvalSome, hthmTrue] using hcert
       exact constCheckEv_of_derives (val := some v) hc hHosts hClosed hKeepClosed hNatVer hcert'
@@ -1859,7 +1833,7 @@ resume_proof worker_declDerivesCert_sound_proof := by
         have hvTree : PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName vh v :=
           workerTermTree hdenV
         have hnoFreeV : NoFree W.node vh :=
-          workerClosed_noFree (jobOK.closed.2 vh (by simp [hvalSome]))
+          Layered.Check.TermClosed.noFree (jobOK.closed.2 vh (by simp [hvalSome]))
         have hcert' : DeclDerivesCert W job.decl (some vh) false := by
           simpa only [hvalSome, hthmFalse] using hcert
         exact constCheckEv_of_derives (val := some v) hc hHosts hClosed hKeepClosed hNatVer hcert'
