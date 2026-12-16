@@ -823,15 +823,19 @@ fn serve(l: Loop, mut session: Option<LspSession>) -> i32 {
                             return 1;
                         }
                     }
-                    if latest_version.load(Ordering::Acquire) == version
+                    let refs_cancelled = || {
+                        latest_version.load(Ordering::Acquire) > version || exiting.load(Ordering::Acquire)
+                    };
+                    if !refs_cancelled()
                         && let Some(sess) = session.as_mut()
                     {
-                        match sess.collect_module_refs() {
-                            Ok(refs_json) => {
+                        match sess.collect_module_refs(&refs_cancelled) {
+                            Ok(Some(refs_json)) => {
                                 if io_out.emit_module_refs_json(&refs_json).is_err() {
                                     return 1;
                                 }
                             }
+                            Ok(None) => {}
                             Err(err) => {
                                 if stats_enabled || crate::cli::is_verbose() {
                                     eprintln!("leap-lsp: collect_module_refs failed: {err}");
@@ -845,8 +849,10 @@ fn serve(l: Loop, mut session: Option<LspSession>) -> i32 {
                     if was_initial {
                         crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
                     }
-                    lean_rt::obj::release_unused_small_objects();
-                    crate::elab::return_freed_memory();
+                    if !refs_cancelled() {
+                        lean_rt::obj::release_unused_small_objects();
+                        crate::elab::return_freed_memory();
+                    }
                 }
                 ElaborateOutcome::FatalHeader => {
                     let _ = io_out.emit_module_refs_failure(version, &module_name);

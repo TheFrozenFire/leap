@@ -4879,6 +4879,86 @@ pub(super) fn select_reusable_ws_kernel(
     best.map(|(_, _, _, pre)| pre)
 }
 
+/// Select the best cached workspace-prefix kernel image in `cache_source` for an LSP session opening
+/// `target_module` with transitive workspace imports `extra` over dependency sections `dep_sections`.
+/// Eligible images must match `dep_sections`, must not already contain `target_module` (whose live
+/// declarations will be checked fresh), and must match the exact artifact hash of every module in `extra`
+/// that appears in the image manifest.
+pub(super) fn select_reusable_ws_kernel_for_lsp(
+    cache_source: &Path,
+    dep_sections: &[(u32, crate::artifact::Hash)],
+    extra: &[super::deps::Module],
+    target_module: &str,
+) -> Option<PreselectedWsKernel> {
+    if extra.len() < MIN_WS_KERNEL_IMAGE_MODULES {
+        return None;
+    }
+    let ws_root = super::cache::ws_kernel_root(cache_source);
+    let rd = fs::read_dir(&ws_root).ok()?;
+    let dep_hash = hash_dep_sections(dep_sections);
+    let extra_by_name: rustc_hash::FxHashMap<&str, crate::artifact::Hash> = extra
+        .iter()
+        .map(|m| (m.header.module.as_str(), m.hash))
+        .collect();
+    let mut best: Option<(usize, std::cmp::Reverse<usize>, std::time::SystemTime, PreselectedWsKernel)> = None;
+    for entry in rd.flatten() {
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let Some(key) = entry.file_name().to_str().filter(|n| n.starts_with("ws-")).map(str::to_owned) else {
+            continue;
+        };
+        let Some((dir, lease_file)) = super::cache::try_lease_existing(&ws_root, &key) else {
+            continue;
+        };
+        let Ok(manifest_bytes) = fs::read(dir.join(WS_MANIFEST_FILE)) else { continue };
+        let Ok(manifest) = bincode::deserialize::<WsKernelManifest>(&manifest_bytes) else { continue };
+        if manifest.version != WS_MANIFEST_VERSION
+            || manifest.dep_count != dep_sections.len()
+            || manifest.dep_sections_hash != dep_hash
+        {
+            continue;
+        }
+        let mut matched = 0usize;
+        let mut eligible = true;
+        for m in &manifest.modules {
+            if m.name == target_module {
+                eligible = false;
+                break;
+            }
+            if let Some(&want_art) = extra_by_name.get(m.name.as_str()) {
+                if want_art == m.artifact {
+                    matched += 1;
+                } else {
+                    eligible = false;
+                    break;
+                }
+            }
+        }
+        if !eligible || matched < MIN_WS_KERNEL_IMAGE_MODULES {
+            continue;
+        }
+        let Ok(sec_bytes) = fs::read(dir.join(super::driver::KERNEL_SECTIONS_FILE)) else { continue };
+        let Some(sections) = super::driver::decode_kernel_sections(&sec_bytes) else { continue };
+        if !validate_ws_manifest_against_sections(&manifest, &sections, dep_sections) {
+            continue;
+        }
+        let mtime = lease_file.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+        let score = (matched, std::cmp::Reverse(manifest.modules.len()), mtime);
+        let replace = best.as_ref().is_none_or(|(bm, bl, bt, _)| score > (*bm, *bl, *bt));
+        if replace {
+            best = Some((matched, std::cmp::Reverse(manifest.modules.len()), mtime, PreselectedWsKernel {
+                cache_key: key,
+                dir,
+                lease_file,
+                sections,
+                manifest,
+            }));
+        }
+    }
+    best.map(|(_, _, _, pre)| pre)
+}
+
 fn publish_ws_kernel_image_file(
     cache_source: &Path,
     cache_key: &str,

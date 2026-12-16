@@ -3,6 +3,7 @@
 //! those of the stock export whose source file is in the project's checkout, in the export's order, or a Lake plan's.
 use std::path::{Path, PathBuf};
 
+#[derive(Clone)]
 pub struct Layout {
     /// The modules in build order.
     pub names: Vec<String>,

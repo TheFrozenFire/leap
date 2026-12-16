@@ -7273,9 +7273,18 @@ fn ws_imports_up_to_date(
     native_keys: &std::collections::HashMap<String, String>,
     require_natives: bool,
 ) -> bool {
+    let log_reason = |reason: &str| {
+        if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
+            eprintln!("lsp setup: ws_imports_up_to_date=false ({reason})");
+        }
+    };
     if require_natives
-        && !plan.natives.iter().all(|n| verified_natives.contains(&(n.package.clone(), n.library.clone())))
+        && !plan.natives.iter().all(|n| {
+            !n.modules.iter().any(|m| visited.contains(m))
+                || verified_natives.contains(&(n.package.clone(), n.library.clone()))
+        })
     {
+        log_reason("unverified_natives");
         return false;
     }
     let ws_set_dir = ws.set();
@@ -7283,22 +7292,27 @@ fn ws_imports_up_to_date(
     let (format, manifest) = {
         let _update_guard = crate::build::deps::lock_update(&ws_set_dir, false);
         let Ok(format) = std::fs::read_to_string(ws_set_dir.join("format")) else {
+            log_reason("missing_format");
             return false;
         };
         let Ok(manifest) = std::fs::read_to_string(ws_set_dir.join("modules.txt")) else {
+            log_reason("missing_modules_txt");
             return false;
         };
         (format, manifest)
     };
     if format.trim() != crate::artifact::hex(&crate::artifact::toolchain()) {
+        log_reason("format_mismatch");
         return false;
     }
     let mut ws_entries: Vec<(&str, crate::artifact::Hash)> = Vec::new();
     for line in manifest.lines() {
         let Some((module, hex)) = line.split_once(' ') else {
+            log_reason("malformed_modules_txt");
             return false;
         };
         let Ok(hash) = crate::artifact::of_hex(hex) else {
+            log_reason("bad_hash_modules_txt");
             return false;
         };
         ws_entries.push((module, hash));
@@ -7308,7 +7322,10 @@ fn ws_imports_up_to_date(
     } else {
         match ws.dependency_set(plan, native_keys, false, false) {
             Some(packed) => packed.dir,
-            None => return false,
+            None => {
+                log_reason("no_dependency_set");
+                return false;
+            }
         }
     };
     let base_set = load_set(&base_dir);
@@ -7319,6 +7336,7 @@ fn ws_imports_up_to_date(
             .zip(&base_set.modules)
             .any(|((name, hash), b)| *name != b.header.module || *hash != b.hash)
     {
+        log_reason("base_set_mismatch");
         return false;
     }
     let ws_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
@@ -7326,9 +7344,11 @@ fn ws_imports_up_to_date(
     let store = ws_set_dir.join("artifacts");
     for m in visited {
         let Some(hash) = ws_hashes.get(m.as_str()) else {
+            log_reason("missing_visited_module");
             return false;
         };
         if !crate::artifact::path(&store, hash).is_file() {
+            log_reason("missing_artifact_file");
             return false;
         }
     }
@@ -7351,9 +7371,11 @@ fn ws_imports_up_to_date(
         let cache = crate::build::user_cache::UserCache::open();
         let settings = plan.settings();
         let Some(hits) = cached_artifacts(&cache, &base_set, &needed_own, &settings, native_keys, &ws.dir, false, false) else {
+            log_reason("user_cache_miss");
             return false;
         };
         if !hits.iter().all(|(name, entry)| ws_hashes.get(name.as_str()) == Some(&entry.artifact)) {
+            log_reason("ws_hash_mismatch");
             return false;
         }
         for (name, entry) in &hits {

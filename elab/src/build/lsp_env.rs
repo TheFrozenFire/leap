@@ -115,6 +115,8 @@ struct CommandSnapshot {
     diagnostics: Vec<LeanDiagnostic>,
     /// Frozen `LeapServer.SnapInput` (`stx`, `endPos`, `env`, `infoTrees`) for interactive queries.
     snap_input: Option<lean_rt::obj::Obj>,
+    /// Cached `(Lsp.ModuleRefs × Server.Decls)` extracted from `snap_input` for incremental `collect_module_refs`.
+    cached_refs: Option<lean_rt::obj::Obj>,
     /// Cached `Widget.InteractiveDiagnostic` objects for this command (preserves RPC identity across edits below).
     interactive_diags: Vec<lean_rt::obj::Obj>,
 }
@@ -167,6 +169,9 @@ pub(crate) struct LspSession {
     /// Shared reader lease on the workspace dependency set keeping restored artifacts unpruned while open.
     #[allow(dead_code)]
     set_reader_lease: Option<std::fs::File>,
+    /// Cache lease on a preloaded workspace-prefix kernel image when `LspSession::enter` reused one.
+    #[allow(dead_code)]
+    ws_kernel_lease: Option<std::fs::File>,
 }
 
 impl Drop for LspSession {
@@ -898,6 +903,7 @@ impl LspSession {
         let set = DependencySet::load(&config.set_dir);
         let (base_deps, of, extra, _) = partition_dependency_set(set, &config.module_name, &direct_imports).map_err(unknown_imports)?;
         let learned_dir = base.learned_dir();
+        let dep_sections = base.kernel_lease.as_ref().map(|k| k.sections.clone());
         let LspBase { mut cx, base_key: _, of: base_of, work_dir, deps_lease, kernel_lease, set_reader_lease: base_reader_lease } = base;
         std::mem::forget((work_dir, deps_lease, kernel_lease, base_reader_lease));
         if of != base_of {
@@ -917,7 +923,7 @@ impl LspSession {
             data.is_module()
         });
         lsp_phase("open: extra module flags");
-        let layout = build_session_layout(
+        let mut layout = build_session_layout(
             &base_deps,
             &extra,
             &extra_is_module,
@@ -927,9 +933,67 @@ impl LspSession {
             &direct_imports,
         )
         .map_err(|e| (0usize, e))?;
+        let old_target_k = layout.names.len() - 1;
+        let mut selected = vec![true; layout.names.len()];
+        let mut ws_kernel_lease: Option<std::fs::File> = None;
+        let mut in_ws_image: FxHashSet<u32> = FxHashSet::default();
+        let mut extra_order: Vec<(usize, usize)> = (0..extra.len())
+            .map(|idx| (layout.deps + idx, idx))
+            .collect();
+        let mut target_k = old_target_k;
+        let mut ws_kernel_sections: Option<Vec<(u32, crate::artifact::Hash)>> = None;
+        let mut ws_kernel_dep_len = 0usize;
+
+        if !extra.is_empty()
+            && cx.e.m.kernel.is_some()
+            && let Some(dep_sections) = dep_sections.as_deref()
+        {
+            let cache_source = crate::elab::lean_meta::cache_dir();
+            if let Some(pre) = checkpoint::select_reusable_ws_kernel_for_lsp(
+                &cache_source,
+                dep_sections,
+                &extra,
+                &config.module_name,
+            ) {
+                let mut aligned_layout = layout.clone();
+                let mut aligned_selected = selected.clone();
+                if let Some(old_to_new) = aligned_layout.align_to_ws_kernel(&pre.manifest_names(), &mut aligned_selected) {
+                    let ws_img_path = pre.dir.join("kernel.image");
+                    if let Some(kernel) = cx.e.m.kernel.as_mut()
+                        && kernel.load_bootstrap_image(&ws_img_path, pre.sections.clone()).is_ok()
+                    {
+                        let ws_root = super::cache::ws_kernel_root(&cache_source);
+                        super::cache::touch_lease(&ws_root, &pre.cache_key);
+                        cx.e.m.root_kernels.sources.image = Some((ws_img_path, pre.sections.clone()));
+                        cx.e.m.root_kernels.sources.registered.clear();
+                        layout = aligned_layout;
+                        selected = aligned_selected;
+                        ws_kernel_dep_len = dep_sections.len();
+                        ws_kernel_sections = Some(pre.sections);
+                        ws_kernel_lease = Some(pre.lease_file);
+                        extra_order = (0..extra.len())
+                            .map(|idx| (old_to_new[layout.deps + idx].expect("remapped extra index"), idx))
+                            .collect();
+                        extra_order.sort_unstable_by_key(|&(new_k, _)| new_k);
+                        target_k = old_to_new[old_target_k].expect("remapped target index");
+                        lsp_phase("open: ws kernel image");
+                    }
+                }
+            }
+        }
+
         let extended = cx.artifacts.extended(&base_deps, &layout);
         let old_artifacts = std::mem::replace(&mut cx.artifacts, extended);
         std::mem::forget(old_artifacts);
+        if let Some(sections) = ws_kernel_sections {
+            for &(idx, k_hash) in &sections[ws_kernel_dep_len..] {
+                in_ws_image.insert(idx);
+                if selected.get(idx as usize).copied().unwrap_or(false) {
+                    cx.artifacts.set_kernel(idx as usize, k_hash);
+                    cx.e.m.ws_kernel_preinstalled.insert(idx);
+                }
+            }
+        }
         let work_dir = std::env::temp_dir().join(format!("leap-lsp-worker-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work_dir);
         std::fs::create_dir_all(&work_dir).map_err(|e| (0, format!("create worker dir: {e}")))?;
@@ -948,7 +1012,6 @@ impl LspSession {
                 modules.add_module(name, &imports, layout.module[k]);
             }
         }
-        let target_k = layout.names.len() - 1;
         cx.e.m.info.plan_views(
             cx.e.m.modules.as_ref().expect("session modules"),
             std::iter::once(target_k as u32),
@@ -957,23 +1020,26 @@ impl LspSession {
 
         if let Some(kernel) = &mut cx.e.m.kernel {
             let mods: Vec<(u32, String)> = (layout.deps..layout.names.len())
+                .filter(|&k| selected[k] && !in_ws_image.contains(&(k as u32)))
                 .map(|k| (k as u32, layout.names[k].clone()))
                 .collect();
-            kernel
-                .register_modules(&mods)
-                .map_err(|e| (0, format!("register modules: {e}")))?;
-            cx.e.m.root_kernels.sources.registered.extend(mods);
+            if !mods.is_empty() {
+                kernel
+                    .register_modules(&mods)
+                    .map_err(|e| (0, format!("register modules: {e}")))?;
+                cx.e.m.root_kernels.sources.registered.extend(mods);
+            }
         }
 
         lsp_phase("open: session modules");
         // Restore strict transitive root-package imports (if any) from `set_dir/artifacts` using a
         // bounded sliding-window prefetcher (keeps open FDs and memory bounded on 1000+-module closures).
-        if !extra.is_empty() {
+        if !extra_order.is_empty() {
             const WINDOW: usize = 16;
             let workers = std::thread::available_parallelism()
                 .map(|n| n.get().clamp(1, 4))
                 .unwrap_or(2)
-                .min(extra.len());
+                .min(extra_order.len());
             let store = config.set_dir.join("artifacts");
             struct Shared {
                 next_produce: usize,
@@ -994,12 +1060,13 @@ impl LspSession {
                     let shared = &shared;
                     let cv = &cv;
                     let extra_ref = &extra;
+                    let order_ref = &extra_order;
                     let store_ref = &store;
                     s.spawn(move || loop {
-                        let idx = {
+                        let pos = {
                             let mut g = shared.lock().unwrap();
                             loop {
-                                if g.cancel || g.next_produce >= extra_ref.len() {
+                                if g.cancel || g.next_produce >= order_ref.len() {
                                     return;
                                 }
                                 if g.next_produce - g.next_consume < WINDOW {
@@ -1010,7 +1077,7 @@ impl LspSession {
                                 g = cv.wait(g).unwrap();
                             }
                         };
-                        let m = &extra_ref[idx];
+                        let m = &extra_ref[order_ref[pos].1];
                         let pf = checkpoint::prefetch_artifact(
                             store_ref,
                             &m.header.module,
@@ -1021,7 +1088,7 @@ impl LspSession {
                         if g.cancel {
                             return;
                         }
-                        g.slots[idx % WINDOW] = Some(pf);
+                        g.slots[pos % WINDOW] = Some(pf);
                         cv.notify_all();
                     });
                 }
@@ -1029,13 +1096,14 @@ impl LspSession {
                 let mut r_timings = checkpoint::RestoreTimings::default();
                 let mut wait_pf_ns = 0u128;
                 let mut reset_ns = 0u128;
-                for (idx, dep_mod) in extra.iter().enumerate() {
+                for (pos, &(k, orig_idx)) in extra_order.iter().enumerate() {
+                    let dep_mod = &extra[orig_idx];
                     let t_wait0 = log_startup.then(std::time::Instant::now);
                     let pf = {
                         let mut g = shared.lock().unwrap();
                         loop {
-                            if let Some(val) = g.slots[idx % WINDOW].take() {
-                                g.next_consume = idx + 1;
+                            if let Some(val) = g.slots[pos % WINDOW].take() {
+                                g.next_consume = pos + 1;
                                 cv.notify_all();
                                 break val;
                             }
@@ -1045,7 +1113,6 @@ impl LspSession {
                     if let Some(t0) = t_wait0 {
                         wait_pf_ns += t0.elapsed().as_nanos();
                     }
-                    let k = layout.deps + idx;
                     let t_arg = log_startup.then_some(&mut r_timings);
                     if checkpoint::restore_lsp_prefetched(&mut cx, k, &dep_mod.header.module, &dep_mod.hash, pf, t_arg).is_none() {
                         let mut g = shared.lock().unwrap();
@@ -1071,8 +1138,9 @@ impl LspSession {
                 }
                 if log_startup {
                     eprintln!(
-                        "lsp ws_imports summary: n={} wait_pf={}ms entries={}ms consts={}ms kernel={}ms records={}ms reset={}ms",
-                        extra.len(),
+                        "lsp ws_imports summary: n={} preinstalled={} wait_pf={}ms entries={}ms consts={}ms kernel={}ms records={}ms reset={}ms",
+                        extra_order.len(),
+                        in_ws_image.len(),
                         wait_pf_ns / 1_000_000,
                         r_timings.entries_ns / 1_000_000,
                         r_timings.consts_ns / 1_000_000,
@@ -1193,6 +1261,7 @@ impl LspSession {
             consts_len: 0,
             diagnostics: header_diags,
             snap_input: header_snap_input,
+            cached_refs: None,
             interactive_diags: header_interactive_diags,
         };
 
@@ -1221,6 +1290,7 @@ impl LspSession {
             work_dir,
             learned_dir,
             set_reader_lease,
+            ws_kernel_lease,
         })
     }
 
@@ -1349,6 +1419,7 @@ impl LspSession {
                 self.snapshots[0].raw_end = new_header_end;
                 self.snapshots[0].token_end = new_header_end;
                 self.snapshots[0].file_mark = self.fe.file.mark();
+                self.snapshots[0].cached_refs = None;
                 0
             } else {
                 // Keep all commands whose trailing whitespace ended strictly before `diff_pos`
@@ -1759,6 +1830,7 @@ impl LspSession {
                 consts_len: self.consts.len(),
                 diagnostics: cmd_diags,
                 snap_input,
+                cached_refs: None,
                 interactive_diags,
             };
             if let Some(t0) = t_cmd_save0 {
@@ -1903,9 +1975,37 @@ impl LspSession {
         out
     }
 
-    pub(crate) fn collect_module_refs(&mut self) -> Result<String, String> {
-        let (doc, _) = self.ensure_document()?;
-        self.cx.e.lean_meta_lsp_collect_module_refs(doc.borrow())
+    pub(crate) fn collect_module_refs(&mut self, is_cancelled: &dyn Fn() -> bool) -> Result<Option<String>, String> {
+        let fm = self.lean_file_map.clone().ok_or_else(|| "fileMap unavailable".to_owned())?;
+        let header = self
+            .snapshots
+            .first()
+            .and_then(|s| s.snap_input.clone())
+            .ok_or_else(|| "header snapshot unavailable".to_owned())?;
+        for i in 0..self.snapshots.len() {
+            if is_cancelled() {
+                return Ok(None);
+            }
+            if self.snapshots[i].cached_refs.is_none()
+                && let Some(snap) = self.snapshots[i].snap_input.clone()
+            {
+                let refs = self.cx.e.lean_meta_lsp_collect_snap_refs(fm.borrow(), snap.borrow())?;
+                self.snapshots[i].cached_refs = Some(refs);
+            }
+        }
+        if is_cancelled() {
+            return Ok(None);
+        }
+        let cached: Vec<lean_rt::obj::Obj> = self
+            .snapshots
+            .iter()
+            .filter_map(|s| s.cached_refs.clone())
+            .collect();
+        let part_refs: Vec<lean_rt::obj::Ref<'_>> = cached.iter().map(|o| o.borrow()).collect();
+        self.cx
+            .e
+            .lean_meta_lsp_encode_module_refs(self.doc_version, &self.module_name, header.borrow(), &part_refs)
+            .map(Some)
     }
 
     pub(crate) fn dispatch_request(&mut self, method: &str, params_json: &str) -> Result<String, String> {
