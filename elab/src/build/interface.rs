@@ -40,18 +40,26 @@ impl SelfDigests {
 
 impl Serialize for SelfDigests {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let arr = [
-            crate::artifact::hex(&self.pub_hash),
-            crate::artifact::hex(&self.meta_hash),
-            crate::artifact::hex(&self.all_hash),
-            crate::artifact::hex(&self.kernel_pub_hash),
-        ];
-        arr.serialize(s)
+        if s.is_human_readable() {
+            let arr = [
+                crate::artifact::hex(&self.pub_hash),
+                crate::artifact::hex(&self.meta_hash),
+                crate::artifact::hex(&self.all_hash),
+                crate::artifact::hex(&self.kernel_pub_hash),
+            ];
+            arr.as_slice().serialize(s)
+        } else {
+            [self.pub_hash, self.meta_hash, self.all_hash, self.kernel_pub_hash].serialize(s)
+        }
     }
 }
 
 impl<'de> Deserialize<'de> for SelfDigests {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        if !d.is_human_readable() {
+            let [pub_hash, meta_hash, all_hash, kernel_pub_hash]: [Hash; 4] = Deserialize::deserialize(d)?;
+            return Ok(Self { pub_hash, meta_hash, all_hash, kernel_pub_hash });
+        }
         let arr: Vec<String> = Deserialize::deserialize(d)?;
         let parse = |s: &str| crate::artifact::of_hex(s).map_err(serde::de::Error::custom);
         match arr.as_slice() {
@@ -822,5 +830,23 @@ mod tests {
         assert_eq!(compute_import_and_trans(true, [(edge_b_all, b_v1)]).0, compute_import_and_trans(true, [(edge_b_all, b_after_priv)]).0);
         // Non-`module` C importing B DOES see A's private part (legacyTransTrace).
         assert_ne!(compute_import_and_trans(false, [(edge_b, b_v1)]).0, compute_import_and_trans(false, [(edge_b, b_after_priv)]).0);
+    }
+
+    #[test]
+    fn self_digests_roundtrip_json_and_bincode() {
+        let d = SelfDigests { pub_hash: [1; 32], meta_hash: [2; 32], all_hash: [3; 32], kernel_pub_hash: [4; 32] };
+        let json = serde_json::to_string(&d).unwrap();
+        assert_eq!(serde_json::from_str::<SelfDigests>(&json).unwrap(), d);
+        let legacy_json = serde_json::to_string(&[
+            crate::artifact::hex(&d.pub_hash),
+            crate::artifact::hex(&d.meta_hash),
+            crate::artifact::hex(&d.all_hash),
+        ]).unwrap();
+        assert_eq!(
+            serde_json::from_str::<SelfDigests>(&legacy_json).unwrap(),
+            SelfDigests { pub_hash: [1; 32], meta_hash: [2; 32], all_hash: [3; 32], kernel_pub_hash: [3; 32] }
+        );
+        let bin = bincode::serialize(&d).unwrap();
+        assert_eq!(bincode::deserialize::<SelfDigests>(&bin).unwrap(), d);
     }
 }
