@@ -30,6 +30,150 @@ private theorem key_env {en en' : nbe.Engine} (h : NamesKey.of en' = NamesKey.of
   congrArg NamesKey.env h
 
 /-- `Checker.reduce` keeps the environment. -/
+private theorem checker_reduce_locals {ck ck' : check.Checker} {e : U32}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (h : check.Checker.reduce ck e = .ok (r, ck')) : ck'.en.locals = ck.en.locals := by
+  unfold check.Checker.reduce at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨_, h2⟩ := Prod.mk.inj (Result.ok_injective h); subst h2; rfl
+  · obtain ⟨⟨ev, en1⟩, h1, h⟩ := bind_eq_ok h
+    have hl1 := engine_eval_term_keeps_locals h1
+    cases ev with
+    | Err _ => cases Result.ok_injective h; exact hl1
+    | Ok v =>
+      obtain ⟨⟨r2, en2⟩, h2, h⟩ := bind_eq_ok h
+      have hl2 := engine_weak_head_keeps_locals h2
+      cases r2 with
+      | Err _ => cases Result.ok_injective h; exact hl2.trans hl1
+      | Ok w =>
+        obtain ⟨⟨r3, en3⟩, h3, h⟩ := bind_eq_ok h
+        have hl3 := engine_read_back_keeps_locals h3
+        cases r3 with
+        | Err _ => cases Result.ok_injective h; exact hl3.trans (hl2.trans hl1)
+        | Ok _ => cases Result.ok_injective h; exact hl3.trans (hl2.trans hl1)
+
+private theorem checker_infer_sort_locals {ck ck' : check.Checker} {e : U32} {c : Bool}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (h : check.Checker.infer_sort ck e c = .ok (r, ck')) : ck'.en.locals = ck.en.locals := by
+  unfold check.Checker.infer_sort at h
+  obtain ⟨⟨r0, en0⟩, h0, h⟩ := bind_eq_ok h
+  have hl0 := engine_infer_term_keeps_locals h0
+  cases r0 with
+  | Err _ => cases Result.ok_injective h; exact hl0
+  | Ok _ =>
+    obtain ⟨⟨r1, en1⟩, h1, h⟩ := bind_eq_ok h
+    have hl1 := (engine_level_of_sort_keeps_locals h1).trans hl0
+    obtain ⟨r2, _, h⟩ := bind_eq_ok h
+    cases r2 with
+    | Err _ => cases Result.ok_injective h; exact hl1
+    | Ok _ =>
+      obtain ⟨⟨_, en2⟩, h2, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact (engine_export_level_keeps_locals h2).trans hl1
+
+private theorem checker_defeq_locals {ck ck' : check.Checker} {a b : U32}
+    {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
+    (h : check.Checker.defeq ck a b = .ok (r, ck')) : ck'.en.locals = ck.en.locals := by
+  unfold check.Checker.defeq at h
+  obtain ⟨⟨r1, en1⟩, h1, h⟩ := bind_eq_ok h
+  have hl1 := engine_eval_term_keeps_locals h1
+  cases r1 with
+  | Err _ => cases Result.ok_injective h; exact hl1
+  | Ok _ =>
+    obtain ⟨⟨r2, en2⟩, h2, h⟩ := bind_eq_ok h
+    have hl2 := (engine_eval_term_keeps_locals h2).trans hl1
+    cases r2 with
+    | Err _ => cases Result.ok_injective h; exact hl2
+    | Ok _ =>
+      obtain ⟨⟨_, en3⟩, h3, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact (engine_types_agree_keeps_locals h3).trans hl2
+
+private theorem checker_certify_locals {ck ck' : check.Checker} {e w : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : check.Checker.certify ck e w = .ok (r, ck')) : ck'.en.locals = ck.en.locals := by
+  unfold check.Checker.certify at h
+  split at h
+  · cases Result.ok_injective h; rfl
+  · obtain ⟨⟨r1, ck1⟩, h1, h⟩ := bind_eq_ok h
+    have hl1 := checker_infer_sort_locals h1
+    cases r1 with
+    | Err _ => cases Result.ok_injective h; exact hl1
+    | Ok _ =>
+      obtain ⟨⟨r2, ck2⟩, h2, h⟩ := bind_eq_ok h
+      have hl2 := (checker_infer_sort_locals h2).trans hl1
+      cases r2 with
+      | Err _ => cases Result.ok_injective h; exact hl2
+      | Ok _ =>
+        obtain ⟨⟨r3, ck3⟩, h3, h⟩ := bind_eq_ok h
+        have hl3 := (checker_defeq_locals h3).trans hl2
+        cases r3 with
+        | Err _ => cases Result.ok_injective h; exact hl3
+        | Ok b =>
+          cases b with
+          | true => cases Result.ok_injective h; exact hl3
+          | false =>
+            obtain ⟨_, _, h⟩ := bind_eq_ok h
+            cases Result.ok_injective h; exact hl3
+
+theorem checker_whnf_locals {ck ck' : check.Checker} {e : U32}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (h : check.Checker.whnf ck e = .ok (r, ck')) : ck'.en.locals = ck.en.locals := by
+  unfold check.Checker.whnf at h
+  obtain ⟨⟨r1, ck1⟩, h1, h⟩ := bind_eq_ok h
+  have hl1 := checker_reduce_locals h1
+  cases r1 with
+  | Err _ => cases Result.ok_injective h; exact hl1
+  | Ok _ =>
+    obtain ⟨⟨r2, ck2⟩, h2, h⟩ := bind_eq_ok h
+    have hl2 := checker_certify_locals h2
+    cases r2 with
+    | Err _ => cases Result.ok_injective h; exact hl2.trans hl1
+    | Ok _ => cases Result.ok_injective h; exact hl2.trans hl1
+
+theorem checker_pi_locals {ck ck' : check.Checker} {e : U32}
+    {r : core.result.Result (U32 × U32 × U32) (error_ast.Error error.Diagnostic)}
+    (h : check.Checker.pi ck e = .ok (r, ck')) : ck'.en.locals = ck.en.locals := by
+  unfold check.Checker.pi at h
+  obtain ⟨⟨r1, ck1⟩, h1, h⟩ := bind_eq_ok h
+  have hl1 := checker_whnf_locals h1
+  cases r1 with
+  | Err _ => cases Result.ok_injective h; exact hl1
+  | Ok _ =>
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨nv, _, h⟩ := bind_eq_ok h
+    cases nv with
+    | Pi _ _ => cases Result.ok_injective h; exact hl1
+    | _ =>
+      iterate 6 (obtain ⟨_, _, h⟩ := bind_eq_ok h)
+      cases Result.ok_injective h; exact hl1
+
+theorem checker_checked_local_locals {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
+    {ty : U32} {binder : Option U32} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hp : EnginePhysOK rows ck.en)
+    (h : check.Checker.checked_local ck ty binder = .ok (r, ck')) :
+    (∃ added, ck'.en.locals.val = ck.en.locals.val ++ added) ∧
+    ∀ i, r = .Ok i → ck'.en.locals.val = ck.en.locals.val ++ [(ty, none)] ∧
+      ∃ idx : U32, idx.val = ck.en.locals.val.length ∧ termCell ck'.en.t.scope i.val = some (.Free idx) := by
+  unfold check.Checker.checked_local at h
+  obtain ⟨⟨r0, e⟩, h0, h⟩ := bind_eq_ok h
+  obtain ⟨hp1, -, -⟩ := inferTermPhysFrame hp h0
+  have hl1 := engine_infer_term_keeps_locals h0
+  cases r0 with
+  | Err _ =>
+    cases Result.ok_injective h
+    exact ⟨⟨[], by simp [hl1]⟩, fun _ hi => by cases hi⟩
+  | Ok _ =>
+    obtain ⟨⟨i, ck1⟩, h1, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨idx, t', lv, lb, hck1, hidx, hlv, -, -, -, hcell⟩ :=
+      Layered.Check.checker_local_ok (ck := { ck with en := e }) hp1.terms.terms.store h1
+    rw [hck1]
+    refine ⟨⟨[(ty, none)], by dsimp only; rw [hlv, hl1]⟩, fun i' hi' => ?_⟩
+    cases hi'
+    exact ⟨by dsimp only; rw [hlv, hl1], idx, by rw [hidx, hl1], hcell⟩
+
 theorem checker_reduce_env {ck ck' : check.Checker} {e : U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (h : check.Checker.reduce ck e = .ok (r, ck')) : ck'.en.env = ck.en.env := by
@@ -357,16 +501,20 @@ theorem ckStep_withTerms {rows : U32 → Option env.Decl} {ck : check.Checker} {
     (hpre : TermsPrefix ck.en.t t) : CkStep rows ck { ck with en := { ck.en with t := t } } :=
   ⟨⟨hp.terms.withTerms ht hpre, hp.names.withTerms hn⟩, hpre, rfl⟩
 
-private theorem checker_telescope_non_pi {rows : U32 → Option env.Decl}
-    {self : check.Checker} {values : alloc.vec.Vec U32} {body : U32}
+private theorem checker_telescope_non_pi_core {rows : U32 → Option env.Decl} {T1 : Type}
+    {P : T1 → check.Checker → alloc.vec.Vec U32 → Prop}
+    {self : check.Checker} {next : T1} {values : alloc.vec.Vec U32} {body : U32}
     {out : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker}
     (hp : EnginePhysOK rows self.en) (hb : body.val < termLen self.en.t.scope)
     (hvs : ∀ v ∈ values.val, v.val < termLen self.en.t.scope)
+    (hP : ∀ t, TermsPhysOK t → TermNamesIn t self.en.env.names → TermsPrefix self.en.t t →
+      P next { self with en := { self.en with t := t } } values)
     (h : (do
       let (rest, t) ← term.Terms.subst_many self.en.t body (alloc.vec.Vec.deref values)
       Result.ok (core.result.Result.Ok (values, rest), { self with en := { self.en with t := t } })) = .ok out) :
     CkStep rows self out.2 ∧ ∀ vs rest, out.1 = .Ok (vs, rest) →
-      (∀ v ∈ vs.val, v.val < termLen out.2.en.t.scope) ∧ rest.val < termLen out.2.en.t.scope := by
+      (∀ v ∈ vs.val, v.val < termLen out.2.en.t.scope) ∧ rest.val < termLen out.2.en.t.scope ∧
+      ∃ next', P next' out.2 vs := by
   obtain ⟨⟨rest, t⟩, hsm, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   obtain ⟨ht1, hn1, hpre1, hrest⟩ := terms_subst_many_phys_frame hp.terms.terms hp.names.tNames hb
@@ -375,27 +523,33 @@ private theorem checker_telescope_non_pi {rows : U32 → Option env.Decl}
   have hle1 : termLen self.en.t.scope ≤ termLen t.scope := hs1.termLen_le hp
   exact ⟨hs1, fun vs rest' hr => by
     cases hr
-    exact ⟨fun v hv => by have := hvs v hv; change v.val < termLen t.scope; omega, hrest⟩⟩
+    exact ⟨fun v hv => by have := hvs v hv; change v.val < termLen t.scope; omega, hrest,
+      next, hP t ht1 hn1 hpre1⟩⟩
 
-/-- `Checker.telescope_loop` keeps the checker invariant when its callback does, under a callback
-invariant `P` that the callback keeps. -/
-theorem checker_telescope_loop_frame {rows : U32 → Option env.Decl} {T1 : Type}
+/-- `Checker.telescope_loop` core frame parameterized by a state invariant `P next ck values`
+preserved across pure term-store extensions (`withTerms`) and callback steps. -/
+theorem checker_telescope_loop_core {rows : U32 → Option env.Decl} {T1 : Type}
     (inst : core.ops.function.FnMut T1 (check.Checker × Usize × U32 × U32)
       ((core.result.Result (Option U32) (error_ast.Error error.Diagnostic)) × check.Checker))
-    (P : T1 → check.Checker → Prop)
-    (hcl : ∀ next ck i dom body out, P next ck →
+    (P : T1 → check.Checker → alloc.vec.Vec U32 → Prop)
+    (hcl : ∀ next ck vs i dom body out, P next ck vs → i.val = vs.val.length →
       inst.call_mut next (ck, i, dom, body) = .ok out → EnginePhysOK rows ck.en →
       dom.val < termLen ck.en.t.scope → body.val < termLen ck.en.t.scope →
-      CkStep rows ck out.1.2 ∧ (∀ v, out.1.1 = .Ok (some v) → v.val < termLen out.1.2.en.t.scope) ∧
-        P out.2 out.1.2)
-    (hP : ∀ next ck ck', P next ck → EnginePhysOK rows ck.en → CkStep rows ck ck' → P next ck') :
+      CkStep rows ck out.1.2 ∧
+        (out.1.1 = .Ok none → P out.2 out.1.2 vs) ∧
+        (∀ v, out.1.1 = .Ok (some v) → v.val < termLen out.1.2.en.t.scope ∧
+          ∀ vs1 : alloc.vec.Vec U32, vs1.val = vs.val ++ [v] → P out.2 out.1.2 vs1))
+    (hP : ∀ next ck vs t, P next ck vs → EnginePhysOK rows ck.en →
+      TermsPhysOK t → TermNamesIn t ck.en.env.names → TermsPrefix ck.en.t t →
+      P next { ck with en := { ck.en with t := t } } vs) :
     ∀ (self : check.Checker) (next : T1) (values : alloc.vec.Vec U32) (body : U32)
       (out : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker),
       check.Checker.telescope_loop inst self next values body = .ok out →
       EnginePhysOK rows self.en → body.val < termLen self.en.t.scope →
-      (∀ v ∈ values.val, v.val < termLen self.en.t.scope) → P next self →
+      (∀ v ∈ values.val, v.val < termLen self.en.t.scope) → P next self values →
       CkStep rows self out.2 ∧ ∀ vs rest, out.1 = .Ok (vs, rest) →
-        (∀ v ∈ vs.val, v.val < termLen out.2.en.t.scope) ∧ rest.val < termLen out.2.en.t.scope := by
+        (∀ v ∈ vs.val, v.val < termLen out.2.en.t.scope) ∧ rest.val < termLen out.2.en.t.scope ∧
+        ∃ next', P next' out.2 vs := by
   partial_induct check.Checker.telescope_loop
   intro loop ih self next values body out h hp hb hvs hPn
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
@@ -416,11 +570,9 @@ theorem checker_telescope_loop_frame {rows : U32 → Option env.Decl} {T1 : Type
     have hs1 := ckStep_withTerms hp ht1 hn1 hpre1
     have hle1 : termLen self.en.t.scope ≤ termLen t.scope := hs1.termLen_le hp
     obtain ⟨⟨⟨r, self1⟩, next1⟩, hcall, h⟩ := bind_eq_ok h
-    obtain ⟨hs2, hr2, hP2⟩ := hcl _ _ _ _ _ _ (hP _ _ _ hPn hp hs1) hcall hs1.1 hdom
+    obtain ⟨hs2, hPnone, hPsome⟩ := hcl _ _ _ _ _ _ _ (hP _ _ _ _ hPn hp ht1 hn1 hpre1) (by simp [alloc.vec.Vec.len]) hcall hs1.1 hdom
       (by change body.val < termLen t.scope; omega)
     change CkStep rows _ self1 at hs2
-    change ∀ v, r = .Ok (some v) → v.val < termLen self1.en.t.scope at hr2
-    change P next1 self1 at hP2
     have hle2 : termLen t.scope ≤ termLen self1.en.t.scope := hs2.termLen_le hs1.1
     have hs12 := hs1.trans hs2
     cases r with
@@ -437,9 +589,10 @@ theorem checker_telescope_loop_frame {rows : U32 → Option env.Decl} {T1 : Type
         have hle3 : termLen self1.en.t.scope ≤ termLen t1.scope := hs3.termLen_le hs2.1
         exact ⟨hs12.trans hs3, fun vs rest' hr => by
           cases hr
-          exact ⟨fun v hv => by have := hvs v hv; change v.val < termLen t1.scope; omega, hrest⟩⟩
+          exact ⟨fun v hv => by have := hvs v hv; change v.val < termLen t1.scope; omega, hrest,
+            next1, hP _ _ _ _ (hPnone rfl) hs2.1 ht3 hn3 hpre3⟩⟩
       | some v =>
-        have hv := hr2 v rfl
+        obtain ⟨hv, hPpush⟩ := hPsome v rfl
         obtain ⟨values1, hpush, h⟩ := bind_eq_ok h
         have hpushv := vec_push_val_phys hpush
         obtain ⟨hs3, hr3⟩ := ih _ _ _ _ _ h hs2.1 (by omega)
@@ -447,9 +600,37 @@ theorem checker_telescope_loop_frame {rows : U32 → Option env.Decl} {T1 : Type
             rw [hpushv, List.mem_append, List.mem_singleton] at hx
             rcases hx with hx | rfl
             · have := hvs x hx; omega
-            · exact hv) hP2
+            · exact hv) (hPpush values1 hpushv)
         exact ⟨hs12.trans hs3, hr3⟩
-  | _ => exact checker_telescope_non_pi hp hb hvs h
+  | _ => exact checker_telescope_non_pi_core hp hb hvs (fun t ht' hn' hpre' => hP next self values t hPn hp ht' hn' hpre') h
+
+/-- `Checker.telescope_loop` keeps the checker invariant when its callback does, under a callback
+invariant `P` that the callback keeps. -/
+theorem checker_telescope_loop_frame {rows : U32 → Option env.Decl} {T1 : Type}
+    (inst : core.ops.function.FnMut T1 (check.Checker × Usize × U32 × U32)
+      ((core.result.Result (Option U32) (error_ast.Error error.Diagnostic)) × check.Checker))
+    (P : T1 → check.Checker → Prop)
+    (hcl : ∀ next ck i dom body out, P next ck →
+      inst.call_mut next (ck, i, dom, body) = .ok out → EnginePhysOK rows ck.en →
+      dom.val < termLen ck.en.t.scope → body.val < termLen ck.en.t.scope →
+      CkStep rows ck out.1.2 ∧ (∀ v, out.1.1 = .Ok (some v) → v.val < termLen out.1.2.en.t.scope) ∧
+        P out.2 out.1.2)
+    (hP : ∀ next ck ck', P next ck → EnginePhysOK rows ck.en → CkStep rows ck ck' → P next ck') :
+    ∀ (self : check.Checker) (next : T1) (values : alloc.vec.Vec U32) (body : U32)
+      (out : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker),
+      check.Checker.telescope_loop inst self next values body = .ok out →
+      EnginePhysOK rows self.en → body.val < termLen self.en.t.scope →
+      (∀ v ∈ values.val, v.val < termLen self.en.t.scope) → P next self →
+      CkStep rows self out.2 ∧ ∀ vs rest, out.1 = .Ok (vs, rest) →
+        (∀ v ∈ vs.val, v.val < termLen out.2.en.t.scope) ∧ rest.val < termLen out.2.en.t.scope := by
+  intro self next values body out h hp hb hvs hPn
+  obtain ⟨hs, hr⟩ := checker_telescope_loop_core inst (fun n ck _ => P n ck)
+    (fun next ck _ i dom body out hPn' _ hcall hp' hdom hbody => by
+      obtain ⟨hs', hv', hP'⟩ := hcl next ck i dom body out hPn' hcall hp' hdom hbody
+      exact ⟨hs', fun _ => hP', fun v hv => ⟨hv' v hv, fun _ _ => hP'⟩⟩)
+    (fun next ck _ t hPn' hp' ht hn hpre => hP next ck _ hPn' hp' (ckStep_withTerms hp' ht hn hpre))
+    self next values body out h hp hb hvs hPn
+  exact ⟨hs, fun vs rest hr' => let ⟨h1, h2, _⟩ := hr vs rest hr'; ⟨h1, h2⟩⟩
 
 /-- `inductive.ind_app` leaves the checker unchanged and returns index handles in range. -/
 theorem ind_app_frame {rows : U32 → Option env.Decl} {ck ck' : check.Checker} {e : U32}
