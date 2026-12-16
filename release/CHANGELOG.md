@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.36-0.7
 
 - `leap lean` accepts `-Dname=value` and `-D name=value` for the requested file. Changing these flags keeps the project's default build cache separate.
 - Kernel checks retain each declaration's heartbeat and recursion limits through deferred checks and replay. Kernel queries use the checked declarations from the requested environment.
