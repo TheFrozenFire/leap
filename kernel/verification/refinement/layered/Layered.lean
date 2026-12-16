@@ -270,6 +270,8 @@ import Layered.Stateful.EvalPollSimRun
 import Layered.Stateful.EvalPollSimRel
 import Layered.Stateful.EvalPollSimInductive
 import Layered.Stateful.EvalPollSimArbitrary
+import Layered.Stateful.DagWitnessEval
+import Layered.Stateful.DagNonVacuous
 
 /-!
 # Layered Verification Root Target
