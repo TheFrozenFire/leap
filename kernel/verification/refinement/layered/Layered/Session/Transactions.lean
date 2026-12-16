@@ -88,7 +88,7 @@ theorem interner_freeze_loop_flat {K V : Type} {H : core.hash.Hash K} {E : core.
       obtain ⟨base1, hb1, hs⟩ := bind_eq_ok hs
       obtain ⟨r1, -, hs⟩ := bind_eq_ok hs
       cases Result.ok_injective hs
-      exact (ih _ _ _ _ _ _ _ h).trans (Leap.Image.map_insert_flat hb1)
+      exact (ih _ _ _ _ _ _ _ h).trans (map_insert_flat hb1)
   · cases Result.ok_injective hs
     cases Result.ok_injective h
     rfl
@@ -175,15 +175,6 @@ theorem InputUnpacked.of_backing {s s' : parse.Input} (h : InputUnpacked s)
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ := h
   exact ⟨keep t8 h1, keep t9 h2, keep t10 h3, keep t11 h4, keep t12 h5, keep t13 h6, keep t14 h7,
     keep t20 h8, keep t22 h9, keep e5 h10, keep e6 h11, keep e7 h12, keep e8 h13, keep e9 h14⟩
-
-theorem arc_exclusive_mut_eq {T : Type} {a : alloc.sync.Arc T} {t : T} {back : T → alloc.sync.Arc T}
-    (h : verified_exclusive.arc_exclusive_mut a = Result.ok (t, back)) : t = a ∧ ∀ y, back y = y := by
-  unfold verified_exclusive.arc_exclusive_mut at h
-  rw [alloc.sync.Arc.get_mut.eq_source] at h
-  simp only [alloc.sync.Arc.get_mut.source, bind_ok, core.option.Option.expect0Mut1T0,
-    core.option.Option.unwrapMut0T0, Aeneas.Std.uncurry_apply_pair] at h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  exact ⟨rfl, fun _ => rfl⟩
 
 theorem base_append_isNone {α : Type} {b b' : storage.Base α} {tail tail' : alloc.vec.Vec α}
     (h : storage.Base.append b tail = Result.ok (b', tail')) : b'.flat.isNone = b.flat.isNone := by
@@ -605,12 +596,10 @@ theorem ViewsIdle.begin {inp : parse.Input} {k : Nat} {mark : parse.views.ViewsM
   obtain ⟨_, -, hb⟩ := bind_eq_ok hb
   obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hb)
   obtain ⟨hfr, u, v, hu, hv, hnone, hsome⟩ := owner_begin_frame hom
-  obtain ⟨v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, copyMaps, localFlat, copiesFlat,
-    closuresUp⟩ := h
+  obtain ⟨v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, closuresUp⟩ := h
   refine ⟨v1, v2, v3, v4, v5.begin hm3, v6.begin hm4, by rw [hfr]; exact v7, by rw [hfr]; exact v8,
     by rw [hfr]; exact v9, by rw [hfr]; exact v10, fun n => by rw [hfr]; exact v11 n, v12, ?_,
-    ⟨copyMaps.1, (Leap.Image.map_begin_flat hm4).trans copyMaps.2⟩,
-    localFlat, (Leap.Image.map_begin_flat hm3).trans copiesFlat, closuresUp⟩
+    closuresUp⟩
   change match om.undo with
     | none => k + 1 = 0
     | some u => 0 < k + 1 ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate (k + 1) (0#usize, 0#usize)
@@ -794,8 +783,7 @@ theorem ViewsIdle.commit {inp : parse.Input} {k : Nat} {mark : parse.views.Views
   obtain ⟨om, hom, hb⟩ := bind_eq_ok hb
   obtain ⟨m3, hm3, hb⟩ := bind_eq_ok hb
   obtain ⟨m4, hm4, hb⟩ := bind_eq_ok hb
-  obtain ⟨v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, copyMaps, localFlat, copiesFlat,
-    closuresUp⟩ := h
+  obtain ⟨v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, closuresUp⟩ := h
   dsimp only at hb
   simp only [hm, v2, core.option.Option.is_none, core.option.Option.is_some, Option.isNone_none,
     Option.isSome_none, ↓reduceIte, Bool.false_eq_true] at hb
@@ -803,8 +791,7 @@ theorem ViewsIdle.commit {inp : parse.Input} {k : Nat} {mark : parse.views.Views
   obtain ⟨hfr, u, hu, hcases⟩ := owner_commit_frame hom
   refine ⟨v1, by simp, v3, v4, v5.commit hm3, v6.commit hm4, by rw [hfr]; exact v7, by rw [hfr]; exact v8,
     by rw [hfr]; exact v9, by rw [hfr]; exact v10, fun n => by rw [hfr]; exact v11 n, v12, ?_,
-    ⟨copyMaps.1, (Leap.Image.map_commit_flat hm4).trans copyMaps.2⟩,
-    localFlat, (Leap.Image.map_commit_flat hm3).trans copiesFlat, closuresUp⟩
+    closuresUp⟩
   change match om.undo with
     | none => k = 0
     | some u => 0 < k ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate k (0#usize, 0#usize)

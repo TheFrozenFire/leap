@@ -65,10 +65,6 @@ private theorem with_saved_decls_gen_aux_of_twin {s s' : parse.Input}
         ∀ restored, env.Environment.restore_decls s₁.env saved = .ok restored →
           (∀ m, env.Environment.impl.name_map restored = .ok m → ∀ fm, m.flat = some fm →
             FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
-          (∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-            U32.Insts.Leap_kernelStorageStableHash s₁.views.«local» = .ok len → len ≠ 0#usize →
-            ∀ fm, s₁.views.«local».flat = some fm →
-              FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
           (∀ m, env.Environment.impl.decls restored = .ok m → ∀ fm, m.flat = some fm →
             FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
           (∀ current, s₁.views.current = some current →
@@ -102,10 +98,10 @@ private theorem with_saved_decls_gen_aux_of_twin {s s' : parse.Input}
     obtain ⟨retEq, _⟩ := body_lift_ok run
     cases Result.ok_injective retEq
     obtain ⟨hgen, hreads⟩ := haux saved ev reply q₁ qAux (.Ok val) inner₁ checks₁ hreply hsave legal₁ auxRun rfl
-    obtain ⟨hN, hL, hD, hC⟩ := hreads val rfl restored hrestore
+    obtain ⟨hN, hD, hC⟩ := hreads val rfl restored hrestore
     have hrefresh := parse.views.Input.refresh_context_src
       (self := { inner₁ with transaction_failed := s.transaction_failed, env := restored })
-      hN hL hD hC legal₂ refreshRun
+      hN hD hC legal₂ refreshRun
     refine ⟨reply, hreply, ?_⟩
     simp only [withSavedDeclsGenAuxReply, hsave, hgen, hrestore, hrefresh, bind_ok, Aeneas.Std.uncurry_apply_pair]
   | Err err =>
@@ -181,10 +177,6 @@ theorem with_saved_decls_gen_aux_accepted_of_twin {s s' : parse.Input}
     (decls : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (nameMap : NameMapFlatOK s.env)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record s.views.closures)
     (storeLevels : ArenaWF cap.1.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK cap.1.u)
@@ -203,19 +195,16 @@ theorem with_saved_decls_gen_aux_accepted_of_twin {s s' : parse.Input}
     (fun fm hfm => nameIntern fm (by rw [← hintern]; exact hfm))
     (fun fm hfm => decls fm (by rw [← hdecls]; exact hfm))
     (fun fm hfm => nameMap fm (by rw [← hnm]; exact hfm))
-    localMap closures storeLevels storeMap legal₁ auxRun
+    closures storeLevels storeMap legal₁ auxRun
   dsimp only at hviews1 hnm1 hdecls1
   change (alloc.sync.Arc.deref s₁.env.name_map).flat = (alloc.sync.Arc.deref ev.name_map).flat at hnm1
   refine ⟨hgen, fun _ _ restored hrestore => ?_⟩
   obtain ⟨hnmR, hdeclsR⟩ := restore_decls_backing hsaved hrestore
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_⟩
   · intro m hm fm hfm
     have hmEq : m = alloc.sync.Arc.deref restored.name_map := (Result.ok_injective hm).symm
     rw [hmEq, hnmR] at hfm
     exact nameMap fm (by rw [← hnm, ← hnm1]; exact hfm)
-  · intro len hlen hne fm hfm
-    rw [hviews1] at hlen hfm
-    exact localMap len hlen hne fm hfm
   · intro m hm fm hfm
     have hmEq : m = alloc.sync.Arc.deref restored.decls := (Result.ok_injective hm).symm
     rw [hmEq] at hfm
@@ -840,7 +829,6 @@ private theorem engine_infer_bound_of_run {own : Option InputId} {q rest : Curso
 
 private theorem checker_withTerms_phys {rows : U32 → Option env.Decl} {en : nbe.Engine} {t' : term.Terms}
     (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en) (mode : HasRecMode false en)
-    (hints : HintBasesUnpacked en.t.scope.hints)
     (ht : TermsPhysOK t') (hpre : TermsPrefix en.t t')
     (hback : TermsBackingKept en.t t') (hflat : Layered.Session.TermsFlatBasesKept en.t t')
     (hutf8 : StrsUtf8 en.t → StrsUtf8 t')
@@ -854,13 +842,10 @@ private theorem checker_withTerms_phys {rows : U32 → Option env.Decl} {en : nb
       locals := fun p hp' => ⟨(hp.locals p hp').1.trans_le hle, fun v hv => ((hp.locals p hp').2 v hv).trans_le hle⟩
       frozen := ⟨hp.frozen.1.trans hpre.packed, hp.frozen.2.trans hpre.extra⟩
       failureExpr := fun f hf => (hp.failureExpr f hf).mono hle }
-  have hhints' := hback.hintBasesUnpacked hints
   have wf' : EvalTransferWF { en with t := t' } :=
     { storeWF := ht.store.terms.store
       termLevelsWF := ht.levels.mem
       termLevelMapFlat := fun fm hfm => wf.termLevelMapFlat fm (hflat.2.2.2.2.2.2.2.2.symm.trans hfm)
-      hintHeadsFlat := fun fm hfm => by rw [hhints'.1] at hfm; cases hfm
-      hintPrevFlat := fun fm hfm => by rw [hhints'.2] at hfm; cases hfm
       namesWF := wf.namesWF
       declsFlat := wf.declsFlat
       nameMapFlat := wf.nameMapFlat
@@ -883,7 +868,7 @@ private theorem terms_node_twin_phys {own : Option InputId} {rows : U32 → Opti
   have hsrc := term.Terms.node_src wf.storeWF wf.termLevelsWF hints legal run
   obtain ⟨ht', hpre, hback, hflat, hutf8, hnames, hlt⟩ := terms_node_storage_frame hp.terms hsrc
   obtain ⟨_, cut⟩ := body_prefix _ _ run
-  exact ⟨checker_withTerms_phys wf hp mode hints ht' hpre hback hflat hutf8 (fun hn => hnames hn hnd),
+  exact ⟨checker_withTerms_phys wf hp mode ht' hpre hback hflat hutf8 (fun hn => hnames hn hnd),
     hlt, allReplies_suffix (cut ▸ legal)⟩
 
 private theorem terms_subst_twin_phys {own : Option InputId} {rows : U32 → Option env.Decl}
@@ -900,7 +885,7 @@ private theorem terms_subst_twin_phys {own : Option InputId} {rows : U32 → Opt
   have hsrc := (terms_subst_flat_src (TermsFlatWF.of_evalTransferWF wf) legal run).1
   obtain ⟨ht', hpre, hback, hflat, hutf8, hnames, hlt⟩ := terms_subst_storage_frame hp.terms hbody harg hsrc
   obtain ⟨_, cut⟩ := body_prefix _ _ run
-  exact ⟨checker_withTerms_phys wf hp mode hints ht' hpre hback hflat hutf8 hnames,
+  exact ⟨checker_withTerms_phys wf hp mode ht' hpre hback hflat hutf8 hnames,
     hlt, allReplies_suffix (cut ▸ legal)⟩
 
 private theorem terms_subst_many_twin_phys {own : Option InputId} {rows : U32 → Option env.Decl}
@@ -947,7 +932,7 @@ private theorem terms_subst_many_twin_phys {own : Option InputId} {rows : U32 �
     exact ⟨ht', hpre, termCell_some_lt hst.terms.store.packed hcell,
       fun hn => (terms_subst_many_phys_frame hp.terms hn he hvals hsrc).2.1⟩
   obtain ⟨_, cut⟩ := body_prefix _ _ run
-  exact ⟨checker_withTerms_phys wf hp mode hints hphys.1 hphys.2.1 hback hflat hutf8 hphys.2.2.2,
+  exact ⟨checker_withTerms_phys wf hp mode hphys.1 hphys.2.1 hback hflat hutf8 hphys.2.2.2,
     hphys.2.2.1, allReplies_suffix (cut ▸ legal)⟩
 
 private theorem terms_instantiate_levels_twin_phys {own : Option InputId} {rows : U32 → Option env.Decl}
@@ -994,7 +979,7 @@ private theorem terms_instantiate_levels_twin_phys {own : Option InputId} {rows 
     exact ⟨ht', hpre, termCell_some_lt hok'.terms.store.packed hxc,
       fun hn => (terms_instantiate_levels_phys_frame hp.terms hn he hus hsrc).2.1⟩
   obtain ⟨_, cut⟩ := body_prefix _ _ run
-  exact ⟨checker_withTerms_phys wf hp mode hints hphys.1 hphys.2.1 hback hflat hutf8 hphys.2.2.2,
+  exact ⟨checker_withTerms_phys wf hp mode hphys.1 hphys.2.1 hback hflat hutf8 hphys.2.2.2,
     hphys.2.2.1, allReplies_suffix (cut ▸ legal)⟩
 
 private theorem terms_max_twin_phys {own : Option InputId} {rows : U32 → Option env.Decl}
@@ -1065,7 +1050,7 @@ private theorem terms_max_twin_phys {own : Option InputId} {rows : U32 → Optio
             ⟨hp.terms.store.mono_levels hlvsFromRun.2 hlvsFromRun.1.mem, hlvsFromRun.1, hp.terms.inst.level_grow hlvsFromRun.2⟩
           exact ⟨ht', hpre, hback, hflat, fun hn => ⟨(make_max_names hp.terms.levels hn.levels hmxOrig).2, hn.nodes⟩⟩
   obtain ⟨_, cut⟩ := body_prefix _ _ run
-  exact ⟨checker_withTerms_phys wf hp mode hints hstep.1 hstep.2.1 hstep.2.2.1 hstep.2.2.2.1 id hstep.2.2.2.2,
+  exact ⟨checker_withTerms_phys wf hp mode hstep.1 hstep.2.1 hstep.2.2.1 hstep.2.2.2.1 id hstep.2.2.2.2,
     allReplies_suffix (cut ▸ legal)⟩
 
 private theorem terms_app_twin_phys {own : Option InputId} {rows : U32 → Option env.Decl}
@@ -1175,11 +1160,11 @@ private theorem checker_local_twin_phys {own : Option InputId} {rows : U32 → O
     let e1 : nbe.Engine := { ck.en with locals := ls }
     have hpe : EngineTermsPhysOK e1 := ⟨hp.terms, hp.storeTerms, hloc, hp.frozen, hp.failureExpr⟩
     have hwfe : EvalTransferWF e1 :=
-      ⟨wf.storeWF, wf.termLevelsWF, wf.termLevelMapFlat, wf.hintHeadsFlat, wf.hintPrevFlat,
+      ⟨wf.storeWF, wf.termLevelsWF, wf.termLevelMapFlat,
        wf.namesWF, wf.declsFlat, wf.nameMapFlat, wf.storeLevelsWF, wf.storeLevelMapFlat⟩
     have hmodee : HasRecMode false e1 := mode
     have hpost := checker_withTerms_phys (rows := rows) (en := e1)
-      hwfe hpe hmodee hints ht' hpre hback hflat hutf8 (fun hn => hnames hn trivial)
+      hwfe hpe hmodee ht' hpre hback hflat hutf8 (fun hn => hnames hn trivial)
     obtain ⟨_, cut⟩ := body_prefix _ _ nRun
     have p0 : CheckerTwinPhysPost rows ck.en e1 :=
       .of_terms_eq ⟨hpe, TermsPrefix.refl _, rfl, rfl, fun hn => { hn with }⟩ hwfe hmodee rfl
@@ -1194,11 +1179,11 @@ private theorem checker_local_twin_phys {own : Option InputId} {rows : U32 → O
     let e2 : nbe.Engine := { ck.en with locals := ls, local_binders := vb }
     have hpe2 : EngineTermsPhysOK e2 := ⟨hp.terms, hp.storeTerms, hloc, hp.frozen, hp.failureExpr⟩
     have hwfe2 : EvalTransferWF e2 :=
-      ⟨wf.storeWF, wf.termLevelsWF, wf.termLevelMapFlat, wf.hintHeadsFlat, wf.hintPrevFlat,
+      ⟨wf.storeWF, wf.termLevelsWF, wf.termLevelMapFlat,
        wf.namesWF, wf.declsFlat, wf.nameMapFlat, wf.storeLevelsWF, wf.storeLevelMapFlat⟩
     have hmodee2 : HasRecMode false e2 := mode
     have hpost := checker_withTerms_phys (rows := rows) (en := e2)
-      hwfe2 hpe2 hmodee2 hints ht' hpre hback hflat hutf8 (fun hn => hnames hn trivial)
+      hwfe2 hpe2 hmodee2 ht' hpre hback hflat hutf8 (fun hn => hnames hn trivial)
     obtain ⟨_, cut⟩ := body_prefix _ _ nRun
     have p0 : CheckerTwinPhysPost rows ck.en e2 :=
       .of_terms_eq ⟨hpe2, TermsPrefix.refl _, rfl, rfl, fun hn => { hn with }⟩ hwfe2 hmodee2 rfl
@@ -3913,7 +3898,7 @@ private theorem terms_param_levels_twin_phys {own : Option InputId} {rows : U32 
   have hflat := termsParamLevelsPackedBacking hsrc
   have hutf8 := termsParamLevelsFrame checkerUtf8Frame hsrc
   obtain ⟨_, cut⟩ := body_prefix _ _ run
-  exact ⟨checker_withTerms_phys wf hp mode hints ht' hpre hback hflat hutf8 (fun _ => hn'),
+  exact ⟨checker_withTerms_phys wf hp mode ht' hpre hback hflat hutf8 (fun _ => hn'),
     hls, allReplies_suffix (cut ▸ legal)⟩
 
 private theorem ind_app_twin_phys {own : Option InputId}
@@ -6025,9 +6010,7 @@ private theorem SaveGenState.termsFlat {s₀ s s₁ cur : parse.Input} {saved : 
     {g : RepGhost} {rowsIn rowsMid : U32 → Option env.Decl} {checks : nbe.Store}
     (h : SaveGenState s₀ s saved g s₁ rowsIn rowsMid cur checks) :
     TermsFlatWF cur.t :=
-  ⟨h.store.terms.store.terms.store, h.store.terms.levels.mem,
-    ⟨(fun fm hf => by rw [h.store.hintBasesUnpacked.1] at hf; cases hf),
-     (fun fm hf => by rw [h.store.hintBasesUnpacked.2] at hf; cases hf)⟩⟩
+  ⟨h.store.terms.store.terms.store, h.store.terms.levels.mem⟩
 
 private theorem SaveGenState.of_open_save {s₀ s : parse.Input} {g : RepGhost} {rows : List Model.Row}
     {ds : List env.Decl} {checks : nbe.Store} {reply : DeclMapReply}
@@ -6064,7 +6047,7 @@ private theorem SaveGenState.of_terms_growth {s₀ s s₁ cur : parse.Input} {sa
   exact ⟨⟨h.arenas₀.trans grow, h.arenas₁.trans grow,
     h.store.of_terms_growth terms names pre backing bases.2.2.2.2.2.2.2.2,
     h.forward, h.packed.trans packed, ⟨baseHolder', h.caches.constant⟩, h.frame, h.outer,
-    h.journal, ⟨h.views.localMap, h.views.closures⟩, h.ctxNames, checksPhys', storeLevels', storeMap'⟩, grow⟩
+    h.journal, ⟨h.views.closures⟩, h.ctxNames, checksPhys', storeLevels', storeMap'⟩, grow⟩
 
 private theorem SaveGenState.of_param_levels {s₀ s s₁ cur : parse.Input} {saved : env.SavedDecls}
     {g : RepGhost} {rowsIn rowsMid : U32 → Option env.Decl} {checks : nbe.Store}
@@ -6273,8 +6256,6 @@ private theorem save_checker_continuing_entry {s₀ s s₁ cur : parse.Input} {s
     { storeWF := by rw [htEq]; exact h.termsFlat.storeWF
       termLevelsWF := by rw [htEq]; exact h.termsFlat.levelsWF
       termLevelMapFlat := by rw [htEq]; exact h.store.levelMap
-      hintHeadsFlat := by rw [htEq]; exact h.termsFlat.hints.heads
-      hintPrevFlat := by rw [htEq]; exact h.termsFlat.hints.previous
       namesWF := by rw [henvEq]; exact h.store.keys.tables.1
       declsFlat := by rw [henvEq]; exact h.store.declMap
       nameMapFlat := by rw [henvEq]; exact h.store.nameMap
@@ -6646,8 +6627,7 @@ private theorem SaveGenState.of_insert_decl {s₀ s s₁ cur cur' : parse.Input}
       fun n row hr => hkeep n row (h.forward n row hr), h.packed.trans hpacked,
       ⟨hbase', by rw [show cur'.recording_deps = cur.recording_deps by rw [hrec]]; exact ⟨h.caches.constant.1, hwritten h.caches.constant.2⟩⟩,
       by rw [hrec]; exact h.frame, houter', env_insert_journaled_during_save h.journal hins,
-      ⟨fun len => by rw [show cur'.views = cur.views by rw [hrec]]; exact h.views.localMap len,
-       fun current => by rw [show cur'.views = cur.views by rw [hrec]]; exact h.views.closures current⟩,
+      ⟨fun current => by rw [show cur'.views = cur.views by rw [hrec]]; exact h.views.closures current⟩,
       hctx', by rw [ht, hns]; exact h.checksPhys, h.storeLevels, h.storeMap⟩, habs, ht, hns, hgrow⟩
 
 private theorem SaveGenState.of_declare_checked_inductives {s₀ s s₁ cur cur' : parse.Input}
@@ -6973,7 +6953,7 @@ private theorem SaveGenState.of_install_rules {s₀ s s₁ cur cur' : parse.Inpu
     exact ⟨⟨hs.arenas₀.trans hgrow, hfull, hstore', hfwd', hs.packed.trans hpacked,
       ⟨hbase', hs.caches.constant.1, hwritten⟩, hs.frame, houter',
       env_put_journaled_during_save hs.journal hput,
-      ⟨hs.views.localMap, hs.views.closures⟩, by rw [hns]; exact hs.ctxNames,
+      ⟨hs.views.closures⟩, by rw [hns]; exact hs.ctxNames,
       by rw [hns]; exact hs.checksPhys, hs.storeLevels, hs.storeMap⟩, rfl, hns, hgrow⟩
   have hloop : ∀ (iter : core.slice.iter.Iter env.Decl) (inp out : parse.Input),
       inductive.install_rules_loop iter inp = .ok out →
@@ -7343,7 +7323,7 @@ private theorem SaveGenState.of_fresh_universe_level {s₀ s s₁ cur : parse.In
     hst1.of_terms_growth hterms' htn' hpreT hbackT hbasesT.2.2.2.2.2.2.2.2,
     h.forward, (h.packed.trans hpack1).trans hpack2,
     ⟨hbase', h.caches.constant.1, hwr1.trans h.caches.constant.2⟩,
-    h.frame, houterAll, hj1, ⟨h.views.localMap, h.views.closures⟩, hctx', hchk', h.storeLevels, h.storeMap⟩,
+    h.frame, houterAll, hj1, ⟨h.views.closures⟩, hctx', hchk', h.storeLevels, h.storeMap⟩,
     hgrowAll, hnBound, hlBound⟩
 
 /-! ### During-save assembly of `generate_inner`, `generate`, `generate_auxiliary`, and `with_saved_decls_gen_aux_run_of_twin` -/
@@ -7441,10 +7421,6 @@ private theorem save_declare_src {own : Option InputId} {s out : parse.Input} {d
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hdecls : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hlocal : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hclosures : ∀ current, s.views.current = some current →
       FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureClosures own) q)
@@ -7462,10 +7438,6 @@ private theorem save_declare_src {own : Option InputId} {s out : parse.Input} {d
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
     (∀ fm, (alloc.sync.Arc.deref inp.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
-    (∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, inp.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
     (∀ current, inp.views.current = some current →
       FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record inp.views.closures)
   let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input) (cursor : Cursor pureSignature)
@@ -7473,7 +7445,7 @@ private theorem save_declare_src {own : Option InputId} {s out : parse.Input} {d
     okReads p.2 → AllReplies (LegalReply pureClosures own) cursor →
       inductive.declare_loop p.1 p.2 = .ok res
   refine Body.mutual_spec (spec := spec) _ ?_ () (iter, s) q (r, out) rest run
-    ⟨hnames, hmap, hdecls, hlocal, hclosures⟩ legal
+    ⟨hnames, hmap, hdecls, hclosures⟩ legal
   intro _ ⟨it, inp⟩ calls ih cursor out0 tail lrun wf0 legal0
   dsimp only at wf0 lrun ⊢
   rw [inductive.declare_loop.eq_def]
@@ -7484,7 +7456,7 @@ private theorem save_declare_src {own : Option InputId} {s out : parse.Input} {d
   | some d =>
     obtain ⟨d', rowEq, lrun⟩ := bind_lift_ok lrun
     obtain ⟨⟨verdict, nxt⟩, _, insRun, lrun⟩ := bind_body_ok lrun
-    have source := parse.Input.insert_decl_src wf0.1 wf0.2.1 wf0.2.2.1 wf0.2.2.2.1 wf0.2.2.2.2 legal0 insRun
+    have source := parse.Input.insert_decl_src wf0.1 wf0.2.1 wf0.2.2.1 wf0.2.2.2 legal0 insRun
     simp only [rowEq, bind_ok, source, Aeneas.Std.uncurry_apply_pair]
     cases verdict with
     | Err _ => exact (MBody.evalWith_lift_ok lrun).1
@@ -7500,7 +7472,7 @@ private theorem save_declare_src {own : Option InputId} {s out : parse.Input} {d
       have viewsEq : nxt.views = inp.views := congrArg (·.views) frame
       have wf1 : okReads nxt :=
         ⟨namesEq.symm ▸ wf0.1, fun fm hf => wf0.2.1 fm (mapEq ▸ hf),
-          fun fm hf => wf0.2.2.1 fm (declsEq ▸ hf), viewsEq.symm ▸ wf0.2.2.2.1, viewsEq.symm ▸ wf0.2.2.2.2⟩
+          fun fm hf => wf0.2.2.1 fm (declsEq ▸ hf), viewsEq.symm ▸ wf0.2.2.2⟩
       exact ih () _ _ _ _ (MBody.evalWith_call_ok lrun) wf1 (allReplies_suffix (pre ▸ legal0))
 
 private theorem check_computation_rules_during_save_twin {s₀ s s₁ cur out : parse.Input}
@@ -7785,7 +7757,7 @@ private theorem generate_inner_stage45_during_save {s₀ s s₁ cur out : parse.
       obtain ⟨v4, hv4, run⟩ := body_bind_lift_ok run
       obtain ⟨⟨r3, input3⟩, _, decRun, run⟩ := body_bind_ok run
       have hdec := save_declare_src h4.store.keys.tables.1 h4.store.nameMap h4.store.declMap
-        h4.views.localMap h4.views.closures leg5 decRun
+        h4.views.closures leg5 decRun
       obtain ⟨_, preDec⟩ := body_prefix _ _ decRun
       have leg6 := allReplies_suffix (preDec ▸ leg5)
       have hv4Val := without_rules_val hv4
@@ -8195,7 +8167,7 @@ private theorem generate_inner_stage2_during_save {s₀ s s₁ cur out : parse.I
       check_ctors_ok_shapes hcont2 hwf2 hphys2 hhh2 hct2 ht4Eq hwf hpar hls hres leg3 cRun
     obtain ⟨⟨r2, input2⟩, _, d2Run, run⟩ := body_bind_ok run
     have hd2 := inductive.declare_constructors_src h2.store.keys.tables.1 h2.store.nameMap h2.store.declMap
-      h2.views.localMap h2.views.closures leg4 d2Run
+      h2.views.closures leg4 d2Run
     obtain ⟨_, preD2⟩ := body_prefix _ _ d2Run
     have leg5 := allReplies_suffix (preD2 ▸ leg4)
     have hctorsAt2 : ∀ c ∈ ctors.val, CtorHandlesIn t4 c ∧ CtorNamesIn (arenaLen cur.env.names) c :=
@@ -8397,7 +8369,7 @@ private theorem generate_inner_during_save_twin_frame {s₀ s s₁ cur out : par
     have leg6 := allReplies_suffix (preR ▸ leg5)
     obtain ⟨⟨r1, input1⟩, _, d1Run, run⟩ := body_bind_ok run
     have hd1 := inductive.declare_checked_inductives_src h1.store.terms.levels.mem h1.store.keys.tables.1
-      h1.store.nameMap h1.store.declMap h1.views.localMap h1.views.closures leg6 d1Run
+      h1.store.nameMap h1.store.declMap h1.views.closures leg6 d1Run
     obtain ⟨_, preD1⟩ := body_prefix _ _ d1Run
     have leg7 := allReplies_suffix (preD1 ▸ leg6)
     have hwfAt1 : BlockInputsWF { cur with t := t2 } inds.val ctors.val :=
@@ -8544,9 +8516,7 @@ private theorem generate_auxiliary_twin_refusal_frame {s₀ s s₁ out : parse.I
       obtain ⟨_, _, run5⟩ := body_bind_lift_ok run4
       obtain ⟨⟨r3, input3⟩, _, resRun, run6⟩ := body_bind_ok run5
       have hT2 : TermsFlatWF input2.t :=
-        ⟨hstore2.terms.store.terms.store, hstore2.terms.levels.mem,
-          ⟨(fun fm hf => by rw [hstore2.hintBasesUnpacked.1] at hf; cases hf),
-           (fun fm hf => by rw [hstore2.hintBasesUnpacked.2] at hf; cases hf)⟩⟩
+        ⟨hstore2.terms.store.terms.store, hstore2.terms.levels.mem⟩
       have hresSrc := inductive_nested_restore_recursors_src hT2 hstore2.levelMap hstore2.keys.tables.1
         hstore2.declMap hstore2.nameMap leg2 resRun
       have hgrow12 := hgrow1.trans hgrow2
@@ -8643,12 +8613,10 @@ theorem with_saved_decls_gen_aux_run_of_twin {s₀ s s' : parse.Input}
   refine ⟨fun val hr => ?_, fun err hr => ?_⟩
   · subst hr
     have hterms : TermsFlatWF s.t :=
-      ⟨hstage.store.terms.store.terms.store, hstage.store.terms.levels.mem,
-        ⟨(fun fm hf => by rw [hstage.store.hintBasesUnpacked.1] at hf; cases hf),
-         (fun fm hf => by rw [hstage.store.hintBasesUnpacked.2] at hf; cases hf)⟩⟩
+      ⟨hstage.store.terms.store.terms.store, hstage.store.terms.levels.mem⟩
     exact with_saved_decls_gen_aux_accepted_of_twin hterms hstage.store.levelMap hstage.store.keys.tables.1
       hstage.store.keys.tables.2.1.base hstage.store.nameIntern hstage.store.declMap hstage.store.nameMap
-      hstage.views.localMap hstage.views.closures storeLevels storeMap legal run
+      hstage.views.closures storeLevels storeMap legal run
   · subst hr
     rw [Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1.eq_body] at run
     dsimp only at run

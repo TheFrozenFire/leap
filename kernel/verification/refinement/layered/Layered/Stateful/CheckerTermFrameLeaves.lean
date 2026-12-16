@@ -35,12 +35,11 @@ theorem terms_node_frame_unpackedHints
     {own : Option InputId} {q rest : Cursor pureSignature}
     (laws : CheckerTermFrame keeps)
     (terms : TermStoreWF t.scope) (levels : ArenaWF t.u.levels)
-    (bases : HintBasesUnpacked t.scope.hints)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.term.Terms.node t node).eval
       (Twin.Body.Kernel.term.Terms.node t node).entry q = Result.ok (out, rest)) :
     keeps t out.2 :=
-  laws.node (Leap.Host.Transfer.term.Terms.node_src terms levels bases legal run)
+  laws.node (Leap.Host.Transfer.term.Terms.node_src terms levels legal run)
 
 /-- A returning generated run of `term.Terms.level` keeps the frame, through `level_src`. -/
 theorem terms_level_frame_flatMap
@@ -57,12 +56,12 @@ theorem terms_level_frame_flatMap
   laws.level (Leap.Host.Transfer.term.Terms.level_src levels levelMap legal run)
 
 /-- A returning generated run of `term.Terms.instantiate_levels` keeps the frame, through
-`instantiate_levels_src`. Restricted to unpacked hints by that transfer. -/
+`instantiate_levels_src`. -/
 theorem terms_instantiate_levels_frame_unpackedHints
     {t : term.Terms} {e : U32} {ps us : Slice U32} {out : U32 × term.Terms}
     {own : Option InputId} {q rest : Cursor pureSignature}
     (laws : CheckerTermFrame keeps)
-    (terms : TermStoreWF t.scope) (hints : HintBasesUnpacked t.scope.hints)
+    (terms : TermStoreWF t.scope)
     (levels : ArenaWF t.u.levels)
     (levelMap : ∀ fm, t.u.map.base.deref.flat = some fm →
       FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
@@ -71,20 +70,19 @@ theorem terms_instantiate_levels_frame_unpackedHints
       (Twin.Body.Kernel.term.Terms.instantiate_levels t e ps us).entry q = Result.ok (out, rest)) :
     keeps t out.2 :=
   laws.instantiate
-    (Leap.Host.Transfer.term.Terms.instantiate_levels_src terms hints levels levelMap legal run)
+    (Leap.Host.Transfer.term.Terms.instantiate_levels_src terms levels levelMap legal run)
 
-/-- A returning generated run of `term.Terms.subst_many` keeps the frame, through `subst_many_src`.
-Restricted to unpacked hints by that transfer. -/
+/-- A returning generated run of `term.Terms.subst_many` keeps the frame, through `subst_many_src`. -/
 theorem terms_subst_many_frame_unpackedHints
     {t : term.Terms} {e : U32} {values : Slice U32} {out : U32 × term.Terms}
     {own : Option InputId} {q rest : Cursor pureSignature}
     (laws : CheckerTermFrame keeps)
-    (terms : TermStoreWF t.scope) (hints : HintBasesUnpacked t.scope.hints)
+    (terms : TermStoreWF t.scope)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.term.Terms.subst_many t e values).eval
       (Twin.Body.Kernel.term.Terms.subst_many t e values).entry q = Result.ok (out, rest)) :
     keeps t out.2 :=
-  laws.substMany (Leap.Host.Transfer.term.Terms.subst_many_src terms hints legal run)
+  laws.substMany (Leap.Host.Transfer.term.Terms.subst_many_src terms legal run)
 
 /-! ### 2. Steps that leave the terms untouched -/
 

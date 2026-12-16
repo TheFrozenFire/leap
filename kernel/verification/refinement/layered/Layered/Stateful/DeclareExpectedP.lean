@@ -45,7 +45,7 @@ theorem TermReplayOK.node_src {t : term.Terms} {node : expr_ast.Node}
     (run : (Twin.Body.Kernel.term.Terms.node t node).eval
       (Twin.Body.Kernel.term.Terms.node t node).entry q = Result.ok (out, rest)) :
     t.node node = Result.ok out ∧ TermReplayOK out.2 := by
-  have source := term.Terms.node_src pre.phys.store.terms.store pre.phys.levels.mem pre.hints legal
+  have source := term.Terms.node_src pre.phys.store.terms.store pre.phys.levels.mem legal
     run
   exact ⟨source, pre.node source⟩
 
@@ -99,7 +99,6 @@ theorem parse.Input.node_src {self : parse.Input} {node : expr_ast.Node} {own : 
     {q rest : Cursor pureSignature} {r : U32 × parse.Input}
     (hts : TermStoreWF self.t.scope)
     (hlv : ArenaWF self.t.u.levels)
-    (hhb : HintBasesUnpacked self.t.scope.hints)
     (legal : AllReplies (LegalReply pureSessionProgram.closures own) q)
     (run : (Twin.Body.Kernel.parse.Input.node self node).eval
       (Twin.Body.Kernel.parse.Input.node self node).entry q = Result.ok (r, rest)) :
@@ -117,7 +116,7 @@ theorem parse.Input.node_src {self : parse.Input} {node : expr_ast.Node} {own : 
     obtain ⟨cnt, countRun, run⟩ := body_bind_lift_ok run
     obtain ⟨_, assertRun, run⟩ := body_bind_lift_ok run
     obtain ⟨⟨index, t'⟩, mid2, nodeRun, run⟩ := body_bind_ok run
-    have source := term.Terms.node_src hts hlv hhb legal nodeRun
+    have source := term.Terms.node_src hts hlv legal nodeRun
     unfold parse.Input.node
     simp only [bind_ok]
     change (do
@@ -141,7 +140,7 @@ theorem parse.Input.node_src {self : parse.Input} {node : expr_ast.Node} {own : 
     obtain ⟨cnt, countRun, run⟩ := body_bind_lift_ok run
     obtain ⟨_, assertRun, run⟩ := body_bind_lift_ok run
     obtain ⟨⟨index, t'⟩, mid2, nodeRun, run⟩ := body_bind_ok run
-    have source := term.Terms.node_src hts hlv hhb legal nodeRun
+    have source := term.Terms.node_src hts hlv legal nodeRun
     unfold parse.Input.node
     simp only [bind_ok]
     change (do
@@ -158,7 +157,7 @@ theorem parse.Input.node_src {self : parse.Input} {node : expr_ast.Node} {own : 
     simp only at run
     obtain ⟨s, mid, sRun, run⟩ := body_bind_ok run
     obtain ⟨⟨index, t'⟩, mid2, nodeRun, sRun⟩ := body_bind_ok sRun
-    have source := term.Terms.node_src hts hlv hhb legal nodeRun
+    have source := term.Terms.node_src hts hlv legal nodeRun
     obtain ⟨hs, -⟩ := body_lift_ok sRun
     cases Result.ok_injective hs
     simp only at run
@@ -559,9 +558,7 @@ theorem TermReplayOK.named_const_src {ck : check.Checker} {nm : Str} {us : Slice
   obtain ⟨source, _, _, _⟩ := check.Checker.named_const_flat_src names
     (fun fm flat => by change ck.en.env.name_map.flat = some fm at flat; rw [unpackedNames] at flat; cases flat)
     (fun fm flat => by change ck.en.env.decls.flat = some fm at flat; rw [unpackedDecls] at flat; cases flat)
-    pre.phys.store.terms.store pre.phys.levels.mem
-    (fun _ flat => by rw [pre.hints.1] at flat; cases flat)
-    (fun _ flat => by rw [pre.hints.2] at flat; cases flat) legal run
+    pre.phys.store.terms.store pre.phys.levels.mem legal run
   refine ⟨source, ?_⟩
   rw [check.Checker.named_const.eq_def] at source
   obtain ⟨resolved, _, source⟩ := bind_eq_ok source
@@ -936,6 +933,6 @@ theorem TermReplayOK.abstract_free_src {t : term.Terms} {e var depth : U32}
     t.abstract_free e var depth = Result.ok out ∧ TermReplayOK out.2 := by
   apply TermReplayOK.abstract_free_of_close_src ?_ pre legal run
   intro t target out q rest wf legal close
-  exact (close_unpacked_src wf.phys.store.terms.store wf.hints legal close).1
+  exact (close_unpacked_src wf.phys.store.terms.store legal close).1
 
 end Leap.Host.Transfer

@@ -303,7 +303,7 @@ theorem BlockInputNeutral.param_levels {s : parse.Input} {k : Model.K} {g : RepG
       checkers := envGrow hin.checkers
       marks := ⟨hin.marks.holders, hin.marks.savedUndo, hin.marks.journaled, hin.marks.readers,
         hin.marks.transaction, hin.marks.depUndo, hin.marks.outermost⟩
-      views := ⟨hin.views.localMap, hin.views.closures⟩
+      views := ⟨hin.views.closures⟩
       identity := hin.identity.of_arenasExtend grow
       forward := fun r mem => by
         obtain ⟨h, raw, row, den⟩ := hin.forward r mem
@@ -643,12 +643,10 @@ private theorem generate_nested_accepted_replay_flat {s₀ s s' : parse.Input} {
   refine ⟨deviceReply, deviceReply_arcReplyOK, ?_⟩
   rw [generate_nested_eq_deviceReply]
   have hterms : EvalPollSim.TermsFlatWF s.t :=
-    ⟨hstage.store.terms.store.terms.store, hstage.store.terms.levels.mem,
-      ⟨fun fm h => (by rw [hstage.store.hintBasesUnpacked.1] at h; cases h),
-       fun fm h => (by rw [hstage.store.hintBasesUnpacked.2] at h; cases h)⟩⟩
+    ⟨hstage.store.terms.store.terms.store, hstage.store.terms.levels.mem⟩
   exact EvalPollSim.inductive_generate_nested_flat_accepted hterms hstage.store.levelMap hstage.store.keys.tables.1
     hstage.store.keys.tables.2.1.base hstage.store.nameIntern hstage.store.declMap hstage.store.nameMap
-    hstage.views.localMap hstage.views.closures hstoreLevels hstoreMap hflat hq hrun
+    hstage.views.closures hstoreLevels hstoreMap hflat hq hrun
 
 /-- m3-inductive §1.8: an accepted legal generated `generate_nested` run replays to `generateNestedReply` for some
 observed `ArcReplyOK` borrow reply. The flat branch (`may_have_nested = false`) is proved via
@@ -703,8 +701,7 @@ theorem BlockStageCore.of_split {s taken : parse.Input} {k : Model.K} {g : RepGh
       frame := ⟨rfl, rfl, rfl, rfl, rfl⟩
       kept := ⟨rfl, rfl⟩
       marks := core.marks
-      views := ⟨fun len => sameViews ▸ hin.views.localMap len,
-        fun current => sameViews ▸ hin.views.closures current⟩
+      views := ⟨fun current => sameViews ▸ hin.views.closures current⟩
       nameMapTotal := sameEnv ▸ hin.nameMapTotal
       spellingRoute := hin.spellingRoute.of_frame sameViews (fun text _ => by rw [sameEnv])
       context := CachedContextOK.congr hin.caches.cached sameEnv (by rw [shape]) (by rw [shape]) sameViews
@@ -996,8 +993,8 @@ private theorem check_block_with_store_stages {s taken : parse.Input} {k : Model
     obtain ⟨_, store5, _⟩ := core5.table
     have views5 : BlockViewReads input5 := by
       have same : input5.views = taken.views := core5.frame.1
-      exact ⟨fun len => same ▸ entry.views.localMap len, fun current => same ▸ entry.views.closures current⟩
-    have validateSrc := Leap.Host.Transfer.inductive.validate_all_src store5 views5.localMap views5.closures hq validate
+      exact ⟨fun current => same ▸ entry.views.closures current⟩
+    have validateSrc := Leap.Host.Transfer.inductive.validate_all_src store5 views5.closures hq validate
     obtain ⟨-, -, core6, packed6⟩ := validate_all_neutral_frame core5 track5 validateSrc
     exact ⟨validateSrc, core6, packed6⟩
 
