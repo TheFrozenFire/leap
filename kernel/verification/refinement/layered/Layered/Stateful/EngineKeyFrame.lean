@@ -18,10 +18,11 @@ namespace Layered.Stateful
 
 universe u v
 
-private abbrev EngineKey := env.Environment × nbe.Known × synthetic.Context × alloc.vec.Vec U32
+private abbrev EngineKey :=
+  env.Environment × nbe.Known × synthetic.Context × alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Option U32)
 
 private def engineKey (en : nbe.Engine) : EngineKey :=
-  (en.env, en.known, en.context, en.params)
+  (en.env, en.known, en.context, en.params, en.locals)
 
 private class KeepsKey (α : Type u) where
   keeps : EngineKey → α → Prop
@@ -65,11 +66,13 @@ private def capturedKey (args : Array Expr) : MetaM (Option Expr) := do
       continue
     unless (types[i+1]?.any (·.isConstOf ``synthetic.Context)) &&
         (types[i+2]?.any (·.isConstOf ``nbe.Store)) &&
-        (types[i+3]?.any (·.isAppOf ``alloc.vec.Vec)) do continue
+        (types[i+3]?.any (·.isAppOf ``alloc.vec.Vec)) &&
+        (types[i+4]?.any (·.isAppOf ``alloc.vec.Vec)) do continue
     let some j := types.idxOf? (mkConst ``nbe.Known) | continue
-    let contextParams ← mkAppM ``Prod.mk #[args[i+1]!, args[i+3]!]
-    let knownContextParams ← mkAppM ``Prod.mk #[args[j]!, contextParams]
-    return some (← mkAppM ``Prod.mk #[args[i]!, knownContextParams])
+    let paramsLocals ← mkAppM ``Prod.mk #[args[i+3]!, args[i+4]!]
+    let contextParamsLocals ← mkAppM ``Prod.mk #[args[i+1]!, paramsLocals]
+    let knownTail ← mkAppM ``Prod.mk #[args[j]!, contextParamsLocals]
+    return some (← mkAppM ``Prod.mk #[args[i]!, knownTail])
   return none
 
 -- A continuation tuple can carry an engine as separate fields.
@@ -83,35 +86,38 @@ private instance (priority := low) {α β : Type} [CapturedKnown β] : CapturedK
   known p := CapturedKnown.known p.2
 
 private instance (priority := high) {α : Type} [CapturedKnown α] :
-    KeepsKey (term.Terms × env.Environment × synthetic.Context × nbe.Store × alloc.vec.Vec U32 × α) :=
-  ⟨fun key p => (p.2.1, CapturedKnown.known p.2.2.2.2.2, p.2.2.1, p.2.2.2.2.1) = key⟩
+    KeepsKey (term.Terms × env.Environment × synthetic.Context × nbe.Store × alloc.vec.Vec U32 ×
+      alloc.vec.Vec (U32 × Option U32) × α) :=
+  ⟨fun key p => (p.2.1, CapturedKnown.known p.2.2.2.2.2.2, p.2.2.1, p.2.2.2.2.1, p.2.2.2.2.2.1) = key⟩
 
 -- The probe loop returns a flattened engine with an expanded view prefix.
 private instance (priority := high) {α : Type} [CapturedKnown α] :
     KeepsKey (core.result.Result Bool nbe.Fail × term.Terms × Slice scope_backend.PackedNode ×
       Slice (Array U32 2#usize) × Slice env.DeclMeta × env.Environment × synthetic.Context ×
-      nbe.Store × alloc.vec.Vec U32 × α) :=
-  ⟨fun key ⟨_, _, _, _, _, ev, ctx, _, params, tail⟩ =>
-    (ev, CapturedKnown.known tail, ctx, params) = key⟩
+      nbe.Store × alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Option U32) × α) :=
+  ⟨fun key ⟨_, _, _, _, _, ev, ctx, _, params, locals, tail⟩ =>
+    (ev, CapturedKnown.known tail, ctx, params, locals) = key⟩
 
 private instance : KeepsKey nbe.Known := ⟨fun k x => x = k.2.1⟩
 private instance : KeepsKey env.Environment := ⟨fun k x => x = k.1⟩
 private instance : KeepsKey synthetic.Context := ⟨fun k x => x = k.2.2.1⟩
 
 private theorem eq_key {k : EngineKey} {e : env.Environment} {kn : nbe.Known}
-    {c : synthetic.Context} {ps : alloc.vec.Vec U32}
-    (he : e = k.1) (hk : kn = k.2.1) (hc : c = k.2.2.1) (hp : ps = k.2.2.2) :
-    (e, kn, c, ps) = k := by
+    {c : synthetic.Context} {ps : alloc.vec.Vec U32} {ls : alloc.vec.Vec (U32 × Option U32)}
+    (he : e = k.1) (hk : kn = k.2.1) (hc : c = k.2.2.1) (hp : ps = k.2.2.2.1) (hl : ls = k.2.2.2.2) :
+    (e, kn, c, ps, ls) = k := by
   cases k
-  subst e kn c ps
+  subst e kn c ps ls
   rfl
 
 private theorem keyEnv {a b : EngineKey} (h : a = b) : a.1 = b.1 := congrArg Prod.fst h
 private theorem keyKnown {a b : EngineKey} (h : a = b) : a.2.1 = b.2.1 := congrArg (·.2.1) h
 private theorem keyContext {a b : EngineKey} (h : a = b) : a.2.2.1 = b.2.2.1 :=
   congrArg (·.2.2.1) h
-private theorem keyParams {a b : EngineKey} (h : a = b) : a.2.2.2 = b.2.2.2 :=
-  congrArg (·.2.2.2) h
+private theorem keyParams {a b : EngineKey} (h : a = b) : a.2.2.2.1 = b.2.2.2.1 :=
+  congrArg (·.2.2.2.1) h
+private theorem keyLocals {a b : EngineKey} (h : a = b) : a.2.2.2.2 = b.2.2.2.2 :=
+  congrArg (·.2.2.2.2) h
 
 private def keyFrameType (f : Expr) (parameters : Array Bool) : MetaM Expr := do
   withLocalDeclD `key (mkConst ``EngineKey) fun key => do
@@ -165,7 +171,7 @@ private partial def proveKey (facts : Array (Expr × Expr)) (goal : Expr) : Meta
         for (proof, type) in facts do
           let some (ty, _, _) := type.eq? | continue
           unless ← withDefault <| isDefEq ty (mkConst ``EngineKey) do continue
-          for projection in [``keyEnv, ``keyKnown, ``keyContext, ``keyParams] do
+          for projection in [``keyEnv, ``keyKnown, ``keyContext, ``keyParams, ``keyLocals] do
             let p ← mkAppM projection #[proof]
             if ← withDefault <| isDefEq (← inferType p) goal then return some p
     if let some (_, lhs, rhs) := goal.eq? then
@@ -174,7 +180,7 @@ private partial def proveKey (facts : Array (Expr × Expr)) (goal : Expr) : Meta
         let theoremExpr ← mkConstWithFreshMVarLevels ``eq_key
         let (args, _, concl) ← forallMetaTelescope (← inferType theoremExpr)
         if !(← isDefEq concl goal) then return none
-        for arg in args[5:].toArray do
+        for arg in args[6:].toArray do
           let some p ← proveKey facts (← instantiateMVars (← inferType arg)) | return none
           arg.mvarId!.assign p
         return some (← instantiateMVars (mkAppN theoremExpr args))
