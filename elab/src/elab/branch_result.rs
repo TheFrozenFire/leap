@@ -92,7 +92,7 @@ impl BranchRealizationMemo {
         })
     }
 
-    pub(super) fn fingerprint(e: &Elab<crate::meta::Meta>) -> (usize, usize, usize, usize, usize, usize, usize, usize, usize, usize, usize, usize, usize, usize, u64) {
+    pub(super) fn fingerprint(e: &Elab<crate::meta::Meta>) -> ([usize; 14], u64) {
         let mut total_consts = 0usize;
         let mut total_recs = 0usize;
         let mut installed_recs = 0usize;
@@ -107,7 +107,7 @@ impl BranchRealizationMemo {
                 }
             }
         }
-        (
+        ([
             e.realized_by.len(),
             total_consts,
             total_recs,
@@ -122,8 +122,7 @@ impl BranchRealizationMemo {
             e.branch_decls.len(),
             e.superseded.len(),
             (e.realization_owners_generation as usize) + e.realized_for.len() + e.realizations_of.len() + e.realizations_off.len() + e.realization_barriers.len() + e.unsafe_cliques.len() + e.replayed.len() + e.proof_branches.len(),
-            key_xor,
-        )
+        ], key_xor)
     }
 
     pub(super) fn install(&self, e: &mut Elab<crate::meta::Meta>) -> Result<(), String> {

@@ -87,11 +87,14 @@ impl ProofStepDelta {
 pub(super) type ProofStepLog = Arc<Mutex<Vec<Arc<Mutex<ProofStepDelta>>>>>;
 
 /// Command-thread capture state for O(delta) monotonic step emission.
+type RealizationMemoFp = ([usize; 14], u64);
+
 #[derive(Default)]
 pub(super) struct ProofStepCapture {
     module_wm: BranchModuleWatermark,
     ext_tracker: BranchExtensionStateTracker,
     scope_len: usize,
+    cached_realization_memo: Option<(RealizationMemoFp, Arc<BranchRealizationMemo>)>,
 }
 
 /// Theorem signature and transient header state needed to elaborate one eligible proof body on a worker thread.
@@ -100,7 +103,7 @@ pub(super) struct BranchProofSignature {
     pub(super) step_log: ProofStepLog,
     transient: BranchTransientHeader,
     native_scope: BranchNativeScope,
-    realization_memo: BranchRealizationMemo,
+    realization_memo: Arc<BranchRealizationMemo>,
     options: BranchScopeOptions,
     body: BranchBodyInputs,
     commit: BranchCommitInputs,
@@ -181,7 +184,14 @@ impl BranchProofSignature {
         let t1 = Instant::now();
         let native_scope = BranchNativeScope::capture(&e.scope, &e.m, &e.file_text)?;
         let t1b = Instant::now();
-        let realization_memo = BranchRealizationMemo::capture(e)?;
+        let rm_fp = BranchRealizationMemo::fingerprint(e);
+        let realization_memo = if let Some((prev_fp, prev_memo)) = &cap.cached_realization_memo && *prev_fp == rm_fp {
+            Arc::clone(prev_memo)
+        } else {
+            let memo = Arc::new(BranchRealizationMemo::capture(e)?);
+            cap.cached_realization_memo = Some((rm_fp, Arc::clone(&memo)));
+            memo
+        };
         let t2 = Instant::now();
         let prev_scope_len = cap.scope_len;
         let (options, ext_scope, new_scope_len, ext_states) = lean_meta::with_proof_runtime(e, |rt| {

@@ -126,6 +126,13 @@ struct PoolStats {
     lints_inline: usize,
     lints_completed: usize,
     capture_us: u64,
+    cap_mod_us: u64,
+    cap_trans_us: u64,
+    cap_scope_us: u64,
+    cap_realize_us: u64,
+    cap_ext_us: u64,
+    cap_body_us: u64,
+    cap_other_us: u64,
     lint_capture_us: u64,
     drain_wait_us: u64,
     lint_wait_us: u64,
@@ -310,7 +317,7 @@ impl ProofPoolSession {
             let workers = self.pool.as_ref().map_or(0, ProofPool::worker_count);
             let (ic_env, ic_conv, ic_tact, ic_decl, d_lctx, d_inst, d_term, d_map) = super::lean_meta::take_worker_iconv_breakdown_us();
             eprintln!(
-                "proof-pool {module}: workers={workers}/{} proofs={}/{} refused={} lints={}/{} (inline={}) cap={:.1}ms(l={:.1}ms) wait={:.1}ms(l={:.1}ms) w_elab={:.1}ms w_iconv={:.1}ms(env={:.0} conv={:.0} tact={:.0} decl={:.0}[lctx={:.0} inst={:.0} term={:.0} map={:.0}]) w_lint={:.1}ms",
+                "proof-pool {module}: workers={workers}/{} proofs={}/{} refused={} lints={}/{} (inline={}) cap={:.1}ms[mod={:.0} tr={:.0} sc={:.0} rl={:.0} ext={:.0} bd={:.0} oth={:.0}](l={:.1}ms) wait={:.1}ms(l={:.1}ms) w_elab={:.1}ms w_iconv={:.1}ms(env={:.0} conv={:.0} tact={:.0} decl={:.0}[lctx={:.0} inst={:.0} term={:.0} map={:.0}]) w_lint={:.1}ms",
                 self.max_workers,
                 self.stats.committed,
                 self.stats.dispatched,
@@ -319,6 +326,13 @@ impl ProofPoolSession {
                 self.stats.lints_dispatched,
                 self.stats.lints_inline,
                 self.stats.capture_us as f64 / 1000.0,
+                self.stats.cap_mod_us as f64 / 1000.0,
+                self.stats.cap_trans_us as f64 / 1000.0,
+                self.stats.cap_scope_us as f64 / 1000.0,
+                self.stats.cap_realize_us as f64 / 1000.0,
+                self.stats.cap_ext_us as f64 / 1000.0,
+                self.stats.cap_body_us as f64 / 1000.0,
+                self.stats.cap_other_us as f64 / 1000.0,
                 self.stats.lint_capture_us as f64 / 1000.0,
                 self.stats.drain_wait_us as f64 / 1000.0,
                 self.stats.lint_wait_us as f64 / 1000.0,
@@ -363,7 +377,7 @@ pub(super) fn try_dispatch_eligible_body(
         &mut session.capture,
         &session.step_log,
     );
-    let (sig, _timing) = match captured {
+    let (sig, timing) = match captured {
         Ok(ok) => ok,
         Err(_) => {
             session.stats.refused += 1;
@@ -372,6 +386,13 @@ pub(super) fn try_dispatch_eligible_body(
         }
     };
     session.stats.capture_us += t0.elapsed().as_micros() as u64;
+    session.stats.cap_mod_us += timing.mod_delta_us;
+    session.stats.cap_trans_us += timing.trans_us;
+    session.stats.cap_scope_us += timing.scope_us;
+    session.stats.cap_realize_us += timing.realize_us;
+    session.stats.cap_ext_us += timing.ext_states_us;
+    session.stats.cap_body_us += timing.body_us;
+    session.stats.cap_other_us += timing.other_us;
 
     let cmd_info_epoch = if commit.info_enabled {
         e.lean_meta_next_info_epoch()
