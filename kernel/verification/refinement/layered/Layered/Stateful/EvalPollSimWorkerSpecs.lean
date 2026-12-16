@@ -6615,7 +6615,7 @@ private def ProjectKept (n : U32) (en next : nbe.Engine) : Prop :=
   (∀ t, TermsPhysOK t → KeepsPhys.keeps t en → KeepsPhys.keeps t next) ∧
   (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
     KeepsNames.keeps ctx en → n.val < ctx.count → KeepsNames.keeps ctx next) ∧
-  (next.env, next.known, next.context, next.params) = (en.env, en.known, en.context, en.params)
+  (next.env, next.known, next.context, next.params, next.locals) = (en.env, en.known, en.context, en.params, en.locals)
 
 private theorem WorkerKept.project {en next : nbe.Engine} {n : U32} (kept : WorkerKept en next) :
     ProjectKept n en next :=
@@ -7256,7 +7256,7 @@ private def FieldKept (pi : nbe.Pi) (n : U32) (en next : nbe.Engine) : Prop :=
   (∀ t, TermsPhysOK t → KeepsPhys.keeps t en → KeepsPhys.keeps t pi → KeepsPhys.keeps t next) ∧
   (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
     KeepsNames.keeps ctx en → n.val < ctx.count → KeepsNames.keeps ctx next) ∧
-  (next.env, next.known, next.context, next.params) = (en.env, en.known, en.context, en.params)
+  (next.env, next.known, next.context, next.params, next.locals) = (en.env, en.known, en.context, en.params, en.locals)
 
 private theorem FieldKept.trans {pi : nbe.Pi} {n : U32} {en first last : nbe.Engine}
     (a : FieldKept pi n en first) (b : ProjectKept n first last) : FieldKept pi n en last :=
@@ -7925,7 +7925,7 @@ private def SpineChecked (pi : nbe.Pi) (head : nbe.Head) (en next : nbe.Engine) 
   (∀ t, TermsPhysOK t → KeepsPhys.keeps t en → KeepsPhys.keeps t pi → KeepsPhys.keeps t next) ∧
   (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
     KeepsNames.keeps ctx en → KeepsNames.keeps ctx head → KeepsNames.keeps ctx next) ∧
-  (next.env, next.known, next.context, next.params) = (en.env, en.known, en.context, en.params)
+  (next.env, next.known, next.context, next.params, next.locals) = (en.env, en.known, en.context, en.params, en.locals)
 
 set_option hygiene false in
 local macro "spine_diagnostic " extra:num : tactic => `(tactic| (

@@ -21665,7 +21665,7 @@ private theorem block_flat_generate_recursor_struct {s₁ cur out : parse.Input}
 
 end FlatUnsafePhys
 
-/-- m3-inductive §2.1: the flat-route unsafe layout at the actual installed rows, proved from the front data
+/-- m3-inductive §2.1, §2.6: the flat-route unsafe layout at the actual installed rows, proved from the front data
 transported over `hExtAll`, the output store core and the actual accepted `generate` run (`Recursors::rule` RHS
 shape and recursor ordering). -/
 private theorem block_flat_unsafe_layout {s₁ cur out : parse.Input} {k : Model.K} {g : RepGhost} {rows : List Model.Row}
