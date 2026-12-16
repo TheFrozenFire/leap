@@ -15,6 +15,7 @@
 - Parallel builds wake the zygote installer whenever `publish_cached` marks a ready module uncached, a stale checkpoint is withdrawn, or a deferred import settles synchronously, preventing `no lane running and no module ready while some are unpublished` panics on partial-cache worktree builds.
 - Auxiliary declaration naming matches stock Lean 4.36's `auxDeclNGen` semantics across `where finally`, `realizeConst` and memoized cross-branch realization replays, `autoParam`, `unsafe` elaboration, `fun_induction`/`fun_cases`, structure/elaborator command-level forks, and MData-preserving `auxLemmasExt` caching, eliminating stock `.olean` conversion mismatches such as `ByteArray.utf8DecodeChar?.assemble₁._proof_3`.
 - A program that walks every declaration of a project built from source by Leap can find a few more declarations than with stock Lean: 87 more of about 182,600 on one large verification project. Commands still exit normally; only the declaration count differs.
+- If you delete an older installed release that has the same toolchain as a newer one, builds made with it can stop with a panic naming a missing `.oleap` file under that release's directory. Recreate its directory as a link to the newer release instead of deleting it: `ln -s 4.36-0.8 ~/.leap/toolchains/4.36.0/OLD-TAG`.
 
 ## 4.36-0.7
 
