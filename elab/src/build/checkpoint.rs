@@ -1080,8 +1080,10 @@ impl<'a> Zygote<'a> {
                 module_digests[j] = Some(d);
             }
         }
-        let mut zygote = Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, root: lanes.root.clone(), restages: 0,
-            simp_restages: 0, last_simp_file: None, inst_restages: 0, last_inst_file: None, installed_count: 0,
+        let settled: Vec<bool> = (0..n).map(|k| k >= layout.deps && held.present[k]).collect();
+        let installed_count = settled.iter().filter(|&&b| b).count();
+        let zygote = Zygote { cx, layout, stripe, lane, held, settled, trace, kernels: 0, root: lanes.root.clone(), restages: 0,
+            simp_restages: 0, last_simp_file: None, inst_restages: 0, last_inst_file: None, installed_count,
             learned: Default::default(), persisted_learned: Default::default(), prepared_since_ir_release: 0, cache,
             uncached: vec![false; n], unrecorded, module_keys, published: vec![None; n], parser_reports: Default::default(), lane_module: vec![None; lanes.count],
             ended: Vec::new(), absorbed_directory: false, uncached_count: 0, install_stamp: (u64::MAX, 0), progress, reported: vec![false; n], needs_verify,
@@ -1680,7 +1682,6 @@ impl<'a> Zygote<'a> {
             progress_buf.push_str(&line);
             prepublished_buf.push_str(&format!("{k}\t{line}"));
             self.published[k] = Some(Some(hit.artifact));
-            self.published_rows[k] = Some(row);
             self.reported[k] = true;
             self.lane.set_published(k);
         }
