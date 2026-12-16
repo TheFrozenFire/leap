@@ -4196,13 +4196,13 @@ mod tests {
             super::super::user_cache::Entry {
                 artifact: h,
                 public_hash: h,
-                kernel_deps_hash: h,
+                kernel_deps_hash: Some(h),
                 messages: String::new(),
                 reads: Vec::new(),
                 missing_reads: Vec::new(),
                 stock_files: Vec::new(),
                 path_dependent: false,
-                index_snapshot: Vec::new(),
+                index_snapshot: None,
             },
         );
         let mk_hits = |override_0: Option<Option<crate::artifact::Hash>>| {
