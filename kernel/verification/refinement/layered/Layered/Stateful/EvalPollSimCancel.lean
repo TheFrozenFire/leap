@@ -11488,6 +11488,402 @@ private theorem l014_cancel_iota_step (own : Option InputId) (x : IotaInput) :
     exact iota_recursor_cancel own x d params indices motives minors rules k ind calls ih _ _ _ run legal ready
   all_goals family_stop
 
+open Lean Meta Elab Term in
+private def spinePart (fn phase : Name) : MetaM Expr := do
+  let some e := (← getConstInfo fn).value? | throwError "missing spine body"
+  let step := (``MBody.bind, 0)
+  let start := (``MBody.bind, 1)
+  let yes := (``dite, 1)
+  let left := (``Sum.casesOn, 1)
+  let arg := [step, step, start]
+  let body := [step, step, step, start, left]
+  if phase == `arg then return ← cancelContinuation e arg
+  if phase == `check then return ← cancelContinuation e (arg ++ [yes, step, start, left])
+  if phase == `body then return ← cancelContinuation e body
+  if phase == `push then return ← cancelContinuation e (body ++ [step, step, step, step, start])
+  if phase == `finish then return ← cancelContinuation e (body ++ [step, step, step, step, step, start, left])
+  throwError "unknown spine phase"
+
+open Lean Meta Elab Term in
+local elab "first_spine " phase:ident : term =>
+  spinePart ``Engine.infer_compound_loop1_loop1.member phase.getId
+open Lean Meta Elab Term in
+local elab "second_spine " phase:ident : term =>
+  spinePart ``Engine.infer_compound_loop1_loop2.member phase.getId
+
+private noncomputable def first_arg := first_spine arg
+private noncomputable def first_check := first_spine check
+private noncomputable def first_body := first_spine body
+private noncomputable def first_push := first_spine push
+private noncomputable def first_finish := first_spine finish
+private noncomputable def second_arg := second_spine arg
+private noncomputable def second_check := second_spine check
+private noncomputable def second_body := second_spine body
+private noncomputable def second_push := second_spine push
+private noncomputable def second_finish := second_spine finish
+
+private abbrev SpineArg := nbe.Engine × Usize × nbe.EnvId × Usize × U32 × U32
+private abbrev SpineBuffer := nbe.Engine × nbe.EnvId × Std.Array nbe.V 16#usize × Usize
+private abbrev SpineError := core.result.Result nbe.V nbe.Fail × nbe.Engine
+private def spineErrorExit (r : SpineError) := cancelExit (resultFailed r.1) r.2
+private def spinePushExit (s : SpineBuffer ⊕ SpineError) :=
+  s.elim (fun p => cancelExit false p.1) spineErrorExit
+private def spineValueExit (s : (nbe.Engine × nbe.V) ⊕ SpineError) :=
+  s.elim (fun p => cancelExit false p.1) spineErrorExit
+
+-- The packed-spine iterators carry many read-only arguments. Recover them from the run.
+open Lean Meta Elab Term in
+local elab "spine_frame% " h:ident : term => do
+  let run ← elabTerm h none
+  let some (_, lhs, rhs) := (← inferType run).eq? | throwError "expected iterator equation"
+  let lhs := lhs.consumeMData.headBeta
+  let args := lhs.getAppArgs
+  let en := args[1]!
+  let fields ← #[`native, `wanted, `aborted, `probe].mapM fun field => mkProjection en field
+  let frame := mkAppN (mkConst (Rec.recThmName lhs.getAppFn.constName!)) (fields ++ args ++ #[rhs.appArg!])
+  let initial ← fields.mapM fun e => mkEqRefl e
+  let input ← mkAppM ``And.intro #[initial[2]!, initial[3]!]
+  let input ← mkAppM ``And.intro #[initial[1]!, input]
+  let input ← mkAppM ``And.intro #[initial[0]!, input]
+  return mkApp2 frame input run
+
+set_option hygiene false in
+local macro "spine_push_cancel " fn:ident : tactic => `(tactic| (
+  intro calls ih q out rest run legal ready
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  unfold $fn at run
+  by_cases zero : bound = 0#u16
+  · obtain ⟨ret, stop⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos zero).symm.trans run)
+    iterate 2 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    cases Result.ok_injective ret
+    exact .noReads (fun _ => ready) stop.symm
+  replace run := (evalWith_dite_neg zero).symm.trans run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨mask, start, read, run⟩ := bind_body_ok run
+  refine quiet_read_then_member ?_ read (member_prefix consumed _ _ run) ?_
+  · reads_within
+  obtain ⟨_, cut⟩ := body_prefix _ _ read
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨bit, _, run⟩ := bind_lift_ok run
+  obtain ⟨s, mid, step, run⟩ := MBody.evalWith_bind_ok run
+  have post : CancelMemberPost (spineValueExit s) start mid := by
+    have run := step
+    step_require ((bit != 0#u64) = true)
+    obtain ⟨⟨r, _⟩, _, call, run⟩ := bind_call_ok run
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+    cases r <;> cases Result.ok_injective ret <;> exact (ih _ _ _ _ _ call).2 legal ready
+  obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+  rcases s with ⟨en, v⟩ | _
+  case inr =>
+    cases Result.ok_injective ret
+    exact post
+  obtain ⟨_, cut⟩ := member_prefix consumed _ _ step
+  refine cancel_compose_after_false cut (post.false_of_success cut rfl) ⟨[], rfl⟩ ?_
+  obtain ⟨⟨next, _, _⟩, flush, ret⟩ := bind_eq_ok ret
+  iterate 2 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+  cases Result.ok_injective ret
+  refine .noReads (fun _ => ?_) rfl
+  change next.aborted = false
+  split at flush
+  · obtain ⟨_, _, flush⟩ := bind_eq_ok flush
+    obtain ⟨⟨_, _⟩, loop, flush⟩ := bind_eq_ok flush
+    cases Result.ok_injective flush
+    exact (spine_frame% loop).1.2.2.1.trans (post.1 rfl)
+  cases Result.ok_injective flush
+  exact post.1 rfl))
+
+private theorem first_push_cancel (own : Option InputId) (x : In Engine.infer_compound_loop1_loop1.index)
+    (arg : SpineArg) (bp : scope_backend.PackedNode) (bound : U16) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => AllReplies (LegalReply pureClosures own) q → arg.1.aborted = false →
+        CancelMemberPost (spinePushExit out) q rest) (first_push x arg bp bound) := by
+  spine_push_cancel first_push
+
+private theorem second_push_cancel (own : Option InputId) (x : In Engine.infer_compound_loop1_loop2.index)
+    (arg : SpineArg) (bp : scope_backend.PackedNode) (bound : U16) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => AllReplies (LegalReply pureClosures own) q → arg.1.aborted = false →
+        CancelMemberPost (spinePushExit out) q rest) (second_push x arg bp bound) := by
+  spine_push_cancel second_push
+
+private abbrev SpineDone := nbe.Engine × nbe.Ty × Usize
+private def spineStepExit {α : Type} (engine : α → nbe.Engine) (s : SpineError ⊕ α ⊕ SpineDone) :=
+  s.elim spineErrorExit (fun t => t.elim (fun p => cancelExit false (engine p)) (fun p => cancelExit false p.1))
+
+set_option hygiene false in
+local macro "spine_finish_cancel " fn:ident : tactic => `(tactic| (
+  intro calls ih q out rest run legal ready
+  unfold $fn at run
+  obtain ⟨choice, test, run⟩ := bind_lift_ok run
+  cases choice
+  case inr =>
+    obtain ⟨ret, stop⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective ret
+    split at test
+    case isFalse => cases Result.ok_injective test
+    iterate 2 obtain ⟨_, _, test⟩ := bind_eq_ok test
+    split at test
+    case isFalse => cases Result.ok_injective test
+    obtain ⟨⟨_, _⟩, _, test⟩ := bind_eq_ok test
+    cases Result.ok_injective test
+    exact .noReads (fun _ => ready) stop.symm
+  cancel_reject (buf.2.2.2 = 0#usize)
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨r, _⟩, _, call, run⟩ := bind_call_ok run
+  obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+  cases r <;> cases Result.ok_injective ret <;> exact (ih _ _ _ _ _ call).2 legal ready))
+
+private theorem first_finish_cancel (own : Option InputId) (x : In Engine.infer_compound_loop1_loop1.index)
+    (arg : SpineArg) (bp : scope_backend.PackedNode) (buf : SpineBuffer) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => AllReplies (LegalReply pureClosures own) q → buf.1.aborted = false →
+        CancelMemberPost (spineStepExit (fun p => p.1) out) q rest) (first_finish x arg bp buf) := by
+  spine_finish_cancel first_finish
+
+private theorem second_finish_cancel (own : Option InputId) (x : In Engine.infer_compound_loop1_loop2.index)
+    (arg : SpineArg) (bp : scope_backend.PackedNode) (buf : SpineBuffer) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => AllReplies (LegalReply pureClosures own) q → buf.1.aborted = false →
+        CancelMemberPost (spineStepExit (fun p => p.1) out) q rest) (second_finish x arg bp buf) := by
+  spine_finish_cancel second_finish
+
+set_option hygiene false in
+local macro "spine_body_cancel " fn:ident push:ident finish:ident : tactic => `(tactic| (
+  intro calls ih q out rest run legal ready
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  unfold $fn at run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  cancel_quiet_read bp
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨bound, _, run⟩ := bind_lift_ok run
+  obtain ⟨route, mid, step, run⟩ := MBody.evalWith_bind_ok run
+  have post := $push own x arg bp bound calls ih _ _ _ step legal ready
+  obtain ⟨s, _, branch, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+  have same : s = out := by cases s <;> exact Result.ok_injective ret
+  subst out
+  rcases route with buf | _
+  case inr =>
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok branch
+    cases Result.ok_injective ret
+    exact post
+  obtain ⟨_, cut⟩ := member_prefix consumed _ _ step
+  exact cancel_compose_after_false cut (post.false_of_success cut rfl) (member_prefix consumed _ _ branch)
+    ($finish own x arg bp buf calls ih _ _ _ branch (allReplies_suffix (cut ▸ legal)) (post.1 rfl))))
+
+private theorem first_body_cancel (own : Option InputId) (x : In Engine.infer_compound_loop1_loop1.index)
+    (arg : SpineArg) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => AllReplies (LegalReply pureClosures own) q → arg.1.aborted = false →
+        CancelMemberPost (spineStepExit (fun p => p.1) out) q rest) (first_body x arg) := by
+  spine_body_cancel first_body first_push_cancel first_finish_cancel
+
+private theorem second_body_cancel (own : Option InputId) (x : In Engine.infer_compound_loop1_loop2.index)
+    (arg : SpineArg) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => AllReplies (LegalReply pureClosures own) q → arg.1.aborted = false →
+        CancelMemberPost (spineStepExit (fun p => p.1) out) q rest) (second_body x arg) := by
+  spine_body_cancel second_body second_push_cancel second_finish_cancel
+
+private abbrev SpineDomain := nbe.Engine × nbe.EnvId × Usize × nbe.V
+private def spineCheckExit (s : SpineError ⊕ SpineError ⊕ SpineArg) :=
+  s.elim spineErrorExit (fun t => t.elim spineErrorExit (fun p => cancelExit false p.1))
+
+set_option hygiene false in
+local macro "spine_check_cancel " fn:ident : tactic => `(tactic| (
+  intro calls ih q out rest run legal ready
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  unfold $fn at run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  cancel_quiet_read eager
+  obtain ⟨⟨r, first⟩, mid, step, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ step).2 legal ready
+  cases r
+  case Err =>
+    obtain ⟨_, liftRun, run⟩ := bind_lift_ok run
+    cases Result.ok_injective liftRun
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective ret
+    exact post
+  obtain ⟨_, cut⟩ := consumed _ _ _ _ _ step
+  refine cancel_compose_after_false cut (post.false_of_success cut rfl) (member_prefix consumed _ _ run) ?_
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨pair, _, compare, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨⟨r, next⟩, _, call, compare⟩ := bind_call_ok compare
+  obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok compare
+  cases Result.ok_injective ret
+  have post := (ih _ _ _ _ _ call).2 legal (post.1 rfl)
+  cases r
+  case Err =>
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective ret
+    exact post
+  rename_i yes _
+  obtain ⟨_, cut⟩ := consumed _ _ _ _ _ call
+  refine cancel_compose_after_false cut (post.false_of_success cut rfl) (member_prefix consumed _ _ run) ?_
+  have legal := allReplies_suffix (cut ▸ legal)
+  have ready : next.aborted = false := post.1 rfl
+  cancel_reject (yes = true)
+  obtain ⟨⟨en, _⟩, restore, run⟩ := bind_lift_ok run
+  have fixed : en.aborted = false := by
+    split at restore
+    case h_1 =>
+      cases Result.ok_injective restore
+      exact ready
+    iterate 2 obtain ⟨_, _, restore⟩ := bind_eq_ok restore
+    obtain ⟨⟨_, _⟩, loop, restore⟩ := bind_eq_ok restore
+    cases Result.ok_injective restore
+    exact (spine_frame% loop).1.2.2.1.trans ready
+  obtain ⟨⟨r, _⟩, _, tail, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ tail).2 legal fixed
+  obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+  cases r
+  case Err =>
+    cases Result.ok_injective ret
+    exact post
+  obtain ⟨⟨_, _⟩, _, ret⟩ := bind_eq_ok ret
+  cases Result.ok_injective ret
+  obtain ⟨_, cut⟩ := consumed _ _ _ _ _ tail
+  exact cancel_compose_after_false cut (post.false_of_success cut rfl) ⟨[], rfl⟩
+    (.noReads (fun h => by cases h) rfl)))
+
+private theorem first_check_cancel (own : Option InputId) (x : In Engine.infer_compound_loop1_loop1.index)
+    (idx : Usize) (a : U32) (dom : SpineDomain) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => AllReplies (LegalReply pureClosures own) q → dom.1.aborted = false →
+        CancelMemberPost (spineCheckExit out) q rest) (first_check x idx a dom) := by
+  spine_check_cancel first_check
+
+private theorem second_check_cancel (own : Option InputId) (x : In Engine.infer_compound_loop1_loop2.index)
+    (idx : Usize) (a : U32) (dom : SpineDomain) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => AllReplies (LegalReply pureClosures own) q → dom.1.aborted = false →
+        CancelMemberPost (spineCheckExit out) q rest) (second_check x idx a dom) := by
+  spine_check_cancel second_check
+
+private def spineDomainExit (s : SpineDomain ⊕ SpineError) :=
+  s.elim (fun p => cancelExit false p.1) spineErrorExit
+private def spineArgExit (s : SpineArg ⊕ SpineError) :=
+  s.elim (fun p => cancelExit false p.1) spineErrorExit
+
+set_option hygiene false in
+local macro "spine_domain_call" : tactic => `(tactic| (
+  obtain ⟨⟨r, _⟩, _, call, run⟩ := bind_call_ok run
+  obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+  cases r <;> cases Result.ok_injective ret <;> exact (ih _ _ _ _ _ call).2 legal ready))
+
+set_option hygiene false in
+local macro "spine_arg_cancel " fn:ident checkArg:ident : tactic => `(tactic| (
+  intro calls ih q out rest run legal ready
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  unfold $fn at run
+  step_require (x.2.1 = true)
+  obtain ⟨route, mid, step, run⟩ := MBody.evalWith_bind_ok run
+  have post : CancelMemberPost (spineDomainExit route) q mid := by
+    have run := step
+    by_cases empty : x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = 0#usize
+    · replace run := (evalWith_dite_pos empty).symm.trans run
+      first
+      | spine_domain_call
+      | by_cases missing : core.option.Option.is_none x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = true
+        · replace run := (evalWith_dite_pos missing).symm.trans run
+          spine_domain_call
+        replace run := (evalWith_dite_neg missing).symm.trans run
+        spine_domain_call
+    replace run := (evalWith_dite_neg empty).symm.trans run
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨⟨r, _, _, _⟩, _, call, run⟩ := bind_call_ok run
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+    cases r <;> cases Result.ok_injective ret <;> exact (ih _ _ _ _ _ call).2 legal ready
+  obtain ⟨s, _, branch, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+  have checked : CancelMemberPost (spineCheckExit s) q rest := by
+    rcases route with dom | _
+    case inr =>
+      obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok branch
+      cases Result.ok_injective ret
+      exact post
+    obtain ⟨_, cut⟩ := member_prefix consumed _ _ step
+    exact cancel_compose_after_false cut (post.false_of_success cut rfl) (member_prefix consumed _ _ branch)
+      ($checkArg own x idx a dom calls ih _ _ _ branch (allReplies_suffix (cut ▸ legal)) (post.1 rfl))
+  obtain ⟨_, mapRun, ret⟩ := bind_eq_ok ret
+  rcases s with _ | _ | _ <;> cases Result.ok_injective mapRun <;> cases Result.ok_injective ret <;> exact checked))
+
+private theorem first_arg_cancel (own : Option InputId) (x : In Engine.infer_compound_loop1_loop1.index)
+    (idx : Usize) (a : U32) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => AllReplies (LegalReply pureClosures own) q → x.1.aborted = false →
+        CancelMemberPost (spineArgExit out) q rest) (first_arg x idx a) := by
+  spine_arg_cancel first_arg first_check_cancel
+
+private theorem second_arg_cancel (own : Option InputId) (x : In Engine.infer_compound_loop1_loop2.index)
+    (idx : Usize) (a : U32) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => AllReplies (LegalReply pureClosures own) q → x.1.aborted = false →
+        CancelMemberPost (spineArgExit out) q rest) (second_arg x idx a) := by
+  spine_arg_cancel second_arg second_check_cancel
+
+private def spineDoneExit (s : SpineError ⊕ SpineDone) :=
+  s.elim spineErrorExit (fun p => cancelExit false p.1)
+
+set_option hygiene false in
+local macro "spine_loop_cancel " fn:ident argStep:ident bodyStep:ident : tactic => `(tactic| (
+  unfold $fn at run
+  obtain ⟨idx, _, run⟩ := bind_lift_ok run
+  obtain ⟨a, _, run⟩ := bind_lift_ok run
+  obtain ⟨route, mid, step, run⟩ := MBody.evalWith_bind_ok run
+  have post := $argStep own x idx a calls ih _ _ _ step legal ready
+  obtain ⟨s, _, branch, resume⟩ := MBody.evalWith_bind_ok run
+  rcases route with arg | _
+  case inr =>
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok branch
+    cases Result.ok_injective ret
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok resume
+    cases Result.ok_injective ret
+    exact post
+  obtain ⟨_, cut⟩ := member_prefix consumed _ _ step
+  have legal := allReplies_suffix (cut ▸ legal)
+  have bodyPost := $bodyStep own x arg calls ih _ _ _ branch legal (post.1 rfl)
+  obtain ⟨_, after⟩ := member_prefix consumed _ _ branch
+  obtain ⟨_, last⟩ := member_prefix consumed _ _ resume
+  refine cancel_compose_after_false cut (post.false_of_success cut rfl)
+    ⟨_, by rw [after, last, List.append_assoc]⟩ ?_
+  rcases s with _ | next | _
+  case inr.inl =>
+    have tail := ih _ _ _ _ _ (MBody.evalWith_call_ok resume)
+    exact cancel_compose_after_false after (bodyPost.false_of_success after rfl) tail.1
+      (tail.2 (allReplies_suffix (after ▸ legal)) (bodyPost.1 rfl))
+  all_goals
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok resume
+    cases Result.ok_injective ret
+    exact bodyPost))
+
+private theorem l014_cancel_first_spine_step (own : Option InputId) (x : In Engine.infer_compound_loop1_loop1.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.infer_compound_loop1_loop1.index x)
+      (members Engine.infer_compound_loop1_loop1.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  intro legal ready
+  change x.1.aborted = false at ready
+  change CancelMemberPost (spineDoneExit out) q rest
+  rw [show members Engine.infer_compound_loop1_loop1.index = Engine.infer_compound_loop1_loop1.member from
+    member_eq% Engine.infer_compound_loop1_loop1.index] at run
+  spine_loop_cancel Engine.infer_compound_loop1_loop1.member first_arg_cancel first_body_cancel
+
+private theorem l014_cancel_second_spine_step (own : Option InputId) (x : In Engine.infer_compound_loop1_loop2.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.infer_compound_loop1_loop2.index x)
+      (members Engine.infer_compound_loop1_loop2.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  intro legal ready
+  change x.1.aborted = false at ready
+  change CancelMemberPost (spineDoneExit out) q rest
+  rw [show members Engine.infer_compound_loop1_loop2.index = Engine.infer_compound_loop1_loop2.member from
+    member_eq% Engine.infer_compound_loop1_loop2.index] at run
+  spine_loop_cancel Engine.infer_compound_loop1_loop2.member second_arg_cancel second_body_cancel
+
 private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x : In i) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
   by_cases member : i = Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index
@@ -11517,6 +11913,12 @@ private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x
   by_cases member : i = Engine.infer_compound_loop0.index
   · subst i
     exact l014_cancel_infer_loop_step own x
+  by_cases member : i = Engine.infer_compound_loop1_loop1.index
+  · subst i
+    exact l014_cancel_first_spine_step own x
+  by_cases member : i = Engine.infer_compound_loop1_loop2.index
+  · subst i
+    exact l014_cancel_second_spine_step own x
   by_cases member : i = Engine.infer.index
   · subst i
     exact l014_cancel_infer_step own x
