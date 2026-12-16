@@ -63,7 +63,7 @@ Fields of `OpenObligations` (`Obligations.lean`, `SemanticObligations.lean`, `Se
 | `settleQuotient` | `declareQuotType` arm of `M1EntryStep`, `quotient_package_entry_sound` | `hPropProj`/`hHeadTy`/`hCkBridge` derived; the bridge | W4 | 8 |
 | `settleFlagged` | `coupled_install_unsafe`; flagged arm of `StepDeclCore` | the bridge (zero logical entries) | W4 | 7 |
 | `settleInductive` | `InductiveEndToEnd.lean`, `RecursorIH.lean`, `CheckBlock.lean` | the recursor bridge for `ctors ≠ []`; restriction (B); literal-Π families | W1 | 9 |
-| `settleNestedInductive` | `CheckBlockNested.lean`, `NestedRestore.lean` | the nested frames (`NestedPassFrame`, `NestedPrefixFrame`, `RestoredFrame`) | W1 | 10 |
+| `settleNestedInductive` | `NestedPrefix.lean`, `GenerateNested.lean`, `NestedRestore.lean` | the nested frames (`NestedPrefixFrameAt`, `RestoredFrame`) | W1 | 10 |
 | `queryWhnf`, `queryInfer`, `queryDefEq` | `query_answer_soundP` (`Stateful/QueryLoopP.lean`), which concludes `Model.Answers`, with the `queryPeel*` lemmas (`Stateful/Query.lean`) | the bridge at C's target | W4 | 8 |
 
 ## Closed transcripts
