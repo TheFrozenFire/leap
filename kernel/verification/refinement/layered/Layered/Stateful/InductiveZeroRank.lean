@@ -3679,7 +3679,9 @@ private theorem copyLevelsGoTerms :
       subst out
       exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, he, hmemo⟩
 
-private theorem copy_levels_terms_frame {t t' : term.Terms} {e : U32} {ps ls : Slice U32}
+/-- Name-blind `inductive::copy_levels` frame: preserves `TermsPhysOK`, `TermsPrefix`, `TermsMetaKept`, and
+bounds the result handle on acceptance without requiring `TermNamesIn`. -/
+theorem copy_levels_terms_frame {t t' : term.Terms} {e : U32} {ps ls : Slice U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (ht : TermsPhysOK t) (he : e.val < termLen t.scope)
     (hcall : inductive.copy_levels t e ps ls = .ok (r, t')) :

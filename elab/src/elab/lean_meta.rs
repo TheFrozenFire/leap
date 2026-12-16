@@ -299,6 +299,11 @@ pub struct MetaHost<C: Core> {
     fresh_marks: Vec<(u64, Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>, messages::SavedScope, crate::core::RecursionDepth)>,
     message_scope: Option<messages::Caller>,
     formatting_message: bool,
+    /// Synchronous `addDecl` kernel refusals returned to Lean code during the current command:
+    /// each entry keeps the thrown `Exception.error`'s `MessageData` object and its failure text.
+    sync_kernel_refusals: Vec<(Obj, String)>,
+    /// Active synchronous kernel refusal being processed by `Lean.logAt` / `Lean.Elab.logException`.
+    log_at_kernel_refusal: Option<String>,
     /// While native code logs a Lean exception's message: the live environment it was thrown in, which the logged
     /// message is formatted in.
     thrown_environment: Option<std::rc::Rc<LiveEnvironment>>,
@@ -2055,6 +2060,8 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         fresh_marks: Vec::new(),
         message_scope: None,
         formatting_message: false,
+        sync_kernel_refusals: Vec::new(),
+        log_at_kernel_refusal: None,
         thrown_environment: None,
         forward_depth: 0,
         forwarded_parser_entries: Vec::new(),
@@ -3740,15 +3747,55 @@ pub struct ExportedRegions {
     pub exported_cold_entries_hash: [u8; 32],
 }
 
+/// Stock `.olean` emits this extension in exported entries while Leap resolves `Lean.getOriginalConstKind?` natively
+/// from the private constant table. Original kinds of `Exported::Axiom` declarations are hashed directly into
+/// `pub_hash` by [`crate::build::interface::compute_self_digests`].
+const PRIVATE_CONST_KINDS_EXT: &str = "_private.Lean.OriginalConstKind.0.Lean.privateConstKindsExt";
+
 fn exported_part_hash<C: Core>(rt: &mut Rt<MetaHost<C>>, tag: &str, root: Option<Ref<'_>>) -> Result<[u8; 32], String> {
     let Some(root) = root else {
         return Ok(crate::build::interface::empty_exported_entries_hash());
     };
     let exported = root.field(0);
-    if exported.array_size() == 0 {
+    let n = exported.array_size();
+    if n == 0 {
         return Ok(crate::build::interface::empty_exported_entries_hash());
     }
-    let compacted = compact_entries(rt, tag, exported)?;
+    let ext_name = |pair: Ref<'_>| lean_rt::name::to_string(pair.field(0).downcast().expect("extension name"));
+    let mut needs_canonicalize = false;
+    let mut prev: Option<String> = None;
+    for k in 0..n {
+        let pair = exported.array_get(k);
+        let name = ext_name(pair);
+        if name == PRIVATE_CONST_KINDS_EXT || pair.field(1).array_size() == 0 {
+            needs_canonicalize = true;
+            break;
+        }
+        if prev.as_ref().is_some_and(|p| *p > name) {
+            needs_canonicalize = true;
+            break;
+        }
+        prev = Some(name);
+    }
+    if !needs_canonicalize {
+        let compacted = compact_entries(rt, tag, exported)?;
+        return Ok(*blake3::hash(&compacted.bytes).as_bytes());
+    }
+    let mut pairs: Vec<(String, Obj)> = Vec::with_capacity(n);
+    for k in 0..n {
+        let pair = exported.array_get(k);
+        let name = ext_name(pair);
+        if name == PRIVATE_CONST_KINDS_EXT || pair.field(1).array_size() == 0 {
+            continue;
+        }
+        pairs.push((name, pair.to_owned()));
+    }
+    if pairs.is_empty() {
+        return Ok(crate::build::interface::empty_exported_entries_hash());
+    }
+    pairs.sort_by(|a, b| a.0.cmp(&b.0));
+    let filtered = Obj::array(pairs.into_iter().map(|(_, p)| p));
+    let compacted = compact_entries(rt, tag, filtered.borrow())?;
     Ok(*blake3::hash(&compacted.bytes).as_bytes())
 }
 
@@ -5177,6 +5224,13 @@ impl<C: Core> Elab<C> {
     pub(super) fn restore_frame_selection(&mut self) {
         let Some(mut meta) = Meta::enter(self) else { return };
         layers::restore_frame_selection(&mut meta.rt).expect("the frames' record layers are selected again");
+    }
+
+    /// Drop synchronous `addDecl` kernel-refusal tracking at the end of a top-level command.
+    pub(super) fn clear_sync_kernel_refusals(&mut self) {
+        let Some(mut meta) = Meta::enter(self) else { return };
+        meta.rt.host.sync_kernel_refusals.clear();
+        meta.rt.host.log_at_kernel_refusal = None;
     }
 
     /// A native realization completed for Lean code adds its constants to the caller's environment together.

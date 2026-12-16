@@ -1735,13 +1735,13 @@ impl<'a> Zygote<'a> {
             };
             let mut flag_iter = stand_in_flags.into_iter();
             for (k, hit) in ready.into_iter().zip(entries) {
+                changed = true;
                 let Some(PrecomputedHit { entry, from_iface, iface_key, digests }) = hit else {
                     self.uncached[k] = true;
                     self.uncached_count += 1;
                     continue;
                 };
                 let is_stand_in = flag_iter.next().expect("stand-in flag for hit");
-                changed = true;
                 let m = &self.layout.names[k];
                 if !entry.messages.is_empty() {
                     let file = self.cx.out.join(format!("{m}.messages"));
@@ -2174,6 +2174,7 @@ impl<'a> Zygote<'a> {
             needs_verify: bool,
         }
         let mut batch: Vec<BatchItem> = Vec::new();
+        let mut skipped_published: Vec<usize> = Vec::new();
         for k in self.layout.deps..n {
             if self.settled[k] || !self.lane.is_published(k) || self.in_flight_repacks.contains_key(&k) { continue; }
             let directly_needed = (self.exact_set && self.lane.selected[k] && self.iface_hit[k])
@@ -2195,7 +2196,12 @@ impl<'a> Zygote<'a> {
                 if !needed[k] { continue; }
             }
             // An import still to be built decides whether this module's checkpoint is this build's once it is.
-            if self.lane.imports[k].iter().any(|&j| !planned_in_batch[j]) { continue; }
+            if self.lane.imports[k].iter().any(|&j| !planned_in_batch[j]) {
+                if self.lane.imports[k].iter().all(|&j| self.lane.is_published(j)) {
+                    skipped_published.push(k);
+                }
+                continue;
+            }
             let likely_repack = self.iface_hit[k] && self.baseline_overrides[k].is_none() && self.cx.e.m.kernel.is_some();
             if likely_repack {
                 if repack_slots == 0 {
@@ -2553,11 +2559,17 @@ impl<'a> Zygote<'a> {
         if !repack_wave.is_empty() {
             self.dispatch_repacks(repack_wave);
         }
-        if deferred_repack {
+        let newly_installable = skipped_published.iter().any(|&k| {
+            self.lane.is_published(k)
+                && !self.settled[k]
+                && self.lane.imports[k].iter().all(|&j| self.settled[j])
+        });
+        let withdrew = (self.lane.changes, self.uncached_count) != stamp;
+        if deferred_repack || newly_installable || withdrew {
             self.install_stamp = (u64::MAX, 0);
         }
         self.finish_install_housekeeping(installed, installed_before, paused, remaining);
-        paused
+        paused || newly_installable || withdrew
     }
 
     /// Whether a retired predecessor kernel worker is still alive (draining lingering sessions).
