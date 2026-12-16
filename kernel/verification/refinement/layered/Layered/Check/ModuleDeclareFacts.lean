@@ -2,6 +2,10 @@ import Layered.Check.ModuleOwnerTrace
 import Layered.Check.CallDecls
 import Layered.Check.MutualDecls
 import Layered.Check.CallFacts
+import Layered.Check.ModuleLocalPlacement
+import Layered.Check.ModulePayloadStore
+import Layered.Check.ModulePayloadWrites
+import ModuleTheory.ModuleTheorem
 import LeapRefinement.EndStatement.ModulePlans
 
 /-!

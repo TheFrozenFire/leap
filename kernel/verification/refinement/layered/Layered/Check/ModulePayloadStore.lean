@@ -1,7 +1,10 @@
 import Layered.Check.ModuleReplayNames
 import Layered.Check.QuotientReplayFrame
+import Layered.Check.ModuleLocalPlacement
 import Layered.Session.Import
+import Layered.Session.Views
 import Layered.Nbe.Physical.EngineTermsFrame
+import ModuleTheory.Coupling
 
 /-! # Physical stores through an artifact payload -/
 

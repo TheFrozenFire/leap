@@ -1,6 +1,8 @@
 import LeapRefinement.EndStatement.ModuleGraph
 import Layered.Check.ModuleCommit
 import Layered.Check.ModuleDirectImports
+import Layered.Check.ModuleManifestWrites
+import Layered.Check.ModulePayloadWrites
 import Layered.Check.NativeFrame
 import Layered.Check.NativeVerdicts
 import Layered.Session.Names
