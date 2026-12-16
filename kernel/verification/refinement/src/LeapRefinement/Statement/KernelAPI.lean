@@ -18,7 +18,7 @@ namespace Leap.EndStatement
 
 /-! ### Handles and kernel types -/
 
-/-- Logical identifier of a live Rust kernel state object (`Input`).
+/-- Logical identifier of a Rust kernel state object (`Input`).
 Fresh logical identifier assigned to each normally returned `Input::new` creation (§1.1). -/
 abbrev InputId := Nat
 

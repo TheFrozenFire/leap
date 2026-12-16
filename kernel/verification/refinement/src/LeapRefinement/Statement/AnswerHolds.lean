@@ -90,7 +90,7 @@ abbrev OrientedRuleRhs {ζ : Sigs} {E : Env ζ} (ρ : Roles E) {ι : IndSig}
     (psRec : List Name) (idx : ι.SortIdx) (c : Fin (ι.allNctors idx)) (rhs : Term) : Prop :=
   Model.OrientedRuleRhs ρ.coord η decor psRec idx c rhs
 
-/-- An inspected safe declaration row matches the type, kind, body, inductive layout, and recursor rules of its entry in `E`.
+/-- An inspected safe declaration row matches the type, kind, definition body (for definitions, not opaque rows), inductive layout, and recursor rules of its entry in `E`.
 An inspected safe row `row` matches what the calculus defines for its role `rc` in `E`. -/
 def RowMatchesE {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (row : Row)
     (rc : RoleCoord (ζ := ζ)) : Prop :=

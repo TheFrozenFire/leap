@@ -43,7 +43,7 @@ def Decl.value? : Decl → Option (Term × Bool)
   | .theorem _ v | .opaque _ v _ => some (v, false)
   | _ => none
 
-/-- Returns `true` when `d` is a theorem declaration (whose type must inhabit `Prop`). -/
+/-- Returns `true` when `d` is a theorem declaration. -/
 def Decl.isTheorem : Decl → Bool
   | .theorem .. => true
   | _ => false

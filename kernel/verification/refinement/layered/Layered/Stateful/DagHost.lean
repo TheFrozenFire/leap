@@ -72,7 +72,7 @@ def WritebackM6 : (c : CallM6) → ArgsM6 c → CallReturnM6 c → Type
   | .newRoot _, _, _ | .nameNativeModule .., _, _ | .enterRootView .., _, _ | .rollbackModuleArtifact .., _, _
   | .thaw .., _, _ | .bindCheckers .., _, _ => parse.Input
 
-/-- Process-log ABI bundle for the multi-process kernel interface (`CallM6`, `HostStateM6`, `DropM6`). -/
+/-- Process-log ABI bundle for the multi-process kernel interface (`HostStateM6`, `DropM6`, `CallM6`, `ArgsM6`, `CallReturnM6`, `WritebackM6`). -/
 def m6ABI : ABI := ⟨HostStateM6, DropM6, CallM6, ArgsM6, CallReturnM6, WritebackM6⟩
 
 /-! ### Entry code -/
@@ -392,7 +392,7 @@ inductive EnvFilePreservesStaging {code : CodeTable m6ABI} {p : Nat}
       (tail : EnvFilePreservesStaging atom src i (history ++ [l]) mid steps rEnd) :
       EnvFilePreservesStaging atom src i history r (l :: steps) rEnd
 
-/-- Operating-system assumption that no external file operation modifies a relied-on snapshot's temporary staging file between creation and rename.
+/-- Operating-system assumption that for a relied-on snapshot write, between exclusive creation and rename, every external file operation neither changes the temporary file's contents nor redirects its path.
 For a relied `writeBootstrap` activation `owner`, along one realized replay of `σ` reaching the rename state `r`
 and continuing through `after ++ rest` to `σ.now`, `before` contains `owner`'s exclusive creating `fileOpen`
 (`opts.createNewFlag = true`) at `src` binding `(src, iSrc)`, and every intervening `envFile` observation along that

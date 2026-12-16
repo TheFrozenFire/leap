@@ -278,7 +278,7 @@ inductive ExecPinnedM6 (b : BuildIdentity) : List CallEventM6 → Prop where
   | snoc {p : List CallEventM6} {ev : CallEventM6} :
       ExecPinnedM6 b p → StepGraphM6 (endStateM6 p) ev → ExecPinnedM6 b (p ++ [ev])
 
-/-- Return-ordered transcript of one concurrent multi-process run of build `b` whose relied-on snapshot writes satisfy external staging stability (`StagingUnmodifiedM6`).
+/-- The calls and returns of one process in a multi-process build `b`, in return order, for a concurrent run whose relied-on snapshot writes satisfy `StagingUnmodifiedM6`.
 The transcripts of one process's runs of build `b`: the returns of a concurrent host run whose relied
 bootstrap writes satisfy `StagingUnmodifiedM6`. -/
 def RunsM6 (b : BuildIdentity) (relied : Nat → Prop) (tr : TranscriptM6) : Prop :=
@@ -2527,8 +2527,7 @@ def CallM6.entry : CallM6 → AbiEntry
   | .cloneCheckers _ => .checkersClone
   | .bindCheckers .. => .bindCheckers
 
-/-- Every kernel entry point invoked by either consumer of build `b` is modeled by `CallM6`, except the stateless path helper `snapshot::path`.
-Every `leap-kernel` entry point invoked by either consumer of build `b` is modeled by `CallM6`,
+/-- Every `leap-kernel` entry point listed in either consumer inventory of build `b` is modeled by `CallM6`,
 except the stateless ABI-fingerprint helper `snapshot::path`. -/
 def InventoryModeledM6 (b : BuildIdentity) : Prop :=
   ∀ e, e ∈ b.elaborator.inventory ∨ e ∈ b.cli.inventory →

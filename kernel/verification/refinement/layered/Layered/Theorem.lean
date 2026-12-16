@@ -22,7 +22,7 @@ namespace Leap.Statement
 
 open Leap.EndStatement
 
-/-- Main single-process soundness theorem: build `b` admits both an accepting and a rejecting run (`NonVacuous`), and every run of `b` produces a sound transcript (`SoundTranscript`). -/
+/-- Main single-session soundness theorem: under `ExtractionAndHostPremises b`, `Runs b` is non-vacuous (`NonVacuous`) and every transcript in `Runs b` is sound (`SoundTranscript`). -/
 theorem kernel_sound (b : BuildIdentity) (host : ExtractionAndHostPremises b) :
     NonVacuous (Runs b) ∧ ∀ (tr : Transcript), Runs b tr → SoundTranscript tr :=
   Layered.Stateful.kernel_sound_assembled b host

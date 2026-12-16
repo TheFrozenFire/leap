@@ -48,7 +48,7 @@ def Event.SinceLastRollback (ev : Event) (tr : Transcript) (j i : Nat) : Prop :=
 
 /-! ### Handle meanings along a transcript -/
 
-/-- Valid handle interpretation `ms` along transcript `tr`: agrees with every builder, inspection, and declaration, grows monotonically between rollbacks, and restores on rollback. -/
+/-- Valid handle interpretation `ms` along transcript `tr`: agrees with builders, name-key/level/node inspections, and successful declaration decoding, grows monotonically between rollbacks, and restores on rollback. -/
 structure Readable (tr : Transcript) (ms : Nat → InputId → Meaning) : Prop where
   base : ∀ i iid, (ms i iid).name 0#u32 = some .anonymous ∧ (ms i iid).level 0#u32 = some .zero
   built : ∀ i ev, tr[i]? = some ev → BuilderAgrees (ms i) ev (ms (i + 1))
@@ -125,7 +125,7 @@ def Decl.declaresRec (d : Decl) (n : Name) : Prop :=
       (∃ t₀ k, types.head? = some t₀ ∧ 1 ≤ k ∧ n = .str t₀.sig.name s!"rec_{k}")
   | _ => False
 
-/-- Subset `ds'` of `ds` is closed under references from its safe declarations and includes all built-in `spelledNames` declarations in `ds`.
+/-- List `ds'` is closed under references from its safe declarations (pulling in matching declarations from `ds`) and includes every `spelledNames` declaration in `ds`.
 `ds'` is a part of `ds` closed under dependency (§1.11). -/
 def DepClosed (ds ds' : List Decl) : Prop :=
   (∀ d ∈ ds', Decl.safe d = true → ∀ n ∈ d.mentions,

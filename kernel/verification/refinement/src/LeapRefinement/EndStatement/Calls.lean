@@ -691,7 +691,7 @@ structure ConsumerBuild where
   executable : ExecutableIdentity
   inventory : List AbiEntry
 
-/-- Identity of a Leap build pairing its kernel image with its elaborator and CLI consumer inventories (only `kernel` is used by the soundness theorems).
+/-- Identity of a Leap build pairing its kernel image with its elaborator and CLI consumer builds (whose inventories are read by the coverage predicates `InventoryModeled` and `InventoryModeledM6`).
 A deployed build (§§1, 5): its kernel image and its two consumers, the elaborator with its
 worker and the `leap` CLI. The two may share an executable. -/
 structure BuildIdentity where

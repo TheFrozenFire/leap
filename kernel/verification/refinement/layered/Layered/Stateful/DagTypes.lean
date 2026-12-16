@@ -285,7 +285,7 @@ def LoadBootstrapStep (isRoot : Bool) (backing : Backing) (secs : List (U32 × M
      else snapshot.load_bootstrap_mapped)
       backing (abiSections secs hsecs) (abiDigest tc) threads = .ok res
 
-/-- One completed multi-process kernel call paired with its pre-state, return value, post-state, and between-call caller observations. -/
+/-- One completed multi-process kernel call paired with its pre-state, return value, post-state, and the host observations recorded with it. -/
 structure CallEventM6 where
   call : CallM6
   pre : HostStateM6
@@ -315,7 +315,7 @@ inductive PoolAccess where
   | exclusive (pid : PoolId)
   deriving DecidableEq
 
-/-- Returns how a multi-process call accesses a checker-pool handle (`cloneCheckers` borrows shared, `bindCheckers` moves exclusively). -/
+/-- Returns how a multi-process call accesses a checker-pool handle (`cloneCheckers` uses it shared, `bindCheckers` uses it exclusively). -/
 def poolAccessM6 : CallM6 → PoolAccess
   | .cloneCheckers pid => .shared pid
   | .bindCheckers _ pid => .exclusive pid
