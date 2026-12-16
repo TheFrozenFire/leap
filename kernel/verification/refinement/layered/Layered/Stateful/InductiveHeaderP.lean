@@ -59,11 +59,18 @@ private theorem levelCopy_mk_imax_copy_wf {self self' : inductive.LevelCopy} {t 
     | (cases Result.ok_injective h; exact terms_level_copy_wf ht (by assumption))
     | exact levelCopy_mk_max_copy_wf ht h
 
-private theorem levelCopy_level_copy_wf :
+/-- `inductive::LevelCopy::level` preserves term-store well-formedness, level-arena well-formedness,
+and flat level-map hints. -/
+theorem levelCopy_level_copy_wf :
     ∀ (self : inductive.LevelCopy) (t : term.Terms) (l : U32)
       (out : (U32 × Bool) × inductive.LevelCopy × term.Terms),
       inductive.LevelCopy.level self t l = .ok out →
-      CopyStoreOK t → CopyStoreOK out.2.2 := by
+      (TermStoreWF t.scope ∧ ArenaWF t.u.levels ∧
+        ∀ fm, (alloc.sync.Arc.deref t.u.map.base).flat = some fm →
+          FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
+      TermStoreWF out.2.2.scope ∧ ArenaWF out.2.2.u.levels ∧
+        ∀ fm, (alloc.sync.Arc.deref out.2.2.u.map.base).flat = some fm →
+          FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
   partial_induct inductive.LevelCopy.level
   intro loop ih self t l out h ht
   obtain ⟨o, _, h⟩ := bind_eq_ok h
@@ -140,12 +147,20 @@ private theorem levelCopy_level_copy_wf :
         obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
         cases Result.ok_injective h; exact ht3
 
-private theorem copy_levels_go_loop_copy_wf (e c c1 : U32) (empty empty1 : Bool)
-    (us : smallvec.SmallVec (Array U32 4#usize) U32) (cache : CopyGoMap) :
+/-- `inductive::copy_levels::go_loop` preserves term-store well-formedness, level-arena well-formedness,
+and flat level-map hints. -/
+theorem copy_levels_go_loop_copy_wf (e c c1 : U32) (empty empty1 : Bool)
+    (us : smallvec.SmallVec (Array U32 4#usize) U32)
+    (cache : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global) :
     ∀ (iter : core.slice.iter.Iter U32) (t : term.Terms) (copy : inductive.LevelCopy)
       (acc : alloc.vec.Vec U32) (out : term.Terms × inductive.LevelCopy × alloc.vec.Vec U32),
       inductive.copy_levels.go_loop iter t e copy cache c empty c1 empty1 us acc = .ok out →
-      CopyStoreOK t → CopyStoreOK out.1 := by
+      (TermStoreWF t.scope ∧ ArenaWF t.u.levels ∧
+        ∀ fm, (alloc.sync.Arc.deref t.u.map.base).flat = some fm →
+          FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
+      TermStoreWF out.1.scope ∧ ArenaWF out.1.u.levels ∧
+        ∀ fm, (alloc.sync.Arc.deref out.1.u.map.base).flat = some fm →
+          FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
   partial_induct inductive.copy_levels.go_loop
   intro loop ih iter t copy acc out h ht
   obtain ⟨⟨o, iter1⟩, _, h⟩ := bind_eq_ok h
