@@ -17650,49 +17650,6 @@ theorem generate_inner_cone_reachable {s s' : parse.Input} {checks checks' : nbe
             ∀ n ∈ tm.mentions, ConeReachable before d sp blockHeads privHeads n) := by
   sorry
 
-/-- §2.9 item 5b (`inductive.Nested.restore_recursors` kernel footprint): restoring auxiliary
-recursors replaces every private auxiliary head via `nst.mapping`, `nst.ctor_mapping`, and `recmap`
-with `ConeReachable` (with `privHeads = []`) targets and introduces no constant outside
-`ConeReachable`. -/
-theorem restore_recursors_cone_reachable {nst : inductive.Nested} {s s' : parse.Input}
-    {generated restored : alloc.vec.Vec env.Decl}
-    {recmap : Slice (U32 × U32)}
-    {before : List Model.Entry} {d : Model.Decl} {sp blockHeads privHeads : List Model.Name}
-    (ht : TermsPhysOK s.t) (htn : TermNamesIn s.t s.env.names) (hkeys : NameKeysOK s.env)
-    (hnst : NestedWF nst s)
-    (hmapReach : ∀ p ∈ nst.mapping.val,
-      ∀ tm, DenotesTerm s p.2 tm →
-        ∀ n ∈ tm.mentions, ConeReachable before d sp blockHeads List.nil n)
-    (hctorMapReach : ∀ p ∈ nst.ctor_mapping.val,
-      ∃ nm, DenotesName s p.2.1 nm ∧ ConeReachable before d sp blockHeads List.nil nm)
-    (hrm : ∀ p ∈ recmap.val, p.1.val < arenaLen s.env.names ∧ p.2.val < arenaLen s.env.names ∧
-      ∃ nm, DenotesName s p.2 nm ∧ ConeReachable before d sp blockHeads List.nil nm)
-    (hprivCovered : ∀ nm ∈ privHeads,
-      (∃ p ∈ nst.mapping.val, DenotesName s p.1 nm) ∨
-      (∃ p ∈ nst.ctor_mapping.val, DenotesName s p.1 nm) ∨
-      (∃ p ∈ recmap.val, DenotesName s p.1 nm))
-    (hgen : ∀ rd ∈ generated.val,
-      DeclHandlesIn s.t rd ∧ DeclNamesIn (arenaLen s.env.names) rd ∧
-      (∀ tm, DenotesTerm s rd.ty tm →
-        ∀ n ∈ tm.mentions, ConeReachable before d sp blockHeads privHeads n) ∧
-      (∀ ps ix mt mn rules rk ind, rd.kind = .Recursor ps ix mt mn rules rk ind →
-        (∃ nm, DenotesName s ind nm ∧ ConeReachable before d sp blockHeads privHeads nm) ∧
-        ∀ rl ∈ rules.val,
-          (∃ nm, DenotesName s rl.ctor nm ∧ ConeReachable before d sp blockHeads privHeads nm) ∧
-          ∀ tm, DenotesTerm s rl.rhs tm →
-            ∀ n ∈ tm.mentions, ConeReachable before d sp blockHeads privHeads n))
-    (hcall : inductive.Nested.restore_recursors nst s generated recmap = .ok (.Ok restored, s')) :
-    ∀ rd ∈ restored.val,
-      (∀ tm, DenotesTerm s' rd.ty tm →
-        ∀ n ∈ tm.mentions, ConeReachable before d sp blockHeads List.nil n) ∧
-      (∀ ps ix mt mn rules rk ind, rd.kind = .Recursor ps ix mt mn rules rk ind →
-        (∃ nm, DenotesName s' ind nm ∧ ConeReachable before d sp blockHeads List.nil nm) ∧
-        ∀ rl ∈ rules.val,
-          (∃ nm, DenotesName s' rl.ctor nm ∧ ConeReachable before d sp blockHeads List.nil nm) ∧
-          ∀ tm, DenotesTerm s' rl.rhs tm →
-            ∀ n ∈ tm.mentions, ConeReachable before d sp blockHeads List.nil n) := by
-  sorry
-
 /-- §2.9 item 5 (set-level glue): recursor rows whose `refs` stay in `ConeReachable` (with empty
 `privHeads`) satisfy `Model.RefsInCone`. -/
 theorem generate_restore_cone_reachable {before : List Model.Entry} {d : Model.Decl}
@@ -21740,6 +21697,495 @@ private def blockStageRestoreMaps (b : BlockDecl) (reg : Registry) (genP : List 
     | .privCtor a c => if h : a < reg.length then
         ((ctorNames ⟨a, h⟩)[c]?).map .name else none
     | _ => none
+
+/-- A generator head whose ordinary names satisfy `C` and whose private recursor indices lie in `reg`. -/
+private def GenHeadClosed (C : Model.Name → Prop) (nreg : Nat) : GenHead → Prop
+  | .name n => C n
+  | .privRec a => a < nreg
+  | .privFam _ | .privCtor _ _ => True
+
+private theorem genTerm_allHeads_openAt {Q : GenHead → Prop} {xs : List Nat} {t : GenTerm}
+    (ht : GenTerm.AllHeads Q t) : GenTerm.AllHeads Q (t.openAt xs) := by
+  unfold OpenTermH.openAt
+  refine genTerm_allHeads_mapVars ?_ ?_ 0 ht
+  · intro d i; split <;> trivial
+  · intro _ _; trivial
+
+private theorem genTerm_allHeads_instLamsT {Q : GenHead → Prop} :
+    ∀ (vs : List GenTerm) (t out : GenTerm),
+      instLamsT t vs = some out →
+      GenTerm.AllHeads Q t → (∀ v ∈ vs, GenTerm.AllHeads Q v) →
+      GenTerm.AllHeads Q out
+  | [], t, out, hEq, ht, _ => by cases Option.some.inj hEq; exact ht
+  | v :: vs, t, out, hEq, ht, hvs => by
+    cases t with
+    | lam _ body =>
+      exact genTerm_allHeads_instLamsT vs _ out hEq
+        (genTerm_allHeads_substOne 0 ht.2 (hvs v List.mem_cons_self))
+        (fun w hw => hvs w (List.mem_cons_of_mem _ hw))
+    | _ => simp [instLamsT] at hEq
+
+private theorem genTerm_allHeads_toGen_closed {C : Model.Name → Prop} {nreg : Nat} :
+    ∀ (e : OpenTerm), (∀ n ∈ OpenTermH.allNames e, C n) →
+      GenTerm.AllHeads (GenHeadClosed C nreg) (OpenTerm.toGen e)
+  | .bound _, _ | .free _, _ | .sort _, _ | .natLit _, _ | .strLit _, _ => trivial
+  | .const hd _, he => by
+    cases hd with
+    | «name» n => exact he n (by simp [OpenTermH.allNames])
+    | priv _ => trivial
+  | .app f a, he =>
+    ⟨genTerm_allHeads_toGen_closed f (fun n hn => he n (List.mem_append_left _ hn)),
+     genTerm_allHeads_toGen_closed a (fun n hn => he n (List.mem_append_right _ hn))⟩
+  | .lam t b, he =>
+    ⟨genTerm_allHeads_toGen_closed t (fun n hn => he n (List.mem_append_left _ hn)),
+     genTerm_allHeads_toGen_closed b (fun n hn => he n (List.mem_append_right _ hn))⟩
+  | .pi t b, he =>
+    ⟨genTerm_allHeads_toGen_closed t (fun n hn => he n (List.mem_append_left _ hn)),
+     genTerm_allHeads_toGen_closed b (fun n hn => he n (List.mem_append_right _ hn))⟩
+  | .letE t v b, he =>
+    ⟨genTerm_allHeads_toGen_closed t (fun n hn => he n (List.mem_append_left _ (List.mem_append_left _ hn))),
+     genTerm_allHeads_toGen_closed v (fun n hn => he n (List.mem_append_left _ (List.mem_append_right _ hn))),
+     genTerm_allHeads_toGen_closed b (fun n hn => he n (List.mem_append_right _ hn))⟩
+  | .proj o _ s, he => by
+    refine ⟨?_, genTerm_allHeads_toGen_closed s (fun n hn => he n (by cases o <;> simp [OpenTermH.allNames, hn]))⟩
+    cases o with
+    | «name» n => exact he n (by simp [OpenTermH.allNames])
+    | priv _ => trivial
+
+private theorem auxTemplate_allHeads {C : Model.Name → Prop} {nreg : Nat}
+    {genP : List (OpenBinderH GenHead)} {key : Leap.SessionTheory.AuxKeyAt Leap.SessionTheory.SessionHead Model.Name}
+    {nm : Model.Name}
+    (hnm : C nm) (hargs : ∀ e ∈ key.abstractedParams, ∀ n ∈ e.allNames, C n) :
+    GenTerm.AllHeads (GenHeadClosed C nreg) (auxTemplate genP key nm) := by
+  refine genTerm_allHeads_openAt (genTerm_allHeads_toGen_closed _ ?_)
+  have hfold : ∀ (xs : List OpenTerm) (acc : OpenTerm),
+      (∀ n ∈ OpenTermH.allNames acc, C n) →
+      (∀ x ∈ xs, ∀ n ∈ OpenTermH.allNames x, C n) →
+      ∀ n ∈ OpenTermH.allNames (xs.foldl OpenTermH.app acc), C n := by
+    intro xs
+    induction xs with
+    | nil => intro acc ha _ n hn; exact ha n hn
+    | cons x xs ih =>
+      intro acc ha hxs n hn
+      refine ih (.app acc x) (fun m hm => ?_) (fun y hy => hxs y (List.mem_cons_of_mem _ hy)) n hn
+      rcases List.mem_append.mp hm with h1 | h2
+      · exact ha m h1
+      · exact hxs x List.mem_cons_self m h2
+  refine hfold _ _ (fun n hn => by simp [OpenTermH.allNames] at hn; subst hn; exact hnm) ?_
+  intro x hx n hn
+  obtain ⟨e, he, rfl⟩ := List.mem_map.mp hx
+  rw [openTerm_allNames_ofDExpr] at hn
+  exact hargs e he n hn
+
+private theorem restoreExprT_allHeads {Q : GenHead → Prop}
+    {P : List (OpenBinderH GenHead)} {template : GenHead → Option GenTerm}
+    {recName : GenHead → Option GenHead}
+    (hP : ∀ x ∈ P, GenTerm.AllHeads Q x.2)
+    (htpl : ∀ hd t, Q hd → template hd = some t → GenTerm.AllHeads Q t)
+    (hrec : ∀ hd hd', Q hd → recName hd = some hd' → Q hd') :
+    ∀ (e out : GenTerm), restoreExprT P template recName e = some out →
+      GenTerm.AllHeads Q e → GenTerm.AllHeads Q out := by
+  intro e
+  induction hn : sizeOf e using Nat.strong_induction_on generalizing e with
+  | _ sz ih =>
+    intro out hcall he
+    rw [restoreExprT.eq_def] at hcall
+    dsimp only at hcall
+    have hreb : ∀ (e0 : GenTerm), GenTerm.AllHeads Q e0 → sizeOf e0 = sz →
+        (match e0 with
+        | .app f a =>
+          (restoreExprT P template recName f).bind fun f' =>
+            (restoreExprT P template recName a).map (.app f')
+        | .lam A b =>
+          (restoreExprT P template recName A).bind fun A' =>
+            (restoreExprT P template recName b).map (.lam A')
+        | .pi A b =>
+          (restoreExprT P template recName A).bind fun A' =>
+            (restoreExprT P template recName b).map (.pi A')
+        | .letE A v b =>
+          (restoreExprT P template recName A).bind fun A' =>
+            (restoreExprT P template recName v).bind fun v' =>
+              (restoreExprT P template recName b).map (.letE A' v')
+        | .proj n i x => (restoreExprT P template recName x).map (.proj n i)
+        | x => some x) = some out → GenTerm.AllHeads Q out := by
+      intro e0 he0 hn0 hr
+      cases e0 with
+      | app f a =>
+        dsimp only at hr
+        obtain ⟨f', hf', hr⟩ := Option.bind_eq_some_iff.mp hr
+        obtain ⟨a', ha', rfl⟩ := Option.map_eq_some_iff.mp hr
+        exact ⟨ih (sizeOf f) (by subst hn0; simp only [OpenTermH.app.sizeOf_spec]; omega) f rfl f' hf' he0.1,
+               ih (sizeOf a) (by subst hn0; simp only [OpenTermH.app.sizeOf_spec]; omega) a rfl a' ha' he0.2⟩
+      | lam A b =>
+        dsimp only at hr
+        obtain ⟨A', hA', hr⟩ := Option.bind_eq_some_iff.mp hr
+        obtain ⟨b', hb', rfl⟩ := Option.map_eq_some_iff.mp hr
+        exact ⟨ih (sizeOf A) (by subst hn0; simp only [OpenTermH.lam.sizeOf_spec]; omega) A rfl A' hA' he0.1,
+               ih (sizeOf b) (by subst hn0; simp only [OpenTermH.lam.sizeOf_spec]; omega) b rfl b' hb' he0.2⟩
+      | pi A b =>
+        dsimp only at hr
+        obtain ⟨A', hA', hr⟩ := Option.bind_eq_some_iff.mp hr
+        obtain ⟨b', hb', rfl⟩ := Option.map_eq_some_iff.mp hr
+        exact ⟨ih (sizeOf A) (by subst hn0; simp only [OpenTermH.pi.sizeOf_spec]; omega) A rfl A' hA' he0.1,
+               ih (sizeOf b) (by subst hn0; simp only [OpenTermH.pi.sizeOf_spec]; omega) b rfl b' hb' he0.2⟩
+      | letE A v b =>
+        dsimp only at hr
+        obtain ⟨A', hA', hr⟩ := Option.bind_eq_some_iff.mp hr
+        obtain ⟨v', hv', hr⟩ := Option.bind_eq_some_iff.mp hr
+        obtain ⟨b', hb', rfl⟩ := Option.map_eq_some_iff.mp hr
+        exact ⟨ih (sizeOf A) (by subst hn0; simp only [OpenTermH.letE.sizeOf_spec]; omega) A rfl A' hA' he0.1,
+               ih (sizeOf v) (by subst hn0; simp only [OpenTermH.letE.sizeOf_spec]; omega) v rfl v' hv' he0.2.1,
+               ih (sizeOf b) (by subst hn0; simp only [OpenTermH.letE.sizeOf_spec]; omega) b rfl b' hb' he0.2.2⟩
+      | proj o i x =>
+        dsimp only at hr
+        obtain ⟨x', hx', rfl⟩ := Option.map_eq_some_iff.mp hr
+        exact ⟨he0.1, ih (sizeOf x) (by subst hn0; simp only [OpenTermH.proj.sizeOf_spec]; omega) x rfl x' hx' he0.2⟩
+      | bound _ | free _ | sort _ | const _ _ | natLit _ | strLit _ =>
+        cases Option.some.inj hr; exact he0
+    split at hcall
+    · rename_i hd us args hsp
+      have hspHeads := genTerm_allHeads_spine he
+      rw [hsp] at hspHeads
+      have hhd : Q hd := hspHeads.1
+      have hrargs : ∀ rs, (args.attach.mapM fun a => restoreExprT P template recName a.1) = some rs →
+          ∀ r ∈ rs, GenTerm.AllHeads Q r := by
+        intro rs hrs
+        have hgo : ∀ (xs : List { x // x ∈ args }) (ys : List GenTerm),
+            xs.mapM (fun a => restoreExprT P template recName a.1) = some ys →
+            ∀ r ∈ ys, GenTerm.AllHeads Q r := by
+          intro xs
+          induction xs with
+          | nil => intro ys hys r hr; cases Option.some.inj hys; cases hr
+          | cons a rest iha =>
+            intro ys hys
+            simp only [List.mapM_cons, Bind.bind, Pure.pure, Option.bind_eq_some_iff, Option.some.injEq] at hys
+            obtain ⟨y, hy, ys', hys', rfl⟩ := hys
+            intro r hr
+            rcases List.mem_cons.mp hr with rfl | hr
+            · exact ih (sizeOf a.1) (by subst hn; exact OpenTermH.spine_args_lt e a.1 (hsp ▸ a.2))
+                a.1 rfl r hy (hspHeads.2 a.1 a.2)
+            · exact iha ys' hys' r hr
+        exact hgo args.attach rs hrs
+      cases hrc : recName hd with
+      | some hd' =>
+        rw [hrc] at hcall
+        dsimp only at hcall
+        obtain ⟨rs, hrs, rfl⟩ := Option.map_eq_some_iff.mp hcall
+        exact genTerm_allHeads_apps (hrec hd hd' hhd hrc) (hrargs rs hrs)
+      | none =>
+        rw [hrc] at hcall
+        cases htp : template hd with
+        | none =>
+          rw [htp] at hcall
+          exact hreb e he hn (by cases e <;> exact hcall)
+        | some tpl =>
+          rw [htp] at hcall
+          dsimp only at hcall
+          split at hcall
+          · obtain ⟨rs, hrs, hcall⟩ := Option.bind_eq_some_iff.mp hcall
+            obtain ⟨body', hinst, rfl⟩ := Option.map_eq_some_iff.mp hcall
+            have hrsQ := hrargs rs hrs
+            have hbody' := genTerm_allHeads_instLamsT (rs.take P.length) _ body' hinst
+              (genTerm_allHeads_bindRaw true hP (htpl hd tpl hhd htp))
+              (fun v hv => hrsQ v (List.mem_of_mem_take hv))
+            exact genTerm_allHeads_apps hbody' (fun v hv => hrsQ v (List.mem_of_mem_drop hv))
+          · cases hcall
+    · exact hreb e he hn (by cases e <;> exact hcall)
+
+private theorem restoreBindersT_allHeads {Q : GenHead → Prop}
+    {P : List (OpenBinderH GenHead)} {template : GenHead → Option GenTerm}
+    {recName : GenHead → Option GenHead}
+    (hP : ∀ x ∈ P, GenTerm.AllHeads Q x.2)
+    (htpl : ∀ hd t, Q hd → template hd = some t → GenTerm.AllHeads Q t)
+    (hrec : ∀ hd hd', Q hd → recName hd = some hd' → Q hd')
+    {e out : GenTerm} (hcall : restoreBindersT P template recName e = some out)
+    (he : GenTerm.AllHeads Q e) :
+    GenTerm.AllHeads Q out := by
+  unfold restoreBindersT at hcall
+  obtain ⟨body, hopen, hcall⟩ := Option.bind_eq_some_iff.mp hcall
+  obtain ⟨body', hrest, rfl⟩ := Option.map_eq_some_iff.mp hcall
+  have hbody := genTerm_allHeads_openBindersT hopen he (genTerm_allHeads_vars P)
+  exact genTerm_allHeads_bindRaw _ hP (restoreExprT_allHeads hP htpl hrec body body' hrest hbody)
+
+private theorem genTerm_toTerm?_allHeads {C : Model.Name → Prop} {nreg : Nat} :
+    ∀ (e : GenTerm) (tm : Model.Term), GenTerm.toTerm? e = some tm →
+      GenTerm.AllHeads (GenHeadClosed C nreg) e → ∀ n ∈ tm.mentions, C n
+  | .bound _, _, h, _, _, hn | .free _, _, h, _, _, hn | .sort _, _, h, _, _, hn
+  | .natLit _, _, h, _, _, hn | .strLit _, _, h, _, _, hn => by
+    cases Option.some.inj h; cases hn
+  | .const hd _, _, h, he, n, hn => by
+    cases hd with
+    | «name» m =>
+      cases Option.some.inj h
+      simp only [Model.Term.mentions, List.mem_singleton] at hn
+      subst hn; exact he
+    | privFam _ | privCtor _ _ | privRec _ => cases h
+  | .app f a, _, h, he, n, hn => by
+    simp only [GenTerm.toTerm?, Bind.bind, Pure.pure, Option.bind_eq_some_iff, Option.some.injEq] at h
+    obtain ⟨tf, htf, ta, hta, rfl⟩ := h
+    rcases List.mem_append.mp hn with h1 | h2
+    · exact genTerm_toTerm?_allHeads f tf htf he.1 n h1
+    · exact genTerm_toTerm?_allHeads a ta hta he.2 n h2
+  | .lam d b, _, h, he, n, hn => by
+    simp only [GenTerm.toTerm?, Bind.bind, Pure.pure, Option.bind_eq_some_iff, Option.some.injEq] at h
+    obtain ⟨td, htd, tb, htb, rfl⟩ := h
+    rcases List.mem_append.mp hn with h1 | h2
+    · exact genTerm_toTerm?_allHeads d td htd he.1 n h1
+    · exact genTerm_toTerm?_allHeads b tb htb he.2 n h2
+  | .pi d b, _, h, he, n, hn => by
+    simp only [GenTerm.toTerm?, Bind.bind, Pure.pure, Option.bind_eq_some_iff, Option.some.injEq] at h
+    obtain ⟨td, htd, tb, htb, rfl⟩ := h
+    rcases List.mem_append.mp hn with h1 | h2
+    · exact genTerm_toTerm?_allHeads d td htd he.1 n h1
+    · exact genTerm_toTerm?_allHeads b tb htb he.2 n h2
+  | .letE t v b, _, h, he, n, hn => by
+    simp only [GenTerm.toTerm?, Bind.bind, Pure.pure, Option.bind_eq_some_iff, Option.some.injEq] at h
+    obtain ⟨tt, htt, tv, htv, tb, htb, rfl⟩ := h
+    rcases List.mem_append.mp hn with h12 | h3
+    · rcases List.mem_append.mp h12 with h1 | h2
+      · exact genTerm_toTerm?_allHeads t tt htt he.1 n h1
+      · exact genTerm_toTerm?_allHeads v tv htv he.2.1 n h2
+    · exact genTerm_toTerm?_allHeads b tb htb he.2.2 n h3
+  | .proj o _ s, _, h, he, n, hn => by
+    cases o with
+    | «name» nm =>
+      simp only [GenTerm.toTerm?, Bind.bind, Pure.pure, Option.bind_eq_some_iff, Option.some.injEq] at h
+      obtain ⟨ts, hts, rfl⟩ := h
+      rcases List.mem_cons.mp hn with rfl | hs
+      · exact he.1
+      · exact genTerm_toTerm?_allHeads s ts hts he.2 n hs
+    | privFam _ | privCtor _ _ | privRec _ => cases h
+
+private theorem list_mapM_mem {α β : Type} {f : α → Option β} {xs : List α} {ys : List β}
+    (h : xs.mapM f = some ys) : ∀ y ∈ ys, ∃ x ∈ xs, f x = some y := by
+  have hrel := List.mapM_eq_some_iff_forall₂.mp h
+  clear h
+  induction hrel with
+  | nil => intro _ hy; cases hy
+  | cons hhd _ ih =>
+    intro y hy
+    rcases List.mem_cons.mp hy with rfl | hy
+    · exact ⟨_, List.mem_cons_self, hhd⟩
+    · obtain ⟨x, hx, hfx⟩ := ih y hy
+      exact ⟨x, List.mem_cons_of_mem _ hx, hfx⟩
+
+private theorem restoreViewsT_allHeads {Q : GenHead → Prop}
+    {regEmpty : Bool} {P : List (OpenBinderH GenHead)}
+    {template : GenHead → Option GenTerm} {recName ownerName ctorLabel : GenHead → Option GenHead}
+    {G restored : List GeneratedMemberG}
+    (hP : ∀ x ∈ P, GenTerm.AllHeads Q x.2)
+    (htpl : ∀ hd t, Q hd → template hd = some t → GenTerm.AllHeads Q t)
+    (hrecM : ∀ hd hd', Q hd → recName hd = some hd' → Q hd')
+    (hownM : ∀ hd hd', Q hd → ownerName hd = some hd' → Q hd')
+    (hctorM : ∀ hd hd', Q hd → ctorLabel hd = some hd' → Q hd')
+    (hG : ∀ m ∈ G, Q m.name ∧ Q m.owner ∧ GenTerm.AllHeads Q m.type ∧
+      ∀ rl ∈ m.rules, Q rl.1 ∧ GenTerm.AllHeads Q rl.2.2)
+    (hrest : RestoreViewsT regEmpty P template recName ownerName ctorLabel G = some restored) :
+    ∀ m ∈ restored, Q m.name ∧ Q m.owner ∧ GenTerm.AllHeads Q m.type ∧
+      ∀ rl ∈ m.rules, Q rl.1 ∧ GenTerm.AllHeads Q rl.2.2 := by
+  unfold RestoreViewsT at hrest
+  split at hrest
+  · cases Option.some.inj hrest; exact hG
+  · intro m hm
+    obtain ⟨g, hg, hfg⟩ := list_mapM_mem hrest m hm
+    have hgc := hG g hg
+    obtain ⟨ty, hty, hfg⟩ := Option.bind_eq_some_iff.mp hfg
+    obtain ⟨rls, hrls, rfl⟩ := Option.map_eq_some_iff.mp hfg
+    refine ⟨?_, ?_, restoreBindersT_allHeads hP htpl hrecM hty hgc.2.2.1, ?_⟩
+    · cases hrn : recName g.name with
+      | none => exact hgc.1
+      | some hd' => exact hrecM g.name hd' hgc.1 hrn
+    · cases hon : ownerName g.owner with
+      | none => exact hgc.2.1
+      | some hd' => exact hownM g.owner hd' hgc.2.1 hon
+    · intro rl hrl
+      obtain ⟨gr, hgr, hfr⟩ := list_mapM_mem hrls rl hrl
+      have hgrc := hgc.2.2.2 gr hgr
+      obtain ⟨rhs', hrhs, rfl⟩ := Option.map_eq_some_iff.mp hfr
+      refine ⟨?_, restoreBindersT_allHeads hP htpl hrecM hrhs hgrc.2⟩
+      cases hcn : ctorLabel gr.1 with
+      | none => exact hgrc.1
+      | some hd' => exact hctorM gr.1 hd' hgrc.1 hcn
+
+private theorem blockStageRestoreMaps_closed {C : Model.Name → Prop}
+    {b : BlockDecl} {reg : Registry} {genP : List (OpenBinderH GenHead)}
+    {ctorNames : Fin reg.length → List Model.Name}
+    (hreg : ∀ a : Fin reg.length,
+      C reg[a].key.containerOcc ∧
+      (∀ cn ∈ ctorNames a, C cn) ∧
+      (∀ e ∈ reg[a].key.abstractedParams, ∀ n ∈ e.allNames, C n) ∧
+      (∀ t, b.types[0]? = some t → C (.str t.sig.name s!"rec_{a.val + 1}"))) :
+    let M := blockStageRestoreMaps b reg genP ctorNames
+    (∀ hd t, GenHeadClosed C reg.length hd → M.template hd = some t →
+      GenTerm.AllHeads (GenHeadClosed C reg.length) t) ∧
+    (∀ hd hd', GenHeadClosed C reg.length hd → M.recName hd = some hd' →
+      GenHeadClosed C reg.length hd') ∧
+    (∀ hd hd', GenHeadClosed C reg.length hd → M.ownerName hd = some hd' →
+      GenHeadClosed C reg.length hd') ∧
+    (∀ hd hd', GenHeadClosed C reg.length hd → M.ctorLabel hd = some hd' →
+      GenHeadClosed C reg.length hd') := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro hd t _ ht
+    cases hd with
+    | privFam a =>
+      dsimp only [blockStageRestoreMaps] at ht
+      split at ht
+      · rename_i ha
+        cases Option.some.inj ht
+        exact auxTemplate_allHeads (hreg ⟨a, ha⟩).1 (hreg ⟨a, ha⟩).2.2.1
+      · cases ht
+    | privCtor a c =>
+      dsimp only [blockStageRestoreMaps] at ht
+      split at ht
+      · rename_i ha
+        obtain ⟨cn, hcn, rfl⟩ := Option.map_eq_some_iff.mp ht
+        exact auxTemplate_allHeads ((hreg ⟨a, ha⟩).2.1 cn (List.mem_of_getElem? hcn)) (hreg ⟨a, ha⟩).2.2.1
+      · cases ht
+    | «name» _ | privRec _ => cases ht
+  · intro hd hd' hhd hr
+    cases hd with
+    | privRec a =>
+      dsimp only [blockStageRestoreMaps] at hr
+      obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hr
+      exact (hreg ⟨a, hhd⟩).2.2.2 t ht
+    | «name» _ | privFam _ | privCtor _ _ => cases hr
+  · intro hd hd' _ ho
+    cases hd with
+    | privFam a =>
+      dsimp only [blockStageRestoreMaps] at ho
+      obtain ⟨e, he, rfl⟩ := Option.map_eq_some_iff.mp ho
+      have ha : a < reg.length := by
+        by_contra hge
+        rw [List.getElem?_eq_none (Nat.le_of_not_lt hge)] at he; cases he
+      rw [List.getElem?_eq_getElem ha] at he
+      cases Option.some.inj he
+      exact (hreg ⟨a, ha⟩).1
+    | «name» _ | privCtor _ _ | privRec _ => cases ho
+  · intro hd hd' _ hc
+    cases hd with
+    | privCtor a c =>
+      dsimp only [blockStageRestoreMaps] at hc
+      split at hc
+      · rename_i ha
+        obtain ⟨cn, hcn, rfl⟩ := Option.map_eq_some_iff.mp hc
+        exact (hreg ⟨a, ha⟩).2.1 cn (List.mem_of_getElem? hcn)
+      · cases hc
+    | «name» _ | privFam _ | privRec _ => cases hc
+
+private theorem toMemberT?_allHeads {C : Model.Name → Prop} {nreg : Nat}
+    {restored : List GeneratedMemberG} {pkg : GeneratedPackageT}
+    (hrestClosed : ∀ m ∈ restored,
+      GenHeadClosed C nreg m.name ∧ GenHeadClosed C nreg m.owner ∧
+      GenTerm.AllHeads (GenHeadClosed C nreg) m.type ∧
+      ∀ rl ∈ m.rules, GenHeadClosed C nreg rl.1 ∧ GenTerm.AllHeads (GenHeadClosed C nreg) rl.2.2)
+    (htoMem : restored.mapM GeneratedMemberG.toMemberT? = some pkg) :
+    ∀ gm ∈ pkg, C gm.owner ∧ (∀ n ∈ gm.type.mentions, C n) ∧
+      ∀ rl ∈ gm.rules, C rl.ctor ∧ ∀ n ∈ rl.rhs.mentions, C n := by
+  intro gm hgm
+  obtain ⟨m, hm, htm⟩ := list_mapM_mem htoMem gm hgm
+  have hmc := hrestClosed m hm
+  unfold GeneratedMemberG.toMemberT? at htm
+  cases hmn : m.name <;> rw [hmn] at htm
+  · cases hmo : m.owner <;> rw [hmo] at htm
+    · simp only [Bind.bind, Pure.pure, Option.bind_eq_some_iff, Option.some.injEq] at htm
+      obtain ⟨ty, hty, rls, hrls, rfl⟩ := htm
+      refine ⟨by rw [hmo] at hmc; exact hmc.2.1,
+        genTerm_toTerm?_allHeads m.type ty hty hmc.2.2.1, ?_⟩
+      intro rl hrl
+      obtain ⟨gr, hgr, hfr⟩ := list_mapM_mem hrls rl hrl
+      have hgrc := hmc.2.2.2 gr hgr
+      cases hgn : gr.1 <;> rw [hgn] at hfr
+      · simp only [Option.bind_eq_some_iff, Option.some.injEq] at hfr
+        obtain ⟨rhs, hrhs, rfl⟩ := hfr
+        exact ⟨by rw [hgn] at hgrc; exact hgrc.1,
+          genTerm_toTerm?_allHeads gr.2.2 rhs hrhs hgrc.2⟩
+      all_goals cases hfr
+    all_goals cases htm
+  all_goals cases htm
+
+private theorem installedPackageT_refs_closed {C : Model.Name → Prop}
+    {rs : List Model.Row} {p totalCtors : Nat} {pkg : GeneratedPackageT}
+    (hpkg : ∀ gm ∈ pkg, C gm.owner ∧ (∀ n ∈ gm.type.mentions, C n) ∧
+      ∀ rl ∈ gm.rules, C rl.ctor ∧ ∀ n ∈ rl.rhs.mentions, C n)
+    (hinst : InstalledPackageT rs p totalCtors pkg) :
+    ∀ j : Fin pkg.length, ∀ r, rs[p + totalCtors + j.val]? = some r → ∀ n ∈ r.refs, C n := by
+  intro j r hr n hn
+  obtain ⟨r', hr', _, _, _, _, htyEq, _, rules, hkind, hrules⟩ := hinst.2 j
+  rw [hr] at hr'
+  cases Option.some.inj hr'
+  have hgj := hpkg pkg[j] (List.getElem_mem j.isLt)
+  rcases List.mem_append.mp hn with hty | hk
+  · have h1 : n ∈ OpenTermH.allNames r.type.toOpen := (openTerm_allNames_toOpen r.type).symm ▸ hty
+    have h2 : n ∈ OpenTermH.allNames pkg[j].type.toOpen := (openTerm_lvlMapEq_allNames htyEq).symm ▸ h1
+    exact hgj.2.1 n (openTerm_allNames_toOpen pkg[j].type ▸ h2)
+  · rw [hkind] at hk
+    rcases List.mem_cons.mp hk with rfl | hflat
+    · exact hgj.1
+    · obtain ⟨ri, hri, hrin⟩ := List.mem_flatMap.mp hflat
+      have hruleMem : ∀ {xs ys : List Model.Rule},
+          List.Forall₂ (fun (r1 g1 : Model.Rule) => r1.ctor = g1.ctor ∧ r1.nfields = g1.nfields ∧
+            OpenTermH.LvlMapEq g1.rhs.toOpen r1.rhs.toOpen ∧ r1.rhs.LevelsIn r.params ∧
+            ∀ m ls, r1.rhs.HasConst m ls → m ∈ pkg.map (·.name) → ls = r.params.map ULevel.param) xs ys →
+          (∀ gi ∈ ys, C gi.ctor ∧ ∀ m ∈ gi.rhs.mentions, C m) →
+          ∀ r1 ∈ xs, C r1.ctor ∧ ∀ m ∈ r1.rhs.mentions, C m := by
+        intro xs ys hf hys
+        induction hf with
+        | nil => intro _ h; cases h
+        | cons hhd _ ih =>
+          intro r1 hr1
+          rcases List.mem_cons.mp hr1 with rfl | hr1
+          · have hg0 := hys _ List.mem_cons_self
+            refine ⟨hhd.1 ▸ hg0.1, fun m hm => ?_⟩
+            have h1 : m ∈ OpenTermH.allNames r1.rhs.toOpen := (openTerm_allNames_toOpen r1.rhs).symm ▸ hm
+            have h2 : m ∈ OpenTermH.allNames _ := (openTerm_lvlMapEq_allNames hhd.2.2.1).symm ▸ h1
+            exact hg0.2 m (openTerm_allNames_toOpen _ ▸ h2)
+          · exact ih (fun g hg => hys g (List.mem_cons_of_mem _ hg)) r1 hr1
+      have hriC := hruleMem hrules hgj.2.2 ri hri
+      rcases List.mem_cons.mp hrin with rfl | hrhs
+      · exact hriC.1
+      · exact hriC.2 n hrhs
+
+/-- §2.9 item 5 (model-level generation, restoration, and installation footprint): every name referenced
+by an installed recursor row of `GenerateViewsT` + `RestoreViewsT` + `toMemberT?` + `InstalledPackageT`
+satisfies `C`; stated for any registry, and the nested route applies it. -/
+private theorem restore_package_refs_closed {C : Model.Name → Prop}
+    {b : BlockDecl} {reg : Registry}
+    {genP : List (OpenBinderH GenHead)}
+    {sorts : Fin (memberCountT b reg) → GenSortT (memberCountT b reg)}
+    {blockLevels recLevels : List ULevel} {recNames : List Model.Name}
+    {elim : ULevel} {kFlag : Bool}
+    {ctorNames : Fin reg.length → List Model.Name}
+    {restored : List GeneratedMemberG} {pkg : GeneratedPackageT} {rs : List Model.Row}
+    (hP : ∀ x ∈ genP, GenTerm.AllHeads (GenHeadClosed C reg.length) x.2)
+    (hsorts : ∀ j : Fin (memberCountT b reg),
+      GenHeadClosed C reg.length (sorts j).family ∧
+      GenHeadClosed C reg.length (sorts j).recName ∧
+      (∀ x ∈ (sorts j).indices, GenTerm.AllHeads (GenHeadClosed C reg.length) x.2) ∧
+      (∀ c ∈ (sorts j).ctors,
+        GenHeadClosed C reg.length c.name ∧
+        (∀ x ∈ c.fields, GenTerm.AllHeads (GenHeadClosed C reg.length) x.2) ∧
+        (∀ e ∈ c.resultIndices, GenTerm.AllHeads (GenHeadClosed C reg.length) e) ∧
+        (∀ ih ∈ c.ihs,
+          (∀ x ∈ ih.args, GenTerm.AllHeads (GenHeadClosed C reg.length) x.2) ∧
+          (∀ e ∈ ih.indices, GenTerm.AllHeads (GenHeadClosed C reg.length) e))))
+    (hreg : ∀ a : Fin reg.length,
+      C reg[a].key.containerOcc ∧
+      (∀ cn ∈ ctorNames a, C cn) ∧
+      (∀ e ∈ reg[a].key.abstractedParams, ∀ n ∈ e.allNames, C n) ∧
+      (∀ t, b.types[0]? = some t → C (.str t.sig.name s!"rec_{a.val + 1}")))
+    (hrest : let M := blockStageRestoreMaps b reg genP ctorNames
+      RestoreViewsT reg.isEmpty genP M.template M.recName M.ownerName M.ctorLabel
+        (GenerateViewsT genP sorts blockLevels recLevels recNames elim kFlag) = some restored)
+    (htoMem : restored.mapM GeneratedMemberG.toMemberT? = some pkg)
+    (hinst : InstalledPackageT rs b.types.length (totalCtorsT b) pkg) :
+    ∀ j : Fin pkg.length, ∀ r, rs[b.types.length + totalCtorsT b + j.val]? = some r →
+      ∀ n ∈ r.refs, C n := by
+  have hgen := generateViewsT_allHeads (GenHeadClosed C reg.length) genP sorts
+    blockLevels recLevels recNames elim kFlag hP (fun j => (hsorts j).1) (fun j => (hsorts j).2.1)
+    (fun j => (hsorts j).2.2.1) (fun j => (hsorts j).2.2.2)
+  obtain ⟨htpl, hrecM, hownM, hctorM⟩ := blockStageRestoreMaps_closed (genP := genP) hreg
+  have hrestClosed := restoreViewsT_allHeads hP htpl hrecM hownM hctorM hgen hrest
+  exact installedPackageT_refs_closed (toMemberT?_allHeads hrestClosed htoMem) hinst
 
 private def BlockRestoreLayout (rows : List Model.Row) (b : BlockDecl) (reg : Registry)
     (genP : List (OpenBinderH GenHead)) (generated restored : List GeneratedMemberG)
