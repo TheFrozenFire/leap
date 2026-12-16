@@ -3343,7 +3343,7 @@ impl Workspace {
         let mut run_out_guard = TempPath::new(run_out.clone());
         let mut run_log_guard = TempPath::new(run_out.with_extension("log"));
         let _run_targets_guard = TempPath::new(run_out.with_extension("targets"));
-        let exact_set = (link_exes && !plan.exes.is_empty())
+        let exact_set = (link_exes && plan.targets.iter().any(|t| t.exe.is_some()))
             || std::env::var_os("LEAP_EXACT_SET").is_some_and(|v| v == "1");
         let all_wanted: Vec<&crate::build::plan::Module> = plan.modules.iter().collect();
         if base.is_none() && !dependencies.is_empty() {
