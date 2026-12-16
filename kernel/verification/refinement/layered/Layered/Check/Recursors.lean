@@ -240,7 +240,7 @@ theorem binder_locals_loop_ok :
       ∀ vs ck', out = (.Ok vs, ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → ty.val < termLen c.en.t.scope → GadgetsInv c.en.t rows c.gadgets →
       ∀ qs, OpenedRun c.en.t.scope c.en.locals locals.val qs →
-      ∃ G' qs', QuotePost rows G Δ c.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, c.gadgets = some g → ck'.gadgets = some g) ∧
+      ∃ G' qs', QuotePost rows G Δ c.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ GadgetsStep c ck' ∧
         OpenedRun ck'.en.t.scope ck'.en.locals vs.val (qs ++ qs') ∧
         (∀ q ∈ qs', c.en.locals.val.length ≤ q.1.val) ∧
         (∃ e', PiPeel (engineWorld ck'.en) G'.locals Δ (termCell ck'.en.t.scope) ck'.gadgets ty qs' e' ∧
@@ -263,7 +263,7 @@ theorem binder_locals_loop_ok :
     simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
     obtain ⟨rfl, rfl⟩ := h'
     rcases hrange with ⟨hge, -, -⟩ | ⟨-, hso, -⟩
-    · exact ⟨G, [], QuotePost.refl hinv ho, hgI, fun _ h => h, by simpa using hopen,
+    · exact ⟨G, [], QuotePost.refl hinv ho, hgI, .inl rfl, by simpa using hopen,
         fun _ hq => (by cases hq),
         ⟨ty, .nil, fun F _ hL hR => ⟨trivial, by rw [addQs_nil]; exact hR, by rw [addQs_nil]; exact hL⟩⟩,
         (by simp; omega), (fun r _ => by cases r <;> trivial), .refl⟩
@@ -289,8 +289,9 @@ theorem binder_locals_loop_ok :
       obtain ⟨⟨a1, ckU⟩, hun, h⟩ := bind_eq_ok h
       simp only [Aeneas.Std.uncurry_apply_pair] at h
       have hgI1 : GadgetsInv ck.en.t rows ck.gadgets := hgI.of_eq (by rw [hck]) hq1.xN hq1.xL
-      obtain ⟨g, rfl, hsome, hgg, hunr⟩ := unannotated_gadgets hq1.outer.env.table hq1.outer.store.terms.store
-        hgI1 hun
+      obtain ⟨g, rfl, hsome, hnone, hunr⟩ := unannotated_ok hq1.outer.store.terms.store hun
+      have hgg : GadgetsInv ck.en.t rows (some g) :=
+        gadgets_after hq1.outer.env.table hgI1 hsome hnone
       obtain ⟨ra1, hra1, hUn⟩ := hunr ra hra
       obtain ⟨⟨r1, ck2⟩, hcl, h⟩ := bind_eq_ok h
       simp only [Aeneas.Std.uncurry_apply_pair] at h
@@ -327,14 +328,21 @@ theorem binder_locals_loop_ok :
           ih _ _ _ _ _ h vs ck' rfl G2 Δ hq3.inv hq3.outer (termCell_some_lt hq3.outer.store.terms.store.packed hn1)
             (hgg.of_eq hg2' hq23.xN hq23.xL) _ hrun1
         have hqK := hq23.trans hqR
-        have hgK : ck'.gadgets = some g := hstabR g hg2'
-        refine ⟨G', (x, ra1) :: qs', hq13.trans hqR, hgR, fun g0 hg0 => ?_,
+        have hgK : ck'.gadgets = some g := hstabR.keep hg2'
+        have hstepC : GadgetsStep c ck' :=
+          GadgetsStep.trans (.inl (by rw [hck]))
+            (GadgetsStep.trans
+              (GadgetsStep.of_call (c := ck) (d := { ck2 with en := { ck2.en with t := t } })
+                hsome hnone hg2' hq23.xN hq23.xL hq23.env hq23.context)
+              hstabR hqR.xN hqR.xL hqR.env hqR.context)
+            hqK.xN hqK.xL hqK.env hqK.context
+        refine ⟨G', (x, ra1) :: qs', hq13.trans hqR, hgR, hstepC,
           (by rw [List.append_assoc] at hrunR; exact hrunR),
           fun q hq => ?_,
           ⟨e', .cons (hstep.mono hqK.wx hqK.ghost.locals (hq1.xN.trans hqK.xN)) (hqK.xN.cells _ _ hcell)
             (hra.mono hqK.xN.cells) ⟨g, hgK, hUn⟩ (hrb.mono hqK.xN.cells) (hr3.mono hqR.xN.cells) hpeel, fun F nativeAuthorizedFrame hL hR => ?_⟩, ?_, ?_,
           NewLocalsReplayed.step_push_same hloc1 hq2' hloc2' hrep2 hq3 rfl hqR hrepR⟩
-        rotate_left 2
+        rotate_left 1
         · -- the opened domain mentions the allowed locals, the instantiated body also the new local
           have hpi := (hsc1 F nativeAuthorizedFrame hL hR).of_raw hrbd
           have hra1F : ∀ i, FreeIn i ra1 → F i.val := fun i hi => hpi i (.inl (freeIn_unannotates hUn hi))
@@ -369,8 +377,6 @@ theorem binder_locals_loop_ok :
             refine ⟨hxlen', ?_⟩
             have rest := litR _ hr3
             simpa only [hloc2', List.length_append, List.length_singleton] using rest
-        · rw [hsome g0 (by rw [hck]; exact hg0)] at hgK
-          exact hgK
         rcases List.mem_cons.mp hq with rfl | hq
         · exact Nat.le_of_eq (hloc1 ▸ hxlen'.symm)
         · exact Nat.le_trans (by rw [← hloc1, hloc2', List.length_append]; exact Nat.le_add_right _ _) (hfresh q hq)
@@ -526,7 +532,7 @@ theorem index_locals_loop_ok :
       ∀ vs ck', out = (.Ok vs, ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → ty.val < termLen c.en.t.scope → GadgetsInv c.en.t rows c.gadgets →
       ∀ qs, OpenedRun c.en.t.scope c.en.locals indices.val qs →
-      ∃ G' qs', QuotePost rows G Δ c.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, c.gadgets = some g → ck'.gadgets = some g) ∧
+      ∃ G' qs', QuotePost rows G Δ c.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ GadgetsStep c ck' ∧
         OpenedRun ck'.en.t.scope ck'.en.locals vs.val (qs ++ qs') ∧
         (∀ q ∈ qs', c.en.locals.val.length ≤ q.1.val) ∧
         (∀ F, (∀ i, F i → i < c.en.locals.val.length) → LocalsScoped c.en.t.scope c.en.locals.val F →
@@ -564,8 +570,9 @@ theorem index_locals_loop_ok :
       obtain ⟨ra, rb, rfl, hra, hrb⟩ := raw_inv hcell hrbd
       obtain ⟨⟨a1, ckU⟩, hun, hs⟩ := bind_eq_ok hs
       simp only [Aeneas.Std.uncurry_apply_pair] at hs
-      obtain ⟨g, rfl, hsome, hgg, hunr⟩ := unannotated_gadgets hq1.outer.env.table hq1.outer.store.terms.store
-        hgI1 hun
+      obtain ⟨g, rfl, hsome, hnone, hunr⟩ := unannotated_ok hq1.outer.store.terms.store hun
+      have hgg : GadgetsInv ck.en.t rows (some g) :=
+        gadgets_after hq1.outer.env.table hgI1 hsome hnone
       obtain ⟨ra1, hra1, hUn⟩ := hunr ra hra
       obtain ⟨⟨r1, ck2⟩, hcl, hs⟩ := bind_eq_ok hs
       simp only [Aeneas.Std.uncurry_apply_pair] at hs
@@ -607,15 +614,20 @@ theorem index_locals_loop_ok :
           ih _ _ _ _ _ _ h vs ck' rfl G2 Δ hq3.inv hq3.outer
             (termCell_some_lt hq3.outer.store.terms.store.packed hn1) (hgg.of_eq hg2' hq23.xN hq23.xL) _ hrun1
         have hqK := hq23.trans hqR
-        have hgK : ck'.gadgets = some g := hstabR g hg2'
-        refine ⟨G', (x, ra1) :: qs', hq13.trans hqR, hgR, fun g0 hg0 => ?_,
+        have hgK : ck'.gadgets = some g := hstabR.keep hg2'
+        have hstepC : GadgetsStep c ck' :=
+          GadgetsStep.trans (.inl (by rw [hck]))
+            (GadgetsStep.trans
+              (GadgetsStep.of_call (c := ck) (d := { ck2 with en := { ck2.en with t := t } })
+                hsome hnone hg2' hq23.xN hq23.xL hq23.env hq23.context)
+              hstabR hqR.xN hqR.xL hqR.env hqR.context)
+            hqK.xN hqK.xL hqK.env hqK.context
+        refine ⟨G', (x, ra1) :: qs', hq13.trans hqR, hgR, hstepC,
           (by rw [List.append_assoc] at hrunR; exact hrunR),
           fun q hq => ?_, fun F hF hL hR => ?_, ⟨eF,
           .cons (hstep.mono hqK.wx hqK.ghost.locals (hq1.xN.trans hqK.xN)) (hqK.xN.cells _ _ hcell) (hra.mono hqK.xN.cells)
             ⟨g, hgK, hUn⟩ (hrb.mono hqK.xN.cells) (hr3.mono hqR.xN.cells) hpeel, hfin⟩,
           NewLocalsReplayed.step_push_same hloc1 hq2' hloc2' hrep2 hq3 rfl hqR hrepR⟩
-        · rw [hsome g0 (by rw [hck]; exact hg0)] at hgK
-          exact hgK
         rotate_left
         · -- the opened index mentions the allowed locals, the instantiated body also the new local
           have hpi := (hsc1 F hF hL hR).of_raw hrbd
@@ -648,7 +660,7 @@ theorem index_locals_loop_ok :
       have h' := Result.ok_injective h
       simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
       obtain ⟨rfl, rfl⟩ := h'
-      exact ⟨G1, [], hq1, hgI1, fun g hg => by rw [hck]; exact hg,
+      exact ⟨G1, [], hq1, hgI1, .inl (by rw [hck]),
         by simpa using hopen.grow hq1.xN hq1.locals, fun _ hq => (by cases hq),
         fun F hF hL _ => ⟨trivial, by rw [addQs_nil]; exact hL.grow hq1.xN hq1.locals hF⟩, ⟨ty, .nil,
         w, _, hwc, hcell, fun _ _ hc => by
@@ -678,7 +690,7 @@ theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : indu
     (hL : LocalsScoped ck.en.t.scope ck.en.locals.val (addQs (fun _ => False) pqs))
     (hcl : RawScoped ck.en.t.scope i.d.ty (fun _ => False)) (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
     ∃ (G' : Ghost) (tyI eI : U32) (qsI : List (U32 × RawTerm)) (xM xMo : U32),
-      QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
+      QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ GadgetsStep ck ck' ∧
       info.indices.val.length = i.indices.val ∧
       InstPis (engineWorld ck'.en) G'.locals Δ (termCell ck'.en.t.scope) i.d.ty pqs tyI ∧
       PiPeel (engineWorld ck'.en) G'.locals Δ (termCell ck'.en.t.scope) ck'.gadgets tyI qsI eI ∧
@@ -857,8 +869,12 @@ theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : indu
     ((((((NewLocalsReplayed.of_same_locals hloc1).trans hq2 hrep2).trans ((hqC.trans hqA1).trans hqA2)
       (.of_same_locals rfl)).trans hq3' (.of_push hlocM' hrep3)).trans ((hqN.trans hqB1).trans hqB2)
       (.of_same_locals hloc35)).trans hq6 (.of_push hlocMo hrep6))
+  have hstep06 : GadgetsStep ck ck6 :=
+    GadgetsStep.trans (.inl hg1)
+      (GadgetsStep.trans hstab2 (.inl hgF) hq26.xN hq26.xL hq26.env hq26.context)
+      hq16.xN hq16.xL hq16.env hq16.context
   refine ⟨G6, val, eI, qsI, xM, xMo, hq06, hgI2.of_eq hgF hq26.xN hq26.xL,
-    fun g hg => by rw [hgF]; exact hstab2 g (by rw [hg1]; exact hg), by rw [← hlenI],
+    hstep06, by rw [← hlenI],
     hinst.mono hq16.wx hq16.ghost.locals hq16.xN,
     hpeelI.mono hq26.wx hq26.ghost.locals hq26.xN (fun g hg => by rw [hgF]; exact hg),
     ⟨wF, nF, hwF.imp id (·.mono hq26.wx hq26.ghost.locals), hq26.xN.cells _ _ hcF, hnF⟩, ?_, ?_, hTI, hrep06⟩
@@ -945,7 +961,7 @@ theorem motive_infos_loop_ok (params levels : Slice U32) (elim : U32) :
       LocalsScoped ck.en.t.scope ck.en.locals.val (addQs (fun _ => False) pqs) →
       (∀ i ∈ sliceRest iter, RawScoped ck.en.t.scope i.d.ty (fun _ => False)) →
       GadgetsInv ck.en.t rows ck.gadgets →
-      ∃ G' rest qs', QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
+      ∃ G' rest qs', QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ GadgetsStep ck ck' ∧
         infos'.val = infos.val ++ rest ∧
         List.Forall₂ (fun i info => ∃ n0, ck.en.locals.val.length ≤ n0 ∧
           MotiveCert (engineWorld ck'.en) G'.locals Δ ck'.en ck'.gadgets n0 pqs levels elim i info)
@@ -969,7 +985,7 @@ theorem motive_infos_loop_ok (params levels : Slice U32) (elim : U32) :
       | nil => rfl
       | cons _ _ => rw [hr] at ho1; simp at ho1
     rw [hnil]
-    exact ⟨G, [], [], QuotePost.refl hinv ho, hgI, fun _ h => h, by simp, .nil, by simpa using hopen,
+    exact ⟨G, [], [], QuotePost.refl hinv ho, hgI, .inl rfl, by simp, .nil, by simpa using hopen,
       (fun _ hq => by cases hq), .refl⟩
   | some i =>
     have hcons : sliceRest iter = i :: sliceRest iter1 := by
@@ -1011,13 +1027,13 @@ theorem motive_infos_loop_ok (params levels : Slice U32) (elim : U32) :
           (fun j hj => (hcls j (by rw [hcons]; exact List.mem_cons_of_mem _ hj)).mono hq1.xN fun _ h => h) hgI1
       refine ⟨G', info :: rest, (qsI ++ [(xM, majorRaw i.d.name levels.val pqs qsI),
           (xMo, motiveRaw qsI xM (majorRaw i.d.name levels.val pqs qsI) elim)]) ++ qs', hq1.trans hqR,
-        hgIR, fun g hg => hstabR g (hstab1 g hg),
+        hgIR, hstab1.trans hstabR hqR.xN hqR.xL hqR.env hqR.context,
         by rw [hinfR, hiv]; simp, ?_, by simpa using hopenR, fun q hq => ?_, hrep1.trans hqR hrepR⟩
       · rw [hcons]
         refine .cons ⟨ck.en.locals.val.length, le_refl _,
           MotiveCert.mono (⟨tyI, eI, qsI, xM, xMo, h1, h2, h3, h4, h5, h6, h7⟩ : MotiveCert (engineWorld ck1.en)
             G1.locals Δ ck1.en ck1.gadgets ck.en.locals.val.length pqs levels elim i info) hqR.wx hqR.ghost.locals
-            hqR.xN hqR.locals hstabR⟩
+            hqR.xN hqR.locals fun _ h => hstabR.keep h⟩
           (hforR.imp fun _ _ ⟨n0, hn0, hc⟩ => ⟨n0, Nat.le_trans hl1 hn0, hc⟩)
       · rcases List.mem_append.mp hq with hq | hq
         · exact h6 q hq
@@ -1161,7 +1177,7 @@ theorem tele_fields_loop_ok :
         ∀ rb, RawTermDenotes (termCell self.en.t.scope) body rb →
       ∀ qs, OpenedRun self.en.t.scope self.en.locals values.val qs →
       ∃ G' qs' rbF, QuotePost rows G Δ self.en ck'.en G' ∧ (GadgetsInv self.en.t rows self.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
-        (∀ g, self.gadgets = some g → ck'.gadgets = some g) ∧
+        GadgetsStep self ck' ∧
         OpenedRun ck'.en.t.scope ck'.en.locals vs.val (qs ++ qs') ∧
         (∀ q ∈ qs', self.en.locals.val.length ≤ q.1.val) ∧ FieldPeel ck'.gadgets rb qs qs' rbF ∧ (∀ a b, rbF ≠ .pi a b) ∧
         RawTermDenotes (termCell ck'.en.t.scope) rest
@@ -1248,9 +1264,16 @@ theorem tele_fields_loop_ok :
       obtain ⟨G', qs', rbF, hqR, hgR, hstabR, hrunR, hfreshR, hpeelR, hnpR, hrR, hrepR⟩ :=
         ih _ _ _ _ _ h vs rest ck' rfl G2 Δ hq2'.inv hq2'.outer rb1 (hrb1.mono hq02.xN.cells) _ hrun1
       have hl02 : self.en.locals.val.length ≤ ck2.en.locals.val.length := by rw [hloc2']; simp
+      have hstep0 : GadgetsStep self ck' :=
+        GadgetsStep.trans
+          (GadgetsStep.trans (.inl (rfl : ({ self with en := { self.en with t := t } } : check.Checker).gadgets = self.gadgets))
+            (GadgetsStep.of_call (c := { self with en := { self.en with t := t } }) (d := ck2)
+              hsome hnone hg2 hq2'.xN hq2'.xL hq2'.env hq2'.context)
+            hq2'.xN hq2'.xL hq2'.env hq2'.context)
+          hstabR hqR.xN hqR.xL hqR.env hqR.context
       refine ⟨G', (x, ra1) :: qs', rbF, hq02.trans hqR, fun hgI => hgR ((hgg hgI).of_eq hg2 hq2'.xN hq2'.xL),
-        fun g0 hg0 => by rw [← hsome g0 hg0]; exact hstabR g hg2, by simpa using hrunR, fun q hq => ?_,
-        .cons ⟨g, hstabR g hg2, hUn⟩ (by simpa using hpeelR), hnpR, by simpa using hrR,
+        hstep0, by simpa using hrunR, fun q hq => ?_,
+        .cons ⟨g, hstabR.keep hg2, hUn⟩ (by simpa using hpeelR), hnpR, by simpa using hrR,
         (NewLocalsReplayed.of_push hloc2' hrep2).trans hqR hrepR⟩
       rcases List.mem_cons.mp hq with rfl | hq
       · change self.en.locals.val.length ≤ x.val; omega
@@ -1270,7 +1293,7 @@ theorem tele_fields_loop_ok :
         rw [hcell] at hc
         obtain rfl := Option.some.inj hc
         simp only [reduceCtorEq, and_false, false_and, exists_false] at hnv
-    exact ⟨G, [], rb, hqS, fun hgI => hgI.mono hqS.xN hqS.xL, fun _ h => h,
+    exact ⟨G, [], rb, hqS, fun hgI => hgI.mono hqS.xN hqS.xL, .inl rfl,
       by simpa using hopen.grow hqS.xN hqS.locals, fun _ hq => (by cases hq),
       .nil, hnpB, by simpa using hrS, .of_same_locals rfl⟩
 
@@ -1286,7 +1309,7 @@ theorem rec_tail_loop_ok (opened : alloc.vec.Vec U32) :
       ∀ qs, List.Forall₂ (VarOK self.en.t.scope self.en.locals) values.val qs →
         opened.val.length ≤ values.val.length →
       ∃ G' ws qs' rbF, QuotePost rows G Δ self.en ck'.en G' ∧ (GadgetsInv self.en.t rows self.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
-        (∀ g, self.gadgets = some g → ck'.gadgets = some g) ∧
+        GadgetsStep self ck' ∧
         vs.val = values.val ++ ws ∧ OpenedRun ck'.en.t.scope ck'.en.locals ws qs' ∧
         (∀ q ∈ qs', self.en.locals.val.length ≤ q.1.val) ∧ FieldPeel ck'.gadgets rb qs qs' rbF ∧ (∀ a b, rbF ≠ .pi a b) ∧
         RawTermDenotes (termCell ck'.en.t.scope) rest
@@ -1371,11 +1394,18 @@ theorem rec_tail_loop_ok (opened : alloc.vec.Vec U32) :
         ih _ _ _ _ _ h rfl vs rest ck' rfl G2 Δ hq2'.inv hq2'.outer rb1 (hrb1.mono hq02.xN.cells) _ hvq1 (by rw [hv1v]; simp; omega)
       have hl2 : ck2.en.locals.val.length = x.val + 1 := by rw [hloc2', hxlen']; simp
       have hvxR : VarOK ck'.en.t.scope ck'.en.locals val (x, ra1) := hvx.grow hqR.xN hqR.locals
+      have hstep0 : GadgetsStep self ck' :=
+        GadgetsStep.trans
+          (GadgetsStep.trans (.inl (rfl : ({ self with en := { self.en with t := t } } : check.Checker).gadgets = self.gadgets))
+            (GadgetsStep.of_call (c := { self with en := { self.en with t := t } }) (d := ck2)
+              hsome hnone hg2 hq2'.xN hq2'.xL hq2'.env hq2'.context)
+            hq2'.xN hq2'.xL hq2'.env hq2'.context)
+          hstabR hqR.xN hqR.xL hqR.env hqR.context
       refine ⟨G', val :: ws, (x, ra1) :: qs', rbF, hq02.trans hqR,
         fun hgI => hgR ((hgg hgI).of_eq hg2 hq2'.xN hq2'.xL),
-        fun g0 hg0 => by rw [← hsome g0 hg0]; exact hstabR g hg2, by rw [hvsR, hv1v]; simp,
+        hstep0, by rw [hvsR, hv1v]; simp,
         ⟨.cons hvxR hrunR.1, List.Pairwise.cons (fun q hq => ?_) hrunR.2⟩, fun q hq => ?_,
-        .cons ⟨g, hstabR g hg2, hUn⟩ (by simpa using hpeelR), hnpR, by simpa using hrR,
+        .cons ⟨g, hstabR.keep hg2, hUn⟩ (by simpa using hpeelR), hnpR, by simpa using hrR,
         (NewLocalsReplayed.of_push hloc2' hrep2).trans hqR hrepR⟩
       · have := hfreshR q hq; change x.val < q.1.val; omega
       · rcases List.mem_cons.mp hq with rfl | hq
@@ -1396,7 +1426,7 @@ theorem rec_tail_loop_ok (opened : alloc.vec.Vec U32) :
         rw [hcell] at hc
         obtain rfl := Option.some.inj hc
         simp only [reduceCtorEq, and_false, false_and, exists_false] at hnv
-    exact ⟨G, [], [], rb, hqS, fun hgI => hgI.mono hqS.xN hqS.xL, fun _ h => h, by simp, ⟨.nil, .nil⟩, fun _ hq => (by cases hq), .nil,
+    exact ⟨G, [], [], rb, hqS, fun hgI => hgI.mono hqS.xN hqS.xL, .inl rfl, by simp, ⟨.nil, .nil⟩, fun _ hq => (by cases hq), .nil,
       hnpB, by simpa using hrS, .of_same_locals rfl⟩
 
 /-- `Checker::telescope` reopening a recursive field's type in `minor_premise`
@@ -1412,7 +1442,7 @@ theorem rec_field_tele_loop_ok (opened : alloc.vec.Vec U32) :
       ∀ oqs, List.Forall₂ (VarOK self.en.t.scope self.en.locals) opened.val oqs →
       ∀ m, m ≤ opened.val.length → values.val = opened.val.take m → opened.val.length - m = k →
       ∃ G' n ws qs' rbM rbF, QuotePost rows G Δ self.en ck'.en G' ∧ (GadgetsInv self.en.t rows self.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
-        (∀ g, self.gadgets = some g → ck'.gadgets = some g) ∧
+        GadgetsStep self ck' ∧
         m ≤ n ∧ n ≤ opened.val.length ∧ (n < opened.val.length → ws = []) ∧
         vs.val = opened.val.take n ++ ws ∧ OpenedRun ck'.en.t.scope ck'.en.locals ws qs' ∧
         (∀ q ∈ qs', self.en.locals.val.length ≤ q.1.val) ∧ PeelRaw rb (n - m) rbM ∧
@@ -1496,7 +1526,7 @@ theorem rec_field_tele_loop_ok (opened : alloc.vec.Vec U32) :
           (by rw [hv1v, hvals, List.take_add_one, List.getElem?_eq_getElem hlt, hpv]; rfl) (by omega)
       have hlS : self.en.locals.val.length ≤ ({ self.en with t := t } : nbe.Engine).locals.val.length :=
         le_refl _
-      refine ⟨G', n', ws, qs', rbM, rbF, hqS.trans hqR, fun hgI => hgR (hgI.mono hqS.xN hqS.xL), hstabR, by omega, hn', hws, hvs, hrunR,
+      refine ⟨G', n', ws, qs', rbM, rbF, hqS.trans hqR, fun hgI => hgR (hgI.mono hqS.xN hqS.xL), GadgetsStep.trans (.inl (rfl : ({ self with en := { self.en with t := t } } : check.Checker).gadgets = self.gadgets)) hstabR hqR.xN hqR.xL hqR.env hqR.context, by omega, hn', hws, hvs, hrunR,
         fun q hq => le_trans hlS (hfreshR q hq), ?_, hfp, hnp, hrR, hrepR⟩
       have hsub : n' - m = (n' - (m + 1)) + 1 := by omega
       rw [hsub]
@@ -1516,7 +1546,7 @@ theorem rec_field_tele_loop_ok (opened : alloc.vec.Vec U32) :
           rw [hcell] at hc
           obtain rfl := Option.some.inj hc
           simp only [reduceCtorEq, and_false, false_and, exists_false] at hnv
-      exact ⟨G, m, [], [], rb, rb, hqS, fun hgI => hgI.mono hqS.xN hqS.xL, fun _ h => h, le_refl _, hm, fun _ => rfl, by simp [hvals], ⟨.nil, .nil⟩,
+      exact ⟨G, m, [], [], rb, rb, hqS, fun hgI => hgI.mono hqS.xN hqS.xL, .inl rfl, le_refl _, hm, fun _ => rfl, by simp [hvals], ⟨.nil, .nil⟩,
         fun _ hq => (by cases hq), by simpa using PeelRaw.zero, .nil, hnpB, by simpa using hrS, .of_same_locals rfl⟩
 
 /-- `inductive.rs:ctor_fields`: the constructor type peels one Π binder per block parameter,
@@ -1529,7 +1559,7 @@ theorem ctor_fields_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : indu
     {rc : RawTerm} (hrc : RawTermDenotes (termCell ck.en.t.scope) c.d.ty rc)
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs) :
     ∃ G' rbP qs rbF, QuotePost rows G Δ ck.en ck'.en G' ∧ (GadgetsInv ck.en.t rows ck.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
-      (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
+      GadgetsStep ck ck' ∧
       PeelRaw rc params.val.length rbP ∧
       (∃ h, RawTermDenotes (termCell ck'.en.t.scope) h (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0)) ∧
       OpenedRun ck'.en.t.scope ck'.en.locals fields.val qs ∧
@@ -1563,7 +1593,7 @@ theorem ctor_fields_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : indu
       obtain ⟨G', qs, rbF, hq2, hgR, hstabR, hrun, hfr, hfp, hnp, hr2, hrep2⟩ :=
         tele_fields_loop_ok _ _ _ _ _ h fields ret ck' rfl G1 Δ hq1.inv hq1.outer _ hr1 ([] : List _)
           ⟨.nil, .nil⟩
-      refine ⟨G', rbP, qs, rbF, hq1.trans hq2, fun hgI => hgR (hgI.of_eq hg1 hq1.xN hq1.xL), fun g hg => hstabR g (by rw [hg1]; exact hg),
+      refine ⟨G', rbP, qs, rbF, hq1.trans hq2, fun hgI => hgR (hgI.of_eq hg1 hq1.xN hq1.xL), GadgetsStep.trans (.inl hg1) hstabR hq2.xN hq2.xL hq2.env hq2.context,
         by simpa using hpeel, ⟨_, hr1.mono hq2.xN.cells⟩, by simpa using hrun, fun q hq => ?_,
         hfp, hnp, by simpa using hr2, (NewLocalsReplayed.of_same_locals hloc1).trans hq2 hrep2⟩
       have := hfr q hq
