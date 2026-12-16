@@ -277,7 +277,7 @@ impl<C: Core> Elab<C> {
             return Exported::AsIs;
         }
         let private = self.m.st_ref().names.is_private(c.name);
-        let original_view = private || self.async_proof || !self.exporting();
+        let original_view = private || self.async_proof;
         let fun_principle = reserved && (matches!(action, Some(Reserved::FunInd(..) | Reserved::FunCases(..))) || wf_induct);
         if proof_local {
             Exported::Absent
