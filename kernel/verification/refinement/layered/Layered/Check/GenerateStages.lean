@@ -182,8 +182,8 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
     hq1.generation.trans (checker_with_safety_generation hws), hq1.native, hq1.verdictKnown,
     by have := hq1.xL; rw [htc] at this; exact this⟩
   · intro s hs
-    obtain ⟨xs, hl, hc, hvf, hpol⟩ := hallC s hs
-    exact ⟨xs, hl, hc, fun k hk xi hcx lid l hgl hidx => hq1.inv.ghost_local hgl fun ty val h =>
+    obtain ⟨xs, hl, l, _, hc, hvf, hpol⟩ := hallC s hs
+    exact ⟨xs, hl, ⟨l, hc⟩, fun k hk xi hcx lid l hgl hidx => hq1.inv.ghost_local hgl fun ty val h =>
       hvf k hk xi hcx ty val (by rw [hidx] at h; exact h), hpol⟩
   · rw [hrf] at hrec
     exact has_recursive_ctor_false hq1.outer.store.terms.store
