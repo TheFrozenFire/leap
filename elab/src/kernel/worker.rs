@@ -614,6 +614,7 @@ impl BuildKernel {
             endpoint: EndpointId { pid, slot: 0, serial: 0 },
             pending: None,
             pending_imports: 0,
+            import_failure: None,
             deferred_failure: None,
             lost: None,
             kept: Kept::default(),

@@ -148,7 +148,7 @@ pub(crate) fn now() -> i64 {
 
 /// What each observation of a resolver's run gives, in the order of its [`Observed`], with the read files' stamps
 /// when it was taken (`taken`), which the comparison of two snapshots ([`Snapshot::same`]) leaves out.
-const CACHE_BIN_MAGIC: &[u8; 8] = b"LPCB0001";
+const CACHE_BIN_MAGIC: &[u8; 8] = b"LPCB0002";
 const CACHE_BIN_FILE: &str = "cache.bin";
 const CACHE_BIN_MIN_MODULES: usize = 32;
 
@@ -163,6 +163,8 @@ struct ObservedBin {
     real: std::collections::BTreeSet<PathBuf>,
     env: std::collections::BTreeSet<String>,
     spawned: Vec<Spawn>,
+    created_temps: std::collections::BTreeSet<PathBuf>,
+    created_temp_dirs: std::collections::BTreeSet<PathBuf>,
 }
 
 impl ObservedBin {
@@ -177,6 +179,8 @@ impl ObservedBin {
             real: obs.real.clone(),
             env: obs.env.clone(),
             spawned: obs.spawned.clone(),
+            created_temps: obs.created_temps.clone(),
+            created_temp_dirs: obs.created_temp_dirs.clone(),
         }
     }
 
@@ -191,6 +195,8 @@ impl ObservedBin {
             real: self.real,
             env: self.env,
             spawned: self.spawned,
+            created_temps: self.created_temps,
+            created_temp_dirs: self.created_temp_dirs,
         }
     }
 }
