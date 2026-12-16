@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Incremental `leap build` and `leap lean` cache workspace prefix dependency sets and `mmap`ped snapshots (`ws-sets`/`ws-snapshots`) with async kernel image loading, lazy `mmap`ped IR function rows, compact `lean-rt` function metadata, lazy native binding, one-shot initializer bytecode execution, single-module parser scratch release, and binary plan caching, cutting warm edit latency and peak anonymous memory well below `main` (and below stock Lean on `DagSim` and no-op builds) with zero idle resident memory.
+
 ## 4.36-0.8
 
 - Switching to a sibling target in the same workspace reuses the cached kernel state of shared modules instead of replaying every upstream module from scratch.
