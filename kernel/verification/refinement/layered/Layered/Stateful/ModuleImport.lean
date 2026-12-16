@@ -312,6 +312,60 @@ private theorem read_block_loop0_loop1_backing
       obtain ⟨next, registered, call⟩ := bind_eq_ok call
       exact ih (register_artifact_backing (views.congr afterViews) registered) call
 
+private theorem read_directory_view_backing {r tail : parse.artifact.wire.Reader}
+    {imported : Slice parse.artifact.InstalledRows}
+    {input output : parse.Input} {rows rows' : parse.artifact.arena.Rows}
+    {provenance : parse.artifact.manifest.Provenance}
+    {status : core.result.Result parse.artifact.decls.Directory (error_ast.Error error.Diagnostic)}
+    (loc : input.views.«local».flat = none)
+    (closures : FlatBaseOK GetKind.VecU64.kind.record input.views.closures)
+    (call : parse.artifact.decls.read_directory input r imported rows provenance =
+      .ok (status, output, tail, rows')) :
+    output.views.«local».flat = none ∧ FlatBaseOK GetKind.VecU64.kind.record output.views.closures := by
+  have hNameRead : ∀ {s out : parse.Input} {displays keys : List U32}
+      {start : Usize} {position : Nat} {display key : U32} {parent : Option Nat},
+      s.views.«local».flat = none ∧ FlatBaseOK GetKind.VecU64.kind.record s.views.closures →
+      Layered.Check.ModuleCodec.DirectoryNameRead s displays keys start position display key parent out →
+      out.views.«local».flat = none ∧ FlatBaseOK GetKind.VecU64.kind.record out.views.closures := by
+    intro s out displays keys start position display key parent ⟨hLoc, hClos⟩ read
+    cases read with
+    | replay h =>
+      unfold parse.views.Input.replay_declaration_name at h
+      have hMap := (Layered.Check.ModuleCodec.view_declaration_name_map_backing h).1
+      have hCl : out.views.closures = s.views.closures :=
+        congrArg (·.2.2.2.1) (Layered.Check.ModuleCodec.view_declaration_name_frame h).1.owners
+      exact ⟨hMap.trans hLoc, hCl.symm ▸ hClos⟩
+    | generated _ _ _ _ _ => exact ⟨hLoc, hClos⟩
+  have hSteps : ∀ {s out : parse.Input} {displays keys : List U32}
+      {start : Usize} {position : Nat} {placed : List Layered.Check.ModuleCodec.DirectoryMemberRead},
+      s.views.«local».flat = none ∧ FlatBaseOK GetKind.VecU64.kind.record s.views.closures →
+      Layered.Check.ModuleCodec.DirectoryPlacementSteps start s displays keys position placed out →
+      out.views.«local».flat = none ∧ FlatBaseOK GetKind.VecU64.kind.record out.views.closures := by
+    intro s out displays keys start position placed prior steps
+    induction steps with
+    | nil => exact prior
+    | cons _ _ named _ _ ih => exact ih (hNameRead prior named)
+  have hNameEff : ∀ {s out : parse.Input} {names : alloc.vec.Vec U32}
+      {start : Usize} {displays keys : List U32} {position : Nat},
+      s.views.«local».flat = none ∧ FlatBaseOK GetKind.VecU64.kind.record s.views.closures →
+      Layered.Check.ModuleCodec.DirectoryNameEffects imported names start s displays keys position out →
+      out.views.«local».flat = none ∧ FlatBaseOK GetKind.VecU64.kind.record out.views.closures := by
+    intro s out names start displays keys position prior eff
+    induction eff with
+    | nil => exact prior
+    | last _ named => exact hNameRead prior named
+    | cons _ named _ ih => exact ih (hNameRead prior named)
+  have hEff : ∀ {s out : parse.Input} {dir : parse.artifact.decls.Directory} {rows : parse.artifact.arena.Rows},
+      s.views.«local».flat = none ∧ FlatBaseOK GetKind.VecU64.kind.record s.views.closures →
+      Layered.Check.ModuleCodec.DirectoryReadEffects imported s dir rows out →
+      out.views.«local».flat = none ∧ FlatBaseOK GetKind.VecU64.kind.record out.views.closures := by
+    intro s out dir rows prior eff
+    induction eff with
+    | nil => exact prior
+    | rejected rej => exact hNameEff prior rej
+    | accepted steps _ _ _ _ ih => exact ih (hSteps prior steps)
+  exact hEff ⟨loc, closures⟩ (Layered.Check.ModuleCodec.read_directory_effects call)
+
 abbrev QuotientDeclBacking (input : parse.Input) :=
   ∀ fm, input.env.decls.deref.flat = some fm →
     FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries
@@ -13936,8 +13990,15 @@ private theorem replay_prefix_refusal_or_block_continuation {owner : Option Inpu
       exact .inl ⟨returned, congrArg (·.2.views.«local».flat) (Result.ok_injective returned) ▸ loc⟩
     | Ok done =>
       obtain ⟨⟨read, afterDir, dirTail, dirRows⟩, _, dirRun, run⟩ := body_bind_ok run
-      obtain ⟨dirAt, localDir, closureDir⟩ :=
-        ImportTransfer.read_directory_src packedTables loc closures legal dirRun
+      have dirAt := Leap.Host.Transfer.parse.artifact.decls.read_directory_src
+        (fun fm hf => (packedTables.declsFlat.flatOK fm hf).1)
+        (fun _ _ => closures)
+        packedTables.keys.keys.tables.1.base
+        packedTables.keys.keys.tables.2.1.base
+        (fun fm hf => (packedTables.nameInternFlat.flatOK fm hf).1)
+        (fun fm hf => (packedTables.nameMapFlat.flatOK fm hf).1)
+        legal dirRun
+      obtain ⟨localDir, closureDir⟩ := ImportAccess.read_directory_view_backing loc closures dirAt
       have legal := replay_source_replies legal dirRun
       refine replay_prefix_bind dirAt ?_
       cases read with
@@ -14991,8 +15052,15 @@ theorem import_replay_success_src {owner : Option InputId}
         rw [viewTables]
         exact ⟨rep.views.localFlatNone, rep.views.viewsBases.2⟩
       obtain ⟨⟨read, afterDir, dirTail, dirRows⟩, _, dirRun, run⟩ := body_bind_ok run
-      obtain ⟨dirAt, localDir, closureDir⟩ :=
-        ImportTransfer.read_directory_src packedTables loc closures legal dirRun
+      have dirAt := Leap.Host.Transfer.parse.artifact.decls.read_directory_src
+        (fun fm hf => (packedTables.declsFlat.flatOK fm hf).1)
+        (fun _ _ => closures)
+        packedTables.keys.keys.tables.1.base
+        packedTables.keys.keys.tables.2.1.base
+        (fun fm hf => (packedTables.nameInternFlat.flatOK fm hf).1)
+        (fun fm hf => (packedTables.nameMapFlat.flatOK fm hf).1)
+        legal dirRun
+      obtain ⟨localDir, closureDir⟩ := ImportAccess.read_directory_view_backing loc closures dirAt
       have legal := replay_source_replies legal dirRun
       apply And.imp (Layered.Check.bind_ok_of dirAt) id
       cases read with
