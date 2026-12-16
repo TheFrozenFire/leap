@@ -1652,6 +1652,10 @@ local elab "worker_branch_body " phase:ident : term => do
   let step := (``MBody.bind, 0)
   let success := (``core.result.Result.casesOn, 1)
   let yes := (``dite, 1)
+  if phase.getId == `spineCheck then
+    let some e := (← getConstInfo ``Engine.spine_type_loop.member).value? | throwError "missing spine loop"
+    return ← select e ([step, (``Option.casesOn, 0), step, step, step, (``MBody.bind, 1),
+      success, (``Option.casesOn, 0), (``MBody.bind, 1)])
   if phase.getId == `inferStop then
     let some e := (← getConstInfo ``Engine.infer_compound_loop0.member).value? | throwError "missing infer_compound_loop0 body"
     return ← select e ([step, (``Sum.casesOn, 1)])
@@ -7914,6 +7918,177 @@ private theorem Worker.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleRe
   worker_conversion_domains
   exact worker_pi_loop own t ev c hst left right en base _ current fixed kept calls ih _ _ _ run legal
 
+private noncomputable def workerSpineCheck := worker_branch_body spineCheck
+private abbrev SpineLoopInput := In Engine.spine_type_loop.index
+
+private def SpineChecked (pi : nbe.Pi) (head : nbe.Head) (en next : nbe.Engine) : Prop :=
+  (∀ t, TermsPhysOK t → KeepsPhys.keeps t en → KeepsPhys.keeps t pi → KeepsPhys.keeps t next) ∧
+  (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
+    KeepsNames.keeps ctx en → KeepsNames.keeps ctx head → KeepsNames.keeps ctx next) ∧
+  (next.env, next.known, next.context, next.params) = (en.env, en.known, en.context, en.params)
+
+set_option hygiene false in
+local macro "spine_diagnostic " extra:num : tactic => `(tactic| (
+  iterate 5 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+  obtain ⟨⟨_, _⟩, applyHead, ret⟩ := bind_eq_ok ret
+  iterate $extra obtain ⟨_, msg, ret⟩ := bind_eq_ok ret
+  obtain ⟨⟨_, _⟩, diag, ret⟩ := bind_eq_ok ret
+  have phys := fun t ht h hp =>
+    (nbe.diagnostic.Engine.diagnostic'.phys_kept t _ _ _ diag ht
+      (nbe.Engine.neutral_apply_slice.phys_kept t _ _ _ _ _ applyHead ht (phys t ht h hp)).2
+      (by first | exact trivial | exact ⟨trivial, error_str_fact t msg⟩)).2
+  have names := fun ctx ht hk h hh =>
+    (nbe.diagnostic.Engine.diagnostic'.names_kept ctx _ _ _ diag ht hk
+      (nbe.Engine.neutral_apply_slice.names_kept ctx _ _ _ _ _ applyHead ht hk (names ctx ht hk h) hh).2 trivial).2
+  have key := fun k h => (nbe.diagnostic.Engine.diagnostic'.key_kept k _ _ _ diag
+    (nbe.Engine.neutral_apply_slice.key_kept k _ _ _ _ _ applyHead (key k h)).2).2))
+
+private theorem worker_spine_check (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : SpineLoopInput) (iter : core.ops.range.Range Usize) (pos : Usize)
+    (a : nbe.V) (pi : nbe.Pi) (en : nbe.Engine) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c en →
+        out.elim (fun p => SpineChecked pi x.2.2.1 en p.1 ∧ TEUCFrame.holds t ev c p.1 ∧ p.2.2 = pi)
+          (fun p => SpineChecked pi x.2.2.1 en p.2))
+      (workerSpineCheck x (some pos, iter) pos a (.Ok (some pi), en) pi) := by
+  intro calls ih q out rest run legal fixed
+  unfold workerSpineCheck at run
+  by_cases check : x.2.2.2.2.1 = true
+  case neg =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg check).symm.trans run)).1
+    exact ⟨⟨fun _ _ h _ => h, fun _ _ _ h _ => h, rfl⟩, fixed, rfl⟩
+  replace run := (evalWith_dite_pos check).symm.trans run
+  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+  have step := ih _ _ _ _ _ call
+  have post := step.2 legal ⟨fixed, trivial⟩
+  have phys := fun t ht h hp => (post.2.1 t ht h hp).2
+  have names := fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2
+  have key := fun k h => (post.2.2.2 k h).2
+  cases r
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨phys, fun ctx ht hk h _ => names ctx ht hk h, key _ rfl⟩
+  obtain ⟨_, cut⟩ := step.1
+  have legal := allReplies_suffix (cut ▸ legal)
+  have fixed := post.1.2
+  let en := first
+  have kept := WorkerKept.refl en
+  worker_frame_child (exact ⟨fun t ht h hp => kept.1 t ht (phys t ht h hp),
+    fun ctx ht hk h _ => kept.2.1 ctx ht hk (names ctx ht hk h), kept.2.2.trans (key _ rfl)⟩)
+  obtain ⟨⟨r, last⟩, _, call, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ call).2 legal ⟨fixed, trivial, trivial⟩
+  have phys := fun t ht h hp => (post.2.1 t ht (kept.1 t ht (phys t ht h hp))).2
+  have names := fun ctx ht hk h => (post.2.2.1 ctx ht hk (kept.2.1 ctx ht hk (names ctx ht hk h))).2
+  have key := fun k h => (post.2.2.2 k (kept.2.2.trans (key k h))).2
+  obtain ⟨_, ret, done⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
+  cases r
+  case Err =>
+    cases Result.ok_injective ret
+    cases Result.ok_injective done
+    exact ⟨phys, fun ctx ht hk h _ => names ctx ht hk h, key _ rfl⟩
+  rename_i b
+  cases b
+  · spine_diagnostic 0
+    cases Result.ok_injective ret
+    cases Result.ok_injective done
+    exact ⟨phys, names, key _ rfl⟩
+  cases Result.ok_injective ret
+  cases Result.ok_injective done
+  exact ⟨⟨phys, fun ctx ht hk h _ => names ctx ht hk h, key _ rfl⟩, post.1.2, rfl⟩
+
+set_option hygiene false in
+local macro "return_spine_frame" : tactic => `(tactic| (
+  exact ⟨fun t ht h ty _ _ => ⟨trivial, phys t ht h ty⟩,
+    fun ctx ht hk h hh _ _ _ _ => ⟨trivial, names ctx ht hk h hh⟩,
+    fun k h _ _ _ _ => ⟨trivial, key k h⟩⟩))
+
+private theorem Worker.Engine.spine_type_loop (own : Option InputId) (t : term.Terms)
+    (ev : env.Environment) (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : SpineLoopInput) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.spine_type_loop.index x)
+      (members Engine.spine_type_loop.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.spine_type_loop own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rw [show members Engine.spine_type_loop.index = Engine.spine_type_loop.member from
+    member_eq% Engine.spine_type_loop.index] at run
+  unfold Engine.spine_type_loop.member at run
+  obtain ⟨⟨item, iter⟩, _, run⟩ := bind_lift_ok run
+  cases item
+  case none =>
+    obtain ⟨⟨r, last⟩, _, call, run⟩ := bind_call_ok run
+    have post := (ih _ _ _ _ _ call).2 legal ⟨ready.2.1, trivial⟩
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun t ht h ty _ _ => post.2.1 t ht h ty, fun ctx ht hk h _ _ _ _ _ => post.2.2.1 ctx ht hk h,
+      fun k h _ _ _ _ => post.2.2.2 k h⟩
+  rename_i pos _
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨a, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+  have step := ih _ _ _ _ _ call
+  have post := step.2 legal ⟨ready.2.1, trivial⟩
+  have phys := fun t ht h ty => (post.2.1 t ht h ty).2
+  have names := fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2
+  have key := fun k h => (post.2.2.2 k h).2
+  obtain ⟨route, _, branch, done⟩ := MBody.evalWith_bind_ok run
+  cases r
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok branch).1
+    cases Result.ok_injective (MBody.evalWith_lift_ok done).1
+    have names := fun ctx ht hk h (_ : KeepsNames.keeps ctx x.2.2.1) => names ctx ht hk h
+    return_spine_frame
+  rename_i opt
+  cases opt
+  case none =>
+    have ret := (MBody.evalWith_lift_ok branch).1
+    spine_diagnostic 1
+    cases Result.ok_injective ret
+    cases Result.ok_injective (MBody.evalWith_lift_ok done).1
+    return_spine_frame
+  rename_i pi
+  obtain ⟨_, cut⟩ := step.1
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨choice, _, guardRun, run⟩ := MBody.evalWith_bind_ok branch
+  have guardPost := worker_spine_check own t ev c x iter pos a pi first calls ih _ _ _ guardRun legal post.1.2
+  rcases choice with ⟨live, nextIter, pi'⟩ | ⟨err, stopped⟩
+  case inr =>
+    obtain ⟨_, _, applyRun, finish⟩ := MBody.evalWith_bind_ok run
+    cases Result.ok_injective (MBody.evalWith_lift_ok applyRun).1
+    cases Result.ok_injective (MBody.evalWith_lift_ok finish).1
+    cases Result.ok_injective (MBody.evalWith_lift_ok done).1
+    have phys := fun t ht h ty => guardPost.1 t ht (phys t ht h ty) ((post.2.1 t ht h ty).1 pi rfl)
+    have names := fun ctx ht hk h hh => guardPost.2.1 ctx ht hk (names ctx ht hk h) hh
+    have key := fun k h => guardPost.2.2.trans (key k h)
+    cases err <;> return_spine_frame
+  obtain ⟨kept, fixed, eq⟩ := guardPost
+  change pi' = pi at eq
+  subst pi'
+  obtain ⟨_, cut⟩ := member_prefix (fun j y a w b call => (ih j y a w b call).1) _ _ guardRun
+  have legal := allReplies_suffix (cut ▸ legal)
+  as_aux_lemma =>
+    obtain ⟨res, _, applyRun, finish⟩ := MBody.evalWith_bind_ok run
+    obtain ⟨⟨r, last⟩, _, call, applyRun⟩ := bind_call_ok applyRun
+    have step := ih _ _ _ _ _ call
+    have body := step.2 legal ⟨fixed, trivial, trivial⟩
+    have saved := fun t ht h ty =>
+      let hp := (post.2.1 t ht h ty).1 pi rfl
+      body.2.1 t ht (kept.1 t ht (post.2.1 t ht h ty).2 hp) hp
+    have phys := fun t ht h ty => (saved t ht h ty).2
+    have names := fun ctx ht hk h hh =>
+      (body.2.2.1 ctx ht hk (kept.2.1 ctx ht hk (post.2.2.1 ctx ht hk h).2 hh)).2
+    have key := fun k h => (body.2.2.2 k (kept.2.2.trans (post.2.2.2 k h).2)).2
+    obtain ⟨_, rfl⟩ := MBody.evalWith_lift_ok finish
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok applyRun
+    cases r <;> cases Result.ok_injective ret <;> cases Result.ok_injective (MBody.evalWith_lift_ok finish).1
+    case Err.refl.refl =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok done).1
+      return_spine_frame
+    obtain ⟨_, cut⟩ := step.1
+    dsimp only at done
+    have recPost := (ih _ _ _ _ _ (MBody.evalWith_call_ok done)).2 (allReplies_suffix (cut ▸ legal))
+      ⟨trivial, body.1.2, ready.2.2⟩
+    exact ⟨fun t ht h ty => recPost.2.1 t ht (phys t ht h ty) (saved t ht h ty).1,
+      fun ctx ht hk h hh => recPost.2.2.1 ctx ht hk (names ctx ht hk h hh) hh,
+      fun k h => recPost.2.2.2 k (key k h)⟩
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -7971,6 +8146,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.checked_head_type.index
   · subst i
     exact Worker.Engine.checked_head_type own t e c hst x
+  by_cases member : i = Engine.spine_type_loop.index
+  · subst i
+    exact Worker.Engine.spine_type_loop own t e c hst x
   by_cases member : i = Engine.spine_type.index
   · subst i
     exact Worker.Engine.spine_type own t e c hst x
