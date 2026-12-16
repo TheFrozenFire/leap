@@ -32986,6 +32986,334 @@ private theorem check_zero_rank_context_eq {nst : inductive.Nested} {s s' : pars
     s'.context = s.context ∧ s'.generations = s.generations :=
   sc_check_zero_rank_outer_eq hcall
 
+/-! ### Context/generation frame for restore_recursors -/
+
+private theorem ScratchFrame.with_terms (a : parse.Input) (t : term.Terms) : ScratchFrame { a with t } a :=
+  ScratchFrame.refl a
+
+private abbrev SCRestoreAllLoopFrame (f : core.slice.iter.Iter U32 → inductive.Nested → parse.Input → alloc.vec.Vec U32 →
+    Result (core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic) × parse.Input)) : Prop :=
+  ∀ it n i es out, f it n i es = Result.ok out → ScratchFrame out.2 i
+
+private abbrev SCRestoreFrame (f : inductive.Nested → parse.Input → U32 →
+    Result (core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input)) : Prop :=
+  ∀ n i e out, f n i e = Result.ok out → ScratchFrame out.2 i
+
+private abbrev SCRestoreAllFrame (f : inductive.Nested → parse.Input → Slice U32 →
+    Result (core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic) × parse.Input)) : Prop :=
+  ∀ n i es out, f n i es = Result.ok out → ScratchFrame out.2 i
+
+private abbrev SCRestoreLoopFrame (f : inductive.Nested → parse.Input → U32 → U32 → small_args.Arguments →
+    U32 → Bool → U32 → Bool → U32 → U32 → U32 → U32 → Slice U32 → Slice U32 → core.slice.iter.Iter U32 →
+    Result (core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input)) : Prop :=
+  ∀ n i e f0 args a b c d aux nf tm tm' us ps it out,
+    f n i e f0 args a b c d aux nf tm tm' us ps it = Result.ok out → ScratchFrame out.2 i
+
+open Lean Elab Term Meta in
+local elab "sc_induct_premise% " c:term:max i:num : term => do
+  let e ← elabTerm c none
+  synthesizeSyntheticMVarsNoPostponing
+  let ty ← instantiateMVars (← inferType (← instantiateMVars e))
+  forallBoundedTelescope ty (some (i.getNat + 1)) fun xs _ => do
+    let some x := xs[i.getNat]? | throwError "sc_induct_premise%: no premise {i.getNat}"
+    let p ← instantiateMVars (← inferType x)
+    if p.hasAnyFVar (fun id => xs.any (·.fvarId! == id)) then
+      throwError "sc_induct_premise%: the premise depends on earlier premises"
+    return p
+
+private theorem sc_restore_all_loop_frame (rm : Slice (U32 × U32)) :
+    sc_induct_premise% (inductive.Nested.restore.fixpoint_induct rm SCRestoreAllLoopFrame SCRestoreFrame SCRestoreAllFrame
+      SCRestoreLoopFrame) 4 := by
+  intro allLoop restore allFrame restoreFrame it n i es out h
+  unwind h
+  all_goals recursive_ctx_frames restore restoreFrame
+  all_goals first
+    | (have frame := allFrame _ _ _ _ _ h; chain_ctx_frame)
+    | (cases Result.ok_injective h; chain_ctx_frame)
+
+private theorem sc_restore_pair_frame
+    {restore : inductive.Nested → parse.Input → U32 →
+      Result ((core.result.Result U32 (error_ast.Error error.Diagnostic)) × parse.Input)}
+    (hr : SCRestoreFrame restore) (mk : U32 → U32 → expr_ast.Node)
+    {nst : inductive.Nested} {inp inp' : parse.Input} {a b : U32}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (h : (do
+      let (r, input1) ← restore nst inp a
+      match r with
+      | core.result.Result.Ok val =>
+        let (r1, input2) ← restore nst input1 b
+        match r1 with
+        | core.result.Result.Ok val1 =>
+          let (i2, t1) ← term.Terms.node input2.t (mk val val1)
+          Result.ok (core.result.Result.Ok i2, { input2 with t := t1 })
+        | core.result.Result.Err _ => Result.ok (r1, input2)
+      | core.result.Result.Err _ => Result.ok (r, input1)) = Result.ok (r, inp')) :
+    ScratchFrame inp' inp := by
+  obtain ⟨⟨r1, inp1⟩, h1, h⟩ := bind_eq_ok h
+  have f1 : ScratchFrame inp1 inp := hr _ _ _ _ h1
+  cases r1 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).2; exact f1
+  | Ok _ =>
+    obtain ⟨⟨r2, inp2⟩, h2, h⟩ := bind_eq_ok h
+    have f2 : ScratchFrame inp2 inp := (hr _ _ _ _ h2).trans f1
+    cases r2 with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).2; exact f2
+    | Ok _ =>
+      obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).2
+      exact (ScratchFrame.with_terms _ _).trans f2
+
+private theorem sc_restore_let_frame
+    {restore : inductive.Nested → parse.Input → U32 →
+      Result ((core.result.Result U32 (error_ast.Error error.Diagnostic)) × parse.Input)}
+    (hr : SCRestoreFrame restore)
+    {nst : inductive.Nested} {inp inp' : parse.Input} {a b c : U32}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (h : (do
+      let (r, input1) ← restore nst inp a
+      match r with
+      | core.result.Result.Ok val =>
+        let (r1, input2) ← restore nst input1 b
+        match r1 with
+        | core.result.Result.Ok val1 =>
+          let (r2, input3) ← restore nst input2 c
+          match r2 with
+          | core.result.Result.Ok val2 =>
+            let (i, t1) ← term.Terms.node input3.t (expr_ast.Node.Let val val1 val2)
+            Result.ok (core.result.Result.Ok i, { input3 with t := t1 })
+          | core.result.Result.Err _ => Result.ok (r2, input3)
+        | core.result.Result.Err _ => Result.ok (r1, input2)
+      | core.result.Result.Err _ => Result.ok (r, input1)) = Result.ok (r, inp')) :
+    ScratchFrame inp' inp := by
+  obtain ⟨⟨r1, inp1⟩, h1, h⟩ := bind_eq_ok h
+  have f1 : ScratchFrame inp1 inp := hr _ _ _ _ h1
+  cases r1 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).2; exact f1
+  | Ok _ =>
+    obtain ⟨⟨r2, inp2⟩, h2, h⟩ := bind_eq_ok h
+    have f2 : ScratchFrame inp2 inp := (hr _ _ _ _ h2).trans f1
+    cases r2 with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).2; exact f2
+    | Ok _ =>
+      obtain ⟨⟨r3, inp3⟩, h3, h⟩ := bind_eq_ok h
+      have f3 : ScratchFrame inp3 inp := (hr _ _ _ _ h3).trans f2
+      cases r3 with
+      | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).2; exact f3
+      | Ok _ =>
+        obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+        cases (Prod.mk.inj (Result.ok_injective h)).2
+        exact (ScratchFrame.with_terms _ _).trans f3
+
+private theorem sc_restore_proj_frame
+    {restore : inductive.Nested → parse.Input → U32 →
+      Result ((core.result.Result U32 (error_ast.Error error.Diagnostic)) × parse.Input)}
+    (hr : SCRestoreFrame restore)
+    {nst : inductive.Nested} {inp inp' : parse.Input} {n1 i a : U32}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (h : (do
+      let (r, input1) ← restore nst inp a
+      match r with
+      | core.result.Result.Ok val =>
+        let (i1, t1) ← term.Terms.node input1.t (expr_ast.Node.Proj n1 i val)
+        Result.ok (core.result.Result.Ok i1, { input1 with t := t1 })
+      | core.result.Result.Err _ => Result.ok (r, input1)) = Result.ok (r, inp')) :
+    ScratchFrame inp' inp := by
+  obtain ⟨⟨r1, inp1⟩, h1, h⟩ := bind_eq_ok h
+  have f1 : ScratchFrame inp1 inp := hr _ _ _ _ h1
+  cases r1 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).2; exact f1
+  | Ok _ =>
+    obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+    cases (Prod.mk.inj (Result.ok_injective h)).2
+    exact (ScratchFrame.with_terms _ _).trans f1
+
+private theorem sc_restore_one_frame (rm : Slice (U32 × U32)) :
+    sc_induct_premise% (inductive.Nested.restore.fixpoint_induct rm SCRestoreAllLoopFrame SCRestoreFrame SCRestoreAllFrame
+      SCRestoreLoopFrame) 5 := by
+  intro restore restoreAll restoreLoop oneFrame allFrame loopFrame n i e out h
+  obtain ⟨r, o⟩ := out
+  iterate 3 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+  have key : (∃ t, s1 = .inl (n, t)) ∨ (∃ r1 inp1, s1 = .inr (r1, inp1) ∧ ScratchFrame inp1 i) := by
+    clear h
+    rename_i nv
+    cases nv
+    case Const =>
+      obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨⟨o, _⟩, -, hs1⟩ := bind_eq_ok hs1
+      cases o with
+      | some _ =>
+        iterate 4 obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨r1, input1⟩, ha, hs1⟩ := bind_eq_ok hs1
+        have fa := (allFrame _ _ _ _ ha).trans (ScratchFrame.with_terms _ _)
+        cases r1 with
+        | Err _ => exact .inr ⟨_, _, (Result.ok_injective hs1).symm, fa⟩
+        | Ok _ =>
+          obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+          exact .inr ⟨_, _, (Result.ok_injective hs1).symm, (ScratchFrame.with_terms _ _).trans fa⟩
+      | none =>
+        obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨o1, _⟩, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
+        have key3 : (∃ x, s3 = .inl x) ∨ (∃ e2, s3 = .inr (.Err e2, i)) := by
+          clear hs1
+          cases o1 with
+          | some _ => exact .inl ⟨_, (Result.ok_injective hs3).symm⟩
+          | none =>
+            obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+            obtain ⟨⟨o2, _⟩, -, hs3⟩ := bind_eq_ok hs3
+            cases o2 with
+            | none => exact .inl ⟨_, (Result.ok_injective hs3).symm⟩
+            | some _ =>
+              iterate 2 obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨r3, -, hs3⟩ := bind_eq_ok hs3
+              cases r3 with
+              | Err _ =>
+                obtain ⟨e2, -, hs3⟩ := bind_eq_ok hs3
+                exact .inr ⟨e2, (Result.ok_injective hs3).symm⟩
+              | Ok _ =>
+                iterate 3 obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+                rename_i nv1
+                cases nv1
+                case Const =>
+                  iterate 5 obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+                  exact .inl ⟨_, (Result.ok_injective hs3).symm⟩
+                all_goals exact (vis_not_ok hs3).elim
+        clear hs3
+        rcases key3 with ⟨_, rfl⟩ | ⟨_, rfl⟩
+        swap
+        · exact .inr ⟨_, _, (Result.ok_injective hs1).symm, ScratchFrame.refl _⟩
+        rcases Layered.Terms.ite_ok hs1 with ⟨-, hs1⟩ | ⟨-, hs1⟩
+        swap
+        · exact .inl ⟨_, (Result.ok_injective hs1).symm⟩
+        obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+        rcases Layered.Terms.ite_ok hs1 with ⟨-, hs1⟩ | ⟨-, hs1⟩
+        · iterate 2 obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+          rcases Layered.Terms.ite_ok hs1 with ⟨-, hs1⟩ | ⟨-, hs1⟩ <;>
+          · iterate 5 obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+            exact .inr ⟨_, _, (Result.ok_injective hs1).symm, ScratchFrame.with_terms _ _⟩
+        · obtain ⟨⟨_, input1⟩, hb, hs1⟩ := bind_eq_ok hs1
+          have fb := sc_nested_bind_outer_eq hb
+          iterate 3 obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨_, hl, hs1⟩ := bind_eq_ok hs1
+          exact .inr ⟨_, _, (Result.ok_injective hs1).symm,
+            ((loopFrame _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl).trans fb).trans (ScratchFrame.with_terms _ _)⟩
+    all_goals exact .inl ⟨_, (Result.ok_injective hs1).symm⟩
+  clear hs1
+  rcases key with ⟨t, rfl⟩ | ⟨r1, inp1, rfl, fr⟩
+  swap
+  · cases Result.ok_injective h
+    exact fr
+  iterate 2 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  rename_i nv
+  cases nv
+  case App => exact (sc_restore_pair_frame oneFrame .App h).trans (ScratchFrame.with_terms _ _)
+  case Lam => exact (sc_restore_pair_frame oneFrame .Lam h).trans (ScratchFrame.with_terms _ _)
+  case Pi => exact (sc_restore_pair_frame oneFrame .Pi h).trans (ScratchFrame.with_terms _ _)
+  case Let => exact (sc_restore_let_frame oneFrame h).trans (ScratchFrame.with_terms _ _)
+  case Proj => exact (sc_restore_proj_frame oneFrame h).trans (ScratchFrame.with_terms _ _)
+  all_goals
+    iterate 3 obtain ⟨_, -, h⟩ := bind_eq_ok h
+    cases (Prod.mk.inj (Result.ok_injective h)).2
+    exact ScratchFrame.with_terms _ _
+
+private theorem sc_restore_loop_frame (rm : Slice (U32 × U32)) :
+    sc_induct_premise% (inductive.Nested.restore.fixpoint_induct rm SCRestoreAllLoopFrame SCRestoreFrame SCRestoreAllFrame
+      SCRestoreLoopFrame) 7 := by
+  intro restore restoreAll restoreLoop oneFrame allFrame loopFrame n i x f args a b c d aux nf tm tm' us ps it out h
+  unwind h
+  all_goals recursive_ctx_frames restore oneFrame
+  all_goals recursive_ctx_frames restoreAll allFrame
+  all_goals first
+    | (have frame := loopFrame _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h; chain_ctx_frame)
+    | (cases Result.ok_injective h; chain_ctx_frame)
+
+private theorem sc_restore_ctx {ns : inductive.Nested} {s s' : parse.Input}
+    {e : U32} {rm : Slice (U32 × U32)} {r0}
+    (hr : inductive.Nested.restore ns s e rm = Result.ok (r0, s')) :
+    ScratchFrame s' s := by
+  have preserve : SCRestoreFrame (fun n i x => inductive.Nested.restore n i x rm) := by
+    apply inductive.Nested.restore.fixpoint_induct rm SCRestoreAllLoopFrame SCRestoreFrame SCRestoreAllFrame SCRestoreLoopFrame
+    · unfold SCRestoreAllLoopFrame; admissible_ok_imp
+    · unfold SCRestoreFrame; admissible_ok_imp
+    · unfold SCRestoreAllFrame; admissible_ok_imp
+    · unfold SCRestoreLoopFrame; admissible_ok_imp
+    · exact sc_restore_all_loop_frame rm
+    · exact sc_restore_one_frame rm
+    · intro allLoop loopFrame n i es out h
+      unwind h
+      exact loopFrame _ _ _ _ _ h
+    · exact sc_restore_loop_frame rm
+  exact preserve ns s e (r0, s') hr
+
+private theorem sc_restore_binders_ctx {n0 : inductive.Nested} {s0 s1 : parse.Input}
+    {e0 : U32} {rm : Slice (U32 × U32)} {r1}
+    (hb : inductive.Nested.restore_binders n0 s0 e0 rm = Result.ok (r1, s1)) :
+    ScratchFrame s1 s0 := by
+  have hBindLoop : ∀ (lam : Bool) (it : core.slice.iter.Iter U32) (s : parse.Input) (e : U32) (out),
+      inductive.Nested.restore_binders_loop rm it n0 s e lam = Result.ok out → ScratchFrame out.2 s := by
+    intro lam
+    partial_induct inductive.Nested.restore_binders_loop
+    intro loop ih it s e out hl
+    unwind hl using [sc_restore_ctx, sc_nested_bind_outer_eq]
+    all_goals first
+      | (cases Result.ok_injective hl; clear_steps; simp_all only [ScratchFrame, and_self])
+      | (have h1 := ih _ _ _ _ hl; clear_steps; simp_all only [ScratchFrame, and_self])
+  unfold inductive.Nested.restore_binders at hb
+  unwind hb
+  all_goals exact hBindLoop _ _ s0 e0 (r1, s1) hb
+
+private abbrev scRrOut
+    (out : _root_.Sum (inductive.Nested × parse.Input × alloc.vec.Vec env.Rule)
+      (core.result.Result env.Decl (error_ast.Error error.Diagnostic) × parse.Input)) : parse.Input :=
+  match out with | .inl (_, s1, _) => s1 | .inr (_, s1) => s1
+
+private theorem sc_restore_recursor_loop_ctx {rm : Slice (U32 × U32)}
+    {it : alloc.vec.into_iter.IntoIter env.Rule} {n0 : inductive.Nested} {s0 : parse.Input}
+    {rs : alloc.vec.Vec env.Rule}
+    {out : _root_.Sum (inductive.Nested × parse.Input × alloc.vec.Vec env.Rule)
+      (core.result.Result env.Decl (error_ast.Error error.Diagnostic) × parse.Input)}
+    (hl : inductive.Nested.restore_recursor_loop rm it n0 s0 rs = Result.ok out) :
+    ScratchFrame (scRrOut out) s0 := by
+  have hL : ∀ (it : alloc.vec.into_iter.IntoIter env.Rule)
+      (s : parse.Input) (rs : alloc.vec.Vec env.Rule) (out),
+      inductive.Nested.restore_recursor_loop rm it n0 s rs = Result.ok out →
+      ScratchFrame (scRrOut out) s := by
+    partial_induct inductive.Nested.restore_recursor_loop
+    intro loop ih it s rs out h0
+    unwind h0 using [sc_restore_binders_ctx]
+    all_goals first
+      | (cases Result.ok_injective h0; clear_steps; simp_all only [scRrOut, ScratchFrame, and_self])
+      | (have h1 := ih _ _ _ _ h0; clear_steps; simp_all only [scRrOut, ScratchFrame, and_self])
+  exact hL it s0 rs out hl
+
+private theorem sc_restore_recursor_ctx {n0 : inductive.Nested} {s0 s1 : parse.Input}
+    {d : env.Decl} {rm : Slice (U32 × U32)} {r1}
+    (h1 : inductive.Nested.restore_recursor n0 s0 d rm = Result.ok (r1, s1)) :
+    ScratchFrame s1 s0 := by
+  unfold inductive.Nested.restore_recursor at h1
+  unwind h1 using [sc_restore_binders_ctx, sc_restore_recursor_loop_ctx]
+  all_goals first
+    | (simp at h1; done)
+    | (cases Result.ok_injective h1; clear_steps; simp_all only [scRrOut, ScratchFrame, and_self])
+
+private theorem restore_recursors_context_eq {ns : inductive.Nested} {s s' : parse.Input}
+    {gen : alloc.vec.Vec env.Decl} {rm : Slice (U32 × U32)} {r0}
+    (hrr : inductive.Nested.restore_recursors ns s gen rm = Result.ok (r0, s')) :
+    s'.context = s.context ∧ s'.generations = s.generations := by
+  have hRestAll : ∀ (it : alloc.vec.into_iter.IntoIter env.Decl)
+      (s0 : parse.Input) (rs : alloc.vec.Vec env.Decl) (out),
+      inductive.Nested.restore_recursors_loop rm it ns s0 rs = Result.ok out → ScratchFrame out.2 s0 := by
+    partial_induct inductive.Nested.restore_recursors_loop
+    intro loop ih it s0 rs out hl
+    unwind hl using [sc_restore_recursor_ctx]
+    all_goals first
+      | (cases Result.ok_injective hl; clear_steps; simp_all only [ScratchFrame, and_self])
+      | (have h1 := ih _ _ _ _ hl; clear_steps; simp_all only [ScratchFrame, and_self])
+  unfold inductive.Nested.restore_recursors at hrr
+  unwind hrr
+  exact hRestAll _ s _ (r0, s') hrr
+
 /-! ### Identity-none facts for generated declarators -/
 
 private theorem sc_declarations_loop_identity (self : inductive.Recursors)
@@ -33640,19 +33968,88 @@ private theorem declare_inductives_progress {inp out : parse.Input} {inds : Slic
   iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
   exact declare_inductives_loop_progress _ _ _ _ _ _ _ h
 
+private theorem with_saved_decls_gen_aux_reply_progress {s s' : parse.Input}
+    {checks : nbe.Store} {nst : inductive.Nested}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {aux : alloc.vec.Vec U32} {recmap : alloc.vec.Vec (U32 × U32)}
+    {reply : DeclMapReply} {val : Bool × Bool × U32 × alloc.vec.Vec U32 × alloc.vec.Vec env.Decl}
+    {cap' : inductive.generate_nested.closure_1}
+    (hcall : withSavedDeclsGenAuxReply reply s (checks, nst, inds, ctors, aux, recmap) =
+      .ok (.Ok val, s', cap')) :
+    ContextProgress s' s := by
+  unfold withSavedDeclsGenAuxReply at hcall
+  dsimp only at hcall
+  obtain ⟨⟨saved, ev⟩, _, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨⟨verdict, mid, middleStore⟩, auxiliary, hcall⟩ := bind_eq_ok hcall
+  cases verdict with
+  | Err _ =>
+    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+    cases Result.ok_injective hcall
+  | Ok args =>
+    obtain ⟨restored, _, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨out, hrefresh, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨_, tailEq⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    obtain ⟨eqOut, _⟩ := Prod.mk.inj tailEq
+    subst eqOut
+    have hpRef : ContextProgress s' { mid with env := restored, transaction_failed := false } :=
+      (refresh_context_progress hrefresh).2.2
+    have hpRest : ContextProgress { mid with env := restored, transaction_failed := false } mid :=
+      ContextProgress.of_eq rfl rfl
+    have hpAux : ContextProgress mid { s with env := ev, transaction_failed := true } := by
+      unfold inductive.generate_auxiliary at auxiliary
+      obtain ⟨⟨generated, beforeLevels, genChecks⟩, hgen, auxiliary⟩ := bind_eq_ok auxiliary
+      obtain ⟨mapped, hmap, auxiliary⟩ := bind_eq_ok auxiliary
+      unfold core.result.Result.map_err at hmap
+      cases generated with
+      | Err _ =>
+        obtain ⟨_, _, hmap⟩ := bind_eq_ok hmap
+        cases Result.ok_injective hmap
+        cases Result.ok_injective auxiliary
+      | Ok valG =>
+        cases Result.ok_injective hmap
+        unfold inductive.generate at hgen
+        obtain ⟨⟨genIn, _, _⟩, hinner, hgen⟩ := bind_eq_ok hgen
+        obtain ⟨_, hmapG, hgen⟩ := bind_eq_ok hgen
+        unfold core.result.Result.map_err at hmapG
+        cases genIn with
+        | Err _ =>
+          obtain ⟨_, _, hmapG⟩ := bind_eq_ok hmapG
+          cases Result.ok_injective hmapG
+          cases Result.ok_injective hgen
+        | Ok valIn =>
+          cases Result.ok_injective hmapG
+          cases Result.ok_injective hgen
+          have hpGen : ContextProgress beforeLevels { s with env := ev, transaction_failed := true } :=
+            (generate_inner_context hinner).1
+          obtain ⟨⟨container, checked⟩, hlevels, auxiliary⟩ := bind_eq_ok auxiliary
+          have hchkEq : checked = { beforeLevels with t := checked.t } := (check_container_levels_ok hlevels).1
+          have hpLev : ContextProgress checked beforeLevels :=
+            ContextProgress.of_eq (by rw [hchkEq]) (by rw [hchkEq])
+          cases container with
+          | Err _ => cases Result.ok_injective auxiliary
+          | Ok _ =>
+            iterate 2 obtain ⟨_, _, auxiliary⟩ := bind_eq_ok auxiliary
+            obtain ⟨⟨rest, final⟩, hrest, auxiliary⟩ := bind_eq_ok auxiliary
+            obtain ⟨_, hmapR, auxiliary⟩ := bind_eq_ok auxiliary
+            unfold core.result.Result.map_err at hmapR
+            cases rest with
+            | Err _ =>
+              obtain ⟨_, _, hmapR⟩ := bind_eq_ok hmapR
+              cases Result.ok_injective hmapR
+              cases Result.ok_injective auxiliary
+            | Ok _ =>
+              cases Result.ok_injective hmapR
+              cases Result.ok_injective auxiliary
+              have hfRest := restore_recursors_context_eq hrest
+              have hpFinal : ContextProgress mid checked := ContextProgress.of_eq hfRest.1 hfRest.2
+              exact hpFinal.trans (hpLev.trans hpGen)
+    exact (hpRef.trans hpRest).trans (hpAux.trans (ContextProgress.of_eq rfl rfl))
+
 private theorem generate_nested_reply_progress {reply : env.Environment → DeclMapReply}
-    {s₀ s s' : parse.Input} {checks checks' : nbe.Store}
-    {g : RepGhost} {rows : List Model.Row}
+    {s s' : parse.Input} {checks checks' : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
     {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool}
     {nested : Usize} {result : U32} {idx : alloc.vec.Vec U32}
-    (hinv : BlockStageCore s₀ g rows List.nil s checks)
-    (hwf : BlockInputsWF s inds.val ctors.val)
-    (hrecn : ∀ n ∈ recnames.val, n.val < arenaLen s.env.names)
-    (hfresh : (∀ ind ∈ inds.val, ∀ row ∈ rows, ¬ DenotesName s ind.d.«name» row.name) ∧
-      (∀ c ∈ ctors.val, ∀ row ∈ rows, ¬ DenotesName s c.d.«name» row.name) ∧
-      (∀ n ∈ recnames.val, ∀ row ∈ rows, ¬ DenotesName s n row.name))
-    (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hcall : generateNestedReply reply s checks inds ctors recnames .Generated =
       .ok (.Ok (generated, recursive, reflexive, nested, result, idx), s', checks')) :
     ContextProgress s' s := by
@@ -33671,17 +34068,14 @@ private theorem generate_nested_reply_progress {reply : env.Environment → Decl
   | true =>
     simp only [↓reduceIte] at hcall
     obtain ⟨⟨opened, input1, checks1⟩, opening, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨grow1, stage1, openedWF⟩ := nested_new_stage_core hinv hwf opening
     have hf1 := sc_nested_new_outer_eq opening
     have hp1 : ContextProgress input1 s := ContextProgress.of_eq hf1.1 hf1.2
     cases opened with
     | Err _ => cases Result.ok_injective hcall
     | Ok start =>
       obtain ⟨⟨discovered, nst, input2⟩, replaced, hcall⟩ := bind_eq_ok hcall
-      obtain ⟨grow2, stage2, nstWF⟩ := nested_replace_ctors_stage_core stage1 (openedWF _ rfl) replaced
       have hf2 := sc_nested_replace_ctors_outer_eq replaced
       have hp2 : ContextProgress input2 input1 := ContextProgress.of_eq hf2.1 hf2.2
-      have grow12 := grow1.trans grow2
       cases discovered with
       | Err _ => cases Result.ok_injective hcall
       | Ok u =>
@@ -33694,42 +34088,20 @@ private theorem generate_nested_reply_progress {reply : env.Environment → Decl
           split at hcall
           · obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
             cases Result.ok_injective hcall
-          · obtain ⟨nst', counted, hcall⟩ := bind_eq_ok hcall
+          · obtain ⟨nst', _, hcall⟩ := bind_eq_ok hcall
             obtain ⟨⟨allocated, input3⟩, allocation, hcall⟩ := bind_eq_ok hcall
-            have inputs2 := hwf.extend hinv.store stage2.store grow12
-            have sizes2 := arenaLen_le_of_extends hinv.store.keys.tables.1 stage2.store.keys.tables.1 grow12.2.2.2.2.1
-            obtain ⟨grow3, stage3, nstWF', -, allocatedOK⟩ :=
-              nested_recursor_names_stage_core stage2 nstWF (fun i hi => (inputs2.1 i hi).2)
-                (fun n hn => (hrecn n hn).trans_le sizes2) counted allocation
             have hf3 := sc_nested_recursor_names_outer_eq allocation
             have hp3 : ContextProgress input3 input2 := ContextProgress.of_eq hf3.1 hf3.2
-            have grow123 := grow12.trans grow3
             cases allocated with
             | Err _ => cases Result.ok_injective hcall
             | Ok allocated =>
               obtain ⟨aux, recmap⟩ := allocated
-              obtain ⟨auxNames, auxBounds, mapBounds⟩ := allocatedOK _ _ rfl
               obtain ⟨⟨callback, input4, cap⟩, saved, hcall⟩ := bind_eq_ok hcall
-              have inputs3 := hwf.extend hinv.store stage3.store grow123
-              have bounds : ∀ p ∈ recmap.val, p.1.val < arenaLen input3.env.names ∧ p.2.val < arenaLen input3.env.names :=
-                fun p hp => ⟨(mapBounds p hp).1, (mapBounds p hp).2.1⟩
               cases callback with
               | Err _ => cases Result.ok_injective hcall
               | Ok callback =>
                 obtain ⟨rec0, refl0, res0, indexes0, restored⟩ := callback
-                have captured := with_saved_decls_gen_aux_reply_capture saved
-                have saved' := saved.trans (congrArg (fun c => Result.ok
-                  (core.result.Result.Ok (rec0, refl0, res0, indexes0, restored), input4, c)) captured)
-                have fresh : ∀ n ∈ recnames.val ++ recmap.val.map Prod.snd, ∀ row ∈ rows,
-                    ¬ DenotesName input3 n row.name := by
-                  intro n member
-                  rcases List.mem_append.mp member with primary | target
-                  · exact fresh_names_extend (hfresh.2.2 n primary) hinv.store.keys (hrecn n primary) grow123
-                  · obtain ⟨p, hp, rfl⟩ := List.mem_map.mp target
-                    exact (mapBounds p hp).2.2
-                obtain ⟨-, -, -, hp4, -⟩ :=
-                  with_saved_decls_gen_aux_reply_success_frame stage3 nstWF' inputs3 auxBounds bounds
-                    auxNames fresh (hreply _) saved'
+                have hp4 := with_saved_decls_gen_aux_reply_progress saved
                 obtain ⟨⟨rank, input5⟩, zero, hcall⟩ := bind_eq_ok hcall
                 have hf5 := check_zero_rank_context_eq zero
                 have hp5 : ContextProgress input5 input4 := ContextProgress.of_eq hf5.1 hf5.2
@@ -35627,25 +35999,8 @@ theorem check_block_split_route {reply : env.Environment → DeclMapReply} {o : 
   have hfrontKnown : checks.verdict_known = input3.context.known := by rw [hfrontCtx]; exact hsplit.known
   have hfrontScope : TermArenasExtend input3.t.scope s.t.scope := by
     rw [hrecShape, hlitShape]; exact hsplit.rewind.2.2.1
-  have hfreshFront : (∀ ind ∈ (alloc.vec.Vec.deref inds).val, ∀ row ∈ rows, ¬ DenotesName input3 ind.d.«name» row.name) ∧
-      (∀ c ∈ (alloc.vec.Vec.deref ctors).val, ∀ row ∈ rows, ¬ DenotesName input3 c.d.«name» row.name) ∧
-      (∀ n ∈ (alloc.vec.Vec.deref recnames).val, ∀ row ∈ rows, ¬ DenotesName input3 n row.name) := by
-    have hfr : ∀ n ∈ (alloc.vec.Vec.deref inds).val.map (·.d.«name») ++
-        (alloc.vec.Vec.deref ctors).val.map (·.d.«name») ++ recnames.val,
-        ∀ row ∈ rows, ¬ DenotesName input3 n row.name := by
-      intro n hn row hrow hden
-      have hmn := hfront.fresh.2 n hn
-      obtain ⟨h', raw', hr', hden'⟩ := hin.forward row hrow
-      have hden3 := hden'.name.mono hfront.stage.arenas
-      have heq : n = h' := (DenotesName.inj hfront.stage.store.keys hden hden3).trans (hin.store.envRows.names h' raw' hr')
-      rw [heq, hr'] at hmn; cases hmn
-    refine ⟨fun i hi => hfr _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_map_of_mem hi))),
-      fun c hc => hfr _ (List.mem_append_left _ (List.mem_append_right _ (List.mem_map_of_mem hc))),
-      fun n hn => hfr _ (List.mem_append_right _ (by simpa [vec_deref_val] using hn))⟩
   have hprogCur : ContextProgress input4 s :=
-    (generate_nested_reply_progress hfront.stage hfront.inputs.1
-      (fun n hn => (hrecGood n (by simpa [vec_deref_val] using hn)).1) hfreshFront hreply hgen).trans
-      (ContextProgress.of_eq hfrontCtx hfrontGen)
+    (generate_nested_reply_progress hgen).trans (ContextProgress.of_eq hfrontCtx hfrontGen)
   have hidGen : ∀ d ∈ generated.val, d.identity = none := generate_nested_reply_identity_none hgen
   obtain ⟨rs, hroute⟩ := block_route_ok (sp := sp) hfront hfrontNeutral hfrontKnown hfieldsC hrecGood hin hinv hsp hreply hgen htwin
   have hacc := block_stage_finish hin hsplit hfront hroute hfieldsC hprogCur hidGen hfrontScope hused hinstall hvalid hreturn
