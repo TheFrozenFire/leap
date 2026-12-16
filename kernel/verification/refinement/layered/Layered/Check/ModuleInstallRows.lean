@@ -62,34 +62,6 @@ private theorem register_artifact_keeps_env {before after : parse.Input} {key di
     after.env = before.env := by
   rw [register_artifact_keeps_input call]
 
-private noncomputable abbrev declCount (env : env.Environment) : Result Usize :=
-  storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash env.decls
-
-/-- Each declaration admitted by the run adds one binding while the final count fits in a word. -/
-def DeclCountGrowth (before after : env.Environment) (added : Nat) : Prop :=
-  ∀ size, declCount before = .ok size → size.val + added ≤ Usize.max →
-    ∃ size', declCount after = .ok size' ∧ size'.val = size.val + added
-
-private theorem DeclCountGrowth.empty (ev : env.Environment) : DeclCountGrowth ev ev 0 := by
-  intro size read _
-  exact ⟨size, read, (Nat.add_zero _).symm⟩
-
-private theorem DeclCountGrowth.trans {before middle after : env.Environment} {a b : Nat}
-    (first : DeclCountGrowth before middle a) (rest : DeclCountGrowth middle after b) :
-    DeclCountGrowth before after (a + b) := by
-  intro size read bound
-  obtain ⟨mid, midRead, midCount⟩ := first size read (by omega)
-  obtain ⟨final, finalRead, finalCount⟩ := rest mid midRead (by omega)
-  exact ⟨final, finalRead, by omega⟩
-
-private theorem DeclCountGrowth.insert {before after : env.Environment} {row : env.Decl}
-    {prior : U32 → Option env.Decl} (table : EnvRows before prior)
-    (fresh : prior row.name = none)
-    (inserted : before.insert row = .ok (.Ok (), after)) :
-    DeclCountGrowth before after 1 := by
-  intro size read bound
-  exact env_insert_count read ((table.map _).trans (congrArg Result.ok fresh)) (by omega) inserted
-
 private abbrev InsertReturn :=
   (parse.Input × parse.artifact.wire.Reader) ⊕
     (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × parse.artifact.wire.Reader)
@@ -389,7 +361,7 @@ theorem BlockPublication.rows_frame {input output : parse.Input}
     obtain ⟨rows, _, mask, _, countGrowth⟩ := insert_registration_rows (input := { checked with count }) (before.kept kept) call
     rw [order, installedByKey_reverse prior distinct] at rows
     change DeclCountGrowth checked.env output.env reversed.val.length at countGrowth
-    simp only [DeclCountGrowth, declCount, kept.1, order, List.length_reverse] at countGrowth
+    simp only [DeclCountGrowth, kept.1, order, List.length_reverse] at countGrowth
     exact ⟨rows, mask.trans (congrArg moduleViewFields saved), saved ▸ owners, work, countGrowth⟩
   | rechecked _ _ operands check post saved owners _ work =>
     obtain ⟨rows, kept, _, controls, _, countGrowth⟩ := rechecked_registration_rows before operands check post
@@ -471,7 +443,7 @@ theorem ReplayBinds.registration_frame
   have count : DeclCountGrowth before.env after.env rows.declarations.val.length := by
     intro size read bound
     rw [← length] at bound ⊢
-    exact countGrowth size (by simpa only [declCount, prepared.1.1.1] using read) bound
+    exact countGrowth size (by simpa only [prepared.1.1.1] using read) bound
   exact ⟨decls, trace, order, installed, viewFields.trans prepared.1.views, registrations,
     work.trans prepared.1.2.2.2.1, count⟩
 
