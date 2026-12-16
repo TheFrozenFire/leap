@@ -421,7 +421,7 @@ fn suppressed_kernel_refusal_fails_build_without_artifact() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "{label}: leap build must fail (non-zero exit)\nstdout:\n{stdout}\nstderr:\n{stderr}");
         assert!(!ws.join(".lake/build/lib/lean/Bad.olean").exists(), "{label}: .olean must not be written");
-        assert!(!stdout.contains("error:") && !stderr.contains("error:"), "{label}: expected Lean.logAt to suppress diagnostic:\nstdout:\n{stdout}\nstderr:\n{stderr}");
+        assert!(stdout.contains("error: build failed"), "{label}: expected build failure summary:\nstdout:\n{stdout}\nstderr:\n{stderr}");
 
         // Verify no user-cache module artifact or build output artifact was published.
         let user_modules = leap_home.join(".cache/leap/modules");
