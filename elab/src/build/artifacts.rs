@@ -14,6 +14,10 @@ pub(super) struct Artifacts {
     names: Vec<String>,
     /// The number of dependencies, which come first in the build's order.
     deps: usize,
+    /// End index of all dependency-package modules (including those being built into the dependency set during a
+    /// cold combined build). Modules below `dep_end` propagate opaque artifact digests so workspace `interface_key`s
+    /// match `dep_set_digests` on subsequent incremental builds over the packed dependency set.
+    dep_end: usize,
     /// The number of the toolchain's modules among them, which come first.
     toolchain: usize,
     /// The artifact of each dependency, and whether it is a stand-in.
@@ -26,8 +30,10 @@ pub(super) struct Artifacts {
     present: Vec<Option<(Hash, bool)>>,
     /// The hash of each installed module's kernel section.
     kernel: Vec<Option<Hash>>,
-    /// Per-module self and transitive interface digests (in build order).
+    /// Per-module self and transitive interface digests (in build order) propagated to importers.
     digests: Vec<Option<super::interface::ModuleDigests>>,
+    /// Each module's own computed `SelfDigests` (recorded in `UserCache` and `status.jsonl` even when `k < dep_end`).
+    own_self_digests: Vec<Option<super::interface::SelfDigests>>,
     /// Partial definitions that their declaring module exports as axioms.
     partial_axioms: Vec<(u32, WireName)>,
 }
@@ -48,8 +54,8 @@ impl Artifacts {
         for (k, d) in super::interface::dep_set_digests(set).into_iter().take(layout.deps).enumerate() {
             digests[k] = Some(d);
         }
-        Artifacts { dir, base: set.toolchain_key(), names: layout.names.clone(), deps: layout.deps, toolchain: set.toolchain_len(),
-            dep_artifacts, direct, rank, present: vec![None; n], kernel: vec![None; n], digests, partial_axioms }
+        Artifacts { dir, base: set.toolchain_key(), names: layout.names.clone(), deps: layout.deps, dep_end: layout.dep_end, toolchain: set.toolchain_len(),
+            dep_artifacts, direct, rank, present: vec![None; n], kernel: vec![None; n], digests, own_self_digests: vec![None; n], partial_axioms }
     }
 
     /// Drop the per-module graph tables (`names`, `direct`, `rank`, `dep_artifacts`) in a template before forking:
@@ -70,6 +76,7 @@ impl Artifacts {
         a.present[..self.deps].clone_from_slice(&self.present[..self.deps]);
         a.kernel[..self.deps].clone_from_slice(&self.kernel[..self.deps]);
         a.digests[..self.deps].clone_from_slice(&self.digests[..self.deps]);
+        a.own_self_digests[..self.deps].clone_from_slice(&self.own_self_digests[..self.deps]);
         a
     }
 
@@ -80,16 +87,22 @@ impl Artifacts {
 
     /// Record module `k`'s self interface digests and derive its transitive digests from its direct imports.
     pub(super) fn set_digests(&mut self, k: usize, is_module: bool, self_d: super::interface::SelfDigests) {
+        self.own_self_digests[k] = Some(self_d);
         let Some(edges) = self.direct[k].iter().map(|(j, d)| {
             let dep = self.digests[*j]?;
             Some((super::interface::ImportEdge { module: &d.module, public: d.public, all: d.all, meta: d.meta }, dep))
         }).collect::<Option<Vec<_>>>() else { return };
         let (_, trans_d) = super::interface::compute_import_and_trans(is_module, edges);
-        self.digests[k] = Some(super::interface::ModuleDigests { self_d, trans_d });
+        let propagated_self = if k < self.dep_end {
+            self.present[k].map_or(self_d, |(h, _)| super::interface::SelfDigests::opaque(h))
+        } else {
+            self_d
+        };
+        self.digests[k] = Some(super::interface::ModuleDigests { self_d: propagated_self, trans_d });
     }
 
     pub(super) fn self_digests(&self, k: usize) -> Option<super::interface::SelfDigests> {
-        self.digests[k].map(|d| d.self_d)
+        self.own_self_digests[k].or_else(|| self.digests[k].map(|d| d.self_d))
     }
 
     /// Compute module `k`'s interface-keyed `UserCache` key from its module key and its direct imports' digests.

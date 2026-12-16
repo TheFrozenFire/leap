@@ -1389,19 +1389,23 @@ impl<'a> Zygote<'a> {
             self.module_digests[j] = Some(md);
             return Some(md);
         }
-        let self_d = row
-            .and_then(|r| r.get("selfDigests"))
-            .and_then(|v| serde_json::from_value::<super::interface::SelfDigests>(v.clone()).ok())
-            .or_else(|| {
-                let row = self.stripe.load(j, false)?;
-                row.get("selfDigests").and_then(|v| serde_json::from_value(v.clone()).ok())
-            })
-            .or_else(|| {
-                let art = Artifact::open(&self.stripe.artifacts(), &hash).ok()?;
-                let data: ModuleData = crate::json::from_slice_deep(art.section(Section::Module).ok()?).ok()?;
-                data.self_digests
-            })
-            .unwrap_or_else(|| super::interface::SelfDigests::opaque(hash));
+        let self_d = if j < self.layout.dep_end {
+            super::interface::SelfDigests::opaque(hash)
+        } else {
+            row
+                .and_then(|r| r.get("selfDigests"))
+                .and_then(|v| serde_json::from_value::<super::interface::SelfDigests>(v.clone()).ok())
+                .or_else(|| {
+                    let row = self.stripe.load(j, false)?;
+                    row.get("selfDigests").and_then(|v| serde_json::from_value(v.clone()).ok())
+                })
+                .or_else(|| {
+                    let art = Artifact::open(&self.stripe.artifacts(), &hash).ok()?;
+                    let data: ModuleData = crate::json::from_slice_deep(art.section(Section::Module).ok()?).ok()?;
+                    data.self_digests
+                })
+                .unwrap_or_else(|| super::interface::SelfDigests::opaque(hash))
+        };
         let mut edges = Vec::with_capacity(self.layout.imports[j].len());
         for i in 0..self.layout.imports[j].len() {
             let dep_idx = self.layout.imports[j][i].0;
@@ -1564,7 +1568,11 @@ impl<'a> Zygote<'a> {
                         let e = try_lookup(&ik)?;
                         (e, true, Some(ik))
                     };
-                    let self_d = entry.self_digests.unwrap_or_else(|| super::interface::SelfDigests::opaque(entry.artifact));
+                    let self_d = if k < layout.dep_end {
+                        super::interface::SelfDigests::opaque(entry.artifact)
+                    } else {
+                        entry.self_digests.unwrap_or_else(|| super::interface::SelfDigests::opaque(entry.artifact))
+                    };
                     let trans_d = trans_info.map(|(_, t)| t).unwrap_or(super::interface::TransDigests {
                         pub_hash: [0; 32], meta_hash: [0; 32], all_hash: [0; 32], legacy_hash: [0; 32],
                     });
@@ -3668,7 +3676,11 @@ pub(super) fn precompute_user_cache(
                 let e = try_lookup(&ik)?;
                 (e, true, Some(ik))
             };
-            let self_d = entry.self_digests.unwrap_or_else(|| super::interface::SelfDigests::opaque(entry.artifact));
+            let self_d = if k < layout.dep_end {
+                super::interface::SelfDigests::opaque(entry.artifact)
+            } else {
+                entry.self_digests.unwrap_or_else(|| super::interface::SelfDigests::opaque(entry.artifact))
+            };
             let trans_d = trans_info.map(|(_, t)| t).unwrap_or(super::interface::TransDigests {
                 pub_hash: [0; 32], meta_hash: [0; 32], all_hash: [0; 32], legacy_hash: [0; 32],
             });
