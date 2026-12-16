@@ -167,8 +167,9 @@ private partial def scanRunsInCallback (fuel : Nat) (expr : Expr) : MetaM (Array
     if lhs.isAppOf `Aeneas.Std.Result.ok then
       return ← returningBodyCallback 16 rhs
     return #[]
-  if let some unfolded ← withTransparency .all (unfoldDefinition? expr) then
-    unless unfolded.isAppOf ``And do
+  if let some unfolded ← unfoldDefinition? expr then
+    let unfolded := unfolded.consumeMData.headBeta
+    if unfolded.eq?.isSome || unfolded.isLet then
       return ← scanRunsInCallback (fuel - 1) unfolded
   return #[]
 
