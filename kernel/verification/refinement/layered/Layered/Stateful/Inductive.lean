@@ -15568,7 +15568,8 @@ def blockCtorRows (first : inductive.Ind) (ctors : Slice inductive.Ctor) : List 
 private def BlockAtHosts (k : Model.K) (b : BlockDecl) (sp : List Model.Name) (rs : List Model.Row)
     (Evidence : Pred → Renaming → Prop) : Prop :=
   let C := cone sp k.entries (.inductive b.params b.types) rs
-  RowRefsClosed C → ∀ (P : Pred) (ν : Renaming), Hosts P ν C → RecStable ν rs →
+  RowRefsClosed C → PredecessorSupport sp k.entries (.inductive b.params b.types) rs →
+    ∀ (P : Pred) (ν : Renaming), Hosts P ν C → RecStable ν rs →
     (∀ r ∈ rs, (r.rename ν).name ∉ P.rows.map (·.name)) → Evidence P ν
 
 /-- The spelled names of a block checked at the entry `s`: exactly the fixed, spelled names that the cached context
@@ -16084,6 +16085,12 @@ structure BlockInputNeutral (s : parse.Input) (k : Model.K) (g : RepGhost) (rows
   backward : ∀ h raw, g.rows h = some raw → ∃ r ∈ rows, DenotesRow s raw r
   rowsSafe : rows.filter Model.Row.safe = Model.logical k.entries
   rowNames : ∀ nm, nm ∈ rows.map (·.name) ↔ nm ∈ (Model.allRows k.entries).map (·.name)
+  predecessorSupport : Model.Inv k → ∀ (sp : List Model.Name) (d : Model.Decl) (rs : List Model.Row),
+    (∀ n ∈ Model.fixedNames, n ∈ Model.spelledNames → (n ∈ sp ↔
+      ∃ text h, SpellingText text ∧ synthetic.resolve s.env s.context text = .ok (some h) ∧ DenotesName s h n)) →
+    (∀ n ∈ d.mentions ++ rs.flatMap Model.Row.refs ++ sp, ∀ r ∈ Model.logical k.entries, r.name = n →
+      ∃ h, DenotesName s h n ∧ Declared s h) →
+    PredecessorSupport sp k.entries d rs
   safeRefs : SafeRowRefs (Model.logical k.entries)
   strLitSafe : ∀ r ∈ Model.logical k.entries, Model.RowHasStrTree r →
     ∀ nm ∈ Model.strLitNames, nm ∈ (Model.logical k.entries).map (·.name)
@@ -18271,6 +18278,7 @@ theorem BlockInputNeutral.of_rep {s : parse.Input} {k : Model.K} {g : RepGhost} 
       checkers := EnvOK.of_live_cached phys.live caches.cached total route,
       identity := rows.identityOK, unpoisoned := unfailed, forward := rows.complete, backward := rows.sound,
       rowsSafe := rfl, rowNames := fun _ => Iff.rfl,
+      predecessorSupport := fun inv _ d rs spelled _ => session_predecessor_support hrep spelled inv d rs,
       safeRefs := rep_safe_row_refs hrep,
       strLitSafe := rows.strLitSafe, caches := caches, jobs := jobs,
       marks :=
@@ -21590,7 +21598,7 @@ private theorem block_route_flat_host_ev {k : Model.K} {sp : List Model.Name} {r
     res elimLevel indices containers seeds P genP sorts pkg
   let keep := fun n => (coneClosed sp k.entries (.inductive b.params b.types) rs).contains n
   dsimp only [BlockAtHosts]
-  intro closed host ν hHost hStable hFreshHost
+  intro closed support host ν hHost hStable hFreshHost
   let synHost := flatSynHost trees pub ps recUniverses unary binary onlyProp kFlag recursive reflexive
     res elimLevel indices containers seeds P genP sorts pkg keep ν
   have hTransport : BlockLayoutPos host.rows (b.rename ν) synHost (rs.map (·.rename ν)) :=
@@ -21624,19 +21632,19 @@ private theorem block_route_flat_host_ev {k : Model.K} {sp : List Model.Name} {r
     cases j using Fin.addCases with
     | left j => simpa only [blockHostNames, blockPublicNames, Fin.append_left] using hPubFree j
     | right a => exact Fin.elim0 a
-  obtain ⟨fe, hReadFormer⟩ := hReads2 closed host ν hHost hStable hFreshHost priv
+  obtain ⟨fe, hReadFormer⟩ := hReads2 closed support host ν hHost hStable hFreshHost priv
   obtain ⟨expCtor, dimExp, hReadExpanded⟩ :=
-    hReads4 closed host ν hHost hStable hFreshHost priv fe hReadFormer hExpInj hExpFree
+    hReads4 closed support host ν hHost hStable hFreshHost priv fe hReadFormer hExpInj hExpFree
   obtain ⟨pubCtor, dimPub, hReadPublic⟩ :=
-    hReadsPub closed host ν hHost hStable hFreshHost priv fe hReadFormer hPubInj hPubFree
+    hReadsPub closed support host ν hHost hStable hFreshHost priv fe hReadFormer hPubInj hPubFree
   have hnfs : ∀ j c, (pubCtor j c).nf = (expCtor (Fin.castAdd _ j) (c.cast (dims j))).nf := by
     intro j c
     rw [dimPub, dimExp, hPubFieldsEq j c]
     rfl
   obtain ⟨hElimination, hSupport⟩ :=
-    hReads5 closed host ν hHost hStable hFreshHost priv fe hReadFormer hExpInj hExpFree expCtor dimExp hReadExpanded
+    hReads5 closed support host ν hHost hStable hFreshHost priv fe hReadFormer hExpInj hExpFree expCtor dimExp hReadExpanded
   have hReadSupport := hSupport rfl pub dims hPubFieldsEq hPubInj hPubFree pubCtor hReadPublic hnfs
-  have hReadBinders := hReads6 closed host ν hHost hStable hFreshHost priv fe hReadFormer
+  have hReadBinders := hReads6 closed support host ν hHost hStable hFreshHost priv fe hReadFormer
   have hReadPublicPruned :=
     block_flat_public_domains_at_host (k := k) (sp := sp) (rs := rs) hPubRoot hGadgetsOK hReadPublic
   have hLen : (b.rename ν).types.length = b.types.length := by simp [BlockDecl.rename]
@@ -22238,7 +22246,7 @@ private theorem block_route_flat_safe {o : Option InputId} {s₁ cur out : parse
   have hRes4 := hRes3.mono hExt4
   exact block_route_flat_from_s4 hfront hsafe hin hinv hsp hmay hgen htwin hSeeds hOutss hRoots hFlat hGadgetsOK
     hS2 hRes hResBound hIdxBound hIndices hIndicesLen hIdxLen hRootsFields hPCount hPNodup
-    (fun cl h ν hh hs hf p => let ⟨fe, hrf, _⟩ := (hReads2 trivial) cl h ν hh hs hf p; ⟨fe, hrf⟩)
+    (fun cl support h ν hh hs hf p => let ⟨fe, hrf, _⟩ := (hReads2 trivial) cl support h ν hh hs hf p; ⟨fe, hrf⟩)
     hS4 hTag2' hInv2 hRetained2 hLv4 hGad4 hParams4 hLocals4 hRefs4 hTrees hAuxFree hOrdinary hShapes
     hCounts hReads4 hPublic4 hShapeBounds (hExt3.trans hExt4) hExt234 hInputs4 hRoots4 hRes4
     hSel3 hStart3 hRun3 hk hUniv hSel4 hStart4 hRun4 hKnown hDeps hWithout hDeclare4 hRules hInstall
@@ -22851,10 +22859,10 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
   have dimsAt {z : parse.Input} {zr : U32 → Option env.Decl}
       (hz : RepStoreCore z zr) (grow : ArenasExtend input2 z) :
       Q → BlockAtHosts k b sp rs (fun host ν => BlockContainerDimensions host ν roots z nst') := by
-    intro q refs host ν hosts stable fresh
+    intro q refs support host ν hosts stable fresh
     have ht := (terms_prefix_lens stage2.store.terms hz.terms grow.1).1
     have hl := arenaLen_le_of_extends stage2.store.terms.levels.mem hz.terms.levels.mem grow.2.2.2.1
-    exact block_nested_dims_mono counted ht hl (dims2 q refs host ν hosts stable fresh)
+    exact block_nested_dims_mono counted ht hl (dims2 q refs support host ν hosts stable fresh)
   obtain ⟨stage4, g4, nst4, scope4, _, mappingDistinct, -, recTrue, idxLen, idxBounds4,
     levels4, gadgets4, saved, ev, generatedAt, scratchGen, expFirst, expNames, fullIdx,
     generatedRaw, resultU, indexLevels, trees, onlyProp, kFlag, recPs, elim, genP, sorts,
@@ -23241,6 +23249,32 @@ private theorem unsafe_block_rows_checks {k : Model.K} {b : Model.BlockDecl} {rs
     rw [Model.BlockDecl.isUnsafe_rename, hisUnsafe] at hsafe
     cases hsafe
 
+/-- Resolve the support of the predecessor cone at entry. A fresh block row cannot
+supply a logical predecessor, and the output name keys extend the entry keys. -/
+private theorem block_predecessor_support {s out : parse.Input} {k : Model.K} {g : RepGhost}
+    {rows rs : List Model.Row} {b : BlockDecl} {sp : List Model.Name}
+    (hin : BlockInputNeutral s k g rows) (hinv : Model.Inv k) (hsp : BlockStageSpells s sp)
+    (hwit : BlockResolutionWitness s out g.rows b sp rs)
+    (fresh : Model.BlockFresh (Model.logical k.entries) (Model.flaggedNames k.entries) rs)
+    (grow : ∀ h n, DenotesName s h n → DenotesName out h n) :
+    PredecessorSupport sp k.entries (.inductive b.params b.types) rs := by
+  apply hin.predecessorSupport hinv
+  · intro n fixed spelled
+    exact ⟨fun hn => ((hsp n).mp hn).2.2, fun h => (hsp n).mpr ⟨fixed, spelled, h⟩⟩
+  intro n seed r mem eq
+  obtain ⟨h, den, dec⟩ : ∃ h, DenotesName out h n ∧ Declared s h := by
+    rcases List.mem_append.mp seed with dep | spell
+    · rcases hwit.deps n dep with localRow | witness
+      · obtain ⟨r', hr', rfl⟩ := List.mem_map.mp localRow
+        exact ((fresh.2 r' hr').2.1 (List.mem_map.mpr ⟨r, mem, eq⟩)).elim
+      · exact witness
+    · exact (hwit.spelled n spell).2.2
+  obtain ⟨raw, call⟩ := id dec
+  have hit := (env_get_rows hin.store.envRows h raw).mp (get_dependency_fields call).2
+  obtain ⟨row, _, denRow⟩ := hin.backward h raw hit
+  have entry : DenotesName s h row.name := hin.store.envRows.names h raw hit ▸ denRow.name
+  exact ⟨h, (grow h _ entry).functional den ▸ entry, dec⟩
+
 /-- m3-inductive §1.8, §2.1–2.6: neutral public composition of the front, route and finish stages for an accepted
 inductive block (safe or unsafe) over caller rows `rows`, taking the written-out legal generation subrun. -/
 theorem check_block_split_route {reply : env.Environment → DeclMapReply} {o : Option InputId}
@@ -23323,13 +23357,24 @@ theorem check_block_split_route {reply : env.Environment → DeclMapReply} {o : 
   have hcnt := block_accepted_decl_count hroute hinstall hvalid hreturn
   obtain ⟨rows', hdenR, hfreshG, htable, hnodup, hfreshM, hresM, hsafeRefs, hmentions, hstore, hpartial,
     hlive, hcaches, hjobs, hident, hphys⟩ := hacc
-  obtain ⟨recStage, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hsafeR, hunsafeR⟩ := hroute
+  obtain ⟨recStage, hcore, -, -, -, -, -, -, hres, hidx, -, -, -, -, -, -, -, -, hsafeR, hunsafeR⟩ := hroute
   have hrc : Model.RowsOf k.entries (.inductive b.params b.types) rs ∧
       Model.Checks sp k.entries (.inductive b.params b.types) rs := by
     cases hs : blockSafeB b with
     | true =>
       obtain ⟨-, syn, -, -, -, hpos, -, -, hev, -⟩ := hsafeR hs
-      exact safe_block_rows_checks hs hfreshM hresM hpos hev
+      have wf := hwf.extend hin.store hcore.store hcore.arenas
+      obtain ⟨_, ext, _, store, -⟩ := install_inductive_metadata_frame hcore.store
+        (inds := alloc.vec.Vec.deref inds) (indexLevels := alloc.vec.Vec.deref idx)
+        (by simpa only [vec_deref_val] using wf.1) hres (by simpa only [vec_deref_val] using hidx) hinstall
+      have validEnv := (validate_all_safe hvalid store.envRows store.keys.tables.1).1
+      have support := block_predecessor_support hin hinv hsp hwit hfreshM (by
+        intro h n den
+        rw [return_package_verdicts_eq hreturn]
+        change NameKeyDenotes (arenaCell checked.env.name_keys) h n
+        rw [validEnv]
+        exact den.mono (hcore.arenas.trans ext))
+      exact safe_block_rows_checks hs hfreshM hresM hpos (fun closed => hev closed support)
     | false =>
       exact unsafe_block_rows_checks hfreshM hresM (hunsafeR hs)
   have hcone : blockSafeB b = true → Model.RefsInCone sp k.entries (.inductive b.params b.types) rs := by
