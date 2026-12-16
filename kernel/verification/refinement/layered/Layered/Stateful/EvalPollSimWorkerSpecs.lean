@@ -6730,7 +6730,8 @@ private def ProjectKept (n : U32) (en next : nbe.Engine) : Prop :=
   (∀ t, TermsPhysOK t → KeepsPhys.keeps t en → KeepsPhys.keeps t next) ∧
   (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
     KeepsNames.keeps ctx en → n.val < ctx.count → KeepsNames.keeps ctx next) ∧
-  (next.env, next.known, next.context, next.params) = (en.env, en.known, en.context, en.params)
+  (next.env, next.known, next.context, next.params, next.locals) =
+    (en.env, en.known, en.context, en.params, en.locals)
 
 private theorem WorkerKept.project {en next : nbe.Engine} {n : U32} (kept : WorkerKept en next) :
     ProjectKept n en next :=
@@ -7371,7 +7372,8 @@ private def FieldKept (pi : nbe.Pi) (n : U32) (en next : nbe.Engine) : Prop :=
   (∀ t, TermsPhysOK t → KeepsPhys.keeps t en → KeepsPhys.keeps t pi → KeepsPhys.keeps t next) ∧
   (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
     KeepsNames.keeps ctx en → n.val < ctx.count → KeepsNames.keeps ctx next) ∧
-  (next.env, next.known, next.context, next.params) = (en.env, en.known, en.context, en.params)
+  (next.env, next.known, next.context, next.params, next.locals) =
+    (en.env, en.known, en.context, en.params, en.locals)
 
 private theorem FieldKept.trans {pi : nbe.Pi} {n : U32} {en first last : nbe.Engine}
     (a : FieldKept pi n en first) (b : ProjectKept n first last) : FieldKept pi n en last :=
@@ -8040,7 +8042,8 @@ private def SpineChecked (pi : nbe.Pi) (head : nbe.Head) (en next : nbe.Engine) 
   (∀ t, TermsPhysOK t → KeepsPhys.keeps t en → KeepsPhys.keeps t pi → KeepsPhys.keeps t next) ∧
   (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
     KeepsNames.keeps ctx en → KeepsNames.keeps ctx head → KeepsNames.keeps ctx next) ∧
-  (next.env, next.known, next.context, next.params) = (en.env, en.known, en.context, en.params)
+  (next.env, next.known, next.context, next.params, next.locals) =
+    (en.env, en.known, en.context, en.params, en.locals)
 
 set_option hygiene false in
 local macro "spine_diagnostic " extra:num : tactic => `(tactic| (
@@ -9053,7 +9056,8 @@ private def workerEtaPost (x : EtaInput) (ctor : U32) (en : nbe.Engine) (out : O
   (∀ t, TermsPhysOK t → KeepsPhys.keeps t en → KeepsPhys.keeps t out.2) ∧
   (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
     KeepsNames.keeps ctx en → x.2.1.val < ctx.count → ctor.val < ctx.count → KeepsNames.keeps ctx out.2) ∧
-  (out.2.env, out.2.known, out.2.context, out.2.params) = (en.env, en.known, en.context, en.params)
+  (out.2.env, out.2.known, out.2.context, out.2.params, out.2.locals) =
+    (en.env, en.known, en.context, en.params, en.locals)
 
 private theorem worker_eta_finish (own : Option InputId) (t : term.Terms) (ev : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : EtaInput) (sp : U32) (ls : nbe.List)
@@ -9178,7 +9182,8 @@ private theorem worker_eta_induct (own : Option InputId) (t : term.Terms) (ev : 
         (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
           KeepsNames.keeps ctx en → x.2.1.val < ctx.count → (∀ k ∈ ctors.val, k.val < ctx.count) →
             KeepsNames.keeps ctx out.2) ∧
-        (out.2.env, out.2.known, out.2.context, out.2.params) = (en.env, en.known, en.context, en.params))
+        (out.2.env, out.2.known, out.2.context, out.2.params, out.2.locals) =
+          (en.env, en.known, en.context, en.params, en.locals))
       (workerEtaInduct x sp ls prop (.Ok info, en) info params indices ctors a b n aux result last) := by
   intro calls ih q out rest run legal fixed
   have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
@@ -10141,7 +10146,8 @@ private def AppKept (x : AppInput) (last : nbe.Engine) : Prop :=
   (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
     KeepsNames.keeps ctx x.1 → KeepsNames.keeps ctx (appFirst x) → KeepsNames.keeps ctx (appPacked x) →
     KeepsNames.keeps ctx (appEnv x) → KeepsNames.keeps ctx last) ∧
-  (last.env, last.known, last.context, last.params) = (x.1.env, x.1.known, x.1.context, x.1.params)
+  (last.env, last.known, last.context, last.params, last.locals) =
+    (x.1.env, x.1.known, x.1.context, x.1.params, x.1.locals)
 
 private theorem app_kept {x : AppInput} {last : nbe.Engine} (front : WorkerKept x.1 last) : AppKept x last :=
   ⟨fun t ht h _ _ => front.1 t ht h, fun ctx ht hk h _ _ _ => front.2.1 ctx ht hk h, front.2.2⟩
@@ -10869,7 +10875,8 @@ private def WorkerCheckedExit (en next : nbe.Engine) (e a : U32) :=
   WorkerMismatch en next e a ∧
   (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
     KeepsNames.keeps ctx en → KeepsNames.keeps ctx next) ∧
-  (next.env, next.known, next.context, next.params) = (en.env, en.known, en.context, en.params)
+  (next.env, next.known, next.context, next.params, next.locals) =
+    (en.env, en.known, en.context, en.params, en.locals)
 
 private theorem WorkerKept.checked {en next : nbe.Engine} (kept : WorkerKept en next) (e a : U32) :
     WorkerCheckedExit en next e a := ⟨fun t ht _ _ => kept.1 t ht, kept.2⟩
@@ -11358,7 +11365,8 @@ private def PiKept (x : WorkerPiInput) (en : nbe.Engine) :=
     x.2.2.2.1.val < termLen t.scope → SliceIn (termLen t.scope) (piArgs x) → KeepsPhys.keeps t en) ∧
   (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
     KeepsNames.keeps ctx x.1 → KeepsNames.keeps ctx en) ∧
-  (en.env, en.known, en.context, en.params) = (x.1.env, x.1.known, x.1.context, x.1.params)
+  (en.env, en.known, en.context, en.params, en.locals) =
+    (x.1.env, x.1.known, x.1.context, x.1.params, x.1.locals)
 
 private theorem PiKept.thenKept {x : WorkerPiInput} {en next : nbe.Engine}
     (front : PiKept x en) (step : WorkerKept en next) : PiKept x next :=
