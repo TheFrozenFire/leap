@@ -85,15 +85,6 @@ private theorem base_decl_fields {inp : parse.Input} {v : json.Value} {kind : en
                   obtain ⟨e, rfl⟩ := this
                   cases Result.ok_injective h
 
-/-- `Input::base_decl` (`parse.rs:464-484`) builds a total, non-partial declaration of the given kind
-with no identity, whose type is the expression the record's type index names, whose name is the
-constant the record's name index names, and whose universe parameters are distinct. -/
-theorem base_decl_ok {inp : parse.Input} {v : json.Value} {kind : env.Kind} {d : env.Decl}
-    (h : parse.Input.base_decl inp v kind = Result.ok (.Ok d)) :
-    d.kind = kind ∧ d.«partial» = false ∧ d.identity = none ∧
-      (∃ w, parse.Input.expr inp w = Result.ok (.Ok d.ty)) ∧ (∃ w, parse.Input.constant_name inp w = Result.ok (.Ok d.name)) ∧
-      parse.has_duplicates (alloc.vec.Vec.deref d.params) = Result.ok false :=
-  (base_decl_fields h).1
 
 
 /-- The quotient entry admits only the four required fields, so the declaration

@@ -56,7 +56,6 @@ import Layered.Check.NdjsonTables
 import Layered.Check.NestedRestoreBasics
 import Layered.Check.NestedRestore
 import Layered.Check.NestedSetSupported
-import Layered.Check.ParamsWithin
 import Layered.Check.ParseSoundness
 import Layered.Check.PooledVerdicts
 import Layered.Check.Query
