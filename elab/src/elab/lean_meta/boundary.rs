@@ -2153,7 +2153,7 @@ fn abstract_go<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, xs: &[Ref<'_,
             }
         }
         if ok {
-            let r = rt.elab().m.abstract_fvars_newer(native, &ids);
+            let r = rt.elab().m.abstract_fvars_newer_at(native, 0, &ids);
             return Ok(lean_expr(&mut rt.host, r));
         }
     }
