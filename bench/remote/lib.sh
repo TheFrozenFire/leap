@@ -579,13 +579,10 @@ VMS=$R/vms.tsv
 # ago, and no work outside the leases on the VM (vm-busy.sh: no ssh session, job, systemd-run unit or build process
 # running, a 1-minute load of at most 1). How long: 2 minutes on a pool VM, whatever its role (a lease resumes a
 # stopped one in minutes, which costs less than the idle time between leases: the pool's VMs leased 55 to 87% of their
-# hours, and the CI's shards took no longer cold), 15 on the kernel team's and after a resume, and 60 on a worker's own
-# VM, whose owner works on it over ssh between jobs and whose disk (often over 100 GB) can take most of an hour to
-# restore when it comes back: a stop costs its owner that wait. A VM outside the pool is idle only when busy_sample has
-# also not found it busy for that long (busy.log), so that work over ssh between two checks counts. It is checked over
-# ssh (at most once per that time and every 10 minutes per VM, $R/idle-check/ID) with the VM's slots' locks held so
-# that no lease takes it meanwhile. Before the stop the check leaves a file with two hard links, /home/agent/.link-probe,
-# for vm_resume to tell whether the restored disk kept hard links.
+# hours, and the CI's shards took no longer cold), 30 on the others, whose workers also work on them over ssh; and
+# after a resume 30. It is checked over ssh (at most once per that time and every 10 minutes per VM, $R/idle-check/ID)
+# with the VM's slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a file with two hard links,
+# /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
 stop_idle() {
   local id lock last event fd fds status quiet resumed floor role running
   mkdir -p "$R/stopped" "$R/idle-check"
@@ -603,14 +600,11 @@ stop_idle() {
     [ ! -e "$R/stopped/$id" ] || continue
     read -r last event < <(tail -n 50000 "$R/leases.log" | awk -v id="$id" '$3 == id {t = $1; e = $2} END {print t + 0, e}')
     role=$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")
-    if [ -n "$role" ]; then
-      quiet=120
-    elif grep -qx "$id" "$IDLE_STOP"; then
-      quiet=900
-    else
-      quiet=3600
-    fi
-    [ "$event" != resume ] || [ "$quiet" -ge 900 ] || quiet=900
+    case $role in
+      '') quiet=1800 ;;
+      *) quiet=120 ;;
+    esac
+    [ "$event" != resume ] || quiet=1800
     # Until $R/idle-short-until (Unix seconds, for a day's spend), every VM it stops stops after 2 minutes idle: the
     # pool's, the kernel team's and the workers' own (a job resumes its VM in minutes, on the same machine).
     [ "$(date +%s)" -ge "$(cat "$R/idle-short-until" 2>/dev/null || echo 0)" ] || quiet=120
@@ -624,8 +618,6 @@ stop_idle() {
       [ "$quiet" -ge "$floor" ] || quiet=$floor
     fi
     [ $(( $(date +%s) - last )) -ge "$quiet" ] || continue
-    [ -n "$role" ] || ! tail -n 20000 "$R/busy.log" | awk -v id="$id" -v t=$(( $(date +%s) - quiet )) \
-      '$1 >= t && $2 == "busy" && $3 == id {f = 1} END {exit !f}' || continue
     [ -z "$(find "$R/idle-check/$id" -mmin -$((quiet < 600 ? quiet / 60 : 10)) 2>/dev/null)" ] || continue
     fds=()
     for lock in "$R/lock/$id" "$R/lock/$id".[0-9]*; do
