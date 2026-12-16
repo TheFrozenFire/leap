@@ -180,7 +180,7 @@ def JobsReady (inp : parse.Input) : Prop :=
   ∀ j ∈ inp.jobs.val, KnownResolutions inp.env j.context j.context.known ∧ TermClosed inp.t j.decl.ty ∧
     ∀ v ∈ j.value.toList, TermClosed inp.t v
 
-/-- What the declaration entries read of an input beside `M1InputCoupled`: the cached context, closed
+/-- What the declaration entries read of an unfailed, idle-view input: the cached context, closed
 declarations, the unpacked name map, an empty base verdict map, the dependency marks closed over declared
 constants, the literal support of the marked roots and the cached string flag spelled, and the queued jobs ready.
 
@@ -188,10 +188,9 @@ The base verdicts are written only by `Input::new`, with an empty map, and by `t
 start at `Input.new` and never thaw, so the map stays empty. An input that came from `thaw` does not satisfy this
 predicate.
 
-The dependency marks hold of unfailed inputs only: a refused walk leaves marks whose descendants it never
-checked, and the refused declaration fails the input until a rollback restores the marks. `M1InputCoupled`
-requires `transaction_failed = false`. A spelled name stays spelled because the environment only grows and the
-idle view of `M1InputCoupled` masks nothing.
+The dependency marks hold of unfailed inputs only (`transaction_failed = false`): a refused walk leaves marks
+whose descendants it never checked, and the refused declaration fails the input until a rollback restores the
+marks. A spelled name stays spelled because the environment only grows and an idle view masks nothing.
 
 A job is queued by a safe `install` (`parse.rs:1209`) with the context it has just captured, which is dead; a
 rollback clears the queue (`transaction.rs:568`) and a flush drains it (`parse.rs:1996`). A dead context's
