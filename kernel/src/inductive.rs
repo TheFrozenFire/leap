@@ -145,7 +145,7 @@ impl<'a> LevelCopy<'a> {
         if is_zero(t, b1) && is_zero(t, b2) {
             return if k1 >= k2 { l1 } else { l2 };
         }
-        if l1 == l2 {
+        if crate::nested_key::same_level(&t.u.levels, l1, l2) {
             return l1;
         }
         if is_zero(t, l1) {
@@ -155,16 +155,18 @@ impl<'a> LevelCopy<'a> {
             return l1;
         }
         if let Univ::Max(x, y) = t.u.levels[l2 as usize]
-            && (x == l1 || y == l1)
+            && (crate::nested_key::same_level(&t.u.levels, x, l1)
+                || crate::nested_key::same_level(&t.u.levels, y, l1))
         {
             return l2;
         }
         if let Univ::Max(x, y) = t.u.levels[l1 as usize]
-            && (x == l2 || y == l2)
+            && (crate::nested_key::same_level(&t.u.levels, x, l2)
+                || crate::nested_key::same_level(&t.u.levels, y, l2))
         {
             return l1;
         }
-        if b1 == b2 {
+        if crate::nested_key::same_level(&t.u.levels, b1, b2) {
             return if k1 > k2 { l1 } else { l2 };
         }
         t.level(Univ::Max(l1, l2))
@@ -182,7 +184,7 @@ impl<'a> LevelCopy<'a> {
         if is_zero(t, b1) && k1 <= 1 {
             return l2;
         }
-        if l1 == l2 {
+        if crate::nested_key::same_level(&t.u.levels, l1, l2) {
             return l1;
         }
         t.level(Univ::IMax(l1, l2))
@@ -5041,6 +5043,52 @@ mod tests {
         // `max u v` and `max v u` are different keys.
         let count = nested_level_keys(&["u", "v"], |t, ps| (t.max(ps[0], ps[1]), t.max(ps[1], ps[0])));
         assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn level_copy_compares_levels_by_structure() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let u = input.env.name("u");
+        let v = input.env.name("v");
+        let w = input.env.name("w");
+        let lu = input.t.level(Univ::Param(u));
+        let lv = input.t.level(Univ::Param(v));
+        let lw1 = input.t.level(Univ::Param(w));
+        input.t.u.levels.push(Univ::Param(w));
+        let lw2 = (input.t.u.levels.len() - 1) as Level;
+        assert_ne!(lw1, lw2);
+
+        let mut lc = LevelCopy::new(&[], &[]);
+        // Duplicate parameter handles collapse in mk_max.
+        assert_eq!(lc.mk_max(&mut input.t, lw1, lw2), lw1);
+        // Both absorption directions with duplicate handles.
+        let m_uv = input.t.max(lu, lw1);
+        let m_vu = input.t.max(lw1, lu);
+        assert_eq!(lc.mk_max(&mut input.t, lw2, m_uv), m_uv);
+        assert_eq!(lc.mk_max(&mut input.t, lw2, m_vu), m_vu);
+        assert_eq!(lc.mk_max(&mut input.t, m_uv, lw2), m_uv);
+        assert_eq!(lc.mk_max(&mut input.t, m_vu, lw2), m_vu);
+        // Equal offset bases with duplicate handles pick the larger offset.
+        let s1 = input.t.succ(lw1);
+        let s2 = input.t.succ(lw2);
+        let s2_2 = input.t.succ(s2);
+        assert_eq!(lc.mk_max(&mut input.t, s1, s2_2), s2_2);
+        assert_eq!(lc.mk_max(&mut input.t, s2_2, s1), s2_2);
+        // Duplicate parameter handles collapse in mk_imax.
+        assert_eq!(lc.mk_imax(&mut input.t, lw1, lw2), lw1);
+        // Distinct `max u v` and `max v u` stay distinct in mk_max and copy_levels.
+        let max_uv = lc.mk_max(&mut input.t, lu, lv);
+        let max_vu = lc.mk_max(&mut input.t, lv, lu);
+        assert!(!crate::nested_key::same_level(&input.t.u.levels, max_uv, max_vu));
+        // End-to-end copy_levels on `Sort (max u v)` with `[u ↦ lw1, v ↦ lw2]` collapses to `lw1`.
+        let max_param = input.t.max(lu, lv);
+        let sort_max = input.t.node(Node::Sort(max_param));
+        let copied = copy_levels(&mut input.t, sort_max, &[u, v], &[lw1, lw2]).unwrap();
+        let crate::term::NodeView::Sort(res_l) = input.t.view_node(copied) else {
+            panic!("expected sort");
+        };
+        assert!(crate::nested_key::same_level(&input.t.u.levels, res_l, lw1));
+        assert!(matches!(input.t.u.levels[res_l as usize], Univ::Param(p) if p == w));
     }
 }
 
