@@ -1421,7 +1421,7 @@ impl<C: Core> Elab<C> {
 
     fn has_flattened_field(&self, s: Name, field: Name) -> bool {
         let Some(info) = self.m.info().structures.get(&s) else { return false };
-        info.field_names.contains(&field) || info.fields_vec().iter().any(|f| f.subobject.is_some_and(|p| self.has_flattened_field(p, field)))
+        info.field_names.contains(&field) || info.fields_iter().any(|f| f.subobject.is_some_and(|p| self.has_flattened_field(p, field)))
     }
 
     /// Lean's `elabInductives` for one `inductive` or `structure` command of a file.

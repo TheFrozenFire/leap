@@ -1684,12 +1684,12 @@ impl<C: Core> Elab<C> {
         // StructureInfo.fieldInfo is ordered by Name.quickLt. Field names are atomic,
         // so its hash tiebreaker is the ordering on one name component.
         let names = &self.m.st_ref().names;
-        let mut embedded: smallvec::SmallVec<[_; 4]> = si.fields_vec().into_iter()
+        let mut embedded: smallvec::SmallVec<[_; 4]> = si.fields_iter()
             .filter_map(|f| Some((f.name, f.proj_fn, f.subobject?))).collect();
         embedded.sort_unstable_by(|a, b| names.lean_hash(a.0).cmp(&names.lean_hash(b.0))
             .then_with(|| crate::level::name_cmp(names, a.0, b.0)));
         let parents = embedded.into_iter().map(|(_, proj, parent)| (proj, parent))
-            .chain(si.parents_vec().into_iter().map(|p| (p.proj_fn, p.struct_name)));
+            .chain(si.parents_iter().map(|p| (p.proj_fn, p.struct_name)));
         for (proj, parent) in parents {
             path.push(proj);
             if self.path_to_base_go(base, parent, seen, path) { return true; }

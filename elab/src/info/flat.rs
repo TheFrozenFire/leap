@@ -11,7 +11,7 @@ use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use super::{
     Added, AltInfo, ClassInfo, CoeKind, CongrArgKind, CongrThm, ExtEntry, FieldInfo, Info, InstEntry, MatcherInfo,
     NO_LINK, ParentInfo, ProjInfo, Red, RedExtra, RedIndex, Reducibility, SimprocEntry, SparseCasesOnInfo, StructInfo,
-    UnificationHintEntry, UnificationHints,
+    UnificationHints,
 };
 use crate::expr::BI;
 use crate::meta::discr::{Key, KeyRec};
@@ -78,7 +78,7 @@ const SEC_ADDED_PAYLOAD: usize = 27;
 const SEC_AUX_INDEXES: usize = 28;
 
 // Sub-header inside SEC_AUX_INDEXES for RedIndex, DepSources, NamespaceIndex, and Tail bincode blob.
-const AUX_SUB_SECTIONS: usize = 9;
+const AUX_SUB_SECTIONS: usize = 10;
 const AUX_RED_TABLE: usize = 0;
 const AUX_RED_HEADS: usize = 1;
 const AUX_RED_LINKS: usize = 2;
@@ -88,6 +88,7 @@ const AUX_NS_TABLE: usize = 5;
 const AUX_NS_HEADS: usize = 6;
 const AUX_NS_LINKS: usize = 7;
 const AUX_TAIL: usize = 8;
+const AUX_RED_BITS: usize = 9;
 
 const SET_EMPTY: u32 = 0;
 const SET_BITS: u32 = 1;
@@ -404,10 +405,10 @@ fn no_index_bloom(key: (Name, bool)) -> u64 {
 }
 
 #[inline(always)]
-fn bit_has(bits: &[u64], n: Name) -> bool {
+fn bit_has_bytes(bits: &[u8], n: Name) -> bool {
     let idx = n.0 as usize;
-    let w = idx >> 6;
-    w < bits.len() && (bits[w] & (1u64 << (idx & 63))) != 0
+    let b = idx >> 3;
+    b < bits.len() && (bits[b] & (1u8 << (idx & 7))) != 0
 }
 
 #[inline]
@@ -477,11 +478,31 @@ fn coe_kind_from_u32(v: u32) -> CoeKind {
     }
 }
 
+#[derive(Clone, Copy)]
+struct FlatSet {
+    kind: u8,
+    len: u32,
+    off: usize,
+    byte_len: usize,
+}
+
+#[derive(Clone, Copy)]
+struct FlatMap {
+    recs_len: usize,
+    bits_off: usize,
+    bits_byte_len: usize,
+    table_off: usize,
+    table_byte_len: usize,
+}
+
 /// Immutable mapped `elab.bin` backing shared across [`Info`] clones, views, and forked lanes.
 pub(super) struct FlatInfoInner {
     backing: Arc<memmap2::Mmap>,
     ranges: [(usize, usize); NUM_SECTIONS],
     aux_ranges: [(usize, usize); AUX_SUB_SECTIONS],
+    sets: [FlatSet; NUM_SETS],
+    maps: [FlatMap; NUM_MAPS],
+    red_bits: (usize, usize),
 }
 
 #[derive(Clone)]
@@ -492,123 +513,97 @@ impl FlatInfo {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
-    #[inline]
+    #[inline(always)]
     fn raw(&self, sec: usize) -> &[u8] {
         let (off, len) = self.0.ranges[sec];
         &self.0.backing[off..off + len]
     }
 
-    #[inline]
+    #[inline(always)]
     fn aux_raw(&self, sub: usize) -> &[u8] {
         let (off, len) = self.0.aux_ranges[sub];
         &self.0.backing[off..off + len]
     }
 
-    #[inline]
+    #[inline(always)]
     fn slice<T: bytemuck::Pod>(&self, sec: usize) -> &[T] {
         bytemuck::cast_slice(self.raw(sec))
     }
 
-    #[inline]
+    #[inline(always)]
     fn aux_slice<T: bytemuck::Pod>(&self, sub: usize) -> &[T] {
         bytemuck::cast_slice(self.aux_raw(sub))
     }
 
-    #[inline]
-    fn set_desc(&self, set_idx: usize) -> SetDesc {
-        self.slice::<SetDesc>(SEC_SET_DESCS)[set_idx]
+    #[inline(always)]
+    fn map_len(&self, map_idx: usize) -> usize {
+        self.0.maps[map_idx].recs_len
     }
 
-    #[inline]
-    fn map_desc(&self, map_idx: usize) -> MapDesc {
-        self.slice::<MapDesc>(SEC_MAP_DESCS)[map_idx]
-    }
-
-    #[inline]
-    fn map_bits(&self, desc: MapDesc) -> &[u64] {
-        let all = self.slice::<u64>(SEC_MAP_BITS);
-        &all[desc.bits_start as usize..(desc.bits_start + desc.bits_len) as usize]
-    }
-
-    #[inline]
-    fn map_table(&self, desc: MapDesc) -> &[u32] {
-        let all = self.slice::<u32>(SEC_MAP_TABLES);
-        &all[desc.table_start as usize..(desc.table_start + desc.table_len) as usize]
-    }
-
-    #[inline]
+    #[inline(always)]
     fn set_len(&self, set_idx: usize) -> usize {
-        self.set_desc(set_idx).len as usize
+        self.0.sets[set_idx].len as usize
     }
 
-    #[inline]
+    #[inline(always)]
     fn set_contains(&self, set_idx: usize, key: Name) -> bool {
-        let d = self.set_desc(set_idx);
-        match d.kind {
-            SET_EMPTY => false,
-            SET_BITS => {
-                let all = self.slice::<u64>(SEC_SET_BITS);
-                bit_has(&all[d.start as usize..(d.start + d.count) as usize], key)
-            }
-            SET_SORTED => {
-                let all = self.slice::<Name>(SEC_SET_SORTED);
-                all[d.start as usize..(d.start + d.count) as usize].binary_search(&key).is_ok()
-            }
-            _ => unreachable!(),
+        let s = self.0.sets[set_idx];
+        if s.kind == SET_BITS as u8 {
+            bit_has_bytes(&self.0.backing[s.off..s.off + s.byte_len], key)
+        } else {
+            bytemuck::cast_slice::<u8, Name>(&self.0.backing[s.off..s.off + s.byte_len])
+                .binary_search(&key)
+                .is_ok()
         }
     }
 
     fn set_iter(&self, set_idx: usize) -> Vec<Name> {
-        let d = self.set_desc(set_idx);
-        match d.kind {
-            SET_EMPTY => Vec::new(),
-            SET_BITS => {
-                let all = self.slice::<u64>(SEC_SET_BITS);
-                let words = &all[d.start as usize..(d.start + d.count) as usize];
-                let mut out = Vec::with_capacity(d.len as usize);
-                for (wi, &w) in words.iter().enumerate() {
-                    let mut x = w;
-                    let base = (wi as u32) << 6;
-                    while x != 0 {
-                        let bit = x.trailing_zeros();
-                        out.push(Name(base | bit));
-                        x &= x - 1;
-                    }
+        let s = self.0.sets[set_idx];
+        if s.len == 0 {
+            return Vec::new();
+        }
+        if s.kind == SET_BITS as u8 {
+            let words: &[u64] = bytemuck::cast_slice(&self.0.backing[s.off..s.off + s.byte_len]);
+            let mut out = Vec::with_capacity(s.len as usize);
+            for (wi, &w) in words.iter().enumerate() {
+                let mut x = w;
+                let base = (wi as u32) << 6;
+                while x != 0 {
+                    let bit = x.trailing_zeros();
+                    out.push(Name(base | bit));
+                    x &= x - 1;
                 }
-                out
             }
-            SET_SORTED => {
-                let all = self.slice::<Name>(SEC_SET_SORTED);
-                all[d.start as usize..(d.start + d.count) as usize].to_vec()
-            }
-            _ => unreachable!(),
+            out
+        } else {
+            bytemuck::cast_slice::<u8, Name>(&self.0.backing[s.off..s.off + s.byte_len]).to_vec()
         }
     }
 
     pub(super) fn namespaces_set(&self) -> NameSet {
-        let d = self.set_desc(SET_NAMESPACES);
-        match d.kind {
-            SET_EMPTY => NameSet::default(),
-            SET_BITS => {
-                let (sec_off, _) = self.0.ranges[SEC_SET_BITS];
-                let off = sec_off + d.start as usize * 8;
-                let len = d.count as usize * 8;
-                NameSet::from_mapped_bits(self.0.backing.clone(), off, len)
-            }
-            SET_SORTED => self.set_iter(SET_NAMESPACES).into_iter().collect(),
-            _ => unreachable!(),
+        let s = self.0.sets[SET_NAMESPACES];
+        if s.len == 0 {
+            NameSet::default()
+        } else if s.kind == SET_BITS as u8 {
+            NameSet::from_mapped_bits(self.0.backing.clone(), s.off, s.byte_len)
+        } else {
+            self.set_iter(SET_NAMESPACES).into_iter().collect()
         }
     }
 
-    #[inline]
-    fn probe_name_table(&self, desc: MapDesc, key: Name, key_of: impl Fn(usize) -> u32) -> Option<usize> {
-        if desc.recs_len == 0 {
-            return None;
+    #[inline(always)]
+    fn map_may_contain(&self, map_idx: usize, key: Name) -> bool {
+        let m = self.0.maps[map_idx];
+        if m.recs_len == 0 {
+            return false;
         }
-        if desc.bits_len != 0 && !bit_has(self.map_bits(desc), key) {
-            return None;
-        }
-        let table = self.map_table(desc);
+        m.bits_byte_len == 0
+            || bit_has_bytes(&self.0.backing[m.bits_off..m.bits_off + m.bits_byte_len], key)
+    }
+
+    #[inline(always)]
+    fn probe_table_only(&self, m: FlatMap, key: Name, key_of: impl Fn(usize) -> u32) -> Option<usize> {
+        let table: &[u32] = bytemuck::cast_slice(&self.0.backing[m.table_off..m.table_off + m.table_byte_len]);
         let mask = table.len() - 1;
         let mut slot = name_hash(key.0) & mask;
         loop {
@@ -624,23 +619,49 @@ impl FlatInfo {
         }
     }
 
-    #[inline]
+    #[inline(always)]
+    fn map_contains_name<T: bytemuck::Pod>(&self, map_idx: usize, sec: usize, key: Name, key_of: impl Fn(&T) -> u32) -> bool {
+        let m = self.0.maps[map_idx];
+        if m.recs_len == 0 {
+            return false;
+        }
+        if m.bits_byte_len != 0 {
+            return bit_has_bytes(&self.0.backing[m.bits_off..m.bits_off + m.bits_byte_len], key);
+        }
+        let recs = self.slice::<T>(sec);
+        self.probe_table_only(m, key, |i| key_of(&recs[i])).is_some()
+    }
+
+    #[inline(always)]
     fn u32_pool(&self, r: [u32; 2]) -> &[u32] {
+        if r[1] == 0 {
+            return &[];
+        }
         let all = self.slice::<u32>(SEC_U32_POOL);
         &all[r[0] as usize..(r[0] + r[1]) as usize]
     }
 
-    #[inline]
+    #[inline(always)]
     fn name_pool(&self, r: [u32; 2]) -> &[Name] {
+        if r[1] == 0 {
+            return &[];
+        }
         let all = self.slice::<Name>(SEC_NAME_POOL);
         &all[r[0] as usize..(r[0] + r[1]) as usize]
     }
 
-    #[inline]
+    #[inline(always)]
+    fn class_contains(&self, key: Name) -> bool {
+        self.map_contains_name::<ClassRec>(MAP_CLASSES, SEC_CLASSES, key, |r| r.key)
+    }
+
+    #[inline(always)]
     fn class_get(&self, key: Name) -> Option<ClassRef<'_>> {
-        let desc = self.map_desc(MAP_CLASSES);
+        if !self.map_may_contain(MAP_CLASSES, key) {
+            return None;
+        }
         let recs = self.slice::<ClassRec>(SEC_CLASSES);
-        let idx = self.probe_name_table(desc, key, |i| recs[i].key)?;
+        let idx = self.probe_table_only(self.0.maps[MAP_CLASSES], key, |i| recs[i].key)?;
         let r = recs[idx];
         Some(ClassRef {
             out_params: self.u32_pool([r.out_start, r.out_len]),
@@ -648,25 +669,47 @@ impl FlatInfo {
         })
     }
 
-    #[inline]
+    #[inline(always)]
+    fn proj_contains(&self, key: Name) -> bool {
+        self.map_contains_name::<ProjRec>(MAP_PROJECTIONS, SEC_PROJECTIONS, key, |r| r.key)
+    }
+
+    #[inline(always)]
     fn proj_get(&self, key: Name) -> Option<ProjInfo> {
-        let desc = self.map_desc(MAP_PROJECTIONS);
+        if !self.map_may_contain(MAP_PROJECTIONS, key) {
+            return None;
+        }
         let recs = self.slice::<ProjRec>(SEC_PROJECTIONS);
-        let idx = self.probe_name_table(desc, key, |i| recs[i].key)?;
+        let idx = self.probe_table_only(self.0.maps[MAP_PROJECTIONS], key, |i| recs[i].key)?;
         let r = recs[idx];
         Some(ProjInfo { ctor: Name(r.ctor), nparams: r.nparams, i: r.i, from_class: r.from_class != 0 })
     }
 
-    #[inline]
+    #[inline(always)]
+    fn matcher_contains(&self, key: Name) -> bool {
+        self.map_contains_name::<MatcherRec>(MAP_MATCHERS, SEC_MATCHERS, key, |r| r.key)
+    }
+
+    #[inline(always)]
     fn matcher_get(&self, key: Name) -> Option<MatcherRef<'_>> {
-        let desc = self.map_desc(MAP_MATCHERS);
+        if !self.map_may_contain(MAP_MATCHERS, key) {
+            return None;
+        }
         let recs = self.slice::<MatcherRec>(SEC_MATCHERS);
-        let idx = self.probe_name_table(desc, key, |i| recs[i].key)?;
+        let idx = self.probe_table_only(self.0.maps[MAP_MATCHERS], key, |i| recs[i].key)?;
         let r = recs[idx];
-        let alt_infos = &self.slice::<AltInfoRec>(SEC_ALT_INFOS)
-            [r.alt_infos[0] as usize..(r.alt_infos[0] + r.alt_infos[1]) as usize];
-        let overlaps = &self.slice::<OverlapRec>(SEC_OVERLAPS)
-            [r.overlaps[0] as usize..(r.overlaps[0] + r.overlaps[1]) as usize];
+        let alt_infos = if r.alt_infos[1] == 0 {
+            &[]
+        } else {
+            &self.slice::<AltInfoRec>(SEC_ALT_INFOS)
+                [r.alt_infos[0] as usize..(r.alt_infos[0] + r.alt_infos[1]) as usize]
+        };
+        let overlaps = if r.overlaps[1] == 0 {
+            &[]
+        } else {
+            &self.slice::<OverlapRec>(SEC_OVERLAPS)
+                [r.overlaps[0] as usize..(r.overlaps[0] + r.overlaps[1]) as usize]
+        };
         Some(MatcherRef {
             num_params: r.num_params,
             num_discrs: r.num_discrs,
@@ -681,14 +724,29 @@ impl FlatInfo {
         })
     }
 
-    #[inline]
+    #[inline(always)]
+    fn struct_contains(&self, key: Name) -> bool {
+        self.map_contains_name::<StructRec>(MAP_STRUCTURES, SEC_STRUCTURES, key, |r| r.key)
+    }
+
+    #[inline(always)]
     fn struct_get(&self, key: Name) -> Option<StructRef<'_>> {
-        let desc = self.map_desc(MAP_STRUCTURES);
+        if !self.map_may_contain(MAP_STRUCTURES, key) {
+            return None;
+        }
         let recs = self.slice::<StructRec>(SEC_STRUCTURES);
-        let idx = self.probe_name_table(desc, key, |i| recs[i].key)?;
+        let idx = self.probe_table_only(self.0.maps[MAP_STRUCTURES], key, |i| recs[i].key)?;
         let r = recs[idx];
-        let fields = &self.slice::<FieldRec>(SEC_FIELDS)[r.fields[0] as usize..(r.fields[0] + r.fields[1]) as usize];
-        let parents = &self.slice::<ParentRec>(SEC_PARENTS)[r.parents[0] as usize..(r.parents[0] + r.parents[1]) as usize];
+        let fields = if r.fields[1] == 0 {
+            &[]
+        } else {
+            &self.slice::<FieldRec>(SEC_FIELDS)[r.fields[0] as usize..(r.fields[0] + r.fields[1]) as usize]
+        };
+        let parents = if r.parents[1] == 0 {
+            &[]
+        } else {
+            &self.slice::<ParentRec>(SEC_PARENTS)[r.parents[0] as usize..(r.parents[0] + r.parents[1]) as usize]
+        };
         Some(StructRef {
             field_names: self.name_pool(r.field_names),
             resolution_order: self.name_pool(r.res_order),
@@ -696,11 +754,18 @@ impl FlatInfo {
         })
     }
 
-    #[inline]
+    #[inline(always)]
+    fn sparse_cases_contains(&self, key: Name) -> bool {
+        self.map_contains_name::<SparseCasesRec>(MAP_SPARSE_CASES, SEC_SPARSE_CASES, key, |r| r.key)
+    }
+
+    #[inline(always)]
     fn sparse_cases_get(&self, key: Name) -> Option<SparseCasesOnRef<'_>> {
-        let desc = self.map_desc(MAP_SPARSE_CASES);
+        if !self.map_may_contain(MAP_SPARSE_CASES, key) {
+            return None;
+        }
         let recs = self.slice::<SparseCasesRec>(SEC_SPARSE_CASES);
-        let idx = self.probe_name_table(desc, key, |i| recs[i].key)?;
+        let idx = self.probe_table_only(self.0.maps[MAP_SPARSE_CASES], key, |i| recs[i].key)?;
         let r = recs[idx];
         Some(SparseCasesOnRef {
             ind: Name(r.ind),
@@ -710,41 +775,62 @@ impl FlatInfo {
         })
     }
 
-    #[inline]
+    #[inline(always)]
+    fn congr_kinds_contains(&self, key: Name) -> bool {
+        self.map_contains_name::<CongrKindsRec>(MAP_CONGR_KINDS, SEC_CONGR_KINDS, key, |r| r.key)
+    }
+
+    #[inline(always)]
     fn congr_kinds_get(&self, key: Name) -> Option<Box<[CongrArgKind]>> {
-        let desc = self.map_desc(MAP_CONGR_KINDS);
+        if !self.map_may_contain(MAP_CONGR_KINDS, key) {
+            return None;
+        }
         let recs = self.slice::<CongrKindsRec>(SEC_CONGR_KINDS);
-        let idx = self.probe_name_table(desc, key, |i| recs[i].key)?;
+        let idx = self.probe_table_only(self.0.maps[MAP_CONGR_KINDS], key, |i| recs[i].key)?;
         let r = recs[idx];
         let bytes = &self.raw(SEC_CONGR_KIND_BYTES)[r.start as usize..(r.start + r.len) as usize];
         Some(bytes.iter().map(|&b| congr_arg_from_u8(b)).collect())
     }
 
-    #[inline]
+    #[inline(always)]
+    fn structural_rec_contains(&self, key: Name) -> bool {
+        self.map_contains_name::<U32MapRec>(MAP_STRUCTURAL_REC, SEC_STRUCTURAL_REC, key, |r| r.key)
+    }
+
+    #[inline(always)]
     fn structural_rec_get(&self, key: Name) -> Option<u32> {
-        let desc = self.map_desc(MAP_STRUCTURAL_REC);
+        if !self.map_may_contain(MAP_STRUCTURAL_REC, key) {
+            return None;
+        }
         let recs = self.slice::<U32MapRec>(SEC_STRUCTURAL_REC);
-        let idx = self.probe_name_table(desc, key, |i| recs[i].key)?;
+        let idx = self.probe_table_only(self.0.maps[MAP_STRUCTURAL_REC], key, |i| recs[i].key)?;
         Some(recs[idx].val)
     }
 
-    #[inline]
+    #[inline(always)]
+    fn aux_parent_proj_contains(&self, key: Name) -> bool {
+        self.map_contains_name::<AuxParentRec>(MAP_AUX_PARENT_PROJ, SEC_AUX_PARENT_PROJ, key, |r| r.key)
+    }
+
+    #[inline(always)]
     fn aux_parent_proj_get(&self, key: Name) -> Option<(u32, bool)> {
-        let desc = self.map_desc(MAP_AUX_PARENT_PROJ);
+        if !self.map_may_contain(MAP_AUX_PARENT_PROJ, key) {
+            return None;
+        }
         let recs = self.slice::<AuxParentRec>(SEC_AUX_PARENT_PROJ);
-        let idx = self.probe_name_table(desc, key, |i| recs[i].key)?;
+        let idx = self.probe_table_only(self.0.maps[MAP_AUX_PARENT_PROJ], key, |i| recs[i].key)?;
         let r = recs[idx];
         Some((r.nparams, r.from_class != 0))
     }
 
-    #[inline]
+    #[inline(always)]
     fn no_index_get(&self, key: (Name, bool)) -> Option<Vec<Vec<Key>>> {
-        let desc = self.map_desc(MAP_NO_INDEX);
-        if desc.recs_len == 0 {
+        if !self.map_may_contain(MAP_NO_INDEX, key.0) {
             return None;
         }
+        let m = self.0.maps[MAP_NO_INDEX];
         let recs = self.slice::<NoIndexRec>(SEC_NO_INDEX);
-        let table = self.map_table(desc);
+        let table: &[u32] = bytemuck::cast_slice(&self.0.backing[m.table_off..m.table_off + m.table_byte_len]);
         let mask = table.len() - 1;
         let inv = key.1 as u32;
         let mut slot = no_index_hash(key.0.0, inv) & mask;
@@ -841,13 +927,21 @@ impl FlatInfo {
         ((r.tag_and_flags & 0xff) == ADDED_NAMESPACE).then_some((r.module, Name(r.a)))
     }
 
-    #[inline]
+    #[inline(always)]
     pub(super) fn red_contains(&self, key: Name) -> bool {
+        let (off, len) = self.0.red_bits;
+        if len != 0 {
+            return bit_has_bytes(&self.0.backing[off..off + len], key);
+        }
         self.red_head(key).is_some()
     }
 
-    #[inline]
+    #[inline(always)]
     fn red_head(&self, key: Name) -> Option<u32> {
+        let (off, len) = self.0.red_bits;
+        if len != 0 && !bit_has_bytes(&self.0.backing[off..off + len], key) {
+            return None;
+        }
         let table = self.aux_slice::<u32>(AUX_RED_TABLE);
         if table.is_empty() {
             return None;
@@ -1061,6 +1155,13 @@ impl<'a> StructRef<'a> {
         }
     }
 
+    pub fn fields_iter(&self) -> StructFieldsIter<'a> {
+        match self.inner {
+            StructRefInner::Owned(s) => StructFieldsIter::Owned(s.fields.iter()),
+            StructRefInner::Flat { fields, .. } => StructFieldsIter::Flat(fields.iter()),
+        }
+    }
+
     pub fn fields_vec(&self) -> Vec<FieldInfo> {
         match self.inner {
             StructRefInner::Owned(s) => s.fields.clone(),
@@ -1077,10 +1178,10 @@ impl<'a> StructRef<'a> {
         }
     }
 
-    pub fn parents_vec(&self) -> Vec<ParentInfo> {
+    pub fn parents_iter(&self) -> StructParentsIter<'a> {
         match self.inner {
-            StructRefInner::Owned(s) => s.parents.clone(),
-            StructRefInner::Flat { parents, .. } => parents.iter().map(|p| p.to_parent_info()).collect(),
+            StructRefInner::Owned(s) => StructParentsIter::Owned(s.parents.iter()),
+            StructRefInner::Flat { parents, .. } => StructParentsIter::Flat(parents.iter()),
         }
     }
 
@@ -1103,6 +1204,56 @@ impl<'a> StructRef<'a> {
         }
     }
 }
+
+pub enum StructFieldsIter<'a> {
+    Owned(std::slice::Iter<'a, FieldInfo>),
+    Flat(std::slice::Iter<'a, FieldRec>),
+}
+
+impl Iterator for StructFieldsIter<'_> {
+    type Item = FieldInfo;
+    #[inline]
+    fn next(&mut self) -> Option<FieldInfo> {
+        match self {
+            Self::Owned(it) => it.next().cloned(),
+            Self::Flat(it) => it.next().map(|f| f.to_field_info()),
+        }
+    }
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self {
+            Self::Owned(it) => it.size_hint(),
+            Self::Flat(it) => it.size_hint(),
+        }
+    }
+}
+
+impl ExactSizeIterator for StructFieldsIter<'_> {}
+
+pub enum StructParentsIter<'a> {
+    Owned(std::slice::Iter<'a, ParentInfo>),
+    Flat(std::slice::Iter<'a, ParentRec>),
+}
+
+impl Iterator for StructParentsIter<'_> {
+    type Item = ParentInfo;
+    #[inline]
+    fn next(&mut self) -> Option<ParentInfo> {
+        match self {
+            Self::Owned(it) => it.next().cloned(),
+            Self::Flat(it) => it.next().map(|p| p.to_parent_info()),
+        }
+    }
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self {
+            Self::Owned(it) => it.size_hint(),
+            Self::Flat(it) => it.size_hint(),
+        }
+    }
+}
+
+impl ExactSizeIterator for StructParentsIter<'_> {}
 
 #[derive(Clone, Copy)]
 pub struct SparseCasesOnRef<'a> {
@@ -1131,19 +1282,6 @@ pub struct InstRef<'a> {
     pub synth_order: &'a [u32],
     pub scope: Option<Name>,
     pub module: u32,
-}
-
-impl InstRef<'_> {
-    pub fn synth_order_rc(self) -> Rc<Vec<u32>> {
-        if self.synth_order.is_empty() {
-            thread_local! {
-                static EMPTY: Rc<Vec<u32>> = Rc::new(Vec::new());
-            }
-            EMPTY.with(Rc::clone)
-        } else {
-            Rc::new(self.synth_order.to_vec())
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1326,11 +1464,16 @@ impl std::iter::Extend<Name> for InfoNameSet {
     }
 }
 
+#[derive(Clone)]
+enum MapBase<K, V> {
+    Mapped(FlatInfo),
+    Heap(Rc<FxHashMap<K, V>>),
+}
+
 /// Shared copy-on-write map backing for `Info`'s `Name`-keyed metadata tables.
 #[derive(Clone)]
 struct OverlayMap<K, V> {
-    heap: Option<Rc<FxHashMap<K, V>>>,
-    mapped: Option<FlatInfo>,
+    base: MapBase<K, V>,
     changes: im::HashMap<K, Option<Rc<V>>, FxBuildHasher>,
     bloom: u64,
     len: usize,
@@ -1340,8 +1483,7 @@ struct OverlayMap<K, V> {
 impl<K: Clone + Eq + std::hash::Hash, V: Clone> Default for OverlayMap<K, V> {
     fn default() -> Self {
         Self {
-            heap: Some(Rc::new(FxHashMap::default())),
-            mapped: None,
+            base: MapBase::Heap(Rc::new(FxHashMap::default())),
             changes: Default::default(),
             bloom: 0,
             len: 0,
@@ -1352,23 +1494,27 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> Default for OverlayMap<K, V> {
 
 impl<K: Clone + Eq + std::hash::Hash, V: Clone> OverlayMap<K, V> {
     fn from_mapped(flat: FlatInfo, len: usize) -> Self {
-        Self { heap: None, mapped: Some(flat), changes: Default::default(), bloom: 0, len, frozen: true }
+        Self { base: MapBase::Mapped(flat), changes: Default::default(), bloom: 0, len, frozen: true }
     }
 
     fn freeze_for_lane(&mut self) {
         self.frozen = true;
     }
 
-    #[inline]
-    fn change_get(&self, key: &K, mask: u64) -> Option<Option<&V>> {
-        if self.bloom == 0 || (self.bloom & mask) != mask {
+    #[inline(always)]
+    fn change_get(&self, key: &K, bloom_of: impl FnOnce(&K) -> u64) -> Option<Option<&V>> {
+        if self.bloom == 0 {
+            return None;
+        }
+        let mask = bloom_of(key);
+        if (self.bloom & mask) != mask {
             return None;
         }
         self.changes.get(key).map(|opt| opt.as_deref())
     }
 
     fn insert_with(&mut self, key: K, value: V, mask: u64, base_get: impl FnOnce(&FlatInfo, &K) -> Option<V>) -> Option<V> {
-        if !self.frozen && self.changes.is_empty() && let Some(rc) = &mut self.heap
+        if !self.frozen && self.changes.is_empty() && let MapBase::Heap(rc) = &mut self.base
             && let Some(map) = Rc::get_mut(rc)
         {
             let old = map.insert(key, value);
@@ -1377,10 +1523,9 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> OverlayMap<K, V> {
         }
         let old = match self.changes.get(&key) {
             Some(opt) => opt.as_deref().cloned(),
-            None => match (&self.heap, &self.mapped) {
-                (Some(h), _) => h.get(&key).cloned(),
-                (None, Some(f)) => base_get(f, &key),
-                (None, None) => None,
+            None => match &self.base {
+                MapBase::Heap(h) => h.get(&key).cloned(),
+                MapBase::Mapped(f) => base_get(f, &key),
             },
         };
         self.len += usize::from(old.is_none());
@@ -1390,17 +1535,16 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> OverlayMap<K, V> {
     }
 
     fn remove_with(&mut self, key: &K, mask: u64, base_get: impl FnOnce(&FlatInfo, &K) -> Option<V>) -> Option<V> {
-        if !self.frozen && self.changes.is_empty() && let Some(rc) = &mut self.heap
+        if !self.frozen && self.changes.is_empty() && let MapBase::Heap(rc) = &mut self.base
             && let Some(map) = Rc::get_mut(rc)
         {
             let old = map.remove(key);
             self.len -= usize::from(old.is_some());
             return old;
         }
-        let in_base = match (&self.heap, &self.mapped) {
-            (Some(h), _) => h.get(key).cloned(),
-            (None, Some(f)) => base_get(f, key),
-            (None, None) => None,
+        let in_base = match &self.base {
+            MapBase::Heap(h) => h.get(key).cloned(),
+            MapBase::Mapped(f) => base_get(f, key),
         };
         let old = match self.changes.get(key) {
             Some(opt) => opt.as_deref().cloned()?,
@@ -1424,7 +1568,7 @@ macro_rules! impl_common_name_map {
 
         impl $ty {
             pub(super) fn from_mapped(flat: FlatInfo) -> Self {
-                let len = flat.map_desc($map_idx).recs_len as usize;
+                let len = flat.map_len($map_idx);
                 Self(OverlayMap::from_mapped(flat, len))
             }
             pub fn freeze_for_lane(&mut self) { self.0.freeze_for_lane(); }
@@ -1432,30 +1576,28 @@ macro_rules! impl_common_name_map {
             pub fn is_empty(&self) -> bool { self.0.len == 0 }
             #[inline(always)]
             pub fn contains_key(&self, key: &Name) -> bool {
-                if let Some(opt) = self.0.change_get(key, name_bloom(*key)) {
+                if let Some(opt) = self.0.change_get(key, |k| name_bloom(*k)) {
                     return opt.is_some();
                 }
-                match (&self.0.heap, &self.0.mapped) {
-                    (Some(h), _) => h.contains_key(key),
-                    (None, Some(f)) => f.$flat_contains(*key).is_some(),
-                    (None, None) => false,
+                match &self.0.base {
+                    MapBase::Mapped(f) => f.$flat_contains(*key),
+                    MapBase::Heap(h) => h.contains_key(key),
                 }
             }
         }
     };
 }
 
-impl_common_name_map!(ClassMap, ClassInfo, MAP_CLASSES, class_get);
+impl_common_name_map!(ClassMap, ClassInfo, MAP_CLASSES, class_contains);
 impl ClassMap {
     #[inline(always)]
     pub fn get(&self, key: &Name) -> Option<ClassRef<'_>> {
-        if let Some(opt) = self.0.change_get(key, name_bloom(*key)) {
+        if let Some(opt) = self.0.change_get(key, |k| name_bloom(*k)) {
             return opt.map(|c| ClassRef { out_params: &c.out_params, out_level_params: &c.out_level_params });
         }
-        match (&self.0.heap, &self.0.mapped) {
-            (Some(h), _) => h.get(key).map(|c| ClassRef { out_params: &c.out_params, out_level_params: &c.out_level_params }),
-            (None, Some(f)) => f.class_get(*key),
-            (None, None) => None,
+        match &self.0.base {
+            MapBase::Mapped(f) => f.class_get(*key),
+            MapBase::Heap(h) => h.get(key).map(|c| ClassRef { out_params: &c.out_params, out_level_params: &c.out_level_params }),
         }
     }
     pub fn insert(&mut self, key: Name, value: ClassInfo) -> Option<ClassInfo> {
@@ -1466,13 +1608,13 @@ impl ClassMap {
     }
     fn collect_entries(&self) -> Vec<(Name, ClassInfo)> {
         let mut out = Vec::with_capacity(self.len());
-        match (&self.0.heap, &self.0.mapped) {
-            (Some(h), _) => {
+        match &self.0.base {
+            MapBase::Heap(h) => {
                 for (&k, v) in h.iter() {
                     if !self.0.changes.contains_key(&k) { out.push((k, v.clone())); }
                 }
             }
-            (None, Some(f)) => {
+            MapBase::Mapped(f) => {
                 for r in f.slice::<ClassRec>(SEC_CLASSES) {
                     let k = Name(r.key);
                     if !self.0.changes.contains_key(&k) {
@@ -1483,7 +1625,6 @@ impl ClassMap {
                     }
                 }
             }
-            (None, None) => {}
         }
         for (&k, v) in &self.0.changes {
             if let Some(v) = v { out.push((k, (**v).clone())); }
@@ -1492,17 +1633,16 @@ impl ClassMap {
     }
 }
 
-impl_common_name_map!(ProjMap, ProjInfo, MAP_PROJECTIONS, proj_get);
+impl_common_name_map!(ProjMap, ProjInfo, MAP_PROJECTIONS, proj_contains);
 impl ProjMap {
     #[inline(always)]
     pub fn get(&self, key: &Name) -> Option<ProjInfo> {
-        if let Some(opt) = self.0.change_get(key, name_bloom(*key)) {
+        if let Some(opt) = self.0.change_get(key, |k| name_bloom(*k)) {
             return opt.copied();
         }
-        match (&self.0.heap, &self.0.mapped) {
-            (Some(h), _) => h.get(key).copied(),
-            (None, Some(f)) => f.proj_get(*key),
-            (None, None) => None,
+        match &self.0.base {
+            MapBase::Mapped(f) => f.proj_get(*key),
+            MapBase::Heap(h) => h.get(key).copied(),
         }
     }
     pub fn insert(&mut self, key: Name, value: ProjInfo) -> Option<ProjInfo> {
@@ -1513,13 +1653,13 @@ impl ProjMap {
     }
     fn collect_entries(&self) -> Vec<(Name, ProjInfo)> {
         let mut out = Vec::with_capacity(self.len());
-        match (&self.0.heap, &self.0.mapped) {
-            (Some(h), _) => {
+        match &self.0.base {
+            MapBase::Heap(h) => {
                 for (&k, &v) in h.iter() {
                     if !self.0.changes.contains_key(&k) { out.push((k, v)); }
                 }
             }
-            (None, Some(f)) => {
+            MapBase::Mapped(f) => {
                 for r in f.slice::<ProjRec>(SEC_PROJECTIONS) {
                     let k = Name(r.key);
                     if !self.0.changes.contains_key(&k) {
@@ -1527,7 +1667,6 @@ impl ProjMap {
                     }
                 }
             }
-            (None, None) => {}
         }
         for (&k, v) in &self.0.changes {
             if let Some(v) = v { out.push((k, **v)); }
@@ -1536,17 +1675,16 @@ impl ProjMap {
     }
 }
 
-impl_common_name_map!(MatcherMap, MatcherInfo, MAP_MATCHERS, matcher_get);
+impl_common_name_map!(MatcherMap, MatcherInfo, MAP_MATCHERS, matcher_contains);
 impl MatcherMap {
     #[inline(always)]
     pub fn get(&self, key: &Name) -> Option<MatcherRef<'_>> {
-        if let Some(opt) = self.0.change_get(key, name_bloom(*key)) {
+        if let Some(opt) = self.0.change_get(key, |k| name_bloom(*k)) {
             return opt.map(MatcherRef::from_owned);
         }
-        match (&self.0.heap, &self.0.mapped) {
-            (Some(h), _) => h.get(key).map(MatcherRef::from_owned),
-            (None, Some(f)) => f.matcher_get(*key),
-            (None, None) => None,
+        match &self.0.base {
+            MapBase::Mapped(f) => f.matcher_get(*key),
+            MapBase::Heap(h) => h.get(key).map(MatcherRef::from_owned),
         }
     }
     pub fn insert(&mut self, key: Name, value: MatcherInfo) -> Option<MatcherInfo> {
@@ -1557,19 +1695,18 @@ impl MatcherMap {
     }
     pub fn keys(&self) -> Vec<Name> {
         let mut out = Vec::with_capacity(self.len());
-        match (&self.0.heap, &self.0.mapped) {
-            (Some(h), _) => {
+        match &self.0.base {
+            MapBase::Heap(h) => {
                 for &k in h.keys() {
                     if !self.0.changes.contains_key(&k) { out.push(k); }
                 }
             }
-            (None, Some(f)) => {
+            MapBase::Mapped(f) => {
                 for r in f.slice::<MatcherRec>(SEC_MATCHERS) {
                     let k = Name(r.key);
                     if !self.0.changes.contains_key(&k) { out.push(k); }
                 }
             }
-            (None, None) => {}
         }
         for (&k, v) in &self.0.changes {
             if v.is_some() { out.push(k); }
@@ -1578,13 +1715,13 @@ impl MatcherMap {
     }
     fn collect_entries(&self) -> Vec<(Name, MatcherInfo)> {
         let mut out = Vec::with_capacity(self.len());
-        match (&self.0.heap, &self.0.mapped) {
-            (Some(h), _) => {
+        match &self.0.base {
+            MapBase::Heap(h) => {
                 for (&k, v) in h.iter() {
                     if !self.0.changes.contains_key(&k) { out.push((k, v.clone())); }
                 }
             }
-            (None, Some(f)) => {
+            MapBase::Mapped(f) => {
                 for r in f.slice::<MatcherRec>(SEC_MATCHERS) {
                     let k = Name(r.key);
                     if !self.0.changes.contains_key(&k) {
@@ -1592,7 +1729,6 @@ impl MatcherMap {
                     }
                 }
             }
-            (None, None) => {}
         }
         for (&k, v) in &self.0.changes {
             if let Some(v) = v { out.push((k, (**v).clone())); }
@@ -1601,17 +1737,16 @@ impl MatcherMap {
     }
 }
 
-impl_common_name_map!(StructMap, StructInfo, MAP_STRUCTURES, struct_get);
+impl_common_name_map!(StructMap, StructInfo, MAP_STRUCTURES, struct_contains);
 impl StructMap {
     #[inline(always)]
     pub fn get(&self, key: &Name) -> Option<StructRef<'_>> {
-        if let Some(opt) = self.0.change_get(key, name_bloom(*key)) {
+        if let Some(opt) = self.0.change_get(key, |k| name_bloom(*k)) {
             return opt.map(StructRef::from_owned);
         }
-        match (&self.0.heap, &self.0.mapped) {
-            (Some(h), _) => h.get(key).map(StructRef::from_owned),
-            (None, Some(f)) => f.struct_get(*key),
-            (None, None) => None,
+        match &self.0.base {
+            MapBase::Mapped(f) => f.struct_get(*key),
+            MapBase::Heap(h) => h.get(key).map(StructRef::from_owned),
         }
     }
     #[inline]
@@ -1626,13 +1761,13 @@ impl StructMap {
     }
     fn collect_entries(&self) -> Vec<(Name, StructInfo)> {
         let mut out = Vec::with_capacity(self.len());
-        match (&self.0.heap, &self.0.mapped) {
-            (Some(h), _) => {
+        match &self.0.base {
+            MapBase::Heap(h) => {
                 for (&k, v) in h.iter() {
                     if !self.0.changes.contains_key(&k) { out.push((k, v.clone())); }
                 }
             }
-            (None, Some(f)) => {
+            MapBase::Mapped(f) => {
                 for r in f.slice::<StructRec>(SEC_STRUCTURES) {
                     let k = Name(r.key);
                     if !self.0.changes.contains_key(&k) {
@@ -1640,7 +1775,6 @@ impl StructMap {
                     }
                 }
             }
-            (None, None) => {}
         }
         for (&k, v) in &self.0.changes {
             if let Some(v) = v { out.push((k, (**v).clone())); }
@@ -1649,17 +1783,16 @@ impl StructMap {
     }
 }
 
-impl_common_name_map!(SparseCasesMap, SparseCasesOnInfo, MAP_SPARSE_CASES, sparse_cases_get);
+impl_common_name_map!(SparseCasesMap, SparseCasesOnInfo, MAP_SPARSE_CASES, sparse_cases_contains);
 impl SparseCasesMap {
     #[inline(always)]
     pub fn get(&self, key: &Name) -> Option<SparseCasesOnRef<'_>> {
-        if let Some(opt) = self.0.change_get(key, name_bloom(*key)) {
+        if let Some(opt) = self.0.change_get(key, |k| name_bloom(*k)) {
             return opt.map(|s| SparseCasesOnRef { ind: s.ind, major_pos: s.major_pos, arity: s.arity, ctors: &s.ctors });
         }
-        match (&self.0.heap, &self.0.mapped) {
-            (Some(h), _) => h.get(key).map(|s| SparseCasesOnRef { ind: s.ind, major_pos: s.major_pos, arity: s.arity, ctors: &s.ctors }),
-            (None, Some(f)) => f.sparse_cases_get(*key),
-            (None, None) => None,
+        match &self.0.base {
+            MapBase::Mapped(f) => f.sparse_cases_get(*key),
+            MapBase::Heap(h) => h.get(key).map(|s| SparseCasesOnRef { ind: s.ind, major_pos: s.major_pos, arity: s.arity, ctors: &s.ctors }),
         }
     }
     #[inline]
@@ -1674,13 +1807,13 @@ impl SparseCasesMap {
     }
     fn collect_entries(&self) -> Vec<(Name, SparseCasesOnInfo)> {
         let mut out = Vec::with_capacity(self.len());
-        match (&self.0.heap, &self.0.mapped) {
-            (Some(h), _) => {
+        match &self.0.base {
+            MapBase::Heap(h) => {
                 for (&k, v) in h.iter() {
                     if !self.0.changes.contains_key(&k) { out.push((k, v.clone())); }
                 }
             }
-            (None, Some(f)) => {
+            MapBase::Mapped(f) => {
                 for r in f.slice::<SparseCasesRec>(SEC_SPARSE_CASES) {
                     let k = Name(r.key);
                     if !self.0.changes.contains_key(&k) {
@@ -1688,7 +1821,6 @@ impl SparseCasesMap {
                     }
                 }
             }
-            (None, None) => {}
         }
         for (&k, v) in &self.0.changes {
             if let Some(v) = v { out.push((k, (**v).clone())); }
@@ -1697,17 +1829,16 @@ impl SparseCasesMap {
     }
 }
 
-impl_common_name_map!(CongrKindsMap, Box<[CongrArgKind]>, MAP_CONGR_KINDS, congr_kinds_get);
+impl_common_name_map!(CongrKindsMap, Box<[CongrArgKind]>, MAP_CONGR_KINDS, congr_kinds_contains);
 impl CongrKindsMap {
-    #[inline]
+    #[inline(always)]
     pub fn get(&self, key: &Name) -> Option<Box<[CongrArgKind]>> {
-        if let Some(opt) = self.0.change_get(key, name_bloom(*key)) {
+        if let Some(opt) = self.0.change_get(key, |k| name_bloom(*k)) {
             return opt.cloned();
         }
-        match (&self.0.heap, &self.0.mapped) {
-            (Some(h), _) => h.get(key).cloned(),
-            (None, Some(f)) => f.congr_kinds_get(*key),
-            (None, None) => None,
+        match &self.0.base {
+            MapBase::Mapped(f) => f.congr_kinds_get(*key),
+            MapBase::Heap(h) => h.get(key).cloned(),
         }
     }
     pub fn insert(&mut self, key: Name, value: Box<[CongrArgKind]>) -> Option<Box<[CongrArgKind]>> {
@@ -1715,13 +1846,13 @@ impl CongrKindsMap {
     }
     fn collect_entries(&self) -> Vec<(Name, Box<[CongrArgKind]>)> {
         let mut out = Vec::with_capacity(self.len());
-        match (&self.0.heap, &self.0.mapped) {
-            (Some(h), _) => {
+        match &self.0.base {
+            MapBase::Heap(h) => {
                 for (&k, v) in h.iter() {
                     if !self.0.changes.contains_key(&k) { out.push((k, v.clone())); }
                 }
             }
-            (None, Some(f)) => {
+            MapBase::Mapped(f) => {
                 for r in f.slice::<CongrKindsRec>(SEC_CONGR_KINDS) {
                     let k = Name(r.key);
                     if !self.0.changes.contains_key(&k) {
@@ -1729,7 +1860,6 @@ impl CongrKindsMap {
                     }
                 }
             }
-            (None, None) => {}
         }
         for (&k, v) in &self.0.changes {
             if let Some(v) = v { out.push((k, (**v).clone())); }
@@ -1738,17 +1868,16 @@ impl CongrKindsMap {
     }
 }
 
-impl_common_name_map!(StructuralRecMap, u32, MAP_STRUCTURAL_REC, structural_rec_get);
+impl_common_name_map!(StructuralRecMap, u32, MAP_STRUCTURAL_REC, structural_rec_contains);
 impl StructuralRecMap {
     #[inline(always)]
     pub fn get(&self, key: &Name) -> Option<u32> {
-        if let Some(opt) = self.0.change_get(key, name_bloom(*key)) {
+        if let Some(opt) = self.0.change_get(key, |k| name_bloom(*k)) {
             return opt.copied();
         }
-        match (&self.0.heap, &self.0.mapped) {
-            (Some(h), _) => h.get(key).copied(),
-            (None, Some(f)) => f.structural_rec_get(*key),
-            (None, None) => None,
+        match &self.0.base {
+            MapBase::Mapped(f) => f.structural_rec_get(*key),
+            MapBase::Heap(h) => h.get(key).copied(),
         }
     }
     pub fn insert(&mut self, key: Name, value: u32) -> Option<u32> {
@@ -1756,19 +1885,18 @@ impl StructuralRecMap {
     }
     pub fn keys(&self) -> Vec<Name> {
         let mut out = Vec::with_capacity(self.len());
-        match (&self.0.heap, &self.0.mapped) {
-            (Some(h), _) => {
+        match &self.0.base {
+            MapBase::Heap(h) => {
                 for &k in h.keys() {
                     if !self.0.changes.contains_key(&k) { out.push(k); }
                 }
             }
-            (None, Some(f)) => {
+            MapBase::Mapped(f) => {
                 for r in f.slice::<U32MapRec>(SEC_STRUCTURAL_REC) {
                     let k = Name(r.key);
                     if !self.0.changes.contains_key(&k) { out.push(k); }
                 }
             }
-            (None, None) => {}
         }
         for (&k, v) in &self.0.changes {
             if v.is_some() { out.push(k); }
@@ -1777,19 +1905,18 @@ impl StructuralRecMap {
     }
     fn collect_entries(&self) -> Vec<(Name, u32)> {
         let mut out = Vec::with_capacity(self.len());
-        match (&self.0.heap, &self.0.mapped) {
-            (Some(h), _) => {
+        match &self.0.base {
+            MapBase::Heap(h) => {
                 for (&k, &v) in h.iter() {
                     if !self.0.changes.contains_key(&k) { out.push((k, v)); }
                 }
             }
-            (None, Some(f)) => {
+            MapBase::Mapped(f) => {
                 for r in f.slice::<U32MapRec>(SEC_STRUCTURAL_REC) {
                     let k = Name(r.key);
                     if !self.0.changes.contains_key(&k) { out.push((k, r.val)); }
                 }
             }
-            (None, None) => {}
         }
         for (&k, v) in &self.0.changes {
             if let Some(v) = v { out.push((k, **v)); }
@@ -1798,17 +1925,16 @@ impl StructuralRecMap {
     }
 }
 
-impl_common_name_map!(AuxParentProjMap, (u32, bool), MAP_AUX_PARENT_PROJ, aux_parent_proj_get);
+impl_common_name_map!(AuxParentProjMap, (u32, bool), MAP_AUX_PARENT_PROJ, aux_parent_proj_contains);
 impl AuxParentProjMap {
     #[inline(always)]
     pub fn get(&self, key: &Name) -> Option<(u32, bool)> {
-        if let Some(opt) = self.0.change_get(key, name_bloom(*key)) {
+        if let Some(opt) = self.0.change_get(key, |k| name_bloom(*k)) {
             return opt.copied();
         }
-        match (&self.0.heap, &self.0.mapped) {
-            (Some(h), _) => h.get(key).copied(),
-            (None, Some(f)) => f.aux_parent_proj_get(*key),
-            (None, None) => None,
+        match &self.0.base {
+            MapBase::Mapped(f) => f.aux_parent_proj_get(*key),
+            MapBase::Heap(h) => h.get(key).copied(),
         }
     }
     pub fn insert(&mut self, key: Name, value: (u32, bool)) -> Option<(u32, bool)> {
@@ -1816,19 +1942,18 @@ impl AuxParentProjMap {
     }
     fn collect_entries(&self) -> Vec<(Name, (u32, bool))> {
         let mut out = Vec::with_capacity(self.len());
-        match (&self.0.heap, &self.0.mapped) {
-            (Some(h), _) => {
+        match &self.0.base {
+            MapBase::Heap(h) => {
                 for (&k, &v) in h.iter() {
                     if !self.0.changes.contains_key(&k) { out.push((k, v)); }
                 }
             }
-            (None, Some(f)) => {
+            MapBase::Mapped(f) => {
                 for r in f.slice::<AuxParentRec>(SEC_AUX_PARENT_PROJ) {
                     let k = Name(r.key);
                     if !self.0.changes.contains_key(&k) { out.push((k, (r.nparams, r.from_class != 0))); }
                 }
             }
-            (None, None) => {}
         }
         for (&k, v) in &self.0.changes {
             if let Some(v) = v { out.push((k, **v)); }
@@ -1842,18 +1967,18 @@ pub struct NoIndexMap(OverlayMap<(Name, bool), Vec<Vec<Key>>>);
 
 impl NoIndexMap {
     pub(super) fn from_mapped(flat: FlatInfo) -> Self {
-        let len = flat.map_desc(MAP_NO_INDEX).recs_len as usize;
+        let len = flat.map_len(MAP_NO_INDEX);
         Self(OverlayMap::from_mapped(flat, len))
     }
     pub fn freeze_for_lane(&mut self) { self.0.freeze_for_lane(); }
+    #[inline(always)]
     pub fn get(&self, key: &(Name, bool)) -> Option<Vec<Vec<Key>>> {
-        if let Some(opt) = self.0.change_get(key, no_index_bloom(*key)) {
+        if let Some(opt) = self.0.change_get(key, |k| no_index_bloom(*k)) {
             return opt.cloned();
         }
-        match (&self.0.heap, &self.0.mapped) {
-            (Some(h), _) => h.get(key).cloned(),
-            (None, Some(f)) => f.no_index_get(*key),
-            (None, None) => None,
+        match &self.0.base {
+            MapBase::Mapped(f) => f.no_index_get(*key),
+            MapBase::Heap(h) => h.get(key).cloned(),
         }
     }
     pub fn insert(&mut self, key: (Name, bool), value: Vec<Vec<Key>>) -> Option<Vec<Vec<Key>>> {
@@ -1861,13 +1986,13 @@ impl NoIndexMap {
     }
     fn collect_entries(&self) -> Vec<((Name, bool), Vec<Vec<Key>>)> {
         let mut out = Vec::with_capacity(self.0.len);
-        match (&self.0.heap, &self.0.mapped) {
-            (Some(h), _) => {
+        match &self.0.base {
+            MapBase::Heap(h) => {
                 for (&k, v) in h.iter() {
                     if !self.0.changes.contains_key(&k) { out.push((k, v.clone())); }
                 }
             }
-            (None, Some(f)) => {
+            MapBase::Mapped(f) => {
                 for r in f.slice::<NoIndexRec>(SEC_NO_INDEX) {
                     let k = (Name(r.name), r.inv != 0);
                     if !self.0.changes.contains_key(&k) {
@@ -1875,7 +2000,6 @@ impl NoIndexMap {
                     }
                 }
             }
-            (None, None) => {}
         }
         for (&k, v) in &self.0.changes {
             if let Some(v) = v { out.push((k, (**v).clone())); }
@@ -2066,35 +2190,41 @@ fn build_no_index_table(recs: &[NoIndexRec]) -> Vec<u32> {
     table
 }
 
-fn build_bitset(names: impl Iterator<Item = Name>) -> Vec<u64> {
-    let mut bits: Vec<u64> = Vec::new();
+fn build_bitset_bounded(names: impl Clone + Iterator<Item = Name>) -> Option<Vec<u64>> {
+    let max_name = names.clone().map(|n| n.0).max()? as usize;
+    let words = (max_name >> 6) + 1;
+    if words > 1_000_000 {
+        return None;
+    }
+    let mut bits = vec![0u64; words];
     for n in names {
         let idx = n.0 as usize;
-        let w = idx >> 6;
-        if w >= bits.len() {
-            bits.resize(w + 1, 0);
-        }
-        bits[w] |= 1u64 << (idx & 63);
+        bits[idx >> 6] |= 1u64 << (idx & 63);
     }
-    bits
+    Some(bits)
 }
 
 fn encode_set(names: Vec<Name>, set_bits: &mut Vec<u64>, set_sorted: &mut Vec<Name>) -> SetDesc {
-    let len = names.len();
-    if len == 0 {
+    if names.is_empty() {
         return SetDesc { kind: SET_EMPTY, len: 0, start: 0, count: 0 };
     }
     let max_name = names.iter().map(|n| n.0).max().unwrap_or(0) as usize;
     let words = (max_name >> 6) + 1;
-    if len >= 2048 && words <= 1_000_000 {
+    if words <= 1_000_000 {
         let start = u32::try_from(set_bits.len()).expect("set_bits fits in u32");
         let base = set_bits.len();
         set_bits.resize(base + words, 0);
+        let mut unique = 0u32;
         for n in names {
             let idx = n.0 as usize;
-            set_bits[base + (idx >> 6)] |= 1u64 << (idx & 63);
+            let bit = 1u64 << (idx & 63);
+            let slot = &mut set_bits[base + (idx >> 6)];
+            if (*slot & bit) == 0 {
+                *slot |= bit;
+                unique += 1;
+            }
         }
-        SetDesc { kind: SET_BITS, len: len as u32, start, count: words as u32 }
+        SetDesc { kind: SET_BITS, len: unique, start, count: words as u32 }
     } else {
         let mut sorted = names;
         sorted.sort_unstable();
@@ -2190,8 +2320,8 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
         }
     }).collect();
     let t = build_name_table(class_recs.len(), |i| class_recs[i].key);
-    let b = build_bitset(class_recs.iter().map(|r| Name(r.key)));
-    map_descs[MAP_CLASSES] = push_map(&mut map_tables, &mut map_bits, &t, Some(&b), class_recs.len());
+    let b = build_bitset_bounded(class_recs.iter().map(|r| Name(r.key)));
+    map_descs[MAP_CLASSES] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), class_recs.len());
 
     // Map 1: projections
     let mut proj_entries = info.projections.collect_entries();
@@ -2200,8 +2330,8 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
         key: k.0, ctor: p.ctor.0, nparams: p.nparams, i: p.i, from_class: p.from_class as u32,
     }).collect();
     let t = build_name_table(proj_recs.len(), |i| proj_recs[i].key);
-    let b = build_bitset(proj_recs.iter().map(|r| Name(r.key)));
-    map_descs[MAP_PROJECTIONS] = push_map(&mut map_tables, &mut map_bits, &t, Some(&b), proj_recs.len());
+    let b = build_bitset_bounded(proj_recs.iter().map(|r| Name(r.key)));
+    map_descs[MAP_PROJECTIONS] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), proj_recs.len());
 
     // Map 2: matchers
     let mut matcher_entries = info.matchers.collect_entries();
@@ -2237,8 +2367,8 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
         }
     }).collect();
     let t = build_name_table(matcher_recs.len(), |i| matcher_recs[i].key);
-    let b = build_bitset(matcher_recs.iter().map(|r| Name(r.key)));
-    map_descs[MAP_MATCHERS] = push_map(&mut map_tables, &mut map_bits, &t, Some(&b), matcher_recs.len());
+    let b = build_bitset_bounded(matcher_recs.iter().map(|r| Name(r.key)));
+    map_descs[MAP_MATCHERS] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), matcher_recs.len());
 
     // Map 3: structures
     let mut struct_entries = info.structures.collect_entries();
@@ -2272,7 +2402,8 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
         }
     }).collect();
     let t = build_name_table(struct_recs.len(), |i| struct_recs[i].key);
-    map_descs[MAP_STRUCTURES] = push_map(&mut map_tables, &mut map_bits, &t, None, struct_recs.len());
+    let b = build_bitset_bounded(struct_recs.iter().map(|r| Name(r.key)));
+    map_descs[MAP_STRUCTURES] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), struct_recs.len());
 
     // Map 4: sparse_cases_on
     let mut sc_entries = info.sparse_cases_on.collect_entries();
@@ -2290,7 +2421,8 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
         }
     }).collect();
     let t = build_name_table(sc_recs.len(), |i| sc_recs[i].key);
-    map_descs[MAP_SPARSE_CASES] = push_map(&mut map_tables, &mut map_bits, &t, None, sc_recs.len());
+    let b = build_bitset_bounded(sc_recs.iter().map(|r| Name(r.key)));
+    map_descs[MAP_SPARSE_CASES] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), sc_recs.len());
 
     // Map 5: congr_kinds
     let mut ck_entries = info.congr_kinds.collect_entries();
@@ -2302,14 +2434,16 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
         CongrKindsRec { key: k.0, start: s, len: ks.len() as u32 }
     }).collect();
     let t = build_name_table(ck_recs.len(), |i| ck_recs[i].key);
-    map_descs[MAP_CONGR_KINDS] = push_map(&mut map_tables, &mut map_bits, &t, None, ck_recs.len());
+    let b = build_bitset_bounded(ck_recs.iter().map(|r| Name(r.key)));
+    map_descs[MAP_CONGR_KINDS] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), ck_recs.len());
 
     // Map 6: structural_rec
     let mut sr_entries = info.structural_rec.collect_entries();
     sr_entries.sort_unstable_by_key(|(k, _)| *k);
     let sr_recs: Vec<U32MapRec> = sr_entries.iter().map(|&(k, v)| U32MapRec { key: k.0, val: v }).collect();
     let t = build_name_table(sr_recs.len(), |i| sr_recs[i].key);
-    map_descs[MAP_STRUCTURAL_REC] = push_map(&mut map_tables, &mut map_bits, &t, None, sr_recs.len());
+    let b = build_bitset_bounded(sr_recs.iter().map(|r| Name(r.key)));
+    map_descs[MAP_STRUCTURAL_REC] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), sr_recs.len());
 
     // Map 7: aux_parent_projections
     let mut ap_entries = info.aux_parent_projections.collect_entries();
@@ -2318,7 +2452,8 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
         key: k.0, nparams, from_class: from_class as u32,
     }).collect();
     let t = build_name_table(ap_recs.len(), |i| ap_recs[i].key);
-    map_descs[MAP_AUX_PARENT_PROJ] = push_map(&mut map_tables, &mut map_bits, &t, None, ap_recs.len());
+    let b = build_bitset_bounded(ap_recs.iter().map(|r| Name(r.key)));
+    map_descs[MAP_AUX_PARENT_PROJ] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), ap_recs.len());
 
     // Map 8: no_index_keys
     let mut ni_entries = info.no_index_keys.collect_entries();
@@ -2335,7 +2470,8 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
         NoIndexRec { name: name.0, inv: *inv as u32, lists_start: ls, lists_len: lists.len() as u32 }
     }).collect();
     let t = build_no_index_table(&ni_recs);
-    map_descs[MAP_NO_INDEX] = push_map(&mut map_tables, &mut map_bits, &t, None, ni_recs.len());
+    let b = build_bitset_bounded(ni_recs.iter().map(|r| Name(r.name)));
+    map_descs[MAP_NO_INDEX] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), ni_recs.len());
 
     // Instances
     let inst_recs: Vec<InstRec> = info.instances.iter().map(|e| {
@@ -2438,6 +2574,7 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
         .collect();
     red_heads.sort_unstable_by_key(|r| r.name);
     let red_table = build_name_table(red_heads.len(), |i| red_heads[i].name);
+    let red_bits = build_bitset_bounded(red_heads.iter().map(|r| Name(r.name))).unwrap_or_default();
 
     let mut ns_heads: Vec<NsHeadRec> = ns_head_map
         .iter()
@@ -2533,6 +2670,7 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
         bytemuck::cast_slice(&ns_heads),
         bytemuck::cast_slice(&ns_links),
         &tail_bytes,
+        bytemuck::cast_slice(&red_bits),
     ];
     for (i, part) in aux_parts.iter().enumerate() {
         let (off, len) = write_aligned(&mut aux_buf, part);
@@ -2628,7 +2766,8 @@ pub(super) fn read_elab(dir: &Path, stamp: u64, schema: u64) -> Info {
     for (i, r) in ranges.iter_mut().enumerate() {
         let off = u32::from_le_bytes(data[24 + 8 * i..28 + 8 * i].try_into().unwrap()) as usize;
         let len = u32::from_le_bytes(data[28 + 8 * i..32 + 8 * i].try_into().unwrap()) as usize;
-        let _ = &data[off..off + len];
+        let end = off.checked_add(len).expect("elab.bin section overflow");
+        let _ = &data[off..end];
         *r = (off, len);
     }
 
@@ -2639,49 +2778,113 @@ pub(super) fn read_elab(dir: &Path, stamp: u64, schema: u64) -> Info {
     for (i, r) in aux_ranges.iter_mut().enumerate() {
         let rel = u32::from_le_bytes(aux_data[8 * i..8 * i + 4].try_into().unwrap()) as usize;
         let len = u32::from_le_bytes(aux_data[8 * i + 4..8 * i + 8].try_into().unwrap()) as usize;
-        let _ = &aux_data[rel..rel + len];
+        let end = rel.checked_add(len).expect("elab.bin aux section overflow");
+        let _ = &aux_data[rel..end];
         *r = (aux_off + rel, len);
     }
 
-    let flat = FlatInfo(Arc::new(FlatInfoInner { backing: mmap, ranges, aux_ranges }));
+    // Validate all typed slice alignments and lengths up front and pre-resolve set/map byte ranges.
+    let sec_slice = |sec: usize| &data[ranges[sec].0..ranges[sec].0 + ranges[sec].1];
+    let aux_slice = |sub: usize| &data[aux_ranges[sub].0..aux_ranges[sub].0 + aux_ranges[sub].1];
 
-    // Validate all typed slice alignments and lengths up front.
-    let set_descs = flat.slice::<SetDesc>(SEC_SET_DESCS);
+    let set_descs: &[SetDesc] = bytemuck::cast_slice(sec_slice(SEC_SET_DESCS));
     assert_eq!(set_descs.len(), NUM_SETS);
-    let _ = flat.slice::<u64>(SEC_SET_BITS);
-    let _ = flat.slice::<Name>(SEC_SET_SORTED);
-    let map_descs = flat.slice::<MapDesc>(SEC_MAP_DESCS);
+    let set_bits_all: &[u64] = bytemuck::cast_slice(sec_slice(SEC_SET_BITS));
+    let set_sorted_all: &[Name] = bytemuck::cast_slice(sec_slice(SEC_SET_SORTED));
+    let mut sets = [FlatSet { kind: SET_BITS as u8, len: 0, off: 0, byte_len: 0 }; NUM_SETS];
+    for (i, &d) in set_descs.iter().enumerate() {
+        sets[i] = match d.kind {
+            SET_EMPTY => FlatSet { kind: SET_BITS as u8, len: 0, off: 0, byte_len: 0 },
+            SET_BITS => {
+                let start = d.start as usize;
+                let count = d.count as usize;
+                let end = start.checked_add(count).expect("set_bits range overflow");
+                assert!(end <= set_bits_all.len(), "{}: set {i} bits out of bounds", path.display());
+                FlatSet {
+                    kind: SET_BITS as u8,
+                    len: d.len,
+                    off: ranges[SEC_SET_BITS].0 + start * 8,
+                    byte_len: count * 8,
+                }
+            }
+            SET_SORTED => {
+                let start = d.start as usize;
+                let count = d.count as usize;
+                let end = start.checked_add(count).expect("set_sorted range overflow");
+                assert!(end <= set_sorted_all.len(), "{}: set {i} sorted out of bounds", path.display());
+                FlatSet {
+                    kind: SET_SORTED as u8,
+                    len: d.len,
+                    off: ranges[SEC_SET_SORTED].0 + start * 4,
+                    byte_len: count * 4,
+                }
+            }
+            other => panic!("{}: invalid set kind {other}", path.display()),
+        };
+    }
+
+    let map_descs: &[MapDesc] = bytemuck::cast_slice(sec_slice(SEC_MAP_DESCS));
     assert_eq!(map_descs.len(), NUM_MAPS);
-    let _ = flat.slice::<u32>(SEC_MAP_TABLES);
-    let _ = flat.slice::<u64>(SEC_MAP_BITS);
-    let _ = flat.slice::<u32>(SEC_U32_POOL);
-    let _ = flat.slice::<Name>(SEC_NAME_POOL);
-    let _ = flat.slice::<ClassRec>(SEC_CLASSES);
-    let _ = flat.slice::<ProjRec>(SEC_PROJECTIONS);
-    let _ = flat.slice::<MatcherRec>(SEC_MATCHERS);
-    let _ = flat.slice::<AltInfoRec>(SEC_ALT_INFOS);
-    let _ = flat.slice::<OverlapRec>(SEC_OVERLAPS);
-    let _ = flat.slice::<StructRec>(SEC_STRUCTURES);
-    let _ = flat.slice::<FieldRec>(SEC_FIELDS);
-    let _ = flat.slice::<ParentRec>(SEC_PARENTS);
-    let _ = flat.slice::<SparseCasesRec>(SEC_SPARSE_CASES);
-    let _ = flat.slice::<CongrKindsRec>(SEC_CONGR_KINDS);
-    let _ = flat.slice::<U32MapRec>(SEC_STRUCTURAL_REC);
-    let _ = flat.slice::<AuxParentRec>(SEC_AUX_PARENT_PROJ);
-    let _ = flat.slice::<NoIndexRec>(SEC_NO_INDEX);
-    let _ = flat.slice::<RangeRec>(SEC_NO_INDEX_LISTS);
-    let _ = flat.slice::<KeyRec>(SEC_NO_INDEX_KEYS);
-    let _ = flat.slice::<InstRec>(SEC_INSTANCES);
-    let _ = flat.slice::<u32>(SEC_SOURCE_ORDER);
-    let _ = flat.slice::<AddedRec>(SEC_ADDED_RECS);
-    let _ = flat.aux_slice::<u32>(AUX_RED_TABLE);
-    let _ = flat.aux_slice::<RedHeadRec>(AUX_RED_HEADS);
-    let _ = flat.aux_slice::<RedLinkRec>(AUX_RED_LINKS);
-    let _ = flat.aux_slice::<DepSourceRec>(AUX_DEP_SOURCES);
-    let _ = flat.aux_slice::<RunRec>(AUX_DEP_RUNS);
-    let _ = flat.aux_slice::<u32>(AUX_NS_TABLE);
-    let _ = flat.aux_slice::<NsHeadRec>(AUX_NS_HEADS);
-    let _ = flat.aux_slice::<NsLinkRec>(AUX_NS_LINKS);
+    let map_tables_all: &[u32] = bytemuck::cast_slice(sec_slice(SEC_MAP_TABLES));
+    let map_bits_all: &[u64] = bytemuck::cast_slice(sec_slice(SEC_MAP_BITS));
+    let _ = bytemuck::cast_slice::<u8, u32>(sec_slice(SEC_U32_POOL));
+    let _ = bytemuck::cast_slice::<u8, Name>(sec_slice(SEC_NAME_POOL));
+    let map_rec_lens = [
+        bytemuck::cast_slice::<u8, ClassRec>(sec_slice(SEC_CLASSES)).len(),
+        bytemuck::cast_slice::<u8, ProjRec>(sec_slice(SEC_PROJECTIONS)).len(),
+        bytemuck::cast_slice::<u8, MatcherRec>(sec_slice(SEC_MATCHERS)).len(),
+        bytemuck::cast_slice::<u8, StructRec>(sec_slice(SEC_STRUCTURES)).len(),
+        bytemuck::cast_slice::<u8, SparseCasesRec>(sec_slice(SEC_SPARSE_CASES)).len(),
+        bytemuck::cast_slice::<u8, CongrKindsRec>(sec_slice(SEC_CONGR_KINDS)).len(),
+        bytemuck::cast_slice::<u8, U32MapRec>(sec_slice(SEC_STRUCTURAL_REC)).len(),
+        bytemuck::cast_slice::<u8, AuxParentRec>(sec_slice(SEC_AUX_PARENT_PROJ)).len(),
+        bytemuck::cast_slice::<u8, NoIndexRec>(sec_slice(SEC_NO_INDEX)).len(),
+    ];
+    let _ = bytemuck::cast_slice::<u8, AltInfoRec>(sec_slice(SEC_ALT_INFOS));
+    let _ = bytemuck::cast_slice::<u8, OverlapRec>(sec_slice(SEC_OVERLAPS));
+    let _ = bytemuck::cast_slice::<u8, FieldRec>(sec_slice(SEC_FIELDS));
+    let _ = bytemuck::cast_slice::<u8, ParentRec>(sec_slice(SEC_PARENTS));
+    let _ = bytemuck::cast_slice::<u8, RangeRec>(sec_slice(SEC_NO_INDEX_LISTS));
+    let _ = bytemuck::cast_slice::<u8, KeyRec>(sec_slice(SEC_NO_INDEX_KEYS));
+    let _ = bytemuck::cast_slice::<u8, InstRec>(sec_slice(SEC_INSTANCES));
+    let _ = bytemuck::cast_slice::<u8, u32>(sec_slice(SEC_SOURCE_ORDER));
+    let _ = bytemuck::cast_slice::<u8, AddedRec>(sec_slice(SEC_ADDED_RECS));
+    let mut maps = [FlatMap { recs_len: 0, bits_off: 0, bits_byte_len: 0, table_off: 0, table_byte_len: 0 }; NUM_MAPS];
+    for (i, &d) in map_descs.iter().enumerate() {
+        let recs_len = d.recs_len as usize;
+        assert_eq!(recs_len, map_rec_lens[i], "{}: map {i} record count mismatch", path.display());
+        let b_start = d.bits_start as usize;
+        let b_len = d.bits_len as usize;
+        assert!(b_start.checked_add(b_len).is_some_and(|e| e <= map_bits_all.len()), "{}: map {i} bits out of bounds", path.display());
+        let t_start = d.table_start as usize;
+        let t_len = d.table_len as usize;
+        assert!(t_start.checked_add(t_len).is_some_and(|e| e <= map_tables_all.len()), "{}: map {i} table out of bounds", path.display());
+        if recs_len > 0 {
+            assert!(t_len.is_power_of_two(), "{}: map {i} table len {t_len} not power of two", path.display());
+        }
+        maps[i] = FlatMap {
+            recs_len,
+            bits_off: ranges[SEC_MAP_BITS].0 + b_start * 8,
+            bits_byte_len: b_len * 8,
+            table_off: ranges[SEC_MAP_TABLES].0 + t_start * 4,
+            table_byte_len: t_len * 4,
+        };
+    }
+
+    let red_table = bytemuck::cast_slice::<u8, u32>(aux_slice(AUX_RED_TABLE));
+    assert!(red_table.is_empty() || red_table.len().is_power_of_two());
+    let _ = bytemuck::cast_slice::<u8, RedHeadRec>(aux_slice(AUX_RED_HEADS));
+    let _ = bytemuck::cast_slice::<u8, RedLinkRec>(aux_slice(AUX_RED_LINKS));
+    let _ = bytemuck::cast_slice::<u8, DepSourceRec>(aux_slice(AUX_DEP_SOURCES));
+    let _ = bytemuck::cast_slice::<u8, RunRec>(aux_slice(AUX_DEP_RUNS));
+    let ns_table = bytemuck::cast_slice::<u8, u32>(aux_slice(AUX_NS_TABLE));
+    assert!(ns_table.is_empty() || ns_table.len().is_power_of_two());
+    let _ = bytemuck::cast_slice::<u8, NsHeadRec>(aux_slice(AUX_NS_HEADS));
+    let _ = bytemuck::cast_slice::<u8, NsLinkRec>(aux_slice(AUX_NS_LINKS));
+    let _ = bytemuck::cast_slice::<u8, u64>(aux_slice(AUX_RED_BITS));
+    let red_bits = aux_ranges[AUX_RED_BITS];
+
+    let flat = FlatInfo(Arc::new(FlatInfoInner { backing: mmap, ranges, aux_ranges, sets, maps, red_bits }));
 
     let tail: InfoTail = bincode::deserialize(flat.aux_raw(AUX_TAIL)).expect("elab.bin tail");
 
@@ -2779,12 +2982,13 @@ mod tests {
         let mut names = Names::new();
         let mut info = Info::default();
 
-        // Populate a dense set (>= 2048 entries -> SET_BITS) and sparse sets (< 2048 -> SET_SORTED).
+        // Populate dense/sparse sets (normal IDs -> SET_BITS; huge synthetic ID -> SET_SORTED fallback).
         for i in 1..=2500u32 {
             info.protected.insert(Name(i * 2));
             info.defeq.insert(Name(i * 2 + 1));
         }
         info.backward_defeq.insert(Name(10));
+        info.backward_defeq.insert(Name(100_000_000));
         info.aux_recursors.insert(Name(20));
         info.no_confusion.insert(Name(30));
         info.elab_as_elim.insert(Name(40));
@@ -2870,6 +3074,8 @@ mod tests {
         assert_eq!(r1.protected.len(), 2500);
         assert!(r1.defeq.contains(&Name(3)));
         assert!(r1.backward_defeq.contains(&Name(10)));
+        assert!(r1.backward_defeq.contains(&Name(100_000_000)));
+        assert!(!r1.backward_defeq.contains(&Name(100_000_001)));
         assert!(r1.aux_recursors.contains(&Name(20)));
         assert!(r1.no_confusion.contains(&Name(30)));
         assert!(r1.elab_as_elim.contains(&Name(40)));
@@ -2881,27 +3087,39 @@ mod tests {
         assert!(r1.namespaces.contains(&Name(301)));
 
         // Verify all 9 maps.
+        assert!(r1.classes.contains_key(&Name(100)));
+        assert!(!r1.classes.contains_key(&Name(9999)));
         let c = r1.classes.get(&Name(100)).unwrap();
         assert_eq!(c.out_params, &[0, 2]);
         assert_eq!(c.out_level_params, &[1]);
+        assert!(r1.projections.contains_key(&Name(101)));
         let p = r1.projections.get(&Name(101)).unwrap();
         assert_eq!((p.ctor, p.nparams, p.i, p.from_class), (Name(102), 3, 1, true));
+        assert!(r1.matchers.contains_key(&Name(103)));
         let m = r1.matchers.get(&Name(103)).unwrap().to_owned();
         assert_eq!((m.num_params, m.num_discrs, m.uelim_pos), (2, 1, Some(0)));
         assert_eq!(m.alt_num_params, vec![0, 2]);
         assert_eq!(m.discr_hnames, vec![Some(Name(104)), None]);
         assert_eq!(m.overlaps, vec![(1, vec![0])]);
+        assert!(r1.structures.contains_key(&Name(105)));
         let s = r1.structures.get(&Name(105)).unwrap();
         assert_eq!(s.field_names, &[Name(106), Name(107)]);
+        assert_eq!(s.fields_iter().count(), 2);
+        assert_eq!(s.parents_iter().map(|p| p.struct_name).collect::<Vec<_>>(), vec![Name(110)]);
         assert_eq!(s.field(Name(107)).unwrap().subobject, Some(Name(110)));
         assert_eq!(s.field(Name(107)).unwrap().bi, BI::Inst);
         assert_eq!(s.resolution_order, &[Name(105), Name(110)]);
+        assert!(r1.sparse_cases_on.contains_key(&Name(111)));
         let sc = r1.sparse_cases_on.get(&Name(111)).unwrap();
         assert_eq!((sc.ind, sc.major_pos, sc.arity, sc.ctors), (Name(112), 4, 6, &[Name(113), Name(114)][..]));
+        assert!(r1.congr_kinds.contains_key(&Name(115)));
         assert_eq!(r1.congr_kinds.get(&Name(115)).unwrap().as_ref(), &[CongrArgKind::Fixed, CongrArgKind::Eq, CongrArgKind::HEq]);
+        assert!(r1.structural_rec.contains_key(&Name(116)));
         assert_eq!(r1.structural_rec.get(&Name(116)), Some(2));
+        assert!(r1.aux_parent_projections.contains_key(&Name(117)));
         assert_eq!(r1.aux_parent_projections.get(&Name(117)), Some((3, true)));
         assert_eq!(r1.no_index_keys.get(&(Name(118), true)).unwrap(), vec![vec![Key::Const(Name(119), 1), Key::Star]]);
+        assert!(r1.no_index_keys.get(&(Name(118), false)).is_none());
 
         // Verify instances, RedIndex, and NamespaceIndex.
         assert_eq!(r1.instances.len(), 2);

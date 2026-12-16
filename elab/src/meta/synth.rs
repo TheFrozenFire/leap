@@ -84,7 +84,7 @@ impl State {
 #[derive(Clone)]
 pub(crate) struct Cand {
     pub(crate) val: CandVal,
-    pub(crate) synth_order: Rc<Vec<u32>>,
+    pub(crate) synth_order: SmallVec<[u32; 6]>,
 }
 
 /// An instance candidate: a constant (with its number of universe parameters) or a local instance.
@@ -1098,7 +1098,7 @@ impl Meta {
             if public && !self.contains_public(name) {
                 continue;
             }
-            let synth_order = self.info.instances.at(i as usize).synth_order_rc();
+            let synth_order = SmallVec::from_slice(e.synth_order);
             let Some(nl) = self.instance_lparams(i) else { continue };
             out.push(Cand { val: CandVal::Const(name, nl), synth_order });
         }
@@ -1169,7 +1169,7 @@ impl Meta {
                     continue;
                 }
                 let order = self.inst_binder_positions(xt)?;
-                local_cands.push(Cand { val: CandVal::FVar(x), synth_order: Rc::new(order) });
+                local_cands.push(Cand { val: CandVal::FVar(x), synth_order: SmallVec::from_vec(order) });
             }
             Ok(CandList { globals: cands, global_len, locals: local_cands })
         })();

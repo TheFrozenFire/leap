@@ -3,9 +3,8 @@
 mod flat;
 mod load;
 pub use flat::{
-    AuxParentProjMap, ClassMap, ClassRef, CongrKindsMap, InfoNameSet, InfoNameSetIdentity, InstRef, InstVec,
-    MatcherMap, MatcherRef, NoIndexMap, ProjMap, SparseCasesMap, SparseCasesOnRef, StructMap, StructRef,
-    StructuralRecMap,
+    AuxParentProjMap, ClassMap, CongrKindsMap, InfoNameSet, InfoNameSetIdentity, InstVec, MatcherMap, NoIndexMap,
+    ProjMap, SparseCasesMap, StructMap, StructuralRecMap,
 };
 use flat::{AddedLog, FlatInfo};
 use crate::expr::BI;
@@ -80,8 +79,10 @@ impl RedIndex {
         base_eq && self.heads.ptr_eq(&other.heads) && self.links.len() == other.links.len()
     }
 
+    #[inline]
     fn contains_key(&self, n: &Name) -> bool {
-        self.heads.contains_key(n) || self.base.as_ref().is_some_and(|f| f.red_contains(*n))
+        (!self.heads.is_empty() && self.heads.contains_key(n))
+            || self.base.as_ref().is_some_and(|f| f.red_contains(*n))
     }
 
     fn clear(&mut self) {
@@ -97,9 +98,10 @@ impl RedIndex {
         self.heads.insert(name, link);
     }
 
+    #[inline]
     fn lookup_visible(&self, n: &Name, sources: &[u64]) -> Option<&Red> {
         let mut best: Option<(u32, Red)> = None;
-        if let Some(&mut_cur) = self.heads.get(n) {
+        if !self.heads.is_empty() && let Some(&mut_cur) = self.heads.get(n) {
             let mut cur = mut_cur;
             while cur != u32::MAX {
                 let &(source, red, prev) = &self.links[cur as usize];
@@ -285,12 +287,16 @@ impl Reducibility {
         let table = self.memo.get_or_init(|| vec![std::cell::Cell::new(None); 1024].into_boxed_slice().try_into().unwrap());
         let memo = &table[Self::slot(n)];
         if let Some((key, value)) = memo.get() && key == n { return value; }
-        let value = self.overrides.get(&n).or_else(|| self.get(&n)).copied().unwrap_or(Red::Semireducible);
+        let value = if !self.overrides.is_empty() { self.overrides.get(&n) } else { None }
+            .or_else(|| self.get(&n))
+            .copied()
+            .unwrap_or(Red::Semireducible);
         memo.set(Some((n, value)));
         value
     }
+    #[inline]
     pub fn get(&self, n: &Name) -> Option<&Red> {
-        if let Some(value) = self.entries.get(n) { return value.as_ref(); }
+        if !self.entries.is_empty() && let Some(value) = self.entries.get(n) { return value.as_ref(); }
         self.imported.lookup_visible(n, &self.sources)
     }
     pub fn insert(&mut self, n: Name, value: Red) -> Option<Red> {

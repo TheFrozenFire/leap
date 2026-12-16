@@ -406,7 +406,7 @@ impl<C: Core> Elab<C> {
             return Ok(self.m.st().app(f, s));
         }
         // getStructureFields follows constructor order. The field metadata table follows name order.
-        let mut subobjects: smallvec::SmallVec<[(usize, Name); 4]> = info.fields_vec().into_iter()
+        let mut subobjects: smallvec::SmallVec<[(usize, Name); 4]> = info.fields_iter()
             .filter(|f| f.subobject.is_some())
             .filter_map(|f| info.field_index(f.name).map(|i| (i, f.proj_fn)))
             .collect();

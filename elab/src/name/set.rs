@@ -20,12 +20,11 @@ impl MappedBits {
         bytemuck::cast_slice(&self.backing[self.off..self.off + self.len])
     }
 
-    #[inline]
+    #[inline(always)]
     fn contains(&self, name: Name) -> bool {
         let idx = name.0 as usize;
-        let w = idx >> 6;
-        let words = self.words();
-        w < words.len() && (words[w] & (1u64 << (idx & 63))) != 0
+        let b = idx >> 3;
+        b < self.len && (self.backing[self.off + b] & (1u8 << (idx & 7))) != 0
     }
 }
 
@@ -62,11 +61,13 @@ impl NameSet {
         Self { pages: Default::default(), base: Some(MappedBits { backing, off, len }) }
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn contains(&self, name: &Name) -> bool {
-        let bit = name.0 & ((1 << PAGE_BITS) - 1);
-        if self.pages.get(&(name.0 >> PAGE_BITS)).is_some_and(|page| page[bit as usize / 64] & (1 << (bit % 64)) != 0) {
-            return true;
+        if !self.pages.is_empty() {
+            let bit = name.0 & ((1 << PAGE_BITS) - 1);
+            if self.pages.get(&(name.0 >> PAGE_BITS)).is_some_and(|page| page[bit as usize / 64] & (1 << (bit % 64)) != 0) {
+                return true;
+            }
         }
         self.base.as_ref().is_some_and(|b| b.contains(*name))
     }

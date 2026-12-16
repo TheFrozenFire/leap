@@ -423,13 +423,13 @@ impl<C: Core> Elab<C> {
         if seen.contains(&s) {
             return None;
         }
-        let parents = self.m.info().structures.get(&s)?.parents_vec();
+        let si = self.m.info().structures.get(&s)?;
         let names = &self.m.st_ref().names;
-        if let Some(pi) = parents.iter().find(|pi| names.last_str(pi.proj_fn).is_some() && names.last_str(pi.proj_fn) == names.last_str(name)) {
+        if let Some(pi) = si.parents_iter().find(|pi| names.last_str(pi.proj_fn).is_some() && names.last_str(pi.proj_fn) == names.last_str(name)) {
             return Some(pi.struct_name);
         }
         seen.insert(s);
-        parents.iter().find_map(|pi| self.find_parent_proj_struct(pi.struct_name, name, seen))
+        si.parents_iter().find_map(|pi| self.find_parent_proj_struct(pi.struct_name, name, seen))
     }
 
     /// Split identifiers before resolving field numbers and walking parent projection prefixes.
@@ -684,7 +684,7 @@ impl<C: Core> Elab<C> {
 
     fn collect_flat_fields(&self, s: Name, fields: &mut Vec<Name>) {
         let Some(info) = self.m.info().structures.get(&s) else { return };
-        let subobjects: smallvec::SmallVec<[(Name, Name); 4]> = info.fields_vec().into_iter()
+        let subobjects: smallvec::SmallVec<[(Name, Name); 4]> = info.fields_iter()
             .filter_map(|f| Some((f.name, f.subobject?)))
             .collect();
         if subobjects.is_empty() {
