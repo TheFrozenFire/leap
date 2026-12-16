@@ -1419,7 +1419,7 @@ finish_proof term_instantiate_levels_go_frameP_parts := by
   obtain ⟨_, preCmp⟩ := body_prefix _ _ compare
   obtain ⟨⟨r, t2⟩, _, made, run⟩ := bind_body_ok run
   have hnode := Leap.Host.Transfer.term.Terms.node_src hok1.terms.store hw1.mem
-    hok1.hints.hintBasesUnpacked (allReplies_suffix (preCmp ▸ legal)) made
+    (allReplies_suffix (preCmp ▸ legal)) made
   have hfin := (MBody.evalWith_lift_ok run).1
   obtain ⟨⟨old, cache2⟩, hins, hfin⟩ := bind_eq_ok hfin
   cases Result.ok_injective hfin

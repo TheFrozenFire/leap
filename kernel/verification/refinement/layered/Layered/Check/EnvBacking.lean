@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Models.Host
+public import LeapRefinement.Terms.MapBacking
 
 /-! # Backing frames for map updates and name interning -/
 
@@ -8,7 +9,7 @@ public import LeapRefinement.Models.Host
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint
+open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint Leap.Refinement.Terms
 
 namespace Layered.Check
 
@@ -81,40 +82,6 @@ theorem map_entry_with_key (C : core.clone.Clone K) (CV : core.clone.Clone V)
   · exact hover he
 
 end
-
-theorem map_insert_flat {K V : Type} {P : storage.PageRecord (K × V)}
-    {hH : core.hash.Hash K} {hE : core.cmp.Eq K} {hSH : storage.StableHash K}
-    {hC : core.clone.Clone K} {m m' : storage.Map K V} {k : K} {v : V}
-    (h : storage.Map.insert hH hE hSH hC P m k v = Result.ok m') :
-    m'.flat = m.flat := by
-  unfold storage.Map.insert at h
-  obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  cases s with
-  | inr m1 =>
-    cases Result.ok_injective h
-    cases h1 : core.option.Option.is_none m.flat <;>
-      cases h2 : core.option.Option.is_none m.undo <;>
-      simp only [h1, h2, Bool.false_eq_true, ↓reduceIte] at hs
-    · cases Result.ok_injective hs
-    · cases Result.ok_injective hs
-    · cases Result.ok_injective hs
-    · obtain ⟨⟨_, _⟩, _, hs⟩ := bind_eq_ok hs
-      cases Sum.inr.inj (Result.ok_injective hs)
-      rfl
-  | inl _ =>
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨u, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-    cases u with
-    | none => cases Result.ok_injective h; rfl
-    | some _ =>
-      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h
-      rfl
 
 /-- Inserting at a vacant entry keeps a map's flat table. -/
 theorem map_entry_vacant_flat {K V : Type} {P : storage.PageRecord (K × V)} {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K}

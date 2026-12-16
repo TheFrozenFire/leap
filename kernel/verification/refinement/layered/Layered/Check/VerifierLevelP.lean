@@ -561,7 +561,7 @@ theorem verifier_rewind_frameP {entry built out : term.Terms} {cp : term.TermsCh
       rw [lifted, bind_ok]
     obtain ⟨⟨_, _⟩, _, storage, rwNodes⟩ := body_bind_ok rwNodes
     rw [Leap.Host.Transfer.scope_backend.Storage.rewind_unpacked_src
-      ext.1.terms.store ⟨ext.1.hints.headsFlat, ext.1.hints.prevFlat⟩ legal storage, bind_ok]
+      ext.1.terms.store legal storage, bind_ok]
     exact (body_lift_ok rwNodes).1
   obtain ⟨_, front⟩ := body_prefix _ _ rwNodes
   obtain ⟨u', _, rwLevels, run⟩ := body_bind_ok run

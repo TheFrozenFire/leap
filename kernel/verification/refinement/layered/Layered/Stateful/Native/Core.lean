@@ -3239,7 +3239,7 @@ theorem verifier_c_srcP {v w : native.Verifier} {n i : U32}
   obtain ⟨s, hs, call⟩ := body_bind_lift_ok call
   obtain ⟨⟨j, t⟩, _, hc, call⟩ := body_bind_ok call
   have hcEq := Leap.Host.Transfer.term.Terms.constant_src store.terms.store levels.mem
-    store.hints.hintBasesUnpacked legal hc
+    legal hc
   rw [hs, bind_ok, hcEq, bind_ok]
   exact (body_lift_ok call).1
 
@@ -3256,7 +3256,7 @@ theorem verifier_c1_srcP {v w : native.Verifier} {n i : U32} {k : Usize}
   obtain ⟨lv, hlv, call⟩ := body_bind_lift_ok call
   obtain ⟨⟨j, t⟩, _, hc, call⟩ := body_bind_ok call
   have hcEq := Leap.Host.Transfer.term.Terms.constant_src store.terms.store levels.mem
-    store.hints.hintBasesUnpacked legal hc
+    legal hc
   rw [hlv, bind_ok]
   simp only [hcEq, bind_ok]
   exact (body_lift_ok call).1
@@ -3274,7 +3274,7 @@ theorem verifier_hole_srcP {v w : native.Verifier} {p i : U32}
   obtain ⟨j, hj, call⟩ := body_bind_lift_ok call
   obtain ⟨⟨i1, t⟩, _, hn, call⟩ := body_bind_ok call
   have hnEq := Leap.Host.Transfer.term.Terms.node_src store.terms.store levels.mem
-    store.hints.hintBasesUnpacked legal hn
+    legal hn
   rw [hj, bind_ok, hnEq, bind_ok]
   exact (body_lift_ok call).1
 
@@ -3292,7 +3292,7 @@ theorem verifier_lit_srcP {v w : native.Verifier} {k i : U32}
   obtain ⟨a, ha, call⟩ := body_bind_lift_ok call
   obtain ⟨⟨j, t⟩, _, hn, call⟩ := body_bind_ok call
   have hnEq := Leap.Host.Transfer.term.Terms.node_src store.terms.store levels.mem
-    store.hints.hintBasesUnpacked legal hn
+    legal hn
   rw [hbu, bind_ok, ha, bind_ok, hnEq, bind_ok]
   exact (body_lift_ok call).1
 
@@ -3308,7 +3308,7 @@ theorem verifier_prop_srcP {v w : native.Verifier} {i : U32}
   unfold native.Verifier.prop
   obtain ⟨⟨j, t⟩, _, hn, call⟩ := body_bind_ok call
   have hnEq := Leap.Host.Transfer.term.Terms.node_src store.terms.store levels.mem
-    store.hints.hintBasesUnpacked legal hn
+    legal hn
   rw [hnEq, bind_ok]
   exact (body_lift_ok call).1
 
@@ -3339,7 +3339,7 @@ theorem verifier_arrow_srcP {v w : native.Verifier} {dom body i : U32}
   unfold native.Verifier.arrow
   obtain ⟨⟨j, t⟩, _, hn, call⟩ := body_bind_ok call
   have hnEq := Leap.Host.Transfer.term.Terms.node_src store.terms.store levels.mem
-    store.hints.hintBasesUnpacked legal hn
+    legal hn
   rw [hnEq, bind_ok]
   exact (body_lift_ok call).1
 
@@ -3355,7 +3355,7 @@ theorem verifier_konst_srcP {v w : native.Verifier} {dom body i : U32}
   unfold native.Verifier.konst
   obtain ⟨⟨j, t⟩, _, hn, call⟩ := body_bind_ok call
   have hnEq := Leap.Host.Transfer.term.Terms.node_src store.terms.store levels.mem
-    store.hints.hintBasesUnpacked legal hn
+    legal hn
   rw [hnEq, bind_ok]
   exact (body_lift_ok call).1
 

@@ -6,6 +6,7 @@ import Layered.Check.StorePool
 import Layered.Check.BaseTransport
 import Layered.Stateful.Inductive
 import LeapRefinement.Terms.ArenaWF
+import LeapRefinement.Terms.MapBacking
 import Layered.Stateful.Flush
 import Layered.Stateful.NativeBackingP
 import Layered.Stateful.CheckedBlock
@@ -94,7 +95,7 @@ noncomputable section
 namespace Layered.Stateful
 
 open Aeneas Aeneas.Std Kernel Leap.EndStatement Layered.Sim Layered.Check Layered.Session
-open Leap.Refinement.Terms (FlatBaseOK termLen)
+open Leap.Refinement.Terms (FlatBaseOK termLen map_insert_flat map_remove_flat arc_exclusive_mut_eq)
 open Leap.Image (FileSink SinkFollows)
 open Leap.Host.Transfer (ArcReplyOK)
 open Leap.Host (Cursor AllReplies)
@@ -26188,7 +26189,7 @@ private theorem selectAllLoopLocal {views : parse.views.ModuleViews} {terms : te
       | some copy =>
         dsimp only at nextAt
         split at nextAt
-        · refine ⟨(Leap.Image.map_insert_flat nextAt).trans inv.1, ?_⟩
+        · refine ⟨(map_insert_flat nextAt).trans inv.1, ?_⟩
           intro d c read
           have lookup (k : U32) : lookupModU32 next k =
               if k = display then .ok (some copy) else lookupModU32 loc k :=
@@ -38131,7 +38132,7 @@ private theorem freeze_level_loop_src {o : Option InputId} {q rest : Cursor pure
         (m := base) (key := key) (value := copy) hf legal insert
       have hflat : ∀ fm, base'.flat = some fm →
           FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
-        fun fm hfm => hf fm ((Leap.Image.map_insert_flat insertSource).symm.trans hfm)
+        fun fm hfm => hf fm ((map_insert_flat insertSource).symm.trans hfm)
       have afterInsert := freeze_cursor_after legal insert
       obtain ⟨stepValue, midEq⟩ := MBody.evalWith_lift_ok stepRun
       obtain ⟨after, arithmetic, stepEq⟩ := bind_eq_ok stepValue
@@ -38617,7 +38618,7 @@ private theorem freezeSeals_post {s : parse.Input} {k : Model.KM} {g : RepGhost}
 
 /-- Replays the generated `snapshot.thaw.thaw'` prefix up to `refresh_context`, yielding a
 page-equivalent `frOut` satisfying `RepFrozen frOut k s₀` whose source `thaw` reduces to
-`refresh_context mid false` with all flat-base preconditions ready for `refresh_context_packed_src`. -/
+`refresh_context mid false` with all flat-base preconditions ready for `parse.views.Input.refresh_context_src`. -/
 theorem thaw_body_before_refresh {fr : snapshot.thaw.Frozen} {k : Model.FrozenK}
     {s₀ s' : parse.Input} {threads : NonZeroUsize}
     {o : Option InputId} {q rest : Cursor pureSignature}
@@ -38634,8 +38635,6 @@ theorem thaw_body_before_refresh {fr : snapshot.thaw.Frozen} {k : Model.FrozenK}
         snapshot.thaw.thaw' frOut threads = .ok s') ∧
       (∀ m, env.Environment.impl.name_map mid.env = .ok m → ∀ fm, m.flat = some fm →
         FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
-      (∀ fm, mid.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
       (∀ m, env.Environment.impl.decls mid.env = .ok m → ∀ fm, m.flat = some fm →
         FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
       FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord mid.views.closures := by
@@ -38783,7 +38782,7 @@ theorem thaw_body_before_refresh {fr : snapshot.thaw.Frozen} {k : Model.FrozenK}
     exact (Result.ok_injective hdeclMapC).symm
   obtain ⟨_, _, hevNameMap, _, hevDecls, _, _, _, _, _, _⟩ := loadedEnvReadFields hev
   obtain ⟨_, hdeclsFlat, _, _, _, _, _, _, _, hviewsRep, _⟩ := hfrOut.declsMatch
-  refine ⟨frOut, _, _, hfrOut, legal, run, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨frOut, _, _, hfrOut, legal, run, ?_, ?_, ?_, ?_⟩
   · intro href
     unfold snapshot.thaw.thaw'
     simp only [lift, alloc.sync.Arc.deref, bind_ok, frOut,
@@ -38800,10 +38799,6 @@ theorem thaw_body_before_refresh {fr : snapshot.thaw.Frozen} {k : Model.FrozenK}
       exact h1
     subst hmEq
     exact (hfrOut.nameMap.1.flatOK fm hfm).1
-  · intro fm hfm
-    have hnone : frOut.views.«local».flat = none := hviewsRep.localFlatNone
-    change frOut.views.«local».flat = some fm at hfm
-    rw [hnone] at hfm; cases hfm
   · intro m hm fm hfm
     unfold env.Environment.impl.decls at hm
     have hmEq : m = frOut.decls := by
@@ -45520,7 +45515,6 @@ theorem from_image_sim (w64 : System.Platform.numBits = 64)
         have hmEq := Result.ok_injective hm
         rw [← hmEq] at hfm
         exact (nameMapOK.flatOK fm (by simpa [evDisplay, alloc.sync.Arc.deref] using hfm)).1)
-      (fun _ _ _ fm hfm => by rw [hUnpInit.2.2.2.2.2.2.2.2.2.1] at hfm; cases hfm)
       (fun m hm fm hfm => by
         unfold env.Environment.impl.decls at hm
         have hmEq := Result.ok_injective hm
@@ -49220,7 +49214,7 @@ private theorem BootstrapNativeInv.register {k : Model.KM} {s out : parse.Input}
         exact (rawEq (Layered.Sim.strToUTF8?_inj (same ▸ htext) parsed)).elim
       · exact ⟨before, h⟩
   · obtain ⟨_, _, _, wroteIdx, _⟩ := bootstrapNativeCalls registered
-    exact (Layered.Check.map_insert_flat wroteIdx).trans prior.indicesFlat
+    exact (map_insert_flat wroteIdx).trans prior.indicesFlat
 
 private theorem BootstrapNativeInv.to_rep {k : Model.KM} {s : parse.Input} {keys : List U32} {root : Bool}
     (prior : BootstrapNativeInv k s keys) (inv : Model.KM.Inv k)
@@ -49378,7 +49372,7 @@ private theorem BootstrapRegistryView.register {k : Model.KM} {keys : List U32} 
     heldNative.transfer (by rw [viewFrame]) (by rw [viewFrame]),
     (map_insert_undo_none _ _ _ _ (by rw [rename]; exact prior.modulesUndo) register.moduleIndexInsert).1,
     (map_insert_undo_none _ _ _ _ (by rw [rename]; exact prior.namesUndo) register.nameInsert).1,
-    (Layered.Check.map_insert_flat register.nameInsert).trans (by rw [rename]; exact prior.ordinalsFlat),
+    (map_insert_flat register.nameInsert).trans (by rw [rename]; exact prior.ordinalsFlat),
     by rw [shape]; exact base_push_flat_none (by rw [rename]; exact prior.namesFlat) register.nameAppend,
     by rw [shape]; exact base_push_flat_none (by rw [rename]; exact prior.closuresFlat) register.closureAppend,
     by rw [shape]; exact base_push_flat_none (by rw [rename]; exact prior.identitiesFlat) register.identityAppend⟩

@@ -1242,7 +1242,7 @@ theorem interner_remove_backing {K V : Type} {hh : core.hash.Hash K} {he : core.
     (h : verified_interner.Interner.remove hh he hs hc pr I k = Result.ok (b, I')) :
     I'.leases = I.leases ∧ I'.base.flat.isNone = I.base.flat.isNone := by
   unfold verified_interner.Interner.remove at h
-  unwind h using [arc_exclusive_mut_eq, Leap.Image.map_remove_flat]
+  unwind h using [arc_exclusive_mut_eq, map_remove_flat]
   all_goals (cases Result.ok_injective h ; simp_all)
 
 theorem termHints_clear_backing {th th' : scope_backend.TermHints} {n : Usize} {b : Bool}
