@@ -6,7 +6,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use super::{
     Added, AltInfo, ClassInfo, CoeKind, CongrArgKind, CongrThm, ExtEntry, FieldInfo, Info, InstEntry, MatcherInfo,
@@ -1288,17 +1288,82 @@ pub struct InstRef<'a> {
 // Mapped + copy-on-write overlay containers for Info
 // ---------------------------------------------------------------------------
 
-#[derive(Clone)]
-enum NameSetBase {
-    Heap(Rc<FxHashSet<Name>>),
-    Mapped(FlatInfo, usize),
+#[derive(Clone, Default)]
+struct ZygoteBits {
+    base_word: usize,
+    words: Vec<u64>,
+    saturated: bool,
 }
 
-/// A set of [`Name`]s backed by either an in-memory set (during snapshot construction) or an immutable
-/// mapped section of `elab.bin`, with a persistent overlay for local/lane writes.
-#[derive(Clone)]
+impl ZygoteBits {
+    #[inline(always)]
+    fn contains(&self, n: Name) -> bool {
+        if self.saturated {
+            return true;
+        }
+        let w = (n.0 >> 6) as usize;
+        w >= self.base_word && {
+            let rel = w - self.base_word;
+            rel < self.words.len() && (self.words[rel] & (1u64 << (n.0 & 63))) != 0
+        }
+    }
+
+    fn insert(&mut self, n: Name) {
+        if self.saturated {
+            return;
+        }
+        let w = (n.0 >> 6) as usize;
+        let bit = 1u64 << (n.0 & 63);
+        if self.words.is_empty() {
+            self.base_word = w;
+            self.words.push(bit);
+            return;
+        }
+        if w < self.base_word {
+            let shift = self.base_word - w;
+            let new_len = self.words.len().saturating_add(shift);
+            if new_len > 1_000_000 {
+                self.words.clear();
+                self.words.shrink_to_fit();
+                self.saturated = true;
+                return;
+            }
+            let old_len = self.words.len();
+            self.words.resize(new_len, 0);
+            self.words.copy_within(0..old_len, shift);
+            self.words[..shift].fill(0);
+            self.base_word = w;
+            self.words[0] |= bit;
+            return;
+        }
+        let rel = w - self.base_word;
+        if rel >= self.words.len() {
+            let new_len = rel + 1;
+            if new_len > 1_000_000 {
+                self.words.clear();
+                self.words.shrink_to_fit();
+                self.saturated = true;
+                return;
+            }
+            self.words.resize(new_len, 0);
+        }
+        self.words[rel] |= bit;
+    }
+}
+
+#[derive(Clone, Default)]
+struct ZygoteNameSet {
+    bits: ZygoteBits,
+    entries: FxHashMap<Name, bool>,
+}
+
+/// A set of [`Name`]s backed by an immutable mapped section of `elab.bin`, a mutable zygote delta layer
+/// (allocated lazily on the first write and frozen when a lane forks), and a persistent per-lane overlay.
+#[derive(Clone, Default)]
 pub struct InfoNameSet {
-    base: NameSetBase,
+    mapped: Option<(FlatInfo, usize)>,
+    zygote: Option<Rc<ZygoteNameSet>>,
+    zygote_ver: u64,
     changes: im::HashMap<Name, bool, FxBuildHasher>,
     bloom: u64,
     len: usize,
@@ -1306,33 +1371,24 @@ pub struct InfoNameSet {
 }
 
 pub struct InfoNameSetIdentity {
-    heap_base: Option<std::rc::Weak<FxHashSet<Name>>>,
     mapped_base: Option<(std::sync::Weak<FlatInfoInner>, usize)>,
+    zygote_base: Option<std::rc::Weak<ZygoteNameSet>>,
+    zygote_ver: u64,
     changes: im::HashMap<Name, bool, FxBuildHasher>,
     len: usize,
-}
-
-impl Default for InfoNameSet {
-    fn default() -> Self {
-        Self {
-            base: NameSetBase::Heap(Rc::new(FxHashSet::default())),
-            changes: Default::default(),
-            bloom: 0,
-            len: 0,
-            frozen: false,
-        }
-    }
 }
 
 impl InfoNameSet {
     pub(super) fn from_mapped(flat: FlatInfo, set_idx: usize) -> Self {
         let len = flat.set_len(set_idx);
         Self {
-            base: NameSetBase::Mapped(flat, set_idx),
+            mapped: Some((flat, set_idx)),
+            zygote: None,
+            zygote_ver: 0,
             changes: Default::default(),
             bloom: 0,
             len,
-            frozen: true,
+            frozen: false,
         }
     }
 
@@ -1341,32 +1397,48 @@ impl InfoNameSet {
     }
 
     pub fn identity(&self) -> InfoNameSetIdentity {
-        let (heap_base, mapped_base) = match &self.base {
-            NameSetBase::Heap(rc) => (Some(Rc::downgrade(rc)), None),
-            NameSetBase::Mapped(flat, idx) => (None, Some((Arc::downgrade(&flat.0), *idx))),
-        };
-        InfoNameSetIdentity { heap_base, mapped_base, changes: self.changes.clone(), len: self.len }
+        InfoNameSetIdentity {
+            mapped_base: self.mapped.as_ref().map(|(flat, idx)| (Arc::downgrade(&flat.0), *idx)),
+            zygote_base: self.zygote.as_ref().map(Rc::downgrade),
+            zygote_ver: self.zygote_ver,
+            changes: self.changes.clone(),
+            len: self.len,
+        }
     }
 
     pub fn same_identity(&self, id: &InfoNameSetIdentity) -> bool {
-        if self.len != id.len || !self.changes.ptr_eq(&id.changes) {
+        if self.len != id.len || self.zygote_ver != id.zygote_ver || !self.changes.ptr_eq(&id.changes) {
             return false;
         }
-        match (&self.base, &id.heap_base, &id.mapped_base) {
-            (NameSetBase::Heap(rc), Some(w), None) => w.ptr_eq(&Rc::downgrade(rc)),
-            (NameSetBase::Mapped(flat, idx), None, Some((w, id_idx))) => {
-                *idx == *id_idx && w.ptr_eq(&Arc::downgrade(&flat.0))
-            }
+        let mapped_eq = match (&self.mapped, &id.mapped_base) {
+            (None, None) => true,
+            (Some((flat, idx)), Some((w, id_idx))) => *idx == *id_idx && w.ptr_eq(&Arc::downgrade(&flat.0)),
+            _ => false,
+        };
+        if !mapped_eq {
+            return false;
+        }
+        match (&self.zygote, &id.zygote_base) {
+            (None, None) => true,
+            (Some(rc), Some(w)) => w.ptr_eq(&Rc::downgrade(rc)),
             _ => false,
         }
     }
 
-    #[inline]
+    #[inline(always)]
+    fn mapped_contains(&self, key: Name) -> bool {
+        self.mapped.as_ref().is_some_and(|(flat, idx)| flat.set_contains(*idx, key))
+    }
+
+    #[inline(always)]
     fn base_contains(&self, key: Name) -> bool {
-        match &self.base {
-            NameSetBase::Heap(s) => s.contains(&key),
-            NameSetBase::Mapped(flat, idx) => flat.set_contains(*idx, key),
+        if let Some(z) = &self.zygote
+            && z.bits.contains(key)
+            && let Some(&present) = z.entries.get(&key)
+        {
+            return present;
         }
+        self.mapped_contains(key)
     }
 
     #[inline(always)]
@@ -1382,13 +1454,31 @@ impl InfoNameSet {
         self.base_contains(*key)
     }
 
+    fn can_mut_zygote(&mut self) -> bool {
+        !self.frozen
+            && self.changes.is_empty()
+            && match &mut self.zygote {
+                None => true,
+                Some(rc) => Rc::get_mut(rc).is_some(),
+            }
+    }
+
     pub fn insert(&mut self, key: Name) -> bool {
-        if !self.frozen && self.changes.is_empty() && let NameSetBase::Heap(rc) = &mut self.base
-            && let Some(set) = Rc::get_mut(rc)
-        {
-            let inserted = set.insert(key);
-            self.len += usize::from(inserted);
-            return inserted;
+        if self.can_mut_zygote() {
+            if self.base_contains(key) {
+                return false;
+            }
+            let in_mapped = self.mapped_contains(key);
+            let z = Rc::get_mut(self.zygote.get_or_insert_with(|| Rc::new(ZygoteNameSet::default()))).unwrap();
+            if in_mapped {
+                z.entries.remove(&key);
+            } else {
+                z.bits.insert(key);
+                z.entries.insert(key, true);
+            }
+            self.zygote_ver = self.zygote_ver.wrapping_add(1);
+            self.len += 1;
+            return true;
         }
         if self.contains(&key) {
             return false;
@@ -1404,12 +1494,21 @@ impl InfoNameSet {
     }
 
     pub fn remove(&mut self, key: &Name) -> bool {
-        if !self.frozen && self.changes.is_empty() && let NameSetBase::Heap(rc) = &mut self.base
-            && let Some(set) = Rc::get_mut(rc)
-        {
-            let removed = set.remove(key);
-            self.len -= usize::from(removed);
-            return removed;
+        if self.can_mut_zygote() {
+            if !self.base_contains(*key) {
+                return false;
+            }
+            let in_mapped = self.mapped_contains(*key);
+            let z = Rc::get_mut(self.zygote.get_or_insert_with(|| Rc::new(ZygoteNameSet::default()))).unwrap();
+            if in_mapped {
+                z.bits.insert(*key);
+                z.entries.insert(*key, false);
+            } else {
+                z.entries.remove(key);
+            }
+            self.zygote_ver = self.zygote_ver.wrapping_add(1);
+            self.len -= 1;
+            return true;
         }
         if !self.contains(key) {
             return false;
@@ -1433,16 +1532,26 @@ impl InfoNameSet {
     }
 
     pub fn to_vec(&self) -> Vec<Name> {
-        let mut out = match &self.base {
-            NameSetBase::Heap(s) => s.iter().copied().filter(|k| self.changes.get(k) != Some(&false)).collect(),
-            NameSetBase::Mapped(flat, idx) => {
+        let mut out = match &self.mapped {
+            Some((flat, idx)) => {
                 let mut v = flat.set_iter(*idx);
-                if !self.changes.is_empty() {
-                    v.retain(|k| self.changes.get(k) != Some(&false));
+                if self.zygote.is_some() || !self.changes.is_empty() {
+                    v.retain(|k| {
+                        self.changes.get(k) != Some(&false)
+                            && !self.zygote.as_ref().is_some_and(|z| z.entries.get(k) == Some(&false))
+                    });
                 }
                 v
             }
+            None => Vec::with_capacity(self.len),
         };
+        if let Some(z) = &self.zygote {
+            for (&k, &present) in &z.entries {
+                if present && !self.mapped_contains(k) && self.changes.get(&k) != Some(&false) {
+                    out.push(k);
+                }
+            }
+        }
         for (&k, &present) in &self.changes {
             if present && !self.base_contains(k) {
                 out.push(k);
@@ -1464,16 +1573,42 @@ impl std::iter::Extend<Name> for InfoNameSet {
     }
 }
 
-#[derive(Clone)]
-enum MapBase<K, V> {
-    Mapped(FlatInfo),
-    Heap(Rc<FxHashMap<K, V>>),
+trait HasName {
+    fn name_key(&self) -> Name;
 }
 
-/// Shared copy-on-write map backing for `Info`'s `Name`-keyed metadata tables.
+impl HasName for Name {
+    #[inline(always)]
+    fn name_key(&self) -> Name {
+        *self
+    }
+}
+
+impl HasName for (Name, bool) {
+    #[inline(always)]
+    fn name_key(&self) -> Name {
+        self.0
+    }
+}
+
+#[derive(Clone)]
+struct ZygoteMap<K, V> {
+    bits: ZygoteBits,
+    entries: FxHashMap<K, Option<V>>,
+}
+
+impl<K, V> Default for ZygoteMap<K, V> {
+    fn default() -> Self {
+        Self { bits: ZygoteBits::default(), entries: FxHashMap::default() }
+    }
+}
+
+/// Shared copy-on-write map backing for `Info`'s metadata tables: immutable mapped snapshot,
+/// lazy mutable zygote delta layer (frozen when a lane forks), and persistent per-lane overlay.
 #[derive(Clone)]
 struct OverlayMap<K, V> {
-    base: MapBase<K, V>,
+    mapped: Option<FlatInfo>,
+    zygote: Option<Rc<ZygoteMap<K, V>>>,
     changes: im::HashMap<K, Option<Rc<V>>, FxBuildHasher>,
     bloom: u64,
     len: usize,
@@ -1483,7 +1618,8 @@ struct OverlayMap<K, V> {
 impl<K: Clone + Eq + std::hash::Hash, V: Clone> Default for OverlayMap<K, V> {
     fn default() -> Self {
         Self {
-            base: MapBase::Heap(Rc::new(FxHashMap::default())),
+            mapped: None,
+            zygote: None,
             changes: Default::default(),
             bloom: 0,
             len: 0,
@@ -1492,9 +1628,9 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> Default for OverlayMap<K, V> {
     }
 }
 
-impl<K: Clone + Eq + std::hash::Hash, V: Clone> OverlayMap<K, V> {
+impl<K: Clone + Eq + std::hash::Hash + HasName, V: Clone> OverlayMap<K, V> {
     fn from_mapped(flat: FlatInfo, len: usize) -> Self {
-        Self { base: MapBase::Mapped(flat), changes: Default::default(), bloom: 0, len, frozen: true }
+        Self { mapped: Some(flat), zygote: None, changes: Default::default(), bloom: 0, len, frozen: false }
     }
 
     fn freeze_for_lane(&mut self) {
@@ -1502,30 +1638,88 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> OverlayMap<K, V> {
     }
 
     #[inline(always)]
-    fn change_get(&self, key: &K, bloom_of: impl FnOnce(&K) -> u64) -> Option<Option<&V>> {
-        if self.bloom == 0 {
-            return None;
+    fn lookup_overlay(&self, key: &K, bloom_of: impl FnOnce(&K) -> u64) -> Option<Option<&V>> {
+        if self.bloom != 0 {
+            let mask = bloom_of(key);
+            if (self.bloom & mask) == mask
+                && let Some(opt) = self.changes.get(key)
+            {
+                return Some(opt.as_deref());
+            }
         }
-        let mask = bloom_of(key);
-        if (self.bloom & mask) != mask {
-            return None;
+        if let Some(z) = &self.zygote
+            && z.bits.contains(key.name_key())
+            && let Some(opt) = z.entries.get(key)
+        {
+            return Some(opt.as_ref());
         }
-        self.changes.get(key).map(|opt| opt.as_deref())
+        None
+    }
+
+    fn can_mut_zygote(&mut self) -> bool {
+        !self.frozen
+            && self.changes.is_empty()
+            && match &mut self.zygote {
+                None => true,
+                Some(rc) => Rc::get_mut(rc).is_some(),
+            }
+    }
+
+    #[inline]
+    fn shadowed(&self, key: &K) -> bool {
+        self.changes.contains_key(key) || self.zygote.as_ref().is_some_and(|z| z.entries.contains_key(key))
+    }
+
+    fn append_overlay_entries(&self, out: &mut Vec<(K, V)>) {
+        if let Some(z) = &self.zygote {
+            for (k, v) in &z.entries {
+                if !self.changes.contains_key(k) && let Some(v) = v {
+                    out.push((k.clone(), v.clone()));
+                }
+            }
+        }
+        for (k, v) in &self.changes {
+            if let Some(v) = v {
+                out.push((k.clone(), (**v).clone()));
+            }
+        }
+    }
+
+    fn append_overlay_keys(&self, out: &mut Vec<K>) {
+        if let Some(z) = &self.zygote {
+            for (k, v) in &z.entries {
+                if !self.changes.contains_key(k) && v.is_some() {
+                    out.push(k.clone());
+                }
+            }
+        }
+        for (k, v) in &self.changes {
+            if v.is_some() {
+                out.push(k.clone());
+            }
+        }
     }
 
     fn insert_with(&mut self, key: K, value: V, mask: u64, base_get: impl FnOnce(&FlatInfo, &K) -> Option<V>) -> Option<V> {
-        if !self.frozen && self.changes.is_empty() && let MapBase::Heap(rc) = &mut self.base
-            && let Some(map) = Rc::get_mut(rc)
-        {
-            let old = map.insert(key, value);
+        if self.can_mut_zygote() {
+            let z = Rc::get_mut(self.zygote.get_or_insert_with(|| Rc::new(ZygoteMap::default()))).unwrap();
+            let old = match z.entries.get_mut(&key) {
+                Some(slot) => slot.replace(value),
+                None => {
+                    let old = self.mapped.as_ref().and_then(|f| base_get(f, &key));
+                    z.bits.insert(key.name_key());
+                    z.entries.insert(key, Some(value));
+                    old
+                }
+            };
             self.len += usize::from(old.is_none());
             return old;
         }
         let old = match self.changes.get(&key) {
             Some(opt) => opt.as_deref().cloned(),
-            None => match &self.base {
-                MapBase::Heap(h) => h.get(&key).cloned(),
-                MapBase::Mapped(f) => base_get(f, &key),
+            None => match self.zygote.as_ref().and_then(|z| z.entries.get(&key)) {
+                Some(opt) => opt.clone(),
+                None => self.mapped.as_ref().and_then(|f| base_get(f, &key)),
             },
         };
         self.len += usize::from(old.is_none());
@@ -1535,16 +1729,33 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> OverlayMap<K, V> {
     }
 
     fn remove_with(&mut self, key: &K, mask: u64, base_get: impl FnOnce(&FlatInfo, &K) -> Option<V>) -> Option<V> {
-        if !self.frozen && self.changes.is_empty() && let MapBase::Heap(rc) = &mut self.base
-            && let Some(map) = Rc::get_mut(rc)
-        {
-            let old = map.remove(key);
-            self.len -= usize::from(old.is_some());
-            return old;
+        if self.can_mut_zygote() {
+            let in_mapped = self.mapped.as_ref().and_then(|f| base_get(f, key));
+            if let Some(rc) = &mut self.zygote {
+                let z = Rc::get_mut(rc).unwrap();
+                match z.entries.get_mut(key) {
+                    Some(None) => return None,
+                    Some(slot) => {
+                        let old = slot.take();
+                        if in_mapped.is_none() {
+                            z.entries.remove(key);
+                        }
+                        self.len -= 1;
+                        return old;
+                    }
+                    None => {}
+                }
+            }
+            let old = in_mapped?;
+            let z = Rc::get_mut(self.zygote.get_or_insert_with(|| Rc::new(ZygoteMap::default()))).unwrap();
+            z.bits.insert(key.name_key());
+            z.entries.insert(key.clone(), None);
+            self.len -= 1;
+            return Some(old);
         }
-        let in_base = match &self.base {
-            MapBase::Heap(h) => h.get(key).cloned(),
-            MapBase::Mapped(f) => base_get(f, key),
+        let in_base = match self.zygote.as_ref().and_then(|z| z.entries.get(key)) {
+            Some(opt) => opt.clone(),
+            None => self.mapped.as_ref().and_then(|f| base_get(f, key)),
         };
         let old = match self.changes.get(key) {
             Some(opt) => opt.as_deref().cloned()?,
@@ -1576,13 +1787,10 @@ macro_rules! impl_common_name_map {
             pub fn is_empty(&self) -> bool { self.0.len == 0 }
             #[inline(always)]
             pub fn contains_key(&self, key: &Name) -> bool {
-                if let Some(opt) = self.0.change_get(key, |k| name_bloom(*k)) {
+                if let Some(opt) = self.0.lookup_overlay(key, |k| name_bloom(*k)) {
                     return opt.is_some();
                 }
-                match &self.0.base {
-                    MapBase::Mapped(f) => f.$flat_contains(*key),
-                    MapBase::Heap(h) => h.contains_key(key),
-                }
+                self.0.mapped.as_ref().is_some_and(|f| f.$flat_contains(*key))
             }
         }
     };
@@ -1592,13 +1800,10 @@ impl_common_name_map!(ClassMap, ClassInfo, MAP_CLASSES, class_contains);
 impl ClassMap {
     #[inline(always)]
     pub fn get(&self, key: &Name) -> Option<ClassRef<'_>> {
-        if let Some(opt) = self.0.change_get(key, |k| name_bloom(*k)) {
+        if let Some(opt) = self.0.lookup_overlay(key, |k| name_bloom(*k)) {
             return opt.map(|c| ClassRef { out_params: &c.out_params, out_level_params: &c.out_level_params });
         }
-        match &self.0.base {
-            MapBase::Mapped(f) => f.class_get(*key),
-            MapBase::Heap(h) => h.get(key).map(|c| ClassRef { out_params: &c.out_params, out_level_params: &c.out_level_params }),
-        }
+        self.0.mapped.as_ref().and_then(|f| f.class_get(*key))
     }
     pub fn insert(&mut self, key: Name, value: ClassInfo) -> Option<ClassInfo> {
         self.0.insert_with(key, value, name_bloom(key), |f, k| f.class_get(*k).map(ClassRef::to_owned))
@@ -1608,27 +1813,18 @@ impl ClassMap {
     }
     fn collect_entries(&self) -> Vec<(Name, ClassInfo)> {
         let mut out = Vec::with_capacity(self.len());
-        match &self.0.base {
-            MapBase::Heap(h) => {
-                for (&k, v) in h.iter() {
-                    if !self.0.changes.contains_key(&k) { out.push((k, v.clone())); }
-                }
-            }
-            MapBase::Mapped(f) => {
-                for r in f.slice::<ClassRec>(SEC_CLASSES) {
-                    let k = Name(r.key);
-                    if !self.0.changes.contains_key(&k) {
-                        out.push((k, ClassInfo {
-                            out_params: f.u32_pool([r.out_start, r.out_len]).to_vec(),
-                            out_level_params: f.u32_pool([r.level_start, r.level_len]).to_vec(),
-                        }));
-                    }
+        if let Some(f) = &self.0.mapped {
+            for r in f.slice::<ClassRec>(SEC_CLASSES) {
+                let k = Name(r.key);
+                if !self.0.shadowed(&k) {
+                    out.push((k, ClassInfo {
+                        out_params: f.u32_pool([r.out_start, r.out_len]).to_vec(),
+                        out_level_params: f.u32_pool([r.level_start, r.level_len]).to_vec(),
+                    }));
                 }
             }
         }
-        for (&k, v) in &self.0.changes {
-            if let Some(v) = v { out.push((k, (**v).clone())); }
-        }
+        self.0.append_overlay_entries(&mut out);
         out
     }
 }
@@ -1637,13 +1833,10 @@ impl_common_name_map!(ProjMap, ProjInfo, MAP_PROJECTIONS, proj_contains);
 impl ProjMap {
     #[inline(always)]
     pub fn get(&self, key: &Name) -> Option<ProjInfo> {
-        if let Some(opt) = self.0.change_get(key, |k| name_bloom(*k)) {
+        if let Some(opt) = self.0.lookup_overlay(key, |k| name_bloom(*k)) {
             return opt.copied();
         }
-        match &self.0.base {
-            MapBase::Mapped(f) => f.proj_get(*key),
-            MapBase::Heap(h) => h.get(key).copied(),
-        }
+        self.0.mapped.as_ref().and_then(|f| f.proj_get(*key))
     }
     pub fn insert(&mut self, key: Name, value: ProjInfo) -> Option<ProjInfo> {
         self.0.insert_with(key, value, name_bloom(key), |f, k| f.proj_get(*k))
@@ -1653,24 +1846,15 @@ impl ProjMap {
     }
     fn collect_entries(&self) -> Vec<(Name, ProjInfo)> {
         let mut out = Vec::with_capacity(self.len());
-        match &self.0.base {
-            MapBase::Heap(h) => {
-                for (&k, &v) in h.iter() {
-                    if !self.0.changes.contains_key(&k) { out.push((k, v)); }
-                }
-            }
-            MapBase::Mapped(f) => {
-                for r in f.slice::<ProjRec>(SEC_PROJECTIONS) {
-                    let k = Name(r.key);
-                    if !self.0.changes.contains_key(&k) {
-                        out.push((k, ProjInfo { ctor: Name(r.ctor), nparams: r.nparams, i: r.i, from_class: r.from_class != 0 }));
-                    }
+        if let Some(f) = &self.0.mapped {
+            for r in f.slice::<ProjRec>(SEC_PROJECTIONS) {
+                let k = Name(r.key);
+                if !self.0.shadowed(&k) {
+                    out.push((k, ProjInfo { ctor: Name(r.ctor), nparams: r.nparams, i: r.i, from_class: r.from_class != 0 }));
                 }
             }
         }
-        for (&k, v) in &self.0.changes {
-            if let Some(v) = v { out.push((k, **v)); }
-        }
+        self.0.append_overlay_entries(&mut out);
         out
     }
 }
@@ -1679,13 +1863,10 @@ impl_common_name_map!(MatcherMap, MatcherInfo, MAP_MATCHERS, matcher_contains);
 impl MatcherMap {
     #[inline(always)]
     pub fn get(&self, key: &Name) -> Option<MatcherRef<'_>> {
-        if let Some(opt) = self.0.change_get(key, |k| name_bloom(*k)) {
+        if let Some(opt) = self.0.lookup_overlay(key, |k| name_bloom(*k)) {
             return opt.map(MatcherRef::from_owned);
         }
-        match &self.0.base {
-            MapBase::Mapped(f) => f.matcher_get(*key),
-            MapBase::Heap(h) => h.get(key).map(MatcherRef::from_owned),
-        }
+        self.0.mapped.as_ref().and_then(|f| f.matcher_get(*key))
     }
     pub fn insert(&mut self, key: Name, value: MatcherInfo) -> Option<MatcherInfo> {
         self.0.insert_with(key, value, name_bloom(key), |f, k| f.matcher_get(*k).map(MatcherRef::to_owned))
@@ -1695,44 +1876,26 @@ impl MatcherMap {
     }
     pub fn keys(&self) -> Vec<Name> {
         let mut out = Vec::with_capacity(self.len());
-        match &self.0.base {
-            MapBase::Heap(h) => {
-                for &k in h.keys() {
-                    if !self.0.changes.contains_key(&k) { out.push(k); }
-                }
-            }
-            MapBase::Mapped(f) => {
-                for r in f.slice::<MatcherRec>(SEC_MATCHERS) {
-                    let k = Name(r.key);
-                    if !self.0.changes.contains_key(&k) { out.push(k); }
-                }
+        if let Some(f) = &self.0.mapped {
+            for r in f.slice::<MatcherRec>(SEC_MATCHERS) {
+                let k = Name(r.key);
+                if !self.0.shadowed(&k) { out.push(k); }
             }
         }
-        for (&k, v) in &self.0.changes {
-            if v.is_some() { out.push(k); }
-        }
+        self.0.append_overlay_keys(&mut out);
         out
     }
     fn collect_entries(&self) -> Vec<(Name, MatcherInfo)> {
         let mut out = Vec::with_capacity(self.len());
-        match &self.0.base {
-            MapBase::Heap(h) => {
-                for (&k, v) in h.iter() {
-                    if !self.0.changes.contains_key(&k) { out.push((k, v.clone())); }
-                }
-            }
-            MapBase::Mapped(f) => {
-                for r in f.slice::<MatcherRec>(SEC_MATCHERS) {
-                    let k = Name(r.key);
-                    if !self.0.changes.contains_key(&k) {
-                        out.push((k, f.matcher_get(k).expect("flat matcher").to_owned()));
-                    }
+        if let Some(f) = &self.0.mapped {
+            for r in f.slice::<MatcherRec>(SEC_MATCHERS) {
+                let k = Name(r.key);
+                if !self.0.shadowed(&k) {
+                    out.push((k, f.matcher_get(k).expect("flat matcher").to_owned()));
                 }
             }
         }
-        for (&k, v) in &self.0.changes {
-            if let Some(v) = v { out.push((k, (**v).clone())); }
-        }
+        self.0.append_overlay_entries(&mut out);
         out
     }
 }
@@ -1741,13 +1904,10 @@ impl_common_name_map!(StructMap, StructInfo, MAP_STRUCTURES, struct_contains);
 impl StructMap {
     #[inline(always)]
     pub fn get(&self, key: &Name) -> Option<StructRef<'_>> {
-        if let Some(opt) = self.0.change_get(key, |k| name_bloom(*k)) {
+        if let Some(opt) = self.0.lookup_overlay(key, |k| name_bloom(*k)) {
             return opt.map(StructRef::from_owned);
         }
-        match &self.0.base {
-            MapBase::Mapped(f) => f.struct_get(*key),
-            MapBase::Heap(h) => h.get(key).map(StructRef::from_owned),
-        }
+        self.0.mapped.as_ref().and_then(|f| f.struct_get(*key))
     }
     #[inline]
     pub fn at(&self, key: &Name) -> StructRef<'_> {
@@ -1761,24 +1921,15 @@ impl StructMap {
     }
     fn collect_entries(&self) -> Vec<(Name, StructInfo)> {
         let mut out = Vec::with_capacity(self.len());
-        match &self.0.base {
-            MapBase::Heap(h) => {
-                for (&k, v) in h.iter() {
-                    if !self.0.changes.contains_key(&k) { out.push((k, v.clone())); }
-                }
-            }
-            MapBase::Mapped(f) => {
-                for r in f.slice::<StructRec>(SEC_STRUCTURES) {
-                    let k = Name(r.key);
-                    if !self.0.changes.contains_key(&k) {
-                        out.push((k, f.struct_get(k).expect("flat structure").to_owned()));
-                    }
+        if let Some(f) = &self.0.mapped {
+            for r in f.slice::<StructRec>(SEC_STRUCTURES) {
+                let k = Name(r.key);
+                if !self.0.shadowed(&k) {
+                    out.push((k, f.struct_get(k).expect("flat structure").to_owned()));
                 }
             }
         }
-        for (&k, v) in &self.0.changes {
-            if let Some(v) = v { out.push((k, (**v).clone())); }
-        }
+        self.0.append_overlay_entries(&mut out);
         out
     }
 }
@@ -1787,13 +1938,10 @@ impl_common_name_map!(SparseCasesMap, SparseCasesOnInfo, MAP_SPARSE_CASES, spars
 impl SparseCasesMap {
     #[inline(always)]
     pub fn get(&self, key: &Name) -> Option<SparseCasesOnRef<'_>> {
-        if let Some(opt) = self.0.change_get(key, |k| name_bloom(*k)) {
+        if let Some(opt) = self.0.lookup_overlay(key, |k| name_bloom(*k)) {
             return opt.map(|s| SparseCasesOnRef { ind: s.ind, major_pos: s.major_pos, arity: s.arity, ctors: &s.ctors });
         }
-        match &self.0.base {
-            MapBase::Mapped(f) => f.sparse_cases_get(*key),
-            MapBase::Heap(h) => h.get(key).map(|s| SparseCasesOnRef { ind: s.ind, major_pos: s.major_pos, arity: s.arity, ctors: &s.ctors }),
-        }
+        self.0.mapped.as_ref().and_then(|f| f.sparse_cases_get(*key))
     }
     #[inline]
     pub fn at(&self, key: &Name) -> SparseCasesOnRef<'_> {
@@ -1807,24 +1955,15 @@ impl SparseCasesMap {
     }
     fn collect_entries(&self) -> Vec<(Name, SparseCasesOnInfo)> {
         let mut out = Vec::with_capacity(self.len());
-        match &self.0.base {
-            MapBase::Heap(h) => {
-                for (&k, v) in h.iter() {
-                    if !self.0.changes.contains_key(&k) { out.push((k, v.clone())); }
-                }
-            }
-            MapBase::Mapped(f) => {
-                for r in f.slice::<SparseCasesRec>(SEC_SPARSE_CASES) {
-                    let k = Name(r.key);
-                    if !self.0.changes.contains_key(&k) {
-                        out.push((k, f.sparse_cases_get(k).expect("flat sparse_cases_on").to_owned()));
-                    }
+        if let Some(f) = &self.0.mapped {
+            for r in f.slice::<SparseCasesRec>(SEC_SPARSE_CASES) {
+                let k = Name(r.key);
+                if !self.0.shadowed(&k) {
+                    out.push((k, f.sparse_cases_get(k).expect("flat sparse_cases_on").to_owned()));
                 }
             }
         }
-        for (&k, v) in &self.0.changes {
-            if let Some(v) = v { out.push((k, (**v).clone())); }
-        }
+        self.0.append_overlay_entries(&mut out);
         out
     }
 }
@@ -1833,37 +1972,25 @@ impl_common_name_map!(CongrKindsMap, Box<[CongrArgKind]>, MAP_CONGR_KINDS, congr
 impl CongrKindsMap {
     #[inline(always)]
     pub fn get(&self, key: &Name) -> Option<Box<[CongrArgKind]>> {
-        if let Some(opt) = self.0.change_get(key, |k| name_bloom(*k)) {
+        if let Some(opt) = self.0.lookup_overlay(key, |k| name_bloom(*k)) {
             return opt.cloned();
         }
-        match &self.0.base {
-            MapBase::Mapped(f) => f.congr_kinds_get(*key),
-            MapBase::Heap(h) => h.get(key).cloned(),
-        }
+        self.0.mapped.as_ref().and_then(|f| f.congr_kinds_get(*key))
     }
     pub fn insert(&mut self, key: Name, value: Box<[CongrArgKind]>) -> Option<Box<[CongrArgKind]>> {
         self.0.insert_with(key, value, name_bloom(key), |f, k| f.congr_kinds_get(*k))
     }
     fn collect_entries(&self) -> Vec<(Name, Box<[CongrArgKind]>)> {
         let mut out = Vec::with_capacity(self.len());
-        match &self.0.base {
-            MapBase::Heap(h) => {
-                for (&k, v) in h.iter() {
-                    if !self.0.changes.contains_key(&k) { out.push((k, v.clone())); }
-                }
-            }
-            MapBase::Mapped(f) => {
-                for r in f.slice::<CongrKindsRec>(SEC_CONGR_KINDS) {
-                    let k = Name(r.key);
-                    if !self.0.changes.contains_key(&k) {
-                        out.push((k, f.congr_kinds_get(k).expect("flat congr_kinds")));
-                    }
+        if let Some(f) = &self.0.mapped {
+            for r in f.slice::<CongrKindsRec>(SEC_CONGR_KINDS) {
+                let k = Name(r.key);
+                if !self.0.shadowed(&k) {
+                    out.push((k, f.congr_kinds_get(k).expect("flat congr_kinds")));
                 }
             }
         }
-        for (&k, v) in &self.0.changes {
-            if let Some(v) = v { out.push((k, (**v).clone())); }
-        }
+        self.0.append_overlay_entries(&mut out);
         out
     }
 }
@@ -1872,55 +1999,34 @@ impl_common_name_map!(StructuralRecMap, u32, MAP_STRUCTURAL_REC, structural_rec_
 impl StructuralRecMap {
     #[inline(always)]
     pub fn get(&self, key: &Name) -> Option<u32> {
-        if let Some(opt) = self.0.change_get(key, |k| name_bloom(*k)) {
+        if let Some(opt) = self.0.lookup_overlay(key, |k| name_bloom(*k)) {
             return opt.copied();
         }
-        match &self.0.base {
-            MapBase::Mapped(f) => f.structural_rec_get(*key),
-            MapBase::Heap(h) => h.get(key).copied(),
-        }
+        self.0.mapped.as_ref().and_then(|f| f.structural_rec_get(*key))
     }
     pub fn insert(&mut self, key: Name, value: u32) -> Option<u32> {
         self.0.insert_with(key, value, name_bloom(key), |f, k| f.structural_rec_get(*k))
     }
     pub fn keys(&self) -> Vec<Name> {
         let mut out = Vec::with_capacity(self.len());
-        match &self.0.base {
-            MapBase::Heap(h) => {
-                for &k in h.keys() {
-                    if !self.0.changes.contains_key(&k) { out.push(k); }
-                }
-            }
-            MapBase::Mapped(f) => {
-                for r in f.slice::<U32MapRec>(SEC_STRUCTURAL_REC) {
-                    let k = Name(r.key);
-                    if !self.0.changes.contains_key(&k) { out.push(k); }
-                }
+        if let Some(f) = &self.0.mapped {
+            for r in f.slice::<U32MapRec>(SEC_STRUCTURAL_REC) {
+                let k = Name(r.key);
+                if !self.0.shadowed(&k) { out.push(k); }
             }
         }
-        for (&k, v) in &self.0.changes {
-            if v.is_some() { out.push(k); }
-        }
+        self.0.append_overlay_keys(&mut out);
         out
     }
     fn collect_entries(&self) -> Vec<(Name, u32)> {
         let mut out = Vec::with_capacity(self.len());
-        match &self.0.base {
-            MapBase::Heap(h) => {
-                for (&k, &v) in h.iter() {
-                    if !self.0.changes.contains_key(&k) { out.push((k, v)); }
-                }
-            }
-            MapBase::Mapped(f) => {
-                for r in f.slice::<U32MapRec>(SEC_STRUCTURAL_REC) {
-                    let k = Name(r.key);
-                    if !self.0.changes.contains_key(&k) { out.push((k, r.val)); }
-                }
+        if let Some(f) = &self.0.mapped {
+            for r in f.slice::<U32MapRec>(SEC_STRUCTURAL_REC) {
+                let k = Name(r.key);
+                if !self.0.shadowed(&k) { out.push((k, r.val)); }
             }
         }
-        for (&k, v) in &self.0.changes {
-            if let Some(v) = v { out.push((k, **v)); }
-        }
+        self.0.append_overlay_entries(&mut out);
         out
     }
 }
@@ -1929,35 +2035,23 @@ impl_common_name_map!(AuxParentProjMap, (u32, bool), MAP_AUX_PARENT_PROJ, aux_pa
 impl AuxParentProjMap {
     #[inline(always)]
     pub fn get(&self, key: &Name) -> Option<(u32, bool)> {
-        if let Some(opt) = self.0.change_get(key, |k| name_bloom(*k)) {
+        if let Some(opt) = self.0.lookup_overlay(key, |k| name_bloom(*k)) {
             return opt.copied();
         }
-        match &self.0.base {
-            MapBase::Mapped(f) => f.aux_parent_proj_get(*key),
-            MapBase::Heap(h) => h.get(key).copied(),
-        }
+        self.0.mapped.as_ref().and_then(|f| f.aux_parent_proj_get(*key))
     }
     pub fn insert(&mut self, key: Name, value: (u32, bool)) -> Option<(u32, bool)> {
         self.0.insert_with(key, value, name_bloom(key), |f, k| f.aux_parent_proj_get(*k))
     }
     fn collect_entries(&self) -> Vec<(Name, (u32, bool))> {
         let mut out = Vec::with_capacity(self.len());
-        match &self.0.base {
-            MapBase::Heap(h) => {
-                for (&k, &v) in h.iter() {
-                    if !self.0.changes.contains_key(&k) { out.push((k, v)); }
-                }
-            }
-            MapBase::Mapped(f) => {
-                for r in f.slice::<AuxParentRec>(SEC_AUX_PARENT_PROJ) {
-                    let k = Name(r.key);
-                    if !self.0.changes.contains_key(&k) { out.push((k, (r.nparams, r.from_class != 0))); }
-                }
+        if let Some(f) = &self.0.mapped {
+            for r in f.slice::<AuxParentRec>(SEC_AUX_PARENT_PROJ) {
+                let k = Name(r.key);
+                if !self.0.shadowed(&k) { out.push((k, (r.nparams, r.from_class != 0))); }
             }
         }
-        for (&k, v) in &self.0.changes {
-            if let Some(v) = v { out.push((k, **v)); }
-        }
+        self.0.append_overlay_entries(&mut out);
         out
     }
 }
@@ -1973,37 +2067,25 @@ impl NoIndexMap {
     pub fn freeze_for_lane(&mut self) { self.0.freeze_for_lane(); }
     #[inline(always)]
     pub fn get(&self, key: &(Name, bool)) -> Option<Vec<Vec<Key>>> {
-        if let Some(opt) = self.0.change_get(key, |k| no_index_bloom(*k)) {
+        if let Some(opt) = self.0.lookup_overlay(key, |k| no_index_bloom(*k)) {
             return opt.cloned();
         }
-        match &self.0.base {
-            MapBase::Mapped(f) => f.no_index_get(*key),
-            MapBase::Heap(h) => h.get(key).cloned(),
-        }
+        self.0.mapped.as_ref().and_then(|f| f.no_index_get(*key))
     }
     pub fn insert(&mut self, key: (Name, bool), value: Vec<Vec<Key>>) -> Option<Vec<Vec<Key>>> {
         self.0.insert_with(key, value, no_index_bloom(key), |f, k| f.no_index_get(*k))
     }
     fn collect_entries(&self) -> Vec<((Name, bool), Vec<Vec<Key>>)> {
         let mut out = Vec::with_capacity(self.0.len);
-        match &self.0.base {
-            MapBase::Heap(h) => {
-                for (&k, v) in h.iter() {
-                    if !self.0.changes.contains_key(&k) { out.push((k, v.clone())); }
-                }
-            }
-            MapBase::Mapped(f) => {
-                for r in f.slice::<NoIndexRec>(SEC_NO_INDEX) {
-                    let k = (Name(r.name), r.inv != 0);
-                    if !self.0.changes.contains_key(&k) {
-                        out.push((k, f.no_index_get(k).expect("flat no_index_keys")));
-                    }
+        if let Some(f) = &self.0.mapped {
+            for r in f.slice::<NoIndexRec>(SEC_NO_INDEX) {
+                let k = (Name(r.name), r.inv != 0);
+                if !self.0.shadowed(&k) {
+                    out.push((k, f.no_index_get(k).expect("flat no_index_keys")));
                 }
             }
         }
-        for (&k, v) in &self.0.changes {
-            if let Some(v) = v { out.push((k, (**v).clone())); }
-        }
+        self.0.append_overlay_entries(&mut out);
         out
     }
 }
@@ -3253,5 +3335,69 @@ mod tests {
         assert!(!detached.instance_visible(1));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flat_info_zygote_delta_avoids_bloom_saturation_and_isolates_lanes() {
+        let mut info = Info::default();
+        for i in 1..=200u32 {
+            info.defeq.insert(Name(i));
+            info.projections.insert(Name(i), ProjInfo { ctor: Name(i + 1000), nparams: 1, i: 0, from_class: false });
+        }
+        let dir = tmp_dir("zygote");
+        info.save(&dir, 55).unwrap();
+        let mut zygote = Info::read(&dir, 55);
+
+        // Zygote restores many workspace modules over the mapped base without saturating the per-lane bloom filter.
+        let id0 = zygote.defeq.identity();
+        for i in 10_000..10_250u32 {
+            assert!(zygote.defeq.insert(Name(i)));
+            assert!(zygote.projections.insert(Name(i), ProjInfo { ctor: Name(i + 1), nparams: 2, i: 1, from_class: true }).is_none());
+        }
+        // Override and remove mapped entries in the zygote too.
+        assert!(zygote.defeq.remove(&Name(10)));
+        assert!(!zygote.defeq.contains(&Name(10)));
+        assert!(zygote.defeq.insert(Name(10)));
+        assert!(zygote.defeq.contains(&Name(10)));
+        assert!(zygote.defeq.remove(&Name(11)));
+        assert!(zygote.projections.remove(&Name(12)).is_some());
+        assert_eq!(zygote.projections.insert(Name(13), ProjInfo { ctor: Name(999), nparams: 3, i: 2, from_class: true }).unwrap().ctor, Name(1013));
+
+        assert_eq!(zygote.defeq.bloom, 0);
+        assert!(zygote.defeq.changes.is_empty());
+        assert_eq!(zygote.projections.0.bloom, 0);
+        assert!(zygote.projections.0.changes.is_empty());
+        assert!(!zygote.defeq.same_identity(&id0));
+        assert_eq!(zygote.defeq.len(), 200 + 250 - 1);
+        assert_eq!(zygote.projections.len(), 200 + 250 - 1);
+
+        // Fork a lane: zygote layer freezes, lane writes stay isolated.
+        let mut lane = zygote.clone();
+        lane.layer_for_lane();
+        assert!(lane.defeq.insert(Name(20_000)));
+        assert!(lane.defeq.remove(&Name(10_005)));
+        assert!(lane.projections.remove(&Name(10_005)).is_some());
+        assert!(zygote.defeq.contains(&Name(10_005)));
+        assert!(!zygote.defeq.contains(&Name(20_000)));
+        assert!(zygote.projections.contains_key(&Name(10_005)));
+        assert!(!lane.projections.contains_key(&Name(10_005)));
+
+        // Re-save and verify exact entries survive across mapped + zygote + lane layers.
+        let dir2 = tmp_dir("zygote2");
+        lane.save(&dir2, 55).unwrap();
+        let reloaded = Info::read(&dir2, 55);
+        assert_eq!(reloaded.defeq.len(), lane.defeq.len());
+        assert_eq!(reloaded.projections.len(), lane.projections.len());
+        assert!(reloaded.defeq.contains(&Name(10)));
+        assert!(!reloaded.defeq.contains(&Name(11)));
+        assert!(reloaded.defeq.contains(&Name(20_000)));
+        assert!(!reloaded.defeq.contains(&Name(10_005)));
+        assert!(!reloaded.projections.contains_key(&Name(12)));
+        assert_eq!(reloaded.projections.get(&Name(13)).unwrap().ctor, Name(999));
+        assert!(!reloaded.projections.contains_key(&Name(10_005)));
+        assert_eq!(reloaded.projections.get(&Name(10_006)).unwrap().ctor, Name(10_007));
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
     }
 }
