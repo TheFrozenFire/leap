@@ -4,7 +4,7 @@ Leap translates source text into declarations, such as definitions and theorems,
 
 **A successful build can include a checked replacement for a declaration the kernel refused.** For example, the worker can accept an axiom in place of a failed proof. The soundness guarantee covers only what the kernel actually accepted. A zero exit status alone does not establish that every original proof passed or that a theorem uses no axioms.
 
-Two formal theorems cover different scopes. The single-session theorem (`kernel_sound`) applies to calls within one checking session. The multi-process build theorem (`kernel_sound_dag`) tracks declarations across separate sessions, module imports, and saved copies of kernel state. Each imported section or loaded state points back to the earlier run that produced it, forming a directed acyclic graph (DAG).
+Two formal theorems cover different scopes. The single-session theorem (`kernel_sound`) applies to calls within one checking session. The multi-process build theorem (`kernel_sound_dag`) tracks declarations across separate sessions, module imports, and saved copies of kernel state. Each imported section or loaded state points back to the operation that produced it, forming a directed acyclic graph (DAG).
 
 ## When the guarantee applies
 
@@ -13,7 +13,7 @@ The source checks below support [four uses of the kernel](#6-what-each-result-me
 1. **Finish the remaining proofs.** The build theorem still depends on unfinished steps in the [inductive declaration proofs](stateful-layer-m3-inductive.md#open-proofs-behind-the-checked-block). Until those steps are proved, the guarantee is conditional.
 2. **Accept the trusted base and hash assumption.** You must trust the Rust compiler and the [assumptions about the computer and operating system](stateful-layer-premises.md). The theorem also allows an explicit alternative outcome, `HasBlake3CollisionM6`, in which two different kernel sections committed in the runs under consideration have the same BLAKE3 hash. Concluding soundness requires ruling out that outcome.
 3. **Assume no external tampering.** Outside actors must leave Leap’s files and processes on the machine alone. Leap’s own code must still preserve the bytes it writes and reads.
-4. **Trace every import and saved state to a compatible producer (§4).** Every imported kernel section and every load of saved kernel state must match the exact bytes produced by an earlier run of a compatible kernel. This includes local files, the libraries shipped with Leap, and downloaded archives reused in later builds. For distributed files, you must trust both their production and their delivery, even on a machine that builds offline.
+4. **Trace every import and saved state to a compatible producer (§4).** Every imported kernel section and every load of saved kernel state must match the exact bytes produced by an earlier operation in the same run or another run at the same kernel revision. This includes local files, the libraries shipped with Leap, and downloaded archives reused in later builds. For distributed files, you must trust both their production and their delivery, even on a machine that builds offline.
 
 ## 1. Which sources and calls the check covers
 
@@ -59,7 +59,7 @@ The formal proof specifies permitted executions as `Runs` (for one session) and 
 
 ## 4. Where the bytes came from
 
-Leap can import a module’s kernel section or load a saved **image** of checked modules. In the proof, `DagWiring` records the links back to preceding operations. Every successful import requires a preceding successful commit, earlier in the same run or in an earlier run, with the exact same bytes and hash (`importMatch`). Every successful image load requires a preceding successful image write, earlier in the same run or in an earlier run, with the exact same bytes (`snapshotMatch`). Follow these links through every preceding operation in the same run and every earlier run at the same kernel revision, including the modules used to build each image. The hash-collision alternative applies only once these links are established.
+Leap can import a module’s kernel section or load a saved **image** of checked modules. In the proof, `DagWiring` records the links back to contributing operations. Every successful import requires an earlier successful commit, in the same run or another run, with the exact same bytes and hash (`importMatch`). Every successful image load requires an earlier successful image write, in the same run or another run, with the exact same bytes (`snapshotMatch`). Follow these links through the contributing operations in the same run or in earlier runs at the same kernel revision, including the modules used to build each image. The hash-collision alternative applies only once these links are established.
 
 | Source | How to identify the producer |
 |---|---|
