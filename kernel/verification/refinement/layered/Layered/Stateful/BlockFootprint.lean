@@ -14,24 +14,6 @@ theorem EnvRows.unique {ev : env.Environment} {r₁ r₂ : U32 → Option env.De
     (h₁ : EnvRows ev r₁) (h₂ : EnvRows ev r₂) : r₁ = r₂ :=
   funext fun n => Result.ok_injective ((h₁.map n).symm.trans (h₂.map n))
 
-theorem rowsAfter_some {rows : U32 → Option env.Decl} :
-    ∀ (L : List env.Decl) {n : U32} {d : env.Decl}, rowsAfter rows L n = some d →
-      rows n = some d ∨ (d ∈ L ∧ d.«name» = n) := by
-  intro L
-  induction L generalizing rows with
-  | nil => intro n d h; exact .inl h
-  | cons x L ih =>
-    intro n d h
-    rcases ih (rows := Function.update rows x.«name» (some x)) h with h | ⟨hm, hn⟩
-    · by_cases hx : n = x.«name»
-      · subst hx
-        have same : x = d := by simpa using h
-        subst same
-        exact .inr ⟨List.mem_cons_self, rfl⟩
-      · rw [Function.update_of_ne hx] at h
-        exact .inl h
-    · exact .inr ⟨List.mem_cons_of_mem _ hm, hn⟩
-
 theorem rowsAfter_not_mem {rows : U32 → Option env.Decl} :
     ∀ (L : List env.Decl) {n : U32}, n ∉ L.map (·.«name») → rowsAfter rows L n = rows n := by
   intro L
