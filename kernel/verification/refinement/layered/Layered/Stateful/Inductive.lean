@@ -30124,6 +30124,415 @@ private def BlockKFlag {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRo
   kFlag = true ↔ memberCountT b reg = 1 ∧ (∀ φ, result.eval φ = 0) ∧
     ∃ j c, ctorsOfT roots.outss j.val = 1 ∧ trees.fields j c = List.nil
 
+section EliminationUniverse
+open Leap.Refinement.Fixpoint
+
+private theorem contextNamesIn_mono {ctx : synthetic.Context} {a b : verified_arena.Arena (alloc.sync.Arc Str)}
+    (h : ContextNamesIn ctx a) (hle : arenaLen a ≤ arenaLen b) : ContextNamesIn ctx b :=
+  ⟨fun o ho n hn => Nat.lt_of_lt_of_le (h.1 o ho n hn) hle,
+   ⟨fun n hn => Nat.lt_of_lt_of_le (h.2.1 n hn) hle,
+    fun n hn => Nat.lt_of_lt_of_le (h.2.2.1 n hn) hle,
+    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.1 n hn) hle,
+    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.1 n hn) hle,
+    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.2.1 n hn) hle,
+    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.2.2.1 n hn) hle,
+    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.2.2.2.1 n hn) hle,
+    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.2.2.2.2.1 n hn) hle,
+    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.2.2.2.2.2.1 n hn) hle,
+    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.2.2.2.2.2.2.1 n hn) hle,
+    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.2.2.2.2.2.2.2.1 n hn) hle,
+    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.2.2.2.2.2.2.2.2.1 n hn) hle,
+    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 n hn) hle,
+    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2 n hn) hle⟩⟩
+
+private theorem strToUTF8_of_strOfString {native : String} {text : Str}
+    (h : StdModel.strOfString native = Result.ok text) :
+    Leap.EndStatement.strToUTF8? text = some native := by
+  unfold StdModel.strOfString at h
+  dsimp only at h
+  split at h
+  · cases Result.ok_injective h
+    unfold Leap.EndStatement.strToUTF8?
+    have hRound : String.fromUTF8? native.toByteArray = some native := by
+      simp [String.fromUTF8?, native.isValidUTF8]
+    rw [← hRound]
+    congr 1; apply ByteArray.ext; apply Array.ext'
+    simp only [Slice.from_val, Array.toList_map, List.map_map]
+    rw [Leap.Refinement.Terms.byteArray_toList_eq_data_toList]
+    conv_rhs => rw [← List.map_id native.toByteArray.data.toList]
+    apply List.map_congr_left
+    intro b _; exact UInt8.ofNat_toNat
+  · simp at h
+
+private theorem fresh_universe_cases {ev ev' : env.Environment} {ps : Slice U32} {n : U32}
+    (hk : NameKeysOK ev)
+    (h : inductive.fresh_universe ev ps = Result.ok (n, ev')) :
+    (ev' = ev ∧ n.val < arenaLen ev.names) ∨
+      ∃ enc, (0#u32).val < arenaLen ev.names ∧ (∃ text, strToUTF8? enc = some text) ∧
+        env.Environment.str_name ev 0#u32 enc = .ok (n, ev') := by
+  unfold inductive.fresh_universe at h
+  obtain ⟨s0, hs0, h⟩ := bind_eq_ok h
+  have hs0' : s0 = "u" := stringOfStr_toStr (lit_fits _ (by decide)) hs0
+  subst hs0'
+  obtain ⟨out, hout, h⟩ := bind_eq_ok h
+  obtain ⟨hU, -⟩ := fresh_universe_loop_ok ps ev _ _ _ hout (.inl rfl)
+  obtain ⟨enc, henc, h⟩ := bind_eq_ok h
+  simp only [alloc.string.String.Insts.CoreOpsDerefDerefStr.deref] at henc
+  obtain ⟨hhead, hchars⟩ := universeText_chars hU
+  have hmap := strOfString_ascii henc fun c hc => (hchars c hc).1
+  have hencHead : (enc.val.map (·.val)).head? = some 117 := by
+    rw [hmap, List.head?_map, hhead]; rfl
+  have hne : enc.val ≠ [] := fun he => by rw [he] at hencHead; simp at hencHead
+  have hb46 : ∀ x ∈ enc.val, x.val ≠ 46 := fun x hx => by
+    have hm : x.val ∈ out.toList.map Char.toNat := by rw [← hmap]; exact List.mem_map_of_mem hx
+    obtain ⟨c, hc, hcx⟩ := List.mem_map.mp hm
+    have := hchars c hc; omega
+  unfold env.Environment.name at h
+  obtain ⟨m0, hm0, h⟩ := bind_eq_ok h
+  simp only [lift] at hm0; cases Result.ok_injective hm0
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  cases o with
+  | some n0 =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    have hn0 : n0.val < arenaLen ev.names :=
+      hk.tables.1.some_lt (hk.tables.2.2.2.2.2.1 enc n0 ho)
+    exact .inl ⟨rfl, hn0⟩
+  | none =>
+    obtain ⟨bytes, hbytes, h⟩ := bind_eq_ok h
+    simp only [core.str.Str.as_bytes] at hbytes; cases Result.ok_injective hbytes
+    have hstr := (name_loop_plain enc enc ev 0#u32 0#usize 0#usize (n, ev') h rfl hb46
+      (List.length_pos_iff.mpr hne)).2 (Nat.zero_le _) rfl rfl
+    have h0 : (0#u32).val < arenaLen ev.names := by
+      rw [hk.tables.2.2.1]; exact hk.tables.2.1.some_lt hk.tables.2.2.2.1
+    exact .inr ⟨enc, h0, ⟨out, strToUTF8_of_strOfString henc⟩, hstr⟩
+
+private theorem fresh_universe_keys {ev ev' : env.Environment} {ps : Slice U32} {n : U32}
+    (hk : NameKeysOK ev) (hc : ev.compact_name_intern = none)
+    (h : inductive.fresh_universe ev ps = Result.ok (n, ev')) :
+    NameKeysOK ev' ∧ ArenaExtends ev.names ev'.names ∧ n.val < arenaLen ev'.names ∧
+    (NameMapTotal ev → NameMapTotal ev') := by
+  rcases fresh_universe_cases hk h with ⟨rfl, bound⟩ | ⟨enc, h0, utf, hstr⟩
+  · exact ⟨hk, ArenaExtends.refl _, bound, id⟩
+  · obtain ⟨hk', hxN, -, -, hnLt, -⟩ := str_name_keys hk hc h0 utf hstr
+    obtain ⟨-, hgets, -, -⟩ := str_name_tables hk.tables hc hstr
+    refine ⟨hk', hxN, hnLt, fun htot q => ?_⟩
+    rcases hgets q with hsame | ⟨_, _, _, hfound⟩
+    · obtain ⟨r, hr⟩ := htot q; exact ⟨r, hsame.trans hr⟩
+    · exact ⟨some n, hfound⟩
+
+private theorem block_elim_name_frame {ev ev' : env.Environment} {ps : Slice U32} {n : U32}
+    (hk : NameKeysOK ev) (hc : ev.compact_name_intern = none)
+    (h : inductive.fresh_universe ev ps = Result.ok (n, ev')) : NestedNameFrame ev ev' := by
+  obtain ⟨_, names, _, total⟩ := fresh_universe_keys hk hc h
+  obtain ⟨decls, growth, _⟩ := fresh_universe_interns h
+  obtain ⟨tables, spell, flat, extend⟩ := fresh_universe_spell hk.tables hc h
+  refine ⟨tables, fresh_universe_compact hk.tables hc h, decls, growth, names, extend, ?_, total, ?_, ?_, flat⟩
+  · intro text htext
+    obtain ⟨K, hK, rfl⟩ := spellingText_mem htext
+    exact spell K hK
+  · intro snaps hj
+    rcases fresh_universe_cases hk h with ⟨rfl, _⟩ | ⟨_, _, _, call⟩
+    · exact hj
+    · exact str_name_journaled hj hk.tables.1 hk.tables.2.1 call
+  · rcases fresh_universe_cases hk h with ⟨rfl, _⟩ | ⟨_, _, _, call⟩
+    · rfl
+    · obtain ⟨_, _, intern⟩ := str_name_intern hc call
+      obtain ⟨_, _, _, _, _, _, _, shape, _⟩ := intern_name_in_frame (by intro h; cases h) intern
+      rw [shape]
+
+/-- A fresh recursor universe name extends the name arenas without changing the table of
+declarations, the packed bases or the spelling of the reserved names. -/
+theorem fresh_universe_store_core {cur : parse.Input} {ev : env.Environment} {ps : Slice U32} {n : U32}
+    {rows : U32 → Option env.Decl} (store : RepStoreCore cur rows)
+    (fresh : inductive.fresh_universe cur.env ps = .ok (n, ev)) :
+    let out := { cur with env := ev }
+    RepStoreCore out rows ∧ ArenasExtend cur out ∧ BlockPackedFrame cur out ∧
+      NestedNameFrame cur.env ev ∧ n.val < arenaLen ev.names := by
+  have frame := block_elim_name_frame store.keys store.compactNone fresh
+  rcases fresh_universe_cases store.keys fresh with ⟨rfl, bound⟩ | ⟨_, pre, utf, call⟩
+  · exact ⟨store, ArenasExtend.refl _, BlockPackedFrame.refl _, frame, bound⟩
+  · obtain ⟨grow, next, packed, _, bound⟩ := str_name_store_core store pre utf call
+    exact ⟨next, grow, packed, frame, bound⟩
+
+private theorem intern_name_in_decls_indep {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
+    {buf buf' : String} (d0 : alloc.sync.Arc (storage.Map U32 (alloc.sync.Arc env.Decl)))
+    (h : env.Environment.intern_name_in ev key buf true = .ok (n, ev', buf')) :
+    env.Environment.intern_name_in { ev with decls := d0 } key buf true =
+      .ok (n, { ev' with decls := d0 }, buf') := by
+  have hrec : ∀ {e e' : env.Environment} {n0 n1 : U32} {k0 : env.NameKey} {disp : alloc.sync.Arc Str},
+      env.Environment.record_new_name e n0 k0 disp true = .ok (n1, e') →
+      env.Environment.record_new_name { e with decls := d0 } n0 k0 disp true =
+        .ok (n1, { e' with decls := d0 }) := by
+    intro e e' n0 n1 k0 disp hr
+    unfold env.Environment.record_new_name at hr ⊢
+    simp only [lift, alloc.sync.Arc.deref, bind_ok] at hr ⊢
+    obtain ⟨keys, h1, hr⟩ := bind_eq_ok hr; rw [h1, bind_ok]
+    obtain ⟨step, h2, hr⟩ := bind_eq_ok hr
+    simp only [↓reduceIte] at h2
+    cases Result.ok_injective h2
+    simp only [↓reduceIte, bind_ok] at hr ⊢
+    obtain ⟨names, h3, hr⟩ := bind_eq_ok hr; rw [h3, bind_ok]
+    obtain ⟨held, h4, hr⟩ := bind_eq_ok hr; rw [h4, bind_ok]
+    have hmut : ∀ {e1 e2 : env.Environment},
+        (do
+          let (m, back) ← env.Environment.name_map_mut e1
+          let m' ← storage.Map.insert (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+            (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+            alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str)
+            PairArcStrU32.Insts.Leap_kernelStoragePageRecord m disp n0
+          Result.ok (n0, back m')) = .ok (n1, e2) →
+        (do
+          let (m, back) ← env.Environment.name_map_mut { e1 with decls := d0 }
+          let m' ← storage.Map.insert (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+            (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+            alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str)
+            PairArcStrU32.Insts.Leap_kernelStoragePageRecord m disp n0
+          Result.ok (n0, back m')) = .ok (n1, { e2 with decls := d0 }) := by
+      intro e1 e2 hm
+      obtain ⟨⟨m0, mb⟩, hma, hm⟩ := bind_eq_ok hm
+      have hma' : env.Environment.name_map_mut { e1 with decls := d0 } =
+          .ok (m0, fun m' => { mb m' with decls := d0 }) := by
+        unfold env.Environment.name_map_mut at hma ⊢
+        obtain ⟨⟨i0, i1⟩, hma1, hma⟩ := bind_eq_ok hma
+        simp only [hma1, bind_ok, Aeneas.Std.uncurry_apply_pair] at hma ⊢
+        obtain ⟨⟨m1, mb1⟩, hma2, hma⟩ := bind_eq_ok hma
+        simp only [hma2, bind_ok, Aeneas.Std.uncurry_apply_pair] at hma ⊢
+        cases Result.ok_injective hma; rfl
+      obtain ⟨m2, hmb, hm⟩ := bind_eq_ok hm
+      exact Layered.Check.bind_ok_of hma' (Layered.Check.bind_ok_of hmb (by cases Result.ok_injective hm; rfl))
+    cases held with
+    | true =>
+      simp only [↓reduceIte] at hr ⊢
+      obtain ⟨found, h5, hr⟩ := bind_eq_ok hr; rw [h5, bind_ok]
+      cases found with
+      | true => simp only [↓reduceIte] at hr ⊢; cases Result.ok_injective hr; rfl
+      | false => simp only [Bool.false_eq_true, ↓reduceIte] at hr ⊢; exact hmut hr
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hr ⊢
+      obtain ⟨⟨opened, back⟩, h5, hr⟩ := bind_eq_ok hr
+      simp only [h5, bind_ok, Aeneas.Std.uncurry_apply_pair] at hr ⊢
+      cases opened with
+      | none =>
+        dsimp only at hr ⊢
+        obtain ⟨found, h6, hr⟩ := bind_eq_ok hr; rw [h6, bind_ok]
+        cases found with
+        | true => simp only [↓reduceIte] at hr ⊢; cases Result.ok_injective hr; rfl
+        | false => simp only [Bool.false_eq_true, ↓reduceIte] at hr ⊢; exact hmut hr
+      | some m =>
+        dsimp only at hr ⊢
+        obtain ⟨⟨b1, map1⟩, h6, hr⟩ := bind_eq_ok hr
+        simp only [h6, bind_ok, Aeneas.Std.uncurry_apply_pair] at hr ⊢
+        cases b1 with
+        | true =>
+          simp only [↓reduceIte] at hr ⊢
+          obtain ⟨⟨i, i1⟩, hf, hr⟩ := bind_eq_ok hr
+          rw [hf, bind_ok]
+          cases Result.ok_injective hr; rfl
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at hr ⊢
+          cases Result.ok_injective hr; rfl
+  unfold env.Environment.intern_name_in at h ⊢
+  simp only [lift, bind_ok] at h ⊢
+  obtain ⟨_, h1, h⟩ := bind_eq_ok h; rw [h1, bind_ok]
+  obtain ⟨_, h2, h⟩ := bind_eq_ok h; rw [h2, bind_ok]
+  obtain ⟨_, h3, h⟩ := bind_eq_ok h; rw [h3, bind_ok]
+  obtain ⟨⟨e, eb⟩, h4, h⟩ := bind_eq_ok h; rw [h4, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair] at h ⊢
+  cases e with
+  | Occupied v => dsimp only at h ⊢; cases Result.ok_injective h; rfl
+  | Vacant ent =>
+    dsimp only at h ⊢
+    obtain ⟨⟨⟨k1, e1⟩, wkb⟩, h5, h⟩ := bind_eq_ok h; rw [h5, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair] at h ⊢
+    obtain ⟨s0, h6, h⟩ := bind_eq_ok h
+    cases k1 with
+    | Root =>
+      dsimp only at h6 ⊢
+      cases Result.ok_injective h6
+      simp only [bind_ok] at h ⊢
+      cases Result.ok_injective h; rfl
+    | Str pre part =>
+      dsimp only at h6 ⊢
+      obtain ⟨⟨disp, buf1⟩, hf, h6⟩ := bind_eq_ok h6
+      simp only [hf, bind_ok, Aeneas.Std.uncurry_apply_pair] at h6 ⊢
+      cases Result.ok_injective h6
+      simp only [Aeneas.Std.uncurry_apply_pair] at h ⊢
+      obtain ⟨_, h7, h⟩ := bind_eq_ok h; rw [h7, bind_ok]
+      obtain ⟨_, h8, h⟩ := bind_eq_ok h; rw [h8, bind_ok]
+      obtain ⟨⟨n1, e1'⟩, h9, h⟩ := bind_eq_ok h
+      rw [hrec h9, bind_ok]
+      cases Result.ok_injective h; rfl
+    | Num pre i1 =>
+      dsimp only at h6 ⊢
+      obtain ⟨⟨disp, buf1⟩, hf, h6⟩ := bind_eq_ok h6
+      simp only [hf, bind_ok, Aeneas.Std.uncurry_apply_pair] at h6 ⊢
+      cases Result.ok_injective h6
+      simp only [Aeneas.Std.uncurry_apply_pair] at h ⊢
+      obtain ⟨_, h7, h⟩ := bind_eq_ok h; rw [h7, bind_ok]
+      obtain ⟨_, h8, h⟩ := bind_eq_ok h; rw [h8, bind_ok]
+      obtain ⟨⟨n1, e1'⟩, h9, h⟩ := bind_eq_ok h
+      rw [hrec h9, bind_ok]
+      cases Result.ok_injective h; rfl
+
+/-- Allocating the fresh elimination universe preserves the saved declaration table,
+its transaction journal and the physical checker state. -/
+theorem BlockStageCoreDuringSave.of_fresh_universe_level {s₀ s s₁ cur : parse.Input}
+    {saved : env.SavedDecls} {g : RepGhost} {rowsMid : U32 → Option env.Decl}
+    {checks : nbe.Store} {ps : Slice U32} {ev' : env.Environment} {n elim : U32} {t' : term.Terms}
+    (h : BlockStageCoreDuringSave s₀ s saved g s₁ rowsMid cur checks)
+    (hsJ : EnvJournaled s.env (g.marks.reverse.map (·.e0)))
+    (hfresh : inductive.fresh_universe cur.env ps = .ok (n, ev'))
+    (hlevel : term.Terms.level cur.t (.Param n) = .ok (elim, t')) :
+    BlockStageCoreDuringSave s₀ s saved g s₁ rowsMid { cur with t := t', env := ev' } checks ∧
+      ArenasExtend cur { cur with t := t', env := ev' } ∧
+      n.val < arenaLen ev'.names ∧ elim.val < arenaLen t'.u.levels := by
+  have store := repStoreCoreDuringSave_iff_in.mpr h.store
+  have hstrStep : ∀ {e0 e1 : env.Environment} {pre m : U32} {part : Str},
+      RepStoreCoreDuringSave s saved { cur with env := e0 } rowsMid →
+      EnvJournaledDuringSave s saved g e0 →
+      NameMapTotal e0 →
+      pre.val < arenaLen e0.names → (∃ st, strToUTF8? part = some st) →
+      env.Environment.str_name e0 pre part = .ok (m, e1) →
+      RepStoreCoreDuringSave s saved { cur with env := e1 } rowsMid ∧
+      EnvJournaledDuringSave s saved g e1 ∧
+      NameMapTotal e1 ∧
+      ArenasExtend { cur with env := e0 } { cur with env := e1 } ∧
+      BlockPackedFrame { cur with env := e0 } { cur with env := e1 } ∧
+      OuterMarksUntouched { cur with env := e0 } { cur with env := e1 } ∧
+      e1.written = e0.written ∧ m.val < arenaLen e1.names ∧
+      arenaLen e0.names ≤ arenaLen e1.names := by
+    intro e0 e1 pre m part hst0 hj0 htot0 hpre hutf8 hsn
+    obtain ⟨hkeys1, hnsE, hnkE, _, hmBound, _⟩ := str_name_keys hst0.keys hst0.compactNone hpre hutf8 hsn
+    obtain ⟨_, hgets, -, _⟩ := str_name_tables hst0.keys.tables hst0.compactNone hsn
+    have htot1 : NameMapTotal e1 := by
+      intro text
+      rcases hgets text with same | ⟨_, _, _, found⟩
+      · obtain ⟨res0, look0⟩ := htot0 text
+        exact ⟨res0, same.trans look0⟩
+      · exact ⟨some m, found⟩
+    obtain ⟨_, _, hintern⟩ := str_name_intern hst0.compactNone hsn
+    obtain ⟨names', keys', map', intern', cached, ledger, label, hshape, hcache, hnl, hnb, hkl, hkb,
+      hnm, hni, hholders⟩ := intern_name_in_frame (by intro hc; cases hc) hintern
+    have hshape' : e1 = { e0 with
+        names := names', name_keys := keys', name_map := map', name_intern := intern',
+        checking_cache := cached, names_ledger := ledger, last_label := label } := hshape
+    have hdecls : DeclsKept e0 e1 := ⟨by rw [hshape'], by rw [hshape']; exact hcache⟩
+    have hnamePre : NamesPrefix e0 e1 :=
+      ⟨arenaVals_prefix_of_extends hst0.keys.tables.1 hkeys1.tables.1 hnsE,
+       arenaVals_prefix_of_extends hst0.keys.tables.2.1 hkeys1.tables.2.1 hnkE⟩
+    have hnsLe := arenaLen_le_of_extends hst0.keys.tables.1 hkeys1.tables.1 hnsE
+    have hsaveMode1 : SavedDeclsMode s saved e1 := by
+      have hsm := hst0.saveMode
+      unfold SavedDeclsMode at hsm ⊢
+      refine ⟨hsm.1, ?_⟩
+      cases hm : saved.map with
+      | none => rw [hm] at hsm; rw [hshape']; exact hsm.2
+      | some _ => rw [hm] at hsm; rw [hshape']; exact hsm.2
+    have hst1 : RepStoreCoreDuringSave s saved { cur with env := e1 } rowsMid :=
+      { envRows := hst0.envRows.kept hdecls
+        keys := hkeys1
+        terms := hst0.terms
+        termNames := termNamesIn_mono_names hst0.keys.tables.1 hkeys1.tables.1 hst0.termNames hnamePre
+        envNames := envNamesIn_mono_names hst0.keys.tables.1 hkeys1.tables.1 hst0.envNames hnamePre
+        envHandles := hst0.envHandles
+        quotValid := hst0.quotValid
+        compactNone := by rw [hshape']; exact hst0.compactNone
+        depsTail := hst0.depsTail
+        saveMode := hsaveMode1
+        namesUnleased := ⟨by rw [hshape']; exact (congrArg (·.val) hholders).trans hst0.namesUnleased.1,
+          by rw [hshape']; exact hnl.trans hst0.namesUnleased.2.1,
+          by rw [hshape']; exact hkl.trans hst0.namesUnleased.2.2⟩
+        termsUnleased := hst0.termsUnleased
+        hintBasesUnpacked := hst0.hintBasesUnpacked
+        declMap := by rw [hshape']; exact hst0.declMap
+        nameMap := fun fm hf => hst0.nameMap fm (by rw [hshape'] at hf; exact hnm.symm.trans hf)
+        nameIntern := fun fm hf => hst0.nameIntern fm (by rw [hshape'] at hf; exact hni.symm.trans hf)
+        levelMap := hst0.levelMap }
+    have hj1 : EnvJournaledDuringSave s saved g e1 := by
+      unfold EnvJournaledDuringSave at hj0 ⊢
+      dsimp only at hj0 ⊢
+      cases hmap : saved.map with
+      | some _ =>
+        rw [hmap] at hj0
+        exact str_name_journaled hj0 hst0.keys.tables.1 hst0.keys.tables.2.1 hsn
+      | none =>
+        rw [hmap] at hj0
+        obtain ⟨hjd, hfd, hsd, hjn, hfn, hji, hfi, hpw⟩ := hj0
+        have heFake : EnvJournaled { e0 with decls := s.env.decls } (g.marks.reverse.map (·.e0)) :=
+          ⟨hsJ.1, hsJ.2.1, hjn, hfn, hji, hfi, pairwise_snoc_replace hpw rfl rfl⟩
+        have hintern' := intern_name_in_decls_indep s.env.decls hintern
+        have hjFake := intern_name_journaled heFake hst0.keys.tables.1 hst0.keys.tables.2.1 hintern'
+        have hdEq : e1.decls = e0.decls := by rw [hshape']
+        exact ⟨hdEq.symm ▸ hjd, fun e he => by rw [hdEq]; exact hfd e he, by rw [hdEq]; exact hsd,
+          hjFake.2.2.1, hjFake.2.2.2.1, hjFake.2.2.2.2.1, hjFake.2.2.2.2.2.1,
+          pairwise_snoc_replace hjFake.2.2.2.2.2.2 rfl rfl⟩
+    have hself := BlockPackedFrame.refl { cur with env := e0 }
+    have hpack : BlockPackedFrame { cur with env := e0 } { cur with env := e1 } :=
+      ⟨hself.terms, hself.termBases,
+       ⟨by rw [hshape']; exact congrArg (·.flat) hnb, by rw [hshape']; exact congrArg (·.flat) hkb,
+        by rw [hshape']; exact hnm, by rw [hshape']; exact hni, by rw [hshape']⟩,
+       id, fun _ => displaysUtf8_of_keys hkeys1,
+       fun valid hi hit => let ⟨a, b, c⟩ := valid hi hit; ⟨a, b.trans hnsLe, c⟩, id,
+       fun img => extendingBase_of_arena_growth hst0.terms.store.terms.store hst0.terms.store.terms.store
+         (ArenasExtend.refl _).2.2.1 (ArenaExtends.refl _) hnsE hnkE le_rfl hnsLe (by rw [hshape'])⟩
+    have hgrow : ArenasExtend { cur with env := e0 } { cur with env := e1 } :=
+      ⟨Layered.Check.TermsPrefix.refl _, hnamePre, (ArenasExtend.refl _).2.2.1, ArenaExtends.refl _, hnsE, hnkE⟩
+    have houter : OuterMarksUntouched { cur with env := e0 } { cur with env := e1 } := by
+      refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+        by rw [hshape'], by rw [hshape'], by rw [hshape'], by rw [hshape']; exact hholders⟩
+    exact ⟨hst1, hj1, htot1, hgrow, hpack, houter, by rw [hshape'], hmBound, hnsLe⟩
+  have hnameStep : RepStoreCoreDuringSave s saved { cur with env := ev' } rowsMid ∧
+      EnvJournaledDuringSave s saved g ev' ∧
+      NameMapTotal ev' ∧
+      ArenasExtend cur { cur with env := ev' } ∧
+      BlockPackedFrame cur { cur with env := ev' } ∧
+      OuterMarksUntouched cur { cur with env := ev' } ∧
+      ev'.written = cur.env.written ∧ n.val < arenaLen ev'.names ∧
+      arenaLen cur.env.names ≤ arenaLen ev'.names := by
+    rcases fresh_universe_cases store.keys hfresh with ⟨rfl, hnLt⟩ | ⟨_, hzero, hutf8, hstr⟩
+    · exact ⟨store, h.journal, h.nameMapTotal, ArenasExtend.refl _, BlockPackedFrame.refl _,
+        ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+        rfl, hnLt, le_rfl⟩
+    · exact hstrStep store h.journal h.nameMapTotal hzero hutf8 hstr
+  obtain ⟨hst1, hj1, htot1, hgrow1, hpack1, houter1, hwr1, hnBound, hnsLe⟩ := hnameStep
+  obtain ⟨hterms', htn', hpreT, hlBound⟩ := terms_level_phys_frame hst1.terms hst1.termNames
+    (u := .Param n) hnBound hlevel
+  obtain ⟨hscope, hbackT⟩ := terms_level_backing hlevel
+  have hbasesT : Layered.Session.TermsFlatBasesKept cur.t t' := checkerPackedBases.level hlevel
+  have hutf8T : StrsUtf8 cur.t → StrsUtf8 t' := fun old i v r => old i v (by rwa [hscope] at r)
+  have hgrow2 := arenasExtend_terms_of_prefix (s := { cur with env := ev' }) hst1.terms hterms' hpreT
+  have hpack2 := BlockPackedFrame.of_terms_growth (s := { cur with env := ev' }) hst1.terms hterms' hpreT hbackT hbasesT hutf8T
+  have hgrowAll := hgrow1.trans hgrow2
+  have hbase' : HolderOK t' ev' cur.base_verdicts.1 cur.base_verdicts.2 :=
+    h.caches.baseHolder.grow hgrowAll.2.2.1 hgrowAll.2.2.2.1
+      (IndexExtends.of_extends hgrowAll.2.2.2.2.2) (IndexExtends.of_extends hgrowAll.2.2.2.2.1)
+      (fun m row hr => ⟨row, by rw [(fresh_universe_interns hfresh).1.1]; exact hr, .refl _⟩)
+  have hctx' := contextNamesIn_mono h.contextNames hnsLe
+  have hchk' : StorePhysOK checks t'.scope ev'.names := by
+    rw [hscope]
+    exact ⟨h.checksPhys.termsIn, store_names_grow_bound h.checksPhys.names hnsLe⟩
+  have houterAll : OuterMarksUntouched s₁ { cur with t := t', env := ev' } :=
+    ⟨h.outer.1, h.outer.2.1, h.outer.2.2.1, h.outer.2.2.2.1, h.outer.2.2.2.2.1,
+     h.outer.2.2.2.2.2.1, h.outer.2.2.2.2.2.2.1, h.outer.2.2.2.2.2.2.2.1,
+     h.outer.2.2.2.2.2.2.2.2.1, h.outer.2.2.2.2.2.2.2.2.2.1, h.outer.2.2.2.2.2.2.2.2.2.2.1,
+     h.outer.2.2.2.2.2.2.2.2.2.2.2.1, houter1.2.2.2.2.2.2.2.2.2.2.2.2.1.trans h.outer.2.2.2.2.2.2.2.2.2.2.2.2.1,
+     houter1.2.2.2.2.2.2.2.2.2.2.2.2.2.1.trans h.outer.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+     houter1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1.trans h.outer.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+     houter1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.trans h.outer.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
+  have hroute' : SpellingRouteTotal { cur with t := t', env := ev' } :=
+    SpellingRouteTotal.of_frame h.spellingRoute rfl fun text hst => by
+      obtain ⟨K, hK, rfl⟩ := spellingText_mem hst
+      exact (fresh_universe_spell store.keys.tables store.compactNone hfresh).2.1 K hK
+  exact ⟨⟨h.arenas₀.trans hgrowAll, h.arenas₁.trans hgrowAll,
+    repStoreCoreDuringSave_iff_in.mp (hst1.of_terms_growth hterms' htn' hpreT hbackT hbasesT.2.2.2.2.2.2.2.2),
+    (h.packed.trans hpack1).trans hpack2,
+    ⟨hbase', h.caches.constant.1, hwr1.trans h.caches.constant.2⟩,
+    h.frame, houterAll, hj1, ⟨h.views.closures⟩, htot1, hroute', h.context,
+    hctx', hchk'⟩,
+    hgrowAll, hnBound, hlBound⟩
+
+end EliminationUniverse
+
 private theorem block_elim_check {mode : BlockStageMode} {s cur : parse.Input}
     {g : RepGhost} {rows : List Model.Row} {ds : List env.Decl} {prev ck ck' : check.Checker}
     {store spare : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
@@ -40369,24 +40778,6 @@ private theorem envNamesIn_mono {rows : U32 → Option env.Decl} {m n : Nat}
     (h : EnvNamesIn rows m) (hle : m ≤ n) : EnvNamesIn rows n :=
   fun k d hk => declNamesIn_mono (h k d hk) hle
 
-private theorem contextNamesIn_mono {ctx : synthetic.Context} {a b : verified_arena.Arena (alloc.sync.Arc Str)}
-    (h : ContextNamesIn ctx a) (hle : arenaLen a ≤ arenaLen b) : ContextNamesIn ctx b :=
-  ⟨fun o ho n hn => Nat.lt_of_lt_of_le (h.1 o ho n hn) hle,
-   ⟨fun n hn => Nat.lt_of_lt_of_le (h.2.1 n hn) hle,
-    fun n hn => Nat.lt_of_lt_of_le (h.2.2.1 n hn) hle,
-    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.1 n hn) hle,
-    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.1 n hn) hle,
-    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.2.1 n hn) hle,
-    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.2.2.1 n hn) hle,
-    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.2.2.2.1 n hn) hle,
-    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.2.2.2.2.1 n hn) hle,
-    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.2.2.2.2.2.1 n hn) hle,
-    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.2.2.2.2.2.2.1 n hn) hle,
-    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.2.2.2.2.2.2.2.1 n hn) hle,
-    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.2.2.2.2.2.2.2.2.1 n hn) hle,
-    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 n hn) hle,
-    fun n hn => Nat.lt_of_lt_of_le (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2 n hn) hle⟩⟩
-
 private theorem indNamesIn_mono {m n : Nat} {ind : inductive.Ind}
     (h : IndNamesIn m ind) (hle : m ≤ n) : IndNamesIn n ind :=
   ⟨declNamesIn_mono h.1 hle, fun c hc => Nat.lt_of_lt_of_le (h.2.1 c hc) hle,
@@ -40641,71 +41032,6 @@ private theorem FlatEnvPhys.declare_recs {s s' : parse.Input} {rows : U32 → Op
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hi
   cases Result.ok_injective hi
   exact work _ _ _ hcall rows hp (by simpa [sliceRest] using hrecs) rfl
-
-private theorem strToUTF8_of_strOfString {native : String} {text : Str}
-    (h : StdModel.strOfString native = Result.ok text) :
-    Leap.EndStatement.strToUTF8? text = some native := by
-  unfold StdModel.strOfString at h
-  dsimp only at h
-  split at h
-  · cases Result.ok_injective h
-    unfold Leap.EndStatement.strToUTF8?
-    have hRound : String.fromUTF8? native.toByteArray = some native := by
-      simp [String.fromUTF8?, native.isValidUTF8]
-    rw [← hRound]
-    congr 1; apply ByteArray.ext; apply Array.ext'
-    simp only [Slice.from_val, Array.toList_map, List.map_map]
-    rw [Leap.Refinement.Terms.byteArray_toList_eq_data_toList]
-    conv_rhs => rw [← List.map_id native.toByteArray.data.toList]
-    apply List.map_congr_left
-    intro b _; exact UInt8.ofNat_toNat
-  · simp at h
-
-private theorem fresh_universe_keys {ev ev' : env.Environment} {ps : Slice U32} {n : U32}
-    (hk : NameKeysOK ev) (hc : ev.compact_name_intern = none)
-    (h : inductive.fresh_universe ev ps = Result.ok (n, ev')) :
-    NameKeysOK ev' ∧ ArenaExtends ev.names ev'.names ∧ n.val < arenaLen ev'.names ∧
-    (NameMapTotal ev → NameMapTotal ev') := by
-  unfold inductive.fresh_universe at h
-  obtain ⟨s0, hs0, h⟩ := bind_eq_ok h
-  have hs0' : s0 = "u" := stringOfStr_toStr (lit_fits _ (by decide)) hs0
-  subst hs0'
-  obtain ⟨out, hout, h⟩ := bind_eq_ok h
-  obtain ⟨hU, -⟩ := fresh_universe_loop_ok ps ev _ _ _ hout (.inl rfl)
-  obtain ⟨enc, henc, h⟩ := bind_eq_ok h
-  simp only [alloc.string.String.Insts.CoreOpsDerefDerefStr.deref] at henc
-  obtain ⟨hhead, hchars⟩ := universeText_chars hU
-  have hmap := strOfString_ascii henc fun c hc => (hchars c hc).1
-  have hencHead : (enc.val.map (·.val)).head? = some 117 := by
-    rw [hmap, List.head?_map, hhead]; rfl
-  have hne : enc.val ≠ [] := fun he => by rw [he] at hencHead; simp at hencHead
-  have hb46 : ∀ x ∈ enc.val, x.val ≠ 46 := fun x hx => by
-    have hm : x.val ∈ out.toList.map Char.toNat := by rw [← hmap]; exact List.mem_map_of_mem hx
-    obtain ⟨c, hc, hcx⟩ := List.mem_map.mp hm
-    have := hchars c hc; omega
-  unfold env.Environment.name at h
-  obtain ⟨m0, hm0, h⟩ := bind_eq_ok h
-  simp only [lift] at hm0; cases Result.ok_injective hm0
-  obtain ⟨o, ho, h⟩ := bind_eq_ok h
-  cases o with
-  | some n0 =>
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    have hn0 : n0.val < arenaLen ev.names :=
-      hk.tables.1.some_lt (hk.tables.2.2.2.2.2.1 enc n0 ho)
-    exact ⟨hk, ArenaExtends.refl _, hn0, id⟩
-  | none =>
-    obtain ⟨bytes, hbytes, h⟩ := bind_eq_ok h
-    simp only [core.str.Str.as_bytes] at hbytes; cases Result.ok_injective hbytes
-    have hstr := (name_loop_plain enc enc ev 0#u32 0#usize 0#usize (n, ev') h rfl hb46
-      (List.length_pos_iff.mpr hne)).2 (Nat.zero_le _) rfl rfl
-    have h0 : (0#u32).val < arenaLen ev.names := by
-      rw [hk.tables.2.2.1]; exact hk.tables.2.1.some_lt hk.tables.2.2.2.1
-    obtain ⟨hk', hxN, -, -, hnLt, -⟩ := str_name_keys hk hc h0 ⟨out, strToUTF8_of_strOfString henc⟩ hstr
-    obtain ⟨-, hgets, -, -⟩ := str_name_tables hk.tables hc hstr
-    refine ⟨hk', hxN, hnLt, fun htot q => ?_⟩
-    rcases hgets q with hsame | ⟨_, _, _, hfound⟩
-    · obtain ⟨r, hr⟩ := htot q; exact ⟨r, hsame.trans hr⟩
-    · exact ⟨some n, hfound⟩
 
 private theorem FlatEnvPhys.check_computation_rules {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {checks checks' : nbe.Store} {recs : Slice env.Decl}
