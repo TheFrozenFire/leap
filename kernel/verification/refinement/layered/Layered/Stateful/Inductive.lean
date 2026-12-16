@@ -26883,6 +26883,97 @@ private theorem block_explicit {t : OpenTerm} {hd : Leap.SessionTheory.SessionHe
 
 open Leap.SessionTheory (paramVars)
 
+private theorem block_priv_hit {active : List SessionHead} {a : Nat}
+    (mem : SessionHead.priv a ∈ active) {e : OpenTerm}
+    (hit : e.MentionsHd (.priv a)) : OpenTerm.mentions active e = true := by
+  induction e <;> simp_all [OpenTermH.MentionsHd, OpenTerm.mentions]
+  all_goals grind
+
+private theorem block_priv_absent {e : OpenTerm} {a : Nat}
+    (h : ¬ e.MentionsHd (.priv a)) : OpenTerm.mentions [.priv a] e = false := by
+  induction e <;> simp_all [OpenTermH.MentionsHd, OpenTerm.mentions]
+
+private theorem block_arg_prefix {rows : List Model.Row} {Avoid Indep : OpenTerm → Prop}
+    {u v : List Model.Name} {x z : OpenTerm} {bs : List OpenBinderT} {q : OpenBinderT}
+    (walk : FieldWalkT rows Avoid Indep u v x bs z) (mem : q ∈ bs) :
+    Avoid q.2 ∧ ∃ A B pre, FieldWalkT rows Avoid Indep u v x pre (.pi A B) ∧ UnannotatesT u v A q.2 := by
+  induction walk with
+  | done => cases mem
+  | expose step _ ih =>
+    obtain ⟨avoid, A, B, pre, walk, un⟩ := ih mem
+    exact ⟨avoid, A, B, pre, .expose step walk, un⟩
+  | @peel A A' B i _ _ un avoid ind _ ih =>
+    rcases List.mem_cons.mp mem with rfl | rest
+    · exact ⟨avoid, A, B, List.nil, .done, un⟩
+    obtain ⟨ok', D, E, pre, walk, strip⟩ := ih rest
+    exact ⟨ok', D, E, (i, A') :: pre, .peel un avoid ind walk, strip⟩
+
+private theorem block_strip_hit {u v : List Model.Name} {x y : OpenTerm} {a : Nat}
+    (un : UnannotatesT u v x y) (hit : y.MentionsHd (.priv a)) : x.MentionsHd (.priv a) := by
+  induction un with
+  | done => exact hit
+  | @strip x y z step _ ih =>
+    apply OpenTermH.mentionsHd_of_spine
+    refine Or.inr ⟨y, ?_, ih hit⟩
+    unfold OpenTerm.gadgetArg at step
+    split at step <;> simp_all
+
+private theorem block_bind_hit {a : Nat} {bs : List OpenBinderT} {z : OpenTerm}
+    (hit : z.MentionsHd (.priv a) ∨ ∃ q ∈ bs, q.2.MentionsHd (.priv a)) :
+    (OpenTermH.bindRaw false bs z).MentionsHd (.priv a) := by
+  induction bs with
+  | nil => simpa [OpenTermH.bindRaw] using hit
+  | cons q qs ih =>
+    change q.2.MentionsHd (.priv a) ∨ _
+    by_cases h : q.2.MentionsHd (.priv a)
+    · exact .inl h
+    apply Or.inr
+    apply OpenTermH.mentionsHd_abstractAt (x := q.1) (d := 0) (e := OpenTermH.bindRaw false qs z)
+    apply ih
+    rcases hit with t | ⟨p, hp, t⟩
+    · exact .inl t
+    rcases List.mem_cons.mp hp with rfl | mem
+    · exact (h t).elim
+    exact .inr ⟨p, mem, t⟩
+
+private theorem block_ih_public {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg}
+    {cur : parse.Input} {inds : Slice inductive.Ind} {priv : Nat → Model.Name}
+    {rows : List Model.Row} {ps unary binary : List Model.Name} {P : List OpenBinderT}
+    {trees : BlockOpenedCtors roots}
+    (layout : BlockOpenedCtorsLayout rows ps unary binary P trees)
+    (scope : BlockExpandedRootScope roots cur inds priv) :
+    ∀ j c g, (∀ q ∈ trees.args j c g, ∀ a, OpenTerm.mentions [.priv a] q.2 = false) ∧
+      ∀ t ix, trees.exits j c g = .recursive t ix → ∀ e ∈ ix, ∀ a, OpenTerm.mentions [.priv a] e = false := by
+  intro j c g
+  let active := (b.types.map fun t => SessionHead.name t.sig.name) ++
+    List.ofFn (fun a : Fin reg.length => SessionHead.priv a.val)
+  have excl {a : Nat} {e : OpenTerm} (avoid : OpenTerm.mentions active e = false)
+      (hit : e.MentionsHd (.priv a)) (dom : ((trees.fields j c)[g]).2.MentionsHd (.priv a)) : False := by
+    have root : (roots.root j c).MentionsHd (.priv a) := by
+      rw [(layout.1 j c).2.1]
+      exact block_bind_hit (.inl (block_bind_hit (.inr ⟨_, List.getElem_mem g.isLt, dom⟩)))
+    have lt := scope.2.2.1 j c a (block_explicit root)
+    have mem : SessionHead.priv a ∈ active :=
+      List.mem_append_right _ (List.mem_ofFn.mpr ⟨⟨a, lt⟩, rfl⟩)
+    exact Bool.noConfusion (avoid.symm.trans (block_priv_hit mem hit))
+  obtain ⟨walk, exit, -, -⟩ := layout.2.1 j c g
+  constructor
+  · intro q hq a
+    obtain ⟨avoid, A, B, pre, pref, un⟩ := block_arg_prefix walk hq
+    apply block_priv_absent
+    intro hit
+    exact excl avoid hit (mentions_priv_of_fieldWalk a pref (.inl (block_strip_hit un hit)))
+  · intro t ix eq e he a
+    rw [eq] at exit
+    obtain ⟨hd, -, spine, -, clean⟩ := exit
+    apply block_priv_absent
+    intro hit
+    apply excl (clean e he).1 hit
+    apply mentions_priv_of_fieldWalk a walk
+    apply OpenTermH.mentionsHd_of_spine
+    rw [spine]
+    exact .inr ⟨e, List.mem_append_right _ he, hit⟩
+
 private theorem block_decoded_occ {N : U32 → SessionHead} {L : U32 → ULevel} (raw : RawTerm)
     (hd : SessionHead) (hit : (block_decode N L raw).MentionsHd hd) :
     ∃ i ∈ raw.nameHandles, N i = hd := by
