@@ -28,18 +28,18 @@ private def indexedMembers (family index : Expr) : MetaM (Array Name) := do
   if index.isFVar then return members
   return #[]
 
-private partial def resolveAlias (env : Environment) (fuel : Nat) (name : Name) : Name :=
-  if fuel == 0 || !name.toString.startsWith twinPrefix then name
+private partial def resolveAlias (env : Environment) (fuel : Nat) (declName : Name) : Name :=
+  if fuel == 0 || !declName.toString.startsWith twinPrefix then declName
   else
-    match (env.find? name).bind ConstantInfo.value? with
+    match (env.find? declName).bind ConstantInfo.value? with
     | some value =>
       match value.constName? with
       | some target =>
-        if target.toString.startsWith twinPrefix && target != name then
+        if target.toString.startsWith twinPrefix && target != declName then
           resolveAlias env (fuel - 1) target
-        else name
-      | none => name
-    | none => name
+        else declName
+      | none => declName
+    | none => declName
 
 private partial def stripLets (e : Expr) : Expr :=
   match e.consumeMData.headBeta with

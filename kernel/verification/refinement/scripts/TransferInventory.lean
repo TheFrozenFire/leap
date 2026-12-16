@@ -183,16 +183,16 @@ private def bodiesIn (env : Environment) (code : Expr) : Array Name := Id.run do
         pending := pending ++ definition.value.getUsedConstants
   return bodies
 
-private partial def resolveAlias (env : Environment) (fuel : Nat) (name : Name) : Name :=
-  if fuel == 0 || !isTwin name then name
+private partial def resolveAlias (env : Environment) (fuel : Nat) (declName : Name) : Name :=
+  if fuel == 0 || !isTwin declName then declName
   else
-    match (env.find? name).bind ConstantInfo.value? with
+    match (env.find? declName).bind ConstantInfo.value? with
     | some value =>
       match value.constName? with
       | some target =>
-        if isTwin target && target != name then resolveAlias env (fuel - 1) target else name
-      | none => name
-    | none => name
+        if isTwin target && target != declName then resolveAlias env (fuel - 1) target else declName
+      | none => declName
+    | none => declName
 
 private partial def collectArgFVars (topBinders : FVarIdSet) (seen : FVarIdSet) (e : Expr) :
     Option FVarIdSet :=
@@ -239,8 +239,8 @@ private partial def unfoldToTwinBody (fuel : Nat) (code : Expr) : MetaM (Option 
         return ← unfoldToTwinBody (fuel - 1) reduced
   return none
 
-private def paramCountOf (env : Environment) (name : Name) : MetaM (Option Nat) := do
-  let some info := env.find? name | return none
+private def paramCountOf (env : Environment) (declName : Name) : MetaM (Option Nat) := do
+  let some info := env.find? declName | return none
   let n ← Meta.forallTelescope info.type fun xs _ => pure xs.size
   return some n
 
@@ -323,7 +323,7 @@ private def proofShape (env : Environment) (type : Expr) :
     let equations := sourceEquations env conclusion
     if equations.isEmpty then return (#[], false)
     let topBinders : FVarIdSet := binders.foldl (fun s e => s.insert e.fvarId!) {}
-    let mut matches := #[]
+    let mut matchedPairs := #[]
     let mut runCursors := #[]
     let mut legalCursors := #[]
     let mut extraPremise := false
@@ -339,7 +339,7 @@ private def proofShape (env : Environment) (type : Expr) :
             for (srcName, srcLevels, srcArgs, _) in matching do
               let classified ← classifyMatch env topBinders code srcName srcLevels srcArgs returned
               for (bodyName, shape) in classified do
-                matches := matches.push (srcName, bodyName, shape)
+                matchedPairs := matchedPairs.push (srcName, bodyName, shape)
             runCursors := runCursors.push lhs.appArg!
             continue
       if domain.isAppOf `Leap.Host.AllReplies &&
@@ -348,7 +348,7 @@ private def proofShape (env : Environment) (type : Expr) :
       else if (← Meta.isProp domain) && !arenaPremise domain then
         extraPremise := true
     let covers := !extraPremise && runCursors.size == 1 && runCursors.all legalCursors.contains
-    return (matches, covers)
+    return (matchedPairs, covers)
 
 private def proofNames (env : Environment) : Array Name :=
   env.constants.toList.filterMap (fun (declName, info) =>
@@ -358,14 +358,14 @@ private def emitProofBatch (env : Environment) (names : Array Name) : MetaM Unit
   for declName in names do
     let some (.thmInfo theoremInfo) := env.find? declName
       | throwError "missing transfer theorem {declName}"
-    let (matches, covers) ← proofShape env theoremInfo.type
-    if matches.isEmpty then continue
+    let (matchedPairs, covers) ← proofShape env theoremInfo.type
+    if matchedPairs.isEmpty then continue
     let axioms ← collectAxioms declName
     let kind := if isAccessor declName then "accessor" else "transfer"
     let status := if axioms.contains `sorryAx then "sorry" else if covers then "clean" else "conditional"
     let mut grouped : Std.HashMap (Name × String) (Array Name) := {}
     let mut order : Array (Name × String) := #[]
-    for (srcName, bodyName, shape) in matches do
+    for (srcName, bodyName, shape) in matchedPairs do
       let key := (srcName, shape)
       if !grouped.contains key then
         order := order.push key
