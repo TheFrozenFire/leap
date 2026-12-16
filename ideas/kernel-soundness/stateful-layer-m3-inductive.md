@@ -863,13 +863,7 @@ let stageWorld := rekindWorld H R
 
 **Bare formers.** Prove `Stage1World W H` at the constructor check, including the expanded check inside the save. The selected rows are inductives and their listed constructors are absent. Any constructor present in `W` therefore lies outside `H` and comes from the entry table. Its `declMeta` lists its parent, so `DeclsClosed.blockMeta` at entry gives a declaration for the parent there. Freshness excludes that parent from `H`. This uses closure at entry only. Restriction keeps every selected row and cannot introduce a constructor, so the same argument gives `Stage1World R H`.
 
-For the closed root in `derives_stage_world`, start with the logged `Derives W Δ f`. Supply `CleanInputs R drop F_ok f` and `LocalsSubClosed R drop F_ok Δ₀ Δ` by tracking the names, free indices and literal support of each input and selected local type and value through the run (§2.9). With `WorldSubClosed R W drop` and `KnownClean R drop`, `derives_strengthen_stage1` gives clean outputs and `Derives R Δ₀ (maskForm R drop F_ok f)`. Apply `derives_rekind_stage1` with `Stage1World R H` to obtain
-
-```lean
-RekindMotive H R Δ₀ (maskForm R drop F_ok f)
-```
-
-For inference, evaluation, weak-head reduction and conversion this gives a derivation in `stageWorld` at `retagCtx H Δ₀` of `retagForm H (maskForm R drop F_ok f)`. Retagging changes `.Inductive` to `.Opaque` on those heads. The standalone `.projProp .full` case on a neutral constant requires its handle outside `H`.
+**Closed replay.** For a closed constructor type `e`, use the empty local table and let `F_ok` exclude every free index. The check records full inference of `e` with result `τ` and weak-head reduction of `τ` to `.sort u`. In `block_ctor_infer`, apply `replays_strengthen_stage1` twice with `WorldSubClosed R W drop` and `KnownClean R drop`. For inference, supply the clean root and the empty environment. The resulting cleanliness of `τ` supplies the input for weak-head reduction. Both replays now hold in `R`. Apply `stage1_rekind_infer_sort_sound` with `Stage1World R H` and host agreement in `stageWorld`. This gives the level and expression readings, the projection telescope check and the typing judgment in the empty context.
 
 **Open replay.** For a term with locals, first apply the replay lemmas of `Check/Stage1Bridge.lean` with `Stage1World W H`. For example, in `ParamCert` use `replays_eval_rekind_stage1` for the written domain and the local type, then `convReplays_rekind_stage1` for the two resulting values. Both evaluations keep the empty environment by `retagEnv_empty`. The three replays share `retagLocalTable H T` and `retagCtx H Δ`.
 
