@@ -19542,7 +19542,7 @@ private theorem former_world {cur : parse.Input} {k : Model.K} {g : RepGhost}
     (kn : en.known = cur.context.known)
     (envOK : EnvOK cur.t cur.env cur.context g.rows)
     (known : KnownResolutions cur.env cur.context cur.context.known)
-    (live : cur.context.live = false) (decls : DeclsClosed cur.t cur.env)
+    (live : cur.context.live = false)
     (inv : Model.Inv k) (sub : C ⊆ logical k.entries)
     (hosts : Model.Hosts P ν C) (closed : RowRefsClosed C)
     (hc : PhysWorldCoupled (engineWorld en) gen (queryDecodeName cur) C)
@@ -19563,7 +19563,7 @@ private theorem former_world {cur : parse.Input} {k : Model.K} {g : RepGhost}
     intro hc keep
     exact WorkerSoundP.worker_cone_native terms keys
       ⟨envOK.table, ⟨rfl, rfl, rfl, rfl⟩, Layered.Stateful.NameKeysOK.flush keys⟩ envOK known
-      (known_new_nonlive live) decls inv sub (fun den => queryDecodeName_of den) hosts closed hc keep
+      (known_new_nonlive live) inv sub (fun den => queryDecodeName_of den) hosts closed hc keep
   refine ⟨?_, knownClean_restrict (knownKept_of_coupled hc), ?_, ?_⟩
   · rw [former_mask, ← restrictWorld_keep_or_isNone]
     exact worldSubClosed_restrict keep.or_isNone
@@ -19578,21 +19578,9 @@ private theorem former_world {cur : parse.Input} {k : Model.K} {g : RepGhost}
     · cases hit
 
 private theorem former_cache {mode : BlockStageMode} {s cur : parse.Input}
-    {k : Model.K} {g : RepGhost} {rows : List Model.Row} {checks : nbe.Store}
-    (hin : BlockInputNeutral s k g rows) (stage : BlockStageAt mode s g rows List.nil cur checks) :
-    cur.views = s.views ∧ SpellingAgrees cur cur.context ∧ DeclsClosed cur.t cur.env := by
-  suffices fact : cur.views = s.views ∧ SpellingAgrees cur cur.context by
-    refine ⟨fact.1, fact.2, ?_⟩
-    have grow := stage.checker.2.1
-    have store := stage.toCore.checker.1
-    refine DeclsClosed.of_rows (R := g.rows) hin.caches.declsClosed hin.live grow.2.2.1 store.envRows
-      (fun _ _ h => h) ?_ (fun _ _ hit miss => by rw [miss] at hit; cases hit)
-    rintro nm mem ⟨n, d, lookup, key, decl⟩
-    have old : DenotesName s n nm := key
-    have cell := hin.store.keys.tables.2.2.2.2.2.1 _ _ lookup
-    exact ⟨n, d, store.keys.spelling nm (strLit_fixed nm mem) n _ (old.mono grow)
-      (grow.2.2.2.2.1 _ _ cell), old.mono grow,
-      (store.envRows.map n).trans ((hin.store.envRows.map n).symm.trans decl)⟩
+    {g : RepGhost} {rows : List Model.Row} {ds : List env.Decl} {checks : nbe.Store}
+    (stage : BlockStageAt mode s g rows ds cur checks) :
+    cur.views = s.views ∧ SpellingAgrees cur cur.context := by
   cases mode with
   | outer =>
     change BlockStageNeutral .. at stage
@@ -20016,7 +20004,7 @@ private theorem former_evidence {mode : BlockStageMode} {s cur : parse.Input}
   let indices := fun j => (binders j).drop first.params.val
   let end1 := { cur with t := ck'.en.t }
   have out := next.toCore.checker.1
-  obtain ⟨views, spell, decls⟩ := former_cache hin next
+  obtain ⟨views, spell⟩ := former_cache next
   have well := next.checker.1
   have envOK : EnvOK ck'.en.t ck'.en.env ck'.en.context g.rows := by
     rw [envEq, ctxEq]
@@ -20028,7 +20016,7 @@ private theorem former_evidence {mode : BlockStageMode} {s cur : parse.Input}
     exact namesIn.imp fun _ _ h => nameEq (h.mono grow)
   have nd : Δ.params.Nodup := by exact (paramsEq.symm ▸ hps : (Δ.params.map names).Nodup).of_map _
   obtain ⟨sub, kn, agrees, resolves⟩ := former_world Δ.params nd out.terms out.keys rfl envEq ctxEq known
-    (g := g) next.envOK (well.1 _) well.2.1 decls hinv (Model.cone_sublist _ _ _ _).subset hosts closed hc keep
+    (g := g) next.envOK (well.1 _) well.2.1 hinv (Model.cone_sublist _ _ _ _).subset hosts closed hc keep
   let members : alloc.vec.Vec inductive.Ind := ⟨inds⟩
   let atRoot (i : Fin members.val.length) : Fin (memberCountT b reg) := ⟨i.val, hroots.1 ▸ i.isLt⟩
   obtain ⟨-, paramCtx, lv, wf, lvl, rawSort, paramRead, families⟩ :=

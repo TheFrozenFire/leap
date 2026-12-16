@@ -2612,7 +2612,7 @@ private theorem queryConeNative {s : parse.Input} {k : Model.K} {g : RepGhost}
     (keys : NameKeysOK s.env) (rows : QuerySafeRows s k g) (envEq : en.env = s.env)
     (ctx : en.context = synthetic.Context.LIVE) (known : nbe.Known.new en.env en.context = .ok en.known)
     (store : StoreOK en.t.u.levels en.t.scope) (levels : LevelArenaWF en.t.u.levels) (inst : InstOK en.t)
-    (envOK : EnvOK en.t en.env en.context g.rows) (closed : DeclsClosed en.t en.env)
+    (envOK : EnvOK en.t en.env en.context g.rows)
     (hc : PhysWorldCoupled (engineWorld en) (queryGen s keys) (queryDecodeName s) (Model.logical k.entries))
     (pred : P.rows = Model.logical k.entries) (inv : Model.Inv k)
     (spell : ∀ n op, (engineWorld en).natOp n = some op →
@@ -2647,7 +2647,7 @@ private theorem queryConeNative {s : parse.Input} {k : Model.K} {g : RepGhost}
     rw [ctx]
     exact knownResolutions_of_live_known (inp := { s with env := en.env }) liveKnown
   have vf : VerifyPhysOK en.t en.env en.context en.known :=
-    ⟨store, levels, inst, ⟨g.rows, envOK⟩, envEq ▸ keys.tables.2.1.base, kres, closed, declsMapAgree_of_envRows envOK.table⟩
+    ⟨store, levels, inst, ⟨g.rows, envOK⟩, envEq ▸ keys.tables.2.1.base, kres, declsMapAgree_of_envRows envOK.table⟩
   rintro ⟨witness, op, cls, opRead, auth⟩
   obtain ⟨z, resolve⟩ := auth.2.natZero
   have zKnown : en.known.nat_zero = some z :=
@@ -2992,11 +2992,10 @@ theorem _root_.Layered.Check.QueryState.nat {rows : U32 → Option env.Decl} {ev
   exact auth.2.natReservedOK st.env (knownOK_live hK)
 
 private theorem queryPassNative {s : parse.Input} {k : Model.K} {g : RepGhost}
-    {en : nbe.Engine} {P : Model.Pred} {kn : nbe.Known} {t : term.Terms} {st : nbe.Store}
+    {en : nbe.Engine} {P : Model.Pred} {kn : nbe.Known}
     (keys : NameKeysOK s.env) (rows : QuerySafeRows s k g)
     (envEq : en.env = s.env) (ctx : en.context = synthetic.Context.LIVE) (knownEq : en.known = kn)
     (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
-    (state : QueryState g.rows s.env kn t st) (nodes : TermArenasExtend t.scope en.t.scope)
     (store : StoreOK en.t.u.levels en.t.scope) (levels : LevelArenaWF en.t.u.levels) (inst : InstOK en.t)
     (envOK : EnvOK en.t en.env en.context g.rows)
     (coupled : PhysWorldCoupled (engineWorld en) (queryGen s keys) (queryDecodeName s) (Model.logical k.entries))
@@ -3004,9 +3003,8 @@ private theorem queryPassNative {s : parse.Input} {k : Model.K} {g : RepGhost}
     ConeNativeVerified P .id (engineWorld en) (queryGen s keys) (queryDecodeName s)
       (Model.logical k.entries) coupled := by
   have known : nbe.Known.new en.env en.context = .ok en.known := by simpa only [envEq, ctx, knownEq] using hkn
-  have closed : DeclsClosed en.t en.env := envEq.symm ▸ state.closed.grow state.env nodes
   have nameKeys : NameKeysOK en.env := envEq.symm ▸ keys
-  exact queryConeNative keys rows envEq ctx known store levels inst envOK closed coupled pred inv
+  exact queryConeNative keys rows envEq ctx known store levels inst envOK coupled pred inv
     (fun _ _ read _ => engineWorld_natOp_to_opOfSpelling nameKeys read)
 
 /-- Zero-binder `whnf` model soundness from `Check.whnf_zero_of_reduce` semantics. -/
@@ -3057,7 +3055,7 @@ theorem query_answer_whnf_zero_of_sem {s : parse.Input} {k : Model.K} {g : RepGh
     (Model.logical k.entries) coupled.decodeInj params.val ndH false false
   have agrees : Layered.Nbe.WorldAgreesC (engineWorld ck'.en) (queryGen s keys) (fun _ => True) L :=
     queryAgree rows envEq coupled pred hinv
-      (queryPassNative keys rows envEq ctx known hkn hstate nodes store levelWF inst envOK coupled pred hinv)
+      (queryPassNative keys rows envEq ctx known hkn store levelWF inst envOK coupled pred hinv)
   have tree := queryTermTree (en := ck'.en) rfl (hdenE.mono grow)
   have den := queryReadWithProj (ndH := ndH) keys rows envEq coupled pred hinv aligned tree
     (Ξ := .nil) (x := eq.symm ▸ x) (by rwa [tele_nil_cast, expr_cast_cancel eq])
@@ -3130,7 +3128,7 @@ theorem query_answer_whnf_pos_of_sem {s : parse.Input} {k : Model.K} {g : RepGho
     (Model.logical k.entries) coupled.decodeInj params.val ndH false false
   have agrees : Layered.Nbe.WorldAgreesC (engineWorld ck'.en) (queryGen s keys) (fun _ => True) L :=
     queryAgree rows envEq coupled pred hinv
-      (queryPassNative keys rows envEq ctx known hkn hstate nodes store levelWF inst envOK coupled pred hinv)
+      (queryPassNative keys rows envEq ctx known hkn store levelWF inst envOK coupled pred hinv)
   have tree := queryTermTree (en := ck'.en) rfl (hdenE.mono grow)
   obtain ⟨rawBs, rawBody, rawPeel, binderTrees, bodyTree⟩ := queryPeelBinders n.val tree peel
   let ΞH : LocalTele P.ζ params.val.length n.val m := eq.symm ▸ Ξ
@@ -3203,7 +3201,7 @@ theorem query_answer_infer_zero_of_sem {s : parse.Input} {k : Model.K} {g : RepG
     (Model.logical k.entries) coupled.decodeInj params.val ndH false false
   have agrees : Layered.Nbe.WorldAgreesC (engineWorld ck'.en) (queryGen s keys) (fun _ => True) L :=
     queryAgree rows envEq coupled pred hinv
-      (queryPassNative keys rows envEq ctx known hkn hstate nodes store levelWF inst envOK coupled pred hinv)
+      (queryPassNative keys rows envEq ctx known hkn store levelWF inst envOK coupled pred hinv)
   obtain ⟨x, T, u, dx, px, dt, pt, tx, tT, ux, uT⟩ := sound L (agrees.of_sub (fun _ _ => trivial)) rfl rfl
   dsimp only [L, predLogicalWorld] at x T u
   have tree := queryTermTree (en := ck'.en) rfl (hdenE.mono grow)
@@ -3276,7 +3274,7 @@ theorem query_answer_infer_pos_of_sem {s : parse.Input} {k : Model.K} {g : RepGh
     (Model.logical k.entries) coupled.decodeInj params.val ndH false false
   have agrees : Layered.Nbe.WorldAgreesC (engineWorld ck'.en) (queryGen s keys) (fun _ => True) L :=
     queryAgree rows envEq coupled pred hinv
-      (queryPassNative keys rows envEq ctx known hkn hstate nodes store levelWF inst envOK coupled pred hinv)
+      (queryPassNative keys rows envEq ctx known hkn store levelWF inst envOK coupled pred hinv)
   have tree := queryTermTree (en := ck'.en) rfl (hdenE.mono grow)
   obtain ⟨rawBs, rawBody, rawPeel, binderTrees, bodyTree⟩ := queryPeelBinders n.val tree peel
   let ΞH : LocalTele P.ζ params.val.length n.val m := eq.symm ▸ Ξ
@@ -3352,7 +3350,7 @@ theorem query_answer_defeq_true_of_sem {s : parse.Input} {k : Model.K} {g : RepG
     (Model.logical k.entries) coupled.decodeInj params.val ndH false false
   have agrees : Layered.Nbe.WorldAgreesC (engineWorld opened.en) (queryGen s keys) (fun _ => True) L :=
     queryAgree rows envEq coupled pred hinv
-      (queryPassNative keys rows envEq ctx known hkn hstate nodes store levelWF inst envOK coupled pred hinv)
+      (queryPassNative keys rows envEq ctx known hkn store levelWF inst envOK coupled pred hinv)
   have aligned : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) params.val ps :=
     hps.imp (fun _ _ h => queryDecodeName_of h)
   let eq := aligned.length_eq
