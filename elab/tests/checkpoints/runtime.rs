@@ -551,3 +551,98 @@ elab "#wrap_bad" : command => do
         assert_eq!(use_r["status"], "blocked", "{label}: expected blocked status for Use, got {use_r}");
     }
 }
+
+/// Restoring the message log after a kernel refusal was logged (either directly via `modify` or via
+/// `#guard_msgs` asserting the expected kernel error) leaves the module building on both async and sync
+/// `addDecl` paths, publishing the fallback axiom so an importer's `#print axioms` reports it.
+#[test]
+fn captured_kernel_refusal_leaves_module_building() {
+    use std::fs;
+    let base = r##"import Lean
+open Lean Elab Command
+
+elab "#add_bad" : command => do
+  let d := Declaration.thmDecl {
+    name := `suppressedRefusal
+    levelParams := []
+    type := mkConst ``False
+    value := mkConst ``True.intro
+  }
+  liftCoreM <| addDecl d
+
+elab "#drop_bad" : command => do
+  let saved := (← get).messages
+  elabCommand (← `(#add_bad))
+  modify fun st => { st with messages := saved }
+
+"##;
+    let cases = [
+        ("drop-async", format!("{base}#drop_bad\n")),
+        ("drop-sync", format!("{base}set_option Elab.async false in\n#drop_bad\n")),
+        ("guard-async", format!("{base}/-- error: (kernel) declaration type mismatch, 'suppressedRefusal' has type\n  True\nbut it is expected to have type\n  False -/\n#guard_msgs in\n#add_bad\n")),
+        ("guard-sync", format!("{base}set_option Elab.async false in\n/-- error: (kernel) declaration type mismatch, 'suppressedRefusal' has type\n  True\nbut it is expected to have type\n  False -/\n#guard_msgs in\n#add_bad\n")),
+    ];
+    let use_src = "import Bad\n#print axioms suppressedRefusal\n";
+    let lakefile = "import Lake\nopen Lake DSL\n\npackage captured_refusal\n\n@[default_target]\nlean_lib Bad\n\n@[default_target]\nlean_lib Use\n";
+    let toolchain = concat!(env!("LEAN_TOOLCHAIN"), "\n");
+    for (label, src) in cases {
+        let fixture = Project::temporary("captured-kernel-refusal");
+        let root = &fixture.0;
+        let (leap, leap_home, elan) = leap_install(root);
+        let ws = root.join(format!("ws-{label}"));
+        fs::create_dir_all(&ws).unwrap();
+        fs::write(ws.join("lean-toolchain"), toolchain).unwrap();
+        fs::write(ws.join("lakefile.lean"), lakefile).unwrap();
+        fs::write(ws.join("Bad.lean"), &src).unwrap();
+        fs::write(ws.join("Use.lean"), use_src).unwrap();
+
+        let mut command = Command::new(&leap);
+        command
+            .env("HOME", &leap_home)
+            .env("XDG_CACHE_HOME", leap_home.join(".cache"))
+            .env("ELAN_HOME", &elan)
+            .env("LEAP_BUILD_CACHE", run_cache())
+            .env("LAKE_NO_CACHE", "1")
+            .env("LEAP_BUILD_LANES", "1")
+            .env_remove("LEAN_PATH")
+            .env_remove("LEAP_LEAN_PATH")
+            .current_dir(&ws)
+            .args(["build"]);
+        let output = run_fixture_command(&mut command);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{label}: leap build must exit 0\nstdout:\n{stdout}\nstderr:\n{stderr}");
+
+        let leap_dir = ws.join(".lake/leap");
+        let mut bad_row = None;
+        let mut use_row = None;
+        let mut bad_msgs = String::new();
+        let mut use_msgs = String::new();
+        let mut written_artifacts = 0usize;
+        for entry in fs::read_dir(&leap_dir).unwrap().filter_map(Result::ok) {
+            if entry.path().join("status.jsonl").is_file() {
+                bad_msgs = fs::read_to_string(entry.path().join("Bad.messages")).unwrap_or_default();
+                use_msgs = fs::read_to_string(entry.path().join("Use.messages")).unwrap_or_default();
+                written_artifacts = fs::read_dir(entry.path().join("artifacts"))
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Result::ok)
+                    .count();
+                for r in rows(&entry.path()) {
+                    if r["module"] == "Bad" { bad_row = Some(r); }
+                    else if r["module"] == "Use" { use_row = Some(r); }
+                }
+            }
+        }
+        assert!(bad_msgs.is_empty(), "{label}: expected empty Bad.messages, got {bad_msgs:?}");
+        assert!(
+            use_msgs.contains("'suppressedRefusal' depends on axioms: [suppressedRefusal]"),
+            "{label}: expected fallback axiom in Use.messages, got {use_msgs:?}"
+        );
+        assert_eq!(written_artifacts, 2, "{label}: expected published artifacts for Bad and Use");
+        let bad = bad_row.unwrap_or_else(|| panic!("{label}: no status.jsonl row for Bad"));
+        assert_eq!(bad["status"], "built", "{label}: expected built status for Bad, got {bad}");
+        let use_r = use_row.unwrap_or_else(|| panic!("{label}: no status.jsonl row for Use"));
+        assert_eq!(use_r["status"], "built", "{label}: expected built status for Use, got {use_r}");
+    }
+}
