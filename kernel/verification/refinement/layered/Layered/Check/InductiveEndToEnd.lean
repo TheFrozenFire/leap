@@ -1588,6 +1588,9 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
   obtain ⟨i0, xs, qsF, rfF, bodyF, _, hi0, _, hrunF, _, hct, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hle, hsub, _⟩ := hcert
   obtain ⟨doms, hdoms, states, hst, Δ_ctor, ef', uf, hst0, hstEnd, hWF, hBind, hDf, hPf, hTyf, hEq⟩ :=
     ctorTele_to_fields hct .nil (fun _ => none) cTy' u .nil hD hP hTy
+  have hConv : E[.nil] ⊢ cTy' ≡ Δ_ctor.pi ef' typ := by
+    rw [← hEq]
+    exact TypeEq.ofDefEq hTy
   -- Show `(states[k]).1` has length `k` and is a prefix of `qsF` (hence strictly increasing).
   have hStLen : ∀ k (hk : k ≤ xs.length), (states[k]'(by omega)).1.length = k := by
     intro k hk
@@ -1666,7 +1669,7 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
         ExprProjTeleOK E B (termCell ck3.en.t.scope) bodyF ef0 ∧
         (E[Δ_c] ⊢ ef0 : .sort uf0) ∧
         (E[.nil] ⊢ cTy' ≡ Δ_c.pi ef0 typ) := by
-    refine ⟨Δ_ctor, ef', uf, hWF, fun k hk => ?_, ?_, hPf, ?_, hEq⟩
+    refine ⟨Δ_ctor, ef', uf, hWF, fun k hk => ?_, ?_, hPf, ?_, hConv⟩
     · have hk' : k < xs.length := by omega
       obtain ⟨hStep, hDk, hPk⟩ := hBind k hk'
       have hNilApp : (.nil : Metalean.Ctx ζ ps.length 0 0) ++ Δ_ctor = Δ_ctor := Tele.nil_append _

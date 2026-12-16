@@ -14,8 +14,6 @@ reads each former (a stage head) as an axiom (`Layered.Check.rekindWorld`).
 
 * `keepOfStage`, `stageWorld`: the predecessor cone, the stage heads and the undeclared names of `W`,
   with the heads re-kinded to axioms.
-* `derives_stage_world`: a derivation of `W` whose inputs and locals are clean for `keepOfStage`
-  replays in `stageWorld` (restriction by `derives_strengthen_stage1`, then `derives_rekind_stage1`).
 * `keepClosed_stage`, `knownKept_stage`: the restriction is a closed subworld that keeps the
   resolved `Nat`/`Bool` builtins.
 * `stage_world_agrees`, `stage_world_agrees_pub`: the stage world agrees with the family-axiom
@@ -49,28 +47,6 @@ noncomputable def keepOfStage (W : World) (C : List Model.Row)
 noncomputable def stageWorld (W : World) (C : List Model.Row)
     (decodeName : U32 → Option Model.Name) (heads : List U32) : World :=
   rekindWorld (headSet heads) (restrictWorld W (keepOfStage W C decodeName heads))
-
-/-- **Restricted-world transfer of a stage derivation.** A derivation of the stage's physical world
-whose inputs and locals are clean for `keepOfStage` replays in `stageWorld`, on the retagged context
-and form. The heads are bare formers (`Stage1World`): their constructors are undeclared and no declared
-constructor points to them. -/
-theorem derives_stage_world {W : World} {C : List Model.Row}
-    {decodeName : U32 → Option Model.Name} {heads : List U32} {F_ok : Nat → Prop}
-    {Δ Δ₀ : Ctx} {f : Form}
-    (hclosed : KeepClosed W (keepOfStage W C decodeName heads))
-    (hknown : KnownKept W (keepOfStage W C decodeName heads))
-    (hbare : Stage1World (restrictWorld W (keepOfStage W C decodeName heads)) (headSet heads))
-    (h : Derives W Δ f)
-    (hLoc : LocalsSubClosed (restrictWorld W (keepOfStage W C decodeName heads))
-      (fun n => !keepOfStage W C decodeName heads n) F_ok Δ₀ Δ)
-    (hin : CleanInputs (restrictWorld W (keepOfStage W C decodeName heads))
-      (fun n => !keepOfStage W C decodeName heads n) F_ok f) :
-    RekindMotive (headSet heads) (restrictWorld W (keepOfStage W C decodeName heads)) Δ₀
-      (maskForm (restrictWorld W (keepOfStage W C decodeName heads))
-        (fun n => !keepOfStage W C decodeName heads n) F_ok f) :=
-  derives_rekind_stage1 hbare
-    (derives_strengthen_stage1 (worldSubClosed_restrict hclosed) (knownClean_restrict hknown)
-      h hLoc hin).2
 
 /-- The stage heads' own rows: safe, closed terms whose names are kept, and whose `all` lists name
 heads only. A head's listed constructor names are undeclared in `W` itself, hence kept. -/
