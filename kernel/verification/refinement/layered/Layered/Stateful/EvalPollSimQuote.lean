@@ -456,7 +456,7 @@ private theorem fail_depth_limit_frame {en : nbe.Engine} {r : nbe.Fail × nbe.En
   obtain ⟨e, _, h⟩ := bind_eq_ok h
   obtain ⟨f, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  exact ⟨⟨hwf.1, hwf.2, hwf.3, hwf.4, hwf.5, hwf.6, hwf.7, hwf.8, hwf.9, hwf.10⟩,
+  exact ⟨⟨hwf.1, hwf.2, hwf.3, hwf.4, hwf.5, hwf.6, hwf.7, hwf.8⟩,
     EngineStepFrame.refl _, fun _ hr => hr⟩
 
 private theorem fail_str_frame {en : nbe.Engine} {msg : Str} {r : nbe.Fail × nbe.Engine}
@@ -1002,7 +1002,7 @@ private theorem quote_entry_step (own : Option InputId) (tok₀ : limits.CancelT
     have hfl' := fail_depth_limit_tok tok₀ { en with depth := d0 } (f, en1) hfl
     erw [hfl', bind_ok]
     exact ⟨rfl, fail_depth_limit_frame (en := { en with depth := d0 })
-      ⟨hwf.1, hwf.2, hwf.3, hwf.4, hwf.5, hwf.6, hwf.7, hwf.8, hwf.9, hwf.10⟩ hfl⟩
+      ⟨hwf.1, hwf.2, hwf.3, hwf.4, hwf.5, hwf.6, hwf.7, hwf.8⟩ hfl⟩
   · rw [ite_eq_right hov]
     replace run := (evalWith_dite_neg hov).symm.trans run
     obtain ⟨⟨r1, en1⟩, mid, call, run⟩ := bind_call_ok run
@@ -1010,7 +1010,7 @@ private theorem quote_entry_step (own : Option InputId) (tok₀ : limits.CancelT
     have hp2 := member_prefix consumed _ _ run
     have hsp := allFalsePolls_split hfalse ⟨_, pre1⟩ hp2
     obtain ⟨src1, hwf1, hfr1, hrec1⟩ := hih1 hleg hsp.1
-      ⟨hwf.1, hwf.2, hwf.3, hwf.4, hwf.5, hwf.6, hwf.7, hwf.8, hwf.9, hwf.10⟩
+      ⟨hwf.1, hwf.2, hwf.3, hwf.4, hwf.5, hwf.6, hwf.7, hwf.8⟩
     have src1' : nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once
         v { withToken tok₀ en with depth := d1 } = Result.ok (r1, withToken tok₀ en1) := src1
     dsimp only
@@ -1020,7 +1020,7 @@ private theorem quote_entry_step (own : Option InputId) (tok₀ : limits.CancelT
     obtain ⟨d0, hd0, fin⟩ := bind_eq_ok fin
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
     rw [show (withToken tok₀ en1).depth = en1.depth from rfl, hd0, bind_ok]
-    exact ⟨rfl, ⟨hwf1.1, hwf1.2, hwf1.3, hwf1.4, hwf1.5, hwf1.6, hwf1.7, hwf1.8, hwf1.9, hwf1.10⟩,
+    exact ⟨rfl, ⟨hwf1.1, hwf1.2, hwf1.3, hwf1.4, hwf1.5, hwf1.6, hwf1.7, hwf1.8⟩,
       hfr1, fun s hr => hrec1 s hr⟩
 
 private theorem quote_body_step (own : Option InputId) (tok₀ : limits.CancelToken)
@@ -1405,7 +1405,7 @@ local macro "quote_value_binder_node" : tactic => `(tactic| (
   have fin := (MBody.evalWith_lift_ok run).1
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
   have hwf4 := EvalTransferWF.withTerms hwf3 ht' hu'
-  exact ⟨rfl, ⟨hwf4.1, hwf4.2, hwf4.3, hwf4.4, hwf4.5, hwf4.6, hwf4.7, hwf4.8, hwf4.9, hwf4.10⟩,
+  exact ⟨rfl, ⟨hwf4.1, hwf4.2, hwf4.3, hwf4.4, hwf4.5, hwf4.6, hwf4.7, hwf4.8⟩,
     ((hfr0.trans hfr1).trans (hfr2.trans hfr3)).trans ⟨rfl, rfl, hpre'⟩,
     fun st hr => hrec3 st (hrec2 st (hrec1 st (hrec0 st hr)))⟩
 ))
@@ -1441,7 +1441,7 @@ local macro "quote_value_binder_err" : tactic => `(tactic| (
     Pure.nbe.diagnostic.Engine.binder_failure.tok_ok tok₀ { en3 with d := ddec } val0 (f, en4) hbf
   rw [hbf', bind_ok]
   obtain ⟨hwf4, hfr4, hrec4⟩ := binder_failure_frame (en := { en3 with d := ddec })
-    ⟨hwf3.1, hwf3.2, hwf3.3, hwf3.4, hwf3.5, hwf3.6, hwf3.7, hwf3.8, hwf3.9, hwf3.10⟩ hbf
+    ⟨hwf3.1, hwf3.2, hwf3.3, hwf3.4, hwf3.5, hwf3.6, hwf3.7, hwf3.8⟩ hbf
   exact ⟨rfl, hwf4, ((hfr0.trans hfr1).trans (hfr2.trans hfr3)).trans hfr4,
     fun st hr => hrec4 st (hrec3 st (hrec2 st (hrec1 st (hrec0 st hr))))⟩
 ))
@@ -1460,7 +1460,7 @@ local macro "quote_value_binder_finish" : tactic => `(tactic| (
   obtain ⟨⟨consumedPrefix, pre2⟩, hih2⟩ := ih (2 : Fin 4) ({ en2 with d := dinc }, v, xv) mid1 (r2, en3) mid2 qbRun
   have hsp2 := allFalsePolls_split hsp1.2 ⟨consumedPrefix, pre2⟩ (member_prefix consumed _ _ run)
   obtain ⟨qbSrc, hwf3, hfr3, hrec3⟩ := hih2 hleg1 hsp2.1
-    ⟨hwf2.1, hwf2.2, hwf2.3, hwf2.4, hwf2.5, hwf2.6, hwf2.7, hwf2.8, hwf2.9, hwf2.10⟩
+    ⟨hwf2.1, hwf2.2, hwf2.3, hwf2.4, hwf2.5, hwf2.6, hwf2.7, hwf2.8⟩
   rw [show { withToken tok₀ en2 with d := dinc } = withToken tok₀ { en2 with d := dinc } from rfl,
     qbSrc, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair]
@@ -2382,7 +2382,7 @@ private theorem exception_loop0_loop0_false_poll_sim
     obtain ⟨en1, hen1, run⟩ := bind_lift_ok run
     have hen1Eq := restore_diagnostic_state_eq hen1
     rw [restore_diagnostic_state_tok tok₀ en st en1 hen1, bind_ok]
-    have hwf1 : EvalTransferWF en1 := by rw [hen1Eq]; exact ⟨hwf.1, hwf.2, hwf.3, hwf.4, hwf.5, hwf.6, hwf.7, hwf.8, hwf.9, hwf.10⟩
+    have hwf1 : EvalTransferWF en1 := by rw [hen1Eq]; exact ⟨hwf.1, hwf.2, hwf.3, hwf.4, hwf.5, hwf.6, hwf.7, hwf.8⟩
     have hfr1 : EngineStepFrame en en1 := by rw [hen1Eq]; exact EngineStepFrame.refl _
     have hrec1 : HasRecMode false en → HasRecMode false en1 := fun hr => by rw [hen1Eq]; exact ⟨hr.1, hr.2.1, fun h => by cases h⟩
     obtain ⟨⟨en2, res1⟩, mid1, step, run⟩ := MBody.evalWith_bind_ok run
@@ -2529,7 +2529,7 @@ private theorem exception_loop0_false_poll_sim
       obtain ⟨en1, hen1, step⟩ := bind_lift_ok step
       have hen1Eq := restore_diagnostic_state_eq hen1
       rw [restore_diagnostic_state_tok tok₀ en pending.state en1 hen1, bind_ok]
-      have hwf1 : EvalTransferWF en1 := by rw [hen1Eq]; exact ⟨hwf.1, hwf.2, hwf.3, hwf.4, hwf.5, hwf.6, hwf.7, hwf.8, hwf.9, hwf.10⟩
+      have hwf1 : EvalTransferWF en1 := by rw [hen1Eq]; exact ⟨hwf.1, hwf.2, hwf.3, hwf.4, hwf.5, hwf.6, hwf.7, hwf.8⟩
       have hfr1 : EngineStepFrame en en1 := by rw [hen1Eq]; exact EngineStepFrame.refl _
       have hrec1 : HasRecMode false en → HasRecMode false en1 := fun hr => by rw [hen1Eq]; exact ⟨hr.1, hr.2.1, fun h => by cases h⟩
       obtain ⟨⟨r0, en2⟩, mid2, bdRun, step⟩ := bind_body_ok step
@@ -2552,7 +2552,7 @@ private theorem exception_loop0_false_poll_sim
       have fin := (MBody.evalWith_lift_ok step).1
       obtain ⟨en3, hen3, fin⟩ := bind_eq_ok fin
       have hen3Eq := restore_diagnostic_state_eq hen3
-      have hwf3 : EvalTransferWF en3 := by rw [hen3Eq]; exact ⟨hwfe1.1, hwfe1.2, hwfe1.3, hwfe1.4, hwfe1.5, hwfe1.6, hwfe1.7, hwfe1.8, hwfe1.9, hwfe1.10⟩
+      have hwf3 : EvalTransferWF en3 := by rw [hen3Eq]; exact ⟨hwfe1.1, hwfe1.2, hwfe1.3, hwfe1.4, hwfe1.5, hwfe1.6, hwfe1.7, hwfe1.8⟩
       have hfr3 : EngineStepFrame en en3 := (hfr1.trans hfr2).trans (hfre1.trans (by rw [hen3Eq]; exact EngineStepFrame.refl _))
       have hrec3 : RecordedModeOK en → RecordedModeOK en3 := by
         intro hrm
@@ -2573,7 +2573,7 @@ private theorem exception_loop0_false_poll_sim
         obtain ⟨⟨f1, en4⟩, htk, fin⟩ := bind_eq_ok fin
         cases Result.ok_injective fin
         have hen4Eq := take_failure_frame htk
-        refine ⟨?_, by rw [hen4Eq]; exact ⟨hwf3.1, hwf3.2, hwf3.3, hwf3.4, hwf3.5, hwf3.6, hwf3.7, hwf3.8, hwf3.9, hwf3.10⟩,
+        refine ⟨?_, by rw [hen4Eq]; exact ⟨hwf3.1, hwf3.2, hwf3.3, hwf3.4, hwf3.5, hwf3.6, hwf3.7, hwf3.8⟩,
           hfr3.trans (by rw [hen4Eq]; exact EngineStepFrame.refl _),
           fun hrm => by rw [hen4Eq]; exact hrec3 hrm⟩
         rw [hit, bind_ok, elSrc', bind_ok]
@@ -2661,7 +2661,7 @@ private theorem verdict_body_false_poll_sim
     have hen1Eq := take_failure_frame htk
     rw [take_failure_tok tok₀ en (fl, en1) htk, bind_ok]
     simp only [Aeneas.Std.uncurry_apply_pair]
-    have hwf1 : EvalTransferWF en1 := by rw [hen1Eq]; exact ⟨hwf.1, hwf.2, hwf.3, hwf.4, hwf.5, hwf.6, hwf.7, hwf.8, hwf.9, hwf.10⟩
+    have hwf1 : EvalTransferWF en1 := by rw [hen1Eq]; exact ⟨hwf.1, hwf.2, hwf.3, hwf.4, hwf.5, hwf.6, hwf.7, hwf.8⟩
     have hfr1 : EngineStepFrame en en1 := by rw [hen1Eq]; exact EngineStepFrame.refl _
     have hrec1 : RecordedModeOK en → RecordedModeOK en1 := by rw [hen1Eq]; exact id
     obtain ⟨wn, hwn, run⟩ := body_bind_lift_ok run
