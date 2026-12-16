@@ -201,6 +201,7 @@ theorem answer_infer_zero {ck ck' : check.Checker} {e w : U32} {n : Usize} (hn :
       cases h7
       exact ⟨hop3, hlv⟩
 
+open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
 /-- Soundness of a zero-binder `infer` pass given `QuotePost` and `InferMotive` for the `infer` step. -/
 theorem infer_zero_of_infer {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {ev : env.Environment} {params : alloc.vec.Vec U32}
