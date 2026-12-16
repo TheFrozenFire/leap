@@ -449,19 +449,24 @@ fn install_prefetched_artifact(
         if !super::recovery::in_lane() {
             let _ = meta.with_live_kernel(|_| Ok(()));
         }
-        let (mut added, unsafe_defs): (Vec<_>, Vec<_>) = meta.env.since(&meta.st, first_env).partition(|c| !c.unsafe_);
-        added.extend(unsafe_defs);
         let native = cx.artifacts.native(k, meta.modules.as_ref().expect("the build's modules"));
         let provenance = if is_stand_in {
             crate::kernel::worker::Provenance::StandIn
         } else {
             crate::kernel::worker::Provenance::Source
         };
-        let checked = if is_fork_proxy {
+        let repack_fork = if is_fork_proxy {
             static REPACK_SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             let seq = REPACK_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let sock_name = format!("leap-repack-{}-{seq}", std::process::id());
             let forked = meta.with_live_kernel(|kernel| kernel.fork_async(&sock_name));
+            Some((sock_name, forked))
+        } else {
+            None
+        };
+        let (mut added, unsafe_defs): (Vec<_>, Vec<_>) = meta.env.since(&meta.st, first_env).partition(|c| !c.unsafe_);
+        added.extend(unsafe_defs);
+        let checked = if let Some((sock_name, forked)) = repack_fork {
             forked.map(|forked| {
                 forked
                     .and_then(|_| crate::kernel::worker::BuildKernel::connect(&sock_name))
