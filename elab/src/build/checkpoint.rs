@@ -762,6 +762,13 @@ pub(super) struct Zygote<'a> {
     /// When set (`LEAP_EXACT_SET=1`, used by LSP dependency builds and executable links), repack remaining
     /// `iface_hit` target modules before exiting so the workspace set stays manifest-complete.
     exact_set: bool,
+    /// Per-module kernel-equivalent baseline artifact substitutes (`V_0` for exact-hit `V_1`) used only for
+    /// restoring into the zygote/kernel when all downstream unpublished modules are `module` files without
+    /// `import all`, keeping `status.jsonl` at `V_1`.
+    baseline_overrides: Vec<Option<crate::artifact::Hash>>,
+    /// `iface_hit` modules whose `.oleap` manifests match `baseline_overrides` end-to-end (eligible for
+    /// `ws_kernel_image` reuse without kernel-only repacking).
+    baseline_consistent: Vec<bool>,
 }
 
 pub(super) struct DepKernelCache {
@@ -814,6 +821,8 @@ pub(super) struct PrecomputedUserCache {
     pub(super) module_keys: Vec<Option<crate::artifact::Hash>>,
     pub(super) unrecorded: Vec<bool>,
     pub(super) hits: Vec<Option<Option<PrecomputedHit>>>,
+    pub(super) baseline_overrides: Vec<Option<crate::artifact::Hash>>,
+    pub(super) baseline_consistent: Vec<bool>,
 }
 
 impl PrecomputedUserCache {
@@ -821,15 +830,21 @@ impl PrecomputedUserCache {
         let mut module_keys = vec![None; new_len];
         let mut unrecorded = vec![false; new_len];
         let mut hits: Vec<Option<Option<PrecomputedHit>>> = (0..new_len).map(|_| None).collect();
+        let mut baseline_overrides = vec![None; new_len];
+        let mut baseline_consistent = vec![false; new_len];
         for (old_k, &new_k) in old_to_new.iter().enumerate() {
             let Some(new_k) = new_k else { continue };
             module_keys[new_k] = self.module_keys[old_k];
             unrecorded[new_k] = self.unrecorded[old_k];
             hits[new_k] = self.hits[old_k].take();
+            baseline_overrides[new_k] = self.baseline_overrides[old_k];
+            baseline_consistent[new_k] = self.baseline_consistent[old_k];
         }
         self.module_keys = module_keys;
         self.unrecorded = unrecorded;
         self.hits = hits;
+        self.baseline_overrides = baseline_overrides;
+        self.baseline_consistent = baseline_consistent;
     }
 }
 
@@ -940,9 +955,9 @@ impl<'a> Zygote<'a> {
             }
             Vec::new()
         };
-        let (module_keys, unrecorded, precomputed_hits) = if let Some(pre) = precomputed {
+        let (module_keys, unrecorded, precomputed_hits, baseline_overrides, baseline_consistent) = if let Some(pre) = precomputed {
             debug_assert_eq!(pre.module_keys.len(), n);
-            (pre.module_keys, pre.unrecorded, Some(pre.hits))
+            (pre.module_keys, pre.unrecorded, Some(pre.hits), pre.baseline_overrides, pre.baseline_consistent)
         } else {
             let to_key: Vec<usize> = (layout.deps..n).filter(|&k| cache.is_some() && selected[k]).collect();
             let keys = super::par::map(&to_key, |&k| {
@@ -957,7 +972,7 @@ impl<'a> Zygote<'a> {
                 module_keys[k] = Some(key);
                 unrecorded[k] = !recorded;
             }
-            (module_keys, unrecorded, None)
+            (module_keys, unrecorded, None, vec![None; n], vec![false; n])
         };
         let mut module_digests = vec![None; n];
         if let Some(c) = &cache {
@@ -975,7 +990,8 @@ impl<'a> Zygote<'a> {
             dep_kernel_cache, dep_kernel_boundary_done: false,
             deferred_preexisting, ws_kernel_capture: None, ws_kernel_fallback: None, precomputed_hits,
             module_digests, iface_hit: vec![false; n], iface_keys: vec![None; n],
-            exact_set: std::env::var_os("LEAP_EXACT_SET").is_some_and(|v| v == "1") };
+            exact_set: std::env::var_os("LEAP_EXACT_SET").is_some_and(|v| v == "1"),
+            baseline_overrides, baseline_consistent };
         zygote
     }
 
@@ -1027,13 +1043,13 @@ impl<'a> Zygote<'a> {
         let mut in_prefix = vec![false; n];
         let mut prefix = Vec::new();
         for k in self.layout.deps..n {
-            if !needed[k] || !self.lane.is_published(k) || self.iface_hit[k] {
+            if !needed[k] || !self.lane.is_published(k) || (self.iface_hit[k] && !self.baseline_consistent[k]) {
                 continue;
             }
             if self.lane.imports[k].iter().any(|&j| j >= self.layout.deps && !in_prefix[j]) {
                 continue;
             }
-            let Some(art_hash) = self.published_artifact(k) else { continue };
+            let Some(art_hash) = self.baseline_overrides[k].or_else(|| self.published_artifact(k)) else { continue };
             in_prefix[k] = true;
             prefix.push((k, art_hash, self.cached_from_user[k]));
         }
@@ -1483,7 +1499,7 @@ impl<'a> Zygote<'a> {
     }
 
     fn clear_iface_hit_if_exact(&mut self, k: usize, row: &Value) {
-        if self.iface_hit[k] {
+        if self.iface_hit[k] && !self.cx.artifacts.on_baseline_override(k) {
             self.iface_hit[k] = false;
             let mut updated = row.clone();
             if let Some(obj) = updated.as_object_mut() {
@@ -1673,15 +1689,17 @@ impl<'a> Zygote<'a> {
             if self.lane.imports[k].iter().any(|&j| !planned_in_batch[j]) { continue; }
             let row = self.published_rows[k].take()
                 .unwrap_or_else(|| self.stripe.load(k, false).expect("a published module's checkpoint"));
-            let hash = row.get("artifact").and_then(|v| v.as_str()).map(|hex| crate::artifact::of_hex(hex).expect("an artifact hash"));
-            let from_user_cache = self.cached_from_user[k];
+            let hash = self.baseline_overrides[k].or_else(|| {
+                row.get("artifact").and_then(|v| v.as_str()).map(|hex| crate::artifact::of_hex(hex).expect("an artifact hash"))
+            });
+            let from_user_cache = self.cached_from_user[k] || self.baseline_overrides[k].is_some();
             let store = if from_user_cache {
                 self.cache.as_ref().expect("user cache").cache.store().to_path_buf()
             } else {
                 self.cx.artifacts.dir.clone()
             };
             planned_in_batch[k] = true;
-            batch.push(BatchItem { k, row, hash, store, from_user_cache, needs_verify: self.needs_verify[k] });
+            batch.push(BatchItem { k, row, hash, store, from_user_cache, needs_verify: self.needs_verify[k] || self.baseline_overrides[k].is_some() });
         }
 
         if batch.len() < 4 {
@@ -1700,12 +1718,23 @@ impl<'a> Zygote<'a> {
                 } else {
                     Verify::Skip
                 };
-                let (install, repacked) = self.stripe.install_checked(self.cx, self.layout, k, &item.row, self.held, verify, cache_store, defer_kernel, warm_zygote, self.iface_hit[k]);
+                let restore_row;
+                let row_for_install = if let Some(v0) = self.baseline_overrides[k] {
+                    let mut r = item.row.clone();
+                    r["artifact"] = serde_json::json!(crate::artifact::hex(&v0));
+                    restore_row = r;
+                    &restore_row
+                } else {
+                    &item.row
+                };
+                let (install, repacked) = self.stripe.install_checked(self.cx, self.layout, k, row_for_install, self.held, verify, cache_store, defer_kernel, warm_zygote, self.iface_hit[k]);
                 if install == Install::Stale {
                     self.ws_kernel_capture = None;
                     if self.cx.e.m.ws_kernel_preinstalled.contains(&(k as u32)) {
                         self.fallback_from_ws_kernel_image();
                     }
+                    self.baseline_overrides[k] = None;
+                    self.baseline_consistent[k] = false;
                     self.iface_hit[k] = false;
                     self.iface_keys[k] = None;
                     self.module_digests[k] = None;
@@ -1713,6 +1742,9 @@ impl<'a> Zygote<'a> {
                     self.stripe.unpublish(k);
                     self.lane.withdraw(k);
                     continue;
+                }
+                if install == Install::Installed && self.baseline_overrides[k].is_some() {
+                    self.cx.artifacts.set_baseline_override(k);
                 }
                 if let (Some(old_hash), Some(new_hash)) = (item.hash, repacked) {
                     self.on_repacked(k, old_hash, new_hash, &item.row);
@@ -1830,6 +1862,8 @@ impl<'a> Zygote<'a> {
                         if self.cx.e.m.ws_kernel_preinstalled.contains(&(k as u32)) {
                             self.fallback_from_ws_kernel_image();
                         }
+                        self.baseline_overrides[k] = None;
+                        self.baseline_consistent[k] = false;
                         self.iface_hit[k] = false;
                         self.iface_keys[k] = None;
                         self.module_digests[k] = None;
@@ -1837,6 +1871,9 @@ impl<'a> Zygote<'a> {
                         self.stripe.unpublish(k);
                         self.lane.withdraw(k);
                         continue;
+                    }
+                    if install == Install::Installed && self.baseline_overrides[k].is_some() {
+                        self.cx.artifacts.set_baseline_override(k);
                     }
                     if let (Some(old_hash), Some(new_hash)) = (item.hash, repacked) {
                         self.on_repacked(k, old_hash, new_hash, &item.row);
@@ -2500,7 +2537,7 @@ impl<'a> Zygote<'a> {
         }
         let mut prefix_artifacts = Vec::with_capacity(target_indices.len());
         for &k in &target_indices {
-            let Some(art_hash) = self.published_artifact(k) else {
+            let Some(art_hash) = self.baseline_overrides[k].or_else(|| self.published_artifact(k)) else {
                 return;
             };
             prefix_artifacts.push((k, art_hash));
@@ -3709,8 +3746,167 @@ pub(super) fn precompute_user_cache(
         }
     }
     c.cache.flush_and_release_stamps();
+    let (baseline_overrides, baseline_consistent) = resolve_kernel_baseline(layout, selected, c, &hits);
     crate::elab::return_freed_memory();
-    PrecomputedUserCache { module_keys, unrecorded, hits }
+    PrecomputedUserCache { module_keys, unrecorded, hits, baseline_overrides, baseline_consistent }
+}
+
+/// When a private edit changed a `module` file `k` (`V_0 -> V_1`) without changing `pub_hash` or `kernel_pub_hash`,
+/// downstream `iface_hit` modules still carry consistent manifests over `V_0`. If every unpublished module that
+/// transitively imports `k` is a `module` file without `import all` reaching `k` (and `LEAP_EXACT_SET != 1`),
+/// substitute `V_0` as `k`'s kernel/restore baseline so all downstream `iface_hit` modules and any cached
+/// `ws_kernel_image` match without kernel-only repacking.
+fn resolve_kernel_baseline(
+    layout: &Layout,
+    selected: &[bool],
+    c: &CacheInputs<'_>,
+    hits: &[Option<Option<PrecomputedHit>>],
+) -> (Vec<Option<crate::artifact::Hash>>, Vec<bool>) {
+    let n = layout.names.len();
+    let empty = || (vec![None; n], vec![false; n]);
+    if std::env::var_os("LEAP_EXACT_SET").is_some_and(|v| v == "1") {
+        return empty();
+    }
+    let mut needed = vec![false; n];
+    let mut non_mod_reach = vec![false; n];
+    let mut meta_reach = vec![false; n];
+    let mut any_unpublished = false;
+    for u in layout.deps..n {
+        if !selected[u] || hits[u].as_ref().and_then(|o| o.as_ref()).is_some() {
+            continue;
+        }
+        any_unpublished = true;
+        let u_non_mod = !layout.module[u];
+        for (j, flags) in &layout.imports[u] {
+            needed[*j] = true;
+            if u_non_mod || flags.contains('a') {
+                non_mod_reach[*j] = true;
+            }
+            if flags.contains('m') {
+                meta_reach[*j] = true;
+            }
+        }
+    }
+    if !any_unpublished {
+        return empty();
+    }
+    for d in (layout.deps..n).rev() {
+        if !needed[d] {
+            continue;
+        }
+        for (j, flags) in &layout.imports[d] {
+            needed[*j] = true;
+            if non_mod_reach[d] || flags.contains('a') {
+                non_mod_reach[*j] = true;
+            }
+            if meta_reach[d] || flags.contains('m') {
+                meta_reach[*j] = true;
+            }
+        }
+    }
+    let iface_needed: Vec<usize> = (layout.dep_end..n)
+        .filter(|&k| needed[k] && hits[k].as_ref().and_then(|o| o.as_ref()).is_some_and(|h| h.from_iface))
+        .collect();
+    if iface_needed.is_empty() {
+        return empty();
+    }
+    let store = c.cache.store();
+    let manifests_vec: Vec<Option<Vec<crate::artifact::Import>>> = super::par::map(&iface_needed, |&k| {
+        let art_hash = hits[k].as_ref()?.as_ref()?.entry.artifact;
+        let art = Artifact::open(store, &art_hash).ok()?;
+        art.manifest().ok()
+    });
+    let mut iface_manifests: rustc_hash::FxHashMap<usize, Vec<crate::artifact::Import>> =
+        rustc_hash::FxHashMap::with_capacity_and_hasher(iface_needed.len(), Default::default());
+    for (&k, m) in iface_needed.iter().zip(manifests_vec) {
+        if let Some(m) = m {
+            iface_manifests.insert(k, m);
+        }
+    }
+
+    // Collect candidate baseline hash `V_0` referenced by `iface_needed` direct importers for each exact-hit boundary.
+    let mut candidate_v0: Vec<Option<Option<crate::artifact::Hash>>> = vec![None; n];
+    for (&d, manifest) in &iface_manifests {
+        for &(j, _) in &layout.imports[d] {
+            if j < layout.dep_end || !needed[j] || non_mod_reach[j] {
+                continue;
+            }
+            let Some(Some(hj)) = hits[j].as_ref() else { continue };
+            if hj.from_iface {
+                continue;
+            }
+            let Some(v0) = manifest.iter().find(|imp| imp.module == layout.names[j]).map(|imp| imp.hash) else {
+                continue;
+            };
+            if v0 == hj.entry.artifact {
+                continue;
+            }
+            match candidate_v0[j] {
+                None => candidate_v0[j] = Some(Some(v0)),
+                Some(Some(prev)) if prev == v0 => {}
+                _ => candidate_v0[j] = Some(None),
+            }
+        }
+    }
+
+    let mut effective_art: Vec<Option<crate::artifact::Hash>> = vec![None; n];
+    let mut name_to_effective: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
+        rustc_hash::FxHashMap::with_capacity_and_hasher(n, Default::default());
+    for (j, &h) in c.set_hashes.iter().take(layout.deps).enumerate() {
+        effective_art[j] = Some(h);
+        name_to_effective.insert(layout.names[j].as_str(), h);
+    }
+    let mut baseline_overrides = vec![None; n];
+    let mut baseline_consistent = vec![false; n];
+    let mut any_consistent = false;
+
+    for k in layout.deps..n {
+        if !needed[k] {
+            continue;
+        }
+        let Some(Some(hk)) = hits[k].as_ref() else { continue };
+        if !hk.from_iface {
+            let mut chosen = hk.entry.artifact;
+            if let Some(Some(v0)) = candidate_v0[k]
+                && let Ok(v0_art) = Artifact::open(store, &v0)
+                && let Ok(mod_bytes) = v0_art.section(Section::Module)
+                && let Ok(data) = crate::json::from_slice_deep::<ModuleData>(mod_bytes)
+                && let Some(v0_self) = data.self_digests
+                && v0_self.pub_hash == hk.digests.self_d.pub_hash
+                && v0_self.kernel_pub_hash == hk.digests.self_d.kernel_pub_hash
+                && (!meta_reach[k] || v0_self.meta_hash == hk.digests.self_d.meta_hash)
+                && v0_art.header.module == layout.names[k]
+                && v0_art.header.direct.len() == layout.imports[k].len()
+                && v0_art.header.direct.iter().zip(&layout.imports[k]).all(|(d, (j, flags))| {
+                    d.module == layout.names[*j]
+                        && d.public == flags.contains('p')
+                        && d.all == flags.contains('a')
+                        && d.meta == flags.contains('m')
+                })
+                && v0_art.manifest().is_ok_and(|m| {
+                    m.iter().all(|imp| imp.module == layout.names[k] || name_to_effective.get(imp.module.as_str()) == Some(&imp.hash))
+                })
+            {
+                baseline_overrides[k] = Some(v0);
+                chosen = v0;
+            }
+            effective_art[k] = Some(chosen);
+            name_to_effective.insert(layout.names[k].as_str(), chosen);
+        } else if let Some(manifest) = iface_manifests.get(&k)
+            && layout.imports[k].iter().all(|&(j, _)| effective_art[j].is_some())
+            && manifest.iter().all(|imp| imp.module == layout.names[k] || name_to_effective.get(imp.module.as_str()) == Some(&imp.hash))
+        {
+            baseline_consistent[k] = true;
+            any_consistent = true;
+            effective_art[k] = Some(hk.entry.artifact);
+            name_to_effective.insert(layout.names[k].as_str(), hk.entry.artifact);
+        }
+    }
+
+    if !any_consistent {
+        return empty();
+    }
+    (baseline_overrides, baseline_consistent)
 }
 
 /// Scan `ws_kernel_root(cache_source)` for a cached workspace kernel image compatible with `dep_sections` and the
@@ -3737,7 +3933,11 @@ pub(super) fn select_reusable_ws_kernel(
     let mut uncached_selected = false;
     for k in layout.deps..layout.names.len() {
         if !selected[k] { continue; }
-        let art = precomputed.hits[k].as_ref().and_then(|o| o.as_ref()).filter(|h| !h.from_iface).map(|h| h.entry.artifact);
+        let art = precomputed.baseline_overrides[k].or_else(|| {
+            precomputed.hits[k].as_ref().and_then(|o| o.as_ref())
+                .filter(|h| !h.from_iface || precomputed.baseline_consistent[k])
+                .map(|h| h.entry.artifact)
+        });
         if art.is_some() {
             cached_needed_count += 1;
         } else {
@@ -4314,6 +4514,8 @@ mod tests {
                 module_keys: vec![None; n],
                 unrecorded: vec![false; n],
                 hits,
+                baseline_overrides: vec![None; n],
+                baseline_consistent: vec![false; n],
             }
         };
         // 1. Superset hit succeeds even with non-ascending sections.bin replay order and shifted indices.

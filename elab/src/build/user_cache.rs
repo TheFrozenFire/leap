@@ -1845,6 +1845,7 @@ mod tests {
             pub_hash: [11; 32],
             meta_hash: [12; 32],
             all_hash: [13; 32],
+            kernel_pub_hash: [14; 32],
         };
 
         assert!(cache.record_with_interface(
