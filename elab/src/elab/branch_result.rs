@@ -714,8 +714,10 @@ pub(super) struct BranchModuleWatermark {
     seen_eqn_owners: rustc_hash::FxHashSet<Name>,
     seen_wf: rustc_hash::FxHashSet<Name>,
     seen_structural: rustc_hash::FxHashSet<Name>,
+    seen_thms: rustc_hash::FxHashMap<Name, (crate::expr::Expr, Exported, bool, usize)>,
     wf_id: Option<(crate::shared::Identity<rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>>, usize)>,
     structural_id: Option<(crate::shared::Identity<rustc_hash::FxHashMap<Name, crate::env::StructuralEqnInfo>>, usize)>,
+    rec_eqn_infos_len: usize,
     recursion_json: Option<serde_json::Value>,
 }
 
@@ -728,8 +730,10 @@ pub(super) struct BranchModuleWatermarkUpdate {
     new_eqn_owners: Vec<Name>,
     new_wf: Vec<Name>,
     new_structural: Vec<Name>,
+    new_thms: Vec<(Name, (crate::expr::Expr, Exported, bool, usize))>,
     wf_id: Option<(crate::shared::Identity<rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>>, usize)>,
     structural_id: Option<(crate::shared::Identity<rustc_hash::FxHashMap<Name, crate::env::StructuralEqnInfo>>, usize)>,
+    rec_eqn_infos_len: usize,
     new_recursion: Option<serde_json::Value>,
 }
 
@@ -742,8 +746,10 @@ impl BranchModuleWatermark {
         self.seen_eqn_owners.extend(u.new_eqn_owners);
         self.seen_wf.extend(u.new_wf);
         self.seen_structural.extend(u.new_structural);
+        self.seen_thms.extend(u.new_thms);
         self.wf_id = u.wf_id;
         self.structural_id = u.structural_id;
+        self.rec_eqn_infos_len = u.rec_eqn_infos_len;
         if let Some(rec) = u.new_recursion {
             self.recursion_json = Some(rec);
         }
@@ -767,9 +773,10 @@ pub(super) struct BranchModuleStep {
 
 impl BranchModuleStep {
     pub(super) fn capture_incremental(
-        e: &Elab<crate::meta::Meta>,
+        e: &mut Elab<crate::meta::Meta>,
         wm: &BranchModuleWatermark,
     ) -> Result<(Self, BranchModuleWatermarkUpdate), String> {
+        let opaque_thm_val = e.m.st.prop();
         let m = &e.m;
         let modules = m.modules.as_ref().expect("proof branch outside a module");
         let current = modules.current.expect("proof branch outside a module");
@@ -785,12 +792,33 @@ impl BranchModuleStep {
         }
         let mut consts = Vec::new();
         let mut exports = Vec::new();
+        let mut new_thms = Vec::new();
         for i in modules.constants(current) {
             if i >= start_idx && i < env_len {
                 let c = m.env().at(m.st_ref(), i);
                 if m.branch_installation(c.name) == Some(i as u32) && m.sees_name_in_view(c.name) {
-                    consts.push(c.clone());
-                    exports.push(modules.exported_form(current, i).expect("module constant export"));
+                    let export = modules.exported_form(current, i).expect("module constant export");
+                    // Proof workers and stateless linters treat committed theorems as opaque (matching Lean `Elab.async`).
+                    // Strip theorem proof terms so workers never serialize/decode megabytes of proof DAGs, and skip
+                    // re-sending a theorem whose opaque signature was already sent when stubbed.
+                    if let crate::env::Kind::Thm { ref all, .. } = c.kind {
+                        let sig = (c.ty, export, c.unsafe_, c.lparams.len());
+                        if wm.seen_thms.get(&c.name) == Some(&sig) {
+                            continue;
+                        }
+                        new_thms.push((c.name, sig));
+                        consts.push(crate::env::Const {
+                            name: c.name,
+                            lparams: c.lparams.clone(),
+                            ty: c.ty,
+                            kind: crate::env::Kind::Thm { value: opaque_thm_val.into(), all: all.clone() },
+                            unsafe_: c.unsafe_,
+                        });
+                        exports.push(export);
+                    } else {
+                        consts.push(c.clone());
+                        exports.push(export);
+                    }
                 }
             }
         }
@@ -837,8 +865,7 @@ impl BranchModuleStep {
         }).collect();
         let aux_flags = new_aux.iter().map(|entry| (entry.private, entry.defeq)).collect();
 
-        let has_non_thm = consts.iter().any(|c| !matches!(c.kind, crate::env::Kind::Thm { .. }));
-        let rec_now = if has_non_thm || wm.recursion_json.is_none() {
+        let rec_now = if wm.recursion_json.is_none() || e.rec_eqn_infos.len() != wm.rec_eqn_infos_len {
             let r = e.recursion_json(imported);
             if wm.recursion_json.as_ref() == Some(&r) { None } else { Some(r) }
         } else {
@@ -901,8 +928,10 @@ impl BranchModuleStep {
             new_eqn_owners,
             new_wf,
             new_structural,
+            new_thms,
             wf_id: Some((crate::shared::Shared::identity(&m.env().wf), m.env().wf.len())),
             structural_id: Some((crate::shared::Shared::identity(&m.env().structural), m.env().structural.len())),
+            rec_eqn_infos_len: e.rec_eqn_infos.len(),
             new_recursion: rec_now.clone(),
         };
         Ok((Self {
