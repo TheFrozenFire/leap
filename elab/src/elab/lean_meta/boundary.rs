@@ -427,7 +427,7 @@ const MCTX_LCTX: usize = 2;
 /// environment (the exported one when it `isExporting`, as Lean's `Environment.find?` reads it).
 pub(super) fn enter<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) -> R<EnteredMeta<'a>> {
     let exported = m.csref.with_value(rt, |st| super::env::Env::lean(st.env()).exporting());
-    enter_in_view(rt, m, exported)
+    enter_in_view(rt, m, exported, None)
 }
 
 
@@ -437,15 +437,15 @@ pub(super) fn enter<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) -> R<Entere
 /// scope (`options::with_core_rt`) and decides from it where it reads the exported view, as it does for the
 /// module's own commands.
 pub(super) fn enter_elaborator<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) -> R<EnteredMeta<'a>> {
-    enter_in_view(rt, m, false)
+    enter_in_view(rt, m, false, None)
 }
 
-fn enter_in_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: bool) -> R<EnteredMeta<'a>> {
+fn enter_in_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: bool, reduction: Option<Ref<'_, lean::Expr>>) -> R<EnteredMeta<'a>> {
     let engine = super::layers::prepare_caller(rt, m.csref)?;
     let outer = super::enter_caller(rt, m.csref);
     // Synchronizing locals can itself reduce their types to recognize class instances.
     let outer_budget = rt.elab().m.replace_core_budget(core_heartbeat_budget(m.cctx));
-    match enter_caller_view(rt, m, exported, outer.clone(), outer_budget) {
+    match enter_caller_view(rt, m, exported, outer.clone(), outer_budget, reduction) {
         Ok(mut entered) => {
             entered.records = engine.then(|| super::layers::enter(rt));
             Ok(entered)
@@ -458,8 +458,8 @@ fn enter_in_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: bool
     }
 }
 
-fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: bool, branch: crate::meta::BranchState, outer_budget: (u64, u64)) -> R<EnteredMeta<'a>> {
-    sync_context(rt, m)?;
+fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: bool, branch: crate::meta::BranchState, outer_budget: (u64, u64), reduction: Option<Ref<'_, lean::Expr>>) -> R<EnteredMeta<'a>> {
+    sync_context(rt, m, reduction)?;
     let (entry_postponed, pending) = super::postponed::read_state(rt, m.sref)?;
     let mctx = m.ctx;
     let mut zeta_set = rustc_hash::FxHashSet::default();
@@ -590,12 +590,15 @@ macro_rules! entered_try {
     };
 }
 
-fn sync_context<C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'_>) -> R<()> {
+fn sync_context<C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'_>, reduction: Option<Ref<'_, lean::Expr>>) -> R<()> {
     // The metavariable context first: the local context's types mention its metavariables.
     let st = m.sref.get_owned();
     state::sync(rt, st.borrow().mctx())?;
     drop(st);
-    let c = state::to_ctx_typed(rt, m.ctx.lctx())?;
+    let c = match reduction {
+        Some(e) => state::whnf_ctx(rt, m.ctx, e)?,
+        None => state::to_ctx_typed(rt, m.ctx.lctx())?,
+    };
     rt.elab().m.set_lctx(c);
     Ok(())
 }
@@ -621,7 +624,7 @@ pub(super) struct EnteredMeta<'a> {
 /// Enter a `MetaM` operation that does not use the caller's Meta configuration.
 fn enter_independent<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) -> R<EnteredMeta<'a>> {
     let outer_budget = rt.elab().m.replace_core_budget(core_heartbeat_budget(m.cctx));
-    let (entry_postponed, pending) = match sync_context(rt, m).and_then(|()| super::postponed::read_state(rt, m.sref)) {
+    let (entry_postponed, pending) = match sync_context(rt, m, None).and_then(|()| super::postponed::read_state(rt, m.sref)) {
         Ok(state) => state,
         Err(error) => {
             rt.elab().m.replace_core_budget(outer_budget);
@@ -976,7 +979,14 @@ fn whnf_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) 
 }
 
 fn whnf_enter<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
-    let old = m.enter(rt)?;
+    let cfg = m.ctx.keyed_config().config();
+    let old = if cfg.transparency() == 2 && !m.ctx.track_zeta_delta() && m.ctx.zeta_delta_set().is_scalar()
+        && m.ctx.custom_can_unfold_predicate().get().is_none() && cfg.can_unfold_predicate_config() == 0
+        && !super::options::core_diag(m.cctx)
+    {
+        let exported = m.csref.with_value(rt, |st| super::env::Env::lean(st.env()).exporting());
+        enter_in_view(rt, m, exported, Some(e))?
+    } else { m.enter(rt)? };
     let x = entered_try!(rt, old, to_expr_here(rt, e));
     let r = rt.elab().m.whnf(x);
     let r = match engine_err(rt, r) {

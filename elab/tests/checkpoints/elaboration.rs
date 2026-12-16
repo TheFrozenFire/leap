@@ -727,3 +727,8 @@ fn outer_tactic_info_resumes_after_nested_commands() {
 fn lifted_term_uses_its_own_heartbeat_origin() {
     check_project(&[("Aeneas", include_str!("../fixtures/lift_term_budget.lean"))]);
 }
+
+#[test]
+fn class_test_respects_reducibility_and_draws_the_telescope_names() {
+    check_project(&[("Aeneas", include_str!("../fixtures/class_telescope.lean"))]);
+}
