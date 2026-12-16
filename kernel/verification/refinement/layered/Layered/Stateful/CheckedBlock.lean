@@ -831,6 +831,7 @@ private theorem lowered_submission_groups {s : parse.Input} {np : U32} {names : 
     exact ⟨(ind, cs) :: gs, .cons ⟨step.1, step.2.1, step.2.2.1, step.2.2.2.2.2.2.2,
       step.2.2.2.1, first⟩ other, rfl, rfl⟩
 
+/-- Distinct names make the submitted family order stable under sorting and recover each group by filtering. -/
 private theorem LoweredBlock.group_order {s₀ s : parse.Input} {block : declaration.InductiveBlock}
     {inds : alloc.vec.Vec inductive.Ind} {ctors0 ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader}
     (lowered : LoweredBlock s₀ block inds ctors0 ctors header s)
@@ -1612,7 +1613,8 @@ private theorem check_block_accepted_split {s₀ s taken checked s' : parse.Inpu
   obtain ⟨b, hdenBlock, hdenInputs, hord⟩ := LoweredBlock.denotes hin₀ lowered shape hdistinct
   have hidC := LoweredBlock.ctors_identity lowered
   exact ⟨b, hdenBlock,
-    check_block_split_route hin hinv wf.1 wf.2 hdenInputs hidC hord hsplit hreply hcheck hgenRun hreturn⟩
+    check_block_split_route hin hinv wf.1 wf.2 hdenInputs
+      (by rw [← hdenBlock.1]; exact block.params.hBounds) hidC hord hsplit hreply hcheck hgenRun hreturn⟩
 
 /-- m3-inductive §1.6, §1.8: on every result, cancellation included, the generated `check_block` run (`.Generated`)
 from the neutral block input keeps the failed core without the views and the packed storage frame. -/
