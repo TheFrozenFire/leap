@@ -11061,10 +11061,9 @@ private theorem recursiveArgumentLoopTermFrame {keeps : term.Terms → term.Term
             exact sub
           exact laws.trans step2 hsubF
       all_goals
-        obtain ⟨⟨o, after⟩, appCall, chose⟩ := bind_eq_ok chose
-        have hckEq := Layered.Check.ind_app_checker appCall
-        subst hckEq
-        obtain ⟨_, _, chose⟩ := bind_eq_ok chose
+        obtain ⟨⟨o, after⟩, appCall, chose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok chose
+        cases Layered.Check.ind_app_checker appCall
+        obtain ⟨_, _, chose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok chose
         cases Result.ok_injective chose
         exact step
   cases branch with
@@ -46304,7 +46303,7 @@ private theorem block_nested_unsafe_closed {reply : env.Environment → DeclMapR
               unfold storage.Map.contains_key
               change (do let item ← lookupDeclInMap fc.ev.decls n; .ok (core.option.Option.is_some item)) =
                      (do let item ← lookupDeclInMap fc.input3.env.decls n; .ok (core.option.Option.is_some item))
-              rw [hEvLook n]
+              rw [hEvLook n]; rfl
             rw [hck]
           · rfl
       have h := hCached3.2.2.2 text hsp o (hspEq.symm.trans ho)
@@ -47169,11 +47168,15 @@ private theorem block_generate_during_save_core {s₀ s entry out : parse.Input}
   obtain ⟨hck4T, hck4E, -⟩ := checker_with_safety_fields hStart4
   obtain ⟨hEnd4, hpre4, hEnv4, hGenOK⟩ := recursor_declarations_sim hck4
     (fun ind hind => by
-      rw [hck4T]
-      exact declHandlesIn_of_prefix (hwf.1 ind hind).1 phys0.terms phys5.terms hExt05.1)
+      rw [hck4T, hck4E]
+      exact ⟨declHandlesIn_of_prefix (hwf.1 ind hind).1 phys0.terms phys5.terms hExt05.1,
+        ⟨(hwf.1 ind hind).2.1.grow_bound hNameLe05,
+         fun c hc => ((hwf.1 ind hind).2.2.1 c hc).trans_le hNameLe05,
+         fun a ha => ((hwf.1 ind hind).2.2.2 a ha).trans_le hNameLe05⟩⟩)
     (fun c hc => by
-      rw [hck4T]
-      exact declHandlesIn_of_prefix (hwf.2 c hc).1 phys0.terms phys5.terms hExt05.1)
+      rw [hck4T, hck4E]
+      exact ⟨declHandlesIn_of_prefix (hwf.2 c hc).1 phys0.terms phys5.terms hExt05.1,
+        ⟨(hwf.2 c hc).2.1.grow_bound hNameLe05, ((hwf.2 c hc).2.2).trans_le hNameLe05⟩⟩)
     (fun sh hsh o ho e n he => hck4T.symm ▸ (hShapeBounds2 sh hsh o ho e n he).trans_le hTermLe25)
     (fun n hn => hck4E.symm ▸ (hauxBounds n hn).trans_le hNameLe05)
     (fun p hp => hck4E.symm ▸ hRecPsB p hp)
@@ -47642,7 +47645,7 @@ private theorem nested_unsafe_after_save {reply : env.Environment → DeclMapRep
         obtain ⟨journal, _, entryFlat, _, _, _, _, _⟩ := hjour
         obtain ⟨_, overlayEq, flatEq⟩ := journaled_rollback _ _ _ _ lawfulKey_u32 journal rollbackRun
         have hflEq : rolled.flat = fc.input3.env.decls.flat := flatEq.trans entryFlat.symm
-        unfold Layered.Check.declMapLen storage.Map.impl.len at hsize ⊢
+        unfold storage.Map.impl.len at hsize ⊢
         change (let b := core.option.Option.is_none rolled.flat;
           if b then std.collections.hash.map.HashMap.len rolled.local else .ok rolled.len) = .ok size
         rw [hflEq]
@@ -48070,20 +48073,29 @@ private theorem BlockStageCore.install_rules {s₀ cur out : parse.Input} {g : R
                   change (do let x ← lookupDeclInMap mid.env.decls n; .ok (core.option.Option.is_some x)) =
                          (do let x ← lookupDeclInMap cur.env.decls n; .ok (core.option.Option.is_some x))
                   rw [hpOut'.envRows.map n, h.store.envRows.map n]
-                  simp only [bind_ok, Result.ok.injEq]
                   by_cases hm : n ∈ recs.val.map (·.name)
                   · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hm
                     obtain ⟨x1, hx1⟩ := foldl_update_member (·.name) id recs.val (rowsAfter g.rows ds) d hd
                     obtain ⟨x2, hx2⟩ := foldl_update_member (·.name) id (recs.val.map Layered.Check.clearRules)
                       (rowsAfter g.rows ds) (Layered.Check.clearRules d) (List.mem_map.mpr ⟨d, hd, rfl⟩)
-                    rw [rowsAfter_append, hx1, rowsAfter_append, ← Layered.Check.clearRules_name (d := d), hx2]
+                    have h1 : rowsAfter g.rows (ds ++ recs.val) d.name = some x1 := by
+                      rw [rowsAfter_append]; simpa [rowsAfter] using hx1
+                    have h2 : rowsAfter g.rows (ds ++ recs.val.map Layered.Check.clearRules) d.name = some x2 := by
+                      rw [rowsAfter_append, ← Layered.Check.clearRules_name (d := d)]
+                      simpa [rowsAfter] using hx2
+                    rw [h1, h2]; rfl
                   · have hmw : n ∉ (recs.val.map Layered.Check.clearRules).map (·.name) := by
                       simpa [List.map_map, Function.comp_def, Layered.Check.clearRules_name] using hm
                     have hne1 : ∀ d ∈ recs.val, d.name ≠ n := fun d hd he => hm (List.mem_map.mpr ⟨d, hd, he⟩)
                     have hne2 : ∀ d ∈ recs.val.map Layered.Check.clearRules, d.name ≠ n :=
                       fun d hd he => hmw (List.mem_map.mpr ⟨d, hd, he⟩)
-                    rw [rowsAfter_append, foldl_update_eq_of_forall_ne (·.name) id recs.val _ n hne1,
-                      rowsAfter_append, foldl_update_eq_of_forall_ne (·.name) id _ _ n hne2]
+                    have h1 : rowsAfter g.rows (ds ++ recs.val) n = rowsAfter g.rows ds n := by
+                      rw [rowsAfter_append]
+                      simpa [rowsAfter] using foldl_update_eq_of_forall_ne (·.name) id recs.val (rowsAfter g.rows ds) n hne1
+                    have h2 : rowsAfter g.rows (ds ++ recs.val.map Layered.Check.clearRules) n = rowsAfter g.rows ds n := by
+                      rw [rowsAfter_append]
+                      simpa [rowsAfter] using foldl_update_eq_of_forall_ne (·.name) id (recs.val.map Layered.Check.clearRules) (rowsAfter g.rows ds) n hne2
+                    rw [h1, h2]
                 rw [hck, show mid.views = cur.views by rw [hsh]]
               · rfl
           have h2 := h.context.2.2.2 text hsp o (hspEq.symm.trans ho)
@@ -49151,9 +49163,11 @@ private theorem restore_exposed_hasConst {entry : parse.Input} {saved : env.Save
         ∃ rOut, RawTermDenotes (termCell outInp.t.scope) val rOut ∧ rawHasConst target rOut = true := by
       intro t1 aux nf rNf hs3Eq hauxNz hext1 ht1 hrNf hhasNf
       rw [hs3Eq] at hs1
-      have hauxNe0 : (aux != 0#u32) = true := bne_iff_ne.mpr (fun heq => hauxNz (congrArg UScalar.val heq))
+      have hauxNe0 : aux ≠ 0#u32 := fun heq => hauxNz (congrArg UScalar.val heq)
       dsimp only at hs1
-      simp only [hauxNe0, ↓reduceIte] at hs1
+      split_ifs at hs1 with hcond
+      swap
+      · exact absurd hauxNe0 hcond
       obtain ⟨s4, hs4, hs1⟩ := bind_eq_ok hs1
       have hs4v := args_deref hargsOK hs4
       have hlenGe : ¬ (Slice.len s4 < nst.np) := by
@@ -50031,7 +50045,8 @@ private theorem restore_rec_apps_unmapped {entry : parse.Input} {saved : env.Sav
         rw [hoC] at hs3
         cases Result.ok_injective hs3
         dsimp only at hs1
-        simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at hs1
+        split_ifs at hs1 with hcond
+        · exact absurd rfl hcond
         cases Result.ok_injective hs1
         cases inp
         exact hcall
