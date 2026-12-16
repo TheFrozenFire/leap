@@ -1169,6 +1169,49 @@ fn local_kind<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>,
     }
 }
 
+/// A reducible whnf can run under the declarations it reads, including the
+/// caller's instances and all dependencies of their types and let values.
+/// An assignment can introduce further dependencies, so keep the full context
+/// in the presence of metavariables. Never cache a slice as the whole context.
+pub(super) fn whnf_ctx<'a, C: Core>(
+    rt: &mut Rt<MetaHost<C>>, ctx: Ref<'a, lean::MetaContext>, root: Ref<'a, lean::Expr>,
+) -> R<Ctx> {
+    let l = ctx.lctx();
+    if rt.host.sync.ctx_of.contains_key(&l.addr()) || l.decls().size().small() == Some(0) {
+        return to_ctx_typed(rt, l);
+    }
+    let mut todo = vec![root];
+    todo.extend(ctx.local_instances().iter().map(|inst| inst.fvar()));
+    let mut seen = FxHashSet::default();
+    let mut decls = FxHashMap::default();
+    while let Some(e) = todo.pop() {
+        let flags = super::handles::expr_flags(rt, e.erase())? >> 40;
+        if flags & 6 != 0 { return to_ctx_typed(rt, l); }
+        if flags & 1 == 0 || !seen.insert(e.addr()) { continue; }
+        let v = e.view(rt)?;
+        if let lean::ExprView::Fvar(f) = v {
+            let Some(d) = super::phm::id_value(l.fvar_id_to_decl(), f.fvar_id(rt)?) else {
+                return to_ctx_typed(rt, l);
+            };
+            let index = match d.view() {
+                LocalDeclView::Cdecl(c) => c.index_(),
+                LocalDeclView::Ldecl(c) => c.index_(),
+            };
+            let Some(index) = index.small() else { return to_ctx_typed(rt, l) };
+            if decls.insert(index, d).is_none() {
+                let parts = decl_parts(d);
+                todo.push(parts.ty);
+                todo.extend(parts.val);
+            }
+        } else {
+            todo.extend(super::terms::queries::children(rt, v)?);
+        }
+    }
+    let mut decls: Vec<_> = decls.into_iter().collect();
+    decls.sort_unstable_by_key(|&(i, _)| i);
+    convert_ctx(rt, l, &decls.into_iter().map(|(_, d)| d).collect::<Vec<_>>())
+}
+
 /// The engine context of a Lean `LocalContext`: its variables in Lean's order, those Lean added becoming the
 /// engine's. A context whose declarations extend those of a converted one extends its engine context, and one that
 /// starts with a subsequence of an engine context shares that context's nodes.
