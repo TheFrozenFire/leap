@@ -752,7 +752,7 @@ private theorem workerDiagnosticTerm_frameP {o : Option InputId} {rows : U32 →
       obtain ⟨done, _⟩ := body_lift_ok run
       cases Result.ok_injective done
       have node := Leap.Host.Transfer.term.Terms.node_src frame.outer.store.terms.store frame.outer.levels.mem
-        frame.outer.store.hints.hintBasesUnpacked legal nodeRun
+        legal nodeRun
       obtain ⟨rv, rvRead⟩ := frame.outer.decodes (bound val rfl)
       obtain ⟨nodeFrame, nodeBound, _⟩ := ReadbackPostIn.node frame.inv frame.outer
         (n := .Proj n i val) ⟨rv, rfl, rvRead⟩ (fun _ hv => by cases hv) node
@@ -1195,7 +1195,7 @@ private theorem workerQuote_member1_local {o : Option InputId} {rows : U32 → O
       QuoteCleanIn true { en with t := t } G Δ (fun W S F => CleanHead W S F ch) (.Ok e) ∧
       QuoteLitIn true { en with t := t } G Δ (fun W F => LitHead W strGate F ch) (.Ok e) := by
   have hn := Leap.Host.Transfer.term.Terms.node_src ho.store.terms.store ho.levels.mem
-    ho.store.hints.hintBasesUnpacked legal nodeRun
+    legal nodeRun
   obtain ⟨vs, hsph, _⟩ := SpineHandles.of_reads hspr
   have hne := hinv.locals_ne_of_local hsv hsph hli' ha
   obtain ⟨hp, hlt, hfd⟩ := ReadbackPostIn.node hinv ho (n := .Free li.index) (r := .free li.index) rfl
@@ -1231,7 +1231,7 @@ private theorem workerQuote_member1_const {o : Option InputId} {rows : U32 → O
   have hp1 : ReadbackPostIn true rows G Δ en { en with t := t1 } G :=
     ReadbackPostIn.of_levels hinv ho hls
   have hcst := Leap.Host.Transfer.term.Terms.constant_src hp1.outer.store.terms.store wf
-    hp1.outer.store.hints.hintBasesUnpacked afterLegal constRun
+    afterLegal constRun
   unfold term.Terms.constant at hcst
   obtain ⟨ua, _, hcst⟩ := bind_eq_ok hcst
   obtain ⟨hp2, hlt, hfd⟩ := ReadbackPostIn.node hp1.inv hp1.outer (n := .Const n ua) rfl (fun _ hv => by cases hv) hcst
@@ -1262,7 +1262,7 @@ private theorem workerQuote_member1_sort {o : Option InputId} {rows : U32 → Op
   have hp1 : ReadbackPostIn true rows G Δ en { en with t := t1 } G :=
     ReadbackPostIn.of_levels hinv ho hls
   have hn := Leap.Host.Transfer.term.Terms.node_src hp1.outer.store.terms.store wf
-    hp1.outer.store.hints.hintBasesUnpacked afterLegal nodeRun
+    afterLegal nodeRun
   obtain ⟨hp2, hlt, hfd⟩ := ReadbackPostIn.node hp1.inv hp1.outer (n := .«Sort» l1) rfl (fun _ hv => by cases hv) hn
   exact ⟨hp1.trans hp2, hlt, (fun W T S F hX _ _ _ e he => by
     cases he; exact clean_foundIn hfd hX (by exact trivial)), (fun W T F hX _ _ _ _ e he => by
@@ -1311,7 +1311,7 @@ private theorem workerQuote_member1_var_ok {o : Option InputId} {rows : U32 → 
       QuoteCleanIn true { en with t := t } G Δ (fun W S F => CleanHead W S F ch) (.Ok e) ∧
       QuoteLitIn true { en with t := t } G Δ (fun W F => LitHead W strGate F ch) (.Ok e) := by
   have hn := Leap.Host.Transfer.term.Terms.node_src ho.store.terms.store ho.levels.mem
-    ho.store.hints.hintBasesUnpacked legal nodeRun
+    legal nodeRun
   obtain ⟨hp, hlt, hfd⟩ := ReadbackPostIn.node hinv ho (n := .Bound i1) (r := .bound i1.val) rfl
     (fun _ hv => by cases hv) hn
   exact ⟨hp, hlt, (fun W T S F hX _ _ _ e' he => by
@@ -1332,7 +1332,7 @@ private theorem workerQuote_member1_proj_ok {o : Option InputId} {rows : U32 →
       QuoteCleanIn true { en1 with t := t } G1 Δ (fun W S F => CleanHead W S F (.proj n i.val r0)) (.Ok e) ∧
       QuoteLitIn true { en1 with t := t } G1 Δ (fun W F => LitHead W strGate F (.proj n i.val r0)) (.Ok e) := by
   have hn := Leap.Host.Transfer.term.Terms.node_src hp1.outer.store.terms.store hp1.outer.levels.mem
-    hp1.outer.store.hints.hintBasesUnpacked afterLegal nodeRun
+    afterLegal nodeRun
   obtain ⟨rs, hrs'⟩ := hp1.outer.decodes (hout1 val rfl)
   obtain ⟨hp2, hlt, hfd⟩ := ReadbackPostIn.node hp1.inv hp1.outer (n := .Proj n i val) ⟨rs, rfl, hrs'⟩
     (fun _ hv => by cases hv) hn
@@ -1355,7 +1355,7 @@ private theorem workerQuote_member1_nat {o : Option InputId} {rows : U32 → Opt
       QuoteCleanIn true { en with t := t } G Δ (fun _ _ _ => True) (.Ok i2) ∧
       QuoteLitIn true { en with t := t } G Δ (fun _ _ => True) (.Ok i2) := by
   have hn := Leap.Host.Transfer.term.Terms.node_src ho.store.terms.store ho.levels.mem
-    ho.store.hints.hintBasesUnpacked legal nodeRun
+    legal nodeRun
   obtain ⟨hp, hlt, hfd⟩ := ReadbackPostIn.node hinv ho (n := .Nat a1) rfl (fun _ hv => by cases hv) hn
   exact ⟨hp, hlt, (fun W T S F hX _ _ _ e he => by
     cases he; exact clean_foundIn hfd hX (by exact trivial)), (fun W T F hX _ _ _ _ e he => by
@@ -1407,7 +1407,7 @@ private theorem workerQuote_member1_lam_node {o : Option InputId} {rows : U32 �
   obtain ⟨rd, hrd⟩ := hp1234.outer.decodes hlt1
   obtain ⟨rbd, hrbd⟩ := hp1234.outer.decodes hlt2
   have hn := Leap.Host.Transfer.term.Terms.node_src hp1234.outer.store.terms.store hp1234.outer.levels.mem
-    hp1234.outer.store.hints.hintBasesUnpacked legal nodeRun
+    legal nodeRun
   obtain ⟨hp5, hlt, hfd⟩ := ReadbackPostIn.node hp1234.inv hp1234.outer (n := .Lam val1 body)
     ⟨rd, rbd, rfl, hrd, hrbd⟩ (fun _ hv => by cases hv) hn
   refine ⟨G4, hp1234.trans hp5, (fun e he => by cases he; exact hlt), fun W T S F hX hT hW hP e he => ?_,
@@ -1441,7 +1441,7 @@ private theorem workerQuote_member1_pi_node {o : Option InputId} {rows : U32 →
   obtain ⟨rd, hrd⟩ := hp1234.outer.decodes hlt1
   obtain ⟨rbd, hrbd⟩ := hp1234.outer.decodes hlt2
   have hn := Leap.Host.Transfer.term.Terms.node_src hp1234.outer.store.terms.store hp1234.outer.levels.mem
-    hp1234.outer.store.hints.hintBasesUnpacked legal nodeRun
+    legal nodeRun
   obtain ⟨hp5, hlt, hfd⟩ := ReadbackPostIn.node hp1234.inv hp1234.outer (n := .Pi val1 body)
     ⟨rd, rbd, rfl, hrd, hrbd⟩ (fun _ hv => by cases hv) hn
   refine ⟨G4, hp1234.trans hp5, (fun e he => by cases he; exact hlt), fun W T S F hX hT hW hP e he => ?_,
@@ -3581,7 +3581,7 @@ private theorem workerDiagnosticLoop_none_finish {o : Option InputId} {rows : U3
     ∃ G'', ReadbackPost rows G Δ en { mid with t := t } G'' ∧ i.val < termLen t.scope := by
   obtain ⟨te, hte⟩ := hte
   have substEq := Leap.Host.Transfer.term.Terms.subst_many_src frame.outer.store.terms.store
-    frame.outer.store.hints.hintBasesUnpacked legal substRun
+    legal substRun
   obtain ⟨args, reads⟩ := decode_all frame.outer (alloc.vec.Vec.deref values).val
     (fun x mem => frame.lt outer (valuesAt x (by simpa [alloc.vec.Vec.deref] using mem)))
   obtain ⟨same, store, ext, raw⟩ := Layered.Terms.terms_subst_many_ok frame.outer.store hte reads substEq
@@ -3691,7 +3691,7 @@ private theorem workerDiagnosticLoop_none_subst {o : Option InputId} {rows : U32
     inv.level_stepIn (A := true) (fun _ => nativeAuthorizedFrame) outer steps
   have first := ReadbackPostIn.of_levels (A := true) inv outer steps
   have instEq := Leap.Host.Transfer.term.Terms.instantiate_levels_src outer₅.store.terms.store
-    outer₅.store.hints.hintBasesUnpacked outer₅.levels.mem (flat.of_mapKeep (first.map arcGetMutLaw))
+    outer₅.levels.mem (flat.of_mapKeep (first.map arcGetMutLaw))
     legal instantiate
   obtain ⟨hxN, hxL, store, levels, inst, mapped⟩ := instantiate_levels_ok outer₅.store outer₅.levels (vals := us)
     (by
@@ -3716,7 +3716,7 @@ private theorem workerDiagnosticLoop_processed_inl {o : Option InputId} {rows : 
     (∃ pre : Cursor pureSignature, mid = pre ++ afterNode) ∧
       ∃ G', ReadbackPost rows G Δ en { en with t := out } G' ∧ value.val < termLen out.scope := by
   have node := Leap.Host.Transfer.term.Terms.node_src outer.store.terms.store outer.levels.mem
-    outer.store.hints.hintBasesUnpacked legal nodeRun
+    legal nodeRun
   obtain ⟨_, cut⟩ := body_prefix _ _ nodeRun
   obtain ⟨frame, bound, _⟩ := ReadbackPostIn.node (A := true) inv outer (n := .«Sort» 0#u32) rfl
     (fun _ no => by cases no) node

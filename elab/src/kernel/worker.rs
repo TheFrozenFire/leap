@@ -1425,8 +1425,10 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
+                let idx = module.index;
                 w.request(&Request::BeginModule(module));
                 w.done()?;
+                w.active_module = Some(idx);
                 w.kept.begin_module();
                 w.absent.clear();
                 w.branch = None;
@@ -1472,7 +1474,12 @@ impl BuildKernel {
                 w.kept.commit_module();
                 w.limits.clear();
                 let section = bytes.split_off(32);
-                Ok((bytes.try_into().expect("a section hash"), section))
+                let hash: crate::artifact::Hash = bytes.try_into().expect("a section hash");
+                if let Some(idx) = w.active_module.take() {
+                    w.installed.push((idx, hash));
+                    w.replayed += section.len() as u64;
+                }
+                Ok((hash, section))
             }
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
@@ -1491,6 +1498,7 @@ impl BuildKernel {
                 w.report = None;
                 w.request(&Request::RollbackModule);
                 w.done()?;
+                w.active_module = None;
                 w.kept.rollback_module();
                 w.absent.clear();
                 w.limits.clear();
@@ -1594,6 +1602,8 @@ pub struct Worker {
     /// ([`BuildKernel::restage`]), and the bytes of those it replayed since it loaded its image.
     installed: Vec<(u32, crate::artifact::Hash)>,
     replayed: u64,
+    /// The module index currently open in [`Self::begin_module`], if any.
+    active_module: Option<u32>,
     /// The build's modules the worker knows by index ([`BuildKernel::register_module`]).
     registered: Vec<(u32, String)>,
     /// The workers this one replaced ([`BuildKernel::restage`]), each ending once its sessions have.
@@ -1833,7 +1843,7 @@ impl Worker {
         let mut worker = Worker {
             output: BufReader::new(output), input: BufWriter::new(input), fd, endpoint: EndpointId { pid: 0, slot: 0, serial: 0 }, child, pending: None, pending_imports: 0, deferred_failure: None, lost: None,
             kept: Kept::default(), absent: FxHashSet::default(), branch: None, revision: None, own_from: 0, report: None, refused: Vec::new(), refused_before: Default::default(), limits: Default::default(),
-            installed: Vec::new(), replayed: 0, registered: Vec::new(), retired: Vec::new(),
+            installed: Vec::new(), replayed: 0, active_module: None, registered: Vec::new(), retired: Vec::new(),
             trust_log: None, owns_trust_log: false, ended: false,
             reported: Totals::default(), earlier: Totals::default(),
         };
@@ -3462,6 +3472,15 @@ fn requests(
                         };
                         if let Some((succ_pid, token)) = succ {
                             forward_commit_to_successor(succ_pid, token, idx, hash)?;
+                        }
+                    }
+                    if !in_session() && module.0.is_none() {
+                        endpoint.replayed_count += 1;
+                        imports_since_trim += 1;
+                        if imports_since_trim >= 32 {
+                            imports_since_trim = 0;
+                            release_checking_memory(kernel)?;
+                            publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count)?;
                         }
                     }
                     bytes.splice(0..0, hash);

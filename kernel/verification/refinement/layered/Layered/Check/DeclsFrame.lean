@@ -17,7 +17,7 @@ part, `from_loaded` installs its argument, a checking snapshot shares the map an
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Image
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Image Leap.Refinement.Terms
 
 namespace Layered.Check
 
@@ -69,10 +69,6 @@ theorem replace_view_declaration_flat {e e' : env.Environment}
   simp only [uncurry_apply_pair] at h
   obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok arcGetMutLaw hx
   decls_leaves hback map_insert_flat
-
-theorem begin_transaction_flat {e e' : env.Environment} {r}
-    (h : env.Environment.begin_transaction e = Result.ok (r, e')) : e'.decls.flat = e.decls.flat := by
-  sorry
 
 /-- The page cache a declaration map lends `pages_mut`: a map without a flat part, or whose cache is
 not exclusively held, lends none and is written back unchanged; otherwise it lends its cache, in the
@@ -246,11 +242,5 @@ theorem snapshot_for_checking_decls {e e' : env.Environment} {s lease}
   simp only [Prod.mk.injEq] at hh
   obtain ⟨⟨rfl, -⟩, rfl⟩ := hh
   exact ⟨rfl, rfl⟩
-
-/-- `restore_decls` installs a declaration map saved as a copy. -/
-theorem restore_decls_decls {e e' : env.Environment} {saved : env.SavedDecls}
-    {map : alloc.sync.Arc (storage.Map U32 (alloc.sync.Arc env.Decl))} (hm : saved.map = some map)
-    (h : env.Environment.restore_decls e saved = Result.ok e') : e'.decls = map := by
-  sorry
 
 end Layered.Check

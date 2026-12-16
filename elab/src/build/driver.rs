@@ -327,6 +327,7 @@ fn build_with(
     let cache = (matches!(inputs, super::Inputs::Plan { .. }) && run_main.is_none()).then(super::user_cache::UserCache::open);
     let workspace = std::env::current_dir().unwrap_or_default();
     let set_hashes: Vec<crate::artifact::Hash> = set.modules.iter().map(|m| m.hash).collect();
+    let set_digests = super::interface::dep_set_digests(&set);
     // The toolchain's set the build lies over, which its artifacts and cache keys name, whatever of the rest the
     // dependency set holds.
     let base = set.toolchain_key();
@@ -347,6 +348,7 @@ fn build_with(
             cache: cache_ref,
             base,
             set_hashes: &set_hashes,
+            set_digests: &set_digests,
             settings: &settings,
             native_keys: &native_keys,
             leap_only,
@@ -680,7 +682,7 @@ fn build_with(
                 cache_source: cache_source.to_path_buf(),
                 dep_end: layout.dep_end,
             });
-        let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings, native_keys: &native_keys, leap_only });
+        let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, set_digests: &set_digests, settings: &settings, native_keys: &native_keys, leap_only });
         let ws_kernel_source = (defer_kernel_init
             && matches!(inputs, super::Inputs::Plan { .. })
             && !toolchain
@@ -890,24 +892,48 @@ fn build_with(
             // The module's module key and key in the user's cache, and the cache's artifact of it.
             let module_key = cache.as_ref().map(|_| module_cache_key(&layout, &base, k, settings.as_deref().map_or("", |raw| raw.get()), native_keys.get(m).map(String::as_str)));
             let key = module_key.as_ref().and_then(|module| cache_key(&layout, module, &set_hashes, k, |j| cx.artifacts.artifact(j)));
-            let hit = cache.as_ref().zip(key.as_ref()).and_then(|(cache, key)| {
-                let entry = cache.lookup_in(key, &layout.files[k], &workspace, leap_only)?;
-                // Under `--olean-only`, never serve a cached stock `.olean` stand-in for a module with unverified
-                // native libraries once stock Lake no longer considers that `.olean` up to date (e.g. after a C edit).
-                if native_keys.get(m).is_some_and(|k| k.starts_with("u:"))
-                    && layout.oleans[k].is_none()
-                    && super::user_cache::stand_in(cache, &entry)
-                {
-                    return None;
+            let iface_key = module_key.as_ref().and_then(|module| cx.artifacts.interface_cache_key(k, module, layout.module[k]));
+            let hit = cache.as_ref().and_then(|cache| {
+                let try_key = |lookup_key: &crate::artifact::Hash| -> Option<super::user_cache::Entry> {
+                    let entry = cache.lookup_in(lookup_key, &layout.files[k], &workspace, leap_only)?;
+                    // Under `--olean-only`, never serve a cached stock `.olean` stand-in for a module with unverified
+                    // native libraries once stock Lake no longer considers that `.olean` up to date (e.g. after a C edit).
+                    if native_keys.get(m).is_some_and(|k| k.starts_with("u:"))
+                        && layout.oleans[k].is_none()
+                        && super::user_cache::stand_in(cache, &entry)
+                    {
+                        return None;
+                    }
+                    Some(entry)
+                };
+                if let Some(exact) = key.as_ref().and_then(try_key) {
+                    cache.fetch(&exact.artifact, &cx.artifacts.dir);
+                    Some((exact, false))
+                } else if let Some(iface_hit) = iface_key.as_ref().and_then(try_key) {
+                    cache.fetch(&iface_hit.artifact, &cx.artifacts.dir);
+                    Some((iface_hit, true))
+                } else {
+                    None
                 }
-                cache.fetch(&entry.artifact, &cx.artifacts.dir);
-                Some(entry)
             });
-            let restored = hit.filter(|entry| {
+            let restored = hit.and_then(|(entry, from_iface)| {
                 recovery.enter(m, Phase::Restore);
-                let restored = super::checkpoint::restore_artifact_from_cache(&mut cx, cache.as_ref().expect("user cache").store(), k, m, &entry.artifact).is_some();
+                let res = super::checkpoint::restore_artifact_from_cache_with_repack(
+                    &mut cx,
+                    cache.as_ref().expect("user cache").store(),
+                    k,
+                    m,
+                    &entry.artifact,
+                    from_iface,
+                );
                 recovery.leave();
-                restored
+                let (_, repacked) = res?;
+                if let (Some(new_hash), Some(cache), Some(module), Some(exact), Some(ik)) =
+                    (repacked, &cache, &module_key, &key, &iface_key)
+                {
+                    cache.record_repacked(module, exact, ik, &entry.artifact, &new_hash, &layout.files[k], &workspace, &cx.artifacts.dir, leap_only);
+                }
+                Some(entry)
             });
             if let Some(entry) = restored {
                 // A conversion of stock's `.olean` the cache kept: from stock's `.olean`, as converted now.
@@ -1002,8 +1028,8 @@ fn build_with(
                     if let (Some(cache), Some(module), Some(key)) = (&cache, &module_key, &key) {
                         // Stock `.olean` elaboration was not observed by `lean-rt`: scope conservatively to this
                         // workspace, canonical source, and stock file hashes rather than publishing to `index/<key>`.
-                        cache.record_stand_in(
-                            module, key, &cx.artifacts.hash(k), &messages, &layout.files[k], &workspace, &stock_files, &cx.artifacts.dir,
+                        cache.record_stand_in_with_interface(
+                            module, key, iface_key.as_ref(), cx.artifacts.self_digests(k), &cx.artifacts.hash(k), &messages, &layout.files[k], &workspace, &stock_files, &cx.artifacts.dir,
                         );
                     }
                     Status::Built { compared: None }
@@ -1057,7 +1083,7 @@ fn build_with(
                         file_name_observed, &cx.artifacts.dir, &cx.artifacts.hash(k), &messages, &layout.files[k],
                     )
                 {
-                    cache.record(module, key, &cx.artifacts.hash(k), &messages, reads, &layout.files[k], &workspace, &cx.artifacts.dir, path_dependent);
+                    cache.record_with_interface(module, key, iface_key.as_ref(), cx.artifacts.self_digests(k), &cx.artifacts.hash(k), &messages, reads, &layout.files[k], &workspace, &cx.artifacts.dir, path_dependent);
                 }
                 // `--run-main`: the elaborated module's `main`, before a stand-in replaces the module.
                 if let Some(args) = run_main && only.first().is_some_and(|t| t == m)
@@ -1139,6 +1165,9 @@ fn build_with(
         let mut line = line;
         if from_cache { line["cached"] = json!(true); }
         if from_olean_module { line["olean"] = json!(true); }
+        if let Some(d) = cx.artifacts.self_digests(k) {
+            line["selfDigests"] = serde_json::to_value(d).expect("selfDigests json");
+        }
         held.on_stand_ins[k] = upstream || matches!(stood_in, Some(None)) || from_olean_module;
         held.stand_in[k] = matches!(stood_in, Some(None)) || from_olean_module;
         if let Some(r) = stood_in {
@@ -2457,7 +2486,7 @@ fn discard_build(cx: &mut Cx, m: &str, start: usize) {
 }
 
 /// Forget the environment's constants from the `start`-th on: a module's partial build.
-fn forget_since(meta: &mut crate::meta::Meta, start: usize) {
+pub(super) fn forget_since(meta: &mut crate::meta::Meta, start: usize) {
     let partial: Vec<crate::name::Name> = (start..meta.env.len()).map(|i| meta.env.name_at(i)).collect();
     for n in partial {
         if meta.env.index_of(n).is_some_and(|i| i >= start) {
@@ -3293,10 +3322,10 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::
         let ir_exts = regions.as_ref().map(|r| r.ir_exts.clone());
         let ir_decls = regions.as_ref().map(|r| r.ir_decls.clone());
         let data = ModuleData { imports: parse.imports.clone(), parser: super::equiv::parser_entries(&cx.e.m.st.names, &parse),
-            visibility: v, renames: Vec::new(), recursion: cx.e.recursion_json(first), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone() };
+            visibility: v, renames: Vec::new(), recursion: cx.e.recursion_json(first), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone(), self_digests: None };
         let need_open_artifact = keep_installed || is_precompile;
         let artifact = olean_error_fault("post-commit-store", m)
-            .and_then(|()| store_artifact_opt(cx, k, crate::artifact::Origin::StandIn, &const_refs, &parsed_records, &data, regions.as_ref(), section, need_open_artifact))
+            .and_then(|()| store_artifact_opt(cx, k, crate::artifact::Origin::StandIn, &const_refs, &parsed_records, &parse, data, regions.as_ref(), section, need_open_artifact))
             .map_err(|reason| OleanError::irreversible(None, reason))?;
         if regions.is_some() {
             olean_error_fault("post-commit-entries", m)
@@ -3642,12 +3671,12 @@ fn write_artifact(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate
     let ir_exts = regions.as_ref().map(|r| r.ir_exts.clone());
     let ir_decls = regions.as_ref().map(|r| r.ir_decls.clone());
     let data = ModuleData { imports: module.imports.clone(), parser: parser.clone(),
-        visibility: visibility.clone(), renames, recursion: cx.e.recursion_json(start), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone() };
+        visibility: visibility.clone(), renames, recursion: cx.e.recursion_json(start), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone(), self_digests: None };
     // A forked lane without a stock comparison builds this single module and exits immediately; skip
     // re-opening the artifact, installing its entries, and updating root-kernel sources that die with the lane.
     let terminal_lane = recovery::in_lane() && cx.reference.is_none();
     let precompiled = crate::elab::lean_meta::precompiled::is_precompiled(m);
-    let artifact = store_artifact_opt(cx, k, crate::artifact::Origin::Built, consts, records, &data, regions.as_ref(), kernel, !terminal_lane || precompiled)?;
+    let artifact = store_artifact_opt(cx, k, crate::artifact::Origin::Built, consts, records, module, data, regions.as_ref(), kernel, !terminal_lane || precompiled)?;
     if let Some(artifact) = artifact && regions.is_some() {
         crate::elab::lean_meta::install_module_entries(&mut cx.e, m, &artifact, entries_immutable, cold_entries_immutable, cold_entries_exts, ir_immutable, ir_exts, ir_decls)?;
         if recovery::in_lane() && precompiled {
@@ -3662,19 +3691,37 @@ fn write_artifact(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate
 /// Store the artifact of module `k` of the build, of origin `origin`, with the kernel's section `kernel` (its BLAKE3 and
 /// bytes), and note it as the module's.
 #[allow(clippy::too_many_arguments)]
-fn store_artifact(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts: &[&crate::env::Const], records: &[crate::record::Record], data: &ModuleData,
+fn store_artifact(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts: &[&crate::env::Const], records: &[crate::record::Record], parser: &crate::parse::state::Module, data: ModuleData,
     regions: Option<&crate::elab::lean_meta::ExportedRegions>, kernel: (crate::artifact::Hash, Vec<u8>)) -> Result<crate::artifact::Artifact, String> {
-    Ok(store_artifact_opt(cx, k, origin, consts, records, data, regions, kernel, true)?.expect("opened artifact"))
+    Ok(store_artifact_opt(cx, k, origin, consts, records, parser, data, regions, kernel, true)?.expect("opened artifact"))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn store_artifact_opt(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts: &[&crate::env::Const], records: &[crate::record::Record], data: &ModuleData,
+fn store_artifact_opt(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts: &[&crate::env::Const], records: &[crate::record::Record], parser: &crate::parse::state::Module, mut data: ModuleData,
     regions: Option<&crate::elab::lean_meta::ExportedRegions>, kernel: (crate::artifact::Hash, Vec<u8>), install_for_next: bool) -> Result<Option<crate::artifact::Artifact>, String> {
     use crate::artifact::Section;
-    let module_data = serde_json::to_vec(data).expect("module data");
+    let module_data_raw = serde_json::to_vec(&data).expect("module data");
     let constants = super::write::Writer::checkpoint(&cx.e.m.st, consts, &cx.e.m.env);
     let records_bytes = crate::record_bin::encode(&cx.e.m.st.names, records);
     let header = cx.artifacts.header(k, origin);
+    let self_digests = super::interface::compute_self_digests(&super::interface::DigestInputs {
+        header: &header,
+        st: &cx.e.m.st,
+        env: &cx.e.m.env,
+        consts,
+        records,
+        parser,
+        visibility: &data.visibility,
+        recursion: &data.recursion,
+        partial_axioms: &data.partial_axioms,
+        constants_bytes: &constants,
+        records_bytes: &records_bytes,
+        module_data_bytes: &module_data_raw,
+        regions,
+    });
+    let is_module = data.visibility.get("module").and_then(|v| v.as_bool()).unwrap_or(false);
+    data.self_digests = Some(self_digests);
+    let module_data = serde_json::to_vec(&data).expect("module data");
     let manifest = cx.artifacts.manifest_refs(k);
     let mut sections = vec![(Section::Constants, &constants[..]), (Section::Records, &records_bytes[..]), (Section::Module, &module_data[..]), (Section::Kernel, &kernel.1[..])];
     if let Some(regions) = regions {
@@ -3686,6 +3733,7 @@ fn store_artifact_opt(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, co
     }
     let hash = crate::artifact::store_refs(&cx.artifacts.dir, &header, &manifest, &sections).map_err(|e| format!("storing the artifact: {e}"))?;
     cx.artifacts.set(k, hash, origin);
+    cx.artifacts.set_digests(k, is_module, self_digests);
     if !install_for_next {
         return Ok(None);
     }

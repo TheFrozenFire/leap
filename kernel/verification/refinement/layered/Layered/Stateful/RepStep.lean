@@ -8,7 +8,8 @@ import Layered.Check.BuiltinsValidateFrame
 import Layered.Check.InstallFrame
 import Layered.Check.RawReaders
 import Layered.Check.ModuleScope
-import Layered.Check.ValidateAllLits
+import Layered.Check.QuotientDecls
+import Layered.Check.DepForLiterals
 import Layered.Session.InstallFrames
 import Layered.Session.TermsGrow
 import Layered.Session.Transactions
@@ -1423,7 +1424,7 @@ theorem rep_after_name_builder {s s' : parse.Input} {k : Model.K} {g : RepGhost}
             (by rw [hviewsEq]) (by rw [hviewsEq]) (by rw [hviewsEq])]
           exact hd)
     have hrows' : RepRows s' k g :=
-      hrows.of_arenasExtend hext (hrows.envRows.of_declsKept ⟨hdecls, hcache⟩)
+      hrows.of_arenasExtend hext (hrows.envRows.kept ⟨hdecls, hcache⟩)
     have hcached' : CachedContextOK s' := by
       obtain ⟨hres, hlive, hgen, hspell⟩ := hc.cached
       refine ⟨fun i text o ht hkn => ?_, by rw [hctxEq]; exact hlive,

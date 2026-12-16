@@ -6,7 +6,7 @@ import LeapRefinement.Decode
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.EndStatement
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.EndStatement Leap.Refinement.Terms
 
 
 namespace Layered.Check.ModuleCodec
@@ -496,8 +496,8 @@ private theorem view_declaration_name_frames {input output : parse.Input} {reque
                     · rw [hrec]; exact .refl _
                     · rw [hrec]
                     · rw [hrec]
-                      exact ⟨Layered.Check.map_insert_flat addedLocal,
-                        Layered.Check.map_insert_flat addedMinted, rfl⟩
+                      exact ⟨map_insert_flat addedLocal,
+                        map_insert_flat addedMinted, rfl⟩
           cases branch with
           | inr found =>
             obtain ⟨_, _⟩ := found
@@ -528,8 +528,8 @@ private theorem view_declaration_name_frames {input output : parse.Input} {reque
               · rw [hrec]
             have refMaps : ViewNameMapFrame minted.views output.views := by
               rw [hrec]
-              exact ⟨Layered.Check.map_insert_flat addedLocal,
-                Layered.Check.map_insert_flat addedMinted, rfl⟩
+              exact ⟨map_insert_flat addedLocal,
+                map_insert_flat addedMinted, rfl⟩
             exact ⟨prefixFrame.1.trans (selectedFrame.1.trans ((internFrame.trans mintFrame).trans refFrame.1)),
               refFrame.2.trans (mintTerms.trans (selectedFrame.2.1.trans prefixFrame.2.1)),
               (ViewNameMapFrame.of_eq prefixFrame.2.2).trans

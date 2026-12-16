@@ -192,10 +192,6 @@ private structure MutualReads (s : parse.Input) : Prop where
     FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries
   declMap : ∀ fm, s.env.decls.deref.flat = some fm →
     FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries
-  localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-    ∀ fm, s.views.«local».flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries
   closures : ∀ current, s.views.current = some current →
     FlatBaseOK GetKind.VecU64.kind.record s.views.closures
 
@@ -204,7 +200,7 @@ private theorem MutualReads.congr {s out : parse.Input} (reads : MutualReads s)
     MutualReads out :=
   ⟨env.symm ▸ reads.names, env.symm ▸ reads.keys, terms.symm ▸ reads.terms,
     terms.symm ▸ reads.levels, env.symm ▸ reads.nameMap, env.symm ▸ reads.declMap,
-    views.symm ▸ reads.localMap, views.symm ▸ reads.closures⟩
+    views.symm ▸ reads.closures⟩
 
 private theorem MutualReads.of_rep {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (hrep : Rep s k g ctr) : MutualReads s := by
@@ -212,7 +208,7 @@ private theorem MutualReads.of_rep {s : parse.Input} {k : Model.K} {g : RepGhost
   have views := hrep.2.2.2.2.1.views
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, names, _, decls⟩ := phys.unpacked
   refine ⟨phys.keys.tables.1, phys.keys.tables.2.1, phys.terms.store.terms.store,
-    phys.terms.levels.mem, ?_, ?_, ?_, ?_⟩
+    phys.terms.levels.mem, ?_, ?_, ?_⟩
   · intro fm hf
     change s.env.name_map.flat = some fm at hf
     rw [names] at hf
@@ -221,8 +217,6 @@ private theorem MutualReads.of_rep {s : parse.Input} {k : Model.K} {g : RepGhost
     change s.env.decls.flat = some fm at hf
     rw [decls] at hf
     cases hf
-  · intro len lenAt nonempty
-    exact (nonempty (Result.ok_injective (lenAt.symm.trans views.localMap.1))).elim
   · intro current hc
     rw [views.current] at hc
     cases hc
@@ -237,7 +231,7 @@ private theorem MutualReads.after_insert {s s' : parse.Input} {d : env.Decl}
   have views : s'.views = s.views := congrArg (·.views) shape
   have terms : s'.t = s.t := congrArg (·.t) shape
   refine ⟨names.symm ▸ reads.names, keys.symm ▸ reads.keys, terms.symm ▸ reads.terms,
-    terms.symm ▸ reads.levels, ?_, ?_, views.symm ▸ reads.localMap, views.symm ▸ reads.closures⟩
+    terms.symm ▸ reads.levels, ?_, ?_, views.symm ▸ reads.closures⟩
   · intro fm hf
     exact reads.nameMap fm (nameMap ▸ hf)
   · intro fm hf
@@ -271,7 +265,7 @@ private theorem mutual_insert_loop_src {s : parse.Input} {iter : InsertIter} {ou
     dsimp only [Aeneas.Std.uncurry, Function.uncurry] at run ⊢
     obtain ⟨⟨verdict, after⟩, _, insert, run⟩ := bind_body_ok run
     have source := parse.Input.insert_decl_src reads.names reads.nameMap reads.declMap
-      reads.localMap reads.closures legal insert
+      reads.closures legal insert
     refine (Leap.Host.Accessors.bind_ok_of source).trans ?_
     cases verdict with
     | Err _ => exact (MBody.evalWith_lift_ok run).1
@@ -302,7 +296,7 @@ private theorem mutual_uninterpreted_src {s out : parse.Input} {e : U32}
     s.check_uninterpreted_expr e params scope reject = Result.ok (r, out) ∧
       MutualReads out := by
   have source := parse.Input.check_uninterpreted_expr_src reads.terms reads.levels reads.names
-    reads.nameMap reads.declMap reads.localMap reads.closures legal run
+    reads.nameMap reads.declMap reads.closures legal run
   have frame := check_uninterpreted_expr_install_core source
   have views := frame.2.2.2.2.2.2.2.1
   exact ⟨source, reads.congr frame.1 frame.2.1 views⟩
@@ -570,10 +564,6 @@ theorem mutual_definitions_packed_src {s out : parse.Input} {o : Option InputId}
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (declMap : ∀ fm, s.env.decls.deref.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-        U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (definitions : ∀ row ∈ decls.val, ∃ v hints, row.1.kind = .Definition v hints)
@@ -581,7 +571,7 @@ theorem mutual_definitions_packed_src {s out : parse.Input} {o : Option InputId}
     (run : (Twin.Body.Kernel.parse.Input.mutual_definitions s decls).eval
       (Twin.Body.Kernel.parse.Input.mutual_definitions s decls).entry q = .ok ((status, out), rest)) :
     s.mutual_definitions decls = .ok (status, out) :=
-  mutual_definitions_src ⟨names, keys, terms, levels, nameMap, declMap, localMap, closures⟩
+  mutual_definitions_src ⟨names, keys, terms, levels, nameMap, declMap, closures⟩
     (fun legal diagnostic => duplicate_mutual_src names legal diagnostic)
     definitions legal run
 
@@ -595,10 +585,6 @@ theorem mutual_definition_block_packed_src {s out : parse.Input} {o : Option Inp
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (declMap : ∀ fm, s.env.decls.deref.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-        U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -606,7 +592,7 @@ theorem mutual_definition_block_packed_src {s out : parse.Input} {o : Option Inp
       (Twin.Body.Kernel.declaration.Input.mutual_definition_block s defs safety).entry q = .ok ((status, out), rest)) :
     declaration.Input.mutual_definition_block s defs safety = .ok (status, out) :=
   mutual_block_src names terms
-    (mutual_definitions_packed_src names keys terms levels nameMap declMap localMap closures)
+    (mutual_definitions_packed_src names keys terms levels nameMap declMap closures)
     legal run
 
 /-- Replay lowering, validation, and insertion for an unsafe or partial mutual definition block. -/

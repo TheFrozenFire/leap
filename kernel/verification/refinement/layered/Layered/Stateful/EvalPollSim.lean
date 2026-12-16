@@ -412,10 +412,6 @@ structure EvalTransferWF (en : nbe.Engine) : Prop where
   storeWF : TermStoreWF en.t.scope
   termLevelsWF : ArenaWF en.t.u.levels
   termLevelMapFlat : Layered.Nbe.LevelMapFlatOK en.t.u
-  hintHeadsFlat : ∀ fm, (alloc.sync.Arc.deref en.t.scope.hints.heads.base).flat = some fm →
-    FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
-  hintPrevFlat : ∀ fm, (alloc.sync.Arc.deref en.t.scope.hints.previous.base).flat = some fm →
-    FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
   namesWF : ArenaWF en.env.names
   declsFlat : ∀ fm, (alloc.sync.Arc.deref en.env.decls).flat = some fm →
     FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
@@ -438,14 +434,6 @@ theorem EvalTransferWF.of_repPhysFailed {s : parse.Input} {rows : U32 → Option
     have hnone := hphys.unpacked.2.2.2.2.2.2.2.2.1
     change (alloc.sync.Arc.deref s.t.u.map.base).flat = none at hnone
     rw [hnone] at hfm
-    cases hfm
-  hintHeadsFlat := fun fm hfm => by
-    rw [ht] at hfm
-    rw [hphys.hintBasesUnpacked.1] at hfm
-    cases hfm
-  hintPrevFlat := fun fm hfm => by
-    rw [ht] at hfm
-    rw [hphys.hintBasesUnpacked.2] at hfm
     cases hfm
   namesWF := henv ▸ hphys.keys.tables.1
   declsFlat := fun fm hfm => by

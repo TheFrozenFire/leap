@@ -20,16 +20,6 @@ open Leap.Host.Generated (PageRecordKind)
 
 namespace Leap.Host.Transfer
 
-/-- The name reads of the string-interning transfer: the flat bases of the names, the name keys, and the flat
-intern and name maps. -/
-def NameReadsOK (ev : env.Environment) : Prop :=
-  FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ev.names.base ∧
-  FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord ev.name_keys.base ∧
-  (∀ fm, ev.name_intern.flat = some fm →
-    FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
-  (∀ fm, (alloc.sync.Arc.deref ev.name_map).flat = some fm →
-    FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-
 /-- `reserved_recursor_names_loop` interns `n.rec` for each remaining former name; a legal twin run is the source's
 result. -/
 theorem inductive.reserved_recursor_names_loop_src {iter : core.slice.iter.Iter U32} {input : parse.Input}
@@ -46,17 +36,17 @@ theorem inductive.reserved_recursor_names_loop_src {iter : core.slice.iter.Iter 
       (Leap.Host.Twin.Body.Kernel.inductive.reserved_recursor_names_loop iter input recnames).entry q =
         ok (r, rest)) :
     inductive.reserved_recursor_names_loop iter input recnames = ok r := by
-  have hn : NameReadsOK input.env := ⟨hnames, hkeys, hintern, hmap⟩
+  have hn : NameBasesOK input.env := ⟨hnames, hkeys, hintern, hmap⟩
   rw [Leap.Host.Twin.Body.Kernel.inductive.reserved_recursor_names_loop.eq_body] at h
   have key : (∃ used, q = used ++ rest) ∧
-      (NameReadsOK input.env → AllReplies (LegalReply pureClosures own) q →
+      (NameBasesOK input.env → AllReplies (LegalReply pureClosures own) q →
         inductive.reserved_recursor_names_loop iter input recnames = ok r) := by
     refine Body.mutual_spec
       (spec := fun (_ : Unit)
         (p : core.slice.iter.Iter U32 × parse.Input × alloc.vec.Vec U32)
         (q : Cursor pureSignature) (w : alloc.vec.Vec U32 × parse.Input) (mid : Cursor pureSignature) =>
         (∃ used, q = used ++ mid) ∧
-          (NameReadsOK p.2.1.env → AllReplies (LegalReply pureClosures own) q →
+          (NameBasesOK p.2.1.env → AllReplies (LegalReply pureClosures own) q →
             inductive.reserved_recursor_names_loop p.1 p.2.1 p.2.2 = ok w)) _
       ?_ () (iter, input, recnames) q r rest h
     intro _ ⟨it, inp, acc⟩ callCore hcall q0 w0 mid0 hrun
@@ -101,7 +91,6 @@ theorem inductive.reserved_recursor_names_src {input : parse.Input} {names : Sli
     (h : (Leap.Host.Twin.Body.Kernel.inductive.reserved_recursor_names input names).eval
       (Leap.Host.Twin.Body.Kernel.inductive.reserved_recursor_names input names).entry q = ok (r, rest)) :
     inductive.reserved_recursor_names input names = ok r := by
-  have hn : NameReadsOK input.env := ⟨hnames, hkeys, hintern, hmap⟩
   rw [Leap.Host.Twin.Body.Kernel.inductive.reserved_recursor_names.eq_body] at h
   obtain ⟨iter, iterEq, h⟩ := body_bind_lift_ok h
   unfold inductive.reserved_recursor_names
@@ -1548,10 +1537,6 @@ theorem inductive.dependencies.check_loop8_src
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hnm : ∀ fm, (alloc.sync.Arc.deref i.env.name_map).flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hloc : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash i.views.local = ok len → len ≠ 0#usize →
-      ∀ fm, i.views.local.flat = some fm →
-      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hpacked : FlatBaseOK PageRecordKind.PackedNode.record dw.terms.scope.packed.base)
     (hextra : FlatBaseOK PageRecordKind.ArrayU322.record dw.terms.scope.extra.base)
     (hstrs : FlatBaseOK PageRecordKind.ArcString.record dw.terms.scope.strs.base)
@@ -1625,7 +1610,7 @@ theorem inductive.dependencies.check_loop8_src
         dsimp only
         obtain ⟨d1, hd1, sRun⟩ := bind_lift_ok sRun
         obtain ⟨⟨walk, sn1, nd1, m1⟩, midD, hdecl, sRun⟩ := bind_body_ok sRun
-        have hdecl' := Leap.Host.Transfer.inductive.dependencies.DependencyWalk.declaration_resolving_src hnm hloc hqO hdecl
+        have hdecl' := Leap.Host.Transfer.inductive.dependencies.DependencyWalk.declaration_resolving_src hnm hqO hdecl
         have hwalkT : walk.terms = dw.terms := (declaration_resolving_terms hdecl').trans hterms
         obtain ⟨pD, hpD⟩ := body_prefix _ _ hdecl
         have hqD : AllReplies (LegalReply pureClosures own) midD := allReplies_suffix (hpD ▸ hqO)
@@ -1821,10 +1806,6 @@ theorem inductive.dependencies.check_src
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hnm : ∀ fm, (alloc.sync.Arc.deref input.env.name_map).flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hloc : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash input.views.local = ok len → len ≠ 0#usize →
-      ∀ fm, input.views.local.flat = some fm →
-      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hpacked : FlatBaseOK PageRecordKind.PackedNode.record input.t.scope.packed.base)
     (hextra : FlatBaseOK PageRecordKind.ArrayU322.record input.t.scope.extra.base)
     (hstrs : FlatBaseOK PageRecordKind.ArcString.record input.t.scope.strs.base)
@@ -1882,7 +1863,7 @@ theorem inductive.dependencies.check_src
     obtain ⟨⟨dw2, idx, seen2⟩, hl7, h⟩ := body_bind_lift_ok h
     have hdw2T : dw2.terms = input.t := (check_loop7_terms _ _ _ _ _ hl7).trans hdw1T
     obtain ⟨s, _, hl8, h⟩ := body_bind_ok h
-    have hl8' := inductive.dependencies.check_loop8_src hnames hdecls hnm hloc
+    have hl8' := inductive.dependencies.check_loop8_src hnames hdecls hnm
       (hdw2T.symm ▸ hpacked) (hdw2T.symm ▸ hextra) (hdw2T.symm ▸ hstrs) hq1 hl8
     rw [hhs1, bind_ok, bind_ok, ← hseen0Eq, hl6, bind_ok]
     simp only [Aeneas.Std.uncurry_apply_pair]
@@ -2057,5 +2038,54 @@ theorem inductive.Gadgets.find_src {t : term.Terms} {env1 : env.Environment}
     obtain ⟨_, pre⟩ := body_prefix _ _ cRun
     replace hq := allReplies_suffix (pre ▸ hq))
   exact (body_lift_ok hrun).1
+
+/-- A legal twin run of `inductive::has_recursive_ctor` gives the source result. -/
+theorem inductive.has_recursive_ctor_src {own : Option InputId} {t : term.Terms} {ev : env.Environment}
+    {ctors : Slice inductive.Ctor} {names : Slice U32} {b : Bool} {q rest : Cursor pureSignature}
+    (hpacked : FlatBaseOK PageRecordKind.PackedNode.record t.scope.packed.base)
+    (hextra : FlatBaseOK PageRecordKind.ArrayU322.record t.scope.extra.base)
+    (hnm : ∀ fm, (alloc.sync.Arc.deref ev.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.has_recursive_ctor t ev ctors names).eval
+      (Twin.Body.Kernel.inductive.has_recursive_ctor t ev ctors names).entry q = .ok (b, rest)) :
+    inductive.has_recursive_ctor t ev ctors names = .ok b := by
+  rw [Twin.Body.Kernel.inductive.has_recursive_ctor.eq_body] at run
+  unfold inductive.has_recursive_ctor
+  obtain ⟨iter, hiter, run⟩ := body_bind_lift_ok run
+  rw [hiter, bind_ok]
+  obtain ⟨todo, mid0, todoRun, run⟩ := body_bind_ok run
+  have htodo := inductive.has_recursive_ctor_loop0_src hpacked hextra legal todoRun
+  rw [htodo, bind_ok]
+  obtain ⟨_, pre0⟩ := body_prefix _ _ todoRun
+  have legal0 := allReplies_suffix (pre0 ▸ legal)
+  obtain ⟨emp, hemp, run⟩ := body_bind_lift_ok run
+  rw [hemp, bind_ok]
+  by_cases hE : emp = true
+  · rw [ite_eq_left hE]
+    exact (body_lift_ok ((body_dite_pos hE).symm.trans run)).1
+  · rw [ite_eq_right hE]
+    replace run := (body_dite_neg hE).symm.trans run
+    obtain ⟨seen, hseen, run⟩ := body_bind_lift_ok run
+    rw [hseen, bind_ok]
+    obtain ⟨⟨b1, todo', seen'⟩, _, wRun, run⟩ := body_bind_ok run
+    rw [Twin.Body.Kernel.inductive.has_occ_walk.eq_body] at wRun
+    have hwSrc : inductive.has_occ_walk t ev todo seen names = .ok (b1, todo', seen') := by
+      unfold inductive.has_occ_walk
+      obtain ⟨s0, hs0, wRun⟩ := body_bind_lift_ok wRun
+      obtain ⟨nl, _, nlRun, wRun⟩ := body_bind_ok wRun
+      obtain ⟨_, pre1⟩ := body_prefix _ _ nlRun
+      have hnl := inductive.literal_has_occ_src hnm legal0 nlRun
+      have legal1 := allReplies_suffix (pre1 ▸ legal0)
+      obtain ⟨s1, hs1, wRun⟩ := body_bind_lift_ok wRun
+      obtain ⟨sl, _, slRun, wRun⟩ := body_bind_ok wRun
+      obtain ⟨_, pre2⟩ := body_prefix _ _ slRun
+      have hsl := inductive.literal_has_occ_src hnm legal1 slRun
+      have legal2 := allReplies_suffix (pre2 ▸ legal1)
+      have hlp := inductive.has_occ_walk_loop_src hpacked hextra legal2 wRun
+      rw [hs0, bind_ok, hnl, bind_ok, hs1, bind_ok, hsl, bind_ok]
+      exact hlp
+    rw [hwSrc, bind_ok]
+    exact (body_lift_ok run).1
 
 end Leap.Host.Transfer
