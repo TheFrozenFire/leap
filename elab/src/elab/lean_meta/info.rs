@@ -118,11 +118,21 @@ impl FrozenContexts {
         self.frozen_trees.contains_key(&t.addr())
     }
 
+    fn sweep_frozen_trees(&mut self) {
+        loop {
+            let before = self.frozen_trees.len();
+            self.frozen_trees.retain(|_, o| !o.is_exclusive());
+            if self.frozen_trees.len() == before {
+                break;
+            }
+        }
+        self.trees_after_sweep = self.frozen_trees.len();
+    }
+
     /// Record `t` as a frozen top-level `InfoTree` while any external reader holds it.
     pub(super) fn insert_frozen_tree(&mut self, t: Ref<'_, lean::InfoTree>) {
         if self.frozen_trees.len() >= self.trees_after_sweep.saturating_mul(2).max(64) {
-            self.frozen_trees.retain(|_, o| !o.is_exclusive());
-            self.trees_after_sweep = self.frozen_trees.len();
+            self.sweep_frozen_trees();
         }
         self.frozen_trees.entry(t.addr()).or_insert_with(|| t.to_owned());
     }
@@ -174,6 +184,7 @@ impl FrozenContexts {
         // Readers, including deferred linters, can hold a context after its command returns. Release
         // contexts only this set holds once the set doubles (a persistent context is not exclusive).
         if self.owned.len() >= self.live_after_sweep.saturating_mul(2).max(64) {
+            self.sweep_frozen_trees();
             self.owned.retain(|_, (o, _)| !o.is_exclusive());
             self.live_after_sweep = self.owned.len();
             let owned = &self.owned;
@@ -195,11 +206,11 @@ impl FrozenContexts {
 
     pub(super) fn forget_tactics(&mut self) {
         // A large declaration can leave the insertion sweep threshold above the rest
-        // of the module's context count. Keep frozen contexts only for surviving readers.
+        // of the module's context count. Sweep frozen trees first so their dropped
+        // references release any MetavarContexts only they held.
+        self.sweep_frozen_trees();
         self.owned.retain(|_, (m, storage)| matches!(storage, ContextStorage::Frozen) && !m.is_exclusive());
         self.live_after_sweep = self.owned.len();
-        self.frozen_trees.retain(|_, o| !o.is_exclusive());
-        self.trees_after_sweep = self.frozen_trees.len();
         self.inst_caches.clear();
         self.inst_entries = 0;
     }

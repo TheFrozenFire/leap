@@ -1832,12 +1832,31 @@ pub fn instantiate<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, subst: &[E], rev: b
     if n == 0 || s >= expr_lbr(rt, e)? {
         return Ok(e.to_owned());
     }
+    let known_subst: Option<smallvec::SmallVec<[crate::expr::Expr; 8]>> = if s == 0 {
+        let mut values = smallvec::SmallVec::with_capacity(n);
+        let mut ok = true;
+        for &sv in subst {
+            match known_expr(&mut rt.host, sv)? {
+                Some(ex) => values.push(ex),
+                None => { ok = false; break; }
+            }
+        }
+        if ok {
+            if !rev { values.reverse(); }
+            Some(values)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let mut cache: FxHashMap<(usize, u32), Obj<lean::Expr>> = FxHashMap::default();
-    instantiate_go(rt, e, s, 0, subst, rev, &mut cache, true)
+    instantiate_go(rt, e, s, 0, subst, rev, known_subst.as_deref(), &mut cache, true)
 }
 
 fn instantiate_go<C: Core>(
     rt: &mut Rt<H<C>>, e: E, s: u32, off: u32, subst: &[E], rev: bool,
+    known_subst: Option<&[crate::expr::Expr]>,
     cache: &mut FxHashMap<(usize, u32), Obj<lean::Expr>>, root: bool,
 ) -> R<Obj<lean::Expr>> {
     let Some(s1) = s.checked_add(off) else { return Ok(e.to_owned()) };
@@ -1870,42 +1889,42 @@ fn instantiate_go<C: Core>(
                 let r = match view {
                     ExprView::App(v) => {
                         let (x, y) = (v.fn_(rt)?, v.arg(rt)?);
-                        let a = instantiate_go(rt, x, s, off, subst, rev, cache, false)?;
-                        let b = instantiate_go(rt, y, s, off, subst, rev, cache, false)?;
+                        let a = instantiate_go(rt, x, s, off, subst, rev, known_subst, cache, false)?;
+                        let b = instantiate_go(rt, y, s, off, subst, rev, known_subst, cache, false)?;
                         if a.borrow().same(x) && b.borrow().same(y) { drop((a, b)); e.to_owned() }
                         else { mk_app(rt, a, b)? }
                     }
                     ExprView::Lam(v) => {
                         let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
-                        let ty = instantiate_go(rt, x, s, off, subst, rev, cache, false)?;
-                        let b = instantiate_go(rt, y, s, off + 1, subst, rev, cache, false)?;
+                        let ty = instantiate_go(rt, x, s, off, subst, rev, known_subst, cache, false)?;
+                        let b = instantiate_go(rt, y, s, off + 1, subst, rev, known_subst, cache, false)?;
                         if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
                         else { let n = v.binder_name(rt)?.to_owned(); let bi = v.binder_info(rt)?; mk_binding(rt, LAM, n, ty, b, bi)? }
                     }
                     ExprView::ForallE(v) => {
                         let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
-                        let ty = instantiate_go(rt, x, s, off, subst, rev, cache, false)?;
-                        let b = instantiate_go(rt, y, s, off + 1, subst, rev, cache, false)?;
+                        let ty = instantiate_go(rt, x, s, off, subst, rev, known_subst, cache, false)?;
+                        let b = instantiate_go(rt, y, s, off + 1, subst, rev, known_subst, cache, false)?;
                         if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
                         else { let n = v.binder_name(rt)?.to_owned(); let bi = v.binder_info(rt)?; mk_binding(rt, FORALL, n, ty, b, bi)? }
                     }
                     ExprView::LetE(v) => {
                         let (x, y, z) = (v.type_(rt)?, v.value(rt)?, v.body(rt)?);
-                        let ty = instantiate_go(rt, x, s, off, subst, rev, cache, false)?;
-                        let val = instantiate_go(rt, y, s, off, subst, rev, cache, false)?;
-                        let b = instantiate_go(rt, z, s, off + 1, subst, rev, cache, false)?;
+                        let ty = instantiate_go(rt, x, s, off, subst, rev, known_subst, cache, false)?;
+                        let val = instantiate_go(rt, y, s, off, subst, rev, known_subst, cache, false)?;
+                        let b = instantiate_go(rt, z, s, off + 1, subst, rev, known_subst, cache, false)?;
                         if ty.borrow().same(x) && val.borrow().same(y) && b.borrow().same(z) { drop((ty, val, b)); e.to_owned() }
                         else { let n = v.decl_name(rt)?.to_owned(); let nd = v.nondep(rt)?; mk_let(rt, n, ty, val, b, nd)? }
                     }
                     ExprView::Mdata(v) => {
                         let old = v.expr(rt)?;
-                        let x = instantiate_go(rt, old, s, off, subst, rev, cache, false)?;
+                        let x = instantiate_go(rt, old, s, off, subst, rev, known_subst, cache, false)?;
                         if x.borrow().same(old) { drop(x); e.to_owned() }
                         else { let d = v.data(rt)?.to_owned(); mk_mdata(rt, d, x)? }
                     }
                     ExprView::Proj(v) => {
                         let old = v.struct_(rt)?;
-                        let x = instantiate_go(rt, old, s, off, subst, rev, cache, false)?;
+                        let x = instantiate_go(rt, old, s, off, subst, rev, known_subst, cache, false)?;
                         if x.borrow().same(old) { drop(x); e.to_owned() }
                         else { let sn = v.type_name(rt)?.to_owned(); let i = v.idx(rt)?.to_owned(); mk_proj(rt, sn, i, x)? }
                     }
@@ -1920,6 +1939,13 @@ fn instantiate_go<C: Core>(
     }
     if s1 >= range(rt, e)? {
         return Ok(e.to_owned());
+    }
+    if s == 0
+        && let Some(native_subst) = known_subst
+        && let Some(native) = super::handles::expr_handle(&mut rt.host, er)?
+    {
+        let r = rt.elab().m.st().instantiate_rev_at(native, off, native_subst);
+        return Ok(if r == native { e.to_owned() } else { expr(&mut rt.host, r) });
     }
     let shared = !root && e.is_shared();
     let key = (e.addr(), off);
@@ -1943,15 +1969,15 @@ fn instantiate_go<C: Core>(
         }
         ExprView::App(v) => {
             let (x, y) = (v.fn_(rt)?, v.arg(rt)?);
-            let a = instantiate_go(rt, x, s, off, subst, rev, cache, false)?;
-            let b = instantiate_go(rt, y, s, off, subst, rev, cache, false)?;
+            let a = instantiate_go(rt, x, s, off, subst, rev, known_subst, cache, false)?;
+            let b = instantiate_go(rt, y, s, off, subst, rev, known_subst, cache, false)?;
             if a.borrow().same(x) && b.borrow().same(y) { drop((a, b)); e.to_owned() }
             else { mk_app(rt, a, b)? }
         }
         ExprView::Lam(v) => {
             let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
-            let ty = instantiate_go(rt, x, s, off, subst, rev, cache, false)?;
-            let b = instantiate_go(rt, y, s, off + 1, subst, rev, cache, false)?;
+            let ty = instantiate_go(rt, x, s, off, subst, rev, known_subst, cache, false)?;
+            let b = instantiate_go(rt, y, s, off + 1, subst, rev, known_subst, cache, false)?;
             if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
             else {
                 let name = v.binder_name(rt)?.to_owned();
@@ -1961,8 +1987,8 @@ fn instantiate_go<C: Core>(
         }
         ExprView::ForallE(v) => {
             let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
-            let ty = instantiate_go(rt, x, s, off, subst, rev, cache, false)?;
-            let b = instantiate_go(rt, y, s, off + 1, subst, rev, cache, false)?;
+            let ty = instantiate_go(rt, x, s, off, subst, rev, known_subst, cache, false)?;
+            let b = instantiate_go(rt, y, s, off + 1, subst, rev, known_subst, cache, false)?;
             if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
             else {
                 let name = v.binder_name(rt)?.to_owned();
@@ -1972,9 +1998,9 @@ fn instantiate_go<C: Core>(
         }
         ExprView::LetE(v) => {
             let (x, y, z) = (v.type_(rt)?, v.value(rt)?, v.body(rt)?);
-            let ty = instantiate_go(rt, x, s, off, subst, rev, cache, false)?;
-            let val = instantiate_go(rt, y, s, off, subst, rev, cache, false)?;
-            let b = instantiate_go(rt, z, s, off + 1, subst, rev, cache, false)?;
+            let ty = instantiate_go(rt, x, s, off, subst, rev, known_subst, cache, false)?;
+            let val = instantiate_go(rt, y, s, off, subst, rev, known_subst, cache, false)?;
+            let b = instantiate_go(rt, z, s, off + 1, subst, rev, known_subst, cache, false)?;
             if ty.borrow().same(x) && val.borrow().same(y) && b.borrow().same(z) { drop((ty, val, b)); e.to_owned() }
             else {
                 let name = v.decl_name(rt)?.to_owned();
@@ -1984,13 +2010,13 @@ fn instantiate_go<C: Core>(
         }
         ExprView::Mdata(v) => {
             let old = v.expr(rt)?;
-            let x = instantiate_go(rt, old, s, off, subst, rev, cache, false)?;
+            let x = instantiate_go(rt, old, s, off, subst, rev, known_subst, cache, false)?;
             if x.borrow().same(old) { drop(x); e.to_owned() }
             else { let d = v.data(rt)?.to_owned(); mk_mdata(rt, d, x)? }
         }
         ExprView::Proj(v) => {
             let old = v.struct_(rt)?;
-            let x = instantiate_go(rt, old, s, off, subst, rev, cache, false)?;
+            let x = instantiate_go(rt, old, s, off, subst, rev, known_subst, cache, false)?;
             if x.borrow().same(old) { drop(x); e.to_owned() }
             else { let sn = v.type_name(rt)?.to_owned(); let i = v.idx(rt)?.to_owned(); mk_proj(rt, sn, i, x)? }
         }
