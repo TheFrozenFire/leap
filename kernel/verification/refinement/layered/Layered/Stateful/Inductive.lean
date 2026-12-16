@@ -10517,7 +10517,7 @@ private theorem RepStoreCore.open_save {s : parse.Input} {g : RepGhost} {rows : 
 
 /-- m3-inductive §1.5: opening the save at a physical stage gives the physical stage inside the save, entered at the
 save's entry, at the stage's own rows; the cached context and the checker store carry over. -/
-private theorem BlockStageCore.open_save {s₀ s : parse.Input} {g : RepGhost} {rows : List Model.Row}
+theorem BlockStageCore.open_save {s₀ s : parse.Input} {g : RepGhost} {rows : List Model.Row}
     {ds : List env.Decl} {checks : nbe.Store}
     {reply : DeclMapReply} {saved : env.SavedDecls} {ev : env.Environment}
     (h : BlockStageCore s₀ g rows ds s checks)

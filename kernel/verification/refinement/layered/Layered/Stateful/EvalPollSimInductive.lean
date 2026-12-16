@@ -8111,6 +8111,22 @@ private theorem nested_restore_recursors_src {own : Option InputId} {self : indu
     () (recmap, iter, self, input, alloc.vec.Vec.new env.Decl) _ (r, out) rest run).2 wf legal
   exact ⟨bind_ok_of hiter hloop, hpost⟩
 
+/-- Every legal run of `inductive::Nested::restore_recursors` (accepted or refused) replays verbatim to the source
+equation. -/
+theorem inductive_nested_restore_recursors_src {own : Option InputId} {self : inductive.Nested}
+    {input out : parse.Input} {generated : alloc.vec.Vec env.Decl} {recmap : Slice (U32 × U32)}
+    {r : core.result.Result (alloc.vec.Vec env.Decl) (error_ast.Error error.Diagnostic)} {q rest : Cursor pureSignature}
+    (terms : TermsFlatWF input.t) (levelMap : Layered.Nbe.LevelMapFlatOK input.t.u)
+    (names : ArenaWF input.env.names)
+    (decls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (nameMap : NameMapFlatOK input.env)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.Nested.restore_recursors self input generated recmap).eval
+      (Twin.Body.Kernel.inductive.Nested.restore_recursors self input generated recmap).entry q = .ok ((r, out), rest)) :
+    inductive.Nested.restore_recursors self input generated recmap = .ok (r, out) :=
+  (nested_restore_recursors_src ⟨terms, levelMap, names, decls, nameMap⟩ legal run).1
+
 /-- An accepted legal run of `inductive::generate_auxiliary` (`inductive.rs:3599-3616`) replays verbatim to the source
 equation and preserves the input's views, name-map flat backing, and declaration-map flat backing. -/
 theorem inductive_generate_auxiliary_accepted {own : Option InputId} {input out : parse.Input}
