@@ -20872,7 +20872,7 @@ private theorem openTermHeads_bindRaw {Hd : Type} {P : Hd → Prop} {isLam : Boo
       ∀ h ∈ openTermHeads (OpenTermH.bindRaw isLam xs body), P h
   | [], _, _, hb, h, hh => hb h hh
   | x :: xs, body, hxs, hb, h, hh => by
-    have htail := openTermHeads_bindRaw xs body (fun y hy => hxs y (List.mem_cons_of_mem _ hy)) hb
+    have htail := openTermHeads_bindRaw (isLam := isLam) xs body (fun y hy => hxs y (List.mem_cons_of_mem _ hy)) hb
     change h ∈ openTermHeads (if isLam then .lam x.2 ((OpenTermH.bindRaw isLam xs body).abstractOne x.1)
       else .pi x.2 ((OpenTermH.bindRaw isLam xs body).abstractOne x.1)) at hh
     cases isLam <;> simp only [Bool.false_eq_true, ↓reduceIte, openTermHeads, List.mem_append] at hh
@@ -20931,7 +20931,7 @@ private theorem openTermHeads_toGen_closed {C : Model.Name → Prop} {nreg : Nat
     simp only [OpenTerm.toGen, OpenTermH.mapHead, openTermHeads, List.mem_singleton] at hh
     subst hh
     cases hd with
-    | name n => exact he n (by simp [OpenTermH.allNames])
+    | «name» n => exact he n (by simp [OpenTermH.allNames])
     | priv _ => trivial
   | .app f a, he, h, hh => by
     simp only [OpenTerm.toGen, OpenTermH.mapHead, openTermHeads, List.mem_append] at hh
@@ -20958,7 +20958,7 @@ private theorem openTermHeads_toGen_closed {C : Model.Name → Prop} {nreg : Nat
     simp only [OpenTerm.toGen, OpenTermH.mapHead, openTermHeads, List.mem_cons] at hh
     rcases hh with rfl | hs
     · cases o with
-      | name n => exact he n (by simp [OpenTermH.allNames])
+      | «name» n => exact he n (by simp [OpenTermH.allNames])
       | priv _ => trivial
     · refine openTermHeads_toGen_closed s (fun n hn => he n ?_) h hs
       cases o <;> simp [OpenTermH.allNames, hn]
@@ -21026,9 +21026,9 @@ private theorem restoreExprT_heads {Q : GenHead → Prop}
         obtain ⟨a', ha', rfl⟩ := Option.map_eq_some_iff.mp hr
         intro h hh
         rcases List.mem_append.mp hh with h1 | h2
-        · exact ih (sizeOf f) (by subst hn; simp_wf; omega) f rfl f' hf'
+        · exact ih (sizeOf f) (by subst hn; simp_wf) f rfl f' hf'
             (fun _ h' => he _ (List.mem_append_left _ h')) h h1
-        · exact ih (sizeOf a) (by subst hn; simp_wf; omega) a rfl a' ha'
+        · exact ih (sizeOf a) (by subst hn; simp_wf) a rfl a' ha'
             (fun _ h' => he _ (List.mem_append_right _ h')) h h2
       | lam A b =>
         dsimp only at hr
@@ -21036,9 +21036,9 @@ private theorem restoreExprT_heads {Q : GenHead → Prop}
         obtain ⟨b', hb', rfl⟩ := Option.map_eq_some_iff.mp hr
         intro h hh
         rcases List.mem_append.mp hh with h1 | h2
-        · exact ih (sizeOf A) (by subst hn; simp_wf; omega) A rfl A' hA'
+        · exact ih (sizeOf A) (by subst hn; simp_wf) A rfl A' hA'
             (fun _ h' => he _ (List.mem_append_left _ h')) h h1
-        · exact ih (sizeOf b) (by subst hn; simp_wf; omega) b rfl b' hb'
+        · exact ih (sizeOf b) (by subst hn; simp_wf) b rfl b' hb'
             (fun _ h' => he _ (List.mem_append_right _ h')) h h2
       | pi A b =>
         dsimp only at hr
@@ -21046,9 +21046,9 @@ private theorem restoreExprT_heads {Q : GenHead → Prop}
         obtain ⟨b', hb', rfl⟩ := Option.map_eq_some_iff.mp hr
         intro h hh
         rcases List.mem_append.mp hh with h1 | h2
-        · exact ih (sizeOf A) (by subst hn; simp_wf; omega) A rfl A' hA'
+        · exact ih (sizeOf A) (by subst hn; simp_wf) A rfl A' hA'
             (fun _ h' => he _ (List.mem_append_left _ h')) h h1
-        · exact ih (sizeOf b) (by subst hn; simp_wf; omega) b rfl b' hb'
+        · exact ih (sizeOf b) (by subst hn; simp_wf) b rfl b' hb'
             (fun _ h' => he _ (List.mem_append_right _ h')) h h2
       | letE A v b =>
         dsimp only at hr
@@ -21056,12 +21056,13 @@ private theorem restoreExprT_heads {Q : GenHead → Prop}
         obtain ⟨v', hv', hr⟩ := Option.bind_eq_some_iff.mp hr
         obtain ⟨b', hb', rfl⟩ := Option.map_eq_some_iff.mp hr
         intro h hh
-        rcases List.mem_append.mp hh with (h1 | h2) | h3
-        · exact ih (sizeOf A) (by subst hn; simp_wf; omega) A rfl A' hA'
-            (fun _ h' => he _ (List.mem_append_left _ (List.mem_append_left _ h'))) h h1
-        · exact ih (sizeOf v) (by subst hn; simp_wf; omega) v rfl v' hv'
-            (fun _ h' => he _ (List.mem_append_left _ (List.mem_append_right _ h'))) h h2
-        · exact ih (sizeOf b) (by subst hn; simp_wf; omega) b rfl b' hb'
+        rcases List.mem_append.mp hh with h12 | h3
+        · rcases List.mem_append.mp h12 with h1 | h2
+          · exact ih (sizeOf A) (by subst hn; simp_wf) A rfl A' hA'
+              (fun _ h' => he _ (List.mem_append_left _ (List.mem_append_left _ h'))) h h1
+          · exact ih (sizeOf v) (by subst hn; simp_wf) v rfl v' hv'
+              (fun _ h' => he _ (List.mem_append_left _ (List.mem_append_right _ h'))) h h2
+        · exact ih (sizeOf b) (by subst hn; simp_wf) b rfl b' hb'
             (fun _ h' => he _ (List.mem_append_right _ h')) h h3
       | proj o i x =>
         dsimp only at hr
@@ -21069,7 +21070,7 @@ private theorem restoreExprT_heads {Q : GenHead → Prop}
         intro h hh
         rcases List.mem_cons.mp hh with rfl | hx
         · exact he _ List.mem_cons_self
-        · exact ih (sizeOf x) (by subst hn; simp_wf; omega) x rfl x' hx'
+        · exact ih (sizeOf x) (by subst hn; simp_wf) x rfl x' hx'
             (fun _ h' => he _ (List.mem_cons_of_mem _ h')) h hx
       | bound _ | free _ | sort _ | const _ _ | natLit _ | strLit _ =>
         cases Option.some.inj hr; exact he
@@ -21087,7 +21088,7 @@ private theorem restoreExprT_heads {Q : GenHead → Prop}
           intro xs
           induction xs with
           | nil => intro ys hys r hr; cases Option.some.inj hys; cases hr
-          | cons a as iha =>
+          | cons a rest iha =>
             intro ys hys
             simp only [List.mapM_cons, Bind.bind, Pure.pure, Option.bind_eq_some_iff, Option.some.injEq] at hys
             obtain ⟨y, hy, ys', hys', rfl⟩ := hys
@@ -21149,7 +21150,7 @@ private theorem genTerm_toTerm?_heads :
     cases Option.some.inj h; cases hn
   | .const hd _, _, h, n, hn => by
     cases hd with
-    | name m =>
+    | «name» m =>
       cases Option.some.inj h
       simp only [Model.Term.mentions, List.mem_singleton] at hn
       subst hn; exact List.mem_singleton_self _
@@ -21175,13 +21176,14 @@ private theorem genTerm_toTerm?_heads :
   | .letE t v b, _, h, n, hn => by
     simp only [GenTerm.toTerm?, Bind.bind, Pure.pure, Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨tt, htt, tv, htv, tb, htb, rfl⟩ := h
-    rcases List.mem_append.mp hn with (h1 | h2) | h3
-    · exact List.mem_append_left _ (List.mem_append_left _ (genTerm_toTerm?_heads t tt htt n h1))
-    · exact List.mem_append_left _ (List.mem_append_right _ (genTerm_toTerm?_heads v tv htv n h2))
+    rcases List.mem_append.mp hn with h12 | h3
+    · rcases List.mem_append.mp h12 with h1 | h2
+      · exact List.mem_append_left _ (List.mem_append_left _ (genTerm_toTerm?_heads t tt htt n h1))
+      · exact List.mem_append_left _ (List.mem_append_right _ (genTerm_toTerm?_heads v tv htv n h2))
     · exact List.mem_append_right _ (genTerm_toTerm?_heads b tb htb n h3)
   | .proj o _ s, _, h, n, hn => by
     cases o with
-    | name nm =>
+    | «name» nm =>
       simp only [GenTerm.toTerm?, Bind.bind, Pure.pure, Option.bind_eq_some_iff, Option.some.injEq] at h
       obtain ⟨ts, hts, rfl⟩ := h
       rcases List.mem_cons.mp hn with rfl | hs
@@ -21382,7 +21384,7 @@ private theorem restore_package_refs_closed {C : Model.Name → Prop}
         obtain ⟨cn, hcn, rfl⟩ := Option.map_eq_some_iff.mp ht
         exact auxTemplate_heads ((hreg ⟨a, ha⟩).2.1 cn (List.mem_of_getElem? hcn)) (hreg ⟨a, ha⟩).2.2.1
       · cases ht
-    | name _ | privRec _ => simp [blockStageRestoreMaps] at ht
+    | «name» _ | privRec _ => simp [blockStageRestoreMaps] at ht
   have hrecM : ∀ hd hd', GenHeadClosed C reg.length hd →
       (blockStageRestoreMaps b reg genP ctorNames).recName hd = some hd' →
       GenHeadClosed C reg.length hd' := by
@@ -21392,7 +21394,7 @@ private theorem restore_package_refs_closed {C : Model.Name → Prop}
       simp only [blockStageRestoreMaps] at hr
       obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hr
       exact (hreg ⟨a, hhd⟩).2.2.2 t ht
-    | name _ | privFam _ | privCtor _ _ => simp [blockStageRestoreMaps] at hr
+    | «name» _ | privFam _ | privCtor _ _ => simp [blockStageRestoreMaps] at hr
   have hownM : ∀ hd hd', GenHeadClosed C reg.length hd →
       (blockStageRestoreMaps b reg genP ctorNames).ownerName hd = some hd' →
       GenHeadClosed C reg.length hd' := by
@@ -21407,7 +21409,7 @@ private theorem restore_package_refs_closed {C : Model.Name → Prop}
       rw [List.getElem?_eq_getElem ha] at he
       cases Option.some.inj he
       exact (hreg ⟨a, ha⟩).1
-    | name _ | privCtor _ _ | privRec _ => simp [blockStageRestoreMaps] at ho
+    | «name» _ | privCtor _ _ | privRec _ => simp [blockStageRestoreMaps] at ho
   have hctorM : ∀ hd hd', GenHeadClosed C reg.length hd →
       (blockStageRestoreMaps b reg genP ctorNames).ctorLabel hd = some hd' →
       GenHeadClosed C reg.length hd' := by
@@ -21420,7 +21422,7 @@ private theorem restore_package_refs_closed {C : Model.Name → Prop}
         obtain ⟨cn, hcn, rfl⟩ := Option.map_eq_some_iff.mp hc
         exact (hreg ⟨a, ha⟩).2.1 cn (List.mem_of_getElem? hcn)
       · cases hc
-    | name _ | privFam _ | privRec _ => simp [blockStageRestoreMaps] at hc
+    | «name» _ | privFam _ | privRec _ => simp [blockStageRestoreMaps] at hc
   have hrestClosed : ∀ m ∈ restored,
       GenHeadClosed C reg.length m.name ∧ GenHeadClosed C reg.length m.owner ∧
       (∀ h ∈ openTermHeads m.type, GenHeadClosed C reg.length h) ∧
