@@ -629,7 +629,7 @@ mod tests {
 
     #[test]
     fn lsp_kernel_refusal_emits_error_and_runs_fallback_when_formatting_fails() {
-        use crate::kernel::{report::{Exception, Report}, worker::{Fallback, Refusal}};
+        use crate::kernel::{report::{Exception, Report}, worker::{Fallback, Refusal, WireName}};
         use crate::syntax::{Info, Node};
         let mut el = elab();
         let prop = el.m.st.prop();
@@ -654,13 +654,13 @@ mod tests {
         };
         let refusals = vec![
             Refusal {
-                name: crate::kernel::WireName::of(&el.m.st.names, first),
+                name: WireName::of(&el.m.st.names, first),
                 message: "type mismatch".into(),
                 report: Some(report),
                 fallback: Fallback::None,
             },
             Refusal {
-                name: crate::kernel::WireName::of(&el.m.st.names, second),
+                name: WireName::of(&el.m.st.names, second),
                 message: "unknown constant".into(),
                 report: None,
                 fallback: Fallback::None,

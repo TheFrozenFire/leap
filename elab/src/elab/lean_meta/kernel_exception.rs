@@ -370,7 +370,9 @@ pub(super) fn kernel_result<C: Core, T>(rt: &mut Rt<H<C>>, rep: Option<&Report>,
 /// exception, `Leap.nativeKernelMessage`).
 pub(in crate::elab) fn log_refusal<C: Core>(e: &mut crate::elab::Elab<C>, reference: &crate::syntax::Syntax, rep: &Report) -> crate::meta::R<()> {
     let Some(mut meta) = super::Meta::enter(e) else {
-        return Err(crate::meta::Ex::trap("kernel refusal formatting requires the meta layer"));
+        return Err(crate::meta::Ex::trap(lean_rt::interp::Trap(
+            "kernel refusal formatting requires the meta layer".into(),
+        )));
     };
     let rt = &mut meta.rt;
     let result = (|| -> crate::meta::R<()> {
