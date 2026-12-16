@@ -361,7 +361,8 @@ fn install_prefetched_artifact(
     } else {
         super::driver::enter_module(cx, module);
     }
-    if load_entries && !needs_repack {
+    let defer_commit_side_effects = needs_repack || (!is_zygote && from_user_cache);
+    if load_entries && !defer_commit_side_effects {
         crate::elab::lean_meta::install_module_entries(
             &mut cx.e, module, &artifact, output.entries_immutable,
             output.cold_entries_immutable, output.cold_entries_exts.take(),
@@ -397,7 +398,7 @@ fn install_prefetched_artifact(
     }
     let mapped = crate::env::MappedModule::deferred(artifact.path.clone(), const_off, const_len, artifact.hash);
     let mapped_mod = meta.env.add_mapped_module(mapped);
-    if !needs_repack {
+    if !defer_commit_side_effects {
         for (wf_idx, name) in &wf_names {
             meta.env.push_lazy_wf(*name, mapped_mod, *wf_idx, index);
         }
@@ -606,26 +607,55 @@ fn install_prefetched_artifact(
         if is_zygote && defer_kernel {
             meta.kernel_deferred.push((native.clone(), at.clone(), from_user_cache));
         } else {
-            meta.with_live_kernel(|kernel| {
+            let import_res = meta.with_live_kernel(|kernel| {
                 match (is_zygote, from_user_cache) {
                     (true, false) => kernel.import_section_async(native.clone(), at.clone()),
                     (false, false) => kernel.import_section(native.clone(), at.clone()),
                     (true, true) => kernel.import_cached_section_async(native.clone(), at.clone()),
                     (false, true) => kernel.import_cached_section(native.clone(), at.clone()),
                 }
-            }).expect("checkpoint imports use the kernel")
-                .unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}"));
+            }).expect("checkpoint imports use the kernel");
+            if let Err(err) = import_res {
+                let alive = cx.e.m.kernel.as_mut().is_some_and(|k| k.alive());
+                if !is_zygote && from_user_cache && alive {
+                    eprintln!("{module}: cached kernel import refused, rebuilding: {err}");
+                    cx.artifacts.truncate_partial_axioms(prev_partial_axioms);
+                    super::driver::forget_since(&mut cx.e.m, first_env);
+                    if let Some(modules) = cx.e.m.modules.as_mut() {
+                        modules.rollback_module_consts(index, first_env);
+                    }
+                    cx.e.m.entries_changed();
+                    cx.e.reset();
+                    return None;
+                }
+                panic!("{module}: installing its kernel section: {err}");
+            }
             if is_zygote {
-                meta.kernel_replayed.push((native.clone(), at.clone(), from_user_cache));
+                cx.e.m.kernel_replayed.push((native.clone(), at.clone(), from_user_cache));
             }
         }
-        meta.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
-        if meta.root_kernels.sources.partial_axioms.len() == prev_partial_axioms {
-            meta.root_kernels.sources.partial_axioms.extend_from_slice(&cx.artifacts.partial_axioms()[prev_partial_axioms..]);
+        if defer_commit_side_effects {
+            for (wf_idx, name) in wf_names {
+                cx.e.m.env.push_lazy_wf(name, mapped_mod, wf_idx, index);
+            }
+            for (struct_idx, name) in structural_names {
+                cx.e.m.env.push_lazy_structural(name, mapped_mod, struct_idx, index);
+            }
+        }
+        cx.e.m.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
+        if cx.e.m.root_kernels.sources.partial_axioms.len() == prev_partial_axioms {
+            cx.e.m.root_kernels.sources.partial_axioms.extend_from_slice(&cx.artifacts.partial_axioms()[prev_partial_axioms..]);
         } else {
-            meta.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
+            cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
         }
         cx.artifacts.set_kernel(k, kernel_hash);
+        if defer_commit_side_effects && load_entries {
+            crate::elab::lean_meta::install_module_entries(
+                &mut cx.e, module, &artifact, output.entries_immutable,
+                output.cold_entries_immutable, output.cold_entries_exts.take(),
+                output.ir_immutable, output.ir_exts.take(), output.ir_decls.take(),
+            ).expect("read module entries");
+        }
     }
     let meta = &mut cx.e.m;
     meta.kernel_pending.clear();
@@ -2727,8 +2757,8 @@ impl<'a> Zygote<'a> {
     /// without blocking lane dispatch. Returns `true` if `return_freed_memory()` was already called.
     pub(super) fn poll_restages(&mut self) -> bool {
         let mut reclaimed = false;
-        if let Some(kernel) = self.cx.e.m.kernel.as_mut() {
-            let _ = kernel.drain_ready();
+        if let Some(res) = self.cx.e.m.with_live_kernel(|kernel| kernel.drain_ready()) {
+            res.unwrap_or_else(|e| panic!("zygote kernel import failed: {e}"));
         }
         if let Some(pending) = &self.pending_kernel_restage {
             let current_pid = self.cx.e.m.kernel.as_ref().and_then(|k| k.worker_pid());
