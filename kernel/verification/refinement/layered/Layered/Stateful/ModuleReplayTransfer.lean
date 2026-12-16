@@ -511,8 +511,6 @@ private theorem replay_check_relocation_src {own : Option InputId} {s : parse.In
     exact (body_lift_ok ran).1
 
 private theorem replay_declaration_name_src {own : Option InputId} {s : parse.Input} {key : U32}
-    (localNone : s.views.local.flat = none) (copyNone : s.views.copy_of.flat = none)
-    (mintNone : s.views.minted.flat = none)
     (decls : ∀ fm, s.env.decls.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (closures : FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
@@ -527,15 +525,12 @@ private theorem replay_declaration_name_src {own : Option InputId} {s : parse.In
   intro q rest out legal ran
   rw [Twin.Body.Kernel.parse.views.Input.replay_declaration_name.eq_body] at ran
   unfold parse.views.Input.replay_declaration_name
-  exact parse.views.Input.view_declaration_name_src
-    (fun fm flat => by rw [localNone] at flat; cases flat)
-    (fun fm flat => by rw [copyNone] at flat; cases flat)
-    (fun fm flat => by rw [mintNone] at flat; cases flat) decls closures names keys interner map legal ran
+  exact parse.views.Input.view_declaration_name_src decls closures names keys interner map legal ran
 
 
 private def ReplayDirectoryOK (s : parse.Input) : Prop :=
   s.env.compact_name_intern = none ∧ Layered.Check.NameTablesOK s.env ∧
-  s.views.«local».flat = none ∧ s.views.minted.flat = none ∧ s.views.copy_of.flat = none ∧
+  s.views.«local».flat = none ∧
   FlatBaseOK GetKind.VecU64.kind.record s.views.closures ∧
   FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.env.names.base ∧
   FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord s.env.name_keys.base ∧
@@ -554,11 +549,9 @@ private theorem ReplayDirectoryOK.transport {s out : parse.Input} (prior : Repla
     (intern : out.env.name_intern.flat = s.env.name_intern.flat)
     (decls : out.env.decls.flat = s.env.decls.flat)
     (localMap : out.views.«local».flat = s.views.«local».flat)
-    (minted : out.views.minted.flat = s.views.minted.flat)
-    (copies : out.views.copy_of = s.views.copy_of)
     (closures : out.views.closures = s.views.closures) : ReplayDirectoryOK out := by
-  obtain ⟨_, _, localNone, mintNone, copyNone, closureOK, namesOK, keysOK, internOK, mapOK, declsOK⟩ := prior
-  exact ⟨compact, tables, localMap.trans localNone, minted.trans mintNone, copies ▸ copyNone,
+  obtain ⟨_, _, localNone, closureOK, namesOK, keysOK, internOK, mapOK, declsOK⟩ := prior
+  exact ⟨compact, tables, localMap.trans localNone,
     closures ▸ closureOK, names ▸ namesOK, keys ▸ keysOK, intern ▸ internOK, display ▸ mapOK, decls ▸ declsOK⟩
 
 private theorem ReplayDirectoryOK.str_name {s : parse.Input} {pre key : U32}
@@ -569,7 +562,7 @@ private theorem ReplayDirectoryOK.str_name {s : parse.Input} {pre key : U32}
     Layered.Check.intern_name_in_frame (by intro eq; cases eq) intern
   exact prior.transport (Layered.Check.str_name_compact prior.1 call)
     (Layered.Check.str_name_tables prior.2.1 prior.1 call).1 names keys display interner rfl
-    rfl rfl rfl rfl
+    rfl rfl
 
 private theorem ReplayDirectoryOK.replay_name {s out : parse.Input} {pre key : U32}
     (prior : ReplayDirectoryOK s)
@@ -579,11 +572,11 @@ private theorem ReplayDirectoryOK.replay_name {s out : parse.Input} {pre key : U
   have frame := (Layered.Check.ModuleCodec.view_declaration_name_frame call).1
   obtain ⟨compact, decls, names, keys, display, interner⟩ :=
     RegisterInstalledProof.decoderNameSteps_backing frame.2.2.2.2 prior.1
-  obtain ⟨localMap, minted, copies⟩ :=
+  obtain ⟨localMap, _, _⟩ :=
     Layered.Check.ModuleCodec.view_declaration_name_map_backing call
   exact prior.transport compact (frame.2.2.1 prior.2.1 prior.1).1
     names keys display interner (congrArg (·.flat) decls)
-    localMap minted copies (congrArg (·.2.2.2.1) frame.owners)
+    localMap (congrArg (·.2.2.2.1) frame.owners)
 
 private noncomputable abbrev directoryContains := storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
   U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
@@ -1502,21 +1495,21 @@ private theorem replay_directory_block_with_backing {owner : Option InputId}
     (seen := seen) (block := ordinal) (tag := tag) (imports := imports) (reader := rd)
     (fun _ _ _ _ _ _ _ _ q rest out legal ran => by
       exact (replay_directory_members_src ReplayDirectoryOK
-        (fun _ _ p _ _ _ legal ran => parse.views.Input.artifact_has_copy_component_src p.2.2.2.2.2.2.2.1 legal ran)
-        (fun _ _ p _ _ _ legal ran => env.Environment.name_key_src p.2.2.2.2.2.2.2.1 legal ran)
+        (fun _ _ p _ _ _ legal ran => parse.views.Input.artifact_has_copy_component_src p.2.2.2.2.2.1 legal ran)
+        (fun _ _ p _ _ _ legal ran => env.Environment.name_key_src p.2.2.2.2.2.1 legal ran)
         (fun s key text p q rest out legal ran => by
           have backing := p
-          obtain ⟨_, _, _, _, _, _, names, keys, intern, display, _⟩ := backing
+          obtain ⟨_, _, _, _, names, keys, intern, display, _⟩ := backing
           have source := env.Environment.str_name_src names keys intern display legal ran
           exact ⟨source, p.str_name source⟩)
         (fun s key p q rest out legal ran => by
           have backing := p
-          obtain ⟨_, _, loc, mint, copies, closure, names, keys, intern, display, decls⟩ := backing
-          have source := replay_declaration_name_src loc copies mint decls closure names keys intern display
+          obtain ⟨_, _, _, closure, names, keys, intern, display, decls⟩ := backing
+          have source := replay_declaration_name_src decls closure names keys intern display
             q rest out legal ran
           exact ⟨source, p.replay_name source⟩)
-        (fun _ _ _ p => replay_check_relocation_src p.2.2.2.2.2.2.1)
-        (fun _ _ p => replay_directory_contains_src p.2.2.2.2.2.2.2.2.2.2)
+        (fun _ _ _ p => replay_check_relocation_src p.2.2.2.2.1)
+        (fun _ _ p => replay_directory_contains_src p.2.2.2.2.2.2.2.2)
         phys q rest out legal ran).1)
     q rest out legal ran
   refine ⟨source, ?_⟩
@@ -1570,7 +1563,7 @@ private theorem replay_construct_artifact_src {s : parse.Input} {node : expr_ast
     scope_backend.Storage.construct_artifact s.t.scope node leaf = .ok (fresh, scope) ∧
       ReplayTermsOK { s with t := { s.t with scope } } := by
   obtain ⟨store, hints, names, decls⟩ := physical
-  have call := scope_backend.Storage.construct_artifact_src store hints legal run
+  have call := scope_backend.Storage.construct_artifact_src store legal run
   have source : s.t.scope.node node leaf true = .ok (fresh, scope) := call
   have preserved := (construct_artifact_backing (t := s.t) call).1
   have wf := Layered.Terms.storage_node_spec store source
@@ -2014,7 +2007,7 @@ private theorem replay_spelling_src {o : Option InputId} {s : parse.Input} {text
     ReplayTransfer o (Twin.Body.Kernel.parse.views.Input.spelling s text)
       (parse.views.Input.spelling s text) := by
   intro q rest out legal ran
-  apply parse.views.Input.spelling_src ?_ (fun _ _ _ => phys.2.1) ?_
+  apply parse.views.Input.spelling_src ?_ ?_
     (fun _ _ => phys.2.2.2.1) legal ran
   · intro m found fm flat
     change Result.ok s.env.name_map.deref = Result.ok m at found
@@ -2355,22 +2348,20 @@ theorem read_directory_src {owner : Option InputId}
     {input : parse.Input} {reader : parse.artifact.wire.Reader} {imports : Slice parse.artifact.InstalledRows}
     {rows : parse.artifact.arena.Rows} {tag : parse.artifact.manifest.Provenance}
     {q rest : Cursor pureSignature} {out} {table : U32 → Option env.Decl} (packed : RepPacked input table)
-    (localNone : input.views.«local».flat = none) (mintNone : input.views.minted.flat = none)
-    (copyNone : input.views.copy_of.flat = none)
+    (localNone : input.views.«local».flat = none)
     (closures : FlatBaseOK GetKind.VecU64.kind.record input.views.closures)
     (legal : AllReplies (LegalReply pureClosures owner) q)
     (ran : (Twin.Body.Kernel.parse.artifact.decls.read_directory input reader imports rows tag).eval
       (Twin.Body.Kernel.parse.artifact.decls.read_directory input reader imports rows tag).entry q =
         .ok (out, rest)) :
     parse.artifact.decls.read_directory input reader imports rows tag = .ok out ∧
-      out.2.1.views.«local».flat = none ∧ out.2.1.views.minted.flat = none ∧
-      out.2.1.views.copy_of.flat = none ∧ FlatBaseOK GetKind.VecU64.kind.record out.2.1.views.closures := by
-  obtain ⟨source, _, _, loc, mint, copies, closure, _⟩ := replay_read_directory_src
-    ⟨packed.compactNone, packed.keys.keys.tables, localNone, mintNone, copyNone, closures,
+      out.2.1.views.«local».flat = none ∧ FlatBaseOK GetKind.VecU64.kind.record out.2.1.views.closures := by
+  obtain ⟨source, _, _, loc, closure, _⟩ := replay_read_directory_src
+    ⟨packed.compactNone, packed.keys.keys.tables, localNone, closures,
       packed.namesBase, packed.nameKeysBase, fun fm hf => (packed.nameInternFlat.flatOK fm hf).1,
       fun fm hf => (packed.nameMapFlat.flatOK fm hf).1, fun fm hf => (packed.declsFlat.flatOK fm hf).1⟩
     legal ran
-  exact ⟨source, loc, mint, copies, closure⟩
+  exact ⟨source, loc, closure⟩
 
 /-- Transfer the term reader with the occupied storage and its backing hint maps. -/
 theorem read_terms_src {owner : Option InputId}

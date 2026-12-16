@@ -410,15 +410,10 @@ private theorem check_string_literals_src_of_fields {inp input input1 : parse.In
   have hdcM : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
     rw [hdc']; exact hp.declMap
-  have hlc : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash input.views.«local» = Result.ok len → len ≠ 0#usize →
-      ∀ fm, input.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-    rw [hvw]; exact hv.localMap
   have hcl : ∀ current, input.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record input.views.closures := by
     rw [hvw]; exact hv.closures
-  exact parse.Input.check_string_literals_src hpk hex hla hlv hnm hnmM hdcM hlc hcl legal clRun
+  exact parse.Input.check_string_literals_src hpk hex hla hlv hnm hnmM hdcM hcl legal clRun
 
 open Leap.Host.Occurrence Leap.Host.Accessors in
 theorem check_block_literals_loop0_src {inp : parse.Input} {rows : U32 → Option env.Decl}
@@ -534,7 +529,7 @@ open Leap.Statement Leap.EndStatement Layered.Sim Layered.Session Layered.Check 
 
 set_option hygiene false in
 /-- Close a `validate_all` iteration from the validated input `X`, given its reads `namesX`, `nameMapX`, `declMapX`,
-`tstoreX`, `tlevelsX`, `tinstX`, `tmapX`, `thintsX`, `hintsX`, `envX` and `viewsX`: read the context, validate the row
+`tstoreX`, `tlevelsX`, `tinstX`, `tmapX`, `envX` and `viewsX`: read the context, validate the row
 against the reserved signatures, and either stop with the refusal or continue the walk on the updated terms. -/
 local macro "validate_all_tail " X:term:max legalX:ident : tactic => `(tactic| (
   obtain ⟨context, ctxRun, run0⟩ := bind_lift_ok run0
@@ -546,7 +541,7 @@ local macro "validate_all_tail " X:term:max legalX:ident : tactic => `(tactic| (
   obtain rfl : d = d2 := Result.ok_injective (dRun.symm.trans d2Run)
   rw [bind_ok]
   obtain ⟨⟨r2, t'⟩, mid5, valRun, run0⟩ := bind_body_ok run0
-  have valSrc := builtins.validate_flat_src namesX nameMapX declMapX tstoreX.terms.store tlevelsX tmapX hintsX
+  have valSrc := builtins.validate_flat_src namesX nameMapX declMapX tstoreX.terms.store tlevelsX tmapX
     $legalX valRun
   obtain ⟨_, cut5⟩ := body_prefix _ _ valRun
   have legal5 := allReplies_suffix (cut5 ▸ $legalX)
@@ -556,8 +551,7 @@ local macro "validate_all_tail " X:term:max legalX:ident : tactic => `(tactic| (
   | Ok _ =>
     obtain ⟨storeY, levelsY, instY, -⟩ := Layered.Check.builtins_validate_priv_ext tstoreX tlevelsX tinstX valSrc
     exact ih () _ _ _ _ (MBody.evalWith_call_ok run0) envX viewsX storeY levelsY instY
-      (fun fm flat => tmapX fm ((Layered.Session.validate_mapKeep valSrc).symm.trans flat))
-      ((Layered.Stateful.builtins_validate_backing valSrc).hintBasesUnpacked thintsX) legal5))
+      (fun fm flat => tmapX fm ((Layered.Session.validate_mapKeep valSrc).symm.trans flat)) legal5))
 
 private theorem validate_all_missing_src {c : inductive.validate_all.closure} {u : Unit} {msg : String}
     {o : Option InputId} {q rest : Cursor pureSignature}
@@ -587,10 +581,6 @@ private theorem validate_all_missing_src {c : inductive.validate_all.closure} {u
 the entry, which the walk keeps. -/
 private theorem validate_rules_src {s : parse.Input} {rows : U32 → Option env.Decl}
     {o : Option InputId} (store : RepStoreCore s rows)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     {iter : core.slice.iter.Iter env.Rule} {input : parse.Input} {n0 : U32}
@@ -635,7 +625,7 @@ private theorem validate_rules_src {s : parse.Input} {rows : U32 → Option env.
     obtain ⟨⟨r1, inp1⟩, mid, depRun, run0⟩ := bind_body_ok run0
     have depSrc := parse.Input.check_dependencies_src scope0.packed scope0.extra scope0.level_args levels0
       (env0 ▸ store.keys.tables.1) (env0 ▸ store.nameMap) (env0 ▸ store.declMap)
-      (views0 ▸ localMap) (views0 ▸ closures) legal0 depRun
+      (views0 ▸ closures) legal0 depRun
     obtain ⟨_, cut⟩ := body_prefix _ _ depRun
     have legal1 := allReplies_suffix (cut ▸ legal0)
     refine (?_ : Aeneas.Std.bind (parse.Input.check_dependencies inp rule.rhs) _ = _)
@@ -656,10 +646,6 @@ theorem inductive.validate_all_src {s out : parse.Input} {rows : U32 → Option 
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {o : Option InputId} {q rest : Cursor pureSignature}
     (store : RepStoreCore s rows)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -679,14 +665,12 @@ theorem inductive.validate_all_src {s out : parse.Input} {rows : U32 → Option 
       InstOK p.2.t →
       (∀ fm, p.2.t.u.map.base.flat = some fm →
         FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
-      ((alloc.sync.Arc.deref p.2.t.scope.hints.heads.base).flat = none ∧
-        (alloc.sync.Arc.deref p.2.t.scope.hints.previous.base).flat = none) →
       AllReplies (LegalReply pureClosures o) q →
       inductive.validate_all_loop0 p.1 p.2 = .ok w)
     _ ?_ () (iter, s) q (r, out) rest run rfl rfl store.terms.store store.terms.levels store.terms.inst
-    store.levelMap store.hintBasesUnpacked legal
-  intro _ ⟨it, inp⟩ callCore ih cursor w tail run0 env0 views0 tstore0 tlevels0 tinst0 tmap0 thints0 legal0
-  dsimp only at env0 views0 tstore0 tlevels0 tinst0 tmap0 thints0 run0 ⊢
+    store.levelMap legal
+  intro _ ⟨it, inp⟩ callCore ih cursor w tail run0 env0 views0 tstore0 tlevels0 tinst0 tmap0 legal0
+  dsimp only at env0 views0 tstore0 tlevels0 tinst0 tmap0 run0 ⊢
   rw [inductive.validate_all_loop0]
   obtain ⟨⟨next, it1⟩, nextRun, run0⟩ := bind_lift_ok run0
   rw [nextRun, bind_ok]
@@ -740,7 +724,7 @@ theorem inductive.validate_all_src {s out : parse.Input} {rows : U32 → Option 
       obtain ⟨⟨r1, inp1⟩, mid3, depRun, run0⟩ := bind_body_ok run0
       have depSrc := parse.Input.check_dependencies_src tstore0.terms.store.packed tstore0.terms.store.extra
         tstore0.terms.store.level_args tlevels0.mem namesWF (env0 ▸ store.nameMap) declMap
-        (views0 ▸ localMap) (views0 ▸ closures) legal1 depRun
+        (views0 ▸ closures) legal1 depRun
       obtain ⟨_, cut3⟩ := body_prefix _ _ depRun
       have legal3 := allReplies_suffix (cut3 ▸ legal1)
       obtain ⟨env1, t1, -⟩ := Layered.Check.check_dependencies_frame depSrc
@@ -768,22 +752,12 @@ theorem inductive.validate_all_src {s out : parse.Input} {rows : U32 → Option 
       have tinstX : InstOK inp1.t := tX ▸ tinst0
       have tmapX : ∀ fm, inp1.t.u.map.base.flat = some fm →
           FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := tX ▸ tmap0
-      have thintsX : (alloc.sync.Arc.deref inp1.t.scope.hints.heads.base).flat = none ∧
-          (alloc.sync.Arc.deref inp1.t.scope.hints.previous.base).flat = none := tX ▸ thints0
-      have hintsX : Layered.Stateful.EvalPollSim.HintBasesFlatOK inp1.t.scope.hints := by
-        refine ⟨?_, ?_⟩
-        · intro _ flat
-          rw [thintsX.1] at flat
-          cases flat
-        · intro _ flat
-          rw [thintsX.2] at flat
-          cases flat
       clear tX
       split
       · rename_i i i1 i2 i3 rules b i4
         obtain ⟨iter2, iterRun, kindRun⟩ := bind_lift_ok kindRun
         obtain ⟨s1, mid6, innerRun, kindRun⟩ := bind_body_ok kindRun
-        have innerSrc := validate_rules_src store localMap closures (env1.trans env0) (views1.trans views0)
+        have innerSrc := validate_rules_src store closures (env1.trans env0) (views1.trans views0)
           (t1 ▸ tstore0.terms.store) (t1 ▸ tlevels0.mem) legal3 innerRun
         obtain ⟨_, cut6⟩ := body_prefix _ _ innerRun
         have legal6 := allReplies_suffix (cut6 ▸ legal3)
@@ -815,16 +789,6 @@ theorem inductive.validate_all_src {s out : parse.Input} {rows : U32 → Option 
           have tinstX : InstOK i5.t := tX ▸ tinst0
           have tmapX : ∀ fm, i5.t.u.map.base.flat = some fm →
               FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := tX ▸ tmap0
-          have thintsX : (alloc.sync.Arc.deref i5.t.scope.hints.heads.base).flat = none ∧
-              (alloc.sync.Arc.deref i5.t.scope.hints.previous.base).flat = none := tX ▸ thints0
-          have hintsX : Layered.Stateful.EvalPollSim.HintBasesFlatOK i5.t.scope.hints := by
-            refine ⟨?_, ?_⟩
-            · intro _ flat
-              rw [thintsX.1] at flat
-              cases flat
-            · intro _ flat
-              rw [thintsX.2] at flat
-              cases flat
           validate_all_tail i5 legal6
       · rename_i notRecursor
         obtain ⟨rfl, rfl⟩ : sv = Sum.inl (inp1, it1) ∧ mid3 = mid4 := by

@@ -1016,8 +1016,8 @@ theorem input_new_rep {threads : NonZeroUsize} {s : parse.Input}
   obtain ⟨hcur, hloc, hmin, hcop, hcopu, hcof, hcofu, hob, hoe, hol, hou⟩ := views_default_idle hmv
   refine ⟨ht, he, rfl, rfl, rfl, ⟨rfl, hcur, ⟨hloc.len, hloc.get⟩, ⟨hmin.len, hmin.get⟩,
     ⟨hcop.len, hcop.get, (journaled_none hcopu).mpr rfl⟩, ⟨hcof.len, hcof.get, (journaled_none hcofu).mpr rfl⟩,
-    hob, hoe, hol, owner_idle_len hob hoe, owner_idle_get hob hoe, views_default_partial hmv, by rw [hou], ⟨hmin.1, hcof.1⟩,
-    hloc.1, hcop.1, views_default_closures hmv⟩,
+    hob, hoe, hol, owner_idle_len hob hoe, owner_idle_get hob hoe, views_default_partial hmv, by rw [hou],
+    views_default_closures hmv⟩,
     indexMap_single_idle him, indexMap_single_idle him1, indexMap_default_idle him2,
     ⟨knownResolutions_of_context_new hc, hcf.1, by simp [hcf.2.1], fun text htext o hsp => ?_⟩,
     fun _ _ m hmem => ?_, fun _ _ m hmem => ?_, rfl, rfl, ⟨fun hs => (by cases hs), fun root nm' hdep _ => ?_⟩,
@@ -1242,7 +1242,7 @@ theorem interner_remove_backing {K V : Type} {hh : core.hash.Hash K} {he : core.
     (h : verified_interner.Interner.remove hh he hs hc pr I k = Result.ok (b, I')) :
     I'.leases = I.leases ∧ I'.base.flat.isNone = I.base.flat.isNone := by
   unfold verified_interner.Interner.remove at h
-  unwind h using [arc_exclusive_mut_eq, Leap.Image.map_remove_flat]
+  unwind h using [arc_exclusive_mut_eq, map_remove_flat]
   all_goals (cases Result.ok_injective h ; simp_all)
 
 theorem termHints_clear_backing {th th' : scope_backend.TermHints} {n : Usize} {b : Bool}

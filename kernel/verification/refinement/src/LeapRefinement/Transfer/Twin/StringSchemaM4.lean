@@ -1013,10 +1013,6 @@ theorem nbe.Known.resolved_string_literal_support_src {s : parse.Input}
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (declMap : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
@@ -1033,7 +1029,7 @@ theorem nbe.Known.resolved_string_literal_support_src {s : parse.Input}
     obtain ⟨nm, mid, lookup, run⟩ := body_bind_ok run
     rw [Twin.Body.Kernel.parse.Input.string_literal_support.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call.eq_body] at lookup
     rw [parse.views.Input.spelling_src
-      (fun _ hm => by cases Result.ok_injective hm; exact nameMap) localMap
+      (fun _ hm => by cases Result.ok_injective hm; exact nameMap)
       (fun _ hm => by cases Result.ok_injective hm; exact declMap) closures legal lookup, bind_ok]
     obtain ⟨_, pre⟩ := body_prefix _ _ lookup
     replace legal := allReplies_suffix (pre ▸ legal)
@@ -1051,10 +1047,6 @@ theorem parse.Input.string_literal_support_src {s out : parse.Input}
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (declMap : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
@@ -1071,14 +1063,14 @@ theorem parse.Input.string_literal_support_src {s out : parse.Input}
   obtain ⟨_, spellings, run⟩ := body_bind_lift_ok run
   rw [spellings, bind_ok]
   obtain ⟨deps, mid, scan, run⟩ := body_bind_ok run
-  rw [parse.Input.literal_dependencies_src nameMap declMap localMap closures names legal scan, bind_ok]
+  rw [parse.Input.literal_dependencies_src nameMap declMap closures names legal scan, bind_ok]
   cases deps with
   | Err err => exact (body_lift_ok run).1
   | Ok _ =>
     obtain ⟨_, pre⟩ := body_prefix _ _ scan
     have legalScan := allReplies_suffix (pre ▸ legal)
     obtain ⟨known, midKey, lookups, run⟩ := body_bind_ok run
-    have knownEq := nbe.Known.resolved_string_literal_support_src nameMap declMap localMap closures legalScan lookups
+    have knownEq := nbe.Known.resolved_string_literal_support_src nameMap declMap closures legalScan lookups
     dsimp only
     rw [knownEq, bind_ok]
     obtain ⟨_, preKey⟩ := body_prefix _ _ lookups
@@ -1105,10 +1097,6 @@ theorem parse.Input.check_string_literals_loop_src {s : parse.Input}
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (declMap : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -1156,7 +1144,7 @@ theorem parse.Input.check_string_literals_loop_src {s : parse.Input}
       case Str =>
         obtain ⟨⟨verdict, next⟩, _, check, stepRun⟩ := bind_body_ok stepRun
         rw [parse.Input.string_literal_support_src packed extra levelArgs levels names
-          nameMap declMap localMap closures legal check, bind_ok]
+          nameMap declMap closures legal check, bind_ok]
         simp only [Aeneas.Std.uncurry_apply_pair]
         obtain ⟨stepEq, rfl⟩ := MBody.evalWith_lift_ok stepRun
         have firstEq : Result.ok (.inr (.inr (verdict, next))) = Result.ok step := stepEq
@@ -1197,10 +1185,6 @@ theorem parse.Input.check_string_literals_src {s out : parse.Input} {root : U32}
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (declMap : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -1220,7 +1204,7 @@ theorem parse.Input.check_string_literals_src {s out : parse.Input} {root : U32}
   obtain ⟨result, _, loop, run⟩ := body_bind_ok run
   dsimp only
   rw [parse.Input.check_string_literals_loop_src packed extra levelArgs levels names
-    nameMap declMap localMap closures legal loop, bind_ok]
+    nameMap declMap closures legal loop, bind_ok]
   exact (body_lift_ok run).1
 
 end Leap.Host.Transfer

@@ -8087,7 +8087,7 @@ theorem fix_functional_wrapped_readP {v : native.Verifier} {G : Ghost} {Δ : Lay
   obtain ⟨left, happ⟩ := spine_fourth_is_app_right hspine hsliced hfour hlast
   have hnodeSrc : term.Terms.node v.en.t (.Lam dom functional) = .ok (wrapped, t') :=
     Leap.Host.Transfer.term.Terms.node_src st.store.terms.store st.levels.mem
-      st.store.hints.hintBasesUnpacked legal2 hlam
+      legal2 hlam
   obtain ⟨raw, hraw, _⟩ := st.envOK.valueClosed unary d val hints hrow hkind
   obtain ⟨rawDom, rawBody, hrawDom, hrawBody⟩ :
       ∃ rawDom rawBody, Leap.Refinement.Terms.RawTermDenotes (termCell v.en.t.scope) dom rawDom ∧
