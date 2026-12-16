@@ -1021,7 +1021,7 @@ private theorem checker_whnf_quotes {G : Ghost} {Δ : Ctx} {ck ck' : check.Check
     | Err _ => have := (Prod.mk.inj (Result.ok_injective h)).1; cases this
     | Ok u =>
       obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective h); cases hr
-      obtain ⟨G2, hq2, hck2, hc⟩ := certify_ok hq1.inv hq1.outer hcert
+      obtain ⟨G2, hq2, hck2, hc, -⟩ := certify_ok hq1.inv hq1.outer hcert
       refine ⟨G2, hq1.trans hq2, by rw [hck2, hck1], hq2.lt hq1.outer hlt1, ?_⟩
       rcases hc with rfl | hcertW
       · exact .inl rfl

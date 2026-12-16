@@ -167,11 +167,12 @@ theorem binder_locals_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U
             RawScoped ck'.en.t.scope e' (addQs F qs) ∧
             LocalsScoped ck'.en.t.scope ck'.en.locals.val (addQs F qs)) ∧
       qs.length = n.val ∧
-      ∀ r, RawTermDenotes (termCell ck.en.t.scope) ty r → LiteralBinderIds r ck.en.locals.val.length qs := by
+      (∀ r, RawTermDenotes (termCell ck.en.t.scope) ty r → LiteralBinderIds r ck.en.locals.val.length qs) ∧
+      NewLocalsReplayed ck.en ck'.en G' Δ := by
   unfold inductive.binder_locals at h
-  obtain ⟨G', qs, hq, hgR, hstR, hrun, hfr, hpeel, hlen, hlit⟩ :=
+  obtain ⟨G', qs, hq, hgR, hstR, hrun, hfr, hpeel, hlen, hlit, hrep⟩ :=
     binder_locals_loop_ok _ _ _ _ _ h vs ck' rfl G Δ hinv ho hty hgI ([] : List _) ⟨by simp [alloc.vec.Vec.new], .nil⟩
-  exact ⟨G', qs, hq, hgR, hstR, by simpa using hrun, hfr, hpeel, by simpa using hlen, hlit⟩
+  exact ⟨G', qs, hq, hgR, hstR, by simpa using hrun, hfr, hpeel, by simpa using hlen, hlit, hrep⟩
 
 /-- `inductive::motive_infos` (`inductive.rs:1520-1531`): each family of the block gets its motive
 certificate; all their handles are fresh locals in order. -/
@@ -189,17 +190,18 @@ theorem motive_infos_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {inds : 
       List.Forall₂ (fun i info => ∃ n0, ck.en.locals.val.length ≤ n0 ∧
         MotiveCert (engineWorld ck'.en) G'.locals Δ ck'.en ck'.gadgets n0 pqs levels elim i info) inds.val infos.val ∧
       OpenedRun ck'.en.t.scope ck'.en.locals (infos.val.flatMap infoHandles) qs ∧
-      ∀ q ∈ qs, ck.en.locals.val.length ≤ q.1.val := by
+      (∀ q ∈ qs, ck.en.locals.val.length ≤ q.1.val) ∧
+      NewLocalsReplayed ck.en ck'.en G' Δ := by
   unfold inductive.motive_infos at h
   obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
   cases Result.ok_injective hiter
-  obtain ⟨G', rest, qs', hq, hgR, hstR, hinf, hall, hrun, hfr⟩ :=
+  obtain ⟨G', rest, qs', hq, hgR, hstR, hinf, hall, hrun, hfr, hrep⟩ :=
     motive_infos_loop_ok params levels elim _ ck _ _ h infos ck' rfl G Δ hinv ho
       (by simpa [sliceRest] using htys) pqs hps ([] : List _) ⟨by simp [alloc.vec.Vec.new], .nil⟩ hpl hL
       (by simpa [sliceRest] using hcls) hgI
   simp [alloc.vec.Vec.new] at hinf
-  refine ⟨G', qs', hq, hgR, hstR, ?_, by simpa using hrun, hfr⟩
+  refine ⟨G', qs', hq, hgR, hstR, ?_, by simpa using hrun, hfr, hrep⟩
   rw [hinf]
   simpa [sliceRest] using hall
 #print axioms terms_param_levels_steps
@@ -412,7 +414,8 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
         (pqs.map fun q => RawTerm.free q.1) ((Is.map (·.2.2)).map fun q => RawTerm.free q.1)
         (Miv.map fun q => RawTerm.free q.1) Rs Is i0.params (Slice.len inds) k) decls.val (inds.val.zipIdx 0) ∧
       TeleScoped (fun _ => False) pqs ∧
-      ∀ r, RawTermDenotes (termCell ck.en.t.scope) i0.d.ty r → LiteralBinderIds r ck.en.locals.val.length pqs := by
+      (∀ r, RawTermDenotes (termCell ck.en.t.scope) i0.d.ty r → LiteralBinderIds r ck.en.locals.val.length pqs) ∧
+      NewLocalsReplayed ck.en ck'.en G' Δ := by
   unfold inductive.recursor_declarations at h
   obtain ⟨⟨reclevels, t⟩, hpl, h⟩ := bind_eq_ok h
   obtain ⟨i0, hi0, h⟩ := bind_eq_ok h
@@ -449,7 +452,7 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
     simpa using this
   have hty0 : i0.d.ty.val < termLen t.scope := by
     rw [hsT]; exact htys i0 (List.mem_of_getElem? hi0v)
-  obtain ⟨G1, pqs, hq1, hgI1, hst1, hrunP, hfrP, hpeelP, hlenP, hLitP⟩ :=
+  obtain ⟨G1, pqs, hq1, hgI1, hst1, hrunP, hfrP, hpeelP, hlenP, hLitP, hrep1⟩ :=
     binder_locals_ok hbl hinvT hoT hty0 (hgI.mono hqT.xN hqT.xL)
   have hq01 := hqT.trans hq1
   have hclsT : ∀ i ∈ inds.val, RawScoped t.scope i.d.ty (fun _ => False) := fun i hi => by
@@ -459,7 +462,7 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
   have htys1 : ∀ i ∈ inds.val, i.d.ty.val < termLen ck1.en.t.scope := fun i hi =>
     lt_of_lt_of_le (htys i hi) (arenaLen_le_of_extends ho.store.terms.store.packed hq1.outer.store.terms.store.packed hq01.xN.packed)
   have hdp : (alloc.vec.Vec.deref params).val = params.val := by simp [alloc.vec.Vec.deref]
-  obtain ⟨G2, qsM, hq2, hgI2, hst2, hcertsM, hrunM, hfrM⟩ := motive_infos_ok hmi hq1.inv hq1.outer htys1
+  obtain ⟨G2, qsM, hq2, hgI2, hst2, hcertsM, hrunM, hfrM, hrep2⟩ := motive_infos_ok hmi hq1.inv hq1.outer htys1
     (by rw [hdp]; exact hrunP.1) (fun q hq => by obtain ⟨v, hv⟩ := forall₂_mem_right hrunP.1 hq; exact hv.lt_len)
     hLP (fun i hi => (hclsT i hi).mono hq1.xN fun _ h => h) hgI1
   have hq02 := hq01.trans hq2
@@ -502,7 +505,7 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
     rw [hdm, hmotv, List.forall₂_map_left_iff, List.forall₂_map_right_iff]
     exact hIs.imp fun _ _ h => h.2.2.2
   -- the minor premises
-  obtain ⟨G3, hq3, hgI3, hst3, hlMA, opens, hlo, hcertsMin, hopw, hopf, Mq, hMq, hMqo, hMqf⟩ := minor_premises_ok hmp hq2.inv hq2.outer hne2
+  obtain ⟨G3, hq3, hgI3, hst3, hlMA, opens, hlo, hcertsMin, hopw, hopf, ⟨Mq, hMq, hMqo, hMqf⟩, hrep3⟩ := minor_premises_ok hmp hq2.inv hq2.outer hne2
     (by rw [hdp]; exact (hrunP.grow hq2.xN hq2.locals).1) hmq (hcr.imp fun _ _ hc => hc.mono hq02.xN) hlen hgI2
   have hq03 := hq02.trans hq3
   have hq13 := hq2.trans hq3
@@ -589,7 +592,9 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
     by rw [← hself]; simp [alloc.vec.Vec.deref], hMq.imp fun _ _ hv => hv.grow hq4'.xN hq4'.locals, hlens, hsMi, hn2,
     by rw [← hself]; simpa [alloc.vec.Vec.deref] using
       hcertsMin.imp fun _ _ hc => hc.mono hq4'.xN hq4'.locals (le_refl _) hst34,
-    by rw [hL]; exact hR.imp fun _ _ hr => hr.mono hq4'.xN, hpw, hdecls, hTP, fun r hr => hLitP r (by rw [hsT]; exact hr)⟩
+    by rw [hL]; exact hR.imp fun _ _ hr => hr.mono hq4'.xN, hpw, hdecls, hTP,
+    (fun r hr => hLitP r (by rw [hsT]; exact hr)),
+    (((hrep1.trans hq2 hrep2).trans hq3 hrep3).trans hq4' (.of_same_locals (by rw [hck4])))⟩
   obtain ⟨e', hpe, -⟩ := hpeelP
   exact ⟨e', hpe.mono hq13'.wx hq13'.ghost.locals hq13'.xN fun g hg => hst24 g (hst2 g hg)⟩
 #print axioms recursor_declarations_ok

@@ -1966,7 +1966,7 @@ private theorem recursor_declarations_cone_core {rows : U32 → Option env.Decl}
     lt_of_lt_of_le (htys i hi) (arenaLen_le_of_extends ho.store.terms.store.packed hq1.outer.store.terms.store.packed hq01.xN.packed)
   have hdp : (alloc.vec.Vec.deref params).val = params.val := by simp [alloc.vec.Vec.deref]
   -- Motive infos: both `ok` and `cone`
-  obtain ⟨G2, qsM, hq2, hgI2, hst2, hcertsM, hrunM, hfrM⟩ := motive_infos_ok hmi hq1.inv hq1.outer htys1
+  obtain ⟨G2, qsM, hq2, hgI2, hst2, hcertsM, hrunM, hfrM, -⟩ := motive_infos_ok hmi hq1.inv hq1.outer htys1
     (by rw [hdp]; exact hrunP.1) (fun q hq => by obtain ⟨v, hv⟩ := forall₂_mem_right hrunP.1 hq; exact hv.lt_len)
     hLP (fun i hi => (hclsT i hi).mono hq1.xN fun _ h0 => h0) hgI1
   have hCW1 := hCW.of_quotePost ho hq01
@@ -2023,7 +2023,7 @@ private theorem recursor_declarations_cone_core {rows : U32 → Option env.Decl}
     rw [hdm, hmotv, List.forall₂_map_left_iff, List.forall₂_map_right_iff]
     exact hIs.imp fun _ _ h0 => h0.2.2.2
   -- Minor premises and declarations
-  obtain ⟨G3, hq3, hgI3, hst3, hlMA, opens, hlo, hcertsMin, hopw, hopf, Mq, hMq, hMqo, hMqf⟩ := minor_premises_ok hmp hq2.inv hq2.outer hne2
+  obtain ⟨G3, hq3, hgI3, hst3, hlMA, opens, hlo, hcertsMin, hopw, hopf, ⟨Mq, hMq, hMqo, hMqf⟩, -⟩ := minor_premises_ok hmp hq2.inv hq2.outer hne2
     (by rw [hdp]; exact (hrunP.grow hq2.xN hq2.locals).1) hmq (hcr.imp fun _ _ hc => hc.mono hq02.xN) hlen hgI2
   have hq03 := hq02.trans hq3
   have hq13 := hq2.trans hq3
@@ -2241,10 +2241,11 @@ theorem recursor_inputs_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ : 
         (∀ i ∈ inds.val, RawConstIn ck.en.t.scope i.d.ty (SafeAllowed (engineWorld ck.en) K0)) →
         (∀ q ∈ pqs, ∀ c, ConstIn c q.2 → K0 c) ∧
         (∀ iq ∈ Is, ∀ q ∈ iq.1, ∀ c, ConstIn c q.2 → K0 c)) ∧
-      ∀ r, RawTermDenotes (termCell ck.en.t.scope) i0.d.ty r → LiteralBinderIds r ck.en.locals.val.length pqs := by
+      (∀ r, RawTermDenotes (termCell ck.en.t.scope) i0.d.ty r → LiteralBinderIds r ck.en.locals.val.length pqs) ∧
+      NewLocalsReplayed ck.en ck'.en G' Δ := by
   obtain ⟨G', self, i0, pqs, infos, Is, qsM, n0, ms, cas, opens, Miv, Rs,
     hq, hgI', hgad, hselfN, hselfU, hselfK, hi0, hlv, hpLen, hPv, hPeel, hMotV, hMotC, hIs, hOrd,
-    hqsM, hMinV, hMiv, hMivLen, hMivSmall, hn0, hMinC, hRs, hpw, hDecls, hTele, hlit⟩ :=
+    hqsM, hMinV, hMiv, hMivLen, hMivSmall, hn0, hMinC, hRs, hpw, hDecls, hTele, hlit, hrep⟩ :=
     recursor_declarations_ok h hinv ho htys hcr hlen hnames hcls hgI
   have hIsLen : Is.length = inds.val.length := hIs.length_eq.symm.trans hMotC.length_eq.symm
   have h0Lt : 0 < inds.val.length := by
@@ -2254,7 +2255,7 @@ theorem recursor_inputs_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ : 
   have h0Is : 0 < Is.length := hIsLen.symm ▸ h0Lt
   refine ⟨G', self, i0, pqs, infos, Is, qsM, n0, ms, cas, opens, Miv, Rs,
     hq, hgI', hgad, hselfN, hselfU, hselfK, hi0, hlv, hpLen, hPv, hPeel, hMotV, hMotC, hIs, hOrd,
-    hqsM, hMinV, hMiv, hMivLen, hMivSmall, hn0, hMinC, hRs, hpw, hDecls, hTele, ?_, ?_, hlit⟩
+    hqsM, hMinV, hMiv, hMivLen, hMivSmall, hn0, hMinC, hRs, hpw, hDecls, hTele, ?_, ?_, hlit, hrep⟩
   · intro K hu hCW hIndConst hIndName hCtorConst hCtorName hRecK hShapesConst hSafeHeads
     have hCone := recursor_declarations_cone h hinv ho hu hCW htys hcls hcr hlen hnames hgI
       hIndConst hIndName hCtorConst hCtorName (fun n hn _ => hRecK n hn) (fun i0' hi0' => by
