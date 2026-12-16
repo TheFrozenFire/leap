@@ -6494,6 +6494,75 @@ private theorem Worker.Engine.conv_loop0 (own : Option InputId) (t : term.Terms)
     cases Result.ok_injective (MBody.evalWith_lift_ok finish).1
     exact post
 
+private theorem Worker.Engine.k_constructor (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.k_constructor.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.k_constructor.index x)
+      (members Engine.k_constructor.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.k_constructor own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rcases x with ⟨en, induct, params, major⟩
+  rw [show members Engine.k_constructor.index = Engine.k_constructor.member from
+    member_eq% Engine.k_constructor.index] at run
+  unfold Engine.k_constructor.member at run
+  worker_result_frame en out
+  have kept := WorkerKept.refl en
+  have fixed := ready.1
+  iterate 2 worker_frame_child (exact kept)
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨node, read, run⟩ := bind_lift_ok run
+  clear read
+  cases node
+  case Neutral h sp =>
+    cases h
+    case Const n ls cls =>
+      by_cases wrong : (n != induct) = true
+      · cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_pos wrong).symm.trans run)).1
+        exact kept
+      replace run := (evalWith_dite_neg wrong).symm.trans run
+      iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+      obtain ⟨size, _, run⟩ := bind_lift_ok run
+      by_cases small : size < params
+      · cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_pos small).symm.trans run)).1
+        exact kept
+      replace run := (evalWith_dite_neg small).symm.trans run
+      worker_decl_read fixed with (exact kept.trans found)
+      have front := kept.trans found
+      dsimp only at run
+      cases kind : d.kind <;> rw [kind] at run
+      case Inductive =>
+        obtain ⟨ctor, read, run⟩ := bind_lift_ok run
+        cases ctor
+        case none =>
+          cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+          exact front
+        rename_i ctor
+        obtain ⟨⟨_, made⟩, _, mk, run⟩ := bind_body_ok run
+        have mkSrc := Ext.constant_src (evalTransferWF_of_teuc hst fixed) legal mk
+        have kept : WorkerKept en made := by
+          refine ⟨fun t ht h => (nbe.Engine.constant.phys_kept t _ _ _ _ mkSrc ht (front.1 t ht h)).2,
+            ?_, (nbe.Engine.constant.key_kept _ _ _ _ _ mkSrc front.2.2).2⟩
+          intro ctx ht hk h
+          have hd : DeclNamesIn ctx.count d :=
+            (nbe.Engine.decl.names_kept ctx _ _ _ src ht hk (kept.2.1 ctx ht hk h)).1
+          unfold DeclNamesIn at hd
+          rw [kind] at hd
+          exact (nbe.Engine.constant.names_kept ctx _ _ _ _ mkSrc ht hk (front.2.1 ctx ht hk h)
+            (hd.2.2.1 ctor (slice_first_vec_name_mem read))).2
+        obtain ⟨_, cut⟩ := body_prefix _ _ mk
+        have legal := allReplies_suffix (cut ▸ legal)
+        have fixed := (WF.nbe.Engine.constant.teuc_wf t ev c _ _ _ _ fixed mkSrc).2
+        iterate 5 obtain ⟨_, _, run⟩ := bind_lift_ok run
+        iterate 2 worker_frame_child (exact kept)
+        obtain ⟨⟨r, last⟩, _, call, run⟩ := bind_call_ok run
+        have post := (ih _ _ _ _ _ call).2 legal ⟨fixed, trivial, trivial⟩
+        have done : WorkerKept en last := kept.trans ⟨fun t ht h => (post.2.1 t ht h).2,
+          fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2, (post.2.2.2 _ rfl).2⟩
+        obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok run
+        rcases r with (_ | _) | _ <;> cases Result.ok_injective ret <;> exact done
+      all_goals cases Result.ok_injective (MBody.evalWith_lift_ok run).1; exact front
+    all_goals cases Result.ok_injective (MBody.evalWith_lift_ok run).1; exact kept
+  all_goals cases Result.ok_injective (MBody.evalWith_lift_ok run).1; exact kept
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -6797,6 +6866,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.eval_under_args.index
   · subst i
     exact Worker.Engine.eval_under_args own t e c hst x
+  by_cases member : i = Engine.k_constructor.index
+  · subst i
+    exact Worker.Engine.k_constructor own t e c hst x
   by_cases member : i = Engine.native_operands.index
   · subst i
     exact Worker.Engine.native_operands own t e c hst x
