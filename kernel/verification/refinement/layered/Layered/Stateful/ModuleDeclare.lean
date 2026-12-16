@@ -4430,8 +4430,7 @@ theorem BlockInputNeutral.of_repM {s : parse.Input} {k : Model.KM} {g : RepGhost
           outermost := hrep.marks.outermost }
       context := ContextWellFormed.of_cached hrep.caches.cached
       views :=
-        { localMap := fun _ _ _ fm hfm => by rw [hrep.views.localFlatNone] at hfm; cases hfm
-          closures := fun _ _ => hrep.views.viewsBases.2 }
+        { closures := fun _ _ => hrep.views.viewsBases.2 }
       nameMapTotal := nameTotal
       spellingRoute := routeTotal }
 
@@ -4813,7 +4812,6 @@ theorem inductive_add_typed_repM_refusal {blake3 : List UInt8 → Model.Digest}
         rw [hs'Eq]
         exact ⟨hfail.caches.baseHolder, hfail.caches.constant⟩
       localFlatNone := by rw [hs'Eq, hfail.frame.1]; exact hrep.views.localFlatNone
-      copyMapsUnpacked := by rw [hs'Eq, hfail.frame.1]; exact hrep.views.copyMapsUnpacked
       closuresFlatOK := by rw [hs'Eq, hfail.frame.1]; exact hrep.views.viewsBases.2 }
 
 /-! ### Active-view inductive block registration helpers -/

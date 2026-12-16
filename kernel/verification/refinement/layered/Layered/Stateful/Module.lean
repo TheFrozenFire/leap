@@ -1579,7 +1579,6 @@ structure RepMFailed (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat)
   marks : RepMarksM s k g ctr
   caches : RepCachesFailed s
   localFlatNone : s.views.«local».flat = none
-  copyMapsUnpacked : s.views.minted.flat = none ∧ s.views.copy_of.flat = none
   closuresFlatOK : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord s.views.closures
 
 /-- Every quotient row in `es` resolves its equality to `Eq` or a copy of `Eq`
@@ -12905,7 +12904,6 @@ theorem repM_decoder_names_step {s s' : parse.Input} {k : Model.KM} {g : RepGhos
           hrep.packed.compactNone ht)
       caches := cachesFailed_nameStep hrep.caches grow hshape hdeclsKept.1 written'
       localFlatNone := by rw [hviews]; exact hrep.localFlatNone
-      copyMapsUnpacked := by rw [hviews]; exact hrep.copyMapsUnpacked
       closuresFlatOK := by rw [hviews]; exact hrep.closuresFlatOK
     }, grow⟩
   | false =>
@@ -16326,10 +16324,6 @@ theorem view_declaration_name_repMFailed_sim {s s' : parse.Input} {k : Model.KM}
     rcases hbranch with ⟨hveq, -, -⟩ | hmut
     · rw [hveq]
     · exact hmut.localFlat
-  have hmintFlatEq : s'.views.minted.flat = s.views.minted.flat := by
-    rcases hbranch with ⟨hveq, -, -⟩ | hmut
-    · rw [hveq]
-    · exact hmut.mintedFlat
   have hrep' : RepMFailed s' k g ctr :=
     ⟨⟨(congrArg (·.transaction_failed) hshape).trans hrep.failed.1, hrep.failed.2⟩,
       hpacked',
@@ -16342,8 +16336,6 @@ theorem view_declaration_name_repMFailed_sim {s s' : parse.Input} {k : Model.KM}
           hrep.packed.compactNone (congrArg (·.t) hshape)),
       viewNameState_repCachesFailed hrep.caches hrep.packed hpacked' hgrow hshape hwritten,
       hflatEq.trans hrep.localFlatNone,
-      ⟨hmintFlatEq.trans hrep.copyMapsUnpacked.1,
-       (congrArg (·.views.copy_of.flat) hshape).trans hrep.copyMapsUnpacked.2⟩,
       (congrArg (·.views.closures) hshape).symm ▸ hrep.closuresFlatOK⟩
   exact ⟨hrep', hgrow, hflatEq, fun hflat => viewNameState_eqRoutePreserved hflat hbranch⟩
 
@@ -16976,7 +16968,7 @@ theorem poisonRepM {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     RepMFailed { s with transaction_failed := true, string_package := sp }
       { k with failed := true } g ctr := by
   refine ⟨⟨rfl, rfl⟩, ?_, ?_, ?_, ?_, ⟨rep.caches.baseHolder, rep.caches.constant⟩,
-    rep.views.localFlatNone, rep.views.copyMapsUnpacked, rep.views.viewsBases.2⟩
+    rep.views.localFlatNone, rep.views.viewsBases.2⟩
   · have packed := rep.packed
     refine { packed with
       bounded := { packed.bounded with }

@@ -9492,7 +9492,6 @@ private theorem repM_of_terms_growth {s : parse.Input} {t' : term.Terms}
           (IndexExtends.refl _) (IndexExtends.refl _) (fun _ d hd => ⟨d, hd, RowKept.refl d⟩),
           hrep.caches.constant⟩
         localFlatNone := hrep.localFlatNone
-        copyMapsUnpacked := hrep.copyMapsUnpacked
         closuresFlatOK := hrep.closuresFlatOK }
 
 /-- Simple-host single-step proof for `.session (.level j u)` (healthy or poisoned). -/
@@ -11629,7 +11628,6 @@ private theorem repM_with_large_checking_release {s : parse.Input} {k : Model.KM
         marks := hmarks h.marks
         caches := { h.caches with }
         localFlatNone := h.localFlatNone
-        copyMapsUnpacked := h.copyMapsUnpacked
         closuresFlatOK := h.closuresFlatOK }
 
 /-- Simple-host single-step proof for `.session (.takeRelease j)` (takes `large_checking_release`
@@ -11877,15 +11875,13 @@ private theorem dag_step_local_session_viewOp {F : List TranscriptM6} {W : DagWi
     have hpost : post = pre.updateInput j out := by
       simp only [Layered.Host.simpleLeaveStateM6, simpleLeaveState, Option.map_some, Option.some.injEq] at leave
       exact leave.symm
-    have ⟨hpacked, hlocFlat, hcopyMaps, hclosFlat⟩ : RepPacked s (gPre j).rows ∧
-        s.views.«local».flat = none ∧
-        (s.views.minted.flat = none ∧ s.views.copy_of.flat = none) ∧
+    have ⟨hpacked, hclosFlat⟩ : RepPacked s (gPre j).rows ∧
         Leap.Refinement.Terms.FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord
           s.views.closures := by
       have hl := hsim.liveInv j s hlive
       cases hf : (kPre j).failed <;> simp only [hf, Bool.false_eq_true, ↓reduceIte] at hl
-      · exact ⟨hl.packed, hl.views.localFlatNone, hl.views.copyMapsUnpacked, hl.views.viewsBases.2⟩
-      · exact ⟨hl.packed, hl.localFlatNone, hl.copyMapsUnpacked, hl.closuresFlatOK⟩
+      · exact ⟨hl.packed, hl.views.viewsBases.2⟩
+      · exact ⟨hl.packed, hl.closuresFlatOK⟩
     have ⟨hrep', hExt, hretBd⟩ :
         (if (kPre j).failed then RepMFailed out (kPre j) (gPre j) (ctrPre j)
           else RepM out (kPre j) (gPre j) (ctrPre j)) ∧
@@ -12723,7 +12719,6 @@ private theorem repM_with_checkers {s : parse.Input} {k : Model.KM} {g : RepGhos
         marks := hmarks h.marks
         caches := { h.caches with }
         localFlatNone := h.localFlatNone
-        copyMapsUnpacked := h.copyMapsUnpacked
         closuresFlatOK := h.closuresFlatOK }
 
 private theorem dag_step_local_bindCheckers {F : List TranscriptM6} {W : DagWiring F}

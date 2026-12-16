@@ -198,7 +198,6 @@ structure FlushPhysical (s : parse.Input) (rows : U32 → Option env.Decl) : Pro
     FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
   declsFlat : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
     FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
-  localFlatNone : s.views.«local».flat = none
   closuresFlat : ∀ current, s.views.current = some current →
     FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record s.views.closures
 
@@ -271,7 +270,7 @@ theorem session_supplier {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : N
   exact ⟨⟨⟨ready, good⟩,
     ⟨p.terms, p.termNames, p.envRows, p.keys, p.envNames, p.envHandles, p.quotValid,
       p.unleased, p.compactNone, levelMap, hintIndex, p.depsTail,
-      nameMapFlat, declsFlat, marks.views.localFlatNone,
+      nameMapFlat, declsFlat,
       fun _ hc => by rw [marks.views.current] at hc; cases hc⟩,
     phys.partialShape, phys.live, marks.journaled, caches, jobs⟩,
     SafeRowsFor.of_rows rows.complete rows.sound rfl⟩
@@ -4476,7 +4475,7 @@ private theorem releasedBatch_post {s₀ s out : parse.Input} {k : Model.K}
       act.quotValid, unleased, compact, pre.levelMapBase.of_mapKeep act.levelMap,
       hints, sameDeps.symm ▸ pre.depsTail,
       maps.2.symm ▸ pre.nameMapFlat, maps.1.symm ▸ pre.declsFlat,
-      sameView.symm ▸ pre.localFlatNone, sameView.symm ▸ pre.closuresFlat⟩
+      sameView.symm ▸ pre.closuresFlat⟩
   have moveHolder {key vs} (holder : HolderOK s₀.t s₀.env key vs) :
       HolderOK out.t out.env key vs :=
     Layered.Session.HolderOK.agree holder forward.2.2.1 forward.2.2.2.1 agree
@@ -9236,7 +9235,6 @@ private theorem flushInput_stringFlag {s : parse.Input} {k : Model.K} {g : RepGh
     depsTail := hrep.phys.depsTail
     nameMapFlat := hrep.phys.nameMapFlat
     declsFlat := hrep.phys.declsFlat
-    localFlatNone := hrep.phys.localFlatNone
     closuresFlat := hrep.phys.closuresFlat
   }
   have lit : LiteralAdmission out := ⟨cached, hrep.caches.literals.memo⟩
