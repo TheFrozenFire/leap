@@ -167,61 +167,7 @@ theorem RawTerm.substOne_nameHandles {t val : RawTerm} :
   simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil] at h
   exact h ha
 
-theorem RawTerm.close_nameHandles (v : U32) :
-    ∀ (t : RawTerm) (d : Nat), (t.close v d).nameHandles = t.nameHandles := by
-  intro t
-  induction t with
-  | free w =>
-    intro d
-    by_cases h : w = v <;> simp [RawTerm.close, RawTerm.nameHandles, h]
-  | app f a ihf iha => intro d; simp [RawTerm.close, RawTerm.nameHandles, ihf d, iha d]
-  | lam t b iht ihb => intro d; simp [RawTerm.close, RawTerm.nameHandles, iht d, ihb (d + 1)]
-  | pi t b iht ihb => intro d; simp [RawTerm.close, RawTerm.nameHandles, iht d, ihb (d + 1)]
-  | letE t x b iht ihx ihb =>
-    intro d; simp [RawTerm.close, RawTerm.nameHandles, iht d, ihx d, ihb (d + 1)]
-  | proj n i s ihs => intro d; simp [RawTerm.close, RawTerm.nameHandles, ihs d]
-  | _ => intro d; rfl
 
-theorem RawTerm.absRange_nameHandles (lo hi : Nat) :
-    ∀ (t : RawTerm) (d : Nat),
-      ∀ a ∈ (t.absRange lo hi d).nameHandles, a ∈ t.nameHandles := by
-  intro t
-  induction t with
-  | bound _ | natLit _ | strLit _ | sort _ | const _ _ => intro d a ha; exact ha
-  | free w =>
-    intro d a ha
-    by_cases h : lo ≤ w.val ∧ w.val < hi <;> simp [RawTerm.absRange, RawTerm.nameHandles, h] at ha
-  | app f a ihf iha =>
-    intro d x hx
-    simp only [RawTerm.absRange, RawTerm.nameHandles, List.mem_append] at hx ⊢
-    rcases hx with h | h
-    · exact Or.inl (ihf d x h)
-    · exact Or.inr (iha d x h)
-  | lam t b iht ihb =>
-    intro d x hx
-    simp only [RawTerm.absRange, RawTerm.nameHandles, List.mem_append] at hx ⊢
-    rcases hx with h | h
-    · exact Or.inl (iht d x h)
-    · exact Or.inr (ihb (d + 1) x h)
-  | pi t b iht ihb =>
-    intro d x hx
-    simp only [RawTerm.absRange, RawTerm.nameHandles, List.mem_append] at hx ⊢
-    rcases hx with h | h
-    · exact Or.inl (iht d x h)
-    · exact Or.inr (ihb (d + 1) x h)
-  | letE t v b iht ihv ihb =>
-    intro d x hx
-    simp only [RawTerm.absRange, RawTerm.nameHandles, List.mem_append] at hx ⊢
-    rcases hx with (h | h) | h
-    · exact Or.inl (Or.inl (iht d x h))
-    · exact Or.inl (Or.inr (ihv d x h))
-    · exact Or.inr (ihb (d + 1) x h)
-  | proj n i s ihs =>
-    intro d x hx
-    simp only [RawTerm.absRange, RawTerm.nameHandles, List.mem_cons] at hx ⊢
-    rcases hx with rfl | hx
-    · exact Or.inl rfl
-    · exact Or.inr (ihs d x hx)
 
 end Leap.Refinement.Terms
 

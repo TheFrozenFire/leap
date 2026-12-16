@@ -336,8 +336,6 @@ def VarMap.extendRigid {ζ : Sigs} {ℓ n : Nat} (ρ : VarMap ζ ℓ n) (k : Nat
 def VarMap.restrictRigid {ζ : Sigs} {ℓ n : Nat} (ρ : VarMap ζ ℓ n) (k : Nat) : VarMap ζ ℓ n :=
   ⟨Layered.Nbe.restrictRigid ρ.rigid k, ρ.loc⟩
 
-def VarMap.restrictLoc {ζ : Sigs} {ℓ n : Nat} (ρ : VarMap ζ ℓ n) (k : Nat) : VarMap ζ ℓ n :=
-  ⟨ρ.rigid, fun idx => if idx < k then ρ.loc idx else none⟩
 
 def VarMap.extendLoc {ζ : Sigs} {ℓ n : Nat} (ρ : VarMap ζ ℓ n) (idx : Nat) (e : Expr ζ ℓ n) :
     VarMap ζ ℓ n :=
