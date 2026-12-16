@@ -3019,8 +3019,8 @@ private theorem workerDiagnosticLoop_frameP {o : Option InputId} {rows : U32 →
         exact ⟨G, first.trans second, ⟨raw, mapped.1⟩, allReplies_suffix (cut ▸ legalAfterLoop)⟩
     obtain ⟨G', frame, ⟨te, hte⟩, legal⟩ := lookupPost
     obtain ⟨⟨i, t⟩, _, substRun, run⟩ := bind_body_ok run
-    have substEq := Leap.Host.Transfer.term.Terms.subst_many_src frame.outer.store.terms.store
-      legal substRun
+    have substEq := (Leap.Host.Transfer.term.Terms.subst_many_src frame.outer.store.terms.store
+      legal substRun).1
     obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
     cases Result.ok_injective finish
     obtain ⟨args, reads⟩ := decode_all frame.outer (alloc.vec.Vec.deref values).val
@@ -3117,63 +3117,7 @@ namespace Layered.Check
 
 open Leap.Host.Occurrence Leap.Host.Accessors Layered.Session Layered.Stateful.VerifierHoldsImpl
 
-/-! ### `Terms.abstract_free` and `Verifier.holds_loop` source replay without `LevelMapBaseOK` -/
-
-private theorem scope_free_at_src' {s : scope_backend.Storage}
-    {e out : U32} {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.free_at s e).eval
-      (Twin.Body.Kernel.scope_backend.Storage.free_at s e).entry q = Result.ok (out, rest)) :
-    s.free_at e = Result.ok out := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.free_at.eq_body] at run
-  rw [scope_backend.Storage.free_at.eq_def]
-  obtain ⟨_, cast, run⟩ := body_bind_lift_ok run
-  rw [cast, bind_ok]
-  obtain ⟨_, _, read, run⟩ := body_bind_ok run
-  erw [arena_index_transfer .PackedNode wf.packed.base legal read, bind_ok]
-  obtain ⟨_, pre⟩ := body_prefix _ _ read
-  exact Leap.Host.Transfer.FixedInputReplay.scope_backend.Storage.free_from_packed_src wf.free_bounds.base
-    (allReplies_suffix (pre ▸ legal)) run
-
-/-- `Terms.abstract_free` replays to its source equation under `StoreOK` + `LevelArenaWF` alone. -/
-theorem term_abstract_free_srcP {t : term.Terms} {e var depth : U32}
-    {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
-    (store : StoreOK t.u.levels t.scope) (levels : LevelArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.term.Terms.abstract_free t e var depth).eval
-      (Twin.Body.Kernel.term.Terms.abstract_free t e var depth).entry q = Result.ok (out, rest)) :
-    t.abstract_free e var depth = Result.ok out := by
-  rw [Twin.Body.Kernel.term.Terms.abstract_free.eq_body] at run
-  rw [term.Terms.abstract_free.eq_def]
-  obtain ⟨s, derefRun, run⟩ := body_bind_lift_ok run
-  have storeEq : s = t.scope := (Result.ok_injective derefRun).symm
-  subst s
-  rw [derefRun, bind_ok]
-  obtain ⟨bound, _, probe, run⟩ := body_bind_ok run
-  rw [scope_free_at_src' store.terms.store legal probe, bind_ok]
-  by_cases absent : bound ≤ var
-  · rw [ite_eq_left absent]
-    have finish := (body_lift_ok ((body_dite_pos absent).symm.trans run)).1
-    cases Result.ok_injective finish
-    rfl
-  · rw [ite_eq_right absent]
-    replace run := (body_dite_neg absent).symm.trans run
-    obtain ⟨_, before⟩ := body_prefix _ _ probe
-    replace legal := allReplies_suffix (before ▸ legal)
-    rw [Twin.Body.Kernel.term.scope_adapter.close.eq_body] at run
-    rw [term.scope_adapter.close.eq_def]
-    obtain ⟨⟨target, t1⟩, _, nodeRun, run⟩ := body_bind_ok run
-    have nodeEq := Leap.Host.Transfer.term.Terms.node_src store.terms.store levels.mem
-      legal nodeRun
-    simp only [nodeEq, bind_ok, Aeneas.Std.uncurry_apply_pair]
-    obtain ⟨_, before⟩ := body_prefix _ _ nodeRun
-    replace legal := allReplies_suffix (before ▸ legal)
-    obtain ⟨store1, _, _, _⟩ := terms_node_store_ok store nodeEq
-    obtain ⟨⟨opt, s2⟩, _, closeRun, run⟩ := body_bind_ok run
-    have closeEq := (Leap.Host.Transfer.close_unpacked_src store1.terms.store
-      legal closeRun).1
-    simp only [closeEq, bind_ok, Aeneas.Std.uncurry_apply_pair]
-    exact (body_lift_ok run).1
+/-! ### `Verifier.pi`, `Verifier.lam`, and `Verifier.holds_loop` source replay without `LevelMapBaseOK` -/
 
 /-- `Verifier.pi` replays to its source equation and preserves `StoreOK` + `LevelArenaWF`. -/
 theorem verifier_pi_srcP {v : native.Verifier} {p dom body : U32} {out : U32 × native.Verifier}
@@ -3187,7 +3131,7 @@ theorem verifier_pi_srcP {v : native.Verifier} {p dom body : U32} {out : U32 × 
   rw [Twin.Body.Kernel.native.Verifier.pi.eq_body] at run
   unfold native.Verifier.pi
   obtain ⟨⟨b1, t1⟩, _, absRun, run⟩ := body_bind_ok run
-  have absEq := term_abstract_free_srcP store levels legal absRun
+  have absEq := Leap.Host.Transfer.term.Terms.abstract_free_src store.terms.store levels.mem legal absRun
   obtain ⟨_, cut⟩ := body_prefix _ _ absRun
   obtain ⟨store1, _, hu1, _⟩ := abstract_free_ok store absEq
   obtain ⟨⟨i, t2⟩, _, nodeRun, run⟩ := body_bind_ok run
@@ -3212,7 +3156,7 @@ theorem verifier_lam_srcP {v : native.Verifier} {p dom body : U32} {out : U32 ×
   rw [Twin.Body.Kernel.native.Verifier.lam.eq_body] at run
   unfold native.Verifier.lam
   obtain ⟨⟨b1, t1⟩, _, absRun, run⟩ := body_bind_ok run
-  have absEq := term_abstract_free_srcP store levels legal absRun
+  have absEq := Leap.Host.Transfer.term.Terms.abstract_free_src store.terms.store levels.mem legal absRun
   obtain ⟨_, cut⟩ := body_prefix _ _ absRun
   obtain ⟨store1, _, hu1, _⟩ := abstract_free_ok store absEq
   obtain ⟨⟨i, t2⟩, _, nodeRun, run⟩ := body_bind_ok run

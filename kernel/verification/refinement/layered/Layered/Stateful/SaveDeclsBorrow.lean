@@ -896,7 +896,7 @@ private theorem terms_subst_many_twin_phys {own : Option InputId} {rows : U32 �
       (Twin.Body.Kernel.term.Terms.subst_many en.t e values).entry q = .ok ((out, t'), rest)) :
     CheckerTwinPhysPost rows en { en with t := t' } ∧ out.val < termLen t'.scope ∧
       AllReplies (LegalReply pureClosures own) rest := by
-  have hsrc := term.Terms.subst_many_src wf.storeWF legal run
+  have hsrc := (term.Terms.subst_many_src wf.storeWF legal run).1
   have hback := checkerBackingFrame.substMany hsrc
   have hflat := checkerPackedBases.substMany hsrc
   have hutf8 := checkerUtf8Frame.substMany hsrc
@@ -942,7 +942,7 @@ private theorem terms_instantiate_levels_twin_phys {own : Option InputId} {rows 
       (Twin.Body.Kernel.term.Terms.instantiate_levels en.t e ps us).entry q = .ok ((out, t'), rest)) :
     CheckerTwinPhysPost rows en { en with t := t' } ∧ out.val < termLen t'.scope ∧
       AllReplies (LegalReply pureClosures own) rest := by
-  have hsrc := term.Terms.instantiate_levels_src wf.storeWF wf.termLevelsWF wf.termLevelMapFlat legal run
+  have hsrc := (term.Terms.instantiate_levels_src wf.storeWF wf.termLevelsWF wf.termLevelMapFlat legal run).1
   have hback := checkerBackingFrame.instantiate hsrc
   have hflat := checkerPackedBases.instantiate hsrc
   have hutf8 := checkerUtf8Frame.instantiate hsrc
