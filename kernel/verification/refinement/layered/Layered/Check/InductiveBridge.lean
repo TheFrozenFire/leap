@@ -3858,7 +3858,7 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
     (P_ctx : ∀ {m : Nat}, Metalean.Ctx L.ζ L.ps.length 0 m → (U32 → Option (Var m)) → Prop)
     (hP0 : P_ctx .nil (fun _ => none))
     (hLen : xs.length = np + ni)
-    (hfc : FormerCertClean W T Δ en gs params ty np xs ul)
+    {l : U32} (hfc : FormerCertCleanAt W T Δ en gs params ty np xs ul l)
     (d : Nat)
     (hTyNoFree : ∀ i, ¬ CTermFrees W.node ty i)
     (hKTy : ∀ c, CTermNames W.node ty c → S c = false)
@@ -3927,12 +3927,12 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
             (Metalean.Ctx.entry Δ_params (Nat.zero_le k) hk)) ∧
       TelePrefixesMatch (W := W) (T := T) (Δ := Δ) S L (termCell en.t.scope) d .nil
         (fun _ => none) xs ((Δ_params ++ Δ_idx).castEnd (by omega)) ∧
-      LvlDenotes L.ps ul lv ∧
+      LvlDenotes L.ps ul lv ∧ UnivDenotes L.srcLevels L.ps L.hnodup l lv ∧
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) ty ty' ∧
       ExprProjTeleOK L.E L.B L.nodes ty ty' ∧
       (L.E[.nil] ⊢ ty' ≡ (Δ_params ++ Δ_idx).pi (.sort lv) typ) := by
   classical
-  obtain ⟨τ, u, w, tyF, s, l, hInf, hWh, hW, hTS, hS, hCs, hLv, hBfs, -, hxsFresh⟩ := hfc
+  obtain ⟨τ, u, w, tyF, s, hInf, hWh, hW, hTS, hS, hCs, hLv, hBfs, -, hxsFresh⟩ := hfc
   have hNilOK : L.E[(.nil : Metalean.Ctx L.ζ L.ps.length 0 0)] ⊢ ok := .nil
   have hSub0 : SubstEquiv L.E .nil Subst.id (varTele (.nil : Metalean.Ctx L.ζ L.ps.length 0 0)).letSubst := by
     rw [varTele_letSubst]; exact fun _ => .inl rfl
@@ -4034,24 +4034,24 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
     rw [varTele_letSubst]; exact fun _ => .inl rfl
   -- 3. End reduction `tyF ↦ s` where `s` is `.Sort l` with `LvlEval l ul`, strengthened to `T_F`.
   have hS_step : ∃ (lv : Level L.ps.length),
-      LvlDenotes L.ps ul lv ∧ (L.E[Δ_out] ⊢ tyF' ≡ .sort lv typ) := by
+      LvlDenotes L.ps ul lv ∧ UnivDenotes L.srcLevels L.ps L.hnodup l lv ∧ (L.E[Δ_out] ⊢ tyF' ≡ .sort lv typ) := by
     have hSortInv : ∀ (s' : Expr L.ζ L.ps.length (0 + xs.length)),
         ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Δ_out) φF s s' →
-        ∃ lv : Level L.ps.length, s' = .sort lv ∧ LvlDenotes L.ps ul lv := by
+        ∃ lv : Level L.ps.length, s' = .sort lv ∧ LvlDenotes L.ps ul lv ∧ UnivDenotes L.srcLevels L.ps L.hnodup l lv := by
       intro s' hSD
       cases hSD with
       | @sort _ _ _ _ _ l0 lv hcs' hlvD =>
         rw [hLnd, hCs] at hcs'; cases hcs'
         have hRaw : RawUnivEval L.srcLevels l ul :=
           rawUnivEval_of_lvlEval_eq (fun u => (hLsrc u).symm) hLv
-        exact ⟨lv, rfl, UnivDenotes_lvlDenotes hlvD hRaw⟩
+        exact ⟨lv, rfl, UnivDenotes_lvlDenotes hlvD hRaw, hlvD⟩
       | bound _ hc' | free hc' _ | const hc' _ _ _ _ | app hc' _ _ | lam hc' _ _
       | pi hc' _ _ | letE hc' _ _ _ | natLit hc' _ | strLit hc' _ | proj hc' _ _ _ _ _ _ _ _ _ _ =>
         rw [hLnd, hCs] at hc'; cases hc'
     rcases hS with rfl | ⟨hcert, -⟩
-    · obtain ⟨lv, hEq, hDen⟩ := hSortInv tyF' hFD'
+    · obtain ⟨lv, hEq, hDen, rawSort⟩ := hSortInv tyF' hFD'
       subst hEq
-      exact ⟨lv, hDen, TypeEq.ofDefEq hFty'⟩
+      exact ⟨lv, hDen, rawSort, TypeEq.ofDefEq hFty'⟩
     · let FF : Nat → Prop := fun idx => (ρF.loc idx).isSome
       let TF := filterMaskLocalTable W S FF T
       obtain ⟨hTFSub, hLocFOK⟩ := localsOK_filterMask_of_partialOK hPartF' hCleanTF
@@ -4076,7 +4076,7 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
           (varTele Δ_out) φF Subst.id hΓF (by rw [varTele_toCtx]; exact CtxEquiv.refl hΓF)
           hSubF (envTyped_id hΓF) hβF (LocalsOK.node_congr (W₁ := W) (W₂ := maskWorld W S) rfl hLocFOK) hFreeF (fun _ _ => (avoids_world_eq (W₁ := W) (W₂ := maskWorld W S) rfl).mp (havF _))
           (fun _ _ => (avoids_world_eq (W₁ := W) (W₂ := maskWorld W S) rfl).mp (havS _))
-      obtain ⟨lv, hSeq, hDen⟩ := hSortInv s' hSD
+      obtain ⟨lv, hSeq, hDen, rawSort⟩ := hSortInv s' hSD
       subst hSeq
       obtain ⟨lv0, tyF₀, _, _, _, _, huniq0⟩ :=
         replays_infer_sort_sound (GenKnownMatch.maskWorld S hkm) hce1 hce2 huns L
@@ -4091,8 +4091,8 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
       have hU2 : L.E[Δ_out] ⊢ tyF₀ ≡ tyF' : .sort lv0 := by simpa [Expr.subst_id] using huniq0 tyF' hFD'
       have hF1 : L.E[Δ_out] ⊢ tyF' ≡ tyF₁ typ := TypeEq.ofDefEq (hU2.symm.trans hU1)
       have hEq1' : L.E[Δ_out] ⊢ tyF₁ ≡ .sort lv typ := by simpa [Expr.subst_id] using hEq1
-      exact ⟨lv, hDen, hF1.trans hEq1'⟩
-  obtain ⟨lv, hLvDen, hFsort⟩ := hS_step
+      exact ⟨lv, hDen, rawSort, hF1.trans hEq1'⟩
+  obtain ⟨lv, hLvDen, rawSort, hFsort⟩ := hS_step
   -- 4. Combine `ty' ≡ w' ≡ Δ_out.pi tyF' ≡ Δ_out.pi (.sort lv)` and split `Δ_out` at `np`,
   --    extracting `(φ_params, ρ_params)` and per-binder `ExprDenotes` correspondence from `hPrefOut`.
   have hPiSort : L.E[.nil] ⊢ Δ_out.pi tyF' ≡ Δ_out.pi (.sort lv) typ :=
@@ -4194,7 +4194,7 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
     hSplitWF.1, hSplitWF.2, hPFinal, hβP, hPartP, hFreeP,
     fun k hk xi hci => by simpa using hMapP k hk xi hci,
     fun fv hnot => by simpa using hOutP fv (fun j hj => hnot j (by omega)), hCleanP,
-    hBfs, hBindersP, ?_, hLvDen, hTyD, hTyP, ?_⟩
+    hBfs, hBindersP, ?_, hLvDen, rawSort, hTyD, hTyP, ?_⟩
   · rw [hSplitEq]
     simpa [Δ_cast] using hPrefOut
   rwa [← hCastPi, ← hSplitEq] at hTyPi
@@ -4280,10 +4280,11 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) ty ty' ∧
       ExprProjTeleOK L.E L.B L.nodes ty ty' ∧
       (L.E[.nil] ⊢ ty' ≡ (Δ_params ++ Δ_idx).pi (.sort lv) typ) := by
-  obtain ⟨Δ_params, Δ_idx, φ_params, ρ_params, lv, ty', h1, h2, _, h3, h4, h5, h6, h6a, h6b, h7, h8, -, h9, h10,
+  obtain ⟨_, indexed⟩ := hfc
+  obtain ⟨Δ_params, Δ_idx, φ_params, ρ_params, lv, ty', h1, h2, _, h3, h4, h5, h6, h6a, h6b, h7, h8, -, h9, -, h10,
     h11, h12⟩ :=
     formerCert_to_teleWF_inv S hSubW hKn (fun _ => hStr) hkm huns L hL hRes hnd hLnd hLps hLu hLsrc
-      (fun _ _ => True) trivial hLen hfc d hTyNoFree hKTy
+      (fun _ _ => True) trivial hLen indexed d hTyNoFree hKTy
       (fun k hk xi hci m hm Γk ρk φk Ak uk hΓk _ hβk hPk hFk hCTk hPrek hFresh hav hD hP hA =>
         ⟨trivial, hBinderLoc k hk xi hci hm Γk ρk φk Ak uk hΓk hβk hPk hFk hCTk hPrek hFresh hav hD hP hA⟩)
   exact ⟨Δ_params, Δ_idx, φ_params, ρ_params, lv, ty', h1, h2, h3, h4, h5, h6, h6a, h6b, h7,
