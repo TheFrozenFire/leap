@@ -1,5 +1,4 @@
 import Model.ProofParts
-import Layered.Stateful.ModuleReplayTransfer
 import LeapRefinement.Transfer.Twin.ParseArtifact
 import LeapRefinement.Transfer.Twin.ParseArtifactPublish
 import LeapRefinement.Transfer.Twin.InductiveDeclare
@@ -366,6 +365,11 @@ private theorem read_directory_view_backing {r tail : parse.artifact.wire.Reader
     | accepted steps _ _ _ _ ih => exact ih (hSteps prior steps)
   exact hEff ⟨loc, closures⟩ (Layered.Check.ModuleCodec.read_directory_effects call)
 
+private def ReplayTransfer (owner : Option InputId) {α : Type}
+    (body : Body pureSignature α) (src : Result α) : Prop :=
+  ∀ q rest out, AllReplies (LegalReply pureClosures owner) q →
+    body.eval body.entry q = .ok (out, rest) → src = .ok out
+
 abbrev QuotientDeclBacking (input : parse.Input) :=
   ∀ fm, input.env.decls.deref.flat = some fm →
     FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries
@@ -373,7 +377,7 @@ abbrev QuotientDeclBacking (input : parse.Input) :=
 private theorem replay_quotient_members_src {owner : Option InputId} {s : parse.Input}
     {candidates : Slice U32} {kind : Str} {family : U32} {index : Usize}
     (terms : TermStoreWF s.t.scope) (decls : QuotientDeclBacking s) :
-    ImportTransfer.ReplayTransfer owner
+    ReplayTransfer owner
       (Twin.Body.Kernel.parse.views.Input.quotient_member_among_loop candidates kind s family index)
       (parse.views.Input.quotient_member_among_loop candidates kind s family index) := by
   intro q rest out legal run
@@ -434,7 +438,7 @@ private theorem replay_quotient_members_src {owner : Option InputId} {s : parse.
 private theorem replay_quotient_member_src {owner : Option InputId} {s : parse.Input}
     {family display : U32} {kind : Str}
     (terms : TermStoreWF s.t.scope) (decls : QuotientDeclBacking s) :
-    ImportTransfer.ReplayTransfer owner
+    ReplayTransfer owner
       (Twin.Body.Kernel.parse.views.Input.quotient_member s family kind display)
       (parse.views.Input.quotient_member s family kind display) := by
   intro q rest out legal run
@@ -451,9 +455,11 @@ private theorem replay_quotient_member_src {owner : Option InputId} {s : parse.I
 theorem replay_check_member_src {owner : Option InputId} {s : parse.Input}
     {family display : U32} {kind : Str}
     (terms : TermStoreWF s.t.scope) (decls : QuotientDeclBacking s) :
-    ImportTransfer.ReplayTransfer owner
-      (Twin.Body.Kernel.parse.views.Input.check_quotient_member s family kind display)
-      (parse.views.Input.check_quotient_member s family kind display) := by
+    ∀ q rest out, AllReplies (LegalReply pureClosures owner) q →
+      (Twin.Body.Kernel.parse.views.Input.check_quotient_member s family kind display).eval
+        (Twin.Body.Kernel.parse.views.Input.check_quotient_member s family kind display).entry q =
+        .ok (out, rest) →
+      parse.views.Input.check_quotient_member s family kind display = .ok out := by
   intro q rest out legal run
   rw [Twin.Body.Kernel.parse.views.Input.check_quotient_member.eq_body] at run
   unfold parse.views.Input.check_quotient_member
@@ -14041,7 +14047,11 @@ private theorem replay_prefix_refusal_or_block_continuation {owner : Option Inpu
         have termsEmpty : ∀ h ∈ dirRows.terms.val, h.val < termLen afterDir.t.scope := by
           simp [termCol, termsTables, initialTerms]
         obtain ⟨⟨read, afterTerms, termTail, termRows⟩, _, termsRun, run⟩ := body_bind_ok run
-        have termsAt := ImportTransfer.read_terms_src packedDir _ _ _ legal termsRun
+        have termsAt := Leap.Host.Transfer.parse.artifact.arena.read_terms_src
+          packedDir.terms.phys.store.terms.store
+          packedDir.keys.keys.tables.1
+          (fun fm hf => (packedDir.declsFlat.flatOK fm hf).1)
+          legal termsRun
         have legal := replay_source_replies legal termsRun
         refine replay_prefix_bind termsAt ?_
         obtain ⟨growTerms, packedTerms, termShape, termsNames, termsLevels, _, termsDecls, termBound, termBacking⟩ :=
@@ -15090,7 +15100,11 @@ theorem import_replay_success_src {owner : Option InputId}
         have termsEmpty : ∀ h ∈ dirRows.terms.val, h.val < termLen afterDir.t.scope := by
           simp [termCol, termsTables, initialTerms]
         obtain ⟨⟨read, afterTerms, termTail, termRows⟩, _, termsRun, run⟩ := body_bind_ok run
-        have termsAt := ImportTransfer.read_terms_src packedDir _ _ _ legal termsRun
+        have termsAt := Leap.Host.Transfer.parse.artifact.arena.read_terms_src
+          packedDir.terms.phys.store.terms.store
+          packedDir.keys.keys.tables.1
+          (fun fm hf => (packedDir.declsFlat.flatOK fm hf).1)
+          legal termsRun
         have legal := replay_source_replies legal termsRun
         apply And.imp (Layered.Check.bind_ok_of termsAt) id
         cases read with
