@@ -770,6 +770,19 @@ impl<'a> Zygote<'a> {
             .count()
     }
 
+    /// Whether this forked lane is running alone with no other module ready to build in parallel
+    /// (e.g. a single-file warm edit or a serial bottleneck in the module graph).
+    pub(super) fn solo_lane(&self, lane_index: usize) -> bool {
+        let other_active = self.lane_module.iter().enumerate().any(|(i, m)| i != lane_index && m.is_some());
+        if other_active {
+            return false;
+        }
+        let ready = (self.layout.deps..self.layout.names.len())
+            .filter(|&k| self.lane.selected[k] && !self.lane.is_published(k) && self.lane.unpublished_imports[k] == 0)
+            .count();
+        ready <= 1
+    }
+
     /// Collect the closed topological prefix of published workspace modules needed by at least one unpublished
     /// selected module, in ascending build index order.
     fn cached_workspace_prefix(&mut self) -> Vec<(usize, crate::artifact::Hash, bool)> {

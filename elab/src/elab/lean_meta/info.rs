@@ -40,6 +40,7 @@ pub struct Conv {
     fvar_only_prefix: Obj<lean::Name>,
     /// The first number of each kind's names (free variables, metavariables, universe metavariables).
     var_bases: [u64; 3],
+    header_fvar_base: Option<(u32, u64)>,
     keep_var_names: bool,
     /// The name generator's prefix of the trees' command contexts, which Lean code making metavariables in them
     /// (`ContextInfo.runMetaM`) uses: distinct from the names of the metavariables the context declares.
@@ -255,7 +256,7 @@ impl Conv {
     fn new([fvar_prefix, mvar_prefix, lmvar_prefix, ngen_prefix]: [Obj<lean::Name>; 4], var_bases: [u64; 3], env: Obj, mctx: Option<Obj<MetavarContext>>, mctx_shell: Option<Shell>, live: bool, keep_var_names: bool) -> Self {
         let fvar_only_prefix = Obj::<lean::Name>::of_str("_leap_fvar");
         Self {
-            fvar_prefix, mvar_prefix, lmvar_prefix, fvar_only_prefix, var_bases, ngen_prefix, env, mctx, mctx_shell, live, keep_var_names,
+            fvar_prefix, mvar_prefix, lmvar_prefix, fvar_only_prefix, var_bases, header_fvar_base: None, ngen_prefix, env, mctx, mctx_shell, live, keep_var_names,
             exprs: Default::default(), levels: Default::default(), lctxs: Default::default(),
             raw_lctxs: Default::default(), tactic_history: History::default(),
             tactic_contexts: Default::default(), pending_contexts: Vec::new(), pending_frozen: Vec::new(), last_projection: None,
@@ -280,7 +281,12 @@ impl Conv {
         if self.live || self.keep_var_names {
             return handles::fvar_name(&mut rt.host, i);
         }
-        Self::var(&self.fvar_prefix, self.var_bases[0], rt.elab().m.st_ref().fvar_root(i))
+        let root = rt.elab().m.st_ref().fvar_root(i);
+        let base = match self.header_fvar_base {
+            Some((limit, hdr_base)) if root < limit => hdr_base,
+            _ => self.var_bases[0],
+        };
+        Self::var(&self.fvar_prefix, base, root)
     }
 
     /// The conversion's name for metavariable `m`.
@@ -1109,10 +1115,12 @@ impl Conv {
             if !d.declared() {
                 continue;
             }
+            let t_l = std::time::Instant::now();
             let un = syntax::lean_name_owned(&mut rt.host, d.user_name);
             let lctx = self.lctx(rt, d.lctx)?;
             let insts = self.insts(rt, d.lctx)?;
             let ty = self.term(rt, d.ty)?;
+            WORKER_DECL_LCTX_US.fetch_add(t_l.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
             let kind = match d.kind {
                 crate::meta::MKind::Natural => 0,
                 crate::meta::MKind::Synthetic => 1,
@@ -1122,8 +1130,12 @@ impl Conv {
             // Its assignment, instantiated (`mctxAfter.eAssignment`, where the unused variables linter finds the uses
             // in a tactic's proof); the metavariables it mentions are declared too.
             if let Some(v) = rt.elab().m.assignment(x) {
+                let t_i = std::time::Instant::now();
                 let v = rt.elab().m.instantiate_mvars(v);
-                let v = self.term(rt, v)?;
+                WORKER_DECL_INST_US.fetch_add(t_i.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
+                let t_t = std::time::Instant::now();
+                let v = self.recorded_term(rt, v)?;
+                WORKER_DECL_TERM_US.fetch_add(t_t.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
                 assigns.push((x, v));
             }
             // Its delayed assignment, through which Lean instantiates a recorded term that abstracts a metavariable
@@ -1142,20 +1154,64 @@ impl Conv {
             }
         }
         // Each declaration after the metavariables its type and context mention, as declared (instantiated).
+        // Cache per-fvar and per-lctx instantiated mvar dependencies so shared local contexts across
+        // hundreds of metavariables are instantiated once rather than O(N_mvars * N_fvars) times.
         let declared: rustc_hash::FxHashSet<u32> = decls.iter().map(|(x, _)| *x).collect();
         let mut deps: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+        let mut fvar_mvars: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+        let mut lctx_mvars: FxHashMap<_, Vec<u32>> = FxHashMap::default();
         for &(x, _) in &decls {
-            let d = rt.elab().m.mdecl(x).clone();
-            let mut terms = vec![d.ty];
-            for y in rt.elab().m.ctx_fvars(d.lctx) {
-                let fd = rt.elab().m.fdecl(y).clone();
-                terms.push(fd.ty);
-                terms.extend(fd.val);
-            }
+            let (ty, lctx) = {
+                let d = rt.elab().m.mdecl(x);
+                (d.ty, d.lctx)
+            };
             let mut ds = Vec::new();
-            for t in terms {
-                let t = rt.elab().m.instantiate_mvars(t);
-                ds.extend(rt.elab().m.collect_mvars(t).into_iter().filter(|y| *y != x && declared.contains(y)));
+            let ty_inst = rt.elab().m.instantiate_mvars(ty);
+            for y in rt.elab().m.collect_mvars(ty_inst) {
+                if y != x && declared.contains(&y) {
+                    ds.push(y);
+                }
+            }
+            let ctx_deps = if let Some(cached) = lctx_mvars.get(&lctx) {
+                cached
+            } else {
+                let fvs = rt.elab().m.ctx_fvars(lctx);
+                let mut acc = Vec::new();
+                for y in fvs {
+                    let fv_deps = if let Some(c) = fvar_mvars.get(&y) {
+                        c
+                    } else {
+                        let (fty, fval) = {
+                            let fd = rt.elab().m.fdecl(y);
+                            (fd.ty, fd.val)
+                        };
+                        let mut fds = Vec::new();
+                        let t1 = rt.elab().m.instantiate_mvars(fty);
+                        for m in rt.elab().m.collect_mvars(t1) {
+                            if declared.contains(&m) {
+                                fds.push(m);
+                            }
+                        }
+                        if let Some(v) = fval {
+                            let t2 = rt.elab().m.instantiate_mvars(v);
+                            for m in rt.elab().m.collect_mvars(t2) {
+                                if declared.contains(&m) {
+                                    fds.push(m);
+                                }
+                            }
+                        }
+                        fvar_mvars.entry(y).or_insert(fds)
+                    };
+                    acc.extend_from_slice(fv_deps);
+                }
+                acc.sort_unstable();
+                acc.dedup();
+                lctx_mvars.entry(lctx).or_insert(acc)
+            };
+            for &y in ctx_deps {
+                if y != x {
+                    ds.push(y);
+                }
             }
             deps.insert(x, ds);
         }
@@ -1182,6 +1238,7 @@ impl Conv {
                 stack.extend(deps[&y].iter().filter(|z| !done.contains(z)).map(|&z| (z, false)));
             }
         }
+        let t_m = std::time::Instant::now();
         let mut parts_of: FxHashMap<u32, DeclParts> = decls.into_iter().collect();
         let mut m = empty_mctx_obj(rt)?;
         let num_exprs = order.len();
@@ -1216,6 +1273,7 @@ impl Conv {
         let target = self.trees_mctx();
         fill_context(shell, m.borrow());
         rt.host.frozen_mctxs.insert(target.borrow(), ContextStorage::Frozen);
+        WORKER_DECL_MAP_US.fetch_add(t_m.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
 
@@ -1388,6 +1446,112 @@ pub(super) fn preliminary_terms<C: Core>(rt: &mut Rt<H<C>>, ty: Expr, value: Opt
 }
 
 /// Lean code's term `o` as a frozen info tree holds it, through a conversion that is not live ([`Conv::lean_expr`]).
+
+/// Frozen Lean `InfoTree`s transported across threads with `CommandContextInfo.env` stripped and restored.
+pub(in crate::elab) struct BranchInfoTrees {
+    graph: super::proof_graph::BranchLeanGraph,
+}
+
+fn strip_info_tree_envs(t: Ref<'_, lean::InfoTree>) -> Obj<lean::InfoTree> {
+    use lean::{InfoTreeView as TV, PartialContextInfoView as CV};
+    match t.view() {
+        TV::Context(c) => {
+            let pci = c.i();
+            let new_pci = match pci.view() {
+                CV::CommandCtx(cc) => {
+                    let mut ci_mut = cc.info().to_owned().into_mut();
+                    ci_mut.set_env(Obj::scalar(0));
+                    ci_mut.set_cmd_env(Obj::none());
+                    Obj::<lean::PartialContextInfo>::command_ctx(ci_mut.into_obj())
+                }
+                _ => pci.to_owned(),
+            };
+            let new_t = strip_info_tree_envs(c.t());
+            Obj::<lean::InfoTree>::context(new_pci, new_t)
+        }
+        TV::Node(n) => {
+            let new_cs = state::pa_map_ref(n.children(), &mut |ch| Ok::<_, ()>(strip_info_tree_envs(ch)))
+                .expect("infallible env strip");
+            Obj::<lean::InfoTree>::node(n.i().to_owned(), new_cs)
+        }
+        TV::Hole(_) => t.to_owned(),
+    }
+}
+
+fn restore_info_tree_envs<C: Core>(
+    rt: &mut Rt<H<C>>,
+    cur_env: Ref<'_>,
+    t: Ref<'_, lean::InfoTree>,
+) -> Obj<lean::InfoTree> {
+    use lean::{InfoTreeView as TV, InfoView as IV, PartialContextInfoView as CV};
+    match t.view() {
+        TV::Context(c) => {
+            let pci = c.i();
+            let new_pci = match pci.view() {
+                CV::CommandCtx(cc) => {
+                    let ci = cc.info();
+                    rt.host.frozen_mctxs.insert(ci.mctx(), ContextStorage::Frozen);
+                    let mut ci_mut = ci.to_owned().into_mut();
+                    ci_mut.set_env(cur_env.to_owned());
+                    Obj::<lean::PartialContextInfo>::command_ctx(ci_mut.into_obj())
+                }
+                _ => pci.to_owned(),
+            };
+            let new_t = restore_info_tree_envs(rt, cur_env, c.t());
+            Obj::<lean::InfoTree>::context(new_pci, new_t)
+        }
+        TV::Node(n) => {
+            if let IV::OfTacticInfo(ti) = n.i().view() {
+                let info = ti.i();
+                rt.host.frozen_mctxs.insert(info.mctx_before(), ContextStorage::Frozen);
+                rt.host.frozen_mctxs.insert(info.mctx_after(), ContextStorage::Frozen);
+            }
+            let new_cs = state::pa_map_ref(n.children(), &mut |ch| Ok::<_, ()>(restore_info_tree_envs(rt, cur_env, ch)))
+                .expect("infallible env restore");
+            Obj::<lean::InfoTree>::node(n.i().to_owned(), new_cs)
+        }
+        TV::Hole(_) => t.to_owned(),
+    }
+}
+
+impl BranchInfoTrees {
+    pub(in crate::elab) fn capture<C: Core>(
+        rt: &mut Rt<H<C>>,
+        trees: &[LeanTree],
+        verifier: &mut Option<lean_rt::containers::SendVerifier>,
+        pure_cache: &mut super::proof_graph::PureNodeCache,
+    ) -> Result<Self, String> {
+        if pure_cache.len_roots() >= 16 {
+            pure_cache.clear();
+            *verifier = None;
+        }
+        let stripped: Vec<Obj> = trees.iter().map(|t| strip_info_tree_envs(t.0.borrow()).erase()).collect();
+        let refs: Vec<Ref<'_>> = stripped.iter().map(Obj::borrow).collect();
+        let empty = rustc_hash::FxHashSet::default();
+        let v = verifier.get_or_insert_with(|| lean_rt::containers::SendVerifier::new(&rt.host.im));
+        let graph = super::proof_graph::BranchLeanGraph::capture_with_pure_cache(rt, &refs, &empty, v, pure_cache)?;
+        Ok(Self { graph })
+    }
+
+    pub(in crate::elab) fn replay<C: Core>(
+        &self,
+        rt: &mut Rt<H<C>>,
+        fn_ids: &rustc_hash::FxHashMap<u32, u32>,
+    ) -> Result<Vec<LeanTree>, String> {
+        let module = rt.elab().module;
+        let cur_env = env::environment(rt, module).map_err(|Trap(t)| t)?;
+        let mut empty_cache = rustc_hash::FxHashMap::default();
+        let replayed = self.graph.replay(rt, fn_ids, &mut empty_cache);
+        let mut out = Vec::with_capacity(replayed.len());
+        for obj in replayed {
+            let tree = obj.downcast::<lean::InfoTree>().map_err(|e| format!("replayed info tree: {e}"))?;
+            let restored = restore_info_tree_envs(rt, cur_env.ref_handle(), tree.borrow());
+            out.push(LeanTree(restored));
+        }
+        Ok(out)
+    }
+}
+
 #[cfg(test)]
 pub(super) fn frozen_term<C: Core>(rt: &mut Rt<H<C>>, o: Obj<lean::Expr>) -> R<Obj<lean::Expr>> {
     let mut conv = Conv::new(std::array::from_fn(|_| Obj::<lean::Name>::anonymous_impl()), [0; 3], Obj::scalar(0), None, None, false, true);
@@ -1526,21 +1690,68 @@ pub(super) fn snapshot_command_context<C: Core>(rt: &mut Rt<H<C>>) -> R<LeanCont
 /// filled in by the trees `holes` assigns. Lean's trees are the objects its elaborator made; making them anew is the
 /// boundary's work, which counts no heartbeats, the engine's terms it makes neither.
 pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) -> R<Vec<LeanTree>> {
+    convert_with_header_epoch(rt, ts, holes, None, None)
+}
+
+/// Convert proof-worker info trees, keeping header free-variable IDs aligned with the command's epoch
+/// while isolating proof-local variables and metavariables under `worker_epoch`.
+pub(super) fn convert_for_proof_worker<C: Core>(
+    rt: &mut Rt<H<C>>,
+    ts: &[Tree],
+    holes: &InfoAssignment,
+    header_fvar_limit: u32,
+    cmd_info_epoch: u64,
+    worker_epoch: usize,
+) -> R<Vec<LeanTree>> {
+    let hdr_base = (1u64 << 62) | ((cmd_info_epoch as u64 & ((1 << 28) - 1)) << 32);
+    convert_with_header_epoch(rt, ts, holes, Some((header_fvar_limit, hdr_base)), Some(worker_epoch))
+}
+
+fn convert_with_header_epoch<C: Core>(
+    rt: &mut Rt<H<C>>,
+    ts: &[Tree],
+    holes: &InfoAssignment,
+    header_fvar_base: Option<(u32, u64)>,
+    epoch_override: Option<usize>,
+) -> R<Vec<LeanTree>> {
     let mark = rt.elab().m.import_work_begin();
     let empty = empty_mctx_obj(rt)?;
     let shell = Shell::of(empty.borrow().erase());
     let mctx = shell.object().downcast::<MetavarContext>().expect("MetavarContext shell");
     drop(empty);
-    let r = convert_with(rt, ts, holes, mctx, Some(shell), false);
+    let r = convert_with_opts(rt, ts, holes, mctx, Some(shell), false, header_fvar_base, epoch_override);
     rt.elab().m.import_work_end(mark);
     r
 }
 
 fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment, mctx: Obj<MetavarContext>, mctx_shell: Option<Shell>, live: bool) -> R<Vec<LeanTree>> {
-    rt.host.info_epoch += 1;
-    let epoch = rt.host.info_epoch;
+    convert_with_opts(rt, ts, holes, mctx, mctx_shell, live, None, None)
+}
+
+fn convert_with_opts<C: Core>(
+    rt: &mut Rt<H<C>>,
+    ts: &[Tree],
+    holes: &InfoAssignment,
+    mctx: Obj<MetavarContext>,
+    mctx_shell: Option<Shell>,
+    live: bool,
+    header_fvar_base: Option<(u32, u64)>,
+    epoch_override: Option<usize>,
+) -> R<Vec<LeanTree>> {
+    let epoch = match epoch_override {
+        Some(e) => e,
+        None => {
+            rt.host.info_epoch += 1;
+            rt.host.info_epoch
+        }
+    };
+    let track = epoch_override.is_some();
+    let t_env = track.then(std::time::Instant::now);
     let module = rt.elab().module;
     let env = env::environment(rt, module)?.into_obj();
+    if let Some(t) = t_env {
+        WORKER_ICONV_ENV_US.fetch_add(t.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
+    }
     // The variables' names are Lean's `_uniq.n`, each kind of each conversion numbered in a range of 2^32 of its own,
     // above the ranges of Lean code's runs (`frame::RUN_NAMES`); Lean code's name generator in the trees' contexts
     // takes a prefix of its own.
@@ -1548,6 +1759,7 @@ fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment,
     let base = |kind: u64| (1u64 << 62) | (kind << 60) | ((epoch as u64 & ((1 << 28) - 1)) << 32);
     let ngen = lean_rt::name::mk_num(Obj::<lean::Name>::of_str("_leap_info_uniq"), epoch as u64);
     let mut conv = Box::new(Conv::new([uniq.clone(), uniq.clone(), uniq, ngen], [base(0), base(1), base(2)], env, Some(mctx), mctx_shell, live, false));
+    conv.header_fvar_base = header_fvar_base;
     // A live conversion continues the declaration's last tactic context and projection history: it names the
     // variables by their handles, so each context shares the unchanged entries of the one before, as Lean's tactic
     // infos share its one context, and the terms' and local contexts' references stay those of the declaration's
@@ -1557,14 +1769,28 @@ fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment,
         conv.tactic_history = std::mem::take(&mut rt.host.info_history);
     }
     let outer = rt.host.info_conv.replace(conv);
+    let t_conv = track.then(std::time::Instant::now);
     let r = convert_all(rt, ts, holes).and_then(|ts| {
+        if let Some(t) = t_conv {
+            WORKER_ICONV_CONV_US.fetch_add(t.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
+        }
         with_conv(rt, |c, rt| {
+            let t_tact = track.then(std::time::Instant::now);
             c.finish_tactics(rt)?;
+            if let Some(t) = t_tact {
+                WORKER_ICONV_TACT_US.fetch_add(t.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
+            }
             if live {
                 rt.host.info_projection = c.last_projection.take();
                 rt.host.info_history = std::mem::take(&mut c.tactic_history);
             }
-            if !live { c.declare(rt)?; }
+            if !live {
+                let t_decl = track.then(std::time::Instant::now);
+                c.declare(rt)?;
+                if let Some(t) = t_decl {
+                    WORKER_ICONV_DECL_US.fetch_add(t.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
             Ok(ts)
         })
     });
@@ -2366,4 +2592,28 @@ mod tests {
             });
         }).unwrap().join().unwrap();
     }
+}
+
+static WORKER_ICONV_ENV_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static WORKER_ICONV_CONV_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static WORKER_ICONV_TACT_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static WORKER_ICONV_DECL_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+static WORKER_DECL_LCTX_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static WORKER_DECL_INST_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static WORKER_DECL_TERM_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static WORKER_DECL_MAP_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn take_worker_iconv_breakdown_us() -> (u64, u64, u64, u64, u64, u64, u64, u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (
+        WORKER_ICONV_ENV_US.swap(0, Relaxed),
+        WORKER_ICONV_CONV_US.swap(0, Relaxed),
+        WORKER_ICONV_TACT_US.swap(0, Relaxed),
+        WORKER_ICONV_DECL_US.swap(0, Relaxed),
+        WORKER_DECL_LCTX_US.swap(0, Relaxed),
+        WORKER_DECL_INST_US.swap(0, Relaxed),
+        WORKER_DECL_TERM_US.swap(0, Relaxed),
+        WORKER_DECL_MAP_US.swap(0, Relaxed),
+    )
 }

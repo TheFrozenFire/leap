@@ -414,16 +414,43 @@ impl BranchNativeScope {
         m: &mut crate::meta::Meta,
         options: super::lean_meta::ScopeOptions,
     ) -> Scope {
+        self.replay_checked(m, options, true)
+    }
+
+    pub(super) fn replay_for_lint(
+        self,
+        m: &mut crate::meta::Meta,
+        options: super::lean_meta::ScopeOptions,
+    ) -> Scope {
+        self.replay_checked(m, options, false)
+    }
+
+    fn replay_checked(
+        self,
+        m: &mut crate::meta::Meta,
+        options: super::lean_meta::ScopeOptions,
+        exact: bool,
+    ) -> Scope {
         let actual = (
             m.registered_instances_len(),
             m.info.unification_hints.entries.len(),
             m.info.red.extra_len(),
         );
-        assert_eq!(
-            actual,
-            self.registrations,
-            "proof worker registration prefixes must match the signature",
-        );
+        if exact {
+            assert_eq!(
+                actual,
+                self.registrations,
+                "proof worker registration prefixes must match the signature",
+            );
+        } else {
+            assert!(
+                actual.0 >= self.registrations.0
+                    && actual.1 >= self.registrations.1
+                    && actual.2 >= self.registrations.2,
+                "linter worker registration prefixes must be at least the command snapshot: actual={actual:?} expected={:?}",
+                self.registrations,
+            );
+        }
         let st = &mut m.st;
         let names = self.terms.replay(st).names;
         let at = |i: u32| names[i as usize];

@@ -10,6 +10,8 @@ pub(super) struct WorkerCursor {
     pub step: usize,
     pub fn_ids: rustc_hash::FxHashMap<u32, u32>,
     pub remapped_nodes: rustc_hash::FxHashMap<u32, lean_rt::obj::Obj>,
+    pub info_verifier: Option<lean_rt::containers::SendVerifier>,
+    pub info_pure_cache: crate::elab::lean_meta::PureNodeCache,
 }
 
 type Job = Box<dyn FnOnce(&mut Elab<Meta>, &mut WorkerCursor) + Send>;
@@ -94,6 +96,114 @@ impl Drop for ProofWorker {
     fn drop(&mut self) {
         drop(self.jobs.take());
         if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Condvar, Mutex};
+
+struct PoolQueue {
+    jobs: VecDeque<Job>,
+    closed: bool,
+}
+
+/// Multi-worker pool for intra-module proof bodies and stateless frontend linters.
+/// Workers share a single work-stealing queue and initialize lazily off the main thread.
+pub(super) struct ProofPool {
+    queue: Arc<(Mutex<PoolQueue>, Condvar)>,
+    max_workers: usize,
+    threads: Vec<JoinHandle<()>>,
+}
+
+impl ProofPool {
+    pub(super) fn new(max_workers: usize) -> Self {
+        Self {
+            queue: Arc::new((Mutex::new(PoolQueue { jobs: VecDeque::new(), closed: false }), Condvar::new())),
+            max_workers: max_workers.max(1),
+            threads: Vec::new(),
+        }
+    }
+
+    pub(super) fn needs_worker(&self, in_flight: usize) -> bool {
+        if self.threads.len() >= self.max_workers {
+            return false;
+        }
+        self.threads.is_empty() || in_flight > self.threads.len()
+    }
+
+    pub(super) fn spawn_worker<D: 'static>(
+        &mut self,
+        bootstrap: impl FnOnce() -> Result<(Elab<Meta>, D), String> + Send + 'static,
+    ) -> Result<(), String> {
+        let queue = Arc::clone(&self.queue);
+        let idx = self.threads.len();
+        let handle = Builder::new()
+            .name(format!("Lean proof-{idx}"))
+            .stack_size(crate::stack::STACK_BYTES)
+            .spawn(move || {
+                let (mut elab, _lifetime) = match bootstrap() {
+                    Ok(started) => started,
+                    Err(error) => {
+                        eprintln!("proof worker {idx} startup failed: {error}");
+                        return;
+                    }
+                };
+                let mut cursor = WorkerCursor::default();
+                let (lock, cv) = &*queue;
+                loop {
+                    let job = {
+                        let mut q = lock.lock().expect("proof pool lock");
+                        loop {
+                            if let Some(job) = q.jobs.pop_front() {
+                                break Some(job);
+                            }
+                            if q.closed {
+                                break None;
+                            }
+                            q = cv.wait(q).expect("proof pool condvar");
+                        }
+                    };
+                    let Some(job) = job else { break };
+                    job(&mut elab, &mut cursor);
+                    elab.reset();
+                }
+            })
+            .map_err(|e| format!("spawning proof pool worker: {e}"))?;
+        self.threads.push(handle);
+        Ok(())
+    }
+
+    pub(super) fn submit_stateful<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&mut Elab<Meta>, &mut WorkerCursor) -> T + Send + 'static,
+    ) -> Result<Receiver<T>, String> {
+        let (result, reply) = channel();
+        let (lock, cv) = &*self.queue;
+        let mut q = lock.lock().expect("proof pool lock");
+        q.jobs.push_back(Box::new(move |elab, cursor| {
+            let _ = result.send(work(elab, cursor));
+        }));
+        cv.notify_one();
+        Ok(reply)
+    }
+
+    pub(super) fn worker_count(&self) -> usize {
+        self.threads.len()
+    }
+}
+
+impl Drop for ProofPool {
+    fn drop(&mut self) {
+        {
+            let (lock, cv) = &*self.queue;
+            let mut q = lock.lock().expect("proof pool lock");
+            q.closed = true;
+            cv.notify_all();
+        }
+        for thread in self.threads.drain(..) {
             let _ = thread.join();
         }
     }

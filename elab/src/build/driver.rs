@@ -559,7 +559,7 @@ fn build_with(
         (Some(parser_cache), restored, ps)
     };
     startup_phase("parser tables", &mut phase);
-    let mut cx = Cx { e, ps: Lent::new(ps), parser_boot, export: pexport, unloaded: None, reference, set_renamed, set_renamed_stock, renamed: FxHashMap::default(), stock_ir_heads: FxHashMap::default(), stock_oleans: FxHashMap::default(), stock_auxiliaries: FxHashMap::default(),
+    let mut cx = Cx { e, ps: Lent::new(ps), solo_lane: true, parser_boot, export: pexport, unloaded: None, reference, set_renamed, set_renamed_stock, renamed: FxHashMap::default(), stock_ir_heads: FxHashMap::default(), stock_oleans: FxHashMap::default(), stock_auxiliaries: FxHashMap::default(),
         out: out.to_path_buf(), artifacts };
     // From here on the parser reads the elaborator, whose meta layer runs the parsers written in Lean.
     if !toolchain {
@@ -687,6 +687,7 @@ fn build_with(
         // Before anything maps an image of the lane's own.
         crate::elab::lean_meta::note_inherited_images();
         save_lane_learning = zygote.remaining_unpublished() > 1;
+        let solo_lane = zygote.solo_lane(index);
         zygote.forget_in_lane();
         // The lane: its own counters, persisted terms, recovery state, sampler and kernel worker, and its plan.
         crate::instr::after_fork();
@@ -694,6 +695,7 @@ fn build_with(
         lean_rt::obj::after_fork();
         // Isolate post-fork mimalloc allocations in a fresh heap so lanes do not CoW-dirty inherited zygote slabs.
         crate::elab::allocator_after_fork();
+        cx.solo_lane = solo_lane;
         cx.e.m.info.layer_for_lane();
         cx.e.m.xcache.freeze_for_lane();
         cx.e.m.env.layer_for_lane();
@@ -1822,6 +1824,9 @@ impl<T> std::ops::DerefMut for Lent<T> {
 pub(super) struct Cx {
     pub(super) e: crate::elab::Elab<crate::meta::Meta>,
     pub(super) ps: Lent<crate::parse::parsers::Parsers>,
+    /// Whether this process is building a module alone (no concurrent sibling lanes ready),
+    /// eligible for intra-module parallel proof workers.
+    pub(super) solo_lane: bool,
     pub(super) parser_boot: Option<std::rc::Rc<(crate::expr::Exprs, crate::env::Env)>>,
     pub(super) export: crate::parse::state::Export,
     /// Why the kernel did not load, if it did not.
@@ -2030,6 +2035,10 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     if crate::elab::proof_signature::ProofOracleSession::enabled() {
         let session = crate::elab::proof_signature::ProofOracleSession::prepare(e, m, header.to_syntax().has_atom("module"), file, &text, settings);
         e.proof_oracle = Some(Box::new(session));
+    } else if cx.solo_lane && !profiling && !crate::tactic_dump::enabled() && !e.m.opts.in_server {
+        if let Some(session) = crate::elab::proof_pool::ProofPoolSession::prepare(e, m, header.to_syntax().has_atom("module"), file, &text, settings) {
+            e.proof_pool = Some(Box::new(session));
+        }
     }
     let mut first_error: Option<Status> = None;
     for k in 0.. {
@@ -2061,6 +2070,16 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             first_error = Some(Status::Failed { stage: "parse", command: Some(k), line: Some(line), kind: None, reason: errors.join("\n") });
         }
         if Frontend::is_eoi(&cx.ps, &stx) {
+            match crate::elab::proof_pool::drain_all_and_flush_messages(e, &mut consts) {
+                Ok(Some(err)) if first_error.is_none() => {
+                    first_error = Some(Status::Failed { stage: "elaborate", command: Some(err.command), line: Some(err.line), kind: err.kind, reason: err.reason });
+                }
+                Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: None, kind: None, reason }),
+                Ok(_) => {}
+            }
+            if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
+                return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
+            }
             e.enter_top_level_command(&stx, &fe.file.src);
             let eoi = stx.to_syntax();
             let meta0 = meta_instructions();
@@ -2087,6 +2106,9 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         };
         let kind = stx.node_kind().map(|n| e.m.st.names.display(n).to_string());
         let top_ref = stx.to_syntax();
+        if let Some(pool) = &mut e.proof_pool {
+            pool.begin_command(k, cmd_line, kind.clone());
+        }
         crate::tactic_dump::enter_command(e, &top_ref);
         e.enter_top_level_command(&stx, &fe.file.src);
         e.suppress_elab_errors = stx.has_missing() && e.scope_option("showPartialSyntaxErrors").as_deref() != Some("true");
@@ -2145,13 +2167,49 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 let workers0 = (crate::instr::background(), crate::instr::tools());
                 let i0 = crate::instr::raw();
                 e.complete_command_info(0, &top_ref);
-                let linted = e.lean_meta_frontend_linters(&top_ref);
-                if linted.is_ok() { errors = e.command_logged_errors(); }
-                stages.elaborated(i0, meta0, workers0);
-                if profiling { profile_command(m, cmd_line, k, Boundary::Last(&errors), &mut e.m); }
-                if let Err(x) = linted {
-                    let reason = message(e, x);
-                    return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
+                let offloaded = if !profiling && !terminal && e.proof_pool.is_some() {
+                    // Drain any main-thread errors/messages recorded during elaboration into this command's bucket.
+                    errors = e.command_logged_errors();
+                    let main_msgs = e.take_module_messages();
+                    if let Some(pool) = &mut e.proof_pool {
+                        pool.record_sync_command_messages(main_msgs);
+                    }
+                    match crate::elab::proof_pool::try_offload_command_linters(e, &top_ref, k, cmd_line, kind.clone()) {
+                        Ok(yes) => yes,
+                        Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason }),
+                    }
+                } else {
+                    false
+                };
+                if offloaded {
+                    // Non-blocking drain of any proofs already finished so the kernel stays pipelined.
+                    match crate::elab::proof_pool::drain_pending_proofs(e, Some(&mut consts), crate::elab::proof_pool::COMMIT_WINDOW) {
+                        Ok(_) => {}
+                        Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason }),
+                    }
+                    stages.elaborated(i0, meta0, workers0);
+                } else {
+                    let proof_errors = match crate::elab::proof_pool::drain_pending_proofs(e, Some(&mut consts), 0) {
+                        Ok(errs) => errs,
+                        Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason }),
+                    };
+                    let linted = e.lean_meta_frontend_linters(&top_ref);
+                    if linted.is_ok() {
+                        errors.extend(proof_errors);
+                        errors.extend(e.command_logged_errors());
+                        if e.proof_pool.is_some() {
+                            let sync_msgs = e.take_module_messages();
+                            if let Some(pool) = &mut e.proof_pool {
+                                pool.record_sync_command_messages(sync_msgs);
+                            }
+                        }
+                    }
+                    stages.elaborated(i0, meta0, workers0);
+                    if profiling { profile_command(m, cmd_line, k, Boundary::Last(&errors), &mut e.m); }
+                    if let Err(x) = linted {
+                        let reason = message(e, x);
+                        return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
+                    }
                 }
             }
             if first_error.is_none() && !errors.is_empty() {
@@ -2191,7 +2249,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             if terminal { break; }
             continue;
         }
-        if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
+        if let Err(reason) = submit_declarations_until(&mut e.m, &cx.unloaded, stages, &e.pending_proof_names) {
             return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
         }
         // Profiling checks the command's declarations before the next command elaborates, so that the kernel worker's
@@ -2218,6 +2276,21 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     let meta0 = meta_instructions();
     let workers0 = (crate::instr::background(), crate::instr::tools());
     let i0 = crate::instr::raw();
+    if e.proof_pool.is_some() {
+        match crate::elab::proof_pool::drain_all_and_flush_messages(e, &mut consts) {
+            Ok(Some(err)) if first_error.is_none() => {
+                first_error = Some(Status::Failed { stage: "elaborate", command: Some(err.command), line: Some(err.line), kind: err.kind, reason: err.reason });
+            }
+            Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: None, line: None, kind: None, reason }),
+            Ok(_) => {}
+        }
+        if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
+            return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
+        }
+    }
+    if let Some(pool) = e.proof_pool.take() {
+        pool.report_if_verbose(m);
+    }
     let oracle_res = e.proof_oracle.take().map(|s| s.finish_and_report(m));
     let end = e.end_file();
     stages.elaborated(i0, meta0, workers0);
@@ -2360,16 +2433,31 @@ fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crat
 /// Send the completed command's declarations while the next command elaborates. The module transaction
 /// accepts them together, or discards its suffix before stock's stand-in replaces a failed build.
 pub(super) fn submit_declarations(m: &mut crate::meta::Meta, unloaded: &Option<String>, stages: &mut Stages) -> Result<(), String> {
+    let empty = rustc_hash::FxHashSet::default();
+    submit_declarations_until(m, unloaded, stages, &empty)
+}
+
+fn submit_declarations_until(
+    m: &mut crate::meta::Meta,
+    unloaded: &Option<String>,
+    stages: &mut Stages,
+    pending_proofs: &rustc_hash::FxHashSet<crate::name::Name>,
+) -> Result<(), String> {
     m.select_kernel_branch();
-    if m.kernel_pending.is_empty() && !m.kernel.as_ref().is_some_and(|kernel| kernel.has_parked()) { return Ok(()) }
+    let cut = if pending_proofs.is_empty() {
+        m.kernel_pending.len()
+    } else {
+        m.kernel_pending.iter().position(|n| pending_proofs.contains(n)).unwrap_or(m.kernel_pending.len())
+    };
+    if cut == 0 && !m.kernel.as_ref().is_some_and(|kernel| kernel.has_parked()) { return Ok(()) }
     let i0 = crate::instr::count_with_workers();
-    let pending: Vec<_> = m.kernel_pending.iter().filter_map(|&n| m.env.get(&m.st, n)).collect();
+    let pending: Vec<_> = m.kernel_pending[..cut].iter().filter_map(|&n| m.env.get(&m.st, n)).collect();
     let result = match &mut m.kernel {
         Some(kernel) => kernel.submit(&m.st, &m.env, &pending),
         None => Err(unloaded.clone().unwrap_or_else(|| "no kernel".into())),
     };
     stages.check += crate::instr::count_with_workers() - i0;
-    if result.is_ok() { m.kernel_pending.clear(); }
+    if result.is_ok() { m.kernel_pending.drain(..cut); }
     result
 }
 

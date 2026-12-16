@@ -664,6 +664,7 @@ impl LspBase {
 
         let mut cx = Cx {
             e,
+            solo_lane: false,
             ps: Lent::new(ps),
             parser_boot: None,
             export: pexport,

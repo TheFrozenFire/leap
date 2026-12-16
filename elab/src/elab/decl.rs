@@ -85,7 +85,7 @@ pub struct Elaborated {
 pub(super) struct DeclBodyInputs {
     kind: DeclKind,
     decl: Syntax,
-    val: Syntax,
+    pub(super) val: Syntax,
     decl_id: Syntax,
     decl_name: Name,
     unsafe_: bool,
@@ -101,7 +101,7 @@ pub(super) struct DeclBodyInputs {
     fun_local: Option<u32>,
     termination: super::predef::TerminationHints,
     user_univs: Vec<Name>,
-    modifiers: super::predef::Modifiers,
+    pub(super) modifiers: super::predef::Modifiers,
     fork: bool,
 }
 
@@ -1985,6 +1985,7 @@ impl<C: Core> Elab<C> {
             header, ty, ty_stx, saved, header_ids, bfvars, body_lctx, used_for_thm, var_ids,
             fun_local, termination, user_univs, modifiers, fork,
         };
+        let mut dispatched_async = false;
         let result = if let Some((lparams, ty)) = signature {
             let commit = AsyncProofCommit { lparams, ty, decl_name, decl: decl.clone(), decl_id: decl_id.clone(),
                 fun_local, fun_lctx, info_enabled: proof_info.is_some() };
@@ -1999,6 +2000,32 @@ impl<C: Core> Elab<C> {
                         Err(Ex::abort())
                     }))
                 }
+            } else if self.proof_pool.is_some() {
+                let pool_res = if let Some(native) = (&mut *self as &mut dyn std::any::Any).downcast_mut::<Elab<crate::meta::Meta>>() {
+                    super::proof_pool::try_dispatch_eligible_body(native, &inputs, &commit)
+                } else {
+                    Ok(None)
+                };
+                match pool_res {
+                    Ok(Some(stub)) => {
+                        dispatched_async = true;
+                        Ok(stub)
+                    }
+                    Ok(None) => {
+                        let t_inline = std::time::Instant::now();
+                        let res = self.in_task_log(|me| me.elaborate_decl_body(inputs).and_then(|proof| {
+                            me.commit_async_decl_body(proof, commit)
+                        }).or_else(|ex| {
+                            me.log_exception(ex)?;
+                            Err(Ex::abort())
+                        }));
+                        if let Some(pool) = self.proof_pool.as_mut() {
+                            pool.record_inline_theorem(t_inline.elapsed().as_micros() as u64);
+                        }
+                        res
+                    }
+                    Err(ex) => Err(ex),
+                }
             } else {
                 self.in_task_log(|me| me.elaborate_decl_body(inputs).and_then(|proof| {
                     me.commit_async_decl_body(proof, commit)
@@ -2010,7 +2037,7 @@ impl<C: Core> Elab<C> {
         } else {
             self.elaborate_decl_body(inputs)
         };
-        if let Some(start) = proof_info {
+        if let Some(start) = proof_info && !dispatched_async {
             use super::info_tree::{Context, Info, Tree};
             let children = self.info.trees.split_off(start);
             let body = Tree::Node(Info::AsyncBody { stx: val.clone() }, children);

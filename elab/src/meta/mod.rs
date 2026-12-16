@@ -2235,6 +2235,7 @@ impl Meta {
         crate::shared::clear_map(&mut self.dassign);
         crate::shared::clear_vec(&mut self.lmvars);
         crate::shared::clear_vec(&mut self.lassign);
+        self.trail.clear();
     }
 
     /// Forget everything about the previous declaration.

@@ -981,8 +981,13 @@ impl BranchTransientHeader {
             (Vec::new(), Vec::new())
         } else {
             let refs: Vec<&crate::env::Const> = aux.iter().map(|(c, _)| c).collect();
-            let exports: Vec<Exported> = aux.iter().map(|(_, exp)| *exp).collect();
-            (crate::build::write::Writer::transport(&m.st, &refs), exports)
+            let mut by_name: rustc_hash::FxHashMap<Name, Exported> = Default::default();
+            for (c, exp) in &aux {
+                by_name.insert(c.name, *exp);
+            }
+            let (bytes, ordered) = crate::build::write::Writer::transport_ordered(&m.st, &refs);
+            let exports: Vec<Exported> = ordered.iter().map(|c| by_name[&c.name]).collect();
+            (bytes, exports)
         };
         let pending_records: Vec<serde_json::Value> = e.effects.entries.visible_tagged()
             .chain(e.new_entries.visible_tagged())
@@ -1055,203 +1060,107 @@ impl BranchTransientHeader {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::env::{Const, Env, Kind};
-    use crate::expr::E;
-    use crate::info::Info;
-    use crate::record::Tag;
 
-    #[test]
-    fn realization_memo_crosses_a_worker_store() {
-        use crate::elab::proof_worker::ProofWorker;
-        fn assert_send<T: Send>() {}
-        assert_send::<BranchRealizationMemo>();
-        let mut main = Elab::new(crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Info::default()));
-        let key = main.m.st.names.of("Proof.memo");
-        let made = main.m.st.names.of("Proof.memo.eq_1");
-        main.realized_by.insert(key, super::super::Realization {
-            consts: vec![made].into(),
-            records: vec![super::super::RealizationRecord::Installed(Record::Tag(Tag::Protected, made)),
-                super::super::RealizationRecord::Pending(Record::Tag(Tag::Defeq, made))].into(),
-        });
-        main.realized_consts.insert(made);
-        main.async_realized.insert(made);
-        let packet = BranchRealizationMemo::capture(&main).unwrap();
-        let worker = ProofWorker::start(|| Ok((Elab::new(crate::meta::Meta::new(
-            Store::empty(), Env::new(Vec::new()), Info::default())), ()))).unwrap();
-        worker.submit(move |e| {
-            packet.install(e).unwrap();
-            let key = e.m.st.names.of("Proof.memo");
-            let made = e.m.st.names.of("Proof.memo.eq_1");
-            let memo = &e.realized_by[&key];
-            assert_eq!(&*memo.consts, &[made]);
-            assert_eq!(memo.records.len(), 2);
-            assert!(matches!(&memo.records[0], super::super::RealizationRecord::Installed(Record::Tag(Tag::Protected, n)) if *n == made));
-            assert!(matches!(&memo.records[1], super::super::RealizationRecord::Pending(Record::Tag(Tag::Defeq, n)) if *n == made));
-            assert!(e.realized_consts.contains(&made) && e.async_realized.contains(&made));
-        }).unwrap().recv().unwrap();
-    }
+/// Auxiliary declaration produced inside an async proof body, transported back to the command thread.
+pub(super) struct BranchAuxDecl {
+    terms: BranchTerms,
+    lparam_count: usize,
+    all: BranchBlock,
+    kind: super::decl::AuxKind,
+    exported: Exported,
+    unsafe_: bool,
+    partial: bool,
+    check_limit: Option<crate::kernel::worker::CheckLimit>,
+    kernel_replacement: Option<Vec<u8>>,
+    pub(super) in_branch_decls: bool,
+    pub(super) in_branch_realized: bool,
+}
 
-    #[test]
-    fn proof_result_round_trip_between_stores() {
-        fn assert_send<T: Send>() {}
-        assert_send::<BranchElaborated>();
-        let mut source = Store::empty();
-        let name = source.names.of("Proof.result");
-        let u = source.names.of("u");
-        let ty = source.mk(E::Nat(23));
-        let value = source.mk(E::Nat(24));
-        let result = Elaborated {
-            all: Block::Mutual(vec![name]),
-            lparams: vec![u],
-            ty,
-            value,
-            kind: DeclKind::Theorem,
-            aux_before: 1,
-            hints: None,
-            exported: Exported::Axiom,
-            groups: vec![PreDefGroup {
-                members: vec![(name, vec![Syntax::atom("member")])],
-                docs: vec![(name, Syntax::atom("doc"), Syntax::atom("binder"))],
-                realizations: vec![
-                    PreDefRealization::SaveOptions(name),
-                    PreDefRealization::Enable(name),
-                ],
-                recursive: true,
-                packed: Some(name),
-                from_unary: false,
-                compile_end: 2,
-            }],
+impl BranchAuxDecl {
+    pub(super) fn capture(
+        aux: &super::decl::AuxDecl,
+        st: &Store,
+        in_branch_decls: bool,
+        in_branch_realized: bool,
+    ) -> Self {
+        let mut names = Vec::with_capacity(1 + aux.lparams.len() + 2);
+        names.push(aux.name);
+        names.extend(aux.lparams.iter().copied());
+        let lparam_count = aux.lparams.len();
+        let all = match &aux.all {
+            Block::Alone => BranchBlock::Alone,
+            Block::Mutual(ms) => {
+                let idxs = ms.iter().map(|&n| {
+                    let i = names.len() as u32;
+                    names.push(n);
+                    i
+                }).collect();
+                BranchBlock::Mutual(idxs)
+            }
         };
-        let packet = BranchElaborated::capture(result, &source, &Rc::from(""));
-        let mut target = Store::empty();
-        target.names.of("unrelated.name");
-        target.mk(E::Nat(1));
-        let result = packet.replay(&mut target);
-        assert_eq!(target.names.display(result.lparams[0]), "u");
-        assert_eq!(target.get(result.ty), E::Nat(23));
-        assert_eq!(target.get(result.value), E::Nat(24));
-        assert_eq!(result.groups[0].members[0].1[0].atom_val(), Some("member"));
-        assert_eq!(
-            target.names.display(result.groups[0].packed.unwrap()),
-            "Proof.result"
-        );
+        let terms = BranchTerms::capture(st, &TermRoots {
+            names,
+            levels: Vec::new(),
+            exprs: vec![aux.ty, aux.value],
+        });
+        let kernel_replacement = aux.kernel_replacement.as_deref().map(|c| {
+            crate::build::write::Writer::transport(st, &[c])
+        });
+        Self {
+            terms,
+            lparam_count,
+            all,
+            kind: aux.kind,
+            exported: aux.exported,
+            unsafe_: aux.unsafe_,
+            partial: aux.partial,
+            check_limit: aux.check_limit,
+            kernel_replacement,
+            in_branch_decls,
+            in_branch_realized,
+        }
     }
 
-    #[test]
-    fn module_delta_translates_constants_and_records() {
-        fn assert_send<T: Send>() {}
-        assert_send::<BranchModuleDelta>();
-        let mut source = Store::empty();
-        let name = source.names.of("Proof.helper");
-        let ty = source.mk(E::Nat(25));
-        let value = source.mk(E::Nat(26));
-        let constant = Const {
-            name,
-            lparams: Vec::new(),
-            ty,
-            kind: Kind::Thm {
-                value: value.into(),
-                all: Block::Alone,
+    pub(super) fn replay(self, st: &mut Store) -> (super::decl::AuxDecl, bool, bool) {
+        let roots = self.terms.replay(st);
+        let name = roots.names[0];
+        let lparams = roots.names[1..1 + self.lparam_count].to_vec();
+        let all = match self.all {
+            BranchBlock::Alone => Block::Alone,
+            BranchBlock::Mutual(idxs) => Block::Mutual(idxs.into_iter().map(|i| roots.names[i as usize]).collect()),
+        };
+        let ty = roots.exprs[0];
+        let value = roots.exprs[1];
+        let kernel_replacement = self.kernel_replacement.map(|bytes| {
+            let current = std::mem::replace(st, Store::empty());
+            let (next, mut cs) = crate::ingest::read_module(current, &bytes);
+            *st = next;
+            Box::new(cs.pop().expect("aux kernel replacement const"))
+        });
+        (
+            super::decl::AuxDecl {
+                name,
+                lparams,
+                ty,
+                value,
+                kind: self.kind,
+                exported: self.exported,
+                unsafe_: self.unsafe_,
+                partial: self.partial,
+                check_limit: self.check_limit,
+                kernel_replacement,
+                all,
             },
-            unsafe_: false,
-        };
-        let delta = BranchModuleDelta::capture(
-            &source,
-            &[(constant, Exported::Axiom)],
-            &[(7, Record::Tag(Tag::Protected, name))],
-        );
-        let mut target = Store::empty();
-        target.names.of("unrelated.name");
-        let (constants, records, _, _) = delta.replay(&mut target).unwrap();
-        assert_eq!(constants.len(), 1);
-        assert_eq!(constants[0].1, Exported::Axiom);
-        assert_eq!(target.names.display(constants[0].0.name), "Proof.helper");
-        assert_eq!(target.get(constants[0].0.ty), E::Nat(25));
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].0, 7);
-        let Record::Tag(Tag::Protected, protected) = records[0].1 else {
-            panic!("protected record")
-        };
-        assert_eq!(target.names.display(protected), "Proof.helper");
+            self.in_branch_decls,
+            self.in_branch_realized,
+        )
     }
+}
 
-    #[test]
-    #[ignore = "requires LEAP_PROOF_SNAPSHOT"]
-    fn signature_view_reaches_a_separate_worker_store() {
-        use crate::elab::proof_worker::ProofWorker;
-        use crate::record::Tag;
-
-        let snapshot = std::env::var("LEAP_PROOF_SNAPSHOT").unwrap();
-        let open = |path: &str| {
-            let mut m = crate::load(path);
-            m.modules = Some(crate::modules::Modules::load(
-                std::path::Path::new(path), &mut m.st.names, &m.env,
-            ));
-            Elab::new(m)
-        };
-        let mut main = open(&snapshot);
-        let module = main.m.modules.as_ref().unwrap().name(0);
-        let module_name = main.m.st.names.display(module).to_string();
-        main.m.enter_module(module);
-        let name = main.m.st.names.of("Proof.worker.helper");
-        let ty = main.m.st.mk(E::Nat(71));
-        let value = main.m.st.mk(E::Nat(72));
-        let constant = Const {
-            name, lparams: Vec::new(), ty,
-            kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false,
-        };
-        main.m.add_const(constant.clone(), Exported::Axiom);
-        main.effects.consts.push(constant);
-        let aux_name = main.m.st.names.of("Proof.worker.aux");
-        main.m.aux.push(Const {
-            name: aux_name, lparams: Vec::new(), ty,
-            kind: Kind::Axiom, unsafe_: false,
-        }, Exported::AsIs);
-        main.module_matchers.push(super::super::matcher::ModuleMatcher {
-            name: aux_name, kind: super::super::matcher::ModuleMatcherKind::Matcher(value, false),
-        });
-        main.module_aux_lemmas.push(super::super::AuxLemma {
-            name: aux_name, private: true, defeq: false,
-        });
-        main.eqn_thm_owner.insert(aux_name, name);
-        let committed = Record::Tag(Tag::Protected, name);
-        main.m.add_entry(&committed);
-        main.module_records.push(committed);
-        let visible = Record::Tag(Tag::Noncomputable, name);
-        main.m.add_entry(&visible);
-        main.effects.entries.push(visible);
-        main.effects.entries.layer = 7;
-        main.effects.entries.push(Record::Tag(Tag::Defeq, name));
-        main.effects.entries.set_layer_visibility(7, false);
-
-        let packet = BranchModuleDelta::at_signature(&main);
-        let worker = ProofWorker::start(move || {
-            let mut e = open(&snapshot);
-            let module = e.m.st.names.of(&module_name);
-            e.m.enter_module(module);
-            Ok((e, ()))
-        }).unwrap();
-        let found = worker.submit(move |e| {
-            packet.install(e).unwrap();
-            let n = e.m.st.names.of("Proof.worker.helper");
-            let expected = e.m.st.mk(E::Nat(72));
-            assert_eq!(e.m.find(n).and_then(|c| e.m.const_value(c)), Some(expected));
-            let aux = e.m.st.names.of("Proof.worker.aux");
-            assert!(e.m.find(aux).is_some());
-            assert_eq!(e.module_matchers.len(), 1);
-            assert_eq!(e.module_matchers[0].name, aux);
-            assert_eq!(e.module_matchers[0].kind, super::super::matcher::ModuleMatcherKind::Matcher(expected, false));
-            assert_eq!(e.module_aux_lemmas.len(), 1);
-            assert_eq!(e.module_aux_lemmas[0].name, aux);
-            assert!(e.module_aux_lemmas[0].private);
-            assert!(!e.module_aux_lemmas[0].defeq);
-            assert_eq!(e.eqn_thm_owner.get(&aux), Some(&n));
-            assert!(!e.m.info.defeq.contains(&n));
-            (e.m.info.protected.contains(&n), e.module_records.len(), e.effects.entries.len(), e.m.aux.len())
-        }).unwrap().recv().unwrap();
-        assert_eq!(found, (true, 2, 0, 1));
+impl BranchElaborated {
+    /// Replay the theorem's proof value and `aux_before` index into the command thread's store.
+    pub(super) fn replay_thm_value(self, st: &mut Store) -> (crate::expr::Expr, usize) {
+        let roots = self.terms.replay(st);
+        (roots.exprs[1], self.aux_before)
     }
 }

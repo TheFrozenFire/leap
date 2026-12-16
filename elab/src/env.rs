@@ -982,6 +982,11 @@ impl LocalConstants {
         self.meta_chunks[index / LOCAL_META_CHUNK][index % LOCAL_META_CHUNK]
     }
 
+    fn get_mut_local(&mut self, index: usize) -> Option<&mut Const> {
+        let tail_idx = index.checked_sub(self.prefix.len)?;
+        self.tail.get_mut(tail_idx)?.as_deref_mut()
+    }
+
     fn push(&mut self, constant: Const) {
         let name = constant.name;
         let lparams = constant.lparams.len() as u32;
@@ -1450,6 +1455,17 @@ impl Env {
 
     /// Add a constant, after the environment's; its terms must outlive the declaration (persisted). Its
     /// position among the constants is returned.
+    /// Replace a pending local theorem's placeholder proof value once its async proof finishes.
+    pub fn set_thm_value(&mut self, name: Name, value: Expr) {
+        let idx = self.index_of(name).expect("pending theorem in env");
+        let local = idx.checked_sub(self.imported.len()).expect("pending theorem is local");
+        let c = self.consts.get_mut_local(local).expect("pending theorem is in mutable tail");
+        match &mut c.kind {
+            Kind::Thm { value: slot, .. } => *slot = value.into(),
+            _ => panic!("set_thm_value on non-theorem"),
+        }
+    }
+
     pub fn push(&mut self, c: Const) -> usize {
         let (i, n) = (self.len(), c.name.0 as usize);
         while self.index.len() <= n {

@@ -1274,6 +1274,14 @@ impl<'a> DelayedPass2<'a> {
         if (!self.m.st.ex.has_fvar(e) || self.in_outer_mode()) && !self.m.st.ex.has_mvar(e) {
             return e;
         }
+        let outer_root = (self.in_outer_mode() || !self.m.st.ex.has_fvar(e)) && self.depth == 0;
+        if outer_root
+            && let Some((v, ep, uep, _)) = self.m.imv_memo.get(e.0)
+            && uep == self.m.undo_epoch
+            && (ep == self.m.assign_epoch || !self.m.st.ex.has_any_mvar(Expr(v)))
+        {
+            return Expr(v);
+        }
         if let Some(r) = self.cache.lookup((e, self.depth), &mut self.result_scope) {
             return r;
         }
@@ -1323,6 +1331,9 @@ impl<'a> DelayedPass2<'a> {
             }
             _ => e,
         };
+        if outer_root && self.result_scope == 0 && self.m.imv_memo.len() < 500_000 {
+            self.m.imv_memo.put(e.0, r.0, self.m.assign_epoch, self.m.undo_epoch, true);
+        }
         let r = self.cache.insert((e, self.depth), r, self.result_scope);
         self.result_scope = saved_result_scope.max(self.result_scope);
         r

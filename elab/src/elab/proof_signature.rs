@@ -88,7 +88,7 @@ pub(super) type ProofStepLog = Arc<Mutex<Vec<Arc<Mutex<ProofStepDelta>>>>>;
 
 /// Command-thread capture state for O(delta) monotonic step emission.
 #[derive(Default)]
-struct ProofStepCapture {
+pub(super) struct ProofStepCapture {
     module_wm: BranchModuleWatermark,
     ext_tracker: BranchExtensionStateTracker,
     scope_len: usize,
@@ -96,8 +96,8 @@ struct ProofStepCapture {
 
 /// Theorem signature and transient header state needed to elaborate one eligible proof body on a worker thread.
 pub(super) struct BranchProofSignature {
-    target_step: usize,
-    step_log: ProofStepLog,
+    pub(super) target_step: usize,
+    pub(super) step_log: ProofStepLog,
     transient: BranchTransientHeader,
     native_scope: BranchNativeScope,
     realization_memo: BranchRealizationMemo,
@@ -132,7 +132,42 @@ pub(super) struct CaptureTiming {
 }
 
 impl BranchProofSignature {
-    fn capture_incremental(
+
+    /// Capture only the monotonic module+extension step delta + transient/scope/options for an async linter job.
+    pub(super) fn capture_lint_env(
+        e: &mut Elab<NativeMeta>,
+        cap: &mut ProofStepCapture,
+        step_log: &ProofStepLog,
+    ) -> Result<(usize, BranchTransientHeader, BranchNativeScope, BranchScopeOptions), String> {
+        let (module_step, wm_update) = BranchModuleStep::capture_incremental(e, &cap.module_wm)?;
+        let transient = BranchTransientHeader::capture(e);
+        let native_scope = BranchNativeScope::capture(&e.scope, &e.m, &e.file_text)?;
+        let prev_scope_len = cap.scope_len;
+        let (options, ext_scope, new_scope_len, ext_states) = lean_meta::with_proof_runtime(e, |rt| {
+            let options = BranchScopeOptions::capture(rt).map_err(|lean_rt::interp::Trap(message)| message)?;
+            let (ext_scope, new_scope_len) = lean_meta::capture_proof_scope_from(rt, prev_scope_len);
+            if new_scope_len < prev_scope_len {
+                return Err("proof scope log shrank since previous checkpoint".into());
+            }
+            let ext_states = BranchExtensionStatesDelta::capture_incremental(rt, &mut cap.ext_tracker)?;
+            Ok::<_, String>((options, ext_scope, new_scope_len, ext_states))
+        }).ok_or("lint capture has no Lean runtime")??;
+        cap.module_wm.apply(wm_update);
+        cap.scope_len = new_scope_len;
+        let step = Arc::new(Mutex::new(ProofStepDelta {
+            module: module_step,
+            ext_scope,
+            ext_states,
+        }));
+        let target_step = {
+            let mut log = step_log.lock().expect("proof step log lock");
+            log.push(step);
+            log.len()
+        };
+        Ok((target_step, transient, native_scope, options))
+    }
+
+    pub(super) fn capture_incremental(
         e: &mut Elab<NativeMeta>,
         body: &DeclBodyInputs,
         commit: &AsyncProofCommit,
@@ -241,7 +276,7 @@ impl BranchProofSignature {
         }, timing))
     }
 
-    fn advance_worker(
+    pub(super) fn advance_worker(
         step_log: &ProofStepLog,
         target_step: usize,
         e: &mut Elab<NativeMeta>,
@@ -250,7 +285,16 @@ impl BranchProofSignature {
         if cursor.step > target_step {
             return Err(format!("proof worker cursor {} exceeds target step {target_step}", cursor.step));
         }
-        if cursor.step == target_step {
+        Self::advance_worker_at_least(step_log, target_step, e, cursor)
+    }
+
+    pub(super) fn advance_worker_at_least(
+        step_log: &ProofStepLog,
+        target_step: usize,
+        e: &mut Elab<NativeMeta>,
+        cursor: &mut WorkerCursor,
+    ) -> Result<(), String> {
+        if cursor.step >= target_step {
             return Ok(());
         }
         let pending: Vec<Arc<Mutex<ProofStepDelta>>> = {
@@ -265,7 +309,7 @@ impl BranchProofSignature {
         Ok(())
     }
 
-    fn install_transient(self, e: &mut Elab<NativeMeta>) -> Result<(DeclBodyInputs, AsyncProofCommit, SavedOptions), String> {
+    pub(super) fn install_transient(self, e: &mut Elab<NativeMeta>) -> Result<(DeclBodyInputs, AsyncProofCommit, SavedOptions), String> {
         self.transient.install_transient(e)?;
         self.realization_memo.install(e)?;
         let (options, inherited) = self.options.install();

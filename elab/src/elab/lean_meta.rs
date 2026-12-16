@@ -32,6 +32,7 @@ mod grind;
 mod discr_tree;
 mod handles;
 mod info;
+pub(super) use info::take_worker_iconv_breakdown_us;
 mod ir_compare;
 mod instances;
 mod kernel_exception;
@@ -67,6 +68,9 @@ mod phm;
 mod proof_runtime;
 mod proof_graph;
 pub(crate) use proof_runtime::ProofRuntime;
+pub(in crate::elab) use lend::WorkerRuntimeLifetime;
+pub(in crate::elab) use info::BranchInfoTrees;
+pub(in crate::elab) use proof_graph::PureNodeCache;
 mod postponed;
 pub mod precompiled;
 mod records;
@@ -5290,6 +5294,179 @@ impl<C: Core> Elab<C> {
     }
 
     /// Run stock's command linters on the info trees collected by the file frontend.
+
+    /// Next command info epoch on the command thread, so proof workers share the header's FVarId namespace.
+    pub(crate) fn lean_meta_next_info_epoch(&mut self) -> u64 {
+        let Some(meta) = Meta::enter(self) else { return 1 };
+        (meta.rt.host.info_epoch + 1) as u64
+    }
+
+
+    /// Convert proof-worker info trees directly to local `LeanTree`s for in-place worker linting (no cross-thread graph copy).
+    pub(crate) fn lean_meta_convert_proof_info_local(
+        &mut self,
+        header_fvar_limit: u32,
+        cmd_info_epoch: u64,
+        worker_epoch: usize,
+    ) -> Result<(Vec<crate::elab::info_tree::LeanTree>, u64), String> {
+        if self.info.trees.is_empty() {
+            return Ok((Vec::new(), 0));
+        }
+        let (trees, holes) = (std::mem::take(&mut self.info.trees), std::mem::take(&mut self.info.assignment));
+        let Some(mut meta) = Meta::enter(self) else {
+            return Ok((Vec::new(), 0));
+        };
+        let t0 = std::time::Instant::now();
+        let converted = info::convert_for_proof_worker(
+            &mut meta.rt,
+            &trees,
+            &holes,
+            header_fvar_limit,
+            cmd_info_epoch,
+            worker_epoch,
+        ).map_err(|Trap(t)| format!("proof info convert: {t}"));
+        let conv_us = t0.elapsed().as_micros() as u64;
+        drop(meta);
+        converted.map(|ts| (ts, conv_us))
+    }
+
+    /// Convert proof-worker info trees into a `Send` `BranchInfoTrees` packet.
+    pub(crate) fn lean_meta_capture_proof_info(
+        &mut self,
+        header_fvar_limit: u32,
+        cmd_info_epoch: u64,
+        worker_epoch: usize,
+        verifier: &mut Option<lean_rt::containers::SendVerifier>,
+        pure_cache: &mut proof_graph::PureNodeCache,
+    ) -> Result<(Option<info::BranchInfoTrees>, u64, u64), String> {
+        if self.info.trees.is_empty() {
+            return Ok((None, 0, 0));
+        }
+        let (trees, holes) = (std::mem::take(&mut self.info.trees), std::mem::take(&mut self.info.assignment));
+        let Some(mut meta) = Meta::enter(self) else {
+            return Ok((None, 0, 0));
+        };
+        let r = (|| {
+            let t0 = std::time::Instant::now();
+            let converted = info::convert_for_proof_worker(
+                &mut meta.rt,
+                &trees,
+                &holes,
+                header_fvar_limit,
+                cmd_info_epoch,
+                worker_epoch,
+            ).map_err(|Trap(t)| format!("proof info convert: {t}"))?;
+            let conv_us = t0.elapsed().as_micros() as u64;
+            let t1 = std::time::Instant::now();
+            let cap = info::BranchInfoTrees::capture(&mut meta.rt, &converted, verifier, pure_cache)?;
+            let cap_us = t1.elapsed().as_micros() as u64;
+            Ok((Some(cap), conv_us, cap_us))
+        })();
+        drop(meta);
+        r
+    }
+
+    /// Whether stateless frontend linters can safely run on a worker thread for this command:
+    /// no stateful linters are registered in `Lean.Elab.Command.statefulLintersRef`.
+    pub(crate) fn lean_meta_can_async_lint(&mut self) -> bool {
+        let Some(mut meta) = Meta::enter(self) else { return false };
+        let rt = &mut meta.rt;
+        let ok = (|| {
+            let f = rt.find_str("Lean.Elab.Command.statefulLintersRef")?;
+            let r = rt.call_objs(f, Vec::new()).ok()?;
+            let cell = r.borrow().as_any_ref()?;
+            let val = cell.get_owned();
+            Some(val.borrow().array_size() == 0)
+        })().unwrap_or(false);
+        drop(meta);
+        ok
+    }
+
+    /// Append a command syntax to `Leap.frontendLintCommands` on the main thread when its linters run asynchronously,
+    /// so end-of-file module linters (`runModuleLintersAsync`) still see every command.
+    pub(crate) fn lean_meta_record_frontend_lint_cmd(&mut self, stx: &crate::syntax::Syntax) {
+        let Some(mut meta) = Meta::enter(self) else { return };
+        let rt = &mut meta.rt;
+        if let Some(f) = rt.find_str("_private.LeapMeta.0.Leap.frontendLintCommands")
+            && let Ok(r) = rt.call_objs(f, Vec::new())
+            && let Some(cell) = r.borrow().as_any_ref()
+        {
+            let lean_stx = syntax::to_lean_owned(&mut rt.host, stx).erase();
+            let arr = cell.get_owned();
+            if let Ok(typed) = arr.downcast::<lean_rt::view::Array<Any>>() {
+                let next = typed.push(lean_stx).erase();
+                let _ = cell.swap(rt, next);
+            }
+        }
+    }
+
+    /// Convert the main thread's command info trees and capture them as `BranchInfoTrees` for an async linter worker.
+    pub(crate) fn lean_meta_capture_command_info(
+        &mut self,
+        verifier: &mut Option<lean_rt::containers::SendVerifier>,
+        pure_cache: &mut proof_graph::PureNodeCache,
+    ) -> Result<Option<info::BranchInfoTrees>, String> {
+        if self.info.trees.is_empty() {
+            return Ok(None);
+        }
+        let (trees, holes) = (std::mem::take(&mut self.info.trees), std::mem::take(&mut self.info.assignment));
+        let Some(mut meta) = Meta::enter(self) else {
+            (self.info.trees, self.info.assignment) = (trees, holes);
+            return Ok(None);
+        };
+        let r = (|| {
+            let converted = info::convert(&mut meta.rt, &trees, &holes)
+                .map_err(|Trap(t)| format!("command info convert: {t}"))?;
+            info::BranchInfoTrees::capture(&mut meta.rt, &converted, verifier, pure_cache).map(Some)
+        })();
+        let el = meta.rt.elab();
+        if r.is_err() {
+            (el.info.trees, el.info.assignment) = (trees, holes);
+        }
+        drop(meta);
+        r
+    }
+
+    /// Run frontend linters on a worker thread directly from pre-replayed `LeanTree`s (no re-conversion).
+    pub(crate) fn lean_meta_run_preconverted_linters(
+        &mut self,
+        stx: &crate::syntax::Syntax,
+        trees: Vec<crate::elab::info_tree::LeanTree>,
+    ) -> R<()> {
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let result = (|| {
+            let array = info::tree_array(&trees);
+            let stx = syntax::to_lean_owned(&mut meta.rt.host, stx);
+            let outer = meta.rt.elab().begin_lint_realized();
+            let r = meta.run_lean_command(stx.clone(), |rt, spec| {
+                lean_rt::calls::run_frontend_linters(rt, spec, stx, array, lean_rt::typed::Erased)
+            });
+            meta.rt.elab().end_lint_realized(outer);
+            r
+        })();
+        drop(meta);
+        match result {
+            Ok(Some(records)) => {
+                self.take_records(records)?;
+                Ok(())
+            }
+            Ok(None) => err("unsupported frontend linter command"),
+            Err(message) => err(message),
+        }
+    }
+
+    /// Replay a worker's `BranchInfoTrees` onto the command thread as `Tree::Lean` nodes.
+    pub(crate) fn lean_meta_replay_branch_info(
+        &mut self,
+        trees: &info::BranchInfoTrees,
+    ) -> Result<Vec<crate::elab::info_tree::LeanTree>, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Ok(Vec::new());
+        };
+        let empty = rustc_hash::FxHashMap::default();
+        trees.replay(&mut meta.rt, &empty)
+    }
+
     pub(crate) fn lean_meta_frontend_linters(&mut self, stx: &crate::syntax::Syntax) -> R<()> {
         let _ = self.lean_meta_frontend_linters_with_trees(stx)?;
         Ok(())
@@ -6990,6 +7167,7 @@ impl<C: Core> Elab<C> {
 
     /// Publish a kernel-checked inductive block in the current environment.
     pub(super) fn declare_inductive(&mut self, block: &[crate::env::Const], nested: crate::env::NestedRecursors) -> Result<(), String> {
+        let _ = self.drain_pending_proofs_barrier()?;
         use crate::env::Kind;
         if block.iter().any(|c| self.m.branch_hides(c.name)) {
             let mut names: Vec<_> = block.iter().map(|c| c.name).collect();

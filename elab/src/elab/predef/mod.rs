@@ -182,7 +182,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `ensureEqnReservedNamesAvailable`: the names of `decl`'s equation theorems.
-    pub(super) fn ensure_eqn_reserved_names_available(&mut self, decl: Name) -> R<()> {
+    pub(in crate::elab) fn ensure_eqn_reserved_names_available(&mut self, decl: Name) -> R<()> {
         for suffix in ["eq_unfold", "eq_def", "eq_1"] {
             self.ensure_reserved_name_available(decl, suffix)?;
         }
