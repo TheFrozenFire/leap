@@ -13,7 +13,7 @@ the `fd7185ea7f` extraction (`inductive.rs:2376-2663, 3350-3567`):
   full `NestedWF`);
 - Pure/read-only N4 helpers (`collect_tmpl_ctor_tys_spec`, `collect_block_ctors_spec`,
   `find_nested_key_spec`, `zero_rank_peel_domains_spec`, `zero_rank_scan_field_spec`,
-  `zero_rank_scan_ctor_spec`, `zero_rank_scan_family_spec`, `zero_rank_kahn_order_sound`,
+  `zero_rank_scan_ctor_spec`, `zero_rank_scan_family_spec`,
   `zero_rank_check_acyclic_spec`);
 - Name-blind template-run frames under `EngineTermsPhysOK` / `TermsPhysOK` (Flag 2a-7, no global
   `TermNamesIn` while synthetic `local_names` ids live in `input.t`):
@@ -1889,9 +1889,6 @@ theorem zero_rank_scan_family_spec {t : term.Terms} {block_np g : Usize}
       exact hentry
     exact hloopEntries entry hentryRest
 
-/-- N4.2: Kahn topological sort soundness for R4 (`check_zero_rank_inner` and `group_order`):
-if `edges` over `0..ngroups` has no self-edge and Kahn's queue emits all `ngroups` vertices,
-there exists a strict rank `pos : Fin ngroups → Nat` increasing along every edge `(g', g)`. -/
 private theorem length_le_filter_ne_succ {l : List Nat} {n : Nat} (hnd : l.Nodup) :
     l.length ≤ (l.filter (· != n)).length + 1 := by
   induction l with
@@ -1921,33 +1918,6 @@ private theorem nodup_length_le_of_lt : ∀ (n : Nat) (l : List Nat),
     have h1 := length_le_filter_ne_succ (n := n) hnd
     have h2 := nodup_length_le_of_lt n _ hnd' hlt'
     omega
-
-theorem zero_rank_kahn_order_sound {ngroups : Nat} {edges : List (Nat × Nat)}
-    {order : List Nat}
-    (_hnoSelf : ∀ e ∈ edges, e.1 ≠ e.2)
-    (hperm : order.Nodup ∧ order.length = ngroups ∧ ∀ x ∈ order, x < ngroups)
-    (htopo : ∀ e ∈ edges, ∀ (i j : Nat), order[i]? = some e.1 → order[j]? = some e.2 → i < j) :
-    ∃ pos : Fin ngroups → Nat,
-      ∀ e ∈ edges, ∀ (h1 : e.1 < ngroups) (h2 : e.2 < ngroups),
-        pos ⟨e.1, h1⟩ < pos ⟨e.2, h2⟩ := by
-  have hmem : ∀ x < ngroups, x ∈ order := fun x hx => by
-    by_contra hnot
-    have hle := nodup_length_le_of_lt ngroups (x :: order)
-      (List.nodup_cons.mpr ⟨hnot, hperm.1⟩)
-      (fun y hy => by
-        rcases List.mem_cons.mp hy with rfl | hy
-        · exact hx
-        · exact hperm.2.2 y hy)
-    simp only [List.length_cons, hperm.2.1] at hle
-    omega
-  refine ⟨fun v => order.idxOf v.val, fun e he h1 h2 => ?_⟩
-  have hm1 := hmem e.1 h1
-  have hm2 := hmem e.2 h2
-  have hi1 : order[order.idxOf e.1]? = some e.1 := by
-    rw [List.getElem?_eq_getElem (List.idxOf_lt_length_of_mem hm1), List.getElem_idxOf]
-  have hi2 : order[order.idxOf e.2]? = some e.2 := by
-    rw [List.getElem?_eq_getElem (List.idxOf_lt_length_of_mem hm2), List.getElem_idxOf]
-  exact htopo e he _ _ hi1 hi2
 
 private abbrev ZeroRankVec := alloc.vec.Vec Usize
 private abbrev ZeroRankUsers := alloc.vec.Vec ZeroRankVec
