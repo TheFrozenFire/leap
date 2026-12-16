@@ -456,7 +456,7 @@ theorem workerRowLevels {P : Model.Pred} {ν : Model.Renaming} {r : Model.Row}
 theorem workerTree_hasStr {nodes : Nat → Option expr_ast.Node}
     {srcLevels : Nat → Option level_ast.Univ} {decodeName : U32 → Option Model.Name}
     {e : U32} {t : Model.Term} (ht : PhysTermTree nodes srcLevels decodeName e t) :
-    TermHasStr (fun u => nodes u.val) e → Model.TermHasStrTree t := by
+    Layered.Check.CTermHasStr (fun u => nodes u.val) e → Model.TermHasStrTree t := by
   have eqNode {u : U32} {a b : expr_ast.Node} (h1 : nodes u.val = some a) (h2 : nodes u.val = some b) : a = b :=
     Option.some.inj (h1.symm.trans h2)
   induction ht with

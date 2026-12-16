@@ -7,6 +7,7 @@ import Layered.Check.RecursorRule
 import Layered.Check.EnvGrow
 import Layered.Check.Continuing
 import Layered.Check.SuppliedRows
+import Layered.Check.FootprintClosure
 import Layered.Nbe.NbeSoundness
 import Layered.Nbe.Sound.NatOpEquations
 import LeapRefinement.EndStatement.Realizes
@@ -1888,6 +1889,22 @@ theorem CTermHasStr.termHasLit {node : U32 → Option expr_ast.Node} {e : U32}
     (lit : CTermHasStr node e) : TermHasLit node strGate e := by
   induction lit with
   | str cell => exact .str rfl cell
+  | projRecv cell _ ih => exact .projRecv cell ih
+  | appL cell _ ih => exact .appL cell ih
+  | appR cell _ ih => exact .appR cell ih
+  | lamDom cell _ ih => exact .lamDom cell ih
+  | lamBody cell _ ih => exact .lamBody cell ih
+  | piDom cell _ ih => exact .piDom cell ih
+  | piBody cell _ ih => exact .piBody cell ih
+  | letTy cell _ ih => exact .letTy cell ih
+  | letVal cell _ ih => exact .letVal cell ih
+  | letBody cell _ ih => exact .letBody cell ih
+
+/-- A natural number reachable in the term DAG is a literal at the natural number gate. -/
+theorem CTermHasNat.termHasLit {node : U32 → Option expr_ast.Node} {e : U32}
+    (lit : CTermHasNat node e) : TermHasLit node ⟨true, false⟩ e := by
+  induction lit with
+  | nat cell => exact .nat rfl cell
   | projRecv cell _ ih => exact .projRecv cell ih
   | appL cell _ ih => exact .appL cell ih
   | appR cell _ ih => exact .appR cell ih

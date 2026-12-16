@@ -3546,53 +3546,6 @@ private theorem checkCtorTelescopeLoopFrame (rows : U32 → Option env.Decl) :
       erw [hback]
       exact hshLen
 
-private abbrev CtorResult :=
-  core.result.Result (Bool × alloc.vec.Vec (Option (U32 × Usize))) (error_ast.Error error.Diagnostic)
-
-private abbrev CtorTailOut := (CtorResult × check.Checker) ⊕ (Bool × check.Checker)
-
-private theorem checkCtorTailChecker (inds : Slice inductive.Ind) :
-    ∀ (ck : check.Checker) (c : inductive.Ctor) (result : U32) (fields : inductive.Fields) (np : Usize)
-      (reflexive : Bool) (rf opened : alloc.vec.Vec U32) (shapes : alloc.vec.Vec (Option (U32 × Usize)))
-      (values : alloc.vec.Vec U32) (ty : U32) (count idx : Usize) (indices : alloc.vec.Vec U32)
-      (iter : core.slice.iter.Iter U32) (i : inductive.Ind) (s : Slice scope_backend.PackedNode)
-      (s1 : Slice (Array U32 2#usize)) (s2 : Slice env.DeclMeta) (e : env.Environment) (c1 : synthetic.Context)
-      (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array U32 2#usize)) (s5 : Slice env.DeclMeta)
-      (e1 : env.Environment) (c2 : synthetic.Context) (out : CtorTailOut),
-      inductive.check_ctor_loop inds ck c result fields np reflexive rf opened shapes values ty count idx
-        indices iter i s s1 s2 e c1 s3 s4 s5 e1 c2 = .ok out →
-        match out with
-        | .inl (r, ck') => ck' = ck ∧ ∃ err, r = .Err err
-        | .inr (_, ck') => ck' = ck := by
-  partial_induct inductive.check_ctor_loop
-  intro loop ih ck c result fields np reflexive rf opened shapes values ty count idx indices iter i s s1 s2 e c1
-    s3 s4 s5 e1 c2 out call
-  obtain ⟨⟨next, nextIt⟩, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-  obtain ⟨branch, branchCall, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-  cases branch with
-  | inl result =>
-    cases Result.ok_injective call
-    unwind branchCall
-    all_goals cases Result.ok_injective branchCall
-    all_goals exact ⟨rfl, _, rfl⟩
-  | inr sum =>
-    cases sum with
-    | inl args =>
-      have same : args.1 = ck := by
-        unwind branchCall
-        all_goals cases Result.ok_injective branchCall
-        rfl
-      obtain ⟨nextCk, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := args
-      dsimp only at same
-      subst nextCk
-      exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ call
-    | inr pair =>
-      cases Result.ok_injective call
-      unwind branchCall
-      all_goals cases Result.ok_injective branchCall
-      rfl
-
-
 private theorem check_ctor_phys_core {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
     {c : inductive.Ctor} {inds : Slice inductive.Ind}
     {params levels names : Slice U32} {result : U32} {fields : inductive.Fields}
@@ -20318,36 +20271,6 @@ private theorem former_string_resolved {W : Layered.Nbe.World} {gen : GenContext
   rw [← eq]
   exact List.mem_map_of_mem mem
 
-private theorem former_str_lit {node : U32 → Option expr_ast.Node} {e : U32}
-    (lit : HostBridge.TermHasStr node e) : TermHasLit node strGate e := by
-  induction lit with
-  | str cell => exact .str rfl cell
-  | projRecv cell _ ih => exact .projRecv cell ih
-  | appL cell _ ih => exact .appL cell ih
-  | appR cell _ ih => exact .appR cell ih
-  | lamDom cell _ ih => exact .lamDom cell ih
-  | lamBody cell _ ih => exact .lamBody cell ih
-  | piDom cell _ ih => exact .piDom cell ih
-  | piBody cell _ ih => exact .piBody cell ih
-  | letTy cell _ ih => exact .letTy cell ih
-  | letVal cell _ ih => exact .letVal cell ih
-  | letBody cell _ ih => exact .letBody cell ih
-
-private theorem former_nat_lit {node : U32 → Option expr_ast.Node} {e : U32}
-    (lit : CTermHasNat node e) : TermHasLit node ⟨true, false⟩ e := by
-  induction lit with
-  | nat cell => exact .nat rfl cell
-  | projRecv cell _ ih => exact .projRecv cell ih
-  | appL cell _ ih => exact .appL cell ih
-  | appR cell _ ih => exact .appR cell ih
-  | lamDom cell _ ih => exact .lamDom cell ih
-  | lamBody cell _ ih => exact .lamBody cell ih
-  | piDom cell _ ih => exact .piDom cell ih
-  | piBody cell _ ih => exact .piBody cell ih
-  | letTy cell _ ih => exact .letTy cell ih
-  | letVal cell _ ih => exact .letVal cell ih
-  | letBody cell _ ih => exact .letBody cell ih
-
 private theorem former_param_literal {en : nbe.Engine} {T : Layered.Nbe.Physical.LocalTable} {Δ : Layered.Nbe.Ctx}
     {gs : Option inductive.Gadgets} {params : alloc.vec.Vec U32}
     {ty : U32} {np : Nat} {xs : List (U32 × U32)} {ul : Lvl}
@@ -20357,7 +20280,7 @@ private theorem former_param_literal {en : nbe.Engine} {T : Layered.Nbe.Physical
     (len : np ≤ xs.length) (k : Nat) (hk : k < np) {y idx pt : U32}
     (hit : params.val[k]? = some y) (cell : termCell en.t.scope y.val = some (.Free idx))
     (slot : en.locals.val[idx.val]? = some (pt, none)) :
-    (HostBridge.TermHasStr (engineWorld en).node pt → StringSupportResolved (engineWorld en)) ∧
+    (Layered.Check.CTermHasStr (engineWorld en).node pt → StringSupportResolved (engineWorld en)) ∧
     (CTermHasNat (engineWorld en).node pt → NatSupportResolved (engineWorld en)) := by
   have bound := hk.trans_le len
   have copy := cert
@@ -20376,11 +20299,11 @@ private theorem former_param_literal {en : nbe.Engine} {T : Layered.Nbe.Physical
       (un.lit.1 (Layered.Nbe.RawTermDenotes.hasLit raw lit)))
   constructor
   · intro lit
-    rcases back strGate (former_str_lit lit) with ⟨no, -⟩ | ⟨_, _, schema⟩
+    rcases back strGate (CTermHasStr.termHasLit lit) with ⟨no, -⟩ | ⟨_, _, schema⟩
     · cases no
     · exact stringSupportResolved_of_schema schema
   · intro lit
-    rcases back ⟨true, false⟩ (former_nat_lit lit) with ⟨_, n, res, d, row, safe⟩ | ⟨no, -⟩
+    rcases back ⟨true, false⟩ (CTermHasNat.termHasLit lit) with ⟨_, n, res, d, row, safe⟩ | ⟨no, -⟩
     · exact ⟨n, d, res, row, safe⟩
     · cases no
 
@@ -20394,7 +20317,7 @@ private theorem former_literal_ready {s cur : parse.Input} {k : Model.K} {g : Re
     (known : KnownResolutions cur.env cur.context (engineWorld en).known) :
     let Ready (nm : Model.Name) := nm ∈ sp ∧ ∃ r ∈ logical k.entries, r.name = nm
     ∀ e t, DenotesTerm cur e t →
-      (HostBridge.TermHasStr (engineWorld en).node e → StringSupportResolved (engineWorld en)) ∧
+      (Layered.Check.CTermHasStr (engineWorld en).node e → StringSupportResolved (engineWorld en)) ∧
       (CTermHasNat (engineWorld en).node e → NatSupportResolved (engineWorld en)) →
       (Model.TermHasNatTree t → Ready `Nat) ∧ (Model.TermHasStrTree t → ∀ nm ∈ Model.strLitNames, Ready nm) := by
   obtain ⟨gen, matchGen, dec, spec⟩ :=
@@ -26129,7 +26052,7 @@ private theorem block_param_host {s : parse.Input} {en : nbe.Engine} (ht : en.t 
   · intro lit
     have nodes := funext (nodesOfWorld_u32 (engineWorld en))
     exact block_strings_grow (stringKnownKept_of_cone hc
-      (str (hs (WorkerSoundP.workerTree_hasStr tree (nodes.symm ▸ termHasStr_of_c lit)))))
+      (str (hs (WorkerSoundP.workerTree_hasStr tree (nodes.symm ▸ lit)))))
   obtain ⟨den, proj⟩ := block_param_reverse (nd := nd) hc ext paired
     (φ := fun x => localMapT (((P.map OpenBinderT.toGen).take i.val).map Prod.fst) (0+i.val) x.val)
     (fun _ => rfl) tree refs (fun h => nat (hn h)) (fun h => str (hs h)) read
@@ -27368,6 +27291,114 @@ private theorem block_pos_map {ids : List Nat} {n : Nat} (len : ids.length = n)
     rw [extendFreeStack, ih prior]
     exact (block_map_extend (i := x) (xs := ids ++ xs.reverse.map UScalar.val)
       (by simp [len]) (fun h => dis _ h x.val (by simp) rfl)).2
+
+private theorem block_pos_domain {L : LogicalWorld} {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
+    {ids : List Nat} (len : ids.length = n) {args : List (U32 × RawTerm)}
+    (nd : (ids ++ args.map (fun q => q.1.val)).Nodup)
+    {Δ : Metalean.Ctx L.ζ L.ps.length n (n + args.length)}
+    {clos : List U32} {h : n + args.length = n + clos.length}
+    (bind : BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup
+      (fun x => localMapT ids n x.val) List.nil (varTele Γ) args clos
+      (Δ.castEnd h) (varTele (Γ ++ Δ.castEnd h))) (i : Fin args.length) :
+    ∃ ty, RawTermDenotes L.nodes ty args[i.val].2 ∧
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup
+        (varTele (Γ ++ teleTake Δ i i.isLt.le))
+        (fun x => localMapT (ids ++ (args.take i.val).map (fun q => q.1.val)) (n+i.val) x.val)
+        ty (teleAt Δ i) ∧ ExprProjTeleOK L.E L.B L.nodes ty (teleAt Δ i) := by
+  obtain ⟨xs, size, ty, same, raw, rd, proj⟩ := block_pos_index (L := L) (Γ := Γ) (Δ := Δ) bind i
+  have eq : xs.reverse.map UScalar.val = (args.take i.val).map (fun q => q.1.val) := by
+    simp [same, Function.comp_def]
+  have sub : (ids ++ xs.reverse.map UScalar.val).Nodup := by
+    rw [eq, List.map_take]
+    exact nd.sublist (List.Sublist.append (List.Sublist.refl _) (List.take_sublist _ _))
+  refine ⟨ty, raw, ?_, proj⟩
+  have maps := block_pos_map len xs sub
+  rw [eq] at maps
+  cases i with
+  | mk j hj =>
+    dsimp at size
+    subst j
+    rw [maps] at rd
+    exact rd
+
+private theorem block_pos_final {n : Nat} {ids : List Nat} (len : ids.length = n)
+    {args : List (U32 × RawTerm)} (nd : (ids ++ args.map (fun q => q.1.val)).Nodup)
+    {φ : U32 → Option (Var (n + args.length))}
+    (hit : ∀ j (hj : j < args.length), φ args[j].1 = some ⟨n+j, by omega⟩)
+    (out : ∀ fv, (∀ j (hj : j < args.length), args[j].1 ≠ fv) →
+      φ fv = liftFreeN args.length (fun x => localMapT ids n x.val) fv) :
+    φ = fun x => localMapT (ids ++ args.map (fun q => q.1.val)) (n + args.length) x.val := by
+  funext x
+  by_cases mem : x ∈ args.map Prod.fst
+  · obtain ⟨j, hj, eq⟩ := List.getElem_of_mem mem
+    simp only [List.length_map] at hj
+    rw [List.getElem_map] at eq
+    subst x
+    rw [hit j hj]
+    have h := localMapT_getElem_nodup nd (by simp [len] : (ids ++ args.map (fun q => q.1.val)).length = n + args.length)
+      ⟨n+j, by omega⟩
+    simpa only [List.getElem_append_right (show ids.length ≤ n+j by omega), len, Nat.add_sub_cancel_left,
+      List.getElem_map] using h.symm
+  have off : ∀ j (hj : j < args.length), args[j].1 ≠ x :=
+    fun j hj eq => mem (List.mem_map.mpr ⟨_, List.getElem_mem hj, eq⟩)
+  rw [out x off]
+  have miss : x ∉ (args.map Prod.fst).reverse := by simpa using mem
+  have eq := extendFreeStack_not_mem (fun y => localMapT ids n y.val) _ x miss
+  rw [block_pos_map len _ (by simpa [Function.comp_def] using nd)] at eq
+  have key := eq.trans (liftFreeN_apply (args.map Prod.fst).reverse.length (fun y => localMapT ids n y.val) x).symm
+  rw [List.length_reverse, List.length_map] at key
+  simpa only [List.reverse_reverse, List.length_reverse, List.length_map, List.map_map,
+    Function.comp_def] using key.symm
+
+private theorem block_pos_telescope {en : nbe.Engine} {rows : U32 → Option env.Decl}
+    {heads : List U32} {gen : GenContextC} {C : List Model.Row} {decode : U32 → Option Model.Name}
+    {L : LogicalWorld} (terms : TermsPhysOK en.t) (table : EnvRows en.env rows)
+    (bare : Stage1World (engineWorld en) (headSet heads))
+    (nodes : L.nodes = nodesOfWorld (engineWorld en)) (levels : L.srcLevels = srcLevelsOfWorld (engineWorld en))
+    (agree : WorldAgreesC (stageWorld (engineWorld en) C decode heads) gen (fun _ => True) L)
+    (resolve : ∀ c occ, L.B.resolve c = some occ → keepOfStage (engineWorld en) C decode heads c = true)
+    (safe : L.unsafe_ = false) (total : L.partial_ = false)
+    {gs : Option inductive.Gadgets} {Avoid Indep : RawTerm → Prop}
+    {d ef : U32} {r z : RawTerm} {args : List (U32 × RawTerm)}
+    (walk : PosWalk en.t rows gs Avoid Indep d r args ef z)
+    {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ids : List Nat} (len : ids.length = n)
+    (nd : (ids ++ args.map (fun q => q.1.val)).Nodup)
+    {D : Expr L.ζ L.ps.length n} {u : Level L.ps.length}
+    (mb : r.maxBound = 0) (wf : L.E[Γ] ⊢ ok)
+    (rd : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) (fun x => localMapT ids n x.val) d D)
+    (proj : ExprProjTeleOK L.E L.B L.nodes d D) (typed : L.E[Γ] ⊢ D : .sort u) :
+    let M := { L with nodes := termCell en.t.scope, srcLevels := arenaCell en.t.u.levels }
+    ∃ (Ψ : Metalean.Ctx L.ζ L.ps.length n (n + args.length))
+      (Z : Expr L.ζ L.ps.length (n + args.length)) (v : Level L.ps.length),
+      TeleWF L.E (fun _ => True) Γ Ψ ∧ (L.E[Γ ++ Ψ] ⊢ Z : .sort v) ∧
+      (L.E[Γ] ⊢ D ≡ Ψ.pi Z : .sort u) ∧
+      (∀ i : Fin args.length, ∃ ty, RawTermDenotes M.nodes ty args[i.val].2 ∧
+        ExprDenotes L.E .all L.B M.nodes M.srcLevels L.ps L.hnodup
+          (varTele (Γ ++ teleTake Ψ i i.isLt.le))
+          (fun x => localMapT (ids ++ (args.take i.val).map (fun q => q.1.val)) (n+i.val) x.val)
+          ty (teleAt Ψ i) ∧ ExprProjTeleOK L.E L.B M.nodes ty (teleAt Ψ i)) ∧
+      RawTermDenotes M.nodes ef z ∧
+      ExprDenotes L.E .all L.B M.nodes M.srcLevels L.ps L.hnodup (varTele (Γ ++ Ψ))
+        (fun x => localMapT (ids ++ args.map (fun q => q.1.val)) (n + args.length) x.val) ef Z ∧
+      ExprProjTeleOK L.E L.B M.nodes ef Z := by
+  intro M
+  have fresh (k : Nat) (hk : k < args.length) :
+      localMapT ids n args[k].1.val = none ∧ ∀ j (hj : j < k), (args[j]'(hj.trans hk)).1 ≠ args[k].1 := by
+    obtain ⟨-, inj, dis⟩ := List.nodup_append.mp nd
+    have miss : args[k].1.val ∉ ids := fun h =>
+      dis _ h _ (List.mem_map.mpr ⟨_, List.getElem_mem hk, rfl⟩) rfl
+    refine ⟨by simp [localMapT, List.idxOf?_eq_none_iff.mpr miss], ?_⟩
+    intro j hj eq
+    have lt : k < (args.map (fun q => q.1.val)).length := by simpa using hk
+    have he : (args.map (fun q => q.1.val))[j]'(hj.trans lt) = (args.map (fun q => q.1.val))[k] := by
+      simp only [List.getElem_map, eq]
+    exact hj.ne (inj.getElem_inj_iff.mp he)
+  obtain ⟨Δ, φF, Z, v, hit, out, raw, read, pr, ty, conv, locals⟩ :=
+    block_pos_walk terms table bare nodes levels agree resolve safe total walk mb wf rd proj typed fresh
+  obtain ⟨Ψ, good, typed', conv', read', clos, h, bind⟩ :=
+    block_pos_read (L := { M with unsafe_ := false, partial_ := false }) wf typed read ty conv locals
+  rw [block_pos_final len nd hit out] at read'
+  exact ⟨Ψ, Z, v, good, typed', conv', block_pos_domain (L := M) (Γ := Γ) (Δ := Ψ) len nd bind, raw, read', pr⟩
 
 private theorem block_proj_abstract {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
     {ρ : Model.Roles E pre} (priv : Nat → Model.Name) {xs : List Nat} (nd : xs.Nodup)
