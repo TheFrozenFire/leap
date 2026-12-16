@@ -19,10 +19,6 @@ open Leap.Refinement.Terms Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
 
-private theorem replays_current {W : World} {T : LocalTable} {Δ : Ctx} {f : Form}
-    (h : Replays W T Δ f) : Derives W { Δ with locals := T Δ.context } f :=
-  h { Δ with locals := T Δ.context } ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl⟩
-
 /-! ### Operational read-back relation `Quotes` -/
 
 /-- Operational read-back relation: `e` is a syntax DAG produced by `Engine::quote` on `v` in
@@ -188,7 +184,7 @@ private theorem quotes_tainted_lam_unsafe {W : World} {T : LocalTable} {Δ : Ctx
     intro d σ b oa fv xa e ht hq
     cases hq with
     | lam _ hap hn _ hqb =>
-      have hapD := replays_current hap
+      have hapD := Replays.derives_current hap
       cases hapD with
       | beta hev =>
         obtain ⟨target, us, c, args, huns, rfl⟩ := derives_eval_tainted_head ht hev
@@ -198,7 +194,7 @@ private theorem quotes_tainted_lam_unsafe {W : World} {T : LocalTable} {Δ : Ctx
     intro d σ b oa fv xa e ht hq
     cases hq with
     | lam _ hap hn _ hqb =>
-      have hapD := replays_current hap
+      have hapD := Replays.derives_current hap
       cases hapD with
       | beta hev =>
         obtain ⟨d', σ', b', rfl, ht'⟩ := derives_eval_tainted_head ht hev
@@ -295,9 +291,9 @@ private theorem quotes_constAllowed {W : World} {T : LocalTable} {Δ : Ctx} {K :
       obtain ⟨c, hc, huns⟩ := quotes_tainted_lam_unsafe ht (.lam hdom hap hn hqd hqb)
       exact huns (hsafe c hc)
     have hD : GoodVal W K AllowStr F D :=
-      derives_goodVal hW (replays_current hdom) hLoc hv (fun _ _ _ heq => by cases heq; exact hclean)
+      derives_goodVal hW (Replays.derives_current hdom) hLoc hv (fun _ _ _ heq => by cases heq; exact hclean)
     have hr : GoodVal W K AllowStr F r :=
-      (derives_goodVal hW (replays_current hap) hLoc).1 hv ⟨hD, trivial⟩
+      (derives_goodVal hW (Replays.derives_current hap) hLoc).1 hv ⟨hD, trivial⟩
     have hcad := ihd hD (fun c hc => hsafe c (.lamDom hn hc))
     have hcab := ihb hr (fun c hc => hsafe c (.lamBody hn hc))
     exact ⟨fun c hc => by
@@ -317,9 +313,9 @@ private theorem quotes_constAllowed {W : World} {T : LocalTable} {Δ : Ctx} {K :
         | _ => simp_all⟩
   | @pi p D k r e ed eb hpi hdom hinst hn hqd hqb ihd ihb =>
     have hD : GoodVal W K AllowStr F D :=
-      derives_goodVal hW (replays_current hdom) hLoc hv (fun _ _ _ heq => by rw [heq] at hpi; cases hpi)
+      derives_goodVal hW (Replays.derives_current hdom) hLoc hv (fun _ _ _ heq => by rw [heq] at hpi; cases hpi)
     have hr : GoodVal W K AllowStr F r :=
-      derives_goodVal hW (replays_current hinst) hLoc hv ⟨hD, trivial⟩
+      derives_goodVal hW (Replays.derives_current hinst) hLoc hv ⟨hD, trivial⟩
     have hcad := ihd hD (fun c hc => hsafe c (.piDom hn hc))
     have hcab := ihb hr (fun c hc => hsafe c (.piBody hn hc))
     exact ⟨fun c hc => by
@@ -343,8 +339,6 @@ private theorem quotes_constAllowed {W : World} {T : LocalTable} {Δ : Ctx} {K :
 section QuoteProof
 
 variable {rows : U32 → Option env.Decl}
-
-private abbrev QuoteReply := core.result.Result U32 nbe.Fail × nbe.Engine
 
 private theorem quotes_of_found {en : nbe.Engine} {G : Ghost} {Δ : Ctx} {v : CVal}
     {n : expr_ast.Node} {i : U32} (hfd : Found en.t.scope n i)
@@ -706,64 +700,6 @@ private theorem quoteRel_binder_step (fs : Proof.Quote.Functions) (hc : QuoteRel
                 (hin.mono hp5.wx hp5.ghost.locals) hc'
                 (hqD4.mono hp5.wx hp5.ghost.locals) (hqrb.mono hp5.wx hp5.ghost.locals)
 
-private noncomputable def quoteRelHeadRun (fs : Proof.Quote.Functions) (en : nbe.Engine)
-    (v : nbe.V) (hd : nbe.Head) (sp : U32) :
-    Result ((nbe.Engine × nbe.Head × U32 × U32) ⊕ QuoteReply) :=
-  match hd with
-  | nbe.Head.Var level _ =>
-    if level >= en.d then do
-      let (f, en1) ← nbe.Engine.fail_str en (toStr "read-back of a variable out of scope")
-      Result.ok (.inr (.Err f, en1))
-    else do
-      let i ← lift (Std.U32.wrapping_sub en.d 1#u32)
-      let i1 ← lift (Std.U32.wrapping_sub i level)
-      let (e, t) ← term.Terms.node en.t (expr_ast.Node.Bound i1)
-      Result.ok (.inl ({ en with t }, hd, sp, e))
-  | nbe.Head.Local id => do
-    let i ← lift (UScalar.cast .Usize id)
-    let li ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.LocalInfo) en.s.locals i
-    let (e, t) ← term.Terms.node en.t (.Free li.index)
-    Result.ok (.inl ({ en with t }, hd, sp, e))
-  | nbe.Head.Proj n i s1 => do
-    let (r, next) ← Proof.Quote.quote fs en s1
-    match r with
-    | core.result.Result.Ok val =>
-      let (e, t) ← term.Terms.node next.t (expr_ast.Node.Proj n i val)
-      Result.ok (Sum.inl ({ next with t }, hd, sp, e))
-    | core.result.Result.Err _ =>
-      Result.ok (Sum.inr (r, next))
-  | nbe.Head.Const n l c1 => do
-    let v2 ← nbe.Engine.view en
-    let s1 ← nbe.View.levels v2 l
-    let levels ← alloc.slice.Slice.to_vec core.clone.CloneU32 s1
-    let i := alloc.vec.Vec.len levels
-    let (e, levels1) ←
-      nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
-        { start := 0#usize, «end» := i } v en hd sp n l c1 sp n l
-        levels en.env en.context
-    let s2 := alloc.vec.Vec.deref levels1
-    let (e1, t) ← term.Terms.constant e.t n s2
-    Result.ok (Sum.inl ({ e with t }, hd, sp, e1))
-
-private noncomputable def quoteRelNeutralRun (fs : Proof.Quote.Functions) (en : nbe.Engine)
-    (v : nbe.V) (hd : nbe.Head) (sp : U32) : Result QuoteReply := do
-  let s ← quoteRelHeadRun fs en v hd sp
-  match s with
-  | Sum.inl t =>
-    let (e, _, sp1, e1) := t
-    let i ← lift (UScalar.cast .Usize sp1)
-    let s1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.Spine) e.s.spines i
-    let i1 ← lift (UScalar.cast .Usize s1.len)
-    let s2 : (nbe.Engine × U32) ⊕ QuoteReply ←
-      Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop1 fs
-        { start := 0#usize, «end» := i1 } e e1 s1.start
-    match s2 with
-    | Sum.inl p =>
-      let (e2, e3) := p
-      Result.ok (core.result.Result.Ok e3, e2)
-    | Sum.inr p => Result.ok p
-  | Sum.inr p => Result.ok p
-
 private def QuoteRelHeadPost (rows : U32 → Option env.Decl) (G : Ghost) (Δ : Ctx)
     (en : nbe.Engine) (ch : CHead) (sp : U32) (s : (nbe.Engine × nbe.Head × U32 × U32) ⊕ QuoteReply) : Prop :=
   (∃ G1 E hd' e1, s = .inl (E, hd', sp, e1) ∧ QuotePost rows G Δ en E G1 ∧
@@ -777,8 +713,8 @@ private theorem quoteRel_head_step (fs : Proof.Quote.Functions) (hc : QuoteRelCo
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
     (hsv : (EngineRd en).slotVal v = some (.Neutral hd sp)) (hhr : Reads (EngineRd en) .head hd ch)
     (hspr : Reads (EngineRd en) .spine sp es) (hbh : ch.Below en.d.val) (ha : (G.handles.val v).Allows Δ)
-    (hs : quoteRelHeadRun fs en v hd sp = Result.ok s) : QuoteRelHeadPost rows G Δ en ch sp s := by
-  unfold quoteRelHeadRun at hs
+    (hs : quoteHeadRun fs en v hd sp = Result.ok s) : QuoteRelHeadPost rows G Δ en ch sp s := by
+  unfold quoteHeadRun at hs
   cases hd with
   | Var level ty =>
     dsimp only at hs
@@ -874,12 +810,12 @@ private theorem quoteRel_neutral_step (fs : Proof.Quote.Functions) (hc : QuoteRe
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
     (hsv : (EngineRd en).slotVal v = some (.Neutral hd sp)) (hhr : Reads (EngineRd en) .head hd ch)
     (hspr : Reads (EngineRd en) .spine sp es) (hb : (CVal.neutral ch es).Below en.d.val)
-    (ha : (G.handles.val v).Allows Δ) (h : quoteRelNeutralRun fs en v hd sp = Result.ok (r, en')) :
+    (ha : (G.handles.val v).Allows Δ) (h : quoteNeutralRun fs en v hd sp = Result.ok (r, en')) :
     ∃ G', QuotePost rows G Δ en en' G' ∧ QuoteOut r en' ∧
       ∀ e, r = .Ok e → Quotes (engineWorld en') G'.locals Δ (.neutral ch es) e := by
   obtain ⟨hbh, hbel⟩ : ch.Below en.d.val ∧ ∀ x ∈ es, x.Below en.d.val := by
     cases hb with | neutral hh hargs => exact ⟨hh, hargs⟩
-  unfold quoteRelNeutralRun at h
+  unfold quoteNeutralRun at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   rcases quoteRel_head_step fs hc hinv ho hsv hhr hspr hbh ha hs with
     ⟨G1, E, hd', e1, rfl, hp1, he1, hq1⟩ | ⟨G1, p, rfl, hp1, hout1, hno⟩
@@ -1121,10 +1057,10 @@ theorem checker_whnf_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx
     have hevM : Replays W T Δ (.eval CEnv.empty e v1) := hev.mono hX hT
     have hwhM : Replays W T Δ (.whnf v1 v2) := hwh.mono hX hT
     have hinfM : Replays W T Δ (.infer .full CEnv.empty w τw) := hinfW.mono hX hT
-    have hev' := replays_current hevM
-    have hwh' := replays_current hwhM
+    have hev' := Replays.derives_current hevM
+    have hwh' := Replays.derives_current hwhM
     have hqr' := hqr.mono hX hT
-    have hinf' := replays_current hinfM
+    have hinf' := Replays.derives_current hinfM
     have hsafeW : ∀ c, CTermConsts W.node w c → SafeDecl W c := by
       intro c hc
       obtain ⟨d, hd, hflags⟩ := full_infer_head_rows hinf' (cTermConsts_to_names hc)
