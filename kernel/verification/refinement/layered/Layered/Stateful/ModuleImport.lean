@@ -7834,13 +7834,13 @@ private theorem quotientLiftExpectedTailPacked
   dsimp only at run
   unfold quotientLiftExpectedTailBody at run
   unfold quotientLiftExpectedTail
-  quotient_term_build quotientAppFlatSrc, (QuotBuild.app built.phys), replayAppLayout, appSupport
-  quotient_term_build quotientAppFlatSrc, (QuotBuild.app built.phys), replayAppLayout, appSupport
+  quotient_term_build terms_app_flat_src, (QuotBuild.app built.phys), replayAppLayout, appSupport
+  quotient_term_build terms_app_flat_src, (QuotBuild.app built.phys), replayAppLayout, appSupport
   quotient_lift
   quotient_term_build term_constant_flat_src, QuotBuild.constant built.phys keyBound,
     replayConstantLayout, constantSupport
   quotient_lift
-  quotient_term_build quotientAppsFlatSrc, QuotBuild.apps built.phys (by quotient_replay_mem), replayAppsLayout, appsSupport
+  quotient_term_build terms_apps_flat_src, QuotBuild.apps built.phys (by quotient_replay_mem), replayAppsLayout, appsSupport
   quotient_slice bindersAt
   quotient_checker_build checker_bind_flat_sim_gen, QuotBuild.bind built.phys (by quotient_replay_mem) (by quotient_binders bindersAt), replayBindLayout, bindSupport'
   quotient_checker_build checker_local_flat_sim_gen, QuotBuild.local_ built.phys (by quotient_replay_mem), replayLocalLayout, localSupport'
@@ -7876,7 +7876,7 @@ private theorem quotientLiftExpectedPacked
   quotient_checker_build checker_local_flat_sim_gen, QuotBuild.local_ built.phys (by quotient_replay_mem), replayLocalLayout, localSupport'
   let f := result
   quotient_lift
-  quotient_term_build quotientAppsFlatSrc, QuotBuild.apps built.phys (by quotient_replay_mem), replayAppsLayout, appsSupport
+  quotient_term_build terms_apps_flat_src, QuotBuild.apps built.phys (by quotient_replay_mem), replayAppsLayout, appsSupport
   quotient_checker_build checker_local_flat_sim_gen, QuotBuild.local_ built.phys (by quotient_replay_mem), replayLocalLayout, localSupport'
   let h := result
   exact quotientLiftExpectedTailPacked (beta := beta) (f := f) (h := h)
@@ -7904,12 +7904,12 @@ private theorem quotientIndExpectedTailPacked
   dsimp only at run
   unfold quotientIndExpectedTailBody at run
   unfold quotientIndExpectedTail
-  quotient_term_build quotientAppFlatSrc, (QuotBuild.app built.phys), replayAppLayout, appSupport
+  quotient_term_build terms_app_flat_src, (QuotBuild.app built.phys), replayAppLayout, appSupport
   quotient_slice bindersAt
   quotient_checker_build checker_bind_flat_sim_gen, QuotBuild.bind built.phys (by quotient_replay_mem) (by quotient_binders bindersAt), replayBindLayout, bindSupport'
   quotient_checker_build checker_local_flat_sim_gen, QuotBuild.local_ built.phys (by quotient_replay_mem), replayLocalLayout, localSupport'
   quotient_checker_build checker_local_flat_sim_gen, QuotBuild.local_ built.phys (by quotient_replay_mem), replayLocalLayout, localSupport'
-  quotient_term_build quotientAppFlatSrc, (QuotBuild.app built.phys), replayAppLayout, appSupport
+  quotient_term_build terms_app_flat_src, (QuotBuild.app built.phys), replayAppLayout, appSupport
   quotient_slice finalBindersAt
   have build := run
   quotient_finish_build_packed finalBindersAt
@@ -7945,7 +7945,7 @@ private theorem quotientIndExpectedPacked
   quotient_term_build term_constant_flat_src, QuotBuild.constant built.phys keyBound,
     replayConstantLayout, constantSupport
   quotient_lift
-  quotient_term_build quotientAppsFlatSrc, QuotBuild.apps built.phys (by quotient_replay_mem), replayAppsLayout, appsSupport
+  quotient_term_build terms_apps_flat_src, QuotBuild.apps built.phys (by quotient_replay_mem), replayAppsLayout, appsSupport
   let ctorApplied := result
   exact quotientIndExpectedTailPacked (beta := beta) (ctorApplied := ctorApplied)
     (current := { afterBeta with en := { afterBeta.en with t := state } })
@@ -8226,7 +8226,7 @@ private theorem quotientCheckTypeRunPacked
     replayConstantLayout, constantSupport
   obtain ⟨qArgs, qArgsMade, run⟩ := body_bind_lift_ok run
   rw [qArgsMade, bind_ok]
-  quotient_term_build quotientAppsFlatSrc, QuotBuild.apps built.phys (by quotient_replay_mem), replayAppsLayout, appsSupport
+  quotient_term_build terms_apps_flat_src, QuotBuild.apps built.phys (by quotient_replay_mem), replayAppsLayout, appsSupport
   let qTy := result
   let current : check.Checker := { afterLocals with en := { afterLocals.en with t := state } }
   obtain ⟨isType, tested, run⟩ := body_bind_lift_ok run
