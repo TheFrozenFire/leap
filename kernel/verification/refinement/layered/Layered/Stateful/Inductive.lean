@@ -48566,7 +48566,7 @@ private theorem block_generate_during_save_core {s₀ s entry out : parse.Input}
   have hExt56a : ArenasExtend { before3 with t := t7, env := e7 } { before3 with t := end4.en.t, env := e7 } :=
     arenasExtend_terms_of_prefix phys5.terms hEnd4.terms.terms hpre56
   have hGenNonQuot : ∀ d ∈ generated.val, ∀ q, d.kind ≠ .Quot q := fun d hd =>
-    recursor_declarations_non_quot hRun4 d hd
+    (recursor_declarations_layout hRun4).2 d hd
   have hWithoutVal : (alloc.vec.Vec.deref without).val = generated.val.map Layered.Check.clearRules := by
     simpa [vec_deref_val] using without_rules_val hWithout
   have hWithoutBounds : ∀ d ∈ (alloc.vec.Vec.deref without).val,
@@ -48624,13 +48624,13 @@ private theorem block_generate_during_save_core {s₀ s entry out : parse.Input}
       rw [hWithoutVal, List.mem_map] at hd
       obtain ⟨orig, horig, rfl⟩ := hd
       rw [Layered.Check.clearRules_name, hGenFresh0 orig horig] at hnr; cases hnr
-    rw [rowsAfter_not_mem _ hnot3, rowsAfter_not_mem _ hnot2, rowsAfter_not_mem _ hnot1]
+    have hnotMem : ∀ (base : U32 → Option env.Decl) (xs : List env.Decl),
+        n ∉ xs.map (·.name) → rowsAfter base xs n = base n := fun base xs hnm => by
+      simpa [rowsAfter] using foldl_update_eq_of_forall_ne (·.name) id xs base n
+        (fun d hd he => hnm (List.mem_map.mpr ⟨d, hd, he⟩))
+    rw [hnotMem _ _ hnot3, hnotMem _ _ hnot2, hnotMem _ _ hnot1]
     simpa [rowsAfter] using hnr
-  have hbvChecked : checked.base_verdicts = entry.base_verdicts := by
-    have h1 := (generate_inner_context hinner).1
-    have hbv6b : declared.base_verdicts = entry.base_verdicts := by
-      have hf := hS6b.outer.2.2.2.1; exact hf
-    exact (by rw [henvChecked]; exact hS6c.outer.2.2.2.1)
+  have hbvChecked : checked.base_verdicts = entry.base_verdicts := hS6c.outer.2.2.2.2.2.2.2.1
   obtain ⟨rowsMid', hExtInstall, htOutEq, hnOutEq, hS6d⟩ :=
     BlockStageCoreDuringSave.install_rules (baseRows := g.rows)
       (by simpa [rowsAfter] using hstage.store.reads.envRows) hstage.caches.baseHolder
@@ -48643,10 +48643,10 @@ private theorem block_generate_during_save_core {s₀ s entry out : parse.Input}
   have hAllNodup : (inds.val.map (·.d.name) ++ ctors.val.map (·.d.name) ++ generated.val.map (·.name)).Nodup := by
     have hFN : formersRows.map (·.name) = inds.val.map (·.d.name) := by
       simp only [formersRows, blockFormerRows, blockFormerRow, vec_deref_val, List.map_map, Function.comp_def]
-      have hz := List.map_fst_zip (l₁ := inds.val) (l₂ := idx.val) (by simpa [vec_deref_val] using hidxLen.symm)
+      have hz := List.map_fst_zip (l₁ := inds.val) (l₂ := idx.val) (by simpa [vec_deref_val] using hidxLen.symm).le
       simpa [List.map_map, Function.comp_def] using congrArg (List.map (fun (i : inductive.Ind) => i.d.name)) hz
     have hCN : ctorsRows.map (·.name) = ctors.val.map (·.d.name) := by
-      simp only [ctorsRows, blockCtorRow, vec_deref_val, List.map_map, Function.comp_def]
+      simp only [ctorsRows, blockCtorRows, blockCtorRow, vec_deref_val, List.map_map, Function.comp_def]
     have hGN : (alloc.vec.Vec.deref without).val.map (·.name) = generated.val.map (·.name) := by
       rw [hWithoutVal, List.map_map]; simp only [Function.comp_def, Layered.Check.clearRules_name]
     rw [← hFN, ← hCN, ← hGN, List.nodup_append, List.nodup_append]
@@ -49031,7 +49031,7 @@ private theorem nested_unsafe_after_save {reply : env.Environment → DeclMapRep
           have hlenEq : rolled.local.contents.entries.length = fc.input3.env.decls.local.contents.entries.length := by
             have hperm : (rolled.local.contents.entries.map Prod.fst).Perm
                 (fc.input3.env.decls.local.contents.entries.map Prod.fst) :=
-              (List.perm_ext_iff_of_nodup rolled.local.contents.distinct fc.input3.env.decls.local.contents.distinct).mpr fun k => by
+              (List.perm_ext_iff_of_nodup rolled.local.contents.unique fc.input3.env.decls.local.contents.unique).mpr fun k => by
                 have hmem : ∀ (m : KernelModel.FiniteMap U32 (alloc.sync.Arc env.Decl)),
                     k ∈ m.entries.map Prod.fst ↔ (fmLook m k).isSome = true := fun m => by
                   constructor
@@ -49452,7 +49452,9 @@ private theorem BlockStageCore.install_rules {s₀ cur out : parse.Input} {g : R
                     have h2 : rowsAfter g.rows (ds ++ recs.val.map Layered.Check.clearRules) d.name = some x2 := by
                       rw [rowsAfter_append, ← Layered.Check.clearRules_name (d := d)]
                       simpa [rowsAfter] using hx2
-                    rw [h1, h2]; simp only [bind_ok, core.option.Option.is_some]
+                    rw [h1, h2]
+                    dsimp only [Bind.bind, Result.bind, core.option.Option.is_some]
+                    rfl
                   · have hmw : n ∉ (recs.val.map Layered.Check.clearRules).map (·.name) := by
                       simpa [List.map_map, Function.comp_def, Layered.Check.clearRules_name] using hm
                     have hne1 : ∀ d ∈ recs.val, d.name ≠ n := fun d hd he => hm (List.mem_map.mpr ⟨d, hd, he⟩)
@@ -49464,7 +49466,7 @@ private theorem BlockStageCore.install_rules {s₀ cur out : parse.Input} {g : R
                     have h2 : rowsAfter g.rows (ds ++ recs.val.map Layered.Check.clearRules) n = rowsAfter g.rows ds n := by
                       rw [rowsAfter_append]
                       simpa [rowsAfter] using foldl_update_eq_of_forall_ne (·.name) id (recs.val.map Layered.Check.clearRules) (rowsAfter g.rows ds) n hne2
-                    rw [h1, h2]
+                    rw [h1, h2]; rfl
                 rw [hck, show mid.views = cur.views by rw [hsh]]
               · rfl
           have h2 := h.context.2.2.2 text hsp o (hspEq.symm.trans ho)
@@ -50580,7 +50582,7 @@ private theorem restore_exposed_hasConst {entry : parse.Input} {saved : env.Save
           split at hs6
           · cases Result.ok_injective hs6
             simp [Slice.from_val, hs5v, hrArgs.length_eq, hlen]
-          · cases hs6
+          · simp at hs6
         simpa [sliceRest, hnpLen] using hlenS6
       have hs6Mem : ∀ x ∈ sliceRest ({ slice := s6, i := 0 } : core.slice.iter.Iter U32), x.val < termLen inp1.t.scope := fun x hx => by
         have hx' : x ∈ s6.val := by simpa [sliceRest] using hx
@@ -50588,8 +50590,10 @@ private theorem restore_exposed_hasConst {entry : parse.Input} {saved : env.Save
           unfold core.slice.index.Slice.index core.slice.index.SliceIndexRangeToUsizeSlice at hs6
           simp only [core.slice.index.SliceIndexRangeToUsizeSlice.index] at hs6
           split at hs6
-          · cases Result.ok_injective hs6; exact List.mem_of_mem_take hx'
-          · cases hs6
+          · cases Result.ok_injective hs6
+            simp only [Slice.from_val, List.slice, List.drop_zero] at hx'
+            exact List.mem_of_mem_take hx'
+          · simp at hs6
         exact (hargsB x (hs5v ▸ hxm)).trans_le (hlen1.1.trans hlenB.1)
       obtain ⟨hsh2, hext2, ht2, rOut, hrOut, hhasOut⟩ :=
         restore_loop_bodyHasConst recmap target _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hloop
@@ -51418,6 +51422,7 @@ private theorem restore_rec_apps_unmapped {entry : parse.Input} {saved : env.Sav
           simpa [sliceRest, vec_deref_val, hctorNone] using this
         rw [hoC] at hs3
         cases Result.ok_injective hs3
+        dsimp only at hs1
         have hs1 := ite_ok_neg (by decide : ¬ ((0#u32 != 0#u32) = true)) hs1
         cases Result.ok_injective hs1
         cases inp
