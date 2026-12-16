@@ -377,7 +377,8 @@ theorem OpenTermH.levelsIn_mapVars {Hd : Type} {ps : List Name}
 
 theorem OpenTermH.levelsIn_shift {Hd : Type} {ps : List Name}
     {t : OpenTermH Hd} (k : Nat) (ht : t.LevelsIn ps) : (t.shift k).LevelsIn ps :=
-  OpenTermH.levelsIn_mapVars (fun _ _ => trivial) (fun _ _ => trivial) 0 ht
+  OpenTermH.levelsIn_mapVars (fun _ _ => by dsimp [OpenTermH.LevelsIn])
+    (fun _ _ => by dsimp [OpenTermH.LevelsIn]) 0 ht
 
 theorem OpenTermH.levelsIn_substOne {Hd : Type} {ps : List Name} {v : OpenTermH Hd}
     (hv : v.LevelsIn ps) {t : OpenTermH Hd} (d : Nat) (ht : t.LevelsIn ps) :
@@ -389,15 +390,17 @@ theorem OpenTermH.levelsIn_substOne {Hd : Type} {ps : List Name} {v : OpenTermH 
       · by_cases h2 : i = d'
         · simp [h2]; exact OpenTermH.levelsIn_shift d' hv
         · simp [h1, h2, OpenTermH.LevelsIn])
-    (fun _ _ => trivial) d ht
+    (fun _ _ => by dsimp [OpenTermH.LevelsIn]) d ht
 
 theorem OpenTermH.levelsIn_abstractOne {Hd : Type} {ps : List Name}
     (x : Nat) {t : OpenTermH Hd} (ht : t.LevelsIn ps) : (t.abstractOne x).LevelsIn ps :=
-  OpenTermH.levelsIn_mapVars (fun _ _ => trivial) (fun _ _ => by split <;> trivial) 0 ht
+  OpenTermH.levelsIn_mapVars (fun _ _ => by dsimp [OpenTermH.LevelsIn])
+    (fun _ _ => by split <;> dsimp [OpenTermH.LevelsIn]) 0 ht
 
 theorem OpenTermH.levelsIn_openAt {Hd : Type} {ps : List Name}
     (xs : List Nat) {t : OpenTermH Hd} (ht : t.LevelsIn ps) : (t.openAt xs).LevelsIn ps :=
-  OpenTermH.levelsIn_mapVars (fun _ _ => by split <;> trivial) (fun _ _ => trivial) 0 ht
+  OpenTermH.levelsIn_mapVars (fun _ _ => by split <;> dsimp [OpenTermH.LevelsIn])
+    (fun _ _ => by dsimp [OpenTermH.LevelsIn]) 0 ht
 
 theorem OpenTermH.levelsIn_apps_iff {Hd : Type} {ps : List Name} :
     ∀ {f : OpenTermH Hd} {xs : List (OpenTermH Hd)},

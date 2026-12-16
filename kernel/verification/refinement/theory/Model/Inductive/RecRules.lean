@@ -481,12 +481,14 @@ theorem openBindersT_levelsIn {ps : List Name} :
       openBindersT e vs = some body → e.LevelsIn ps →
       (∀ v ∈ vs, v.LevelsIn ps) → body.LevelsIn ps
   | _, [], _, h, he, _ => by cases Option.some.inj h; exact he
-  | .pi _ b, v :: vs, body, h, he, hvs =>
-    openBindersT_levelsIn h
+  | .pi _ b, v :: vs, body, h, he, hvs => by
+    simp only [openBindersT] at h
+    exact openBindersT_levelsIn h
       (OpenTermH.levelsIn_substOne (hvs v List.mem_cons_self) 0 he.2)
       (fun u hu => hvs u (List.mem_cons_of_mem _ hu))
-  | .lam _ b, v :: vs, body, h, he, hvs =>
-    openBindersT_levelsIn h
+  | .lam _ b, v :: vs, body, h, he, hvs => by
+    simp only [openBindersT] at h
+    exact openBindersT_levelsIn h
       (OpenTermH.levelsIn_substOne (hvs v List.mem_cons_self) 0 he.2)
       (fun u hu => hvs u (List.mem_cons_of_mem _ hu))
   | .bound _, _ :: _, _, h, _, _ | .free _, _ :: _, _, h, _, _
@@ -501,8 +503,9 @@ theorem instLamsT_levelsIn {ps : List Name} :
       instLamsT t vs = some out → t.LevelsIn ps →
       (∀ v ∈ vs, v.LevelsIn ps) → out.LevelsIn ps
   | _, [], _, h, ht, _ => by cases Option.some.inj h; exact ht
-  | .lam _ b, v :: vs, out, h, ht, hvs =>
-    instLamsT_levelsIn h
+  | .lam _ b, v :: vs, out, h, ht, hvs => by
+    simp only [instLamsT] at h
+    exact instLamsT_levelsIn h
       (OpenTermH.levelsIn_substOne (hvs v List.mem_cons_self) 0 ht.2)
       (fun u hu => hvs u (List.mem_cons_of_mem _ hu))
   | .bound _, _ :: _, _, h, _, _ | .free _, _ :: _, _, h, _, _
@@ -581,8 +584,8 @@ theorem restoreExprT_levelsIn (P : List (OpenBinderH GenHead))
             | app f a =>
               simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hrest
               obtain ⟨f', hf', a', ha', rfl⟩ := hrest
-              exact ⟨ihLt (by simp [OpenTermH.treeSize]; omega) hf' he.1,
-                ihLt (by simp [OpenTermH.treeSize]; omega) ha' he.2⟩
+              exact ⟨ihLt (by simp only [OpenTermH.treeSize]; omega) hf' he.1,
+                ihLt (by simp only [OpenTermH.treeSize]; omega) ha' he.2⟩
             | bound _ | free _ | sort _ | const _ _ | lam _ _ | pi _ _ | letE _ _ _
             | proj _ _ _ | natLit _ | strLit _ =>
               cases Option.some.inj hrest; exact he
@@ -596,32 +599,32 @@ theorem restoreExprT_levelsIn (P : List (OpenBinderH GenHead))
           rw [restoreExprT_app_nonconst P template recName hnc] at hrest
           simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hrest
           obtain ⟨f', hf', a', ha', rfl⟩ := hrest
-          exact ⟨ihLt (by simp [OpenTermH.treeSize]; omega) hf' he.1,
-            ihLt (by simp [OpenTermH.treeSize]; omega) ha' he.2⟩
+          exact ⟨ihLt (by simp only [OpenTermH.treeSize]; omega) hf' he.1,
+            ihLt (by simp only [OpenTermH.treeSize]; omega) ha' he.2⟩
         | lam A b =>
           rw [restoreExprT_lam] at hrest
           simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hrest
           obtain ⟨A', hA', b', hb', rfl⟩ := hrest
-          exact ⟨ihLt (by simp [OpenTermH.treeSize]; omega) hA' he.1,
-            ihLt (by simp [OpenTermH.treeSize]; omega) hb' he.2⟩
+          exact ⟨ihLt (by simp only [OpenTermH.treeSize]; omega) hA' he.1,
+            ihLt (by simp only [OpenTermH.treeSize]; omega) hb' he.2⟩
         | pi A b =>
           rw [restoreExprT_pi] at hrest
           simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hrest
           obtain ⟨A', hA', b', hb', rfl⟩ := hrest
-          exact ⟨ihLt (by simp [OpenTermH.treeSize]; omega) hA' he.1,
-            ihLt (by simp [OpenTermH.treeSize]; omega) hb' he.2⟩
+          exact ⟨ihLt (by simp only [OpenTermH.treeSize]; omega) hA' he.1,
+            ihLt (by simp only [OpenTermH.treeSize]; omega) hb' he.2⟩
         | letE A v b =>
           rw [restoreExprT_letE] at hrest
           simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hrest
           obtain ⟨A', hA', v', hv', b', hb', rfl⟩ := hrest
-          exact ⟨ihLt (by simp [OpenTermH.treeSize]; omega) hA' he.1,
-            ihLt (by simp [OpenTermH.treeSize]; omega) hv' he.2.1,
-            ihLt (by simp [OpenTermH.treeSize]; omega) hb' he.2.2⟩
+          exact ⟨ihLt (by simp only [OpenTermH.treeSize]; omega) hA' he.1,
+            ihLt (by simp only [OpenTermH.treeSize]; omega) hv' he.2.1,
+            ihLt (by simp only [OpenTermH.treeSize]; omega) hb' he.2.2⟩
         | proj o i s =>
           rw [restoreExprT_proj] at hrest
           simp only [Option.map_eq_some_iff] at hrest
           obtain ⟨s', hs', rfl⟩ := hrest
-          exact ihLt (by simp [OpenTermH.treeSize]) hs' he
+          exact ihLt (a := s) (a' := s') (by simp only [OpenTermH.treeSize]; omega) hs' he
         | bound _ => rw [restoreExprT_bound] at hrest; cases Option.some.inj hrest; exact he
         | free _ => rw [restoreExprT_free] at hrest; cases Option.some.inj hrest; exact he
         | sort _ => rw [restoreExprT_sort] at hrest; cases Option.some.inj hrest; exact he
@@ -650,8 +653,9 @@ theorem restoreBindersT_levelsIn (P : List (OpenBinderH GenHead))
 
 private theorem genTerm_hasConst_mapVars {h : GenHead} {ls : List ULevel}
     {fb ff : Nat → Nat → GenTerm} :
-    ∀ {t : GenTerm} (d : Nat), (t.mapVars fb ff d).HasConst h ls →
-      t.HasConst h ls ∨ (∃ d' i, (fb d' i).HasConst h ls) ∨ (∃ d' x, (ff d' x).HasConst h ls)
+    ∀ {t : GenTerm} (d : Nat), GenTerm.HasConst h ls (t.mapVars fb ff d) →
+      GenTerm.HasConst h ls t ∨ (∃ d' i, GenTerm.HasConst h ls (fb d' i)) ∨
+        (∃ d' x, GenTerm.HasConst h ls (ff d' x))
   | .bound i, d, hc => Or.inr (Or.inl ⟨d, i, hc⟩)
   | .free x, d, hc => Or.inr (Or.inr ⟨d, x, hc⟩)
   | .sort _, _, hc | .natLit _, _, hc | .strLit _, _, hc => False.elim hc
@@ -673,33 +677,37 @@ private theorem genTerm_hasConst_mapVars {h : GenHead} {ls : List ULevel}
   | .proj _ _ s, d, hc => genTerm_hasConst_mapVars (t := s) d hc
 
 private theorem genTerm_hasConst_shift {h : GenHead} {ls : List ULevel}
-    {t : GenTerm} {k : Nat} (hc : (t.shift k).HasConst h ls) : t.HasConst h ls := by
+    {t : GenTerm} {k : Nat} (hc : GenTerm.HasConst h ls (t.shift k)) : GenTerm.HasConst h ls t := by
+  unfold OpenTermH.shift at hc
   rcases genTerm_hasConst_mapVars (t := t) 0 hc with ht | ⟨_, _, hb⟩ | ⟨_, _, hf⟩
   · exact ht
   · exact False.elim hb
   · exact False.elim hf
 
 private theorem genTerm_hasConst_substOne {h : GenHead} {ls : List ULevel}
-    {t v : GenTerm} {d : Nat} (hc : (t.substOne v d).HasConst h ls) :
-    t.HasConst h ls ∨ v.HasConst h ls := by
+    {t v : GenTerm} {d : Nat} (hc : GenTerm.HasConst h ls (t.substOne v d)) :
+    GenTerm.HasConst h ls t ∨ GenTerm.HasConst h ls v := by
+  unfold OpenTermH.substOne at hc
   rcases genTerm_hasConst_mapVars (t := t) d hc with ht | ⟨d', i, hb⟩ | ⟨_, _, hf⟩
   · exact Or.inl ht
   · by_cases h1 : i < d'
     · simp [h1, GenTerm.HasConst] at hb
     · by_cases h2 : i = d'
-      · simp [h1, h2] at hb; exact Or.inr (genTerm_hasConst_shift hb)
+      · simp [h2] at hb; exact Or.inr (genTerm_hasConst_shift hb)
       · simp [h1, h2, GenTerm.HasConst] at hb
   · exact False.elim hf
 
 private theorem genTerm_hasConst_abstractOne {h : GenHead} {ls : List ULevel}
-    {x : Nat} {t : GenTerm} (hc : (t.abstractOne x).HasConst h ls) : t.HasConst h ls := by
+    {x : Nat} {t : GenTerm} (hc : GenTerm.HasConst h ls (t.abstractOne x)) : GenTerm.HasConst h ls t := by
+  unfold OpenTermH.abstractOne at hc
   rcases genTerm_hasConst_mapVars (t := t) 0 hc with ht | ⟨_, _, hb⟩ | ⟨_, _, hf⟩
   · exact ht
   · exact False.elim hb
   · split at hf <;> exact False.elim hf
 
 theorem GenTerm.hasConst_openAt {h : GenHead} {ls : List ULevel}
-    {xs : List Nat} {t : GenTerm} (hc : (t.openAt xs).HasConst h ls) : t.HasConst h ls := by
+    {xs : List Nat} {t : GenTerm} (hc : GenTerm.HasConst h ls (t.openAt xs)) : GenTerm.HasConst h ls t := by
+  unfold OpenTermH.openAt at hc
   rcases genTerm_hasConst_mapVars (t := t) 0 hc with ht | ⟨_, _, hb⟩ | ⟨_, _, hf⟩
   · exact ht
   · split at hb <;> exact False.elim hb
@@ -707,7 +715,7 @@ theorem GenTerm.hasConst_openAt {h : GenHead} {ls : List ULevel}
 
 theorem GenTerm.hasConst_apps_iff {h : GenHead} {ls : List ULevel} :
     ∀ {f : GenTerm} {xs : List GenTerm},
-      (f.apps xs).HasConst h ls ↔ f.HasConst h ls ∨ ∃ x ∈ xs, x.HasConst h ls
+      GenTerm.HasConst h ls (f.apps xs) ↔ GenTerm.HasConst h ls f ∨ ∃ x ∈ xs, GenTerm.HasConst h ls x
   | _, [] => by simp [OpenTermH.apps]
   | f, x :: xs => by
     constructor
@@ -724,13 +732,13 @@ theorem GenTerm.hasConst_apps_iff {h : GenHead} {ls : List ULevel} :
         · exact Or.inr ⟨y, hy', hyc⟩
 
 theorem GenTerm.hasConst_of_spine_head {h : GenHead} {ls : List ULevel} :
-    ∀ {e : GenTerm}, e.spine.1.HasConst h ls → e.HasConst h ls
+    ∀ {e : GenTerm}, GenTerm.HasConst h ls e.spine.1 → GenTerm.HasConst h ls e
   | .app f _, hc => Or.inl (GenTerm.hasConst_of_spine_head (e := f) (by simpa [OpenTermH.spine] using hc))
   | .bound _, hc | .free _, hc | .sort _, hc | .const _ _, hc | .lam _ _, hc | .pi _ _, hc
   | .letE _ _ _, hc | .proj _ _ _, hc | .natLit _, hc | .strLit _, hc => hc
 
 theorem GenTerm.hasConst_of_spine_arg {h : GenHead} {ls : List ULevel} :
-    ∀ {e a : GenTerm}, a ∈ e.spine.2 → a.HasConst h ls → e.HasConst h ls
+    ∀ {e a : GenTerm}, a ∈ e.spine.2 → GenTerm.HasConst h ls a → GenTerm.HasConst h ls e
   | .app f x, a, ha, hc => by
     simp only [OpenTermH.spine, List.mem_append, List.mem_singleton] at ha
     rcases ha with ha' | rfl
@@ -742,11 +750,12 @@ theorem GenTerm.hasConst_of_spine_arg {h : GenHead} {ls : List ULevel} :
 
 private theorem genTerm_hasConst_bindRaw {h : GenHead} {ls : List ULevel} {isLam : Bool} :
     ∀ {bs : List (OpenBinderH GenHead)} {body : GenTerm},
-      (OpenTermH.bindRaw isLam bs body).HasConst h ls →
-      (∃ b ∈ bs, b.2.HasConst h ls) ∨ body.HasConst h ls
+      GenTerm.HasConst h ls (OpenTermH.bindRaw isLam bs body) →
+      (∃ b ∈ bs, GenTerm.HasConst h ls b.2) ∨ GenTerm.HasConst h ls body
   | [], _, hc => Or.inr hc
   | b :: bs, body, hc => by
-    have hstep : b.2.HasConst h ls ∨ ((OpenTermH.bindRaw isLam bs body).abstractOne b.1).HasConst h ls := by
+    have hstep : GenTerm.HasConst h ls b.2 ∨
+        GenTerm.HasConst h ls ((OpenTermH.bindRaw isLam bs body).abstractOne b.1) := by
       cases isLam <;> exact hc
     rcases hstep with hb | hrest
     · exact Or.inl ⟨b, List.mem_cons_self .., hb⟩
@@ -758,15 +767,17 @@ private theorem genTerm_hasConst_bindRaw {h : GenHead} {ls : List ULevel} {isLam
 private theorem genTerm_hasConst_openBindersT {h : GenHead} {ls : List ULevel} :
     ∀ {e : GenTerm} {vs : List GenTerm} {body : GenTerm},
       openBindersT e vs = some body →
-      (∀ v ∈ vs, ¬ v.HasConst h ls) →
-      body.HasConst h ls → e.HasConst h ls
+      (∀ v ∈ vs, ¬ GenTerm.HasConst h ls v) →
+      GenTerm.HasConst h ls body → GenTerm.HasConst h ls e
   | _, [], _, hop, _, hc => by cases Option.some.inj hop; exact hc
   | .pi _ b, v :: vs, body, hop, hvs, hc => by
+    simp only [openBindersT] at hop
     have hsub := genTerm_hasConst_openBindersT hop (fun u hu => hvs u (List.mem_cons_of_mem _ hu)) hc
     rcases genTerm_hasConst_substOne hsub with hb | hv
     · exact Or.inr hb
     · exact False.elim (hvs v List.mem_cons_self hv)
   | .lam _ b, v :: vs, body, hop, hvs, hc => by
+    simp only [openBindersT] at hop
     have hsub := genTerm_hasConst_openBindersT hop (fun u hu => hvs u (List.mem_cons_of_mem _ hu)) hc
     rcases genTerm_hasConst_substOne hsub with hb | hv
     · exact Or.inr hb
@@ -779,10 +790,11 @@ private theorem genTerm_hasConst_openBindersT {h : GenHead} {ls : List ULevel} :
 
 private theorem genTerm_hasConst_instLamsT {h : GenHead} {ls : List ULevel} :
     ∀ {t : GenTerm} {vs : List GenTerm} {out : GenTerm},
-      instLamsT t vs = some out → out.HasConst h ls →
-      t.HasConst h ls ∨ ∃ v ∈ vs, v.HasConst h ls
+      instLamsT t vs = some out → GenTerm.HasConst h ls out →
+      GenTerm.HasConst h ls t ∨ ∃ v ∈ vs, GenTerm.HasConst h ls v
   | _, [], _, hi, hc => by cases Option.some.inj hi; exact Or.inl hc
   | .lam _ b, v :: vs, out, hi, hc => by
+    simp only [instLamsT] at hi
     rcases genTerm_hasConst_instLamsT hi hc with hsub | ⟨u, hu, huc⟩
     · rcases genTerm_hasConst_substOne hsub with hb | hv
       · exact Or.inl (Or.inr hb)
@@ -799,14 +811,14 @@ a head renamed by `recName`, provided neither the parameter domains nor any temp
 theorem restoreExprT_hasConst (P : List (OpenBinderH GenHead))
     (template : GenHead → Option GenTerm) (recName : GenHead → Option GenHead)
     {h : GenHead} {ls : List ULevel}
-    (hP : ∀ p ∈ P, ¬ p.2.HasConst h ls)
-    (htpl : ∀ hd t, template hd = some t → ¬ t.HasConst h ls) :
+    (hP : ∀ p ∈ P, ¬ GenTerm.HasConst h ls p.2)
+    (htpl : ∀ hd t, template hd = some t → ¬ GenTerm.HasConst h ls t) :
     ∀ {e e' : GenTerm}, restoreExprT P template recName e = some e' →
-      e'.HasConst h ls →
-      e.HasConst h ls ∨ ∃ h₀, recName h₀ = some h ∧ e.HasConst h₀ ls := by
+      GenTerm.HasConst h ls e' →
+      GenTerm.HasConst h ls e ∨ ∃ h₀, recName h₀ = some h ∧ GenTerm.HasConst h₀ ls e := by
   suffices hgo : ∀ (k : Nat) {e e' : GenTerm}, e.treeSize ≤ k →
-      restoreExprT P template recName e = some e' → e'.HasConst h ls →
-      e.HasConst h ls ∨ ∃ h₀, recName h₀ = some h ∧ e.HasConst h₀ ls from
+      restoreExprT P template recName e = some e' → GenTerm.HasConst h ls e' →
+      GenTerm.HasConst h ls e ∨ ∃ h₀, recName h₀ = some h ∧ GenTerm.HasConst h₀ ls e from
     fun {e e'} hr hc => hgo e.treeSize (Nat.le_refl _) hr hc
   intro k
   induction k with
@@ -814,14 +826,14 @@ theorem restoreExprT_hasConst (P : List (OpenBinderH GenHead))
   | succ k ih =>
     intro e e' hle hrest hc
     have ihLt : ∀ {a a' : GenTerm}, a.treeSize < e.treeSize →
-        restoreExprT P template recName a = some a' → a'.HasConst h ls →
-        a.HasConst h ls ∨ ∃ h₀, recName h₀ = some h ∧ a.HasConst h₀ ls :=
+        restoreExprT P template recName a = some a' → GenTerm.HasConst h ls a' →
+        GenTerm.HasConst h ls a ∨ ∃ h₀, recName h₀ = some h ∧ GenTerm.HasConst h₀ ls a :=
       fun ha hr h' => ih (by omega) hr h'
     have hmapHC : ∀ {args rs : List GenTerm},
         (∀ a ∈ args, a.treeSize < e.treeSize) →
         args.mapM (restoreExprT P template recName) = some rs →
-        ∀ r ∈ rs, r.HasConst h ls →
-        ∃ a ∈ args, a.HasConst h ls ∨ ∃ h₀, recName h₀ = some h ∧ a.HasConst h₀ ls := by
+        ∀ r ∈ rs, GenTerm.HasConst h ls r →
+        ∃ a ∈ args, GenTerm.HasConst h ls a ∨ ∃ h₀, recName h₀ = some h ∧ GenTerm.HasConst h₀ ls a := by
       intro args; induction args with
       | nil => intro rs _ hm _ hr; cases hm; cases hr
       | cons a rest ihr =>
@@ -840,8 +852,8 @@ theorem restoreExprT_hasConst (P : List (OpenBinderH GenHead))
         have hlt : ∀ a ∈ args, a.treeSize < e.treeSize := fun a ha =>
           OpenTermH.treeSize_spine_lt e a (by rw [hsp]; exact ha)
         have hliftArg : ∀ {a : GenTerm}, a ∈ args →
-            (a.HasConst h ls ∨ ∃ h₀, recName h₀ = some h ∧ a.HasConst h₀ ls) →
-            e.HasConst h ls ∨ ∃ h₀, recName h₀ = some h ∧ e.HasConst h₀ ls := by
+            (GenTerm.HasConst h ls a ∨ ∃ h₀, recName h₀ = some h ∧ GenTerm.HasConst h₀ ls a) →
+            GenTerm.HasConst h ls e ∨ ∃ h₀, recName h₀ = some h ∧ GenTerm.HasConst h₀ ls e := by
           intro a ha hor
           have ha' : a ∈ e.spine.2 := by rw [hsp]; exact ha
           exact hor.imp (GenTerm.hasConst_of_spine_arg ha')
@@ -880,9 +892,9 @@ theorem restoreExprT_hasConst (P : List (OpenBinderH GenHead))
               simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hrest
               obtain ⟨f', hf', a', ha', rfl⟩ := hrest
               rcases hc with hfc | hac
-              · exact (ihLt (by simp [OpenTermH.treeSize]; omega) hf' hfc).imp
+              · exact (ihLt (by simp only [OpenTermH.treeSize]; omega) hf' hfc).imp
                   Or.inl (fun ⟨h₀, hr0, h0⟩ => ⟨h₀, hr0, Or.inl h0⟩)
-              · exact (ihLt (by simp [OpenTermH.treeSize]; omega) ha' hac).imp
+              · exact (ihLt (by simp only [OpenTermH.treeSize]; omega) ha' hac).imp
                   Or.inr (fun ⟨h₀, hr0, h0⟩ => ⟨h₀, hr0, Or.inr h0⟩)
             | bound _ | free _ | sort _ | const _ _ | lam _ _ | pi _ _ | letE _ _ _
             | proj _ _ _ | natLit _ | strLit _ =>
@@ -898,44 +910,44 @@ theorem restoreExprT_hasConst (P : List (OpenBinderH GenHead))
           simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hrest
           obtain ⟨f', hf', a', ha', rfl⟩ := hrest
           rcases hc with hfc | hac
-          · exact (ihLt (by simp [OpenTermH.treeSize]; omega) hf' hfc).imp
+          · exact (ihLt (by simp only [OpenTermH.treeSize]; omega) hf' hfc).imp
               Or.inl (fun ⟨h₀, hr0, h0⟩ => ⟨h₀, hr0, Or.inl h0⟩)
-          · exact (ihLt (by simp [OpenTermH.treeSize]; omega) ha' hac).imp
+          · exact (ihLt (by simp only [OpenTermH.treeSize]; omega) ha' hac).imp
               Or.inr (fun ⟨h₀, hr0, h0⟩ => ⟨h₀, hr0, Or.inr h0⟩)
         | lam A b =>
           rw [restoreExprT_lam] at hrest
           simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hrest
           obtain ⟨A', hA', b', hb', rfl⟩ := hrest
           rcases hc with hAc | hbc
-          · exact (ihLt (by simp [OpenTermH.treeSize]; omega) hA' hAc).imp
+          · exact (ihLt (by simp only [OpenTermH.treeSize]; omega) hA' hAc).imp
               Or.inl (fun ⟨h₀, hr0, h0⟩ => ⟨h₀, hr0, Or.inl h0⟩)
-          · exact (ihLt (by simp [OpenTermH.treeSize]; omega) hb' hbc).imp
+          · exact (ihLt (by simp only [OpenTermH.treeSize]; omega) hb' hbc).imp
               Or.inr (fun ⟨h₀, hr0, h0⟩ => ⟨h₀, hr0, Or.inr h0⟩)
         | pi A b =>
           rw [restoreExprT_pi] at hrest
           simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hrest
           obtain ⟨A', hA', b', hb', rfl⟩ := hrest
           rcases hc with hAc | hbc
-          · exact (ihLt (by simp [OpenTermH.treeSize]; omega) hA' hAc).imp
+          · exact (ihLt (by simp only [OpenTermH.treeSize]; omega) hA' hAc).imp
               Or.inl (fun ⟨h₀, hr0, h0⟩ => ⟨h₀, hr0, Or.inl h0⟩)
-          · exact (ihLt (by simp [OpenTermH.treeSize]; omega) hb' hbc).imp
+          · exact (ihLt (by simp only [OpenTermH.treeSize]; omega) hb' hbc).imp
               Or.inr (fun ⟨h₀, hr0, h0⟩ => ⟨h₀, hr0, Or.inr h0⟩)
         | letE A v b =>
           rw [restoreExprT_letE] at hrest
           simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hrest
           obtain ⟨A', hA', v', hv', b', hb', rfl⟩ := hrest
           rcases hc with hAc | hvc | hbc
-          · exact (ihLt (by simp [OpenTermH.treeSize]; omega) hA' hAc).imp
+          · exact (ihLt (by simp only [OpenTermH.treeSize]; omega) hA' hAc).imp
               Or.inl (fun ⟨h₀, hr0, h0⟩ => ⟨h₀, hr0, Or.inl h0⟩)
-          · exact (ihLt (by simp [OpenTermH.treeSize]; omega) hv' hvc).imp
+          · exact (ihLt (by simp only [OpenTermH.treeSize]; omega) hv' hvc).imp
               (Or.inr ∘ Or.inl) (fun ⟨h₀, hr0, h0⟩ => ⟨h₀, hr0, Or.inr (Or.inl h0)⟩)
-          · exact (ihLt (by simp [OpenTermH.treeSize]; omega) hb' hbc).imp
+          · exact (ihLt (by simp only [OpenTermH.treeSize]; omega) hb' hbc).imp
               (Or.inr ∘ Or.inr) (fun ⟨h₀, hr0, h0⟩ => ⟨h₀, hr0, Or.inr (Or.inr h0)⟩)
         | proj o i s =>
           rw [restoreExprT_proj] at hrest
           simp only [Option.map_eq_some_iff] at hrest
           obtain ⟨s', hs', rfl⟩ := hrest
-          exact ihLt (by simp [OpenTermH.treeSize]) hs' hc
+          exact ihLt (a := s) (a' := s') (by simp only [OpenTermH.treeSize]; omega) hs' hc
         | bound _ => rw [restoreExprT_bound] at hrest; cases Option.some.inj hrest; exact Or.inl hc
         | free _ => rw [restoreExprT_free] at hrest; cases Option.some.inj hrest; exact Or.inl hc
         | sort _ => rw [restoreExprT_sort] at hrest; cases Option.some.inj hrest; exact Or.inl hc
@@ -948,17 +960,17 @@ theorem restoreExprT_hasConst (P : List (OpenBinderH GenHead))
 theorem restoreBindersT_hasConst (P : List (OpenBinderH GenHead))
     (template : GenHead → Option GenTerm) (recName : GenHead → Option GenHead)
     {h : GenHead} {ls : List ULevel}
-    (hP : ∀ p ∈ P, ¬ p.2.HasConst h ls)
-    (htpl : ∀ hd t, template hd = some t → ¬ t.HasConst h ls)
+    (hP : ∀ p ∈ P, ¬ GenTerm.HasConst h ls p.2)
+    (htpl : ∀ hd t, template hd = some t → ¬ GenTerm.HasConst h ls t)
     {e e' : GenTerm} (hr : restoreBindersT P template recName e = some e')
-    (hc : e'.HasConst h ls) :
-    e.HasConst h ls ∨ ∃ h₀, recName h₀ = some h ∧ e.HasConst h₀ ls := by
+    (hc : GenTerm.HasConst h ls e') :
+    GenTerm.HasConst h ls e ∨ ∃ h₀, recName h₀ = some h ∧ GenTerm.HasConst h₀ ls e := by
   unfold restoreBindersT at hr
   simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hr
   obtain ⟨body, hopen, body', hrest, rfl⟩ := hr
   rcases genTerm_hasConst_bindRaw hc with ⟨p, hp, hpc⟩ | hbody'
   · exact False.elim (hP p hp hpc)
-  · have hvarsNo : ∀ {h₁ : GenHead} {v : GenTerm}, v ∈ OpenTermH.vars P → ¬ v.HasConst h₁ ls := by
+  · have hvarsNo : ∀ {h₁ : GenHead} {v : GenTerm}, v ∈ OpenTermH.vars P → ¬ GenTerm.HasConst h₁ ls v := by
       intro _ v hv
       simp only [OpenTermH.vars, List.mem_map] at hv
       obtain ⟨_, _, rfl⟩ := hv
