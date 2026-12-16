@@ -517,11 +517,6 @@ theorem parse.views.Input.refresh_context_loop_src
     (hfmN : ∀ m, env.Environment.impl.name_map self.env = ok m → ∀ fm, m.flat = some fm →
       FlatBaseOK Kernel.PairArcStrU32.Insts.Leap_kernelStoragePageRecord
         (alloc.sync.Arc.deref fm).entries)
-    (hfmL : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash self.views.local = ok len → len ≠ 0#usize →
-      ∀ fm, self.views.local.flat = some fm →
-      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord
-        (alloc.sync.Arc.deref fm).entries)
     (hfmD : ∀ m, env.Environment.impl.decls self.env = ok m → ∀ fm, m.flat = some fm →
       FlatBaseOK Kernel.PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
         (alloc.sync.Arc.deref fm).entries)
@@ -536,11 +531,6 @@ theorem parse.views.Input.refresh_context_loop_src
   have key : (∃ used, q = used ++ rest) ∧
       ((∀ m, env.Environment.impl.name_map self.env = ok m → ∀ fm, m.flat = some fm →
           FlatBaseOK Kernel.PairArcStrU32.Insts.Leap_kernelStoragePageRecord
-            (alloc.sync.Arc.deref fm).entries) →
-        (∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-          U32.Insts.Leap_kernelStorageStableHash self.views.local = ok len → len ≠ 0#usize →
-          ∀ fm, self.views.local.flat = some fm →
-          FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord
             (alloc.sync.Arc.deref fm).entries) →
         (∀ m, env.Environment.impl.decls self.env = ok m → ∀ fm, m.flat = some fm →
           FlatBaseOK Kernel.PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
@@ -557,11 +547,6 @@ theorem parse.views.Input.refresh_context_loop_src
           ((∀ m, env.Environment.impl.name_map p.2.1.env = ok m → ∀ fm, m.flat = some fm →
               FlatBaseOK Kernel.PairArcStrU32.Insts.Leap_kernelStoragePageRecord
                 (alloc.sync.Arc.deref fm).entries) →
-            (∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-              U32.Insts.Leap_kernelStorageStableHash p.2.1.views.local = ok len → len ≠ 0#usize →
-              ∀ fm, p.2.1.views.local.flat = some fm →
-              FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord
-                (alloc.sync.Arc.deref fm).entries) →
             (∀ m, env.Environment.impl.decls p.2.1.env = ok m → ∀ fm, m.flat = some fm →
               FlatBaseOK Kernel.PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
                 (alloc.sync.Arc.deref fm).entries) →
@@ -573,7 +558,7 @@ theorem parse.views.Input.refresh_context_loop_src
     obtain ⟨used, hused⟩ := member_prefix
       (fun j x a b c hs => (hcall j x a b c hs).1) _ _ hrun
     refine ⟨⟨used, hused⟩, ?_⟩
-    intro hN hL hD hC hq'
+    intro hN hD hC hq'
     dsimp only at hrun ⊢
     rw [parse.views.Input.refresh_context_loop]
     obtain ⟨nx, hnx, hrun⟩ := bind_lift_ok hrun
@@ -589,7 +574,7 @@ theorem parse.views.Input.refresh_context_loop_src
     | some val =>
       obtain ⟨a1, midS, hspell, hrun⟩ := bind_body_ok hrun
       have hspell' : parse.views.Input.spelling sl val.2 = ok a1 :=
-        parse.views.Input.spelling_src hN hL hD hC hq' hspell
+        parse.views.Input.spelling_src hN hD hC hq' hspell
       obtain ⟨pre, hpre⟩ := body_prefix _ _ hspell
       have hqS : AllReplies (LegalReply pureClosures own) midS := by
         rw [hpre] at hq'; exact allReplies_suffix hq'
@@ -605,8 +590,8 @@ theorem parse.views.Input.refresh_context_loop_src
       rw [bind_ok]
       have hcall1 : callCore () (ar, sl, a2) midS = ok (w0, mid0) := MBody.evalWith_call_ok hrun
       change parse.views.Input.refresh_context_loop ar sl a2 = ok w0
-      exact (hcall () _ _ _ _ hcall1).2 hN hL hD hC hqS
-  exact key.2 hfmN hfmL hfmD hfmC hq
+      exact (hcall () _ _ _ _ hcall1).2 hN hD hC hqS
+  exact key.2 hfmN hfmD hfmC hq
 
 /-- Replay the parent reads and ready-heap updates in the canonical rank initialization loop. -/
 theorem parse.views.ModuleViews.canonical_ranks_loop0_src
@@ -724,10 +709,6 @@ theorem parse.views.Input.refresh_context_src {self : parse.Input} {force : Bool
     {own : Option InputId} {q rest : Cursor pureSignature} {r : parse.Input}
     (hfmN : ∀ m, env.Environment.impl.name_map self.env = ok m → ∀ fm, m.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hfmL : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash self.views.local = ok len → len ≠ 0#usize →
-      ∀ fm, self.views.local.flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hfmD : ∀ m, env.Environment.impl.decls self.env = ok m → ∀ fm, m.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hfmC : ∀ current, self.views.current = some current → FlatBaseOK GetKind.VecU64.kind.record self.views.closures)
@@ -741,7 +722,7 @@ theorem parse.views.Input.refresh_context_src {self : parse.Input} {force : Bool
   obtain ⟨iterator, iteratorEq, h⟩ := body_bind_lift_ok h
   obtain ⟨enumerated, enumerateEq, h⟩ := body_bind_lift_ok h
   obtain ⟨names, _, loopRun, h⟩ := body_bind_ok h
-  have loopEq := parse.views.Input.refresh_context_loop_src hfmN hfmL hfmD hfmC hq loopRun
+  have loopEq := parse.views.Input.refresh_context_loop_src hfmN hfmD hfmC hq loopRun
   change Std.bind (lift synthetic.SPELLINGS.to_slice) _ = Result.ok r
   rw [spellingsEq, bind_ok, iteratorEq, bind_ok, enumerateEq, bind_ok, loopEq, bind_ok]
   exact (body_lift_ok h).1

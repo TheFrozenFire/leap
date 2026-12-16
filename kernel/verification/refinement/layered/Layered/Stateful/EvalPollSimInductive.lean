@@ -117,7 +117,7 @@ theorem terms_max_engine {en : nbe.Engine} {a b i : U32} {t' : term.Terms} (hwf 
   cases Result.ok_injective h
   obtain ⟨hw, hfm⟩ := Ext.universes_max_wf hwf.termLevelsWF hwf.termLevelMapFlat hu
   have ext := universes_max_extends hwf.termLevelsWF hu
-  refine ⟨evalTransferWF_withTerms_levels hwf ⟨hwf.storeWF, hw, ⟨hwf.hintHeadsFlat, hwf.hintPrevFlat⟩⟩ hfm,
+  refine ⟨evalTransferWF_withTerms_levels hwf ⟨hwf.storeWF, hw⟩ hfm,
     rfl, rfl, ?_⟩
   exact ⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
     List.prefix_refl _, arenaVals_prefix_of_extends hwf.termLevelsWF hw ext⟩
@@ -690,8 +690,6 @@ theorem checker_with_safety_entry {own : Option InputId} {t : term.Terms} {ev : 
     { storeWF := by rw [ht]; exact terms.storeWF
       termLevelsWF := by rw [ht]; exact terms.levelsWF
       termLevelMapFlat := by rw [ht]; exact levelMap
-      hintHeadsFlat := by rw [ht]; exact terms.hints.heads
-      hintPrevFlat := by rw [ht]; exact terms.hints.previous
       namesWF := by rw [henv]; exact names
       declsFlat := by rw [henv]; exact decls
       nameMapFlat := by rw [henv]; exact nameMap
@@ -3291,7 +3289,7 @@ theorem terms_param_levels_engine {en : nbe.Engine} {ps : Slice U32} {ls : alloc
   obtain ⟨⟨ls0, u⟩, hu, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   obtain ⟨hw, hfm⟩ := Ext.universes_param_levels_wf hwf.termLevelsWF hwf.termLevelMapFlat hu
-  refine ⟨evalTransferWF_withTerms_levels hwf ⟨hwf.storeWF, hw, ⟨hwf.hintHeadsFlat, hwf.hintPrevFlat⟩⟩ hfm,
+  refine ⟨evalTransferWF_withTerms_levels hwf ⟨hwf.storeWF, hw⟩ hfm,
     rfl, rfl, ?_⟩
   exact ⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
     List.prefix_refl _, arenaVals_prefix_of_extends hwf.termLevelsWF hw (ext.cells hwf.termLevelsWF hw)⟩
@@ -5300,8 +5298,6 @@ private theorem checker_continuing_entry {own : Option InputId} {t : term.Terms}
     { storeWF := by rw [ht]; exact terms.storeWF
       termLevelsWF := by rw [ht]; exact terms.levelsWF
       termLevelMapFlat := by rw [ht]; exact levelMap
-      hintHeadsFlat := by rw [ht]; exact terms.hints.heads
-      hintPrevFlat := by rw [ht]; exact terms.hints.previous
       namesWF := by rw [henv]; exact names
       declsFlat := by rw [henv]; exact decls
       nameMapFlat := by rw [henv]; exact nameMap
@@ -5544,7 +5540,7 @@ private theorem install_rules_post {input out : parse.Input} {checks checks' : n
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hdm)
       unfold alloc.sync.Arc.make_mut at hmm
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmm)
-      exact ⟨rfl, rfl, rfl, rfl, Leap.Image.map_insert_flat hins⟩
+      exact ⟨rfl, rfl, rfl, rfl, Leap.Refinement.Terms.map_insert_flat hins⟩
     · obtain ⟨_, _, hput⟩ := bind_eq_ok hput
       obtain ⟨_, _, hput⟩ := bind_eq_ok hput
       obtain ⟨⟨m1, back⟩, hdm, hput⟩ := bind_eq_ok hput
@@ -5557,7 +5553,7 @@ private theorem install_rules_post {input out : parse.Input} {checks checks' : n
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hdm)
       unfold alloc.sync.Arc.make_mut at hmm
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmm)
-      exact ⟨rfl, rfl, rfl, rfl, Leap.Image.map_insert_flat hins⟩
+      exact ⟨rfl, rfl, rfl, rfl, Leap.Refinement.Terms.map_insert_flat hins⟩
   have hloop : ∀ iter inp out0, inductive.install_rules_loop iter inp = .ok out0 →
       out0.t = inp.t ∧ out0.env.names = inp.env.names ∧ GenBackingEq out0 inp := by
     partial_induct inductive.install_rules_loop
@@ -5588,10 +5584,6 @@ private structure GenInnerInputs (input : parse.Input) (checks : nbe.Store) : Pr
   decls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
     FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
   nameMap : NameMapFlatOK input.env
-  localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-    U32.Insts.Leap_kernelStorageStableHash input.views.«local» = .ok len → len ≠ 0#usize →
-    ∀ fm, input.views.«local».flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries
   closures : ∀ current, input.views.current = some current →
     FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record input.views.closures
   storeLevels : ArenaWF checks.u.levels
@@ -5619,7 +5611,7 @@ private theorem GenInnerInputs.of_param_levels {input : parse.Input} {checks : n
   obtain ⟨⟨ls0, u⟩, hu, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   obtain ⟨hw, hfm⟩ := Ext.universes_param_levels_wf wf.terms.levelsWF wf.levelMap hu
-  exact { wf with terms := ⟨wf.terms.storeWF, hw, wf.terms.hints⟩, levelMap := hfm }
+  exact { wf with terms := ⟨wf.terms.storeWF, hw⟩, levelMap := hfm }
 
 private theorem GenInnerInputs.of_insert_decl {input out : parse.Input} {checks : nbe.Store} {d : env.Decl}
     (wf : GenInnerInputs input checks) (h : input.insert_decl d = .ok (.Ok (), out)) :
@@ -5640,7 +5632,6 @@ private theorem GenInnerInputs.of_insert_decl {input out : parse.Input} {checks 
       nameIntern := fun fm hf => wf.nameIntern fm (internEq ▸ hf)
       decls := fun fm hf => wf.decls fm (declsEq ▸ hf)
       nameMap := fun fm hf => wf.nameMap fm (mapEq ▸ hf)
-      localMap := viewsEq.symm ▸ wf.localMap
       closures := viewsEq.symm ▸ wf.closures
       storeLevels := wf.storeLevels
       storeMap := wf.storeMap }
@@ -5769,10 +5760,6 @@ private theorem inductive_declare_loop_src {own : Option InputId} {iter : core.s
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hdecls : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hlocal : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hclosures : ∀ current, s.views.current = some current →
       FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureClosures own) q)
@@ -5786,10 +5773,6 @@ private theorem inductive_declare_loop_src {own : Option InputId} {iter : core.s
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
     (∀ fm, (alloc.sync.Arc.deref inp.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
-    (∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, inp.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
     (∀ current, inp.views.current = some current →
       FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record inp.views.closures)
   let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input) (cursor : Cursor pureSignature)
@@ -5797,7 +5780,7 @@ private theorem inductive_declare_loop_src {own : Option InputId} {iter : core.s
     okReads p.2 → AllReplies (LegalReply pureClosures own) cursor →
       inductive.declare_loop p.1 p.2 = .ok res
   refine Body.mutual_spec (spec := spec) _ ?_ () (iter, s) q (r, out) rest run
-    ⟨hnames, hmap, hdecls, hlocal, hclosures⟩ legal
+    ⟨hnames, hmap, hdecls, hclosures⟩ legal
   intro _ ⟨it, inp⟩ calls ih cursor out0 tail run wf0 legal0
   dsimp only at wf0 run ⊢
   rw [inductive.declare_loop.eq_def]
@@ -5808,7 +5791,7 @@ private theorem inductive_declare_loop_src {own : Option InputId} {iter : core.s
   | some d =>
     obtain ⟨d', rowEq, run⟩ := bind_lift_ok run
     obtain ⟨⟨verdict, next⟩, _, insert, run⟩ := bind_body_ok run
-    have source := parse.Input.insert_decl_src wf0.1 wf0.2.1 wf0.2.2.1 wf0.2.2.2.1 wf0.2.2.2.2 legal0 insert
+    have source := parse.Input.insert_decl_src wf0.1 wf0.2.1 wf0.2.2.1 wf0.2.2.2 legal0 insert
     refine bind_ok_of rowEq (bind_ok_of source ?_)
     cases verdict with
     | Err _ => exact (MBody.evalWith_lift_ok run).1
@@ -5824,7 +5807,7 @@ private theorem inductive_declare_loop_src {own : Option InputId} {iter : core.s
       have viewsEq : next.views = inp.views := congrArg (·.views) frame
       have wf1 : okReads next :=
         ⟨namesEq.symm ▸ wf0.1, fun fm hf => wf0.2.1 fm (mapEq ▸ hf),
-          fun fm hf => wf0.2.2.1 fm (declsEq ▸ hf), viewsEq.symm ▸ wf0.2.2.2.1, viewsEq.symm ▸ wf0.2.2.2.2⟩
+          fun fm hf => wf0.2.2.1 fm (declsEq ▸ hf), viewsEq.symm ▸ wf0.2.2.2⟩
       exact ih () _ _ _ _ (MBody.evalWith_call_ok run) wf1 (allReplies_suffix (pre ▸ legal0))
 
 private theorem inductive_declare_src {own : Option InputId} {s out : parse.Input} {decls : Slice env.Decl}
@@ -5834,10 +5817,6 @@ private theorem inductive_declare_src {own : Option InputId} {s out : parse.Inpu
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hdecls : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hlocal : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hclosures : ∀ current, s.views.current = some current →
       FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureClosures own) q)
@@ -5848,7 +5827,7 @@ private theorem inductive_declare_src {own : Option InputId} {s out : parse.Inpu
   rw [inductive.declare.eq_def]
   obtain ⟨_, stepEq, run⟩ := body_bind_lift_ok run
   rw [stepEq, bind_ok]
-  exact inductive_declare_loop_src hnames hmap hdecls hlocal hclosures legal run
+  exact inductive_declare_loop_src hnames hmap hdecls hclosures legal run
 
 private theorem GenInnerInputs.of_fresh_universe_level {input : parse.Input} {checks : nbe.Store}
     {ev' : env.Environment} {t' : term.Terms} {n elim : U32}
@@ -5863,14 +5842,13 @@ private theorem GenInnerInputs.of_fresh_universe_level {input : parse.Input} {ch
   have ⟨_, keys', intern', map'⟩ := nameBacking_reads hback wf.names.base wf.nameKeys wf.nameIntern wf.nameMap
   have declsEq : ev'.decls = input.env.decls := congrArg (·.2.2.2.2) hback
   exact
-    { terms := ⟨wf.terms.storeWF, hwU, wf.terms.hints⟩
+    { terms := ⟨wf.terms.storeWF, hwU⟩
       levelMap := hfmU
       names := hnames'
       nameKeys := keys'
       nameIntern := intern'
       decls := fun fm hf => wf.decls fm (declsEq ▸ hf)
       nameMap := map'
-      localMap := wf.localMap
       closures := wf.closures
       storeLevels := wf.storeLevels
       storeMap := wf.storeMap }
@@ -6141,7 +6119,7 @@ private theorem generate_inner_stage45_accepted {own : Option InputId} {input ou
   obtain ⟨c8, hc8, run⟩ := body_bind_lift_ok run
   obtain ⟨known, hkn, run⟩ := body_bind_lift_ok run
   obtain ⟨rDep, midDep, depRun, run⟩ := body_bind_ok run
-  have hdep := inductive.dependencies.check_src wf8.names.base wf8.decls wf8.nameMap wf8.localMap
+  have hdep := inductive.dependencies.check_src wf8.names.base wf8.decls wf8.nameMap
     wf8.terms.storeWF.packed.base wf8.terms.storeWF.extra.base wf8.terms.storeWF.strs.base legal10 depRun
   cases rDep with
   | Err _ => cases Result.ok_injective (body_lift_ok run).1
@@ -6151,7 +6129,7 @@ private theorem generate_inner_stage45_accepted {own : Option InputId} {input ou
   have legal11 := allReplies_suffix (preDep ▸ legal10)
   obtain ⟨v4, hv4, run⟩ := body_bind_lift_ok run
   obtain ⟨⟨r3, input3⟩, midD3, decRun, run⟩ := body_bind_ok run
-  have hdec := inductive_declare_src wf8.names wf8.nameMap wf8.decls wf8.localMap wf8.closures legal11 decRun
+  have hdec := inductive_declare_src wf8.names wf8.nameMap wf8.decls wf8.closures legal11 decRun
   cases r3 with
   | Err _ => cases Result.ok_injective (body_lift_ok run).1
   | Ok u3 =>
@@ -6445,7 +6423,7 @@ private theorem generate_inner_stage2_accepted {own : Option InputId} {input1 ou
   obtain ⟨_, pre2⟩ := body_prefix _ _ sec2Run
   have legal5 := allReplies_suffix (pre2 ▸ legalS1)
   obtain ⟨⟨r2, input2⟩, midD2, d2Run, run⟩ := body_bind_ok run
-  have hd2 := inductive.declare_constructors_src wf4.names wf4.nameMap wf4.decls wf4.localMap wf4.closures
+  have hd2 := inductive.declare_constructors_src wf4.names wf4.nameMap wf4.decls wf4.closures
     legal5 d2Run
   cases r2 with
   | Err _ => cases Result.ok_injective (body_lift_ok run).1
@@ -6474,10 +6452,6 @@ private theorem inductive_generate_inner_accepted_wf {own : Option InputId} {inp
     (decls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (nameMap : NameMapFlatOK input.env)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash input.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, input.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (closures : ∀ current, input.views.current = some current →
       FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record input.views.closures)
     (storeLevels : ArenaWF checks.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK checks.u)
@@ -6489,7 +6463,7 @@ private theorem inductive_generate_inner_accepted_wf {own : Option InputId} {inp
       .ok (.Ok (generated, recursive, reflexive, result, index_levels), out, outStore) ∧
     TermsFlatWF out.t ∧ Layered.Nbe.LevelMapFlatOK out.t.u ∧ ArenaWF out.env.names ∧ GenBackingEq out input := by
   have wf0 : GenInnerInputs input checks :=
-    ⟨terms, levelMap, names, nameKeys, nameIntern, decls, nameMap, localMap, closures, storeLevels, storeMap⟩
+    ⟨terms, levelMap, names, nameKeys, nameIntern, decls, nameMap, closures, storeLevels, storeMap⟩
   rw [Twin.Body.Kernel.inductive.generate_inner.eq_body] at run
   unfold inductive.generate_inner
   obtain ⟨it0, hit0, run⟩ := body_bind_lift_ok run
@@ -6545,7 +6519,7 @@ private theorem inductive_generate_inner_accepted_wf {own : Option InputId} {inp
   have legal3 := allReplies_suffix (preR ▸ legal2)
   obtain ⟨⟨r1, input1⟩, midD1, d1Run, run⟩ := body_bind_ok run
   have hd1 := inductive.declare_checked_inductives_src wf2.terms.levelsWF wf2.names wf2.nameMap wf2.decls
-    wf2.localMap wf2.closures legal3 d1Run
+    wf2.closures legal3 d1Run
   cases r1 with
   | Err _ => cases Result.ok_injective (body_lift_ok run).1
   | Ok u1 =>
@@ -6579,10 +6553,6 @@ private theorem inductive_generate_accepted_wf {own : Option InputId} {input out
     (decls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (nameMap : NameMapFlatOK input.env)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash input.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, input.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (closures : ∀ current, input.views.current = some current →
       FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record input.views.closures)
     (storeLevels : ArenaWF checks.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK checks.u)
@@ -6611,7 +6581,7 @@ private theorem inductive_generate_accepted_wf {own : Option InputId} {input out
       rfl
     subst hval
     obtain ⟨hinner, hT, hLM, hN, hback⟩ := inductive_generate_inner_accepted_wf terms levelMap names nameKeys
-      nameIntern decls nameMap localMap closures storeLevels storeMap legal innerRun
+      nameIntern decls nameMap closures storeLevels storeMap legal innerRun
     exact ⟨bind_ok_of hinner (bind_ok_of hmap rfl), hT, hLM, hN, hback⟩
 
 /-- An accepted legal run of `inductive::generate` (`inductive.rs:1197-1206`) replays verbatim to the source equation
@@ -6628,10 +6598,6 @@ theorem inductive_generate_accepted {own : Option InputId} {input out : parse.In
     (decls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (nameMap : NameMapFlatOK input.env)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash input.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, input.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (closures : ∀ current, input.views.current = some current →
       FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record input.views.closures)
     (storeLevels : ArenaWF checks.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK checks.u)
@@ -6641,7 +6607,7 @@ theorem inductive_generate_accepted {own : Option InputId} {input out : parse.In
         .ok ((.Ok (generated, recursive, reflexive, result, index_levels), out, outStore), rest)) :
     inductive.generate input checks inds ctors recnames =
       .ok (.Ok (generated, recursive, reflexive, result, index_levels), out, outStore) :=
-  (inductive_generate_accepted_wf terms levelMap names nameKeys nameIntern decls nameMap localMap closures
+  (inductive_generate_accepted_wf terms levelMap names nameKeys nameIntern decls nameMap closures
     storeLevels storeMap legal run).1
 
 /-- An accepted legal run of `inductive::generate_nested` (`inductive.rs:3448-3552`) on the flat branch
@@ -6660,10 +6626,6 @@ theorem inductive_generate_nested_flat_accepted {own : Option InputId} {input ou
     (decls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (nameMap : NameMapFlatOK input.env)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash input.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, input.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (closures : ∀ current, input.views.current = some current →
       FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record input.views.closures)
     (storeLevels : ArenaWF checks.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK checks.u)
@@ -6692,7 +6654,7 @@ theorem inductive_generate_nested_flat_accepted {own : Option InputId} {input ou
     have hret := (body_lift_ok run).1
     obtain ⟨hOk, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hret)
     cases hOk
-    have hgen := inductive_generate_accepted terms levelMap names nameKeys nameIntern decls nameMap localMap
+    have hgen := inductive_generate_accepted terms levelMap names nameKeys nameIntern decls nameMap
       closures storeLevels storeMap legal1 genRun
     refine bind_ok_of hmay ?_
     rw [ite_eq_right (by decide : ¬ false = true)]
@@ -6848,8 +6810,6 @@ private theorem nested_bind_src {own : Option InputId} {self : inductive.Nested}
       { storeWF := ckWF.storeWF
         termLevelsWF := ckWF.termLevelsWF
         termLevelMapFlat := ckWF.termLevelMapFlat
-        hintHeadsFlat := ckWF.hintHeadsFlat
-        hintPrevFlat := ckWF.hintPrevFlat
         namesWF := ckWF.namesWF
         declsFlat := ckWF.declsFlat
         nameMapFlat := ckWF.nameMapFlat
@@ -6869,7 +6829,7 @@ private theorem nested_bind_src {own : Option InputId} {self : inductive.Nested}
   · exact bind_ok_of hctx (bind_ok_of htake (bind_ok_of hc (bind_ok_of hst (bind_ok_of hv
       (bind_ok_of hckNew (bind_ok_of hv1 (bind_ok_of he1Tok.1 (bind_ok_of hv2
       (bind_ok_of hbind (bind_ok_of hintoTok rfl))))))))))
-  · rw [ht1]; exact ⟨ck1WF.storeWF, ck1WF.termLevelsWF, ⟨ck1WF.hintHeadsFlat, ck1WF.hintPrevFlat⟩⟩
+  · rw [ht1]; exact ⟨ck1WF.storeWF, ck1WF.termLevelsWF⟩
   · rw [ht1]; exact ck1WF.termLevelMapFlat
 
 private abbrev RestoreIn := Twin.Body.Kernel.inductive.Nested.restore_all_loop.In
@@ -8127,10 +8087,6 @@ theorem inductive_generate_auxiliary_accepted {own : Option InputId} {input out 
     (decls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (nameMap : NameMapFlatOK input.env)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash input.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, input.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (closures : ∀ current, input.views.current = some current →
       FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record input.views.closures)
     (storeLevels : ArenaWF checks.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK checks.u)
@@ -8162,7 +8118,7 @@ theorem inductive_generate_auxiliary_accepted {own : Option InputId} {input out 
     cases Result.ok_injective hr1
     subst hmidEq
     obtain ⟨hgen, hT1, hLM1, hN1, hback1⟩ := inductive_generate_accepted_wf terms levelMap names nameKeys
-      nameIntern decls nameMap localMap closures storeLevels storeMap legal genRun
+      nameIntern decls nameMap closures storeLevels storeMap legal genRun
     obtain ⟨_, preGen⟩ := body_prefix _ _ genRun
     have legal1 := allReplies_suffix (preGen ▸ legal)
     obtain ⟨⟨r2, input2⟩, midChk, chkRun, run3⟩ := body_bind_ok run2
@@ -8183,7 +8139,7 @@ theorem inductive_generate_auxiliary_accepted {own : Option InputId} {input out 
       obtain ⟨index_levels1, hil1, run5⟩ := body_bind_lift_ok run4
       obtain ⟨⟨r3, input3⟩, midRes, resRun, run6⟩ := body_bind_ok run5
       have hwf2 : RestoreInputs input2 :=
-        ⟨⟨hsc2.symm ▸ hT1.storeWF, hlv2, hsc2.symm ▸ hT1.hints⟩, hlm2, henv2.symm ▸ hN1,
+        ⟨⟨hsc2.symm ▸ hT1.storeWF, hlv2⟩, hlm2, henv2.symm ▸ hN1,
           fun fm hfm => hdecls1 fm (henv2 ▸ hfm), henv2.symm ▸ hnameMap1⟩
       obtain ⟨hres, hpost3⟩ := nested_restore_recursors_src hwf2 legal2 resRun
       obtain ⟨r4, _, map2Run, run7⟩ := body_bind_ok run6

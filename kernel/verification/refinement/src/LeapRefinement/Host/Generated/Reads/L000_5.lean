@@ -18,6 +18,6 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.pa
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1_loop1
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.checkers.Pool.new
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.checkers.Thread.Insts.CoreCloneClone.clone
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.checkers.pool
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.level_mask_of_loop
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_mut
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L000_5

@@ -14,26 +14,6 @@ open Leap.Refinement.Terms Layered.Terms Layered.Check
 
 namespace Layered.Session
 
-/-- The rows stay those of an environment whose declarations are kept and whose checking cache is kept or cleared. -/
-theorem _root_.Layered.Check.EnvRows.of_declsKept {ev ev' : env.Environment} {rows : U32 → Option env.Decl} (h : EnvRows ev rows)
-    (hk : DeclsKept ev ev') : EnvRows ev' rows := by
-  obtain ⟨hd, hc⟩ := hk
-  rcases hc with hc | hc
-  · exact { map := fun n => by rw [lookupDeclInMap, hd]; exact h.map n
-            names := h.names
-            dense := fun c ds hcc => h.dense c ds (hc ▸ hcc)
-            metaAbsent := fun c ms hcc => h.metaAbsent c ms (hc ▸ hcc)
-            metaClass := fun c ms hcc => h.metaClass c ms (hc ▸ hcc)
-            metaNonrec := fun c ms hcc => h.metaNonrec c ms (hc ▸ hcc)
-            metaPresent := fun c ms hcc => h.metaPresent c ms (hc ▸ hcc) }
-  · exact { map := fun n => by rw [lookupDeclInMap, hd]; exact h.map n
-            names := h.names
-            dense := fun _ _ hcc => by rw [hc] at hcc; cases hcc
-            metaAbsent := fun _ _ hcc => by rw [hc] at hcc; cases hcc
-            metaClass := fun _ _ hcc => by rw [hc] at hcc; cases hcc
-            metaNonrec := fun _ _ hcc => by rw [hc] at hcc; cases hcc
-            metaPresent := fun _ _ hcc => by rw [hc] at hcc; cases hcc }
-
 /-- A derivation over grown keys whose parents precede their children reads only the old cells below its slot. -/
 theorem denotes_restrict {keys keys' : Nat → Option env.NameKey} {L : Nat} (hagree : ∀ i < L, keys' i = keys i)
     (hs : ∀ i p s, keys' i = some (.Str p s) → p.val < i) (hn : ∀ i p k, keys' i = some (.Num p k) → p.val < i)
@@ -132,7 +112,7 @@ theorem InputCore.envStrName {inp : parse.Input} {rows : U32 → Option env.Decl
     obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ := hc.unpacked
     exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, keep e5 h10, keep e6 h11, keep e7 h12, keep e8 h13, keep e9 h14⟩
   exact
-    { rows := hc.rows.of_declsKept hdecl
+    { rows := hc.rows.kept hdecl
       partialShape := fun n d hd hp => hc.partialShape n d (by rw [← hdecl.1]; exact hd) hp
       keys := hkeys
       compactNone := hcomp'
@@ -163,7 +143,7 @@ theorem InputCore.envNumName {inp : parse.Input} {rows : U32 → Option env.Decl
     obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ := hc.unpacked
     exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, keep e5 h10, keep e6 h11, keep e7 h12, keep e8 h13, keep e9 h14⟩
   exact
-    { rows := hc.rows.of_declsKept hdecl
+    { rows := hc.rows.kept hdecl
       partialShape := fun n d hd hp => hc.partialShape n d (by rw [← hdecl.1]; exact hd) hp
       keys := hkeys
       compactNone := hcomp'
