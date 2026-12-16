@@ -1655,6 +1655,9 @@ local elab "worker_branch_body " phase:ident : term => do
   if phase.getId == `inferStop then
     let some e := (← getConstInfo ``Engine.infer_compound_loop0.member).value? | throwError "missing infer_compound_loop0 body"
     return ← select e ([step, (``Sum.casesOn, 1)])
+  if phase.getId == `parameters then
+    let some e := (← getConstInfo ``Engine.projection_type_loop0.member).value? | throwError "missing projection loop"
+    return ← select e ([step, (``Option.casesOn, 1)])
   if phase.getId == `many then
     let some e := (← getConstInfo ``Engine.apply_many_loop0.member).value? | throwError "missing apply_many_loop0 body"
     return ← select e ([yes, step, step, (``MBody.bind, 1)])
@@ -7127,6 +7130,92 @@ private theorem Worker.Engine.infer_compound_loop0 (own : Option InputId) (t : t
       recPost.2.2.1 ctx ht hk h' hp (facts.2 ctx ht hk h') he,
     fun k h => recPost.2.2.2 k (front.2.2.trans h)⟩
 
+private noncomputable def workerProjectionParameters := worker_branch_body parameters
+
+private theorem worker_projection_parameters (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : In Engine.projection_type_loop0.index) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → L014InTEUC t ev c Engine.projection_type_loop0.index x →
+        workerPhys Engine.projection_type_loop0.index x out ∧
+        workerNames Engine.projection_type_loop0.index x out ∧ workerKey Engine.projection_type_loop0.index x out)
+      (workerProjectionParameters x) := by
+  intro calls ih q out rest run legal ready
+  unfold workerProjectionParameters at run
+  obtain ⟨s, _, call, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ call).2 legal (by
+    refine ⟨trivial, ready.2.1, ?_⟩
+    have h := ready.2.2
+    iterate 49 (refine ⟨h.1, ?_⟩; have h := h.2)
+    exact ⟨h, trivial, trivial, trivial, ready.2.1.2.1, ready.2.1.2.2.1⟩)
+  have ret := (MBody.evalWith_lift_ok run).1
+  have same : s = out := by cases s <;> exact Result.ok_injective ret
+  subst out
+  exact ⟨fun t ht h ident ty a b c d e f g i =>
+      post.2.1 t ht h ident ty a b c d e f g i h.2.2.2.1 h.2.2.2.2.1,
+    fun ctx ht hk h ident a b c d e f g i j l m o hn =>
+      post.2.2.1 ctx ht hk h ident a b c d e f g i j l m o h.2.2.1 h.2.2.2.1 h.2.1 hn,
+    fun k h a b c d e f g i => post.2.2.2 k h a b c d e f g i
+      (congrArg Prod.fst h) (congrArg (fun x => x.2.2.1) h)⟩
+
+private theorem Worker.Engine.projection_type_loop0 (own : Option InputId) (t : term.Terms)
+    (ev : env.Environment) (c : synthetic.Context) (hst : StaticTransferWF t ev)
+    (x : In Engine.projection_type_loop0.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.projection_type_loop0.index x)
+      (members Engine.projection_type_loop0.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.projection_type_loop0 own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rcases x with ⟨iter, en, tail⟩
+  rw [show members Engine.projection_type_loop0.index = Engine.projection_type_loop0.member from
+    member_eq% Engine.projection_type_loop0.index] at run
+  unfold Engine.projection_type_loop0.member at run
+  obtain ⟨⟨item, _⟩, _, run⟩ := bind_lift_ok run
+  cases item
+  case none =>
+    exact worker_projection_parameters own t ev c (iter, en, tail) calls ih _ _ _ run legal ready
+  iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+  have child := ih _ _ _ _ _ call
+  have post := child.2 legal ⟨ready.2.1, trivial⟩
+  cases r
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun t ht h _ ty _ _ _ _ _ _ _ _ => ⟨trivial, (post.2.1 t ht h ty).2⟩,
+      fun ctx ht hk h _ _ _ _ _ _ _ _ _ _ _ _ _ _ => ⟨trivial, (post.2.2.1 ctx ht hk h).2⟩,
+      fun k h _ _ _ _ _ _ _ _ => ⟨trivial, (post.2.2.2 k h).2⟩⟩
+  rename_i piOpt
+  cases piOpt
+  case none =>
+    obtain ⟨⟨_, _⟩, mk, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
+    cases Result.ok_injective ret
+    exact ⟨fun t ht h _ ty _ _ _ _ _ _ _ _ =>
+        ⟨trivial, (nbe.Engine.projection_error.phys_kept t _ _ _ _ _ _ mk ht (post.2.1 t ht h ty).2).2⟩,
+      fun ctx ht hk h _ _ _ _ _ _ _ _ _ _ _ _ _ hn =>
+        ⟨trivial, (nbe.Engine.projection_error.names_kept ctx _ _ _ _ _ _ mk ht hk (post.2.2.1 ctx ht hk h).2 hn).2⟩,
+      fun k h _ _ _ _ _ _ _ _ =>
+        ⟨trivial, (nbe.Engine.projection_error.key_kept k _ _ _ _ _ _ mk (post.2.2.2 k h).2).2⟩⟩
+  obtain ⟨_, cut⟩ := child.1
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨⟨r, last⟩, _, call, run⟩ := bind_call_ok run
+  have step := ih _ _ _ _ _ call
+  have body := step.2 legal ⟨post.1.2, trivial, trivial⟩
+  have phys := fun t ht h ty =>
+    let p := post.2.1 t ht h ty
+    body.2.1 t ht p.2 (p.1 _ rfl)
+  have names := fun ctx ht hk h => body.2.2.1 ctx ht hk (post.2.2.1 ctx ht hk h).2
+  have key := fun k h => body.2.2.2 k (post.2.2.2 k h).2
+  cases r
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun t ht h _ ty _ _ _ _ _ _ _ _ => ⟨trivial, (phys t ht h ty).2⟩,
+      fun ctx ht hk h _ _ _ _ _ _ _ _ _ _ _ _ _ _ => ⟨trivial, (names ctx ht hk h).2⟩,
+      fun k h _ _ _ _ _ _ _ _ => ⟨trivial, (key k h).2⟩⟩
+  obtain ⟨_, more⟩ := step.1
+  have recPost := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 (allReplies_suffix (more ▸ legal))
+    ⟨trivial, body.1.2, ready.2.2⟩
+  exact ⟨fun t ht h ident ty => recPost.2.1 t ht (phys t ht h ty).2 ident (phys t ht h ty).1,
+    fun ctx ht hk h => recPost.2.2.1 ctx ht hk (names ctx ht hk h).2,
+    fun k h => recPost.2.2.2 k (key k h).2⟩
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -7406,6 +7495,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.infer_compound_loop0.index
   · subst i
     exact Worker.Engine.infer_compound_loop0 own t e c hst x
+  by_cases member : i = Engine.projection_type_loop0.index
+  · subst i
+    exact Worker.Engine.projection_type_loop0 own t e c hst x
   by_cases member : i = Engine.apply_many_loop0.index
   · subst i
     exact Worker.Engine.apply_many_loop0 own t e c hst x
