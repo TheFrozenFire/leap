@@ -1268,7 +1268,6 @@ fn generate_inner(
     let saved_binders = ck.en.local_binders.clone();
     (input.t, *checks) = ck.into_parts();
     let (reflexive, shapes) = checked?;
-    declare_constructors(input, ctors, np)?;
     let context = input.context();
     let store = input.stage_store(checks, &context);
     let mut ck = Checker::continuing(
@@ -1286,6 +1285,7 @@ fn generate_inner(
         inds.len() == 1 && ck.en.t.level_eq(result, 0) && ctors.len() == 1 && ctors[0].fields == 0;
     (input.t, *checks) = ck.into_parts();
     let only_prop = only_prop?;
+    declare_constructors(input, ctors, np)?;
     let mut recps = ps.clone();
     let elim = if only_prop {
         0
@@ -5076,7 +5076,7 @@ mod tests {
         assert_eq!(lc.mk_max(&mut input.t, s2_2, s1), s2_2);
         // Duplicate parameter handles collapse in mk_imax.
         assert_eq!(lc.mk_imax(&mut input.t, lw1, lw2), lw1);
-        // Distinct `max u v` and `max v u` stay distinct in mk_max and copy_levels.
+        // Distinct `max u v` and `max v u` stay distinct in mk_max.
         let max_uv = lc.mk_max(&mut input.t, lu, lv);
         let max_vu = lc.mk_max(&mut input.t, lv, lu);
         assert!(!crate::nested_key::same_level(&input.t.u.levels, max_uv, max_vu));
@@ -5089,6 +5089,135 @@ mod tests {
         };
         assert!(crate::nested_key::same_level(&input.t.u.levels, res_l, lw1));
         assert!(matches!(input.t.u.levels[res_l as usize], Univ::Param(p) if p == w));
+    }
+
+    #[test]
+    fn constructor_name_colliding_with_existing_declaration_is_refused() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let t = input.env.name("T");
+        let mk = input.env.str_name(t, "mk");
+        declare_axiom(&mut input, mk).unwrap();
+        let prop = input.t.node(Node::Sort(0));
+        let t_const = input.t.constant(t, &[]);
+        let block = InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature { name: t, params: vec![], ty: prop },
+                indices: 0,
+                constructors: vec![Constructor {
+                    signature: Signature { name: mk, params: vec![], ty: t_const },
+                    fields: 0,
+                    unsafe_: false,
+                }],
+                unsafe_: false,
+            }],
+        };
+        let error = input.declare(Declaration::Inductive(block)).unwrap_err().to_string();
+        assert!(error.contains("partially present inductive block"), "{error}");
+
+        // Direct `generate_inner` also refuses a colliding constructor after `eliminates_only_into_prop`.
+        let mut input2 = Input::new(NonZeroUsize::MIN);
+        let u = input2.env.name("U");
+        let u_mk = input2.env.str_name(u, "mk");
+        let u_rec = input2.env.str_name(u, "rec");
+        declare_axiom(&mut input2, u_mk).unwrap();
+        let prop2 = input2.t.node(Node::Sort(0));
+        let u_const = input2.t.constant(u, &[]);
+        let inds = vec![Ind {
+            d: Decl {
+                name: u,
+                params: vec![],
+                ty: prop2,
+                kind: Kind::Inductive {
+                    params: 0,
+                    indices: 0,
+                    all: vec![u],
+                    ctors: vec![u_mk],
+                    recursive: false,
+                    reflexive: false,
+                    nested: 0,
+                    result: 0,
+                    index: 0,
+                },
+                unsafe_: false,
+                partial: false,
+                identity: None,
+            },
+            params: 0,
+            indices: 0,
+            all: vec![u],
+            ctors: vec![u_mk],
+            nested: 0,
+            recursive: false,
+            reflexive: false,
+        }];
+        let ctors = vec![Ctor {
+            d: Decl {
+                name: u_mk,
+                params: vec![],
+                ty: u_const,
+                kind: Kind::Constructor { induct: u, params: 0, fields: 0 },
+                unsafe_: false,
+                partial: false,
+                identity: None,
+            },
+            induct: u,
+            index: 0,
+            params: 0,
+            fields: 0,
+        }];
+        let mut checks = Store::default();
+        let error2 = generate_inner(&mut input2, &mut checks, &inds, &ctors, &[u_rec])
+            .unwrap_err()
+            .to_string();
+        assert!(error2.contains("duplicate declaration U.mk"), "{error2}");
+    }
+
+    #[test]
+    fn fixed_spelling_constructor_on_prop_singleton_refreshes_context_before_recursor_stage() {
+        for (make_ctor, expected_text) in [
+            (
+                (|env: &mut Environment| {
+                    let s = env.name("String");
+                    env.str_name(s, "ofList")
+                }) as fn(&mut Environment) -> Name,
+                "String.ofList",
+            ),
+            ((|env: &mut Environment| env.name("outParam")) as fn(&mut Environment) -> Name, "outParam"),
+        ] {
+            let mut input = Input::new(NonZeroUsize::MIN);
+            let q = input.env.name("Q");
+            declare_axiom(&mut input, q).unwrap();
+            let p = input.env.name("P");
+            let ctor = make_ctor(&mut input.env);
+            let before_gen = input.context().generation;
+            assert_eq!(input.context().get(expected_text), None);
+            let prop = input.t.node(Node::Sort(0));
+            let q_const = input.t.constant(q, &[]);
+            let p_const = input.t.constant(p, &[]);
+            let ctor_ty = input.t.node(Node::Pi(q_const, p_const));
+            let block = InductiveBlock {
+                params: 0,
+                types: vec![Inductive {
+                    signature: Signature { name: p, params: vec![], ty: prop },
+                    indices: 0,
+                    constructors: vec![Constructor {
+                        signature: Signature { name: ctor, params: vec![], ty: ctor_ty },
+                        fields: 1,
+                        unsafe_: false,
+                    }],
+                    unsafe_: false,
+                }],
+            };
+            input.declare(Declaration::Inductive(block)).unwrap();
+            input.flush().unwrap();
+            let after_ctx = input.context();
+            assert!(after_ctx.generation > before_gen);
+            assert_eq!(after_ctx.get(expected_text), Some(ctor));
+            let rec = input.env.str_name(p, "rec");
+            // Single proof field on a Prop singleton allows large elimination (`P.rec.{u}`).
+            assert_eq!(input.env.get(rec).unwrap().params.len(), 1);
+        }
     }
 }
 
