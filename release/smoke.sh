@@ -71,6 +71,12 @@ libs=("$home"/.cache/leap/native/precompiled/*.so)
 [ "$(head -c 4 "${libs[0]}" | od -An -c | tr -d ' ')" = '177ELF' ] || fail "${libs[0]} is not an ELF file"
 grep -q '"smoke 111"' "$work/build.log" || fail "Consumer did not print its result"
 echo "release/smoke.sh: $(basename "$root") compiled and loaded Tiny's native code with its own tools"
+# The release stays locked for a command's children. Only a conflicting lock returns 42.
+status=0
+(cd "$work/ws" && env -i HOME="$home" PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 \
+  "$old/bin/leap" env flock -xn -E 42 "$old" true) > "$work/build.log" 2>&1 || status=$?
+[ "$status" = 42 ] || fail "expected an active release lock, got exit $status"
+flock -xn "$old" true || fail "release still locked after command exit"
 ln -sfn "$root/toolchain" "$home/.cache/leap/toolchains/$toolchain"
 rm -rf "$old"
 echo '#eval s!"upgrade {Tiny.collatz 27}"' >> "$work/ws/Consumer.lean"
