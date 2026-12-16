@@ -4434,10 +4434,17 @@ private theorem levelEqFrame {rows : U32 → Option env.Decl} {en en' : nbe.Engi
       · exact ⟨hp.names.tNames, ⟨hp.names.storeNames.lvlNames, hp.names.storeNames.valNames⟩, hp.names.envRows, hp.names.envNames, hp.names.keys,
           hp.names.known, hp.names.ctxNames, hp.names.params, hp.names.failureNames⟩
 
+private def ElimStep (rows : U32 → Option env.Decl) (ck ck' : check.Checker) : Prop :=
+  CkStep rows ck ck' ∧ ∀ {keeps}, CheckerTermFrame keeps → keeps ck.en.t ck'.en.t
+
+private theorem ElimStep.trans {rows : U32 → Option env.Decl} {a b c : check.Checker}
+    (h : ElimStep rows a b) (k : ElimStep rows b c) : ElimStep rows a c :=
+  ⟨h.1.trans k.1, fun laws => laws.trans (h.2 laws) (k.2 laws)⟩
+
 private theorem checkerIsPropStep {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
     {e : U32} {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
     (hp : EnginePhysOK rows ck.en)
-    (call : check.Checker.is_prop ck e = .ok (r, ck')) : CkStep rows ck ck' := by
+    (call : check.Checker.is_prop ck e = .ok (r, ck')) : ElimStep rows ck ck' := by
   unfold check.Checker.is_prop at call
   obtain ⟨⟨inferred, mid⟩, infer, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
   obtain ⟨midPhys, midTerms, _⟩ := inferTermPhysFrame hp infer
@@ -4445,7 +4452,7 @@ private theorem checkerIsPropStep {rows : U32 → Option env.Decl} {ck ck' : che
   cases inferred with
   | Err err =>
     cases Result.ok_injective call
-    exact ⟨midPhys, midTerms, midEnv⟩
+    exact ⟨⟨midPhys, midTerms, midEnv⟩, fun laws => checkerInferTermFrame laws infer⟩
   | Ok v =>
     obtain ⟨⟨_, final⟩, isSort, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
     cases Result.ok_injective call
@@ -4458,17 +4465,23 @@ private theorem checkerIsPropStep {rows : U32 → Option env.Decl} {ck ck' : che
     have verdictEnv := congrArg NamesKey.env (diagnostic_verdict_keeps_key verdictCall)
     have pre := midTerms.trans (reducedTerms ▸ verdictTerms)
     have same := verdictEnv.trans (reducedEnv.trans midEnv)
+    have kept : ∀ {keeps}, CheckerTermFrame keeps → keeps ck.en.t verdict.t := by
+      intro keeps laws
+      apply laws.trans (checkerInferTermFrame laws infer)
+      have terms := engine_whnf_terms_frame whnf
+      rw [← terms]
+      exact checkerVerdictFrame laws verdictCall
     cases r1 with
-    | Err error => cases Result.ok_injective isSort; exact ⟨verdictPhys, pre, same⟩
+    | Err error => cases Result.ok_injective isSort; exact ⟨⟨verdictPhys, pre, same⟩, kept⟩
     | Ok val =>
       obtain ⟨_, _, isSort⟩ := Leap.Refinement.Fixpoint.bind_eq_ok isSort
       obtain ⟨node, _, isSort⟩ := Leap.Refinement.Fixpoint.bind_eq_ok isSort
-      cases node <;> try (cases Result.ok_injective isSort; exact ⟨verdictPhys, pre, same⟩)
+      cases node <;> try (cases Result.ok_injective isSort; exact ⟨⟨verdictPhys, pre, same⟩, kept⟩)
       obtain ⟨⟨bit, en⟩, levelEq, isSort⟩ := Leap.Refinement.Fixpoint.bind_eq_ok isSort
       obtain ⟨phys, terms, env⟩ := levelEqFrame verdictPhys levelEq
       reduce_lets isSort
       split at isSort <;> cases Result.ok_injective isSort <;>
-        exact ⟨phys, terms.symm ▸ pre, env.trans same⟩
+        exact ⟨⟨phys, terms.symm ▸ pre, env.trans same⟩, fun laws => terms.symm ▸ kept laws⟩
 
 private def fieldCheckOut
     (out : _root_.Sum (check.Checker × Bool) ((core.result.Result Bool (error_ast.Error error.Diagnostic)) × check.Checker)) :
@@ -4480,12 +4493,12 @@ private def fieldCheckOut
 private theorem hasUnfixedDataFieldLoopFrame (ra : small_args.Arguments) (rows : U32 → Option env.Decl) :
     ∀ (it : alloc.vec.into_iter.IntoIter U32) (ck : check.Checker) (found : Bool) out,
       inductive.has_unfixed_data_field_loop it ck ra found = .ok out →
-      EnginePhysOK rows ck.en → CkStep rows ck (fieldCheckOut out) := by
+      EnginePhysOK rows ck.en → ElimStep rows ck (fieldCheckOut out) := by
   partial_induct inductive.has_unfixed_data_field_loop
   intro loop ih it ck found out call hp
   obtain ⟨⟨next, nextIt⟩, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
   cases next with
-  | none => cases Result.ok_injective call; exact ⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩
+  | none => cases Result.ok_injective call; exact ⟨⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩, fun laws => laws.sameStores rfl rfl⟩
   | some field =>
     obtain ⟨_, -, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
     obtain ⟨⟨r, mid⟩, isProp, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
@@ -4495,12 +4508,12 @@ private theorem hasUnfixedDataFieldLoopFrame (ra : small_args.Arguments) (rows :
     | Ok answer =>
       reduce_lets call
       split at call
-      · exact step.trans (ih _ _ _ _ call step.1)
+      · exact step.trans (ih _ _ _ _ call step.1.1)
       · iterate 2 obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-        split at call <;> exact step.trans (ih _ _ _ _ call step.1)
+        split at call <;> exact step.trans (ih _ _ _ _ call step.1.1)
 
 /-- S5 elimination check (`inductive.eliminates_only_into_prop`): determines `onlyProp` (subsingleton
-elimination) while preserving `EnginePhysOK` and `TermsPrefix`. -/
+elimination) while preserving the physical engine invariant, term prefix and checker term frames. -/
 theorem eliminates_only_into_prop_phys_frame {ck ck' : check.Checker}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {params : Slice U32} {result : U32}
@@ -4510,7 +4523,8 @@ theorem eliminates_only_into_prop_phys_frame {ck ck' : check.Checker}
     (hctors : ∀ c ∈ ctors.val, CtorHandlesIn ck.en.t c)
     (hps : ∀ p ∈ params.val, p.val < termLen ck.en.t.scope)
     (hcall : inductive.eliminates_only_into_prop ck inds ctors params result = .ok (r, ck')) :
-    EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env := by
+    EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
+      ∀ {keeps}, CheckerTermFrame keeps → keeps ck.en.t ck'.en.t := by
   unfold inductive.eliminates_only_into_prop at hcall
   obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
   split at hcall
@@ -4522,19 +4536,19 @@ theorem eliminates_only_into_prop_phys_frame {ck ck' : check.Checker}
         obtain ⟨⟨r0, mid⟩, fields, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
         have mem := List.mem_of_getElem? (Layered.Terms.slice_index_usize_val head)
         obtain ⟨phys, terms, env, _⟩ := ctor_fields_phys_frame hp (hctors ctor mem) hps fields
-        have step : CkStep rows ck mid := ⟨phys, terms, env⟩
+        have step : ElimStep rows ck mid := ⟨⟨phys, terms, env⟩, fun laws => ctorFieldsFrame laws fields⟩
         cases r0 with
-        | Err error => cases Result.ok_injective hcall; exact step
+        | Err error => cases Result.ok_injective hcall; exact ⟨phys, terms, env, step.2⟩
         | Ok answer =>
           obtain ⟨fs, ret⟩ := answer
           obtain ⟨⟨_, args⟩, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
           obtain ⟨it, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
           obtain ⟨out, scan, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
           have finish := step.trans (hasUnfixedDataFieldLoopFrame args rows it mid false out scan phys)
-          cases out <;> cases Result.ok_injective hcall <;> exact finish
-      · cases Result.ok_injective hcall; exact ⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩
-    · cases Result.ok_injective hcall; exact ⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩
-  · cases Result.ok_injective hcall; exact ⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩
+          cases out <;> cases Result.ok_injective hcall <;> exact ⟨finish.1.1, finish.1.2.1, finish.1.2.2, finish.2⟩
+      · cases Result.ok_injective hcall; exact ⟨hp, Layered.Check.TermsPrefix.refl _, rfl, fun laws => laws.sameStores rfl rfl⟩
+    · cases Result.ok_injective hcall; exact ⟨hp, Layered.Check.TermsPrefix.refl _, rfl, fun laws => laws.sameStores rfl rfl⟩
+  · cases Result.ok_injective hcall; exact ⟨hp, Layered.Check.TermsPrefix.refl _, rfl, fun laws => laws.sameStores rfl rfl⟩
 
 
 private def RecEntryStruct (inds : List inductive.Ind) (N : scope_backend.Storage)
@@ -30110,6 +30124,147 @@ private def BlockKFlag {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRo
   kFlag = true ↔ memberCountT b reg = 1 ∧ (∀ φ, result.eval φ = 0) ∧
     ∃ j c, ctorsOfT roots.outss j.val = 1 ∧ trees.fields j c = List.nil
 
+private theorem block_elim_check {mode : BlockStageMode} {s cur : parse.Input}
+    {g : RepGhost} {rows : List Model.Row} {ds : List env.Decl} {prev ck ck' : check.Checker}
+    {store spare : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {first : inductive.Ind} {params : alloc.vec.Vec U32} {res : U32} {onlyProp u : Bool}
+    (stage : BlockStageCoreAt mode s g rows ds cur prev.en.s)
+    (inputs : BlockStageInputs cur inds ctors first u)
+    (locals : LocalsIn prev.en.locals cur.t.scope)
+    (bounds : ∀ p ∈ params.val, p.val < termLen cur.t.scope)
+    (hstore : parse.Input.stage_store cur prev.en.s cur.context = .ok (store, spare))
+    (hstart : check.Checker.continuing cur.t cur.env cur.context store first.d.params u
+      prev.en.locals prev.en.local_binders = .ok ck)
+    (hrun : inductive.eliminates_only_into_prop ck inds ctors params.deref res = .ok (.Ok onlyProp, ck')) :
+    BlockStageCoreAt mode s g rows ds { cur with t := ck'.en.t } ck'.en.s ∧
+    ArenasExtend cur { cur with t := ck'.en.t } ∧ ck'.en.s.generation = some cur.context.generation := by
+  have hp := block_continuing_phys stage inputs locals hstore hstart
+  obtain ⟨same, env, _⟩ := checker_continuing_fields hstart
+  obtain ⟨finish, pre, env', keep⟩ := eliminates_only_into_prop_phys_frame hp
+    (by simpa only [same] using fun c hc => (inputs.1.2 c hc).1)
+    (by simpa only [same, vec_deref_val] using bounds) hrun
+  have eq := env'.trans env
+  have final := finish.terms.terms
+  have next := stage.of_terms_growth final (eq ▸ finish.names.tNames) (same ▸ pre)
+    (same ▸ keep checkerBackingFrame) (same ▸ keep checkerPackedBases) (same ▸ keep checkerUtf8Frame)
+    (next := ck'.en.s) ⟨finish.terms.storeTerms, eq ▸ finish.names.storeNames⟩
+  exact ⟨next, arenasExtend_terms_of_prefix stage.checker.1.terms final (same ▸ pre),
+    (eliminates_only_into_prop_verdict_fields hrun).2.2.trans
+      ((checker_continuing_generation hstart).trans (stage_store_generation hstore))⟩
+
+open Layered.Nbe in
+private theorem block_elim_zero {cur : parse.Input} {res : U32} {result : ULevel} {z : Bool}
+    (keys : NameKeysOK cur.env) (levels : LevelArenaWF cur.t.u.levels)
+    (bound : res.val < arenaLen cur.t.u.levels) (den : DenotesLevel cur res result)
+    (test : universe.Terms.level_eq cur.t res 0#u32 = .ok z) :
+    z = true ↔ ∀ φ, result.eval φ = 0 := by
+  obtain ⟨v, read⟩ := lvlEval_exists levels _ res rfl bound
+  have zero : LvlEval (arenaCell cur.t.u.levels) 0#u32 Lvl.zero := .zero levels.zeroAt0
+  unfold universe.Terms.level_eq term.Universes.level_eq at test
+  constructor
+  · intro yes φ
+    subst z
+    obtain ⟨resolve, hn⟩ := former_selector (R := DenotesName cur) DenotesName.functional
+    have eq := Physical.verified_universe_equivalent_sound_lvlEval read zero test
+    subst v
+    exact block_level_eval (ψ := fun p => φ (resolve p)) keys den read (fun h => congrArg φ (hn h).symm)
+  · intro all
+    by_contra no
+    rw [Bool.eq_false_iff.mpr no] at test
+    apply Physical.verified_universe_equivalent_zero_complete levels read zero test (.inr rfl)
+    obtain ⟨handle, hh⟩ := former_selector (R := fun n p => DenotesName cur p n) (DenotesName.inj keys)
+    funext ψ
+    let φ := fun n => ψ (handle n)
+    exact (block_level_eval (φ := φ) (ψ := ψ) keys den read (fun h => congrArg ψ (hh h))).symm.trans (all φ)
+
+private theorem block_elim_family {cur : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg} {priv : Nat → Model.Name}
+    {trees : BlockOpenedCtors roots}
+    (hr : BlockStageRootsDenote roots cur inds ctors priv) (counts : BlockCtorFieldCounts trees inds ctors)
+    (one : memberCountT b reg = 1) (j : Fin (memberCountT b reg)) :
+    ctors.val.length = ctorsOfT roots.outss j.val := by
+  obtain ⟨i, atI, len⟩ := hr.2.2.1 j
+  have all : ∀ c ∈ ctors.val, (c.induct == i.d.name) = true := by
+    intro c hc
+    obtain ⟨j', slot, i', hi', hslot, _⟩ := counts c hc
+    have same : j' = j := Fin.ext (by omega)
+    subst j'
+    cases Option.some.inj (hi'.symm.trans atI)
+    exact (List.mem_filter.mp (List.mem_of_getElem? hslot)).2
+  rwa [List.filter_eq_self.mpr all] at len
+
+private theorem block_elim_single {cur : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg} {priv : Nat → Model.Name}
+    {trees : BlockOpenedCtors roots}
+    (hr : BlockStageRootsDenote roots cur inds ctors priv) (counts : BlockCtorFieldCounts trees inds ctors)
+    (one : memberCountT b reg = 1) :
+    (∃ j c, ctorsOfT roots.outss j.val = 1 ∧ trees.fields j c = List.nil) ↔
+      ∃ c, ctors.val = [c] ∧ c.fields = 0#usize := by
+  constructor
+  · rintro ⟨j, c, len, nil⟩
+    obtain ⟨d, eq⟩ := List.length_eq_one_iff.mp ((block_elim_family hr counts one j).trans len)
+    obtain ⟨j', slot, _, _, _, fields⟩ := counts d (by simp [eq])
+    have same : j' = j := Fin.ext (by omega)
+    subst j'
+    have same : slot = c := Fin.ext (by omega)
+    subst slot
+    rw [nil] at fields
+    exact ⟨d, eq, UScalar.eq_of_val_eq fields⟩
+  · rintro ⟨d, eq, empty⟩
+    obtain ⟨j, slot, _, _, _, fields⟩ := counts d (by simp [eq])
+    refine ⟨j, slot, (block_elim_family hr counts one j).symm.trans (by simp [eq]), ?_⟩
+    rw [empty] at fields
+    exact List.eq_nil_of_length_eq_zero fields.symm
+
+private theorem block_elim_kflag {cur : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg} {priv : Nat → Model.Name}
+    {trees : BlockOpenedCtors roots} {res : U32} {result : ULevel} {kFlag : Bool}
+    (hr : BlockStageRootsDenote roots cur inds ctors priv) (counts : BlockCtorFieldCounts trees inds ctors)
+    (keys : NameKeysOK cur.env) (levels : LevelArenaWF cur.t.u.levels)
+    (bound : res.val < arenaLen cur.t.u.levels) (den : DenotesLevel cur res result)
+    (hk : (if Slice.len inds = 1#usize then do
+          let isZero ← universe.Terms.level_eq cur.t res 0#u32
+          if isZero then
+            if Slice.len ctors = 1#usize then do
+              let c ← Slice.index_usize ctors 0#usize
+              Result.ok (decide (c.fields = 0#usize))
+            else Result.ok false
+          else Result.ok false
+        else Result.ok false) = .ok kFlag) :
+    BlockKFlag trees result kFlag := by
+  unfold BlockKFlag
+  split at hk
+  · rename_i hlen
+    have one : memberCountT b reg = 1 := hr.1.symm.trans (congrArg UScalar.val hlen)
+    obtain ⟨z, test, hk⟩ := bind_eq_ok hk
+    rw [← block_elim_zero keys levels bound den test, block_elim_single hr counts one]
+    simp only [one, true_and]
+    split at hk
+    · rename_i yes
+      simp only [yes, true_and]
+      split at hk
+      · rename_i hlen'
+        obtain ⟨d, hd, hk⟩ := bind_eq_ok hk
+        have len : ctors.val.length = 1 := congrArg UScalar.val hlen'
+        obtain ⟨d', eq⟩ := List.length_eq_one_iff.mp len
+        have atD : ctors.val[0]? = some d := Layered.Nbe.slice_index_usize_eq hd
+        rw [eq] at atD
+        cases Option.some.inj atD
+        cases Result.ok_injective hk
+        simp [eq]
+      · rename_i many
+        cases Result.ok_injective hk
+        simp only [Bool.false_eq_true, false_iff]
+        rintro ⟨d, eq, _⟩
+        exact many (UScalar.eq_of_val_eq (show ctors.val.length = 1 by simp [eq]))
+    · rename_i no
+      cases Result.ok_injective hk
+      simp [no]
+  · rename_i many
+    cases Result.ok_injective hk
+    have ne : memberCountT b reg ≠ 1 := fun eq => many (UScalar.eq_of_val_eq (hr.1.trans eq))
+    simp [ne]
+
 /-- m3-inductive §2.2 S5. Continue S4's checker for the elimination test, take its store,
 and prepare the recursor universe before starting the fresh S6 checker. As in S4, the generation
 test determines which store ghost is available when the checker continues its locals. -/
@@ -40794,7 +40949,7 @@ private theorem block_flat_generate_s2_s5 {s₁ cur before2 before3 : parse.Inpu
     (ht3Eq.symm ▸ hEnd2.terms.locals) hStart3
   obtain ⟨hck3T, hck3E, -⟩ := checker_continuing_fields hStart3
   have hpre12Len := (terms_prefix_lens hstep1.1.terms.terms hEnd2.terms.terms (ht2Eq ▸ hpre12)).1
-  obtain ⟨hEnd3, hpre3, hEnv3⟩ := eliminates_only_into_prop_phys_frame hck3
+  obtain ⟨hEnd3, hpre3, hEnv3, _⟩ := eliminates_only_into_prop_phys_frame hck3
     (fun c hc => hck3T.symm ▸ ht3Eq.symm ▸ declHandlesIn_of_prefix (hfront.inputs.1.2 c hc).1 hp0.terms hEnd2.terms.terms hpre02)
     (fun p hp' => by rw [hck3T, ht3Eq]; exact (hparams1 p (by simpa only [vec_deref_val] using hp')).trans_le hpre12Len)
     hRun3
