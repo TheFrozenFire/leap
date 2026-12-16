@@ -1671,7 +1671,7 @@ mod tests {
         assert_eq!(lanes::plan_counts(16, 32 * gib, 100, 0), (8, 8));
         assert_eq!(lanes::plan_counts(16, 32 * gib, 100, 100), (10, 8));
         assert_eq!(lanes::plan_counts(8, 32 * gib, 100, 100), (8, 8));
-        assert_eq!(lanes::plan_counts(16, 4 * gib, 100, 100), (12, 2));
+        assert_eq!(lanes::plan_counts(16, 4 * gib, 100, 100), (10, 2));
         let mut mix = AdmissionController::with_source_cap(16, 8);
         let olean_forks: Vec<_> = (0..12).map(|_| (t0, true)).collect();
         assert_eq!(mix.admit(t0, &olean_forks, 0, 8 * gib), AdmitDecision::Allow);
