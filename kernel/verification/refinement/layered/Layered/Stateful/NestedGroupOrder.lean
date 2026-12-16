@@ -117,6 +117,166 @@ private theorem groupQueue_push {waiting order order' : GroupOrderVec} {g : Usiz
     · obtain rfl : x = g := by simpa using new
       exact ready
 
+/-- The packed cell of a decoded term node and its `view_node` reading. -/
+theorem denotes_packed_view_of_cell {sc : scope_backend.Storage} {e : U32} {nd : expr_ast.Node}
+    (hc : termCell sc e.val = some nd) :
+    ∃ p, arenaCell sc.packed e.val = some p ∧
+      match nd with
+      | .Bound i => p.kind = .Bound ∧ p.a = i ∧ scope_backend.Storage.view_node sc e = .ok (.Bound i)
+      | .Free v => p.kind = .Free ∧ p.a = v ∧ scope_backend.Storage.view_node sc e = .ok (.Free v)
+      | .«Sort» l => p.kind = .Sort ∧ p.a = l ∧ scope_backend.Storage.view_node sc e = .ok (.Sort l)
+      | .Const n us => p.kind = .Const ∧ p.a = n ∧
+          constLevels sc p = some (UniverseArgs.toList us) ∧
+          scope_backend.Storage.view_node sc e = .ok (.Const n (decide (p.b = 0#u32)))
+      | .App f a => p.kind = .App ∧ p.a = f ∧ p.b = a ∧ scope_backend.Storage.view_node sc e = .ok (.App f a)
+      | .Lam t b => p.kind = .Lam ∧ p.a = t ∧ p.b = b ∧ scope_backend.Storage.view_node sc e = .ok (.Lam t b)
+      | .Pi t b => p.kind = .Pi ∧ p.a = t ∧ p.b = b ∧ scope_backend.Storage.view_node sc e = .ok (.Pi t b)
+      | .Let t v b => p.kind = .Let ∧ scope_backend.Storage.view_node sc e = .ok (.Let t v b)
+      | .Proj n i a => p.kind = .Proj ∧ scope_backend.Storage.view_node sc e = .ok (.Proj n i a)
+      | .Nat n => p.kind = .Nat ∧ arenaCell sc.nats p.a.val = some n ∧
+          scope_backend.Storage.view_node sc e = .ok scope_backend.NodeView.Nat
+      | .Str s => p.kind = .Str ∧ arenaCell sc.strs p.a.val = some s ∧
+          scope_backend.Storage.view_node sc e = .ok scope_backend.NodeView.Str := by
+  rw [termCell_eq] at hc
+  cases hp : arenaCell sc.packed e.val with
+  | none => rw [hp] at hc; cases hc
+  | some p =>
+    rw [hp, Option.bind_some] at hc
+    refine ⟨p, rfl, ?_⟩
+    have hidx : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord sc.packed
+        (UScalar.cast .Usize e) = .ok p :=
+      index_cell_iff.mpr (by simpa only [cast_usize_val] using hp)
+    have hvbase : scope_backend.Storage.view_node sc e = scope_backend.Storage.view_packed sc p := by
+      unfold scope_backend.Storage.view_node
+      simp only [lift, bind_ok, hidx]
+    unfold packedTerm at hc
+    cases hk : p.kind <;> simp only [hk] at hc
+    case Bound | Free | «Sort» =>
+      cases hc
+      refine ⟨rfl, rfl, ?_⟩
+      rw [hvbase]; unfold scope_backend.Storage.view_packed scope_backend.PackedNode.decode_view
+      simp only [hk]
+    case App | Lam | Pi =>
+      cases hc
+      refine ⟨rfl, rfl, rfl, ?_⟩
+      rw [hvbase]; unfold scope_backend.Storage.view_packed scope_backend.PackedNode.decode_view
+      simp only [hk]
+    case Const =>
+      cases hcl : constLevels sc p with
+      | none =>
+        simp only [hcl, Option.bind_eq_bind] at hc
+        cases hc
+      | some ls =>
+        simp only [hcl, Option.bind_eq_bind, Option.bind_some] at hc
+        cases hua : universeArgsOfList ls with
+        | none =>
+          simp only [hua] at hc
+          cases hc
+        | some us =>
+          simp only [hua, Option.bind_some] at hc
+          cases hc
+          refine ⟨rfl, rfl, ?_, ?_⟩
+          · simp only [universeArgsOfList_toList hua]
+          · rw [hvbase]; unfold scope_backend.Storage.view_packed scope_backend.PackedNode.decode_view
+            simp only [hk]
+    case Let =>
+      cases hex : arenaCell sc.extra p.b.val with
+      | none =>
+        simp only [hex, Option.bind_eq_bind] at hc
+        cases hc
+      | some arr =>
+        simp only [hex, Option.bind_eq_bind, Option.bind_some] at hc
+        cases h0 : arr.val[0]? with
+        | none =>
+          simp only [h0] at hc
+          cases hc
+        | some v =>
+          simp only [h0, Option.bind_some] at hc
+          cases h1 : arr.val[1]? with
+          | none =>
+            simp only [h1] at hc
+            cases hc
+          | some b =>
+            simp only [h1, Option.bind_some] at hc
+            cases hc
+            refine ⟨rfl, ?_⟩
+            rw [hvbase]
+            unfold scope_backend.Storage.view_packed scope_backend.PackedNode.decode_view
+            have hidxExtra : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+                ArrayU322.Insts.Leap_kernelStoragePageRecord sc.extra
+                (UScalar.cast .Usize p.b) = .ok arr :=
+              index_cell_iff.mpr (by simpa only [cast_usize_val] using hex)
+            have hi0 : Array.index_usize arr 0#usize = .ok v := by
+              unfold Array.index_usize
+              have hq : arr[0#usize]? = some v := by simpa using h0
+              rw [hq]
+            have hi1 : Array.index_usize arr 1#usize = .ok b := by
+              unfold Array.index_usize
+              have hq : arr[1#usize]? = some b := by simpa using h1
+              rw [hq]
+            simp only [hk, scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once,
+              lift, bind_ok, hidxExtra, hi0, hi1]
+    case Proj =>
+      cases hex : arenaCell sc.extra p.b.val with
+      | none =>
+        simp only [hex, Option.bind_eq_bind] at hc
+        cases hc
+      | some arr =>
+        simp only [hex, Option.bind_eq_bind, Option.bind_some] at hc
+        cases h0 : arr.val[0]? with
+        | none =>
+          simp only [h0] at hc
+          cases hc
+        | some n =>
+          simp only [h0, Option.bind_some] at hc
+          cases h1 : arr.val[1]? with
+          | none =>
+            simp only [h1] at hc
+            cases hc
+          | some k =>
+            simp only [h1, Option.bind_some] at hc
+            cases hc
+            refine ⟨rfl, ?_⟩
+            rw [hvbase]
+            unfold scope_backend.Storage.view_packed scope_backend.PackedNode.decode_view
+            have hidxExtra : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+                ArrayU322.Insts.Leap_kernelStoragePageRecord sc.extra
+                (UScalar.cast .Usize p.b) = .ok arr :=
+              index_cell_iff.mpr (by simpa only [cast_usize_val] using hex)
+            have hi0 : Array.index_usize arr 0#usize = .ok n := by
+              unfold Array.index_usize
+              have hq : arr[0#usize]? = some n := by simpa using h0
+              rw [hq]
+            have hi1 : Array.index_usize arr 1#usize = .ok k := by
+              unfold Array.index_usize
+              have hq : arr[1#usize]? = some k := by simpa using h1
+              rw [hq]
+            simp only [hk, scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once,
+              lift, bind_ok, hidxExtra, hi0, hi1]
+    case Nat =>
+      cases hnat : arenaCell sc.nats p.a.val with
+      | none =>
+        simp only [hnat, Option.bind_eq_bind] at hc
+        cases hc
+      | some nv =>
+        simp only [hnat, Option.bind_eq_bind, Option.bind_some] at hc
+        cases hc
+        refine ⟨rfl, rfl, ?_⟩
+        rw [hvbase]; unfold scope_backend.Storage.view_packed scope_backend.PackedNode.decode_view
+        simp only [hk]
+    case Str =>
+      cases hstr : arenaCell sc.strs p.a.val with
+      | none =>
+        simp only [hstr, Option.bind_eq_bind] at hc
+        cases hc
+      | some sv =>
+        simp only [hstr, Option.bind_eq_bind, Option.bind_some] at hc
+        cases hc
+        refine ⟨rfl, rfl, ?_⟩
+        rw [hvbase]; unfold scope_backend.Storage.view_packed scope_backend.PackedNode.decode_view
+        simp only [hk]
+
 private theorem view_node_matches_cell {sc : scope_backend.Storage} {e : U32}
     {nv : scope_backend.NodeView}
     (h : scope_backend.Storage.view_node sc e = .ok nv) :
@@ -128,120 +288,48 @@ private theorem view_node_matches_cell {sc : scope_backend.Storage} {e : U32}
     (∀ a b c, nd = .Let a b c → nv = .Let a b c) ∧
     (∀ n i a, nd = .Proj n i a → nv = .Proj n i a) := by
   intro nd hc
-  unfold scope_backend.Storage.view_node scope_backend.Storage.view_packed
-    scope_backend.PackedNode.decode_view at h
-  simp only [lift, bind_ok] at h
-  obtain ⟨p, hp, h⟩ := bind_eq_ok h
-  have hcell : arenaCell sc.packed e.val = some p := by
-    have := arenaCell_of_index (α := scope_backend.PackedNode) hp
-    rwa [cast_usize_val] at this
-  rw [termCell_eq, hcell, Option.bind_some] at hc
-  cases hk : p.kind <;> simp only [hk] at h hc
-  case Bound | Free | «Sort» =>
-    cases Result.ok_injective h
-    simp only [packedTerm, hk] at hc
-    cases hc
-    exact ⟨(fun _ _ h => by cases h), (fun _ _ h => by cases h),
-      (fun _ _ h => by cases h), (fun _ _ h => by cases h),
-      (fun _ _ _ h => by cases h), (fun _ _ _ h => by cases h)⟩
-  case Nat =>
-    cases Result.ok_injective h
-    cases hn : arenaCell sc.nats p.a.val with
-    | none => simp only [packedTerm, hk, hn] at hc; cases hc
-    | some n =>
-      simp only [packedTerm, hk, hn] at hc
-      cases hc
-      exact ⟨(fun _ _ h => by cases h), (fun _ _ h => by cases h),
-        (fun _ _ h => by cases h), (fun _ _ h => by cases h),
-        (fun _ _ _ h => by cases h), (fun _ _ _ h => by cases h)⟩
-  case Str =>
-    cases Result.ok_injective h
-    cases hs : arenaCell sc.strs p.a.val with
-    | none => simp only [packedTerm, hk, hs] at hc; cases hc
-    | some sv =>
-      simp only [packedTerm, hk, hs] at hc
-      cases hc
-      exact ⟨(fun _ _ h => by cases h), (fun _ _ h => by cases h),
-        (fun _ _ h => by cases h), (fun _ _ h => by cases h),
-        (fun _ _ _ h => by cases h), (fun _ _ _ h => by cases h)⟩
-  case Const =>
-    cases Result.ok_injective h
-    simp only [packedTerm, hk] at hc
-    cases hcl : constLevels sc p with
-    | none => simp [hcl] at hc
-    | some ls =>
-      simp only [hcl] at hc
-      cases hua : universeArgsOfList ls with
-      | none => simp [hua] at hc
-      | some us =>
-        simp [hua] at hc
-        cases hc
-        exact ⟨(fun n us' heq => by cases heq; exact ⟨decide (p.b = 0#u32), rfl⟩),
-          (fun _ _ h => by cases h), (fun _ _ h => by cases h), (fun _ _ h => by cases h),
-          (fun _ _ _ h => by cases h), (fun _ _ _ h => by cases h)⟩
-  case App =>
-    cases Result.ok_injective h
-    simp only [packedTerm, hk] at hc
-    cases hc
-    exact ⟨(fun _ _ h => by cases h), (fun a b heq => by cases heq; rfl),
-      (fun _ _ h => by cases h), (fun _ _ h => by cases h),
-      (fun _ _ _ h => by cases h), (fun _ _ _ h => by cases h)⟩
-  case Lam =>
-    cases Result.ok_injective h
-    simp only [packedTerm, hk] at hc
-    cases hc
-    exact ⟨(fun _ _ h => by cases h), (fun _ _ h => by cases h),
-      (fun a b heq => by cases heq; rfl), (fun _ _ h => by cases h),
-      (fun _ _ _ h => by cases h), (fun _ _ _ h => by cases h)⟩
-  case Pi =>
-    cases Result.ok_injective h
-    simp only [packedTerm, hk] at hc
-    cases hc
-    exact ⟨(fun _ _ h => by cases h), (fun _ _ h => by cases h),
-      (fun _ _ h => by cases h), (fun a b heq => by cases heq; rfl),
-      (fun _ _ _ h => by cases h), (fun _ _ _ h => by cases h)⟩
-  case Let =>
-    obtain ⟨arr, harr, h⟩ := bind_eq_ok h
-    obtain ⟨v, hv, h⟩ := bind_eq_ok h
-    obtain ⟨w, hw, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    unfold scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
-      at harr
-    simp only [lift, bind_ok] at harr
-    have hx := arenaCell_of_index (a := sc.extra) harr
-    rw [cast_usize_val] at hx
-    have hv' := array_index_usize_getElem? hv
-    have hw' := array_index_usize_getElem? hw
-    simp only [show (0#usize : Usize).val = 0 from rfl,
-      show (1#usize : Usize).val = 1 from rfl] at hv' hw'
-    simp only [packedTerm, hk] at hc
-    simp only [hx, Option.bind_eq_bind] at hc
-    simp only [hv', hw', Option.bind_some] at hc
-    cases hc
-    exact ⟨(fun _ _ h => by cases h), (fun _ _ h => by cases h), (fun _ _ h => by cases h),
-      (fun _ _ h => by cases h), (fun a b c heq => by cases heq; rfl),
-      (fun _ _ _ h => by cases h)⟩
-  case Proj =>
-    obtain ⟨arr, harr, h⟩ := bind_eq_ok h
-    obtain ⟨v, hv, h⟩ := bind_eq_ok h
-    obtain ⟨w, hw, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    unfold scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
-      at harr
-    simp only [lift, bind_ok] at harr
-    have hx := arenaCell_of_index (a := sc.extra) harr
-    rw [cast_usize_val] at hx
-    have hv' := array_index_usize_getElem? hv
-    have hw' := array_index_usize_getElem? hw
-    simp only [show (0#usize : Usize).val = 0 from rfl,
-      show (1#usize : Usize).val = 1 from rfl] at hv' hw'
-    simp only [packedTerm, hk] at hc
-    simp only [hx, Option.bind_eq_bind] at hc
-    simp only [hv', hw', Option.bind_some] at hc
-    cases hc
-    exact ⟨(fun _ _ h => by cases h), (fun _ _ h => by cases h), (fun _ _ h => by cases h),
-      (fun _ _ h => by cases h), (fun _ _ _ h => by cases h),
-      (fun n i a heq => by cases heq; rfl)⟩
+  have key : ∀ v, scope_backend.Storage.view_node sc e = .ok v → nv = v :=
+    fun v hv => Result.ok_injective (h.symm.trans hv)
+  cases nd with
+  | Const n us =>
+    obtain ⟨_, _, _, _, _, hv⟩ := denotes_packed_view_of_cell hc
+    refine ⟨fun _ _ heq => ?_, (fun _ _ h => nomatch h), (fun _ _ h => nomatch h),
+      (fun _ _ h => nomatch h), (fun _ _ _ h => nomatch h), (fun _ _ _ h => nomatch h)⟩
+    cases heq
+    exact ⟨_, key _ hv⟩
+  | App a b =>
+    obtain ⟨_, _, _, _, _, hv⟩ := denotes_packed_view_of_cell hc
+    refine ⟨(fun _ _ h => nomatch h), fun _ _ heq => ?_, (fun _ _ h => nomatch h),
+      (fun _ _ h => nomatch h), (fun _ _ _ h => nomatch h), (fun _ _ _ h => nomatch h)⟩
+    cases heq
+    exact key _ hv
+  | Lam a b =>
+    obtain ⟨_, _, _, _, _, hv⟩ := denotes_packed_view_of_cell hc
+    refine ⟨(fun _ _ h => nomatch h), (fun _ _ h => nomatch h), fun _ _ heq => ?_,
+      (fun _ _ h => nomatch h), (fun _ _ _ h => nomatch h), (fun _ _ _ h => nomatch h)⟩
+    cases heq
+    exact key _ hv
+  | Pi a b =>
+    obtain ⟨_, _, _, _, _, hv⟩ := denotes_packed_view_of_cell hc
+    refine ⟨(fun _ _ h => nomatch h), (fun _ _ h => nomatch h), (fun _ _ h => nomatch h),
+      fun _ _ heq => ?_, (fun _ _ _ h => nomatch h), (fun _ _ _ h => nomatch h)⟩
+    cases heq
+    exact key _ hv
+  | Let t v b =>
+    obtain ⟨_, _, _, hv⟩ := denotes_packed_view_of_cell hc
+    refine ⟨(fun _ _ h => nomatch h), (fun _ _ h => nomatch h), (fun _ _ h => nomatch h),
+      (fun _ _ h => nomatch h), fun _ _ _ heq => ?_, (fun _ _ _ h => nomatch h)⟩
+    cases heq
+    exact key _ hv
+  | Proj n i a =>
+    obtain ⟨_, _, _, hv⟩ := denotes_packed_view_of_cell hc
+    refine ⟨(fun _ _ h => nomatch h), (fun _ _ h => nomatch h), (fun _ _ h => nomatch h),
+      (fun _ _ h => nomatch h), (fun _ _ _ h => nomatch h), fun _ _ _ heq => ?_⟩
+    cases heq
+    exact key _ hv
+  | Bound _ | Free _ | «Sort» _ | Nat _ | Str _ =>
+    exact ⟨(fun _ _ h => nomatch h), (fun _ _ h => nomatch h), (fun _ _ h => nomatch h),
+      (fun _ _ h => nomatch h), (fun _ _ _ h => nomatch h), (fun _ _ _ h => nomatch h)⟩
 
 /-- Every group emitted at index `i` of `order` already has all of its recorded dependencies
 (groups `toG` whose `users[toG]` list contains it) placed at strictly earlier indices. -/
@@ -373,14 +461,6 @@ private theorem count_ordinary_true {ordinary : alloc.vec.Vec Bool} {out : Usize
   simpa only [show (0#usize).val = 0 from rfl, Nat.zero_add, sliceRest, alloc.vec.Vec.deref,
     alloc.vec.Vec.val, List.drop_zero, Slice.from_val] using hres
 
-private theorem slice_contains_u32_true {s : Slice U32} {x : U32} {b : Bool}
-    (h : core.slice.Slice.contains core.cmp.PartialEqU32 s x = .ok b) (hmem : x ∈ s.val) :
-    b = true := by
-  have hspec := Leap.Refinement.Levels.slice_contains_u32_spec s x
-  rw [hspec] at h
-  have hb : b = decide (x ∈ s.val) := (Result.ok_injective h).symm
-  rw [hb, decide_eq_true hmem]
-
 private theorem has_own_prefix_inner_false (params : Slice U32) (t : term.Terms) (param : U32)
     (iter : core.slice.iter.Iter U32) (param1 head : U32) (pfx : small_args.Arguments)
     (nm : U32) (b : Bool) (s : scope_backend.Storage) (name1 : U32)
@@ -505,8 +585,9 @@ private theorem has_own_prefix_false_loop (members params : Slice U32) (t : term
       subst nv
       obtain ⟨s1, hs1, run⟩ := bind_eq_ok run
       obtain ⟨b1, hb1, hs1⟩ := bind_eq_ok hs1
-      have hb1True := slice_contains_u32_true hb1 hmemM
-      subst b1
+      rw [Leap.Refinement.Levels.slice_contains_u32_spec] at hb1
+      cases Result.ok_injective hb1
+      rw [decide_eq_true hmemM] at hs1
       simp only [↓reduceIte] at hs1
       rw [hderef, bind_ok] at hs1
       have hltU : Slice.len pfxSlice < Slice.len params := hlt
