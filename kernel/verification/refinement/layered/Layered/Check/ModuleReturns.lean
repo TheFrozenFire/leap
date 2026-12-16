@@ -696,7 +696,7 @@ theorem WriterEntryReady.str_name {before after : parse.Input} {pre key : U32} {
   obtain ⟨hkeys, hcomp'⟩ := Layered.Session.NameKeysOK.strName ready.names ready.compact parent utf8 hstr
   obtain ⟨rows, table⟩ := ready.rows
   have hdecl : DeclsKept before.env after.env := ⟨by rw [hshape], by rw [hshape]; exact hcache⟩
-  have kept := table.of_declsKept hdecl
+  have kept := table.kept hdecl
   have views : after.views = before.views := by rw [returned]
   have terms : after.t = before.t := by rw [returned]
   exact ⟨⟨⟨rows, kept⟩, hkeys, ready.artifacts.rows_frame table kept (congrArg moduleViewFields views),
@@ -711,7 +711,7 @@ theorem WriterEntryReady.num_name {before after : parse.Input} {pre key : U32} {
   obtain ⟨hkeys, hcomp'⟩ := Layered.Session.NameKeysOK.numName ready.names ready.compact parent hnum
   obtain ⟨rows, table⟩ := ready.rows
   have hdecl : DeclsKept before.env after.env := ⟨by rw [hshape], by rw [hshape]; exact hcache⟩
-  have kept := table.of_declsKept hdecl
+  have kept := table.kept hdecl
   have views : after.views = before.views := by rw [returned]
   have terms : after.t = before.t := by rw [returned]
   exact ⟨⟨⟨rows, kept⟩, hkeys, ready.artifacts.rows_frame table kept (congrArg moduleViewFields views),

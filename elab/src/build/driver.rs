@@ -327,6 +327,7 @@ fn build_with(
     let cache = (matches!(inputs, super::Inputs::Plan { .. }) && run_main.is_none()).then(super::user_cache::UserCache::open);
     let workspace = std::env::current_dir().unwrap_or_default();
     let set_hashes: Vec<crate::artifact::Hash> = set.modules.iter().map(|m| m.hash).collect();
+    let set_digests = super::interface::dep_set_digests(&set);
     // The toolchain's set the build lies over, which its artifacts and cache keys name, whatever of the rest the
     // dependency set holds.
     let base = set.toolchain_key();
@@ -347,6 +348,7 @@ fn build_with(
             cache: cache_ref,
             base,
             set_hashes: &set_hashes,
+            set_digests: &set_digests,
             settings: &settings,
             native_keys: &native_keys,
             leap_only,
@@ -680,7 +682,7 @@ fn build_with(
                 cache_source: cache_source.to_path_buf(),
                 dep_end: layout.dep_end,
             });
-        let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings, native_keys: &native_keys, leap_only });
+        let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, set_digests: &set_digests, settings: &settings, native_keys: &native_keys, leap_only });
         let ws_kernel_source = (defer_kernel_init
             && matches!(inputs, super::Inputs::Plan { .. })
             && !toolchain
@@ -780,8 +782,11 @@ fn build_with(
             kernel_setup = crate::instr::count_with_workers() - kernel_start;
         }
         stripe = Stripe::from_env();
-        let module = std::env::var("LEAP_BUILD_MODULE").expect("the lane's module").parse().expect("a module index");
-        lane = Some(stripe.as_ref().expect("a lane's stripe").forked(&layout, module, &held.present));
+        let modules: Vec<usize> = match std::env::var("LEAP_BUILD_MODULES") {
+            Ok(list) if !list.is_empty() => list.split(',').map(|s| s.parse().expect("a module index")).collect(),
+            _ => vec![std::env::var("LEAP_BUILD_MODULE").expect("the lane's module").parse().expect("a module index")],
+        };
+        lane = Some(stripe.as_ref().expect("a lane's stripe").forked_batch(&layout, &modules, &held.present));
         &lane_out
     } else if *startup_only {
         return Some(0);
@@ -798,7 +803,14 @@ fn build_with(
     let mut sequential = if stripe.is_some() && lane.is_some() { Vec::new() } else { order.clone() }.into_iter();
     // The module this process built last: a lane's process leaves what it learned under its name.
     let mut built_module: Option<String> = None;
+    let lane_batch_len = if recovery::in_lane() {
+        std::env::var("LEAP_BUILD_MODULES").ok().map_or(1, |s| s.split(',').filter(|x| !x.is_empty()).count().max(1))
+    } else {
+        1
+    };
+    let mut lane_batch_done = 0usize;
     while let Some(k) = match (&stripe, &mut lane) { (Some(stripe), Some(lane)) => lane.next(stripe), _ => sequential.next() } {
+        let batch_has_more = lane_batch_len > 1 && lane_batch_done + 1 < lane_batch_len;
         let m = &layout.names[k];
         let project_imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
         let blocker = project_imports().find(|&j| !held.present[j]);
@@ -880,24 +892,48 @@ fn build_with(
             // The module's module key and key in the user's cache, and the cache's artifact of it.
             let module_key = cache.as_ref().map(|_| module_cache_key(&layout, &base, k, settings.as_deref().map_or("", |raw| raw.get()), native_keys.get(m).map(String::as_str)));
             let key = module_key.as_ref().and_then(|module| cache_key(&layout, module, &set_hashes, k, |j| cx.artifacts.artifact(j)));
-            let hit = cache.as_ref().zip(key.as_ref()).and_then(|(cache, key)| {
-                let entry = cache.lookup_in(key, &layout.files[k], &workspace, leap_only)?;
-                // Under `--olean-only`, never serve a cached stock `.olean` stand-in for a module with unverified
-                // native libraries once stock Lake no longer considers that `.olean` up to date (e.g. after a C edit).
-                if native_keys.get(m).is_some_and(|k| k.starts_with("u:"))
-                    && layout.oleans[k].is_none()
-                    && super::user_cache::stand_in(cache, &entry)
-                {
-                    return None;
+            let iface_key = module_key.as_ref().and_then(|module| cx.artifacts.interface_cache_key(k, module, layout.module[k]));
+            let hit = cache.as_ref().and_then(|cache| {
+                let try_key = |lookup_key: &crate::artifact::Hash| -> Option<super::user_cache::Entry> {
+                    let entry = cache.lookup_in(lookup_key, &layout.files[k], &workspace, leap_only)?;
+                    // Under `--olean-only`, never serve a cached stock `.olean` stand-in for a module with unverified
+                    // native libraries once stock Lake no longer considers that `.olean` up to date (e.g. after a C edit).
+                    if native_keys.get(m).is_some_and(|k| k.starts_with("u:"))
+                        && layout.oleans[k].is_none()
+                        && super::user_cache::stand_in(cache, &entry)
+                    {
+                        return None;
+                    }
+                    Some(entry)
+                };
+                if let Some(exact) = key.as_ref().and_then(try_key) {
+                    cache.fetch(&exact.artifact, &cx.artifacts.dir);
+                    Some((exact, false))
+                } else if let Some(iface_hit) = iface_key.as_ref().and_then(try_key) {
+                    cache.fetch(&iface_hit.artifact, &cx.artifacts.dir);
+                    Some((iface_hit, true))
+                } else {
+                    None
                 }
-                cache.fetch(&entry.artifact, &cx.artifacts.dir);
-                Some(entry)
             });
-            let restored = hit.filter(|entry| {
+            let restored = hit.and_then(|(entry, from_iface)| {
                 recovery.enter(m, Phase::Restore);
-                let restored = super::checkpoint::restore_artifact_from_cache(&mut cx, cache.as_ref().expect("user cache").store(), k, m, &entry.artifact).is_some();
+                let res = super::checkpoint::restore_artifact_from_cache_with_repack(
+                    &mut cx,
+                    cache.as_ref().expect("user cache").store(),
+                    k,
+                    m,
+                    &entry.artifact,
+                    from_iface,
+                );
                 recovery.leave();
-                restored
+                let (_, repacked) = res?;
+                if let (Some(new_hash), Some(cache), Some(module), Some(exact), Some(ik)) =
+                    (repacked, &cache, &module_key, &key, &iface_key)
+                {
+                    cache.record_repacked(module, exact, ik, &entry.artifact, &new_hash, &layout.files[k], &workspace, &cx.artifacts.dir, leap_only);
+                }
+                Some(entry)
             });
             if let Some(entry) = restored {
                 // A conversion of stock's `.olean` the cache kept: from stock's `.olean`, as converted now.
@@ -943,7 +979,7 @@ fn build_with(
                         };
                         let i0 = crate::instr::count_with_workers();
                         let r = from_olean(&mut cx, m, k, &olean, &layout.files[k], imports, settings.as_deref().map(|raw| raw.get()),
-                            &leap_built, start, &mut stages);
+                            &leap_built, start, &mut stages, batch_has_more, crate::elab::lean_meta::is_precompiled_module(m));
                         stages.stand_in += crate::instr::count_with_workers() - i0;
                         match r {
                             Ok(stood) => {
@@ -992,8 +1028,8 @@ fn build_with(
                     if let (Some(cache), Some(module), Some(key)) = (&cache, &module_key, &key) {
                         // Stock `.olean` elaboration was not observed by `lean-rt`: scope conservatively to this
                         // workspace, canonical source, and stock file hashes rather than publishing to `index/<key>`.
-                        cache.record_stand_in(
-                            module, key, &cx.artifacts.hash(k), &messages, &layout.files[k], &workspace, &stock_files, &cx.artifacts.dir,
+                        cache.record_stand_in_with_interface(
+                            module, key, iface_key.as_ref(), cx.artifacts.self_digests(k), &cx.artifacts.hash(k), &messages, &layout.files[k], &workspace, &stock_files, &cx.artifacts.dir,
                         );
                     }
                     Status::Built { compared: None }
@@ -1022,6 +1058,8 @@ fn build_with(
                             reason: "no up-to-date stock .olean (from-source build disabled)".into(),
                         },
                     }
+                } else if lane_batch_len > 1 && lane_batch_done > 0 {
+                    break;
                 } else {
                 recovery.enter(m, Phase::Build);
                 // Messages Lean code logged outside a module's commands are not the module's.
@@ -1045,7 +1083,7 @@ fn build_with(
                         file_name_observed, &cx.artifacts.dir, &cx.artifacts.hash(k), &messages, &layout.files[k],
                     )
                 {
-                    cache.record(module, key, &cx.artifacts.hash(k), &messages, reads, &layout.files[k], &workspace, &cx.artifacts.dir, path_dependent);
+                    cache.record_with_interface(module, key, iface_key.as_ref(), cx.artifacts.self_digests(k), &cx.artifacts.hash(k), &messages, reads, &layout.files[k], &workspace, &cx.artifacts.dir, path_dependent);
                 }
                 // `--run-main`: the elaborated module's `main`, before a stand-in replaces the module.
                 if let Some(args) = run_main && only.first().is_some_and(|t| t == m)
@@ -1127,6 +1165,9 @@ fn build_with(
         let mut line = line;
         if from_cache { line["cached"] = json!(true); }
         if from_olean_module { line["olean"] = json!(true); }
+        if let Some(d) = cx.artifacts.self_digests(k) {
+            line["selfDigests"] = serde_json::to_value(d).expect("selfDigests json");
+        }
         held.on_stand_ins[k] = upstream || matches!(stood_in, Some(None)) || from_olean_module;
         held.stand_in[k] = matches!(stood_in, Some(None)) || from_olean_module;
         if let Some(r) = stood_in {
@@ -1188,6 +1229,14 @@ fn build_with(
             }
         }
         recovery.leave();
+        lane_batch_done += 1;
+        if lane_batch_len > 1 {
+            if batch_has_more && from_olean_module {
+                recovery.record_committed(out);
+            } else {
+                break;
+            }
+        }
         if profiling { profile_module(m, false); }
         // `LEAP_PROFILE_META`'s profile of the module's interpreted Lean code.
         crate::elab::lean_meta::report_profile::<crate::meta::Meta>();
@@ -2437,7 +2486,7 @@ fn discard_build(cx: &mut Cx, m: &str, start: usize) {
 }
 
 /// Forget the environment's constants from the `start`-th on: a module's partial build.
-fn forget_since(meta: &mut crate::meta::Meta, start: usize) {
+pub(super) fn forget_since(meta: &mut crate::meta::Meta, start: usize) {
     let partial: Vec<crate::name::Name> = (start..meta.env.len()).map(|i| meta.env.name_at(i)).collect();
     for n in partial {
         if meta.env.index_of(n).is_some_and(|i| i >= start) {
@@ -2522,8 +2571,17 @@ enum Records {
 /// (`Modules::stand_in`), current.
 fn enter_stand_in(cx: &mut Cx, m: &str, start: usize) -> u32 {
     crate::elab::lean_meta::drop_records(m);
-    // The module's view, whether or not a build of it entered it first (a toolchain module, a fault replayed).
-    enter_module(cx, m);
+    // Lightweight stand-in module entry: sets module identity, visibility, import rank, and repeated-constant pointers
+    // without building the full elaboration `info.views` / `inst_trie` / `synth` state (populated lazily only when a
+    // stand-in module needs `MetaM` for `no_index` simp keys or `sparse_cases_on` realization).
+    cx.e.m.project_opts = Default::default();
+    cx.e.project_options.clear();
+    cx.e.m.opts = cx.e.m.project_opts;
+    let name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, m);
+    cx.e.m.enter_module_for_stand_in(name);
+    cx.e.refused_consts.clear();
+    cx.e.simp_const_thms.clear();
+    enter_module_lean_meta(cx);
     forget_since(&mut cx.e.m, start);
     let meta = &mut cx.e.m;
     let name = crate::meta::discr::parse_name(&mut meta.st.names, m);
@@ -2567,7 +2625,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     // all CLI stock `.olean` reuse goes through `from_olean` with the module's effective `Limits::from_options`.
     assert!(cx.reference.is_some(), "reference-only stand-in requires cx.reference");
     install_stand_in(cx, m, k, StandIn { consts, wf: wf.into_iter().collect(), wf_packers: Vec::new(), structural: structural.into_iter().collect(),
-        visibility, records: Records::Lines(lines), parse, regions }, &crate::kernel::worker::Limits::NONE, stages)
+        visibility, records: Records::Lines(lines), parse, regions }, &crate::kernel::worker::Limits::NONE, stages, true, false)
         .map_err(OleanError::into_reason)
 }
 
@@ -2579,7 +2637,8 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
 /// all stand-in state so a subsequent source build or sibling module on the same worker starts from clean state.
 /// On any post-commit or failed-rollback error (`OleanError::Irreversible`), leaves recovery/failure propagation to the caller.
 fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &std::path::Path,
-    imports: Vec<crate::parse::state::Import>, settings: Option<&str>, leap_built: &[(String, std::path::PathBuf)], start: usize, stages: &mut Stages)
+    imports: Vec<crate::parse::state::Import>, settings: Option<&str>, leap_built: &[(String, std::path::PathBuf)], start: usize, stages: &mut Stages,
+    rollback_after_store: bool, is_precompile: bool)
     -> Result<(String, Vec<(std::path::PathBuf, crate::artifact::Hash)>), OleanError>
 {
     let mod_name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, m);
@@ -2588,14 +2647,17 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
     let attempt = (|| -> Result<(String, Vec<(std::path::PathBuf, crate::artifact::Hash)>), OleanError> {
         let files = crate::elab::lean_meta::StockFiles::of(olean).map_err(OleanError::retryable)?;
         olean_fault("read", m);
-        let (stock, regions, images, consumed) = crate::elab::lean_meta::stock_module(&mut cx.e, m, &files, stand_in_mod).map_err(OleanError::retryable)?;
+        let (mut stock, regions, images, consumed) = crate::elab::lean_meta::stock_module(&mut cx.e, m, &files, stand_in_mod).map_err(OleanError::retryable)?;
         olean_fault("decode", m);
         // The module starts as its header starts it ([`module`]), Lake's settings and its imports' initializers included:
         // what those register (simp, simproc and grind sets, options) is what its records' Lean code finds.
         let text = std::fs::read(file).map(|b| crlf_to_lf(decode_lossy_utf8(&b))).map_err(|e| OleanError::retryable(format!("{}: {e}", file.display())))?;
         let name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, m);
         cx.e.new_file(name, stock.visibility["module"] == true);
-        crate::elab::lean_meta::begin_module(&mut cx.e, &file.to_string_lossy(), &text, settings).map_err(OleanError::retryable)?;
+        let has_noindex = stock.consts.iter().any(|c| {
+            matches!(c.kind, crate::env::Kind::Thm { .. }) && crate::meta::discr::contains_noindex(&cx.e.m.st, c.ty)
+        });
+        crate::elab::lean_meta::begin_stand_in_module(&mut cx.e, &file.to_string_lossy(), &text, settings, &images, has_noindex).map_err(OleanError::retryable)?;
         // Apply THIS module's own effective Lake options (preserving explicit zero = unlimited and avoiding any
         // option leakage from earlier modules or other targets on this worker).
         cx.e.m.project_opts = crate::meta::Opts::default();
@@ -2604,8 +2666,11 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
         }
         cx.e.m.opts = cx.e.m.project_opts;
         let limits = crate::kernel::worker::Limits::from_options(&cx.e.m.opts);
-        // Over its imports, as its header has them.
-        mixing(cx, &stock, leap_built).map_err(OleanError::retryable)?;
+        // Over its imports, as its header has them (after `begin_stand_in_module` so `env::environment` is reused).
+        if !cx.set_renamed_stock.is_empty() || !leap_built.is_empty() {
+            images.populate_mixing(&mut cx.e, &mut stock).map_err(OleanError::retryable)?;
+            mixing(cx, &stock, leap_built).map_err(OleanError::retryable)?;
+        }
         let records = Records::Stock(images);
         let st = &mut cx.e.m.st;
         let persist = |st: &mut crate::env::Store, e: crate::expr::Expr| st.persist(e).expect("the persistent segment is full");
@@ -2621,15 +2686,18 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
         }).collect();
         let parse = crate::parse::state::Module { imports, entries: stock.parser };
         install_stand_in(cx, m, k, StandIn { consts, wf: stock.wf, wf_packers: stock.wf_packers, structural: stock.structural, visibility: stock.visibility,
-            records, parse, regions: Some(regions) }, &limits, stages)?;
+            records, parse, regions: Some(regions) }, &limits, stages, !recovery::in_lane(), is_precompile)?;
         olean_fault("install", m);
         Ok((files.messages(), consumed))
     })();
-    if matches!(attempt, Err(OleanError::Retryable { .. })) {
+    let retryable = matches!(attempt, Err(OleanError::Retryable { .. }));
+    if retryable || (attempt.is_ok() && rollback_after_store) {
         crate::elab::lean_meta::drop_records(m);
         forget_since(&mut cx.e.m, start);
         cx.e.m.modules.as_mut().expect("the build's modules").rollback_stand_in(stand_in_mod, ours, start);
-        enter_module(cx, m);
+        if retryable {
+            enter_module(cx, m);
+        }
         drop(cx.e.take_module_messages());
         cx.e.project_options.clear();
         cx.e.m.project_opts = crate::meta::Opts::default();
@@ -2682,7 +2750,7 @@ fn olean_error_fault(phase: &str, module: &str) -> Result<(), String> {
 fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, leap_built: &[(String, std::path::PathBuf)]) -> Result<(), String> {
     // The names the dependency set's own build gives apart from stock's (its recorded renames, the toolchain's among
     // them): stock's name, which the module mentions or calls, is another declaration of leap's, or none.
-    {
+    if !cx.set_renamed_stock.is_empty() {
         let meta = &cx.e.m;
         let names = &meta.st.names;
         let exprs = stock.consts.iter().flat_map(|c| [Some(c.ty), c.ready_value()]).flatten()
@@ -3073,7 +3141,7 @@ fn same_interfaces(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, cal
 /// Install the stand-in `s` of module `m` (the `k`-th), entered ([`enter_stand_in`]): its constants checked
 /// atomically by the kernel under `limits`, its records, its parser entries and its extension entries, in an
 /// artifact of its own (origin `StandIn`).
-fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::kernel::worker::Limits, stages: &mut Stages) -> Result<(), OleanError> {
+fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::kernel::worker::Limits, stages: &mut Stages, keep_installed: bool, is_precompile: bool) -> Result<(), OleanError> {
     use crate::modules::Exported;
     let StandIn { consts, wf, wf_packers, structural, visibility: mut v, records, parse, regions } = s;
     let prev_rec = cx.e.install_stand_in_recursion(&wf, &wf_packers, &structural);
@@ -3102,29 +3170,59 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::
         // Reserved names stock's constants mention and our build of the modules before did not realize, realized as Lean
         // realizes them on demand: a sparse `casesOn`'s `else_eq` (and the `casesOn`, when no import has it), right after the
         // stand-in's own sparse `casesOn`.
+        let has_noindex = consts.iter().any(|c| {
+            matches!(c.kind, crate::env::Kind::Thm { .. }) && crate::meta::discr::contains_noindex(&cx.e.m.st, c.ty)
+        });
         let own: rustc_hash::FxHashSet<crate::name::Name> = consts.iter().map(|c| c.name).collect();
         let mut after_own = rustc_hash::FxHashSet::default();
-        for n in mentioned(&cx.e.m.st, &consts) {
-            let names = &cx.e.m.st.names;
-            if own.contains(&n) || cx.e.m.loaded_copy(n).is_some() || names.last_str(n) != Some("else_eq") {
-                continue;
+        if !cx.e.m.info.sparse_cases_on.is_empty() {
+            let mut sparse_hits = Vec::new();
+            {
+                let st = &cx.e.m.st;
+                let sparse = &cx.e.m.info.sparse_cases_on;
+                let mut seen = rustc_hash::FxHashSet::default();
+                let mut out = rustc_hash::FxHashSet::default();
+                let mut todo: Vec<crate::expr::Expr> = consts.iter().flat_map(|c| [Some(c.ty), c.ready_value()]).flatten().collect();
+                while let Some(e) = todo.pop() {
+                    if !seen.insert(e) { continue; }
+                    match st.ex.get(e) {
+                        crate::expr::E::Const(c, _) => {
+                            if st.names.last_str(c) == Some("else_eq") {
+                                let s = st.names.prefix(c);
+                                if sparse.contains_key(&s) && out.insert(c) {
+                                    sparse_hits.push((c, s));
+                                }
+                            }
+                        }
+                        crate::expr::E::App(f, a) => todo.extend([f, a]),
+                        crate::expr::E::Lam(_, _, t, b) | crate::expr::E::Pi(_, _, t, b) => todo.extend([t, b]),
+                        crate::expr::E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
+                        crate::expr::E::Proj(_, _, x) | crate::expr::E::MData(_, x) => todo.push(x),
+                        _ => {}
+                    }
+                }
             }
-            let s = names.prefix(n);
-            if !cx.e.m.info.sparse_cases_on.contains_key(&s) {
-                continue;
-            }
-            if own.contains(&s) {
-                after_own.insert(s);
-                continue;
-            }
-            // The sparse `casesOn` itself, when no import declares it: stock realized it where a module first needed it.
-            if cx.e.m.find(s).is_none() {
-                let si = cx.e.m.info.sparse_cases_on[&s].clone();
-                let c = cx.e.sparse_cases_on_decl(s, si.ind, &si.ctors).map_err(|e| OleanError::retryable(format!("{e:?}")))?;
+            for (n, s) in sparse_hits {
+                if own.contains(&n) || cx.e.m.loaded_copy(n).is_some() {
+                    continue;
+                }
+                if own.contains(&s) {
+                    after_own.insert(s);
+                    continue;
+                }
+                cx.e.m.ensure_stand_in_elaboration_view();
+                // The sparse `casesOn` itself, when no import declares it: stock realized it where a module first needed it.
+                if cx.e.m.find(s).is_none() {
+                    let si = cx.e.m.info.sparse_cases_on[&s].clone();
+                    let c = cx.e.sparse_cases_on_decl(s, si.ind, &si.ctors).map_err(|e| OleanError::retryable(format!("{e:?}")))?;
+                    cx.e.m.add_const(c, Exported::AsIs);
+                }
+                let c = cx.e.sparse_cases_on_eq_decl(s).map_err(|e| OleanError::retryable(format!("{e:?}")))?;
                 cx.e.m.add_const(c, Exported::AsIs);
             }
-            let c = cx.e.sparse_cases_on_eq_decl(s).map_err(|e| OleanError::retryable(format!("{e:?}")))?;
-            cx.e.m.add_const(c, Exported::AsIs);
+            if !after_own.is_empty() {
+                cx.e.m.ensure_stand_in_elaboration_view();
+            }
         }
         let mut adopted = Vec::new();
         for c in consts {
@@ -3164,6 +3262,9 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::
             Records::Lines(lines) => lines,
             Records::Stock(images) => {
                 olean_fault("records", m);
+                if has_noindex {
+                    cx.e.m.ensure_stand_in_elaboration_view();
+                }
                 images.records(&mut cx.e, m).map_err(OleanError::retryable)?
             }
         };
@@ -3206,7 +3307,9 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::
         let mut parsed_records = Vec::new();
         for l in &records {
             let r = crate::record::Record::from_json(&mut meta.st.names, &crate::json::J::parse(l)).unwrap_or_else(|e| panic!("stock's record: {e}"));
-            meta.install_entry(&r);
+            if keep_installed {
+                meta.install_entry(&r);
+            }
             parsed_records.push(r);
         }
         let consts: Vec<crate::env::Const> = cx.e.m.env.since(&cx.e.m.st, first).cloned().chain(adopted).collect();
@@ -3219,19 +3322,31 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::
         let ir_exts = regions.as_ref().map(|r| r.ir_exts.clone());
         let ir_decls = regions.as_ref().map(|r| r.ir_decls.clone());
         let data = ModuleData { imports: parse.imports.clone(), parser: super::equiv::parser_entries(&cx.e.m.st.names, &parse),
-            visibility: v, renames: Vec::new(), recursion: cx.e.recursion_json(first), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone() };
+            visibility: v, renames: Vec::new(), recursion: cx.e.recursion_json(first), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone(), self_digests: None };
+        let need_open_artifact = keep_installed || is_precompile;
         let artifact = olean_error_fault("post-commit-store", m)
-            .and_then(|()| store_artifact(cx, k, crate::artifact::Origin::StandIn, &const_refs, &parsed_records, &data, regions.as_ref(), section))
+            .and_then(|()| store_artifact_opt(cx, k, crate::artifact::Origin::StandIn, &const_refs, &parsed_records, &parse, data, regions.as_ref(), section, need_open_artifact))
             .map_err(|reason| OleanError::irreversible(None, reason))?;
         if regions.is_some() {
             olean_error_fault("post-commit-entries", m)
-                .and_then(|()| crate::elab::lean_meta::install_stand_in_entries(&mut cx.e, m, &artifact, cold_entries_immutable, cold_entries_exts, ir_immutable, ir_exts, ir_decls))
+                .and_then(|()| {
+                    if let Some(artifact) = &artifact {
+                        crate::elab::lean_meta::install_stand_in_entries(&mut cx.e, m, artifact, cold_entries_immutable, cold_entries_exts, ir_immutable, ir_exts, ir_decls)
+                    } else {
+                        Ok(())
+                    }
+                })
                 .map_err(|reason| OleanError::irreversible(None, reason))?;
+            if recovery::in_lane() && is_precompile {
+                crate::elab::lean_meta::warm_precompiled_module(&mut cx.e, m);
+            }
         }
-        cx.export.add(m.to_string(), parse);
+        if keep_installed {
+            cx.export.add(m.to_string(), parse);
+        }
         Ok(())
     })();
-    if matches!(attempt, Err(OleanError::Retryable { .. })) {
+    if matches!(attempt, Err(OleanError::Retryable { .. })) || (attempt.is_ok() && !keep_installed) {
         cx.e.rollback_stand_in_recursion(prev_rec);
         let meta = &mut cx.e.m;
         for (n, prev) in prev_wf.into_iter().rev() {
@@ -3556,13 +3671,17 @@ fn write_artifact(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate
     let ir_exts = regions.as_ref().map(|r| r.ir_exts.clone());
     let ir_decls = regions.as_ref().map(|r| r.ir_decls.clone());
     let data = ModuleData { imports: module.imports.clone(), parser: parser.clone(),
-        visibility: visibility.clone(), renames, recursion: cx.e.recursion_json(start), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone() };
+        visibility: visibility.clone(), renames, recursion: cx.e.recursion_json(start), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone(), self_digests: None };
     // A forked lane without a stock comparison builds this single module and exits immediately; skip
     // re-opening the artifact, installing its entries, and updating root-kernel sources that die with the lane.
     let terminal_lane = recovery::in_lane() && cx.reference.is_none();
-    let artifact = store_artifact_opt(cx, k, crate::artifact::Origin::Built, consts, records, &data, regions.as_ref(), kernel, !terminal_lane)?;
+    let precompiled = crate::elab::lean_meta::precompiled::is_precompiled(m);
+    let artifact = store_artifact_opt(cx, k, crate::artifact::Origin::Built, consts, records, module, data, regions.as_ref(), kernel, !terminal_lane || precompiled)?;
     if let Some(artifact) = artifact && regions.is_some() {
         crate::elab::lean_meta::install_module_entries(&mut cx.e, m, &artifact, entries_immutable, cold_entries_immutable, cold_entries_exts, ir_immutable, ir_exts, ir_decls)?;
+        if recovery::in_lane() && precompiled {
+            crate::elab::lean_meta::warm_precompiled_module(&mut cx.e, m);
+        }
     } else if terminal_lane {
         crate::elab::lean_meta::finish_terminal_lane_write(&mut cx.e, m);
     }
@@ -3572,19 +3691,37 @@ fn write_artifact(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate
 /// Store the artifact of module `k` of the build, of origin `origin`, with the kernel's section `kernel` (its BLAKE3 and
 /// bytes), and note it as the module's.
 #[allow(clippy::too_many_arguments)]
-fn store_artifact(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts: &[&crate::env::Const], records: &[crate::record::Record], data: &ModuleData,
+fn store_artifact(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts: &[&crate::env::Const], records: &[crate::record::Record], parser: &crate::parse::state::Module, data: ModuleData,
     regions: Option<&crate::elab::lean_meta::ExportedRegions>, kernel: (crate::artifact::Hash, Vec<u8>)) -> Result<crate::artifact::Artifact, String> {
-    Ok(store_artifact_opt(cx, k, origin, consts, records, data, regions, kernel, true)?.expect("opened artifact"))
+    Ok(store_artifact_opt(cx, k, origin, consts, records, parser, data, regions, kernel, true)?.expect("opened artifact"))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn store_artifact_opt(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts: &[&crate::env::Const], records: &[crate::record::Record], data: &ModuleData,
+fn store_artifact_opt(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts: &[&crate::env::Const], records: &[crate::record::Record], parser: &crate::parse::state::Module, mut data: ModuleData,
     regions: Option<&crate::elab::lean_meta::ExportedRegions>, kernel: (crate::artifact::Hash, Vec<u8>), install_for_next: bool) -> Result<Option<crate::artifact::Artifact>, String> {
     use crate::artifact::Section;
-    let module_data = serde_json::to_vec(data).expect("module data");
+    let module_data_raw = serde_json::to_vec(&data).expect("module data");
     let constants = super::write::Writer::checkpoint(&cx.e.m.st, consts, &cx.e.m.env);
     let records_bytes = crate::record_bin::encode(&cx.e.m.st.names, records);
     let header = cx.artifacts.header(k, origin);
+    let self_digests = super::interface::compute_self_digests(&super::interface::DigestInputs {
+        header: &header,
+        st: &cx.e.m.st,
+        env: &cx.e.m.env,
+        consts,
+        records,
+        parser,
+        visibility: &data.visibility,
+        recursion: &data.recursion,
+        partial_axioms: &data.partial_axioms,
+        constants_bytes: &constants,
+        records_bytes: &records_bytes,
+        module_data_bytes: &module_data_raw,
+        regions,
+    });
+    let is_module = data.visibility.get("module").and_then(|v| v.as_bool()).unwrap_or(false);
+    data.self_digests = Some(self_digests);
+    let module_data = serde_json::to_vec(&data).expect("module data");
     let manifest = cx.artifacts.manifest_refs(k);
     let mut sections = vec![(Section::Constants, &constants[..]), (Section::Records, &records_bytes[..]), (Section::Module, &module_data[..]), (Section::Kernel, &kernel.1[..])];
     if let Some(regions) = regions {
@@ -3596,6 +3733,7 @@ fn store_artifact_opt(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, co
     }
     let hash = crate::artifact::store_refs(&cx.artifacts.dir, &header, &manifest, &sections).map_err(|e| format!("storing the artifact: {e}"))?;
     cx.artifacts.set(k, hash, origin);
+    cx.artifacts.set_digests(k, is_module, self_digests);
     if !install_for_next {
         return Ok(None);
     }

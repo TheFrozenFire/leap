@@ -508,6 +508,21 @@ unsafe def nativesCheckLines (ws : Workspace) (lines : Array String) (out : Syst
   IO.FS.writeFile tmp (Json.arr rows).compress
   IO.FS.rename tmp out
 
+/-- The modules the file `modules` lists whose `.olean` files Lake's build would take as they are: its no-build check of
+each module's artifacts against its source, its imports' artifacts, its options and the toolchain, whose githash is
+`githash` (stock Lean's, which the traces of stock's builds hold; the workspace is loaded under this program's, so that
+its configuration caches are its own). Written to the file `out`: a JSON object, by module, of its `.olean`'s path. -/
+unsafe def stock (ws : Workspace) (modules out : System.FilePath) (githash : String) : IO Unit := do
+  let ws := { ws with lakeEnv := { ws.lakeEnv with githashOverride := githash } }
+  let mods := (← IO.FS.lines modules).filterMap (ws.findModule? ·.toName)
+  let rows ← ws.runBuild (cfg := { noBuild := true, verbosity := .quiet }) do
+    let jobs ← mods.mapM fun mod => unmonitored do return (← mod.elabArts.fetch).mapResult (sync := true) fun
+      | .ok _ s => .ok (some (mod.name.toString, mod.oleanFile.toString)) { s with log := {} }
+      -- Out of date, or an import is: Lake would build it.
+      | .error _ s => .ok none { s with log := {}, wantsRebuild := false }
+    return Job.collectArray jobs "stock"
+  IO.FS.writeFile out (Json.mkObj (rows.toList.filterMap id |>.map fun (m, f) => (m, toJson f))).compress
+
 /-- Emit slim workspace metadata (packages, libraries, globs, target roots) to `out` so the Rust driver scans all
 module headers in parallel; when `nativesOut` is non-empty, read reached `PACKAGE LIBRARY` lines from stdin, build
 their native inputs inside the already-loaded workspace without a second resolver invocation, and immediately run a
@@ -596,14 +611,26 @@ unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : 
   if !nativesOut.toString.isEmpty then
     let stdin ← IO.getStdin
     let input ← stdin.readToEnd
-    let reqLines := input.splitOn "\n" |>.map (fun s => s.trimAscii.toString) |>.filter (!·.isEmpty) |>.toArray
-    if !reqLines.isEmpty then
+    let rawLines := input.splitOn "\n" |>.map (fun s => s.trimAscii.toString) |>.filter (!·.isEmpty) |>.toArray
+    let mut nativeLines : Array String := #[]
+    let mut stockReq : Option (String × String × String) := none
+    for line in rawLines do
+      if line.startsWith "@STOCK\t" then
+        let parts := line.splitOn "\t"
+        if parts.length == 4 then
+          stockReq := some (parts[1]!, parts[2]!, parts[3]!)
+      else
+        nativeLines := nativeLines.push line
+    if !nativeLines.isEmpty && nativesOut.toString != "@stdin" then
       let install ← LeanInstall.get nativesSysroot (collocated := true)
-      let ws := { ws with lakeEnv := { ws.lakeEnv with lean := install, lake := .ofLean install, noCache := true } }
-      buildNativesLines ws reqLines nativesOut
-      let checkLines := reqLines.qsort (· < ·) |>.foldl (init := #[]) fun acc s =>
+      let wsNat := { ws with lakeEnv := { ws.lakeEnv with lean := install, lake := .ofLean install, noCache := true } }
+      buildNativesLines wsNat nativeLines nativesOut
+      let checkLines := nativeLines.qsort (· < ·) |>.foldl (init := #[]) fun acc s =>
         if acc.back? == some s then acc else acc.push s
-      nativesCheckLines ws checkLines (System.FilePath.mk (nativesOut.toString ++ ".check"))
+      nativesCheckLines wsNat checkLines (System.FilePath.mk (nativesOut.toString ++ ".check"))
+    if let some (stockModules, stockOut, stockGithash) := stockReq then
+      let wsStock := { ws with lakeEnv := { ws.lakeEnv with noCache := true } }
+      stock wsStock stockModules stockOut stockGithash
 
 /-- Build custom Lake `target` declarations listed in `targetsFile` (one `PACKAGE TARGET` line each). -/
 unsafe def customTargets (ws : Workspace) (targetsFile : System.FilePath) : IO Unit := do
@@ -644,21 +671,6 @@ unsafe def nativesCheck (ws : Workspace) (libraries out : System.FilePath) : IO 
   IO.FS.writeFile readyTmp ""
   IO.FS.rename readyTmp ready
   nativesCheckLines ws lines out
-
-/-- The modules the file `modules` lists whose `.olean` files Lake's build would take as they are: its no-build check of
-each module's artifacts against its source, its imports' artifacts, its options and the toolchain, whose githash is
-`githash` (stock Lean's, which the traces of stock's builds hold; the workspace is loaded under this program's, so that
-its configuration caches are its own). Written to the file `out`: a JSON object, by module, of its `.olean`'s path. -/
-unsafe def stock (ws : Workspace) (modules out : System.FilePath) (githash : String) : IO Unit := do
-  let ws := { ws with lakeEnv := { ws.lakeEnv with githashOverride := githash } }
-  let mods := (← IO.FS.lines modules).filterMap (ws.findModule? ·.toName)
-  let rows ← ws.runBuild (cfg := { noBuild := true, verbosity := .quiet }) do
-    let jobs ← mods.mapM fun mod => unmonitored do return (← mod.elabArts.fetch).mapResult (sync := true) fun
-      | .ok _ s => .ok (some (mod.name.toString, mod.oleanFile.toString)) { s with log := {} }
-      -- Out of date, or an import is: Lake would build it.
-      | .error _ s => .ok none { s with log := {}, wantsRebuild := false }
-    return Job.collectArray jobs "stock"
-  IO.FS.writeFile out (Json.mkObj (rows.toList.filterMap id |>.map fun (m, f) => (m, toJson f))).compress
 
 /-- The root package's test or lint driver (`kind`, `test` or `lint`) as `lake test` and `lake lint` resolve it
 (`Package.resolveDriver`), in the file `out`: `kind` `script`, `exe` or `lib` with the driver's `package`, `name`, its

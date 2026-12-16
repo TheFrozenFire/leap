@@ -402,7 +402,7 @@ derive_transfer_source Leap.Host.Transfer.private_unpack_uncached_loop_src
   with "0.2.0"
 
 derive_transfer_source Leap.Host.Transfer.private_arena_get_uncached_packed_src
-  from Leap.Host.Twin.Body.Kernel.storage.producer.Arena.get_uncached.i547887043.LeapRefinement.Host.Twin.Bodies.L000_9
+  from Leap.Host.Twin.Body.Kernel.storage.producer.Arena.get_uncached.i547887043.LeapRefinement.Host.Twin.Bodies.L000_10
   with "0.0"
 
 derive_transfer_source Leap.Host.Transfer.private_arena_get_uncached_level_args_src
@@ -596,8 +596,6 @@ theorem snapshot.encode.write_hints_fresh_loop0_src
     {iter : alloc.vec.into_iter.IntoIter (U32 × U32)} {i : parse.Input}
     {ids res : alloc.vec.Vec U32}
     {q rest : Cursor pureSignature}
-    (_hprev : ∀ fm, (alloc.sync.Arc.deref i.t.scope.hints.previous.base).flat = some fm →
-      FlatBaseOK PageRecordKind.PairU32U32.record fm.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (hrun : (Twin.Body.Kernel.snapshot.encode.write_hints_fresh_loop0 iter i ids).eval
       (Twin.Body.Kernel.snapshot.encode.write_hints_fresh_loop0 iter i ids).entry q = .ok (res, rest)) :
@@ -805,8 +803,6 @@ theorem snapshot.encode.write_hints_extending_loop0_src
     {node_count name_count : U32}
     {new_entries res : alloc.vec.Vec (U32 × U64 × U32)}
     {q rest : Cursor pureSignature}
-    (_hprev : ∀ fm, (alloc.sync.Arc.deref i.t.scope.hints.previous.base).flat = some fm →
-      FlatBaseOK PageRecordKind.PairU32U32.record fm.entries)
     (hp : FlatBaseOK PageRecordKind.PackedNode.record i.t.scope.packed.base)
     (he : FlatBaseOK PageRecordKind.ArrayU322.record i.t.scope.extra.base)
     (hla : FlatBaseOK PageRecordKind.U32.record i.t.scope.level_args.base)

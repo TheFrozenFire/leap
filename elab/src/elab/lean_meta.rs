@@ -2983,6 +2983,19 @@ pub fn warm_restored_module_caches<C: Core>(e: &mut Elab<C>, module: &str) {
     }
 }
 
+pub fn is_precompiled_module(module: &str) -> bool {
+    precompiled::is_precompiled(module)
+}
+
+pub fn warm_precompiled_module<C: Core>(e: &mut Elab<C>, module: &str) {
+    if !precompiled::is_precompiled(module) {
+        return;
+    }
+    if let Some(mut m) = Meta::enter(e) {
+        env::warm_precompiled_module(&mut m.rt, module);
+    }
+}
+
 /// Read an imported `partial_fixpoint` / `inductive_fixpoint` / `coinductive_fixpoint` clique's
 /// `EqnInfo` directly from `Lean.Elab.PartialFixpoint.eqnInfoExt`.
 pub fn partial_fixpoint_eqn_info<C: Core>(
@@ -3553,7 +3566,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.boxed_fn_cache.clear();
     let source = persistent_source(text);
     rt.host.source = source.clone();
-    let r = set_source_file(rt, file, source)
+    set_source_file(rt, file, source)
         .and_then(|()| options::prepare_import(rt, settings))
         .map(|()| {
             let server = options::in_server(rt);
@@ -3571,8 +3584,74 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
             lean_rt::calls::reset_frontend_linters(rt, Obj::scalar(0), lean_rt::typed::Erased)
         })
         .and_then(|out| io_value(rt, out, "the frontend's linter state").map(drop))
-        .map_err(|Trap(t)| format!("meta layer: {t}"));
-    r
+        .map_err(|Trap(t)| format!("meta layer: {t}"))
+}
+
+/// Stand-in variant of [`begin_module`]: skips `env::run_initializers` when the stock `.olean` has no `no_index`
+/// theorems, every non-empty extension in its `ModuleData.entries` is already registered in `persistentEnvExtensionsRef`,
+/// and `options::apply_module` succeeds against already-registered options.
+pub fn begin_stand_in_module<C: Core>(
+    e: &mut Elab<C>, file: &str, text: &str, settings: Option<&str>, images: &StockImages, has_noindex: bool,
+) -> Result<(), String> {
+    let Some(mut meta) = Meta::enter(e) else { return Ok(()); };
+    let module = meta.rt.elab().module;
+    let Some(settings) = settings else {
+        return Ok(());
+    };
+    let rt = &mut meta.rt;
+    rt.host.frozen_mctxs.clear();
+    rt.host.info_projection = None;
+    rt.host.info_history = Default::default();
+    rt.host.deprecated_args.clear();
+    rt.host.realization_snapshots.clear();
+    rt.host.info_lasting_exprs.clear();
+    rt.host.info_elaborators_key = None;
+    rt.host.info_elaborators.clear();
+    rt.host.boxed_fn_cache.clear();
+    let source = persistent_source(text);
+    rt.host.source = source.clone();
+    let private_data = images.olean.root(images.parts - 1)
+        .downcast::<lean_rt::views::ModuleData>()
+        .expect("a part `stock::read` checked");
+    set_source_file(rt, file, source)
+        .and_then(|()| options::prepare_import(rt, settings))
+        .map(|()| {
+            let server = options::in_server(rt);
+            rt.elab().m.set_server_level(module, server);
+        })
+        .and_then(|()| traces::begin_profile(rt))
+        .and_then(|()| {
+            let need_inits = has_noindex || env::first_unregistered_stock_ext(rt, private_data)?.is_some();
+            if need_inits {
+                match env::run_initializers(rt, module)? {
+                    Ok(()) => {}
+                    Err(e) => env::io_error_trap(rt, e, "the imports' initializers")?,
+                }
+                let env = env::environment(rt, module)?;
+                options::apply_module(rt, &env)?;
+                Ok(env)
+            } else {
+                let env = env::environment(rt, module)?;
+                match options::apply_module(rt, &env) {
+                    Ok(()) => Ok(env),
+                    Err(_) => {
+                        match env::run_initializers(rt, module)? {
+                            Ok(()) => {}
+                            Err(e) => env::io_error_trap(rt, e, "the imports' initializers")?,
+                        }
+                        let env = env::environment(rt, module)?;
+                        options::apply_module(rt, &env)?;
+                        Ok(env)
+                    }
+                }
+            }
+        })
+        .and_then(|env| {
+            drop(options::install_package(rt, env)?);
+            lean_rt::calls::reset_frontend_linters(rt, Obj::scalar(0), lean_rt::typed::Erased)
+        })
+        .and_then(|out| io_value(rt, out, "the frontend's linter state").map(drop))
+        .map_err(|Trap(t)| format!("meta layer: {t}"))
 }
 
 /// Record the files the module's Lean code opens for reading from here on (`IO.FS.Handle.mk`), on which a cached
@@ -3617,11 +3696,30 @@ pub struct ExportedRegions {
     pub ir_exts: Vec<String>,
     /// Names of `Lean.IR.declMapExt` declarations exported in `ir`.
     pub ir_decls: Vec<String>,
+    /// Canonical BLAKE3 hash of the exported (`.olean`, level 0) slice of `entries`.
+    pub exported_entries_hash: [u8; 32],
+    /// Canonical BLAKE3 hash of the exported (`.olean`, level 0) slice of `cold_entries`.
+    pub exported_cold_entries_hash: [u8; 32],
+}
+
+fn exported_part_hash<C: Core>(rt: &mut Rt<MetaHost<C>>, tag: &str, root: Option<Ref<'_>>) -> Result<[u8; 32], String> {
+    let Some(root) = root else {
+        return Ok(crate::build::interface::empty_exported_entries_hash());
+    };
+    let exported = root.field(0);
+    if exported.array_size() == 0 {
+        return Ok(crate::build::interface::empty_exported_entries_hash());
+    }
+    let compacted = compact_entries(rt, tag, exported)?;
+    Ok(*blake3::hash(&compacted.bytes).as_bytes())
 }
 
 fn ir_summary(ir_root: Ref<'_>) -> (Vec<String>, Vec<String>) {
     let index = lean_rt::images::Images::index_entries(ir_root);
-    let mut exts: Vec<String> = index.keys().cloned().collect();
+    let mut exts: Vec<String> = index.iter()
+        .filter(|(_, arr)| arr.array_size() > 0)
+        .map(|(k, _)| k.clone())
+        .collect();
     exts.sort_unstable();
     let decls = index
         .get("Lean.IR.declMapExt")
@@ -3649,10 +3747,12 @@ pub fn export_module_entries<C: Core>(e: &mut Elab<C>, consts: &[crate::name::Na
     let cold_root = cold_raw.map(env::State::adopt);
     let ir_root = env::State::adopt(ir_raw);
     let (ir_exts, ir_decls) = ir_summary(ir_root.ref_handle());
+    let exported_entries_hash = exported_part_hash(rt, &format!("{module}#exported"), Some(entries_root.ref_handle()))?;
+    let exported_cold_entries_hash = exported_part_hash(rt, &format!("{module}#cold-exported"), cold_root.as_ref().map(|r| r.ref_handle()))?;
     let entries = compact_entries(rt, &module, entries_root.ref_handle())?;
     let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &format!("{module}#cold"), r.ref_handle())).transpose()?;
     let ir = compact_entries(rt, &format!("{module}#ir"), ir_root.ref_handle())?;
-    Ok(Some(ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls }))
+    Ok(Some(ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls, exported_entries_hash, exported_cold_entries_hash }))
 }
 
 /// What stock's build of `module` exports to the persistent extensions without records (`env::stand_in_export`),
@@ -3666,10 +3766,12 @@ pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result
     let cold_root = cold_raw.map(env::State::adopt);
     let ir_root = env::State::adopt(ir_raw);
     let (ir_exts, ir_decls) = ir_summary(ir_root.ref_handle());
+    let exported_entries_hash = exported_part_hash(rt, &format!("{module}#exported"), Some(entries_root.ref_handle()))?;
+    let exported_cold_entries_hash = exported_part_hash(rt, &format!("{module}#cold-exported"), cold_root.as_ref().map(|r| r.ref_handle()))?;
     let entries = compact_entries(rt, module, entries_root.ref_handle())?;
     let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &format!("{module}#cold"), r.ref_handle())).transpose()?;
     let ir = compact_entries(rt, &format!("{module}#ir"), ir_root.ref_handle())?;
-    Ok(Some(ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls }))
+    Ok(Some(ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls, exported_entries_hash, exported_cold_entries_hash }))
 }
 
 /// The files of a module of stock's build, each with the hash its build's trace recorded: its `.olean` parts (exported,
@@ -3776,23 +3878,20 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     let mut meta = Meta::enter(e).ok_or("no meta layer")?;
     let rt = &mut meta.rt;
     let n = files.olean.len();
-    let mut stock = stock::read(rt, &olean, n, module)?;
+    let stock = stock::read(rt, &olean, n, module)?;
     // The entries of each part, as the parts' roots hold them, checked to be `ModuleData` by `stock::read`.
     let parts = [0, n.min(2) - 1, n - 1].map(|i| olean.root(i).downcast::<lean_rt::views::ModuleData>().expect("a part `stock::read` checked"));
     let ir_view = ir_root.unwrap_or(parts[2]);
-    let current = rt.elab().module;
-    let env = env::environment(rt, current).map_err(|t| t.0)?;
-    stock.ir_uses = stock::ir_uses(rt, env.ref_handle(), ir_view).map_err(|t| format!("its IR: {}", t.0))?;
-    stock.own_ir = stock::ir_names(rt, ir_view).map_err(|t| format!("its IR: {}", t.0))?;
-    stock.compiler_uses = stock::compiler_uses(rt, parts[2]).map_err(|t| format!("its compiler data: {}", t.0))?;
     let (entries_root, cold_root, cold_entries_exts, ir_root) = env::stock_export(parts.map(|p| p.erase()), ir_root.map(|r| r.erase()));
     // Their entries are the images' objects, persistent: only the arrays made here go.
     let (entries_root, cold_root, ir_root) = (env::State::adopt(entries_root), cold_root.map(env::State::adopt), env::State::adopt(ir_root));
     let (ir_exts, ir_decls) = ir_summary(ir_root.ref_handle());
+    let exported_entries_hash = exported_part_hash(rt, &format!("{name}#exported"), Some(entries_root.ref_handle()))?;
+    let exported_cold_entries_hash = exported_part_hash(rt, &format!("{name}#cold-exported"), cold_root.as_ref().map(|r| r.ref_handle()))?;
     let entries = compact_entries(rt, name, entries_root.ref_handle())?;
     let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &format!("{name}#cold"), r.ref_handle())).transpose()?;
     let ir = compact_entries(rt, &format!("{name}#ir"), ir_root.ref_handle())?;
-    Ok((stock, ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls }, StockImages { olean, parts: n }, consumed))
+    Ok((stock, ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls, exported_entries_hash, exported_cold_entries_hash }, StockImages { olean, parts: n, ir_view }, consumed))
 }
 
 /// The `.olean` image of a module of stock's build, kept for the process as [`stock_module`]'s are: names and terms
@@ -3878,9 +3977,26 @@ pub fn stock_ir_heads<C: Core>(e: &mut Elab<C>, files: &StockFiles, names: &[cra
 pub struct StockImages {
     olean: &'static lean_rt::verified::Image,
     parts: usize,
+    ir_view: lean_rt::obj::Ref<'static, lean_rt::views::ModuleData>,
 }
 
 impl StockImages {
+    /// Populate `ir_uses`, `own_ir`, and `compiler_uses` on `stock` after `begin_stand_in_module` has prepared the
+    /// module's `Environment`, avoiding a redundant `env::environment` build before `options::prepare_import`.
+    pub fn populate_mixing<C: Core>(&self, e: &mut Elab<C>, stock: &mut stock::StockModule) -> Result<(), String> {
+        let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+        let rt = &mut meta.rt;
+        let current = rt.elab().module;
+        let env = env::environment(rt, current).map_err(|t| t.0)?;
+        let private = self.olean.root(self.parts - 1)
+            .downcast::<lean_rt::views::ModuleData>()
+            .expect("a part `stock::read` checked");
+        stock.ir_uses = stock::ir_uses(rt, env.ref_handle(), self.ir_view).map_err(|t| format!("its IR: {}", t.0))?;
+        stock.own_ir = stock::ir_names(rt, self.ir_view).map_err(|t| format!("its IR: {}", t.0))?;
+        stock.compiler_uses = stock::compiler_uses(rt, private).map_err(|t| format!("its compiler data: {}", t.0))?;
+        Ok(())
+    }
+
     /// The records `TermElab.exportMeta` writes for the module `module`, the current one, whose constants are installed
     /// and whose extension entries are not ([`stock_records`]), begun as its header begins it (`begin_module`).
     pub fn records<C: Core>(&self, e: &mut Elab<C>, module: &str) -> Result<Vec<String>, String> {
@@ -4320,7 +4436,7 @@ pub(crate) fn install_stand_in_entries<C: Core>(
     let has_cold_split = cold_entries_exts.is_some() || artifact.has_section(crate::artifact::Section::ColdEntries);
     let pending_cold = pending_cold_of(artifact, cold_entries_immutable, cold_entries_exts);
     let pending_ir = pending_ir_of(artifact, ir_immutable, ir_exts, ir_decls);
-    env::add_stand_in_entries(&mut meta.rt, module, region.root(), pending_cold, has_cold_split, pending_ir);
+    env::add_stand_in_entries(&mut meta.rt, module, region.root(), artifact.hash, pending_cold, has_cold_split, pending_ir);
     Ok(())
 }
 
