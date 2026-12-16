@@ -1186,7 +1186,8 @@ private theorem directSupportT_iff_raw {t : Term} {ps fs : List OpenBinderT} {re
     simp only [directSupportT, List.mem_filter, List.mem_range]
     exact ⟨hlt, by simpa [List.getElem?_eq_getElem (by omega : j < fs.length), List.getElem?_eq_getElem hk] using hfr⟩
 
-private theorem mem_supportOfT_iff (fs : List OpenBinderT) :
+/-- Support consists of direct dependencies and their transitive supports. -/
+theorem mem_supportOfT_iff (fs : List OpenBinderT) :
     ∀ (g j : Nat),
       j ∈ supportOfT fs g ↔
         j ∈ directSupportT fs g ∨ ∃ j' ∈ directSupportT fs g, j ∈ supportOfT fs j' := by
@@ -1235,7 +1236,8 @@ private theorem supportOfT_pairwise_lt (fs : List OpenBinderT) (g : Nat) :
       exact ⟨fun b hb => Nat.lt_of_le_of_ne (hp.1 b hb) (fun h => hnd.1 (h ▸ hb)), ih hp.2 hnd.2⟩
   exact hgo (by simpa [decide_eq_true_eq] using hle) hnd
 
-private theorem supportFinsT_map_val (fs : List OpenBinderT) (g : Nat) :
+/-- Forgetting the bounds on the selected field indices recovers the ordered support. -/
+theorem supportFinsT_map_val (fs : List OpenBinderT) (g : Nat) :
     (supportFinsT fs g).map Fin.val = supportOfT fs g := by
   unfold supportFinsT
   have hgen : ∀ (l : List Nat), (∀ x ∈ l, x < g) →
@@ -1248,7 +1250,8 @@ private theorem supportFinsT_map_val (fs : List OpenBinderT) (g : Nat) :
       exact congrArg (x :: ·) (ih fun y hy => hl y (List.mem_cons_of_mem x hy))
   exact hgen (supportOfT fs g) (mem_supportOfT_lt fs g)
 
-private theorem supportFinsT_strictMono (fs : List OpenBinderT) (g : Nat) :
+/-- Support positions select earlier fields in strictly increasing order. -/
+theorem supportFinsT_strictMono (fs : List OpenBinderT) (g : Nat) :
     ∀ (i j : Fin (supportFinsT fs g).length), i < j → (supportFinsT fs g)[i] < (supportFinsT fs g)[j] := by
   intro i j hij
   have hpw := supportOfT_pairwise_lt fs g
@@ -1256,7 +1259,8 @@ private theorem supportFinsT_strictMono (fs : List OpenBinderT) (g : Nat) :
   have h := List.pairwise_iff_getElem.mp hpw i.val j.val (by simp) (by simp) hij
   simpa using h
 
-private theorem supportOfT_trans (fs : List OpenBinderT) :
+/-- The support of a selected field is contained in the support of the selecting field. -/
+theorem supportOfT_trans (fs : List OpenBinderT) :
     ∀ (g j' j : Nat), j' ∈ supportOfT fs g → j ∈ supportOfT fs j' → j ∈ supportOfT fs g := by
   intro g
   induction g using Nat.strong_induction_on with
