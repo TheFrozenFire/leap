@@ -1706,38 +1706,6 @@ private theorem identical_block_occupancy (i : parse.Input) (ib : declaration.In
     · obtain ⟨_, _, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
 
-private theorem count_remaining_occupancy {I T : Type} {it : core.iter.traits.iterator.Iterator I T}
-    {rest : I → List T} (pops : NextPops it.next rest) :
-    ∀ x acc n, StdModel.countLoop it x acc = .ok n →
-      acc.val + (rest x).length ≤ Usize.max → n.val = acc.val + (rest x).length := by
-  partial_induct StdModel.countLoop
-  intro loop ih x acc n h bound
-  peel h as ⟨step, call⟩
-  obtain ⟨item, x'⟩ := step
-  obtain ⟨head, tail⟩ := pops _ _ _ call
-  cases hs : rest x with
-  | nil =>
-    rw [hs] at head
-    cases head
-    cases Result.ok_injective h
-    simp
-  | cons y ys =>
-    rw [hs] at head tail bound
-    cases head
-    simp only [Aeneas.Std.uncurry_apply_pair] at h
-    have noWrap : (acc.wrapping_add 1#usize).val = acc.val + 1 :=
-      Leap.Refinement.Models.usize_wrapping_add_val _ _ (by
-        have one : (1#usize).val = 1 := rfl
-        simp only [List.length_cons] at bound
-        omega)
-    have res := ih _ _ _ h (by rw [noWrap, tail]; simp only [List.tail_cons, List.length_cons] at *; omega)
-    rw [noWrap, tail] at res
-    simp only [List.tail_cons, List.length_cons] at *
-    omega
-
-private noncomputable abbrev MutualPredicate :=
-  declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool
-
 private theorem mutual_keep : ∀ (input : parse.Input) d b input',
     MutualPredicate.call_mut input d = .ok (b, input') →
     b = declTaken input d.signature.name ∧ input' = input := by
@@ -1758,7 +1726,7 @@ private theorem mutual_count_occupancy {i : parse.Input} {it : core.slice.iter.I
   have pops := filter_pops (it := core.iter.traits.iterator.IteratorSliceIter declaration.MutualDefinition)
     (rest := sliceRest) (p := MutualPredicate) (q := fun inp d => declTaken inp d.signature.name) slice_pops mutual_keep
   simpa only [show (0#usize).val = 0 from rfl, Nat.zero_add] using
-    count_remaining_occupancy pops _ 0#usize _ h (by
+    countLoop_remaining pops _ 0#usize _ h (by
       simp only [show (0#usize).val = 0 from rfl, Nat.zero_add]
       refine (List.length_filter_le _ _).trans ?_
       unfold sliceRest

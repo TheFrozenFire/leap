@@ -398,34 +398,6 @@ private theorem nodup_ordinary_complete {ordinary : List Bool} {order : List Usi
   obtain ⟨pos, hpos⟩ := List.mem_iff_getElem?.mp hslotMem
   exact ⟨pos, slot, hpos, hslotVal⟩
 
-private theorem group_count_remaining {I T : Type} {it : core.iter.traits.iterator.Iterator I T}
-    {rest : I → List T} (pops : NextPops it.next rest) :
-    ∀ x acc n, StdModel.countLoop it x acc = .ok n →
-      acc.val + (rest x).length ≤ Usize.max → n.val = acc.val + (rest x).length := by
-  partial_induct StdModel.countLoop
-  intro loop ih x acc n h bound
-  obtain ⟨⟨item, x'⟩, call, h⟩ := bind_eq_ok h
-  obtain ⟨head, tail⟩ := pops _ _ _ call
-  cases hs : rest x with
-  | nil =>
-    rw [hs] at head
-    cases head
-    cases Result.ok_injective h
-    simp
-  | cons y ys =>
-    rw [hs] at head tail bound
-    cases head
-    simp only [Aeneas.Std.uncurry_apply_pair] at h
-    have noWrap : (acc.wrapping_add 1#usize).val = acc.val + 1 :=
-      Leap.Refinement.Models.usize_wrapping_add_val _ _ (by
-        have one : (1#usize).val = 1 := rfl
-        simp only [List.length_cons] at bound
-        omega)
-    have res := ih _ _ _ h (by rw [noWrap, tail]; simp only [List.tail_cons, List.length_cons] at *; omega)
-    rw [noWrap, tail] at res
-    simp only [List.tail_cons, List.length_cons] at res ⊢
-    omega
-
 private theorem count_ordinary_true {ordinary : alloc.vec.Vec Bool} {out : Usize}
     {it : core.slice.iter.Iter Bool}
     {f : core.iter.adapters.filter.Filter (core.slice.iter.Iter Bool) inductive.Nested.group_order.closure}
@@ -454,7 +426,7 @@ private theorem count_ordinary_true {ordinary : alloc.vec.Vec Bool} {out : Usize
     (rest := sliceRest)
     (p := inductive.Nested.group_order.closure.Insts.CoreOpsFunctionFnMutTupleShared1Shared0BoolBool)
     (q := fun _ => id) slice_pops hkeep
-  have hres := group_count_remaining pops _ 0#usize _ hcnt (by
+  have hres := countLoop_remaining pops _ 0#usize _ hcnt (by
     simp only [show (0#usize).val = 0 from rfl, Nat.zero_add, sliceRest, alloc.vec.Vec.deref,
       alloc.vec.Vec.val, List.drop_zero, Slice.from_val]
     exact (List.length_filter_le _ _).trans ordinary.slice.property)
