@@ -143,136 +143,74 @@ pub fn dup2(oldfd: i32, newfd: i32) -> Result<(), i32> {
     if unsafe { libc::dup2(oldfd, newfd) } < 0 { Err(errno()) } else { Ok(()) }
 }
 
-fn configure_process_prctl(parent: Option<libc::pid_t>, disable_dumpable: bool, new_pgrp: bool) -> bool {
-    #[cfg(unix)]
-    // SAFETY: `setpgid`, `prctl(PR_SET_DUMPABLE / PR_SET_PDEATHSIG)` and `getppid` are async-signal-safe and touch no memory.
+fn configure_process_prctl(parent: Option<libc::pid_t>, disable_dumpable: bool) -> bool {
+    #[cfg(target_os = "linux")]
+    // SAFETY: `prctl(PR_SET_DUMPABLE / PR_SET_PDEATHSIG)` and `getppid` are async-signal-safe and touch no memory.
     unsafe {
-        if new_pgrp {
-            let _ = libc::setpgid(0, 0);
+        if disable_dumpable && libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) != 0 {
+            return false;
         }
-        #[cfg(target_os = "linux")]
-        {
-            if disable_dumpable && libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) != 0 {
-                return false;
-            }
-            match parent {
-                Some(p) => libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) == 0 && libc::getppid() == p,
-                None => true,
-            }
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = (parent, disable_dumpable);
-            true
+        match parent {
+            Some(p) => libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) == 0 && libc::getppid() == p,
+            None => true,
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(not(target_os = "linux"))]
     {
-        let _ = (parent, disable_dumpable, new_pgrp);
+        let _ = (parent, disable_dumpable);
         true
     }
 }
 
 /// Ask Linux to terminate this child with `SIGKILL` if `parent` dies; returns `false` if `prctl` failed or `parent` already died.
 pub fn set_pdeathsig_kill(parent: libc::pid_t) -> bool {
-    configure_process_prctl(Some(parent), false, false)
+    configure_process_prctl(Some(parent), false)
 }
 
 /// Harden the kernel worker process: disable dumpability (`PR_SET_DUMPABLE = 0`) so same-user processes cannot attach
 /// via `ptrace` or read/write its memory, and arm `PR_SET_PDEATHSIG(SIGKILL)` when `parent` is provided.
 pub fn harden_kernel_worker(parent: Option<libc::pid_t>) -> bool {
-    configure_process_prctl(parent, true, false)
+    configure_process_prctl(parent, true)
 }
 
-/// Place the calling process in a new process group led by its own PID.
-pub fn set_new_process_group() {
-    let _ = configure_process_prctl(None, false, true);
-}
-
-#[derive(Clone, Copy)]
-enum ChildMode {
-    DieWithParent,
-    Managed,
-    Detached,
-}
-
-fn configure_child_cmd(cmd: &mut std::process::Command, mode: ChildMode) {
+fn configure_child_cmd(cmd: &mut std::process::Command, new_pgrp: bool) {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         let parent = std::process::id() as libc::pid_t;
-        // SAFETY: the hook runs only async-signal-safe `setsid`, `setpgid`, `prctl`, `getppid`, and `_exit`.
+        // SAFETY: the hook runs only async-signal-safe `setpgid`, `prctl`, `getppid`, and `_exit`.
         unsafe {
             cmd.pre_exec(move || {
-                match mode {
-                    ChildMode::Detached => {
-                        if libc::setsid() < 0 {
-                            return Err(io::Error::last_os_error());
-                        }
+                if new_pgrp && libc::setpgid(0, 0) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                        return Err(io::Error::last_os_error());
                     }
-                    ChildMode::DieWithParent | ChildMode::Managed => {
-                        if matches!(mode, ChildMode::Managed) && libc::setpgid(0, 0) != 0 {
-                            return Err(io::Error::last_os_error());
-                        }
-                        #[cfg(target_os = "linux")]
-                        {
-                            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
-                                return Err(io::Error::last_os_error());
-                            }
-                            if libc::getppid() != parent {
-                                libc::_exit(1);
-                            }
-                        }
-                        #[cfg(not(target_os = "linux"))]
-                        let _ = parent;
+                    if libc::getppid() != parent {
+                        libc::_exit(1);
                     }
                 }
+                #[cfg(not(target_os = "linux"))]
+                let _ = parent;
                 Ok(())
             });
         }
     }
     #[cfg(not(unix))]
-    let _ = (cmd, mode);
+    let _ = (cmd, new_pgrp);
 }
 
 /// Configure `cmd` so Linux sends `SIGKILL` to the spawned child if the calling parent exits.
 pub fn die_with_parent_cmd(cmd: &mut std::process::Command) {
-    configure_child_cmd(cmd, ChildMode::DieWithParent);
+    configure_child_cmd(cmd, false);
 }
 
 /// Configure `cmd` to lead its own process group and die with `SIGKILL` if the calling parent exits.
 pub fn managed_child_cmd(cmd: &mut std::process::Command) {
-    configure_child_cmd(cmd, ChildMode::Managed);
-}
-
-/// Configure `cmd` to start in a new session (`setsid`) detached from the caller's controlling terminal and process group.
-pub fn detached_cmd(cmd: &mut std::process::Command) {
-    configure_child_cmd(cmd, ChildMode::Detached);
-}
-
-/// Effective user ID of the calling process.
-pub fn effective_uid() -> u32 {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        std::fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(0)
-    }
-    #[cfg(not(unix))]
-    0
-}
-
-/// Whether process `pid` currently exists (including as a non-zombie target reachable by signal 0).
-pub fn process_alive(pid: u32) -> bool {
-    #[cfg(unix)]
-    match send_signal(pid as i32, 0, false) {
-        Ok(()) => true,
-        Err(e) => e == libc::EPERM,
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-        false
-    }
+    configure_child_cmd(cmd, true);
 }
 
 /// Poll `fd` for readability up to `timeout_ms` milliseconds (-1 waits forever); returns `Ok(true)` if ready,
@@ -289,15 +227,11 @@ pub fn poll_fds(fds: &mut [libc::pollfd], timeout_ms: i32) -> io::Result<usize> 
     if rc < 0 { Err(io::Error::last_os_error()) } else { Ok(rc as usize) }
 }
 
-fn send_signal(pid: i32, sig: i32, group: bool) -> Result<(), i32> {
-    // SAFETY: signals to a process id, no memory involved.
-    let r = unsafe { if group { libc::killpg(pid, sig) } else { libc::kill(pid, sig) } };
-    if r == -1 { Err(errno()) } else { Ok(()) }
-}
-
 /// `SIGKILL` to process `pid`, or to the process group it leads with `group`: `errno` when that fails.
 pub fn kill(pid: i32, group: bool) -> Result<(), i32> {
-    send_signal(pid, libc::SIGKILL, group)
+    // SAFETY: signals to a process id, no memory involved.
+    let r = unsafe { if group { libc::killpg(pid, libc::SIGKILL) } else { libc::kill(pid, libc::SIGKILL) } };
+    if r == -1 { Err(errno()) } else { Ok(()) }
 }
 
 /// End child `pid` and reap it.

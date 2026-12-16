@@ -73,17 +73,15 @@ impl Artifacts {
     }
 
     /// The artifacts over `layout`, which extends the layout these are over by modules after the same dependencies,
-    /// with the environment, kernel, and interface-digest entries these hold.
+    /// with the dependencies' environment and kernel entries these hold.
     pub(super) fn extended(&self, set: &super::deps::DependencySet, layout: &Layout) -> Self {
         assert_eq!(layout.deps, self.deps, "an extended layout has the same dependencies");
-        let old_len = self.present.len();
-        assert!(layout.names.len() >= old_len, "an extended layout must not shrink");
         let mut a = Artifacts::new(self.dir.clone(), set, layout, self.partial_axioms.clone());
-        a.present[..old_len].clone_from_slice(&self.present[..old_len]);
-        a.kernel[..old_len].clone_from_slice(&self.kernel[..old_len]);
-        a.digests[..old_len].clone_from_slice(&self.digests[..old_len]);
-        a.own_self_digests[..old_len].clone_from_slice(&self.own_self_digests[..old_len]);
-        a.baseline_override[..old_len].clone_from_slice(&self.baseline_override[..old_len]);
+        a.present[..self.deps].clone_from_slice(&self.present[..self.deps]);
+        a.kernel[..self.deps].clone_from_slice(&self.kernel[..self.deps]);
+        a.digests[..self.deps].clone_from_slice(&self.digests[..self.deps]);
+        a.own_self_digests[..self.deps].clone_from_slice(&self.own_self_digests[..self.deps]);
+        a.baseline_override[..self.deps].clone_from_slice(&self.baseline_override[..self.deps]);
         a
     }
 
@@ -101,11 +99,6 @@ impl Artifacts {
 
     pub(super) fn on_baseline_override(&self, k: usize) -> bool {
         self.baseline_override[k] || self.direct[k].iter().any(|&(j, _)| self.baseline_override[j])
-    }
-
-    /// Module `k`'s installed artifact hash, if recorded.
-    pub(super) fn present_hash(&self, k: usize) -> Option<Hash> {
-        self.present[k].map(|(h, _)| h)
     }
 
     /// Record module `k`'s self interface digests and derive its transitive digests from its direct imports.

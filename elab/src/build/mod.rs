@@ -9,7 +9,6 @@ mod census;
 mod checkpoint;
 pub(crate) mod compare_artifacts;
 pub(crate) mod const_section;
-pub(crate) mod daemon;
 pub mod driver;
 pub mod equiv;
 #[cfg(test)]

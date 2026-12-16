@@ -164,175 +164,6 @@ pub fn build(inputs: &super::Inputs, out: &Path, targets: &super::Targets) {
     build_with(inputs, out, targets, None, None, None);
 }
 
-/// Exit code returned by a daemon build runner when a module already installed in its prefix holder
-/// changed concurrently before `Zygote::publish_cached` ran.
-pub(super) const DAEMON_STALE_PREFIX: i32 = 77;
-
-/// Pre-warm the most common module settings and hot scoped-extension dependency states before forking lanes.
-pub(super) fn warm_zygote_workspace_settings(
-    cx: &mut Cx,
-    layout: &Layout,
-    order: &[usize],
-    planned_modules: &[u32],
-    settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
-) {
-    // Pre-warm the most common module `settings` JSON (e.g. Mathlib's) BEFORE warming `dependency_states`
-    // so forked lanes match `file_setup` and keep all zygote-warmed dependency extension states.
-    {
-        let mut counts: FxHashMap<Option<&str>, usize> = FxHashMap::default();
-        for &k in order {
-            let s = settings.get(&layout.names[k]).map(|raw| raw.get());
-            *counts.entry(s).or_default() += 1;
-        }
-        if let Some((&common, _)) = counts.iter().max_by_key(|&(_, &c)| c) {
-            crate::elab::lean_meta::warm_import_settings(&mut cx.e, common);
-        }
-    }
-    // Hot scoped extensions' states for the dependency-image imports every lane's target starts with, folded once here.
-    let mut entered_target = None;
-    for target in crate::elab::lean_meta::parser_decode_cover_targets(&cx.e, planned_modules) {
-        if entered_target != Some(target) {
-            let mod_name = cx.e.m.modules.as_ref().expect("the build's modules").name(target);
-            enter_module_name(cx, mod_name);
-            entered_target = Some(target);
-            cx.e.lean_meta_warm_image_parser_decodes();
-            cx.e.lean_meta_warm_source_map_base();
-        }
-    }
-    for (ext_name, target, layer) in crate::elab::lean_meta::scoped_prefixes(&cx.e, planned_modules) {
-        if entered_target != Some(target) {
-            let mod_name = cx.e.m.modules.as_ref().expect("the build's modules").name(target);
-            enter_module_name(cx, mod_name);
-            entered_target = Some(target);
-            cx.e.lean_meta_warm_image_parser_decodes();
-            cx.e.lean_meta_warm_source_map_base();
-        }
-        cx.e.lean_meta_warm_scoped_prefix(ext_name, layer);
-    }
-    if entered_target.is_some() {
-        cx.e.lean_meta_warm_scoped_setups();
-        crate::elab::lean_meta::warm_unmodified_export_empty(&mut cx.e);
-        if let Ok(aliases) = crate::elab::lean_meta::parser::registered_aliases(&mut cx.e) {
-            cx.ps.import_aliases(aliases);
-        }
-        crate::elab::lean_meta::on_zygote_restore(&cx.e, "", true);
-        cx.e.m.root_kernels.close();
-    }
-    crate::elab::lean_meta::freeze_import_layers();
-}
-
-/// Run a multi-lane build starting from a warm `PrefixHolder` state forked by `build-daemon`.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn run_warm_lanes(
-    cx: &mut Cx,
-    set: &super::deps::DependencySet,
-    layout: &Layout,
-    held: &mut super::checkpoint::Held,
-    out: &Path,
-    only: &[String],
-    lanes: &recovery::Lanes,
-    settings: std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
-    leap_only: bool,
-    olean_only: bool,
-    native_keys: std::collections::HashMap<String, String>,
-    cache_source: &Path,
-    preverified_held: &[super::checkpoint::PreverifiedHeld],
-) -> i32 {
-    let selected = layout.closure(only);
-    let order: Vec<usize> = (layout.deps..layout.names.len()).filter(|&k| selected[k]).collect();
-    let stock_deps: FxHashSet<String> = set.modules.iter()
-        .filter(|m| m.header.origin == crate::artifact::Origin::StandIn)
-        .map(|m| m.header.module.clone())
-        .collect();
-    let cache = Some(super::user_cache::UserCache::open());
-    let run = BuildBody {
-        cx,
-        set,
-        layout,
-        held,
-        out,
-        only,
-        lanes: Some(lanes),
-        order,
-        selected,
-        settings,
-        leap_only,
-        olean_only,
-        native_keys,
-        cache,
-        cache_source,
-        stock_deps,
-        is_plan: true,
-        toolchain: false,
-        has_parser_bootstrap: false,
-        startup_only: false,
-        run_main: None,
-        app: App::File(std::path::PathBuf::new()),
-        startup_record: None,
-        startup: crate::instr::count_with_workers(),
-        startup_cycles: crate::instr::cycles_with_workers(),
-        kernel_setup: 0,
-        recovery: Recovery::default(),
-        memory: None,
-        stripe: None,
-        lane: None,
-        already_warmed: true,
-        defer_dep_parsers: false,
-        defer_kernel_init: false,
-        bootstrap_lease: None,
-        preverified_held,
-        precomputed_user_cache: None,
-        preselected_ws_kernel: None,
-    };
-    let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || run_build_body(run)));
-    match built {
-        Ok(Some(code)) => code,
-        Ok(None) => leap_sys::process::exit_now(0),
-        Err(_) if recovery::in_lane() => recovery::end_lane(101),
-        Err(panic) => std::panic::resume_unwind(panic),
-    }
-}
-
-struct BuildBody<'a> {
-    cx: &'a mut Cx,
-    set: &'a super::deps::DependencySet,
-    layout: &'a Layout,
-    held: &'a mut super::checkpoint::Held,
-    out: &'a Path,
-    only: &'a [String],
-    lanes: Option<&'a recovery::Lanes>,
-    order: Vec<usize>,
-    selected: Vec<bool>,
-    settings: std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
-    leap_only: bool,
-    olean_only: bool,
-    native_keys: std::collections::HashMap<String, String>,
-    cache: Option<super::user_cache::UserCache>,
-    cache_source: &'a Path,
-    stock_deps: FxHashSet<String>,
-    is_plan: bool,
-    toolchain: bool,
-    has_parser_bootstrap: bool,
-    startup_only: bool,
-    run_main: Option<&'a [String]>,
-    app: App,
-    startup_record: Option<(&'a super::Inputs, super::startup_files::Started)>,
-    startup: u64,
-    startup_cycles: u64,
-    kernel_setup: u64,
-    recovery: Recovery,
-    memory: Option<super::memory::Tracker>,
-    stripe: Option<Stripe>,
-    lane: Option<super::checkpoint::Lane>,
-    already_warmed: bool,
-    defer_dep_parsers: bool,
-    defer_kernel_init: bool,
-    bootstrap_lease: Option<&'a DependencyImage>,
-    preverified_held: &'a [super::checkpoint::PreverifiedHeld],
-    precomputed_user_cache: Option<super::checkpoint::PrecomputedUserCache>,
-    preselected_ws_kernel: Option<super::checkpoint::PreselectedWsKernel>,
-}
-
 /// Build in `lanes` forked from this process once it has loaded the dependencies, which the lanes then share: the
 /// build's exit code. A lane process ends inside, with its own.
 pub(super) fn build_lanes(
@@ -386,12 +217,12 @@ fn build_with(
     }) };
     // The files the last startup of this build mapped, read at once from a cold page cache (`startup_files`).
     let started_list = super::startup_files::prefetch(inputs);
-    let startup = crate::instr::count_with_workers();
-    let startup_cycles = crate::instr::cycles_with_workers();
+    let mut startup = crate::instr::count_with_workers();
+    let mut startup_cycles = crate::instr::cycles_with_workers();
     // The lanes' parent starts no thread, kernel worker or memory sampler: each lane starts its own after the fork.
-    let recovery = if lanes.is_some() { Recovery::default() } else { Recovery::start() };
+    let mut recovery = if lanes.is_some() { Recovery::default() } else { Recovery::start() };
     std::fs::create_dir_all(out).expect("create OUT");
-    let memory = lanes.is_none().then(|| super::memory::Tracker::start(out, recovery.replaying()));
+    let mut memory = lanes.is_none().then(|| super::memory::Tracker::start(out, recovery.replaying()));
     // Bootstrap the kernel before retaining the elaborator's imported environment and parser state.
     let kernel_start = crate::instr::count_with_workers();
     // A probe checks too: Lean code that catches the kernel's refusal of a declaration takes another path. A lanes
@@ -405,7 +236,7 @@ fn build_with(
     let kernel_worker = crate::kernel::worker::BuildKernel::start();
     if let Err(e) = &kernel_worker { eprintln!("kernel check: {e}"); }
     let dependency_start = crate::instr::count_with_workers();
-    let kernel_setup = dependency_start.saturating_sub(kernel_start);
+    let mut kernel_setup = dependency_start.saturating_sub(kernel_start);
     eprintln!("kernel base loaded: {:.3} G instructions (setup)", kernel_setup as f64 / 1e9);
     let mut phase = crate::instr::raw();
     // A probe builds its module from source, over the set below it.
@@ -462,11 +293,11 @@ fn build_with(
         super::Inputs::Plan { .. } => user_cache_source.as_path(),
     };
     let mut selected = layout.closure(only);
-    let stripe = Stripe::from_env();
+    let mut stripe = Stripe::from_env();
     let deps = out.join("deps");
     std::fs::create_dir_all(&deps).expect("create OUT/deps");
     let _set_reader_lease = super::deps::acquire_reader_lease(&set.dir);
-    let (settings, leap_only, olean_only, skip_precompile, native_keys) = match inputs {
+    let (mut settings, leap_only, olean_only, skip_precompile, native_keys) = match inputs {
         super::Inputs::Stock { project, .. } => {
             let targets: Vec<_> = (full_deps..layout.names.len()).filter(|&k| selected[k]).map(|k| layout.names[k].as_str()).collect();
             let mut settings = super::options::resolve(project, lake_workspace, &targets);
@@ -494,6 +325,7 @@ fn build_with(
     // `leap build`'s cache of module artifacts across builds, from which a plan's build takes the modules it has; a
     // program's run builds its one module afresh.
     let cache = (matches!(inputs, super::Inputs::Plan { .. }) && run_main.is_none()).then(super::user_cache::UserCache::open);
+    let workspace = std::env::current_dir().unwrap_or_default();
     let set_hashes: Vec<crate::artifact::Hash> = set.modules.iter().map(|m| m.hash).collect();
     let set_digests = super::interface::dep_set_digests(&set);
     // The toolchain's set the build lies over, which its artifacts and cache keys name, whatever of the rest the
@@ -837,106 +669,16 @@ fn build_with(
         held.present[k] = true;
         cx.e.reset();
     }
-    let res = run_build_body(BuildBody {
-        cx: &mut cx,
-        set: &set,
-        layout: &layout,
-        held: &mut held,
-        out,
-        only,
-        lanes: lanes.as_deref(),
-        order,
-        selected,
-        settings,
-        leap_only,
-        olean_only,
-        native_keys,
-        cache,
-        cache_source,
-        stock_deps,
-        is_plan: matches!(inputs, super::Inputs::Plan { .. }),
-        toolchain,
-        has_parser_bootstrap: parser_bootstrap.is_some(),
-        startup_only: *startup_only,
-        run_main,
-        app,
-        startup_record: Some((inputs, started_list)),
-        startup,
-        startup_cycles,
-        kernel_setup,
-        recovery,
-        memory,
-        stripe,
-        lane,
-        already_warmed: false,
-        defer_dep_parsers,
-        defer_kernel_init,
-        bootstrap_lease: bootstrap_lease.as_ref(),
-        preverified_held: &[],
-        precomputed_user_cache,
-        preselected_ws_kernel,
-    });
-    if !recovery::in_lane() && std::env::var_os("LEAP_PROFILE_BUILD").is_none() {
-        drop(cx.e.m.kernel.take());
-        std::mem::forget(cx);
-    }
-    res
-}
-
-fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
-    let BuildBody {
-        cx,
-        set,
-        layout,
-        held,
-        out,
-        only,
-        lanes,
-        order,
-        selected,
-        mut settings,
-        leap_only,
-        olean_only,
-        native_keys,
-        cache,
-        cache_source,
-        stock_deps,
-        is_plan,
-        toolchain,
-        has_parser_bootstrap,
-        startup_only,
-        run_main,
-        app,
-        startup_record,
-        mut startup,
-        mut startup_cycles,
-        mut kernel_setup,
-        mut recovery,
-        mut memory,
-        mut stripe,
-        mut lane,
-        already_warmed,
-        defer_dep_parsers,
-        defer_kernel_init,
-        bootstrap_lease,
-        preverified_held,
-        precomputed_user_cache,
-        preselected_ws_kernel,
-    } = body;
-    let workspace = std::env::current_dir().unwrap_or_default();
-    let set_hashes: Vec<crate::artifact::Hash> = set.modules.iter().map(|m| m.hash).collect();
-    let set_digests = super::interface::dep_set_digests(set);
-    let base = set.toolchain_key();
     let top_out = out;
     let lane_out;
     let mut save_lane_learning = false;
-    let out: &Path = if let Some(lanes) = lanes {
+    let out: &Path = if let Some(lanes) = lanes.as_deref() {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
-        let dep_kernel_cache = (is_plan
+        let dep_kernel_cache = (matches!(inputs, super::Inputs::Plan { .. })
             && !toolchain
-            && !has_parser_bootstrap
+            && parser_bootstrap.is_none()
             && layout.dep_end > layout.deps
-            && cx.e.m.kernel.as_ref().is_some_and(|k| !k.is_fork_proxy())
+            && cx.e.m.kernel.is_some()
             && (layout.deps..layout.dep_end).all(|k| selected[k]))
             .then(|| super::checkpoint::DepKernelCache {
                 base_hashes: set.modules[..layout.deps].iter().map(|m| m.hash).collect(),
@@ -945,28 +687,23 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
             });
         let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, set_digests: &set_digests, settings: &settings, native_keys: &native_keys, leap_only });
         let ws_kernel_source = (defer_kernel_init
-            && is_plan
+            && matches!(inputs, super::Inputs::Plan { .. })
             && !toolchain
-            && !has_parser_bootstrap
+            && parser_bootstrap.is_none()
             && cached.is_some())
             .then_some(cache_source);
-        let mut zygote = super::checkpoint::Zygote::new(cx, layout, &selected, lanes, held, cached, dep_kernel_cache, defer_kernel_init, preverified_held, precomputed_user_cache);
-        zygote.publish_preverified_held(preverified_held);
+        let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached, dep_kernel_cache, defer_kernel_init, precomputed_user_cache);
         zygote.publish_cached();
-        if zygote.stale_prefix {
-            drop(zygote);
-            return Some(DAEMON_STALE_PREFIX);
-        }
         let _ws_kernel_lease = if defer_kernel_init {
             zygote.init_kernel_image(
-                bootstrap_lease.expect("the dependencies' kernel image"),
+                bootstrap_lease.as_ref().expect("the dependencies' kernel image"),
                 ws_kernel_source,
                 preselected_ws_kernel,
             )
         } else {
             None
         };
-        if !already_warmed && zygote.remaining_unpublished() > 1 {
+        if zygote.remaining_unpublished() > 1 {
             if defer_dep_parsers {
                 zygote.compile_dependency_parsers();
             }
@@ -974,28 +711,28 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
             zygote.build_image_caches();
         }
         crate::elab::return_freed_memory();
-        if !already_warmed {
-            crate::elab::lean_meta::freeze_import_layers();
-        }
-        if let Some((inputs, started_list)) = &startup_record {
-            super::startup_files::record(inputs, started_list);
-        }
+        crate::elab::lean_meta::freeze_import_layers();
+        super::startup_files::record(inputs, &started_list);
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
-        if startup_only {
+        if *startup_only {
             drop(zygote);
+            drop(cx.e.m.kernel.take());
+            std::mem::forget(cx);
             return Some(0);
         }
-        let track_mem = std::env::var_os("LEAP_PROFILE_BUILD").is_some() || !is_plan;
+        let track_mem = std::env::var_os("LEAP_PROFILE_BUILD").is_some() || !matches!(inputs, super::Inputs::Plan { .. });
         let index = match recovery::fork_lanes(lanes, out, shared, track_mem, &mut zygote) {
             recovery::Fork::Parent(code) => {
                 // The lanes handed the zygote what they prepared and resolved: it keeps them for later runs.
                 zygote.save_persisted_learned(&crate::artifact::hex(&set.key()));
-                if code == 0 && is_plan && !toolchain && !has_parser_bootstrap {
-                    zygote.save_dependency_kernel_image(set, cache_source, layout.dep_end);
+                if code == 0 && matches!(inputs, super::Inputs::Plan { .. }) && !toolchain && parser_bootstrap.is_none() {
+                    zygote.save_dependency_kernel_image(&set, cache_source, layout.dep_end);
                 }
                 zygote.finish_pending_ws_kernel_restage();
                 crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
                 drop(zygote);
+                drop(cx.e.m.kernel.take());
+                std::mem::forget(cx);
                 return Some(code);
             }
             recovery::Fork::Lane(index) => index,
@@ -1024,7 +761,7 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
         lane_out = lanes.root.join(index.to_string());
         cx.out = lane_out.clone();
         recovery = Recovery::start();
-        let track_lane_mem = std::env::var_os("LEAP_PROFILE_BUILD").is_some() || !is_plan;
+        let track_lane_mem = std::env::var_os("LEAP_PROFILE_BUILD").is_some() || !matches!(inputs, super::Inputs::Plan { .. });
         memory = track_lane_mem.then(|| super::memory::Tracker::start_after_fork(&lane_out));
         // The zygote's kernel worker stays the zygote's: the lane takes the one it forked for this process.
         if let Some(zygote_kernel) = cx.e.m.kernel.take() {
@@ -1060,7 +797,7 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
         };
         lane = Some(stripe.as_ref().expect("a lane's stripe").forked_batch(&layout, &modules, &held.present));
         &lane_out
-    } else if startup_only {
+    } else if *startup_only {
         return Some(0);
     } else { out };
     // Each line one write, so a build that aborts leaves whole lines.
@@ -1110,7 +847,7 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
             if failure.is_none_or(|f| f.restore.is_none()) {
                 recovery.enter(m, Phase::Restore);
                 let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-                let restored = stripe.as_ref().unwrap().install(cx, layout, k, row, held) == super::checkpoint::Install::Installed;
+                let restored = stripe.as_ref().unwrap().install(&mut cx, &layout, k, row, &mut held) == super::checkpoint::Install::Installed;
                 if let Some(slot) = installed.get_mut(k) { *slot = restored; }
                 recovery.leave();
                 if restored {
@@ -1191,7 +928,7 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
             let restored = hit.and_then(|(entry, from_iface)| {
                 recovery.enter(m, Phase::Restore);
                 let res = super::checkpoint::restore_artifact_from_cache_with_repack(
-                    cx,
+                    &mut cx,
                     cache.as_ref().expect("user cache").store(),
                     k,
                     m,
@@ -1250,7 +987,7 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
                             out
                         };
                         let i0 = crate::instr::count_with_workers();
-                        let r = from_olean(cx, m, k, &olean, &layout.files[k], imports, settings.as_deref().map(|raw| raw.get()),
+                        let r = from_olean(&mut cx, m, k, &olean, &layout.files[k], imports, settings.as_deref().map(|raw| raw.get()),
                             &leap_built, start, &mut stages, batch_has_more, crate::elab::lean_meta::is_precompiled_module(m));
                         stages.stand_in += crate::instr::count_with_workers() - i0;
                         match r {
@@ -1337,7 +1074,7 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
                 // Messages Lean code logged outside a module's commands are not the module's.
                 drop(cx.e.take_module_messages());
                 if cache.is_some() { crate::elab::lean_meta::record_file_reads(&mut cx.e); }
-                let s = module(cx, &layout.files[k], m, k, layout.stock[k], start, settings.as_deref().map(|raw| raw.get()), &mut stages);
+                let s = module(&mut cx, &layout.files[k], m, k, layout.stock[k], start, settings.as_deref().map(|raw| raw.get()), &mut stages);
                 let reads = if cache.is_some() { crate::elab::lean_meta::take_file_reads(&mut cx.e) } else { None };
                 let file_name_observed = if cache.is_some() { crate::elab::lean_meta::take_file_name_observed(&mut cx.e) } else { None };
                 cx.e.leave_local_simp_scope(0);
@@ -1375,7 +1112,7 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
                 if let Some(args) = run_main && only.first().is_some_and(|t| t == m)
                     && matches!(s, Status::Built { .. } | Status::Incompatible { .. })
                 {
-                    run_module_main(cx, m, args, &app);
+                    run_module_main(&mut cx, m, args, &app);
                 }
                 s
                 }
@@ -1385,7 +1122,7 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
         // A build with no stock reference stands nothing in: a module that failed is discarded, and its importers are
         // blocked.
         if cx.reference.is_none() && matches!(s, Status::Failed { .. }) {
-            discard_build(cx, m, start);
+            discard_build(&mut cx, m, start);
         }
         let mut stood_in = None;
         // A probe's own module reports its failure; its imports without source are stock's. A build with no stock
@@ -1403,12 +1140,12 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
                 stages.check += crate::instr::count_with_workers() - i0;
                 let i0 = crate::instr::count_with_workers();
                 if prior_fault.is_some() || cached_stand_in.is_some() {
-                    enter_module(cx, m);
+                    enter_module(&mut cx, m);
                 }
                 let reference = cx.reference.as_mut().expect("a stock reference");
                 let parse = reference.parse.remove(m).unwrap_or_default();
                 let visibility = reference.visibility.remove(&layout.stock[k]).expect("project visibility");
-                let r = stand_in(cx, m, k, layout.stock[k], &visibility, start, parse, &mut stages);
+                let r = stand_in(&mut cx, m, k, layout.stock[k], &visibility, start, parse, &mut stages);
                 stages.stand_in += crate::instr::count_with_workers() - i0 - stages.stand_in_check;
                 r
             };
@@ -1561,7 +1298,20 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
     if recovery::in_lane() && let (Some(path), Some(m)) = (super::census::file(), &built_module) {
         super::census::append(&path, &cx.e.m, &cx.ps, "lane", m);
     }
+    if recovery::in_lane() {
+        // `_exit` closes the lane's kernel session socket and the zygote cancels it immediately: skip the synchronous `Quit` RPC.
+        std::mem::forget(cx);
+    } else if !profiling {
+        // The process ends here and the OS reclaims its memory: only shut its kernel worker down rather than walk
+        // and free the loaded environment.
+        drop(cx.e.m.kernel.take());
+        std::mem::forget(cx);
+    } else {
+        drop(cx);
+    }
     drop(memory);
+    if recovery::in_lane() {
+    }
     eprintln!("build state released: {:.3} G instructions", (crate::instr::count_with_workers() - teardown) as f64 / 1e9);
     let build_instructions = crate::instr::count_with_workers() - startup - kernel_setup;
     if let Some(stripe) = &stripe { stripe.report_restores(); }
@@ -1992,7 +1742,7 @@ fn find_base_kernel_image(
 /// order; when missing, a kernel worker of its own makes it. Lanes share it from the process they are forked from.
 /// In-flight (or cached) preparation of the dependencies' kernel image, started right after `Modules::load_cached`
 /// so cold `kernel.image` replay overlaps with parser/runtime loading on another core.
-pub(super) struct KernelImagePrep {
+struct KernelImagePrep {
     source: std::path::PathBuf,
     key: String,
     placed: Vec<crate::kernel::worker::SectionAt>,
@@ -2000,7 +1750,7 @@ pub(super) struct KernelImagePrep {
 }
 
 impl KernelImagePrep {
-    pub(super) fn finish(self) -> DependencyImage {
+    fn finish(self) -> DependencyImage {
         if let Some(bg) = self.bg {
             return bg.join().expect("prepare the dependencies' kernel image");
         }
@@ -2028,7 +1778,7 @@ fn try_read_dep_kernel_sections(
     (secs.len() == set.modules.len()).then_some(secs)
 }
 
-pub(super) fn start_prepare_dependencies(
+fn start_prepare_dependencies(
     artifacts: &mut super::artifacts::Artifacts,
     modules: &crate::modules::Modules,
     set: &super::deps::DependencySet,
@@ -2134,30 +1884,12 @@ pub(super) struct DependencyImage {
     pub(super) sections: Vec<(u32, crate::artifact::Hash)>,
 }
 
-impl DependencyImage {
-    pub(super) fn kernel_path(&self) -> std::path::PathBuf {
-        self.lease.path.join("kernel.image")
-    }
-
-    pub(super) fn sections(&self) -> &[(u32, crate::artifact::Hash)] {
-        &self.sections
-    }
-}
-
 /// Install the dependencies in the build's kernel from their image ([`prepare_dependencies`]).
 pub(super) fn install_dependencies(cx: &mut Cx, image: &DependencyImage) {
-    install_dependencies_from_path(cx, &image.kernel_path(), image.sections.clone());
-}
-
-/// Install the dependencies in the build's kernel from an already-leased kernel image path and section index.
-pub(super) fn install_dependencies_from_path(
-    cx: &mut Cx,
-    path: &Path,
-    sections: Vec<(u32, crate::artifact::Hash)>,
-) {
-    cx.e.m.kernel.as_mut().expect("the build's kernel").load_bootstrap_image(path, sections.clone())
+    let path = image.lease.path.join("kernel.image");
+    cx.e.m.kernel.as_mut().expect("the build's kernel").load_bootstrap_image(&path, image.sections.clone())
         .unwrap_or_else(|e| panic!("loading the dependencies' kernel image: {e}"));
-    cx.e.m.root_kernels.sources.image = Some((path.to_path_buf(), sections));
+    cx.e.m.root_kernels.sources.image = Some((path, image.sections.clone()));
     cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
     cx.e.m.root_kernels.sources.trust_log = cx.e.m.kernel.as_ref().and_then(|k| k.trust_log_path().map(std::path::Path::to_path_buf));
 }
@@ -2265,19 +1997,13 @@ pub(super) fn module_cache_key(
     super::user_cache::UserCache::module_key_with_natives(base, &layout.names[k], &source, settings, native_key)
 }
 
-/// Module `k`'s key in the user's cache from its module key `module` and its imports' artifacts,
-/// the set's (`set_hashes`) or the build's (`artifact(j)`); none while an import of the build's has none.
-pub(super) fn cache_key(
-    layout: &Layout,
-    module: &crate::artifact::Hash,
-    set_hashes: &[crate::artifact::Hash],
-    k: usize,
-    mut artifact: impl FnMut(usize) -> Option<crate::artifact::Hash>,
-) -> Option<crate::artifact::Hash> {
-    let imports: Vec<crate::artifact::Hash> = layout.imports[k]
-        .iter()
-        .map(|&(j, _)| if j < layout.deps { Some(set_hashes[j]) } else { artifact(j) })
-        .collect::<Option<_>>()?;
+/// Module `k`'s key in the user's cache from its module key `module` and its imports' artifacts, the set's (`set_hashes`)
+/// or the build's (`artifact`); none while an import of the build's has none.
+pub(super) fn cache_key(layout: &Layout, module: &crate::artifact::Hash, set_hashes: &[crate::artifact::Hash], k: usize,
+    mut artifact: impl FnMut(usize) -> Option<crate::artifact::Hash>) -> Option<crate::artifact::Hash>
+{
+    let imports: Vec<crate::artifact::Hash> = layout.imports[k].iter()
+        .map(|&(j, _)| if j < layout.deps { Some(set_hashes[j]) } else { artifact(j) }).collect::<Option<_>>()?;
     Some(super::user_cache::UserCache::key(module, &imports))
 }
 

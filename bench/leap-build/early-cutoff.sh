@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# End-to-end verification of `leap build`'s warm build daemon and `module` early cutoff:
+# End-to-end verification of `leap build` incremental caching and `module` early cutoff:
 # - Proof-body / comment / private-helper edits keeping `pub_hash` unchanged hit cache for downstream `module` files.
 # - Soundness: `import all`, `sorry` (public axioms), `@[expose]` def edits, non-`module` files, legacy consumers,
 #   and transitive `meta` IR rebuild downstream importers from source.
-# - Warm daemon reuse, ForkProxy per-build kernel trust isolation, caller env sync/redaction, and spec isolation.
+# - Caller environment isolation without leaking env into cache files, plus low-limit parity.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
@@ -204,15 +204,13 @@ def build(label, expect_ok=True, env_overrides=None, env_unset=()):
                 rows[r["module"]] = r
     return rows
 
-# 1. Cold build (with LEAP_TEST_COLOR=red; workspace has >8 modules so warm build-daemon starts)
+# 1. Cold build (with LEAP_TEST_COLOR=red)
 r1 = build("initial build", env_overrides={"LEAP_TEST_COLOR": "red"})
 hub_pub = r1["Proj.Hub"]["selfDigests"][0]
 assert "COLOR=red" in messages_of("Proj.EnvCheck"), f"expected COLOR=red, got: {messages_of('Proj.EnvCheck')!r}"
 assert "2" in messages_of("Proj.MetaConsumer"), f"expected 2, got: {messages_of('Proj.MetaConsumer')!r}"
 assert "2" in messages_of("Proj.MetaTransConsumer"), f"expected 2, got: {messages_of('Proj.MetaTransConsumer')!r}"
-daemon_pids = find_daemon_pids()
-assert len(daemon_pids) == 1, f"expected 1 live build-daemon for eligible workspace, found {daemon_pids}"
-daemon_pid = daemon_pids[0]
+assert find_daemon_pids() == [], f"no resident build-daemon expected, found {find_daemon_pids()}"
 
 # 2. No-op build must be 100% cached
 r_noop = build("no-op build")
@@ -241,7 +239,6 @@ assert not r2a["Proj.Hub"].get("cached")
 assert not r2a["Proj.AllUser"].get("cached"), "import all must rebuild from source"
 for i in range(1, 11):
     assert r2a[f"Proj.Mod{i}"].get("cached") is True, f"Proj.Mod{i} should hit interface cache: {r2a[f'Proj.Mod{i}']}"
-assert find_daemon_pids() == [daemon_pid], "proof-body edit should reuse the live build-daemon"
 
 # 4. Private theorem added (changes kernel section, keeps pub_hash)
 write("Proj/Hub.lean", """module
@@ -266,7 +263,6 @@ assert not r2b["Proj.AllUser"].get("cached"), "import all must rebuild from sour
 for i in range(1, 11):
     row = r2b[f"Proj.Mod{i}"]
     assert row.get("cached") is True, f"Proj.Mod{i} should hit interface cache: {row}"
-assert find_daemon_pids() == [daemon_pid], "private theorem edit should reuse the live build-daemon"
 
 # 5. Soundness: introducing sorry changes exportedAxiomsExt -> invalidates downstream modules
 write("Proj/Hub.lean", """module
@@ -319,7 +315,6 @@ public theorem secondThm : 2 + 2 = 4 := by rfl
 r_mod4_fail = build("fail Mod4 only", expect_ok=False)
 assert r_mod4_fail["Proj.Mod3"]["status"] == "built", f"Mod3 should succeed before Mod4 fails: {r_mod4_fail['Proj.Mod3']}"
 assert r_mod4_fail["Proj.Mod4"]["status"] == "failed", f"Mod4 should fail: {r_mod4_fail['Proj.Mod4']}"
-assert find_daemon_pids() == [daemon_pid], "Mod4 failure should keep the same live build-daemon"
 
 # 7. Revert Hub (matching Step 4's kernel section + comment shift) and edit downstream Mod5 on the same holder.
 write("Proj/Hub.lean", """module
@@ -351,7 +346,6 @@ r_rev = build("revert Hub + interface repack Mod4 + replay Mod5")
 assert r_rev["Proj.Hub"]["selfDigests"][0] == hub_pub
 assert r_rev["Proj.Mod4"].get("cached") is True, f"Mod4 must hit interface cache after revert: {r_rev['Proj.Mod4']}"
 assert r_rev["Proj.Mod5"]["status"] == "built" and not r_rev["Proj.Mod5"].get("cached"), f"Mod5 must build from source over repacked Mod4: {r_rev['Proj.Mod5']}"
-assert find_daemon_pids() == [daemon_pid], "revert + Mod4 repack + Mod5 replay must reuse the same build-daemon"
 
 # 8. Soundness: non-module file edit must rebuild downstream importer
 write("Proj/Plain.lean", "theorem plainThm : 1 + 1 = 2 := by have h : 1 + 1 = 2 := rfl; exact h\n")
@@ -373,8 +367,7 @@ assert not r_meta["Proj.MetaTransConsumer"].get("cached"), "public meta reexport
 assert "11" in messages_of("Proj.MetaConsumer") and "2" not in messages_of("Proj.MetaConsumer"), f"unexpected MetaConsumer messages: {messages_of('Proj.MetaConsumer')!r}"
 assert "11" in messages_of("Proj.MetaTransConsumer") and "2" not in messages_of("Proj.MetaTransConsumer"), f"unexpected MetaTransConsumer messages: {messages_of('Proj.MetaTransConsumer')!r}"
 
-# 11. Warm daemon caller environment isolation (`red` -> `blue` -> unset) without persisting/logging caller env
-assert find_daemon_pids() == [daemon_pid], "same build-daemon must still be live before env checks"
+# 11. Caller environment isolation (`red` -> `blue` -> unset) without persisting/logging caller env
 write("Proj/EnvCheck.lean", """import Lean
 open Lean Elab Command
 -- rev 2
@@ -386,7 +379,6 @@ r_blue = build("env sync blue", env_overrides={"LEAP_TEST_COLOR": "blue", "LEAP_
 assert not r_blue["Proj.EnvCheck"].get("cached"), "edited EnvCheck must elaborate"
 msg_blue = messages_of("Proj.EnvCheck")
 assert "COLOR=blue" in msg_blue and "COLOR=red" not in msg_blue, f"expected COLOR=blue, got: {msg_blue!r}"
-assert find_daemon_pids() == [daemon_pid], "env sync blue must reuse the same live daemon"
 for scan_root in (cache_dir, os.path.join(proj, ".lake/leap")):
     for root_dir, _, files in os.walk(scan_root):
         for fname in files:
@@ -408,9 +400,8 @@ r_unset = build("env sync unset", env_unset=("LEAP_TEST_COLOR", "LEAP_TEST_SECRE
 assert not r_unset["Proj.EnvCheck"].get("cached"), "edited EnvCheck must elaborate"
 msg_unset = messages_of("Proj.EnvCheck")
 assert "COLOR=none" in msg_unset and "COLOR=blue" not in msg_unset and "COLOR=red" not in msg_unset, f"expected COLOR=none, got: {msg_unset!r}"
-assert find_daemon_pids() == [daemon_pid], "env sync unset must reuse the same live daemon"
 
-# 12. Alternating LEAP_ELAB_SYNC and LEAP_BUILD_CACHE uses distinct daemons cleanly
+# 12. Alternating LEAP_ELAB_SYNC and LEAP_BUILD_CACHE works cleanly
 write("Proj/EnvCheck.lean", """import Lean
 open Lean Elab Command
 -- rev 4
@@ -419,8 +410,6 @@ run_cmd do
   logInfo m!"COLOR={v}"
 """)
 build("LEAP_ELAB_SYNC=1", env_overrides={"LEAP_ELAB_SYNC": "1"}, env_unset=("LEAP_TEST_COLOR",))
-pids_after_sync = find_daemon_pids()
-assert len(pids_after_sync) == 2 and daemon_pid in pids_after_sync, f"expected distinct daemon for LEAP_ELAB_SYNC=1, got {pids_after_sync}"
 
 alt_bc = os.path.join(os.path.dirname(proj), "alt-build-cache")
 os.makedirs(alt_bc, exist_ok=True)
@@ -432,8 +421,7 @@ run_cmd do
   logInfo m!"COLOR={v}"
 """)
 build("LEAP_BUILD_CACHE alt", env_overrides={"LEAP_BUILD_CACHE": alt_bc}, env_unset=("LEAP_ELAB_SYNC", "LEAP_TEST_COLOR"))
-pids_after_bc = find_daemon_pids()
-assert len(pids_after_bc) == 3 and daemon_pid in pids_after_bc, f"expected distinct daemon for LEAP_BUILD_CACHE, got {pids_after_bc}"
+assert find_daemon_pids() == [], f"no resident build-daemon expected, found {find_daemon_pids()}"
 
 # 13. Low-limit clean vs incremental parity: a failing maxRecDepth module must fail identically in clean and incremental builds.
 deep_succ = "Nat.succ (" * 48 + "0" + ")" * 48

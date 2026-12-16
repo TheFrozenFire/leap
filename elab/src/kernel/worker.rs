@@ -222,9 +222,6 @@ enum Request {
     /// Publish the base kernel's current input as `LATEST_FROZEN` so subsequent `fork_async` calls include every
     /// section replayed so far.
     PublishFrozen,
-    /// Reset per-build trust state (`build_started`, `begun`, session-committed digests) on an idle base kernel
-    /// between daemon builds, rotating its trust log to a fresh file. Refused inside sessions or open modules.
-    ResetBuildTrust,
     /// Answer, then end once every session of this kernel has ended ([`BuildKernel::restage`]).
     Retire,
     Quit,
@@ -529,30 +526,6 @@ impl BuildKernel {
         }
     }
 
-    /// Reset per-build kernel trust bookkeeping (`build_started`, `begun`, session commits) on an idle
-    /// prefix-holder base kernel between builds, rotating its trust log file.
-    pub fn reset_build_trust(&mut self) -> Result<(), String> {
-        match self {
-            Self::Background(w) => {
-                if w.fork_proxy {
-                    return Err("cannot reset build trust through a fork proxy".into());
-                }
-                w.finish()?;
-                w.request(&Request::ResetBuildTrust);
-                let bytes = w.done()?;
-                if !bytes.is_empty() {
-                    use std::os::unix::ffi::OsStringExt;
-                    let new_path = std::path::PathBuf::from(std::ffi::OsString::from_vec(bytes));
-                    w.trust_log = Some(new_path);
-                    w.owns_trust_log = true;
-                }
-                Ok(())
-            }
-            #[cfg(test)]
-            Self::Local(_) => Ok(()),
-        }
-    }
-
     /// Open a fresh import-root session on the already-running kernel worker `pid`, avoiding spawning a new process.
     pub fn open_session_on(pid: u32) -> Result<Self, String> {
         use std::os::linux::net::SocketAddrExt;
@@ -603,61 +576,13 @@ impl BuildKernel {
         }
     }
 
-    /// Read-only proxy referencing another process's live kernel worker (for `fork_async` only).
-    /// Never writes to pipes, never mutates the remote worker, and sends nothing on drop.
-    pub fn fork_proxy(pid: u32, trust_log: Option<std::path::PathBuf>) -> Self {
-        Self::Background(Worker {
-            child: None,
-            input: BufWriter::new(Box::new(std::io::sink())),
-            output: BufReader::new(Box::new(std::io::empty())),
-            fd: -1,
-            endpoint: EndpointId { pid, slot: 0, serial: 0 },
-            pending: None,
-            pending_imports: 0,
-            import_failure: None,
-            deferred_failure: None,
-            lost: None,
-            kept: Kept::default(),
-            absent: FxHashSet::default(),
-            branch: None,
-            revision: None,
-            own_from: 0,
-            report: None,
-            refused: Vec::new(),
-            refused_before: Default::default(),
-            limits: Default::default(),
-            installed: Vec::new(),
-            replayed: 0,
-            active_module: None,
-            registered: Vec::new(),
-            retired: Vec::new(),
-            trust_log,
-            owns_trust_log: false,
-            ended: true,
-            fork_proxy: true,
-            reported: Totals::default(),
-            earlier: Totals::default(),
-        })
-    }
-
-    /// Whether this handle is a read-only `fork_async` proxy to a prefix holder's kernel worker.
-    pub fn is_fork_proxy(&self) -> bool {
-        match self {
-            Self::Background(w) => w.fork_proxy,
-            #[cfg(test)]
-            Self::Local(_) => false,
-        }
-    }
-
     /// Open a session for another process on this worker's latest frozen snapshot without draining pipelined
     /// `import_section_async` replies, thawed with `threads` checking threads. Returns the session's endpoint and
     /// the count of sections replayed since `load_bootstrap_image` that are already included in the frozen snapshot.
     pub fn fork_async(&mut self, name: &str, threads: usize) -> Result<(EndpointId, usize), String> {
         use std::os::linux::net::SocketAddrExt;
         let Self::Background(w) = self else { unreachable!("file builds use the kernel process") };
-        if !w.fork_proxy {
-            w.drain_ready()?;
-        }
+        w.drain_ready()?;
         let addr = std::os::unix::net::SocketAddr::from_abstract_name(fork_socket(w.endpoint.pid))
             .map_err(|e| e.to_string())?;
         let mut stream = std::os::unix::net::UnixStream::connect_addr(&addr)
@@ -690,7 +615,6 @@ impl BuildKernel {
     /// Drain any already-completed pipelined `import_section_async` replies without blocking.
     pub fn drain_ready(&mut self) -> Result<(), String> {
         let Self::Background(w) = self else { return Ok(()) };
-        if w.fork_proxy { return Ok(()); }
         w.drain_ready()
     }
 
@@ -709,46 +633,6 @@ impl BuildKernel {
         let reader = stream.try_clone().map_err(|e| e.to_string())?;
         let fd = std::os::fd::AsRawFd::as_raw_fd(&reader);
         Worker::ready(None, Box::new(stream), Box::new(reader), fd)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn start_in_process_for_test(drop_after_requests: Option<usize>) -> (Self, std::thread::JoinHandle<()>) {
-        use std::os::fd::AsRawFd;
-        let (client, server) = std::os::unix::net::UnixStream::pair().expect("unix socketpair");
-        let client_rw = client.try_clone().expect("clone client");
-        let client_fd = client.as_raw_fd();
-        let server_rw = server.try_clone().expect("clone server");
-        let handle = std::thread::spawn(move || {
-            let mut ep = Endpoint::local();
-            let mut out = BufWriter::new(server_rw);
-            let mut inp = BufReader::new(server);
-            let _ = send(&mut out, &ep.response(Ok(ep.id.bytes().to_vec()), None, false));
-            let trust = std::sync::Mutex::new(TrustState::new());
-            let mut kernel = Kernel {
-                input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN),
-                to: super::ToKernel::new(),
-            };
-            if let Some(limit) = drop_after_requests {
-                for _ in 0..limit {
-                    let Ok(req) = receive::<Request>(&mut inp) else { return };
-                    let mut single = Vec::new();
-                    let _ = send(&mut single, &req);
-                    let _ = send(&mut single, &Request::Quit);
-                    let mut resp_buf = Vec::new();
-                    let _ = requests(&mut kernel, &mut single.as_slice(), &mut resp_buf, &mut ep, &mut None, &trust);
-                    let mut cur = resp_buf.as_slice();
-                    if let Ok(resp) = receive::<Response>(&mut cur) {
-                        let _ = send(&mut out, &resp);
-                    }
-                }
-                // Consume the next request and drop without replying, simulating a mid-request kernel crash (`LOST_IN_REQUEST`).
-                let _ = receive::<Request>(&mut inp);
-                return;
-            }
-            let _ = requests(&mut kernel, &mut inp, &mut out, &mut ep, &mut None, &trust);
-        });
-        let bk = Worker::ready(None, Box::new(client_rw), Box::new(client), client_fd).expect("test worker ready");
-        (bk, handle)
     }
 
     /// Connect to a forked kernel session `name`, replay `extra_imports`, enter `native`, and submit
@@ -1087,38 +971,6 @@ impl BuildKernel {
             Self::Background(w) => { w.limits.insert(index, CheckLimit { heartbeats, max_rec_depth }); }
             #[cfg(test)]
             Self::Local(_) => {}
-        }
-    }
-
-    /// If every declaration in `consts` has a recorded per-declaration check limit in the open module
-    /// transaction and all share one uniform `(heartbeats, max_rec_depth)`, return it; return
-    /// `Some(default_limit)` for an empty module, and `None` when any declaration has no recorded limit
-    /// or scoped `set_option` overrides differ across declarations.
-    pub(crate) fn uniform_recorded_limit(
-        &self,
-        env: &Env,
-        consts: &[&Const],
-        default_limit: CheckLimit,
-    ) -> Option<CheckLimit> {
-        match self {
-            Self::Background(w) => {
-                if consts.is_empty() {
-                    return Some(default_limit);
-                }
-                let mut uniform: Option<CheckLimit> = None;
-                for c in consts {
-                    let idx = env.index_of(c.name)?;
-                    let lim = *w.limits.get(&idx)?;
-                    match uniform {
-                        None => uniform = Some(lim),
-                        Some(prev) if prev == lim => {}
-                        Some(_) => return None,
-                    }
-                }
-                uniform
-            }
-            #[cfg(test)]
-            Self::Local(_) => Some(default_limit),
         }
     }
 
@@ -1505,7 +1357,6 @@ impl BuildKernel {
     /// Whether the kernel process can still be reached.
     pub fn alive(&mut self) -> bool {
         match self {
-            Self::Background(w) if w.fork_proxy => leap_sys::process::process_alive(w.endpoint.pid),
             Self::Background(w) => w.lost.is_none() && w.child.as_mut().is_none_or(|child| matches!(child.try_wait(), Ok(None))),
             #[cfg(test)]
             Self::Local(_) => true,
@@ -1796,8 +1647,6 @@ pub struct Worker {
     owns_trust_log: bool,
     /// Whether the worker was told to end ([`Request::Retire`]), so that dropping it sends nothing.
     ended: bool,
-    /// Whether this handle only proxies `fork_async` to another process's kernel worker.
-    fork_proxy: bool,
     /// The worker's latest totals (instructions, cycles, CPU times), and those of the workers it replaced, which the
     /// process's background counters are the sum of.
     reported: Totals,
@@ -2078,7 +1927,7 @@ impl Worker {
             output: BufReader::new(output), input: BufWriter::new(input), fd, endpoint: EndpointId { pid: 0, slot: 0, serial: 0 }, child, pending: None, pending_imports: 0, import_failure: None, deferred_failure: None, lost: None,
             kept: Kept::default(), absent: FxHashSet::default(), branch: None, revision: None, own_from: 0, report: None, refused: Vec::new(), refused_before: Default::default(), limits: Default::default(),
             installed: Vec::new(), replayed: 0, active_module: None, registered: Vec::new(), retired: Vec::new(),
-            trust_log: None, owns_trust_log: false, ended: false, fork_proxy: false,
+            trust_log: None, owns_trust_log: false, ended: false,
             reported: Totals::default(), earlier: Totals::default(),
         };
         worker.endpoint = EndpointId::from_bytes(&worker.read_done()??)?;
@@ -2086,7 +1935,6 @@ impl Worker {
     }
 
     fn request(&mut self, request: &Request) {
-        assert!(!self.fork_proxy, "ForkProxy kernel handle only supports fork_async");
         // Any other request makes the open tentative layers part of the module, as the worker does.
         if settles(request) { self.kept.settle(); }
         // A kernel process that ended is reported by the answer awaited next.
@@ -2422,7 +2270,7 @@ fn settles(request: &Request) -> bool {
     matches!(request, Request::RegisterModule { .. } | Request::RegisterModules(..) | Request::ImportSection(..) | Request::ImportCachedSection(..)
         | Request::AllowPreexisting(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..)
         | Request::LoadRootImage(..) | Request::NewRoot | Request::EnterRoot { .. } | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Fork(..)
-        | Request::WriteImage(..) | Request::StartWriteImage(..) | Request::PublishFrozen | Request::ResetBuildTrust | Request::Retire | Request::Quit)
+        | Request::WriteImage(..) | Request::StartWriteImage(..) | Request::PublishFrozen | Request::Retire | Request::Quit)
 }
 
 /// Whether the constants `cs` or the terms `terms` declare or mention a name of `names`: a constant's name, the names
@@ -2819,14 +2667,10 @@ struct TrustState {
     build_started: bool,
     begun: rustc_hash::FxHashSet<u32>,
     committed: rustc_hash::FxHashSet<(u32, crate::artifact::Hash)>,
-    /// Modules committed on the base endpoint (outside any session), preserved across `ResetBuildTrust`.
-    base_committed: rustc_hash::FxHashSet<(u32, crate::artifact::Hash)>,
     cache_artifacts_dir: std::path::PathBuf,
     /// Prebuilt workspace artifact store trusted by an `lsp-template` kernel worker across forked file sessions.
     trusted_store: Option<std::path::PathBuf>,
     log: Option<TrustLog>,
-    log_path: Option<std::path::PathBuf>,
-    log_gen: u64,
     /// Successor kernel worker `(pid, secret_token)` registered during restage handoff; late commits from lingering
     /// sessions on this retiring worker are forwarded directly to it before replying to the lane.
     successor: Option<(u32, [u8; 16])>,
@@ -2842,12 +2686,9 @@ impl TrustState {
             build_started: false,
             begun: Default::default(),
             committed: Default::default(),
-            base_committed: Default::default(),
             cache_artifacts_dir,
             trusted_store: None,
             log: None,
-            log_path: None,
-            log_gen: 0,
             successor: None,
             inherit_token: None,
         }
@@ -2856,7 +2697,6 @@ impl TrustState {
     fn with_log(path: &std::path::Path) -> Result<Self, String> {
         let mut state = Self::new();
         state.log = Some(TrustLog::open(path)?);
-        state.log_path = Some(path.to_path_buf());
         state.sync_from_log();
         Ok(state)
     }
@@ -2911,36 +2751,6 @@ impl TrustState {
             rec[5..37].copy_from_slice(&hash);
             log.append(&rec);
         }
-    }
-
-    fn mark_base_committed(&mut self, idx: u32, hash: crate::artifact::Hash) {
-        self.base_committed.insert((idx, hash));
-        self.mark_committed(idx, hash);
-    }
-
-    fn reset_build(&mut self) -> Result<Option<std::path::PathBuf>, String> {
-        self.build_started = false;
-        self.begun.clear();
-        self.committed = self.base_committed.clone();
-        let Some(old_path) = self.log_path.clone() else {
-            return Ok(None);
-        };
-        let next_gen = self.log_gen + 1;
-        let dir = old_path.parent().map(std::path::Path::to_path_buf).unwrap_or_else(std::env::temp_dir);
-        let new_path = dir.join(format!("leap-kernel-trust-{}-r{next_gen}.log", std::process::id()));
-        let mut new_log = TrustLog::open(&new_path)?;
-        for &(idx, hash) in &self.base_committed {
-            let mut rec = [0u8; 37];
-            rec[0] = TRUST_TAG_COMMITTED;
-            rec[1..5].copy_from_slice(&idx.to_le_bytes());
-            rec[5..37].copy_from_slice(&hash);
-            new_log.append(&rec);
-        }
-        self.log_gen = next_gen;
-        self.log = Some(new_log);
-        self.log_path = Some(new_path.clone());
-        let _ = std::fs::remove_file(&old_path);
-        Ok(Some(new_path))
     }
 
     fn is_in_user_cache(&self, path: &std::path::Path) -> bool {
@@ -3646,11 +3456,7 @@ fn requests(
                     Err("cannot register preexisting kernel sections after build started".into())
                 } else {
                     for (idx, hash) in pairs {
-                        if !in_session() {
-                            t.mark_base_committed(idx, hash);
-                        } else {
-                            t.mark_committed(idx, hash);
-                        }
+                        t.mark_committed(idx, hash);
                     }
                     Ok(Vec::new())
                 }
@@ -3665,11 +3471,7 @@ fn requests(
                         if t.committed.contains(&(m.index, at.hash)) {
                             Ok(())
                         } else if !t.build_started {
-                            if !in_session() {
-                                t.mark_base_committed(m.index, at.hash);
-                            } else {
-                                t.mark_committed(m.index, at.hash);
-                            }
+                            t.mark_committed(m.index, at.hash);
                             Ok(())
                         } else if module.0.is_none() && t.is_in_trusted_store(&at.path) {
                             Ok(())
@@ -3719,11 +3521,7 @@ fn requests(
                 allowed.and_then(|()| import_section(kernel, &m, &at)).and_then(|()| {
                     let succ = {
                         let mut t = trust.lock().unwrap();
-                        if !in_session() {
-                            t.mark_base_committed(m.index, at.hash);
-                        } else {
-                            t.mark_committed(m.index, at.hash);
-                        }
+                        t.mark_committed(m.index, at.hash);
                         t.successor
                     };
                     if let Some((succ_pid, token)) = succ {
@@ -3913,20 +3711,6 @@ fn requests(
                     publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count)?;
                 }
                 Ok(Vec::new())
-            }
-            Request::ResetBuildTrust => {
-                if in_session() || module.0.is_some() {
-                    Err("reset build trust is only allowed on an idle base endpoint".into())
-                } else {
-                    wait_sessions();
-                    trust.lock().unwrap().reset_build().map(|path| match path {
-                        Some(p) => {
-                            use std::os::unix::ffi::OsStrExt;
-                            p.as_os_str().as_bytes().to_vec()
-                        }
-                        None => Vec::new(),
-                    })
-                }
             }
             Request::Retire => { retiring = true; Ok(Vec::new()) }
             Request::Quit => return Ok(Stop::Quit),
@@ -6421,128 +6205,6 @@ mod tests {
 
         drop(bk);
         for h in servers { h.join().unwrap(); }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn reset_build_trust_isolates_begun_modules_across_builds_while_preserving_in_build_check() {
-        use std::os::unix::ffi::OsStringExt;
-        use std::sync::Mutex;
-
-        let dir = std::env::temp_dir().join(format!("leap-reset-trust-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let cache_dir = dir.join("artifacts");
-        std::fs::create_dir_all(&cache_dir).unwrap();
-
-        let mut st = Store::empty();
-        let prop = st.prop();
-        let d_pre = Const { name: st.names.of("Pre"), lparams: Vec::new(), ty: prop, kind: Kind::Axiom, unsafe_: false };
-        let d_mod4 = Const { name: st.names.of("Mod4"), lparams: Vec::new(), ty: prop, kind: Kind::Axiom, unsafe_: false };
-
-        let make_section = |index: u32, mod_name: &str, decl: &Const, path: std::path::PathBuf| {
-            let mut reqs = Vec::new();
-            for r in [
-                Request::RegisterModule { index, name: mod_name.into() },
-                Request::BeginModule(NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new() }),
-                Request::Check(Writer::transport(&st, &[decl]), Vec::new()),
-                Request::CommitModule(Provenance::Source),
-                Request::Quit,
-            ] {
-                send(&mut reqs, &r).unwrap();
-            }
-            let mut out = Vec::new();
-            requests(&mut test_kernel(), &mut reqs.as_slice(), &mut out, &mut Endpoint::local(), &mut None, &Mutex::new(TrustState::new())).unwrap();
-            let mut cur = out.as_slice();
-            for _ in 0..3 { receive::<Response>(&mut cur).unwrap().result.unwrap(); }
-            let bytes = receive::<Response>(&mut cur).unwrap().result.unwrap();
-            let hash: crate::artifact::Hash = bytes[..32].try_into().unwrap();
-            std::fs::write(&path, &bytes[32..]).unwrap();
-            (
-                NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new() },
-                SectionAt { path, offset: 0, len: (bytes.len() - 32) as u64, hash },
-            )
-        };
-        let (m_pre, at_pre) = make_section(0, "Pre", &d_pre, cache_dir.join("pre.sec"));
-        let (m_mod4, at_mod4) = make_section(4, "Mod4", &d_mod4, cache_dir.join("mod4.sec"));
-
-        let log1 = dir.join("trust-1.log");
-        let mut ts = TrustState::with_log(&log1).unwrap();
-        ts.cache_artifacts_dir = std::fs::canonicalize(&cache_dir).unwrap();
-        let trust = Mutex::new(ts);
-
-        // Base endpoint installs prefix module 0 (recorded in `base_committed`).
-        let mut base_reqs = Vec::new();
-        for r in [
-            Request::RegisterModules(vec![(0, "Pre".into()), (4, "Mod4".into())]),
-            Request::ImportCachedSection(m_pre.clone(), at_pre.clone()),
-            Request::Quit,
-        ] {
-            send(&mut base_reqs, &r).unwrap();
-        }
-        let mut out = Vec::new();
-        requests(&mut test_kernel(), &mut base_reqs.as_slice(), &mut out, &mut Endpoint::local(), &mut None, &trust).unwrap();
-        let mut cur = out.as_slice();
-        receive::<Response>(&mut cur).unwrap().result.unwrap();
-        receive::<Response>(&mut cur).unwrap().result.unwrap();
-
-        // Build 1 begins Mod4 and fails (rolls back without commit); a cached import of Mod4 in the same build
-        // MUST be rejected (preserving worker.rs's begun-module gate), and ResetBuildTrust inside an open module
-        // MUST also be rejected.
-        let mut b1_reqs = Vec::new();
-        for r in [
-            Request::RegisterModule { index: 4, name: "Mod4".into() },
-            Request::BeginModule(m_mod4.clone()),
-            Request::ResetBuildTrust,
-            Request::RollbackModule,
-            Request::ImportCachedSection(m_mod4.clone(), at_mod4.clone()),
-            Request::Quit,
-        ] {
-            send(&mut b1_reqs, &r).unwrap();
-        }
-        let mut out = Vec::new();
-        requests(&mut test_kernel(), &mut b1_reqs.as_slice(), &mut out, &mut Endpoint::local(), &mut None, &trust).unwrap();
-        let mut cur = out.as_slice();
-        receive::<Response>(&mut cur).unwrap().result.unwrap(); // RegisterModule
-        receive::<Response>(&mut cur).unwrap().result.unwrap(); // BeginModule
-        assert!(receive::<Response>(&mut cur).unwrap().result.is_err(), "ResetBuildTrust inside open module must fail");
-        receive::<Response>(&mut cur).unwrap().result.unwrap(); // RollbackModule
-        let err = receive::<Response>(&mut cur).unwrap().result.unwrap_err();
-        assert!(err.contains("already begun in this build"), "unexpected error: {err}");
-
-        // Between Build 1 and Build 2, the idle base endpoint resets build trust and rotates the trust log.
-        let mut reset_reqs = Vec::new();
-        send(&mut reset_reqs, &Request::ResetBuildTrust).unwrap();
-        send(&mut reset_reqs, &Request::Quit).unwrap();
-        let mut out = Vec::new();
-        requests(&mut test_kernel(), &mut reset_reqs.as_slice(), &mut out, &mut Endpoint::local(), &mut None, &trust).unwrap();
-        let mut cur = out.as_slice();
-        let new_log_bytes = receive::<Response>(&mut cur).unwrap().result.unwrap();
-        let log2 = std::path::PathBuf::from(std::ffi::OsString::from_vec(new_log_bytes));
-        assert_ne!(log1, log2);
-        assert!(!log1.exists(), "old trust log should be removed after rotation");
-        assert!(log2.exists(), "rotated trust log should exist");
-
-        // Fresh reader syncing from the rotated log sees base prefix module 0, NOT Build 1's begun Mod4.
-        let synced = TrustState::with_log(&log2).unwrap();
-        assert!(!synced.build_started);
-        assert!(synced.begun.is_empty());
-        assert!(synced.committed.contains(&(0, at_pre.hash)));
-
-        // Build 2 can now replay Mod4 from user cache (e.g. inline repack followed by downstream replay).
-        let mut b2_reqs = Vec::new();
-        for r in [
-            Request::RegisterModule { index: 4, name: "Mod4".into() },
-            Request::ImportCachedSection(m_mod4.clone(), at_mod4.clone()),
-            Request::Quit,
-        ] {
-            send(&mut b2_reqs, &r).unwrap();
-        }
-        let mut out = Vec::new();
-        requests(&mut test_kernel(), &mut b2_reqs.as_slice(), &mut out, &mut Endpoint::local(), &mut None, &trust).unwrap();
-        let mut cur = out.as_slice();
-        receive::<Response>(&mut cur).unwrap().result.unwrap();
-        receive::<Response>(&mut cur).unwrap().result.unwrap();
-
         let _ = std::fs::remove_dir_all(&dir);
     }
 

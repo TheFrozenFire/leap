@@ -3735,92 +3735,24 @@ impl Workspace {
                 let noun = if n == 1 { "module" } else { "modules" };
                 log_progress(cfg, &format!("Building workspace ({n} {noun})..."));
             }
-            let use_daemon = daemon_eligible(plan, &present, is_deps)
-                && std::env::var_os("LEAP_PROFILE_BUILD").is_none()
-                && std::env::var_os("LEAP_PROFILE_META").is_none()
-                && std::env::var_os("LEAP_BUILD_CHECKPOINTS").is_none();
-            let targets: Vec<String> = scheduled.iter().filter(|m| !present.contains(m.as_str())).cloned().collect();
-            let log_path = out.with_extension("log");
-            let daemon_inputs = use_daemon.then(|| {
-                // Scope Tier 1 `DaemonSpec` natives/precompiled strictly to modules in `base_set` (`present`),
-                // so sibling workspace targets sharing the same dependency set share one persistent `BuildDaemon`.
-                // Workspace-level natives and precompiled flags are applied in `PrefixHolder` / `BuildRunner`.
-                let (matched_natives, verified_natives) = plan.match_native_rows(native_files);
-                let unverified_modules = plan.unverified_native_modules(&verified_natives);
-                let base_natives: std::collections::BTreeMap<String, PathBuf> = matched_natives
-                    .into_iter()
-                    .filter_map(|r| Some((r.modules, r.file?)))
-                    .flat_map(|(modules, file)| modules.into_iter().map(move |m| (m, file.clone())))
-                    .filter(|(m, _)| present.contains(m.as_str()))
-                    .collect();
-                let base_native_keys: std::collections::BTreeMap<String, String> = native_keys
-                    .iter()
-                    .filter(|(m, _)| present.contains(m.as_str()))
-                    .map(|(m, k)| (m.clone(), k.clone()))
-                    .collect();
-                #[derive(serde::Deserialize)]
-                struct Precompile { precompile: bool }
-                let mut precompiled: Vec<String> = settings.iter()
-                    .filter(|(m, row)| present.contains(m.as_str())
-                        && !unverified_modules.contains(m.as_str())
-                        && serde_json::from_str::<Precompile>(row.get()).expect("a resolved module's precompile flag").precompile)
-                    .map(|(m, _)| m.clone())
-                    .collect();
-                precompiled.sort();
-                let spec = crate::build::daemon::DaemonSpec {
-                    build_id: env!("LEAP_BUILD_ID").to_owned(),
-                    exe: std::env::current_exe().expect("this executable"),
-                    cache_dir: crate::elab::lean_meta::cache_dir(),
-                    base_dir: base.to_path_buf(),
-                    base_key: base_set.key(),
-                    toolchain: std::env::var("LEAP_TOOLCHAIN").ok(),
-                    native_mode: std::env::var("LEAP_NATIVE").ok(),
-                    src_search_path: std::env::var("LEAN_SRC_PATH").ok(),
-                    build_cache: std::env::var("LEAP_BUILD_CACHE").ok(),
-                    elab_sync: std::env::var("LEAP_ELAB_SYNC").ok(),
-                    cgroup: crate::build::daemon::effective_resource_limits(),
-                    natives: base_natives,
-                    native_keys: base_native_keys,
-                    precompiled,
-                };
-                let preverified_hits = verify_daemon_preverified_hits(&cache, &base_set, &unbuilt, &hits);
-                let mut env = crate::build::daemon::capture_caller_env();
-                if exact_set {
-                    env.retain(|(k, _)| k.as_slice() != b"LEAP_EXACT_SET");
-                    env.push((b"LEAP_EXACT_SET".to_vec(), b"1".to_vec()));
-                }
-                let req = crate::build::daemon::BuildRequest {
-                    plan_path: run_plan_guard.path().to_path_buf(),
-                    out_dir: out.to_path_buf(),
-                    log_path: log_path.clone(),
-                    cwd: self.dir.clone(),
-                    targets: targets.clone(),
-                    jobs: cfg.jobs,
-                    env,
-                    preverified_hits,
-                };
-                (spec, req)
-            });
-            let mut build = (!use_daemon).then(|| {
-                let mut build = Command::new(std::env::current_exe().expect("this executable"));
-                own_build(&mut build);
-                build.arg("build").arg("--plan").arg(run_plan_guard.path()).arg(base).arg(out);
-                if targets.len() > 16 {
-                    let targets_file = out.with_extension("targets");
-                    std::fs::write(&targets_file, format!("{}\n", targets.join("\n")))
-                        .unwrap_or_else(|e| fail(&format!("{}: {e}", targets_file.display())));
-                    build.arg("--targets-file").arg(&targets_file);
-                } else {
-                    build.args(&targets);
-                }
-                if let Some(j) = cfg.jobs {
-                    build.env("LEAP_BUILD_LANES", j.to_string());
-                }
-                if exact_set {
-                    build.env("LEAP_EXACT_SET", "1");
-                }
-                build
-            });
+            let mut build = Command::new(std::env::current_exe().expect("this executable"));
+            own_build(&mut build);
+            let targets: Vec<&str> = scheduled.iter().filter(|m| !present.contains(m.as_str())).map(String::as_str).collect();
+            build.arg("build").arg("--plan").arg(run_plan_guard.path()).arg(base).arg(out);
+            if targets.len() > 16 {
+                let targets_file = out.with_extension("targets");
+                std::fs::write(&targets_file, format!("{}\n", targets.join("\n")))
+                    .unwrap_or_else(|e| fail(&format!("{}: {e}", targets_file.display())));
+                build.arg("--targets-file").arg(&targets_file);
+            } else {
+                build.args(&targets);
+            }
+            if let Some(j) = cfg.jobs {
+                build.env("LEAP_BUILD_LANES", j.to_string());
+            }
+            if exact_set {
+                build.env("LEAP_EXACT_SET", "1");
+            }
             // While the build runs, this process holds none of the sets it read to plan it.
             let unbuilt = unbuilt.len();
             let total = replayed_count + unbuilt;
@@ -3833,35 +3765,18 @@ impl Workspace {
             release_loaded_sets();
             crate::elab::return_freed_memory();
             self.join_pack_prewarm();
-            let own_failed = if let Some((spec, req)) = daemon_inputs {
-                run_daemon_build_streaming(
-                    spec,
-                    &req,
-                    out,
-                    &log_path,
-                    &self.dir,
-                    plan,
-                    replayed_count,
-                    total,
-                    cfg,
-                    is_deps,
-                    &scope,
-                )
-            } else {
-                let mut build = build.take().expect("direct build command");
-                run_build_streaming(
-                    build.current_dir(&self.dir).stdin(Stdio::null()),
-                    out,
-                    &log_path,
-                    &self.dir,
-                    plan,
-                    replayed_count,
-                    total,
-                    cfg,
-                    is_deps,
-                    &scope,
-                )
-            };
+            let own_failed = run_build_streaming(
+                build.current_dir(&self.dir).stdin(Stdio::null()),
+                out,
+                &out.with_extension("log"),
+                &self.dir,
+                plan,
+                replayed_count,
+                total,
+                cfg,
+                is_deps,
+                &scope,
+            );
             drop(run_plan_guard);
             // The modules the build took from the user's cache, which it lists only when verbose.
             let cached = std::fs::read_to_string(out.join("status.jsonl")).map_or(0, |text| text.lines().filter(|l| l.contains("\"cached\":true")).count());
@@ -5570,103 +5485,6 @@ fn report_build_rows(
     failed
 }
 
-/// Submit a build to the persistent warm `build-daemon` while streaming completed module rows live
-/// from `out/progress.jsonl` or `out/status.jsonl`.
-#[allow(clippy::too_many_arguments)]
-fn run_daemon_build_streaming(
-    spec: crate::build::daemon::DaemonSpec,
-    req: &crate::build::daemon::BuildRequest,
-    out: &Path,
-    log_path: &Path,
-    display_root: &Path,
-    plan: &Plan,
-    index_offset: usize,
-    total: usize,
-    cfg: BuildCfg,
-    is_deps: bool,
-    scope: &ReportScope<'_>,
-) -> Vec<String> {
-    use std::io::{Read, Seek, SeekFrom};
-    check_received_signal();
-    let _ = std::fs::File::create(log_path).unwrap_or_else(|e| fail(&format!("{}: {e}", log_path.display())));
-    let mut sub = Some(
-        crate::build::daemon::submit(spec, req)
-            .unwrap_or_else(|e| fail_with_log(&format!("build daemon: {e}"), log_path)),
-    );
-
-    let files: rustc_hash::FxHashMap<&str, &Path> =
-        plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
-    let plan_warnings: rustc_hash::FxHashMap<&str, &[String]> = plan
-        .modules
-        .iter()
-        .filter(|m| !m.warnings.is_empty())
-        .map(|m| (m.name.as_str(), m.warnings.as_slice()))
-        .collect();
-    let progress_path = out.join("progress.jsonl");
-    let status_path = out.join("status.jsonl");
-    let mut progress_offset: u64 = 0;
-    let mut status_offset: u64 = 0;
-    let mut seen: usize = 0;
-    let mut seen_modules: rustc_hash::FxHashSet<String> = Default::default();
-    let mut failed: Vec<String> = Vec::new();
-    let started = std::time::Instant::now();
-    let mut startup_noted = false;
-
-    let drain_file = |path: &Path, offset: &mut u64, seen: &mut usize, seen_modules: &mut rustc_hash::FxHashSet<String>, failed: &mut Vec<String>| {
-        let Ok(mut f) = std::fs::File::open(path) else { return };
-        if f.seek(SeekFrom::Start(*offset)).is_err() { return; }
-        let mut buf = String::new();
-        if f.read_to_string(&mut buf).is_err() || buf.is_empty() { return; }
-        let Some(last_nl) = buf.rfind('\n') else { return };
-        let complete = &buf[..=last_nl];
-        *offset += complete.len() as u64;
-        for line in complete.lines() {
-            if line.trim().is_empty() { continue; }
-            if let Ok(row) = serde_json::from_str::<serde_json::Value>(line) {
-                let Some(module) = row["module"].as_str() else { continue };
-                if !seen_modules.insert(module.to_owned()) { continue; }
-                *seen += 1;
-                if let Some(m) = emit_status_row(display_root, &files, &plan_warnings, out, &row, index_offset + *seen, total, cfg, is_deps, scope) {
-                    failed.push(m);
-                }
-            }
-        }
-    };
-
-    let exit_code = loop {
-        if progress_path.is_file() {
-            drain_file(&progress_path, &mut progress_offset, &mut seen, &mut seen_modules, &mut failed);
-        } else {
-            drain_file(&status_path, &mut status_offset, &mut seen, &mut seen_modules, &mut failed);
-        }
-        if leap_sys::process::received_signal() != 0 {
-            drop(sub.take());
-            check_received_signal();
-        }
-        if seen == 0 && !startup_noted && started.elapsed() >= std::time::Duration::from_secs(2) {
-            startup_noted = true;
-            log_progress(cfg, "Loading toolchain and dependency snapshot...");
-        }
-        match sub.as_mut().expect("active daemon submission").poll_exit(20) {
-            Ok(Some(Ok(code))) => break code,
-            Ok(Some(Err(msg))) => fail_with_log(&format!("build daemon: {msg}"), log_path),
-            Ok(None) => {}
-            Err(msg) => fail_with_log(&format!("build daemon: {msg}"), log_path),
-        }
-    };
-    drop(sub.take());
-    check_received_signal();
-    if progress_path.is_file() {
-        drain_file(&progress_path, &mut progress_offset, &mut seen, &mut seen_modules, &mut failed);
-    }
-    drain_file(&status_path, &mut status_offset, &mut seen, &mut seen_modules, &mut failed);
-
-    if exit_code != 0 || !status_path.is_file() {
-        fail_with_log(&format!("the build ended with exit code {exit_code}"), log_path);
-    }
-    failed
-}
-
 /// Run a child `leap-elab build` process in a managed process group while streaming completed module
 /// rows live from `out/progress.jsonl` (multi-lane builds) or `out/status.jsonl` (single-lane builds).
 #[allow(clippy::too_many_arguments)]
@@ -6035,25 +5853,6 @@ fn raw_lean_messages(messages: &str, file: &str, include_end_pos: bool) -> Vec<(
         .collect()
 }
 
-/// Minimum external dependency modules or root workspace modules to justify keeping a resident
-/// `build-daemon` alive across builds (smaller one-off/CLI workspaces build directly without
-/// retaining a warm snapshot and prefix holder across builds).
-const DAEMON_MIN_DEP_MODULES: usize = 16;
-const DAEMON_MIN_WORKSPACE_MODULES: usize = 8;
-
-fn daemon_eligible(plan: &Plan, present: &rustc_hash::FxHashSet<&str>, is_deps: bool) -> bool {
-    if is_deps {
-        return false;
-    }
-    let dep_modules = plan.dependencies().len();
-    let ws_modules = plan
-        .modules
-        .iter()
-        .filter(|m| m.package == plan.root && !present.contains(m.name.as_str()))
-        .count();
-    dep_modules >= DAEMON_MIN_DEP_MODULES || ws_modules >= DAEMON_MIN_WORKSPACE_MODULES
-}
-
 /// The user cache's entries of `modules` (an import order of modules over the set `base`), each keyed by its source,
 /// settings (`settings`) and its imports' artifacts, the set's or the entries' before it: none unless the cache has
 /// every one; with `leap_only`, every one leap's own build ([`crate::build::user_cache::leap_built`]).
@@ -6083,83 +5882,6 @@ fn portable_pack_indices(
         kept.push(i);
     }
     kept
-}
-
-/// Validate exact-hit cached artifacts' headers and manifests in parallel so a warm `build-daemon`
-/// can publish already-held prefix modules without re-reading `.oleap` files.
-fn verify_daemon_preverified_hits(
-    cache: &crate::build::user_cache::UserCache,
-    base: &crate::build::deps::DependencySet,
-    unbuilt: &[&crate::build::plan::Module],
-    hits: &[(String, crate::artifact::Hash, crate::build::user_cache::Entry, bool)],
-) -> Vec<crate::build::daemon::PreverifiedHit> {
-    if hits.is_empty() {
-        return Vec::new();
-    }
-    let base_key = base.toolchain_key();
-    let mod_by_name: rustc_hash::FxHashMap<&str, &crate::build::plan::Module> =
-        unbuilt.iter().copied().map(|m| (m.name.as_str(), m)).collect();
-    let mut expected: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
-        base.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
-    let mut candidates: Vec<(&crate::build::plan::Module, &crate::build::user_cache::Entry)> = Vec::new();
-    for (name, _, entry, is_iface) in hits {
-        if *is_iface {
-            continue;
-        }
-        let Some(&m) = mod_by_name.get(name.as_str()) else { continue };
-        if !m.imports.iter().all(|imp| expected.contains_key(imp.module.as_str())) {
-            continue;
-        }
-        expected.insert(m.name.as_str(), entry.artifact);
-        candidates.push((m, entry));
-    }
-    if candidates.is_empty() {
-        return Vec::new();
-    }
-    let store = cache.store();
-    let verified: Vec<Option<crate::build::daemon::PreverifiedHit>> =
-        crate::build::par::map(&candidates, |&(m, entry)| {
-            let art = crate::artifact::Artifact::map(&crate::artifact::path(store, &entry.artifact), &entry.artifact).ok()?;
-            if art.header.module != m.name || art.header.base != base_key {
-                return None;
-            }
-            if art.header.direct.len() != m.imports.len()
-                || !art.header.direct.iter().zip(&m.imports).all(|(got, exp)| {
-                    got.module == exp.module
-                        && got.public == exp.is_exported
-                        && got.all == exp.import_all
-                        && got.meta == exp.is_meta
-                })
-            {
-                return None;
-            }
-            let manifest = art.manifest().ok()?;
-            if !manifest.iter().all(|imp| expected.get(imp.module.as_str()) == Some(&imp.hash)) {
-                return None;
-            }
-            let kernel_hash = art.place(crate::artifact::Section::Kernel).ok().map(|(_, _, kh)| kh);
-            let is_stand_in = art.header.origin == crate::artifact::Origin::StandIn;
-            Some(crate::build::daemon::PreverifiedHit {
-                module: m.name.clone(),
-                artifact: entry.artifact,
-                self_digests: entry.self_digests,
-                kernel_hash,
-                is_stand_in,
-                messages: entry.messages.clone(),
-            })
-        });
-    let mut ok_set: rustc_hash::FxHashSet<&str> =
-        base.modules.iter().map(|m| m.header.module.as_str()).collect();
-    let mut out = Vec::with_capacity(candidates.len());
-    for ((m, _), hit) in candidates.into_iter().zip(verified) {
-        if let Some(hit) = hit
-            && m.imports.iter().all(|imp| ok_set.contains(imp.module.as_str()))
-        {
-            ok_set.insert(m.name.as_str());
-            out.push(hit);
-        }
-    }
-    out
 }
 
 /// [`cached_artifacts`], with each module's key in the user's cache.
@@ -9880,95 +9602,5 @@ package dep
         assert_eq!(plan.natives.len(), 1, "unrelated native library must be dropped");
         assert_eq!(plan.natives[0].library, "UsedNatLib");
         assert_eq!(plan.natives[0].modules, vec!["UsedNat"]);
-    }
-
-    #[test]
-    fn daemon_eligibility_gates_small_and_cold_dep_runs() {
-        let mk_mod = |name: String, pkg: &str| crate::build::plan::Module {
-            file: std::path::PathBuf::from(format!("{name}.lean")),
-            name,
-            package: Some(pkg.into()),
-            module: false,
-            imports: Vec::new(),
-            settings: serde_json::value::RawValue::from_string("[]".into()).unwrap(),
-            precompile: false,
-            warnings: Vec::new(),
-            olean: None,
-            lean_args: Vec::new(),
-            weak_lean_args: Vec::new(),
-            server_options: None,
-            skip_stock_olean: false,
-            cli_defines: Vec::new(),
-            raw_lean: false,
-            by_src_owner: true,
-        };
-        let mk_plan = |dep_count: usize, ws_count: usize| {
-            let mut modules = Vec::with_capacity(dep_count + ws_count);
-            for i in 0..dep_count {
-                modules.push(mk_mod(format!("Dep{i}"), "dep"));
-            }
-            for i in 0..ws_count {
-                modules.push(mk_mod(format!("Mod{i}"), "app"));
-            }
-            super::Plan {
-                root: Some("app".into()),
-                targets: Vec::new(),
-                modules,
-                env: Vec::new(),
-                natives: Vec::new(),
-                leap_only: false,
-                olean_only: false,
-                custom_targets: Vec::new(),
-                native_files: None,
-                root_lean_options: None,
-                root_lean_args: Vec::new(),
-                more_global_server_args: Vec::new(),
-                root_server_options: None,
-            }
-        };
-        fn packed_deps(plan: &super::Plan) -> rustc_hash::FxHashSet<&str> {
-            plan.modules
-                .iter()
-                .filter(|m| m.package != plan.root)
-                .map(|m| m.name.as_str())
-                .collect()
-        }
-        let empty: rustc_hash::FxHashSet<&str> = Default::default();
-
-        // 1. Cold combined run (`is_deps = true`) never spawns a daemon, even on large plans.
-        let large_both = mk_plan(32, 20);
-        assert!(!super::daemon_eligible(&large_both, &empty, true));
-
-        // 2. Small workspace (e.g. `bench/leap-build/root`: 1 dep + 2 root modules) stays off daemon
-        //    whether dependencies are cold/unpacked or packed.
-        let small = mk_plan(1, 2);
-        let small_packed = packed_deps(&small);
-        assert!(!super::daemon_eligible(&small, &empty, true));
-        assert!(!super::daemon_eligible(&small, &empty, false));
-        assert!(!super::daemon_eligible(&small, &small_packed, false));
-
-        // Unpacked sub-threshold dependencies must not count as workspace modules.
-        let small_unpacked_deps = mk_plan(10, 2);
-        assert!(!super::daemon_eligible(&small_unpacked_deps, &empty, false));
-
-        // 3. Pure-Lean workspaces enable daemon at `DAEMON_MIN_WORKSPACE_MODULES` unbuilt root modules.
-        let ws_below = mk_plan(0, super::DAEMON_MIN_WORKSPACE_MODULES - 1);
-        assert!(!super::daemon_eligible(&ws_below, &empty, false));
-        let ws_at = mk_plan(0, super::DAEMON_MIN_WORKSPACE_MODULES);
-        assert!(super::daemon_eligible(&ws_at, &empty, false));
-        let mut ws_one_present: rustc_hash::FxHashSet<&str> = Default::default();
-        ws_one_present.insert("Mod0");
-        assert!(!super::daemon_eligible(&ws_at, &ws_one_present, false));
-
-        // 4. Large dependency sets stay off during the cold combined run (`is_deps = true`),
-        //    and enable daemon for workspace runs (`is_deps = false`) with packed or unpacked deps.
-        let deps_below = mk_plan(super::DAEMON_MIN_DEP_MODULES - 1, 2);
-        let deps_below_packed = packed_deps(&deps_below);
-        assert!(!super::daemon_eligible(&deps_below, &deps_below_packed, false));
-        let deps_at = mk_plan(super::DAEMON_MIN_DEP_MODULES, 2);
-        let deps_at_packed = packed_deps(&deps_at);
-        assert!(!super::daemon_eligible(&deps_at, &empty, true));
-        assert!(super::daemon_eligible(&deps_at, &deps_at_packed, false));
-        assert!(super::daemon_eligible(&deps_at, &empty, false));
     }
 }
