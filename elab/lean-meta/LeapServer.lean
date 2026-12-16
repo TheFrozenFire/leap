@@ -793,14 +793,14 @@ private def serializeRefEntry (ident : Lsp.RefIdent) (info : Lsp.RefInfo) : Json
     ("usages", Json.arr (info.usages.map serializeRefLoc))
   ]
 
-def collectSnapRefs (text : FileMap) (snap : SnapInput) : IO (Lsp.ModuleRefs × Server.Decls) := do
+def collectSnapRefs (text : FileMap) (snap : SnapInput) : IO (Lsp.ModuleRefs × Lsp.Decls) := do
   let tree := combineInfoTrees text snap.env snap.stx snap.infoTrees
   findModuleRefs text #[tree] (localVars := true) |>.toLspModuleRefs
 
 def encodeModuleRefs (version : Nat) (modName : String) (header : SnapInput)
-    (parts : Array (Lsp.ModuleRefs × Server.Decls)) : IO String := do
+    (parts : Array (Lsp.ModuleRefs × Lsp.Decls)) : IO String := do
   let mut mergedRefs : Lsp.ModuleRefs := ∅
-  let mut mergedDecls : Server.Decls := ∅
+  let mut mergedDecls : Lsp.Decls := ∅
   for (refs, decls) in parts do
     for (ident, info) in refs do
       mergedRefs := mergedRefs.alter ident fun

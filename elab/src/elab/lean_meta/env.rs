@@ -12352,7 +12352,7 @@ fn add_decl_in<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>) -> R<Obj> {
         }
         _ => false,
     };
-    let key = Obj::<lean::Name>::of_str("Elab.async");
+    let key = lean_rt::name::mk_str(Obj::<lean::Name>::of_str("Elab"), "async");
     let nested_frontend = call.state.with_value(rt, |st| realize::in_import_root(rt, Env::lean(st.env()).scope()));
     let default = !nested_frontend && rt.elab().m.opts().elab_async;
     let async_check = can_fork && super::options::bool_in(opts.borrow(), key.borrow(), default);

@@ -818,6 +818,12 @@ impl<C: Core> Elab<C> {
         }
         if self.m.find(n).is_some() {
             self.replay_realization_of(n);
+            if let Some(made) = self.realization_of(n) {
+                for &c in made.iter() {
+                    self.note_realized(c);
+                    self.replayed.push(c);
+                }
+            }
             self.note_realized(n);
             self.aux_name_idx += 1;
             return Ok(());

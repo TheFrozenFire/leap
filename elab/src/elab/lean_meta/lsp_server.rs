@@ -192,13 +192,10 @@ pub(crate) fn encode_module_refs<C: Core>(
     header: Ref<'_>,
     parts: &[Ref<'_>],
 ) -> Result<String, String> {
-    let ver = Obj::nat(version.max(0) as u64);
-    let mod_str = Obj::string(mod_name);
-    let parts_arr = Obj::array(parts.iter().map(|p| p.to_owned()));
     let out = call_io(
         rt,
         "LeapServer.encodeModuleRefs",
-        vec![ver, mod_str, held(header), parts_arr],
+        vec![nat(version.max(0) as usize), string(mod_name), held(header), array(parts)],
     )?;
     Ok(out.borrow().str().to_owned())
 }

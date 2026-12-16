@@ -1180,7 +1180,10 @@ impl<C: Core> Elab<C> {
                 let verso = self.m.n("Lean.Parser.Command.versoCommentBody");
                 let verso_doc = group.docs.iter().any(|(_, doc, _)| doc.arg(1).kind() == verso);
                 if i + 1 < cliques || verso_doc {
-                    self.compile_queued(group.compile_end - compiled)?;
+                    let saved_aux = (self.aux_name_base, self.aux_name_idx, self.aux_name_parents.clone(), self.command_aux_name_idx);
+                    let r = self.compile_queued(group.compile_end - compiled);
+                    (self.aux_name_base, self.aux_name_idx, self.aux_name_parents, self.command_aux_name_idx) = saved_aux;
+                    r?;
                     compiled = group.compile_end;
                 }
                 for (name, attrs) in &group.members {

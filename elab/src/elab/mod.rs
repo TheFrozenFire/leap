@@ -1525,9 +1525,6 @@ impl<C: Core> Elab<C> {
                 }
             }
             SynthKind::Tactic { stx, context, kind, delay_on_mvars } => {
-                if self.m.is_assigned(id) {
-                    return Ok(true);
-                }
                 if !self.run_tactics {
                     return Ok(false);
                 }
