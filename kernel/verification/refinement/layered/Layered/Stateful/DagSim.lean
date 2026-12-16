@@ -5313,7 +5313,8 @@ private theorem dag_step_local_nameNative {F : List TranscriptM6} {W : DagWiring
           by simpa only [hf, ↓reduceIte] using hl⟩
       | false =>
         simp only [hf, Bool.false_eq_true, ↓reduceIte] at hl
-        have hcall := name_native_module_twin_src hl.views.nativeIndicesFlatNone
+        have hcall := Leap.Host.Transfer.parse.views.Input.name_native_module_src
+          (fun fm hf => by rw [hl.views.nativeIndicesFlatNone] at hf; cases hf)
           (Leap.Host.PureRun.SimpleReplies.allLegal replies) hrun'
         obtain ⟨k', hExtF, _, hstepK, hrep'⟩ :=
           name_native_module_sim (blake3 := blake3M6) hl (hsim.allModelInv j).1 (abi_strToUTF8_eq nm hn) hcall

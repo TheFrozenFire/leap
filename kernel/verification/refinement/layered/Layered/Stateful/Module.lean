@@ -38679,8 +38679,6 @@ theorem thaw_body_before_refresh {fr : snapshot.thaw.Frozen} {k : Model.FrozenK}
         snapshot.thaw.thaw' frOut threads = .ok s') ∧
       (∀ m, env.Environment.impl.name_map mid.env = .ok m → ∀ fm, m.flat = some fm →
         FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
-      (∀ fm, mid.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
       (∀ m, env.Environment.impl.decls mid.env = .ok m → ∀ fm, m.flat = some fm →
         FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
       FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord mid.views.closures := by
@@ -38828,7 +38826,7 @@ theorem thaw_body_before_refresh {fr : snapshot.thaw.Frozen} {k : Model.FrozenK}
     exact (Result.ok_injective hdeclMapC).symm
   obtain ⟨_, _, hevNameMap, _, hevDecls, _, _, _, _, _, _⟩ := loadedEnvReadFields hev
   obtain ⟨_, hdeclsFlat, _, _, _, _, _, _, _, hviewsRep, _⟩ := hfrOut.declsMatch
-  refine ⟨frOut, _, _, hfrOut, legal, run, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨frOut, _, _, hfrOut, legal, run, ?_, ?_, ?_, ?_⟩
   · intro href
     unfold snapshot.thaw.thaw'
     simp only [lift, alloc.sync.Arc.deref, bind_ok, frOut,
@@ -38845,10 +38843,6 @@ theorem thaw_body_before_refresh {fr : snapshot.thaw.Frozen} {k : Model.FrozenK}
       exact h1
     subst hmEq
     exact (hfrOut.nameMap.1.flatOK fm hfm).1
-  · intro fm hfm
-    have hnone : frOut.views.«local».flat = none := hviewsRep.localFlatNone
-    change frOut.views.«local».flat = some fm at hfm
-    rw [hnone] at hfm; cases hfm
   · intro m hm fm hfm
     unfold env.Environment.impl.decls at hm
     have hmEq : m = frOut.decls := by

@@ -773,10 +773,10 @@ local macro "scope_intern" : tactic => `(tactic| (
   dsimp only [ScopeSelectionOK] at wf
   simp only [Aeneas.Std.uncurry_apply_pair] at run ⊢
   obtain ⟨⟨result, store'⟩, mid, internRun, run⟩ := bind_body_ok run
-  obtain ⟨source, postScope, postExt⟩ := scope_intern_flat_src ⟨wf.1⟩ legal internRun
+  obtain ⟨source, postScope, postExt⟩ := scope_intern_flat_src wf.1 legal internRun
   rw [source, bind_ok]
   try simp only [Aeneas.Std.uncurry_apply_pair] at run ⊢
-  replace wf : ScopeReplayOK s₀ store' := ⟨postScope.storeWF, wf.2.trans postExt⟩
+  replace wf : ScopeReplayOK s₀ store' := ⟨postScope, wf.2.trans postExt⟩
 ))
 
 -- The recursive calls may extend the arenas before the parent interns its shifted node.

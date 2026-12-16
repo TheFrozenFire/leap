@@ -413,122 +413,6 @@ private theorem mapContainsKey_unpacked_PairArcStrU32_L000_6
   rw [hgSrc, bind_ok]
   exact (body_lift_ok h).1
 
-private theorem mapInsert_unpacked_PairArcStrU32_L000_6
-    {m m' : storage.Map (alloc.sync.Arc Str) U32} {key : alloc.sync.Arc Str} {val : U32}
-    {q rest : Cursor pureSignature}
-    (hflat : m.flat = none)
-    (h : (Twin.Body.Kernel.storage.Map.insert.i3505436252.LeapRefinement.Host.Twin.Bodies.L000_6 m key val).eval
-      (Twin.Body.Kernel.storage.Map.insert.i3505436252.LeapRefinement.Host.Twin.Bodies.L000_6 m key val).entry q =
-      .ok (m', rest)) :
-    storage.Map.insert (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
-      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
-      (core.clone.CloneArc Str) PairArcStrU32.Insts.Leap_kernelStoragePageRecord m key val = .ok m' := by
-  rw [Twin.Body.Kernel.storage.Map.insert.i3505436252.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body] at h
-  unfold storage.Map.insert
-  obtain ⟨s, hs, h⟩ := body_bind_lift_ok h
-  simp only [hs, bind_ok]
-  cases s with
-  | inr res => exact (body_lift_ok h).1
-  | inl u =>
-    cases u
-    obtain ⟨i, _, hi, h⟩ := body_bind_ok h
-    have hnotSome : ¬ core.option.Option.is_some m.flat = true := by simp [hflat, core.option.Option.is_some]
-    replace hi := (body_dite_neg hnotSome).symm.trans hi
-    have hi' : (if core.option.Option.is_some m.flat = true then do
-        let b2 ← storage.Map.contains_key
-          (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-          (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
-          alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
-          (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-          (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
-          alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
-          (core.borrow.Borrow.Blanket (alloc.sync.Arc Str))
-          PairArcStrU32.Insts.Leap_kernelStoragePageRecord m key
-        if b2 = true then Result.ok m.len else Result.ok (Usize.wrapping_add m.len 1#usize)
-      else Result.ok m.len) = .ok i := by
-      simp only [hnotSome]
-      exact (body_lift_ok hi).1
-    dsimp only
-    rw [hi', bind_ok]
-    obtain ⟨o, ho, h⟩ := body_bind_lift_ok h
-    obtain ⟨uk, huk, h⟩ := body_bind_lift_ok h
-    erw [ho, bind_ok, huk, bind_ok]
-    exact (body_lift_ok h).1
-
-/-- Replays the generated `parse.views.Input.name_native_module` body to its source call when
-`native_indices` is unpacked (`flat = none`), or directly to `(.Err _, s)` when already failed. -/
-theorem name_native_module_twin_src {own : Option InputId}
-    {s s' : parse.Input} {modIdx : U32} {modName : Str}
-    {q rest : Cursor pureSignature}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hflat : s.views.native_indices.flat = none)
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.parse.views.Input.name_native_module s modIdx modName).eval
-      (Twin.Body.Kernel.parse.views.Input.name_native_module s modIdx modName).entry q =
-      .ok ((r, s'), rest)) :
-    parse.views.Input.name_native_module s modIdx modName = .ok (r, s') := by
-  rw [Twin.Body.Kernel.parse.views.Input.name_native_module.eq_body] at h
-  unfold parse.views.Input.name_native_module
-  obtain ⟨rReady, hReady, h⟩ := body_bind_lift_ok h
-  rw [hReady, bind_ok]
-  cases rReady with
-  | Err e => exact (body_lift_ok h).1
-  | Ok _ =>
-    by_cases htx : core.option.Option.is_some s.transaction = true
-    · replace h := (body_dite_pos htx).symm.trans h
-      simp only [htx, ↓reduceIte]
-      exact (body_lift_ok h).1
-    · replace h := (body_dite_neg htx).symm.trans h
-      simp only [htx]
-      obtain ⟨bEmp, hbEmp, h⟩ := body_bind_lift_ok h
-      rw [hbEmp, bind_ok]
-      by_cases hbEmpT : bEmp = true
-      · replace h := (body_dite_pos hbEmpT).symm.trans h
-        simp only [hbEmpT, ↓reduceIte]
-        exact (body_lift_ok h).1
-      · replace h := (body_dite_neg hbEmpT).symm.trans h
-        simp only [hbEmpT]
-        obtain ⟨bMod, _, hbMod, h⟩ := body_bind_ok h
-        rw [Leap.Host.Accessors.mapContainsKey_U32_EqU32_Blanket_PairU32U32 hq hbMod, bind_ok]
-        obtain ⟨_, hpre⟩ := body_prefix _ _ hbMod
-        have hq := allReplies_suffix (hpre ▸ hq)
-        by_cases hbModT : bMod = true
-        · replace h := (body_dite_pos hbModT).symm.trans h
-          simp only [hbModT, ↓reduceIte]
-          exact (body_lift_ok h).1
-        · replace h := (body_dite_neg hbModT).symm.trans h
-          simp only [hbModT]
-          obtain ⟨bNat, _, hbNat, h⟩ := body_bind_ok h
-          rw [Leap.Host.Accessors.mapContainsKey_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr hq hbNat, bind_ok]
-          obtain ⟨_, hpre⟩ := body_prefix _ _ hbNat
-          have hq := allReplies_suffix (hpre ▸ hq)
-          by_cases hbNatT : bNat = true
-          · replace h := (body_dite_pos hbNatT).symm.trans h
-            simp only [hbNatT, ↓reduceIte]
-            exact (body_lift_ok h).1
-          · replace h := (body_dite_neg hbNatT).symm.trans h
-            simp only [hbNatT]
-            obtain ⟨bIdx, _, hbIdx, h⟩ := body_bind_ok h
-            rw [mapContainsKey_unpacked_PairArcStrU32_L000_6 hflat hbIdx, bind_ok]
-            obtain ⟨_, hpre⟩ := body_prefix _ _ hbIdx
-            have hq := allReplies_suffix (hpre ▸ hq)
-            by_cases hbIdxT : bIdx = true
-            · replace h := (body_dite_pos hbIdxT).symm.trans h
-              simp only [hbIdxT, ↓reduceIte]
-              exact (body_lift_ok h).1
-            · replace h := (body_dite_neg hbIdxT).symm.trans h
-              simp only [hbIdxT]
-              obtain ⟨arcNm, harcNm, h⟩ := body_bind_lift_ok h
-              rw [harcNm, bind_ok]
-              obtain ⟨arcCl, harcCl, h⟩ := body_bind_lift_ok h
-              rw [harcCl, bind_ok]
-              obtain ⟨nm', _, hnm', h⟩ := body_bind_ok h
-              rw [Leap.Host.Accessors.mapInsert_U32_Arc_Str_EqU32_CloneU32_PairU32ArcStr hq hnm', bind_ok]
-              obtain ⟨ni', _, hni', h⟩ := body_bind_ok h
-              rw [mapInsert_unpacked_PairArcStrU32_L000_6 hflat hni', bind_ok]
-              exact (body_lift_ok h).1
-
 /-- On a poisoned input (`transaction_failed = true`), `name_native_module` refuses at
 `transaction_ready` and leaves the input unchanged. -/
 theorem name_native_module_failed_twin {s s' : parse.Input} {modIdx : U32} {modName : Str}
@@ -7343,7 +7227,7 @@ theorem thaw_body_to_src {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.F
       (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw' fr threads).entry q = .ok (s', rest)) :
     ∃ frOut : alloc.sync.Arc snapshot.thaw.Frozen,
       RepFrozen frOut k s₀ ∧ snapshot.thaw.thaw' frOut threads = .ok s' := by
-  obtain ⟨frOut, mid, qTail, hfrOut, hlegalTail, hrefRun, hthawOfRef, hfmN, _, hfmD, hfmC⟩ :=
+  obtain ⟨frOut, mid, qTail, hfrOut, hlegalTail, hrefRun, hthawOfRef, hfmN, hfmD, hfmC⟩ :=
     thaw_body_before_refresh hfr legal run
   have hrefSrc : parse.views.Input.refresh_context mid false = .ok s' :=
     Leap.Host.Transfer.parse.views.Input.refresh_context_src hfmN hfmD (fun _ _ => hfmC) hlegalTail hrefRun

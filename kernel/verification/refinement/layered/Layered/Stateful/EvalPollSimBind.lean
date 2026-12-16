@@ -6,8 +6,8 @@ import LeapRefinement.Transfer.Twin.TermLevels
 import Layered.Check.InputPrefix
 
 /-! Row-T transfer proofs for `term.Terms.{node, constant, abstract_range, abstract_free}`
-and `check.Checker.{local, bind}` under `EvalTransferWF` (`FlatBaseOK` on mutable hint maps),
-`TermStoreWF`/`LevelArenaWF` for `EvalPollSim`. -/
+and `check.Checker.{local, bind}` under `EvalTransferWF` and `TermStoreWF`/`LevelArenaWF` for
+`EvalPollSim`. -/
 
 namespace Layered.Stateful.EvalPollSim
 
@@ -15,10 +15,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
 open Leap.Refinement.Terms Leap.Host.Accessors Leap.Host.Transfer Layered.Stateful Layered.Check
 open scoped Model.ProofParts
-
-/-- Minimal physical store WF for replaying expression-storage writes. -/
-structure ScopeFlatWF (s : scope_backend.Storage) : Prop where
-  storeWF : TermStoreWF s
 
 /-- Minimal physical `term.Terms` WF for replaying `Terms.{node, constant, abstract_range, abstract_free}`. -/
 structure TermsFlatWF (t : term.Terms) : Prop where
@@ -131,7 +127,7 @@ theorem _root_.Leap.Host.Transfer.check.Checker.named_const_flat_src
       cases Result.ok_injective (body_lift_ok run).1
       exact ⟨rfl, post, universes, ⟨rfl, rfl, hPrefix⟩, rfl⟩
 
-/-! ### `Storage.Insts.Leap_kernelScope_storeStore.intern` under `ScopeFlatWF` -/
+/-! ### `Storage.Insts.Leap_kernelScope_storeStore.intern` under `TermStoreWF` -/
 
 private theorem nodeSpec_wf_extend {s : scope_backend.Storage} {node : expr_ast.Node}
     {out : Option U32 × scope_backend.Storage} (wf : TermStoreWF s)
@@ -147,37 +143,37 @@ private theorem nodeSpec_wf_extend {s : scope_backend.Storage} {node : expr_ast.
 theorem scope_intern_flat_src
     {s : scope_backend.Storage} {shape : scope_store.Shape}
     {out : Option U32 × scope_backend.Storage} {o : Option InputId} {q rest : Cursor pureSignature}
-    (pre : ScopeFlatWF s) (legal : AllReplies (LegalReply pureClosures o) q)
+    (pre : TermStoreWF s) (legal : AllReplies (LegalReply pureClosures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape).eval
       (Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape).entry q =
         Result.ok (out, rest)) :
     scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = Result.ok out ∧
-      ScopeFlatWF out.2 ∧ TermArenasExtend s out.2 := by
+      TermStoreWF out.2 ∧ TermArenasExtend s out.2 := by
   have call := Leap.Host.Transfer.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_src
-    pre.storeWF legal run
+    pre legal run
   have hwfExt : TermStoreWF out.2 ∧ TermArenasExtend s out.2 := by
     cases shape with
     | Rigid key =>
       obtain ⟨idx, next⟩ := out
       rw [Layered.Terms.intern_rigid_same call]
-      exact ⟨pre.storeWF, TermArenasExtend.refl _⟩
+      exact ⟨pre, TermArenasExtend.refl _⟩
     | Bound index =>
-      exact nodeSpec_wf_extend pre.storeWF (Layered.Terms.intern_bound_spec pre.storeWF call)
+      exact nodeSpec_wf_extend pre (Layered.Terms.intern_bound_spec pre call)
     | App a b =>
-      exact nodeSpec_wf_extend pre.storeWF (Layered.Terms.intern_binary_spec (.inl rfl) pre.storeWF call)
+      exact nodeSpec_wf_extend pre (Layered.Terms.intern_binary_spec (.inl rfl) pre call)
     | Bind lambda a b =>
       cases lambda
-      · exact nodeSpec_wf_extend pre.storeWF (Layered.Terms.intern_binary_spec (.inr (.inr rfl)) pre.storeWF call)
-      · exact nodeSpec_wf_extend pre.storeWF (Layered.Terms.intern_binary_spec (.inr (.inl rfl)) pre.storeWF call)
+      · exact nodeSpec_wf_extend pre (Layered.Terms.intern_binary_spec (.inr (.inr rfl)) pre call)
+      · exact nodeSpec_wf_extend pre (Layered.Terms.intern_binary_spec (.inr (.inl rfl)) pre call)
     | Let a v b =>
       unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern at call
       simp only [scope_backend.make_node, bind_ok] at call
-      exact nodeSpec_wf_extend pre.storeWF (Layered.Terms.storage_node_spec pre.storeWF call)
+      exact nodeSpec_wf_extend pre (Layered.Terms.storage_node_spec pre call)
     | Proj n i a =>
       unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern at call
       simp only [scope_backend.make_node, bind_ok] at call
-      exact nodeSpec_wf_extend pre.storeWF (Layered.Terms.storage_node_spec pre.storeWF call)
-  exact ⟨call, ⟨hwfExt.1⟩, hwfExt.2⟩
+      exact nodeSpec_wf_extend pre (Layered.Terms.storage_node_spec pre call)
+  exact ⟨call, hwfExt.1, hwfExt.2⟩
 
 /-! ### `Terms.abstract_range` and `Terms.abstract_free` under `TermsFlatWF` -/
 
@@ -464,9 +460,9 @@ theorem terms_abstract_free_flat_src {t : term.Terms} {e var depth : U32}
   obtain ⟨_, before⟩ := body_prefix _ _ node
   replace legal := allReplies_suffix (before ▸ legal)
   obtain ⟨⟨resOpt, s2⟩, _, abstract, run⟩ := body_bind_ok run
-  let Inv : scope_backend.Storage → Prop := fun s => ScopeFlatWF s ∧ TermArenasExtend t1.scope s
+  let Inv : scope_backend.Storage → Prop := fun s => TermStoreWF s ∧ TermArenasExtend t1.scope s
   obtain ⟨hclose, hs2, hext2⟩ := close_atom_of_intern_src (Inv := Inv)
-    (fun s h => ⟨h.1.storeWF.packed, h.1.storeWF.extra, h.1.storeWF.free_bounds⟩)
+    (fun s h => ⟨h.1.packed, h.1.extra, h.1.free_bounds⟩)
     (fun {s shape x q rest} hInv hleg hrun => by
       obtain ⟨hsrc, hwf', hext'⟩ := scope_intern_flat_src hInv.1 hleg hrun
       exact ⟨hsrc, hwf', TermArenasExtend.trans hInv.2 hext'⟩)
@@ -474,15 +470,15 @@ theorem terms_abstract_free_flat_src {t : term.Terms} {e var depth : U32}
       unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract at hsave
       obtain ⟨_, _, hret⟩ := bind_eq_ok hsave
       cases Result.ok_injective hret
-      exact ⟨⟨{ hInv.1.storeWF with }⟩, { hInv.2 with }⟩)
-    ⟨⟨ht1.storeWF⟩, TermArenasExtend.refl _⟩ legal abstract
+      exact ⟨{ hInv.1 with }, { hInv.2 with }⟩)
+    ⟨ht1.storeWF, TermArenasExtend.refl _⟩ legal abstract
   simp only [hclose, bind_ok, Aeneas.Std.uncurry_apply_pair]
   have finish := (body_lift_ok run).1
   obtain ⟨idx, hidx, hret⟩ := bind_eq_ok finish
   cases Result.ok_injective hret
   have hpre2 : TermsPrefix t1 { t1 with scope := s2 } :=
-    termsPrefix_of_extend ht1.storeWF hs2.storeWF hext2 rfl
-  exact ⟨finish, ⟨hs2.storeWF, ht1.levelsWF⟩, hu1, TermsPrefix.trans hpre1 hpre2⟩
+    termsPrefix_of_extend ht1.storeWF hs2 hext2 rfl
+  exact ⟨finish, ⟨hs2, ht1.levelsWF⟩, hu1, TermsPrefix.trans hpre1 hpre2⟩
 
 /-! ### `check.Checker.local` and `check.Checker.bind` transfers -/
 
