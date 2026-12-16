@@ -2104,9 +2104,9 @@ impl<H: Host> Rt<H> {
     }
 
     /// Prepare `f`'s code now ([`crate::learned`]).
-    pub(crate) fn code_of(&mut self, f: u32) { self.code(f); }
+    pub(crate) fn code_of(&mut self, f: u32) { self.cached_code(f); }
 
-    fn decode_or_load_prog(&mut self, f: u32) -> Prog {
+    fn code(&mut self, f: u32) -> Prog {
         // Preparing an IR function body on first call (decoding literals / interning names) is runtime setup, not
         // command work (ideas/heartbeats.md, rule 6): restore the heartbeat counter on every exit from the slow path.
         struct RestoreBeats(u64);
@@ -2173,11 +2173,11 @@ impl<H: Host> Rt<H> {
         p
     }
 
-    fn code(&mut self, f: u32) -> &'static Prog {
+    fn cached_code(&mut self, f: u32) -> &'static Prog {
         if let Some(c) = self.fns[f as usize].code {
             return c;
         }
-        let c: &'static Prog = Box::leak(Box::new(self.decode_or_load_prog(f)));
+        let c: &'static Prog = Box::leak(Box::new(self.code(f)));
         self.fns.set_code(f as usize, c);
         let fun = &self.fns[f as usize];
         if matches!(fun.kind, Kind::Ir) && c.np > 0 && fun.native.is_none() {
@@ -2685,7 +2685,7 @@ impl<H: Host> Rt<H> {
                 if self.trace {
                     eprintln!("[ir] {} {:x?}", fun.name().to_string(), args);
                 }
-                let code = self.code(f);
+                let code = self.cached_code(f);
                 self.enter(f, code, args)
             }
         }
@@ -2709,7 +2709,7 @@ impl<H: Host> Rt<H> {
         {
             self.call_native(n, args)
         } else {
-            let code = self.code(f);
+            let code = self.cached_code(f);
             self.enter(f, code, args)
         };
         if outer && let Some(p) = &mut self.profile { p.sample(&[f]); }
@@ -2744,7 +2744,7 @@ impl<H: Host> Rt<H> {
                 && !fun.head.as_ref().is_some_and(|h| args.is_empty() && h.params_is_empty())
             {
                 let metered = self.meter_switch(1);
-                let prog = self.decode_or_load_prog(f);
+                let prog = self.code(f);
                 let r = self.enter(f, &prog, args);
                 self.meter_switch(metered);
                 return r;
@@ -2882,7 +2882,7 @@ impl<H: Host> Rt<H> {
         } else if let Some(code) = self.fns[f as usize].code {
             self.enter(f, code, &[])?
         } else {
-            let prog = self.decode_or_load_prog(f);
+            let prog = self.code(f);
             self.enter(f, &prog, &[])?
         };
         let ret_obj = self.fns[f as usize].head.as_ref().unwrap().ret.is_obj();
