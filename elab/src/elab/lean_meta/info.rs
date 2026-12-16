@@ -2425,6 +2425,8 @@ mod tests {
                 drop(refrozen);
                 let frozen_addr = rust_frozen.borrow().addr();
                 drop(rust_frozen);
+                drop(lean_frozen);
+                drop(tree_orig);
                 rt.host.frozen_mctxs.forget_tactics();
                 assert!(!rt.host.frozen_mctxs.frozen_trees.contains_key(&frozen_addr), "unreferenced frozen tree should be swept");
             });
