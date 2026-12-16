@@ -35144,26 +35144,27 @@ private theorem front_nested_free {input cur : parse.Input} {inds : Slice induct
 private theorem front_ctor_sig {s : parse.Input} {inds : List inductive.Ind}
     {ctors : List inductive.Ctor} {header : inductive.BlockHeader} {b : BlockDecl}
     (den : DenotesBlockInputs s inds ctors header b) {c : inductive.Ctor} (mem : c ∈ ctors) :
-    ∃ sig, DenotesSig s c.d sig ∧ c.d.«partial» = false := by
+    ∃ t ∈ b.types, ∃ cd ∈ t.ctors, DenotesSig s c.d cd.sig ∧
+      c.d.«partial» = false ∧ c.d.unsafe_ = cd.unsafeFlag := by
   obtain ⟨-, -, order, -, -, -, parents, -, sigs⟩ := den
   have parent := parents c mem
   rw [order] at parent
   obtain ⟨i, hi, eq⟩ := List.mem_map.mp parent
-  obtain ⟨t, -, rel⟩ := HostBridge.forall₂_mem_right sigs.flip hi
+  obtain ⟨t, ht, rel⟩ := HostBridge.forall₂_mem_right sigs.flip hi
   have inside : c ∈ ctors.filter (fun d => d.induct == i.d.name) :=
     List.mem_filter.mpr ⟨mem, by simp [eq]⟩
   obtain ⟨j, hj, hjc⟩ := List.mem_iff_getElem.mp inside
   have zipped : (c, j) ∈ (ctors.filter (fun d => d.induct == i.d.name)).zipIdx :=
     List.mem_zipIdx_iff_getElem?.mpr (by simp [hj, hjc])
-  obtain ⟨cd, -, h⟩ := HostBridge.forall₂_mem_right rel.2.2.2.2.2.2.2.2.flip zipped
-  exact ⟨cd.sig, h.1, h.2.2.1⟩
+  obtain ⟨cd, hcd, h⟩ := HostBridge.forall₂_mem_right rel.2.2.2.2.2.2.2.2.flip zipped
+  exact ⟨t, ht, cd, hcd, h.1, h.2.2.1, h.2.2.2.2.2.2.2⟩
 
 private theorem front_ctor_raw {s : parse.Input} {inds : List inductive.Ind}
     {ctors : List inductive.Ctor} {header : inductive.BlockHeader} {b : BlockDecl}
     (den : DenotesBlockInputs s inds ctors header b) :
     ∀ c ∈ ctors, ∃ t, RawTermDenotes (termCell s.t.scope) c.d.ty t := by
   intro c hc
-  obtain ⟨_, sig, -⟩ := front_ctor_sig den hc
+  obtain ⟨_, _, _, _, sig, -⟩ := front_ctor_sig den hc
   exact DenotesTerm.exists_raw sig.2.2
 
 private theorem front_metadata {s : parse.Input} {inds : Slice inductive.Ind}
@@ -35186,7 +35187,7 @@ private theorem front_metadata {s : parse.Input} {inds : Slice inductive.Ind}
     obtain ⟨_, -, h⟩ := HostBridge.forall₂_mem_right den.2.2.2.2.2.2.2.2.flip hi
     exact ⟨(types i hi).1, h.2.2.1⟩
   · intro c hc
-    obtain ⟨_, -, part⟩ := front_ctor_sig den hc
+    obtain ⟨_, _, _, _, _, part, -⟩ := front_ctor_sig den hc
     exact ⟨(cs c hc).1, part, idC c hc⟩
   · intro i hi
     obtain ⟨-, count, params, names⟩ := types i hi
@@ -37473,7 +37474,7 @@ private theorem nested_new_discover_params {s cur mid : parse.Input} {g : RepGho
     ∃ P, P.length = b.params ∧ P.map Prod.fst = List.range b.params ∧
       (∃ h0 : 0 < b.types.length, ParamOpenAt unary binary (b.types[0]'h0).sig.type.toOpen 0 P) ∧
       (∀ priv, BlockStageParams mid priv nst.params nst.locals P) ∧
-      (∃ qs, List.Forall₂ (VarOK mid.t.scope nst.locals) nst.params.val qs ∧ TeleScoped (fun _ => False) qs ∧
+      (∃ qs, OpenedRun mid.t.scope nst.locals nst.params.val qs ∧ TeleScoped (fun _ => False) qs ∧
         ValueFree nst.locals qs ∧ qs.map (fun q => q.1.val) = List.range b.params) ∧
       ∀ p ∈ P, ∀ priv, (OpenTerm.close priv p.2).toOpen = p.2 := by
   obtain ⟨grow, core, good⟩ := nested_new_stage_core hmid.toBlockStageCore hinputs hnew
@@ -37530,7 +37531,101 @@ private theorem nested_new_discover_params {s cur mid : parse.Input} {g : RepGho
   obtain ⟨P, sameIds, length, ids, param, paired, pub⟩ := block_new_model (nst := nst) den core.store.keys
     wf.terms.locals gadgets find (ty.mono grow) (read.mono grow.2.2.1.cells) opened values raw
   rw [size] at ids
-  refine ⟨P, length.trans size, ids, ⟨h0, param⟩, paired, ⟨qs, opened.1, tele, values, sameIds.symm.trans ids⟩, pub⟩
+  refine ⟨P, length.trans size, ids, ⟨h0, param⟩, paired, ⟨qs, opened, tele, values, sameIds.symm.trans ids⟩, pub⟩
+
+private theorem block_discovery_flags {cur : parse.Input} {inds : List inductive.Ind}
+    {ctors : List inductive.Ctor} {hdr : inductive.BlockHeader} {b : BlockDecl}
+    (den : DenotesBlockInputs cur inds ctors hdr b) (safe : blockSafeB b = true) :
+    (∀ i ∈ inds, i.d.unsafe_ = false ∧ i.d.«partial» = false) ∧
+    ∀ c ∈ ctors, c.d.unsafe_ = false ∧ c.d.«partial» = false := by
+  have sigs := den.2.2.2.2.2.2.2.2
+  simp only [blockSafeB, List.all_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at safe
+  constructor
+  · intro i hi
+    obtain ⟨t, ht, rel⟩ := Layered.Check.forall₂_mem_left_mem sigs hi
+    exact ⟨rel.2.2.2.2.2.2.2.1.trans (safe t ht).1, rel.2.2.1⟩
+  · intro c hc
+    obtain ⟨t, ht, cd, hcd, _, part, flag⟩ := front_ctor_sig den hc
+    exact ⟨flag.trans ((safe t ht).2 cd hcd), part⟩
+
+private theorem block_peel_before_growth {a b : scope_backend.Storage} {e body : U32}
+    {n : Nat} {r : RawTerm} (ext : TermArenasExtend a b)
+    (read : RawTermDenotes (termCell a) e r) (peel : PeelsPis b n e body) :
+    PeelsPis a n e body := by
+  induction peel generalizing r with
+  | zero => exact .zero
+  | succ cell _ ih =>
+    obtain ⟨node, orig⟩ := rawTermDenotes_cell read
+    cases Option.some.inj (cell.symm.trans (ext.cells _ _ orig))
+    obtain ⟨_, _, _, _, tail⟩ := raw_inv orig read
+    exact .succ orig (ih tail)
+
+private theorem block_discovery_seeds {cur mid : parse.Input} {inds : List inductive.Ind}
+    {ctors : List inductive.Ctor} {hdr : inductive.BlockHeader} {b : BlockDecl}
+    (den : DenotesBlockInputs cur inds ctors hdr b)
+    (closed : ∀ c ∈ ctors, TermClosed cur.t c.d.ty)
+    (grow : ArenasExtend cur mid)
+    (checked : ∀ c ∈ ctors, ∃ (t : term.Terms) (k : Usize), TermArenasExtend mid.t.scope t.scope ∧
+      inductive.pi_arity t c.d.ty = .ok k ∧ b.params ≤ k.val) :
+    ∃ seeds, BlockSeeds b seeds := by
+  apply block_seeds_of_peels den closed
+  intro c hc
+  obtain ⟨t, k, ext, arity, bound⟩ := checked c hc
+  obtain ⟨body, peel⟩ := mayHave_pi_arity_loop t _ _ _ arity b.params (by simpa using bound)
+  obtain ⟨_, raw⟩ := front_ctor_raw den c hc
+  exact ⟨body, block_peel_before_growth (grow.2.2.1.trans ext) raw peel⟩
+
+private theorem block_discovery_scoped {s cur mid out : parse.Input} {g : RepGhost}
+    {rows : List Model.Row} {checks : nbe.Store} {nst nst' : inductive.Nested}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {qs : List (U32 × RawTerm)} {b : BlockDecl} {hdr : inductive.BlockHeader}
+    (stage : BlockStageNeutral s g rows List.nil mid checks) (wf : NestedWF nst mid)
+    (grow : ArenasExtend cur mid)
+    (is : nst.inds.val = inds.val) (cs : nst.ctors.val = ctors.val)
+    (safe : nst.unsafe_ = false) (mapping : nst.mapping.val = [])
+    (memo : nst.replaced.contents.entries = [])
+    (opened : OpenedRun mid.t.scope nst.locals nst.params.val qs) (tele : TeleScoped (fun _ => False) qs)
+    (size : qs.length = b.params) (den : DenotesBlockInputs cur inds.val ctors.val hdr b)
+    (blockSafe : blockSafeB b = true)
+    (hclosedInds : ∀ i ∈ inds.val, TermClosed cur.t i.d.ty)
+    (hclosedCtors : ∀ c ∈ ctors.val, TermClosed cur.t c.d.ty)
+    (hfieldsC : ∀ c ∈ ctors.val, c.fields.val ≤ 2 ^ 32)
+    (run : inductive.Nested.replace_ctors nst mid = .ok (.Ok (), nst', out)) :
+    NestedRestoreAt out.t.scope nst' qs ∧ nst'.unsafe_ = false ∧
+    (∀ i ∈ nst'.inds.val, TermClosed out.t i.d.ty ∧ i.d.unsafe_ = false) ∧
+    (∀ c ∈ nst'.ctors.val, TermClosed out.t c.d.ty ∧ c.fields.val ≤ 2 ^ 32 ∧ c.d.unsafe_ = false) ∧
+    (∀ p ∈ nst'.mapping.val, ∃ (n : U32) (us : List U32) (args : List RawTerm),
+      RawTermDenotes (termCell out.t.scope) p.2 (args.foldl .app (.const n us)) ∧
+      ∀ a ∈ args, a.looseBound = 0) ∧
+    (nst'.mapping.val ≠ [] → ∃ i ∈ inds.val, ∃ c ∈ nst'.ctors.val, c.induct = i.d.name ∧
+      ∃ p ∈ nst'.mapping.val, MentionsName out.t c.d.ty p.1) ∧
+    ∃ seeds, BlockSeeds b seeds := by
+  obtain ⟨indFlags, ctorFlags⟩ := block_discovery_flags den blockSafe
+  have phys := stage.store.terms
+  have env := EnvOK.of_live_cached stage.stageLive stage.context stage.nameMapTotal stage.spellingRoute
+  have goodI : ∀ i ∈ nst.inds.val, DeclFacts mid.t mid.env i.d ∧ i.d.unsafe_ = false := by
+    intro i hi
+    have mem := is ▸ hi
+    have flags := indFlags i mem
+    exact ⟨⟨termClosed_mono (hclosedInds i mem) grow.2.2.1, fun _ _ _ => flags,
+      (wf.inds i hi).1.1⟩, flags.1⟩
+  have goodC : ∀ c ∈ nst.ctors.val, DeclFacts mid.t mid.env c.d ∧ c.fields.val ≤ 2 ^ 32 ∧
+      c.d.unsafe_ = false := by
+    intro c hc
+    have mem := cs ▸ hc
+    have flags := ctorFlags c mem
+    exact ⟨⟨termClosed_mono (hclosedCtors c mem) grow.2.2.1, fun _ _ _ => flags,
+      (wf.ctors c hc).1.1⟩, hfieldsC c mem, flags.1⟩
+  obtain ⟨rest, saf, fi, fc, spines, hit, arity⟩ := nested_replace_ctors_scoped phys.store phys.levels phys.inst env stage.store.keys.tables
+    stage.store.compactNone wf.noLocalNames safe mapping memo opened tele goodI goodC run
+  rw [cs, size] at arity
+  refine ⟨rest, saf, fi, fc, spines, ?_, block_discovery_seeds den hclosedCtors grow arity⟩
+  intro nonempty
+  obtain ⟨orig, mem, c, hc, parent, mention⟩ := hit nonempty
+  have parentMem := den.2.2.2.2.2.2.1 orig (cs ▸ mem)
+  rw [den.2.2.1] at parentMem
+  obtain ⟨i, hi, eq⟩ := List.mem_map.mp parentMem
+  exact ⟨i, hi, c, hc, parent.trans eq.symm, mention⟩
 
 /-- m3-inductive §2.2 N1. Discovery produces the catalogue, the registry and the expanded trees.
 Container coordinates and arities are read from the host before N3 builds its constructor evidence.
