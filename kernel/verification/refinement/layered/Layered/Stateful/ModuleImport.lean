@@ -14342,20 +14342,18 @@ private theorem replay_prefix_refusal_or_block_continuation {owner : Option Inpu
       replayStorageFailure rep.packed rep.marks ⟨rep.caches.baseHolder, rep.caches.constant⟩
         growTables packedTables tablesShape tableTermBacking tableEnvBacking journalTables written
     have viewTables : afterTables.views = input.views := congrArg (·.views) tablesShape
-    have ⟨loc, mint, copies, closures⟩ : afterTables.views.«local».flat = none ∧
-        afterTables.views.minted.flat = none ∧ afterTables.views.copy_of.flat = none ∧
+    have ⟨loc, closures⟩ : afterTables.views.«local».flat = none ∧
         FlatBaseOK GetKind.VecU64.kind.record afterTables.views.closures := by
       rw [viewTables]
-      exact ⟨rep.views.localFlatNone, rep.views.copyMapsUnpacked.1, rep.views.copyMapsUnpacked.2,
-        rep.views.viewsBases.2⟩
+      exact ⟨rep.views.localFlatNone, rep.views.viewsBases.2⟩
     cases read with
     | Err _ =>
       have returned := (body_lift_ok run).1
       exact .inl ⟨returned, congrArg (·.2.views.«local».flat) (Result.ok_injective returned) ▸ loc⟩
     | Ok done =>
       obtain ⟨⟨read, afterDir, dirTail, dirRows⟩, _, dirRun, run⟩ := body_bind_ok run
-      obtain ⟨dirAt, localDir, _, _, closureDir⟩ :=
-        ImportTransfer.read_directory_src packedTables loc mint copies closures legal dirRun
+      obtain ⟨dirAt, localDir, closureDir⟩ :=
+        ImportTransfer.read_directory_src packedTables loc closures legal dirRun
       have legal := replay_source_replies legal dirRun
       refine replay_prefix_bind dirAt ?_
       cases read with
@@ -15378,15 +15376,13 @@ theorem import_replay_success_src {owner : Option InputId}
         tablesShape, declsTables, termsTables, _, _, _⟩ :=
         replayTablesPacked rep.packed rep.marks.journaled emptyNames depNames emptyLevels depLevels tablesAt
       have viewTables : afterTables.views = input.views := congrArg (·.views) tablesShape
-      have ⟨loc, mint, copies, closures⟩ : afterTables.views.«local».flat = none ∧
-          afterTables.views.minted.flat = none ∧ afterTables.views.copy_of.flat = none ∧
+      have ⟨loc, closures⟩ : afterTables.views.«local».flat = none ∧
           FlatBaseOK GetKind.VecU64.kind.record afterTables.views.closures := by
         rw [viewTables]
-        exact ⟨rep.views.localFlatNone, rep.views.copyMapsUnpacked.1, rep.views.copyMapsUnpacked.2,
-          rep.views.viewsBases.2⟩
+        exact ⟨rep.views.localFlatNone, rep.views.viewsBases.2⟩
       obtain ⟨⟨read, afterDir, dirTail, dirRows⟩, _, dirRun, run⟩ := body_bind_ok run
-      obtain ⟨dirAt, localDir, _, _, closureDir⟩ :=
-        ImportTransfer.read_directory_src packedTables loc mint copies closures legal dirRun
+      obtain ⟨dirAt, localDir, closureDir⟩ :=
+        ImportTransfer.read_directory_src packedTables loc closures legal dirRun
       have legal := replay_source_replies legal dirRun
       apply And.imp (Layered.Check.bind_ok_of dirAt) id
       cases read with
