@@ -1230,6 +1230,5 @@ theorem restore_recursors_ok {nst : inductive.Nested} {inp inp' : parse.Input}
     (fun d hd => ⟨hrows d hd, RowNoLit.of_off⟩)
   exact ⟨he, hg, fun d hd => (hres d hd).1⟩
 
-#print axioms restore_recursors_ok
 
 end Layered.Check

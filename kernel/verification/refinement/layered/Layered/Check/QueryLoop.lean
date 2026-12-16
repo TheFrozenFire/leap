@@ -92,15 +92,6 @@ theorem query_loop_passes (params : alloc.vec.Vec U32) (q : parse.query.Query) (
     obtain ⟨t', s', ck', ck'', passes, last, hout⟩ := ih _ _ _ _ run
     exact ⟨t', s', ck', ck'', .retry ⟨chk, hans, hwant⟩ hauth passes, last, hout⟩
 
-/-- A returning query passes its guards, runs zero or more authorization rounds and answers from the pass of its final round. -/
-theorem query_last_pass {inp out : parse.Input} {params : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize}
-    {answer : parse.query.Answer} (run : parse.query.Input.query' inp params q n = Result.ok (.Ok answer, out)) :
-    ∃ ready store t s ck ck', QueryStart inp q ready store ∧
-      QueryPasses ready.env params q n ready.t store (t, s) ∧
-      QueryPass ready.env params q n t s ck (.Ok answer) ck' none ∧ out = { ready with t := ck'.en.t } := by
-  obtain ⟨flushed, ready, known, hm, store, hf, guards, hk, hp, hs, loop, -⟩ := query_loop_entry_verdicts run
-  obtain ⟨t, s, ck, ck', passes, last, hout⟩ := query_loop_passes params q n ready store _ out loop
-  exact ⟨ready, store, t, s, ck, ck', ⟨flushed, known, hm, hf, guards, hk, hp, hs⟩, passes, last, hout⟩
 
 /-- The first pass starts from the live receipts of the post-guard input. -/
 theorem QueryStart.verdicts {inp ready : parse.Input} {q : parse.query.Query} {store : nbe.Store}

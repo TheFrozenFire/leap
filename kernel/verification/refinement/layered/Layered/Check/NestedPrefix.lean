@@ -1171,7 +1171,8 @@ private theorem auxNameFresh {nst nst' : inductive.Nested} {inp out : parse.Inpu
   obtain ⟨fields, names, nested, hfresh⟩ := auxNameLoopFrame j _ _ _ call ht hc
   exact ⟨fields, names, nested, loopNone _ _ _ call noneLocal, hfresh⟩
 
-private theorem nestedInstantiateFields {ns : inductive.Nested} {inp out : parse.Input}
+/-- `Nested.instantiate_params` mutates only the term store `t`. -/
+theorem nestedInstantiateFields {ns : inductive.Nested} {inp out : parse.Input}
     {e : U32} {params : Slice U32} {r}
     (h : inductive.Nested.instantiate_params ns inp e params = .ok (r, out)) :
     out = { inp with t := out.t } := by
@@ -1187,7 +1188,8 @@ private theorem nestedInstantiateFields {ns : inductive.Nested} {inp out : parse
   unwind h
   exact loopKeeps _ _ _ _ h
 
-private theorem nestedBindFields {ns : inductive.Nested} {inp out : parse.Input}
+/-- `Nested.bind` mutates only the term store `t`. -/
+theorem nestedBindFields {ns : inductive.Nested} {inp out : parse.Input}
     {e r : U32} {lam : Bool}
     (h : inductive.Nested.bind ns inp e lam = .ok (r, out)) :
     out = { inp with t := out.t } := by
@@ -2250,7 +2252,7 @@ private theorem openedNodup {nodes : scope_backend.Storage} {locals : alloc.vec.
   | @cons v q vs qs first paired ih =>
     rw [List.pairwise_cons] at order
     refine List.nodup_cons.mpr ⟨fun hv => ?_, ih order.2⟩
-    obtain ⟨r, mem, next⟩ := forall₂_exists_left paired.flip v hv
+    obtain ⟨r, mem, next⟩ := forall₂_mem_right_mem paired.flip v hv
     obtain ⟨_, _, cell1, _, _⟩ := first
     obtain ⟨_, _, cell2, _, _⟩ := next
     have eq := expr_ast.Node.Free.inj (Option.some.inj (cell1.symm.trans cell2))
@@ -3711,7 +3713,7 @@ private theorem nestedHitScopedLit {gL : LitGate} {Allow : U32 → Prop} {T : Ty
         refine ⟨⟨_, readHead, fun j occ => free j (freeIn_spine_head occ), fun hl => hnl (rawBad_spine_head hl)⟩,
           read, ho, argsOK, ?_⟩
         intro p mem
-        obtain ⟨r, mr, hr⟩ := forall₂_exists_left readArgs.flip p mem
+        obtain ⟨r, mr, hr⟩ := forall₂_mem_right_mem readArgs.flip p mem
         exact ⟨r, hr, fun j occ => free j (freeIn_spine_arg mr occ), fun hl => hnl (rawBad_spine_arg mr hl)⟩
   | _ => cases Result.ok_injective h
 
@@ -3719,7 +3721,7 @@ private theorem NestedRestoreAtLit.paramsScoped {gL : LitGate} {Allow : U32 → 
     {self : inductive.Nested} {pqs : List (U32 × RawTerm)} (restore : NestedRestoreAtLit nodes gL self pqs) :
     ∀ p ∈ self.params.val, RawScopedBad nodes gL Allow p (paramsF pqs) := by
   intro p mem
-  obtain ⟨q, hq, _, _, cell, _, _⟩ := forall₂_exists_left restore.2.1.1.flip p mem
+  obtain ⟨q, hq, _, _, cell, _, _⟩ := forall₂_mem_right_mem restore.2.1.1.flip p mem
   exact ⟨.free q.1, .free cell, fun j occ => .inr ⟨q, hq, congrArg UScalar.val occ⟩, fun hl => hl⟩
 
 private theorem nestedHitScoped {T : Type} {check : core.ops.function.FnOnce T (Slice U32) Bool}
@@ -4346,32 +4348,6 @@ private theorem prepareNested {gL : LitGate} {Allow : U32 → Prop} {W0 : Nbe.Wo
       cases hmem
   exact ⟨pqs, G1, shape1, grow1, ih, checksHolder, vk, store1⟩
 
-/-- A safe nested prefix passes its original safety flag to the generated block. -/
-theorem nested_prefix_safe {rows : U32 → Option env.Decl} {inp inp1 inp2 : parse.Input}
-    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {nst nst1 nst2 : inductive.Nested}
-    {G : Ghost} {checks checks1 : nbe.Store} {nested : Usize}
-    (hok : StoreOK inp.t.u.levels inp.t.scope) (hw : LevelArenaWF inp.t.u.levels) (hi : InstOK inp.t)
-    (env : EnvOK inp.t inp.env inp.context rows) (names : NameMapTotal inp.env)
-    (route : SpellingRouteTotal inp) (cache : CachedContextOK inp)
-    (holder : HolderOK inp.t inp.env checks.verdict_known checks.native)
-    (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
-    (store : StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G checks inp.env)
-    (tables : NameTablesOK inp.env) (compact : inp.env.compact_name_intern = none)
-    (indsOK : ∀ i ∈ inds.val, DeclFacts inp.t inp.env i.d)
-    (ctorsOK : ∀ c ∈ ctors.val, DeclFacts inp.t inp.env c.d ∧ c.fields.val ≤ 2 ^ 32)
-    (safeI : ∀ i ∈ inds.val, i.d.unsafe_ = false) (safeC : ∀ c ∈ ctors.val, c.d.unsafe_ = false)
-    (hnew : inductive.Nested.new inp checks inds ctors = .ok (.Ok nst, inp1, checks1))
-    (hreplace : inductive.Nested.replace_ctors nst inp1 = .ok (.Ok (), nst1, inp2))
-    (hcount : inductive.Nested.set_nested_count nst1 nested = .ok nst2) :
-    nst2.unsafe_ = false := by
-  obtain ⟨_, _, _, _, prior, _, _, _⟩ :=
-    prepareNested (gL := ⟨false, false⟩) (Allow := fun _ => True) hok hw hi env names route cache holder base
-      (.refl _) store tables compact indsOK ctorsOK safeI safeC (fun _ _ _ _ _ _ _ => rawBad_off)
-      (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ => ⟨fun _ _ => trivial, fun _ _ => trivial⟩) (fun _ _ => trivial)
-      (fun _ _ _ _ => rawBad_off) (fun _ _ _ _ => rawBad_off) hnew
-  obtain ⟨_, _, replaced⟩ := replaceCtorsPrepared hreplace prior
-  rw [(setNestedCount hcount).1]
-  exact replaced.safe
 
 /-- The nested pass of `generate_nested` on a block it finds nested occurrences in, from a clean idle input
 at its captured context (`inductive.rs:2132-2168`, `2171-2187`, `2310-2343`, `2410-2425`): `Nested::new`
@@ -4555,23 +4531,6 @@ theorem nested_prefix_lit {gL : LitGate} {Allow : U32 → Prop} {W0 : Nbe.World}
     exact ⟨rawTermDenotes_lt final.store.terms.store read, ⟨facts, bound⟩, safe,
       (fun r hr => (not_rawBad_iff.mp (hnl r hr)).1), hpart⟩
 
-theorem nestedPrefixFrame : NestedPrefixFrame := by
-  intro rows inp inp1 inp2 inpR inds ctors recnames nst nst1 nst2 nested auxrecnames recmap G checks checks1
-    hok hw hi env names route cache holder base store tables compact indsOK ctorsOK safeI safeC len good
-    hnew hreplace _ hcount hrec
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21,
-    ⟨pqs, h22⟩, h23, h24, h25, -⟩ :=
-    nested_prefix_lit (gL := ⟨false, false⟩) (Allow := fun _ => True) hok hw hi env names route cache holder base
-      (.refl _) store tables compact indsOK ctorsOK safeI safeC len good
-      (fun _ _ _ _ _ _ _ => ⟨rawHasLit_off, fun _ _ => trivial⟩)
-      (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ => ⟨fun _ _ => trivial, fun _ _ => trivial⟩) (fun _ _ => trivial)
-      (fun _ _ _ _ => ⟨rawHasLit_off, fun _ _ => trivial⟩)
-      (fun _ _ _ _ => ⟨rawHasLit_off, fun _ _ => trivial⟩)
-      hnew hreplace hcount hrec
-  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17,
-    fun i hi => let ⟨a, b, c, _⟩ := h18 i hi; ⟨a, b, c⟩,
-    fun c hc => let ⟨a, b, d, _⟩ := h19 c hc; ⟨a, b, d⟩,
-    h20, h21, ⟨pqs, h22.toAt⟩, h23, h24, h25⟩
 
 /-! ### Zero-rank template growth and rewind -/
 
@@ -6138,7 +6097,7 @@ private theorem zeroRankArguments {n : inductive.Nested} {inp : parse.Input} {pq
   have defs := sliceCloneFromEq (inst := core.clone.CloneU32) (fun _ _ h => (Result.ok_injective h).symm) copy
   rw [vec_deref_val, defs, args_deref okArgs read]
   intro p member
-  obtain ⟨arg, argMem, decode⟩ := forall₂_exists_left decodedArgs.flip p member
+  obtain ⟨arg, argMem, decode⟩ := forall₂_mem_right_mem decodedArgs.flip p member
   exact ⟨arg, decode, fun i h => inScope i (freeIn_spine_arg argMem h)⟩
 
 private theorem zeroRankLevels {inp : parse.Input} {head nm : U32} {empty : Bool} {vec : alloc.vec.Vec U32}

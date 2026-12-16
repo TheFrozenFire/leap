@@ -43,21 +43,6 @@ theorem ClosedReadAt.placed {Ws Wt : TWorld} {φ : Placement → Placement}
   rw [arityTele_nil] at mapped
   exact mapped
 
-/-- Type and body evidence for the actual submitted operand sites. -/
-noncomputable def ConstEvidenceAt (C : CaptureData Nat) (h : ModuleCut Nat)
-    (o : Placement) (sigSite valueSite : ReadSite Nat) (sig : SignatureView Nat)
-    (value : Option Nat) (isTheorem : Bool) : Prop :=
-  let sigCapture := capAt id C h o sigSite
-  let valueCapture := capAt id C h o valueSite
-  Demanded id C h o sigSite ∧ (value.isSome → Demanded id C h o valueSite) ∧
-  ∀ (W : TWorld), EnvWF W.E → CatOKM h W → CutSemM id C h W →
-    ∃ (nd : sig.params.Nodup) (A : Expr W.ζ sig.params.length 0) (u : Level sig.params.length),
-      ClosedReadAt id W sigCapture sig.params nd sig.ty A (.sort u) ∧
-      ProjTeleOK id W.E (TWorld.chkAt W sigCapture) sigCapture.cells.node sig.ty A ∧
-      (isTheorem = true → u = .zero) ∧
-      ∀ v, value = some v → ∃ t : Expr W.ζ sig.params.length 0,
-        ClosedReadAt id W valueCapture sig.params nd v t A ∧
-        ProjTeleOK id W.E (TWorld.chkAt W valueCapture) valueCapture.cells.node v t
 
 /-- Constant steps bind the new head at the item's placement. An opaque row
 can be replayed from its signature when the retained format erases its value. -/
@@ -80,35 +65,6 @@ noncomputable def StepConstAt (C : CaptureData Nat) (h : ModuleCut Nat)
       ∃ ext : W₀.E.as ⟶ W₁.E.as,
         BindingsExtendT W₀ W₁ ext ([(o, .const kind sig.params.length (hζ ▸ Head.here))])
 
-/-- An accepted opaque step retains its head, signature and binding when its
-value is erased. -/
-theorem StepConstAt.erase_opaque {C : CaptureData Nat} {h : ModuleCut Nat} {o : Placement}
-    {sigSite valueSite : ReadSite Nat} {sig : SignatureView Nat} {value : Option Nat}
-    {isTheorem : Bool} {W₀ W₁ : TWorld}
-    (step : StepConstAt C h o sigSite valueSite sig value isTheorem .opaque W₀ W₁) :
-    StepConstAt C h o sigSite valueSite sig none isTheorem .opaque W₀ W₁ := by
-  obtain ⟨nd, A, u, entry, read, typing, theoremSort, ⟨entryEq, _⟩, extended⟩ := step
-  refine ⟨nd, A, u, entry, read, typing, theoremSort, ⟨entryEq, ?_⟩, extended⟩
-  intro v absent
-  cases absent
 
-/-- Retyping a recorded body uses the universal clause of the transported
-signature reading at the same submitted type slot. -/
-theorem const_retyped {index : H → Nat} {W : TWorld} {sigCapture valueCapture : Capture H}
-    {ps : List H} {nd : ps.Nodup} {sig val : H} {A A' t : Expr W.ζ ps.length 0}
-    {u u' : Level ps.length}
-    (source : ClosedReadAt index W sigCapture ps nd sig A (.sort u))
-    (target : ClosedReadAt index W sigCapture ps nd sig A' (.sort u'))
-    (body : ClosedReadAt index W valueCapture ps nd val t A) :
-    ClosedReadAt index W valueCapture ps nd val t A' ∧ (W.E[.nil] ⊢ t : A') := by
-  have signatureEq := target.2.2 _ source.1
-  have nilSubst : (LocalTele.nil : LocalTele W.ζ ps.length 0 0).letSubst = Subst.id :=
-    funext fun v => v.elim0
-  have eq : W.E[.nil] ⊢ A' ≡ A : .sort u' := by
-    simpa [LocalTele.toCtx, nilSubst] using signatureEq
-  have tyEq : W.E[.nil] ⊢ A ≡ A' typ := .single ⟨u', eq.symm⟩
-  have retyped : ClosedReadAt index W valueCapture ps nd val t A' :=
-    ⟨body.1, tyEq.conv body.2.1, fun _ read => tyEq.conv (body.2.2 _ read)⟩
-  exact ⟨retyped, typedRead_typing_nil index retyped⟩
 
 end Leap.ModuleTheory
