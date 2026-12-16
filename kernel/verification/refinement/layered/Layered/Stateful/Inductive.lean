@@ -36722,7 +36722,7 @@ private theorem block_public_entry_host {s cur oState : parse.Input} {k : Model.
     let F : Nat → Prop := fun idx => (ρv.loc idx).isSome
     let T_F := filterMaskLocalTable V drop F (retagLocalTable (headSet (List.ofFn headOf)) G2.locals)
     obtain ⟨hTSub, hLocOK⟩ := localsOK_filterMask_of_partialOK part cleanT
-    obtain ⟨_, hInfStr⟩ := replays_strengthen_stage1 subW kn hTSub hinf' ⟨cleanEnvFor_empty _ _ _ _, hcleanOcc⟩
+    obtain ⟨τ, hInfStr⟩ := replays_strengthen_stage1 subW kn hTSub hinf' ⟨cleanEnvFor_empty _ _ _ _, hcleanOcc⟩
     have hLTy : WorldAgreesC (maskWorld V drop) gen
         (OpenTermNames (maskWorld V drop) { retagCtx (headSet (List.ofFn headOf)) Δ with locals := T_F Δ.context } occ) L :=
       world.of_sub fun c hc' => by
@@ -36734,7 +36734,7 @@ private theorem block_public_entry_host {s cur oState : parse.Input} {k : Model.
     have hMInf := Layered.Nbe.Sound.derives_sound (GenKnownMatch.maskWorld drop km) hInfStr.derives_current
     have hL_inf : WorldAgreesC (maskWorld V drop) gen
         (Form.inputNames (maskWorld V drop) { retagCtx (headSet (List.ofFn headOf)) Δ with locals := T_F Δ.context }
-          (.infer .full CEnv.empty occ _)) L :=
+          (.infer .full CEnv.empty occ τ)) L :=
       hLTy.of_sub fun c hc' => by
         rcases hc' with hctx | hce' | hct'
         · exact .inl hctx
