@@ -90,7 +90,7 @@ private theorem term.Terms.instantiate_levels.subst_levels_src_with_wf
   exact ⟨scope, resultWF⟩
 
 private abbrev InstantiationWF (t : term.Terms) : Prop :=
-  TermStoreWF t.scope ∧ HintBasesUnpacked t.scope.hints ∧ UniverseReplayOK t
+  TermStoreWF t.scope ∧ UniverseReplayOK t
 
 private abbrev InstantiateCache :=
   std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global
@@ -113,37 +113,12 @@ private theorem substitute_bind {A B : Type} {first : Result A} {next : A → Re
 
 private theorem InstantiationWF.of_scope_eq {t t' : term.Terms} (wf : InstantiationWF t)
     (scope : t'.scope = t.scope) (levels : UniverseReplayOK t') : InstantiationWF t' :=
-  ⟨scope.symm ▸ wf.1, scope.symm ▸ wf.2.1, levels⟩
-
-private theorem storage_node_unpacked_local {s s' : scope_backend.Storage} {nd : expr_ast.Node}
-    {leaf useHints : Bool} {o : Option U32}
-    (h : scope_backend.Storage.node s nd leaf useHints = Result.ok (o, s')) :
-    HintBasesUnpacked s.hints → HintBasesUnpacked s'.hints :=
-  Layered.Check.HintUnpacked.scope_key_hints_unpacked (Layered.Check.HintUnpacked.storage_node_key h)
-
-private theorem terms_node_unpacked {t t' : term.Terms} {node : expr_ast.Node} {out : U32}
-    (run : t.node node = Result.ok (out, t')) :
-    HintBasesUnpacked t.scope.hints → HintBasesUnpacked t'.scope.hints := by
-  intro hb
-  unfold term.Terms.node scope_backend.Storage.construct at run
-  obtain ⟨⟨o, sc⟩, hc, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
-  obtain ⟨_, _, hc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hc
-  obtain ⟨_, _, hc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hc
-  have hsc : HintBasesUnpacked sc.hints := by
-    split at hc
-    · obtain ⟨_, _, hc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hc
-      exact storage_node_unpacked_local hc hb
-    · obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hc)
-      exact hb
-  simp only [Aeneas.Std.uncurry_apply_pair] at run
-  obtain ⟨id, -, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
-  exact hsc
+  ⟨scope.symm ▸ wf.1, levels⟩
 
 private theorem InstantiationWF.node {t t' : term.Terms} {node : expr_ast.Node} {out : U32}
     (wf : InstantiationWF t) (run : t.node node = Result.ok (out, t')) : InstantiationWF t' := by
   obtain ⟨u, post⟩ := Layered.Terms.terms_node_spec wf.1 run
-  exact ⟨post.1, terms_node_unpacked run wf.2.1, by simpa [UniverseReplayOK, LevelHintsOK, u] using wf.2.2⟩
+  exact ⟨post.1, by simpa [UniverseReplayOK, LevelHintsOK, u] using wf.2⟩
 
 set_option hygiene false in
 local macro "instantiate_child " value:ident : tactic => `(tactic| (
@@ -225,7 +200,7 @@ private theorem term.Terms.instantiate_levels.go_src_with_wf
         case «Sort» l =>
           obtain ⟨⟨_, t'⟩, _, call, step⟩ := bind_body_ok step
           obtain ⟨source, scope, levels⟩ :=
-            term.Terms.subst_level_src_with_wf wf.2.2.1 wf.2.2.2 stepLegal call
+            term.Terms.subst_level_src_with_wf wf.2.1 wf.2.2 stepLegal call
           rw [source, bind_ok]
           have result := (MBody.evalWith_lift_ok step).1
           refine ⟨result, ?_⟩
@@ -255,7 +230,7 @@ private theorem term.Terms.instantiate_levels.go_src_with_wf
               rw [slice, bind_ok]
               obtain ⟨⟨_, _⟩, _, substRun, arguments⟩ := bind_body_ok arguments
               obtain ⟨source, scope, levels⟩ :=
-                term.Terms.instantiate_levels.subst_levels_src_with_wf wf.2.2 stepLegal substRun
+                term.Terms.instantiate_levels.subst_levels_src_with_wf wf.2 stepLegal substRun
               rw [source, bind_ok]
               have result := (MBody.evalWith_lift_ok arguments).1
               refine ⟨result, ?_⟩
@@ -319,7 +294,7 @@ private theorem term.Terms.instantiate_levels.go_src_with_wf
             replace run := (evalWith_dite_neg equal).symm.trans run
             obtain ⟨_, pre⟩ := body_prefix _ _ compare
             obtain ⟨⟨_, _⟩, _, made, run⟩ := bind_body_ok run
-            have source := term.Terms.node_src wf.1 wf.2.2.1 wf.2.1
+            have source := term.Terms.node_src wf.1 wf.2.1
               (allReplies_suffix (pre ▸ legal)) made
             rw [source, bind_ok]
             simp only [Aeneas.Std.uncurry_apply_pair]
@@ -351,7 +326,7 @@ local macro "instantiate_cache_finish" : tactic => `(tactic| (
 theorem term.Terms.instantiate_levels_src
     {t : term.Terms} {e : U32} {ps us : Slice U32} {r : U32 × term.Terms}
     {own : Option InputId} {q rest : Cursor pureSignature}
-    (terms : TermStoreWF t.scope) (hints : HintBasesUnpacked t.scope.hints)
+    (terms : TermStoreWF t.scope)
     (levels : ArenaWF t.u.levels)
     (levelMap : ∀ fm, t.u.map.base.deref.flat = some fm →
       FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
@@ -359,7 +334,7 @@ theorem term.Terms.instantiate_levels_src
     (run : (Twin.Body.Kernel.term.Terms.instantiate_levels t e ps us).eval
       (Twin.Body.Kernel.term.Terms.instantiate_levels t e ps us).entry q = Result.ok (r, rest)) :
     t.instantiate_levels e ps us = Result.ok r := by
-  have wf : InstantiationWF t := ⟨terms, hints, levels, levelMap⟩
+  have wf : InstantiationWF t := ⟨terms, levels, levelMap⟩
   rw [Twin.Body.Kernel.term.Terms.instantiate_levels.eq_body] at run
   unfold term.Terms.instantiate_levels
   obtain ⟨empty, source, run⟩ := body_bind_lift_ok run
@@ -418,7 +393,7 @@ open Layered.Terms
 local notation "SI" => scope_backend.Storage.Insts.Leap_kernelScope_storeStore
 
 private abbrev ScopeReplayOK (s : scope_backend.Storage) : Prop :=
-  TermStoreWF s ∧ HintBasesUnpacked s.hints
+  TermStoreWF s
 
 private abbrev ScopeResult := Option U32 × scope_backend.Storage
 private abbrev ScopeSelection := (scope_backend.Storage × scope_store.Shape) ⊕ ScopeResult
@@ -431,7 +406,7 @@ private theorem scope_intern_wf {s s' : scope_backend.Storage} {shape : scope_st
     {out : Option U32} (wf : ScopeReplayOK s)
     (source : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = Result.ok (out, s')) :
     ScopeReplayOK s' :=
-  ⟨scope_intern_storeWF wf.1 source, Layered.Check.HintUnpacked.storage_intern_unpacked source wf.2⟩
+  scope_intern_storeWF wf source
 
 set_option hygiene false in
 local macro "scope_return " step:ident : tactic => `(tactic| (
@@ -496,7 +471,7 @@ set_option hygiene false in
 local macro "scope_read_bound" : tactic => `(tactic| (
   obtain ⟨bound, mid, read, run⟩ := bind_body_ok run
   have source : scope_store.Store.bound SI s e = Result.ok bound :=
-    scope_backend.Storage.Insts.Leap_kernelScope_storeStore.bound_src wf.1.packed.base wf.1.wide_masks.base legal read
+    scope_backend.Storage.Insts.Leap_kernelScope_storeStore.bound_src wf.packed.base wf.wide_masks.base legal read
   rw [source, bind_ok]
   obtain ⟨_, pre⟩ := body_prefix _ _ read
   replace legal := allReplies_suffix (pre ▸ legal)
@@ -508,7 +483,7 @@ set_option hygiene false in
 local macro "scope_read_shape" : tactic => `(tactic| (
   obtain ⟨shape, mid, read, run⟩ := bind_body_ok run
   have direct := scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape_src
-    wf.1.packed.base wf.1.extra.base legal read
+    wf.packed.base wf.extra.base legal read
   have source : scope_store.Store.shape SI s e = Result.ok shape := direct
   first | rw [direct, bind_ok] | rw [source, bind_ok]
   obtain ⟨_, pre⟩ := body_prefix _ _ read
@@ -527,7 +502,7 @@ local macro "scope_intern" : tactic => `(tactic| (
   dsimp only [ScopeSelectionOK] at wf
   simp only [Aeneas.Std.uncurry_apply_pair] at run ⊢
   obtain ⟨⟨result, store'⟩, mid, internRun, run⟩ := bind_body_ok run
-  have source := scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_src wf.1 wf.2 legal internRun
+  have source := scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_src wf legal internRun
   rw [source, bind_ok]
   try simp only [Aeneas.Std.uncurry_apply_pair] at run ⊢
   replace wf := scope_intern_wf wf source
@@ -591,9 +566,8 @@ private theorem scope_save_subst_wf {s s' : scope_backend.Storage} {e value dept
   unwind source
   all_goals
     cases Result.ok_injective source
-    have terms := wf.1
-    cases terms
-    exact ⟨by constructor <;> assumption, wf.2⟩
+    cases wf
+    constructor <;> assumption
 
 private theorem scope_save_block_wf {s s' : scope_backend.Storage} {e depth r : U32}
     (wf : ScopeReplayOK s) (source : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block s e depth r = Result.ok s') :
@@ -601,9 +575,8 @@ private theorem scope_save_block_wf {s s' : scope_backend.Storage} {e depth r : 
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block at source
   obtain ⟨_, _, source⟩ := bind_eq_ok source
   cases Result.ok_injective source
-  have terms := wf.1
-  cases terms
-  exact ⟨by constructor <;> assumption, wf.2⟩
+  cases wf
+  constructor <;> assumption
 
 set_option hygiene false in
 local macro "scope_shift_argument" : tactic => `(tactic| (
@@ -769,9 +742,8 @@ private theorem scope_set_arguments_wf {s s' : scope_backend.Storage} {values : 
   unwind source
   all_goals
     cases Result.ok_injective source
-    have terms := wf.1
-    cases terms
-    exact ⟨by constructor <;> assumption, wf.2⟩
+    cases wf
+    constructor <;> assumption
 
 private theorem scope_backend.Storage.single_src
     {s : scope_backend.Storage} {e value depth : U32}
@@ -801,7 +773,7 @@ private theorem scope_backend.Storage.many_src
   · rw [ite_eq_right noValues]
     replace run := (body_dite_neg noValues).symm.trans run
     obtain ⟨bound, mid, read, run⟩ := body_bind_ok run
-    have boundSource := scope_backend.Storage.short_bound_at_src wf.1.packed legal read
+    have boundSource := scope_backend.Storage.short_bound_at_src wf.packed legal read
     rw [boundSource, bind_ok]
     by_cases closed : bound = 0#u16
     · rw [ite_eq_left closed]
@@ -812,7 +784,7 @@ private theorem scope_backend.Storage.many_src
       replace legal := allReplies_suffix (pre ▸ legal)
       obtain ⟨bound', mid, read, run⟩ := body_bind_ok run
       have same := Result.ok_injective
-        (boundSource.symm.trans (scope_backend.Storage.short_bound_at_src wf.1.packed legal read))
+        (boundSource.symm.trans (scope_backend.Storage.short_bound_at_src wf.packed legal read))
       subst bound'
       simp only [bind_ok]
       obtain ⟨_, pre⟩ := body_prefix _ _ read
@@ -848,12 +820,12 @@ private theorem term.scope_adapter.single_src
 theorem term.Terms.subst_many_src
     {t : term.Terms} {e : U32} {values : Slice U32} {r : U32 × term.Terms}
     {own : Option InputId} {q rest : Cursor pureSignature}
-    (terms : TermStoreWF t.scope) (hints : HintBasesUnpacked t.scope.hints)
+    (terms : TermStoreWF t.scope)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.term.Terms.subst_many t e values).eval
       (Twin.Body.Kernel.term.Terms.subst_many t e values).entry q = Result.ok (r, rest)) :
     t.subst_many e values = Result.ok r := by
-  have wf : ScopeReplayOK t.scope := ⟨terms, hints⟩
+  have wf : ScopeReplayOK t.scope := terms
   rw [Twin.Body.Kernel.term.Terms.subst_many.eq_body, Twin.Body.Kernel.term.scope_adapter.many.eq_body] at run
   unfold term.Terms.subst_many term.scope_adapter.many
   by_cases one : values.len = 1#usize

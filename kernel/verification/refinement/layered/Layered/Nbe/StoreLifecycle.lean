@@ -3,6 +3,7 @@ import Layered.Nbe.IdIndex
 import Layered.Nbe.LossyTable
 import Layered.Nbe.Reads
 import LeapRefinement.Terms.ArenaWF
+import LeapRefinement.Terms.MapBacking
 
 /-!
 # NBE Store Lifecycle: `StoreClearable`, `init`, `default`, `clear`, `for_context`, `new_local_context`
@@ -21,7 +22,7 @@ Route-independent lifecycle proofs for `nbe.Store` at pin `9f5a5d8b4d` (`src/nbe
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Terms
 
 namespace Layered.Nbe
 
@@ -77,69 +78,6 @@ abbrev LevelMapFlatOK (u : term.Universes) : Prop :=
     Leap.Refinement.Terms.FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord
       (alloc.sync.Arc.deref fm).entries
 
-private theorem map_insert_flat_eq {K V : Type} {hash : core.hash.Hash K} {eq : core.cmp.Eq K}
-    {sh : storage.StableHash K} {cl : core.clone.Clone K} {rec : storage.PageRecord (K × V)}
-    {m m' : storage.Map K V} {k : K} {v : V}
-    (h : storage.Map.insert hash eq sh cl rec m k v = ok m') : m'.flat = m.flat := by
-  unfold storage.Map.insert at h
-  obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  cases s with
-  | inr mm =>
-    cases Result.ok_injective h
-    split at hs
-    · dsimp only at hs
-      split at hs
-      · obtain ⟨⟨_, hm⟩, -, hs⟩ := bind_eq_ok hs
-        cases Result.ok_injective hs; rfl
-      · simp at hs
-    · simp at hs
-  | inl u =>
-    obtain ⟨_, -, h⟩ := bind_eq_ok h
-    obtain ⟨_, -, h⟩ := bind_eq_ok h
-    obtain ⟨uk, -, h⟩ := bind_eq_ok h
-    obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
-    obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
-    cases uk with
-    | none => cases Result.ok_injective h; rfl
-    | some _ =>
-      obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
-      obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h; rfl
-
-private theorem interner_insert_flat_eq {K V : Type} {hash : core.hash.Hash K} {eq : core.cmp.Eq K}
-    {sh : storage.StableHash K} {cl : core.clone.Clone K} {rec : storage.PageRecord (K × V)}
-    {hints hints' : verified_interner.Interner K V} {k : K} {v : V}
-    (hins : verified_interner.Interner.insert hash eq sh cl rec hints k v = ok hints') :
-    (alloc.sync.Arc.deref hints'.base).flat = (alloc.sync.Arc.deref hints.base).flat := by
-  unfold verified_interner.Interner.insert at hins
-  by_cases hp : hints.private = true
-  · simp only [hp, ↓reduceIte] at hins
-    obtain ⟨_, _, hins⟩ := bind_eq_ok hins
-    cases Result.ok_injective hins; rfl
-  · have hpf : hints.private = false := Bool.eq_false_iff.mpr hp
-    simp only [hpf, Bool.false_eq_true, ↓reduceIte] at hins
-    obtain ⟨e, _, hins⟩ := bind_eq_ok hins
-    by_cases hb2 : e = true
-    · simp only [hb2, ↓reduceIte] at hins
-      by_cases hl2 : hints.leases > 0#usize
-      · simp only [hl2, ↓reduceIte] at hins
-        obtain ⟨_, _, hins⟩ := bind_eq_ok hins
-        cases Result.ok_injective hins; rfl
-      · simp only [hl2, ↓reduceIte] at hins
-        obtain ⟨ex, hex, hins⟩ := bind_eq_ok hins
-        obtain ⟨m1, hmi, hins⟩ := bind_eq_ok hins
-        cases Result.ok_injective hins
-        unfold verified_exclusive.arc_exclusive_mut at hex
-        rw [alloc.sync.Arc.get_mut.eq_source] at hex
-        simp [alloc.sync.Arc.get_mut.source, core.option.Option.expect0Mut1T0,
-          core.option.Option.unwrapMut0T0] at hex
-        subst hex
-        exact map_insert_flat_eq hmi
-    · simp only [hb2, ↓reduceIte, Bool.false_eq_true] at hins
-      obtain ⟨_, _, hins⟩ := bind_eq_ok hins
-      cases Result.ok_injective hins; rfl
-
 theorem intern_uFlat {source source' : verified_arena.Arena level_ast.Univ}
     {hints hints' : verified_interner.Interner level_ast.Univ U32} {node : level_ast.Univ} {r : Option U32}
     (hf : ∀ fm, (alloc.sync.Arc.deref hints.base).flat = some fm →
@@ -193,7 +131,7 @@ theorem intern_uFlat {source source' : verified_arena.Arena level_ast.Univ}
             obtain ⟨_, _, hbody⟩ := bind_eq_ok hbody
             obtain ⟨hints1, hins, hbody⟩ := bind_eq_ok hbody
             cases Result.ok_injective hbody
-            intro fm hfm; rw [interner_insert_flat_eq hins] at hfm; exact hf fm hfm
+            intro fm hfm; rw [interner_insert_flat hins] at hfm; exact hf fm hfm
     cases o with
     | none =>
       dsimp only at h
