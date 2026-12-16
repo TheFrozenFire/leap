@@ -1666,6 +1666,14 @@ local elab "worker_branch_body " phase:ident : term => do
   if phase.getId == `parameters then
     let some e := (← getConstInfo ``Engine.projection_type_loop0.member).value? | throwError "missing projection loop"
     return ← select e ([step, (``Option.casesOn, 1)])
+  if phase.getId == `lambdaLoop || phase.getId == `piLoop then
+    let owner := if phase.getId == `lambdaLoop then
+      ``Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.member
+    else ``Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.member
+    let some e := (← getConstInfo owner).value? | throwError "missing binder loop"
+    let no := (``dite, 0)
+    return ← select e ([step, no, step, success, no, step, step, no, step, success,
+      step, success, step, step, (``Sum.casesOn, 1)])
   if phase.getId == `many then
     let some e := (← getConstInfo ``Engine.apply_many_loop0.member).value? | throwError "missing apply_many_loop0 body"
     return ← select e ([yes, step, step, (``MBody.bind, 1)])
@@ -7715,6 +7723,197 @@ private theorem Worker.Engine.projection_type (own : Option InputId) (t : term.T
     | _ => worker_project_stop kept
   | _ => worker_project_stop kept
 
+set_option hygiene false in
+local macro "worker_conversion_prefix" : tactic => `(tactic| (
+  suffices kept : WorkerKept en out.2.2.2 by
+    exact ⟨fun t ht h => ⟨by cases out.1 <;> trivial, trivial, trivial, kept.1 t ht h⟩,
+      fun ctx ht hk h => ⟨by cases out.1 <;> trivial, trivial, trivial, kept.2.1 ctx ht hk h⟩,
+      fun k h => ⟨trivial, trivial, trivial, kept.2.2.trans h⟩⟩
+  have kept := WorkerKept.refl en
+  worker_stop_if_true
+  have ready := ready.2.2
+  worker_same_closure
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨depth, _, run⟩ := bind_lift_ok run
+  by_cases over : depth ≥ next.depth_limit
+  · obtain ⟨⟨_, _⟩, failRun, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok ((evalWith_dite_pos over).symm.trans run)).1
+    cases Result.ok_injective ret
+    exact kept.trans ⟨fun t ht h => (nbe.Engine.fail_depth_limit.phys_kept t _ _ failRun ht h).2,
+      fun ctx ht hk h => (nbe.Engine.fail_depth_limit.names_kept ctx _ _ failRun ht hk h).2,
+      (nbe.Engine.fail_depth_limit.key_kept _ _ _ failRun rfl).2⟩
+  replace run := (evalWith_dite_neg over).symm.trans run
+  iterate 2 worker_frame_child (exact kept)))
+
+set_option hygiene false in
+local macro "worker_conversion_domains" : tactic => `(tactic| (
+  obtain ⟨ne, _, run⟩ := bind_lift_ok run
+  obtain ⟨route, _, branch, run⟩ := MBody.evalWith_bind_ok run
+  have domain : route.elim (fun p => WorkerKept en p ∧ TEUCFrame.holds t ev c p)
+      (fun p => WorkerKept en p.2.2.2) := by
+    by_cases different : ne = true
+    case neg =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg different).symm.trans branch)).1
+      exact ⟨kept, fixed⟩
+    obtain ⟨⟨r, first⟩, _, call, branch⟩ := bind_call_ok ((evalWith_dite_pos different).symm.trans branch)
+    have post := (ih _ _ _ _ _ call).2 legal ⟨fixed, trivial, trivial⟩
+    have front := kept.trans (d := first) ⟨fun t ht h => (post.2.1 t ht h).2,
+      fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2, (post.2.2.2 _ rfl).2⟩
+    have ret := (MBody.evalWith_lift_ok branch).1
+    cases r
+    case Err =>
+      cases Result.ok_injective ret
+      exact front
+    rename_i equal
+    cases equal <;> cases Result.ok_injective ret
+    · exact front
+    · exact ⟨front, post.1.2⟩
+  cases route
+  case inr =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact domain
+  rename_i current
+  obtain ⟨_, cut⟩ := member_prefix (fun j y a w b call => (ih j y a w b call).1) _ _ branch
+  have legal := allReplies_suffix (cut ▸ legal)
+  have fixed : TEUCFrame.holds t ev c current := domain.2
+  have kept : WorkerKept en current := domain.1))
+
+set_option hygiene false in
+local macro "worker_conversion_recur " step:term : tactic => `(tactic| (
+  have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok $step)).2 legal ⟨trivial, trivial, fixed, trivial⟩
+  exact kept.trans ⟨fun t ht h => (tail.2.1 t ht h).2.2.2,
+    fun ctx ht hk h => (tail.2.2.1 ctx ht hk h).2.2.2, (tail.2.2.2 _ rfl).2.2.2⟩))
+
+set_option hygiene false in
+local macro "worker_conversion_exit " step:term : tactic => `(tactic| (
+  obtain ⟨⟨r, last⟩, _, call, run⟩ := bind_call_ok $step
+  have post := (ih _ _ _ _ _ call).2 legal ⟨fixed, trivial, trivial⟩
+  cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+  exact kept.trans ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+    (post.2.2.2 _ rfl).2⟩))
+
+private noncomputable def workerLambdaLoop := worker_branch_body lambdaLoop
+private noncomputable def workerPiLoop := worker_branch_body piLoop
+
+private theorem worker_lambda_loop (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (left right : nbe.V) (en : nbe.Engine) (base : U32)
+    (val : nbe.V) (current : nbe.Engine) (fixed : TEUCFrame.holds t ev c current)
+    (kept : WorkerKept en current) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → WorkerKept en out.2.2.2)
+      (workerLambdaLoop (left, right, en, base) val current) := by
+  intro calls ih q out rest run legal
+  unfold workerLambdaLoop at run
+  obtain ⟨⟨arg, fresh⟩, make, run⟩ := bind_lift_ok run
+  have freshReady := (WF.nbe.Engine.fresh.teuc_wf t ev c _ _ _ _ fixed make).2
+  have kept : WorkerKept en fresh := kept.trans
+    ⟨fun t ht h => (nbe.Engine.fresh.phys_kept t _ _ _ _ make ht h).2,
+      fun ctx ht hk h => (nbe.Engine.fresh.names_kept ctx _ _ _ _ make ht hk h).2,
+      (nbe.Engine.fresh.key_kept _ _ _ _ _ make rfl).2⟩
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  have fixed := freshReady
+  iterate 2 worker_frame_child (exact kept)
+  iterate 4 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨both, _, run⟩ := bind_lift_ok run
+  by_cases lambdas : both = true
+  · worker_conversion_recur ((evalWith_dite_pos lambdas).symm.trans run)
+  replace run := (evalWith_dite_neg lambdas).symm.trans run
+  iterate 3 worker_frame_child (exact kept)
+  rename_i equal _
+  by_cases yes : equal = true
+  case neg =>
+    replace run := (evalWith_dite_neg yes).symm.trans run
+    worker_family_exit
+  worker_conversion_exit ((evalWith_dite_pos yes).symm.trans run)
+
+private theorem Worker.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop
+    (own : Option InputId) (t : term.Terms) (ev : env.Environment) (c : synthetic.Context)
+    (hst : StaticTransferWF t ev) (x : In Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index x)
+      (members Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rcases x with ⟨left, right, en, base⟩
+  rw [show members Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index =
+    Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.member from member_eq% Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index] at run
+  unfold Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.member at run
+  worker_conversion_prefix
+  worker_conversion_domains
+  exact worker_lambda_loop own t ev c left right en base _ current fixed kept calls ih _ _ _ run legal
+
+set_option hygiene false in
+local macro "worker_unused_binder " step:term : tactic => `(tactic| (
+  obtain ⟨⟨unused, first⟩, _, check, run⟩ := bind_body_ok $step
+  have src := Ext.binds_unused_src (evalTransferWF_of_teuc hst fixed) legal check
+  have kept : WorkerKept en first := kept.trans
+    ⟨fun t ht h => (nbe.Engine.binds_unused.phys_kept t _ _ _ src ht h).2,
+      fun ctx ht hk h => (nbe.Engine.binds_unused.names_kept ctx _ _ _ src ht hk h).2,
+      (nbe.Engine.binds_unused.key_kept _ _ _ _ src rfl).2⟩
+  have fixed := (WF.nbe.Engine.binds_unused.teuc_wf t ev c _ _ _ fixed src).2))
+
+private theorem worker_pi_loop (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (left right : nbe.V) (en : nbe.Engine) (base : U32)
+    (val : nbe.V) (current : nbe.Engine) (fixed : TEUCFrame.holds t ev c current)
+    (kept : WorkerKept en current) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → WorkerKept en out.2.2.2)
+      (workerPiLoop (left, right, en, base) val current) := by
+  intro calls ih q out rest run legal
+  unfold workerPiLoop at run
+  worker_unused_binder run
+  obtain ⟨_, cut⟩ := body_prefix _ _ check
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨selection, _, choose, run⟩ := MBody.evalWith_bind_ok run
+  have post : WorkerKept en (selection.elim id Prod.fst) ∧ TEUCFrame.holds t ev c (selection.elim id Prod.fst) := by
+    by_cases skip : unused = true
+    case neg =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg skip).symm.trans choose)).1
+      exact ⟨kept, fixed⟩
+    worker_unused_binder ((evalWith_dite_pos skip).symm.trans choose)
+    cases unused <;> cases Result.ok_injective (MBody.evalWith_lift_ok run).1 <;> exact ⟨kept, fixed⟩
+  obtain ⟨_, cut⟩ := member_prefix (fun j y a w b call => (ih j y a w b call).1) _ _ choose
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨⟨bound, arg⟩, make, run⟩ := bind_lift_ok run
+  have live : WorkerKept en bound ∧ TEUCFrame.holds t ev c bound := by
+    rcases selection with engine | ⟨_, _⟩
+    case inr =>
+      cases Result.ok_injective make
+      exact post
+    obtain ⟨⟨_, fresh⟩, mk, make⟩ := bind_eq_ok make
+    obtain ⟨_, _, make⟩ := bind_eq_ok make
+    cases Result.ok_injective make
+    have front := post.1.trans (d := fresh)
+      ⟨fun t ht h => (nbe.Engine.fresh.phys_kept t _ _ _ _ mk ht h).2,
+        fun ctx ht hk h => (nbe.Engine.fresh.names_kept ctx _ _ _ _ mk ht hk h).2,
+        (nbe.Engine.fresh.key_kept _ _ _ _ _ mk rfl).2⟩
+    exact ⟨front, (WF.nbe.Engine.fresh.teuc_wf t ev c _ _ _ _ post.2 mk).2⟩
+  have kept := live.1
+  have fixed := live.2
+  iterate 2 worker_frame_child (exact kept)
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨pi, _, run⟩ := bind_lift_ok run
+  by_cases leftPi : pi = true
+  · obtain ⟨_, _, run⟩ := bind_lift_ok ((evalWith_dite_pos leftPi).symm.trans run)
+    obtain ⟨pi', _, run⟩ := bind_lift_ok run
+    by_cases rightPi : pi' = true
+    · worker_conversion_recur ((evalWith_dite_pos rightPi).symm.trans run)
+    worker_conversion_exit ((evalWith_dite_neg rightPi).symm.trans run)
+  worker_conversion_exit ((evalWith_dite_neg leftPi).symm.trans run)
+
+private theorem Worker.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop
+    (own : Option InputId) (t : term.Terms) (ev : env.Environment) (c : synthetic.Context)
+    (hst : StaticTransferWF t ev) (x : In Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index x)
+      (members Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rcases x with ⟨left, right, en, base⟩
+  rw [show members Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index =
+    Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.member from member_eq% Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index] at run
+  unfold Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.member at run
+  worker_conversion_prefix
+  worker_conversion_domains
+  exact worker_pi_loop own t ev c hst left right en base _ current fixed kept calls ih _ _ _ run legal
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -8003,6 +8202,12 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.projection_type_loop0.index
   · subst i
     exact Worker.Engine.projection_type_loop0 own t e c hst x
+  by_cases member : i = Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index
+  · subst i
+    exact Worker.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop own t e c hst x
+  by_cases member : i = Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index
+  · subst i
+    exact Worker.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop own t e c hst x
   by_cases member : i = Engine.apply_many_loop0.index
   · subst i
     exact Worker.Engine.apply_many_loop0 own t e c hst x
