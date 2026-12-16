@@ -344,7 +344,7 @@ impl BranchModuleDelta {
         let aux = m.aux.entries().map(|(c, export)| (c.clone(), export)).collect::<Vec<_>>();
         let mut delta = Self::capture_with_aux(&m.st, &constants, &aux, &records,
             &e.module_matchers, &e.module_aux_lemmas, &e.eqn_thm_owner);
-        delta.recursion = e.recursion_json(m.env().imported_len());
+        delta.recursion = e.recursion_json_indices(modules.constants(current));
         let mut eqn_roots = TermRoots { names: Vec::new(), levels: Vec::new(), exprs: Vec::new() };
         let mut add_name = |n: Name| { let i = eqn_roots.names.len() as u32; eqn_roots.names.push(n); i };
         let mut add_expr = |x: crate::expr::Expr| { let i = eqn_roots.exprs.len() as u32; eqn_roots.exprs.push(x); i };
@@ -1036,7 +1036,7 @@ impl BranchModuleStep {
         let aux_flags = new_aux.iter().map(|entry| (entry.private, entry.defeq)).collect();
 
         let rec_now = if wm.recursion_json.is_none() || e.rec_eqn_infos.len() != wm.rec_eqn_infos_len {
-            let r = e.recursion_json(imported);
+            let r = e.recursion_json_indices(modules.constants(current));
             if wm.recursion_json.as_ref() == Some(&r) { None } else { Some(r) }
         } else {
             None

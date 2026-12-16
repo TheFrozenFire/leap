@@ -36,12 +36,20 @@ impl<C: Core> Elab<C> {
     /// The recursion metadata of the cliques whose functions are constants from `first` on, as JSON: what a module
     /// checkpoint carries for [`Self::restore_recursion`].
     pub fn recursion_json(&self, first: usize) -> serde_json::Value {
+        let env_len = self.m.env().len();
+        self.recursion_json_indices(first..env_len)
+    }
+
+    pub fn recursion_json_indices(&self, indices: impl IntoIterator<Item = usize>) -> serde_json::Value {
         use serde_json::json;
         let names = &self.m.st_ref().names;
         let env = self.m.env();
+        let env_len = env.len();
         let name = |n| crate::record::name_json(names, n);
         let mut seen = rustc_hash::FxHashSet::default();
-        let cliques = env.since(self.m.st_ref(), first).filter_map(|c| self.rec_eqn_infos.get(&c.name))
+        let cliques = indices.into_iter()
+            .filter(|&i| i < env_len)
+            .filter_map(|i| self.rec_eqn_infos.get(&env.name_at(i)))
             .filter(|info| seen.insert(std::sync::Arc::as_ptr(info)));
         let perms_json = |p: &FixedParamPerms| json!({"numFixed": p.num_fixed, "perms": p.perms, "revDeps": p.rev_deps});
         cliques.into_iter().map(|info| match &**info {
