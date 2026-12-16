@@ -9045,7 +9045,7 @@ private theorem scope_shift_flat_wf (amount : U32) :
       | inr p => cases Result.ok_injective h; exact hselWF
       | inl p =>
         obtain ⟨⟨oi, s1⟩, hint, h⟩ := bind_eq_ok h
-        have wf1 := scope_intern_storeWF hselWF hint
+        have wf1 := (scope_intern_storeWF hselWF hint).1
         cases oi <;> (cases Result.ok_injective h; exact wf1)
 
 private theorem scope_subst_flat_wf (argument : U32) :
@@ -9125,7 +9125,7 @@ private theorem scope_subst_flat_wf (argument : U32) :
       | inr p => cases Result.ok_injective h; exact hselWF
       | inl p =>
         obtain ⟨⟨oi, s1⟩, hint, h⟩ := bind_eq_ok h
-        have wf1 := scope_intern_storeWF hselWF hint
+        have wf1 := (scope_intern_storeWF hselWF hint).1
         cases oi with
         | none => cases Result.ok_injective h; exact wf1
         | some i =>
