@@ -22662,7 +22662,6 @@ private theorem n6_installed_package {out : parse.Input} {b : BlockDecl} {front 
   refine ⟨flatGeneratedRow m, ?_, rfl, rfl, rfl, rfl, openTermH_lvlMapEq_refl _, lev.1, m.rules, rfl, ?_⟩
   · rw [List.getElem?_append_right (by omega : front.length ≤ b.types.length + totalCtorsT b + j.val),
       hfrontLength, Nat.add_sub_cancel_left, List.getElem?_map, List.getElem?_eq_getElem j.isLt, Option.map_some]
-    rfl
   · apply List.forall₂_iff_get.mpr
     refine ⟨rfl, fun i h₁ _ => ?_⟩
     have h := lev.2 (m.rules[i]'h₁) (List.getElem_mem h₁)
@@ -22678,11 +22677,11 @@ private theorem n6_safe_refs {restoredChecked out : parse.Input} {g : RepGhost}
     (hgrow : TermArenasExtend restoredChecked.t.scope out.t.scope)
     (hsubCurOut : ∀ n d, rowsAfter g.rows ds n = some d → rowsAfter g.rows (ds ++ restored.val) n = some d)
     (safeHeadsRules : ∀ d ∈ (alloc.vec.Vec.deref restored).val, d.unsafe_ = false →
-      (∀ m, Layered.Nbe.CTermNames (termCell restoredChecked.t.scope) d.ty m →
+      (∀ m, Layered.Nbe.CTermNames (fun e => termCell restoredChecked.t.scope e.val) d.ty m →
         ∃ d0, rowsAfter (rowsAfter g.rows ds) (alloc.vec.Vec.deref without).val m = some d0 ∧
           d0.unsafe_ = false ∧ d0.«partial» = false) ∧
       (∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
-        ∀ rule ∈ rules.val, ∀ m, Layered.Nbe.CTermNames (termCell restoredChecked.t.scope) rule.rhs m →
+        ∀ rule ∈ rules.val, ∀ m, Layered.Nbe.CTermNames (fun e => termCell restoredChecked.t.scope e.val) rule.rhs m →
           ∃ d0, rowsAfter (rowsAfter g.rows ds) (alloc.vec.Vec.deref without).val m = some d0 ∧
             d0.unsafe_ = false ∧ d0.«partial» = false)) :
     ∀ d ∈ restored.val, ∀ e ∈ d.ty :: (match d.kind with
@@ -23043,8 +23042,43 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
     · rw [hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2]
       exact trackDecl.cached.2.2.1
     · intro text hsp o hcall
-      have hres := trackDecl.cached.2.2.2 text hsp o (by
-        simpa only [parse.views.Input.spelling, env.Environment.impl.name_map, mapOut, envRules, envRestored] using hcall)
+      have hspellEq : parse.views.Input.spelling out text = parse.views.Input.spelling declared text := by
+        have hmapOD : out.env.name_map = declared.env.name_map := by rw [mapOut, envRules, envRestored]
+        have hdom : ∀ n, (rowsAfter g.rows (ds ++ restored.val) n).isSome = (rowsDecl n).isSome := by
+          intro n
+          by_cases hm : n ∈ restored.val.map (·.name)
+          · obtain ⟨r, _, hr⟩ := rowsAfter_mem_some (r := rowsAfter g.rows ds) restored.val hm
+            have hmw : n ∈ (alloc.vec.Vec.deref without).val.map (·.name) := by
+              rw [hwithoutVal, List.map_map]
+              obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hm
+              exact List.mem_map.mpr ⟨x, hx, by unfold Layered.Check.clearRules; split <;> rfl⟩
+            obtain ⟨rw_, _, hrw⟩ := rowsAfter_mem_some (r := rowsAfter g.rows ds) (alloc.vec.Vec.deref without).val hmw
+            simp [rowsAfter_append, rowsDecl, hr, hrw]
+          · have hnotW : n ∉ (alloc.vec.Vec.deref without).val.map (·.name) := by
+              rw [hwithoutVal, List.map_map]; intro h
+              obtain ⟨x, hx, he⟩ := List.mem_map.mp h
+              have hn : (Layered.Check.clearRules x).name = x.name := by unfold Layered.Check.clearRules; split <;> rfl
+              exact hm (List.mem_map.mpr ⟨x, hx, hn ▸ he⟩)
+            simp [rowsAfter_append, rowsDecl, rowsAfter_of_not_mem _ hm, rowsAfter_of_not_mem _ hnotW]
+        have hck : ∀ n,
+            storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+              U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+              PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref out.env.decls) n =
+            storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+              U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+              PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref declared.env.decls) n := by
+          intro n
+          unfold storage.Map.contains_key
+          change (do let item ← lookupDeclInMap out.env.decls n; .ok (core.option.Option.is_some item)) =
+                 (do let item ← lookupDeclInMap declared.env.decls n; .ok (core.option.Option.is_some item))
+          rw [storeOut.envRows.map n, storeDecl.envRows.map n]
+          simp only [bind_tc_ok, core.option.Option.is_some]
+          cases h1 : rowsAfter g.rows (ds ++ restored.val) n <;> cases h2 : rowsDecl n <;>
+            have hd := hdom n <;> simp [h1, h2] at hd ⊢
+        unfold parse.views.Input.spelling parse.views.Input.visible_constant env.Environment.impl.name_map
+          env.Environment.impl.decls
+        simp only [bind_ok, hmapOD, hviewsOutDecl, hck]
+      have hres := trackDecl.cached.2.2.2 text hsp o (hspellEq.symm.trans hcall)
       simpa only [synthetic.resolve, env.Environment.impl.name_map, hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
         mapOut, envRules, envRestored] using hres
   have storeInvStageOut :
