@@ -1845,11 +1845,20 @@ pub fn prewarm_startup_pack_from_set(set: &crate::build::deps::DependencySet) {
     let _ = write_startup_pack_if_missing(raw, 4);
 }
 
+thread_local! {
+    static ALLOW_STARTUP_PACK_CREATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Allow single-target builds over a cached workspace-prefix set to write a shared read-only region pack.
+pub(crate) fn set_allow_startup_pack_create(allow: bool) {
+    ALLOW_STARTUP_PACK_CREATE.with(|c| c.set(allow));
+}
+
 fn prepare_startup_pack(roots: &[String]) -> bool {
     if std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return false; }
-    // Only write a new pack when building enough modules that lane forking amortizes pack creation;
-    // smaller builds (sibling targets, `leap lean`) still reuse an already-built pack on disk.
-    let allow_create = is_multi_module_build();
+    // Only write a new pack when building enough modules that lane forking amortizes pack creation,
+    // or when building over a cached workspace-prefix set shared across incremental edits.
+    let allow_create = is_multi_module_build() || ALLOW_STARTUP_PACK_CREATE.with(std::cell::Cell::get);
     let toolchain = toolchain_set();
     let complete = toolchain.as_ref().is_some_and(|t| t.contains_key("LeapMeta"));
     let mut raw: Vec<([u8; 32], std::path::PathBuf, usize, usize)> = Vec::new();

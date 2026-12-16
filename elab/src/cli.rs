@@ -3735,10 +3735,116 @@ impl Workspace {
                 let noun = if n == 1 { "module" } else { "modules" };
                 log_progress(cfg, &format!("Building workspace ({n} {noun})..."));
             }
+            let exact_hits: Vec<(&str, &crate::build::user_cache::Entry)> = hits
+                .iter()
+                .filter(|(_, _, _, is_iface)| !*is_iface)
+                .map(|(m, _, e, _)| (m.as_str(), e))
+                .collect();
+            let exact_names: rustc_hash::FxHashSet<&str> = exact_hits.iter().map(|&(m, _)| m).collect();
+            let uncached_names: rustc_hash::FxHashSet<&str> = unbuilt
+                .iter()
+                .map(|m| m.name.as_str())
+                .filter(|m| !exact_names.contains(*m))
+                .collect();
+            let has_uncovered_scheduled = scheduled
+                .iter()
+                .any(|m| !present.contains(m.as_str()) && !exact_names.contains(m.as_str()));
+            let ws_set = if !is_deps
+                && !cfg.olean_only
+                && has_uncovered_scheduled
+                && exact_hits.len() >= WS_PREFIX_MIN_MODULES
+            {
+                select_or_create_ws_prefix_set(&base_set, &cache, &exact_hits, &uncached_names, cfg.no_olean)
+            } else {
+                None
+            };
+            let unbuilt_len = unbuilt.len();
+            let total = replayed_count + unbuilt_len;
+            let mut ws_covered_count: usize = 0;
+            let mut ws_status_lines = String::new();
+            let mut ws_messages: Vec<(String, String)> = Vec::new();
+            let mut ws_lease: Option<std::fs::File> = None;
+            let mut build_base = base.to_path_buf();
+            let targets: Vec<&str> = if let Some(ws) = ws_set {
+                let remaining: Vec<&str> = scheduled
+                    .iter()
+                    .filter(|m| !present.contains(m.as_str()) && !ws.covered.contains(m.as_str()))
+                    .map(String::as_str)
+                    .collect();
+                if remaining.is_empty() {
+                    scheduled.iter().filter(|m| !present.contains(m.as_str())).map(String::as_str).collect()
+                } else {
+                    let files: rustc_hash::FxHashMap<&str, &Path> =
+                        plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
+                    let plan_warnings: rustc_hash::FxHashMap<&str, &[String]> = plan
+                        .modules
+                        .iter()
+                        .filter(|m| !m.warnings.is_empty())
+                        .map(|m| (m.name.as_str(), m.warnings.as_slice()))
+                        .collect();
+                    let plan_imports: rustc_hash::FxHashMap<&str, &[crate::build::plan::Import]> =
+                        plan.modules.iter().map(|m| (m.name.as_str(), m.imports.as_slice())).collect();
+                    let mut ws_on_stand_ins: rustc_hash::FxHashSet<&str> = Default::default();
+                    for &(m, entry) in &exact_hits {
+                        if !ws.covered.contains(m) {
+                            continue;
+                        }
+                        let is_stand_in = ws.stand_in.get(m).copied().unwrap_or(false);
+                        let upstream = plan_imports
+                            .get(m)
+                            .is_some_and(|imps| imps.iter().any(|i| ws_on_stand_ins.contains(i.module.as_str())));
+                        if is_stand_in || upstream {
+                            ws_on_stand_ins.insert(m);
+                        }
+                        let mut row = serde_json::json!({
+                            "module": m,
+                            "status": "built",
+                            "artifact": crate::artifact::hex(&entry.artifact),
+                            "cached": true,
+                            "onStandIns": upstream,
+                        });
+                        if is_stand_in {
+                            row["olean"] = serde_json::json!(true);
+                        }
+                        if let Some(d) = entry.self_digests {
+                            row["selfDigests"] = serde_json::to_value(d).expect("selfDigests json");
+                        }
+                        ws_status_lines.push_str(&format!("{row}\n"));
+                        if !entry.messages.is_empty() {
+                            ws_messages.push((m.to_owned(), entry.messages.clone()));
+                        }
+                        ws_covered_count += 1;
+                        if !entry.messages.is_empty()
+                            || plan_warnings.contains_key(m)
+                            || cfg.is_verbose()
+                        {
+                            if let Some(failed_mod) = emit_status_row_with_messages(
+                                &self.dir,
+                                &files,
+                                &plan_warnings,
+                                &row,
+                                &entry.messages,
+                                replayed_count + ws_covered_count,
+                                total,
+                                cfg,
+                                is_deps,
+                                &scope,
+                            ) && !dep_failed.contains(&failed_mod)
+                            {
+                                dep_failed.push(failed_mod);
+                            }
+                        }
+                    }
+                    build_base = ws.dir;
+                    ws_lease = ws.lease;
+                    remaining
+                }
+            } else {
+                scheduled.iter().filter(|m| !present.contains(m.as_str())).map(String::as_str).collect()
+            };
             let mut build = Command::new(std::env::current_exe().expect("this executable"));
             own_build(&mut build);
-            let targets: Vec<&str> = scheduled.iter().filter(|m| !present.contains(m.as_str())).map(String::as_str).collect();
-            build.arg("build").arg("--plan").arg(run_plan_guard.path()).arg(base).arg(out);
+            build.arg("build").arg("--plan").arg(run_plan_guard.path()).arg(&build_base).arg(out);
             if targets.len() > 16 {
                 let targets_file = out.with_extension("targets");
                 std::fs::write(&targets_file, format!("{}\n", targets.join("\n")))
@@ -3754,11 +3860,14 @@ impl Workspace {
                 build.env("LEAP_EXACT_SET", "1");
             }
             // While the build runs, this process holds none of the sets it read to plan it.
-            let unbuilt = unbuilt.len();
-            let total = replayed_count + unbuilt;
             drop(targets);
+            drop(uncached_names);
+            drop(exact_names);
+            drop(exact_hits);
             drop(cached);
             drop(hits);
+            drop(settings);
+            drop(unbuilt);
             drop(present);
             drop(base_set);
             drop(cache);
@@ -3771,17 +3880,32 @@ impl Workspace {
                 &out.with_extension("log"),
                 &self.dir,
                 plan,
-                replayed_count,
+                replayed_count + ws_covered_count,
                 total,
                 cfg,
                 is_deps,
                 &scope,
             );
+            drop(ws_lease);
             drop(run_plan_guard);
+            if ws_covered_count > 0 && out.is_dir() {
+                for (m, msg) in &ws_messages {
+                    let file = out.join(format!("{m}.messages"));
+                    std::fs::write(&file, msg).unwrap_or_else(|e| fail(&format!("{}: {e}", file.display())));
+                }
+                let status_path = out.join("status.jsonl");
+                let existing = std::fs::read_to_string(&status_path).unwrap_or_default();
+                let mut combined = String::with_capacity(ws_status_lines.len() + existing.len());
+                combined.push_str(&ws_status_lines);
+                combined.push_str(&existing);
+                let tmp = out.join(format!("status.jsonl.tmp.{}", unique_suffix()));
+                std::fs::write(&tmp, combined).unwrap_or_else(|e| fail(&format!("{}: {e}", tmp.display())));
+                std::fs::rename(&tmp, &status_path).unwrap_or_else(|e| fail(&format!("{}: {e}", status_path.display())));
+            }
             // The modules the build took from the user's cache, which it lists only when verbose.
             let cached = std::fs::read_to_string(out.join("status.jsonl")).map_or(0, |text| text.lines().filter(|l| l.contains("\"cached\":true")).count());
             if cached > 0 && !cfg.is_verbose() {
-                let built = unbuilt.saturating_sub(cached);
+                let built = unbuilt_len.saturating_sub(cached);
                 log_line(cfg, &format!("{cached} {} cached, {built} built", if cached == 1 { "module" } else { "modules" }));
             }
             for m in own_failed {
@@ -6130,6 +6254,237 @@ fn cached_build(cache: &crate::build::user_cache::UserCache, out: &Path, hits: &
     }
     let file = out.join("status.jsonl");
     std::fs::write(&file, status).unwrap_or_else(|e| fail(&format!("{}: {e}", file.display())));
+}
+
+/// Minimum number of exact-hit cached workspace modules before packing a reusable workspace-prefix dependency set.
+const WS_PREFIX_MIN_MODULES: usize = 64;
+
+/// Maximum number of cached workspace-prefix dependency sets retained in `ws-sets/` (LRU by `ws-meta.bin` mtime).
+const WS_SETS_KEEP: usize = 3;
+
+/// Cache directory storing reusable workspace-prefix dependency sets (`ws-sets/`).
+fn ws_sets_root() -> PathBuf {
+    if let Some(run) = std::env::var_os("LEAP_BUILD_CACHE")
+        && !run.is_empty()
+    {
+        return PathBuf::from(run).join("ws-sets");
+    }
+    crate::elab::lean_meta::cache_dir().join("ws-sets")
+}
+
+/// A reusable workspace-prefix dependency set selected for an incremental build.
+struct SelectedWsSet {
+    dir: PathBuf,
+    lease: Option<std::fs::File>,
+    covered: rustc_hash::FxHashSet<String>,
+    stand_in: rustc_hash::FxHashMap<String, bool>,
+}
+
+fn select_or_create_ws_prefix_set(
+    base_set: &crate::build::deps::DependencySet,
+    cache: &crate::build::user_cache::UserCache,
+    exact_hits: &[(&str, &crate::build::user_cache::Entry)],
+    uncached_names: &rustc_hash::FxHashSet<&str>,
+    no_olean: bool,
+) -> Option<SelectedWsSet> {
+    select_or_create_ws_prefix_set_in(
+        &ws_sets_root(),
+        base_set,
+        cache.store(),
+        exact_hits,
+        uncached_names,
+        no_olean,
+        WS_PREFIX_MIN_MODULES,
+    )
+}
+
+fn select_or_create_ws_prefix_set_in(
+    root: &Path,
+    base_set: &crate::build::deps::DependencySet,
+    store: &Path,
+    exact_hits: &[(&str, &crate::build::user_cache::Entry)],
+    uncached_names: &rustc_hash::FxHashSet<&str>,
+    no_olean: bool,
+    min_modules: usize,
+) -> Option<SelectedWsSet> {
+    if exact_hits.len() < min_modules {
+        return None;
+    }
+    let exact_map: rustc_hash::FxHashMap<&str, &crate::build::user_cache::Entry> =
+        exact_hits.iter().copied().collect();
+    let base_key = base_set.key();
+
+    // 1. Reuse an existing compatible ws-set (exact or superset) covering at least 75% of exact hits.
+    if let Ok(entries) = std::fs::read_dir(root) {
+        let mut best: Option<(usize, usize, std::time::SystemTime, SelectedWsSet)> = None;
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            let Some(name) = dir.file_name().and_then(|n| n.to_str()) else { continue };
+            if name.starts_with('.') || !dir.is_dir() {
+                continue;
+            }
+            let lease = crate::build::deps::acquire_reader_lease(&dir);
+            if !crate::build::deps::DependencySet::is_complete(&dir) {
+                continue;
+            }
+            let Some(meta) = crate::build::deps::WsSetMeta::read(&dir) else { continue };
+            if meta.base_key != base_key {
+                continue;
+            }
+            let mut ok = true;
+            let mut covered_count = 0usize;
+            for m in &meta.modules {
+                if (no_olean && m.is_stand_in) || uncached_names.contains(m.name.as_str()) {
+                    ok = false;
+                    break;
+                }
+                if let Some(hit) = exact_map.get(m.name.as_str()) {
+                    if m.artifact != hit.artifact {
+                        ok = false;
+                        break;
+                    }
+                    covered_count += 1;
+                }
+            }
+            if !ok || covered_count < min_modules || covered_count * 4 < exact_hits.len() * 3 {
+                continue;
+            }
+            let mtime = std::fs::metadata(dir.join("ws-meta.bin"))
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            let extra = meta.modules.len().saturating_sub(covered_count);
+            let better = match &best {
+                None => true,
+                Some((best_cov, best_extra, best_mtime, _)) => {
+                    covered_count > *best_cov
+                        || (covered_count == *best_cov && (extra < *best_extra || (extra == *best_extra && mtime > *best_mtime)))
+                }
+            };
+            if better {
+                let mut covered = rustc_hash::FxHashSet::with_capacity_and_hasher(covered_count, Default::default());
+                let mut stand_in = rustc_hash::FxHashMap::with_capacity_and_hasher(covered_count, Default::default());
+                for m in meta.modules {
+                    if exact_map.contains_key(m.name.as_str()) {
+                        stand_in.insert(m.name.clone(), m.is_stand_in);
+                        covered.insert(m.name);
+                    }
+                }
+                best = Some((covered_count, extra, mtime, SelectedWsSet { dir, lease, covered, stand_in }));
+            }
+        }
+        if let Some((_, _, _, chosen)) = best {
+            let _ = std::fs::File::options()
+                .write(true)
+                .open(chosen.dir.join("ws-meta.bin"))
+                .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+            return Some(chosen);
+        }
+    }
+
+    // 2. Pack a new ws-set containing all exact-hit workspace modules over `base_set`.
+    if std::fs::create_dir_all(root).is_err() {
+        return None;
+    }
+    let _create_lock = lock_file(&root.join(".create.lock"), true).ok()?;
+    let mut h = blake3::Hasher::new_derive_key("leap ws prefix set v1");
+    h.update(&base_key);
+    for &(name, entry) in exact_hits {
+        h.update(&(name.len() as u64).to_le_bytes());
+        h.update(name.as_bytes());
+        h.update(&entry.artifact);
+    }
+    let key = crate::artifact::hex(h.finalize().as_bytes());
+    let dir = root.join(&key);
+
+    if crate::build::deps::DependencySet::is_complete(&dir)
+        && let Some(meta) = crate::build::deps::WsSetMeta::read(&dir)
+        && meta.base_key == base_key
+    {
+        let lease = crate::build::deps::acquire_reader_lease(&dir);
+        let _ = std::fs::File::options()
+            .write(true)
+            .open(dir.join("ws-meta.bin"))
+            .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+        let mut covered = rustc_hash::FxHashSet::with_capacity_and_hasher(meta.modules.len(), Default::default());
+        let mut stand_in = rustc_hash::FxHashMap::with_capacity_and_hasher(meta.modules.len(), Default::default());
+        for m in meta.modules {
+            stand_in.insert(m.name.clone(), m.is_stand_in);
+            covered.insert(m.name);
+        }
+        return Some(SelectedWsSet { dir, lease, covered, stand_in });
+    }
+
+    let stand_ins: Vec<bool> = crate::build::par::map(exact_hits, |&(_, entry)| {
+        let path = crate::artifact::path(store, &entry.artifact);
+        crate::artifact::Artifact::header(&path)
+            .is_ok_and(|(h, _)| h.origin == crate::artifact::Origin::StandIn)
+    });
+    if no_olean && stand_ins.iter().any(|&s| s) {
+        return None;
+    }
+    let pairs: Vec<(String, crate::artifact::Hash)> =
+        exact_hits.iter().map(|&(name, entry)| (name.to_owned(), entry.artifact)).collect();
+    let meta_modules: Vec<crate::build::deps::WsSetModule> = exact_hits
+        .iter()
+        .zip(&stand_ins)
+        .map(|(&(name, entry), &is_stand_in)| crate::build::deps::WsSetModule {
+            name: name.to_owned(),
+            artifact: entry.artifact,
+            is_stand_in,
+            self_digests: entry.self_digests,
+        })
+        .collect();
+    crate::build::deps::DependencySet::write_from_stores(
+        &dir,
+        base_set,
+        &[store],
+        &pairs,
+        &base_set.dir.join("head.jsonl"),
+        Some(crate::build::deps::Layers::over(base_set)),
+    );
+    let meta = crate::build::deps::WsSetMeta { base_key, modules: meta_modules };
+    if crate::build::deps::WsSetMeta::write_atomic(&dir, &meta).is_err() {
+        return None;
+    }
+    let lease = crate::build::deps::acquire_reader_lease(&dir);
+    prune_ws_sets(root, WS_SETS_KEEP, Some(&dir));
+    let mut covered = rustc_hash::FxHashSet::with_capacity_and_hasher(exact_hits.len(), Default::default());
+    let mut stand_in = rustc_hash::FxHashMap::with_capacity_and_hasher(exact_hits.len(), Default::default());
+    for (&(name, _), &is_stand_in) in exact_hits.iter().zip(&stand_ins) {
+        covered.insert(name.to_owned());
+        stand_in.insert(name.to_owned(), is_stand_in);
+    }
+    Some(SelectedWsSet { dir, lease, covered, stand_in })
+}
+
+fn prune_ws_sets(root: &Path, keep: usize, protected: Option<&Path>) {
+    let Ok(entries) = std::fs::read_dir(root) else { return };
+    let mut dirs: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        let Some(name) = dir.file_name().and_then(|n| n.to_str()) else { continue };
+        if name.starts_with('.') || !dir.is_dir() {
+            continue;
+        }
+        if protected.is_some_and(|p| p == dir) {
+            continue;
+        }
+        let mtime = std::fs::metadata(dir.join("ws-meta.bin"))
+            .or_else(|_| std::fs::metadata(&dir))
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::UNIX_EPOCH);
+        dirs.push((mtime, dir));
+    }
+    let keep_other = if protected.is_some() { keep.saturating_sub(1) } else { keep };
+    if dirs.len() <= keep_other {
+        return;
+    }
+    dirs.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, dir) in dirs.into_iter().skip(keep_other) {
+        if let Some(_ex) = crate::build::deps::try_lock_set_exclusive(&dir) {
+            crate::build::deps::retire_dir(&dir);
+        }
+    }
 }
 
 /// The source of `LakeOptions`, the resolver of Lake workspaces (elab/lean-meta/LakeOptions.lean).
@@ -9602,5 +9957,107 @@ package dep
         assert_eq!(plan.natives.len(), 1, "unrelated native library must be dropped");
         assert_eq!(plan.natives[0].library, "UsedNatLib");
         assert_eq!(plan.natives[0].modules, vec!["UsedNat"]);
+    }
+
+    #[test]
+    fn ws_prefix_set_create_reuse_reject_and_preserve_digests() {
+        use crate::artifact::{Header, Origin, Section};
+        use crate::build::deps::{DependencySet, WsSetMeta};
+        use crate::build::interface::{SelfDigests, dep_set_digests};
+        use crate::build::user_cache::Entry;
+
+        let dir = std::env::temp_dir().join(format!("leap-ws-set-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let head = dir.join("head.jsonl");
+        let parse = dir.join("parse.jsonl");
+        std::fs::write(&head, "").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        let base_dir = dir.join("base");
+        crate::build::deps::empty(&head, &parse, &base_dir);
+        let base = DependencySet::load(&base_dir);
+        let store = dir.join("store");
+        std::fs::create_dir_all(&store).unwrap();
+        let ws_root = dir.join("ws-sets");
+
+        let make_art = |module: &str, payload: &[u8], origin: Origin| -> crate::artifact::Hash {
+            let header = Header { module: module.into(), origin, base: [0; 32], direct: Vec::new() };
+            crate::artifact::store(&store, &header, &[], &[(Section::Module, payload)]).unwrap()
+        };
+        let mk_entry = |artifact: crate::artifact::Hash, sd: Option<SelfDigests>| Entry {
+            artifact,
+            messages: String::new(),
+            reads: Vec::new(),
+            missing_reads: Vec::new(),
+            stock_files: Vec::new(),
+            path_dependent: false,
+            has_external_abs: false,
+            self_digests: sd,
+        };
+
+        let sd_a = SelfDigests {
+            pub_hash: [1; 32],
+            kernel_pub_hash: [4; 32],
+            meta_hash: [2; 32],
+            all_hash: [3; 32],
+        };
+        let h_a = make_art("Ws.A", b"a1", Origin::Built);
+        let h_b = make_art("Ws.B", b"b1", Origin::Built);
+        let h_c = make_art("Ws.C", b"c1", Origin::Built);
+        let h_d = make_art("Ws.D", b"d1", Origin::StandIn);
+        let e_a = mk_entry(h_a, Some(sd_a));
+        let e_b = mk_entry(h_b, None);
+        let e_c = mk_entry(h_c, None);
+        let e_d = mk_entry(h_d, None);
+
+        // 1. Create a new ws-set over 4 exact hits.
+        let uncached: rustc_hash::FxHashSet<&str> = ["Ws.Target"].into_iter().collect();
+        let hits = vec![("Ws.A", &e_a), ("Ws.B", &e_b), ("Ws.C", &e_c), ("Ws.D", &e_d)];
+        let sel1 = super::select_or_create_ws_prefix_set_in(&ws_root, &base, &store, &hits, &uncached, false, 2)
+            .expect("create ws-set");
+        assert_eq!(sel1.covered.len(), 4);
+        assert_eq!(sel1.stand_in.get("Ws.D"), Some(&true));
+        assert_eq!(sel1.stand_in.get("Ws.A"), Some(&false));
+        let meta = WsSetMeta::read(&sel1.dir).expect("ws-meta.bin");
+        assert_eq!(meta.modules.len(), 4);
+        // dep_set_digests preserves real SelfDigests from ws-meta.bin instead of opaque artifact hashes.
+        let loaded = DependencySet::load(&sel1.dir);
+        let digests = dep_set_digests(&loaded);
+        assert_eq!(digests[0].self_d, sd_a);
+        assert_eq!(digests[1].self_d, SelfDigests::opaque(h_b));
+
+        // 2. Sibling build with 3 of 4 modules (>=75%) and non-overlapping target reuses the exact same ws-set.
+        let uncached2: rustc_hash::FxHashSet<&str> = ["Ws.Sibling"].into_iter().collect();
+        let hits2 = vec![("Ws.A", &e_a), ("Ws.B", &e_b), ("Ws.C", &e_c)];
+        let sel2 = super::select_or_create_ws_prefix_set_in(&ws_root, &base, &store, &hits2, &uncached2, false, 2)
+            .expect("reuse superset ws-set");
+        assert_eq!(sel2.dir, sel1.dir);
+        assert_eq!(sel2.covered.len(), 3);
+        assert!(!sel2.covered.contains("Ws.D"));
+
+        // 3. Editing a covered module (putting Ws.D into uncached) rejects sel1 and packs a new ws-set.
+        let uncached3: rustc_hash::FxHashSet<&str> = ["Ws.D"].into_iter().collect();
+        let sel3 = super::select_or_create_ws_prefix_set_in(&ws_root, &base, &store, &hits2, &uncached3, false, 2)
+            .expect("create conflict-free ws-set");
+        assert_ne!(sel3.dir, sel1.dir);
+        assert_eq!(sel3.covered.len(), 3);
+
+        // 4. `--no-olean` rejects sel1 (contains stand-in Ws.D) and reuses sel3 (all leap-built).
+        let sel4 = super::select_or_create_ws_prefix_set_in(&ws_root, &base, &store, &hits2, &uncached2, true, 2)
+            .expect("reuse non-stand-in ws-set under --no-olean");
+        assert_eq!(sel4.dir, sel3.dir);
+
+        // 5. Pruning respects an active reader lease on sel1.
+        super::prune_ws_sets(&ws_root, 1, Some(&sel3.dir));
+        assert!(sel1.dir.is_dir(), "active reader lease must protect sel1 from pruning");
+        drop(sel1);
+        drop(sel2);
+        drop(loaded);
+        super::prune_ws_sets(&ws_root, 1, Some(&sel3.dir));
+        assert!(!sel3.dir.parent().unwrap().read_dir().unwrap().flatten().any(|e| {
+            e.path().is_dir() && e.path() != sel3.dir && !e.file_name().to_string_lossy().starts_with('.')
+        }));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

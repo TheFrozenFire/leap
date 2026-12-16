@@ -233,7 +233,7 @@ fn build_with(
     {
         crate::instr::disable();
     }
-    let kernel_worker = crate::kernel::worker::BuildKernel::start();
+    let mut kernel_worker = crate::kernel::worker::BuildKernel::start();
     if let Err(e) = &kernel_worker { eprintln!("kernel check: {e}"); }
     let dependency_start = crate::instr::count_with_workers();
     let mut kernel_setup = dependency_start.saturating_sub(kernel_start);
@@ -287,9 +287,16 @@ fn build_with(
     startup_phase("dependency set", &mut phase);
     // What the build's own dependency caches are kept by: the stock export a file build compares with, or the user's
     // shared content-addressed snapshot cache for plan builds (`leap build`, `leap lean`, `lake serve`).
+    // Cached workspace-prefix sets (`ws-sets/`) keep their snapshots and kernel images in `ws-snapshots/` so they
+    // never evict the underlying external dependency set's snapshot or kernel image.
     let user_cache_source = crate::elab::lean_meta::cache_dir();
+    let is_ws_set = matches!(inputs, super::Inputs::Plan { .. })
+        && set.dir.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new("ws-sets"));
+    crate::elab::lean_meta::set_allow_startup_pack_create(is_ws_set);
+    let ws_cache_source = user_cache_source.join("ws-snapshots");
     let cache_source = match inputs {
         super::Inputs::Stock { export, .. } => export.as_path(),
+        super::Inputs::Plan { .. } if is_ws_set => ws_cache_source.as_path(),
         super::Inputs::Plan { .. } => user_cache_source.as_path(),
     };
     let mut selected = layout.closure(only);
@@ -371,6 +378,12 @@ fn build_with(
                 if let Some(out_sel) = out_selected {
                     *out_sel = selected.clone();
                 }
+                if let Ok(kernel) = kernel_worker.as_mut() {
+                    let ws_img_path = pre.dir.join("kernel.image");
+                    if ws_img_path.is_file() {
+                        let _ = kernel.load_bootstrap_image_async(&ws_img_path, pre.sections.clone());
+                    }
+                }
                 preselected_ws_kernel = Some(pre);
             }
         }
@@ -378,6 +391,14 @@ fn build_with(
     }
     // The modules of the build this process holds: a lane's process inherits those its zygote installed.
     let mut held = super::checkpoint::Held::new(layout.names.len());
+    if is_ws_set && let Some(layers) = set.layers {
+        for j in layers.base..layout.deps.min(set.modules.len()) {
+            let is_stand_in = set.modules[j].header.origin == crate::artifact::Origin::StandIn;
+            held.stand_in[j] = is_stand_in;
+            held.on_stand_ins[j] = is_stand_in
+                || layout.imports[j].iter().any(|&(i, _)| i >= layers.base && held.on_stand_ins[i]);
+        }
+    }
     let (order, mut lane) = stripe.as_ref().map_or_else(
         || ((full_deps..layout.names.len()).filter(|&k| selected[k]).collect(), None),
         |stripe| { let (order, lane) = stripe.plan(&layout, &selected, &held.present); (order, Some(lane)) },
@@ -450,7 +471,24 @@ fn build_with(
     let set_renamed = visible_renames(&set_renames, |_| true);
     let set_renamed_stock = renamed_stock(&set_renames);
     let mut modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
-    let kernel_prep = kernel_worker.is_ok().then(|| start_prepare_dependencies(&mut artifacts, &modules, &set, cache_source));
+    let mut bootstrap_lease_early: Option<DependencyImage> = None;
+    let kernel_prep = if kernel_worker.is_ok() {
+        let prep = start_prepare_dependencies(&mut artifacts, &modules, &set, cache_source);
+        if lanes.is_none() && (prep.is_cached() || is_ws_set) {
+            let dep_img = prep.finish();
+            let path = dep_img.lease.path.join("kernel.image");
+            if let Ok(kernel) = kernel_worker.as_mut() {
+                kernel.load_bootstrap_image_async(&path, dep_img.sections.clone())
+                    .unwrap_or_else(|e| panic!("starting dependencies' kernel image load: {e}"));
+            }
+            bootstrap_lease_early = Some(dep_img);
+            None
+        } else {
+            Some(prep)
+        }
+    } else {
+        None
+    };
     // Load/save the dependency parser export BEFORE interning per-build module names into `m.st.names` so
     // `Inputs::Plan` builds (`leap build`, `leap lean`) and `lake serve` share the exact same `NameDelta` and
     // `parser-plan-*.bin` cache entry for a given dependency set.
@@ -631,7 +669,7 @@ fn build_with(
     let load = crate::instr::raw() - i0;
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
     // Held to the end of the build, as the dependency snapshot's lease is.
-    let bootstrap_lease = kernel_prep.map(|prep| prep.finish());
+    let bootstrap_lease = bootstrap_lease_early.or_else(|| kernel_prep.map(|prep| prep.finish()));
     startup_phase("dependencies' kernel image", &mut phase);
     // A lanes build's startup ends when the zygote has warmed what the lanes share, just before it forks them.
     if lanes.is_none() { super::startup_files::record(inputs, &started_list); }
@@ -1680,6 +1718,13 @@ fn find_base_kernel_image(
             *best = Some((path, secs, lease));
         }
     };
+    let mut roots = vec![root.clone()];
+    if source.file_name() == Some(std::ffi::OsStr::new("ws-snapshots")) {
+        let base_root = super::cache::cache_root(&crate::elab::lean_meta::cache_dir());
+        if base_root != root {
+            roots.push(base_root);
+        }
+    }
     if let Some(layers) = set.layers {
         for layer_len in [layers.base, layers.toolchain] {
             if layer_len == 0 || layer_len >= total {
@@ -1691,10 +1736,12 @@ fn find_base_kernel_image(
                     set.modules[..layer_len].iter().map(|m| &m.hash),
                 )),
             );
-            if let Some((dir, lease)) = super::cache::try_lease_existing(&root, &layer_key)
-                && let Some(secs) = read_kernel_sections(&dir, placed, layer_len)
-            {
-                consider(&mut best, dir.join("kernel.image"), secs, Some(lease));
+            for search_root in &roots {
+                if let Some((dir, lease)) = super::cache::try_lease_existing(search_root, &layer_key)
+                    && let Some(secs) = read_kernel_sections(&dir, placed, layer_len)
+                {
+                    consider(&mut best, dir.join("kernel.image"), secs, Some(lease));
+                }
             }
             if layer_len == layers.toolchain
                 && let Some(tc) = std::env::var_os("LEAP_TOOLCHAIN")
@@ -1750,6 +1797,10 @@ struct KernelImagePrep {
 }
 
 impl KernelImagePrep {
+    fn is_cached(&self) -> bool {
+        self.bg.is_none()
+    }
+
     fn finish(self) -> DependencyImage {
         if let Some(bg) = self.bg {
             return bg.join().expect("prepare the dependencies' kernel image");
@@ -1887,8 +1938,14 @@ pub(super) struct DependencyImage {
 /// Install the dependencies in the build's kernel from their image ([`prepare_dependencies`]).
 pub(super) fn install_dependencies(cx: &mut Cx, image: &DependencyImage) {
     let path = image.lease.path.join("kernel.image");
-    cx.e.m.kernel.as_mut().expect("the build's kernel").load_bootstrap_image(&path, image.sections.clone())
-        .unwrap_or_else(|e| panic!("loading the dependencies' kernel image: {e}"));
+    let kernel = cx.e.m.kernel.as_mut().expect("the build's kernel");
+    if kernel.has_pending_bootstrap() {
+        kernel.await_bootstrap_image()
+            .unwrap_or_else(|e| panic!("loading the dependencies' kernel image: {e}"));
+    } else {
+        kernel.load_bootstrap_image(&path, image.sections.clone())
+            .unwrap_or_else(|e| panic!("loading the dependencies' kernel image: {e}"));
+    }
     cx.e.m.root_kernels.sources.image = Some((path, image.sections.clone()));
     cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
     cx.e.m.root_kernels.sources.trust_log = cx.e.m.kernel.as_ref().and_then(|k| k.trust_log_path().map(std::path::Path::to_path_buf));

@@ -73,6 +73,12 @@ pub fn acquire_reader_lease(dir: &Path) -> Option<std::fs::File> {
     lock_set_file(dir, READERS_LOCK, false, false)
 }
 
+/// Try to acquire a non-blocking exclusive reader lock on dependency set `dir` (returns `None` if any reader holds a
+/// lease), used before pruning old cached workspace-prefix sets.
+pub(crate) fn try_lock_set_exclusive(dir: &Path) -> Option<std::fs::File> {
+    lock_set_file(dir, READERS_LOCK, true, true)
+}
+
 /// Acquire the metadata update lock on dependency set `dir` (shared for consistent reads of `format`/`layers`/
 /// `modules.txt`, exclusive for [`DependencySet::update`]). Returns `None` on read-only/missing sets.
 pub fn lock_update(dir: &Path, exclusive: bool) -> Option<std::fs::File> {
@@ -531,7 +537,7 @@ impl DependencySet {
         Self::write_from_stores(dir, base, &[store], modules, head, layers);
     }
 
-    fn write_from_stores(
+    pub(crate) fn write_from_stores(
         dir: &Path,
         base: &DependencySet,
         stores: &[&Path],
@@ -817,6 +823,48 @@ pub fn empty(head: &Path, parse: &Path, set: &Path) {
     std::fs::write(staging.join(BUILTIN_PARSER), format!("{builtin}\n")).expect("write the builtin parser state");
     std::fs::write(staging.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write the dependency set's format");
     publish_complete_dir(&staging, set, DependencySet::is_complete).unwrap_or_else(|e| panic!("{}: {e}", set.display()));
+}
+
+/// Per-module metadata recorded for a cached workspace-prefix dependency set (`ws-sets/`).
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct WsSetModule {
+    pub(crate) name: String,
+    pub(crate) artifact: Hash,
+    pub(crate) is_stand_in: bool,
+    pub(crate) self_digests: Option<super::interface::SelfDigests>,
+}
+
+/// Sidecar metadata (`ws-meta.bin`) describing the workspace modules baked into a cached `ws-set` over `base_key`.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct WsSetMeta {
+    pub(crate) base_key: Hash,
+    pub(crate) modules: Vec<WsSetModule>,
+}
+
+const WS_SET_META_FILE: &str = "ws-meta.bin";
+const WS_SET_META_MAGIC: &[u8; 8] = b"LWSM0001";
+
+impl WsSetMeta {
+    pub(crate) fn read(dir: &Path) -> Option<Self> {
+        let bytes = std::fs::read(dir.join(WS_SET_META_FILE)).ok()?;
+        let body = bytes.strip_prefix(WS_SET_META_MAGIC)?;
+        bincode::deserialize(body).ok()
+    }
+
+    pub(crate) fn write_atomic(dir: &Path, meta: &Self) -> std::io::Result<()> {
+        let body = bincode::serialize(meta)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let mut bytes = Vec::with_capacity(WS_SET_META_MAGIC.len() + body.len());
+        bytes.extend_from_slice(WS_SET_META_MAGIC);
+        bytes.extend_from_slice(&body);
+        let tmp = dir.join(format!("{WS_SET_META_FILE}.tmp.{}", deps_unique_suffix()));
+        std::fs::write(&tmp, &bytes)?;
+        if let Err(e) = std::fs::rename(&tmp, dir.join(WS_SET_META_FILE)) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        Ok(())
+    }
 }
 
 /// The part of a set module's data ([`ModuleData`]) a build reads at startup: its auxiliary renaming, its recursion

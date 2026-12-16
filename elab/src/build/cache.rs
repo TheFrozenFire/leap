@@ -75,15 +75,25 @@ const USER: Retention = Retention { keep: 8, idle: None };
 /// Workspace-prefix kernel images (`~/.cache/leap/ws-kernels`): keep the four most recently used images without
 /// competing with dependency snapshot retention.
 const WS_KERNEL: Retention = Retention { keep: 4, idle: None };
+/// Workspace-prefix snapshots and kernel images (`~/.cache/leap/ws-snapshots`): keep six entries (three
+/// workspace-prefix snapshots + kernel images) without competing with external dependency snapshot retention.
+const WS_SNAPSHOT: Retention = Retention { keep: 6, idle: None };
 
 /// The cache of the project whose stock export or dependency set is `source`, and how long it keeps sets: for a set of
 /// the user's cache (`leap build`'s, content-addressed), the user's snapshot cache; a run's own cache,
 /// `LEAP_BUILD_CACHE`, for every project when it is set (a test run's, which the run removes).
 fn project_cache(source: &Path) -> (PathBuf, Retention) {
+    let is_ws_snap = source.file_name() == Some(std::ffi::OsStr::new("ws-snapshots"));
     if let Some(run) = std::env::var_os(RUN_CACHE) {
+        if is_ws_snap {
+            return (PathBuf::from(run).join("ws-snapshots"), WS_SNAPSHOT);
+        }
         return (PathBuf::from(run), PROJECT);
     }
     let user = crate::elab::lean_meta::cache_dir();
+    if is_ws_snap && source.starts_with(&user) {
+        return (user.join("ws-snapshots"), WS_SNAPSHOT);
+    }
     if source.starts_with(&user) {
         return (user.join("snapshots"), USER);
     }

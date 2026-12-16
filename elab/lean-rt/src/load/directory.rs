@@ -13,9 +13,45 @@ use std::hash::BuildHasher;
 use std::io::{self, Write};
 use std::path::PathBuf;
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default)]
+enum FunctionSlots {
+    #[default]
+    Empty,
+    Owned(Vec<u32>),
+    Mapped(&'static [u8]),
+}
+
+impl FunctionSlots {
+    #[inline]
+    fn len(&self) -> usize {
+        match self {
+            Self::Empty => 0,
+            Self::Owned(v) => v.len(),
+            Self::Mapped(b) => b.len() / 4,
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[inline]
+    fn get(&self, i: usize) -> u32 {
+        match self {
+            Self::Empty => 0,
+            Self::Owned(v) => v[i],
+            Self::Mapped(b) => {
+                let off = i * 4;
+                u32::from_le_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]])
+            }
+        }
+    }
+}
+
+#[derive(Clone, Default)]
 pub(crate) struct FunctionIndex {
-    slots: Vec<u32>,
+    slots: FunctionSlots,
     id_mask: u32,
 }
 
@@ -36,7 +72,25 @@ impl FunctionIndex {
             while slots[i] != 0 { i = (i + 1) & (capacity - 1); }
             slots[i] = (id as u32 + 1) | ((hash >> 32) as u32 & !id_mask);
         }
-        Self { slots, id_mask }
+        Self { slots: FunctionSlots::Owned(slots), id_mask }
+    }
+
+    fn from_mapped(bytes: &'static [u8], id_mask: u32) -> Self {
+        Self { slots: FunctionSlots::Mapped(bytes), id_mask }
+    }
+
+    fn as_le_bytes(&self) -> Vec<u8> {
+        match &self.slots {
+            FunctionSlots::Empty => Vec::new(),
+            FunctionSlots::Mapped(b) => b.to_vec(),
+            FunctionSlots::Owned(v) => {
+                let mut out = Vec::with_capacity(v.len() * 4);
+                for &w in v {
+                    out.extend_from_slice(&w.to_le_bytes());
+                }
+                out
+            }
+        }
     }
 
     pub(crate) fn is_empty(&self) -> bool { self.slots.is_empty() }
@@ -49,12 +103,13 @@ impl FunctionIndex {
 
     #[inline]
     pub(crate) fn find_hashed<H: Host>(&self, hash: u64, fns: &Functions<H>, mut matches: impl FnMut(Ref<'_, crate::views::Name>) -> bool) -> Option<u32> {
-        if self.slots.is_empty() { return None; }
-        let mask = self.slots.len() - 1;
+        let len = self.slots.len();
+        if len == 0 { return None; }
+        let mask = len - 1;
         let mut i = hash as usize & mask;
         let fingerprint = (hash >> 32) as u32 & !self.id_mask;
         loop {
-            let word = self.slots[i];
+            let word = self.slots.get(i);
             if word == 0 { return None; }
             if word & !self.id_mask == fingerprint {
                 let id = (word & self.id_mask) - 1;
@@ -103,25 +158,44 @@ impl Regions {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-enum Binding { Ir, Missing, Registered, Alias(u32), Expand(u32) }
+const FLAT_ROW_BYTES: usize = 32;
+const DIRECTORY_FORMAT_VERSION: u32 = 2;
 
-/// A function: its name, its declaration, how it is bound, its cached name hash, and where its packed signature
-/// ([`DeclHead::pack`]) begins in the directory's signatures file.
-#[derive(Serialize, Deserialize)]
-struct Row { name: Location, declaration: Location, binding: Binding, signature: u32, name_hash: u64 }
+const BINDING_SHIFT: u32 = 29;
+const BINDING_PAYLOAD_MASK: u32 = (1u32 << BINDING_SHIFT) - 1;
+const BINDING_IR: u32 = 0 << BINDING_SHIFT;
+const BINDING_MISSING: u32 = 1 << BINDING_SHIFT;
+const BINDING_REGISTERED: u32 = 2 << BINDING_SHIFT;
+const BINDING_ALIAS: u32 = 3 << BINDING_SHIFT;
+const BINDING_EXPAND: u32 = 4 << BINDING_SHIFT;
+
+fn encode_flat_row(out: &mut Vec<u8>, name: Location, decl: Location, binding: u32, signature: u32) {
+    out.extend_from_slice(&name.region.to_le_bytes());
+    out.extend_from_slice(&decl.region.to_le_bytes());
+    out.extend_from_slice(&name.offset.to_le_bytes());
+    out.extend_from_slice(&decl.offset.to_le_bytes());
+    out.extend_from_slice(&signature.to_le_bytes());
+    out.extend_from_slice(&binding.to_le_bytes());
+}
 
 #[derive(Serialize, Deserialize)]
 struct Directory {
+    version: u32,
     /// Per-module `m.ir.fingerprint` in module order, for prefix reuse when a superset dependency set extends
     /// an earlier startup cache.
     modules: Vec<[u8; 32]>,
     /// Hash of the runtime's host/primitive registrations and `first` flags.
     registrations_hash: [u8; 32],
-    rows: Vec<Row>,
+    /// Number of imported functions (`ir-rows-<hash>.bin` has `row_count * FLAT_ROW_BYTES` bytes).
+    row_count: u32,
+    /// The flat rows file beside the directory, named by its content hash, and its length.
+    rows_file: ([u8; 32], u64),
+    /// The flat name-hashes file (`row_count * 8` bytes, opened only on prefix extension).
+    hashes_file: ([u8; 32], u64),
+    /// The flat `FunctionIndex` slots file beside the directory (`slots_len * 4` bytes) and `id_mask`.
+    slots_file: ([u8; 32], u64, u32),
     /// The signatures file beside the directory, named by its content hash, and its length.
     signatures: ([u8; 32], u64),
-    names: FunctionIndex,
     inits: FxHashMap<u32, u32>,
     init_order: Vec<u32>,
     init_origins: Vec<(usize, bool)>,
@@ -178,7 +252,8 @@ impl Cache {
             return Ok(false);
         }
         let Ok(dir) = bincode::deserialize::<Directory>(payload) else { return Ok(false) };
-        Ok(Self::apply_directory(rt, im, dir, &self.path)?.is_some())
+        drop(data);
+        Ok(Self::apply_directory(rt, im, dir, &self.path, false)?.is_some())
     }
 
     /// Search `im.startup_search_dirs` for the longest matching prefix cache (`0..p`) so extending a dependency
@@ -195,6 +270,7 @@ impl Cache {
             if let Some(k) = expected_key && &header[..32] != k.as_bytes() { return false; }
             if &header[32..] != blake3::hash(payload).as_bytes() { return false; }
             let Ok(dir) = bincode::deserialize::<Directory>(payload) else { return false };
+            if dir.version != DIRECTORY_FORMAT_VERSION { return false; }
             let p = dir.modules.len();
             if p == 0 || p > fps.len() || dir.registrations_hash != self.registrations_hash || dir.modules.as_slice() != &fps[..p] {
                 return false;
@@ -256,48 +332,85 @@ impl Cache {
             }
         }
         let Some((_, cand_path, dir)) = best else { return Ok(None) };
-        Self::apply_directory(rt, im, dir, &cand_path)
+        Self::apply_directory(rt, im, dir, &cand_path, true)
     }
 
-    fn apply_directory<H: Host>(rt: &mut Rt<H>, im: &Images, dir: Directory, dir_path: &std::path::Path) -> Result<Option<PrefixRestore>, Error> {
-        let sig_path = signatures_path_beside(dir_path, &dir.signatures.0);
-        let Some(signatures) = map_signatures(&sig_path, dir.signatures.1)? else { return Ok(None) };
-        let regions = Regions::new(im);
-        let n = dir.rows.len();
+    fn apply_directory<H: Host>(
+        rt: &mut Rt<H>, im: &Images, dir: Directory, dir_path: &std::path::Path, need_prefix: bool,
+    ) -> Result<Option<PrefixRestore>, Error> {
+        if dir.version != DIRECTORY_FORMAT_VERSION { return Ok(None); }
+        let n = dir.row_count as usize;
+        if dir.rows_file.1 != (n as u64) * (FLAT_ROW_BYTES as u64)
+            || dir.hashes_file.1 != (n as u64) * 8
+            || dir.slots_file.1 % 4 != 0
+        {
+            return Ok(None);
+        }
+        let slots_len = (dir.slots_file.1 / 4) as usize;
+        if !slots_len.is_power_of_two() || slots_len <= n {
+            return Ok(None);
+        }
         let valid = |id: &u32| (*id as usize) < n;
-        if !dir.names.slots.len().is_power_of_two() || dir.names.slots.len() <= n
-            || !dir.names.slots.contains(&0)
-            || dir.init_order.iter().any(|id| !valid(id))
+        if dir.init_order.iter().any(|id| !valid(id))
             || dir.inits.iter().chain(&dir.reduced).chain(&dir.exported).any(|(a, b)| !valid(a) || !valid(b))
             || dir.exports.iter().any(|(_, id)| !valid(id))
-            || dir.names.slots.iter().any(|&word| word != 0 && !(1..=n).contains(&((word & dir.names.id_mask) as usize)))
-            || dir.rows.iter().any(|r| r.signature as usize >= signatures.len())
-        { return Ok(None); }
+        {
+            return Ok(None);
+        }
+        let sig_path = sidecar_path_beside(dir_path, "ir-signatures", &dir.signatures.0);
+        let Some(signatures) = map_readonly_file(&sig_path, dir.signatures.1, true)? else { return Ok(None) };
+        let rows_path = sidecar_path_beside(dir_path, "ir-rows", &dir.rows_file.0);
+        let Some(rows_bytes) = map_readonly_file(&rows_path, dir.rows_file.1, false)? else { return Ok(None) };
+        let slots_path = sidecar_path_beside(dir_path, "ir-slots", &dir.slots_file.0);
+        let Some(slots_bytes) = map_readonly_file(&slots_path, dir.slots_file.1, true)? else { return Ok(None) };
+        let name_hashes = if need_prefix {
+            let hashes_path = sidecar_path_beside(dir_path, "ir-hashes", &dir.hashes_file.0);
+            let Some(hashes_bytes) = map_readonly_file(&hashes_path, dir.hashes_file.1, false)? else { return Ok(None) };
+            hashes_bytes
+                .chunks_exact(8)
+                .map(|c| u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let regions = Regions::new(im);
         // Keep the linked directory private until all its rows have been validated.
         let sig_table = crate::ir::register_packed_signatures(signatures);
         let mut functions = Vec::with_capacity(n);
-        let mut name_hashes = Vec::with_capacity(n);
-        let mut row_sig_offsets = Vec::with_capacity(n);
-        for Row { name, declaration, binding, signature, name_hash } in dir.rows {
-            let (Some(name), Some(source)) = (regions.resolve(&name), regions.resolve(&declaration)) else { return Ok(None) };
+        let mut row_sig_offsets = if need_prefix { Vec::with_capacity(n) } else { Vec::new() };
+        for chunk in rows_bytes.chunks_exact(FLAT_ROW_BYTES) {
+            let name_loc = Location {
+                region: u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]),
+                offset: u64::from_le_bytes([chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13], chunk[14], chunk[15]]),
+            };
+            let decl_loc = Location {
+                region: u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]),
+                offset: u64::from_le_bytes([chunk[16], chunk[17], chunk[18], chunk[19], chunk[20], chunk[21], chunk[22], chunk[23]]),
+            };
+            let signature = u32::from_le_bytes([chunk[24], chunk[25], chunk[26], chunk[27]]);
+            if signature as usize >= signatures.len() { return Ok(None); }
+            let binding_word = u32::from_le_bytes([chunk[28], chunk[29], chunk[30], chunk[31]]);
+            let (Some(name), Some(source)) = (regions.resolve(&name_loc), regions.resolve(&decl_loc)) else { return Ok(None) };
             if source.is_scalar() { return Ok(None); }
             // Keep `name` and `source` untyped until first use so restoring the directory faults no unused IR pages;
             // `Fun::name()` and `Head::source()` validate via `Ref::downcast()` on access.
-            let (kind, host) = match binding {
-                Binding::Ir => (Kind::Ir, false),
-                Binding::Missing => (Kind::Missing, false),
-                Binding::Alias(g) if valid(&g) => (Kind::Alias(g), false),
-                Binding::Expand(g) if valid(&g) => (Kind::Expand(g), false),
-                Binding::Registered => rt.registered_kind(name.downcast().expect("IR decl name")),
-                Binding::Alias(_) | Binding::Expand(_) => return Ok(None),
+            let payload = binding_word & BINDING_PAYLOAD_MASK;
+            let (kind, host) = match binding_word & !BINDING_PAYLOAD_MASK {
+                BINDING_IR => (Kind::Ir, false),
+                BINDING_MISSING => (Kind::Missing, false),
+                BINDING_REGISTERED => rt.registered_kind(name.downcast().expect("IR decl name")),
+                BINDING_ALIAS if valid(&payload) => (Kind::Alias(payload), false),
+                BINDING_EXPAND if valid(&payload) => (Kind::Expand(payload), false),
+                _ => return Ok(None),
             };
             // These immutable mappings outlive the interpreter.
             functions.push(Fun::new_deferred(name, Some(Head::from_image_packed(source, sig_table, signature)), kind, host));
-            name_hashes.push(name_hash);
-            row_sig_offsets.push(signature);
+            if need_prefix {
+                row_sig_offsets.push(signature);
+            }
         }
         rt.install_imports(functions);
-        rt.imported_names = dir.names;
+        rt.imported_names = FunctionIndex::from_mapped(slots_bytes, dir.slots_file.2);
         rt.inits = dir.inits;
         rt.init_order = dir.init_order;
         rt.init_origins = dir.init_origins;
@@ -307,7 +420,7 @@ impl Cache {
             modules: dir.modules.len(),
             fns: n,
             name_hashes,
-            exports: dir.exports,
+            exports: if need_prefix { dir.exports } else { Vec::new() },
             signatures,
             row_sig_offsets,
         }))
@@ -322,14 +435,23 @@ impl Cache {
         if let Some(p) = prefix {
             packed.extend_from_slice(p.signatures);
         }
-        let mut all_hashes = Vec::with_capacity(rt.fns.len());
-        let mut rows = Vec::with_capacity(rt.fns.len());
+        let n = rt.fns.len();
+        let mut all_hashes = Vec::with_capacity(n);
+        let mut rows_bytes = Vec::with_capacity(n * FLAT_ROW_BYTES);
         for (id, f) in rt.fns.iter().enumerate() {
             let binding = match f.kind {
-                Kind::Ir => Binding::Ir, Kind::Prim(..) => Binding::Registered,
+                Kind::Ir => BINDING_IR,
+                Kind::Prim(..) => BINDING_REGISTERED,
                 // A C function's address is this process's: the next one finds it again.
-                Kind::Missing | Kind::Foreign(_) => Binding::Missing,
-                Kind::Alias(g) => Binding::Alias(g), Kind::Expand(g) => Binding::Expand(g),
+                Kind::Missing | Kind::Foreign(_) => BINDING_MISSING,
+                Kind::Alias(g) => {
+                    assert!(g <= BINDING_PAYLOAD_MASK, "IR function id exceeds flat binding limit");
+                    BINDING_ALIAS | g
+                }
+                Kind::Expand(g) => {
+                    assert!(g <= BINDING_PAYLOAD_MASK, "IR function id exceeds flat binding limit");
+                    BINDING_EXPAND | g
+                }
             };
             let Some(head) = f.head.as_ref() else {
                 return Err(Error::Format("imported IR function missing head".into()));
@@ -346,26 +468,28 @@ impl Cache {
                 return Err(Error::Format("imported IR function outside its compacted images".into()));
             };
             all_hashes.push(name_hash);
-            rows.push(Row { name, declaration, binding, signature, name_hash });
+            encode_flat_row(&mut rows_bytes, name, declaration, binding, signature);
         }
-        let hash = *blake3::hash(&packed).as_bytes();
-        let signatures = signatures_path_beside(&self.path, &hash);
-        if !signatures.exists() {
-            let tmp = signatures.with_extension(format!("{}.tmp", std::process::id()));
-            match std::fs::write(&tmp, &packed).and_then(|()| std::fs::rename(&tmp, &signatures)) {
-                // A pruning process may have removed the directory meanwhile: the next process then links again.
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-                Err(e) => { let _ = std::fs::remove_file(tmp); return Err(e.into()); }
-                Ok(()) => {}
-            }
+        let names = FunctionIndex::from_hashes(&all_hashes);
+        let slots_bytes = names.as_le_bytes();
+        let mut hashes_bytes = Vec::with_capacity(all_hashes.len() * 8);
+        for &h in &all_hashes {
+            hashes_bytes.extend_from_slice(&h.to_le_bytes());
         }
+        let Some(sig_hash) = write_sidecar(&self.path, "ir-signatures", &packed)? else { return Ok(None) };
+        let Some(rows_hash) = write_sidecar(&self.path, "ir-rows", &rows_bytes)? else { return Ok(None) };
+        let Some(hashes_hash) = write_sidecar(&self.path, "ir-hashes", &hashes_bytes)? else { return Ok(None) };
+        let Some(slots_hash) = write_sidecar(&self.path, "ir-slots", &slots_bytes)? else { return Ok(None) };
         let modules: Vec<[u8; 32]> = im.modules().iter().map(|m| m.ir.fingerprint).collect();
         let dir = Directory {
+            version: DIRECTORY_FORMAT_VERSION,
             modules,
             registrations_hash: self.registrations_hash,
-            rows,
-            signatures: (hash, packed.len() as u64),
-            names: FunctionIndex::from_hashes(&all_hashes),
+            row_count: u32::try_from(n).expect("IR function count"),
+            rows_file: (rows_hash, rows_bytes.len() as u64),
+            hashes_file: (hashes_hash, hashes_bytes.len() as u64),
+            slots_file: (slots_hash, slots_bytes.len() as u64, names.id_mask),
+            signatures: (sig_hash, packed.len() as u64),
             inits: rt.inits.clone(),
             init_order: rt.init_order.clone(),
             init_origins: rt.init_origins.clone(),
@@ -393,31 +517,50 @@ impl Cache {
             }
             Ok(()) => {}
         }
-        Ok(Some(dir.names))
+        Ok(Some(names))
     }
 }
 
-/// The signatures file of content hash `hash`, beside `dir_path`.
-fn signatures_path_beside(dir_path: &std::path::Path, hash: &[u8; 32]) -> PathBuf {
+/// A content-addressed sidecar file `<prefix>-<hash>.bin` beside `dir_path`.
+fn sidecar_path_beside(dir_path: &std::path::Path, prefix: &str, hash: &[u8; 32]) -> PathBuf {
     let name = hash.iter().map(|b| format!("{b:02x}")).collect::<String>();
-    dir_path.with_file_name(format!("ir-signatures-{name}.bin"))
+    dir_path.with_file_name(format!("{prefix}-{name}.bin"))
 }
 
-/// The signatures file at `path`, of `len` bytes, mapped for the process without readahead: a build decodes the
-/// signatures of the functions it calls, scattered over the file. `None` when it is missing or of another length.
-fn map_signatures(path: &std::path::Path, len: u64) -> Result<Option<&'static [u8]>, Error> {
+fn write_sidecar(dir_path: &std::path::Path, prefix: &str, bytes: &[u8]) -> Result<Option<[u8; 32]>, Error> {
+    let hash = *blake3::hash(bytes).as_bytes();
+    let path = sidecar_path_beside(dir_path, prefix, &hash);
+    if !path.exists() {
+        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+        match std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, &path)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => {
+                let _ = std::fs::remove_file(tmp);
+                return Err(e.into());
+            }
+            Ok(()) => {}
+        }
+    }
+    Ok(Some(hash))
+}
+
+/// Map a content-addressed read-only sidecar file of exact length `len` for the process.
+/// Returns `None` when it is missing or has another length.
+fn map_readonly_file(path: &std::path::Path, len: u64, random: bool) -> Result<Option<&'static [u8]>, Error> {
     use std::os::fd::AsRawFd;
     let file = match std::fs::File::open(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         other => other?,
     };
-    if file.metadata()?.len() != len || len == 0 { return Ok(None); }
-    let size = usize::try_from(len).map_err(|_| Error::Format("signatures file too large".into()))?;
+    if file.metadata()?.len() != len { return Ok(None); }
+    if len == 0 { return Ok(Some(&[])); }
+    let size = usize::try_from(len).map_err(|_| Error::Format("directory sidecar too large".into()))?;
     // SAFETY: the file is named by its content and replaced only by rename; the mapping lives for the process.
     unsafe {
         let at = libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ, libc::MAP_PRIVATE, file.as_raw_fd(), 0);
         if at == libc::MAP_FAILED { return Err(io::Error::last_os_error().into()); }
-        if libc::madvise(at, size, libc::MADV_RANDOM) != 0 { return Err(io::Error::last_os_error().into()); }
+        let advice = if random { libc::MADV_RANDOM } else { libc::MADV_SEQUENTIAL };
+        if libc::madvise(at, size, advice) != 0 { return Err(io::Error::last_os_error().into()); }
         Ok(Some(std::slice::from_raw_parts(at as *const u8, size)))
     }
 }

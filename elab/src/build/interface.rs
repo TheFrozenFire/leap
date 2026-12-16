@@ -170,10 +170,21 @@ pub(crate) fn compute_import_and_trans<'a>(
 /// Compute [`ModuleDigests`] for every module of a [`crate::build::deps::DependencySet`] in topological order.
 /// Dependency-set modules without stored `self_digests` safely fall back to their full artifact hashes.
 pub(crate) fn dep_set_digests(set: &crate::build::deps::DependencySet) -> Vec<ModuleDigests> {
+    let ws_self: FxHashMap<String, SelfDigests> = crate::build::deps::WsSetMeta::read(&set.dir)
+        .map(|meta| {
+            meta.modules
+                .into_iter()
+                .filter_map(|m| m.self_digests.map(|d| (m.name, d)))
+                .collect()
+        })
+        .unwrap_or_default();
     let mut by_name: FxHashMap<&str, ModuleDigests> = FxHashMap::with_capacity_and_hasher(set.modules.len(), Default::default());
     let mut out = Vec::with_capacity(set.modules.len());
     for m in &set.modules {
-        let self_d = SelfDigests::opaque(m.hash);
+        let self_d = ws_self
+            .get(&m.header.module)
+            .copied()
+            .unwrap_or_else(|| SelfDigests::opaque(m.hash));
         // Dependency sets are immutable during a workspace build; whether a set module is `module` or legacy does not
         // matter when `self_d` is opaque, and its direct imports' `public`/`all`/`meta` flags are in `m.header.direct`.
         let (_, trans_d) = compute_import_and_trans(
