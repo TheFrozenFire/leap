@@ -205,14 +205,14 @@ The end statement is `kernel_sound` in [kernel-end-statement-leap.md](kernel-end
 
 ## 4. State per milestone
 
-Both exports reach the same 13 admitted proofs in [M3](stateful-layer-m3-inductive.md#open-proofs-behind-the-checked-block), two in `L/Stateful/CheckedBlock.lean` and eleven in `L/Stateful/Inductive.lean`. Paths here are relative to `kernel/verification/refinement/`, with `L/` standing for `layered/Layered/`.
+Both exports reach the same 12 admitted proofs in [M3](stateful-layer-m3-inductive.md#open-proofs-behind-the-checked-block), two in `L/Stateful/CheckedBlock.lean` and ten in `L/Stateful/Inductive.lean`. Paths here are relative to `kernel/verification/refinement/`, with `L/` standing for `layered/Layered/`.
 
-The table groups remaining work by the proof argument and the machinery it can reuse. One theorem can span several rows. For example, the constructor bounds in 3 need the checker state from 1, while interpreting those constructors in 4 also needs the host readings from 2. Dependencies describe the facts needed to finish each row. Proofs can proceed against the [stage statements](stateful-layer-m3-inductive.md#22-stage-by-stage) before their suppliers land.
+The table groups the work by proof argument and records which results each stage uses. One theorem can span several rows. For example, the constructor bounds in 3 need the checker state from 1, while interpreting those constructors in 4 also needs the host readings from 2. Dependencies describe the facts needed to finish each row. Proofs can proceed against the [stage statements](stateful-layer-m3-inductive.md#22-stage-by-stage) before their suppliers land.
 
 | Milestone | Owner | Work | Depends on |
 |---|---|---|---|
-| 1. Check type headers | Evaluator | For `block_stage_formers`, reuse the telescope checks and predecessor proofs to recover the store, opened binders and cached spellings in both modes. | Lowered input and constructor order |
-| 2. Interpret the type formers | Evaluator | Complete `block_stage_formers` by reading the formers and binders at each host, including the string guard and the selected telescope prefixes. | 1 |
+| 1. Check type headers | Evaluator | `block_stage_formers` recovers the store, opened binders and cached spellings in both modes. | Lowered input and constructor order |
+| 2. Interpret the type formers | Evaluator | `former_evidence` reads the selected walks at each host, including the string guard, binder prefixes and exact result universe. | 1 |
 | 3. Insert formers and check constructor bounds | Writer 2 | Prove `block_stage_declare_formers` and the physical part of `block_stage_ctors`. Track generations, caches, leases and seed references before assuming the cone. | 1 |
 | 4. Interpret the constructors | Evaluator | Prove `stage_world_agrees` for the expanded family. Complete `block_stage_ctors` with field counts, positivity, exits and return types. | 2, 3 |
 | 5. Check elimination | Writer 2 | Prove `block_stage_elimination`, including the elimination flags, allowed result universe and `knownTexts_head` for fresh universes. Reuse the expanded world. | 4 |
