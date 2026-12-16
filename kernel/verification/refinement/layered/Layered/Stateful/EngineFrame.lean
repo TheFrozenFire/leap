@@ -197,10 +197,16 @@ What a run keeps, with no premise: these functions never write the engine's envi
 names, context or universe parameters. The name frames below take these equalities from here. -/
 
 private theorem namesKey_of_eq {en en' : nbe.Engine}
-    (h : (en'.env, en'.known, en'.context, en'.params) =
-      (en.env, en.known, en.context, en.params)) : NamesKey.of en' = NamesKey.of en :=
-  congrArg (fun k : env.Environment × nbe.Known × synthetic.Context × alloc.vec.Vec U32 =>
-    NamesKey.mk k.1 k.2.1 k.2.2.1 k.2.2.2) h
+    (h : (en'.env, en'.known, en'.context, en'.params, en'.locals) =
+      (en.env, en.known, en.context, en.params, en.locals)) : NamesKey.of en' = NamesKey.of en :=
+  congrArg (fun k : env.Environment × nbe.Known × synthetic.Context × alloc.vec.Vec U32 ×
+      alloc.vec.Vec (U32 × Option U32) =>
+    NamesKey.mk k.1 k.2.1 k.2.2.1 k.2.2.2.1) h
+
+private theorem locals_of_key_eq {en en' : nbe.Engine}
+    (h : (en'.env, en'.known, en'.context, en'.params, en'.locals) =
+      (en.env, en.known, en.context, en.params, en.locals)) : en'.locals = en.locals :=
+  congrArg (·.2.2.2.2) h
 
 /-- `Engine.eval` keeps the engine's fixed parts. Route: a block induction like `Layered.Nbe.Physical.EngineTermsFrame`'s `evaluator_keeps_terms`, with the engine carrier `NamesKey.of en' = NamesKey.of en`; the extracted bodies only carry these fields through `{ self with … }` updates. -/
 theorem engine_eval_keeps_key {en en' : nbe.Engine} {envId : nbe.EnvId} {e : U32} {r : core.result.Result nbe.V nbe.Fail}
@@ -382,6 +388,106 @@ theorem engine_level_of_sort_keeps_key {en en' : nbe.Engine} {v : nbe.V} {r : co
   unfold nbe.Engine.level_of_sort at h
   obtain ⟨⟨r1, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   exact (diagnostic_verdict_keeps_key h).trans (engine_sort_level_keeps_key h1)
+
+private theorem diagnostic_verdict_keeps_locals {T : Type} {en en' : nbe.Engine}
+    {r : core.result.Result T nbe.Fail} {r' : core.result.Result T (error_ast.Error error.Diagnostic)}
+    (h : nbe.diagnostic.verdict en r = .ok (r', en')) : en'.locals = en.locals := by
+  unfold nbe.diagnostic.verdict at h
+  cases r with
+  | Ok a =>
+    dsimp only at h
+    obtain ⟨rfl, rfl⟩ := Result.ok_injective h
+    rfl
+  | Err f =>
+    obtain ⟨⟨failure, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨o, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    dsimp only at h
+    have hl1 : en1.locals = en.locals := by
+      unfold nbe.Engine.take_failure at h1
+      rcases hfo : en.failure with _ | pending
+      · simp [core.option.Option.take, core.option.Option.expect, hfo] at h1
+      · simp [core.option.Option.take, core.option.Option.expect, hfo] at h1
+        obtain ⟨rfl, rfl⟩ := h1
+        rfl
+    by_cases hb : core.option.Option.is_some o = true
+    · simp only [hb] at h
+      obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Result.ok_injective h
+      exact hl1
+    · simp only [hb] at h
+      obtain ⟨⟨_, en2⟩, h2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨⟨o1, _⟩, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      have hl2 : en2.locals = en1.locals :=
+        locals_of_key_eq (Kernel.nbe.diagnostic.exception.key_kept _ _ _ _ h2 rfl).2
+      match o1 with
+      | none =>
+        obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨rfl, rfl⟩ := Result.ok_injective h
+        exact hl2.trans hl1
+      | some _ =>
+        obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨rfl, rfl⟩ := Result.ok_injective h
+        exact hl2.trans hl1
+
+/-- `Engine.read_back` keeps the source-local vector `en.locals`. -/
+theorem engine_read_back_keeps_locals {en en' : nbe.Engine} {v : nbe.V}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (h : nbe.Engine.read_back en v = .ok (r, en')) : en'.locals = en.locals := by
+  unfold nbe.Engine.read_back at h
+  obtain ⟨⟨_, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  exact (diagnostic_verdict_keeps_locals h).trans
+    (locals_of_key_eq (Kernel.nbe.Engine.quote.key_kept _ _ _ _ h1 rfl).2)
+
+/-- `Engine.weak_head` keeps the source-local vector `en.locals`. -/
+theorem engine_weak_head_keeps_locals {en en' : nbe.Engine} {v : nbe.V}
+    {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
+    (h : nbe.Engine.weak_head en v = .ok (r, en')) : en'.locals = en.locals := by
+  unfold nbe.Engine.weak_head at h
+  obtain ⟨⟨_, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  exact (diagnostic_verdict_keeps_locals h).trans
+    (locals_of_key_eq (Kernel.nbe.Engine.whnf.key_kept _ _ _ _ h1 rfl).2)
+
+/-- `Engine.eval_term` keeps the source-local vector `en.locals`. -/
+theorem engine_eval_term_keeps_locals {en en' : nbe.Engine} {e : U32}
+    {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
+    (h : nbe.Engine.eval_term en e = .ok (r, en')) : en'.locals = en.locals := by
+  unfold nbe.Engine.eval_term at h
+  obtain ⟨⟨_, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  exact (diagnostic_verdict_keeps_locals h).trans
+    (locals_of_key_eq (Kernel.nbe.Engine.eval.key_kept _ _ _ _ _ h1 rfl).2)
+
+/-- `Engine.infer_term` keeps the source-local vector `en.locals`. -/
+theorem engine_infer_term_keeps_locals {en en' : nbe.Engine} {ck : Bool} {e : U32}
+    {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
+    (h : nbe.Engine.infer_term en ck e = .ok (r, en')) : en'.locals = en.locals := by
+  unfold nbe.Engine.infer_term at h
+  obtain ⟨⟨_, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  exact (diagnostic_verdict_keeps_locals h).trans
+    (locals_of_key_eq (Kernel.nbe.Engine.infer.key_kept _ _ _ _ _ _ h1 rfl).2)
+
+/-- `Engine.types_agree` keeps the source-local vector `en.locals`. -/
+theorem engine_types_agree_keeps_locals {en en' : nbe.Engine} {x y : nbe.V}
+    {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
+    (h : nbe.Engine.types_agree en x y = .ok (r, en')) : en'.locals = en.locals := by
+  unfold nbe.Engine.types_agree at h
+  obtain ⟨⟨_, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  exact (diagnostic_verdict_keeps_locals h).trans
+    (locals_of_key_eq (Kernel.nbe.Engine.conv_types.key_kept _ _ _ _ _ h1 rfl).2)
+
+/-- `Engine.level_of_sort` keeps the source-local vector `en.locals`. -/
+theorem engine_level_of_sort_keeps_locals {en en' : nbe.Engine} {v : nbe.V}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (h : nbe.Engine.level_of_sort en v = .ok (r, en')) : en'.locals = en.locals := by
+  unfold nbe.Engine.level_of_sort at h
+  obtain ⟨⟨_, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  exact (diagnostic_verdict_keeps_locals h).trans
+    (locals_of_key_eq (Kernel.nbe.Engine.sort_level.key_kept _ _ _ _ h1 rfl).2)
+
+/-- `Engine.export_level` keeps the source-local vector `en.locals`. -/
+theorem engine_export_level_keeps_locals {en en' : nbe.Engine} {l l' : U32}
+    (h : nbe.Engine.export_level en l = .ok (l', en')) : en'.locals = en.locals :=
+  locals_of_key_eq (Kernel.nbe.Engine.export_level.key_kept _ _ _ _ h rfl).2
 
 private theorem keepEngineNames {rows : U32 → Option env.Decl} {en : nbe.Engine}
     (hp : EngineTermsPhysOK en) (hn : EngineNamesCore (NamesKey.of en) en) :
