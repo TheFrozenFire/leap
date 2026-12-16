@@ -1593,6 +1593,9 @@ private theorem equal_slice_into_iter {T : Type} {v : Slice T} {it : core.slice.
     (h : SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter v = .ok it) : sliceRest it = v.val :=
   equal_slice_iter h
 
+private noncomputable abbrev MutualPredicate :=
+  declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool
+
 private def mutualPresent (rows : U32 → Option env.Decl) (d : declaration.MutualDefinition) : Bool :=
   (rows d.signature.«name»).isSome
 

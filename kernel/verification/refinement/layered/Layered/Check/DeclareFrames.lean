@@ -1706,6 +1706,9 @@ private theorem identical_block_occupancy (i : parse.Input) (ib : declaration.In
     · obtain ⟨_, _, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
 
+private noncomputable abbrev MutualPredicate :=
+  declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool
+
 private theorem mutual_keep : ∀ (input : parse.Input) d b input',
     MutualPredicate.call_mut input d = .ok (b, input') →
     b = declTaken input d.signature.name ∧ input' = input := by
