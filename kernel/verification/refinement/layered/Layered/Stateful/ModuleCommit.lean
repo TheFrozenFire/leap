@@ -1075,7 +1075,6 @@ private theorem restore_partial_definitions_unmask_full
     (live : EnvOK sFl.t sFl.env synthetic.Context.LIVE g.rows)
     (context : ContextWellFormed sFl) (declsClosed : DeclsClosed sFl.t sFl.env)
     (identity : DeclIdentityOK sFl kFl.toK.entries g.rows)
-    (localFlat : sFl.views.«local».flat = none)
     (closures : FlatBaseOK GetKind.VecU64.kind.record sFl.views.closures)
     (maskedNodup : (sFl.views.partial_definitions.val.map (·.«name»)).Nodup)
     (maskedExact : List.Forall₂
@@ -3108,7 +3107,6 @@ theorem commit_close_after_flush_core
     (hnotFailed : kFl.failed = false)
     (hnoDeferred : deferredIndices kFl.toK.entries = [])
     (hJobsFlEmpty : sFl.jobs.val = [])
-    (hlocalFlat : sFl.views.«local».flat = none)
     (hartNoneM : kFl.artifactOf M.index = none)
     (hmaskedFind : ∀ m ∈ kFl.masked,
       ∃ r, Model.findRow kFl.toK.entries m.actualName = some r ∧ r = m.original)
@@ -3170,7 +3168,7 @@ theorem commit_close_after_flush_core
   obtain ⟨hs2Shape, hs2PdsEmpty, hrows2, hnd2, hkeys2, hj2, hlen2, hkept2, hps2, hlive2,
       hdc2, hhandles2, hnames2, hquot2, hid2, context2, hgenLe2, hcompat2⟩ :=
     restore_partial_definitions_unmask_full packed partialShape live caches.context caches.declsClosed declIdentity
-      hlocalFlat closeViews.viewsBases.2 closeViews.maskedNodup closeViews.maskedExact closeViews.maskedDeclOK
+      closeViews.viewsBases.2 closeViews.maskedNodup closeViews.maskedExact closeViews.maskedDeclOK
       maskedFlags rfl hMaskedIdFl hMaskedTy hqRest hrestRun
 
   have ⟨hN2, hNM2, hNK2, hNI2, hC2, hW2, hDF2, _, _, _⟩ := hnd2
@@ -4347,7 +4345,7 @@ private theorem commit_module_inner_for_encode_sim_strong
       obtain ⟨hrepOut, hextraFl, hExtFlOut, hkeysOut, hlookArt, _, hdomSame⟩ :=
         commit_close_after_flush_core hrepFl.packed hrepFl.partialShape hrepFl.live (.of_caches hrepFl.caches)
           hrepFl.identityOK hrepFl.marks (repViewsCloseInput_of_views hrepFl.views hnative hkv hvMod)
-          hrepFl.notFailed.2 hnoDeferred hJobsFlEmpty hrepFl.views.localFlatNone
+          hrepFl.notFailed.2 hnoDeferred hJobsFlEmpty
           hartNoneM hmaskedFind hmaskedFlags (Model.KM.allRows_names_nodup hinvFl) hnative
           ⟨hkv, hvMod, hvRoot, fun o => by
             rw [hvClo]; simp [Model.closureOf, Model.closureOf', Model.KM.flushed]⟩
@@ -5702,7 +5700,7 @@ theorem commit_import_inner_physical
     (empty : s.jobs.val = []) (complete : s.clique = none)
     (noDeferred : deferredIndices k.toK.entries = [])
     (blocks : s.views.installed_blocks = alloc.vec.Vec.new _)
-    (localFlat : s.views.«local».flat = none) (absent : k.artifactOf M.index = none)
+    (absent : k.artifactOf M.index = none)
     (maskedFind : ∀ m ∈ k.masked,
       ∃ r, Model.findRow k.toK.entries m.actualName = some r ∧ r = m.original)
     (maskedFlags : ∀ m ∈ k.masked, m.original.partialFlag = true ∧ m.original.unsafeFlag = false)
@@ -5800,7 +5798,7 @@ theorem commit_import_inner_physical
       rw [← blocks]
     obtain ⟨rep, extra, growth, _, artifact, copies, domain⟩ :=
       commit_close_after_flush_core packed partialShape live caches declIdentity marks closeViews
-        modelHealthy noDeferred empty localFlat absent maskedFind maskedFlags rowNames native active
+        modelHealthy noDeferred empty absent maskedFind maskedFlags rowNames native active
         hkMarks hgMarks tailInactive savedInactive current clearedBlocks (SimpleReplies.allLegal restoreReplies)
         (SimpleReplies.allLegal envReplies) (SimpleReplies.allLegal refreshReplies)
         restore commitEnv namesAt levelsAt exprsAt viewsAt clearAt refresh

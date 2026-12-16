@@ -5774,7 +5774,6 @@ private theorem refresh_and_clear_selected
     {own : Option InputId} {mid5 rest : Cursor pureSignature}
     (bHasPart : Bool)
     (hrep : RepM s k g ctr) (hndSpa : EnvNonDeclEq e1 s.env)
-    (hmv2LocFlat : mv2.«local».flat = none)
     (hclo2 : FlatBaseOK GetKind.VecU64.kind.record mv2.closures)
     (hq5 : AllReplies (LegalReply pureClosures own) mid5)
     (hrun :
@@ -6418,7 +6417,7 @@ private theorem enter_module_view_twin_sim
                     rw [← hs'Eq]
                     exact ⟨hf, hb, (fun h => by cases h), fun _ _ => hrep4⟩
                   | Ok _ =>
-                    obtain ⟨hmv2Eq, hmv2LocFlat⟩ := hmv2Rel.2 rfl
+                    obtain ⟨hmv2Eq, _⟩ := hmv2Rel.2 rfl
                     dsimp only at hrun
                     obtain ⟨iCur, hiCur, hrun⟩ := body_bind_lift_ok hrun
                     obtain ⟨oId, mid5, hoIdCall, hrun⟩ := body_bind_ok hrun
@@ -6429,7 +6428,7 @@ private theorem enter_module_view_twin_sim
                     have hclo2 : FlatBaseOK GetKind.VecU64.kind.record mv2.closures := by
                       rw [hmv2Eq, hmv1Eq]; exact hb2Flat
                     obtain ⟨hrOk, s1, hs1Eq, hs'Cl⟩ :=
-                      refresh_and_clear_selected (vDir := vDir) bHasPart hrep hndSpa hmv2LocFlat hclo2 hq5 hrun
+                      refresh_and_clear_selected (vDir := vDir) bHasPart hrep hndSpa hclo2 hq5 hrun
                     subst hrOk
                     have hmv1Rep : mv1.repeated = s.views.repeated := by rw [hmv1Eq]
                     have hsGCall := replay_entered_view (mOrd1 := mOrd1)
