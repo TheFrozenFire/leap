@@ -23,23 +23,6 @@ namespace Layered.Check
 theorem vec_deref_val {α : Type} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref v).val = v.val := by
   simp [alloc.vec.Vec.deref, alloc.vec.Vec.val]
 
-/-- A row of a `foldl` of updates is a row of the start or the update of one of the list's members. -/
-theorem foldl_update_some {α : Type} (g : α → U32) (f : α → env.Decl) {n : U32} {d : env.Decl} :
-    ∀ (l : List α) (r : U32 → Option env.Decl),
-      l.foldl (fun (r : U32 → Option env.Decl) (x : α) => Function.update r (g x) (some (f x))) r n = some d →
-      r n = some d ∨ ∃ x ∈ l, g x = n ∧ d = f x
-  | [], _, h => .inl h
-  | x :: l, r, h => by
-    rw [List.foldl_cons] at h
-    rcases foldl_update_some g f l _ h with h1 | ⟨y, hy, hgy, rfl⟩
-    · by_cases hn : n = g x
-      · subst hn
-        simp only [Function.update_self, Option.some.injEq] at h1
-        exact .inr ⟨x, List.mem_cons_self, rfl, h1.symm⟩
-      · rw [Function.update_of_ne hn] at h1
-        exact .inl h1
-    · exact .inr ⟨y, List.mem_cons_of_mem _ hy, hgy, rfl⟩
-
 theorem forall₂_exists_left {α β : Type} {R : α → β → Prop} :
     ∀ {l1 : List α} {l2 : List β}, List.Forall₂ R l1 l2 → ∀ b ∈ l2, ∃ a ∈ l1, R a b
   | _, _, .nil, _, h => by cases h
@@ -49,39 +32,9 @@ theorem forall₂_exists_left {α β : Type} {R : α → β → Prop} :
     · obtain ⟨a, ha, hab⟩ := forall₂_exists_left t b h
       exact ⟨a, List.mem_cons_of_mem _ ha, hab⟩
 
-theorem vec_insert_zero {α : Type} {v v' : alloc.vec.Vec α} {x : α}
-    (h : alloc.vec.Vec.insert v 0#usize x = Result.ok v') : v'.val = x :: v.val := by
-  unfold alloc.vec.Vec.insert at h
-  split at h
-  · split at h
-    · cases Result.ok_injective h
-      simp [alloc.vec.Vec.from, alloc.vec.Vec.val]
-    · simp at h
-  · simp at h
-
-/-- A checker made by `Checker::with_safety` holds no gadgets yet. -/
-theorem with_safety_gadgets {t : term.Terms} {e : env.Environment} {ctx : synthetic.Context} {st : nbe.Store}
-    {ps : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
-    (h : check.Checker.with_safety t e ctx st ps unsafe_ = Result.ok ck) : ck.gadgets = none := by
-  unfold check.Checker.with_safety at h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  rfl
-
 /-- A checker holding no gadgets keeps the gadget invariant over any rows. -/
 theorem gadgetsInv_none {t : term.Terms} {rows : U32 → Option env.Decl} : GadgetsInv t rows none :=
   fun _ h => by cases h
-
-/-- The known constants of an environment depend only on its name map. -/
-theorem known_new_name_map {ev ev' : env.Environment} (h : ev'.name_map = ev.name_map) (ctx : synthetic.Context) :
-    nbe.Known.new ev' ctx = nbe.Known.new ev ctx := by
-  have hc : ∀ text, synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call ev' text =
-      synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call ev text := fun text => by
-    unfold synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call env.Environment.impl.name_map
-    rw [h]
-  unfold nbe.Known.new synthetic.known nbe.Known.resolved
-  simp only [hc]
 
 /-- Checker entry at the input's captured context. The retained value store admits a witness map,
 while the actual native map and the base map carry their own keyed receipts. -/
@@ -1008,84 +961,6 @@ theorem computationRulesFrame : ComputationRulesFrame := by
   exact ⟨same, final.storeOK, final.levelWF, final.instOK, xN, xL, verdicts, final⟩
 
 #print axioms computationRulesFrame
-
-/-- The type and the rule right-hand sides of a recursor whose computation rules were checked. -/
-private def RecursorSafeHeads (nodes : Nat → Option expr_ast.Node) (rows : U32 → Option env.Decl)
-    (d : env.Decl) : Prop :=
-  SafeHeads nodes rows d.ty ∧
-    ∀ params indices motives minors rules k owner,
-      d.kind = .Recursor params indices motives minors rules k owner →
-      ∀ rule ∈ rules.val, SafeHeads nodes rows rule.rhs
-
-private theorem RecursorSafeHeads.shrink {nodes nodes' : Nat → Option expr_ast.Node}
-    (hn : ∀ i x, nodes i = some x → nodes' i = some x) {d : env.Decl}
-    (h : RecursorSafeHeads nodes' rows d) : RecursorSafeHeads nodes rows d :=
-  ⟨h.1.shrink hn, fun params indices motives minors rules k owner kind rule mem =>
-    (h.2 params indices motives minors rules k owner kind rule mem).shrink hn⟩
-
-private theorem computationLoopHeads :
-    ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input) (checks : nbe.Store) out,
-      inductive.check_computation_rules_loop iter inp checks = Result.ok out →
-      ∀ inp' checks', out = (.Ok (), inp', checks') → GenerationCheckInput inp checks rows →
-        (∀ d ∈ sliceRest iter, d.ty.val < termLen inp.t.scope ∧
-          ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
-            ∀ rule ∈ rules.val, rule.rhs.val < termLen inp.t.scope) →
-        ∀ d ∈ sliceRest iter, d.unsafe_ = false → RecursorSafeHeads (termCell inp.t.scope) rows d := by
-  partial_induct inductive.check_computation_rules_loop
-  intro loop ih iter inp checks out run inp' checks' eq entry hterms
-  subst eq
-  obtain ⟨⟨next, iter'⟩, pop, run⟩ := bind_eq_ok run
-  obtain ⟨head, tail⟩ := slice_next_rest pop
-  cases remaining : sliceRest iter with
-  | nil => intro d mem; simp at mem
-  | cons d more =>
-    simp only [remaining, List.head?_cons, List.tail_cons] at head tail
-    cases head
-    obtain ⟨⟨status, inp1, store1⟩, check, run⟩ := bind_eq_ok run
-    cases status with
-    | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
-    | Ok done =>
-      cases done
-      obtain ⟨bound, rhs⟩ := hterms d (by rw [remaining]; exact List.mem_cons_self)
-      obtain ⟨heads, step, xn, _, _, entry1⟩ := computationRecursorFrame check entry bound rhs
-      have keepsBound : ∀ {i : U32}, i.val < termLen inp.t.scope → i.val < termLen inp1.t.scope := by
-        intro i hi
-        obtain ⟨raw, den⟩ := entry.storeOK.terms.decodes i hi
-        exact rawTermDenotes_lt entry1.storeOK.terms.store (den.mono xn.cells)
-      have later := ih iter' inp1 store1 _ run inp' checks' rfl entry1 (by
-        intro row hmem
-        obtain ⟨old, oldRhs⟩ := hterms row (by rw [remaining]; exact List.mem_cons_of_mem _ (tail ▸ hmem))
-        exact ⟨keepsBound old, fun np ni nm nmin rules k ind kind rule mem =>
-          keepsBound (oldRhs np ni nm nmin rules k ind kind rule mem)⟩)
-      intro row mem safe
-      rcases List.mem_cons.mp mem with rfl | rest
-      · exact heads safe
-      · exact (later row (tail ▸ rest) safe).shrink xn.cells
-
-/-- `inductive::check_computation_rules` (`inductive.rs:1978-1998`): each recursor is checked by a
-fresh checker at its own safety, which infers its type (`infer_sort(d.ty, true)`) and each rule's
-right-hand side applied to locals (`infer(rhs, true)`) in check mode. For a safe recursor every constant
-head and projection owner of the type and of the rule right-hand sides is a row with both flags
-clear. -/
-theorem computation_rules_safe_heads {rows : U32 → Option env.Decl} {inp inp' : parse.Input}
-    {checks checks' : nbe.Store} {recs : Slice env.Decl}
-    (run : inductive.check_computation_rules inp checks recs = Result.ok (.Ok (), inp', checks'))
-    (entry : GenerationCheckInput inp checks rows)
-    (hterms : ∀ d ∈ recs.val, d.ty.val < termLen inp.t.scope ∧
-      ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
-        ∀ rule ∈ rules.val, rule.rhs.val < termLen inp.t.scope) :
-    ∀ d ∈ recs.val, d.unsafe_ = false →
-      SafeHeads (termCell inp.t.scope) rows d.ty ∧
-        ∀ params indices motives minors rules k owner,
-          d.kind = .Recursor params indices motives minors rules k owner →
-          ∀ rule ∈ rules.val, SafeHeads (termCell inp.t.scope) rows rule.rhs := by
-  unfold inductive.check_computation_rules at run
-  obtain ⟨iter, start, run⟩ := bind_eq_ok run
-  simp only [SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter] at start
-  cases Result.ok_injective start
-  intro d mem safe
-  exact computationLoopHeads _ _ _ _ run _ _ rfl entry (by simpa [sliceRest] using hterms) d
-    (by simpa [sliceRest] using mem) safe
 
 end
 

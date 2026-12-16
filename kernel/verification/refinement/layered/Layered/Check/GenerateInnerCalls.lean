@@ -23,30 +23,6 @@ theorem PackageCapture.ctx_eq {entry : parse.Input} {checks : nbe.Store} (p : Pa
     p.ctx = entry.context :=
   input_context_eq p.capture
 
-/-- The selected store is justified at a checker over the entry's terms and environment at the captured context. -/
-theorem PackageCapture.checker_native {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks)
-    {ck : check.Checker} (cache : KnownResolutions entry.env entry.context entry.context.known)
-    (holder : HolderOK entry.t entry.env checks.verdict_known checks.native)
-    (base : HolderOK entry.t entry.env entry.base_verdicts.1 entry.base_verdicts.2)
-    (ht : ck.en.t = entry.t) (he : ck.en.env = entry.env) (hc : ck.en.context = p.ctx) :
-    VerdictsOK ck.en.t ck.en.env ck.en.context p.selected.native ∧
-    NativeOK (engineWorld ck.en) ⟨p.selected, entry.env⟩ := by
-  have res : KnownResolutions entry.env p.ctx p.ctx.known := by
-    rw [p.ctx_eq]
-    exact cache
-  obtain ⟨_, _, _, _, _, valid, _⟩ := stage_store_frame res holder base p.selectStore
-  have v : VerdictsOK ck.en.t ck.en.env ck.en.context p.selected.native := by
-    rw [ht, he, hc]
-    exact valid
-  exact ⟨v, v.nativeOK_for⟩
-
-/-- At an input with a clean cache, the live environment invariant holds at the captured context, over any terms. -/
-theorem PackageCapture.envCtx {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks)
-    (cache : CachedContextOK entry) (names : NameMapTotal entry.env) (route : SpellingRouteTotal entry) :
-    ∀ (t' : term.Terms) (rows' : U32 → Option env.Decl),
-      EnvOK t' entry.env synthetic.Context.LIVE rows' → EnvOK t' entry.env p.ctx rows' :=
-  fun _ _ live => input_context_envOK live cache names route p.capture
-
 /-- The locals a checker saves before handing back its parts are the engine's locals. -/
 theorem saved_locals_eq {en : nbe.Engine} {s : Slice (U32 × Option U32)} {sl : alloc.vec.Vec (U32 × Option U32)}
     (hs : nbe.Engine.impl.locals en = Result.ok s)

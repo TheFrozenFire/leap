@@ -1,5 +1,4 @@
 import Layered.Check.DeclareFrames
-import Layered.Session.InstallFrames
 import Layered.Session.Declare
 import Layered.Check.StageTrack
 import Layered.Session.Reach

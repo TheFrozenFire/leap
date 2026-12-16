@@ -187,28 +187,6 @@ theorem stage_store_fields {inp : parse.Input} {checks : nbe.Store} {ctx : synth
   · exact ⟨selected, fresh, select, (stage_seed_loop (fun _ => True) _ _ _ seed (fun _ _ => trivial)
       (fun _ _ => trivial)).1⟩
 
-/-- `stage_store` (`parse.rs`) selects the checking store for the context, leaving the default store behind;
-the base supplies missing verdicts only when its key is the context's. The selected store has the context's
-key and verdicts valid at the input. -/
-theorem stage_store_frame {inp : parse.Input} {checks : nbe.Store} {ctx : synthetic.Context}
-    {store rest : nbe.Store}
-    (res : KnownResolutions inp.env ctx ctx.known)
-    (holder : HolderOK inp.t inp.env checks.verdict_known checks.native)
-    (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
-    (h : parse.Input.stage_store inp checks ctx = Result.ok (store, rest)) :
-    ∃ selected, nbe.Store.Insts.CoreDefaultDefault.default = Result.ok rest ∧
-      nbe.Store.for_context checks ctx = Result.ok selected ∧
-      store = { selected with native := store.native } ∧ store.verdict_known = ctx.known ∧
-      VerdictsOK inp.t inp.env ctx store.native ∧ HolderOK inp.t inp.env store.verdict_known store.native := by
-  obtain ⟨selected, fresh, select, shape⟩ := stage_store_fields h
-  obtain ⟨key, source⟩ := stage_store_from h
-  have valid : VerdictsOK inp.t inp.env ctx store.native := by
-    intro n positive
-    rcases source n positive with ⟨member, same⟩ | ⟨member, same⟩
-    · exact holder ctx ((key.symm.trans same) ▸ res.headsAt) n member
-    · exact base ctx ((key.symm.trans same) ▸ res.headsAt) n member
-  exact ⟨selected, fresh, select, shape, key, valid, key.symm ▸ valid.holder res⟩
-
 /-- Taking the package store exposes the recorder on the selected store and writes back its exact terms and map. -/
 theorem take_package_store_fieldsP {inp out : parse.Input} {store : nbe.Store}
     {owner : Option InputId} {q rest : Cursor pureSignature}
@@ -412,30 +390,6 @@ theorem check_block_recorded_holderP {inp out : parse.Input}
   exact ⟨store, recorded, cursor, taken, allReplies_suffix (cut ▸ legal),
     take_package_store_frameP hs hl hi envOK keysBase cached closed package base legal taken⟩
 
-/-- `take_package_store` (`parse.rs`): it reads the context, moves the package verdicts out of the input into a
-store, selects that store for the context, and records the receipts of the visible operations into it. The input
-keeps everything but its terms and the emptied package verdicts. -/
-theorem take_package_store_fields {inp out : parse.Input} {store : nbe.Store}
-    (h : parse.Input.take_package_store inp = Result.ok (store, out)) :
-    ∃ ctx empty withV staged rest ops,
-      parse.views.Input.context inp = Result.ok ctx ∧
-      std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default U32 Bool
-        rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = Result.ok empty ∧
-      nbe.Store.with_verdicts inp.package_verdicts.1 inp.package_verdicts.2 = Result.ok withV ∧
-      parse.Input.stage_store { inp with package_verdicts := (nbe.Known.NONE, empty) } withV ctx =
-        Result.ok (staged, rest) ∧
-      parse.Input.visible_operations { inp with package_verdicts := (nbe.Known.NONE, empty) } = Result.ok ops ∧
-      native.record inp.t inp.env ctx staged.native (alloc.vec.Vec.deref ops) = Result.ok (out.t, store.native) ∧
-      store = { staged with native := store.native } ∧
-      out = { inp with t := out.t, package_verdicts := (nbe.Known.NONE, empty) } := by
-  sorry
-
-/-- Every engine at the context `ctx` over the terms `t`, the environment `ev` and the known names `kn` has a ghost under
-which the store `s` satisfies the store invariant in the engine's world. -/
-def StoreInvAt (ctx : synthetic.Context) (t : term.Terms) (ev : env.Environment) (kn : nbe.Known) (s : nbe.Store) : Prop :=
-  ∀ en : nbe.Engine, en.t = t → en.env = ev → en.context = ctx → en.known = kn →
-    ∃ G, StoreInv (engineWorld en) G s ev
-
 /-- A reset starts fresh value storage and copies both fields identifying the native receipts. -/
 theorem reset_keeping_verdicts_spec {before after : nbe.Store}
     (hs : nbe.Store.reset_keeping_verdicts before = Result.ok after) :
@@ -454,14 +408,6 @@ theorem reset_keeping_verdicts_spec {before after : nbe.Store}
   have hs0 := (store_default_inv (W := W) (env := ev) hf).1
   exact hs0.transport (hnat := hn) (by cases hs0.clearable; constructor <;> assumption)
     (fun _ _ h => h) rfl rfl (fun _ _ h => h) hs0.cache.scopes hs0.scopesValid hs0.scopesBound hs0.lastScopeValid
-
-/-- Finishing a package counts an accepted package and changes nothing else. -/
-theorem finish_package_ok {inp inp' : parse.Input}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.Input.finish_package inp r = Result.ok (.Ok (), inp')) :
-    r = .Ok () ∧ inp'.t = inp.t ∧ inp'.env = inp.env ∧ inp'.jobs = inp.jobs ∧
-      inp' = { inp with count := inp'.count } := by
-  sorry
 
 #print axioms stage_store_from
 #print axioms stage_store_fields

@@ -128,29 +128,6 @@ theorem cacheTracked_trackPred : TrackPred CacheTracked :=
   ⟨fun T f => T.elim fun cap Tc => ⟨cap, f cap Tc⟩,
     fun T h => T.elim fun _ Tc => (Tc.insert_decl_arc h).elim fun cap' ⟨T', _⟩ => ⟨cap', T'⟩, id⟩
 
-/-- The input's cached context is tracked from a fresh capture whose spellings are those of `e0`. -/
-def CacheTrackedAt (e0 : env.Environment) (inp : parse.Input) : Prop :=
-  ∃ cap, CacheTrack cap inp ∧ ∀ text, SpellingText text → nameGet cap.env text = nameGet e0 text
-
-/-- An input tracked from `e0` has `e0`'s spellings. -/
-theorem CacheTrackedAt.names {e0 : env.Environment} {inp : parse.Input} (T : CacheTrackedAt e0 inp) :
-    ∀ text, SpellingText text → nameGet inp.env text = nameGet e0 text := by
-  obtain ⟨cap, Tc, ha⟩ := T
-  obtain ⟨_rows0, _rows, _hr0, _hrw, S⟩ := Tc.track
-  exact fun text hs => (S.names text hs).trans (ha text hs)
-
-/-- A tracked input is tracked from its own spellings. -/
-theorem CacheTracked.at {inp : parse.Input} (T : CacheTracked inp) : CacheTrackedAt inp.env inp := by
-  obtain ⟨cap, Tc⟩ := T
-  obtain ⟨_rows0, _rows, _hr0, _hrw, S⟩ := Tc.track
-  exact ⟨cap, Tc, fun text hs => (S.names text hs).symm⟩
-
-theorem cacheTrackedAt_trackPred (e0 : env.Environment) : TrackPred (CacheTrackedAt e0) where
-  keep T f := T.elim fun cap ⟨Tc, ha⟩ => ⟨cap, f cap Tc, ha⟩
-  insertDecl T h := T.elim fun _ ⟨Tc, ha⟩ => (Tc.insert_decl_arc h).elim fun cap' ⟨T', hn⟩ =>
-    ⟨cap', T', fun text hs => (hn text hs).trans (ha text hs)⟩
-  tracked T := T.elim fun cap ⟨Tc, _⟩ => ⟨cap, Tc⟩
-
 namespace TrackPred
 
 variable {P : parse.Input → Prop} (hP : TrackPred P)
@@ -174,11 +151,6 @@ theorem insert_decl {inp out : parse.Input} {d : env.Decl}
   exact hP.insertDecl T h
 
 end TrackPred
-
-theorem CacheTracked.replace {inp out : parse.Input} {d : env.Decl} (T : CacheTracked inp)
-    (hp : ∃ x, lookupDeclInMap inp.env.decls d.name = Result.ok (some x)) (h : inductive.replace inp d = Result.ok out) :
-    CacheTracked out :=
-  cacheTracked_trackPred.replace T hp h
 
 theorem declare_loop_trackP {P : parse.Input → Prop} (hP : TrackPred P) : ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input)
     (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input),
@@ -429,11 +401,6 @@ theorem fresh_universe_spell {ev ev' : env.Environment} {ps : Slice U32} {n : U3
   obtain ⟨tables, spellings, flat, keys, _, _⟩ := fresh_universe_spell_total hnt hc h
   exact ⟨tables, spellings, flat, keys⟩
 
-theorem fresh_universe_compact {ev ev' : env.Environment} {ps : Slice U32} {n : U32}
-    (tables : NameTablesOK ev) (compact : ev.compact_name_intern = none)
-    (h : inductive.fresh_universe ev ps = .ok (n, ev')) : ev'.compact_name_intern = none :=
-  (fresh_universe_spell_total tables compact h).2.2.2.2.2
-
 theorem CacheTrack.fresh_universe {cap inp : parse.Input} {ev' : env.Environment} {ps : Slice U32} {n : U32}
     (T : CacheTrack cap inp) (hc : inp.env.compact_name_intern = none)
     (h : inductive.fresh_universe inp.env ps = Result.ok (n, ev')) :
@@ -453,12 +420,6 @@ theorem TrackPred.fresh_universe {P : parse.Input → Prop} (hP : TrackPred P) {
     (hc : inp.env.compact_name_intern = none)
     (h : inductive.fresh_universe inp.env ps = Result.ok (n, ev')) : P { inp with env := ev' } := by
   exact hP.keep T fun cap Tc => Tc.fresh_universe hc h
-
-theorem CacheTracked.fresh_universe {inp : parse.Input} {ev' : env.Environment} {ps : Slice U32} {n : U32}
-    (T : CacheTracked inp) (hc : inp.env.compact_name_intern = none)
-    (h : inductive.fresh_universe inp.env ps = Result.ok (n, ev')) :
-    CacheTracked { inp with env := ev' } :=
-  cacheTracked_trackPred.fresh_universe T hc h
 
 theorem check_recursor_rules_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {d : env.Decl}
     {checks checks' : nbe.Store} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}

@@ -17,7 +17,7 @@ open Leap.EndStatement ModuleWire Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Session Layered.Nbe Layered.Nbe.Physical
 
-namespace Layered.Check.ModuleCodec
+namespace Layered.Check
 
 /-- `Environment::put` leaves the four name tables unchanged. -/
 theorem env_put_name_tables {ev ev' : env.Environment} {d : alloc.sync.Arc env.Decl}
@@ -60,4 +60,4 @@ theorem env_insert_name_tables {ev : env.Environment} {d : env.Decl} {p}
   simp only [lift, bind_ok] at h
   exact env_insert_arc_name_tables h
 
-end Layered.Check.ModuleCodec
+end Layered.Check

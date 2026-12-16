@@ -1075,11 +1075,6 @@ theorem restore_recursors_loop_ok (recmap : Slice (U32 × U32)) (self : inductiv
 def NestedRestoreOK (t : term.Terms) (nst : inductive.Nested) : Prop :=
   ∃ pqs, NestedRestoreAt t.scope nst pqs
 
-theorem NestedRestoreOK.mono {t t' : term.Terms} {nst : inductive.Nested} (h : NestedRestoreOK t nst)
-    (hx : TermArenasExtend t.scope t'.scope) : NestedRestoreOK t' nst := by
-  obtain ⟨pqs, hn⟩ := h
-  exact ⟨pqs, hn.mono hx⟩
-
 /-- `Nested::restore_recursors` (`inductive.rs:2330-2341`) rewrites the generated recursors back to the
 nested types: only the terms change, growing and keeping their invariants, and
 admissible generated recursors restore to admissible recursors over the grown terms, renamed to

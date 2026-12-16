@@ -9,32 +9,6 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms
 
 namespace Layered.Check
 
-open Lean Elab Tactic Meta in
-/-- Close `X.base_len = Y.base_len` by reflexivity or by chaining backward from `X` through recorded equations
-`X.base_len = Z.base_len`. -/
-partial def baseLenChain (fuel : Nat) : TacticM Unit := withMainContext do
-  if fuel == 0 then throwError "base_len_chain: no chain"
-  evalTactic (← `(tactic| try subst_vars))
-  evalTactic (← `(tactic| try dsimp only [foundStore, stepStore]))
-  if (← getUnsolvedGoals).isEmpty then return
-  try
-    evalTactic (← `(tactic| rfl))
-    return
-  catch _ => pure ()
-  for ld in ← getLCtx do
-    if ld.isImplementationDetail then continue
-    let t ← instantiateMVars ld.type
-    let some (_, lhs, _) := t.eq? | continue
-    unless lhs.isAppOf ``scope_backend.Storage.base_len do continue
-    let c ← Term.exprToSyntax ld.toExpr
-    let saved ← saveState
-    try
-      evalTactic (← `(tactic| refine Eq.trans $c ?_))
-      baseLenChain (fuel - 1)
-      return
-    catch _ => saved.restore
-  throwError m!"base_len_chain: no chain for {← getMainGoal}"
-
 /-- Chain the base-length equations recorded in the context. -/
 elab "base_len_chain" : tactic => baseLenChain 12
 
@@ -316,50 +290,5 @@ theorem terms_subst_base_len {t t' : term.Terms} {e v r : U32}
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   exact scope_single_base_len step
-
-private theorem abstract_range_go_base_len (p : U32 × U32) :
-    ∀ (t : term.Terms) (e depth : U32) (cache : RangeMap) (out : U32 × term.Terms × RangeMap),
-      term.Terms.abstract_range.go t e p depth cache = Result.ok out →
-      out.2.1.scope.base_len = t.scope.base_len := by
-  partial_induct term.Terms.abstract_range.go
-  intro go ih t e depth cache out h
-  unwind h using [terms_node_base_len]
-  all_goals steps_with (ih _ _ _ _ _)
-  all_goals base_len_close h
-
-theorem terms_abstract_range_base_len {t₁ t₂ : term.Terms} {e lo hi r : U32}
-    (h : term.Terms.abstract_range t₁ e lo hi = Result.ok (r, t₂)) : t₂.scope.base_len = t₁.scope.base_len := by
-  unfold term.Terms.abstract_range at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨_, _, _⟩, hgo, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  exact abstract_range_go_base_len _ _ _ _ _ _ hgo
-
-private theorem close_atom_base_len (target : U32) :
-    ∀ (s : scope_backend.Storage) (e depth : U32) (res : Option U32 × scope_backend.Storage),
-      verified_scope_engine.close_atom
-        scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e target depth = Result.ok res →
-      res.2.base_len = s.base_len := by
-  intro s e depth res h
-  exact (close_atom_growth' h).baseLen
-
-private theorem close_atom_base_len' {s : scope_backend.Storage} {e target depth : U32}
-    {res : Option U32 × scope_backend.Storage}
-    (h : verified_scope_engine.close_atom
-      scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e target depth = Result.ok res) :
-    res.2.base_len = s.base_len :=
-  close_atom_base_len target s e depth res h
-
-private theorem adapter_close_base_len {t t' : term.Terms} {e var depth r : U32}
-    (h : term.scope_adapter.close t e var depth = Result.ok (r, t')) : t'.scope.base_len = t.scope.base_len := by
-  unfold term.scope_adapter.close scope_backend.Storage.close at h
-  unwind h using [terms_node_base_len, close_atom_base_len']
-  base_len_close h
-
-theorem terms_abstract_free_base_len {t₁ t₂ : term.Terms} {e var depth r : U32}
-    (h : term.Terms.abstract_free t₁ e var depth = Result.ok (r, t₂)) : t₂.scope.base_len = t₁.scope.base_len := by
-  unfold term.Terms.abstract_free at h
-  unwind h
-  all_goals first | exact adapter_close_base_len h | base_len_close h
 
 end Layered.Check

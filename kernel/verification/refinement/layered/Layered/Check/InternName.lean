@@ -201,18 +201,6 @@ theorem known_new_of_texts {ev ev' : env.Environment} (h : ∀ K ∈ knownTexts,
     k "List.cons" (by simp [knownTexts]), k "Bool.true" (by simp [knownTexts]), k "Bool.false" (by simp [knownTexts]),
     k "And" (by simp [knownTexts])]
 
-theorem guillemet_open_size : ("«" : String).toByteArray.size ≤ 4 := by
-  rw [String.size_toByteArray, show ("«" : String) = "".push '«' from rfl]
-  simp only [String.utf8ByteSize_push, String.utf8ByteSize_empty]
-  have := Char.utf8Size_le_four '«'
-  omega
-
-theorem guillemet_close_size : ("»" : String).toByteArray.size ≤ 4 := by
-  rw [String.size_toByteArray, show ("»" : String) = "".push '»' from rfl]
-  simp only [String.utf8ByteSize_push, String.utf8ByteSize_empty]
-  have := Char.utf8Size_le_four '»'
-  omega
-
 /-- The display text `Environment::intern_name_in` gives the structural key `pre.p` for a literal component
 `p`: the component, possibly escaped, alone under the root, or after the prefix's text and a dot. -/
 theorem keyDisplay_lit {ev : env.Environment} {pre : U32} {p : String} {d : alloc.sync.Arc Str}
@@ -512,25 +500,6 @@ private theorem strNameFlat {ev ev' : env.Environment} {pre n : U32} {part : Str
     obtain ⟨_, -, run⟩ := bind_eq_ok run
     obtain ⟨_, -, run⟩ := bind_eq_ok run
     exact compactStrNameLoopTables _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ run
-
-/-- Looking up or interning a dotted name keeps the mapped name table. -/
-theorem env_name_flat_unconditional {ev ev' : env.Environment} {s : Str} {n : U32}
-    (h : env.Environment.name ev s = Result.ok (n, ev')) : ev'.name_map.flat = ev.name_map.flat := by
-  have nameLoop (bytes : Slice U8) :
-      ∀ (e : env.Environment) (key : U32) (start i : Usize) (res : U32 × env.Environment),
-      env.Environment.name_loop s e bytes key start i = Result.ok res → res.2.name_map.flat = e.name_map.flat := by
-    partial_induct env.Environment.name_loop
-    intro loop ih e key start i res call
-    unwind call
-    all_goals first
-      | (cases Result.ok_injective call; rfl)
-      | exact ih _ _ _ _ _ call
-      | exact (ih _ _ _ _ _ call).trans (strNameFlat ‹_›).2
-  unfold env.Environment.name at h
-  unwind h
-  · exact nameLoop _ ev 0#u32 0#usize 0#usize (n, ev') h
-  · cases Result.ok_injective h
-    rfl
 
 /-- Interning a string name preserves both flat tables in either interning mode. -/
 theorem str_name_flat {ev ev' : env.Environment} {pre n : U32} {part : Str}

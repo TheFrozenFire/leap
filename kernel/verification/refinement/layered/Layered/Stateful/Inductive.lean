@@ -2,7 +2,6 @@ import Layered.Stateful.InductiveZeroRank
 import Layered.Stateful.NestedGroupOrder
 import LeapRefinement.Host.Transfer.Exclusive
 import Model.Module.Cone
-import Layered.Check.InductiveDeclareEntry
 import Layered.Check.CheckBlockNested
 import Layered.Check.NestedSetSupported
 import Layered.Check.InputShape

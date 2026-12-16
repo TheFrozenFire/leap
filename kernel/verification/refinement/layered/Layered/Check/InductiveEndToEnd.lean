@@ -12,7 +12,6 @@ import Layered.Check.MetaStore
 import Layered.Check.DeclareFrames
 import Layered.Check.InductiveObligations
 import Layered.Check.LitCerts
-import Layered.Check.InductiveFront
 import Layered.Check.StageTransport
 
 /-!

@@ -1,6 +1,5 @@
 import Layered.Check.StageLit
 import Layered.Check.StageNat
-import Layered.Check.LitScoping
 import Layered.Check.MetaStore
 
 /-!
