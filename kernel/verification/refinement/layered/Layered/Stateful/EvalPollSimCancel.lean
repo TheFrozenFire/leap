@@ -11176,6 +11176,318 @@ private theorem l014_cancel_native_arithmetic_step (own : Option InputId) (x : A
   obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
   cases r <;> cases Result.ok_injective ret <;> exact heartbeat_cancel_post (en := { x.1 with wanted := some x.2.1, budget }) ready beat
 
+open Lean Meta Elab Term in
+local elab "iota_part " phase:ident : term => do
+  let some e := (← getConstInfo ``Engine.iota.member).value? | throwError "missing iota body"
+  let step := (``MBody.bind, 0)
+  let start := (``MBody.bind, 1)
+  let no := (``dite, 0)
+  let left := (``Sum.casesOn, 1)
+  let success := (``core.result.Result.casesOn, 1)
+  let recursor := [step, success, (``env.Kind.casesOn, 1)]
+  let initial := recursor ++ [step, step, no] ++ List.replicate 6 step ++ [no, step, step, step]
+  let major := initial ++ [step, left, step, step, step, left, step, success, step, step]
+  let ctor := major ++ [step, left, step, step, (``nbe.Val.casesOn, 7), (``nbe.Head.casesOn, 0),
+    (``nbe.Class.casesOn, 2), step, step, (``Option.casesOn, 0), step, success, (``env.Kind.casesOn, 2)]
+  let check := ctor ++ [step, left, no, step, step, step, step, no]
+  match phase.getId with
+  | `recursor => cancelContinuation e recursor
+  | `major => cancelContinuation e (initial ++ [step, left])
+  | `literal => cancelContinuation e (major ++ [start])
+  | `rule => cancelContinuation e (major ++ [step, left])
+  | `ctor => cancelContinuation e ctor
+  | `check => cancelContinuation e (check ++ [start])
+  | `apply => cancelContinuation e (check ++ [step, left])
+  | _ => throwError "unknown iota phase"
+
+private noncomputable def iotaRecursor := iota_part recursor
+private noncomputable def iotaMajor := iota_part major
+private noncomputable def iotaLiteral := iota_part literal
+private noncomputable def iotaRule := iota_part rule
+private noncomputable def iotaCtor := iota_part ctor
+private noncomputable def iotaCheck := iota_part check
+private noncomputable def iotaApply := iota_part apply
+private abbrev IotaInput := In Engine.iota.index
+private def iotaExit (s : nbe.Engine ⊕ QuotAnswer) :=
+  s.elim (cancelExit false) quotExit
+
+private theorem iota_apply_cancel (own : Option InputId) (x : IotaInput)
+    (params motives minors idx : Usize) (sp : U32) (rule : env.Rule) (en : nbe.Engine) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => AllReplies (LegalReply pureClosures own) q → en.aborted = false →
+        CancelMemberPost (quotExit out) q rest) (iotaApply x params motives minors idx sp rule en) := by
+  intro calls ih q out rest run legal ready
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  unfold iotaApply at run
+  obtain ⟨cached, _, run⟩ := bind_lift_ok run
+  cases cached
+  case none =>
+    obtain ⟨⟨r, first⟩, _, sub, run⟩ := bind_body_ok run
+    refine quiet_read_then_member ?_ sub (member_prefix consumed _ _ run) ?_
+    · reads_within
+    cases r
+    case Err =>
+      obtain ⟨ret, stop⟩ := MBody.evalWith_lift_ok run
+      cases Result.ok_injective ret
+      exact .noReads (fun h => by cases h) stop.symm
+    obtain ⟨_, cut⟩ := body_prefix _ _ sub
+    have legal := allReplies_suffix (cut ▸ legal)
+    have ready := (subst_root_success_abort sub).trans ready
+    checked_child
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    iterate 16 obtain ⟨_, _, run⟩ := bind_lift_ok run
+    cancel_map_step
+  iterate 16 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  cancel_map_step
+
+private theorem iota_check_cancel (own : Option InputId) (x : IotaInput) (k : Bool)
+    (idx : Usize) (t : nbe.Engine × Bool × nbe.V) (c : U32) (ls : nbe.List)
+    (ind : U32) (params : Usize) (en : nbe.Engine) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => AllReplies (LegalReply pureClosures own) q → en.aborted = false →
+        CancelMemberPost (iotaExit out) q rest) (iotaCheck x k idx t c ls ind params en) := by
+  intro calls ih q out rest run legal ready
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  unfold iotaCheck at run
+  cancel_reject (k = true)
+  iterate 5 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  iterate 3 checked_child
+  obtain ⟨positive, start, read, run⟩ := bind_body_ok run
+  refine quiet_read_then_member ?_ read (member_prefix consumed _ _ run) ?_
+  · reads_within
+  obtain ⟨_, cut⟩ := body_prefix _ _ read
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨choice, test, run⟩ := bind_lift_ok run
+  cases choice
+  case inr =>
+    split at test <;> try split at test
+    all_goals cases Result.ok_injective test
+    family_stop
+  obtain ⟨answer, mid, step, run⟩ := MBody.evalWith_bind_ok run
+  have post : CancelMemberPost (quotRoute answer) start mid := by
+    have run := step
+    by_cases pos : positive = true
+    case' pos => replace run := (evalWith_dite_pos pos).symm.trans run
+    case' neg =>
+      replace run := (evalWith_dite_neg pos).symm.trans run
+      checked_child
+    all_goals
+      obtain ⟨⟨r, _⟩, _, call, run⟩ := bind_call_ok run
+      obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+      cases r <;> cases Result.ok_injective ret <;> exact (ih _ _ _ _ _ call).2 legal ready
+  obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+  rcases answer with ⟨last, yes⟩ | _
+  case inr =>
+    cases Result.ok_injective ret
+    exact post
+  cases yes
+  case true =>
+    cases Result.ok_injective ret
+    exact post
+  obtain ⟨⟨_, _⟩, _, ret⟩ := bind_eq_ok ret
+  cases Result.ok_injective ret
+  obtain ⟨_, cut⟩ := member_prefix consumed _ _ step
+  exact cancel_compose_after_false cut (post.false_of_success cut rfl) ⟨[], rfl⟩
+    (.noReads (fun h => by cases h) rfl)
+
+private theorem iota_ctor_cancel (own : Option InputId) (x : IotaInput)
+    (params motives minors : Usize) (k : Bool) (idx : Usize) (t : nbe.Engine × Bool × nbe.V)
+    (sp : U32) (ls : nbe.List) (rule : env.Rule) (d : env.Decl) (ind : U32)
+    (arity fields : Usize) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => AllReplies (LegalReply pureClosures own) q → t.1.aborted = false →
+        CancelMemberPost (quotExit out) q rest)
+      (iotaCtor x params motives minors k idx t sp ls rule (.Ok d, t.1) ind arity fields) := by
+  intro calls ih q out rest run legal ready
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  unfold iotaCtor at run
+  obtain ⟨choice, test, run⟩ := bind_lift_ok run
+  have shape : choice = .inl t.1 ∨ choice = .inr (.Ok none, t.1) := by
+    split at test <;> try split at test
+    all_goals cases Result.ok_injective test; simp
+  rcases shape with rfl | rfl
+  case inr => family_stop
+  cancel_reject ((fields != rule.nfields) = true)
+  iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨len, _, run⟩ := bind_lift_ok run
+  obtain ⟨total, _, run⟩ := bind_lift_ok run
+  cancel_reject ((len != total) = true)
+  obtain ⟨route, mid, step, run⟩ := MBody.evalWith_bind_ok run
+  have post := iota_check_cancel own x k idx t _ ls ind arity t.1 calls ih _ _ _ step legal ready
+  rcases route with en | _
+  case inr =>
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective ret
+    exact post
+  obtain ⟨_, cut⟩ := member_prefix consumed _ _ step
+  exact cancel_compose_after_false cut (post.false_of_success cut rfl) (member_prefix consumed _ _ run)
+    (iota_apply_cancel own x params motives minors idx sp rule en calls ih _ _ _ run
+      (allReplies_suffix (cut ▸ legal)) (post.1 rfl))
+
+private theorem iota_rule_cancel (own : Option InputId) (x : IotaInput)
+    (params motives minors : Usize) (rules : alloc.vec.Vec env.Rule) (k : Bool)
+    (idx : Usize) (t : nbe.Engine × Bool × nbe.V) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => AllReplies (LegalReply pureClosures own) q → t.1.aborted = false →
+        CancelMemberPost (quotExit out) q rest) (iotaRule x params motives minors rules k idx t) := by
+  intro calls ih q out rest run legal ready
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  unfold iotaRule at run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨node, read, run⟩ := bind_lift_ok run
+  clear read
+  cases node
+  case Neutral h sp =>
+    cases h
+    case Const n ls cls =>
+      cases cls
+      case Constructor =>
+        obtain ⟨_, _, run⟩ := bind_lift_ok run
+        obtain ⟨⟨opt, _⟩, _, run⟩ := bind_lift_ok run
+        cases opt
+        case none => family_stop
+        rename_i rule _
+        cancel_decl_read
+        dsimp only at run
+        cases kind : d.kind <;> rw [kind] at run
+        case Constructor ind arity fields =>
+          exact iota_ctor_cancel own x params motives minors k idx t sp ls rule d ind arity fields
+            calls ih _ _ _ run legal ready
+        all_goals family_stop
+      all_goals family_stop
+    all_goals family_stop
+  all_goals family_stop
+
+private def iotaLiteralExit (s : (nbe.Engine × Bool × nbe.V) ⊕ QuotAnswer) :=
+  s.elim (fun p => cancelExit false p.1) quotExit
+
+private theorem iota_literal_cancel (own : Option InputId) (k : Bool) (en : nbe.Engine)
+    (v : nbe.V) (node : nbe.Val) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => AllReplies (LegalReply pureClosures own) q → en.aborted = false →
+        CancelMemberPost (iotaLiteralExit out) q rest) (iotaLiteral k (.Ok v, en) v node) := by
+  intro calls ih q out rest run legal ready
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  unfold iotaLiteral at run
+  cases node
+  case Nat => cancel_cold_nat
+  case Str =>
+    cancel_reject (k = true)
+    obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+    have post := (ih _ _ _ _ _ call).2 legal ready
+    obtain ⟨_, cut⟩ := consumed _ _ _ _ _ call
+    cases r
+    case Ok val =>
+      cases val
+      case some =>
+        refine cancel_compose_after_false cut (post.false_of_success cut rfl) (member_prefix consumed _ _ run) ?_
+        obtain ⟨⟨r, _⟩, _, tail, run⟩ := bind_call_ok run
+        obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+        cases r <;> cases Result.ok_injective ret <;>
+          exact (ih _ _ _ _ _ tail).2 (allReplies_suffix (cut ▸ legal)) (post.1 rfl)
+      obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+      cases Result.ok_injective ret
+      exact post
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective ret
+    exact post
+  all_goals family_stop
+
+private def iotaMajorExit (s : (nbe.Engine × nbe.V) ⊕ QuotAnswer) :=
+  s.elim (fun p => cancelExit false p.1) quotExit
+
+set_option hygiene false in
+local macro "iota_continue" : tactic => `(tactic| (
+  rcases route with p | _
+  case inr =>
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective ret
+    exact post
+  obtain ⟨_, cut⟩ := member_prefix consumed _ _ branch
+  refine cancel_compose_after_false cut (post.false_of_success cut rfl) (member_prefix consumed _ _ run) ?_
+  have legal := allReplies_suffix (cut ▸ legal)
+  have ready : p.1.aborted = false := post.1 rfl))
+
+private theorem iota_major_cancel (own : Option InputId) (x : IotaInput)
+    (params motives minors : Usize) (rules : alloc.vec.Vec env.Rule) (k : Bool) (ind : U32)
+    (idx : Usize) (pair : nbe.Engine × nbe.V) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => AllReplies (LegalReply pureClosures own) q → pair.1.aborted = false →
+        CancelMemberPost (quotExit out) q rest) (iotaMajor x params motives minors rules k ind idx pair) := by
+  intro calls ih q out rest run legal ready
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  unfold iotaMajor at run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨ctor, _, run⟩ := bind_lift_ok run
+  obtain ⟨route, mid, branch, run⟩ := MBody.evalWith_bind_ok run
+  have post : CancelMemberPost (iotaMajorExit route) q mid := by
+    have run := branch
+    cancel_reject (ctor = true)
+    obtain ⟨⟨r, _⟩, _, call, run⟩ := bind_call_ok run
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+    cases r <;> cases Result.ok_injective ret <;> exact (ih _ _ _ _ _ call).2 legal ready
+  iota_continue
+  checked_child
+  rename_i v _
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨node, _, run⟩ := bind_lift_ok run
+  obtain ⟨route, _, branch, run⟩ := MBody.evalWith_bind_ok run
+  have post := iota_literal_cancel own k next v node calls ih _ _ _ branch legal ready
+  iota_continue
+  exact iota_rule_cancel own x params motives minors rules k idx p calls ih _ _ _ run legal ready
+
+private theorem iota_recursor_cancel (own : Option InputId) (x : IotaInput) (d : env.Decl)
+    (params indices motives minors : Usize) (rules : alloc.vec.Vec env.Rule) (k : Bool) (ind : U32) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => AllReplies (LegalReply pureClosures own) q → x.1.aborted = false →
+        CancelMemberPost (quotExit out) q rest)
+      (iotaRecursor x (.Ok d, x.1) d params indices motives minors rules k ind) := by
+  intro calls ih q out rest run legal ready
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  unfold iotaRecursor at run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨ls, _, run⟩ := bind_lift_ok run
+  cancel_reject ((d.params.len != ls.len) = true)
+  iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨idx, _, run⟩ := bind_lift_ok run
+  iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨len, _, run⟩ := bind_lift_ok run
+  cancel_reject (len ≤ idx)
+  iterate 3 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨route, mid, branch, run⟩ := MBody.evalWith_bind_ok run
+  have post : CancelMemberPost (iotaMajorExit route) q mid := by
+    have run := branch
+    step_require (k = true)
+    iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨str, _, run⟩ := bind_lift_ok run
+    cancel_reject (str = true)
+    obtain ⟨⟨r, _⟩, _, call, run⟩ := bind_call_ok run
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+    cases r
+    case Ok opt => cases opt <;> cases Result.ok_injective ret <;> exact (ih _ _ _ _ _ call).2 legal ready
+    cases Result.ok_injective ret
+    exact (ih _ _ _ _ _ call).2 legal ready
+  iota_continue
+  exact iota_major_cancel own x params motives minors rules k ind idx p calls ih _ _ _ run legal ready
+
+private theorem l014_cancel_iota_step (own : Option InputId) (x : IotaInput) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.iota.index x)
+      (members Engine.iota.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  intro legal ready
+  change x.1.aborted = false at ready
+  change CancelMemberPost (quotExit out) q rest
+  rw [show members Engine.iota.index = Engine.iota.member from member_eq% Engine.iota.index] at run
+  unfold Engine.iota.member at run
+  cancel_decl_read
+  dsimp only at run
+  cases kind : d.kind <;> rw [kind] at run
+  case Recursor params indices motives minors rules k ind =>
+    exact iota_recursor_cancel own x d params indices motives minors rules k ind calls ih _ _ _ run legal ready
+  all_goals family_stop
+
 private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x : In i) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
   by_cases member : i = Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index
@@ -11514,6 +11826,9 @@ private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x
   by_cases member : i = Engine.native_arithmetic.index
   · subst i
     exact l014_cancel_native_arithmetic_step own x
+  by_cases member : i = Engine.iota.index
+  · subst i
+    exact l014_cancel_iota_step own x
   by_cases member : i = Engine.native_operands.index
   · subst i
     exact l014_cancel_native_operands_step own x
