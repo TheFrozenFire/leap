@@ -9871,28 +9871,36 @@ fn module_ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, name: &str) -> Op
     module_ir_entries_by_id(rt, id, name)
 }
 
-/// Partition an `Array (Name × Array Entry)` into `(hot, optional_cold, cold_exts, optional_decl_map)`.
+/// Partition an `Array (Name × Array Entry)` into `(hot, optional_cold, cold_exts, optional_decl_map)`,
+/// skipping empty entry arrays and sorting by extension name to match [`module_export`].
 fn split_entries(entries: Ref<'_>, extract_decl_map: bool) -> (Obj, Option<Obj>, Vec<String>, Option<Obj>) {
-    let mut hot = Vec::new();
-    let mut cold = Vec::new();
+    let mut hot: Vec<(String, Obj)> = Vec::new();
+    let mut cold: Vec<(String, Obj)> = Vec::new();
     let mut cold_exts = Vec::new();
-    let mut decl_map = Vec::new();
+    let mut decl_map: Vec<(String, Obj)> = Vec::new();
     for k in 0..entries.array_size() {
         let pair = entries.array_get(k);
+        if pair.field(1).array_size() == 0 {
+            continue;
+        }
         let name = name_text(pair.field(0));
         let pair = pair.to_owned();
         if extract_decl_map && name == "Lean.IR.declMapExt" {
-            decl_map.push(pair);
+            decl_map.push((name, pair));
         } else if is_cold_entry_ext(&name) {
-            cold_exts.push(name);
-            cold.push(pair);
+            cold_exts.push(name.clone());
+            cold.push((name, pair));
         } else {
-            hot.push(pair);
+            hot.push((name, pair));
         }
     }
-    let cold = (!cold.is_empty()).then(|| Obj::array(cold.into_iter()));
-    let decl_map = extract_decl_map.then(|| Obj::array(decl_map.into_iter()));
-    (Obj::array(hot.into_iter()), cold, cold_exts, decl_map)
+    let sorted = |mut l: Vec<(String, Obj)>| {
+        l.sort_by(|a, b| a.0.cmp(&b.0));
+        Obj::array(l.into_iter().map(|(_, p)| p))
+    };
+    let cold = (!cold.is_empty()).then(|| sorted(cold));
+    let decl_map = extract_decl_map.then(|| sorted(decl_map));
+    (sorted(hot), cold, cold_exts, decl_map)
 }
 
 /// The entries stock's build of `module`, standing in for ours, exports (its `.olean` parts' entries and its IR's), laid
