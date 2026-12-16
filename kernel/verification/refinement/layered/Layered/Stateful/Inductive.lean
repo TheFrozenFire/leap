@@ -22147,7 +22147,7 @@ private theorem installedPackageT_refs_closed {C : Model.Name → Prop}
 
 /-- §2.9 item 5 (model-level generation, restoration, and installation footprint): every name referenced
 by an installed recursor row of `GenerateViewsT` + `RestoreViewsT` + `toMemberT?` + `InstalledPackageT`
-satisfies `C`, for both flat (`reg = []`) and nested (`reg ≠ []`) blocks. -/
+satisfies `C`; stated for any registry, and the nested route applies it. -/
 private theorem restore_package_refs_closed {C : Model.Name → Prop}
     {b : BlockDecl} {reg : Registry}
     {genP : List (OpenBinderH GenHead)}
