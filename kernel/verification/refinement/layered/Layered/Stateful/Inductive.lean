@@ -22547,7 +22547,7 @@ private theorem rowsAfter_mem_some {r : U32 → Option env.Decl} {xs : List env.
   obtain ⟨x, hx, rfl⟩ := List.mem_map.mp h
   obtain ⟨d, hd⟩ := foldl_update_member (·.name) id xs r x hx
   rcases foldl_update_mem_or (·.name) id xs r x.name d hd with ⟨y, hy, _, rfl⟩ | ⟨_, hne⟩
-  · exact ⟨y, hy, hd⟩
+  · exact ⟨d, hy, hd⟩
   · exact (hne x hx rfl).elim
 
 private theorem mentionsName_shrink_of_raw {t₁ t₂ : term.Terms}
@@ -23028,7 +23028,7 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
             simp [rowsAfter_append, rowsDecl, hr, hrw]
           · have hnotW : n ∉ (alloc.vec.Vec.deref without).val.map (·.name) := by
               simpa only [hwithoutVal, List.map_map, Function.comp_def, Layered.Check.clearRules_name] using hm
-            simp [rowsAfter_append, rowsDecl, rowsAfter, foldl_update_not_mem _ _ hm,
+            simp [rowsDecl, rowsAfter, foldl_update_not_mem _ _ hm,
               foldl_update_not_mem _ _ hnotW]
         have hck : ∀ n,
             storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash

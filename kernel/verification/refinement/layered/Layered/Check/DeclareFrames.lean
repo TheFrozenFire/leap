@@ -501,6 +501,69 @@ private theorem GenCtxFrame.of_eq {a b : parse.Input} (h : a = b) : GenCtxFrame 
 private theorem GenCtxFrame.with_terms (a : parse.Input) (t : term.Terms) : GenCtxFrame { a with t } a :=
   GenCtxFrame.refl a
 
+private theorem GenFrame.of_eq {a b : parse.Input} (h : a = b) : GenFrame a b := by
+  subst h
+  exact GenFrame.refl _
+
+open Lean Elab Tactic Meta in
+/-- Close `GenFrame out start` or `GenCtxFrame out start` by chaining the frame facts and input equalities in context.
+A structure update of an input that keeps the framed fields steps to the updated input. -/
+local elab "chain_gen_frame" : tactic => liftMetaTactic1 fun goal => goal.withContext do
+  let ty := (← instantiateMVars (← goal.getType)).consumeMData
+  let isCtx := ty.isAppOfArity ``GenCtxFrame 2
+  unless isCtx || ty.isAppOfArity ``GenFrame 2 do
+    throwError "chain_gen_frame: expected a GenFrame or GenCtxFrame goal"
+  let frameNm := if isCtx then ``GenCtxFrame else ``GenFrame
+  let reflNm := if isCtx then ``GenCtxFrame.refl else ``GenFrame.refl
+  let transNm := if isCtx then ``GenCtxFrame.trans else ``GenFrame.trans
+  let ofEqNm := if isCtx then ``GenCtxFrame.of_eq else ``GenFrame.of_eq
+  let start ← whnfR ty.appArg!
+  let mut frames : Array (Expr × Expr × Expr) := #[]
+  for decl in ← getLCtx do
+    if decl.isImplementationDetail then continue
+    let dty := (← instantiateMVars decl.type).consumeMData
+    if dty.isAppOfArity frameNm 2 then
+      frames := frames.push (← whnfR dty.appFn!.appArg!, ← whnfR dty.appArg!, decl.toExpr)
+    else if !isCtx && dty.isAppOfArity ``GenCtxFrame 2 then
+      frames := frames.push (← whnfR dty.appFn!.appArg!, ← whnfR dty.appArg!, Expr.proj ``And 0 decl.toExpr)
+    else if let some (t, l, r) := dty.eq? then
+      if t.isConstOf ``parse.Input then
+        let wl ← whnfR l
+        let wr ← whnfR r
+        frames := frames.push (wl, wr, ← mkAppM ofEqNm #[decl.toExpr])
+        frames := frames.push (wr, wl, ← mkAppM ofEqNm #[← mkAppM ``Eq.symm #[decl.toExpr]])
+  let updateBase (out : Expr) : MetaM (Option Expr) := do
+    unless out.isAppOf ``parse.Input.mk do return none
+    for arg in out.getAppArgs do
+      let a := arg.consumeMData
+      if let .proj ``parse.Input _ b := a then return some b
+      if let some fn := a.getAppFn.constName? then
+        if let some info ← getProjectionFnInfo? fn then
+          if info.ctorName == ``parse.Input.mk && a.getAppNumArgs == info.numParams + 1 then
+            return some a.appArg!
+    return none
+  let rec prove (frames : Array (Expr × Expr × Expr)) (fuel : Nat) (out : Expr) : MetaM (Option Expr) := do
+    if ← withReducible (isDefEq out start) then
+      return some (← mkAppM reflNm #[out])
+    match fuel with
+    | 0 => return none
+    | fuel + 1 =>
+      for (lhs, rhs, frame) in frames do
+        if ← withReducible (isDefEq out lhs) then
+          if let some tail ← prove frames fuel rhs then
+            return some (← mkAppM transNm #[frame, tail])
+      if let some base ← updateBase out then
+        let stepTy ← mkAppM frameNm #[out, base]
+        if ← isDefEq stepTy (← mkAppM frameNm #[base, base]) then
+          if let some tail ← prove frames fuel (← whnfR base) then
+            let step ← mkExpectedTypeHint (← mkAppM reflNm #[base]) stepTy
+            return some (← mkAppM transNm #[step, tail])
+      return none
+  let some h ← prove frames (frames.size + 4) (← whnfR ty.appFn!.appArg!) |
+    throwError "chain_gen_frame: no chain of frames"
+  goal.assign h
+  pure none
+
 private theorem validate_all_rules_outer_eq (n0 : U32)
     (iter1 : std.collections.hash.set.IntoIter U32 alloc.alloc.Global)
     (name1 : U32) (decl : alloc.sync.Arc env.Decl) (i i1 i2 i3 : Usize)
@@ -711,15 +774,14 @@ private theorem nested_replace_outer_eq {ns ns' : inductive.Nested} {s s' : pars
     · intro replace ih n i e out h
       unwind h
       all_goals recursive_frames replace ih
-      all_goals (cases Result.ok_injective h; clear_steps; simp_all only [GenCtxFrame, GenFrame, InputOuterEq, DepFields, BlockExtraFields, and_self])
+      all_goals (cases Result.ok_injective h; chain_gen_frame)
     · intro replace ih n i e out h
       unwind h using [replace_uncached_loop_outer_eq']
       all_goals recursive_frames replace ih
       all_goals first
         | (simp at h; done)
-        | (have frame := replace_uncached_loop_outer_eq' h; clear_steps;
-           simp_all only [GenCtxFrame, GenFrame, InputOuterEq, DepFields, BlockExtraFields, and_self])
-        | (cases Result.ok_injective h; clear_steps; simp_all only [GenCtxFrame, GenFrame, InputOuterEq, DepFields, BlockExtraFields, and_self])
+        | (have frame := replace_uncached_loop_outer_eq' h; chain_gen_frame)
+        | (cases Result.ok_injective h; chain_gen_frame)
   exact preserve ns s e (r0, ns', s') hr
 
 private theorem nested_replace_ctors_outer_eq {ns ns' : inductive.Nested} {s s' : parse.Input} {r0}
@@ -919,69 +981,6 @@ private theorem install_rules_outer_eq {s s' : parse.Input} {ds : Slice env.Decl
   obtain ⟨_, _, hi⟩ := bind_eq_ok hi
   cases Result.ok_injective hi
   exact install_rules_loop_outer_eq iter s _ replaced
-
-private theorem GenFrame.of_eq {a b : parse.Input} (h : a = b) : GenFrame a b := by
-  subst h
-  exact GenFrame.refl _
-
-open Lean Elab Tactic Meta in
-/-- Close `GenFrame out start` by chaining the `GenFrame` facts and input equalities in context. A structure
-update of an input that keeps the framed fields steps to the updated input. -/
-local elab "chain_gen_frame" : tactic => liftMetaTactic1 fun goal => goal.withContext do
-  let ty := (← instantiateMVars (← goal.getType)).consumeMData
-  let isCtx := ty.isAppOfArity ``GenCtxFrame 2
-  unless isCtx || ty.isAppOfArity ``GenFrame 2 do
-    throwError "chain_gen_frame: expected a GenFrame or GenCtxFrame goal"
-  let frameNm := if isCtx then ``GenCtxFrame else ``GenFrame
-  let reflNm := if isCtx then ``GenCtxFrame.refl else ``GenFrame.refl
-  let transNm := if isCtx then ``GenCtxFrame.trans else ``GenFrame.trans
-  let ofEqNm := if isCtx then ``GenCtxFrame.of_eq else ``GenFrame.of_eq
-  let start ← whnfR ty.appArg!
-  let mut frames : Array (Expr × Expr × Expr) := #[]
-  for decl in ← getLCtx do
-    if decl.isImplementationDetail then continue
-    let dty := (← instantiateMVars decl.type).consumeMData
-    if dty.isAppOfArity frameNm 2 then
-      frames := frames.push (← whnfR dty.appFn!.appArg!, ← whnfR dty.appArg!, decl.toExpr)
-    else if !isCtx && dty.isAppOfArity ``GenCtxFrame 2 then
-      frames := frames.push (← whnfR dty.appFn!.appArg!, ← whnfR dty.appArg!, Expr.proj ``And 0 decl.toExpr)
-    else if let some (t, l, r) := dty.eq? then
-      if t.isConstOf ``parse.Input then
-        let wl ← whnfR l
-        let wr ← whnfR r
-        frames := frames.push (wl, wr, ← mkAppM ofEqNm #[decl.toExpr])
-        frames := frames.push (wr, wl, ← mkAppM ofEqNm #[← mkAppM ``Eq.symm #[decl.toExpr]])
-  let updateBase (out : Expr) : MetaM (Option Expr) := do
-    unless out.isAppOf ``parse.Input.mk do return none
-    for arg in out.getAppArgs do
-      let a := arg.consumeMData
-      if let .proj ``parse.Input _ b := a then return some b
-      if let some fn := a.getAppFn.constName? then
-        if let some info ← getProjectionFnInfo? fn then
-          if info.ctorName == ``parse.Input.mk && a.getAppNumArgs == info.numParams + 1 then
-            return some a.appArg!
-    return none
-  let rec prove (frames : Array (Expr × Expr × Expr)) (fuel : Nat) (out : Expr) : MetaM (Option Expr) := do
-    if ← withReducible (isDefEq out start) then
-      return some (← mkAppM reflNm #[out])
-    match fuel with
-    | 0 => return none
-    | fuel + 1 =>
-      for (lhs, rhs, frame) in frames do
-        if ← withReducible (isDefEq out lhs) then
-          if let some tail ← prove frames fuel rhs then
-            return some (← mkAppM transNm #[frame, tail])
-      if let some base ← updateBase out then
-        let stepTy ← mkAppM frameNm #[out, base]
-        if ← isDefEq stepTy (← mkAppM frameNm #[base, base]) then
-          if let some tail ← prove frames fuel (← whnfR base) then
-            let step ← mkExpectedTypeHint (← mkAppM reflNm #[base]) stepTy
-            return some (← mkAppM transNm #[step, tail])
-      return none
-  let some h ← prove frames (frames.size + 4) (← whnfR ty.appFn!.appArg!) |
-    throwError "chain_gen_frame: no chain of frames"
-  goal.assign h
-  pure none
 
 /-- The installation tail of `inductive::generate_inner`: declare, check the computation rules, install them. -/
 private theorem generate_inner_tail_outer_eq {inp s' : parse.Input} {checks4 c' : nbe.Store}
@@ -1593,12 +1592,8 @@ private theorem zero_rank_family_outer_eq {i o n np all aux us ps target target'
     intro loop ih it input inds ctors out h0
     unwind h0 using [zero_rank_template_outer_eq, nested_replace_ctors_outer_eq, found, ctorFrame]
     all_goals first
-      | (have frame := ih _ _ _ _ _ h0; clear_steps; dsimp only [zeroRankCtorInput, zeroRankFindInput] at *;
-         exact ⟨by simp_all only [GenCtxFrame, GenFrame, InputOuterEq, DepFields, BlockExtraFields, and_self],
-                by simp_all only [GenCtxFrame, BlockExtraFields, and_self]⟩)
-      | (cases Result.ok_injective h0; clear_steps; dsimp only [zeroRankCtorInput, zeroRankFindInput] at *;
-         exact ⟨by simp_all only [GenCtxFrame, GenFrame, InputOuterEq, DepFields, BlockExtraFields, and_self],
-                by simp_all only [GenCtxFrame, BlockExtraFields, and_self]⟩)
+      | (have frame := ih _ _ _ _ _ h0; clear_steps; simp_all only [zeroRankCtorInput, zeroRankFindInput])
+      | (cases Result.ok_injective h0; clear_steps; simp_all only [zeroRankCtorInput, zeroRankFindInput]; chain_gen_frame)
   unfold inductive.Nested.zero_rank_nested_family at h
   unwind h
   exact loopFrame _ _ _ _ _ h
