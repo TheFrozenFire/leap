@@ -9460,6 +9460,200 @@ private theorem l014_cancel_eval_app_loop5_step (own : Option InputId)
     exact cancel_compose_after_false cut (post.false_of_success cut rfl) child.1
       (child.2 (allReplies_suffix (cut ▸ legal)) (post.1 rfl))
 
+open Lean Meta Elab Term in
+local elab "increment_part " phase:ident : term => do
+  let some e := (← getConstInfo ``Engine.increment_operand_loop.member).value? | throwError "missing increment loop"
+  let step := (``MBody.bind, 0)
+  let start := (``MBody.bind, 1)
+  let view := [step, step]
+  match phase.getId with
+  | `scan => cancelContinuation e (view ++ [start, (``nbe.Val.casesOn, 7), step, step, start, (``dite, 0), start])
+  | `read => cancelContinuation e (view ++ [start])
+  | `resume => cancelContinuation e (view ++ [step, start, (``Sum.casesOn, 1)])
+  | _ => throwError "unknown increment phase"
+
+private noncomputable def incrementScan := increment_part scan
+private noncomputable def incrementRead := increment_part read
+private noncomputable def incrementResume := increment_part resume
+
+private abbrev IncrementInput := In Engine.increment_operand_loop.index
+private abbrev IncrementAnswer := Out Engine.increment_operand_loop.index
+
+private def incrementFinal (p : IncrementAnswer) := cancelExit (resultFailed p.1) p.2
+private def incrementExit (s : (nbe.Engine × nbe.V) ⊕ IncrementInput ⊕ IncrementAnswer) :=
+  s.elim (fun p => cancelExit false p.1) fun branch =>
+    branch.elim (fun p => cancelExit false p.1) incrementFinal
+private def incrementNext (s : IncrementAnswer ⊕ IncrementInput) :=
+  s.elim incrementFinal (fun p => cancelExit false p.1)
+
+private theorem increment_scan_same (x : IncrementInput) (head : nbe.Head) (sp : U32) (slot : nbe.Slot)
+    (calls : (i : Fin 147) → In i → Core pureSignature (Out i)) (q rest : Cursor pureSignature)
+    (next : IncrementInput)
+    (run : (incrementScan x head sp slot).evalWith calls (incrementScan x head sp slot).entry q =
+      .ok (.inr next, rest)) : next.1 = x.1 ∧ rest = q := by
+  unfold incrementScan at run
+  obtain ⟨step, rfl⟩ := MBody.evalWith_lift_ok run
+  refine ⟨?_, rfl⟩
+  split at step
+  case isFalse => cases Result.ok_injective step
+  obtain ⟨_, _, step⟩ := bind_eq_ok step
+  obtain ⟨choice, fork, step⟩ := bind_eq_ok step
+  cases choice <;> cases Result.ok_injective step
+  split at fork
+  case isFalse => cases Result.ok_injective fork
+  iterate 2 obtain ⟨_, _, fork⟩ := bind_eq_ok fork
+  obtain ⟨choice, branch, fork⟩ := bind_eq_ok fork
+  cases choice <;> cases Result.ok_injective fork
+  split at branch
+  case isFalse => cases Result.ok_injective branch
+  iterate 5 obtain ⟨_, _, branch⟩ := bind_eq_ok branch
+  obtain ⟨choice, read, branch⟩ := bind_eq_ok branch
+  cases choice <;> cases Result.ok_injective branch
+  split at read
+  case isFalse => cases Result.ok_injective read
+  iterate 3 obtain ⟨_, _, read⟩ := bind_eq_ok read
+  split at read
+  case isFalse => cases Result.ok_injective read
+  iterate 3 obtain ⟨_, _, read⟩ := bind_eq_ok read
+  cases Result.ok_injective read
+  rfl
+
+private theorem increment_read_cancel (own : Option InputId) (x : IncrementInput) (v : nbe.Val) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => AllReplies (LegalReply pureClosures own) q → x.1.aborted = false →
+        CancelMemberPost (incrementExit out) q rest) (incrementRead x v) := by
+  intro calls ih q out rest run legal ready
+  unfold incrementRead at run
+  cases v
+  case Neutral head sp =>
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨slot, _, run⟩ := bind_lift_ok run
+    obtain ⟨route, _, branch, finish⟩ := MBody.evalWith_bind_ok run
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok finish
+    have same : route = out := by cases route <;> exact Result.ok_injective ret
+    subst out
+    by_cases cached : (slot.whnf_or_domain != nbe.NONE) = true
+    · obtain ⟨ret, same⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos cached).symm.trans branch)
+      cases Result.ok_injective ret
+      exact .noReads (fun _ => ready) same.symm
+    obtain ⟨choice, _, scan, resume⟩ := MBody.evalWith_bind_ok ((evalWith_dite_neg cached).symm.trans branch)
+    cases choice
+    case inr next =>
+      obtain ⟨eq, rfl⟩ := increment_scan_same x head sp slot calls _ _ next scan
+      obtain ⟨ret, same⟩ := MBody.evalWith_lift_ok resume
+      cases Result.ok_injective ret
+      exact .noReads (fun _ => (congrArg nbe.Engine.aborted eq).trans ready) same.symm
+    obtain ⟨_, rfl⟩ := MBody.evalWith_lift_ok scan
+    obtain ⟨⟨r, first⟩, _, call, branch⟩ := bind_call_ok resume
+    have post := (ih _ _ _ _ _ call).2 legal ready
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok branch
+    cases r
+    case Err => cases Result.ok_injective ret; exact post
+    rename_i opt
+    cases opt <;> cases Result.ok_injective ret <;> exact post
+  all_goals
+    obtain ⟨ret, same⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective ret
+    exact .noReads (fun _ => ready) same.symm
+
+private def incrementPopExit (s : IncrementAnswer ⊕ IncrementInput ⊕ IncrementAnswer) :=
+  s.elim incrementFinal fun branch => branch.elim (fun p => cancelExit false p.1) incrementFinal
+
+private theorem increment_resume_cancel (own : Option InputId) (x : IncrementInput) (p : nbe.Engine × nbe.V) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => AllReplies (LegalReply pureClosures own) q → p.1.aborted = false →
+        CancelMemberPost (incrementNext out) q rest) (incrementResume x p) := by
+  intro calls ih q out rest run legal ready
+  unfold incrementResume at run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨r, first⟩, mid, step, run⟩ := bind_call_ok run
+  have child := ih _ _ _ _ _ step
+  have post : CancelMemberPost (cancelExit (resultFailed r) first) q mid := child.2 legal ready
+  obtain ⟨choice, _, branch, finish⟩ := MBody.evalWith_bind_ok run
+  suffices done : CancelMemberPost (incrementPopExit choice) q rest by
+    have ret := (MBody.evalWith_lift_ok finish).1
+    rcases choice with _ | _ | _ <;> cases Result.ok_injective ret <;> exact done
+  obtain ⟨_, rfl⟩ := MBody.evalWith_lift_ok finish
+  cases r
+  case Err =>
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok branch
+    cases Result.ok_injective ret
+    exact post
+  rename_i opt
+  obtain ⟨_, cut⟩ := child.1
+  refine cancel_compose_after_false cut (post.false_of_success cut rfl)
+    (member_prefix (fun j y a w b call => (ih j y a w b call).1) _ _ branch) ?_
+  have fixed := post.1 rfl
+  cases opt
+  case some =>
+    obtain ⟨ret, same⟩ := MBody.evalWith_lift_ok branch
+    obtain ⟨⟨_, _, _⟩, endRun, ret⟩ := bind_eq_ok ret
+    cases Result.ok_injective ret
+    have mode := Rec.nbe.Engine.finish_increment_pending.rec_mode first.native first.wanted first.aborted
+      first.probe first _ _ _ ⟨rfl, rfl, rfl, rfl⟩ endRun
+    exact .noReads (fun _ => mode.2.1.2.2.1.trans fixed) same.symm
+  obtain ⟨⟨item, _⟩, _, branch⟩ := bind_lift_ok branch
+  cases item
+  case none =>
+    obtain ⟨ret, same⟩ := MBody.evalWith_lift_ok branch
+    cases Result.ok_injective ret
+    exact .noReads (fun _ => fixed) same.symm
+  obtain ⟨_, _, branch⟩ := bind_lift_ok branch
+  obtain ⟨v, _, branch⟩ := bind_lift_ok branch
+  cases v with
+  | Neutral head sp =>
+    cases head with
+    | Const _ _ _ =>
+      obtain ⟨⟨r, next⟩, _, call, branch⟩ := bind_call_ok branch
+      have tail := (ih _ _ _ _ _ call).2 (allReplies_suffix (cut ▸ legal)) fixed
+      obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok branch
+      cases r
+      case Err =>
+        cases Result.ok_injective ret
+        exact tail
+      iterate 4 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+      cases Result.ok_injective ret
+      exact tail
+    | _ => exact (vis_not_ok (MBody.evalWith_lift_ok branch).1).elim
+  | _ => exact (vis_not_ok (MBody.evalWith_lift_ok branch).1).elim
+
+private theorem l014_cancel_increment_loop_step (own : Option InputId)
+    (x : In Engine.increment_operand_loop.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.increment_operand_loop.index x)
+      (members Engine.increment_operand_loop.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  intro legal ready
+  rw [show members Engine.increment_operand_loop.index = Engine.increment_operand_loop.member from
+    member_eq% Engine.increment_operand_loop.index] at run
+  unfold Engine.increment_operand_loop.member at run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨v, _, run⟩ := bind_lift_ok run
+  obtain ⟨route, mid, read, run⟩ := MBody.evalWith_bind_ok run
+  have front := increment_read_cancel own x v calls ih _ _ _ read legal ready
+  obtain ⟨next, pos, branch, finish⟩ := MBody.evalWith_bind_ok run
+  have post : CancelMemberPost (incrementNext next) q pos := by
+    rcases route with p | _ | _
+    · obtain ⟨_, cut⟩ := member_prefix consumed _ _ read
+      exact cancel_compose_after_false cut (front.false_of_success cut rfl) (member_prefix consumed _ _ branch)
+        (increment_resume_cancel own x p calls ih _ _ _ branch (allReplies_suffix (cut ▸ legal)) (front.1 rfl))
+    all_goals
+      obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok branch
+      cases Result.ok_injective ret
+      exact front
+  cases next
+  case inl =>
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok finish
+    cases Result.ok_injective ret
+    exact post
+  obtain ⟨_, before⟩ := member_prefix consumed _ _ read
+  obtain ⟨_, after⟩ := member_prefix consumed _ _ branch
+  have child := ih _ _ _ _ _ (MBody.evalWith_call_ok finish)
+  rw [after, ← List.append_assoc] at before
+  exact cancel_compose_after_false before (post.false_of_success before rfl) child.1
+    (child.2 (allReplies_suffix (before ▸ legal)) (post.1 rfl))
+
 private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x : In i) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
   by_cases member : i = Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index
@@ -9771,6 +9965,9 @@ private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x
   by_cases member : i = Engine.eval_lam_args.index
   · subst i
     exact l014_cancel_eval_lam_args_step own x
+  by_cases member : i = Engine.increment_operand_loop.index
+  · subst i
+    exact l014_cancel_increment_loop_step own x
   by_cases member : i = Engine.increment_operand.index
   · subst i
     exact l014_cancel_increment_operand_step own x
