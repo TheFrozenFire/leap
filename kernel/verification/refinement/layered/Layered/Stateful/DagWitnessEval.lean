@@ -74,10 +74,6 @@ private theorem quietOrDrawCursorOK_append {p : Nat} {tls : ThreadLocal p} {c0 c
   | quiet hr _ ih => exact .quiet hr (ih h₂)
   | draw hC hupd _ ih => exact .draw hC hupd (ih h₂)
 
-private theorem QDEval.of_eq {p : Nat} {tls : ThreadLocal p} {c0 c1 : UInt64} {α : Type}
-    {b b' : Body Generated.signature α} {v : α} (h : b = b') (he : QDEval tls c0 b' v c1) :
-    QDEval tls c0 b v c1 := h ▸ he
-
 private theorem QDEval.lift {p : Nat} {tls : ThreadLocal p} {c0 : UInt64} {α : Type}
     {r : Result α} {v : α} (h : r = .ok v) :
     QDEval tls c0 (Body.lift (σ := Generated.signature) r) v c0 := by
@@ -984,10 +980,6 @@ private theorem list_clone_id {α : Type} {f : α → Result α} {l : List α}
   rcases spec_to_exists (List.clone_spec hf) with ⟨⟨l', hl'⟩, hEq, hval, _⟩
   simp only at hval; subst hval; exact hEq
 
-private theorem bind_ok_pair {α β γ : Type _} (a : α) (b : β) (f : α → β → Result γ) :
-    Std.bind (Result.ok (a, b)) (fun x => match x with | (u, v) => f u v) = f a b := by
-  rw [bind_ok]
-
 private theorem bind_tc_ok_pair {α β γ : Type _} (a : α) (b : β) (f : α → β → Result γ) :
     (do let (u, v) ← Result.ok (a, b); f u v) = f a b := by
   rw [bind_ok]; rfl
@@ -997,10 +989,6 @@ private theorem slice_from_eq {T : Type} {l1 l2 : List T} {h1 h2} (h : l1 = l2) 
 
 private theorem slice_ext {α : Type} {a b : Slice α} (h : a.val = b.val) : a = b :=
   Slice.ext a b h
-
-private theorem array_ext {α : Type} {n : Usize} {a b : Array α n} (h : a.val = b.val) :
-    a = b :=
-  Aeneas.Std.Array.ext a b h
 
 private theorem usize_val_0 : (0#usize).val = 0 := rfl
 private theorem usize_val_1 : (1#usize).val = 1 := rfl
@@ -1015,24 +1003,6 @@ private theorem vec_push_empty {T : Type} (x : T) :
   simp only [List.concat_nil]
 
 private theorem usize_max_ge_1000 : 1000 ≤ Usize.max := by scalar_tac
-
-private theorem storageMap_insert_empty_tx2 {K V : Type}
-    (hH : core.hash.Hash K) (hE : core.cmp.Eq K) (hS : storage.StableHash K)
-    (hC : core.clone.Clone K) (hR : storage.PageRecord (K × V))
-    (k : K) (v : V) (hclone : hC.clone k = .ok k) :
-    storage.Map.insert hH hE hS hC hR (mapBegin2 (emptyMap K V)) k v =
-      .ok (mapInsertEmptyTx2 k v) := by
-  unfold storage.Map.insert
-  simp only [mapBegin2, emptyMap, core.option.Option.is_none, Option.isNone,
-    core.option.Option.is_some, Option.isSome, Bool.false_eq_true, ↓reduceIte,
-    core.option.Option.as_ref, core.option.Option.map,
-    storage.Map.insert.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MapUndoK.call_once,
-    hclone, bind_ok, bind_tc_ok]
-  rw [hashSet_remove_empty hE hH k, bind_tc_ok_pair,
-      hashMap_insert_empty hE hH k v, bind_tc_ok_pair,
-      option_as_mut_some, bind_tc_ok_pair,
-      option_unwrapMut0T0_some, bind_tc_ok_pair,
-      vec_push_empty, bind_ok]; rfl
 
 private def closure0Vec : alloc.vec.Vec U64 :=
   alloc.vec.Vec.from [1#u64] (by simp; scalar_tac)
