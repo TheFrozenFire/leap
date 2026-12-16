@@ -597,7 +597,7 @@ private theorem quietEval_env_begin_tx_1 {p : Nat} {tls : ThreadLocal p} :
       apply QuietEval.bind (QuietEval.read_exclusive .nameMap initEnv.name_map)
       exact QuietEval.lift (by unfold core.option.Option.expect0Mut1T0 core.option.Option.unwrapMut0T0; simp [bind_ok])
     · exact QuietEval.lift (by
-        show (do
+        change (do
           let m3 ← storage.Map.begin _ _ _ initEnv.name_map
           let m4 ← storage.Map.begin _ _ _ initEnv.name_intern
           let i ← verified_arena.Arena.len frozenNamesInit
@@ -638,7 +638,7 @@ private theorem quietEval_env_begin_tx_2 {p : Nat} {tls : ThreadLocal p} :
           apply QuietEval.bind (QuietEval.read_exclusive .nameMap envTx1.name_map)
           exact QuietEval.lift (by unfold core.option.Option.expect0Mut1T0 core.option.Option.unwrapMut0T0; simp [bind_ok])
         · exact QuietEval.lift (by
-            show (do
+            change (do
               let m3 ← storage.Map.begin _ _ _ (mapBegin1 initEnv.name_map)
               let m4 ← storage.Map.begin _ _ _ (mapBegin1 initEnv.name_intern)
               let i ← verified_arena.Arena.len frozenNamesInit
@@ -833,7 +833,7 @@ private theorem qdeval_checkpoint_1 {p : Nat} {tls : ThreadLocal p} :
   apply QDEval.bind (QDEval.of_quiet quietEval_terms_freeze_init)
   apply QDEval.bind (QDEval.of_quiet quietEval_env_begin_tx_1)
   exact QDEval.lift (by
-    show (do
+    change (do
       let im ← parse.IndexMap.begin initIndexMap
       let im1 ← parse.IndexMap.begin initIndexMap
       let im2 ← parse.IndexMap.begin emptyIndexMap
@@ -865,7 +865,7 @@ private theorem qdeval_checkpoint_2 {p : Nat} {tls : ThreadLocal p} :
   apply QDEval.bind (QDEval.of_quiet quietEval_terms_freeze_frozen)
   apply QDEval.bind (QDEval.of_quiet quietEval_env_begin_tx_2)
   exact QDEval.lift (by
-    show (do
+    change (do
       let im ← parse.IndexMap.begin (indexMapBegin1 initIndexMap)
       let im1 ← parse.IndexMap.begin (indexMapBegin1 initIndexMap)
       let im2 ← parse.IndexMap.begin (indexMapBegin1 emptyIndexMap)
@@ -1204,7 +1204,7 @@ private theorem quietEval_views_add_module_0 {p : Nat} {tls : ThreadLocal p} :
           option_unwrapMut0T0_some, bind_tc_ok_pair,
           vec_push_empty, bind_ok]; rfl)
   exact QuietEval.lift (by
-    show (do
+    change (do
       let b4 ← storage.Base.push (emptyBase (alloc.sync.Arc Str)) strM
       let b5 ← storage.Base.push (emptyBase (alloc.vec.Vec U32)) (alloc.vec.Vec.new U32)
       Result.ok (core.result.Result.Ok 0#u32, { viewsEntered with current := none, names := b4, parents := b5 })) = _
@@ -1646,7 +1646,7 @@ private theorem quietEval_env_commit_tx2 {p : Nat} {tls : ThreadLocal p} :
     apply QuietEval.bind (QuietEval.read_exclusive .nameMap envTx2.name_map)
     exact QuietEval.lift (by unfold core.option.Option.expect0Mut1T0 core.option.Option.unwrapMut0T0; simp [bind_ok])
   exact QuietEval.lift (by
-    show (do
+    change (do
       let m3 ← storage.Map.commit _ _ _ (mapBegin2 initEnv.name_map)
       let m4 ← storage.Map.commit _ _ _ (mapBegin2 initEnv.name_intern)
       Result.ok { envTx2 with decls := mapBegin1 initEnv.decls, name_map := m3, name_intern := m4 }) = _
@@ -1671,7 +1671,7 @@ private theorem quietEval_env_commit_tx1 {p : Nat} {tls : ThreadLocal p} :
     apply QuietEval.bind (QuietEval.read_exclusive .nameMap envTx1.name_map)
     exact QuietEval.lift (by unfold core.option.Option.expect0Mut1T0 core.option.Option.unwrapMut0T0; simp [bind_ok])
   exact QuietEval.lift (by
-    show (do
+    change (do
       let m3 ← storage.Map.commit _ _ _ (mapBegin1 initEnv.name_map)
       let m4 ← storage.Map.commit _ _ _ (mapBegin1 initEnv.name_intern)
       Result.ok { envTx1 with decls := mapCommit1 initEnv.decls, name_map := m3, name_intern := m4 }) = _
