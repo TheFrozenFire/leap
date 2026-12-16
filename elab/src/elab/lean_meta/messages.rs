@@ -950,6 +950,65 @@ pub(super) fn format_message<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) ->
     result
 }
 
+/// Whether `obj` is or wraps a recorded synchronous `addDecl` kernel-refusal `MessageData` (or an
+/// `Exception.error` holding one). Bounded recursion over `Lean.Exception` / `Lean.MessageData` wrappers.
+fn match_sync_kernel_refusal(obj: Ref<'_>, targets: &[(Obj, String)], depth: usize) -> Option<String> {
+    if depth > 16 || obj.is_scalar() {
+        return None;
+    }
+    for (target, reason) in targets {
+        if obj.same(target.borrow()) {
+            return Some(reason.clone());
+        }
+    }
+    let ObjKind::Ctor(tag) = obj.object_kind() else {
+        return None;
+    };
+    let n = obj.num_objs();
+    match (tag, n) {
+        // `Exception.error ref msg` (0, 2) and `MessageData` wrappers carrying one child at field 1:
+        // `ofWidget` (2), `withContext` (3), `withNamingContext` (4), `nest` (5), `tagged` (8),
+        // `trace` (9, 3 fields), `ofOriginatingSyntax` (11).
+        (0 | 2 | 3 | 4 | 5 | 8 | 11, 2) | (9, 3) => match_sync_kernel_refusal(obj.field(1), targets, depth + 1),
+        // `MessageData.group msg` (6, 1).
+        (6, 1) => match_sync_kernel_refusal(obj.field(0), targets, depth + 1),
+        // `MessageData.compose m1 m2` (7, 2).
+        (7, 2) => match_sync_kernel_refusal(obj.field(0), targets, depth + 1)
+            .or_else(|| match_sync_kernel_refusal(obj.field(1), targets, depth + 1)),
+        _ => None,
+    }
+}
+
+/// Observe `Lean.logAt` / `Lean.Elab.logException` when a synchronous `addDecl` kernel refusal occurred in the
+/// current command, scoping `log_at_kernel_refusal` around the original IR call.
+pub(super) fn observe_log_at<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) -> RuntimeResult<u64> {
+    if !rt.host.has_elab() || rt.host.sync_kernel_refusals.is_empty() {
+        return rt.fallback(args);
+    }
+    let matched = (0..args.len()).find_map(|i| {
+        let obj = rt.object_arg(args, i)?;
+        match_sync_kernel_refusal(obj, &rt.host.sync_kernel_refusals, 0)
+    });
+    let Some(reason) = matched else {
+        return rt.fallback(args);
+    };
+    let prev = rt.host.log_at_kernel_refusal.replace(reason);
+    let out = rt.fallback(args);
+    rt.host.log_at_kernel_refusal = prev;
+    out
+}
+
+/// When `Lean.logAt` checks `MessageData.hasSyntheticSorry` on an error carrying a synchronous kernel refusal
+/// and suppresses the diagnostic (`true`), record the refusal so the build still fails without altering stock
+/// message output.
+pub(super) fn observe_has_synthetic_sorry<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) -> RuntimeResult<u64> {
+    let out = rt.fallback(args)?;
+    if out != 0 && rt.host.has_elab() && let Some(reason) = rt.host.log_at_kernel_refusal.clone() {
+        rt.elab().messages.push_suppressed_kernel_refusal(reason);
+    }
+    Ok(out)
+}
+
 /// Make `log` (borrowed) the native log's Lean log. The messages it shares with the current Lean log, in order from
 /// the start, keep their native entries; each later one is retained and rendered.
 fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: Ref<'_, lean::MessageLog>) -> RuntimeResult<()> {
