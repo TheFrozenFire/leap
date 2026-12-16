@@ -29,6 +29,7 @@ namespace Model
 
 open Metalean Metalean.Checker.Value CategoryTheory Leap.EndStatement Leap.SessionTheory
 open Layered.Check (localTeleMap)
+open Leap.SessionTheory (ctxEquiv_refl ctxEquiv_toRight ctxEquiv_symm)
 
 /-! ### 1. Written-field maps, `auxIsChild`, `defAuxOrdCtx`, and `auxEntry_not_seed` -/
 
