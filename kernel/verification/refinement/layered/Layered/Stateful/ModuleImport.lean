@@ -13229,7 +13229,7 @@ private theorem poisonAfterDeclaration {s s' : parse.Input}
   have names := grow.2.1.1.length_le
   rw [arenaVals_length rep.packed.keys.keys.tables.1, arenaVals_length packed.keys.keys.tables.1] at names
   refine ⟨⟨rfl, rfl⟩, packed.store_congr rfl rfl rfl rfl, ?_, ?_, ?_, ⟨caches.baseHolder, caches.constant⟩,
-    ?_, ?_, ?_⟩
+    ?_, ?_⟩
   · intro r hr
     obtain ⟨key, row, found, denoted⟩ := rep.views.effectiveForward r hr
     exact ⟨key, row, keep key row found,
@@ -13245,7 +13245,6 @@ private theorem poisonAfterDeclaration {s s' : parse.Input}
     obtain ⟨active, saved⟩ := marks.markViews i m mk hi hm
     exact ⟨active, { saved with }⟩
   · simpa only [views] using rep.views.localFlatNone
-  · simpa only [views] using rep.views.copyMapsUnpacked
   · simpa only [views] using rep.views.viewsBases.2
 
 open Leap.Host Leap.Host.PureRun Leap.Statement in
