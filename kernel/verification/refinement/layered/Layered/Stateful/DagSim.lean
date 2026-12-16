@@ -3134,7 +3134,7 @@ private theorem allPresent_of_effectiveIdentical {k : KM} (inv : KM.Inv k) {d : 
       obtain ⟨m, hm, equal⟩ := List.any_eq_true.mp selected
       have pf := mask_targets_partial inv mem hm (beq_iff_eq.mp equal)
       exact Bool.noConfusion (pf.symm.trans (inv.base.recursor_not_partial mem
-        ⟨p, i, m, mi, rules, kk, T, kRec⟩))
+        ⟨_, _, _, _, _, _, _, kRec⟩))
     · exact nonRec p i m mi rules kk T kRec
   exact List.mem_flatMap.mpr ⟨_, he, rName ▸ rowsOf_nonRec_primary layout inRows oldNonRec⟩
 
