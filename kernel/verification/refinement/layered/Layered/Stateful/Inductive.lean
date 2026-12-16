@@ -20322,16 +20322,278 @@ private theorem block_stage_formers {mode : BlockStageMode} {s cur : parse.Input
       den nameEq lvlEq paired hresult hin hinv hsp next envEq ctxEq known table safe post.inv gadInv
       hclosed hprimaryRoots (cone hQ) hinputs.2.1 (psEq.symm ▸ hparams.2) hall sortLevel levelEq certs noValues polar
 
-private theorem BlockStageCoreDuringSave.insert_decl {s₀ s s₁ cur cur' : parse.Input} {saved : env.SavedDecls}
-    {g : RepGhost} {ds : List env.Decl} {checks : nbe.Store} {d : env.Decl}
+/-- A single-map version of `journaled_insert_if_absent`. -/
+private theorem decls_insert_if_absent_journaled {K V : Type} [DecidableEq K] {H : core.hash.Hash K}
+    {E : core.cmp.Eq K} {SH : storage.StableHash K} {C : core.clone.Clone K}
+    {P : storage.PageRecord (K × V)} {m m' : storage.Map K V} {key : K} {value : V} {inserted : Bool}
+    {snaps : List (MapSnap K V)} (lawful : LawfulKey E C) (hj : Journaled m snaps)
+    (h : storage.Map.insert_if_absent H E SH C P m key value = .ok (inserted, m')) :
+    Journaled m' snaps ∧ m'.flat = m.flat := by
+  unfold storage.Map.insert_if_absent at h
+  obtain ⟨step, stepRun, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases step with
+  | inl _ =>
+    peel h as ⟨present, _ignored⟩
+    by_cases found : present = true
+    · simp only [found] at h
+      cases Result.ok_injective h
+      exact ⟨hj, rfl⟩
+    · simp only [found] at h
+      obtain ⟨m2, insertRun, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      cases Result.ok_injective h
+      exact journaled_insert _ _ _ _ lawful hj insertRun
+  | inr out =>
+    obtain ⟨b, m2⟩ := out
+    cases Result.ok_injective h
+    cases flat : m.flat with
+    | some fl =>
+      simp only [flat, core.option.Option.is_none] at stepRun
+      cases Result.ok_injective stepRun
+    | none =>
+      cases undo : m.undo with
+      | some frame =>
+        simp only [flat, undo, core.option.Option.is_none] at stepRun
+        cases Result.ok_injective stepRun
+      | none =>
+        simp only [flat, undo, core.option.Option.is_none] at stepRun
+        obtain ⟨⟨slot, back⟩, _, stepRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok stepRun
+        cases slot
+        · cases Result.ok_injective stepRun
+          exact ⟨(journaled_none (by rfl)).mpr ((journaled_none undo).mp hj), rfl⟩
+        · obtain ⟨⟨_, _⟩, _, stepRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok stepRun
+          cases Result.ok_injective stepRun
+          exact ⟨(journaled_none (by rfl)).mpr ((journaled_none undo).mp hj), rfl⟩
+
+/-- `Environment::put` keeps the declaration map's journal. -/
+private theorem env_put_decls_journaled {ev ev' : env.Environment} {d : alloc.sync.Arc env.Decl}
+    {snaps : List (MapSnap U32 (alloc.sync.Arc env.Decl))}
+    (hj : Journaled ev.decls snaps) (put : env.Environment.put ev d = Result.ok ev') :
+    Journaled ev'.decls snaps := by
+  unfold env.Environment.put at put
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at put
+  split at put
+  · obtain ⟨⟨m, back⟩, mutRun, put⟩ := Leap.Refinement.Fixpoint.bind_eq_ok put
+    obtain ⟨m', inserted, put⟩ := Leap.Refinement.Fixpoint.bind_eq_ok put
+    cases Result.ok_injective put
+    obtain ⟨hm1, hdecls, -, -, -, -, -⟩ := decls_mut_back mutRun m'
+    subst hm1
+    rw [hdecls]
+    exact (journaled_insert _ _ _ _ lawfulKey_u32 hj inserted).1
+  · obtain ⟨written, _, put⟩ := Leap.Refinement.Fixpoint.bind_eq_ok put
+    obtain ⟨⟨m, back⟩, mutRun, put⟩ := Leap.Refinement.Fixpoint.bind_eq_ok put
+    obtain ⟨m', inserted, put⟩ := Leap.Refinement.Fixpoint.bind_eq_ok put
+    cases Result.ok_injective put
+    obtain ⟨hm1, hdecls, -, -, -, -, -⟩ := decls_mut_back mutRun m'
+    subst hm1
+    rw [hdecls]
+    exact (journaled_insert _ _ _ _ lawfulKey_u32 hj inserted).1
+
+/-- `Environment::insert` keeps the declaration map's journal. -/
+private theorem env_insert_decls_journaled {ev ev' : env.Environment} {d : env.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {snaps : List (MapSnap U32 (alloc.sync.Arc env.Decl))}
+    (hj : Journaled ev.decls snaps) (hi : env.Environment.insert ev d = Result.ok (r, ev')) :
+    Journaled ev'.decls snaps := by
+  unfold env.Environment.insert at hi
+  simp only [lift, alloc.sync.Arc.new, bind_ok] at hi
+  unfold env.Environment.insert_arc at hi
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at hi
+  by_cases anon : d.name = 0#u32
+  · simp only [anon, ↓reduceIte] at hi
+    obtain ⟨_, _, hi⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hi
+    cases Result.ok_injective hi
+    exact hj
+  simp only [anon, ↓reduceIte] at hi
+  obtain ⟨b, _, hi⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hi
+  obtain ⟨step, stepRun, hi⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hi
+  have kept : Journaled (match step with | .inl out => out | .inr out => out.2).decls snaps := by
+    by_cases held : b = true
+    · simp only [held, ↓reduceIte] at stepRun
+      cases Result.ok_injective stepRun
+      exact hj
+    · simp only [held] at stepRun
+      obtain ⟨path, choosePath, stepRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok stepRun
+      have pathKept : Journaled (match path with | .inl m => { ev with decls := m } | .inr out => out.2).decls snaps := by
+        by_cases noWrites : core.option.Option.is_none ev.written = true
+        · simp only [noWrites, ↓reduceIte] at choosePath
+          obtain ⟨⟨o, back⟩, getMut, choosePath⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choosePath
+          rcases arcGetMutLaw ev.decls o back getMut with ⟨rfl, restore⟩ | ⟨rfl, restore⟩
+          · cases Result.ok_injective choosePath
+            rw [restore]
+            exact hj
+          · obtain ⟨⟨inserted, m⟩, insertRun, choosePath⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choosePath
+            have h := decls_insert_if_absent_journaled lawfulKey_u32 hj insertRun
+            unwind choosePath
+            all_goals
+              cases Result.ok_injective choosePath
+              rw [restore m]
+              exact h.1
+        · simp only [noWrites] at choosePath
+          cases Result.ok_injective choosePath
+          exact hj
+      cases path <;> (cases Result.ok_injective stepRun; exact pathKept)
+  cases step with
+  | inr out =>
+    obtain ⟨_, _⟩ := out
+    cases Result.ok_injective hi
+    exact kept
+  | inl out =>
+    simp only at hi
+    obtain ⟨present, _, hi⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hi
+    cases present
+    · simp only [Bool.false_eq_true, ↓reduceIte] at hi
+      obtain ⟨ev2, put, hi⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hi
+      cases Result.ok_injective hi
+      exact env_put_decls_journaled kept put
+    · simp only [↓reduceIte] at hi
+      unwind hi
+      cases Result.ok_injective hi
+      exact kept
+
+/-- m3-inductive §2.2 inside the save: an accepted row insertion keeps the during-save stage, with
+the row appended to the stage rows; its name was absent. -/
+private theorem BlockStageCoreDuringSave.insert_decl {s₀ s s₁ cur cur' : parse.Input}
+    {saved : env.SavedDecls} {g : RepGhost} {ds : List env.Decl} {checks : nbe.Store}
+    {d : env.Decl}
     (h : BlockStageCoreDuringSave s₀ s saved g s₁ (rowsAfter g.rows ds) cur checks)
     (namesOK : DeclNamesIn (arenaLen cur.env.names) d) (handlesOK : DeclHandlesIn cur.t d)
     (notQuot : ∀ q, d.kind ≠ .Quot q)
     (call : parse.Input.insert_decl cur d = .ok (.Ok (), cur')) :
     BlockStageCoreDuringSave s₀ s saved g s₁ (rowsAfter g.rows (ds ++ [d])) cur' checks ∧
-      ArenasExtend cur cur' ∧ cur'.t = cur.t ∧ cur'.env.names = cur.env.names ∧ ContextProgress cur' cur ∧
-      rowsAfter g.rows ds d.name = none := by
-  sorry
+      ArenasExtend cur cur' ∧ cur'.t = cur.t ∧ cur'.env.names = cur.env.names ∧
+      ContextProgress cur' cur ∧ rowsAfter g.rows ds d.name = none := by
+  obtain ⟨record, progress, branch⟩ := insert_decl_context_frame call
+  have ins := insert_decl_env call
+  have terms : cur'.t = cur.t := by rw [record]
+  have deps : cur'.dependencies = cur.dependencies := by rw [record]
+  obtain ⟨absent, table, names, nameMap, keys, intern⟩ :=
+    env_insert_rows h.store.reads.envRows ins
+  obtain ⟨flat, holders, ledger, undo, compact, written⟩ := env_insert_backing ins
+  have rowsEq : rowsAfter g.rows (ds ++ [d]) =
+      Function.update (rowsAfter g.rows ds) d.name (some d) := by
+    rw [rowsAfter_append]; rfl
+  have quotValid : ∀ q, d.kind = .Quot q → (quotKindOfStr? q).isSome :=
+    fun q hq => (notQuot q hq).elim
+  obtain ⟨grow, reads, packedFrame⟩ :=
+    RepStoreReads.of_decl_update h.store.reads table terms names nameMap keys intern flat compact deps
+      handlesOK namesOK quotValid
+  have keep {n row} (hit : rowsAfter g.rows ds n = some row) :
+      Function.update (rowsAfter g.rows ds) d.name (some d) n = some row := by
+    have ne : n ≠ d.name := by intro eq; rw [eq, absent] at hit; cases hit
+    simpa only [Function.update_of_ne ne] using hit
+  have keptRows : RowsKept cur.env cur'.env := by
+    intro n row read
+    have hit := Result.ok_injective ((h.store.reads.envRows.map n).symm.trans read)
+    exact ⟨row, (table.map n).trans (congrArg Result.ok (keep hit)), .refl _⟩
+  have keptLeases : LeasesKept cur cur' :=
+    { declHolders := holders
+      nameHolders := by rw [ledger]
+      undo := undo
+      names := ⟨by rw [names], by rw [keys]⟩
+      terms := by rw [terms]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ }
+  have lookup : ∀ text, nameGet cur'.env text = nameGet cur.env text := by
+    intro text; unfold nameGet; rw [nameMap]
+  have htotal : NameMapTotal cur'.env := fun text => by
+    obtain ⟨o, ho⟩ := h.nameMapTotal text
+    exact ⟨o, (lookup text).trans ho⟩
+  have hnt : NameTablesOK cur'.env :=
+    h.store.reads.keys.tables.congr names nameMap keys intern
+  have hroute : SpellingRouteTotal cur' :=
+    h.spellingRoute.of_frame (by rw [record]) (fun text _ => lookup text)
+  have outer : OuterMarksUntouched s₁ cur' := by
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16⟩ := h.outer
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · rw [record]; exact h1
+    · rw [record]; exact h2
+    · rw [record]; exact h3
+    · rw [record]; exact h4
+    · rw [record]; exact h5
+    · rw [record]; exact h6
+    · rw [record]; exact h7
+    · rw [record]; exact h8
+    · rw [record]; exact h9
+    · rw [record]; exact h10
+    · rw [record]; exact h11
+    · rw [record]; exact h12
+    · exact (written h.caches.constant.2).trans (h.caches.constant.2.symm.trans h13)
+    · exact undo.trans h14
+    · exact holders.trans h15
+    · have namesLedgerHolders : cur'.env.names_ledger.holders = cur.env.names_ledger.holders := by
+        rw [ledger]
+      exact namesLedgerHolders.trans h16
+  have journal : EnvJournaledDuringSave s saved g cur'.env := by
+    cases path : saved.map with
+    | none =>
+      have hj := h.journal
+      simp only [EnvJournaledDuringSave, path] at hj ⊢
+      obtain ⟨jd, fd, entryFlat, jm, fm, ji, fi, pw⟩ := hj
+      have jdList : Journaled cur.env.decls
+          ((g.marks.reverse.map (·.e0) ++ [s.env]).map fun e => mapSnap e.decls) := by
+        simpa only [List.map_append, List.map_cons, List.map_nil] using jd
+      have jd' := env_insert_decls_journaled jdList ins
+      refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+      · simpa only [List.map_append, List.map_cons, List.map_nil] using jd'
+      · intro e he
+        exact (fd e he).trans flat.symm
+      · exact entryFlat.trans flat.symm
+      · rw [nameMap]; exact jm
+      · intro e he
+        rw [nameMap]; exact fm e he
+      · rw [intern]; exact ji
+      · intro e he
+        rw [intern]; exact fi e he
+      · exact pairwise_snoc_replace pw (by rw [names]) (by rw [keys])
+    | some _ =>
+      have hj := h.journal
+      simp only [EnvJournaledDuringSave, path] at hj ⊢
+      exact env_insert_journaled hj ins
+  have wf : ContextWellFormed cur' := by
+    obtain ⟨hkr, hlive, hgen⟩ := h.context
+    cases branch with
+    | inl same =>
+      obtain ⟨hctxEq, hgenEq⟩ := same
+      refine ⟨?_, ?_, ?_⟩
+      · intro ev; rw [hctxEq]; exact hkr ev
+      · rw [hctxEq]; exact hlive
+      · rw [hctxEq, hgenEq]; exact hgen
+    | inr ref =>
+      exact ContextWellFormed.of_cached
+        (refresh_context_cached_of_wf (inp := { cur with env := cur'.env }) hkr hlive hgen ref)
+  have ctxNames : ContextNamesIn cur'.context cur'.env.names := by
+    cases branch with
+    | inl same =>
+      rw [same.1, names]
+      exact h.contextNames
+    | inr ref =>
+      have cache :=
+        refresh_context_cached_of_wf (inp := { cur with env := cur'.env }) h.context.1
+          h.context.2.1 h.context.2.2 ref
+      exact cached_context_names_in cache table hnt htotal hroute
+  refine ⟨?_, grow, terms, names, progress, absent⟩
+  refine
+    { arenas₀ := h.arenas₀.trans grow
+      arenas₁ := h.arenas₁.trans grow
+      store := by
+        rw [rowsEq]
+        exact RepStoreCoreIn.of_kept h.store reads keptLeases
+      packed := h.packed.trans packedFrame
+      caches := by
+        refine ⟨?_, ?_⟩
+        · rw [show cur'.base_verdicts = cur.base_verdicts by rw [record]]
+          exact h.caches.baseHolder.grow grow.2.2.1 grow.2.2.2.1
+            (IndexExtends.of_extends grow.2.2.2.2.2) (IndexExtends.of_extends grow.2.2.2.2.1) keptRows
+        · refine ⟨?_, written h.caches.constant.2⟩
+          rw [show cur'.recording_deps = cur.recording_deps by rw [record]]
+          exact h.caches.constant.1
+      frame := by rw [record]; exact h.frame
+      outer := outer
+      journal := journal
+      views := by rw [record]; exact ⟨h.views.closures⟩
+      nameMapTotal := htotal
+      spellingRoute := hroute
+      context := wf
+      contextNames := ctxNames
+      checksPhys := by rw [terms, names]; exact h.checksPhys }
 
 /-- The physical stage reads the table, the name tables and the spelling lookups, in either storage representation. -/
 private theorem BlockStageCoreAt.reads {mode : BlockStageMode} {s₀ s : parse.Input} {g : RepGhost}
@@ -20791,7 +21053,44 @@ private theorem block_stage_declare_formers {mode : BlockStageMode}
     | saved => exact BlockStageNeutralDuringSave.cached stage₀
   have stage' := BlockStageAt.insert_rows stage₀ stage grow progress htag fresh rowsIn facts live kept
     (cache cachedCur)
-  refine ⟨by simpa using stage', sorry, sorry, sorry⟩
+  have sub : ∀ n d, g.rows n = some d → rowsAfter g.rows ds n = some d := by
+    intro n d hit
+    rw [rowsAfter_of_fresh]
+    · exact hit
+    · intro e he eq
+      have absent : rowsAfter g.rows List.nil e.name = none := fresh e he
+      rw [eq] at absent
+      change g.rows n = none at absent
+      rw [hit] at absent
+      cases absent
+  obtain ⟨-, -, total', route'⟩ := stage₁.reads
+  have retained : BlockRetainedChecker prev G cur' := by
+    intro current
+    have inv₀ := physInv.toStoreInv
+    rw [hchecker.2.1] at inv₀
+    refine ⟨StoreInv.env_grow inv₀ live₀ live sub, ?_⟩
+    intro kn known
+    rcases progress.2 with same | later
+    · have nonlive : cur.context.live = false := cachedCur.2.1
+      have kn₀ : kn = cur.context.known := by
+        rw [same, known_new_nonlive nonlive] at known
+        exact (Result.ok_injective known).symm
+      have before : EnvOK cur.t cur.env cur.context g.rows := stage₀.envOK
+      have after : EnvOK cur'.t cur'.env cur.context (rowsAfter g.rows ds) :=
+        same ▸ EnvOK.of_live_cached live (cache cachedCur) total' route'
+      rw [same, kn₀, engineWorld_eq_staticWorld hchecker.1 hchecker.2.1 hchecker.2.2 prevKnown]
+      exact staticWorld_extends_grow nonlive before after grow.2.2.1 grow.2.2.2.1 grow.2.2.2.2.1
+        grow.2.2.2.2.2 sub
+    · have bound := cachedCur.2.2.1
+      rcases current with none | some
+      · rw [htag] at none
+        cases none
+      · rw [htag] at some
+        have eq := Option.some.inj some
+        have lt := later
+        rw [← eq] at lt
+        omega
+  refine ⟨by simpa using stage', retained, sorry, sorry⟩
 
 /-- m3-inductive §2.2 S4. Continue S2's checker, open the positive constructor telescopes and
 install the constructor rows. Use `stage_store_fields` and `store_for_context_inv` to select the
