@@ -37111,6 +37111,64 @@ private theorem block_discovery_dims {k : Model.K} {b : BlockDecl} {ps container
   obtain ⟨i, ctor, rc, mem, hi, hc, slot, ⟨ind, np, kind⟩, handles⟩ := slots a (c.cast len)
   exact ⟨i, ctor, hi, hc, fields c rc mem slot ind np _ kind, handles⟩
 
+private theorem flat_closed_dexpr {s : parse.Input} {e : U32} {t : Model.Term}
+    (h : DenotesTerm s e t) (hclosed : TermClosed s.t e) :
+    ∃ tr, t.toOpen.toClosedDExpr = some tr := by
+  induction h with
+  | bound | sort | const | natLit | strLit => exact ⟨_, rfl⟩
+  | free hc =>
+    obtain ⟨raw, hraw, hzero⟩ := hclosed
+    have hr := RawTermDenotes.functional hraw (.free hc)
+    subst raw
+    simp [RawTerm.freeBound] at hzero
+  | app hc _ _ ihf iha | pi hc _ _ ihf iha | lam hc _ _ ihf iha =>
+    obtain ⟨raw, hraw, hzero⟩ := hclosed
+    cases hraw <;> simp_all [RawTerm.freeBound, Model.Term.toOpen, OpenTerm.toClosedDExpr, Bind.bind]
+    obtain ⟨d, hd⟩ := ihf ⟨_, by assumption, hzero.1⟩
+    obtain ⟨b, hb⟩ := iha ⟨_, by assumption, hzero.2⟩
+    simp_all
+  | letE hc _ _ _ ihA ihv ihb =>
+    obtain ⟨raw, hraw, hzero⟩ := hclosed
+    cases hraw with
+    | letE hc' hA hv hb =>
+      rw [hc] at hc'; cases hc'
+      simp only [RawTerm.freeBound, Nat.max_eq_zero_iff] at hzero
+      obtain ⟨d, hd⟩ := ihA ⟨_, hA, hzero.1⟩
+      obtain ⟨v, hv'⟩ := ihv ⟨_, hv, hzero.2.1⟩
+      obtain ⟨b, hb'⟩ := ihb ⟨_, hb, hzero.2.2⟩
+      exact ⟨d.letE v b, by simp [Model.Term.toOpen, OpenTerm.toClosedDExpr, Bind.bind, pure, hd, hv', hb']⟩
+    | bound hc' | sort hc' | const hc' | natLit hc' | strLit hc' | free hc'
+    | app hc' _ _ | pi hc' _ _ | lam hc' _ _ | proj hc' _ =>
+      rw [hc] at hc'; cases hc'
+  | proj hc _ _ ih =>
+    obtain ⟨raw, hraw, hzero⟩ := hclosed
+    cases hraw <;> simp_all [RawTerm.freeBound, Model.Term.toOpen, OpenTerm.toClosedDExpr, Bind.bind]
+    obtain ⟨d, hd⟩ := ih ⟨_, by assumption, hzero⟩
+    simp_all
+
+private theorem flat_seed_of_peels {s : parse.Input} {np : Nat} {e body : U32} {t : Model.Term}
+    (hpeel : PeelsPis s.t.scope np e body) (h : DenotesTerm s e t)
+    (hclosed : ∃ tr, t.toOpen.toClosedDExpr = some tr) :
+    ∃ seed, (t.toOpen.toClosedDExpr.bind (DExpr.peelPis np)) = some seed := by
+  induction hpeel generalizing t with
+  | zero =>
+    obtain ⟨tr, htr⟩ := hclosed
+    exact ⟨tr, by simp [htr, DExpr.peelPis]⟩
+  | succ hc _ ih =>
+    cases h <;> simp_all [Model.Term.toOpen, OpenTerm.toClosedDExpr, Bind.bind,
+      Option.bind_eq_some_iff, pure]
+    grind [DExpr.peelPis]
+
+private theorem flat_forall₂_choose {α β γ : Type} {xs : List α} {ys : List β}
+    {R : α → β → Prop} {S : β → γ → Prop} (rel : List.Forall₂ R xs ys)
+    (pick : ∀ x ∈ xs, ∀ y, R x y → ∃ z, S y z) : ∃ zs, List.Forall₂ S ys zs := by
+  induction rel with
+  | nil => exact ⟨List.nil, .nil⟩
+  | cons hxy _ ih =>
+    obtain ⟨z, hz⟩ := pick _ List.mem_cons_self _ hxy
+    obtain ⟨zs, hzs⟩ := ih (fun x hx => pick x (List.mem_cons_of_mem _ hx))
+    exact ⟨z :: zs, .cons hz hzs⟩
+
 private theorem block_param_open_raw {gs : Option inductive.Gadgets} {unary binary : List Model.Name}
     {N : U32 → SessionHead} (L : U32 → ULevel)
     (gad : ∀ g, gs = some g →
@@ -37787,64 +37845,6 @@ def BlockRouteOk (s₁ : parse.Input) (k : Model.K) (g : RepGhost) (rows : List 
        ∀ d ∈ generated.val, TermClosed out.t d.ty ∧
          ∀ np ni nm nmin rules kFlag ind, d.kind = .Recursor np ni nm nmin rules kFlag ind →
            ∀ r ∈ rules.val, TermClosed out.t r.rhs))
-
-private theorem flat_closed_dexpr {s : parse.Input} {e : U32} {t : Model.Term}
-    (h : DenotesTerm s e t) (hclosed : TermClosed s.t e) :
-    ∃ tr, t.toOpen.toClosedDExpr = some tr := by
-  induction h with
-  | bound | sort | const | natLit | strLit => exact ⟨_, rfl⟩
-  | free hc =>
-    obtain ⟨raw, hraw, hzero⟩ := hclosed
-    have hr := RawTermDenotes.functional hraw (.free hc)
-    subst raw
-    simp [RawTerm.freeBound] at hzero
-  | app hc _ _ ihf iha | pi hc _ _ ihf iha | lam hc _ _ ihf iha =>
-    obtain ⟨raw, hraw, hzero⟩ := hclosed
-    cases hraw <;> simp_all [RawTerm.freeBound, Model.Term.toOpen, OpenTerm.toClosedDExpr, Bind.bind]
-    obtain ⟨d, hd⟩ := ihf ⟨_, by assumption, hzero.1⟩
-    obtain ⟨b, hb⟩ := iha ⟨_, by assumption, hzero.2⟩
-    simp_all
-  | letE hc _ _ _ ihA ihv ihb =>
-    obtain ⟨raw, hraw, hzero⟩ := hclosed
-    cases hraw with
-    | letE hc' hA hv hb =>
-      rw [hc] at hc'; cases hc'
-      simp only [RawTerm.freeBound, Nat.max_eq_zero_iff] at hzero
-      obtain ⟨d, hd⟩ := ihA ⟨_, hA, hzero.1⟩
-      obtain ⟨v, hv'⟩ := ihv ⟨_, hv, hzero.2.1⟩
-      obtain ⟨b, hb'⟩ := ihb ⟨_, hb, hzero.2.2⟩
-      exact ⟨d.letE v b, by simp [Model.Term.toOpen, OpenTerm.toClosedDExpr, Bind.bind, pure, hd, hv', hb']⟩
-    | bound hc' | sort hc' | const hc' | natLit hc' | strLit hc' | free hc'
-    | app hc' _ _ | pi hc' _ _ | lam hc' _ _ | proj hc' _ =>
-      rw [hc] at hc'; cases hc'
-  | proj hc _ _ ih =>
-    obtain ⟨raw, hraw, hzero⟩ := hclosed
-    cases hraw <;> simp_all [RawTerm.freeBound, Model.Term.toOpen, OpenTerm.toClosedDExpr, Bind.bind]
-    obtain ⟨d, hd⟩ := ih ⟨_, by assumption, hzero⟩
-    simp_all
-
-private theorem flat_seed_of_peels {s : parse.Input} {np : Nat} {e body : U32} {t : Model.Term}
-    (hpeel : PeelsPis s.t.scope np e body) (h : DenotesTerm s e t)
-    (hclosed : ∃ tr, t.toOpen.toClosedDExpr = some tr) :
-    ∃ seed, (t.toOpen.toClosedDExpr.bind (DExpr.peelPis np)) = some seed := by
-  induction hpeel generalizing t with
-  | zero =>
-    obtain ⟨tr, htr⟩ := hclosed
-    exact ⟨tr, by simp [htr, DExpr.peelPis]⟩
-  | succ hc _ ih =>
-    cases h <;> simp_all [Model.Term.toOpen, OpenTerm.toClosedDExpr, Bind.bind,
-      Option.bind_eq_some_iff, pure]
-    grind [DExpr.peelPis]
-
-private theorem flat_forall₂_choose {α β γ : Type} {xs : List α} {ys : List β}
-    {R : α → β → Prop} {S : β → γ → Prop} (rel : List.Forall₂ R xs ys)
-    (pick : ∀ x ∈ xs, ∀ y, R x y → ∃ z, S y z) : ∃ zs, List.Forall₂ S ys zs := by
-  induction rel with
-  | nil => exact ⟨List.nil, .nil⟩
-  | cons hxy _ ih =>
-    obtain ⟨z, hz⟩ := pick _ List.mem_cons_self _ hxy
-    obtain ⟨zs, hzs⟩ := ih (fun x hx => pick x (List.mem_cons_of_mem _ hx))
-    exact ⟨z :: zs, .cons hz hzs⟩
 
 private theorem block_flat_seeds {s₁ cur : parse.Input} {checks : nbe.Store}
     {k : Model.K} {g : RepGhost} {rows : List Model.Row} {b : BlockDecl}
