@@ -164,7 +164,6 @@ struct Library {
     path: std::path::PathBuf,
     /// The number of slots of each of its modules, by position.
     nslots: Vec<usize>,
-    resolved: Vec<Box<[u32]>>,
 }
 
 /// Where the slots of library `lib` resolved under function directory `key` are kept.
@@ -300,7 +299,7 @@ fn make_table<H: Host>(rt: &Rt<H>, d: LoadedDesc, begin: usize, resolved: Option
         table[SLOT_WORDS * k] = stub;
         // Resolved as on its first use, which still marks a primitive's slot (`n_first`) when it reaches the stub.
         if let Some(&w) = resolved.and_then(|r| r.get(k)) && w != 0 {
-            table[SLOT_WORDS * k] = rt.fns[w as usize - 1].native.map_or(stub, NativeFn::direct);
+            table[SLOT_WORDS * k] = rt.fns.quick_native(w as usize - 1).map_or(stub, NativeFn::direct);
             table[SLOT_WORDS * k + 1] = w as u64;
         }
     }
@@ -345,8 +344,8 @@ impl<H: Host> Rt<H> {
         }
         let library = self.native.as_ref().unwrap().libraries.len();
         let nslots: Vec<usize> = modules.iter().map(LoadedDesc::nslots).collect();
-        let resolved = self.directory_key.as_ref().and_then(|key| read_resolved(&resolved_path(lib, key), &nslots));
-        self.native.as_mut().unwrap().libraries.push(Library { path: lib.to_path_buf(), nslots, resolved: resolved.unwrap_or_default() });
+        let resolved_slots = self.directory_key.as_ref().and_then(|key| read_resolved(&resolved_path(lib, key), &nslots)).unwrap_or_default();
+        self.native.as_mut().unwrap().libraries.push(Library { path: lib.to_path_buf(), nslots });
         let mut checked_prims = rustc_hash::FxHashSet::default();
         let expected_image_funs: usize = found
             .iter()
@@ -383,15 +382,25 @@ impl<H: Host> Rt<H> {
         }
         if !wanted.is_empty() {
             for f in (0..self.fns.len()).rev() {
-                let fun = &self.fns[f];
-                if fun.native.is_some()
-                    || self.fallback_native.contains_key(&(f as u32))
-                    || !(matches!(fun.kind, Kind::Ir) || fun.host || matches!(fun.kind, Kind::Expand(_)))
-                {
+                let Some(decl) = self.fns.quick_decl_addr(f) else { continue };
+                if decl < min_decl || decl > max_decl || !wanted.contains_key(&decl) {
                     continue;
                 }
-                let Some(decl) = fun.head.as_ref().map(|h| h.source_addr()) else { continue };
-                if decl < min_decl || decl > max_decl {
+                if self.fns.quick_native(f).is_some() || self.fallback_native.contains_key(&(f as u32)) {
+                    continue;
+                }
+                if self.fns.quick_is_pure_ir(f) == Some(true) {
+                    if let Some((n, has_params)) = wanted.remove(&decl) {
+                        self.set_native(f as u32, n, has_params);
+                        loaded.functions += 1;
+                        if wanted.is_empty() {
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                let fun = &self.fns[f];
+                if !(matches!(fun.kind, Kind::Ir) || fun.host || matches!(fun.kind, Kind::Expand(_))) {
                     continue;
                 }
                 if let Some((n, has_params)) = wanted.remove(&decl) {
@@ -414,8 +423,7 @@ impl<H: Host> Rt<H> {
             let mi = module_index(d);
             if !self.native.as_ref().unwrap().by_index.contains_key(&mi) {
                 let begin = im.as_ref().map_or(0, |im| im.begin);
-                let st = self.native.as_ref().unwrap();
-                let resolved = st.libraries[library].resolved.get(position).filter(|r| !r.is_empty()).map(|r| &r[..]);
+                let resolved = resolved_slots.get(position).filter(|r| !r.is_empty()).map(|r| &r[..]);
                 let mut table = make_table(self, d, begin, resolved);
                 let st = self.native.as_mut().unwrap();
                 st.tables[mi as usize].set(table.as_mut_ptr());
@@ -425,6 +433,7 @@ impl<H: Host> Rt<H> {
             }
             loaded.modules += 1;
         }
+        drop(resolved_slots);
         // Slots resolved before point at stubs, which reach the new native code too; linking them skips the stub.
         if loaded.functions > 0 {
             self.link_native();
@@ -475,7 +484,7 @@ impl<H: Host> Rt<H> {
             // Not registered yet: as it would be once its declaration is added.
             None => {
                 let (kind, host) = self.registered_kind(name);
-                !host && !matches!(kind, Kind::Prim(..))
+                !host && !kind.is_prim()
             }
         }
     }
@@ -519,7 +528,7 @@ impl<H: Host> Rt<H> {
                     .unwrap_or_else(|| self.fun_id_of(decode_name(encoded)))
             }
         };
-        let native = self.fns[f as usize].native;
+        let native = self.fns.quick_native(f as usize);
         let (m, i) = self.slot_at(slot);
         m.table[i + 1] = f as u64 + 1;
         if let Some(n) = native {
@@ -652,8 +661,7 @@ impl<H: Host> Rt<H> {
             let k = (slot_addr - at) / (8 * SLOT_WORDS);
             let lib = &st.libraries[m.library];
             if k >= lib.nslots[m.position] { continue; }
-            let kept = lib.resolved.get(m.position).and_then(|r| r.get(k)).copied().unwrap_or(0);
-            if kept != w { anew[m.library].push((m.position, k, w)); }
+            anew[m.library].push((m.position, k, w));
         }
         for (lib, anew) in st.libraries.iter().zip(anew) {
             if anew.is_empty() { continue; }
@@ -714,7 +722,7 @@ impl<H: Host> Rt<H> {
             let m = &mut st.modules[m_idx];
             if m.table[SLOT_WORDS * k + 1] != 0 { continue; }
             m.table[SLOT_WORDS * k + 1] = w as u64;
-            if let Some(n) = self.fns[w as usize - 1].native {
+            if let Some(n) = self.fns.quick_native(w as usize - 1) {
                 m.table[SLOT_WORDS * k] = n.direct();
             }
             st.newly_resolved.push((slot_addr, w));
@@ -731,7 +739,7 @@ impl<H: Host> Rt<H> {
             for k in 0..d.nslots() {
                 let w = table[SLOT_WORDS * k + 1] & 0xffff_ffff;
                 if w == 0 { continue; }
-                table[SLOT_WORDS * k] = self.fns[w as usize - 1].native.map_or(d.slot_stub(k), NativeFn::direct);
+                table[SLOT_WORDS * k] = self.fns.quick_native(w as usize - 1).map_or(d.slot_stub(k), NativeFn::direct);
             }
         }
     }

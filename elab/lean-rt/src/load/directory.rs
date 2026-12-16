@@ -159,7 +159,7 @@ impl Regions {
 }
 
 const FLAT_ROW_BYTES: usize = 32;
-const DIRECTORY_FORMAT_VERSION: u32 = 2;
+const DIRECTORY_FORMAT_VERSION: u32 = 3;
 
 const BINDING_SHIFT: u32 = 29;
 const BINDING_PAYLOAD_MASK: u32 = (1u32 << BINDING_SHIFT) - 1;
@@ -168,6 +168,100 @@ const BINDING_MISSING: u32 = 1 << BINDING_SHIFT;
 const BINDING_REGISTERED: u32 = 2 << BINDING_SHIFT;
 const BINDING_ALIAS: u32 = 3 << BINDING_SHIFT;
 const BINDING_EXPAND: u32 = 4 << BINDING_SHIFT;
+
+/// Read-only `mmap`ped view of `ir-rows-*.bin` backing lazy chunked [`Functions`] decoding.
+pub(crate) struct MappedRows {
+    rows: &'static [u8],
+    regions: Box<[Region]>,
+    sig_table: u16,
+    sig_len: usize,
+    len: usize,
+}
+
+impl MappedRows {
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline]
+    fn resolve_raw(&self, region: u32, offset: u64) -> Option<Ref<'static>> {
+        if region == u32::MAX {
+            return (offset == 1).then_some(Ref::scalar(0));
+        }
+        let r = self.regions.get(region as usize)?;
+        let off = usize::try_from(offset).ok()?;
+        r.object_at(off, 16)
+    }
+
+    #[inline]
+    pub(crate) fn name_at(&self, id: usize) -> Ref<'static, crate::views::Name> {
+        let base = id * FLAT_ROW_BYTES;
+        let chunk = &self.rows[base..base + FLAT_ROW_BYTES];
+        let region = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        let offset = u64::from_le_bytes([chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13], chunk[14], chunk[15]]);
+        self.resolve_raw(region, offset)
+            .expect("validated mapped IR name location")
+            .downcast()
+            .expect("IR decl name")
+    }
+
+    #[inline]
+    pub(crate) fn decl_addr_at(&self, id: usize) -> usize {
+        let base = id * FLAT_ROW_BYTES;
+        let chunk = &self.rows[base..base + FLAT_ROW_BYTES];
+        let region = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+        let offset = u64::from_le_bytes([chunk[16], chunk[17], chunk[18], chunk[19], chunk[20], chunk[21], chunk[22], chunk[23]]);
+        if region == u32::MAX {
+            offset as usize
+        } else {
+            self.regions[region as usize].begin + offset as usize
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_pure_ir_at(&self, id: usize) -> bool {
+        let base = id * FLAT_ROW_BYTES;
+        let chunk = &self.rows[base..base + FLAT_ROW_BYTES];
+        let binding_word = u32::from_le_bytes([chunk[28], chunk[29], chunk[30], chunk[31]]);
+        (binding_word & !BINDING_PAYLOAD_MASK) == BINDING_IR
+    }
+
+    #[inline]
+    pub(crate) fn decode_fun<H: Host>(&self, id: usize, registered: &FxHashMap<u32, (Kind<H>, bool)>) -> Fun<H> {
+        let base = id * FLAT_ROW_BYTES;
+        let chunk = &self.rows[base..base + FLAT_ROW_BYTES];
+        let name_region = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        let decl_region = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+        let name_offset = u64::from_le_bytes([chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13], chunk[14], chunk[15]]);
+        let decl_offset = u64::from_le_bytes([chunk[16], chunk[17], chunk[18], chunk[19], chunk[20], chunk[21], chunk[22], chunk[23]]);
+        let signature = u32::from_le_bytes([chunk[24], chunk[25], chunk[26], chunk[27]]);
+        let binding_word = u32::from_le_bytes([chunk[28], chunk[29], chunk[30], chunk[31]]);
+        assert!((signature as usize) < self.sig_len, "ir-rows signature offset out of bounds");
+        let name = self.resolve_raw(name_region, name_offset).expect("ir-rows name location");
+        let source = self.resolve_raw(decl_region, decl_offset).expect("ir-rows decl location");
+        assert!(!source.is_scalar(), "ir-rows decl is scalar");
+        let payload = binding_word & BINDING_PAYLOAD_MASK;
+        let (kind, host) = match binding_word & !BINDING_PAYLOAD_MASK {
+            BINDING_IR => (Kind::Ir, false),
+            BINDING_MISSING => (Kind::Missing, false),
+            BINDING_REGISTERED => registered
+                .get(&(id as u32))
+                .cloned()
+                .expect("registered IR function id in directory"),
+            BINDING_ALIAS => {
+                assert!((payload as usize) < self.len, "ir-rows alias target out of bounds");
+                (Kind::Alias(payload), false)
+            }
+            BINDING_EXPAND => {
+                assert!((payload as usize) < self.len, "ir-rows expand target out of bounds");
+                (Kind::Expand(payload), false)
+            }
+            other => panic!("ir-rows unknown binding tag {other:#x}"),
+        };
+        Fun::new_deferred(name, Some(Head::from_image_packed(source, self.sig_table, signature)), kind, host)
+    }
+}
 
 fn encode_flat_row(out: &mut Vec<u8>, name: Location, decl: Location, binding: u32, signature: u32) {
     out.extend_from_slice(&name.region.to_le_bytes());
@@ -203,6 +297,9 @@ struct Directory {
     exported: FxHashMap<u32, u32>,
     /// `@[export sym]` mappings `(symbol, fn_id)` from `0..modules.len()`, reused when extending a prefix.
     exports: Vec<(String, u32)>,
+    /// Function IDs whose binding is `BINDING_REGISTERED` (host overrides and runtime primitives), resolved eagerly
+    /// while all other rows decode lazily from the `mmap`ped `ir-rows` sidecar.
+    registered_ids: Vec<u32>,
 }
 
 pub(super) struct PrefixRestore {
@@ -354,62 +451,76 @@ impl Cache {
         if dir.init_order.iter().any(|id| !valid(id))
             || dir.inits.iter().chain(&dir.reduced).chain(&dir.exported).any(|(a, b)| !valid(a) || !valid(b))
             || dir.exports.iter().any(|(_, id)| !valid(id))
+            || dir.registered_ids.iter().any(|id| !valid(id))
         {
             return Ok(None);
         }
         let sig_path = sidecar_path_beside(dir_path, "ir-signatures", &dir.signatures.0);
         let Some(signatures) = map_readonly_file(&sig_path, dir.signatures.1, true)? else { return Ok(None) };
         let rows_path = sidecar_path_beside(dir_path, "ir-rows", &dir.rows_file.0);
-        let Some(rows_bytes) = map_readonly_file(&rows_path, dir.rows_file.1, false)? else { return Ok(None) };
+        let Some(rows_bytes) = map_readonly_file(&rows_path, dir.rows_file.1, !need_prefix)? else { return Ok(None) };
         let slots_path = sidecar_path_beside(dir_path, "ir-slots", &dir.slots_file.0);
         let Some(slots_bytes) = map_readonly_file(&slots_path, dir.slots_file.1, true)? else { return Ok(None) };
-        let name_hashes = if need_prefix {
+        let regions = Regions::new(im);
+        let sig_table = crate::ir::register_packed_signatures(signatures);
+        let (name_hashes, row_sig_offsets) = if !need_prefix {
+            let mapped = MappedRows {
+                rows: rows_bytes,
+                regions: regions.ordered.into_boxed_slice(),
+                sig_table,
+                sig_len: signatures.len(),
+                len: n,
+            };
+            let mut registered = FxHashMap::with_capacity_and_hasher(dir.registered_ids.len(), Default::default());
+            for &id in &dir.registered_ids {
+                let base = (id as usize) * FLAT_ROW_BYTES;
+                let chunk = &rows_bytes[base..base + FLAT_ROW_BYTES];
+                let name_region = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                let name_offset = u64::from_le_bytes([chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13], chunk[14], chunk[15]]);
+                let Some(raw_name) = mapped.resolve_raw(name_region, name_offset) else { return Ok(None) };
+                let Ok(name) = raw_name.downcast::<crate::views::Name>() else { return Ok(None) };
+                registered.insert(id, rt.registered_kind(name));
+            }
+            rt.install_mapped_imports(mapped, registered);
+            (Vec::new(), Vec::new())
+        } else {
             let hashes_path = sidecar_path_beside(dir_path, "ir-hashes", &dir.hashes_file.0);
             let Some(hashes_bytes) = map_readonly_file(&hashes_path, dir.hashes_file.1, false)? else { return Ok(None) };
-            hashes_bytes
+            let name_hashes: Vec<u64> = hashes_bytes
                 .chunks_exact(8)
                 .map(|c| u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let regions = Regions::new(im);
-        // Keep the linked directory private until all its rows have been validated.
-        let sig_table = crate::ir::register_packed_signatures(signatures);
-        let mut functions = Vec::with_capacity(n);
-        let mut row_sig_offsets = if need_prefix { Vec::with_capacity(n) } else { Vec::new() };
-        for chunk in rows_bytes.chunks_exact(FLAT_ROW_BYTES) {
-            let name_loc = Location {
-                region: u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]),
-                offset: u64::from_le_bytes([chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13], chunk[14], chunk[15]]),
-            };
-            let decl_loc = Location {
-                region: u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]),
-                offset: u64::from_le_bytes([chunk[16], chunk[17], chunk[18], chunk[19], chunk[20], chunk[21], chunk[22], chunk[23]]),
-            };
-            let signature = u32::from_le_bytes([chunk[24], chunk[25], chunk[26], chunk[27]]);
-            if signature as usize >= signatures.len() { return Ok(None); }
-            let binding_word = u32::from_le_bytes([chunk[28], chunk[29], chunk[30], chunk[31]]);
-            let (Some(name), Some(source)) = (regions.resolve(&name_loc), regions.resolve(&decl_loc)) else { return Ok(None) };
-            if source.is_scalar() { return Ok(None); }
-            // Keep `name` and `source` untyped until first use so restoring the directory faults no unused IR pages;
-            // `Fun::name()` and `Head::source()` validate via `Ref::downcast()` on access.
-            let payload = binding_word & BINDING_PAYLOAD_MASK;
-            let (kind, host) = match binding_word & !BINDING_PAYLOAD_MASK {
-                BINDING_IR => (Kind::Ir, false),
-                BINDING_MISSING => (Kind::Missing, false),
-                BINDING_REGISTERED => rt.registered_kind(name.downcast().expect("IR decl name")),
-                BINDING_ALIAS if valid(&payload) => (Kind::Alias(payload), false),
-                BINDING_EXPAND if valid(&payload) => (Kind::Expand(payload), false),
-                _ => return Ok(None),
-            };
-            // These immutable mappings outlive the interpreter.
-            functions.push(Fun::new_deferred(name, Some(Head::from_image_packed(source, sig_table, signature)), kind, host));
-            if need_prefix {
+                .collect();
+            let mut functions = Vec::with_capacity(n);
+            let mut row_sig_offsets = Vec::with_capacity(n);
+            for chunk in rows_bytes.chunks_exact(FLAT_ROW_BYTES) {
+                let name_loc = Location {
+                    region: u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]),
+                    offset: u64::from_le_bytes([chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13], chunk[14], chunk[15]]),
+                };
+                let decl_loc = Location {
+                    region: u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]),
+                    offset: u64::from_le_bytes([chunk[16], chunk[17], chunk[18], chunk[19], chunk[20], chunk[21], chunk[22], chunk[23]]),
+                };
+                let signature = u32::from_le_bytes([chunk[24], chunk[25], chunk[26], chunk[27]]);
+                if signature as usize >= signatures.len() { return Ok(None); }
+                let binding_word = u32::from_le_bytes([chunk[28], chunk[29], chunk[30], chunk[31]]);
+                let (Some(name), Some(source)) = (regions.resolve(&name_loc), regions.resolve(&decl_loc)) else { return Ok(None) };
+                if source.is_scalar() { return Ok(None); }
+                let payload = binding_word & BINDING_PAYLOAD_MASK;
+                let (kind, host) = match binding_word & !BINDING_PAYLOAD_MASK {
+                    BINDING_IR => (Kind::Ir, false),
+                    BINDING_MISSING => (Kind::Missing, false),
+                    BINDING_REGISTERED => rt.registered_kind(name.downcast().expect("IR decl name")),
+                    BINDING_ALIAS if valid(&payload) => (Kind::Alias(payload), false),
+                    BINDING_EXPAND if valid(&payload) => (Kind::Expand(payload), false),
+                    _ => return Ok(None),
+                };
+                functions.push(Fun::new_deferred(name, Some(Head::from_image_packed(source, sig_table, signature)), kind, host));
                 row_sig_offsets.push(signature);
             }
-        }
-        rt.install_imports(functions);
+            rt.install_imports(functions);
+            (name_hashes, row_sig_offsets)
+        };
         rt.imported_names = FunctionIndex::from_mapped(slots_bytes, dir.slots_file.2);
         rt.inits = dir.inits;
         rt.init_order = dir.init_order;
@@ -438,10 +549,14 @@ impl Cache {
         let n = rt.fns.len();
         let mut all_hashes = Vec::with_capacity(n);
         let mut rows_bytes = Vec::with_capacity(n * FLAT_ROW_BYTES);
+        let mut registered_ids = Vec::new();
         for (id, f) in rt.fns.iter().enumerate() {
             let binding = match f.kind {
                 Kind::Ir => BINDING_IR,
-                Kind::Prim(..) => BINDING_REGISTERED,
+                Kind::PrimBorrow(_) | Kind::PrimDecl(_) | Kind::PrimTyped(_) => {
+                    registered_ids.push(id as u32);
+                    BINDING_REGISTERED
+                }
                 // A C function's address is this process's: the next one finds it again.
                 Kind::Missing | Kind::Foreign(_) => BINDING_MISSING,
                 Kind::Alias(g) => {
@@ -496,6 +611,7 @@ impl Cache {
             reduced: rt.reduced_original.clone(),
             exported: rt.exported_original.clone(),
             exports,
+            registered_ids,
         };
         let payload = bincode::serialize(&dir).expect("serialize imported IR directory");
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

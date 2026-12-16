@@ -1974,6 +1974,19 @@ fn load_images(path: &str, mut names: Vec<String>) -> Images {
     let roots: Vec<_> = names.iter().map(|n| Obj::<lean_rt::views::Name>::of_str(n).persist()).collect();
     let images = image_index::imported(path.split(':').map(Into::into).collect(), &roots, &mut artifact_image);
     save_region_headers();
+    if file_build() {
+        DEPENDENCY_IMAGES.with(|deps| {
+            for d in deps.borrow_mut().values_mut() {
+                d.header.direct = Vec::new();
+                d.header.direct.shrink_to_fit();
+                d.header.module = String::new();
+                d.header.module.shrink_to_fit();
+                d.path = std::path::PathBuf::new();
+                d.directory = Default::default();
+            }
+        });
+        crate::elab::return_freed_memory();
+    }
     images
 }
 
@@ -2240,6 +2253,7 @@ impl<C: Core> Meta<C> {
                 }
             }
         }
+        crate::elab::return_freed_memory();
         log_meta("load_native");
         rt.open_prepared(cache.join("prepared"), prepared);
         rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
@@ -2354,6 +2368,7 @@ impl<C: Core> Meta<C> {
             let t = std::time::Instant::now();
             let n = rt.init_order.len();
             let failed = rt.run_inits();
+            rt.release_prepared_cache();
             if std::env::var_os("LEAP_TRACE_META").is_some() || crate::cli::is_verbose() {
                 eprintln!("meta layer: ran {n} initializers in {:?}, {} failed", t.elapsed(), failed.len());
                 for f in &failed {
@@ -3612,7 +3627,11 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
         })
         .and_then(|()| traces::begin_profile(rt))
         .and_then(|()| match env::run_initializers(rt, module)? {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                rt.release_prepared_cache();
+                crate::elab::return_freed_memory();
+                Ok(())
+            }
             Err(e) => env::io_error_trap(rt, e, "the imports' initializers"),
         })
         .and_then(|()| env::environment(rt, module))

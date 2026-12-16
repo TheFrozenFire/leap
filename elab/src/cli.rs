@@ -991,9 +991,9 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             targets.extend(extra);
             let ws = workspace_at(&opts.workspace_dir().0);
             let cfg = BuildCfg::new(LogStream::Build, &opts);
-            let plan = ws.plan(&targets, cfg);
+            let mut plan = ws.plan(&targets, cfg);
             let modules = plan_modules(&plan);
-            let failed = ws.build_with_exes(&plan, &modules, cfg, true, true);
+            let failed = ws.build_with_exes(&mut plan, &modules, cfg, true, true);
             maybe_hint_update(as_lake, opts.verbosity == Verbosity::Quiet, opts.offline);
             if failed { 1 } else { 0 }
         }
@@ -1086,8 +1086,9 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                         fail(&format!("{}: arguments cannot be passed to a library test driver", driver.package));
                     }
                     let cfg = BuildCfg::new(LogStream::Build, &opts);
-                    let plan = ws.plan(std::slice::from_ref(&driver.target), cfg);
-                    if ws.build_with_exes(&plan, &plan_modules(&plan), cfg, true, true) { 1 } else { 0 }
+                    let mut plan = ws.plan(std::slice::from_ref(&driver.target), cfg);
+                    let modules = plan_modules(&plan);
+                    if ws.build_with_exes(&mut plan, &modules, cfg, true, true) { 1 } else { 0 }
                 }
                 _ => fail(&driver.message),
             }
@@ -2112,7 +2113,7 @@ struct Driver {
 /// `lake exe NAME REST…`: build the executable target NAME and run it with the arguments `rest`, in the workspace's
 /// augmented environment.
 fn run_exe(ws: &Workspace, name: &str, rest: &[String], cfg: BuildCfg) -> i32 {
-    let (plan, exe) = if let Some(mut cached) = ws.try_cached_plan(&[], cfg)
+    let (mut plan, exe) = if let Some(mut cached) = ws.try_cached_plan(&[], cfg)
         && let Some(exe) = find_cached_exe_target(&cached, name).cloned()
     {
         restrict_plan_to_module(&mut cached, &exe.root, true);
@@ -2122,7 +2123,7 @@ fn run_exe(ws: &Workspace, name: &str, rest: &[String], cfg: BuildCfg) -> i32 {
         let Some(exe) = plan.targets[0].exe.clone() else { fail(&format!("`{name}` is not an executable")) };
         (plan, exe)
     };
-    if ws.build(&plan, std::slice::from_ref(&exe.root), cfg, true) { return 1; }
+    if ws.build(&mut plan, std::slice::from_ref(&exe.root), cfg, true) { return 1; }
     ws.launcher(&exe);
     // As `lake exe` runs it: in the workspace's augmented environment.
     crate::launch::run_program_with_env(&ws.exe_path(&exe), rest, &plan.env)
@@ -2295,12 +2296,21 @@ fn build_standalone_file(
         .env("LEAP_BUILD_LANES", cfg.jobs.unwrap_or(1).to_string());
     let requested = std::slice::from_ref(&module_name);
     let scope = ReportScope::new(&plan, requested, raw_target_file);
+    let stream_files: rustc_hash::FxHashMap<String, PathBuf> =
+        plan.modules.iter().map(|m| (m.name.clone(), m.file.clone())).collect();
+    let stream_warnings: rustc_hash::FxHashMap<String, Vec<String>> = plan
+        .modules
+        .iter()
+        .filter(|m| !m.warnings.is_empty())
+        .map(|m| (m.name.clone(), m.warnings.clone()))
+        .collect();
     let failed = run_build_streaming(
         build.current_dir(display_root).stdin(Stdio::null()),
         &out,
         &temp.path().join("build.log"),
         display_root,
-        &plan,
+        &stream_files,
+        &stream_warnings,
         0,
         1,
         cfg,
@@ -2451,7 +2461,7 @@ fn run_leap_lean(
                     }
                 }
                 log_progress(cfg, "Using cached workspace plan.");
-                return if ws.build_with_target_file(&plan, &modules, cfg, update_set && !stripped_weak, raw_target_file) { 1 } else { 0 };
+                return if ws.build_with_target_file(&mut plan, &modules, cfg, update_set && !stripped_weak, raw_target_file) { 1 } else { 0 };
             }
             // 2. Cached default (`&[]`) or cross-target plan: ONLY match when `m.file == file_in_ws` (exact lexical
             //    path, never canonical) AND `m.by_src_owner` (so an executable or shadowed library sharing the same
@@ -2486,7 +2496,7 @@ fn run_leap_lean(
                     apply_lean_invocation(target_mod, mode, defines);
                 }
                 log_progress(cfg, "Using cached workspace plan.");
-                return if ws.build_with_target_file(&plan, std::slice::from_ref(&target_name), cfg, update_set && !stripped_weak, raw_target_file) { 1 } else { 0 };
+                return if ws.build_with_target_file(&mut plan, std::slice::from_ref(&target_name), cfg, update_set && !stripped_weak, raw_target_file) { 1 } else { 0 };
             }
             match ws.try_plan_inner(std::slice::from_ref(&file_spec), cfg, &mut announced_resolving) {
                 Ok(mut plan) => {
@@ -2501,7 +2511,7 @@ fn run_leap_lean(
                             apply_lean_invocation(m, mode, defines);
                         }
                     }
-                    return if ws.build_with_target_file(&plan, &modules, cfg, update_set && !stripped_weak, raw_target_file) { 1 } else { 0 };
+                    return if ws.build_with_target_file(&mut plan, &modules, cfg, update_set && !stripped_weak, raw_target_file) { 1 } else { 0 };
                 }
                 Err(PlanError::UnknownTarget) => {
                     // Standalone scratch file (or file outside declared library roots): build against workspace imports below.
@@ -2583,7 +2593,7 @@ fn run_leap_lean(
         };
         apply_lean_invocation(&mut synth_mod, mode, defines);
         plan.modules.push(synth_mod);
-        return if ws.build_with_target_file(&plan, &[synth_name], cfg, false, raw_target_file) { 1 } else { 0 };
+        return if ws.build_with_target_file(&mut plan, &[synth_name], cfg, false, raw_target_file) { 1 } else { 0 };
     }
 
     // Outside a Lake workspace: check standalone file directly over the base toolchain set.
@@ -3421,13 +3431,13 @@ impl Workspace {
     /// build of `modules` in `.lake/leap/build`, over that set, or over the base set while a dependency fails. When
     /// `update_set` is true, updates the workspace's set with what this and earlier builds built.
     /// Streams Lake-style progress as modules finish and returns whether any module failed.
-    fn build(&self, plan: &Plan, modules: &[String], cfg: BuildCfg, update_set: bool) -> bool {
+    fn build(&self, plan: &mut Plan, modules: &[String], cfg: BuildCfg, update_set: bool) -> bool {
         self.build_inner(plan, modules, cfg, update_set, false, None)
     }
 
     fn build_with_target_file(
         &self,
-        plan: &Plan,
+        plan: &mut Plan,
         modules: &[String],
         cfg: BuildCfg,
         update_set: bool,
@@ -3436,20 +3446,20 @@ impl Workspace {
         self.build_inner(plan, modules, cfg, update_set, false, raw_target_file)
     }
 
-    fn build_with_exes(&self, plan: &Plan, modules: &[String], cfg: BuildCfg, update_set: bool, link_exes: bool) -> bool {
+    fn build_with_exes(&self, plan: &mut Plan, modules: &[String], cfg: BuildCfg, update_set: bool, link_exes: bool) -> bool {
         self.build_inner(plan, modules, cfg, update_set, link_exes, None)
     }
 
     fn build_inner(
         &self,
-        plan: &Plan,
+        plan: &mut Plan,
         modules: &[String],
         cfg: BuildCfg,
         update_set: bool,
         link_exes: bool,
         raw_target_file: Option<&str>,
     ) -> bool {
-        let (native_files, verified_natives) = if cfg.olean_only {
+        let (mut native_files, verified_natives) = if cfg.olean_only {
             self.available_natives(plan)
         } else {
             let nf = self.natives(plan, cfg);
@@ -3458,12 +3468,13 @@ impl Workspace {
                 nf.iter().map(|r| (r.package.clone(), r.library.clone())).collect();
             (nf, verified)
         };
-        let native_keys = plan.native_fingerprints(&native_files, &verified_natives);
+        let mut native_keys = plan.native_fingerprints(&native_files, &verified_natives);
+        drop(verified_natives);
         if modules.is_empty() {
             return finish_report(&[], cfg);
         }
         let has_ad_hoc = plan.modules.iter().any(|m| m.is_ad_hoc_override());
-        let dependencies = plan.dependencies();
+        let dependencies: Vec<String> = plan.dependencies().into_iter().map(|m| m.name.clone()).collect();
         let mut failed: Vec<String> = Vec::new();
         let mut base = self.dependency_set(plan, &native_keys, cfg.no_olean, true);
         if !cfg.no_cache && !cfg.olean_only {
@@ -3471,7 +3482,9 @@ impl Workspace {
                 // A workspace that imports none of its dependency packages yet has them ready for when it does.
                 self.fetch_dependencies(plan, cfg);
             } else if base.is_none() {
-                let what = dependencies_label(&dependencies);
+                let dep_mods = plan.dependencies();
+                let what = dependencies_label(&dep_mods);
+                drop(dep_mods);
                 match self.fetch_dependencies(plan, cfg) {
                     crate::build::dependency_cache::Got::Missing => log_line(cfg, &format!("{what} not in the leap cache")),
                     _ => base = self.dependency_set(plan, &native_keys, cfg.no_olean, true),
@@ -3486,48 +3499,61 @@ impl Workspace {
         let _run_targets_guard = TempPath::new(run_out.with_extension("targets"));
         let exact_set = (link_exes && plan.targets.iter().any(|t| t.exe.is_some()))
             || std::env::var_os("LEAP_EXACT_SET").is_some_and(|v| v == "1");
-        let all_wanted: Vec<&crate::build::plan::Module> = plan.modules.iter().collect();
-        if base.is_none() && !dependencies.is_empty() {
+        let base_dir = if base.is_none() && !dependencies.is_empty() {
             // Cold build: build dependencies and workspace targets together in one process over `self.base`
             // so the workspace modules reuse the hot zygote instead of rebuilding a cold dependency snapshot
             // and kernel image (~61s serial) in a second process. The dependency set is still packed from
             // UserCache afterwards for subsequent incremental builds and LSP sessions.
-            let pkgs = format_dep_packages(&dependencies);
-            let n = dependencies.len();
+            let dep_mods = plan.dependencies();
+            let pkgs = format_dep_packages(&dep_mods);
+            let n = dep_mods.len();
+            drop(dep_mods);
             let noun = if n == 1 { "module" } else { "modules" };
             log_progress(
                 cfg,
                 &format!("Building dependency set ({n} {noun}{pkgs}; one-time build, cached across projects)..."),
             );
-            let mut all_targets: Vec<String> = dependencies.iter().map(|m| m.name.clone()).collect();
-            let dep_names: rustc_hash::FxHashSet<&str> = dependencies.iter().map(|m| m.name.as_str()).collect();
+            let mut all_targets: Vec<String> = dependencies.clone();
+            let dep_names: rustc_hash::FxHashSet<&str> = dependencies.iter().map(String::as_str).collect();
             for m in modules {
                 if !dep_names.contains(m.as_str()) {
                     all_targets.push(m.clone());
                 }
             }
-            failed = self.run(plan, &native_files, &native_keys, &self.base, &[], &run_out, &all_targets, modules, &all_wanted, cfg, true, exact_set, raw_target_file);
+            drop(dep_names);
+            let mut empty_msgs = Vec::new();
+            let base_path = self.base.clone();
+            failed = self.run(plan, &mut native_files, &mut native_keys, &base_path, &mut empty_msgs, &run_out, &all_targets, modules, cfg, true, exact_set, false, raw_target_file);
             base = self.dependency_set(plan, &native_keys, cfg.no_olean, true);
-            if base.is_some() && !has_ad_hoc { self.keep(&dependencies); }
+            if base.is_some() && !has_ad_hoc {
+                let dep_mods = plan.dependencies();
+                self.keep(&dep_mods);
+            }
+            base.map(|p| p.dir).unwrap_or_else(|| self.base.clone())
         } else {
             if !dependencies.is_empty() {
                 let n = dependencies.len();
                 let noun = if n == 1 { "module" } else { "modules" };
                 log_progress(cfg, &format!("Dependencies cached ({n} {noun})."));
             }
-            if !has_ad_hoc && (base.is_some() || dependencies.is_empty()) { self.keep(&dependencies); }
-            let (base_dir, packed_msgs): (&Path, &[(String, String)]) = match base.as_ref() {
-                Some(p) => (p.dir.as_path(), p.messages.as_slice()),
-                None => (self.base.as_path(), &[]),
+            if !has_ad_hoc && (base.is_some() || dependencies.is_empty()) {
+                let dep_mods = plan.dependencies();
+                self.keep(&dep_mods);
+            }
+            drop(dependencies);
+            let (base_dir, mut packed_msgs): (PathBuf, Vec<(String, String)>) = match base {
+                Some(p) => (p.dir, p.messages),
+                None => (self.base.clone(), Vec::new()),
             };
-            let own_failed = self.run(plan, &native_files, &native_keys, base_dir, packed_msgs, &run_out, modules, modules, &all_wanted, cfg, false, exact_set, raw_target_file);
+            let own_failed = self.run(plan, &mut native_files, &mut native_keys, &base_dir, &mut packed_msgs, &run_out, modules, modules, cfg, false, exact_set, true, raw_target_file);
             for m in own_failed {
                 if !failed.contains(&m) {
                     failed.push(m);
                 }
             }
-        }
-        let base = base.map(|p| p.dir).unwrap_or_else(|| self.base.clone());
+            base_dir
+        };
+        let base = base_dir;
         if update_set {
             let _set_lock = lock_file(&self.state.join(".set.lock"), true)
                 .unwrap_or_else(|e| fail(&format!("{}: {e}", self.state.join(".set.lock").display())));
@@ -3626,18 +3652,18 @@ impl Workspace {
     #[allow(clippy::too_many_arguments)]
     fn run(
         &self,
-        plan: &Plan,
-        native_files: &[crate::build::plan::NativeFile],
-        native_keys: &std::collections::HashMap<String, String>,
+        plan: &mut Plan,
+        native_files: &mut Vec<crate::build::plan::NativeFile>,
+        native_keys: &mut std::collections::HashMap<String, String>,
         base: &Path,
-        packed_msgs: &[(String, String)],
+        packed_msgs: &mut Vec<(String, String)>,
         out: &Path,
         scheduled: &[String],
         requested: &[String],
-        wanted: &[&crate::build::plan::Module],
         cfg: BuildCfg,
         is_deps: bool,
         exact_set: bool,
+        drop_plan_before_spawn: bool,
         raw_target_file: Option<&str>,
     ) -> Vec<String> {
         // The earlier build's outputs and log go: what the parts' logs hold is this build's.
@@ -3645,20 +3671,20 @@ impl Workspace {
         let _ = std::fs::remove_file(out.with_extension("log"));
         let base_set = load_set(base);
         let present: rustc_hash::FxHashSet<&str> = base_set.names().collect();
-        let scope = ReportScope::new(plan, requested, raw_target_file);
-        let unbuilt: Vec<_> = wanted.iter().copied().filter(|m| !present.contains(m.name.as_str())).collect();
+        let mut scope = ReportScope::new(plan, requested, raw_target_file);
+        let unbuilt: Vec<&crate::build::plan::Module> = plan.modules.iter().filter(|m| !present.contains(m.name.as_str())).collect();
 
         // Replay diagnostics and Lake plan warnings for packed dependency-set modules in the transitive
         // import closure of `requested`, matching stock Lake's per-command trace replay without re-reading
         // every dependency from `UserCache`.
         let mut dep_failed: Vec<String> = Vec::new();
         let mut replayed_count: usize = 0;
-        if cfg.replay_deps && (!packed_msgs.is_empty() || wanted.iter().any(|m| !m.warnings.is_empty())) {
+        if cfg.replay_deps && (!packed_msgs.is_empty() || plan.modules.iter().any(|m| !m.warnings.is_empty())) {
             let msg_map: rustc_hash::FxHashMap<&str, &str> =
                 packed_msgs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-            let to_replay: Vec<(&crate::build::plan::Module, &str)> = wanted
+            let to_replay: Vec<(&crate::build::plan::Module, &str)> = plan
+                .modules
                 .iter()
-                .copied()
                 .filter(|m| present.contains(m.name.as_str()) && scope.needed.contains(m.name.as_str()))
                 .filter_map(|m| {
                     let raw = msg_map.get(m.name.as_str()).copied().unwrap_or("");
@@ -3761,6 +3787,7 @@ impl Workspace {
             let unbuilt_len = unbuilt.len();
             let total = replayed_count + unbuilt_len;
             let mut ws_covered_count: usize = 0;
+            let mut ws_covered_names: rustc_hash::FxHashSet<String> = Default::default();
             let mut ws_status_lines = String::new();
             let mut ws_messages: Vec<(String, String)> = Vec::new();
             let mut ws_lease: Option<std::fs::File> = None;
@@ -3835,6 +3862,7 @@ impl Workspace {
                             }
                         }
                     }
+                    ws_covered_names = ws.covered;
                     build_base = ws.dir;
                     ws_lease = ws.lease;
                     remaining
@@ -3859,7 +3887,41 @@ impl Workspace {
             if exact_set {
                 build.env("LEAP_EXACT_SET", "1");
             }
-            // While the build runs, this process holds none of the sets it read to plan it.
+            // Retain only the file paths and Lake warnings for modules the child process can emit, and spill
+            // workspace-prefix replay buffers to temp files so the parent CLI stays tiny while the child runs.
+            let mut stream_files: rustc_hash::FxHashMap<String, PathBuf> = Default::default();
+            let mut stream_warnings: rustc_hash::FxHashMap<String, Vec<String>> = Default::default();
+            for m in &unbuilt {
+                if ws_covered_names.contains(m.name.as_str()) {
+                    continue;
+                }
+                stream_files.insert(m.name.clone(), m.file.clone());
+                if !m.warnings.is_empty() {
+                    stream_warnings.insert(m.name.clone(), m.warnings.clone());
+                }
+            }
+            scope.retain_needed(&stream_files);
+            let ws_status_spill = if ws_covered_count > 0 {
+                let path = out.with_extension("ws-status");
+                std::fs::write(&path, &ws_status_lines)
+                    .unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
+                Some(TempPath::new(path))
+            } else {
+                None
+            };
+            let ws_messages_spill = if ws_covered_count > 0 && !ws_messages.is_empty() {
+                let path = out.with_extension("ws-messages");
+                let bytes = bincode::serialize(&ws_messages).expect("serialize ws messages");
+                std::fs::write(&path, bytes)
+                    .unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
+                Some(TempPath::new(path))
+            } else {
+                None
+            };
+            // While the build runs, this process holds none of the sets, plans, or replay buffers it read to plan it.
+            drop(ws_status_lines);
+            drop(ws_messages);
+            drop(ws_covered_names);
             drop(targets);
             drop(uncached_names);
             drop(exact_names);
@@ -3871,6 +3933,16 @@ impl Workspace {
             drop(present);
             drop(base_set);
             drop(cache);
+            if drop_plan_before_spawn {
+                plan.modules = Vec::new();
+                plan.modules.shrink_to_fit();
+                native_files.clear();
+                native_files.shrink_to_fit();
+                native_keys.clear();
+                native_keys.shrink_to_fit();
+                packed_msgs.clear();
+                packed_msgs.shrink_to_fit();
+            }
             release_loaded_sets();
             crate::elab::return_freed_memory();
             self.join_pack_prewarm();
@@ -3879,7 +3951,8 @@ impl Workspace {
                 out,
                 &out.with_extension("log"),
                 &self.dir,
-                plan,
+                &stream_files,
+                &stream_warnings,
                 replayed_count + ws_covered_count,
                 total,
                 cfg,
@@ -3889,18 +3962,28 @@ impl Workspace {
             drop(ws_lease);
             drop(run_plan_guard);
             if ws_covered_count > 0 && out.is_dir() {
-                for (m, msg) in &ws_messages {
-                    let file = out.join(format!("{m}.messages"));
-                    std::fs::write(&file, msg).unwrap_or_else(|e| fail(&format!("{}: {e}", file.display())));
+                if let Some(msg_spill) = ws_messages_spill {
+                    let bytes = std::fs::read(msg_spill.path())
+                        .unwrap_or_else(|e| fail(&format!("{}: {e}", msg_spill.path().display())));
+                    let ws_messages: Vec<(String, String)> =
+                        bincode::deserialize(&bytes).expect("deserialize ws messages");
+                    for (m, msg) in &ws_messages {
+                        let file = out.join(format!("{m}.messages"));
+                        std::fs::write(&file, msg).unwrap_or_else(|e| fail(&format!("{}: {e}", file.display())));
+                    }
                 }
-                let status_path = out.join("status.jsonl");
-                let existing = std::fs::read_to_string(&status_path).unwrap_or_default();
-                let mut combined = String::with_capacity(ws_status_lines.len() + existing.len());
-                combined.push_str(&ws_status_lines);
-                combined.push_str(&existing);
-                let tmp = out.join(format!("status.jsonl.tmp.{}", unique_suffix()));
-                std::fs::write(&tmp, combined).unwrap_or_else(|e| fail(&format!("{}: {e}", tmp.display())));
-                std::fs::rename(&tmp, &status_path).unwrap_or_else(|e| fail(&format!("{}: {e}", status_path.display())));
+                if let Some(status_spill) = ws_status_spill {
+                    let ws_status_lines = std::fs::read_to_string(status_spill.path())
+                        .unwrap_or_else(|e| fail(&format!("{}: {e}", status_spill.path().display())));
+                    let status_path = out.join("status.jsonl");
+                    let existing = std::fs::read_to_string(&status_path).unwrap_or_default();
+                    let mut combined = String::with_capacity(ws_status_lines.len() + existing.len());
+                    combined.push_str(&ws_status_lines);
+                    combined.push_str(&existing);
+                    let tmp = out.join(format!("status.jsonl.tmp.{}", unique_suffix()));
+                    std::fs::write(&tmp, combined).unwrap_or_else(|e| fail(&format!("{}: {e}", tmp.display())));
+                    std::fs::rename(&tmp, &status_path).unwrap_or_else(|e| fail(&format!("{}: {e}", status_path.display())));
+                }
             }
             // The modules the build took from the user's cache, which it lists only when verbose.
             let cached = std::fs::read_to_string(out.join("status.jsonl")).map_or(0, |text| text.lines().filter(|l| l.contains("\"cached\":true")).count());
@@ -5304,17 +5387,22 @@ struct PackedDeps {
 /// opportunistic build scheduling (such as rebuilding unrelated kept dependencies to pack the
 /// shared dependency set on a dependency-set miss).
 struct ReportScope<'a> {
-    targets: rustc_hash::FxHashSet<&'a str>,
-    needed: rustc_hash::FxHashSet<&'a str>,
+    targets: rustc_hash::FxHashSet<String>,
+    needed: rustc_hash::FxHashSet<String>,
     /// Exact CLI file argument for the target in `RawLean` mode (stock `lean` uses this verbatim as `msg.fileName`).
     raw_target_file: Option<&'a str>,
 }
 
 impl<'a> ReportScope<'a> {
-    fn new(plan: &'a Plan, requested_targets: &'a [String], raw_target_file: Option<&'a str>) -> Self {
-        let targets = requested_targets.iter().map(String::as_str).collect();
-        let needed = transitive_module_closure(plan, requested_targets);
+    fn new(plan: &Plan, requested_targets: &[String], raw_target_file: Option<&'a str>) -> Self {
+        let targets = requested_targets.iter().cloned().collect();
+        let needed = transitive_module_closure(plan, requested_targets).into_iter().map(str::to_owned).collect();
         Self { targets, needed, raw_target_file }
+    }
+
+    fn retain_needed(&mut self, keep: &rustc_hash::FxHashMap<String, PathBuf>) {
+        self.needed.retain(|m| keep.contains_key(m));
+        self.needed.shrink_to_fit();
     }
 }
 
@@ -5617,7 +5705,8 @@ fn run_build_streaming(
     out: &Path,
     log_path: &Path,
     display_root: &Path,
-    plan: &Plan,
+    stream_files: &rustc_hash::FxHashMap<String, PathBuf>,
+    stream_warnings: &rustc_hash::FxHashMap<String, Vec<String>>,
     index_offset: usize,
     total: usize,
     cfg: BuildCfg,
@@ -5636,12 +5725,10 @@ fn run_build_streaming(
     let mut guard = ActiveChildGuard::arm(child.id());
 
     let files: rustc_hash::FxHashMap<&str, &Path> =
-        plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
-    let plan_warnings: rustc_hash::FxHashMap<&str, &[String]> = plan
-        .modules
+        stream_files.iter().map(|(k, v)| (k.as_str(), v.as_path())).collect();
+    let plan_warnings: rustc_hash::FxHashMap<&str, &[String]> = stream_warnings
         .iter()
-        .filter(|m| !m.warnings.is_empty())
-        .map(|m| (m.name.as_str(), m.warnings.as_slice()))
+        .map(|(k, v)| (k.as_str(), v.as_slice()))
         .collect();
     let progress_path = out.join("progress.jsonl");
     let status_path = out.join("status.jsonl");
