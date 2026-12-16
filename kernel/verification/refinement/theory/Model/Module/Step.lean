@@ -1118,7 +1118,7 @@ theorem KM.ownerOf_of_mem {k : KM} (h : KM.Inv k) {e : MEntry} (he : e ∈ k.ent
     rfl
 
 /-- Every row in `allRows k.toK.entries` named by an active mask entry has `partialFlag = true`. -/
-theorem KM.inv_masked_partial {k : KM} (h : KM.Inv k) {r : Row} (hr : r ∈ allRows k.toK.entries)
+private theorem KM.inv_masked_partial {k : KM} (h : KM.Inv k) {r : Row} (hr : r ∈ allRows k.toK.entries)
     {m : MaskedDef} (hm : m ∈ k.masked) (hmn : m.actualName = r.name) : r.partialFlag = true := by
   have hvok := h.viewOK
   cases hv : k.view with

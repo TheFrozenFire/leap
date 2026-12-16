@@ -780,14 +780,6 @@ private theorem derives_eval_physApps_rec {W : World} {Δ : Ctx} {σ : CEnv}
         exact ⟨ls, cls, vals ++ [_], rfl, hfit, hsnoc hfor heva⟩
     | _ => simp_all
 
-private theorem forall₂_getElem_local {α β : Type} {R : α → β → Prop} :
-    ∀ {xs : List α} {ys : List β}, List.Forall₂ R xs ys →
-    ∀ (i : Nat) (hx : i < xs.length) (hy : i < ys.length), R (xs[i]'hx) (ys[i]'hy)
-  | [], [], .nil, _, hx, _ => by cases hx
-  | _ :: _, _ :: _, .cons hr _, 0, _, _ => hr
-  | _ :: _, _ :: _, .cons _ hrest, i + 1, hx, hy =>
-      forall₂_getElem_local hrest i (Nat.lt_of_succ_lt_succ hx) (Nat.lt_of_succ_lt_succ hy)
-
 /-! ### Rule body evaluation predicates and per-case helpers -/
 
 /-- A rule-body argument is either a bound variable whose cell in `σ` is `GoodVal`, or a
@@ -1051,7 +1043,7 @@ private theorem case_app {W : World} {K : U32 → Prop} {AllowStr : Prop} {F : N
           have hveq : vals[i]'hvLt = v := Option.some.inj ((List.getElem?_eq_getElem hvLt).symm.trans hv)
           have haeq : (outerArgs ++ idxArgs)[i]'hiLt = outerArgs[i]'hiOuter := List.getElem_append_left hiOuter
           rw [← haeq, ← hveq]
-          exact forall₂_getElem_local hfor i hiLt hvLt
+          exact (List.forall₂_iff_get.mp hfor).2 i hiLt hvLt
         obtain ⟨j, hj, _⟩ := hou (outerArgs[i]'hiOuter) (List.getElem_mem hiOuter)
         cases hevA with
         | bound hb hc =>

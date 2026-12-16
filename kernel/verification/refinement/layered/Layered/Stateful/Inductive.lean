@@ -17861,8 +17861,8 @@ section
 
 open Layered.Nbe
 
-private theorem mentions_in_engine_world {en : nbe.Engine} {e n : U32}
-    (h : MentionsName en.t e n) : CTermNames (engineWorld en).node e n := by
+private theorem mentions_in_engine_world {t : term.Terms} {e n : U32}
+    (h : MentionsName t e n) : CTermNames (fun x => termCell t.scope x.val) e n := by
   induction h with
   | const h => exact .const h
   | appL h _ ih => exact .appL h ih
@@ -19378,7 +19378,7 @@ private theorem former_reads {s : parse.Input} {en : nbe.Engine} (ht : en.t = s.
   have mentions : ∀ nm ∈ t.mentions, ∃ r ∈ C, r.name = nm := by
     intro nm mem
     obtain ⟨h, mentions, named⟩ := denotesTerm_mentions_handle den nm mem
-    have inWorld := mentions_in_engine_world (en := en) (ht.symm ▸ mentions)
+    have inWorld := mentions_in_engine_world (ht.symm ▸ mentions)
     obtain ⟨occ, resolved⟩ := resolve_of_exprDenotes_names
       (L := predLogicalWorld P ν (engineWorld en) g (queryDecodeName s) C hc.decodeInj psH nd false false)
       (W := engineWorld en) (fun i => (nodesOfWorld_u32 ..).symm) read inWorld
@@ -26514,9 +26514,6 @@ private theorem block_flat_unsafe_layout {s₁ cur out : parse.Input} {k : Model
 
 /-! ### §2.9 Flat-route reference cone helpers -/
 
-private theorem keep_verdicts_triv {s s' : nbe.Store} {k : nbe.Known}
-    (_ : nbe.Store.keep_verdicts_for s k = Result.ok s') : True := trivial
-
 private theorem checker_with_safety_unsafe {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
     (h : check.Checker.with_safety t ev ctx s params unsafe_ = Result.ok ck) :
@@ -26526,58 +26523,12 @@ private theorem checker_with_safety_unsafe {t : term.Terms} {ev : env.Environmen
   obtain ⟨en, hnew, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   cases Result.ok_injective h
   unfold nbe.Engine.new at hnew
-  unwind hnew using [keep_verdicts_triv]
-  all_goals
-    cases Result.ok_injective hnew
-    rfl
-
-private theorem mem_of_mapM_some {α β : Type} {f : α → Option β} :
-    ∀ {xs : List α} {ys : List β}, xs.mapM f = some ys → ∀ {y}, y ∈ ys → ∃ x ∈ xs, f x = some y
-  | [], _, h, _, hy => by simp at h; subst h; cases hy
-  | x :: xs, ys, h, y, hy => by
-    rw [List.mapM_cons] at h
-    cases hfx : f x with
-    | none => simp [hfx] at h
-    | some b =>
-      cases hrest : xs.mapM f with
-      | none => simp [hfx, hrest] at h
-      | some rest =>
-        simp [hfx, hrest] at h
-        subst h
-        rcases List.mem_cons.mp hy with rfl | hy'
-        · exact ⟨x, List.mem_cons_self, hfx⟩
-        · obtain ⟨x', hx', hfx'⟩ := mem_of_mapM_some hrest hy'
-          exact ⟨x', List.mem_cons_of_mem _ hx', hfx'⟩
-
-private theorem rawTermDenotes_det_local {nodes : Nat → Option expr_ast.Node} {e : U32} {r₁ r₂ : RawTerm}
-    (h₁ : RawTermDenotes nodes e r₁) (h₂ : RawTermDenotes nodes e r₂) : r₁ = r₂ := by
-  induction h₁ generalizing r₂ with
-  | bound hc => cases h₂ with | bound hc' => rw [hc] at hc'; cases Option.some.inj hc'; rfl | _ => rw [hc] at *; cases Option.some.inj ‹_›
-  | free hc => cases h₂ with | free hc' => rw [hc] at hc'; cases Option.some.inj hc'; rfl | _ => rw [hc] at *; cases Option.some.inj ‹_›
-  | sort hc => cases h₂ with | sort hc' => rw [hc] at hc'; cases Option.some.inj hc'; rfl | _ => rw [hc] at *; cases Option.some.inj ‹_›
-  | const hc => cases h₂ with | const hc' => rw [hc] at hc'; cases Option.some.inj hc'; rfl | _ => rw [hc] at *; cases Option.some.inj ‹_›
-  | natLit hc => cases h₂ with | natLit hc' => rw [hc] at hc'; cases Option.some.inj hc'; rfl | _ => rw [hc] at *; cases Option.some.inj ‹_›
-  | strLit hc => cases h₂ with | strLit hc' => rw [hc] at hc'; cases Option.some.inj hc'; rfl | _ => rw [hc] at *; cases Option.some.inj ‹_›
-  | app hc _ _ ihf iha =>
-    cases h₂ with
-    | app hc' hf ha => rw [hc] at hc'; cases Option.some.inj hc'; rw [ihf hf, iha ha]
-    | _ => rw [hc] at *; cases Option.some.inj ‹_›
-  | lam hc _ _ ihd ihb =>
-    cases h₂ with
-    | lam hc' hd hb => rw [hc] at hc'; cases Option.some.inj hc'; rw [ihd hd, ihb hb]
-    | _ => rw [hc] at *; cases Option.some.inj ‹_›
-  | pi hc _ _ ihd ihb =>
-    cases h₂ with
-    | pi hc' hd hb => rw [hc] at hc'; cases Option.some.inj hc'; rw [ihd hd, ihb hb]
-    | _ => rw [hc] at *; cases Option.some.inj ‹_›
-  | letE hc _ _ _ iht ihv ihb =>
-    cases h₂ with
-    | letE hc' ht hv hb => rw [hc] at hc'; cases Option.some.inj hc'; rw [iht ht, ihv hv, ihb hb]
-    | _ => rw [hc] at *; cases Option.some.inj ‹_›
-  | proj hc _ iha =>
-    cases h₂ with
-    | proj hc' ha => rw [hc] at hc'; cases Option.some.inj hc'; rw [iha ha]
-    | _ => rw [hc] at *; cases Option.some.inj ‹_›
+  reduce_lets hnew
+  obtain ⟨_, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew; obtain ⟨_, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew; obtain ⟨_, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew; obtain ⟨_, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨_, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew; obtain ⟨_, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew; obtain ⟨_, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew; obtain ⟨_, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨_, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew; obtain ⟨_, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew; obtain ⟨_, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew; obtain ⟨_, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨_, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew; obtain ⟨_, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew; obtain ⟨_, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew; obtain ⟨_, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  cases Result.ok_injective hnew; rfl
 
 private theorem blockLayoutPos_k_nfields_zero {rows₀ : List Model.Row} {b0 : BlockDecl}
     {syn : Model.BlockSyn b0} {rs0 : List Model.Row}
@@ -26624,17 +26575,17 @@ private theorem blockLayoutPos_k_nfields_zero {rows₀ : List Model.Row} {b0 : B
     unfold Model.RestoreViewsT at hR
     split at hR
     · cases Option.some.inj hR; exact ⟨m, hm, rfl, fun gr hgr => ⟨gr, hgr, rfl⟩⟩
-    · obtain ⟨m0, hm0, hstep⟩ := mem_of_mapM_some hR hm
+    · obtain ⟨m0, hm0, hstep⟩ := Leap.Image.mapM_mem hR _ hm
       simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hstep
       obtain ⟨ty, -, rs1, hrs1, rfl⟩ := hstep
       refine ⟨m0, hm0, rfl, fun gr hgr => ?_⟩
-      obtain ⟨gr0, hgr0, hgrStep⟩ := mem_of_mapM_some hrs1 hgr
+      obtain ⟨gr0, hgr0, hgrStep⟩ := Leap.Image.mapM_mem hrs1 _ hgr
       simp only [Option.map_eq_some_iff] at hgrStep
       obtain ⟨rhs, -, rfl⟩ := hgrStep
       exact ⟨gr0, hgr0, rfl⟩
   obtain ⟨gi, hgiMem, -, hgiNfields, -, -, -⟩ := forall₂_mem_left_mem hRulesF2 hru
   have hGM : syn.restored[idx - (b0.types.length + totalCtorsT b0)] ∈ syn.restored := List.getElem_mem hRecIdx
-  obtain ⟨m, hmPkg, hToMStep⟩ := mem_of_mapM_some hToM hGM
+  obtain ⟨m, hmPkg, hToMStep⟩ := Leap.Image.mapM_mem hToM _ hGM
   have hmInfo : m.k = syn.restored[idx - (b0.types.length + totalCtorsT b0)].k ∧
       ∀ r1 ∈ syn.restored[idx - (b0.types.length + totalCtorsT b0)].rules, ∃ gr ∈ m.rules, gr.2.1 = r1.nfields := by
     unfold Model.GeneratedMemberG.toMemberT? at hToMStep
@@ -26652,7 +26603,7 @@ private theorem blockLayoutPos_k_nfields_zero {rows₀ : List Model.Row} {b0 : B
     obtain ⟨tyM, -, rulesM, hmr, hEqMem⟩ := hToMStep
     rw [← hEqMem]
     refine ⟨rfl, fun r1 hr1 => ?_⟩
-    obtain ⟨gr, hgr, hgrStep⟩ := mem_of_mapM_some hmr hr1
+    obtain ⟨gr, hgr, hgrStep⟩ := Leap.Image.mapM_mem hmr _ hr1
     rcases gr with ⟨grHd, grNf, grRhs⟩
     cases hgr1 : grHd <;> simp only [hgr1] at hgrStep
     case privFam => cases hgrStep
@@ -26987,13 +26938,6 @@ private theorem cTermFrees_false_of_closed {t : term.Terms} {e : U32} {i : Nat}
   obtain ⟨v, _, hv⟩ := freeIn_of_cTermFrees (fun _ => rfl) hf hr
   exact hsc.of_raw hr v hv
 
-private theorem cone_lit_bv_eq (str : String) (nm : Model.Name)
-    (hlen : str.length ≤ 1000) (hascii : ∀ c ∈ str.toList, c.toNat < 128)
-    (hbytes : str.toList.map Char.toNat = joinBytes nm) :
-    bv (toStr str) = joinBytes nm := by
-  unfold bv
-  rw [toStr_ascii (lit_fits str hlen) hascii, hbytes]
-
 private theorem block_flat_known_slot_in_cone {s₁ s4 out : parse.Input} {k : Model.K} {g : RepGhost}
     {rows : List Model.Row} {rows3 : U32 → Option env.Decl} {sp : List Model.Name} {dBlock : Model.Decl}
     {rs : List Model.Row} {ctx4 : synthetic.Context} {kn4 : nbe.Known} {W4 : Layered.Nbe.World}
@@ -27087,35 +27031,11 @@ private theorem block_flat_old_recursor_unsafe {k : Model.K} (hinv : Model.Inv k
     ∃ b0, Model.BlockUnsafeLayout b0 e.rows := by
   obtain ⟨ei, hei, heq⟩ := List.getElem_of_mem heMem
   have hro := hinv.rows ei e (by rw [← heq]; exact List.getElem?_eq_getElem hei)
-  cases hdecl : e.decl with
-  | «axiom» _ u =>
-    rw [hdecl] at hro; cases u with
-    | false => obtain ⟨_, _, _, hrs⟩ := hro; rw [hrs, List.mem_singleton] at hr0E; subst hr0E; cases hm
-    | true => obtain ⟨_, _, _, _, hrs⟩ := hro; rw [hrs, List.mem_singleton] at hr0E; subst hr0E; cases hm
-  | definition _ _ _ sf =>
-    rw [hdecl] at hro; cases sf with
-    | safe => obtain ⟨_, _, _, hrs⟩ := hro; rw [hrs, List.mem_singleton] at hr0E; subst hr0E; cases hm
-    | «unsafe» => obtain ⟨_, _, _, _, hrs⟩ := hro; rw [hrs, List.mem_singleton] at hr0E; subst hr0E; cases hm
-    | «partial» => obtain ⟨_, _, _, _, hrs⟩ := hro; rw [hrs, List.mem_singleton] at hr0E; subst hr0E; cases hm
-  | «theorem» _ _ =>
-    rw [hdecl] at hro; obtain ⟨_, _, _, hrs⟩ := hro; rw [hrs, List.mem_singleton] at hr0E; subst hr0E; cases hm
-  | «opaque» _ _ u =>
-    rw [hdecl] at hro; cases u with
-    | false => obtain ⟨_, _, _, hrs⟩ := hro; rw [hrs, List.mem_singleton] at hr0E; subst hr0E; cases hm
-    | true => obtain ⟨_, _, _, _, hrs⟩ := hro; rw [hrs, List.mem_singleton] at hr0E; subst hr0E; cases hm
-  | quotient _ _ =>
-    rw [hdecl] at hro; obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hrs⟩ := hro
-    rw [hrs, List.mem_singleton] at hr0E; subst hr0E; cases hm
-  | mutualDefs _ _ =>
-    rw [hdecl] at hro; obtain ⟨_, _, _, _, hrs⟩ := hro; rw [hrs] at hr0E
-    obtain ⟨_, _, rfl⟩ := List.mem_map.mp hr0E; cases hm
-  | «inductive» np0 types0 =>
-    rw [hdecl] at hro; obtain ⟨_, _, hlay⟩ := hro
-    split at hlay
-    · exact ⟨⟨np0, types0⟩, hlay⟩
-    · obtain ⟨syn, hpos⟩ := hlay
-      have := (hpos.2.2.2.2.2.2.2.2.1 r0 hr0E).1
-      rw [hr0Unsafe] at this; cases this
+  obtain ⟨np0, types0, -, hlay⟩ := hro.recursor_in_inductive hr0E ⟨_, _, _, _, _, _, _, hm⟩
+  rcases hlay with hU | ⟨_, hpos⟩
+  · exact ⟨⟨np0, types0⟩, hU⟩
+  · have hSafe := (hpos.2.2.2.2.2.2.2.2.1 r0 hr0E).1
+    rw [hSafe] at hr0Unsafe; cases hr0Unsafe
 
 private theorem block_flat_old_recursor_k_zero {k : Model.K} (hinv : Model.Inv k)
     {e : Model.Entry} (heMem : e ∈ k.entries) {r0 : Model.Row} (hr0E : r0 ∈ e.rows)
@@ -27124,35 +27044,11 @@ private theorem block_flat_old_recursor_k_zero {k : Model.K} (hinv : Model.Inv k
     mrl.nfields = 0 := by
   obtain ⟨ei, hei, heq⟩ := List.getElem_of_mem heMem
   have hro := hinv.rows ei e (by rw [← heq]; exact List.getElem?_eq_getElem hei)
-  cases hdecl : e.decl with
-  | «axiom» _ u =>
-    rw [hdecl] at hro; cases u with
-    | false => obtain ⟨_, _, _, hrs⟩ := hro; rw [hrs, List.mem_singleton] at hr0E; subst hr0E; cases hm
-    | true => obtain ⟨_, _, _, _, hrs⟩ := hro; rw [hrs, List.mem_singleton] at hr0E; subst hr0E; cases hm
-  | definition _ _ _ sf =>
-    rw [hdecl] at hro; cases sf with
-    | safe => obtain ⟨_, _, _, hrs⟩ := hro; rw [hrs, List.mem_singleton] at hr0E; subst hr0E; cases hm
-    | «unsafe» => obtain ⟨_, _, _, _, hrs⟩ := hro; rw [hrs, List.mem_singleton] at hr0E; subst hr0E; cases hm
-    | «partial» => obtain ⟨_, _, _, _, hrs⟩ := hro; rw [hrs, List.mem_singleton] at hr0E; subst hr0E; cases hm
-  | «theorem» _ _ =>
-    rw [hdecl] at hro; obtain ⟨_, _, _, hrs⟩ := hro; rw [hrs, List.mem_singleton] at hr0E; subst hr0E; cases hm
-  | «opaque» _ _ u =>
-    rw [hdecl] at hro; cases u with
-    | false => obtain ⟨_, _, _, hrs⟩ := hro; rw [hrs, List.mem_singleton] at hr0E; subst hr0E; cases hm
-    | true => obtain ⟨_, _, _, _, hrs⟩ := hro; rw [hrs, List.mem_singleton] at hr0E; subst hr0E; cases hm
-  | quotient _ _ =>
-    rw [hdecl] at hro; obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hrs⟩ := hro
-    rw [hrs, List.mem_singleton] at hr0E; subst hr0E; cases hm
-  | mutualDefs _ _ =>
-    rw [hdecl] at hro; obtain ⟨_, _, _, _, hrs⟩ := hro; rw [hrs] at hr0E
-    obtain ⟨_, _, rfl⟩ := List.mem_map.mp hr0E; cases hm
-  | «inductive» np0 types0 =>
-    rw [hdecl] at hro; obtain ⟨_, _, hlay⟩ := hro
-    split at hlay
-    · have hURules := hlay.choose_spec.choose_spec.choose_spec.choose_spec.choose_spec.choose_spec.2.2.2.2.2.2.2.2.2.2.2
-      exact (hURules r0 hr0E _ _ _ _ _ _ _ hm mrl hmrlMem).2 rfl
-    · obtain ⟨syn, hpos⟩ := hlay
-      exact blockLayoutPos_k_nfields_zero hpos hr0E hm hmrlMem
+  obtain ⟨_, _, -, hlay⟩ := hro.recursor_in_inductive hr0E ⟨_, _, _, _, _, _, _, hm⟩
+  rcases hlay with hU | ⟨_, hpos⟩
+  · have hURules := hU.choose_spec.choose_spec.choose_spec.choose_spec.choose_spec.choose_spec.2.2.2.2.2.2.2.2.2.2.2
+    exact (hURules r0 hr0E _ _ _ _ _ _ _ hm mrl hmrlMem).2 rfl
+  · exact blockLayoutPos_k_nfields_zero hpos hr0E hm hmrlMem
 
 private theorem block_flat_old_ind_ctor_row {k : Model.K} (hinv : Model.Inv k)
     {e : Model.Entry} (heMem : e ∈ k.entries) {r0 : Model.Row} (hr0E : r0 ∈ e.rows)
@@ -27231,7 +27127,7 @@ private theorem block_flat_old_ind_ctor_row {k : Model.K} (hinv : Model.Inv k)
       have hrcS := hAllS rc hrcMem
       exact ⟨rc, hrcMem, hrcSig.1.symm.trans hct0Nm, by simp [Model.Row.safe, hrcS.1, hrcS.2], np0, types0, rfl⟩
 
-private theorem block_flat_known_allowed_nat {s₁ s4 out : parse.Input} {k : Model.K} {g : RepGhost}
+private theorem block_flat_known_allowed {s₁ s4 out : parse.Input} {k : Model.K} {g : RepGhost}
     {rows : List Model.Row} {rows3 : U32 → Option env.Decl} {sp : List Model.Name} {dBlock : Model.Decl}
     {rs : List Model.Row} {ctx4 : synthetic.Context} {ck4 : check.Checker}
     (hin : BlockInputNeutral s₁ k g rows)
@@ -27248,11 +27144,17 @@ private theorem block_flat_known_allowed_nat {s₁ s4 out : parse.Input} {k : Mo
     let K (h : U32) : Prop := ∃ nm, DenotesName out h nm ∧
       (nm ∈ rs.map (·.name) ∨ nm ∈ dBlock.mentions ∨ nm ∈ sp ∨
         ∃ row ∈ Model.cone sp k.entries dBlock List.nil, row.name = nm)
-    (∀ n, (engineWorld ck4.en).known.nat = some n → SafeAllowed (engineWorld ck4.en) K n) ∧
-    (∀ n, (engineWorld ck4.en).known.nat_zero = some n → SafeAllowed (engineWorld ck4.en) K n) ∧
-    (∀ n, (engineWorld ck4.en).known.nat_succ = some n → SafeAllowed (engineWorld ck4.en) K n) ∧
-    (∀ n, (engineWorld ck4.en).known.bool_true = some n → SafeAllowed (engineWorld ck4.en) K n) ∧
-    (∀ n, (engineWorld ck4.en).known.bool_false = some n → SafeAllowed (engineWorld ck4.en) K n) := by
+    ((∀ n, (engineWorld ck4.en).known.nat = some n → SafeAllowed (engineWorld ck4.en) K n) ∧
+     (∀ n, (engineWorld ck4.en).known.nat_zero = some n → SafeAllowed (engineWorld ck4.en) K n) ∧
+     (∀ n, (engineWorld ck4.en).known.nat_succ = some n → SafeAllowed (engineWorld ck4.en) K n) ∧
+     (∀ n, (engineWorld ck4.en).known.bool_true = some n → SafeAllowed (engineWorld ck4.en) K n) ∧
+     (∀ n, (engineWorld ck4.en).known.bool_false = some n → SafeAllowed (engineWorld ck4.en) K n)) ∧
+    ((∀ n, (engineWorld ck4.en).known.string = some n → SafeAllowed (engineWorld ck4.en) K n) ∧
+     (∀ n, (engineWorld ck4.en).known.string_of_list = some n → SafeAllowed (engineWorld ck4.en) K n) ∧
+     (∀ n, (engineWorld ck4.en).known.char_ = some n → SafeAllowed (engineWorld ck4.en) K n) ∧
+     (∀ n, (engineWorld ck4.en).known.char_of_nat = some n → SafeAllowed (engineWorld ck4.en) K n) ∧
+     (∀ n, (engineWorld ck4.en).known.list_nil = some n → SafeAllowed (engineWorld ck4.en) K n) ∧
+     (∀ n, (engineWorld ck4.en).known.list_cons = some n → SafeAllowed (engineWorld ck4.en) K n)) := by
   have hSlot := fun (slot : Nat) (nm : Model.Name) (txt : Str) (hFixSp : nm ∈ fixedSpellings)
       (hFixM : nm ∈ Model.fixedNames) (hSpM : nm ∈ Model.spelledNames)
       (hSpText : SpellingText txt) (hBv : bv txt = joinBytes nm)
@@ -27261,60 +27163,29 @@ private theorem block_flat_known_allowed_nat {s₁ s4 out : parse.Input} {k : Mo
     block_flat_known_slot_in_cone (s4 := s4) (dBlock := dBlock)
       hin hsp hKnown4 hSpAg4 hViews hExt14N hExt1O hKeys4 hWDecl hSplit'
       hFixSp hFixM hSpM hSpText hBv hST hSO
-  exact ⟨fun n hn => hSlot 0 `Nat (toStr "Nat") (by decide) (by decide) (by decide)
-      ⟨11, by rw [spellings_val]; rfl⟩ (cone_lit_bv_eq "Nat" `Nat (by decide) (by simp) (by decide)) rfl n (by simp [engineWorld] at hn; simp [knownOptions, hn]),
-    fun n hn => hSlot 1 `Nat.zero (toStr "Nat.zero") (by decide) (by decide) (by decide)
-      ⟨13, by rw [spellings_val]; rfl⟩ (cone_lit_bv_eq "Nat.zero" `Nat.zero (by decide) (by simp) (by decide)) rfl n (by simp [engineWorld] at hn; simp [knownOptions, hn]),
-    fun n hn => hSlot 2 `Nat.succ (toStr "Nat.succ") (by decide) (by decide) (by decide)
-      ⟨12, by rw [spellings_val]; rfl⟩ (cone_lit_bv_eq "Nat.succ" `Nat.succ (by decide) (by simp) (by decide)) rfl n (by simp [engineWorld] at hn; simp [knownOptions, hn]),
-    fun n hn => hSlot 10 `Bool.true (toStr "Bool.true") (by decide) (by decide) (by decide)
-      ⟨3, by rw [spellings_val]; rfl⟩ (cone_lit_bv_eq "Bool.true" `Bool.true (by decide) (by simp) (by decide)) rfl n (by simp [engineWorld] at hn; simp [knownOptions, hn]),
-    fun n hn => hSlot 11 `Bool.false (toStr "Bool.false") (by decide) (by decide) (by decide)
-      ⟨2, by rw [spellings_val]; rfl⟩ (cone_lit_bv_eq "Bool.false" `Bool.false (by decide) (by simp) (by decide)) rfl n (by simp [engineWorld] at hn; simp [knownOptions, hn])⟩
-
-private theorem block_flat_known_allowed_str {s₁ s4 out : parse.Input} {k : Model.K} {g : RepGhost}
-    {rows : List Model.Row} {rows3 : U32 → Option env.Decl} {sp : List Model.Name} {dBlock : Model.Decl}
-    {rs : List Model.Row} {ctx4 : synthetic.Context} {ck4 : check.Checker}
-    (hin : BlockInputNeutral s₁ k g rows)
-    (hsp : BlockStageSpells s₁ sp)
-    (hKnown4 : KnownResolutions s4.env ctx4 ck4.en.known)
-    (hSpAg4 : SpellingAgrees s4 ctx4)
-    (hViews : s4.views = s₁.views)
-    (hExt14N : ArenaExtends s₁.env.names s4.env.names)
-    (hExt1O : ArenasExtend s₁ out)
-    (hKeys4 : NameKeysOK s4.env)
-    (hWDecl : ∀ n, (engineWorld ck4.en).decl n = (rows3 n).map declInfo)
-    (hSplit' : ∀ h d, rows3 h = some d →
-      (∃ nm, DenotesName out h nm ∧ nm ∈ rs.map (·.name)) ∨ g.rows h = some d) :
-    let K (h : U32) : Prop := ∃ nm, DenotesName out h nm ∧
-      (nm ∈ rs.map (·.name) ∨ nm ∈ dBlock.mentions ∨ nm ∈ sp ∨
-        ∃ row ∈ Model.cone sp k.entries dBlock List.nil, row.name = nm)
-    (∀ n, (engineWorld ck4.en).known.string = some n → SafeAllowed (engineWorld ck4.en) K n) ∧
-    (∀ n, (engineWorld ck4.en).known.string_of_list = some n → SafeAllowed (engineWorld ck4.en) K n) ∧
-    (∀ n, (engineWorld ck4.en).known.char_ = some n → SafeAllowed (engineWorld ck4.en) K n) ∧
-    (∀ n, (engineWorld ck4.en).known.char_of_nat = some n → SafeAllowed (engineWorld ck4.en) K n) ∧
-    (∀ n, (engineWorld ck4.en).known.list_nil = some n → SafeAllowed (engineWorld ck4.en) K n) ∧
-    (∀ n, (engineWorld ck4.en).known.list_cons = some n → SafeAllowed (engineWorld ck4.en) K n) := by
-  have hSlot := fun (slot : Nat) (nm : Model.Name) (txt : Str) (hFixSp : nm ∈ fixedSpellings)
-      (hFixM : nm ∈ Model.fixedNames) (hSpM : nm ∈ Model.spelledNames)
-      (hSpText : SpellingText txt) (hBv : bv txt = joinBytes nm)
-      (hST : (knownTexts.map toStr)[slot]? = some txt)
-      (n : U32) (hSO : (knownOptions ck4.en.known)[slot]? = some (some n)) =>
-    block_flat_known_slot_in_cone (s4 := s4) (dBlock := dBlock)
-      hin hsp hKnown4 hSpAg4 hViews hExt14N hExt1O hKeys4 hWDecl hSplit'
-      hFixSp hFixM hSpM hSpText hBv hST hSO
-  exact ⟨fun n hn => hSlot 3 `String (toStr "String") (by decide) (by decide) (by decide)
-      ⟨17, by rw [spellings_val]; rfl⟩ (cone_lit_bv_eq "String" `String (by decide) (by simp) (by decide)) rfl n (by simp [engineWorld] at hn; simp [knownOptions, hn]),
-    fun n hn => hSlot 4 `String.ofList (toStr "String.ofList") (by decide) (by decide) (by decide)
-      ⟨18, by rw [spellings_val]; rfl⟩ (cone_lit_bv_eq "String.ofList" `String.ofList (by decide) (by simp) (by decide)) rfl n (by simp [engineWorld] at hn; simp [knownOptions, hn]),
-    fun n hn => hSlot 5 `Char (toStr "Char") (by decide) (by decide) (by decide)
-      ⟨4, by rw [spellings_val]; rfl⟩ (cone_lit_bv_eq "Char" `Char (by decide) (by simp) (by decide)) rfl n (by simp [engineWorld] at hn; simp [knownOptions, hn]),
-    fun n hn => hSlot 6 `Char.ofNat (toStr "Char.ofNat") (by decide) (by decide) (by decide)
-      ⟨5, by rw [spellings_val]; rfl⟩ (cone_lit_bv_eq "Char.ofNat" `Char.ofNat (by decide) (by simp) (by decide)) rfl n (by simp [engineWorld] at hn; simp [knownOptions, hn]),
-    fun n hn => hSlot 8 `List.nil (toStr "List.nil") (by decide) (by decide) (by decide)
-      ⟨10, by rw [spellings_val]; rfl⟩ (cone_lit_bv_eq "List.nil" `List.nil (by decide) (by simp) (by decide)) rfl n (by simp [engineWorld] at hn; simp [knownOptions, hn]),
-    fun n hn => hSlot 9 `List.cons (toStr "List.cons") (by decide) (by decide) (by decide)
-      ⟨9, by rw [spellings_val]; rfl⟩ (cone_lit_bv_eq "List.cons" `List.cons (by decide) (by simp) (by decide)) rfl n (by simp [engineWorld] at hn; simp [knownOptions, hn])⟩
+  exact ⟨
+    ⟨fun n hn => hSlot 0 `Nat (toStr "Nat") (by decide) (by decide) (by decide)
+        ⟨11, by rw [spellings_val]; rfl⟩ (lit_bv_eq "Nat" `Nat (by decide) (by simp) (by decide)) rfl n (by dsimp only [knownOptions]; exact congrArg some hn),
+     fun n hn => hSlot 1 `Nat.zero (toStr "Nat.zero") (by decide) (by decide) (by decide)
+        ⟨13, by rw [spellings_val]; rfl⟩ (lit_bv_eq "Nat.zero" `Nat.zero (by decide) (by simp) (by decide)) rfl n (by dsimp only [knownOptions]; exact congrArg some hn),
+     fun n hn => hSlot 2 `Nat.succ (toStr "Nat.succ") (by decide) (by decide) (by decide)
+        ⟨12, by rw [spellings_val]; rfl⟩ (lit_bv_eq "Nat.succ" `Nat.succ (by decide) (by simp) (by decide)) rfl n (by dsimp only [knownOptions]; exact congrArg some hn),
+     fun n hn => hSlot 10 `Bool.true (toStr "Bool.true") (by decide) (by decide) (by decide)
+        ⟨3, by rw [spellings_val]; rfl⟩ (lit_bv_eq "Bool.true" `Bool.true (by decide) (by simp) (by decide)) rfl n (by dsimp only [knownOptions]; exact congrArg some hn),
+     fun n hn => hSlot 11 `Bool.false (toStr "Bool.false") (by decide) (by decide) (by decide)
+        ⟨2, by rw [spellings_val]; rfl⟩ (lit_bv_eq "Bool.false" `Bool.false (by decide) (by simp) (by decide)) rfl n (by dsimp only [knownOptions]; exact congrArg some hn)⟩,
+    ⟨fun n hn => hSlot 3 `String (toStr "String") (by decide) (by decide) (by decide)
+        ⟨17, by rw [spellings_val]; rfl⟩ (lit_bv_eq "String" `String (by decide) (by simp) (by decide)) rfl n (by dsimp only [knownOptions]; exact congrArg some hn),
+     fun n hn => hSlot 4 `String.ofList (toStr "String.ofList") (by decide) (by decide) (by decide)
+        ⟨18, by rw [spellings_val]; rfl⟩ (lit_bv_eq "String.ofList" `String.ofList (by decide) (by simp) (by decide)) rfl n (by dsimp only [knownOptions]; exact congrArg some hn),
+     fun n hn => hSlot 5 `Char (toStr "Char") (by decide) (by decide) (by decide)
+        ⟨4, by rw [spellings_val]; rfl⟩ (lit_bv_eq "Char" `Char (by decide) (by simp) (by decide)) rfl n (by dsimp only [knownOptions]; exact congrArg some hn),
+     fun n hn => hSlot 6 `Char.ofNat (toStr "Char.ofNat") (by decide) (by decide) (by decide)
+        ⟨5, by rw [spellings_val]; rfl⟩ (lit_bv_eq "Char.ofNat" `Char.ofNat (by decide) (by simp) (by decide)) rfl n (by dsimp only [knownOptions]; exact congrArg some hn),
+     fun n hn => hSlot 8 `List.nil (toStr "List.nil") (by decide) (by decide) (by decide)
+        ⟨10, by rw [spellings_val]; rfl⟩ (lit_bv_eq "List.nil" `List.nil (by decide) (by simp) (by decide)) rfl n (by dsimp only [knownOptions]; exact congrArg some hn),
+     fun n hn => hSlot 9 `List.cons (toStr "List.cons") (by decide) (by decide) (by decide)
+        ⟨9, by rw [spellings_val]; rfl⟩ (lit_bv_eq "List.cons" `List.cons (by decide) (by simp) (by decide)) rfl n (by dsimp only [knownOptions]; exact congrArg some hn)⟩⟩
 
 private theorem block_flat_rows3_facts {s₁ cur out : parse.Input}
     {k : Model.K} {g : RepGhost} {rows : List Model.Row}
@@ -27817,11 +27688,11 @@ private theorem block_flat_coneWorld {s₁ cur before3 out : parse.Input}
           refine ⟨⟨declInfo rawC, by rw [hWDecl, hr3C]; rfl,
             ⟨hDenC.unsafeEq.trans hrcSafe.1, hDenC.partialEq.trans hrcSafe.2⟩⟩,
             rc.name, hRawCNm ▸ hDenC.name.mono hExt1O, Or.inr (Or.inr (Or.inr ⟨rc, hrcCone, rfl⟩))⟩
-    · exact block_flat_known_allowed_nat (s4 := { before3 with t := t7, env := e7 }) (dBlock := dBlock)
-        hin hsp hKnown4 hSpAg4 hViews hExt14N hExt1O hKeys4 hWDecl hSplit'
+    · exact (block_flat_known_allowed (s4 := { before3 with t := t7, env := e7 }) (dBlock := dBlock)
+        hin hsp hKnown4 hSpAg4 hViews hExt14N hExt1O hKeys4 hWDecl hSplit').1
     · intro _
-      exact block_flat_known_allowed_str (s4 := { before3 with t := t7, env := e7 }) (dBlock := dBlock)
-        hin hsp hKnown4 hSpAg4 hViews hExt14N hExt1O hKeys4 hWDecl hSplit'
+      exact (block_flat_known_allowed (s4 := { before3 with t := t7, env := e7 }) (dBlock := dBlock)
+        hin hsp hKnown4 hSpAg4 hViews hExt14N hExt1O hKeys4 hWDecl hSplit').2
   exact ⟨hCW, hSafeDefOld, hFormerMemRs, hCtorMemRs⟩
 
 private theorem block_flat_shapes_const {s₁ cur out : parse.Input}
@@ -27903,7 +27774,7 @@ private theorem block_flat_shapes_const {s₁ cur out : parse.Input}
         have hle := arenaLen_le_of_extends hstN.store.terms.store.terms.store.packed ho3.store.terms.store.packed hxCur2.packed
         exact Nat.lt_of_lt_of_le h0 hle
       obtain ⟨r2, hr2⟩ := ho3.store.terms.decodes _ hTyLt
-      have hEq := rawTermDenotes_det_local (hr2.mono hx24.cells) hCrJ.2.1
+      have hEq := RawTermDenotes.functional (hr2.mono hx24.cells) hCrJ.2.1
       exact hEq ▸ hr2
     · refine List.forall₂_iff_get.mpr ⟨hCrJ.2.2.length_eq, fun m hm1 hm2 => ?_⟩
       have hShM := forall₂_getElem hCrJ.2.2 m hm1 hm2
@@ -27928,7 +27799,7 @@ private theorem block_flat_shapes_const {s₁ cur out : parse.Input}
             hShB2 (shapes.val[j]'hjS) (List.getElem_mem hjS) (some (eSh, nSh))
               (by rw [← hso]; exact List.getElem_mem hm1) eSh nSh rfl
           obtain ⟨r2, hr2⟩ := ho3.store.terms.decodes eSh heLt
-          have hEq := rawTermDenotes_det_local (hr2.mono hx24.cells) hrSh
+          have hEq := RawTermDenotes.functional (hr2.mono hx24.cells) hrSh
           exact ⟨hEq ▸ hr2, hnEq⟩
   have hDefEnd2 : ∀ n d val hints,
       (ds.foldl (fun (r : U32 → Option env.Decl) (x : env.Decl) => Function.update r x.name (some x)) g.rows) n = some d →
@@ -28242,28 +28113,11 @@ private theorem block_flat_refs_cone {s₁ cur before3 out : parse.Input}
         ∀ nm' ∈ tm.mentions, inCone nm' := by
       intro e tm raw hDenE hRawE hConeE hSafeE nm' hnm'
       obtain ⟨c, hConstC, hNamesC, hDenC⟩ := denotesTerm_rawTermDenotes_constIn hxN8O hDenE hRawE nm' hnm'
-      obtain ⟨rowC, hRow4C, hRowU, hRowP⟩ := hSafeE c hNamesC
-      by_cases hInGen : ∃ dg ∈ generated.val, dg.name = c
-      · obtain ⟨dg, hdgMem, rfl⟩ := hInGen
+      have hGenK : ∀ dg ∈ generated.val, K dg.name := fun dg hdgMem => by
         obtain ⟨rg, hrgMem, hdenRg⟩ := forall₂_mem_left_mem hdenG hdgMem
-        have hNmEq : nm' = rg.name := DenotesName.functional hDenC hdenRg.name
-        exact Or.inl (hNmEq ▸ List.mem_map.mpr ⟨rg, by rw [hrsSplit]; exact List.mem_append_right _ hrgMem, rfl⟩)
-      · push Not at hInGen
-        have hNoGen : ∀ x ∈ generated.val.map clearRules, x.name ≠ c := by
-          intro x hx hEq
-          obtain ⟨dg, hdgMem, rfl⟩ := List.mem_map.mp hx
-          have hNameClr : (clearRules dg).name = dg.name := by unfold clearRules; split <;> rfl
-          exact hInGen dg hdgMem (hNameClr.symm.trans hEq)
-        have hRow3C : rows3 c = some rowC :=
-          (rowsAfter_of_fresh (rows := rows3) (generated.val.map clearRules) hNoGen).symm.trans hRow4C
-        have hSafeDeclC : SafeDecl (engineWorld ck4.en) c :=
-          ⟨declInfo rowC, by
-            rw [engineWorld_decl_rows ho7.env.table]
-            change Option.map declInfo (rows3 c) = some (declInfo rowC)
-            rw [hRow3C]; rfl, ⟨hRowU, hRowP⟩⟩
-        obtain ⟨nm2, hDen2, hInC2⟩ := hConeE c hConstC hSafeDeclC
-        have hEqNm : nm' = nm2 := DenotesName.functional hDenC hDen2
-        exact hEqNm ▸ hInC2
+        exact ⟨rg.name, hdenRg.name, Or.inl (List.mem_map.mpr ⟨rg, by rw [hrsSplit]; exact List.mem_append_right _ hrgMem, rfl⟩)⟩
+      obtain ⟨nm2, hDen2, hInC2⟩ := safeAllowed_to_K_of_clearRules ho7.env.table hNamesC hSafeE hGenK (hConeE c hConstC)
+      exact (DenotesName.functional hDenC hDen2) ▸ hInC2
     rcases List.mem_append.mp hnm with hTy | hKind
     · obtain ⟨tyRaw, hTyRaw⟩ := hEnd4Phys.terms.terms.store.terms.decodes d.ty hDeclB.1
       exact hSafeToInCone hdenG'.type hTyRaw (hConeTy tyRaw hTyRaw) hSafeTy nm hTy
@@ -28291,243 +28145,135 @@ private theorem block_flat_refs_cone {s₁ cur before3 out : parse.Input}
           exact hSafeToInCone hDenRl.2.2 hRhsRaw (hConeRls _ _ _ _ _ _ _ hdK rawRl hrawRlMem rhsRaw hRhsRaw)
             (hSafeRls _ _ _ _ _ _ _ hdK rawRl hrawRlMem) nm hRhsMent
 
-private theorem block_flat_written_safe {s₁ cur out : parse.Input}
+private theorem block_flat_written_safe_tail {s₁ cur out : parse.Input}
     {checks outStore : nbe.Store} {k : Model.K} {g : RepGhost} {rows : List Model.Row}
     {b : BlockDecl} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {first : inductive.Ind} {ps : List Model.Name}
-    {recnames : alloc.vec.Vec U32} {used : NameSet} {generated : alloc.vec.Vec env.Decl}
-    {recursive reflexive : Bool} {res : U32} {idx : alloc.vec.Vec U32}
+    {recnames params levels : alloc.vec.Vec U32} {used : NameSet}
+    {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))}
+    {generated : alloc.vec.Vec env.Decl} {recursive : Bool} {res : U32} {idx : alloc.vec.Vec U32}
+    {ck1 end2 : check.Checker} {G1 G3 : Layered.Nbe.Physical.Ghost} {Δ1 Δ3 : Layered.Nbe.Ctx}
+    {ul : Layered.Nbe.Lvl} {ds : List env.Decl}
     (hfront : BlockFrontOut s₁ k g rows inds ctors header b first ps recnames used cur checks)
-    (hsafe : blockSafeB b = true)
-    (hgen : inductive.generate cur checks (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
-        (alloc.vec.Vec.deref recnames) = .ok (.Ok (generated, recursive, reflexive, res, idx), out, outStore))
+    (hsafe : blockSafeB b = true) (hSafe : first.d.unsafe_ = false)
     (hpost : BlockStageNeutral s₁ g rows (blockFlatStageRaw first inds ctors header.names generated recursive res idx)
-      out outStore) :
-    (∀ d ∈ blockFinalFormerRows inds.val recursive reflexive 0#usize res idx.val ++
-        blockCtorRows first (alloc.vec.Vec.deref ctors), ∀ m, MentionsName out.t d.ty m →
-      ∃ d', rowsAfter g.rows (blockFlatStageRaw first inds ctors header.names generated recursive res idx) m = some d' ∧
-        d'.unsafe_ = false ∧ d'.«partial» = false) :=
-  by
-  have hstN := hfront.safe hsafe
+      out outStore)
+    (hStageNodup : ((blockFlatStageRaw first inds ctors header.names generated recursive res idx).map (·.name)).Nodup)
+    (hEnv1 : EnvOK ck1.en.t ck1.en.env ck1.en.context g.rows)
+    (hΔ1u : Δ1.unsafe_ = first.d.unsafe_)
+    (hFormerCerts : ∀ ind ∈ (alloc.vec.Vec.deref inds).val,
+      FormerCert (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params
+        first.params.val ind.d.ty (first.params.val + ind.indices.val) ul)
+    (hdsInd : List.Forall₂ (IndRow first.params recursive (alloc.vec.Vec.deref header.names) res)
+      ((alloc.vec.Vec.deref inds).val.zip idx.val) ds)
+    (ho3 : OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) g.rows) end2.en)
+    (hxNi1 : TermArenasExtend cur.t.scope ck1.en.t.scope)
+    (hxN13 : TermArenasExtend ck1.en.t.scope end2.en.t.scope)
+    (hΔ3u : Δ3.unsafe_ = first.d.unsafe_)
+    (hCtorCerts : List.Forall₂ (fun c sh => ∃ ck0, CtorCert
+      (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) g.rows)
+      (engineWorld end2.en) G3.locals Δ3 ck0 end2 c (alloc.vec.Vec.deref inds)
+      (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul inductive.Fields.Positive sh)
+      (alloc.vec.Vec.deref ctors).val shapes.val)
+    (hxNO : TermArenasExtend cur.t.scope out.t.scope)
+    (hkeepO : ∀ n d, g.rows n = some d →
+      (generated.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+        ((alloc.vec.Vec.deref ctors).val.foldl
+          (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow first.params c)))
+          (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) g.rows))) n = some d)
+    (hEOLive : EnvOK out.t out.env synthetic.Context.LIVE
+      (generated.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+        ((alloc.vec.Vec.deref ctors).val.foldl
+          (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow first.params c)))
+          (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) g.rows)))) :
+    ∀ {reflexive : Bool},
+      ∀ d ∈ blockFinalFormerRows inds.val recursive reflexive 0#usize res idx.val ++
+          blockCtorRows first (alloc.vec.Vec.deref ctors), ∀ m, MentionsName out.t d.ty m →
+        ∃ d', rowsAfter g.rows (blockFlatStageRaw first inds ctors header.names generated recursive res idx) m = some d' ∧
+          d'.unsafe_ = false ∧ d'.«partial» = false := by
+  intro reflexive d hd m hm
   have hinS := hfront.safeInputs hsafe
-  obtain ⟨t, i, univs, levels, params, locals1, binders1, locals2, binders2, names, shapes, onlyProp,
-    kFlag, recPs, elim, p1, ck1, end1, t2, checks1, before2, p2, ck2, end2, t4, checks2, before3,
-    p3, ck3, end3, t6, checks3, t7, e7, p4, ck4, end4, t9, checks4, depCtx, known, without,
-    declared, checked, rulesChecks, hi, hUnivs, hNames, hl1, hb1, hl2, hb2, hLevels, hStart1,
-    hRun1, hParts1, hRecursive, hDeclare2, hStart2, hRun2, hParts2, hDeclare3, hStart3, hRun3,
-    hK, hParts3, hUniv, hStart4, hRun4, hParts4, hDepCtx, hKnown, hDeps, hWithout, hDeclare4,
-    hRules, hInstall⟩ := generate_inner_calls (block_flat_generate_accepted hgen)
-  have heFirst : i = first := by
-    have hi' := Layered.Nbe.slice_index_usize_eq hi
-    have hf := hinS.2.1
-    change (alloc.vec.Vec.deref inds).val[0]? = some i at hi'
-    rw [hi'] at hf
-    exact Option.some.inj hf
-  subst i
-  have hSafe : first.d.unsafe_ = false := (hinS.2.2.1 _ (List.mem_of_getElem? hinS.2.1)).1
-  have hNames' : names.val = inds.val.map (·.d.name) := by simpa only [vec_deref_val] using hNames
-  have hn : names = header.names :=
-    alloc.vec.Vec.ext _ _ (hNames'.trans hfront.denotes.2.2.1.symm)
-  subst names
-  subst univs locals1 binders1 locals2 binders2
-  simp only [check.Checker.into_parts] at hParts1 hParts2 hParts3 hParts4
-  rcases Result.ok_injective hParts1 with ⟨⟩
-  rcases Result.ok_injective hParts2 with ⟨⟩
-  rcases Result.ok_injective hParts3 with ⟨⟩
-  rcases Result.ok_injective hParts4 with ⟨⟩
-  have hT : CacheTrack cur cur :=
-    CacheTrack.start hstN.context hstN.spellingRoute hstN.nameMapTotal hstN.store.envRows hstN.store.keys.tables
-  have hKcur : nbe.Known.new cur.env cur.context = .ok cur.context.known := by
-    have hK1 := p1.knownNew hT.cached
-    rw [p1.ctx_eq] at hK1
-    exact hK1
-  obtain ⟨W0, G0, hstW0, hWExt0⟩ := hstN.storeInv
-  have hW0 : Layered.Nbe.WorldExtends W0 (staticWorld cur.t cur.env cur.context cur.context.known) :=
-    hWExt0 (.inr hfront.tag) cur.context.known hKcur
-  have hrecLen : (alloc.vec.Vec.deref inds).val.length ≤ (alloc.vec.Vec.deref recnames).val.length := by
-    simp only [vec_deref_val, hfront.primaryCount, hfront.recnames.1]
-    exact Nat.le_refl _
-  have hrecBounds : ∀ n ∈ (alloc.vec.Vec.deref recnames).val, n.val < arenaLen cur.env.names := by
-    intro n hn
-    rw [vec_deref_val] at hn
-    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hn
-    have hjB : j < b.types.length := hfront.recnames.1 ▸ hj
-    obtain ⟨n', hn', hdn⟩ := hfront.recnames.2 ⟨j, hjB⟩
-    have heq : n' = recnames.val[j]'hj := Option.some.inj (hn'.symm.trans (List.getElem?_eq_getElem hj))
-    rw [← heq, hstN.store.keys.tables.2.2.1]
-    cases hdn with
-    | str hcell _ _ =>
-      exact Nat.lt_of_not_ge fun hge => by rw [hstN.store.keys.tables.2.1.past _ hge] at hcell; cases hcell
-  obtain ⟨hGenNames0, -⟩ :=
-    block_flat_inserted_names hgen (by simpa only [vec_deref_val, hfront.primaryCount] using hfront.recnames.1)
-  have hStageNodup : (blockFlatStageRaw first inds ctors header.names generated recursive res idx).map (·.name)
-      |>.Nodup := by
-    have hEqNames : (blockFlatStageRaw first inds ctors header.names generated recursive res idx).map (·.name) =
-        (inds.val.zip idx.val).map (fun p => p.1.d.name) ++ ctors.val.map (·.d.name) ++ recnames.val := by
-      simp only [blockFlatStageRaw, blockFormerRows, blockFormerRow, blockCtorRows, List.map_append,
-        List.map_map, Function.comp_def, vec_deref_val]
-      congr 1
-      simpa only [vec_deref_val] using hGenNames0
-    have hZipSub : ∀ (xs : List inductive.Ind) (bs : List U32),
-        ((xs.zip bs).map (fun p => p.1.d.name)).Sublist (xs.map (·.d.name)) := by
-      intro xs
-      induction xs with
-      | nil => intro _; simp
-      | cons x xs ih =>
-        intro bs
-        cases bs with
-        | nil => simp
-        | cons b bs => exact List.Sublist.cons_cons _ (ih bs)
-    rw [hEqNames]
-    have hfr : (inds.val.map (·.d.name) ++ ctors.val.map (·.d.name) ++ recnames.val).Nodup := by
-      simpa only [vec_deref_val] using hfront.fresh.1
-    exact hfr.sublist (((hZipSub inds.val idx.val).append (List.Sublist.refl _)).append (List.Sublist.refl _))
-  have hRowsAfterMem : ∀ (L : List env.Decl) (R : U32 → Option env.Decl), (L.map (·.name)).Nodup →
-      ∀ d ∈ L, rowsAfter R L d.name = some d := by
-    intro L
-    induction L with
-    | nil => intro _ _ d hd; cases hd
-    | cons x L ih =>
-      intro R hnd d hd
-      simp only [List.map_cons, List.nodup_cons] at hnd
-      rcases List.mem_cons.mp hd with rfl | hd
-      · have hfr : ∀ e ∈ L, e.name ≠ d.name := fun e he heq => hnd.1 (List.mem_map.mpr ⟨e, he, heq⟩)
-        exact (rowsAfter_of_fresh (rows := Function.update R d.name (some d)) L hfr).trans (by simp)
-      · exact ih (Function.update R x.name (some x)) hnd.2 d hd
-  have hctorFields : ∀ c ∈ (alloc.vec.Vec.deref ctors).val, c.fields.val ≤ 2 ^ 32 := by
-    intro c hc
-    have hmemS : { c.d with kind := .Constructor c.induct first.params c.fields } ∈
-        blockFlatStageRaw first inds ctors header.names generated recursive res idx :=
-      List.mem_append_left _ (List.mem_append_right _ (List.mem_map.mpr ⟨c, hc, rfl⟩))
-    have hdC : rowsAfter g.rows (blockFlatStageRaw first inds ctors header.names generated recursive res idx)
-        c.d.name = some { c.d with kind := .Constructor c.induct first.params c.fields } :=
-      hRowsAfterMem _ g.rows hStageNodup _ hmemS
-    exact hpost.stageLive.ctorFields c.d.name _ c.induct first.params c.fields hdC rfl
-  have hStageLive : EnvOK cur.t cur.env synthetic.Context.LIVE g.rows := hstN.stageLive
-  have hPost := generate_inner_ok (rows := g.rows) (ctx := synthetic.Context.LIVE) (inp := cur)
-    (inds := alloc.vec.Vec.deref inds) (ctors := alloc.vec.Vec.deref ctors)
-    (recnames := alloc.vec.Vec.deref recnames) (G := G0)
-    hstN.store.terms.store hstN.store.terms.levels hstN.store.terms.inst
-    hStageLive hstN.store.keys.tables hstN.store.compactNone
-    (fun ind hind => (hinS.1.1 ind hind).1.1)
-    (fun c hc => (hinS.1.2 c hc).1.1)
-    (fun ind hind => ⟨hfront.closed.1 ind (by simpa only [vec_deref_val] using hind),
-      fun _ _ _ => hinS.2.2.1 ind hind, (hinS.1.1 ind hind).2.1.1⟩)
-    (fun c hc => ⟨⟨hfront.closed.2 c (by simpa only [vec_deref_val] using hc),
-      fun _ _ _ => ⟨(hinS.2.2.2 c hc).1, (hinS.2.2.2 c hc).2.1⟩, (hinS.1.2 c hc).2.1.1⟩,
-      hctorFields c hc⟩)
-    (fun c hc ind hind => by rw [(hinS.2.2.2 c hc).1, (hinS.2.2.1 ind hind).1])
-    hrecLen hrecBounds
-    (fun _ _ ind _ hind _ _ _ => (hinS.2.2.1 ind (List.mem_of_getElem? hind)).1)
-    p1 p2 p3 p4 hinS.2.1 hLevels hStart1 hRun1 hRecursive hDeclare2 hStart2 hRun2 hDeclare3 hStart3 hRun3
-    hK hUniv hStart4 hRun4 hDepCtx hWithout hDeclare4 hRules hInstall hT hstN.holder hstN.caches.baseHolder hW0 hstW0
-  obtain ⟨G1, Δ1, ul, pqs, ds, G3, Δ3, G5, Δ5, G7, Δ7,
-    hinv1, -, hEnv1, -, -, hΔ1u, -, -, -, -, hFormerCerts, -, -, -, -, -, -, -, -, hCtorsLink, hdsInd, hIdxLen,
-    ⟨hinv3, ho3, -, -, -, -⟩, -, -, -, -, -, hxNi1, hxN13, -, -, hΔ3u, -, hCtorCerts,
-    hinv5, -, -, hxN35, -, -, -, -, -, ht7sc, -, -, hinv7, hWE57, ho7, hck7t, hck7e, hck7c, -, -,
-    -, hIndTys, hIndScoped, hCrsEx, hShLen, -, -, -, -, -, -, -,
-    hxNO, hxLO, hxN5O, -, hxN8O, -, -, hxNamesCO, -, -, -, -, hkeepO, hEOLive, -, -, -, hxKeysCO, hOutEq, -, -,
-    -, -, -, hSpAg4, hSafeO⟩ := hPost
   have hRowsEq : (generated.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
       ((alloc.vec.Vec.deref ctors).val.foldl
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow first.params c)))
         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) g.rows))) =
       rowsAfter g.rows (blockFlatStageRaw first inds ctors header.names generated recursive res idx) :=
     funext fun n => Result.ok_injective ((hEOLive.table.map n).symm.trans (hpost.store.envRows.map n))
-  have hMentionsToC : ∀ {t0 : term.Terms} {e m : U32}, MentionsName t0 e m →
-      Layered.Nbe.CTermNames (fun x => termCell t0.scope x.val) e m := by
-    intro t0 e m hm
-    induction hm with
-    | const h => exact .const h
-    | appL h _ ih => exact .appL h ih
-    | appR h _ ih => exact .appR h ih
-    | lamT h _ ih => exact .lamDom h ih
-    | lamB h _ ih => exact .lamBody h ih
-    | piT h _ ih => exact .piDom h ih
-    | piB h _ ih => exact .piBody h ih
-    | letT h _ ih => exact .letTy h ih
-    | letV h _ ih => exact .letVal h ih
-    | letB h _ ih => exact .letBody h ih
-    | projOwner h => exact .projOwner h
-    | projArg h _ ih => exact .projRecv h ih
-  have hWrittenSafe : ∀ d ∈ blockFinalFormerRows inds.val recursive reflexive 0#usize res idx.val ++
-      blockCtorRows first (alloc.vec.Vec.deref ctors), ∀ m, MentionsName out.t d.ty m →
-      ∃ d', rowsAfter g.rows (blockFlatStageRaw first inds ctors header.names generated recursive res idx) m = some d' ∧
-        d'.unsafe_ = false ∧ d'.«partial» = false := by
-    intro d hd m hm
-    rcases List.mem_append.mp hd with hdF | hdC
-    · simp only [blockFinalFormerRows, List.mem_map] at hdF
-      obtain ⟨⟨ind, lv⟩, hmemZ, rfl⟩ := hdF
-      have hind : ind ∈ (alloc.vec.Vec.deref inds).val := by
-        simpa only [vec_deref_val] using (List.of_mem_zip hmemZ).1
-      obtain ⟨raw, hraw, -⟩ := hfront.closed.1 ind (by simpa only [vec_deref_val] using hind)
-      have hmOutC := hMentionsToC hm
-      have hmCurC : Layered.Nbe.CTermNames (fun x => termCell cur.t.scope x.val) ind.d.ty m :=
-        cTermNames_back (fun e x hc => hxNO.cells e x hc) (fun _ => rfl) hmOutC hraw
-      have hmEnd1C : Layered.Nbe.CTermNames (engineWorld end1.en).node ind.d.ty m :=
-        cTermNames_sub (fun e x hc => hxNi1.cells e x hc) hmCurC
-      obtain ⟨τ, -, -, -, -, -, -, hRep, -⟩ := hFormerCerts ind hind
-      obtain ⟨entry, present, props⟩ := full_infer_head_rows hRep.derives_current hmEnd1C
-      obtain ⟨d', hd', rfl⟩ := engineWorld_decl_some hEnv1.table present
-      obtain ⟨hu', hp'⟩ := props (by rw [hΔ1u, hSafe])
-      exact ⟨d', by rw [← hRowsEq]; exact hkeepO m d' hd', hu', hp'⟩
-    · simp only [blockCtorRows, List.mem_map] at hdC
-      obtain ⟨c, hc, rfl⟩ := hdC
-      obtain ⟨raw, hraw, -⟩ := hfront.closed.2 c (by simpa only [vec_deref_val] using hc)
-      have hmOutC := hMentionsToC hm
-      have hmCurC : Layered.Nbe.CTermNames (fun x => termCell cur.t.scope x.val) c.d.ty m :=
-        cTermNames_back (fun e x hc => hxNO.cells e x hc) (fun _ => rfl) hmOutC hraw
-      have hmEnd2C : Layered.Nbe.CTermNames (engineWorld end2.en).node c.d.ty m :=
-        cTermNames_sub (fun e x hc => hxN13.cells e x (hxNi1.cells e x hc)) hmCurC
-      obtain ⟨sh, -, _, -, -, hCtorC⟩ := forall₂_mem_left_mem hCtorCerts hc
-      obtain ⟨-, -, -, -, -, -, -, ⟨τ, -, hRep, -⟩, -⟩ := hCtorC
-      obtain ⟨entry, present, props⟩ := full_infer_head_rows hRep.derives_current hmEnd2C
-      obtain ⟨d', hd', rfl⟩ := engineWorld_decl_some ho3.env.table present
-      obtain ⟨hu', hp'⟩ := props (by rw [hΔ3u, hSafe])
-      by_cases hgM : ∃ d0, g.rows m = some d0
-      · obtain ⟨d0, hd0⟩ := hgM
-        have hEq0 : d' = d0 := by
-          have hnoDs : ∀ x ∈ ds, x.name ≠ m := by
-            intro x hx hxm
-            obtain ⟨⟨ind, lv⟩, hmemZ, hIndR⟩ := forall₂_mem_right_mem hdsInd x hx
-            rcases hIndR with ⟨_, _, _, hxEq⟩
-            have hind : ind ∈ (alloc.vec.Vec.deref inds).val := (List.of_mem_zip hmemZ).1
-            have hfr := hfront.fresh.2 ind.d.name (List.mem_append_left _ (List.mem_append_left _
-              (List.mem_map.mpr ⟨ind, hind, rfl⟩)))
-            have hnameEq : ind.d.name = m := by rw [← hxm, hxEq]
-            rw [hnameEq, hd0] at hfr; cases hfr
-          have h1 : ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
-              g.rows m = some d0 :=
-            (rowsAfter_of_fresh (rows := g.rows) ds hnoDs).trans hd0
-          exact Option.some.inj (hd'.symm.trans h1)
-        subst hEq0
-        exact ⟨d', by rw [← hRowsEq]; exact hkeepO m d' hd0, hu', hp'⟩
-      · have hNone : g.rows m = none := by
-          cases hgm : g.rows m with
-          | none => rfl
-          | some d0 => exact absurd ⟨d0, hgm⟩ hgM
-        have hInDs : ∃ x ∈ ds, x.name = m := by
-          by_contra hno
-          push Not at hno
-          have h1 := (rowsAfter_of_fresh (rows := g.rows) ds hno).trans hNone
-          change ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
-            g.rows m = none at h1
-          rw [h1] at hd'; cases hd'
-        obtain ⟨x, hxDs, hxm⟩ := hInDs
-        obtain ⟨⟨ind, lv⟩, hmemZ, hIndR⟩ := forall₂_mem_right_mem hdsInd x hxDs
-        rcases hIndR with ⟨_, _, _, hxEq⟩
-        have hnameEq : ind.d.name = m := by rw [← hxm, hxEq]
-        have hmemBF : blockFormerRow first ind header.names recursive res lv ∈
-            blockFlatStageRaw first inds ctors header.names generated recursive res idx :=
-          List.mem_append_left _ (List.mem_append_left _
-            (List.mem_map.mpr ⟨(ind, lv), hmemZ, rfl⟩))
-        have hdBF := hRowsAfterMem _ g.rows hStageNodup _ hmemBF
-        have hSafeInd := hinS.2.2.1 ind (List.of_mem_zip hmemZ).1
-        exact ⟨blockFormerRow first ind header.names recursive res lv,
-          by simpa only [blockFormerRow, hnameEq] using hdBF, hSafeInd.1, hSafeInd.2⟩
-  exact hWrittenSafe
+  rcases List.mem_append.mp hd with hdF | hdC
+  · simp only [blockFinalFormerRows, List.mem_map] at hdF
+    obtain ⟨⟨ind, lv⟩, hmemZ, rfl⟩ := hdF
+    have hind : ind ∈ (alloc.vec.Vec.deref inds).val := by
+      simpa only [vec_deref_val] using (List.of_mem_zip hmemZ).1
+    obtain ⟨raw, hraw, -⟩ := hfront.closed.1 ind (by simpa only [vec_deref_val] using hind)
+    have hmOutC := mentions_in_engine_world hm
+    have hmCurC : Layered.Nbe.CTermNames (fun x => termCell cur.t.scope x.val) ind.d.ty m :=
+      cTermNames_back (fun e x hc => hxNO.cells e x hc) (fun _ => rfl) hmOutC hraw
+    have hmEnd1C : Layered.Nbe.CTermNames (engineWorld ck1.en).node ind.d.ty m :=
+      cTermNames_sub (fun e x hc => hxNi1.cells e x hc) hmCurC
+    obtain ⟨τ, -, -, -, -, -, -, hRep, -⟩ := hFormerCerts ind hind
+    obtain ⟨entry, present, props⟩ := full_infer_head_rows hRep.derives_current hmEnd1C
+    obtain ⟨d', hd', rfl⟩ := engineWorld_decl_some hEnv1.table present
+    obtain ⟨hu', hp'⟩ := props (by rw [hΔ1u, hSafe])
+    exact ⟨d', by rw [← hRowsEq]; exact hkeepO m d' hd', hu', hp'⟩
+  · simp only [blockCtorRows, List.mem_map] at hdC
+    obtain ⟨c, hc, rfl⟩ := hdC
+    obtain ⟨raw, hraw, -⟩ := hfront.closed.2 c (by simpa only [vec_deref_val] using hc)
+    have hmOutC := mentions_in_engine_world hm
+    have hmCurC : Layered.Nbe.CTermNames (fun x => termCell cur.t.scope x.val) c.d.ty m :=
+      cTermNames_back (fun e x hc => hxNO.cells e x hc) (fun _ => rfl) hmOutC hraw
+    have hmEnd2C : Layered.Nbe.CTermNames (engineWorld end2.en).node c.d.ty m :=
+      cTermNames_sub (fun e x hc => hxN13.cells e x (hxNi1.cells e x hc)) hmCurC
+    obtain ⟨sh, -, _, hCtorC⟩ := forall₂_mem_left_mem hCtorCerts hc
+    obtain ⟨-, -, -, -, -, -, -, ⟨τ, -, hRep, -⟩, -⟩ := hCtorC
+    obtain ⟨entry, present, props⟩ := full_infer_head_rows hRep.derives_current hmEnd2C
+    obtain ⟨d', hd', rfl⟩ := engineWorld_decl_some ho3.env.table present
+    obtain ⟨hu', hp'⟩ := props (by rw [hΔ3u, hSafe])
+    by_cases hgM : ∃ d0, g.rows m = some d0
+    · obtain ⟨d0, hd0⟩ := hgM
+      have hEq0 : d' = d0 := by
+        have hnoDs : ∀ x ∈ ds, x.name ≠ m := by
+          intro x hx hxm
+          obtain ⟨⟨ind, lv⟩, hmemZ, hIndR⟩ := forall₂_mem_right_mem hdsInd x hx
+          rcases hIndR with ⟨_, _, _, hxEq⟩
+          have hind : ind ∈ (alloc.vec.Vec.deref inds).val := (List.of_mem_zip hmemZ).1
+          have hfr := hfront.fresh.2 ind.d.name (List.mem_append_left _ (List.mem_append_left _
+            (List.mem_map.mpr ⟨ind, hind, rfl⟩)))
+          have hnameEq : ind.d.name = m := by rw [← hxm, hxEq]
+          rw [hnameEq, hd0] at hfr; cases hfr
+        have h1 : ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+            g.rows m = some d0 :=
+          (rowsAfter_of_fresh (rows := g.rows) ds hnoDs).trans hd0
+        exact Option.some.inj (hd'.symm.trans h1)
+      subst hEq0
+      exact ⟨d', by rw [← hRowsEq]; exact hkeepO m d' hd0, hu', hp'⟩
+    · have hNone : g.rows m = none := by
+        cases hgm : g.rows m with
+        | none => rfl
+        | some d0 => exact absurd ⟨d0, hgm⟩ hgM
+      have hInDs : ∃ x ∈ ds, x.name = m := by
+        by_contra hno
+        push Not at hno
+        have h1 := (rowsAfter_of_fresh (rows := g.rows) ds hno).trans hNone
+        change ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+          g.rows m = none at h1
+        rw [h1] at hd'; cases hd'
+      obtain ⟨x, hxDs, hxm⟩ := hInDs
+      obtain ⟨⟨ind, lv⟩, hmemZ, hIndR⟩ := forall₂_mem_right_mem hdsInd x hxDs
+      rcases hIndR with ⟨_, _, _, hxEq⟩
+      have hnameEq : ind.d.name = m := by rw [← hxm, hxEq]
+      have hmemBF : blockFormerRow first ind header.names recursive res lv ∈
+          blockFlatStageRaw first inds ctors header.names generated recursive res idx :=
+        List.mem_append_left _ (List.mem_append_left _
+          (List.mem_map.mpr ⟨(ind, lv), hmemZ, rfl⟩))
+      have hdBF := foldl_update_nodup_get (r := g.rows) _ hStageNodup _ hmemBF
+      have hSafeInd := hinS.2.2.1 ind (List.of_mem_zip hmemZ).1
+      exact ⟨blockFormerRow first ind header.names recursive res lv,
+        by simpa only [blockFormerRow, hnameEq, rowsAfter] using hdBF, hSafeInd.1, hSafeInd.2⟩
 
-private theorem block_flat_refs_cone_of_gen {s₁ cur out : parse.Input}
+/-- The written former and constructor references checked in S2 and S4 are safe. The
+generated types and rules of S6 are covered by the block's dependency cone. The entry `Rep` supplies the backward row
+reading, so a name the dependency walk reaches through an old declaration's type or body is a row of the model. -/
+private theorem block_flat_reference_post {s₁ cur out : parse.Input}
     {checks outStore : nbe.Store} {k : Model.K} {g : RepGhost} {rows : List Model.Row}
     {b : BlockDecl} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {first : inductive.Ind} {ps sp : List Model.Name}
@@ -28542,6 +28288,10 @@ private theorem block_flat_refs_cone_of_gen {s₁ cur out : parse.Input}
     (hpost : BlockStageNeutral s₁ g rows (blockFlatStageRaw first inds ctors header.names generated recursive res idx)
       out outStore)
     (hrows : List.Forall₂ (DenotesRow out) (blockFlatFinalRaw first inds ctors generated recursive reflexive res idx) rs) :
+    (∀ d ∈ blockFinalFormerRows inds.val recursive reflexive 0#usize res idx.val ++
+        blockCtorRows first (alloc.vec.Vec.deref ctors), ∀ m, MentionsName out.t d.ty m →
+      ∃ d', rowsAfter g.rows (blockFlatStageRaw first inds ctors header.names generated recursive res idx) m = some d' ∧
+        d'.unsafe_ = false ∧ d'.«partial» = false) ∧
     RefsInCone sp k.entries (.inductive b.params b.types) rs := by
   have hstN := hfront.safe hsafe
   have hinS := hfront.safeInputs hsafe
@@ -28595,8 +28345,7 @@ private theorem block_flat_refs_cone_of_gen {s₁ cur out : parse.Input}
       exact Nat.lt_of_not_ge fun hge => by rw [hstN.store.keys.tables.2.1.past _ hge] at hcell; cases hcell
   obtain ⟨hGenNames0, -⟩ :=
     block_flat_inserted_names hgen (by simpa only [vec_deref_val, hfront.primaryCount] using hfront.recnames.1)
-  have hStageNodup : (blockFlatStageRaw first inds ctors header.names generated recursive res idx).map (·.name)
-      |>.Nodup := by
+  have hStageNodup : ((blockFlatStageRaw first inds ctors header.names generated recursive res idx).map (·.name)).Nodup := by
     have hEqNames : (blockFlatStageRaw first inds ctors header.names generated recursive res idx).map (·.name) =
         (inds.val.zip idx.val).map (fun p => p.1.d.name) ++ ctors.val.map (·.d.name) ++ recnames.val := by
       simp only [blockFlatStageRaw, blockFormerRows, blockFormerRow, blockCtorRows, List.map_append,
@@ -28617,18 +28366,6 @@ private theorem block_flat_refs_cone_of_gen {s₁ cur out : parse.Input}
     have hfr : (inds.val.map (·.d.name) ++ ctors.val.map (·.d.name) ++ recnames.val).Nodup := by
       simpa only [vec_deref_val] using hfront.fresh.1
     exact hfr.sublist (((hZipSub inds.val idx.val).append (List.Sublist.refl _)).append (List.Sublist.refl _))
-  have hRowsAfterMem : ∀ (L : List env.Decl) (R : U32 → Option env.Decl), (L.map (·.name)).Nodup →
-      ∀ d ∈ L, rowsAfter R L d.name = some d := by
-    intro L
-    induction L with
-    | nil => intro _ _ d hd; cases hd
-    | cons x L ih =>
-      intro R hnd d hd
-      simp only [List.map_cons, List.nodup_cons] at hnd
-      rcases List.mem_cons.mp hd with rfl | hd
-      · have hfr : ∀ e ∈ L, e.name ≠ d.name := fun e he heq => hnd.1 (List.mem_map.mpr ⟨e, he, heq⟩)
-        exact (rowsAfter_of_fresh (rows := Function.update R d.name (some d)) L hfr).trans (by simp)
-      · exact ih (Function.update R x.name (some x)) hnd.2 d hd
   have hctorFields : ∀ c ∈ (alloc.vec.Vec.deref ctors).val, c.fields.val ≤ 2 ^ 32 := by
     intro c hc
     have hmemS : { c.d with kind := .Constructor c.induct first.params c.fields } ∈
@@ -28636,7 +28373,7 @@ private theorem block_flat_refs_cone_of_gen {s₁ cur out : parse.Input}
       List.mem_append_left _ (List.mem_append_right _ (List.mem_map.mpr ⟨c, hc, rfl⟩))
     have hdC : rowsAfter g.rows (blockFlatStageRaw first inds ctors header.names generated recursive res idx)
         c.d.name = some { c.d with kind := .Constructor c.induct first.params c.fields } :=
-      hRowsAfterMem _ g.rows hStageNodup _ hmemS
+      foldl_update_nodup_get _ hStageNodup _ hmemS
     exact hpost.stageLive.ctorFields c.d.name _ c.induct first.params c.fields hdC rfl
   have hStageLive : EnvOK cur.t cur.env synthetic.Context.LIVE g.rows := hstN.stageLive
   have hPost := generate_inner_ok (rows := g.rows) (ctx := synthetic.Context.LIVE) (inp := cur)
@@ -28663,46 +28400,21 @@ private theorem block_flat_refs_cone_of_gen {s₁ cur out : parse.Input}
     -, hIndTys, hIndScoped, hCrsEx, hShLen, -, -, -, -, -, -, -,
     hxNO, hxLO, hxN5O, -, hxN8O, -, -, hxNamesCO, -, -, -, -, hkeepO, hEOLive, hGenRec, -, -, hxKeysCO, hOutEq, -, -,
     -, -, -, hSpAg4, hSafeO⟩ := hPost
-  have hRefsCone : RefsInCone sp k.entries (.inductive b.params b.types) rs := by
-    obtain ⟨-, -, rows3P, hp5, hpre05, hlenN05, hShB5, hRecPsB5, hlv5, hElimB5, hst5in, hShB2, hExtCur4N⟩ :=
-      block_flat_generate_s2_s5 hfront hNames hLevels hStart1 hRun1 hDeclare2 hStart2 hRun2 hDeclare3 hStart3 hRun3 hUniv
-    have hSel4 := p4.selectStore; rw [p4.ctx_eq] at hSel4
-    obtain ⟨sel4, -, pick4, sh4⟩ := stage_store_fields hSel4
-    have hst4 : StorePhysOK p4.selected t7.scope e7.names := by
-      have pk := storePhysOK_for_context hst5in pick4
-      rw [sh4]; exact ⟨⟨pk.termsIn.1, pk.termsIn.2⟩, ⟨pk.names.lvlNames, pk.names.valNames⟩⟩
-    exact block_flat_refs_cone hin hfront hsafe hSafe hinv hsp hstN hpost hgen hStart4 hRun4
-      hp5 hpre05 hlenN05 hShB5 hRecPsB5 hlv5 hElimB5 hst4 hShB2 hExtCur4N hGenNames0 hrecBounds hrecLen
-      hCtorsLink hdsInd (by simpa only [vec_deref_val] using hIdxLen) ho3 (hxNi1.trans hxN13)
-      (ht7sc.symm ▸ hxN35) hΔ3u (hCtorCerts.imp fun _ _ ⟨ck0, _, _, hc⟩ => ⟨ck0, hc⟩) hinv7 ho7 hck7t hck7e hIndTys hIndScoped hCrsEx hShLen
-      hxNO hxLO (ht7sc.symm ▸ hxN5O) hxN8O hxNamesCO hxKeysCO hOutEq hSpAg4 hSafeO hGenRec hrows
-  exact hRefsCone
-
-/-- The written former and constructor references checked in S2 and S4 are safe. The
-generated types and rules of S6 are covered by the block's dependency cone. The entry `Rep` supplies the backward row
-reading, so a name the dependency walk reaches through an old declaration's type or body is a row of the model. -/
-private theorem block_flat_reference_post {s₁ cur out : parse.Input}
-    {checks outStore : nbe.Store} {k : Model.K} {g : RepGhost} {rows : List Model.Row}
-    {b : BlockDecl} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
-    {header : inductive.BlockHeader} {first : inductive.Ind} {ps sp : List Model.Name}
-    {recnames : alloc.vec.Vec U32} {used : NameSet} {generated : alloc.vec.Vec env.Decl}
-    {recursive reflexive : Bool} {res : U32} {idx : alloc.vec.Vec U32} {rs : List Model.Row}
-    (hin : BlockInputNeutral s₁ k g rows)
-    (hfront : BlockFrontOut s₁ k g rows inds ctors header b first ps recnames used cur checks)
-    (hsafe : blockSafeB b = true)
-    (hinv : Model.Inv k) (hsp : BlockStageSpells s₁ sp)
-    (hgen : inductive.generate cur checks (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
-        (alloc.vec.Vec.deref recnames) = .ok (.Ok (generated, recursive, reflexive, res, idx), out, outStore))
-    (hpost : BlockStageNeutral s₁ g rows (blockFlatStageRaw first inds ctors header.names generated recursive res idx)
-      out outStore)
-    (hrows : List.Forall₂ (DenotesRow out) (blockFlatFinalRaw first inds ctors generated recursive reflexive res idx) rs) :
-    (∀ d ∈ blockFinalFormerRows inds.val recursive reflexive 0#usize res idx.val ++
-        blockCtorRows first (alloc.vec.Vec.deref ctors), ∀ m, MentionsName out.t d.ty m →
-      ∃ d', rowsAfter g.rows (blockFlatStageRaw first inds ctors header.names generated recursive res idx) m = some d' ∧
-        d'.unsafe_ = false ∧ d'.«partial» = false) ∧
-    RefsInCone sp k.entries (.inductive b.params b.types) rs :=
-  ⟨block_flat_written_safe hfront hsafe hgen hpost,
-   block_flat_refs_cone_of_gen hin hfront hsafe hinv hsp hgen hpost hrows⟩
+  have hCtorCerts' := hCtorCerts.imp (fun _ _ h => let ⟨ck0, _, _, hc⟩ := h; Exists.intro ck0 hc)
+  refine ⟨block_flat_written_safe_tail hfront hsafe hSafe hpost hStageNodup hEnv1 hΔ1u hFormerCerts
+      hdsInd ho3 hxNi1 hxN13 hΔ3u hCtorCerts' hxNO hkeepO hEOLive, ?_⟩
+  obtain ⟨-, -, rows3P, hp5, hpre05, hlenN05, hShB5, hRecPsB5, hlv5, hElimB5, hst5in, hShB2, hExtCur4N⟩ :=
+    block_flat_generate_s2_s5 hfront hNames hLevels hStart1 hRun1 hDeclare2 hStart2 hRun2 hDeclare3 hStart3 hRun3 hUniv
+  have hSel4 := p4.selectStore; rw [p4.ctx_eq] at hSel4
+  obtain ⟨sel4, -, pick4, sh4⟩ := stage_store_fields hSel4
+  have hst4 : StorePhysOK p4.selected t7.scope e7.names := by
+    have pk := storePhysOK_for_context hst5in pick4
+    rw [sh4]; exact ⟨⟨pk.termsIn.1, pk.termsIn.2⟩, ⟨pk.names.lvlNames, pk.names.valNames⟩⟩
+  exact block_flat_refs_cone hin hfront hsafe hSafe hinv hsp hstN hpost hgen hStart4 hRun4
+    hp5 hpre05 hlenN05 hShB5 hRecPsB5 hlv5 hElimB5 hst4 hShB2 hExtCur4N hGenNames0 hrecBounds hrecLen
+    hCtorsLink hdsInd (by simpa only [vec_deref_val] using hIdxLen) ho3 (hxNi1.trans hxN13)
+    (ht7sc.symm ▸ hxN35) hΔ3u hCtorCerts' hinv7 ho7 hck7t hck7e hIndTys hIndScoped hCrsEx hShLen
+    hxNO hxLO (ht7sc.symm ▸ hxN5O) hxN8O hxNamesCO hxKeysCO hOutEq hSpAg4 hSafeO hGenRec hrows
 
 private theorem block_flat_primary_fresh {s₁ cur : parse.Input} {checks : nbe.Store}
     {k : Model.K} {g : RepGhost} {rows : List Model.Row}
