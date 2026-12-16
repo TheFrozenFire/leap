@@ -2393,7 +2393,7 @@ fn run_leap_lean(
     if mode == LeanInvocationMode::RawLean {
         let mut include_end_pos = false;
         for (k, v) in defines {
-            if matches!(k.as_str(), "printMessageEndPos" | "weak.printMessageEndPos") {
+            if k == "printMessageEndPos" {
                 include_end_pos = v == "true";
             }
         }
@@ -2417,6 +2417,15 @@ fn run_leap_lean(
         .unwrap_or_else(|_| file_lex.clone());
     let is_ad_hoc = mode == LeanInvocationMode::RawLean || !defines.is_empty();
     let update_set = !is_ad_hoc;
+
+    if mode == LeanInvocationMode::RawLean {
+        let source = std::fs::read_to_string(&file_in_ws).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+        if let Err((pos, msg)) = crate::build::plan::parse_imports(&source) {
+            let (line, col) = byte_pos_to_line_col(&source, pos);
+            println!("{file}:{line}:{col}: error: {msg}");
+            return 1;
+        }
+    }
 
     if has_lakefile(&ws_abs) {
         check_lean_toolchain(&ws_abs);
@@ -4951,7 +4960,7 @@ fn chalk_ansi(code: &str, text: &str) -> String {
 
 fn write_log_line(cfg: BuildCfg, line: &str, transient: bool) {
     use std::io::Write;
-    let mut write_to = |w: &mut dyn Write| {
+    let write_to = |w: &mut dyn Write| {
         if cfg.use_ansi && transient {
             let _ = write!(w, "{ANSI_CLEAR_LINE}{line}");
             TRANSIENT_STREAM.store(stream_code(cfg.stream), std::sync::atomic::Ordering::Release);
