@@ -1547,6 +1547,7 @@ mod tests {
             constants_bytes: b"b", records_bytes: b"rb", module_data_bytes: b"mb", regions: None,
         });
         assert_eq!(d_standin.pub_hash, d_built.pub_hash, "canonical StandIn and Built interfaces must share pub_hash");
+        assert_eq!(d_standin.kernel_pub_hash, d_built.kernel_pub_hash, "canonical StandIn and Built interfaces must share kernel_pub_hash");
         assert_ne!(d_standin.all_hash, d_built.all_hash);
 
         // Negative soundness checks:
