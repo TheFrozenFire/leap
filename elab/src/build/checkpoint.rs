@@ -4191,16 +4191,22 @@ mod tests {
             oleans: vec![None; n],
         };
         let selected = layout.closure(&["SiblingTarget".into()]);
-        let mk_entry = |h: crate::artifact::Hash| super::super::user_cache::Entry {
-            artifact: h,
-            messages: String::new(),
-            reads: Vec::new(),
-            missing_reads: Vec::new(),
-            stock_files: Vec::new(),
-            path_dependent: false,
-        };
+        let mk_entry = |h: crate::artifact::Hash| (
+            h,
+            super::super::user_cache::Entry {
+                artifact: h,
+                public_hash: h,
+                kernel_deps_hash: h,
+                messages: String::new(),
+                reads: Vec::new(),
+                missing_reads: Vec::new(),
+                stock_files: Vec::new(),
+                path_dependent: false,
+                index_snapshot: Vec::new(),
+            },
+        );
         let mk_hits = |override_0: Option<Option<crate::artifact::Hash>>| {
-            let mut hits: Vec<Option<Option<super::super::user_cache::Entry>>> = (0..n).map(|_| None).collect();
+            let mut hits: Vec<Option<Option<(crate::artifact::Hash, super::super::user_cache::Entry)>>> = (0..n).map(|_| None).collect();
             for i in 0..n_shared {
                 hits[2 + i] = Some(Some(mk_entry(make_hash(0x10 + i as u8))));
             }
