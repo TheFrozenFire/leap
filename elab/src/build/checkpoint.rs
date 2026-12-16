@@ -442,7 +442,8 @@ fn install_prefetched_artifact(
     // The kernel installs the module from its section, or re-checks its declarations over interface-identical
     // updated imports to produce a fresh kernel section when `needs_repack` is set.
     if needs_repack {
-        if is_zygote && !meta.kernel_deferred.is_empty() {
+        let is_fork_proxy = is_zygote && meta.kernel.as_ref().is_some_and(|k| k.is_fork_proxy());
+        if is_zygote && !is_fork_proxy && !meta.kernel_deferred.is_empty() {
             flush_deferred_kernel_in(meta);
         }
         if !super::recovery::in_lane() {
@@ -456,18 +457,47 @@ fn install_prefetched_artifact(
         } else {
             crate::kernel::worker::Provenance::Source
         };
-        let checked = meta.kernel.as_mut().map(|kernel| {
-            let res = kernel.begin_module(native.clone())
-                .and_then(|()| {
-                    kernel.check_stand_in(&meta.st, &meta.env, &added, &crate::kernel::worker::Limits::NONE)
-                        .map_err(|e| e.message)
-                })
-                .and_then(|()| kernel.commit_module(provenance));
-            if res.is_err() {
-                let _ = kernel.rollback_module();
-            }
-            res
-        });
+        let checked = if is_fork_proxy {
+            static REPACK_SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let seq = REPACK_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let sock_name = format!("leap-repack-{}-{seq}", std::process::id());
+            meta.with_live_kernel(|kernel| kernel.fork_async(&sock_name)).map(|forked| {
+                forked
+                    .and_then(|_| crate::kernel::worker::BuildKernel::connect(&sock_name))
+                    .and_then(|mut session| {
+                        for (dn, dat, dcache) in &meta.kernel_deferred {
+                            if *dcache {
+                                session.import_cached_section(dn.clone(), dat.clone())?;
+                            } else {
+                                session.import_section(dn.clone(), dat.clone())?;
+                            }
+                        }
+                        let res = session.begin_module(native.clone())
+                            .and_then(|()| {
+                                session.check_stand_in(&meta.st, &meta.env, &added, &crate::kernel::worker::Limits::NONE)
+                                    .map_err(|e| e.message)
+                            })
+                            .and_then(|()| session.commit_module(provenance));
+                        if res.is_err() {
+                            let _ = session.rollback_module();
+                        }
+                        res
+                    })
+            })
+        } else {
+            meta.kernel.as_mut().map(|kernel| {
+                let res = kernel.begin_module(native.clone())
+                    .and_then(|()| {
+                        kernel.check_stand_in(&meta.st, &meta.env, &added, &crate::kernel::worker::Limits::NONE)
+                            .map_err(|e| e.message)
+                    })
+                    .and_then(|()| kernel.commit_module(provenance));
+                if res.is_err() {
+                    let _ = kernel.rollback_module();
+                }
+                res
+            })
+        };
         let Some(Ok((new_kernel_hash, new_kernel_bytes))) = checked else {
             cx.artifacts.truncate_partial_axioms(prev_partial_axioms);
             super::driver::forget_since(&mut cx.e.m, first_env);
@@ -503,7 +533,11 @@ fn install_prefetched_artifact(
         debug_assert_eq!(new_k_hash, new_kernel_hash);
         let at = crate::kernel::worker::SectionAt { path: new_artifact.path.clone(), offset: new_k_off as u64, len: new_k_len as u64, hash: new_k_hash };
         if is_zygote {
-            meta.kernel_replayed.push((native.clone(), at.clone(), false));
+            if is_fork_proxy {
+                meta.kernel_deferred.push((native.clone(), at.clone(), false));
+            } else {
+                meta.kernel_replayed.push((native.clone(), at.clone(), false));
+            }
         }
         meta.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
         if meta.root_kernels.sources.partial_axioms.len() == prev_partial_axioms {
@@ -1865,7 +1899,8 @@ impl<'a> Zygote<'a> {
                 }
                 let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
                 let cache_store = item.from_user_cache.then(|| self.cache.as_ref().expect("user cache").cache.store());
-                let defer_kernel = self.defer_workspace_kernel() && k >= self.layout.dep_end;
+                let defer_kernel = self.cx.e.m.kernel.as_ref().is_some_and(|k| k.is_fork_proxy())
+                    || (self.defer_workspace_kernel() && k >= self.layout.dep_end);
                 let verify = if item.needs_verify {
                     Verify::WithBuf(verify_buf.get_or_insert_with(|| vec![0u8; crate::artifact::VERIFY_BUF]).as_mut_slice())
                 } else {
@@ -1989,7 +2024,8 @@ impl<'a> Zygote<'a> {
                         continue;
                     }
                     let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-                    let defer_kernel = self.defer_workspace_kernel() && k >= self.layout.dep_end;
+                    let defer_kernel = self.cx.e.m.kernel.as_ref().is_some_and(|k| k.is_fork_proxy())
+                        || (self.defer_workspace_kernel() && k >= self.layout.dep_end);
                     let (install, repacked) = match (item.hash, prefetched) {
                         (Some(hash), Some(prefetched)) => {
                             self.stripe.install_prefetched(self.cx, self.layout, k, &item.row, &hash, prefetched, self.held, item.from_user_cache, defer_kernel, warm_zygote, self.iface_hit[k])
@@ -2339,6 +2375,7 @@ impl<'a> Zygote<'a> {
         if self.defer_workspace_kernel() && self.all_deps_published() { return; }
         let Some(threshold) = restage_threshold(remaining) else { return };
         let Some(kernel) = self.cx.e.m.kernel.as_mut() else { return };
+        if kernel.is_fork_proxy() { return; }
         if kernel.has_retired_alive() { return; }
         let replayed = kernel.replayed_since_image();
         if replayed < threshold { return; }
@@ -2828,7 +2865,7 @@ impl<'a> Zygote<'a> {
         if self.finish_pending_dep_kernel_restage() || self.dep_kernel_boundary_done {
             return;
         }
-        if dep_end <= self.layout.deps || self.cx.e.m.kernel.is_none() { return; }
+        if dep_end <= self.layout.deps || self.cx.e.m.kernel.as_ref().is_none_or(|k| k.is_fork_proxy()) { return; }
         if !(self.layout.deps..dep_end).all(|k| self.lane.selected[k]) {
             return;
         }
