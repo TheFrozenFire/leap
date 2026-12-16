@@ -58,10 +58,6 @@ theorem with_saved_decls_gen_aux_of_twin {s s' : parse.Input}
         ∀ restored, env.Environment.restore_decls s₁.env saved = .ok restored →
           (∀ m, env.Environment.impl.name_map restored = .ok m → ∀ fm, m.flat = some fm →
             FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
-          (∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-            U32.Insts.Leap_kernelStorageStableHash s₁.views.«local» = .ok len → len ≠ 0#usize →
-            ∀ fm, s₁.views.«local».flat = some fm →
-              FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
           (∀ m, env.Environment.impl.decls restored = .ok m → ∀ fm, m.flat = some fm →
             FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
           (∀ current, s₁.views.current = some current →
@@ -95,10 +91,10 @@ theorem with_saved_decls_gen_aux_of_twin {s s' : parse.Input}
     obtain ⟨retEq, _⟩ := body_lift_ok run
     cases Result.ok_injective retEq
     obtain ⟨hgen, hreads⟩ := haux saved ev reply q₁ qAux (.Ok val) inner₁ checks₁ hreply hsave legal₁ auxRun rfl
-    obtain ⟨hN, hL, hD, hC⟩ := hreads val rfl restored hrestore
+    obtain ⟨hN, hD, hC⟩ := hreads val rfl restored hrestore
     have hrefresh := parse.views.Input.refresh_context_src
       (self := { inner₁ with transaction_failed := s.transaction_failed, env := restored })
-      hN hL hD hC legal₂ refreshRun
+      hN hD hC legal₂ refreshRun
     refine ⟨reply, hreply, ?_⟩
     simp only [withSavedDeclsGenAuxReply, hsave, hgen, hrestore, hrefresh, bind_ok, Aeneas.Std.uncurry_apply_pair]
   | Err err =>
