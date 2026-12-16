@@ -4,10 +4,15 @@ public import LeapRefinement.Transfer.Twin.ArtifactEncode
 public import LeapRefinement.Transfer.Twin.ParseInstallM4
 public import LeapRefinement.Transfer.Twin.ParseViewNames
 public import LeapRefinement.Transfer.Twin.LevelStoreWF
+public import LeapRefinement.Transfer.Twin.BootstrapLoad
+public import LeapRefinement.Transfer.Twin.FixedInputReplay
+public import LeapRefinement.Transfer.Twin.ReadOnlyLoopReplay
+public import LeapRefinement.Transfer.Twin.NestedKeyReplay
 public import LeapRefinement.Host.Twin.Bodies.L008_1
+meta import LeapRefinement.Transfer.Derive
 
-/-! Legal-reply source transfer for `parse.artifact` manifest, import-resolution,
-inductive-link validation, and arena table-reading routines. -/
+/-! Legal-reply source transfer for `parse.artifact` import resolution, manifest references,
+inductive-link validation, universe checks, declaration block decoding, and arena table reading. -/
 
 @[expose] public section
 
@@ -38,180 +43,6 @@ private theorem bind_ok_path {α β : Type} {x : Result α} {f : α → Result �
 private theorem uscalar_eq_of_bv {a b : U8} (h : a.bv = b.bv) : a = b :=
   UScalar.eq_of_val_eq (congrArg BitVec.toNat h)
 
-private theorem mapGetBaseLoop_PairU32ArcInstalled_src {own : Option InputId}
-    {m : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)} {key : U32}
-    {val : alloc.sync.Arc (storage.FlatMap U32 (alloc.sync.Arc parse.artifact.Installed))}
-    {slots : Slice U64} {hash : U32} {s remaining : Usize}
-    {b : storage.Base (U32 × alloc.sync.Arc parse.artifact.Installed)}
-    {slots1 : storage.packed.HashSlots} {q rest : Cursor pureSignature}
-    {w : Option (alloc.sync.Arc parse.artifact.Installed) ⊕ Unit}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.get_base_loop.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled
-        m key val slots hash s remaining b slots1).eval
-      (Twin.Body.Kernel.storage.Map.get_base_loop.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled
-        m key val slots hash s remaining b slots1).entry q = ok (w, rest)) :
-    storage.Map.get_base_loop U32.Insts.CoreHashHash core.cmp.EqU32
-      (core.borrow.Borrow.Blanket U32) PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord
-      m key val slots hash s remaining b slots1 = ok w := by
-  rw [Twin.Body.Kernel.storage.Map.get_base_loop.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body] at h
-  refine (Body.mutual_spec (spec := fun (_ : Unit)
-      (p : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed) × U32 ×
-        alloc.sync.Arc (storage.FlatMap U32 (alloc.sync.Arc parse.artifact.Installed)) ×
-        Slice U64 × U32 × Usize × Usize ×
-        storage.Base (U32 × alloc.sync.Arc parse.artifact.Installed) × storage.packed.HashSlots)
-      q w mid =>
-      (∃ used, q = used ++ mid) ∧ (AllReplies (LegalReply pureClosures own) q →
-        storage.Map.get_base_loop U32.Insts.CoreHashHash core.cmp.EqU32
-          (core.borrow.Borrow.Blanket U32) PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord
-          p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2.1
-          p.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2 = ok w))
-    _ ?_ () (m, key, val, slots, hash, s, remaining, b, slots1) q w rest h).2 hq
-  intro _ p cc hcc q w mid run
-  have hpre := member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ run
-  refine ⟨hpre, fun hq => ?_⟩
-  obtain ⟨m, key, v0, slots, hash, s, remaining, b, slots1⟩ := p
-  dsimp only at run ⊢
-  rw [storage.Map.get_base_loop.eq_1]
-  by_cases hr : remaining > 0#usize
-  · replace run := (evalWith_dite_pos hr).symm.trans run
-    simp only [hr, ↓reduceIte]
-    obtain ⟨entry, hentry, run⟩ := bind_lift_ok run
-    rw [hentry, bind_ok]
-    obtain ⟨s1, mid1, hX, run2⟩ := MBody.evalWith_bind_ok run
-    obtain ⟨u1, hu1⟩ := member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ hX
-    have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu1 ▸ hq)
-    refine bind_ok_of (a := s1) ?_ ?_
-    · by_cases he : entry = 0#u64
-      · rw [dite_eq_left he] at hX
-        simp only [he, ↓reduceIte]
-        exact (MBody.evalWith_lift_ok hX).1
-      · rw [dite_eq_right he] at hX
-        simp only [he, ↓reduceIte]
-        obtain ⟨i, hi, hX⟩ := bind_lift_ok hX
-        obtain ⟨i1, hi1, hX⟩ := bind_lift_ok hX
-        rw [hi, bind_ok, hi1, bind_ok]
-        obtain ⟨s2, mid2, hY, hX⟩ := MBody.evalWith_bind_ok hX
-        refine bind_ok_of (a := s2) ?_ ?_
-        · by_cases hh : i1 = hash
-          · rw [dite_eq_left hh] at hY
-            simp only [hh, ↓reduceIte]
-            obtain ⟨i2, hi2, hY⟩ := bind_lift_ok hY
-            obtain ⟨o, ho, hY⟩ := bind_lift_ok hY
-            obtain ⟨id, hid, hY⟩ := bind_lift_ok hY
-            obtain ⟨fm, hfm, hY⟩ := bind_lift_ok hY
-            obtain ⟨i3, hi3, hY⟩ := bind_lift_ok hY
-            obtain ⟨kv, _, hidx, hY⟩ := bind_body_ok hY
-            rw [hi2, bind_ok, ho, bind_ok, hid, bind_ok, hfm, bind_ok, hi3, bind_ok]
-            cases Result.ok_injective hfm
-            have hidx' : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
-                PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord
-                (alloc.sync.Arc.deref v0).entries i3 = ok kv :=
-              baseIndex_of_panic .PairU32ArcInstalled (fun _ _ => rfl) hq hidx
-            rw [hidx', bind_ok]
-            obtain ⟨k, v⟩ := kv
-            exact (MBody.evalWith_lift_ok hY).1
-          · rw [dite_eq_right hh] at hY
-            simp only [hh, ↓reduceIte]
-            exact (MBody.evalWith_lift_ok hY).1
-        · cases s2 <;> exact (MBody.evalWith_lift_ok hX).1
-    · cases s1 with
-      | inl o => exact (MBody.evalWith_lift_ok run2).1
-      | inr t => exact (hcc () t _ _ _ (MBody.evalWith_call_ok run2)).2 hq1
-  · replace run := (evalWith_dite_neg hr).symm.trans run
-    simp only [hr, ↓reduceIte]
-    exact (MBody.evalWith_lift_ok run).1
-
-private theorem mapGet_PairU32ArcInstalled_src {own : Option InputId}
-    {m : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)} {key : U32}
-    {q rest : Cursor pureSignature} {o : Option (alloc.sync.Arc parse.artifact.Installed)}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled m key).eval
-      (Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled m key).entry q =
-      ok (o, rest)) :
-    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      (core.borrow.Borrow.Blanket U32) PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord m key = ok o := by
-  rw [Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body] at h
-  unfold storage.Map.get
-  obtain ⟨lo, hlo, h⟩ := body_bind_lift_ok h
-  rw [hlo, bind_ok]
-  cases lo with
-  | some v => exact (body_lift_ok h).1
-  | none =>
-    dsimp only at h ⊢
-    by_cases hn : core.option.Option.is_none m.flat = true
-    · replace h := (body_dite_pos hn).symm.trans h
-      simp only [hn, ↓reduceIte]
-      exact (body_lift_ok h).1
-    · replace h := (body_dite_neg hn).symm.trans h
-      simp only [hn, Bool.false_eq_true, ↓reduceIte]
-      obtain ⟨c, hc, h⟩ := body_bind_lift_ok h
-      rw [hc, bind_ok]
-      by_cases hcc : c = true
-      · replace h := (body_dite_pos hcc).symm.trans h
-        simp only [hcc, ↓reduceIte]
-        exact (body_lift_ok h).1
-      · replace h := (body_dite_neg hcc).symm.trans h
-        simp only [hcc, Bool.false_eq_true, ↓reduceIte]
-        change (Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled m key).eval
-          (Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled m key).entry q = ok (o, rest) at h
-        rw [Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body] at h
-        unfold storage.Map.get_base
-        obtain ⟨fo, hfo, h⟩ := body_bind_lift_ok h
-        rw [hfo, bind_ok]
-        cases fo with
-        | none => exact (body_lift_ok h).1
-        | some val =>
-          dsimp only at h ⊢
-          obtain ⟨fm, hfmv, h⟩ := body_bind_lift_ok h
-          rw [hfmv, bind_ok]
-          cases Result.ok_injective hfmv
-          generalize hl : (alloc.sync.Arc.deref val).lookup = lk at h ⊢
-          cases lk with
-          | MappedHash slots =>
-            dsimp only at h ⊢
-            obtain ⟨s1, hs1, h⟩ := body_bind_lift_ok h
-            obtain ⟨hh, hhh, h⟩ := body_bind_lift_ok h
-            obtain ⟨st, hst, h⟩ := body_bind_lift_ok h
-            obtain ⟨r, _, hloop, h⟩ := body_bind_ok h
-            have hloop' := mapGetBaseLoop_PairU32ArcInstalled_src hq hloop
-            rw [hs1, bind_ok, hhh, bind_ok, hst, bind_ok, hloop', bind_ok]
-            cases r <;> exact (body_lift_ok h).1
-          | MappedDense index =>
-            dsimp only at h ⊢
-            obtain ⟨sl, hsl, h⟩ := body_bind_lift_ok h
-            obtain ⟨d, hd, h⟩ := body_bind_lift_ok h
-            rw [hsl, bind_ok, hd, bind_ok]
-            cases d with
-            | none => exact (body_lift_ok h).1
-            | some v1 =>
-              dsimp only at h ⊢
-              obtain ⟨g, hg, h⟩ := body_bind_lift_ok h
-              rw [hg, bind_ok]
-              cases g with
-              | none => exact (body_lift_ok h).1
-              | some v2 =>
-                dsimp only at h ⊢
-                by_cases hz : v2 = 0#u32
-                · replace h := (body_dite_pos hz).symm.trans h
-                  simp only [hz, ↓reduceIte]
-                  exact (body_lift_ok h).1
-                · replace h := (body_dite_neg hz).symm.trans h
-                  simp only [hz, ↓reduceIte]
-                  obtain ⟨fm1, hfm1, h⟩ := body_bind_lift_ok h
-                  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
-                  obtain ⟨i1, hi1, h⟩ := body_bind_lift_ok h
-                  obtain ⟨kv, _, hidx, h⟩ := body_bind_ok h
-                  rw [bind_ok, hi, bind_ok, hi1, bind_ok]
-                  cases Result.ok_injective hfm1
-                  have hidx' : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
-                      PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord
-                      (alloc.sync.Arc.deref val).entries i1 = ok kv :=
-                    baseIndex_of_panic .PairU32ArcInstalled (fun _ _ => rfl) hq hidx
-                  rw [hidx', bind_ok]
-                  obtain ⟨k, v⟩ := kv
-                  exact (body_lift_ok h).1
-
 /-! ### Family 1: `parse.artifact.ResolvedImports` -/
 
 private theorem installed_import_src {own : Option InputId}
@@ -225,7 +56,7 @@ private theorem installed_import_src {own : Option InputId}
   rw [Twin.Body.Kernel.parse.artifact.installed_import.eq_body] at h
   unfold parse.artifact.installed_import
   obtain ⟨a, _, hg, h⟩ := body_bind_ok h
-  rw [mapGet_PairU32ArcInstalled_src hq hg, bind_ok]
+  rw [mapGet_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled hq hg, bind_ok]
   exact (body_lift_ok h).1
 
 /-- A returning legal-reply Twin run of `parse.artifact.ResolvedImports.new_loop` agrees with
@@ -410,7 +241,7 @@ theorem parse.artifact.manifest.read_references_loop_src
                 · replace readRun := (evalWith_dite_pos unique).symm.trans readRun
                   simp only [unique]
                   obtain ⟨entry, _, mapRun, readRun⟩ := bind_body_ok readRun
-                  have entryAt := mapGet_PairU32ArcInstalled_src legalMap mapRun
+                  have entryAt := mapGet_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled legalMap mapRun
                   refine bind_ok_path (b := read) (P := fun _ => True)
                     (Q := fun found => ∀ next, found = .inr next → next.2.1 = input)
                     ⟨entryAt, trivial⟩
@@ -715,6 +546,564 @@ theorem parse.artifact.decls.validate_inductive_links_src
   obtain ⟨⟨loc1, listed1, fcount⟩, hloop0, hrun⟩ := body_bind_lift_ok hrun
   rw [hloop0, bind_ok]
   exact parse.artifact.decls.validate_inductive_links_loop1_src hdecls hclosures hnames hq hrun
+
+/-! ### Family 4: `parse.artifact.decls.BlockReader` term and declaration decoding -/
+
+private theorem visible_constant_agree {own : Option InputId} {self : parse.Input} {n : U32} :
+    PureReplyAgreement own
+      ((Twin.Body.Kernel.parse.views.Input.visible_constant self n).eval
+        (Twin.Body.Kernel.parse.views.Input.visible_constant self n).entry) := by
+  rw [Twin.Body.Kernel.parse.views.Input.visible_constant.eq_body]
+  refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+  refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
+  exact PrefixAgreement.bind mapGet_PairU32U32_agree fun _ _ _ _ => PrefixAgreement.lift
+
+private theorem moduleViews_visible_agree {own : Option InputId}
+    {v : parse.views.ModuleViews} {n : U32}
+    (hclosures : FlatBaseOK GetKind.VecU64.kind.record v.closures) :
+    PureReplyAgreement own
+      ((Twin.Body.Kernel.parse.views.ModuleViews.visible v n).eval
+        (Twin.Body.Kernel.parse.views.ModuleViews.visible v n).entry) := by
+  transfer_agreement
+
+private theorem unknown_constant_agree {own : Option InputId}
+    {e : env.Environment} {n : U32}
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord e.names.base) :
+    PureReplyAgreement own
+      ((Twin.Body.Kernel.env.Environment.unknown_constant e n).eval
+        (Twin.Body.Kernel.env.Environment.unknown_constant e n).entry) := by
+  transfer_agreement
+
+private theorem env_get_agree {own : Option InputId}
+    {e : env.Environment} {n : U32}
+    (hdecls : ∀ fm, (alloc.sync.Arc.deref e.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord e.names.base) :
+    PureReplyAgreement own
+      ((Twin.Body.Kernel.env.Environment.get e n).eval
+        (Twin.Body.Kernel.env.Environment.get e n).entry) := by
+  transfer_agreement
+
+private theorem meta_at_agree {own : Option InputId}
+    {s : scope_backend.Storage} {e : U32}
+    (hpacked : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed.base)
+    (hfb : FlatBaseOK ArrayU322.Insts.Leap_kernelStoragePageRecord s.free_bounds.base)
+    (hwm : FlatBaseOK U64.Insts.Leap_kernelStoragePageRecord s.wide_masks.base) :
+    PureReplyAgreement own
+      ((Twin.Body.Kernel.scope_backend.Storage.meta_at s e).eval
+        (Twin.Body.Kernel.scope_backend.Storage.meta_at s e).entry) := by
+  transfer_agreement
+
+-- Legal-reply Twin source equations for `parse.artifact.decls.valid_universes` and its loops.
+derive_transfer_source Leap.Host.Transfer.parse.artifact.decls.valid_universes_loop1_src
+  from Leap.Host.Twin.Body.Kernel.parse.artifact.decls.valid_universes_loop1
+  with "1.0.0.0.0" "1.0.0.1.0" "1.0.0.2.0"
+
+derive_transfer_source Leap.Host.Transfer.parse.artifact.decls.valid_universes_loop3_src
+  from Leap.Host.Twin.Body.Kernel.parse.artifact.decls.valid_universes_loop3
+  with "1.0.1.0.0"
+
+derive_transfer_source Leap.Host.Transfer.parse.artifact.decls.valid_universes_src
+  from Leap.Host.Twin.Body.Kernel.parse.artifact.decls.valid_universes
+  with "0.0.0.0.0" "0.0.0.1.0" "0.0.0.2.0" "0.0.1.0.0"
+
+private theorem moduleViews_visible_guarded_agree {own : Option InputId}
+    {v : parse.views.ModuleViews} {n : U32}
+    (hclosures : ∀ current, v.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record v.closures) :
+    PureReplyAgreement own
+      ((Twin.Body.Kernel.parse.views.ModuleViews.visible v n).eval
+        (Twin.Body.Kernel.parse.views.ModuleViews.visible v n).entry) := by
+  cases hcur : v.current with
+  | none =>
+    rw [Twin.Body.Kernel.parse.views.ModuleViews.visible.eq_body, hcur]
+    exact PrefixAgreement.lift
+  | some c => exact moduleViews_visible_agree (hclosures c hcur)
+
+private theorem spelling_agree {own : Option InputId} {self : parse.Input} {text : Str}
+    (hnameMap : ∀ fm, self.env.name_map.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hdecls : ∀ fm, (alloc.sync.Arc.deref self.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hclosures : ∀ current, self.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record self.views.closures) :
+    PureReplyAgreement own
+      ((Twin.Body.Kernel.parse.views.Input.spelling self text).eval
+        (Twin.Body.Kernel.parse.views.Input.spelling self text).entry) := by
+  rw [Twin.Body.Kernel.parse.views.Input.spelling.eq_body]
+  refine (AgreePost.bind (P := fun m => m = alloc.sync.Arc.deref self.env.name_map) (Q := fun _ => True)
+    (AgreePost.lift fun m hm => by
+      unfold env.Environment.impl.name_map at hm; exact (Result.ok_injective hm).symm) fun m hm => ?_).agree
+  subst hm
+  refine AgreePost.bind (AgreePost.of_agree (storage.Map.get.i1040473751_L000_11_src.agreement hnameMap))
+    fun o _ => ?_
+  cases o with
+  | none => exact AgreePost.lift fun _ _ => trivial
+  | some val =>
+    refine AgreePost.bind (AgreePost.of_agree visible_constant_agree) fun _ _ => ?_
+    refine AgreePost.dite (fun _ => ?_) (fun _ => AgreePost.lift fun _ _ => trivial)
+    refine AgreePost.bind (P := fun d => d = alloc.sync.Arc.deref self.env.decls)
+      (AgreePost.lift fun d hd => by
+        unfold env.Environment.impl.decls at hd; exact (Result.ok_injective hd).symm) fun d hd => ?_
+    subst hd
+    refine AgreePost.bind (AgreePost.of_agree (storage.Map.contains_key.i2632023131_L000_1_src.agreement hdecls))
+      fun _ _ => ?_
+    refine AgreePost.dite (fun _ => ?_) (fun _ => AgreePost.lift fun _ _ => trivial)
+    exact AgreePost.bind (AgreePost.of_agree (moduleViews_visible_guarded_agree hclosures))
+      fun _ _ => AgreePost.lift fun _ _ => trivial
+
+private theorem get_dependency_agree {own : Option InputId} {s : parse.Input} {n : U32}
+    (hdecls : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hclosures : ∀ current, s.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.env.names.base) :
+    PureReplyAgreement own
+      ((Twin.Body.Kernel.parse.views.Input.get_dependency s n).eval
+        (Twin.Body.Kernel.parse.views.Input.get_dependency s n).entry) := by
+  rw [Twin.Body.Kernel.parse.views.Input.get_dependency.eq_body]
+  refine PrefixAgreement.bind ?_ fun r _ _ _ => ?_
+  · rw [Twin.Body.Kernel.parse.views.Input.check_dependency_visibility.eq_body]
+    refine PrefixAgreement.bind (moduleViews_visible_guarded_agree hclosures) fun _ _ _ _ => ?_
+    refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
+    exact PrefixAgreement.bind (unknown_constant_agree hnames) fun _ _ _ _ => PrefixAgreement.lift
+  · cases r with
+    | Ok _ => exact env_get_agree hdecls hnames
+    | Err _ => exact PrefixAgreement.lift
+
+private theorem literal_dependencies_agree {own : Option InputId}
+    {s : parse.Input} {spellings : Slice Str}
+    (hnameMap : ∀ fm, s.env.name_map.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hdecls : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hclosures : ∀ current, s.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.env.names.base) :
+    PureReplyAgreement own
+      ((Twin.Body.Kernel.parse.Input.literal_dependencies s spellings).eval
+        (Twin.Body.Kernel.parse.Input.literal_dependencies s spellings).entry) := by
+  rw [Twin.Body.Kernel.parse.Input.literal_dependencies.eq_body]
+  refine PrefixAgreement.bind PrefixAgreement.lift fun iter _ _ _ => ?_
+  rw [Twin.Body.Kernel.parse.Input.literal_dependencies_loop.eq_body]
+  refine PrefixAgreement.mutual (fun _ p => p.2 = s) (fun _ st calls oracle =>
+    MemberAgreement.introCore fun hst => ?_) rfl
+  rcases st with ⟨it, inp⟩
+  dsimp only at hst
+  subst inp
+  refine PrefixAgreement.mbind PrefixAgreement.mlift fun p _ _ _ _ => ?_
+  cases p.1 with
+  | none => exact PrefixAgreement.mlift
+  | some text =>
+    refine PrefixAgreement.mbind (PrefixAgreement.membed (spelling_agree hnameMap hdecls hclosures))
+      fun nm _ _ _ _ => ?_
+    refine PrefixAgreement.mdite (fun _ => ?_) (fun _ => PrefixAgreement.mcall (oracle () _) rfl)
+    refine (AgreePost.mbind (P := fun m => m = alloc.sync.Arc.deref s.env.name_map) (Q := fun _ => True)
+      (AgreePost.mlift fun m hm => by
+        unfold env.Environment.impl.name_map at hm; exact (Result.ok_injective hm).symm) fun m hm => ?_).agree
+    subst hm
+    refine AgreePost.mbind (AgreePost.membed (AgreePost.of_agree
+      (storage.Map.get.i1040473751_L000_11_src.agreement hnameMap))) fun _ _ => ?_
+    refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun res _ => ?_
+    cases res with
+    | Err _ => exact AgreePost.mlift fun _ _ => trivial
+    | Ok _ =>
+      refine AgreePost.mbind (AgreePost.membed (AgreePost.of_agree
+        (get_dependency_agree hdecls hclosures hnames))) fun dep _ => ?_
+      cases dep with
+      | Err _ => exact AgreePost.mlift fun _ _ => trivial
+      | Ok _ =>
+        refine AgreePost.mbind (AgreePost.membed (AgreePost.of_agree
+          (unknown_constant_agree hnames))) fun _ _ => ?_
+        exact AgreePost.mlift fun _ _ => trivial
+
+private theorem BlockReader.term_agree {own : Option InputId}
+    {self : parse.artifact.decls.BlockReader} {input : parse.Input}
+    {row : parse.artifact.wire.Row} {local_block : Bool}
+    (hnameMap : ∀ fm, input.env.name_map.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hdecls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hclosures : ∀ current, input.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record input.views.closures)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord input.env.names.base)
+    (hpacked : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord input.t.scope.packed.base)
+    (hfb : FlatBaseOK ArrayU322.Insts.Leap_kernelStoragePageRecord input.t.scope.free_bounds.base)
+    (hwm : FlatBaseOK U64.Insts.Leap_kernelStoragePageRecord input.t.scope.wide_masks.base) :
+    PureReplyAgreement own
+      ((Twin.Body.Kernel.parse.artifact.decls.BlockReader.term self input row local_block).eval
+        (Twin.Body.Kernel.parse.artifact.decls.BlockReader.term self input row local_block).entry) := by
+  rw [Twin.Body.Kernel.parse.artifact.decls.BlockReader.term.eq_body]
+  refine PrefixAgreement.bind PrefixAgreement.lift fun res _ _ _ => ?_
+  cases res with
+  | Err _ => exact PrefixAgreement.lift
+  | Ok _ =>
+    refine PrefixAgreement.bind ?_ fun s _ _ _ => ?_
+    · refine PrefixAgreement.dite (fun _ => ?_) (fun _ => PrefixAgreement.lift)
+      refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+      refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+      refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+      refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+      refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
+      refine PrefixAgreement.bind ?_ fun s1 _ _ _ => ?_
+      · refine PrefixAgreement.dite (fun _ => ?_) (fun _ => PrefixAgreement.lift)
+        refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+        exact PrefixAgreement.bind (literal_dependencies_agree hnameMap hdecls hclosures hnames)
+          fun _ _ _ _ => PrefixAgreement.lift
+      · cases s1 with
+        | inr _ => exact PrefixAgreement.lift
+        | inl _ =>
+          refine PrefixAgreement.dite (fun _ => ?_) (fun _ => PrefixAgreement.lift)
+          refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+          exact PrefixAgreement.bind (literal_dependencies_agree hnameMap hdecls hclosures hnames)
+            fun _ _ _ _ => PrefixAgreement.lift
+    · cases s with
+      | inr _ => exact PrefixAgreement.lift
+      | inl _ =>
+        refine (AgreePost.bind (P := fun st => st = input.t.scope) (Q := fun _ => True)
+          (AgreePost.lift fun st hst => by
+            unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hst
+            exact (Result.ok_injective hst).symm) fun st hst => ?_).agree
+        subst hst
+        refine AgreePost.bind (AgreePost.of_agree (meta_at_agree hpacked hfb hwm))
+          fun _ _ => AgreePost.lift fun _ _ => trivial
+
+/-- A returning legal-reply Twin run of `parse.artifact.decls.BlockReader.term` agrees with
+the extracted source equation. -/
+theorem parse.artifact.decls.BlockReader.term_src
+    {self : parse.artifact.decls.BlockReader} {input : parse.Input}
+    {row : parse.artifact.wire.Row} {local_block : Bool}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hnameMap : ∀ fm, input.env.name_map.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hdecls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hclosures : ∀ current, input.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record input.views.closures)
+    (hnames : ArenaWF input.env.names)
+    (hpacked : ArenaWF input.t.scope.packed)
+    (hfb : ArenaWF input.t.scope.free_bounds)
+    (hwm : ArenaWF input.t.scope.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (hrun : (Twin.Body.Kernel.parse.artifact.decls.BlockReader.term
+        self input row local_block).eval
+      (Twin.Body.Kernel.parse.artifact.decls.BlockReader.term
+        self input row local_block).entry q = ok (r, rest)) :
+    parse.artifact.decls.BlockReader.term self input row local_block = ok r :=
+  PrefixAgreement.source_eq
+    (Twin.Body.Kernel.parse.artifact.decls.BlockReader.term.recovers self input row local_block)
+    (BlockReader.term_agree hnameMap hdecls hclosures hnames.base hpacked.base hfb.base hwm.base)
+    hrun hq
+
+private theorem BlockReader.declaration_loop_agree {own : Option InputId}
+    {self : parse.artifact.decls.BlockReader} {i : U32} {input : parse.Input}
+    {reader : parse.artifact.wire.Reader} {group : parse.artifact.decls.Group}
+    {index : Usize} {unsafe_ part : Bool}
+    {params : alloc.vec.Vec U32} {ty_ref : parse.artifact.wire.Row}
+    {tag : U8} {ty : U32} {params1 indices motives minors : Usize}
+    {k : Bool} {induct : U32} {count : Usize} {rules : alloc.vec.Vec env.Rule} {i1 : Usize}
+    {s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 : Slice U8}
+    (hnameMap : ∀ fm, input.env.name_map.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hdecls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hclosures : ∀ current, input.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record input.views.closures)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord input.env.names.base)
+    (hpacked : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord input.t.scope.packed.base)
+    (hfb : FlatBaseOK ArrayU322.Insts.Leap_kernelStoragePageRecord input.t.scope.free_bounds.base)
+    (hwm : FlatBaseOK U64.Insts.Leap_kernelStoragePageRecord input.t.scope.wide_masks.base) :
+    PureReplyAgreement own
+      ((Twin.Body.Kernel.parse.artifact.decls.BlockReader.declaration_loop
+          self i input reader group index unsafe_ part params ty_ref tag ty params1 indices motives
+          minors k induct count rules i1 s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10).eval
+        (Twin.Body.Kernel.parse.artifact.decls.BlockReader.declaration_loop
+          self i input reader group index unsafe_ part params ty_ref tag ty params1 indices motives
+          minors k induct count rules i1 s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10).entry) := by
+  rw [Twin.Body.Kernel.parse.artifact.decls.BlockReader.declaration_loop.eq_body]
+  refine (AgreePost.mutualUnit (fun a => a.2.2.1 = input) (Q := fun _ => True) ?_ rfl).agree
+  intro st calls oracle hst
+  rcases st with ⟨self, i, inp, reader, group, index, unsafe_, part, params, ty_ref, tag, ty,
+    params1, indices, motives, minors, k, induct, count, rules, i1,
+    s, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10⟩
+  dsimp only at hst
+  subst inp
+  refine AgreePost.mdite (fun _ => ?_) (fun _ => AgreePost.mlift fun _ _ => trivial)
+  refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun p0 _ => ?_
+  refine AgreePost.mbind (P := fun v => ∀ t, v = .inr (.inl t) → t.2.1 = input) ?_ fun s11 hs11 => ?_
+  · cases p0.1 with
+    | Err _ => exact AgreePost.mlift fun v hv => fun _ h => by cases Result.ok_injective (hv.trans (congrArg Result.ok h))
+    | Ok _ =>
+      refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun r1 _ => ?_
+      cases r1 with
+      | Err _ => exact AgreePost.mlift fun v hv => fun _ h => by cases Result.ok_injective (hv.trans (congrArg Result.ok h))
+      | Ok _ =>
+        refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun p2 _ => ?_
+        refine AgreePost.mbind (P := fun v => ∀ t, v = .inr t → t.2.1 = input) ?_ fun inner hinner => ?_
+        · cases p2.1 with
+          | Err _ => exact AgreePost.mlift fun v hv => fun _ h => by cases Result.ok_injective (hv.trans (congrArg Result.ok h))
+          | Ok _ =>
+            refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
+            refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun p3 _ => ?_
+            refine AgreePost.mbind (P := fun v => ∀ t, v = .inr t → t.2.1 = input) ?_ fun s13 hs13 => ?_
+            · cases p3.1 with
+              | Err _ => exact AgreePost.mlift fun v hv => fun _ h => by cases Result.ok_injective (hv.trans (congrArg Result.ok h))
+              | Ok _ =>
+                refine AgreePost.mbind (AgreePost.membed (AgreePost.of_agree
+                  (BlockReader.term_agree hnameMap hdecls hclosures hnames hpacked hfb hwm))) fun r4 _ => ?_
+                refine AgreePost.mlift fun v hv => fun t ht => ?_
+                cases r4 with
+                | Err _ => cases Result.ok_injective (hv.trans (congrArg Result.ok ht))
+                | Ok _ =>
+                  obtain ⟨_, _, hv⟩ := bind_eq_ok (hv.trans (congrArg Result.ok ht))
+                  obtain ⟨_, _, hv⟩ := bind_eq_ok hv
+                  cases Sum.inr.inj (Result.ok_injective hv)
+                  rfl
+            · cases s13 with
+              | inl _ => exact AgreePost.mlift fun v hv => fun _ h => by cases Result.ok_injective (hv.trans (congrArg Result.ok h))
+              | inr t =>
+                exact AgreePost.mlift fun v hv => fun t' ht => by
+                  cases Sum.inr.inj (Result.ok_injective (hv.trans (congrArg Result.ok ht)))
+                  exact hs13 t rfl
+        · cases inner with
+          | inl _ => exact AgreePost.mlift fun v hv => fun _ h => by cases Result.ok_injective (hv.trans (congrArg Result.ok h))
+          | inr t =>
+            exact AgreePost.mlift fun v hv => fun t' ht => by
+              cases Sum.inl.inj (Sum.inr.inj (Result.ok_injective (hv.trans (congrArg Result.ok ht))))
+              exact hinner t rfl
+  · refine AgreePost.mbind (P := fun v => ∀ t, v = .inr t → t.2.1 = input) (AgreePost.mlift fun v hv => fun t ht => ?_) fun s12 hs12 => ?_
+    · have eq := hv.trans (congrArg Result.ok ht)
+      cases s11 with
+      | inl _ => cases Result.ok_injective eq
+      | inr mid =>
+        cases mid with
+        | inr _ => cases Result.ok_injective eq
+        | inl t' =>
+          cases Sum.inr.inj (Result.ok_injective eq)
+          exact hs11 t rfl
+    · cases s12 with
+      | inl _ => exact AgreePost.mlift fun _ _ => trivial
+      | inr t => exact AgreePost.mcall (oracle _) (hs12 t rfl)
+
+/-- A returning legal-reply Twin run of `parse.artifact.decls.BlockReader.declaration_loop`
+agrees with the extracted source equation. -/
+theorem parse.artifact.decls.BlockReader.declaration_loop_src
+    {self : parse.artifact.decls.BlockReader} {i : U32} {input : parse.Input}
+    {reader : parse.artifact.wire.Reader} {group : parse.artifact.decls.Group}
+    {index : Usize} {unsafe_ part : Bool}
+    {params : alloc.vec.Vec U32} {ty_ref : parse.artifact.wire.Row}
+    {tag : U8} {ty : U32} {params1 indices motives minors : Usize}
+    {k : Bool} {induct : U32} {count : Usize} {rules : alloc.vec.Vec env.Rule} {i1 : Usize}
+    {s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 : Slice U8}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : _root_.Sum
+      ((core.result.Result env.Decl (error_ast.Error error.Diagnostic)) ×
+        parse.artifact.wire.Reader)
+      (parse.artifact.wire.Reader × Usize × Usize × Usize × Usize ×
+        (alloc.vec.Vec env.Rule) × Bool × U32)}
+    (hnameMap : ∀ fm, input.env.name_map.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hdecls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hclosures : ∀ current, input.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record input.views.closures)
+    (hnames : ArenaWF input.env.names)
+    (hpacked : ArenaWF input.t.scope.packed)
+    (hfb : ArenaWF input.t.scope.free_bounds)
+    (hwm : ArenaWF input.t.scope.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (hrun : (Twin.Body.Kernel.parse.artifact.decls.BlockReader.declaration_loop
+        self i input reader group index unsafe_ part params ty_ref tag ty params1 indices motives
+        minors k induct count rules i1 s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10).eval
+      (Twin.Body.Kernel.parse.artifact.decls.BlockReader.declaration_loop
+        self i input reader group index unsafe_ part params ty_ref tag ty params1 indices motives
+        minors k induct count rules i1 s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10).entry q = ok (r, rest)) :
+    parse.artifact.decls.BlockReader.declaration_loop
+      self i input reader group index unsafe_ part params ty_ref tag ty params1 indices motives
+      minors k induct count rules i1 s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 = ok r :=
+  PrefixAgreement.source_eq
+    (Twin.Body.Kernel.parse.artifact.decls.BlockReader.declaration_loop.recovers
+      self i input reader group index unsafe_ part params ty_ref tag ty params1 indices motives
+      minors k induct count rules i1 s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10)
+    (BlockReader.declaration_loop_agree hnameMap hdecls hclosures hnames.base hpacked.base hfb.base hwm.base)
+    hrun hq
+
+private theorem BlockReader.declaration_agree {own : Option InputId}
+    {self : parse.artifact.decls.BlockReader} {input : parse.Input}
+    {reader : parse.artifact.wire.Reader} {group : parse.artifact.decls.Group}
+    {index : Usize}
+    (hnameMap : ∀ fm, input.env.name_map.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hdecls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hclosures : ∀ current, input.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record input.views.closures)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord input.env.names.base)
+    (hpacked : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord input.t.scope.packed.base)
+    (hfb : FlatBaseOK ArrayU322.Insts.Leap_kernelStoragePageRecord input.t.scope.free_bounds.base)
+    (hwm : FlatBaseOK U64.Insts.Leap_kernelStoragePageRecord input.t.scope.wide_masks.base)
+    (hextra : FlatBaseOK ArrayU322.Insts.Leap_kernelStoragePageRecord input.t.scope.extra.base)
+    (hlevelArgs : FlatBaseOK U32.Insts.Leap_kernelStoragePageRecord input.t.scope.level_args.base)
+    (hlevels : FlatBaseOK level_ast.Univ.Insts.Leap_kernelStoragePageRecord input.t.u.levels.base) :
+    PureReplyAgreement own
+      ((Twin.Body.Kernel.parse.artifact.decls.BlockReader.declaration self input reader group index).eval
+        (Twin.Body.Kernel.parse.artifact.decls.BlockReader.declaration self input reader group index).entry) := by
+  have hterm : ∀ s0 r0 lb, PureReplyAgreement own
+      ((Twin.Body.Kernel.parse.artifact.decls.BlockReader.term s0 input r0 lb).eval
+        (Twin.Body.Kernel.parse.artifact.decls.BlockReader.term s0 input r0 lb).entry) :=
+    fun _ _ _ => BlockReader.term_agree hnameMap hdecls hclosures hnames hpacked hfb hwm
+  rw [Twin.Body.Kernel.parse.artifact.decls.BlockReader.declaration.eq_body]
+  refine PrefixAgreement.bind PrefixAgreement.lift fun p0 _ _ _ => ?_
+  cases p0.1 with
+  | Err _ => exact PrefixAgreement.lift
+  | Ok _ =>
+    refine PrefixAgreement.bind PrefixAgreement.lift fun p1 _ _ _ => ?_
+    cases p1.1 with
+    | Err _ => exact PrefixAgreement.lift
+    | Ok _ =>
+      refine PrefixAgreement.bind PrefixAgreement.lift fun s _ _ _ => ?_
+      cases s with
+      | inr _ => exact PrefixAgreement.lift
+      | inl _ =>
+        refine PrefixAgreement.bind PrefixAgreement.lift fun p2 _ _ _ => ?_
+        cases p2.1 with
+        | Err _ => exact PrefixAgreement.lift
+        | Ok _ =>
+          refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+          refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
+          refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+          refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
+          refine PrefixAgreement.bind PrefixAgreement.lift fun p3 _ _ _ => ?_
+          cases p3.1 with
+          | Err _ => exact PrefixAgreement.lift
+          | Ok _ =>
+            refine PrefixAgreement.bind PrefixAgreement.lift fun p4 _ _ _ => ?_
+            cases p4.1 with
+            | Err _ => exact PrefixAgreement.lift
+            | Ok _ =>
+              refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+              refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
+              refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+              refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+              refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+              refine PrefixAgreement.bind (hterm _ _ _) fun r5 _ _ _ => ?_
+              cases r5 with
+              | Err _ => exact PrefixAgreement.lift
+              | Ok _ =>
+                refine PrefixAgreement.bind ?_ fun s3 _ _ _ => ?_
+                · refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
+                  refine PrefixAgreement.dite (fun _ => ?_) fun _ => ?_
+                  · refine PrefixAgreement.bind PrefixAgreement.lift fun p6 _ _ _ => ?_
+                    cases p6.1 with
+                    | Err _ => exact PrefixAgreement.lift
+                    | Ok _ =>
+                      refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+                      exact PrefixAgreement.bind (hterm _ _ _) fun _ _ _ _ => PrefixAgreement.lift
+                  · refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
+                    refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
+                    refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
+                    refine PrefixAgreement.dite (fun _ => ?_) fun _ => ?_
+                    · refine PrefixAgreement.bind PrefixAgreement.lift fun p6 _ _ _ => ?_
+                      cases p6.1 with
+                      | Err _ => exact PrefixAgreement.lift
+                      | Ok _ =>
+                        refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+                        refine PrefixAgreement.bind PrefixAgreement.lift fun p7 _ _ _ => ?_
+                        cases p7.1 with
+                        | Err _ => exact PrefixAgreement.lift
+                        | Ok _ =>
+                          refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+                          refine PrefixAgreement.bind PrefixAgreement.lift fun p8 _ _ _ => ?_
+                          cases p8.1 with
+                          | Err _ => exact PrefixAgreement.lift
+                          | Ok _ =>
+                            refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+                            refine PrefixAgreement.bind PrefixAgreement.lift fun p9 _ _ _ => ?_
+                            cases p9.1 with
+                            | Err _ => exact PrefixAgreement.lift
+                            | Ok _ =>
+                              refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+                              refine PrefixAgreement.bind PrefixAgreement.lift fun p10 _ _ _ => ?_
+                              cases p10.1 with
+                              | Err _ => exact PrefixAgreement.lift
+                              | Ok _ =>
+                                refine PrefixAgreement.bind PrefixAgreement.lift fun p11 _ _ _ => ?_
+                                cases p11.1 with
+                                | Err _ => exact PrefixAgreement.lift
+                                | Ok _ =>
+                                  refine PrefixAgreement.bind PrefixAgreement.lift fun r12 _ _ _ => ?_
+                                  cases r12 with
+                                  | Err _ => exact PrefixAgreement.lift
+                                  | Ok _ =>
+                                    refine PrefixAgreement.bind PrefixAgreement.lift fun p13 _ _ _ => ?_
+                                    cases p13.1 with
+                                    | Err _ => exact PrefixAgreement.lift
+                                    | Ok _ =>
+                                      exact PrefixAgreement.bind
+                                        (BlockReader.declaration_loop_agree hnameMap hdecls hclosures hnames hpacked hfb hwm)
+                                        fun _ _ _ _ => PrefixAgreement.lift
+                    · exact PrefixAgreement.lift
+                · cases s3 with
+                  | inr _ => exact PrefixAgreement.lift
+                  | inl _ =>
+                    refine PrefixAgreement.bind PrefixAgreement.lift fun p6 _ _ _ => ?_
+                    cases p6.1 with
+                    | Err _ => exact PrefixAgreement.lift
+                    | Ok _ =>
+                      refine PrefixAgreement.bind ?_ fun s4 _ _ _ => ?_
+                      · refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
+                        refine PrefixAgreement.dite (fun _ => ?_) fun _ => ?_
+                        · refine PrefixAgreement.bind PrefixAgreement.lift fun p7 _ _ _ => ?_
+                          cases p7.1 with
+                          | Err _ => exact PrefixAgreement.lift
+                          | Ok _ => exact PrefixAgreement.bind (hterm _ _ _) fun _ _ _ _ => PrefixAgreement.lift
+                        · exact PrefixAgreement.lift
+                      · cases s4 with
+                        | inr _ => exact PrefixAgreement.lift
+                        | inl _ =>
+                          refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+                          refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+                          refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+                          refine PrefixAgreement.dite (fun _ => ?_) (fun _ => PrefixAgreement.lift)
+                          refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
+                          exact PrefixAgreement.bind
+                            (parse.artifact.decls.valid_universes_src.agreement hpacked hextra hlevelArgs hlevels)
+                            fun _ _ _ _ => PrefixAgreement.lift
+
+/-- A returning legal-reply Twin run of `parse.artifact.decls.BlockReader.declaration` agrees with
+the extracted source equation. -/
+theorem parse.artifact.decls.BlockReader.declaration_src
+    {self : parse.artifact.decls.BlockReader} {input : parse.Input}
+    {reader : parse.artifact.wire.Reader} {group : parse.artifact.decls.Group}
+    {index : Usize}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : (core.result.Result env.Decl (error_ast.Error error.Diagnostic)) ×
+      parse.artifact.wire.Reader}
+    (hnameMap : ∀ fm, input.env.name_map.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hdecls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hclosures : ∀ current, input.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record input.views.closures)
+    (hnames : ArenaWF input.env.names)
+    (hpacked : ArenaWF input.t.scope.packed)
+    (hfb : ArenaWF input.t.scope.free_bounds)
+    (hwm : ArenaWF input.t.scope.wide_masks)
+    (hextra : ArenaWF input.t.scope.extra)
+    (hlevelArgs : ArenaWF input.t.scope.level_args)
+    (hlevels : FlatBaseOK level_ast.Univ.Insts.Leap_kernelStoragePageRecord input.t.u.levels.base)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (hrun : (Twin.Body.Kernel.parse.artifact.decls.BlockReader.declaration
+        self input reader group index).eval
+      (Twin.Body.Kernel.parse.artifact.decls.BlockReader.declaration
+        self input reader group index).entry q = ok (r, rest)) :
+    parse.artifact.decls.BlockReader.declaration self input reader group index = ok r :=
+  PrefixAgreement.source_eq
+    (Twin.Body.Kernel.parse.artifact.decls.BlockReader.declaration.recovers self input reader group index)
+    (BlockReader.declaration_agree hnameMap hdecls hclosures hnames.base hpacked.base hfb.base hwm.base
+      hextra.base hlevelArgs.base hlevels)
+    hrun hq
 
 /-! ### Family 6: `parse.artifact.arena.read_tables` -/
 
