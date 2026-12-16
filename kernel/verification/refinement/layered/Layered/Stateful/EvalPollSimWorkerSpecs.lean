@@ -1718,6 +1718,22 @@ local elab "worker_branch_body " phase:ident : term => do
     if phase.getId == `cgProject then return ← select e (neutral ++ [start])
     if phase.getId == `cgSpines then return ← select e (neutral ++ [step])
     return ← select e (view ++ [step, (``Sum.casesOn, 1)])
+  if [`deltaProbe, `deltaElim, `deltaDefs, `deltaRank, `deltaPair, `deltaFinish, `deltaProj].contains phase.getId then
+    let some e := (← getConstInfo ``Engine.conv_delta.member).value? | throwError "missing delta body"
+    let start := (``MBody.bind, 1)
+    let left := (``Sum.casesOn, 1)
+    let reduce := [step, step, step, left]
+    let probe := reduce ++ reduce
+    let elim := probe ++ [step, step, step, step, left, step, (``core.result.Result.casesOn, 1), (``Option.casesOn, 1)]
+    let defs := elim ++ reduce ++ reduce ++ List.replicate 4 step
+    let both := defs ++ [start, yes, yes] ++ List.replicate 5 step
+    if phase.getId == `deltaProbe then return ← select e probe
+    if phase.getId == `deltaElim then return ← select e elim
+    if phase.getId == `deltaDefs then return ← select e (defs ++ [start])
+    if phase.getId == `deltaRank then return ← select e (both ++ [start])
+    if phase.getId == `deltaPair then return ← select e (both ++ [step])
+    if phase.getId == `deltaFinish then return ← select e (defs ++ [step, left])
+    return ← select e (defs ++ [step, left, step, left])
   if [`convHead, `convPi, `convNeutral, `convProj, `convFinish].contains phase.getId then
     let some e := (← getConstInfo ``Engine.conv_step.member).value? | throwError "missing conversion step"
     let start := (``MBody.bind, 1)
@@ -9413,6 +9429,18 @@ private theorem worker_conv_proj (own : Option InputId) (t : term.Terms) (ev : e
     | _ => worker_step_stop
   | _ => worker_step_stop
 
+set_option hygiene false in
+local macro "worker_same_head" : tactic => `(tactic| (
+  obtain ⟨⟨same, first⟩, _, eq, run⟩ := bind_body_ok run
+  have src := Ext.same_head_src (evalTransferWF_of_teuc hst fixed) legal eq
+  have kept : WorkerKept en first :=
+    ⟨fun t ht h => (nbe.Engine.same_head.phys_kept t _ _ _ _ src ht h).2,
+      fun ctx ht hk h => (nbe.Engine.same_head.names_kept ctx _ _ _ _ src ht hk h).2,
+      (nbe.Engine.same_head.key_kept _ _ _ _ _ src rfl).2⟩
+  have fixed := (WF.nbe.Engine.same_head.teuc_wf t ev c _ _ _ _ fixed src).2
+  obtain ⟨_, cut⟩ := body_prefix _ _ eq
+  have legal := allReplies_suffix (cut ▸ legal)))
+
 private theorem worker_conv_neutral (own : Option InputId) (t : term.Terms) (ev : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : ConvStepInput) (neutral : Bool) :
     MBodySpec (workerSpec own t ev c)
@@ -9429,15 +9457,7 @@ private theorem worker_conv_neutral (own : Option InputId) (t : term.Terms) (ev 
   · replace run := (evalWith_dite_pos yes).symm.trans run
     worker_step_stop
   replace run := (evalWith_dite_neg yes).symm.trans run
-  obtain ⟨⟨same, first⟩, _, eq, run⟩ := bind_body_ok run
-  have src := Ext.same_head_src (evalTransferWF_of_teuc hst fixed) legal eq
-  have kept : WorkerKept en first :=
-    ⟨fun t ht h => (nbe.Engine.same_head.phys_kept t _ _ _ _ src ht h).2,
-      fun ctx ht hk h => (nbe.Engine.same_head.names_kept ctx _ _ _ _ src ht hk h).2,
-      (nbe.Engine.same_head.key_kept _ _ _ _ _ src rfl).2⟩
-  have fixed := (WF.nbe.Engine.same_head.teuc_wf t ev c _ _ _ _ fixed src).2
-  obtain ⟨_, cut⟩ := body_prefix _ _ eq
-  have legal := allReplies_suffix (cut ▸ legal)
+  worker_same_head
   obtain ⟨s, _, branch, finish⟩ := MBody.evalWith_bind_ok run
   have post : workerStepRoute t ev c en s := by
     have run := branch
@@ -9773,6 +9793,308 @@ private theorem Worker.Engine.congruent_step (own : Option InputId) (t : term.Te
     exact post
   obtain ⟨_, cut⟩ := member_prefix (fun j y a w b call => (ih j y a w b call).1) _ _ test
   exact worker_cg_binder own t ev c x u calls ih _ _ _ finish (allReplies_suffix (cut ▸ legal)) ready.1
+
+private noncomputable def workerDeltaProbe := worker_branch_body deltaProbe
+private noncomputable def workerDeltaElim := worker_branch_body deltaElim
+private noncomputable def workerDeltaDefs := worker_branch_body deltaDefs
+private noncomputable def workerDeltaRank := worker_branch_body deltaRank
+private noncomputable def workerDeltaPair := worker_branch_body deltaPair
+private noncomputable def workerDeltaFinish := worker_branch_body deltaFinish
+private noncomputable def workerDeltaProj := worker_branch_body deltaProj
+
+set_option hygiene false in
+local macro "worker_delta_require " test:term : tactic => `(tactic| (
+  by_cases pass : $test
+  case neg =>
+    replace run := (evalWith_dite_neg pass).symm.trans run
+    refine kept.trans ?_
+    worker_step_tail
+  replace run := (evalWith_dite_pos pass).symm.trans run))
+
+set_option hygiene false in
+local macro "worker_delta_reduce" : tactic => `(tactic| (
+  worker_frame_child (exact kept)
+  rename_i opt _
+  cases opt <;> worker_step_stop))
+
+set_option hygiene false in
+local macro "worker_delta_continue " proof:tactic : tactic => `(tactic| (
+  obtain ⟨s, _, branch, run⟩ := MBody.evalWith_bind_ok run
+  have post : workerStepRoute t ev c en s := by
+    have run := branch
+    $proof:tactic
+  rcases s with next | _
+  case inr =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact post
+  change WorkerKept en next ∧ TEUCFrame.holds t ev c next at post
+  obtain ⟨_, cut⟩ := member_prefix (fun j y a w b call => (ih j y a w b call).1) _ _ branch
+  have legal := allReplies_suffix (cut ▸ legal)
+  have kept := post.1
+  have fixed := post.2))
+
+private theorem worker_delta_proj (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : ConvStepInput) (en : nbe.Engine) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c en →
+        WorkerKept en out.2) (workerDeltaProj x en) := by
+  intro calls ih q out rest run legal fixed
+  have kept := WorkerKept.refl en
+  have cold (call : calls Engine.conv_cold.index (en, x.2.1, x.2.2) q = .ok (out, rest)) :
+      WorkerKept en out.2 := by
+    have post := (ih _ _ _ _ _ call).2 legal ⟨fixed, trivial, trivial⟩
+    exact ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+      (post.2.2.2 _ rfl).2⟩
+  unfold workerDeltaProj at run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨a, _, run⟩ := bind_lift_ok run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨b, _, run⟩ := bind_lift_ok run
+  cases a with
+  | Neutral hx _ =>
+    cases b with
+    | Neutral hy _ =>
+      cases hx with
+      | Proj nx ix _ =>
+        cases hy with
+        | Proj ny iy _ =>
+          worker_delta_require (nx = ny)
+          worker_delta_require (ix = iy)
+          obtain ⟨diff, _, run⟩ := bind_lift_ok run
+          worker_delta_require (diff = true)
+          obtain ⟨_, _, run⟩ := bind_lift_ok run
+          obtain ⟨i, _, run⟩ := bind_lift_ok run
+          obtain ⟨_, _, run⟩ := bind_lift_ok run
+          obtain ⟨j, _, run⟩ := bind_lift_ok run
+          worker_delta_require (i = j)
+          worker_frame_child (exact kept)
+          rename_i equal _
+          worker_delta_require (equal = true)
+          worker_frame_child (exact kept)
+          rename_i yes _
+          worker_delta_require (yes = true)
+          worker_step_stop
+        | _ => exact cold (MBody.evalWith_call_ok run)
+      | _ => exact cold (MBody.evalWith_call_ok run)
+    | _ => exact cold (MBody.evalWith_call_ok run)
+  | _ => exact cold (MBody.evalWith_call_ok run)
+
+private theorem worker_delta_finish (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : ConvStepInput) (a : Bool × nbe.Engine) (en : nbe.Engine) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c en →
+        WorkerKept en out.2) (workerDeltaFinish x a en) := by
+  intro calls ih q out rest run legal fixed
+  have kept := WorkerKept.refl en
+  unfold workerDeltaFinish at run
+  worker_delta_continue (worker_step_require (a.1 = true); worker_step_compare)
+  exact kept.trans (worker_delta_proj own t ev c x _ calls ih _ _ _ run legal fixed)
+
+private abbrev DeltaValues := nbe.Engine × Option nbe.V × Option nbe.V
+private abbrev DeltaChoice := nbe.Engine ⊕ ConvStepAnswer ⊕ DeltaValues
+private def workerDeltaChoice (t : term.Terms) (ev : env.Environment) (c : synthetic.Context)
+    (en : nbe.Engine) (s : DeltaChoice) :=
+  s.elim (fun p => WorkerKept en p ∧ TEUCFrame.holds t ev c p)
+    (fun r => r.elim (fun p => WorkerKept en p.2) (fun p => WorkerKept en p.1 ∧ TEUCFrame.holds t ev c p.1))
+
+private theorem worker_delta_rank (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : ConvStepInput) (rx ry : U8 × U32) (a : Bool × nbe.Engine) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c a.2 →
+        workerDeltaChoice t ev c a.2 out) (workerDeltaRank x rx ry a) := by
+  intro calls ih q out rest run legal fixed
+  let en := a.2
+  have kept := WorkerKept.refl en
+  unfold workerDeltaRank at run
+  by_cases same : a.1 = true
+  · replace run := (evalWith_dite_pos same).symm.trans run
+    worker_step_stop
+  replace run := (evalWith_dite_neg same).symm.trans run
+  obtain ⟨stop, _, run⟩ := bind_lift_ok run
+  by_cases yes : stop = true
+  · replace run := (evalWith_dite_pos yes).symm.trans run
+    worker_step_stop
+  replace run := (evalWith_dite_neg yes).symm.trans run
+  obtain ⟨more, _, run⟩ := bind_lift_ok run
+  by_cases higher : more = true
+  case' pos => replace run := (evalWith_dite_pos higher).symm.trans run
+  case' neg => replace run := (evalWith_dite_neg higher).symm.trans run
+  all_goals
+    worker_frame_child (exact kept)
+    worker_step_stop
+
+set_option hygiene false in
+local macro "worker_delta_next" : tactic => `(tactic| (
+  iterate 2 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+  cases Result.ok_injective ret
+  exact kept))
+
+private theorem worker_delta_pair (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : ConvStepInput) (en : nbe.Engine) (s : DeltaChoice) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → workerDeltaChoice t ev c en s →
+        workerStepRoute t ev c en out) (workerDeltaPair x s) := by
+  intro calls ih q out rest run legal frame
+  unfold workerDeltaPair at run
+  obtain ⟨route, _, step, done⟩ := MBody.evalWith_bind_ok run
+  have front : route.elim (fun p => WorkerKept en p.1 ∧ TEUCFrame.holds t ev c p.1)
+      (fun p => WorkerKept en p.2) := by
+    rcases s with first | _ | _
+    case inl =>
+      change WorkerKept en first ∧ TEUCFrame.holds t ev c first at frame
+      have kept := frame.1
+      have fixed := frame.2
+      have run := step
+      iterate 2 worker_frame_child (exact kept)
+      worker_step_stop
+    all_goals
+      cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+      exact frame
+  rcases route with ⟨first, sx, sy⟩ | _
+  case inr =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok done).1
+    exact front
+  change WorkerKept en first ∧ TEUCFrame.holds t ev c first at front
+  have kept := front.1
+  have fixed := front.2
+  obtain ⟨_, cut⟩ := member_prefix (fun j y a w b call => (ih j y a w b call).1) _ _ step
+  have legal := allReplies_suffix (cut ▸ legal)
+  have run := done
+  cases sx
+  case none =>
+    cases sy
+    case none =>
+      worker_frame_child (exact kept)
+      rename_i left _
+      worker_frame_child (exact kept)
+      rename_i right _
+      have ret := (MBody.evalWith_lift_ok run).1
+      cases left <;> cases right
+      case none.none =>
+        cases Result.ok_injective ret
+        exact ⟨kept, fixed⟩
+      all_goals worker_delta_next
+    have ret := (MBody.evalWith_lift_ok run).1
+    worker_delta_next
+  have ret := (MBody.evalWith_lift_ok run).1
+  worker_delta_next
+
+set_option hygiene false in
+local macro "worker_rank_read " value:ident : tactic => `(tactic| (
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨$value, _, read, run⟩ := bind_body_ok run
+  obtain ⟨_, cut⟩ := body_prefix _ _ read
+  have legal := allReplies_suffix (cut ▸ legal)))
+
+private theorem worker_delta_defs (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : ConvStepInput) (en : nbe.Engine)
+    (left right : Bool) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c en →
+        workerStepRoute t ev c en out) (workerDeltaDefs x en left right) := by
+  intro calls ih q out rest run legal fixed
+  have kept := WorkerKept.refl en
+  unfold workerDeltaDefs at run
+  by_cases first : left = true
+  case neg =>
+    replace run := (evalWith_dite_neg first).symm.trans run
+    worker_step_require (right = true)
+    worker_delta_reduce
+  replace run := (evalWith_dite_pos first).symm.trans run
+  by_cases second : right = true
+  case neg =>
+    replace run := (evalWith_dite_neg second).symm.trans run
+    worker_delta_reduce
+  replace run := (evalWith_dite_pos second).symm.trans run
+  worker_rank_read rx
+  worker_rank_read ry
+  worker_same_head
+  obtain ⟨s, _, branch, done⟩ := MBody.evalWith_bind_ok run
+  have post := worker_delta_rank own t ev c x rx ry (same, first) calls ih _ _ _ branch legal fixed
+  obtain ⟨_, cut⟩ := member_prefix (fun j y a w b call => (ih j y a w b call).1) _ _ branch
+  have tail := worker_delta_pair own t ev c x first s calls ih _ _ _ done (allReplies_suffix (cut ▸ legal)) post
+  rcases out with last | _
+  case inr => exact kept.trans tail
+  case inl =>
+    change WorkerKept first last ∧ TEUCFrame.holds t ev c last at tail
+    exact ⟨kept.trans tail.1, tail.2⟩
+
+set_option hygiene false in
+local macro "worker_delta_side" : tactic => `(tactic| (
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨yes, _, run⟩ := bind_lift_ok run
+  worker_delta_continue (worker_step_require (yes = true); worker_delta_reduce)))
+
+private theorem worker_delta_elim (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : ConvStepInput) (a : Bool × nbe.Engine)
+    (en : nbe.Engine) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c en →
+        WorkerKept en out.2) (workerDeltaElim x a (.Ok none, en)) := by
+  intro calls ih q out rest run legal fixed
+  have kept := WorkerKept.refl en
+  unfold workerDeltaElim at run
+  iterate 2 worker_delta_side
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨left, _, run⟩ := bind_lift_ok run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨right, _, run⟩ := bind_lift_ok run
+  worker_delta_continue (
+    have tail := worker_delta_defs own t ev c hst x _ left right calls ih _ _ _ run legal fixed
+    rcases s with last | _
+    case inr => exact kept.trans tail
+    case inl =>
+      change WorkerKept next last ∧ TEUCFrame.holds t ev c last at tail
+      exact ⟨kept.trans tail.1, tail.2⟩)
+  exact kept.trans (worker_delta_finish own t ev c x a _ calls ih _ _ _ run legal fixed)
+
+set_option hygiene false in
+local macro "worker_delta_probe_branch" : tactic => `(tactic| (
+  worker_step_require (same = true)
+  worker_step_require (rank.1 > 0#u8)
+  worker_budget_child
+  cases r
+  case Err => worker_step_stop
+  rename_i b
+  obtain ⟨_, cut⟩ := child.1
+  have legal := allReplies_suffix (cut ▸ legal)
+  have fixed := post.1.2.1
+  by_cases yes : b = true
+  · replace run := (evalWith_dite_pos yes).symm.trans run
+    worker_step_stop
+  replace run := (evalWith_dite_neg yes).symm.trans run
+  worker_step_compare))
+
+private theorem worker_delta_probe (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : ConvStepInput) (en : nbe.Engine) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c en →
+        WorkerKept en out.2) (workerDeltaProbe x en) := by
+  intro calls ih q out rest run legal fixed
+  unfold workerDeltaProbe at run
+  worker_same_head
+  worker_rank_read rank
+  worker_delta_continue worker_delta_probe_branch
+  worker_frame_child (exact kept)
+  rename_i opt _
+  cases opt
+  case some => worker_step_stop
+  exact kept.trans (worker_delta_elim own t ev c hst x (same, first) _ calls ih _ _ _ run legal fixed)
+
+private theorem Worker.Engine.conv_delta (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.conv_delta.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.conv_delta.index x)
+      (members Engine.conv_delta.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.conv_delta own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  let en := x.1
+  worker_result_frame en out
+  have kept := WorkerKept.refl en
+  have fixed := ready.1
+  rw [show members Engine.conv_delta.index = Engine.conv_delta.member from member_eq% Engine.conv_delta.index] at run
+  unfold Engine.conv_delta.member at run
+  iterate 2 worker_delta_side
+  exact kept.trans (worker_delta_probe own t ev c hst x _ calls ih _ _ _ run legal fixed)
 
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
@@ -10119,6 +10441,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.congruent_step.index
   · subst i
     exact Worker.Engine.congruent_step own t e c hst x
+  by_cases member : i = Engine.conv_delta.index
+  · subst i
+    exact Worker.Engine.conv_delta own t e c hst x
   by_cases member : i = Engine.conv_step.index
   · subst i
     exact Worker.Engine.conv_step own t e c hst x
