@@ -36635,7 +36635,7 @@ private theorem block_public_entry_host {s cur oState : parse.Input} {k : Model.
     intro m e r x ψ Ξ rd hx hp
     apply block_stage_raw_reads (L := L) (r := 0) hct den.keys rfl rfl decor hsupp
       (fun n nm dec _ occ hit => hpubCoords n nm dec occ hit)
-      (fun a => a.elim0) paired (fun _ => rfl) den decodeU _ hx hp
+      (fun _ a => a.elim0) paired (fun _ => rfl) den decodeU _ hx hp
     rw [← hct, ← former_nodes (hct.symm ▸ den.terms)]
     exact rd
   have perEntry : ∀ a : Fin reg.length,
@@ -36689,7 +36689,7 @@ private theorem block_public_entry_host {s cur oState : parse.Input} {k : Model.
         obtain ⟨r, log, same⟩ := former_spelled_row hin (BlockStageAt.checker (mode := .outer) oStage).2.1 masked (queryDecodeName_denotes dec)
           (by simp [maskWorld, hhd, hrow]) hgood
         have hkept := keepOfCone_eq_true_iff.mpr ⟨r, mem_cone_of_mem_coneReach log (same.symm ▸ hcnmReach), same.symm ▸ dec⟩
-        simp [keepOfStage, hkept]
+        simp [keepOfStage, C, hkept]
     have hoccFree : ∀ x, Layered.Check.CTermFrees V.node occ x → (ρv.loc x).isSome := by
       intro x hx
       have hnodes : (fun z : U32 => nodesOfWorld W z.val) = W.node := funext (nodesOfWorld_u32 W)
@@ -36711,7 +36711,7 @@ private theorem block_public_entry_host {s cur oState : parse.Input} {k : Model.
       have hlocSome : localMapT (P.map Prod.fst) fe.np xi.val = some ⟨j, hjFe⟩ := by
         rw [hxEq, ← hgetJ]
         exact localMapT_getElem hparamDims.2 (by rw [List.length_map, hparamDims.1, read.1]) j hj
-      obtain ⟨_, hv, _⟩ := free.1 xi ⟨j, hjFe⟩ hlocSome
+      have hv := free.1 xi ⟨j, hjFe⟩ hlocSome
       rw [← hxEq, hv]; rfl
     have hcleanOcc : CleanTerm V drop (fun j => (ρv.loc j).isSome) occ := by
       refine ⟨hoccReach, hoccFree, fun lit => ?_⟩
@@ -37240,7 +37240,7 @@ private theorem block_public_build_ctors {s cur fState cState : parse.Input}
     intro m e r x ψ Ξ rd hx hp
     apply block_stage_raw_reads (L := Lpub) (r := 0) hck2t denC.keys rfl rfl decor hsupp
       (fun n nm dec _ occ hit => hpubCoords n nm dec occ hit)
-      (fun a => a.elim0) paired (fun _ => rfl) denC decodeU _ hx hp
+      (fun _ a => a.elim0) paired (fun _ => rfl) denC decodeU _ hx hp
     rw [← hck2t, ← former_nodes (hck2t.symm ▸ denC.terms)]
     exact rd
   have hperPub : ∀ (j : Fin b.types.length) (c : Fin (b.types[j]).ctors.length),
@@ -47938,7 +47938,7 @@ private theorem block_nested_after_aux {s₁ cur input3 input4 input5 input6 inp
     (hsafe : blockSafeB b = true)
     (hin : BlockInputNeutral s₁ k g rows) (hinv : Model.Inv k) (hsp : BlockStageSpells s₁ sp)
     (hden : DenotesBlockInputs cur (alloc.vec.Vec.deref inds).val (alloc.vec.Vec.deref ctors).val header b)
-    (hfresh : BlockStageFresh g (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) List.nil)
+    (_hfresh : BlockStageFresh g (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) List.nil)
     (g13 : ArenasExtend cur input3) (g4 : ArenasExtend input3 input4)
     (stage4 : BlockStageNeutral s₁ g rows List.nil input4 checks4)
     (nst4 : NestedWF nst' input4) (scope4 : BlockExpandedRootScope roots input4 (alloc.vec.Vec.deref nst'.inds) priv)
