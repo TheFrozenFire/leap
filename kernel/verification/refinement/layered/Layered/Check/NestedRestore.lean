@@ -22,11 +22,13 @@ namespace Layered.Check
 
 /-! ### `Nested::bind` -/
 
-/-- `Nested::bind` (`inductive.rs:2392-2405`) binds the nested pass's parameters over a term denoting
-`rb`, returning a term denoting `bindRaw lambda pqs rb`. -/
-theorem nested_bind_raw {nst : inductive.Nested} {inp inp' : parse.Input} {e r : U32}
-    {lambda : Bool} {pqs : List (U32 × RawTerm)} {rb : RawTerm} (hok : StoreOK inp.t.u.levels inp.t.scope)
-    (hn : NestedRestoreAt inp.t.scope nst pqs) (hrb : RawTermDenotes (termCell inp.t.scope) e rb)
+/-- `Nested::bind` (`inductive.rs:2392-2405`) binds the nested pass's parameters over `rb` on a
+fresh checker over its saved locals, returning `bindRaw lambda pqs rb`. -/
+theorem nested_bind_raw {nst : inductive.Nested} {inp inp' : parse.Input} {e r : U32} {lambda : Bool}
+    {pqs : List (U32 × RawTerm)} {rb : RawTerm} (hok : StoreOK inp.t.u.levels inp.t.scope)
+    (hsmall : nst.params.val.length < 2 ^ 32)
+    (hopen : List.Forall₂ (VarOK inp.t.scope nst.locals) nst.params.val pqs)
+    (hrb : RawTermDenotes (termCell inp.t.scope) e rb)
     (h : inductive.Nested.bind nst inp e lambda = Result.ok (r, inp')) :
     RestoreStep inp inp' ∧ RawTermDenotes (termCell inp'.t.scope) r (bindRaw lambda pqs rb) := by
   unfold inductive.Nested.bind at h
@@ -53,7 +55,7 @@ theorem nested_bind_raw {nst : inductive.Nested} {inp inp' : parse.Input} {e r :
   unfold check.Checker.into_parts nbe.Engine.into_parts at hip
   cases Result.ok_injective hip
   obtain ⟨t', hck1, hok', hx, -, hr⟩ := checker_bind_ok (by simpa [hckt] using hok)
-    (by simpa [hckt, alloc.vec.Vec.deref] using hn.2.1.1) (by simpa [alloc.vec.Vec.deref] using hn.1)
+    (by simpa [hckt, alloc.vec.Vec.deref] using hopen) (by simpa [alloc.vec.Vec.deref] using hsmall)
     (by simpa [hckt] using hrb) hb
   have hs := checker_bind_scopeOnly hb
   subst hck1
@@ -68,7 +70,7 @@ theorem nested_bind_lit {gL : LitGate} {nst : inductive.Nested} {inp inp' : pars
     (h : inductive.Nested.bind nst inp e lambda = Result.ok (r, inp')) :
     RestoreStep inp inp' ∧ RawScopedLit inp'.t.scope gL r (fun _ => False) := by
   obtain ⟨rb, hrb, hfb, hnlb⟩ := he
-  obtain ⟨hst, hr⟩ := nested_bind_raw hok hn.toAt hrb h
+  obtain ⟨hst, hr⟩ := nested_bind_raw hok hn.1 hn.2.1.1 hrb h
   refine ⟨hst, ⟨_, hr, fun i hi => bindRaw_scoped hn.2.2.1 (fun j hj => hfb j hj) i hi, ?_⟩⟩
   intro hl
   rcases rawHasLit_bindRaw hl with ⟨q, hq, hlq⟩ | hlb

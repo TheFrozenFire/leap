@@ -70,117 +70,72 @@ private theorem rawHasLit_iff_leafIn {g : LitGate} :
       rawHasLit_iff_leafIn (r := b)]
     tauto
 
+/-- A gated literal in a decoded raw term gives `TermHasLit` on the underlying node DAG. -/
+private theorem rawHasLit_to_termHasLit {nodes : Nat → Option expr_ast.Node} {g : LitGate}
+    {e : U32} {raw : RawTerm} (h : RawTermDenotes nodes e raw) :
+    RawHasLit g raw → TermHasLit (fun u => nodes u.val) g e := by
+  induction h with
+  | bound _ | free _ | sort _ | const _ => intro hl; cases hl
+  | natLit hc => intro hl; exact .nat hl hc
+  | strLit hc => intro hl; exact .str hl hc
+  | app hc _ _ ih1 ih2 => rintro (hl | hl); exact .appL hc (ih1 hl); exact .appR hc (ih2 hl)
+  | lam hc _ _ ih1 ih2 => rintro (hl | hl); exact .lamDom hc (ih1 hl); exact .lamBody hc (ih2 hl)
+  | pi hc _ _ ih1 ih2 => rintro (hl | hl); exact .piDom hc (ih1 hl); exact .piBody hc (ih2 hl)
+  | letE hc _ _ _ ih1 ih2 ih3 =>
+    rintro (hl | hl | hl)
+    · exact .letTy hc (ih1 hl)
+    · exact .letVal hc (ih2 hl)
+    · exact .letBody hc (ih3 hl)
+  | proj hc _ ih => intro hl; exact .projRecv hc (ih hl)
+
+/-- `TermHasLit _ ⟨false, true⟩` coincides with `CTermHasStr`. -/
+private theorem termHasLit_str_iff_cTermHasStr {node : U32 → Option expr_ast.Node} {e : U32} :
+    TermHasLit node ⟨false, true⟩ e ↔ CTermHasStr node e := by
+  refine ⟨fun ht => ?_, fun hs => ?_⟩
+  · induction ht with
+    | nat h _ => cases h
+    | str _ hc => exact .str hc
+    | appL hc _ ih => exact .appL hc ih
+    | appR hc _ ih => exact .appR hc ih
+    | lamDom hc _ ih => exact .lamDom hc ih
+    | lamBody hc _ ih => exact .lamBody hc ih
+    | piDom hc _ ih => exact .piDom hc ih
+    | piBody hc _ ih => exact .piBody hc ih
+    | letTy hc _ ih => exact .letTy hc ih
+    | letVal hc _ ih => exact .letVal hc ih
+    | letBody hc _ ih => exact .letBody hc ih
+    | projRecv hc _ ih => exact .projRecv hc ih
+  · induction hs with
+    | str hc => exact .str rfl hc
+    | appL hc _ ih => exact .appL hc ih
+    | appR hc _ ih => exact .appR hc ih
+    | lamDom hc _ ih => exact .lamDom hc ih
+    | lamBody hc _ ih => exact .lamBody hc ih
+    | piDom hc _ ih => exact .piDom hc ih
+    | piBody hc _ ih => exact .piBody hc ih
+    | letTy hc _ ih => exact .letTy hc ih
+    | letVal hc _ ih => exact .letVal hc ih
+    | letBody hc _ ih => exact .letBody hc ih
+    | projRecv hc _ ih => exact .projRecv hc ih
+
 /-- `.nat` leaf occurrence in a decoded raw term coincides with `TermHasLit _ ⟨true, false⟩`. -/
 private theorem termHasLit_nat_iff_leafIn {node : U32 → Option expr_ast.Node} {nodes : Nat → Option expr_ast.Node}
     (hn : ∀ u : U32, node u = nodes u.val) {e : U32} {raw : RawTerm}
     (h : RawTermDenotes nodes e raw) : TermHasLit node ⟨true, false⟩ e ↔ LeafIn .nat raw := by
-  induction h with
-  | bound hc | free hc | sort hc | const hc =>
-    exact ⟨fun ht => by cases ht <;> simp_all, fun h => by cases h⟩
-  | natLit hc => exact ⟨fun _ => rfl, fun _ => .nat rfl (by rw [hn]; exact hc)⟩
-  | strLit hc => exact ⟨fun ht => by cases ht <;> simp_all, fun h => by cases h⟩
-  | app hc _ _ ih1 ih2 =>
-    refine ⟨fun ht => ?_, fun hl => ?_⟩
-    · cases ht with
-      | appL h' ht' => rw [hn, hc] at h'; cases h'; exact .inl (ih1.mp ht')
-      | appR h' ht' => rw [hn, hc] at h'; cases h'; exact .inr (ih2.mp ht')
-      | _ => simp_all
-    · rcases hl with hl | hl
-      · exact .appL (by rw [hn]; exact hc) (ih1.mpr hl)
-      · exact .appR (by rw [hn]; exact hc) (ih2.mpr hl)
-  | lam hc _ _ ih1 ih2 =>
-    refine ⟨fun ht => ?_, fun hl => ?_⟩
-    · cases ht with
-      | lamDom h' ht' => rw [hn, hc] at h'; cases h'; exact .inl (ih1.mp ht')
-      | lamBody h' ht' => rw [hn, hc] at h'; cases h'; exact .inr (ih2.mp ht')
-      | _ => simp_all
-    · rcases hl with hl | hl
-      · exact .lamDom (by rw [hn]; exact hc) (ih1.mpr hl)
-      · exact .lamBody (by rw [hn]; exact hc) (ih2.mpr hl)
-  | pi hc _ _ ih1 ih2 =>
-    refine ⟨fun ht => ?_, fun hl => ?_⟩
-    · cases ht with
-      | piDom h' ht' => rw [hn, hc] at h'; cases h'; exact .inl (ih1.mp ht')
-      | piBody h' ht' => rw [hn, hc] at h'; cases h'; exact .inr (ih2.mp ht')
-      | _ => simp_all
-    · rcases hl with hl | hl
-      · exact .piDom (by rw [hn]; exact hc) (ih1.mpr hl)
-      · exact .piBody (by rw [hn]; exact hc) (ih2.mpr hl)
-  | letE hc _ _ _ ih1 ih2 ih3 =>
-    refine ⟨fun ht => ?_, fun hl => ?_⟩
-    · cases ht with
-      | letTy h' ht' => rw [hn, hc] at h'; cases h'; exact .inl (ih1.mp ht')
-      | letVal h' ht' => rw [hn, hc] at h'; cases h'; exact .inr (.inl (ih2.mp ht'))
-      | letBody h' ht' => rw [hn, hc] at h'; cases h'; exact .inr (.inr (ih3.mp ht'))
-      | _ => simp_all
-    · rcases hl with hl | hl | hl
-      · exact .letTy (by rw [hn]; exact hc) (ih1.mpr hl)
-      · exact .letVal (by rw [hn]; exact hc) (ih2.mpr hl)
-      · exact .letBody (by rw [hn]; exact hc) (ih3.mpr hl)
-  | proj hc _ ih =>
-    refine ⟨fun ht => ?_, fun hl => ?_⟩
-    · cases ht with
-      | projRecv h' ht' => rw [hn, hc] at h'; cases h'; exact .inr (ih.mp ht')
-      | _ => simp_all
-    · rcases hl with h | hl
-      · cases h
-      · exact .projRecv (by rw [hn]; exact hc) (ih.mpr hl)
+  have heq : node = fun u => nodes u.val := funext hn
+  subst heq
+  simpa [rawHasLit_iff_leafIn] using (⟨Layered.Nbe.RawTermDenotes.hasLit h, rawHasLit_to_termHasLit h⟩ :
+    TermHasLit (fun u => nodes u.val) ⟨true, false⟩ e ↔ RawHasLit ⟨true, false⟩ raw)
 
 /-- `.str` leaf occurrence in a decoded raw term coincides with `CTermHasStr`. -/
 theorem cTermHasStr_iff_leafIn {node : U32 → Option expr_ast.Node} {nodes : Nat → Option expr_ast.Node}
     (hn : ∀ u : U32, node u = nodes u.val) {e : U32} {raw : RawTerm}
     (h : RawTermDenotes nodes e raw) : CTermHasStr node e ↔ LeafIn .str raw := by
-  induction h with
-  | bound hc | free hc | sort hc | const hc =>
-    exact ⟨fun ht => by cases ht <;> simp_all, fun h => by cases h⟩
-  | natLit hc => exact ⟨fun ht => by cases ht <;> simp_all, fun h => by cases h⟩
-  | strLit hc => exact ⟨fun _ => rfl, fun _ => .str (by rw [hn]; exact hc)⟩
-  | app hc _ _ ih1 ih2 =>
-    refine ⟨fun ht => ?_, fun hl => ?_⟩
-    · cases ht with
-      | appL h' ht' => rw [hn, hc] at h'; cases h'; exact .inl (ih1.mp ht')
-      | appR h' ht' => rw [hn, hc] at h'; cases h'; exact .inr (ih2.mp ht')
-      | _ => simp_all
-    · rcases hl with hl | hl
-      · exact .appL (by rw [hn]; exact hc) (ih1.mpr hl)
-      · exact .appR (by rw [hn]; exact hc) (ih2.mpr hl)
-  | lam hc _ _ ih1 ih2 =>
-    refine ⟨fun ht => ?_, fun hl => ?_⟩
-    · cases ht with
-      | lamDom h' ht' => rw [hn, hc] at h'; cases h'; exact .inl (ih1.mp ht')
-      | lamBody h' ht' => rw [hn, hc] at h'; cases h'; exact .inr (ih2.mp ht')
-      | _ => simp_all
-    · rcases hl with hl | hl
-      · exact .lamDom (by rw [hn]; exact hc) (ih1.mpr hl)
-      · exact .lamBody (by rw [hn]; exact hc) (ih2.mpr hl)
-  | pi hc _ _ ih1 ih2 =>
-    refine ⟨fun ht => ?_, fun hl => ?_⟩
-    · cases ht with
-      | piDom h' ht' => rw [hn, hc] at h'; cases h'; exact .inl (ih1.mp ht')
-      | piBody h' ht' => rw [hn, hc] at h'; cases h'; exact .inr (ih2.mp ht')
-      | _ => simp_all
-    · rcases hl with hl | hl
-      · exact .piDom (by rw [hn]; exact hc) (ih1.mpr hl)
-      · exact .piBody (by rw [hn]; exact hc) (ih2.mpr hl)
-  | letE hc _ _ _ ih1 ih2 ih3 =>
-    refine ⟨fun ht => ?_, fun hl => ?_⟩
-    · cases ht with
-      | letTy h' ht' => rw [hn, hc] at h'; cases h'; exact .inl (ih1.mp ht')
-      | letVal h' ht' => rw [hn, hc] at h'; cases h'; exact .inr (.inl (ih2.mp ht'))
-      | letBody h' ht' => rw [hn, hc] at h'; cases h'; exact .inr (.inr (ih3.mp ht'))
-      | _ => simp_all
-    · rcases hl with hl | hl | hl
-      · exact .letTy (by rw [hn]; exact hc) (ih1.mpr hl)
-      · exact .letVal (by rw [hn]; exact hc) (ih2.mpr hl)
-      · exact .letBody (by rw [hn]; exact hc) (ih3.mpr hl)
-  | proj hc _ ih =>
-    refine ⟨fun ht => ?_, fun hl => ?_⟩
-    · cases ht with
-      | projRecv h' ht' => rw [hn, hc] at h'; cases h'; exact .inr (ih.mp ht')
-      | _ => simp_all
-    · rcases hl with h | hl
-      · cases h
-      · exact .projRecv (by rw [hn]; exact hc) (ih.mpr hl)
+  have heq : node = fun u => nodes u.val := funext hn
+  subst heq
+  rw [← termHasLit_str_iff_cTermHasStr]
+  simpa [rawHasLit_iff_leafIn] using (⟨Layered.Nbe.RawTermDenotes.hasLit h, rawHasLit_to_termHasLit h⟩ :
+    TermHasLit (fun u => nodes u.val) ⟨false, true⟩ e ↔ RawHasLit ⟨false, true⟩ raw)
 
 private theorem leafIn_shift {x : LeafKind} : ∀ {t : RawTerm} {k a : Nat}, LeafIn x (t.shift k a) → LeafIn x t
   | .bound _, _, _, h => by simp [RawTerm.shift, LeafIn] at h
@@ -226,7 +181,7 @@ private theorem leafIn_substBlock {x : LeafKind} {args : List RawTerm} :
 
 /-! ### Pure `LeafIn` syntax lemmas -/
 
-/-- Closing a free variable does not change the constants occurring in a raw term. -/
+/-- An unannotated term mentions only leaves already present before stripping annotations. -/
 private theorem leafIn_unannotates {un bin : List (Option U32)} {r r' : RawTerm}
     (h : Unannotates un bin r r') {c : LeafKind} (hc : LeafIn c r') : LeafIn c r := by
   induction h with
@@ -321,17 +276,6 @@ private theorem leafIn_bindRaw {lam : Bool} {xs : List (U32 × RawTerm)} {b : Ra
         · exact .inr (leafIn_close.mpr (ih.mpr (.inr hb)))
       cases lam <;> exact hstep
 
-private theorem constIn_close {r : RawTerm} {x : U32} {d : Nat} {c : U32} :
-    ConstIn c (r.close x d) ↔ ConstIn c r := by
-  simp only [← leafIn_const_iff, leafIn_close]
-
-private theorem constIn_bindRaw {lam : Bool} {xs : List (U32 × RawTerm)} {b : RawTerm} {c : U32} :
-    ConstIn c (bindRaw lam xs b) ↔ (∃ q ∈ xs, ConstIn c q.2) ∨ ConstIn c b := by
-  simp only [← leafIn_const_iff, leafIn_bindRaw]
-
-private theorem constIn_foldl_app {f : RawTerm} {args : List RawTerm} {c : U32} :
-    ConstIn c (args.foldl RawTerm.app f) ↔ ConstIn c f ∨ ∃ a ∈ args, ConstIn c a := by
-  simp only [← leafIn_const_iff, leafIn_foldl_app]
 
 /-- Peeling `n` Π-binders commutes with closing a free variable. -/
 private theorem peelRaw_close : ∀ {n : Nat} {r rb : RawTerm} {x : U32} {d : Nat},
