@@ -436,10 +436,21 @@ fn install_prefetched_artifact(
             }
             res
         });
-        let Some(Ok((new_kernel_hash, new_kernel_bytes))) = checked else {
-            cx.artifacts.truncate_partial_axioms(prev_partial_axioms);
-            super::driver::forget_since(&mut cx.e.m, first_env);
-            return None;
+        let (new_kernel_hash, new_kernel_bytes) = match checked {
+            Some(Ok(repacked)) => repacked,
+            other => {
+                if let Some(Err(err)) = other {
+                    eprintln!("{module}: kernel repack failed, rebuilding from source: {err}");
+                }
+                cx.artifacts.truncate_partial_axioms(prev_partial_axioms);
+                super::driver::forget_since(&mut cx.e.m, first_env);
+                if let Some(modules) = cx.e.m.modules.as_mut() {
+                    modules.rollback_module_consts(index, first_env);
+                }
+                cx.e.m.entries_changed();
+                cx.e.reset();
+                return None;
+            }
         };
         let header = cx.artifacts.header(k, artifact.header.origin);
         let new_manifest = cx.artifacts.manifest_refs(k);
@@ -1609,6 +1620,42 @@ impl<'a> Zygote<'a> {
         }
     }
 
+    /// Withdraw a published module whose restore/repack returned `Install::Stale`, marking `k` uncached so
+    /// `publish_cached` does not re-publish the same stale entry, and cascade-withdrawing any unsettled published
+    /// importers so they re-evaluate against `k`'s rebuilt artifact and digests.
+    fn withdraw_stale_install(&mut self, k: usize) {
+        self.ws_kernel_capture = None;
+        if !self.uncached[k] {
+            self.uncached[k] = true;
+            self.uncached_count += 1;
+        }
+        let mut queue = std::collections::VecDeque::new();
+        let mut seen = rustc_hash::FxHashSet::default();
+        queue.push_back(k);
+        seen.insert(k);
+        while let Some(m) = queue.pop_front() {
+            if self.cx.e.m.ws_kernel_preinstalled.contains(&(m as u32)) {
+                self.fallback_from_ws_kernel_image();
+            }
+            for &d in &self.lane.importers[m] {
+                if self.lane.is_published(d) && !self.settled[d] && seen.insert(d) {
+                    queue.push_back(d);
+                }
+            }
+            self.iface_hit[m] = false;
+            self.iface_keys[m] = None;
+            self.module_digests[m] = None;
+            self.cached_from_user[m] = false;
+            self.needs_verify[m] = false;
+            self.published[m] = None;
+            self.published_rows[m] = None;
+            if self.stripe.published(m) {
+                self.stripe.unpublish(m);
+            }
+            self.lane.withdraw(m);
+        }
+    }
+
     /// Install the modules published since, in build order, that a module still unpublished imports, directly or not.
     /// Once a lane's module is published, its process is about to end and its lane to fork again: install stops after
     /// the module it restored then, and the next pass goes on from there, so that no lane waits for a pass of restores.
@@ -1679,8 +1726,12 @@ impl<'a> Zygote<'a> {
 
         if batch.len() < 4 {
             let mut verify_buf: Option<Vec<u8>> = None;
-            for item in batch {
+            let mut iter = batch.into_iter();
+            while let Some(item) = iter.next() {
                 let k = item.k;
+                if !self.lane.is_published(k) {
+                    continue;
+                }
                 if self.lane.imports[k].iter().any(|&j| !self.settled[j]) {
                     self.published_rows[k] = Some(item.row);
                     continue;
@@ -1695,16 +1746,7 @@ impl<'a> Zygote<'a> {
                 };
                 let (install, repacked) = self.stripe.install_checked(self.cx, self.layout, k, &item.row, self.held, verify, cache_store, defer_kernel, warm_zygote, self.iface_hit[k]);
                 if install == Install::Stale {
-                    self.ws_kernel_capture = None;
-                    if self.cx.e.m.ws_kernel_preinstalled.contains(&(k as u32)) {
-                        self.fallback_from_ws_kernel_image();
-                    }
-                    self.iface_hit[k] = false;
-                    self.iface_keys[k] = None;
-                    self.module_digests[k] = None;
-                    self.published[k] = None;
-                    self.stripe.unpublish(k);
-                    self.lane.withdraw(k);
+                    self.withdraw_stale_install(k);
                     continue;
                 }
                 if let (Some(old_hash), Some(new_hash)) = (item.hash, repacked) {
@@ -1733,6 +1775,11 @@ impl<'a> Zygote<'a> {
                 if install == Install::Installed && (leaving_reaped() || self.a_lane_finished()) {
                     self.install_stamp = (u64::MAX, 0);
                     paused = true;
+                    for rem in iter {
+                        if self.lane.is_published(rem.k) {
+                            self.published_rows[rem.k] = Some(rem.row);
+                        }
+                    }
                     break;
                 }
             }
@@ -1806,6 +1853,9 @@ impl<'a> Zygote<'a> {
                         }
                     };
                     let k = item.k;
+                    if !self.lane.is_published(k) {
+                        continue;
+                    }
                     if self.lane.imports[k].iter().any(|&j| !self.settled[j]) {
                         self.published_rows[k] = Some(item.row.clone());
                         continue;
@@ -1819,16 +1869,7 @@ impl<'a> Zygote<'a> {
                         _ => (Install::Left, None),
                     };
                     if install == Install::Stale {
-                        self.ws_kernel_capture = None;
-                        if self.cx.e.m.ws_kernel_preinstalled.contains(&(k as u32)) {
-                            self.fallback_from_ws_kernel_image();
-                        }
-                        self.iface_hit[k] = false;
-                        self.iface_keys[k] = None;
-                        self.module_digests[k] = None;
-                        self.published[k] = None;
-                        self.stripe.unpublish(k);
-                        self.lane.withdraw(k);
+                        self.withdraw_stale_install(k);
                         continue;
                     }
                     if let (Some(old_hash), Some(new_hash)) = (item.hash, repacked) {
@@ -1862,7 +1903,9 @@ impl<'a> Zygote<'a> {
                         for slot in &mut g.slots { *slot = None; }
                         cv.notify_all();
                         for rem in &batch[idx + 1..] {
-                            self.published_rows[rem.k] = Some(rem.row.clone());
+                            if self.lane.is_published(rem.k) {
+                                self.published_rows[rem.k] = Some(rem.row.clone());
+                            }
                         }
                         break;
                     }
@@ -3291,25 +3334,30 @@ impl Lane {
     fn drain(&mut self, stripe: &Stripe) {
         let mut names = Vec::new();
         if !self.watch.as_ref().expect("lane watch").drain(|name| names.push(name.to_vec())) { return self.scan(stripe); }
-        for name in names { self.note(&name); }
+        for name in names { self.note(stripe, &name); }
     }
 
     /// Learn every checkpoint, claim and gone lane in the checkpoint directory.
     fn scan(&mut self, stripe: &Stripe) {
         use std::os::unix::ffi::OsStrExt;
         for e in fs::read_dir(&stripe.dir).expect("the checkpoint directory").flatten() {
-            self.note(e.file_name().as_bytes());
+            self.note(stripe, e.file_name().as_bytes());
         }
     }
 
     /// Learn from the checkpoint directory's entry `name`: a module's checkpoint (`K`), its claim (`claim-K`) or a lane
-    /// gone (`gone-I`). Each only ever appears; a withdrawn checkpoint is the zygote's own (`withdraw`).
-    fn note(&mut self, name: &[u8]) {
+    /// gone (`gone-I`). Queued watch events can outlive a withdrawal or unclaim, so confirm on-disk presence before
+    /// flipping an unpublished module or unclaimed slot back to true.
+    fn note(&mut self, stripe: &Stripe, name: &[u8]) {
         let number = |s: &[u8]| std::str::from_utf8(s).ok()?.parse::<usize>().ok();
         if let Some(k) = number(name) && k < self.published.len() {
-            self.set_published(k);
+            if !self.published[k] && stripe.published(k) {
+                self.set_published(k);
+            }
         } else if let Some(k) = name.strip_prefix(b"claim-").and_then(number) && k < self.claimed.len() {
-            self.claimed[k] = true;
+            if !self.claimed[k] && stripe.dir.join(format!("claim-{k}")).is_file() {
+                self.claimed[k] = true;
+            }
         } else if let Some(i) = name.strip_prefix(b"gone-").and_then(number) && i < self.gone.len() && !self.gone[i] {
             self.gone[i] = true;
             self.released = true;
@@ -4420,6 +4468,51 @@ mod tests {
         assert_eq!(stripe0.claimed_by(3), None);
         assert!(stripe1.claim_for(3, 1));
         assert_eq!(stripe1.claimed_by(3), Some(1));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lane_drain_does_not_resurrect_withdrawn_checkpoint_or_claim() {
+        let dir = std::env::temp_dir().join(format!("leap-withdraw-drain-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let n = 2;
+        let layout = Layout {
+            names: (0..n).map(|k| format!("M{k}")).collect(),
+            imports: vec![Vec::new(), vec![(0, String::new())]],
+            stock: vec![usize::MAX; n],
+            files: vec![PathBuf::new(); n],
+            module: vec![false; n],
+            deps: 0,
+            dep_end: 0,
+            unbuildable: Default::default(),
+            sourceless: vec![false; n],
+            oleans: vec![None; n],
+        };
+        let stripe = Stripe::lane(dir.clone(), 0, 1);
+        let mut lane = Lane::new(&stripe, &layout, &[true; 2], &[false; 2]);
+
+        // Publish (queues inotify `IN_MOVED_TO` for "0"), then withdraw before draining the watch.
+        lane.publish(&stripe, 0, &serde_json::json!({"module": "M0"}));
+        assert!(lane.is_published(0));
+        assert_eq!(lane.unpublished_imports[1], 0);
+        stripe.unpublish(0);
+        lane.withdraw(0);
+        assert!(!lane.is_published(0));
+        assert_eq!(lane.unpublished_imports[1], 1);
+
+        // Draining the queued event must not resurrect the withdrawn checkpoint.
+        lane.drain(&stripe);
+        assert!(!lane.is_published(0));
+        assert_eq!(lane.unpublished_imports[1], 1);
+        assert!(stripe.load(0, false).is_none());
+
+        // Same for a claim created and unclaimed before draining the watch.
+        assert!(stripe.claim(0));
+        stripe.unclaim(0);
+        lane.drain(&stripe);
+        assert!(!lane.is_claimed(0));
+
         let _ = fs::remove_dir_all(&dir);
     }
 }
