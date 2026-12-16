@@ -21002,7 +21002,8 @@ private theorem restoreExprT_heads {Q : GenHead → Prop}
     intro out hcall he
     rw [restoreExprT.eq_def] at hcall
     dsimp only at hcall
-    have hreb : (match e with
+    have hreb : ∀ (e0 : GenTerm), (∀ h ∈ openTermHeads e0, Q h) → sizeOf e0 = sz →
+        (match e0 with
         | .app f a =>
           (restoreExprT P template recName f).bind fun f' =>
             (restoreExprT P template recName a).map (.app f')
@@ -21018,38 +21019,38 @@ private theorem restoreExprT_heads {Q : GenHead → Prop}
               (restoreExprT P template recName b).map (.letE A' v')
         | .proj n i x => (restoreExprT P template recName x).map (.proj n i)
         | x => some x) = some out → ∀ h ∈ openTermHeads out, Q h := by
-      intro hr
-      cases e with
+      intro e0 he0 hn0 hr
+      cases e0 with
       | app f a =>
         dsimp only at hr
         obtain ⟨f', hf', hr⟩ := Option.bind_eq_some_iff.mp hr
         obtain ⟨a', ha', rfl⟩ := Option.map_eq_some_iff.mp hr
         intro h hh
         rcases List.mem_append.mp hh with h1 | h2
-        · exact ih (sizeOf f) (by subst hn; simp only [OpenTermH.app.sizeOf_spec]; omega) f rfl f' hf'
-            (fun _ h' => he _ (List.mem_append_left _ h')) h h1
-        · exact ih (sizeOf a) (by subst hn; simp only [OpenTermH.app.sizeOf_spec]; omega) a rfl a' ha'
-            (fun _ h' => he _ (List.mem_append_right _ h')) h h2
+        · exact ih (sizeOf f) (by subst hn0; simp only [OpenTermH.app.sizeOf_spec]; omega) f rfl f' hf'
+            (fun _ h' => he0 _ (List.mem_append_left _ h')) h h1
+        · exact ih (sizeOf a) (by subst hn0; simp only [OpenTermH.app.sizeOf_spec]; omega) a rfl a' ha'
+            (fun _ h' => he0 _ (List.mem_append_right _ h')) h h2
       | lam A b =>
         dsimp only at hr
         obtain ⟨A', hA', hr⟩ := Option.bind_eq_some_iff.mp hr
         obtain ⟨b', hb', rfl⟩ := Option.map_eq_some_iff.mp hr
         intro h hh
         rcases List.mem_append.mp hh with h1 | h2
-        · exact ih (sizeOf A) (by subst hn; simp only [OpenTermH.lam.sizeOf_spec]; omega) A rfl A' hA'
-            (fun _ h' => he _ (List.mem_append_left _ h')) h h1
-        · exact ih (sizeOf b) (by subst hn; simp only [OpenTermH.lam.sizeOf_spec]; omega) b rfl b' hb'
-            (fun _ h' => he _ (List.mem_append_right _ h')) h h2
+        · exact ih (sizeOf A) (by subst hn0; simp only [OpenTermH.lam.sizeOf_spec]; omega) A rfl A' hA'
+            (fun _ h' => he0 _ (List.mem_append_left _ h')) h h1
+        · exact ih (sizeOf b) (by subst hn0; simp only [OpenTermH.lam.sizeOf_spec]; omega) b rfl b' hb'
+            (fun _ h' => he0 _ (List.mem_append_right _ h')) h h2
       | pi A b =>
         dsimp only at hr
         obtain ⟨A', hA', hr⟩ := Option.bind_eq_some_iff.mp hr
         obtain ⟨b', hb', rfl⟩ := Option.map_eq_some_iff.mp hr
         intro h hh
         rcases List.mem_append.mp hh with h1 | h2
-        · exact ih (sizeOf A) (by subst hn; simp only [OpenTermH.pi.sizeOf_spec]; omega) A rfl A' hA'
-            (fun _ h' => he _ (List.mem_append_left _ h')) h h1
-        · exact ih (sizeOf b) (by subst hn; simp only [OpenTermH.pi.sizeOf_spec]; omega) b rfl b' hb'
-            (fun _ h' => he _ (List.mem_append_right _ h')) h h2
+        · exact ih (sizeOf A) (by subst hn0; simp only [OpenTermH.pi.sizeOf_spec]; omega) A rfl A' hA'
+            (fun _ h' => he0 _ (List.mem_append_left _ h')) h h1
+        · exact ih (sizeOf b) (by subst hn0; simp only [OpenTermH.pi.sizeOf_spec]; omega) b rfl b' hb'
+            (fun _ h' => he0 _ (List.mem_append_right _ h')) h h2
       | letE A v b =>
         dsimp only at hr
         obtain ⟨A', hA', hr⟩ := Option.bind_eq_some_iff.mp hr
@@ -21058,22 +21059,22 @@ private theorem restoreExprT_heads {Q : GenHead → Prop}
         intro h hh
         rcases List.mem_append.mp hh with h12 | h3
         · rcases List.mem_append.mp h12 with h1 | h2
-          · exact ih (sizeOf A) (by subst hn; simp only [OpenTermH.letE.sizeOf_spec]; omega) A rfl A' hA'
-              (fun _ h' => he _ (List.mem_append_left _ (List.mem_append_left _ h'))) h h1
-          · exact ih (sizeOf v) (by subst hn; simp only [OpenTermH.letE.sizeOf_spec]; omega) v rfl v' hv'
-              (fun _ h' => he _ (List.mem_append_left _ (List.mem_append_right _ h'))) h h2
-        · exact ih (sizeOf b) (by subst hn; simp only [OpenTermH.letE.sizeOf_spec]; omega) b rfl b' hb'
-            (fun _ h' => he _ (List.mem_append_right _ h')) h h3
+          · exact ih (sizeOf A) (by subst hn0; simp only [OpenTermH.letE.sizeOf_spec]; omega) A rfl A' hA'
+              (fun _ h' => he0 _ (List.mem_append_left _ (List.mem_append_left _ h'))) h h1
+          · exact ih (sizeOf v) (by subst hn0; simp only [OpenTermH.letE.sizeOf_spec]; omega) v rfl v' hv'
+              (fun _ h' => he0 _ (List.mem_append_left _ (List.mem_append_right _ h'))) h h2
+        · exact ih (sizeOf b) (by subst hn0; simp only [OpenTermH.letE.sizeOf_spec]; omega) b rfl b' hb'
+            (fun _ h' => he0 _ (List.mem_append_right _ h')) h h3
       | proj o i x =>
         dsimp only at hr
         obtain ⟨x', hx', rfl⟩ := Option.map_eq_some_iff.mp hr
         intro h hh
         rcases List.mem_cons.mp hh with rfl | hx
-        · exact he _ List.mem_cons_self
-        · exact ih (sizeOf x) (by subst hn; simp only [OpenTermH.proj.sizeOf_spec]; omega) x rfl x' hx'
-            (fun _ h' => he _ (List.mem_cons_of_mem _ h')) h hx
+        · exact he0 _ List.mem_cons_self
+        · exact ih (sizeOf x) (by subst hn0; simp only [OpenTermH.proj.sizeOf_spec]; omega) x rfl x' hx'
+            (fun _ h' => he0 _ (List.mem_cons_of_mem _ h')) h hx
       | bound _ | free _ | sort _ | const _ _ | natLit _ | strLit _ =>
-        cases Option.some.inj hr; exact he
+        cases Option.some.inj hr; exact he0
     split at hcall
     · rename_i hd us args hsp
       have hspHeads := openTermHeads_spine e
@@ -21111,7 +21112,7 @@ private theorem restoreExprT_heads {Q : GenHead → Prop}
         cases htp : template hd with
         | none =>
           rw [htp] at hcall
-          exact hreb hcall
+          exact hreb e he hn hcall
         | some tpl =>
           rw [htp] at hcall
           dsimp only at hcall
@@ -21125,7 +21126,7 @@ private theorem restoreExprT_heads {Q : GenHead → Prop}
             exact openTermHeads_apps (rs.drop P.length) body' hbody'
               (fun v hv => hrsQ v (List.mem_of_mem_drop hv))
           · cases hcall
-    · exact hreb hcall
+    · exact hreb e he hn hcall
 
 private theorem restoreBindersT_heads {Q : GenHead → Prop}
     {P : List (OpenBinderH GenHead)} {template : GenHead → Option GenTerm}
@@ -21455,13 +21456,44 @@ private theorem toMemberT?_heads {C : Model.Name → Prop} {nreg : Nat}
       obtain ⟨gr, hgr, hfr⟩ := list_mapM_mem hrls rl hrl
       have hgrc := hmc.2.2.2 gr hgr
       cases hgn : gr.1 <;> rw [hgn] at hfr
-      · simp only [Bind.bind, Pure.pure, Option.bind_eq_some_iff, Option.some.injEq] at hfr
+      · simp only [Option.bind_eq_some_iff, Option.some.injEq] at hfr
         obtain ⟨rhs, hrhs, rfl⟩ := hfr
         exact ⟨by rw [hgn] at hgrc; exact hgrc.1,
           fun n hn => hgrc.2 (.name n) (genTerm_toTerm?_heads gr.2.2 rhs hrhs n hn)⟩
       all_goals cases hfr
     all_goals cases htm
   all_goals cases htm
+
+private theorem installedPackageT_refs_closed {C : Model.Name → Prop}
+    {rs : List Model.Row} {p totalCtors : Nat} {pkg : GeneratedPackageT}
+    (hpkg : ∀ gm ∈ pkg, C gm.owner ∧ (∀ n ∈ gm.type.mentions, C n) ∧
+      ∀ rl ∈ gm.rules, C rl.ctor ∧ ∀ n ∈ rl.rhs.mentions, C n)
+    (hinst : InstalledPackageT rs p totalCtors pkg) :
+    ∀ j : Fin pkg.length, ∀ r, rs[p + totalCtors + j.val]? = some r → ∀ n ∈ r.refs, C n := by
+  intro j r hr n hn
+  obtain ⟨r', hr', _, _, _, _, htyEq, _, rules, hkind, hrules⟩ := hinst.2 j
+  rw [hr] at hr'
+  cases Option.some.inj hr'
+  have hgj := hpkg pkg[j] (List.getElem_mem j.isLt)
+  rcases List.mem_append.mp hn with hty | hk
+  · have h1 : n ∈ OpenTermH.allNames r.type.toOpen := (openTerm_allNames_toOpen r.type).symm ▸ hty
+    have h2 : n ∈ OpenTermH.allNames pkg[j].type.toOpen := (openTerm_lvlMapEq_allNames htyEq).symm ▸ h1
+    exact hgj.2.1 n (openTerm_allNames_toOpen pkg[j].type ▸ h2)
+  · rw [hkind] at hk
+    rcases List.mem_cons.mp hk with rfl | hflat
+    · exact hgj.1
+    · obtain ⟨ri, hri, hrin⟩ := List.mem_flatMap.mp hflat
+      obtain ⟨k, hklt, rfl⟩ := List.mem_iff_getElem.mp hri
+      have hlen := hrules.length_eq
+      have hrel := (List.forall₂_iff_get.mp hrules).2 k hklt (by omega)
+      have hgk := hgj.2.2 pkg[j].rules[k] (List.getElem_mem (by omega))
+      rcases List.mem_cons.mp hrin with rfl | hrhs
+      · rw [hrel.1]; exact hgk.1
+      · have h1 : n ∈ OpenTermH.allNames rules[k].rhs.toOpen :=
+          (openTerm_allNames_toOpen rules[k].rhs).symm ▸ hrhs
+        have h2 : n ∈ OpenTermH.allNames pkg[j].rules[k].rhs.toOpen :=
+          (openTerm_lvlMapEq_allNames hrel.2.2.1).symm ▸ h1
+        exact hgk.2 n (openTerm_allNames_toOpen pkg[j].rules[k].rhs ▸ h2)
 
 /-- §2.9 item 5 (model-level generation, restoration, and installation footprint): every name referenced
 by an installed recursor row of `GenerateViewsT` + `RestoreViewsT` + `toMemberT?` + `InstalledPackageT`
@@ -21502,32 +21534,7 @@ private theorem restore_package_refs_closed {C : Model.Name → Prop}
     (recNames := recNames) (elim := elim) (kFlag := kFlag) hP hsorts
   obtain ⟨htpl, hrecM, hownM, hctorM⟩ := blockStageRestoreMaps_closed (genP := genP) hreg
   have hrestClosed := restoreViewsT_heads hP htpl hrecM hownM hctorM hgen hrest
-  have hpkgClosed := toMemberT?_heads hrestClosed htoMem
-  intro j r hr n hn
-  obtain ⟨r', hr', _, _, _, _, htyEq, _, rules, hkind, hrules⟩ := hinst.2 j
-  rw [hr] at hr'
-  cases Option.some.inj hr'
-  have hgj := hpkgClosed pkg[j] (List.getElem_mem j.isLt)
-  unfold Model.Row.refs at hn
-  rcases List.mem_append.mp hn with hty | hk
-  · have hm : n ∈ pkg[j].type.mentions := by
-      rw [← openTerm_allNames_toOpen] at hty ⊢
-      rwa [openTerm_lvlMapEq_allNames htyEq]
-    exact hgj.2.1 n hm
-  · rw [hkind] at hk
-    simp only [Model.Kind.refs, List.mem_cons, List.mem_flatMap] at hk
-    rcases hk with rfl | ⟨ri, hri, hrin⟩
-    · exact hgj.1
-    · obtain ⟨k, hklt, rfl⟩ := List.mem_iff_getElem.mp hri
-      have hlen := hrules.length_eq
-      have hrel := List.forall₂_iff_get.mp hrules |>.2 k hklt (by omega)
-      have hgk := hgj.2.2 pkg[j].rules[k] (List.getElem_mem (by omega))
-      rcases List.mem_cons.mp hrin with rfl | hrhs
-      · rw [hrel.1]; exact hgk.1
-      · have hm : n ∈ pkg[j].rules[k].rhs.mentions := by
-          rw [← openTerm_allNames_toOpen] at hrhs ⊢
-          rwa [openTerm_lvlMapEq_allNames hrel.2.2.1]
-        exact hgk.2 n hm
+  exact installedPackageT_refs_closed (toMemberT?_heads hrestClosed htoMem) hinst
 
 private def BlockRestoreLayout (rows : List Model.Row) (b : BlockDecl) (reg : Registry)
     (genP : List (OpenBinderH GenHead)) (generated restored : List GeneratedMemberG)
