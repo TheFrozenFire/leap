@@ -1,6 +1,8 @@
 import Layered.Check.QuoteRel
 import Layered.Check.RecursorDeclarations
 import Layered.Check.NameScoping
+import Layered.Check.GenerateInner
+import Layered.Check.InferHeads
 
 /-!
 # Cone Closure of Generated Recursors (`inductive.rs`: `recursor_declarations`)
@@ -2090,5 +2092,226 @@ theorem recursor_declarations_cone {rows : U32 → Option env.Decl} {G : Ghost} 
     hdecls
     (fun q hq c hc => (safeAllowed_of_env_eq hqT.env).mp (hPqsConst q hq c hc))
     hIndName hCtorConst hCtorName (by rw [← hself]; exact hRecName) (hShapesConst i0 hi0v)
+
+
+private theorem constIn_bindRaw_mpr {lam : Bool} {xs : List (U32 × RawTerm)} {b : RawTerm} {c : U32}
+    (hc : (∃ q ∈ xs, ConstIn c q.2) ∨ ConstIn c b) : ConstIn c (bindRaw lam xs b) := by
+  induction xs with
+  | nil =>
+    rcases hc with ⟨_, h, _⟩ | hb
+    · cases h
+    · exact hb
+  | cons q rest ih =>
+    have hstep : ConstIn c q.2 ∨ ConstIn c ((bindRaw lam rest b).close q.1 0) := by
+      rcases hc with ⟨p, hp, hcp⟩ | hb
+      · rcases List.mem_cons.mp hp with rfl | hmem
+        · exact .inl hcp
+        · exact .inr (constIn_close.mpr (ih (.inl ⟨p, hmem, hcp⟩)))
+      · exact .inr (constIn_close.mpr (ih (.inr hb)))
+    cases lam <;> exact hstep
+
+private theorem foldl_update_fresh {rows : U32 → Option env.Decl} {c : U32} :
+    ∀ (ds : List env.Decl), (∀ d ∈ ds, d.name ≠ c) →
+      ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows c = rows c
+  | [], _ => rfl
+  | d :: ds, h => by
+    simp only [List.foldl_cons]
+    rw [foldl_update_fresh ds (fun x hx => h x (List.mem_cons_of_mem _ hx))]
+    exact Function.update_of_ne (Ne.symm (h d List.mem_cons_self)) _ _
+
+/-- Runs `recursor_declarations_ok` and pairs its exact 13 witnesses with a delayed cone-closure
+implication: given a safe `ConeWorld`, closed inputs, `K` on `recnames`, and `SafeHeads` on every
+generated recursor type over the rule-cleared environment table, every constant and projection owner
+(`ConstIn`) in the parameter domains `pqs`, every sort's index domains/major/motive in `Is`, and
+every minor premise type in `Miv` satisfies `K`. -/
+theorem recursor_inputs_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
+    {ck ck' : check.Checker} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))}
+    {recnames recps levels : Slice U32} {k : Bool} {elim : U32} {decls : alloc.vec.Vec env.Decl}
+    (h : inductive.recursor_declarations ck inds ctors shapes recnames recps levels k elim = Result.ok (.Ok decls, ck'))
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
+    (htys : ∀ i ∈ inds.val, i.d.ty.val < termLen ck.en.t.scope)
+    {crs : List (inductive.Ctor × RawTerm × List (Option (RawTerm × Nat)))}
+    (hcr : List.Forall₂ (CtorRaw ck.en.t.scope) (ctors.val.zip shapes.val) crs)
+    (hlen : ctors.val.length = shapes.val.length) (hnames : inds.val.length ≤ recnames.val.length)
+    (hcls : ∀ i ∈ inds.val, RawScoped ck.en.t.scope i.d.ty (fun _ => False))
+    (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
+    ∃ (G' : Ghost) (self : inductive.Recursors) (i0 : inductive.Ind) (pqs : List (U32 × RawTerm))
+      (infos : List inductive.Info) (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm)))
+      (qsM : List (U32 × RawTerm)) (n0 : Nat) (ms : List U32) (cas : List CtorArgsT)
+      (opens : List (List (U32 × RawTerm))) (Miv : List (U32 × RawTerm))
+      (Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec)),
+      QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
+      self.names = recnames ∧ self.universes = recps ∧ self.k = k ∧ inds.val[0]? = some i0 ∧
+      List.Forall₂ (LvlEval (arenaCell ck'.en.t.u.levels)) self.levels.val (paramLevels recps.val) ∧
+      pqs.length = i0.params.val ∧ List.Forall₂ (VarOK ck'.en.t.scope ck'.en.locals) self.params.val pqs ∧
+      (∃ e', PiPeel (engineWorld ck'.en) G'.locals Δ (termCell ck'.en.t.scope) ck'.gadgets i0.d.ty pqs e') ∧
+      self.motives.val = infos.map (·.motive) ∧
+      List.Forall₂ (fun i info => ∃ n, MotiveCert (engineWorld ck'.en) G'.locals Δ ck'.en ck'.gadgets n pqs levels elim i info)
+        inds.val infos ∧
+      List.Forall₂ (InfoIn ck'.en.t.scope ck'.en.locals) infos Is ∧ (∀ iq ∈ Is, InfoOrd iq) ∧
+      qsM = Is.flatMap (fun iq => iq.1 ++ [iq.2.1, iq.2.2]) ∧
+      self.minors.val = ms ∧ List.Forall₂ (VarOK ck'.en.t.scope ck'.en.locals) ms Miv ∧
+      Miv.length = ctors.val.length ∧ Miv.length < 2 ^ 32 ∧ 0 < n0 ∧
+      List.Forall₂ (fun cr x => MinorCert ck'.en.t.scope ck'.en.locals ck'.gadgets n0 self.params.val.length inds.val
+        levels.val pqs (Is.map (·.2.2)) cr x.1 x.2.1 x.2.2) crs (ms.zip (cas.zip opens)) ∧
+      List.Forall₂ (RuleIn self ck'.en.t.scope ck'.en.locals) (ctors.val.zip cas) Rs ∧
+      (pqs ++ qsM ++ opens.flatten).Pairwise (fun a b => a.1.val < b.1.val) ∧
+      List.Forall₂ (DeclOut self inds.val ck'.en.t.scope pqs (Is.map (·.2.2)) Miv
+        (pqs.map fun q => RawTerm.free q.1) ((Is.map (·.2.2)).map fun q => RawTerm.free q.1)
+        (Miv.map fun q => RawTerm.free q.1) Rs Is i0.params (Slice.len inds) k) decls.val (inds.val.zipIdx 0) ∧
+      TeleScoped (fun _ => False) pqs ∧
+      (∀ {K : U32 → Prop},
+        Δ.unsafe_ = false →
+        ConeWorld (engineWorld ck.en) K True →
+        (∀ i ∈ inds.val, RawConstIn ck.en.t.scope i.d.ty (SafeAllowed (engineWorld ck.en) K)) →
+        (∀ i ∈ inds.val, SafeAllowed (engineWorld ck.en) K i.d.name) →
+        (∀ cr ∈ crs, ∀ c, ConstIn c cr.2.1 → SafeAllowed (engineWorld ck.en) K c) →
+        (∀ cr ∈ crs, SafeAllowed (engineWorld ck.en) K cr.1.d.name) →
+        (∀ n ∈ recnames.val, K n) →
+        (∀ cr ∈ crs, ∀ (idx : Nat) (rsh : RawTerm) (nargs : Nat),
+          cr.2.2[idx]? = some (some (rsh, nargs)) →
+          ∀ rb, PeelRaw rsh (i0.params.val + idx) rb →
+            ∀ c, ConstIn c rb → SafeAllowed (engineWorld ck.en) K c) →
+        (∀ d ∈ decls.val, SafeHeads (termCell ck'.en.t.scope)
+          ((decls.val.map clearRules).foldl
+            (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+            rows) d.ty) →
+        (∀ q ∈ pqs, ∀ c, ConstIn c q.2 → K c) ∧
+        (∀ iq ∈ Is,
+          (∀ q ∈ iq.1, ∀ c, ConstIn c q.2 → K c) ∧
+          (∀ c, ConstIn c iq.2.1.2 → K c) ∧
+          (∀ c, ConstIn c iq.2.2.2 → K c)) ∧
+        (∀ q ∈ Miv, ∀ c, ConstIn c q.2 → K c)) := by
+  obtain ⟨G', self, i0, pqs, infos, Is, qsM, n0, ms, cas, opens, Miv, Rs,
+    hq, hgI', hgad, hselfN, hselfU, hselfK, hi0, hlv, hpLen, hPv, hPeel, hMotV, hMotC, hIs, hOrd,
+    hqsM, hMinV, hMiv, hMivLen, hMivSmall, hn0, hMinC, hRs, hpw, hDecls, hTele⟩ :=
+    recursor_declarations_ok h hinv ho htys hcr hlen hnames hcls hgI
+  refine ⟨G', self, i0, pqs, infos, Is, qsM, n0, ms, cas, opens, Miv, Rs,
+    hq, hgI', hgad, hselfN, hselfU, hselfK, hi0, hlv, hpLen, hPv, hPeel, hMotV, hMotC, hIs, hOrd,
+    hqsM, hMinV, hMiv, hMivLen, hMivSmall, hn0, hMinC, hRs, hpw, hDecls, hTele, ?_⟩
+  intro K hu hCW hIndConst hIndName hCtorConst hCtorName hRecK hShapesConst hSafeHeads
+  have hCone := recursor_declarations_cone h hinv ho hu hCW htys hcls hcr hlen hnames hgI
+    hIndConst hIndName hCtorConst hCtorName (fun n hn _ => hRecK n hn)
+    (fun i0' hi0' => by
+      have hEq : i0' = i0 := Option.some.inj (hi0'.symm.trans hi0)
+      subst hEq; exact hShapesConst)
+  have hDeclTyK : ∀ d ∈ decls.val, ∀ raw, RawTermDenotes (termCell ck'.en.t.scope) d.ty raw →
+      ∀ c, ConstIn c raw → K c := by
+    intro d hd raw hRaw c hc
+    by_cases hInGen : ∃ dg ∈ decls.val, dg.name = c
+    · obtain ⟨dg, hdgMem, rfl⟩ := hInGen
+      obtain ⟨_, -, hDO⟩ := forall₂_mem_left_mem hDecls hdgMem
+      obtain ⟨_, -, hNmAt, -⟩ := hDO
+      rw [hselfN] at hNmAt
+      exact hRecK dg.name (List.mem_of_getElem? hNmAt)
+    · push Not at hInGen
+      have hNoGen : ∀ x ∈ decls.val.map clearRules, x.name ≠ c := by
+        intro x hx hEq
+        obtain ⟨dg, hdgMem, rfl⟩ := List.mem_map.mp hx
+        have hNameClr : (clearRules dg).name = dg.name := by unfold clearRules; split <;> rfl
+        exact hInGen dg hdgMem (hNameClr.symm.trans hEq)
+      have hNames : CTermNames (fun u : U32 => termCell ck'.en.t.scope u.val) d.ty c :=
+        cTermNames_of_constIn (fun _ => rfl) hRaw hc
+      obtain ⟨rowC, hRow4C, hRowU, hRowP⟩ := hSafeHeads d hd c hNames
+      have hRowC : rows c = some rowC := (foldl_update_fresh (decls.val.map clearRules) hNoGen).symm.trans hRow4C
+      have hSafeDeclC : SafeDecl (engineWorld ck.en) c :=
+        ⟨declInfo rowC, by
+          rw [engineWorld_decl_rows ho.env.table, hRowC]; rfl, ⟨hRowU, hRowP⟩⟩
+      exact (hCone d hd).1 raw hRaw c hc hSafeDeclC
+  have hIsLen : Is.length = inds.val.length := hIs.length_eq.symm.trans hMotC.length_eq.symm
+  have hDeclsLen : decls.val.length = inds.val.length := by
+    have := hDecls.length_eq; simpa only [List.length_zipIdx] using this
+  have hRecTyAt : ∀ (j : Nat) (hj : j < inds.val.length) iq, Is[j]? = some iq →
+      ∀ c, ConstIn c (recTyRaw pqs (Is.map (·.2.2)) Miv iq) → K c := by
+    intro j hj iq hIqAt c hc
+    have hjD : j < decls.val.length := hDeclsLen.symm ▸ hj
+    have hjZ : j < (inds.val.zipIdx 0).length := by simpa only [List.length_zipIdx] using hj
+    have hDO := f2_getElem hDecls j hjD hjZ
+    simp only [List.getElem_zipIdx, Nat.zero_add] at hDO
+    obtain ⟨iq', hIqAt', -, -, -, -, hRawD, -⟩ := hDO
+    have hIqEq : iq' = iq := Option.some.inj (hIqAt'.symm.trans hIqAt)
+    subst hIqEq
+    exact hDeclTyK (decls.val[j]'hjD) (List.getElem_mem hjD) _ hRawD c hc
+  have h0Lt : 0 < inds.val.length := by
+    cases hinds : inds.val with
+    | nil => rw [hinds] at hi0; simp at hi0
+    | cons _ _ => simp
+  have h0Is : 0 < Is.length := hIsLen.symm ▸ h0Lt
+  have hRecTy0 : ∀ c, ConstIn c (recTyRaw pqs (Is.map (·.2.2)) Miv (Is[0]'h0Is)) → K c :=
+    hRecTyAt 0 h0Lt (Is[0]'h0Is) (List.getElem?_eq_getElem h0Is)
+  refine ⟨?_, ?_, ?_⟩
+  · intro q hq c hc
+    exact hRecTy0 c (constIn_bindRaw_mpr (.inl ⟨q, hq, hc⟩))
+  · intro iq hiq
+    obtain ⟨j, hjIs, rfl⟩ := List.getElem_of_mem hiq
+    have hj : j < inds.val.length := hIsLen ▸ hjIs
+    have hRecJ := hRecTyAt j hj (Is[j]'hjIs) (List.getElem?_eq_getElem hjIs)
+    refine ⟨?_, ?_, ?_⟩
+    · intro q hq c hc
+      exact hRecJ c (constIn_bindRaw_mpr (.inr (constIn_bindRaw_mpr (.inr
+        (constIn_bindRaw_mpr (.inr (constIn_bindRaw_mpr (.inl ⟨q, hq, hc⟩))))))))
+    · intro c hc
+      exact hRecJ c (constIn_bindRaw_mpr (.inr (constIn_bindRaw_mpr (.inr
+        (constIn_bindRaw_mpr (.inr (constIn_bindRaw_mpr (.inr
+          (constIn_bindRaw_mpr (.inl ⟨(Is[j]'hjIs).2.1, List.mem_singleton_self _, hc⟩))))))))))
+    · intro c hc
+      exact hRecJ c (constIn_bindRaw_mpr (.inr (constIn_bindRaw_mpr (.inl
+        ⟨(Is[j]'hjIs).2.2, List.mem_map_of_mem (List.getElem_mem hjIs), hc⟩))))
+  · intro q hq c hc
+    exact hRecTy0 c (constIn_bindRaw_mpr (.inr (constIn_bindRaw_mpr (.inr
+      (constIn_bindRaw_mpr (.inl ⟨q, hq, hc⟩))))))
+
+/-- Extracts `K` on a constructor's field domains, result indices, IH argument domains, IH indices,
+and constructor name directly from `ConstIn` closure of the constructor's minor premise type
+(`MinorCert` + `VarOK` matching an entry of `Miv`). -/
+theorem minorCert_components_constIn {gs : Option inductive.Gadgets} {np : Nat}
+    {inds : List inductive.Ind} {levels : List U32}
+    {pqs mqs oqs fqs : List (U32 × RawTerm)} {shs : List (Option (RawTerm × Nat))}
+    {w : List (RecRaw × (U32 × RawTerm))} {zq mq : U32 × RawTerm}
+    {rbF : RawTerm} {ctorName : U32} {K : U32 → Prop}
+    (hw : MinorWalk gs np inds levels pqs mqs oqs fqs shs w)
+    (hzq : zq.2 = bindRaw false fqs (bindRaw false (w.map Prod.snd)
+      (.app (((RawTerm.spine (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)).2.drop np).foldl .app
+          (.free mq.1))
+        ((fqs.map fun q => RawTerm.free q.1).foldl .app
+          ((pqs.map fun q => RawTerm.free q.1).foldl .app (.const ctorName levels))))))
+    (hK : ∀ c, ConstIn c zq.2 → K c) :
+    (∀ fq ∈ fqs, ∀ c, ConstIn c fq.2 → K c) ∧
+    (∀ ri ∈ (RawTerm.spine (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)).2.drop np,
+      ∀ c, ConstIn c ri → K c) ∧
+    (∀ entry ∈ w,
+      (∀ aq ∈ entry.1.2.2.2, ∀ c, ConstIn c aq.2 → K c) ∧
+      (∀ ix ∈ entry.1.2.2.1, ∀ c, ConstIn c ix → K c)) ∧
+    K ctorName := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro fq hfq c hc
+    exact hK c (hzq ▸ constIn_bindRaw_mpr (.inl ⟨fq, hfq, hc⟩))
+  · intro ri hri c hc
+    exact hK c (hzq ▸ constIn_bindRaw_mpr (.inr (constIn_bindRaw_mpr (.inr
+      (.inl (constIn_foldl_app.mpr (.inr ⟨ri, hri, hc⟩)))))))
+  · intro entry hentry
+    have hIHeq : ∃ (mq' : U32 × RawTerm),
+        entry.2.2 = bindRaw false entry.1.2.2.2
+          (.app (entry.1.2.2.1.foldl .app (.free mq'.1))
+            ((entry.1.2.2.2.map fun q => RawTerm.free q.1).foldl .app (.free entry.1.1.1))) := by
+      clear hzq hK
+      induction hw with
+      | nil => cases hentry
+      | skip _ ih => exact ih hentry
+      | recur hr _ ih =>
+        rcases List.mem_cons.mp hentry with rfl | hmem
+        · obtain ⟨hreq, _, _, _, mq', _, _, _, _, _, _, _, _, _, hihEq⟩ := hr
+          exact ⟨mq', by simpa only [hreq] using hihEq⟩
+        · exact ih hmem
+    obtain ⟨mq', hIHeq⟩ := hIHeq
+    have hIHK : ∀ c, ConstIn c entry.2.2 → K c := fun c hc =>
+      hK c (hzq ▸ constIn_bindRaw_mpr (.inr (constIn_bindRaw_mpr (.inl
+        ⟨entry.2, List.mem_map_of_mem hentry, hc⟩))))
+    exact ⟨fun aq haq c hc => hIHK c (hIHeq ▸ constIn_bindRaw_mpr (.inl ⟨aq, haq, hc⟩)),
+      fun ix hix c hc => hIHK c (hIHeq ▸ constIn_bindRaw_mpr (.inr
+        (.inl (constIn_foldl_app.mpr (.inr ⟨ix, hix, hc⟩)))))⟩
+  · exact hK ctorName (hzq ▸ constIn_bindRaw_mpr (.inr (constIn_bindRaw_mpr (.inr
+      (.inr (constIn_foldl_app.mpr (.inl (constIn_foldl_app.mpr (.inl rfl)))))))))
 
 end Layered.Check
