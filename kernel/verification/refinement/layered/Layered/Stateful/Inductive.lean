@@ -37344,7 +37344,11 @@ private theorem block_stage_discover {s cur mid out : parse.Input} {k : Model.K}
       (ctorNames : Fin reg.length → List Model.Name) (P : List OpenBinderT),
       BlockRegistryDenotes roots out nst' priv ∧ BlockPrimaryRoots roots ∧ BlockSeeds b seeds ∧
       BlockExpandedRootScope roots out (alloc.vec.Vec.deref nst'.inds) priv ∧
-      (BlockSeedRefs (logical k.entries) b seeds → BlockExpandedRootCone roots k sp rs) ∧
+      (∀ (a : Fin reg.length) (c : Fin (ctorsOfT roots.outss (b.types.length + a.val))),
+        ∃ i ctor nm, nst'.inds.val[b.types.length + a.val]? = some i ∧
+          (nst'.ctors.val.filter (·.induct == i.d.name))[c.val]? = some ctor ∧
+          DenotesName out ctor.d.name nm ∧ nm ∉ Leap.EndStatement.fixedSpellings) ∧
+      (BlockSeedRefs (logical k.entries) b seeds → ∀ rs', BlockExpandedRootCone roots k sp rs') ∧
       (BlockSeedRefs (logical k.entries) b seeds →
         (∃ gp : GroupPartition (logical k.entries) reg, BlockGroupsMatch nst' gp) ∧
         BlockAuxCtorMap (logical k.entries) roots out nst' ctorNames ∧
@@ -45183,6 +45187,37 @@ private theorem block_nested_registry_mono {a z : parse.Input} {b : BlockDecl} {
   erw [← agree]
   exact hterm.mono hx
 
+private theorem block_nested_ctor_slot {before after : inductive.Nested} {n : Usize}
+    {j c : Nat} {i : inductive.Ind} {ctor : inductive.Ctor}
+    (hcount : inductive.Nested.set_nested_count before n = .ok after)
+    (hi : before.inds.val[j]? = some i)
+    (hc : (before.ctors.val.filter (·.induct == i.d.name))[c]? = some ctor) :
+    ∃ i', after.inds.val[j]? = some i' ∧
+      (after.ctors.val.filter (·.induct == i'.d.name))[c]? = some ctor := by
+  obtain ⟨shape, values⟩ := setNestedCount hcount
+  refine ⟨{ i with nested := n }, ?_, ?_⟩
+  · rw [values, List.getElem?_map, hi]
+    rfl
+  · rw [show after.ctors = before.ctors by rw [shape]]
+    exact hc
+
+private theorem block_nested_aux_spelling {b : BlockDecl} {reg : Registry}
+    {roots : BlockExpandedRoots b reg} {cur out : parse.Input} {before after : inductive.Nested} {n : Usize}
+    (hcount : inductive.Nested.set_nested_count before n = .ok after)
+    (grow : ArenasExtend cur out)
+    (names : ∀ (a : Fin reg.length) (c : Fin (ctorsOfT roots.outss (b.types.length + a.val))),
+      ∃ i ctor nm, before.inds.val[b.types.length + a.val]? = some i ∧
+        (before.ctors.val.filter (·.induct == i.d.name))[c.val]? = some ctor ∧
+        DenotesName cur ctor.d.name nm ∧ nm ∉ Leap.EndStatement.fixedSpellings) :
+    ∀ (a : Fin reg.length) (c : Fin (ctorsOfT roots.outss (b.types.length + a.val))),
+      ∃ i ctor nm, after.inds.val[b.types.length + a.val]? = some i ∧
+        (after.ctors.val.filter (·.induct == i.d.name))[c.val]? = some ctor ∧
+        DenotesName out ctor.d.name nm ∧ nm ∉ Leap.EndStatement.fixedSpellings := by
+  intro a c
+  obtain ⟨i, ctor, nm, hi, hc, den, fresh⟩ := names a c
+  obtain ⟨i', hi', hc'⟩ := block_nested_ctor_slot hcount hi hc
+  exact ⟨i', ctor, nm, hi', hc', den.mono grow, fresh⟩
+
 private theorem block_nested_dims_mono {b : BlockDecl} {reg : Registry}
     {roots : BlockExpandedRoots b reg} {a z : parse.Input} {before after : inductive.Nested}
     {host : Pred} {ν : Renaming} {n : Usize}
@@ -45190,16 +45225,12 @@ private theorem block_nested_dims_mono {b : BlockDecl} {reg : Registry}
     (ht : termLen a.t.scope ≤ termLen z.t.scope) (hl : arenaLen a.t.u.levels ≤ arenaLen z.t.u.levels)
     (hdims : BlockContainerDimensions host ν roots a before) :
     BlockContainerDimensions host ν roots z after := by
-  obtain ⟨shape, values⟩ := setNestedCount hcount
   refine ⟨hdims.1, fun j => ?_⟩
   obtain ⟨J, η, sort, coord, arity, params, indices, hctors⟩ := hdims.2 j
   refine ⟨J, η, sort, coord, arity, params, indices, fun c => ?_⟩
   obtain ⟨i, ctor, hi, hc, hfields, hh⟩ := hctors c
-  refine ⟨{ i with nested := n }, ctor, ?_, ?_, hfields, DeclHandlesIn.grow_bounds ht hl hh⟩
-  · rw [values, List.getElem?_map, hi]
-    rfl
-  · rw [show after.ctors = before.ctors by rw [shape]]
-    exact hc
+  obtain ⟨i', hi', hc'⟩ := block_nested_ctor_slot hcount hi hc
+  exact ⟨i', ctor, hi', hc', hfields, DeclHandlesIn.grow_bounds ht hl hh⟩
 
 /-- The successful nested source calls through installation of the public constructor rows. -/
 private structure NestedPublicCalls (reply : env.Environment → DeclMapReply) (cur : parse.Input)
@@ -45547,7 +45578,7 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
   clear hrun
   obtain ⟨stage2, nst2, closedI2, closedC2, safe2, univs2, np2, levels2, gadgets2,
     ninds2, take2, cPrefix2, mappingNodup2, absent2, _, _, _, _, containers, seeds, reg, roots, priv, ctorNames, P,
-    reg2, primaryRoots, seedShape, scope2, cone2, discovery2, pLen, pRange, _, params2, _, _,
+    reg2, primaryRoots, seedShape, scope2, _, cone2, discovery2, pLen, pRange, _, params2, _, _,
     primary2, catalogue2, dims2⟩ :=
     block_stage_discover (rs := rs) hsp hin hinv hst hfront.inputs.1 hhdr
       hden (by simpa only [cs, vec_deref_val] using hfieldsC)
@@ -45582,7 +45613,7 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
   let Q := BlockSeedRefs (logical k.entries) b seeds
   obtain ⟨stage3, nst3, closedI3, closedC3, safe3, univs3, np3, levels3, gadgets3,
     reg3, absent3, scope3, cone3, group3, params3, take3, recNames3, auxNames, recLength, _, _, _, recMap⟩ :=
-    block_stage_group_names (recnames := ns) (Q := Q) hin hinv stage2 nst2 closedI2 absent2 scope2 cone2 closedC2
+    block_stage_group_names (recnames := ns) (Q := Q) hin hinv stage2 nst2 closedI2 absent2 scope2 (fun h => cone2 h rs) closedC2
       reg2 nstNonempty mappingNodup2 (fun h => (discovery2 h).1) (fun h => (discovery2 h).2.1)
       (fun h => (discovery2 h).2.2.2.2.2.2)
       (fun h => block_roots_privLevelsOk (catalogue2 h) (discovery2 h).2.2)
