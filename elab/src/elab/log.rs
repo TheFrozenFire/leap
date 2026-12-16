@@ -422,9 +422,10 @@ impl<C: Core> Elab<C> {
         let mut messages = Vec::with_capacity(refusals.len());
         for r in refusals {
             let name = r.name(self.m.st());
-            // Every kernel refusal counts toward the build's error list, even when its diagnostic
-            // is suppressed (parse-error suppression or `Lean.logAt` synthetic-sorry suppression),
-            // so a refused declaration never ends in exit 0 or a published artifact.
+            // Every kernel refusal that reaches this reporter counts toward the build's error
+            // list, even when its diagnostic is suppressed (parse-error suppression or
+            // `Lean.logAt` synthetic-sorry suppression), so an uncaught refusal never ends in
+            // exit 0 or a published artifact.
             messages.push(format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message));
             let suppressed = self.suppressed_decls.contains(&name);
             if suppressed {
