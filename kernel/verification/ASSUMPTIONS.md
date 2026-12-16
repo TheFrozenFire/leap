@@ -4,7 +4,7 @@
 
 ## What a successful check means
 
-The [session theorem](refinement/layered/Layered/Theorem.lean) concerns a history of calls and answers. For each kernel state (called an *input* in the code) at each point in that history, its [conclusion](refinement/src/LeapRefinement/Statement/Soundness.lean) gives a well-formed environment for the declarations whose checks have settled (finished checking and not been rolled back). It justifies successful inspections and [positive query results](refinement/src/LeapRefinement/Statement/AnswerHolds.lean) under their stated conditions. For example, a positive equality result can justify equality, but a negative answer or refusal does not establish that equality is impossible.
+The [session theorem](refinement/layered/Layered/Theorem.lean) concerns a history of calls and answers. For each kernel state (called an *input* in the code) at each point in that history, its [conclusion](refinement/src/LeapRefinement/Statement/Soundness.lean) gives a well-formed environment for the declarations whose checks have settled (each passed its check and has not been rolled back). It justifies successful inspections and [positive query results](refinement/src/LeapRefinement/Statement/AnswerHolds.lean) under their stated conditions. For example, a positive equality result can justify equality, but a negative answer or refusal does not establish that equality is impossible.
 
 The consistency guarantee applies to sets of declarations closed under the theorem’s dependency rules. Include the required built-ins even when a declaration does not mention them. The only permitted safe axioms are `propext`, `Classical.choice` and `Quot.sound` at their specified types.
 
