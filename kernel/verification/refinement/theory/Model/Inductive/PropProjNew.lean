@@ -80,30 +80,6 @@ private theorem ctxWF_to_teleWF {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     have .snoc hΓ₀ ⟨u, ht⟩ := hΓ
     exact .snoc (ih hΓ₀) ⟨u, trivial, by simpa [Tele.nil_append] using ht⟩
 
-private theorem teleWF_teleTake {ζ : Sigs} {E : Env ζ} {ℓ a n : Nat}
-    {Γ : Ctx ζ ℓ 0 a} {Δ : Ctx ζ ℓ a (a + n)}
-    (hΔ : TeleWF E (fun _ => True) Γ Δ) :
-    ∀ (m : Nat) (hm : m ≤ n), TeleWF E (fun _ => True) Γ (teleTake Δ m hm) := by
-  have hgo : ∀ (d : Nat) {c : Nat} {Ψ : Ctx ζ ℓ a (c + d)} (hac : a ≤ c),
-      TeleWF E (fun _ => True) Γ Ψ → TeleWF E (fun _ => True) Γ (Tele.split hac d Ψ).1 := by
-    intro d; induction d with
-    | zero => intro _ _ _ h; exact h
-    | succ d ihd =>
-      intro _ Ψ hac h; cases Ψ with
-      | nil => omega
-      | snoc Ψ' _ => cases h with | snoc h' _ => exact ihd hac h'
-  have hcast : ∀ {n₁ n₂ : Nat} (hn : n₁ = n₂) {Ψ : Ctx ζ ℓ a n₁},
-      TeleWF E (fun _ => True) Γ Ψ → TeleWF E (fun _ => True) Γ (Ψ.castEnd hn) := by
-    intro _ _ hn _ h; subst hn; exact h
-  intro m hm; exact hgo (n - m) (Nat.le_add_right a m) (hcast (by omega) hΔ)
-
-private theorem teleWF_step {ζ : Sigs} {E : Env ζ} {ℓ a b : Nat}
-    {Γ : Ctx ζ ℓ 0 a} {Ψ : Ctx ζ ℓ a b} {A : Expr ζ ℓ b}
-    (h : TeleWF E (fun _ => True) Γ (Ψ.snoc A)) :
-    ∃ u, E[Γ ++ Ψ] ⊢ A : .sort u := by
-  cases h with
-  | snoc _ ht => obtain ⟨u, _, hA⟩ := ht; exact ⟨u, hA⟩
-
 private theorem paramsUp_pub_wf {ζ₀ : Sigs} {E₀ : Env ζ₀} {ℓ₀ p r : Nat}
     (fe : FormerEv E₀ ℓ₀ (p + r)) :
     fe.pubEnv[fe.paramsUp p] ⊢ ok := by
@@ -392,10 +368,6 @@ private def piBodyOpt (x : Term) : Nat → Option Term
   | 0 => some x
   | n + 1 => x.piBodyAt n
 
-private theorem teleAt_eq_entry {ζ : Sigs} {ℓ a n : Nat} (Δ : Ctx ζ ℓ a (a + n)) (k : Fin n) :
-    teleAt Δ k = Δ.entry (Nat.le_add_right a k.val) (by omega) :=
-  teleTake_entry Δ k
-
 /-- The entry at a position in a telescope built from a function is its value there. -/
 theorem teleAt_teleOfFn {ζ : Sigs} {ℓ a : Nat} :
     ∀ {n : Nat} (f : (k : Fin n) → Expr ζ ℓ (a + k.val)) (k : Fin n),
@@ -415,47 +387,16 @@ theorem teleAt_teleOfFn {ζ : Sigs} {ℓ a : Nat} :
         congrArg (fun (Ψ : Ctx ζ ℓ a (a + k.val + 1)) => match Ψ with | .snoc _ A => A) (h1.symm.trans (h3.trans h2))
       rw [hEq, teleAt_teleOfFn]
 
-private theorem teleAt_substN {ζ : Sigs} {ℓ a b n : Nat} (σ : Subst ζ ℓ a b)
-    (Δ : Ctx ζ ℓ a (a + n)) (i : Fin n) :
-    teleAt (Ctx.substN σ n Δ) i = (teleAt Δ i).subst (σ.liftN i.val) := by
-  rw [teleAt_eq_entry, teleAt_eq_entry]
-  have hgo : ∀ (k : Nat) (Φ : Ctx ζ ℓ a (a + k)) (j : Fin k),
-      (Ctx.substN σ k Φ).entry (Nat.le_add_right b j.val) (Nat.add_lt_add_left j.isLt b) =
-        (Φ.entry (Nat.le_add_right a j.val) (Nat.add_lt_add_left j.isLt a)).subst (σ.liftN j.val) := by
-    intro k; induction k with
-    | zero => intro _ j; exact j.elim0
-    | succ k ihk =>
-      intro Φ j
-      cases Φ with | snoc Φ₀ A =>
-      cases j using Fin.lastCases with
-      | last =>
-        simp only [Ctx.substN, Ctx.entry, Fin.val_last,
-          show b + k = b.add k from rfl, show a + k = a.add k from rfl, ↓reduceDIte]
-      | cast j' =>
-        simp only [Ctx.substN, Ctx.entry, Fin.val_castSucc,
-          show ¬ (b + j'.val = b.add k) by change ¬ (b + j'.val = b + k); omega,
-          show ¬ (a + j'.val = a.add k) by change ¬ (a + j'.val = a + k); omega, ↓reduceDIte]
-        exact ihk Φ₀ j'
-  exact hgo n Δ i
-
-private theorem teleTake_substN {ζ : Sigs} {ℓ a b n : Nat} (σ : Subst ζ ℓ a b)
-    (Δ : Ctx ζ ℓ a (a + n)) (k : Nat) (hk : k ≤ n) :
-    teleTake (Ctx.substN σ n Δ) k hk = Ctx.substN σ k (teleTake Δ k hk) := by
-  induction k with
-  | zero => simp [teleTake_zero, Ctx.substN]
-  | succ k ih =>
-    rw [teleTake_succ _ ⟨k, hk⟩, teleTake_succ _ ⟨k, hk⟩, Ctx.substN, ih (Nat.le_of_succ_le hk), teleAt_substN]
-
 private theorem axMapCtx_teleAt {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ a n : Nat} (pre : ζ₀ ⟶ ζ₁)
     (target : Fin k → {ℓ' : Nat} → (Fin ℓ₀ → Level ℓ') → Expr ζ₁ ℓ' 0)
     (Δ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a (a + n)) (i : Fin n) :
     teleAt (axMapCtx pre target Δ) i = axMap pre target (teleAt Δ i) := by
-  rw [teleAt_eq_entry, teleAt_eq_entry, axMapCtx_entry]
+  rw [teleTake_entry, teleTake_entry, axMapCtx_entry]
 
 private theorem teleAt_map_supp {ζ₁ ζ₂ : Sigs} {ℓ a n : Nat} (pre : ζ₁ ⟶ ζ₂)
     (Δ : Ctx ζ₁ ℓ a (a + n)) (i : Fin n) :
     teleAt (Δ.map pre) i = (teleAt Δ i).map pre := by
-  rw [teleAt_eq_entry, teleAt_eq_entry, Ctx.entry_map]
+  rw [teleTake_entry, teleTake_entry, Ctx.entry_map]
 
 private theorem expr_mentions_rename_of_mentions {ζ : Sigs} {ℓ m n : Nat} {e : Expr ζ ℓ m}
     {ρ : Ren m n} {v : Var m} (hm : e.mentions v = true) :
@@ -1480,7 +1421,7 @@ theorem blockOf_rawUses_iff_srcFieldMentioned (P : Pred) (b : BlockDecl) (syn : 
     have h1 := hcastEntry (congrArg (bev.fe.np + ·) ((bev.nf_eq s c).trans hArityNf.symm))
       (primMapCtx P b syn bev pubEv.W) (Nat.add_lt_add_left hkPub bev.fe.np) (by dsimp [blockSig]; rw [hArityNf]; omega)
     dsimp only [dec, blockDecor]
-    rw [h1, primMapCtx, haxEntry, expr_mentions_axMap, teleAt_eq_entry]
+    rw [h1, primMapCtx, haxEntry, expr_mentions_axMap, teleTake_entry]
   constructor
   · -- `→`: `t.rawUses np f → SrcFieldMentioned (dec.srcFields (.inl s) c) f`
     rintro ⟨bRaw, hbRaw, havB⟩
@@ -1621,7 +1562,7 @@ theorem blockOf_rawUses_iff_srcFieldMentioned (P : Pred) (b : BlockDecl) (syn : 
     rw [hidxEq] at hmen
     have hentryEq : (pubEv.cparams ++ pubEv.W).entry (Nat.zero_le _) (by omega : bev.fe.np + k < bev.fe.np + pubEv.nf) =
         teleAt pubEv.W ⟨k, hkPub⟩ := by
-      rw [teleAt_eq_entry]
+      rw [teleTake_entry]
       exact Ctx.entry_append_right pubEv.cparams pubEv.W (Nat.zero_le _) (Nat.le_add_right _ _) (by omega)
     rw [hentryEq] at hmen
     exact ⟨k, hkArity, hfk, by rw [hSrcEntry k hkArity hfk]; exact hmen⟩
@@ -6973,11 +6914,7 @@ private theorem support_posExpr_conv_rec_tele_entry (P : Pred) (b : BlockDecl) (
     (teleWF_teleTake hΔ₁_wf k (Nat.le_of_succ_le hk)).appendCtxWF hΓ_wf
   have hΓk_exp_wf : bev.fe.expEnv[Γ_S ++ teleTake Δ k (Nat.le_of_succ_le hk)] ⊢ ok :=
     (teleWF_teleTake hΔ k (Nat.le_of_succ_le hk)).appendCtxWF hΓ_exp_wf
-  have hStepExp : ∃ uk, bev.fe.expEnv[Γ_S ++ teleTake Δ k (Nat.le_of_succ_le hk)] ⊢ teleAt Δ ⟨k, hkLt⟩ : .sort uk := by
-    have hs := teleWF_teleTake hΔ (k + 1) hk
-    rw [teleTake_succ Δ ⟨k, hkLt⟩] at hs
-    exact teleWF_step hs
-  obtain ⟨uk, htk_exp⟩ := hStepExp
+  obtain ⟨uk, htk_exp⟩ := teleWF_teleAt hΔ ⟨k, hkLt⟩
   have hArgsLen' : args.length = arity := hArgsLen
   have hArgRdFull := hArgsRd ⟨k, hkLt⟩ (by omega)
   have hrenD : (teleAt Δ ⟨k, hkLt⟩).rename (inclG.liftN k) = teleAt Δ' ⟨k, hkLt⟩ := by
@@ -7120,11 +7057,7 @@ private theorem support_posExpr_conv_rec_tele (P : Pred) (b : BlockDecl) (syn : 
       (teleWF_teleTake hΔ₁_wf k (Nat.le_of_succ_le hk)).appendCtxWF hΓ_wf
     have hΓk_exp_wf : bev.fe.expEnv[Γ_S ++ teleTake Δ k (Nat.le_of_succ_le hk)] ⊢ ok :=
       (teleWF_teleTake hΔ k (Nat.le_of_succ_le hk)).appendCtxWF hΓ_exp_wf
-    have hStepExp : ∃ uk, bev.fe.expEnv[Γ_S ++ teleTake Δ k (Nat.le_of_succ_le hk)] ⊢ teleAt Δ ⟨k, hkLt⟩ : .sort uk := by
-      have hs := teleWF_teleTake hΔ (k + 1) hk
-      rw [teleTake_succ Δ ⟨k, hkLt⟩] at hs
-      exact teleWF_step hs
-    obtain ⟨uk, htk_exp⟩ := hStepExp
+    obtain ⟨uk, htk_exp⟩ := teleWF_teleAt hΔ ⟨k, hkLt⟩
     have htk₁ : teleAt Δ₁ ⟨k, hkLt⟩ = extMap P b syn bev (teleAt Δ ⟨k, hkLt⟩) := axMapCtx_teleAt _ _ _ _
     have htk₂ : teleAt Δ₂ ⟨k, hkLt⟩ =
         (((axMap Sigs.Prefix.refl (collapseTerm P bev.fe) (teleAt Δ ⟨k, hkLt⟩)).subst
@@ -7827,7 +7760,7 @@ private theorem supportTeleW_get_subst_incl (P : Pred) (b : BlockDecl) (syn : Bl
       have hent : (supportTeleW bev.fe (bev.support s c hq) (bev.inc s c hq) g').entry
             (p := bev.fe.np + i.val) (Nat.le_add_right _ _) (by have := i.isLt; omega) =
           (bev.support s c hq gi).domW.subst (Ren.toSubst (bev.inc s c hq g' i)) := by
-        rw [← teleAt_eq_entry _ i, supportTeleW, teleAt_teleOfFn]
+        rw [← teleTake_entry _ i, supportTeleW, teleAt_teleOfFn]
       rw [hent]; rfl
     have hR : Ctx.get (incl v) ((E₁.get .here).block.params ++ primMapCtx P b syn bev (teleTake (bev.pubCtor s c).W g.val (by
         have hnfEv : (bev.ctor (Fin.castAdd (List.length syn.registry) s) (c.cast (bev.dims_prim_ctors s))).nf = ev.nf := rfl
@@ -7845,7 +7778,7 @@ private theorem supportTeleW_get_subst_incl (P : Pred) (b : BlockDecl) (syn : Bl
             have hnf := bev.nf_eq s c; omega)).entry
             (p := bev.fe.np + gi.val) (Nat.le_add_right _ _) (by omega) =
           teleAt (bev.pubCtor s c).W (gi.cast (bev.nf_eq s c).symm) := by
-        rw [teleAt_eq_entry]; exact supportTakeEntry (bev.pubCtor s c).W g.val _ gi.val hgiLt
+        rw [teleTake_entry]; exact supportTakeEntry (bev.pubCtor s c).W g.val _ gi.val hgiLt
       rw [hent]; rfl
     have hdomW : teleAt (bev.pubCtor s c).W (gi.cast (bev.nf_eq s c).symm) =
         (bev.support s c hq gi).domW.subst (Ren.toSubst (supportThin (np := bev.fe.np)
@@ -8030,7 +7963,7 @@ private theorem blockOf_supportConvT_entry (P : Pred) (b : BlockDecl) (syn : Blo
     have hdecW : dec.srcFields (.inl s) c =
         (primMapCtx P b syn bev (bev.pubCtor s c).W).castEnd
           (congrArg (bev.fe.np + ·) ((bev.nf_eq s c).trans hArityNf.symm)) := rfl
-    rw [hdecW, ctx_entry_castEnd, primMapCtx, axMapCtx_entry, teleAt_eq_entry]; rfl
+    rw [hdecW, ctx_entry_castEnd, primMapCtx, axMapCtx_entry, teleTake_entry]; rfl
   rw [hPWentry]
   change (primMap P b syn bev (bev.support s c hq g').domW).subst (Ren.toSubst incl) = _
   have hdomRen := (bev.support s c hq g').domW_ren
