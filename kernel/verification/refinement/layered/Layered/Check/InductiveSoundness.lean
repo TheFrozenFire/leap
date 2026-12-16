@@ -47,6 +47,7 @@ open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
 namespace Layered.Check
+open Leap.SessionTheory (CtxEquiv SubstEquiv)
 
 /-! ### 1. Open-Context `Replays` & `WhnfCert` → `Metalean` Soundness -/
 

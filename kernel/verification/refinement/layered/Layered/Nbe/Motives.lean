@@ -4,6 +4,7 @@ import Metalean.Typing.Defs
 import Metalean.Checker.Value.Val
 import Layered.Nbe.CellViews
 import SessionTheory.Rows
+import SessionTheory.CtxEquiv
 
 /-!
 # Layered Soundness Motives for `Derives`
@@ -55,6 +56,7 @@ open Aeneas Aeneas.Std Kernel Metalean CategoryTheory
 open Leap.EndStatement
   (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele denoteCoord litC litN litL litS
    StageOwnerOK splitFields ExprDenotes UnivDenotes fixedSpellings)
+open Leap.SessionTheory (CtxEquiv SubstEquiv)
 
 namespace Layered.Nbe
 
@@ -254,21 +256,6 @@ def Form.outputNames (W : World) (f : Form) (c : Std.U32) : Prop :=
 (in contrast to `Metalean.Checker.Value.applySpine`, which is snoc-order). -/
 def applyArgs {ζ : Sigs} {ℓ n : Nat} (h : Expr ζ ℓ n) (args : List (Expr ζ ℓ n)) : Expr ζ ℓ n :=
   args.foldl Expr.app h
-
-/-- Entrywise convertible contexts of the same length (coupling `Ξ.toCtx` to `Γ`). -/
-inductive CtxEquiv {ζ : Sigs} (E : Env ζ) {ℓ : Nat} :
-    {n : Nat} → Metalean.Ctx ζ ℓ 0 n → Metalean.Ctx ζ ℓ 0 n → Prop where
-  | nil : CtxEquiv E .nil .nil
-  | snoc {n : Nat} {Γ₁ Γ₂ : Metalean.Ctx ζ ℓ 0 n} {t₁ t₂ : Expr ζ ℓ n} :
-      CtxEquiv E Γ₁ Γ₂ →
-      (E[Γ₁] ⊢ t₁ ≡ t₂ typ) →
-      CtxEquiv E (Γ₁.snoc t₁) (Γ₂.snoc t₂)
-
-/-- Two substitutions into `Γ` that agree up to equality or definitional equality in `Γ`
-(coupling `sub` to `Ξ.letSubst`). -/
-def SubstEquiv {ζ : Sigs} (E : Env ζ) {ℓ k n : Nat} (Γ : Metalean.Ctx ζ ℓ 0 n)
-    (σ₁ σ₂ : Subst ζ ℓ k n) : Prop :=
-  ∀ v : Var k, σ₁ v = σ₂ v ∨ ∃ T : Expr ζ ℓ n, E[Γ] ⊢ σ₁ v ≡ σ₂ v : T
 
 /-- Direct semantic evaluation of a frozen source universe AST node in `srcLevels`. -/
 inductive RawUnivEval (srcLevels : Nat → Option level_ast.Univ) : Std.U32 → Lvl → Prop where
