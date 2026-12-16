@@ -331,7 +331,7 @@ private def classifyMatch (env : Environment) (topBinders : FVarIdSet)
   let some ctors ← finiteEnumCtors? env (← Meta.inferType sel) | return bs.map (·, "mismatch")
   let mut out := #[]
   for ctor in ctors do
-    let specialized := code.replaceFVar sel (mkConst ctor [])
+    let specialized := code.replaceFVar sel (mkConst ctor)
     let some (rawHead, bArgs) ← unfoldToTwinBody 8 specialized
       | return bs.map (·, "mismatch")
     let res ← classifyDirectTwin env topBinders rawHead bArgs srcRuntime returned
