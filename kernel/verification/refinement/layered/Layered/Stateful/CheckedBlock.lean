@@ -1754,40 +1754,14 @@ private theorem generate_nested_accepted_replay_flat {s₀ s s' : parse.Input} {
     hstage.store.keys.tables.2.1.base hstage.store.nameIntern hstage.store.declMap hstage.store.nameMap
     hstage.views.closures hstoreLevels hstoreMap hflat hq hrun
 
-private structure NestedPostFlatWF (s : parse.Input) : Prop where
-  terms : EvalPollSim.TermsFlatWF s.t
-  levelMap : Layered.Nbe.LevelMapFlatOK s.t.u
-  names : ArenaWF s.env.names
-  decls : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
-    FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
-  nameMap : EvalPollSim.NameMapFlatOK s.env
-  closures : ∀ current, s.views.current = some current →
-    FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record s.views.closures
-
-private theorem NestedPostFlatWF.of_insert_decl {s s' : parse.Input} {d : env.Decl}
-    (wf : NestedPostFlatWF s) (h : s.insert_decl d = .ok (.Ok (), s')) : NestedPostFlatWF s' := by
-  have envEq := insert_decl_env h
-  have arcEq : s.env.insert_arc (alloc.sync.Arc.new d) = .ok (.Ok (), s'.env) := by
-    simpa only [env.Environment.insert, lift, bind_ok] using envEq
-  obtain ⟨namesEq, mapEq, _, _⟩ := env_insert_arc_name_tables arcEq
-  have declsEq := env_insert_decls_flat_ok envEq
-  obtain ⟨frame, _⟩ := insert_decl_frame h
-  exact
-    { terms := (congrArg (·.t) frame).symm ▸ wf.terms
-      levelMap := (congrArg (·.t) frame).symm ▸ wf.levelMap
-      names := namesEq.symm ▸ wf.names
-      decls := fun fm hf => wf.decls fm (declsEq ▸ hf)
-      nameMap := fun fm hf => wf.nameMap fm (mapEq ▸ hf)
-      closures := (congrArg (·.views) frame).symm ▸ wf.closures }
-
-private theorem NestedPostFlatWF.of_declare_inductives {s s' : parse.Input} {inds : Slice inductive.Ind}
-    {recursive : Bool} {result : U32} {indexLevels : Slice U32}
-    (wf : NestedPostFlatWF s)
+private theorem genInnerInputs_of_declare_inductives {s s' : parse.Input} {checks : nbe.Store}
+    {inds : Slice inductive.Ind} {recursive : Bool} {result : U32} {indexLevels : Slice U32}
+    (wf : EvalPollSim.GenInnerInputs s checks)
     (h : inductive.declare_inductives s inds recursive result indexLevels = .ok (.Ok (), s')) :
-    NestedPostFlatWF s' := by
+    EvalPollSim.GenInnerInputs s' checks := by
   have hloop (ns : alloc.vec.Vec U32) : ∀ it inp out,
       inductive.declare_inductives_loop inds it inp recursive result ns = .ok (.Ok (), out) →
-      NestedPostFlatWF inp → NestedPostFlatWF out := by
+      EvalPollSim.GenInnerInputs inp checks → EvalPollSim.GenInnerInputs out checks := by
     partial_induct inductive.declare_inductives_loop
     intro lp ih it inp out hr wfIn
     obtain ⟨⟨o0, _⟩, _, hr⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hr
@@ -1802,45 +1776,6 @@ private theorem NestedPostFlatWF.of_declare_inductives {s s' : parse.Input} {ind
   unfold inductive.declare_inductives at h
   iterate 5 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   exact hloop _ _ _ _ h wf
-
-private theorem NestedPostFlatWF.of_declare_constructors {s s' : parse.Input} {ctors : Slice inductive.Ctor}
-    {np : Usize} (wf : NestedPostFlatWF s)
-    (h : inductive.declare_constructors s ctors np = .ok (.Ok (), s')) : NestedPostFlatWF s' := by
-  have hloop : ∀ it inp out, inductive.declare_constructors_loop it inp np = .ok (.Ok (), out) →
-      NestedPostFlatWF inp → NestedPostFlatWF out := by
-    partial_induct inductive.declare_constructors_loop
-    intro lp ih it inp out hr wfIn
-    obtain ⟨⟨o0, _⟩, _, hr⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hr
-    cases o0 with
-    | none => cases Result.ok_injective hr; exact wfIn
-    | some _ =>
-      obtain ⟨_, _, hr⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hr
-      obtain ⟨⟨rv, nxt⟩, hins, hr⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hr
-      cases rv with
-      | Err _ => cases Result.ok_injective hr
-      | Ok _ => exact ih _ _ _ hr (wfIn.of_insert_decl hins)
-  unfold inductive.declare_constructors at h
-  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  exact hloop _ _ _ h wf
-
-private theorem NestedPostFlatWF.of_declare {s s' : parse.Input} {ds : Slice env.Decl}
-    (wf : NestedPostFlatWF s) (h : inductive.declare s ds = .ok (.Ok (), s')) : NestedPostFlatWF s' := by
-  have hloop : ∀ it inp out, inductive.declare_loop it inp = .ok (.Ok (), out) →
-      NestedPostFlatWF inp → NestedPostFlatWF out := by
-    partial_induct inductive.declare_loop
-    intro lp ih it inp out hr wfIn
-    obtain ⟨⟨o0, _⟩, _, hr⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hr
-    cases o0 with
-    | none => cases Result.ok_injective hr; exact wfIn
-    | some _ =>
-      obtain ⟨_, _, hr⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hr
-      obtain ⟨⟨rv, nxt⟩, hins, hr⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hr
-      cases rv with
-      | Err _ => cases Result.ok_injective hr
-      | Ok _ => exact ih _ _ _ hr (wfIn.of_insert_decl hins)
-  unfold inductive.declare at h
-  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  exact hloop _ _ _ h wf
 
 private theorem generate_nested_reply_of_steps {reply : env.Environment → DeclMapReply}
     {s input1 input2 input3 input4 input5 input6 input7 input8 input9 input10 input11 input12 input13 : parse.Input}
@@ -1920,8 +1855,7 @@ private theorem generate_nested_accepted_post_deps {input9 s' : parse.Input} {ch
     {restored generated : alloc.vec.Vec env.Decl} {recV reflV recursive reflexive : Bool}
     {nnested nested : Usize} {resV result : U32} {idxV idx : alloc.vec.Vec U32}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf9 : NestedPostFlatWF input9)
-    (hL6 : ArenaWF checks6.u.levels) (hM6 : Layered.Nbe.LevelMapFlatOK checks6.u)
+    (wf9 : EvalPollSim.GenInnerInputs input9 checks6)
     (hq : AllReplies (LegalReply pureClosures o) q)
     (hrun : (postDepsBody input9 checks6 inds ctors restored recV reflV nnested resV idxV).eval
       (postDepsBody input9 checks6 inds ctors restored recV reflV nnested resV idxV).entry q =
@@ -1968,10 +1902,14 @@ private theorem generate_nested_accepted_post_deps {input9 s' : parse.Input} {ch
       cases Result.ok_injective (body_lift_ok mapCarRun).1
       obtain ⟨hcarSrc, henv11, hviews11, hT11, hLM11, hL7, hM7⟩ :=
         EvalPollSim.inductive_check_all_restored_accepted wf10.terms wf10.levelMap wf10.names
-          wf10.decls wf10.nameMap hL6 hM6 leg13m carRun
-      have wf11 : NestedPostFlatWF input11 :=
-        ⟨hT11, hLM11, henv11.symm ▸ wf10.names, fun fm hf => wf10.decls fm (henv11 ▸ hf),
-          fun fm hf => wf10.nameMap fm (henv11 ▸ hf), hviews11.symm ▸ wf10.closures⟩
+          wf10.decls wf10.nameMap wf10.storeLevels wf10.storeMap leg13m carRun
+      have wf11 : EvalPollSim.GenInnerInputs input11 checks7 :=
+        { terms := hT11, levelMap := hLM11, names := henv11.symm ▸ wf10.names,
+          nameKeys := henv11.symm ▸ wf10.nameKeys,
+          nameIntern := fun fm hf => wf10.nameIntern fm (henv11 ▸ hf),
+          decls := fun fm hf => wf10.decls fm (henv11 ▸ hf),
+          nameMap := fun fm hf => wf10.nameMap fm (henv11 ▸ hf),
+          closures := hviews11.symm ▸ wf10.closures, storeLevels := hL7, storeMap := hM7 }
       obtain ⟨⟨r20, input12, checks8⟩, _, ccrRun, hrun⟩ := body_bind_ok hrun
       obtain ⟨_, preCcr⟩ := body_prefix _ _ ccrRun
       have leg15 := allReplies_suffix (preCcr ▸ leg14m)
@@ -1988,7 +1926,7 @@ private theorem generate_nested_accepted_post_deps {input9 s' : parse.Input} {ch
         cases Result.ok_injective (body_lift_ok mapCcrRun).1
         obtain ⟨hccrSrc, henv12, _⟩ :=
           EvalPollSim.inductive_check_computation_rules_accepted wf11.terms wf11.levelMap
-            wf11.names wf11.decls wf11.nameMap hL7 hM7 leg14m ccrRun
+            wf11.names wf11.decls wf11.nameMap wf11.storeLevels wf11.storeMap leg14m ccrRun
         obtain ⟨⟨input13, checks9⟩, _, irRun, hrun⟩ := body_bind_ok hrun
         have hirSrc := Leap.Host.Transfer.inductive.install_rules_src
           (fun fm hf => wf11.decls fm (henv12 ▸ hf)) leg15m irRun
@@ -1998,12 +1936,13 @@ private theorem generate_nested_accepted_post_deps {input9 s' : parse.Input} {ch
         exact ⟨vWr, input10, input11, checks7, input12, checks8, hvWr, hdecSrc, hcarSrc, hccrSrc, hirSrc,
           rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-private theorem generate_nested_accepted_post_zero_rank {input5 s' : parse.Input} {checks3 checks' : nbe.Store}
+private theorem generate_nested_accepted_post_zero_rank {s₀ input5 s' : parse.Input} {g : RepGhost}
+    {rows : List Model.Row} {checks checks3 checks' : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {nst2 : inductive.Nested}
     {restored generated : alloc.vec.Vec env.Decl} {recV reflV recursive reflexive : Bool}
     {nnested nested : Usize} {resV result : U32} {idxV idx : alloc.vec.Vec U32}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf5 : NestedPostFlatWF input5)
+    (hstage5 : BlockStageCore s₀ g rows List.nil input5 checks)
     (hq : AllReplies (LegalReply pureClosures o) q)
     (hrun : (postZeroRankBody input5 checks3 inds ctors nst2 restored recV reflV nnested resV idxV).eval
       (postZeroRankBody input5 checks3 inds ctors nst2 restored recV reflV nnested resV idxV).entry q =
@@ -2039,6 +1978,17 @@ private theorem generate_nested_accepted_post_zero_rank {input5 s' : parse.Input
     simp only [takeRun, defaultEq, bind_ok]
     exact (body_lift_ok resetRun).1
   obtain ⟨hL4, hM4⟩ := reset_keeping_verdicts_universes hreset
+  have wf5 : EvalPollSim.GenInnerInputs input5 checks4 :=
+    { terms := ⟨hstage5.store.terms.store.terms.store, hstage5.store.terms.levels.mem⟩
+      levelMap := hstage5.store.levelMap
+      names := hstage5.store.keys.tables.1
+      nameKeys := hstage5.store.keys.tables.2.1.base
+      nameIntern := hstage5.store.nameIntern
+      decls := hstage5.store.declMap
+      nameMap := hstage5.store.nameMap
+      closures := hstage5.views.closures
+      storeLevels := hL4
+      storeMap := hM4 }
   obtain ⟨⟨r6, input6⟩, _, diRun, hrun⟩ := body_bind_ok hrun
   have hdiSrc := Leap.Host.Transfer.inductive.declare_inductives_src wf5.names wf5.nameMap wf5.decls wf5.closures legR diRun
   obtain ⟨_, preDi⟩ := body_prefix _ _ diRun
@@ -2054,7 +2004,7 @@ private theorem generate_nested_accepted_post_zero_rank {input5 s' : parse.Input
   | Ok u6 =>
     cases u6
     cases Result.ok_injective (body_lift_ok mapDiRun).1
-    have wf6 := wf5.of_declare_inductives hdiSrc
+    have wf6 := genInnerInputs_of_declare_inductives wf5 hdiSrc
     obtain ⟨⟨r8, input7, checks5⟩, _, ocRun, hrun⟩ := body_bind_ok hrun
     obtain ⟨_, preOc⟩ := body_prefix _ _ ocRun
     have leg9 := allReplies_suffix (preOc ▸ leg8m)
@@ -2071,10 +2021,14 @@ private theorem generate_nested_accepted_post_zero_rank {input5 s' : parse.Input
       cases Result.ok_injective (body_lift_ok mapOcRun).1
       obtain ⟨hocSrc, henv7, hviews7, hT7, hLM7, hL5, hM5⟩ :=
         EvalPollSim.inductive_nested_check_original_ctors_accepted wf6.terms wf6.levelMap wf6.names
-          wf6.decls wf6.nameMap hL4 hM4 leg8m ocRun
-      have wf7 : NestedPostFlatWF input7 :=
-        ⟨hT7, hLM7, henv7.symm ▸ wf6.names, fun fm hf => wf6.decls fm (henv7 ▸ hf),
-          fun fm hf => wf6.nameMap fm (henv7 ▸ hf), hviews7.symm ▸ wf6.closures⟩
+          wf6.decls wf6.nameMap wf6.storeLevels wf6.storeMap leg8m ocRun
+      have wf7 : EvalPollSim.GenInnerInputs input7 checks5 :=
+        { terms := hT7, levelMap := hLM7, names := henv7.symm ▸ wf6.names,
+          nameKeys := henv7.symm ▸ wf6.nameKeys,
+          nameIntern := fun fm hf => wf6.nameIntern fm (henv7 ▸ hf),
+          decls := fun fm hf => wf6.decls fm (henv7 ▸ hf),
+          nameMap := fun fm hf => wf6.nameMap fm (henv7 ▸ hf),
+          closures := hviews7.symm ▸ wf6.closures, storeLevels := hL5, storeMap := hM5 }
       obtain ⟨⟨r10, input8, checks6⟩, _, occRun, hrun⟩ := body_bind_ok hrun
       obtain ⟨_, preOcc⟩ := body_prefix _ _ occRun
       have leg10 := allReplies_suffix (preOcc ▸ leg9m)
@@ -2091,10 +2045,14 @@ private theorem generate_nested_accepted_post_zero_rank {input5 s' : parse.Input
         cases Result.ok_injective (body_lift_ok mapOccRun).1
         obtain ⟨hoccSrc, henv8, hviews8, hT8, hLM8, hL6, hM6⟩ :=
           EvalPollSim.inductive_nested_check_occurrences_accepted wf7.terms wf7.levelMap wf7.names
-            wf7.decls wf7.nameMap hL5 hM5 leg9m occRun
-        have wf8 : NestedPostFlatWF input8 :=
-          ⟨hT8, hLM8, henv8.symm ▸ wf7.names, fun fm hf => wf7.decls fm (henv8 ▸ hf),
-            fun fm hf => wf7.nameMap fm (henv8 ▸ hf), hviews8.symm ▸ wf7.closures⟩
+            wf7.decls wf7.nameMap wf7.storeLevels wf7.storeMap leg9m occRun
+        have wf8 : EvalPollSim.GenInnerInputs input8 checks6 :=
+          { terms := hT8, levelMap := hLM8, names := henv8.symm ▸ wf7.names,
+            nameKeys := henv8.symm ▸ wf7.nameKeys,
+            nameIntern := fun fm hf => wf7.nameIntern fm (henv8 ▸ hf),
+            decls := fun fm hf => wf7.decls fm (henv8 ▸ hf),
+            nameMap := fun fm hf => wf7.nameMap fm (henv8 ▸ hf),
+            closures := hviews8.symm ▸ wf7.closures, storeLevels := hL6, storeMap := hM6 }
         obtain ⟨i0, hi0, hrun⟩ := body_bind_lift_ok hrun
         obtain ⟨⟨r12, input9⟩, _, dcRun, hrun⟩ := body_bind_ok hrun
         have hdcSrc := Leap.Host.Transfer.inductive.declare_constructors_src wf8.names wf8.nameMap
@@ -2135,7 +2093,7 @@ private theorem generate_nested_accepted_post_zero_rank {input5 s' : parse.Input
             cases Result.ok_injective (body_lift_ok mapDepRun).1
             obtain ⟨vWr, input10, input11, checks7, input12, checks8, hvWr, hdecSrc, hcarSrc, hccrSrc, hirSrc,
                 h1, h2, h3, h4, h5, h6⟩ :=
-              generate_nested_accepted_post_deps wf9 hL6 hM6 leg12m hrun
+              generate_nested_accepted_post_deps wf9 leg12m hrun
             exact ⟨checks4, input6, input7, checks5, input8, checks6, i0, input9, aCtx, cCtx, known,
               vWr, input10, input11, checks7, input12, checks8,
               hreset, hdiSrc, hocSrc, hoccSrc, hi0, hdcSrc, haCtx, hcCtx, hkn, hdepSrc,
@@ -2251,15 +2209,11 @@ private theorem generate_nested_accepted_replay {s₀ s s' : parse.Input} {check
                 | Ok uZr =>
                   cases uZr
                   have hzrSrc := nested_check_zero_rank_accepted hstage4 hnst4.terms leg6 zrRun
-                  have wf5 : NestedPostFlatWF input5 :=
-                    ⟨⟨hstage5.store.terms.store.terms.store, hstage5.store.terms.levels.mem⟩,
-                      hstage5.store.levelMap, hstage5.store.keys.tables.1, hstage5.store.declMap,
-                      hstage5.store.nameMap, hstage5.views.closures⟩
                   obtain ⟨checks4, input6, input7, checks5, input8, checks6, i0, input9, aCtx, cCtx, known,
                       vWr, input10, input11, checks7, input12, checks8,
                       hreset, hdiSrc, hocSrc, hoccSrc, hi0, hdcSrc, haCtx, hcCtx, hkn, hdepSrc,
                       hvWr, hdecSrc, hcarSrc, hccrSrc, hirSrc, rfl, rfl, rfl, rfl, rfl, rfl⟩ :=
-                    generate_nested_accepted_post_zero_rank wf5 leg7 hrun'
+                    generate_nested_accepted_post_zero_rank hstage5 leg7 hrun'
                   let reply : env.Environment → DeclMapReply :=
                     fun ev => @ite _ (ev = input3.env) (Classical.propDecidable _) r0 (deviceReply ev)
                   refine ⟨reply, fun ev => ?_, ?_⟩

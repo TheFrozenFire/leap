@@ -15,16 +15,6 @@ open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer
 open Leap.Statement Leap.EndStatement Leap.Refinement.Terms
 open Layered.Terms Layered.Check Layered.Stateful
 
-private structure ReplaySectionInputs (input : parse.Input) (checks : nbe.Store) : Prop where
-  terms : TermsFlatWF input.t
-  levelMap : Layered.Nbe.LevelMapFlatOK input.t.u
-  names : ArenaWF input.env.names
-  decls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
-    FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
-  nameMap : NameMapFlatOK input.env
-  storeLevels : ArenaWF checks.u.levels
-  storeMap : Layered.Nbe.LevelMapFlatOK checks.u
-
 /-! ### `param_locals` -/
 
 private theorem inductive_param_locals_loop_false_poll_sim {own : Option InputId} (tok₀ : limits.CancelToken)
@@ -990,10 +980,11 @@ private theorem inductive_restored_types_success {own : Option InputId} {ck : ch
       rintro ⟨_, h⟩; cases h
 
 private theorem inductive_check_restored_false_poll_sim {own : Option InputId}
-    {input : parse.Input} {checks : nbe.Store} {d : env.Decl} (wf : ReplaySectionInputs input checks) :
+    {input : parse.Input} {checks : nbe.Store} {d : env.Decl} (wf : SectionInputs input checks) :
     BodySim own (Twin.Body.Kernel.inductive.check_restored input checks d)
       (inductive.check_restored input checks d)
-      (fun a b => b = a ∧ a.2.1.env = input.env ∧ a.2.1.views = input.views ∧ ReplaySectionInputs a.2.1 a.2.2) := by
+      (fun a b => b = a ∧ a.2.1.env = input.env ∧ a.2.1.views = input.views ∧ SectionInputs a.2.1 a.2.2) := by
+  obtain ⟨terms, levelMap, names, decls, nameMap, storeLevels, storeMap⟩ := wf
   rw [Twin.Body.Kernel.inductive.check_restored.eq_body]
   unfold inductive.check_restored
   refine BodySim.bind (R := Eq) (BodySim.lift fun x hx => ⟨x, hx, rfl⟩) fun cx cx' hcx => ?_
@@ -1003,7 +994,7 @@ private theorem inductive_check_restored_false_poll_sim {own : Option InputId}
   refine BodySim.bind (R := fun a b => b = a ∧ ArenaWF a.1.u.levels ∧ Layered.Nbe.LevelMapFlatOK a.1.u)
     (fun q r rest run legal _ =>
       let src := stage_store_replayP legal run
-      ⟨r, src, rfl, stage_store_universes wf.storeLevels wf.storeMap src⟩)
+      ⟨r, src, rfl, stage_store_universes storeLevels storeMap src⟩)
     fun st st' hst => ?_
   obtain ⟨rfl, stL, stM⟩ := hst
   refine BodySim.bind (R := fun r r' => r = r' ∧ r.1 = input.t) (fun q r rest run legal _ => by
@@ -1021,7 +1012,7 @@ private theorem inductive_check_restored_false_poll_sim {own : Option InputId}
   subst hv
   refine BodySim.bind (R := fun ck b => ∃ tok, b = withTokenChecker tok ck ∧ EvalTransferWF ck.en)
     (fun q ck rest run legal _ => by
-      obtain ⟨tok, src, ckWF, -⟩ := checker_with_safety_entry wf.terms wf.levelMap wf.names wf.decls wf.nameMap
+      obtain ⟨tok, src, ckWF, -⟩ := checker_with_safety_entry terms levelMap names decls nameMap
         stL stM legal run
       exact ⟨_, src, tok, rfl, ckWF⟩) fun ck b hb => ?_
   obtain ⟨tok, rfl, ckWF⟩ := hb
@@ -1033,7 +1024,7 @@ private theorem inductive_check_restored_false_poll_sim {own : Option InputId}
   simp only [check.Checker.into_parts, nbe.Engine.into_parts, bind_ok] at hx ⊢
   cases Result.ok_injective hx
   exact ⟨_, rfl, rfl, rfl, rfl,
-    ⟨TermsFlatWF.of_evalTransferWF post.1, post.1.termLevelMapFlat, wf.names, wf.decls, wf.nameMap,
+    ⟨TermsFlatWF.of_evalTransferWF post.1, post.1.termLevelMapFlat, names, decls, nameMap,
       post.1.storeLevelsWF, post.1.storeLevelMapFlat⟩⟩
 
 private theorem inductive_check_restored_env {input : parse.Input} {checks : nbe.Store} {d : env.Decl}
@@ -1078,27 +1069,27 @@ private theorem inductive_check_all_restored_loop_false_poll_sim {own : Option I
     {iter : core.slice.iter.Iter env.Decl} {input : parse.Input} {checks : nbe.Store}
     {q rest : Cursor pureSignature}
     {w : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store}
-    (wf : ReplaySectionInputs input checks)
+    (wf : SectionInputs input checks)
     (run : (Twin.Body.Kernel.inductive.check_all_restored_loop iter input checks).eval
       (Twin.Body.Kernel.inductive.check_all_restored_loop iter input checks).entry q = .ok (w, rest)) :
     FalsePollSim own (inductive.check_all_restored_loop iter input checks)
-      (fun a b => b = a ∧ a.2.1.env = input.env ∧ a.2.1.views = input.views ∧ ReplaySectionInputs a.2.1 a.2.2)
+      (fun a b => b = a ∧ a.2.1.env = input.env ∧ a.2.1.views = input.views ∧ SectionInputs a.2.1 a.2.2)
       q w rest := by
   rw [Twin.Body.Kernel.inductive.check_all_restored_loop.eq_body] at run
   let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input × nbe.Store) (start : Cursor pureSignature)
       (out : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store)
       (finish : Cursor pureSignature) : Prop :=
     (∃ u, start = u ++ finish) ∧
-      (ReplaySectionInputs p.2.1 p.2.2 →
+      (SectionInputs p.2.1 p.2.2 →
         FalsePollSim own (inductive.check_all_restored_loop p.1 p.2.1 p.2.2)
-          (fun a b => b = a ∧ a.2.1.env = p.2.1.env ∧ a.2.1.views = p.2.1.views ∧ ReplaySectionInputs a.2.1 a.2.2)
+          (fun a b => b = a ∧ a.2.1.env = p.2.1.env ∧ a.2.1.views = p.2.1.views ∧ SectionInputs a.2.1 a.2.2)
           start out finish)
   refine (Body.mutual_spec (spec := spec) _ ?_ () (iter, input, checks) q w rest run).2 wf
   intro _ ⟨it, inp, chk⟩ callCore hcalls start value finish run
   have hpre : ∀ j x q w mid, spec j x q w mid → ∃ u, q = u ++ mid := fun _ _ _ _ _ h => h.1
   refine ⟨member_prefix (fun j x q w mid h => (hcalls j x q w mid h).1) _ _ run, fun wfC => ?_⟩
   refine (?_ : MBodySpec spec (FalsePollSim own (inductive.check_all_restored_loop it inp chk)
-    (fun a b => b = a ∧ a.2.1.env = inp.env ∧ a.2.1.views = inp.views ∧ ReplaySectionInputs a.2.1 a.2.2)) _)
+    (fun a b => b = a ∧ a.2.1.env = inp.env ∧ a.2.1.views = inp.views ∧ SectionInputs a.2.1 a.2.2)) _)
     callCore hcalls start value finish run
   rw [inductive.check_all_restored_loop.eq_def]
   refine FalsePollSim.lift_bind fun x hx => ?_
@@ -1109,7 +1100,7 @@ private theorem inductive_check_all_restored_loop_false_poll_sim {own : Option I
     exact ⟨_, rfl, rfl, rfl, rfl, wfC⟩
   · refine FalsePollSim.bind
       (R := fun (a b : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store) =>
-        b = a ∧ a.2.1.env = inp.env ∧ a.2.1.views = inp.views ∧ ReplaySectionInputs a.2.1 a.2.2) hpre
+        b = a ∧ a.2.1.env = inp.env ∧ a.2.1.views = inp.views ∧ SectionInputs a.2.1 a.2.2) hpre
       (FalsePollSim.ofBody fun q a rest run => inductive_check_restored_false_poll_sim wfC q a rest run)
       fun r r' hr => ?_
     obtain ⟨rfl, env1, views1, wf1⟩ := hr
@@ -1179,7 +1170,7 @@ theorem inductive_check_all_restored_accepted {own : Option InputId}
       ArenaWF outStore.u.levels ∧ Layered.Nbe.LevelMapFlatOK outStore.u := by
   have hsim : BodySim own (Twin.Body.Kernel.inductive.check_all_restored input checks restored)
       (inductive.check_all_restored input checks restored)
-      (fun a b => b = a ∧ a.2.1.env = input.env ∧ a.2.1.views = input.views ∧ ReplaySectionInputs a.2.1 a.2.2) := by
+      (fun a b => b = a ∧ a.2.1.env = input.env ∧ a.2.1.views = input.views ∧ SectionInputs a.2.1 a.2.2) := by
     rw [Twin.Body.Kernel.inductive.check_all_restored.eq_body]
     unfold inductive.check_all_restored
     refine BodySim.lift_bind fun it hit => ?_
@@ -1194,6 +1185,6 @@ theorem inductive_check_all_restored_accepted {own : Option InputId}
   obtain ⟨b, hsrc, ⟨hb, henv, hviews, hsec⟩, -⟩ := FalsePollSim.accepted (hsim _ _ _ run) (hsuc _ _ _ run)
     legal ⟨(), rfl⟩
   subst hb
-  exact ⟨hsrc, henv, hviews, hsec.terms, hsec.levelMap, hsec.storeLevels, hsec.storeMap⟩
+  exact ⟨hsrc, henv, hviews, hsec.1, hsec.2.1, hsec.2.2.2.2.2.1, hsec.2.2.2.2.2.2⟩
 
 end Layered.Stateful.EvalPollSim

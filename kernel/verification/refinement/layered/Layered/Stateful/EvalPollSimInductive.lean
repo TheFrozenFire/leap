@@ -5057,7 +5057,7 @@ theorem inductive_recursor_rules_preserve_types_success {own : Option InputId} {
 
 /-- The inputs a checking section reads: flat terms with their universe map, a well-formed environment, and
 well-formed store universes. -/
-private def SectionInputs (input : parse.Input) (checks : nbe.Store) : Prop :=
+def SectionInputs (input : parse.Input) (checks : nbe.Store) : Prop :=
   TermsFlatWF input.t ∧ Layered.Nbe.LevelMapFlatOK input.t.u ∧ ArenaWF input.env.names ∧
     (∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
@@ -5602,7 +5602,8 @@ private theorem install_rules_post {input out : parse.Input} {checks checks' : n
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   exact hloop _ _ _ hl
 
-private structure GenInnerInputs (input : parse.Input) (checks : nbe.Store) : Prop where
+/-- Flat well-formedness inputs preserved across inductive declaration and checking stages. -/
+structure GenInnerInputs (input : parse.Input) (checks : nbe.Store) : Prop where
   terms : TermsFlatWF input.t
   levelMap : Layered.Nbe.LevelMapFlatOK input.t.u
   names : ArenaWF input.env.names
@@ -5641,7 +5642,8 @@ private theorem GenInnerInputs.of_param_levels {input : parse.Input} {checks : n
   obtain ⟨hw, hfm⟩ := Ext.universes_param_levels_wf wf.terms.levelsWF wf.levelMap hu
   exact { wf with terms := ⟨wf.terms.storeWF, hw⟩, levelMap := hfm }
 
-private theorem GenInnerInputs.of_insert_decl {input out : parse.Input} {checks : nbe.Store} {d : env.Decl}
+/-- Successful `parse::Input::insert_decl` preserves `GenInnerInputs`. -/
+theorem GenInnerInputs.of_insert_decl {input out : parse.Input} {checks : nbe.Store} {d : env.Decl}
     (wf : GenInnerInputs input checks) (h : input.insert_decl d = .ok (.Ok (), out)) :
     GenInnerInputs out checks := by
   have envEq := insert_decl_env h
@@ -5734,7 +5736,8 @@ private theorem GenInnerInputs.of_declare_checked_inductives {input out : parse.
       cases Result.ok_injective h
       exact (hr rfl).elim
 
-private theorem GenInnerInputs.of_declare_constructors {input out : parse.Input} {checks : nbe.Store}
+/-- Successful `inductive::declare_constructors` preserves `GenInnerInputs`. -/
+theorem GenInnerInputs.of_declare_constructors {input out : parse.Input} {checks : nbe.Store}
     {ctors : Slice inductive.Ctor} {np : Usize}
     (wf : GenInnerInputs input checks)
     (h : inductive.declare_constructors input ctors np = .ok (.Ok (), out)) :
@@ -5757,7 +5760,8 @@ private theorem GenInnerInputs.of_declare_constructors {input out : parse.Input}
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   exact hloop _ _ _ h wf
 
-private theorem GenInnerInputs.of_declare {input out : parse.Input} {checks : nbe.Store}
+/-- Successful `inductive::declare` preserves `GenInnerInputs`. -/
+theorem GenInnerInputs.of_declare {input out : parse.Input} {checks : nbe.Store}
     {decls : Slice env.Decl}
     (wf : GenInnerInputs input checks)
     (h : inductive.declare input decls = .ok (.Ok (), out)) :
