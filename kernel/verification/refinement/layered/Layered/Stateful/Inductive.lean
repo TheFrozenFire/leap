@@ -21112,7 +21112,7 @@ private theorem restoreExprT_heads {Q : GenHead → Prop}
         cases htp : template hd with
         | none =>
           rw [htp] at hcall
-          exact hreb e he hn hcall
+          exact hreb e he hn (by cases e <;> exact hcall)
         | some tpl =>
           rw [htp] at hcall
           dsimp only at hcall
@@ -21126,7 +21126,7 @@ private theorem restoreExprT_heads {Q : GenHead → Prop}
             exact openTermHeads_apps (rs.drop P.length) body' hbody'
               (fun v hv => hrsQ v (List.mem_of_mem_drop hv))
           · cases hcall
-    · exact hreb e he hn hcall
+    · exact hreb e he hn (by cases e <;> exact hcall)
 
 private theorem restoreBindersT_heads {Q : GenHead → Prop}
     {P : List (OpenBinderH GenHead)} {template : GenHead → Option GenTerm}
@@ -21483,17 +21483,28 @@ private theorem installedPackageT_refs_closed {C : Model.Name → Prop}
     rcases List.mem_cons.mp hk with rfl | hflat
     · exact hgj.1
     · obtain ⟨ri, hri, hrin⟩ := List.mem_flatMap.mp hflat
-      obtain ⟨k, hklt, rfl⟩ := List.mem_iff_getElem.mp hri
-      have hlen := hrules.length_eq
-      have hrel := (List.forall₂_iff_get.mp hrules).2 k hklt (by omega)
-      have hgk := hgj.2.2 pkg[j].rules[k] (List.getElem_mem (by omega))
+      have hruleMem : ∀ {xs ys : List Model.Rule},
+          List.Forall₂ (fun (r1 g1 : Model.Rule) => r1.ctor = g1.ctor ∧ r1.nfields = g1.nfields ∧
+            OpenTermH.LvlMapEq g1.rhs.toOpen r1.rhs.toOpen ∧ r1.rhs.LevelsIn r.params ∧
+            ∀ m ls, r1.rhs.HasConst m ls → m ∈ pkg.map (·.name) → ls = r.params.map ULevel.param) xs ys →
+          (∀ gi ∈ ys, C gi.ctor ∧ ∀ m ∈ gi.rhs.mentions, C m) →
+          ∀ r1 ∈ xs, C r1.ctor ∧ ∀ m ∈ r1.rhs.mentions, C m := by
+        intro xs ys hf hys
+        induction hf with
+        | nil => intro _ h; cases h
+        | cons hhd _ ih =>
+          intro r1 hr1
+          rcases List.mem_cons.mp hr1 with rfl | hr1
+          · have hg0 := hys _ List.mem_cons_self
+            refine ⟨hhd.1 ▸ hg0.1, fun m hm => ?_⟩
+            have h1 : m ∈ OpenTermH.allNames r1.rhs.toOpen := (openTerm_allNames_toOpen r1.rhs).symm ▸ hm
+            have h2 : m ∈ OpenTermH.allNames _ := (openTerm_lvlMapEq_allNames hhd.2.2.1).symm ▸ h1
+            exact hg0.2 m (openTerm_allNames_toOpen _ ▸ h2)
+          · exact ih (fun g hg => hys g (List.mem_cons_of_mem _ hg)) r1 hr1
+      have hriC := hruleMem hrules hgj.2.2 ri hri
       rcases List.mem_cons.mp hrin with rfl | hrhs
-      · rw [hrel.1]; exact hgk.1
-      · have h1 : n ∈ OpenTermH.allNames rules[k].rhs.toOpen :=
-          (openTerm_allNames_toOpen rules[k].rhs).symm ▸ hrhs
-        have h2 : n ∈ OpenTermH.allNames pkg[j].rules[k].rhs.toOpen :=
-          (openTerm_lvlMapEq_allNames hrel.2.2.1).symm ▸ h1
-        exact hgk.2 n (openTerm_allNames_toOpen pkg[j].rules[k].rhs ▸ h2)
+      · exact hriC.1
+      · exact hriC.2 n hrhs
 
 /-- §2.9 item 5 (model-level generation, restoration, and installation footprint): every name referenced
 by an installed recursor row of `GenerateViewsT` + `RestoreViewsT` + `toMemberT?` + `InstalledPackageT`
