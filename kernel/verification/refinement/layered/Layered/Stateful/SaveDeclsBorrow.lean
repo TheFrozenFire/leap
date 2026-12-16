@@ -7404,67 +7404,6 @@ private theorem recursor_declarations_not_quot {ck ck' : check.Checker}
         iterate 2 obtain ⟨_, _, h4⟩ := bind_eq_ok h4
         exact hlp _ _ _ _ _ _ _ _ _ _ _ h4 (fun d hd => by simp [alloc.vec.Vec.new] at hd)
 
-private theorem save_declare_src {own : Option InputId} {s out : parse.Input} {decls : Slice env.Decl}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {q rest : Cursor pureSignature}
-    (hnames : ArenaWF s.env.names)
-    (hmap : ∀ fm, (alloc.sync.Arc.deref s.env.name_map).flat = some fm →
-      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hdecls : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
-      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hclosures : ∀ current, s.views.current = some current →
-      FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record s.views.closures)
-    (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.inductive.declare s decls).eval
-      (Twin.Body.Kernel.inductive.declare s decls).entry q = .ok ((r, out), rest)) :
-    inductive.declare s decls = .ok (r, out) := by
-  rw [Twin.Body.Kernel.inductive.declare.eq_body] at run
-  rw [inductive.declare.eq_def]
-  obtain ⟨iter, hiter, run⟩ := body_bind_lift_ok run
-  rw [hiter, bind_ok]
-  rw [Twin.Body.Kernel.inductive.declare_loop.eq_body] at run
-  let okReads (inp : parse.Input) : Prop :=
-    ArenaWF inp.env.names ∧
-    (∀ fm, (alloc.sync.Arc.deref inp.env.name_map).flat = some fm →
-      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
-    (∀ fm, (alloc.sync.Arc.deref inp.env.decls).flat = some fm →
-      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
-    (∀ current, inp.views.current = some current →
-      FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record inp.views.closures)
-  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input) (cursor : Cursor pureSignature)
-      (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input) (_ : Cursor pureSignature) :=
-    okReads p.2 → AllReplies (LegalReply pureClosures own) cursor →
-      inductive.declare_loop p.1 p.2 = .ok res
-  refine Body.mutual_spec (spec := spec) _ ?_ () (iter, s) q (r, out) rest run
-    ⟨hnames, hmap, hdecls, hclosures⟩ legal
-  intro _ ⟨it, inp⟩ calls ih cursor out0 tail lrun wf0 legal0
-  dsimp only at wf0 lrun ⊢
-  rw [inductive.declare_loop.eq_def]
-  obtain ⟨⟨next, it1⟩, iterEq, lrun⟩ := bind_lift_ok lrun
-  simp only [iterEq, bind_ok, Aeneas.Std.uncurry_apply_pair]
-  cases next with
-  | none => exact (MBody.evalWith_lift_ok lrun).1
-  | some d =>
-    obtain ⟨d', rowEq, lrun⟩ := bind_lift_ok lrun
-    obtain ⟨⟨verdict, nxt⟩, _, insRun, lrun⟩ := bind_body_ok lrun
-    have source := parse.Input.insert_decl_src wf0.1 wf0.2.1 wf0.2.2.1 wf0.2.2.2 legal0 insRun
-    simp only [rowEq, bind_ok, source, Aeneas.Std.uncurry_apply_pair]
-    cases verdict with
-    | Err _ => exact (MBody.evalWith_lift_ok lrun).1
-    | Ok u =>
-      cases u
-      obtain ⟨_, pre⟩ := body_prefix _ _ insRun
-      have envEq := insert_decl_env source
-      have arcEq : inp.env.insert_arc (alloc.sync.Arc.new d') = .ok (.Ok (), nxt.env) := by
-        simpa only [env.Environment.insert, lift, bind_ok] using envEq
-      obtain ⟨namesEq, mapEq, _, _⟩ := env_insert_arc_name_tables arcEq
-      have declsEq := (env_insert_backing envEq).1
-      obtain ⟨frame, _⟩ := insert_decl_frame source
-      have viewsEq : nxt.views = inp.views := congrArg (·.views) frame
-      have wf1 : okReads nxt :=
-        ⟨namesEq.symm ▸ wf0.1, fun fm hf => wf0.2.1 fm (mapEq ▸ hf),
-          fun fm hf => wf0.2.2.1 fm (declsEq ▸ hf), viewsEq.symm ▸ wf0.2.2.2⟩
-      exact ih () _ _ _ _ (MBody.evalWith_call_ok lrun) wf1 (allReplies_suffix (pre ▸ legal0))
-
 private theorem check_computation_rules_during_save_twin {s₀ s s₁ cur out : parse.Input}
     {saved : env.SavedDecls} {g : RepGhost} {rowsIn rowsMid : U32 → Option env.Decl}
     {checks checks' : nbe.Store} {recs : Slice env.Decl}
@@ -7746,7 +7685,7 @@ private theorem generate_inner_stage45_during_save {s₀ s s₁ cur out : parse.
       cases uDep
       obtain ⟨v4, hv4, run⟩ := body_bind_lift_ok run
       obtain ⟨⟨r3, input3⟩, _, decRun, run⟩ := body_bind_ok run
-      have hdec := save_declare_src h4.store.keys.tables.1 h4.store.nameMap h4.store.declMap
+      have hdec := inductive.declare_src h4.store.keys.tables.1 h4.store.nameMap h4.store.declMap
         h4.views.closures leg5 decRun
       obtain ⟨_, preDec⟩ := body_prefix _ _ decRun
       have leg6 := allReplies_suffix (preDec ▸ leg5)

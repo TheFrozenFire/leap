@@ -5752,83 +5752,6 @@ private theorem GenInnerInputs.of_declare {input out : parse.Input} {checks : nb
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   exact hloop _ _ _ h wf
 
-private theorem inductive_declare_loop_src {own : Option InputId} {iter : core.slice.iter.Iter env.Decl}
-    {s out : parse.Input} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    {q rest : Cursor pureSignature}
-    (hnames : ArenaWF s.env.names)
-    (hmap : ∀ fm, (alloc.sync.Arc.deref s.env.name_map).flat = some fm →
-      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hdecls : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
-      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hclosures : ∀ current, s.views.current = some current →
-      FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record s.views.closures)
-    (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.inductive.declare_loop iter s).eval
-      (Twin.Body.Kernel.inductive.declare_loop iter s).entry q = .ok ((r, out), rest)) :
-    inductive.declare_loop iter s = .ok (r, out) := by
-  rw [Twin.Body.Kernel.inductive.declare_loop.eq_body] at run
-  let okReads (inp : parse.Input) : Prop :=
-    ArenaWF inp.env.names ∧
-    (∀ fm, (alloc.sync.Arc.deref inp.env.name_map).flat = some fm →
-      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
-    (∀ fm, (alloc.sync.Arc.deref inp.env.decls).flat = some fm →
-      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
-    (∀ current, inp.views.current = some current →
-      FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record inp.views.closures)
-  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input) (cursor : Cursor pureSignature)
-      (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input) (_ : Cursor pureSignature) :=
-    okReads p.2 → AllReplies (LegalReply pureClosures own) cursor →
-      inductive.declare_loop p.1 p.2 = .ok res
-  refine Body.mutual_spec (spec := spec) _ ?_ () (iter, s) q (r, out) rest run
-    ⟨hnames, hmap, hdecls, hclosures⟩ legal
-  intro _ ⟨it, inp⟩ calls ih cursor out0 tail run wf0 legal0
-  dsimp only at wf0 run ⊢
-  rw [inductive.declare_loop.eq_def]
-  obtain ⟨⟨next, it1⟩, iterEq, run⟩ := bind_lift_ok run
-  refine bind_ok_of iterEq ?_
-  cases next with
-  | none => exact (MBody.evalWith_lift_ok run).1
-  | some d =>
-    obtain ⟨d', rowEq, run⟩ := bind_lift_ok run
-    obtain ⟨⟨verdict, next⟩, _, insert, run⟩ := bind_body_ok run
-    have source := parse.Input.insert_decl_src wf0.1 wf0.2.1 wf0.2.2.1 wf0.2.2.2 legal0 insert
-    refine bind_ok_of rowEq (bind_ok_of source ?_)
-    cases verdict with
-    | Err _ => exact (MBody.evalWith_lift_ok run).1
-    | Ok u =>
-      cases u
-      obtain ⟨_, pre⟩ := body_prefix _ _ insert
-      have envEq := insert_decl_env source
-      have arcEq : inp.env.insert_arc (alloc.sync.Arc.new d') = .ok (.Ok (), next.env) := by
-        simpa only [env.Environment.insert, lift, bind_ok] using envEq
-      obtain ⟨namesEq, mapEq, _, _⟩ := env_insert_arc_name_tables arcEq
-      have declsEq := env_insert_decls_flat_ok envEq
-      obtain ⟨frame, _⟩ := insert_decl_frame source
-      have viewsEq : next.views = inp.views := congrArg (·.views) frame
-      have wf1 : okReads next :=
-        ⟨namesEq.symm ▸ wf0.1, fun fm hf => wf0.2.1 fm (mapEq ▸ hf),
-          fun fm hf => wf0.2.2.1 fm (declsEq ▸ hf), viewsEq.symm ▸ wf0.2.2.2⟩
-      exact ih () _ _ _ _ (MBody.evalWith_call_ok run) wf1 (allReplies_suffix (pre ▸ legal0))
-
-private theorem inductive_declare_src {own : Option InputId} {s out : parse.Input} {decls : Slice env.Decl}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {q rest : Cursor pureSignature}
-    (hnames : ArenaWF s.env.names)
-    (hmap : ∀ fm, (alloc.sync.Arc.deref s.env.name_map).flat = some fm →
-      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hdecls : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
-      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hclosures : ∀ current, s.views.current = some current →
-      FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record s.views.closures)
-    (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.inductive.declare s decls).eval
-      (Twin.Body.Kernel.inductive.declare s decls).entry q = .ok ((r, out), rest)) :
-    inductive.declare s decls = .ok (r, out) := by
-  rw [Twin.Body.Kernel.inductive.declare.eq_body] at run
-  rw [inductive.declare.eq_def]
-  obtain ⟨_, stepEq, run⟩ := body_bind_lift_ok run
-  rw [stepEq, bind_ok]
-  exact inductive_declare_loop_src hnames hmap hdecls hclosures legal run
-
 private theorem GenInnerInputs.of_fresh_universe_level {input : parse.Input} {checks : nbe.Store}
     {ev' : env.Environment} {t' : term.Terms} {n elim : U32}
     (wf : GenInnerInputs input checks)
@@ -6129,7 +6052,7 @@ private theorem generate_inner_stage45_accepted {own : Option InputId} {input ou
   have legal11 := allReplies_suffix (preDep ▸ legal10)
   obtain ⟨v4, hv4, run⟩ := body_bind_lift_ok run
   obtain ⟨⟨r3, input3⟩, midD3, decRun, run⟩ := body_bind_ok run
-  have hdec := inductive_declare_src wf8.names wf8.nameMap wf8.decls wf8.closures legal11 decRun
+  have hdec := inductive.declare_src wf8.names wf8.nameMap wf8.decls wf8.closures legal11 decRun
   cases r3 with
   | Err _ => cases Result.ok_injective (body_lift_ok run).1
   | Ok u3 =>
