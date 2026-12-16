@@ -2047,8 +2047,6 @@ private theorem wLevel_eval (l : U32) (u : Lvl) (h : wLevel l = some u) :
 def strSeed : SeedData S0 :=
   SeedData.ofEmpty (fun _ => rfl) (fun _ => rfl) (fun _ _ h => h) wLevel_eval rfl
 
-def strSeed' : RestrictedSeed strSeed strKeep :=
-  RestrictedSeed.ofEmpty (fun _ => rfl) (fun _ => rfl) (fun _ _ h => h) wLevel_eval rfl strKeep
 
 private def emptyCtx (ps : List U32) : Ctx where
   depth := 0; params := ps; scope := 0; unsafe_ := false; partial_ := false
@@ -2501,29 +2499,6 @@ private theorem stateClosed_S2 : StatePreErasureClosed S2 strKeep := by
         rw [hdS2] at h1; cases h1; cases h2
     · simp [hs] at hd
 
-theorem str_preErasureClosed : PreErasureClosed strTrace strKeep := by
-  refine ⟨⟨⟨stateClosed_S0, stateClosed_S0n, stateClosed_S1,
-    (fun r₁ hr₁ r₂ hr₂ => by
-      simp only [strRows, List.mem_cons, List.not_mem_nil, or_false] at hr₁ hr₂
-      subst hr₁; subst hr₂; rfl),
-    (fun r₀ hr₀ _ =>
-      ⟨(fun r hr _ => by
-        simp only [strRows, List.mem_cons, List.not_mem_nil, or_false] at hr; subst hr
-        exact ⟨cleanTerm_eProp _ _ rfl,
-          .inl ⟨(fun _ h => by cases h), (fun _ h => by cases h), (fun _ h => by cases h),
-                (fun _ h => by cases h), (fun _ h => by cases h)⟩⟩),
-       (fun _ hc => by cases hc)⟩)⟩,
-    stateClosed_S1, stateClosed_S2,
-    (fun _ => by
-      have hKeepS1 : dropOfKeep S1.resOcc strKeep nString = false := by
-        simp [dropOfKeep, KeepName, S1, resOcc1, strKeep]
-      exact ⟨cleanTerm_eStrOfListTy _ _ rfl rfl hKeepS1,
-       cleanTerm_eStrOfListVal _ _ rfl rfl rfl hKeepS1,
-       (fun hauth => hauth.elim),
-       .inl ⟨(fun _ h => by cases h), (fun _ h => by cases h), (fun _ h => by cases h),
-             (fun _ h => by cases h), (fun _ h => by cases h)⟩⟩)⟩,
-    stateClosed_S2,
-    (fun hk => by simp [strKeep, occSorry, occString, occStrOfList] at hk)⟩
 
 
 end StringOfListWitness
@@ -2786,8 +2761,6 @@ private theorem wLevel_eval (l : U32) (u : Lvl) (h : wLevel l = some u) :
 def qSeed : SeedData S0 :=
   SeedData.ofEmpty (fun _ => rfl) (fun _ => rfl) (fun _ _ h => h) wLevel_eval rfl
 
-def qSeed' : RestrictedSeed qSeed quotKeep :=
-  RestrictedSeed.ofEmpty (fun _ => rfl) (fun _ => rfl) (fun _ _ h => h) wLevel_eval rfl quotKeep
 
 private def emptyCtx (ps : List U32) : Ctx where
   depth := 0; params := ps; scope := 0; unsafe_ := false; partial_ := false
@@ -5222,52 +5195,6 @@ private theorem stateClosed_S5 : StatePreErasureClosed S5 quotKeep := by
   · exact ⟨.inl rfl, rfl⟩
   · exact ⟨.inr (.inl rfl), rfl⟩
 
-theorem quot_preErasureClosed : PreErasureClosed quotTrace quotKeep := by
-  have hCleanEq0 : CleanTerm (maskWorld S0n.W (dropOfKeep S0n.resOcc quotKeep))
-      (dropOfKeep S0n.resOcc quotKeep) (fun _ => False) eEqTy :=
-    cleanNode_sound (fun _ => rfl) (fuel := 16) rfl
-  have hCleanEqPi1_0 : CleanTerm (maskWorld S0n.W (dropOfKeep S0n.resOcc quotKeep))
-      (dropOfKeep S0n.resOcc quotKeep) (fun _ => True) eEqPi1 :=
-    cleanNode_sound (fun _ => rfl) (fuel := 16) rfl
-  have hCleanQuot1 : CleanTerm (maskWorld S1.W (dropOfKeep S1.resOcc quotKeep))
-      (dropOfKeep S1.resOcc quotKeep) (fun _ => False) eQuotTy :=
-    cleanNode_sound (fun _ => rfl) (fuel := 16) rfl
-  have hCleanQuotMk2 : CleanTerm (maskWorld S2.W (dropOfKeep S2.resOcc quotKeep))
-      (dropOfKeep S2.resOcc quotKeep) (fun _ => False) eQuotMkTy :=
-    cleanNode_sound (fun _ => rfl) (fuel := 16) rfl
-  have hCleanQuotLift3 : CleanTerm (maskWorld S3.W (dropOfKeep S3.resOcc quotKeep))
-      (dropOfKeep S3.resOcc quotKeep) (fun _ => False) eQuotLiftTy :=
-    cleanNode_sound (fun _ => rfl) (fuel := 16) rfl
-  have hCleanQuotInd4 : CleanTerm (maskWorld S4.W (dropOfKeep S4.resOcc quotKeep))
-      (dropOfKeep S4.resOcc quotKeep) (fun _ => False) eQuotIndTy :=
-    cleanNode_sound (fun _ => rfl) (fuel := 16) rfl
-  dsimp only [PreErasureClosed, quotTrace, tr5, tr4, tr3, tr2, tr1, tr0]
-  refine ⟨⟨⟨⟨⟨⟨stateClosed_S0, stateClosed_S0n, stateClosed_S1,
-    (fun r₁ hr₁ r₂ hr₂ => by
-      simp only [eqRows, List.mem_cons, List.not_mem_nil, or_false] at hr₁ hr₂
-      rcases hr₁ with rfl | rfl <;> rcases hr₂ with rfl | rfl <;> rfl),
-    (fun _ _ _ =>
-      ⟨(fun r hr hEx => by
-        simp only [eqRows, List.mem_cons, List.not_mem_nil, or_false] at hr
-        rcases hr with rfl | rfl
-        · exact ⟨hCleanEq0, .inl (emptyKnown_clean _ _ rfl)⟩
-        · rcases hEx with ⟨_, h⟩; cases h),
-       (fun c hc => by
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at hc; subst hc
-        exact ⟨⟨fun _ => ⟨trivial, trivial⟩, trivial⟩, hCleanEqPi1_0,
-          (fun _ _ h => by simp [eqOpenCert, emptyCtx] at h),
-          (fun _ _ _ h => by simp [eqOpenCert, emptyCtx] at h),
-          .inl (emptyKnown_clean _ _ rfl)⟩)⟩)⟩,
-    stateClosed_S1,
-    (fun _ => ⟨by decide, hCleanQuot1, .inl (emptyKnown_clean _ _ rfl)⟩)⟩,
-    stateClosed_S2, rfl,
-    (fun _ => ⟨by decide, (fun h => by rcases h with h | h <;> exact absurd h (by decide)), hCleanQuotMk2, .inl (emptyKnown_clean _ _ rfl)⟩)⟩,
-    stateClosed_S3, rfl,
-    (fun _ => ⟨by decide, (fun _ _ _ hmk => by rcases hmk with ⟨_, rfl, _, _⟩; decide), hCleanQuotLift3, .inl (emptyKnown_clean _ _ rfl)⟩)⟩,
-    stateClosed_S4, rfl,
-    (fun _ => ⟨by decide, (fun _ _ _ hmk => by rcases hmk with ⟨_, rfl, _, _⟩; decide), hCleanQuotInd4, .inl (emptyKnown_clean _ _ rfl)⟩)⟩,
-    stateClosed_S5,
-    (fun hk => by simp [quotKeep, occSorry, occEq, occEqRefl, occQuot, occQuotMk, occQuotLift, occQuotInd] at hk)⟩
 
 
 end QuotWitness

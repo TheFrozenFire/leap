@@ -54,8 +54,6 @@ def initLogicalWorld (srcLevels : Nat → Option level_ast.Univ) : LogicalWorld 
   unsafe_ := false
   partial_ := false
 
-/-- The all-`none` initial logical world (no pre-seeded source levels). -/
-abbrev emptyLogicalWorld : LogicalWorld := initLogicalWorld (fun _ => none)
 
 /-- The initial source-level arena created by `parse.Input.new` (`Universes::default()` seeds
 index `0` with `Univ::Zero`). -/
@@ -815,21 +813,6 @@ theorem declStream_worldAgreesC {S₀ S₁ : CheckedWorld} (tr : DeclStream S₀
   | @snoc _ S₂ _ step ih =>
     exact ⟨S₂.L.hE, step.preserves ih.2⟩
 
-/-- **Set-model existence folded over a verified declaration stream above `punitEnv`:**
-starting from an initial state whose prefix satisfies `ForallEnv (StepOK Entry.SetSupported)` (e.g.
-`initLogicalWorld`, where `pre = Env.Prefix.refl` and `ForallEnv.refl` holds trivially), folding
-per-step `StepOK Entry.SetSupported` witnesses across `tr : DeclStream S₀ S₁` yields both
-`WorldAgreesC` and a full `Metalean.Env.Model.{0}` of `S₁.L.E` extending `punitModel`. -/
-theorem declStream_classical_model_exists {S₀ S₁ : CheckedWorld} (tr : DeclStream S₀ S₁)
-    (h₀ : WorldAgreesC S₀.W S₀.g S₀.K S₀.L)
-    (hPre₀ : Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) S₀.L.pre)
-    (hSteps : tr.AllStepOK (Metalean.StepOK Entry.SetSupported)) :
-    WorldAgreesC S₁.W S₁.g S₁.K S₁.L ∧
-    Nonempty (Σ m : Env.Model.{0} S₁.L.E,
-      Metalean.ModeledPrefix (@Entry.SetSupported) (@Extend.setSupported) punitModel S₁.L.pre m) :=
-  ⟨(declStream_worldAgreesC tr h₀).2,
-   Metalean.classical_model_exists_setSupported punitModel S₁.L.pre S₁.L.hE
-     (tr.forallEnv_of_allStepOK hPre₀ hSteps)⟩
 
 
 

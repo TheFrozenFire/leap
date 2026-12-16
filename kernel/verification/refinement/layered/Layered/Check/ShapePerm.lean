@@ -33,30 +33,9 @@ theorem partitionOrder_nodup (k : Nat) (rec : Fin k → Bool) : (partitionOrder 
   simp only [List.mem_filter] at ha hb
   simp [hb.2] at ha
 
-/-- The ordinary-before-recursive permutation of `k` fields whose recursive positions `rec` marks. -/
-def partitionPerm (k : Nat) (rec : Fin k → Bool) : Perm k where
-  toLean o := (partitionOrder k rec)[o.val]'(by rw [partitionOrder_length]; exact o.isLt)
-  toMeta j := ⟨(partitionOrder k rec).idxOf j, by
-    have := List.idxOf_lt_length_of_mem (mem_partitionOrder k rec j)
-    rwa [partitionOrder_length] at this⟩
-  left_inv j := List.getElem_idxOf (List.idxOf_lt_length_of_mem (mem_partitionOrder k rec j))
-  right_inv o := Fin.ext ((partitionOrder_nodup k rec).idxOf_getElem _ _)
 
-/-- The number of non-recursive positions. -/
-def partitionOrdCount (k : Nat) (rec : Fin k → Bool) : Nat :=
-  ((List.finRange k).filter (fun j => !rec j)).length
 
-theorem getElem_partitionOrder_left {k : Nat} {rec : Fin k → Bool} {o : Nat}
-    (h : o < (partitionOrder k rec).length) (ho : o < ((List.finRange k).filter (fun j => !rec j)).length) :
-    (partitionOrder k rec)[o]'h = ((List.finRange k).filter (fun j => !rec j))[o]'ho :=
-  List.getElem_append_left ho
 
-theorem getElem_partitionOrder_right {k : Nat} {rec : Fin k → Bool} {o : Nat}
-    (h : o < (partitionOrder k rec).length) (ho : ((List.finRange k).filter (fun j => !rec j)).length ≤ o)
-    (ho' : o - ((List.finRange k).filter (fun j => !rec j)).length < ((List.finRange k).filter rec).length) :
-    (partitionOrder k rec)[o]'h =
-      ((List.finRange k).filter rec)[o - ((List.finRange k).filter (fun j => !rec j)).length]'ho' :=
-  List.getElem_append_right ho
 
 
 

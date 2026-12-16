@@ -45,39 +45,7 @@ private theorem peel {α : Type} {nm s : Str} {x : α} {rest : Result (Option α
   · simp only [hs, decide_false, bind_ok, Bool.false_eq_true, ↓reduceIte] at h
     exact ⟨hs, h⟩
 
-theorem quotient_name_false {nm : Str} (h : builtins.quotient_name nm = ok false) :
-    nm ∉ quotientNames := by
-  unfold builtins.quotient_name Str.Insts.CoreCmpPartialEqStr.eq at h
-  simp only [bind_ok, decide_eq_true_eq] at h
-  split_ifs at h with h1 h2 h3 h4
-  all_goals first
-    | (cases Result.ok_injective h; done)
-    | (simp [quotientNames, h1, h2, h3, h4])
 
-theorem reserved_shape_none {nm : Str} (h : builtins.reserved_shape nm = ok none) :
-    nm ∉ reservedNames := by
-  unfold builtins.reserved_shape at h
-  obtain ⟨h1, h⟩ := peel h
-  obtain ⟨h2, h⟩ := peel h
-  obtain ⟨h3, h⟩ := peel h
-  obtain ⟨h4, h⟩ := peel h
-  obtain ⟨h5, h⟩ := peel h
-  obtain ⟨h6, h⟩ := peel h
-  obtain ⟨h7, h⟩ := peel h
-  obtain ⟨h8, h⟩ := peel h
-  obtain ⟨h9, h⟩ := peel h
-  obtain ⟨h10, h⟩ := peel h
-  obtain ⟨h11, h⟩ := peel h
-  obtain ⟨h12, h⟩ := peel h
-  obtain ⟨h13, h⟩ := peel h
-  obtain ⟨h14, h⟩ := peel h
-  obtain ⟨h15, h⟩ := peel h
-  obtain ⟨h16, h⟩ := peel h
-  obtain ⟨h17, h⟩ := peel h
-  obtain ⟨h18, h⟩ := peel h
-  obtain ⟨h19, h⟩ := peel h
-  simp only [reservedNames, List.mem_cons, List.not_mem_nil, or_false, not_or]
-  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19⟩
 
 
 

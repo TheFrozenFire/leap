@@ -1335,16 +1335,6 @@ theorem vec_reserve_eq {α A : Type} {v v' : alloc.vec.Vec α} {n : Usize}
   · exact (Result.ok_injective h1).symm
   · simp at h1
 
-theorem map_reserve_eq {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} {SH : storage.StableHash K}
-    {m m' : storage.Map K V} {n : Usize} (h : storage.Map.reserve H E SH m n = Result.ok m') : m' = m := by
-  unfold storage.Map.reserve std.collections.hash.map.HashMap.reserve at h
-  obtain ⟨hm, h1, h2⟩ := bind_eq_ok h
-  obtain ⟨_, -, h3⟩ := bind_eq_ok h1
-  dsimp only at h3
-  split at h3
-  · cases Result.ok_injective h3
-    exact (Result.ok_injective h2).symm
-  · simp at h3
 
 theorem base_reserve_eq {α : Type} {b b' : storage.Base α} {n : Usize}
     (h : storage.Base.reserve b n = Result.ok b') : b' = b := by
@@ -1359,28 +1349,6 @@ theorem base_reserve_eq {α : Type} {b b' : storage.Base α} {n : Usize}
     cases Result.ok_injective h1
     rw [← hf]
 
-theorem arena_reserve_eq {α : Type} {a a' : verified_arena.Arena α} {n : Usize}
-    (h : verified_arena.Arena.reserve a n = Result.ok a') : a' = a := by
-  unfold verified_arena.Arena.reserve at h
-  split at h
-  · exact (Result.ok_injective h).symm
-  · obtain ⟨b, -, h1⟩ := bind_eq_ok h
-    split at h1
-    · obtain ⟨b1, -, h2⟩ := bind_eq_ok h1
-      obtain ⟨b2, -, h3⟩ := bind_eq_ok h2
-      split at h3
-      · obtain ⟨v, hv, h4⟩ := bind_eq_ok h3
-        cases vec_reserve_eq hv
-        exact (Result.ok_injective h4).symm
-      · split at h3
-        · obtain ⟨⟨b3, back⟩, hex, h4⟩ := bind_eq_ok h3
-          obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok arcGetMutLaw hex
-          obtain ⟨b4, hb4, h5⟩ := bind_eq_ok h4
-          cases base_reserve_eq hb4
-          cases Result.ok_injective h5
-          rw [hback]
-        · exact (Result.ok_injective h3).symm
-    · exact (Result.ok_injective h1).symm
 
 
 
