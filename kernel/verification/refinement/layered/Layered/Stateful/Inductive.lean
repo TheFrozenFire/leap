@@ -11550,7 +11550,7 @@ private theorem RepStoreCore.open_save {s : parse.Input} {g : RepGhost} {rows : 
 
 /-- m3-inductive §1.5: opening the save at a physical stage gives the physical stage inside the save, entered at the
 save's entry, at the stage's own rows; the cached context and the checker store carry over. -/
-private theorem BlockStageCore.open_save {s₀ s : parse.Input} {g : RepGhost} {rows : List Model.Row}
+theorem BlockStageCore.open_save {s₀ s : parse.Input} {g : RepGhost} {rows : List Model.Row}
     {ds : List env.Decl} {checks : nbe.Store}
     {reply : DeclMapReply} {saved : env.SavedDecls} {ev : env.Environment}
     (h : BlockStageCore s₀ g rows ds s checks)
@@ -11724,7 +11724,7 @@ private theorem BlockStageNeutral.open_save {s₀ s : parse.Input} {g : RepGhost
       storeInv := storeInvariant }
 
 /-- Discarding the declaration save changes only declaration-map bookkeeping. -/
-private theorem discard_decls_name_arenas {ev ev' : env.Environment} {saved : env.SavedDecls}
+theorem discard_decls_name_arenas {ev ev' : env.Environment} {saved : env.SavedDecls}
     (h : env.Environment.discard_decls ev saved = .ok ev') : ev'.names = ev.names ∧ ev'.name_keys = ev.name_keys := by
   unfold env.Environment.discard_decls at h
   split at h
