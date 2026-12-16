@@ -6993,9 +6993,7 @@ private theorem SaveGenState.of_fresh_universe_level {s₀ s s₁ cur : parse.In
     SaveGenState s₀ s saved g s₁ rowsIn rowsMid { cur with t := t', env := ev' } checks ∧
       ArenasExtend cur { cur with t := t', env := ev' } ∧
       n.val < arenaLen ev'.names ∧ elim.val < arenaLen t'.u.levels := by
-  have stage : BlockStageCoreDuringSave s₀ s saved g s₁ rowsMid cur checks :=
-    ⟨h.arenas₀, h.arenas₁, repStoreCoreDuringSave_iff_in.mp h.store, h.packed, h.caches, h.frame,
-      h.outer, h.journal, h.views, h.nameMapTotal, h.spellingRoute, h.context, h.ctxNames, h.checksPhys⟩
+  have stage := h.toStageCore
   obtain ⟨next, grow, hn, hl⟩ := stage.of_fresh_universe_level hsJ hfresh hlevel
   exact ⟨⟨next.arenas₀, next.arenas₁, repStoreCoreDuringSave_iff_in.mpr next.store, h.forward,
     next.packed, next.caches, next.frame, next.outer, next.journal, next.views, next.nameMapTotal,
