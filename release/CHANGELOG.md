@@ -5,6 +5,7 @@
 - `leap build` and `leap lean` keep a warm per-user build daemon (180 s idle timeout) on multi-module and dependency-heavy workspaces, reusing the loaded dependency set, compiled parsers, and cached workspace prefix across consecutive edits and sibling targets.
 - Switching to a sibling target in the same workspace reuses the cached kernel state of shared modules instead of replaying every upstream module from scratch.
 - First-use builds over existing stock `.olean` files batch small modules per lane, compile precompiled dependency modules in parallel, skip redundant initializer and elaboration-view setup when not needed, and check stock `.olean` freshness inside the initial workspace resolver pass.
+- Incremental interface-cache repacking resets the kernel worker's name memo across forked sessions so repacked modules resolve constant names cleanly, and withdrawing a stale checkpoint no longer resurrects from queued directory events or loops re-publishing the same cached entry.
 
 ## 4.36-0.7
 
