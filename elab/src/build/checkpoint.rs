@@ -461,7 +461,8 @@ fn install_prefetched_artifact(
             static REPACK_SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             let seq = REPACK_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let sock_name = format!("leap-repack-{}-{seq}", std::process::id());
-            meta.with_live_kernel(|kernel| kernel.fork_async(&sock_name)).map(|forked| {
+            let forked = meta.with_live_kernel(|kernel| kernel.fork_async(&sock_name));
+            forked.map(|forked| {
                 forked
                     .and_then(|_| crate::kernel::worker::BuildKernel::connect(&sock_name))
                     .and_then(|mut session| {
