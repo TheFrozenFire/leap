@@ -5173,24 +5173,6 @@ private theorem inductive_check_computation_rules_loop_false_poll_sim {own : Opt
       cases Result.ok_injective hy
       exact ⟨_, rfl, rfl, env1, views1, wf1⟩
 
-/-- `check_computation_rules` (`inductive.rs`) on section inputs simulates the source: each recursor's checker is
-dropped into the input's terms and store, so the source returns the same value, and the environment is kept. -/
-theorem inductive_check_computation_rules_false_poll_sim {own : Option InputId}
-    {input : parse.Input} {checks : nbe.Store} {recs : Slice env.Decl}
-    (terms : TermsFlatWF input.t) (levelMap : Layered.Nbe.LevelMapFlatOK input.t.u) (names : ArenaWF input.env.names)
-    (decls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
-      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (nameMap : NameMapFlatOK input.env) (storeLevels : ArenaWF checks.u.levels)
-    (storeMap : Layered.Nbe.LevelMapFlatOK checks.u) :
-    BodySim own (Twin.Body.Kernel.inductive.check_computation_rules input checks recs)
-      (inductive.check_computation_rules input checks recs) (fun a b => b = a ∧ a.2.1.env = input.env) := by
-  rw [Twin.Body.Kernel.inductive.check_computation_rules.eq_body]
-  unfold inductive.check_computation_rules
-  refine BodySim.lift_bind fun it hit => ?_
-  rw [hit, bind_ok]
-  exact fun q w rest run => (inductive_check_computation_rules_loop_false_poll_sim
-    ⟨terms, levelMap, names, decls, nameMap, storeLevels, storeMap⟩ run).mono fun a b hab => ⟨hab.1, hab.2.1⟩
-
 private theorem inductive_check_computation_rules_false_poll_sim_wf {own : Option InputId}
     {input : parse.Input} {checks : nbe.Store} {recs : Slice env.Decl}
     (wf : SectionInputs input checks) :
@@ -6585,36 +6567,6 @@ private theorem inductive_generate_inner_accepted_wf {own : Option InputId} {inp
   exact bind_ok_of hsec1 (bind_ok_of hs1' (bind_ok_of hsl (bind_ok_of hsb' (bind_ok_of hinto1'
     (bind_ok_of hrec (bind_ok_of hd1 h2))))))
 
-/-- An accepted legal run of `inductive::generate_inner` (`inductive.rs:1221-1315`) replays verbatim to the source
-equation under the flat-storage and arena well-formedness invariants of its entry input and store. -/
-theorem inductive_generate_inner_accepted {own : Option InputId} {input out : parse.Input}
-    {checks outStore : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
-    {recnames : Slice U32} {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool}
-    {result : U32} {index_levels : alloc.vec.Vec U32} {q rest : Cursor pureSignature}
-    (terms : TermsFlatWF input.t) (levelMap : Layered.Nbe.LevelMapFlatOK input.t.u)
-    (names : ArenaWF input.env.names)
-    (nameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord input.env.name_keys.base)
-    (nameIntern : ∀ fm, input.env.name_intern.flat = some fm →
-      FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (decls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
-      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (nameMap : NameMapFlatOK input.env)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash input.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, input.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (closures : ∀ current, input.views.current = some current →
-      FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record input.views.closures)
-    (storeLevels : ArenaWF checks.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK checks.u)
-    (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.inductive.generate_inner input checks inds ctors recnames).eval
-      (Twin.Body.Kernel.inductive.generate_inner input checks inds ctors recnames).entry q =
-        .ok ((.Ok (generated, recursive, reflexive, result, index_levels), out, outStore), rest)) :
-    inductive.generate_inner input checks inds ctors recnames =
-      .ok (.Ok (generated, recursive, reflexive, result, index_levels), out, outStore) :=
-  (inductive_generate_inner_accepted_wf terms levelMap names nameKeys nameIntern decls nameMap localMap closures
-    storeLevels storeMap legal run).1
-
 private theorem inductive_generate_accepted_wf {own : Option InputId} {input out : parse.Input}
     {checks outStore : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {recnames : Slice U32} {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool}
@@ -6920,15 +6872,6 @@ private theorem nested_bind_src {own : Option InputId} {self : inductive.Nested}
   · rw [ht1]; exact ⟨ck1WF.storeWF, ck1WF.termLevelsWF, ⟨ck1WF.hintHeadsFlat, ck1WF.hintPrevFlat⟩⟩
   · rw [ht1]; exact ck1WF.termLevelMapFlat
 
-private theorem mbody_bind_lift_ok {I : Type _} {In Out : I → Type _} {α β : Type _}
-    {calls : (i : I) → In i → Core pureSignature (Out i)} {x : Result α}
-    {f : α → MBody pureSignature I In Out β} {q rest : Cursor pureSignature} {r : β}
-    (h : ((MBody.lift x).bind f).evalWith calls ((MBody.lift x).bind f).entry q = .ok (r, rest)) :
-    ∃ a, x = .ok a ∧ (f a).evalWith calls (f a).entry q = .ok (r, rest) := by
-  obtain ⟨a, mid, h1, h2⟩ := MBody.evalWith_bind_ok h
-  obtain ⟨hx, rfl⟩ := MBody.evalWith_lift_ok h1
-  exact ⟨a, hx, h2⟩
-
 private abbrev RestoreIn := Twin.Body.Kernel.inductive.Nested.restore_all_loop.In
 private abbrev RestoreOut := Twin.Body.Kernel.inductive.Nested.restore_all_loop.Out
 
@@ -7085,20 +7028,8 @@ private theorem nested_restore_binop {own : Option InputId} {calls : RestoreCall
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input}
     (mk : U32 → U32 → expr_ast.Node)
     (wf0 : RestoreInputs { inp with t := t0 }) (legal3 : AllReplies (LegalReply pureClosures own) midNv1)
-    (body : RestoreMBody)
-    (hbody : body = (MBody.call (1 : Fin 4) (n0, { inp with t := t0 }, a, recmap)).bind
-      fun (a1 : core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input) =>
-      core.result.Result.casesOn a1.1
-        (fun v1 =>
-          (MBody.call (1 : Fin 4) (n0, a1.2, b, recmap)).bind
-            fun (a2 : core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input) =>
-            core.result.Result.casesOn a2.1
-              (fun v2 =>
-                (MBody.ofBody (Twin.Body.Kernel.term.Terms.node a2.2.t (mk v1 v2))).bind fun a3 =>
-                  MBody.lift (let (i, t1) := a3; Result.ok (core.result.Result.Ok i, { a2.2 with t := t1 })))
-              (fun e2 => MBody.lift (Result.ok (core.result.Result.Err e2, a2.2))))
-        (fun e1 => MBody.lift (Result.ok (core.result.Result.Err e1, a1.2))))
-    (run : body.evalWith calls body.entry midNv1 = Result.ok (out, rest)) :
+    (run : (restoreBinopMBody n0 inp t0 a b recmap mk).evalWith calls
+      (restoreBinopMBody n0 inp t0 a b recmap mk).entry midNv1 = Result.ok (out, rest)) :
     (do
       let (r, input1) ← inductive.Nested.restore n0 { inp with t := t0 } a recmap
       match r with
@@ -7110,7 +7041,6 @@ private theorem nested_restore_binop {own : Option InputId} {calls : RestoreCall
           Result.ok (core.result.Result.Ok i, { input2 with t := t1 })
         | core.result.Result.Err _ => Result.ok (r1, input2)
       | core.result.Result.Err _ => Result.ok (r, input1)) = Result.ok out ∧ RestorePost inp out.2 := by
-  subst hbody
   obtain ⟨⟨r1, inp1⟩, mid1, c1, run⟩ := MBody.evalWith_bind_ok run
   obtain ⟨⟨_, pre1⟩, hsrc1, hpost1⟩ := restore_ih_restore ih wf0 legal3 (MBody.evalWith_call_ok c1)
   have legal4 := allReplies_suffix (pre1 ▸ legal3)
@@ -7139,25 +7069,8 @@ private theorem nested_restore_let {own : Option InputId} {calls : RestoreCalls}
     {midNv1 rest : Cursor pureSignature}
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input}
     (wf0 : RestoreInputs { inp with t := t0 }) (legal3 : AllReplies (LegalReply pureClosures own) midNv1)
-    (body : RestoreMBody)
-    (hbody : body = (MBody.call (1 : Fin 4) (n0, { inp with t := t0 }, a, recmap)).bind
-      fun (a1 : core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input) =>
-      core.result.Result.casesOn a1.1
-        (fun v1 =>
-          (MBody.call (1 : Fin 4) (n0, a1.2, b, recmap)).bind
-            fun (a2 : core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input) =>
-            core.result.Result.casesOn a2.1
-              (fun v2 =>
-                (MBody.call (1 : Fin 4) (n0, a2.2, c, recmap)).bind
-                  fun (a3 : core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input) =>
-                  core.result.Result.casesOn a3.1
-                    (fun v3 =>
-                      (MBody.ofBody (Twin.Body.Kernel.term.Terms.node a3.2.t (expr_ast.Node.Let v1 v2 v3))).bind fun a4 =>
-                        MBody.lift (let (i, t1) := a4; Result.ok (core.result.Result.Ok i, { a3.2 with t := t1 })))
-                    (fun e3 => MBody.lift (Result.ok (core.result.Result.Err e3, a3.2))))
-              (fun e2 => MBody.lift (Result.ok (core.result.Result.Err e2, a2.2))))
-        (fun e1 => MBody.lift (Result.ok (core.result.Result.Err e1, a1.2))))
-    (run : body.evalWith calls body.entry midNv1 = Result.ok (out, rest)) :
+    (run : (restoreLetMBody n0 inp t0 a b c recmap).evalWith calls
+      (restoreLetMBody n0 inp t0 a b c recmap).entry midNv1 = Result.ok (out, rest)) :
     (do
       let (r, input1) ← inductive.Nested.restore n0 { inp with t := t0 } a recmap
       match r with
@@ -7173,7 +7086,6 @@ private theorem nested_restore_let {own : Option InputId} {calls : RestoreCalls}
           | core.result.Result.Err _ => Result.ok (r2, input3)
         | core.result.Result.Err _ => Result.ok (r1, input2)
       | core.result.Result.Err _ => Result.ok (r, input1)) = Result.ok out ∧ RestorePost inp out.2 := by
-  subst hbody
   obtain ⟨⟨r1, inp1⟩, mid1, c1, run⟩ := MBody.evalWith_bind_ok run
   obtain ⟨⟨_, pre1⟩, hsrc1, hpost1⟩ := restore_ih_restore ih wf0 legal3 (MBody.evalWith_call_ok c1)
   have legal4 := allReplies_suffix (pre1 ▸ legal3)
@@ -7210,15 +7122,8 @@ private theorem nested_restore_proj {own : Option InputId} {calls : RestoreCalls
     {recmap : Slice (U32 × U32)} {midNv1 rest : Cursor pureSignature}
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input}
     (wf0 : RestoreInputs { inp with t := t0 }) (legal3 : AllReplies (LegalReply pureClosures own) midNv1)
-    (body : RestoreMBody)
-    (hbody : body = (MBody.call (1 : Fin 4) (n0, { inp with t := t0 }, a, recmap)).bind
-      fun (a1 : core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input) =>
-      core.result.Result.casesOn a1.1
-        (fun v1 =>
-          (MBody.ofBody (Twin.Body.Kernel.term.Terms.node a1.2.t (expr_ast.Node.Proj n1 i0 v1))).bind fun a2 =>
-            MBody.lift (let (i1, t1) := a2; Result.ok (core.result.Result.Ok i1, { a1.2 with t := t1 })))
-        (fun e1 => MBody.lift (Result.ok (core.result.Result.Err e1, a1.2))))
-    (run : body.evalWith calls body.entry midNv1 = Result.ok (out, rest)) :
+    (run : (restoreProjMBody n0 inp t0 n1 i0 a recmap).evalWith calls
+      (restoreProjMBody n0 inp t0 n1 i0 a recmap).entry midNv1 = Result.ok (out, rest)) :
     (do
       let (r, input1) ← inductive.Nested.restore n0 { inp with t := t0 } a recmap
       match r with
@@ -7226,7 +7131,6 @@ private theorem nested_restore_proj {own : Option InputId} {calls : RestoreCalls
         let (i1, t1) ← term.Terms.node input1.t (expr_ast.Node.Proj n1 i0 val)
         Result.ok (core.result.Result.Ok i1, { input1 with t := t1 })
       | core.result.Result.Err _ => Result.ok (r, input1)) = Result.ok out ∧ RestorePost inp out.2 := by
-  subst hbody
   obtain ⟨⟨r1, inp1⟩, mid1, c1, run⟩ := MBody.evalWith_bind_ok run
   obtain ⟨⟨_, pre1⟩, hsrc1, hpost1⟩ := restore_ih_restore ih wf0 legal3 (MBody.evalWith_call_ok c1)
   have legal4 := allReplies_suffix (pre1 ▸ legal3)
@@ -7247,19 +7151,14 @@ private theorem nested_restore_unpack {own : Option InputId} {calls : RestoreCal
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input}
     (ht0 : TermsFlatWF t0) (hlm0 : Layered.Nbe.LevelMapFlatOK t0.u)
     (legal3 : AllReplies (LegalReply pureClosures own) midNv1)
-    (body : RestoreMBody)
-    (hbody : body = (MBody.lift (term.Terms.Insts.CoreOpsDerefDerefStorage.deref t0)).bind fun s3 =>
-      (MBody.ofBody (Twin.Body.Kernel.scope_backend.Storage.unpack s3 e)).bind fun node =>
-        (MBody.ofBody (Twin.Body.Kernel.term.Terms.node t0 node)).bind fun a1 =>
-          MBody.lift (let (i, t1) := a1; Result.ok (core.result.Result.Ok i, { inp with t := t1 })))
-    (run : body.evalWith calls body.entry midNv1 = Result.ok (out, rest)) :
+    (run : (restoreUnpackMBody inp t0 e).evalWith calls
+      (restoreUnpackMBody inp t0 e).entry midNv1 = Result.ok (out, rest)) :
     (do
       let s3 ← Result.ok t0.scope
       let node ← scope_backend.Storage.unpack s3 e
       let (i, t1) ← term.Terms.node t0 node
       Result.ok (core.result.Result.Ok i, { inp with t := t1 })) = Result.ok out ∧ RestorePost inp out.2 := by
-  subst hbody
-  obtain ⟨s3, hs3, run⟩ := mbody_bind_lift_ok run
+  obtain ⟨s3, hs3, run⟩ := bind_lift_ok run
   change Result.ok t0.scope = Result.ok s3 at hs3
   cases Result.ok_injective hs3
   obtain ⟨node, midU, uRun, run⟩ := MBody.evalWith_bind_ok run
@@ -7333,7 +7232,7 @@ private theorem nested_restore_ctor_base {own : Option InputId} {calls : Restore
     legal2 (MBody.evalWith_ofBody_ok sp1Run)
   obtain ⟨_, preSp1⟩ := body_prefix _ _ (MBody.evalWith_ofBody_ok sp1Run)
   have legal3 := allReplies_suffix (preSp1 ▸ legal2)
-  obtain ⟨s6, hs6, s3Run⟩ := mbody_bind_lift_ok s3Run
+  obtain ⟨s6, hs6, s3Run⟩ := bind_lift_ok s3Run
   change Result.ok inp.t.scope = Result.ok s6 at hs6
   cases Result.ok_injective hs6
   obtain ⟨nv1, midNv1, nv1Run, s3Run⟩ := MBody.evalWith_bind_ok s3Run
@@ -7360,19 +7259,19 @@ private theorem nested_restore_ctor_base {own : Option InputId} {calls : Restore
         exact ⟨h1, legal4⟩
       · rw [dite_eq_right hbe] at usRun
         rw [ite_eq_right hbe]
-        obtain ⟨s7, hs7, usRun⟩ := mbody_bind_lift_ok usRun
+        obtain ⟨s7, hs7, usRun⟩ := bind_lift_ok usRun
         change Result.ok inp.t.scope = Result.ok s7 at hs7
         cases Result.ok_injective hs7
         have hca := scope_backend.Storage.const_universe_args_flat_src wf.terms.storeWF.packed.base
           wf.terms.storeWF.level_args.base legal4 (MBody.evalWith_ofBody_ok usRun)
         obtain ⟨_, preCa⟩ := body_prefix _ _ (MBody.evalWith_ofBody_ok usRun)
         exact ⟨bind_ok_of rfl hca, allReplies_suffix (preCa ▸ legal4)⟩
-    obtain ⟨s7, hs7, s3Run⟩ := mbody_bind_lift_ok s3Run
+    obtain ⟨s7, hs7, s3Run⟩ := bind_lift_ok s3Run
     obtain ⟨⟨cf, t1⟩, midC, cRun, s3Run⟩ := MBody.evalWith_bind_ok s3Run
     obtain ⟨hc, ht1, hu1, _⟩ := term_constant_flat_src wf.terms hus.2 (MBody.evalWith_ofBody_ok cRun)
     obtain ⟨_, preC⟩ := body_prefix _ _ (MBody.evalWith_ofBody_ok cRun)
     have legal5 := allReplies_suffix (preC ▸ hus.2)
-    obtain ⟨s8, hs8, s3Run⟩ := mbody_bind_lift_ok s3Run
+    obtain ⟨s8, hs8, s3Run⟩ := bind_lift_ok s3Run
     obtain ⟨⟨i4, t2⟩, midAp, apRun, s3Run⟩ := MBody.evalWith_bind_ok s3Run
     obtain ⟨hap, ht2, hu2, _⟩ := terms_apps_flat_src ht1 legal5 (MBody.evalWith_ofBody_ok apRun)
     obtain ⟨_, preAp⟩ := body_prefix _ _ (MBody.evalWith_ofBody_ok apRun)
@@ -7436,19 +7335,19 @@ private theorem nested_restore_recmap_hit {own : Option InputId} {calls : Restor
       exact ⟨h1, legal2⟩
     · rw [dite_eq_right hE] at usRun
       rw [ite_eq_right hE]
-      obtain ⟨s2, hs2, usRun⟩ := mbody_bind_lift_ok usRun
+      obtain ⟨s2, hs2, usRun⟩ := bind_lift_ok usRun
       change Result.ok inp.t.scope = Result.ok s2 at hs2
       cases Result.ok_injective hs2
       have hca := scope_backend.Storage.const_universe_args_flat_src wf.terms.storeWF.packed.base
         wf.terms.storeWF.level_args.base legal2 (MBody.evalWith_ofBody_ok usRun)
       obtain ⟨_, preCa⟩ := body_prefix _ _ (MBody.evalWith_ofBody_ok usRun)
       exact ⟨bind_ok_of rfl hca, allReplies_suffix (preCa ▸ legal2)⟩
-  obtain ⟨s2, hs2, s1Run⟩ := mbody_bind_lift_ok s1Run
+  obtain ⟨s2, hs2, s1Run⟩ := bind_lift_ok s1Run
   obtain ⟨⟨nf, t1⟩, midC, cRun, s1Run⟩ := MBody.evalWith_bind_ok s1Run
   obtain ⟨hc, ht1, hu1, _⟩ := term_constant_flat_src wf.terms hus.2 (MBody.evalWith_ofBody_ok cRun)
   obtain ⟨_, preC⟩ := body_prefix _ _ (MBody.evalWith_ofBody_ok cRun)
   have legal3 := allReplies_suffix (preC ▸ hus.2)
-  obtain ⟨s3, hs3, s1Run⟩ := mbody_bind_lift_ok s1Run
+  obtain ⟨s3, hs3, s1Run⟩ := bind_lift_ok s1Run
   obtain ⟨⟨r0, inp1⟩, midA, callA, s1Run⟩ := MBody.evalWith_bind_ok s1Run
   obtain ⟨⟨_, preA⟩, hsrcA, hpostA⟩ :=
     restore_ih_all ih (wf.withT ht1 (hu1.symm ▸ wf.levelMap)) legal3 (MBody.evalWith_call_ok callA)
@@ -7546,11 +7445,11 @@ private theorem nested_restore_aux_loop {own : Option InputId} {calls : RestoreC
   obtain ⟨_, preB⟩ := body_prefix _ _ (MBody.evalWith_ofBody_ok bRun)
   have legalB := allReplies_suffix (preB ▸ legalS3)
   have hpostB : RestorePost inp inp1 := ⟨htB, hlmB, henvB, hviewsB⟩
-  obtain ⟨s5, hs5, s1Run⟩ := mbody_bind_lift_ok s1Run
+  obtain ⟨s5, hs5, s1Run⟩ := bind_lift_ok s1Run
   have hs5Eq : s5 = s4 := Result.ok_injective (hs5.symm.trans hs4)
   subst hs5Eq
-  obtain ⟨s6, hs6, s1Run⟩ := mbody_bind_lift_ok s1Run
-  obtain ⟨iter, hiter, s1Run⟩ := mbody_bind_lift_ok s1Run
+  obtain ⟨s6, hs6, s1Run⟩ := bind_lift_ok s1Run
+  obtain ⟨iter, hiter, s1Run⟩ := bind_lift_ok s1Run
   obtain ⟨⟨r0, inp2⟩, midL, callL, s1Run⟩ := MBody.evalWith_bind_ok s1Run
   obtain ⟨⟨_, preL⟩, hsrcL, hpostL⟩ :=
     restore_ih_loop ih (wf.ofPost hpostB) legalB (MBody.evalWith_call_ok callL)
@@ -7662,7 +7561,7 @@ private theorem nested_restore_after_s1 {own : Option InputId} {calls : RestoreC
     obtain ⟨n0, t0⟩ := p
     dsimp only [Sum.elim] at wfS1
     dsimp only at run ⊢
-    obtain ⟨s2, hs2, run⟩ := mbody_bind_lift_ok run
+    obtain ⟨s2, hs2, run⟩ := bind_lift_ok run
     change Result.ok t0.scope = Result.ok s2 at hs2
     cases Result.ok_injective hs2
     obtain ⟨nv1, midNv1, nv1Run, run⟩ := MBody.evalWith_bind_ok run
@@ -7673,12 +7572,12 @@ private theorem nested_restore_after_s1 {own : Option InputId} {calls : RestoreC
     have wf0 := wf.withT wfS1.1 wfS1.2
     rw [bind_ok, hnv1, bind_ok]
     cases nv1 with
-    | App a b => dsimp only at run ⊢; exact nested_restore_binop ih expr_ast.Node.App wf0 legal3 _ rfl run
-    | Lam a b => dsimp only at run ⊢; exact nested_restore_binop ih expr_ast.Node.Lam wf0 legal3 _ rfl run
-    | Pi a b => dsimp only at run ⊢; exact nested_restore_binop ih expr_ast.Node.Pi wf0 legal3 _ rfl run
-    | Let a b c => dsimp only at run ⊢; exact nested_restore_let ih wf0 legal3 _ rfl run
-    | Proj n1 i0 a => dsimp only at run ⊢; exact nested_restore_proj ih wf0 legal3 _ rfl run
-    | _ => dsimp only at run ⊢; exact nested_restore_unpack wfS1.1 wfS1.2 legal3 _ rfl run
+    | App a b => dsimp only at run ⊢; exact nested_restore_binop ih expr_ast.Node.App wf0 legal3 run
+    | Lam a b => dsimp only at run ⊢; exact nested_restore_binop ih expr_ast.Node.Lam wf0 legal3 run
+    | Pi a b => dsimp only at run ⊢; exact nested_restore_binop ih expr_ast.Node.Pi wf0 legal3 run
+    | Let a b c => dsimp only at run ⊢; exact nested_restore_let ih wf0 legal3 run
+    | Proj n1 i0 a => dsimp only at run ⊢; exact nested_restore_proj ih wf0 legal3 run
+    | _ => dsimp only at run ⊢; exact nested_restore_unpack wfS1.1 wfS1.2 legal3 run
 
 private theorem nested_restore_step {own : Option InputId} {calls : RestoreCalls} (ih : RestoreIH own calls)
     {self : inductive.Nested} {inp : parse.Input} {e : U32} {recmap : Slice (U32 × U32)}
@@ -7695,7 +7594,7 @@ private theorem nested_restore_step {own : Option InputId} {calls : RestoreCalls
     legal (MBody.evalWith_ofBody_ok spRun)
   obtain ⟨_, preSp⟩ := body_prefix _ _ (MBody.evalWith_ofBody_ok spRun)
   have legal1 := allReplies_suffix (preSp ▸ legal)
-  obtain ⟨s0, hs0, run⟩ := mbody_bind_lift_ok run
+  obtain ⟨s0, hs0, run⟩ := bind_lift_ok run
   change Result.ok inp.t.scope = Result.ok s0 at hs0
   cases Result.ok_injective hs0
   obtain ⟨nv, midNv, nvRun, run⟩ := MBody.evalWith_bind_ok run
@@ -7718,15 +7617,15 @@ private theorem nested_restore_step {own : Option InputId} {calls : RestoreCalls
   cases nv with
   | Const n empty =>
     dsimp only at s1Run ⊢
-    obtain ⟨i0, hi0, s1Run⟩ := mbody_bind_lift_ok s1Run
-    obtain ⟨⟨o, _⟩, ho, s1Run⟩ := mbody_bind_lift_ok s1Run
+    obtain ⟨i0, hi0, s1Run⟩ := bind_lift_ok s1Run
+    obtain ⟨⟨o, _⟩, ho, s1Run⟩ := bind_lift_ok s1Run
     rw [hi0, bind_ok, ho, bind_ok]
     simp only [Aeneas.Std.uncurry_apply_pair]
     cases o with
     | none =>
       dsimp only at s1Run ⊢
-      obtain ⟨i1, hi1, s1Run⟩ := mbody_bind_lift_ok s1Run
-      obtain ⟨⟨o1, _⟩, ho1, s1Run⟩ := mbody_bind_lift_ok s1Run
+      obtain ⟨i1, hi1, s1Run⟩ := bind_lift_ok s1Run
+      obtain ⟨⟨o1, _⟩, ho1, s1Run⟩ := bind_lift_ok s1Run
       rw [hi1, bind_ok, ho1, bind_ok]
       simp only [Aeneas.Std.uncurry_apply_pair]
       obtain ⟨s3, midS3, s3Run, s1Run⟩ := MBody.evalWith_bind_ok s1Run
@@ -7740,8 +7639,8 @@ private theorem nested_restore_step {own : Option InputId} {calls : RestoreCalls
           exact ⟨rfl, legal2, wf.terms, wf.levelMap⟩
         | none =>
           dsimp only at s3Run ⊢
-          obtain ⟨i2, hi2, s3Run⟩ := mbody_bind_lift_ok s3Run
-          obtain ⟨⟨o2, _⟩, ho2, s3Run⟩ := mbody_bind_lift_ok s3Run
+          obtain ⟨i2, hi2, s3Run⟩ := bind_lift_ok s3Run
+          obtain ⟨⟨o2, _⟩, ho2, s3Run⟩ := bind_lift_ok s3Run
           rw [hi2, bind_ok, ho2, bind_ok]
           simp only [Aeneas.Std.uncurry_apply_pair]
           cases o2 with
@@ -7753,11 +7652,11 @@ private theorem nested_restore_step {own : Option InputId} {calls : RestoreCalls
             obtain ⟨_, old, aux⟩ := t
             simp only [Aeneas.Std.uncurry_apply_pair]
             dsimp only at s3Run ⊢
-            obtain ⟨i3, hi3, s3Run⟩ := mbody_bind_lift_ok s3Run
+            obtain ⟨i3, hi3, s3Run⟩ := bind_lift_ok s3Run
             have hi3Eq : i3 = i1 := Result.ok_injective (hi3.symm.trans hi1)
             subst hi3Eq
-            obtain ⟨⟨o3, _⟩, ho3, s3Run⟩ := mbody_bind_lift_ok s3Run
-            obtain ⟨r0, hr0, s3Run⟩ := mbody_bind_lift_ok s3Run
+            obtain ⟨⟨o3, _⟩, ho3, s3Run⟩ := bind_lift_ok s3Run
+            obtain ⟨r0, hr0, s3Run⟩ := bind_lift_ok s3Run
             rw [bind_ok, ho3, bind_ok]
             simp only [Aeneas.Std.uncurry_apply_pair]
             rw [hr0, bind_ok]
@@ -7786,7 +7685,7 @@ private theorem nested_restore_step {own : Option InputId} {calls : RestoreCalls
           by_cases haux : (aux != 0#u32) = true
           · rw [dite_eq_left haux] at s1Run
             rw [ite_eq_left haux]
-            obtain ⟨s4, hs4, s1Run⟩ := mbody_bind_lift_ok s1Run
+            obtain ⟨s4, hs4, s1Run⟩ := bind_lift_ok s1Run
             rw [hs4, bind_ok]
             by_cases hlt : Slice.len s4 < self.np
             · rw [dite_eq_left hlt] at s1Run
@@ -7828,15 +7727,15 @@ private theorem nested_restore_loop_step {own : Option InputId} {calls : Restore
     inductive.Nested.restore_loop recmap n inp e f args n1 empty n2 empty1 aux nf template template1 s s1 iter =
       .ok out ∧ RestorePost inp out.2 := by
   rw [inductive.Nested.restore_loop.eq_def]
-  obtain ⟨⟨o, iter1⟩, ho, run⟩ := mbody_bind_lift_ok run
+  obtain ⟨⟨o, iter1⟩, ho, run⟩ := bind_lift_ok run
   obtain ⟨s2, mid2, stepRun, run⟩ := MBody.evalWith_bind_ok run
   rw [ho, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair]
   cases o with
   | none =>
     dsimp only at stepRun ⊢
-    obtain ⟨s3, hs3, stepRun⟩ := mbody_bind_lift_ok stepRun
-    obtain ⟨s4, hs4, stepRun⟩ := mbody_bind_lift_ok stepRun
+    obtain ⟨s3, hs3, stepRun⟩ := bind_lift_ok stepRun
+    obtain ⟨s4, hs4, stepRun⟩ := bind_lift_ok stepRun
     obtain ⟨⟨r0, inp1⟩, midA, callA, stepRun⟩ := MBody.evalWith_bind_ok stepRun
     obtain ⟨⟨_, preA⟩, hsrcA, hpostA⟩ := restore_ih_all ih wf legal (MBody.evalWith_call_ok callA)
     have legalA := allReplies_suffix (preA ▸ legal)
@@ -7858,7 +7757,7 @@ private theorem nested_restore_loop_step {own : Option InputId} {calls : Restore
         ⟨ht1, hu1.symm ▸ hpostA.2.1, hpostA.2.2.1, hpostA.2.2.2⟩⟩
   | some a =>
     dsimp only at stepRun ⊢
-    obtain ⟨s3, hs3, stepRun⟩ := mbody_bind_lift_ok stepRun
+    obtain ⟨s3, hs3, stepRun⟩ := bind_lift_ok stepRun
     change Result.ok inp.t.scope = Result.ok s3 at hs3
     cases Result.ok_injective hs3
     obtain ⟨nv, midNv, nvRun, stepRun⟩ := MBody.evalWith_bind_ok stepRun
@@ -7925,7 +7824,7 @@ private theorem nested_restore_all_loop_step {own : Option InputId} {calls : Res
         .ok (out, rest)) :
     inductive.Nested.restore_all_loop recmap iter self inp acc = .ok out ∧ RestorePost inp out.2 := by
   rw [inductive.Nested.restore_all_loop.eq_def]
-  obtain ⟨⟨o, iter1⟩, ho, run⟩ := mbody_bind_lift_ok run
+  obtain ⟨⟨o, iter1⟩, ho, run⟩ := bind_lift_ok run
   rw [ho, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair]
   cases o with
@@ -7945,7 +7844,7 @@ private theorem nested_restore_all_loop_step {own : Option InputId} {calls : Res
       exact ⟨rfl, hpost1⟩
     | Ok val =>
       dsimp only at run ⊢
-      obtain ⟨acc1, hpush, run⟩ := mbody_bind_lift_ok run
+      obtain ⟨acc1, hpush, run⟩ := bind_lift_ok run
       obtain ⟨_, hsrc2, hpost2⟩ := restore_ih_all_loop ih (wf.ofPost hpost1) legal1 (MBody.evalWith_call_ok run)
       exact ⟨bind_ok_of hpush hsrc2, hpost1.trans hpost2⟩
 
@@ -7970,7 +7869,7 @@ private theorem nested_restore_mutual_src {own : Option InputId} (i : Fin 4) (p 
     change RestoreInputs inp at wf
     change inductive.Nested.restore_all self inp es recmap = .ok out ∧ RestorePost inp out.2
     rw [inductive.Nested.restore_all.eq_def]
-    obtain ⟨iter, hiter, run⟩ := mbody_bind_lift_ok run
+    obtain ⟨iter, hiter, run⟩ := bind_lift_ok run
     obtain ⟨_, hsrc, hpost⟩ := restore_ih_all_loop ih wf legal (MBody.evalWith_call_ok run)
     exact ⟨bind_ok_of hiter hsrc, hpost⟩
   · rcases p with ⟨recmap, n, inp, e, f, args, n1, empty, n2, empty1, aux, nf, template, template1, s, s1, iter⟩
@@ -8017,7 +7916,7 @@ private theorem nested_restore_binders_src {own : Option InputId} {self : induct
     intro _ ⟨rm, it, n0, inp, e0, lam⟩ calls ih start value finish lrun
     refine ⟨member_prefix (fun j x q w rest hr => (ih j x q w rest hr).1) _ _ lrun, fun wf0 leg0 => ?_⟩
     rw [inductive.Nested.restore_binders_loop.eq_def]
-    obtain ⟨⟨o, it1⟩, ho, lrun⟩ := mbody_bind_lift_ok lrun
+    obtain ⟨⟨o, it1⟩, ho, lrun⟩ := bind_lift_ok lrun
     cases o with
     | none =>
       obtain ⟨⟨r0, inp1⟩, _, rRun, lrun⟩ := MBody.evalWith_bind_ok lrun
@@ -8035,7 +7934,7 @@ private theorem nested_restore_binders_src {own : Option InputId} {self : induct
         exact ⟨bind_ok_of ho (bind_ok_of hr0 (bind_ok_of hb rfl)),
           hpost1.trans ⟨ht2, hlm2, henv2, hviews2⟩⟩
     | some p =>
-      obtain ⟨s1, hs1, lrun⟩ := mbody_bind_lift_ok lrun
+      obtain ⟨s1, hs1, lrun⟩ := bind_lift_ok lrun
       change Result.ok inp.t.scope = Result.ok s1 at hs1
       cases Result.ok_injective hs1
       obtain ⟨nv0, _, nv0Run, lrun⟩ := MBody.evalWith_bind_ok lrun
@@ -8043,7 +7942,7 @@ private theorem nested_restore_binders_src {own : Option InputId} {self : induct
         leg0 (MBody.evalWith_ofBody_ok nv0Run)
       obtain ⟨_, preNv0⟩ := body_prefix _ _ (MBody.evalWith_ofBody_ok nv0Run)
       have leg1 := allReplies_suffix (preNv0 ▸ leg0)
-      obtain ⟨s2, hs2, lrun⟩ := mbody_bind_lift_ok lrun
+      obtain ⟨s2, hs2, lrun⟩ := bind_lift_ok lrun
       cases s2 with
       | inr p1 =>
         cases Result.ok_injective (MBody.evalWith_lift_ok lrun).1
@@ -8111,15 +8010,15 @@ private theorem nested_restore_recursor_src {own : Option InputId} {self : induc
           intro _ ⟨rm, it, n0, inp, acc⟩ calls ih start value finish lr
           refine ⟨member_prefix (fun j x q w rest hr => (ih j x q w rest hr).1) _ _ lr, fun wf0 leg0 => ?_⟩
           rw [inductive.Nested.restore_recursor_loop.eq_def]
-          obtain ⟨⟨o0, it1⟩, ho0, lr⟩ := mbody_bind_lift_ok lr
+          obtain ⟨⟨o0, it1⟩, ho0, lr⟩ := bind_lift_ok lr
           cases o0 with
           | none =>
             cases Result.ok_injective (MBody.evalWith_lift_ok lr).1
             exact ⟨bind_ok_of ho0 rfl, RestorePost.refl inp wf0⟩
           | some rule =>
-            obtain ⟨i1, hi1, lr⟩ := mbody_bind_lift_ok lr
-            obtain ⟨⟨o1, _⟩, ho1, lr⟩ := mbody_bind_lift_ok lr
-            obtain ⟨ctor, hctor, lr⟩ := mbody_bind_lift_ok lr
+            obtain ⟨i1, hi1, lr⟩ := bind_lift_ok lr
+            obtain ⟨⟨o1, _⟩, ho1, lr⟩ := bind_lift_ok lr
+            obtain ⟨ctor, hctor, lr⟩ := bind_lift_ok lr
             obtain ⟨⟨r1, inp2⟩, _, r1Run, lr⟩ := MBody.evalWith_bind_ok lr
             obtain ⟨hr1, hp1⟩ := nested_restore_binders_src wf0 leg0 (MBody.evalWith_ofBody_ok r1Run)
             obtain ⟨_, pre1⟩ := body_prefix _ _ (MBody.evalWith_ofBody_ok r1Run)
@@ -8129,7 +8028,7 @@ private theorem nested_restore_recursor_src {own : Option InputId} {self : induc
               cases Result.ok_injective (MBody.evalWith_lift_ok lr).1
               exact ⟨bind_ok_of ho0 (bind_ok_of hi1 (bind_ok_of ho1 (bind_ok_of hctor (bind_ok_of hr1 rfl)))), hp1⟩
             | Ok v1 =>
-              obtain ⟨acc1, hpush, lr⟩ := mbody_bind_lift_ok lr
+              obtain ⟨acc1, hpush, lr⟩ := bind_lift_ok lr
               obtain ⟨hrec, hp2⟩ := (ih () (rm, it1, n0, inp2, acc1) _ value finish
                 (MBody.evalWith_call_ok lr)).2 (wf0.ofPost hp1) leg1
               refine ⟨bind_ok_of ho0 (bind_ok_of hi1 (bind_ok_of ho1 (bind_ok_of hctor
@@ -8190,7 +8089,7 @@ private theorem nested_restore_recursors_src {own : Option InputId} {self : indu
     intro _ ⟨rm, it, n0, inp, acc⟩ calls ih start value finish lrun
     refine ⟨member_prefix (fun j x q w rest hr => (ih j x q w rest hr).1) _ _ lrun, fun wf0 leg0 => ?_⟩
     rw [inductive.Nested.restore_recursors_loop.eq_def]
-    obtain ⟨⟨o, it1⟩, ho, lrun⟩ := mbody_bind_lift_ok lrun
+    obtain ⟨⟨o, it1⟩, ho, lrun⟩ := bind_lift_ok lrun
     cases o with
     | none =>
       cases Result.ok_injective (MBody.evalWith_lift_ok lrun).1
@@ -8205,7 +8104,7 @@ private theorem nested_restore_recursors_src {own : Option InputId} {self : indu
         cases Result.ok_injective (MBody.evalWith_lift_ok lrun).1
         exact ⟨bind_ok_of ho (bind_ok_of hr0 rfl), hp1⟩
       | Ok val =>
-        obtain ⟨acc1, hpush, lrun⟩ := mbody_bind_lift_ok lrun
+        obtain ⟨acc1, hpush, lrun⟩ := bind_lift_ok lrun
         obtain ⟨hrec, hp2⟩ := (ih () (rm, it1, n0, inp1, acc1) _ value finish
           (MBody.evalWith_call_ok lrun)).2 (wf0.ofPost hp1) leg1
         exact ⟨bind_ok_of ho (bind_ok_of hr0 (bind_ok_of hpush hrec)), hp1.trans hp2⟩)
