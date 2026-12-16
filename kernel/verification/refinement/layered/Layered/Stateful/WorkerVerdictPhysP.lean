@@ -23,7 +23,7 @@ native-stop branch, every iteration of `nbe.diagnostic.exception` (including `ty
 `quote`, `export_level`, `instantiate_levels`, `subst_many`, `exact_vars`, `lookup`,
 `binder_failure`, and `source_binder`), and both `error.ErrorDiagnostic.attach` sites.
 This file also proves the quotation worker frame `engine_quote_worker_phys_runP` and uses
-`EvalPollSimWorkerSpecs.engine_ty_value_worker_phys_runP` (frame §4.1, plan §4 row 4).
+`engine_ty_value_worker_phys_runP` in EvalPollSimWorkerSpecs.lean (frame §4.1, plan §4 row 4).
 -/
 
 set_option autoImplicit false
@@ -2148,27 +2148,9 @@ private theorem workerDiagnosticTerm_physP {own : Option InputId} {rows : U32 �
       cases Result.ok_injective done
       have hsrc := Leap.Host.Transfer.term.Terms.node_src hp1.wf.storeWF hp1.wf.termLevelsWF
         hp1.phys.terms.store.hints.hintBasesUnpacked legal1 nodeRun
-      obtain ⟨ht', hpre, hb2, htn⟩ := terms_node_terms_frame hp1.phys.terms hsrc
       obtain ⟨_, cut2⟩ := body_prefix _ _ nodeRun
-      have hwf2 : EvalTransferWF { en1 with t := t' } := {
-        storeWF := ht'.store.terms.store
-        termLevelsWF := ht'.levels.mem
-        termLevelMapFlat := fun fm hfm => hp1.wf.termLevelMapFlat fm ((terms_node_mapKeep hsrc).symm.trans hfm)
-        hintHeadsFlat := fun fm hfm => by
-          change t'.scope.hints.heads.base.flat = some fm at hfm
-          rw [ht'.store.hints.headsFlat] at hfm; cases hfm
-        hintPrevFlat := fun fm hfm => by
-          change t'.scope.hints.previous.base.flat = some fm at hfm
-          rw [ht'.store.hints.prevFlat] at hfm; cases hfm
-        namesWF := hp1.wf.namesWF
-        declsFlat := hp1.wf.declsFlat
-        nameMapFlat := hp1.wf.nameMapFlat
-        storeLevelsWF := hp1.wf.storeLevelsWF
-        storeLevelMapFlat := hp1.wf.storeLevelMapFlat
-      }
-      have hcore2 : WorkerVerdictCorePost en1 { en1 with t := t' } :=
-        ⟨hp1.phys.withTerms ht' hpre, hpre, rfl, rfl, hwf2, rfl,
-          terms_node_strs_eq (fun _ h => by cases h) hsrc⟩
+      obtain ⟨hcore2, hb2, htn⟩ :=
+        workerTerms_node_core hp1.wf hp1.phys (by intro str h; cases h) hsrc
       refine ⟨hp1.core.trans hcore2, fun hproj hW => ?_, (fun _ h => by cases h; exact hb2),
         allReplies_suffix (cut2 ▸ legal1)⟩
       have hW1 := hp1.1.2.1 hW
@@ -2599,7 +2581,7 @@ private theorem workerException_physP {own : Option InputId} {rows : U32 → Opt
 string-arena, and error-attachment run frame for `nbe.diagnostic.verdict` on both `.Ok` and
 `.Err` verdicts (including `take_failure`, native-stop, every iteration of `exception`, and
 both `error.ErrorDiagnostic.attach` sites), using this file's `engine_quote_worker_phys_runP`
-and `EvalPollSimWorkerSpecs.engine_ty_value_worker_phys_runP`. -/
+and `engine_ty_value_worker_phys_runP` in EvalPollSimWorkerSpecs.lean. -/
 theorem diagnostic_verdict_phys_frameP {α : Type}
     {own : Option InputId} {rows : U32 → Option env.Decl}
     {en en' : nbe.Engine} {r : core.result.Result α nbe.Fail}
