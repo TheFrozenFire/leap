@@ -341,8 +341,6 @@ fn build_with(
         && layout.dep_end == layout.deps
         && kernel_worker.is_ok()
         && let Some(cache_ref) = cache.as_ref()
-        && super::checkpoint::has_ws_kernel_candidates(cache_source)
-        && let Some(dep_sections) = try_read_dep_kernel_sections(&set, cache_source)
     {
         let ci = super::checkpoint::CacheInputs {
             cache: cache_ref,
@@ -354,13 +352,16 @@ fn build_with(
             leap_only,
         };
         let mut precomputed = super::checkpoint::precompute_user_cache(&layout, &selected, &ci);
-        if let Some(pre) = super::checkpoint::select_reusable_ws_kernel(
-            cache_source,
-            &dep_sections,
-            &layout,
-            &selected,
-            &precomputed,
-        ) {
+        if super::checkpoint::has_ws_kernel_candidates(cache_source)
+            && let Some(dep_sections) = try_read_dep_kernel_sections(&set, cache_source)
+            && let Some(pre) = super::checkpoint::select_reusable_ws_kernel(
+                cache_source,
+                &dep_sections,
+                &layout,
+                &selected,
+                &precomputed,
+            )
+        {
             let ws_names = pre.manifest_names();
             if let Some(old_to_new) = layout.align_to_ws_kernel(&ws_names, &mut selected) {
                 precomputed.remap(&old_to_new, layout.names.len());

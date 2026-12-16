@@ -2341,7 +2341,7 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
     loop {
         match requests(kernel.as_mut().unwrap(), &mut input, &mut output, &mut endpoint, &mut frozen, process_trust())? {
             Stop::Fork(name) => {
-                let session = open_session(kernel.as_mut().unwrap(), &mut frozen, &mut endpoint.changed, &name);
+                let session = open_session(kernel.as_mut().unwrap(), &mut frozen, &mut endpoint.changed, endpoint.replayed_count, &name);
                 send(&mut output, &endpoint.response(session.map(|id| id.bytes()), None, false))?;
             }
             Stop::StartWriteImage(path, sections) => {
@@ -3082,10 +3082,9 @@ fn start_write_image(
 
 /// Open a session for a client that connects at the abstract socket `name`, from the base's input as it is now: frozen
 /// again when a request changed it since the last freeze, the base going on with a thaw of it.
-fn open_session(kernel: &mut Kernel, frozen: &mut Option<std::sync::Arc<leap_kernel::snapshot::Frozen>>, changed: &mut bool, name: &str) -> Result<EndpointId, String> {
+fn open_session(kernel: &mut Kernel, frozen: &mut Option<std::sync::Arc<leap_kernel::snapshot::Frozen>>, changed: &mut bool, replayed_count: usize, name: &str) -> Result<EndpointId, String> {
     if *changed || frozen.is_none() {
-        let count = LATEST_FROZEN.lock().unwrap().as_ref().map_or(0, |(_, c)| *c);
-        publish_frozen(kernel, frozen, changed, count)?;
+        publish_frozen(kernel, frozen, changed, replayed_count)?;
     }
     open_session_from_frozen(frozen.clone().expect("the frozen base"), name)
 }

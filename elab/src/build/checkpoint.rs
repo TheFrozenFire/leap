@@ -980,7 +980,7 @@ impl<'a> Zygote<'a> {
                 module_digests[j] = Some(d);
             }
         }
-        let mut zygote = Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, root: lanes.root.clone(), restages: 0,
+        Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, root: lanes.root.clone(), restages: 0,
             simp_restages: 0, last_simp_file: None, inst_restages: 0, last_inst_file: None, installed_count: 0,
             learned: Default::default(), persisted_learned: Default::default(), prepared_since_ir_release: 0, cache,
             uncached: vec![false; n], unrecorded, module_keys, published: vec![None; n], parser_reports: Default::default(), lane_module: vec![None; lanes.count],
@@ -991,8 +991,7 @@ impl<'a> Zygote<'a> {
             deferred_preexisting, ws_kernel_capture: None, ws_kernel_fallback: None, precomputed_hits,
             module_digests, iface_hit: vec![false; n], iface_keys: vec![None; n],
             exact_set: std::env::var_os("LEAP_EXACT_SET").is_some_and(|v| v == "1"),
-            baseline_overrides, baseline_consistent };
-        zygote
+            baseline_overrides, baseline_consistent }
     }
 
     /// Close this zygote's file descriptors in a forked lane and leak its inherited heap collections so dropping
@@ -3769,7 +3768,6 @@ fn resolve_kernel_baseline(
     }
     let mut needed = vec![false; n];
     let mut non_mod_reach = vec![false; n];
-    let mut meta_reach = vec![false; n];
     let mut any_unpublished = false;
     for u in layout.deps..n {
         if !selected[u] || hits[u].as_ref().and_then(|o| o.as_ref()).is_some() {
@@ -3781,9 +3779,6 @@ fn resolve_kernel_baseline(
             needed[*j] = true;
             if u_non_mod || flags.contains('a') {
                 non_mod_reach[*j] = true;
-            }
-            if flags.contains('m') {
-                meta_reach[*j] = true;
             }
         }
     }
@@ -3798,9 +3793,6 @@ fn resolve_kernel_baseline(
             needed[*j] = true;
             if non_mod_reach[d] || flags.contains('a') {
                 non_mod_reach[*j] = true;
-            }
-            if meta_reach[d] || flags.contains('m') {
-                meta_reach[*j] = true;
             }
         }
     }
@@ -3873,8 +3865,8 @@ fn resolve_kernel_baseline(
                 && let Ok(data) = crate::json::from_slice_deep::<ModuleData>(mod_bytes)
                 && let Some(v0_self) = data.self_digests
                 && v0_self.pub_hash == hk.digests.self_d.pub_hash
+                && v0_self.meta_hash == hk.digests.self_d.meta_hash
                 && v0_self.kernel_pub_hash == hk.digests.self_d.kernel_pub_hash
-                && (!meta_reach[k] || v0_self.meta_hash == hk.digests.self_d.meta_hash)
                 && v0_art.header.module == layout.names[k]
                 && v0_art.header.direct.len() == layout.imports[k].len()
                 && v0_art.header.direct.iter().zip(&layout.imports[k]).all(|(d, (j, flags))| {

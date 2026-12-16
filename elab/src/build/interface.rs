@@ -720,7 +720,7 @@ mod tests {
 
         // Changing a public theorem's proof to depend on `sorryAx` preserves pub_hash but MUST change kernel_pub_hash.
         let sorry_name = st.names.of("sorryAx");
-        let sorry_expr = st.const_(sorry_name, crate::term::Levels::EMPTY);
+        let sorry_expr = st.cnst(sorry_name, &[]);
         let pub_thm_sorry = Const {
             kind: Kind::Thm { value: LazyExpr::ready(sorry_expr), all: Block::Alone },
             ..pub_thm_v1.clone()
