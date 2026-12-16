@@ -22219,15 +22219,15 @@ private theorem denotesGeneratedMember_bounds {s : parse.Input} {resolve : GenHe
     rawRules, owner, np, ni, nm, nmin, hkind, howner, _, _, _, _, hrules⟩ := h
   refine ⟨⟨denotesName_lt_names hnt hname, ?_, ?_⟩, ⟨denotesTerm_lt_scope hst hty, ?_⟩, hsafe, hpart, ?_⟩
   · intro p hp
-    obtain ⟨_, hd⟩ := forall₂_exists_left hparams p hp
+    obtain ⟨_, hd⟩ := forall₂_mem_right_mem hparams p hp
     exact denotesName_lt_names hnt hd
   · rw [hkind]
     refine ⟨denotesName_lt_names hnt howner, fun r hr => ?_⟩
-    obtain ⟨_, hd, _, _⟩ := forall₂_exists_left hrules r hr
+    obtain ⟨_, hd, _, _⟩ := forall₂_mem_right_mem hrules r hr
     exact denotesName_lt_names hnt hd
   · rw [hkind]
     intro r hr
-    obtain ⟨_, _, _, _, _, hd⟩ := forall₂_exists_left hrules r hr
+    obtain ⟨_, _, _, _, _, hd⟩ := forall₂_mem_right_mem hrules r hr
     exact denotesTerm_lt_scope hst hd
   · intro str hq
     rw [hkind] at hq
@@ -22385,7 +22385,12 @@ private theorem n6_safe_refs {restoredChecked out : parse.Input} {g : RepGhost}
   · have hnotW : m ∉ (alloc.vec.Vec.deref without).val.map (·.name) := by
       simpa only [hwithoutVal, List.map_map, Function.comp_def, Layered.Check.clearRules_name] using hmem
     have hbase : rowsAfter g.rows ds m = some d0 := by
-      simpa only [rowsAfter, foldl_update_not_mem _ _ hnotW] using hd0
+      have hnotW' : ∀ x ∈ (alloc.vec.Vec.deref without).val, x.name ≠ m := by
+        intro x hx hxm
+        exact hnotW (List.mem_map.mpr ⟨x, hx, hxm⟩)
+      have hfl := foldl_update_eq_of_forall_ne (·.name) id (alloc.vec.Vec.deref without).val
+        (rowsAfter g.rows ds) m hnotW'
+      simpa only [rowsAfter] using hfl.symm.trans hd0
     exact ⟨d0, hsubCurOut m d0 hbase, hsafe0, hpart0⟩
 
 /-- m3-inductive §2.2 N6. The restored checks can refuse. On success the installed rows denote
@@ -22424,7 +22429,7 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
       DeclNamesIn (arenaLen cur.env.names) d ∧ DeclHandlesIn cur.t d ∧
         d.unsafe_ = false ∧ d.«partial» = false ∧ ∀ str, d.kind ≠ .Quot str := by
     intro d hd
-    obtain ⟨v, hdv⟩ := forall₂_exists_left hden d hd
+    obtain ⟨v, hdv⟩ := forall₂_mem_right_mem hden d hd
     exact denotesGeneratedMember_bounds hmid.store.keys.tables hmid.store.terms.store hdv
   have hwithoutVal : (alloc.vec.Vec.deref without).val = restored.val.map Layered.Check.clearRules := by
     simpa only [vec_deref_val] using without_rules_val hwithout
@@ -22468,7 +22473,10 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
   have subCurDecl : ∀ n d, rowsAfter g.rows ds n = some d → rowsDecl n = some d := by
     intro n d hnd
     have hnot : n ∉ (alloc.vec.Vec.deref without).val.map (·.name) := disjDecl n d hnd
-    exact (foldl_update_not_mem (alloc.vec.Vec.deref without).val _ hnot).trans hnd
+    exact (foldl_update_eq_of_forall_ne (·.name) id (alloc.vec.Vec.deref without).val
+      (rowsAfter g.rows ds) n (by
+        intro x hx hxn
+        exact hnot (List.mem_map.mpr ⟨x, hx, hxn⟩))).trans hnd
   have rowsKeptDecl : RowsKept cur.env declared.env := by
     intro n d hd
     have hnd := Result.ok_injective ((hmid.store.envRows.map n).symm.trans hd)
@@ -22643,7 +22651,9 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
     have hnot : n ∉ restored.val.map (·.name) := by
       simpa only [hwithoutVal, List.map_map, Function.comp_def, Layered.Check.clearRules_name] using disjDecl n d hnd
     rw [rowsAfter_append]
-    exact (foldl_update_not_mem restored.val _ hnot).trans hnd
+    exact (foldl_update_eq_of_forall_ne (·.name) id restored.val (rowsAfter g.rows ds) n (by
+      intro x hx hxn
+      exact hnot (List.mem_map.mpr ⟨x, hx, hxn⟩))).trans hnd
   have rowsKeptCurOut : RowsKept cur.env out.env := by
     intro n d hd
     have hnd := Result.ok_injective ((hmid.store.envRows.map n).symm.trans hd)
@@ -22690,8 +22700,19 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
             simp [rowsAfter_append, rowsDecl, hr, hrw]
           · have hnotW : n ∉ (alloc.vec.Vec.deref without).val.map (·.name) := by
               simpa only [hwithoutVal, List.map_map, Function.comp_def, Layered.Check.clearRules_name] using hm
-            simp [rowsDecl, rowsAfter, foldl_update_not_mem _ _ hm,
-              foldl_update_not_mem _ _ hnotW]
+            have hm' : ∀ x ∈ restored.val, x.name ≠ n := by
+              intro x hx hxn
+              exact hm (List.mem_map.mpr ⟨x, hx, hxn⟩)
+            have hnotW' : ∀ x ∈ (alloc.vec.Vec.deref without).val, x.name ≠ n := by
+              intro x hx hxn
+              exact hnotW (List.mem_map.mpr ⟨x, hx, hxn⟩)
+            have hfold1 : rowsAfter (rowsAfter g.rows ds) restored.val n = rowsAfter g.rows ds n :=
+              foldl_update_eq_of_forall_ne (·.name) id restored.val (rowsAfter g.rows ds) n hm'
+            have hfold2 : rowsAfter (rowsAfter g.rows ds) (alloc.vec.Vec.deref without).val n =
+                rowsAfter g.rows ds n :=
+              foldl_update_eq_of_forall_ne (·.name) id (alloc.vec.Vec.deref without).val
+                (rowsAfter g.rows ds) n hnotW'
+            simp [rowsAfter_append, rowsDecl, hfold1, hfold2]
         have hck : ∀ n,
             storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
               U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)

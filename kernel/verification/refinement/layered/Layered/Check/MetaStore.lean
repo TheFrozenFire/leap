@@ -42,15 +42,6 @@ theorem foldl_update_mem_index {α : Type} (key : α → U32) (val : α → env.
     exact .inl ⟨j, hj, hkn, hdv⟩
   · exact .inr hbase
 
-theorem foldl_update_eq_of_forall_ne {α : Type} (key : α → U32) (val : α → env.Decl) :
-    ∀ (xs : List α) (base : U32 → Option env.Decl) (n : U32),
-      (∀ x ∈ xs, key x ≠ n) →
-      xs.foldl (fun (r : U32 → Option env.Decl) (x : α) => Function.update r (key x) (some (val x))) base n = base n
-  | [], _, _, _ => rfl
-  | x :: xs, base, n, hne => by
-    rw [List.foldl_cons, foldl_update_eq_of_forall_ne key val xs _ n (fun y hy => hne y (List.mem_cons_of_mem _ hy))]
-    exact Function.update_of_ne (Ne.symm (hne x List.mem_cons_self)) _ _
-
 /-- A `foldl` of updates with distinct names holds each written row at its name. -/
 theorem foldl_update_nodup_get {r : U32 → Option env.Decl} :
     ∀ (ds : List env.Decl), (ds.map (·.name)).Nodup → ∀ d ∈ ds,
