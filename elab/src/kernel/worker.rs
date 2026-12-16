@@ -3716,7 +3716,7 @@ fn take_named(refused: &mut Vec<Refusal>, names: &[WireName]) -> Vec<Refusal> {
 /// A declaration the kernel refused in a `Check`, and what Lean's `addAsAxiom` put in its place.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Refusal {
-    name: WireName,
+    pub(crate) name: WireName,
     /// The kernel's error.
     pub message: String,
     /// Its structured exception, read before the refused declaration was rolled back.
