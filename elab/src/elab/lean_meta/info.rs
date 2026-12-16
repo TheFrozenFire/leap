@@ -95,6 +95,8 @@ struct TacticRoots {
 pub struct FrozenContexts {
     owned: FxHashMap<usize, (Obj<MetavarContext>, ContextStorage)>,
     live_after_sweep: usize,
+    frozen_trees: FxHashMap<usize, Obj<lean::InfoTree>>,
+    trees_after_sweep: usize,
     inst_caches: FxHashMap<usize, super::terms::Instantiated>,
     inst_entries: usize,
 }
@@ -109,6 +111,30 @@ impl FrozenContexts {
     /// This context's bindings are materialized Lean objects and can be read without the engine.
     pub(super) fn is_frozen(&self, m: Ref<'_, MetavarContext>) -> bool {
         matches!(self.owned.get(&m.addr()), Some((_, ContextStorage::Frozen)))
+    }
+
+    /// Whether `t` was already materialized as a frozen top-level `InfoTree`.
+    pub(super) fn is_frozen_tree(&self, t: Ref<'_, lean::InfoTree>) -> bool {
+        self.frozen_trees.contains_key(&t.addr())
+    }
+
+    fn sweep_frozen_trees(&mut self) {
+        loop {
+            let before = self.frozen_trees.len();
+            self.frozen_trees.retain(|_, o| !o.is_exclusive());
+            if self.frozen_trees.len() == before {
+                break;
+            }
+        }
+        self.trees_after_sweep = self.frozen_trees.len();
+    }
+
+    /// Record `t` as a frozen top-level `InfoTree` while any external reader holds it.
+    pub(super) fn insert_frozen_tree(&mut self, t: Ref<'_, lean::InfoTree>) {
+        if self.frozen_trees.len() >= self.trees_after_sweep.saturating_mul(2).max(64) {
+            self.sweep_frozen_trees();
+        }
+        self.frozen_trees.entry(t.addr()).or_insert_with(|| t.to_owned());
     }
 
     /// Take the instantiation memo cached for frozen context `m`, if `m` is frozen.
@@ -148,6 +174,8 @@ impl FrozenContexts {
     pub(super) fn clear(&mut self) {
         self.owned.clear();
         self.live_after_sweep = 0;
+        self.frozen_trees.clear();
+        self.trees_after_sweep = 0;
         self.inst_caches.clear();
         self.inst_entries = 0;
     }
@@ -156,6 +184,7 @@ impl FrozenContexts {
         // Readers, including deferred linters, can hold a context after its command returns. Release
         // contexts only this set holds once the set doubles (a persistent context is not exclusive).
         if self.owned.len() >= self.live_after_sweep.saturating_mul(2).max(64) {
+            self.sweep_frozen_trees();
             self.owned.retain(|_, (o, _)| !o.is_exclusive());
             self.live_after_sweep = self.owned.len();
             let owned = &self.owned;
@@ -177,7 +206,9 @@ impl FrozenContexts {
 
     pub(super) fn forget_tactics(&mut self) {
         // A large declaration can leave the insertion sweep threshold above the rest
-        // of the module's context count. Keep frozen contexts only for surviving readers.
+        // of the module's context count. Sweep frozen trees first so their dropped
+        // references release any MetavarContexts only they held.
+        self.sweep_frozen_trees();
         self.owned.retain(|_, (m, storage)| matches!(storage, ContextStorage::Frozen) && !m.is_exclusive());
         self.live_after_sweep = self.owned.len();
         self.inst_caches.clear();
@@ -1497,7 +1528,9 @@ fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<Obj<lean::InfoTree>> {
         }
         Tree::Lean(t) => {
             let t = t.0.clone();
-            if rt.host.info_conv.as_ref().is_some_and(|c| c.live) {
+            if rt.host.info_conv.as_ref().is_some_and(|c| c.live)
+                || rt.host.frozen_mctxs.is_frozen_tree(t.borrow())
+            {
                 return Ok(t);
             }
             let frozen = freeze_info_tree_in(rt, None, t.borrow())?;
@@ -1564,7 +1597,12 @@ fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment,
                 rt.host.info_projection = c.last_projection.take();
                 rt.host.info_history = std::mem::take(&mut c.tactic_history);
             }
-            if !live { c.declare(rt)?; }
+            if !live {
+                c.declare(rt)?;
+                for t in &ts {
+                    rt.host.frozen_mctxs.insert_frozen_tree(t.0.borrow());
+                }
+            }
             Ok(ts)
         })
     });
@@ -2032,6 +2070,11 @@ fn freeze_partial_context_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Option<Ref<'_, Me
 /// with pointer-identity short-circuiting for unchanged subtrees.
 fn freeze_info_tree_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Option<Ref<'_, MetavarContext>>, t: Ref<'_, lean::InfoTree>) -> R<Obj<lean::InfoTree>> {
     use lean::{InfoTreeView as TV, PartialContextInfoView as CV};
+    if rt.host.frozen_mctxs.is_frozen_tree(t)
+        && (mctx.is_none() || matches!(t.view(), TV::Context(c) if matches!(c.i().view(), CV::CommandCtx(_))))
+    {
+        return Ok(t.to_owned());
+    }
     match t.view() {
         TV::Context(c) => {
             let pci = c.i();
@@ -2186,20 +2229,37 @@ pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: Ref<'_, lean_rt
 /// hold the trees the native elaborator gave it live, frozen (`Leap.freezeInfoTree`) before a command the code has
 /// the native elaborator elaborate ends the declaration their terms are of.
 pub(super) fn freeze_command_trees<C: Core>(rt: &mut Rt<H<C>>, cell: Ref<'_, lean_rt::view::StRef<lean_rt::views::CommandState>>) -> R<()> {
-    let ts: Vec<Tree> = cell.with_value(rt, |st| {
-        let mut elems = Vec::new();
-        state::pa_elems(st.info_state().trees(), &mut elems);
-        elems.into_iter().map(|t| Tree::Lean(LeanTree(t.to_owned()))).collect()
+    let mut elems: Vec<Obj<lean::InfoTree>> = Vec::new();
+    let mut unfrozen_idx: Vec<usize> = Vec::new();
+    let mut unfrozen_ts: Vec<Tree> = Vec::new();
+    cell.with_value(rt, |st| {
+        let mut borrowed = Vec::new();
+        state::pa_elems(st.info_state().trees(), &mut borrowed);
+        if borrowed.iter().all(|t| rt.host.frozen_mctxs.is_frozen_tree(*t)) {
+            return;
+        }
+        elems.reserve(borrowed.len());
+        for (i, t) in borrowed.into_iter().enumerate() {
+            let owned = t.to_owned();
+            if !rt.host.frozen_mctxs.is_frozen_tree(t) {
+                unfrozen_idx.push(i);
+                unfrozen_ts.push(Tree::Lean(LeanTree(owned.clone())));
+            }
+            elems.push(owned);
+        }
     });
-    if ts.is_empty() {
+    if unfrozen_ts.is_empty() {
         return Ok(());
     }
-    let frozen: Vec<Obj<lean::InfoTree>> = convert(rt, &ts, &InfoAssignment::default())?.into_iter().map(|t| t.0).collect();
+    let frozen = convert(rt, &unfrozen_ts, &InfoAssignment::default())?;
+    for (i, f) in unfrozen_idx.into_iter().zip(frozen) {
+        elems[i] = f.0;
+    }
     cell.take_with(rt, |_, st| {
         let mut st = st.into_mut();
         st.update_info_state(|is| {
             let mut is = is.into_mut();
-            is.set_trees(state::pa_from_vec(frozen));
+            is.set_trees(state::pa_from_vec(elems));
             is.into_obj()
         });
         Ok((st.into_obj(), ()))
@@ -2363,6 +2423,23 @@ mod tests {
                 let lean_frozen = lean_rt::calls::freeze_info_tree(rt, tree_orig.clone()).unwrap();
                 rt.host.info_conv = None;
                 assert!(obj_eq(rust_frozen.borrow().erase(), lean_frozen.borrow().erase()), "freeze_info_tree_in mismatch");
+
+                // 5. Frozen trees short-circuit pointer-identically and are swept once external readers drop them.
+                rt.host.frozen_mctxs.insert_frozen_tree(rust_frozen.borrow());
+                assert!(rt.host.frozen_mctxs.is_frozen_tree(rust_frozen.borrow()));
+                let uniq2 = Obj::<lean::Name>::of_str("_uniq");
+                let ngen2 = Obj::<lean::Name>::of_str("_leap_test_ngen2");
+                rt.host.info_conv = Some(Box::new(Conv::new([uniq2.clone(), uniq2.clone(), uniq2, ngen2], [4000, 5000, 6000], Obj::scalar(0), Some(empty_m.clone()), None, false, false)));
+                let refrozen = freeze_info_tree_in(rt, None, rust_frozen.borrow()).unwrap();
+                rt.host.info_conv = None;
+                assert!(refrozen.borrow().same(rust_frozen.borrow()), "already-frozen tree should short-circuit");
+                drop(refrozen);
+                let frozen_addr = rust_frozen.borrow().addr();
+                drop(rust_frozen);
+                drop(lean_frozen);
+                drop(tree_orig);
+                rt.host.frozen_mctxs.forget_tactics();
+                assert!(!rt.host.frozen_mctxs.frozen_trees.contains_key(&frozen_addr), "unreferenced frozen tree should be swept");
             });
         }).unwrap().join().unwrap();
     }
