@@ -8597,7 +8597,7 @@ end SaveGen
 
 /-- Direct-twin two-exit frame for the enclosing `with_saved_decls` run (`generate_nested` auxiliary save):
 on acceptance it restores the `BlockStageCore` via `BlockStageCore.restore_saved` along with level bounds,
-recursor handle/name/non-quotient facts, and auxiliary name inclusion without consulting `generate_auxiliary_sim`;
+recursor handle/name/non-quotient facts, and auxiliary name inclusion directly;
 on any refusal (ordinary or cancelled) it frames the discarded twin run directly into `NeutralFailCore`,
 `BlockPackedFrame`, and `StorePhysOK`. -/
 theorem with_saved_decls_gen_aux_twin_frame {s₀ s s' : parse.Input}
