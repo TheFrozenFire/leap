@@ -2404,7 +2404,7 @@ private theorem named_const_eval_wf {ck : check.Checker}
     (pre : EvalTransferWF ck.en) (next : TermsFlatWF out.2.en.t)
     (levels : out.2.en.t.u = ck.en.t.u) (frame : EngineStepFrame ck.en out.2.en)
     (store : out.2.en.s = ck.en.s) : EvalTransferWF out.2.en :=
-  ⟨next.storeWF, next.levelsWF, levels ▸ pre.termLevelMapFlat, next.hints.heads, next.hints.previous,
+  ⟨next.storeWF, next.levelsWF, levels ▸ pre.termLevelMapFlat,
     frame.1.symm ▸ pre.namesWF, frame.1.symm ▸ pre.declsFlat, frame.1.symm ▸ pre.nameMapFlat,
     store.symm ▸ pre.storeLevelsWF, store.symm ▸ pre.storeLevelMapFlat⟩
 

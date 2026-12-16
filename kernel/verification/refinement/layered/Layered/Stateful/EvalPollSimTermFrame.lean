@@ -350,7 +350,7 @@ local macro "quote_binder_step " keeps:ident laws:ident ih:ident legal:ident wf:
             mid₁ (r₂, en₃) mid₂ call
           have bodyPost := readBody legal₁
             ⟨freshPost.wf.1, freshPost.wf.2, freshPost.wf.3, freshPost.wf.4, freshPost.wf.5,
-             freshPost.wf.6, freshPost.wf.7, freshPost.wf.8, freshPost.wf.9, freshPost.wf.10⟩
+             freshPost.wf.6, freshPost.wf.7, freshPost.wf.8⟩
             freshPost.mode (freshPost.backing.hintBasesUnpacked $hints:ident)
           have wholePost : TermFrameRunPost $keeps:ident $en:ident en₃ :=
             ⟨bodyPost.wf, bodyPost.mode,
@@ -390,7 +390,7 @@ start_proof quote_step (own : Option InputId) {keeps : term.Terms → term.Terms
     · replace run := (evalWith_dite_neg tooDeep).symm.trans run
       obtain ⟨⟨r, en₁⟩, mid, step, run⟩ := bind_call_ok run
       have post := (ih (1 : Fin 4) (v, { en with depth := depth }) q (r, en₁) mid step).2
-        legal ⟨wf.1, wf.2, wf.3, wf.4, wf.5, wf.6, wf.7, wf.8, wf.9, wf.10⟩ mode hints
+        legal ⟨wf.1, wf.2, wf.3, wf.4, wf.5, wf.6, wf.7, wf.8⟩ mode hints
       have finish := (MBody.evalWith_lift_ok run).1
       obtain ⟨_, _, finish⟩ := bind_eq_ok finish
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
