@@ -286,6 +286,9 @@ impl Store {
     /// Returns `u32::MAX` when no existing node can contain `x` (or any alias of it).
     #[inline]
     pub fn fvar_lower_bound(&self, x: u32) -> u32 {
+        if x == u32::MAX {
+            return u32::MAX;
+        }
         if !self.fvar_alias.is_empty() {
             let root = self.fvar_root(x);
             if let Some(&lo) = self.aliased_roots.get(&root) {
