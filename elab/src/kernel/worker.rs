@@ -438,10 +438,14 @@ impl BuildKernel {
     }
 
     pub fn start_bin(exe: &std::path::Path) -> Result<Self, String> {
-        static TRUST_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let seq = TRUST_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let trust_log = std::env::temp_dir().join(format!("leap-kernel-trust-{}-{seq}.log", std::process::id()));
-        Self::start_bin_with_trust(exe, None, Some(trust_log), true, None)
+        let trust_log = create_trust_log_path()?;
+        match Self::start_bin_with_trust(exe, None, Some(trust_log.clone()), true, None) {
+            Ok(kernel) => Ok(kernel),
+            Err(e) => {
+                remove_trust_log(&trust_log);
+                Err(e)
+            }
+        }
     }
 
     fn start_inheriting(inherit_pid: u32, trust_log: Option<&std::path::Path>) -> Result<Self, String> {
@@ -2500,7 +2504,7 @@ impl Drop for Worker {
         }
         let cleanup_trust_log = |log: &Option<std::path::PathBuf>, owns: bool| {
             if owns && let Some(path) = log {
-                let _ = std::fs::remove_file(path);
+                remove_trust_log(path);
             }
         };
         if self.ended {
@@ -2720,6 +2724,28 @@ struct TrustLog {
     read_offset: u64,
 }
 
+/// Create a private `0700` directory via `mkdtemp` and return the path to `trust.log` inside it.
+fn create_trust_log_path() -> Result<std::path::PathBuf, String> {
+    use std::os::unix::ffi::OsStrExt;
+    static TRUST_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TRUST_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let template = std::env::temp_dir().join(format!("leap-kernel-trust-{}-{seq}-XXXXXX", std::process::id()));
+    let template_c = std::ffi::CString::new(template.as_os_str().as_bytes())
+        .map_err(|e| format!("kernel trust log directory template: {e}"))?;
+    let dir_c = leap_sys::fs::temp_dir(template_c)
+        .map_err(|e| format!("create kernel trust log directory: {}", std::io::Error::from_raw_os_error(e)))?;
+    let dir = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(dir_c.as_bytes()));
+    Ok(dir.join("trust.log"))
+}
+
+/// Remove a kernel-owned `trust.log` and its enclosing private directory.
+fn remove_trust_log(path: &std::path::Path) {
+    let _ = std::fs::remove_file(path);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::remove_dir(dir);
+    }
+}
+
 impl TrustLog {
     fn open(path: &std::path::Path) -> Result<Self, String> {
         use std::os::unix::fs::OpenOptionsExt;
@@ -2728,6 +2754,7 @@ impl TrustLog {
             .read(true)
             .append(true)
             .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
             .open(path)
             .map_err(|e| format!("open kernel trust log {}: {e}", path.display()))?;
         Ok(Self { file, read_offset: 0 })
@@ -3094,11 +3121,12 @@ fn listen_for_cancels() -> Result<(), String> {
     let name = cancel_socket(std::process::id());
     let address = std::os::unix::net::SocketAddr::from_abstract_name(&name).map_err(|e| e.to_string())?;
     let socket = std::os::unix::net::UnixDatagram::bind_addr(&address).map_err(|e| format!("{name}: {e}"))?;
+    leap_sys::process::enable_dgram_passcred(&socket).map_err(|e| format!("{name}: passcred: {e}"))?;
     std::thread::Builder::new().name("kernel-cancel".into()).spawn(move || {
         let mut message = [0u8; 12];
         loop {
-            match socket.recv(&mut message) {
-                Ok(12) => {}
+            match leap_sys::process::recv_same_uid_dgram(&socket, &mut message) {
+                Ok(Some(12)) => {}
                 Ok(_) => continue,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => return,
@@ -3189,6 +3217,9 @@ fn listen_for_forks() -> Result<(), String> {
     std::thread::Builder::new().name("kernel-forker".into()).spawn(move || {
         for conn in listener.incoming() {
             let Ok(mut stream) = conn else { continue };
+            if !leap_sys::process::peer_is_self_uid(&stream).unwrap_or(false) {
+                continue;
+            }
             let mut op = [0u8; 1];
             if stream.read_exact(&mut op).is_err() { continue; }
             match op[0] {
@@ -3435,7 +3466,12 @@ fn start_uncounted(name: String, body: Box<dyn FnOnce() + Send>) -> std::io::Res
 /// connection or quits.
 fn serve_session(slot: &'static Slot, session: Session) -> Result<(), String> {
     let Session { listener, frozen, id, threads } = session;
-    let (stream, _) = listener.accept().map_err(|e| format!("accept a kernel session's client: {e}"))?;
+    let stream = loop {
+        let (stream, _) = listener.accept().map_err(|e| format!("accept a kernel session's client: {e}"))?;
+        if leap_sys::process::peer_is_self_uid(&stream).unwrap_or(false) {
+            break stream;
+        }
+    };
     slot.session.lock().unwrap().1 = None;
     drop(listener);
     let mut kernel = match frozen {
@@ -3984,7 +4020,7 @@ fn take_named(refused: &mut Vec<Refusal>, names: &[WireName]) -> Vec<Refusal> {
 /// A declaration the kernel refused in a `Check`, and what Lean's `addAsAxiom` put in its place.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Refusal {
-    name: WireName,
+    pub(crate) name: WireName,
     /// The kernel's error.
     pub message: String,
     /// Its structured exception, read before the refused declaration was rolled back.
@@ -5495,6 +5531,30 @@ mod tests {
         assert!(err_allow.contains("after build started"), "unexpected error: {err_allow}");
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn trust_log_uses_private_dir_and_refuses_symlinks() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = create_trust_log_path().unwrap();
+        let dir = path.parent().unwrap().to_path_buf();
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "trust log dir must be private 0700, got {mode:o}");
+
+        let target = dir.join("target.log");
+        std::fs::write(&target, b"").unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert!(TrustLog::open(&path).is_err(), "TrustLog::open must refuse symlinks");
+
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_file(&target).unwrap();
+        let log = TrustLog::open(&path).unwrap();
+        let file_mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(file_mode, 0o600, "trust log file must be 0600, got {file_mode:o}");
+        drop(log);
+        remove_trust_log(&path);
+        assert!(!path.exists());
+        assert!(!dir.exists());
     }
 
     #[test]
