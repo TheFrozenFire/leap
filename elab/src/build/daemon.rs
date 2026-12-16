@@ -922,7 +922,7 @@ fn plan_holder_reuse(
                     .get(k_req)
                     .copied()
                     .flatten()
-                    .is_some_and(|(cur, _, _)| cur == installed_hash);
+                    .is_some_and(|(cur, _)| cur == installed_hash);
                 if !matches {
                     return None;
                 }
