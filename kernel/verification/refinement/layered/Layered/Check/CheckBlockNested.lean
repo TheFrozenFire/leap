@@ -73,12 +73,4 @@ theorem declareInductivesFrame {inp out : parse.Input} {inds : Slice inductive.I
 
 
 
-
-
-
-/-! ### The nested path -/
-
-
-
-
 end Layered.Check

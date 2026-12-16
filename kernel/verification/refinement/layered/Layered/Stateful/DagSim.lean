@@ -3094,35 +3094,11 @@ private theorem nonpartial_of_recursor {before : List Entry} {d : Decl} {rs : Li
     {r : Row} (layout : RowsOf before d rs) (mem : r ∈ rs)
     {p i m mi : Nat} {rules : List Rule} {kk : Bool} {T : Name}
     (kind : r.kind = .recursor p i m mi rules kk T) : r.partialFlag = false := by
-  cases d with
-  | «inductive» np types =>
-    change BlockRows _ _ ⟨np, types⟩ rs at layout
-    have flags := layout.2.2
-    split at flags
-    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, safe, _⟩ := flags
-      exact (safe r mem).2
-    · obtain ⟨_, _, _, _, _, _, _, _, _, safe, _⟩ := flags
-      exact (safe r mem).2
-  | mutualDefs defs sf =>
-    obtain ⟨_, _, _, _, rfl⟩ := layout
-    obtain ⟨defn, _, rfl⟩ := List.mem_map.mp mem
-    cases kind
-  | «axiom» sig u | «opaque» sig v u => cases u <;>
-      first
-        | (obtain ⟨_, _, _, rfl⟩ := layout; cases List.mem_singleton.mp mem; cases kind)
-        | (obtain ⟨_, _, _, _, rfl⟩ := layout; cases List.mem_singleton.mp mem; cases kind)
-  | definition sig v h sf => cases sf <;>
-      first
-        | (obtain ⟨_, _, _, rfl⟩ := layout; cases List.mem_singleton.mp mem; cases kind)
-        | (obtain ⟨_, _, _, _, rfl⟩ := layout; cases List.mem_singleton.mp mem; cases kind)
-  | «theorem» =>
-    obtain ⟨_, _, _, rfl⟩ := layout
-    cases List.mem_singleton.mp mem
-    cases kind
-  | quotient =>
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := layout
-    cases List.mem_singleton.mp mem
-    cases kind
+  obtain ⟨_, _, rfl, hlay⟩ :=
+    layout.recursor_in_inductive mem ⟨p, i, m, mi, rules, kk, T, kind⟩
+  rcases hlay with hU | ⟨_, hpos⟩
+  · exact (hU.choose_spec.choose_spec.choose_spec.choose_spec.choose_spec.choose_spec.2.2.2.2.2.1 r mem).2
+  · exact (hpos.2.2.2.2.2.2.2.2.1 r mem).2
 
 private theorem mask_targets_partial {k : KM} (inv : KM.Inv k) {r : Row}
     (mem : r ∈ allRows k.toK.entries) {m : MaskedDef} (inMasks : m ∈ k.masked)
