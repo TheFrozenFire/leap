@@ -1113,7 +1113,10 @@ mod tests {
         assert!(task.borrow().task_has_foreign_observer());
         assert!(!task.borrow().task_has_shared_resolver());
         std::mem::forget(promise);
-        let err = task_value(&mut rt, task).unwrap_err();
+        let err = match task_value(&mut rt, task) {
+            Err(err) => err,
+            Ok(_) => panic!("expected deadlock on unshared leaked promise"),
+        };
         assert!(err.0.contains("waiting on something no running task"), "{}", err.0);
     }
 
