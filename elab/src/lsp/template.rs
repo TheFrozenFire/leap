@@ -151,7 +151,6 @@ pub fn serve() -> i32 {
                     continue;
                 }
                 let _ = stream.set_read_timeout(None);
-                base.absorb_learned();
                 forks += 1;
                 let kernel = format!("leap-lsp-kernel-{}-{forks}", std::process::id());
                 if let Err(e) = base.fork_kernel(&kernel) {
@@ -175,7 +174,11 @@ pub fn serve() -> i32 {
                     }
                 }
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if forks >= 1 {
+                    base.absorb_learned();
+                }
+            }
             Err(e) => {
                 eprintln!("leap-lsp-template: accept: {e}");
                 return 1;

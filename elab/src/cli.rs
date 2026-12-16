@@ -7409,11 +7409,13 @@ pub(crate) fn resolve_lsp_document_with_progress(
     let never = matches!(build_mode, crate::lsp::protocol::DependencyBuildMode::Never);
     let (mut native_rows, mut verified_natives) = ws.available_natives(&plan);
     let mut native_keys = plan.native_fingerprints(&native_rows, &verified_natives);
+    crate::build::lsp_env::lsp_phase("setup: available_natives");
     let mut ran_dep_build = false;
     let set_dir = if needed_ws_imports.is_empty() {
         base_toolchain
     } else {
         let up_to_date = ws_imports_up_to_date(&ws, &plan, &visited, &verified_natives, &native_keys, !never);
+        crate::build::lsp_env::lsp_phase("setup: ws_imports_up_to_date");
         if !up_to_date {
             let run_olean_only = never
                 && (ws.has_lake_build() || ws_has_any_cached_import(&ws, &plan, &visited, &native_keys));

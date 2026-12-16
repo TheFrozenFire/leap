@@ -811,7 +811,21 @@ fn serve(l: Loop, mut session: Option<LspSession>) -> i32 {
                             io_out.uri, version, reused_commands, elaborated_commands, kernel_resubmitted
                         );
                     }
-                    if let Some(sess) = session.as_mut() {
+                    if io_out.emit_progress(version, Vec::new()).is_err() {
+                        return 1;
+                    }
+                    processed_version = version;
+                    if flush_waiters(&io_out, &mut waiters, processed_version).is_err() {
+                        return 1;
+                    }
+                    for (id, method, params_json) in pending_requests.drain(..) {
+                        if dispatch_worker_request(session.as_mut(), &io_out, id, &method, &params_json).is_err() {
+                            return 1;
+                        }
+                    }
+                    if latest_version.load(Ordering::Acquire) == version
+                        && let Some(sess) = session.as_mut()
+                    {
                         match sess.collect_module_refs() {
                             Ok(refs_json) => {
                                 if io_out.emit_module_refs_json(&refs_json).is_err() {
@@ -826,18 +840,6 @@ fn serve(l: Loop, mut session: Option<LspSession>) -> i32 {
                                     return 1;
                                 }
                             }
-                        }
-                    }
-                    if io_out.emit_progress(version, Vec::new()).is_err() {
-                        return 1;
-                    }
-                    processed_version = version;
-                    if flush_waiters(&io_out, &mut waiters, processed_version).is_err() {
-                        return 1;
-                    }
-                    for (id, method, params_json) in pending_requests.drain(..) {
-                        if dispatch_worker_request(session.as_mut(), &io_out, id, &method, &params_json).is_err() {
-                            return 1;
                         }
                     }
                     if was_initial {

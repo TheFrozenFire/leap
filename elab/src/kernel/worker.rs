@@ -1509,6 +1509,15 @@ impl BuildKernel {
         }
     }
 
+    /// Current number of committed tentative layers recorded on the client side (excludes any in-flight async batch).
+    pub fn tentative_depth(&self) -> usize {
+        match self {
+            Self::Background(w) => w.kept.tentative.len(),
+            #[cfg(test)]
+            Self::Local(_) => 0,
+        }
+    }
+
     /// Capture an O(1) checkpoint of the open module's tentative kernel layers and client bookkeeping at a command
     /// boundary so incremental edits can roll back via `Request::Retract` without re-checking the reused prefix.
     pub fn command_checkpoint(&mut self, env_len: usize) -> Result<KernelCommandCheckpoint, String> {

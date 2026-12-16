@@ -184,8 +184,9 @@ pub(super) fn restore_lsp_prefetched(
     module: &str,
     hash: &crate::artifact::Hash,
     prefetched: PrefetchedArtifact,
+    mut timings: Option<&mut RestoreTimings>,
 ) -> Option<[u64; 3]> {
-    install_prefetched_artifact(cx, k, module, hash, prefetched, true, false, false, false, false).map(|(c, _)| c)
+    install_prefetched_artifact_timed(cx, k, module, hash, prefetched, true, false, false, false, false, timings.as_deref_mut()).map(|(c, _)| c)
 }
 
 /// Like [`restore_artifact`], reading the artifact from `store` and optionally skipping section verification or
@@ -220,10 +221,12 @@ pub(super) struct PrefetchedArtifact {
     records: Vec<u8>,
 }
 
-impl PrefetchedArtifact {
-    pub(super) fn is_module(&self) -> bool {
-        self.output.visibility.get("module").and_then(|v| v.as_bool()).unwrap_or(false)
-    }
+#[derive(Default, Clone, Copy)]
+pub(super) struct RestoreTimings {
+    pub(super) entries_ns: u128,
+    pub(super) consts_ns: u128,
+    pub(super) kernel_ns: u128,
+    pub(super) records_ns: u128,
 }
 
 pub(super) fn prefetch_artifact(store: &Path, module: &str, hash: &crate::artifact::Hash, verify: Verify<'_>) -> PrefetchedArtifact {
@@ -293,6 +296,23 @@ fn install_prefetched_artifact(
     warm_zygote: bool,
     allow_repack: bool,
 ) -> Option<([u64; 3], Option<crate::artifact::Hash>)> {
+    install_prefetched_artifact_timed(cx, k, module, hash, prefetched, load_entries, from_user_cache, defer_kernel, warm_zygote, allow_repack, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn install_prefetched_artifact_timed(
+    cx: &mut Cx,
+    k: usize,
+    module: &str,
+    hash: &crate::artifact::Hash,
+    prefetched: PrefetchedArtifact,
+    load_entries: bool,
+    from_user_cache: bool,
+    defer_kernel: bool,
+    warm_zygote: bool,
+    allow_repack: bool,
+    mut timings: Option<&mut RestoreTimings>,
+) -> Option<([u64; 3], Option<crate::artifact::Hash>)> {
     let PrefetchedArtifact { artifact, manifest, mut output, records } = prefetched;
     let mut needs_repack = false;
     if let Some(manifest) = manifest {
@@ -329,6 +349,7 @@ fn install_prefetched_artifact(
     } else {
         super::driver::enter_module(cx, module);
     }
+    let t_step0 = timings.is_some().then(std::time::Instant::now);
     if load_entries && !needs_repack {
         crate::elab::lean_meta::install_module_entries(
             &mut cx.e, module, &artifact, output.entries_immutable,
@@ -336,6 +357,10 @@ fn install_prefetched_artifact(
             output.ir_immutable, output.ir_exts.take(), output.ir_decls.take(),
         ).expect("read module entries");
     }
+    if let (Some(t), Some(t0)) = (timings.as_deref_mut(), t_step0) {
+        t.entries_ns += t0.elapsed().as_nanos();
+    }
+    let t_step1 = timings.is_some().then(std::time::Instant::now);
     let meta = &mut cx.e.m;
     let first_env = meta.env.len();
     let index = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
@@ -422,6 +447,10 @@ fn install_prefetched_artifact(
             meta.add_lazy_const(name, (mapped_mod, const_idx), lparams, form);
         }
     }
+    if let (Some(t), Some(t1_w)) = (timings.as_deref_mut(), t_step1) {
+        t.consts_ns += t1_w.elapsed().as_nanos();
+    }
+    let t_step2 = timings.is_some().then(std::time::Instant::now);
     let t1 = crate::instr::count_with_workers();
     let mut final_hash = *hash;
     let mut repacked_hash = None;
@@ -544,6 +573,10 @@ fn install_prefetched_artifact(
         }
         cx.artifacts.set_kernel(k, kernel_hash);
     }
+    if let (Some(t), Some(t2_w)) = (timings.as_deref_mut(), t_step2) {
+        t.kernel_ns += t2_w.elapsed().as_nanos();
+    }
+    let t_step3 = timings.is_some().then(std::time::Instant::now);
     let meta = &mut cx.e.m;
     meta.kernel_pending.clear();
     let t2 = crate::instr::count_with_workers();
@@ -568,6 +601,9 @@ fn install_prefetched_artifact(
     let is_module = output.visibility.get("module").and_then(|v| v.as_bool()).unwrap_or(false);
     let self_d = output.self_digests.unwrap_or_else(|| super::interface::SelfDigests::opaque(final_hash));
     cx.artifacts.set_digests(k, is_module, self_d);
+    if let (Some(t), Some(t3_w)) = (timings.as_deref_mut(), t_step3) {
+        t.records_ns += t3_w.elapsed().as_nanos();
+    }
     if load_entries && !super::recovery::in_lane() && warm_zygote {
         let warmed = cx.e.lean_meta_warm_module_parser_decodes(module, has_parser_entries);
         if warmed {

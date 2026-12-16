@@ -1025,7 +1025,12 @@ impl LspSession {
                         cv.notify_all();
                     });
                 }
+                let log_startup = std::env::var_os("LEAP_LOG_STARTUP").is_some();
+                let mut r_timings = checkpoint::RestoreTimings::default();
+                let mut wait_pf_ns = 0u128;
+                let mut reset_ns = 0u128;
                 for (idx, dep_mod) in extra.iter().enumerate() {
+                    let t_wait0 = log_startup.then(std::time::Instant::now);
                     let pf = {
                         let mut g = shared.lock().unwrap();
                         loop {
@@ -1037,8 +1042,12 @@ impl LspSession {
                             g = cv.wait(g).unwrap();
                         }
                     };
+                    if let Some(t0) = t_wait0 {
+                        wait_pf_ns += t0.elapsed().as_nanos();
+                    }
                     let k = layout.deps + idx;
-                    if checkpoint::restore_lsp_prefetched(&mut cx, k, &dep_mod.header.module, &dep_mod.hash, pf).is_none() {
+                    let t_arg = log_startup.then_some(&mut r_timings);
+                    if checkpoint::restore_lsp_prefetched(&mut cx, k, &dep_mod.header.module, &dep_mod.hash, pf, t_arg).is_none() {
                         let mut g = shared.lock().unwrap();
                         g.cancel = true;
                         for slot in &mut g.slots {
@@ -1054,7 +1063,23 @@ impl LspSession {
                         ));
                         break;
                     }
+                    let t_rst0 = log_startup.then(std::time::Instant::now);
                     cx.e.reset();
+                    if let Some(t0) = t_rst0 {
+                        reset_ns += t0.elapsed().as_nanos();
+                    }
+                }
+                if log_startup {
+                    eprintln!(
+                        "lsp ws_imports summary: n={} wait_pf={}ms entries={}ms consts={}ms kernel={}ms records={}ms reset={}ms",
+                        extra.len(),
+                        wait_pf_ns / 1_000_000,
+                        r_timings.entries_ns / 1_000_000,
+                        r_timings.consts_ns / 1_000_000,
+                        r_timings.kernel_ns / 1_000_000,
+                        r_timings.records_ns / 1_000_000,
+                        reset_ns / 1_000_000,
+                    );
                 }
             });
             if let Some(err) = restore_err {
@@ -1366,13 +1391,85 @@ impl LspSession {
         let eof = new_text.len();
         let log_startup = std::env::var_os("LEAP_LOG_STARTUP").is_some();
         let (mut t_elab_ns, mut t_kern_ns, mut t_snap_input_ns, mut t_save_snap_ns) = (0u128, 0u128, 0u128, 0u128);
+        // Pipeline kernel checking one command behind elaboration: `Some((snap_idx, cmd_start, env_len, depth_before))`
+        // records the snapshot whose submitted batch is currently checking asynchronously in the kernel process.
+        let mut pending_kernel: Option<(usize, usize, usize, usize)> = None;
+
+        macro_rules! drain_pending_kernel {
+            () => {
+                if let Some((snap_idx, prev_cmd_start, prev_env_len, depth_before)) = pending_kernel.take() {
+                    let t_k0 = log_startup.then(std::time::Instant::now);
+                    let mut refusal_msgs: Vec<Rc<LogMessage>> = Vec::new();
+                    let mut refusal_extra: Vec<LeanDiagnostic> = Vec::new();
+                    let mut refusals = Vec::new();
+                    let mut finish_ok = false;
+                    if let Some(kernel) = &mut self.cx.e.m.kernel {
+                        if let Err(reason) = kernel.finish() {
+                            refusal_extra.push(fatal_header_diagnostic(file_map, prev_cmd_start, reason));
+                        } else {
+                            refusals = kernel.take_refusals();
+                            finish_ok = true;
+                        }
+                    }
+                    if !refusals.is_empty()
+                        && let Ok(msgs) = self.cx.e.report_kernel_refusals_messages(refusals, &mut self.consts)
+                    {
+                        refusal_msgs.extend(msgs);
+                    }
+                    let cp = if finish_ok
+                        && let Some(kernel) = &mut self.cx.e.m.kernel
+                        && kernel.tentative_depth() <= depth_before + 1
+                    {
+                        kernel.command_checkpoint(prev_env_len).ok()
+                    } else {
+                        None
+                    };
+                    if let Some(t0) = t_k0 {
+                        t_kern_ns += t0.elapsed().as_nanos();
+                    }
+                    if !refusal_msgs.is_empty() || !refusal_extra.is_empty() {
+                        let mut diags = messages_to_diagnostics(&refusal_msgs, file_map, self.silent_diagnostic_support);
+                        diags.extend(refusal_extra);
+                        if !diags.is_empty() {
+                            emit(ElaborateEvent::Diagnostics {
+                                diagnostics: diags.clone(),
+                                is_incremental: true,
+                            });
+                            self.snapshots[snap_idx].diagnostics.extend(diags);
+                        }
+                        if !refusal_msgs.is_empty()
+                            && let Some(fm) = self.lean_file_map.as_ref()
+                        {
+                            let idiags = messages_to_interactive_diags(
+                                &mut self.cx.e,
+                                fm.borrow(),
+                                &refusal_msgs,
+                                file_map,
+                                self.has_widgets,
+                            );
+                            self.snapshots[snap_idx].interactive_diags.extend(idiags);
+                        }
+                        self.cached_doc = None;
+                    }
+                    if let Some(cp) = cp {
+                        for s in &mut self.snapshots[snap_idx..] {
+                            if s.kernel.is_none() {
+                                s.kernel = Some(cp.clone());
+                            }
+                        }
+                    }
+                }
+            };
+        }
 
         // 4. Parse & elaborate commands from `keep` onward.
         loop {
             if is_cancelled() {
-                let last_idx = self.snapshots.len() - 1;
+                let last_idx = pending_kernel
+                    .take()
+                    .map_or(self.snapshots.len() - 1, |(snap_idx, _, _, _)| snap_idx.saturating_sub(1));
                 let valid_end = self.snapshots[last_idx].raw_end.min(new_text.len());
-                let _ = self.rollback_to(last_idx, new_text, false);
+                let _ = self.rollback_to(last_idx, new_text, true);
                 self.last_text = new_text[..valid_end].to_owned();
                 return ElaborateOutcome::Cancelled;
             }
@@ -1423,12 +1520,15 @@ impl LspSession {
                 let (eoi_msgs, _) = self.cx.e.take_command_messages();
                 cmd_msgs.extend(eoi_msgs);
                 if is_cancelled() {
-                    let last_idx = self.snapshots.len() - 1;
+                    let last_idx = pending_kernel
+                        .take()
+                        .map_or(self.snapshots.len() - 1, |(snap_idx, _, _, _)| snap_idx.saturating_sub(1));
                     let valid_end = self.snapshots[last_idx].raw_end.min(new_text.len());
                     let _ = self.rollback_to(last_idx, new_text, true);
                     self.last_text = new_text[..valid_end].to_owned();
                     return ElaborateOutcome::Cancelled;
                 }
+                drain_pending_kernel!();
                 let mut diags =
                     messages_to_diagnostics(&cmd_msgs, file_map, self.silent_diagnostic_support);
                 diags.extend(extra_diags);
@@ -1550,7 +1650,9 @@ impl LspSession {
 
             if is_cancelled() {
                 let _ = self.cx.e.take_command_messages();
-                let last_idx = self.snapshots.len() - 1;
+                let last_idx = pending_kernel
+                    .take()
+                    .map_or(self.snapshots.len() - 1, |(snap_idx, _, _, _)| snap_idx.saturating_sub(1));
                 let valid_end = self.snapshots[last_idx].raw_end.min(new_text.len());
                 let _ = self.rollback_to(last_idx, new_text, true);
                 self.last_text = new_text[..valid_end].to_owned();
@@ -1563,23 +1665,21 @@ impl LspSession {
             if let Some(t0) = t_cmd_elab0 {
                 t_elab_ns += t0.elapsed().as_nanos();
             }
+            let has_pending_decls = !self.cx.e.m.kernel_pending.is_empty();
+            let depth_grew_sync = pending_kernel.is_some_and(|(_, _, _, db)| {
+                self.cx.e.m.kernel.as_ref().is_some_and(|k| k.tentative_depth() > db + 1)
+            });
+            if has_pending_decls || depth_grew_sync {
+                drain_pending_kernel!();
+            }
             let t_cmd_kern0 = log_startup.then(std::time::Instant::now);
-            // Submit all declarations of this command to the kernel and collect refusals immediately
-            // so each command's snapshot owns its full diagnostic set (parse + elab + lint + kernel).
-            if let Err(reason) = submit_declarations(&mut self.cx.e.m, &self.cx.unloaded, &mut stages) {
-                extra_diags.push(fatal_header_diagnostic(file_map, cmd_start, reason));
-            } else if let Some(kernel) = &mut self.cx.e.m.kernel {
-                if let Err(reason) = kernel.finish() {
+            let mut submitted_async = None::<usize>;
+            if has_pending_decls {
+                let depth_before = self.cx.e.m.kernel.as_ref().map_or(0, |k| k.tentative_depth());
+                if let Err(reason) = submit_declarations(&mut self.cx.e.m, &self.cx.unloaded, &mut stages) {
                     extra_diags.push(fatal_header_diagnostic(file_map, cmd_start, reason));
-                } else {
-                    let refusals = kernel.take_refusals();
-                    if let Ok(refusal_msgs) = self
-                        .cx
-                        .e
-                        .report_kernel_refusals_messages(refusals, &mut self.consts)
-                    {
-                        cmd_msgs.extend(refusal_msgs);
-                    }
+                } else if self.cx.e.m.kernel.is_some() {
+                    submitted_async = Some(depth_before);
                 }
             }
 
@@ -1629,13 +1729,14 @@ impl LspSession {
             }
             let t_cmd_save0 = log_startup.then(std::time::Instant::now);
             self.cx.e.reset();
-            let kernel_cp = self
-                .cx
-                .e
-                .m
-                .kernel
-                .as_mut()
-                .and_then(|k| k.command_checkpoint(self.cx.e.m.env.len()).ok());
+            let env_len = self.cx.e.m.env.len();
+            let kernel_cp = if submitted_async.is_some() || pending_kernel.is_some() {
+                None
+            } else if depth_grew_sync {
+                self.cx.e.m.kernel.as_mut().and_then(|k| k.command_checkpoint(env_len).ok())
+            } else {
+                self.snapshots.last().and_then(|s| s.kernel.clone())
+            };
             let snap = CommandSnapshot {
                 raw_end: cmd_raw_end,
                 token_end: cmd_token_end,
@@ -1654,7 +1755,11 @@ impl LspSession {
             if let Some(t0) = t_cmd_save0 {
                 t_save_snap_ns += t0.elapsed().as_nanos();
             }
+            let new_snap_idx = self.snapshots.len();
             self.snapshots.push(snap);
+            if let Some(depth_before) = submitted_async {
+                pending_kernel = Some((new_snap_idx, cmd_start, env_len, depth_before));
+            }
             self.cached_doc = None;
             elaborated_commands += 1;
 
@@ -1668,6 +1773,7 @@ impl LspSession {
                             let _ = self.rpc_release(&p);
                         }
                         CooperativeAction::Request { id, method, params_json } => {
+                            drain_pending_kernel!();
                             let res = self.dispatch_request(&method, &params_json);
                             send_response(id, res);
                         }
@@ -1679,9 +1785,11 @@ impl LspSession {
             }
 
             if terminal {
+                drain_pending_kernel!();
                 break;
             }
         }
+        drain_pending_kernel!();
 
         if log_startup {
             eprintln!(
