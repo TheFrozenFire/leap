@@ -1542,13 +1542,13 @@ impl<'a> Zygote<'a> {
             let entries: Vec<Option<PrecomputedHit>> = if let Some(pre) = self.precomputed_hits.as_mut() {
                 ready.iter().map(|&k| pre[k].take().flatten()).collect()
             } else {
+                let imports: Vec<Vec<(usize, Option<crate::artifact::Hash>, Option<super::interface::ModuleDigests>, bool)>> = ready.iter()
+                    .map(|&k| self.layout.imports[k].iter().map(|&(j, _)| (j, self.published_artifact(j), self.published_digests(j), self.iface_hit[j])).collect()).collect();
                 let (c, layout) = (self.cache.as_ref().expect("the user's cache"), self.layout);
                 if !preloaded && ready.len() >= 8 && c.cache.has_index_entries() {
                     c.cache.preload_stamps(&canon_ws);
                     preloaded = true;
                 }
-                let imports: Vec<Vec<(usize, Option<crate::artifact::Hash>, Option<super::interface::ModuleDigests>, bool)>> = ready.iter()
-                    .map(|&k| self.layout.imports[k].iter().map(|&(j, _)| (j, self.published_artifact(j), self.published_digests(j), self.iface_hit[j])).collect()).collect();
                 let module_keys = &self.module_keys;
                 let lookup_one = |k: usize, imports: &[(usize, Option<crate::artifact::Hash>, Option<super::interface::ModuleDigests>, bool)]| {
                     let module = module_keys[k].as_ref().expect("a selected module's module key");
