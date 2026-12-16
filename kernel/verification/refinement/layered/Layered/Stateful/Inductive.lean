@@ -10625,7 +10625,7 @@ private theorem checkerInferSortVerdictFields {ck ck' : check.Checker} {e : U32}
     ck'.en.s.native = ck.en.s.native ∧ ck'.en.s.verdict_known = ck.en.s.verdict_known := by
   have kept : EngineVerdictProof.verdictFields ck'.en.s = EngineVerdictProof.verdictFields ck.en.s :=
     (check.Checker.infer_sort.verdicts_kept ck e b (r, ck') run).2
-  exact ⟨congrArg Prod.fst kept, congrArg Prod.snd kept⟩
+  exact ⟨congrArg Prod.fst kept, congrArg (fun x => x.2.1) kept⟩
 
 private theorem checkerInferVerdictFields {ck ck' : check.Checker} {e : U32} {b : Bool}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
@@ -10633,7 +10633,7 @@ private theorem checkerInferVerdictFields {ck ck' : check.Checker} {e : U32} {b 
     ck'.en.s.native = ck.en.s.native ∧ ck'.en.s.verdict_known = ck.en.s.verdict_known := by
   have kept : EngineVerdictProof.verdictFields ck'.en.s = EngineVerdictProof.verdictFields ck.en.s :=
     (check.Checker.infer.verdicts_kept ck e b (r, ck') run).2
-  exact ⟨congrArg Prod.fst kept, congrArg Prod.snd kept⟩
+  exact ⟨congrArg Prod.fst kept, congrArg (fun x => x.2.1) kept⟩
 
 private theorem initializeLocalsPhys {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
     {locals : alloc.vec.Vec (U32 × Option U32)}
@@ -11332,7 +11332,7 @@ theorem check_original_ctors_sim {nst : inductive.Nested} {s s' : parse.Input}
     have bases : Layered.Session.TermsFlatBasesKept s.t ck1.en.t := sameTerms ▸ pBases.1
     have utf8 : StrsUtf8 s.t → StrsUtf8 ck1.en.t := sameTerms ▸ pBases.2
     have provP : VerdictsFrom ck1.en.s ck.en.s s.base_verdicts :=
-      VerdictsFrom.of_eq s.base_verdicts pVf.1 pVf.2
+      VerdictsFrom.of_eq s.base_verdicts pVf.1 pVf.2.1
     have prov : VerdictsFrom ck1.en.s checks s.base_verdicts := provP.trans provCk
     have hcore0 := hp.of_terms_growth ck1Phys.terms.terms (finalEnv ▸ ck1Phys.names.tNames)
       prefix1 backing bases.2.2.2.2.2.2.2.2
@@ -11380,9 +11380,9 @@ theorem check_original_ctors_sim {nst : inductive.Nested} {s s' : parse.Input}
     have utf8 : StrsUtf8 s.t → StrsUtf8 ck2.en.t :=
       fun h => checkUtf8 ((sameTerms ▸ pBases.2) h)
     have provP : VerdictsFrom ck1.en.s ck.en.s s.base_verdicts :=
-      VerdictsFrom.of_eq s.base_verdicts pVf.1 pVf.2
+      VerdictsFrom.of_eq s.base_verdicts pVf.1 pVf.2.1
     have provC : VerdictsFrom ck2.en.s ck1.en.s s.base_verdicts :=
-      VerdictsFrom.of_eq s.base_verdicts checkVf.1 checkVf.2
+      VerdictsFrom.of_eq s.base_verdicts checkVf.1 checkVf.2.1
     have prov : VerdictsFrom ck2.en.s checks s.base_verdicts :=
       (provC.trans provP).trans provCk
     have hcore0 := hp.of_terms_growth checkPhys.terms.terms (finalEnv ▸ checkPhys.names.tNames)
@@ -26634,8 +26634,8 @@ private theorem block_flat_header_levels {s₁ cur : parse.Input} {checks : nbe.
   have hmem : (ctors.val.filter (·.induct == inds.val[j.val].d.name))[x.val]'(by simpa using hx') ∈
       ctors.val := (List.mem_filter.mp (List.getElem_mem _)).1
   have hflags' := hin.2.2.2 _ (by simpa only [vec_deref_val] using hmem)
-  have hparams : (b.types[j]).ctors[x].sig.params = ps := by
-    exact funNames hcx.1.2.1 ((hfront.ctorMetadata _ hmem).1.symm ▸ hfront.params.2)
+  have hparams : (b.types[j.val]'j.isLt).ctors[x.val]'x.isLt |>.sig.params = ps :=
+    funNames hcx.1.2.1 ((hfront.ctorMetadata _ hmem).1.symm ▸ hfront.params.2)
   exact ⟨hcx.2.2.2.2.2.2.2.symm.trans hflags'.1, hparams⟩
 
 private def blockFlatFinalRaw (first : inductive.Ind) (inds : alloc.vec.Vec inductive.Ind)
