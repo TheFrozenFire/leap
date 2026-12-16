@@ -200,6 +200,127 @@ impl Module {
     }
 }
 
+const PLAN_BIN_MAGIC: &[u8; 8] = b"LPBN0001";
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct PlanBin {
+    root: Option<String>,
+    targets: Vec<Target>,
+    modules: Vec<ModuleBin>,
+    env: Vec<(String, Option<String>)>,
+    natives: Vec<Natives>,
+    leap_only: bool,
+    olean_only: bool,
+    custom_targets: Vec<CustomTarget>,
+    native_files: Option<Vec<NativeFile>>,
+    root_lean_options: Option<String>,
+    root_lean_args: Vec<String>,
+    more_global_server_args: Vec<String>,
+    root_server_options: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ModuleBin {
+    name: String,
+    file: PathBuf,
+    package: Option<String>,
+    module: bool,
+    imports: Vec<Import>,
+    settings: String,
+    precompile: bool,
+    warnings: Vec<String>,
+    olean: Option<PathBuf>,
+    lean_args: Vec<String>,
+    weak_lean_args: Vec<String>,
+    server_options: Option<String>,
+    skip_stock_olean: bool,
+    cli_defines: Vec<(String, String)>,
+    raw_lean: bool,
+    by_src_owner: bool,
+}
+
+impl PlanBin {
+    pub(crate) fn from_plan(plan: &Plan) -> Self {
+        PlanBin {
+            root: plan.root.clone(),
+            targets: plan.targets.clone(),
+            modules: plan
+                .modules
+                .iter()
+                .map(|m| ModuleBin {
+                    name: m.name.clone(),
+                    file: m.file.clone(),
+                    package: m.package.clone(),
+                    module: m.module,
+                    imports: m.imports.clone(),
+                    settings: m.settings.get().to_owned(),
+                    precompile: m.precompile,
+                    warnings: m.warnings.clone(),
+                    olean: m.olean.clone(),
+                    lean_args: m.lean_args.clone(),
+                    weak_lean_args: m.weak_lean_args.clone(),
+                    server_options: m.server_options.as_ref().map(|r| r.get().to_owned()),
+                    skip_stock_olean: m.skip_stock_olean,
+                    cli_defines: m.cli_defines.clone(),
+                    raw_lean: m.raw_lean,
+                    by_src_owner: m.by_src_owner,
+                })
+                .collect(),
+            env: plan.env.clone(),
+            natives: plan.natives.clone(),
+            leap_only: plan.leap_only,
+            olean_only: plan.olean_only,
+            custom_targets: plan.custom_targets.clone(),
+            native_files: plan.native_files.clone(),
+            root_lean_options: plan.root_lean_options.as_ref().map(|r| r.get().to_owned()),
+            root_lean_args: plan.root_lean_args.clone(),
+            more_global_server_args: plan.more_global_server_args.clone(),
+            root_server_options: plan.root_server_options.as_ref().map(|r| r.get().to_owned()),
+        }
+    }
+
+    pub(crate) fn into_plan(self) -> Result<Plan, serde_json::Error> {
+        let mut modules = Vec::with_capacity(self.modules.len());
+        for m in self.modules {
+            let settings = RawValue::from_string(m.settings)?;
+            let server_options = m.server_options.map(RawValue::from_string).transpose()?;
+            modules.push(Module {
+                name: m.name,
+                file: m.file,
+                package: m.package,
+                module: m.module,
+                imports: m.imports,
+                settings,
+                precompile: m.precompile,
+                warnings: m.warnings,
+                olean: m.olean,
+                lean_args: m.lean_args,
+                weak_lean_args: m.weak_lean_args,
+                server_options,
+                skip_stock_olean: m.skip_stock_olean,
+                cli_defines: m.cli_defines,
+                raw_lean: m.raw_lean,
+                by_src_owner: m.by_src_owner,
+            });
+        }
+        Ok(Plan {
+            root: self.root,
+            targets: self.targets,
+            modules,
+            env: self.env,
+            natives: self.natives,
+            leap_only: self.leap_only,
+            olean_only: self.olean_only,
+            custom_targets: self.custom_targets,
+            native_files: self.native_files,
+            root_lean_options: self.root_lean_options.map(RawValue::from_string).transpose()?,
+            root_lean_args: self.root_lean_args,
+            more_global_server_args: self.more_global_server_args,
+            root_server_options: self.root_server_options.map(RawValue::from_string).transpose()?,
+        })
+    }
+}
+
 /// Lean's `Import`.
 #[derive(Deserialize, Serialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -449,7 +570,27 @@ impl Plan {
 
     pub fn load(path: &Path) -> Plan {
         let text = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        if let Some(plan) = Self::from_bin(&text) {
+            return plan;
+        }
         serde_json::from_slice(&text).unwrap_or_else(|e| panic!("{}: a Lake build plan: {e}", path.display()))
+    }
+
+    /// Encode this plan in a compact binary format (`LPBN0001`) for fast internal cache and daemon IPC reads.
+    pub fn to_bin(&self) -> Vec<u8> {
+        let bin = PlanBin::from_plan(self);
+        let body = bincode::serialize(&bin).expect("serialize binary build plan");
+        let mut out = Vec::with_capacity(PLAN_BIN_MAGIC.len() + body.len());
+        out.extend_from_slice(PLAN_BIN_MAGIC);
+        out.extend_from_slice(&body);
+        out
+    }
+
+    /// Decode a plan previously encoded by [`Plan::to_bin`], returning `None` if `bytes` is not in that format.
+    pub fn from_bin(bytes: &[u8]) -> Option<Plan> {
+        let body = bytes.strip_prefix(PLAN_BIN_MAGIC)?;
+        let bin: PlanBin = bincode::deserialize(body).ok()?;
+        bin.into_plan().ok()
     }
 
     /// The modules of the workspace's other packages in canonical topological order, excluding any module with
@@ -3480,5 +3621,14 @@ mod tests {
         let d2: Vec<&str> = p2.dependencies().into_iter().map(|m| m.name.as_str()).collect();
         assert_eq!(d1, vec!["Dep.A", "Dep.Z", "Dep.M"]);
         assert_eq!(d1, d2);
+
+        // Verify compact binary Plan round-trip preserves JSON equivalence.
+        let bin = p1.to_bin();
+        let rt = Plan::from_bin(&bin).expect("decode binary plan");
+        assert_eq!(
+            serde_json::to_vec(&p1).unwrap(),
+            serde_json::to_vec(&rt).unwrap(),
+            "binary plan round-trip must preserve all fields"
+        );
     }
 }

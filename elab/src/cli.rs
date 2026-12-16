@@ -2976,10 +2976,27 @@ impl Workspace {
         let is_no_targets = targets == [NO_TARGETS_SPEC];
         if let Some(plan) = cached {
             // Write-only diagnostic snapshot for external scripts (`plan-cache.sh`, `mathlib-cold.sh`); never read back.
-            if !is_no_targets
-                && let Ok(json) = serde_json::to_vec(&plan)
-            {
-                let _ = write_atomic(&diag_plan_path, &json);
+            // Hard-link the cache entry's existing `plan.json` (skipping if already linked to the same inode) to avoid
+            // re-serializing multi-megabyte JSON on every cached invocation.
+            if !is_no_targets {
+                let cached_plan = entry.join("plan.json");
+                let same_inode = {
+                    use std::os::unix::fs::MetadataExt;
+                    std::fs::metadata(&cached_plan).ok().zip(std::fs::metadata(&diag_plan_path).ok())
+                        .is_some_and(|(a, b)| a.dev() == b.dev() && a.ino() == b.ino())
+                };
+                if !same_inode {
+                    let staging = diag_plan_path.with_extension(format!("tmp-{}", unique_suffix()));
+                    let linked = std::fs::hard_link(&cached_plan, &staging).is_ok()
+                        || std::fs::copy(&cached_plan, &staging).is_ok();
+                    if linked {
+                        if std::fs::rename(&staging, &diag_plan_path).is_err() {
+                            let _ = std::fs::remove_file(&staging);
+                        }
+                    } else if let Ok(json) = serde_json::to_vec(&plan) {
+                        let _ = write_atomic(&diag_plan_path, &json);
+                    }
+                }
             }
             if !*announced_resolving {
                 log_progress(cfg, "Using cached workspace plan.");
@@ -3751,10 +3768,10 @@ impl Workspace {
         for m in &mut run_plan.modules {
             m.olean = oleans.get(&m.name).cloned();
         }
-        let path = self.state.join(format!("plan-run-{}.json", unique_suffix()));
+        let path = self.state.join(format!("plan-run-{}.bin", unique_suffix()));
         let guard = TempPath::new(path.clone());
-        let json = serde_json::to_vec(&run_plan).expect("serialize per-invocation build plan");
-        std::fs::write(&path, json).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
+        let bytes = run_plan.to_bin();
+        std::fs::write(&path, bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
         (guard, oleans.len())
     }
 
@@ -4394,7 +4411,7 @@ impl Workspace {
             inputs.update(&[u8::from(m.module)]);
         }
         let inputs = inputs.finalize().to_hex().to_string();
-        #[derive(serde::Serialize, serde::Deserialize)]
+        #[derive(Clone, serde::Serialize, serde::Deserialize)]
         struct Memo {
             inputs: String,
             set: PathBuf,
@@ -4407,8 +4424,36 @@ impl Workspace {
             #[serde(default, skip_serializing_if = "Vec::is_empty")]
             messages: Vec<(String, String)>,
         }
+        const DEP_MEMO_BIN_MAGIC: &[u8; 8] = b"LDSB0001";
+        #[derive(serde::Serialize, serde::Deserialize)]
+        struct MemoBin {
+            json_stamp: crate::build::plan_cache::Stamp,
+            memo: Memo,
+        }
+        let write_memo_bin = |json_path: &Path, memo: &Memo| {
+            let Some(json_stamp) = crate::build::plan_cache::stamp(json_path) else { return };
+            let bin_path = json_path.with_extension("bin");
+            if let Ok(body) = bincode::serialize(&MemoBin { json_stamp, memo: memo.clone() }) {
+                let mut out = Vec::with_capacity(DEP_MEMO_BIN_MAGIC.len() + body.len());
+                out.extend_from_slice(DEP_MEMO_BIN_MAGIC);
+                out.extend_from_slice(&body);
+                let _ = write_atomic(&bin_path, &out);
+            }
+        };
         let load_memo = |path: &Path| -> Option<PackedDeps> {
-            let m = std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice::<Memo>(&bytes).ok())?;
+            let bin_path = path.with_extension("bin");
+            let json_stamp = crate::build::plan_cache::stamp(path)?;
+            let (m, from_bin) = if let Some(m) = std::fs::read(&bin_path)
+                .ok()
+                .and_then(|bytes| bytes.strip_prefix(DEP_MEMO_BIN_MAGIC).and_then(|body| bincode::deserialize::<MemoBin>(body).ok()))
+                .filter(|b| b.json_stamp == json_stamp)
+                .map(|b| b.memo)
+            {
+                (m, true)
+            } else {
+                let m = std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice::<Memo>(&bytes).ok())?;
+                (m, false)
+            };
             if m.inputs != inputs || !crate::build::deps::DependencySet::is_complete(&m.set) {
                 return None;
             }
@@ -4431,6 +4476,9 @@ impl Workspace {
             })
             .into_iter()
             .all(|held| held);
+            if ok && !from_bin {
+                write_memo_bin(path, &m);
+            }
             ok.then_some(PackedDeps { dir: m.set, messages: m.messages })
         };
         let keyed_dir = self.state.join("dep-memos");
@@ -4516,8 +4564,10 @@ impl Workspace {
                 let staging = memo.with_extension(format!("tmp-{}", unique_suffix()));
                 std::fs::write(&staging, &bytes).expect("write the dependency set's memo");
                 std::fs::rename(&staging, &memo).expect("write the dependency set's memo");
+                write_memo_bin(&memo, &m);
             }
             if write_atomic(&keyed_memo, &bytes).is_ok() {
+                write_memo_bin(&keyed_memo, &m);
                 prune_dep_memos(&keyed_dir, &keyed_memo);
             }
         }
@@ -5459,6 +5509,7 @@ fn prune_dep_memos(dir: &Path, keep: &Path) {
     if others.len() >= KEEP_DEP_MEMOS {
         others.sort_by(|a, b| b.0.cmp(&a.0));
         for (_, old) in others.into_iter().skip(KEEP_DEP_MEMOS.saturating_sub(1)) {
+            let _ = std::fs::remove_file(old.with_extension("bin"));
             let _ = std::fs::remove_file(old);
         }
     }

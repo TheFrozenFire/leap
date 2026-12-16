@@ -124,7 +124,7 @@ impl Module {
 const SET_INDEX: &str = "set-index.bin";
 const SET_INDEX_VERSION: u32 = 1;
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct SetIndexEntry {
     hash: Hash,
     header: Header,
@@ -585,13 +585,29 @@ impl DependencySet {
         }
         super::par::map(&links, |(from, to)| link_artifact(from, to));
         let replace = |name: &str, bytes: &[u8]| {
+            let dest = dir.join(name);
+            if std::fs::read(&dest).ok().as_deref() == Some(bytes) {
+                return;
+            }
             let staging = dir.join(format!("{name}.tmp-{}", deps_unique_suffix()));
             std::fs::write(&staging, bytes).unwrap_or_else(|e| panic!("{}: {e}", staging.display()));
-            std::fs::rename(&staging, dir.join(name)).unwrap_or_else(|e| panic!("{}: {e}", dir.join(name).display()));
+            std::fs::rename(&staging, &dest).unwrap_or_else(|e| panic!("{}: {e}", dest.display()));
         };
         let total = base.modules.len() + modules.len();
         if total >= 16 {
+            let toolchain = crate::artifact::toolchain();
+            let existing_entries: rustc_hash::FxHashMap<Hash, SetIndexEntry> = std::fs::read(dir.join(SET_INDEX))
+                .ok()
+                .and_then(|bytes| bincode::deserialize::<SetIndex>(&bytes).ok())
+                .filter(|idx| idx.version == SET_INDEX_VERSION && idx.toolchain == toolchain)
+                .map(|idx| idx.modules.into_iter().map(|e| (e.hash, e)).collect())
+                .unwrap_or_default();
             let extra = super::par::map(modules, |(module, hash)| {
+                if let Some(prev) = existing_entries.get(hash)
+                    && prev.header.module == *module
+                {
+                    return prev.clone();
+                }
                 let path = crate::artifact::path(&artifacts, hash);
                 let (header, directory) = Artifact::header(&path).unwrap_or_else(|e| panic!("{module}: {e}"));
                 assert_eq!(header.module, *module, "{}: modules.txt names {module} for artifact {}", dir.display(), crate::artifact::hex(hash));
@@ -604,7 +620,7 @@ impl DependencySet {
             entries.extend(extra);
             let idx = SetIndex {
                 version: SET_INDEX_VERSION,
-                toolchain: crate::artifact::toolchain(),
+                toolchain,
                 manifest_hash: *blake3::hash(manifest.as_bytes()).as_bytes(),
                 modules: entries,
             };

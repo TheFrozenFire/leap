@@ -147,7 +147,66 @@ pub(crate) fn now() -> i64 {
 
 /// What each observation of a resolver's run gives, in the order of its [`Observed`], with the read files' stamps
 /// when it was taken (`taken`), which the comparison of two snapshots ([`Snapshot::same`]) leaves out.
-#[derive(Serialize, Deserialize, Debug)]
+const CACHE_BIN_MAGIC: &[u8; 8] = b"LPCB0001";
+const CACHE_BIN_FILE: &str = "cache.bin";
+
+#[derive(Serialize, Deserialize)]
+struct CacheBin {
+    observed_stamp: Stamp,
+    snapshot_stamp: Stamp,
+    plan_stamp: Stamp,
+    observed: Observed,
+    snapshot: Snapshot,
+    plan: super::plan::PlanBin,
+}
+
+fn entry_json_stamps(entry: &Path) -> Option<(Stamp, Stamp, Stamp)> {
+    Some((
+        stamp(&entry.join("observed.json"))?,
+        stamp(&entry.join("snapshot.json"))?,
+        stamp(&entry.join("plan.json"))?,
+    ))
+}
+
+fn read_cache_bin(entry: &Path) -> Option<(Observed, Snapshot, Plan)> {
+    let (obs_s, snap_s, plan_s) = entry_json_stamps(entry)?;
+    let bytes = std::fs::read(entry.join(CACHE_BIN_FILE)).ok()?;
+    let body = bytes.strip_prefix(CACHE_BIN_MAGIC)?;
+    let bin: CacheBin = bincode::deserialize(body).ok()?;
+    if bin.observed_stamp != obs_s || bin.snapshot_stamp != snap_s || bin.plan_stamp != plan_s {
+        return None;
+    }
+    let plan = bin.plan.into_plan().ok()?;
+    Some((bin.observed, bin.snapshot, plan))
+}
+
+fn write_cache_bin(entry: &Path, observed: &Observed, snapshot: &Snapshot, plan: &Plan) {
+    let Some((observed_stamp, snapshot_stamp, plan_stamp)) = entry_json_stamps(entry) else {
+        return;
+    };
+    let bin = CacheBin {
+        observed_stamp,
+        snapshot_stamp,
+        plan_stamp,
+        observed: observed.clone(),
+        snapshot: snapshot.clone(),
+        plan: super::plan::PlanBin::from_plan(plan),
+    };
+    let Ok(body) = bincode::serialize(&bin) else { return };
+    let mut out = Vec::with_capacity(CACHE_BIN_MAGIC.len() + body.len());
+    out.extend_from_slice(CACHE_BIN_MAGIC);
+    out.extend_from_slice(&body);
+    let staging = entry.join(format!("{CACHE_BIN_FILE}.tmp-{}", unique_suffix()));
+    if std::fs::write(&staging, &out).is_ok() {
+        if std::fs::rename(&staging, entry.join(CACHE_BIN_FILE)).is_err() {
+            let _ = std::fs::remove_file(&staging);
+        }
+    } else {
+        let _ = std::fs::remove_file(&staging);
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Snapshot {
     taken: i64,
     stamps: Vec<Option<Stamp>>,
@@ -286,17 +345,16 @@ fn snapshot_with(o: &Observed, sources: &HashSet<&Path>, recorded: Option<&Snaps
     })
 }
 
-fn validate_and_touch(
+#[allow(clippy::too_many_arguments)]
+fn validate_and_touch_parsed(
     plans: &Path,
     entry: &Path,
-    observed_bytes: &[u8],
-    snapshot_bytes: &[u8],
-    plan_bytes: &[u8],
+    observed: Observed,
+    recorded: Snapshot,
     p: Plan,
     given: &[(&str, String)],
+    from_bin: bool,
 ) -> Option<Plan> {
-    let observed: Observed = serde_json::from_slice(observed_bytes).ok()?;
-    let recorded: Snapshot = serde_json::from_slice(snapshot_bytes).ok()?;
     let now = snapshot(&observed, &p, Some(&recorded), given)?;
     if !now.same(&recorded) {
         return None;
@@ -305,17 +363,23 @@ fn validate_and_touch(
     if !recorded.settled() {
         if let Ok(snap_bytes) = serde_json::to_vec(&now)
             && let Ok(_guard) = lock_dir(plans, true)
-            && std::fs::read(entry.join("observed.json")).ok().as_deref() == Some(observed_bytes)
-            && std::fs::read(entry.join("plan.json")).ok().as_deref() == Some(plan_bytes)
+            && entry.join("plan.json").is_file()
         {
             let staging = entry.join(format!("snapshot.json.tmp-{}", unique_suffix()));
             if std::fs::write(&staging, &snap_bytes).is_ok() {
                 if std::fs::rename(&staging, entry.join("snapshot.json")).is_err() {
                     let _ = std::fs::remove_file(&staging);
+                } else {
+                    write_cache_bin(entry, &observed, &now, &p);
                 }
             } else {
                 let _ = std::fs::remove_file(&staging);
             }
+            let _ = File::open(entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+        }
+    } else if !from_bin {
+        if let Ok(_guard) = lock_dir(plans, true) {
+            write_cache_bin(entry, &observed, &recorded, &p);
             let _ = File::open(entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
         }
     } else if let Ok(_guard) = lock_dir(plans, false) {
@@ -333,6 +397,13 @@ pub fn lookup(entry: &Path, given: &[(&str, String)]) -> Option<Plan> {
     if !plans.is_dir() {
         return None;
     }
+    let loaded_bin = {
+        let _guard = lock_dir(plans, false).ok()?;
+        read_cache_bin(entry)
+    };
+    if let Some((observed, recorded, p)) = loaded_bin {
+        return validate_and_touch_parsed(plans, entry, observed, recorded, p, given, true);
+    }
     let (observed_bytes, snapshot_bytes, plan_bytes) = {
         let _guard = lock_dir(plans, false).ok()?;
         let observed_bytes = std::fs::read(entry.join("observed.json")).ok()?;
@@ -340,8 +411,10 @@ pub fn lookup(entry: &Path, given: &[(&str, String)]) -> Option<Plan> {
         let plan_bytes = std::fs::read(entry.join("plan.json")).ok()?;
         (observed_bytes, snapshot_bytes, plan_bytes)
     };
+    let observed: Observed = serde_json::from_slice(&observed_bytes).ok()?;
+    let recorded: Snapshot = serde_json::from_slice(&snapshot_bytes).ok()?;
     let p: Plan = serde_json::from_slice(&plan_bytes).ok()?;
-    validate_and_touch(plans, entry, &observed_bytes, &snapshot_bytes, &plan_bytes, p, given)
+    validate_and_touch_parsed(plans, entry, observed, recorded, p, given, false)
 }
 
 /// Look up any valid cached plan in `plans` matching `context` ([`context_key`]) that contains a module with exact
@@ -381,17 +454,26 @@ pub fn lookup_for_file(
             if ctx != context {
                 continue;
             }
-            let Ok(plan_bytes) = std::fs::read(entry.join("plan.json")) else { continue };
-            let Ok(p) = serde_json::from_slice::<Plan>(&plan_bytes) else { continue };
-            if p.root.is_none() || !p.modules.iter().any(|m| m.file == file && m.by_src_owner) {
-                continue;
+            if let Some((observed, recorded, p)) = read_cache_bin(&entry) {
+                if p.root.is_none() || !p.modules.iter().any(|m| m.file == file && m.by_src_owner) {
+                    continue;
+                }
+                (observed, recorded, p, true)
+            } else {
+                let Ok(plan_bytes) = std::fs::read(entry.join("plan.json")) else { continue };
+                let Ok(p) = serde_json::from_slice::<Plan>(&plan_bytes) else { continue };
+                if p.root.is_none() || !p.modules.iter().any(|m| m.file == file && m.by_src_owner) {
+                    continue;
+                }
+                let Ok(observed_bytes) = std::fs::read(entry.join("observed.json")) else { continue };
+                let Ok(snapshot_bytes) = std::fs::read(entry.join("snapshot.json")) else { continue };
+                let Ok(observed) = serde_json::from_slice::<Observed>(&observed_bytes) else { continue };
+                let Ok(recorded) = serde_json::from_slice::<Snapshot>(&snapshot_bytes) else { continue };
+                (observed, recorded, p, false)
             }
-            let Ok(observed_bytes) = std::fs::read(entry.join("observed.json")) else { continue };
-            let Ok(snapshot_bytes) = std::fs::read(entry.join("snapshot.json")) else { continue };
-            (observed_bytes, snapshot_bytes, plan_bytes, p)
         };
-        let (observed_bytes, snapshot_bytes, plan_bytes, p) = loaded;
-        if let Some(valid) = validate_and_touch(plans, &entry, &observed_bytes, &snapshot_bytes, &plan_bytes, p, given) {
+        let (observed, recorded, p, from_bin) = loaded;
+        if let Some(valid) = validate_and_touch_parsed(plans, &entry, observed, recorded, p, given, from_bin) {
             return Some(valid);
         }
     }
@@ -439,6 +521,9 @@ pub fn store_bytes_in_context(
     {
         let _ = std::fs::remove_dir_all(&work);
         return false;
+    }
+    if let Ok(parsed_plan) = serde_json::from_slice::<Plan>(plan_bytes) {
+        write_cache_bin(&work, observed, &snapshot, &parsed_plan);
     }
     let Ok(_guard) = lock_dir(plans, true) else {
         let _ = std::fs::remove_dir_all(&work);
@@ -500,6 +585,8 @@ pub fn refresh(entry: &Path, given: &[(&str, String)]) {
         if std::fs::write(&staging, &snap_bytes).is_ok() {
             if std::fs::rename(&staging, entry.join("snapshot.json")).is_err() {
                 let _ = std::fs::remove_file(&staging);
+            } else {
+                write_cache_bin(entry, &observed, &snapshot, &plan);
             }
         } else {
             let _ = std::fs::remove_file(&staging);
