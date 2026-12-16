@@ -2439,7 +2439,7 @@ private theorem otherTransferSource {c : Call} {args : SimpleArgs c} {out : Simp
       simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
         simplePack, SimpleOutput] using hrun
     exact Leap.Host.Transfer.parse.Input.node_src hphys.terms.store.terms.store
-      hphys.terms.levels.mem hphys.hintBasesUnpacked hq hrun'
+      hphys.terms.levels.mem hq hrun'
   case inspect iid op =>
     cases op <;> try exact hcall.elim
     case nameKey n =>
@@ -2496,15 +2496,11 @@ private theorem otherTransferSource {c : Call} {args : SimpleArgs c} {out : Simp
           rw [show args.env.decls.deref.flat = none from hdecls] at hf; exact nomatch hf)
         hnamesWF hq hrun'
     case visibleConstant n =>
-      have hin : hst.inputs iid = some args := hresolve
-      obtain ⟨hphys, hidle⟩ := hostSim_input hsim hin
       have hrun' : (Twin.Body.Kernel.parse.views.Input.visible_constant args n).eval
           (Twin.Body.Kernel.parse.views.Input.visible_constant args n).entry q = Result.ok (out, []) := by
         simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
           simplePack, SimpleOutput] using hrun
-      exact Leap.Host.Transfer.parse.views.Input.visible_constant_src
-        (fun len hlen hne _ _ =>
-          absurd (Result.ok_injective (hlen.symm.trans hidle.localMap.1)) hne) hq hrun'
+      exact Leap.Host.Transfer.parse.views.Input.visible_constant_src hq hrun'
     case declared n =>
       have hin : hst.inputs iid = some args := hresolve
       obtain ⟨hphys, hidle⟩ := hostSim_input hsim hin
@@ -2514,7 +2510,6 @@ private theorem otherTransferSource {c : Call} {args : SimpleArgs c} {out : Simp
         simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
           simplePack, SimpleOutput] using hrun
       exact Leap.Host.Transfer.parse.views.Input.declared_src
-        (fun fm hf => by rw [hidle.localFlatNone] at hf; exact nomatch hf)
         (fun m hm fm hf => by
           have hsame : m = args.env.decls.deref :=
             Result.ok_injective (by simpa only [Kernel.env.Environment.impl.decls] using hm.symm)
@@ -2522,15 +2517,11 @@ private theorem otherTransferSource {c : Call} {args : SimpleArgs c} {out : Simp
           rw [show args.env.decls.deref.flat = none from hdecls] at hf; exact nomatch hf)
         (views_idle_closures_flatBaseOK hidle) hq hrun'
     case repeated n =>
-      have hin : hst.inputs iid = some args := hresolve
-      obtain ⟨hphys, hidle⟩ := hostSim_input hsim hin
       have hrun' : (Twin.Body.Kernel.parse.views.Input.repeated args n).eval
           (Twin.Body.Kernel.parse.views.Input.repeated args n).entry q = Result.ok (out, []) := by
         simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
           simplePack, SimpleOutput] using hrun
-      exact Leap.Host.Transfer.parse.views.Input.repeated_src
-        (fun fm hf => by rw [hidle.copiesFlatNone] at hf; exact nomatch hf)
-        (fun fm hf => by rw [hidle.localFlatNone] at hf; exact nomatch hf) hq hrun'
+      exact Leap.Host.Transfer.parse.views.Input.repeated_src hq hrun'
   case viewOp iid op =>
     cases op
     case declarationName n =>
@@ -2543,9 +2534,6 @@ private theorem otherTransferSource {c : Call} {args : SimpleArgs c} {out : Simp
         simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
           simplePack, SimpleOutput] using hrun
       exact Leap.Host.Transfer.parse.views.Input.declaration_name_src
-        (fun fm hf => by rw [hidle.localFlatNone] at hf; exact nomatch hf)
-        (fun fm hf => by rw [hidle.copyMapsUnpacked.2] at hf; exact nomatch hf)
-        (fun fm hf => by rw [hidle.copyMapsUnpacked.1] at hf; exact nomatch hf)
         (fun fm hf => by
           rw [hdecls] at hf; exact nomatch hf)
         (views_idle_closures_flatBaseOK hidle)
@@ -2555,7 +2543,7 @@ private theorem otherTransferSource {c : Call} {args : SimpleArgs c} {out : Simp
         hq hrun'
     case displayName n =>
       have hin : hst.inputs iid = some args := hresolve
-      obtain ⟨hphys, hidle⟩ := hostSim_input hsim hin
+      obtain ⟨hphys, _⟩ := hostSim_input hsim hin
       obtain ⟨-, -, -, -, -, -, -, -, hnamesWF, hkeysWF⟩ := repPhysFailed_arenas_wf hphys
       obtain ⟨hmap, hintern, -⟩ := mapsFlat hphys
       have hrun' : (Twin.Body.Kernel.parse.views.Input.display_name args n).eval
@@ -2563,8 +2551,6 @@ private theorem otherTransferSource {c : Call} {args : SimpleArgs c} {out : Simp
         simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
           simplePack, SimpleOutput] using hrun
       exact Leap.Host.Transfer.parse.views.Input.display_name_src
-        (fun fm hf => by rw [hidle.copyMapsUnpacked.2] at hf; exact nomatch hf)
-        (fun fm hf => by rw [hidle.copyMapsUnpacked.1] at hf; exact nomatch hf)
         hnamesWF.base hkeysWF.base
         (fun fm hf => by rw [hintern] at hf; exact nomatch hf)
         (fun fm hf => by rw [hmap] at hf; exact nomatch hf)

@@ -64,8 +64,6 @@ private theorem evalTransferWF_withLevelEqs {en : nbe.Engine}
   storeWF           := hwf.storeWF
   termLevelsWF      := hwf.termLevelsWF
   termLevelMapFlat  := hwf.termLevelMapFlat
-  hintHeadsFlat     := hwf.hintHeadsFlat
-  hintPrevFlat      := hwf.hintPrevFlat
   namesWF           := hwf.namesWF
   declsFlat         := hwf.declsFlat
   nameMapFlat       := hwf.nameMapFlat
@@ -273,7 +271,7 @@ private theorem fixedFailure {rows : U32 → Option env.Decl} {en : nbe.Engine}
   refine ⟨⟨⟨{ hp with failureExpr := expr }, Layered.Check.TermsPrefix.refl _, rfl, rfl,
     fun hn => { hn with failureNames := names (EvalPollSim.EngineNamesOK.toWorker hn) }⟩,
     fun hn => { hn with failureNames := names hn }, ?_, rfl⟩, rfl⟩
-  exact ⟨wf.storeWF, wf.termLevelsWF, wf.termLevelMapFlat, wf.hintHeadsFlat, wf.hintPrevFlat,
+  exact ⟨wf.storeWF, wf.termLevelsWF, wf.termLevelMapFlat,
     wf.namesWF, wf.declsFlat, wf.nameMapFlat, wf.storeLevelsWF, wf.storeLevelMapFlat⟩
 
 private theorem takeMsgPost {rows : U32 → Option env.Decl} {en out : nbe.Engine}
@@ -506,7 +504,7 @@ private theorem fixedDepth {rows : U32 → Option env.Decl} {en : nbe.Engine} {d
     (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en) : FixedPost rows en { en with d } :=
   ⟨⟨⟨⟨hp.terms, hp.storeTerms, hp.locals, hp.frozen, hp.failureExpr⟩,
     Layered.Check.TermsPrefix.refl _, rfl, rfl, fun hn => { hn with }⟩, fun hn => { hn with },
-    ⟨wf.storeWF, wf.termLevelsWF, wf.termLevelMapFlat, wf.hintHeadsFlat, wf.hintPrevFlat,
+    ⟨wf.storeWF, wf.termLevelsWF, wf.termLevelMapFlat,
       wf.namesWF, wf.declsFlat, wf.nameMapFlat, wf.storeLevelsWF, wf.storeLevelMapFlat⟩, rfl⟩, rfl⟩
 
 private theorem depthFailurePost {rows : U32 → Option env.Decl} {en out : nbe.Engine}
@@ -648,7 +646,7 @@ private theorem restorePending {rows : U32 → Option env.Decl} {en out : nbe.En
     fun hn => { post.1.1.2.2.2.2 hn with failureNames := (names (EvalPollSim.EngineNamesOK.toWorker hn)).failureNames }⟩,
     names, ?_, post.1.2.2.2⟩, post.2⟩
   have wf := post.1.2.2.1
-  exact ⟨wf.storeWF, wf.termLevelsWF, wf.termLevelMapFlat, wf.hintHeadsFlat, wf.hintPrevFlat,
+  exact ⟨wf.storeWF, wf.termLevelsWF, wf.termLevelMapFlat,
     wf.namesWF, wf.declsFlat, wf.nameMapFlat, wf.storeLevelsWF, wf.storeLevelMapFlat⟩
 
 namespace EvalPollSim

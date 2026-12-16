@@ -23,22 +23,26 @@ from transfer_inventory import (
 def run_matches(name, checks, instance):
     if not name or checks[name][0] in {"missing", "not-theorem"}:
         return {}
-    return {instance(raw): mode for raw, mode in checks[name][2]}
+    by_body = defaultdict(list)
+    for raw, mode, shape, split_info in checks[name][2]:
+        by_body[instance(raw)].append((mode, shape, split_info))
+    return dict(by_body)
 
 
 def check_item(body, item, checks, candidates, instance):
     contract = item["theorem"]
     bridge = item.get("bridge")
+    annotation = item.get("restriction", "").strip()
     for role, name in (("contract", contract), ("bridge", bridge)):
         if name and checks[name][0] in {"missing", "not-theorem"}:
             print("BAD_DECLARATION", body, role, name, checks[name][0], sep="\t")
     if any(checks[name][0] in {"missing", "not-theorem"} for name in (contract, bridge) if name):
-        return "missing-declaration"
+        return "missing-declaration", None
 
     run_theorem = bridge or contract
     if body not in candidates:
         print("RUN_MISMATCH", body, run_theorem, *sorted(candidates), sep="\t")
-        return "run-mismatch"
+        return "run-mismatch", None
 
     callbacks = [
         (role, name, instance(raw), mode)
@@ -49,10 +53,49 @@ def check_item(body, item, checks, candidates, instance):
     if callbacks:
         for role, name, cb_body, mode in callbacks:
             print("CALLBACK", body, role, name, cb_body, mode, sep="\t")
-        return "callback"
+        return "callback", None
 
-    print("RUN_MATCH", body, run_theorem, candidates[body], sep="\t")
-    return "statement-present"
+    matched = candidates[body]
+    unrestricted = [m for m in matched if m[1] == "unrestricted"]
+    if unrestricted:
+        if annotation:
+            print("STALE_RESTRICTION", body, run_theorem, annotation, sep="\t")
+            return "stale-restriction", None
+        print("RUN_MATCH", body, run_theorem, unrestricted[0][0], "unrestricted", sep="\t")
+        return "statement-present", None
+
+    splits = [m for m in matched if m[1] == "split" and m[2] is not None]
+    if splits:
+        mode, _, split_info = splits[0]
+        if not annotation:
+            print("RESTRICTED_RUN", body, run_theorem, mode, "split-unannotated",
+                  f"{split_info['inductive']}#{split_info['pos']}:{split_info['ctor']}", sep="\t")
+            return "restricted", None
+        print("RUN_MATCH", body, run_theorem, mode, "split", annotation,
+              f"{split_info['inductive']}#{split_info['pos']}:{split_info['ctor']}", sep="\t")
+        return "statement-split-arm", split_info
+
+    mode = matched[0][0]
+    print("RESTRICTED_RUN", body, run_theorem, mode, "restricted", annotation, sep="\t")
+    return "restricted", None
+
+
+def split_complete_for_body(body, split_arms, has_stale):
+    if has_stale or not split_arms:
+        return False
+    groups = defaultdict(list)
+    for info in split_arms:
+        groups[(info["pos"], info["inductive"])].append(info)
+    for (pos, inductive), infos in sorted(groups.items()):
+        all_ctors = set(infos[0]["all_ctors"])
+        covered = {info["ctor"] for info in infos}
+        if covered == all_ctors:
+            print("SPLIT_COMPLETE", body, inductive, f"pos={pos}", len(all_ctors), sep="\t")
+            return True
+        print("SPLIT_INCOMPLETE", body, inductive, f"pos={pos}",
+              f"{len(covered)}/{len(all_ctors)}",
+              ",".join(sorted(all_ctors - covered)), sep="\t")
+    return False
 
 
 def main():
@@ -86,27 +129,39 @@ def main():
 
     sources = defaultdict(set)
     statement_bodies = set()
+    split_bodies = set()
     for body, sites in sorted(others.items()):
         source = source_name(body)
         sources[source].add(body)
         matches = []
+        split_arms = []
         for item, candidates in contracts_by_body[body]:
-            status = check_item(body, item, checks, candidates, instance)
+            status, split_info = check_item(body, item, checks, candidates, instance)
             contract, bridge = item["theorem"], item.get("bridge", "")
             matches.append(status)
+            if split_info is not None:
+                split_arms.append(split_info)
             print("STATEMENT", body, status, contract, checks[contract][0], bridge,
-                  checks[bridge][0] if bridge else "", sep="\t")
+                  checks[bridge][0] if bridge else "", item.get("restriction", ""), sep="\t")
         if "statement-present" in matches:
             status = "statement-present"
             statement_bodies.add(body)
+        elif split_complete_for_body(body, split_arms, "stale-restriction" in matches):
+            status = "statement-split"
+            split_bodies.add(body)
         else:
             status = "mapped-without-match" if matches else "unmapped"
         for site in sorted(sites):
             print("OTHER", site, source, body, status, sep="\t")
 
+    covered_bodies = statement_bodies | split_bodies
     print("SUMMARY", "statements_by_instance", len(statement_bodies), len(others), sep="\t")
+    print("SUMMARY", "split_statements_by_instance", len(split_bodies), len(others), sep="\t")
+    print("SUMMARY", "covered_statements_by_instance", len(covered_bodies), len(others), sep="\t")
     print("SUMMARY", "statements_by_source",
           sum(instances <= statement_bodies for instances in sources.values()), len(sources), sep="\t")
+    print("SUMMARY", "covered_statements_by_source",
+          sum(instances <= covered_bodies for instances in sources.values()), len(sources), sep="\t")
 
 
 if __name__ == "__main__":

@@ -700,7 +700,8 @@ private theorem checker_bind_abstractEdit {ck ck' : check.Checker}
     cases Result.ok_injective h
     first | assumption | apply abstractEditTrans <;> assumption
 
-private theorem checkerBindPacked {ck : check.Checker} {vars : Slice U32} {body : U32} {lam : Bool}
+/-- Binding local variables in the checker preserves exact flat term bases and string validity. -/
+theorem checkerBindPacked {ck : check.Checker} {vars : Slice U32} {body : U32} {lam : Bool}
     {out : U32 × check.Checker} (h : check.Checker.bind ck vars body lam = .ok out) :
     Layered.Session.TermsFlatBasesKept ck.en.t out.2.en.t ∧ (StrsUtf8 ck.en.t → StrsUtf8 out.2.en.t) := by
   have edit := checker_bind_abstractEdit (res := out.1) h
@@ -1766,7 +1767,8 @@ private theorem termLevelExactMap {t t' : term.Terms} {node : level_ast.Univ} {l
   cases Result.ok_injective call
   exact universes_level_flat made
 
-private theorem checkerPackedBases : CheckerTermFrame Layered.Session.TermsFlatBasesKept where
+/-- Checker term writes preserve the exact flat-base handles of `term.Terms`. -/
+theorem checkerPackedBases : CheckerTermFrame Layered.Session.TermsFlatBasesKept where
   sameStores := by
     intro a b scope levels
     simp [Layered.Session.TermsFlatBasesKept, scope, levels]
@@ -1783,7 +1785,8 @@ private theorem checkerPackedBases : CheckerTermFrame Layered.Session.TermsFlatB
       congrArg (·.flat) masks, congrArg (·.flat) nats, congrArg (·.flat) strs,
       congrArg (·.flat) bounds, congrArg (fun u : term.Universes => u.levels.base.flat) u, congrArg (fun u : term.Universes => u.map.base.flat) u⟩
 
-private theorem checkerUtf8Frame : CheckerTermFrame (fun a b => StrsUtf8 a → StrsUtf8 b) where
+/-- Checker term writes preserve UTF-8 validity of all string cells. -/
+theorem checkerUtf8Frame : CheckerTermFrame (fun a b => StrsUtf8 a → StrsUtf8 b) where
   sameStores := by intro a b scope _; unfold StrsUtf8; rw [scope]; exact id
   trans := fun ab bc => bc ∘ ab
   node := fun run => termsNodeKeepsUtf8 run

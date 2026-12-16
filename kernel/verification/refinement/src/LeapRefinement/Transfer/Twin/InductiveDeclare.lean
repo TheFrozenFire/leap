@@ -25,10 +25,6 @@ theorem parse.Input.insert_decl_arc_src {s out : parse.Input} {row : alloc.sync.
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (declMap : ∀ fm, s.env.decls.deref.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureClosures own) q)
@@ -61,7 +57,7 @@ theorem parse.Input.insert_decl_arc_src {s out : parse.Input} {row : alloc.sync.
         simpa only [env.Environment.insert, lift, alloc.sync.Arc.new, alloc.sync.Arc.deref, bind_ok] using source
       have declsEq := env_insert_decls_flat_ok sourceInsert
       have refreshEq : parse.views.Input.refresh_context { s with env := ev } false = .ok next := by
-        refine parse.views.Input.refresh_context_src ?_ localMap ?_ closures
+        refine parse.views.Input.refresh_context_src ?_ ?_ closures
           (allReplies_suffix (pre ▸ legal)) refresh
         · intro m hm fm hf
           cases Result.ok_injective hm
@@ -83,10 +79,6 @@ theorem parse.Input.insert_decl_src {s out : parse.Input} {row : env.Decl}
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (declMap : ∀ fm, s.env.decls.deref.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureClosures own) q)
@@ -97,7 +89,7 @@ theorem parse.Input.insert_decl_src {s out : parse.Input} {row : env.Decl}
   rw [parse.Input.insert_decl.eq_def]
   obtain ⟨_, rowEq, run⟩ := body_bind_lift_ok run
   rw [rowEq, bind_ok]
-  exact parse.Input.insert_decl_arc_src names nameMap declMap localMap closures legal run
+  exact parse.Input.insert_decl_arc_src names nameMap declMap closures legal run
 
 private structure InsertReads (s : parse.Input) : Prop where
   names : ArenaWF s.env.names
@@ -105,10 +97,6 @@ private structure InsertReads (s : parse.Input) : Prop where
     FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries
   declMap : ∀ fm, s.env.decls.deref.flat = some fm →
     FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries
-  localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-    U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-    ∀ fm, s.views.«local».flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries
   closures : ∀ current, s.views.current = some current →
     FlatBaseOK GetKind.VecU64.kind.record s.views.closures
 
@@ -122,7 +110,7 @@ private theorem InsertReads.after_insert {s out : parse.Input} {row : env.Decl}
   obtain ⟨frame, _⟩ := insert_decl_frame source
   have viewsEq : out.views = s.views := congrArg (·.views) frame
   exact ⟨namesEq.symm ▸ wf.names, mapEq.symm ▸ wf.nameMap, declsEq.symm ▸ wf.declMap,
-    viewsEq.symm ▸ wf.localMap, viewsEq.symm ▸ wf.closures⟩
+    viewsEq.symm ▸ wf.closures⟩
 
 private abbrev FamilyIter :=
   core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind) (core.slice.iter.Iter U32)
@@ -139,10 +127,6 @@ theorem inductive.declare_checked_inductives_loop_src
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (declMap : ∀ fm, s.env.decls.deref.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureClosures own) q)
@@ -160,7 +144,7 @@ theorem inductive.declare_checked_inductives_loop_src
     InsertReads input → AllReplies (LegalReply pureClosures own) cursor →
       inductive.declare_checked_inductives_loop inds ctors familyNames iter input recursive result = Result.ok out
   refine Body.mutual_spec (spec := spec) _ ?_ () (inds, ctors, familyNames, iter, s, recursive, result)
-    q out rest run ⟨names, nameMap, declMap, localMap, closures⟩ legal
+    q out rest run ⟨names, nameMap, declMap, closures⟩ legal
   intro _ ⟨inds, ctors, familyNames, iter, s, recursive, result⟩ calls ih cursor out tail run wf legal
   dsimp only at wf run ⊢
   rw [inductive.declare_checked_inductives_loop.eq_def]
@@ -203,7 +187,7 @@ theorem inductive.declare_checked_inductives_loop_src
       obtain ⟨_, namesVec, check⟩ := bind_lift_ok check
       rw [namesVec, bind_ok]
       obtain ⟨⟨verdict, next⟩, _, insert, check⟩ := bind_body_ok check
-      have source := parse.Input.insert_decl_src wf.names wf.nameMap wf.declMap wf.localMap wf.closures legal insert
+      have source := parse.Input.insert_decl_src wf.names wf.nameMap wf.declMap wf.closures legal insert
       rw [source, bind_ok]
       simp only [Aeneas.Std.uncurry_apply_pair]
       obtain ⟨stepEq, rfl⟩ := MBody.evalWith_lift_ok check
@@ -235,10 +219,6 @@ theorem inductive.declare_checked_inductives_src
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (declMap : ∀ fm, s.env.decls.deref.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureClosures own) q)
@@ -266,7 +246,7 @@ theorem inductive.declare_checked_inductives_src
       obtain ⟨_, pureStep, run⟩ := body_bind_lift_ok run
       rw [pureStep, bind_ok]
     obtain ⟨_, _, loop, run⟩ := body_bind_ok run
-    rw [inductive.declare_checked_inductives_loop_src names nameMap declMap localMap closures
+    rw [inductive.declare_checked_inductives_loop_src names nameMap declMap closures
       (allReplies_suffix (pre ▸ legal)) loop, bind_ok]
     exact (body_lift_ok run).1
 
@@ -282,10 +262,6 @@ theorem inductive.declare_inductives_loop_src
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (declMap : ∀ fm, s.env.decls.deref.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureClosures own) q)
@@ -299,7 +275,7 @@ theorem inductive.declare_inductives_loop_src
     InsertReads input → AllReplies (LegalReply pureClosures own) cursor →
       inductive.declare_inductives_loop inds iter input recursive result familyNames = Result.ok out
   refine Body.mutual_spec (spec := spec) _ ?_ () (inds, iter, s, recursive, result, familyNames)
-    q (r, out) rest run ⟨names, nameMap, declMap, localMap, closures⟩ legal
+    q (r, out) rest run ⟨names, nameMap, declMap, closures⟩ legal
   intro _ ⟨inds, iter, s, recursive, result, familyNames⟩ calls ih cursor out tail run wf legal
   dsimp only at wf run ⊢
   rw [inductive.declare_inductives_loop.eq_def]
@@ -326,7 +302,7 @@ theorem inductive.declare_inductives_loop_src
     obtain ⟨_, allEq, run⟩ := bind_lift_ok run
     rw [allEq, bind_ok]
     obtain ⟨⟨verdict, next⟩, _, insert, run⟩ := bind_body_ok run
-    have source := parse.Input.insert_decl_src wf.names wf.nameMap wf.declMap wf.localMap wf.closures legal insert
+    have source := parse.Input.insert_decl_src wf.names wf.nameMap wf.declMap wf.closures legal insert
     rw [source, bind_ok]
     simp only [Aeneas.Std.uncurry_apply_pair]
     cases verdict with
@@ -347,10 +323,6 @@ theorem inductive.declare_inductives_src
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (declMap : ∀ fm, s.env.decls.deref.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureClosures own) q)
@@ -370,7 +342,7 @@ theorem inductive.declare_inductives_src
   rw [bind_ok]
   obtain ⟨_, zipEq, run⟩ := body_bind_lift_ok run
   rw [zipEq, bind_ok]
-  exact inductive.declare_inductives_loop_src names nameMap declMap localMap closures legal run
+  exact inductive.declare_inductives_loop_src names nameMap declMap closures legal run
 
 /-- Replay each declaration insertion and stop on the first refusal. -/
 theorem inductive.declare_constructors_loop_src
@@ -383,10 +355,6 @@ theorem inductive.declare_constructors_loop_src
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (declMap : ∀ fm, s.env.decls.deref.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureClosures own) q)
@@ -400,7 +368,7 @@ theorem inductive.declare_constructors_loop_src
     InsertReads input → AllReplies (LegalReply pureClosures own) cursor →
       inductive.declare_constructors_loop iter input np = Result.ok out
   refine Body.mutual_spec (spec := spec) _ ?_ () (iter, s, np)
-    q (r, out) rest run ⟨names, nameMap, declMap, localMap, closures⟩ legal
+    q (r, out) rest run ⟨names, nameMap, declMap, closures⟩ legal
   intro _ ⟨iter, s, np⟩ calls ih cursor out tail run wf legal
   dsimp only at wf run ⊢
   rw [inductive.declare_constructors_loop.eq_def]
@@ -414,7 +382,7 @@ theorem inductive.declare_constructors_loop_src
     obtain ⟨_, rowEq, run⟩ := bind_lift_ok run
     rw [rowEq, bind_ok]
     obtain ⟨⟨verdict, next⟩, _, insert, run⟩ := bind_body_ok run
-    have source := parse.Input.insert_decl_src wf.names wf.nameMap wf.declMap wf.localMap wf.closures legal insert
+    have source := parse.Input.insert_decl_src wf.names wf.nameMap wf.declMap wf.closures legal insert
     rw [source, bind_ok]
     simp only [Aeneas.Std.uncurry_apply_pair]
     cases verdict with
@@ -435,10 +403,6 @@ theorem inductive.declare_constructors_src
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (declMap : ∀ fm, s.env.decls.deref.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureClosures own) q)
@@ -449,7 +413,7 @@ theorem inductive.declare_constructors_src
   rw [inductive.declare_constructors.eq_def]
   obtain ⟨_, stepEq, run⟩ := body_bind_lift_ok run
   rw [stepEq, bind_ok]
-  exact inductive.declare_constructors_loop_src names nameMap declMap localMap closures legal run
+  exact inductive.declare_constructors_loop_src names nameMap declMap closures legal run
 
 /-- A legal twin run of `inductive::fresh_universe` gives the source result, preserves the
 environment's name backing, and transports `ArenaWF` on `names`. -/

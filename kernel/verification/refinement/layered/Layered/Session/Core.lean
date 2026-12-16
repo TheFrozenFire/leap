@@ -76,22 +76,17 @@ structure ViewsIdle (inp : parse.Input) (k : Nat) : Prop where
   ownerUndo : match inp.views.owners.undo with
     | none => k = 0
     | some u => 0 < k ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate k (0#usize, 0#usize)
-  copyMapsUnpacked : inp.views.minted.flat = none ∧ inp.views.copy_of.flat = none
-  /-- The local view map holds no flat table while no module is open. -/
-  localFlatNone : inp.views.«local».flat = none
-  /-- The map from a display name to its copies holds no flat table while no module is open. -/
-  copiesFlatNone : inp.views.copies.flat = none
   /-- The closure table is unpacked, with as many values as its length. -/
   closuresUnpacked : inp.views.closures.flat = none ∧
     inp.views.closures.values.val.length = inp.views.closures.len.val
 
 theorem ViewsIdle.congr {inp inp' : parse.Input} {k : Nat} (h : ViewsIdle inp k) (hv : inp'.views = inp.views)
     (hr : inp'.root = inp.root) : ViewsIdle inp' k := by
-  obtain ⟨v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, copyMaps, localFlat, copiesFlat, closuresUp⟩ := h
+  obtain ⟨v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, closuresUp⟩ := h
   exact ⟨by rw [hr]; exact v1, by rw [hv]; exact v2, by rw [hv]; exact v3, by rw [hv]; exact v4,
     by rw [hv]; exact v5, by rw [hv]; exact v6, by rw [hv]; exact v7, by rw [hv]; exact v8, by rw [hv]; exact v9,
-    by rw [hv]; exact v10, by rw [hv]; exact v11, by rw [hv]; exact v12, by rw [hv]; exact v13, by rw [hv]; exact copyMaps,
-    by rw [hv]; exact localFlat, by rw [hv]; exact copiesFlat, by rw [hv]; exact closuresUp⟩
+    by rw [hv]; exact v10, by rw [hv]; exact v11, by rw [hv]; exact v12, by rw [hv]; exact v13,
+    by rw [hv]; exact closuresUp⟩
 
 /-- The default views have no closure table and no materialized closures. -/
 theorem views_default_closures {mv : parse.views.ModuleViews}
