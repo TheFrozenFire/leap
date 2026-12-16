@@ -63,7 +63,7 @@ def stock_dir(root, shape, lean='4.36.0'):
 
 
 class MilestoneKernelMatchTest(unittest.TestCase):
-    def test_excludes_different_and_unknown_kernel_stock_samples(self):
+    def test_excludes_stock_samples_of_another_or_unknown_kernel_or_cpu(self):
         with tempfile.TemporaryDirectory() as tmp:
             sroot = Path(tmp) / 'stock'
             sd = stock_dir(sroot, 'root')
@@ -79,12 +79,16 @@ class MilestoneKernelMatchTest(unittest.TestCase):
             write_json(sd / 'k70-wrong-shape/result.json', make_result('stock', 'user', 2.20, 2.20, kernel=K70))
             write_json(sd / 'k70-run1/result.json', make_result('stock', 'root', 3.64, 5.90, kernel=K70))
             write_json(sd / 'k70-run2/result.json', make_result('stock', 'root', 3.68, 6.10, kernel=K70))
+            # The same kernel on another CPU model: excluded too.
+            other_cpu = make_result('stock', 'root', 2.30, 2.30, kernel=K70)
+            other_cpu['machine']['cpu'] = 'AMD EPYC family 25 model 160 L3 16 MiB'
+            write_json(sd / 'k70-other-cpu/result.json', other_cpu)
 
             cur = make_result('leap', 'root', 3.05, 5.71, kernel=K70)
             st = verdict.stock_milestone(cur, stock_root=sroot, lean_of=lambda _: '4.36.0')
             self.assertEqual(st['kernel'], K70)
             self.assertEqual(st['matched'], 2)
-            self.assertEqual(st['excluded'], 5)
+            self.assertEqual(st['excluded'], 6)
             self.assertAlmostEqual(st['metrics']['peakCgroup']['median'] / GIB, 3.66, places=2)
             self.assertAlmostEqual(st['metrics']['peakPss']['median'] / GIB, 6.00, places=2)
 
@@ -93,7 +97,7 @@ class MilestoneKernelMatchTest(unittest.TestCase):
             failures = []
             rep = verdict.milestone(out, 'memory-milestone', failures, stock_root=sroot, lean_of=lambda _: '4.36.0')
             # No earlier run to compare the wall time with: incomplete, not passed.
-            self.assertEqual([(p, i) for p, i, _ in failures], [('memory-milestone', 'wall comparable run incomplete')])
+            self.assertEqual([(p, i) for p, i, _ in failures], [('memory-milestone', 'matched reference incomplete')])
             self.assertEqual(rep['metrics']['anon']['stock']['status'], 'pass')
             self.assertEqual(rep['metrics']['pss']['stock']['status'], 'pass')
 
@@ -101,7 +105,7 @@ class MilestoneKernelMatchTest(unittest.TestCase):
             write_json(out / 'memory-milestone/result.json', make_result('leap', 'root', 3.05, 6.05, kernel=K70))
             failures = []
             rep = verdict.milestone(out, 'memory-milestone', failures, stock_root=sroot, lean_of=lambda _: '4.36.0')
-            self.assertEqual([(p, i) for p, i, _ in failures], [('memory-milestone', 'pss over stock'), ('memory-milestone', 'wall comparable run incomplete')])
+            self.assertEqual([(p, i) for p, i, _ in failures], [('memory-milestone', 'pss over stock'), ('memory-milestone', 'matched reference incomplete')])
             self.assertEqual(rep['metrics']['pss']['stock']['status'], 'fail')
 
     def test_insufficient_matched_stock_samples_is_incomplete_not_pass(self):
@@ -118,14 +122,14 @@ class MilestoneKernelMatchTest(unittest.TestCase):
             self.assertEqual([(p, i) for p, i, _ in failures], [
                 ('memory-milestone', 'anon stock baseline incomplete'),
                 ('memory-milestone', 'pss stock baseline incomplete'),
-                ('memory-milestone', 'wall comparable run incomplete'),
+                ('memory-milestone', 'matched reference incomplete'),
             ])
             self.assertEqual(rep['stockMatched'], 0)
             self.assertEqual(rep['stockExcluded'], 2)
             self.assertEqual(rep['metrics']['anon']['stock']['status'], 'incomplete')
             self.assertEqual(rep['metrics']['pss']['stock']['status'], 'incomplete')
-            self.assertEqual(rep['metrics']['anon']['previousLeap']['status'], 'unavailable')
-            self.assertEqual(rep['metrics']['pss']['previousLeap']['status'], 'unavailable')
+            self.assertIsNone(rep['metrics']['anon']['pairs'])
+            self.assertIsNone(rep['metrics']['pss']['pairs'])
 
     def test_partial_metric_stock_marks_missing_metric_incomplete(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -139,7 +143,7 @@ class MilestoneKernelMatchTest(unittest.TestCase):
             write_json(out / 'memory-milestone-user/result.json', make_result('leap', 'user', 3.12, 5.78, kernel=K70))
             failures = []
             rep = verdict.milestone(out, 'memory-milestone-user', failures, stock_root=sroot, lean_of=lambda _: '4.36.0')
-            self.assertEqual([(p, i) for p, i, _ in failures], [('memory-milestone-user', 'pss stock baseline incomplete'), ('memory-milestone-user', 'wall comparable run incomplete')])
+            self.assertEqual([(p, i) for p, i, _ in failures], [('memory-milestone-user', 'pss stock baseline incomplete'), ('memory-milestone-user', 'matched reference incomplete')])
             self.assertEqual(rep['metrics']['anon']['stock']['status'], 'pass')
             self.assertEqual(rep['metrics']['pss']['stock']['status'], 'incomplete')
 
@@ -159,26 +163,26 @@ class MilestoneKernelMatchTest(unittest.TestCase):
             rep = verdict.milestone(out, 'memory-milestone-user', failures, stock_root=sroot, lean_of=lambda _: '4.36.0')
             self.assertEqual(len(failures), 3)
             self.assertTrue(all(i.endswith('incomplete') for _, i, _ in failures))
-            self.assertEqual(rep['wall']['reference']['status'], 'unavailable')
+            self.assertEqual(rep['reference']['status'], 'unavailable')
             self.assertEqual(rep['kernel'], None)
             self.assertEqual(rep['stockMatched'], 0)
             self.assertEqual(rep['stockExcluded'], 2)
-            self.assertEqual(rep['metrics']['anon']['previousLeap']['status'], 'unavailable')
-            self.assertEqual(rep['metrics']['pss']['previousLeap']['status'], 'unavailable')
+            self.assertIsNone(rep['metrics']['anon']['pairs'])
+            self.assertIsNone(rep['metrics']['pss']['pairs'])
 
-    def test_previous_comparable_leap_skips_mismatched_and_unknown_kernels_and_reports_deltas(self):
+    def test_memory_is_judged_against_the_reference_beside_it_never_an_earlier_night(self):
         with tempfile.TemporaryDirectory() as tmp:
             sroot = Path(tmp) / 'stock'
             for shape, anon, pss in (('root', 3.70, 6.20), ('user', 3.50, 7.34)):
                 write_json(stock_dir(sroot, shape) / 'k70/result.json', make_result('stock', shape, anon, pss, kernel=K70))
 
             nightly = Path(tmp) / 'nightly'
-            # Comparable earlier 7.0 run
+            # Earlier nights, on this and other kernels, much lower than tonight: not what tonight's memory is judged
+            # against.
             write_json(nightly / 'main-1209-0300-aaa/memory-milestone/result.json',
-                       make_result('leap', 'root', 3.00, 5.60, kernel=K70, rev=REV_A))
+                       make_result('leap', 'root', 2.00, 4.00, kernel=K70, rev=REV_A))
             write_json(nightly / 'main-1209-0300-aaa/memory-milestone-user/result.json',
-                       make_result('leap', 'user', 3.10, 5.70, kernel=K70, rev=REV_A))
-            # Newer runs on unknown kernel and 6.8 must be skipped
+                       make_result('leap', 'user', 2.10, 4.10, kernel=K70, rev=REV_A))
             write_json(nightly / 'main-1210-0300-bbb/memory-milestone/result.json',
                        make_result('leap', 'root', 2.50, 4.00, kernel=None, rev=REV_A))
             write_json(nightly / 'main-1211-0300-ccc/memory-milestone/result.json',
@@ -187,7 +191,7 @@ class MilestoneKernelMatchTest(unittest.TestCase):
                        make_result('leap', 'user', 2.70, 4.59, kernel=K68, rev=REV_A))
 
             out = nightly / 'main-1212-0300-ddd'
-            # Within +5% of 1209 (root +1.7% / +1.8%, user -1.6% / +1.4%), well below stock
+            # Within +5% of the reference beside it (root +1.7% / +1.8%, user +1.7% / +3.2%), well below stock
             write_json(out / 'memory-milestone/result.json',
                        make_result('leap', 'root', 3.05, 5.70, kernel=K70, rev=REV_B))
             write_json(out / 'memory-milestone-user/result.json',
@@ -204,23 +208,33 @@ class MilestoneKernelMatchTest(unittest.TestCase):
 
             self.assertEqual(failures, [])
             for shard in verdict.MILESTONE:
-                self.assertEqual(reports[shard]['previousRun'], 'main-1209-0300-aaa')
+                self.assertEqual(reports[shard]['reference'], {'status': 'comparable', 'revision': REV_A})
                 for label in ('anon', 'pss'):
-                    self.assertEqual(reports[shard]['metrics'][label]['previousLeap']['status'], 'comparable')
+                    self.assertFalse(reports[shard]['metrics'][label]['regression'])
+                    self.assertEqual(len(reports[shard]['metrics'][label]['pairs']), 2)
                     self.assertEqual(reports[shard]['metrics'][label]['stock']['status'], 'pass')
 
             summary = '\n'.join(verdict.format_milestone_summary(reports))
-            self.assertIn('milestone memory-milestone (root, kernel 7.0.0-44-generic):', summary)
-            self.assertIn('milestone memory-milestone-user (user, kernel 7.0.0-44-generic):', summary)
-            self.assertIn('prev main-1209-0300-aaa:', summary)
+            cpu = 'AMD EPYC family 26 model 68 L3 32 MiB'
+            self.assertIn(f'milestone memory-milestone (root, {cpu}, kernel 7.0.0-44-generic, reference {REV_A[:12]} beside it', summary)
+            self.assertIn(f'milestone memory-milestone-user (user, {cpu}, kernel 7.0.0-44-generic, reference', summary)
+            self.assertIn('head/reference: 5.78/5.60 GiB (+3.2%)', summary)
 
-            # Now exceed existing +5% threshold on user pss (+6% vs 1209) while still below stock (7.34 GiB)
-            write_json(out / 'memory-milestone-user/result.json',
-                       make_result('leap', 'user', 3.10, 6.05, kernel=K70, rev=REV_B))
+            # User pss +8% over the reference in both orders, still below stock (7.34 GiB): a regression.
+            head = make_result('leap', 'user', 3.10, 6.05, kernel=K70, rev=REV_B)
+            ref = make_result('leap', 'user', 3.00, 5.60, kernel=K70, rev=REV_A)
+            write_pairs(out, 'memory-milestone-user', head, ref)
             failures = []
             rep = verdict.milestone(out, 'memory-milestone-user', failures, stock_root=sroot, lean_of=lambda _: '4.36.0')
             self.assertEqual([(p, i) for p, i, _ in failures], [('memory-milestone-user', 'pss')])
-            self.assertTrue(rep['metrics']['pss']['previousLeap']['regression'])
+            self.assertTrue(rep['metrics']['pss']['regression'])
+
+            # Over the limit in one order only: the host, not the head.
+            write_pairs(out, 'memory-milestone-user', head, ref, repeat=make_result('leap', 'user', 3.10, 5.70, kernel=K70, rev=REV_B))
+            failures = []
+            rep = verdict.milestone(out, 'memory-milestone-user', failures, stock_root=sroot, lean_of=lambda _: '4.36.0')
+            self.assertEqual(failures, [])
+            self.assertFalse(rep['metrics']['pss']['regression'])
 
     def test_cli_end_to_end_mixed_kernel_verdict_incomplete_then_pass(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -264,7 +278,7 @@ class MilestoneKernelMatchTest(unittest.TestCase):
             self.assertFalse(vj1['pass'])
             self.assertTrue(vt1.startswith('gate INCOMPLETE'))
             self.assertIn('stock INCOMPLETE', vt1)
-            self.assertIn('prev comparable Leap: unavailable', vt1)
+            self.assertIn('beside the reference: not judged', vt1)
             self.assertEqual(set(vj1['milestone']), set(verdict.MILESTONE))
 
             # Add matched 7.0 stock samples + previous 7.0 nightly and re-run verdict.py -> passes and shows deltas
@@ -284,7 +298,7 @@ class MilestoneKernelMatchTest(unittest.TestCase):
             vt2 = (out / 'verdict.txt').read_text()
             self.assertTrue(vj2['pass'])
             self.assertTrue(vt2.startswith('gate PASSES'))
-            self.assertIn('prev main-1211-0300-d889f398f:', vt2)
+            self.assertIn('head/reference:', vt2)
             self.assertIn('n=1, excl=2, PASS', vt2)
 
     def test_dashboard_collect_enforces_exact_pin_lean_shape_kernel_and_preserves_legacy_readings(self):
@@ -395,9 +409,9 @@ class MilestoneMatchedPairTest(unittest.TestCase):
                 'reference-2': pair_result(REV_A, 1160.0, (1.17, 1.17)), 'repeat': pair_result(REV_B, 1172.0, (1.17, 1.17))}
         failures, rep = self.night(tempfile.mkdtemp(), calm)
         self.assertEqual(failures, [])
-        self.assertEqual(rep['wall']['reference']['status'], 'comparable')
-        self.assertFalse(rep['wall']['reference']['regression'])
-        self.assertEqual(len(rep['wall']['reference']['pairs']), 2)
+        self.assertEqual(rep['reference']['status'], 'comparable')
+        self.assertFalse(rep['metrics']['wall']['regression'])
+        self.assertEqual(len(rep['metrics']['wall']['pairs']), 2)
 
     def test_a_regression_in_both_orders_fails(self):
         slow = {'.': HEAD_FIRST, 'reference': REF_FIRST,
@@ -407,7 +421,7 @@ class MilestoneMatchedPairTest(unittest.TestCase):
         self.assertIn('with the head first', failures[0][1])
         self.assertIn('with it second', failures[0][1])
         self.assertIn('+13%', failures[0][1])
-        self.assertTrue(rep['wall']['reference']['regression'])
+        self.assertTrue(rep['metrics']['wall']['regression'])
         # Within the limit in both orders.
         same = {'.': REF_FIRST | {'revision': REV_B}, 'reference': REF_FIRST, 'reference-2': REF_FIRST, 'repeat': REF_FIRST | {'revision': REV_B}}
         self.assertEqual(self.night(tempfile.mkdtemp(), same)[0], [])
@@ -430,9 +444,9 @@ class MilestoneMatchedPairTest(unittest.TestCase):
         for case, (measured, planned, why) in cases.items():
             with self.subTest(case):
                 failures, rep = self.night(tempfile.mkdtemp(), measured, planned)
-                self.assertEqual([i for i, _ in failures], ['wall comparable run incomplete'])
+                self.assertEqual([i for i, _ in failures], ['matched reference incomplete'])
                 self.assertIn(why, failures[0][1])
-                self.assertEqual(rep['wall']['reference']['status'], 'unavailable')
+                self.assertEqual(rep['reference']['status'], 'unavailable')
 
     def test_reference_is_the_newest_successful_earlier_run_on_the_pin_and_lean_version(self):
         with tempfile.TemporaryDirectory() as tmp:

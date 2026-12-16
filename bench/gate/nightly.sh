@@ -104,7 +104,7 @@ pids=()
 # The memory milestone, started first (its shards are the night's longest, four builds each): cold builds of all of Mathlib by this revision's measured build (bench/memory-milestone/run.sh,
 # on a whole xlarge), as the workspace (root) and as a fresh project's dependency (user), against stock's for the same
 # Mathlib pin, toolchain, shape and running kernel release, kept in memory-milestone/stock/PIN-LEAN for root and
-# PIN-LEAN-user for user. Wall times compare only on one chip and PSS only on one kernel release, so a shard whose
+# PIN-LEAN-user for user. Memory and wall times compare only on one CPU model and kernel release, so a shard whose
 # (CPU, kernel) pair has no stock build there yet builds stock's after leap's, into its stock/ (copied into stock_dir
 # before verdict.py judges the nightly).
 pin=$(git -C "$S/ml-check" rev-parse HEAD)
@@ -118,10 +118,10 @@ stock_machine_keys() {
     | jq -r 'select(.exit == 0 and (.machine.kernel // "") != "" and .peakCgroup != null and .peakPss != null) | "\(.machine.cpu)\t\(.machine.kernel)"' \
     | sort -u
 }
-# Each shard's wall time is judged against a matched reference measured right after it on the same VM
+# Each shard's memory and wall time are judged against a matched reference measured beside it on the same VM
 # (bench/gate/shard-milestone.sh): the revision of the newest earlier nightly whose same shard measured successfully on
 # this Mathlib pin and Lean version, whatever its verdict and machine (verdict.py's milestone_reference), named in
-# OUT/SHARD.reference (`none` without one, which leaves the wall time incomplete).
+# OUT/SHARD.reference (`none` without one, which leaves them incomplete).
 milestone_shard() {
   local reference profile=milestone
   reference=$(python3 -B -c 'import sys; from pathlib import Path; sys.path.insert(0, "bench/gate"); import verdict
