@@ -3052,6 +3052,15 @@ impl Workspace {
                         .is_some_and(|(a, b)| a.dev() == b.dev() && a.ino() == b.ino())
                 };
                 if !same_inode {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        if let Ok(m) = std::fs::metadata(&cached_plan)
+                            && m.permissions().mode() & 0o222 != 0
+                        {
+                            let _ = std::fs::set_permissions(&cached_plan, std::fs::Permissions::from_mode(0o444));
+                        }
+                    }
                     let staging = diag_plan_path.with_extension(format!("tmp-{}", unique_suffix()));
                     let linked = std::fs::hard_link(&cached_plan, &staging).is_ok()
                         || std::fs::copy(&cached_plan, &staging).is_ok();
@@ -3644,11 +3653,11 @@ impl Workspace {
         Ok(())
     }
 
-    /// The build of `modules` over the set `base` in `out`, made afresh (a build's directory holds that build's outputs
+    /// The build of `scheduled` over the set `base` in `out`, made afresh (a build's directory holds that build's outputs
     /// alone: what carries over between builds is the user's cache), its log beside it (`OUT.log`): when the user's
-    /// cache has each of `wanted` that the set lacks, in the plan's order, the build is theirs (`cached_build`), with no
-    /// build process; otherwise the build takes the requested `modules` still missing from the set and streams progress
-    /// live as modules finish. Returns the list of failed module names.
+    /// cache has each of `scheduled` that the set lacks, in the plan's order, the build is theirs (`cached_build`), with no
+    /// build process; otherwise the build takes the requested `scheduled` modules still missing from the set and streams
+    /// progress live as modules finish. Returns the list of failed module names.
     #[allow(clippy::too_many_arguments)]
     fn run(
         &self,
@@ -3781,7 +3790,7 @@ impl Workspace {
                 && exact_hits.len() >= WS_PREFIX_MIN_MODULES
             {
                 let prefix_hits = common_ws_prefix_hits(&unbuilt, &exact_hits, &uncached_names);
-                select_or_create_ws_prefix_set(&base_set, &cache, &prefix_hits, cfg.no_olean)
+                select_or_create_ws_prefix_set(&self.dir, &base_set, &cache, &prefix_hits, cfg.no_olean)
             } else {
                 None
             };
@@ -6347,8 +6356,21 @@ fn cached_build(cache: &crate::build::user_cache::UserCache, out: &Path, hits: &
 /// Minimum number of exact-hit cached workspace modules before packing a reusable workspace-prefix dependency set.
 const WS_PREFIX_MIN_MODULES: usize = 64;
 
-/// Maximum number of cached workspace-prefix dependency sets retained in `ws-sets/` (LRU by `ws-meta.bin` mtime).
-const WS_SETS_KEEP: usize = 3;
+/// Maximum number of cached workspace-prefix dependency sets retained per workspace (LRU by `ws-meta.bin` mtime).
+const WS_SETS_PER_WORKSPACE: usize = 3;
+
+/// Maximum total number of cached workspace-prefix dependency sets retained across all workspaces.
+const WS_SETS_GLOBAL_MAX: usize = 8;
+
+/// Whether `name` is a canonical 64-character lowercase hex ws-set key (excluding `.stale.*` and temp names).
+fn is_canonical_hex_key(name: &str) -> bool {
+    name.len() == 64 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn workspace_hash(dir: &Path) -> crate::artifact::Hash {
+    let canon = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    *blake3::hash(canon.as_os_str().as_encoded_bytes()).as_bytes()
+}
 
 /// Cache directory storing reusable workspace-prefix dependency sets (`ws-sets/`).
 fn ws_sets_root() -> PathBuf {
@@ -6440,6 +6462,7 @@ fn common_ws_prefix_hits<'a>(
 }
 
 fn select_or_create_ws_prefix_set(
+    workspace_dir: &Path,
     base_set: &crate::build::deps::DependencySet,
     cache: &crate::build::user_cache::UserCache,
     prefix_hits: &[(&str, &crate::build::user_cache::Entry)],
@@ -6447,6 +6470,7 @@ fn select_or_create_ws_prefix_set(
 ) -> Option<SelectedWsSet> {
     select_or_create_ws_prefix_set_in(
         &ws_sets_root(),
+        workspace_hash(workspace_dir),
         base_set,
         cache.store(),
         prefix_hits,
@@ -6457,6 +6481,7 @@ fn select_or_create_ws_prefix_set(
 
 fn select_or_create_ws_prefix_set_in(
     root: &Path,
+    workspace: crate::artifact::Hash,
     base_set: &crate::build::deps::DependencySet,
     store: &Path,
     exact_hits: &[(&str, &crate::build::user_cache::Entry)],
@@ -6478,7 +6503,7 @@ fn select_or_create_ws_prefix_set_in(
         for entry in entries.flatten() {
             let dir = entry.path();
             let Some(name) = dir.file_name().and_then(|n| n.to_str()) else { continue };
-            if name.starts_with('.') || !dir.is_dir() {
+            if !is_canonical_hex_key(name) || !dir.is_dir() {
                 continue;
             }
             let lease = crate::build::deps::acquire_reader_lease(&dir);
@@ -6598,12 +6623,12 @@ fn select_or_create_ws_prefix_set_in(
         &base_set.dir.join("head.jsonl"),
         Some(crate::build::deps::Layers::over(base_set)),
     );
-    let meta = crate::build::deps::WsSetMeta { base_key, modules: meta_modules };
+    let meta = crate::build::deps::WsSetMeta { base_key, workspace, modules: meta_modules };
     if crate::build::deps::WsSetMeta::write_atomic(&dir, &meta).is_err() {
         return None;
     }
     let lease = crate::build::deps::acquire_reader_lease(&dir);
-    prune_ws_sets(root, WS_SETS_KEEP, Some(&dir));
+    prune_ws_sets(root, WS_SETS_PER_WORKSPACE, WS_SETS_GLOBAL_MAX, Some(&dir));
     let mut covered = rustc_hash::FxHashSet::with_capacity_and_hasher(exact_hits.len(), Default::default());
     let mut stand_in = rustc_hash::FxHashMap::with_capacity_and_hasher(exact_hits.len(), Default::default());
     for (&(name, _), &is_stand_in) in exact_hits.iter().zip(&stand_ins) {
@@ -6613,13 +6638,27 @@ fn select_or_create_ws_prefix_set_in(
     Some(SelectedWsSet { dir, lease, covered, stand_in })
 }
 
-fn prune_ws_sets(root: &Path, keep: usize, protected: Option<&Path>) {
+fn prune_ws_sets(root: &Path, per_workspace: usize, global_max: usize, protected: Option<&Path>) {
     let Ok(entries) = std::fs::read_dir(root) else { return };
-    let mut dirs: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    let protected_ws = protected
+        .and_then(crate::build::deps::WsSetMeta::read)
+        .map(|m| m.workspace);
+    let mut by_ws: rustc_hash::FxHashMap<crate::artifact::Hash, Vec<(std::time::SystemTime, PathBuf)>> = Default::default();
+    let mut unknown_ws: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
     for entry in entries.flatten() {
         let dir = entry.path();
         let Some(name) = dir.file_name().and_then(|n| n.to_str()) else { continue };
-        if name.starts_with('.') || !dir.is_dir() {
+        if !dir.is_dir() {
+            continue;
+        }
+        // Finish removing directories left behind by an interrupted `retire_dir`.
+        if name.contains(".stale.") {
+            if let Some(_ex) = crate::build::deps::try_lock_set_exclusive(&dir) {
+                let _ = crate::build::par::remove_dir_all(&dir);
+            }
+            continue;
+        }
+        if !is_canonical_hex_key(name) {
             continue;
         }
         if protected.is_some_and(|p| p == dir) {
@@ -6629,14 +6668,32 @@ fn prune_ws_sets(root: &Path, keep: usize, protected: Option<&Path>) {
             .or_else(|_| std::fs::metadata(&dir))
             .and_then(|m| m.modified())
             .unwrap_or(std::time::UNIX_EPOCH);
-        dirs.push((mtime, dir));
+        if let Some(meta) = crate::build::deps::WsSetMeta::read(&dir) {
+            by_ws.entry(meta.workspace).or_default().push((mtime, dir));
+        } else {
+            unknown_ws.push((mtime, dir));
+        }
     }
-    let keep_other = if protected.is_some() { keep.saturating_sub(1) } else { keep };
-    if dirs.len() <= keep_other {
+    // 1. Enforce per-workspace LRU cap first so one busy worktree does not evict another worktree's prefixes.
+    let mut survivors: Vec<(std::time::SystemTime, PathBuf)> = unknown_ws;
+    for (ws, mut dirs) in by_ws {
+        dirs.sort_by(|a, b| b.0.cmp(&a.0));
+        let keep_other = if protected_ws == Some(ws) { per_workspace.saturating_sub(1) } else { per_workspace };
+        for (idx, (mtime, dir)) in dirs.into_iter().enumerate() {
+            if idx < keep_other {
+                survivors.push((mtime, dir));
+            } else if let Some(_ex) = crate::build::deps::try_lock_set_exclusive(&dir) {
+                crate::build::deps::retire_dir(&dir);
+            }
+        }
+    }
+    // 2. Enforce global cap by oldest-idle mtime across all workspaces.
+    let keep_global = if protected.is_some() { global_max.saturating_sub(1) } else { global_max };
+    if survivors.len() <= keep_global {
         return;
     }
-    dirs.sort_by(|a, b| b.0.cmp(&a.0));
-    for (_, dir) in dirs.into_iter().skip(keep_other) {
+    survivors.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, dir) in survivors.into_iter().skip(keep_global) {
         if let Some(_ex) = crate::build::deps::try_lock_set_exclusive(&dir) {
             crate::build::deps::retire_dir(&dir);
         }
@@ -10167,14 +10224,17 @@ package dep
         let e_d = mk_entry(h_d, None);
 
         // 1. Create a new ws-set over 4 exact hits.
+        let ws_a = [0xAA; 32];
+        let ws_b = [0xBB; 32];
         let hits = vec![("Ws.A", &e_a), ("Ws.B", &e_b), ("Ws.C", &e_c), ("Ws.D", &e_d)];
-        let sel1 = super::select_or_create_ws_prefix_set_in(&ws_root, &base, &store, &hits, false, 2)
+        let sel1 = super::select_or_create_ws_prefix_set_in(&ws_root, ws_a, &base, &store, &hits, false, 2)
             .expect("create ws-set");
         assert_eq!(sel1.covered.len(), 4);
         assert_eq!(sel1.stand_in.get("Ws.D"), Some(&true));
         assert_eq!(sel1.stand_in.get("Ws.A"), Some(&false));
         let meta = WsSetMeta::read(&sel1.dir).expect("ws-meta.bin");
         assert_eq!(meta.modules.len(), 4);
+        assert_eq!(meta.workspace, ws_a);
         // dep_set_digests preserves real SelfDigests from ws-meta.bin instead of opaque artifact hashes.
         let loaded = DependencySet::load(&sel1.dir);
         let digests = dep_set_digests(&loaded);
@@ -10183,7 +10243,7 @@ package dep
 
         // 2. Sibling build with only 3 of 4 modules rejects superset sel1 (must not leak Ws.D) and creates a clean ws-set.
         let hits2 = vec![("Ws.A", &e_a), ("Ws.B", &e_b), ("Ws.C", &e_c)];
-        let sel2 = super::select_or_create_ws_prefix_set_in(&ws_root, &base, &store, &hits2, false, 2)
+        let sel2 = super::select_or_create_ws_prefix_set_in(&ws_root, ws_a, &base, &store, &hits2, false, 2)
             .expect("create subset-clean ws-set");
         assert_ne!(sel2.dir, sel1.dir);
         assert_eq!(sel2.covered.len(), 3);
@@ -10193,17 +10253,42 @@ package dep
         let h_e = make_art("Ws.E", b"e1", Origin::Built);
         let e_e = mk_entry(h_e, None);
         let hits3 = vec![("Ws.A", &e_a), ("Ws.B", &e_b), ("Ws.C", &e_c), ("Ws.E", &e_e)];
-        let sel3 = super::select_or_create_ws_prefix_set_in(&ws_root, &base, &store, &hits3, false, 2)
+        let sel3 = super::select_or_create_ws_prefix_set_in(&ws_root, ws_a, &base, &store, &hits3, false, 2)
             .expect("reuse subset ws-set");
         assert_eq!(sel3.dir, sel2.dir);
         assert_eq!(sel3.covered.len(), 3);
 
         // 4. `--no-olean` rejects sel1 (contains stand-in Ws.D) and reuses sel2 (all leap-built).
-        let sel4 = super::select_or_create_ws_prefix_set_in(&ws_root, &base, &store, &hits2, true, 2)
+        let sel4 = super::select_or_create_ws_prefix_set_in(&ws_root, ws_a, &base, &store, &hits2, true, 2)
             .expect("reuse non-stand-in ws-set under --no-olean");
         assert_eq!(sel4.dir, sel2.dir);
 
-        // 5. Common ancestor filter drops sibling modules not imported by every uncached target.
+        // 5. Interrupted retirement (`<hex>.stale.<pid>.<seq>` with empty `artifacts/` but intact metadata)
+        //    is never selected and is cleaned up during pruning once unleased.
+        let stale_root = dir.join("ws-sets-stale");
+        let sel_stale_src = super::select_or_create_ws_prefix_set_in(&stale_root, ws_a, &base, &store, &hits, false, 2)
+            .expect("create ws-set for interrupted-retirement test");
+        let stale_orig_dir = sel_stale_src.dir.clone();
+        drop(sel_stale_src);
+        let stale_dir = stale_orig_dir.with_file_name(format!(
+            "{}.stale.99999.0",
+            stale_orig_dir.file_name().unwrap().to_string_lossy()
+        ));
+        std::fs::rename(&stale_orig_dir, &stale_dir).unwrap();
+        for entry in std::fs::read_dir(stale_dir.join("artifacts")).unwrap().flatten() {
+            let _ = std::fs::remove_file(entry.path());
+        }
+        assert!(DependencySet::is_complete(&stale_dir), "interrupted retirement still looks structurally complete");
+        let sel_after_stale = super::select_or_create_ws_prefix_set_in(&stale_root, ws_a, &base, &store, &hits, false, 2)
+            .expect("must ignore stale dir and recreate canonical ws-set");
+        assert_ne!(sel_after_stale.dir, stale_dir);
+        assert_eq!(sel_after_stale.dir, stale_orig_dir);
+        assert!(!stale_dir.exists(), "pruning must finish removing interrupted .stale.* directory");
+        drop(sel_after_stale);
+        drop(sel1);
+        drop(loaded);
+
+        // 6. Common ancestor filter drops sibling modules not imported by every uncached target.
         let mk_mod = |name: &str, imps: &[&str]| crate::build::plan::Module {
             name: name.into(),
             file: dir.join(format!("{name}.lean")),
@@ -10233,16 +10318,31 @@ package dep
         let names: Vec<&str> = common.iter().map(|&(n, _)| n).collect();
         assert_eq!(names, vec!["Ws.A", "Ws.B"]);
 
-        // 6. Pruning respects an active reader lease on sel1.
-        super::prune_ws_sets(&ws_root, 1, Some(&sel2.dir));
-        assert!(sel1.dir.is_dir(), "active reader lease must protect sel1 from pruning");
-        drop(sel1);
+        // 7. Per-workspace retention keeps a second workspace's set alive while trimming workspace A to 1.
+        let h_f = make_art("Ws.F", b"f1", Origin::Built);
+        let e_f = mk_entry(h_f, None);
+        let hits_b = vec![("Ws.A", &e_a), ("Ws.F", &e_f)];
+        let sel_b = super::select_or_create_ws_prefix_set_in(&ws_root, ws_b, &base, &store, &hits_b, false, 2)
+            .expect("create ws-b set");
         drop(sel3);
         drop(sel4);
-        drop(loaded);
-        super::prune_ws_sets(&ws_root, 1, Some(&sel2.dir));
+        super::prune_ws_sets(&ws_root, 1, 4, Some(&sel2.dir));
+        assert!(sel2.dir.is_dir(), "protected ws_a set must stay");
+        assert!(sel_b.dir.is_dir(), "ws_b set must survive ws_a's per-workspace eviction");
+        let remaining: Vec<_> = std::fs::read_dir(&ws_root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().is_dir() && super::is_canonical_hex_key(&e.file_name().to_string_lossy()))
+            .collect();
+        assert_eq!(remaining.len(), 2, "only sel2 (ws_a) and sel_b (ws_b) should remain");
+
+        // 8. Pruning respects an active reader lease on sel_b even when global_max = 1.
+        super::prune_ws_sets(&ws_root, 1, 1, Some(&sel2.dir));
+        assert!(sel_b.dir.is_dir(), "active reader lease must protect sel_b from pruning");
+        drop(sel_b);
+        super::prune_ws_sets(&ws_root, 1, 1, Some(&sel2.dir));
         assert!(!sel2.dir.parent().unwrap().read_dir().unwrap().flatten().any(|e| {
-            e.path().is_dir() && e.path() != sel2.dir && !e.file_name().to_string_lossy().starts_with('.')
+            e.path().is_dir() && e.path() != sel2.dir && super::is_canonical_hex_key(&e.file_name().to_string_lossy())
         }));
 
         let _ = std::fs::remove_dir_all(&dir);

@@ -157,9 +157,8 @@ struct Module {
     position: usize,
 }
 
-/// A loaded library and the callees of its slots that earlier runs under the same function directory resolved to
-/// imported functions (`Rt::directory_key`), by module position: each slot's function plus one, 0 for none. A module's
-/// table starts with them resolved, so that a run looks up only the slots no earlier run used.
+/// A loaded native library and the slot count of each of its modules, by module position. Previously resolved slots
+/// are read from disk at load time to seed each module's call table and merged back on [`Rt::save_resolved_slots`].
 struct Library {
     path: std::path::PathBuf,
     /// The number of slots of each of its modules, by position.

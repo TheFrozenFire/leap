@@ -775,7 +775,16 @@ fn build_with(
         let index = match recovery::fork_lanes(lanes, out, shared, track_mem, &mut zygote) {
             recovery::Fork::Parent(code) => {
                 // The lanes handed the zygote what they prepared and resolved: it keeps them for later runs.
-                zygote.save_persisted_learned(&crate::artifact::hex(&set.key()));
+                // Prefix sets share one learned table keyed by their underlying external dependency set so
+                // non-leaf workspace edits do not accumulate per-prefix `learned/*.bin` files.
+                let learned_key = if is_ws_set {
+                    super::deps::WsSetMeta::read(&set.dir)
+                        .map(|meta| crate::artifact::hex(&meta.base_key))
+                        .unwrap_or_else(|| crate::artifact::hex(&set.key()))
+                } else {
+                    crate::artifact::hex(&set.key())
+                };
+                zygote.save_persisted_learned(&learned_key);
                 if code == 0 && matches!(inputs, super::Inputs::Plan { .. }) && !toolchain && parser_bootstrap.is_none() {
                     zygote.save_dependency_kernel_image(&set, cache_source, layout.dep_end);
                 }
@@ -1126,6 +1135,7 @@ fn build_with(
                 drop(cx.e.take_module_messages());
                 if cache.is_some() { crate::elab::lean_meta::record_file_reads(&mut cx.e); }
                 let drop_export_after_start = !recovery::in_lane()
+                    && run_main.is_none()
                     && (stripe.is_none() || lane.is_none())
                     && sequential.len() == 0
                     && cx.reference.is_none();
@@ -1806,27 +1816,33 @@ fn find_base_kernel_image(
 /// order; when missing, a kernel worker of its own makes it. Lanes share it from the process they are forked from.
 /// In-flight (or cached) preparation of the dependencies' kernel image, started right after `Modules::load_cached`
 /// so cold `kernel.image` replay overlaps with parser/runtime loading on another core.
+enum KernelImagePrepState {
+    /// Shared lease already acquired at hit-check time so concurrent pruning cannot evict `kernel.image`
+    /// before [`KernelImagePrep::finish`] uses it.
+    Cached(super::cache::Lease),
+    Building(std::thread::JoinHandle<DependencyImage>),
+}
+
 struct KernelImagePrep {
-    source: std::path::PathBuf,
-    key: String,
     placed: Vec<crate::kernel::worker::SectionAt>,
-    bg: Option<std::thread::JoinHandle<DependencyImage>>,
+    state: KernelImagePrepState,
 }
 
 impl KernelImagePrep {
     fn is_cached(&self) -> bool {
-        self.bg.is_none()
+        matches!(self.state, KernelImagePrepState::Cached(_))
     }
 
     fn finish(self) -> DependencyImage {
-        if let Some(bg) = self.bg {
-            return bg.join().expect("prepare the dependencies' kernel image");
+        match self.state {
+            KernelImagePrepState::Building(bg) => bg.join().expect("prepare the dependencies' kernel image"),
+            KernelImagePrepState::Cached(mut lease) => {
+                lease.published();
+                let sections = read_kernel_sections(&lease.path, &self.placed, self.placed.len())
+                    .unwrap_or_else(|| self.placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
+                DependencyImage { lease, sections }
+            }
         }
-        let mut lease = super::cache::Lease::acquire(&self.source, &self.key);
-        lease.published();
-        let sections = read_kernel_sections(&lease.path, &self.placed, self.placed.len())
-            .unwrap_or_else(|| self.placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
-        DependencyImage { lease, sections }
     }
 }
 
@@ -1861,9 +1877,8 @@ fn start_prepare_dependencies(
         placed.push(crate::kernel::worker::SectionAt { path: module.path.clone(), offset: offset as u64, len: len as u64, hash });
     }
     let key = format!("{}-image-{abi}", crate::artifact::hex(&set.key()));
-    let root = super::cache::cache_root(source);
-    if super::cache::snapshot_complete(&root.join(&key), &key) {
-        return KernelImagePrep { source: source.to_path_buf(), key, placed, bg: None };
+    if let Some(lease) = super::cache::Lease::try_acquire_existing(source, &key) {
+        return KernelImagePrep { placed, state: KernelImagePrepState::Cached(lease) };
     }
     let sections = artifacts.bootstrap_sections(&placed, modules);
     let base = find_base_kernel_image(set, source, &abi, &placed);
@@ -1898,7 +1913,7 @@ fn start_prepare_dependencies(
             .unwrap_or_else(|| placed_bg.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
         DependencyImage { lease, sections: secs }
     });
-    KernelImagePrep { source: source.to_path_buf(), key, placed, bg: Some(bg) }
+    KernelImagePrep { placed, state: KernelImagePrepState::Building(bg) }
 }
 
 pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet, source: &Path) -> DependencyImage {

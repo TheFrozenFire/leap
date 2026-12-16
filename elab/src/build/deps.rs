@@ -808,7 +808,9 @@ pub fn from_build(out: &Path, base: &Path, set: &Path) {
         }
     }
     assert!(missing.is_empty(), "{} has no artifact for {} module(s): {}", out.display(), missing.len(), missing.join(", "));
-    DependencySet::write(set, &base, &out.join("artifacts"), &modules, &base.dir.join("head.jsonl"), None);
+    let out_store = out.join("artifacts");
+    let user_store = super::user_cache::UserCache::open().store().to_path_buf();
+    DependencySet::write_from_stores(set, &base, &[out_store.as_path(), user_store.as_path()], &modules, &base.dir.join("head.jsonl"), None);
 }
 
 /// `deps-empty HEAD PARSE SET`: the empty dependency set SET, of a build whose modules import nothing outside it (Lean
@@ -838,11 +840,12 @@ pub(crate) struct WsSetModule {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct WsSetMeta {
     pub(crate) base_key: Hash,
+    pub(crate) workspace: Hash,
     pub(crate) modules: Vec<WsSetModule>,
 }
 
 const WS_SET_META_FILE: &str = "ws-meta.bin";
-const WS_SET_META_MAGIC: &[u8; 8] = b"LWSM0001";
+const WS_SET_META_MAGIC: &[u8; 8] = b"LWSM0002";
 
 impl WsSetMeta {
     pub(crate) fn read(dir: &Path) -> Option<Self> {
