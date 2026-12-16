@@ -1021,6 +1021,12 @@ private theorem recNameFrame {ev ev' : env.Environment} {pre n : U32} {part : St
   cases Option.some.inj htext
   exact recComponent_not_spelling prefixBytes display (reserveIsSpelling reserved)
 
+/-- Interning the reserved recursor name `p.rec` keeps the nested name frame. -/
+theorem reservedRecNameFrame {ev ev' : env.Environment} {pre n : U32}
+    (ht : NameTablesOK ev) (hc : ev.compact_name_intern = none)
+    (h : env.Environment.str_name ev pre (toStr "rec") = .ok (n, ev')) : NestedNameFrame ev ev' :=
+  (recNameFrame ht hc (by rw [bv_strOfString (strOfString_toStr (lit_fits "rec" (by decide)))]) h).1
+
 private theorem vecPushValues {α : Type} {v v' : alloc.vec.Vec α} {x : α}
     (h : alloc.vec.Vec.push v x = Result.ok v') : v'.val = v.val ++ [x] := by
   unfold alloc.vec.Vec.push at h

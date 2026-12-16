@@ -1373,11 +1373,11 @@ pub(super) mod lanes {
         out: &Path,
         lanes: usize,
     ) -> i32 {
-        let lane_set = setup(out, layout.names.clone(), lanes);
+        let mut lane_set = setup(out, layout.names.clone(), lanes);
         // The lanes elaborate in this process's file-build allocator, set up before any Lean object.
         lean_rt::obj::prepare_file_build_allocator();
-        let selected = layout.closure(&targets.only);
-        let code = super::super::driver::build_lanes(&inputs, out, &targets, &lane_set, (set, layout));
+        let mut selected = layout.closure(&targets.only);
+        let code = super::super::driver::build_lanes(&inputs, out, &targets, &mut lane_set, &mut selected, (set, layout));
         // A startup-only build forks no lane: there are no rows, outputs or traces to collect.
         if targets.startup_only { return code; }
         finish(&lane_set, out, &selected);
