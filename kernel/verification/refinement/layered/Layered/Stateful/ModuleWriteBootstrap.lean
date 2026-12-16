@@ -3658,8 +3658,6 @@ private theorem write_hints_fresh_sim {own : Option InputId}
       flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File)}
     (hh : ∀ fm, (alloc.sync.Arc.deref inp.t.scope.hints.heads.base).flat = some fm →
       FlatBaseOK PageRecordKind.PairU32U32.record fm.entries)
-    (hprev : ∀ fm, (alloc.sync.Arc.deref inp.t.scope.hints.previous.base).flat = some fm →
-      FlatBaseOK PageRecordKind.PairU32U32.record fm.entries)
     (hp : FlatBaseOK PageRecordKind.PackedNode.record inp.t.scope.packed.base)
     (he : FlatBaseOK PageRecordKind.ArrayU322.record inp.t.scope.extra.base)
     (hla : FlatBaseOK PageRecordKind.U32.record inp.t.scope.level_args.base)
@@ -3693,7 +3691,7 @@ private theorem write_hints_fresh_sim {own : Option InputId}
   have hrel1 := simpleReplies_after_stateless (by reads_within) hrel hv0
   obtain ⟨it0, hit0, hrun⟩ := body_bind_lift_ok hrun
   obtain ⟨ids1, q2, hloop0, hrun⟩ := body_bind_ok hrun
-  have hloop0Src := snapshot.encode.write_hints_fresh_loop0_src hprev (SimpleReplies.allLegal hrel1) hloop0
+  have hloop0Src := snapshot.encode.write_hints_fresh_loop0_src (SimpleReplies.allLegal hrel1) hloop0
   have hrel2 := simpleReplies_after_stateless (by reads_within) hrel1 hloop0
   obtain ⟨ii, hii, hrun⟩ := body_bind_lift_ok hrun
   obtain ⟨m, hm, hrun⟩ := body_bind_lift_ok hrun
@@ -4825,8 +4823,6 @@ private theorem write_hints_extending_sim {own : Option InputId}
       flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File)}
     (hh : ∀ fm, (alloc.sync.Arc.deref inp.t.scope.hints.heads.base).flat = some fm →
       FlatBaseOK PageRecordKind.PairU32U32.record fm.entries)
-    (hprev : ∀ fm, (alloc.sync.Arc.deref inp.t.scope.hints.previous.base).flat = some fm →
-      FlatBaseOK PageRecordKind.PairU32U32.record fm.entries)
     (hp : FlatBaseOK PageRecordKind.PackedNode.record inp.t.scope.packed.base)
     (he : FlatBaseOK PageRecordKind.ArrayU322.record inp.t.scope.extra.base)
     (hla : FlatBaseOK PageRecordKind.U32.record inp.t.scope.level_args.base)
@@ -4863,7 +4859,7 @@ private theorem write_hints_extending_sim {own : Option InputId}
   have hrel1 := simpleReplies_after_stateless (by reads_within) hrel hv0
   obtain ⟨it0, hit0, hrun⟩ := body_bind_lift_ok hrun
   obtain ⟨nent, q2, hl0, hrun⟩ := body_bind_ok hrun
-  have hl0Src := snapshot.encode.write_hints_extending_loop0_src hprev hp he hla hwm hn hst
+  have hl0Src := snapshot.encode.write_hints_extending_loop0_src hp he hla hwm hn hst
     (SimpleReplies.allLegal hrel1) hl0
   have hrel2 := simpleReplies_after_stateless (by reads_within) hrel1 hl0
   obtain ⟨⟨s1, back⟩, hdm, hrun⟩ := body_bind_lift_ok hrun
@@ -5067,8 +5063,6 @@ private theorem encode_hints_step {own : Option InputId}
       (core.result.Result (alloc.io.buffered.bufwriter.BufWriter std.fs.File) core.io.error.Error)}
     (hhB : ∀ fm, (alloc.sync.Arc.deref inp.t.scope.hints.heads.base).flat = some fm →
       FlatBaseOK PageRecordKind.PairU32U32.record fm.entries)
-    (hprevB : ∀ fm, (alloc.sync.Arc.deref inp.t.scope.hints.previous.base).flat = some fm →
-      FlatBaseOK PageRecordKind.PairU32U32.record fm.entries)
     (hpB : FlatBaseOK PageRecordKind.PackedNode.record inp.t.scope.packed.base)
     (heB : FlatBaseOK PageRecordKind.ArrayU322.record inp.t.scope.extra.base)
     (hlaB : FlatBaseOK PageRecordKind.U32.record inp.t.scope.level_args.base)
@@ -5106,7 +5100,7 @@ private theorem encode_hints_step {own : Option InputId}
   | none =>
     obtain ⟨⟨r12, w14⟩, q15a, hwf, hsHRun⟩ := body_bind_ok hsHRun
     obtain ⟨σ15, hrel15, hwfSim⟩ := write_hints_fresh_sim
-      hhB hprevB hpB heB hlaB hwmB hnB hstB hrel14 hs14 hwf
+      hhB hpB heB hlaB hwmB hnB hstB hrel14 hs14 hwf
     obtain ⟨hfin, hq⟩ := body_lift_ok hsHRun
     rw [← hq] at hrel15
     cases r12 with
@@ -5125,7 +5119,7 @@ private theorem encode_hints_step {own : Option InputId}
     obtain ⟨i2, hi2, hsHRun⟩ := body_bind_lift_ok hsHRun
     obtain ⟨⟨r12, w14⟩, q15a, hwe, hsHRun⟩ := body_bind_ok hsHRun
     obtain ⟨σ15, hrel15, hweSim⟩ := write_hints_extending_sim
-      hhB hprevB hpB heB hlaB hwmB hnB hstB hrel14 hs14 hwe
+      hhB hpB heB hlaB hwmB hnB hstB hrel14 hs14 hwe
     obtain ⟨hfin, hq⟩ := body_lift_ok hsHRun
     rw [← hq] at hrel15
     cases r12 with
@@ -5379,9 +5373,6 @@ private theorem encode_sim {own : Option InputId}
   have hhB : ∀ fm, (alloc.sync.Arc.deref inp.t.scope.hints.heads.base).flat = some fm →
       FlatBaseOK PageRecordKind.PairU32U32.record fm.entries :=
     fun _ h => by cases hrep.packed.hintBasesUnpacked.1.symm.trans h
-  have hprevB : ∀ fm, (alloc.sync.Arc.deref inp.t.scope.hints.previous.base).flat = some fm →
-      FlatBaseOK PageRecordKind.PairU32U32.record fm.entries :=
-    fun _ h => by cases hrep.packed.hintBasesUnpacked.2.symm.trans h
   rw [Twin.Body.Kernel.snapshot.encode.encode'.i599124919.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
   obtain ⟨r0, q0, hnew, hrun⟩ := body_bind_ok hrun
   obtain ⟨σ0, hrel0, hnewSim⟩ := writer_new_sim hrel hs hnew
@@ -5521,7 +5512,7 @@ private theorem encode_sim {own : Option InputId}
                               obtain ⟨sH, q15, hsHRun, hrun⟩ := body_bind_ok hrun
                               obtain ⟨σ15, hrel15, hsHErr, hsHInl⟩ := encode_hints_step
                                 (inp := inp) (bi2 := bi2) (w13 := w13) (ncH := ncH) (nmcH := nmcH) (tkH := tkH)
-                                hhB hprevB hpB heB hlaB hwmB hnB hstB hrel14 hs14 hsHRun
+                                hhB hpB heB hlaB hwmB hnB hstB hrel14 hs14 hsHRun
                               cases sH with
                               | inr r12 =>
                                 obtain ⟨hfin, hq⟩ := body_lift_ok hrun; rw [← hq] at hrel15; cases Result.ok_injective hfin

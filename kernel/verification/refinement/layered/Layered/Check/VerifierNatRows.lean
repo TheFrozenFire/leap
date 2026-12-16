@@ -923,7 +923,7 @@ private theorem schema_apps_loop_srcP {t : term.Terms} {f : U32}
     obtain ⟨⟨f', t'⟩, mid, appRun, run⟩ := bind_body_ok run
     rw [Twin.Body.Kernel.term.Terms.app.eq_body] at appRun
     have nodeEq := Leap.Host.Transfer.term.Terms.node_src store.terms.store levels.mem
-      store.hints.hintBasesUnpacked legal appRun
+      legal appRun
     have appEq : t.app f arg = Result.ok (f', t') := nodeEq
     obtain ⟨store', _, hu', _⟩ := terms_node_store_ok store nodeEq
     obtain ⟨_, cut⟩ := body_prefix _ _ appRun
@@ -942,7 +942,7 @@ private theorem schema_cP {rows Δ v w n e} {o : Option InputId} {q rest : Curso
     obtain ⟨s, hs, call⟩ := body_bind_lift_ok call
     obtain ⟨⟨i, t⟩, _, hc, call⟩ := body_bind_ok call
     have hcEq := Leap.Host.Transfer.term.Terms.constant_src state.store.terms.store state.levels.mem
-      state.store.hints.hintBasesUnpacked legal hc
+      legal hc
     rw [hs, bind_ok, hcEq, bind_ok]
     exact (body_lift_ok call).1
   exact schema_c state src
@@ -974,7 +974,7 @@ private theorem schema_holeP {rows Δ v w p e} {o : Option InputId} {q rest : Cu
     obtain ⟨i, hi, call⟩ := body_bind_lift_ok call
     obtain ⟨⟨i1, t⟩, _, hn, call⟩ := body_bind_ok call
     have hnEq := Leap.Host.Transfer.term.Terms.node_src state.store.terms.store state.levels.mem
-      state.store.hints.hintBasesUnpacked legal hn
+      legal hn
     rw [hi, bind_ok, hnEq, bind_ok]
     exact (body_lift_ok call).1
   exact schema_hole state src

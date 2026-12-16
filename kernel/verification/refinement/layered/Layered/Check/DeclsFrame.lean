@@ -17,7 +17,7 @@ part, `from_loaded` installs its argument, a checking snapshot shares the map an
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Image
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Image Leap.Refinement.Terms
 
 namespace Layered.Check
 

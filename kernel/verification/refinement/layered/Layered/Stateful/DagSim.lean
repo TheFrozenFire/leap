@@ -5313,7 +5313,8 @@ private theorem dag_step_local_nameNative {F : List TranscriptM6} {W : DagWiring
           by simpa only [hf, ↓reduceIte] using hl⟩
       | false =>
         simp only [hf, Bool.false_eq_true, ↓reduceIte] at hl
-        have hcall := name_native_module_twin_src hl.views.nativeIndicesFlatNone
+        have hcall := Leap.Host.Transfer.parse.views.Input.name_native_module_src
+          (fun fm hf => by rw [hl.views.nativeIndicesFlatNone] at hf; cases hf)
           (Leap.Host.PureRun.SimpleReplies.allLegal replies) hrun'
         obtain ⟨k', hExtF, _, hstepK, hrep'⟩ :=
           name_native_module_sim (blake3 := blake3M6) hl (hsim.allModelInv j).1 (abi_strToUTF8_eq nm hn) hcall
@@ -9492,7 +9493,6 @@ private theorem repM_of_terms_growth {s : parse.Input} {t' : term.Terms}
           (IndexExtends.refl _) (IndexExtends.refl _) (fun _ d hd => ⟨d, hd, RowKept.refl d⟩),
           hrep.caches.constant⟩
         localFlatNone := hrep.localFlatNone
-        copyMapsUnpacked := hrep.copyMapsUnpacked
         closuresFlatOK := hrep.closuresFlatOK }
 
 /-- Simple-host single-step proof for `.session (.level j u)` (healthy or poisoned). -/
@@ -9610,7 +9610,7 @@ private theorem dag_step_local_session_node {F : List TranscriptM6} {W : DagWiri
         Layered.Host.simplePackM6, Layered.Host.SimpleOutputM6, simplePack, SimpleOutput] using run
     have hop : parse.Input.node s nd = .ok (ret, out) :=
       Leap.Host.Transfer.parse.Input.node_src hpacked.terms.phys.store.terms.store
-        hpacked.terms.phys.levels.mem hpacked.terms.phys.store.hints.hintBasesUnpacked
+        hpacked.terms.phys.levels.mem
         (Leap.Host.PureRun.SimpleReplies.allLegal replies) hrun'
     have hda : DenotationArenasOK s := ⟨hpacked.keys.keys, hpacked.terms.phys, hpacked.termNames⟩
     obtain ⟨hnd, htn, hshape⟩ := input_node_nodeNamesIn hda hop
@@ -11629,7 +11629,6 @@ private theorem repM_with_large_checking_release {s : parse.Input} {k : Model.KM
         marks := hmarks h.marks
         caches := { h.caches with }
         localFlatNone := h.localFlatNone
-        copyMapsUnpacked := h.copyMapsUnpacked
         closuresFlatOK := h.closuresFlatOK }
 
 /-- Simple-host single-step proof for `.session (.takeRelease j)` (takes `large_checking_release`
@@ -11877,15 +11876,13 @@ private theorem dag_step_local_session_viewOp {F : List TranscriptM6} {W : DagWi
     have hpost : post = pre.updateInput j out := by
       simp only [Layered.Host.simpleLeaveStateM6, simpleLeaveState, Option.map_some, Option.some.injEq] at leave
       exact leave.symm
-    have ⟨hpacked, hlocFlat, hcopyMaps, hclosFlat⟩ : RepPacked s (gPre j).rows ∧
-        s.views.«local».flat = none ∧
-        (s.views.minted.flat = none ∧ s.views.copy_of.flat = none) ∧
+    have ⟨hpacked, hclosFlat⟩ : RepPacked s (gPre j).rows ∧
         Leap.Refinement.Terms.FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord
           s.views.closures := by
       have hl := hsim.liveInv j s hlive
       cases hf : (kPre j).failed <;> simp only [hf, Bool.false_eq_true, ↓reduceIte] at hl
-      · exact ⟨hl.packed, hl.views.localFlatNone, hl.views.copyMapsUnpacked, hl.views.viewsBases.2⟩
-      · exact ⟨hl.packed, hl.localFlatNone, hl.copyMapsUnpacked, hl.closuresFlatOK⟩
+      · exact ⟨hl.packed, hl.views.viewsBases.2⟩
+      · exact ⟨hl.packed, hl.closuresFlatOK⟩
     have ⟨hrep', hExt, hretBd⟩ :
         (if (kPre j).failed then RepMFailed out (kPre j) (gPre j) (ctrPre j)
           else RepM out (kPre j) (gPre j) (ctrPre j)) ∧
@@ -11901,9 +11898,6 @@ private theorem dag_step_local_session_viewOp {F : List TranscriptM6} {W : DagWi
             Layered.Host.simplePackM6, Layered.Host.SimpleOutputM6, simplePack, SimpleOutput] using run
         have hop : parse.views.Input.declaration_name s n = .ok (ret, out) :=
           Leap.Host.Transfer.parse.views.Input.declaration_name_src
-            (fun fm hf => by rw [hlocFlat] at hf; cases hf)
-            (fun fm hf => by rw [hcopyMaps.2] at hf; cases hf)
-            (fun fm hf => by rw [hcopyMaps.1] at hf; cases hf)
             (fun fm hf => (hpacked.declsFlat.flatOK fm hf).1)
             hclosFlat
             hpacked.keys.keys.tables.1.base
@@ -11922,8 +11916,6 @@ private theorem dag_step_local_session_viewOp {F : List TranscriptM6} {W : DagWi
             Layered.Host.simplePackM6, Layered.Host.SimpleOutputM6, simplePack, SimpleOutput] using run
         have hop : parse.views.Input.display_name s n = .ok (ret, out) :=
           Leap.Host.Transfer.parse.views.Input.display_name_src
-            (fun fm hf => by rw [hcopyMaps.2] at hf; cases hf)
-            (fun fm hf => by rw [hcopyMaps.1] at hf; cases hf)
             hpacked.keys.keys.tables.1.base
             hpacked.keys.keys.tables.2.1.base
             (fun fm hf => (hpacked.nameInternFlat.flatOK fm hf).1)
@@ -12728,7 +12720,6 @@ private theorem repM_with_checkers {s : parse.Input} {k : Model.KM} {g : RepGhos
         marks := hmarks h.marks
         caches := { h.caches with }
         localFlatNone := h.localFlatNone
-        copyMapsUnpacked := h.copyMapsUnpacked
         closuresFlatOK := h.closuresFlatOK }
 
 private theorem dag_step_local_bindCheckers {F : List TranscriptM6} {W : DagWiring F}
