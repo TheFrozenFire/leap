@@ -671,6 +671,390 @@ impl BranchElaborated {
     }
 }
 
+/// Command-thread watermarks for O(delta) permanent module step capture.
+#[derive(Default)]
+pub(super) struct BranchModuleWatermark {
+    next_env_idx: usize,
+    module_records: usize,
+    module_matchers: usize,
+    module_aux_lemmas: usize,
+    seen_eqn_owners: rustc_hash::FxHashSet<Name>,
+    seen_wf: rustc_hash::FxHashSet<Name>,
+    seen_structural: rustc_hash::FxHashSet<Name>,
+    recursion_json: Option<serde_json::Value>,
+}
+
+/// Pending watermark updates committed only after the full step capture succeeds.
+pub(super) struct BranchModuleWatermarkUpdate {
+    next_env_idx: usize,
+    module_records: usize,
+    module_matchers: usize,
+    module_aux_lemmas: usize,
+    new_eqn_owners: Vec<Name>,
+    new_wf: Vec<Name>,
+    new_structural: Vec<Name>,
+    new_recursion: Option<serde_json::Value>,
+}
+
+impl BranchModuleWatermark {
+    pub(super) fn apply(&mut self, u: BranchModuleWatermarkUpdate) {
+        self.next_env_idx = u.next_env_idx;
+        self.module_records = u.module_records;
+        self.module_matchers = u.module_matchers;
+        self.module_aux_lemmas = u.module_aux_lemmas;
+        self.seen_eqn_owners.extend(u.new_eqn_owners);
+        self.seen_wf.extend(u.new_wf);
+        self.seen_structural.extend(u.new_structural);
+        if let Some(rec) = u.new_recursion {
+            self.recursion_json = Some(rec);
+        }
+    }
+}
+
+/// Strictly monotonic permanent module additions between two checkpoints.
+pub(super) struct BranchModuleStep {
+    constants: Vec<u8>,
+    exports: Vec<Exported>,
+    records: Vec<serde_json::Value>,
+    native_terms: BranchTerms,
+    matcher_kinds: Vec<BranchMatcherKind>,
+    aux_flags: Vec<(bool, bool)>,
+    eqn_owners: usize,
+    recursion: Option<serde_json::Value>,
+    eqn_terms: BranchTerms,
+    wf_eqns: Vec<BranchWfEqn>,
+    structural_eqns: Vec<BranchStructuralEqn>,
+}
+
+impl BranchModuleStep {
+    pub(super) fn capture_incremental(
+        e: &Elab<crate::meta::Meta>,
+        wm: &BranchModuleWatermark,
+    ) -> Result<(Self, BranchModuleWatermarkUpdate), String> {
+        let m = &e.m;
+        let modules = m.modules.as_ref().expect("proof branch outside a module");
+        let current = modules.current.expect("proof branch outside a module");
+        let env_len = m.env().len();
+        let imported = m.env().imported_len();
+        let start_idx = wm.next_env_idx.max(imported);
+        if env_len < wm.next_env_idx
+            || e.module_records.len() < wm.module_records
+            || e.module_matchers.len() < wm.module_matchers
+            || e.module_aux_lemmas.len() < wm.module_aux_lemmas
+        {
+            return Err("proof module state shrank since previous checkpoint".into());
+        }
+        let mut consts = Vec::new();
+        let mut exports = Vec::new();
+        for i in modules.constants(current) {
+            if i >= start_idx && i < env_len {
+                let c = m.env().at(m.st_ref(), i);
+                if m.branch_installation(c.name) == Some(i as u32) && m.sees_name_in_view(c.name) {
+                    consts.push(c.clone());
+                    exports.push(modules.exported_form(current, i).expect("module constant export"));
+                }
+            }
+        }
+        let constants = if consts.is_empty() {
+            Vec::new()
+        } else {
+            let refs: Vec<&crate::env::Const> = consts.iter().collect();
+            crate::build::write::Writer::transport(&m.st, &refs)
+        };
+        let records: Vec<serde_json::Value> = e.module_records[wm.module_records..]
+            .iter()
+            .map(|r| r.to_json(&m.st.names))
+            .collect();
+
+        use super::matcher::ModuleMatcherKind;
+        let new_matchers = &e.module_matchers[wm.module_matchers..];
+        let new_aux = &e.module_aux_lemmas[wm.module_aux_lemmas..];
+        let mut new_eqn_owner_pairs = Vec::new();
+        let mut new_eqn_owners = Vec::new();
+        for (&thm, &owner) in &e.eqn_thm_owner {
+            if !wm.seen_eqn_owners.contains(&thm) {
+                new_eqn_owner_pairs.push((thm, owner));
+                new_eqn_owners.push(thm);
+            }
+        }
+        let native_roots = TermRoots {
+            names: new_matchers.iter().map(|entry| entry.name)
+                .chain(new_aux.iter().map(|entry| entry.name))
+                .chain(new_eqn_owner_pairs.iter().flat_map(|&(t, o)| [t, o]))
+                .collect(),
+            levels: Vec::new(),
+            exprs: new_matchers.iter().filter_map(|entry| match entry.kind {
+                ModuleMatcherKind::Matcher(key, _) => Some(key),
+                ModuleMatcherKind::SparseCasesOn { .. } | ModuleMatcherKind::Replay => None,
+            }).collect(),
+        };
+        let native_terms = BranchTerms::capture(&m.st, &native_roots);
+        let matcher_kinds = new_matchers.iter().map(|entry| match entry.kind {
+            ModuleMatcherKind::Matcher(_, compile) => BranchMatcherKind::Matcher(compile),
+            ModuleMatcherKind::SparseCasesOn { private } => BranchMatcherKind::SparseCasesOn(private),
+            ModuleMatcherKind::Replay => BranchMatcherKind::Replay,
+        }).collect();
+        let aux_flags = new_aux.iter().map(|entry| (entry.private, entry.defeq)).collect();
+
+        let has_non_thm = consts.iter().any(|c| !matches!(c.kind, crate::env::Kind::Thm { .. }));
+        let rec_now = if has_non_thm || wm.recursion_json.is_none() {
+            let r = e.recursion_json(imported);
+            if wm.recursion_json.as_ref() == Some(&r) { None } else { Some(r) }
+        } else {
+            None
+        };
+
+        let mut eqn_roots = TermRoots { names: Vec::new(), levels: Vec::new(), exprs: Vec::new() };
+        let mut add_name = |n: Name| { let i = eqn_roots.names.len() as u32; eqn_roots.names.push(n); i };
+        let mut add_expr = |x: crate::expr::Expr| { let i = eqn_roots.exprs.len() as u32; eqn_roots.exprs.push(x); i };
+        let mut wf_eqns = Vec::new();
+        let mut new_wf = Vec::new();
+        for (&k, info) in m.env().wf.iter() {
+            if info.module == current && !wm.seen_wf.contains(&k) {
+                new_wf.push(k);
+                wf_eqns.push(BranchWfEqn {
+                    key: add_name(k),
+                    lparams: info.lparams.iter().copied().map(&mut add_name).collect(),
+                    ty: add_expr(info.ty),
+                    value: add_expr(info.value),
+                    decl_names: info.decl_names.iter().copied().map(&mut add_name).collect(),
+                    non_rec: add_name(info.non_rec),
+                    num_fixed: info.num_fixed,
+                    perms: info.perms.clone(),
+                    rev_deps: info.rev_deps.clone(),
+                    module: info.module,
+                });
+            }
+        }
+        let mut structural_eqns = Vec::new();
+        let mut new_structural = Vec::new();
+        for (&k, info) in m.env().structural.iter() {
+            if info.module == current && !wm.seen_structural.contains(&k) {
+                new_structural.push(k);
+                structural_eqns.push(BranchStructuralEqn {
+                    key: add_name(k),
+                    lparams: info.lparams.iter().copied().map(&mut add_name).collect(),
+                    ty: add_expr(info.ty),
+                    value: add_expr(info.value),
+                    decl_names: info.decl_names.iter().copied().map(&mut add_name).collect(),
+                    rec_arg_pos: info.rec_arg_pos,
+                    num_fixed: info.num_fixed,
+                    perms: info.perms.clone(),
+                    rev_deps: info.rev_deps.clone(),
+                    module: info.module,
+                });
+            }
+        }
+        let eqn_terms = BranchTerms::capture(&m.st, &eqn_roots);
+        let update = BranchModuleWatermarkUpdate {
+            next_env_idx: env_len,
+            module_records: e.module_records.len(),
+            module_matchers: e.module_matchers.len(),
+            module_aux_lemmas: e.module_aux_lemmas.len(),
+            new_eqn_owners,
+            new_wf,
+            new_structural,
+            new_recursion: rec_now.clone(),
+        };
+        Ok((Self {
+            constants,
+            exports,
+            records,
+            native_terms,
+            matcher_kinds,
+            aux_flags,
+            eqn_owners: new_eqn_owner_pairs.len(),
+            recursion: rec_now,
+            eqn_terms,
+            wf_eqns,
+            structural_eqns,
+        }, update))
+    }
+
+    pub(super) fn install_permanent(&self, e: &mut Elab<crate::meta::Meta>) -> Result<(), String> {
+        if !self.constants.is_empty() {
+            let current = std::mem::replace(&mut e.m.st, Store::empty());
+            let (next, constants) = crate::ingest::read_module(current, &self.constants);
+            e.m.st = next;
+            assert_eq!(constants.len(), self.exports.len(), "module step constant exports");
+            for (c, &export) in constants.into_iter().zip(&self.exports) {
+                e.m.add_const(c, export);
+            }
+        }
+        if !self.wf_eqns.is_empty() || !self.structural_eqns.is_empty() {
+            let eq = self.eqn_terms.replay_ref(&mut e.m.st);
+            let nm = |i: u32| eq.names[i as usize];
+            let ex = |i: u32| eq.exprs[i as usize];
+            if !self.wf_eqns.is_empty() {
+                let wf = &mut *e.m.env.wf;
+                for w in &self.wf_eqns {
+                    wf.insert(nm(w.key), crate::env::WfEqnInfo {
+                        lparams: w.lparams.iter().copied().map(nm).collect(),
+                        ty: ex(w.ty),
+                        value: ex(w.value),
+                        decl_names: w.decl_names.iter().copied().map(nm).collect(),
+                        non_rec: nm(w.non_rec),
+                        num_fixed: w.num_fixed,
+                        perms: w.perms.clone(),
+                        rev_deps: w.rev_deps.clone(),
+                        module: w.module,
+                    });
+                }
+            }
+            if !self.structural_eqns.is_empty() {
+                let st_map = &mut *e.m.env.structural;
+                for s_eq in &self.structural_eqns {
+                    st_map.insert(nm(s_eq.key), crate::env::StructuralEqnInfo {
+                        lparams: s_eq.lparams.iter().copied().map(nm).collect(),
+                        ty: ex(s_eq.ty),
+                        value: ex(s_eq.value),
+                        decl_names: s_eq.decl_names.iter().copied().map(nm).collect(),
+                        rec_arg_pos: s_eq.rec_arg_pos,
+                        num_fixed: s_eq.num_fixed,
+                        perms: s_eq.perms.clone(),
+                        rev_deps: s_eq.rev_deps.clone(),
+                        module: s_eq.module,
+                    });
+                }
+            }
+        }
+        for value in &self.records {
+            let record = Record::from_value(&mut e.m.st.names, value)?;
+            if matches!(record, Record::GrindEmatch { .. } | Record::Simproc { .. }) {
+                e.m.add_held_entry(&record);
+            } else {
+                e.m.add_entry(&record);
+            }
+            e.module_records.push(record);
+        }
+        if !self.matcher_kinds.is_empty() || !self.aux_flags.is_empty() || self.eqn_owners > 0 {
+            use super::matcher::ModuleMatcherKind;
+            let roots = self.native_terms.replay_ref(&mut e.m.st);
+            let mut names = roots.names.into_iter();
+            let mut keys = roots.exprs.into_iter();
+            for kind in &self.matcher_kinds {
+                let kind = match *kind {
+                    BranchMatcherKind::Matcher(compile) => ModuleMatcherKind::Matcher(keys.next().expect("matcher key"), compile),
+                    BranchMatcherKind::SparseCasesOn(private) => ModuleMatcherKind::SparseCasesOn { private },
+                    BranchMatcherKind::Replay => ModuleMatcherKind::Replay,
+                };
+                e.module_matchers.push(super::matcher::ModuleMatcher {
+                    name: names.next().expect("matcher name"),
+                    kind,
+                });
+            }
+            for &(private, defeq) in &self.aux_flags {
+                e.module_aux_lemmas.push(super::AuxLemma {
+                    name: names.next().expect("auxiliary lemma name"),
+                    private,
+                    defeq,
+                });
+            }
+            for _ in 0..self.eqn_owners {
+                let thm = names.next().expect("equation theorem name");
+                let owner = names.next().expect("equation owner name");
+                e.eqn_thm_owner.insert(thm, owner);
+            }
+        }
+        if let Some(recursion) = &self.recursion {
+            e.restore_recursion(recursion);
+        }
+        Ok(())
+    }
+}
+
+/// Intra-command unmerged header additions installed transiently inside `with_discarded_environment`.
+pub(super) struct BranchTransientHeader {
+    aux_bytes: Vec<u8>,
+    aux_exports: Vec<Exported>,
+    pending_records: Vec<serde_json::Value>,
+    terms: BranchTerms,
+    aux_matchers: Vec<(u32, u32, u32, Vec<u32>, Vec<crate::info::AltInfo>, Option<u32>, Vec<Option<u32>>, Vec<(u32, Vec<u32>)>)>,
+    aux_reds: Vec<(u32, crate::info::Red)>,
+}
+
+impl BranchTransientHeader {
+    pub(super) fn capture(e: &Elab<crate::meta::Meta>) -> Self {
+        let m = &e.m;
+        let aux: Vec<_> = m.aux.entries().map(|(c, export)| (c.clone(), export)).collect();
+        let (aux_bytes, aux_exports) = if aux.is_empty() {
+            (Vec::new(), Vec::new())
+        } else {
+            let refs: Vec<&crate::env::Const> = aux.iter().map(|(c, _)| c).collect();
+            let exports: Vec<Exported> = aux.iter().map(|(_, exp)| *exp).collect();
+            (crate::build::write::Writer::transport(&m.st, &refs), exports)
+        };
+        let pending_records: Vec<serde_json::Value> = e.effects.entries.visible_tagged()
+            .chain(e.new_entries.visible_tagged())
+            .map(|(_, record)| record.to_json(&m.st.names))
+            .collect();
+        let mut roots = TermRoots { names: Vec::new(), levels: Vec::new(), exprs: Vec::new() };
+        let mut add_name = |n: Name| { let i = roots.names.len() as u32; roots.names.push(n); i };
+        let mut aux_matchers = Vec::new();
+        let mut aux_reds = Vec::new();
+        for (c, _) in &aux {
+            if let Some(mi) = m.info.matchers.get(&c.name) {
+                let discr_hnames = mi.discr_hnames.iter().map(|h| h.map(&mut add_name)).collect();
+                aux_matchers.push((
+                    add_name(c.name),
+                    mi.num_params,
+                    mi.num_discrs,
+                    mi.alt_num_params.clone(),
+                    mi.alt_infos.clone(),
+                    mi.uelim_pos,
+                    discr_hnames,
+                    mi.overlaps.clone(),
+                ));
+            }
+            if let Some(&r) = m.info.red.get(&c.name) {
+                aux_reds.push((add_name(c.name), r));
+            }
+        }
+        let terms = BranchTerms::capture(&m.st, &roots);
+        Self { aux_bytes, aux_exports, pending_records, terms, aux_matchers, aux_reds }
+    }
+
+    pub(super) fn install_transient(self, e: &mut Elab<crate::meta::Meta>) -> Result<(), String> {
+        if !self.aux_bytes.is_empty() {
+            let current = std::mem::replace(&mut e.m.st, Store::empty());
+            let (next, constants) = crate::ingest::read_module(current, &self.aux_bytes);
+            e.m.st = next;
+            assert_eq!(constants.len(), self.aux_exports.len(), "transient aux constant exports");
+            for (c, export) in constants.into_iter().zip(self.aux_exports) {
+                e.m.aux.push(c, export);
+            }
+        }
+        if !self.aux_matchers.is_empty() || !self.aux_reds.is_empty() {
+            let roots = self.terms.replay(&mut e.m.st);
+            let nm = |i: u32| roots.names[i as usize];
+            for (name_i, num_params, num_discrs, alt_num_params, alt_infos, uelim_pos, discr_hnames, overlaps) in self.aux_matchers {
+                e.m.info.matchers.insert(nm(name_i), crate::info::MatcherInfo {
+                    num_params,
+                    num_discrs,
+                    alt_num_params,
+                    alt_infos,
+                    uelim_pos,
+                    discr_hnames: discr_hnames.into_iter().map(|h| h.map(nm)).collect(),
+                    overlaps,
+                });
+            }
+            for (name_i, r) in self.aux_reds {
+                e.m.info.red.insert(nm(name_i), r);
+            }
+        }
+        for value in self.pending_records {
+            let record = Record::from_value(&mut e.m.st.names, &value)?;
+            if matches!(record, Record::GrindEmatch { .. } | Record::Simproc { .. }) {
+                e.m.add_held_entry(&record);
+            } else {
+                e.m.add_entry(&record);
+            }
+            e.module_records.push(record);
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

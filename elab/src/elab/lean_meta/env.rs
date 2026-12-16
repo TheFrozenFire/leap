@@ -382,6 +382,7 @@ fn ignores_imported_entries(name: &str) -> bool {
             | "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.impureTypeExt"
             | "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.impureTrivialStructureInfoExt"
             | "Lean.Compiler.LCNF.specExtension"
+            | "_private.Lean.Compiler.LCNF.Specialize.0.Lean.Compiler.LCNF.Specialize.specCacheExt"
             | "_private.Lean.Compiler.ModPkgExt.0.Lean.modPkgExt"
             | "Lean.Compiler.LCNF.ctorLayoutExt"
             | "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.ctorLayoutExt"
@@ -1086,6 +1087,8 @@ pub struct Exts {
     forwarded_prefix: Option<usize>,
     /// The explicit extension states of the current forwarded command's Lean environment.
     forwarded_exts: Option<State>,
+    /// Persistent checked-kernel extension states retained across incremental worker step advances.
+    worker_checked_exts: Option<State>,
     /// The epoch at which Lean code, or a command it elaborated natively, added each constant.
     added_at: BoundConstants,
     /// The highest constants epoch the environments of the Lean frames that finished during the running native call
@@ -1802,7 +1805,8 @@ impl BranchExtensionStates {
             return Err("proof scope operations differ at extension install".into());
         }
         let function_ids = rt.install_local_decls(&self.local_decls);
-        let values = self.graph.replay(rt, &function_ids);
+        let mut empty_cache = FxHashMap::default();
+        let values = self.graph.replay(rt, &function_ids, &mut empty_cache);
         let state = |index: usize| State::of(values[index].borrow());
         let revision = super::record_revision();
         for (i, index) in self.base {
@@ -1835,6 +1839,297 @@ impl BranchExtensionStates {
             return Err(format!("proof worker checked constants lag: current {cur_count}, checked {count}"));
         }
         if let Some(checked) = checked {
+            let checked_kernel = replace_field(kernel, 3, checked.into_obj());
+            let checked_task = Obj::completed_task(checked_kernel, rt.tasks.owner_id());
+            let bound = State::from(replace_field(env.ref_handle(), 2, checked_task));
+            rt.host.exts.envs.insert(module.0, bound);
+        }
+        Ok(())
+    }
+}
+
+/// Command-thread watermarks for O(delta) incremental `BranchExtensionStates` capture.
+/// Retaining `State` references keeps tracked Lean objects shared (`rc >= 2`), preventing both
+/// in-place mutation and allocator address reuse (ABA) so pointer equality is sound.
+#[derive(Default)]
+pub(in crate::elab) struct BranchExtensionStateTracker {
+    base_states: FxHashMap<usize, State>,
+    current_states: FxHashMap<usize, State>,
+    checked_states: FxHashMap<usize, State>,
+    checked_is_current: bool,
+    local_decls_fp: Option<u64>,
+    cached_refused: rustc_hash::FxHashSet<u32>,
+    seen_record_id: u64,
+    lean_record_exts: rustc_hash::FxHashSet<usize>,
+    send_verifier: Option<lean_rt::containers::SendVerifier>,
+    graph_cache: super::proof_graph::GraphCaptureCache,
+    initialized: bool,
+}
+
+/// Incremental extension-state delta between two monotonic module checkpoints.
+pub(in crate::elab) struct BranchExtensionStatesDelta {
+    local_decls: Option<lean_rt::interp::LocalDecls>,
+    graph: Option<super::proof_graph::BranchLeanGraph>,
+    base_updates: Vec<(usize, usize)>,
+    base_removed: Vec<usize>,
+    all_carried: Vec<usize>,
+    current_changed: bool,
+    current_updates: Vec<(usize, usize)>,
+    checked_changed: bool,
+    checked_is_current: bool,
+    checked_updates: Vec<(usize, usize)>,
+    scope_len: usize,
+}
+
+impl BranchExtensionStatesDelta {
+    pub(in crate::elab) fn capture_incremental<C: Core>(
+        rt: &mut Rt<H<C>>,
+        tracker: &mut BranchExtensionStateTracker,
+    ) -> Result<Self, String> {
+        let tr = |Trap(message)| message;
+        let module = rt.elab().module;
+        let env = environment(rt, module).map_err(tr)?;
+        let current = exts_version(Env::of(env.ref_handle()).map(|e| e.exts()).map_err(tr)?).map_err(tr)?;
+        if current & realize::FROZEN != 0 || rt.host.exts.realizations.active() != 0 {
+            return Err("a proof signature is in a realization context".into());
+        }
+        let Some(checked_kernel) = env.ref_handle().field(2).task_result() else {
+            return Err("a proof signature has a pending checked environment".into());
+        };
+        let current_kernel = Env::of(env.ref_handle()).map_err(tr)?.kernel;
+        let current_constants = checked_constants_count(&rt.host.exts, current_kernel)?;
+        let checked_constants = checked_constants_count(&rt.host.exts, checked_kernel)?;
+        if checked_constants != current_constants {
+            return Err(format!("proof checked environment lags current constants ({checked_constants} vs {current_constants})"));
+        }
+        let checked_version = exts_version(checked_kernel.field(3)).map_err(tr)?;
+        if checked_version & realize::FROZEN != 0 {
+            return Err("a proof's checked environment is in a realization context".into());
+        }
+        if rt.host.exts.checked_views.contains_key(&checked_version) {
+            return Err("a proof's checked environment is a diagnostic view".into());
+        }
+        sync_version(rt, current).map_err(tr)?;
+        sync_version(rt, checked_version).map_err(tr)?;
+        // Extensions that received Lean-only records (GrindEmatch, Simproc) are not in `carried`
+        // because they are record-backed, yet workers cannot synthesize those records natively.
+        // Sync their caught-up base states alongside `carried`.
+        let mod_name = rt.elab().m.st_ref().names.display(module).to_string();
+        let mut new_lean_ext_names: Vec<String> = Vec::new();
+        let mut max_seen_id = tracker.seen_record_id;
+        super::RECORDS.with(|r| {
+            let map = r.borrow();
+            if let Some(log) = map.get(&mod_name) {
+                for logged in log.entries.iter().rev() {
+                    if logged.id <= tracker.seen_record_id { break; }
+                    if logged.id > max_seen_id { max_seen_id = logged.id; }
+                    if matches!(logged.record, crate::record::Record::GrindEmatch { .. } | crate::record::Record::Simproc { .. }) {
+                        if let Some(entries) = logged.lean_entries.get() {
+                            let arr = entries.ref_handle();
+                            for k in 0..arr.array_size() {
+                                let nm = name_text(arr.array_get(k).field(0));
+                                if !new_lean_ext_names.contains(&nm) {
+                                    new_lean_ext_names.push(nm);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        let mut extra_lean_exts: Vec<usize> = Vec::new();
+        if !new_lean_ext_names.is_empty() {
+            let pexts_ref = lean_rt::calls::pexts_ref(rt).map_err(tr)?;
+            let pexts = pexts_ref.borrow().get_owned().erase();
+            let pexts_b = pexts.borrow();
+            for k in 0..pexts_b.array_size() {
+                let p = pexts_b.array_get(k);
+                let nm = name_text(p.field(1));
+                if new_lean_ext_names.iter().any(|x| x == &nm) {
+                    let ext_base = p.field(0);
+                    let idx = ext_idx(ext_base);
+                    if !rt.host.exts.base.contains_key(&idx) {
+                        let _ = state(rt, ext_base, 0).map_err(tr)?;
+                    }
+                    extra_lean_exts.push(idx);
+                }
+            }
+        }
+        let mut synced_set: rustc_hash::FxHashSet<usize> = rt.host.exts.carried.iter().copied().collect();
+        synced_set.extend(tracker.lean_record_exts.iter().copied());
+        synced_set.extend(extra_lean_exts.iter().copied());
+        let carried: Vec<usize> = synced_set.into_iter().collect();
+        let mut next_base_states = FxHashMap::default();
+        let mut base_changed: Vec<(usize, State)> = Vec::new();
+        for &i in &carried {
+            let Some(s) = rt.host.exts.base.get(&i).cloned() else { continue };
+            let s = if pending_records(rt, i) { catch_up(rt, i, s).map_err(tr)? } else { s };
+            let s = scope_catch_up(rt, i, s).map_err(tr)?;
+            rt.host.exts.base.insert(i, s.clone());
+            let changed = tracker.base_states.get(&i).is_none_or(|prev| prev.addr() != s.addr());
+            next_base_states.insert(i, s.clone());
+            if changed {
+                base_changed.push((i, s));
+            }
+        }
+        let base_removed: Vec<usize> = tracker.base_states.keys()
+            .copied()
+            .filter(|i| !next_base_states.contains_key(i))
+            .collect();
+
+        let cur_list = realize::version_states(rt, current);
+        let mut next_current_states = FxHashMap::default();
+        for (&i, s) in &cur_list {
+            next_current_states.insert(i, s.clone());
+        }
+        let same_map = |a: &FxHashMap<usize, State>, b: &FxHashMap<usize, State>| {
+            a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| w.addr() == v.addr()))
+        };
+        let current_changed = !tracker.initialized || !same_map(&next_current_states, &tracker.current_states);
+
+        let checked_is_current = checked_version == current;
+        let chk_list = if checked_is_current { Default::default() } else { realize::version_states(rt, checked_version) };
+        let mut next_checked_states = FxHashMap::default();
+        for (&i, s) in &chk_list {
+            next_checked_states.insert(i, s.clone());
+        }
+        let checked_changed = !tracker.initialized
+            || checked_is_current != tracker.checked_is_current
+            || !same_map(&next_checked_states, &tracker.checked_states);
+
+        let mut roots: Vec<State> = Vec::new();
+        let mut indices = FxHashMap::default();
+        let mut add = |s: State| *indices.entry(s.addr()).or_insert_with(|| {
+            let index = roots.len();
+            roots.push(s);
+            index
+        });
+        let mut base_updates = Vec::with_capacity(base_changed.len());
+        for (i, s) in base_changed {
+            base_updates.push((i, add(s)));
+        }
+        let mut current_updates = Vec::new();
+        if current_changed {
+            for (i, s) in cur_list {
+                current_updates.push((i, add(s)));
+            }
+        }
+        let mut checked_updates = Vec::new();
+        if checked_changed && !checked_is_current {
+            for (i, s) in chk_list {
+                checked_updates.push((i, add(s)));
+            }
+        }
+
+        let fp = rt.local_decls_fingerprint();
+        let (local_decls, next_refused) = if tracker.local_decls_fp != Some(fp) {
+            let ld = rt.local_decls();
+            let refused: rustc_hash::FxHashSet<u32> = ld.refused().iter().map(|&(id, _)| id).collect();
+            (Some(ld), Some(refused))
+        } else {
+            (None, None)
+        };
+
+        let graph = if roots.is_empty() {
+            None
+        } else {
+            let refused = next_refused.as_ref().unwrap_or(&tracker.cached_refused);
+            let root_refs: Vec<_> = roots.iter().map(|s| s.ref_handle()).collect();
+            let verifier = tracker.send_verifier.get_or_insert_with(|| lean_rt::containers::SendVerifier::new(&rt.host.im));
+            Some(super::proof_graph::BranchLeanGraph::capture_with_cache(rt, &root_refs, refused, verifier, &mut tracker.graph_cache)?)
+        };
+
+        // Commit tracker updates only after capture succeeds.
+        tracker.base_states = next_base_states;
+        tracker.current_states = next_current_states;
+        tracker.checked_states = next_checked_states;
+        tracker.checked_is_current = checked_is_current;
+        tracker.local_decls_fp = Some(fp);
+        if let Some(refused) = next_refused {
+            tracker.cached_refused = refused;
+        }
+        tracker.seen_record_id = max_seen_id;
+        tracker.lean_record_exts.extend(extra_lean_exts);
+        tracker.initialized = true;
+
+        Ok(Self {
+            local_decls,
+            graph,
+            base_updates,
+            base_removed,
+            all_carried: carried,
+            current_changed,
+            current_updates,
+            checked_changed,
+            checked_is_current,
+            checked_updates,
+            scope_len: rt.host.exts.scope_log.len(),
+        })
+    }
+
+    pub(in crate::elab) fn debug_counts(&self) -> (usize, usize, usize) {
+        (self.base_updates.len(), usize::from(self.current_changed), usize::from(self.local_decls.is_some()))
+    }
+
+    /// Apply this incremental delta to a worker runtime advancing monotonically.
+    pub(in crate::elab) fn install_incremental<C: Core>(
+        &self,
+        rt: &mut Rt<H<C>>,
+        function_ids: &mut FxHashMap<u32, u32>,
+        cached_nodes: &mut FxHashMap<u32, Obj>,
+    ) -> Result<(), String> {
+        if rt.host.exts.scope_log.len() != self.scope_len {
+            return Err(format!(
+                "proof scope operations differ at incremental extension install (worker {}, expected {})",
+                rt.host.exts.scope_log.len(),
+                self.scope_len
+            ));
+        }
+        if let Some(local_decls) = &self.local_decls {
+            *function_ids = rt.install_local_decls(local_decls);
+        }
+        let values = match &self.graph {
+            Some(g) => g.replay(rt, function_ids, cached_nodes),
+            None => Vec::new(),
+        };
+        let state = |index: usize| State::of(values[index].borrow());
+        let revision = super::record_revision();
+        for &i in &self.base_removed {
+            rt.host.exts.base.remove(&i);
+            rt.host.exts.carried.remove(&i);
+        }
+        for &(i, index) in &self.base_updates {
+            rt.host.exts.base.insert(i, state(index));
+            rt.host.exts.carried.insert(i);
+        }
+        for &i in &self.all_carried {
+            rt.host.exts.scope_seen.insert(i, self.scope_len);
+            if let Some((p, _)) = record_taker(rt, i).map_err(|Trap(message)| message)? {
+                rt.host.exts.applied.insert(i, (p, revision));
+            }
+        }
+        if self.current_changed {
+            rt.host.exts.forwarded_exts = None;
+            if !self.current_updates.is_empty() {
+                let states = self.current_updates.iter().map(|&(i, index)| (i, state(index))).collect();
+                rt.host.exts.forwarded_exts = Some(State::from(rt.host.exts.push_version(states, 0)));
+            }
+        }
+        if self.checked_changed {
+            rt.host.exts.worker_checked_exts = if self.checked_is_current {
+                None
+            } else {
+                let states = self.checked_updates.iter().map(|&(i, index)| (i, state(index))).collect();
+                Some(State::from(rt.host.exts.push_version(states, 0)))
+            };
+        }
+        rt.host.exts.envs.clear();
+        let module = rt.elab().module;
+        let env = environment(rt, module).map_err(|Trap(message)| message)?;
+        let Some(kernel) = env.ref_handle().field(2).task_result() else {
+            return Err("proof runtime has a pending checked environment".into());
+        };
+        if let Some(checked) = rt.host.exts.worker_checked_exts.clone() {
             let checked_kernel = replace_field(kernel, 3, checked.into_obj());
             let checked_task = Obj::completed_task(checked_kernel, rt.tasks.owner_id());
             let bound = State::from(replace_field(env.ref_handle(), 2, checked_task));
@@ -8647,6 +8942,30 @@ pub(in crate::elab) fn capture_proof_scope<C: Core>(rt: &mut Rt<H<C>>) -> crate:
 
 pub(in crate::elab) fn install_proof_scope<C: Core>(rt: &mut Rt<H<C>>, packet: crate::elab::branch_scope::BranchExtensionScope) {
     let ops = packet.replay(rt.elab().m.st());
+    for op in ops { scope_op(rt, op); }
+}
+
+pub(in crate::elab) fn capture_proof_scope_from<C: Core>(
+    rt: &mut Rt<H<C>>,
+    from_len: usize,
+) -> (crate::elab::branch_scope::BranchExtensionScope, usize) {
+    let total = rt.host.exts.scope_log.len();
+    let ops = if from_len < total {
+        rt.host.exts.scope_log[from_len..total].to_vec()
+    } else {
+        Vec::new()
+    };
+    (crate::elab::branch_scope::BranchExtensionScope::capture(rt.elab().m.st_ref(), &ops), total)
+}
+
+pub(in crate::elab) fn install_proof_scope_ref<C: Core>(
+    rt: &mut Rt<H<C>>,
+    packet: &crate::elab::branch_scope::BranchExtensionScope,
+) {
+    if packet.is_empty() {
+        return;
+    }
+    let ops = packet.replay_ref(rt.elab().m.st());
     for op in ops { scope_op(rt, op); }
 }
 

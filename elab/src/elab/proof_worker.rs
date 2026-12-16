@@ -5,7 +5,14 @@ use crate::meta::Meta;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{Builder, JoinHandle};
 
-type Job = Box<dyn FnOnce(&mut Elab<Meta>) + Send>;
+#[derive(Default)]
+pub(super) struct WorkerCursor {
+    pub step: usize,
+    pub fn_ids: rustc_hash::FxHashMap<u32, u32>,
+    pub remapped_nodes: rustc_hash::FxHashMap<u32, lean_rt::obj::Obj>,
+}
+
+type Job = Box<dyn FnOnce(&mut Elab<Meta>, &mut WorkerCursor) + Send>;
 
 pub(super) struct ProofWorker {
     jobs: Option<Sender<Job>>,
@@ -34,8 +41,9 @@ impl ProofWorker {
                 };
                 let _lifetime = lifetime;
                 let mut elab = elab;
+                let mut cursor = WorkerCursor::default();
                 for job in requests {
-                    job(&mut elab);
+                    job(&mut elab, &mut cursor);
                     elab.reset();
                 }
             })
@@ -63,12 +71,19 @@ impl ProofWorker {
         &self,
         work: impl FnOnce(&mut Elab<Meta>) -> T + Send + 'static,
     ) -> Result<Receiver<T>, String> {
+        self.submit_stateful(move |elab, _| work(elab))
+    }
+
+    pub(super) fn submit_stateful<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Elab<Meta>, &mut WorkerCursor) -> T + Send + 'static,
+    ) -> Result<Receiver<T>, String> {
         let (result, reply) = channel();
         self.jobs
             .as_ref()
             .expect("a live proof worker")
-            .send(Box::new(move |elab| {
-                let _ = result.send(work(elab));
+            .send(Box::new(move |elab, cursor| {
+                let _ = result.send(work(elab, cursor));
             }))
             .map_err(|_| "the proof worker stopped".to_string())?;
         Ok(reply)

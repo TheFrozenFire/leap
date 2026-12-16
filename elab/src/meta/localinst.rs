@@ -49,6 +49,12 @@ impl Meta {
         self.local.base = registered;
     }
 
+    /// Number of registered (non-local) instances in `self.info.instances`.
+    #[inline]
+    pub(crate) fn registered_instances_len(&self) -> usize {
+        self.info.instances.len() - self.local.local_count
+    }
+
     pub(crate) fn initialize_instance_view(&mut self) {
         self.local = LocalInsts::imported(&self.info);
         self.inst_trie = self.info.inst_trie.clone();

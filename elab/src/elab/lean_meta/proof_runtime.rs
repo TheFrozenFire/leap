@@ -18,6 +18,7 @@ pub(crate) struct ProofRuntime {
     build_modules: rustc_hash::FxHashSet<String>,
     build_entries: Vec<env::BuildEntrySource>,
     term_elab_kinds: rustc_hash::FxHashSet<String>,
+    precompiled: super::precompiled::ProofPrecompiled,
 }
 
 impl ProofRuntime {
@@ -38,6 +39,7 @@ impl ProofRuntime {
             build_modules: BUILD_MODULES.with(|modules| modules.borrow().clone()),
             build_entries: env::visible_build_entry_sources(rt),
             term_elab_kinds: TERM_ELAB_KINDS.with(|kinds| kinds.borrow().clone()),
+            precompiled: super::precompiled::ProofPrecompiled::capture(),
         })
     }
 
@@ -48,12 +50,14 @@ impl ProofRuntime {
         BUILD_MODULES.with(|value| value.replace(self.build_modules));
         TERM_ELAB_KINDS.with(|value| value.replace(self.term_elab_kinds));
         TERM_ELAB_KIND_CACHE.with(|cache| cache.borrow_mut().clear());
+        self.precompiled.install_tls();
         let mut meta = Meta::<NativeMeta>::from_initialized_images(
             &self.path,
             self.images,
             self.initialized,
             self.imports_directory,
         );
+        self.precompiled.install_loaded_libs(&mut meta.rt);
         for src in self.build_entries {
             let ir_none = src.ir.is_none();
             let module = src.module;
@@ -213,7 +217,7 @@ mod tests {
                         let there = e.m.env.add_mapped_module(crate::env::MappedModule::deferred(path, 0, len, hash));
                         assert_ne!(there, m);
                         let mut layer = super::super::Meta::<NativeMeta>::enter(e).unwrap();
-                        let copied = graph.replay(&mut layer.rt, &rustc_hash::FxHashMap::default());
+                        let copied = graph.replay(&mut layer.rt, &rustc_hash::FxHashMap::default(), &mut rustc_hash::FxHashMap::default());
                         let parent = copied[0].borrow();
                         // The untouched root: first Lean's observation, then native use.
                         let untouched = parent.field(1);
@@ -374,14 +378,14 @@ mod tests {
                         assert_eq!(e.m.massign[goal_id as usize], Some(e.m.st.fvar(fvar_id)));
                         let (graph, repeated_graph, source_handle, pure, lasting_graph, lasting_handle) = graph;
                         let mut layer = super::super::Meta::<NativeMeta>::enter(e).unwrap();
-                        let copied = graph.replay(&mut layer.rt, &rustc_hash::FxHashMap::default());
+                        let copied = graph.replay(&mut layer.rt, &rustc_hash::FxHashMap::default(), &mut rustc_hash::FxHashMap::default());
                         let child = copied[0].borrow().field(0);
                         assert_ne!(child.addr(), source_handle);
-                        let repeated = repeated_graph.replay(&mut layer.rt, &rustc_hash::FxHashMap::default());
+                        let repeated = repeated_graph.replay(&mut layer.rt, &rustc_hash::FxHashMap::default(), &mut rustc_hash::FxHashMap::default());
                         assert_eq!(repeated[0].borrow().field(1).addr(), pure);
                         assert_ne!(repeated[0].borrow().field(0).addr(), source_handle);
                         let (_, copied_id) = super::super::handles::handle_id(child).unwrap();
-                        let lasting = lasting_graph.replay(&mut layer.rt, &rustc_hash::FxHashMap::default());
+                        let lasting = lasting_graph.replay(&mut layer.rt, &rustc_hash::FxHashMap::default(), &mut rustc_hash::FxHashMap::default());
                         let lasting_child = lasting[0].borrow().field(0);
                         assert_ne!(lasting_child.addr(), lasting_handle);
                         let (_, lasting_id) = super::super::handles::handle_id(lasting_child).unwrap();

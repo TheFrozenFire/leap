@@ -2219,6 +2219,24 @@ impl Meta {
         for slot in self.recent_finds.iter() { slot.set(Name::ANON); }
     }
 
+    /// Reset the scratch fvar/ctx/mvar arenas to empty (after scope sync, before replaying a branch context).
+    pub(crate) fn clear_branch_arena(&mut self) {
+        self.fvars.truncate(1);
+        self.st.clear_fvar_aliases();
+        self.ctx_nodes.truncate(1);
+        self.clear_ctx_membership();
+        crate::shared::clear_map(&mut self.ctx_names);
+        crate::shared::clear_map(&mut self.ctx_bis);
+        self.lctx = Ctx(0);
+        crate::shared::clear_vec(&mut self.mvars);
+        self.lazy_mvar_tys.clear();
+        self.user_names = Default::default();
+        crate::shared::clear_vec(&mut self.massign);
+        crate::shared::clear_map(&mut self.dassign);
+        crate::shared::clear_vec(&mut self.lmvars);
+        crate::shared::clear_vec(&mut self.lassign);
+    }
+
     /// Forget everything about the previous declaration.
     pub fn reset(&mut self) {
         self.checkpoint_tables.take();

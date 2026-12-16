@@ -1080,6 +1080,25 @@ impl<H: Host> Rt<H> {
     /// declarations marked shared between threads. A function this runtime registers (a host primitive known by name)
     /// is installed by name. One with neither a declaration nor a registration (a name referenced only, or a head given
     /// decoded) has nothing to install: [`LocalDecls::refused`] lists them.
+    /// Fast structural fingerprint of local/changed declarations so incremental proof step capture
+    /// can skip cloning `LocalDecls` when nothing changed.
+    pub fn local_decls_fingerprint(&self) -> u64 {
+        let imported = self.fns.imported_len();
+        let mut h: u64 = (self.fns.len() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ (self.fns.changed.len() as u64);
+        for (&id, f) in &self.fns.changed {
+            let src = f.head.as_ref().map_or(0, Head::source_addr) as u64;
+            h = h.wrapping_add(((id as u64) << 32) ^ src).rotate_left(13);
+        }
+        for id in imported..self.fns.len() {
+            let f = &self.fns[id];
+            let src = f.head.as_ref().map_or(0, Head::source_addr) as u64;
+            let is_prim = matches!(f.kind, Kind::Prim(..)) as u64;
+            h = h.wrapping_mul(0x517c_c1b7_2722_0a95) ^ ((id as u64) << 1) ^ src ^ is_prim;
+        }
+        h
+    }
+
     pub fn local_decls(&self) -> LocalDecls {
         let imported = self.fns.imported_len();
         let mut local = LocalDecls::default();

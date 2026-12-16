@@ -50,7 +50,7 @@ pub(super) mod traces;
 pub(crate) use traces::finish_profile;
 pub(super) use options::SavedOptions;
 pub(in crate::elab) use options::BranchScopeOptions;
-pub(in crate::elab) use env::{BranchExtensionStates, capture_proof_scope, install_proof_scope};
+pub(in crate::elab) use env::{BranchExtensionStates, BranchExtensionStateTracker, BranchExtensionStatesDelta, capture_proof_scope, install_proof_scope, capture_proof_scope_from, install_proof_scope_ref};
 
 pub(crate) use messages::StructuredMessage;
 mod registry;

@@ -619,6 +619,71 @@ impl SendObjs {
     }
 }
 
+/// Incremental `SendObjs` verifier that caches immutable mapped image ranges and already-verified
+/// persistent/multi-threaded subtrees across steps of one module. Owns a reference to every verified
+/// batch root so cached addresses remain live (preventing ABA) for the verifier's lifetime.
+pub struct SendVerifier {
+    ranges: Vec<(usize, usize)>,
+    verified: rustc_hash::FxHashSet<usize>,
+    kept: Vec<Obj>,
+}
+
+impl SendVerifier {
+    pub fn new(images: &crate::images::Images) -> Self {
+        let mut ranges = Vec::new();
+        images.mapped_ranges(&mut ranges);
+        ranges.sort_unstable();
+        Self {
+            ranges,
+            verified: Default::default(),
+            kept: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn in_image(&self, addr: usize) -> bool {
+        let i = self.ranges.partition_point(|r| r.0 <= addr);
+        i > 0 && addr < self.ranges[i - 1].1
+    }
+
+    pub fn try_wrap(&mut self, roots: Vec<Obj>) -> Result<SendObjs, &'static str> {
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut pending: Vec<Ref<'_>> = roots.iter().map(Obj::borrow).collect();
+        while let Some(o) = pending.pop() {
+            if o.is_scalar() {
+                continue;
+            }
+            let addr = o.addr();
+            if (o.is_persistent() && self.in_image(addr)) || self.verified.contains(&addr) {
+                continue;
+            }
+            if !seen.insert(addr) {
+                continue;
+            }
+            match o.object_kind() {
+                ObjKind::Ctor(_) | ObjKind::Array | ObjKind::Closure => {
+                    pending.extend(o.children());
+                }
+                ObjKind::External => {
+                    if !o.is_sendable_external() {
+                        return Err("non-Send external object");
+                    }
+                }
+                ObjKind::Ref | ObjKind::Thunk | ObjKind::Task | ObjKind::Promise => {
+                    return Err("mutable cell or task");
+                }
+                _ => {}
+            }
+        }
+        for root in &roots {
+            root.mark_mt();
+            self.kept.push(root.clone());
+        }
+        self.verified.extend(seen);
+        Ok(SendObjs(roots))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

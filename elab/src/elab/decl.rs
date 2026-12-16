@@ -153,6 +153,17 @@ struct BranchModifiers {
 
 impl BranchBodyInputs {
     pub(super) fn capture(inputs: &DeclBodyInputs, m: &crate::meta::Meta, source: &std::rc::Rc<str>) -> Self {
+        Self::capture_pruned(inputs, m, source, &[], &[], &[])
+    }
+
+    pub(super) fn capture_pruned(
+        inputs: &DeclBodyInputs,
+        m: &crate::meta::Meta,
+        source: &std::rc::Rc<str>,
+        extra_ctxs: &[crate::meta::Ctx],
+        extra_fvars: &[u32],
+        extra_exprs: &[Expr],
+    ) -> Self {
         let inputs = inputs.clone();
         let DeclBodyInputs {
             kind, decl, val, decl_id, decl_name, unsafe_, header, ty, ty_stx, saved,
@@ -166,7 +177,16 @@ impl BranchBodyInputs {
             exprs: std::iter::once(header).chain(std::iter::once(ty)).chain(bfvars.iter().copied()).collect(),
         };
         let bfvar_count = bfvars.len();
-        let context = BranchContext::capture(m, roots);
+        let mut live_ctxs = Vec::with_capacity(extra_ctxs.len() + 2);
+        live_ctxs.push(saved);
+        if let Some(c) = body_lctx { live_ctxs.push(c); }
+        live_ctxs.extend_from_slice(extra_ctxs);
+        let mut live_fvars = Vec::with_capacity(header_ids.len() + var_ids.len() + extra_fvars.len() + 1);
+        live_fvars.extend_from_slice(&header_ids);
+        live_fvars.extend_from_slice(&var_ids);
+        if let Some(f) = fun_local { live_fvars.push(f); }
+        live_fvars.extend_from_slice(extra_fvars);
+        let context = BranchContext::capture_pruned(m, roots, &live_ctxs, &live_fvars, extra_exprs);
         let termination = BranchTerminationHints {
             ref_: syntax(&termination.ref_),
             by_q: termination.by_q.as_ref().map(syntax),

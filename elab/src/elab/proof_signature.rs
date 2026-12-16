@@ -1,16 +1,22 @@
-//! Proof-body signature transport, worker execution, and differential oracle verification.
+//! Proof-body signature transport, monotonic worker advance, and differential oracle verification.
 #![forbid(unsafe_code)]
-use super::branch_result::{BranchElaborated, BranchModuleDelta, BranchRealizationMemo};
+use super::branch_result::{
+    BranchElaborated, BranchModuleStep, BranchModuleWatermark, BranchRealizationMemo,
+    BranchTransientHeader,
+};
 use super::branch_scope::{BranchExtensionScope, BranchNativeScope};
 use super::decl::{AsyncProofCommit, BranchBodyInputs, DeclBodyInputs, Elaborated};
-use super::lean_meta::{self, BranchExtensionStates, BranchScopeOptions, ProofRuntime, SavedOptions};
-use super::proof_worker::ProofWorker;
+use super::lean_meta::{
+    self, BranchExtensionStateTracker, BranchExtensionStatesDelta, BranchScopeOptions,
+    ProofRuntime, SavedOptions,
+};
+use super::proof_worker::{ProofWorker, WorkerCursor};
 use super::Elab;
 use crate::branch_terms::{BranchSyntax, BranchTerms, TermRoots};
 use crate::meta::{Ex, Meta as NativeMeta, ProofModuleBase, R};
 use crate::name::Name;
 use rustc_hash::FxHashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Commit metadata transported alongside a theorem body so the worker validates against the signature.
@@ -59,14 +65,43 @@ impl BranchCommitInputs {
     }
 }
 
-/// Complete theorem signature and module state needed to elaborate one eligible proof body on a worker thread.
+/// Strictly monotonic permanent module delta shared across all workers in a module.
+pub(super) struct ProofStepDelta {
+    module: BranchModuleStep,
+    ext_scope: BranchExtensionScope,
+    ext_states: BranchExtensionStatesDelta,
+}
+
+impl ProofStepDelta {
+    fn apply_permanent(&self, e: &mut Elab<NativeMeta>, cursor: &mut WorkerCursor) -> Result<(), String> {
+        self.module.install_permanent(e)?;
+        lean_meta::with_proof_runtime(e, |rt| {
+            lean_meta::install_proof_scope_ref(rt, &self.ext_scope);
+            self.ext_states.install_incremental(rt, &mut cursor.fn_ids, &mut cursor.remapped_nodes)
+        }).ok_or("proof worker has no Lean runtime")??;
+        Ok(())
+    }
+}
+
+/// Append-only log of permanent module deltas shared by all workers in a module.
+pub(super) type ProofStepLog = Arc<Mutex<Vec<Arc<Mutex<ProofStepDelta>>>>>;
+
+/// Command-thread capture state for O(delta) monotonic step emission.
+#[derive(Default)]
+struct ProofStepCapture {
+    module_wm: BranchModuleWatermark,
+    ext_tracker: BranchExtensionStateTracker,
+    scope_len: usize,
+}
+
+/// Theorem signature and transient header state needed to elaborate one eligible proof body on a worker thread.
 pub(super) struct BranchProofSignature {
-    module: BranchModuleDelta,
+    target_step: usize,
+    step_log: ProofStepLog,
+    transient: BranchTransientHeader,
     native_scope: BranchNativeScope,
     realization_memo: BranchRealizationMemo,
-    extension_scope: BranchExtensionScope,
     options: BranchScopeOptions,
-    extension_states: BranchExtensionStates,
     body: BranchBodyInputs,
     commit: BranchCommitInputs,
     decl_terms: BranchTerms,
@@ -84,29 +119,72 @@ pub(super) struct CaptureTiming {
     pub mod_delta_us: u64,
     pub ext_states_us: u64,
     pub other_us: u64,
+    pub trans_us: u64,
+    pub scope_us: u64,
+    pub realize_us: u64,
+    pub body_us: u64,
+    pub max_fvars: usize,
+    pub max_mvars: usize,
+    pub max_realized: usize,
+    pub ext_base_upd: usize,
+    pub ext_cur_chg: usize,
+    pub ext_decls_chg: usize,
 }
 
 impl BranchProofSignature {
-    pub(super) fn capture(
+    fn capture_incremental(
         e: &mut Elab<NativeMeta>,
         body: &DeclBodyInputs,
         commit: &AsyncProofCommit,
+        cap: &mut ProofStepCapture,
+        step_log: &ProofStepLog,
     ) -> Result<(Self, CaptureTiming), String> {
         let t0 = Instant::now();
-        let module = BranchModuleDelta::at_signature(e);
+        let (module_step, wm_update) = BranchModuleStep::capture_incremental(e, &cap.module_wm)?;
+        let t0b = Instant::now();
+        let transient = BranchTransientHeader::capture(e);
         let t1 = Instant::now();
-        let native_scope = BranchNativeScope::capture(&e.scope, &e.m.st, &e.m.info, &e.file_text)?;
+        let native_scope = BranchNativeScope::capture(&e.scope, &e.m, &e.file_text)?;
+        let t1b = Instant::now();
         let realization_memo = BranchRealizationMemo::capture(e)?;
         let t2 = Instant::now();
-        let (options, extension_scope, extension_states) = lean_meta::with_proof_runtime(e, |rt| {
+        let prev_scope_len = cap.scope_len;
+        let (options, ext_scope, new_scope_len, ext_states) = lean_meta::with_proof_runtime(e, |rt| {
             let options = BranchScopeOptions::capture(rt).map_err(|lean_rt::interp::Trap(message)| message)?;
-            let extension_scope = lean_meta::capture_proof_scope(rt);
-            let extension_states = BranchExtensionStates::capture(rt)?;
-            Ok::<_, String>((options, extension_scope, extension_states))
+            let (ext_scope, new_scope_len) = lean_meta::capture_proof_scope_from(rt, prev_scope_len);
+            if new_scope_len < prev_scope_len {
+                return Err("proof scope log shrank since previous checkpoint".into());
+            }
+            let ext_states = BranchExtensionStatesDelta::capture_incremental(rt, &mut cap.ext_tracker)?;
+            Ok::<_, String>((options, ext_scope, new_scope_len, ext_states))
         }).ok_or("proof signature has no Lean runtime")??;
         let t3 = Instant::now();
-        let body_pkt = BranchBodyInputs::capture(body, &e.m, &e.file_text);
+        let (ext_base_upd, ext_cur_chg, ext_decls_chg) = ext_states.debug_counts();
+
+        // Commit watermarks and append step only after all captures succeeded.
+        cap.module_wm.apply(wm_update);
+        cap.scope_len = new_scope_len;
+        let step = Arc::new(Mutex::new(ProofStepDelta {
+            module: module_step,
+            ext_scope,
+            ext_states,
+        }));
+        let target_step = {
+            let mut log = step_log.lock().expect("proof step log lock");
+            log.push(step);
+            log.len()
+        };
+
+        let t3b = Instant::now();
+        let extra_ctxs = [commit.fun_lctx];
+        let extra_fvars: Vec<u32> = e.aux_rec_decls.iter().map(|&(fv, _)| fv).collect();
+        let mut extra_exprs: Vec<crate::expr::Expr> = Vec::with_capacity(e.section_fvars.len() + e.expr_stx.len() + 1);
+        extra_exprs.push(commit.ty);
+        extra_exprs.extend(e.section_fvars.iter().map(|&(_, ex)| ex));
+        extra_exprs.extend(e.expr_stx.iter().copied());
+        let body_pkt = BranchBodyInputs::capture_pruned(body, &e.m, &e.file_text, &extra_ctxs, &extra_fvars, &extra_exprs);
         let commit_pkt = BranchCommitInputs::capture(commit, &e.m, &e.file_text);
+        let t4 = Instant::now();
         let mut names = vec![e.decl_name, e.decl_short];
         let scope_level_count = e.scope_level_names.len();
         names.extend(e.scope_level_names.iter().copied());
@@ -128,17 +206,27 @@ impl BranchProofSignature {
         exprs.extend(e.expr_stx.iter().copied());
         let decl_terms = BranchTerms::capture(&e.m.st, &TermRoots { names, levels: Vec::new(), exprs });
         let timing = CaptureTiming {
-            mod_delta_us: t1.duration_since(t0).as_micros() as u64,
+            mod_delta_us: t0b.duration_since(t0).as_micros() as u64,
             ext_states_us: t3.duration_since(t2).as_micros() as u64,
             other_us: (t2.duration_since(t1) + t3.elapsed()).as_micros() as u64,
+            trans_us: t1.duration_since(t0b).as_micros() as u64,
+            scope_us: t1b.duration_since(t1).as_micros() as u64,
+            realize_us: t2.duration_since(t1b).as_micros() as u64,
+            body_us: t4.duration_since(t3b).as_micros() as u64,
+            max_fvars: e.m.fvars.len(),
+            max_mvars: e.m.mvars.len(),
+            max_realized: e.realized_by.len() + e.proof_branches.len(),
+            ext_base_upd,
+            ext_cur_chg,
+            ext_decls_chg,
         };
         Ok((Self {
-            module,
+            target_step,
+            step_log: Arc::clone(step_log),
+            transient,
             native_scope,
             realization_memo,
-            extension_scope,
             options,
-            extension_states,
             body: body_pkt,
             commit: commit_pkt,
             decl_terms,
@@ -153,16 +241,37 @@ impl BranchProofSignature {
         }, timing))
     }
 
-    fn install(self, e: &mut Elab<NativeMeta>) -> Result<(DeclBodyInputs, AsyncProofCommit, SavedOptions), String> {
-        self.module.install(e)?;
+    fn advance_worker(
+        step_log: &ProofStepLog,
+        target_step: usize,
+        e: &mut Elab<NativeMeta>,
+        cursor: &mut WorkerCursor,
+    ) -> Result<(), String> {
+        if cursor.step > target_step {
+            return Err(format!("proof worker cursor {} exceeds target step {target_step}", cursor.step));
+        }
+        if cursor.step == target_step {
+            return Ok(());
+        }
+        let pending: Vec<Arc<Mutex<ProofStepDelta>>> = {
+            let log = step_log.lock().expect("proof step log lock");
+            log[cursor.step..target_step].iter().map(Arc::clone).collect()
+        };
+        for step in pending {
+            let guard = step.lock().expect("proof step delta lock");
+            guard.apply_permanent(e, cursor)?;
+            cursor.step += 1;
+        }
+        Ok(())
+    }
+
+    fn install_transient(self, e: &mut Elab<NativeMeta>) -> Result<(DeclBodyInputs, AsyncProofCommit, SavedOptions), String> {
+        self.transient.install_transient(e)?;
         self.realization_memo.install(e)?;
         let (options, inherited) = self.options.install();
-        e.scope = self.native_scope.replay(&mut e.m.st, &e.m.info, options);
+        e.scope = self.native_scope.replay(&mut e.m, options);
         e.scope.sync(&mut e.m);
-        lean_meta::with_proof_runtime(e, |rt| {
-            lean_meta::install_proof_scope(rt, self.extension_scope);
-            self.extension_states.install(rt)
-        }).ok_or("proof worker has no Lean runtime")??;
+        e.m.clear_branch_arena();
         let body = self.body.replay(&mut e.m);
         let commit = self.commit.replay(&mut e.m);
         let roots = self.decl_terms.replay(&mut e.m.st);
@@ -183,16 +292,23 @@ impl BranchProofSignature {
         Ok((body, commit, inherited))
     }
 
-    pub(super) fn run_oracle_job(self, e: &mut Elab<NativeMeta>) -> Result<BranchProofOutput, String> {
+    pub(super) fn run_oracle_job(
+        self,
+        e: &mut Elab<NativeMeta>,
+        cursor: &mut WorkerCursor,
+    ) -> Result<BranchProofOutput, String> {
+        let t0 = Instant::now();
+        Self::advance_worker(&self.step_log, self.target_step, e, cursor)?;
         assert!(
             e.realized_by.is_empty() && e.realized_consts.is_empty() && e.realizations_enabled.is_empty()
                 && e.held_realizations.is_empty() && e.realized_for.is_empty() && e.realizations_of.is_empty()
                 && e.realizations_off.is_empty() && e.realization_barriers.is_empty(),
             "proof worker needs a fresh realization memo"
         );
+        let perm_records_len = e.module_records.len();
+        let saved_eqn_owner = e.eqn_thm_owner.clone();
         let res = e.with_discarded_environment(|e| {
-            let t0 = Instant::now();
-            let (body, commit, inherited) = self.install(e).map_err(Ex::error)?;
+            let (body, commit, inherited) = self.install_transient(e).map_err(Ex::error)?;
             let worker_install_us = t0.elapsed().as_micros() as u64;
             let t1 = Instant::now();
             // Fable #1: clear transient caches so worker and inline start from the exact same baseline.
@@ -231,8 +347,8 @@ impl BranchProofSignature {
                 worker_elab_us,
             })
         });
-        e.module_records.clear();
-        e.eqn_thm_owner.clear();
+        e.module_records.truncate(perm_records_len);
+        e.eqn_thm_owner = saved_eqn_owner;
         e.realized_by.clear();
         e.realized_consts.clear();
         e.realizations_enabled.clear();
@@ -275,6 +391,16 @@ struct OracleStats {
     capture_mod_us: u64,
     capture_ext_us: u64,
     capture_other_us: u64,
+    capture_trans_us: u64,
+    capture_scope_us: u64,
+    capture_realize_us: u64,
+    capture_body_us: u64,
+    max_fvars: usize,
+    max_mvars: usize,
+    max_realized: usize,
+    ext_base_upd: usize,
+    ext_cur_chg: usize,
+    ext_decls_chg: usize,
     worker_install_us: u64,
     worker_elab_us: u64,
     inline_us: u64,
@@ -292,6 +418,8 @@ pub(crate) struct ProofOracleSession {
     file_name: String,
     file_text: String,
     settings: Option<String>,
+    step_log: ProofStepLog,
+    capture: ProofStepCapture,
     worker: Option<ProofWorker>,
     stats: OracleStats,
 }
@@ -321,6 +449,8 @@ impl ProofOracleSession {
             file_name: file.to_string_lossy().into_owned(),
             file_text: text.to_owned(),
             settings: settings.map(str::to_owned),
+            step_log: Arc::new(Mutex::new(Vec::new())),
+            capture: ProofStepCapture::default(),
             worker: None,
             stats: OracleStats::default(),
         }
@@ -367,8 +497,7 @@ impl ProofOracleSession {
         let s = &self.stats;
         let cap_ms = (s.capture_mod_us + s.capture_ext_us + s.capture_other_us) as f64 / 1000.0;
         eprintln!(
-            "proof-oracle {module}: eligible={} (reentered={} captured={} refused={}) ok={} err={} divergences={} \
-             spawn={:.1}ms capture={:.1}ms(mod={:.1},ext={:.1},oth={:.1}) worker_inst={:.1}ms worker_elab={:.1}ms inline={:.1}ms max_hb_drift={}",
+            "proof-oracle {module}: eligible={} (reentered={} captured={} refused={}) ok={} err={} divergences={}              spawn={:.1}ms capture={:.1}ms(mod={:.1},ext={:.1},oth={:.1}) worker_inst={:.1}ms worker_elab={:.1}ms inline={:.1}ms max_hb_drift={}",
             s.eligible, s.reentered, s.captured, s.capture_refused, s.ok, s.err, s.divergences,
             s.spawn_us as f64 / 1000.0,
             cap_ms,
@@ -379,6 +508,15 @@ impl ProofOracleSession {
             s.worker_elab_us as f64 / 1000.0,
             s.inline_us as f64 / 1000.0,
             s.max_hb_drift,
+        );
+        eprintln!(
+            "  proof-oracle detail: trans={:.1}ms scope={:.1}ms realize={:.1}ms body={:.1}ms max(fvars={},mvars={},realized={}) ext_counts(base_upd={},cur_chg={},decls_chg={})",
+            s.capture_trans_us as f64 / 1000.0,
+            s.capture_scope_us as f64 / 1000.0,
+            s.capture_realize_us as f64 / 1000.0,
+            s.capture_body_us as f64 / 1000.0,
+            s.max_fvars, s.max_mvars, s.max_realized,
+            s.ext_base_upd, s.ext_cur_chg, s.ext_decls_chg,
         );
         if !s.refusal_reasons.is_empty() {
             for (reason, count) in &s.refusal_reasons {
@@ -406,16 +544,30 @@ pub(super) fn run_oracle_eligible_body(
         session.stats.reentered += 1;
     }
 
-    // 1. Capture & run on proof worker BEFORE mutating command thread.
-    let worker_res: Option<BranchProofOutput> = match BranchProofSignature::capture(e, &inputs, &commit) {
+    // 1. Capture incremental delta & run on monotonic proof worker BEFORE mutating command thread.
+    let worker_res: Option<BranchProofOutput> = match BranchProofSignature::capture_incremental(
+        e, &inputs, &commit, &mut session.capture, &session.step_log,
+    ) {
         Ok((sig, timing)) => {
             session.stats.captured += 1;
             session.stats.capture_mod_us += timing.mod_delta_us;
             session.stats.capture_ext_us += timing.ext_states_us;
             session.stats.capture_other_us += timing.other_us;
+            session.stats.capture_trans_us += timing.trans_us;
+            session.stats.capture_scope_us += timing.scope_us;
+            session.stats.capture_realize_us += timing.realize_us;
+            session.stats.capture_body_us += timing.body_us;
+            session.stats.max_fvars = session.stats.max_fvars.max(timing.max_fvars);
+            session.stats.max_mvars = session.stats.max_mvars.max(timing.max_mvars);
+            session.stats.max_realized = session.stats.max_realized.max(timing.max_realized);
+            session.stats.ext_base_upd += timing.ext_base_upd;
+            session.stats.ext_cur_chg += timing.ext_cur_chg;
+            session.stats.ext_decls_chg += timing.ext_decls_chg;
             match session.ensure_worker(e) {
                 Ok(worker) => {
-                    match worker.submit(move |we| sig.run_oracle_job(we)).and_then(|rx| rx.recv().map_err(|e| e.to_string())) {
+                    match worker.submit_stateful(move |we, cur| sig.run_oracle_job(we, cur))
+                        .and_then(|rx| rx.recv().map_err(|e| e.to_string()))
+                    {
                         Ok(Ok(out)) => {
                             session.stats.worker_install_us += out.worker_install_us;
                             session.stats.worker_elab_us += out.worker_elab_us;
@@ -510,11 +662,12 @@ pub(super) fn run_oracle_eligible_body(
 
 #[cfg(test)]
 mod tests {
-    use super::BranchProofSignature;
+    use super::{BranchProofSignature, ProofStepDelta};
 
     #[test]
     fn signature_packet_crosses_a_thread_boundary() {
         fn assert_send<T: Send>() {}
         assert_send::<BranchProofSignature>();
+        assert_send::<ProofStepDelta>();
     }
 }
