@@ -22550,98 +22550,60 @@ private theorem rowsAfter_mem_some {r : U32 → Option env.Decl} {xs : List env.
   · exact ⟨d, hy, hd⟩
   · exact (hne x hx rfl).elim
 
-private theorem mentionsName_shrink_of_raw {t₁ t₂ : term.Terms}
-    (hx : TermArenasExtend t₁.scope t₂.scope) {e : U32} {raw : RawTerm}
-    (hraw : RawTermDenotes (termCell t₁.scope) e raw) {m : U32}
-    (hm : MentionsName t₂ e m) : MentionsName t₁ e m := by
-  induction hraw generalizing m with
-  | bound hc =>
-    have hc2 := hx.cells _ _ hc
-    cases hm <;> simp_all
-  | free hc =>
-    have hc2 := hx.cells _ _ hc
-    cases hm <;> simp_all
-  | sort hc =>
-    have hc2 := hx.cells _ _ hc
-    cases hm <;> simp_all
-  | const hc =>
-    have hc2 := hx.cells _ _ hc
-    cases hm with
-    | const hc' =>
-      have eq := Option.some.inj (hc2.symm.trans hc')
-      cases eq
-      exact .const hc
-    | _ => simp_all
-  | natLit hc =>
-    have hc2 := hx.cells _ _ hc
-    cases hm <;> simp_all
-  | strLit hc =>
-    have hc2 := hx.cells _ _ hc
-    cases hm <;> simp_all
-  | app hc _ _ ihf iha =>
-    have hc2 := hx.cells _ _ hc
-    cases hm with
-    | appL hc' h1 =>
-      have eq := Option.some.inj (hc2.symm.trans hc')
-      cases eq
-      exact .appL hc (ihf h1)
-    | appR hc' h2 =>
-      have eq := Option.some.inj (hc2.symm.trans hc')
-      cases eq
-      exact .appR hc (iha h2)
-    | _ => simp_all
-  | lam hc _ _ iht ihb =>
-    have hc2 := hx.cells _ _ hc
-    cases hm with
-    | lamT hc' h1 =>
-      have eq := Option.some.inj (hc2.symm.trans hc')
-      cases eq
-      exact .lamT hc (iht h1)
-    | lamB hc' h2 =>
-      have eq := Option.some.inj (hc2.symm.trans hc')
-      cases eq
-      exact .lamB hc (ihb h2)
-    | _ => simp_all
-  | pi hc _ _ iht ihb =>
-    have hc2 := hx.cells _ _ hc
-    cases hm with
-    | piT hc' h1 =>
-      have eq := Option.some.inj (hc2.symm.trans hc')
-      cases eq
-      exact .piT hc (iht h1)
-    | piB hc' h2 =>
-      have eq := Option.some.inj (hc2.symm.trans hc')
-      cases eq
-      exact .piB hc (ihb h2)
-    | _ => simp_all
-  | letE hc _ _ _ iht ihv ihb =>
-    have hc2 := hx.cells _ _ hc
-    cases hm with
-    | letT hc' h1 =>
-      have eq := Option.some.inj (hc2.symm.trans hc')
-      cases eq
-      exact .letT hc (iht h1)
-    | letV hc' h2 =>
-      have eq := Option.some.inj (hc2.symm.trans hc')
-      cases eq
-      exact .letV hc (ihv h2)
-    | letB hc' h3 =>
-      have eq := Option.some.inj (hc2.symm.trans hc')
-      cases eq
-      exact .letB hc (ihb h3)
-    | _ => simp_all
-  | proj hc _ iha =>
-    have hc2 := hx.cells _ _ hc
-    cases hm with
-    | projOwner hc' =>
-      have eq := Option.some.inj (hc2.symm.trans hc')
-      cases eq
-      exact .projOwner hc
-    | projArg hc' h1 =>
-      have eq := Option.some.inj (hc2.symm.trans hc')
-      cases eq
-      exact .projArg hc (iha h1)
-    | _ => simp_all
+/-- A name mentioned below a handle in a grown term store is mentioned there in the store the handle
+already decodes in. -/
+private theorem mentionsName_shrink {t t' : term.Terms}
+    (hx : ∀ i x, termCell t.scope i = some x → termCell t'.scope i = some x) {e m : U32}
+    (hm : MentionsName t' e m) : ∀ {raw : RawTerm}, RawTermDenotes (termCell t.scope) e raw → MentionsName t e m := by
+  induction hm with
+  | const hcell =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .const ‹_›
+  | projOwner hcell =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .projOwner ‹_›
+  | projArg hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .projArg ‹_› (ih (by assumption))
+  | appL hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .appL ‹_› (ih (by assumption))
+  | appR hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .appR ‹_› (ih (by assumption))
+  | lamT hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .lamT ‹_› (ih (by assumption))
+  | lamB hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .lamB ‹_› (ih (by assumption))
+  | piT hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .piT ‹_› (ih (by assumption))
+  | piB hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .piB ‹_› (ih (by assumption))
+  | letT hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .letT ‹_› (ih (by assumption))
+  | letV hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .letV ‹_› (ih (by assumption))
+  | letB hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .letB ‹_› (ih (by assumption))
 
 private theorem n6_installed_package {out : parse.Input} {b : BlockDecl} {front : List Model.Row}
     {restored : alloc.vec.Vec env.Decl} {views : List GeneratedMemberG} {pkg : GeneratedPackageT}
@@ -22703,7 +22665,7 @@ private theorem n6_safe_refs {restoredChecked out : parse.Input} {g : RepGhost}
       | _ => rw [hk] at hrule; cases hrule
   obtain ⟨raw, hraw⟩ := hrawE
   have hmRestored : MentionsName restoredChecked.t e m :=
-    mentionsName_shrink_of_raw hgrow hraw hm
+    mentionsName_shrink hgrow.cells hm hraw
   have hSafeAtDecl : ∃ d0, rowsAfter (rowsAfter g.rows ds) (alloc.vec.Vec.deref without).val m = some d0 ∧
       d0.unsafe_ = false ∧ d0.«partial» = false := by
     rcases List.mem_cons.mp he with rfl | hrule
