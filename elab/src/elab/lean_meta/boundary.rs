@@ -534,7 +534,8 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
     let reduction = diagnostics.then(|| std::mem::take(engine.reduction_diagnostics()));
     let su = super::options::smart_unfolding_cached(rt, m.cctx);
     let smart_unfolding = rt.elab().m.enter_smart_unfolding(su);
-    Ok(EnteredMeta { m, config: Some(config), pending, entry_postponed, reduction,
+    let outer_budget = rt.elab().m.replace_core_budget(core_heartbeat_budget(m.cctx));
+    Ok(EnteredMeta { m, outer_budget, config: Some(config), pending, entry_postponed, reduction,
         outer_diagnostics, smart_unfolding, view, branch: Some(branch), records: None })
 }
 
@@ -600,6 +601,8 @@ fn sync_context<C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'_>) -> R<()> {
 pub(super) struct EnteredMeta<'a> {
     /// The call's contexts and state references, borrowed from its caller.
     m: MetaRefs<'a>,
+    /// The caller can restart the budget inside a command, e.g. for each liftTermElabM.
+    outer_budget: (u64, u64),
     config: Option<crate::core::MetaConfigSaved>,
     pending: Vec<crate::meta::Postponed>,
     entry_postponed: Option<(Obj, Vec<crate::meta::Postponed>)>,
@@ -618,7 +621,8 @@ fn enter_independent<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) -> R<Enter
     sync_context(rt, m)?;
     let (entry_postponed, pending) = super::postponed::read_state(rt, m.sref)?;
     let pending = rt.elab().m.replace_postponed_levels(pending);
-    Ok(EnteredMeta { m, config: None, pending, entry_postponed, reduction: None,
+    let outer_budget = rt.elab().m.replace_core_budget(core_heartbeat_budget(m.cctx));
+    Ok(EnteredMeta { m, outer_budget, config: None, pending, entry_postponed, reduction: None,
         outer_diagnostics: rt.elab().m.opts().diagnostics, smart_unfolding: None, view: None, branch: None, records: None })
 }
 
@@ -674,6 +678,7 @@ fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, old: EnteredMeta<'_>, publish: bool) ->
     if let Some(outer) = old.branch { super::leave_caller(rt, outer); }
     let pending = rt.elab().m.replace_postponed_levels(old.pending);
     let written = if publish { super::postponed::write_state(rt, m.sref, &pending, old.entry_postponed.as_ref(), m.cctx, m.ctx) } else { Ok(()) };
+    rt.elab().m.replace_core_budget(old.outer_budget);
     let Some(config) = old.config else { return written };
     let engine = &mut rt.elab().m;
     engine.exit_smart_unfolding(old.smart_unfolding);
