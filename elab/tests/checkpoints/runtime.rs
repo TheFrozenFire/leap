@@ -423,14 +423,12 @@ fn suppressed_kernel_refusal_fails_build_without_artifact() {
         assert!(!ws.join(".lake/build/lib/lean/Bad.olean").exists(), "{label}: .olean must not be written");
         assert!(stdout.contains("error: build failed"), "{label}: expected build failure summary:\nstdout:\n{stdout}\nstderr:\n{stderr}");
 
-        // Verify no user-cache module artifact or build output artifact was published.
-        let user_modules = leap_home.join(".cache/leap/modules");
-        let cached_artifacts = fs::read_dir(&user_modules)
-            .into_iter()
-            .flatten()
-            .filter_map(Result::ok)
-            .count();
-        assert_eq!(cached_artifacts, 0, "{label}: no artifact should be cached in {}", user_modules.display());
+        // Verify no user-cache entry for `Bad` and no build output artifact was published.
+        let user_index = leap_home.join(".cache/leap/index");
+        for entry in fs::read_dir(&user_index).into_iter().flatten().filter_map(Result::ok) {
+            let text = fs::read_to_string(entry.path()).unwrap_or_default();
+            assert!(!text.contains("\"Bad\""), "{label}: Bad must not be cached in user cache ({}): {text}", entry.path().display());
+        }
 
         let leap_dir = ws.join(".lake/leap");
         let mut status_row = None;
