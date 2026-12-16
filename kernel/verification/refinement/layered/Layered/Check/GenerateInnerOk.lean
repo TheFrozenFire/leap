@@ -710,9 +710,8 @@ start_proof generate_inner_ok_parts {rows : U32 → Option env.Decl} {ctx : synt
       List.Forall₂ (fun l p => arenaCell ck1.en.t.u.levels l.val = some (.Param p)) levels.val i0.d.params.val ∧
       (∀ ind ∈ inds.val, FormerCert (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params i0.params.val
         ind.d.ty (i0.params.val + ind.indices.val) ul) ∧
-      (∀ S, NamesFresh (staticWorld inp.t inp.env inp.context inp.context.known) S → (∀ ind ∈ inds.val, RawNamed inp.t.scope ind.d.ty S) →
-        ∀ s (hs : s < inds.val.length), ∃ xs, xs.length = i0.params.val + (inds.val[s]'hs).indices.val ∧
-          FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
+      (∀ s (hs : s < inds.val.length), ∃ xs, xs.length = i0.params.val + (inds.val[s]'hs).indices.val ∧
+          FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params
             (inds.val[s]'hs).d.ty i0.params.val xs ul ∧
           (∀ k (hk : k < xs.length) xi, termCell ck1.en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
             ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
@@ -1405,7 +1404,6 @@ finish_proof generate_inner_ok_parts := by
     (by rw [show depInput.base_verdicts = inp.base_verdicts by rw [hb3base, hb2base]] at hfromO
         exact hfromO.trans from8),
     by rw [hkO]; exact hkeysI, hrecO, hprogO, hcounts, scopes1, scopes2, scopes3, scopes4⟩
-  rw [← p1.ctx_eq]
   exact hallC
 
 /-- `inductive::generate_inner` (`inductive.rs:991-1085`) on a non-nested block, along the calls of its run (`generate_inner_calls`). The input's cached context was captured fresh (`T`), its checking store and base verdicts hold their receipts, and its checking store satisfies the store invariant at the cached context. Each stage captures the context: the first capture returns the cached one, and every stage entry keeps a clean cache (`CacheTracked`), so each stage checker runs at a captured context whose known constants resolve as recorded and whose reserved `Nat` constructors are safe rows. A stage reuses the previous checker's store exactly when the two contexts share a generation, which makes them one context; otherwise its store starts afresh in its own world. Over an input whose term store and environment satisfy the invariants, the formers are checked and declared (phase 1), the constructors are checked and declared (phase 2), and whether the family eliminates only into `Prop` is decided (phase 3), with their certificates. The recursors' checker satisfies the premises of `recursor_declarations_ok` and runs `recursor_declarations` to the generated rows, whose types and rule right-hand sides are closed; the output's term store and environment satisfy the invariants, the positive verdicts of its checking store come from the input's checking store or its base verdicts, each under a key equal to the output's (`VerdictsFrom`), its name keys extend the input's, and its environment holds exactly the input's rows, the formers', the constructors' and the generated recursors'. The phase-5 entry package uses the stage-4 checker's store invariant over
@@ -1493,9 +1491,8 @@ theorem generate_inner_ok {ctx : synthetic.Context}
       List.Forall₂ (fun l p => arenaCell ck1.en.t.u.levels l.val = some (.Param p)) levels.val i0.d.params.val ∧
       (∀ ind ∈ inds.val, FormerCert (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params i0.params.val
         ind.d.ty (i0.params.val + ind.indices.val) ul) ∧
-      (∀ S, NamesFresh (staticWorld inp.t inp.env inp.context inp.context.known) S → (∀ ind ∈ inds.val, RawNamed inp.t.scope ind.d.ty S) →
-        ∀ s (hs : s < inds.val.length), ∃ xs, xs.length = i0.params.val + (inds.val[s]'hs).indices.val ∧
-          FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
+      (∀ s (hs : s < inds.val.length), ∃ xs, xs.length = i0.params.val + (inds.val[s]'hs).indices.val ∧
+          FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params
             (inds.val[s]'hs).d.ty i0.params.val xs ul ∧
           (∀ k (hk : k < xs.length) xi, termCell ck1.en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
             ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
