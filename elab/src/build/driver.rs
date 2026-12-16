@@ -277,6 +277,7 @@ pub(super) fn run_warm_lanes(
         stripe: None,
         lane: None,
         already_warmed: true,
+        defer_dep_parsers: false,
         defer_kernel_init: false,
         bootstrap_lease: None,
         preverified_held,
@@ -324,6 +325,7 @@ struct BuildBody<'a> {
     stripe: Option<Stripe>,
     lane: Option<super::checkpoint::Lane>,
     already_warmed: bool,
+    defer_dep_parsers: bool,
     defer_kernel_init: bool,
     bootstrap_lease: Option<&'a DependencyImage>,
     preverified_held: &'a [super::checkpoint::PreverifiedHeld],
@@ -507,8 +509,6 @@ fn build_with(
         && layout.dep_end == layout.deps
         && kernel_worker.is_ok()
         && let Some(cache_ref) = cache.as_ref()
-        && super::checkpoint::has_ws_kernel_candidates(cache_source)
-        && let Some(dep_sections) = try_read_dep_kernel_sections(&set, cache_source)
     {
         let ci = super::checkpoint::CacheInputs {
             cache: cache_ref,
@@ -520,13 +520,16 @@ fn build_with(
             leap_only,
         };
         let mut precomputed = super::checkpoint::precompute_user_cache(&layout, &selected, &ci);
-        if let Some(pre) = super::checkpoint::select_reusable_ws_kernel(
-            cache_source,
-            &dep_sections,
-            &layout,
-            &selected,
-            &precomputed,
-        ) {
+        if super::checkpoint::has_ws_kernel_candidates(cache_source)
+            && let Some(dep_sections) = try_read_dep_kernel_sections(&set, cache_source)
+            && let Some(pre) = super::checkpoint::select_reusable_ws_kernel(
+                cache_source,
+                &dep_sections,
+                &layout,
+                &selected,
+                &precomputed,
+            )
+        {
             let ws_names = pre.manifest_names();
             if let Some(old_to_new) = layout.align_to_ws_kernel(&ws_names, &mut selected) {
                 precomputed.remap(&old_to_new, layout.names.len());
@@ -775,6 +778,7 @@ fn build_with(
     let mut cx = Cx { e, ps: Lent::new(ps), parser_boot, export: pexport, unloaded: None, reference, set_renamed, set_renamed_stock, renamed: FxHashMap::default(), stock_ir_heads: FxHashMap::default(), stock_oleans: FxHashMap::default(), stock_auxiliaries: FxHashMap::default(),
         out: out.to_path_buf(), artifacts };
     // From here on the parser reads the elaborator, whose meta layer runs the parsers written in Lean.
+    let defer_dep_parsers = lanes.is_some() && parser_cache.is_none() && !toolchain;
     if !toolchain {
         let boot = cx.parser_boot.as_deref().map(|(ex, env)| (ex, env));
         let aliases = crate::elab::lean_meta::parser::registered_aliases(&mut cx.e).expect("read startup parser aliases");
@@ -782,8 +786,9 @@ fn build_with(
         let mut src = crate::parse::parsers::Src::new(&mut cx.e, boot);
         if restored { crate::parse::cache::bind(&mut cx.ps, &mut src); }
         cx.ps.warm(&mut src, &cx.export, &parser_prefixes);
-        // A lanes build's zygote reads its dependencies' parser entries once, for every lane it forks to share.
-        if lanes.is_some() { cx.ps.compile_modules(&mut src, &cx.export); }
+        // For stock builds with a parser cache, compile all dependency parser entries before saving the cache;
+        // for plan builds, defer until after `publish_cached` so single-module edits skip unused dependency parsers.
+        if lanes.is_some() && !defer_dep_parsers { cx.ps.compile_modules(&mut src, &cx.export); }
     }
     if let Some(parser_cache) = parser_cache && !toolchain && !restored {
         let saved = crate::parse::cache::save(&parser_cache, &cx.e.m.st, first_parser_name, *cx.ps.take());
@@ -864,6 +869,7 @@ fn build_with(
         stripe,
         lane,
         already_warmed: false,
+        defer_dep_parsers,
         defer_kernel_init,
         bootstrap_lease: bootstrap_lease.as_ref(),
         preverified_held: &[],
@@ -910,6 +916,7 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
         mut stripe,
         mut lane,
         already_warmed,
+        defer_dep_parsers,
         defer_kernel_init,
         bootstrap_lease,
         preverified_held,
@@ -960,6 +967,9 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
             None
         };
         if !already_warmed && zygote.remaining_unpublished() > 1 {
+            if defer_dep_parsers {
+                zygote.compile_dependency_parsers();
+            }
             zygote.warm_for_multi_lane(&settings);
             zygote.build_image_caches();
         }
@@ -1424,6 +1434,7 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
         let mut line = line;
         if from_cache { line["cached"] = json!(true); }
         if from_olean_module { line["olean"] = json!(true); }
+        if cx.artifacts.on_baseline_override(k) { line["ifaceHit"] = json!(true); }
         if let Some(d) = cx.artifacts.self_digests(k) {
             line["selfDigests"] = serde_json::to_value(d).expect("selfDigests json");
         }

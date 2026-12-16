@@ -34,6 +34,9 @@ pub(super) struct Artifacts {
     digests: Vec<Option<super::interface::ModuleDigests>>,
     /// Each module's own computed `SelfDigests` (recorded in `UserCache` and `status.jsonl` even when `k < dep_end`).
     own_self_digests: Vec<Option<super::interface::SelfDigests>>,
+    /// Modules whose installed artifact in this process is a kernel-equivalent baseline substitute (or transitively
+    /// depends on one), so any newly built module over them marks `ifaceHit: true` to keep `ws.set` manifest-exact.
+    baseline_override: Vec<bool>,
     /// Partial definitions that their declaring module exports as axioms.
     partial_axioms: Vec<(u32, WireName)>,
 }
@@ -55,7 +58,8 @@ impl Artifacts {
             digests[k] = Some(d);
         }
         Artifacts { dir, base: set.toolchain_key(), names: layout.names.clone(), deps: layout.deps, dep_end: layout.dep_end, toolchain: set.toolchain_len(),
-            dep_artifacts, direct, rank, present: vec![None; n], kernel: vec![None; n], digests, own_self_digests: vec![None; n], partial_axioms }
+            dep_artifacts, direct, rank, present: vec![None; n], kernel: vec![None; n], digests, own_self_digests: vec![None; n],
+            baseline_override: vec![false; n], partial_axioms }
     }
 
     /// Drop the per-module graph tables (`names`, `direct`, `rank`, `dep_artifacts`) in a template before forking:
@@ -79,12 +83,24 @@ impl Artifacts {
         a.kernel[..old_len].clone_from_slice(&self.kernel[..old_len]);
         a.digests[..old_len].clone_from_slice(&self.digests[..old_len]);
         a.own_self_digests[..old_len].clone_from_slice(&self.own_self_digests[..old_len]);
+        a.baseline_override[..old_len].clone_from_slice(&self.baseline_override[..old_len]);
         a
     }
 
     /// Module `k` is in the environment, from the artifact `hash` of origin `origin`.
     pub(super) fn set(&mut self, k: usize, hash: Hash, origin: Origin) {
         self.present[k] = Some((hash, origin == Origin::StandIn));
+        if self.direct[k].iter().any(|&(j, _)| self.baseline_override[j]) {
+            self.baseline_override[k] = true;
+        }
+    }
+
+    pub(super) fn set_baseline_override(&mut self, k: usize) {
+        self.baseline_override[k] = true;
+    }
+
+    pub(super) fn on_baseline_override(&self, k: usize) -> bool {
+        self.baseline_override[k] || self.direct[k].iter().any(|&(j, _)| self.baseline_override[j])
     }
 
     /// Module `k`'s installed artifact hash, if recorded.
