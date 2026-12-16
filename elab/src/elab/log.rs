@@ -96,6 +96,9 @@ pub(super) struct MessageLog {
     /// Whether the log a task's log started from had errors: they count for `has_errors`, and the task doesn't
     /// report them again (`wrapAsyncAsSnapshot`'s `markAllReported`).
     pub(super) reported_errors: bool,
+    /// Synchronous kernel refusals whose Lean diagnostic was suppressed by `Lean.logAt` (e.g. synthetic `sorryAx`).
+    /// Kept separate from `entries` so stock message output stays unchanged while build/LSP still see the failure.
+    pub(super) suppressed_kernel_refusals: im::Vector<String>,
 }
 
 #[derive(Default, Clone)]
@@ -110,6 +113,10 @@ impl MessageLog {
     pub(super) fn has_errors(&self) -> bool { self.reported_errors || self.entries.as_ref().is_some_and(|log| log.errors != 0) }
 
     pub fn push(&mut self, message: Message) { self.push_shared(Rc::new(message)); }
+
+    pub(crate) fn push_suppressed_kernel_refusal(&mut self, reason: String) {
+        self.suppressed_kernel_refusals.push_back(reason);
+    }
 
     pub fn push_shared(&mut self, message: Rc<Message>) {
         let log = Rc::make_mut(self.entries.get_or_insert_with(Default::default));
@@ -314,7 +321,12 @@ impl<C: Core> Elab<C> {
             extra_errors.push(format!("exponent warnings: {e:?}"));
         }
         let messages = std::mem::take(&mut self.messages);
-        let out: Vec<Rc<Message>> = messages.iter().filter(|m| !m.reported).cloned().collect();
+        let mut out: Vec<Rc<Message>> = messages.iter().filter(|m| !m.reported).cloned().collect();
+        if !out.iter().any(|m| m.severity == Severity::Error) {
+            for reason in &messages.suppressed_kernel_refusals {
+                out.push(Rc::new(self.plain_error_message(self.get_ref(), reason.clone())));
+            }
+        }
         (out, extra_errors)
     }
 
@@ -400,6 +412,9 @@ impl<C: Core> Elab<C> {
             errors.push(format!("exponent warnings: {e:?}"));
         }
         let messages = std::mem::take(&mut self.messages);
+        if errors.is_empty() {
+            errors.extend(messages.suppressed_kernel_refusals.iter().cloned());
+        }
         for line in Self::module_lines(&messages) {
             self.module_messages.push(line);
         }
