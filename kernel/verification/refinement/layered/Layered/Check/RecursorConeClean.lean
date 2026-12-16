@@ -1087,6 +1087,19 @@ private theorem checker_pi_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ
       unwind h
       cases (Prod.mk.inj (Result.ok_injective h)).1
 
+/-- Upgrades `SafeAllowed` on a raw domain type checked by `checked_local_ok` to `K` directly
+via its full-inference replay (`replays_full_infer_safe_rows`). -/
+private theorem checked_local_constIn_K {rows : U32 → Option env.Decl} {K : U32 → Prop}
+    {ck ck2 : check.Checker} {T : LocalTable} {Δ : Ctx} {a1 : U32} {ra1 : RawTerm} {τ : CVal}
+    (htab1 : EnvRows ck.en.env rows) (htab2 : EnvRows ck2.en.env rows)
+    (hu : Δ.unsafe_ = false) (hInf : Replays (engineWorld ck2.en) T Δ (.infer .full CEnv.empty a1 τ))
+    (hra : RawTermDenotes (termCell ck2.en.t.scope) a1 ra1)
+    (hSA : ∀ cn, ConstIn cn ra1 → SafeAllowed (engineWorld ck.en) K cn) :
+    ∀ cn, ConstIn cn ra1 → K cn := fun cn hcn => by
+  obtain ⟨d, hdR, hdU, hdP⟩ := replays_full_infer_safe_rows htab2 hu hInf
+    (cTermNames_of_constIn (fun _ => rfl) hra hcn)
+  exact hSA cn hcn ⟨declInfo d, by rw [engineWorld_decl_rows htab1, hdR]; rfl, ⟨hdU, hdP⟩⟩
+
 /-- `inductive::binder_locals` loop preserves cone closure of opened parameter domains. -/
 private theorem binder_locals_loop_cone {rows : U32 → Option env.Decl} {K : U32 → Prop} :
     ∀ (iter : core.ops.range.Range Usize) (c : check.Checker) (ty : U32) (locals : alloc.vec.Vec U32)
@@ -1213,10 +1226,8 @@ private theorem binder_locals_loop_cone {rows : U32 → Option env.Decl} {K : U3
               obtain ⟨re, hre, hpe⟩ := hv e0 he0
               exact ⟨re, hre, fun cn hcn => (safeAllowed_of_env_eq hq3.env).mpr (hpe cn hcn)⟩⟩)
           hRS3 hRC3
-        have hra1K : ∀ cn, ConstIn cn ra1 → K cn := fun cn hcn => by
-          obtain ⟨d, hdR, hdU, hdP⟩ := replays_full_infer_safe_rows hq2'.outer.env.table hu hInf
-            (cTermNames_of_constIn (fun _ => rfl) (hra1.mono hx2.cells) hcn)
-          exact hra1C cn hcn ⟨declInfo d, by rw [engineWorld_decl_rows hq1.outer.env.table, hdR]; rfl, ⟨hdU, hdP⟩⟩
+        have hra1K := checked_local_constIn_K hq1.outer.env.table hq2'.outer.env.table hu hInf
+          (hra1.mono hx2.cells) hra1C
         refine ⟨G', (x, ra1) :: qs', hq13.trans hqR, by simpa using hrunR, fun q hq cn hcn => ?_,
           by rw [← addQs_cons_eq]; exact hLS', by rw [← addQs_cons_eq]; exact hLC'⟩
         rcases List.mem_cons.mp hq with rfl | hq
@@ -1449,10 +1460,8 @@ private theorem index_locals_loop_cone {rows : U32 → Option env.Decl} {K : U32
               obtain ⟨re, hre, hpe⟩ := hv e0 he0
               exact ⟨re, hre, fun cn hcn => (safeAllowed_of_env_eq hq3.env).mpr (hpe cn hcn)⟩⟩)
           hRS3 hRC3
-        have hra1K : ∀ cn, ConstIn cn ra1 → K cn := fun cn hcn => by
-          obtain ⟨d, hdR, hdU, hdP⟩ := replays_full_infer_safe_rows hq2'.outer.env.table hu hInf
-            (cTermNames_of_constIn (fun _ => rfl) (hra1.mono hx2.cells) hcn)
-          exact hra1C cn hcn ⟨declInfo d, by rw [engineWorld_decl_rows hq1.outer.env.table, hdR]; rfl, ⟨hdU, hdP⟩⟩
+        have hra1K := checked_local_constIn_K hq1.outer.env.table hq2'.outer.env.table hu hInf
+          (hra1.mono hx2.cells) hra1C
         refine ⟨G', (x, ra1) :: qs', hq13.trans hqR, by simpa using hrunR, fun q hq cn hcn => ?_⟩
         rcases List.mem_cons.mp hq with rfl | hq
         · exact hra1K cn hcn
@@ -1828,6 +1837,28 @@ private theorem recursor_declarations_cone_finish
   exact declOut_constIn hDO hPqsP hMvP hMivP
     (fun iq hiq => ⟨(hIsP iq hiq).1, (hIsP iq hiq).2.1⟩) hRsP
 
+/-- Extracts the `j`-th recursor declaration, its matching `Is` entry, and the raw-term decoding
+of its type from `List.Forall₂ (DeclOut …) decls (inds.zipIdx 0)`. -/
+private theorem declOut_raw_at {self : inductive.Recursors} {inds : List inductive.Ind}
+    {N : scope_backend.Storage} {pqs mqs Miv : List (U32 × RawTerm)}
+    {pvs mvs mivs : List RawTerm}
+    {Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec)}
+    {Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))}
+    {np nInds : Usize} {k : Bool} {decls : List env.Decl}
+    (hDecls : List.Forall₂ (DeclOut self inds N pqs mqs Miv pvs mvs mivs Rs Is np nInds k)
+      decls (inds.zipIdx 0))
+    {j : Nat} (hj : j < inds.length) :
+    ∃ (hjD : j < decls.length) (iq : List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm)),
+      Is[j]? = some iq ∧ RawTermDenotes (termCell N) (decls[j]'hjD).ty (recTyRaw pqs mqs Miv iq) := by
+  have hLen : decls.length = inds.length := by
+    have := hDecls.length_eq; simpa only [List.length_zipIdx] using this
+  have hjD : j < decls.length := hLen.symm ▸ hj
+  have hjZ : j < (inds.zipIdx 0).length := by simpa only [List.length_zipIdx] using hj
+  have hDO := (List.forall₂_iff_get.mp hDecls).2 j hjD hjZ
+  simp only [List.get_eq_getElem, List.getElem_zipIdx, Nat.zero_add] at hDO
+  obtain ⟨iq, hIqAt, -, -, -, -, hRawD, -⟩ := hDO
+  exact ⟨hjD, iq, hIqAt, hRawD⟩
+
 /-- Shared core of `recursor_declarations_cone`: uses only `ConeWorld` and `SafeAllowed` on the
 former types to establish `K` directly on the opened parameter and index binder domains (via
 `checked_local_ok`'s full-inference replay) alongside raw-term decodings of `decls`, plus a delayed
@@ -2038,15 +2069,9 @@ private theorem recursor_declarations_cone_core {rows : U32 → Option env.Decl}
     have h2 := hcr.length_eq
     simp only [List.length_zip] at h1 h2
     rw [← hMq.length_eq]; omega
-  have hDeclsLen : decls0.val.length = inds.val.length := by
-    have := hdecls.length_eq; simpa only [List.length_zipIdx] using this
   refine ⟨⟨i0, pqs, Is, Mq, hi0v, hlenP, hIlen, hMivLen, hPqsConst, hIsK, ?_⟩, ?_⟩
   · intro j hj
-    have hjD : j < decls0.val.length := hDeclsLen.symm ▸ hj
-    have hjZ : j < (inds.val.zipIdx 0).length := by simpa only [List.length_zipIdx] using hj
-    have hDO := (List.forall₂_iff_get.mp hdecls).2 j hjD hjZ
-    simp only [List.get_eq_getElem, List.getElem_zipIdx, Nat.zero_add] at hDO
-    obtain ⟨iq, hIqAt, -, -, -, -, hRawD, -⟩ := hDO
+    obtain ⟨hjD, iq, hIqAt, hRawD⟩ := declOut_raw_at hdecls hj
     exact ⟨decls0.val[j]'hjD, iq, List.getElem?_eq_getElem hjD, hIqAt, hRawD⟩
   · intro hIndName hCtorConst hCtorName hRecName hShapesConst
     exact recursor_declarations_cone_finish hlenP hlen (hcr.imp fun _ _ hc => hc.mono hq02.xN) hIs
@@ -2123,154 +2148,24 @@ theorem safeAllowed_to_K_of_clearRules {rows : U32 → Option env.Decl} {en : nb
       (foldl_update_keep env.Decl.name id (decls.map clearRules) hNoGen).symm.trans hRow4C
     exact hSA ⟨declInfo rowC, by rw [engineWorld_decl_rows htab, hRowC]; rfl, ⟨hRowU, hRowP⟩⟩
 
-/-- Structural equivalence on `RawTerm` ignoring `.bound`/`.free` variable leaves, used to transport
-`ConstIn` across binder-closing in two decodings of the same `recTyRaw`. -/
-private inductive SameConst : RawTerm → RawTerm → Prop
-  | bound (i j : Nat) : SameConst (.bound i) (.bound j)
-  | free (x y : U32) : SameConst (.free x) (.free y)
-  | bound_free (i : Nat) (y : U32) : SameConst (.bound i) (.free y)
-  | free_bound (x : U32) (j : Nat) : SameConst (.free x) (.bound j)
-  | sort (l : U32) : SameConst (.sort l) (.sort l)
-  | const (nm : U32) (us : List U32) : SameConst (.const nm us) (.const nm us)
-  | app {f1 a1 f2 a2} : SameConst f1 f2 → SameConst a1 a2 → SameConst (.app f1 a1) (.app f2 a2)
-  | lam {t1 b1 t2 b2} : SameConst t1 t2 → SameConst b1 b2 → SameConst (.lam t1 b1) (.lam t2 b2)
-  | pi {t1 b1 t2 b2} : SameConst t1 t2 → SameConst b1 b2 → SameConst (.pi t1 b1) (.pi t2 b2)
-  | letE {t1 v1 b1 t2 v2 b2} : SameConst t1 t2 → SameConst v1 v2 → SameConst b1 b2 →
-      SameConst (.letE t1 v1 b1) (.letE t2 v2 b2)
-  | proj (nm idx : U32) {s1 s2} : SameConst s1 s2 → SameConst (.proj nm idx s1) (.proj nm idx s2)
-  | natLit (n : Nat) : SameConst (.natLit n) (.natLit n)
-  | strLit (s : String) : SameConst (.strLit s) (.strLit s)
+private theorem piDoms_close_constIn {x : U32} :
+    ∀ (t : RawTerm) (k : Nat),
+      (piDoms (t.close x k)).map (fun d c => ConstIn c d) = (piDoms t).map (fun d c => ConstIn c d)
+  | .pi a b, k => by
+    simp only [RawTerm.close, piDoms, List.map_cons]
+    exact congrArg₂ List.cons (funext fun c => propext constIn_close) (piDoms_close_constIn b (k + 1))
+  | .free _, _ => by simp only [RawTerm.close]; split <;> rfl
+  | .bound _, _ | .sort _, _ | .const _ _, _ | .app _ _, _ | .lam _ _, _
+  | .letE _ _ _, _ | .proj _ _ _, _ | .natLit _, _ | .strLit _, _ => rfl
 
-private theorem SameConst.refl : ∀ t : RawTerm, SameConst t t
-  | .bound i => .bound i i
-  | .free x => .free x x
-  | .sort l => .sort l
-  | .const nm us => .const nm us
-  | .app f a => .app (SameConst.refl f) (SameConst.refl a)
-  | .lam t b => .lam (SameConst.refl t) (SameConst.refl b)
-  | .pi t b => .pi (SameConst.refl t) (SameConst.refl b)
-  | .letE t v b => .letE (SameConst.refl t) (SameConst.refl v) (SameConst.refl b)
-  | .proj nm idx s => .proj nm idx (SameConst.refl s)
-  | .natLit n => .natLit n
-  | .strLit s => .strLit s
-
-private theorem SameConst.constIn_iff {t1 t2 : RawTerm} {c : U32} (h : SameConst t1 t2) :
-    ConstIn c t1 ↔ ConstIn c t2 := by
-  induction h with
-  | bound | free | bound_free | free_bound | sort | const | natLit | strLit => exact Iff.rfl
-  | app _ _ ihf iha => exact or_congr ihf iha
-  | lam _ _ iht ihb => exact or_congr iht ihb
-  | pi _ _ iht ihb => exact or_congr iht ihb
-  | letE _ _ _ iht ihv ihb => exact or_congr iht (or_congr ihv ihb)
-  | proj _ _ _ ihs => exact or_congr Iff.rfl ihs
-
-private theorem SameConst.of_close_both {x1 x2 : U32} :
-    ∀ {t1 t2 : RawTerm} {k : Nat}, SameConst (t1.close x1 k) (t2.close x2 k) → SameConst t1 t2
-  | .bound i, .bound j, _, _ => .bound i j
-  | .bound i, .free y, _, _ => .bound_free i y
-  | .free x, .bound j, _, _ => .free_bound x j
-  | .free x, .free y, _, _ => .free x y
-  | .sort _, .sort _, _, h => by simp only [RawTerm.close] at h; cases h; exact .sort _
-  | .const _ _, .const _ _, _, h => by simp only [RawTerm.close] at h; cases h; exact .const _ _
-  | .app _ _, .app _ _, _, h => by
-    simp only [RawTerm.close] at h; cases h with
-    | app hf ha => exact .app (SameConst.of_close_both hf) (SameConst.of_close_both ha)
-  | .lam _ _, .lam _ _, _, h => by
-    simp only [RawTerm.close] at h; cases h with
-    | lam ht hb => exact .lam (SameConst.of_close_both ht) (SameConst.of_close_both hb)
-  | .pi _ _, .pi _ _, _, h => by
-    simp only [RawTerm.close] at h; cases h with
-    | pi ht hb => exact .pi (SameConst.of_close_both ht) (SameConst.of_close_both hb)
-  | .letE _ _ _, .letE _ _ _, _, h => by
-    simp only [RawTerm.close] at h; cases h with
-    | letE ht hv hb =>
-      exact .letE (SameConst.of_close_both ht) (SameConst.of_close_both hv) (SameConst.of_close_both hb)
-  | .proj _ _ _, .proj _ _ _, _, h => by
-    simp only [RawTerm.close] at h; cases h with
-    | proj _ _ hs => exact .proj _ _ (SameConst.of_close_both hs)
-  | .natLit _, .natLit _, _, h => by simp only [RawTerm.close] at h; cases h; exact .natLit _
-  | .strLit _, .strLit _, _, h => by simp only [RawTerm.close] at h; cases h; exact .strLit _
-  | .bound _, .sort _, _, h | .bound _, .const _ _, _, h | .bound _, .app _ _, _, h
-  | .bound _, .lam _ _, _, h | .bound _, .pi _ _, _, h | .bound _, .letE _ _ _, _, h
-  | .bound _, .proj _ _ _, _, h | .bound _, .natLit _, _, h | .bound _, .strLit _, _, h
-  | .sort _, .bound _, _, h | .const _ _, .bound _, _, h | .app _ _, .bound _, _, h
-  | .lam _ _, .bound _, _, h | .pi _ _, .bound _, _, h | .letE _ _ _, .bound _, _, h
-  | .proj _ _ _, .bound _, _, h | .natLit _, .bound _, _, h | .strLit _, .bound _, _, h
-  | .sort _, .const _ _, _, h | .sort _, .app _ _, _, h | .sort _, .lam _ _, _, h
-  | .sort _, .pi _ _, _, h | .sort _, .letE _ _ _, _, h | .sort _, .proj _ _ _, _, h
-  | .sort _, .natLit _, _, h | .sort _, .strLit _, _, h
-  | .const _ _, .sort _, _, h | .const _ _, .app _ _, _, h | .const _ _, .lam _ _, _, h
-  | .const _ _, .pi _ _, _, h | .const _ _, .letE _ _ _, _, h | .const _ _, .proj _ _ _, _, h
-  | .const _ _, .natLit _, _, h | .const _ _, .strLit _, _, h
-  | .app _ _, .sort _, _, h | .app _ _, .const _ _, _, h | .app _ _, .lam _ _, _, h
-  | .app _ _, .pi _ _, _, h | .app _ _, .letE _ _ _, _, h | .app _ _, .proj _ _ _, _, h
-  | .app _ _, .natLit _, _, h | .app _ _, .strLit _, _, h
-  | .lam _ _, .sort _, _, h | .lam _ _, .const _ _, _, h | .lam _ _, .app _ _, _, h
-  | .lam _ _, .pi _ _, _, h | .lam _ _, .letE _ _ _, _, h | .lam _ _, .proj _ _ _, _, h
-  | .lam _ _, .natLit _, _, h | .lam _ _, .strLit _, _, h
-  | .pi _ _, .sort _, _, h | .pi _ _, .const _ _, _, h | .pi _ _, .app _ _, _, h
-  | .pi _ _, .lam _ _, _, h | .pi _ _, .letE _ _ _, _, h | .pi _ _, .proj _ _ _, _, h
-  | .pi _ _, .natLit _, _, h | .pi _ _, .strLit _, _, h
-  | .letE _ _ _, .sort _, _, h | .letE _ _ _, .const _ _, _, h | .letE _ _ _, .app _ _, _, h
-  | .letE _ _ _, .lam _ _, _, h | .letE _ _ _, .pi _ _, _, h | .letE _ _ _, .proj _ _ _, _, h
-  | .letE _ _ _, .natLit _, _, h | .letE _ _ _, .strLit _, _, h
-  | .proj _ _ _, .sort _, _, h | .proj _ _ _, .const _ _, _, h | .proj _ _ _, .app _ _, _, h
-  | .proj _ _ _, .lam _ _, _, h | .proj _ _ _, .pi _ _, _, h | .proj _ _ _, .letE _ _ _, _, h
-  | .proj _ _ _, .natLit _, _, h | .proj _ _ _, .strLit _, _, h
-  | .natLit _, .sort _, _, h | .natLit _, .const _ _, _, h | .natLit _, .app _ _, _, h
-  | .natLit _, .lam _ _, _, h | .natLit _, .pi _ _, _, h | .natLit _, .letE _ _ _, _, h
-  | .natLit _, .proj _ _ _, _, h | .natLit _, .strLit _, _, h
-  | .strLit _, .sort _, _, h | .strLit _, .const _ _, _, h | .strLit _, .app _ _, _, h
-  | .strLit _, .lam _ _, _, h | .strLit _, .pi _ _, _, h | .strLit _, .letE _ _ _, _, h
-  | .strLit _, .proj _ _ _, _, h | .strLit _, .natLit _, _, h => by
-      simp only [RawTerm.close] at h; cases h
-  | .free x, .sort _, k, h | .free x, .const _ _, k, h | .free x, .app _ _, k, h
-  | .free x, .lam _ _, k, h | .free x, .pi _ _, k, h | .free x, .letE _ _ _, k, h
-  | .free x, .proj _ _ _, k, h | .free x, .natLit _, k, h | .free x, .strLit _, k, h => by
-      simp only [RawTerm.close] at h; split at h <;> cases h
-  | .sort _, .free y, k, h | .const _ _, .free y, k, h | .app _ _, .free y, k, h
-  | .lam _ _, .free y, k, h | .pi _ _, .free y, k, h | .letE _ _ _, .free y, k, h
-  | .proj _ _ _, .free y, k, h | .natLit _, .free y, k, h | .strLit _, .free y, k, h => by
-      simp only [RawTerm.close] at h; split at h <;> cases h
-
-private theorem sameConst_bindRaw_len :
-    ∀ {xs1 xs2 : List (U32 × RawTerm)} {b1 b2 : RawTerm},
-      xs1.length = xs2.length →
-      SameConst (bindRaw false xs1 b1) (bindRaw false xs2 b2) →
-      List.Forall₂ (fun a b => SameConst a.2 b.2) xs1 xs2 ∧ SameConst b1 b2
-  | [], [], _, _, _, h => ⟨.nil, h⟩
-  | _ :: _, [], _, _, hlen, _ => by simp at hlen
-  | [], _ :: _, _, _, hlen, _ => by simp at hlen
-  | q1 :: r1, q2 :: r2, _, _, hlen, h => by
-    simp only [bindRaw] at h
-    cases h with
-    | pi ht hb =>
-      obtain ⟨hr, hb'⟩ := sameConst_bindRaw_len (Nat.succ.inj hlen) (SameConst.of_close_both hb)
-      exact ⟨.cons ht hr, hb'⟩
-
-private theorem sameConst_bindRaw_app_body :
-    ∀ {xs1 xs2 : List (U32 × RawTerm)} {m1 m2 : U32 × RawTerm} {f1 a1 f2 a2 : RawTerm},
-      SameConst (bindRaw false xs1 (bindRaw false ([m1]) (.app f1 a1)))
-        (bindRaw false xs2 (bindRaw false ([m2]) (.app f2 a2))) →
-      List.Forall₂ (fun a b => SameConst a.2 b.2) xs1 xs2
-  | [], [], _, _, _, _, _, _, _ => .nil
-  | [], q2 :: r2, m1, m2, f1, a1, f2, a2, h => by
-    simp only [bindRaw] at h
-    cases h with
-    | pi _ hb =>
-      have h0 := SameConst.of_close_both hb
-      cases r2 <;> cases h0
-  | q1 :: r1, [], m1, m2, f1, a1, f2, a2, h => by
-    simp only [bindRaw] at h
-    cases h with
-    | pi _ hb =>
-      have h0 := SameConst.of_close_both hb
-      cases r1 <;> cases h0
-  | q1 :: r1, q2 :: r2, _, _, _, _, _, _, h => by
-    simp only [bindRaw] at h
-    cases h with
-    | pi ht hb =>
-      exact .cons ht (sameConst_bindRaw_app_body (SameConst.of_close_both hb))
+private theorem piDoms_bindRaw_constIn :
+    ∀ (xs : List (U32 × RawTerm)) (b : RawTerm),
+      (piDoms (bindRaw false xs b)).map (fun d c => ConstIn c d) =
+        xs.map (fun q c => ConstIn c q.2) ++ (piDoms b).map (fun d c => ConstIn c d)
+  | [], _ => rfl
+  | _ :: rest, b => by
+    simp only [bindRaw, List.map_cons, List.cons_append]
+    exact congrArg (List.cons _) ((piDoms_close_constIn _ 0).trans (piDoms_bindRaw_constIn rest b))
 
 /-- Runs `recursor_declarations_ok` and pairs its exact 13 witnesses with two delayed cone-closure
 implications:
@@ -2350,8 +2245,6 @@ theorem recursor_inputs_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ : 
     hqsM, hMinV, hMiv, hMivLen, hMivSmall, hn0, hMinC, hRs, hpw, hDecls, hTele⟩ :=
     recursor_declarations_ok h hinv ho htys hcr hlen hnames hcls hgI
   have hIsLen : Is.length = inds.val.length := hIs.length_eq.symm.trans hMotC.length_eq.symm
-  have hDeclsLen : decls.val.length = inds.val.length := by
-    have := hDecls.length_eq; simpa only [List.length_zipIdx] using this
   have h0Lt : 0 < inds.val.length := by
     cases hinds : inds.val with
     | nil => rw [hinds] at hi0; simp at hi0
@@ -2378,13 +2271,9 @@ theorem recursor_inputs_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ : 
     have hRecTyAt : ∀ (j : Nat) (hj : j < inds.val.length) iq, Is[j]? = some iq →
         ∀ c, ConstIn c (recTyRaw pqs (Is.map (·.2.2)) Miv iq) → K c := by
       intro j hj iq hIqAt c hc
-      have hjD : j < decls.val.length := hDeclsLen.symm ▸ hj
-      have hjZ : j < (inds.val.zipIdx 0).length := by simpa only [List.length_zipIdx] using hj
-      have hDO := (List.forall₂_iff_get.mp hDecls).2 j hjD hjZ
-      simp only [List.get_eq_getElem, List.getElem_zipIdx, Nat.zero_add] at hDO
-      obtain ⟨iq', hIqAt', -, -, -, -, hRawD, -⟩ := hDO
+      obtain ⟨hjD, iq', hIqAt', hRawD⟩ := declOut_raw_at hDecls hj
       have hIqEq : iq' = iq := Option.some.inj (hIqAt'.symm.trans hIqAt)
-      subst hIqEq
+      subst iq'
       exact hDeclTyK (decls.val[j]'hjD) (List.getElem_mem hjD) _ hRawD c hc
     have hRecTy0 : ∀ c, ConstIn c (recTyRaw pqs (Is.map (·.2.2)) Miv (Is[0]'h0Is)) → K c :=
       hRecTyAt 0 h0Lt (Is[0]'h0Is) (List.getElem?_eq_getElem h0Is)
@@ -2414,40 +2303,40 @@ theorem recursor_inputs_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ : 
       (recursor_declarations_cone_core h hinv ho hu hCW0 htys hcls hcr hlen hnames hgI hIndConst0).1
     have hi0Eq : i0' = i0 := Option.some.inj (hi0'.symm.trans hi0)
     subst hi0Eq
-    have hSameAt : ∀ (j : Nat) (hj : j < inds.val.length) iq, Is[j]? = some iq →
+    have hDomsAt : ∀ (j : Nat) (hj : j < inds.val.length) iq, Is[j]? = some iq →
         ∃ iq' ∈ Is',
-          List.Forall₂ (fun a b => SameConst a.2 b.2) pqs pqs' ∧
-          List.Forall₂ (fun a b => SameConst a.2 b.2) iq.1 iq'.1 := by
+          pqs.map (fun q c => ConstIn c q.2) = pqs'.map (fun q c => ConstIn c q.2) ∧
+          iq.1.map (fun q c => ConstIn c q.2) = iq'.1.map (fun q c => ConstIn c q.2) := by
       intro j hj iq hIqAt
-      have hjD : j < decls.val.length := hDeclsLen.symm ▸ hj
-      have hjZ : j < (inds.val.zipIdx 0).length := by simpa only [List.length_zipIdx] using hj
-      have hDO := (List.forall₂_iff_get.mp hDecls).2 j hjD hjZ
-      simp only [List.get_eq_getElem, List.getElem_zipIdx, Nat.zero_add] at hDO
-      obtain ⟨iq1, hIqAt1, -, -, -, -, hRaw1, -⟩ := hDO
+      obtain ⟨hjD, iq1, hIqAt1, hRaw1⟩ := declOut_raw_at hDecls hj
       have hIqEq : iq1 = iq := Option.some.inj (hIqAt1.symm.trans hIqAt)
       subst iq1
       obtain ⟨d', iq', hdAt', hIqAt', hRaw2⟩ := hRawAt' j hj
       have hdEq : d' = decls.val[j]'hjD := Option.some.inj (hdAt'.symm.trans (List.getElem?_eq_getElem hjD))
       subst hdEq
-      have hRecEq : recTyRaw pqs (Is.map (·.2.2)) Miv iq = recTyRaw pqs' (Is'.map (·.2.2)) Miv' iq' :=
-        RawTermDenotes.functional hRaw1 hRaw2
-      have hSC : SameConst (recTyRaw pqs (Is.map (·.2.2)) Miv iq)
-          (recTyRaw pqs' (Is'.map (·.2.2)) Miv' iq') := hRecEq ▸ SameConst.refl _
-      unfold recTyRaw at hSC
-      obtain ⟨hP, hSC1⟩ := sameConst_bindRaw_len (hpLen.trans hpLen'.symm) hSC
-      obtain ⟨_, hSC2⟩ := sameConst_bindRaw_len (by simp [hIsLen, hIsLen']) hSC1
-      obtain ⟨_, hSC3⟩ := sameConst_bindRaw_len (hMivLen.trans hMivLen'.symm) hSC2
-      exact ⟨iq', List.mem_of_getElem? hIqAt', hP, sameConst_bindRaw_app_body hSC3⟩
+      have hDoms := congrArg (fun t => (piDoms t).map (fun d c => ConstIn c d))
+        (RawTermDenotes.functional hRaw1 hRaw2)
+      simp only [recTyRaw, piDoms_bindRaw_constIn, piDoms, List.map_nil, List.append_nil] at hDoms
+      obtain ⟨hP, hD1⟩ := List.append_inj hDoms (by simp [hpLen, hpLen'])
+      obtain ⟨_, hD2⟩ := List.append_inj hD1 (by simp [hIsLen, hIsLen'])
+      obtain ⟨_, hD3⟩ := List.append_inj hD2 (by simp [hMivLen, hMivLen'])
+      have hIdx : iq.1.map (fun q c => ConstIn c q.2) = iq'.1.map (fun q c => ConstIn c q.2) := by
+        simpa [List.dropLast_append_of_ne_nil] using congrArg List.dropLast hD3
+      exact ⟨iq', List.mem_of_getElem? hIqAt', hP, hIdx⟩
     refine ⟨?_, ?_⟩
     · intro q hq c hc
-      obtain ⟨-, -, hP, -⟩ := hSameAt 0 h0Lt (Is[0]'h0Is) (List.getElem?_eq_getElem h0Is)
-      obtain ⟨q', hq', hsc⟩ := forall₂_mem_left_mem hP hq
-      exact hPqs0 q' hq' c (hsc.constIn_iff.mp hc)
+      obtain ⟨-, -, hP, -⟩ := hDomsAt 0 h0Lt (Is[0]'h0Is) (List.getElem?_eq_getElem h0Is)
+      have hMem : (fun c => ConstIn c q.2) ∈ pqs'.map (fun q c => ConstIn c q.2) :=
+        hP ▸ List.mem_map_of_mem hq
+      obtain ⟨q', hq', hEq⟩ := List.mem_map.mp hMem
+      exact hPqs0 q' hq' c (congrFun hEq c ▸ hc)
     · intro iq hiq q hq c hc
       obtain ⟨j, hjIs, rfl⟩ := List.getElem_of_mem hiq
-      obtain ⟨iq', hiq', -, hIdx⟩ := hSameAt j (hIsLen ▸ hjIs) (Is[j]'hjIs) (List.getElem?_eq_getElem hjIs)
-      obtain ⟨q', hq', hsc⟩ := forall₂_mem_left_mem hIdx hq
-      exact hIs0 iq' hiq' q' hq' c (hsc.constIn_iff.mp hc)
+      obtain ⟨iq', hiq', -, hIdx⟩ := hDomsAt j (hIsLen ▸ hjIs) (Is[j]'hjIs) (List.getElem?_eq_getElem hjIs)
+      have hMem : (fun c => ConstIn c q.2) ∈ iq'.1.map (fun q c => ConstIn c q.2) :=
+        hIdx ▸ List.mem_map_of_mem hq
+      obtain ⟨q', hq', hEq⟩ := List.mem_map.mp hMem
+      exact hIs0 iq' hiq' q' hq' c (congrFun hEq c ▸ hc)
 
 /-- Extracts `K` on a constructor's field domains, result indices, IH argument domains, IH indices,
 and constructor name directly from `ConstIn` closure of the constructor's minor premise type
