@@ -3377,7 +3377,7 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::
                 cx.e.m.ensure_stand_in_elaboration_view();
                 // The sparse `casesOn` itself, when no import declares it: stock realized it where a module first needed it.
                 if cx.e.m.find(s).is_none() {
-                    let si = cx.e.m.info.sparse_cases_on[&s].clone();
+                    let si = cx.e.m.info.sparse_cases_on.at(&s).to_owned();
                     let c = cx.e.sparse_cases_on_decl(s, si.ind, &si.ctors).map_err(|e| OleanError::retryable(format!("{e:?}")))?;
                     cx.e.m.add_const(c, Exported::AsIs);
                 }

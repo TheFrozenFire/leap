@@ -479,7 +479,7 @@ mod tests {
             info.inst_trie.child_vals(Key::Const(cls, 0)).into_iter()
                 .filter(|&index| info.instance_visible(index))
                 .map(|index| {
-                    let instance = &info.instances[index as usize];
+                    let instance = info.instances.at(index as usize);
                     (instance.name, instance.prio)
                 }).collect::<Vec<_>>()
         };

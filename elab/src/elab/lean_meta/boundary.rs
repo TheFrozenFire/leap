@@ -3597,7 +3597,7 @@ fn matcher_info_of<C: Core>(rt: &mut Rt<H<C>>, env: Obj<Any>, name: Obj<lean::Na
         return Ok(r);
     }
     let n = super::syntax::native_name_ref(&mut rt.host, name.borrow());
-    let Some(mi) = rt.elab().m.info().matchers.get(&n).cloned() else { return Ok(r) };
+    let Some(mi) = rt.elab().m.info().matchers.get(&n).map(|m| m.to_owned()) else { return Ok(r) };
     Ok(Obj::some(super::records::matcher_info(rt, &mi)?))
 }
 

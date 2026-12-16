@@ -279,7 +279,7 @@ impl<C: Core> Elab<C> {
         }
         // Patterns bind omitted fields instead of taking defaults or filling them from instances.
         let use_defaults = !self.in_pattern || use_inhabited;
-        let order = self.m.info().structures[&sname].resolution_order.clone();
+        let order = self.m.info().structures.at(&sname).resolution_order.to_vec();
         let top = Top { stx: stx.clone(), name: sname, ty: header.ty, order, use_defaults };
         let mut values = if use_defaults {
             self.parent_instance_fields(&top, &fields, use_inhabited)?
@@ -423,7 +423,7 @@ impl<C: Core> Elab<C> {
         if seen.contains(&s) {
             return None;
         }
-        let parents = &self.m.info().structures.get(&s)?.parents;
+        let parents = self.m.info().structures.get(&s)?.parents_vec();
         let names = &self.m.st_ref().names;
         if let Some(pi) = parents.iter().find(|pi| names.last_str(pi.proj_fn).is_some() && names.last_str(pi.proj_fn) == names.last_str(name)) {
             return Some(pi.struct_name);
@@ -485,7 +485,7 @@ impl<C: Core> Elab<C> {
                 if index == Some(0) {
                     return self.with_ref(component, |_| err("invalid field index, index must be greater than 0"));
                 }
-                let si = &self.m.info().structures[&structure];
+                let si = self.m.info().structures.at(&structure);
                 let Some(&name) = index.and_then(|idx| si.field_names.get(idx - 1)) else {
                     let count = si.field_names.len();
                     return self.with_ref(component, |me| Err(Ex::error(me.message_with_const("invalid field index, structure `", structure, format!("` has only {count} fields")))));
@@ -587,7 +587,7 @@ impl<C: Core> Elab<C> {
         let ty = self.normalize_field_type(ty, top)?;
         let val = self.with_inst_node(TraceNode::Field(name, ty), |me| me.elab_ensuring(term, Some(ty)))?;
         if self.info.enabled && let Some(owner) = self.find_field(top.name, name)
-            && let Some(proj) = self.m.info().structures[&owner].field(name).map(|f| f.proj_fn)
+            && let Some(proj) = self.m.info().structures.at(&owner).field(name).map(|f| f.proj_fn)
         {
             let extra = match &field.val { FieldVal::Nested { refs, .. } => refs.as_slice(), _ => &[] };
             for stx in std::iter::once(&field.ident).chain(extra) {
@@ -684,14 +684,14 @@ impl<C: Core> Elab<C> {
 
     fn collect_flat_fields(&self, s: Name, fields: &mut Vec<Name>) {
         let Some(info) = self.m.info().structures.get(&s) else { return };
-        let subobjects: smallvec::SmallVec<[(Name, Name); 4]> = info.fields.iter()
+        let subobjects: smallvec::SmallVec<[(Name, Name); 4]> = info.fields_vec().into_iter()
             .filter_map(|f| Some((f.name, f.subobject?)))
             .collect();
         if subobjects.is_empty() {
-            fields.extend_from_slice(&info.field_names);
+            fields.extend_from_slice(info.field_names);
             return;
         }
-        for &name in &info.field_names {
+        for &name in info.field_names {
             if let Some(&(_, parent)) = subobjects.iter().find(|(field, _)| *field == name) {
                 self.collect_flat_fields(parent, fields);
             } else {
@@ -756,7 +756,7 @@ impl<C: Core> Elab<C> {
             if args.len() != info.nparams as usize + 1 { return None; }
             let crate::env::Kind::Ctor { induct, .. } = self.m.find(info.ctor)?.kind else { return None };
             if !structs.contains(&induct) { return None; }
-            let sub = self.m.info().structures.get(&induct)?.fields.iter().find(|f| f.proj_fn == proj)?.subobject?;
+            let sub = self.m.info().structures.get(&induct)?.field_by_proj(proj)?.subobject?;
             parent.get_or_insert(sub);
             e = major;
         }
@@ -1348,7 +1348,7 @@ impl<C: Core> Elab<C> {
         }
         let (h, args) = self.m.st_ref().app_args(e);
         if let E::Const(fname, _) = self.m.st_ref().get(h)
-            && let Some(pi) = self.m.info().projections.get(&fname).copied()
+            && let Some(pi) = self.m.info().projections.get(&fname)
             && pi.ctor == ctor
             && pi.i as usize == idx
             && args.len() == pi.nparams as usize + 1

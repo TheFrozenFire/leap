@@ -1421,7 +1421,7 @@ impl<C: Core> Elab<C> {
 
     fn has_flattened_field(&self, s: Name, field: Name) -> bool {
         let Some(info) = self.m.info().structures.get(&s) else { return false };
-        info.field_names.contains(&field) || info.fields.iter().any(|f| f.subobject.is_some_and(|p| self.has_flattened_field(p, field)))
+        info.field_names.contains(&field) || info.fields_vec().iter().any(|f| f.subobject.is_some_and(|p| self.has_flattened_field(p, field)))
     }
 
     /// Lean's `elabInductives` for one `inductive` or `structure` command of a file.
@@ -2247,7 +2247,7 @@ impl<C: Core> Elab<C> {
         self.publish_pending_entries();
         let class_parents: Vec<_> = state.parents.iter().filter(|p| self.m.info().classes.contains_key(&p.structure)).collect();
         let ancestors: rustc_hash::FxHashSet<_> = class_parents.iter().flat_map(|p| {
-            self.m.info().structures[&p.structure].resolution_order.iter().skip(1).copied()
+            self.m.info().structures.at(&p.structure).resolution_order.iter().skip(1).copied().collect::<Vec<_>>()
         }).collect();
         for parent in class_parents {
             if !ancestors.contains(&parent.structure) {
@@ -2806,7 +2806,7 @@ impl<C: Core> Elab<C> {
         let Some(class) = self.m.info().classes.get(&name) else {
             return err(format!("invalid `univ_out_params`, `{display}` is not a class"));
         };
-        let out_params = class.out_params.clone();
+        let out_params = class.out_params.to_vec();
         let Some(decl) = self.m.find(name) else { return err(format!("unknown declaration '{display}'")); };
         let levels = decl.lparams.clone();
         let mut selected = vec![false; levels.len()];
@@ -3047,8 +3047,8 @@ impl<C: Core> Elab<C> {
     /// The record of the auxiliary registration `r` names, as it is now.
     pub(super) fn aux_record(&self, r: &super::decl::AuxRestore) -> Option<crate::record::Record> {
         match *r {
-            super::decl::AuxRestore::Matcher(n, _) => self.m.info().matchers.get(&n).map(|mi| self.matcher_record(n, mi)),
-            super::decl::AuxRestore::Sparse(n, _) => self.m.info().sparse_cases_on.get(&n).map(|si| self.sparse_cases_on_record(n, si)),
+            super::decl::AuxRestore::Matcher(n, _) => self.m.info().matchers.get(&n).map(|mi| self.matcher_record(n, &mi.to_owned())),
+            super::decl::AuxRestore::Sparse(n, _) => self.m.info().sparse_cases_on.get(&n).map(|si| self.sparse_cases_on_record(n, &si.to_owned())),
             super::decl::AuxRestore::Red(n, _) => self.m.info().red.get(&n).copied().and_then(red_status)
                 .map(|status| crate::record::Record::Reducibility { name: n, status: status.into(), scope: None }),
         }

@@ -390,7 +390,7 @@ impl<C: Core> Elab<C> {
         let (f, args) = self.m.st_ref().app_args(e);
         let E::Const(c, _) = self.m.st_ref().get(f) else { return None };
         let part @ Part::Str(_) = self.m.st_ref().names.part(c) else { return None };
-        let info = *self.m.info().projections.get(&c)?;
+        let info = self.m.info().projections.get(&c)?;
         if args.len() != info.nparams as usize + 1 {
             return None;
         }

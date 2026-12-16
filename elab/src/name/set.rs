@@ -2,20 +2,73 @@
 use super::Name;
 use rustc_hash::FxBuildHasher;
 use std::rc::Rc;
+use std::sync::Arc;
 
 const PAGE_BITS: u32 = 12;
 const WORDS: usize = (1 << PAGE_BITS) / 64;
 
-#[derive(Clone, Default, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
-pub struct NameSet {
-    pages: im::HashMap<u32, Rc<Vec<u64>>, FxBuildHasher>,
+#[derive(Clone)]
+struct MappedBits {
+    backing: Arc<memmap2::Mmap>,
+    off: usize,
+    len: usize,
 }
 
+impl MappedBits {
+    #[inline]
+    fn words(&self) -> &[u64] {
+        bytemuck::cast_slice(&self.backing[self.off..self.off + self.len])
+    }
+
+    #[inline]
+    fn contains(&self, name: Name) -> bool {
+        let idx = name.0 as usize;
+        let w = idx >> 6;
+        let words = self.words();
+        w < words.len() && (words[w] & (1u64 << (idx & 63))) != 0
+    }
+}
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct NameSet {
+    pages: im::HashMap<u32, Rc<Vec<u64>>, FxBuildHasher>,
+    #[serde(skip)]
+    base: Option<MappedBits>,
+}
+
+impl std::fmt::Debug for NameSet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NameSet").field("pages", &self.pages.len()).field("mapped", &self.base.is_some()).finish()
+    }
+}
+
+impl PartialEq for NameSet {
+    fn eq(&self, other: &Self) -> bool {
+        if self.base.is_none() && other.base.is_none() {
+            return self.pages == other.pages;
+        }
+        let mut a = self.to_vec();
+        let mut b = other.to_vec();
+        a.sort_unstable();
+        b.sort_unstable();
+        a == b
+    }
+}
+
+impl Eq for NameSet {}
+
 impl NameSet {
+    pub(crate) fn from_mapped_bits(backing: Arc<memmap2::Mmap>, off: usize, len: usize) -> Self {
+        Self { pages: Default::default(), base: Some(MappedBits { backing, off, len }) }
+    }
+
     #[inline]
     pub fn contains(&self, name: &Name) -> bool {
         let bit = name.0 & ((1 << PAGE_BITS) - 1);
-        self.pages.get(&(name.0 >> PAGE_BITS)).is_some_and(|page| page[bit as usize / 64] & (1 << (bit % 64)) != 0)
+        if self.pages.get(&(name.0 >> PAGE_BITS)).is_some_and(|page| page[bit as usize / 64] & (1 << (bit % 64)) != 0) {
+            return true;
+        }
+        self.base.as_ref().is_some_and(|b| b.contains(*name))
     }
 
     pub fn insert(&mut self, name: Name) -> bool {
@@ -26,7 +79,41 @@ impl NameSet {
         true
     }
 
-    pub fn clear(&mut self) { self.pages.clear(); }
+    pub fn clear(&mut self) {
+        self.pages.clear();
+        self.base = None;
+    }
+
+    pub(crate) fn to_vec(&self) -> Vec<Name> {
+        let mut out = Vec::new();
+        if let Some(base) = &self.base {
+            for (wi, &w) in base.words().iter().enumerate() {
+                let mut x = w;
+                let lo = (wi as u32) << 6;
+                while x != 0 {
+                    let b = x.trailing_zeros();
+                    out.push(Name(lo | b));
+                    x &= x - 1;
+                }
+            }
+        }
+        for (&page_idx, words) in &self.pages {
+            let page_base = page_idx << PAGE_BITS;
+            for (wi, &w) in words.iter().enumerate() {
+                let mut x = w;
+                let lo = page_base | ((wi as u32) << 6);
+                while x != 0 {
+                    let b = x.trailing_zeros();
+                    let n = Name(lo | b);
+                    if !self.base.as_ref().is_some_and(|base| base.contains(n)) {
+                        out.push(n);
+                    }
+                    x &= x - 1;
+                }
+            }
+        }
+        out
+    }
 }
 
 impl FromIterator<Name> for NameSet {
