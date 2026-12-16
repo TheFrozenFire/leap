@@ -47,7 +47,7 @@ private theorem uscalar_eq_of_bv {a b : U8} (h : a.bv = b.bv) : a = b :=
 
 /-- A returning legal-reply Twin run of `parse.artifact.installed_import` agrees with
 the extracted source equation. -/
-theorem parse.artifact.parse.artifact.installed_import_src {own : Option InputId}
+theorem parse.artifact.installed_import_src {own : Option InputId}
     {s : parse.Input} {entry : parse.artifact.manifest.Import} {tc : Array U8 32#usize}
     {q rest : Cursor pureSignature}
     {r : core.result.Result (alloc.sync.Arc parse.artifact.Installed) (error_ast.Error error.Diagnostic)}
