@@ -627,7 +627,8 @@ theorem GenerationCheckInput.afterDeclare {inp out : parse.Input} {checks : nbe.
   rw [hb]
   exact h.base.grow hxN hxL hxK hxNm hRows
 
-private theorem GenerationCheckInput.retained_afterDeclare {inp out : parse.Input} {checks : nbe.Store}
+/-- A tagged value store can be retained across declaration only in the unchanged context. -/
+theorem GenerationCheckInput.retained_afterDeclare {inp out : parse.Input} {checks : nbe.Store}
     {rows rows' : U32 → Option env.Decl} (h : GenerationCheckInput inp checks rows)
     (hEnv : EnvOK out.t out.env out.context rows') (hSub : ∀ n d, rows n = some d → rows' n = some d)
     (ht : out.t = inp.t) (hn : out.env.names = inp.env.names) (hk : out.env.name_keys = inp.env.name_keys)

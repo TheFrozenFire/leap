@@ -2321,7 +2321,8 @@ private theorem ctx_get_teleOfFn {ζ : Sigs} {ℓ a : Nat} :
       have hu : u.val < a + n := by have := u.isLt; have := j.isLt; omega
       simp [Ren.comp, Ren.wkFrom, hu]
 
-private theorem teleTake_teleOfFn {ζ : Sigs} {ℓ a : Nat} :
+/-- A prefix of a telescope built from a function uses the same entries at the smaller indices. -/
+theorem teleTake_teleOfFn {ζ : Sigs} {ℓ a : Nat} :
     ∀ {n : Nat} (f : (i : Fin n) → Expr ζ ℓ (a + i.val)) (k : Nat) (hk : k ≤ n),
       teleTake (teleOfFn n f) k hk = teleOfFn k (fun j => f ⟨j.val, Nat.lt_of_lt_of_le j.isLt hk⟩)
   | _, _, 0, _ => by rw [teleTake_zero]; rfl
