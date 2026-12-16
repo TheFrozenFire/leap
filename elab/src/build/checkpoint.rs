@@ -3934,6 +3934,27 @@ fn cgroup_available_in(mut dir: PathBuf, root: &Path, mut available: u64) -> u64
     }
 }
 
+/// Tighten `limit` by every bounded cgroup v2 directory's `memory.max`/`memory.high` from `dir` up to `root`.
+fn cgroup_limit_in(mut dir: PathBuf, root: &Path, mut limit: u64) -> u64 {
+    loop {
+        let parse_limit = |f: &str| fs::read_to_string(dir.join(f)).ok().and_then(|s| s.trim().parse::<u64>().ok());
+        if let Some(m) = parse_limit("memory.max") { limit = limit.min(m); }
+        if let Some(h) = parse_limit("memory.high") { limit = limit.min(h); }
+        if dir == root || !dir.starts_with(root) || !dir.pop() { return limit; }
+    }
+}
+
+/// The total memory budget of this machine or cgroup: `MemTotal`, bounded by any enclosing cgroup v2 limit.
+pub(super) fn total_memory() -> u64 {
+    let meminfo = fs::read_to_string("/proc/meminfo").expect("read /proc/meminfo");
+    let total = meminfo.lines().find_map(|l| l.strip_prefix("MemTotal:")?.split_whitespace().next()?.parse::<u64>().ok())
+        .expect("MemTotal") * 1024;
+    match self_cgroup_v2_dir() {
+        Some(dir) => cgroup_limit_in(dir, Path::new("/sys/fs/cgroup"), total),
+        None => total,
+    }
+}
+
 /// The memory the build can still take: the system's available memory, within the limit of each cgroup it runs in (its
 /// headroom there counts the inactive file pages, which the kernel reclaims first).
 pub(super) fn available_memory() -> u64 {
@@ -5534,6 +5555,26 @@ mod tests {
         assert!(!lane.is_claimed(0));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cgroup_limit_in_bounds_nested_limits() {
+        let root = std::env::temp_dir().join(format!("leap-cgroup-limit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let parent = root.join("slice");
+        let child = parent.join("unit");
+        fs::create_dir_all(&child).unwrap();
+        let gib = 1u64 << 30;
+        // Unbounded ("max") leaves host MemTotal intact.
+        fs::write(parent.join("memory.max"), "max\n").unwrap();
+        fs::write(child.join("memory.max"), "max\n").unwrap();
+        assert_eq!(cgroup_limit_in(child.clone(), &root, 64 * gib), 64 * gib);
+        // Enclosing memory.max and child memory.high both tighten the limit.
+        fs::write(parent.join("memory.max"), format!("{}\n", 32 * gib)).unwrap();
+        assert_eq!(cgroup_limit_in(child.clone(), &root, 64 * gib), 32 * gib);
+        fs::write(child.join("memory.high"), format!("{}\n", 24 * gib)).unwrap();
+        assert_eq!(cgroup_limit_in(child.clone(), &root, 64 * gib), 24 * gib);
+        let _ = fs::remove_dir_all(&root);
     }
 }
 
