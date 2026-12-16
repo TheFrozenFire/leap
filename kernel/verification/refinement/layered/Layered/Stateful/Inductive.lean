@@ -18413,6 +18413,7 @@ private def ReservedRowCore (rows : List Model.Row) (r : Model.Row) : Prop :=
     Model.ReservedOK rows r
 
 
+/-- Every model `ReservedOK` witness satisfies the structural core `ReservedRowCore`. -/
 private theorem reservedRowCore_of_reservedOK {rows : List Model.Row} {r : Model.Row}
     (h : Model.ReservedOK rows r) : ReservedRowCore rows r := by
   unfold ReservedRowCore
@@ -30014,81 +30015,6 @@ section BlockReservedVal
 open Model Leap.SessionTheory Leap.Refinement.Fixpoint
 
 
-private theorem literal_branch {α : Type} {a b : String} (k : Bool → Result α)
-    (ha : a.toByteArray.size ≤ U32.max) (hb : b.toByteArray.size ≤ U32.max) :
-    (Aeneas.Std.bind (Str.Insts.CoreCmpPartialEqStr.eq (toStr a) (toStr b)) k) = k (decide (a = b)) := by
-  simp only [Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff ha hb, bind_ok]
-
-private abbrev ReservedReads (s : parse.Input) (raw : RawTerm) (tm : Model.Term) : Prop :=
-  ∀ e, RawTermDenotes (termCell s.t.scope) e raw → DenotesTerm s e tm
-
-private theorem reserved_bound {s : parse.Input} {i : Nat} :
-    ReservedReads s (.bound i) (.bound i) := by
-  intro e h; cases h with | bound read => exact .bound read
-
-private theorem reserved_sort {s : parse.Input} {u : U32} {v : Model.ULevel} (h : DenotesLevel s u v) :
-    ReservedReads s (.sort u) (.sort v) := by
-  intro e r; cases r with | sort read => exact .sort read h
-
-private theorem reserved_const {s : parse.Input} {u : U32} {nm : Model.Name} {raw : List U32} {lev : List Model.ULevel}
-    (n : DenotesName s u nm) (levels : List.Forall₂ (DenotesLevel s) raw lev) :
-    ReservedReads s (.const u raw) (.const nm lev) := by
-  intro e r; cases r with | const read => exact .const read n levels
-
-private theorem reserved_pi {s : parse.Input} {a b : RawTerm} {x y : Model.Term}
-    (ha : ReservedReads s a x) (hb : ReservedReads s b y) : ReservedReads s (.pi a b) (.pi x y) := by
-  intro e r; cases r with | pi read da db => exact .pi read (ha _ da) (hb _ db)
-
-private theorem reserved_app {s : parse.Input} {a b : RawTerm} {x y : Model.Term}
-    (ha : ReservedReads s a x) (hb : ReservedReads s b y) : ReservedReads s (.app a b) (.app x y) := by
-  intro e r; cases r with | app read da db => exact .app read (ha _ da) (hb _ db)
-
-private theorem reserved_terms_extend {s : parse.Input} {t : term.Terms}
-    (pre : TermsPhysOK s.t) (post : TermsPrivExt s.t t) : ArenasExtend s { s with t := t } := by
-  have hw := pre.store.terms.store
-  have hw' := post.1.terms.store
-  have hx := post.nodesExt
-  have hl := post.levelsExt
-  exact ⟨⟨arenaVals_prefix_of_extends hw.packed hw'.packed hx.packed,
-    arenaVals_prefix_of_extends hw.extra hw'.extra hx.extra,
-    arenaVals_prefix_of_extends hw.level_args hw'.level_args hx.level_args,
-    arenaVals_prefix_of_extends hw.wide_masks hw'.wide_masks hx.wide_masks,
-    arenaVals_prefix_of_extends hw.nats hw'.nats hx.nats,
-    arenaVals_prefix_of_extends hw.strs hw'.strs hx.strs,
-    arenaVals_prefix_of_extends pre.levels.mem post.2.1.mem hl⟩,
-    NamesPrefix.refl _, hx, hl, ArenaExtends.refl _, ArenaExtends.refl _⟩
-
-private theorem reserved_type_eq {s : parse.Input} {t : term.Terms} {ty expected : U32}
-    {raw : RawTerm} {tm canonical : Model.Term}
-    (pre : TermsPhysOK s.t) (post : TermsPrivExt s.t t)
-    (denotes : DenotesTerm s ty tm) (closed : TermClosed s.t ty)
-    (same : term.Terms.same_structure t ty expected = .ok true)
-    (read : RawTermDenotes (termCell t.scope) expected raw)
-    (decode : ReservedReads { s with t := t } raw canonical) : tm = canonical := by
-  obtain ⟨actual, reads, _⟩ := closed
-  unfold term.Terms.same_structure at same
-  have matched := same_true _ post.1.terms.store _ _ _ same rfl _ _ (reads.mono post.nodesExt.cells) read
-  exact DenotesTerm.functional (denotes.mono (reserved_terms_extend pre post))
-    (decode _ (matched ▸ reads.mono post.nodesExt.cells))
-
-private theorem reserved_read_name {s : parse.Input} {nameKey : U32} {nm : Model.Name}
-    (namesOK : NameTablesOK s.env) (den : DenotesName s nameKey nm)
-    (text : String) (plain : plainNameB nm = true)
-    (bytes : joinBytes nm = text.toList.map Char.toNat)
-    (short : text.length ≤ 1000) (ascii : text.toList.all (fun c => decide (c.toNat < 128)) = true) :
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record s.env.names
-      (UScalar.cast .Usize nameKey) = .ok (toStr text) := by
-  obtain ⟨pl, nz⟩ := plainName_of plain
-  obtain ⟨str, atName, display⟩ := denotes_display namesOK den pl nz
-  have eq : str = toStr text := by
-    have eqBytes : bv str = bv (toStr text) := by
-      rw [display, bytes, bv, toStr_ascii (lit_fits _ short)]
-      simpa only [List.all_eq_true, decide_eq_true_eq] using ascii
-    exact Slice.ext _ _ (List.map_injective_iff.mpr (fun x y h => UScalar.eq_of_val_eq h) eqBytes)
-  subst str
-  apply arena_index_of_cell
-  simpa only [cast_usize_val] using atName
-
 private theorem reserved_display_denotes {s : parse.Input} {h : U32} {nm : Model.Name}
     (namesOK : NameTablesOK s.env) (text : String) (plain : plainNameB nm = true)
     (bytes : joinBytes nm = text.toList.map Char.toNat)
@@ -30126,70 +30052,6 @@ private theorem reserved_resolve_denotes {s : parse.Input} {rows : U32 → Optio
   obtain ⟨lookup, -, -, -⟩ := spelling_positive hrows resolved
   have atName := namesOK.2.2.2.2.2.1 (toStr text) h lookup
   exact reserved_display_denotes namesOK text plain bytes short ascii atName
-
-private theorem reserved_start {s : parse.Input} {ck : check.Checker} {d : env.Decl}
-    {row : Model.Row} {arity : Usize} {u : U32}
-    (pre : TermsPhysOK s.t) (den : DenotesRow s d row)
-    (len : d.params.val.length = arity.val) (empty : ck.en.locals.val = List.nil)
-    (initial : if arity = 1#usize then
-        ∃ p, d.params.val[0]? = some p ∧ term.Terms.level s.t (.Param p) = .ok (u, ck.en.t)
-      else ck.en.t = s.t ∧ u = 0#u32) :
-    CheckerPrivExt s.t ck ∧ (arity = 1#usize → ∃ nm,
-      row.params = [nm] ∧ DenotesLevel { s with t := ck.en.t } u (.param nm)) := by
-  have base := TermsPrivExt.of_base pre.store pre.levels pre.inst
-  have noLocal : ∀ p ∈ ck.en.locals.val, p.1.val < termLen ck.en.t.scope := by simp [empty]
-  by_cases one : arity = 1#usize
-  · simp only [one, ↓reduceIte] at initial
-    obtain ⟨p, read, level⟩ := initial
-    have hl : d.params.val.length = 1 := by rw [len, one]; rfl
-    obtain ⟨p', atParams⟩ := List.length_eq_one_iff.mp hl
-    have eq : p' = p := by simpa only [atParams, List.getElem?_cons_zero, Option.some.injEq] using read
-    subst p'
-    have params := den.params
-    rw [atParams] at params
-    obtain ⟨nm, tail, atName, more, same⟩ := List.forall₂_cons_left_iff.mp params
-    have noTail : tail = List.nil := by simpa using more.length_eq.symm
-    subst tail
-    have cell := (terms_level_ok pre.store pre.levels pre.inst level).2.2.2.2.2
-    exact ⟨⟨terms_level_priv_ext base level, noLocal⟩, fun _ => ⟨nm, same, .param cell atName⟩⟩
-  · simp only [one, ↓reduceIte] at initial
-    exact ⟨⟨initial.1.symm ▸ base, noLocal⟩, fun impossible => (one impossible).elim⟩
-
-private theorem qs_named_const {t₀ : term.Terms} {ck ck' : check.Checker} {text : Str}
-    {levels : Slice U32} {out : U32} {rs : List (U32 × RawTerm)} {vs : List (U32 × (U32 × RawTerm))}
-    (pre : QS t₀ ck.en.t ck.en.locals rs vs)
-    (run : check.Checker.named_const ck text levels = .ok (.Ok out, ck')) :
-    ∃ key, synthetic.resolve ck.en.env ck.en.context text = .ok (some key) ∧
-      ck'.en.locals = ck.en.locals ∧ Grown ck ck' ∧ QS t₀ ck'.en.t ck'.en.locals ((out, .const key levels.val) :: rs) vs := by
-  unfold check.Checker.named_const at run
-  obtain ⟨r, require, run⟩ := bind_eq_ok run
-  cases r with
-  | Err err => cases (Prod.mk.inj (Result.ok_injective run)).1
-  | Ok key =>
-    obtain ⟨r, _, run⟩ := bind_eq_ok run
-    cases r with
-    | Err err => cases (Prod.mk.inj (Result.ok_injective run)).1
-    | Ok row =>
-      obtain ⟨⟨root, t⟩, make, run⟩ := bind_eq_ok run
-      obtain ⟨answer, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
-      cases core.result.Result.Ok.inj answer
-      refine ⟨key, ?_, rfl, (Grown.refl ck).withT t, qs_constant pre make⟩
-      unfold synthetic.require at require
-      obtain ⟨o, resolve, require⟩ := bind_eq_ok require
-      cases o with
-      | none =>
-        unfold core.option.Option.ok_or_else at require
-        unwind require
-        cases Result.ok_injective require
-      | some kept => cases core.result.Result.Ok.inj (Result.ok_injective require); exact resolve
-
-private theorem grown_resolution {ck ck' : check.Checker} (h : Grown ck ck') (text : Str) :
-    synthetic.resolve ck'.en.env ck'.en.context text = synthetic.resolve ck.en.env ck.en.context text := by
-  obtain ⟨_, _, _, _, rfl, _⟩ := h; rfl
-
-private theorem succ_is_level {a b : term.Terms} {u v : U32}
-    (h : term.Terms.succ a u = .ok (v, b)) : term.Terms.level a (.Succ u) = .ok (v, b) := by
-  simpa only [term.Terms.succ, term.Universes.succ, term.Terms.level] using h
 
 private theorem validate_tail_check {t t' : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {d : env.Decl} {text : Str} {arity : Usize}
@@ -30985,62 +30847,6 @@ private theorem expected_iff_intro_raw {ck ck' : check.Checker} {u out : U32}
 
 
 /-! ### Reserved shape constants and `NoNestedApp` proof for `nest = 0` -/
-
-private theorem reservedShape_False :
-    builtins.reserved_shape (toStr "False") = .ok (some (0#usize, builtins.Shape.Inductive 0#usize 0#usize builtins.Ctors.None)) := by
-  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
-
-private theorem reservedShape_True :
-    builtins.reserved_shape (toStr "True") = .ok (some (0#usize, builtins.Shape.Inductive 0#usize 0#usize builtins.Ctors.TrueIntro)) := by
-  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
-
-private theorem reservedShape_True_intro :
-    builtins.reserved_shape (toStr "True.intro") = .ok (some (0#usize, builtins.Shape.Constructor (toStr "True") 0#usize 0#usize)) := by
-  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
-
-private theorem reservedShape_Eq :
-    builtins.reserved_shape (toStr "Eq") = .ok (some (1#usize, builtins.Shape.Inductive 2#usize 1#usize builtins.Ctors.EqRefl)) := by
-  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
-
-private theorem reservedShape_Eq_refl :
-    builtins.reserved_shape (toStr "Eq.refl") = .ok (some (1#usize, builtins.Shape.Constructor (toStr "Eq") 2#usize 0#usize)) := by
-  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
-
-private theorem reservedShape_Bool :
-    builtins.reserved_shape (toStr "Bool") = .ok (some (0#usize, builtins.Shape.Inductive 0#usize 0#usize builtins.Ctors.Bool)) := by
-  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
-
-private theorem reservedShape_Nonempty :
-    builtins.reserved_shape (toStr "Nonempty") = .ok (some (1#usize, builtins.Shape.Inductive 1#usize 0#usize builtins.Ctors.NonemptyIntro)) := by
-  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
-
-private theorem reservedShape_Nonempty_intro :
-    builtins.reserved_shape (toStr "Nonempty.intro") = .ok (some (1#usize, builtins.Shape.Constructor (toStr "Nonempty") 1#usize 1#usize)) := by
-  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
-
-private theorem reservedShape_Iff :
-    builtins.reserved_shape (toStr "Iff") = .ok (some (0#usize, builtins.Shape.Inductive 2#usize 0#usize builtins.Ctors.IffIntro)) := by
-  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
-
-private theorem reservedShape_Iff_intro :
-    builtins.reserved_shape (toStr "Iff.intro") = .ok (some (0#usize, builtins.Shape.Constructor (toStr "Iff") 2#usize 2#usize)) := by
-  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
-
-private theorem reservedShape_propext :
-    builtins.reserved_shape (toStr "propext") = .ok (some (0#usize, builtins.Shape.Axiom)) := by
-  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
-
-private theorem reservedShape_Classical_choice :
-    builtins.reserved_shape (toStr "Classical.choice") = .ok (some (1#usize, builtins.Shape.Axiom)) := by
-  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
-
-private theorem reservedShape_Quot_sound :
-    builtins.reserved_shape (toStr "Quot.sound") = .ok (some (1#usize, builtins.Shape.Axiom)) := by
-  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
-
-private theorem reservedShape_Lean_trustCompiler :
-    builtins.reserved_shape (toStr "Lean.trustCompiler") = .ok (some (0#usize, builtins.Shape.Axiom)) := by
-  simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
 
 private theorem quotName_false_of {text : Str} {p : Usize × builtins.Shape}
     (hs : builtins.reserved_shape text = .ok (some p)) :
@@ -32158,6 +31964,96 @@ private theorem nodup_names_of_forall₂_denotes {s : parse.Input} {ds : List en
     have hsame := DenotesName.functional hd.name (hd'Eq.symm ▸ hr'Den.name)
     exact hnd.1 (hsame ▸ List.mem_map_of_mem hr'Mem)
 
+private theorem setMem_of_nameSet_mem {s : NameSet} {n : U32} (h : s.Mem n) : SetMem s n := by
+  unfold NameSet.Mem at h
+  unfold SetMem
+  obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp h
+  unfold KernelModel.FiniteMap.lookup at hv
+  obtain ⟨p, hpFind, rfl⟩ := Option.map_eq_some_iff.mp hv
+  exact List.mem_map.mpr ⟨p, List.mem_of_find?_eq_some hpFind,
+    decide_eq_true_eq.mp (by simpa using List.find?_some hpFind)⟩
+
+private theorem block_final_rows_used
+    {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {first : inductive.Ind} {generated : alloc.vec.Vec env.Decl}
+    {recursive reflexive : Bool} {nested : Usize} {result : U32}
+    {idx : alloc.vec.Vec U32} {used used' : NameSet}
+    (husedFront : ∀ n, used.Mem n ↔
+      n ∈ inds.val.map (·.d.«name») ++ ctors.val.map (·.d.«name»))
+    (hused : ∀ n, used'.Mem n ↔ used.Mem n ∨ ∃ d ∈ generated.val, d.«name» = n) :
+    ∀ d ∈ blockFinalFormerRows inds.val recursive reflexive nested result idx.val ++
+      blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val,
+      used'.Mem d.«name» := by
+  intro d hd
+  rw [hused]
+  simp only [List.mem_append] at hd
+  rcases hd with (hdF | hdC) | hdG
+  · left
+    rw [husedFront]
+    obtain ⟨⟨i, lv⟩, hpair, rfl⟩ := List.mem_map.mp hdF
+    exact List.mem_append_left _ (List.mem_map_of_mem (List.of_mem_zip hpair).1)
+  · left
+    rw [husedFront]
+    obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hdC
+    exact List.mem_append_right _ (List.mem_map_of_mem (by simpa [vec_deref_val] using hc))
+  · exact .inr ⟨d, hdG, rfl⟩
+
+private theorem block_prov_rows_nodup
+    {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {first : inductive.Ind} {header : inductive.BlockHeader} {generated : alloc.vec.Vec env.Decl}
+    {recStage recursive reflexive : Bool} {nested : Usize} {result : U32}
+    {idx : alloc.vec.Vec U32}
+    (hidxLen : idx.val.length = inds.val.length)
+    (hndFinal : ((blockFinalFormerRows inds.val recursive reflexive nested result idx.val ++
+      blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val).map (·.«name»)).Nodup) :
+    ((blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx ++
+      blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val).map (·.«name»)).Nodup := by
+  have hfEq : (blockFinalFormerRows inds.val recursive reflexive nested result idx.val).map (·.«name») =
+      (blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx).map (·.«name») := by
+    rw [blockFinalFormerRows_names hidxLen, blockFormerRows_names (by simpa [vec_deref_val] using hidxLen)]
+    simp [vec_deref_val]
+  simpa only [List.map_append, ← hfEq] using hndFinal
+
+private theorem block_prov_to_final_flags
+    {base : U32 → Option env.Decl}
+    {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {first : inductive.Ind} {header : inductive.BlockHeader} {generated : alloc.vec.Vec env.Decl}
+    {recStage recursive reflexive : Bool} {nested : Usize} {result : U32}
+    {idx : alloc.vec.Vec U32}
+    (hprovIff : ∀ h d,
+      rowsAfter base (blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx ++
+        blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val) h = some d ↔
+      base h = some d ∨
+        (d ∈ blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx ++
+          blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val ∧ d.«name» = h))
+    (htableIff : ∀ h d,
+      rowsAfter base (blockFinalFormerRows inds.val recursive reflexive nested result idx.val ++
+        blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val) h = some d ↔
+      base h = some d ∨
+        (d ∈ blockFinalFormerRows inds.val recursive reflexive nested result idx.val ++
+          blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val ∧ d.«name» = h)) :
+    ∀ h d,
+      rowsAfter base (blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx ++
+        blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val) h = some d →
+      ∃ d', rowsAfter base (blockFinalFormerRows inds.val recursive reflexive nested result idx.val ++
+        blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val) h = some d' ∧
+        d'.unsafe_ = d.unsafe_ ∧ d'.«partial» = d.«partial» := by
+  intro h d hd
+  rcases (hprovIff h d).mp hd with hg | ⟨hdMem, rfl⟩
+  · exact ⟨d, (htableIff h d).mpr (.inl hg), rfl, rfl⟩
+  · simp only [List.mem_append] at hdMem
+    rcases hdMem with (hdF | hdC) | hdG
+    · obtain ⟨⟨i, lv⟩, hpairMem, rfl⟩ := List.mem_map.mp hdF
+      have hdFinMem : blockFinalFormerRow i recursive reflexive nested result lv ∈
+          blockFinalFormerRows inds.val recursive reflexive nested result idx.val ++
+            blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val := by
+        simp only [blockFinalFormerRows, List.mem_append, List.mem_map]
+        exact .inl (.inl ⟨(i, lv), by simpa [vec_deref_val] using hpairMem, rfl⟩)
+      exact ⟨blockFinalFormerRow i recursive reflexive nested result lv,
+        (htableIff _ _).mpr (.inr ⟨hdFinMem, rfl⟩), rfl, rfl⟩
+    · exact ⟨d, (htableIff _ _).mpr (.inr ⟨List.mem_append_left _ (List.mem_append_right _ hdC), rfl⟩), rfl, rfl⟩
+    · exact ⟨d, (htableIff _ _).mpr (.inr ⟨List.mem_append_right _ hdG, rfl⟩), rfl, rfl⟩
+
 private structure BlockS7Out
     (s₁ cur cur' out s' : parse.Input) (g : RepGhost)
     (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
@@ -32213,19 +32109,20 @@ private structure BlockS7Out
   stringPackageS' : StringPackageOK s'
   natLitVisibleS' : NatLiteralVisibleOK s'
   depClosedOut : DepClosed out
-  depClosedS' : DepClosed s'
   plainS' : s'.recording_deps = false
   rootMarkedOut : ∀ n, used'.Mem n → ∀ d,
     rowsAfter g.rows (blockFinalFormerRows inds.val recursive reflexive nested result idx.val ++
       blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val) n = some d →
     RootMarked out d.ty ∧ ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
       ∀ r ∈ rules.val, RootMarked out r.rhs
+  /-- Every constant reachable from a validated final declaration's type or recursor rule body is declared at `cur'`. -/
   depsCur' : ∀ n, used'.Mem n → ∀ d,
     rowsAfter g.rows (blockFinalFormerRows inds.val recursive reflexive nested result idx.val ++
       blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val) n = some d →
     (∀ c, ConstReach (termCell cur'.t.scope) d.ty c → Declared cur' c) ∧
     ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
       ∀ r ∈ rules.val, ∀ c, ConstReach (termCell cur'.t.scope) r.rhs c → Declared cur' c
+  /-- Any handle declared at `cur'` denotes either one of the block's rows or a handle already declared at `s₁`. -/
   declaredLift : ∀ c nm, Declared cur' c → DenotesName s' c nm →
     nm ∈ rs.map (·.name) ∨ ∃ h, DenotesName s' h nm ∧ Declared s₁ h
   eachValidated : ∀ d ∈ blockFinalFormerRows inds.val recursive reflexive nested result idx.val ++
@@ -32382,21 +32279,7 @@ private theorem block_stage_s7_extract {s₁ cur cur' out s' : parse.Input} {k :
   have hlitCur' : Layered.Session.LiteralAdmission cur' :=
     LiteralAdmission.grow_cells hcore.store.terms.store hentryCur.1.2.2 hlitCur
       (hcur'T.symm ▸ TermArenasExtend.refl _) hcur'Marked hcur'SpkFlag (fun nm _ sp => hcur'Spelled nm sp)
-  have hprovToFinalFlags : ∀ h d, rowsAfter g.rows allProv h = some d →
-      ∃ d', rowsAfter g.rows allFinal h = some d' ∧ d'.unsafe_ = d.unsafe_ ∧ d'.«partial» = d.«partial» := by
-    intro h d hd
-    rcases (hprovIff h d).mp hd with hg | ⟨hdMem, rfl⟩
-    · exact ⟨d, (htableIff h d).mpr (.inl hg), rfl, rfl⟩
-    · simp only [allProv, List.mem_append] at hdMem
-      rcases hdMem with (hdF | hdC) | hdG
-      · obtain ⟨⟨i, lv⟩, hpairMem, rfl⟩ := List.mem_map.mp hdF
-        have hdFinMem : blockFinalFormerRow i recursive reflexive nested result lv ∈ allFinal := by
-          simp only [allFinal, finalFormers, blockFinalFormerRows, List.mem_append, List.mem_map]
-          exact .inl (.inl ⟨(i, lv), by simpa [vec_deref_val] using hpairMem, rfl⟩)
-        exact ⟨blockFinalFormerRow i recursive reflexive nested result lv,
-          (htableIff _ _).mpr (.inr ⟨hdFinMem, rfl⟩), rfl, rfl⟩
-      · exact ⟨d, (htableIff _ _).mpr (.inr ⟨by simp [allFinal, hdC], rfl⟩), rfl, rfl⟩
-      · exact ⟨d, (htableIff _ _).mpr (.inr ⟨by simp [allFinal, hdG], rfl⟩), rfl, rfl⟩
+  have hprovToFinalFlags := block_prov_to_final_flags hprovIff htableIff
   have hcur'LookupSome : ∀ h d, lookupDeclInMap cur.env.decls h = .ok (some d) →
       ∃ d', lookupDeclInMap cur'.env.decls h = .ok (some d') ∧ d'.unsafe_ = d.unsafe_ ∧ d'.«partial» = d.«partial» := by
     intro h d hd
@@ -32515,20 +32398,7 @@ private theorem block_stage_s7_extract {s₁ cur cur' out s' : parse.Input} {k :
     hdenCur.imp fun _ _ hd => hd.mono hcurCur'
   have hdenS' : List.Forall₂ (DenotesRow s') allFinal rs :=
     hdenCur.imp fun _ _ hd => hd.mono hcurS'
-  have hallUsed : ∀ d ∈ allFinal, used'.Mem d.«name» := by
-    intro d hd
-    rw [hused]
-    simp only [allFinal, List.mem_append] at hd
-    rcases hd with (hdF | hdC) | hdG
-    · left
-      rw [hfront.used]
-      obtain ⟨⟨i, lv⟩, hpair, rfl⟩ := List.mem_map.mp hdF
-      exact List.mem_append_left _ (List.mem_map_of_mem (List.of_mem_zip hpair).1)
-    · left
-      rw [hfront.used]
-      obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hdC
-      exact List.mem_append_right _ (List.mem_map_of_mem (by simpa [vec_deref_val] using hc))
-    · exact .inr ⟨d, hdG, rfl⟩
+  have hallUsed := block_final_rows_used (first := first) (recursive := recursive) (reflexive := reflexive) (nested := nested) (result := result) (idx := idx) hfront.used hused
   have hdeclaredLift : ∀ c nm, Declared cur' c → DenotesName s' c nm →
       nm ∈ rs.map (·.name) ∨ ∃ h, DenotesName s' h nm ∧ Declared s₁ h := by
     intro c nm hdecl hdenNm
@@ -32541,22 +32411,14 @@ private theorem block_stage_s7_extract {s₁ cur cur' out s' : parse.Input} {k :
       obtain ⟨r, hrMem, hrDen⟩ := Layered.Check.forall₂_mem_left_mem hdenS' hdMem
       rw [DenotesName.functional hdenNm hrDen.name]
       exact List.mem_map_of_mem hrMem
-  have hsetMem_of_mem : ∀ n, used'.Mem n → SetMem used' n := fun n hn => by
-    unfold NameSet.Mem at hn
-    unfold SetMem
-    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hn
-    unfold KernelModel.FiniteMap.lookup at hv
-    obtain ⟨p, hpFind, rfl⟩ := Option.map_eq_some_iff.mp hv
-    have hpMem := List.mem_of_find?_eq_some hpFind
-    have hpKey : p.1 = n := decide_eq_true_eq.mp (by simpa using List.find?_some hpFind)
-    exact List.mem_map.mpr ⟨p, hpMem, hpKey⟩
+
   have heachFinal : ∀ d ∈ allFinal,
       ∃ t_d t_d', TermsPhysOK t_d ∧ TermsPrefix cur'.t t_d ∧ TermArenasExtend cur'.t.scope t_d.scope ∧
         ArenaExtends cur'.t.u.levels t_d.u.levels ∧
         builtins.validate t_d cur'.env cur'.context d = .ok (.Ok (), t_d') := by
     intro d hd
     have hmemOrder : d.name ∈ KernelModel.setOrder used' :=
-      (KernelModel.setOrder_perm used').mem_iff.mpr (hsetMem_of_mem d.name (hallUsed d hd))
+      (KernelModel.setOrder_perm used').mem_iff.mpr (setMem_of_nameSet_mem (hallUsed d hd))
     exact heachVal d.name hmemOrder d ((htableIff d.name d).mpr (.inr ⟨hd, rfl⟩))
   have hs'DeclOut : ∀ n, Declared out n → Declared s' n := fun n hn =>
     declared_of_rows hstoreS'.envRows hs'ViewsOut hn (declared_rows hinvOut.store.envRows hn)
@@ -32629,10 +32491,9 @@ private theorem block_stage_s7_extract {s₁ cur cur' out s' : parse.Input} {k :
       stringPackageS' := hspkS'
       natLitVisibleS' := hnatS'
       depClosedOut := hinvOut.entry.1.2.2
-      depClosedS' := hdepS'
       plainS' := hs'RecOut.trans hinvOut.plain
-      rootMarkedOut := fun n hn => hvalMarks n (hsetMem_of_mem n hn)
-      depsCur' := fun n hn => hvalDeps n (hsetMem_of_mem n hn)
+      rootMarkedOut := fun n hn => hvalMarks n (setMem_of_nameSet_mem hn)
+      depsCur' := fun n hn => hvalDeps n (setMem_of_nameSet_mem hn)
       declaredLift := hdeclaredLift
       eachValidated := heachFinal }
 
@@ -32642,688 +32503,6 @@ end BlockS7Shared
 
 section BlockFinishProducer
 open Leap.Refinement.Fixpoint
-
-private def ScratchFrame (a b : parse.Input) : Prop :=
-  a.context = b.context ∧ a.generations = b.generations
-
-private theorem ScratchFrame.refl (a : parse.Input) : ScratchFrame a a := ⟨rfl, rfl⟩
-
-private theorem ScratchFrame.trans {a b c : parse.Input} (h1 : ScratchFrame a b) (h2 : ScratchFrame b c) :
-    ScratchFrame a c :=
-  ⟨h1.1.trans h2.1, h1.2.trans h2.2⟩
-
-private theorem ScratchFrame.of_eq {a b : parse.Input} (h : a = b) : ScratchFrame a b := by
-  subst h
-  exact ScratchFrame.refl _
-
-open Lean Elab Tactic Meta in
-local elab "chain_ctx_frame" : tactic => liftMetaTactic1 fun goal => goal.withContext do
-  let ty := (← instantiateMVars (← goal.getType)).consumeMData
-  unless ty.isAppOfArity ``ScratchFrame 2 do throwError "chain_ctx_frame: expected a ScratchFrame goal"
-  let start ← whnfR ty.appArg!
-  let mut frames : Array (Expr × Expr × Expr) := #[]
-  for decl in ← getLCtx do
-    if decl.isImplementationDetail then continue
-    let dty := (← instantiateMVars decl.type).consumeMData
-    if dty.isAppOfArity ``ScratchFrame 2 then
-      frames := frames.push (← whnfR dty.appFn!.appArg!, ← whnfR dty.appArg!, decl.toExpr)
-    else if let some (t, l, r) := dty.eq? then
-      if t.isConstOf ``parse.Input then
-        frames := frames.push (← whnfR l, ← whnfR r, ← mkAppM ``ScratchFrame.of_eq #[decl.toExpr])
-  let updateBase (out : Expr) : MetaM (Option Expr) := do
-    unless out.isAppOf ``parse.Input.mk do return none
-    for arg in out.getAppArgs do
-      let a := arg.consumeMData
-      if let .proj ``parse.Input _ b := a then return some b
-      if let some fn := a.getAppFn.constName? then
-        if let some info ← getProjectionFnInfo? fn then
-          if info.ctorName == ``parse.Input.mk && a.getAppNumArgs == info.numParams + 1 then
-            return some a.appArg!
-    return none
-  let rec prove (frames : Array (Expr × Expr × Expr)) (fuel : Nat) (out : Expr) : MetaM (Option Expr) := do
-    if ← withReducible (isDefEq out start) then
-      return some (← mkAppM ``ScratchFrame.refl #[out])
-    match fuel with
-    | 0 => return none
-    | fuel + 1 =>
-      for (lhs, rhs, frame) in frames do
-        if ← withReducible (isDefEq out lhs) then
-          if let some tail ← prove frames fuel rhs then
-            return some (← mkAppM ``ScratchFrame.trans #[frame, tail])
-      if let some base ← updateBase out then
-        let stepTy ← mkAppM ``ScratchFrame #[out, base]
-        if ← isDefEq stepTy (← mkAppM ``ScratchFrame #[base, base]) then
-          if let some tail ← prove frames fuel (← whnfR base) then
-            let step ← mkExpectedTypeHint (← mkAppM ``ScratchFrame.refl #[base]) stepTy
-            return some (← mkAppM ``ScratchFrame.trans #[step, tail])
-      return none
-  let some h ← prove frames (frames.size + 4) (← whnfR ty.appFn!.appArg!) |
-    throwError "chain_ctx_frame: no chain of frames"
-  goal.assign h
-  pure none
-
-private theorem sc_nested_auxiliary_name_loop_outer_eq (j : U32) :
-    ∀ (self : inductive.Nested) (input : parse.Input) (out : inductive.Nested × parse.Input × U32),
-      inductive.Nested.auxiliary_name_loop self input j = Result.ok out → ScratchFrame out.2.1 input := by
-  partial_induct inductive.Nested.auxiliary_name_loop
-  intro loop ih self input out h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; exact ScratchFrame.refl _)
-    | exact (ih _ _ _ h).trans (ScratchFrame.refl _)
-
-private theorem sc_nested_auxiliary_name_loop_outer_eq'
-    {self : inductive.Nested} {input : parse.Input} {j : U32}
-    {out : inductive.Nested × parse.Input × U32}
-    (h : inductive.Nested.auxiliary_name_loop self input j = Result.ok out) :
-    ScratchFrame out.2.1 input :=
-  sc_nested_auxiliary_name_loop_outer_eq j self input out h
-
-private theorem sc_nested_instantiate_params_outer_eq {ns : inductive.Nested} {s s' : parse.Input}
-    {e : U32} {ps : Slice U32} {r0}
-    (hi : inductive.Nested.instantiate_params ns s e ps = Result.ok (r0, s')) :
-    ScratchFrame s' s := by
-  have hLoop : ∀ (it : core.slice.iter.Iter U32) (s0 : parse.Input) (e0 : U32) (out),
-      inductive.Nested.instantiate_params_loop it s0 e0 = Result.ok out → ScratchFrame out.2 s0 := by
-    partial_induct inductive.Nested.instantiate_params_loop
-    intro loop ih it s0 e0 out hl
-    unwind hl
-    all_goals first
-      | (cases Result.ok_injective hl; exact ScratchFrame.refl _)
-      | exact (ih _ _ _ _ hl).trans (ScratchFrame.refl _)
-  unfold inductive.Nested.instantiate_params at hi
-  unwind hi
-  exact hLoop _ s e (r0, s') hi
-
-private theorem sc_nested_bind_outer_eq {ns : inductive.Nested} {s s' : parse.Input} {e : U32}
-    {b : Bool} {r0}
-    (hb : inductive.Nested.bind ns s e b = Result.ok (r0, s')) :
-    ScratchFrame s' s := by
-  unfold inductive.Nested.bind at hb
-  unwind hb
-  cases Result.ok_injective hb; exact ScratchFrame.refl _
-
-private theorem sc_nested_add_auxiliary_ctor_outer_eq {self : inductive.Nested} {input : parse.Input}
-    {j aux : U32} {idx : Usize} {cn : U32} {us params : Slice U32}
-    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input}
-    (hc : inductive.Nested.add_auxiliary_ctor self input j aux idx cn us params = Result.ok out) :
-    ScratchFrame out.2.2 input := by
-  unfold inductive.Nested.add_auxiliary_ctor at hc
-  unwind hc using [sc_nested_instantiate_params_outer_eq, sc_nested_bind_outer_eq]
-  all_goals (cases Result.ok_injective hc; clear_steps; simp_all only [ScratchFrame, and_self])
-
-private abbrev sc_addAuxOut
-    (out : _root_.Sum (inductive.Nested × parse.Input × alloc.vec.Vec U32)
-      (core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input)) : parse.Input :=
-  match out with | .inl p => p.2.1 | .inr p => p.2.2
-
-private theorem sc_nested_add_auxiliary_loop_outer_eq (us params : Slice U32) (j aux : U32) :
-    ∀ (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter U32))
-      (self : inductive.Nested) (input : parse.Input) (auxctors : alloc.vec.Vec U32)
-      (out : _root_.Sum (inductive.Nested × parse.Input × alloc.vec.Vec U32)
-        (core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input)),
-      inductive.Nested.add_auxiliary_loop us params iter self input j aux auxctors = Result.ok out →
-      ScratchFrame (sc_addAuxOut out) input := by
-  partial_induct inductive.Nested.add_auxiliary_loop
-  intro loop ih iter self input auxctors out hl
-  unwind hl using [sc_nested_add_auxiliary_ctor_outer_eq]
-  all_goals first
-    | (cases Result.ok_injective hl; clear_steps; simp_all only [sc_addAuxOut, ScratchFrame, and_self])
-    | (have h1 := ih _ _ _ _ _ hl; clear_steps; simp_all only [sc_addAuxOut, ScratchFrame, and_self])
-
-private theorem sc_nested_add_auxiliary_loop_outer_eq' {us params : Slice U32} {j aux : U32}
-    {iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter U32)}
-    {self : inductive.Nested} {input : parse.Input} {auxctors : alloc.vec.Vec U32}
-    {out : _root_.Sum (inductive.Nested × parse.Input × alloc.vec.Vec U32)
-      (core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input)}
-    (hl : inductive.Nested.add_auxiliary_loop us params iter self input j aux auxctors = Result.ok out) :
-    ScratchFrame (sc_addAuxOut out) input :=
-  sc_nested_add_auxiliary_loop_outer_eq us params j aux iter self input auxctors out hl
-
-private theorem sc_nested_add_auxiliary_outer_eq {ns0 ns1 : inductive.Nested} {s0 s1 : parse.Input}
-    {j : U32} {us params : Slice U32} {r0 : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (ha : inductive.Nested.add_auxiliary ns0 s0 j us params = Result.ok (r0, ns1, s1)) :
-    ScratchFrame s1 s0 := by
-  have nameFrame {n : inductive.Nested} {i : parse.Input} {j : U32}
-      {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input}
-      (h : inductive.Nested.auxiliary_name n i j = Result.ok out) : ScratchFrame out.2.2 i := by
-    unfold inductive.Nested.auxiliary_name at h
-    unwind h using [sc_nested_auxiliary_name_loop_outer_eq']
-    all_goals (cases Result.ok_injective h; clear_steps; simp_all only [ScratchFrame, and_self])
-  unfold inductive.Nested.add_auxiliary at ha
-  unwind ha using [nameFrame, sc_nested_instantiate_params_outer_eq, sc_nested_bind_outer_eq,
-    sc_nested_add_auxiliary_loop_outer_eq']
-  all_goals (cases Result.ok_injective ha; clear_steps; simp_all only [ScratchFrame, sc_addAuxOut, and_self])
-
-private theorem sc_replace_uncached_loop_outer_eq (e f n : U32) (empty : Bool) (np : Usize) (f1 n1 : U32)
-    (empty1 : Bool) (np1 : Usize) (args : small_args.Arguments) (d : alloc.sync.Arc env.Decl)
-    (all : alloc.vec.Vec U32) (i : U32) (v : alloc.vec.Vec U32) (i1 : U32) (i2 i3 : Usize) (v1 : alloc.vec.Vec U32)
-    (b b1 : Bool) (i4 : Usize) (i5 i6 : U32) (b2 b3 : Bool) (o : Option (alloc.sync.Arc env.Identity))
-    (us : smallvec.SmallVec (Array U32 4#usize) U32) (nested : U32) :
-    ∀ (self : inductive.Nested) (input : parse.Input) (result : Option U32) («at» : Usize)
-      (out : core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input),
-      inductive.Nested.replace_uncached_loop self input e f n empty np f1 n1 empty1 np1 args d all i v i1 i2 i3 v1
-        b b1 i4 i5 i6 b2 b3 o us nested result «at» = Result.ok out →
-      ScratchFrame out.2.2 input := by
-  partial_induct inductive.Nested.replace_uncached_loop
-  intro loop ih self input result atIndex out h
-  unwind h using [sc_nested_add_auxiliary_outer_eq]
-  all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all only [ScratchFrame, and_self])
-    | (have step := ih _ _ _ _ _ h; clear_steps; simp_all only [ScratchFrame, and_self])
-
-private theorem sc_replace_uncached_loop_outer_eq' {self : inductive.Nested} {input : parse.Input}
-    {e f n : U32} {empty : Bool} {np : Usize} {f1 n1 : U32} {empty1 : Bool} {np1 : Usize}
-    {args : small_args.Arguments} {d : alloc.sync.Arc env.Decl} {all : alloc.vec.Vec U32} {i : U32}
-    {v : alloc.vec.Vec U32} {i1 : U32} {i2 i3 : Usize} {v1 : alloc.vec.Vec U32} {b b1 : Bool} {i4 : Usize}
-    {i5 i6 : U32} {b2 b3 : Bool} {o : Option (alloc.sync.Arc env.Identity)}
-    {us : smallvec.SmallVec (Array U32 4#usize) U32} {nested : U32} {result : Option U32} {«at» : Usize}
-    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input}
-    (h : inductive.Nested.replace_uncached_loop self input e f n empty np f1 n1 empty1 np1 args d all i v i1 i2 i3 v1
-        b b1 i4 i5 i6 b2 b3 o us nested result «at» = Result.ok out) :
-    ScratchFrame out.2.2 input := by
-  exact sc_replace_uncached_loop_outer_eq e f n empty np f1 n1 empty1 np1 args d all i v i1 i2 i3 v1
-    b b1 i4 i5 i6 b2 b3 o us nested self input result «at» out h
-
-private theorem sc_nested_new_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
-    {cs0 : Slice inductive.Ctor} {r0} {c c' : nbe.Store}
-    (hn : inductive.Nested.new s c is0 cs0 = Result.ok (r0, s', c')) :
-    ScratchFrame s' s := by
-  unfold inductive.Nested.new inductive.Nested.new_inner at hn
-  unwind hn
-  all_goals (cases Result.ok_injective hn; exact ScratchFrame.refl _)
-
-open Lean Elab Tactic Meta in
-local elab "recursive_ctx_frames " fn:ident ih:ident : tactic => withMainContext do
-  let function ← getLocalDeclFromUserName fn.getId
-  let inductionHypothesis ← getLocalDeclFromUserName ih.getId
-  for decl in (← getLCtx) do
-    if let some (_, lhs, rhs) := decl.type.eq? then
-      if lhs.getAppFn == function.toExpr && rhs.isAppOf ``Result.ok then
-        let args := lhs.getAppArgs.push rhs.appArg!
-        let frame := mkAppN inductionHypothesis.toExpr (args.push decl.toExpr)
-        let frameType ← inferType frame
-        let frameName ← mkFreshUserName (Name.mkSimple "frame")
-        liftMetaTactic1 fun goal => do
-          let (_, goal) ← (← goal.assert frameName frameType frame).intro1P
-          return goal
-
-private theorem sc_nested_replace_outer_eq {ns ns' : inductive.Nested} {s s' : parse.Input}
-    {e : U32} {r0}
-    (hr : inductive.Nested.replace ns s e = Result.ok (r0, ns', s')) :
-    ScratchFrame s' s := by
-  let P (f : inductive.Nested → parse.Input → U32 →
-      Result (core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input)) : Prop :=
-    ∀ n i e out, f n i e = Result.ok out → ScratchFrame out.2.2 i
-  have preserve : P inductive.Nested.replace := by
-    apply inductive.Nested.replace.fixpoint_induct P P
-    · unfold P
-      admissible_ok_imp
-    · unfold P
-      admissible_ok_imp
-    · intro replace ih n i e out h
-      unwind h
-      all_goals recursive_ctx_frames replace ih
-      all_goals (cases Result.ok_injective h; clear_steps; simp_all only [ScratchFrame, and_self])
-    · intro replace ih n i e out h
-      unwind h using [sc_replace_uncached_loop_outer_eq']
-      all_goals recursive_ctx_frames replace ih
-      all_goals first
-        | (simp at h; done)
-        | (have frame := sc_replace_uncached_loop_outer_eq' h; clear_steps;
-           simp_all only [ScratchFrame, and_self])
-        | (cases Result.ok_injective h; clear_steps; simp_all only [ScratchFrame, and_self])
-  exact preserve ns s e (r0, ns', s') hr
-
-private theorem sc_nested_replace_ctors_outer_eq {ns ns' : inductive.Nested} {s s' : parse.Input} {r0}
-    (hr : inductive.Nested.replace_ctors ns s = Result.ok (r0, ns', s')) :
-    ScratchFrame s' s := by
-  have hLoop : ∀ (ns : inductive.Nested) (s : parse.Input) (idx : Usize) (out),
-      inductive.Nested.replace_ctors_loop ns s idx = Result.ok out → ScratchFrame out.2.2 s := by
-    partial_induct inductive.Nested.replace_ctors_loop
-    intro loop ih ns s idx out hl
-    unwind hl using [sc_nested_instantiate_params_outer_eq, sc_nested_replace_outer_eq, sc_nested_bind_outer_eq]
-    all_goals first
-      | (cases Result.ok_injective hl; clear_steps; simp_all only [ScratchFrame, and_self])
-      | (have h1 := ih _ _ _ _ hl; clear_steps; simp_all only [ScratchFrame, and_self])
-  exact hLoop ns s 0#usize (r0, ns', s') hr
-
-private theorem sc_zero_rank_template_outer_eq {i o a b inds ctors skip r}
-    (h : inductive.Nested.new_template i a inds ctors skip = Result.ok (r, o, b)) :
-    ScratchFrame o i := by
-  unfold inductive.Nested.new_template inductive.Nested.new_inner at h
-  unwind h
-  all_goals (cases Result.ok_injective h; exact ScratchFrame.refl _)
-
-private abbrev sc_zeroRankFindInput (out : _root_.Sum (alloc.vec.Vec (Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor) × parse.Input × std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
-    (core.result.Result (alloc.vec.Vec (Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor)) (error_ast.Error error.Diagnostic) × parse.Input × std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global)) :
-    parse.Input := match out with
-  | .inl (_, input, _) | .inr (_, input, _) => input
-
-private theorem sc_zero_rank_find_outer_eq {all aux us ps k_np inds ctors}
-    (n : inductive.Nested) :
-    ∀ it input target store template found out,
-      inductive.Nested.zero_rank_nested_family_loop0_loop0 all aux us ps it n input k_np target inds ctors
-        store template found = Result.ok out → ScratchFrame (sc_zeroRankFindInput out) input := by
-  partial_induct inductive.Nested.zero_rank_nested_family_loop0_loop0
-  intro loop ih it input target store template found out h
-  unwind h using [sc_nested_bind_outer_eq, sc_nested_instantiate_params_outer_eq]
-  all_goals first
-    | (have frame := ih _ _ _ _ _ _ _ h; clear_steps; simp_all only [ScratchFrame, and_self])
-    | (cases Result.ok_injective h; clear_steps; simp_all only [sc_zeroRankFindInput, ScratchFrame, and_self])
-
-private abbrev sc_zeroRankCtorInput (out : _root_.Sum
-    (parse.Input × alloc.vec.Vec inductive.Ind × alloc.vec.Vec inductive.Ctor)
-    (core.result.Result (alloc.vec.Vec (Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor)) (error_ast.Error error.Diagnostic) × parse.Input)) :
-    parse.Input := match out with
-  | .inl (input, _, _) | .inr (_, input) => input
-
-private theorem sc_zero_rank_ctor_input {all input n np target inds j it j' key ps ty nps ni cs rec refl nest names ret il safe partial_ id nps' ni' cs'} :
-    ∀ iter ctors out,
-      inductive.Nested.zero_rank_nested_family_loop0_loop1 all iter n input np target inds ctors j it j'
-        key ps ty nps ni cs rec refl nest names ret il safe partial_ id nps' ni' cs' = Result.ok out →
-      sc_zeroRankCtorInput out = input := by
-  partial_induct inductive.Nested.zero_rank_nested_family_loop0_loop1
-  intro loop ih iter ctors out h
-  unwind h
-  all_goals first
-    | exact ih _ _ _ h
-    | (cases Result.ok_injective h; rfl)
-
-private theorem sc_zero_rank_family_outer_eq {i o n np all aux us ps target target' r}
-    (h : inductive.Nested.zero_rank_nested_family n i np all aux us ps target = Result.ok (r, o, target')) :
-    ScratchFrame o i := by
-  have found {it input target store template pairs out inds ctors}
-      (h : inductive.Nested.zero_rank_nested_family_loop0_loop0 all aux us ps it n input np target inds ctors
-        store template pairs = Result.ok out) : ScratchFrame (sc_zeroRankFindInput out) input :=
-    sc_zero_rank_find_outer_eq n _ _ _ _ _ _ _ h
-  have ctorFrame {iter input target inds ctors j it j' key ps ty nps ni cs rec refl nest names ret il safe partial_ id nps' ni' cs' out}
-      (h : inductive.Nested.zero_rank_nested_family_loop0_loop1 all iter n input np target inds ctors j it j'
-        key ps ty nps ni cs rec refl nest names ret il safe partial_ id nps' ni' cs' = Result.ok out) :
-      sc_zeroRankCtorInput out = input := sc_zero_rank_ctor_input _ _ _ h
-  have loopFrame : ∀ it input (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor) out,
-      inductive.Nested.zero_rank_nested_family_loop0 all aux us ps it n input np target inds ctors = Result.ok out →
-      ScratchFrame out.2.1 input := by
-    partial_induct inductive.Nested.zero_rank_nested_family_loop0
-    intro loop ih it input inds ctors out h0
-    unwind h0 using [sc_zero_rank_template_outer_eq, sc_nested_replace_ctors_outer_eq, found, ctorFrame]
-    all_goals first
-      | (have frame := ih _ _ _ _ _ h0; clear_steps; simp_all only [ScratchFrame, and_self])
-      | (cases Result.ok_injective h0; clear_steps; simp_all only [sc_zeroRankCtorInput, sc_zeroRankFindInput, ScratchFrame, and_self])
-  unfold inductive.Nested.zero_rank_nested_family at h
-  unwind h
-  exact loopFrame _ _ _ _ _ h
-
-private theorem sc_check_zero_rank_loop_input (result : U32) : ∀ (n : inductive.Nested) (i : parse.Input) (g : Usize) out,
-    inductive.Nested.check_zero_rank_loop n i result g = Result.ok out → out.2.1 = i := by
-  partial_induct inductive.Nested.check_zero_rank_loop
-  intro loop ih n i g out h
-  unwind h
-  all_goals first
-    | exact ih _ _ _ _ h
-    | (cases Result.ok_injective h; rfl)
-
-private theorem sc_check_zero_rank_loop_input' {n : inductive.Nested} {i : parse.Input} {result : U32} {g : Usize} {out}
-    (h : inductive.Nested.check_zero_rank_loop n i result g = Result.ok out) : out.2.1 = i :=
-  sc_check_zero_rank_loop_input result _ _ _ _ h
-
-private theorem sc_check_zero_rank_inner_loop1_outer_eq (ngroups : Usize) (groupOf : std.collections.hash.map.HashMap U32 Usize
-    rustc_hash.FxBuildHasher alloc.alloc.Global) (n : inductive.Nested) :
-    ∀ it input edges out,
-      inductive.Nested.check_zero_rank_inner_loop1 it n input ngroups groupOf edges = Result.ok out →
-      ScratchFrame out.2 input := by
-  partial_induct inductive.Nested.check_zero_rank_inner_loop1
-  intro loop ih it input edges out h
-  unwind h using [sc_zero_rank_family_outer_eq]
-  all_goals first
-    | (have frame := ih _ _ _ _ h; chain_ctx_frame)
-    | (cases Result.ok_injective h; chain_ctx_frame)
-
-private theorem sc_check_zero_rank_inner_outer_eq {n : inductive.Nested} {i : parse.Input} {r}
-    (h : inductive.Nested.check_zero_rank_inner n i = Result.ok r) : ScratchFrame r.2 i := by
-  unfold inductive.Nested.check_zero_rank_inner at h
-  unwind h
-  exact sc_check_zero_rank_inner_loop1_outer_eq _ _ _ _ _ _ _ h
-
-private theorem sc_check_zero_rank_outer_eq {i o n result r}
-    (h : inductive.Nested.check_zero_rank n i result = Result.ok (r, o)) : ScratchFrame o i := by
-  unfold inductive.Nested.check_zero_rank at h
-  unwind h using [sc_check_zero_rank_loop_input', sc_check_zero_rank_inner_outer_eq]
-  all_goals (cases Result.ok_injective h; chain_ctx_frame)
-
-private theorem check_zero_rank_context_eq {nst : inductive.Nested} {s s' : parse.Input} {res : U32}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hcall : inductive.Nested.check_zero_rank nst s res = .ok (r, s')) :
-    s'.context = s.context ∧ s'.generations = s.generations :=
-  sc_check_zero_rank_outer_eq hcall
-
-/-! ### Context/generation frame for restore_recursors -/
-
-private theorem ScratchFrame.with_terms (a : parse.Input) (t : term.Terms) : ScratchFrame { a with t } a :=
-  ScratchFrame.refl a
-
-private abbrev SCRestoreAllLoopFrame (f : core.slice.iter.Iter U32 → inductive.Nested → parse.Input → alloc.vec.Vec U32 →
-    Result (core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic) × parse.Input)) : Prop :=
-  ∀ it n i es out, f it n i es = Result.ok out → ScratchFrame out.2 i
-
-private abbrev SCRestoreFrame (f : inductive.Nested → parse.Input → U32 →
-    Result (core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input)) : Prop :=
-  ∀ n i e out, f n i e = Result.ok out → ScratchFrame out.2 i
-
-private abbrev SCRestoreAllFrame (f : inductive.Nested → parse.Input → Slice U32 →
-    Result (core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic) × parse.Input)) : Prop :=
-  ∀ n i es out, f n i es = Result.ok out → ScratchFrame out.2 i
-
-private abbrev SCRestoreLoopFrame (f : inductive.Nested → parse.Input → U32 → U32 → small_args.Arguments →
-    U32 → Bool → U32 → Bool → U32 → U32 → U32 → U32 → Slice U32 → Slice U32 → core.slice.iter.Iter U32 →
-    Result (core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input)) : Prop :=
-  ∀ n i e f0 args a b c d aux nf tm tm' us ps it out,
-    f n i e f0 args a b c d aux nf tm tm' us ps it = Result.ok out → ScratchFrame out.2 i
-
-open Lean Elab Term Meta in
-local elab "sc_induct_premise% " c:term:max i:num : term => do
-  let e ← elabTerm c none
-  synthesizeSyntheticMVarsNoPostponing
-  let ty ← instantiateMVars (← inferType (← instantiateMVars e))
-  forallBoundedTelescope ty (some (i.getNat + 1)) fun xs _ => do
-    let some x := xs[i.getNat]? | throwError "sc_induct_premise%: no premise {i.getNat}"
-    let p ← instantiateMVars (← inferType x)
-    if p.hasAnyFVar (fun id => xs.any (·.fvarId! == id)) then
-      throwError "sc_induct_premise%: the premise depends on earlier premises"
-    return p
-
-private theorem sc_restore_all_loop_frame (rm : Slice (U32 × U32)) :
-    sc_induct_premise% (inductive.Nested.restore.fixpoint_induct rm SCRestoreAllLoopFrame SCRestoreFrame SCRestoreAllFrame
-      SCRestoreLoopFrame) 4 := by
-  intro allLoop restore allFrame restoreFrame it n i es out h
-  unwind h
-  all_goals recursive_ctx_frames restore restoreFrame
-  all_goals first
-    | (have frame := allFrame _ _ _ _ _ h; chain_ctx_frame)
-    | (cases Result.ok_injective h; chain_ctx_frame)
-
-private theorem sc_restore_pair_frame
-    {restore : inductive.Nested → parse.Input → U32 →
-      Result ((core.result.Result U32 (error_ast.Error error.Diagnostic)) × parse.Input)}
-    (hr : SCRestoreFrame restore) (mk : U32 → U32 → expr_ast.Node)
-    {nst : inductive.Nested} {inp inp' : parse.Input} {a b : U32}
-    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (h : (do
-      let (r, input1) ← restore nst inp a
-      match r with
-      | core.result.Result.Ok val =>
-        let (r1, input2) ← restore nst input1 b
-        match r1 with
-        | core.result.Result.Ok val1 =>
-          let (i2, t1) ← term.Terms.node input2.t (mk val val1)
-          Result.ok (core.result.Result.Ok i2, { input2 with t := t1 })
-        | core.result.Result.Err _ => Result.ok (r1, input2)
-      | core.result.Result.Err _ => Result.ok (r, input1)) = Result.ok (r, inp')) :
-    ScratchFrame inp' inp := by
-  obtain ⟨⟨r1, inp1⟩, h1, h⟩ := bind_eq_ok h
-  have f1 : ScratchFrame inp1 inp := hr _ _ _ _ h1
-  cases r1 with
-  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).2; exact f1
-  | Ok _ =>
-    obtain ⟨⟨r2, inp2⟩, h2, h⟩ := bind_eq_ok h
-    have f2 : ScratchFrame inp2 inp := (hr _ _ _ _ h2).trans f1
-    cases r2 with
-    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).2; exact f2
-    | Ok _ =>
-      obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
-      cases (Prod.mk.inj (Result.ok_injective h)).2
-      exact (ScratchFrame.with_terms _ _).trans f2
-
-private theorem sc_restore_let_frame
-    {restore : inductive.Nested → parse.Input → U32 →
-      Result ((core.result.Result U32 (error_ast.Error error.Diagnostic)) × parse.Input)}
-    (hr : SCRestoreFrame restore)
-    {nst : inductive.Nested} {inp inp' : parse.Input} {a b c : U32}
-    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (h : (do
-      let (r, input1) ← restore nst inp a
-      match r with
-      | core.result.Result.Ok val =>
-        let (r1, input2) ← restore nst input1 b
-        match r1 with
-        | core.result.Result.Ok val1 =>
-          let (r2, input3) ← restore nst input2 c
-          match r2 with
-          | core.result.Result.Ok val2 =>
-            let (i, t1) ← term.Terms.node input3.t (expr_ast.Node.Let val val1 val2)
-            Result.ok (core.result.Result.Ok i, { input3 with t := t1 })
-          | core.result.Result.Err _ => Result.ok (r2, input3)
-        | core.result.Result.Err _ => Result.ok (r1, input2)
-      | core.result.Result.Err _ => Result.ok (r, input1)) = Result.ok (r, inp')) :
-    ScratchFrame inp' inp := by
-  obtain ⟨⟨r1, inp1⟩, h1, h⟩ := bind_eq_ok h
-  have f1 : ScratchFrame inp1 inp := hr _ _ _ _ h1
-  cases r1 with
-  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).2; exact f1
-  | Ok _ =>
-    obtain ⟨⟨r2, inp2⟩, h2, h⟩ := bind_eq_ok h
-    have f2 : ScratchFrame inp2 inp := (hr _ _ _ _ h2).trans f1
-    cases r2 with
-    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).2; exact f2
-    | Ok _ =>
-      obtain ⟨⟨r3, inp3⟩, h3, h⟩ := bind_eq_ok h
-      have f3 : ScratchFrame inp3 inp := (hr _ _ _ _ h3).trans f2
-      cases r3 with
-      | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).2; exact f3
-      | Ok _ =>
-        obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
-        cases (Prod.mk.inj (Result.ok_injective h)).2
-        exact (ScratchFrame.with_terms _ _).trans f3
-
-private theorem sc_restore_proj_frame
-    {restore : inductive.Nested → parse.Input → U32 →
-      Result ((core.result.Result U32 (error_ast.Error error.Diagnostic)) × parse.Input)}
-    (hr : SCRestoreFrame restore)
-    {nst : inductive.Nested} {inp inp' : parse.Input} {n1 i a : U32}
-    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (h : (do
-      let (r, input1) ← restore nst inp a
-      match r with
-      | core.result.Result.Ok val =>
-        let (i1, t1) ← term.Terms.node input1.t (expr_ast.Node.Proj n1 i val)
-        Result.ok (core.result.Result.Ok i1, { input1 with t := t1 })
-      | core.result.Result.Err _ => Result.ok (r, input1)) = Result.ok (r, inp')) :
-    ScratchFrame inp' inp := by
-  obtain ⟨⟨r1, inp1⟩, h1, h⟩ := bind_eq_ok h
-  have f1 : ScratchFrame inp1 inp := hr _ _ _ _ h1
-  cases r1 with
-  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).2; exact f1
-  | Ok _ =>
-    obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
-    cases (Prod.mk.inj (Result.ok_injective h)).2
-    exact (ScratchFrame.with_terms _ _).trans f1
-
-private theorem sc_restore_one_frame (rm : Slice (U32 × U32)) :
-    sc_induct_premise% (inductive.Nested.restore.fixpoint_induct rm SCRestoreAllLoopFrame SCRestoreFrame SCRestoreAllFrame
-      SCRestoreLoopFrame) 5 := by
-  intro restore restoreAll restoreLoop oneFrame allFrame loopFrame n i e out h
-  obtain ⟨r, o⟩ := out
-  iterate 3 obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-  have key : (∃ t, s1 = .inl (n, t)) ∨ (∃ r1 inp1, s1 = .inr (r1, inp1) ∧ ScratchFrame inp1 i) := by
-    clear h
-    rename_i nv
-    cases nv
-    case Const =>
-      obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨⟨o, _⟩, -, hs1⟩ := bind_eq_ok hs1
-      cases o with
-      | some _ =>
-        iterate 4 obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨⟨r1, input1⟩, ha, hs1⟩ := bind_eq_ok hs1
-        have fa := (allFrame _ _ _ _ ha).trans (ScratchFrame.with_terms _ _)
-        cases r1 with
-        | Err _ => exact .inr ⟨_, _, (Result.ok_injective hs1).symm, fa⟩
-        | Ok _ =>
-          obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
-          exact .inr ⟨_, _, (Result.ok_injective hs1).symm, (ScratchFrame.with_terms _ _).trans fa⟩
-      | none =>
-        obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨⟨o1, _⟩, -, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
-        have key3 : (∃ x, s3 = .inl x) ∨ (∃ e2, s3 = .inr (.Err e2, i)) := by
-          clear hs1
-          cases o1 with
-          | some _ => exact .inl ⟨_, (Result.ok_injective hs3).symm⟩
-          | none =>
-            obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
-            obtain ⟨⟨o2, _⟩, -, hs3⟩ := bind_eq_ok hs3
-            cases o2 with
-            | none => exact .inl ⟨_, (Result.ok_injective hs3).symm⟩
-            | some _ =>
-              iterate 2 obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
-              obtain ⟨r3, -, hs3⟩ := bind_eq_ok hs3
-              cases r3 with
-              | Err _ =>
-                obtain ⟨e2, -, hs3⟩ := bind_eq_ok hs3
-                exact .inr ⟨e2, (Result.ok_injective hs3).symm⟩
-              | Ok _ =>
-                iterate 3 obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
-                rename_i nv1
-                cases nv1
-                case Const =>
-                  iterate 5 obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
-                  exact .inl ⟨_, (Result.ok_injective hs3).symm⟩
-                all_goals exact (vis_not_ok hs3).elim
-        clear hs3
-        rcases key3 with ⟨_, rfl⟩ | ⟨_, rfl⟩
-        swap
-        · exact .inr ⟨_, _, (Result.ok_injective hs1).symm, ScratchFrame.refl _⟩
-        rcases Layered.Terms.ite_ok hs1 with ⟨-, hs1⟩ | ⟨-, hs1⟩
-        swap
-        · exact .inl ⟨_, (Result.ok_injective hs1).symm⟩
-        obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
-        rcases Layered.Terms.ite_ok hs1 with ⟨-, hs1⟩ | ⟨-, hs1⟩
-        · iterate 2 obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
-          rcases Layered.Terms.ite_ok hs1 with ⟨-, hs1⟩ | ⟨-, hs1⟩ <;>
-          · iterate 5 obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
-            exact .inr ⟨_, _, (Result.ok_injective hs1).symm, ScratchFrame.with_terms _ _⟩
-        · obtain ⟨⟨_, input1⟩, hb, hs1⟩ := bind_eq_ok hs1
-          have fb := sc_nested_bind_outer_eq hb
-          iterate 3 obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
-          obtain ⟨_, hl, hs1⟩ := bind_eq_ok hs1
-          exact .inr ⟨_, _, (Result.ok_injective hs1).symm,
-            ((loopFrame _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl).trans fb).trans (ScratchFrame.with_terms _ _)⟩
-    all_goals exact .inl ⟨_, (Result.ok_injective hs1).symm⟩
-  clear hs1
-  rcases key with ⟨t, rfl⟩ | ⟨r1, inp1, rfl, fr⟩
-  swap
-  · cases Result.ok_injective h
-    exact fr
-  iterate 2 obtain ⟨_, -, h⟩ := bind_eq_ok h
-  rename_i nv
-  cases nv
-  case App => exact (sc_restore_pair_frame oneFrame .App h).trans (ScratchFrame.with_terms _ _)
-  case Lam => exact (sc_restore_pair_frame oneFrame .Lam h).trans (ScratchFrame.with_terms _ _)
-  case Pi => exact (sc_restore_pair_frame oneFrame .Pi h).trans (ScratchFrame.with_terms _ _)
-  case Let => exact (sc_restore_let_frame oneFrame h).trans (ScratchFrame.with_terms _ _)
-  case Proj => exact (sc_restore_proj_frame oneFrame h).trans (ScratchFrame.with_terms _ _)
-  all_goals
-    iterate 3 obtain ⟨_, -, h⟩ := bind_eq_ok h
-    cases (Prod.mk.inj (Result.ok_injective h)).2
-    exact ScratchFrame.with_terms _ _
-
-private theorem sc_restore_loop_frame (rm : Slice (U32 × U32)) :
-    sc_induct_premise% (inductive.Nested.restore.fixpoint_induct rm SCRestoreAllLoopFrame SCRestoreFrame SCRestoreAllFrame
-      SCRestoreLoopFrame) 7 := by
-  intro restore restoreAll restoreLoop oneFrame allFrame loopFrame n i x f args a b c d aux nf tm tm' us ps it out h
-  unwind h
-  all_goals recursive_ctx_frames restore oneFrame
-  all_goals recursive_ctx_frames restoreAll allFrame
-  all_goals first
-    | (have frame := loopFrame _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h; chain_ctx_frame)
-    | (cases Result.ok_injective h; chain_ctx_frame)
-
-private theorem sc_restore_ctx {ns : inductive.Nested} {s s' : parse.Input}
-    {e : U32} {rm : Slice (U32 × U32)} {r0}
-    (hr : inductive.Nested.restore ns s e rm = Result.ok (r0, s')) :
-    ScratchFrame s' s := by
-  have preserve : SCRestoreFrame (fun n i x => inductive.Nested.restore n i x rm) := by
-    apply inductive.Nested.restore.fixpoint_induct rm SCRestoreAllLoopFrame SCRestoreFrame SCRestoreAllFrame SCRestoreLoopFrame
-    · unfold SCRestoreAllLoopFrame; admissible_ok_imp
-    · unfold SCRestoreFrame; admissible_ok_imp
-    · unfold SCRestoreAllFrame; admissible_ok_imp
-    · unfold SCRestoreLoopFrame; admissible_ok_imp
-    · exact sc_restore_all_loop_frame rm
-    · exact sc_restore_one_frame rm
-    · intro allLoop loopFrame n i es out h
-      unwind h
-      exact loopFrame _ _ _ _ _ h
-    · exact sc_restore_loop_frame rm
-  exact preserve ns s e (r0, s') hr
-
-private theorem sc_restore_binders_ctx {n0 : inductive.Nested} {s0 s1 : parse.Input}
-    {e0 : U32} {rm : Slice (U32 × U32)} {r1}
-    (hb : inductive.Nested.restore_binders n0 s0 e0 rm = Result.ok (r1, s1)) :
-    ScratchFrame s1 s0 := by
-  have hBindLoop : ∀ (lam : Bool) (it : core.slice.iter.Iter U32) (s : parse.Input) (e : U32) (out),
-      inductive.Nested.restore_binders_loop rm it n0 s e lam = Result.ok out → ScratchFrame out.2 s := by
-    intro lam
-    partial_induct inductive.Nested.restore_binders_loop
-    intro loop ih it s e out hl
-    unwind hl using [sc_restore_ctx, sc_nested_bind_outer_eq]
-    all_goals first
-      | (cases Result.ok_injective hl; clear_steps; simp_all only [ScratchFrame, and_self])
-      | (have h1 := ih _ _ _ _ hl; clear_steps; simp_all only [ScratchFrame, and_self])
-  unfold inductive.Nested.restore_binders at hb
-  unwind hb
-  all_goals exact hBindLoop _ _ s0 e0 (r1, s1) hb
-
-private abbrev scRrOut
-    (out : _root_.Sum (inductive.Nested × parse.Input × alloc.vec.Vec env.Rule)
-      (core.result.Result env.Decl (error_ast.Error error.Diagnostic) × parse.Input)) : parse.Input :=
-  match out with | .inl (_, s1, _) => s1 | .inr (_, s1) => s1
-
-private theorem sc_restore_recursor_loop_ctx {rm : Slice (U32 × U32)}
-    {it : alloc.vec.into_iter.IntoIter env.Rule} {n0 : inductive.Nested} {s0 : parse.Input}
-    {rs : alloc.vec.Vec env.Rule}
-    {out : _root_.Sum (inductive.Nested × parse.Input × alloc.vec.Vec env.Rule)
-      (core.result.Result env.Decl (error_ast.Error error.Diagnostic) × parse.Input)}
-    (hl : inductive.Nested.restore_recursor_loop rm it n0 s0 rs = Result.ok out) :
-    ScratchFrame (scRrOut out) s0 := by
-  have hL : ∀ (it : alloc.vec.into_iter.IntoIter env.Rule)
-      (s : parse.Input) (rs : alloc.vec.Vec env.Rule) (out),
-      inductive.Nested.restore_recursor_loop rm it n0 s rs = Result.ok out →
-      ScratchFrame (scRrOut out) s := by
-    partial_induct inductive.Nested.restore_recursor_loop
-    intro loop ih it s rs out h0
-    unwind h0 using [sc_restore_binders_ctx]
-    all_goals first
-      | (cases Result.ok_injective h0; clear_steps; simp_all only [scRrOut, ScratchFrame, and_self])
-      | (have h1 := ih _ _ _ _ h0; clear_steps; simp_all only [scRrOut, ScratchFrame, and_self])
-  exact hL it s0 rs out hl
-
-private theorem sc_restore_recursor_ctx {n0 : inductive.Nested} {s0 s1 : parse.Input}
-    {d : env.Decl} {rm : Slice (U32 × U32)} {r1}
-    (h1 : inductive.Nested.restore_recursor n0 s0 d rm = Result.ok (r1, s1)) :
-    ScratchFrame s1 s0 := by
-  unfold inductive.Nested.restore_recursor at h1
-  unwind h1 using [sc_restore_binders_ctx, sc_restore_recursor_loop_ctx]
-  all_goals first
-    | (simp at h1; done)
-    | (cases Result.ok_injective h1; clear_steps; simp_all only [scRrOut, ScratchFrame, and_self])
-
-private theorem restore_recursors_context_eq {ns : inductive.Nested} {s s' : parse.Input}
-    {gen : alloc.vec.Vec env.Decl} {rm : Slice (U32 × U32)} {r0}
-    (hrr : inductive.Nested.restore_recursors ns s gen rm = Result.ok (r0, s')) :
-    s'.context = s.context ∧ s'.generations = s.generations := by
-  have hRestAll : ∀ (it : alloc.vec.into_iter.IntoIter env.Decl)
-      (s0 : parse.Input) (rs : alloc.vec.Vec env.Decl) (out),
-      inductive.Nested.restore_recursors_loop rm it ns s0 rs = Result.ok out → ScratchFrame out.2 s0 := by
-    partial_induct inductive.Nested.restore_recursors_loop
-    intro loop ih it s0 rs out hl
-    unwind hl using [sc_restore_recursor_ctx]
-    all_goals first
-      | (cases Result.ok_injective hl; clear_steps; simp_all only [ScratchFrame, and_self])
-      | (have h1 := ih _ _ _ _ hl; clear_steps; simp_all only [ScratchFrame, and_self])
-  unfold inductive.Nested.restore_recursors at hrr
-  unwind hrr
-  exact hRestAll _ s _ (r0, s') hrr
 
 /-! ### Identity-none facts for generated declarators -/
 
@@ -33508,17 +32687,6 @@ private theorem sc_recursor_declarations_identity {ck ck' : check.Checker}
         cases Result.ok_injective h
         exact sc_recursors_declarations_identity declarations
 
-private theorem sc_recursor_declarations_identity_all {ck ck' : check.Checker}
-    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
-    {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))} {recnames recps levels : Slice U32}
-    {kFlag : Bool} {elim : U32} {r : core.result.Result (alloc.vec.Vec env.Decl) (error_ast.Error error.Diagnostic)}
-    (h : inductive.recursor_declarations ck inds ctors shapes recnames recps levels kFlag elim =
-      .ok (r, ck')) :
-    ∀ recs, r = .Ok recs → ∀ d ∈ recs.val, d.identity = none := by
-  intro recs hr
-  rw [hr] at h
-  exact sc_recursor_declarations_identity h
-
 private theorem sc_generate_inner_identity_all
     {inp out : parse.Input} {checks checksOut : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {names : Slice U32}
@@ -33558,16 +32726,6 @@ private theorem sc_generate_identity_all
     rw [mapCall, hr1, hr]
   have hr0 := Layered.Check.map_err_ok_inv hmapOk
   exact sc_generate_inner_identity_all inner decls recursive reflexive result indexLevels hr0
-
-private theorem sc_restore_recursors_identity_all {self : inductive.Nested} {input : parse.Input}
-    {generated : alloc.vec.Vec env.Decl} {recmap : Slice (U32 × U32)}
-    {r : core.result.Result (alloc.vec.Vec env.Decl) (error_ast.Error error.Diagnostic)} {input' : parse.Input}
-    (h : inductive.Nested.restore_recursors self input generated recmap = .ok (r, input')) :
-    ∀ restored' : alloc.vec.Vec env.Decl,
-      r = .Ok restored' → ∀ d ∈ restored'.val, d.identity = none := by
-  intro restored' hr
-  rw [hr] at h
-  exact sc_restore_recursors_identity h
 
 private theorem sc_generate_auxiliary_identity_all
     {input out : parse.Input} {checks checks' : nbe.Store} {nested : inductive.Nested}
@@ -33936,23 +33094,6 @@ private theorem generate_nested_reply_identity_none
                         saved recursive0 reflexive0 result0 indexLevels0 restored rfl
                     exact sc_generate_nested_tail hid hgen
 
-private theorem sc_nested_recursor_names_outer_eq {ns : inductive.Nested} {s s' : parse.Input}
-    {is0 : Slice inductive.Ind} {rn : Slice U32} {r0}
-    (hr : inductive.Nested.recursor_names ns s is0 rn = Result.ok (r0, s')) :
-    ScratchFrame s' s := by
-  have hLoop : ∀ (it : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter inductive.Ind))
-      (s : parse.Input) (v1 : alloc.vec.Vec U32) (v2 : alloc.vec.Vec (U32 × U32)) (out),
-      inductive.Nested.recursor_names_loop is0 it ns s v1 v2 = Result.ok out → ScratchFrame out.2 s := by
-    partial_induct inductive.Nested.recursor_names_loop
-    intro loop ih it s v1 v2 out hl
-    unwind hl
-    all_goals first
-      | (cases Result.ok_injective hl; exact ScratchFrame.refl _)
-      | exact (ih _ _ _ _ _ hl).trans (ScratchFrame.refl _)
-  unfold inductive.Nested.recursor_names at hr
-  unwind hr
-  exact hLoop _ s _ _ (r0, s') hr
-
 private theorem declare_inductives_loop_progress (inds : Slice inductive.Ind)
     (rec : Bool) (res : U32) (names : alloc.vec.Vec U32) :
     ∀ iter inp out, inductive.declare_inductives_loop inds iter inp rec res names = .ok out →
@@ -34051,7 +33192,7 @@ private theorem with_saved_decls_gen_aux_reply_progress {s s' : parse.Input}
             | Ok _ =>
               cases Result.ok_injective hmapR
               cases Result.ok_injective auxiliary
-              have hfRest := restore_recursors_context_eq hrest
+              have hfRest := Layered.Check.nested_restore_recursors_context_eq hrest
               have hpFinal : ContextProgress mid checked := ContextProgress.of_eq hfRest.1 hfRest.2
               exact hpFinal.trans (hpLev.trans hpGen)
     exact (hpRef.trans hpRest).trans (hpAux.trans (ContextProgress.of_eq rfl rfl))
@@ -34079,13 +33220,13 @@ private theorem generate_nested_reply_progress {reply : env.Environment → Decl
   | true =>
     simp only [↓reduceIte] at hcall
     obtain ⟨⟨opened, input1, checks1⟩, opening, hcall⟩ := bind_eq_ok hcall
-    have hf1 := sc_nested_new_outer_eq opening
+    have hf1 := Layered.Check.nested_new_context_eq opening
     have hp1 : ContextProgress input1 s := ContextProgress.of_eq hf1.1 hf1.2
     cases opened with
     | Err _ => cases Result.ok_injective hcall
     | Ok start =>
       obtain ⟨⟨discovered, nst, input2⟩, replaced, hcall⟩ := bind_eq_ok hcall
-      have hf2 := sc_nested_replace_ctors_outer_eq replaced
+      have hf2 := Layered.Check.nested_replace_ctors_context_eq replaced
       have hp2 : ContextProgress input2 input1 := ContextProgress.of_eq hf2.1 hf2.2
       cases discovered with
       | Err _ => cases Result.ok_injective hcall
@@ -34101,7 +33242,7 @@ private theorem generate_nested_reply_progress {reply : env.Environment → Decl
             cases Result.ok_injective hcall
           · obtain ⟨nst', _, hcall⟩ := bind_eq_ok hcall
             obtain ⟨⟨allocated, input3⟩, allocation, hcall⟩ := bind_eq_ok hcall
-            have hf3 := sc_nested_recursor_names_outer_eq allocation
+            have hf3 := Layered.Check.nested_recursor_names_context_eq allocation
             have hp3 : ContextProgress input3 input2 := ContextProgress.of_eq hf3.1 hf3.2
             cases allocated with
             | Err _ => cases Result.ok_injective hcall
@@ -34114,7 +33255,7 @@ private theorem generate_nested_reply_progress {reply : env.Environment → Decl
                 obtain ⟨rec0, refl0, res0, indexes0, restored⟩ := callback
                 have hp4 := with_saved_decls_gen_aux_reply_progress saved
                 obtain ⟨⟨rank, input5⟩, zero, hcall⟩ := bind_eq_ok hcall
-                have hf5 := check_zero_rank_context_eq zero
+                have hf5 := Layered.Check.check_zero_rank_context_eq zero
                 have hp5 : ContextProgress input5 input4 := ContextProgress.of_eq hf5.1 hf5.2
                 cases rank with
                 | Err _ => cases Result.ok_injective hcall
@@ -34236,63 +33377,11 @@ private theorem denotesName_nonzero_ne_anon {s : parse.Input} {n : U32} {nm : Mo
   have heqVal := congrArg UScalar.val heq
   omega
 
-private theorem forall₂_mem_left_in {α β : Type} {R : α → β → Prop}
-    {xs : List α} {ys : List β} (h : List.Forall₂ R xs ys) {a : α} (ha : a ∈ xs) :
-    ∃ b ∈ ys, R a b := by
-  induction h with
-  | nil => cases ha
-  | cons hxy _ ih =>
-    rcases List.mem_cons.mp ha with rfl | htail
-    · exact ⟨_, List.mem_cons_self, hxy⟩
-    · obtain ⟨b, hb, hr⟩ := ih htail
-      exact ⟨b, List.mem_cons_of_mem _ hb, hr⟩
-
-private theorem forall₂_mem_right_in {α β : Type} {R : α → β → Prop}
-    {xs : List α} {ys : List β} (h : List.Forall₂ R xs ys) {b : β} (hb : b ∈ ys) :
-    ∃ a ∈ xs, R a b := by
-  induction h with
-  | nil => cases hb
-  | cons hxy _ ih =>
-    rcases List.mem_cons.mp hb with rfl | htail
-    · exact ⟨_, List.mem_cons_self, hxy⟩
-    · obtain ⟨a, ha, hr⟩ := ih htail
-      exact ⟨a, List.mem_cons_of_mem _ ha, hr⟩
-
-private theorem deferred_indices_snoc_fin (es : List Model.Entry) (e : Model.Entry) :
-    deferredIndices (es ++ [e]) =
-      deferredIndices es ++ (if e.checked then [] else [es.length]) := by
-  have forget (xs : List Model.Entry) :
-      deferredIndices xs = (List.finRange xs.length).filterMap
-        (fun i => if (xs[i.val]?).any (fun row => !row.checked) then some i.val else none) := by
-    unfold deferredIndices
-    congr 1; funext i
-    rw [List.getElem?_eq_getElem i.isLt]
-    cases h : xs[i.val].checked <;> simp [Option.any, h]
-  rw [forget, forget]
-  rw [show (es ++ [e]).length = es.length + 1 by simp]
-  rw [List.finRange_succ_last, List.filterMap_append, List.filterMap_map]
-  congr 1
-  · congr 1; funext i
-    simp
-  · simp only [List.filterMap_cons, List.filterMap_nil, Fin.val_last, List.getElem?_append_right (Nat.le_refl _),
-      Nat.sub_self, List.getElem?_cons_zero]
-    cases hc : e.checked <;> simp [Option.any, hc]
-
 private theorem foldl_add_length (acc : Nat) (ts : List Model.IndDecl) :
     ts.foldl (fun a t => a + t.ctors.length) acc = acc + (ts.map (·.ctors.length)).sum := by
   induction ts generalizing acc with
   | nil => simp
   | cons t ts ih => simp only [List.foldl_cons, List.map_cons, List.sum_cons, ih]; omega
-
-private theorem forall₂_getElem?_left {α β : Type} {R : α → β → Prop}
-    {xs : List α} {ys : List β} (h : List.Forall₂ R xs ys) {j : Nat} {a : α}
-    (ha : xs[j]? = some a) : ∃ b, ys[j]? = some b ∧ R a b := by
-  induction h generalizing j with
-  | nil => simp at ha
-  | cons hxy _ ih =>
-    cases j with
-    | zero => simp at ha; subst ha; exact ⟨_, rfl, hxy⟩
-    | succ k => exact ih ha
 
 private theorem forall₂_getElem?_right {α β : Type} {R : α → β → Prop}
     {xs : List α} {ys : List β} (h : List.Forall₂ R xs ys) {j : Nat} {b : β}
@@ -34395,7 +33484,7 @@ private theorem block_finish_fresh_model
     have hjI : j < inds.val.length := hfront.primaryCount ▸ hj
     let i := inds.val[j]'hjI
     have hiMem : i ∈ inds.val := List.getElem_mem hjI
-    have hdenI := forall₂_getElem?_left hfront.denotes.2.2.2.2.2.2.2.2
+    have hdenI := Layered.Check.forall₂_getElem?_some hfront.denotes.2.2.2.2.2.2.2.2
       (List.getElem?_eq_getElem hjI)
     obtain ⟨t, ht, hsig, -⟩ := hdenI
     have htEq : t = b.types[j]'hj := by rw [List.getElem?_eq_getElem hj] at ht; exact Option.some.inj ht.symm
@@ -34415,8 +33504,8 @@ private theorem block_finish_fresh_model
     intro ic hic
     obtain ⟨t, htMem, hic'⟩ := List.mem_flatMap.mp hic
     obtain ⟨cd, hcdMem, rfl⟩ := List.mem_map.mp hic'
-    obtain ⟨ind, hindMem, hrel⟩ := forall₂_mem_right_in hfront.denotes.2.2.2.2.2.2.2.2 htMem
-    obtain ⟨p, hpMem, hcsig, -⟩ := forall₂_mem_right_in hrel.2.2.2.2.2.2.2.2 hcdMem
+    obtain ⟨ind, hindMem, hrel⟩ := Layered.Check.forall₂_mem_right_mem hfront.denotes.2.2.2.2.2.2.2.2 _ htMem
+    obtain ⟨p, hpMem, hcsig, -⟩ := Layered.Check.forall₂_mem_right_mem hrel.2.2.2.2.2.2.2.2 _ hcdMem
     have hpFilt : p.1 ∈ ctors.val.filter (fun c => c.induct == ind.d.«name») := by
       obtain ⟨j, hj, hpEq⟩ := List.mem_zipIdx hpMem
       exact hpEq ▸ List.getElem_mem (by omega)
@@ -34460,7 +33549,7 @@ private theorem block_finish_fresh_model
           exact hct
       have hrMemSlice : r ∈ (rs.drop b.types.length).take (totalCtorsT b) :=
         List.mem_of_getElem? hdropPos
-      obtain ⟨ic, hicMem, hsig, _⟩ := forall₂_mem_right_in hctorRel hrMemSlice
+      obtain ⟨ic, hicMem, hsig, _⟩ := Layered.Check.forall₂_mem_right_mem hctorRel _ hrMemSlice
       rw [← hsig.1]
       exact hfrontCtor ic hicMem
     · obtain ⟨d, hdGet, hdDen⟩ := forall₂_getElem?_right hdenCur hpos
@@ -34521,7 +33610,7 @@ private theorem block_finish_mentions
       · obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hdC
         exact (hfront.inputs.2.2.2 c hc).1
     rw [hSafeEq, ← hfirstEq, hdu]; rfl
-  obtain ⟨rRow, _, hrRowDen⟩ := forall₂_mem_left_in hdenCur hd
+  obtain ⟨rRow, _, hrRowDen⟩ := Layered.Check.forall₂_mem_left_mem hdenCur hd
   have hmentCur : MentionsName cur.t d.ty m :=
     (MentionsName.iff_of_denotes_mono harenasCurS' hrRowDen.type).mp hmentS'
   obtain ⟨d0, hd0, hu0, hp0⟩ := hsafeMentions hsafe d hdFC m hmentCur
@@ -34565,7 +33654,7 @@ private theorem block_finish_safe_refs
       have := hunsafeAll hs r hrMem
       rw [hru] at this; cases this
     | true =>
-      obtain ⟨d, hdMem, hdDen⟩ := forall₂_mem_right_in hdenS' hrMem
+      obtain ⟨d, hdMem, hdDen⟩ := Layered.Check.forall₂_mem_right_mem hdenS' _ hrMem
       obtain ⟨m, hment, hmnm⟩ :=
         denotesTerm_mentions_handle hdDen.type nm (toClosedDExpr_constNames_mem_mentions hclosed nm hnm)
       have hdKind : isInductiveKind d.kind ∨ isConstructorKind d.kind := by
@@ -34594,7 +33683,7 @@ private theorem block_finish_safe_refs
         exact ⟨r', List.mem_append_left _ hr'Log,
           DenotesName.functional (hin.store.envRows.names m d' hg ▸ hr'DenS'.name) hmnm,
           hr'Safe.1, hr'Safe.2⟩
-      · obtain ⟨r', hr'Rs, hr'Den⟩ := forall₂_mem_left_in hdenS' hd'Mem
+      · obtain ⟨r', hr'Rs, hr'Den⟩ := Layered.Check.forall₂_mem_left_mem hdenS' hd'Mem
         have hr'Safe : r'.unsafeFlag = false ∧ r'.partialFlag = false :=
           ⟨by rw [← hr'Den.unsafeEq]; exact hu', by rw [← hr'Den.partialEq]; exact hp'⟩
         exact ⟨r', List.mem_append_right _ (List.mem_filter.mpr ⟨hr'Rs, by simp [Model.Row.safe, hr'Safe.1, hr'Safe.2]⟩),
@@ -34622,7 +33711,7 @@ private theorem block_finish_partial_shape
     Result.ok_injective ((hrowsS'.map n).symm.trans hd)
   rcases (htableIff n d).mp hrow with hg | ⟨hdMem, -⟩
   · exact hpartIn n d ((hrowsS₁.map n).trans (congrArg Result.ok hg)) hpart
-  · obtain ⟨r, hrMem, hrDen⟩ := forall₂_mem_left_in hdenS' hdMem
+  · obtain ⟨r, hrMem, hrDen⟩ := Layered.Check.forall₂_mem_left_mem hdenS' hdMem
     have hpf := hpartFalse r hrMem
     rw [← hrDen.partialEq, hpart] at hpf
     cases hpf
@@ -34899,7 +33988,7 @@ private theorem block_finish_decls_closed
     rcases (htableIff n d).mp hR' with hg | ⟨-, heq⟩
     · rw [hnone] at hg; cases hg
     · exact heq
-  obtain ⟨rRow, hrRowMem, hrRowDen⟩ := forall₂_mem_left_in hdenS' hdMem
+  obtain ⟨rRow, hrRowMem, hrRowDen⟩ := Layered.Check.forall₂_mem_left_mem hdenS' hdMem
   have hdPartFalse : d.«partial» = false := hrRowDen.partialEq.trans (hpartFalse rRow hrRowMem)
   obtain ⟨hrmTy, hrmRules⟩ := hrootMarked n (hnameEq ▸ hallUsed d hdMem) d hR'
   refine ⟨fun hp => by (rw [hdPartFalse] at hp; cases hp), ?_, ?_⟩
@@ -34908,7 +33997,7 @@ private theorem block_finish_decls_closed
     rcases hdMem with (hdF | hdC) | hdG
     · obtain ⟨⟨i, lv⟩, hpair, rfl⟩ := List.mem_map.mp hdF
       have hi : i ∈ inds.val := (List.of_mem_zip hpair).1
-      obtain ⟨t, _, hrel⟩ := forall₂_mem_left_in hfront.denotes.2.2.2.2.2.2.2.2 hi
+      obtain ⟨t, _, hrel⟩ := Layered.Check.forall₂_mem_left_mem hfront.denotes.2.2.2.2.2.2.2.2 hi
       simp only [declMeta, blockFinalFormerRow] at hm
       rcases List.mem_append.mp hm with hmc | hma
       · rw [hrel.2.2.2.2.1] at hmc
@@ -35172,7 +34261,7 @@ private theorem block_finish_rep_jobs
   have hkeep : ∀ n d, g.rows n = some d → rows' n = some d := fun n d h => (htableIff n d).mpr (.inl h)
   have hix : deferredIndices k'.entries = deferredIndices k.entries := by
     change deferredIndices (k.entries ++ [entry]) = _
-    simp only [deferred_indices_snoc_fin, entry, ↓reduceIte, List.append_nil]
+    simp only [deferred_indices_snoc, entry, ↓reduceIte, List.append_nil]
   have hlen : s'.jobs.val.length = (deferredIndices k'.entries).length := by
     rw [hs'Jobs, hix]; exact hin.jobs.model.lenEq
   refine ⟨?_, ?_, ?_, hlen, ?_⟩
@@ -35291,7 +34380,7 @@ private theorem block_finish_layout_facts
       rw [hsub, List.getElem?_append_right (by omega), hlenC]
       have hsub2 : Model.totalCtorsT b + j - Model.totalCtorsT b = j := by omega
       rw [hsub2, List.getElem?_eq_getElem hj]
-    exact forall₂_getElem?_left hden hgetD
+    exact Layered.Check.forall₂_getElem?_some hden hgetD
   have hdkRec : ∀ {d : env.Decl} {r : Model.Row}, DenotesRow cur' d r →
       (∃ np ni nm nmin rules kFlag ind, r.kind = .recursor np ni nm nmin rules kFlag ind) →
       ∃ np ni nm nmin rules kFlag ind, d.kind = .Recursor np ni nm nmin rules kFlag ind := by
@@ -35450,32 +34539,17 @@ private theorem block_stage_finish {s₁ taken cur cur' out s' : parse.Input} {k
     | true => left; obtain ⟨-, syn, -, -, -, hpos, -⟩ := hsafeR hs; exact ⟨syn, hpos⟩
     | false => right; exact (hunsafeR hs).1
   have hfreshM := block_finish_fresh_model hfront hidxLen hdenCur hgenFresh hnonzero hlayoutOr
-  have hallUsed : ∀ d ∈ allFinal, used'.Mem d.«name» := by
-    intro d hd
-    rw [hused]
-    simp only [allFinal, FinalRows, List.mem_append] at hd
-    rcases hd with (hdF | hdC) | hdG
-    · left
-      rw [hfront.used]
-      obtain ⟨⟨i, lv⟩, hpair, rfl⟩ := List.mem_map.mp hdF
-      exact List.mem_append_left _ (List.mem_map_of_mem (List.of_mem_zip hpair).1)
-    · left
-      rw [hfront.used]
-      obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hdC
-      exact List.mem_append_right _ (List.mem_map_of_mem (by simpa [vec_deref_val] using hc))
-    · exact .inr ⟨d, hdG, rfl⟩
+  have hallUsed : ∀ d ∈ allFinal, used'.Mem d.«name» :=
+    block_final_rows_used (first := first) (recursive := recursive) (reflexive := reflexive)
+      (nested := nested) (result := result) (idx := idx) hfront.used hused
+  have hndProv : (allProv.map (·.«name»)).Nodup :=
+    block_prov_rows_nodup hidxLen hS7.nodupFinal
+  have hprovIff := rowsAfter_iff_of_nodup_fresh hndProv hfreshProv
   have hvalSafe := (validate_all_safe hvalid hS7.storeCur'.envRows hS7.storeCur'.keys.tables.1).2.2.2.1
   have hreservedSafeNew : ∀ d ∈ allFinal, ∀ text, arenaCell s'.env.names d.«name».val = some text →
       text ∈ reservedTexts → d.unsafe_ = false ∧ d.«partial» = false := by
     intro d hd text hcell hres
-    have hmemU : d.«name» ∈ used'.map.contents.entries.map Prod.fst := by
-      have hm := hallUsed d hd
-      unfold NameSet.Mem at hm
-      obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hm
-      unfold KernelModel.FiniteMap.lookup at hv
-      obtain ⟨p, hpFind, rfl⟩ := Option.map_eq_some_iff.mp hv
-      exact List.mem_map.mpr ⟨p, List.mem_of_find?_eq_some hpFind,
-        decide_eq_true_eq.mp (by simpa using List.find?_some hpFind)⟩
+    have hmemU : SetMem used' d.«name» := setMem_of_nameSet_mem (hallUsed d hd)
     obtain ⟨d0, hd0, hsafe0⟩ := hvalSafe d.«name» hmemU
     have hdEq : d0 = d := by
       have h1 := (hS7.tableIff d.«name» d).mpr (.inr ⟨hd, rfl⟩)
@@ -35492,15 +34566,8 @@ private theorem block_stage_finish {s₁ taken cur cur' out s' : parse.Input} {k
       have hliveCur := (hsafeR hs).1.stageLive
       intro d hd
       have hmemProv : d ∈ allProv := List.mem_append_right _ hd
-      have hrowProv : rowsAfter g.rows allProv d.«name» = some d := by
-        have hndProv : (allProv.map (·.«name»)).Nodup := by
-          have hfEq : (blockFinalFormerRows inds.val recursive reflexive nested result idx.val).map (·.«name») =
-              (blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx).map (·.«name») := by
-            rw [blockFinalFormerRows_names hidxLen, blockFormerRows_names (by simpa [vec_deref_val] using hidxLen)]
-            simp [vec_deref_val]
-          have hndF := hS7.nodupFinal
-          simpa only [allProv, ProvRows, List.map_append, ← hfEq] using hndF
-        exact (rowsAfter_iff_of_nodup_fresh hndProv hfreshProv d.«name» d).mpr (.inr ⟨hmemProv, rfl⟩)
+      have hrowProv : rowsAfter g.rows allProv d.«name» = some d :=
+        (hprovIff d.«name» d).mpr (.inr ⟨hmemProv, rfl⟩)
       exact ⟨hliveCur.tyClosed d.«name» d hrowProv,
         fun np ni nm nmin rules kFlag ind hk r hr =>
           hliveCur.rhsClosed d.«name» d np ni nm nmin rules kFlag ind r hrowProv hk hr⟩
@@ -35509,7 +34576,7 @@ private theorem block_stage_finish {s₁ taken cur cur' out s' : parse.Input} {k
         rw [hS7.s'Eq]; dsimp only; rw [hS7.outEnv, hS7.cur'Env.1]
       have hallUnsafe : ∀ d ∈ allFinal, d.unsafe_ = true := by
         intro d hd
-        obtain ⟨r, hrMem, hrDen⟩ := forall₂_mem_left_in hS7.denotesS' hd
+        obtain ⟨r, hrMem, hrDen⟩ := Layered.Check.forall₂_mem_left_mem hS7.denotesS' hd
         exact hrDen.unsafeEq.trans (hunsafeAll hs r hrMem)
       refine (hunsafeR hs).2 ?_ ?_
       · intro i hi text hcell hres
@@ -35546,7 +34613,7 @@ private theorem block_stage_finish {s₁ taken cur cur' out s' : parse.Input} {k
     · exact (hclosedGen d hdG).1
   have hresCoreAll : ∀ r ∈ rs, ReservedRowCore (Model.logical k.entries) r := by
     intro r hr
-    obtain ⟨d, hdMem, hdDen⟩ := forall₂_mem_right_in hS7.denotesCur' hr
+    obtain ⟨d, hdMem, hdDen⟩ := Layered.Check.forall₂_mem_right_mem hS7.denotesCur' _ hr
     obtain ⟨t_d, t_d', htPhys, htPre, htScope, _, hvalD⟩ := hS7.eachValidated d hdMem
     let s_d : parse.Input := { cur' with t := t_d }
     have hdenSd : DenotesRow s_d d r :=
@@ -35622,31 +34689,7 @@ private theorem block_stage_finish {s₁ taken cur cur' out s' : parse.Input} {k
       exact fun r hr => block_reserved_nested_zero hpos hresCoreAll hformerPos hr
     | false =>
       exact fun r hr => reservedOK_of_core_unsafe (hresCoreAll r hr) (hunsafeAll hs r hr)
-  have hprovToFinalFlags : ∀ h d,
-      rowsAfter g.rows allProv h = some d →
-      ∃ d', rows' h = some d' ∧ d'.unsafe_ = d.unsafe_ ∧ d'.«partial» = d.«partial» := by
-    have hndProv : (allProv.map (·.«name»)).Nodup := by
-      have hfEq : (blockFinalFormerRows inds.val recursive reflexive nested result idx.val).map (·.«name») =
-          (blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx).map (·.«name») := by
-        rw [blockFinalFormerRows_names hidxLen, blockFormerRows_names (by simpa [vec_deref_val] using hidxLen)]
-        simp [vec_deref_val]
-      have hndF := hS7.nodupFinal
-      simpa only [allProv, ProvRows, List.map_append, ← hfEq] using hndF
-    have hprovIff := rowsAfter_iff_of_nodup_fresh hndProv hfreshProv
-    intro h d hd
-    rcases (hprovIff h d).mp hd with hg | ⟨hdMem, rfl⟩
-    · exact ⟨d, (hS7.tableIff h d).mpr (.inl hg), rfl, rfl⟩
-    · simp only [allProv, ProvRows, List.mem_append] at hdMem
-      rcases hdMem with (hdF | hdC) | hdG
-      · obtain ⟨⟨i, lv⟩, hpair, rfl⟩ := List.mem_map.mp hdF
-        have hpair' : (i, lv) ∈ inds.val.zip idx.val := by simpa [vec_deref_val] using hpair
-        let d' := blockFinalFormerRow i recursive reflexive nested result lv
-        have hd'Mem : d' ∈ allFinal :=
-          List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨(i, lv), hpair', rfl⟩))
-        exact ⟨d', (hS7.tableIff i.d.«name» d').mpr (.inr ⟨hd'Mem, rfl⟩), rfl, rfl⟩
-      · exact ⟨d, (hS7.tableIff d.«name» d).mpr (.inr ⟨List.mem_append_left _ (List.mem_append_right _ hdC), rfl⟩),
-          rfl, rfl⟩
-      · exact ⟨d, (hS7.tableIff d.«name» d).mpr (.inr ⟨List.mem_append_right _ hdG, rfl⟩), rfl, rfl⟩
+  have hprovToFinalFlags := block_prov_to_final_flags hprovIff hS7.tableIff
   have hmentions := block_finish_mentions hfront hS7.arenasCurS' hprovToFinalFlags
     (fun hs => (hsafeR hs).2.choose_spec.2.2.2.2.1) hdenCur hgenKindRec
   have hsafeRefs := block_finish_safe_refs (sp := sp) hin hS7.arenasS1S' hS7.denotesS' hS7.tableIff hmentions hunsafeAll
