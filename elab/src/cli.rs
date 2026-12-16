@@ -3780,7 +3780,8 @@ impl Workspace {
                 && has_uncovered_scheduled
                 && exact_hits.len() >= WS_PREFIX_MIN_MODULES
             {
-                select_or_create_ws_prefix_set(&base_set, &cache, &exact_hits, &uncached_names, cfg.no_olean)
+                let prefix_hits = common_ws_prefix_hits(&unbuilt, &exact_hits, &uncached_names);
+                select_or_create_ws_prefix_set(&base_set, &cache, &prefix_hits, cfg.no_olean)
             } else {
                 None
             };
@@ -6367,19 +6368,88 @@ struct SelectedWsSet {
     stand_in: rustc_hash::FxHashMap<String, bool>,
 }
 
+/// Restrict `exact_hits` to modules that are downward-closed within `exact_hits` and transitively
+/// imported by every module in `uncached_names`, so a workspace prefix set never exposes sibling
+/// declarations outside an uncached module's import closure.
+fn common_ws_prefix_hits<'a>(
+    unbuilt: &[&crate::build::plan::Module],
+    exact_hits: &[(&'a str, &'a crate::build::user_cache::Entry)],
+    uncached_names: &rustc_hash::FxHashSet<&str>,
+) -> Vec<(&'a str, &'a crate::build::user_cache::Entry)> {
+    if uncached_names.is_empty() || exact_hits.is_empty() {
+        return Vec::new();
+    }
+    let exact_names: rustc_hash::FxHashSet<&str> = exact_hits.iter().map(|&(m, _)| m).collect();
+    let unbuilt_names: rustc_hash::FxHashSet<&str> = unbuilt.iter().map(|m| m.name.as_str()).collect();
+    let imports_by_name: rustc_hash::FxHashMap<&str, &[crate::build::plan::Import]> = unbuilt
+        .iter()
+        .map(|m| (m.name.as_str(), m.imports.as_slice()))
+        .collect();
+    // 1. Downward-closed exact hits (every workspace import in `unbuilt` is itself a closed exact hit).
+    let mut closed_exact: rustc_hash::FxHashSet<&str> = Default::default();
+    for m in unbuilt {
+        let name = m.name.as_str();
+        if exact_names.contains(name)
+            && m.imports
+                .iter()
+                .all(|i| !unbuilt_names.contains(i.module.as_str()) || closed_exact.contains(i.module.as_str()))
+        {
+            closed_exact.insert(name);
+        }
+    }
+    if closed_exact.is_empty() {
+        return Vec::new();
+    }
+    // 2. Intersection of strict transitive import closures across all uncached modules.
+    let mut common: Option<rustc_hash::FxHashSet<&str>> = None;
+    for &u in uncached_names {
+        let mut seen: rustc_hash::FxHashSet<&str> = Default::default();
+        let mut stack: Vec<&str> = imports_by_name
+            .get(u)
+            .map(|imps| imps.iter().map(|i| i.module.as_str()).collect())
+            .unwrap_or_default();
+        while let Some(dep) = stack.pop() {
+            if !unbuilt_names.contains(dep) || !seen.insert(dep) {
+                continue;
+            }
+            if let Some(imps) = imports_by_name.get(dep) {
+                for i in *imps {
+                    if unbuilt_names.contains(i.module.as_str()) && !seen.contains(i.module.as_str()) {
+                        stack.push(i.module.as_str());
+                    }
+                }
+            }
+        }
+        common = Some(match common {
+            None => seen,
+            Some(mut prev) => {
+                prev.retain(|m| seen.contains(m));
+                prev
+            }
+        });
+        if common.as_ref().is_some_and(rustc_hash::FxHashSet::is_empty) {
+            return Vec::new();
+        }
+    }
+    let common = common.unwrap_or_default();
+    exact_hits
+        .iter()
+        .copied()
+        .filter(|&(m, _)| closed_exact.contains(m) && common.contains(m))
+        .collect()
+}
+
 fn select_or_create_ws_prefix_set(
     base_set: &crate::build::deps::DependencySet,
     cache: &crate::build::user_cache::UserCache,
-    exact_hits: &[(&str, &crate::build::user_cache::Entry)],
-    uncached_names: &rustc_hash::FxHashSet<&str>,
+    prefix_hits: &[(&str, &crate::build::user_cache::Entry)],
     no_olean: bool,
 ) -> Option<SelectedWsSet> {
     select_or_create_ws_prefix_set_in(
         &ws_sets_root(),
         base_set,
         cache.store(),
-        exact_hits,
-        uncached_names,
+        prefix_hits,
         no_olean,
         WS_PREFIX_MIN_MODULES,
     )
@@ -6390,7 +6460,6 @@ fn select_or_create_ws_prefix_set_in(
     base_set: &crate::build::deps::DependencySet,
     store: &Path,
     exact_hits: &[(&str, &crate::build::user_cache::Entry)],
-    uncached_names: &rustc_hash::FxHashSet<&str>,
     no_olean: bool,
     min_modules: usize,
 ) -> Option<SelectedWsSet> {
@@ -6401,9 +6470,11 @@ fn select_or_create_ws_prefix_set_in(
         exact_hits.iter().copied().collect();
     let base_key = base_set.key();
 
-    // 1. Reuse an existing compatible ws-set (exact or superset) covering at least 75% of exact hits.
+    // 1. Reuse an existing compatible ws-set that is a strict subset (or exact match) of `exact_hits`
+    //    covering at least 75% of them. Supersets are never reused so non-imported sibling modules
+    //    cannot leak into the kernel or environment of an uncached target.
     if let Ok(entries) = std::fs::read_dir(root) {
-        let mut best: Option<(usize, usize, std::time::SystemTime, SelectedWsSet)> = None;
+        let mut best: Option<(usize, std::time::SystemTime, SelectedWsSet)> = None;
         for entry in entries.flatten() {
             let dir = entry.path();
             let Some(name) = dir.file_name().and_then(|n| n.to_str()) else { continue };
@@ -6421,16 +6492,18 @@ fn select_or_create_ws_prefix_set_in(
             let mut ok = true;
             let mut covered_count = 0usize;
             for m in &meta.modules {
-                if (no_olean && m.is_stand_in) || uncached_names.contains(m.name.as_str()) {
+                if no_olean && m.is_stand_in {
                     ok = false;
                     break;
                 }
-                if let Some(hit) = exact_map.get(m.name.as_str()) {
-                    if m.artifact != hit.artifact {
+                match exact_map.get(m.name.as_str()) {
+                    Some(hit) if m.artifact == hit.artifact => {
+                        covered_count += 1;
+                    }
+                    _ => {
                         ok = false;
                         break;
                     }
-                    covered_count += 1;
                 }
             }
             if !ok || covered_count < min_modules || covered_count * 4 < exact_hits.len() * 3 {
@@ -6439,27 +6512,23 @@ fn select_or_create_ws_prefix_set_in(
             let mtime = std::fs::metadata(dir.join("ws-meta.bin"))
                 .and_then(|m| m.modified())
                 .unwrap_or(std::time::UNIX_EPOCH);
-            let extra = meta.modules.len().saturating_sub(covered_count);
             let better = match &best {
                 None => true,
-                Some((best_cov, best_extra, best_mtime, _)) => {
-                    covered_count > *best_cov
-                        || (covered_count == *best_cov && (extra < *best_extra || (extra == *best_extra && mtime > *best_mtime)))
+                Some((best_cov, best_mtime, _)) => {
+                    covered_count > *best_cov || (covered_count == *best_cov && mtime > *best_mtime)
                 }
             };
             if better {
                 let mut covered = rustc_hash::FxHashSet::with_capacity_and_hasher(covered_count, Default::default());
                 let mut stand_in = rustc_hash::FxHashMap::with_capacity_and_hasher(covered_count, Default::default());
                 for m in meta.modules {
-                    if exact_map.contains_key(m.name.as_str()) {
-                        stand_in.insert(m.name.clone(), m.is_stand_in);
-                        covered.insert(m.name);
-                    }
+                    stand_in.insert(m.name.clone(), m.is_stand_in);
+                    covered.insert(m.name);
                 }
-                best = Some((covered_count, extra, mtime, SelectedWsSet { dir, lease, covered, stand_in }));
+                best = Some((covered_count, mtime, SelectedWsSet { dir, lease, covered, stand_in }));
             }
         }
-        if let Some((_, _, _, chosen)) = best {
+        if let Some((_, _, chosen)) = best {
             let _ = std::fs::File::options()
                 .write(true)
                 .open(chosen.dir.join("ws-meta.bin"))
@@ -10098,9 +10167,8 @@ package dep
         let e_d = mk_entry(h_d, None);
 
         // 1. Create a new ws-set over 4 exact hits.
-        let uncached: rustc_hash::FxHashSet<&str> = ["Ws.Target"].into_iter().collect();
         let hits = vec![("Ws.A", &e_a), ("Ws.B", &e_b), ("Ws.C", &e_c), ("Ws.D", &e_d)];
-        let sel1 = super::select_or_create_ws_prefix_set_in(&ws_root, &base, &store, &hits, &uncached, false, 2)
+        let sel1 = super::select_or_create_ws_prefix_set_in(&ws_root, &base, &store, &hits, false, 2)
             .expect("create ws-set");
         assert_eq!(sel1.covered.len(), 4);
         assert_eq!(sel1.stand_in.get("Ws.D"), Some(&true));
@@ -10113,36 +10181,68 @@ package dep
         assert_eq!(digests[0].self_d, sd_a);
         assert_eq!(digests[1].self_d, SelfDigests::opaque(h_b));
 
-        // 2. Sibling build with 3 of 4 modules (>=75%) and non-overlapping target reuses the exact same ws-set.
-        let uncached2: rustc_hash::FxHashSet<&str> = ["Ws.Sibling"].into_iter().collect();
+        // 2. Sibling build with only 3 of 4 modules rejects superset sel1 (must not leak Ws.D) and creates a clean ws-set.
         let hits2 = vec![("Ws.A", &e_a), ("Ws.B", &e_b), ("Ws.C", &e_c)];
-        let sel2 = super::select_or_create_ws_prefix_set_in(&ws_root, &base, &store, &hits2, &uncached2, false, 2)
-            .expect("reuse superset ws-set");
-        assert_eq!(sel2.dir, sel1.dir);
+        let sel2 = super::select_or_create_ws_prefix_set_in(&ws_root, &base, &store, &hits2, false, 2)
+            .expect("create subset-clean ws-set");
+        assert_ne!(sel2.dir, sel1.dir);
         assert_eq!(sel2.covered.len(), 3);
         assert!(!sel2.covered.contains("Ws.D"));
 
-        // 3. Editing a covered module (putting Ws.D into uncached) rejects sel1 and packs a new ws-set.
-        let uncached3: rustc_hash::FxHashSet<&str> = ["Ws.D"].into_iter().collect();
-        let sel3 = super::select_or_create_ws_prefix_set_in(&ws_root, &base, &store, &hits2, &uncached3, false, 2)
-            .expect("create conflict-free ws-set");
-        assert_ne!(sel3.dir, sel1.dir);
+        // 3. A build whose prefix is a superset of sel2 (>=75% covered) can reuse subset sel2 cleanly.
+        let h_e = make_art("Ws.E", b"e1", Origin::Built);
+        let e_e = mk_entry(h_e, None);
+        let hits3 = vec![("Ws.A", &e_a), ("Ws.B", &e_b), ("Ws.C", &e_c), ("Ws.E", &e_e)];
+        let sel3 = super::select_or_create_ws_prefix_set_in(&ws_root, &base, &store, &hits3, false, 2)
+            .expect("reuse subset ws-set");
+        assert_eq!(sel3.dir, sel2.dir);
         assert_eq!(sel3.covered.len(), 3);
 
-        // 4. `--no-olean` rejects sel1 (contains stand-in Ws.D) and reuses sel3 (all leap-built).
-        let sel4 = super::select_or_create_ws_prefix_set_in(&ws_root, &base, &store, &hits2, &uncached2, true, 2)
+        // 4. `--no-olean` rejects sel1 (contains stand-in Ws.D) and reuses sel2 (all leap-built).
+        let sel4 = super::select_or_create_ws_prefix_set_in(&ws_root, &base, &store, &hits2, true, 2)
             .expect("reuse non-stand-in ws-set under --no-olean");
-        assert_eq!(sel4.dir, sel3.dir);
+        assert_eq!(sel4.dir, sel2.dir);
 
-        // 5. Pruning respects an active reader lease on sel1.
-        super::prune_ws_sets(&ws_root, 1, Some(&sel3.dir));
+        // 5. Common ancestor filter drops sibling modules not imported by every uncached target.
+        let mk_mod = |name: &str, imps: &[&str]| crate::build::plan::Module {
+            name: name.into(),
+            file: dir.join(format!("{name}.lean")),
+            package: None,
+            module: false,
+            imports: imps.iter().map(|i| crate::build::plan::Import { module: (*i).into(), import_all: false, is_exported: true, is_meta: false }).collect(),
+            settings: serde_json::value::RawValue::from_string("{}".into()).unwrap(),
+            precompile: false,
+            warnings: Vec::new(),
+            olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
+            cli_defines: Vec::new(),
+            raw_lean: false,
+            by_src_owner: false,
+        };
+        let m_a = mk_mod("Ws.A", &[]);
+        let m_b = mk_mod("Ws.B", &["Ws.A"]);
+        let m_c = mk_mod("Ws.C", &["Ws.A"]); // sibling not imported by Ws.T1
+        let m_t1 = mk_mod("Ws.T1", &["Ws.B"]);
+        let m_t2 = mk_mod("Ws.T2", &["Ws.B", "Ws.C", "Ws.T1"]);
+        let unbuilt = vec![&m_a, &m_b, &m_c, &m_t1, &m_t2];
+        let uncached: rustc_hash::FxHashSet<&str> = ["Ws.T1", "Ws.T2"].into_iter().collect();
+        let common = super::common_ws_prefix_hits(&unbuilt, &hits2, &uncached);
+        let names: Vec<&str> = common.iter().map(|&(n, _)| n).collect();
+        assert_eq!(names, vec!["Ws.A", "Ws.B"]);
+
+        // 6. Pruning respects an active reader lease on sel1.
+        super::prune_ws_sets(&ws_root, 1, Some(&sel2.dir));
         assert!(sel1.dir.is_dir(), "active reader lease must protect sel1 from pruning");
         drop(sel1);
-        drop(sel2);
+        drop(sel3);
+        drop(sel4);
         drop(loaded);
-        super::prune_ws_sets(&ws_root, 1, Some(&sel3.dir));
-        assert!(!sel3.dir.parent().unwrap().read_dir().unwrap().flatten().any(|e| {
-            e.path().is_dir() && e.path() != sel3.dir && !e.file_name().to_string_lossy().starts_with('.')
+        super::prune_ws_sets(&ws_root, 1, Some(&sel2.dir));
+        assert!(!sel2.dir.parent().unwrap().read_dir().unwrap().flatten().any(|e| {
+            e.path().is_dir() && e.path() != sel2.dir && !e.file_name().to_string_lossy().starts_with('.')
         }));
 
         let _ = std::fs::remove_dir_all(&dir);
