@@ -1,4 +1,5 @@
-import Layered.Check.DeclareDecls
+import Layered.Check.CallDecls
+import Layered.Check.IntoDecl
 import Layered.Check.NestedRestore
 
 /-!
