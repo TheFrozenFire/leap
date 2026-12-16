@@ -840,7 +840,8 @@ theorem UnsafeRulesShaped.rename {rs : List Row} (ν : Renaming) (h : UnsafeRule
     simp only [Row.rename, hk0, Kind.rename, Kind.recursor.injEq] at hk
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hk
     obtain ⟨ru0, hru0, rfl⟩ := List.mem_map.mp hru
-    exact (h r0 hr0 _ _ _ _ _ _ _ hk0 ru0 hru0).rename ν
+    have h0 := h r0 hr0 _ _ _ _ _ _ _ hk0 ru0 hru0
+    exact ⟨h0.1.rename ν, h0.2⟩
   | _ => simp [Row.rename, hk0, Kind.rename] at hk
 
 /-- Unsafe block layout transports under any recursor-stable renaming (zero predecessor lookups). -/
