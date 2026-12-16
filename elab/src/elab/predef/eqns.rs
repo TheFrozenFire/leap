@@ -75,12 +75,14 @@ impl<C: Core> Elab<C> {
     /// Lean 4.36 `realizeValue declName key (realizeEqnTypes key)`: computes equation statements in an isolated
     /// non-exporting environment under `c`'s equation options and discards environment mutations (e.g. `congr_simp`).
     fn realize_eqn_types(&mut self, c: Name) -> R<Vec<Expr>> {
-        let (types, _) = self.without_modifying_env(|me| me.with_equation_options(c, |me| {
-            let view = me.m.enter_view(false);
-            let r = me.without_tactic_hygiene(|me| me.eqn_realization_value(|me| me.eqn_statements_core(c)));
-            me.m.leave_view(view);
-            r
-        }));
+        let (types, _) = self.with_fresh_aux_name_base(Name::ANON, |me| {
+            me.without_modifying_env(|me| me.with_equation_options(c, |me| {
+                let view = me.m.enter_view(false);
+                let r = me.without_tactic_hygiene(|me| me.eqn_realization_value(|me| me.eqn_statements_core(c)));
+                me.m.leave_view(view);
+                r
+            }))
+        });
         types
     }
 
@@ -133,9 +135,14 @@ impl<C: Core> Elab<C> {
         let realizes = self.realizes(name);
         let replay = realizes && self.m.find(name).is_some();
         let start = self.realization_start();
+        let info_enabled = std::mem::replace(&mut self.info.enabled, false);
+        let hb = self.m.enter_realization_heartbeats();
         let r = self.in_empty_lctx(|me| me.with_exporting(false, |me| {
             me.without_tactic_hygiene(|me| me.unfold_eqn_for_core(c, non_rec))
-        }))?;
+        }));
+        self.m.leave_realization_heartbeats(hb);
+        self.info.enabled = info_enabled;
+        let r = r?;
         if realizes && r.is_some() {
             // A theorem realized by an earlier async proof is checked again in this proof's environment.
             // Its snapshot task reports the realization's warnings here as well.
@@ -239,7 +246,13 @@ impl<C: Core> Elab<C> {
         if self.m.find(name).is_some() {
             // `env.contains` sees this branch's constants: the `eq_def` of a non-recursive definition that an earlier
             // declaration's asynchronous proof realized is made again here only when asked to (`nonRec`).
-            if self.contains_on_branch(name) || non_rec || self.is_recursive_definition(c) {
+            if self.contains_on_branch(name) {
+                return Ok(Some(name));
+            }
+            if non_rec || self.is_recursive_definition(c) {
+                self.replay_realization_of(name);
+                self.note_realized(name);
+                self.aux_name_idx += 1;
                 return Ok(Some(name));
             }
             return Ok(None);
@@ -625,7 +638,12 @@ impl<C: Core> Elab<C> {
             if start.is_some() {
                 // A proof branch that realizes the equations again receives the first realization's diagnostics.
                 // Its memo includes nested realizations such as the unfolding equation.
-                self.realize_eqn_types(c)?;
+                let info_enabled = std::mem::replace(&mut self.info.enabled, false);
+                let hb = self.m.enter_realization_heartbeats();
+                let r = self.realize_eqn_types(c);
+                self.m.leave_realization_heartbeats(hb);
+                self.info.enabled = info_enabled;
+                r?;
                 if let Some(made) = self.realization_of(eq1) {
                     for &n in made.iter() {
                         if !self.branch_realized.contains(&n) && let Some(c) = self.m.find(n).cloned() {
@@ -661,7 +679,12 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn generate_eqns(&mut self, c: Name) -> R<Option<Vec<Name>>> {
         let eq1 = self.eq_like_name(c, "eq_1");
         let start = self.realizes(eq1).then(|| self.realization_start());
-        let result = self.generate_eqns_core(c, eq1)?;
+        let info_enabled = std::mem::replace(&mut self.info.enabled, false);
+        let hb = self.m.enter_realization_heartbeats();
+        let result = self.generate_eqns_core(c, eq1);
+        self.m.leave_realization_heartbeats(hb);
+        self.info.enabled = info_enabled;
+        let result = result?;
         if let Some(eqs) = &result {
             self.finish_generated_eqns(eqs, start);
         }

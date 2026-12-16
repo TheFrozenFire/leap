@@ -34,6 +34,8 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn enable_realizations(&mut self, c: Name) {
         self.equation_views.enable(c, &self.m.info().red);
         self.enable_realization_context(c);
+        let snap = (self.module_matchers.len(), self.module_aux_lemmas.len());
+        self.realization_snap.entry(c).or_insert(snap);
     }
 
     /// [`Self::enable_realizations`] for Lean code's `enableRealizationsForConst`, whose environment has `c` at
@@ -188,6 +190,9 @@ impl<C: Core> Elab<C> {
     /// Lean's `Environment.contains n` (`skipRealize := true`): `n` is a constant of this branch, not one an earlier
     /// declaration's asynchronous proof realized only there (the command's frontend linters see those).
     pub(in crate::elab) fn contains_on_branch(&self, n: Name) -> bool {
+        if self.in_imported_realization && self.m.module_of(n).is_none() && !self.realization_local_consts.contains(&n) {
+            return false;
+        }
         self.m.find(n).is_some() && !self.dropped_realized.contains(&n)
             && !(self.async_realized.contains(&n) && !self.branch_realized.contains(&n) && !self.linter_realized.contains(&n))
     }
@@ -202,6 +207,9 @@ impl<C: Core> Elab<C> {
 
     /// `n` realized on the current branch.
     pub(in crate::elab) fn note_realized(&mut self, n: Name) {
+        if self.in_imported_realization {
+            self.realization_local_consts.insert(n);
+        }
         self.dropped_realized.remove(&n);
         let old = (self.branch_realized.contains(&n), self.async_realized.contains(&n));
         self.branch_realized.insert(n);
@@ -269,7 +277,11 @@ impl<C: Core> Elab<C> {
             return Exported::AsIs;
         }
         let private = self.m.st_ref().names.is_private(c.name);
-        let original_view = private || self.async_proof;
+        let fun_principle = reserved && (matches!(action, Some(Reserved::FunInd(..) | Reserved::FunCases(..))) || wf_induct);
+        // Under `Elab.async = false`, theorem proofs run synchronously (`self.async_proof == false`),
+        // so non-exporting functional induction/cases realizations would weaken to `Axiom` whose
+        // motive-returning conclusion fails `subsumesInfo`'s `isPropCheap` across diamond imports.
+        let original_view = private || self.async_proof || (fun_principle && !self.m.opts().elab_async && !self.exporting());
         if proof_local {
             Exported::Absent
         } else if private && self.m.module_of(for_const).is_none() && self.m.contains_public(for_const) {
@@ -277,18 +289,15 @@ impl<C: Core> Elab<C> {
             // realization context keeps (`enableRealizationsForConst`'s options): `addDeclCore` exports the
             // realization as is.
             Exported::AsIs
-        } else if original_view && reserved {
+        } else if fun_principle && !self.has_exposed_body(self.m.st_ref().names.prefix(c.name)) {
             // The public environment consults allRealizations only for names reserved
             // in that view. isFunInductName and isFunCasesName require a definition.
-            let fun_principle = matches!(action, Some(Reserved::FunInd(..) | Reserved::FunCases(..))) || wf_induct;
-            if fun_principle && !self.has_exposed_body(self.m.st_ref().names.prefix(c.name)) {
-                Exported::Absent
-            } else {
-                if private {
-                    self.private_realizations.insert(c.name);
-                }
-                Exported::AsIs
+            Exported::Absent
+        } else if original_view && reserved {
+            if private {
+                self.private_realizations.insert(c.name);
             }
+            Exported::AsIs
         } else if private {
             Exported::Absent
         } else if matches!(c.kind, Kind::Thm { .. }) {
@@ -310,7 +319,9 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let value = self.prove_cond_eq_thm(for_const, ty, 0, 0)?;
-        self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })
+        self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
+        self.fork_on_add(super::decl::AuxKind::Thm, false);
+        Ok(())
     }
 
     /// `mkArrow`: its binder named by `mkFreshUserName`.
@@ -801,8 +812,14 @@ impl<C: Core> Elab<C> {
 
     /// Lean's reserved name actions for `n` when it is not a constant yet: realize the lemmas it names.
     pub(in crate::elab) fn realize_reserved(&mut self, n: Name) -> R<()> {
+        if self.contains_on_branch(n) {
+            self.replay_realization_of(n);
+            return Ok(());
+        }
         if self.m.find(n).is_some() {
             self.replay_realization_of(n);
+            self.note_realized(n);
+            self.aux_name_idx += 1;
             return Ok(());
         }
         match self.reserved_name(n) {

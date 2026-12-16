@@ -4406,6 +4406,12 @@ theorem BlockInputNeutral.of_repM {s : parse.Input} {k : Model.KM} {g : RepGhost
       rowsSafe := Model.KM.inv_effectiveRows_safe_eq hinv
       rowNames := fun nm => by
         simp only [Model.KM.effectiveRows, List.map_map, Function.comp_def, maskName]
+      recursorsEq := fun _ hk => Model.KM.inv_effectiveRows_recursor_iff hinv hk
+      predecessorSupport := fun _ sp d rs spelled seeds =>
+        module_predecessor_support hrep hinv spelled (by
+          intro n hn r hr eq
+          obtain ⟨h, den, dec⟩ := seeds n hn r hr eq
+          exact (hrep.views.visibleModelRow hrep.packed.envRows den dec).2)
       safeRefs := hrep.safeRowRefs_logical hinv
       strLitSafe := fun r hrLog hstr nm hnm => by
         obtain ⟨hrAll, hsafe⟩ := List.mem_filter.mp hrLog
@@ -4430,8 +4436,7 @@ theorem BlockInputNeutral.of_repM {s : parse.Input} {k : Model.KM} {g : RepGhost
           outermost := hrep.marks.outermost }
       context := ContextWellFormed.of_cached hrep.caches.cached
       views :=
-        { localMap := fun _ _ _ fm hfm => by rw [hrep.views.localFlatNone] at hfm; cases hfm
-          closures := fun _ _ => hrep.views.viewsBases.2 }
+        { closures := fun _ _ => hrep.views.viewsBases.2 }
       nameMapTotal := nameTotal
       spellingRoute := routeTotal }
 
@@ -4813,7 +4818,6 @@ theorem inductive_add_typed_repM_refusal {blake3 : List UInt8 → Model.Digest}
         rw [hs'Eq]
         exact ⟨hfail.caches.baseHolder, hfail.caches.constant⟩
       localFlatNone := by rw [hs'Eq, hfail.frame.1]; exact hrep.views.localFlatNone
-      copyMapsUnpacked := by rw [hs'Eq, hfail.frame.1]; exact hrep.views.copyMapsUnpacked
       closuresFlatOK := by rw [hs'Eq, hfail.frame.1]; exact hrep.views.viewsBases.2 }
 
 /-! ### Active-view inductive block registration helpers -/
@@ -10384,7 +10388,6 @@ private theorem check_dependencies_repM_frame {s s' : parse.Input} {k : Model.KM
        fun n d hmint => by rw [views, he]; exact (hrep.views.displayRouting.2.2.1 n d (views ▸ hmint)).2.1⟩,
       hfailMarks, ⟨by rw [ht, he, base]; exact hrep.caches.baseHolder, ⟨plain', by rw [he]; exact hrep.caches.constant.2⟩⟩,
       by rw [views]; exact hrep.views.localFlatNone,
-      by rw [views]; exact hrep.views.copyMapsUnpacked,
       by rw [views]; exact hrep.views.viewsBases.2⟩
 
 /-- Replay `fingerprint_of` under `RepM` and preserve `RepM` while updating the fingerprint cache. -/

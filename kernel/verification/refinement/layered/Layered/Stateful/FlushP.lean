@@ -14,6 +14,7 @@ import Layered.Check.DeclsFrame
 import Layered.Check.WriterDecodes
 import LeapRefinement.Host.SessionPoolHandles
 import LeapRefinement.Transfer.Twin.ParseInstallM4
+import LeapRefinement.Transfer.Twin.ParseViewsLoops
 import LeapRefinement.Transfer.Twin.Declaration
 import LeapRefinement.Transfer.Twin.DeclarationM4
 import LeapRefinement.Transfer.Twin.StringSchemaM4
@@ -198,7 +199,6 @@ structure FlushPhysical (s : parse.Input) (rows : U32 → Option env.Decl) : Pro
     FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
   declsFlat : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
     FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
-  localFlatNone : s.views.«local».flat = none
   closuresFlat : ∀ current, s.views.current = some current →
     FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record s.views.closures
 
@@ -271,7 +271,7 @@ theorem session_supplier {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : N
   exact ⟨⟨⟨ready, good⟩,
     ⟨p.terms, p.termNames, p.envRows, p.keys, p.envNames, p.envHandles, p.quotValid,
       p.unleased, p.compactNone, levelMap, hintIndex, p.depsTail,
-      nameMapFlat, declsFlat, marks.views.localFlatNone,
+      nameMapFlat, declsFlat,
       fun _ hc => by rw [marks.views.current] at hc; cases hc⟩,
     phys.partialShape, phys.live, marks.journaled, caches, jobs⟩,
     SafeRowsFor.of_rows rows.complete rows.sound rfl⟩
@@ -4476,7 +4476,7 @@ private theorem releasedBatch_post {s₀ s out : parse.Input} {k : Model.K}
       act.quotValid, unleased, compact, pre.levelMapBase.of_mapKeep act.levelMap,
       hints, sameDeps.symm ▸ pre.depsTail,
       maps.2.symm ▸ pre.nameMapFlat, maps.1.symm ▸ pre.declsFlat,
-      sameView.symm ▸ pre.localFlatNone, sameView.symm ▸ pre.closuresFlat⟩
+      sameView.symm ▸ pre.closuresFlat⟩
   have moveHolder {key vs} (holder : HolderOK s₀.t s₀.env key vs) :
       HolderOK out.t out.env key vs :=
     Layered.Session.HolderOK.agree holder forward.2.2.1 forward.2.2.2.1 agree
@@ -7822,8 +7822,11 @@ theorem rep_rollback_ownedP
       dependencies := deps, level_masks := masks, expr_param_ok := paramsOk,
       dependency_undo := undoTail, string_package := m.cp.string_package, views := views }
     have idle : ViewsIdle beforeRefresh rest.length := viewsIdle.congr rfl rfl
-    have refreshedSource := Leap.Host.Transfer.parse.views.Input.refresh_context_idle_src
-      (s := beforeRefresh) (force := true) idle.current nameFlat declFlat legal refresh
+    have refreshedSource := Leap.Host.Transfer.parse.views.Input.refresh_context_src
+      (self := beforeRefresh) (force := true)
+      (fun _ hm fm hf => by cases Result.ok_injective hm; change beforeRefresh.env.name_map.flat = some fm at hf; rw [nameFlat] at hf; cases hf)
+      (fun _ hm fm hf => by cases Result.ok_injective hm; change beforeRefresh.env.decls.flat = some fm at hf; rw [declFlat] at hf; cases hf)
+      (fun _ hc => by rw [idle.current] at hc; cases hc) legal refresh
     have done := (body_lift_ok run).1
     have source : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s') := by
       unfold parse.transaction.Input.rollback
@@ -9236,7 +9239,6 @@ private theorem flushInput_stringFlag {s : parse.Input} {k : Model.K} {g : RepGh
     depsTail := hrep.phys.depsTail
     nameMapFlat := hrep.phys.nameMapFlat
     declsFlat := hrep.phys.declsFlat
-    localFlatNone := hrep.phys.localFlatNone
     closuresFlat := hrep.phys.closuresFlat
   }
   have lit : LiteralAdmission out := ⟨cached, hrep.caches.literals.memo⟩

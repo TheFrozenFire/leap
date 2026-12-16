@@ -1,6 +1,22 @@
 # Changelog
 
-## Unreleased
+## 4.36-0.8
+
+- Switching to a sibling target in the same workspace reuses the cached kernel state of shared modules instead of replaying every upstream module from scratch.
+- First-use builds over existing stock `.olean` files batch small modules per lane, compile precompiled dependency modules in parallel, skip redundant initializer and elaboration-view setup when not needed, and check stock `.olean` freshness inside the initial workspace resolver pass.
+- Incremental interface-cache repacking resets the kernel worker's name memo across forked sessions so repacked modules resolve constant names cleanly, and withdrawing a stale checkpoint no longer resurrects from queued directory events or loops re-publishing the same cached entry.
+- Sibling target switches and single-file edits reuse the workspace dependency set's shared region pack, startup prefetch list, and kernel-equivalent baseline workspace kernel images across private `module` edits without repacking unchanged intermediate modules, preserve header-only tracking for scanned sibling `.lean` files, deduplicate read-only Git queries within a command, canonicalize dependency-set memos, defer full dependency parser compilation for single-module rebuilds, and update `.lake/leap/set` without re-reading unchanged artifacts.
+- Incremental interface-cache repacking decodes candidate artifacts and runs kernel checks concurrently across parallel kernel-worker sessions instead of serially on the zygote, while installing repacked modules lazily into the build environment.
+- Parallel builds synchronize cached kernel imports inside lanes (forwarding commits across kernel restages and falling back cleanly if a module was already begun), drain replayed lane imports before checking, and propagate pipelined zygote import errors instead of dropping them, fixing concurrent-worktree `kernel artifact import is not installed` and `is entered already` errors.
+- Fresh worktrees reuse cached dependency sets (including modules that inspect `getFileName` for package-relative files or local suffixes without embedding their checkout path, multi-segment `include_str` expressions, and `IO.FS.createTempFile` / external toolchain binary reads such as `bv_decide` + `cadical`), and any build lane that terminates records its concrete cause (kernel session error, signal, panic, OOM, or timeout) directly in build output and logs.
+- `lake env lean`, `leap env lean`, and the `lean` shim write stock-compatible `lean` diagnostics to stdout with empty stderr on normal runs, omitting Lake progress banners and failure summaries, preserving exact CLI file paths, and matching stock header-error messages.
+- Metavariable-context synchronization ignores shadowed delayed assignments on metavariables that also have a direct `eAssignment` (matching Lean 4's `MVarId.assign`), and the task scheduler tracks whether a promise resolver itself was shared across threads and whether another runtime or handoff lives in the same process, fixing async linter hangs when a task awaits a promise whose read-only task handle was stored in a shared `IO.Ref`.
+- Public and kernel interface digests hash constants structurally (ignoring store interning IDs, hash-consing sharing, and hygienic macro-scope counters), canonicalize unordered records and exported extension entries, and omit stock's `privateConstKindsExt` in favor of hashing original axiom kinds directly, so the first private edit to a module after converting stock `.olean` files hits the incremental interface cache without cascading downstream rebuilds.
+- Parallel builds wake the zygote installer whenever `publish_cached` marks a ready module uncached, a stale checkpoint is withdrawn, or a deferred import settles synchronously, preventing `no lane running and no module ready while some are unpublished` panics on partial-cache worktree builds.
+- Auxiliary declaration naming matches stock Lean 4.36's `auxDeclNGen` semantics across `where finally`, `realizeConst` and memoized cross-branch realization replays, `autoParam`, `unsafe` elaboration, `fun_induction`/`fun_cases`, structure/elaborator command-level forks, and MData-preserving `auxLemmasExt` caching, eliminating stock `.olean` conversion mismatches such as `ByteArray.utf8DecodeChar?.assemble₁._proof_3`.
+- A program that walks every declaration of a project built from source by Leap can find a few more declarations than with stock Lean: 87 more of about 182,600 on one large verification project. Commands still exit normally; only the declaration count differs.
+
+## 4.36-0.7
 
 - `leap lean` accepts `-Dname=value` and `-D name=value` for the requested file. Changing these flags keeps the project's default build cache separate.
 - Kernel checks retain each declaration's heartbeat and recursion limits through deferred checks and replay. Kernel queries use the checked declarations from the requested environment.
@@ -37,6 +53,7 @@
 - Stock `.olean` conversion preserves well-founded and structural recursion metadata so downstream source builds can realize `.induct` and `.mutual_induct` principles, and adopts already-public realized theorems behind private imports cleanly.
 - Leap can use more memory than stock Lean. In one large project, a full rebuild peaked at 16 GB where stock Lean peaked at 8 GB, and rebuilding modules that traverse every declaration in a large import closure peaked at 3.9–5.2 GB where stock Lean peaked at 1.5 GB.
 - Leap elaborates the proofs within a module one at a time. On modules with many independent proofs, the wait after an edit can be up to twice as long as with stock Lean, which elaborates them in parallel.
+- In the editor, opening a file in a large project can take several times longer than with stock Lean: in one project, 50 s instead of 6 s. In files with more than about a thousand lines, the wait after an edit can be two to four times longer than with stock Lean, and after saving an edit, switching to a file that imports it can take four times longer.
 
 ## 4.36-0.6
 

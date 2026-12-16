@@ -796,7 +796,7 @@ impl LspBase {
     /// Open a session of the base's kernel at the abstract socket `name`, for the worker about to be forked.
     pub(crate) fn fork_kernel(&mut self, name: &str) -> Result<(), String> {
         match self.cx.e.m.kernel.as_mut() {
-            Some(kernel) => kernel.fork(name).map(drop),
+            Some(kernel) => kernel.fork(name, 1).map(drop),
             None => Ok(()),
         }
     }
@@ -1411,10 +1411,12 @@ impl LspSession {
                             finish_ok = true;
                         }
                     }
-                    if !refusals.is_empty()
-                        && let Ok(msgs) = self.cx.e.report_kernel_refusals_messages(refusals, &mut self.consts)
-                    {
-                        refusal_msgs.extend(msgs);
+                    if !refusals.is_empty() {
+                        refusal_msgs.extend(
+                            self.cx
+                                .e
+                                .report_kernel_refusals_messages(refusals, &mut self.consts),
+                        );
                     }
                     let cp = if finish_ok
                         && let Some(kernel) = &mut self.cx.e.m.kernel
@@ -1602,7 +1604,14 @@ impl LspSession {
                         ));
                     } else {
                         let x = lean_exception(&mut self.cx.e, x);
-                        let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
+                        let is_error_ex = x.is_error();
+                        let fallback_text = is_error_ex.then(|| x.message().map(|m| self.cx.e.error_text(m).to_owned())).flatten();
+                        let had_own_error = self.cx.e.own_error_count() > 0;
+                        let logged = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
+                        if !self.cx.e.suppress_elab_errors && is_error_ex && (logged.is_err() || (!had_own_error && self.cx.e.own_error_count() == 0)) {
+                            let reason = fallback_text.unwrap_or_else(|| "command failed".into());
+                            let _ = self.cx.e.with_ref(&top_ref, |e| e.log_at(&top_ref, crate::elab::log::Severity::Error, reason.into()));
+                        }
                     }
                 }
                 let last_handler = todo.is_empty() && self.cx.e.effects.commands.is_empty();

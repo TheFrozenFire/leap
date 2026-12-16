@@ -1071,12 +1071,7 @@ impl Parsers {
         let Some(em) = export.modules.get(m) else { return };
         if em.entries.is_empty() || self.modules.contains_key(m) { return; }
         let mut cats: FxHashSet<Name> = self.builtin.cats.keys().copied().collect();
-        for n in export.public_closure(m) {
-            cats.extend(export.modules.get(n).into_iter().flat_map(|im| &im.entries).filter_map(|(ns, e)| match e {
-                Entry::Category { cat, .. } if ns.is_none() => Some(*cat),
-                _ => None,
-            }));
-        }
+        export.public_global_categories(m, &mut cats);
         let failures = self.failures.len();
         let mut out = Vec::with_capacity(em.entries.len());
         let complete = em.entries.iter().all(|(ns, e)| match self.read(src, &cats, e) {

@@ -654,31 +654,6 @@ theorem parse.Input.check_uninterpreted_expr_src {s out : parse.Input}
   rw [uninterpreted_loop_src wf legalInspect walk, bind_ok]
   exact (body_lift_ok run).1
 
-/-- Replay an uninterpreted-expression check in an idle, unpacked view. -/
-theorem parse.Input.check_uninterpreted_expr_idle_src {s out : parse.Input}
-    {root : U32} {params : Slice U32} {scope : ScopeMap} {rejectsUnsafe : Bool}
-    {r : DepsResult} {o : Option InputId} {q rest : Cursor pureSignature}
-    (terms : TermStoreWF s.t.scope) (levels : ArenaWF s.t.u.levels) (names : ArenaWF s.env.names)
-    (idle : s.views.current = none)
-    (unpackedNames : s.env.name_map.flat = none) (unpackedDecls : s.env.decls.flat = none)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.parse.Input.check_uninterpreted_expr s root params scope rejectsUnsafe).eval
-      (Twin.Body.Kernel.parse.Input.check_uninterpreted_expr s root params scope rejectsUnsafe).entry q =
-        Result.ok ((r, out), rest)) :
-    s.check_uninterpreted_expr root params scope rejectsUnsafe = Result.ok (r, out) := by
-  refine parse.Input.check_uninterpreted_expr_src terms levels names ?_ ?_ ?_ legal run
-  · intro fm hf
-    change s.env.name_map.flat = some fm at hf
-    rw [unpackedNames] at hf
-    cases hf
-  · intro fm hf
-    change s.env.decls.flat = some fm at hf
-    rw [unpackedDecls] at hf
-    cases hf
-  · intro current hc
-    rw [idle] at hc
-    cases hc
-
 /-- Replay declaration universe checking given the fast parameter test (any view/backing state). -/
 theorem parse.Input.check_universe_scope_of_params_src
     {s out : parse.Input} {root nm : U32} {params : Slice U32} {r : DepsResult}
@@ -747,28 +722,5 @@ theorem parse.Input.check_universe_scope_of_params_src
       exact (body_lift_ok run).1
   · rw [ite_eq_right polymorphic]
     exact (body_lift_ok ((body_dite_neg polymorphic).symm.trans run)).1
-
-/-- Replay declaration universe checking given the fast parameter test in an idle, unpacked view. -/
-theorem parse.Input.check_universe_scope_idle_of_params_src
-    {s out : parse.Input} {root nm : U32} {params : Slice U32} {r : DepsResult}
-    {o : Option InputId} {q rest : Cursor pureSignature}
-    (terms : TermStoreWF s.t.scope) (levels : ArenaWF s.t.u.levels) (names : ArenaWF s.env.names)
-    (idle : s.views.current = none)
-    (unpackedNames : s.env.name_map.flat = none) (unpackedDecls : s.env.decls.flat = none)
-    (paramsSrc : ∀ {q₁ rest₁ : Cursor pureSignature} {b : Bool} {s₁ : parse.Input},
-      AllReplies (LegalReply pureSessionProgram.closures o) q₁ →
-      (Twin.Body.Kernel.parse.Input.params_within_fast s root params).eval
-        (Twin.Body.Kernel.parse.Input.params_within_fast s root params).entry q₁ =
-        Result.ok ((b, s₁), rest₁) →
-      s.params_within_fast root params = Result.ok (b, s₁))
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.parse.Input.check_universe_scope s root params nm).eval
-      (Twin.Body.Kernel.parse.Input.check_universe_scope s root params nm).entry q =
-        Result.ok ((r, out), rest)) :
-    s.check_universe_scope root params nm = Result.ok (r, out) := by
-  refine parse.Input.check_universe_scope_of_params_src terms levels names ?_ ?_ ?_ paramsSrc legal run
-  · intro fm hf; change s.env.name_map.flat = some fm at hf; rw [unpackedNames] at hf; cases hf
-  · intro fm hf; change s.env.decls.flat = some fm at hf; rw [unpackedDecls] at hf; cases hf
-  · intro current hc; rw [idle] at hc; cases hc
 
 end Leap.Host.Transfer

@@ -197,6 +197,7 @@ pub struct HandlerScope {
 /// opened the current one (`Name::ANON` for an anonymous section), and the scope it replaced.
 #[derive(Clone)]
 pub struct OuterScope {
+    pub id: u64,
     pub header: Name,
     pub saved: Scope,
 }
@@ -713,7 +714,19 @@ impl<C: Core> Elab<C> {
             if !super::lean_meta::in_file_build() {
                 return Ok(());
             }
-            return self.with_ref(syntax, |me| me.lean_builtin_command("Lean.Elab.Command.elabModuleDoc", "module doc", false, stx));
+            if let crate::syntax::Node::Node(_, args) = &*syntax.0
+                && let Some(body) = args.get(1)
+                && let crate::syntax::Node::Node(body_kind, body_args) = &*body.0
+                && body_args.len() == 2
+                && let crate::syntax::Node::Atom(val) = &*body_args[0].0
+                && self.m.st_ref().names.display(*body_kind) == "Lean.Parser.Command.commentBody"
+            {
+                let Some(range) = self.declaration_range(syntax) else { return Ok(()); };
+                if self.lean_meta_add_module_doc(val, range)? {
+                    return Ok(());
+                }
+            }
+            return self.with_ref(syntax, |me| me.lean_builtin_command_syntax("Lean.Elab.Command.elabModuleDoc", "module doc", false, syntax));
         }
         if kind == self.k.init_quot {
             return self.elab_init_quot();
@@ -822,6 +835,11 @@ impl<C: Core> Elab<C> {
         self.module_macros = Default::default();
         self.command_aux_name_idx = 1;
         self.module_aux_lemmas.clear();
+        self.in_imported_realization = false;
+        self.realization_local_consts.clear();
+        self.realization_matcher_skip = (0, 0);
+        self.realization_aux_lemma_skip = (0, 0);
+        self.realization_snap.clear();
         self.extra_mod_uses_of.clear();
         self.lean_handlers.clear();
         self.macro_candidates_of.clear();
@@ -1416,9 +1434,17 @@ impl<C: Core> Elab<C> {
     /// from them (`elab_coinductive`).
     fn file_inductives(&mut self, cmds: &[Syntax], in_mutual: bool) -> R<()> {
         let command_view = self.exporting();
+        let cmd_prefix = self.mk_private_name(Name::ANON);
+        let from_cmd = self.aux_name_base == cmd_prefix && self.aux_name_parents.is_empty();
+        if from_cmd {
+            self.command_aux_name_idx = self.aux_name_idx;
+        }
         let generator = (self.aux_name_base, self.aux_name_idx, self.aux_name_parents.clone());
         let result = self.file_inductive_block(cmds, command_view, in_mutual);
         (self.aux_name_base, self.aux_name_idx, self.aux_name_parents) = generator;
+        if from_cmd {
+            self.aux_name_idx = self.command_aux_name_idx;
+        }
         self.set_exporting(command_view);
         result
     }
@@ -1481,6 +1507,10 @@ impl<C: Core> Elab<C> {
         self.decl_name = name;
         self.set_exporting(!private);
         // `elabInductiveViews` under `withDeclName` of the first type.
+        let cmd_prefix = self.mk_private_name(Name::ANON);
+        if self.aux_name_base == cmd_prefix && self.aux_name_parents.is_empty() {
+            self.command_aux_name_idx = self.aux_name_idx;
+        }
         self.aux_name_base = name;
         self.aux_name_idx = 1;
         self.aux_name_parents.clear();
@@ -3097,6 +3127,7 @@ impl<C: Core> Elab<C> {
                 self.push_scope(header, ns)?;
                 self.activate_scoped(ns);
             }
+            self.lean_meta_sync_macro_scopes();
         } else if k == self.k.section || k == self.k.noncomputable_section {
             let id = c.arg(c.nargs() - 1).arg(0).ident_name();
             if let Some(id) = id {
@@ -3149,6 +3180,7 @@ impl<C: Core> Elab<C> {
                 let layer = self.m.local_entry_layer();
                 self.scope_effect(ParserEffect::Activate(self.scope.active[i], layer));
             }
+            self.lean_meta_sync_macro_scopes();
         } else if k == self.k.variable {
             // Lean's `elabVariable`: `optional visibility >> "variable" >> many1 bracketedBinder`.
             let mut binders = Vec::new();
@@ -3185,15 +3217,15 @@ impl<C: Core> Elab<C> {
                 }
             }
         } else if k == self.k.include {
-            self.with_ref(c, |me| me.lean_builtin_command("Lean.Elab.Command.elabInclude", "include", false, &c.to_stx()))?;
+            self.with_ref(c, |me| me.lean_builtin_command_syntax("Lean.Elab.Command.elabInclude", "include", false, c))?;
         } else if k == self.k.omit {
-            self.with_ref(c, |me| me.lean_builtin_command("Lean.Elab.Command.elabOmit", "omit", false, &c.to_stx()))?;
+            self.with_ref(c, |me| me.lean_builtin_command_syntax("Lean.Elab.Command.elabOmit", "omit", false, c))?;
         } else if k == self.k.attribute {
             self.process_attribute(c)?;
         } else if k == self.k.set_option {
             // `elabSetOption`, Lean's: the option's declaration and its value's type checked, its info leaf, and the
             // scope's options (taken up as the command's scopes); the engine reads its settings from them.
-            self.with_ref(c, |me| me.lean_builtin_command("Lean.Elab.Command.elabSetOption", "set_option", false, &c.to_stx()))?;
+            self.with_ref(c, |me| me.lean_builtin_command_syntax("Lean.Elab.Command.elabSetOption", "set_option", false, c))?;
             let options: Vec<(String, String)> = self.scope.options.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
             for (key, value) in options {
                 self.m.opts_mut().set(&key, &value);
@@ -3217,12 +3249,19 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    pub(crate) fn alloc_scope_id(&mut self) -> u64 {
+        let id = self.next_scope_id;
+        self.next_scope_id += 1;
+        id
+    }
+
     /// Lean's `addScope`: a new scope, a copy of the current one, opened by `header`, in the namespace `ns`, which
     /// is registered as a namespace.
     fn push_scope(&mut self, header: Name, ns: Name) -> R<()> {
         self.register_namespace(ns)?;
         let saved = self.scope.clone();
-        self.scopes.push(OuterScope { header, saved });
+        let id = self.alloc_scope_id();
+        self.scopes.push(OuterScope { id, header, saved });
         self.scope_generation += 1;
         self.scope.simp_depth = self.scopes.len();
         self.scope.ns = ns;

@@ -2,7 +2,9 @@ import Model.ProofParts
 import LeapRefinement.Transfer.Twin.EnvInstallM4
 import LeapRefinement.Transfer.Twin.InputDependencies
 import LeapRefinement.Transfer.Twin.ParseInstallM4
+import LeapRefinement.Transfer.Twin.InductiveDeclare
 import Layered.Check.ModuleDeclareFacts
+import Layered.Check.ModulePayloadReads
 import Layered.Nbe.AllocationBE
 import Layered.Stateful.DeclareP
 import Layered.Stateful.IdenticalP
@@ -336,8 +338,11 @@ private theorem install_uninterpretedP {s s' : parse.Input} {k : Model.K} {g : R
   have phys := hrep.2.2.1.core
   have views := hrep.2.2.2.2.1.views
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, names, _, decls⟩ := phys.unpacked
-  have call := parse.Input.check_uninterpreted_expr_idle_src phys.terms.store.terms.store
-    phys.terms.levels.mem phys.keys.tables.1 views.current names decls legal run
+  have call := parse.Input.check_uninterpreted_expr_src phys.terms.store.terms.store
+    phys.terms.levels.mem phys.keys.tables.1
+    (fun fm hf => by change s.env.name_map.flat = some fm at hf; rw [names] at hf; cases hf)
+    (fun fm hf => by change s.env.decls.flat = some fm at hf; rw [decls] at hf; cases hf)
+    (fun _ hc => by rw [views.current] at hc; cases hc) legal run
   have step := check_uninterpreted_expr_repStep phys.keys.tables call
   refine ⟨⟨hrep.of_repStep step, step.fields.t, step.fields.env, step.fields.views⟩, ?_⟩
   intro accepted self onlySelf
@@ -376,8 +381,10 @@ private theorem install_arc_src {s out : parse.Input} {k : Model.K} {g : RepGhos
   have phys := hrep.2.2.1.core
   have views := hrep.2.2.2.2.1.views
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, names, _, decls⟩ := phys.unpacked
-  exact insert_decl_arc_idle_src phys.envRows phys.keys.tables.1
-    decls names views.current legal run
+  exact parse.Input.insert_decl_arc_src phys.keys.tables.1
+    (fun fm hf => by change s.env.name_map.flat = some fm at hf; rw [names] at hf; cases hf)
+    (fun fm hf => by change s.env.decls.flat = some fm at hf; rw [decls] at hf; cases hf)
+    (fun _ hc => by rw [views.current] at hc; cases hc) legal run
 
 private theorem install_row_src {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {d : env.Decl} {r : Verdict} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -883,8 +890,11 @@ private theorem install_scope_src {o : Option InputId} : UniverseScopeReplay o :
   have phys := hrep.2.2.1.core
   have views := hrep.2.2.2.2.1.views
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, names, _, decls⟩ := phys.unpacked
-  exact parse.Input.check_universe_scope_idle_of_params_src phys.terms.store.terms.store
-    phys.terms.levels.mem phys.keys.tables.1 views.current names decls
+  exact parse.Input.check_universe_scope_of_params_src phys.terms.store.terms.store
+    phys.terms.levels.mem phys.keys.tables.1
+    (fun fm hf => by change s.env.name_map.flat = some fm at hf; rw [names] at hf; cases hf)
+    (fun fm hf => by change s.env.decls.flat = some fm at hf; rw [decls] at hf; cases hf)
+    (fun _ hc => by rw [views.current] at hc; cases hc)
     (parse.Input.params_within_fast_idle_src hrep.2.2.2.2.2.1.constant.1
       phys.terms.store.terms.store phys.terms.levels.mem) legal run
 
@@ -1046,66 +1056,6 @@ theorem QuotientReplay.quotientSourceRest
 
 open QuotientReplay
 
-/-- Replay the application loop of `Terms::apps` under `TermsFlatWF`. -/
-theorem QuotientReplay.quotientAppsLoopFlatSrc {t : term.Terms} {f : U32}
-    {iter : core.slice.iter.Iter U32} {out : U32 × term.Terms}
-    {owner : Option InputId} {q rest : Cursor pureSignature}
-    (pre : TermsFlatWF t) (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.term.Terms.apps_loop iter t f).eval
-      (Twin.Body.Kernel.term.Terms.apps_loop iter t f).entry q = .ok (out, rest)) :
-    term.Terms.apps_loop iter t f = .ok out ∧ TermsFlatWF out.2 ∧ out.2.u = t.u ∧ TermsPrefix t out.2 := by
-  rw [Twin.Body.Kernel.term.Terms.apps_loop.eq_body] at run
-  let spec : (i : Unit) → (core.slice.iter.Iter U32 × term.Terms × U32) →
-      Cursor pureSignature → U32 × term.Terms → Cursor pureSignature → Prop :=
-    fun index p q out rest => TermsFlatWF p.2.1 → AllReplies (LegalReply pureClosures owner) q →
-      term.Terms.apps_loop p.1 p.2.1 p.2.2 = .ok out ∧
-        TermsFlatWF out.2 ∧ out.2.u = p.2.1.u ∧ TermsPrefix p.2.1 out.2
-  refine Body.mutual_spec (spec := spec) _ ?_ () (iter, t, f) q out rest run pre legal
-  intro index ⟨iter, t, f⟩ calls ih q out rest run pre legal
-  dsimp only at run pre ⊢
-  rw [term.Terms.apps_loop.eq_def]
-  obtain ⟨⟨next, tail⟩, nextRun, run⟩ := bind_lift_ok run
-  rw [nextRun, bind_ok]
-  cases next with
-  | none =>
-    have source := (MBody.evalWith_lift_ok run).1
-    cases Result.ok_injective source
-    exact ⟨rfl, pre, rfl, .refl _⟩
-  | some arg =>
-    obtain ⟨⟨f', t'⟩, mid, applyRun, run⟩ := bind_body_ok run
-    have appPrefix := body_prefix _ _ applyRun
-    rw [Twin.Body.Kernel.term.Terms.app.eq_body] at applyRun
-    obtain ⟨source, post, levels, initial⟩ := term_node_flat_src pre legal applyRun
-    change t.app f arg = .ok (f', t') at source
-    simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
-    obtain ⟨consumedPrefix, preApply⟩ := appPrefix
-    obtain ⟨finish, wf, same, final⟩ :=
-      ih () (tail, t', f') _ _ _ (MBody.evalWith_call_ok run) post (allReplies_suffix (preApply ▸ legal))
-    exact ⟨finish, wf, same.trans levels, initial.trans final⟩
-
-/-- Replay `Terms::apps` under `TermsFlatWF`, keeping `TermsFlatWF`, the universes and `TermsPrefix`. -/
-theorem QuotientReplay.quotientAppsFlatSrc {t : term.Terms} {f : U32} {args : Slice U32}
-    {out : U32 × term.Terms} {owner : Option InputId} {q rest : Cursor pureSignature}
-    (pre : TermsFlatWF t) (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.term.Terms.apps t f args).eval
-      (Twin.Body.Kernel.term.Terms.apps t f args).entry q = .ok (out, rest)) :
-    t.apps f args = .ok out ∧ TermsFlatWF out.2 ∧ out.2.u = t.u ∧ TermsPrefix t out.2 := by
-  rw [Twin.Body.Kernel.term.Terms.apps.eq_body] at run
-  rw [term.Terms.apps.eq_def]
-  obtain ⟨value, iter, run⟩ := body_bind_lift_ok run
-  rw [iter, bind_ok]
-  exact quotientAppsLoopFlatSrc pre legal run
-
-/-- Replay `Terms::app` under `TermsFlatWF`, keeping `TermsFlatWF`, the universes and `TermsPrefix`. -/
-theorem QuotientReplay.quotientAppFlatSrc {t : term.Terms} {f arg : U32}
-    {out : U32 × term.Terms} {owner : Option InputId} {q rest : Cursor pureSignature}
-    (pre : TermsFlatWF t) (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.term.Terms.app t f arg).eval
-      (Twin.Body.Kernel.term.Terms.app t f arg).entry q = .ok (out, rest)) :
-    t.app f arg = .ok out ∧ TermsFlatWF out.2 ∧ out.2.u = t.u ∧ TermsPrefix t out.2 := by
-  rw [Twin.Body.Kernel.term.Terms.app.eq_body] at run
-  exact term_node_flat_src pre legal run
-
 set_option hygiene false in
 local macro "quotient_term " transfer:term : tactic => `(tactic| (
   refine runPair run ?_
@@ -1187,7 +1137,7 @@ start_proof quotientCheckTypeAcceptedSrc
   refine runLift run ?_
   intro qArgs qArgsMade run
   rw [qArgsMade, bind_ok]
-  quotient_term quotientAppsFlatSrc
+  quotient_term terms_apps_flat_src
   refine runLift run ?_
   intro isType tested run
   rw [tested, bind_ok]
@@ -1269,14 +1219,14 @@ resume_proof quotientCheckTypeAcceptedSrc := by
   have rabArgsEq := Result.ok_injective (rabArgsAt.symm.trans argPairAt)
   subst rabArgs
   simp only [bind_ok]
-  quotient_term quotientAppsFlatSrc
+  quotient_term terms_apps_flat_src
   quotient_checker checker_local_flat_sim_gen
-  quotient_term quotientAppFlatSrc
-  quotient_term quotientAppFlatSrc
+  quotient_term terms_app_flat_src
+  quotient_term terms_app_flat_src
   quotient_lift
   quotient_term term_constant_flat_src
   quotient_lift
-  quotient_term quotientAppsFlatSrc
+  quotient_term terms_apps_flat_src
   quotient_lift
   quotient_checker checker_bind_flat_sim_gen
   quotient_checker checker_local_flat_sim_gen
@@ -1301,13 +1251,13 @@ finish_proof quotientCheckTypeAcceptedSrc := by
   simp only [bind_ok]
   quotient_term term_constant_flat_src
   quotient_lift
-  quotient_term quotientAppsFlatSrc
-  quotient_term quotientAppFlatSrc
+  quotient_term terms_apps_flat_src
+  quotient_term terms_app_flat_src
   quotient_lift
   quotient_checker checker_bind_flat_sim_gen
   quotient_checker checker_local_flat_sim_gen
   quotient_checker checker_local_flat_sim_gen
-  quotient_term quotientAppFlatSrc
+  quotient_term terms_app_flat_src
   quotient_lift
   have build := run
   quotient_finish_build
@@ -1344,7 +1294,7 @@ theorem QuotientReplay.quotientCheckEqSrc
     rw [levelsAt, bind_ok]
     quotient_term term_constant_flat_src
     quotient_lift
-    quotient_term quotientAppsFlatSrc
+    quotient_term terms_apps_flat_src
     quotient_lift
     quotient_checker checker_bind_flat_sim_gen
     obtain ⟨levels', levelsAt', run⟩ := body_bind_lift_ok run
@@ -1482,7 +1432,7 @@ start_proof quotientCheckTypeFrame {rows : U32 → Option env.Decl}
   frame_term term_constant_flat_src, TermReplayOK.constant_src, build.constant quotBound eq
   refine runLift run ?_
   intro qArgs qArgsMade run
-  frame_term quotientAppsFlatSrc, TermReplayOK.apps_src, build.apps (by qmem) eq
+  frame_term terms_apps_flat_src, TermReplayOK.apps_src, build.apps (by qmem) eq
   refine runLift run ?_
   intro isType _ run
   refine runPair run ?_
@@ -1552,10 +1502,10 @@ resume_proof quotientCheckTypeFrame := by
   intro rabArgs rabArgsAt run
   have rabArgsEq := Result.ok_injective (rabArgsAt.symm.trans argPairAt)
   subst rabArgs
-  frame_term quotientAppsFlatSrc, TermReplayOK.apps_src, build.apps (by qmem) eq
+  frame_term terms_apps_flat_src, TermReplayOK.apps_src, build.apps (by qmem) eq
   frame_local
-  frame_term quotientAppFlatSrc, TermReplayOK.app_src, build.app eq
-  frame_term quotientAppFlatSrc, TermReplayOK.app_src, build.app eq
+  frame_term terms_app_flat_src, TermReplayOK.app_src, build.app eq
+  frame_term terms_app_flat_src, TermReplayOK.app_src, build.app eq
   clear * - build ready replay wf legal run eqBound kindLift
 
 resume_proof quotientCheckTypeFrame := by
@@ -1563,7 +1513,7 @@ resume_proof quotientCheckTypeFrame := by
   frame_term term_constant_flat_src, TermReplayOK.constant_src, build.constant (eqBound kindLift) eq
   refine runLift run ?_
   intro value eqArgs run
-  frame_term quotientAppsFlatSrc, TermReplayOK.apps_src, build.apps (by qmem) eq
+  frame_term terms_apps_flat_src, TermReplayOK.apps_src, build.apps (by qmem) eq
   refine runLift run ?_
   intro value htArgs run
   frame_bind htArgs
@@ -1586,14 +1536,14 @@ finish_proof quotientCheckTypeFrame := by
   frame_term term_constant_flat_src, TermReplayOK.constant_src, build.constant mkBound eq
   refine runLift run ?_
   intro value ctorArgs run
-  frame_term quotientAppsFlatSrc, TermReplayOK.apps_src, build.apps (by qmem) eq
-  frame_term quotientAppFlatSrc, TermReplayOK.app_src, build.app eq
+  frame_term terms_apps_flat_src, TermReplayOK.apps_src, build.apps (by qmem) eq
+  frame_term terms_app_flat_src, TermReplayOK.app_src, build.app eq
   refine runLift run ?_
   intro value haArgs run
   frame_bind haArgs
   frame_local
   frame_local
-  frame_term quotientAppFlatSrc, TermReplayOK.app_src, build.app eq
+  frame_term terms_app_flat_src, TermReplayOK.app_src, build.app eq
   refine runLift run ?_
   intro value lastArgs run
   frame_finish lastArgs
@@ -2390,9 +2340,9 @@ private noncomputable def quotientMemberAt (q : Cursor pureSignature) (s : parse
   Aeneas.Std.bind ((Twin.Body.Kernel.parse.views.Input.check_quotient_member s quot kind display).eval
     (Twin.Body.Kernel.parse.views.Input.check_quotient_member s quot kind display).entry q) fun p => .ok p.1
 
-private theorem quotient_insert_src {s out : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
+private theorem quotient_insert_src {s out : parse.Input} {d : env.Decl}
     {r : QuotVerdict} {owner : Option InputId} {q rest : Cursor pureSignature}
-    (rowsOK : EnvRows s.env rows) (names : ArenaWF s.env.names)
+    (names : ArenaWF s.env.names)
     (noFlat : s.env.decls.flat = none) (nameMapFlat : s.env.name_map.flat = none)
     (idle : s.views.current = none)
     (legal : AllReplies (LegalReply pureClosures owner) q)
@@ -2403,7 +2353,10 @@ private theorem quotient_insert_src {s out : parse.Input} {rows : U32 → Option
   rw [parse.Input.insert_decl.eq_def]
   obtain ⟨arc, lifted, run⟩ := body_bind_lift_ok run
   rw [lifted, bind_ok]
-  exact insert_decl_arc_idle_src rowsOK names noFlat nameMapFlat idle legal run
+  exact parse.Input.insert_decl_arc_src names
+    (fun fm hf => by change s.env.name_map.flat = some fm at hf; rw [nameMapFlat] at hf; cases hf)
+    (fun fm hf => by change s.env.decls.flat = some fm at hf; rw [noFlat] at hf; cases hf)
+    (fun _ hc => by rw [idle] at hc; cases hc) legal run
 
 private theorem quotientMemberAt_of {q rest : Cursor pureSignature} {s : parse.Input} {quot display : U32}
     {kind : Str} {r : QuotVerdict}
@@ -2743,7 +2696,7 @@ finish_proof quotientDeclareReplay := by
   | Err err => exact (body_lift_ok run).1
   | Ok validOk =>
   have unpacked₅ := rep₅.2.2.1.core.unpacked
-  exact quotient_insert_src rep₅.2.2.1.core.envRows rep₅.2.2.1.core.keys.tables.1
+  exact quotient_insert_src rep₅.2.2.1.core.keys.tables.1
     unpacked₅.2.2.2.2.2.2.2.2.2.2.2.2.2 unpacked₅.2.2.2.2.2.2.2.2.2.2.2.1 rep₅.2.2.2.2.1.views.current
     legal₁₂ run
 
@@ -2848,56 +2801,3 @@ theorem declare_quotient_armP {s s' : parse.Input} {k : Model.K} {g : RepGhost} 
       · exact .declareNow hrep.2.1 trivial spelledSub rowsOf checks (fun np types same safe => nomatch same)
 
 end Layered.Stateful
-
-namespace Leap.Host.Transfer
-
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
-open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
-open Leap.Refinement.Terms Leap.Host.Accessors Layered.Check
-
-private abbrev Verdict := core.result.Result Unit (error_ast.Error error.Diagnostic)
-
-/-- Replay declaration insertion and its spelling-triggered context refresh in an idle view. -/
-theorem parse.Input.insert_decl_arc_idle_of_frame_src
-    {s out : parse.Input} {row : alloc.sync.Arc env.Decl} {result : Verdict}
-    {o : Option InputId} {q rest : Cursor pureSignature}
-    (names : ArenaWF s.env.names) (unpackedNames : s.env.name_map.flat = none)
-    (unpackedDecls : s.env.decls.flat = none) (idle : s.views.current = none)
-    (keepDecls : ∀ ev, s.env.insert_arc row = Result.ok (.Ok (), ev) → ev.decls.flat = none)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.parse.Input.insert_decl_arc s row).eval
-      (Twin.Body.Kernel.parse.Input.insert_decl_arc s row).entry q = Result.ok ((result, out), rest)) :
-    s.insert_decl_arc row = Result.ok (result, out) := by
-  rw [Twin.Body.Kernel.parse.Input.insert_decl_arc.eq_body] at run
-  rw [parse.Input.insert_decl_arc.eq_def]
-  obtain ⟨_, getRow, run⟩ := body_bind_lift_ok run
-  rw [getRow, bind_ok]
-  obtain ⟨⟨verdict, ev⟩, _, insert, run⟩ := body_bind_ok run
-  have source := env.Environment.insert_arc_src
-    (by
-      intro fm flat
-      have impossible : none = some fm := unpackedDecls.symm.trans flat
-      cases impossible) names legal insert
-  simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
-  cases verdict with
-  | Err err => exact (body_lift_ok run).1
-  | Ok u =>
-    cases u
-    dsimp only at run ⊢
-    obtain ⟨_, pre⟩ := body_prefix _ _ insert
-    replace legal := allReplies_suffix (pre ▸ legal)
-    have ⟨namesEq, mapEq, _, _⟩ := env_insert_arc_name_tables source
-    obtain ⟨flag, _, spelling, run⟩ := body_bind_ok run
-    rw [synthetic.is_spelling_src (namesEq.symm ▸ names) legal spelling, bind_ok]
-    by_cases refreshed : flag = true
-    · rw [ite_eq_left refreshed]
-      replace run := (body_dite_pos refreshed).symm.trans run
-      obtain ⟨_, pre⟩ := body_prefix _ _ spelling
-      obtain ⟨_, _, refresh, run⟩ := body_bind_ok run
-      rw [parse.views.Input.refresh_context_idle_src (s := { s with env := ev }) idle (mapEq.symm ▸ unpackedNames)
-        (keepDecls ev source) (allReplies_suffix (pre ▸ legal)) refresh, bind_ok]
-      exact (body_lift_ok run).1
-    · rw [ite_eq_right refreshed]
-      exact (body_lift_ok ((body_dite_neg refreshed).symm.trans run)).1
-
-end Leap.Host.Transfer
