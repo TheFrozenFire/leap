@@ -512,13 +512,6 @@ theorem TeleStepsClean.toTeleSteps {W : World} {T : LocalTable} {Δ : Ctx}
   | pi hc hrb hrx he2 hstep _ ih =>
     exact .pi hc hrb hrx he2 (hstep.imp id And.left) ih
 
-theorem TeleStepsClean.start_cell {W : World} {T : LocalTable} {Δ : Ctx} {nodes : Nat → Option expr_ast.Node}
-    {e ef : U32} {xs : List (U32 × U32)}
-    (h : TeleStepsClean W T Δ nodes e xs ef) : ∃ n, nodes e.val = some n := by
-  cases h with
-  | stop hc _ => exact ⟨_, hc⟩
-  | pi hc _ _ _ _ _ => exact ⟨_, hc⟩
-
 /-- A clean telescope walk stays clean as the world, the local table and the node arena grow over
 decoding cells. -/
 theorem TeleStepsClean.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {a b : scope_backend.Storage}
@@ -807,7 +800,7 @@ private theorem former_binder_ok {ck : check.Checker} {np count : Usize} {first 
           BinderFact (engineWorld ck1.en) G1.locals Δ ck1.en ck1.gadgets params1 np.val count.val (x, a) ∧
           BinderPolarity (engineWorld ck1.en) G1.locals Δ ck1.en ck1.gadgets first np.val count.val (x, a) ∧
           ((∃ q added tyl, VarOK ck1.en.t.scope ck1.en.locals x q ∧ (∀ i, FreeIn i q.2 → FreeIn i ra) ∧
-              (∀ c, ConstIn c q.2 → ConstIn c ra) ∧ (RawHasLit strGate q.2 → RawHasLit strGate ra) ∧
+              (RawHasLit strGate q.2 → RawHasLit strGate ra) ∧
               ck1.en.locals.val = ck.en.locals.val ++ added ++ [(tyl, none)] ∧
               q.1.val = (ck.en.locals.val ++ added).length ∧
               RawTermDenotes (termCell ck1.en.t.scope) tyl q.2 ∧ (first = false → np.val ≤ count.val)) ∨
@@ -863,7 +856,7 @@ private theorem former_binder_ok {ck : check.Checker} {np count : Usize} {first 
             ⟨fun _ => ⟨(xi, ra1), ⟨a1, none, hcellv, (by rw [hloc2, hxi]; simp), hra1.mono hx2.cells⟩, ra, g, a1, hgad2,
               hra.mono hx2.cells, hUn, (by rw [hloc2, hxi]; simp)⟩, fun h => absurd (hfst.symm.trans h.1) (by simp)⟩,
             .inl ⟨(xi, ra1), [], a1, ⟨a1, none, hcellv, by rw [hloc2, hxi]; simp, hra1.mono hx2.cells⟩,
-              fun i hi => freeIn_unannotates hUn hi, fun c hc => constIn_unannotates hUn hc, (Unannotates.lit hUn).1, by rw [hloc2]; simp,
+              fun i hi => freeIn_unannotates hUn hi, (Unannotates.lit hUn).1, by rw [hloc2]; simp,
               by rw [hxi']; simp, hra1.mono hx2.cells, fun h => by rw [hfst] at h; cases h⟩,
             fun h => absurd hcnt (Nat.not_lt.mpr h),
             fun m hm => ?_⟩
@@ -1018,7 +1011,7 @@ private theorem former_binder_ok {ck : check.Checker} {np count : Usize} {first 
         ⟨fun _ => ⟨(xi, ra1), ⟨a1, none, hcellL, (by rw [hlocL, hxi]; simp), hra1.mono hqL.xN.cells⟩, ra, g, a1, hgadL,
           hra.mono hq.xN.cells, hUn, (by rw [hlocL, hxi]; simp)⟩, fun h => absurd h.2 hcnt⟩,
         .inl ⟨(xi, ra1), addM, a1, ⟨a1, none, hcellL, by rw [hlocL, hxi]; simp, hra1.mono hqL.xN.cells⟩,
-          fun i hi => freeIn_unannotates hUn hi, fun c hc => constIn_unannotates hUn hc, (Unannotates.lit hUn).1,
+          fun i hi => freeIn_unannotates hUn hi, (Unannotates.lit hUn).1,
           by rw [hlocL]; exact congrArg (· ++ [(a1, none)]) haddM,
           by rw [← haddM]; exact hxi, hra1.mono hqL.xN.cells, fun _ => Nat.le_of_not_lt hcnt⟩, fun _ q hq' => ?_,
           fun m hm => ?_⟩
@@ -1214,7 +1207,7 @@ theorem former_tele_loop_ok :
         have hgad2 : ck2.gadgets = ck1.gadgets := (congrArg check.Checker.gadgets hck2).trans rfl
         have hq13 := (hq1.trans hq2).trans hq3
         have hroom : count.val < ck1.en.locals.val.length := by
-          rcases hnew1 with ⟨_, added, _, _, _, _, _, heq, _⟩ | ⟨_, _, hget⟩
+          rcases hnew1 with ⟨_, added, _, _, _, _, heq, _⟩ | ⟨_, _, hget⟩
           · rw [heq, List.length_append, List.length_append, List.length_singleton]
             omega
           · obtain ⟨extra, heq⟩ := hq1.locals
@@ -1261,7 +1254,7 @@ theorem former_tele_loop_ok :
           have h02 := hq13.locals
           have hv0F := hv0.grow hq1F.xN hq1F.locals
           have qnone : ∃ ty, ck1.en.locals.val[q0.1.val]? = some (ty, none) := by
-            rcases hnew1 with ⟨q, added, tyl, hvq, -, -, -, hlocq, hq1v, -, -⟩ | ⟨hf0, -, hxc⟩
+            rcases hnew1 with ⟨q, added, tyl, hvq, -, -, hlocq, hq1v, -, -⟩ | ⟨hf0, -, hxc⟩
             · obtain rfl := VarOK.functional hvq hv0
               exact ⟨tyl, by rw [hlocq, hq1v]; simp⟩
             · obtain ⟨qp, hqp, hvp⟩ := forall₂_mem_left_mem hparams.1 (List.mem_of_getElem? hxc)
@@ -1346,7 +1339,7 @@ theorem former_tele_loop_ok :
                 LocalsScoped ck1.en.t.scope ck1.en.locals.val (fun i => F i ∨ i = q0.1.val) ∧
                 (first = false → ParamsAhead ck1.en.t.scope ck1.en.locals (fun i => F i ∨ i = q0.1.val)
                   (params1.val.drop count1.val)) := by
-              rcases hnew1 with ⟨q, added, tyl, hvq, hfq, -, -, hlocq, hq1v, htyl, hnpc⟩ | ⟨hf0, hc0, hxc⟩
+              rcases hnew1 with ⟨q, added, tyl, hvq, hfq, -, hlocq, hq1v, htyl, hnpc⟩ | ⟨hf0, hc0, hxc⟩
               · obtain rfl := VarOK.functional hvq hv0
                 have hqF : ∀ i, FreeIn i q.2 → F i.val := fun i hi => hpi i (.inl (hfq i hi))
                 have hpush := ((hL.grow hq1.xN ⟨added, rfl⟩ nativeAuthorizedFrame).push (ty := tyl)
@@ -1415,7 +1408,7 @@ theorem former_tele_loop_ok :
                   (fun c l v h => grow c l v (hq4.ghost.locals c l v h))⟩
           · -- the bound local, the instantiated body and its reduct hold no string literal
             have hpiL : ¬ RawHasLit strGate (.pi ra rb) := by rw [← hrpi]; exact hRL.of_raw hrty
-            rcases hnew1 with ⟨q, added, tyl, hvq, hfq, -, hlitq, hlocq, hq1v, htyl, -⟩ | ⟨hf0, -, -⟩
+            rcases hnew1 with ⟨q, added, tyl, hvq, hfq, hlitq, hlocq, hq1v, htyl, -⟩ | ⟨hf0, -, -⟩
             swap
             · rw [hfirst] at hf0; cases hf0
             obtain rfl := VarOK.functional hvq hv0
