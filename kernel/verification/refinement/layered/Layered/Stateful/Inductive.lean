@@ -10770,6 +10770,1325 @@ def NoNestedContainerHit (s : parse.Input) (rows : U32 → Option env.Decl)
     0 < np.val → np.val ≤ args.length →
     ¬ HasBlockOcc s.t.scope blockNames natLit strLit (args.take np.val)
 
+section MayHaveNested
+open Leap.Refinement.Fixpoint
+
+private def MayHaveChild (sc : scope_backend.Storage) (e c : U32) : Prop :=
+  match termCell sc e.val with
+  | some (.App a b) | some (.Pi a b) | some (.Lam a b) => c = a ∨ c = b
+  | some (.Let a b d) => c = a ∨ c = b ∨ c = d
+  | some (.Proj _ _ a) => c = a
+  | _ => False
+
+private theorem mayHave_reaches_trans {sc : scope_backend.Storage} {a b c : U32}
+    (h1 : ZeroRankNodeReaches sc a b) (h2 : ZeroRankNodeReaches sc b c) :
+    ZeroRankNodeReaches sc a c := by
+  induction h1 with
+  | refl => exact h2
+  | appL hc _ ih => exact .appL hc (ih h2)
+  | appR hc _ ih => exact .appR hc (ih h2)
+  | piL hc _ ih => exact .piL hc (ih h2)
+  | piR hc _ ih => exact .piR hc (ih h2)
+  | lamL hc _ ih => exact .lamL hc (ih h2)
+  | lamR hc _ ih => exact .lamR hc (ih h2)
+  | letTy hc _ ih => exact .letTy hc (ih h2)
+  | letVal hc _ ih => exact .letVal hc (ih h2)
+  | letBody hc _ ih => exact .letBody hc (ih h2)
+  | proj hc _ ih => exact .proj hc (ih h2)
+
+private theorem mayHaveChild_reaches {sc : scope_backend.Storage} {e c : U32}
+    (hc : MayHaveChild sc e c) : ZeroRankNodeReaches sc e c := by
+  unfold MayHaveChild at hc
+  cases h : termCell sc e.val with
+  | none => rw [h] at hc; cases hc
+  | some nd =>
+    rw [h] at hc
+    cases nd with
+    | App a b => rcases hc with rfl | rfl; exact .appL h .refl; exact .appR h .refl
+    | Pi a b => rcases hc with rfl | rfl; exact .piL h .refl; exact .piR h .refl
+    | Lam a b => rcases hc with rfl | rfl; exact .lamL h .refl; exact .lamR h .refl
+    | Let a b d => rcases hc with rfl | rfl | rfl; exact .letTy h .refl; exact .letVal h .refl; exact .letBody h .refl
+    | Proj n k a => subst hc; exact .proj h .refl
+    | Bound _ | Free _ | «Sort» _ | Const _ _ | Nat _ | Str _ => cases hc
+
+private theorem mayHaveChild_lt {L : verified_arena.Arena level_ast.Univ} {sc : scope_backend.Storage}
+    (hok : StoreOK L sc) {e c : U32} (he : e.val < termLen sc) (hc : MayHaveChild sc e c) :
+    c.val < termLen sc := by
+  obtain ⟨raw, hraw⟩ := hok.terms.decodes e he
+  unfold MayHaveChild at hc
+  cases hraw with
+  | app hcell ha hb =>
+    rw [hcell] at hc
+    rcases hc with rfl | rfl
+    · exact rawTermDenotes_lt hok.terms.store ha
+    · exact rawTermDenotes_lt hok.terms.store hb
+  | pi hcell ha hb =>
+    rw [hcell] at hc
+    rcases hc with rfl | rfl
+    · exact rawTermDenotes_lt hok.terms.store ha
+    · exact rawTermDenotes_lt hok.terms.store hb
+  | lam hcell ha hb =>
+    rw [hcell] at hc
+    rcases hc with rfl | rfl
+    · exact rawTermDenotes_lt hok.terms.store ha
+    · exact rawTermDenotes_lt hok.terms.store hb
+  | letE hcell ha hb hd =>
+    rw [hcell] at hc
+    rcases hc with rfl | rfl | rfl
+    · exact rawTermDenotes_lt hok.terms.store ha
+    · exact rawTermDenotes_lt hok.terms.store hb
+    · exact rawTermDenotes_lt hok.terms.store hd
+  | proj hcell ha =>
+    rw [hcell] at hc
+    subst hc
+    exact rawTermDenotes_lt hok.terms.store ha
+  | bound hcell | free hcell | sort hcell | const hcell | natLit hcell | strLit hcell =>
+    rw [hcell] at hc; cases hc
+
+private theorem zeroRankReaches_closed_local {sc : scope_backend.Storage} {P : U32 → Prop}
+    (hclosed : ∀ e c, P e → MayHaveChild sc e c → P c) {r x : U32}
+    (hr : P r) (hreach : ZeroRankNodeReaches sc r x) : P x := by
+  induction hreach with
+  | refl => exact hr
+  | appL hc _ ih => exact ih (hclosed _ _ hr (by simp [MayHaveChild, hc]))
+  | appR hc _ ih => exact ih (hclosed _ _ hr (by simp [MayHaveChild, hc]))
+  | piL hc _ ih => exact ih (hclosed _ _ hr (by simp [MayHaveChild, hc]))
+  | piR hc _ ih => exact ih (hclosed _ _ hr (by simp [MayHaveChild, hc]))
+  | lamL hc _ ih => exact ih (hclosed _ _ hr (by simp [MayHaveChild, hc]))
+  | lamR hc _ ih => exact ih (hclosed _ _ hr (by simp [MayHaveChild, hc]))
+  | letTy hc _ ih => exact ih (hclosed _ _ hr (by simp [MayHaveChild, hc]))
+  | letVal hc _ ih => exact ih (hclosed _ _ hr (by simp [MayHaveChild, hc]))
+  | letBody hc _ ih => exact ih (hclosed _ _ hr (by simp [MayHaveChild, hc]))
+  | proj hc _ ih => exact ih (hclosed _ _ hr (by simp [MayHaveChild, hc]))
+
+private theorem spineOf_args_reaches {sc : scope_backend.Storage} {e hd : U32} {args : List U32}
+    (hsp : SpineOf sc e hd args) : ∀ a ∈ args, ZeroRankNodeReaches sc e a := by
+  induction hsp with
+  | head _ => intro _ ha; cases ha
+  | app hcell _ ih =>
+    intro x hx
+    rw [List.mem_append, List.mem_singleton] at hx
+    rcases hx with hx | rfl
+    · exact .appL hcell (ih x hx)
+    · exact .appR hcell .refl
+
+private theorem spineOf_unique_local {sc : scope_backend.Storage} {e hd₁ hd₂ : U32}
+    {args₁ args₂ : List U32} (h₁ : SpineOf sc e hd₁ args₁) (h₂ : SpineOf sc e hd₂ args₂) :
+    hd₁ = hd₂ ∧ args₁ = args₂ := by
+  induction h₁ generalizing hd₂ args₂ with
+  | head hnot =>
+    cases h₂ with
+    | head _ => exact ⟨rfl, rfl⟩
+    | app hcell _ => exact absurd hcell (hnot _ _)
+  | app hcell _ ih =>
+    cases h₂ with
+    | head hnot => exact absurd hcell (hnot _ _)
+    | app hcell₂ hrest₂ =>
+      rw [hcell] at hcell₂; cases hcell₂
+      obtain ⟨hh, ha⟩ := ih hrest₂
+      exact ⟨hh, by rw [ha]⟩
+
+private theorem spineLoop_spineOf_local (sc : scope_backend.Storage) :
+    ∀ (head : U32) (args : small_args.Arguments) (out : U32 × small_args.Arguments),
+      verified_structural.spine_loop head sc args = .ok out →
+      ArgsOK args →
+      ∃ extra, ArgsOK out.2 ∧ SpineOf sc head out.1 extra ∧
+        argsVal out.2 = argsVal args ++ extra.reverse := by
+  partial_induct verified_structural.spine_loop
+  intro loop ih head args out run hok
+  dsimp only at run
+  obtain ⟨view, read, run⟩ := bind_eq_ok run
+  cases view with
+  | App f a =>
+    obtain ⟨args1, pushCall, run⟩ := bind_eq_ok run
+    obtain ⟨hok1, hv1⟩ := args_push hok pushCall
+    obtain ⟨extra, hokOut, hspine, hval⟩ := ih f args1 out run hok1
+    have hcell : termCell sc head.val = some (.App f a) := by simpa using view_node_spec read
+    refine ⟨extra ++ [a], hokOut, SpineOf.app hcell hspine, ?_⟩
+    rw [hval, hv1, List.append_assoc, List.reverse_append, List.reverse_singleton]
+  | _ =>
+    cases Result.ok_injective run
+    refine ⟨[], hok, SpineOf.head ?_, by simp⟩
+    intro f a hcell
+    have hcg := view_node_cell read hcell
+    simp at hcg
+
+private theorem terms_spine_spineOf_local {t : term.Terms} {e h : U32} {args : small_args.Arguments}
+    (hs : term.Terms.spine t e = .ok (h, args)) :
+    ArgsOK args ∧ SpineOf t.scope e h (argsVal args) := by
+  unfold term.Terms.spine verified_structural.spine at hs
+  obtain ⟨a0, hnew, hs⟩ := bind_eq_ok hs
+  obtain ⟨hok0, hv0⟩ := args_new hnew
+  obtain ⟨⟨head1, a1⟩, hloop, hs⟩ := bind_eq_ok hs
+  obtain ⟨a2, hrev, hs⟩ := bind_eq_ok hs
+  obtain ⟨hEq, argsEq⟩ := Prod.mk.inj (Result.ok_injective hs)
+  subst hEq; subst argsEq
+  obtain ⟨extra, hok1, hspine, hval⟩ := spineLoop_spineOf_local t.scope e a0 (head1, a1) hloop hok0
+  obtain ⟨hok2, hv2⟩ := args_reverse hok1 hrev
+  have hva2 : argsVal a2 = extra := by rw [hv2, hval, hv0]; simp
+  rw [hva2]
+  exact ⟨hok2, hspine⟩
+
+private def NodeMentionsBlock (sc : scope_backend.Storage) (blockNames : List U32)
+    (natLit strLit : Bool) (r : U32) : Prop :=
+  ∃ e, ZeroRankNodeReaches sc r e ∧ match termCell sc e.val with
+    | some (.Const n _) => n ∈ blockNames
+    | some (.Proj n _ _) => n ∈ blockNames
+    | some (.Nat _) => natLit = true
+    | some (.Str _) => strLit = true
+    | _ => False
+
+private theorem nodeMentionsBlock_reaches {sc : scope_backend.Storage} {bn : List U32}
+    {nl sl : Bool} {u v : U32} (hr : ZeroRankNodeReaches sc u v)
+    (hv : NodeMentionsBlock sc bn nl sl v) : NodeMentionsBlock sc bn nl sl u := by
+  obtain ⟨e, he, hocc⟩ := hv
+  exact ⟨e, mayHave_reaches_trans hr he, hocc⟩
+
+private theorem nodeMentionsBlock_leaf {sc : scope_backend.Storage} {bn : List U32}
+    {nl sl : Bool} {e : U32} {nd : expr_ast.Node}
+    (hcell : termCell sc e.val = some nd)
+    (hleaf : ∀ c, ¬ MayHaveChild sc e c) :
+    NodeMentionsBlock sc bn nl sl e ↔ match nd with
+      | .Const n _ => n ∈ bn
+      | .Proj n _ _ => n ∈ bn
+      | .Nat _ => nl = true
+      | .Str _ => sl = true
+      | _ => False := by
+  constructor
+  · rintro ⟨x, hrx, hx⟩
+    cases hrx with
+    | refl => rw [hcell] at hx; cases nd <;> exact hx
+    | @appL _ a _ _ hc _ => exact absurd (by simp [MayHaveChild, hc]) (hleaf a)
+    | @appR _ _ b _ hc _ => exact absurd (by simp [MayHaveChild, hc]) (hleaf b)
+    | @piL _ a _ _ hc _ => exact absurd (by simp [MayHaveChild, hc]) (hleaf a)
+    | @piR _ _ b _ hc _ => exact absurd (by simp [MayHaveChild, hc]) (hleaf b)
+    | @lamL _ a _ _ hc _ => exact absurd (by simp [MayHaveChild, hc]) (hleaf a)
+    | @lamR _ _ b _ hc _ => exact absurd (by simp [MayHaveChild, hc]) (hleaf b)
+    | @letTy _ a _ _ _ hc _ => exact absurd (by simp [MayHaveChild, hc]) (hleaf a)
+    | @letVal _ _ b _ _ hc _ => exact absurd (by simp [MayHaveChild, hc]) (hleaf b)
+    | @letBody _ _ _ c _ hc _ => exact absurd (by simp [MayHaveChild, hc]) (hleaf c)
+    | @proj _ _ _ a _ hc _ => exact absurd (by simp [MayHaveChild, hc]) (hleaf a)
+  · intro h; exact ⟨e, .refl, by rw [hcell]; cases nd <;> exact h⟩
+
+private theorem nodeMentionsBlock_bin {sc : scope_backend.Storage} {bn : List U32}
+    {nl sl : Bool} {e a b : U32}
+    (hcell : termCell sc e.val = some (.App a b) ∨ termCell sc e.val = some (.Pi a b) ∨
+      termCell sc e.val = some (.Lam a b)) :
+    NodeMentionsBlock sc bn nl sl e ↔
+      NodeMentionsBlock sc bn nl sl a ∨ NodeMentionsBlock sc bn nl sl b := by
+  constructor
+  · rintro ⟨x, hrx, hx⟩
+    cases hrx with
+    | refl => rcases hcell with hc | hc | hc <;> (rw [hc] at hx; exact hx.elim)
+    | appL hc h => rcases hcell with h0 | h0 | h0 <;> rw [h0] at hc <;> cases hc; exact .inl ⟨x, h, hx⟩
+    | appR hc h => rcases hcell with h0 | h0 | h0 <;> rw [h0] at hc <;> cases hc; exact .inr ⟨x, h, hx⟩
+    | piL hc h => rcases hcell with h0 | h0 | h0 <;> rw [h0] at hc <;> cases hc; exact .inl ⟨x, h, hx⟩
+    | piR hc h => rcases hcell with h0 | h0 | h0 <;> rw [h0] at hc <;> cases hc; exact .inr ⟨x, h, hx⟩
+    | lamL hc h => rcases hcell with h0 | h0 | h0 <;> rw [h0] at hc <;> cases hc; exact .inl ⟨x, h, hx⟩
+    | lamR hc h => rcases hcell with h0 | h0 | h0 <;> rw [h0] at hc <;> cases hc; exact .inr ⟨x, h, hx⟩
+    | letTy hc _ | letVal hc _ | letBody hc _ | proj hc _ =>
+      rcases hcell with h0 | h0 | h0 <;> rw [h0] at hc <;> cases hc
+  · rintro (ha | hb)
+    · rcases hcell with hc | hc | hc
+      · exact nodeMentionsBlock_reaches (.appL hc .refl) ha
+      · exact nodeMentionsBlock_reaches (.piL hc .refl) ha
+      · exact nodeMentionsBlock_reaches (.lamL hc .refl) ha
+    · rcases hcell with hc | hc | hc
+      · exact nodeMentionsBlock_reaches (.appR hc .refl) hb
+      · exact nodeMentionsBlock_reaches (.piR hc .refl) hb
+      · exact nodeMentionsBlock_reaches (.lamR hc .refl) hb
+
+private theorem nodeMentionsBlock_let {sc : scope_backend.Storage} {bn : List U32}
+    {nl sl : Bool} {e a b c : U32} (hcell : termCell sc e.val = some (.Let a b c)) :
+    NodeMentionsBlock sc bn nl sl e ↔
+      NodeMentionsBlock sc bn nl sl a ∨ NodeMentionsBlock sc bn nl sl b ∨
+        NodeMentionsBlock sc bn nl sl c := by
+  constructor
+  · rintro ⟨x, hrx, hx⟩
+    cases hrx with
+    | refl => rw [hcell] at hx; exact hx.elim
+    | letTy hc h => rw [hcell] at hc; cases hc; exact .inl ⟨x, h, hx⟩
+    | letVal hc h => rw [hcell] at hc; cases hc; exact .inr (.inl ⟨x, h, hx⟩)
+    | letBody hc h => rw [hcell] at hc; cases hc; exact .inr (.inr ⟨x, h, hx⟩)
+    | appL hc _ | appR hc _ | piL hc _ | piR hc _ | lamL hc _ | lamR hc _ | proj hc _ =>
+      rw [hcell] at hc; cases hc
+  · rintro (ha | hb | hc)
+    · exact nodeMentionsBlock_reaches (.letTy hcell .refl) ha
+    · exact nodeMentionsBlock_reaches (.letVal hcell .refl) hb
+    · exact nodeMentionsBlock_reaches (.letBody hcell .refl) hc
+
+private theorem nodeMentionsBlock_proj {sc : scope_backend.Storage} {bn : List U32}
+    {nl sl : Bool} {e n k a : U32} (hcell : termCell sc e.val = some (.Proj n k a)) :
+    NodeMentionsBlock sc bn nl sl e ↔ n ∈ bn ∨ NodeMentionsBlock sc bn nl sl a := by
+  constructor
+  · rintro ⟨x, hrx, hx⟩
+    cases hrx with
+    | refl => rw [hcell] at hx; exact .inl hx
+    | proj hc h => rw [hcell] at hc; cases hc; exact .inr ⟨x, h, hx⟩
+    | appL hc _ | appR hc _ | piL hc _ | piR hc _ | lamL hc _ | lamR hc _ | letTy hc _ | letVal hc _ | letBody hc _ =>
+      rw [hcell] at hc; cases hc
+  · rintro (hn | ha)
+    · exact ⟨e, .refl, by rw [hcell]; exact hn⟩
+    · exact nodeMentionsBlock_reaches (.proj hcell .refl) ha
+
+private abbrev MayHaveMemo :=
+  std.collections.hash.map.HashMap U32 Bool rustc_hash.FxBuildHasher alloc.alloc.Global
+
+private theorem mayHave_hm_contains (m : MayHaveMemo) (k : U32) :
+    std.collections.hash.map.HashMap.contains_key core.cmp.EqU32 U32.Insts.CoreHashHash
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+      (core.borrow.Borrow.Blanket U32) U32.Insts.CoreHashHash core.cmp.EqU32 m k =
+      .ok (m.contents.lookup k).isSome :=
+  Leap.Refinement.Models.hashMap_contains_key_spec _ _ _ Leap.Refinement.Models.eqSpec_u32 m k
+
+private theorem mayHave_hm_index {m : MayHaveMemo} {k : U32} {b : Bool}
+    (h : std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+      core.cmp.EqU32 U32.Insts.CoreHashHash (core.borrow.Borrow.Blanket U32) core.cmp.EqU32
+      U32.Insts.CoreHashHash rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher m k = .ok b) :
+    m.contents.lookup k = some b := by
+  unfold std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index at h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  unfold core.borrow.Borrow.Blanket core.borrow.Borrow.Blanket.borrow' at ho
+  rw [Leap.Refinement.Models.hashMap_get_spec _ _ _ Leap.Refinement.Models.eqSpec_u32 m k] at ho
+  cases Result.ok_injective ho
+  cases hlook : m.contents.lookup k with
+  | none => rw [hlook] at h; simp at h
+  | some v => rw [hlook] at h; cases Result.ok_injective h; rfl
+
+private theorem mayHave_hm_insert {m m' : MayHaveMemo} {k : U32} {v : Bool} {old : Option Bool}
+    (h : std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher m k v = .ok (old, m')) :
+    m'.contents.lookup k = some v ∧ ∀ q, q ≠ k → m'.contents.lookup q = m.contents.lookup q := by
+  obtain ⟨_, h1, h2⟩ :=
+    Leap.Refinement.Models.hashMap_insert_spec _ _ _ Leap.Refinement.Models.eqSpec_u32 m m' k v old h
+  exact ⟨h1, h2⟩
+
+private theorem mayHave_slice_contains_iff {s : Slice U32} {x : U32} {b : Bool}
+    (h : core.slice.Slice.contains core.cmp.PartialEqU32 s x = .ok b) :
+    b = true ↔ x ∈ s.val := by
+  unfold core.slice.Slice.contains at h
+  have haux : ∀ (xs : List U32) (b : Bool),
+      List.anyM (core.cmp.PartialEqU32.eq x) xs = .ok b → (b = true ↔ x ∈ xs) := by
+    intro xs
+    induction xs with
+    | nil =>
+      intro b h0; unfold List.anyM at h0
+      cases Result.ok_injective h0; simp
+    | cons y ys ih =>
+      intro b h0; unfold List.anyM at h0
+      obtain ⟨b0, hb0, h0⟩ := bind_eq_ok h0
+      have hbEq : b0 = decide (x = y) := by
+        unfold core.cmp.PartialEqU32 core.cmp.impls.PartialEqU32.eq at hb0
+        exact (Result.ok_injective hb0).symm
+      subst hbEq
+      by_cases hxy : x = y
+      · subst hxy
+        simp only [decide_true] at h0
+        cases Result.ok_injective h0; simp
+      · have hdec : decide (x = y) = false := decide_eq_false hxy
+        rw [hdec] at h0
+        dsimp only at h0
+        rw [ih b h0, List.mem_cons]
+        exact ⟨Or.inr, fun h => h.resolve_left hxy⟩
+  exact haux s.val b h
+
+private def NoHitAt (s : parse.Input) (rows : U32 → Option env.Decl)
+    (blockNames : List U32) (natLit strLit : Bool) (e : U32) : Prop :=
+  ∀ hd args container ls cd np ix cs rec refl nst all res lv,
+    SpineOf s.t.scope e hd args →
+    termCell s.t.scope hd.val = some (.Const container ls) →
+    rows container = some cd →
+    cd.kind = .Inductive np ix cs rec refl nst all res lv →
+    0 < np.val → np.val ≤ args.length →
+    ¬ HasBlockOcc s.t.scope blockNames natLit strLit (args.take np.val)
+
+private def MayHaveMemoInv (s : parse.Input) (rows : U32 → Option env.Decl)
+    (blockNames : List U32) (natLit strLit : Bool) (m : MayHaveMemo) : Prop :=
+  ∀ u b, m.contents.lookup u = some b →
+    u.val < termLen s.t.scope ∧
+    (b = true ↔ NodeMentionsBlock s.t.scope blockNames natLit strLit u) ∧
+    (∀ c, MayHaveChild s.t.scope u c → ∃ bc, m.contents.lookup c = some bc) ∧
+    NoHitAt s rows blockNames natLit strLit u
+
+private def MayHaveTodoInv (sc : scope_backend.Storage) (m : MayHaveMemo)
+    (todo : List (U32 × Bool)) : Prop :=
+  (∀ p ∈ todo, p.1.val < termLen sc) ∧
+  ∀ (k : Nat) (hk : k < todo.length), (todo[k]'hk).2 = true →
+    ∀ c, MayHaveChild sc (todo[k]'hk).1 c →
+      (∃ b, m.contents.lookup c = some b) ∨
+      ∃ (j : Nat) (hj : j < todo.length), k < j ∧ (todo[j]'hj).1 = c
+
+private theorem mayHave_no_hit_of_not_mentions {s : parse.Input} {rows : U32 → Option env.Decl}
+    {bn : List U32} {nl sl : Bool} {e : U32}
+    (hnm : ¬ NodeMentionsBlock s.t.scope bn nl sl e) :
+    NoHitAt s rows bn nl sl e := by
+  intro hd args container ls cd np ix cs rec refl nst all res lv hsp _ _ _ _ _ hocc
+  obtain ⟨r, hr, x, hrx, hx⟩ := hocc
+  exact hnm (nodeMentionsBlock_reaches (spineOf_args_reaches hsp r (List.mem_of_mem_take hr)) ⟨x, hrx, hx⟩)
+
+private theorem mayHave_no_hit_of_not_app {s : parse.Input} {rows : U32 → Option env.Decl}
+    {bn : List U32} {nl sl : Bool} {e : U32}
+    (hna : ∀ a b, termCell s.t.scope e.val ≠ some (.App a b)) :
+    NoHitAt s rows bn nl sl e := by
+  intro hd args _ _ _ np _ _ _ _ _ _ _ _ hsp _ _ _ hpos hle _
+  cases hsp with
+  | head _ => simp at hle; omega
+  | app hc _ => exact absurd hc (hna _ _)
+
+private theorem mayHave_nested_hit_none {s : parse.Input} {rows : U32 → Option env.Decl}
+    {bn : List U32} {nl sl : Bool} {e : U32} {mentions : MayHaveMemo}
+    (hp : RepStoreCore s rows) (hm : MayHaveMemoInv s rows bn nl sl mentions)
+    (hnone : inductive.nested_container_hit
+      inductive.may_have_nested.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1SliceU32Bool
+      s.t s.env e (Array.to_slice (Std.Array.empty U32)) mentions = .ok none) :
+    NoHitAt s rows bn nl sl e := by
+  intro hd args container ls cd np ix cs rec refl nst all res lv hsp hhd hrow hkind hpos hle hocc
+  unfold inductive.nested_container_hit at hnone
+  obtain ⟨⟨f, a⟩, hspine, hnone⟩ := bind_eq_ok hnone
+  obtain ⟨hArgsOK, hspA⟩ := terms_spine_spineOf_local hspine
+  obtain ⟨rfl, hargsEq⟩ := spineOf_unique_local hspA hsp
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hnone
+  obtain ⟨nv, hview, hnone⟩ := bind_eq_ok hnone
+  have hcg := view_node_cell hview hhd
+  cases nv with
+  | Const n emp =>
+    obtain ⟨_, _, _, _, _, _, hceq, _⟩ := hcg
+    cases hceq
+    obtain ⟨bskip, hskip, hnone⟩ := bind_eq_ok hnone
+    have hbskip : bskip = false := by
+      cases bskip with
+      | false => rfl
+      | true =>
+        have hmem := (mayHave_slice_contains_iff hskip).mp rfl
+        simp [Array.to_slice, Std.Array.empty] at hmem
+    subst hbskip
+    simp only [Bool.false_eq_true, ↓reduceIte, env.Environment.impl.decls, lift,
+      alloc.sync.Arc.deref, bind_ok] at hnone
+    obtain ⟨entry, hget, hnone⟩ := bind_eq_ok hnone
+    change lookupDeclInMap s.env.decls container = .ok entry at hget
+    rw [hp.envRows.map container, hrow] at hget
+    cases Result.ok_injective hget
+    simp only [hkind] at hnone
+    have hgt : np > 0#usize := by change (0 : Nat) < np.val; exact hpos
+    simp only [hgt, ↓reduceIte] at hnone
+    obtain ⟨s1, hs1, hnone⟩ := bind_eq_ok hnone
+    have hs1v : s1.val = args := (args_deref hArgsOK hs1).trans hargsEq
+    have hge : Slice.len s1 ≥ np := by
+      change np.val ≤ (Slice.len s1).val
+      simpa [hs1v] using hle
+    simp only [hge, ↓reduceIte] at hnone
+    obtain ⟨s2, hs2, hnone⟩ := bind_eq_ok hnone
+    have hs2v : s2.val = args := (args_deref hArgsOK hs2).trans hargsEq
+    obtain ⟨s3, hs3, hnone⟩ := bind_eq_ok hnone
+    have hs3v : s3.val = args.take np.val := by
+      unfold core.slice.index.Slice.index at hs3
+      dsimp only [core.slice.index.SliceIndexRangeToUsizeSlice] at hs3
+      unfold core.slice.index.SliceIndexRangeToUsizeSlice.index at hs3
+      split at hs3
+      · cases Result.ok_injective hs3
+        simp [Slice.from_val, List.slice, hs2v]
+      · simp at hs3
+    obtain ⟨b1, hb1, hnone⟩ := bind_eq_ok hnone
+    cases b1 with
+    | true => simp at hnone
+    | false =>
+      dsimp only [inductive.may_have_nested.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1SliceU32Bool,
+        inductive.may_have_nested.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1SliceU32Bool.call_once] at hb1
+      obtain ⟨it, hit, hb1⟩ := bind_eq_ok hb1
+      obtain ⟨⟨b2, _⟩, hany, hb1⟩ := bind_eq_ok hb1
+      cases Result.ok_injective hb1
+      unfold core.slice.Slice.iter at hit; cases Result.ok_injective hit
+      unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any at hany
+      have hall := Layered.Check.any_false (Q := fun u : U32 => mentions.contents.lookup u = some false)
+        slice_pops
+        (fun x bv p' hcall => by
+          dsimp only [inductive.may_have_nested.closure_2.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool,
+            inductive.may_have_nested.closure_2.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut] at hcall
+          obtain ⟨b3, hb3, hcall⟩ := bind_eq_ok hcall
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+          exact ⟨rfl, fun hbf => hbf ▸ mayHave_hm_index hb3⟩)
+        _ _ _ hany rfl
+      obtain ⟨r, hr, x, hrx, hx⟩ := hocc
+      have hr' : r ∈ sliceRest ⟨s3, 0⟩ := by simpa [sliceRest, hs3v] using hr
+      have hlook := hall r hr'
+      have hnm := (hm r false hlook).2.1
+      have hff : false = true := hnm.mpr ⟨x, hrx, hx⟩
+      cases hff
+  | _ => simp at hcg
+
+private theorem mayHaveMemoInv_insert {s : parse.Input} {rows : U32 → Option env.Decl}
+    {bn : List U32} {nl sl : Bool} {m m' : MayHaveMemo} {e : U32} {v : Bool} {old : Option Bool}
+    (hm : MayHaveMemoInv s rows bn nl sl m)
+    (habsent : m.contents.lookup e = none)
+    (he : e.val < termLen s.t.scope)
+    (hv : v = true ↔ NodeMentionsBlock s.t.scope bn nl sl e)
+    (hch : ∀ c, MayHaveChild s.t.scope e c → ∃ bc, m.contents.lookup c = some bc)
+    (hno : NoHitAt s rows bn nl sl e)
+    (hins : std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher m e v = .ok (old, m')) :
+    MayHaveMemoInv s rows bn nl sl m' ∧
+    (∀ u b, m.contents.lookup u = some b → m'.contents.lookup u = some b) ∧
+    m'.contents.lookup e = some v := by
+  obtain ⟨hself, hother⟩ := mayHave_hm_insert hins
+  have hmono : ∀ u b, m.contents.lookup u = some b → m'.contents.lookup u = some b := by
+    intro u b hu
+    by_cases hue : u = e
+    · subst hue; rw [habsent] at hu; cases hu
+    · rw [hother u hue]; exact hu
+  refine ⟨fun u b hu => ?_, hmono, hself⟩
+  by_cases hue : u = e
+  · subst hue
+    rw [hself] at hu; cases Option.some.inj hu
+    exact ⟨he, hv, fun c hc => let ⟨bc, hbc⟩ := hch c hc; ⟨bc, hmono c bc hbc⟩, hno⟩
+  · rw [hother u hue] at hu
+    obtain ⟨h1, h2, h3, h4⟩ := hm u b hu
+    exact ⟨h1, h2, fun c hc => let ⟨bc, hbc⟩ := h3 c hc; ⟨bc, hmono c bc hbc⟩, h4⟩
+
+private theorem mayHaveTodoInv_pop_in_memo {sc : scope_backend.Storage} {m m' : MayHaveMemo}
+    {todo todo1 : List (U32 × Bool)} {e : U32} {d : Bool}
+    (ht : MayHaveTodoInv sc m todo)
+    (hpop : todo = todo1 ++ [(e, d)])
+    (hmono : ∀ u b, m.contents.lookup u = some b → m'.contents.lookup u = some b)
+    (he : ∃ b, m'.contents.lookup e = some b) :
+    MayHaveTodoInv sc m' todo1 := by
+  subst hpop
+  refine ⟨fun p hp => ht.1 p (List.mem_append_left _ hp), fun k hk hd c hc => ?_⟩
+  have hk' : k < (todo1 ++ [(e, d)]).length := by simp; omega
+  have hget : (todo1 ++ [(e, d)])[k]'hk' = todo1[k]'hk := List.getElem_append_left hk
+  rcases ht.2 k hk' (by rw [hget]; exact hd) c (by rw [hget]; exact hc) with ⟨b, hb⟩ | ⟨j, hj, hkj, hjc⟩
+  · exact .inl ⟨b, hmono c b hb⟩
+  · by_cases hj1 : j < todo1.length
+    · refine .inr ⟨j, hj1, hkj, ?_⟩
+      have hgj : (todo1 ++ [(e, d)])[j]'hj = todo1[j]'hj1 := List.getElem_append_left hj1
+      rw [← hgj]; exact hjc
+    · have hjEq : j = todo1.length := by simp at hj; omega
+      have hgj : (todo1 ++ [(e, d)])[j]'hj = (e, d) := by subst hjEq; simp
+      rw [hgj] at hjc; subst hjc
+      exact .inl he
+
+private theorem mayHaveTodoInv_push_children {sc : scope_backend.Storage} {m : MayHaveMemo}
+    {todo todo1 : List (U32 × Bool)} {e : U32} {cs : List U32}
+    (ht : MayHaveTodoInv sc m todo)
+    (hpop : todo = todo1 ++ [(e, false)])
+    (he : e.val < termLen sc)
+    (hcsLt : ∀ c ∈ cs, c.val < termLen sc)
+    (hcsCov : ∀ c, MayHaveChild sc e c → c ∈ cs) :
+    MayHaveTodoInv sc m (todo1 ++ (e, true) :: cs.map (fun c => (c, false))) := by
+  subst hpop
+  set tail := (e, true) :: cs.map (fun c => (c, false))
+  refine ⟨fun p hp => ?_, fun k hk hd c hc => ?_⟩
+  · rw [List.mem_append, List.mem_cons, List.mem_map] at hp
+    rcases hp with hp | rfl | ⟨c', hc', rfl⟩
+    · exact ht.1 p (List.mem_append_left _ hp)
+    · exact he
+    · exact hcsLt c' hc'
+  · by_cases hk1 : k < todo1.length
+    · have hk0 : k < (todo1 ++ [(e, false)]).length := by simp; omega
+      have hget' : (todo1 ++ tail)[k]'hk = todo1[k]'hk1 := List.getElem_append_left hk1
+      have hget0 : (todo1 ++ [(e, false)])[k]'hk0 = todo1[k]'hk1 := List.getElem_append_left hk1
+      rcases ht.2 k hk0 (by rw [hget0, ← hget']; exact hd) c (by rw [hget0, ← hget']; exact hc) with
+        hmem | ⟨j, hj, hkj, hjc⟩
+      · exact .inl hmem
+      · by_cases hj1 : j < todo1.length
+        · have hj' : j < (todo1 ++ tail).length := by simp [tail]; omega
+          refine .inr ⟨j, hj', hkj, ?_⟩
+          have hgj0 : (todo1 ++ [(e, false)])[j]'hj = todo1[j]'hj1 := List.getElem_append_left hj1
+          have hgj' : (todo1 ++ tail)[j]'hj' = todo1[j]'hj1 := List.getElem_append_left hj1
+          rw [hgj', ← hgj0]; exact hjc
+        · have hjEq : j = todo1.length := by simp at hj; omega
+          have hgj0 : (todo1 ++ [(e, false)])[j]'hj = (e, false) := by subst hjEq; simp
+          rw [hgj0] at hjc; subst hjc
+          have hidx : todo1.length < (todo1 ++ tail).length := by simp [tail]
+          refine .inr ⟨todo1.length, hidx, hk1, ?_⟩
+          simp [tail]
+    · by_cases hkeq : k = todo1.length
+      · have hget' : (todo1 ++ tail)[k]'hk = (e, true) := by subst hkeq; simp [tail]
+        rw [hget'] at hc
+        obtain ⟨r, hr, rfl⟩ := List.getElem_of_mem (hcsCov c hc)
+        have hj' : todo1.length + 1 + r < (todo1 ++ tail).length := by simp [tail]; omega
+        refine .inr ⟨todo1.length + 1 + r, hj', by omega, ?_⟩
+        have hidx : todo1.length + 1 + r - todo1.length = r + 1 := by omega
+        rw [List.getElem_append_right (show todo1.length ≤ todo1.length + 1 + r by omega)]
+        simp [tail, hidx]
+      · have hkgt : todo1.length < k := by omega
+        have hget' : ((todo1 ++ tail)[k]'hk).2 = false := by
+          rw [List.getElem_append_right (Nat.le_of_lt hkgt)]
+          rcases Nat.exists_eq_succ_of_ne_zero (by omega : k - todo1.length ≠ 0) with ⟨m, hm⟩
+          simp [tail, hm]
+        rw [hget'] at hd; cases hd
+
+private theorem mayHave_vec_pop_eq {α : Type} {v v' : alloc.vec.Vec α} {x : α}
+    (h : alloc.vec.Vec.pop alloc.alloc.Global v = .ok (some x, v')) :
+    v.val = v'.val ++ [x] := by
+  unfold alloc.vec.Vec.pop at h
+  obtain ⟨hx, hv⟩ := Prod.mk.inj (Result.ok_injective h)
+  subst hv
+  rw [alloc.vec.Vec.from_val]
+  suffices ∀ l : List α, l.getLast? = some x → l = l.take (l.length - 1) ++ [x] from this v.val hx
+  intro l hlast?
+  cases l with
+  | nil => simp at hlast?
+  | cons a l =>
+    have hne : (a :: l) ≠ [] := List.cons_ne_nil a l
+    have hlast : (a :: l).getLast hne = x := by
+      rw [List.getLast?_eq_getLast_of_ne_nil hne] at hlast?
+      exact Option.some.inj hlast?
+    have htake : (a :: l).take ((a :: l).length - 1) = (a :: l).dropLast := by
+      simp [List.dropLast_eq_take]
+    rw [htake, ← hlast]
+    exact (List.dropLast_append_getLast hne).symm
+
+private theorem mayHave_dfs_done_step {s : parse.Input} {rows : U32 → Option env.Decl}
+    {names : alloc.vec.Vec U32} {nl sl : Bool} {mentions : MayHaveMemo}
+    {todo1 : alloc.vec.Vec (U32 × Bool)} {e : U32} {nv : scope_backend.NodeView}
+    {s2 : _root_.Sum (alloc.vec.Vec (U32 × Bool) × U32 × U32)
+      (_root_.Sum (alloc.vec.Vec (U32 × Bool) × Bool) Unit)}
+    {s3 : _root_.Sum (alloc.vec.Vec (U32 × Bool) × Bool) Unit}
+    (hp : RepStoreCore s rows)
+    (hm : MayHaveMemoInv s rows names.val nl sl mentions)
+    (hview : scope_backend.Storage.view_node s.t.scope e = .ok nv)
+    (hs2 : (match nv with
+        | scope_backend.NodeView.App a2 b1 =>
+          Bind.bind
+            (std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+              core.cmp.EqU32 U32.Insts.CoreHashHash
+              (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+              U32.Insts.CoreHashHash
+              rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+              mentions a2)
+            fun b2 =>
+          Bind.bind
+            (if b2 = true
+             then _root_.Aeneas.Std.Result.ok true
+             else
+               std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+                 core.cmp.EqU32 U32.Insts.CoreHashHash
+                 (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+                 U32.Insts.CoreHashHash
+                 rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                 mentions b1)
+            fun m =>
+          if m = true then
+            Bind.bind (lift (Array.to_slice (Std.Array.empty Std.U32))) fun s3 =>
+            Bind.bind
+              (inductive.nested_container_hit
+                inductive.may_have_nested.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1SliceU32Bool
+                s.t s.env e s3 mentions)
+              fun o1 =>
+            if core.option.Option.is_some o1 = true
+            then _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr ()))
+            else _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl (todo1, m)))
+          else _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl (todo1, m)))
+        | scope_backend.NodeView.Lam a2 b1 =>
+          _root_.Aeneas.Std.Result.ok (Sum.inl (todo1, a2, b1))
+        | scope_backend.NodeView.Pi a2 b1 =>
+          _root_.Aeneas.Std.Result.ok (Sum.inl (todo1, a2, b1))
+        | scope_backend.NodeView.Let a2 b1 c =>
+          do
+          let b2 ←
+            std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+              core.cmp.EqU32 U32.Insts.CoreHashHash
+              (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+              U32.Insts.CoreHashHash
+              rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+              mentions a2
+          let m ←
+            if b2
+            then _root_.Aeneas.Std.Result.ok true
+            else
+              do
+              let b3 ←
+                std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+                  core.cmp.EqU32 U32.Insts.CoreHashHash
+                  (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+                  U32.Insts.CoreHashHash
+                  rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                  mentions b1
+              if b3
+              then _root_.Aeneas.Std.Result.ok true
+              else
+                std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+                  core.cmp.EqU32 U32.Insts.CoreHashHash
+                  (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+                  U32.Insts.CoreHashHash
+                  rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                  mentions c
+          _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl (todo1, m)))
+        | scope_backend.NodeView.Proj n _ a2 =>
+          do
+          let s3 := alloc.vec.Vec.deref names
+          let b1 ← core.slice.Slice.contains core.cmp.PartialEqU32 s3 n
+          if b1
+          then
+            _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl (todo1, true)))
+          else
+            let m ←
+              std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+                core.cmp.EqU32 U32.Insts.CoreHashHash
+                (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+                U32.Insts.CoreHashHash
+                rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                mentions a2
+            _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl (todo1, m)))
+        | _ => _root_.Aeneas.Std.Result.fail .panic) = .ok s2)
+    (hs3 : (match s2 with
+      | Sum.inl t =>
+        do
+        let (todo2, a2, b1) := t
+        let b2 ←
+          std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+            core.cmp.EqU32 U32.Insts.CoreHashHash
+            (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+            U32.Insts.CoreHashHash
+            rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+            mentions a2
+        if b2
+        then _root_.Aeneas.Std.Result.ok (Sum.inl (todo2, true))
+        else
+          let m ←
+            std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
+              core.cmp.EqU32 U32.Insts.CoreHashHash
+              (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32
+              U32.Insts.CoreHashHash
+              rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+              mentions b1
+          _root_.Aeneas.Std.Result.ok (Sum.inl (todo2, m))
+      | Sum.inr s4 =>
+        match s4 with
+        | Sum.inl _ => _root_.Aeneas.Std.Result.ok s4
+        | Sum.inr _ => _root_.Aeneas.Std.Result.ok (Sum.inr ())) = .ok s3) :
+    ∀ todo2 m, s3 = Sum.inl (todo2, m) →
+      todo2 = todo1 ∧ (m = true ↔ NodeMentionsBlock s.t.scope names.val nl sl e) ∧
+      NoHitAt s rows names.val nl sl e := by
+  intro todo2 m hEq
+  have hvs := view_node_spec hview
+  cases nv with
+  | App a2 b1 =>
+    dsimp only at hvs
+    obtain ⟨b2, hb2, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨m0, hm0, hs2⟩ := bind_eq_ok hs2
+    have hm0Iff : m0 = true ↔ NodeMentionsBlock s.t.scope names.val nl sl e := by
+      rw [nodeMentionsBlock_bin (.inl hvs)]
+      have ha2 := (hm a2 b2 (mayHave_hm_index hb2)).2.1
+      cases b2 with
+      | true =>
+        cases Result.ok_injective hm0
+        exact ⟨fun _ => .inl (ha2.mp rfl), fun _ => rfl⟩
+      | false =>
+        have hb1 := (hm b1 m0 (mayHave_hm_index hm0)).2.1
+        exact ⟨fun h => .inr (hb1.mp h), fun h => hb1.mpr (h.resolve_left (fun ha => by cases ha2.mpr ha))⟩
+    cases m0 with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+      cases Result.ok_injective hs2
+      cases Result.ok_injective hs3
+      cases Sum.inl.inj hEq
+      exact ⟨rfl, hm0Iff, mayHave_no_hit_of_not_mentions (fun h => by cases hm0Iff.mpr h)⟩
+    | true =>
+      simp only [↓reduceIte] at hs2
+      obtain ⟨s3', hs3', hs2⟩ := bind_eq_ok hs2
+      unfold lift at hs3'
+      cases Result.ok_injective hs3'
+      obtain ⟨o1, ho1, hs2⟩ := bind_eq_ok hs2
+      cases o1 with
+      | some _ =>
+        simp only [core.option.Option.is_some] at hs2
+        cases Result.ok_injective hs2
+        cases Result.ok_injective hs3
+        cases hEq
+      | none =>
+        simp only [core.option.Option.is_some] at hs2
+        cases Result.ok_injective hs2
+        cases Result.ok_injective hs3
+        cases Sum.inl.inj hEq
+        exact ⟨rfl, hm0Iff, mayHave_nested_hit_none hp hm ho1⟩
+  | Lam a2 b1 | Pi a2 b1 =>
+    dsimp only at hvs
+    cases Result.ok_injective hs2
+    obtain ⟨b2, hb2, hs3⟩ := bind_eq_ok hs3
+    have ha2 := (hm a2 b2 (mayHave_hm_index hb2)).2.1
+    have hno : NoHitAt s rows names.val nl sl e :=
+      mayHave_no_hit_of_not_app (fun _ _ h => by rw [hvs] at h; cases h)
+    have hbin : NodeMentionsBlock s.t.scope names.val nl sl e ↔
+        NodeMentionsBlock s.t.scope names.val nl sl a2 ∨ NodeMentionsBlock s.t.scope names.val nl sl b1 := by
+      first
+      | exact nodeMentionsBlock_bin (.inr (.inl hvs))
+      | exact nodeMentionsBlock_bin (.inr (.inr hvs))
+    cases b2 with
+    | true =>
+      simp only [↓reduceIte] at hs3
+      cases Result.ok_injective hs3; cases Sum.inl.inj hEq
+      exact ⟨rfl, ⟨fun _ => hbin.mpr (.inl (ha2.mp rfl)), fun _ => rfl⟩, hno⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hs3
+      obtain ⟨m1, hm1, hs3⟩ := bind_eq_ok hs3
+      cases Result.ok_injective hs3; cases Sum.inl.inj hEq
+      have hb1 := (hm b1 m (mayHave_hm_index hm1)).2.1
+      exact ⟨rfl, ⟨fun h => hbin.mpr (.inr (hb1.mp h)),
+        fun h => hb1.mpr ((hbin.mp h).resolve_left (fun ha => by cases ha2.mpr ha))⟩, hno⟩
+  | Let a2 b1 c =>
+    dsimp only at hvs
+    obtain ⟨b2, hb2, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨m0, hm0, hs2⟩ := bind_eq_ok hs2
+    cases Result.ok_injective hs2
+    cases Result.ok_injective hs3; cases Sum.inl.inj hEq
+    have hno : NoHitAt s rows names.val nl sl e :=
+      mayHave_no_hit_of_not_app (fun _ _ h => by rw [hvs] at h; cases h)
+    have ha2 := (hm a2 b2 (mayHave_hm_index hb2)).2.1
+    refine ⟨rfl, ?_, hno⟩
+    rw [nodeMentionsBlock_let hvs]
+    cases b2 with
+    | true =>
+      cases Result.ok_injective hm0
+      exact ⟨fun _ => .inl (ha2.mp rfl), fun _ => rfl⟩
+    | false =>
+      obtain ⟨b3, hb3, hm0⟩ := bind_eq_ok hm0
+      have hb1 := (hm b1 b3 (mayHave_hm_index hb3)).2.1
+      cases b3 with
+      | true =>
+        cases Result.ok_injective hm0
+        exact ⟨fun _ => .inr (.inl (hb1.mp rfl)), fun _ => rfl⟩
+      | false =>
+        have hc := (hm c m (mayHave_hm_index hm0)).2.1
+        exact ⟨fun h => .inr (.inr (hc.mp h)), fun h => by
+          rcases h with ha | hb | hcc
+          · cases ha2.mpr ha
+          · cases hb1.mpr hb
+          · exact hc.mpr hcc⟩
+  | Proj n k a2 =>
+    dsimp only at hvs
+    obtain ⟨b1, hb1, hs2⟩ := bind_eq_ok hs2
+    have hb1Iff : b1 = true ↔ n ∈ names.val := by
+      simpa only [vec_deref_val] using mayHave_slice_contains_iff hb1
+    have hno : NoHitAt s rows names.val nl sl e :=
+      mayHave_no_hit_of_not_app (fun _ _ h => by rw [hvs] at h; cases h)
+    cases b1 with
+    | true =>
+      simp only [↓reduceIte] at hs2
+      cases Result.ok_injective hs2; cases Result.ok_injective hs3; cases Sum.inl.inj hEq
+      exact ⟨rfl, ⟨fun _ => (nodeMentionsBlock_proj hvs).mpr (.inl (hb1Iff.mp rfl)), fun _ => rfl⟩, hno⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+      obtain ⟨m1, hm1, hs2⟩ := bind_eq_ok hs2
+      cases Result.ok_injective hs2; cases Result.ok_injective hs3; cases Sum.inl.inj hEq
+      have ha2 := (hm a2 m (mayHave_hm_index hm1)).2.1
+      refine ⟨rfl, ?_, hno⟩
+      rw [nodeMentionsBlock_proj hvs]
+      exact ⟨fun h => .inr (ha2.mp h),
+        fun h => ha2.mpr (h.resolve_left (fun hn => by cases hb1Iff.mpr hn))⟩
+  | Bound _ | Free _ | «Sort» _ | Const _ _ | Nat | Str =>
+    simp at hs2
+
+private theorem mayHave_dfs_visit_step {s : parse.Input} {rows : U32 → Option env.Decl}
+    {names : alloc.vec.Vec U32} {nl sl : Bool} {mentions mentions1 : MayHaveMemo}
+    {todo todo1 todo2 : alloc.vec.Vec (U32 × Bool)} {e : U32} {nv : scope_backend.NodeView}
+    {s2 : _root_.Sum (alloc.vec.Vec (U32 × Bool) × U32 × U32)
+      (MayHaveMemo × alloc.vec.Vec (U32 × Bool))}
+    (hp : RepStoreCore s rows)
+    (hm : MayHaveMemoInv s rows names.val nl sl mentions)
+    (ht : MayHaveTodoInv s.t.scope mentions todo.val)
+    (hpop : todo.val = todo1.val ++ [(e, false)])
+    (he : e.val < termLen s.t.scope)
+    (habsent : mentions.contents.lookup e = none)
+    (hview : scope_backend.Storage.view_node s.t.scope e = .ok nv)
+    (hs2 : (match nv with
+        | scope_backend.NodeView.Const n _ =>
+          do
+          let s3 := alloc.vec.Vec.deref names
+          let b1 ← core.slice.Slice.contains core.cmp.PartialEqU32 s3 n
+          let (_, mentions1) ←
+            std.collections.hash.map.HashMap.insert core.cmp.EqU32
+              U32.Insts.CoreHashHash
+              rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+              mentions e b1
+          _root_.Aeneas.Std.Result.ok (Sum.inr (mentions1, todo1))
+        | scope_backend.NodeView.App a2 b1 =>
+          _root_.Aeneas.Std.Result.ok (Sum.inl (todo1, a2, b1))
+        | scope_backend.NodeView.Lam a2 b1 =>
+          _root_.Aeneas.Std.Result.ok (Sum.inl (todo1, a2, b1))
+        | scope_backend.NodeView.Pi a2 b1 =>
+          _root_.Aeneas.Std.Result.ok (Sum.inl (todo1, a2, b1))
+        | scope_backend.NodeView.Let a2 b1 c =>
+          do
+          let todo2 ← alloc.vec.Vec.push todo1 (e, true)
+          let todo3 ← alloc.vec.Vec.push todo2 (c, false)
+          let todo4 ← alloc.vec.Vec.push todo3 (b1, false)
+          let todo5 ← alloc.vec.Vec.push todo4 (a2, false)
+          _root_.Aeneas.Std.Result.ok (Sum.inr (mentions, todo5))
+        | scope_backend.NodeView.Proj _ _ a2 =>
+          do
+          let todo2 ← alloc.vec.Vec.push todo1 (e, true)
+          let todo3 ← alloc.vec.Vec.push todo2 (a2, false)
+          _root_.Aeneas.Std.Result.ok (Sum.inr (mentions, todo3))
+        | scope_backend.NodeView.Nat =>
+          do
+          let (_, mentions1) ←
+            std.collections.hash.map.HashMap.insert core.cmp.EqU32
+              U32.Insts.CoreHashHash
+              rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+              mentions e nl
+          _root_.Aeneas.Std.Result.ok (Sum.inr (mentions1, todo1))
+        | scope_backend.NodeView.Str =>
+          do
+          let (_, mentions1) ←
+            std.collections.hash.map.HashMap.insert core.cmp.EqU32
+              U32.Insts.CoreHashHash
+              rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+              mentions e sl
+          _root_.Aeneas.Std.Result.ok (Sum.inr (mentions1, todo1))
+        | _ =>
+          do
+          let (_, mentions1) ←
+            std.collections.hash.map.HashMap.insert core.cmp.EqU32
+              U32.Insts.CoreHashHash
+              rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+              mentions e false
+          _root_.Aeneas.Std.Result.ok (Sum.inr (mentions1, todo1))) = .ok s2)
+    (hstep : (match s2 with
+      | Sum.inl t =>
+        do
+        let (todo3, a2, b1) := t
+        let todo4 ← alloc.vec.Vec.push todo3 (e, true)
+        let todo5 ← alloc.vec.Vec.push todo4 (b1, false)
+        let todo6 ← alloc.vec.Vec.push todo5 (a2, false)
+        _root_.Aeneas.Std.Result.ok (mentions, todo6)
+      | Sum.inr p1 => _root_.Aeneas.Std.Result.ok p1) = .ok (mentions1, todo2)) :
+    MayHaveMemoInv s rows names.val nl sl mentions1 ∧
+    MayHaveTodoInv s.t.scope mentions1 todo2.val ∧
+    (∀ u b, mentions.contents.lookup u = some b → mentions1.contents.lookup u = some b) ∧
+    (∀ p ∈ todo1.val, p ∈ todo2.val) ∧
+    ((∃ b, mentions1.contents.lookup e = some b) ∨ ∃ d, (e, d) ∈ todo2.val) := by
+  obtain ⟨nd, hcell⟩ := termCell_some_of_lt hp.terms.store he
+  have hcg := view_node_cell hview hcell
+  cases nv with
+  | Const n emp =>
+    obtain ⟨_, _, _, _, _, _, rfl, _⟩ := hcg
+    obtain ⟨b1, hb1, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨⟨old, m1⟩, hins, hs2⟩ := bind_eq_ok hs2
+    cases Result.ok_injective hs2
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hstep)
+    have hb1Iff : b1 = true ↔ n ∈ names.val := by
+      simpa only [vec_deref_val] using mayHave_slice_contains_iff hb1
+    have hleaf : ∀ c, ¬ MayHaveChild s.t.scope e c := fun c hc => by simp [MayHaveChild, hcell] at hc
+    obtain ⟨hm1, hmono, hself⟩ := mayHaveMemoInv_insert hm habsent he
+      (by rw [nodeMentionsBlock_leaf hcell hleaf]; exact hb1Iff)
+      (fun c hc => absurd hc (hleaf c))
+      (mayHave_no_hit_of_not_app (fun _ _ h => by rw [hcell] at h; cases h)) hins
+    exact ⟨hm1, mayHaveTodoInv_pop_in_memo ht hpop hmono ⟨b1, hself⟩, hmono, fun _ hp => hp, .inl ⟨b1, hself⟩⟩
+  | Nat =>
+    obtain ⟨_, rfl⟩ := hcg
+    obtain ⟨⟨old, m1⟩, hins, hs2⟩ := bind_eq_ok hs2
+    cases Result.ok_injective hs2
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hstep)
+    have hleaf : ∀ c, ¬ MayHaveChild s.t.scope e c := fun c hc => by simp [MayHaveChild, hcell] at hc
+    obtain ⟨hm1, hmono, hself⟩ := mayHaveMemoInv_insert hm habsent he
+      (by rw [nodeMentionsBlock_leaf hcell hleaf])
+      (fun c hc => absurd hc (hleaf c))
+      (mayHave_no_hit_of_not_app (fun _ _ h => by rw [hcell] at h; cases h)) hins
+    exact ⟨hm1, mayHaveTodoInv_pop_in_memo ht hpop hmono ⟨nl, hself⟩, hmono, fun _ hp => hp, .inl ⟨nl, hself⟩⟩
+  | Str =>
+    obtain ⟨_, rfl⟩ := hcg
+    obtain ⟨⟨old, m1⟩, hins, hs2⟩ := bind_eq_ok hs2
+    cases Result.ok_injective hs2
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hstep)
+    have hleaf : ∀ c, ¬ MayHaveChild s.t.scope e c := fun c hc => by simp [MayHaveChild, hcell] at hc
+    obtain ⟨hm1, hmono, hself⟩ := mayHaveMemoInv_insert hm habsent he
+      (by rw [nodeMentionsBlock_leaf hcell hleaf])
+      (fun c hc => absurd hc (hleaf c))
+      (mayHave_no_hit_of_not_app (fun _ _ h => by rw [hcell] at h; cases h)) hins
+    exact ⟨hm1, mayHaveTodoInv_pop_in_memo ht hpop hmono ⟨sl, hself⟩, hmono, fun _ hp => hp, .inl ⟨sl, hself⟩⟩
+  | Bound j | Free j | «Sort» j =>
+    subst hcg
+    obtain ⟨⟨old, m1⟩, hins, hs2⟩ := bind_eq_ok hs2
+    cases Result.ok_injective hs2
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hstep)
+    have hleaf : ∀ c, ¬ MayHaveChild s.t.scope e c := fun c hc => by simp [MayHaveChild, hcell] at hc
+    obtain ⟨hm1, hmono, hself⟩ := mayHaveMemoInv_insert hm habsent he
+      (by rw [nodeMentionsBlock_leaf hcell hleaf]; simp)
+      (fun c hc => absurd hc (hleaf c))
+      (mayHave_no_hit_of_not_app (fun _ _ h => by rw [hcell] at h; cases h)) hins
+    exact ⟨hm1, mayHaveTodoInv_pop_in_memo ht hpop hmono ⟨false, hself⟩, hmono, fun _ hp => hp, .inl ⟨false, hself⟩⟩
+  | App a2 b1 | Lam a2 b1 | Pi a2 b1 =>
+    subst hcg
+    cases Result.ok_injective hs2
+    obtain ⟨t4, ht4, hstep⟩ := bind_eq_ok hstep
+    obtain ⟨t5, ht5, hstep⟩ := bind_eq_ok hstep
+    obtain ⟨t6, ht6, hstep⟩ := bind_eq_ok hstep
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hstep)
+    have ht6v : t6.val = todo1.val ++ (e, true) :: [b1, a2].map (fun c => (c, false)) := by
+      rw [vec_push_val_phys ht6, vec_push_val_phys ht5, vec_push_val_phys ht4]; simp [List.append_assoc]
+    have ha2Lt : a2.val < termLen s.t.scope := mayHaveChild_lt hp.terms.store he (by simp [MayHaveChild, hcell])
+    have hb1Lt : b1.val < termLen s.t.scope := mayHaveChild_lt hp.terms.store he (by simp [MayHaveChild, hcell])
+    have ht' : MayHaveTodoInv s.t.scope mentions t6.val := by
+      rw [ht6v]
+      exact mayHaveTodoInv_push_children ht hpop he (by simp [ha2Lt, hb1Lt])
+        (fun c hc => by simp [MayHaveChild, hcell] at hc; rcases hc with rfl | rfl <;> simp)
+    refine ⟨hm, ht', fun _ _ h => h, fun p hp' => by rw [ht6v]; exact List.mem_append_left _ hp',
+      .inr ⟨true, by rw [ht6v]; simp⟩⟩
+  | Let a2 b1 c =>
+    subst hcg
+    obtain ⟨t2, ht2, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨t3, ht3, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨t4, ht4, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨t5, ht5, hs2⟩ := bind_eq_ok hs2
+    cases Result.ok_injective hs2
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hstep)
+    have ht5v : t5.val = todo1.val ++ (e, true) :: [c, b1, a2].map (fun x => (x, false)) := by
+      rw [vec_push_val_phys ht5, vec_push_val_phys ht4, vec_push_val_phys ht3, vec_push_val_phys ht2]
+      simp [List.append_assoc]
+    have ha2Lt : a2.val < termLen s.t.scope := mayHaveChild_lt hp.terms.store he (by simp [MayHaveChild, hcell])
+    have hb1Lt : b1.val < termLen s.t.scope := mayHaveChild_lt hp.terms.store he (by simp [MayHaveChild, hcell])
+    have hcLt : c.val < termLen s.t.scope := mayHaveChild_lt hp.terms.store he (by simp [MayHaveChild, hcell])
+    have ht' : MayHaveTodoInv s.t.scope mentions t5.val := by
+      rw [ht5v]
+      exact mayHaveTodoInv_push_children ht hpop he (by simp [ha2Lt, hb1Lt, hcLt])
+        (fun x hx => by simp [MayHaveChild, hcell] at hx; rcases hx with rfl | rfl | rfl <;> simp)
+    refine ⟨hm, ht', fun _ _ h => h, fun p hp' => by rw [ht5v]; exact List.mem_append_left _ hp',
+      .inr ⟨true, by rw [ht5v]; simp⟩⟩
+  | Proj n k a2 =>
+    subst hcg
+    obtain ⟨t2, ht2, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨t3, ht3, hs2⟩ := bind_eq_ok hs2
+    cases Result.ok_injective hs2
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hstep)
+    have ht3v : t3.val = todo1.val ++ (e, true) :: [a2].map (fun x => (x, false)) := by
+      rw [vec_push_val_phys ht3, vec_push_val_phys ht2]; simp [List.append_assoc]
+    have ha2Lt : a2.val < termLen s.t.scope := mayHaveChild_lt hp.terms.store he (by simp [MayHaveChild, hcell])
+    have ht' : MayHaveTodoInv s.t.scope mentions t3.val := by
+      rw [ht3v]
+      exact mayHaveTodoInv_push_children ht hpop he (by simp [ha2Lt])
+        (fun x hx => by simp [MayHaveChild, hcell] at hx; subst hx; simp)
+    refine ⟨hm, ht', fun _ _ h => h, fun p hp' => by rw [ht3v]; exact List.mem_append_left _ hp',
+      .inr ⟨true, by rw [ht3v]; simp⟩⟩
+
+private theorem mayHave_dfs_loop {rows : U32 → Option env.Decl} :
+    ∀ (todo : alloc.vec.Vec (U32 × Bool)) (i : parse.Input) (records : inductive.BlockRecords)
+      (np : Usize) (names : alloc.vec.Vec U32) (nl sl : Bool) (mentions : MayHaveMemo)
+      (body : U32) (iter : alloc.vec.into_iter.IntoIter U32) (body1 : U32)
+      (a : Array Str 10#usize) (a1 : Array Str 3#usize) (i1 i2 : inductive.Ind)
+      (out : _root_.Sum (parse.Input × MayHaveMemo × alloc.vec.Vec (U32 × Bool) × inductive.Ind × inductive.Ind) Unit),
+      inductive.may_have_nested_loop0_loop0_loop0 todo i records np names nl sl mentions body iter body1 a a1 i1 i2 = .ok out →
+      RepStoreCore i rows →
+      MayHaveMemoInv i rows names.val nl sl mentions →
+      MayHaveTodoInv i.t.scope mentions todo.val →
+      ∀ i' mentions' todo' i1' i2', out = .inl (i', mentions', todo', i1', i2') →
+        i' = i ∧ i1' = i1 ∧ i2' = i2 ∧ todo'.val = [] ∧
+        MayHaveMemoInv i rows names.val nl sl mentions' ∧
+        (∀ u b, mentions.contents.lookup u = some b → mentions'.contents.lookup u = some b) ∧
+        (∀ p ∈ todo.val, ∃ b, mentions'.contents.lookup p.1 = some b) := by
+  partial_induct inductive.may_have_nested_loop0_loop0_loop0
+  intro loop ih todo i records np names nl sl mentions body iter body1 a a1 i1 i2 out h hp hm ht
+    i' mentions' todo' i1' i2' hout
+  obtain ⟨⟨o, todo1⟩, hpop, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := Prod.mk.inj (Sum.inl.inj hout)
+    unfold alloc.vec.Vec.pop at hpop
+    obtain ⟨hx, hv⟩ := Prod.mk.inj (Result.ok_injective hpop)
+    have hnil : todo.val = [] := List.getLast?_eq_none_iff.mp hx
+    subst hv
+    exact ⟨rfl, rfl, rfl, by simp [hnil], hm, fun _ _ h => h, fun p hp' => by simp [hnil] at hp'⟩
+  | some p =>
+    obtain ⟨e, done1⟩ := p
+    have hpopEq : todo.val = todo1.val ++ [(e, done1)] := mayHave_vec_pop_eq hpop
+    have heLt : e.val < termLen i.t.scope := ht.1 (e, done1) (by rw [hpopEq]; simp)
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    cases done1 with
+    | true =>
+      simp only [↓reduceIte] at hs
+      obtain ⟨b, hb, hs⟩ := bind_eq_ok hs
+      rw [mayHave_hm_contains] at hb
+      cases hbEq : Result.ok_injective hb
+      cases hlook : mentions.contents.lookup e with
+      | some bv =>
+        rw [hlook] at hs
+        simp only [Option.isSome_some, ↓reduceIte] at hs
+        cases Result.ok_injective hs
+        cases Result.ok_injective hs1
+        have ht1 := mayHaveTodoInv_pop_in_memo ht hpopEq (fun _ _ h => h) ⟨bv, hlook⟩
+        obtain ⟨rfl, rfl, rfl, hnil', hm', hmono', hall'⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hp hm ht1 _ _ _ _ _ hout
+        refine ⟨rfl, rfl, rfl, hnil', hm', hmono', fun q hq => ?_⟩
+        rw [hpopEq, List.mem_append, List.mem_singleton] at hq
+        rcases hq with hq | rfl
+        · exact hall' q hq
+        · exact ⟨bv, hmono' e bv hlook⟩
+      | none =>
+        rw [hlook] at hs
+        simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at hs
+        have hch : ∀ c, MayHaveChild i.t.scope e c → ∃ bc, mentions.contents.lookup c = some bc := by
+          intro c hc
+          have hk : todo1.val.length < todo.val.length := by rw [hpopEq]; simp
+          have hget : todo.val[todo1.val.length]'hk = (e, true) := by
+            have := List.getElem_of_eq hpopEq hk
+            simpa using this
+          rcases ht.2 todo1.val.length hk (by rw [hget]) c (by rw [hget]; exact hc) with
+            hmem | ⟨j, hj, hkj, _⟩
+          · exact hmem
+          · rw [hpopEq, List.length_append] at hj; simp at hj; omega
+        obtain ⟨sd, hsd, hs_a⟩ := bind_eq_ok hs
+        unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hsd
+        cases Result.ok_injective hsd
+        obtain ⟨nv, hview, hs_b⟩ := bind_eq_ok hs_a
+        obtain ⟨s2, hs2, hs_c⟩ := bind_eq_ok hs_b
+        obtain ⟨s3, hs3, hs_d⟩ := bind_eq_ok hs_c
+        cases s3 with
+        | inr u =>
+          cases Result.ok_injective hs_d; cases Result.ok_injective hs1
+          cases Result.ok_injective h; cases hout
+        | inl p1 =>
+          obtain ⟨todo2, m⟩ := p1
+          obtain ⟨htodoEq, hmIff, hno⟩ := mayHave_dfs_done_step hp hm hview hs2 hs3 todo2 m rfl
+          subst todo2
+          obtain ⟨⟨old, mentions1⟩, hins, hs_e⟩ := bind_eq_ok hs_d
+          cases Result.ok_injective hs_e; cases Result.ok_injective hs1
+          obtain ⟨hm1, hmono1, hself1⟩ := mayHaveMemoInv_insert hm hlook heLt hmIff hch hno hins
+          have ht1 := mayHaveTodoInv_pop_in_memo ht hpopEq hmono1 ⟨m, hself1⟩
+          obtain ⟨rfl, rfl, rfl, hnil', hm', hmono', hall'⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hp hm1 ht1 _ _ _ _ _ hout
+          refine ⟨rfl, rfl, rfl, hnil', hm', fun u b hu => hmono' u b (hmono1 u b hu), fun q hq => ?_⟩
+          rw [hpopEq, List.mem_append, List.mem_singleton] at hq
+          rcases hq with hq | rfl
+          · exact hall' q hq
+          · exact ⟨m, hmono' e m hself1⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hs
+      obtain ⟨b, hb, hs⟩ := bind_eq_ok hs
+      rw [mayHave_hm_contains] at hb
+      cases hbEq : Result.ok_injective hb
+      cases hlook : mentions.contents.lookup e with
+      | some bv =>
+        rw [hlook] at hs
+        simp only [Option.isSome_some, ↓reduceIte] at hs
+        cases Result.ok_injective hs; cases Result.ok_injective hs1
+        have ht1 := mayHaveTodoInv_pop_in_memo ht hpopEq (fun _ _ h => h) ⟨bv, hlook⟩
+        obtain ⟨rfl, rfl, rfl, hnil', hm', hmono', hall'⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hp hm ht1 _ _ _ _ _ hout
+        refine ⟨rfl, rfl, rfl, hnil', hm', hmono', fun q hq => ?_⟩
+        rw [hpopEq, List.mem_append, List.mem_singleton] at hq
+        rcases hq with hq | rfl
+        · exact hall' q hq
+        · exact ⟨bv, hmono' e bv hlook⟩
+      | none =>
+        rw [hlook] at hs
+        simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at hs
+        obtain ⟨sd, hsd, hs⟩ := bind_eq_ok hs
+        unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hsd
+        cases Result.ok_injective hsd
+        obtain ⟨nv, hview, hs⟩ := bind_eq_ok hs
+        obtain ⟨s2, hs2, hs⟩ := bind_eq_ok hs
+        obtain ⟨⟨mentions1, todo2⟩, hvis, hs⟩ := bind_eq_ok hs
+        cases Result.ok_injective hs; cases Result.ok_injective hs1
+        obtain ⟨hm1, ht1, hmono1, hsub1, heIn⟩ := mayHave_dfs_visit_step hp hm ht hpopEq heLt hlook hview hs2 hvis
+        obtain ⟨rfl, rfl, rfl, hnil', hm', hmono', hall'⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hp hm1 ht1 _ _ _ _ _ hout
+        refine ⟨rfl, rfl, rfl, hnil', hm', fun u b hu => hmono' u b (hmono1 u b hu), fun q hq => ?_⟩
+        rw [hpopEq, List.mem_append, List.mem_singleton] at hq
+        rcases hq with hq | rfl
+        · exact hall' q (hsub1 q hq)
+        · rcases heIn with ⟨bv, hbv⟩ | ⟨d, hd⟩
+          · exact ⟨bv, hmono' e bv hbv⟩
+          · exact hall' (e, d) hd
+
+private theorem mayHave_bodies_loop {rows : U32 → Option env.Decl}
+    (records : inductive.BlockRecords) (np : Usize) (names : alloc.vec.Vec U32) (nl sl : Bool)
+    (a : Array Str 10#usize) (a1 : Array Str 3#usize) :
+    ∀ (iter : alloc.vec.into_iter.IntoIter U32) (i : parse.Input) (mentions : MayHaveMemo)
+      (todo : alloc.vec.Vec (U32 × Bool)) (i1 i2 : inductive.Ind) (out : _root_.Sum Unit Unit),
+      inductive.may_have_nested_loop0_loop0 iter i records np names nl sl mentions todo a a1 i1 i2 = .ok out →
+      RepStoreCore i rows →
+      MayHaveMemoInv i rows names.val nl sl mentions →
+      todo.val = [] →
+      (∀ b ∈ iter.val, b.val < termLen i.t.scope) →
+      out = .inl () →
+      ∃ mentions', MayHaveMemoInv i rows names.val nl sl mentions' ∧
+        (∀ u b, mentions.contents.lookup u = some b → mentions'.contents.lookup u = some b) ∧
+        ∀ b ∈ iter.val, ∃ bv, mentions'.contents.lookup b = some bv := by
+  partial_induct inductive.may_have_nested_loop0_loop0
+  intro loop ih iter i mentions todo i1 i2 out h hp hm htodo hbounds hout
+  obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
+  unfold alloc.vec.into_iter.IteratorIntoIter.next at hnext
+  split at hnext
+  · rename_i hnil
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    cases Result.ok_injective h1
+    exact ⟨mentions, hm, fun _ _ h => h, fun _ hb => by rw [hnil] at hb; cases hb⟩
+  · rename_i body xs hcons0
+    obtain ⟨rfl, hiter1⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    have hcons : iter.val = body :: iter1.val := by
+      rw [← hiter1, alloc.vec.Vec.from_val]; exact hcons0
+    obtain ⟨todo1, hpush, h2⟩ := bind_eq_ok h1
+    have htodo1 : todo1.val = [(body, false)] := by rw [vec_push_val_phys hpush, htodo]; rfl
+    have hbodyLt : body.val < termLen i.t.scope := hbounds body (by rw [hcons]; simp)
+    have ht1 : MayHaveTodoInv i.t.scope mentions todo1.val := by
+      refine ⟨fun p hp' => by rw [htodo1, List.mem_singleton] at hp'; subst hp'; exact hbodyLt,
+        fun k hk hd => by rw [htodo1] at hk; have hk0 : k = 0 := by simp at hk; omega
+                          subst hk0; simp [htodo1] at hd⟩
+    obtain ⟨s, hs, h3⟩ := bind_eq_ok h2
+    cases s with
+    | inr _ => cases Result.ok_injective h3; cases hout
+    | inl t =>
+      obtain ⟨i3, mentions1, todo2, i4, i5⟩ := t
+      obtain ⟨hi3, hi4, hi5, htodo2, hm1, hmono1, hall1⟩ :=
+        mayHave_dfs_loop _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs hp hm ht1 _ _ _ _ _ rfl
+      subst i3; subst i4; subst i5
+      obtain ⟨mentions', hm', hmono', hall'⟩ := ih _ _ _ _ _ _ _ h3 hp hm1 htodo2
+        (fun b hb => hbounds b (by rw [hcons]; exact List.mem_cons_of_mem _ hb)) hout
+      refine ⟨mentions', hm', fun u b hu => hmono' u b (hmono1 u b hu), fun b hb => ?_⟩
+      rw [hcons, List.mem_cons] at hb
+      rcases hb with rfl | hb
+      · obtain ⟨bv, hbv⟩ := hall1 (b, false) (by rw [htodo1]; simp)
+        exact ⟨bv, hmono' b bv hbv⟩
+      · exact hall' b hb
+
+private theorem mayHave_peel_loop1 {rows : U32 → Option env.Decl}
+    (i : parse.Input) (records : inductive.BlockRecords) (np : Usize)
+    (bodies : alloc.vec.Vec U32) (c : inductive.Ctor)
+    (iter1 : core.slice.iter.Iter inductive.Ctor) (i1 i2 : inductive.Ind) :
+    ∀ (iter : core.ops.range.Range Usize) (ty : U32)
+      (out : _root_.Sum (parse.Input × U32 × inductive.Ind × inductive.Ind) Unit),
+      inductive.may_have_nested_loop0_loop1 iter i records np bodies c iter1 ty i1 i2 = .ok out →
+      RepStoreCore i rows → ty.val < termLen i.t.scope →
+      ∀ i' ty' i1' i2', out = .inl (i', ty', i1', i2') →
+        i' = i ∧ i1' = i1 ∧ i2' = i2 ∧ ty'.val < termLen i.t.scope ∧
+        PeelsPis i.t.scope (iter.«end».val - iter.start.val) ty ty' := by
+  partial_induct inductive.may_have_nested_loop0_loop1
+  intro loop ih iter ty out h hp hty i' ty' i1' i2' hout
+  obtain ⟨⟨o, iter2⟩, hnext, h⟩ := bind_eq_ok h
+  rcases range_next_cases hnext with ⟨hend, rfl, _⟩ | ⟨hvalid, rfl, hbump, hendEq⟩
+  · cases Result.ok_injective h
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := Prod.mk.inj (Sum.inl.inj hout)
+    exact ⟨rfl, rfl, rfl, hty, by rw [Nat.sub_eq_zero_of_le hend]; exact .zero⟩
+  · simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+    obtain ⟨nv, hview, h⟩ := bind_eq_ok h
+    cases nv with
+    | Pi d b =>
+      have hcell : termCell i.t.scope ty.val = some (.Pi d b) := by simpa using view_node_spec hview
+      have hbLt : b.val < termLen i.t.scope := mayHaveChild_lt hp.terms.store hty (by simp [MayHaveChild, hcell])
+      obtain ⟨rfl, rfl, rfl, hty', hpeel⟩ := ih _ _ _ h hp hbLt _ _ _ _ hout
+      refine ⟨rfl, rfl, rfl, hty', ?_⟩
+      have hendVal : iter2.«end».val = iter.«end».val := congrArg UScalar.val hendEq
+      have hsub : iter.«end».val - iter.start.val = (iter2.«end».val - iter2.start.val) + 1 := by omega
+      rw [hsub]
+      exact .succ hcell hpeel
+    | _ => cases Result.ok_injective h; cases hout
+
+private theorem mayHave_ctors_loop {rows : U32 → Option env.Decl} (inds : Slice inductive.Ind) :
+    ∀ (i : parse.Input) (records : inductive.BlockRecords)
+      (np : Usize) (bodies : alloc.vec.Vec U32) (iter : core.slice.iter.Iter inductive.Ctor)
+      (i1 i2 : inductive.Ind) (out : _root_.Sum Unit Unit),
+      inductive.may_have_nested_loop0 inds i records np bodies iter i1 i2 = .ok out →
+      RepStoreCore i rows →
+      (∀ b ∈ bodies.val, b.val < termLen i.t.scope) →
+      (∀ c ∈ sliceRest iter, c.d.ty.val < termLen i.t.scope) →
+      out = .inr () →
+      ∃ (natLit strLit : Bool) (namesS : Slice U32) (mentions : MayHaveMemo),
+        namesS.val = inds.val.map (·.d.«name») ∧
+        inductive.literal_has_occ i.env (Array.to_slice term.NAT_LITERAL_NAMES) namesS = .ok natLit ∧
+        inductive.literal_has_occ i.env (Array.to_slice term.STRING_LITERAL_NAMES) namesS = .ok strLit ∧
+        MayHaveMemoInv i rows namesS.val natLit strLit mentions ∧
+        (∀ b ∈ bodies.val, ∃ bv, mentions.contents.lookup b = some bv) ∧
+        (∀ c ∈ sliceRest iter, ∃ body, PeelsPis i.t.scope np.val c.d.ty body ∧
+          ∃ bv, mentions.contents.lookup body = some bv) := by
+  partial_induct inductive.may_have_nested_loop0
+  intro loop ih i records np bodies iter i1 i2 out h hp hbodies hctors hout
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨hhead, htail⟩ := slice_next_rest hnext
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    have hrestNil : sliceRest iter = [] := List.head?_eq_none_iff.mp hhead.symm
+    obtain ⟨i3, hi3, hs⟩ := bind_eq_ok hs
+    obtain ⟨m, hmMap, hs⟩ := bind_eq_ok hs
+    obtain ⟨names, hnames, hs⟩ := bind_eq_ok hs
+    have hnamesVal : names.val = inds.val.map (·.d.«name») := by
+      unfold core.slice.Slice.iter at hi3; cases Result.ok_injective hi3
+      simp only [core.iter.traits.iterator.Iterator.map.default] at hmMap
+      cases Result.ok_injective hmMap
+      have hc := Layered.Check.collect_map_slice (g := fun ind : inductive.Ind => ind.d.«name»)
+        (fun c x => ⟨c, rfl⟩) hnames
+      simpa [sliceRest] using hc
+    simp only [lift, bind_ok] at hs
+    obtain ⟨natLit, hnat, hs⟩ := bind_eq_ok hs
+    obtain ⟨strLit, hstr, hs⟩ := bind_eq_ok hs
+    obtain ⟨mentions0, hdef, hs⟩ := bind_eq_ok hs
+    have hment0 : MayHaveMemoInv i rows names.val natLit strLit mentions0 := by
+      unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hdef
+      obtain ⟨_, _, hdef⟩ := bind_eq_ok hdef
+      cases Result.ok_injective hdef
+      intro u b hu; simp [KernelModel.FiniteMap.lookup, KernelModel.FiniteMap.empty] at hu
+    obtain ⟨iter2, hiter2, hs⟩ := bind_eq_ok hs
+    have hiter2Val : iter2.val = bodies.val := by
+      unfold alloc.vec.IntoIteratorVec.into_iter at hiter2
+      cases Result.ok_injective hiter2; rfl
+    obtain ⟨s5, hs5, hs⟩ := bind_eq_ok hs
+    cases s5 with
+    | inr _ =>
+      cases Result.ok_injective hs; cases Result.ok_injective h; cases hout
+    | inl u =>
+      cases u
+      cases Result.ok_injective hs; cases Result.ok_injective h
+      obtain ⟨mentions', hm', -, hall'⟩ := mayHave_bodies_loop _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs5 hp hment0
+        (by simp [alloc.vec.Vec.new]) (by rw [hiter2Val]; exact hbodies) rfl
+      refine ⟨natLit, strLit, alloc.vec.Vec.deref names, mentions', by simpa [vec_deref_val] using hnamesVal,
+        hnat, hstr, by simpa [vec_deref_val] using hm', fun b hb => hall' b (by rw [hiter2Val]; exact hb),
+        fun c hc => by rw [hrestNil] at hc; cases hc⟩
+  | some c =>
+    have hcons : sliceRest iter = c :: sliceRest iter1 := by
+      cases hsr : sliceRest iter with
+      | nil => rw [hsr] at hhead; simp at hhead
+      | cons x xs =>
+        rw [hsr] at hhead htail; simp at hhead htail; subst hhead; rw [htail]
+    obtain ⟨s1, hs1, hs2⟩ := bind_eq_ok hs
+    cases s1 with
+    | inr _ => cases Result.ok_injective hs2; cases Result.ok_injective h; cases hout
+    | inl t =>
+      obtain ⟨i3, ty, i4, i5⟩ := t
+      have hcLt : c.d.ty.val < termLen i.t.scope := hctors c (by rw [hcons]; simp)
+      obtain ⟨hi3, hi4, hi5, htyLt, hpeel⟩ := mayHave_peel_loop1 _ _ _ _ _ _ _ _ _ _ _ hs1 hp hcLt _ _ _ _ rfl
+      subst i3; subst i4; subst i5
+      have hpeel' : PeelsPis i.t.scope np.val c.d.ty ty := by simpa using hpeel
+      obtain ⟨bodies1, hpush, hs3⟩ := bind_eq_ok hs2
+      have hbodies1v : bodies1.val = bodies.val ++ [ty] := vec_push_val_phys hpush
+      cases Result.ok_injective hs3
+      obtain ⟨natLit, strLit, namesS, mentions, hns, hnat, hstr, hm', hb', hc'⟩ :=
+        ih _ _ _ _ _ _ _ _ h hp
+          (fun b hb => by rw [hbodies1v, List.mem_append, List.mem_singleton] at hb
+                          rcases hb with hb | rfl; exact hbodies b hb; exact htyLt)
+          (fun c' hc'' => hctors c' (by rw [hcons]; exact List.mem_cons_of_mem _ hc'')) hout
+      refine ⟨natLit, strLit, namesS, mentions, hns, hnat, hstr, hm',
+        fun b hb => hb' b (by rw [hbodies1v]; exact List.mem_append_left _ hb),
+        fun c' hc'' => ?_⟩
+      rw [hcons, List.mem_cons] at hc''
+      rcases hc'' with rfl | hc''
+      · exact ⟨ty, hpeel', hb' ty (by rw [hbodies1v]; simp)⟩
+      · exact hc' c' hc''
+
+private theorem mayHave_pi_arity_loop (t : term.Terms) :
+    ∀ (e : U32) (a k : Usize), inductive.pi_arity_loop t e a = .ok k →
+      ∀ n, n + a.val ≤ k.val → ∃ body, PeelsPis t.scope n e body := by
+  partial_induct inductive.pi_arity_loop
+  intro loop ih e a k h n hn
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+  obtain ⟨nv, hview, h⟩ := bind_eq_ok h
+  cases nv with
+  | Pi d b =>
+    cases n with
+    | zero => exact ⟨e, .zero⟩
+    | succ m =>
+      simp only [lift, bind_ok] at h
+      have hcell : termCell t.scope e.val = some (.Pi d b) := by simpa using view_node_spec hview
+      have hadd : (Std.Usize.wrapping_add a 1#usize).val = a.val + 1 := by
+        have hkLt : k.val < 2 ^ UScalarTy.Usize.numBits := k.hBounds
+        have hmax : Usize.max + 1 = 2 ^ UScalarTy.Usize.numBits := by
+          simp [Usize.max, Usize.numBits]
+        have h1 : (1#usize : Usize).val = 1 := rfl
+        exact Leap.Refinement.Models.usize_wrapping_add_val a 1#usize (by omega)
+      obtain ⟨body, hpeel⟩ := ih b (Std.Usize.wrapping_add a 1#usize) k h m (by rw [hadd]; omega)
+      exact ⟨body, .succ hcell hpeel⟩
+  | _ =>
+    cases Result.ok_injective h
+    have hn0 : n = 0 := by omega
+    subst hn0; exact ⟨e, .zero⟩
+
 /-- §2.3 `inductive.may_have_nested` (`.Generated` route): pure read-only check. Returning `false`
 guarantees that the first former and every constructor peel `np` leading `Pi`s and that no
 constructor body below those `np` binders contains a nested container hit mentioning the block
@@ -10789,7 +12108,52 @@ theorem may_have_nested_sound {s : parse.Input} {rows : U32 → Option env.Decl}
       (∀ c ∈ ctors.val, ∃ body,
         PeelsPis s.t.scope np c.d.ty body ∧
         NoNestedContainerHit s rows blockNames natLit strLit body) := by
-  sorry
+  unfold inductive.may_have_nested at hcall
+  simp only [bind_ok] at hcall
+  obtain ⟨i, hi, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨i1, hi1, hcall⟩ := bind_eq_ok hcall
+  have hiEq : i = inds.val[0]'hne := by
+    simp only [Slice.index_usize, Slice.getElem?_Usize_eq,
+      show (0#usize : Usize).val = 0 from rfl, List.getElem?_eq_getElem hne] at hi
+    exact (Result.ok_injective hi).symm
+  have hi1Eq : i1 = inds.val[0]'hne := by
+    simp only [Slice.index_usize, Slice.getElem?_Usize_eq,
+      show (0#usize : Usize).val = 0 from rfl, List.getElem?_eq_getElem hne] at hi1
+    exact (Result.ok_injective hi1).symm
+  subst hiEq; subst hi1Eq
+  obtain ⟨i2, hi2, hcall⟩ := bind_eq_ok hcall
+  by_cases hlt : i2 < (inds.val[0]'hne).params
+  · simp only [hlt, ↓reduceIte] at hcall
+    cases Result.ok_injective hcall
+  · simp only [hlt, ↓reduceIte] at hcall
+    have hle : (inds.val[0]'hne).params.val ≤ i2.val := by
+      have : ¬ (i2.val < (inds.val[0]'hne).params.val) := hlt
+      omega
+    obtain ⟨fBody, hfBody⟩ := mayHave_pi_arity_loop s.t _ 0#usize i2 hi2 _ (by simpa using hle)
+    obtain ⟨iter, hiter, hcall⟩ := bind_eq_ok hcall
+    have hiterRest : sliceRest iter = ctors.val := by
+      unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+      cases Result.ok_injective hiter
+      simp [sliceRest]
+    obtain ⟨s1, hs1, hcall⟩ := bind_eq_ok hcall
+    cases s1 with
+    | inl _ => cases Result.ok_injective hcall
+    | inr u =>
+      cases u
+      obtain ⟨natLit, strLit, namesS, mentions, hns, hnat, hstr, hm, -, hctors⟩ :=
+        mayHave_ctors_loop _ _ _ _ _ _ _ _ _ hs1 hp
+          (by simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new])
+          (fun c hc => (hwf.2 c (hiterRest ▸ hc)).1.1) rfl
+      refine ⟨natLit, strLit, namesS, hns, hnat, hstr, ⟨fBody, hfBody⟩, fun c hc => ?_⟩
+      obtain ⟨body, hpeel, bv, hbv⟩ := hctors c (hiterRest.symm ▸ hc)
+      refine ⟨body, hpeel, fun e hd args container ls cd np' ix cs rec refl nst all res lv hreach => ?_⟩
+      obtain ⟨be, hbe⟩ := zeroRankReaches_closed_local (P := fun u => ∃ b, mentions.contents.lookup u = some b)
+        (fun u c' ⟨_, hu⟩ hc' => (hm u _ hu).2.2.1 c' hc') ⟨bv, hbv⟩ hreach
+      have hno := (hm e be hbe).2.2.2
+      rw [hns] at hno
+      exact hno hd args container ls cd np' ix cs rec refl nst all res lv
+
+end MayHaveNested
 
 /-! ### The invariant between the stages of an accepted safe block check (`stateful-layer-m3-inductive.md` §2.4)
 
