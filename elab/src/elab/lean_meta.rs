@@ -4668,7 +4668,16 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
     };
     let mut file_slot: Option<std::fs::File> = None;
     fn open_file<'a>(slot: &'a mut Option<std::fs::File>, module: &str, path: &std::path::Path) -> &'a std::fs::File {
-        slot.get_or_insert_with(|| std::fs::File::open(path).unwrap_or_else(|e| panic!("{module}: {}: {e}", path.display())))
+        slot.get_or_insert_with(|| std::fs::File::open(path).unwrap_or_else(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound
+                && let Some(root) = std::env::var_os("LEAP_TOOLCHAIN")
+                && path.starts_with(&root)
+            {
+                eprintln!("error: {module}: {}: {e}\nthe active toolchain is incomplete or was removed during the build; retry with an installed toolchain", path.display());
+                std::process::exit(1);
+            }
+            panic!("{module}: {}: {e}", path.display())
+        }))
     }
     let (_, _, entries_hash) = d.directory.place(crate::artifact::Section::Entries).unwrap_or_else(|e| panic!("{module}: {e}"));
     let (region, mut parts_rel, entries_packed) = if let Some((reg, prels)) = lookup_startup_pack(&entries_hash) {
@@ -5508,8 +5517,16 @@ impl<C: Core> Elab<C> {
 
     /// Run stock's command linters on the info trees collected by the file frontend.
     pub(crate) fn lean_meta_frontend_linters(&mut self, stx: &crate::syntax::Syntax) -> R<()> {
-        let _ = self.lean_meta_frontend_linters_with_trees(stx)?;
-        Ok(())
+        let r = self.lean_meta_frontend_linters_with_trees(stx).map(|_| ());
+        self.info.trees.clear();
+        self.info.assignment.clear();
+        if let Some(mut m) = Meta::<C>::enter_alone() {
+            m.rt.host.frozen_mctxs.forget_tactics();
+        }
+        if self.in_file && lean_rt::obj::release_unused_small_objects() != 0 {
+            crate::elab::return_freed_memory();
+        }
+        r
     }
 
     /// Run stock's command linters and also return the converted frozen Lean `InfoTree`s for the LSP
