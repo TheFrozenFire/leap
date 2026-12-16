@@ -484,7 +484,7 @@ For each type and recursor rule right-hand side, `check_dependencies_install_cor
 - `RepCaches s g` and `RepJobs s k g`. These carry `CachedContextOK` and the literal facts `LiteralAdmission` and `StringPackageOK`. The input also takes `ContextWellFormed s`, the context the checkers build from, which each caller gives by `ContextWellFormed.of_cached`;
 - `nameMapTotal : NameMapTotal s.env` and `spellingRoute : SpellingRouteTotal s` at entry.
 - the reads of the marks, `BlockMarksReads`: `s.env.decls_ledger.holders = []`, `s.env.saved_decls_undo = 0`, `EnvJournaled s.env (g.marks.reverse.map (·.e0))`, `IndexIdle` on the names, levels and terms, the link of `s.transaction` to the newest mark, `DepUndoAt` for every mark, and the empty outermost undo when `g.marks = []`. The holders and `saved_decls_undo` come from `Unleased`; the rest is given verbatim by `RepMarks` and `RepMarksM`;
-- For a current view, supply the backing of `s.views.closures` from `BlockViewReads.closures`. Under `ViewsIdle` the condition is vacuous. Under `RepM` use `viewsBases.2`. The lookup totality argument below uses the unpacked local map.
+- `BlockViewReads` requires only `closures`, the backing of `s.views.closures` when a view is current. Under `ViewsIdle` the condition is vacuous. Under `RepM` use `viewsBases.2`. The separate proof of `SpellingRouteTotal` uses `ViewsIdle.localMap` in a session and `RepViews.localFlatNone` in a module.
 
 The literal checks at S0 and the dependency walks at S7 also need the backing of the declaration and name maps where they are flat. The separate [copy-name screen](stateful-layer-plan.md#transfer-obligations) takes the backing of the name keys and names.
 
