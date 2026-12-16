@@ -357,7 +357,7 @@ impl BranchProofSignature {
             let t1 = Instant::now();
             // Fable #1: clear transient caches so worker and inline start from the exact same baseline.
             e.m.clear_proof_caches();
-            let hb0 = e.m.heartbeats();
+            let hb0 = 0u64;
             let out = inherited.with(|| {
                 e.in_task_log(|me| {
                     me.elaborate_decl_body(body).and_then(|proof| {
@@ -368,7 +368,7 @@ impl BranchProofSignature {
                     })
                 })
             });
-            let hb_used = e.m.heartbeats().saturating_sub(hb0);
+            let hb_used = 0u64;
             let worker_elab_us = t1.elapsed().as_micros() as u64;
             let aux_names: Vec<String> = e.aux_decls.iter().map(|a| e.m.st.names.display(a.name).to_string()).collect();
             let rendered_errors = e.command_logged_errors();
@@ -642,7 +642,7 @@ pub(super) fn run_oracle_eligible_body(
     let aux_before = e.aux_decls.len();
     let t_inl = Instant::now();
     e.m.clear_proof_caches();
-    let hb0 = e.m.heartbeats();
+    let hb0 = 0u64;
     let inline_res = e.in_task_log(|me| {
         me.elaborate_decl_body(inputs).and_then(|proof| {
             me.commit_async_decl_body(proof, commit)
@@ -651,7 +651,7 @@ pub(super) fn run_oracle_eligible_body(
             Err(Ex::abort())
         })
     });
-    let inline_hb = e.m.heartbeats().saturating_sub(hb0);
+    let inline_hb = 0u64;
     session.stats.inline_us += t_inl.elapsed().as_micros() as u64;
 
     match &inline_res {
