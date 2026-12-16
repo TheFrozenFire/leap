@@ -51102,7 +51102,7 @@ private theorem block_stage_finish {s₁ taken cur cur' out s' : parse.Input} {k
     fun hphys => ⟨hphys.core.of_core_frame hS7.storeS' (hcore.packed.trans hS7.packedCurS'), hpartial, hlive⟩⟩
 
 
-/-! ### Resolution witness (`block_resolution_witness_accepted`, plan §4 Row 9) -/
+/-! ### Resolution witness (`block_resolution_witness_accepted`, M3 §2.9) -/
 
 private theorem rawTermDenotes_of_denotesTerm {s : parse.Input} {e : U32} {tm : Model.Term}
     (hden : DenotesTerm s e tm) : ∃ r, RawTermDenotes (termCell s.t.scope) e r := by
