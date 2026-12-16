@@ -8,6 +8,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.extra_at_slow
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.extra_pair
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.extra_uncached
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.fingerprint_packed_loop0
@@ -19,5 +20,4 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backen
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.from_image_parts_loop1
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.has_free_at
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.image_prefix_all.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcHintIndexBool.call_once
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.intern_binary_loop0_loop0
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L000_8
