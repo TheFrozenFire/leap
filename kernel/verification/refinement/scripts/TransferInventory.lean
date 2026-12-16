@@ -1,5 +1,6 @@
 import TransferProofs
 import Layered.Stateful.EvalPollSimBind
+import LeapRefinement.Host.DeriveBodies
 import Lean.Util.CollectAxioms
 import Lean.Util.FoldConsts
 import Lean.Util.ForEachExpr
@@ -182,18 +183,81 @@ private def bodiesIn (env : Environment) (code : Expr) : Array Name := Id.run do
         pending := pending ++ definition.value.getUsedConstants
   return bodies
 
-private partial def sourceHead (env : Environment) (lhs : Expr) : Option Name := do
-  let lhs := stripLets lhs
+private partial def resolveAlias (env : Environment) (fuel : Nat) (name : Name) : Name :=
+  if fuel == 0 || !isTwin name then name
+  else
+    match (env.find? name).bind ConstantInfo.value? with
+    | some value =>
+      match value.constName? with
+      | some target =>
+        if isTwin target && target != name then resolveAlias env (fuel - 1) target else name
+      | none => name
+    | none => name
+
+private partial def collectArgFVars (topBinders : FVarIdSet) (seen : FVarIdSet) (e : Expr) :
+    Option FVarIdSet :=
+  let e := stripLets e.consumeMData.headBeta
+  match e with
+  | .fvar id =>
+    if topBinders.contains id && !seen.contains id then some (seen.insert id) else none
+  | _ =>
+    if e.isAppOfArity ``Unit.unit 0 then
+      some seen
+    else if e.isAppOfArity ``Prod.mk 4 then
+      match collectArgFVars topBinders seen (e.getArg! 2) with
+      | some seen' => collectArgFVars topBinders seen' (e.getArg! 3)
+      | none => none
+    else
+      none
+
+private def isUnrestrictedArgsAndReturn (topBinders : FVarIdSet)
+    (inputs : Array Expr) (returned : Expr) : Bool := Id.run do
+  let mut seen : FVarIdSet := {}
+  for arg in inputs do
+    let some seen' := collectArgFVars topBinders seen arg | return false
+    seen := seen'
+  return (collectArgFVars topBinders seen returned).isSome
+
+private def sameArgExpr (a b : Expr) : MetaM Bool := do
+  let a := stripLets a.consumeMData.headBeta
+  let b := stripLets b.consumeMData.headBeta
+  if a == b then return true
+  Meta.withTransparency .reducible (Meta.isDefEq a b)
+
+private partial def unfoldToTwinBody (fuel : Nat) (code : Expr) : MetaM (Option (Name × Array Expr)) := do
+  let code := stripLets code.consumeMData.headBeta
+  if let some head := code.getAppFn.constName? then
+    if isTwin head then
+      return some (head, code.getAppArgs)
+    if fuel > 0 && (isAccessor head || isReplayNamespace head) then
+      let reduced ← Meta.whnf code
+      let reduced := stripLets reduced.consumeMData.headBeta
+      if let some head' := reduced.getAppFn.constName? then
+        if isTwin head' then
+          return some (head', reduced.getAppArgs)
+      if reduced != code then
+        return ← unfoldToTwinBody (fuel - 1) reduced
+  return none
+
+private def paramCountOf (env : Environment) (name : Name) : MetaM (Option Nat) := do
+  let some info := env.find? name | return none
+  let n ← Meta.forallTelescope info.type fun xs _ => pure xs.size
+  return some n
+
+private partial def sourceCall (env : Environment) (lhs : Expr) :
+    Option (Name × List Level × Array Expr) := do
+  let lhs := stripLets lhs.consumeMData.headBeta
   let fn := lhs.getAppFn
   let declName ← fn.constName?
   if isReplayNamespace declName then
     let some (.defnInfo definition) := env.find? declName | none
     let rhs := definition.value.instantiateLevelParams definition.levelParams fn.constLevels!
-    sourceHead env (mkAppN rhs lhs.getAppArgs).headBeta
+    sourceCall env (mkAppN rhs lhs.getAppArgs).headBeta
   else
-    some declName
+    some (declName, fn.constLevels!, lhs.getAppArgs)
 
-private partial def sourceEquations (env : Environment) (type : Expr) : Array (Name × Expr) :=
+private partial def sourceEquations (env : Environment) (type : Expr) :
+    Array (Name × List Level × Array Expr × Expr) :=
   let type := stripLets type
   if type.isAppOfArity ``And 2 then
     sourceEquations env (type.getArg! 0) ++ sourceEquations env (type.getArg! 1)
@@ -201,7 +265,7 @@ private partial def sourceEquations (env : Environment) (type : Expr) : Array (N
     match type.eq? with
     | some (_, lhs, rhs) =>
       if rhs.isAppOf `Aeneas.Std.Result.ok then
-        ((sourceHead env lhs).map fun n => (n, rhs.appArg!)).toArray
+        ((sourceCall env lhs).map fun (n, lvls, args) => (n, lvls, args, rhs.appArg!)).toArray
       else #[]
     | none => #[]
 
@@ -214,13 +278,52 @@ private partial def arenaPremise (type : Expr) : Bool :=
     type.isAppOf `Leap.Refinement.Terms.ArenaWF || type.isAppOf `Leap.Refinement.Terms.FlatBaseOK ||
       type.isAppOf `Leap.Refinement.Terms.TermStoreWF
 
+private def classifyMatch (env : Environment) (topBinders : FVarIdSet)
+    (code : Expr) (srcName : Name) (srcLevels : List Level) (srcArgs : Array Expr)
+    (returned : Expr) : MetaM (Array (Name × String)) := do
+  let code := stripLets code.consumeMData.headBeta
+  let kStatic ← Leap.Host.DeriveBodies.staticArity (mkConst srcName srcLevels)
+  if srcArgs.size < kStatic then
+    return (bodiesIn env code).map (·, "mismatch")
+  let srcRuntime := srcArgs.extract kStatic srcArgs.size
+  if let some (rawHead, bArgs) ← unfoldToTwinBody 4 code then
+    let canon := resolveAlias env 32 rawHead
+    let some pCount ← paramCountOf env canon | return #[(rawHead, "mismatch")]
+    if bArgs.size != pCount || srcRuntime.size != bArgs.size then
+      return #[(rawHead, "mismatch")]
+    for i in [:bArgs.size] do
+      if !(← sameArgExpr srcRuntime[i]! bArgs[i]!) then
+        return #[(rawHead, "mismatch")]
+    let shape := if isUnrestrictedArgsAndReturn topBinders bArgs returned then "unrestricted" else "restricted"
+    return #[(rawHead, shape)]
+  let bs := bodiesIn env code
+  if bs.isEmpty then return #[]
+  let cArgs := code.getAppArgs
+  if cArgs.size < srcRuntime.size then
+    return bs.map (·, "mismatch")
+  let offset := cArgs.size - srcRuntime.size
+  for i in [:srcRuntime.size] do
+    if !(← sameArgExpr srcRuntime[i]! cArgs[offset + i]!) then
+      return bs.map (·, "mismatch")
+  let unrestricted := isUnrestrictedArgsAndReturn topBinders cArgs returned
+  let mut out := #[]
+  for b in bs do
+    let canon := resolveAlias env 32 b
+    let some pCount ← paramCountOf env canon
+      | out := out.push (b, "mismatch"); continue
+    if pCount != srcRuntime.size then
+      out := out.push (b, "mismatch")
+    else
+      out := out.push (b, if unrestricted then "unrestricted" else "restricted")
+  return out
+
 private def proofShape (env : Environment) (type : Expr) :
-    MetaM (Array Name × Array Name × Bool) :=
+    MetaM (Array (Name × Name × String) × Bool) :=
   Meta.forallTelescope type fun binders conclusion => do
     let equations := sourceEquations env conclusion
-    if equations.isEmpty then return (#[], #[], false)
-    let mut bodies := #[]
-    let mut sources := #[]
+    if equations.isEmpty then return (#[], false)
+    let topBinders : FVarIdSet := binders.foldl (fun s e => s.insert e.fvarId!) {}
+    let mut matches := #[]
     let mut runCursors := #[]
     let mut legalCursors := #[]
     let mut extraPremise := false
@@ -231,10 +334,12 @@ private def proofShape (env : Environment) (type : Expr) :
             rhs.isAppOf `Aeneas.Std.Result.ok && rhs.appArg!.isAppOfArity ``Prod.mk 4 then
           let code := lhs.getArg! (lhs.getAppNumArgs - 3)
           let returned := rhs.appArg!.getArg! 2
-          let matching := equations.filter fun (_, r) => returned == r
+          let matching := equations.filter fun (_, _, _, r) => returned == r
           if !matching.isEmpty then
-            bodies := bodies ++ bodiesIn env code
-            sources := sources ++ matching.map Prod.fst
+            for (srcName, srcLevels, srcArgs, _) in matching do
+              let classified ← classifyMatch env topBinders code srcName srcLevels srcArgs returned
+              for (bodyName, shape) in classified do
+                matches := matches.push (srcName, bodyName, shape)
             runCursors := runCursors.push lhs.appArg!
             continue
       if domain.isAppOf `Leap.Host.AllReplies &&
@@ -243,7 +348,7 @@ private def proofShape (env : Environment) (type : Expr) :
       else if (← Meta.isProp domain) && !arenaPremise domain then
         extraPremise := true
     let covers := !extraPremise && runCursors.size == 1 && runCursors.all legalCursors.contains
-    return (sources, bodies, covers)
+    return (matches, covers)
 
 private def proofNames (env : Environment) : Array Name :=
   env.constants.toList.filterMap (fun (declName, info) =>
@@ -253,14 +358,23 @@ private def emitProofBatch (env : Environment) (names : Array Name) : MetaM Unit
   for declName in names do
     let some (.thmInfo theoremInfo) := env.find? declName
       | throwError "missing transfer theorem {declName}"
-    let (sources, bodies, covers) ← proofShape env theoremInfo.type
-    if bodies.isEmpty then continue
+    let (matches, covers) ← proofShape env theoremInfo.type
+    if matches.isEmpty then continue
     let axioms ← collectAxioms declName
     let kind := if isAccessor declName then "accessor" else "transfer"
     let status := if axioms.contains `sorryAx then "sorry" else if covers then "clean" else "conditional"
-    let names := String.intercalate " " (sources.toList.map Name.toString)
-    let codes := String.intercalate " " (bodies.toList.map Name.toString)
-    logInfo m!"PROOF\t{declName}\t{kind}\t{status}\t{names}\t{codes}"
+    let mut grouped : Std.HashMap (Name × String) (Array Name) := {}
+    let mut order : Array (Name × String) := #[]
+    for (srcName, bodyName, shape) in matches do
+      let key := (srcName, shape)
+      if !grouped.contains key then
+        order := order.push key
+      grouped := grouped.insert key ((grouped.getD key #[]).push bodyName)
+    for key in order do
+      let (srcName, shape) := key
+      let bodies := grouped.getD key #[]
+      let codes := String.intercalate " " (bodies.toList.map Name.toString)
+      logInfo m!"PROOF\t{declName}\t{kind}\t{status}\t{shape}\t{srcName}\t{codes}"
 
 private def inventoryRoots (env : Environment) : CoreM (Array Name) := do
   if (← IO.getEnv "LEAP_TRANSFER_EXPORTS") == some "both" then

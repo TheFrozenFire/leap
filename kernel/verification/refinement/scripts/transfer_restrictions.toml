@@ -1,0 +1,14 @@
+# Reviewed call-site restriction records for restricted-only Row T bodies.
+# The tool mechanically verifies the exact direct caller set, caller coverage
+# (clean unrestricted or acyclic verified record), and absence of ENTRY edges,
+# roots, recursion, and record cycles. That every call site in each listed
+# caller passes the restricted argument value is a reviewed fact.
+
+[restrictions."Kernel.scope_backend.Storage.node"]
+theorem = "_private.Layered.Stateful.DeclareNodeP.0.Layered.Stateful.scope_backend.Storage.node_src"
+restriction = "use_hints = true (reviewed at DeclareNodeP:251,272,754)"
+callers = [
+  "Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern",
+  "Kernel.scope_backend.Storage.construct",
+  "Kernel.scope_backend.Storage.construct_artifact",
+]
