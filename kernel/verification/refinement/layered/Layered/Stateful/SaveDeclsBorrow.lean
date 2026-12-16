@@ -7324,7 +7324,7 @@ private theorem SaveGenState.of_fresh_universe_level {s₀ s s₁ cur : parse.In
     hctx', hchk', h.storeLevels, h.storeMap⟩,
     hgrowAll, hnBound, hlBound⟩
 
-/-! ### During-save assembly of `generate_inner`, `generate`, `generate_auxiliary`, and `with_saved_decls_gen_aux_run_of_twin` -/
+/-! ### During-save assembly of `generate_inner`, `generate`, `generate_auxiliary`, and `with_saved_decls_gen_aux_twin_frame` -/
 
 private theorem declNamesIn_mono {n m : Nat} {d : env.Decl} (h : DeclNamesIn n d) (hle : n ≤ m) :
     DeclNamesIn m d := by
@@ -8732,41 +8732,6 @@ theorem with_saved_decls_gen_aux_twin_frame {s₀ s s' : parse.Input}
       rw [hdiscN.1, hdiscN.2]
       exact h1
     exact ⟨hgrowOut, hneutral, hpacked, by rw [hdiscN.1]; exact hchk1⟩
-
-/-- Callback-free two-exit bridge for the enclosing twin `with_saved_decls` run (`generate_nested` auxiliary save):
-on acceptance it replays to `withSavedDeclsGenAuxReply` via `with_saved_decls_gen_aux_accepted_of_twin`; on any
-refusal (ordinary or cancelled) it frames the discarded twin run directly into `NeutralFailCore`,
-`BlockPackedFrame`, and `StorePhysOK` without consulting the source callback equation. -/
-theorem with_saved_decls_gen_aux_run_of_twin {s₀ s s' : parse.Input}
-    {g : Layered.Sim.RepGhost} {rows : List Model.Row} {ds : List env.Decl}
-    {cap cap' : inductive.generate_nested.closure_1}
-    {r : core.result.Result (Bool × Bool × U32 × alloc.vec.Vec U32 × alloc.vec.Vec env.Decl)
-      (error_ast.Error error.Diagnostic)}
-    {own : Option InputId} {q rest : Cursor pureSignature}
-    (hstage : BlockStageCore s₀ g rows ds s cap.1)
-    (hnst : NestedWF cap.2.1 s)
-    (hauxNames : ∀ n ∈ cap.2.2.2.2.1.val, n.val < arenaLen s.env.names)
-    (hrm : ∀ p ∈ cap.2.2.2.2.2.val, p.1.val < arenaLen s.env.names ∧ p.2.val < arenaLen s.env.names)
-    (storeLevels : ArenaWF cap.1.u.levels)
-    (storeMap : Layered.Nbe.LevelMapFlatOK cap.1.u)
-    (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
-      s cap).eval
-      (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
-      s cap).entry q = .ok ((r, s', cap'), rest)) :
-    (∀ val, r = .Ok val →
-      ∃ reply, ArcReplyOK s.env.decls reply ∧
-        withSavedDeclsGenAuxReply reply s cap = .ok (.Ok val, s', cap')) ∧
-    (∀ err, r = .Err err →
-      Layered.Sim.ArenasExtend s s' ∧ NeutralFailCore s₀ s' g rows ∧ BlockPackedFrame s₀ s' ∧
-        StorePhysOK cap'.1 s'.t.scope s'.env.names) := by
-  refine ⟨fun val hr => ?_, (with_saved_decls_gen_aux_twin_frame hstage hnst hauxNames hrm storeLevels storeMap legal run).2⟩
-  subst hr
-  have hterms : TermsFlatWF s.t :=
-    ⟨hstage.store.terms.store.terms.store, hstage.store.terms.levels.mem⟩
-  exact with_saved_decls_gen_aux_accepted_of_twin hterms hstage.store.levelMap hstage.store.keys.tables.1
-    hstage.store.keys.tables.2.1.base hstage.store.nameIntern hstage.store.declMap hstage.store.nameMap
-    hstage.views.closures storeLevels storeMap legal run
 
 /-! ### Twin polling physical frames for `generate_nested` -/
 
