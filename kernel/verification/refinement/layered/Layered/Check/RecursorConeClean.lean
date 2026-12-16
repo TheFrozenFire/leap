@@ -2040,8 +2040,7 @@ theorem safeAllowed_to_K_of_clearRules {rows : U32 → Option env.Decl} {en : nb
     have hNoGen : ∀ x ∈ decls.map clearRules, x.name ≠ c := by
       intro x hx hEq
       obtain ⟨dg, hdgMem, rfl⟩ := List.mem_map.mp hx
-      have hNameClr : (clearRules dg).name = dg.name := by unfold clearRules; split <;> rfl
-      exact hInGen dg hdgMem (hNameClr.symm.trans hEq)
+      exact hInGen dg hdgMem ((clearRules_name dg).symm.trans hEq)
     obtain ⟨rowC, hRow4C, hRowU, hRowP⟩ := hSafeH c hNames
     have hRowC : rows c = some rowC :=
       (foldl_update_keep env.Decl.name id (decls.map clearRules) hNoGen).symm.trans hRow4C
