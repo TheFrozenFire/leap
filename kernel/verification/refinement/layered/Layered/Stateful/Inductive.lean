@@ -22649,8 +22649,8 @@ private theorem n6_installed_package {out : parse.Input} {b : BlockDecl} {front 
     {restored : alloc.vec.Vec env.Decl} {views : List GeneratedMemberG} {pkg : GeneratedPackageT}
     (hdenOut : List.Forall₂ (DenotesGeneratedMember out (GenHead.close (fun _ => .anonymous)))
       restored.val views)
-    (hpkg : List.Forall₂ (fun v m => toMemberT? v = some m) views pkg)
-    (hlevels : BlockPackageLevels b pkg)
+    (hpkg : views.mapM GeneratedMemberG.toMemberT? = some pkg)
+    (hlevels : BlockPackageLevels pkg)
     (hfrontLength : front.length = b.types.length + totalCtorsT b) :
     ∃ rs : List Model.Row,
       List.Forall₂ (DenotesRow out) restored.val rs ∧
@@ -22678,11 +22678,11 @@ private theorem n6_safe_refs {restoredChecked out : parse.Input} {g : RepGhost}
     (hgrow : TermArenasExtend restoredChecked.t.scope out.t.scope)
     (hsubCurOut : ∀ n d, rowsAfter g.rows ds n = some d → rowsAfter g.rows (ds ++ restored.val) n = some d)
     (safeHeadsRules : ∀ d ∈ (alloc.vec.Vec.deref restored).val, d.unsafe_ = false →
-      (∀ m, Layered.Nbe.CTermNames restoredChecked.t.scope d.ty m →
+      (∀ m, Layered.Nbe.CTermNames (termCell restoredChecked.t.scope) d.ty m →
         ∃ d0, rowsAfter (rowsAfter g.rows ds) (alloc.vec.Vec.deref without).val m = some d0 ∧
           d0.unsafe_ = false ∧ d0.«partial» = false) ∧
       (∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
-        ∀ rule ∈ rules.val, ∀ m, Layered.Nbe.CTermNames restoredChecked.t.scope rule.rhs m →
+        ∀ rule ∈ rules.val, ∀ m, Layered.Nbe.CTermNames (termCell restoredChecked.t.scope) rule.rhs m →
           ∃ d0, rowsAfter (rowsAfter g.rows ds) (alloc.vec.Vec.deref without).val m = some d0 ∧
             d0.unsafe_ = false ∧ d0.«partial» = false)) :
     ∀ d ∈ restored.val, ∀ e ∈ d.ty :: (match d.kind with
@@ -22974,67 +22974,13 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
       out.levels = cur.levels ∧
       out.exprs = cur.exprs ∧
       out.dependency_undo = cur.dependency_undo ∧
+      out.dependencies = cur.dependencies ∧
       out.context = declared.context ∧
       out.generations = declared.generations := by
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-    · exact (congrArg parse.Input.transaction_failed shapeOut).trans
-        ((congrArg parse.Input.transaction_failed shapeRules).trans
-          ((congrArg parse.Input.transaction_failed shapeRestored).trans
-            (congrArg parse.Input.transaction_failed shapeDecl)))
-    · exact (congrArg parse.Input.recording_deps shapeOut).trans
-        ((congrArg parse.Input.recording_deps shapeRules).trans
-          ((congrArg parse.Input.recording_deps shapeRestored).trans
-            (congrArg parse.Input.recording_deps shapeDecl)))
-    · exact (congrArg parse.Input.base_verdicts shapeOut).trans
-        ((congrArg parse.Input.base_verdicts shapeRules).trans
-          ((congrArg parse.Input.base_verdicts shapeRestored).trans
-            (congrArg parse.Input.base_verdicts shapeDecl)))
-    · exact (congrArg parse.Input.threads shapeOut).trans
-        ((congrArg parse.Input.threads shapeRules).trans
-          ((congrArg parse.Input.threads shapeRestored).trans
-            (congrArg parse.Input.threads shapeDecl)))
-    · exact (congrArg parse.Input.views shapeOut).trans
-        ((congrArg parse.Input.views shapeRules).trans
-          ((congrArg parse.Input.views shapeRestored).trans
-            (congrArg parse.Input.views shapeDecl)))
-    · exact (congrArg parse.Input.root shapeOut).trans
-        ((congrArg parse.Input.root shapeRules).trans
-          ((congrArg parse.Input.root shapeRestored).trans
-            (congrArg parse.Input.root shapeDecl)))
-    · exact (congrArg parse.Input.root_view shapeOut).trans
-        ((congrArg parse.Input.root_view shapeRules).trans
-          ((congrArg parse.Input.root_view shapeRestored).trans
-            (congrArg parse.Input.root_view shapeDecl)))
-    · exact (congrArg parse.Input.transaction shapeOut).trans
-        ((congrArg parse.Input.transaction shapeRules).trans
-          ((congrArg parse.Input.transaction shapeRestored).trans
-            (congrArg parse.Input.transaction shapeDecl)))
-    · exact (congrArg parse.Input.fingerprints shapeOut).trans
-        ((congrArg parse.Input.fingerprints shapeRules).trans
-          ((congrArg parse.Input.fingerprints shapeRestored).trans
-            (congrArg parse.Input.fingerprints shapeDecl)))
-    · exact (congrArg parse.Input.names shapeOut).trans
-        ((congrArg parse.Input.names shapeRules).trans
-          ((congrArg parse.Input.names shapeRestored).trans
-            (congrArg parse.Input.names shapeDecl)))
-    · exact (congrArg parse.Input.levels shapeOut).trans
-        ((congrArg parse.Input.levels shapeRules).trans
-          ((congrArg parse.Input.levels shapeRestored).trans
-            (congrArg parse.Input.levels shapeDecl)))
-    · exact (congrArg parse.Input.exprs shapeOut).trans
-        ((congrArg parse.Input.exprs shapeRules).trans
-          ((congrArg parse.Input.exprs shapeRestored).trans
-            (congrArg parse.Input.exprs shapeDecl)))
-    · exact (congrArg parse.Input.dependency_undo shapeOut).trans
-        ((congrArg parse.Input.dependency_undo shapeRules).trans
-          ((congrArg parse.Input.dependency_undo shapeRestored).trans
-            (congrArg parse.Input.dependency_undo shapeDecl)))
-    · exact (congrArg parse.Input.context shapeOut).trans
-        ((congrArg parse.Input.context shapeRules).trans
-          (congrArg parse.Input.context shapeRestored))
-    · exact (congrArg parse.Input.generations shapeOut).trans
-        ((congrArg parse.Input.generations shapeRules).trans
-          (congrArg parse.Input.generations shapeRestored))
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+      first
+      | (rw [shapeOut]; rw [shapeRules]; rw [shapeRestored]; rw [shapeDecl])
+      | (rw [shapeOut]; rw [shapeRules]; rw [shapeRestored])
   have hnamesCurOut : out.env.names = cur.env.names :=
     namesOut.trans ((congrArg env.Environment.names envRules).trans
       ((congrArg env.Environment.names envRestored).trans namesDecl))
@@ -23064,9 +23010,8 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
     have hnd := Result.ok_injective ((hmid.store.envRows.map n).symm.trans hd)
     exact ⟨d, (storeOut.envRows.map n).trans (congrArg Result.ok (hsubCurOut n d hnd)), RowKept.refl d⟩
   have hprovAll : VerdictsFrom outStore checks cur.base_verdicts := by
-    have hb1 : declared.base_verdicts = cur.base_verdicts := congrArg parse.Input.base_verdicts shapeDecl
-    have hb2 : restoredChecked.base_verdicts = cur.base_verdicts :=
-      (congrArg parse.Input.base_verdicts shapeRestored).trans hb1
+    have hb1 : declared.base_verdicts = cur.base_verdicts := by rw [shapeDecl]
+    have hb2 : restoredChecked.base_verdicts = cur.base_verdicts := by rw [shapeRestored]; exact hb1
     rw [hb1] at provRestored
     rw [hb2] at provRules
     exact VerdictsFrom.trans (VerdictsFrom.of_eq _ nativeOut vkOut) (VerdictsFrom.trans provRules provRestored)
@@ -23083,8 +23028,8 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
       (hkeysCurOut ▸ .refl _) (hnamesCurOut ▸ .refl _) rowsKeptCurOut
   have nameMapTotalOut : NameMapTotal out.env := by
     simpa only [NameMapTotal, nameGet, hmapCurOut, envRules, envRestored, mapDecl] using trackDecl.total
-  have hviewsOutDecl : out.views = declared.views :=
-    hcurOutShape.2.2.2.2.1.trans (congrArg parse.Input.views shapeDecl).symm
+  have hviewsOutDecl : out.views = declared.views := by
+    rw [shapeOut]; rw [shapeRules]; rw [shapeRestored]
   have spellingRouteOut : SpellingRouteTotal out :=
     trackDecl.route.of_frame hviewsOutDecl (fun text _ => by
       unfold nameGet; rw [mapOut, envRules, envRestored])
@@ -23092,15 +23037,15 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
     refine ⟨?_, ?_, ?_, ?_⟩
     · intro slot text hmem
       have hres := trackDecl.cached.1 slot text hmem
-      simpa only [synthetic.resolve, env.Environment.impl.name_map, hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+      simpa only [synthetic.resolve, env.Environment.impl.name_map, hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
         mapOut, envRules, envRestored] using hres
-    · rw [hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.2.1]; exact trackDecl.cached.2.1
-    · rw [hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.2.2]
+    · rw [hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1]; exact trackDecl.cached.2.1
+    · rw [hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2]
       exact trackDecl.cached.2.2.1
     · intro text hsp o hcall
       have hres := trackDecl.cached.2.2.2 text hsp o (by
-        simpa only [parse.views.Input.spelling, hviewsOutDecl] using hcall)
-      simpa only [synthetic.resolve, env.Environment.impl.name_map, hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+        simpa only [parse.views.Input.spelling, env.Environment.impl.name_map, mapOut, envRules, envRestored] using hcall)
+      simpa only [synthetic.resolve, env.Environment.impl.name_map, hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
         mapOut, envRules, envRestored] using hres
   have storeInvStageOut :
       ∃ (W : Layered.Nbe.World) (G : Layered.Nbe.Physical.Ghost),
@@ -23143,8 +23088,12 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
             hcurOutShape.2.2.2.2.2.2.2.2.2.2.1 ▸ hmid.marks.readers.2.1,
             hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.1 ▸ hmid.marks.readers.2.2⟩,
           hcurOutShape.2.2.2.2.2.2.2.1.trans hmid.marks.transaction,
-          fun m hm => by simpa only [DepUndoAt, hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.1] using hmid.marks.depUndo m hm,
-          fun hnil => (congrArg Subtype.val hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.1).trans (hmid.marks.outermost hnil)⟩
+          fun m hm => by
+            simpa only [DepUndoAt, hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.1,
+              hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.2.1] using hmid.marks.depUndo m hm,
+          fun hnil => by
+            rw [hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.1]
+            exact hmid.marks.outermost hnil⟩
         views := ⟨fun current hc => by
           rw [hcurOutShape.2.2.2.2.1] at hc ⊢
           exact hmid.views.closures current hc⟩
@@ -23176,8 +23125,8 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
         stageLive := liveOut
         holder := holderOut
         storeInv := storeInvStageOut
-        progress := (ContextProgress.of_eq hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-          hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.2.2).trans (progDecl.trans hmid.progress) }
+        progress := (ContextProgress.of_eq hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+          hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2).trans (progDecl.trans hmid.progress) }
   -- Recursor safe-head references & semantic InstalledPackageT conclusion
   have hSafeRefs := n6_safe_refs hwithoutVal (fun d hd => by
       obtain ⟨hh, hn⟩ := restoredBoundsRestored d (by simpa only [vec_deref_val] using hd)
