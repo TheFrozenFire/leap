@@ -23051,7 +23051,7 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
             have hmw : n ∈ (alloc.vec.Vec.deref without).val.map (·.name) := by
               rw [hwithoutVal, List.map_map]
               obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hm
-              exact List.mem_map.mpr ⟨x, hx, by unfold Layered.Check.clearRules; split <;> rfl⟩
+              exact List.mem_map.mpr ⟨x, hx, by dsimp only [Function.comp_def]; unfold Layered.Check.clearRules; split <;> rfl⟩
             obtain ⟨rw_, _, hrw⟩ := rowsAfter_mem_some (r := rowsAfter g.rows ds) (alloc.vec.Vec.deref without).val hmw
             simp [rowsAfter_append, rowsDecl, hr, hrw]
           · have hnotW : n ∉ (alloc.vec.Vec.deref without).val.map (·.name) := by
