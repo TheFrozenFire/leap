@@ -5897,7 +5897,8 @@ private theorem stage3_elim_src {own : Option InputId} {input2 : parse.Input} {c
       wf3.of_fresh_universe_level hback (hnames' wf3.names) hlev,
       ⟨rfl, congrArg (·.2.2.1) hback, congrArg (fun x => (alloc.sync.Arc.deref x.2.2.2.2).flat) hback⟩⟩
 
-private theorem body_bind_eval_of {α β : Type} {b : Body pureSignature α} {g : α → Body pureSignature β}
+/-- Compose two evaluated twin bodies sequentially via `Body.bind`. -/
+theorem body_bind_eval_of {α β : Type} {b : Body pureSignature α} {g : α → Body pureSignature β}
     {q mid rest : Cursor pureSignature} {a : α} {y : β}
     (hb : b.eval b.entry q = .ok (a, mid)) (hg : (g a).eval (g a).entry mid = .ok (y, rest)) :
     (b.bind g).eval (b.bind g).entry q = .ok (y, rest) := by
