@@ -536,24 +536,31 @@ pub fn lookup(entry: &Path, given: &[(&str, String)]) -> Option<Plan> {
     if !plans.is_dir() {
         return None;
     }
-    let loaded_bin = {
-        let _guard = lock_dir(plans, false).ok()?;
-        read_cache_bin(entry)
-    };
-    if let Some((observed, recorded, p)) = loaded_bin {
-        return validate_and_touch_parsed(plans, entry, observed, recorded, p, given, true);
+    enum Loaded {
+        Bin(Observed, Snapshot, Plan),
+        Json(Vec<u8>, Vec<u8>, Vec<u8>),
     }
-    let (observed_bytes, snapshot_bytes, plan_bytes) = {
+    let loaded = {
         let _guard = lock_dir(plans, false).ok()?;
-        let observed_bytes = std::fs::read(entry.join("observed.json")).ok()?;
-        let snapshot_bytes = std::fs::read(entry.join("snapshot.json")).ok()?;
-        let plan_bytes = std::fs::read(entry.join("plan.json")).ok()?;
-        (observed_bytes, snapshot_bytes, plan_bytes)
+        if let Some((observed, recorded, p)) = read_cache_bin(entry) {
+            Loaded::Bin(observed, recorded, p)
+        } else {
+            let observed_bytes = std::fs::read(entry.join("observed.json")).ok()?;
+            let snapshot_bytes = std::fs::read(entry.join("snapshot.json")).ok()?;
+            let plan_bytes = std::fs::read(entry.join("plan.json")).ok()?;
+            Loaded::Json(observed_bytes, snapshot_bytes, plan_bytes)
+        }
     };
-    let observed: Observed = serde_json::from_slice(&observed_bytes).ok()?;
-    let recorded: Snapshot = serde_json::from_slice(&snapshot_bytes).ok()?;
-    let p: Plan = serde_json::from_slice(&plan_bytes).ok()?;
-    validate_and_touch_parsed(plans, entry, observed, recorded, p, given, false)
+    let (observed, recorded, p, from_bin) = match loaded {
+        Loaded::Bin(observed, recorded, p) => (observed, recorded, p, true),
+        Loaded::Json(observed_bytes, snapshot_bytes, plan_bytes) => {
+            let observed: Observed = serde_json::from_slice(&observed_bytes).ok()?;
+            let recorded: Snapshot = serde_json::from_slice(&snapshot_bytes).ok()?;
+            let p: Plan = serde_json::from_slice(&plan_bytes).ok()?;
+            (observed, recorded, p, false)
+        }
+    };
+    validate_and_touch_parsed(plans, entry, observed, recorded, p, given, from_bin)
 }
 
 /// Look up any valid cached plan in `plans` matching `context` ([`context_key`]) that contains a module with exact

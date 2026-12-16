@@ -4450,8 +4450,38 @@ impl Workspace {
         let set = self.set();
         // A set a leap of another artifact format wrote has nothing this one imports.
         if !crate::build::deps::DependencySet::is_complete(&set) { return built; }
-        let earlier = crate::build::deps::DependencySet::load(&set);
         let n = base.modules.len();
+        // Check `modules.txt` before deserializing `set-index.bin`: if the earlier set's base prefix
+        // differs, or `built` already covers every module past the base prefix, nothing carries forward.
+        if let Ok(manifest) = std::fs::read_to_string(set.join("modules.txt")) {
+            let mut lines = manifest.lines();
+            let mut base_matches = true;
+            for b in &base.modules {
+                let Some(line) = lines.next() else { base_matches = false; break; };
+                let Some((name, hex_hash)) = line.split_once(' ') else { base_matches = false; break; };
+                if name != b.header.module || crate::artifact::of_hex(hex_hash).ok() != Some(b.hash) {
+                    base_matches = false;
+                    break;
+                }
+            }
+            if !base_matches {
+                return built;
+            }
+            let built_names: rustc_hash::FxHashSet<&str> = built.iter().map(|(m, _)| m.as_str()).collect();
+            let mut has_uncovered = false;
+            for line in lines {
+                if let Some((name, _)) = line.split_once(' ')
+                    && !built_names.contains(name)
+                {
+                    has_uncovered = true;
+                    break;
+                }
+            }
+            if !has_uncovered {
+                return built;
+            }
+        }
+        let earlier = crate::build::deps::DependencySet::load(&set);
         if earlier.modules.len() < n || earlier.modules[..n].iter().zip(&base.modules).any(|(a, b)| a.hash != b.hash) {
             return built;
         }
@@ -4999,10 +5029,10 @@ impl Workspace {
             .unwrap_or_else(|e| fail(&format!("{}: {e}", self.set().join("modules.txt").display())));
         let base = crate::build::deps::Layers::read(&self.set())
             .unwrap_or_else(|| fail(&format!("{}: a workspace set without layers", self.set().display()))).base;
-        let toolchain = load_set(&self.base);
+        let toolchain = crate::build::deps::DependencySet::read_key(&self.base);
         let runtime = std::env::current_exe().expect("this executable").display().to_string();
         crate::launch::write_executable(&self.exe_path(exe), &crate::launch::Payload {
-            runtime, toolchain: crate::artifact::hex(&toolchain.key()), root: exe.root.clone(), modules, base });
+            runtime, toolchain: crate::artifact::hex(&toolchain), root: exe.root.clone(), modules, base });
     }
 }
 

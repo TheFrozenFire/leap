@@ -145,6 +145,22 @@ fn cache_index_path(manifest_hash: &Hash) -> PathBuf {
         .join(format!("{}.bin", crate::artifact::hex(manifest_hash)))
 }
 
+fn set_index_header_matches(path: &Path, toolchain: &Hash, manifest_hash: &Hash, expected_len: usize) -> bool {
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    // `SetIndex` bincode layout: version (u32 LE) + toolchain ([u8; 32]) + manifest_hash ([u8; 32]) + modules.len (u64 LE).
+    let mut prefix = [0u8; 4 + 32 + 32 + 8];
+    if f.read_exact(&mut prefix).is_err() {
+        return false;
+    }
+    let version = u32::from_le_bytes(prefix[0..4].try_into().unwrap());
+    let len = u64::from_le_bytes(prefix[68..76].try_into().unwrap());
+    version == SET_INDEX_VERSION
+        && &prefix[4..36] == toolchain
+        && &prefix[36..68] == manifest_hash
+        && len == expected_len as u64
+}
+
 fn try_read_set_index(path: &Path, toolchain: &Hash, manifest_hash: &Hash, expected_len: usize) -> Option<SetIndex> {
     let bytes = std::fs::read(path).ok()?;
     let idx: SetIndex = bincode::deserialize(&bytes).ok()?;
@@ -346,6 +362,25 @@ impl DependencySet {
     /// The set's identity: its modules' artifact hashes in build order.
     pub fn key(&self) -> Hash {
         Self::key_of(self.modules.iter().map(|m| &m.hash))
+    }
+
+    /// The set's identity ([`DependencySet::key`]) computed directly from `format` and `modules.txt`
+    /// without deserializing `set-index.bin` or opening `.oleap` headers.
+    pub fn read_key(dir: &Path) -> Hash {
+        let _update_guard = lock_update(dir, false);
+        let format = std::fs::read_to_string(dir.join("format"))
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.join("format").display()));
+        let ours = crate::artifact::hex(&crate::artifact::toolchain());
+        assert_eq!(format.trim(), ours, "{}: a dependency set of another artifact format than this binary's", dir.display());
+        let manifest = std::fs::read_to_string(dir.join("modules.txt"))
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.join("modules.txt").display()));
+        let mut h = blake3::Hasher::new();
+        for line in manifest.lines() {
+            let (module, hash) = line.split_once(' ').unwrap_or_else(|| panic!("{}: a line is a module and its artifact hash", dir.display()));
+            let hash = crate::artifact::of_hex(hash).unwrap_or_else(|e| panic!("{module}: an artifact hash: {e}"));
+            h.update(&hash);
+        }
+        *h.finalize().as_bytes()
     }
 
     /// The number of its first modules that are the toolchain's set: all of a toolchain's set's.
@@ -568,16 +603,42 @@ impl DependencySet {
         }
         let _update_guard = lock_update(dir, true);
         let artifacts = dir.join("artifacts");
-        let present: rustc_hash::FxHashSet<PathBuf> = std::fs::read_dir(&artifacts).unwrap_or_else(|e| panic!("{}: {e}", artifacts.display()))
-            .map(|e| e.expect("a set's artifact").path()).collect();
-        let (mut manifest, mut named, mut links) = (String::new(), rustc_hash::FxHashSet::default(), Vec::new());
+        let total = base.modules.len() + modules.len();
+        let mut manifest = String::with_capacity(total * 80);
         for a in &base.modules {
             manifest.push_str(&format!("{} {}\n", a.header.module, crate::artifact::hex(&a.hash)));
-            let to = crate::artifact::path(&artifacts, &a.hash);
-            if named.insert(to.clone()) && !present.contains(&to) { links.push((a.path.clone(), to)); }
         }
         for (module, hash) in modules {
             manifest.push_str(&format!("{module} {}\n", crate::artifact::hex(hash)));
+        }
+        let layers_text = Layers::over(base).text();
+        let toolchain = crate::artifact::toolchain();
+        let manifest_hash = *blake3::hash(manifest.as_bytes()).as_bytes();
+        let head_bytes = std::fs::read(head).unwrap_or_else(|e| panic!("{}: {e}", head.display()));
+        let bp_bytes = std::fs::read(base.dir.join(BUILTIN_PARSER)).expect("the base's builtin parser state");
+        // Fast path when manifest, metadata, index header, and artifacts are already up to date:
+        // `write`/`update` links artifacts before updating `modules.txt`, so we avoid scanning
+        // `artifacts/` and deserializing/re-serializing `set-index.bin` on unchanged builds.
+        if std::fs::read(dir.join("modules.txt")).ok().as_deref() == Some(manifest.as_bytes())
+            && std::fs::read(dir.join("format")).ok().as_deref() == Some(format.as_bytes())
+            && std::fs::read(dir.join(LAYERS)).ok().as_deref() == Some(layers_text.as_bytes())
+            && std::fs::read(dir.join("head.jsonl")).ok().as_deref() == Some(head_bytes.as_slice())
+            && std::fs::read(dir.join(BUILTIN_PARSER)).ok().as_deref() == Some(bp_bytes.as_slice())
+            && (total < 16 || set_index_header_matches(&dir.join(SET_INDEX), &toolchain, &manifest_hash, total))
+            && base.modules.first().is_none_or(|m| crate::artifact::path(&artifacts, &m.hash).is_file())
+            && base.modules.last().is_none_or(|m| crate::artifact::path(&artifacts, &m.hash).is_file())
+            && modules.iter().all(|(_, h)| crate::artifact::path(&artifacts, h).is_file())
+        {
+            return;
+        }
+        let present: rustc_hash::FxHashSet<PathBuf> = std::fs::read_dir(&artifacts).unwrap_or_else(|e| panic!("{}: {e}", artifacts.display()))
+            .map(|e| e.expect("a set's artifact").path()).collect();
+        let (mut named, mut links) = (rustc_hash::FxHashSet::default(), Vec::new());
+        for a in &base.modules {
+            let to = crate::artifact::path(&artifacts, &a.hash);
+            if named.insert(to.clone()) && !present.contains(&to) { links.push((a.path.clone(), to)); }
+        }
+        for (_, hash) in modules {
             let to = crate::artifact::path(&artifacts, hash);
             if named.insert(to.clone()) && !present.contains(&to) {
                 links.push((resolve_artifact_path(stores, hash), to));
@@ -593,20 +654,23 @@ impl DependencySet {
             std::fs::write(&staging, bytes).unwrap_or_else(|e| panic!("{}: {e}", staging.display()));
             std::fs::rename(&staging, &dest).unwrap_or_else(|e| panic!("{}: {e}", dest.display()));
         };
-        let total = base.modules.len() + modules.len();
         if total >= 16 {
-            // Reuse cached `(header, directory)` metadata from the previous valid `set-index.bin` for unchanged
-            // content-addressed artifacts instead of re-opening every kept module's `.oleap` file from disk.
-            let toolchain = crate::artifact::toolchain();
-            let existing: rustc_hash::FxHashMap<Hash, SetIndexEntry> = std::fs::read(dir.join("modules.txt"))
-                .ok()
-                .and_then(|prev_manifest| {
-                    let prev_count = prev_manifest.split(|&b| b == b'\n').filter(|l| !l.is_empty()).count();
-                    let prev_hash = *blake3::hash(&prev_manifest).as_bytes();
-                    try_read_set_index(&dir.join(SET_INDEX), &toolchain, &prev_hash, prev_count)
-                })
-                .map(|idx| idx.modules.into_iter().map(|e| (e.hash, e)).collect())
-                .unwrap_or_default();
+            // Reuse cached `(header, directory)` metadata from the previous valid `set-index.bin` when enough
+            // workspace modules may be reused to amortize deserializing the index; otherwise reading `< 16`
+            // `.oleap` headers directly avoids decoding the full base index on small workspace edits.
+            let existing: rustc_hash::FxHashMap<Hash, SetIndexEntry> = if modules.len() >= 16 {
+                std::fs::read(dir.join("modules.txt"))
+                    .ok()
+                    .and_then(|prev_manifest| {
+                        let prev_count = prev_manifest.split(|&b| b == b'\n').filter(|l| !l.is_empty()).count();
+                        let prev_hash = *blake3::hash(&prev_manifest).as_bytes();
+                        try_read_set_index(&dir.join(SET_INDEX), &toolchain, &prev_hash, prev_count)
+                    })
+                    .map(|idx| idx.modules.into_iter().map(|e| (e.hash, e)).collect())
+                    .unwrap_or_default()
+            } else {
+                rustc_hash::FxHashMap::default()
+            };
             let extra = super::par::map(modules, |(module, hash)| {
                 if let Some(cached) = existing.get(hash)
                     && cached.header.module == *module
@@ -626,15 +690,15 @@ impl DependencySet {
             let idx = SetIndex {
                 version: SET_INDEX_VERSION,
                 toolchain,
-                manifest_hash: *blake3::hash(manifest.as_bytes()).as_bytes(),
+                manifest_hash,
                 modules: entries,
             };
             let _ = try_write_set_index(&dir.join(SET_INDEX), &idx);
         }
-        replace("head.jsonl", &std::fs::read(head).unwrap_or_else(|e| panic!("{}: {e}", head.display())));
-        replace(BUILTIN_PARSER, &std::fs::read(base.dir.join(BUILTIN_PARSER)).expect("the base's builtin parser state"));
+        replace("head.jsonl", &head_bytes);
+        replace(BUILTIN_PARSER, &bp_bytes);
         replace("format", format.as_bytes());
-        replace(LAYERS, Layers::over(base).text().as_bytes());
+        replace(LAYERS, layers_text.as_bytes());
         replace("modules.txt", manifest.as_bytes());
         // Only prune replaced artifacts when no active reader holds `.readers.lock` (non-blocking try_lock avoids
         // deadlock and preserves zero-cost hard-linked artifacts for concurrent LSP workers / CLI readers).
@@ -927,6 +991,59 @@ mod tests {
         assert!(!crate::artifact::path(&target.join("artifacts"), &h1).exists(), "h1 should be pruned with no active readers");
         assert!(!crate::artifact::path(&target.join("artifacts"), &h2).exists(), "h2 should be pruned with no active readers");
         assert!(crate::artifact::path(&target.join("artifacts"), &h3).is_file());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_key_and_set_index_header_fast_path() {
+        use std::os::unix::fs::MetadataExt;
+        use super::*;
+        let dir = std::env::temp_dir().join(format!("leap-deps-fastpath-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let head = dir.join("head.jsonl");
+        let parse = dir.join("parse.jsonl");
+        std::fs::write(&head, "").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        let base_dir = dir.join("base");
+        empty(&head, &parse, &base_dir);
+        let base = DependencySet::load(&base_dir);
+        let store = dir.join("store");
+        std::fs::create_dir_all(&store).unwrap();
+
+        let mut mods = Vec::new();
+        for i in 0..18 {
+            let name = format!("Mod.M{i}");
+            let header = Header {
+                module: name.clone(),
+                origin: crate::artifact::Origin::Built,
+                base: [0; 32],
+                direct: Vec::new(),
+            };
+            let h = crate::artifact::store(&store, &header, &[], &[(Section::Module, name.as_bytes())]).unwrap();
+            mods.push((name, h));
+        }
+
+        let target = dir.join("set");
+        DependencySet::update(&target, &base, &[&store], &mods, &head);
+        let loaded = DependencySet::load(&target);
+        assert_eq!(DependencySet::read_key(&target), loaded.key());
+
+        let manifest = std::fs::read(target.join("modules.txt")).unwrap();
+        let manifest_hash = *blake3::hash(&manifest).as_bytes();
+        let toolchain = crate::artifact::toolchain();
+        let idx_path = target.join(SET_INDEX);
+        assert!(set_index_header_matches(&idx_path, &toolchain, &manifest_hash, mods.len()));
+        assert!(!set_index_header_matches(&idx_path, &[0; 32], &manifest_hash, mods.len()));
+        assert!(!set_index_header_matches(&idx_path, &toolchain, &[0; 32], mods.len()));
+        assert!(!set_index_header_matches(&idx_path, &toolchain, &manifest_hash, mods.len() + 1));
+
+        // Second identical `update` hits the unchanged fast path without rewriting `set-index.bin`.
+        let ino_before = std::fs::metadata(&idx_path).unwrap().ino();
+        DependencySet::update(&target, &base, &[&store], &mods, &head);
+        let ino_after = std::fs::metadata(&idx_path).unwrap().ino();
+        assert_eq!(ino_before, ino_after, "unchanged update should not rewrite set-index.bin");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
