@@ -33,6 +33,7 @@ open Leap.SessionTheory (FormerEv EntryEv ExitEv CtorEv PubCtorEv SupportEv Supp
   PropProjMotiveOKForDecor PropProjMotiveOKMapStable
   SessionHead DExpr ReplaceBodyAt ReplaceCtorsAt ReplaceQueueAt ContainerHit SiblingsAt privApp
   sessionLitSupport envMap_step)
+open Leap.SessionTheory (ctxEquiv_refl typeEq_map_ctx typeEq_wk_snoc ctxEquiv_toRight ctxEquiv_toLeft ctxEquiv_wf_left ctxEquiv_symm subst_lift_inst canonicalProjTerm_typing_inv)
 
 /-! ### Section 0: Shared small telescope/context helpers -/
 

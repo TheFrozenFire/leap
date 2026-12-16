@@ -36,6 +36,7 @@ open Leap.SessionTheory (SessionHead DExpr ContainerAt AuxKeyAt AuxEntryAt Repla
   famAxSigs famAxPrefix famAxHeadOf axEnv axEnvAux axEnvPrefix axEnvPrefix_sigs
   axEnvAux_get_base axEnvAux_get_fam axEnv_envWF
   classifyFamAxHead unstepFamAxHead teleTake teleAt closedTele sigsPrefix_eq)
+open Leap.SessionTheory (SubstEquiv ctxEquiv_refl typeEq_map_ctx ctxEquiv_toRight ctxEquiv_toLeft ctxEquiv_symm substEquiv_symm subst_lift_inst app_typed_congr canonicalProjTerm_typing_inv ctxEquiv_trans ctxEquiv_left_ok)
 
 /-! ### 1. `ReplaceBodyAt` / `ReplaceCtorsAt` / `ReplaceQueueAt` Structural Extraction -/
 
@@ -3167,11 +3168,6 @@ theorem restoreMap_ctxEquiv {rs : List Row} (hlay : BlockLayoutPos P.rows b syn 
   | _ + 1, .snoc _ _, .snoc _ _, .snoc h ht =>
     .snoc (restoreMap_ctxEquiv hlay h) (restoreMap_typeEq P b syn bev hlay ht)
 
-private theorem ctxEquiv_left_ok_rt {ζ : Sigs} {E : Env ζ} {ℓ : Nat} :
-    ∀ {n : Nat} {Γ₁ Γ₂ : Ctx ζ ℓ 0 n}, CtxEquiv E Γ₁ Γ₂ → E[Γ₁] ⊢ ok
-  | 0, .nil, .nil, .nil => .nil
-  | _ + 1, .snoc _ _, .snoc _ _, .snoc h hA => (ctxEquiv_left_ok_rt h).snoc hA.left
-
 /-- `CtxEquiv` from entrywise `teleTake`/`teleAt` conversion of two closed contexts of length `k`. -/
 theorem cparams_ctxEquiv {ζ : Sigs} {E : Env ζ} {ℓ : Nat}
     {k : Nat} {Γ₁ Γ₀ : Ctx ζ ℓ 0 k} {u : Fin k → Level ℓ}
@@ -3281,7 +3277,7 @@ private theorem prim_restore_bodyEq_nested {rs : List Row} (hlay : BlockLayoutPo
   let ρexp := expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh
   have hPubCparams : CtxEquiv bev.fe.pubEnv pubEv.cparams (bev.fe.paramsUp p) :=
     cparams_ctxEquiv pubEv.cparams_conv
-  have hΓpC : bev.fe.pubEnv[pubEv.cparams] ⊢ ok := ctxEquiv_left_ok_rt hPubCparams
+  have hΓpC : bev.fe.pubEnv[pubEv.cparams] ⊢ ok := ctxEquiv_left_ok hPubCparams
   have hparamsRest := restoreMapCtx_paramsUp P b syn bev
   -- Use `ReplaceQueueAt.full_spec` + `reads_peelPis` + `replaceBody_restore_defeq`!
   have hqueue := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
@@ -3329,7 +3325,7 @@ private theorem prim_restore_bodyEq_nested {rs : List Row} (hlay : BlockLayoutPo
     simpa [Tele.nil_append] using hΔE_equiv0
   have hbodyE_conv : bev.fe.expEnv[ΔE₀] ⊢ bodyE₀ ≡ ev.Φ.pi evRet typ := by
     simpa [Tele.nil_append] using hbodyE_conv0
-  have hΓeC : bev.fe.expEnv[ΔE₀] ⊢ ok := ctxEquiv_left_ok_rt hΔE_equiv
+  have hΓeC : bev.fe.expEnv[ΔE₀] ⊢ ok := ctxEquiv_left_ok hΔE_equiv
   have hEvRestParams : CtxEquiv bev.fe.pubEnv (restoreMapCtx P b syn bev ΔE₀) (bev.fe.paramsUp p) := by
     have h1 := restoreMap_ctxEquiv P b syn bev hlay hΔE_equiv
     rwa [hparamsRest] at h1
@@ -3862,7 +3858,7 @@ theorem aux_restore_ctxEquiv {rs : List Row} (hlay : BlockLayoutPos P.rows b syn
     simpa [Tele.nil_append] using hΔE_equiv0
   have hbodyE_conv : bev.fe.expEnv[ΔE₀] ⊢ bodyE₀ ≡ ev.Φ.pi evRet typ := by
     simpa [Tele.nil_append] using hbodyE_conv0
-  have hΓeC : bev.fe.expEnv[ΔE₀] ⊢ ok := ctxEquiv_left_ok_rt hΔE_equiv
+  have hΓeC : bev.fe.expEnv[ΔE₀] ⊢ ok := ctxEquiv_left_ok hΔE_equiv
   have hEvRestC : CtxEquiv bev.fe.pubEnv (restoreMapCtx P b syn bev ΔE₀) (bev.fe.paramsUp p) := by
     have h1 := restoreMap_ctxEquiv P b syn bev hlay hΔE_equiv
     rwa [hparamsRest] at h1

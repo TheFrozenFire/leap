@@ -27,6 +27,7 @@ open Leap.SessionTheory (FormerEv EntryEv ExitEv CtorEv PubCtorEv SessionHead
   axEnvPrefix axEnvPrefix_sigs
   CtxEquiv Ren.toSubst posFields RowFieldExchange teleTake teleAt paramVars closedTele
   sigsPrefix_eq block_map params_map posFields_map)
+open Leap.SessionTheory (ctxEquiv_refl typeEq_map_ctx ctxEquiv_get_eq ctxEquiv_toRight ctxEquiv_wf_right)
 
 private theorem tele_le {α : Nat → Type} : ∀ {a b : Nat}, Tele α a b → a ≤ b
   | _, _, .nil => le_rfl
