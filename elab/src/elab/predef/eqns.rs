@@ -137,9 +137,14 @@ impl<C: Core> Elab<C> {
         let realizes = self.realizes(name);
         let replay = realizes && self.m.find(name).is_some();
         let start = self.realization_start();
+        let info_enabled = std::mem::replace(&mut self.info.enabled, false);
+        let hb = self.m.enter_realization_heartbeats();
         let r = self.in_empty_lctx(|me| me.with_exporting(false, |me| {
             me.without_tactic_hygiene(|me| me.unfold_eqn_for_core(c, non_rec))
-        }))?;
+        }));
+        self.m.leave_realization_heartbeats(hb);
+        self.info.enabled = info_enabled;
+        let r = r?;
         if realizes && r.is_some() {
             if replay {
                 // A theorem realized by an earlier async proof is checked again in this proof's environment.
@@ -644,7 +649,13 @@ impl<C: Core> Elab<C> {
             }
             if self.realizes(eq1) {
                 // A proof branch that realizes the equations again receives the first realization's diagnostics.
-                self.realize_eqn_types(c)?;
+                // Its memo includes nested realizations such as the unfolding equation.
+                let info_enabled = std::mem::replace(&mut self.info.enabled, false);
+                let hb = self.m.enter_realization_heartbeats();
+                let r = self.realize_eqn_types(c);
+                self.m.leave_realization_heartbeats(hb);
+                self.info.enabled = info_enabled;
+                r?;
                 for &eq in &eqs {
                     if let Some(made) = self.realization_of(eq) {
                         for &n in made.iter() {
@@ -680,7 +691,12 @@ impl<C: Core> Elab<C> {
     /// Lean's default registered getter, run with the definition's equation options.
     pub(in crate::elab) fn generate_eqns(&mut self, c: Name) -> R<Option<Vec<Name>>> {
         let eq1 = self.eq_like_name(c, "eq_1");
-        self.generate_eqns_core(c, eq1)
+        let info_enabled = std::mem::replace(&mut self.info.enabled, false);
+        let hb = self.m.enter_realization_heartbeats();
+        let result = self.generate_eqns_core(c, eq1);
+        self.m.leave_realization_heartbeats(hb);
+        self.info.enabled = info_enabled;
+        result
     }
 
     fn finish_generated_eqn(&mut self, n: Name, start: Option<crate::elab::RealizationStart>) {
