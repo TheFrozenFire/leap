@@ -4376,6 +4376,145 @@ theorem deferred_model_reserved {s : parse.Input} {entries : List Model.Entry}
       simpa [Model.ReservedOK, nm, ← den.unsafeEq, ← den.partialEq, flags.1, flags.2] using
         And.intro length (And.intro kind schema)
 
+/-- The fixed constructors and literal packages needed by logical predecessor rows in a cone. -/
+def PredecessorSupport (sp : List Model.Name) (before : List Model.Entry) (d : Model.Decl)
+    (rs : List Model.Row) : Prop :=
+  let C := Model.cone sp before d rs
+  let Ready (nm : Model.Name) : Prop := nm ∈ sp ∧ ∃ r ∈ Model.logical before, r.name = nm
+  (Ready `Nat → Ready `Nat.zero ∧ Ready `Nat.succ) ∧
+  (Ready `Bool → Ready `Bool.true ∧ Ready `Bool.false) ∧
+  ((∃ r ∈ C, Model.RowHasNatTree r) → ∀ nm ∈ Model.natLitNames, Ready nm) ∧
+  ((∃ r ∈ C, Model.RowHasStrTree r) → ∀ nm ∈ Model.strLitNames, Ready nm)
+
+private theorem session_ready_of_logical {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {sp : List Model.Name} (rep : Rep s k g ctr)
+    (spelled : ∀ nm ∈ Model.fixedNames, nm ∈ Model.spelledNames → (nm ∈ sp ↔
+      ∃ text h, SpellingText text ∧ synthetic.resolve s.env s.context text = .ok (some h) ∧ DenotesName s h nm)) :
+    ∀ nm ∈ Model.fixedNames, nm ∈ Model.spelledNames →
+      (∃ r ∈ Model.logical k.entries, r.name = nm) →
+      nm ∈ sp ∧ ∃ r ∈ Model.logical k.entries, r.name = nm := by
+  have phys := rep.2.2.1.core
+  have readyRows := rep.2.2.2.1
+  have marks := rep.2.2.2.2.1
+  have caches := rep.2.2.2.2.2.1
+  have namesTotal := NameMapTotal.of_unpacked phys.unpacked.2.2.2.2.2.2.2.2.2.2.2.1
+  have spec := cached_context_rows readyRows phys.keys caches.cached namesTotal marks.views
+  intro nm fixed hspMem hlog
+  obtain ⟨r, hrLog, rfl⟩ := hlog
+  have hrAll := (List.mem_filter.mp hrLog).1
+  obtain ⟨h, raw, hrow, hdenR⟩ := readyRows.complete r hrAll
+  have hdenN : DenotesName s h r.name :=
+    readyRows.envRows.names h raw hrow ▸ hdenR.name
+  obtain ⟨hfixed, hcell⟩ := spelledName_cell phys.keys.tables hspMem hdenN
+  have hres := (spec _ hfixed h).mpr ⟨r.name, hdenN, hcell, List.mem_map.mpr ⟨r, hrAll, rfl⟩⟩
+  exact ⟨(spelled r.name fixed hspMem).mpr ⟨_, h, hfixed, hres, hdenN⟩, r, hrLog, rfl⟩
+
+private theorem session_nat_ready {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {sp : List Model.Name} (rep : Rep s k g ctr)
+    (spelled : ∀ nm ∈ Model.fixedNames, nm ∈ Model.spelledNames → (nm ∈ sp ↔
+      ∃ text h, SpellingText text ∧ synthetic.resolve s.env s.context text = .ok (some h) ∧ DenotesName s h nm))
+    (hinv : Model.Inv k) (nm : Model.Name) (hnm : nm ∈ Model.natLitNames) (hspE : Spelled s.env nm) :
+    nm ∈ sp ∧ ∃ r ∈ Model.logical k.entries, r.name = nm := by
+  have readyRows := rep.2.2.2.1
+  refine session_ready_of_logical rep spelled nm ?_ ?_ ?_
+  · simp only [Model.natLitNames, List.mem_cons, List.not_mem_nil, or_false] at hnm
+    rcases hnm with rfl | rfl | rfl <;> decide
+  · simp only [Model.natLitNames, List.mem_cons, List.not_mem_nil, or_false] at hnm
+    rcases hnm with rfl | rfl | rfl <;> decide
+  · obtain ⟨n, rawD, _, hdenN, hdecl⟩ := hspE
+    have hrow : g.rows n = some rawD := Result.ok_injective ((readyRows.envRows.map n).symm.trans hdecl)
+    obtain ⟨r, hrAll, hrDen⟩ := readyRows.sound n rawD hrow
+    have hrNm : r.name = nm :=
+      DenotesName.functional (readyRows.envRows.names n rawD hrow ▸ hrDen.name) hdenN
+    have ⟨hu, hp⟩ := hinv.safe_of_nat_bool hrAll (by
+      rw [hrNm]
+      simp only [Model.natLitNames, List.mem_cons, List.not_mem_nil, or_false] at hnm ⊢
+      rcases hnm with rfl | rfl | rfl <;> simp)
+    exact ⟨r, List.mem_filter.mpr ⟨hrAll, by simp [hu, hp]⟩, hrNm⟩
+
+private theorem session_string_ready {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {sp : List Model.Name} (rep : Rep s k g ctr)
+    (spelled : ∀ nm ∈ Model.fixedNames, nm ∈ Model.spelledNames → (nm ∈ sp ↔
+      ∃ text h, SpellingText text ∧ synthetic.resolve s.env s.context text = .ok (some h) ∧ DenotesName s h nm))
+    (nm : Model.Name) (hnm : nm ∈ Model.strLitNames) (hlog : ∃ r ∈ Model.logical k.entries, r.name = nm) :
+    nm ∈ sp ∧ ∃ r ∈ Model.logical k.entries, r.name = nm := by
+  refine session_ready_of_logical rep spelled nm ?_ ?_ hlog <;>
+    simp only [Model.strLitNames, List.mem_cons, List.not_mem_nil, or_false] at hnm <;>
+    rcases hnm with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+
+/-- In a session, the cached context resolves the support of every logical predecessor cone. -/
+theorem session_predecessor_support {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {sp : List Model.Name} (rep : Rep s k g ctr)
+    (spelled : ∀ nm ∈ Model.fixedNames, nm ∈ Model.spelledNames → (nm ∈ sp ↔
+      ∃ text h, SpellingText text ∧ synthetic.resolve s.env s.context text = .ok (some h) ∧ DenotesName s h nm))
+    (hinv : Model.Inv k) (d : Model.Decl) (rs : List Model.Row) : PredecessorSupport sp k.entries d rs := by
+  have readyRows := rep.2.2.2.1
+  have caches := rep.2.2.2.2.2.1
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · rintro ⟨_, r, hrLog, hrNm⟩
+    have hrAll := (List.mem_filter.mp hrLog).1
+    obtain ⟨e, he, hre⟩ := List.mem_flatMap.mp hrAll
+    obtain ⟨i, hi, heq⟩ := List.mem_iff_getElem.mp he
+    obtain ⟨⟨rz, hrz, hzn, hzu, hzp⟩, ⟨rs, hrs, hsn, hsu, hsp'⟩⟩ :=
+      hinv.nat_ctors_same_entry (by rw [List.getElem?_eq_getElem hi, heq]) hre hrNm
+    exact ⟨session_ready_of_logical rep spelled `Nat.zero (by decide) (by decide) ⟨rz, List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨e, he, hrz⟩, by simp [hzu, hzp]⟩, hzn⟩,
+      session_ready_of_logical rep spelled `Nat.succ (by decide) (by decide) ⟨rs, List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨e, he, hrs⟩, by simp [hsu, hsp']⟩, hsn⟩⟩
+  · rintro ⟨_, r, hrLog, hrNm⟩
+    have hrAll := (List.mem_filter.mp hrLog).1
+    obtain ⟨e, he, hre⟩ := List.mem_flatMap.mp hrAll
+    obtain ⟨i, hi, heq⟩ := List.mem_iff_getElem.mp he
+    obtain ⟨⟨rt, hrt, htn, htu, htp⟩, ⟨rf, hrf, hfn, hfu, hfp⟩⟩ :=
+      hinv.bool_ctors_same_entry (by rw [List.getElem?_eq_getElem hi, heq]) hre hrNm
+    exact ⟨session_ready_of_logical rep spelled `Bool.true (by decide) (by decide) ⟨rt, List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨e, he, hrt⟩, by simp [htu, htp]⟩, htn⟩,
+      session_ready_of_logical rep spelled `Bool.false (by decide) (by decide) ⟨rf, List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨e, he, hrf⟩, by simp [hfu, hfp]⟩, hfn⟩⟩
+  · rintro ⟨r, hrC, hrNat⟩ nm hnm
+    apply session_nat_ready rep spelled hinv nm hnm
+    have hrAll := (List.mem_filter.mp ((Model.cone_sublist sp k.entries d rs).subset hrC)).1
+    obtain ⟨h, rawD, hrow, hrDen⟩ := readyRows.complete r hrAll
+    have hdecl := (readyRows.envRows.map h).trans (congrArg Result.ok hrow)
+    rcases hrNat with htyN | hkdN
+    · obtain ⟨eN, kN, hnb, hcell⟩ := denotesTerm_hasNat_nodeBelow hrDen.type htyN
+      exact caches.declsClosed.nat h rawD hdecl rawD.ty
+        (by cases rawD.kind <;> simp [declRoots]) eN kN hnb hcell nm hnm
+    · cases rmk : r.kind with
+      | definition v h' =>
+        simp only [rmk] at hkdN
+        cases rk : rawD.kind with
+        | Definition vh hints =>
+          have hkd := hrDen.kind
+          rw [rk, rmk] at hkd
+          obtain ⟨eN, kN, hnb, hcell⟩ := denotesTerm_hasNat_nodeBelow hkd.1 hkdN
+          exact caches.declsClosed.nat h rawD hdecl vh
+            (by simp [declRoots, rk]) eN kN hnb hcell nm hnm
+        | _ => have hkd := hrDen.kind; rw [rk, rmk] at hkd; exact hkd.elim
+      | recursor _ _ _ _ rules _ _ =>
+        simp only [rmk] at hkdN
+        cases rk : rawD.kind with
+        | Recursor _ _ _ _ rawRules _ _ =>
+          have hkd := hrDen.kind
+          rw [rk, rmk] at hkd
+          obtain ⟨rl, hrl, hrlN⟩ := hkdN
+          have hmemRight : ∀ {α β : Type _} {R : α → β → Prop} {xs : List α} {ys : List β} {y : β},
+              List.Forall₂ R xs ys → y ∈ ys → ∃ x ∈ xs, R x y := by
+            intro α β R xs ys y hfa hmem
+            induction hfa with
+            | nil => cases hmem
+            | cons hab _ ih =>
+              rcases List.mem_cons.mp hmem with rfl | htl
+              · exact ⟨_, List.mem_cons_self .., hab⟩
+              · obtain ⟨x, hx, hd⟩ := ih htl
+                exact ⟨x, List.mem_cons_of_mem _ hx, hd⟩
+          obtain ⟨rawRl, hrawRl, hdenRl⟩ := hmemRight hkd.2.2.2.2.1 hrl
+          obtain ⟨eN, kN, hnb, hcell⟩ := denotesTerm_hasNat_nodeBelow hdenRl.2.2 hrlN
+          exact caches.declsClosed.nat h rawD hdecl rawRl.rhs
+            (by simp only [declRoots, rk, List.mem_cons]; exact Or.inr (List.mem_map_of_mem hrawRl))
+            eN kN hnb hcell nm hnm
+        | _ => have hkd := hrDen.kind; rw [rk, rmk] at hkd; exact hkd.elim
+      | _ => simp only [rmk] at hkdN
+  · rintro ⟨r, hrC, hrStr⟩ nm hnm
+    apply session_string_ready rep spelled nm hnm
+    exact List.mem_map.mp (readyRows.strLitSafe r ((Model.cone_sublist sp k.entries d rs).subset hrC) hrStr nm hnm)
+
 /-- The model step and represented state after the checks and insertion of a deferred declaration. -/
 theorem install_deferred_sim_of_pass {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {rawRow : env.Decl} {val : Option U32} {isThm fp : Bool}
@@ -4533,139 +4672,40 @@ theorem install_deferred_sim_of_pass {s s' : parse.Input} {k : Model.K} {g : Rep
       | «quotient» _ _ | «inductive» _ _ | mutualDefs _ _ => exact hden.elim
     obtain ⟨r, hrLog, rfl⟩ := strAdmLogical (strAdmOfDecl hdeclStr) nm hnm
     exact List.mem_map_of_mem hrLog
-  have readyOfLog : ∀ nm ∈ Model.spelledNames,
-      (∃ r ∈ Model.logical k.entries, r.name = nm) →
-      nm ∈ sp ∧ ∃ r ∈ Model.logical k.entries, r.name = nm := by
-    intro nm hspMem hlog
-    obtain ⟨r, hrLog, rfl⟩ := hlog
-    have hrAll := (List.mem_filter.mp hrLog).1
-    obtain ⟨h, raw, hrow, hdenR⟩ := readyRows.complete r hrAll
-    have hdenN : DenotesName prepared h r.name :=
-      readyRows.envRows.names h raw hrow ▸ hdenR.name
-    obtain ⟨hfixed, hcell⟩ := spelledName_cell phys.keys.tables hspMem hdenN
-    have hres := (spec _ hfixed h).mpr ⟨r.name, hdenN, hcell, List.mem_map.mpr ⟨r, hrAll, rfl⟩⟩
-    exact ⟨(spelled r.name).mpr ⟨_, h, hfixed, hres, hdenN⟩, r, hrLog, rfl⟩
-  have hNatC : (`Nat ∈ sp ∧ ∃ r ∈ Model.logical k.entries, r.name = `Nat) →
-      (`Nat.zero ∈ sp ∧ ∃ r ∈ Model.logical k.entries, r.name = `Nat.zero) ∧
-      (`Nat.succ ∈ sp ∧ ∃ r ∈ Model.logical k.entries, r.name = `Nat.succ) := by
-    rintro ⟨_, r, hrLog, hrNm⟩
-    have hrAll := (List.mem_filter.mp hrLog).1
-    obtain ⟨e, he, hre⟩ := List.mem_flatMap.mp hrAll
-    obtain ⟨i, hi, heq⟩ := List.mem_iff_getElem.mp he
-    obtain ⟨⟨rz, hrz, hzn, hzu, hzp⟩, ⟨rs, hrs, hsn, hsu, hsp'⟩⟩ :=
-      hinv.nat_ctors_same_entry (by rw [List.getElem?_eq_getElem hi, heq]) hre hrNm
-    exact ⟨readyOfLog `Nat.zero (by decide) ⟨rz, List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨e, he, hrz⟩, by simp [hzu, hzp]⟩, hzn⟩,
-      readyOfLog `Nat.succ (by decide) ⟨rs, List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨e, he, hrs⟩, by simp [hsu, hsp']⟩, hsn⟩⟩
-  have hBoolC : (`Bool ∈ sp ∧ ∃ r ∈ Model.logical k.entries, r.name = `Bool) →
-      (`Bool.true ∈ sp ∧ ∃ r ∈ Model.logical k.entries, r.name = `Bool.true) ∧
-      (`Bool.false ∈ sp ∧ ∃ r ∈ Model.logical k.entries, r.name = `Bool.false) := by
-    rintro ⟨_, r, hrLog, hrNm⟩
-    have hrAll := (List.mem_filter.mp hrLog).1
-    obtain ⟨e, he, hre⟩ := List.mem_flatMap.mp hrAll
-    obtain ⟨i, hi, heq⟩ := List.mem_iff_getElem.mp he
-    obtain ⟨⟨rt, hrt, htn, htu, htp⟩, ⟨rf, hrf, hfn, hfu, hfp⟩⟩ :=
-      hinv.bool_ctors_same_entry (by rw [List.getElem?_eq_getElem hi, heq]) hre hrNm
-    exact ⟨readyOfLog `Bool.true (by decide) ⟨rt, List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨e, he, hrt⟩, by simp [htu, htp]⟩, htn⟩,
-      readyOfLog `Bool.false (by decide) ⟨rf, List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨e, he, hrf⟩, by simp [hfu, hfp]⟩, hfn⟩⟩
-  have natLogOfSpelled : ∀ nm ∈ Model.natLitNames, Spelled prepared.env nm →
-      ∃ r ∈ Model.logical k.entries, r.name = nm := by
-    intro nm hnm hspE
-    obtain ⟨n, rawD, _, hdenN, hdecl⟩ := hspE
-    have hrow : g.rows n = some rawD := Result.ok_injective ((readyRows.envRows.map n).symm.trans hdecl)
-    obtain ⟨r, hrAll, hrDen⟩ := readyRows.sound n rawD hrow
-    have hrNm : r.name = nm :=
-      DenotesName.functional (readyRows.envRows.names n rawD hrow ▸ hrDen.name) hdenN
-    have ⟨hu, hp⟩ := hinv.safe_of_nat_bool hrAll (by
-      rw [hrNm]
-      simp only [Model.natLitNames, List.mem_cons, List.not_mem_nil, or_false] at hnm ⊢
-      rcases hnm with rfl | rfl | rfl <;> simp)
-    exact ⟨r, List.mem_filter.mpr ⟨hrAll, by simp [hu, hp]⟩, hrNm⟩
+  obtain ⟨hNatC, hBoolC, predNat, predStr⟩ :=
+    session_predecessor_support repT (sp := sp) (fun n _ _ => spelled n) hinv d ([row])
   have hNatL : ((∃ r ∈ Model.cone sp k.entries d ([row]), Model.RowHasNatTree r) ∨
       Model.DeclHasNatTree d) →
       ∀ nm ∈ Model.natLitNames, nm ∈ sp ∧ ∃ r ∈ Model.logical k.entries, r.name = nm := by
-    intro hnat nm hnm
-    have hnmSp : nm ∈ Model.spelledNames := by
-      simp only [Model.natLitNames, List.mem_cons, List.not_mem_nil, or_false] at hnm
-      rcases hnm with rfl | rfl | rfl <;> decide
-    have hspE : Spelled prepared.env nm := by
-      rcases hnat with ⟨r, hrC, hrNat⟩ | hdNat
-      · have hrAll := (List.mem_filter.mp ((Model.cone_sublist sp k.entries d ([row])).subset hrC)).1
-        obtain ⟨h, rawD, hrow, hrDen⟩ := readyRows.complete r hrAll
-        have hdecl := (readyRows.envRows.map h).trans (congrArg Result.ok hrow)
-        rcases hrNat with htyN | hkdN
-        · obtain ⟨eN, kN, hnb, hcell⟩ := denotesTerm_hasNat_nodeBelow hrDen.type htyN
-          exact caches.declsClosed.nat h rawD hdecl rawD.ty
-            (by cases rawD.kind <;> simp [declRoots]) eN kN hnb hcell nm hnm
-        · cases rmk : r.kind with
-          | definition v h' =>
-            simp only [rmk] at hkdN
-            cases rk : rawD.kind with
-            | Definition vh hints =>
-              have hkd := hrDen.kind
-              rw [rk, rmk] at hkd
-              obtain ⟨eN, kN, hnb, hcell⟩ := denotesTerm_hasNat_nodeBelow hkd.1 hkdN
-              exact caches.declsClosed.nat h rawD hdecl vh
-                (by simp [declRoots, rk]) eN kN hnb hcell nm hnm
-            | _ => have hkd := hrDen.kind; rw [rk, rmk] at hkd; exact hkd.elim
-          | recursor _ _ _ _ rules _ _ =>
-            simp only [rmk] at hkdN
-            cases rk : rawD.kind with
-            | Recursor _ _ _ _ rawRules _ _ =>
-              have hkd := hrDen.kind
-              rw [rk, rmk] at hkd
-              obtain ⟨rl, hrl, hrlN⟩ := hkdN
-              have hmemRight : ∀ {α β : Type _} {R : α → β → Prop} {xs : List α} {ys : List β} {y : β},
-                  List.Forall₂ R xs ys → y ∈ ys → ∃ x ∈ xs, R x y := by
-                intro α β R xs ys y hfa hmem
-                induction hfa with
-                | nil => cases hmem
-                | cons hab _ ih =>
-                  rcases List.mem_cons.mp hmem with rfl | htl
-                  · exact ⟨_, List.mem_cons_self .., hab⟩
-                  · obtain ⟨x, hx, hd⟩ := ih htl
-                    exact ⟨x, List.mem_cons_of_mem _ hx, hd⟩
-              obtain ⟨rawRl, hrawRl, hdenRl⟩ := hmemRight hkd.2.2.2.2.1 hrl
-              obtain ⟨eN, kN, hnb, hcell⟩ := denotesTerm_hasNat_nodeBelow hdenRl.2.2 hrlN
-              exact caches.declsClosed.nat h rawD hdecl rawRl.rhs
-                (by simp only [declRoots, rk, List.mem_cons]; exact Or.inr (List.mem_map_of_mem hrawRl))
-                eN kN hnb hcell nm hnm
-            | _ => have hkd := hrDen.kind; rw [rk, rmk] at hkd; exact hkd.elim
-          | _ => simp only [rmk] at hkdN
-      · have tyLit {q : Model.Term} (hn : DenotesTerm s rawRow.ty q) (hq : Model.TermHasNatTree q) :
-            Spelled prepared.env nm := by
-          obtain ⟨eN, kN, hnb, hcell⟩ := denotesTerm_hasNat_nodeBelow hn hq
-          exact aE.symm ▸ tyRoot.2 nm ⟨eN, hnb, Or.inl ⟨⟨kN, hcell⟩, hnm⟩⟩
-        have valLit {v : U32} {q : Model.Term} (hv : val = some v) (hn : DenotesTerm s v q)
-            (hq : Model.TermHasNatTree q) : Spelled prepared.env nm := by
-          obtain ⟨eN, kN, hnb, hcell⟩ := denotesTerm_hasNat_nodeBelow hn hq
-          exact aE.symm ▸ (valRoot v hv).2 nm ⟨eN, hnb, Or.inl ⟨⟨kN, hcell⟩, hnm⟩⟩
-        cases d with
-        | «axiom» sig _ => exact tyLit hden.1.2.2 hdNat
-        | definition sig v h sf =>
-          obtain ⟨root, _, ds, _, den, _, _, _, _, _, atVal, _⟩ := hden
-          exact hdNat.elim (tyLit ds.2.2) (valLit atVal den)
-        | «theorem» sig v =>
-          obtain ⟨root, ds, _, den, _, _, _, _, atVal, _⟩ := hden
-          exact hdNat.elim (tyLit ds.2.2) (valLit atVal den)
-        | «opaque» sig v _ =>
-          obtain ⟨root, ds, _, den, _, _, _, _, atVal, _⟩ := hden
-          exact hdNat.elim (tyLit ds.2.2) (valLit atVal den)
-        | «quotient» _ _ | «inductive» _ _ | mutualDefs _ _ => exact hden.elim
-    exact readyOfLog nm hnmSp (natLogOfSpelled nm hnm hspE)
+    rintro (hc | hdNat) nm hnm
+    · exact predNat hc nm hnm
+    apply session_nat_ready repT (sp := sp) (fun n _ _ => spelled n) hinv nm hnm
+    have tyLit {q : Model.Term} (hn : DenotesTerm s rawRow.ty q) (hq : Model.TermHasNatTree q) :
+        Spelled prepared.env nm := by
+      obtain ⟨eN, kN, hnb, hcell⟩ := denotesTerm_hasNat_nodeBelow hn hq
+      exact aE.symm ▸ tyRoot.2 nm ⟨eN, hnb, Or.inl ⟨⟨kN, hcell⟩, hnm⟩⟩
+    have valLit {v : U32} {q : Model.Term} (hv : val = some v) (hn : DenotesTerm s v q)
+        (hq : Model.TermHasNatTree q) : Spelled prepared.env nm := by
+      obtain ⟨eN, kN, hnb, hcell⟩ := denotesTerm_hasNat_nodeBelow hn hq
+      exact aE.symm ▸ (valRoot v hv).2 nm ⟨eN, hnb, Or.inl ⟨⟨kN, hcell⟩, hnm⟩⟩
+    cases d with
+    | «axiom» sig _ => exact tyLit hden.1.2.2 hdNat
+    | definition sig v h sf =>
+      obtain ⟨root, _, ds, _, den, _, _, _, _, _, atVal, _⟩ := hden
+      exact hdNat.elim (tyLit ds.2.2) (valLit atVal den)
+    | «theorem» sig v =>
+      obtain ⟨root, ds, _, den, _, _, _, _, atVal, _⟩ := hden
+      exact hdNat.elim (tyLit ds.2.2) (valLit atVal den)
+    | «opaque» sig v _ =>
+      obtain ⟨root, ds, _, den, _, _, _, _, atVal, _⟩ := hden
+      exact hdNat.elim (tyLit ds.2.2) (valLit atVal den)
+    | «quotient» _ _ | «inductive» _ _ | mutualDefs _ _ => exact hden.elim
   have hStrL : ((∃ r ∈ Model.cone sp k.entries d ([row]), Model.RowHasStrTree r) ∨
       Model.DeclHasStrTree d) →
       ∀ nm ∈ Model.strLitNames, nm ∈ sp ∧ ∃ r ∈ Model.logical k.entries, r.name = nm := by
-    intro hstr nm hnm
-    have hnmSp : nm ∈ Model.spelledNames := by
-      simp only [Model.strLitNames, List.mem_cons, List.not_mem_nil, or_false] at hnm
-      rcases hnm with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
-    have hlog : ∃ r ∈ Model.logical k.entries, r.name = nm := by
-      rcases hstr with ⟨r, hrC, hrStr⟩ | hdStr
-      · have hrLog := (Model.cone_sublist sp k.entries d ([row])).subset hrC
-        obtain ⟨r0, hr0, rfl⟩ := List.mem_map.mp (readyRows.strLitSafe r hrLog hrStr nm hnm)
-        exact ⟨r0, hr0, rfl⟩
-      · exact strAdmLogical (strAdmOfDecl hdStr) nm hnm
-    exact readyOfLog nm hnmSp hlog
+    rintro (hc | hdStr) nm hnm
+    · exact predStr hc nm hnm
+    exact session_string_ready repT (sp := sp) (fun n _ _ => spelled n) nm hnm (strAdmLogical (strAdmOfDecl hdStr) nm hnm)
   have closed : TermClosed prepared.t rowRaw.ty ∧ ∀ e ∈ job.value.toList, TermClosed prepared.t e := by
     refine ⟨typeClosed, fun e mem => ?_⟩
     exact termClosed_mono (check_closed_ok hrep.2.2.1.core.terms.store
