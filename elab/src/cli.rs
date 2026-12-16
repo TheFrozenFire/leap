@@ -884,10 +884,11 @@ fn extract_log_tail(text: &str, max_lines: usize) -> String {
         return String::new();
     }
     let window_start = lines.len().saturating_sub(60);
-    if let Some(rel) = lines[window_start..]
+    let anchor = lines[window_start..]
         .iter()
         .rposition(|l| l.contains("panicked at") || l.contains("fatal runtime error"))
-    {
+        .or_else(|| lines[window_start..].iter().rposition(|l| l.starts_with("error:")));
+    if let Some(rel) = anchor {
         let start = window_start + rel;
         let end = (start + max_lines).min(lines.len());
         return lines[start..end].join("\n");
@@ -5757,7 +5758,7 @@ fn portable_pack_indices(
     let mut kept = Vec::with_capacity(entries.len());
     for (i, (dep, (name, _, entry))) in dependencies.iter().zip(entries).enumerate() {
         debug_assert_eq!(dep.name, *name);
-        if entry.path_dependent || dep.imports.iter().any(|imp| omitted.contains(imp.module.as_str())) {
+        if entry.path_dependent || entry.has_external_abs || dep.imports.iter().any(|imp| omitted.contains(imp.module.as_str())) {
             omitted.insert(dep.name.as_str());
             continue;
         }
@@ -8029,6 +8030,13 @@ mod tests {
 
         let plain = "line 1\n\nline 2\nline 3\nline 4\n";
         assert_eq!(super::extract_log_tail(plain, 2), "line 3\nline 4");
+
+        let mut err_lines = vec!["error: the build's kernel process could not open a kernel session (boom): the build stops".to_string()];
+        for i in 0..25 {
+            err_lines.push(format!("unverified externs reached: {i}"));
+        }
+        let err_tail = super::extract_log_tail(&err_lines.join("\n"), 10);
+        assert!(err_tail.starts_with("error: the build's kernel process could not open a kernel session"), "{err_tail}");
     }
 
 
@@ -8818,6 +8826,7 @@ package dep
                 missing_reads: Vec::new(),
                 stock_files: Vec::new(),
                 path_dependent,
+                has_external_abs: false,
                 self_digests: None,
             },
         );
