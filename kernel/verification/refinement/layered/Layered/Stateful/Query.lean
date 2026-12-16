@@ -257,7 +257,8 @@ private theorem strSchema_supported_safe {t : term.Terms} {ev : env.Environment}
   have hsame : slot = some h := Option.some.inj (hget.symm.trans (by simpa [Array.make] using hslotAt))
   exact ⟨h, d, hsame, hdecl, hu, hp⟩
 
-private theorem lit_bv_eq (str : String) (nm : Model.Name)
+/-- ASCII literal spelling matches the joined byte vector of the corresponding model name. -/
+theorem lit_bv_eq (str : String) (nm : Model.Name)
     (hlen : str.length ≤ 1000) (hascii : ∀ c ∈ str.toList, c.toNat < 128)
     (hbytes : str.toList.map Char.toNat = joinBytes nm) :
     bv (toStr str) = joinBytes nm := by
