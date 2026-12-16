@@ -11284,444 +11284,431 @@ private theorem Worker.Engine.infer_compound_loop1_loop2 (own : Option InputId) 
     member_eq% Engine.infer_compound_loop1_loop2.index]
   worker_spine_loop Engine.infer_compound_loop1_loop2.member worker_second_arg_frame worker_second_body_frame
 
+open Lean Meta Elab Term in
+local elab "worker_pi_part " phase:ident : term => do
+  let some e := (← getConstInfo ``Engine.infer_compound_loop1.member).value? | throwError "missing infer loop"
+  let step := (``MBody.bind, 0)
+  let start := (``MBody.bind, 1)
+  let yes := (``dite, 1)
+  let left := (``Sum.casesOn, 1)
+  let pi := [yes, step, start, (``core.result.Result.casesOn, 1), (``Option.casesOn, 0), start]
+  let term := pi ++ [(``nbe.Pi.casesOn, 2)]
+  match phase.getId with
+  | `pi => workerSelect e pi
+  | `term => workerSelect e term
+  | `closure => workerSelect e (pi ++ [(``nbe.Pi.casesOn, 1)])
+  | `value => workerSelect e (pi ++ [(``nbe.Pi.casesOn, 0)])
+  | `single => workerSelect e (term ++ [step, yes, step, step, start, left])
+  | _ => throwError "unknown pi phase"
+
+private noncomputable def workerPi_pi := worker_pi_part pi
+private noncomputable def workerPi_term := worker_pi_part term
+private noncomputable def workerPi_closure := worker_pi_part closure
+private noncomputable def workerPi_value := worker_pi_part value
+private noncomputable def workerPi_single := worker_pi_part single
+
+private abbrev WorkerPiInput := In Engine.infer_compound_loop1.index
+
+private theorem worker_pi_single (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : WorkerPiInput) (env₁ : nbe.EnvId) (b : U32) (arg : nbe.Engine × U32) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c arg.1 →
+        WorkerKept arg.1 out.2) (workerPi_single x env₁ b arg) := by
+  intro calls ih q out rest run legal ready
+  let en := arg.1
+  unfold workerPi_single at run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨_, _, read, run⟩ := bind_body_ok run
+  obtain ⟨_, cut⟩ := body_prefix _ _ read
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨bound, _, run⟩ := bind_lift_ok run
+  by_cases zero : bound = 0#u16
+  · replace run := (evalWith_dite_pos zero).symm.trans run
+    iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+    have post := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ⟨ready, trivial, trivial⟩
+    exact ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+      (post.2.2.2 _ rfl).2⟩
+  replace run := (evalWith_dite_neg zero).symm.trans run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨_, _, read, run⟩ := bind_body_ok run
+  obtain ⟨_, cut⟩ := body_prefix _ _ read
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨bit, _, run⟩ := bind_lift_ok run
+  obtain ⟨s, _, step, run⟩ := MBody.evalWith_bind_ok run
+  have post : s.elim (fun p => WorkerCarry t ev c en p.1) (fun err => WorkerKept en err.2) := by
+    worker_spine_value
+  rcases s with pair | _
+  case inr =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact post
+  change WorkerCarry t ev c en pair.1 at post
+  obtain ⟨_, cut⟩ := member_prefix (fun i y a w b call => (ih i y a w b call).1) _ _ step
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 (allReplies_suffix (cut ▸ legal))
+    ⟨post.1, trivial, trivial, trivial⟩
+  exact post.2.trans ⟨fun t ht h => (tail.2.1 t ht h).2,
+    fun ctx ht hk h => (tail.2.2.1 ctx ht hk h).2, (tail.2.2.2 _ rfl).2⟩
+
+private def piTy (x : WorkerPiInput) := x.2.2.2.2.2.2.2.2.2.2.2.2.1
+private def piArgs (x : WorkerPiInput) := x.2.2.2.2.2.2.2.2.2.1
+
+private def PiKept (x : WorkerPiInput) (en : nbe.Engine) :=
+  (∀ t, TermsPhysOK t → KeepsPhys.keeps t x.1 → KeepsPhys.keeps t (piTy x) →
+    x.2.2.2.1.val < termLen t.scope → SliceIn (termLen t.scope) (piArgs x) → KeepsPhys.keeps t en) ∧
+  (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
+    KeepsNames.keeps ctx x.1 → KeepsNames.keeps ctx en) ∧
+  (en.env, en.known, en.context, en.params) = (x.1.env, x.1.known, x.1.context, x.1.params)
+
+private theorem PiKept.thenKept {x : WorkerPiInput} {en next : nbe.Engine}
+    (front : PiKept x en) (step : WorkerKept en next) : PiKept x next :=
+  ⟨fun t ht h ty he ha => step.1 t ht (front.1 t ht h ty he ha),
+    fun ctx ht hk h => step.2.1 ctx ht hk (front.2.1 ctx ht hk h), step.2.2.trans front.2.2⟩
+
+private def PiHead (x : WorkerPiInput) (en : nbe.Engine) (pi : nbe.Pi) :=
+  PiKept x en ∧ ∀ t, TermsPhysOK t → KeepsPhys.keeps t x.1 → KeepsPhys.keeps t (piTy x) →
+    KeepsPhys.keeps t pi
+
+private def PiArgument {α : Type} (t : term.Terms) (ev : env.Environment) (c : synthetic.Context)
+    (x : WorkerPiInput) (s : (nbe.Engine × α) ⊕ WorkerSpineError) :=
+  s.elim (fun p => TEUCFrame.holds t ev c p.1 ∧ PiKept x p.1) (fun err => PiKept x err.2)
+
+private def piNext (x : WorkerPiInput) (done : WorkerSpineDone) : WorkerPiInput :=
+  (done.1, x.2.1, x.2.2.1, x.2.2.2.1, x.2.2.2.2.1, x.2.2.2.2.2.1, x.2.2.2.2.2.2.1, x.2.2.2.2.2.2.2.1, x.2.2.2.2.2.2.2.2.1, x.2.2.2.2.2.2.2.2.2.1, x.2.2.2.2.2.2.2.2.2.2.1, x.2.2.2.2.2.2.2.2.2.2.2.1,
+    done.2.1, done.2.2, x.2.2.2.2.2.2.2.2.2.2.2.2.2.2)
+
+private abbrev PiTransfer := WorkerSpineTransfer Engine.infer_compound_loop1.index
+
+private def PiContinue (t : term.Terms) (ev : env.Environment) (c : synthetic.Context)
+    (x next : WorkerPiInput) :=
+  L014InTEUC t ev c Engine.infer_compound_loop1.index next ∧
+    ∀ out, PiTransfer next out → PiTransfer x out
+
+private def PiExit (t : term.Terms) (ev : env.Environment) (c : synthetic.Context)
+    (x : WorkerPiInput) (s : WorkerSpineDone ⊕ WorkerSpineError) :=
+  s.elim (fun done => PiContinue t ev c x (piNext x done)) (fun err => PiTransfer x (.inl err))
+
+private theorem PiKept.exit {x : WorkerPiInput} (err : WorkerSpineError) (kept : PiKept x err.2) :
+    PiTransfer x (.inl err) :=
+  ⟨fun t ht h _ _ ty _ _ he ha => ⟨by cases err.1 <;> trivial, kept.1 t ht h ty he ha⟩,
+    fun ctx ht hk h _ _ _ _ _ _ => ⟨by cases err.1 <;> trivial, kept.2.1 ctx ht hk h⟩,
+    fun k h _ _ _ _ => ⟨trivial, kept.2.2.trans h⟩⟩
+
+set_option hygiene false in
+local macro "worker_pi_checked" : tactic => `(tactic| (
+  obtain ⟨⟨r, last⟩, _, check, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ check).2 (allReplies_suffix (cut ▸ legal))
+    ⟨post.1.2, trivial, trivial, trivial, trivial, trivial, trivial⟩
+  have kept : PiKept x last :=
+    ⟨fun t ht h ty he ha => (post.2.1 t ht (kept.1 t ht h ty he ha) ty he
+      (ha a (slice_index_mem_fact t read))).2,
+      fun ctx ht hk h => (post.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h)).2,
+      (post.2.2.2 _ kept.2.2).2⟩
+  cases r <;> cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+  all_goals first | exact kept | exact ⟨post.1.2, kept⟩))
+
+set_option hygiene false in
+local macro "worker_pi_argument" : tactic => `(tactic| (
+  by_cases check : x.2.1 = true
+  case neg =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg check).symm.trans step)).1
+    exact ⟨fixed, front.1⟩
+  obtain ⟨⟨r, next⟩, _, call, run⟩ := bind_call_ok ((evalWith_dite_pos check).symm.trans step)
+  have post := (ih _ _ _ _ _ call).2 legal ⟨fixed, trivial⟩
+  have kept : PiKept x next := by
+    refine ⟨?_, fun ctx ht hk h => (post.2.2.1 ctx ht hk (front.1.2.1 ctx ht hk h)).2,
+      (post.2.2.2 _ front.1.2.2).2⟩
+    intro t ht h ty he ha
+    have result := post.2.1 t ht (front.1.1 t ht h ty he ha)
+    first | exact result.2 | exact (result (front.2 t ht h ty)).2
+  cases r
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact kept
+  obtain ⟨_, cut⟩ := (ih _ _ _ _ _ call).1
+  worker_pi_checked))
+
+set_option hygiene false in
+local macro "worker_pi_multi_frames" : tactic => `(tactic| (
+  have phys := fun t ht h p hp ty s s1 he ha =>
+    let k := front.1.1 t ht h ty he ha
+    post.2.1 t ht k p hp ty (fun _ _ => trivial) s s1 h.2.2.2.1 h.2.2.2.2.1
+  have names := fun ctx ht hk h p hp ev1 s s1 ev2 =>
+    let k := front.1.2.1 ctx ht hk h
+    post.2.2.1 ctx ht hk k p hp (fun _ _ => trivial) ev1 s s1 ev2 h.2.2.1 h.2.2.2.1 h.2.1
+  have key := fun k h e1 c1 e2 c2 =>
+    post.2.2.2 k (front.1.2.2.trans h) e1 c1 e2 c2 (congrArg Prod.fst h) (congrArg (fun p => p.2.2.1) h)))
+
+set_option hygiene false in
+local macro "worker_pi_more " extra:num : tactic =>
+  if extra.getNat == 1 then `(tactic| (
+    have physAll := fun t ht h p hp ty s s1 he ha =>
+      let k := front.1.1 t ht h ty he ha
+      phys t ht h p hp ty s s1 he ha k.2.2.2.1 k.2.2.2.2.1 he ha (bound t ht ty)
+    have namesAll := fun ctx ht hk h p hp ev1 s s1 ev2 =>
+      let k := front.1.2.1 ctx ht hk h
+      names ctx ht hk h p hp ev1 s s1 ev2 k.2.2.1 k.2.2.2.1 k.2.1
+    have keyAll := fun k h e1 c1 e2 c2 => key k h e1 c1 e2 c2
+      (congrArg Prod.fst (front.1.2.2.trans h)) (congrArg (fun p => p.2.2.1) (front.1.2.2.trans h))))
+  else `(tactic| (
+    have physAll := fun t ht h p hp ty s s1 he ha =>
+      phys t ht h p hp ty s s1 he ha he ha (fun _ eq => by cases eq)
+    have namesAll := names
+    have keyAll := key))
+
+set_option hygiene false in
+local macro "worker_pi_inputs " extra:num : tactic => do
+  let tail ← if extra.getNat == 1 then
+    `(⟨ready.1.2.2.1, trivial, trivial, trivial, fixed.2.1, fixed.2.2.1⟩)
+  else `(ready.1.2.2.1)
+  `(tactic| exact ⟨fixed,
+    trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial,
+    trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial,
+    ready.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, ready.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+    trivial, trivial, trivial, trivial, ready.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, ready.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2,
+    trivial, trivial, trivial, ready.1.2.1, $tail⟩)
+
+set_option hygiene false in
+local macro "worker_pi_multi " extra:num : tactic => `(tactic| (
+  obtain ⟨r, _, call, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ call).2 legal
+    (by worker_pi_inputs $extra)
+  worker_pi_multi_frames
+  worker_pi_more $extra
+  obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok run
+  cases r
+  case inl =>
+    cases Result.ok_injective ret
+    exact ⟨physAll, namesAll, keyAll⟩
+  cases Result.ok_injective ret
+  refine ⟨⟨post.1.1, ready.2⟩, ?_⟩
+  intro result tail
+  exact ⟨fun t ht h p hp ty s s1 he ha =>
+      let a := physAll t ht h p hp ty s s1 he ha
+      tail.1 t ht a.1 p hp a.2.1 s s1 he ha,
+    fun ctx ht hk h p hp e1 s s1 e2 =>
+      tail.2.1 ctx ht hk (namesAll ctx ht hk h p hp e1 s s1 e2).1 p hp e1 s s1 e2,
+    fun k h e1 c1 e2 c2 => tail.2.2 k (keyAll k h e1 c1 e2 c2).1 e1 c1 e2 c2⟩))
+
+set_option hygiene false in
+local macro "worker_pi_packed_single" : tactic => `(tactic| (
+  obtain ⟨a, read, run⟩ := bind_lift_ok ((evalWith_dite_pos single).symm.trans run)
+  obtain ⟨s, _, step, run⟩ := MBody.evalWith_bind_ok run
+  have post : PiArgument t ev c x s := by worker_pi_argument
+  obtain ⟨⟨r, last⟩, _, branch, resume⟩ := MBody.evalWith_bind_ok run
+  cases Result.ok_injective (MBody.evalWith_lift_ok resume).1
+  rcases s with pair | err
+  case inr =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok branch).1
+    exact PiKept.exit (r, last) post
+  obtain ⟨_, cut⟩ := member_prefix (fun i y a w b call => (ih i y a w b call).1) _ _ step
+  obtain ⟨live, kept⟩ := post
+  have tail := worker_pi_single own t ev c x env₁ b pair calls ih _ _ _ branch
+    (allReplies_suffix (cut ▸ legal)) live
+  exact PiKept.exit (r, last) (kept.thenKept tail)))
+
+private theorem worker_pi_term (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : WorkerPiInput) (en : nbe.Engine) (env₁ : nbe.EnvId) (d b : U32) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q →
+        L014InTEUC t ev c Engine.infer_compound_loop1.index x → TEUCFrame.holds t ev c en →
+        PiHead x en (.Term env₁ d b) → PiExit t ev c x out)
+      (workerPi_term x (.Ok (some (.Term env₁ d b)), en) env₁ d b) := by
+  intro calls ih q out rest run legal ready fixed front
+  unfold workerPi_term at run
+  obtain ⟨expr, extract, run⟩ := bind_lift_ok run
+  by_cases single : x.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = 1#usize
+  · worker_pi_packed_single
+  replace run := (evalWith_dite_neg single).symm.trans run
+  have bound (t : term.Terms) (_ht : TermsPhysOK t) (ty : KeepsPhys.keeps t (piTy x)) :
+      ∀ w, expr = some w → w.val < termLen t.scope := by
+    unfold piTy at ty
+    split at extract <;> rename_i v eq <;> rw [eq] at ty <;> cases Result.ok_injective extract
+    all_goals intro w h; cases h
+    exact ty
+  worker_pi_multi 1
+
+private theorem worker_pi_closure (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : WorkerPiInput) (en : nbe.Engine) (v : nbe.V) (env₁ : nbe.EnvId) (b : U32) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q →
+        L014InTEUC t ev c Engine.infer_compound_loop1.index x → TEUCFrame.holds t ev c en →
+        PiHead x en (.Closure v env₁ b) → PiExit t ev c x out)
+      (workerPi_closure x (.Ok (some (.Closure v env₁ b)), en) v env₁ b) := by
+  intro calls ih q out rest run legal ready fixed front
+  unfold workerPi_closure at run
+  by_cases single : x.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = 1#usize
+  · worker_pi_packed_single
+  replace run := (evalWith_dite_neg single).symm.trans run
+  worker_pi_multi 0
+
+private theorem worker_pi_value (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : WorkerPiInput) (en : nbe.Engine) (v : nbe.V) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q →
+        L014InTEUC t ev c Engine.infer_compound_loop1.index x → TEUCFrame.holds t ev c en →
+        PiHead x en (.Value v) → PiExit t ev c x out)
+      (workerPi_value x (.Ok (some (.Value v)), en) v) := by
+  intro calls ih q out rest run legal ready fixed front
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  unfold workerPi_value at run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨a, read, run⟩ := bind_lift_ok run
+  obtain ⟨s, _, step, run⟩ := MBody.evalWith_bind_ok run
+  have post : PiArgument t ev c x s := by worker_pi_argument
+  obtain ⟨result, _, branch, resume⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok resume
+  rcases s with pair | err
+  case inr =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok branch).1
+    cases Result.ok_injective ret
+    exact PiKept.exit err post
+  obtain ⟨_, cut⟩ := member_prefix consumed _ _ step
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨fixed, prior⟩ := post
+  let en := pair.1
+  have kept := WorkerKept.refl en
+  worker_unused_binder branch
+  obtain ⟨_, cut⟩ := body_prefix _ _ check
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨s, _, step, run⟩ := MBody.evalWith_bind_ok run
+  have post : s.elim (fun p => WorkerCarry t ev c first p.1) (fun err => WorkerKept first err.2) := by
+    by_cases pass : unused = true
+    · cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_pos pass).symm.trans step)).1
+      exact ⟨fixed, WorkerKept.refl first⟩
+    let en := first
+    have ready := fixed
+    have run := (evalWith_dite_neg pass).symm.trans step
+    worker_domain_call
+  obtain ⟨answer, _, branch, resume⟩ := MBody.evalWith_bind_ok run
+  have same : answer = result := by cases answer <;> exact Result.ok_injective (MBody.evalWith_lift_ok resume).1
+  subst result
+  rcases s with pair | err
+  case inr =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok branch).1
+    cases Result.ok_injective ret
+    exact PiKept.exit err ((prior.thenKept kept).thenKept post)
+  obtain ⟨_, cut⟩ := member_prefix consumed _ _ step
+  obtain ⟨fixed, next⟩ := post
+  obtain ⟨⟨r, last⟩, _, call, run⟩ := bind_call_ok branch
+  have tail := (ih _ _ _ _ _ call).2 (allReplies_suffix (cut ▸ legal)) ⟨fixed, trivial, trivial⟩
+  have kept : PiKept x last := ((prior.thenKept kept).thenKept next).thenKept
+    ⟨fun t ht h => (tail.2.1 t ht h).2, fun ctx ht hk h => (tail.2.2.1 ctx ht hk h).2,
+      (tail.2.2.2 _ rfl).2⟩
+  cases r <;> cases Result.ok_injective (MBody.evalWith_lift_ok run).1 <;> cases Result.ok_injective ret
+  case Err.refl.refl => exact PiKept.exit _ kept
+  refine ⟨⟨tail.1.2, ready.2⟩, ?_⟩
+  intro result nextPost
+  exact ⟨fun t ht h p hp ty s s1 he ha =>
+      nextPost.1 t ht (kept.1 t ht h ty he ha) p hp trivial s s1 he ha,
+    fun ctx ht hk h p hp => nextPost.2.1 ctx ht hk (kept.2.1 ctx ht hk h) p hp,
+    fun k h => nextPost.2.2 k (kept.2.2.trans h)⟩
+
+private theorem worker_pi_view (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : WorkerPiInput) (en : nbe.Engine) (pi : nbe.Pi) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q →
+        L014InTEUC t ev c Engine.infer_compound_loop1.index x → TEUCFrame.holds t ev c en →
+        PiHead x en pi → PiExit t ev c x out) (workerPi_pi x (.Ok (some pi), en) pi) := by
+  cases pi
+  case Term env₁ d b => exact worker_pi_term own t ev c x en env₁ d b
+  case Closure v env₁ b => exact worker_pi_closure own t ev c x en v env₁ b
+  case Value v => exact worker_pi_value own t ev c hst x en v
+
+set_option hygiene false in
+local macro "worker_pi_missing" : tactic => `(tactic| (
+  obtain ⟨_, _, branch⟩ := bind_lift_ok branch
+  obtain ⟨⟨_, _⟩, _, read, branch⟩ := bind_body_ok branch
+  have src := Ext.infer_compound_loop1_loop0_src (evalTransferWF_of_teuc hst front.1.2) valid read
+  obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok branch
+  obtain ⟨_, msg, ret⟩ := bind_eq_ok ret
+  obtain ⟨⟨_, _⟩, diag, ret⟩ := bind_eq_ok ret
+  cases Result.ok_injective ret
+  refine ⟨?_, ?_, ?_⟩
+  · intro t ht h p hp ty s s1 he ha
+    have frame := nbe.Engine.infer_compound_loop1_loop0.phys_kept t
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ src ht (kept.1 t ht h ty he ha) p hp ty s s1 h.2.2.2.1 h.2.2.2.2.1 he
+    exact ⟨trivial, (nbe.diagnostic.Engine.diagnostic'.phys_kept t _ _ _ diag ht frame.1.1
+      ⟨frame.2, error_str_fact t msg⟩).2⟩
+  · intro ctx ht hk h p hp e1 s s1 e2
+    have frame := nbe.Engine.infer_compound_loop1_loop0.names_kept ctx
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ src ht hk (kept.2.1 ctx ht hk h) p hp e1 s s1 e2 h.2.2.1 h.2.2.2.1 h.2.1
+    exact ⟨trivial, (nbe.diagnostic.Engine.diagnostic'.names_kept ctx _ _ _ diag ht hk frame.1 trivial).2⟩
+  intro k h e1 c1 e2 c2
+  have frame := nbe.Engine.infer_compound_loop1_loop0.key_kept k
+    _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ src (kept.2.2.trans h) e1 c1 e2 c2
+      (congrArg Prod.fst h) (congrArg (fun p => p.2.2.1) h)
+  exact ⟨trivial, (nbe.diagnostic.Engine.diagnostic'.key_kept k _ _ _ diag frame.1).2⟩))
+
+private theorem Worker.Engine.infer_compound_loop1 (own : Option InputId) (t : term.Terms)
+    (ev : env.Environment) (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : WorkerPiInput) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.infer_compound_loop1.index x)
+      (members Engine.infer_compound_loop1.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.infer_compound_loop1 own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rw [show members Engine.infer_compound_loop1.index = Engine.infer_compound_loop1.member from
+    member_eq% Engine.infer_compound_loop1.index] at run
+  unfold Engine.infer_compound_loop1.member at run
+  by_cases more : x.2.2.2.2.2.2.2.2.2.2.2.2.2.1 > 0#usize
+  case neg =>
+    obtain ⟨⟨r, _⟩, _, call, run⟩ := bind_call_ok ((evalWith_dite_neg more).symm.trans run)
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    have post := (ih _ _ _ _ _ call).2 legal ⟨ready.1, trivial⟩
+    exact ⟨fun t ht h _ _ ty _ _ _ _ => post.2.1 t ht h ty,
+      fun ctx ht hk h _ _ _ _ _ _ => post.2.2.1 ctx ht hk h, fun k h _ _ _ _ => post.2.2.2 k h⟩
+  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok ((evalWith_dite_pos more).symm.trans run)
+  have front := (ih _ _ _ _ _ call).2 legal ⟨ready.1, trivial⟩
+  have kept : PiKept x first :=
+    ⟨fun t ht h ty _ _ => (front.2.1 t ht h ty).2, fun ctx ht hk h => (front.2.2.1 ctx ht hk h).2,
+      (front.2.2.2 _ rfl).2⟩
+  obtain ⟨_, cut⟩ := (ih _ _ _ _ _ call).1
+  have valid := allReplies_suffix (cut ▸ legal)
+  obtain ⟨route, stop, branch, resume⟩ := MBody.evalWith_bind_ok run
+  have post : route.elim (fun err => PiTransfer x (.inl err)) (PiContinue t ev c x) := by
+    rcases r with opt | err
+    case Err =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok branch).1
+      exact PiKept.exit _ kept
+    rcases opt with _ | pi
+    case none => worker_pi_missing
+    obtain ⟨s, _, step, branch⟩ := MBody.evalWith_bind_ok branch
+    have post := worker_pi_view own t ev c hst x first pi calls ih _ _ _ step valid ready front.1.2
+      ⟨kept, fun t ht h ty => (front.2.1 t ht h ty).1 pi rfl⟩
+    obtain ⟨_, mapRun, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok branch).1
+    cases s <;> cases Result.ok_injective mapRun <;> cases Result.ok_injective ret <;> exact post
+  cases route
+  case inl =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok resume).1
+    exact post
+  obtain ⟨_, after⟩ := member_prefix (fun i y a w b call => (ih i y a w b call).1) _ _ branch
+  obtain ⟨fixed, transfer⟩ := post
+  have tail := ih _ _ _ _ _ (MBody.evalWith_call_ok resume)
+  exact transfer out (tail.2 (allReplies_suffix (after ▸ valid)) fixed).2
+
+-- Match each generated owner to its worker proof in the balanced member table.
+open Lean Meta Elab Tactic in
+local elab "worker_dispatch " args:ident,+ " with " iota:ident : tactic => do
+  let goal ← getMainGoal
+  goal.withContext do
+    let params ← args.getElems.mapM fun arg => return mkFVar (← getFVarId arg)
+    let pending := mkFVar (← getFVarId iota)
+    let target ← goal.getType
+    let motive := mkLambda `i .default target.bindingDomain! target.bindingBody!
+    let table ← buildFin147 motive fun owner => do
+      if owner == (``Engine.iota.index).getPrefix then return pending
+      let workerName := owner.replacePrefix `Leap.Host.Twin.Body.Kernel.nbe `Worker
+      let proof ← resolveGlobalConstNoOverload (mkIdent workerName)
+      return mkAppN (mkConst proof) params
+    goal.assign table
+    replaceMainGoal []
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
-  by_cases member : i = Engine.const_type.index
-  · subst i
-    exact Worker.Engine.const_type own t e c hst x
-  by_cases member : i = Engine.value_type.index
-  · subst i
-    exact Worker.Engine.value_type own t e c hst x
-  by_cases member : i = Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.index
-  · subst i
-    exact Worker.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once own t e c hst x
-  by_cases member : i = Engine.type_level.index
-  · subst i
-    exact Worker.Engine.type_level own t e c hst x
-  by_cases member : i = Engine.lam_domain.index
-  · subst i
-    exact Worker.Engine.lam_domain own t e c hst x
-  by_cases member : i = Engine.head_type.index
-  · subst i
-    exact Worker.Engine.head_type own t e c hst x
-  by_cases member : i = Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index
-  · subst i
-    exact Worker.Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once own t e c hst x
-  by_cases member : i = Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index
-  · subst i
-    exact Worker.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once own t e c hst x
-  by_cases member : i = Engine.instantiate.index
-  · subst i
-    exact Worker.Engine.instantiate own t e c hst x
-  by_cases member : i = Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once.index
-  · subst i
-    exact Worker.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once own t e c hst x
-  by_cases member : i = Engine.is_prop_type.index
-  · subst i
-    exact Worker.Engine.is_prop_type own t e c hst x
-  by_cases member : i = Engine.local.index
-  · subst i
-    exact Worker.Engine.local own t e c hst x
-  by_cases member : i = Engine.make_local.index
-  · subst i
-    exact Worker.Engine.make_local own t e c hst x
-  by_cases member : i = Engine.eval_memo.index
-  · subst i
-    exact Worker.Engine.eval_memo own t e c hst x
-  by_cases member : i = Engine.eval_memo_keyed.index
-  · subst i
-    exact Worker.Engine.eval_memo_keyed own t e c hst x
-  by_cases member : i = Engine.eval_compound.index
-  · subst i
-    exact Worker.Engine.eval_compound own t e c hst x
-  by_cases member : i = Engine.eval_leaf.index
-  · subst i
-    exact Worker.Engine.eval_leaf own t e c hst x
-  by_cases member : i = Engine.checked_head_type.index
-  · subst i
-    exact Worker.Engine.checked_head_type own t e c hst x
-  by_cases member : i = Engine.spine_type_loop.index
-  · subst i
-    exact Worker.Engine.spine_type_loop own t e c hst x
-  by_cases member : i = Engine.spine_type.index
-  · subst i
-    exact Worker.Engine.spine_type own t e c hst x
-  by_cases member : i = Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.index
-  · subst i
-    exact Worker.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once own t e c hst x
-  by_cases member : i = Engine.checked_type.index
-  · subst i
-    exact Worker.Engine.checked_type own t e c hst x
-  by_cases member : i = Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index
-  · subst i
-    exact Worker.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once own t e c hst x
-  by_cases member : i = Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index
-  · subst i
-    exact Worker.Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once own t e c hst x
-  by_cases member : i = Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index
-  · subst i
-    exact Worker.Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once own t e c hst x
-  by_cases member : i = Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once.index
-  · subst i
-    exact Worker.Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once own t e c hst x
-  by_cases member : i = Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once.index
-  · subst i
-    exact Worker.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once own t e c hst x
-  by_cases member : i = Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index
-  · subst i
-    exact Worker.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once own t e c hst x
-  by_cases member : i = Engine.sort_level.index
-  · subst i
-    exact Worker.Engine.sort_level own t e c hst x
-  by_cases member : i = Engine.value_sort_level.index
-  · subst i
-    exact Worker.Engine.value_sort_level own t e c hst x
-  by_cases member : i = Engine.source_sort_level.index
-  · subst i
-    exact Worker.Engine.source_sort_level own t e c hst x
-  by_cases member : i = Engine.pi_apply.index
-  · subst i
-    exact Worker.Engine.pi_apply own t e c hst x
-  by_cases member : i = Engine.string_list_loop.index
-  · subst i
-    exact Worker.Engine.string_list_loop own t e c hst x
-  by_cases member : i = Engine.nat_from_whnf_loop.index
-  · subst i
-    exact Worker.Engine.nat_from_whnf_loop own t e c hst x
-  by_cases member : i = Engine.apply.index
-  · subst i
-    exact Worker.Engine.apply own t e c hst x
-  by_cases member : i = Engine.constructor_of_family_loop.index
-  · subst i
-    exact Worker.Engine.constructor_of_family_loop own t e c hst x
-  by_cases member : i = Engine.same_family_instance_loop.index
-  · subst i
-    exact Worker.Engine.same_family_instance_loop own t e c hst x
-  by_cases member : i = Engine.proof_only_structure_loop.index
-  · subst i
-    exact Worker.Engine.proof_only_structure_loop own t e c hst x
-  by_cases member : i = Engine.proof_only_structure.index
-  · subst i
-    exact Worker.Engine.proof_only_structure own t e c hst x
-  by_cases member : i = Engine.conv_structure_eta_loop.index
-  · subst i
-    exact Worker.Engine.conv_structure_eta_loop own t e c hst x
-  by_cases member : i = Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once.index
-  · subst i
-    exact Worker.Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once own t e c hst x
-  by_cases member : i = Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index
-  · subst i
-    exact Worker.Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once own t e c hst x
-  by_cases member : i = Engine.fields_are_proofs.index
-  · subst i
-    exact Worker.Engine.fields_are_proofs own t e c hst x
-  by_cases member : i = Engine.conv_eta.index
-  · subst i
-    exact Worker.Engine.conv_eta own t e c hst x
-  by_cases member : i = Engine.body_type.index
-  · subst i
-    exact Worker.Engine.body_type own t e c hst x
-  by_cases member : i = Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once.index
-  · subst i
-    exact Worker.Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once own t e c hst x
-  by_cases member : i = Engine.conv_spines_loop.index
-  · subst i
-    exact Worker.Engine.conv_spines_loop own t e c hst x
-  by_cases member : i = Engine.structure_eta_loop.index
-  · subst i
-    exact Worker.Engine.structure_eta_loop own t e c hst x
-  by_cases member : i = Engine.major_premise.index
-  · subst i
-    exact Worker.Engine.major_premise own t e c hst x
-  by_cases member : i = Engine.major_premise_loop.index
-  · subst i
-    exact Worker.Engine.major_premise_loop own t e c hst x
-  by_cases member : i = Engine.ty_pi.index
-  · subst i
-    exact Worker.Engine.ty_pi own t e c hst x
-  by_cases member : i = Engine.congruent_body.index
-  · subst i
-    exact Worker.Engine.congruent_body own t e c hst x
-  by_cases member : i = Engine.congruent.index
-  · subst i
-    exact Worker.Engine.congruent own t e c hst x
-  by_cases member : i = Engine.congruent_step_loop.index
-  · subst i
-    exact Worker.Engine.congruent_step_loop own t e c hst x
-  by_cases member : i = Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once.index
-  · subst i
-    exact Worker.Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once own t e c hst x
-  by_cases member : i = Engine.under01Boolcongruent_stepclosure.index
-  · subst i
-    exact Worker.Engine.under01Boolcongruent_stepclosure own t e c hst x
-  by_cases member : i = Engine.observe_whnf.index
-  · subst i
-    exact Worker.Engine.observe_whnf own t e c hst x
-  by_cases member : i = reduction.Engine.scoped_whnf.index
-  · subst i
-    exact Worker.reduction.Engine.scoped_whnf own t e c hst x
-  by_cases member : i = reduction.Engine.scoped_eval.index
-  · subst i
-    exact Worker.reduction.Engine.scoped_eval own t e c hst x
-  by_cases member : i = Engine.whnf_walk_loop0.index
-  · subst i
-    exact Worker.Engine.whnf_walk_loop0 own t e c hst x
-  by_cases member : i = Engine.step.index
-  · subst i
-    exact Worker.Engine.step own t e c hst x
-  by_cases member : i = Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index
-  · subst i
-    exact Worker.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once own t e c hst x
-  by_cases member : i = Engine.eval_app.index
-  · subst i
-    exact Worker.Engine.eval_app own t e c hst x
-  by_cases member : i = Engine.eval_app_loop5.index
-  · subst i
-    exact Worker.Engine.eval_app_loop5 own t e c hst x
-  by_cases member : i = Engine.eval_app_loop5_loop0.index
-  · subst i
-    exact Worker.Engine.eval_app_loop5_loop0 own t e c hst x
-  by_cases member : i = Engine.eval_app_loop5_loop1.index
-  · subst i
-    exact Worker.Engine.eval_app_loop5_loop1 own t e c hst x
-  by_cases member : i = Engine.eval_app_loop5_loop2.index
-  · subst i
-    exact Worker.Engine.eval_app_loop5_loop2 own t e c hst x
-  by_cases member : i = Engine.eval_app_loop5_loop3.index
-  · subst i
-    exact Worker.Engine.eval_app_loop5_loop3 own t e c hst x
-  by_cases member : i = Engine.definition.index
-  · subst i
-    exact Worker.Engine.definition own t e c hst x
-  by_cases member : i = Engine.unfold.index
-  · subst i
-    exact Worker.Engine.unfold own t e c hst x
-  by_cases member : i = Engine.unfold_body.index
-  · subst i
-    exact Worker.Engine.unfold_body own t e c hst x
-  by_cases member : i = Engine.string_constructor.index
-  · subst i
-    exact Worker.Engine.string_constructor own t e c hst x
-  by_cases member : i = Engine.string_list.index
-  · subst i
-    exact Worker.Engine.string_list own t e c hst x
-  by_cases member : i = Engine.eval_let_loop.index
-  · subst i
-    exact Worker.Engine.eval_let_loop own t e c hst x
-  by_cases member : i = Engine.constructor_of_family.index
-  · subst i
-    exact Worker.Engine.constructor_of_family own t e c hst x
-  by_cases member : i = Engine.same_family_instance.index
-  · subst i
-    exact Worker.Engine.same_family_instance own t e c hst x
-  by_cases member : i = Engine.static_proof.index
-  · subst i
-    exact Worker.Engine.static_proof own t e c hst x
-  by_cases member : i = Engine.signature.index
-  · subst i
-    exact Worker.Engine.signature own t e c hst x
-  by_cases member : i = Engine.declared_signature.index
-  · subst i
-    exact Worker.Engine.declared_signature own t e c hst x
-  by_cases member : i = Engine.proof_irrelevant.index
-  · subst i
-    exact Worker.Engine.proof_irrelevant own t e c hst x
-  by_cases member : i = Engine.telescope_signature.index
-  · subst i
-    exact Worker.Engine.telescope_signature own t e c hst x
-  by_cases member : i = Engine.conv_unit.index
-  · subst i
-    exact Worker.Engine.conv_unit own t e c hst x
-  by_cases member : i = Engine.conv_structure_eta.index
-  · subst i
-    exact Worker.Engine.conv_structure_eta own t e c hst x
-  by_cases member : i = Engine.check_argument.index
-  · subst i
-    exact Worker.Engine.check_argument own t e c hst x
-  by_cases member : i = Engine.conv_spines.index
-  · subst i
-    exact Worker.Engine.conv_spines own t e c hst x
-  by_cases member : i = Engine.probe_spines.index
-  · subst i
-    exact Worker.Engine.probe_spines own t e c hst x
-  by_cases member : i = Engine.probe_spines_loop.index
-  · subst i
-    exact Worker.Engine.probe_spines_loop own t e c hst x
-  by_cases member : i = Engine.eval_app_loop0.index
-  · subst i
-    exact Worker.Engine.eval_app_loop0 own t e c hst x
-  by_cases member : i = Engine.eval_app_loop1.index
-  · subst i
-    exact Worker.Engine.eval_app_loop1 own t e c hst x
-  by_cases member : i = Engine.conv_cold.index
-  · subst i
-    exact Worker.Engine.conv_cold own t e c hst x
-  by_cases member : i = Engine.eval_lam_args_loop0.index
-  · subst i
-    exact Worker.Engine.eval_lam_args_loop0 own t e c hst x
-  by_cases member : i = Engine.infer_compound.index
-  · subst i
-    exact Worker.Engine.infer_compound own t e c hst x
-  by_cases member : i = Engine.infer.index
-  · subst i
-    exact Worker.Engine.infer own t e c hst x
-  by_cases member : i = Engine.eval.index
-  · subst i
-    exact Worker.Engine.eval own t e c hst x
-  by_cases member : i = Engine.eval_let.index
-  · subst i
-    exact Worker.Engine.eval_let own t e c hst x
-  by_cases member : i = Engine.infer_compound_loop1_loop1.index
-  · subst i
-    exact Worker.Engine.infer_compound_loop1_loop1 own t e c hst x
-  by_cases member : i = Engine.infer_compound_loop1_loop2.index
-  · subst i
-    exact Worker.Engine.infer_compound_loop1_loop2 own t e c hst x
-  by_cases member : i = Engine.infer_compound_loop0.index
-  · subst i
-    exact Worker.Engine.infer_compound_loop0 own t e c hst x
-  by_cases member : i = Engine.projection_type_loop0_loop0.index
-  · subst i
-    exact Worker.Engine.projection_type_loop0_loop0 own t e c hst x
-  by_cases member : i = Engine.projection_type.index
-  · subst i
-    exact Worker.Engine.projection_type own t e c hst x
-  by_cases member : i = Engine.projection_type_loop0.index
-  · subst i
-    exact Worker.Engine.projection_type_loop0 own t e c hst x
-  by_cases member : i = Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index
-  · subst i
-    exact Worker.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop own t e c hst x
-  by_cases member : i = Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index
-  · subst i
-    exact Worker.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop own t e c hst x
-  by_cases member : i = Engine.apply_many_loop0.index
-  · subst i
-    exact Worker.Engine.apply_many_loop0 own t e c hst x
-  by_cases member : i = Engine.apply_many.index
-  · subst i
-    exact Worker.Engine.apply_many own t e c hst x
-  by_cases member : i = Engine.nat_from_whnf.index
-  · subst i
-    exact Worker.Engine.nat_from_whnf own t e c hst x
-  by_cases member : i = Engine.eval_lam_args.index
-  · subst i
-    exact Worker.Engine.eval_lam_args own t e c hst x
-  by_cases member : i = Engine.increment_operand_loop.index
-  · subst i
-    exact Worker.Engine.increment_operand_loop own t e c hst x
-  by_cases member : i = Engine.increment_operand.index
-  · subst i
-    exact Worker.Engine.increment_operand own t e c hst x
-  by_cases member : i = Engine.ty_value.index
-  · subst i
-    exact Worker.Engine.ty_value own t e c hst x
-  by_cases member : i = Engine.pi_domain.index
-  · subst i
-    exact Worker.Engine.pi_domain own t e c hst x
-  by_cases member : i = Engine.conv_types.index
-  · subst i
-    exact Worker.Engine.conv_types own t e c hst x
-  by_cases member : i = Engine.apply_spine.index
-  · subst i
-    exact Worker.Engine.apply_spine own t e c hst x
-  by_cases member : i = Engine.eval_under_args_mut.index
-  · subst i
-    exact Worker.Engine.eval_under_args_mut own t e c hst x
-  by_cases member : i = Engine.eval_under_args.index
-  · subst i
-    exact Worker.Engine.eval_under_args own t e c hst x
-  by_cases member : i = Engine.project.index
-  · subst i
-    exact Worker.Engine.project own t e c hst x
-  by_cases member : i = Engine.k_constructor.index
-  · subst i
-    exact Worker.Engine.k_constructor own t e c hst x
-  by_cases member : i = Engine.congruent_step.index
-  · subst i
-    exact Worker.Engine.congruent_step own t e c hst x
-  by_cases member : i = Engine.conv_delta.index
-  · subst i
-    exact Worker.Engine.conv_delta own t e c hst x
-  by_cases member : i = Engine.conv_step.index
-  · subst i
-    exact Worker.Engine.conv_step own t e c hst x
-  by_cases member : i = Engine.structure_eta.index
-  · subst i
-    exact Worker.Engine.structure_eta own t e c hst x
-  by_cases member : i = Engine.quot.index
-  · subst i
-    exact Worker.Engine.quot own t e c hst x
-  by_cases member : i = Engine.native_arithmetic.index
-  · subst i
-    exact Worker.Engine.native_arithmetic own t e c hst x
-  by_cases member : i = Engine.native_operands.index
-  · subst i
-    exact Worker.Engine.native_operands own t e c hst x
-  by_cases member : i = Engine.as_nat.index
-  · subst i
-    exact Worker.Engine.as_nat own t e c hst x
-  by_cases member : i = Engine.conv_loop0.index
-  · subst i
-    exact Worker.Engine.conv_loop0 own t e c hst x
-  by_cases member : i = Engine.conv.index
-  · subst i
-    exact Worker.Engine.conv own t e c hst x
-  by_cases member : i = Engine.whnf_walk.index
-  · subst i
-    exact Worker.Engine.whnf_walk own t e c hst x
-  by_cases member : i = Engine.whnf.index
-  · subst i
-    exact Worker.Engine.whnf own t e c hst x
-  by_cases member : i = Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.index
-  · subst i
-    exact Worker.Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once own t e c hst x
-  by_cases member : i = Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.index
-  · subst i
-    exact Worker.Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once own t e c hst x
-  by_cases member : i = Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.index
-  · subst i
-    exact Worker.Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once own t e c hst x
-  by_cases member : i = Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.index
-  · subst i
-    exact Worker.Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once own t e c hst x
-  by_cases member : i = Engine.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.index
-  · subst i
-    exact Worker.Engine.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once own t e c hst x
-  by_cases member : i = Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once.index
-  · subst i
-    exact Worker.Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once own t e c hst x
-  by_cases member : i = Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once.index
-  · subst i
-    exact Worker.Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once own t e c hst x
-  by_cases member : i = Engine.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index
-  · subst i
-    exact Worker.Engine.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once own t e c hst x
-  by_cases member : i = reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.index
-  · subst i
-    exact Worker.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once own t e c hst x
-  by_cases member : i = Engine.eval_app_loop2.index
-  · subst i
-    exact Worker.Engine.eval_app_loop2 own t e c hst x
-  by_cases member : i = Engine.eval_app_loop3.index
-  · subst i
-    exact Worker.Engine.eval_app_loop3 own t e c hst x
-  by_cases member : i = Engine.eval_app_loop4.index
-  · subst i
-    exact Worker.Engine.eval_app_loop4 own t e c hst x
-  by_cases member : i = Engine.conv_pis.index
-  · subst i
-    exact Worker.Engine.conv_pis own t e c hst x
-  by_cases member : i = Engine.conv_lambdas.index
-  · subst i
-    exact Worker.Engine.conv_lambdas own t e c hst x
-  by_cases member : i = Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index
-  · subst i
-    exact Worker.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut own t e c hst x
-  by_cases member : i = Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index
-  · subst i
-    exact Worker.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut own t e c hst x
+  suffices iota : ∀ y, MBodySpec (workerSpec own t e c)
+      (workerSpec own t e c Engine.iota.index y) (members Engine.iota.index y) by
+    revert x i
+    worker_dispatch own, t, e, c, hst with iota
   sorry
 
 private theorem worker_run (own : Option InputId) (t : term.Terms) (e : env.Environment) (c : synthetic.Context)
