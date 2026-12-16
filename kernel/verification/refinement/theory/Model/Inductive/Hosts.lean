@@ -2245,29 +2245,23 @@ private theorem openTerm_gadgetArg_prune_rename {ν : Renaming} {S : List Name} 
     | const h ls =>
       cases h with
       | name n =>
-        cases ls with
+        cases args with
         | nil => rfl
-        | cons u us =>
-          cases us with
-          | cons _ _ => rfl
+        | cons a rest =>
+          cases rest with
           | nil =>
-            cases args with
-            | nil => rfl
-            | cons a rest =>
-              cases rest with
-              | nil =>
-                have hnS : n ∈ S := hxS n ((openTerm_spine_allNames x n).mpr (Or.inl (by rw [hsp1]; exact List.mem_singleton_self _)))
-                simp only [OpenTerm.rename, OpenTermH.mapHead, SessionHead.rename, List.map_cons, List.map_nil]
-                rw [list_contains_filter_map_rename hkeepU hnS]
-                cases unary.contains n <;> rfl
-              | cons b rest' =>
-                cases rest' with
-                | nil =>
-                  have hnS : n ∈ S := hxS n ((openTerm_spine_allNames x n).mpr (Or.inl (by rw [hsp1]; exact List.mem_singleton_self _)))
-                  simp only [OpenTerm.rename, OpenTermH.mapHead, SessionHead.rename, List.map_cons, List.map_nil]
-                  rw [list_contains_filter_map_rename hkeepB hnS]
-                  cases binary.contains n <;> rfl
-                | cons _ _ => rfl
+            have hnS : n ∈ S := hxS n ((openTerm_spine_allNames x n).mpr (Or.inl (by rw [hsp1]; exact List.mem_singleton_self _)))
+            simp only [OpenTerm.rename, OpenTermH.mapHead, SessionHead.rename, List.map_cons, List.map_nil]
+            rw [list_contains_filter_map_rename hkeepU hnS]
+            cases unary.contains n <;> rfl
+          | cons b rest' =>
+            cases rest' with
+            | nil =>
+              have hnS : n ∈ S := hxS n ((openTerm_spine_allNames x n).mpr (Or.inl (by rw [hsp1]; exact List.mem_singleton_self _)))
+              simp only [OpenTerm.rename, OpenTermH.mapHead, SessionHead.rename, List.map_cons, List.map_nil]
+              rw [list_contains_filter_map_rename hkeepB hnS]
+              cases binary.contains n <;> rfl
+            | cons _ _ => rfl
       | priv _ => rfl
     | bound _ | free _ | sort _ | app _ _ | lam _ _ | pi _ _ | letE _ _ _ | proj _ _ _ | natLit _ | strLit _ => rfl
 
@@ -2283,33 +2277,27 @@ private theorem openTerm_gadgetArg_allNames {unary binary : List Name} {x y : Op
       cases c with
       | priv _ => cases h
       | name n =>
-        cases ls with
+        cases args with
         | nil => cases h
-        | cons u us =>
-          cases us with
-          | cons _ _ => cases h
+        | cons a rest =>
+          cases rest with
           | nil =>
-            cases args with
-            | nil => cases h
-            | cons a rest =>
-              cases rest with
-              | nil =>
-                dsimp only at h
-                split at h
-                · cases h
-                  intro m hm
-                  exact (openTerm_spine_allNames x m).mpr (Or.inr ⟨y, by rw [hsp]; exact List.mem_cons_self, hm⟩)
-                · cases h
-              | cons b rest' =>
-                cases rest' with
-                | nil =>
-                  dsimp only at h
-                  split at h
-                  · cases h
-                    intro m hm
-                    exact (openTerm_spine_allNames x m).mpr (Or.inr ⟨y, by rw [hsp]; exact List.mem_cons_self, hm⟩)
-                  · cases h
-                | cons _ _ => cases h
+            dsimp only at h
+            split at h
+            · cases h
+              intro m hm
+              exact (openTerm_spine_allNames x m).mpr (Or.inr ⟨y, by rw [hsp]; exact List.mem_cons_self, hm⟩)
+            · cases h
+          | cons b rest' =>
+            cases rest' with
+            | nil =>
+              dsimp only at h
+              split at h
+              · cases h
+                intro m hm
+                exact (openTerm_spine_allNames x m).mpr (Or.inr ⟨y, by rw [hsp]; exact List.mem_cons_self, hm⟩)
+              · cases h
+            | cons _ _ => cases h
     | bound _ | free _ | sort _ | app _ _ | lam _ _ | pi _ _ | letE _ _ _ | proj _ _ _ | natLit _ | strLit _ => cases h
 
 theorem unannotatesT_prune_rename {ν : Renaming} {S : List Name} {keepFn : Name → Bool}
