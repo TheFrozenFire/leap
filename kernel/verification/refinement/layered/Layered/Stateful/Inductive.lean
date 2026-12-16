@@ -34207,20 +34207,19 @@ private theorem blockStageCoreAtDeclareInductivesLoop {mode : BlockStageMode} {s
   · cases Result.ok_injective call1
     have empty : (sliceRest it.fst).zip (sliceRest it.snd) = List.nil := by
       rcases emptyRest with h | h <;> simp [h]
-    simp only [empty, List.map_nil, List.append_nil, List.not_mem_nil, false_implies, implies_true,
-      List.nodup_nil, and_true]
-    exact ⟨stage, ArenasExtend.refl _, ContextProgress.refl _, id⟩
-  · obtain ⟨d, cloneDecl, call1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call1
-    obtain ⟨idCtors, cloneIdCtors, call1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call1
-    obtain ⟨idAll, cloneIdAll, call1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call1
-    obtain ⟨identity, mkIdentity, call1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call1
-    obtain ⟨head, readHead, call1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call1
-    obtain ⟨rowCtors, cloneCtors, call1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call1
-    obtain ⟨rowNames, cloneNames, call1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call1
-    obtain ⟨⟨r, s₁⟩, insert, call1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call1
-    simp only [Aeneas.Std.uncurry_apply_pair] at call1
+    simp only [empty, List.map_nil, List.append_nil]
+    exact ⟨stage, ArenasExtend.refl _, rfl, rfl, ContextProgress.refl _, id, List.nodup_nil, fun _ h => nomatch h⟩
+  · obtain ⟨d, cloneDecl, call2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call1
+    obtain ⟨idCtors, cloneIdCtors, call3⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call2
+    obtain ⟨idAll, cloneIdAll, call4⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call3
+    obtain ⟨identity, mkIdentity, call5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call4
+    obtain ⟨head, readHead, call6⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call5
+    obtain ⟨rowCtors, cloneCtors, call7⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call6
+    obtain ⟨rowNames, cloneNames, call8⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call7
+    obtain ⟨⟨r, s₁⟩, insert, callNext⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call8
+    simp only [Aeneas.Std.uncurry_apply_pair] at callNext
     cases r with
-    | Err e => cases (Prod.mk.inj (Result.ok_injective call1)).1
+    | Err e => cases (Prod.mk.inj (Result.ok_injective callNext)).1
     | Ok u =>
       cases u
       cases decl_clone_eq cloneDecl
@@ -34249,7 +34248,7 @@ private theorem blockStageCoreAtDeclareInductivesLoop {mode : BlockStageMode} {s
       have progress₁ := (insert_decl_frame insertRow).2
       obtain ⟨table, tables, total, route⟩ := stage.reads
       obtain ⟨stage', tailGrow, tailTerms, tailNames, tailProgress, tailCached, tailNodup, tailFresh⟩ :=
-        ih nextIt s₁ s' call1 (ds ++ [row]) stage₁
+        ih nextIt s₁ s' callNext (ds ++ [row]) stage₁
         (fun i mem => by rw [termEq, nameEq]; exact formers i (List.mem_cons_of_mem _ mem))
         (fun n mem => by rw [nameEq]; exact allNames n mem)
         (termEq.symm ▸ resBound)
@@ -34605,8 +34604,7 @@ private theorem block_public_declare_formers {s cur fState : parse.Input}
   have live : EnvOK fState.t fState.env synthetic.Context.LIVE (rowsAfter g.rows (List.nil ++ ds)) := by
     rw [terms, List.nil_append, ← rowsEq]
     exact live'
-  have hreads0 := BlockStageCoreAt.reads (mode := .outer) hmid.toBlockStageCore
-  obtain ⟨table₀, -, -, -⟩ := hreads0
+  obtain ⟨table₀, -, htotal₀, hroute₀⟩ := BlockStageCoreAt.reads (mode := .outer) hmid.toBlockStageCore
   have kept : RowsKept cur.env fState.env := by
     intro n row read
     have hit := Result.ok_injective ((table₀.map n).symm.trans read)
@@ -34626,6 +34624,7 @@ private theorem block_public_declare_formers {s cur fState : parse.Input}
   have cachedF : CachedContextOK fState := cache cachedCur
   have storeInv := block_reset_inv cachedF.2.1 (fun W hn => invReset W fState.env hn)
   have fStage : BlockStageNeutral s g rows ds fState store := by
+    change BlockStageAt .outer s g rows ds fState store
     simpa only [List.nil_append] using
       BlockStageAt.append_rows (mode := .outer) (ds := List.nil) (new := ds)
         hmid fCore progress fresh rowsIn facts live held cachedF storeInv
@@ -34644,7 +34643,7 @@ private theorem block_public_declare_formers {s cur fState : parse.Input}
     runOK.2.2.2.1 (rows := g.rows) table₀ table' sub (by
       intro d hd v h
       obtain ⟨i, _, l, _, rfl⟩ := members d hd
-      intro eq; cases eq) cachedCur cachedF hreads0.2.2.1 hreads0.2.2.2
+      intro eq; cases eq) cachedCur cachedF htotal₀ hroute₀
   exact ⟨fStage, grow, terms, namesEq, progress, afterGad, nodup, fresh⟩
 
 private theorem ctorTele_end_not_pi {σ : Type} {nodes : Nat → Option expr_ast.Node}
@@ -34788,6 +34787,7 @@ private theorem block_public_check_ctors_run {s fState cState : parse.Input}
     (hinputs : BlockStageSafeInputs fState inds ctors first)
     (hnames : names.val = inds.val.map (·.d.name))
     (hprimRoots : BlockPrimaryRoots roots)
+    (habsInds : BlockFormerAbsent g inds)
     (hnonemptyB : 0 < b.types.length)
     (hfirstTy : DenotesTerm fState first.d.ty (b.types[0]'hnonemptyB).sig.type)
     (hres : DenotesLevel fState res result)
@@ -34916,62 +34916,25 @@ private theorem block_public_check_ctors_run {s fState cState : parse.Input}
       have headEqF : block_head fState (fun _ => .anonymous) 0 = block_head cStateTmp (fun _ => .anonymous) 0 := by
         funext i
         unfold block_head
-        change (match queryDecodeName fState i with | some n => .name n | none => .name .anonymous) =
-          (match queryDecodeName cStateTmp i with | some n => .name n | none => .name .anonymous)
+        change (match queryDecodeName fState i with | some n => SessionHead.name n | none => SessionHead.name .anonymous) =
+          (match queryDecodeName cStateTmp i with | some n => SessionHead.name n | none => SessionHead.name .anonymous)
         rfl
       obtain ⟨gExp, hfindExp, hgu, hgb⟩ := hgadgets
+      have hfind0 : inductive.Gadgets.find ck.en.t ck.en.env ck.en.context = .ok gExp := by
+        rw [startT, startE, startCtx]; exact hfindExp
+      have hgadOkExp : GadgetsOK fState.t (rowsAfter g.rows ds) gExp :=
+        startT ▸ gadgets_find_ok outer0.env.table hfind0
       have hGadExp : (∀ i, some i ∈ gExp.unary.val ↔ ∃ n ∈ unary, block_head fState (fun _ => .anonymous) 0 i = .name n) ∧
-          (∀ i, some i ∈ gExp.binary.val ↔ ∃ n ∈ binary, block_head fState (fun _ => .anonymous) 0 i = .name n) := by
-        constructor
-        · intro i
-          constructor
-          · intro hi
-            have hi' : i ∈ gExp.unary.val.filterMap id := List.mem_filterMap.mpr ⟨some i, hi, rfl⟩
-            obtain ⟨n, hn, hdn⟩ := Layered.Check.forall₂_mem_left hgu hi'
-            refine ⟨n, hn, ?_⟩
-            simp [block_head, queryDecodeName_of hdn]
-          · rintro ⟨n, hn, hEq⟩
-            obtain ⟨i', hi', hdn⟩ := Layered.Check.forall₂_mem_right hgu hn
-            obtain ⟨o, ho, hoid⟩ := List.mem_filterMap.mp hi'
-            cases o with | none => cases hoid | some j =>
-            cases Option.some.inj hoid
-            have hdn' : DenotesName fState i n := by
-              unfold block_head at hEq
-              cases hq : queryDecodeName fState i with
-              | none => simp [hq] at hEq
-              | some m =>
-                simp only [hq] at hEq
-                cases SessionHead.name.inj hEq
-                exact queryDecodeName_denotes hq
-            have : i = j := DenotesName.inj fPhys.keys hdn' hdn
-            exact this ▸ ho
-        · intro i
-          constructor
-          · intro hi
-            have hi' : i ∈ gExp.binary.val.filterMap id := List.mem_filterMap.mpr ⟨some i, hi, rfl⟩
-            obtain ⟨n, hn, hdn⟩ := Layered.Check.forall₂_mem_left hgb hi'
-            refine ⟨n, hn, ?_⟩
-            simp [block_head, queryDecodeName_of hdn]
-          · rintro ⟨n, hn, hEq⟩
-            obtain ⟨i', hi', hdn⟩ := Layered.Check.forall₂_mem_right hgb hn
-            obtain ⟨o, ho, hoid⟩ := List.mem_filterMap.mp hi'
-            cases o with | none => cases hoid | some j =>
-            cases Option.some.inj hoid
-            have hdn' : DenotesName fState i n := by
-              unfold block_head at hEq
-              cases hq : queryDecodeName fState i with
-              | none => simp [hq] at hEq
-              | some m =>
-                simp only [hq] at hEq
-                cases SessionHead.name.inj hEq
-                exact queryDecodeName_denotes hq
-            have : i = j := DenotesName.inj fPhys.keys hdn' hdn
-            exact this ▸ ho
+          (∀ i, some i ∈ gExp.binary.val ↔ ∃ n ∈ binary, block_head fState (fun _ => .anonymous) 0 i = .name n) :=
+        ⟨block_gadget_public fPhys.keys habsInds (fun a => a.elim0) hgu hgadOkExp.1,
+         block_gadget_public fPhys.keys habsInds (fun a => a.elim0) hgb hgadOkExp.2⟩
       obtain ⟨raw0, hraw0⟩ := outer0.store.terms.decodes _ tyIn
       have hdec0 : block_decode (block_head fState (fun _ => .anonymous) 0) L raw0 =
           roots.former ⟨0, Nat.lt_of_lt_of_le hnonemptyB (Nat.le_add_right ..)⟩ := by
         have hprim0 := hprimRoots ⟨0, hnonemptyB⟩
-        rw [hprim0]
+        have hfinEq : (⟨0, Nat.lt_of_lt_of_le hnonemptyB (Nat.le_add_right ..)⟩ : Fin (memberCountT b reg)) =
+            Fin.castAdd reg.length ⟨0, hnonemptyB⟩ := Fin.ext rfl
+        rw [hfinEq, hprim0]
         exact block_root_decode (priv := fun _ => .anonymous) (fun a => a.elim0) decodeLF
           (fun _ _ a => a.elim0) (fun _ h => by simp [OpenTerm.mentions] at h)
           (by simpa [OpenTerm.close_toOpen] using hfirstTy) (startT ▸ hraw0)
@@ -34979,8 +34942,6 @@ private theorem block_public_check_ctors_run {s fState cState : parse.Input}
           ck.en.locals.val.length P := by
         rw [hdec0, startLoc, List.length_nil]
         exact hparamOpen (Nat.lt_of_lt_of_le hnonemptyB (Nat.le_add_right ..))
-      have hfind0 : inductive.Gadgets.find ck.en.t ck.en.env ck.en.context = .ok gExp := by
-        rw [startT, startE, startCtx]; exact hfindExp
       unfold inductive.param_locals at hopen
       obtain ⟨G1, qs, post1, gad1, cache1, opened1, free1, hmap1⟩ :=
         paramLocalsLoopOk hGadExp _ _ _ _ _ hopen params ck1 rfl G0 Δ₀ valid0 outer0
@@ -35032,21 +34993,24 @@ private theorem block_public_check_ctors_run {s fState cState : parse.Input}
             obtain ⟨hfree, tyH, hslot, htyDen⟩ := HostBridge.forall₂_getElem hP' i hiP hi1
             obtain ⟨tyH', valO, hcell, hslot', htyRaw⟩ := HostBridge.forall₂_getElem opened2.1 i hiP hiQ
             have hidxEq : P'[i].1 = (qs[i]).1.val := by
-              cases hfree with | free hc =>
-              exact congrArg UScalar.val (Option.some.inj (hc.symm.trans hcell) |> fun h => by cases h; rfl)
+              obtain ⟨xi, hc, hxi⟩ := former_free hfree
+              have hEqXi : xi = (qs[i]).1 := by
+                have := Option.some.inj (hc.symm.trans hcell)
+                cases this; rfl
+              rw [hxi, hEqXi]
             rw [hidxEq] at hslot
             obtain ⟨rfl, _⟩ := Prod.mk.inj (Option.some.inj (hslot.symm.trans hslot'))
             have hclose := block_root_decode (s := cStateTmp) (priv := fun _ => .anonymous)
               (fun a => a.elim0) decodeL (fun _ _ a => a.elim0)
               (fun _ h => by simp [OpenTerm.mentions] at h)
-              (by simpa [OpenTerm.close_toOpen] using htyDen) htyRaw
+              (by rw [OpenTerm.close_toOpen]; exact htyDen) htyRaw
             have htyEq : P'[i].2 = block_decode (block_head fState (fun _ => .anonymous) 0) L (qs[i]).2 := by
               rw [headEqF]
               exact (hclose.trans (hpubP' _ (List.getElem_mem hi1))).symm
             simp only [List.getElem_map, block_binder]
             exact Prod.ext hidxEq htyEq
         exact hPEq ▸ hP'
-      refine ⟨cStage, grow, rfl, hgadgets.grow grow, ck2, params, shapes, G2, Δ₀, ul, qs,
+      refine ⟨cStage, grow, rfl, BlockStageGadgets.grow hgadgets grow, ck2, params, shapes, G2, Δ₀, ul, qs,
         rfl, rfl, post.env.trans startE, post.context.trans startCtx, post.known.trans startKn,
         post.inv, psEq, safeΔ, partΔ, eval1.mono post2.xL, opened2, free2, pids, hparamsC, hcache2, ?_⟩
       exact certs.imp fun _ _ ⟨c0, ec0, cc0, cert⟩ =>
@@ -35121,7 +35085,7 @@ private theorem block_public_check_occurrences_run {s cState oState : parse.Inpu
   have ckInitPhys : EnginePhysOK (rowsAfter g.rows ds) ckInit.en := by
     obtain ⟨hpT, hpN⟩ := initPhys
     exact ⟨⟨hpT.terms, hpT.storeTerms, startT.symm ▸ hnst.terms.locals, hpT.frozen, hpT.failureExpr⟩,
-      ⟨hpN.tNames, hpN.storeNames, hpN.envRows, hpN.envNames, hpN.keys, hpN.known⟩⟩
+      ⟨hpN.tNames, hpN.storeNames, hpN.envRows, hpN.envNames, hpN.keys, hpN.known, hpN.ctxNames, hpN.params, hpN.failureNames⟩⟩
   have loopF := checkOccurrencesLoopPhys (rowsAfter g.rows ds) _ _ _ _ ckInit _ _ _ _ _ _ _ _ _ _ _ _
     _ hloop ckInitPhys
   reduce_lets loopF
@@ -35142,9 +35106,10 @@ private theorem block_public_check_occurrences_run {s cState oState : parse.Inpu
     startE startCtx knownStart post
   have hgen : c2.en.s.generation = some cState.context.generation :=
     post.generation.trans ((checker_with_safety_generation hstart).trans (stage_store_generation hstage))
-  exact ⟨oStage, grow, rfl, hgen, hgadgets.grow grow, c2, G2, Δ, rfl, rfl,
+  exact ⟨oStage, grow, rfl, hgen, BlockStageGadgets.grow hgadgets grow, c2, G2, Δ, rfl, rfl,
     post.env.trans startE, post.context.trans startCtx, post.known.trans startKn,
-    post.locals, post.inv, psEq, safeΔ, partΔ, fun p hp => hreplays p (by simpa [sliceRest] using hp)⟩
+    post.locals, post.inv, psEq, safeΔ, partΔ, fun p hp => hreplays p (by
+      simpa [sliceRest, SharedAVec.slice, alloc.vec.Vec.deref] using hp)⟩
 
 private theorem block_public_row_lookup {s cur : parse.Input} {k : Model.K} {g : RepGhost}
     {rows : List Model.Row} {b : BlockDecl} {inds : Slice inductive.Ind} {first : inductive.Ind}
@@ -35168,9 +35133,9 @@ private theorem block_public_row_lookup {s cur : parse.Input} {k : Model.K} {g :
   · left
     obtain ⟨⟨ind, l⟩, pair, hrowEq⟩ := List.mem_map.mp mem
     have hindEq : d.name = ind.d.name := by rw [← hrowEq]; rfl
-    obtain ⟨t, ht, hread⟩ := Layered.Check.forall₂_mem_left hden (List.of_mem_zip pair).1
+    obtain ⟨t, hread, ht⟩ := Layered.Check.forall₂_mem_left hden (List.of_mem_zip pair).1
     refine List.mem_map.mpr ⟨t, ht, ?_⟩
-    exact (DenotesName.functional hread ((key.trans hindEq).symm ▸ named)).symm
+    exact (DenotesName.functional hread ((key.symm.trans hindEq).symm ▸ named)).symm
 
 private theorem openTermH_levelsIn_close {ps : List Model.Name} {priv priv' : Nat → Model.Name}
     {t : OpenTerm} :
@@ -35549,10 +35514,10 @@ private theorem block_public_occ_peel {ζ : Sigs} {E : Env ζ}
     simp only [Roles.head, Bind.bind, coord, Option.bind_some, Roles.denote, Option.map_eq_some_iff] at hhead
     obtain ⟨usEv, hfun, rfl⟩ := hhead
     have hlsLen : ls.length = J.nlevels := by
-      unfold listToFinFun at hfun; split at hfun; · assumption; · cases hfun
+      simp only [listToFinFun] at hfun; split at hfun; · assumption; · cases hfun
     have husLen : us.length = J.nlevels := hls.length_eq.trans hlsLen
     have husEv : ∀ i : Fin J.nlevels, usEv i = ls[i.val]'(by rw [hlsLen]; exact i.isLt) := by
-      unfold listToFinFun at hfun; split at hfun
+      simp only [listToFinFun] at hfun; split at hfun
       · cases Option.some.inj hfun; intro i; rfl
       · cases hfun
     have hysLen : ys.length = J.nparams := hys.length_eq.symm.trans hargsLen
@@ -35756,7 +35721,8 @@ private theorem block_public_ctor_witness_restored {s : parse.Input} {ck : check
       (ψ := localMapT (P.map Prod.fst ++ (ls g.val).filterMap fun i => ((pub.fields j c)[i.val]?).map Prod.fst) _)
       paired.length_eq transport keys fieldsEq unEq g (by omega) (by omega) loc haveRaw rs
     have baseEq : fe.params.map (Leap.SessionTheory.axEnvPrefix H.E fe.pub.A b.types.length (Nat.le_refl _)).sigs =
-        fe.paramsUp b.types.length := Leap.SessionTheory.axEnvPrefix_sigs ..
+        fe.paramsUp b.types.length :=
+      congrArg (fun p => fe.params.map p) (Leap.SessionTheory.axEnvPrefix_sigs ..)
     obtain ⟨hB, hΞ, hW, hΦ⟩ := block_fields_cast paired.length_eq
       (fe.params.map (Leap.SessionTheory.axEnvPrefix H.E fe.pub.A b.types.length (Nat.le_refl _)).sigs)
       Φ (fun g => ls g.val) (fun g => inc g.val) dom g
@@ -35764,7 +35730,7 @@ private theorem block_public_ctor_witness_restored {s : parse.Input} {ck : check
       block_field_recast paired.length_eq le conv tyD dw du.2 ds
     rw [hB, baseEq] at conv' rwri' run'
     rw [hΞ, baseEq] at tyD' rdom'
-    rw [hW] at conv' rwri'
+    rw [teleAt_teleOfFn, hW] at conv' rwri'
     rw [hΦ] at conv' run'
     exact ⟨conv', tyD', rwri', ⟨du.1, run'⟩, rdom'⟩
   have ann (g : Fin (pub.fields j c).length) :
@@ -36226,7 +36192,7 @@ private theorem block_queue_reg_reach_noPriv {k : Model.K} {b : BlockDecl} {ps s
     obtain ⟨closed, hclosed, hpeel⟩ := Option.bind_eq_some_iff.mp hbind
     exact dexprNoPriv_peelPis b.params (dexprNoPriv_of_toClosedDExpr hclosed) hpeel
   have hcatNP : ∀ (hd : SessionHead) ci,
-      (match hd with | .name n => (containers.find? (·.1 == n)).map Prod.snd | .priv _ => none) = some ci →
+      ((fun | .name n => (containers.find? (·.1 == n)).map Prod.snd | .priv _ => none) hd) = some ci →
       ∀ ss ∈ ci.siblingCtors, ∀ ct ∈ ss, DExprNoPriv ct := by
     intro hd ci hfind ss hss ct hct
     cases hd with
@@ -36237,9 +36203,9 @@ private theorem block_queue_reg_reach_noPriv {k : Model.K} {b : BlockDecl} {ps s
       have hci := hcat.2.2.1 (n', ci') hmem
       obtain ⟨_, _, hctLen, _, _, _, _, hsibs⟩ := hci
       obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hss
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hctors⟩ := hsibs ⟨j, hctLen ▸ hj⟩
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hcsLen, hctors⟩ := hsibs ⟨j, hctLen ▸ hj⟩
       obtain ⟨k', hk', rfl⟩ := List.getElem_of_mem hct
-      obtain ⟨_, _, _, _, _, _, _, _, hrcType⟩ := hctors ⟨k', by simpa using hk'⟩
+      obtain ⟨_, _, _, _, _, _, _, _, hrcType⟩ := hctors ⟨k', hcsLen.symm ▸ hk'⟩
       exact dexprNoPriv_of_toClosedDExpr hrcType
   have hreach := (replaceQueueAt_prune_rename (ν := Model.Renaming.id)
     (S := coneReach sp k.entries (.inductive b.params b.types) rs) (keepFn := fun _ => true)
@@ -36295,7 +36261,7 @@ private theorem block_open_frame_of_params {s : parse.Input} {en : nbe.Engine} (
       have hnil : ctxRecast paired.length_eq.symm (Nat.zero_add 0) ((teleTake (closedTele fe.params) 0 (Nat.zero_le _)).map step.sigs) = .nil := by
         have h : ∀ {ℓ₀ ℓ : Nat} (eq : ℓ₀ = ℓ) (A : Metalean.Ctx _ ℓ₀ 0 fe.np),
             ctxRecast eq (Nat.zero_add 0) ((teleTake (closedTele A) 0 (Nat.zero_le _)).map step.sigs) = .nil := by
-          intro ℓ₀ ℓ eq A; subst eq; rfl
+          intro ℓ₀ ℓ eq A; subst eq; rw [teleTake_zero]; rfl
         exact h paired.length_eq.symm fe.params
       rw [hnil]
       exact ⟨.nil, block_frame_nil⟩
@@ -36350,7 +36316,11 @@ private theorem block_open_frame_of_params {s : parse.Input} {en : nbe.Engine} (
     have h : ∀ {ℓ₀ ℓ : Nat} (eq : ℓ₀ = ℓ) (A : Metalean.Ctx _ ℓ₀ 0 fe.np),
         ctxRecast eq (Nat.zero_add fe.np) ((teleTake (closedTele A) fe.np (Nat.le_refl _)).map step.sigs) =
           ctxRecast eq rfl (A.map step.sigs) := by
-      intro ℓ₀ ℓ eq A; subst eq; rw [teleTake_full]; rfl
+      intro ℓ₀ ℓ eq A
+      subst eq
+      rw [teleTake_full]
+      unfold closedTele ctxRecast
+      simp [Metalean.Ctx.castEnd]
     exact h paired.length_eq.symm fe.params
   rwa [hfull] at hframe
 
@@ -36361,7 +36331,7 @@ private theorem dexprNoPriv_openTerm_mentions_priv {xs : List Nat} :
     if h : d ≤ i ∧ i - d < xs.length then .free (xs[xs.length - 1 - (i - d)]'(by omega)) else .bound i
   suffices ∀ (d : DExpr SessionHead) (k : Nat), DExprNoPriv d →
       ∀ a, OpenTerm.mentions [.priv a] ((OpenTerm.ofDExpr d).mapVars f (fun _ x => .free x) k) = false from
-    fun h a => this _ 0 h a
+    fun {d} h a => this d 0 h a
   intro d
   induction d with
   | bound i =>
@@ -36393,7 +36363,7 @@ private theorem dexprNoPriv_openTerm_mentions_priv {xs : List Nat} :
     cases hd with
     | «name» _ =>
       simp only [OpenTerm.ofDExpr, OpenTermH.mapVars, OpenTerm.mentions, List.contains,
-        List.elem_cons, List.elem_nil, Bool.or_false, Bool.false_or]
+        List.elem_cons, List.elem_nil]
       exact ih k (fun x => h (Or.inr x)) a
     | priv k' => exact (h (Or.inl ⟨k', rfl⟩)).elim
 
@@ -36593,7 +36563,7 @@ private theorem block_public_entry_host {s cur oState : parse.Input} {k : Model.
     exact (h.symm ▸ hps.map (Option.some_injective _) : (nst.ps.val.map (queryDecodeName oState)).Nodup).of_map _
   have habsInds : BlockFormerAbsent g inds := by
     intro i hi
-    obtain ⟨t, ht, hsig, -⟩ := Layered.Check.forall₂_mem_left hden.2.2.2.2.2.2.2.2 hi
+    obtain ⟨t, ⟨hsig, -⟩, ht⟩ := Layered.Check.forall₂_mem_left hden.2.2.2.2.2.2.2.2 hi
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ht
     obtain ⟨i', hi', -, -, -, hd, hm, hnm⟩ := hreg.2.2.2.1 (Fin.castAdd reg.length ⟨j, hj⟩)
     have hmemEq : memberHeadT b reg j = some (.name (b.types[j]).sig.name) := by
@@ -36614,11 +36584,12 @@ private theorem block_public_entry_host {s cur oState : parse.Input} {k : Model.
     | nil => rfl
     | cons h1 _ ih =>
       obtain ⟨x, hc, hx⟩ := former_free h1
-      simp [hc, hx, ih]
+      simp only [List.filterMap_cons, List.map_cons, hc, hx]
+      exact congrArg (List.cons _) ih
   intro closed supp host ν hosts _ _ privHost fe read parRead parSupp entryLvl hi hf
   have hdimsH := hDims closed supp host ν hosts (by assumption) (by assumption)
   obtain ⟨headOf, gen, namesEq, masked, hc, nat, str, keep, bare, B, resolve, pred, localHead, slots, decor, ext, agree⟩ :=
-    block_stage_agrees_pub (en := c2.en) (K := fun _ => True) (levelIds := nst.ps.val) (hpsnd := hpsnd)
+    block_stage_agrees_pub (mode := .outer) (en := c2.en) (K := fun _ => True) (levelIds := nst.ps.val) (hpsnd := hpsnd)
       hi hf hin oStage hce hcc hck hinv habsInds hidx hndInds hnames hinputs.2.2.1 hlists hfreshCtors hord hsp supp hosts
       closed hct (hden.2.2.2.2.2.2.2.2.imp fun _ _ h => h.1) hprimRoots hformerHeads (fun _ => hrootCone) hformerRows hformerLit hcommon hfirstPs read
   have physOK := (BlockStageCoreAt.checker (mode := .outer) oStage.toBlockStageCore).1
@@ -36630,7 +36601,8 @@ private theorem block_public_entry_host {s cur oState : parse.Input} {k : Model.
   let ρpub := axRoles host.ρ fe.pub.A (blockPublicNames b ν) hi hf _ (Nat.le_refl _)
   have he := namesEq.trans hnames
   have hpubCoords := block_stage_coords_pub (ρ := ρpub) (B := B) (hden.2.2.2.2.2.2.2.2.imp fun _ _ h => h.1.1) he resolve pred localHead
-  have hsupp := block_stage_support (ρ := ρpub) (B := B) (reg := List.nil) hc (fun ne => (ne rfl).elim) hpubCoords slots
+  have hsupp := block_stage_support (ρ := ρpub) (B := B) (reg := List.nil) hc (fun ne => (ne rfl).elim)
+    (fun n nm dec _ occ hit => hpubCoords n nm dec occ hit) slots
   have kept : ∀ n occ, B.resolve n = some occ → keepOfStage W C (queryDecodeName oState) (List.ofFn headOf) n = true := by
     intro n occ hit
     rw [resolve] at hit
@@ -36912,7 +36884,7 @@ private theorem block_public_uncond_checks {s cur fState cState oState : parse.I
     have hfst : ((ctors.val.filter (·.induct == inds.val[j.val].d.name)).zipIdx[c.val]'hcZ).1 = ctor := by
       simp [ctor]
     rw [hfst] at hcd
-    obtain ⟨sh, _, ck0, _, _, cert⟩ := Layered.Check.forall₂_mem_left hcertsC hctorMem
+    obtain ⟨sh, ⟨ck0, _, _, cert⟩, _⟩ := Layered.Check.forall₂_mem_left hcertsC hctorMem
     exact ⟨ctor, sh, ck0, hcd.1.2.2, cert⟩
   have hseedRefs : ∀ seeds', BlockSeeds b seeds' → BlockSeedRefs (logical k.entries) b seeds' := by
     intro seeds' hseeds nm hmem hnotPrim
@@ -36934,9 +36906,9 @@ private theorem block_public_uncond_checks {s cur fState cState oState : parse.I
     obtain ⟨rowD, hrowHit, hrowSafe, hrowTotal⟩ :=
       replayed_full_infer_safe_refs htable hΔ₀safe hinf (hck2t.symm ▸ hmentH)
     rcases block_public_row_lookup hin (BlockStageAt.checker (mode := .outer) cStage).2.1
-        (hdenCRows.imp fun _ _ h => h.1.1) hdenH hrowHit hrowSafe hrowTotal with hprim | ⟨r, hr, hrEq, -⟩
+        (hdenCRows.imp fun _ _ h => h.1.1) hdenH hrowHit hrowSafe hrowTotal with hprim | ⟨r, hr, hrEq, hrSafe, hrTotal⟩
     · exact (hnotPrim hprim).elim
-    · exact ⟨r, hr, hrEq⟩
+    · exact ⟨r, hr, hrEq, hrSafe, hrTotal⟩
   have hauxFree : BlockPublicCtorAuxFree b reg priv := by
     intro t ht cd hcd a hmem
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ht
@@ -36968,7 +36940,8 @@ private theorem block_public_uncond_checks {s cur fState cState oState : parse.I
     | nil => rfl
     | cons h1 _ ih =>
       obtain ⟨x, hc, hx⟩ := former_free h1
-      simp [hc, hx, ih]
+      simp only [List.filterMap_cons, List.map_cons, hc, hx]
+      exact congrArg (List.cons _) ih
   have hregChecked : BlockRegistryChecked k b ps reg := by
     have hper : ∀ a : Fin reg.length,
         (∀ l ∈ reg[a].key.rawLevels, (ULevel.ofRaw l).ParamsIn ps) ∧
@@ -36985,9 +36958,9 @@ private theorem block_public_uncond_checks {s cur fState cState oState : parse.I
         exact hoccDenCur.mono growFCO
       obtain ⟨τ, hinf⟩ := hreplaysO (nm, occ) (List.mem_of_getElem? hmap)
       have hsafeT := safeTerm_of_infer_full (Δ := { Δ2 with locals := Go2.locals Δ2.context }) hΔ2safe hinf.derives_current
-      have hlvls := HostBridge.physTermTree_levelsIn
-        (hunivs.imp fun _ _ h => queryDecodeName_of (h.mono growFCO))
-        (queryTermTree hc2t hoccDen) (hΔ2ps ▸ hsafeT.2.1)
+      have hpsO : List.Forall₂ (fun h nm => queryDecodeName oState h = some nm) nst.ps.val ps :=
+        hunivs.imp fun _ _ h => queryDecodeName_of (h.mono growFCO)
+      have hlvls := HostBridge.physTermTree_levelsIn hpsO (queryTermTree hc2t hoccDen) (hΔ2ps ▸ hsafeT.2.1)
       obtain ⟨hlvHead, hlvArgs⟩ := openTermH_apps_close_levelsIn.mp hlvls
       refine ⟨fun l hl => hlvHead _ (List.mem_map.mpr ⟨l, hl, rfl⟩), fun d hd => ?_, fun d hd nm hnm => ?_⟩
       · have hd1 := hlvArgs _ (List.mem_map.mpr ⟨_, List.mem_map.mpr ⟨d, hd, rfl⟩, rfl⟩)
@@ -37069,11 +37042,11 @@ private theorem block_public_build_ctors {s cur fState cState : parse.Input}
   have hnonemptyB : 0 < b.types.length :=
     hdenCRows.length_eq ▸ (List.getElem?_eq_some_iff.mp hinputs.2.1).1
   have hfirstP : first.params.val = b.params := by
-    have h0 := HostBridge.forall₂_getElem hdenCRows 0 (List.getElem?_eq_some_iff.mp hinputs.2.1).1 hnonemptyB
-    rw [← (List.getElem?_eq_some_iff.mp hinputs.2.1).2] at h0; exact h0.2.2.2.2.2.1
+    have h0 := (HostBridge.forall₂_getElem hdenCRows 0 (List.getElem?_eq_some_iff.mp hinputs.2.1).1 hnonemptyB).2.2.2.2.2.1
+    rwa [(List.getElem?_eq_some_iff.mp hinputs.2.1).2] at h0
   have habsIndsC : BlockFormerAbsent g inds := by
     intro i hi
-    obtain ⟨t, ht, hsig, -⟩ := Layered.Check.forall₂_mem_left hdenCRows hi
+    obtain ⟨t, ⟨hsig, -⟩, ht⟩ := Layered.Check.forall₂_mem_left hdenCRows hi
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ht
     obtain ⟨i', hi', -, -, -, hd, hm, hnm⟩ := hreg.2.2.2.1 (Fin.castAdd reg.length ⟨j, hj⟩)
     have hmemEq : memberHeadT b reg j = some (.name (b.types[j]).sig.name) := by simp [memberHeadT, hj]
@@ -37147,7 +37120,7 @@ private theorem block_public_build_ctors {s cur fState cState : parse.Input}
     rw [hfst] at hcd
     have hty : DenotesTerm cState ctor.d.ty (b.types[j]).ctors[c].sig.type := hcd.1.2.2
     have hfieldsEq : ctor.fields.val = (b.types[j]).ctors[c].fields := hcd.2.2.2.2.2.2.1
-    obtain ⟨sh, _, ck0, ec0, cc0, cert⟩ := Layered.Check.forall₂_mem_left hcertsC hctorMem
+    obtain ⟨sh, ⟨ck0, ec0, cc0, cert⟩, _⟩ := Layered.Check.forall₂_mem_left hcertsC hctorMem
     obtain ⟨i0, xs, qs, rfF, ef, rf, hi0, ⟨τ, u, hinf, hwh⟩, hrun, -, hwalk, hendRaw,
       idxPos, indices, indR, rr, hrr, hindR, hindName, hhead, hlen, hpars, hidxRead, -, -, hle, hfieldsC, -⟩ := cert
     cases Option.some.inj (hi0.symm.trans hinputs.2.1)
@@ -37222,7 +37195,7 @@ private theorem block_public_build_ctors {s cur fState cState : parse.Input}
       exact paired
     exact (h.symm ▸ hps.map (Option.some_injective _) : (nst.ps.val.map (queryDecodeName cState)).Nodup).of_map _
   obtain ⟨headOf, gen, namesEq, masked, hc, nat, str, keep, bare, B, resolve, pred, localHead, slots, decor, ext, agree⟩ :=
-    block_stage_agrees_pub (en := ck2.en) (K := fun _ => True) (levelIds := nst.ps.val) (hpsnd := hpsnd)
+    block_stage_agrees_pub (mode := .outer) (en := ck2.en) (K := fun _ => True) (levelIds := nst.ps.val) (hpsnd := hpsnd)
       hi hf hin cStage (hck2e.trans (congrArg parse.Input.env cEq).symm)
       (hck2c.trans (congrArg parse.Input.context cEq).symm)
       (hck2k.trans (congrArg (fun x : parse.Input => x.context.known) cEq).symm)
@@ -37237,7 +37210,8 @@ private theorem block_public_build_ctors {s cur fState cState : parse.Input}
   let ρpub := axRoles host.ρ fe.pub.A (blockPublicNames b ν) hi hf _ (Nat.le_refl _)
   have he := namesEq.trans hnames
   have hpubCoords := block_stage_coords_pub (ρ := ρpub) (B := B) (hdenCRows.imp fun _ _ h => h.1.1) he resolve pred localHead
-  have hsupp := block_stage_support (ρ := ρpub) (B := B) (reg := List.nil) hc (fun ne => (ne rfl).elim) hpubCoords slots
+  have hsupp := block_stage_support (ρ := ρpub) (B := B) (reg := List.nil) hc (fun ne => (ne rfl).elim)
+    (fun n nm dec _ occ hit => hpubCoords n nm dec occ hit) slots
   have kept : ∀ n occ, B.resolve n = some occ → keepOfStage W C (queryDecodeName cState) (List.ofFn headOf) n = true := by
     intro n occ hit
     rw [resolve] at hit
@@ -37387,9 +37361,18 @@ private theorem block_stage_public {s cur fState cState oState out : parse.Input
   have hnonemptyB : 0 < b.types.length :=
     hdenRows.length_eq ▸ (List.getElem?_eq_some_iff.mp hinputs.2.1).1
   have hfirstTyF : DenotesTerm fState first.d.ty (b.types[0]'hnonemptyB).sig.type := by
-    have h0 := HostBridge.forall₂_getElem hdenRows 0 (List.getElem?_eq_some_iff.mp hinputs.2.1).1 hnonemptyB
-    rw [← (List.getElem?_eq_some_iff.mp hinputs.2.1).2] at h0
-    exact h0.1.2.2.mono growF
+    have h0 := (HostBridge.forall₂_getElem hdenRows 0 (List.getElem?_eq_some_iff.mp hinputs.2.1).1 hnonemptyB).1.2.2
+    rw [(List.getElem?_eq_some_iff.mp hinputs.2.1).2] at h0
+    exact h0.mono growF
+  have habsInds : BlockFormerAbsent g inds := by
+    intro i hi
+    obtain ⟨t, ⟨hsig, -⟩, ht⟩ := Layered.Check.forall₂_mem_left hdenRows hi
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ht
+    obtain ⟨i', hi', -, -, -, hd, hm, hnm⟩ := hreg.2.2.2.1 (Fin.castAdd reg.length ⟨j, hj⟩)
+    have hmemEq : memberHeadT b reg j = some (.name (b.types[j]).sig.name) := by simp [memberHeadT, hj]
+    rw [hmemEq] at hm; cases Option.some.inj hm
+    have heq := DenotesName.inj hmidPhys.keys hsig.1 hnm
+    rw [heq]; exact habsent i' (List.mem_of_getElem? hi')
   have hinputsF : BlockStageSafeInputs fState inds ctors first := by
     refine ⟨⟨fun i hi => ⟨fTerms ▸ (hinputs.1.1 i hi).1, fNames ▸ (hinputs.1.1 i hi).2⟩,
       fun c hc => ⟨fTerms ▸ (hinputs.1.2 c hc).1, fNames ▸ (hinputs.1.2 c hc).2⟩⟩,
@@ -37399,7 +37382,7 @@ private theorem block_stage_public {s cur fState cState oState out : parse.Input
   obtain ⟨cStage, growC, cEq, cGad, ck2, params2, shapes2, G2, Δ₀, ul2, pqs2,
       hck2t, hck2s, hck2e, hck2c, hck2k, hinvC, hΔ₀ps, hΔ₀safe, hΔ₀part, heval2,
       hopened2, hfree2, hpids2, hparamsC, hcacheC, hcertsC⟩ :=
-    block_public_check_ctors_run fStage hnstF hinputsF hnames hprimRoots hnonemptyB hfirstTyF
+    block_public_check_ctors_run fStage hnstF hinputsF hnames hprimRoots habsInds hnonemptyB hfirstTyF
       (hres.mono growF) (hlevels.imp fun _ _ h => h.mono growF) fGad hsafe hnp hparamDims.1
       hparamOpen hpublicP hctors
   have growFC := growF.trans growC
@@ -37423,7 +37406,7 @@ private theorem block_stage_public {s cur fState cState oState out : parse.Input
       by rw [oEq, cEq, fNames]; exact hd.2⟩
   have hfactsO : ∀ c ∈ ctors.val, DeclFacts oState.t oState.env c.d ∧ c.fields.val ≤ 2 ^ 32 := by
     intro c hc
-    obtain ⟨_, _, _, _, cert⟩ := Layered.Check.forall₂_mem_left hcertsC hc
+    obtain ⟨_, ⟨_, _, _, cert⟩, _⟩ := Layered.Check.forall₂_mem_left hcertsC hc
     obtain ⟨hu, hp, -⟩ := hinputs.2.2.2 c hc
     exact ⟨⟨termClosed_mono (hclosedCtors c hc) growFCO.2.2.1, fun _ _ _ => ⟨hu, hp⟩,
       (hwfO c hc).2.1.1⟩, (ctor_metadata cert).1⟩
@@ -37447,7 +37430,7 @@ private theorem block_stage_public {s cur fState cState oState out : parse.Input
     rw [← block_former_names hidx]; exact fNodup
   have hlists : ∀ i ∈ inds.val, i.ctors.val = (ctors.val.filter (·.induct == i.d.name)).map (·.d.name) := by
     intro i hi
-    obtain ⟨_, _, _, _, _, _, hl, -⟩ := Layered.Check.forall₂_mem_left hdenRows hi
+    obtain ⟨_, ⟨_, _, _, _, hl, -⟩, _⟩ := Layered.Check.forall₂_mem_left hdenRows hi
     exact hl
   obtain ⟨hseedRefs, hauxFree, hregChecked⟩ :=
     block_public_uncond_checks hin cStage oStage growFC growFCO cEq oEq hreg hrootScope habsent
