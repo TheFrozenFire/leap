@@ -463,7 +463,7 @@ private theorem flushPhysical_congr_blocks {s : parse.Input} {blks : alloc.vec.V
     FlushPhysical { s with views := { s.views with installed_blocks := blks } } rows :=
   ⟨h.terms, h.termNames, h.envRows, h.keys, h.envNames, h.envHandles, h.quotValid,
     h.unleased, h.compactNone, h.levelMapBase, h.hintIndex, h.depsTail,
-    h.nameMapFlat, h.declsFlat, h.localFlatNone, h.closuresFlat⟩
+    h.nameMapFlat, h.declsFlat, h.closuresFlat⟩
 
 private theorem flushInput_congr_blocks {s : parse.Input} {blks : alloc.vec.Vec (alloc.vec.Vec U32)}
     {k : Model.K} {g : RepGhost}
@@ -3060,7 +3060,6 @@ private theorem rollback_prepublish_outer
     marks := hdummyMarks
     caches := ⟨hrep'.caches.baseHolder, hrep'.caches.constant⟩
     localFlatNone := hrep'.views.localFlatNone
-    copyMapsUnpacked := hrep'.views.copyMapsUnpacked
     closuresFlatOK := hrep'.views.viewsBases.2 }
   have htx : s'.transaction = some mcp.publication.owner := by
     rw [hrep'.marks.transaction, hgMarks]; simp [EnterViewProof.clearMarkDeps, hsmOutCp]
