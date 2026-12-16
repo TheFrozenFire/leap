@@ -38,10 +38,6 @@ theorem pi_teleRecast {ζ : Sigs} {ℓ a a' b b' : Nat} (ha : a = a') (hb : b = 
     (t : Expr ζ ℓ b) : (teleRecast ha hb Δ).pi (exprRecast rfl hb t) = exprRecast rfl ha (Δ.pi t) := by
   subst ha hb; rfl
 
-theorem typeEq_recast {ζ : Sigs} {E : Env ζ} {ℓ n n' : Nat} (h : n = n') {Γ : Metalean.Ctx ζ ℓ 0 n}
-    {A B : Expr ζ ℓ n} (hAB : E[Γ] ⊢ A ≡ B typ) :
-    E[ctxRecast rfl h Γ] ⊢ exprRecast rfl h A ≡ exprRecast rfl h B typ := by
-  subst h; exact hAB
 
 /-- Π types over telescopes of the same length whose binder counts differ by an equation are convertible only binder
 by binder. -/

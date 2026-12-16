@@ -1102,30 +1102,7 @@ theorem publicRuleRedexRet_instL {ζ : Sigs} (E : Env ζ) {ι : IndSig}
     congr 2
     exact Inductive.auxLevels_instL (I := (E.get η).block) (a := a) (ls := ls) (ls' := lsFun)
 
-theorem publicRuleRedexPiType_instL {ζ : Sigs} (E : Env ζ) {ι : IndSig}
-    (η : Head ζ (.inductive ι)) {ℓ₁ ℓ₂ : Nat} (ls : Fin ι.nlevels → Level ℓ₁) (l : Level ℓ₁)
-    (d : IndBlockDecor E η) (t : ι.SortIdx) (c : Fin (ι.allNctors t)) (lsFun : Param ℓ₁ → Level ℓ₂) :
-    (Leap.EndStatement.publicRuleRedexPiType E η ls l d t c){lsFun} =
-      Leap.EndStatement.publicRuleRedexPiType E η (fun i => (ls i){lsFun}) (l{lsFun}) d t c := by
-  unfold Leap.EndStatement.publicRuleRedexPiType
-  rw [Metalean.Ctx.pi_instL, publicRuleRedexCtx_instL, publicRuleRedexRet_instL]
 
-theorem publicRuleSaturatedRedex_instL {ζ : Sigs} (E : Env ζ) {ι : IndSig}
-    (η : Head ζ (.inductive ι)) {ℓ₁ ℓ₂ : Nat} (ls : Fin ι.nlevels → Level ℓ₁) (l : Level ℓ₁)
-    (d : IndBlockDecor E η) (t : ι.SortIdx) (c : Fin (ι.allNctors t)) (lsFun : Param ℓ₁ → Level ℓ₂) :
-    (Leap.EndStatement.publicRuleSaturatedRedex E η ls l d t c){lsFun} =
-      Leap.EndStatement.publicRuleSaturatedRedex E η (fun i => (ls i){lsFun}) (l{lsFun}) d t c := by
-  unfold Leap.EndStatement.publicRuleSaturatedRedex
-  rw [← recrHeadSpecWithPerm_instL]
-  cases t with
-  | inl s₀ =>
-    simp only [Expr.instL_app, Expr.instL_apps, Expr.wkClosed_instL, Metalean.Checker.Value.HeadSpec.term_instL, Env.allTargetIndex_instL,
-      Expr.inst_ctor, Expr.inst_var, InstLevel.inst_tuple]
-  | inr a =>
-    simp only [Expr.instL_app, Expr.instL_apps, Expr.wkClosed_instL, Metalean.Checker.Value.HeadSpec.term_instL, Env.allTargetIndex_instL,
-      Expr.inst_ctor, Expr.inst_var, InstLevel.inst_tuple, Inductive.auxParams_instL]
-    congr 2
-    exact Inductive.auxLevels_instL (I := (E.get η).block) (a := a) (ls := ls) (ls' := lsFun)
 
 
 

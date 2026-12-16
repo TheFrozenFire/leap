@@ -18,20 +18,6 @@ namespace Layered.Check
 def partitionOrder (k : Nat) (rec : Fin k → Bool) : List (Fin k) :=
   (List.finRange k).filter (fun j => !rec j) ++ (List.finRange k).filter rec
 
-theorem partitionOrder_length (k : Nat) (rec : Fin k → Bool) : (partitionOrder k rec).length = k := by
-  have h := List.length_eq_length_filter_add (l := List.finRange k) rec
-  simp only [partitionOrder, List.length_append, List.length_finRange] at h ⊢
-  omega
-
-theorem mem_partitionOrder (k : Nat) (rec : Fin k → Bool) (j : Fin k) : j ∈ partitionOrder k rec := by
-  cases h : rec j <;> simp [partitionOrder, h]
-
-theorem partitionOrder_nodup (k : Nat) (rec : Fin k → Bool) : (partitionOrder k rec).Nodup := by
-  refine List.nodup_append.mpr ⟨(List.nodup_finRange k).filter _, (List.nodup_finRange k).filter _, ?_⟩
-  intro a ha b hb hab
-  subst hab
-  simp only [List.mem_filter] at ha hb
-  simp [hb.2] at ha
 
 
 

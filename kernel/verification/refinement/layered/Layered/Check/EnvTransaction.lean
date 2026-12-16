@@ -1336,18 +1336,6 @@ theorem vec_reserve_eq {α A : Type} {v v' : alloc.vec.Vec α} {n : Usize}
   · simp at h1
 
 
-theorem base_reserve_eq {α : Type} {b b' : storage.Base α} {n : Usize}
-    (h : storage.Base.reserve b n = Result.ok b') : b' = b := by
-  unfold storage.Base.reserve at h
-  split at h
-  · obtain ⟨v, hv, h1⟩ := bind_eq_ok h
-    cases vec_reserve_eq hv
-    exact (Result.ok_injective h1).symm
-  · obtain ⟨v, hv, h1⟩ := bind_eq_ok h
-    cases vec_reserve_eq hv
-    rename_i flat1 hf
-    cases Result.ok_injective h1
-    rw [← hf]
 
 
 

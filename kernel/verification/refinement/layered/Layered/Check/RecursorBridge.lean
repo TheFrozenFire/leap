@@ -1001,18 +1001,6 @@ theorem peelRaw_bindRaw (B : RawTerm) : ∀ (xs : List (U32 × RawTerm)) (cs : L
     exact .succ h
 
 
-/-- No head contraction applies to a term headed by a constant without a definition row. -/
-theorem exposeStep_const_none {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
-    {rows : U32 → Option env.Decl} {r r' : RawTerm} {n : U32} {us : List U32}
-    (hhead : (RawTerm.spine r).1 = .const n us)
-    (hrow : ∀ d, rows n = some d → ∀ value hints, d.kind ≠ .Definition value hints) :
-    ¬ ExposeStep nodes levels rows r r' := by
-  rintro (⟨ty, b, a, rest, hs, -⟩ | ⟨ty, v, b, hs, -⟩ | ⟨n', us', d, value, hints, -, -, -, hs, hd, hk, -⟩)
-  · rw [hs] at hhead; cases hhead
-  · rw [hs] at hhead; cases hhead
-  · rw [hs] at hhead
-    cases hhead
-    exact hrow d hd value hints hk
 
 
 

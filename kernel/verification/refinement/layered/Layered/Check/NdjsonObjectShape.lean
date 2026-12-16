@@ -250,35 +250,6 @@ private theorem exact_fields {v accepted : json.Value} {keys : Slice Str}
 private def quotientKeys : List Str :=
   [toStr "name", toStr "levelParams", toStr "type", toStr "kind"]
 
-/-- The four required quotient fields exhaust the member slots of a valid quotient record. -/
-theorem ndjson_quotient_no_unsafe {v accepted : json.Value} {keys : Slice Str} {value : Option json.Value}
-    (exactly : ingest.exactly v keys = Result.ok (.Ok accepted)) (keyList : keys.val = [toStr "name", toStr "levelParams", toStr "type", toStr "kind"])
-    (lookup : v.get (toStr "isUnsafe") = Result.ok value) : value = none := by
-  cases value with
-  | none => rfl
-  | some field =>
-    change keys.val = quotientKeys at keyList
-    obtain ⟨len, fields⟩ := exact_fields exactly
-    have lookup' := lookup
-    unfold json.Value.get at lookup'
-    obtain ⟨m, members, _⟩ := bind_eq_ok lookup'
-    have unexpected := get_key members lookup
-    have lenFour : v.len = Result.ok 4#usize := by
-      have count : keys.len = 4#usize := UScalar.eq_of_val_eq (by simp [Slice.len, keyList, quotientKeys])
-      simpa only [count] using len
-    have bound := member_count_le lenFour members
-    let allKeys := toStr "isUnsafe" :: quotientKeys
-    have distinct : allKeys.Nodup := by
-      simp (disch := (rw [U32.max_eq]; decide)) [allKeys, quotientKeys, toStr_eq_iff]
-    have allPresent : allKeys ⊆ memberKeys m := by
-      intro key present
-      rcases List.mem_cons.mp present with rfl | required
-      · exact unexpected
-      · obtain ⟨out, read⟩ := fields key (by rw [keyList]; exact required)
-        exact get_key members read
-    have five := distinct.length_le_of_subset allPresent
-    change 5 ≤ _ at five
-    omega
 
 end
 end Layered.Check
