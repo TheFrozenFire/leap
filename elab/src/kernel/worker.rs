@@ -746,6 +746,44 @@ impl BuildKernel {
         (bk, handle)
     }
 
+    /// Connect to a forked kernel session `name`, replay `extra_imports`, enter `native`, and submit
+    /// `CheckStrict(packet)` asynchronously so checking runs in parallel inside `kernel-worker` while the
+    /// zygote polls `RepackSession::fd()` without spawning persistent threads.
+    pub fn start_repack_session(
+        name: &str,
+        extra_imports: &[(NativeModule, SectionAt, bool)],
+        native: NativeModule,
+        packet: Option<Vec<u8>>,
+        provenance: Provenance,
+    ) -> Result<RepackSession, String> {
+        let Self::Background(mut worker) = Self::connect(name)? else {
+            unreachable!("BuildKernel::connect always returns Background");
+        };
+        for (imp_mod, imp_at, from_cache) in extra_imports {
+            let req = if *from_cache {
+                Request::ImportCachedSection(imp_mod.clone(), imp_at.clone())
+            } else {
+                Request::ImportSection(imp_mod.clone(), imp_at.clone())
+            };
+            worker.request(&req);
+            worker.pending_imports += 1;
+            if worker.pending_imports >= 16 {
+                worker.pending_imports -= 1;
+                worker.answer()??;
+            }
+        }
+        worker.finish()?;
+        worker.request(&Request::BeginModule(native));
+        worker.done()?;
+        let has_check = if let Some(bytes) = packet {
+            worker.request(&Request::CheckStrict(bytes, Limits::NONE.check_limit()));
+            true
+        } else {
+            false
+        };
+        Ok(RepackSession { worker, provenance, has_check })
+    }
+
     pub fn check(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
         match self {
             Self::Background(w) => {
@@ -1767,6 +1805,55 @@ pub struct Worker {
     /// process's background counters are the sum of.
     reported: Totals,
     earlier: Totals,
+}
+
+/// An in-flight kernel session asynchronously checking a repacked module (`BeginModule` + `CheckStrict`) inside
+/// `kernel-worker`, whose socket fd can be polled alongside lane pidfds without threads in the zygote process.
+pub struct RepackSession {
+    worker: Worker,
+    provenance: Provenance,
+    has_check: bool,
+}
+
+impl RepackSession {
+    pub fn fd(&self) -> std::os::fd::RawFd {
+        self.worker.fd
+    }
+
+    pub fn is_ready(&self) -> bool {
+        if !self.has_check {
+            return true;
+        }
+        let mut pfd = [libc::pollfd { fd: self.worker.fd, events: libc::POLLIN, revents: 0 }];
+        matches!(leap_sys::process::poll_fds(&mut pfd, 0), Ok(n) if n > 0)
+            || (pfd[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0
+    }
+
+    /// Wait for the pending `CheckStrict` reply, commit the module in the session (recording `(module, hash)` in
+    /// `TrustState`), and return `(new_kernel_hash, new_kernel_bytes)`.
+    pub fn finish(mut self) -> Result<(crate::artifact::Hash, Vec<u8>), String> {
+        if self.has_check
+            && let Err(err) = self.worker.done()
+        {
+            self.worker.request(&Request::RollbackModule);
+            let _ = self.worker.done();
+            return Err(err);
+        }
+        self.worker.request(&Request::CommitModule(self.provenance));
+        let mut bytes = self.worker.done()?;
+        if bytes.len() < 32 {
+            return Err("short kernel commit response".into());
+        }
+        let hash: crate::artifact::Hash = bytes[..32].try_into().unwrap();
+        bytes.drain(..32);
+        Ok((hash, bytes))
+    }
+
+    /// Close this session's cloned socket fds in a forked child lane without sending `Request::Quit`
+    /// to the parent zygote's live kernel session.
+    pub fn abandon_in_child(mut self) {
+        self.worker.ended = true;
+    }
 }
 
 /// A kernel worker's instructions, cycles and user and system CPU times since it started.
@@ -6488,5 +6575,68 @@ mod tests {
         assert_eq!(stop2, Stop::Quit);
         let mut cur = out3.as_slice();
         for _ in 0..3 { receive::<Response>(&mut cur).unwrap().result.unwrap(); }
+    }
+
+    #[test]
+    fn repack_sessions_run_concurrently_and_commit_trusted_sections() {
+        let exe = std::env::current_exe().unwrap();
+        let bin = exe.ancestors().map(|d| d.join("leap-elab")).find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("no leap-elab binary above {}", exe.display()));
+        let dir = std::env::temp_dir().join(format!("leap-repack-sessions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut base = BuildKernel::start_bin(&bin).unwrap();
+        base.register_modules(&[(0, "M0".into()), (1, "M1".into()), (2, "M2".into()), (3, "M3".into())]).unwrap();
+
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let base_n = st.names.of("Pkg.Base");
+        let left_n = st.names.of("Pkg.Left");
+        let right_n = st.names.of("Pkg.Right");
+        let bad_n = st.names.of("Pkg.Bad");
+        let missing_n = st.names.of("Pkg.Missing");
+
+        let c_base = Const { name: base_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let c_left = Const { name: left_n, lparams: vec![], ty: st.cnst(base_n, &[]), kind: Kind::Axiom, unsafe_: false };
+        let c_right = Const { name: right_n, lparams: vec![], ty: st.cnst(base_n, &[]), kind: Kind::Axiom, unsafe_: false };
+        let c_bad = Const { name: bad_n, lparams: vec![], ty: st.cnst(missing_n, &[]), kind: Kind::Axiom, unsafe_: false };
+
+        let env = crate::env::Env::new(Vec::new());
+        base.begin_module(NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() }).unwrap();
+        base.check(&st, &env, &[&c_base]).unwrap();
+        let (m0_hash, _) = base.commit_module(Provenance::Source).unwrap();
+        base.publish_frozen().unwrap();
+
+        let sock = |tag: &str| format!("leap-test-repack-{}-{tag}", std::process::id());
+        let (s1, s2, s3) = (sock("m1"), sock("m2"), sock("m3"));
+        base.fork_async(&s1, 2).unwrap();
+        base.fork_async(&s2, 2).unwrap();
+        base.fork_async(&s3, 1).unwrap();
+
+        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, m0_hash)], partial_axioms: Vec::new() };
+        let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(0, m0_hash)], partial_axioms: Vec::new() };
+        let m3 = NativeModule { index: 3, name: "M3".into(), imports: vec![(0, m0_hash)], partial_axioms: Vec::new() };
+
+        let r1 = BuildKernel::start_repack_session(&s1, &[], m1.clone(), Some(Writer::transport(&st, &[&c_left])), Provenance::Source).unwrap();
+        let r2 = BuildKernel::start_repack_session(&s2, &[], m2.clone(), Some(Writer::transport(&st, &[&c_right])), Provenance::Source).unwrap();
+        let r3 = BuildKernel::start_repack_session(&s3, &[], m3, Some(Writer::transport(&st, &[&c_bad])), Provenance::Source).unwrap();
+
+        let (h1, b1) = r1.finish().unwrap();
+        let (h2, b2) = r2.finish().unwrap();
+        assert!(r3.finish().is_err(), "repack referencing unknown constant must fail cleanly");
+
+        let p1 = dir.join("m1.sec");
+        let p2 = dir.join("m2.sec");
+        std::fs::write(&p1, &b1).unwrap();
+        std::fs::write(&p2, &b2).unwrap();
+
+        base.import_section_async(m1, SectionAt { path: p1, offset: 0, len: b1.len() as u64, hash: h1 }).unwrap();
+        base.import_section_async(m2, SectionAt { path: p2, offset: 0, len: b2.len() as u64, hash: h2 }).unwrap();
+        assert!(base.declared(&st, left_n));
+        assert!(base.declared(&st, right_n));
+        assert!(!base.declared(&st, bad_n));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

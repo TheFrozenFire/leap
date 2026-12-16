@@ -914,6 +914,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
         // for each ready module the memory admits whose imports are installed; then install what the lanes published,
         // pausing immediately whenever an exiting lane is reaped or another finishes.
         zygote.drain();
+        zygote.poll_repacks();
         zygote.poll_restages();
         zygote.emit_progress();
         zygote.absorb();
@@ -921,7 +922,8 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
         let mut install_paused = false;
         for round in 0..2 {
             if round == 1 {
-                        install_paused = zygote.install(&mut || reap_leaving(&mut leaving, &mut idle, &mut oom_tracker, &mut outside_kernel_losses));
+                zygote.set_active_lanes(running.len());
+                install_paused = zygote.install(&mut || reap_leaving(&mut leaving, &mut idle, &mut oom_tracker, &mut outside_kernel_losses));
                 if let Some(path) = &census {
                     if installs % 1000 == 0 { zygote.census(path, installs); }
                     installs += 1;
@@ -929,7 +931,11 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 // The modules the user's cache has, the zygote publishes itself: only the modules to build fork a lane.
                 while zygote.publish_cached() {
                     zygote.emit_progress();
+                    zygote.set_active_lanes(running.len());
                     install_paused |= zygote.install(&mut || reap_leaving(&mut leaving, &mut idle, &mut oom_tracker, &mut outside_kernel_losses));
+                }
+                if zygote.poll_repacks() {
+                    install_paused = true;
                 }
                 reap_leaving(&mut leaving, &mut idle, &mut oom_tracker, &mut outside_kernel_losses);
             }
@@ -1067,7 +1073,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
         }
         // Every lane between processes with none ready, or ended for good: what is left unpublished, no lane can build.
         // The processes that said they are done are reaped first.
-        if running.is_empty() && leaving.is_empty() {
+        if running.is_empty() && leaving.is_empty() && !zygote.has_in_flight_repacks() {
             zygote.emit_progress();
             assert!(idle.is_empty() || zygote.done(), "no lane running and no module ready while some are unpublished");
             for i in idle { codes[i].get_or_insert(0); }
@@ -1107,6 +1113,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             .chain(dones.iter().map(|pid| running[pid].done.as_ref().expect("a done pipe").as_raw_fd()))
             .chain(running.values().chain(leaving.values()).map(|p| p.pidfd.as_raw_fd()))
             .chain(zygote.restage_pidfds().into_iter().flatten())
+            .chain(zygote.repack_fds())
             .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }).collect();
         let next_wake = match (recorder.is_some(), held_back) {
             (true, _) => next_sample.min(next_watch),
