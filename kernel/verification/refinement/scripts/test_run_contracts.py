@@ -268,6 +268,30 @@ theorem t_concl_data_ante_silent (s : parse.Input) (cap : inductive.generate_nes
         .ok (out, rest) → True) :=
   ⟨⟨trivial, fun _ _ => trivial⟩, fun _ _ _ _ => trivial⟩
 
+-- 29. Remainder fixed to `[]` -> restricted (Fable #2)
+theorem t_restricted_nil_rem (s : parse.Input) (cap : inductive.generate_nested.closure_1)
+    (q : Cursor pureSignature) (out)
+    (_hrun : (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 s cap).eval
+      (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 s cap).entry q =
+      .ok (out, [])) :
+    True := trivial
+
+-- 30. Non-entry frame -> restricted (Fable #2)
+theorem t_restricted_non_entry (s : parse.Input) (cap : inductive.generate_nested.closure_1)
+    (f : (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 s cap).Frame)
+    (q rest : Cursor pureSignature) (out)
+    (_hrun : (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 s cap).eval
+      f q = .ok (out, rest)) :
+    True := trivial
+
+-- 31. Shaped entry cursor (`r :: q`) -> restricted (Fable #2)
+theorem t_restricted_shaped_cursor (s : parse.Input) (cap : inductive.generate_nested.closure_1)
+    (r : ReplyAt pureSignature) (q rest : Cursor pureSignature) (out)
+    (_hrun : (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 s cap).eval
+      (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 s cap).entry (r :: q) =
+      .ok (out, rest)) :
+    True := trivial
+
 end CallbackTests
 '''
 
@@ -302,6 +326,9 @@ DECLS = [
     "CallbackTests.t_concl_iff_witness_silent",
     "CallbackTests.t_concl_witness_silent",
     "CallbackTests.t_concl_data_ante_silent",
+    "CallbackTests.t_restricted_nil_rem",
+    "CallbackTests.t_restricted_non_entry",
+    "CallbackTests.t_restricted_shaped_cursor",
 ]
 
 LEAN_PROOFSHAPE_TESTS = r'''
@@ -403,6 +430,37 @@ theorem ps_stuck_match_wrapper {s : scope_backend.Storage} {node : expr_ast.Node
       (stuckNodeWrapper s node leaf flag).entry q = .ok (out, rest)) :
     s.node node leaf flag = .ok out := sorry
 
+-- 10. Remainder fixed to `[]` -> restricted (Fable #2)
+theorem ps_nil_rem {own : Option Leap.EndStatement.InputId} {m : storage.Map U32 U32} {key : U32}
+    {q : Cursor pureSignature} {o : Option U32}
+    (_hq : AllReplies (LegalReply pureClosures own) q)
+    (_h : (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).eval
+      (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).entry q = .ok (o, [])) :
+    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord m key = .ok o := sorry
+
+-- 11. Non-entry frame -> mismatch (Fable #2)
+theorem ps_non_entry_frame {own : Option Leap.EndStatement.InputId} {m : storage.Map U32 U32} {key : U32}
+    {f : (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).Frame}
+    {q rest : Cursor pureSignature} {o : Option U32}
+    (_hq : AllReplies (LegalReply pureClosures own) q)
+    (_h : (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).eval
+      f q = .ok (o, rest)) :
+    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord m key = .ok o := sorry
+
+-- 12. Shaped entry cursor (`r :: q`) -> restricted (Fable #2)
+theorem ps_shaped_cursor {own : Option Leap.EndStatement.InputId} {m : storage.Map U32 U32} {key : U32}
+    {r : ReplyAt pureSignature} {q rest : Cursor pureSignature} {o : Option U32}
+    (_hq : AllReplies (LegalReply pureClosures own) (r :: q))
+    (_h : (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).eval
+      (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).entry (r :: q) = .ok (o, rest)) :
+    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord m key = .ok o := sorry
+
 end Leap.Host.Transfer.ScannerTests
 
 run_cmd do
@@ -416,7 +474,10 @@ run_cmd do
     `Leap.Host.Transfer.ScannerTests.ps_same_state_ret,
     `Leap.Host.Transfer.ScannerTests.ps_hyp_pinned,
     `Leap.Host.Transfer.ScannerTests.ps_fin_arg,
-    `Leap.Host.Transfer.ScannerTests.ps_stuck_match_wrapper
+    `Leap.Host.Transfer.ScannerTests.ps_stuck_match_wrapper,
+    `Leap.Host.Transfer.ScannerTests.ps_nil_rem,
+    `Leap.Host.Transfer.ScannerTests.ps_non_entry_frame,
+    `Leap.Host.Transfer.ScannerTests.ps_shaped_cursor
   ]
   for declName in testNames do
     let some (.thmInfo thm) := env.find? declName | throwError "missing {declName}"
@@ -555,6 +616,10 @@ def test_run_contracts():
     assert results["CallbackTests.t_concl_data_ante_silent"][2] == []
     assert results["CallbackTests.t_concl_data_ante_silent"][3] == []
 
+    assert results["CallbackTests.t_restricted_nil_rem"][2] == [[saved, "direct", "restricted", None]]
+    assert results["CallbackTests.t_restricted_non_entry"][2] == [[saved, "direct", "restricted", None]]
+    assert results["CallbackTests.t_restricted_shaped_cursor"][2] == [[saved, "direct", "restricted", None]]
+
     print(f"ALL {len(DECLS)} RUN_CONTRACTS TESTS PASSED!")
 
 
@@ -598,6 +663,9 @@ def test_proof_shape():
     assert got[pfx + "ps_hyp_pinned"] == (False, "unrestricted")
     assert got[pfx + "ps_fin_arg"] == (True, "restricted")
     assert got[pfx + "ps_stuck_match_wrapper"] == (True, "mismatch")
+    assert got[pfx + "ps_nil_rem"] == (True, "restricted")
+    assert got[pfx + "ps_non_entry_frame"] == (True, "mismatch")
+    assert got[pfx + "ps_shaped_cursor"] == (True, "restricted")
     print(f"ALL {len(got)} PROOF_SHAPE TESTS PASSED!")
 
 

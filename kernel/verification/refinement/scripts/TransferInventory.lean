@@ -210,13 +210,42 @@ private partial def collectArgFVars (topBinders : FVarIdSet) (seen : FVarIdSet) 
     else
       none
 
+private def collectCursorFVars (topBinders : FVarIdSet) (seen : FVarIdSet)
+    (entryCursor remCursor : Expr) : Option FVarIdSet :=
+  let rem := stripLets remCursor.consumeMData.headBeta
+  let ent := stripLets entryCursor.consumeMData.headBeta
+  match rem with
+  | .fvar remId =>
+    if !topBinders.contains remId || seen.contains remId then none
+    else
+      let seen1 := seen.insert remId
+      match ent with
+      | .fvar qId =>
+        if topBinders.contains qId && !seen1.contains qId then some (seen1.insert qId) else none
+      | _ =>
+        let appArgs? :=
+          if ent.isAppOfArity ``HAppend.hAppend 6 then some (ent.getArg! 4, ent.getArg! 5)
+          else if ent.isAppOfArity ``List.append 3 then some (ent.getArg! 1, ent.getArg! 2)
+          else none
+        match appArgs? with
+        | some (used, rem') =>
+          if stripLets rem'.consumeMData.headBeta == rem then
+            match stripLets used.consumeMData.headBeta with
+            | .fvar uId =>
+              if topBinders.contains uId && !seen1.contains uId then some (seen1.insert uId) else none
+            | _ => none
+          else none
+        | none => none
+  | _ => none
+
 private def isUnrestrictedArgsAndReturn (topBinders : FVarIdSet)
-    (inputs : Array Expr) (returned : Expr) : Bool := Id.run do
+    (inputs : Array Expr) (returned entryCursor remCursor : Expr) : Bool := Id.run do
   let mut seen : FVarIdSet := {}
   for arg in inputs do
     let some seen' := collectArgFVars topBinders seen arg | return false
     seen := seen'
-  return (collectArgFVars topBinders seen returned).isSome
+  let some seen' := collectArgFVars topBinders seen returned | return false
+  return (collectCursorFVars topBinders seen' entryCursor remCursor).isSome
 
 private def sameArgExpr (a b : Expr) : MetaM Bool := do
   let a := stripLets a.consumeMData.headBeta
@@ -224,19 +253,20 @@ private def sameArgExpr (a b : Expr) : MetaM Bool := do
   if a == b then return true
   Meta.withTransparency .reducible (Meta.isDefEq a b)
 
-private partial def unfoldToTwinBody (fuel : Nat) (code : Expr) : MetaM (Option (Name × Array Expr)) := do
+private def isBodyEntryFrame (body frame : Expr) : MetaM Bool := do
+  let frame := stripLets frame.consumeMData.headBeta
+  if !frame.isAppOf `Leap.Host.Occurrence.Body.entry then return false
+  let args := frame.getAppArgs
+  if args.isEmpty then return false
+  sameArgExpr args.back! body
+
+private def unfoldToTwinBody (code : Expr) : MetaM (Option (Name × Array Expr)) := do
+  let code ← Meta.whnfHeadPred code fun e =>
+    return !isTwin (e.consumeMData.getAppFn.constName?.getD .anonymous)
   let code := stripLets code.consumeMData.headBeta
   if let some head := code.getAppFn.constName? then
     if isTwin head then
       return some (head, code.getAppArgs)
-    if fuel > 0 && (isAccessor head || isReplayNamespace head) then
-      let reduced ← Meta.whnf code
-      let reduced := stripLets reduced.consumeMData.headBeta
-      if let some head' := reduced.getAppFn.constName? then
-        if isTwin head' then
-          return some (head', reduced.getAppArgs)
-      if reduced != code then
-        return ← unfoldToTwinBody (fuel - 1) reduced
   return none
 
 private def paramCountOf (env : Environment) (declName : Name) : MetaM (Option Nat) := do
@@ -279,7 +309,8 @@ private partial def arenaPremise (type : Expr) : Bool :=
       type.isAppOf `Leap.Refinement.Terms.TermStoreWF
 
 private def classifyDirectTwin (env : Environment) (topBinders : FVarIdSet)
-    (rawHead : Name) (bArgs srcRuntime : Array Expr) (returned : Expr) : MetaM (Name × String) := do
+    (rawHead : Name) (bArgs srcRuntime : Array Expr)
+    (returned entryCursor remCursor : Expr) : MetaM (Name × String) := do
   let canon := resolveAlias env 32 rawHead
   let some pCount ← paramCountOf env canon | return (rawHead, "mismatch")
   if bArgs.size != pCount || srcRuntime.size != bArgs.size then
@@ -287,7 +318,11 @@ private def classifyDirectTwin (env : Environment) (topBinders : FVarIdSet)
   for i in [:bArgs.size] do
     if !(← sameArgExpr srcRuntime[i]! bArgs[i]!) then
       return (rawHead, "mismatch")
-  let shape := if isUnrestrictedArgsAndReturn topBinders bArgs returned then "unrestricted" else "restricted"
+  let shape :=
+    if isUnrestrictedArgsAndReturn topBinders bArgs returned entryCursor remCursor then
+      "unrestricted"
+    else
+      "restricted"
   return (rawHead, shape)
 
 private def finiteEnumCtors? (env : Environment) (ty : Expr) : MetaM (Option (List Name)) := do
@@ -302,22 +337,27 @@ private def finiteEnumCtors? (env : Environment) (ty : Expr) : MetaM (Option (Li
   return some indVal.ctors
 
 private def classifyMatch (env : Environment) (topBinders : FVarIdSet)
-    (code : Expr) (srcName : Name) (srcLevels : List Level) (srcArgs : Array Expr)
+    (code frame entryCursor remCursor : Expr)
+    (srcName : Name) (srcLevels : List Level) (srcArgs : Array Expr)
     (returned : Expr) : MetaM (Array (Name × String)) := do
   let code := stripLets code.consumeMData.headBeta
+  if !(← isBodyEntryFrame code frame) then
+    return (bodiesIn env code).map (·, "mismatch")
   let kStatic ← Leap.Host.DeriveBodies.staticArity (mkConst srcName srcLevels)
   if srcArgs.size < kStatic then
     return (bodiesIn env code).map (·, "mismatch")
   let srcRuntime := srcArgs.extract kStatic srcArgs.size
-  if let some (rawHead, bArgs) ← unfoldToTwinBody 4 code then
-    let res ← classifyDirectTwin env topBinders rawHead bArgs srcRuntime returned
+  if let some (rawHead, bArgs) ← unfoldToTwinBody code then
+    let res ← classifyDirectTwin env topBinders rawHead bArgs srcRuntime returned entryCursor remCursor
     return #[res]
   let bs := bodiesIn env code
   if bs.isEmpty then return #[]
-  -- Generic accessor dispatchers may select among Twin bodies by a finite enum selector.
+  -- Finite-enum dispatchers (Accessors and replay-namespace selectors such as
+  -- twinMapIndex) may select among Twin bodies by a separate finite nullary enum
+  -- selector absent from all runtime arguments, return value, and cursors.
   -- Specialize and verify every selector branch against the inner Twin body directly.
   let some head := code.getAppFn.constName? | return bs.map (·, "mismatch")
-  if !isAccessor head then
+  if !isAccessor head && !isReplayNamespace head then
     return bs.map (·, "mismatch")
   let cArgs := code.getAppArgs
   if cArgs.isEmpty then
@@ -326,15 +366,18 @@ private def classifyMatch (env : Environment) (topBinders : FVarIdSet)
   let some selId := sel.fvarId? | return bs.map (·, "mismatch")
   if !topBinders.contains selId then
     return bs.map (·, "mismatch")
-  if srcRuntime.any (fun a => a.containsFVar selId) then
+  if srcRuntime.any (fun a => a.containsFVar selId) ||
+      returned.containsFVar selId ||
+      entryCursor.containsFVar selId ||
+      remCursor.containsFVar selId then
     return bs.map (·, "mismatch")
   let some ctors ← finiteEnumCtors? env (← Meta.inferType sel) | return bs.map (·, "mismatch")
   let mut out := #[]
   for ctor in ctors do
     let specialized := code.replaceFVar sel (mkConst ctor)
-    let some (rawHead, bArgs) ← unfoldToTwinBody 8 specialized
+    let some (rawHead, bArgs) ← unfoldToTwinBody specialized
       | return bs.map (·, "mismatch")
-    let res ← classifyDirectTwin env topBinders rawHead bArgs srcRuntime returned
+    let res ← classifyDirectTwin env topBinders rawHead bArgs srcRuntime returned entryCursor remCursor
     out := out.push res
   return out
 
@@ -353,15 +396,19 @@ private def proofShape (env : Environment) (type : Expr) :
       if let some (_, lhs, rhs) := domain.eq? then
         if lhs.isAppOf `Leap.Host.Occurrence.Body.eval &&
             rhs.isAppOf `Aeneas.Std.Result.ok && rhs.appArg!.isAppOfArity ``Prod.mk 4 then
-          let code := lhs.getArg! (lhs.getAppNumArgs - 3)
+          let nArgs := lhs.getAppNumArgs
+          let code := lhs.getArg! (nArgs - 3)
+          let frame := lhs.getArg! (nArgs - 2)
+          let entryCursor := lhs.getArg! (nArgs - 1)
           let returned := rhs.appArg!.getArg! 2
+          let remCursor := rhs.appArg!.getArg! 3
           let matching := equations.filter fun (_, _, _, r) => returned == r
           if !matching.isEmpty then
             for (srcName, srcLevels, srcArgs, _) in matching do
-              let classified ← classifyMatch env topBinders code srcName srcLevels srcArgs returned
+              let classified ← classifyMatch env topBinders code frame entryCursor remCursor srcName srcLevels srcArgs returned
               for (bodyName, shape) in classified do
                 matchedPairs := matchedPairs.push (srcName, bodyName, shape)
-            runCursors := runCursors.push lhs.appArg!
+            runCursors := runCursors.push entryCursor
             continue
       if domain.isAppOf `Leap.Host.AllReplies &&
           domain.getUsedConstants.contains `Leap.Host.PureRun.LegalReply then
