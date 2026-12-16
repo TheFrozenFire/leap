@@ -473,6 +473,8 @@ pub struct Elab<C: Core> {
     pub command_aux_name_idx: usize,
     /// The enclosing scopes, outermost first.
     pub scopes: Vec<command::OuterScope>,
+    /// Monotonic identifier for newly created enclosing scopes (`OuterScope::id`).
+    pub next_scope_id: u64,
     /// Changes whenever `scopes` does (a scope pushed or popped, Lean's scopes taken up).
     pub scope_generation: u64,
     /// The scopes open in the parser view: `scopes`' depth, except while Lean code elaborates commands on scopes of
@@ -932,6 +934,7 @@ impl<C: Core> Elab<C> {
             project_options: Vec::new(),
             command_pos: 0,
             scopes: Vec::new(),
+            next_scope_id: 1,
             scope_generation: 0,
             parser_scopes: 0,
             file_namespaces: rustc_hash::FxHashSet::default(),
