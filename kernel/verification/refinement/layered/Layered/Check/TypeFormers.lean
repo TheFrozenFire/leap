@@ -505,6 +505,8 @@ inductive TeleStepsClean (W : World) (T : LocalTable) (Δ : Ctx) (nodes : Nat �
       (he2 : RawTermDenotes nodes e2 (rb.substOne rx 0))
       (hstep : e3 = e2 ∨
         (WhnfCert W T Δ e2 e3 ∧ FormerRedex nodes e2 ∧
+          (∀ V U S' F', WorldExtends W V → LocalTable.Grows T U →
+            CleanWorld V U Δ.context S' F' → CleanTerm V S' F' e2 → CleanTerm V S' F' e3) ∧
           (∀ i, CTermFrees W.node e3 i → F i ∨ ∃ xi : U32, nodes x.val = some (.Free xi) ∧ i = xi.val) ∧
           (∀ c, (CTermNames W.node e2 c ∨ CTermNames W.node e3 c) → K c)))
       (hrest : TeleStepsClean W T Δ nodes K
@@ -550,11 +552,14 @@ theorem TeleStepsClean.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {a b :
         (fun idx => F idx ∨ ∃ xi : U32, termCell a x.val = some (.Free xi) ∧ idx = xi.val) :=
       funext fun idx => by simp only [hxe]
     refine .pi (hx.cells _ _ hc) (hrb.mono hx.cells) (hrx.mono hx.cells) (he2.mono hx.cells) ?_ (by rw [hF]; exact ih)
-    rcases hstep with h | ⟨hw, shape, hfr, hnm⟩
+    rcases hstep with h | ⟨hw, shape, transfer, hfr, hnm⟩
     · exact .inl h
     · obtain ⟨n3, hc3⟩ := hrest.start_cell
       obtain ⟨r3, hr3⟩ := hdec e3 (termCell_some_lt hwf.packed hc3)
-      refine .inr ⟨hw.mono hX hg, shape.grow hx, fun i hi => ?_, fun c hc' => ?_⟩
+      refine .inr ⟨hw.mono hX hg, shape.grow hx,
+        fun V U S' F' ext grow => transfer V U S' F' (hX.trans ext)
+          (fun c l v h => grow c l v (hg c l v h)),
+        fun i hi => ?_, fun c hc' => ?_⟩
       · rcases hfr i (cTermFrees_back hxW hn hi hr3) with h | ⟨xi, hxi, he⟩
         · exact .inl h
         · exact .inr ⟨xi, (hxe xi).mpr hxi, he⟩
@@ -1463,7 +1468,10 @@ theorem former_tele_loop_ok :
             · by_cases same : val = ty2
               · exact .inl same
               have shape := former_redex hwh same h (fun _ hc => hq3.xN.cells _ _ hc) hR2 free1
-              refine .inr ⟨h.mono hq4.wx hq4.ghost.locals, shape.grow (hq3.trans hq4).xN, fun i hi => ?_, fun c hc => ?_⟩
+              refine .inr ⟨h.mono hq4.wx hq4.ghost.locals, shape.grow (hq3.trans hq4).xN,
+                fun V U S' F' ext grow => hclw V U S' F' (hq4.wx.trans ext)
+                  (fun c l v h => grow c l v (hq4.ghost.locals c l v h)),
+                fun i hi => ?_, fun c hc => ?_⟩
               · obtain ⟨rawv, hrv, hfv⟩ := hRv
                 obtain ⟨v, rfl, hv⟩ := freeIn_of_cTermFrees (fun _ => rfl) hi (hrv.mono hq4.xN.cells)
                 rcases hfv v hv with h' | h'
@@ -1605,7 +1613,9 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
           RawNamed ck.en.t.scope ty S → (first = false → params.val.length ≤ np.val) →
           (first = false → ParamsAhead ck.en.t.scope ck.en.locals S (fun _ => False) params.val) →
           (w = ty ∨ (WhnfCert (engineWorld ck'.en) G'.locals Δ ty w ∧
-            FormerRedex (termCell ck'.en.t.scope) ty ∧ (∀ i, ¬ CTermFrees (engineWorld ck'.en).node w i) ∧
+            FormerRedex (termCell ck'.en.t.scope) ty ∧
+            (∀ V U S' F', WorldExtends (engineWorld ck'.en) V → LocalTable.Grows G'.locals U →
+              CleanWorld V U Δ.context S' F' → CleanTerm V S' F' ty → CleanTerm V S' F' w) ∧ (∀ i, ¬ CTermFrees (engineWorld ck'.en).node w i) ∧
             (∀ c, CTermNames (engineWorld ck'.en).node w c → S c = false))) ∧
           TeleStepsClean (engineWorld ck'.en) G'.locals Δ (termCell ck'.en.t.scope) (fun c => S c = false)
             (fun _ => False) w xs tyF ∧
@@ -1714,7 +1724,10 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
       · exact .inl same
       have cert := hc.resolve_left same
       have shape := former_redex hw same cert (fun _ h => hq1.xN.cells _ _ h) hRty (fun _ h => h.elim)
-      refine .inr ⟨cert.mono hq2.wx hq2.ghost.locals, shape.grow (hq1.trans hq2).xN, fun i hi => ?_, fun c hc' => ?_⟩
+      refine .inr ⟨cert.mono hq2.wx hq2.ghost.locals, shape.grow (hq1.trans hq2).xN,
+        fun V U S' F' ext grow => hclw V U S' F' (hq2.wx.trans ext)
+          (fun c l v h => grow c l v (hq2.ghost.locals c l v h)),
+        fun i hi => ?_, fun c hc' => ?_⟩
       · obtain ⟨raw, hr, hf⟩ := hRw
         obtain ⟨v, rfl, hv⟩ := freeIn_of_cTermFrees (fun _ => rfl) hi (hr.mono hq2.xN.cells)
         exact hf v hv
@@ -1757,6 +1770,8 @@ def FormerCertClean (W : World) (T : LocalTable) (Δ : Ctx)
     Replays W T Δ (.infer .full CEnv.empty ty τ) ∧
     Replays W T Δ (.whnf τ (.sort u)) ∧
     (w = ty ∨ (WhnfCert W T Δ ty w ∧ FormerRedex (termCell en.t.scope) ty ∧
+      (∀ V U S' F', WorldExtends W V → LocalTable.Grows T U →
+        CleanWorld V U Δ.context S' F' → CleanTerm V S' F' ty → CleanTerm V S' F' w) ∧
       (∀ i, ¬ CTermFrees W.node w i) ∧ (∀ c, CTermNames W.node w c → K c))) ∧
     TeleStepsClean W T Δ (termCell en.t.scope) K (fun _ => False) w xs tyF ∧
     (s = tyF ∨ (WhnfCert W T Δ tyF s ∧ FormerRedex (termCell en.t.scope) tyF ∧
@@ -1804,7 +1819,10 @@ theorem FormerCertClean.mono {T T' : LocalTable} {Δ : Ctx} {en en' : nbe.Engine
   obtain ⟨rf, hrf⟩ := hdec tyF (termCell_some_lt hwf.packed hcf)
   obtain ⟨rs, hrs⟩ := hdec s (termCell_some_lt hwf.packed hCs)
   refine ⟨τ, u, w, tyF, s, l, hInf.mono hX hg, hWh.mono hX hg,
-    hW.imp id fun ⟨hc, shape, hf, hnm⟩ => ⟨hc.mono hX hg, shape.grow hn, fun i hi => hf i (cTermFrees_back hxW (fun _ => rfl) hi hrw),
+    hW.imp id fun ⟨hc, shape, transfer, hf, hnm⟩ => ⟨hc.mono hX hg, shape.grow hn,
+      fun V U S' F' ext grow => transfer V U S' F' (hX.trans ext)
+        (fun c l v h => grow c l v (hg c l v h)),
+      fun i hi => hf i (cTermFrees_back hxW (fun _ => rfl) hi hrw),
       fun c hc' => hnm c (cTermNames_back hxW (fun _ => rfl) hc' hrw)⟩,
     TeleStepsClean.mono hX hg hn (fun _ => rfl) (fun _ => rfl) hwf hdec hTS,
     hS.imp id fun ⟨hc, shape, hnm⟩ => ⟨hc.mono hX hg, shape.grow hn, fun c hc' => hnm c (hc'.imp
@@ -2055,11 +2073,14 @@ theorem check_type_formers_loop_ok (np : Usize) :
                   hcs, hul1, fun k hk => (hbfs2 k hk).mono hq3.wx hq3.ghost.locals hq3.xN hq3.locals
                     (List.prefix_refl _) (fun g0 h0 => hg3.trans h0),
                   ⟨qsF, hqsF.imp fun _ _ hv => hv.grow hq3.xN hq3.locals, hpwF⟩, fun k hk => ?_⟩, ?_⟩
-                · rcases hwc with h | ⟨hc, shape, hf, hnm⟩
+                · rcases hwc with h | ⟨hc, shape, transfer, hf, hnm⟩
                   · exact .inl h
                   · obtain ⟨nw, hcw⟩ := hTSC.start_cell
                     obtain ⟨rw, hrw⟩ := hok2.terms.decodes w (termCell_some_lt hok2.terms.store.packed hcw)
-                    exact .inr ⟨hc.mono hq3.wx hq3.ghost.locals, shape.grow hq3.xN, fun i hi => hf i (cTermFrees_back hxW (fun _ => rfl) hi hrw),
+                    exact .inr ⟨hc.mono hq3.wx hq3.ghost.locals, shape.grow hq3.xN,
+                      fun V U S' F' ext grow => transfer V U S' F' (hq3.wx.trans ext)
+                        (fun c l v h => grow c l v (hq3.ghost.locals c l v h)),
+                      fun i hi => hf i (cTermFrees_back hxW (fun _ => rfl) hi hrw),
                       fun c hc' => hnm c (cTermNames_back hxW (fun _ => rfl) hc' hrw)⟩
                 · have hlen' : (xs.map (·.1)).length = qsF.length := hqsF.length_eq
                   have hget : ∀ j (hj : j < xs.length), termCell ck3.en.t.scope (xs[j]'hj).1.val =
