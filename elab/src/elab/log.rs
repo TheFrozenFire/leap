@@ -699,8 +699,8 @@ mod tests {
         el.suppressed_decls.insert(a);
         el.suppressed_decls.insert(b);
         let mut consts = vec![
-            crate::env::Const { name: a, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Thm { value: prop }, unsafe_: false },
-            crate::env::Const { name: b, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Thm { value: prop }, unsafe_: false },
+            crate::env::Const { name: a, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Thm { value: prop.into(), all: vec![a] }, unsafe_: false },
+            crate::env::Const { name: b, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Thm { value: prop.into(), all: vec![b] }, unsafe_: false },
         ];
         let refusals = vec![
             Refusal { name: wire_name(&el.m.st.names, a), message: "type mismatch".into(), report: None, fallback: Fallback::AtType },
@@ -724,7 +724,7 @@ mod tests {
         let at = Syntax::with_info(Node::Atom("theorem".into()), Info::Synth { pos: 2, end: 9, canonical: true });
         let n = el.m.st.names.of("cmd_bad");
         el.decl_refs.insert(n, at);
-        el.effects.consts.push(crate::env::Const { name: n, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Thm { value: prop }, unsafe_: false });
+        el.effects.consts.push(crate::env::Const { name: n, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Thm { value: prop.into(), all: vec![n] }, unsafe_: false });
         // Inherited `reported_errors` from an outer task must not hide a refusal in this command's own log.
         el.messages.reported_errors = true;
         let report = Report {
