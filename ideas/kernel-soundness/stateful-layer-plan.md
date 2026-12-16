@@ -205,7 +205,7 @@ The end statement is `kernel_sound` in [kernel-end-statement-leap.md](kernel-end
 
 ## 4. State per milestone
 
-Both exports reach the same 15 admitted proofs in [M3](stateful-layer-m3-inductive.md#open-proofs-behind-the-checked-block), two in `L/Stateful/CheckedBlock.lean` and thirteen in `L/Stateful/Inductive.lean`. Paths here are relative to `kernel/verification/refinement/`, with `L/` standing for `layered/Layered/`.
+Both exports reach the same 13 admitted proofs in [M3](stateful-layer-m3-inductive.md#open-proofs-behind-the-checked-block), two in `L/Stateful/CheckedBlock.lean` and eleven in `L/Stateful/Inductive.lean`. Paths here are relative to `kernel/verification/refinement/`, with `L/` standing for `layered/Layered/`.
 
 The table groups remaining work by the proof argument and the machinery it can reuse. One theorem can span several rows. For example, the constructor bounds in 3 need the checker state from 1, while interpreting those constructors in 4 also needs the host readings from 2. Dependencies describe the facts needed to finish each row. Proofs can proceed against the [stage statements](stateful-layer-m3-inductive.md#22-stage-by-stage) before their suppliers land.
 
@@ -218,7 +218,7 @@ The table groups remaining work by the proof argument and the machinery it can r
 | 5. Check elimination | Writer 2 | Prove `block_stage_elimination`, including the elimination flags, allowed result universe and `knownTexts_head` for fresh universes. Reuse the expanded world. | 4 |
 | 6. Install recursors | Writer 2 | Prove the store and installation part of `block_stage_generate`. Follow declarations, computation rules and the returned table in both lease modes. | 3, 5 |
 | 7. Justify generated recursors | Writer 2 | Complete `block_stage_generate` by matching generated types and rules to the package and supplying the evidence at each host. | 2, 4–6 |
-| 8. Justify the flat choice and written references | Neutral worker | Use `may_have_nested_sound` to prove `block_stage_route_flat` with an empty registry. Prove the written-type part of `block_flat_reference_post`. | Front, catalogue from 10, constructor facts from 3–4 |
+| 8. Bound references in written types | Neutral worker | Prove the written-type part of `block_flat_reference_post` for the submitted formers and constructors. | Flat choice and constructor facts from 3–4 |
 | 9. Trace generated references | Neutral worker | Complete `block_flat_reference_post`. Bound references through generation (`generate_inner_cone_reachable`), head exposure and substitution. Prove `block_resolution_witness_accepted` for both routes. | 7, 8 and the shared validation helper from 18 for the witness |
 | 10. Identify nested containers | Transfer lead | Prove `block_catalogue`. Reuse its container lookup and the packed frames to relate replacement to the queue and registry in `block_stage_discover`. | Entry invariant and front checks |
 | 11. Partition and name the groups | Transfer lead | Finish `block_stage_discover` with dimensions and the auxiliary constructor map. Prove `block_stage_group_names` using the group order and reservation frames. | 10, conditional on seed references |
