@@ -45121,31 +45121,19 @@ private theorem loadedMapUndo {K V : Type} {H : core.hash.Hash K} {E : core.cmp.
   cases Result.ok_injective call
   rfl
 
-private theorem viewsAllUnpacked_of_default {v : parse.views.ModuleViews}
+private theorem defaultViews_backing {v : parse.views.ModuleViews}
     (h : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok v) :
-    Leap.Host.Transfer.ViewsAllUnpacked v ∧ v.current = none := by
-  have baseFlatNone : ∀ {T : Type} {b : storage.Base T},
-      storage.Base.Insts.CoreDefaultDefault.default T = .ok b → b.flat = none := by
-    intro T b hb
-    unfold storage.Base.Insts.CoreDefaultDefault.default storage.Base.new at hb
-    cases Result.ok_injective hb; rfl
-  obtain ⟨hcur, hloc, hmint, hcop, _, hco, _, _⟩ := Layered.Session.views_default_idle h
+    v.ordinals_by_name.flat = none ∧ v.native_indices.flat = none ∧ v.current = none := by
+  have hcur := (Layered.Session.views_default_idle h).1
   unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at h
-  obtain ⟨modules, hmod, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨ordinals, hord, h⟩ := bind_eq_ok h
-  obtain ⟨names, hnam, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨closures, hclo, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨natMod, hnm, h⟩ := bind_eq_ok h
+  iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨natIdx, hni, h⟩ := bind_eq_ok h
-  obtain ⟨arts, hart, h⟩ := bind_eq_ok h
-  iterate 11 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  iterate 12 obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  exact ⟨⟨(Layered.Session.mapEmpty_default hmod).1.1, (Layered.Session.mapEmpty_default hord).1.1,
-    baseFlatNone hnam, baseFlatNone hclo, (Layered.Session.mapEmpty_default hnm).1.1,
-    (Layered.Session.mapEmpty_default hni).1.1, (Layered.Session.mapEmpty_default hart).1.1,
-    hcop.1, hco.1, hloc.1, hmint.1⟩, hcur⟩
+  exact ⟨(Layered.Session.mapEmpty_default hord).1.1,
+    (Layered.Session.mapEmpty_default hni).1.1, hcur⟩
 
 private theorem fromImage_cloneOk {img a : alloc.sync.Arc flat.Image}
     (h : lift (alloc.sync.Arc.clone img) = .ok a) : a = img := by
@@ -45497,7 +45485,7 @@ theorem from_image_sim (w64 : System.Platform.numBits = 64)
   obtain ⟨evNames, evKeys, evDisplay, evIntern, evDecls, compact, _, unwritten, undo, declLeases, nameLeases⟩ :=
     loadedEnvReadFields hev
   obtain ⟨levelEq, levelLease⟩ := loadedLevelMapFields hlm
-  obtain ⟨hUnpInit, hCurInit⟩ := viewsAllUnpacked_of_default (NewRootSimProof.M6DSBatch14.inputDefaultViews hi)
+  have hCurInit := (defaultViews_backing (NewRootSimProof.M6DSBatch14.inputDefaultViews hi)).2.2
   have refresh : parse.views.Input.refresh_context
       { init with t := { terms with scope := sc, u := { levels := levels, map := lm } }
                   env := ev, count := img.count } false = .ok s' :=
@@ -51752,14 +51740,16 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
     unfold FreshLoadedFields
     rw [hctxSeed, hgenSeed, inputViews, hfpSeed, hrtSeed]
     exact inputShape
-  have hvUnpacked : Leap.Host.Transfer.ViewsAllUnpacked input.views :=
-    (viewsAllUnpacked_of_default (inputViews.symm ▸ NewRootSimProof.M6DSBatch14.inputDefaultViews made)).1
+  obtain ⟨hOrdFlat, hNiFlat, _⟩ :=
+    defaultViews_backing (inputViews.symm ▸ NewRootSimProof.M6DSBatch14.inputDefaultViews made)
   have registryCall : parse.artifact.io.bootstrap.decode_bootstrap_registry input img rawSecsL rawTcL =
       .ok (.Ok (), plain) :=
     Leap.Host.Transfer.parse.artifact.io.bootstrap.decode_bootstrap_registry_src
       (fun fm hfm => (loaded.packed.declsFlat.flatOK fm hfm).1)
       (fun fm hfm => (loaded.packed.nameMapFlat.flatOK fm hfm).1)
-      hvUnpacked hq2 registryRun
+      (fun fm hfm => by rw [hOrdFlat] at hfm; cases hfm)
+      (fun fm hfm => by rw [hNiFlat] at hfm; cases hfm)
+      hq2 registryRun
   obtain ⟨sectionsEq, toolchainEq, core, mapping, range, count, seenInit, seenOut, replay,
     boot, rawOwners, bootRead, ownerSlice, ownerCast, ownerLength⟩ :=
     bootstrapReplayOfWriter w64 hkey hrep₀ hinv₀ hq₀ hregEnc encoded registryCall

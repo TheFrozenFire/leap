@@ -513,58 +513,7 @@ theorem checker_bind_flat_sim_gen
       rfl
   exact ⟨htokrec.1, hwf', hfr', htokrec.2⟩
 
-/-! ### 2. `term.Terms.apps` flat-base replay -/
-
-theorem terms_apps_flat_src
-    {t : term.Terms} {f : U32} {args : Slice U32} {r : U32 × term.Terms}
-    {own : Option InputId} {q rest : Cursor pureSignature}
-    (ht : TermsFlatWF t)
-    (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.term.Terms.apps t f args).eval
-      (Twin.Body.Kernel.term.Terms.apps t f args).entry q = Result.ok (r, rest)) :
-    t.apps f args = Result.ok r ∧
-      TermsFlatWF r.2 ∧ r.2.u = t.u ∧ TermsPrefix t r.2 := by
-  rw [Twin.Body.Kernel.term.Terms.apps.eq_body] at run
-  unfold term.Terms.apps
-  obtain ⟨iter, hiter, run⟩ := body_bind_lift_ok run
-  rw [hiter, bind_ok]
-  rw [Twin.Body.Kernel.term.Terms.apps_loop.eq_body] at run
-  let spec (_ : Unit) (p : core.slice.iter.Iter U32 × term.Terms × U32)
-      (start : Cursor pureSignature) (res : U32 × term.Terms) (finish : Cursor pureSignature) :=
-    (∃ used, start = used ++ finish) ∧
-      (TermsFlatWF p.2.1 → AllReplies (LegalReply pureClosures own) start →
-        term.Terms.apps_loop p.1 p.2.1 p.2.2 = Result.ok res ∧
-          TermsFlatWF res.2 ∧ res.2.u = p.2.1.u ∧ TermsPrefix p.2.1 res.2)
-  refine (Body.mutual_spec (spec := spec) _ ?_ () (iter, t, f) q r rest run).2 ht legal
-  intro _ ⟨it, t0, f0⟩ calls ih start value finish run
-  have consumed := fun j x q w mid c => (ih j x q w mid c).1
-  refine ⟨member_prefix consumed _ _ run, ?_⟩
-  intro ht0 hleg
-  dsimp only at run ⊢
-  rw [term.Terms.apps_loop.eq_def]
-  obtain ⟨⟨o, it1⟩, ho, run⟩ := bind_lift_ok run
-  rw [ho, bind_ok]
-  simp only [Aeneas.Std.uncurry_apply_pair]
-  cases o with
-  | none =>
-    have fin := (MBody.evalWith_lift_ok run).1
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-    exact ⟨rfl, ht0, rfl, TermsPrefix.refl _⟩
-  | some a =>
-    dsimp only at run ⊢
-    obtain ⟨⟨f1, t1⟩, mid, aRun, run⟩ := bind_body_ok run
-    obtain ⟨_, pre⟩ := body_prefix _ _ aRun
-    rw [Twin.Body.Kernel.term.Terms.app.eq_body] at aRun
-    obtain ⟨nSrc, ht1, hu1, hpre1⟩ := term_node_flat_src ht0 hleg aRun
-    have appSrc : term.Terms.app t0 f0 a = Result.ok (f1, t1) := nSrc
-    rw [appSrc, bind_ok]
-    simp only [Aeneas.Std.uncurry_apply_pair]
-    obtain ⟨ihSrc, ht2, hu2, hpre2⟩ :=
-      (ih () (it1, t1, f1) mid value finish (MBody.evalWith_call_ok run)).2 ht1
-        (allReplies_suffix (pre ▸ hleg))
-    exact ⟨ihSrc, ht2, hu2.trans hu1, hpre1.trans hpre2⟩
-
-/-! ### 3. Flat-base transfers for `has_occ`, `independent`, `computed_head`, `ind_app`, `expose_head` -/
+/-! ### 2. Flat-base transfers for `has_occ`, `independent`, `computed_head`, `ind_app`, `expose_head` -/
 
 theorem inductive_has_occ_flat_src
     {t : term.Terms} {ev : env.Environment} {e : U32} {names : Slice U32} {r : Bool}

@@ -179,98 +179,14 @@ theorem TermReplayOK.succ_src {t : term.Terms} {u : U32}
       (fun _ flat => by rw [pre.universeMap] at flat; cases flat) legal run
   exact ⟨source, pre.level (u := .Succ u) source⟩
 
-/-- Replay `term.Terms.app` under direct term-store and level-arena invariants. -/
-theorem term.Terms.app_src {t : term.Terms} {f a : U32}
-    {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
-    (hstore : TermStoreWF t.scope) (hlevels : ArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.term.Terms.app t f a).eval
-      (Twin.Body.Kernel.term.Terms.app t f a).entry q = Result.ok (out, rest)) :
-    t.app f a = Result.ok out := by
-  rw [Twin.Body.Kernel.term.Terms.app.eq_body] at run
-  exact term.Terms.node_src hstore hlevels legal run
-
-private theorem apps_loop_of_inv_src {Inv : term.Terms → Prop}
-    (stepInv : ∀ {t : term.Terms} {f a : U32} {out : U32 × term.Terms}
-        {o : Option InputId} {q rest : Cursor pureSignature},
-      Inv t → AllReplies (LegalReply pureSessionProgram.closures o) q →
-      (Twin.Body.Kernel.term.Terms.app t f a).eval
-        (Twin.Body.Kernel.term.Terms.app t f a).entry q = Result.ok (out, rest) →
-      t.app f a = Result.ok out ∧ Inv out.2)
-    {t : term.Terms} {f : U32}
-    {iter : core.slice.iter.Iter U32} {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
-    (pre : Inv t) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.term.Terms.apps_loop iter t f).eval
-      (Twin.Body.Kernel.term.Terms.apps_loop iter t f).entry q = Result.ok (out, rest)) :
-    term.Terms.apps_loop iter t f = Result.ok out ∧ Inv out.2 := by
-  rw [Twin.Body.Kernel.term.Terms.apps_loop.eq_body] at run
-  let spec : (i : Unit) → (core.slice.iter.Iter U32 × term.Terms × U32) →
-      Cursor pureSignature → U32 × term.Terms → Cursor pureSignature → Prop :=
-    fun _ p q out _ => Inv p.2.1 → AllReplies (LegalReply pureSessionProgram.closures o) q →
-      term.Terms.apps_loop p.1 p.2.1 p.2.2 = Result.ok out ∧ Inv out.2
-  refine Body.mutual_spec (spec := spec) _ ?_ () (iter, t, f) q out rest run pre legal
-  intro _ ⟨iter, t, f⟩ calls ih q out rest run pre legal
-  dsimp only at run pre ⊢
-  rw [term.Terms.apps_loop.eq_def]
-  obtain ⟨⟨next, tail⟩, nextRun, run⟩ := bind_lift_ok run
-  rw [nextRun, bind_ok]
-  cases next with
-  | none =>
-    have source := (MBody.evalWith_lift_ok run).1
-    cases Result.ok_injective source
-    exact ⟨rfl, pre⟩
-  | some arg =>
-    obtain ⟨⟨f', t'⟩, mid, applyRun, run⟩ := bind_body_ok run
-    have ⟨source, post⟩ := stepInv pre legal applyRun
-    simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
-    obtain ⟨_, preApply⟩ := body_prefix _ _ applyRun
-    exact ih () (tail, t', f') _ _ _ (MBody.evalWith_call_ok run) post (allReplies_suffix (preApply ▸ legal))
-
-/-- Replay `term.Terms.apps_loop` under direct term-store and level-arena invariants. -/
-theorem term.Terms.apps_loop_src {t : term.Terms} {f : U32}
-    {iter : core.slice.iter.Iter U32} {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
-    (hstore : TermStoreWF t.scope) (hlevels : ArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.term.Terms.apps_loop iter t f).eval
-      (Twin.Body.Kernel.term.Terms.apps_loop iter t f).entry q = Result.ok (out, rest)) :
-    term.Terms.apps_loop iter t f = Result.ok out :=
-  (apps_loop_of_inv_src (Inv := fun t => TermStoreWF t.scope ∧ ArenaWF t.u.levels)
-    (fun pre legal applyRun => by
-      have source := term.Terms.app_src pre.1 pre.2 legal applyRun
-      obtain ⟨hu, post⟩ := Layered.Terms.terms_node_spec pre.1 source
-      exact ⟨source, post.1, hu.symm ▸ pre.2⟩)
-    ⟨hstore, hlevels⟩ legal run).1
-
-/-- Replay `term.Terms.apps` under direct term-store and level-arena invariants. -/
-theorem term.Terms.apps_src {t : term.Terms} {f : U32} {args : Slice U32}
-    {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
-    (hstore : TermStoreWF t.scope) (hlevels : ArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.term.Terms.apps t f args).eval
-      (Twin.Body.Kernel.term.Terms.apps t f args).entry q = Result.ok (out, rest)) :
-    t.apps f args = Result.ok out := by
-  rw [Twin.Body.Kernel.term.Terms.apps.eq_body] at run
-  rw [term.Terms.apps.eq_def]
-  obtain ⟨_, iter, run⟩ := body_bind_lift_ok run
-  rw [iter, bind_ok]
-  exact term.Terms.apps_loop_src hstore hlevels legal run
-
 theorem TermReplayOK.app_src {t : term.Terms} {f a : U32}
     {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
     (pre : TermReplayOK t) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.term.Terms.app t f a).eval
       (Twin.Body.Kernel.term.Terms.app t f a).entry q = Result.ok (out, rest)) :
     t.app f a = Result.ok out ∧ TermReplayOK out.2 := by
-  rw [Twin.Body.Kernel.term.Terms.app.eq_body] at run
-  exact pre.node_src legal run
-
-private theorem TermReplayOK.apps_loop_src {t : term.Terms} {f : U32}
-    {iter : core.slice.iter.Iter U32} {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
-    (pre : TermReplayOK t) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.term.Terms.apps_loop iter t f).eval
-      (Twin.Body.Kernel.term.Terms.apps_loop iter t f).entry q = Result.ok (out, rest)) :
-    term.Terms.apps_loop iter t f = Result.ok out ∧ TermReplayOK out.2 :=
-  apps_loop_of_inv_src (Inv := TermReplayOK) TermReplayOK.app_src pre legal run
+  have source := term.Terms.app_src pre.phys.store.terms.store pre.phys.levels.mem legal run
+  exact ⟨source, pre.node source⟩
 
 theorem TermReplayOK.apps_src {t : term.Terms} {f : U32} {args : Slice U32}
     {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -278,11 +194,11 @@ theorem TermReplayOK.apps_src {t : term.Terms} {f : U32} {args : Slice U32}
     (run : (Twin.Body.Kernel.term.Terms.apps t f args).eval
       (Twin.Body.Kernel.term.Terms.apps t f args).entry q = Result.ok (out, rest)) :
     t.apps f args = Result.ok out ∧ TermReplayOK out.2 := by
-  rw [Twin.Body.Kernel.term.Terms.apps.eq_body] at run
-  rw [term.Terms.apps.eq_def]
-  obtain ⟨_, iter, run⟩ := body_bind_lift_ok run
-  rw [iter, bind_ok]
-  exact pre.apps_loop_src legal run
+  have source := term.Terms.apps_src pre.phys.store.terms.store pre.phys.levels.mem legal run
+  have post := (term.Terms.apps_preserve (Inv := TermReplayOK) (Rel := fun _ _ => True)
+    (fun _ => trivial) (fun _ _ => trivial)
+    (fun h node => ⟨h.node node, trivial⟩) pre source).1
+  exact ⟨source, post⟩
 
 private theorem push_local_fields {en en' : nbe.Engine} {ty i : U32} {value : Option U32}
     (push : en.push_local ty value = Result.ok (i, en')) : en'.t = en.t ∧ en'.env = en.env := by
@@ -400,266 +316,18 @@ theorem TermReplayOK.consecutive_src {ck : check.Checker} {vars : Slice U32}
   · rw [ite_eq_right inRange]
     exact (MBody.evalWith_lift_ok ((evalWith_dite_neg inRange).symm.trans run)).1
 
-private theorem scope_backend.Storage.free_at_src {s : scope_backend.Storage}
-    {e out : U32} {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.free_at s e).eval
-      (Twin.Body.Kernel.scope_backend.Storage.free_at s e).entry q = Result.ok (out, rest)) :
-    s.free_at e = Result.ok out := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.free_at.eq_body] at run
-  rw [scope_backend.Storage.free_at.eq_def]
-  obtain ⟨_, cast, run⟩ := body_bind_lift_ok run
-  rw [cast, bind_ok]
-  obtain ⟨_, _, read, run⟩ := body_bind_ok run
-  erw [arena_index_transfer .PackedNode wf.packed.base legal read, bind_ok]
-  obtain ⟨_, pre⟩ := body_prefix _ _ read
-  exact FixedInputReplay.scope_backend.Storage.free_from_packed_src wf.free_bounds.base (allReplies_suffix (pre ▸ legal)) run
-
-private abbrev RangeMemo :=
-  std.collections.hash.map.HashMap (U32 × U32) U32 rustc_hash.FxBuildHasher alloc.alloc.Global
-
-/-- A returning recursive call inside `abstract_range.go`'s body: the call's source equation and its
-term-store facts carry the run over to the continuation. -/
-private theorem abstract_range_rec_step {Inv : term.Terms → Prop} {o : Option InputId}
-    {calls : Unit → term.Terms × U32 × (U32 × U32) × U32 × RangeMemo →
-      Core pureSignature (U32 × term.Terms × RangeMemo)}
-    {t : term.Terms} {e : U32} {bounds : U32 × U32} {depth : U32} {cache : RangeMemo}
-    {k : U32 × term.Terms × RangeMemo → MBody pureSignature Unit
-      (fun _ => term.Terms × U32 × (U32 × U32) × U32 × RangeMemo) (fun _ => U32 × term.Terms × RangeMemo)
-      (U32 × term.Terms × RangeMemo)}
-    {g : U32 × term.Terms × RangeMemo → Result (U32 × term.Terms × RangeMemo)}
-    {out : U32 × term.Terms × RangeMemo} {cursor tail : Cursor pureSignature}
-    (ih : ∀ x : term.Terms × U32 × (U32 × U32) × U32 × RangeMemo,
-      CoreSpec (fun cursor result tail =>
-        (∃ pre, cursor = pre ++ tail) ∧
-        (Inv x.1 → AllReplies (LegalReply pureSessionProgram.closures o) cursor →
-          term.Terms.abstract_range.go x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2 = Result.ok result ∧
-            Inv result.2.1)) (calls () x))
-    (pre : Inv t) (legal : AllReplies (LegalReply pureSessionProgram.closures o) cursor)
-    (run : ((MBody.call () (t, e, bounds, depth, cache)).bind k).evalWith calls
-      ((MBody.call (In := fun _ => term.Terms × U32 × (U32 × U32) × U32 × RangeMemo)
-        (Out := fun _ => U32 × term.Terms × RangeMemo) () (t, e, bounds, depth, cache)).bind k).entry cursor =
-        Result.ok (out, tail))
-    (next : ∀ i t' cache' mid, Inv t' → AllReplies (LegalReply pureSessionProgram.closures o) mid →
-      (k (i, t', cache')).evalWith calls (k (i, t', cache')).entry mid = Result.ok (out, tail) →
-        g (i, t', cache') = Result.ok out ∧ Inv out.2.1) :
-    Aeneas.Std.bind (term.Terms.abstract_range.go t e bounds depth cache) g = Result.ok out ∧ Inv out.2.1 := by
-  obtain ⟨⟨i, t', cache'⟩, mid, call, run⟩ := bind_call_ok run
-  obtain ⟨⟨_, preCall⟩, transfer⟩ := ih _ _ _ _ call
-  obtain ⟨source, post⟩ := transfer pre legal
-  rw [source, bind_ok]
-  exact next i t' cache' mid post (allReplies_suffix (preCall ▸ legal)) run
-
-/-- The closing node write of `abstract_range.go`'s body: its source equation, and the term-store facts
-of the returned store when the continuation keeps the written store. -/
-private theorem abstract_range_node_step {Inv : term.Terms → Prop} {o : Option InputId}
-    {calls : Unit → term.Terms × U32 × (U32 × U32) × U32 × RangeMemo →
-      Core pureSignature (U32 × term.Terms × RangeMemo)}
-    {t : term.Terms} {node : expr_ast.Node}
-    {h : U32 × term.Terms → Result (U32 × term.Terms × RangeMemo)}
-    {out : U32 × term.Terms × RangeMemo} {cursor tail : Cursor pureSignature}
-    (nodeStep : ∀ {t : term.Terms} {node : expr_ast.Node} {out : U32 × term.Terms}
-        {q rest : Cursor pureSignature},
-      Inv t → AllReplies (LegalReply pureSessionProgram.closures o) q →
-      (Twin.Body.Kernel.term.Terms.node t node).eval
-        (Twin.Body.Kernel.term.Terms.node t node).entry q = Result.ok (out, rest) →
-      t.node node = Result.ok out ∧ Inv out.2)
-    (pre : Inv t) (legal : AllReplies (LegalReply pureSessionProgram.closures o) cursor)
-    (run : ((MBody.ofBody (I := Unit) (In := fun _ => term.Terms × U32 × (U32 × U32) × U32 × RangeMemo)
-        (Out := fun _ => U32 × term.Terms × RangeMemo) (Twin.Body.Kernel.term.Terms.node t node)).bind
-          fun a => MBody.lift (h a)).evalWith calls
-      ((MBody.ofBody (I := Unit) (In := fun _ => term.Terms × U32 × (U32 × U32) × U32 × RangeMemo)
-        (Out := fun _ => U32 × term.Terms × RangeMemo) (Twin.Body.Kernel.term.Terms.node t node)).bind
-          fun a => MBody.lift (h a)).entry cursor = Result.ok (out, tail))
-    (keep : ∀ a y, h a = Result.ok y → y.2.1 = a.2) :
-    Aeneas.Std.bind (t.node node) h = Result.ok out ∧ Inv out.2.1 := by
-  obtain ⟨_, _, node, run⟩ := bind_body_ok run
-  have ⟨source, post⟩ := nodeStep pre legal node
-  have finish := (MBody.evalWith_lift_ok run).1
-  rw [source, bind_ok]
-  refine ⟨finish, ?_⟩
-  rw [keep _ _ finish]
-  exact post
-
-set_option hygiene false in
-local macro "rangeRec" : tactic => `(tactic|
-  (refine abstract_range_rec_step (ih ()) pre legal run fun _ _ _ _ pre legal run => ?_
-   simp only [Aeneas.Std.uncurry_apply_pair]))
-
-set_option hygiene false in
-local macro "rangeNode" : tactic => `(tactic|
-  exact abstract_range_node_step nodeStep pre legal run fun ⟨_, _⟩ _ insert => by
-    obtain ⟨_, _, insert⟩ := bind_eq_ok insert
-    cases Result.ok_injective insert
-    rfl)
-
-private theorem abstract_range_go_of_inv_src {Inv : term.Terms → Prop} {o : Option InputId}
-    (invStore : ∀ t, Inv t → TermStoreWF t.scope)
-    (nodeStep : ∀ {t : term.Terms} {node : expr_ast.Node} {out : U32 × term.Terms}
-        {q rest : Cursor pureSignature},
-      Inv t → AllReplies (LegalReply pureSessionProgram.closures o) q →
-      (Twin.Body.Kernel.term.Terms.node t node).eval
-        (Twin.Body.Kernel.term.Terms.node t node).entry q = Result.ok (out, rest) →
-      t.node node = Result.ok out ∧ Inv out.2)
-    {t : term.Terms} {e : U32}
-    {bounds : U32 × U32} {depth : U32} {cache : RangeMemo} {out : U32 × term.Terms × RangeMemo}
-    {q rest : Cursor pureSignature}
-    (pre : Inv t) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.term.Terms.abstract_range.go t e bounds depth cache).eval
-      (Twin.Body.Kernel.term.Terms.abstract_range.go t e bounds depth cache).entry q = Result.ok (out, rest)) :
-    term.Terms.abstract_range.go t e bounds depth cache = Result.ok out ∧ Inv out.2.1 := by
-  rw [Twin.Body.Kernel.term.Terms.abstract_range.go.eq_body] at run
-  let spec : (i : Unit) → (term.Terms × U32 × (U32 × U32) × U32 × RangeMemo) →
-      Cursor pureSignature → U32 × term.Terms × RangeMemo → Cursor pureSignature → Prop :=
-    fun _ args cursor result tail =>
-      (∃ pre, cursor = pre ++ tail) ∧
-      (Inv args.1 → AllReplies (LegalReply pureSessionProgram.closures o) cursor →
-        term.Terms.abstract_range.go args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2 = Result.ok result ∧
-          Inv result.2.1)
-  refine (Body.mutual_spec (spec := spec) _ ?_ () (t, e, bounds, depth, cache) q out rest run).2 pre legal
-  intro _ ⟨t, e, ⟨lo, hi⟩, depth, cache⟩ calls ih cursor out tail run
-  refine ⟨member_prefix (fun i a q v m call => (ih i a q v m call).1) _ _ run, ?_⟩
-  intro pre legal
-  dsimp only at run pre ⊢
-  rw [term.Terms.abstract_range.go.eq_def]
-  simp only [Aeneas.Std.uncurry_apply_pair]
-  obtain ⟨s, derefRun, run⟩ := bind_lift_ok run
-  have same : t.scope = s := Result.ok_injective derefRun
-  subst s
-  rw [derefRun, bind_ok]
-  let wf := invStore t pre
-  obtain ⟨bound, _, free, run⟩ := bind_body_ok run
-  rw [scope_backend.Storage.free_at_src wf legal free, bind_ok]
-  obtain ⟨_, preFree⟩ := body_prefix _ _ free
-  replace legal := allReplies_suffix (preFree ▸ legal)
-  by_cases closed : bound ≤ lo
-  · rw [ite_eq_left closed]
-    have finish := (MBody.evalWith_lift_ok ((evalWith_dite_pos closed).symm.trans run)).1
-    cases Result.ok_injective finish
-    exact ⟨rfl, pre⟩
-  rw [ite_eq_right closed]
-  replace run := (evalWith_dite_neg closed).symm.trans run
-  obtain ⟨hit, get, run⟩ := bind_lift_ok run
-  rw [get, bind_ok]
-  cases hit
-  all_goals dsimp only at run ⊢
-  case some _ =>
-    have finish := (MBody.evalWith_lift_ok run).1
-    cases Result.ok_injective finish
-    exact ⟨rfl, pre⟩
-  case none =>
-    obtain ⟨s, derefRun, run⟩ := bind_lift_ok run
-    have same : t.scope = s := Result.ok_injective derefRun
-    subst s
-    simp only [bind_ok]
-    obtain ⟨node, _, view, run⟩ := bind_body_ok run
-    erw [scope_backend.Storage.view_node_src wf.packed wf.extra legal view, bind_ok]
-    obtain ⟨_, preView⟩ := body_prefix _ _ view
-    replace legal := allReplies_suffix (preView ▸ legal)
-    clear wf
-    cases node <;> dsimp only at run ⊢
-    all_goals try
-      have finish := (MBody.evalWith_lift_ok run).1
-      cases Result.ok_injective finish
-      exact ⟨rfl, pre⟩
-    case Free i =>
-      by_cases eligible : i ≤ hi
-      · rw [ite_eq_left eligible]
-        replace run := (evalWith_dite_pos eligible).symm.trans run
-        obtain ⟨_, offset, run⟩ := bind_lift_ok run
-        obtain ⟨_, add, run⟩ := bind_lift_ok run
-        obtain ⟨_, index, run⟩ := bind_lift_ok run
-        rw [offset, bind_ok, add, bind_ok, index, bind_ok]
-        rangeNode
-      · rw [ite_eq_right eligible]
-        have finish := (MBody.evalWith_lift_ok ((evalWith_dite_neg eligible).symm.trans run)).1
-        cases Result.ok_injective finish
-        exact ⟨rfl, pre⟩
-    case App =>
-      rangeRec
-      rangeRec
-      rangeNode
-    case Lam | Pi =>
-      rangeRec
-      obtain ⟨_, add, run⟩ := bind_lift_ok run
-      obtain ⟨_, index, run⟩ := bind_lift_ok run
-      rw [add, bind_ok, index, bind_ok]
-      rangeRec
-      rangeNode
-    case Let =>
-      rangeRec
-      rangeRec
-      obtain ⟨_, add, run⟩ := bind_lift_ok run
-      obtain ⟨_, index, run⟩ := bind_lift_ok run
-      rw [add, bind_ok, index, bind_ok]
-      rangeRec
-      rangeNode
-    case Proj =>
-      rangeRec
-      rangeNode
-
-/-- Replay `term.Terms.abstract_range.go` under direct term-store and level-arena invariants. -/
-theorem term.Terms.abstract_range.go_src {t : term.Terms} {e : U32}
-    {bounds : U32 × U32} {depth : U32}
-    {cache : std.collections.hash.map.HashMap (U32 × U32) U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
-    {out : U32 × term.Terms × std.collections.hash.map.HashMap (U32 × U32) U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
-    {o : Option InputId} {q rest : Cursor pureSignature}
-    (hstore : TermStoreWF t.scope) (hlevels : ArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.term.Terms.abstract_range.go t e bounds depth cache).eval
-      (Twin.Body.Kernel.term.Terms.abstract_range.go t e bounds depth cache).entry q = Result.ok (out, rest)) :
-    term.Terms.abstract_range.go t e bounds depth cache = Result.ok out :=
-  (abstract_range_go_of_inv_src (Inv := fun t => TermStoreWF t.scope ∧ ArenaWF t.u.levels)
-    (fun _ h => h.1)
-    (fun pre legal node => by
-      have source := term.Terms.node_src pre.1 pre.2 legal node
-      obtain ⟨hu, post⟩ := Layered.Terms.terms_node_spec pre.1 source
-      exact ⟨source, post.1, hu.symm ▸ pre.2⟩)
-    ⟨hstore, hlevels⟩ legal run).1
-
-/-- Replay `term.Terms.abstract_range` under direct term-store and level-arena invariants. -/
-theorem term.Terms.abstract_range_src {t : term.Terms} {e lo hi : U32}
-    {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
-    (hstore : TermStoreWF t.scope) (hlevels : ArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.term.Terms.abstract_range t e lo hi).eval
-      (Twin.Body.Kernel.term.Terms.abstract_range t e lo hi).entry q = Result.ok (out, rest)) :
-    t.abstract_range e lo hi = Result.ok out := by
-  rw [Twin.Body.Kernel.term.Terms.abstract_range.eq_body] at run
-  rw [term.Terms.abstract_range.eq_def]
-  obtain ⟨_, defaultRun, run⟩ := body_bind_lift_ok run
-  rw [defaultRun, bind_ok]
-  obtain ⟨⟨_, _, _⟩, _, go, run⟩ := body_bind_ok run
-  rw [term.Terms.abstract_range.go_src hstore hlevels legal go, bind_ok]
-  simp only [Aeneas.Std.uncurry_apply_pair]
-  exact (body_lift_ok run).1
-
-private theorem TermReplayOK.abstract_range_go_src {t : term.Terms} {e : U32}
-    {bounds : U32 × U32} {depth : U32} {cache : RangeMemo} {out : U32 × term.Terms × RangeMemo}
-    {o : Option InputId} {q rest : Cursor pureSignature}
-    (pre : TermReplayOK t) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.term.Terms.abstract_range.go t e bounds depth cache).eval
-      (Twin.Body.Kernel.term.Terms.abstract_range.go t e bounds depth cache).entry q = Result.ok (out, rest)) :
-    term.Terms.abstract_range.go t e bounds depth cache = Result.ok out ∧ TermReplayOK out.2.1 :=
-  abstract_range_go_of_inv_src (Inv := TermReplayOK)
-    (fun _ h => h.phys.store.terms.store) TermReplayOK.node_src pre legal run
-
 theorem TermReplayOK.abstract_range_src {t : term.Terms} {e lo hi : U32}
     {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
     (pre : TermReplayOK t) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.term.Terms.abstract_range t e lo hi).eval
       (Twin.Body.Kernel.term.Terms.abstract_range t e lo hi).entry q = Result.ok (out, rest)) :
     t.abstract_range e lo hi = Result.ok out ∧ TermReplayOK out.2 := by
-  rw [Twin.Body.Kernel.term.Terms.abstract_range.eq_body] at run
-  rw [term.Terms.abstract_range.eq_def]
-  obtain ⟨_, defaultRun, run⟩ := body_bind_lift_ok run
-  rw [defaultRun, bind_ok]
-  obtain ⟨⟨_, _, _⟩, _, go, run⟩ := body_bind_ok run
-  have ⟨source, post⟩ := pre.abstract_range_go_src legal go
-  simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
-  have finish := (body_lift_ok run).1
-  cases Result.ok_injective finish
-  exact ⟨rfl, post⟩
+  have source := (term.Terms.abstract_range_src pre.phys.store.terms.store pre.phys.levels.mem legal run).1
+  obtain ⟨store, arenas, levels, _, _⟩ := Layered.Terms.abstract_range_ok pre.phys.store source
+  have scope := Layered.Check.abstract_range_scope source
+  have phys : TermsPhysOK out.2 :=
+    ⟨store, levels.symm ▸ pre.phys.levels, pre.phys.inst.scope_grow scope arenas⟩
+  exact ⟨source, pre.transport phys (terms_abstract_range_backing source)⟩
 
 theorem TermReplayOK.named_const_src {ck : check.Checker} {nm : Str} {us : Slice U32}
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
@@ -990,53 +658,6 @@ theorem TermReplayOK.bind_of_abstract_src {ck : check.Checker} {vars : Slice U32
       have finish := (body_lift_ok run).1
       cases Result.ok_injective finish
       exact ⟨rfl, post, rfl⟩
-
-/-- Replay `term.scope_adapter.close` under direct term-store and level-arena invariants. -/
-theorem term.scope_adapter.close_src {t : term.Terms} {e var depth : U32}
-    {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
-    (hstore : TermStoreWF t.scope) (hlevels : ArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.term.scope_adapter.close t e var depth).eval
-      (Twin.Body.Kernel.term.scope_adapter.close t e var depth).entry q = Result.ok (out, rest)) :
-    term.scope_adapter.close t e var depth = Result.ok out := by
-  rw [Twin.Body.Kernel.term.scope_adapter.close.eq_body] at run
-  rw [term.scope_adapter.close.eq_def]
-  obtain ⟨⟨_, _⟩, _, node, run⟩ := body_bind_ok run
-  have source := term.Terms.node_src hstore hlevels legal node
-  obtain ⟨_, post⟩ := Layered.Terms.terms_node_spec hstore source
-  simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
-  obtain ⟨_, before⟩ := body_prefix _ _ node
-  replace legal := allReplies_suffix (before ▸ legal)
-  obtain ⟨⟨_, _⟩, _, abstract, run⟩ := body_bind_ok run
-  have closeSrc := (close_unpacked_src post.1 legal abstract).1
-  simp only [closeSrc, bind_ok, Aeneas.Std.uncurry_apply_pair]
-  exact (body_lift_ok run).1
-
-/-- Replay `term.Terms.abstract_free` under direct term-store and level-arena invariants. -/
-theorem term.Terms.abstract_free_src {t : term.Terms} {e var depth : U32}
-    {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
-    (hstore : TermStoreWF t.scope) (hlevels : ArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.term.Terms.abstract_free t e var depth).eval
-      (Twin.Body.Kernel.term.Terms.abstract_free t e var depth).entry q = Result.ok (out, rest)) :
-    t.abstract_free e var depth = Result.ok out := by
-  rw [Twin.Body.Kernel.term.Terms.abstract_free.eq_body] at run
-  rw [term.Terms.abstract_free.eq_def]
-  obtain ⟨store, derefRun, run⟩ := body_bind_lift_ok run
-  have storeEq : store = t.scope := (Result.ok_injective derefRun).symm
-  subst store
-  rw [derefRun, bind_ok]
-  obtain ⟨bound, _, probe, run⟩ := body_bind_ok run
-  rw [scope_backend.Storage.free_at_src hstore legal probe, bind_ok]
-  by_cases absent : bound ≤ var
-  · rw [ite_eq_left absent]
-    have finish := (body_lift_ok ((body_dite_pos absent).symm.trans run)).1
-    cases Result.ok_injective finish
-    rfl
-  rw [ite_eq_right absent]
-  replace run := (body_dite_neg absent).symm.trans run
-  obtain ⟨_, before⟩ := body_prefix _ _ probe
-  exact term.scope_adapter.close_src hstore hlevels (allReplies_suffix (before ▸ legal)) run
 
 /-- Replay free-variable abstraction and recover the physical store facts for the next builder. -/
 theorem TermReplayOK.abstract_free_src {t : term.Terms} {e var depth : U32}

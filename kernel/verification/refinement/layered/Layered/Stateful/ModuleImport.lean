@@ -1,6 +1,6 @@
 import Model.ProofParts
-import Layered.Stateful.ModuleReplayTransfer
 import LeapRefinement.Transfer.Twin.ParseArtifact
+import LeapRefinement.Transfer.Twin.ParseArtifactPublish
 import LeapRefinement.Transfer.Twin.InductiveDeclare
 import LeapRefinement.Transfer.Twin.ParseViewsLoops
 import LeapRefinement.Transfer.Twin.Quotient
@@ -217,99 +217,6 @@ private theorem registration_replies {owner : Option InputId} {α : Type}
   obtain ⟨_, split⟩ := body_prefix _ _ run
   exact allReplies_suffix (split ▸ legal)
 
-private theorem views_register_src {owner : Option InputId} {views : parse.views.ModuleViews}
-    {key display : U32} {ev : env.Environment}
-    {q rest : Cursor pureSignature} {out : Bool × parse.views.ModuleViews}
-    (identities : FlatBaseOK GetKind.OptionArcStr.kind.record views.identities)
-    (decls : ∀ fm, ev.decls.flat = some fm →
-      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.parse.views.ModuleViews.register views key display ev).eval
-      (Twin.Body.Kernel.parse.views.ModuleViews.register views key display ev).entry q = .ok (out, rest)) :
-    views.register key display ev = .ok out := by
-  rw [Twin.Body.Kernel.parse.views.ModuleViews.register.eq_body] at run
-  unfold parse.views.ModuleViews.register
-  cases current : views.current with
-  | none =>
-    rw [current] at run
-    exact (body_lift_ok run).1
-  | some ordinal =>
-    rw [current] at run
-    dsimp only
-    obtain ⟨_, idx, run⟩ := body_bind_lift_ok run
-    obtain ⟨_, _, identityRun, run⟩ := body_bind_ok run
-    have readIdentity : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
-        core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord views.identities _ = .ok _ :=
-      storage.Base.Insts.CoreOpsIndexIndexUsizeT.index_src .OptionArcStr identities legal identityRun
-    have legal := registration_replies legal identityRun
-    obtain ⟨_, available, run⟩ := body_bind_lift_ok run
-    obtain ⟨⟨_, _⟩, nextRow, run⟩ := body_bind_lift_ok run
-    obtain ⟨_, own, run⟩ := body_bind_lift_ok run
-    rw [idx, bind_ok, readIdentity, bind_ok, available, bind_ok, nextRow, bind_ok]
-    refine Layered.Check.bind_ok_of own ?_
-    by_cases same : display = key
-    · replace run := (body_dite_pos same).symm.trans run
-      rw [ite_eq_left same]
-      obtain ⟨bucket, _, read, run⟩ := body_bind_ok run
-      have legalAfter := registration_replies legal read
-      have bucketAt := mapGet_U32_Vec_EqU32_Blanket_PairU32VecU32 legal read
-      rw [bucketAt, bind_ok]
-      cases bucket with
-      | none => exact (body_lift_ok run).1
-      | some copies =>
-        obtain ⟨_, cloned, run⟩ := body_bind_lift_ok run
-        obtain ⟨hasKey, containsAt, run⟩ := body_bind_lift_ok run
-        refine Layered.Check.bind_ok_of cloned (Layered.Check.bind_ok_of containsAt ?_)
-        by_cases present : hasKey = true
-        · rw [ite_eq_left present]
-          exact (body_lift_ok ((body_dite_pos present).symm.trans run)).1
-        · replace run := (body_dite_neg present).symm.trans run
-          rw [ite_eq_right present]
-          obtain ⟨_, pushed, run⟩ := body_bind_lift_ok run
-          obtain ⟨_, _, writes, run⟩ := body_bind_ok run
-          rw [pushed, bind_ok, mapInsert_U32_Vec_EqU32_CloneU32_PairU32VecU32 legalAfter writes, bind_ok]
-          exact (body_lift_ok run).1
-    · replace run := (body_dite_neg same).symm.trans run
-      rw [ite_eq_right same]
-      obtain ⟨bucket, _, read, run⟩ := body_bind_ok run
-      have legalAfter := registration_replies legal read
-      have bucketAt := mapGet_U32_Vec_EqU32_Blanket_PairU32VecU32 legal read
-      rw [bucketAt, bind_ok]
-      obtain ⟨⟨repeated, copies⟩, _, chosen, run⟩ := body_bind_ok run
-      have legalChosen := registration_replies legalAfter chosen
-      refine Layered.Check.bind_ok_of (a := (repeated, copies)) ?_ ?_
-      · cases bucket with
-        | some cs => exact (body_lift_ok chosen).1
-        | none =>
-          obtain ⟨_, repeatedAt, chosen⟩ := body_bind_lift_ok chosen
-          obtain ⟨m, mapAt, chosen⟩ := body_bind_lift_ok chosen
-          have mapEq : m = ev.decls :=
-            Result.ok_injective (mapAt.symm.trans (show env.Environment.impl.decls ev = .ok ev.decls from rfl))
-          subst m
-          obtain ⟨_, _, seen, chosen⟩ := body_bind_ok chosen
-          exact Layered.Check.bind_ok_of repeatedAt (Layered.Check.bind_ok_of mapAt (Layered.Check.bind_ok_of
-            (mapContainsKey_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl decls legalAfter seen)
-            (body_lift_ok chosen).1))
-      · obtain ⟨_, pushAt, run⟩ := body_bind_lift_ok run
-        obtain ⟨_, _, stored, run⟩ := body_bind_ok run
-        have legalStored := registration_replies legalChosen stored
-        obtain ⟨_, _, copying, run⟩ := body_bind_ok run
-        have legalCopy := registration_replies legalStored copying
-        obtain ⟨_, _, lookup, run⟩ := body_bind_ok run
-        have legalLookup := registration_replies legalCopy lookup
-        obtain ⟨b, bAt, run⟩ := body_bind_lift_ok run
-        refine Layered.Check.bind_ok_of pushAt (Layered.Check.bind_ok_of (mapInsert_U32_Vec_EqU32_CloneU32_PairU32VecU32 legalChosen stored) (Layered.Check.bind_ok_of
-          (mapInsert_U32_EqU32_CloneU32_PairU32U32 legalStored copying) (Layered.Check.bind_ok_of
-          (mapGet_U32_EqU32_Blanket_PairU32U32 legalCopy lookup) (Layered.Check.bind_ok_of bAt ?_))))
-        by_cases changed : b = true
-        · replace run := (body_dite_pos changed).symm.trans run
-          rw [ite_eq_left changed]
-          obtain ⟨_, _, written, finish⟩ := body_bind_ok run
-          rw [mapInsert_U32_EqU32_CloneU32_PairU32U32 legalLookup written, bind_ok]
-          exact (body_lift_ok finish).1
-        · rw [ite_eq_right changed]
-          exact (body_lift_ok ((body_dite_neg changed).symm.trans run)).1
-
 private structure ReplayViewBacking (s : parse.Input) : Prop where
   identities : FlatBaseOK GetKind.OptionArcStr.kind.record s.views.identities
   closures : FlatBaseOK GetKind.VecU64.kind.record s.views.closures
@@ -327,168 +234,141 @@ private theorem views_register_backing {before after : parse.views.ModuleViews}
     refine ⟨rfl, rfl, ?_⟩
     first | rfl | exact map_insert_flat (by assumption)
 
-private theorem register_artifact_src {owner : Option InputId} {s out : parse.Input}
-    {rows : U32 → Option env.Decl} {key display : U32} {q rest : Cursor pureSignature}
-    (packed : RepPacked s rows) (backing : ReplayViewBacking s)
-    (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.parse.views.Input.register_artifact_declaration s key display).eval
-      (Twin.Body.Kernel.parse.views.Input.register_artifact_declaration s key display).entry q =
-        .ok (out, rest)) :
-    parse.views.Input.register_artifact_declaration s key display = .ok out ∧
-      ReplayViewBacking out := by
-  rw [Twin.Body.Kernel.parse.views.Input.register_artifact_declaration.eq_body] at run
-  unfold parse.views.Input.register_artifact_declaration
-  obtain ⟨⟨changed, ready⟩, _, registered, finish⟩ := body_bind_ok run
-  have source := views_register_src backing.identities
-    (fun fm hf => (packed.declsFlat.flatOK fm hf).1) legal registered
-  have ⟨ids, cls, loc⟩ := views_register_backing source
-  have staged : ReplayViewBacking { s with views := ready } :=
-    ⟨ids.symm ▸ backing.identities, cls.symm ▸ backing.closures, loc.trans backing.localFlat⟩
-  have continued : AllReplies (LegalReply pureClosures owner) _ := registration_replies legal registered
-  have tail : (if changed = true then parse.views.Input.refresh_context { s with views := ready } false
-      else .ok { s with views := ready }) = .ok out ∧ ReplayViewBacking out := by
-    by_cases refresh : changed = true
-    · rw [ite_eq_left refresh]
-      replace finish := (body_dite_pos refresh).symm.trans finish
-      have transfer : parse.views.Input.refresh_context { s with views := ready } false = .ok out := by
-        refine parse.views.Input.refresh_context_src ?_ ?_ (fun _ _ => staged.closures) continued finish
-        · intro m read fm hf
-          cases Result.ok_injective read
-          exact (packed.nameMapFlat.flatOK fm hf).1
-        · intro m read fm hf
-          cases Result.ok_injective read
-          exact (packed.declsFlat.flatOK fm hf).1
-      refine ⟨transfer, ?_⟩
-      rw [(refresh_context_progress transfer).1]
-      exact ⟨staged.identities, staged.closures, staged.localFlat⟩
-    · rw [ite_eq_right refresh]
-      have returned := (body_lift_ok ((body_dite_neg refresh).symm.trans finish)).1
-      cases Result.ok_injective returned
-      exact ⟨rfl, staged⟩
-  exact ⟨Layered.Check.bind_ok_of source tail.1, tail.2⟩
-
 private theorem ReplayViewBacking.congr {s out : parse.Input}
     (prior : ReplayViewBacking s) (views : out.views = s.views) : ReplayViewBacking out :=
   ⟨views.symm ▸ prior.identities, views.symm ▸ prior.closures, views.symm ▸ prior.localFlat⟩
 
-private theorem replay_register_rechecked_src {owner : Option InputId}
+private theorem register_artifact_backing {s out : parse.Input} {key display : U32}
+    (backing : ReplayViewBacking s)
+    (call : parse.views.Input.register_artifact_declaration s key display = .ok out) :
+    ReplayViewBacking out := by
+  unfold parse.views.Input.register_artifact_declaration at call
+  obtain ⟨⟨changed, ready⟩, regEq, tail⟩ := bind_eq_ok call
+  obtain ⟨ids, cls, loc⟩ := views_register_backing regEq
+  have staged : ReplayViewBacking { s with views := ready } :=
+    ⟨ids.symm ▸ backing.identities, cls.symm ▸ backing.closures, loc.trans backing.localFlat⟩
+  simp only [Aeneas.Std.uncurry_apply_pair] at tail
+  cases changed with
+  | true =>
+    simp only [↓reduceIte] at tail
+    exact staged.congr (congrArg (·.views) (refresh_context_progress tail).1)
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at tail
+    cases Result.ok_injective tail
+    exact staged
+
+private theorem read_block_loop0_loop0_backing
     {br : parse.artifact.decls.BlockReader}
     {iter : core.iter.adapters.enumerate.Enumerate (alloc.vec.into_iter.IntoIter U32)}
     {number : U32} {s : parse.Input} {reader : parse.artifact.wire.Reader}
     {group partialGroup : parse.artifact.decls.Group} {size start index : Usize}
-    {table : U32 → Option env.Decl} {q rest : Cursor pureSignature}
     {out : parse.Input × parse.artifact.wire.Reader}
-    (packed : RepPacked s table) (views : ReplayViewBacking s)
-    (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.parse.artifact.decls.BlockReader.read_block_loop0_loop0 br iter number
-      s reader group size start index partialGroup).eval
-      (Twin.Body.Kernel.parse.artifact.decls.BlockReader.read_block_loop0_loop0 br iter number
-        s reader group size start index partialGroup).entry q = .ok (out, rest)) :
-    br.read_block_loop0_loop0 iter number s reader group size start index partialGroup = .ok out ∧
-      ReplayViewBacking out.1 := by
-  rw [Twin.Body.Kernel.parse.artifact.decls.BlockReader.read_block_loop0_loop0.eq_body] at run
-  let spec (_ : Unit) (p : parse.artifact.decls.BlockReader × _ × U32 × parse.Input ×
-      parse.artifact.wire.Reader × parse.artifact.decls.Group × Usize × Usize × Usize × parse.artifact.decls.Group)
-      q (out : parse.Input × parse.artifact.wire.Reader) (_ : Cursor pureSignature) : Prop :=
-    let (br, iter, number, s, reader, group, size, start, index, partialGroup) := p
-    RepPacked s table → ReplayViewBacking s → AllReplies (LegalReply pureClosures owner) q →
-      br.read_block_loop0_loop0 iter number s reader group size start index partialGroup = .ok out ∧
-        ReplayViewBacking out.1
-  refine Body.mutual_spec (spec := spec) _ ?_ () (br, iter, number, s, reader, group, size, start, index, partialGroup)
-    q out rest run packed views legal
-  intro _ ⟨br, iter, number, s, reader, group, size, start, index, partialGroup⟩ calls ih q out rest run packed views legal
-  rw [parse.artifact.decls.BlockReader.read_block_loop0_loop0.eq_def]
-  obtain ⟨⟨item, it⟩, next, run⟩ := bind_lift_ok run
-  apply And.imp (fun cont => Layered.Check.bind_ok_of next cont) id
+    (views : ReplayViewBacking s)
+    (call : br.read_block_loop0_loop0 iter number s reader group size start index partialGroup = .ok out) :
+    ReplayViewBacking out.1 := by
+  revert iter s out views call
+  partial_induct parse.artifact.decls.BlockReader.read_block_loop0_loop0
+  intro loop ih iter s out views call
+  obtain ⟨⟨item, nextIter⟩, _, call⟩ := bind_eq_ok call
   cases item with
   | none =>
-    obtain ⟨returned, _⟩ := MBody.evalWith_lift_ok run
-    exact (Result.ok_injective returned) ▸ ⟨rfl, views⟩
-  | some entry =>
-    obtain ⟨_, offset, run⟩ := bind_lift_ok run
-    obtain ⟨_, display, run⟩ := bind_lift_ok run
-    obtain ⟨_, _, register, run⟩ := bind_body_ok run
-    obtain ⟨source, readyViews⟩ := register_artifact_src packed views legal register
-    have ready := (register_artifact_declaration_sim packed source).2.2
-    have continued := registration_replies legal register
-    obtain ⟨tail, tailViews⟩ := ih () _ _ _ _ (MBody.evalWith_call_ok run) ready readyViews continued
-    exact ⟨Layered.Check.bind_ok_of offset (Layered.Check.bind_ok_of display (Layered.Check.bind_ok_of source tail)), tailViews⟩
+    cases Result.ok_injective call
+    exact views
+  | some pair =>
+    obtain ⟨_, _⟩ := pair
+    simp only [lift, bind_ok] at call
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨next, registered, call⟩ := bind_eq_ok call
+    exact ih (register_artifact_backing views registered) call
 
-private theorem replay_insert_rows_src {owner : Option InputId}
+private theorem read_block_loop0_loop1_backing
     {d : parse.artifact.decls.Directory} {decls : alloc.vec.Vec env.Decl}
     {s : parse.Input} {reader : parse.artifact.wire.Reader} {start index : Usize}
-    {table : U32 → Option env.Decl} {q rest : Cursor pureSignature}
     {out : (parse.Input × parse.artifact.wire.Reader) ⊕
       (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × parse.artifact.wire.Reader)}
-    (packed : RepPacked s table) (views : ReplayViewBacking s)
-    (wellFormed : ∀ row ∈ decls.val, PackedDeclOK s row)
-    (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.parse.artifact.decls.BlockReader.read_block_loop0_loop1 d decls s reader start index).eval
-      (Twin.Body.Kernel.parse.artifact.decls.BlockReader.read_block_loop0_loop1 d decls s reader start index).entry q =
-        .ok (out, rest)) :
-    parse.artifact.decls.BlockReader.read_block_loop0_loop1 d decls s reader start index = .ok out ∧
-      ReplayViewBacking (Sum.elim Prod.fst (fun stopped => stopped.2.1) out) := by
-  rw [Twin.Body.Kernel.parse.artifact.decls.BlockReader.read_block_loop0_loop1.eq_body] at run
-  let spec (_ : Unit) (p : parse.artifact.decls.Directory × alloc.vec.Vec env.Decl × parse.Input ×
-      parse.artifact.wire.Reader × Usize × Usize) q
-      (out : (parse.Input × parse.artifact.wire.Reader) ⊕
-        (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × parse.artifact.wire.Reader))
-      (_ : Cursor pureSignature) : Prop :=
-    let (d, decls, s, reader, start, index) := p
-    (∀ table, RepPacked s table → ReplayViewBacking s → (∀ row ∈ decls.val, PackedDeclOK s row) →
-      AllReplies (LegalReply pureClosures owner) q →
-      parse.artifact.decls.BlockReader.read_block_loop0_loop1 d decls s reader start index = .ok out ∧
-        ReplayViewBacking (Sum.elim Prod.fst (fun stopped => stopped.2.1) out))
-  refine Body.mutual_spec (spec := spec) _ ?_ () (d, decls, s, reader, start, index)
-    q out rest run table packed views wellFormed legal
-  intro _ ⟨d, decls, s, reader, start, index⟩ calls ih q out rest run table packed views wellFormed legal
-  rw [parse.artifact.decls.BlockReader.read_block_loop0_loop1.eq_def]
-  obtain ⟨⟨item, remaining⟩, popped, run⟩ := bind_lift_ok run
-  obtain ⟨restEq, itemEq⟩ := vec_pop_last popped
-  apply And.imp (fun cont => Layered.Check.bind_ok_of popped cont) id
+    (views : ReplayViewBacking s)
+    (call : parse.artifact.decls.BlockReader.read_block_loop0_loop1 d decls s reader start index = .ok out) :
+    ReplayViewBacking (Sum.elim Prod.fst (fun stopped => stopped.2.1) out) := by
+  revert decls s index out views call
+  partial_induct parse.artifact.decls.BlockReader.read_block_loop0_loop1
+  intro loop ih decls s index out views call
+  obtain ⟨⟨item, remaining⟩, _, call⟩ := bind_eq_ok call
   cases item with
   | none =>
-    obtain ⟨returned, _⟩ := MBody.evalWith_lift_ok run
-    cases Result.ok_injective returned
-    exact ⟨rfl, views⟩
+    cases Result.ok_injective call
+    exact views
   | some row =>
-    obtain ⟨earlier, order⟩ := List.getLast?_eq_some_iff.mp itemEq.symm
-    have tailList : remaining.val = earlier := by simp [restEq, order]
-    obtain ⟨⟨status, after⟩, _, insert, run⟩ := bind_body_ok run
-    have inserted := parse.Input.insert_decl_src packed.keys.keys.tables.1
-      (fun fm hf => (packed.nameMapFlat.flatOK fm hf).1)
-      (fun fm hf => (packed.declsFlat.flatOK fm hf).1)
-      (fun _ _ => views.closures) legal insert
-    have continued := registration_replies legal insert
-    apply And.imp (fun cont => Layered.Check.bind_ok_of inserted cont) id
+    obtain ⟨⟨status, after⟩, inserted, call⟩ := bind_eq_ok call
+    have afterViews : after.views = s.views := congrArg (·.views) (insert_decl_frame inserted).1
     cases status with
-    | Err err =>
-      obtain ⟨returned, _⟩ := MBody.evalWith_lift_ok run
-      cases Result.ok_injective returned
-      exact ⟨rfl, views.congr (congrArg (·.views) (insert_decl_frame inserted).1)⟩
-    | Ok accepted =>
-      cases accepted
-      obtain ⟨_, off, run⟩ := bind_lift_ok run
-      obtain ⟨_, display, run⟩ := bind_lift_ok run
-      obtain ⟨readyInput, _, register, run⟩ := bind_body_ok run
-      have ⟨_, put⟩ := insertDeclPacked packed (wellFormed row (by simp [order])) inserted
-      have frame := (insert_decl_frame inserted).1
-      have afterViews : after.views = s.views := congrArg (·.views) frame
-      obtain ⟨source, readyViews⟩ := register_artifact_src put (views.congr afterViews) continued register
-      have ⟨keptTerms, keptEnv, ready⟩ := register_artifact_declaration_sim put source
-      have ⟨keptNames, _, _, _⟩ := env_insert_name_tables (insert_decl_env inserted)
-      have terms := keptTerms.trans (congrArg (·.t) frame)
-      have names := (congrArg (·.names) keptEnv).trans keptNames
-      have nextRows (row : env.Decl) (mem : row ∈ remaining.val) : PackedDeclOK readyInput row := by
-        have priorMem : row ∈ decls.val := by
-          rw [order, ← tailList]
-          exact List.mem_append_left _ mem
-        exact ⟨names.symm ▸ (wellFormed row priorMem).names,
-          terms.symm ▸ (wellFormed row priorMem).handles, (wellFormed row priorMem).quotTag⟩
-      obtain ⟨_, advance, run⟩ := bind_lift_ok run
-      obtain ⟨tail, tailViews⟩ := ih () _ _ _ _ (MBody.evalWith_call_ok run) _ ready readyViews
-        nextRows (registration_replies continued register)
-      exact ⟨Layered.Check.bind_ok_of off (Layered.Check.bind_ok_of display (Layered.Check.bind_ok_of source (Layered.Check.bind_ok_of advance tail))), tailViews⟩
+    | Err _ =>
+      cases Result.ok_injective call
+      exact views.congr afterViews
+    | Ok u =>
+      cases u
+      simp only [lift, bind_ok] at call
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      obtain ⟨next, registered, call⟩ := bind_eq_ok call
+      exact ih (register_artifact_backing (views.congr afterViews) registered) call
+
+private theorem read_directory_view_backing {r tail : parse.artifact.wire.Reader}
+    {imported : Slice parse.artifact.InstalledRows}
+    {input output : parse.Input} {rows rows' : parse.artifact.arena.Rows}
+    {provenance : parse.artifact.manifest.Provenance}
+    {status : core.result.Result parse.artifact.decls.Directory (error_ast.Error error.Diagnostic)}
+    (loc : input.views.«local».flat = none)
+    (closures : FlatBaseOK GetKind.VecU64.kind.record input.views.closures)
+    (call : parse.artifact.decls.read_directory input r imported rows provenance =
+      .ok (status, output, tail, rows')) :
+    output.views.«local».flat = none ∧ FlatBaseOK GetKind.VecU64.kind.record output.views.closures := by
+  have hNameRead : ∀ {s out : parse.Input} {displays keys : List U32}
+      {start : Usize} {position : Nat} {display key : U32} {parent : Option Nat},
+      s.views.«local».flat = none ∧ FlatBaseOK GetKind.VecU64.kind.record s.views.closures →
+      Layered.Check.ModuleCodec.DirectoryNameRead s displays keys start position display key parent out →
+      out.views.«local».flat = none ∧ FlatBaseOK GetKind.VecU64.kind.record out.views.closures := by
+    intro s out displays keys start position display key parent ⟨hLoc, hClos⟩ read
+    cases read with
+    | replay h =>
+      unfold parse.views.Input.replay_declaration_name at h
+      have hMap := (Layered.Check.ModuleCodec.view_declaration_name_map_backing h).1
+      have hCl : out.views.closures = s.views.closures :=
+        congrArg (·.2.2.2.1) (Layered.Check.ModuleCodec.view_declaration_name_frame h).1.owners
+      exact ⟨hMap.trans hLoc, hCl.symm ▸ hClos⟩
+    | generated _ _ _ _ _ => exact ⟨hLoc, hClos⟩
+  have hSteps : ∀ {s out : parse.Input} {displays keys : List U32}
+      {start : Usize} {position : Nat} {placed : List Layered.Check.ModuleCodec.DirectoryMemberRead},
+      s.views.«local».flat = none ∧ FlatBaseOK GetKind.VecU64.kind.record s.views.closures →
+      Layered.Check.ModuleCodec.DirectoryPlacementSteps start s displays keys position placed out →
+      out.views.«local».flat = none ∧ FlatBaseOK GetKind.VecU64.kind.record out.views.closures := by
+    intro s out displays keys start position placed prior steps
+    induction steps with
+    | nil => exact prior
+    | cons _ _ named _ _ ih => exact ih (hNameRead prior named)
+  have hNameEff : ∀ {s out : parse.Input} {names : alloc.vec.Vec U32}
+      {start : Usize} {displays keys : List U32} {position : Nat},
+      s.views.«local».flat = none ∧ FlatBaseOK GetKind.VecU64.kind.record s.views.closures →
+      Layered.Check.ModuleCodec.DirectoryNameEffects imported names start s displays keys position out →
+      out.views.«local».flat = none ∧ FlatBaseOK GetKind.VecU64.kind.record out.views.closures := by
+    intro s out names start displays keys position prior eff
+    induction eff with
+    | nil => exact prior
+    | last _ named => exact hNameRead prior named
+    | cons _ named _ ih => exact ih (hNameRead prior named)
+  have hEff : ∀ {s out : parse.Input} {dir : parse.artifact.decls.Directory} {rows : parse.artifact.arena.Rows},
+      s.views.«local».flat = none ∧ FlatBaseOK GetKind.VecU64.kind.record s.views.closures →
+      Layered.Check.ModuleCodec.DirectoryReadEffects imported s dir rows out →
+      out.views.«local».flat = none ∧ FlatBaseOK GetKind.VecU64.kind.record out.views.closures := by
+    intro s out dir rows prior eff
+    induction eff with
+    | nil => exact prior
+    | rejected rej => exact hNameEff prior rej
+    | accepted steps _ _ _ _ ih => exact ih (hSteps prior steps)
+  exact hEff ⟨loc, closures⟩ (Layered.Check.ModuleCodec.read_directory_effects call)
+
+private def ReplayTransfer (owner : Option InputId) {α : Type}
+    (body : Body pureSignature α) (src : Result α) : Prop :=
+  ∀ q rest out, AllReplies (LegalReply pureClosures owner) q →
+    body.eval body.entry q = .ok (out, rest) → src = .ok out
 
 abbrev QuotientDeclBacking (input : parse.Input) :=
   ∀ fm, input.env.decls.deref.flat = some fm →
@@ -497,7 +377,7 @@ abbrev QuotientDeclBacking (input : parse.Input) :=
 private theorem replay_quotient_members_src {owner : Option InputId} {s : parse.Input}
     {candidates : Slice U32} {kind : Str} {family : U32} {index : Usize}
     (terms : TermStoreWF s.t.scope) (decls : QuotientDeclBacking s) :
-    ImportTransfer.ReplayTransfer owner
+    ReplayTransfer owner
       (Twin.Body.Kernel.parse.views.Input.quotient_member_among_loop candidates kind s family index)
       (parse.views.Input.quotient_member_among_loop candidates kind s family index) := by
   intro q rest out legal run
@@ -558,7 +438,7 @@ private theorem replay_quotient_members_src {owner : Option InputId} {s : parse.
 private theorem replay_quotient_member_src {owner : Option InputId} {s : parse.Input}
     {family display : U32} {kind : Str}
     (terms : TermStoreWF s.t.scope) (decls : QuotientDeclBacking s) :
-    ImportTransfer.ReplayTransfer owner
+    ReplayTransfer owner
       (Twin.Body.Kernel.parse.views.Input.quotient_member s family kind display)
       (parse.views.Input.quotient_member s family kind display) := by
   intro q rest out legal run
@@ -575,9 +455,11 @@ private theorem replay_quotient_member_src {owner : Option InputId} {s : parse.I
 theorem replay_check_member_src {owner : Option InputId} {s : parse.Input}
     {family display : U32} {kind : Str}
     (terms : TermStoreWF s.t.scope) (decls : QuotientDeclBacking s) :
-    ImportTransfer.ReplayTransfer owner
-      (Twin.Body.Kernel.parse.views.Input.check_quotient_member s family kind display)
-      (parse.views.Input.check_quotient_member s family kind display) := by
+    ∀ q rest out, AllReplies (LegalReply pureClosures owner) q →
+      (Twin.Body.Kernel.parse.views.Input.check_quotient_member s family kind display).eval
+        (Twin.Body.Kernel.parse.views.Input.check_quotient_member s family kind display).entry q =
+        .ok (out, rest) →
+      parse.views.Input.check_quotient_member s family kind display = .ok out := by
   intro q rest out legal run
   rw [Twin.Body.Kernel.parse.views.Input.check_quotient_member.eq_body] at run
   unfold parse.views.Input.check_quotient_member
@@ -7952,13 +7834,13 @@ private theorem quotientLiftExpectedTailPacked
   dsimp only at run
   unfold quotientLiftExpectedTailBody at run
   unfold quotientLiftExpectedTail
-  quotient_term_build quotientAppFlatSrc, (QuotBuild.app built.phys), replayAppLayout, appSupport
-  quotient_term_build quotientAppFlatSrc, (QuotBuild.app built.phys), replayAppLayout, appSupport
+  quotient_term_build terms_app_flat_src, (QuotBuild.app built.phys), replayAppLayout, appSupport
+  quotient_term_build terms_app_flat_src, (QuotBuild.app built.phys), replayAppLayout, appSupport
   quotient_lift
   quotient_term_build term_constant_flat_src, QuotBuild.constant built.phys keyBound,
     replayConstantLayout, constantSupport
   quotient_lift
-  quotient_term_build quotientAppsFlatSrc, QuotBuild.apps built.phys (by quotient_replay_mem), replayAppsLayout, appsSupport
+  quotient_term_build terms_apps_flat_src, QuotBuild.apps built.phys (by quotient_replay_mem), replayAppsLayout, appsSupport
   quotient_slice bindersAt
   quotient_checker_build checker_bind_flat_sim_gen, QuotBuild.bind built.phys (by quotient_replay_mem) (by quotient_binders bindersAt), replayBindLayout, bindSupport'
   quotient_checker_build checker_local_flat_sim_gen, QuotBuild.local_ built.phys (by quotient_replay_mem), replayLocalLayout, localSupport'
@@ -7994,7 +7876,7 @@ private theorem quotientLiftExpectedPacked
   quotient_checker_build checker_local_flat_sim_gen, QuotBuild.local_ built.phys (by quotient_replay_mem), replayLocalLayout, localSupport'
   let f := result
   quotient_lift
-  quotient_term_build quotientAppsFlatSrc, QuotBuild.apps built.phys (by quotient_replay_mem), replayAppsLayout, appsSupport
+  quotient_term_build terms_apps_flat_src, QuotBuild.apps built.phys (by quotient_replay_mem), replayAppsLayout, appsSupport
   quotient_checker_build checker_local_flat_sim_gen, QuotBuild.local_ built.phys (by quotient_replay_mem), replayLocalLayout, localSupport'
   let h := result
   exact quotientLiftExpectedTailPacked (beta := beta) (f := f) (h := h)
@@ -8022,12 +7904,12 @@ private theorem quotientIndExpectedTailPacked
   dsimp only at run
   unfold quotientIndExpectedTailBody at run
   unfold quotientIndExpectedTail
-  quotient_term_build quotientAppFlatSrc, (QuotBuild.app built.phys), replayAppLayout, appSupport
+  quotient_term_build terms_app_flat_src, (QuotBuild.app built.phys), replayAppLayout, appSupport
   quotient_slice bindersAt
   quotient_checker_build checker_bind_flat_sim_gen, QuotBuild.bind built.phys (by quotient_replay_mem) (by quotient_binders bindersAt), replayBindLayout, bindSupport'
   quotient_checker_build checker_local_flat_sim_gen, QuotBuild.local_ built.phys (by quotient_replay_mem), replayLocalLayout, localSupport'
   quotient_checker_build checker_local_flat_sim_gen, QuotBuild.local_ built.phys (by quotient_replay_mem), replayLocalLayout, localSupport'
-  quotient_term_build quotientAppFlatSrc, (QuotBuild.app built.phys), replayAppLayout, appSupport
+  quotient_term_build terms_app_flat_src, (QuotBuild.app built.phys), replayAppLayout, appSupport
   quotient_slice finalBindersAt
   have build := run
   quotient_finish_build_packed finalBindersAt
@@ -8063,7 +7945,7 @@ private theorem quotientIndExpectedPacked
   quotient_term_build term_constant_flat_src, QuotBuild.constant built.phys keyBound,
     replayConstantLayout, constantSupport
   quotient_lift
-  quotient_term_build quotientAppsFlatSrc, QuotBuild.apps built.phys (by quotient_replay_mem), replayAppsLayout, appsSupport
+  quotient_term_build terms_apps_flat_src, QuotBuild.apps built.phys (by quotient_replay_mem), replayAppsLayout, appsSupport
   let ctorApplied := result
   exact quotientIndExpectedTailPacked (beta := beta) (ctorApplied := ctorApplied)
     (current := { afterBeta with en := { afterBeta.en with t := state } })
@@ -8344,7 +8226,7 @@ private theorem quotientCheckTypeRunPacked
     replayConstantLayout, constantSupport
   obtain ⟨qArgs, qArgsMade, run⟩ := body_bind_lift_ok run
   rw [qArgsMade, bind_ok]
-  quotient_term_build quotientAppsFlatSrc, QuotBuild.apps built.phys (by quotient_replay_mem), replayAppsLayout, appsSupport
+  quotient_term_build terms_apps_flat_src, QuotBuild.apps built.phys (by quotient_replay_mem), replayAppsLayout, appsSupport
   let qTy := result
   let current : check.Checker := { afterLocals with en := { afterLocals.en with t := state } }
   obtain ⟨isType, tested, run⟩ := body_bind_lift_ok run
@@ -14114,8 +13996,15 @@ private theorem replay_prefix_refusal_or_block_continuation {owner : Option Inpu
       exact .inl ⟨returned, congrArg (·.2.views.«local».flat) (Result.ok_injective returned) ▸ loc⟩
     | Ok done =>
       obtain ⟨⟨read, afterDir, dirTail, dirRows⟩, _, dirRun, run⟩ := body_bind_ok run
-      obtain ⟨dirAt, localDir, closureDir⟩ :=
-        ImportTransfer.read_directory_src packedTables loc closures legal dirRun
+      have dirAt := Leap.Host.Transfer.parse.artifact.decls.read_directory_src
+        (fun fm hf => (packedTables.declsFlat.flatOK fm hf).1)
+        (fun _ _ => closures)
+        packedTables.keys.keys.tables.1.base
+        packedTables.keys.keys.tables.2.1.base
+        (fun fm hf => (packedTables.nameInternFlat.flatOK fm hf).1)
+        (fun fm hf => (packedTables.nameMapFlat.flatOK fm hf).1)
+        legal dirRun
+      obtain ⟨localDir, closureDir⟩ := ImportAccess.read_directory_view_backing loc closures dirAt
       have legal := replay_source_replies legal dirRun
       refine replay_prefix_bind dirAt ?_
       cases read with
@@ -14158,7 +14047,11 @@ private theorem replay_prefix_refusal_or_block_continuation {owner : Option Inpu
         have termsEmpty : ∀ h ∈ dirRows.terms.val, h.val < termLen afterDir.t.scope := by
           simp [termCol, termsTables, initialTerms]
         obtain ⟨⟨read, afterTerms, termTail, termRows⟩, _, termsRun, run⟩ := body_bind_ok run
-        have termsAt := ImportTransfer.read_terms_src packedDir _ _ _ legal termsRun
+        have termsAt := Leap.Host.Transfer.parse.artifact.arena.read_terms_src
+          packedDir.terms.phys.store.terms.store
+          packedDir.keys.keys.tables.1
+          (fun fm hf => (packedDir.declsFlat.flatOK fm hf).1)
+          legal termsRun
         have legal := replay_source_replies legal termsRun
         refine replay_prefix_bind termsAt ?_
         obtain ⟨growTerms, packedTerms, termShape, termsNames, termsLevels, _, termsDecls, termBound, termBacking⟩ :=
@@ -14735,8 +14628,14 @@ private theorem replay_block_loop_run {owner : Option InputId}
             obtain ⟨_, iterator, partialRun⟩ := bind_lift_ok partialRun
             obtain ⟨_, enumerate, partialRun⟩ := bind_lift_ok partialRun
             obtain ⟨⟨_, _⟩, _, publish, partialRun⟩ := bind_body_ok partialRun
-            obtain ⟨registered, kept⟩ := ImportAccess.replay_register_rechecked_src ready
-              (views.congr frame.views) (replay_source_replies legal recheck) publish
+            have viewsReady := views.congr frame.views
+            have registered := parse.artifact.decls.BlockReader.read_block_loop0_loop0_src
+              (fun fm hf => (ready.nameMapFlat.flatOK fm hf).1)
+              (fun fm hf => (ready.declsFlat.flatOK fm hf).1)
+              viewsReady.identities
+              (fun _ _ => viewsReady.closures)
+              (replay_source_replies legal recheck) publish
+            have kept := ImportAccess.read_block_loop0_loop0_backing viewsReady registered
             have returned := (MBody.evalWith_lift_ok partialRun).1
             cases Result.ok_injective returned
             exact ⟨Layered.Check.bind_ok_of iterator (Layered.Check.bind_ok_of enumerate (Layered.Check.bind_ok_of registered rfl)),
@@ -14882,7 +14781,7 @@ private theorem replay_block_loop_run {owner : Option InputId}
                   exact .inl ⟨rfl, final⟩
                 | inl continued =>
                   obtain ⟨directory, ready⟩ := continued
-                  obtain ⟨phys, readyViews, readyRows⟩ := final
+                  obtain ⟨phys, readyViews, _⟩ := final
                   iterate 3
                     obtain ⟨_, countAt, run⟩ := bind_lift_ok run
                     refine replay_block_split_bind countAt ?_
@@ -14905,19 +14804,17 @@ private theorem replay_block_loop_run {owner : Option InputId}
                     subst rev
                     refine replay_block_split_bind borrowed (replay_block_split_bind reversed ?_)
                     obtain ⟨installed, _, publish, run⟩ := bind_body_ok run
-                    have order :
-                        ((alloc.vec.Vec.deref_mut decls).2
-                          (core.slice.Slice.reverse (alloc.vec.Vec.deref_mut decls).1)).val = decls.val.reverse := by
-                      simp [alloc.vec.Vec.deref_mut, alloc.vec.Vec.val, core.slice.Slice.reverse, Slice.from_val]
-                    have counted : RepPacked { ready with count } rows := phys.store_congr rfl rfl rfl rfl
-                    have reversedRows : ∀ d ∈ ((alloc.vec.Vec.deref_mut decls).2
-                        (core.slice.Slice.reverse (alloc.vec.Vec.deref_mut decls).1)).val,
-                        PackedDeclOK { ready with count } d := by
-                      intro d mem
-                      have valid := readyRows d (by simpa only [order, List.mem_reverse] using mem)
-                      exact ⟨valid.names, valid.handles, valid.quotTag⟩
-                    obtain ⟨placed, kept⟩ := ImportAccess.replay_insert_rows_src
-                      counted (readyViews.congr rfl) reversedRows legal publish
+                    have placed := parse.artifact.decls.BlockReader.read_block_loop0_loop1_src
+                      (input := { ready with count })
+                      phys.keys.keys.tables.1
+                      (fun fm hf => (phys.nameMapFlat.flatOK fm hf).1)
+                      (fun fm hf => (phys.declsFlat.flatOK fm hf).1)
+                      readyViews.identities
+                      (fun _ _ => readyViews.closures)
+                      legal publish
+                    have viewsCount : ImportAccess.ReplayViewBacking { ready with count } :=
+                      readyViews.congr rfl
+                    have kept := ImportAccess.read_block_loop0_loop1_backing viewsCount placed
                     refine replay_block_split_bind placed ?_
                     cases installed with
                     | inr stopped =>
@@ -15165,8 +15062,15 @@ theorem import_replay_success_src {owner : Option InputId}
         rw [viewTables]
         exact ⟨rep.views.localFlatNone, rep.views.viewsBases.2⟩
       obtain ⟨⟨read, afterDir, dirTail, dirRows⟩, _, dirRun, run⟩ := body_bind_ok run
-      obtain ⟨dirAt, localDir, closureDir⟩ :=
-        ImportTransfer.read_directory_src packedTables loc closures legal dirRun
+      have dirAt := Leap.Host.Transfer.parse.artifact.decls.read_directory_src
+        (fun fm hf => (packedTables.declsFlat.flatOK fm hf).1)
+        (fun _ _ => closures)
+        packedTables.keys.keys.tables.1.base
+        packedTables.keys.keys.tables.2.1.base
+        (fun fm hf => (packedTables.nameInternFlat.flatOK fm hf).1)
+        (fun fm hf => (packedTables.nameMapFlat.flatOK fm hf).1)
+        legal dirRun
+      obtain ⟨localDir, closureDir⟩ := ImportAccess.read_directory_view_backing loc closures dirAt
       have legal := replay_source_replies legal dirRun
       apply And.imp (Layered.Check.bind_ok_of dirAt) id
       cases read with
@@ -15196,7 +15100,11 @@ theorem import_replay_success_src {owner : Option InputId}
         have termsEmpty : ∀ h ∈ dirRows.terms.val, h.val < termLen afterDir.t.scope := by
           simp [termCol, termsTables, initialTerms]
         obtain ⟨⟨read, afterTerms, termTail, termRows⟩, _, termsRun, run⟩ := body_bind_ok run
-        have termsAt := ImportTransfer.read_terms_src packedDir _ _ _ legal termsRun
+        have termsAt := Leap.Host.Transfer.parse.artifact.arena.read_terms_src
+          packedDir.terms.phys.store.terms.store
+          packedDir.keys.keys.tables.1
+          (fun fm hf => (packedDir.declsFlat.flatOK fm hf).1)
+          legal termsRun
         have legal := replay_source_replies legal termsRun
         apply And.imp (Layered.Check.bind_ok_of termsAt) id
         cases read with

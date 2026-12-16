@@ -4350,6 +4350,11 @@ private theorem neutral_slice_abort (en : nbe.Engine) (h : nbe.Head) (sp : U32) 
   exact (Rec.nbe.Engine.neutral_apply_slice.rec_mode en.native en.wanted en.aborted en.probe
     en _ _ _ _ ⟨rfl, rfl, rfl, rfl⟩ step).2.2.2.1
 
+private theorem arithmetic_nat_abort {en next : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : nbe.V}
+    (run : en.nat n = .ok (v, next)) : next.aborted = en.aborted :=
+  (Rec.nbe.Engine.nat.rec_mode en.native en.wanted en.aborted en.probe
+    en n (v, next) ⟨rfl, rfl, rfl, rfl⟩ run).2.2.2.1
+
 private theorem l014_cancel_apply_step (own : Option InputId) (x : In Engine.apply.index) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.apply.index x)
       (members Engine.apply.index x) := by
@@ -4387,8 +4392,7 @@ private theorem l014_cancel_apply_step (own : Option InputId) (x : In Engine.app
             · iterate 5 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
               obtain ⟨⟨_, _⟩, step, done⟩ := bind_eq_ok ret
               cases Result.ok_injective done
-              exact (Rec.nbe.Engine.nat.rec_mode en.native en.wanted en.aborted en.probe
-                en _ _ ⟨rfl, rfl, rfl, rfl⟩ step).2.2.2.1.trans ready
+              exact (arithmetic_nat_abort step).trans ready
             · exact (neutral_slice_abort en _ _ a out ret).trans ready
           · rw [ite_eq_right succ] at ret
             exact (neutral_slice_abort en _ _ a out ret).trans ready
@@ -5563,8 +5567,7 @@ private theorem constantSpine_cancel (own : Option InputId) (x : In Engine.eval_
             cancel_compose_after_false pre (post.false_of_success pre rfl) tail.1 (tail.2 valid live)⟩
         | some _ =>
           obtain ⟨⟨v, fresh⟩, natRun, test⟩ := bind_lift_ok test
-          have live' := (Rec.nbe.Engine.nat.rec_mode next.native next.wanted next.aborted next.probe
-            next _ (v, fresh) ⟨rfl, rfl, rfl, rfl⟩ natRun).2.2.2.1.trans live
+          have live' := (arithmetic_nat_abort natRun).trans live
           obtain ⟨⟨_, _⟩, _, loop, test⟩ := bind_call_ok test
           obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok test
           cases Result.ok_injective eq
@@ -5961,8 +5964,7 @@ private theorem l014_cancel_string_list_loop_step (own : Option InputId)
   · replace run := (evalWith_dite_pos more).symm.trans run
     iterate 4 obtain ⟨_, _, run⟩ := bind_lift_ok run
     obtain ⟨⟨v, fresh⟩, mk, run⟩ := bind_lift_ok run
-    have ready := (Rec.nbe.Engine.nat.rec_mode en.native en.wanted en.aborted en.probe
-      en _ (v, fresh) ⟨rfl, rfl, rfl, rfl⟩ mk).2.2.2.1.trans ready
+    have ready := (arithmetic_nat_abort mk).trans ready
     checked_child
     checked_child
     checked_child
@@ -6538,6 +6540,11 @@ local macro "compound_extend " live:ident : tactic => `(tactic| (
   cases Result.ok_injective ret
   exact post))
 
+private theorem closed_abort {en next : nbe.Engine} {v : nbe.V} {b : Bool}
+    (run : en.closed v = .ok (b, next)) : next.aborted = en.aborted :=
+  (Rec.nbe.Engine.closed.rec_mode en.native en.wanted en.aborted en.probe
+    en v (b, next) ⟨rfl, rfl, rfl, rfl⟩ run).2.2.2.1
+
 private theorem compound_beta_cancel (own : Option InputId) (x : In Engine.infer_compound.index)
     (args : (U32 × scope_backend.PackedNode × Slice U32) × Std.Array U32 16#usize × alloc.vec.Vec U32)
     (binder : U32 × U32) (dom : nbe.V) (en : nbe.Engine) (bt : nbe.V) :
@@ -6586,9 +6593,7 @@ private theorem compound_beta_cancel (own : Option InputId) (x : In Engine.infer
   by_cases same : matched = true
   · replace run := (evalWith_dite_pos same).symm.trans run
     obtain ⟨⟨closed, tested⟩, test, run⟩ := bind_lift_ok run
-    have mode := Rec.nbe.Engine.closed.rec_mode second.native second.wanted second.aborted second.probe
-      { second with eager := en.eager } bt (closed, tested) ⟨rfl, rfl, rfl, rfl⟩ test
-    have ready := mode.2.2.2.1.trans ready
+    have ready := (closed_abort test).trans ready
     by_cases done : closed = true
     · obtain ⟨ret, stop⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos done).symm.trans run)
       cases Result.ok_injective ret
@@ -7482,8 +7487,7 @@ private theorem l014_cancel_apply_many_loop0_step (own : Option InputId)
               obtain ⟨⟨_, _⟩, natRun, ret⟩ := bind_eq_ok ret
               obtain ⟨_, _, ret⟩ := bind_eq_ok ret
               cases Result.ok_injective ret
-              exact (Rec.nbe.Engine.nat.rec_mode en.native en.wanted en.aborted en.probe
-                en _ _ ⟨rfl, rfl, rfl, rfl⟩ natRun).2.2.2.1
+              exact (arithmetic_nat_abort natRun)
             · exact apply_many_slice_exit en _ sp args i route ret
           · exact apply_many_slice_exit en _ sp args i route ret
         | _ => exact apply_many_slice_exit en _ sp args i route ret
@@ -7872,8 +7876,7 @@ private theorem l014_cancel_nat_from_whnf_loop_step (own : Option InputId)
         replace run := (evalWith_dite_pos one).symm.trans run
         iterate 5 obtain ⟨_, _, run⟩ := bind_lift_ok run
         obtain ⟨⟨closed, first⟩, check, run⟩ := bind_lift_ok run
-        have live := (Rec.nbe.Engine.closed.rec_mode en.native en.wanted en.aborted en.probe
-          en _ _ ⟨rfl, rfl, rfl, rfl⟩ check).2.2.2.1.trans ready
+        have live := (closed_abort check).trans ready
         by_cases isClosed : closed = true
         case neg =>
           obtain ⟨ret, stop⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg isClosed).symm.trans run)
@@ -9288,8 +9291,7 @@ private theorem app_ctor_cancel (own : Option InputId) (x : In Engine.eval_app_l
   cases Result.ok_injective ret
   obtain ⟨ret, stop⟩ := MBody.evalWith_lift_ok finish
   cases Result.ok_injective ret
-  exact .noReads (fun _ => (Rec.nbe.Engine.nat.rec_mode first.native first.wanted first.aborted first.probe
-    first _ _ ⟨rfl, rfl, rfl, rfl⟩ natRun).2.2.2.1.trans (post.1 rfl)) stop.symm
+  exact .noReads (fun _ => (arithmetic_nat_abort natRun).trans (post.1 rfl)) stop.symm
 
 set_option hygiene false in
 local macro "app_head_quiet" : tactic => `(tactic| (
@@ -10968,11 +10970,6 @@ private abbrev ArithmeticInput := In Engine.native_arithmetic.index
 private abbrev ArithmeticAnswer := Out Engine.native_arithmetic.index
 private def arithmeticExit (p : ArithmeticAnswer) := cancelExit (resultFailed p.1) p.2
 
-private theorem arithmetic_nat_abort {en next : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : nbe.V}
-    (run : en.nat n = .ok (v, next)) : next.aborted = en.aborted :=
-  (Rec.nbe.Engine.nat.rec_mode en.native en.wanted en.aborted en.probe
-    en n (v, next) ⟨rfl, rfl, rfl, rfl⟩ run).2.2.2.1
-
 set_option hygiene false in
 local macro "arithmetic_nat " reads:num : tactic => `(tactic| (
   iterate $reads obtain ⟨_, _, ret⟩ := bind_eq_ok ret
@@ -11104,11 +11101,6 @@ private theorem arithmetic_resume_cancel (own : Option InputId) (op : native.Op)
   cases opt
   case none => family_stop
   exact arithmetic_compute_cancel own op next _ calls ih _ _ _ run ready
-
-private theorem closed_abort {en next : nbe.Engine} {v : nbe.V} {b : Bool}
-    (run : en.closed v = .ok (b, next)) : next.aborted = en.aborted :=
-  (Rec.nbe.Engine.closed.rec_mode en.native en.wanted en.aborted en.probe
-    en v (b, next) ⟨rfl, rfl, rfl, rfl⟩ run).2.2.2.1
 
 private theorem arithmetic_args_cancel (own : Option InputId) (x : ArithmeticInput) (op : native.Op)
     (enabled : Bool) (yes : enabled = true) :
@@ -13206,27 +13198,6 @@ theorem checker_ensure_sort_success_control
     rw [List.append_cancel_right (cut.symm.trans consumed)]
     exact ⟨quiet, clear⟩
 
-private theorem level_eq_abort_frame {en next : nbe.Engine} {a b : U32}
-    {result : Bool} {q rest : Cursor pureSignature}
-    (run : (Engine.level_eq en a b).eval (Engine.level_eq en a b).entry q =
-      .ok ((result, next), rest)) : next.aborted = en.aborted := by
-  rw [Engine.level_eq.eq_body] at run
-  by_cases same : a = b
-  · cases Result.ok_injective (body_lift_ok ((body_dite_pos same).symm.trans run)).1
-    rfl
-  replace run := (body_dite_neg same).symm.trans run
-  iterate 2 obtain ⟨_, _, run⟩ := body_bind_lift_ok run
-  obtain ⟨cached, _, run⟩ := body_bind_lift_ok run
-  cases cached with
-  | some _ =>
-    cases Result.ok_injective (body_lift_ok run).1
-    rfl
-  | none =>
-    obtain ⟨_, _, _, run⟩ := body_bind_ok run
-    obtain ⟨⟨_, _⟩, _, ret⟩ := bind_eq_ok (body_lift_ok run).1
-    cases Result.ok_injective ret
-    rfl
-
 private theorem is_sort_zero_clear {own : Option InputId} {q rest : Cursor pureSignature}
     {en en' : nbe.Engine} {v : nbe.V} {b : Bool}
     (ready : en.aborted = false) (legal : AllReplies (LegalReply pureClosures own) q)
@@ -13260,7 +13231,7 @@ private theorem is_sort_zero_clear {own : Option InputId} {q rest : Cursor pureS
         obtain ⟨finish, same⟩ := body_lift_ok run
         subst rest
         have tail : ClearRun mid _ last :=
-          quiet_clear eq ((level_eq_abort_frame eq).trans front.1) (by reads_within)
+          quiet_clear eq ((level_eq_abort eq).trans front.1) (by reads_within)
         cases test <;> cases Result.ok_injective finish <;> exact front.thenRun tail
       | _ =>
         obtain ⟨finish, same⟩ := body_lift_ok run
