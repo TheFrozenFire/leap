@@ -5057,7 +5057,7 @@ theorem inductive_recursor_rules_preserve_types_success {own : Option InputId} {
 
 /-- The inputs a checking section reads: flat terms with their universe map, a well-formed environment, and
 well-formed store universes. -/
-private def SectionInputs (input : parse.Input) (checks : nbe.Store) : Prop :=
+def SectionInputs (input : parse.Input) (checks : nbe.Store) : Prop :=
   TermsFlatWF input.t ∧ Layered.Nbe.LevelMapFlatOK input.t.u ∧ ArenaWF input.env.names ∧
     (∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
@@ -5250,6 +5250,32 @@ theorem inductive_check_computation_rules_success {own : Option InputId}
   rw [Twin.Body.Kernel.inductive.check_computation_rules.eq_body]
   refine BodySuccess.lift_bind fun _ _ => ?_
   exact fun q w rest run => inductive_check_computation_rules_loop_success nameMap run
+
+/-- Accepted legal run of `inductive::check_computation_rules` replays to the source function and preserves the
+input's environment, views, and flat term/store well-formedness. -/
+theorem inductive_check_computation_rules_accepted {own : Option InputId}
+    {input out : parse.Input} {checks outStore : nbe.Store} {recs : Slice env.Decl}
+    {q rest : Cursor pureSignature}
+    (terms : TermsFlatWF input.t) (levelMap : Layered.Nbe.LevelMapFlatOK input.t.u)
+    (names : ArenaWF input.env.names)
+    (decls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (nameMap : NameMapFlatOK input.env)
+    (storeLevels : ArenaWF checks.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK checks.u)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.check_computation_rules input checks recs).eval
+      (Twin.Body.Kernel.inductive.check_computation_rules input checks recs).entry q =
+        .ok ((.Ok (), out, outStore), rest)) :
+    inductive.check_computation_rules input checks recs = .ok (.Ok (), out, outStore) ∧
+      out.env = input.env ∧ out.views = input.views ∧
+      TermsFlatWF out.t ∧ Layered.Nbe.LevelMapFlatOK out.t.u ∧
+      ArenaWF outStore.u.levels ∧ Layered.Nbe.LevelMapFlatOK outStore.u := by
+  obtain ⟨b, hsrc, ⟨hb, henv, hviews, hsec⟩, -⟩ := FalsePollSim.accepted
+    (inductive_check_computation_rules_false_poll_sim_wf
+      ⟨terms, levelMap, names, decls, nameMap, storeLevels, storeMap⟩ _ _ _ run)
+    (inductive_check_computation_rules_success nameMap _ _ _ run) legal ⟨(), rfl⟩
+  subst hb
+  exact ⟨hsrc, henv, hviews, hsec.1, hsec.2.1, hsec.2.2.2.2.2.1, hsec.2.2.2.2.2.2⟩
 
 /-! ### Flat assembly: `generate_inner` and `generate` -/
 
@@ -5576,7 +5602,8 @@ private theorem install_rules_post {input out : parse.Input} {checks checks' : n
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   exact hloop _ _ _ hl
 
-private structure GenInnerInputs (input : parse.Input) (checks : nbe.Store) : Prop where
+/-- Flat well-formedness inputs preserved across inductive declaration and checking stages. -/
+structure GenInnerInputs (input : parse.Input) (checks : nbe.Store) : Prop where
   terms : TermsFlatWF input.t
   levelMap : Layered.Nbe.LevelMapFlatOK input.t.u
   names : ArenaWF input.env.names
@@ -5615,7 +5642,8 @@ private theorem GenInnerInputs.of_param_levels {input : parse.Input} {checks : n
   obtain ⟨hw, hfm⟩ := Ext.universes_param_levels_wf wf.terms.levelsWF wf.levelMap hu
   exact { wf with terms := ⟨wf.terms.storeWF, hw⟩, levelMap := hfm }
 
-private theorem GenInnerInputs.of_insert_decl {input out : parse.Input} {checks : nbe.Store} {d : env.Decl}
+/-- Successful `parse::Input::insert_decl` preserves `GenInnerInputs`. -/
+theorem GenInnerInputs.of_insert_decl {input out : parse.Input} {checks : nbe.Store} {d : env.Decl}
     (wf : GenInnerInputs input checks) (h : input.insert_decl d = .ok (.Ok (), out)) :
     GenInnerInputs out checks := by
   have envEq := insert_decl_env h
@@ -5708,7 +5736,8 @@ private theorem GenInnerInputs.of_declare_checked_inductives {input out : parse.
       cases Result.ok_injective h
       exact (hr rfl).elim
 
-private theorem GenInnerInputs.of_declare_constructors {input out : parse.Input} {checks : nbe.Store}
+/-- Successful `inductive::declare_constructors` preserves `GenInnerInputs`. -/
+theorem GenInnerInputs.of_declare_constructors {input out : parse.Input} {checks : nbe.Store}
     {ctors : Slice inductive.Ctor} {np : Usize}
     (wf : GenInnerInputs input checks)
     (h : inductive.declare_constructors input ctors np = .ok (.Ok (), out)) :
@@ -5731,7 +5760,8 @@ private theorem GenInnerInputs.of_declare_constructors {input out : parse.Input}
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   exact hloop _ _ _ h wf
 
-private theorem GenInnerInputs.of_declare {input out : parse.Input} {checks : nbe.Store}
+/-- Successful `inductive::declare` preserves `GenInnerInputs`. -/
+theorem GenInnerInputs.of_declare {input out : parse.Input} {checks : nbe.Store}
     {decls : Slice env.Decl}
     (wf : GenInnerInputs input checks)
     (h : inductive.declare input decls = .ok (.Ok (), out)) :
@@ -8298,138 +8328,6 @@ private theorem nested_container_hit_replace_src {own : Option InputId} {t : ter
         | _ => rw [hdKind] at run; exact (body_lift_ok run).1
   | _ => exact (body_lift_ok run).1
 
-private theorem terms_level_flat_step {t t' : term.Terms} {u : level_ast.Univ} {i : U32}
-    (ht : TermsFlatWF t) (hlm : Layered.Nbe.LevelMapFlatOK t.u)
-    (h : term.Terms.level t u = .ok (i, t')) :
-    TermsFlatWF t' ∧ Layered.Nbe.LevelMapFlatOK t'.u := by
-  unfold term.Terms.level at h
-  obtain ⟨⟨_, u'⟩, hu, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  obtain ⟨hlv', hlm'⟩ := term.Universes.level_wf ht.levelsWF hlm hu
-  exact ⟨⟨ht.storeWF, hlv'⟩, hlm'⟩
-
-private theorem levelCopy_mk_max_flat_wf {self self' : inductive.LevelCopy} {t t' : term.Terms}
-    {l1 l2 i : U32} (ht : TermsFlatWF t) (hlm : Layered.Nbe.LevelMapFlatOK t.u)
-    (h : inductive.LevelCopy.mk_max self t l1 l2 = .ok (i, self', t')) :
-    TermsFlatWF t' ∧ Layered.Nbe.LevelMapFlatOK t'.u := by
-  unfold inductive.LevelCopy.mk_max at h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; exact ⟨ht, hlm⟩)
-    | (cases Result.ok_injective h; exact terms_level_flat_step ht hlm (by assumption))
-
-private theorem levelCopy_mk_imax_flat_wf {self self' : inductive.LevelCopy} {t t' : term.Terms}
-    {l1 l2 i : U32} (ht : TermsFlatWF t) (hlm : Layered.Nbe.LevelMapFlatOK t.u)
-    (h : inductive.LevelCopy.mk_imax self t l1 l2 = .ok (i, self', t')) :
-    TermsFlatWF t' ∧ Layered.Nbe.LevelMapFlatOK t'.u := by
-  unfold inductive.LevelCopy.mk_imax at h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; exact ⟨ht, hlm⟩)
-    | (cases Result.ok_injective h; exact terms_level_flat_step ht hlm (by assumption))
-    | exact levelCopy_mk_max_flat_wf ht hlm h
-
-private theorem levelCopy_level_flat_wf :
-    ∀ (self : inductive.LevelCopy) (t : term.Terms) (l : U32)
-      (out : (U32 × Bool) × inductive.LevelCopy × term.Terms),
-      inductive.LevelCopy.level self t l = .ok out →
-      TermsFlatWF t → Layered.Nbe.LevelMapFlatOK t.u →
-      TermsFlatWF out.2.2 ∧ Layered.Nbe.LevelMapFlatOK out.2.2.u := by
-  partial_induct inductive.LevelCopy.level
-  intro loop ih self t l out h ht hlm
-  obtain ⟨o, _, h⟩ := bind_eq_ok h
-  cases o with
-  | some _ => cases Result.ok_injective h; exact ⟨ht, hlm⟩
-  | none =>
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨u, _, h⟩ := bind_eq_ok h
-    cases u with
-    | Zero =>
-      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h; exact ⟨ht, hlm⟩
-    | Param _ =>
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨⟨o1, _⟩, _, h⟩ := bind_eq_ok h
-      cases o1 with
-      | none =>
-        obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h; exact ⟨ht, hlm⟩
-      | some _ =>
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h; exact ⟨ht, hlm⟩
-    | Succ a =>
-      obtain ⟨⟨⟨a1, rep⟩, self1, t1⟩, h1, h⟩ := bind_eq_ok h
-      obtain ⟨ht1, hlm1⟩ := ih self t a _ h1 ht hlm
-      cases rep with
-      | true =>
-        obtain ⟨⟨_, t2⟩, hlev, h⟩ := bind_eq_ok h
-        obtain ⟨ht2, hlm2⟩ := terms_level_flat_step ht1 hlm1 hlev
-        obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h; exact ⟨ht2, hlm2⟩
-      | false =>
-        obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h; exact ⟨ht1, hlm1⟩
-    | Max a b =>
-      obtain ⟨⟨⟨a1, repA⟩, self1, t1⟩, h1, h⟩ := bind_eq_ok h
-      obtain ⟨ht1, hlm1⟩ := ih self t a _ h1 ht hlm
-      obtain ⟨⟨⟨b1, repB⟩, self2, t2⟩, h2, h⟩ := bind_eq_ok h
-      obtain ⟨ht2, hlm2⟩ := ih self1 t1 b _ h2 ht1 hlm1
-      cases repA <;> cases repB <;> simp only [Bool.false_eq_true, ↓reduceIte] at h
-      · obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h; exact ⟨ht2, hlm2⟩
-      · obtain ⟨⟨_, _, t3⟩, hmk, h⟩ := bind_eq_ok h
-        obtain ⟨ht3, hlm3⟩ := levelCopy_mk_max_flat_wf ht2 hlm2 hmk
-        obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h; exact ⟨ht3, hlm3⟩
-      · obtain ⟨⟨_, _, t3⟩, hmk, h⟩ := bind_eq_ok h
-        obtain ⟨ht3, hlm3⟩ := levelCopy_mk_max_flat_wf ht2 hlm2 hmk
-        obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h; exact ⟨ht3, hlm3⟩
-      · obtain ⟨⟨_, _, t3⟩, hmk, h⟩ := bind_eq_ok h
-        obtain ⟨ht3, hlm3⟩ := levelCopy_mk_max_flat_wf ht2 hlm2 hmk
-        obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h; exact ⟨ht3, hlm3⟩
-    | IMax a b =>
-      obtain ⟨⟨⟨a1, repA⟩, self1, t1⟩, h1, h⟩ := bind_eq_ok h
-      obtain ⟨ht1, hlm1⟩ := ih self t a _ h1 ht hlm
-      obtain ⟨⟨⟨b1, repB⟩, self2, t2⟩, h2, h⟩ := bind_eq_ok h
-      obtain ⟨ht2, hlm2⟩ := ih self1 t1 b _ h2 ht1 hlm1
-      cases repA <;> cases repB <;> simp only [Bool.false_eq_true, ↓reduceIte] at h
-      · obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h; exact ⟨ht2, hlm2⟩
-      · obtain ⟨⟨_, _, t3⟩, hmk, h⟩ := bind_eq_ok h
-        obtain ⟨ht3, hlm3⟩ := levelCopy_mk_imax_flat_wf ht2 hlm2 hmk
-        obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h; exact ⟨ht3, hlm3⟩
-      · obtain ⟨⟨_, _, t3⟩, hmk, h⟩ := bind_eq_ok h
-        obtain ⟨ht3, hlm3⟩ := levelCopy_mk_imax_flat_wf ht2 hlm2 hmk
-        obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h; exact ⟨ht3, hlm3⟩
-      · obtain ⟨⟨_, _, t3⟩, hmk, h⟩ := bind_eq_ok h
-        obtain ⟨ht3, hlm3⟩ := levelCopy_mk_imax_flat_wf ht2 hlm2 hmk
-        obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h; exact ⟨ht3, hlm3⟩
-
-private theorem copy_levels_go_loop_flat_wf (e c c1 : U32) (empty empty1 : Bool)
-    (us : smallvec.SmallVec (Array U32 4#usize) U32)
-    (cache : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global) :
-    ∀ (iter : core.slice.iter.Iter U32) (t : term.Terms) (copy : inductive.LevelCopy)
-      (acc : alloc.vec.Vec U32) (out : term.Terms × inductive.LevelCopy × alloc.vec.Vec U32),
-      inductive.copy_levels.go_loop iter t e copy cache c empty c1 empty1 us acc = .ok out →
-      TermsFlatWF t → Layered.Nbe.LevelMapFlatOK t.u →
-      TermsFlatWF out.1 ∧ Layered.Nbe.LevelMapFlatOK out.1.u := by
-  partial_induct inductive.copy_levels.go_loop
-  intro loop ih iter t copy acc out h ht hlm
-  obtain ⟨⟨o, iter1⟩, _, h⟩ := bind_eq_ok h
-  cases o with
-  | none => cases Result.ok_injective h; exact ⟨ht, hlm⟩
-  | some l =>
-    obtain ⟨⟨_, copy1, t1⟩, hl, h⟩ := bind_eq_ok h
-    obtain ⟨ht1, hlm1⟩ := levelCopy_level_flat_wf _ _ _ _ hl ht hlm
-    obtain ⟨acc1, _, h⟩ := bind_eq_ok h
-    exact ih iter1 t1 copy1 acc1 out h ht1 hlm1
-
 private theorem copy_levels_go_flat_wf :
     ∀ (t : term.Terms) (e : U32) (copy : inductive.LevelCopy)
       (cache : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
@@ -8454,7 +8352,8 @@ private theorem copy_levels_go_flat_wf :
       | «Sort» l =>
         obtain ⟨⟨⟨_, _⟩, _, t1⟩, hlv, hs1⟩ := bind_eq_ok hs1
         cases Result.ok_injective hs1
-        exact levelCopy_level_flat_wf _ _ _ _ hlv ht hlm
+        obtain ⟨hs, hlv', hlm'⟩ := Leap.Host.Transfer.levelCopy_level_copy_wf _ _ _ _ hlv ⟨ht.storeWF, ht.levelsWF, hlm⟩
+        exact ⟨⟨hs, hlv'⟩, hlm'⟩
       | Const c empty =>
         obtain ⟨⟨t1, _, _⟩, hc, hs1⟩ := bind_eq_ok hs1
         cases Result.ok_injective hs1
@@ -8472,7 +8371,9 @@ private theorem copy_levels_go_flat_wf :
           obtain ⟨⟨t2, _, _⟩, hlp, hc⟩ := bind_eq_ok hc
           obtain ⟨_, _, hc⟩ := bind_eq_ok hc
           cases Result.ok_injective hc
-          exact copy_levels_go_loop_flat_wf _ _ _ _ _ _ _ _ _ _ _ _ hlp ht hlm
+          obtain ⟨hs, hlv', hlm'⟩ := Leap.Host.Transfer.copy_levels_go_loop_copy_wf _ _ _ _ _ _ _ _ _ _ _ _ hlp
+            ⟨ht.storeWF, ht.levelsWF, hlm⟩
+          exact ⟨⟨hs, hlv'⟩, hlm'⟩
       | App a b =>
         obtain ⟨⟨_, t1, c1, ch1⟩, h1, hs1⟩ := bind_eq_ok hs1
         obtain ⟨ht1, hlm1⟩ := ih t a copy cache _ h1 ht hlm
