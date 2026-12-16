@@ -14658,12 +14658,12 @@ private theorem replay_block_loop_run {owner : Option InputId}
       (fun fm hf => (packed.nameMapFlat.flatOK fm hf).1)
       (fun fm hf => (packed.declsFlat.flatOK fm hf).1)
       (fun _ _ => views.closures)
-      packed.keys.keys.tables.1
-      packed.terms.phys.store.terms.store.packed
-      packed.terms.phys.store.terms.store.free_bounds
-      packed.terms.phys.store.terms.store.wide_masks
-      packed.terms.phys.store.terms.store.extra
-      packed.terms.phys.store.terms.store.level_args
+      packed.keys.keys.tables.1.base
+      packed.terms.phys.store.terms.store.packed.base
+      packed.terms.phys.store.terms.store.free_bounds.base
+      packed.terms.phys.store.terms.store.wide_masks.base
+      packed.terms.phys.store.terms.store.extra.base
+      packed.terms.phys.store.terms.store.level_args.base
       packed.terms.phys.levels.mem.base
       legal decode
     have nextLegal := replay_source_replies legal decode

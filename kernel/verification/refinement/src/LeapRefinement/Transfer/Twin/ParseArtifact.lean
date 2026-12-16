@@ -24,25 +24,6 @@ open Leap.Refinement.Terms Leap.Host.Accessors Leap.Host.Generated
 
 namespace Leap.Host.Transfer
 
-private theorem bind_ok_of {α β : Type} {x : Result α} {f : α → Result β} {a : α} {b : β}
-    (hx : x = .ok a) (hf : f a = .ok b) : Aeneas.Std.bind x f = .ok b := by
-  rw [hx, bind_ok]; exact hf
-
-private theorem bind_ok_step {α β : Type} {x : Result α} {f : α → Result β}
-    {a : α} {b : β} {P : α → Prop}
-    (hx : x = .ok a ∧ P a) (hf : P a → f a = .ok b) : Aeneas.Std.bind x f = .ok b :=
-  bind_ok_of hx.1 (hf hx.2)
-
-private theorem bind_ok_path {α β : Type} {x : Result α} {f : α → Result β}
-    {a : α} {b : β} {P : α → Prop} {Q : β → Prop}
-    (hx : x = .ok a ∧ P a) (hf : P a → f a = .ok b ∧ Q b) :
-    Aeneas.Std.bind x f = .ok b ∧ Q b :=
-  let h := hf hx.2
-  ⟨bind_ok_of hx.1 h.1, h.2⟩
-
-private theorem uscalar_eq_of_bv {a b : U8} (h : a.bv = b.bv) : a = b :=
-  UScalar.eq_of_val_eq (congrArg BitVec.toNat h)
-
 /-! ### Family 1: `parse.artifact.ResolvedImports` -/
 
 /-- A returning legal-reply Twin run of `parse.artifact.installed_import` agrees with
@@ -180,8 +161,7 @@ theorem parse.artifact.manifest.read_references_loop_src
     obtain ⟨step, mid, stepRun, tailRun⟩ := MBody.evalWith_bind_ok run
     obtain ⟨_, cursorEq⟩ := member_prefix (fun c x q value rest call => (ih c x q value rest call).1) _ _ stepRun
     have legalTail := allReplies_suffix (cursorEq ▸ legal)
-    refine bind_ok_step (a := step)
-      (P := fun found => ∀ next, found = .inr next → next.2.1 = input) ?_ ?_
+    refine (fun (h : _ = Result.ok step ∧ (fun found => ∀ next, found = .inr next → next.2.1 = input) step) (k : _ → _) => (Accessors.bind_ok_of h.1).trans (k h.2)) ?_ ?_
     · cases decoded with
       | Err _ =>
         have stepAt := (MBody.evalWith_lift_ok stepRun).1
@@ -193,12 +173,8 @@ theorem parse.artifact.manifest.read_references_loop_src
         have readEq : read = step := by
           cases read <;> exact Result.ok_injective (MBody.evalWith_lift_ok finish).1
         dsimp only
-        refine bind_ok_path (b := step) (P := fun _ => True)
-          (Q := fun found => ∀ next, found = .inr next → next.2.1 = input)
-          ⟨hash, trivial⟩ (fun _ => ?_)
-        refine bind_ok_path (a := read) (b := step)
-          (P := fun found => ∀ next, found = .inr next → next.2.1 = input)
-          (Q := fun found => ∀ next, found = .inr next → next.2.1 = input) ?_ ?_
+        rw [Accessors.bind_ok_of hash]
+        refine (fun (h : _ = Result.ok read ∧ (fun found => ∀ next, found = .inr next → next.2.1 = input) read) (k : _ → _) => And.imp_left (Accessors.bind_ok_of h.1).trans (k h.2)) ?_ ?_
         · cases hashValue with
           | Err _ =>
             have readAt := (MBody.evalWith_lift_ok readRun).1
@@ -211,12 +187,8 @@ theorem parse.artifact.manifest.read_references_loop_src
             obtain ⟨registered, converted, readRun⟩ := bind_lift_ok readRun
             obtain ⟨_, cut⟩ := body_prefix _ _ nativeRun
             have legalVisible := allReplies_suffix (cut ▸ legal)
-            refine bind_ok_path (b := read) (P := fun _ => True)
-              (Q := fun found => ∀ next, found = .inr next → next.2.1 = input)
-              ⟨nativeAt, trivial⟩ (fun _ => ?_)
-            refine bind_ok_path (b := read) (P := fun _ => True)
-              (Q := fun found => ∀ next, found = .inr next → next.2.1 = input)
-              ⟨converted, trivial⟩ (fun _ => ?_)
+            rw [Accessors.bind_ok_of nativeAt]
+            rw [Accessors.bind_ok_of converted]
             cases registered with
             | Err _ =>
               have readAt := (MBody.evalWith_lift_ok readRun).1
@@ -229,25 +201,18 @@ theorem parse.artifact.manifest.read_references_loop_src
               have visibleAt := parse.views.Input.artifact_imports_src legalVisible importsRun
               obtain ⟨_, cut'⟩ := body_prefix _ _ importsRun
               have legalMap := allReplies_suffix (cut' ▸ legalVisible)
-              refine bind_ok_path (b := read) (P := fun _ => True)
-                (Q := fun found => ∀ next, found = .inr next → next.2.1 = input)
-                ⟨visibleAt, trivial⟩ (fun _ => ?_)
+              rw [Accessors.bind_ok_of visibleAt]
               by_cases included : inClosure = true
               · replace readRun := (evalWith_dite_pos included).symm.trans readRun
                 simp only [included, ↓reduceIte]
                 obtain ⟨⟨changed, seen'⟩, inserted, readRun⟩ := bind_lift_ok readRun
-                refine bind_ok_path (b := read) (P := fun _ => True)
-                  (Q := fun found => ∀ next, found = .inr next → next.2.1 = input)
-                  ⟨inserted, trivial⟩ (fun _ => ?_)
+                rw [Accessors.bind_ok_of inserted]
                 by_cases unique : changed = true
                 · replace readRun := (evalWith_dite_pos unique).symm.trans readRun
                   simp only [unique]
                   obtain ⟨entry, _, mapRun, readRun⟩ := bind_body_ok readRun
                   have entryAt := mapGet_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled legalMap mapRun
-                  refine bind_ok_path (b := read) (P := fun _ => True)
-                    (Q := fun found => ∀ next, found = .inr next → next.2.1 = input)
-                    ⟨entryAt, trivial⟩
-                    (fun _ => ⟨(MBody.evalWith_lift_ok readRun).1, ?_⟩)
+                  refine ⟨(Accessors.bind_ok_of entryAt).trans (MBody.evalWith_lift_ok readRun).1, ?_⟩
                   intro b hb
                   have last := (MBody.evalWith_lift_ok readRun).1
                   obtain ⟨returned, _, result⟩ := bind_eq_ok (last.trans (congrArg Result.ok hb))
@@ -318,14 +283,14 @@ theorem parse.artifact.manifest.read_references_src
   rw [Twin.Body.Kernel.parse.artifact.manifest.read_references.eq_body] at hrun
   unfold parse.artifact.manifest.read_references
   obtain ⟨⟨countRes, reader1⟩, hcount, hrun⟩ := body_bind_lift_ok hrun
-  refine bind_ok_of hcount ?_
+  refine (Accessors.bind_ok_of hcount).trans ?_
   cases countRes with
   | Err _ => exact (body_lift_ok hrun).1
   | Ok count =>
     obtain ⟨seen, hseen, hrun⟩ := body_bind_lift_ok hrun
-    refine bind_ok_of hseen ?_
+    refine (Accessors.bind_ok_of hseen).trans ?_
     obtain ⟨step, _, loopRun, hrun⟩ := body_bind_ok hrun
-    exact bind_ok_of (parse.artifact.manifest.read_references_loop_src hni hq loopRun)
+    exact (Accessors.bind_ok_of (parse.artifact.manifest.read_references_loop_src hni hq loopRun)).trans
       (body_lift_ok hrun).1
 
 /-! ### Family 3: `parse.artifact.decls` inductive-link validation -/
@@ -502,13 +467,13 @@ theorem parse.artifact.decls.validate_inductive_links_loop1_src
     obtain ⟨step, mid, stepRun, tailRun⟩ := MBody.evalWith_bind_ok run
     obtain ⟨_, hpre⟩ := member_prefix prefixOf _ _ stepRun
     have legalMid := allReplies_suffix (hpre ▸ legal)
-    refine bind_ok_of (a := step) ?_ ?_
+    refine (Accessors.bind_ok_of (a := step) ?_).trans ?_
     · cases hk : decl.kind with
       | Recursor _ _ _ _ rules _ induct =>
         rw [hk] at stepRun
         obtain ⟨res, _, valRun, stepRun⟩ := bind_body_ok stepRun
-        exact bind_ok_of
-          (parse.artifact.decls.validate_rules_src hdecls hclosures hnames legal valRun)
+        exact (Accessors.bind_ok_of
+          (parse.artifact.decls.validate_rules_src hdecls hclosures hnames legal valRun)).trans
           (MBody.evalWith_lift_ok stepRun).1
       | _ =>
         rw [hk] at stepRun
@@ -783,10 +748,10 @@ theorem parse.artifact.decls.BlockReader.term_src
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hclosures : ∀ current, input.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record input.views.closures)
-    (hnames : ArenaWF input.env.names)
-    (hpacked : ArenaWF input.t.scope.packed)
-    (hfb : ArenaWF input.t.scope.free_bounds)
-    (hwm : ArenaWF input.t.scope.wide_masks)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord input.env.names.base)
+    (hpacked : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord input.t.scope.packed.base)
+    (hfb : FlatBaseOK ArrayU322.Insts.Leap_kernelStoragePageRecord input.t.scope.free_bounds.base)
+    (hwm : FlatBaseOK U64.Insts.Leap_kernelStoragePageRecord input.t.scope.wide_masks.base)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (hrun : (Twin.Body.Kernel.parse.artifact.decls.BlockReader.term
         self input row local_block).eval
@@ -795,7 +760,7 @@ theorem parse.artifact.decls.BlockReader.term_src
     parse.artifact.decls.BlockReader.term self input row local_block = ok r :=
   PrefixAgreement.source_eq
     (Twin.Body.Kernel.parse.artifact.decls.BlockReader.term.recovers self input row local_block)
-    (BlockReader.term_agree hnameMap hdecls hclosures hnames.base hpacked.base hfb.base hwm.base)
+    (BlockReader.term_agree hnameMap hdecls hclosures hnames hpacked hfb hwm)
     hrun hq
 
 private theorem BlockReader.declaration_loop_agree {own : Option InputId}
@@ -910,10 +875,10 @@ theorem parse.artifact.decls.BlockReader.declaration_loop_src
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hclosures : ∀ current, input.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record input.views.closures)
-    (hnames : ArenaWF input.env.names)
-    (hpacked : ArenaWF input.t.scope.packed)
-    (hfb : ArenaWF input.t.scope.free_bounds)
-    (hwm : ArenaWF input.t.scope.wide_masks)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord input.env.names.base)
+    (hpacked : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord input.t.scope.packed.base)
+    (hfb : FlatBaseOK ArrayU322.Insts.Leap_kernelStoragePageRecord input.t.scope.free_bounds.base)
+    (hwm : FlatBaseOK U64.Insts.Leap_kernelStoragePageRecord input.t.scope.wide_masks.base)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (hrun : (Twin.Body.Kernel.parse.artifact.decls.BlockReader.declaration_loop
         self i input reader group index unsafe_ part params ty_ref tag ty params1 indices motives
@@ -928,7 +893,7 @@ theorem parse.artifact.decls.BlockReader.declaration_loop_src
     (Twin.Body.Kernel.parse.artifact.decls.BlockReader.declaration_loop.recovers
       self i input reader group index unsafe_ part params ty_ref tag ty params1 indices motives
       minors k induct count rules i1 s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10)
-    (BlockReader.declaration_loop_agree hnameMap hdecls hclosures hnames.base hpacked.base hfb.base hwm.base)
+    (BlockReader.declaration_loop_agree hnameMap hdecls hclosures hnames hpacked hfb hwm)
     hrun hq
 
 private theorem BlockReader.declaration_agree {own : Option InputId}
@@ -1088,12 +1053,12 @@ theorem parse.artifact.decls.BlockReader.declaration_src
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hclosures : ∀ current, input.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record input.views.closures)
-    (hnames : ArenaWF input.env.names)
-    (hpacked : ArenaWF input.t.scope.packed)
-    (hfb : ArenaWF input.t.scope.free_bounds)
-    (hwm : ArenaWF input.t.scope.wide_masks)
-    (hextra : ArenaWF input.t.scope.extra)
-    (hlevelArgs : ArenaWF input.t.scope.level_args)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord input.env.names.base)
+    (hpacked : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord input.t.scope.packed.base)
+    (hfb : FlatBaseOK ArrayU322.Insts.Leap_kernelStoragePageRecord input.t.scope.free_bounds.base)
+    (hwm : FlatBaseOK U64.Insts.Leap_kernelStoragePageRecord input.t.scope.wide_masks.base)
+    (hextra : FlatBaseOK ArrayU322.Insts.Leap_kernelStoragePageRecord input.t.scope.extra.base)
+    (hlevelArgs : FlatBaseOK U32.Insts.Leap_kernelStoragePageRecord input.t.scope.level_args.base)
     (hlevels : FlatBaseOK level_ast.Univ.Insts.Leap_kernelStoragePageRecord input.t.u.levels.base)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (hrun : (Twin.Body.Kernel.parse.artifact.decls.BlockReader.declaration
@@ -1103,27 +1068,11 @@ theorem parse.artifact.decls.BlockReader.declaration_src
     parse.artifact.decls.BlockReader.declaration self input reader group index = ok r :=
   PrefixAgreement.source_eq
     (Twin.Body.Kernel.parse.artifact.decls.BlockReader.declaration.recovers self input reader group index)
-    (BlockReader.declaration_agree hnameMap hdecls hclosures hnames.base hpacked.base hfb.base hwm.base
-      hextra.base hlevelArgs.base hlevels)
+    (BlockReader.declaration_agree hnameMap hdecls hclosures hnames hpacked hfb hwm
+      hextra hlevelArgs hlevels)
     hrun hq
 
 /-! ### Family 6: `parse.artifact.arena.read_tables` -/
-
-private theorem source_right_step {α β γ : Type} {x : Result (α ⊕ β)}
-    {f : α ⊕ β → Result γ} {step : α ⊕ β} {out : γ} {keeps : β → Prop} {prop : Prop}
-    (read : x = .ok step ∧ ∀ b, step = .inr b → keeps b)
-    (tail : (∀ b, step = .inr b → keeps b) → f step = .ok out ∧ prop) :
-    Aeneas.Std.bind x f = .ok out ∧ prop :=
-  let finish := tail read.2
-  ⟨bind_ok_of read.1 finish.1, finish.2⟩
-
-private theorem source_left_step {α β γ : Type} {x : Result (α ⊕ β)}
-    {f : α ⊕ β → Result γ} {step : α ⊕ β} {out : γ} {keeps : α → Prop} {prop : Prop}
-    (read : x = .ok step ∧ ∀ a, step = .inl a → keeps a)
-    (tail : (∀ a, step = .inl a → keeps a) → f step = .ok out ∧ prop) :
-    Aeneas.Std.bind x f = .ok out ∧ prop :=
-  let finish := tail read.2
-  ⟨bind_ok_of read.1 finish.1, finish.2⟩
 
 /-- A returning legal-reply Twin run of `parse.artifact.arena.read_tables_loop0_loop0` agrees with
 the extracted source equation. -/
@@ -1167,12 +1116,11 @@ theorem parse.artifact.arena.read_tables_loop0_loop0_src
   · replace run := (evalWith_dite_pos more).symm.trans run
     simp only [more, ↓reduceIte]
     obtain ⟨⟨read, afterTag⟩, tag, run⟩ := bind_lift_ok run
-    refine bind_ok_of tag ?_
+    refine (Accessors.bind_ok_of tag).trans ?_
     obtain ⟨step, mid, stepRun, tailRun⟩ := MBody.evalWith_bind_ok run
     obtain ⟨_, split⟩ := member_prefix prefixOf _ _ stepRun
     have legalTail := allReplies_suffix (split ▸ legal)
-    refine bind_ok_step (a := step)
-      (P := fun found => ∀ next, found = .inr next → Inv next.1.t.u) ?_ ?_
+    refine (fun (h : _ = Result.ok step ∧ (fun found => ∀ next, found = .inr next → Inv next.1.t.u) step) (k : _ → _) => (Accessors.bind_ok_of h.1).trans (k h.2)) ?_ ?_
     · cases read with
       | Err _ =>
         have stepAt := (MBody.evalWith_lift_ok stepRun).1
@@ -1180,12 +1128,10 @@ theorem parse.artifact.arena.read_tables_loop0_loop0_src
           cases Result.ok_injective (stepAt.trans (congrArg Result.ok hb))⟩
       | Ok code =>
         obtain ⟨parsed, raw, stepRun⟩ := bind_lift_ok stepRun
-        refine bind_ok_path (b := step) (P := fun _ => True)
-          (Q := fun found => ∀ next, found = .inr next → Inv next.1.t.u) ⟨raw, trivial⟩ (fun _ => ?_)
+        refine And.imp_left (Accessors.bind_ok_of raw).trans ?_
         obtain ⟨decoded, _, decodedRun, finishing⟩ := MBody.evalWith_bind_ok stepRun
         have stepAt := (MBody.evalWith_lift_ok finishing).1
-        refine source_right_step (step := decoded)
-          (keeps := fun inner => ∀ next, inner = .inl next → Inv next.1.t.u) ?_ ?_
+        refine (fun (h : _ = Result.ok decoded ∧ ∀ b, decoded = .inr b → (fun inner => ∀ next, inner = .inl next → Inv next.1.t.u) b) (k : _ → _) => And.imp_left (Accessors.bind_ok_of h.1).trans (k h.2)) ?_ ?_
         · cases parsed with
           | inr failed =>
             have decodedAt := (MBody.evalWith_lift_ok decodedRun).1
@@ -1197,7 +1143,7 @@ theorem parse.artifact.arena.read_tables_loop0_loop0_src
             have internEq := verified_level_store.intern_src hinv.1 hinv.2 legal internRun
             have wf' := verified_level_store.intern_wf hinv.1 hinv.2 internEq
             have tailAt := (MBody.evalWith_lift_ok tailNode).1
-            refine ⟨bind_ok_of internEq tailAt, fun inner eq next innerEq => ?_⟩
+            refine ⟨(Accessors.bind_ok_of internEq).trans tailAt, fun inner eq next innerEq => ?_⟩
             subst inner
             obtain ⟨optRes, _, optTail⟩ := bind_eq_ok (tailAt.trans (congrArg Result.ok eq))
             cases optRes with
@@ -1292,12 +1238,11 @@ theorem parse.artifact.arena.read_tables_loop0_src
   · replace run := (evalWith_dite_pos more).symm.trans run
     simp only [more, ↓reduceIte]
     obtain ⟨⟨read, afterTag⟩, tag, run⟩ := bind_lift_ok run
-    refine bind_ok_of tag ?_
+    refine (Accessors.bind_ok_of tag).trans ?_
     obtain ⟨step, mid, stepRun, tailRun⟩ := MBody.evalWith_bind_ok run
     obtain ⟨_, split⟩ := member_prefix prefixOf _ _ stepRun
     have legalTail := allReplies_suffix (split ▸ legal)
-    refine bind_ok_step (a := step)
-      (P := fun found => ∀ next, found = .inr next → Inv next.1) ?_ ?_
+    refine (fun (h : _ = Result.ok step ∧ (fun found => ∀ next, found = .inr next → Inv next.1) step) (k : _ → _) => (Accessors.bind_ok_of h.1).trans (k h.2)) ?_ ?_
     · cases read with
       | Err _ =>
         have stepAt := (MBody.evalWith_lift_ok stepRun).1
@@ -1306,10 +1251,9 @@ theorem parse.artifact.arena.read_tables_loop0_src
       | Ok code =>
         obtain ⟨candidate, _, candidateRun, pushRun⟩ := MBody.evalWith_bind_ok stepRun
         have pushed := (MBody.evalWith_lift_ok pushRun).1
-        refine source_left_step (step := candidate)
-          (keeps := fun next => Inv next.1) ?_ ?_
+        refine (fun (h : _ = Result.ok candidate ∧ ∀ a, candidate = .inl a → (fun next => Inv next.1) a) (k : _ → _) => And.imp_left (Accessors.bind_ok_of h.1).trans (k h.2)) ?_ ?_
         · by_cases zero : code.bv = 0#8
-          · have codeEq : code = 0#u8 := uscalar_eq_of_bv zero
+          · have codeEq : code = 0#u8 := UScalar.eq_of_val_eq (congrArg BitVec.toNat zero)
             subst code
             have focused := (evalWith_dite_pos rfl).symm.trans candidateRun
             have atCandidate := (MBody.evalWith_lift_ok focused).1
@@ -1319,7 +1263,7 @@ theorem parse.artifact.arena.read_tables_loop0_src
               exact hinv
           · replace candidateRun := (evalWith_dite_neg zero).symm.trans candidateRun
             by_cases one : code.bv = 1#8
-            · have codeEq : code = 1#u8 := uscalar_eq_of_bv one
+            · have codeEq : code = 1#u8 := UScalar.eq_of_val_eq (congrArg BitVec.toNat one)
               subst code
               have focused := (evalWith_dite_pos rfl).symm.trans candidateRun
               obtain ⟨⟨row, tail⟩, rowAt, focused⟩ := bind_lift_ok focused
@@ -1329,18 +1273,14 @@ theorem parse.artifact.arena.read_tables_loop0_src
               simp only [Aeneas.Std.uncurry_apply_pair]
               obtain ⟨resolved, _, resolvedRun, closedRun⟩ := MBody.evalWith_bind_ok focused
               have closed := (MBody.evalWith_lift_ok closedRun).1
-              refine bind_ok_path (a := resolved) (b := candidate)
-                (P := fun val => ∀ named, val = .inr (.inr named) → Inv named.1)
-                (Q := fun val => ∀ named, val = .inl named → Inv named.1) ?_ ?_
+              refine (fun (h : _ = Result.ok resolved ∧ (fun val => ∀ named, val = .inr (.inr named) → Inv named.1) resolved) (k : _ → _) => And.imp_left (Accessors.bind_ok_of h.1).trans (k h.2)) ?_ ?_
               · cases row with
                 | Err _ =>
                   have rAt := (MBody.evalWith_lift_ok resolvedRun).1
                   exact ⟨rAt, fun _ h => by cases Result.ok_injective (rAt.trans (congrArg Result.ok h))⟩
                 | Ok rawRow =>
                   obtain ⟨resRow, hresRow, resolvedRun⟩ := bind_lift_ok resolvedRun
-                  refine bind_ok_path (a := resRow) (b := resolved) (P := fun _ => True)
-                    (Q := fun val => ∀ named, val = .inr (.inr named) → Inv named.1)
-                    ⟨hresRow, trivial⟩ (fun _ => ?_)
+                  refine And.imp_left (Accessors.bind_ok_of hresRow).trans ?_
                   cases resRow with
                   | Err _ =>
                     have rAt := (MBody.evalWith_lift_ok resolvedRun).1
@@ -1349,15 +1289,9 @@ theorem parse.artifact.arena.read_tables_loop0_src
                     obtain ⟨nmArena, hnmArena, resolvedRun⟩ := bind_lift_ok resolvedRun
                     obtain ⟨nmLen, hnmLen, resolvedRun⟩ := bind_lift_ok resolvedRun
                     obtain ⟨idx32, hidx32, resolvedRun⟩ := bind_lift_ok resolvedRun
-                    refine bind_ok_path (a := nmArena) (b := resolved) (P := fun _ => True)
-                      (Q := fun val => ∀ named, val = .inr (.inr named) → Inv named.1)
-                      ⟨hnmArena, trivial⟩ (fun _ => ?_)
-                    refine bind_ok_path (a := nmLen) (b := resolved) (P := fun _ => True)
-                      (Q := fun val => ∀ named, val = .inr (.inr named) → Inv named.1)
-                      ⟨hnmLen, trivial⟩ (fun _ => ?_)
-                    refine bind_ok_path (a := idx32) (b := resolved) (P := fun _ => True)
-                      (Q := fun val => ∀ named, val = .inr (.inr named) → Inv named.1)
-                      ⟨hidx32, trivial⟩ (fun _ => ?_)
+                    refine And.imp_left (Accessors.bind_ok_of hnmArena).trans ?_
+                    refine And.imp_left (Accessors.bind_ok_of hnmLen).trans ?_
+                    refine And.imp_left (Accessors.bind_ok_of hidx32).trans ?_
                     cases idx32 with
                     | Err _ =>
                       have rAt := (MBody.evalWith_lift_ok resolvedRun).1
@@ -1365,15 +1299,11 @@ theorem parse.artifact.arena.read_tables_loop0_src
                     | Ok _ =>
                       obtain ⟨interned, _, internRun, finishRun⟩ := MBody.evalWith_bind_ok resolvedRun
                       have finished := (MBody.evalWith_lift_ok finishRun).1
-                      refine bind_ok_path (a := interned) (b := resolved)
-                        (P := fun val => ∀ named, val = .inl named → NamesInv named.1)
-                        (Q := fun val => ∀ named, val = .inr (.inr named) → Inv named.1) ?_ ?_
+                      refine (fun (h : _ = Result.ok interned ∧ (fun val => ∀ named, val = .inl named → NamesInv named.1) interned) (k : _ → _) => And.imp_left (Accessors.bind_ok_of h.1).trans (k h.2)) ?_ ?_
                       · replace internRun := (evalWith_dite_pos rfl).symm.trans internRun
                         simp only [ite_true]
                         obtain ⟨⟨part, tail2⟩, partAt, internRun⟩ := bind_lift_ok internRun
-                        refine bind_ok_path (a := (part, tail2)) (b := interned) (P := fun _ => True)
-                          (Q := fun val => ∀ named, val = .inl named → NamesInv named.1)
-                          ⟨partAt, trivial⟩ (fun _ => ?_)
+                        refine And.imp_left (Accessors.bind_ok_of partAt).trans ?_
                         cases part with
                         | Err _ =>
                           have rAt := (MBody.evalWith_lift_ok internRun).1
@@ -1383,7 +1313,7 @@ theorem parse.artifact.arena.read_tables_loop0_src
                           have atName := env.Environment.str_name_src hinv.1.1 hinv.1.2.1
                             hinv.1.2.2.1 hinv.1.2.2.2 legal nameRun
                           have rAt := (MBody.evalWith_lift_ok resRun).1
-                          refine ⟨bind_ok_of atName rAt, fun named h => ?_⟩
+                          refine ⟨(Accessors.bind_ok_of atName).trans rAt, fun named h => ?_⟩
                           cases Sum.inl.inj (Result.ok_injective (rAt.trans (congrArg Result.ok h)))
                           exact nameBacking_reads (str_name_backing atName)
                             hinv.1.1 hinv.1.2.1 hinv.1.2.2.1 hinv.1.2.2.2
@@ -1420,7 +1350,7 @@ theorem parse.artifact.arena.read_tables_loop0_src
                     exact preserve _ rh
             · replace candidateRun := (evalWith_dite_neg one).symm.trans candidateRun
               by_cases two : code.bv = 2#8
-              · have codeEq : code = 2#u8 := uscalar_eq_of_bv two
+              · have codeEq : code = 2#u8 := UScalar.eq_of_val_eq (congrArg BitVec.toNat two)
                 subst code
                 have focused := (evalWith_dite_pos rfl).symm.trans candidateRun
                 obtain ⟨⟨row, tail⟩, rowAt, focused⟩ := bind_lift_ok focused
@@ -1430,18 +1360,14 @@ theorem parse.artifact.arena.read_tables_loop0_src
                 simp only [Aeneas.Std.uncurry_apply_pair]
                 obtain ⟨resolved, _, resolvedRun, closedRun⟩ := MBody.evalWith_bind_ok focused
                 have closed := (MBody.evalWith_lift_ok closedRun).1
-                refine bind_ok_path (a := resolved) (b := candidate)
-                  (P := fun val => ∀ named, val = .inr (.inr named) → Inv named.1)
-                  (Q := fun val => ∀ named, val = .inl named → Inv named.1) ?_ ?_
+                refine (fun (h : _ = Result.ok resolved ∧ (fun val => ∀ named, val = .inr (.inr named) → Inv named.1) resolved) (k : _ → _) => And.imp_left (Accessors.bind_ok_of h.1).trans (k h.2)) ?_ ?_
                 · cases row with
                   | Err _ =>
                     have rAt := (MBody.evalWith_lift_ok resolvedRun).1
                     exact ⟨rAt, fun _ h => by cases Result.ok_injective (rAt.trans (congrArg Result.ok h))⟩
                   | Ok rawRow =>
                     obtain ⟨resRow, hresRow, resolvedRun⟩ := bind_lift_ok resolvedRun
-                    refine bind_ok_path (a := resRow) (b := resolved) (P := fun _ => True)
-                      (Q := fun val => ∀ named, val = .inr (.inr named) → Inv named.1)
-                      ⟨hresRow, trivial⟩ (fun _ => ?_)
+                    refine And.imp_left (Accessors.bind_ok_of hresRow).trans ?_
                     cases resRow with
                     | Err _ =>
                       have rAt := (MBody.evalWith_lift_ok resolvedRun).1
@@ -1450,15 +1376,9 @@ theorem parse.artifact.arena.read_tables_loop0_src
                       obtain ⟨nmArena, hnmArena, resolvedRun⟩ := bind_lift_ok resolvedRun
                       obtain ⟨nmLen, hnmLen, resolvedRun⟩ := bind_lift_ok resolvedRun
                       obtain ⟨idx32, hidx32, resolvedRun⟩ := bind_lift_ok resolvedRun
-                      refine bind_ok_path (a := nmArena) (b := resolved) (P := fun _ => True)
-                        (Q := fun val => ∀ named, val = .inr (.inr named) → Inv named.1)
-                        ⟨hnmArena, trivial⟩ (fun _ => ?_)
-                      refine bind_ok_path (a := nmLen) (b := resolved) (P := fun _ => True)
-                        (Q := fun val => ∀ named, val = .inr (.inr named) → Inv named.1)
-                        ⟨hnmLen, trivial⟩ (fun _ => ?_)
-                      refine bind_ok_path (a := idx32) (b := resolved) (P := fun _ => True)
-                        (Q := fun val => ∀ named, val = .inr (.inr named) → Inv named.1)
-                        ⟨hidx32, trivial⟩ (fun _ => ?_)
+                      refine And.imp_left (Accessors.bind_ok_of hnmArena).trans ?_
+                      refine And.imp_left (Accessors.bind_ok_of hnmLen).trans ?_
+                      refine And.imp_left (Accessors.bind_ok_of hidx32).trans ?_
                       cases idx32 with
                       | Err _ =>
                         have rAt := (MBody.evalWith_lift_ok resolvedRun).1
@@ -1466,16 +1386,12 @@ theorem parse.artifact.arena.read_tables_loop0_src
                       | Ok _ =>
                         obtain ⟨interned, _, internRun, finishRun⟩ := MBody.evalWith_bind_ok resolvedRun
                         have finished := (MBody.evalWith_lift_ok finishRun).1
-                        refine bind_ok_path (a := interned) (b := resolved)
-                          (P := fun val => ∀ named, val = .inl named → NamesInv named.1)
-                          (Q := fun val => ∀ named, val = .inr (.inr named) → Inv named.1) ?_ ?_
+                        refine (fun (h : _ = Result.ok interned ∧ (fun val => ∀ named, val = .inl named → NamesInv named.1) interned) (k : _ → _) => And.imp_left (Accessors.bind_ok_of h.1).trans (k h.2)) ?_ ?_
                         · have ne21 : (2#u8 : U8) ≠ 1#u8 := by decide
                           replace internRun := (evalWith_dite_neg ne21).symm.trans internRun
                           simp only [ne21, ↓reduceIte]
                           obtain ⟨⟨part, tail2⟩, partAt, internRun⟩ := bind_lift_ok internRun
-                          refine bind_ok_path (a := (part, tail2)) (b := interned) (P := fun _ => True)
-                            (Q := fun val => ∀ named, val = .inl named → NamesInv named.1)
-                            ⟨partAt, trivial⟩ (fun _ => ?_)
+                          refine And.imp_left (Accessors.bind_ok_of partAt).trans ?_
                           cases part with
                           | Err _ =>
                             have rAt := (MBody.evalWith_lift_ok internRun).1
@@ -1485,7 +1401,7 @@ theorem parse.artifact.arena.read_tables_loop0_src
                             have atName := env.Environment.num_name_src hinv.1.1 hinv.1.2.1
                               hinv.1.2.2.1 hinv.1.2.2.2 legal nameRun
                             have rAt := (MBody.evalWith_lift_ok resRun).1
-                            refine ⟨bind_ok_of atName rAt, fun named h => ?_⟩
+                            refine ⟨(Accessors.bind_ok_of atName).trans rAt, fun named h => ?_⟩
                             cases Sum.inl.inj (Result.ok_injective (rAt.trans (congrArg Result.ok h)))
                             exact nameBacking_reads (num_name_backing atName)
                               hinv.1.1 hinv.1.2.1 hinv.1.2.2.1 hinv.1.2.2.2
@@ -1558,15 +1474,15 @@ theorem parse.artifact.arena.read_tables_loop0_src
   · replace run := (evalWith_dite_neg more).symm.trans run
     simp only [more, ↓reduceIte]
     obtain ⟨⟨read, next⟩, n, run⟩ := bind_lift_ok run
-    refine bind_ok_of n ?_
+    refine (Accessors.bind_ok_of n).trans ?_
     obtain ⟨step, _, stageRun, finish⟩ := MBody.evalWith_bind_ok run
-    refine bind_ok_of (a := step) ?_ (MBody.evalWith_lift_ok finish).1
+    refine (Accessors.bind_ok_of (a := step) ?_).trans (MBody.evalWith_lift_ok finish).1
     cases read with
     | Err _ => exact (MBody.evalWith_lift_ok stageRun).1
     | Ok lvCount =>
       obtain ⟨value, _, levelsRun, tail⟩ := bind_body_ok stageRun
-      exact bind_ok_of
-        (parse.artifact.arena.read_tables_loop0_loop0_src hinv.2.1 hinv.2.2 legal levelsRun)
+      exact (Accessors.bind_ok_of
+        (parse.artifact.arena.read_tables_loop0_loop0_src hinv.2.1 hinv.2.2 legal levelsRun)).trans
         (MBody.evalWith_lift_ok tail).1
 
 /-- A returning legal-reply Twin run of `parse.artifact.arena.read_tables` agrees with
@@ -1594,13 +1510,13 @@ theorem parse.artifact.arena.read_tables_src
   rw [Twin.Body.Kernel.parse.artifact.arena.read_tables.eq_body] at hrun
   unfold parse.artifact.arena.read_tables
   obtain ⟨⟨amount, next⟩, count, hrun⟩ := body_bind_lift_ok hrun
-  refine bind_ok_of count ?_
+  refine (Accessors.bind_ok_of count).trans ?_
   cases amount with
   | Err _ => exact (body_lift_ok hrun).1
   | Ok n =>
     obtain ⟨result, _, nameRun, hrun⟩ := body_bind_ok hrun
-    exact bind_ok_of
-      (parse.artifact.arena.read_tables_loop0_src hnames hkeys hintern hnameMap hlevels hlevelIntern hq nameRun)
+    exact (Accessors.bind_ok_of
+      (parse.artifact.arena.read_tables_loop0_src hnames hkeys hintern hnameMap hlevels hlevelIntern hq nameRun)).trans
       (body_lift_ok hrun).1
 
 end Leap.Host.Transfer
