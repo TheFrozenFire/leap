@@ -5558,7 +5558,7 @@ private theorem install_rules_post {input out : parse.Input} {checks checks' : n
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hdm)
       unfold alloc.sync.Arc.make_mut at hmm
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmm)
-      exact ⟨rfl, rfl, rfl, rfl, Leap.Image.map_insert_flat hins⟩
+      exact ⟨rfl, rfl, rfl, rfl, Leap.Refinement.Terms.map_insert_flat hins⟩
     · obtain ⟨_, _, hput⟩ := bind_eq_ok hput
       obtain ⟨_, _, hput⟩ := bind_eq_ok hput
       obtain ⟨⟨m1, back⟩, hdm, hput⟩ := bind_eq_ok hput
@@ -5571,7 +5571,7 @@ private theorem install_rules_post {input out : parse.Input} {checks checks' : n
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hdm)
       unfold alloc.sync.Arc.make_mut at hmm
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmm)
-      exact ⟨rfl, rfl, rfl, rfl, Leap.Image.map_insert_flat hins⟩
+      exact ⟨rfl, rfl, rfl, rfl, Leap.Refinement.Terms.map_insert_flat hins⟩
   have hloop : ∀ iter inp out0, inductive.install_rules_loop iter inp = .ok out0 →
       out0.t = inp.t ∧ out0.env.names = inp.env.names ∧ GenBackingEq out0 inp := by
     partial_induct inductive.install_rules_loop
