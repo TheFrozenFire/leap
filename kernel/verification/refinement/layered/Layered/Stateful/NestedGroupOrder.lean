@@ -1,5 +1,6 @@
 import Layered.Stateful.InductiveZeroRank
 import Layered.Stateful.PackedPhys
+import LeapRefinement.Levels.Universe
 
 /-! The group-order queue emits distinct, in-range group indices. Its counters account
 for the user entries that remain to be visited, including repeated dependencies. -/
@@ -13,11 +14,22 @@ open Layered.Nbe (vec_index vec_index_mut_val vec_push)
 
 namespace Layered.Stateful
 
+local macro "run_norm " h:ident : tactic =>
+  `(tactic| repeat' first
+    | rw [Aeneas.Std.bind_assoc] at $h:ident
+    | rw [bind_assoc_eq] at $h:ident
+    | rw [bind_ok] at $h:ident
+    | rw [bind_tc_ok] at $h:ident
+    | dsimp only at $h:ident)
+
+local macro "assoc_run " h:ident : tactic =>
+  `(tactic| repeat' first
+    | rw [Aeneas.Std.bind_assoc] at $h:ident
+    | rw [bind_assoc_eq] at $h:ident)
+
 private abbrev GroupOrderVec := alloc.vec.Vec Usize
 private abbrev GroupUsers := alloc.vec.Vec GroupOrderVec
 private abbrev GroupIndexMap := std.collections.hash.map.HashMap U32 Usize
-  rustc_hash.FxBuildHasher alloc.alloc.Global
-private abbrev GroupSeen := std.collections.hash.set.HashSet U32
   rustc_hash.FxBuildHasher alloc.alloc.Global
 
 private theorem groupCount_set {xs : List (List Usize)} {i : Nat} {old new : List Usize}
@@ -106,14 +118,16 @@ private theorem groupQueue_push {waiting order order' : GroupOrderVec} {g : Usiz
       exact ready
 
 private theorem view_node_matches_cell {sc : scope_backend.Storage} {e : U32}
-    {nv : scope_backend.NodeView} {nd : expr_ast.Node}
-    (h : scope_backend.Storage.view_node sc e = .ok nv) (hc : termCell sc e.val = some nd) :
+    {nv : scope_backend.NodeView}
+    (h : scope_backend.Storage.view_node sc e = .ok nv) :
+    ∀ (nd : expr_ast.Node), termCell sc e.val = some nd →
     (∀ n us, nd = .Const n us → ∃ b, nv = .Const n b) ∧
     (∀ a b, nd = .App a b → nv = .App a b) ∧
     (∀ a b, nd = .Lam a b → nv = .Lam a b) ∧
     (∀ a b, nd = .Pi a b → nv = .Pi a b) ∧
     (∀ a b c, nd = .Let a b c → nv = .Let a b c) ∧
     (∀ n i a, nd = .Proj n i a → nv = .Proj n i a) := by
+  intro nd hc
   unfold scope_backend.Storage.view_node scope_backend.Storage.view_packed
     scope_backend.PackedNode.decode_view at h
   simp only [lift, bind_ok] at h
@@ -123,54 +137,69 @@ private theorem view_node_matches_cell {sc : scope_backend.Storage} {e : U32}
     rwa [cast_usize_val] at this
   rw [termCell_eq, hcell, Option.bind_some] at hc
   cases hk : p.kind <;> simp only [hk] at h hc
-  case Bound | Free | «Sort» | Nat =>
+  case Bound | Free | «Sort» =>
     cases Result.ok_injective h
     simp only [packedTerm, hk] at hc
     cases hc
-    exact ⟨fun _ _ e => by cases e, fun _ _ e => by cases e, fun _ _ e => by cases e,
-      fun _ _ e => by cases e, fun _ _ _ e => by cases e, fun _ _ _ e => by cases e⟩
+    exact ⟨(fun _ _ h => by cases h), (fun _ _ h => by cases h),
+      (fun _ _ h => by cases h), (fun _ _ h => by cases h),
+      (fun _ _ _ h => by cases h), (fun _ _ _ h => by cases h)⟩
+  case Nat =>
+    cases Result.ok_injective h
+    cases hn : arenaCell sc.nats p.a.val with
+    | none => simp only [packedTerm, hk, hn] at hc; cases hc
+    | some n =>
+      simp only [packedTerm, hk, hn] at hc
+      cases hc
+      exact ⟨(fun _ _ h => by cases h), (fun _ _ h => by cases h),
+        (fun _ _ h => by cases h), (fun _ _ h => by cases h),
+        (fun _ _ _ h => by cases h), (fun _ _ _ h => by cases h)⟩
   case Str =>
     cases Result.ok_injective h
-    simp only [packedTerm, hk] at hc
-    cases hcs : arenaCell sc.str_lits p.a.val <;> simp only [hcs, Option.map_none, Option.map_some] at hc
-    · cases hc
-    · cases hc
-      exact ⟨fun _ _ e => by cases e, fun _ _ e => by cases e, fun _ _ e => by cases e,
-        fun _ _ e => by cases e, fun _ _ _ e => by cases e, fun _ _ _ e => by cases e⟩
+    cases hs : arenaCell sc.strs p.a.val with
+    | none => simp only [packedTerm, hk, hs] at hc; cases hc
+    | some sv =>
+      simp only [packedTerm, hk, hs] at hc
+      cases hc
+      exact ⟨(fun _ _ h => by cases h), (fun _ _ h => by cases h),
+        (fun _ _ h => by cases h), (fun _ _ h => by cases h),
+        (fun _ _ _ h => by cases h), (fun _ _ _ h => by cases h)⟩
   case Const =>
     cases Result.ok_injective h
     simp only [packedTerm, hk] at hc
-    split at hc
-    · cases hc
-      exact ⟨fun n us eq => by cases eq; exact ⟨_, rfl⟩,
-        fun _ _ e => by cases e, fun _ _ e => by cases e, fun _ _ e => by cases e,
-        fun _ _ _ e => by cases e, fun _ _ _ e => by cases e⟩
-    · cases hcl : packedLevels sc p.b.val <;> simp only [hcl, Option.map_none, Option.map_some] at hc
-      · cases hc
-      · cases hc
-        exact ⟨fun n us eq => by cases eq; exact ⟨_, rfl⟩,
-          fun _ _ e => by cases e, fun _ _ e => by cases e, fun _ _ e => by cases e,
-          fun _ _ _ e => by cases e, fun _ _ _ e => by cases e⟩
+    cases hcl : constLevels sc p with
+    | none => simp [hcl] at hc
+    | some ls =>
+      simp only [hcl] at hc
+      cases hua : universeArgsOfList ls with
+      | none => simp [hua] at hc
+      | some us =>
+        simp [hua] at hc
+        cases hc
+        exact ⟨(fun n us' heq => by cases heq; exact ⟨decide (p.b = 0#u32), rfl⟩),
+          (fun _ _ h => by cases h), (fun _ _ h => by cases h), (fun _ _ h => by cases h),
+          (fun _ _ _ h => by cases h), (fun _ _ _ h => by cases h)⟩
   case App =>
     cases Result.ok_injective h
     simp only [packedTerm, hk] at hc
     cases hc
-    exact ⟨fun _ _ e => by cases e, fun a b eq => by cases eq; rfl,
-      fun _ _ e => by cases e, fun _ _ e => by cases e, fun _ _ _ e => by cases e,
-      fun _ _ _ e => by cases e⟩
+    exact ⟨(fun _ _ h => by cases h), (fun a b heq => by cases heq; rfl),
+      (fun _ _ h => by cases h), (fun _ _ h => by cases h),
+      (fun _ _ _ h => by cases h), (fun _ _ _ h => by cases h)⟩
   case Lam =>
     cases Result.ok_injective h
     simp only [packedTerm, hk] at hc
     cases hc
-    exact ⟨fun _ _ e => by cases e, fun _ _ e => by cases e,
-      fun a b eq => by cases eq; rfl, fun _ _ e => by cases e, fun _ _ _ e => by cases e,
-      fun _ _ _ e => by cases e⟩
+    exact ⟨(fun _ _ h => by cases h), (fun _ _ h => by cases h),
+      (fun a b heq => by cases heq; rfl), (fun _ _ h => by cases h),
+      (fun _ _ _ h => by cases h), (fun _ _ _ h => by cases h)⟩
   case Pi =>
     cases Result.ok_injective h
     simp only [packedTerm, hk] at hc
     cases hc
-    exact ⟨fun _ _ e => by cases e, fun _ _ e => by cases e, fun _ _ e => by cases e,
-      fun a b eq => by cases eq; rfl, fun _ _ _ e => by cases e, fun _ _ _ e => by cases e⟩
+    exact ⟨(fun _ _ h => by cases h), (fun _ _ h => by cases h),
+      (fun _ _ h => by cases h), (fun a b heq => by cases heq; rfl),
+      (fun _ _ _ h => by cases h), (fun _ _ _ h => by cases h)⟩
   case Let =>
     obtain ⟨arr, harr, h⟩ := bind_eq_ok h
     obtain ⟨v, hv, h⟩ := bind_eq_ok h
@@ -183,11 +212,15 @@ private theorem view_node_matches_cell {sc : scope_backend.Storage} {e : U32}
     rw [cast_usize_val] at hx
     have hv' := array_index_usize_getElem? hv
     have hw' := array_index_usize_getElem? hw
-    simp only [show (0#usize : Usize).val = 0 from rfl, show (1#usize : Usize).val = 1 from rfl] at hv' hw'
-    simp only [packedTerm, hk, hx, Option.bind_eq_bind, Option.bind_some, hv', hw'] at hc
+    simp only [show (0#usize : Usize).val = 0 from rfl,
+      show (1#usize : Usize).val = 1 from rfl] at hv' hw'
+    simp only [packedTerm, hk] at hc
+    simp only [hx, Option.bind_eq_bind] at hc
+    simp only [hv', hw', Option.bind_some] at hc
     cases hc
-    exact ⟨fun _ _ e => by cases e, fun _ _ e => by cases e, fun _ _ e => by cases e,
-      fun _ _ e => by cases e, fun a b c eq => by cases eq; rfl, fun _ _ _ e => by cases e⟩
+    exact ⟨(fun _ _ h => by cases h), (fun _ _ h => by cases h), (fun _ _ h => by cases h),
+      (fun _ _ h => by cases h), (fun a b c heq => by cases heq; rfl),
+      (fun _ _ _ h => by cases h)⟩
   case Proj =>
     obtain ⟨arr, harr, h⟩ := bind_eq_ok h
     obtain ⟨v, hv, h⟩ := bind_eq_ok h
@@ -200,11 +233,15 @@ private theorem view_node_matches_cell {sc : scope_backend.Storage} {e : U32}
     rw [cast_usize_val] at hx
     have hv' := array_index_usize_getElem? hv
     have hw' := array_index_usize_getElem? hw
-    simp only [show (0#usize : Usize).val = 0 from rfl, show (1#usize : Usize).val = 1 from rfl] at hv' hw'
-    simp only [packedTerm, hk, hx, Option.bind_eq_bind, Option.bind_some, hv', hw'] at hc
+    simp only [show (0#usize : Usize).val = 0 from rfl,
+      show (1#usize : Usize).val = 1 from rfl] at hv' hw'
+    simp only [packedTerm, hk] at hc
+    simp only [hx, Option.bind_eq_bind] at hc
+    simp only [hv', hw', Option.bind_some] at hc
     cases hc
-    exact ⟨fun _ _ e => by cases e, fun _ _ e => by cases e, fun _ _ e => by cases e,
-      fun _ _ e => by cases e, fun _ _ _ e => by cases e, fun n i a eq => by cases eq; rfl⟩
+    exact ⟨(fun _ _ h => by cases h), (fun _ _ h => by cases h), (fun _ _ h => by cases h),
+      (fun _ _ h => by cases h), (fun _ _ _ h => by cases h),
+      (fun n i a heq => by cases heq; rfl)⟩
 
 /-- Every group emitted at index `i` of `order` already has all of its recorded dependencies
 (groups `toG` whose `users[toG]` list contains it) placed at strictly earlier indices. -/
@@ -219,8 +256,9 @@ private theorem nodup_length_le_of_subset {α : Type} [DecidableEq α] :
   | a :: xs, l₂, hnd, hsub => by
     obtain ⟨haNot, hxsNd⟩ := List.nodup_cons.mp hnd
     have haMem : a ∈ l₂ := hsub a (List.mem_cons_self ..)
-    have hsub' : ∀ x ∈ xs, x ∈ l₂.erase a := fun x hx =>
-      List.mem_erase_of_ne (fun eq => haNot (eq ▸ hx)) |>.mpr (hsub x (List.mem_cons_of_mem _ hx))
+    have hsub' : ∀ x ∈ xs, x ∈ l₂.erase a := fun x hx => by
+      have hne : x ≠ a := fun eq => haNot (eq ▸ hx)
+      exact (List.mem_erase_of_ne hne).mpr (hsub x (List.mem_cons_of_mem _ hx))
     have hle := nodup_length_le_of_subset hxsNd hsub'
     rw [List.length_erase_of_mem haMem] at hle
     have hpos : 0 < l₂.length := List.length_pos_of_mem haMem
@@ -237,14 +275,15 @@ private theorem range_filter_getElem_length :
     rw [hstep, List.filter_cons, List.filter_map]
     have hcomp : (fun g => (b :: bs)[g]? == some true) ∘ Nat.succ = (fun g => bs[g]? == some true) := by
       funext g; simp
-    rw [hcomp, List.length_map, range_filter_getElem_length bs]
-    cases b <;> simp
+    rw [hcomp]
+    cases b <;> simp [range_filter_getElem_length bs]
 
 private theorem nodup_ordinary_complete {ordinary : List Bool} {order : List Usize}
     (hnd : order.Nodup)
     (hord : ∀ x ∈ order, ordinary[x.val]? = some true)
     (hlen : (ordinary.filter id).length ≤ order.length) :
-    ∀ g : Nat, ordinary[g]? = some true → ∃ pos slot, order[pos]? = some slot ∧ slot.val = g := by
+    ∀ g : Nat, ordinary[g]? = some true →
+      ∃ (pos : Nat) (slot : Usize), order[pos]? = some slot ∧ slot.val = g := by
   intro g hg
   let ordIdxs := (List.range ordinary.length).filter (fun idx => ordinary[idx]? == some true)
   have hordLen : ordIdxs.length = (ordinary.filter id).length := range_filter_getElem_length ordinary
@@ -316,76 +355,40 @@ private theorem count_ordinary_true {ordinary : alloc.vec.Vec Bool} {out : Usize
   cases Result.ok_injective hiter
   unfold core.iter.traits.iterator.Iterator.filter.default at hfilt
   cases Result.ok_injective hfilt
-  have hkeep : ∀ (p : inductive.Nested.group_order.closure) (b : Bool),
-      inductive.Nested.group_order.closure.Insts.CoreOpsFunctionFnMutTupleShared1Shared0BoolBool.call_mut p b =
-        .ok (id b, p) := fun _ _ => rfl
+  have hkeep : ∀ (c : inductive.Nested.group_order.closure) (x b : Bool)
+      (c' : inductive.Nested.group_order.closure),
+      inductive.Nested.group_order.closure.Insts.CoreOpsFunctionFnMutTupleShared1Shared0BoolBool.call_mut c x =
+        .ok (b, c') → b = id x ∧ c' = c := by
+    intro c x b c' h
+    cases Result.ok_injective h
+    exact ⟨rfl, rfl⟩
   have pops := filter_pops (it := core.iter.traits.iterator.IteratorSliceIter Bool)
     (rest := sliceRest)
     (p := inductive.Nested.group_order.closure.Insts.CoreOpsFunctionFnMutTupleShared1Shared0BoolBool)
     (q := fun _ => id) slice_pops hkeep
   have hres := group_count_remaining pops _ 0#usize _ hcnt (by
     simp only [show (0#usize).val = 0 from rfl, Nat.zero_add, sliceRest, alloc.vec.Vec.deref,
-      alloc.vec.Vec.val, List.drop_zero]
+      alloc.vec.Vec.val, List.drop_zero, Slice.from_val]
     exact (List.length_filter_le _ _).trans ordinary.slice.property)
   simpa only [show (0#usize).val = 0 from rfl, Nat.zero_add, sliceRest, alloc.vec.Vec.deref,
-    alloc.vec.Vec.val, List.drop_zero] using hres
+    alloc.vec.Vec.val, List.drop_zero, Slice.from_val] using hres
 
 private theorem slice_contains_u32_true {s : Slice U32} {x : U32} {b : Bool}
     (h : core.slice.Slice.contains core.cmp.PartialEqU32 s x = .ok b) (hmem : x ∈ s.val) :
     b = true := by
-  unfold core.slice.Slice.contains at h
-  have hspec : ∀ (xs : List U32), (xs.any fun y => decide (y = x)) = decide (x ∈ xs) := by
-    intro xs
-    induction xs with
-    | nil => rfl
-    | cons y ys ih =>
-      simp only [List.any_cons, List.mem_cons]
-      by_cases hxy : y = x
-      · subst hxy; simp
-      · have hne : x ≠ y := Ne.symm hxy
-        simp [hxy, hne, ih]
-  have hloop : ∀ (xs : List U32) (res : Bool),
-      (xs.foldlM (fun acc y =>
-        if acc then .ok true else core.cmp.PartialEqU32.eq y x) false = .ok res) →
-      res = decide (x ∈ xs) := by
-    intro xs
-    induction xs with
-    | nil => intro res hr; simp at hr; exact hr.symm
-    | cons y ys ih =>
-      intro res hr
-      simp only [List.foldlM_cons, Bool.false_eq_true, ↓reduceIte] at hr
-      obtain ⟨eqb, heq, hr⟩ := bind_eq_ok hr
-      have heqb : eqb = decide (y = x) := by
-        unfold core.cmp.PartialEqU32.eq at heq
-        cases Result.ok_injective heq
-        rfl
-      subst heqb
-      by_cases hxy : y = x
-      · subst hxy
-        simp only [decide_true] at hr
-        have htrue : ∀ (zs : List U32) (r : Bool),
-            zs.foldlM (fun acc z => if acc then .ok true else core.cmp.PartialEqU32.eq z y) true = .ok r →
-            r = true := by
-          intro zs
-          induction zs with
-          | nil => intro r h0; simp at h0; exact h0.symm
-          | cons _ zs' ihz => intro r h0; simp only [List.foldlM_cons, ↓reduceIte, bind_ok] at h0; exact ihz r h0
-        rw [htrue ys res hr]; simp
-      · simp only [hxy, decide_false] at hr
-        rw [ih res hr]
-        have hne : x ≠ y := Ne.symm hxy
-        simp [hne]
-  have hr := hloop s.val b (by simpa [core.slice.Slice.contains] using h)
-  rw [hr, decide_eq_true hmem]
+  have hspec := Leap.Refinement.Levels.slice_contains_u32_spec s x
+  rw [hspec] at h
+  have hb : b = decide (x ∈ s.val) := (Result.ok_injective h).symm
+  rw [hb, decide_eq_true hmem]
 
 private theorem has_own_prefix_inner_false (params : Slice U32) (t : term.Terms) (param : U32)
     (iter : core.slice.iter.Iter U32) (param1 head : U32) (pfx : small_args.Arguments)
-    (name : U32) (b : Bool) (s : scope_backend.Storage) (name1 : U32)
+    (nm : U32) (b : Bool) (s : scope_backend.Storage) (name1 : U32)
     (pfxSlice : Slice U32)
     (hderef : small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref pfx = .ok pfxSlice)
     (hlt : pfxSlice.val.length < params.val.length) :
     ∀ i out,
-      inductive.Nested.has_own_prefix_loop0_loop0 params t param iter param1 head pfx name b s name1 i = .ok out →
+      inductive.Nested.has_own_prefix_loop0_loop0 params t param iter param1 head pfx nm b s name1 i = .ok out →
       i.val ≤ pfxSlice.val.length → out ≠ Slice.len pfxSlice →
       ∃ (k : Nat) (h1 : k < pfxSlice.val.length) (h2 : k < params.val.length),
         term.Terms.same_nested_key t (pfxSlice.val[k]'h1) (params.val[k]'h2) = .ok false := by
@@ -397,7 +400,7 @@ private theorem has_own_prefix_inner_false (params : Slice U32) (t : term.Terms)
   · rename_i hltI
     have hltI' : i.val < pfxSlice.val.length := hltI
     have hltP : i.val < params.val.length := hltI'.trans hlt
-    rw [hderef, bind_ok] at run
+    rw [bind_ok] at run
     obtain ⟨v2, hv2, run⟩ := bind_eq_ok run
     obtain ⟨v3, hv3, run⟩ := bind_eq_ok run
     have hv2Eq : v2 = pfxSlice.val[i.val]'hltI' := by
@@ -430,9 +433,9 @@ private theorem has_own_prefix_false_loop (members params : Slice U32) (t : term
       inductive.Nested.has_own_prefix_loop0 members params iter t = .ok false →
       ∀ param ∈ sliceRest iter,
         ∃ head pfx, term.Terms.spine t param = .ok (head, pfx) ∧
-          ∀ pfxSlice name b,
-            scope_backend.Storage.view_node t.scope head = .ok (.Const name b) →
-            name ∈ members.val →
+          ∀ pfxSlice nm b,
+            scope_backend.Storage.view_node t.scope head = .ok (.Const nm b) →
+            nm ∈ members.val →
             small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref pfx = .ok pfxSlice →
             pfxSlice.val.length < params.val.length →
             ∃ (k : Nat) (h1 : k < pfxSlice.val.length) (h2 : k < params.val.length),
@@ -455,7 +458,7 @@ private theorem has_own_prefix_false_loop (members params : Slice U32) (t : term
       exact (Result.ok_injective hsc).symm
     subst sc
     obtain ⟨nv, hnv, run⟩ := bind_eq_ok run
-    have hrec : inductive.Nested.has_own_prefix_loop0 members params iter1 t = .ok false := by
+    have hrec : loop iter1 = .ok false := by
       obtain ⟨s1, hs1, run⟩ := bind_eq_ok run
       cases s1 with
       | inl iter2 =>
@@ -463,16 +466,20 @@ private theorem has_own_prefix_false_loop (members params : Slice U32) (t : term
           cases nv with
           | Const nm bb =>
             obtain ⟨b1, _, hs1⟩ := bind_eq_ok hs1
+            dsimp only at hs1
             split at hs1
             · obtain ⟨s2, _, hs1⟩ := bind_eq_ok hs1
               split at hs1
               · obtain ⟨i2, _, hs1⟩ := bind_eq_ok hs1
                 obtain ⟨s3, _, hs1⟩ := bind_eq_ok hs1
-                split at hs1 <;> cases Result.ok_injective hs1; rfl
+                split at hs1
+                · cases Result.ok_injective hs1
+                · cases Result.ok_injective hs1; rfl
               · cases Result.ok_injective hs1; rfl
             · cases Result.ok_injective hs1; rfl
           | _ => cases Result.ok_injective hs1; rfl
         subst iter2
+        dsimp only at run
         exact run
       | inr res =>
         have hfalse := Result.ok_injective run
@@ -481,6 +488,7 @@ private theorem has_own_prefix_false_loop (members params : Slice U32) (t : term
         cases nv with
         | Const nm bb =>
           obtain ⟨b1, _, hs1⟩ := bind_eq_ok hs1
+          dsimp only at hs1
           split at hs1
           · obtain ⟨s2, _, hs1⟩ := bind_eq_ok hs1
             split at hs1
@@ -492,7 +500,7 @@ private theorem has_own_prefix_false_loop (members params : Slice U32) (t : term
         | _ => cases Result.ok_injective hs1
     intro param hmem
     rcases List.mem_cons.mp hmem with rfl | hps
-    · refine ⟨hd, pfx0, hsp, fun pfxSlice name b hnv' hmemM hderef hlt => ?_⟩
+    · refine ⟨hd, pfx0, hsp, fun pfxSlice nm b hnv' hmemM hderef hlt => ?_⟩
       have hnvEq := Result.ok_injective (hnv.symm.trans hnv')
       subst nv
       obtain ⟨s1, hs1, run⟩ := bind_eq_ok run
@@ -502,14 +510,14 @@ private theorem has_own_prefix_false_loop (members params : Slice U32) (t : term
       simp only [↓reduceIte] at hs1
       rw [hderef, bind_ok] at hs1
       have hltU : Slice.len pfxSlice < Slice.len params := hlt
-      rw [if_pos hltU] at hs1
+      rw [ite_eq_left hltU] at hs1
       obtain ⟨i2, hi2, hs1⟩ := bind_eq_ok hs1
-      rw [hderef, bind_ok] at hs1
+      rw [bind_ok] at hs1
       by_cases hi2Eq : i2 = Slice.len pfxSlice
-      · rw [if_pos hi2Eq] at hs1
+      · rw [ite_eq_left hi2Eq] at hs1
         cases Result.ok_injective hs1
         cases Result.ok_injective run
-      · exact has_own_prefix_inner_false params t param iter1 param hd pfx0 name b t.scope name
+      · exact has_own_prefix_inner_false params t param iter1 param hd pfx0 nm b t.scope nm
           pfxSlice hderef hlt 0#usize i2 hi2 (Nat.zero_le _) hi2Eq
     · exact ih iter1 hrec param (by rw [tailEq]; exact hps)
 
@@ -517,16 +525,16 @@ private theorem has_own_prefix_false {t : term.Terms} {members params : Slice U3
     (h : inductive.Nested.has_own_prefix t members params = .ok false) :
     ∀ param ∈ params.val,
       ∃ head pfx, term.Terms.spine t param = .ok (head, pfx) ∧
-        ∀ pfxSlice name b,
-          scope_backend.Storage.view_node t.scope head = .ok (.Const name b) →
-          name ∈ members.val →
+        ∀ pfxSlice nm b,
+          scope_backend.Storage.view_node t.scope head = .ok (.Const nm b) →
+          nm ∈ members.val →
           small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref pfx = .ok pfxSlice →
           pfxSlice.val.length < params.val.length →
           ∃ (k : Nat) (h1 : k < pfxSlice.val.length) (h2 : k < params.val.length),
             term.Terms.same_nested_key t (pfxSlice.val[k]'h1) (params.val[k]'h2) = .ok false := by
   unfold inductive.Nested.has_own_prefix at h
   obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
-  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter core.slice.Slice.iter at hiter
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
   cases Result.ok_injective hiter
   have hres := has_own_prefix_false_loop members params t _ h
   simpa [sliceRest] using hres
@@ -701,7 +709,8 @@ private theorem group_visit_users (n : inductive.Nested) (input : parse.Input) (
         rw [eq] at hx
         rcases List.mem_append.mp hx with old | new
         · exact ordOK x old
-        · obtain rfl : x = hit := by simpa using new
+        · obtain hxhit : x = hit := by simpa using new
+          subst x
           exact restOrd hit (by rw [rest]; exact List.mem_cons_self ..)
       have prefStep : order.val <+: order'.val := ⟨[hit], eq.symm⟩
       have nextTopo : groupTopo users order' := by
@@ -915,7 +924,9 @@ private theorem group_scan_ctor (n : inductive.Nested) (input : parse.Input)
   cases o with
   | none =>
     cases Result.ok_injective run
-    have hnil : todo.val = [] := hpopSpec
+    have hnil : todo.val = [] := by
+      rcases hpopSpec with ⟨_, hlast⟩
+      exact List.getLast?_eq_none_iff.mp hlast.symm
     have hrootSeen : SetMem seen root := by
       rcases hroot with h | h
       · exact h
@@ -932,10 +943,13 @@ private theorem group_scan_ctor (n : inductive.Nested) (input : parse.Input)
     intro e nm us toG hnb hcell hget hne htoOrd
     exact hseenC e nm us toG (hbelowSeen hnb) hcell hget hne htoOrd
   | some e =>
-    have htodoEq : todo.val = ret1.val ++ [e] := hpopSpec
+    have htodoEq : todo.val = ret1.val ++ [e] := by
+      rcases hpopSpec with ⟨hdrop, hlast⟩
+      rw [hdrop]
+      exact (List.dropLast_append_getLast? _ (by simpa using hlast.symm)).symm
     obtain ⟨⟨b, seen1⟩, hins, run⟩ := bind_eq_ok run
     obtain ⟨hinsT, hinsF, hinsMem⟩ := hashset_insert_mem core.cmp.EqU32 U32.Insts.CoreHashHash
-      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher eqSpec_u32 hins
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher lawfulEq_u32 hins
     have hseenStep : ∀ q, SetMem seen q → SetMem seen1 q := fun q hq => (hinsMem q).mpr (.inr hq)
     have hmemStep : ∀ {q} {todo' : alloc.vec.Vec U32}, (∀ y ∈ ret1.val, y ∈ todo'.val) →
         (SetMem seen q ∨ q ∈ todo.val) → SetMem seen1 q ∨ q ∈ todo'.val := by
@@ -948,7 +962,6 @@ private theorem group_scan_ctor (n : inductive.Nested) (input : parse.Input)
         · exact .inl ((hinsMem q).mpr (.inl rfl))
     cases b with
     | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte] at run
       have heSeen : SetMem seen e := hinsF rfl
       have hseenEq : ∀ q, SetMem seen1 q ↔ SetMem seen q := fun q =>
         ⟨fun h => (hinsMem q).mp h |>.elim (fun eq => eq ▸ heSeen) id, hseenStep q⟩
@@ -957,7 +970,6 @@ private theorem group_scan_ctor (n : inductive.Nested) (input : parse.Input)
         (fun x hx nd hnd ch hch => hmemStep (fun _ h => h) (hclosed x ((hseenEq x).mp hx) nd hnd ch hch))
         (fun x nm us toG hx => hseenC x nm us toG ((hseenEq x).mp hx))
     | true =>
-      simp only [↓reduceIte] at run
       obtain ⟨sc, hsc, run⟩ := bind_eq_ok run
       have hscEq : sc = input.t.scope := by
         unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hsc
@@ -974,34 +986,39 @@ private theorem group_scan_ctor (n : inductive.Nested) (input : parse.Input)
         rcases (hinsMem x).mp hx with rfl | hxOld
         · exact .inr (heCh nd hnd ch hch)
         · exact hmemStep hsub (hclosed x hxOld nd hnd ch hch)
-      have hnoChildren : (nv = match nv with | .App _ _ | .Lam _ _ | .Pi _ _ | .Let _ _ _ | .Proj _ _ _ => nv | _ => nv) := rfl
       cases nv with
       | Const n1 bb =>
-        obtain ⟨o1, ho1, run⟩ := bind_eq_ok run
+        run_norm run
+        peel run as ⟨o1, ho1⟩
         have ho1Eq : o1 = groupOf.contents.lookup n1 := by
           have hget := hashmap_get rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
             core.cmp.EqU32 U32.Insts.CoreHashHash
             (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl)
-            U32.Insts.CoreHashHash eqSpec_u32 groupOf n1
-          exact Result.ok_injective (ho1.symm.trans hget)
+            U32.Insts.CoreHashHash lawfulEq_u32 groupOf n1
+          refine (Result.ok_injective (ho1.symm.trans hget)).trans ?_
+          unfold KernelModel.FiniteMap.lookup
+          congr 1; congr 1
+          funext p
+          simp
         subst o1
         have hconstNoChild : ∀ nd, termCell input.t.scope e.val = some nd → ∀ ch ∈ nodeChildren nd, ch ∈ ret1.val := by
           intro nd hnd ch hch
           cases nd with
           | Const _ _ | Bound _ | Free _ | «Sort» _ | Nat _ | Str _ => simp [nodeChildren] at hch
-          | App a b => cases (hmatch hnd).2.1 a b rfl
-          | Lam a b => cases (hmatch hnd).2.2.1 a b rfl
-          | Pi a b => cases (hmatch hnd).2.2.2.1 a b rfl
-          | Let a b c => cases (hmatch hnd).2.2.2.2.1 a b c rfl
-          | Proj a b c => cases (hmatch hnd).2.2.2.2.2 a b c rfl
+          | App a b => cases (hmatch _ hnd).2.1 a b rfl
+          | Lam a b => cases (hmatch _ hnd).2.2.1 a b rfl
+          | Pi a b => cases (hmatch _ hnd).2.2.2.1 a b rfl
+          | Let a b c => cases (hmatch _ hnd).2.2.2.2.1 a b c rfl
+          | Proj a b c => cases (hmatch _ hnd).2.2.2.2.2 a b c rfl
         have hconstName : ∀ nm us, termCell input.t.scope e.val = some (.Const nm us) → nm = n1 := by
           intro nm us hnd
-          obtain ⟨_, heq⟩ := (hmatch hnd).1 nm us rfl
+          obtain ⟨_, heq⟩ := (hmatch _ hnd).1 nm us rfl
           cases heq
           rfl
         cases hlook : groupOf.contents.lookup n1 with
         | none =>
-          simp only [hlook, bind_ok] at run
+          simp only [hlook] at run
+          run_norm run
           exact ih ret1 waiting users seen1 n' input' waiting' users' run counters usersOrd
             (hmemStep (fun _ h => h) hroot) (hclosedExt (fun _ h => h) hconstNoChild)
             (fun x nm us toG hx hnd hget hne htoOrd => by
@@ -1011,7 +1028,8 @@ private theorem group_scan_ctor (n : inductive.Nested) (input : parse.Input)
         | some toG =>
           simp only [hlook] at run
           by_cases hne : toG = source
-          · simp only [hne, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, bind_ok] at run
+          · simp only [hne, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at run
+            run_norm run
             exact ih ret1 waiting users seen1 n' input' waiting' users' run counters usersOrd
               (hmemStep (fun _ h => h) hroot) (hclosedExt (fun _ h => h) hconstNoChild)
               (fun x nm us toG' hx hnd hget hne' htoOrd => by
@@ -1022,11 +1040,13 @@ private theorem group_scan_ctor (n : inductive.Nested) (input : parse.Input)
                 · exact hseenC x nm us toG' hxOld hnd hget hne' htoOrd)
           · have hbne : (toG != source) = true := bne_iff_ne.mpr hne
             simp only [hbne, ↓reduceIte] at run
-            obtain ⟨b1, hb1, run⟩ := bind_eq_ok run
+            run_norm run
+            peel run as ⟨b1, hb1⟩
             have hb1Idx := vec_index hb1
             cases b1 with
             | false =>
-              simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at run
+              simp only [Bool.false_eq_true, ↓reduceIte] at run
+              run_norm run
               exact ih ret1 waiting users seen1 n' input' waiting' users' run counters usersOrd
                 (hmemStep (fun _ h => h) hroot) (hclosedExt (fun _ h => h) hconstNoChild)
                 (fun x nm us toG' hx hnd hget hne' htoOrd => by
@@ -1036,19 +1056,23 @@ private theorem group_scan_ctor (n : inductive.Nested) (input : parse.Input)
                     rw [hb1Idx] at htoOrd; cases htoOrd
                   · exact hseenC x nm us toG' hxOld hnd hget hne' htoOrd)
             | true =>
-              simp only [↓reduceIte] at run
+              rw [ite_eq_left (show (true = true) from rfl)] at run
+              assoc_run run
               obtain ⟨cnt, hcnt, run⟩ := bind_eq_ok run
-              obtain ⟨o2, ho2, run⟩ := bind_eq_ok run
-              cases o2 with
+              cases hcheck : cnt.checked_add 1#usize with
               | none =>
-                obtain ⟨e1, _, run⟩ := bind_eq_ok run
+                simp only [hcheck] at run
+                run_norm run
+                unwind run
                 cases Result.ok_injective run
               | some count =>
-                obtain ⟨⟨prev, waitBack⟩, hwm, run⟩ := bind_eq_ok run
-                obtain ⟨⟨urow, uBack⟩, hum, run⟩ := bind_eq_ok run
-                obtain ⟨urow', hpush, run⟩ := bind_eq_ok run
-                simp only [bind_ok] at run
-                have hadd : Usize.checked_add cnt 1#usize = some count := (Result.ok_injective ho2).symm
+                simp only [hcheck] at run
+                peel run as ⟨p1, hwm⟩
+                obtain ⟨prev, waitBack⟩ := p1
+                peel run as ⟨p2, hum⟩
+                obtain ⟨urow, uBack⟩ := p2
+                peel run as ⟨urow', hpush⟩
+                have hadd : Usize.checked_add cnt 1#usize = some count := hcheck
                 have hcounters' := groupCounters_add counters hcnt hadd hwm hum hpush
                 obtain ⟨hmonoStep, rNew, hrNew, hsrcIn⟩ := group_users_push_mono hum hpush
                 have husersOrd' : ∀ row ∈ (uBack urow').val, ∀ x ∈ row.val, ordinary.val[x.val]? = some true := by
@@ -1073,85 +1097,81 @@ private theorem group_scan_ctor (n : inductive.Nested) (input : parse.Input)
                         exact ⟨r1, hr1, hsub source hs0⟩)
                 exact ⟨hnEq, hiEq, hc', hmonoStep.trans hmonoRest, hord', hbelow'⟩
       | App a b1 =>
-        simp only [bind_ok] at run
-        obtain ⟨todo1, hp1, run⟩ := bind_eq_ok run
-        obtain ⟨todo2, hp2, run⟩ := bind_eq_ok run
+        peel run as ⟨todo1, hp1⟩
+        peel run as ⟨todo2, hp2⟩
         have hsub : ∀ y ∈ ret1.val, y ∈ todo2.val := fun y hy => by
           rw [vec_push hp2, vec_push hp1]; exact List.mem_append.mpr (.inl (List.mem_append.mpr (.inl hy)))
         have heCh : ∀ nd, termCell input.t.scope e.val = some nd → ∀ ch ∈ nodeChildren nd, ch ∈ todo2.val := by
           intro nd hnd ch hch
           cases nd with
           | App a' b' =>
-            cases (hmatch hnd).2.1 a' b' rfl
+            cases (hmatch _ hnd).2.1 a' b' rfl
             simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hch
             rw [vec_push hp2, vec_push hp1]
             rcases hch with rfl | rfl <;> simp
           | Const _ _ | Bound _ | Free _ | «Sort» _ | Nat _ | Str _ => simp [nodeChildren] at hch
-          | Lam x y => cases (hmatch hnd).2.2.1 x y rfl
-          | Pi x y => cases (hmatch hnd).2.2.2.1 x y rfl
-          | Let x y z => cases (hmatch hnd).2.2.2.2.1 x y z rfl
-          | Proj x y z => cases (hmatch hnd).2.2.2.2.2 x y z rfl
+          | Lam x y => cases (hmatch _ hnd).2.2.1 x y rfl
+          | Pi x y => cases (hmatch _ hnd).2.2.2.1 x y rfl
+          | Let x y z => cases (hmatch _ hnd).2.2.2.2.1 x y z rfl
+          | Proj x y z => cases (hmatch _ hnd).2.2.2.2.2 x y z rfl
         exact ih todo2 waiting users seen1 n' input' waiting' users' run counters usersOrd
           (hmemStep hsub hroot) (hclosedExt hsub heCh)
           (fun x nm us toG hx hnd => by
             rcases (hinsMem x).mp hx with rfl | hxOld
-            · obtain ⟨_, eq⟩ := (hmatch hnd).1 nm us rfl; cases eq
+            · obtain ⟨_, eq⟩ := (hmatch _ hnd).1 nm us rfl; cases eq
             · exact hseenC x nm us toG hxOld hnd)
       | Lam a b1 =>
-        simp only [bind_ok] at run
-        obtain ⟨todo1, hp1, run⟩ := bind_eq_ok run
-        obtain ⟨todo2, hp2, run⟩ := bind_eq_ok run
+        peel run as ⟨todo1, hp1⟩
+        peel run as ⟨todo2, hp2⟩
         have hsub : ∀ y ∈ ret1.val, y ∈ todo2.val := fun y hy => by
           rw [vec_push hp2, vec_push hp1]; exact List.mem_append.mpr (.inl (List.mem_append.mpr (.inl hy)))
         have heCh : ∀ nd, termCell input.t.scope e.val = some nd → ∀ ch ∈ nodeChildren nd, ch ∈ todo2.val := by
           intro nd hnd ch hch
           cases nd with
           | Lam a' b' =>
-            cases (hmatch hnd).2.2.1 a' b' rfl
+            cases (hmatch _ hnd).2.2.1 a' b' rfl
             simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hch
             rw [vec_push hp2, vec_push hp1]
             rcases hch with rfl | rfl <;> simp
           | Const _ _ | Bound _ | Free _ | «Sort» _ | Nat _ | Str _ => simp [nodeChildren] at hch
-          | App x y => cases (hmatch hnd).2.1 x y rfl
-          | Pi x y => cases (hmatch hnd).2.2.2.1 x y rfl
-          | Let x y z => cases (hmatch hnd).2.2.2.2.1 x y z rfl
-          | Proj x y z => cases (hmatch hnd).2.2.2.2.2 x y z rfl
+          | App x y => cases (hmatch _ hnd).2.1 x y rfl
+          | Pi x y => cases (hmatch _ hnd).2.2.2.1 x y rfl
+          | Let x y z => cases (hmatch _ hnd).2.2.2.2.1 x y z rfl
+          | Proj x y z => cases (hmatch _ hnd).2.2.2.2.2 x y z rfl
         exact ih todo2 waiting users seen1 n' input' waiting' users' run counters usersOrd
           (hmemStep hsub hroot) (hclosedExt hsub heCh)
           (fun x nm us toG hx hnd => by
             rcases (hinsMem x).mp hx with rfl | hxOld
-            · obtain ⟨_, eq⟩ := (hmatch hnd).1 nm us rfl; cases eq
+            · obtain ⟨_, eq⟩ := (hmatch _ hnd).1 nm us rfl; cases eq
             · exact hseenC x nm us toG hxOld hnd)
       | Pi a b1 =>
-        simp only [bind_ok] at run
-        obtain ⟨todo1, hp1, run⟩ := bind_eq_ok run
-        obtain ⟨todo2, hp2, run⟩ := bind_eq_ok run
+        peel run as ⟨todo1, hp1⟩
+        peel run as ⟨todo2, hp2⟩
         have hsub : ∀ y ∈ ret1.val, y ∈ todo2.val := fun y hy => by
           rw [vec_push hp2, vec_push hp1]; exact List.mem_append.mpr (.inl (List.mem_append.mpr (.inl hy)))
         have heCh : ∀ nd, termCell input.t.scope e.val = some nd → ∀ ch ∈ nodeChildren nd, ch ∈ todo2.val := by
           intro nd hnd ch hch
           cases nd with
           | Pi a' b' =>
-            cases (hmatch hnd).2.2.2.1 a' b' rfl
+            cases (hmatch _ hnd).2.2.2.1 a' b' rfl
             simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hch
             rw [vec_push hp2, vec_push hp1]
             rcases hch with rfl | rfl <;> simp
           | Const _ _ | Bound _ | Free _ | «Sort» _ | Nat _ | Str _ => simp [nodeChildren] at hch
-          | App x y => cases (hmatch hnd).2.1 x y rfl
-          | Lam x y => cases (hmatch hnd).2.2.1 x y rfl
-          | Let x y z => cases (hmatch hnd).2.2.2.2.1 x y z rfl
-          | Proj x y z => cases (hmatch hnd).2.2.2.2.2 x y z rfl
+          | App x y => cases (hmatch _ hnd).2.1 x y rfl
+          | Lam x y => cases (hmatch _ hnd).2.2.1 x y rfl
+          | Let x y z => cases (hmatch _ hnd).2.2.2.2.1 x y z rfl
+          | Proj x y z => cases (hmatch _ hnd).2.2.2.2.2 x y z rfl
         exact ih todo2 waiting users seen1 n' input' waiting' users' run counters usersOrd
           (hmemStep hsub hroot) (hclosedExt hsub heCh)
           (fun x nm us toG hx hnd => by
             rcases (hinsMem x).mp hx with rfl | hxOld
-            · obtain ⟨_, eq⟩ := (hmatch hnd).1 nm us rfl; cases eq
+            · obtain ⟨_, eq⟩ := (hmatch _ hnd).1 nm us rfl; cases eq
             · exact hseenC x nm us toG hxOld hnd)
       | Let a b1 c1 =>
-        obtain ⟨todo1, hp1, run⟩ := bind_eq_ok run
-        obtain ⟨todo2, hp2, run⟩ := bind_eq_ok run
-        obtain ⟨todo3, hp3, run⟩ := bind_eq_ok run
-        simp only [bind_ok] at run
+        peel run as ⟨todo1, hp1⟩
+        peel run as ⟨todo2, hp2⟩
+        peel run as ⟨todo3, hp3⟩
         have hsub : ∀ y ∈ ret1.val, y ∈ todo3.val := fun y hy => by
           rw [vec_push hp3, vec_push hp2, vec_push hp1]
           exact List.mem_append.mpr (.inl (List.mem_append.mpr (.inl (List.mem_append.mpr (.inl hy)))))
@@ -1159,61 +1179,60 @@ private theorem group_scan_ctor (n : inductive.Nested) (input : parse.Input)
           intro nd hnd ch hch
           cases nd with
           | Let a' b' c' =>
-            cases (hmatch hnd).2.2.2.2.1 a' b' c' rfl
+            cases (hmatch _ hnd).2.2.2.2.1 a' b' c' rfl
             simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hch
             rw [vec_push hp3, vec_push hp2, vec_push hp1]
             rcases hch with rfl | rfl | rfl <;> simp
           | Const _ _ | Bound _ | Free _ | «Sort» _ | Nat _ | Str _ => simp [nodeChildren] at hch
-          | App x y => cases (hmatch hnd).2.1 x y rfl
-          | Lam x y => cases (hmatch hnd).2.2.1 x y rfl
-          | Pi x y => cases (hmatch hnd).2.2.2.1 x y rfl
-          | Proj x y z => cases (hmatch hnd).2.2.2.2.2 x y z rfl
+          | App x y => cases (hmatch _ hnd).2.1 x y rfl
+          | Lam x y => cases (hmatch _ hnd).2.2.1 x y rfl
+          | Pi x y => cases (hmatch _ hnd).2.2.2.1 x y rfl
+          | Proj x y z => cases (hmatch _ hnd).2.2.2.2.2 x y z rfl
         exact ih todo3 waiting users seen1 n' input' waiting' users' run counters usersOrd
           (hmemStep hsub hroot) (hclosedExt hsub heCh)
           (fun x nm us toG hx hnd => by
             rcases (hinsMem x).mp hx with rfl | hxOld
-            · obtain ⟨_, eq⟩ := (hmatch hnd).1 nm us rfl; cases eq
+            · obtain ⟨_, eq⟩ := (hmatch _ hnd).1 nm us rfl; cases eq
             · exact hseenC x nm us toG hxOld hnd)
       | Proj _ _ a =>
-        obtain ⟨todo1, hp1, run⟩ := bind_eq_ok run
-        simp only [bind_ok] at run
+        peel run as ⟨todo1, hp1⟩
         have hsub : ∀ y ∈ ret1.val, y ∈ todo1.val := fun y hy => by
           rw [vec_push hp1]; exact List.mem_append.mpr (.inl hy)
         have heCh : ∀ nd, termCell input.t.scope e.val = some nd → ∀ ch ∈ nodeChildren nd, ch ∈ todo1.val := by
           intro nd hnd ch hch
           cases nd with
           | Proj n' i' a' =>
-            cases (hmatch hnd).2.2.2.2.2 n' i' a' rfl
+            cases (hmatch _ hnd).2.2.2.2.2 n' i' a' rfl
             simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hch
             subst ch
             rw [vec_push hp1]; simp
           | Const _ _ | Bound _ | Free _ | «Sort» _ | Nat _ | Str _ => simp [nodeChildren] at hch
-          | App x y => cases (hmatch hnd).2.1 x y rfl
-          | Lam x y => cases (hmatch hnd).2.2.1 x y rfl
-          | Pi x y => cases (hmatch hnd).2.2.2.1 x y rfl
-          | Let x y z => cases (hmatch hnd).2.2.2.2.1 x y z rfl
+          | App x y => cases (hmatch _ hnd).2.1 x y rfl
+          | Lam x y => cases (hmatch _ hnd).2.2.1 x y rfl
+          | Pi x y => cases (hmatch _ hnd).2.2.2.1 x y rfl
+          | Let x y z => cases (hmatch _ hnd).2.2.2.2.1 x y z rfl
         exact ih todo1 waiting users seen1 n' input' waiting' users' run counters usersOrd
           (hmemStep hsub hroot) (hclosedExt hsub heCh)
           (fun x nm us toG hx hnd => by
             rcases (hinsMem x).mp hx with rfl | hxOld
-            · obtain ⟨_, eq⟩ := (hmatch hnd).1 nm us rfl; cases eq
+            · obtain ⟨_, eq⟩ := (hmatch _ hnd).1 nm us rfl; cases eq
             · exact hseenC x nm us toG hxOld hnd)
-      | Bound _ | Free _ | «Sort» _ | Nat _ | Str _ =>
-        simp only [bind_ok] at run
+      | Bound _ | Free _ | «Sort» _ | Nat | Str =>
+        run_norm run
         have heCh : ∀ nd, termCell input.t.scope e.val = some nd → ∀ ch ∈ nodeChildren nd, ch ∈ ret1.val := by
           intro nd hnd ch hch
           cases nd with
           | Const _ _ | Bound _ | Free _ | «Sort» _ | Nat _ | Str _ => simp [nodeChildren] at hch
-          | App x y => cases (hmatch hnd).2.1 x y rfl
-          | Lam x y => cases (hmatch hnd).2.2.1 x y rfl
-          | Pi x y => cases (hmatch hnd).2.2.2.1 x y rfl
-          | Let x y z => cases (hmatch hnd).2.2.2.2.1 x y z rfl
-          | Proj x y z => cases (hmatch hnd).2.2.2.2.2 x y z rfl
+          | App x y => cases (hmatch _ hnd).2.1 x y rfl
+          | Lam x y => cases (hmatch _ hnd).2.2.1 x y rfl
+          | Pi x y => cases (hmatch _ hnd).2.2.2.1 x y rfl
+          | Let x y z => cases (hmatch _ hnd).2.2.2.2.1 x y z rfl
+          | Proj x y z => cases (hmatch _ hnd).2.2.2.2.2 x y z rfl
         exact ih ret1 waiting users seen1 n' input' waiting' users' run counters usersOrd
           (hmemStep (fun _ h => h) hroot) (hclosedExt (fun _ h => h) heCh)
           (fun x nm us toG hx hnd => by
             rcases (hinsMem x).mp hx with rfl | hxOld
-            · obtain ⟨_, eq⟩ := (hmatch hnd).1 nm us rfl; cases eq
+            · obtain ⟨_, eq⟩ := (hmatch _ hnd).1 nm us rfl; cases eq
             · exact hseenC x nm us toG hxOld hnd)
 
 private theorem group_order_emit (n : inductive.Nested) (input : parse.Input) (ngroups : Usize)
@@ -1276,51 +1295,55 @@ private theorem group_order_ctors (ngroups : Usize) (groupOf : GroupIndexMap)
   | nil =>
     simp only [hrest, List.head?_nil] at headEq
     subst next
-    obtain ⟨⟨n1, order0, g1⟩, hseed, run⟩ := bind_eq_ok run
-    obtain ⟨⟨n2, order1⟩, hvis, run⟩ := bind_eq_ok run
-    obtain ⟨i1, hiter, run⟩ := bind_eq_ok run
-    obtain ⟨f, hfilt, run⟩ := bind_eq_ok run
-    obtain ⟨i2, hcnt, run⟩ := bind_eq_ok run
+    dsimp only at run
+    peel run as ⟨res0, hseed⟩
+    obtain ⟨n1, order0, g1⟩ := res0
+    peel run as ⟨res1, hvis⟩
+    obtain ⟨n2, order1⟩ := res1
+    peel run as ⟨i1, hiter⟩
+    peel run as ⟨f, hfilt⟩
+    peel run as ⟨i2, hcnt⟩
     have hi2 := count_ordinary_true hiter hfilt hcnt
-    split at run
+    peel run as ⟨dummy0, hdummy0⟩
     · rename_i hlt
-      obtain ⟨_, _, run⟩ := bind_eq_ok run
-      obtain ⟨_, _, run⟩ := bind_eq_ok run
-      obtain ⟨_, _, run⟩ := bind_eq_ok run
-      obtain ⟨_, _, run⟩ := bind_eq_ok run
-      obtain ⟨_, _, run⟩ := bind_eq_ok run
-      obtain ⟨_, _, run⟩ := bind_eq_ok run
-      obtain ⟨_, _, run⟩ := bind_eq_ok run
-      obtain ⟨_, _, run⟩ := bind_eq_ok run
-      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      unwind run
       cases Result.ok_injective run
     · rename_i hge
-      split at run
-      · obtain ⟨_, _, run⟩ := bind_eq_ok run
+      cases ownPrefix with
+      | true =>
+        rw [ite_eq_left (show (true = true) from rfl)] at run
+        unwind run
         cases Result.ok_injective run
-      · rename_i hownFalse
+      | false =>
+        rw [ite_eq_right (by decide : ¬ (false = true))] at run
+        rw [bind_ok] at run
+        dsimp only at run
         cases Result.ok_injective run
-        have hown : ownPrefix = false := by cases ownPrefix <;> simp_all
         obtain ⟨hnd, hlt, hord, htopo⟩ :=
-          group_order_emit n input ngroups groupOf ordinary ownPrefix g waiting users counters
+          group_order_emit n input ngroups groupOf ordinary false g waiting users counters
             usersOrd hseed hvis
-        have hgeLen : (ordinary.val.filter id).length ≤ order1.val.length := by
-          have hnot : ¬ (alloc.vec.Vec.len order1).val < i2.val := hge
+        have hgeLen : (ordinary.val.filter id).length ≤ order.val.length := by
+          have hnot : ¬ (alloc.vec.Vec.len order).val < i2.val := hge
           rw [hi2] at hnot
-          change ¬ order1.val.length < _ at hnot
-          omega
-        exact ⟨hown, hnd, hlt, hord, hgeLen, users, UsersMono.refl _, htopo,
+          change ¬ order.val.length < _ at hnot
+          exact Nat.le_of_not_lt hnot
+        exact ⟨rfl, hnd, hlt, hord, hgeLen, users, UsersMono.refl _, htopo,
           fun c hc => by cases hc⟩
   | cons ctor tail =>
     simp only [hrest, List.head?_cons, List.tail_cons] at headEq tailEq
     subst next
-    obtain ⟨o1, ho1, run⟩ := bind_eq_ok run
+    dsimp only at run
+    peel run as ⟨o1, ho1⟩
     have ho1Eq : o1 = groupOf.contents.lookup ctor.induct := by
       have hget := hashmap_get rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
         core.cmp.EqU32 U32.Insts.CoreHashHash
         (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl)
-        U32.Insts.CoreHashHash eqSpec_u32 groupOf ctor.induct
-      exact Result.ok_injective (ho1.symm.trans hget)
+        U32.Insts.CoreHashHash lawfulEq_u32 groupOf ctor.induct
+      refine (Result.ok_injective (ho1.symm.trans hget)).trans ?_
+      unfold KernelModel.FiniteMap.lookup
+      congr 1; congr 1
+      funext p
+      simp
     subst o1
     cases hlook : groupOf.contents.lookup ctor.induct with
     | none =>
@@ -1334,7 +1357,7 @@ private theorem group_order_ctors (ngroups : Usize) (groupOf : GroupIndexMap)
       · exact hrestC c (by rw [tailEq]; exact hc') fromG toG e nm us hfrom
     | some fromG =>
       simp only [hlook] at run
-      obtain ⟨b, hb, run⟩ := bind_eq_ok run
+      peel run as ⟨b, hb⟩
       have hbIdx := vec_index hb
       cases b with
       | false =>
@@ -1348,41 +1371,43 @@ private theorem group_order_ctors (ngroups : Usize) (groupOf : GroupIndexMap)
           rw [hbIdx] at hfromOrd; cases hfromOrd
         · exact hrestC c (by rw [tailEq]; exact hc') fromG' toG e nm us hfrom hfromOrd
       | true =>
-        simp only [↓reduceIte] at run
-        obtain ⟨y, hy, run⟩ := bind_eq_ok run
+        rw [ite_eq_left (show (true = true) from rfl)] at run
+        rw [Aeneas.Std.bind_assoc] at run
         obtain ⟨seen0, hseen0, run⟩ := bind_eq_ok run
+        run_norm run
         obtain ⟨s1, hscan, run⟩ := bind_eq_ok run
         cases s1 with
-        | inr e1 => cases Result.ok_injective run
+        | inr e1 =>
+          run_norm run
+          cases Result.ok_injective run
         | inl t =>
           obtain ⟨n1, input1, waiting1, users1⟩ := t
-          simp only [bind_ok] at run
-          have hyVal : (alloc.slice.Slice.into_vec y).val = [ctor.d.ty] := by
-            have hyEq := Result.ok_injective hy
-            subst y
-            rfl
+          run_norm run
           have hseen0Empty : ∀ q, ¬ SetMem seen0 q := by
-            unfold std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default
-              std.collections.hash.set.HashSet.new std.collections.hash.map.HashMap.new at hseen0
-            obtain ⟨_, _, hseen0⟩ := bind_eq_ok hseen0
-            cases Result.ok_injective hseen0
-            intro q hq
-            simp [SetMem, KernelModel.FiniteMap.empty] at hq
+            simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
+              std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hseen0
+            unwind hseen0
+            (cases Result.ok_injective hseen0; simp [SetMem, KernelModel.FiniteMap.empty])
           obtain ⟨rfl, rfl, hc1, hmono1, hord1, hctorScan⟩ :=
             group_scan_ctor n input ngroups groupOf ordinary ownPrefix g ctor nextIt fromG ctor.d.ty
               hbIdx _ waiting users seen0 n1 input1 waiting1 users1 hscan counters usersOrd
-              (.inr (by rw [hyVal]; exact List.mem_cons_self ..))
+              (.inr (by simp [alloc.slice.Slice.into_vec, alloc.vec.Vec.val, Array.to_slice]))
               (fun x hx => absurd hx (hseen0Empty x))
               (fun x _ _ _ hx => absurd hx (hseen0Empty x))
+          have hrun : loop n1 input1 ngroups groupOf ordinary ownPrefix g waiting1 users1 nextIt =
+              .ok (.inr order) := by
+            rw [hscan] at run
+            simp at run
+            exact run
           obtain ⟨hown, hnd, hlt, hord, hlen, fu, hmono2, htopo, hrestC⟩ :=
-            ih n input waiting1 users1 nextIt order run hc1 hord1
+            ih n1 input1 waiting1 users1 nextIt order hrun hc1 hord1
           refine ⟨hown, hnd, hlt, hord, hlen, fu, hmono1.trans hmono2, htopo, ?_⟩
           intro c hc fromG' toG e nm us hfrom hfromOrd hnb hcell hget hne htoOrd
           rcases List.mem_cons.mp hc with rfl | hc'
           · rw [hlook] at hfrom; cases Option.some.inj hfrom
             obtain ⟨r1, hr1, hin1⟩ := hctorScan e nm us toG hnb hcell hget hne htoOrd
             obtain ⟨r2, hr2, hsub⟩ := hmono2.2 toG r1 hr1
-            exact ⟨r2, hr2, hsub fromG' hin1⟩
+            exact ⟨r2, hr2, hsub fromG hin1⟩
           · exact hrestC c (by rw [tailEq]; exact hc') fromG' toG e nm us hfrom hfromOrd hnb hcell hget hne htoOrd
 
 private theorem group_order_insert_range (n : inductive.Nested) (g endIdx : Usize) :
@@ -1406,7 +1431,7 @@ private theorem group_order_insert_range (n : inductive.Nested) (g endIdx : Usiz
       rw [← Result.ok_injective hk1]
       exact Leap.Refinement.Models.usize_wrapping_succ_val k hlt (by scalar_tac)
     have hinsPut := hashmap_insert rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-      core.cmp.EqU32 U32.Insts.CoreHashHash eqSpec_u32 hins
+      core.cmp.EqU32 U32.Insts.CoreHashHash lawfulEq_u32 hins
     have hrec := ih groupOf1 k1 groupOf' run
     intro x
     obtain ⟨hrecIn, hrecOut⟩ := hrec x
@@ -1425,7 +1450,7 @@ private theorem group_order_insert_range (n : inductive.Nested) (g endIdx : Usiz
     · intro hnot
       rw [hrecOut (fun j' p' hj1 hj2 hp' => hnot j' p' (by omega) hj2 hp')]
       have hne : nm ≠ x := hnot k.val (nm, occ) (Nat.le_refl _) hlt hmapAt
-      rw [hinsPut, KernelModel.FiniteMap.lookup_put_other (Ne.symm hne)]
+      rw [hinsPut, KernelModel.FiniteMap.lookup_put_other groupOf.contents nm x g (Ne.symm hne)]
   · rename_i hge
     cases Result.ok_injective run
     intro x
@@ -1467,7 +1492,8 @@ private theorem group_order_init (n : inductive.Nested) (input : parse.Input) (n
       ∃ (finalOrd : List Bool) (finalMap : U32 → Option Usize),
         finalOrd.length = n.groups.val.length ∧
         (∀ x ∈ order.val, finalOrd[x.val]? = some true) ∧
-        (∀ (j : Nat), finalOrd[j]? = some true → ∃ pos slot, order.val[pos]? = some slot ∧ slot.val = j) ∧
+        (∀ (j : Nat), finalOrd[j]? = some true →
+          ∃ (pos : Nat) (slot : Usize), order.val[pos]? = some slot ∧ slot.val = j) ∧
         (∀ (j : Nat) (start : Usize), n.groups.val[j]? = some start →
           let endIdx := ((n.groups.val[j + 1]?).map (·.val)).getD n.mapping.val.length
           (∀ (k : Nat) (p : U32 × U32), start.val ≤ k → k < endIdx →
@@ -1486,7 +1512,7 @@ private theorem group_order_init (n : inductive.Nested) (input : parse.Input) (n
           finalMap nm = some toG →
           toG ≠ fromG →
           finalOrd[toG.val]? = some true →
-          ∃ i j, j < i ∧ order.val[i]? = some fromG ∧ order.val[j]? = some toG) := by
+          ∃ (i j : Nat), j < i ∧ order.val[i]? = some fromG ∧ order.val[j]? = some toG) := by
   partial_induct inductive.Nested.group_order_loop0
   intro loop ih groupOf ordinary ownPrefix cursor order run hcurLe hordLen hprev
   dsimp only at run
@@ -1495,7 +1521,7 @@ private theorem group_order_init (n : inductive.Nested) (input : parse.Input) (n
     obtain ⟨iNext, hiNext, run⟩ := bind_eq_ok run
     have hiNextVal : iNext.val = cursor.val + 1 := by
       rw [← Result.ok_injective hiNext]
-      exact Leap.Refinement.Models.usize_wrapping_succ_val cursor hlt (by scalar_tac)
+      exact Leap.Refinement.Models.usize_wrapping_succ_val cursor hlt (by rw [hng]; exact n.groups.property)
     obtain ⟨endIdx, hend, run⟩ := bind_eq_ok run
     have hendVal : endIdx.val = ((n.groups.val[cursor.val + 1]?).map (·.val)).getD n.mapping.val.length := by
       split at hend
@@ -1503,10 +1529,11 @@ private theorem group_order_init (n : inductive.Nested) (input : parse.Input) (n
         obtain ⟨i1, hi1, hend⟩ := bind_eq_ok hend
         have hi1Val : i1.val = cursor.val + 1 := by
           rw [← Result.ok_injective hi1]
-          exact Leap.Refinement.Models.usize_wrapping_succ_val cursor hlt (by scalar_tac)
+          exact Leap.Refinement.Models.usize_wrapping_succ_val cursor hlt (by rw [hng]; exact n.groups.property)
         have hidx := vec_index hend
         rw [hi1Val] at hidx
-        simp [hidx]
+        rw [hidx]
+        rfl
       · rename_i hnextGe
         cases Result.ok_injective hend
         have hge : n.groups.val.length ≤ cursor.val + 1 := by
@@ -1544,7 +1571,7 @@ private theorem group_order_init (n : inductive.Nested) (input : parse.Input) (n
           obtain ⟨g1, hg1, run⟩ := bind_eq_ok run
           have hg1Val : g1.val = cursor.val + 1 := by
             rw [← Result.ok_injective hg1]
-            exact Leap.Refinement.Models.usize_wrapping_succ_val cursor hlt (by scalar_tac)
+            exact Leap.Refinement.Models.usize_wrapping_succ_val cursor hlt (by rw [hng]; exact n.groups.property)
           have hordPushVal := vec_push hordPush
           have hownProps :
               (ownPrefix1 = false → ownPrefix = false) ∧
@@ -1552,14 +1579,14 @@ private theorem group_order_init (n : inductive.Nested) (input : parse.Input) (n
                 ∀ paramSlice, small_args.Arguments.as_slice params = .ok paramSlice →
                   inductive.Nested.has_own_prefix input.t (alloc.vec.Vec.deref all) paramSlice = .ok false) := by
             by_cases hnst0 : nested = 0#usize
-            · rw [if_pos hnst0] at hown1
+            · rw [ite_eq_left hnst0] at hown1
               obtain ⟨s2, hs2, hown1⟩ := bind_eq_ok hown1
               obtain ⟨bHas, hbHas, hown1⟩ := bind_eq_ok hown1
               cases bHas with
               | true =>
                 simp only [↓reduceIte] at hown1
                 cases Result.ok_injective hown1
-                exact ⟨fun h => by cases h, fun h => by cases h⟩
+                exact ⟨(fun h => by cases h), (fun h => by cases h)⟩
               | false =>
                 simp only [Bool.false_eq_true, ↓reduceIte] at hown1
                 have heq := Result.ok_injective hown1
@@ -1568,11 +1595,11 @@ private theorem group_order_init (n : inductive.Nested) (input : parse.Input) (n
                 have hs2Eq := Result.ok_injective (hs2.symm.trans hps)
                 subst s2
                 exact hbHas
-            · rw [if_neg hnst0] at hown1
+            · rw [ite_eq_right hnst0] at hown1
               have heq := Result.ok_injective hown1
               subst ownPrefix1
               exact ⟨fun h => h, fun _ h0 => absurd h0 hnst0⟩
-          apply ih groupOf1 ordinary1 ownPrefix1 g1 order run (by omega)
+          apply ih groupOf1 ordinary1 ownPrefix1 g1 order run (by rw [hg1Val]; exact Nat.succ_le_of_lt hlt)
             (by rw [hordPushVal, List.length_append, List.length_singleton, hordLen, hg1Val])
           intro j start hjLt hstartJ
           have hjLe : j ≤ cursor.val := by omega
@@ -1681,7 +1708,8 @@ theorem nested_group_order_spec {nst : inductive.Nested} {input : parse.Input}
     ∃ (ordinary : List Bool) (groupMap : U32 → Option Usize),
       ordinary.length = nst.groups.val.length ∧
       (∀ x ∈ order.val, ordinary[x.val]? = some true) ∧
-      (∀ (g : Nat), ordinary[g]? = some true → ∃ pos slot, order.val[pos]? = some slot ∧ slot.val = g) ∧
+      (∀ (g : Nat), ordinary[g]? = some true →
+        ∃ (pos : Nat) (slot : Usize), order.val[pos]? = some slot ∧ slot.val = g) ∧
       (∀ (g : Nat) (start : Usize), nst.groups.val[g]? = some start →
         let endIdx := ((nst.groups.val[g + 1]?).map (·.val)).getD nst.mapping.val.length
         (∀ (k : Nat) (p : U32 × U32), start.val ≤ k → k < endIdx →
@@ -1717,7 +1745,7 @@ theorem nested_group_order_spec {nst : inductive.Nested} {input : parse.Input}
         groupMap nm = some toG →
         toG ≠ fromG →
         ordinary[toG.val]? = some true →
-        ∃ i j, j < i ∧ order.val[i]? = some fromG ∧ order.val[j]? = some toG) := by
+        ∃ (i j : Nat), j < i ∧ order.val[i]? = some fromG ∧ order.val[j]? = some toG) := by
   unfold inductive.Nested.group_order at hcall
   obtain ⟨groupOf, _, hcall⟩ := bind_eq_ok hcall
   have hng : (alloc.vec.Vec.len nst.groups).val = nst.groups.val.length := rfl
