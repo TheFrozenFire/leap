@@ -31,6 +31,7 @@ import LeapRefinement.Transfer.Twin.NbeViewDecodeView
 import LeapRefinement.Transfer.Twin.NbeViewImpl
 import LeapRefinement.Transfer.Twin.NbeViewNode
 import LeapRefinement.Transfer.Twin.Parse
+import LeapRefinement.Transfer.Twin.ParseArtifact
 import LeapRefinement.Transfer.Twin.ParseSection2
 import LeapRefinement.Transfer.Twin.ParseViewNames
 import LeapRefinement.Transfer.Twin.ParseViews
