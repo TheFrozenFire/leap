@@ -62,17 +62,27 @@ fn context_maps_release_each_owned_reference_at_declaration_end() {
     sync.cache_context(lctx.borrow(), Ctx(2));
     assert_eq!(sync.locals.ctx_of[&lctx.borrow().addr()].1, Ctx(2));
     sync.locals.lctx_of.insert(2, lctx.clone());
+    let local = |name| Obj::<lean::LocalDecl>::cdecl(Obj::small(1), Obj::of_str(name), Obj::of_str(name),
+        Obj::<lean::Expr>::bvar_impl(0, Obj::small(0)), 0, 0);
+    let outer_decl = local("y");
+    sync.locals.matched.insert(2, outer_decl.clone());
     let caller = sync.suspend_command();
+    assert!(sync.locals.matched.is_empty());
+    let inner_decl = local("z");
+    sync.locals.matched.insert(2, inner_decl.clone());
     assert_eq!(sync.converted_prefix(&[s]), None);
     let nested = lctx.clone().into_mut().into_obj();
     sync.cache_context(nested.borrow(), Ctx(3));
     sync.locals.lctx_of.insert(3, nested.clone());
     assert_eq!(sync.converted_prefix(&[s]), Some((1, Ctx(3))));
     sync.resume_command(caller);
+    assert!(inner_decl.is_exclusive());
+    assert!(sync.locals.matched[&2].borrow().same(outer_decl.borrow()));
     assert!(nested.is_exclusive(), "the nested command releases both context maps");
     assert_eq!(sync.converted_prefix(&[s]), Some((1, Ctx(2))));
     assert!(!lctx.is_exclusive(), "the caller still owns its projections");
     sync.end_declaration();
+    assert!(outer_decl.is_exclusive());
     assert!(lctx.is_exclusive(), "ending the declaration releases both maps' references");
     assert!(sync.locals.ctx_of.is_empty());
     assert_eq!(sync.converted_prefix(&[s]), None);

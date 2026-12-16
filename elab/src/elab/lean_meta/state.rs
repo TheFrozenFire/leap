@@ -249,6 +249,9 @@ pub(super) struct FrameVersions<P> {
 /// the reverse index uses their addresses as keys, and prefixes share their declarations.
 #[derive(Default)]
 pub(super) struct LocalContexts {
+    /// Last declaration matched by identity for each free variable. Its type and value
+    /// retain term handles, so keep it only as long as the command's context projections.
+    matched: FxHashMap<u32, Obj<lean::LocalDecl>>,
     /// Lean local contexts of engine contexts, and back by address (each holding its context, so that its `decls`
     /// slots, and so their addresses, stay its own).
     lctx_of: FxHashMap<u32, Obj<lean::LocalContext>>,
@@ -737,6 +740,7 @@ impl<C: Core> Sync<C> {
         self.clear();
         crate::shared::clear_vec(&mut self.versions);
         crate::shared::clear_map(&mut self.held);
+        crate::shared::clear_map(&mut self.locals.matched);
         crate::shared::clear_map(&mut self.locals.lctx_of);
         crate::shared::clear_vec(&mut self.locals.converted);
         crate::shared::clear_map(&mut self.locals.converted_step);
@@ -1439,7 +1443,7 @@ fn extend_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>,
         {
             let kind = local_kind(rt, l, &parts)?;
             rt.elab().m.declare_fvar(x, un, ty, val, bi, nondep, kind);
-            rt.host.hs.set_fvar_decl(x, d.erase());
+            rt.host.sync.locals.matched.insert(x, d.to_owned());
             c = rt.elab().m.lctx();
             continue;
         }
@@ -1455,7 +1459,7 @@ fn extend_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>,
             let root = st.fvar_root(old);
             st.add_fvar_alias(x, root);
         }
-        rt.host.hs.set_fvar_decl(x, d.erase());
+        rt.host.sync.locals.matched.insert(x, d.to_owned());
         c = rt.elab().m.lctx();
     }
     rt.elab().m.set_lctx(saved);
@@ -1486,7 +1490,7 @@ fn known_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>,
 /// Whether the engine's free variable `x` has the kind, type and value of Lean's local declaration `d` of local
 /// context `l`.
 fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>, x: u32, d: Ref<'_, lean::LocalDecl>) -> R<bool> {
-    if rt.host.hs.fvar_decl.get(&x).is_some_and(|o| o.borrow().same(d)) {
+    if rt.host.sync.locals.matched.get(&x).is_some_and(|o| o.borrow().same(d)) {
         return Ok(true);
     }
     let parts = decl_parts(d);
@@ -1497,7 +1501,7 @@ fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>, 
     let native = m.fdecl(x).clone();
     let same = native.kind == kind && m.instantiate_mvars(native.ty) == m.instantiate_mvars(ty)
         && native.val.map(|v| m.instantiate_mvars(v)) == val.map(|v| m.instantiate_mvars(v));
-    if same { rt.host.hs.set_fvar_decl(x, d.erase()); }
+    if same { rt.host.sync.locals.matched.insert(x, d.to_owned()); }
     Ok(same)
 }
 
