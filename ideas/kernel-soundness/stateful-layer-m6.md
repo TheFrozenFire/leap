@@ -864,7 +864,7 @@ Trimming can replace the page handles in the flat bases of `decls`, `name_map` a
 
 Preserve length and, at every position, checkpoint, token identifier and `meaningOfInput`. These transport `HostTokensM6OK` and `MarksMatchTranscriptM6` for both session and paired module marks. Use the actual post-call representation in `HostSimM6`. A later rollback uses the refreshed journal and the saved environment agreement in `packedRollbackCore` to recover the original lookups. Keep the remaining marks aligned after rollback or commit.
 
-The module model for this route is in `theory/Model/Module/`. Its end-theorem files also reach `ModuleTheory.HeadTransport` through `layered/Layered/Check/SigsEmbSyntax.lean`. This is their only import from `theory/ModuleTheory/` in the transitive closure. The closure contains no module from `theory/ImageTheory/`.
+The module model for this route is in `theory/Model/Module/`. Both soundness theorems use files in `theory/ModuleTheory/`. For example, `layered/Layered/Check/SigsEmbSyntax.lean` imports `ModuleTheory.HeadTransport`, and `layered/Layered/Check/ModuleImportBridge.lean` imports `ModuleTheory.ModuleTheorem` and `ModuleTheory.Chain`. For snapshots, follow the writer and loader proofs in the table above.
 
 ---
 

@@ -31,7 +31,7 @@ The directory also holds the documents of the proof this layer builds on (sectio
 | [session-interface.md](session-interface.md), [session-theory.md](session-theory.md), [session-refinement.md](session-refinement.md) | The session theorem for the synchronous calls: worlds, coupling and settlement arms, and their refinement. |
 | [inductive-interface.md](inductive-interface.md), [inductive-theory.md](inductive-theory.md), [inductive-refinement.md](inductive-refinement.md) | The inductive declaration arm: its evidence, its theory side and its refinement. |
 | [module-interface.md](module-interface.md), [module-theory.md](module-theory.md), [module-refinement.md](module-refinement.md) | Module views and section artifacts. |
-| [image-interface.md](image-interface.md), [image-theory.md](image-theory.md) | Startup images, frozen inputs, freeze and thaw. |
+| [image-interface.md](image-interface.md) | Startup images, frozen inputs, freeze and thaw. |
 | [host-refinement.md](host-refinement.md) | The external declarations of the extraction and the linked library models: what the proof takes each to be, per pin. Read by the external-value check of the extraction. |
 | [kernel-end-statement.md](kernel-end-statement.md), [kernel-refinement.md](kernel-refinement.md) | The signed statement `KernelSound`: the specification text `src/LeapRefinement/EndStatement/` transcribes for the call alphabets of milestones 1 to 3. The proof uses those definitions, and `kernel_sound` takes `ExtractionAndHostPremises` from there. And the refinement plan written for that statement. |
 
