@@ -45,4 +45,11 @@ theorem fresh_universe_interns {ev ev' : env.Environment} {ps : Slice U32} {n : 
   iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
   exact ⟨name_kept h, name_grow h, name_keep h, name_cells h⟩
 
+theorem fresh_universe_map_flat {ev ev' : env.Environment} {ps : Slice U32} {n : U32}
+    (h : inductive.fresh_universe ev ps = Result.ok (n, ev')) :
+    ev'.name_map.flat = ev.name_map.flat := by
+  unfold inductive.fresh_universe at h
+  iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  exact name_map_flat h
+
 end Layered.Check

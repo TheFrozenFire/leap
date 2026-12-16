@@ -20,4 +20,25 @@ def LitSpelled (ev : env.Environment) : expr_ast.Node → Prop
   | .Str _ => ∀ nm ∈ strLitNames, Spelled ev nm
   | _ => True
 
+/-- A node with no children that is not a literal. -/
+def QuietLeaf (nodes : Nat → Option expr_ast.Node) (e : U32) : Prop :=
+  ∃ x, nodes e.val = some x ∧ nodeChildren x = ([]) ∧ (∀ k, x ≠ .Nat k) ∧ (∀ s, x ≠ .Str s) ∧ nodeConsts x = ([])
+
+/-- A quiet leaf has no literal below it. -/
+theorem QuietLeaf.no_literal {nodes : Nat → Option expr_ast.Node} {r : U32} (hq : QuietLeaf nodes r) (nm : Lean.Name) :
+    ¬ LiteralAt nodes r nm := by
+  rintro ⟨e, below, needs⟩
+  obtain ⟨y, hy, hch, hn, hs, -⟩ := hq
+  have he : e = r := by
+    clear needs
+    induction below with
+    | root => rfl
+    | child _ cell mem ih =>
+      subst ih
+      rw [cell] at hy; cases hy; rw [hch] at mem; cases mem
+  subst he
+  rcases needs with ⟨⟨k, cell⟩, -⟩ | ⟨⟨s, cell⟩, -⟩
+  · rw [cell] at hy; cases hy; exact hn k rfl
+  · rw [cell] at hy; cases hy; exact hs s rfl
+
 end Layered.Check

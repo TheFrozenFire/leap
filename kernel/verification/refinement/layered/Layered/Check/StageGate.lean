@@ -1,3 +1,4 @@
+import Layered.Check.StageKnown
 import Layered.Check.LitReplays
 
 /-!

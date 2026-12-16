@@ -479,7 +479,7 @@ theorem env_new_tables {e : env.Environment} (he : env.Environment.new = Result.
     exact ⟨0#u32, rfl, hint .Root⟩
   · rw [hEkeys] at hk
     obtain ⟨rfl, -⟩ := hcK i k hk
-    omega
+    exact absurd hi (Nat.not_lt_zero 0)
 
 theorem env_new_invariants {e : env.Environment} {t : term.Terms}
     (he : env.Environment.new = Result.ok e) :

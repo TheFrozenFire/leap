@@ -1,4 +1,5 @@
 import Layered.Check.NameScoping
+import Layered.Check.LitScoping
 import Layered.Check.Positive
 
 /-!
@@ -359,6 +360,37 @@ private theorem former_ensure_sort {G : Ghost} {Δ : Ctx} {ck ck' : check.Checke
     | _ =>
       unwind h
       cases (Prod.mk.inj (Result.ok_injective h)).1
+
+/-- `Checker::ensure_sort` (`check.rs:340-351`): the weak head normal form of `e` is a sort node, and
+either `e` itself or a certified reduct of it. -/
+theorem ensure_sort_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U32}
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
+    (he : e.val < termLen ck.en.t.scope) (h : check.Checker.ensure_sort ck e = Result.ok (.Ok l, ck')) :
+    ∃ G' w, QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
+      termCell ck'.en.t.scope w.val = some (.«Sort» l) ∧
+      (w = e ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ e w) ∧
+      w.val < termLen ck'.en.t.scope ∧
+      ∀ W T S F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
+        CleanWorld W T Δ.context S F → CleanTerm W S F e → CleanTerm W S F w := by
+  obtain ⟨G', w, post, eq, cell, cert, -, bound, clean⟩ := former_ensure_sort hinv ho he h
+  exact ⟨G', w, post, eq, cell, cert, bound, clean⟩
+
+/-- `Checker::local` (`check.rs`): appending a checker local writes its free variable; the engine
+invariant moves to the world of the written engine. -/
+theorem checker_local_inv {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty r : U32}
+    {val binder : Option U32}
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
+    (h : check.Checker.local ck ty val binder = Result.ok (r, ck')) :
+    ∃ x : U32, x.val = ck.en.locals.val.length ∧ ck'.en.locals.val = ck.en.locals.val ++ [(ty, val)] ∧
+      TermArenasExtend ck.en.t.scope ck'.en.t.scope ∧ ScopeOnly ck.en.t ck'.en.t ∧
+      termCell ck'.en.t.scope r.val = some (.Free x) ∧
+      ck' = { ck with en := { ck.en with t := ck'.en.t, locals := ck'.en.locals, local_binders := ck'.en.local_binders } } ∧
+      Inv (engineWorld ck'.en) G Δ ck'.en ∧ OuterOK rows ck'.en := by
+  have hsc := checker_local_scope h
+  obtain ⟨x, t', lv, lb, rfl, hx, hlv, hst, hxt, hu, hcell⟩ := checker_local_ok ho.store h
+  obtain ⟨hinv', ho', _⟩ := hinv.term_step ho hlv hst (by rw [hu]; exact ho.levels)
+    (ho.inst.scope_grow hsc hxt) hxt (by rw [hu]; exact ArenaExtends.refl _)
+  exact ⟨x, hx, hlv, hxt, hsc, hcell, rfl, hinv', ho'⟩
 
 /-- `Terms::max` (`term.rs`) interns the maximum of two levels. -/
 theorem terms_max_ok {t t' : term.Terms} {a b i : U32} {u v : Lvl} (hw : LevelArenaWF t.u.levels)
@@ -1663,6 +1695,12 @@ def FormerCertCleanAt (W : World) (T : LocalTable) (Δ : Ctx)
           ∀ xj, termCell en.t.scope (xs[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) →
             xj ≠ xi))
 
+/-- A clean walk whose final sort handle is irrelevant to its consumer. -/
+def FormerCertClean (W : World) (T : LocalTable) (Δ : Ctx)
+    (en : nbe.Engine) (gs : Option inductive.Gadgets) (params : alloc.vec.Vec U32)
+    (ty : U32) (np : Nat) (xs : List (U32 × U32)) (ul : Lvl) : Prop :=
+  ∃ l, FormerCertCleanAt W T Δ en gs params ty np xs ul l
+
 /-- A clean type-former certificate stays valid as the engine grows over decoding cells. -/
 theorem FormerCertCleanAt.mono {T T' : LocalTable} {Δ : Ctx} {en en' : nbe.Engine}
     {gs gs' : Option inductive.Gadgets} {params params' : alloc.vec.Vec U32} {ty : U32} {np : Nat}
@@ -1721,6 +1759,19 @@ theorem binders_valueFree_grow {a b : scope_backend.Storage} {L L' : alloc.vec.V
   obtain ⟨added, hadd⟩ := hl
   rw [hadd, List.getElem?_append_left hlt] at hlk
   exact h k hk _ hc' ty val hlk
+
+/-- A ghost local has a closed type, and carries no value when its engine local carries none. -/
+theorem _root_.Layered.Nbe.Physical.Inv.ghost_local {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
+    (hinv : Inv W G Δ en) {lid : Nat} {l : LocalCode} (hl : G.locals Δ.context lid = some l)
+    (hnone : ∀ ty val, en.locals.val[l.index]? = some (ty, val) → val = none) : l.ty.Below 0 ∧ l.value = none := by
+  obtain ⟨lidU, info, rfl, hslot, -, -, -, -, hhd⟩ := hinv.extra.localsBacked _ _ l hl
+  obtain ⟨c, ty, -, hcl, -, -, hhd', hgl⟩ := hinv.localHead lidU info hslot
+  rw [hhd] at hhd'
+  cases hhd'
+  rw [hl] at hgl
+  cases hgl
+  obtain ⟨tyExpr, hget, -⟩ := hinv.extra.openLocals _ _ hl
+  exact ⟨hcl 0, hnone _ _ hget⟩
 
 /-- `inductive::check_type_formers` loop (`inductive.rs:1453-1490`): every remaining type former is
 certified, all with the sort level of the first family. -/
@@ -2130,5 +2181,6 @@ theorem check_type_formers_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds 
         (by simpa using hs)⟩
 #print axioms check_type_formers_ok
 
+#print axioms ensure_sort_ok
 
 end Layered.Check

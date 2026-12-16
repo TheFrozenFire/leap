@@ -301,5 +301,6 @@ theorem add_typed_ctors_err (input : parse.Input) (i : U32) (names : alloc.vec.V
     | exact ih _ _ _ h
 
 #print axioms collect_map_slice
+#print axioms StoreInvAt.terms_grow
 
 end Layered.Check

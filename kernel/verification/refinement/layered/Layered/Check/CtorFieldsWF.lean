@@ -1,4 +1,5 @@
 import Layered.Check.InductiveBridge
+import Layered.Check.VerifyRecsOk
 import Layered.Check.RigidTele
 import Layered.Check.LitOcc
 

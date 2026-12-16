@@ -9,6 +9,7 @@ import Layered.Check.ShapeRead
 import Layered.Check.GenerateInnerOk
 import Layered.Check.MetaStore
 import Layered.Check.DeclareFrames
+import Layered.Check.VerifyRecsOk
 import Layered.Check.NdjsonInductive
 import Layered.Check.NdjsonDeps
 import Layered.Check.InstallFrame
