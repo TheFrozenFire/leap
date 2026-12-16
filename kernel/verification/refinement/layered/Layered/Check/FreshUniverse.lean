@@ -247,7 +247,7 @@ theorem digit_table : (toStr "0123456789").val.map (·.val) = [48, 49, 50, 51, 5
   rfl
 
 /-- The digit writer (`env.rs:707-710`) appends `Nat.digitChar digit.val`. -/
-theorem push_digit_eq_char {text out : String} {digit : Usize} (bound : digit.val < 10)
+private theorem push_digit_eq_char {text out : String} {digit : Usize} (bound : digit.val < 10)
     (run : env.push_digit text digit = Result.ok out) :
     out = text ++ String.singleton (Nat.digitChar digit.val) := by
   unfold env.push_digit at run
