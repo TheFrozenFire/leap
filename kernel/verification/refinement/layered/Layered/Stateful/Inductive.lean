@@ -18018,17 +18018,6 @@ private def BlockStageParams (cur : parse.Input) (priv : Nat → Model.Name)
     DenotesTerm cur id (.free p.1) ∧
     ∃ ty, locals.val[p.1]? = some (ty, none) ∧ DenotesTerm cur ty (OpenTerm.close priv p.2)) params.val P
 
-/-- Syntactic parameter opening matching `Nested::param_locals` (`inductive.rs:2276-2288`):
-peels `ps.length` leading literal `Π` binders, strips annotations with `UnannotatesT`, and assigns
-consecutive local identifiers starting from `k`. -/
-private def ParamOpenAt (unary binary : List Model.Name) :
-    OpenTerm → Nat → List OpenBinderT → Prop
-  | _, _, List.nil => True
-  | .pi A B, k, (id, A') :: ps =>
-      id = k ∧ UnannotatesT unary binary A A' ∧
-      ParamOpenAt unary binary (B.substOne (.free k) 0) (k + 1) ps
-  | _, _, _ :: _ => False
-
 /-- At a retained generation the store belongs to the previous checker's ghost in the grown
 environment. The world extension transports that checker's local interpretations. -/
 private def BlockRetainedChecker (prev : check.Checker) (G : Layered.Nbe.Physical.Ghost)
