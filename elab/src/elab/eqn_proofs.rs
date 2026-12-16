@@ -310,7 +310,9 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let value = self.prove_cond_eq_thm(for_const, ty, 0, 0)?;
-        self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })
+        self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
+        self.fork_on_add(super::decl::AuxKind::Thm, false);
+        Ok(())
     }
 
     /// `mkArrow`: its binder named by `mkFreshUserName`.

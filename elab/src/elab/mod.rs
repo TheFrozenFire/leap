@@ -561,9 +561,6 @@ pub struct Elab<C: Core> {
     realization_barriers: Vec<std::rc::Rc<Vec<Name>>>,
     /// Whether the synthesis step runs tactic blocks.
     run_tactics: bool,
-    /// Inside a realization under `Elab.async`, where an `addDecl` forks the declaration name generator once more
-    /// than in a declaration's own elaboration.
-    pub(crate) realizing_async: bool,
     pub trace_simp: bool,
     /// The native simproc the dispatcher last found enabled, which a step it returns is recorded as.
     pub(super) simproc_fired: std::cell::RefCell<Option<String>>,
@@ -974,7 +971,6 @@ impl<C: Core> Elab<C> {
             tactic_lctx: None,
             heed_elab_as_elim: true,
             run_tactics: false,
-            realizing_async: false,
             trace_simp: std::env::var_os("LEAP_TRACE_SIMP").is_some(),
             simproc_fired: Default::default(),
             omega_heads: Default::default(),

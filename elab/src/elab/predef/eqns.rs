@@ -75,12 +75,14 @@ impl<C: Core> Elab<C> {
     /// Lean 4.36 `realizeValue declName key (realizeEqnTypes key)`: computes equation statements in an isolated
     /// non-exporting environment under `c`'s equation options and discards environment mutations (e.g. `congr_simp`).
     fn realize_eqn_types(&mut self, c: Name) -> R<Vec<Expr>> {
-        let (types, _) = self.without_modifying_env(|me| me.with_equation_options(c, |me| {
-            let view = me.m.enter_view(false);
-            let r = me.without_tactic_hygiene(|me| me.eqn_realization_value(|me| me.eqn_statements_core(c)));
-            me.m.leave_view(view);
-            r
-        }));
+        let (types, _) = self.with_fresh_aux_name_base(Name::ANON, |me| {
+            me.without_modifying_env(|me| me.with_equation_options(c, |me| {
+                let view = me.m.enter_view(false);
+                let r = me.without_tactic_hygiene(|me| me.eqn_realization_value(|me| me.eqn_statements_core(c)));
+                me.m.leave_view(view);
+                r
+            }))
+        });
         types
     }
 

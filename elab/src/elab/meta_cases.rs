@@ -727,11 +727,8 @@ impl<C: Core> Elab<C> {
         let (nparams, nindices) = (nparams as usize, nindices as usize);
         let d = super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_: c.unsafe_, partial: false, check_limit: None, kernel_replacement: None, all: crate::env::Block::Alone };
         self.add_aux_decl(d, None, Some(crate::info::Red::Reducible))?;
-        // `mkSparseCasesOn` calls `addDecl` without `compileDecls`; in a realization, `addDecl` forks once more.
+        // `mkSparseCasesOn` calls `addDecl` without `compileDecls`.
         self.fork_on_add(super::decl::AuxKind::Def(crate::env::Hints::Abbrev), false);
-        if self.m.opts().elab_async && self.realizing_async {
-            self.aux_name_idx += 1;
-        }
         let si = crate::info::SparseCasesOnInfo {
             ind, major_pos: (nparams + 1 + nindices) as u32,
             arity: (nparams + 1 + nindices + 1 + ctors.len() + 1) as u32, ctors: ctors.to_vec(),

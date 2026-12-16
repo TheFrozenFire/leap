@@ -536,6 +536,13 @@ impl<C: Core> Elab<C> {
         if self.aux_name_base == base {
             return f(self);
         }
+        self.with_fresh_aux_name_base(base, f)
+    }
+
+    /// Run `f` with a fresh declaration name generator rooted at `base` (index 1, no parent branches),
+    /// unconditionally saving and restoring the caller's generator even when `base` is unchanged.
+    /// Matches `Core.State`'s fresh `auxDeclNGen` inside `realizeConst` and `Meta.realizeValue`.
+    pub fn with_fresh_aux_name_base<T>(&mut self, base: Name, f: impl FnOnce(&mut Self) -> T) -> T {
         let saved = std::mem::replace(&mut self.aux_name_base, base);
         let saved_idx = std::mem::replace(&mut self.aux_name_idx, 1);
         let saved_parents = std::mem::take(&mut self.aux_name_parents);
@@ -583,7 +590,7 @@ impl<C: Core> Elab<C> {
         // A private constant's auxiliary declarations are named under the realizing module, as Lean re-privatizes the
         // prefix: two modules that realize it independently declare distinct auxiliaries, which an importer of both takes.
         let base = if self.m.st_ref().names.is_private(key) { self.mk_private_name(key) } else { key };
-        let r = self.as_realization_of(owner, |me| me.in_task_log(|me| me.with_realization_quot_context(|me| me.with_aux_name_base(base, realize))));
+        let r = self.as_realization_of(owner, |me| me.in_task_log(|me| me.with_realization_quot_context(|me| me.with_fresh_aux_name_base(base, realize))));
         if fresh && r.is_ok() {
             self.memoize_realization(key, start);
             let made = self.realized_by[&key].consts.clone();
