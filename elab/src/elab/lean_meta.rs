@@ -1725,26 +1725,32 @@ fn prune_region_packs(dir: &std::path::Path, keep_stem: &str, max_packs: usize) 
     }
 }
 
-/// Compute the region-pack key and write `<cache_dir>/region-packs/<stem>.{pack,idx}` if missing.
-fn write_startup_pack_if_missing(raw: Vec<([u8; 32], std::path::PathBuf, usize, usize)>, max_threads: usize) -> Option<([u8; 32], std::path::PathBuf, std::path::PathBuf)> {
-    use std::io::Write;
-    use std::os::unix::fs::FileExt;
-    let mut raw = raw;
+/// Compute the region-pack key and on-disk `.pack` / `.idx` paths for `raw` (sorts `raw` by hash).
+fn startup_pack_location(raw: &mut [([u8; 32], std::path::PathBuf, usize, usize)]) -> ([u8; 32], std::path::PathBuf, std::path::PathBuf, String) {
     raw.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let mut h = blake3::Hasher::new();
     h.update(REGION_PACK_MAGIC);
     h.update(lean_rt::region::lean_version().as_bytes());
     h.update(&STARTUP_PACK_BASE.to_le_bytes());
-    for (hash, _, _, len) in &raw {
+    for (hash, _, _, len) in raw.iter() {
         h.update(hash);
         h.update(&(*len as u64).to_le_bytes());
     }
     let key = *h.finalize().as_bytes();
     let dir = cache_dir().join("region-packs");
-    let _ = std::fs::create_dir_all(&dir);
     let stem = lean_rt::native::hex(&key[..16]);
     let pack_path = dir.join(format!("{stem}.pack"));
     let idx_path = dir.join(format!("{stem}.idx"));
+    (key, pack_path, idx_path, stem)
+}
+
+/// Compute the region-pack key and write `<cache_dir>/region-packs/<stem>.{pack,idx}` if missing.
+fn write_startup_pack_if_missing(mut raw: Vec<([u8; 32], std::path::PathBuf, usize, usize)>, max_threads: usize) -> Option<([u8; 32], std::path::PathBuf, std::path::PathBuf)> {
+    use std::io::Write;
+    use std::os::unix::fs::FileExt;
+    let (key, pack_path, idx_path, stem) = startup_pack_location(&mut raw);
+    let dir = pack_path.parent().expect("region-packs dir").to_path_buf();
+    let _ = std::fs::create_dir_all(&dir);
     if pack_path.is_file() && idx_path.is_file() {
         return Some((key, pack_path, idx_path));
     }
@@ -1841,13 +1847,30 @@ pub fn prewarm_startup_pack_from_set(set: &crate::build::deps::DependencySet) {
 
 fn prepare_startup_pack(roots: &[String]) -> bool {
     if std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return false; }
-    // Only pack when building enough modules that lane forking amortizes the pack (skip native.sh, lakefile, 1-2 file builds).
-    if !is_multi_module_build() { return false; }
+    // Only write a new pack when building enough modules that lane forking amortizes pack creation;
+    // smaller builds (sibling targets, `leap lean`) still reuse an already-built pack on disk.
+    let allow_create = is_multi_module_build();
     let toolchain = toolchain_set();
     let complete = toolchain.as_ref().is_some_and(|t| t.contains_key("LeapMeta"));
     let mut raw: Vec<([u8; 32], std::path::PathBuf, usize, usize)> = Vec::new();
     let mut seen_hashes = rustc_hash::FxHashSet::default();
     let mut mod_count = 0usize;
+    let push_sections = |name: &str, d: &DependencyImage, raw: &mut Vec<([u8; 32], std::path::PathBuf, usize, usize)>, seen_hashes: &mut rustc_hash::FxHashSet<[u8; 32]>| {
+        for sec in [crate::artifact::Section::Entries, crate::artifact::Section::ColdEntries, crate::artifact::Section::Ir] {
+            if sec == crate::artifact::Section::ColdEntries && !d.directory.has_section(sec) { continue; }
+            if sec == crate::artifact::Section::Ir {
+                let want_ir = complete || toolchain.as_ref().is_some_and(|t| t.contains_key(name)) || !toolchain_module(name);
+                if !want_ir || !d.directory.has_section(sec) { continue; }
+            }
+            if !d.directory.has_section(sec) { continue; }
+            if let Ok((off, len, hash)) = d.directory.place(sec)
+                && len >= 96
+                && seen_hashes.insert(hash)
+            {
+                raw.push((hash, d.path.clone(), off, len));
+            }
+        }
+    };
     // When every root is in the complete toolchain set, pack the whole toolchain set so every project on this
     // Lean version shares one pack and hits `prewarm_startup_pack_from_set` directly.
     let use_full_toolchain = toolchain.as_ref().is_some_and(|t| {
@@ -1856,62 +1879,61 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
     if use_full_toolchain {
         let t = toolchain.as_ref().expect("complete toolchain set");
         mod_count = t.len();
-        for d in t.values() {
-            for sec in [crate::artifact::Section::Entries, crate::artifact::Section::ColdEntries, crate::artifact::Section::Ir] {
-                if !d.directory.has_section(sec) { continue; }
-                if let Ok((off, len, hash)) = d.directory.place(sec)
-                    && len >= 96
-                    && seen_hashes.insert(hash)
-                {
-                    raw.push((hash, d.path.clone(), off, len));
-                }
-            }
+        for (name, d) in t.iter() {
+            push_sections(name, d, &mut raw, &mut seen_hashes);
         }
     } else {
+        // When building over a dependency set, pack the whole dependency set rather than the target's reachable
+        // subset so sibling targets, `leap lean`, and `lake serve` over the same dependency set share one pack.
+        let use_full_deps = DEPENDENCY_IMAGES.with(|deps| {
+            let deps = deps.borrow();
+            deps.len() >= 32
+                && roots.iter().all(|r| deps.contains_key(r) || toolchain.as_ref().is_some_and(|t| t.contains_key(r)))
+        });
         DEPENDENCY_IMAGES.with(|deps| {
             let deps = deps.borrow();
-            let mut seen = rustc_hash::FxHashSet::default();
-            let mut stack: Vec<String> = roots.to_vec();
-            while let Some(name) = stack.pop() {
-                if !seen.insert(name.clone()) { continue; }
-                let d = deps.get(&name).or_else(|| toolchain.as_ref().and_then(|t| t.get(&name)));
-                let Some(d) = d else { continue };
-                mod_count += 1;
-                for imp in &d.header.direct {
-                    if !seen.contains(&imp.module) { stack.push(imp.module.clone()); }
+            if use_full_deps {
+                for (name, d) in deps.iter() {
+                    mod_count += 1;
+                    push_sections(name, d, &mut raw, &mut seen_hashes);
                 }
-                for sec in [crate::artifact::Section::Entries, crate::artifact::Section::ColdEntries, crate::artifact::Section::Ir] {
-                    if sec == crate::artifact::Section::ColdEntries && !d.directory.has_section(sec) { continue; }
-                    if sec == crate::artifact::Section::Ir {
-                        let want_ir = complete || toolchain.as_ref().is_some_and(|t| t.contains_key(&name)) || !toolchain_module(&name);
-                        if !want_ir || !d.directory.has_section(sec) { continue; }
+                if complete && let Some(t) = toolchain.as_ref() {
+                    for (name, d) in t.iter() {
+                        if !deps.contains_key(name) {
+                            mod_count += 1;
+                            push_sections(name, d, &mut raw, &mut seen_hashes);
+                        }
                     }
-                    if let Ok((off, len, hash)) = d.directory.place(sec)
-                        && len >= 96
-                        && seen_hashes.insert(hash)
-                    {
-                        raw.push((hash, d.path.clone(), off, len));
+                }
+            } else {
+                let mut seen = rustc_hash::FxHashSet::default();
+                let mut stack: Vec<String> = roots.to_vec();
+                while let Some(name) = stack.pop() {
+                    if !seen.insert(name.clone()) { continue; }
+                    let d = deps.get(&name).or_else(|| toolchain.as_ref().and_then(|t| t.get(&name)));
+                    let Some(d) = d else { continue };
+                    mod_count += 1;
+                    for imp in &d.header.direct {
+                        if !seen.contains(&imp.module) { stack.push(imp.module.clone()); }
                     }
+                    push_sections(&name, d, &mut raw, &mut seen_hashes);
                 }
             }
         });
     }
     if mod_count < 32 || raw.is_empty() { return false; }
+    let (key, pack_path, idx_path, _) = startup_pack_location(&mut raw);
     if STARTUP_PACK.with(|cell| cell.borrow().is_some()) {
-        // Compute key only if needed to check match.
-        raw.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-        let mut h = blake3::Hasher::new();
-        h.update(REGION_PACK_MAGIC);
-        h.update(lean_rt::region::lean_version().as_bytes());
-        h.update(&STARTUP_PACK_BASE.to_le_bytes());
-        for (hash, _, _, len) in &raw {
-            h.update(hash);
-            h.update(&(*len as u64).to_le_bytes());
-        }
-        let key = *h.finalize().as_bytes();
         return STARTUP_PACK.with(|cell| cell.borrow().as_ref().is_some_and(|p| p.key == key));
     }
-    let Some((key, pack_path, idx_path)) = write_startup_pack_if_missing(raw, 16) else { return false; };
+    let (key, pack_path, idx_path) = if pack_path.is_file() && idx_path.is_file() {
+        (key, pack_path, idx_path)
+    } else if allow_create {
+        let Some(paths) = write_startup_pack_if_missing(raw, 16) else { return false; };
+        paths
+    } else {
+        return false;
+    };
     let try_load = || -> Option<StartupPack> {
         let idx_bytes = std::fs::read(&idx_path).ok()?;
         let (stored_key, pack_len, entries): ([u8; 32], usize, Vec<([u8; 32], PackedSection)>) = bincode::deserialize(&idx_bytes).ok()?;

@@ -110,12 +110,25 @@ fn exe_toolchain_hasher() -> blake3::Hasher {
 }
 
 /// The project list's file for the build of `inputs` by this executable, as it is on disk, over `LEAP_TOOLCHAIN`.
+/// For plan builds (`Inputs::Plan`), keys by the content-addressed dependency set (`deps`) rather than the
+/// per-invocation `plan-run-*.json` path so every target over the same dependency set shares one startup file list.
 fn list_path(inputs: &super::Inputs) -> PathBuf {
     let mut h = exe_toolchain_hasher();
     h.update(&[0]);
-    for a in inputs.args() {
-        h.update(a.as_bytes());
-        h.update(&[0]);
+    match inputs {
+        super::Inputs::Plan { deps, .. } => {
+            h.update(b"--plan-deps");
+            h.update(&[0]);
+            let abs = std::path::absolute(deps).expect("an absolute path");
+            h.update(abs.as_os_str().as_encoded_bytes());
+            h.update(&[0]);
+        }
+        super::Inputs::Stock { .. } => {
+            for a in inputs.args() {
+                h.update(a.as_bytes());
+                h.update(&[0]);
+            }
+        }
     }
     crate::elab::lean_meta::cache_dir().join("startup-files").join(crate::artifact::hex(h.finalize().as_bytes()))
 }
@@ -646,5 +659,16 @@ mod tests {
         assert!(p.contains(&(0, 0, 16_384)));
         assert!(p.contains(&(0, 65_536, 4096)));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn plan_list_path_ignores_ephemeral_plan_file_and_tracks_deps() {
+        let deps_a = PathBuf::from("/tmp/leap-test-deps-a");
+        let deps_b = PathBuf::from("/tmp/leap-test-deps-b");
+        let in_a1 = super::super::Inputs::Plan { plan: PathBuf::from("/tmp/plan-run-1-0.json"), deps: deps_a.clone() };
+        let in_a2 = super::super::Inputs::Plan { plan: PathBuf::from("/tmp/plan-run-2-9.json"), deps: deps_a };
+        let in_b = super::super::Inputs::Plan { plan: PathBuf::from("/tmp/plan-run-1-0.json"), deps: deps_b };
+        assert_eq!(list_path(&in_a1), list_path(&in_a2));
+        assert_ne!(list_path(&in_a1), list_path(&in_b));
     }
 }

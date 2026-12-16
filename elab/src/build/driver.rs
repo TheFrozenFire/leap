@@ -609,6 +609,7 @@ fn build_with(
     let mut cx = Cx { e, ps: Lent::new(ps), parser_boot, export: pexport, unloaded: None, reference, set_renamed, set_renamed_stock, renamed: FxHashMap::default(), stock_ir_heads: FxHashMap::default(), stock_oleans: FxHashMap::default(), stock_auxiliaries: FxHashMap::default(),
         out: out.to_path_buf(), artifacts };
     // From here on the parser reads the elaborator, whose meta layer runs the parsers written in Lean.
+    let defer_dep_parsers = lanes.is_some() && parser_cache.is_none() && !toolchain;
     if !toolchain {
         let boot = cx.parser_boot.as_deref().map(|(ex, env)| (ex, env));
         let aliases = crate::elab::lean_meta::parser::registered_aliases(&mut cx.e).expect("read startup parser aliases");
@@ -616,8 +617,9 @@ fn build_with(
         let mut src = crate::parse::parsers::Src::new(&mut cx.e, boot);
         if restored { crate::parse::cache::bind(&mut cx.ps, &mut src); }
         cx.ps.warm(&mut src, &cx.export, &parser_prefixes);
-        // A lanes build's zygote reads its dependencies' parser entries once, for every lane it forks to share.
-        if lanes.is_some() { cx.ps.compile_modules(&mut src, &cx.export); }
+        // For stock builds with a parser cache, compile all dependency parser entries before saving the cache;
+        // for plan builds, defer until after `publish_cached` so single-module edits skip unused dependency parsers.
+        if lanes.is_some() && !defer_dep_parsers { cx.ps.compile_modules(&mut src, &cx.export); }
     }
     if let Some(parser_cache) = parser_cache && !toolchain && !restored {
         let saved = crate::parse::cache::save(&parser_cache, &cx.e.m.st, first_parser_name, *cx.ps.take());
@@ -701,6 +703,9 @@ fn build_with(
             None
         };
         if zygote.remaining_unpublished() > 1 {
+            if defer_dep_parsers {
+                zygote.compile_dependency_parsers();
+            }
             zygote.warm_for_multi_lane(&settings);
             zygote.build_image_caches();
         }
