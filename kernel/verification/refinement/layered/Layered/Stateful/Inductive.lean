@@ -22737,24 +22737,16 @@ the restored package, with the universe and parameter restrictions of InstalledP
 private theorem block_stage_install_restored {s cur declared restoredChecked rulesChecked out : parse.Input}
     {g : RepGhost} {rows : List Model.Row} {checks rStore cStore outStore : nbe.Store}
     {ds : List env.Decl} {front : List Model.Row} {b : BlockDecl}
-    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
-    {context : alloc.sync.Arc synthetic.Context} {known : nbe.Known}
     {restored without : alloc.vec.Vec env.Decl} {pkg : GeneratedPackageT} {views : List GeneratedMemberG}
     (hmid : BlockStageNeutral s g rows ds cur checks)
     (htag : ∃ gen, checks.generation = some gen ∧ gen.val ≤ cur.context.generation.val)
-    (hfront : List.Forall₂ (DenotesRow cur) ds front)
     (hfrontLength : front.length = b.types.length + totalCtorsT b)
-    (hinputs : BlockInputsWF cur inds.val ctors.val)
     (hpkg : views.mapM GeneratedMemberG.toMemberT? = some pkg)
     (hden : List.Forall₂ (DenotesGeneratedMember cur (GenHead.close (fun _ => .anonymous))) restored.val views)
     (hlevels : BlockPackageLevels pkg)
     (hrestoredRows : ∀ d ∈ restored.val, Check.RowOK cur.t cur.env d)
     (hfresh : (restored.val.map (·.name) ++ ds.map (·.name)).Nodup ∧
       ∀ d ∈ restored.val, g.rows d.name = none)
-    (hcontext : parse.views.Input.context cur = .ok context)
-    (hknown : synthetic.Context.impl.known (alloc.sync.Arc.deref context) = .ok known)
-    (hdeps : inductive.dependencies.check cur known inds ctors (alloc.vec.Vec.deref restored) =
-      .ok (.Ok ()))
     (hwithout : inductive.without_rules (alloc.vec.Vec.deref restored) = .ok without)
     (hdeclare : inductive.declare cur (alloc.vec.Vec.deref without) = .ok (.Ok (), declared))
     (hcheckRestored : inductive.check_all_restored declared checks (alloc.vec.Vec.deref restored) =
