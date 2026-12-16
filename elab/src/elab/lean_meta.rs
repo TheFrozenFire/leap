@@ -304,6 +304,8 @@ pub struct MetaHost<C: Core> {
     sync_kernel_refusals: Vec<(Obj, String)>,
     /// Active synchronous kernel refusal being processed by `Lean.logAt` / `Lean.Elab.logException`.
     log_at_kernel_refusal: Option<String>,
+    /// Nesting depth of `Lean.MessageData.hasTag` calls (so only the outermost check records suppression).
+    has_tag_depth: usize,
     /// While native code logs a Lean exception's message: the live environment it was thrown in, which the logged
     /// message is formatted in.
     thrown_environment: Option<std::rc::Rc<LiveEnvironment>>,
@@ -2053,6 +2055,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         formatting_message: false,
         sync_kernel_refusals: Vec::new(),
         log_at_kernel_refusal: None,
+        has_tag_depth: 0,
         thrown_environment: None,
         forward_depth: 0,
         forwarded_parser_entries: Vec::new(),
@@ -5222,6 +5225,7 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return };
         meta.rt.host.sync_kernel_refusals.clear();
         meta.rt.host.log_at_kernel_refusal = None;
+        meta.rt.host.has_tag_depth = 0;
     }
 
     /// A native realization completed for Lean code adds its constants to the caller's environment together.

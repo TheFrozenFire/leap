@@ -96,8 +96,9 @@ pub(super) struct MessageLog {
     /// Whether the log a task's log started from had errors: they count for `has_errors`, and the task doesn't
     /// report them again (`wrapAsyncAsSnapshot`'s `markAllReported`).
     pub(super) reported_errors: bool,
-    /// Synchronous kernel refusals whose Lean diagnostic was suppressed by `Lean.logAt` (e.g. synthetic `sorryAx`).
-    /// Kept separate from `entries` so stock message output stays unchanged while build/LSP still see the failure.
+    /// Uncaught kernel refusals whose diagnostic was suppressed (parse-error suppression, caller-set
+    /// `suppressElabErrors`, or `Lean.logAt` synthetic-sorry suppression). Kept separate from `entries` so
+    /// stock message output stays unchanged while build/LSP still see the failure.
     pub(super) suppressed_kernel_refusals: im::Vector<String>,
 }
 
@@ -439,10 +440,10 @@ impl<C: Core> Elab<C> {
         let mut messages = Vec::with_capacity(refusals.len());
         for r in refusals {
             let name = r.name(self.m.st());
-            // Every kernel refusal that reaches this reporter counts toward the build's error
-            // list, even when its diagnostic is suppressed (parse-error suppression or
-            // `Lean.logAt` synthetic-sorry suppression), so an uncaught refusal never ends in
-            // exit 0 or a published artifact.
+            // Every kernel refusal counts toward the build's error list, even when its diagnostic
+            // is suppressed (parse-error suppression, caller-set `suppressElabErrors`, or
+            // `Lean.logAt` synthetic-sorry suppression), so an uncaught kernel refusal never ends
+            // in exit 0 or a published artifact.
             messages.push(format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message));
             let suppressed = self.suppressed_decls.contains(&name);
             if suppressed {
@@ -484,13 +485,16 @@ impl<C: Core> Elab<C> {
     /// Log and apply fallbacks for a command's drained kernel refusals. If a non-suppressed refusal
     /// produces no error in this command's own log (e.g. `Lean.logAt` suppressed a synthetic-sorry
     /// message or structured formatting failed) and no earlier error was logged in this command,
-    /// emit a plain `(kernel)` error so forwarded commands never swallow a kernel refusal silently.
+    /// emit a plain `(kernel)` error. Whenever a refusal adds no error to this command's log (for
+    /// instance under parse-error suppression or caller-set `suppressElabErrors`), record it as a
+    /// suppressed kernel refusal so an uncaught refusal never ends in exit 0 or a published artifact.
     fn report_command_kernel_refusal_list(&mut self, refusals: Vec<crate::kernel::worker::Refusal>) -> R<()> {
         for r in refusals {
             let name = r.name(self.m.st());
+            let before_errors = self.messages.own_errors();
             if !self.suppressed_decls.contains(&name) {
                 let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
-                let had_own_error = self.messages.own_errors() > 0;
+                let had_own_error = before_errors > 0;
                 let logged = match &r.report {
                     Some(rep) => super::lean_meta::log_kernel_refusal(self, &reference, rep),
                     None => self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into()),
@@ -498,6 +502,10 @@ impl<C: Core> Elab<C> {
                 if logged.is_err() || (!had_own_error && self.messages.own_errors() == 0) {
                     self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into())?;
                 }
+            }
+            if self.messages.own_errors() == before_errors {
+                let summary = format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message);
+                self.messages.push_suppressed_kernel_refusal(summary);
             }
             let mut consts = std::mem::take(&mut self.effects.consts);
             if let Some(i) = consts.iter().position(|c| c.name == name) {
