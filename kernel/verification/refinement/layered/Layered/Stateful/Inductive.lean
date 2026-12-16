@@ -7062,15 +7062,8 @@ def rowsAfter (rows : U32 → Option env.Decl) (ds : List env.Decl) : U32 → Op
 
 /-- Rows not among the inserted ones keep their old value. -/
 private theorem rowsAfter_of_fresh {rows : U32 → Option env.Decl} {n : U32} :
-    ∀ ds : List env.Decl, (∀ d ∈ ds, d.«name» ≠ n) → rowsAfter rows ds n = rows n := by
-  intro ds
-  induction ds generalizing rows with
-  | nil => intro _; rfl
-  | cons d ds ih =>
-    intro fresh
-    unfold rowsAfter at ih ⊢
-    rw [List.foldl_cons, ih (fun e he => fresh e (List.mem_cons_of_mem _ he)),
-      Function.update_of_ne (fresh d List.mem_cons_self).symm]
+    ∀ ds : List env.Decl, (∀ d ∈ ds, d.«name» ≠ n) → rowsAfter rows ds n = rows n :=
+  fun ds => foldl_update_eq_of_forall_ne env.Decl.name id ds rows n
 
 private theorem replace_input_fields {inp inp' : parse.Input} {d : env.Decl}
     (hrep : inductive.replace inp d = Result.ok inp') :
