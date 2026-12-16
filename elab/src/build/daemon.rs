@@ -1722,10 +1722,14 @@ fn run_direct_runner_child(base: &mut BuildBase, req: BuildRequest, uncached_cou
     base.cx.e.m.info.prepare_for_fork(&base.cx.e.m.st.names);
 
     let mut held = Held::new(layout.names.len());
-    let lane_count = req
-        .jobs
-        .unwrap_or_else(|| recovery::lanes::count_for(uncached_count.max(1)));
-    let lane_set = recovery::lanes::setup(&req.out_dir, layout.names.clone(), lane_count);
+    let olean_modules = selected.iter().enumerate()
+        .filter(|&(k, &s)| s && !held.present[k] && layout.oleans.get(k).is_some_and(Option::is_some))
+        .count();
+    let (lane_count, source_cap) = match req.jobs {
+        Some(j) => (j, j),
+        None => recovery::lanes::counts_for(uncached_count.max(1), olean_modules),
+    };
+    let lane_set = recovery::lanes::setup(&req.out_dir, layout.names.clone(), lane_count, source_cap);
     base.cx.out = req.out_dir.clone();
     base.cx.artifacts.dir = lane_set.checkpoints.join("artifacts");
 
@@ -2209,10 +2213,14 @@ fn run_build_runner_child(
     }
     let selected = layout.closure(&req.targets);
 
-    let lane_count = req
-        .jobs
-        .unwrap_or_else(|| recovery::lanes::count_for(uncached_count.max(1)));
-    let lane_set = recovery::lanes::setup(&req.out_dir, layout.names.clone(), lane_count);
+    let olean_modules = selected.iter().enumerate()
+        .filter(|&(k, &s)| s && !held.present[k] && layout.oleans.get(k).is_some_and(Option::is_some))
+        .count();
+    let (lane_count, source_cap) = match req.jobs {
+        Some(j) => (j, j),
+        None => recovery::lanes::counts_for(uncached_count.max(1), olean_modules),
+    };
+    let lane_set = recovery::lanes::setup(&req.out_dir, layout.names.clone(), lane_count, source_cap);
     base.cx.out = req.out_dir.clone();
     base.cx.artifacts.dir = lane_set.checkpoints.join("artifacts");
 
