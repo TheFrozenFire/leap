@@ -236,7 +236,10 @@ def report_borrow_callers(bodies, sites, indexed, records):
         seen.remove(boundary)
         callers_of_boundaries.update(seen)
         for caller in sorted(seen):
-            checked = sorted(proof.name for proof in indexed[caller] if proof.status == "clean")
+            checked = sorted(
+                proof.name for proof in indexed[caller]
+                if proof.status == "clean" and proof.arg_shape == "unrestricted"
+            )
             scope = "other-site" if sites[caller] - TRANSFER_SITES else "transfer"
             if bodies[caller].auxiliary:
                 scope = "auxiliary"

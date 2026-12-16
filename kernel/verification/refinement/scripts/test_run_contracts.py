@@ -19,6 +19,7 @@ sys.path.insert(0, str(HERE))
 
 from transfer_inventory import Body, Equation
 from transfer_restrictions import check_restriction_mapping
+from transfer_obligations import report_borrow_callers
 from other_site_contracts import check_item, split_complete_for_body
 
 LEAN_RUN_CONTRACT_TESTS = r'''
@@ -385,6 +386,23 @@ theorem ps_fin_arg {i : Nat} {o : Option Leap.EndStatement.InputId}
       (Twin.Body.ScannerTests.takeFin ⟨i % 3, Nat.mod_lt i (by decide)⟩).entry q = .ok (out, rest)) :
     ScannerTestSrc.fake_src_fin ⟨i % 3, Nat.mod_lt i (by decide)⟩ = .ok out := sorry
 
+-- 9. Stuck-match wrapper selecting Twin.Storage.node at `true` and lifting source at `false` -> mismatch (fail closed)
+noncomputable def stuckNodeWrapper (s : scope_backend.Storage) (node : expr_ast.Node)
+    (leaf flag : Bool) : Body pureSignature (Option U32 × scope_backend.Storage) :=
+  if flag then
+    Twin.Body.Kernel.scope_backend.Storage.node s node leaf true
+  else
+    Body.lift (s.node node leaf flag)
+
+theorem ps_stuck_match_wrapper {s : scope_backend.Storage} {node : expr_ast.Node} {leaf flag : Bool}
+    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {out : Option U32 × scope_backend.Storage}
+    (_wf : TermStoreWF s)
+    (_hq : AllReplies (LegalReply pureClosures o) q)
+    (_run : (stuckNodeWrapper s node leaf flag).eval
+      (stuckNodeWrapper s node leaf flag).entry q = .ok (out, rest)) :
+    s.node node leaf flag = .ok out := sorry
+
 end Leap.Host.Transfer.ScannerTests
 
 run_cmd do
@@ -397,7 +415,8 @@ run_cmd do
     `Leap.Host.Transfer.ScannerTests.ps_ok_only_ret,
     `Leap.Host.Transfer.ScannerTests.ps_same_state_ret,
     `Leap.Host.Transfer.ScannerTests.ps_hyp_pinned,
-    `Leap.Host.Transfer.ScannerTests.ps_fin_arg
+    `Leap.Host.Transfer.ScannerTests.ps_fin_arg,
+    `Leap.Host.Transfer.ScannerTests.ps_stuck_match_wrapper
   ]
   for declName in testNames do
     let some (.thmInfo thm) := env.find? declName | throwError "missing {declName}"
@@ -578,6 +597,7 @@ def test_proof_shape():
     assert got[pfx + "ps_same_state_ret"] == (True, "restricted")
     assert got[pfx + "ps_hyp_pinned"] == (False, "unrestricted")
     assert got[pfx + "ps_fin_arg"] == (True, "restricted")
+    assert got[pfx + "ps_stuck_match_wrapper"] == (True, "mismatch")
     print(f"ALL {len(got)} PROOF_SHAPE TESTS PASSED!")
 
 
@@ -654,6 +674,27 @@ def test_restrictions_and_splits_python():
         assert split_complete_for_body("B", [info1, info2], False) is True
         assert split_complete_for_body("B", [info1], False) is False  # incomplete split!
         assert split_complete_for_body("B", [info1, info2], True) is False  # stale annotation blocks
+
+    # 8. report_borrow_callers must not mark restricted-only or mismatched callers as exact
+    bc_bodies = {
+        "BOUND": Body(calls=set(), sites={"arcGetMut"}),
+        "C_RESTR": Body(calls={"BOUND"}, sites={"arcGetMut"}),
+        "C_MISM": Body(calls={"BOUND"}, sites={"arcGetMut"}),
+        "C_CLEAN": Body(calls={"BOUND"}, sites={"arcGetMut"}),
+    }
+    bc_sites = {k: {"arcGetMut"} for k in bc_bodies}
+    bc_indexed = {
+        "C_RESTR": [Equation("th_r", "transfer", "clean", "restricted", ("C_RESTR",), ("C_RESTR",))],
+        "C_MISM": [Equation("th_m", "transfer", "clean", "mismatch", ("C_MISM",), ("C_MISM",))],
+        "C_CLEAN": [Equation("th_c", "transfer", "clean", "unrestricted", ("C_CLEAN",), ("C_CLEAN",))],
+    }
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        report_borrow_callers(bc_bodies, bc_sites, bc_indexed, {"BOUND": {"row": 4}})
+    bc_out = buf.getvalue()
+    assert "BORROW_CALLER\tBOUND\tC_RESTR\ttransfer\tcandidate\n" in bc_out
+    assert "BORROW_CALLER\tBOUND\tC_MISM\ttransfer\tcandidate\n" in bc_out
+    assert "BORROW_CALLER\tBOUND\tC_CLEAN\ttransfer\texact\tth_c\n" in bc_out
 
     print("ALL PYTHON RESTRICTION & SPLIT TESTS PASSED!")
 

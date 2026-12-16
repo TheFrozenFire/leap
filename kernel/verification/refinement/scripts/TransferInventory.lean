@@ -278,6 +278,29 @@ private partial def arenaPremise (type : Expr) : Bool :=
     type.isAppOf `Leap.Refinement.Terms.ArenaWF || type.isAppOf `Leap.Refinement.Terms.FlatBaseOK ||
       type.isAppOf `Leap.Refinement.Terms.TermStoreWF
 
+private def classifyDirectTwin (env : Environment) (topBinders : FVarIdSet)
+    (rawHead : Name) (bArgs srcRuntime : Array Expr) (returned : Expr) : MetaM (Name × String) := do
+  let canon := resolveAlias env 32 rawHead
+  let some pCount ← paramCountOf env canon | return (rawHead, "mismatch")
+  if bArgs.size != pCount || srcRuntime.size != bArgs.size then
+    return (rawHead, "mismatch")
+  for i in [:bArgs.size] do
+    if !(← sameArgExpr srcRuntime[i]! bArgs[i]!) then
+      return (rawHead, "mismatch")
+  let shape := if isUnrestrictedArgsAndReturn topBinders bArgs returned then "unrestricted" else "restricted"
+  return (rawHead, shape)
+
+private def finiteEnumCtors? (env : Environment) (ty : Expr) : MetaM (Option (List Name)) := do
+  let ty ← Meta.whnf ty
+  let some indName := ty.getAppFn.constName? | return none
+  if !ty.getAppArgs.isEmpty then return none
+  let some (.inductInfo indVal) := env.find? indName | return none
+  if indVal.numParams != 0 || indVal.ctors.isEmpty then return none
+  for c in indVal.ctors do
+    let some (.ctorInfo ci) := env.find? c | return none
+    if ci.numFields != 0 then return none
+  return some indVal.ctors
+
 private def classifyMatch (env : Environment) (topBinders : FVarIdSet)
     (code : Expr) (srcName : Name) (srcLevels : List Level) (srcArgs : Array Expr)
     (returned : Expr) : MetaM (Array (Name × String)) := do
@@ -287,34 +310,32 @@ private def classifyMatch (env : Environment) (topBinders : FVarIdSet)
     return (bodiesIn env code).map (·, "mismatch")
   let srcRuntime := srcArgs.extract kStatic srcArgs.size
   if let some (rawHead, bArgs) ← unfoldToTwinBody 4 code then
-    let canon := resolveAlias env 32 rawHead
-    let some pCount ← paramCountOf env canon | return #[(rawHead, "mismatch")]
-    if bArgs.size != pCount || srcRuntime.size != bArgs.size then
-      return #[(rawHead, "mismatch")]
-    for i in [:bArgs.size] do
-      if !(← sameArgExpr srcRuntime[i]! bArgs[i]!) then
-        return #[(rawHead, "mismatch")]
-    let shape := if isUnrestrictedArgsAndReturn topBinders bArgs returned then "unrestricted" else "restricted"
-    return #[(rawHead, shape)]
+    let res ← classifyDirectTwin env topBinders rawHead bArgs srcRuntime returned
+    return #[res]
   let bs := bodiesIn env code
   if bs.isEmpty then return #[]
-  let cArgs := code.getAppArgs
-  if cArgs.size < srcRuntime.size then
+  -- Generic accessor dispatchers may select among Twin bodies by a finite enum selector.
+  -- Specialize and verify every selector branch against the inner Twin body directly.
+  let some head := code.getAppFn.constName? | return bs.map (·, "mismatch")
+  if !isAccessor head then
     return bs.map (·, "mismatch")
-  let offset := cArgs.size - srcRuntime.size
-  for i in [:srcRuntime.size] do
-    if !(← sameArgExpr srcRuntime[i]! cArgs[offset + i]!) then
-      return bs.map (·, "mismatch")
-  let unrestricted := isUnrestrictedArgsAndReturn topBinders cArgs returned
+  let cArgs := code.getAppArgs
+  if cArgs.isEmpty then
+    return bs.map (·, "mismatch")
+  let sel := cArgs[0]!.consumeMData
+  let some selId := sel.fvarId? | return bs.map (·, "mismatch")
+  if !topBinders.contains selId then
+    return bs.map (·, "mismatch")
+  if srcRuntime.any (fun a => a.containsFVar selId) then
+    return bs.map (·, "mismatch")
+  let some ctors ← finiteEnumCtors? env (← Meta.inferType sel) | return bs.map (·, "mismatch")
   let mut out := #[]
-  for b in bs do
-    let canon := resolveAlias env 32 b
-    let some pCount ← paramCountOf env canon
-      | out := out.push (b, "mismatch"); continue
-    if pCount != srcRuntime.size then
-      out := out.push (b, "mismatch")
-    else
-      out := out.push (b, if unrestricted then "unrestricted" else "restricted")
+  for ctor in ctors do
+    let specialized := code.replaceFVar sel (mkConst ctor [])
+    let some (rawHead, bArgs) ← unfoldToTwinBody 8 specialized
+      | return bs.map (·, "mismatch")
+    let res ← classifyDirectTwin env topBinders rawHead bArgs srcRuntime returned
+    out := out.push res
   return out
 
 private def proofShape (env : Environment) (type : Expr) :
