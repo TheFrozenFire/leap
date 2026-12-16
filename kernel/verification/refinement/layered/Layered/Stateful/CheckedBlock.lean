@@ -957,6 +957,7 @@ theorem generate_nested_run_frame {s₀ s s' : parse.Input} {checks checks' : nb
     (hfresh : (∀ ind ∈ inds.val, ∀ row ∈ rows, ¬ DenotesName s ind.d.«name» row.name) ∧
       (∀ c ∈ ctors.val, ∀ row ∈ rows, ¬ DenotesName s c.d.«name» row.name) ∧
       (∀ n ∈ recnames.val, ∀ row ∈ rows, ¬ DenotesName s n row.name))
+    (hstoreLevels : ArenaWF checks.u.levels) (hstoreMap : Layered.Nbe.LevelMapFlatOK checks.u)
     (hq : AllReplies (LegalReply pureClosures o) q)
     (hrun : let body := Twin.Body.Kernel.inductive.generate_nested s checks inds ctors recnames .Generated
       body.eval body.entry q = .ok ((r, s', checks'), rest)) :
@@ -1335,9 +1336,11 @@ private theorem check_block_with_store_run_frame {s taken checked : parse.Input}
   obtain ⟨⟨answer, input4, outChecks⟩, q₈, generate, hrun⟩ := body_bind_ok hrun
   obtain ⟨_, cut₈⟩ := body_prefix _ _ generate
   have hq₈ : AllReplies (LegalReply pureClosures o) q₈ := allReplies_suffix (cut₈ ▸ hq₇)
+  obtain ⟨_, _, storeInv, -⟩ := hsplit.storeInv
   obtain ⟨grow4, core4, packed4, accepted⟩ := generate_nested_run_frame stage3 wf3
     (by simpa only [vec_deref_val] using recBound)
-    ⟨formers3, ctors3, by simpa only [vec_deref_val] using recFresh⟩ hq₇ generate
+    ⟨formers3, ctors3, by simpa only [vec_deref_val] using recFresh⟩
+    storeInv.levels.mem storeInv.clearable.uFlat hq₇ generate
   cases answer with
   | Err _ =>
     obtain ⟨h, -⟩ := body_lift_ok hrun
@@ -1425,11 +1428,12 @@ private theorem check_block_with_store_accepted_src {s taken checked : parse.Inp
     fun ind mem => fresh_names_extend (formersFresh ind mem) stage1.store.keys ((wf1.1 ind mem).2.1.1) grow3
   have ctors3 : ∀ c ∈ (alloc.vec.Vec.deref ctors).val, ∀ row ∈ rows, ¬ DenotesName input3 c.d.«name» row.name :=
     fun c mem => fresh_names_extend (ctorsFresh c mem) stage1.store.keys ((wf1.2 c mem).2.1.1) grow3
+  obtain ⟨_, _, storeInv, -⟩ := hsplit.storeInv
   obtain ⟨grow4, core4, -, accepted⟩ := generate_nested_run_frame stage3 wf3
     (by simpa only [vec_deref_val] using recBound)
-    ⟨formers3, ctors3, by simpa only [vec_deref_val] using recFresh⟩ hq₇ generate
+    ⟨formers3, ctors3, by simpa only [vec_deref_val] using recFresh⟩
+    storeInv.levels.mem storeInv.clearable.uFlat hq₇ generate
   obtain ⟨track4, present4, kept4, -, resultBound, idxBound⟩ := accepted _ _ _ _ _ _ rfl
-  obtain ⟨_, _, storeInv, -⟩ := hsplit.storeInv
   obtain ⟨reply, hreply, genSrc⟩ := generate_nested_accepted_replay stage3 wf3
     (by simpa only [vec_deref_val] using recBound) storeInv.levels.mem storeInv.clearable.uFlat hq₇ generate
   obtain ⟨installSrc, -, core5, -, track5⟩ := hInstallStage input3 input4 input5 recursive reflexive nested result idx
