@@ -235,15 +235,6 @@ theorem exprFp_spec {inp : parse.Input} {k : Nat} (hv : ViewsIdle inp k)
     rw [absorb_bytes_val habs, ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt, strOfString_bytes hs5]
     exact .strLit hx
 
-/-- A fingerprint `fingerprint_of` returns from a valid cache on an idle input is the end statement's fingerprint of the
-expression at that input. -/
-theorem fingerprint_of_preInput {inp inp' : parse.Input} {k : Nat} (hv : ViewsIdle inp k)
-    (hwfN : TermStoreWF inp.t.scope)
-    (valid : FingerprintsValidFor inp inp.fingerprints) {e : U32}
-    {r : core.result.Result U128 (error_ast.Error error.Diagnostic)}
-    (h : declaration.identical.fingerprint_of inp e = Result.ok (r, inp')) :
-    ∀ fp, r = .Ok fp → preInputFingerprint inp e fp := fun fp hr =>
-  exprFp_spec hv (((fingerprint_of_valid h).2 hwfN valid).2 fp hr).2
 
 
 end Layered.Session

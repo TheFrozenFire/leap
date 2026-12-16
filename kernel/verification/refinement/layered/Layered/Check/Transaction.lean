@@ -32,87 +32,6 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms
 
 namespace Layered.Check
 
-/-- A successful `Arena::drain_from` keeps the first `n` cells of an in-memory arena. -/
-theorem arena_drain_from_vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a a' : verified_arena.Arena α} {n : Usize}
-    {rem : alloc.vec.Vec α} (hwf : ArenaWF a)
-    (h : verified_arena.Arena.drain_from a n = Result.ok (some rem, a')) :
-    ArenaWF a' ∧ arenaVals a' = (arenaVals a).take n.val := by
-  have hbd := hwf.bounded
-  have hlenA : arenaLen a = a.base.len.val + a.tail.val.length := rfl
-  have hvl := Leap.Refinement.Terms.arenaVals_length hwf
-  unfold verified_arena.Arena.drain_from at h
-  simp only [lift, alloc.sync.Arc.deref, bind_ok, storage.Base.impl.len] at h
-  split at h
-  · rename_i hge
-    have hge' : a.base.len.val ≤ n.val := by simpa [GE.ge, UScalar.le_equiv] using hge
-    have hsub : (n.wrapping_sub a.base.len).val = n.val - a.base.len.val :=
-      Leap.Refinement.Models.uscalar_wrapping_sub_val n a.base.len hge'
-    obtain ⟨⟨v, v1⟩, hsp, h⟩ := bind_eq_ok h
-    obtain ⟨-, ha'⟩ := Prod.mk.inj (Result.ok_injective h)
-    unfold alloc.vec.Vec.split_off at hsp
-    split at hsp
-    · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hsp)
-      have hbase : a'.base = a.base := by rw [← ha']
-      have ht : a'.tail.val = a.tail.val.take (n.val - a.base.len.val) := by
-        rw [← ha']; simp [hsub]
-      have hlen : arenaLen a' = min n.val (arenaLen a) := by
-        change a'.base.len.val + a'.tail.val.length = _
-        rw [hbase, ht, List.length_take]
-        omega
-      obtain ⟨hw', hv'⟩ := arena_wf_of_cells hwf (by rw [hbase]; exact hwf.base) (by omega)
-        (arena_tail_cut_cells hwf hbase ht)
-      exact ⟨hw', by rw [hv', take_min_len _ _ _ (by rw [hvl]; exact hlen)]⟩
-    · simp at hsp
-  · rename_i hlt
-    have hlt' : n.val < a.base.len.val := by simpa [GE.ge, UScalar.le_equiv] using hlt
-    split at h
-    · cases Result.ok_injective h
-    · obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
-      simp only [alloc.vec.Vec.is_empty] at hb1
-      cases Result.ok_injective hb1
-      split at h
-      · rename_i hemp
-        have htail : a.tail.val = [] := List.isEmpty_iff.mp hemp
-        split at h
-        · cases Result.ok_injective h
-        · obtain ⟨⟨base, back⟩, hex, h⟩ := bind_eq_ok h
-          obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok arcBaseGetMutLaw hex
-          obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
-          split at h
-          · rename_i hb2t
-            subst hb2t
-            obtain ⟨⟨v, base1⟩, hsp, h⟩ := bind_eq_ok h
-            obtain ⟨-, ha'⟩ := Prod.mk.inj (Result.ok_injective h)
-            have hbase' : a'.base = base1 := by rw [← ha', hback]
-            have ht' : a'.tail.val = [] := by rw [← ha']; exact htail
-            obtain ⟨hl', hshape⟩ := base_cut_shape (b' := base1) hb2 (by omega) ⟨fun hf => by
-                simp only [storage.Base.split_off, hf] at hsp
-                obtain ⟨⟨r, v'⟩, hvs, hsp⟩ := bind_eq_ok hsp
-                obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hsp)
-                unfold alloc.vec.Vec.split_off at hvs
-                split at hvs
-                · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hvs)
-                  exact ⟨by simp, rfl, by simp only; omega⟩
-                · simp at hvs,
-              fun fl hf i hi => by
-                simp only [storage.Base.split_off, hf, bind_ok, lift, hi, core.option.Option.expect,
-                  ofOption] at hsp
-                obtain ⟨⟨r, v'⟩, hvs, hsp⟩ := bind_eq_ok hsp
-                obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hsp)
-                unfold alloc.vec.Vec.split_off at hvs
-                split at hvs
-                · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hvs)
-                  exact ⟨rfl, _, rfl, by simp, by simp only; omega⟩
-                · simp at hvs⟩
-            rw [← hbase'] at hl' hshape
-            obtain ⟨hb', hc⟩ := arena_base_cut_cells hwf htail ht' (by omega) hl' hshape
-            have hlen : arenaLen a' = n.val := by
-              change a'.base.len.val + a'.tail.val.length = _
-              rw [hl', ht']; rfl
-            obtain ⟨hw', hv'⟩ := arena_wf_of_cells hwf hb' (by omega) hc
-            exact ⟨hw', by rw [hv', hlen]⟩
-          · cases (Prod.mk.inj (Result.ok_injective h)).1
-      · cases Result.ok_injective h
 
 private theorem arenaReads_of_vals {α : Type} [Leap.EndStatement.ArenaRecord α]
     {a b : verified_arena.Arena α} (hwa : ArenaWF a) (hwb : ArenaWF b)
@@ -574,19 +493,6 @@ theorem views_commit_mark_inactive {v v' : parse.views.ModuleViews} {mark : pars
     iterate 2 obtain ⟨_, _, commit⟩ := bind_eq_ok commit
     exact clear_view_current commit
 
-/-- `ModuleViews::rollback` to a mark taken outside a view leaves no current view. -/
-theorem views_rollback_current {v v' : parse.views.ModuleViews} {t : term.Terms} {ev : env.Environment}
-    {mark : parse.views.ViewsMark} (h : parse.views.ModuleViews.rollback v t ev mark = Result.ok v')
-    (hm : mark.current = none) : v'.current = none := by
-  unfold parse.views.ModuleViews.rollback at h
-  iterate 12 obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h1⟩ := bind_eq_ok h
-  obtain ⟨self1, hcv, h2⟩ := bind_eq_ok h1
-  have hc1 : self1.current = none := (clear_view_current hcv).trans hm
-  have hs : core.option.Option.is_some self1.current = false := by rw [hc1]; rfl
-  simp only [hs, Bool.false_eq_true, ↓reduceIte] at h2
-  cases Result.ok_injective h2
-  exact hc1
 
 
 /-- Allocation records the observed owner, the settled input's enclosing
@@ -983,9 +889,6 @@ def AuthorizedAgrees : Prop :=
     ArenaWF ev.name_keys → ArenaWF ev'.name_keys →
     (NativeMatch t' ev' ctx n ↔ NativeMatch t ev ctx n)
 
-theorem authorizedAgrees : AuthorizedAgrees := by
-  intro t t' ev ev' ctx n hok hok' _ _ terms levels agree _ _ names names' keys keys'
-  exact nativeMatchArenaAgreement hok.terms.store hok'.terms.store terms levels agree names names' keys keys'
 
 
 theorem declRead_iff (x : Result (core.result.Result env.Decl (error_ast.Error error.Diagnostic))) (d : env.Decl) :

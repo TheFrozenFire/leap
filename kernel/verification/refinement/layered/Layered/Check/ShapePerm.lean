@@ -58,25 +58,6 @@ theorem getElem_partitionOrder_right {k : Nat} {rec : Fin k → Bool} {o : Nat}
       ((List.finRange k).filter rec)[o - ((List.finRange k).filter (fun j => !rec j)).length]'ho' :=
   List.getElem_append_right ho
 
-/-- The first `partitionOrdCount` canonical slots sit at the non-recursive positions, the others at the recursive
-ones. -/
-theorem partitionPerm_rec (k : Nat) (rec : Fin k → Bool) (o : Fin k) :
-    rec ((partitionPerm k rec).toLean o) = !decide (o.val < partitionOrdCount k rec) := by
-  have hlen := List.length_eq_length_filter_add (l := List.finRange k) rec
-  simp only [List.length_finRange] at hlen
-  change rec ((partitionOrder k rec)[o.val]'(by rw [partitionOrder_length]; exact o.isLt)) = _
-  unfold partitionOrdCount
-  by_cases ho : o.val < ((List.finRange k).filter (fun j => !rec j)).length
-  · rw [getElem_partitionOrder_left _ ho]
-    have hm := List.getElem_mem ho
-    simp only [List.mem_filter, Bool.not_eq_true'] at hm
-    simp [hm.2, ho]
-  · have ho' : o.val - ((List.finRange k).filter (fun j => !rec j)).length < ((List.finRange k).filter rec).length := by
-      have := o.isLt; omega
-    rw [getElem_partitionOrder_right _ (Nat.le_of_not_lt ho) ho']
-    have hm := List.getElem_mem ho'
-    simp only [List.mem_filter] at hm
-    simp [hm.2, ho]
 
 
 end Layered.Check

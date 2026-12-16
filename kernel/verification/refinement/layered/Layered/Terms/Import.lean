@@ -49,20 +49,6 @@ theorem import_node_core {t t' : term.Terms} {n : expr_ast.Node} {i : U32} {useH
       · exact ⟨_, hin, hleaf, hc⟩
     · cases Result.ok_injective hc
 
-/-- `Terms::import_node_with_hints` keeps `StoreOK`, only grows the arenas, keeps the levels, and
-returns a handle decoding to the node's raw term. -/
-theorem terms_import_node_store_ok {t t' : term.Terms} {n : expr_ast.Node} {i : U32} {r : RawTerm}
-    {useHints : Bool}
-    (hok : StoreOK t.u.levels t.scope) (hr : RawOfNode (termCell t.scope) n r)
-    (h : term.Terms.import_node_with_hints t n useHints = ok (i, t')) :
-    t' = { t with scope := t'.scope } ∧ StoreOK t'.u.levels t'.scope ∧
-      TermArenasExtend t.scope t'.scope ∧ RawTermDenotes (termCell t'.scope) i r := by
-  obtain ⟨hsc, leaf, uh, hin, hleaf, hc⟩ := import_node_core hok.terms.levelsWF h
-  obtain ⟨_, hx, hf, -⟩ := storage_node_spec hok.terms.store hc
-  have hu : t'.u = t.u := by rw [hsc]
-  refine ⟨hsc, ?_, hx, found_raw hf (hr.mono hx.cells)⟩
-  rw [hu]
-  exact (storage_node_store_ok hok (fun hfl => parameters_false (hfl ▸ hleaf)) hin hc).1
 
 
 end Layered.Terms

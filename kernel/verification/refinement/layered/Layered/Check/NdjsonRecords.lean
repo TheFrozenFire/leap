@@ -123,15 +123,6 @@ theorem quotient_add_safe_frame {inp inp' : parse.Input} {v : json.Value}
           exact ⟨kind, s1, d, hs1, hr3, h, declKind,
             flagAbsent (ndjson_quotient_no_unsafe shape keyList flagAt), partialFlag, identity⟩
 
-/-- `quotient::add` (`quotient.rs:9-15`) reads the quotient kind and declares the record's declaration,
-built by `base_decl` with that kind, with `quotient::declare`. -/
-theorem quotient_add_frame {inp inp' : parse.Input} {v : json.Value}
-    (h : quotient.add inp v = Result.ok (.Ok (), inp')) :
-    ∃ (kind : Str) (s : String) (d : env.Decl),
-      core.convert.IntoFrom.into alloc.string.String.Insts.CoreConvertFromShared0Str kind = Result.ok s ∧
-      parse.Input.base_decl inp v (.Quot s) = Result.ok (.Ok d) ∧ quotient.declare inp d kind = Result.ok (.Ok (), inp') := by
-  obtain ⟨kind, s, d, spelling, base, declared, _⟩ := quotient_add_safe_frame h
-  exact ⟨kind, s, d, spelling, base, declared⟩
 
 
 end Layered.Check

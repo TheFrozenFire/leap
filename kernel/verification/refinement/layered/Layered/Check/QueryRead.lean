@@ -73,18 +73,6 @@ theorem answer_whnf_zero {ck ck' : check.Checker} {e w : U32} {n : Usize} (hn : 
       cases h7
       exact ⟨hop3, hlv⟩
 
-/-- `Input::whnf_under` with no binders to open (`parse/query.rs:29-34`) answers with `Checker::reduce` on the operand
-itself in the last pass of its query, whose terms it keeps. -/
-theorem whnf_under_zero_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {e w : U32}
-    {n : Usize} (hn : n.val = 0)
-    (h : parse.query.Input.whnf_under inp params e n = Result.ok (.Ok w, inp')) :
-    ∃ ready store t s ck ck', QueryStart inp (.Whnf e) ready store ∧
-      QueryPasses ready.env params (.Whnf e) n ready.t store (t, s) ∧ QueryChecker ready.env params t s ck ∧
-      check.Checker.reduce ck e = Result.ok (.Ok w, ck') ∧ parse.query.check_levels ck' w = Result.ok (.Ok ()) ∧
-      ck'.en.wanted = none ∧ inp' = { ready with t := ck'.en.t } := by
-  obtain ⟨ready, store, t, s, ck, ck', start, passes, ⟨hqc, hans, hw⟩, hout⟩ := query_last_pass (whnf_under_query h)
-  obtain ⟨hop, hlv⟩ := answer_whnf_zero hn hans
-  exact ⟨ready, store, t, s, ck, ck', start, passes, hqc, hop, hlv, hw, hout⟩
 
 
 /-- A checker over a fresh engine starts at binder depth `0`. -/
@@ -212,20 +200,6 @@ theorem answer_infer_zero {ck ck' : check.Checker} {e w : U32} {n : Usize} (hn :
       obtain ⟨h7, rfl⟩ := Prod.mk.inj (Result.ok_injective h6)
       cases h7
       exact ⟨hop3, hlv⟩
-
-/-- `Input::infer_under` with no binders to open (`parse/query.rs:38-43`) answers with `Checker::infer` on the operand
-itself in the last pass of its query, whose terms it keeps. -/
-theorem infer_under_zero_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {e w : U32}
-    {n : Usize} (hn : n.val = 0)
-    (h : parse.query.Input.infer_under inp params e n = Result.ok (.Ok w, inp')) :
-    ∃ ready store t s ck ck', QueryStart inp (.Infer e) ready store ∧
-      QueryPasses ready.env params (.Infer e) n ready.t store (t, s) ∧ QueryChecker ready.env params t s ck ∧
-      check.Checker.infer ck e true = Result.ok (.Ok w, ck') ∧ parse.query.check_levels ck' w = Result.ok (.Ok ()) ∧
-      ck'.en.wanted = none ∧ inp' = { ready with t := ck'.en.t } := by
-  obtain ⟨ready, store, t, s, ck, ck', start, passes, ⟨hqc, hans, hw⟩, hout⟩ := query_last_pass (infer_under_query h)
-  obtain ⟨hop, hlv⟩ := answer_infer_zero hn hans
-  exact ⟨ready, store, t, s, ck, ck', start, passes, hqc, hop, hlv, hw, hout⟩
-
 
 open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
 /-- Soundness of a zero-binder `infer` pass given `QuotePost` and `InferMotive` for the `infer` step. -/

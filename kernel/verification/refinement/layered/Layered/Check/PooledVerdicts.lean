@@ -325,44 +325,7 @@ theorem worker_for_context_verdicts {t ev gen names ctx} {s out : nbe.Store}
     VerdictsOK t ev ctx out.native ∧ HolderOK t ev out.verdict_known out.native :=
   (for_context_verdicts (knownResolutions_of_context_new hc) owner hs).2
 
-/-- Popping a store transfers its holder evidence. An empty pool seeds from the base key and map. -/
-theorem pooled_store_holder {inp rest : parse.Input} {s : nbe.Store}
-    (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
-    (pool : ∀ st ∈ inp.stores.val, HolderOK inp.t inp.env st.verdict_known st.native)
-    (hs : inp.pooled_store = Result.ok (s, rest)) :
-    HolderOK inp.t inp.env s.verdict_known s.native := by
-  unfold parse.Input.pooled_store at hs
-  obtain ⟨⟨o, v⟩, hpop, hs⟩ := bind_eq_ok hs
-  cases o with
-  | none =>
-    obtain ⟨hm, hclone, hs⟩ := bind_eq_ok hs
-    obtain ⟨st, hst, hs⟩ := bind_eq_ok hs
-    cases Result.ok_injective hs
-    unfold nbe.Store.with_verdicts at hst
-    obtain ⟨_, _, hst⟩ := bind_eq_ok hst
-    cases Result.ok_injective hst
-    obtain ⟨copy, hc, same, _⟩ := hashMap_clone_spec core.clone.CloneU32 core.clone.CloneBool
-      rustc_hash.FxBuildHasher.Insts.CoreCloneClone core.clone.CloneGlobal (fun _ => rfl) (fun _ => rfl)
-      inp.base_verdicts.2
-    cases Result.ok_injective (hc.symm.trans hclone)
-    exact fun ctx heads m hm => base ctx heads m (same ▸ hm)
-  | some st =>
-    cases Result.ok_injective hs
-    exact pool _ (List.mem_of_getLast? (Prod.mk.inj (Result.ok_injective hpop)).1)
 
-/-- The map passed to the actual worker check is authorized at the captured cut. -/
-theorem check_job_verdicts {t ev} {s : nbe.Store} {job : parse.Job} {result gen names}
-    (hc : synthetic.Context.new gen names = Result.ok (alloc.sync.Arc.deref job.context))
-    (owner : HolderOK t ev s.verdict_known s.native) (run : parse.check_job t ev s job = Result.ok result) :
-    ∃ selected, nbe.Store.for_context s (alloc.sync.Arc.deref job.context) = Result.ok selected ∧
-      check.check_declaration t ev (alloc.sync.Arc.deref job.context) selected
-        (alloc.sync.Arc.deref job.decl) job.value job.theorem job.limits = Result.ok result ∧
-      VerdictsOK t ev (alloc.sync.Arc.deref job.context) selected.native ∧
-      HolderOK t ev selected.verdict_known selected.native := by
-  unfold parse.check_job at run
-  simp only [lift, bind_ok] at run
-  obtain ⟨selected, hs, rest⟩ := bind_eq_ok run
-  exact ⟨selected, hs, rest, worker_for_context_verdicts hc owner hs⟩
 
 
 end Layered.Check
