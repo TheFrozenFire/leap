@@ -13396,7 +13396,7 @@ section
 open Leap.Refinement.Fixpoint
 
 /-- A returning insertion pass extends the row model at undeclared names. -/
-private def InsertedRows (rows : U32 → Option env.Decl) (out : env.Environment) : Prop :=
+def InsertedRows (rows : U32 → Option env.Decl) (out : env.Environment) : Prop :=
   ∃ rows', EnvRows out rows' ∧ ∀ n d, rows n = some d → rows' n = some d
 
 private theorem InsertedRows.trans {a b : U32 → Option env.Decl} {ev : env.Environment}
@@ -13507,7 +13507,8 @@ private theorem declare_ctors_existing_rows_loop (np : Usize) :
       obtain ⟨rs, newTable, keep⟩ := insert_decl_existing_rows table inserted
       exact InsertedRows.trans keep (ih _ _ _ _ _ newTable run)
 
-private theorem declare_ctors_existing_rows {inp out : parse.Input} {ctors : Slice inductive.Ctor}
+/-- Declaring constructors preserves all pre-existing rows in the declaration map. -/
+theorem declare_ctors_existing_rows {inp out : parse.Input} {ctors : Slice inductive.Ctor}
     {np : Usize} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {rows : U32 → Option env.Decl}
     (table : EnvRows inp.env rows) (h : inductive.declare_constructors inp ctors np = .ok (r, out)) :
     InsertedRows rows out.env := by
@@ -13536,7 +13537,8 @@ private theorem declare_rows_existing_rows_loop :
       obtain ⟨rs, newTable, keep⟩ := insert_decl_existing_rows table inserted
       exact InsertedRows.trans keep (ih _ _ _ _ _ newTable run)
 
-private theorem declare_rows_existing_rows {inp out : parse.Input} {recs : Slice env.Decl}
+/-- Declaring recursor rows preserves all pre-existing rows in the declaration map. -/
+theorem declare_rows_existing_rows {inp out : parse.Input} {recs : Slice env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {rows : U32 → Option env.Decl}
     (table : EnvRows inp.env rows) (run : inductive.declare inp recs = .ok (r, out)) :
     InsertedRows rows out.env := by
@@ -13544,7 +13546,8 @@ private theorem declare_rows_existing_rows {inp out : parse.Input} {recs : Slice
   obtain ⟨_, _, run⟩ := bind_eq_ok run
   exact declare_rows_existing_rows_loop _ _ _ _ _ table run
 
-private theorem declare_rows_new_names {inp out : parse.Input} {recs : Slice env.Decl}
+/-- A successful `inductive::declare` call implies every pre-existing row name is disjoint from the declared recursors. -/
+theorem declare_rows_new_names {inp out : parse.Input} {recs : Slice env.Decl}
     {rows : U32 → Option env.Decl} (table : EnvRows inp.env rows)
     (run : inductive.declare inp recs = .ok (.Ok (), out)) :
     ∀ n d, rows n = some d → n ∉ recs.val.map (·.name) := by
@@ -13626,7 +13629,8 @@ private theorem install_rules_lookup_loop (n : U32) (row : env.Decl) :
     have step := (replace_rows table replace).1
     exact ih _ _ _ _ step (by simpa only [Function.update_of_ne notWritten.1] using present) notWritten.2 run
 
-private theorem install_rules_lookup {inp out : parse.Input} {checks checks' : nbe.Store}
+/-- Installing recursor computation rules preserves lookups of every declaration not named in `recs`. -/
+theorem install_rules_lookup {inp out : parse.Input} {checks checks' : nbe.Store}
     {recs : Slice env.Decl} {rows : U32 → Option env.Decl} {n : U32} {row : env.Decl}
     (table : EnvRows inp.env rows) (present : rows n = some row)
     (notWritten : n ∉ recs.val.map (·.name))
@@ -14159,7 +14163,7 @@ private theorem BlockStagePhys.restore_saved {s₀ s entry mid out : parse.Input
 /-- m3-inductive §1.5: on a successful callback, restoring the declaration snapshot returns the row map of the stage
 before the save, whatever table the callback left, and the following refresh rebuilds the cached context: the physical
 stage holds again at the caller's rows. -/
-private theorem BlockStageCore.restore_saved {s₀ s entry mid out : parse.Input} {g : RepGhost}
+theorem BlockStageCore.restore_saved {s₀ s entry mid out : parse.Input} {g : RepGhost}
     {rows : List Model.Row} {ds : List env.Decl} {checks checks' : nbe.Store}
     {saved : env.SavedDecls} {restored : env.Environment} {rowsMid : U32 → Option env.Decl}
     (hstage : BlockStageCore s₀ g rows ds s checks)
@@ -14372,7 +14376,8 @@ private theorem recursor_declarations_names_ordered {ck ck' : check.Checker} {in
         cases Result.ok_injective countCall
         exact work _ _ _ _ _ _ _ _ _ declarations rfl (Nat.zero_le _) rfl rfl
 
-private theorem recursor_declarations_names {ck ck' : check.Checker} {inds : Slice inductive.Ind}
+/-- Every declaration emitted by `recursor_declarations` takes its name from `recnames`. -/
+theorem recursor_declarations_names {ck ck' : check.Checker} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))}
     {recnames recps levels : Slice U32} {isK : Bool} {elim : U32}
     {recs : alloc.vec.Vec env.Decl}
@@ -14710,7 +14715,8 @@ private theorem restore_recursor_name {s s' : parse.Input} {nst : inductive.Nest
         exact ⟨outName, fun _ impossible => by cases impossible⟩
     | _ => rw [hk] at hcall; simp at hcall
 
-private theorem restore_recursors_names {s s' : parse.Input} {nst : inductive.Nested}
+/-- Restoring auxiliary recursors maps every output name into `recnames ++ mapping.map Prod.snd` and produces no quotient kind. -/
+theorem restore_recursors_names {s s' : parse.Input} {nst : inductive.Nested}
     {raw rest : alloc.vec.Vec env.Decl} {mapping : Slice (U32 × U32)} {recnames : List U32}
     (hcall : inductive.Nested.restore_recursors nst s raw mapping = .ok (.Ok rest, s'))
     (names : ∀ d ∈ raw.val, d.name ∈ recnames ++ mapping.val.map Prod.fst) :
@@ -16137,7 +16143,8 @@ private theorem with_saved_decls_gen_aux_reply_capture {s s' : parse.Input} {rep
     cases Result.ok_injective hcall
     rfl
 
-private theorem declare_recs_base {s s' : parse.Input} {rows : U32 → Option env.Decl}
+/-- A successful `inductive::declare` call leaves `base_verdicts` unchanged. -/
+theorem declare_recs_base {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {recs : Slice env.Decl} (table : EnvRows s.env rows) (run : inductive.declare s recs = .ok (.Ok (), s')) :
     s'.base_verdicts = s.base_verdicts := by
   unfold inductive.declare at run
@@ -16204,7 +16211,8 @@ private theorem check_all_restored_terms_only {s s' : parse.Input}
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   exact work _ _ _ _ call
 
-private theorem declare_recs_failed_core {s₀ s s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
+/-- `inductive::declare` preserves `NeutralFailCore`, packed storage, terms, and names on both success and failure. -/
+theorem declare_recs_failed_core {s₀ s s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
     {recs : Slice env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (core : NeutralFailCore s₀ s g rows)
     (bounds : ∀ d ∈ recs.val, DeclNamesIn (arenaLen s.env.names) d ∧ DeclHandlesIn s.t d ∧
@@ -16291,7 +16299,8 @@ private theorem install_rules_outer {s s' : parse.Input} {checks checks' : nbe.S
   cases Result.ok_injective call
   exact work _ _ _ step journal written
 
-private theorem install_rules_failed_core {s₀ base s s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
+/-- `inductive::install_rules` preserves `NeutralFailCore`, packed storage, and `StorePhysOK` when all replaced recursors are fresh and bounded. -/
+theorem install_rules_failed_core {s₀ base s s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
     {checks checks' : nbe.Store} {recs : Slice env.Decl} {baseRows : U32 → Option env.Decl}
     (core : NeutralFailCore s₀ s g rows)
     (baseC : RepCachesFailed base) (baseTable : EnvRows base.env baseRows)
@@ -16465,7 +16474,8 @@ private theorem saved_auxiliary_recursors {s s' : parse.Input} {reply : DeclMapR
           exact (restore_recursors_names (recnames := generated.val.map (·.name)) restore
             (fun d hd => List.mem_append_left _ (List.mem_map_of_mem hd)) d hd).2
 
-private theorem clearRules_bounds {s : parse.Input} {d : env.Decl}
+/-- Clearing computation rules from a recursor preserves name bounds, term/level handle bounds, and non-quotient kind. -/
+theorem clearRules_bounds {s : parse.Input} {d : env.Decl}
     (row : DeclNamesIn (arenaLen s.env.names) d ∧ DeclHandlesIn s.t d ∧ ∀ str, d.kind ≠ .Quot str) :
     DeclNamesIn (arenaLen s.env.names) (clearRules d) ∧ DeclHandlesIn s.t (clearRules d) ∧
       ∀ str, (clearRules d).kind ≠ .Quot str := by
@@ -16475,7 +16485,8 @@ private theorem clearRules_bounds {s : parse.Input} {d : env.Decl}
     | exact ⟨⟨row.1.1, row.1.2.1, row.1.2.2.1, by simp [alloc.vec.Vec.new]⟩,
         ⟨row.2.1.1, by simp [alloc.vec.Vec.new]⟩, by intro _ impossible; cases impossible⟩
 
-private theorem clearRules_name (d : env.Decl) : (clearRules d).name = d.name := by
+/-- Clearing computation rules leaves a declaration's name unchanged. -/
+theorem clearRules_name (d : env.Decl) : (clearRules d).name = d.name := by
   cases h : d.kind <;> simp [clearRules, h]
 
 private theorem generate_nested_body_tail
