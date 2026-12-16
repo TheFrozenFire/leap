@@ -1047,6 +1047,22 @@ private theorem scope_save_abstract_wf {s s' : scope_backend.Storage} {e target 
   cases Result.ok_injective returns
   exact { pre with }
 
+/-- Replay `verified_scope_engine.close_atom` on a well-formed store, keeping `TermStoreWF`. -/
+theorem verified_scope_engine.close_atom_src {store : scope_backend.Storage} {e target depth : U32}
+    {out : Option U32 × scope_backend.Storage} {owner : Option InputId} {q rest : Cursor pureSignature}
+    (wf : TermStoreWF store)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures owner) q)
+    (run : (Twin.Body.Kernel.verified_scope_engine.close_atom.i931303122.LeapRefinement.Host.Twin.Bodies.L012_1
+        store e target depth).eval
+      (Twin.Body.Kernel.verified_scope_engine.close_atom.i931303122.LeapRefinement.Host.Twin.Bodies.L012_1
+        store e target depth).entry q = Result.ok (out, rest)) :
+    verified_scope_engine.close_atom scope_backend.Storage.Insts.Leap_kernelScope_storeStore
+      store e target depth = Result.ok out ∧ TermStoreWF out.2 := by
+  rw [CloseT.split] at run
+  exact (Body.mutual_spec (spec := CloseSpec TermStoreWF owner) _
+    (fun _ p => close_atom_member (fun _ h => ⟨h.packed, h.extra, h.free_bounds⟩)
+      scope_intern_wf_replay scope_save_abstract_wf p) () (store, e, target, depth) q out rest run).2 wf legal
+
 /-- Replay `Storage.close` on a well-formed store, keeping `TermStoreWF`. -/
 theorem close_unpacked_src {store : scope_backend.Storage} {e target depth : U32}
     {out : Option U32 × scope_backend.Storage} {owner : Option InputId} {q rest : Cursor pureSignature}
@@ -1055,10 +1071,10 @@ theorem close_unpacked_src {store : scope_backend.Storage} {e target depth : U32
     (run : (Twin.Body.Kernel.scope_backend.Storage.close store e target depth).eval
       (Twin.Body.Kernel.scope_backend.Storage.close store e target depth).entry q = Result.ok (out, rest)) :
     scope_backend.Storage.close store e target depth = Result.ok out ∧
-      TermStoreWF out.2 :=
-  close_atom_of_intern_src (Inv := TermStoreWF)
-    (fun _ h => ⟨h.packed, h.extra, h.free_bounds⟩)
-    scope_intern_wf_replay scope_save_abstract_wf wf legal run
+      TermStoreWF out.2 := by
+  rw [Twin.Body.Kernel.scope_backend.Storage.close.eq_body] at run
+  rw [scope_backend.Storage.close.eq_def]
+  exact verified_scope_engine.close_atom_src wf legal run
 
 
 end Leap.Host.Transfer
