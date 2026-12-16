@@ -35530,10 +35530,10 @@ private theorem block_public_occ_peel {ζ : Sigs} {E : Env ζ}
     simp only [Bind.bind, Option.bind, Roles.denote, Option.map_eq_some_iff] at hheadEq
     obtain ⟨usEv, hfun, rfl⟩ := hheadEq
     have hlsLen : ls.length = J.nlevels := by
-      simp only [Leap.SessionTheory.listToFinFun] at hfun; split at hfun; · assumption; · cases hfun
+      simp only [Leap.EndStatement.listToFinFun] at hfun; split at hfun; · assumption; · cases hfun
     have husLen : us.length = J.nlevels := hls.length_eq.trans hlsLen
     have husEv : ∀ i : Fin J.nlevels, usEv i = ls[i.val]'(by rw [hlsLen]; exact i.isLt) := by
-      simp only [Leap.SessionTheory.listToFinFun] at hfun; split at hfun
+      simp only [Leap.EndStatement.listToFinFun] at hfun; split at hfun
       · cases Option.some.inj hfun; intro i; rfl
       · cases hfun
     have hysLen : ys.length = J.nparams := hys.length_eq.symm.trans hargsLen
@@ -35541,8 +35541,8 @@ private theorem block_public_occ_peel {ζ : Sigs} {E : Env ζ}
     have happs : List.foldl Expr.app (Metalean.Checker.Value.indHeadSpec E η sort usEv).term.wkClosed ys =
         (Metalean.Checker.Value.indHeadSpec E η sort usEv).term.wkClosed.apps dEv := by
       rw [show List.foldl Expr.app (Metalean.Checker.Value.indHeadSpec E η sort usEv).term.wkClosed ys =
-          applyArgs (Metalean.Checker.Value.indHeadSpec E η sort usEv).term.wkClosed ys from rfl,
-        applyArgs_eq_apps _ ys hysLen]
+          Layered.Nbe.Sound.applyArgs (Metalean.Checker.Value.indHeadSpec E η sort usEv).term.wkClosed ys from rfl,
+        Layered.Nbe.Sound.applyArgs_eq_apps _ ys hysLen]
       rfl
     refine ⟨usEv, dEv, ?_, ⟨husLen, ?_⟩, ?_⟩
     · rw [← happs, ← hX]; exact typed
@@ -36316,7 +36316,7 @@ private theorem block_open_frame_of_params {s : parse.Input} {en : nbe.Engine} (
           rw [hslot'] at hpt
           cases Option.some.inj hpt
           have hidsEq : (((P.map OpenBinderT.toGen).take m).map Prod.fst) = (P.map Prod.fst).take m := by
-            rw [← List.map_take, List.map_map, List.map_map]; rfl
+            rw [← List.map_take, List.map_map, ← List.map_take]; rfl
           rw [hidsEq] at hslotAt
           exact ⟨fun lit => block_strings_clean (hstr lit), D, u, hslotAt.1, hslotAt.2.1, hslotAt.2.2.1,
             hslotAt.2.2.2.1, hslotAt.2.2.2.2.symm⟩)
@@ -36577,6 +36577,7 @@ private theorem block_public_entry_host {s cur oState : parse.Input} {k : Model.
     obtain ⟨t, ht, hsig, -⟩ := Model.forall₂_mem_left hden.2.2.2.2.2.2.2.2 hi
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ht
     obtain ⟨i', hi', -, -, hd, hm, hnm⟩ := hreg.2.2.2.1 (Fin.castAdd reg.length ⟨j, hj⟩)
+    simp only [Fin.val_castAdd] at hm
     have hmemEq : memberHeadT b reg j = some (.name (b.types[j]).sig.name) := by
       simp [memberHeadT, hj]
     rw [hmemEq] at hm
@@ -37046,6 +37047,7 @@ private theorem block_public_build_ctors {s cur fState cState : parse.Input}
     obtain ⟨t, ht, hsig, -⟩ := Model.forall₂_mem_left hdenCRows hi
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ht
     obtain ⟨i', hi', -, -, hd, hm, hnm⟩ := hreg.2.2.2.1 (Fin.castAdd reg.length ⟨j, hj⟩)
+    simp only [Fin.val_castAdd] at hm
     have hmemEq : memberHeadT b reg j = some (.name (b.types[j]).sig.name) := by simp [memberHeadT, hj]
     rw [hmemEq] at hm
     have hdEq : hd = .name (b.types[j]).sig.name := Option.some.inj hm.symm
@@ -37372,6 +37374,7 @@ private theorem block_stage_public {s cur fState cState oState out : parse.Input
     obtain ⟨t, ht, hsig, -⟩ := Model.forall₂_mem_left hdenRows hi
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ht
     obtain ⟨i', hi', -, -, hd, hm, hnm⟩ := hreg.2.2.2.1 (Fin.castAdd reg.length ⟨j, hj⟩)
+    simp only [Fin.val_castAdd] at hm
     have hmemEq : memberHeadT b reg j = some (.name (b.types[j]).sig.name) := by simp [memberHeadT, hj]
     rw [hmemEq] at hm
     have hdEq : hd = .name (b.types[j]).sig.name := Option.some.inj hm.symm
