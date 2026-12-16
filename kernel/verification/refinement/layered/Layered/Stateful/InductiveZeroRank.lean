@@ -476,7 +476,8 @@ private theorem peelAllPis_unique {sc : scope_backend.Storage} {e : U32}
       obtain ⟨hd, ht⟩ := ih hrest₂
       exact ⟨by rw [hd], ht⟩
 
-private theorem spineOf_unique {sc : scope_backend.Storage} {e : U32}
+/-- The head and argument spine of a term handle in `sc` are unique. -/
+theorem spineOf_unique {sc : scope_backend.Storage} {e : U32}
     {hd₁ hd₂ : U32} {args₁ args₂ : List U32}
     (h₁ : SpineOf sc e hd₁ args₁) (h₂ : SpineOf sc e hd₂ args₂) :
     hd₁ = hd₂ ∧ args₁ = args₂ := by
@@ -519,9 +520,10 @@ private theorem spineLoopOf (sc : scope_backend.Storage) :
     have hview := view_node_app_eq read hcell
     cases hview
 
-private theorem terms_spine_SpineOf {t : term.Terms} {e h : U32} {args : small_args.Arguments}
+/-- `term.Terms.spine` returns a well-formed `Arguments` buffer whose entries form the `SpineOf` argument list of `e`. -/
+theorem terms_spine_SpineOf {t : term.Terms} {e h : U32} {args : small_args.Arguments}
     (hs : term.Terms.spine t e = .ok (h, args)) :
-    SpineOf t.scope e h (argsVal args) := by
+    ArgsOK args ∧ SpineOf t.scope e h (argsVal args) := by
   unfold term.Terms.spine verified_structural.spine at hs
   obtain ⟨a0, hnew, hs⟩ := bind_eq_ok hs
   obtain ⟨hok0, hv0⟩ := args_new hnew
@@ -530,12 +532,12 @@ private theorem terms_spine_SpineOf {t : term.Terms} {e h : U32} {args : small_a
   obtain ⟨hEq, argsEq⟩ := Prod.mk.inj (Result.ok_injective hs)
   obtain ⟨extra, hok1, hspine, hval⟩ :=
     spineLoopOf t.scope e a0 (head1, a1) hloop hok0
-  obtain ⟨_, hv2⟩ := args_reverse hok1 hrev
+  obtain ⟨hok2, hv2⟩ := args_reverse hok1 hrev
   have hva2 : argsVal a2 = extra := by
     rw [hv2, hval, hv0]
     simp
   rw [← hEq, ← argsEq]
-  simpa [hva2] using hspine
+  exact ⟨hok2, by simpa [hva2] using hspine⟩
 
 private theorem scanFieldLoop0Terms (t : term.Terms) :
     ∀ (cur out : U32),
@@ -1313,7 +1315,7 @@ theorem zero_rank_scan_field_spec {t : term.Terms} {g : Usize} {ti bi : U32}
   obtain ⟨tTailBound, tPis, peelT⟩ := scanFieldLoop0Terms t ti tTail loop0Call ht hti
   peel hcall as ⟨pT, spineT⟩
   obtain ⟨th, tArgs⟩ := pT
-  have spineTSpec : SpineOf t.scope tTail th (argsVal tArgs) := terms_spine_SpineOf spineT
+  have spineTSpec : SpineOf t.scope tTail th (argsVal tArgs) := (terms_spine_SpineOf spineT).2
   obtain ⟨thBound, _, _⟩ := terms_spine_bounds ht tTailBound spineT
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hcall
   peel hcall as ⟨nvTh, readTh⟩
@@ -1333,7 +1335,7 @@ theorem zero_rank_scan_field_spec {t : term.Terms} {g : Usize} {ti bi : U32}
   have hvExtra : v.val = extra := by simpa [alloc.vec.Vec.new] using hv
   peel hcall as ⟨pB, spineB⟩
   obtain ⟨bh, bArgs⟩ := pB
-  have spineBSpec : SpineOf t.scope bTail bh (argsVal bArgs) := terms_spine_SpineOf spineB
+  have spineBSpec : SpineOf t.scope bTail bh (argsVal bArgs) := (terms_spine_SpineOf spineB).2
   obtain ⟨bhBound, bArgsOK, bArgsBound⟩ := terms_spine_bounds ht bTailBound spineB
   peel hcall as ⟨nvBh, readBh⟩
   obtain ⟨matched, matchedCall, hcall⟩ := bind_eq_ok hcall
