@@ -22,55 +22,7 @@ open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Accessors Leap.S
 
 namespace Layered.Check
 
-/-! ### Source replay for `Terms.apps`, `Terms.spine`, `bitwise_function`, `fix_functional` -/
-
-private theorem term_apps_loop_srcP {t : term.Terms} {f : U32}
-    {iter : core.slice.iter.Iter U32} {out : U32 × term.Terms}
-    {o : Option InputId} {q rest : Cursor pureSignature}
-    (store : StoreOK t.u.levels t.scope) (levels : LevelArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.term.Terms.apps_loop iter t f).eval
-      (Twin.Body.Kernel.term.Terms.apps_loop iter t f).entry q = Result.ok (out, rest)) :
-    term.Terms.apps_loop iter t f = Result.ok out := by
-  rw [Twin.Body.Kernel.term.Terms.apps_loop.eq_body] at run
-  refine Body.mutual_spec
-    (spec := fun (_ : Unit) (p : core.slice.iter.Iter U32 × term.Terms × U32)
-      qc (out : U32 × term.Terms) _ =>
-      StoreOK p.2.1.u.levels p.2.1.scope → LevelArenaWF p.2.1.u.levels →
-      AllReplies (LegalReply pureSessionProgram.closures o) qc →
-      term.Terms.apps_loop p.1 p.2.1 p.2.2 = Result.ok out)
-    _ ?_ () (iter, t, f) q out rest run store levels legal
-  intro _ ⟨iter, t, f⟩ calls ih q out rest run store levels legal
-  dsimp only at run ⊢
-  rw [term.Terms.apps_loop.eq_def]
-  obtain ⟨⟨next, tail⟩, nextRun, run⟩ := bind_lift_ok run
-  rw [nextRun, bind_ok]
-  cases next with
-  | none => exact (MBody.evalWith_lift_ok run).1
-  | some arg =>
-    obtain ⟨⟨f', t'⟩, mid, appRun, run⟩ := bind_body_ok run
-    rw [Twin.Body.Kernel.term.Terms.app.eq_body] at appRun
-    have nodeEq := Leap.Host.Transfer.term.Terms.node_src store.terms.store levels.mem
-      legal appRun
-    have appEq : t.app f arg = Result.ok (f', t') := nodeEq
-    obtain ⟨store', _, hu', _⟩ := terms_node_store_ok store nodeEq
-    obtain ⟨_, cut⟩ := body_prefix _ _ appRun
-    simp only [appEq, bind_ok, Aeneas.Std.uncurry_apply_pair]
-    exact ih () (tail, t', f') mid out rest (MBody.evalWith_call_ok run)
-      store' (hu'.symm ▸ levels) (allReplies_suffix (cut ▸ legal))
-
-theorem term_apps_srcP {t : term.Terms} {f : U32} {args : Slice U32}
-    {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
-    (store : StoreOK t.u.levels t.scope) (levels : LevelArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.term.Terms.apps t f args).eval
-      (Twin.Body.Kernel.term.Terms.apps t f args).entry q = Result.ok (out, rest)) :
-    t.apps f args = Result.ok out := by
-  rw [Twin.Body.Kernel.term.Terms.apps.eq_body] at run
-  rw [term.Terms.apps.eq_def]
-  obtain ⟨_, iter, run⟩ := body_bind_lift_ok run
-  rw [iter, bind_ok]
-  exact term_apps_loop_srcP store levels legal run
+/-! ### Source replay for `Terms.spine`, `bitwise_function`, `fix_functional` -/
 
 theorem term_spine_srcP {t : term.Terms} {e : U32}
     {out : U32 × small_args.Arguments} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -249,7 +201,7 @@ theorem app {rows Δ} {v w : native.Verifier} {f r : U32} {args : Slice U32}
   have src : native.Verifier.app v f args = Result.ok (r, w) := by
     unfold native.Verifier.app
     obtain ⟨⟨i, t⟩, _, ha, call⟩ := body_bind_ok call
-    have haEq := term_apps_srcP hv.store hv.levels legal ha
+    have haEq := Leap.Host.Transfer.term.Terms.apps_src hv.store.terms.store hv.levels.mem legal ha
     rw [haEq, bind_ok]
     exact (body_lift_ok call).1
   exact VF.app hv src hf hargs

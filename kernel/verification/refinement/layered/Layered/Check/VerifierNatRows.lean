@@ -896,41 +896,6 @@ private theorem schema_holdP {rows Δ v w ctx ty lhs rhs} {o : Option InputId}
   dsimp only at hb
   exact ⟨step, hvs rfl, by rw [hwEq, hb]; exact ⟨rfl, rfl⟩⟩
 
-private theorem schema_apps_loop_srcP {t : term.Terms} {f : U32}
-    {iter : core.slice.iter.Iter U32} {out : U32 × term.Terms}
-    {o : Option InputId} {q rest : Cursor pureSignature}
-    (store : StoreOK t.u.levels t.scope) (levels : LevelArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.term.Terms.apps_loop iter t f).eval
-      (Twin.Body.Kernel.term.Terms.apps_loop iter t f).entry q = Result.ok (out, rest)) :
-    term.Terms.apps_loop iter t f = Result.ok out := by
-  rw [Twin.Body.Kernel.term.Terms.apps_loop.eq_body] at run
-  refine Body.mutual_spec
-    (spec := fun (_ : Unit) (p : core.slice.iter.Iter U32 × term.Terms × U32)
-      qc (out : U32 × term.Terms) _ =>
-      StoreOK p.2.1.u.levels p.2.1.scope → LevelArenaWF p.2.1.u.levels →
-      AllReplies (LegalReply pureSessionProgram.closures o) qc →
-      term.Terms.apps_loop p.1 p.2.1 p.2.2 = Result.ok out)
-    _ ?_ () (iter, t, f) q out rest run store levels legal
-  intro _ ⟨iter, t, f⟩ calls ih q out rest run store levels legal
-  dsimp only at run ⊢
-  rw [term.Terms.apps_loop.eq_def]
-  obtain ⟨⟨next, tail⟩, nextRun, run⟩ := bind_lift_ok run
-  rw [nextRun, bind_ok]
-  cases next with
-  | none => exact (MBody.evalWith_lift_ok run).1
-  | some arg =>
-    obtain ⟨⟨f', t'⟩, mid, appRun, run⟩ := bind_body_ok run
-    rw [Twin.Body.Kernel.term.Terms.app.eq_body] at appRun
-    have nodeEq := Leap.Host.Transfer.term.Terms.node_src store.terms.store levels.mem
-      legal appRun
-    have appEq : t.app f arg = Result.ok (f', t') := nodeEq
-    obtain ⟨store', _, hu', _⟩ := terms_node_store_ok store nodeEq
-    obtain ⟨_, cut⟩ := body_prefix _ _ appRun
-    simp only [appEq, bind_ok, Aeneas.Std.uncurry_apply_pair]
-    exact ih () (tail, t', f') mid out rest (MBody.evalWith_call_ok run)
-      store' (hu'.symm ▸ levels) (allReplies_suffix (cut ▸ legal))
-
 private theorem schema_cP {rows Δ v w n e} {o : Option InputId} {q rest : Cursor pureSignature}
     (state : VS rows Δ v) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (call : (Twin.Body.Kernel.native.Verifier.c v n).eval
@@ -1022,12 +987,7 @@ private theorem schema_appP {rows Δ v w fn e args fnRaw argsRaw}
   have src : native.Verifier.app v fn args = Result.ok (e, w) := by
     unfold native.Verifier.app
     obtain ⟨⟨i, t⟩, _, ha, call⟩ := body_bind_ok call
-    rw [Twin.Body.Kernel.term.Terms.apps.eq_body] at ha
-    have haEq : v.en.t.apps fn args = Result.ok (i, t) := by
-      rw [term.Terms.apps.eq_def]
-      obtain ⟨_, iter, ha⟩ := body_bind_lift_ok ha
-      rw [iter, bind_ok]
-      exact schema_apps_loop_srcP state.store state.levels legal ha
+    have haEq := Leap.Host.Transfer.term.Terms.apps_src state.store.terms.store state.levels.mem legal ha
     rw [haEq, bind_ok]
     exact (body_lift_ok call).1
   exact schema_app state fnRead argsRead src
