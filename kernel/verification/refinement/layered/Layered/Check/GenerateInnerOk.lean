@@ -208,7 +208,7 @@ theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Che
   rcases hb hb0 with h | h | ⟨h1, c0, rc, hc0, hr, hf⟩
   · left; rw [ht4] at h; exact h
   · exact .inr (.inl h)
-  · obtain ⟨rbP, gs, fqs, fields, -, -, -⟩ := hf
+  · obtain ⟨rbP, gs, fqs, fields, -, -⟩ := hf
     exact .inr (.inr ⟨h1, c0, rc, hc0, by rw [ht4] at hr; exact hr, rbP, gs, fqs, fields⟩)
 
 
