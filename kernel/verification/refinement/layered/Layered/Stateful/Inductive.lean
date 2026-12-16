@@ -7986,10 +7986,10 @@ private theorem nested_replace_ctors_loop_mapping (baseInds : List inductive.Ind
           have htakeC' : ((back { c2 with d := { c2.d with ty := ty' } }).val.take baseCtorMeta.length).map
               (fun c => (c.d.name, c.d.unsafe_)) = baseCtorMeta := by
             rw [List.map_take, hMetaEq, ← List.map_take]; exact htakeC
-          have hcm' : ((back { c2 with d := { c2.d with ty := _ } }).val.drop baseCtorMeta.length).map (·.d.name) =
+          have hcm' : ((back { c2 with d := { c2.d with ty := ty' } }).val.drop baseCtorMeta.length).map (·.d.name) =
               mid.ctor_mapping.val.map Prod.fst := by
             rw [List.map_drop, hNamesEq, ← List.map_drop]; exact hcm
-          have hcFlags' : ∀ c ∈ (back { c2 with d := { c2.d with ty := _ } }).val.drop baseCtorMeta.length,
+          have hcFlags' : ∀ c ∈ (back { c2 with d := { c2.d with ty := ty' } }).val.drop baseCtorMeta.length,
               c.d.unsafe_ = u ∧ c.d.«partial» = false := by
             intro c hc
             rw [hset] at hc
@@ -11061,8 +11061,8 @@ private theorem recursiveArgumentLoopTermFrame {keeps : term.Terms → term.Term
             exact sub
           exact laws.trans step2 hsubF
       all_goals
-        obtain ⟨⟨o, after⟩, appCall, chose⟩ := bind_eq_ok chose
-        dsimp only [Prod.casesOn] at chose
+        obtain ⟨w, appCall, chose⟩ := bind_eq_ok chose
+        obtain ⟨o, after⟩ := w
         have hckEq := Layered.Check.ind_app_checker appCall
         subst hckEq
         obtain ⟨_, _, chose⟩ := bind_eq_ok chose
@@ -46256,9 +46256,9 @@ private theorem block_nested_unsafe_closed {reply : env.Environment → DeclMapR
        obtain ⟨d, h1, h2⟩ := hTables3.2.2.2.2.2.2.2.2 i k hi (by rwa [← hEvKeys])
        exact ⟨d, by unfold keyDisplay at h1 ⊢; rwa [hEvNames], by rwa [hEvNames]⟩⟩
   have hCtxEq3 : fc.input3.context = cur.context := by
-    have h1 := nested_new_terms_only fc.opening
-    have h2 := nested_replace_ctors_block_input_frame fc.replaced
-    have h3 := nested_recursor_names_block_input_frame fc.allocation
+    have h1 : fc.input1.context = cur.context := by rw [nested_new_terms_only fc.opening]
+    have h2 : fc.input2.context = fc.input1.context := (nested_replace_ctors_context_eq fc.replaced).1
+    have h3 : fc.input3.context = fc.input2.context := (nested_recursor_names_context_eq fc.allocation).1
     rw [h3, h2, h1]
   have hEE : EnvOK entry.t entry.env entry.context g.rows :=
     { table := hEnvRowsE
@@ -46295,7 +46295,7 @@ private theorem block_nested_unsafe_closed {reply : env.Environment → DeclMapR
           rw [hvis]
           congr 1; funext i
           split_ifs with hif
-          · congr 1
+          · apply congrArg (· >>= _)
             unfold storage.Map.contains_key
             change (do let item ← lookupDeclInMap fc.ev.decls n; .ok (core.option.Option.is_some item)) =
                    (do let item ← lookupDeclInMap fc.input3.env.decls n; .ok (core.option.Option.is_some item))
@@ -47125,7 +47125,7 @@ private theorem block_generate_during_save_core {s₀ s entry out : parse.Input}
       have hsc7 : t7.scope = before3.t.scope := hbk7.1
       have hS5Fin : BlockStageCoreDuringSave s₀ s saved g entry (rowsAfter g.rows ([] ++ formersRows ++ ctorsRows))
           { before3 with t := t7, env := e7 } end3.en.s :=
-        BlockStageCoreAt.of_terms_growth (mode := .saved s entry saved) hS5Fr
+        BlockStageCoreAt.of_terms_growth (mode := .saved s entry saved) (rows := rows) hS5Fr
           ht7Phys htNames7 hpre37
           hbk7.2
           (checkerPackedBases.level (hEnd3T ▸ hlv))
@@ -47163,10 +47163,10 @@ private theorem block_generate_during_save_core {s₀ s entry out : parse.Input}
   obtain ⟨hck4T, hck4E, -⟩ := checker_with_safety_fields hStart4
   obtain ⟨hEnd4, hpre4, hEnv4, hGenOK⟩ := recursor_declarations_sim hck4
     (fun ind hind => by
-      have h0 : DeclHandlesIn t7 ind := declHandlesIn_of_prefix (hwf.1 ind (by simpa [vec_deref_val] using hind)).1 phys0.terms phys5.terms hExt05.1
+      have h0 : IndHandlesIn t7 ind := declHandlesIn_of_prefix (hwf.1 ind hind).1 phys0.terms phys5.terms hExt05.1
       rwa [hck4T])
     (fun c hc => by
-      have h0 : DeclHandlesIn t7 c := declHandlesIn_of_prefix (hwf.2 c (by simpa [vec_deref_val] using hc)).1 phys0.terms phys5.terms hExt05.1
+      have h0 : CtorHandlesIn t7 c := declHandlesIn_of_prefix (hwf.2 c hc).1 phys0.terms phys5.terms hExt05.1
       rwa [hck4T])
     (fun sh hsh o ho e n he => hck4T.symm ▸ (hShapeBounds2 sh hsh o ho e n he).trans_le hTermLe25)
     (fun n hn => hck4E.symm ▸ (hauxBounds n hn).trans_le hNameLe05)
@@ -47379,8 +47379,8 @@ private theorem nested_unsafe_after_save_stage_fields {cur i1 i2 i3 genOut lvlOu
     (hRestSh : restOut = { lvlOut with t := restOut.t })
     (hRestEnvNames : restoredEnv.names = restOut.env.names)
     (hRestEnvMap : restoredEnv.name_map = restOut.env.name_map)
-    (hRefSh : i4 = { restOut with env := restoredEnv, transaction_failed := i3.transaction_failed,
-      context := i4.context, generations := i4.generations })
+    (hRefSh : i4 = { { restOut with env := restoredEnv, transaction_failed := i3.transaction_failed } with
+        context := i4.context, generations := i4.generations })
     (hSh5 : i5 = { i4 with t := i5.t }) :
     StageInputFields cur i5 ∧ NamesGrow cur.env i5.env := by
   refine ⟨?_, ?_⟩
@@ -47683,7 +47683,7 @@ private theorem nested_unsafe_after_save {reply : env.Environment → DeclMapRep
         have hfin := Result.ok_injective finish
         rw [← hfin]
         dsimp only
-        rw [← hdeclsEq]
+        rw [hdeclsEq]
         exact hsize
     have h5 : fc.input5.env.decls = fc.input4.env.decls := by rw [hShape5]
     have h03 : DeclCountGrowth cur.env fc.input3.env 0 := DeclCountGrowth.of_decls (by rw [h3, h2, h1])
@@ -48024,7 +48024,7 @@ private theorem BlockStageCore.install_rules {s₀ cur out : parse.Input} {g : R
       frame := by rw [hsh]; exact h.frame
       kept := by rw [hsh]; exact h.kept
       marks :=
-        { holders := hho.trans h.marks.holders
+        { holders := by rw [hho]; exact h.marks.holders
           savedUndo := by rw [hsu]; exact h.marks.savedUndo
           journaled := hj _ h.marks.journaled
           readers := by rw [hsh]; exact h.marks.readers
@@ -48053,7 +48053,8 @@ private theorem BlockStageCore.install_rules {s₀ cur out : parse.Input} {g : R
               rw [hvis]
               congr 1; funext i
               split_ifs with hif
-              · unfold storage.Map.contains_key
+              · apply congrArg (· >>= _)
+                unfold storage.Map.contains_key
                 change (do let x ← lookupDeclInMap mid.env.decls n; .ok (core.option.Option.is_some x)) =
                        (do let x ← lookupDeclInMap cur.env.decls n; .ok (core.option.Option.is_some x))
                 rw [hpOut'.envRows.map n, h.store.envRows.map n]
@@ -48976,58 +48977,58 @@ private theorem restore_nonconst_step {nst : inductive.Nested} {recmap : Slice (
       | .App f a =>
         let (r1, inp1) ← inductive.Nested.restore nst inp f recmap
         match r1 with
-        | .Err e1 => Result.ok (core.result.Result.Err e1, inp1)
         | .Ok v1 =>
           let (r2, inp2) ← inductive.Nested.restore nst inp1 a recmap
           match r2 with
-          | .Err e2 => Result.ok (core.result.Result.Err e2, inp2)
           | .Ok v2 =>
             let (outH, tOut) ← term.Terms.node inp2.t (.App v1 v2)
             Result.ok (core.result.Result.Ok outH, { inp2 with t := tOut })
+          | .Err _ => Result.ok (r2, inp2)
+        | .Err _ => Result.ok (r1, inp1)
       | .Lam a b =>
         let (r1, inp1) ← inductive.Nested.restore nst inp a recmap
         match r1 with
-        | .Err e1 => Result.ok (core.result.Result.Err e1, inp1)
         | .Ok v1 =>
           let (r2, inp2) ← inductive.Nested.restore nst inp1 b recmap
           match r2 with
-          | .Err e2 => Result.ok (core.result.Result.Err e2, inp2)
           | .Ok v2 =>
             let (outH, tOut) ← term.Terms.node inp2.t (.Lam v1 v2)
             Result.ok (core.result.Result.Ok outH, { inp2 with t := tOut })
+          | .Err _ => Result.ok (r2, inp2)
+        | .Err _ => Result.ok (r1, inp1)
       | .Pi a b =>
         let (r1, inp1) ← inductive.Nested.restore nst inp a recmap
         match r1 with
-        | .Err e1 => Result.ok (core.result.Result.Err e1, inp1)
         | .Ok v1 =>
           let (r2, inp2) ← inductive.Nested.restore nst inp1 b recmap
           match r2 with
-          | .Err e2 => Result.ok (core.result.Result.Err e2, inp2)
           | .Ok v2 =>
             let (outH, tOut) ← term.Terms.node inp2.t (.Pi v1 v2)
             Result.ok (core.result.Result.Ok outH, { inp2 with t := tOut })
+          | .Err _ => Result.ok (r2, inp2)
+        | .Err _ => Result.ok (r1, inp1)
       | .Let a v b =>
         let (r1, inp1) ← inductive.Nested.restore nst inp a recmap
         match r1 with
-        | .Err e1 => Result.ok (core.result.Result.Err e1, inp1)
         | .Ok v1 =>
           let (r2, inp2) ← inductive.Nested.restore nst inp1 v recmap
           match r2 with
-          | .Err e2 => Result.ok (core.result.Result.Err e2, inp2)
           | .Ok v2 =>
             let (r3, inp3) ← inductive.Nested.restore nst inp2 b recmap
             match r3 with
-            | .Err e3 => Result.ok (core.result.Result.Err e3, inp3)
             | .Ok v3 =>
               let (outH, tOut) ← term.Terms.node inp3.t (.Let v1 v2 v3)
               Result.ok (core.result.Result.Ok outH, { inp3 with t := tOut })
+            | .Err _ => Result.ok (r3, inp3)
+          | .Err _ => Result.ok (r2, inp2)
+        | .Err _ => Result.ok (r1, inp1)
       | .Proj o i s =>
         let (r1, inp1) ← inductive.Nested.restore nst inp s recmap
         match r1 with
-        | .Err e1 => Result.ok (core.result.Result.Err e1, inp1)
         | .Ok v1 =>
           let (outH, tOut) ← term.Terms.node inp1.t (.Proj o i v1)
           Result.ok (core.result.Result.Ok outH, { inp1 with t := tOut })
+        | .Err _ => Result.ok (r1, inp1)
       | _ =>
         let s3 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref inp.t
         let nd ← scope_backend.Storage.unpack s3 e
@@ -49053,7 +49054,6 @@ private theorem restore_nonconst_step {nst : inductive.Nested} {recmap : Slice (
     | _ => exact (Result.ok_injective hs1).symm
   rw [hs1Eq] at hcall
   cases inp
-  dsimp only [Prod.casesOn] at hcall
   exact hcall
 
 private theorem restore_exposed_hasConst {entry : parse.Input} {saved : env.SavedDecls}
@@ -49137,66 +49137,65 @@ private theorem restore_exposed_hasConst {entry : parse.Input} {saved : env.Save
         ∃ rOut, RawTermDenotes (termCell outInp.t.scope) val rOut ∧ rawHasConst target rOut = true := by
       intro t1 aux nf rNf hs3Eq hauxNz hext1 ht1 hrNf hhasNf
       rw [hs3Eq] at hs1
-      dsimp only [Prod.casesOn] at hs1
-      have hauxNe : aux ≠ 0#u32 := fun heq => hauxNz (congrArg UScalar.val heq)
-      split_ifs at hs1 with hauxIf
-      · obtain ⟨s4, hs4, hs1⟩ := bind_eq_ok hs1
-        have hs4v := args_deref hargsOK hs4
-        have hlenGe : ¬ (Slice.len s4 < nst.np) := by
-          intro hlt
-          have h1 : s4.val.length < nst.np.val := by simpa [Slice.len] using hlt
-          rw [hs4v, hrArgs.length_eq] at h1; omega
-        simp only [hlenGe, ↓reduceIte] at hs1
-        obtain ⟨⟨tmpl, inp1⟩, hbind, hs1⟩ := bind_eq_ok hs1
-        have hlen1 := terms_prefix_lens ht.terms ht1.terms hext1.1
-        have hnst1 : NestedWF nst { inp with t := t1 } := hnst.grow_bounds hlen1.1 hlen1.2 (Nat.le_refl _)
-        obtain ⟨hstepB, hrTmpl⟩ := Layered.Check.nested_bind_raw ht1.terms.store hsmall
-          ((hopen.grow hext1.2.2.1 (LocalsGrow.refl _)).1) hrNf hbind
-        obtain ⟨hshB, htB, hpreB, hbackB, hbaseB, -, hnamesB, -⟩ :=
-          nested_bind_storage_frame ht1.terms hnst1.terms (rawTermDenotes_lt ht1.terms.store.terms.store hrNf) hbind
-        have ht1Core : RepStoreCoreDuringSave entry saved inp1 rows := by
-          have h0 := ht1.of_terms_growth htB (hnamesB ht1.termNames) hpreB hbackB hbaseB.2.2.2.2.2.2.2.2
-          rwa [← hshB] at h0
-        have hextB : ArenasExtend { inp with t := t1 } inp1 := by
-          have h0 := arenasExtend_terms_of_prefix (s := { inp with t := t1 }) ht1.terms htB hpreB
-          rwa [← hshB] at h0
-        have hlenB := terms_prefix_lens ht1.terms ht1Core.terms hextB.1
-        have hnstB : NestedWF nst inp1 := hnst1.grow_bounds hlenB.1 hlenB.2 (by rw [hshB])
-        obtain ⟨s5, hs5, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨s6, hs6, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨iter6, hiter6, hs1⟩ := bind_eq_ok hs1
-        unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter6
-        cases Result.ok_injective hiter6
-        obtain ⟨⟨rLoop, inp2⟩, hloop, hs1⟩ := bind_eq_ok hs1
-        cases Result.ok_injective hs1
-        cases Result.ok_injective hcall
-        have hs5v := args_deref hargsOK hs5
-        have hs6Len : (sliceRest iter6).length = pqs.length := by
-          have hlenS6 : s6.val.length = nst.np.val := by
-            unfold core.slice.index.Slice.index core.slice.index.SliceIndexRangeToUsizeSlice at hs6
-            simp only [core.slice.index.SliceIndexRangeToUsizeSlice.index] at hs6
-            split at hs6
-            · cases Result.ok_injective hs6
-              simp [Slice.from_val, hs5v, hrArgs.length_eq, hlen]
-            · cases hs6
-          simpa [sliceRest, hnpLen] using hlenS6
-        have hs6Mem : ∀ x ∈ sliceRest iter6, x.val < termLen inp1.t.scope := fun x hx => by
-          have hx' : x ∈ s6.val := by simpa [sliceRest] using hx
-          have hxm : x ∈ s5.val := by
-            unfold core.slice.index.Slice.index core.slice.index.SliceIndexRangeToUsizeSlice at hs6
-            simp only [core.slice.index.SliceIndexRangeToUsizeSlice.index] at hs6
-            split at hs6
-            · cases Result.ok_injective hs6; exact List.mem_of_mem_take hx'
-            · cases hs6
-          exact (hargsB x (hs5v ▸ hxm)).trans_le (hlen1.1.trans hlenB.1)
-        obtain ⟨hsh2, hext2, ht2, rOut, hrOut, hhasOut⟩ :=
-          restore_loop_bodyHasConst recmap target _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hloop
-            ht1Core hnstB (by rw [hshB]; exact hrm) hargsOK
-            (fun a ha => (hargsB a ha).trans_le (hlen1.1.trans hlenB.1)) hs6Mem
-            ⟨bindRaw true pqs rNf, hrTmpl, by rw [hs6Len]; exact rawBodyHasConst_bindRaw_true target pqs hhasNf⟩
-        exact ⟨hsh2.trans (congrArg (fun x : parse.Input => { x with t := outInp.t }) hshB),
-          (hext1.trans hextB).trans hext2, ht2, rOut, hrOut, hhasOut⟩
-      · exfalso; exact hauxIf (bne_iff_ne.mpr hauxNe)
+      have hauxNe0 : (aux != 0#u32) = true := bne_iff_ne.mpr (fun heq => hauxNz (congrArg UScalar.val heq))
+      change (if (aux != 0#u32) = true then _ else _) = _ at hs1
+      rw [if_pos hauxNe0] at hs1
+      obtain ⟨s4, hs4, hs1⟩ := bind_eq_ok hs1
+      have hs4v := args_deref hargsOK hs4
+      have hlenGe : ¬ (Slice.len s4 < nst.np) := by
+        intro hlt
+        have h1 : s4.val.length < nst.np.val := by simpa [Slice.len] using hlt
+        rw [hs4v, hrArgs.length_eq] at h1; omega
+      simp only [hlenGe, ↓reduceIte] at hs1
+      obtain ⟨⟨tmpl, inp1⟩, hbind, hs1⟩ := bind_eq_ok hs1
+      have hlen1 := terms_prefix_lens ht.terms ht1.terms hext1.1
+      have hnst1 : NestedWF nst { inp with t := t1 } := hnst.grow_bounds hlen1.1 hlen1.2 (Nat.le_refl _)
+      obtain ⟨hstepB, hrTmpl⟩ := Layered.Check.nested_bind_raw ht1.terms.store hsmall
+        ((hopen.grow hext1.2.2.1 (LocalsGrow.refl _)).1) hrNf hbind
+      obtain ⟨hshB, htB, hpreB, hbackB, hbaseB, -, hnamesB, -⟩ :=
+        nested_bind_storage_frame ht1.terms hnst1.terms (rawTermDenotes_lt ht1.terms.store.terms.store hrNf) hbind
+      have ht1Core : RepStoreCoreDuringSave entry saved inp1 rows := by
+        have h0 := ht1.of_terms_growth htB (hnamesB ht1.termNames) hpreB hbackB hbaseB.2.2.2.2.2.2.2.2
+        rwa [← hshB] at h0
+      have hextB : ArenasExtend { inp with t := t1 } inp1 := by
+        have h0 := arenasExtend_terms_of_prefix (s := { inp with t := t1 }) ht1.terms htB hpreB
+        rwa [← hshB] at h0
+      have hlenB := terms_prefix_lens ht1.terms ht1Core.terms hextB.1
+      have hnstB : NestedWF nst inp1 := hnst1.grow_bounds hlenB.1 hlenB.2 (by rw [hshB])
+      obtain ⟨s5, hs5, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨s6, hs6, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨iter6, hiter6, hs1⟩ := bind_eq_ok hs1
+      unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter6
+      cases Result.ok_injective hiter6
+      obtain ⟨⟨rLoop, inp2⟩, hloop, hs1⟩ := bind_eq_ok hs1
+      cases Result.ok_injective hs1
+      cases Result.ok_injective hcall
+      have hs5v := args_deref hargsOK hs5
+      have hs6Len : (sliceRest iter6).length = pqs.length := by
+        have hlenS6 : s6.val.length = nst.np.val := by
+          unfold core.slice.index.Slice.index core.slice.index.SliceIndexRangeToUsizeSlice at hs6
+          simp only [core.slice.index.SliceIndexRangeToUsizeSlice.index] at hs6
+          split at hs6
+          · cases Result.ok_injective hs6
+            simp [Slice.from_val, hs5v, hrArgs.length_eq, hlen]
+          · cases hs6
+        simpa [sliceRest, hnpLen] using hlenS6
+      have hs6Mem : ∀ x ∈ sliceRest iter6, x.val < termLen inp1.t.scope := fun x hx => by
+        have hx' : x ∈ s6.val := by simpa [sliceRest] using hx
+        have hxm : x ∈ s5.val := by
+          unfold core.slice.index.Slice.index core.slice.index.SliceIndexRangeToUsizeSlice at hs6
+          simp only [core.slice.index.SliceIndexRangeToUsizeSlice.index] at hs6
+          split at hs6
+          · cases Result.ok_injective hs6; exact List.mem_of_mem_take hx'
+          · cases hs6
+        exact (hargsB x (hs5v ▸ hxm)).trans_le (hlen1.1.trans hlenB.1)
+      obtain ⟨hsh2, hext2, ht2, rOut, hrOut, hhasOut⟩ :=
+        restore_loop_bodyHasConst recmap target _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hloop
+          ht1Core hnstB (by rw [hshB]; exact hrm) hargsOK
+          (fun a ha => (hargsB a ha).trans_le (hlen1.1.trans hlenB.1)) hs6Mem
+          ⟨bindRaw true pqs rNf, hrTmpl, by rw [hs6Len]; exact rawBodyHasConst_bindRaw_true target pqs hhasNf⟩
+      exact ⟨hsh2.trans (congrArg (fun x : parse.Input => { x with t := outInp.t }) hshB),
+        (hext1.trans hextB).trans hext2, ht2, rOut, hrOut, hhasOut⟩
     rcases hTarget with ⟨base, rBase, hmapSome, hrBase0, hbaseConst⟩ | ⟨hmapNone, aux, hctorSome⟩
     · rw [hoMap, hmapSome] at hs3
       cases Result.ok_injective hs3
@@ -49913,58 +49912,58 @@ private theorem restore_rec_apps_unmapped {entry : parse.Input} {saved : env.Sav
         | .App f a =>
           let (r1, inp1) ← inductive.Nested.restore nst inp f recmap
           match r1 with
-          | .Err e1 => Result.ok (core.result.Result.Err e1, inp1)
           | .Ok v1 =>
             let (r2, inp2) ← inductive.Nested.restore nst inp1 a recmap
             match r2 with
-            | .Err e2 => Result.ok (core.result.Result.Err e2, inp2)
             | .Ok v2 =>
               let (outH, tOut) ← term.Terms.node inp2.t (.App v1 v2)
               Result.ok (core.result.Result.Ok outH, { inp2 with t := tOut })
+            | .Err _ => Result.ok (r2, inp2)
+          | .Err _ => Result.ok (r1, inp1)
         | .Lam a b =>
           let (r1, inp1) ← inductive.Nested.restore nst inp a recmap
           match r1 with
-          | .Err e1 => Result.ok (core.result.Result.Err e1, inp1)
           | .Ok v1 =>
             let (r2, inp2) ← inductive.Nested.restore nst inp1 b recmap
             match r2 with
-            | .Err e2 => Result.ok (core.result.Result.Err e2, inp2)
             | .Ok v2 =>
               let (outH, tOut) ← term.Terms.node inp2.t (.Lam v1 v2)
               Result.ok (core.result.Result.Ok outH, { inp2 with t := tOut })
+            | .Err _ => Result.ok (r2, inp2)
+          | .Err _ => Result.ok (r1, inp1)
         | .Pi a b =>
           let (r1, inp1) ← inductive.Nested.restore nst inp a recmap
           match r1 with
-          | .Err e1 => Result.ok (core.result.Result.Err e1, inp1)
           | .Ok v1 =>
             let (r2, inp2) ← inductive.Nested.restore nst inp1 b recmap
             match r2 with
-            | .Err e2 => Result.ok (core.result.Result.Err e2, inp2)
             | .Ok v2 =>
               let (outH, tOut) ← term.Terms.node inp2.t (.Pi v1 v2)
               Result.ok (core.result.Result.Ok outH, { inp2 with t := tOut })
+            | .Err _ => Result.ok (r2, inp2)
+          | .Err _ => Result.ok (r1, inp1)
         | .Let a v b =>
           let (r1, inp1) ← inductive.Nested.restore nst inp a recmap
           match r1 with
-          | .Err e1 => Result.ok (core.result.Result.Err e1, inp1)
           | .Ok v1 =>
             let (r2, inp2) ← inductive.Nested.restore nst inp1 v recmap
             match r2 with
-            | .Err e2 => Result.ok (core.result.Result.Err e2, inp2)
             | .Ok v2 =>
               let (r3, inp3) ← inductive.Nested.restore nst inp2 b recmap
               match r3 with
-              | .Err e3 => Result.ok (core.result.Result.Err e3, inp3)
               | .Ok v3 =>
                 let (outH, tOut) ← term.Terms.node inp3.t (.Let v1 v2 v3)
                 Result.ok (core.result.Result.Ok outH, { inp3 with t := tOut })
+              | .Err _ => Result.ok (r3, inp3)
+            | .Err _ => Result.ok (r2, inp2)
+          | .Err _ => Result.ok (r1, inp1)
         | .Proj o i s =>
           let (r1, inp1) ← inductive.Nested.restore nst inp s recmap
           match r1 with
-          | .Err e1 => Result.ok (core.result.Result.Err e1, inp1)
           | .Ok v1 =>
             let (outH, tOut) ← term.Terms.node inp1.t (.Proj o i v1)
             Result.ok (core.result.Result.Ok outH, { inp1 with t := tOut })
+          | .Err _ => Result.ok (r1, inp1)
         | _ =>
           let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref inp.t
           let n ← scope_backend.Storage.unpack s1 e
@@ -50017,10 +50016,10 @@ private theorem restore_rec_apps_unmapped {entry : parse.Input} {saved : env.Sav
           simpa [sliceRest, vec_deref_val, hctorNone] using this
         rw [hoC] at hs3
         cases Result.ok_injective hs3
-        dsimp only [Prod.casesOn] at hs1
+        change (if (0#u32 != 0#u32) = true then _ else _) = _ at hs1
+        rw [if_neg (by decide)] at hs1
         cases Result.ok_injective hs1
         cases inp
-        dsimp only [Prod.casesOn] at hcall
         exact hcall
       | _ => first | (cases hcell'; done) | (obtain ⟨_, hEq⟩ := hcell'; cases hEq)
   intro args
