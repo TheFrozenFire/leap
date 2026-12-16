@@ -18,25 +18,27 @@ namespace Leap.EndStatement
 
 /-! ### Handles and kernel types -/
 
-/-- Logical identifier of a live Rust kernel state object (`Input`) returned by creation calls. -/
+/-- Logical identifier of a live Rust kernel state object (`Input`).
+Fresh logical identifier assigned to each normally returned `Input::new` creation (§1.1). -/
 abbrev InputId := Nat
 
-/-- Logical identifier `(eventIdx, slot)` of an owned transaction checkpoint token. -/
+/-- Fresh logical identifier `(eventIdx, slot)` assigned to each owned checkpoint token (§1.1). -/
 abbrev TokenId := Nat × Nat
 
-/-- Extracted Rust `core::num::NonZeroUsize` type used for worker thread counts. -/
+/-- Extracted `core::num::NonZeroUsize` type. -/
 abbrev NonZeroUsize :=
   _root_.core.num.nonzero.NonZero Usize _root_.core.num.niche_types.NonZeroUsizeInner
 
-/-- Extracted arbitrary-precision unsigned integer type (`num_bigint::BigUint`), modeled as a natural number. -/
+/-- Extracted `num_bigint::BigUint` type (modelled in `Kernel.TypesExternal` as `{ val : Nat }`). -/
 abbrev BigUint := _root_.num_bigint.biguint.BigUint
 
-/-- Extracted kernel error type (`Error<Diagnostic>`) returned when a fallible call refuses. -/
+/-- Extracted kernel error type `Error<Diagnostic>`. -/
 abbrev KernelError := Kernel.error_ast.Error Kernel.error.Diagnostic
 
 /-! ### The public calls (`Call`) and what each returns (`CallReturn`) -/
 
-/-- Read-only inspections of a kernel state: declarations, interned names, universe levels, expression nodes, arena sizes, and module-view queries. -/
+/-- Read-only inspections of one input (§1.1 M4): a row, a name key or text, a level or node
+cell, an arena count, or a view answer. -/
 inductive InspectOp where
   | getDecl (n : U32)
   | nameKey (n : U32)
@@ -50,7 +52,7 @@ inductive InspectOp where
   | repeated (n : U32)
   | viewGeneration
 
-/-- Return type of each read-only inspection operation. -/
+/-- The ABI return of an inspection. -/
 abbrev InspectOp.Ret : InspectOp → Type
   | .getDecl _ => core.result.Result Kernel.env.Decl KernelError
   | .nameKey _ => Kernel.env.NameKey
@@ -64,12 +66,13 @@ abbrev InspectOp.Ret : InspectOp → Type
   | .repeated _ => Bool
   | .viewGeneration => U64
 
-/-- Module-view naming calls: map a display name to its internal declaration name (possibly minting a copy) or back to its display name. -/
+/-- Naming calls of the current view (§1.1 M4): the name to declare a display name under, which
+may mint a copy, and the display name of a name. -/
 inductive ViewCallOp where
   | declarationName (n : U32)
   | displayName (n : U32)
 
-/-- Public API calls modeled for a single-process kernel session (builders, declarations, flush, checkpoints, queries, inspections, view naming, and memory release). -/
+/-- The public calls of one kernel session. -/
 inductive Call where
   -- Tier 1 (M1): creation, builders, declaration submission, flush
   | newInput (threads : NonZeroUsize)
@@ -93,7 +96,7 @@ inductive Call where
   | releaseMem (iid : InputId)
   | takeRelease (iid : InputId)
 
-/-- Dependent return type for each normally returning single-session kernel call. -/
+/-- Dependent ABI return type of every normally returning call (§1.1). -/
 abbrev CallReturn : Call → Type
   | .newInput _          => InputId
   | .strName _ _ _       => U32
@@ -121,7 +124,7 @@ open Leap.EndStatement
 
 /-! ### Transcripts -/
 
-/-- One normally returning public call paired with its return value. -/
+/-- One returned public call in a transcript. -/
 structure Event where
   call : Call
   ret : CallReturn call
@@ -129,7 +132,7 @@ structure Event where
 /-- A return-ordered sequence of completed single-session kernel calls. -/
 abbrev Transcript := List Event
 
-/-- The kernel state identifier targeted by a call, or `none` for `newInput` (which returns its fresh identifier). -/
+/-- The input targeted by a call (`none` for `newInput`, whose created `InputId` is its return). -/
 def Call.targetInput : Call → Option InputId
   | .newInput _ => none
   | .strName iid _ _ | .numName iid _ _ | .level iid _ | .node iid _

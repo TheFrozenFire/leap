@@ -19,7 +19,9 @@ open Model (Name ULevel Term)
 
 /-! ### `Roles`, `Reads`, and `TypedReads` (§1.7) -/
 
-/-- Symbol table mapping surface declaration names to entries of the Metalean environment `E`, alongside inductive metadata (`indDecor`) and a private `PUnit` seed entry used to encode projections. -/
+/-- Maps surface declaration names to entries of the Metalean environment `E`, with inductive metadata (`indDecor`) and a private `PUnit` seed.
+Which component of `E` each declared name is. `E` starts with one private entry, the seed
+`punitEnv`, which the reading of projections uses; no name has a role in it. -/
 structure Roles {ζ : Sigs} (E : Env ζ) where
   seed : Env.Prefix punitEnv E
   coord : Name → Option (RoleCoord (ζ := ζ))
@@ -28,11 +30,12 @@ structure Roles {ζ : Sigs} (E : Env ζ) where
   seedPriv : ∀ n rc, coord n = some rc →
     rc.entryIndex ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map seed.sigs).position
 
-/-- Head reference to the private `PUnit` seed entry at the base of environment `E`. -/
+/-- The seed's `PUnit`, as a head of `E`. -/
 def Roles.seedHead {ζ : Sigs} {E : Env ζ} (ρ : Roles E) : Head ζ (.inductive PUnit.sig) :=
   Head.here.map ρ.seed.sigs
 
-/-- Closed Metalean expression denoted by a symbol-table entry at universe levels `us` (with motive level first for non-`Prop`-only recursors). -/
+/-- The closed term of a role at universe levels `us`; `none` when the number of levels is wrong.
+A recursor that eliminates into every sort takes the motive's level first. -/
 noncomputable def Roles.denote {ζ : Sigs} {E : Env ζ} (ρ : Roles E) {ℓ : Nat} :
     RoleCoord (ζ := ζ) → List (Level ℓ) → Option (Expr ζ ℓ 0)
   | .const _ nl η, us => (listToFinFun us nl).map (.const η)
@@ -56,12 +59,12 @@ noncomputable def Roles.denote {ζ : Sigs} {E : Env ζ} (ρ : Roles E) {ℓ : Na
   | .quotLift η, us => (quotHeadSpec E η .lift us).map HeadSpec.term
   | .quotInd η, us => (quotHeadSpec E η .ind us).map HeadSpec.term
 
-/-- Closed Metalean expression denoted by declared name `n` instantiated at universe levels `us`. -/
+/-- The term of the name `n` at levels `us`. -/
 noncomputable def Roles.head {ζ : Sigs} {E : Env ζ} (ρ : Roles E) {ℓ : Nat}
     (n : Name) (us : List (Level ℓ)) : Option (Expr ζ ℓ 0) :=
   ρ.coord n >>= fun rc => ρ.denote rc us
 
-/-- Unary Peano numeral encoding of a natural-number literal using the declared `Nat.zero` and `Nat.succ`. -/
+/-- A numeric literal is the unary numeral of the declared `Nat`. -/
 noncomputable def Roles.litN {ζ : Sigs} {E : Env ζ} (ρ : Roles E) {ℓ : Nat} :
     Nat → Option (Expr ζ ℓ 0)
   | 0 => ρ.head `Nat.zero List.nil
@@ -70,7 +73,7 @@ noncomputable def Roles.litN {ζ : Sigs} {E : Env ζ} (ρ : Roles E) {ℓ : Nat}
       let n ← ρ.litN k
       pure (.app s n)
 
-/-- Metalean `List Char` encoding of a character list using the declared `List` and `Char` constants. -/
+/-- A list of characters, as a term of the declared `List Char`. -/
 noncomputable def Roles.litL {ζ : Sigs} {E : Env ζ} (ρ : Roles E) {ℓ : Nat} :
     List Char → Option (Expr ζ ℓ 0)
   | [] => do
@@ -85,14 +88,14 @@ noncomputable def Roles.litL {ζ : Sigs} {E : Env ζ} (ρ : Roles E) {ℓ : Nat}
       let tl ← ρ.litL cs
       pure (.app (.app (.app cons ch) (.app ofNat n)) tl)
 
-/-- Metalean encoding of a string literal as `String.ofList` applied to its character list. -/
+/-- A string literal is `String.ofList` of its characters. -/
 noncomputable def Roles.litS {ζ : Sigs} {E : Env ζ} (ρ : Roles E) {ℓ : Nat}
     (s : String) : Option (Expr ζ ℓ 0) := do
   let ofL ← ρ.head `String.ofList List.nil
   let l ← ρ.litL s.toList
   pure (.app ofL l)
 
-/-- Denotation of a surface universe-level tree over parameter names `ps` as a Metalean universe level. -/
+/-- A level tree over the universe parameters `ps` is the level `u`. -/
 inductive ULevel.Denotes (ps : List Name) : ULevel → Level ps.length → Prop where
   | zero : ULevel.Denotes ps .zero .zero
   | succ {l u} : ULevel.Denotes ps l u → ULevel.Denotes ps (.succ l) (.succ u)
@@ -102,7 +105,8 @@ inductive ULevel.Denotes (ps : List Name) : ULevel → Level ps.length → Prop 
       ULevel.Denotes ps (.imax a b) (.imax u v)
   | param (i : Fin ps.length) : ULevel.Denotes ps (.param ps[i]) (.param i)
 
-/-- Relation stating that surface term tree `t` denotes Metalean expression `e` in environment `E` under universe parameters `ps` and local context `Ξ`. -/
+/-- The tree `t` is the term `e` of `E`, under universe parameters `ps` and the local context `Ξ`.
+A tree with a free-variable node has no reading. -/
 inductive Reads {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ps : List Name) :
     {n m : Nat} → LocalTele ζ ps.length n m → Term → Expr ζ ps.length n → Prop where
   | bound {n m} {Ξ : LocalTele ζ ps.length n m} {i : Nat} (h : i < n) :
@@ -148,7 +152,8 @@ inductive Reads {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ps : List Name) :
         (canonicalProjTerm E η ρ.seedHead sSort c hi ls v psRaw
           (splitFields ((d.ctorPerm (.inl sSort) c).toMeta ⟨idx, hlt⟩)) s')
 
-/-- Term tree `t` reads as `r` of type `T` in `E` under `Ξ`, and any other valid reading of `t` is definitionally equal to `r` at type `T`. -/
+/-- `t` reads as `r`, `r` has type `T`, and every other reading of `t` is convertible to `r` at
+`T`. -/
 def TypedReads {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ps : List Name) {n m : Nat}
     (Ξ : LocalTele ζ ps.length n m) (t : Term) (r : Expr ζ ps.length n)
     (T : Expr ζ ps.length m) : Prop :=
@@ -157,7 +162,8 @@ def TypedReads {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ps : List Name) {n m : N
 
 /-! ### Environment extension (`EnvExtends`) -/
 
-/-- Environment `(E₁, ρ₁)` extends `(E₀, ρ₀)` monotonically by appending entries while preserving the base seed, all existing symbol-table bindings, and inductive metadata. -/
+/-- `(E₁, ρ₁)` extends `(E₀, ρ₀)` along an environment prefix preserving the seed, all existing
+role coordinates, and all existing inductive decorations. -/
 def EnvExtends {ζ₀ ζ₁ : Sigs} (E₀ : Env ζ₀) (ρ₀ : Roles E₀) (E₁ : Env ζ₁) (ρ₁ : Roles E₁) : Prop :=
   ∃ ext : Env.Prefix E₀ E₁,
     ρ₁.seed.sigs = Sigs.Prefix.trans ρ₀.seed.sigs ext.sigs ∧

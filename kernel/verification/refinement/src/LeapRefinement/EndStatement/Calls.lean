@@ -627,7 +627,7 @@ def UsesTransactions (A : Call → Prop) : Prop :=
 
 /-! ### Build identity, ABI entries and the consumer alphabet (§§1.1, 5) -/
 
-/-- Identity of a kernel build's source tree, generated Lean extraction, and tool versions recorded in `Generated.stamp`. -/
+/-- Identity of the extracted kernel image: the digests and tools `Generated.stamp` records. -/
 structure KernelImage where
   commit : String
   sourceDigest : String
@@ -638,7 +638,7 @@ structure KernelImage where
   overflowChecks : Bool
   deriving DecidableEq
 
-/-- The exact pinned kernel image (`Generated.stamp`) from which `Kernel.Funs` was extracted into Lean. -/
+/-- The kernel image `Kernel.Funs` is extracted from (`generated/Kernel/Generated.stamp`). -/
 def extractedImage : KernelImage where
   commit := "335557a6e23eac9b0edee62265ee8db932f4a9a9"
   sourceDigest := "d1ef844358f8e20d42043fea69d15b240752113f3a4e2743ef18e577c35dfd6e"
@@ -648,7 +648,9 @@ def extractedImage : KernelImage where
   lean := "leanprover/lean4:v4.36.0"
   overflowChecks := false
 
-/-- Build and binary identity of a compiled executable (source commit, SHA-256, Cargo profile, compiler flags, and runtime Lean version). -/
+/-- Identity of a deployed executable and its build (§5): source pin, executable digest, Cargo
+manifest and lock, profile, exact build command and environment, compiler and target, panic,
+overflow and debug-assertion settings, LTO and codegen units, and the runtime Lean version. -/
 structure ExecutableIdentity where
   sourceCommit : String
   sha256 : String
@@ -665,7 +667,7 @@ structure ExecutableIdentity where
   runtimeLean : String
   deriving DecidableEq
 
-/-- Enumeration of all public Rust entry points exposed by `leap-kernel` that an application can invoke. -/
+/-- A kernel ABI operation, one per public Rust entry point a consumer can call (§1.1). -/
 inductive AbiEntry where
   | inputNew | strName | numName | level | node | declare | flush
   | checkpoint | commitCheckpoint | rollback
@@ -682,19 +684,22 @@ inductive AbiEntry where
   | checkerPool | checkersClone | bindCheckers
   deriving DecidableEq
 
-/-- One application mode's compiled executable paired with the list of kernel entry points it invokes. -/
+/-- One consumer of a build in one `argv[0]` mode: its executable and the kernel ABI entries the
+compiler-derived inventory finds it calls, through every supported entry point. -/
 structure ConsumerBuild where
   mode : String
   executable : ExecutableIdentity
   inventory : List AbiEntry
 
-/-- Deployed Leap build pairing its pinned kernel image with the elaborator/worker and CLI consumer inventories (only `kernel` is read by the soundness theorems). -/
+/-- Identity of a Leap build pairing its kernel image with its elaborator and CLI consumer inventories (only `kernel` is used by the soundness theorems).
+A deployed build (§§1, 5): its kernel image and its two consumers, the elaborator with its
+worker and the `leap` CLI. The two may share an executable. -/
 structure BuildIdentity where
   kernel : KernelImage
   elaborator : ConsumerBuild
   cli : ConsumerBuild
 
-/-- Maps each modeled single-session call constructor to the public Rust entry point it represents. -/
+/-- The ABI entry a call invokes. -/
 def Call.entry : Call → AbiEntry
   | .newInput _ => .inputNew
   | .strName _ _ _ => .strName
@@ -725,11 +730,11 @@ def Call.entry : Call → AbiEntry
   | .releaseMem _ => .releaseCheckingMemory
   | .takeRelease _ => .takeLargeCheckingRelease
 
-/-- Predicate selecting the single-session calls whose Rust entry points appear in either consumer inventory of build `b`. -/
+/-- `LeapAlphabet b`: the calls of an entry either consumer of `b` calls (§1.1). -/
 def LeapAlphabet (b : BuildIdentity) (c : Call) : Prop :=
   c.entry ∈ b.elaborator.inventory ∨ c.entry ∈ b.cli.inventory
 
-/-- Holds when every kernel entry point invoked by either consumer of build `b` is modeled by a single-session `Call` constructor. -/
+/-- Every entry the inventories of `b` name is modeled by some call constructor. -/
 def InventoryModeled (b : BuildIdentity) : Prop :=
   ∀ e, e ∈ b.elaborator.inventory ∨ e ∈ b.cli.inventory → ∃ c : Call, c.entry = e
 

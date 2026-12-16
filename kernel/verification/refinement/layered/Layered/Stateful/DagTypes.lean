@@ -29,7 +29,8 @@ abbrev PoolId := Nat
 /-- Extracted Rust I/O error type (`std::io::Error`) returned by snapshot file operations. -/
 abbrev IoError := core.io.error.Error
 
-/-- Module descriptor passed across the Rust boundary: module index, name, toolchain digest, direct imports, and partial-axiom masks. -/
+/-- A module argument at the Rust ABI boundary (`artifact/mod.rs:29-37`, `stateful-layer-m6.md`
+§4.1): `partialAxioms` carries raw `(ownerModIdx, displayName)` handles. -/
 structure AbiModuleArg where
   index : U32
   «name» : String
@@ -37,7 +38,8 @@ structure AbiModuleArg where
   imports : List (U32 × Model.Digest)
   partialAxioms : List (U32 × U32)
 
-/-- Public kernel call alphabet for multi-process builds, extending `Call` with module artifacts, root views, saved-image snapshots, freeze/thaw, and checker pools. -/
+/-- Public kernel call alphabet for multi-process builds, extending single-session `Call` with modules, root views, saved-image snapshots, freeze/thaw, and checker pools.
+Raw M6 call alphabet extending `Call` (`stateful-layer-m6.md` §4.1). -/
 inductive CallM6 where
   | session (c : Call)
   | newRoot (threads : NonZeroUsize)
@@ -62,7 +64,7 @@ inductive CallM6 where
   | cloneCheckers (pid : PoolId)
   | bindCheckers (iid : InputId) (pid : PoolId)
 
-/-- Dependent return type for each normally returning multi-process kernel call (`writeBootstrap` also records the published bytes). -/
+/-- Return type of each M6 call. -/
 abbrev CallReturnM6 : CallM6 → Type
   | .session c => CallReturn c
   | .newRoot _ => InputId
@@ -119,7 +121,10 @@ def AbiModuleArg.AtABI (arg : AbiModuleArg) (raw : parse.artifact.Module) : Prop
       partial_axioms := abiSlice arg.partialAxioms hm
     }
 
-/-- Public handle table of one multi-process kernel process across call boundaries (live inputs, session/module checkpoints, frozen snapshots, checker pools, checkpoint counter, and thread limits). -/
+/-- Public handle table of one multi-process kernel process across call boundaries.
+M6 host state across normally returning calls (`stateful-layer-m6.md` §4.1):
+ownership of both session and module checkpoints lives in the extracted `U64` data
+(`Input.transaction` and `Checkpoint.owner`). -/
 structure HostStateM6 where
   inputs : InputId → Option parse.Input
   nextInputId : InputId
@@ -148,7 +153,7 @@ def HostStateM6.empty : HostStateM6 where
   nextOwner := 0#u64
   limits := { maxRecDepth := none, cancel := false }
 
-/-- Caller-driven handle drops and thread-limit updates occurring between consecutive multi-process kernel calls. -/
+/-- Caller-owned handle drops and thread-limit changes between M6 calls. -/
 structure HostObsM6 where
   droppedInputs : List InputId
   droppedTokens : List TokenId
@@ -293,7 +298,7 @@ def endStateM6 (p : List CallEventM6) : HostStateM6 :=
   | none => HostStateM6.empty
   | some ev => ev.post
 
-/-- Returns how a multi-process call accesses a kernel state handle (`none`, shared borrow, or exclusive borrow/move). -/
+/-- Rust aliasing discipline for concurrent overlapping M6 spans (`stateful-layer-m6.md` §4.1). -/
 def receiverAccessM6 : CallM6 → ReceiverAccess
   | .session c => receiverAccess c
   | .newRoot _ | .loadBootstrapMapped .. | .loadBootstrapMappedRoot .. | .thaw ..
@@ -303,7 +308,7 @@ def receiverAccessM6 : CallM6 → ReceiverAccess
   | .commitModuleArtifact iid .. | .rollbackModuleArtifact iid _ | .importModuleArtifact iid ..
   | .freeze iid | .bindCheckers iid _ => .exclusive iid
 
-/-- How a multi-process call accesses a checker-pool handle (`none`, shared borrow, or exclusive move). -/
+/-- Pool-handle borrow/move discipline for concurrent overlapping M6 spans (`stateful-layer-m6.md` §1). -/
 inductive PoolAccess where
   | none
   | shared (pid : PoolId)
@@ -335,7 +340,10 @@ def EventM6.input? (ev : EventM6) : Option InputId :=
   | .loadBootstrapMappedRoot .., .Ok iid => some iid
   | c, _ => c.targetInput
 
-/-- Acyclic artifact-provenance graph for a family of process transcripts `F`: maps every successful module import to an earlier matching commit and every successful snapshot load to an earlier matching snapshot write, ordered by a strict `rank`. -/
+/-- Acyclic artifact-provenance graph mapping each successful module import or snapshot load in `F` to an earlier matching commit or snapshot write.
+Rank-based causal wiring of a finite acyclic family `F` (`stateful-layer-m6.md` §4.1):
+`rank` increases strictly along every step of every run and along every import or snapshot edge,
+covering concurrent processes sharing a cache or artifact store. -/
 structure DagWiring (F : List TranscriptM6) where
   rank : Model.DagSite → Nat
   rankStep : ∀ r s, rank ⟨r, s⟩ < rank ⟨r, s + 1⟩
@@ -361,18 +369,19 @@ structure DagWiring (F : List TranscriptM6) where
         snapshotSrc ⟨k, i⟩ = some t ∧ F[t.run]? = some trJ ∧
         trJ[t.step]? = some (⟨.writeBootstrap iidJ pathJ secsW tcW, .Ok bytes⟩ : EventM6)
 
-/-- Holds when event `ev` is a successful load of a saved kernel-state image (normal or import-root). -/
+/-- Whether an M6 event is a successful bootstrap load (either normal or root). -/
 def EventM6.IsOkLoad : EventM6 → Prop
   | ⟨.loadBootstrapMapped .., .Ok _⟩ => True
   | ⟨.loadBootstrapMappedRoot .., .Ok _⟩ => True
   | _ => False
 
-/-- Holds when step `i` of run `k` is a snapshot write relied on by some successful image load in the provenance graph `W`. -/
+/-- Step `i` of run `k` is a snapshot write relied on by some successful saved-image load in `W`.
+Site `⟨k, i⟩` is targeted as the snapshot source of some successful bootstrap load in `F`. -/
 def ReliedWrite {F : List TranscriptM6} (W : DagWiring F) (k i : Nat) : Prop :=
   ∃ (s : Model.DagSite) (trS : TranscriptM6) (ev : EventM6),
     W.snapshotSrc s = some ⟨k, i⟩ ∧ F[s.run]? = some trS ∧ trS[s.step]? = some ev ∧ ev.IsOkLoad
 
-/-- Well-founded strict partial order on `(process, step)` sites induced by `W.rank`. -/
+/-- Strict site order induced by a rank-based `DagWiring`. -/
 def DagWiring.lt {F : List TranscriptM6} (W : DagWiring F) : Model.DagSite → Model.DagSite → Prop :=
   InvImage (· < ·) W.rank
 

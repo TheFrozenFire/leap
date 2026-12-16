@@ -22,7 +22,7 @@ namespace Leap.Statement
 
 open Leap.EndStatement
 
-/-- Main single-process soundness theorem: every well-behaved run of the extracted kernel admits valid and invalid runs and produces a sound transcript. -/
+/-- Main single-process soundness theorem: build `b` admits both an accepting and a rejecting run (`NonVacuous`), and every run of `b` produces a sound transcript (`SoundTranscript`). -/
 theorem kernel_sound (b : BuildIdentity) (host : ExtractionAndHostPremises b) :
     NonVacuous (Runs b) ∧ ∀ (tr : Transcript), Runs b tr → SoundTranscript tr :=
   Layered.Stateful.kernel_sound_assembled b host

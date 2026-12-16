@@ -28,7 +28,7 @@ def Event.IsOkRollback (ev : Event) : Prop :=
   | .rollbackCp _ _, .Ok () => True
   | _, _ => False
 
-/-- Holds when event `ev` rolls its kernel state back to the checkpoint created at index `j` of transcript `tr`. -/
+/-- Event `ev` rolls back its input to the checkpoint created at index `j` of `tr`. -/
 def Event.RollsBackTo (ev : Event) (tr : Transcript) (j : Nat) : Prop :=
   match ev.call, ev.ret with
   | .rollbackCp iid tid, .Ok () =>
@@ -38,11 +38,11 @@ def Event.RollsBackTo (ev : Event) (tr : Transcript) (j : Nat) : Prop :=
         | _, _ => False
   | _, _ => False
 
-/-- Holds when no successful rollback on kernel state `iid` occurs in `tr` at any index `k` with `i₀ ≤ k < i`. -/
+/-- No `Ok` rollback on input `iid` occurred in `tr` at any index `k` with `i₀ ≤ k < i`. -/
 def NoRollbackBetween (tr : Transcript) (iid : InputId) (i₀ i : Nat) : Prop :=
   ∀ k ev, i₀ ≤ k → k < i → tr[k]? = some ev → ev.input = iid → ¬ ev.IsOkRollback
 
-/-- Holds when event `ev` at index `j` has not been followed by a successful rollback on its kernel state before index `i`. -/
+/-- Event at index `j` has not been followed by an `Ok` rollback on its input before index `i`. -/
 def Event.SinceLastRollback (ev : Event) (tr : Transcript) (j i : Nat) : Prop :=
   NoRollbackBetween tr ev.input (j + 1) i
 
@@ -65,7 +65,8 @@ structure Readable (tr : Transcript) (ms : Nat → InputId → Meaning) : Prop w
 
 /-! ### The settled declaration pass (`accepted`, §1.9) -/
 
-/-- Running state of the single-session transcript pass for one kernel state: submitted declarations with settled flags and the stack of checkpoint snapshots. -/
+/-- State of the transcript pass for one input: declarations seen so far (each paired with whether
+a settling call has succeeded after it), plus the LIFO stack of checkpoint snapshots. -/
 structure AcceptedState where
   decls : List (Decl × Bool)
   saved : List (TokenId × List (Decl × Bool))
@@ -73,7 +74,7 @@ structure AcceptedState where
 /-- Initial empty transcript-pass state with no declarations and no open checkpoints. -/
 def AcceptedState.empty : AcceptedState := ⟨[], []⟩
 
-/-- Advances the settled-declaration pass for kernel state `iid` across event `i` of a transcript. -/
+/-- One step of the transcript pass on event `i` for input `iid`. -/
 def stepAccepted (ms : Nat → InputId → Meaning) (iid : InputId)
     (i : Nat) (ev : Event) (st : AcceptedState) : AcceptedState :=
   if Call.targetInput ev.call ≠ some iid then st
@@ -109,13 +110,14 @@ def acceptedState (tr : Transcript) (ms : Nat → InputId → Meaning) (iid : In
     AcceptedState :=
   tr.zipIdx.foldl (fun st (ev, i) => stepAccepted ms iid i ev st) AcceptedState.empty
 
-/-- Ordered list of declarations accepted and settled (flushed, modulo rollbacks) on kernel state `iid` in `tr`. -/
+/-- The settled declarations of input `iid` after the transcript `tr`, in order, read in `ms`. -/
 def accepted (tr : Transcript) (ms : Nat → InputId → Meaning) (iid : InputId) : List Decl :=
   ((acceptedState tr ms iid).decls.filter (·.2)).map (·.1)
 
 /-! ### `DepClosed`, `StandardAxioms`, and `Consistent` (§1.11) -/
 
-/-- Holds when inductive block `d` generates recursor name `n` (`T.rec` or auxiliary `T₀.rec_k`). -/
+/-- `d` can generate recursor name `n` (`T.rec` for a type `T` of `d`, or `T₀.rec_k` under the
+first type for a block with nested occurrences). -/
 def Decl.declaresRec (d : Decl) (n : Name) : Prop :=
   match d with
   | .inductive _ types =>
@@ -123,7 +125,8 @@ def Decl.declaresRec (d : Decl) (n : Name) : Prop :=
       (∃ t₀ k, types.head? = some t₀ ∧ 1 ≤ k ∧ n = .str t₀.sig.name s!"rec_{k}")
   | _ => False
 
-/-- Subset `ds'` of `ds` is closed under all references from its safe declarations and includes all built-in `spelledNames` declarations in `ds`. -/
+/-- Subset `ds'` of `ds` is closed under references from its safe declarations and includes all built-in `spelledNames` declarations in `ds`.
+`ds'` is a part of `ds` closed under dependency (§1.11). -/
 def DepClosed (ds ds' : List Decl) : Prop :=
   (∀ d ∈ ds', Decl.safe d = true → ∀ n ∈ d.mentions,
     (∀ d₀ ∈ ds, n ∈ (Decl.sigs d₀).map (·.name) → d₀ ∈ ds') ∧
@@ -139,16 +142,17 @@ def app3 (f a b d : Term) : Term := .app (app2 f a b) d
 /-- Helper for the universe `Prop` (`Sort 0`). -/
 def propTerm : Term := .sort .zero
 
-/-- Expected type of the standard axiom `propext : ∀ a b : Prop, (a ↔ b) → a = b`. -/
+/-- `propext : Π (a b : Prop), Iff a b → Eq.{1} Prop a b`. -/
 def propextType : Term :=
   .pi propTerm (.pi propTerm (.pi (app2 (cTerm `Iff List.nil) (.bound 1) (.bound 0))
     (app3 (cTerm `Eq ([.succ .zero])) propTerm (.bound 2) (.bound 1))))
 
-/-- Expected type of the standard axiom `Classical.choice.{u} : ∀ α : Sort u, Nonempty α → α`. -/
+/-- `Classical.choice.{u} : Π (α : Sort u), Nonempty.{u} α → α`. -/
 def choiceType (u : Name) : Term :=
   .pi (.sort (.param u)) (.pi (.app (cTerm `Nonempty ([.param u])) (.bound 0)) (.bound 1))
 
-/-- Expected type of the standard axiom `Quot.sound.{u}` relating equivalent elements in a quotient. -/
+/-- `Quot.sound.{u} : Π (α : Sort u) (r : α → α → Prop) (x y : α), r x y →
+Eq.{u} (Quot.{u} α r) (Quot.mk.{u} α r x) (Quot.mk.{u} α r y)`. -/
 def quotSoundType (u : Name) : Term :=
   let U := ([ULevel.param u])
   .pi (.sort (.param u))
@@ -161,20 +165,23 @@ def quotSoundType (u : Name) : Term :=
               (app3 (cTerm `Quot.mk U) (.bound 4) (.bound 3) (.bound 2))
               (app3 (cTerm `Quot.mk U) (.bound 4) (.bound 3) (.bound 1)))))))
 
-/-- Every safe axiom in `ds` is one of Lean's three standard axioms (`propext`, `Classical.choice`, `Quot.sound`) at its canonical type. -/
+/-- Every safe axiom is one of the three standard ones, at its standard statement. -/
 def StandardAxioms (ds : List Decl) : Prop :=
   ∀ s, Decl.axiom s false ∈ ds →
     (s.name = `propext ∧ s.params = [] ∧ s.type = propextType) ∨
     (∃ u, s.name = `Classical.choice ∧ s.params = [u] ∧ s.type = choiceType u) ∨
     (∃ u, s.name = `Quot.sound ∧ s.params = [u] ∧ s.type = quotSoundType u)
 
-/-- Logical consistency of Metalean environment `E`: no closed term has type `False` (`∀ P : Prop, P`). -/
+/-- No closed term has type `∀ P : Prop, P` (`Expr.falseTy`). -/
 def Consistent {ζ : Sigs} (E : Env ζ) : Prop :=
   ¬ ∃ e : Expr ζ 0 0, E[.nil] ⊢ e : .falseTy
 
 /-! ### Soundness and non-vacuity -/
 
-/-- Transcript soundness: every settled prefix is realized by a well-formed environment agreeing with inspections, queries, and monotonic growth between rollbacks, and every dependency-closed standard-axiom subset is realized in a consistent environment. -/
+/-- At every prefix of `tr` and on every input, everything the kernel accepted is realized by a well-formed
+environment `E`, which answers every inspection since the last rollback and every query as the transcript says, and
+which extends along the transcript between rollbacks. Every dependency-closed part of what was accepted that uses only
+the standard axioms is realized by a well-formed, consistent environment `E'`, possibly different from `E`. -/
 def SoundTranscript (tr : Transcript) : Prop :=
       ∃ ms, Readable tr ms ∧
       ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId → Σ ζ : Sigs, Σ E : Env ζ, Roles E),
@@ -197,7 +204,9 @@ def SoundTranscript (tr : Transcript) : Prop :=
           EnvExtends (envAt i₀ hi₀ iid).2.1 (envAt i₀ hi₀ iid).2.2
             (envAt i hi iid).2.1 (envAt i hi iid).2.2)
 
-/-- Non-vacuity witness: the modeled runs admit both an accepting check (`D : Type := Prop`) and a rejecting check (`D : Prop := Prop`). -/
+/-- Non-vacuity witness showing that `runs` admits both an accepting check and a rejecting check.
+`runs` contains a transcript that builds `D : Type := Prop`, declares it `Ok` and flushes `Ok`, and one that
+builds `D : Prop := Prop`, declares it `Ok` and gets `Err` from `flush`. -/
 def NonVacuous (runs : Transcript → Prop) : Prop :=
   (∃ (threads : NonZeroUsize) (iid : InputId) (nD l1 eProp eType : U32),
     let sig : Kernel.declaration.Signature :=

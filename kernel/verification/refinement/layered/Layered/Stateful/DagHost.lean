@@ -28,7 +28,7 @@ def MappedBytes (backing : Backing) (bytes : List UInt8) : Prop :=
 
 /-! ### The ABI -/
 
-/-- Caller-owned handle kinds that can be dropped between multi-process kernel calls. -/
+/-- A handle the caller drops between calls. -/
 inductive DropM6 where
   | input (id : InputId)
   | token (id : TokenId)
@@ -36,7 +36,7 @@ inductive DropM6 where
   | frozen (id : FrozenId)
   | pool (id : PoolId)
 
-/-- Runtime operands resolved from public handle tables when a multi-process kernel call enters. -/
+/-- The operands an M6 call resolves at entry, beyond those in its call tag. -/
 def ArgsM6 : CallM6 → Type 1
   | .session c => ULift (SessionArgs c)
   | .newRoot _ => PUnit
@@ -57,7 +57,8 @@ def ArgsM6 : CallM6 → Type 1
   | .cloneCheckers _ => ULift parse.checkers.Checkers
   | .bindCheckers _ _ => ULift (parse.Input × parse.checkers.Checkers)
 
-/-- Raw Rust values returned alongside a multi-process call's logical return value (such as the updated `Input` or raw `Result`). -/
+/-- What an M6 call hands back besides its return: the receiver it mutated and the kernel's raw result where the
+return is derived from it. -/
 def WritebackM6 : (c : CallM6) → ArgsM6 c → CallReturnM6 c → Type
   | .session c, args, ret => SessionWriteback c args.down ret
   | .beginModuleArtifact .., _, _ => parse.Input × core.result.Result parse.artifact.ModuleCheckpoint KernelError
@@ -280,7 +281,9 @@ def openPublicPoolStepM6 {p : Nat} (openActs : List (Activation p × PoolAccess)
 def OpenPublicPoolM6 {p : Nat} (log : List (Label m6ABI p)) : List (Activation p × PoolAccess) :=
   log.foldl openPublicPoolStepM6 ([] : List _)
 
-/-- Rust borrowing and aliasing discipline for multi-process runs: at most one open call per thread lane, exclusive or shared access on inputs and checker pools, and no drop of a borrowed handle. -/
+/-- Rust's aliasing discipline: at most one live public activation per lane; on each input and on each pool
+handle either one exclusive borrow/move or any number of shared borrows; no caller drop of a borrowed input
+or borrowed/moved pool handle. -/
 def DisjointLivePublicM6 {p : Nat} (log : List (Label m6ABI p)) : Prop :=
   (∀ pre l, pre ++ [l] <+: log →
     ∀ c args, l.observation = .enterABI c args →
@@ -302,7 +305,8 @@ def DisjointLivePublicM6 {p : Nat} (log : List (Label m6ABI p)) : Prop :=
     ∀ pid, l.observation = .dropPublic (.pool pid) →
       ∀ act', (act', .exclusive pid) ∉ OpenPublicPoolM6 pre ∧ (act', .shared pid) ∉ OpenPublicPoolM6 pre)
 
-/-- Call-return pairing for multi-process runs: every normal or unwinding exit closes a matching open call on the same thread lane. -/
+/-- Each return closes its own activation's entry on the same lane, with no public label of that activation
+between them. -/
 def PublicWellBracketedM6 {p : Nat} (log : List (Label m6ABI p)) : Prop :=
   (∀ pre l, pre ++ [l] <+: log →
     ∀ c args ret out, l.observation = .leaveABI c args ret out →
@@ -340,7 +344,10 @@ def usesHandleM6 (c : CallM6) : List DropM6 :=
    | .none => []
    | .shared pid | .exclusive pid => [.pool pid])
 
-/-- No-reuse-after-unwind rule for multi-process runs: any input receiver or moved checker pool of an unwinding call is never reused or dropped afterward. -/
+/-- Any `Input` receiver or exclusively moved `PoolId` of an M6 call that left unwound is not used by any
+later M6 public call (`usesHandleM6`), and a retired `PoolId` is not subsequently dropped via
+`dropPublic (.pool pid)` (`stateful-layer-m6.md` §1). Unwound `cloneCheckers` borrows retire nothing and
+remain reusable; existing input-drop semantics are unchanged. -/
 def NoReuseAfterUnwindM6 {p : Nat} (log : List (Label m6ABI p)) : Prop :=
   ∀ pre l post, log = pre ++ l :: post →
     ∀ c args, l.observation = .leaveUnwoundABI c args →
@@ -349,7 +356,7 @@ def NoReuseAfterUnwindM6 {p : Nat} (log : List (Label m6ABI p)) : Prop :=
           (∀ c' args', l'.observation = .enterABI c' args' → h ∉ usesHandleM6 c') ∧
           (∀ pid, h = .pool pid → l'.observation ≠ .dropPublic (.pool pid))
 
-/-- One process's concurrent execution over `m6ABI` from process start, running the pinned extracted entry code under borrowing, pairing, and unwind-retirement discipline. -/
+/-- One process's replayed log over the M6 ABI, from a process start, running the extracted code. -/
 structure ConcurrentRuntimeM6 where
   p : Nat
   code : CodeTable m6ABI
@@ -385,7 +392,11 @@ inductive EnvFilePreservesStaging {code : CodeTable m6ABI} {p : Nat}
       (tail : EnvFilePreservesStaging atom src i (history ++ [l]) mid steps rEnd) :
       EnvFilePreservesStaging atom src i history r (l :: steps) rEnd
 
-/-- Operating-system staging assumption: no external file operation modifies or rebinds a relied-on snapshot's temporary file between exclusive creation and its publishing rename. -/
+/-- Operating-system assumption that no external file operation modifies a relied-on snapshot's temporary staging file between creation and rename.
+For a relied `writeBootstrap` activation `owner`, along one realized replay of `σ` reaching the rename state `r`
+and continuing through `after ++ rest` to `σ.now`, `before` contains `owner`'s exclusive creating `fileOpen`
+(`opts.createNewFlag = true`) at `src` binding `(src, iSrc)`, and every intervening `envFile` observation along that
+realized segment up to `fsRename (src, dest)` preserves `paths src.bytes` and `inodes iSrc`. -/
 def StagingUnmodifiedM6 (σ : ConcurrentRuntimeM6) (owner : Activation σ.p)
     (front before after rest : List (Label m6ABI σ.p))
     (src : std.path.PathBuf) (dest : std.path.Path) (ticket : Nat) (r : Resources σ.code σ.p) : Prop :=
@@ -401,7 +412,9 @@ def StagingUnmodifiedM6 (σ : ConcurrentRuntimeM6) (owner : Activation σ.p)
     BoundaryStep (m6PublicOps σ.p) σ.atom (front ++ before) rPre renameLabel r ∧
     BoundaryReplay (m6PublicOps σ.p) σ.atom (front ++ before ++ [renameLabel]) r (after ++ rest) σ.now
 
-/-- Identifies the bytes returned by a `writeBootstrap` call with the file contents published at its final `rename`, enforcing `StagingUnmodifiedM6` whenever a later load relies on that write. -/
+/-- `bytes` is the content of the inode that `owner`'s last `fsRename` in `inner` bound to `dest`, read in the
+files at that rename's return; `front` is the log before `inner` and `rest` is the log after `inner`. When `relied`
+holds, the same `(before, after, src, ticket, r)` satisfies `StagingUnmodifiedM6` along one realized replay to `σ.now`. -/
 def RenamedContentM6 (σ : ConcurrentRuntimeM6) (owner : Activation σ.p)
     (front inner rest : List (Label m6ABI σ.p))
     (dest : std.path.Path) (bytes : List UInt8) (relied : Prop) : Prop :=
@@ -415,7 +428,10 @@ def RenamedContentM6 (σ : ConcurrentRuntimeM6) (owner : Activation σ.p)
     bytes = bytesOfU8List content ∧
     (relied → StagingUnmodifiedM6 σ owner front before after rest src dest ticket r)
 
-/-- Ties a return-ordered call prefix `pref` of build `b` to a concurrent runtime `σ`, matching pre/post frames and tying every relied-on snapshot write to its published bytes. -/
+/-- The call events `pref` are the returns of `σ.log` in order: each one's pre state is the previous post state
+after the caller's drops, its entry and return are a bracketed pair of one activation in the log, its frame is
+retained, and an `Ok` `writeBootstrap` returns the content its own rename bound to the destination (with external
+`envFile` noninterference on its staging file from exclusive creation to rename whenever `relied k` holds). -/
 def ExecToConcurrentM6 (b : BuildIdentity) (relied : Nat → Prop) (pref : List CallEventM6) (σ : ConcurrentRuntimeM6) : Prop :=
   b.kernel = extractedImage ∧
   pref.map (fun ev => (⟨ev.call, ev.ret⟩ : (c : CallM6) × CallReturnM6 c)) = projectLeaveReturnsM6 σ.log ∧

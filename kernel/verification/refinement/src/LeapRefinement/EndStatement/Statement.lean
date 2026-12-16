@@ -841,7 +841,14 @@ def SortUnstableByLaw : Prop :=
     _root_.core.slice.Slice.sort_unstable_by fnInst s f = Result.ok out →
     out.val.Perm s.val ∧ out.val.Pairwise (fun a b => cmp a b ≠ .gt)
 
-/-- Behavioral laws assumed for opaque Rust standard-library operations (`HashMap`, `HashSet`, `Vec`, `NonZeroUsize`, `size_of`, slice sorting) and a 64-bit platform. -/
+/-- The standard-library and target laws (`ideas/kernel-end-statement.md` §5): the operational laws of
+the Rust standard library and the 64-bit target that the fixed Aeneas translation calls into.
+Host non-vacuity uses the target size law, and mapped bootstrap uses library laws.
+The pure session soundness theorem takes a run of the simple generated session program.
+
+Every field is lawful against real Rust and contains **no** typing, `EnvWF`, or batch-validity
+premise. Pure deterministic stdlib externals are additionally linked as concrete Lean definitions
+in `KernelModel.*`. -/
 structure StdLibraryLaws : Prop where
   /-- Assumes `NonZeroUsize::MIN` evaluates to a `NonZeroUsize` whose `get` returns `1#usize`
   and `NonZeroUsize::get` returns a nonzero `Usize` for every `NonZeroUsize`. -/
@@ -949,7 +956,10 @@ structure StdLibraryLaws : Prop where
   /-- Assumes `slice::sort_unstable_by` sorts into a permutation, non-descending by comparator. -/
   sortUnstableByLaw : SortUnstableByLaw
 
-/-- Premises taken by both soundness theorems: the Rust standard-library laws (`StdLibraryLaws`) plus equality between build `b`'s kernel image and `extractedImage`. -/
+/-- Premises of both soundness theorems: the Rust standard-library laws (`StdLibraryLaws`) plus equality between `b.kernel` and `extractedImage`.
+Closed set of premises for the fixed Aeneas translation and Rust/host primitive implementations
+(`ideas/kernel-end-statement.md` §5): the kernel of build `b` is the extracted image, and the
+standard-library laws hold. -/
 structure ExtractionAndHostPremises (b : BuildIdentity) : Prop extends StdLibraryLaws where
   /-- Assumes the kernel of build `b` is the image `Kernel.Funs` was extracted from. -/
   kernelImage : b.kernel = extractedImage

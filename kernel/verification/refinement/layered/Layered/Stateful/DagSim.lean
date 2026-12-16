@@ -278,7 +278,9 @@ inductive ExecPinnedM6 (b : BuildIdentity) : List CallEventM6 → Prop where
   | snoc {p : List CallEventM6} {ev : CallEventM6} :
       ExecPinnedM6 b p → StepGraphM6 (endStateM6 p) ev → ExecPinnedM6 b (p ++ [ev])
 
-/-- Holds when `tr` is the return-ordered transcript of one concurrent multi-process run of build `b` whose relied-on snapshot writes satisfy external staging stability (`StagingUnmodifiedM6`). -/
+/-- Return-ordered transcript of one concurrent multi-process run of build `b` whose relied-on snapshot writes satisfy external staging stability (`StagingUnmodifiedM6`).
+The transcripts of one process's runs of build `b`: the returns of a concurrent host run whose relied
+bootstrap writes satisfy `StagingUnmodifiedM6`. -/
 def RunsM6 (b : BuildIdentity) (relied : Nat → Prop) (tr : TranscriptM6) : Prop :=
   ∃ pref, (∃ σ, ExecToConcurrentM6 b relied pref σ) ∧ tr = pref.map fun ev => ⟨ev.call, ev.ret⟩
 
@@ -2506,7 +2508,7 @@ theorem thaw_in_run {b relied tr i fid threads iid'} (hrun : RunsM6 b relied tr)
   have h3 : CallM6.freeze iidF' = CallM6.freeze iidF := congrArg EventM6.call h1
   simpa using h3
 
-/-- Maps each multi-process call constructor to the public Rust entry point it models. -/
+/-- The ABI entry a `CallM6` invokes (`stateful-layer-m6.md` §4.1). -/
 def CallM6.entry : CallM6 → AbiEntry
   | .session c => c.entry
   | .newRoot _ => .inputNewRoot
@@ -2525,21 +2527,23 @@ def CallM6.entry : CallM6 → AbiEntry
   | .cloneCheckers _ => .checkersClone
   | .bindCheckers .. => .bindCheckers
 
-/-- Holds when every kernel entry point invoked by either consumer of build `b` is modeled by `CallM6`, aside from the pure path helper `snapshot::path`. -/
+/-- Every kernel entry point invoked by either consumer of build `b` is modeled by `CallM6`, except the stateless path helper `snapshot::path`.
+Every `leap-kernel` entry point invoked by either consumer of build `b` is modeled by `CallM6`,
+except the stateless ABI-fingerprint helper `snapshot::path`. -/
 def InventoryModeledM6 (b : BuildIdentity) : Prop :=
   ∀ e, e ∈ b.elaborator.inventory ∨ e ∈ b.cli.inventory →
     e = .snapshotPath ∨ ∃ c : CallM6, c.entry = e
 
 /-! ### 2. Open checkpoints, rollbacks, rank-based `DagWiring`, `ReadableDag`, and `acceptedDag` -/
 
-/-- Entry on the open-checkpoint stack of a multi-process kernel state: a session checkpoint or the outer/inner checkpoint of an open module artifact. -/
+/-- Open checkpoints tracked from a single run's transcript (`stateful-layer-m6.md` §4.1). -/
 inductive OpenCp where
   | session (tid : TokenId)
   | modOuter (cp : ModuleTokenId)
   | modInner (cp : ModuleTokenId)
   deriving DecidableEq
 
-/-- Updates the open-checkpoint stack of kernel state `iid` across one multi-process event (innermost checkpoint first). -/
+/-- Effect of one event on the open checkpoint stack of `iid`, innermost first. -/
 def cpStep (iid : InputId) (ev : EventM6) (s : List OpenCp) : List OpenCp :=
   if ev.input? ≠ some iid then s else
   match ev.call, ev.ret with
@@ -2560,18 +2564,19 @@ def cpStep (iid : InputId) (ev : EventM6) (s : List OpenCp) : List OpenCp :=
 def cpStackAt (tr : TranscriptM6) (i : Nat) (iid : InputId) : List OpenCp :=
   (tr.take i).foldl (fun s ev => cpStep iid ev s) ([] : List _)
 
-/-- Holds when module checkpoint `cp` is the innermost open checkpoint on kernel state `iid` before event `i`. -/
+/-- Before event `i`, `cp` is the innermost open checkpoint of `iid`. -/
 def OwnsModule (tr : TranscriptM6) (i : Nat) (iid : InputId) (cp : ModuleTokenId) : Prop :=
   ∃ rest, cpStackAt tr i iid = .modInner cp :: .modOuter cp :: rest
 
-/-- All serialized module kernel sections emitted by successful `commitModuleArtifact` calls across the process family `F`. -/
+/-- All section byte vectors emitted by `Ok` `commitModuleArtifact` events across `F`. -/
 def emittedSectionsM6 (F : List TranscriptM6) : List (List UInt8) :=
   F.flatMap fun tr => tr.filterMap fun ev =>
     match ev.call, ev.ret with
     | .commitModuleArtifact .., .Ok (bytes, _) => some bytes
     | _, _ => none
 
-/-- Holds when two distinct module kernel sections committed across the process family `F` produce the same BLAKE3 digest. -/
+/-- Two distinct module kernel sections committed across the process family `F` share the same BLAKE3 digest.
+Explicit BLAKE3 collision between two distinct module sections written by runs in `F`. -/
 def HasBlake3CollisionM6 (F : List TranscriptM6) : Prop :=
   ∃ s₁ ∈ emittedSectionsM6 F, ∃ s₂ ∈ emittedSectionsM6 F,
     s₁ ≠ s₂ ∧ blake3M6 s₁ = blake3M6 s₂
@@ -2587,7 +2592,8 @@ theorem hasBlake3CollisionM6_iff_not_noHashCollision (F : List TranscriptM6) :
     obtain ⟨s₁, h₁, s₂, h₂, hEq, hne⟩ := h
     exact ⟨s₁, h₁, s₂, h₂, hne, hEq⟩
 
-/-- Holds when event `i` of `tr` rolls back its kernel state (via a successful session or module rollback, or a failed commit of the innermost open module). -/
+/-- Whether event `i` of `tr` rolls back its input: an `Ok` session rollback, an `Ok` module
+rollback, or a refused commit of the innermost open module (`OwnsModule tr i iid cp`). -/
 def IsRollbackAtM6 (tr : TranscriptM6) (i : Nat) : Prop :=
   ∃ ev, tr[i]? = some ev ∧
     ((∃ iid tid, ev = ⟨.session (.rollbackCp iid tid), .Ok ()⟩) ∨
@@ -2595,7 +2601,7 @@ def IsRollbackAtM6 (tr : TranscriptM6) (i : Nat) : Prop :=
      (∃ iid cp M prov e, ev = ⟨.commitModuleArtifact iid cp M prov, .Err e⟩ ∧
         OwnsModule tr i iid cp))
 
-/-- Holds when event `i` of `tr` rolls its kernel state back to the checkpoint opened at event `j`. -/
+/-- Event `i` returns its input to the state before event `j`, which opened the checkpoint. -/
 def RollsBackToM6 (tr : TranscriptM6) (i j : Nat) : Prop :=
   ∃ ev, tr[i]? = some ev ∧
     ((∃ iid tid, ev = ⟨.session (.rollbackCp iid tid), .Ok ()⟩ ∧
@@ -2615,12 +2621,13 @@ def NoRollbackBetweenM6 (tr : TranscriptM6) (iid : InputId) (i₀ i : Nat) : Pro
 def SinceLastRollbackM6 (tr : TranscriptM6) (iid : InputId) (j i : Nat) : Prop :=
   NoRollbackBetweenM6 tr iid (j + 1) i
 
-/-- Extracts the input name handle passed to a `ViewCallOp`. -/
+/-- The name-handle operand of a `ViewCallOp`. -/
 def viewCallOpOperand : ViewCallOp → U32
   | .declarationName n => n
   | .displayName n => n
 
-/-- Valid handle interpretation along a single multi-process transcript `tr`, extending `Readable` with view-naming calls and module rollbacks. -/
+/-- Valid handle interpretation along one multi-process transcript `tr`, extending `Readable` with view-naming calls and module rollbacks.
+Single-run `ReadableM6` (`stateful-layer-m6.md` §4.1). -/
 structure ReadableM6 (tr : TranscriptM6) (ms : Nat → InputId → Meaning) : Prop where
   base : ∀ i iid, (ms i iid).name 0#u32 = some .anonymous ∧ (ms i iid).level 0#u32 = some .zero
   built : ∀ (i : Nat) (c : Call) (r : CallReturn c),
@@ -2641,7 +2648,8 @@ structure ReadableM6 (tr : TranscriptM6) (ms : Nat → InputId → Meaning) : Pr
     tr[i]? = some (⟨.session (.declare iid raw), .Ok ()⟩ : EventM6) →
     ((ms i iid).readDecl raw).isSome
 
-/-- Family-wide handle interpretation across all runs in `F`: valid per run (`ReadableM6`) and inherited across `thaw` and saved-image loads (`loadBootstrapMapped*`). -/
+/-- Family-wide `ReadableDag`: `ReadableM6` per run, plus exact handle-meaning inheritance across
+`thaw` and `loadBootstrapMapped{,Root}`. -/
 structure ReadableDag (F : List TranscriptM6) (W : DagWiring F)
     (ms : Nat → Nat → InputId → Meaning) : Prop where
   perRun : ∀ (k : Nat) (tr : TranscriptM6), F[k]? = some tr → ReadableM6 tr (ms k)
@@ -2662,7 +2670,7 @@ structure ReadableDag (F : List TranscriptM6) (W : DagWiring F)
       trJ[t.step]? = some (⟨.writeBootstrap iidJ pathJ secsW tcW, .Ok bytes⟩ : EventM6) →
       ms k (i + 1) iid' = ms t.run t.step iidJ
 
-/-- Running state of the multi-process settled-declaration pass for one kernel state: declarations with settled flags and the open-checkpoint snapshot stack. -/
+/-- State of the transcript pass for one input (`stateful-layer-m6.md` §4.1). -/
 structure AcceptedStateM6 where
   decls : List (Model.Decl × Bool)
   saved : List (OpenCp × List (Model.Decl × Bool))
@@ -2675,7 +2683,7 @@ def AcceptedStateM6.settle (st : AcceptedStateM6) : AcceptedStateM6 :=
 def AcceptedStateM6.inherit (st : AcceptedStateM6) : AcceptedStateM6 :=
   { st.settle with saved := [] }
 
-/-- Advances one kernel state's settled-declaration state across a local event that does not cross runs or freeze/thaw boundaries. -/
+/-- Effect on `st` of an event of its own input needing nothing of the family. -/
 def stepOwn (m : Meaning) (ev : EventM6) (st : AcceptedStateM6) : AcceptedStateM6 :=
   match ev.call, ev.ret with
   | .session (.declare _ raw), .Ok () =>
@@ -2746,7 +2754,8 @@ theorem freezeSite_lt {tr : TranscriptM6} {i : Nat} {fid : FrozenId} {j : Nat} {
         obtain ⟨_, rfl, _⟩ := hval
         exact hjlt
 
-/-- Computes the settled-declaration state of kernel state `iid` after `i` steps of run `k`, recurring along `W.rank` across `thaw`, image loads, and module imports. -/
+/-- Settled-declaration state of input `iid` of run `k` after the first `i` events of that run,
+defined by well-founded recursion on `W.rank ⟨k, i⟩` (`stateful-layer-m6.md` §4.1). -/
 def acceptedDagState (F : List TranscriptM6) (W : DagWiring F)
     (ms : Nat → Nat → InputId → Meaning) (importRen : Model.DagSite → Model.Renaming)
     (k i : Nat) (iid : InputId) : AcceptedStateM6 :=
@@ -2795,7 +2804,8 @@ decreasing_by
     | exact Nat.lt_trans (W.acyclic ⟨k, i⟩ t (Or.inr hsrc)) (W.rankStep k i)
     | exact Nat.lt_trans (W.acyclic ⟨k, i⟩ t (Or.inl hsrc)) (W.rankStep k i)
 
-/-- Ordered list of settled declarations on kernel state `iid` after `i` steps of run `k` across the wired process family `F`. -/
+/-- Ordered list of settled declarations on kernel state `iid` after `i` steps of run `k` across the wired process family `F`.
+Settled-declaration pass over an acyclic M6 family `F` wired under `W : DagWiring F`. -/
 def acceptedDag (F : List TranscriptM6) (W : DagWiring F)
     (ms : Nat → Nat → InputId → Meaning) (importRen : Model.DagSite → Model.Renaming)
     (k i : Nat) (iid : InputId) : List Model.Decl :=
@@ -2968,21 +2978,25 @@ theorem acceptedDagState_saved (F : List TranscriptM6) (W : DagWiring F)
           rw [stepOwn_saved_map _ _ _ _ hinp ⟨(fun _ _ _ h => by cases h),
             (fun _ _ _ _ _ h => by cases h), (fun _ _ _ _ _ h => by cases h)⟩, ih]
 
-/-- Dependency closure for multi-process builds: extends `DepClosed` so any quotient type also brings in every inductive declaration of `Eq` or a copy of `Eq`. -/
+/-- Multi-process dependency closure extending `DepClosed` so any quotient type also includes every inductive declaration of `Eq` or a copy of `Eq`.
+`DepClosed` lifted to M6: a quotient type brings every inductive declaration of `Eq` or a copy
+of `Eq` into `ds'` (`stateful-layer-m6.md` §4.1). -/
 def DepClosedM6 (ds ds' : List Model.Decl) : Prop :=
   DepClosed ds ds' ∧
   ((∃ s, Model.Decl.quotient s .type ∈ ds') →
     ∀ d₀ ∈ ds, (∃ ps types t, d₀ = .inductive ps types ∧ t ∈ types ∧ IsEqName t.sig.name) →
       d₀ ∈ ds')
 
-/-- Soundness of read-only row inspections (`getDecl`) lifted to multi-process transcripts. -/
+/-- M6 inspection answer specification: session inspections (`getDecl`) agree with the accepted
+environment at every later prefix since the last rollback. -/
 def InspectAnswerHoldsM6 {ζ : Metalean.Sigs} (E : Metalean.Env ζ) (ρ : Roles E)
     (ds : List Model.Decl) (m : Meaning) (ev : EventM6) : Prop :=
   match ev.call, ev.ret with
   | .session c, r => InspectAnswerHolds E ρ ds m ⟨c, r⟩
   | _, _ => True
 
-/-- Soundness of session queries lifted to multi-process transcripts, plus BLAKE3 digest agreement on committed module sections. -/
+/-- M6 query and artifact-commit answer specification: session queries hold at their own
+post-state `j + 1`, and a committed module artifact's returned digest matches its bytes. -/
 def QueryAnswerHoldsM6 {ζ : Metalean.Sigs} (E : Metalean.Env ζ) (ρ : Roles E)
     (m : Meaning) (ev : EventM6) : Prop :=
   match ev.call, ev.ret with
@@ -16361,7 +16375,11 @@ private theorem entries_frozen_of_noRollback_m6 {F : List TranscriptM6} {W : Dag
       rw [hstep]
       exact ⟨hf', he'⟩
 
-/-- Soundness of process `k`'s transcript in a wired multi-process family: settled prefixes are realized in well-formed environments matching inspections, queries, commit digests, monotonic growth between rollbacks, and consistent standard-axiom subenvironments. -/
+/-- What process `k` accepted on each input of its transcript `tr` is realized by a well-formed
+environment that answers every inspection since the last rollback and every query at its own
+post-state as the transcript says (with committed artifact digests matching their bytes), extends
+between rollbacks, and realizes every dependency-closed part using only the standard axioms in a
+well-formed consistent environment. -/
 def SoundDagTranscript (F : List TranscriptM6) (W : DagWiring F) (ms : Nat → Nat → InputId → Meaning)
     (importRen : Model.DagSite → Model.Renaming) (k : Nat) (tr : TranscriptM6) : Prop :=
   ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId →
@@ -16388,7 +16406,9 @@ def SoundDagTranscript (F : List TranscriptM6) (W : DagWiring F) (ms : Nat → N
       EnvExtends (envAt i₀ hi₀ iid).2.1 (envAt i₀ hi₀ iid).2.2
         (envAt i hi iid).2.1 (envAt i hi iid).2.2)
 
-/-- Conclusion of the multi-process soundness theorem: single-session runs are non-vacuous, and every wired family of runs either exhibits a BLAKE3 collision between two committed sections or makes every process transcript sound. -/
+/-- Conclusion of the multi-process soundness theorem: single-session runs are non-vacuous, and every wired family of runs either has a BLAKE3 collision between committed sections or makes every process transcript sound.
+Conclusion of the unconditional multi-process DAG soundness theorem over rank-based
+`DagWiring` (`stateful-layer-m6.md` §4.1). -/
 def KernelSoundDagConclusion (b : BuildIdentity) : Prop :=
   NonVacuous (Runs b) ∧
   ∀ (F : List TranscriptM6) (W : DagWiring F),
@@ -16701,7 +16721,10 @@ theorem runsM6_to_simpleSystem {b : BuildIdentity}
     Layered.Host.SimpleSystem.RunsOf pureM6Program F W :=
   fun k tr hk => runsM6_to_simpleHost (hruns k tr hk)
 
-/-- Main multi-process soundness theorem: under standard-library laws and a matching extracted kernel image, `KernelSoundDagConclusion b` holds for every wired family of runs. -/
+/-- Main multi-process soundness theorem establishing `KernelSoundDagConclusion b` under `StdLibraryLaws` and `b.kernel = extractedImage`.
+Unconditional multi-process DAG soundness theorem (`stateful-layer-m6.md` §4.1) over rank-based
+`DagWiring`, composed from Layer (B) (`runsM6_to_simpleSystem`) and Layer (A)
+(`pure_kernel_sound_multi_process`). -/
 theorem kernel_sound_dag (b : BuildIdentity) (host : ExtractionAndHostPremises b) :
     KernelSoundDagConclusion b :=
   ⟨non_vacuous_of_host host, fun _ W hruns =>
