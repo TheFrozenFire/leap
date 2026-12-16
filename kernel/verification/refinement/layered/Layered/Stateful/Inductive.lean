@@ -48774,7 +48774,7 @@ private theorem block_generate_during_save_core {s₀ s entry out : parse.Input}
   have hAllNodup : (inds.val.map (·.d.name) ++ ctors.val.map (·.d.name) ++ generated.val.map (·.name)).Nodup := by
     have hFN : formersRows.map (·.name) = inds.val.map (·.d.name) := by
       simp only [formersRows, blockFormerRows, blockFormerRow, vec_deref_val, List.map_map, Function.comp_def]
-      have hz := List.map_fst_zip (l₁ := inds.val) (l₂ := idx.val) (by simpa [vec_deref_val] using hidxLen.symm).le
+      have hz := List.map_fst_zip (l₁ := inds.val) (l₂ := idx.val) (Nat.le_of_eq (by simpa [vec_deref_val] using hidxLen.symm))
       simpa [List.map_map, Function.comp_def] using congrArg (List.map (fun (i : inductive.Ind) => i.d.name)) hz
     have hCN : ctorsRows.map (·.name) = ctors.val.map (·.d.name) := by
       simp only [ctorsRows, blockCtorRows, blockCtorRow, vec_deref_val, List.map_map, Function.comp_def]
@@ -49057,7 +49057,7 @@ private theorem nested_unsafe_after_save {reply : env.Environment → DeclMapRep
     ⟨fun i hi => ⟨hNst3.terms.inds i hi, hEvNames.symm ▸ hNst3.inds i hi⟩,
      fun c hc => ⟨hNst3.terms.ctors c hc, hEvNames.symm ▸ hNst3.ctors c hc⟩⟩
   obtain ⟨rowsMid', hExtGen, hSGen, hResGen, hIdxGen, hGenBounds, hAllNodup, -, hIndsNz⟩ :=
-    block_generate_during_save_core hSave hwfEntry hFirstAt hMulti hCtorsUnsafe
+    block_generate_during_save_core (rows := rows) hSave hwfEntry hFirstAt hMulti hCtorsUnsafe
       (fun n hn => hEvNames.symm ▸ hAuxBounds3 n hn) hAuxLen fc.hgen
   -- check_container_levels
   obtain ⟨hLvlShape, hExtLvl, hStoreLvl, hPackLvl⟩ :=
@@ -49584,8 +49584,10 @@ private theorem BlockStageCore.install_rules {s₀ cur out : parse.Input} {g : R
                       rw [rowsAfter_append, ← Layered.Check.clearRules_name (d := d)]
                       simpa [rowsAfter] using hx2
                     rw [h1, h2]
-                    dsimp only [Bind.bind, Result.bind, core.option.Option.is_some]
-                    rfl
+                    have hb : ∀ (a : Option env.Decl),
+                        (do let x ← (.ok a : Result (Option env.Decl)); .ok (core.option.Option.is_some x)) =
+                          .ok (core.option.Option.is_some a) := fun a => bind_ok a _
+                    rw [hb, hb]; rfl
                   · have hmw : n ∉ (recs.val.map Layered.Check.clearRules).map (·.name) := by
                       simpa [List.map_map, Function.comp_def, Layered.Check.clearRules_name] using hm
                     have hne1 : ∀ d ∈ recs.val, d.name ≠ n := fun d hd he => hm (List.mem_map.mpr ⟨d, hd, he⟩)
@@ -50588,7 +50590,7 @@ private theorem ite_ok_pos {α : Type} {c : Prop} [Decidable c] {t e : Result α
   rwa [ite_eq_left hc] at h
 
 private theorem ite_ok_neg {α : Type} {c : Prop} [Decidable c] {t e : Result α} {r : α}
-    (hc : ¬ c) (h : (if c then t else e) = .ok r) : e = .ok r := by
+    (h : (if c then t else e) = .ok r) (hc : ¬ c) : e = .ok r := by
   rwa [ite_eq_right hc] at h
 
 private theorem restore_exposed_hasConst {entry : parse.Input} {saved : env.SavedDecls}
@@ -51554,7 +51556,7 @@ private theorem restore_rec_apps_unmapped {entry : parse.Input} {saved : env.Sav
         rw [hoC] at hs3
         cases Result.ok_injective hs3
         dsimp only at hs1
-        have hs1 := ite_ok_neg (by decide : ¬ ((0#u32 != 0#u32) = true)) hs1
+        have hs1 := ite_ok_neg hs1 (by decide)
         cases Result.ok_injective hs1
         cases inp
         exact hcall
