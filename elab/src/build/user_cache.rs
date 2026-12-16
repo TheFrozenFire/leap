@@ -190,6 +190,7 @@ pub(crate) struct CandidateEntry {
     norm_src: PathBuf,
     path_dependent: bool,
     pub(crate) from_stand_in: bool,
+    pub(crate) self_digests: Option<crate::build::interface::SelfDigests>,
 }
 
 /// What the cache has for a module's key.
@@ -205,6 +206,8 @@ pub(crate) struct Entry {
     pub(crate) stock_files: Vec<PathBuf>,
     /// Whether the module's elaboration observed or embedded its source path (scoped per source path).
     pub(crate) path_dependent: bool,
+    /// Cached per-level interface digests (`pub`, `meta`, `all`) when recorded by the producer.
+    pub(crate) self_digests: Option<crate::build::interface::SelfDigests>,
 }
 
 impl UserCache {
@@ -306,6 +309,16 @@ impl UserCache {
         for import in imports {
             h.update(import);
         }
+        *h.finalize().as_bytes()
+    }
+
+    /// The interface-keyed cache key of the module of module key `module`, module-system flag `is_module`, and
+    /// visibility-projected `import_trace` (`build::interface::compute_import_and_trans`).
+    pub(crate) fn interface_key(module: &Hash, is_module: bool, import_trace: &Hash) -> Hash {
+        let mut h = blake3::Hasher::new_derive_key("leap module cache v3: iface");
+        h.update(module);
+        h.update(&[u8::from(is_module)]);
+        h.update(import_trace);
         *h.finalize().as_bytes()
     }
 
@@ -439,6 +452,7 @@ impl UserCache {
             missing_reads,
             stock_files,
             path_dependent: cand.path_dependent,
+            self_digests: cand.self_digests,
         })
     }
 
@@ -474,6 +488,7 @@ impl UserCache {
         }
         let reads_json = entry["reads"].as_array().expect("an index entry's reads").clone();
         let messages = entry["messages"].as_str().expect("an index entry's messages").to_owned();
+        let self_digests = entry.get("self_digests").and_then(|v| serde_json::from_value(v.clone()).ok());
         Some(CandidateEntry {
             artifact,
             messages,
@@ -482,6 +497,7 @@ impl UserCache {
             norm_src: source.to_path_buf(),
             path_dependent,
             from_stand_in,
+            self_digests,
         })
     }
 
@@ -566,6 +582,7 @@ impl UserCache {
             canon_ws,
             expected_source_path.is_some(),
         )?;
+        let self_digests = entry.get("self_digests").and_then(|v| serde_json::from_value(v.clone()).ok());
         Some(Entry {
             artifact,
             messages: entry["messages"].as_str().expect("an index entry's messages").to_owned(),
@@ -573,6 +590,7 @@ impl UserCache {
             missing_reads,
             stock_files,
             path_dependent,
+            self_digests,
         })
     }
 
@@ -670,6 +688,26 @@ impl UserCache {
         build: &Path,
         path_dependent: bool,
     ) -> bool {
+        self.record_with_interface(module, key, None, None, artifact, messages, reads, source, workspace, build, path_dependent)
+    }
+
+    /// Like [`UserCache::record`], additionally publishing under `iface_key` and storing `self_digests` so
+    /// downstream `module` builds can reuse this artifact across private edits to its imports.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn record_with_interface(
+        &self,
+        module: &Hash,
+        key: &Hash,
+        iface_key: Option<&Hash>,
+        self_digests: Option<crate::build::interface::SelfDigests>,
+        artifact: &Hash,
+        messages: &str,
+        reads: &[ObservedRead],
+        source: &Path,
+        workspace: &Path,
+        build: &Path,
+        path_dependent: bool,
+    ) -> bool {
         let norm_src = normalize_source(source);
         let dir = norm_src.parent().expect("a source's directory");
         let canon_ws = canonical_path(workspace);
@@ -681,8 +719,6 @@ impl UserCache {
             }
             let clean_abs = normalize_source(&read.abs);
             let (kind, stored_path, check_path) = if !read.raw.is_absolute() {
-                // Verify the relative open actually resolved against the workspace root (e.g. not after
-                // `IO.Process.setCurrentDir` temporarily moved `cwd` into a subdirectory); fail closed on mismatch.
                 let expected = normalize_source(&canon_ws.join(&read.raw));
                 if clean_abs != expected {
                     return false;
@@ -709,8 +745,6 @@ impl UserCache {
                     }
                 }
             } else {
-                // Arbitrary absolute open (not builtin static-relative `include_str`): scope to this source/target
-                // so a literal absolute path or symlinked-dir traversal can never cross-hit or resolve to a decoy.
                 effective_path_dependent = true;
                 ("abs", clean_abs.clone(), clean_abs)
             };
@@ -729,24 +763,47 @@ impl UserCache {
             }));
         }
         link(&crate::artifact::path(build, artifact), &crate::artifact::path(&self.store, artifact));
+        self.write_source_index(key, artifact, messages, &recorded_reads, &norm_src, effective_path_dependent, self_digests);
+        if let Some(ik) = iface_key {
+            self.write_source_index(ik, artifact, messages, &recorded_reads, &norm_src, effective_path_dependent, self_digests);
+        }
+        self.touch_module_mark(module);
+        true
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write_source_index(
+        &self,
+        key: &Hash,
+        artifact: &Hash,
+        messages: &str,
+        recorded_reads: &[serde_json::Value],
+        norm_src: &Path,
+        effective_path_dependent: bool,
+        self_digests: Option<crate::build::interface::SelfDigests>,
+    ) {
         if effective_path_dependent {
-            let real_src = canonical_path(&norm_src);
-            let path_key = key_for_path(key, &norm_src, &real_src);
-            let scoped = serde_json::json!({
+            let real_src = canonical_path(norm_src);
+            let path_key = key_for_path(key, norm_src, &real_src);
+            let mut scoped = serde_json::json!({
                 "artifact": crate::artifact::hex(artifact),
                 "messages": messages,
                 "reads": recorded_reads,
                 "source_path": norm_src.to_string_lossy(),
                 "real_source_path": real_src.to_string_lossy(),
             });
+            if let Some(d) = self_digests {
+                scoped["self_digests"] = serde_json::to_value(d).expect("self_digests");
+            }
             self.write_index(&path_key, &scoped);
             self.write_index(key, &serde_json::json!({"path_dependent": true}));
         } else {
-            let entry = serde_json::json!({"artifact": crate::artifact::hex(artifact), "messages": messages, "reads": recorded_reads});
+            let mut entry = serde_json::json!({"artifact": crate::artifact::hex(artifact), "messages": messages, "reads": recorded_reads});
+            if let Some(d) = self_digests {
+                entry["self_digests"] = serde_json::to_value(d).expect("self_digests");
+            }
             self.write_index(key, &entry);
         }
-        self.touch_module_mark(module);
-        true
     }
 
     /// Record a converted stock `.olean` (`Origin::StandIn`) under a workspace- and source-scoped key bound to the
@@ -766,13 +823,30 @@ impl UserCache {
         stock_files: &[(PathBuf, Hash)],
         build: &Path,
     ) -> bool {
+        self.record_stand_in_with_interface(module, key, None, None, artifact, messages, source, workspace, stock_files, build)
+    }
+
+    /// Like [`UserCache::record_stand_in`], additionally publishing under `iface_key` and storing `self_digests`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn record_stand_in_with_interface(
+        &self,
+        module: &Hash,
+        key: &Hash,
+        iface_key: Option<&Hash>,
+        self_digests: Option<crate::build::interface::SelfDigests>,
+        artifact: &Hash,
+        messages: &str,
+        source: &Path,
+        workspace: &Path,
+        stock_files: &[(PathBuf, Hash)],
+        build: &Path,
+    ) -> bool {
         if stock_files.is_empty() {
             return false;
         }
         let canon_ws = canonical_path(workspace);
         let mut hashed = Vec::with_capacity(stock_files.len());
         for (file, consumed_hash) in stock_files {
-            // Preserve symlinks at `file`: only anchor relative paths against `canon_ws`.
             let current = if file.is_absolute() { file.clone() } else { canon_ws.join(file) };
             let Ok(bytes) = std::fs::read(&current) else { return false };
             if blake3::hash(&bytes).as_bytes() != consumed_hash {
@@ -783,8 +857,7 @@ impl UserCache {
         link(&crate::artifact::path(build, artifact), &crate::artifact::path(&self.store, artifact));
         let norm_src = normalize_source(source);
         let real_src = canonical_path(&norm_src);
-        let skey = stand_in_key(key, &canon_ws, &norm_src, &real_src);
-        let entry = serde_json::json!({
+        let mut entry = serde_json::json!({
             "artifact": crate::artifact::hex(artifact),
             "messages": messages,
             "reads": [],
@@ -793,7 +866,90 @@ impl UserCache {
             "real_source_path": real_src.to_string_lossy(),
             "stock_files": hashed,
         });
-        self.write_index(&skey, &entry);
+        if let Some(d) = self_digests {
+            entry["self_digests"] = serde_json::to_value(d).expect("self_digests");
+        }
+        self.write_index(&stand_in_key(key, &canon_ws, &norm_src, &real_src), &entry);
+        if let Some(ik) = iface_key {
+            self.write_index(&stand_in_key(ik, &canon_ws, &norm_src, &real_src), &entry);
+        }
+        self.touch_module_mark(module);
+        true
+    }
+
+    /// Record a kernel-repacked artifact (`new_artifact`, built from `old_artifact` after an interface-key hit at
+    /// `iface_key`) under `exact_key` (and refresh `iface_key`), preserving all validated metadata (`messages`, `reads`,
+    /// `stock_files`, scoping, `self_digests`) verbatim from the original index entry.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_repacked(
+        &self,
+        module: &Hash,
+        exact_key: &Hash,
+        iface_key: &Hash,
+        old_artifact: &Hash,
+        new_artifact: &Hash,
+        source: &Path,
+        workspace: &Path,
+        build: &Path,
+        leap_only: bool,
+    ) -> bool {
+        let canon_ws = canonical_path(workspace);
+        let norm_src = normalize_source(source);
+        let real_src = canonical_path(&norm_src);
+        let old_hex = crate::artifact::hex(old_artifact);
+        let new_hex = crate::artifact::hex(new_artifact);
+
+        // Locate the original index entry at `iface_key` (portable, path-dependent, or stand-in).
+        enum Kind {
+            Portable(serde_json::Value),
+            PathScoped(serde_json::Value),
+            StandIn(serde_json::Value),
+        }
+        let found = if let Some((_, entry)) = self.read_index(iface_key) {
+            if entry.get("path_dependent").and_then(|v| v.as_bool()) == Some(true) {
+                let pkey = key_for_path(iface_key, &norm_src, &real_src);
+                self.read_index(&pkey)
+                    .filter(|(_, e)| e.get("artifact").and_then(|v| v.as_str()) == Some(old_hex.as_str()))
+                    .map(|(_, e)| Kind::PathScoped(e))
+            } else if entry.get("artifact").and_then(|v| v.as_str()) == Some(old_hex.as_str()) {
+                Some(Kind::Portable(entry))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+        .or_else(|| {
+            if leap_only {
+                return None;
+            }
+            let skey = stand_in_key(iface_key, &canon_ws, &norm_src, &real_src);
+            self.read_index(&skey)
+                .filter(|(_, e)| e.get("artifact").and_then(|v| v.as_str()) == Some(old_hex.as_str()))
+                .map(|(_, e)| Kind::StandIn(e))
+        });
+        let Some(kind) = found else { return false };
+
+        link(&crate::artifact::path(build, new_artifact), &crate::artifact::path(&self.store, new_artifact));
+        match kind {
+            Kind::Portable(mut e) => {
+                e["artifact"] = serde_json::Value::String(new_hex);
+                self.write_index(exact_key, &e);
+                self.write_index(iface_key, &e);
+            }
+            Kind::PathScoped(mut e) => {
+                e["artifact"] = serde_json::Value::String(new_hex);
+                self.write_index(&key_for_path(exact_key, &norm_src, &real_src), &e);
+                self.write_index(exact_key, &serde_json::json!({"path_dependent": true}));
+                self.write_index(&key_for_path(iface_key, &norm_src, &real_src), &e);
+                self.write_index(iface_key, &serde_json::json!({"path_dependent": true}));
+            }
+            Kind::StandIn(mut e) => {
+                e["artifact"] = serde_json::Value::String(new_hex);
+                self.write_index(&stand_in_key(exact_key, &canon_ws, &norm_src, &real_src), &e);
+                self.write_index(&stand_in_key(iface_key, &canon_ws, &norm_src, &real_src), &e);
+            }
+        }
         self.touch_module_mark(module);
         true
     }
@@ -1648,6 +1804,73 @@ mod tests {
         assert!(cache.lookup_in(&key, &src, &ws, false).is_none(), "replacing probed file with directory must invalidate");
         assert!(!cache.record(&mod_key, &key, &art_present, "", std::slice::from_ref(&read), &src, &ws, &build, false),
             "recording a directory observation must fail closed");
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn interface_key_and_repack_preserve_digests_and_observations() {
+        let root = std::env::temp_dir().join(format!("leap-user-cache-iface-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let ws = root.join("ws");
+        let build = root.join("build");
+        let cache = UserCache {
+            store: root.join("store"),
+            index: root.join("index"),
+            modules: root.join("modules"),
+            stamps_dir: None,
+            file_stamps: std::sync::RwLock::new(None),
+        };
+        for d in [&ws.join("Pkg"), &build, &cache.store, &cache.index, &cache.modules] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let write_art = |bytes: &[u8]| {
+            let h = *blake3::hash(bytes).as_bytes();
+            let p = crate::artifact::path(&build, &h);
+            std::fs::write(&p, bytes).unwrap();
+            h
+        };
+        let art_old = write_art(b"artifact-v1");
+        let art_repacked = write_art(b"artifact-repacked-v2");
+        let src = ws.join("Pkg/B.lean");
+        std::fs::write(&src, "module\nimport Pkg.A\n").unwrap();
+        let extra = ws.join("Pkg/data.txt");
+        std::fs::write(&extra, b"hello").unwrap();
+        let read = cwd_read(&ws, "Pkg/data.txt");
+        let mod_key = [91; 32];
+        let exact_old = UserCache::key(&mod_key, &[[1; 32]]);
+        let exact_new = UserCache::key(&mod_key, &[[2; 32]]);
+        let iface_key = UserCache::interface_key(&mod_key, true, &[7; 32]);
+        let digests = crate::build::interface::SelfDigests {
+            pub_hash: [11; 32],
+            meta_hash: [12; 32],
+            all_hash: [13; 32],
+        };
+
+        assert!(cache.record_with_interface(
+            &mod_key, &exact_old, Some(&iface_key), Some(digests),
+            &art_old, "warn\n", std::slice::from_ref(&read), &src, &ws, &build, false,
+        ));
+        let hit = cache.lookup_in(&iface_key, &src, &ws, false).expect("interface key hits");
+        assert_eq!(hit.artifact, art_old);
+        assert_eq!(hit.self_digests, Some(digests));
+        assert_eq!(hit.messages, "warn\n");
+        assert!(cache.lookup_in(&exact_new, &src, &ws, false).is_none());
+
+        assert!(cache.record_repacked(
+            &mod_key, &exact_new, &iface_key, &art_old, &art_repacked, &src, &ws, &build, false,
+        ));
+        let exact_hit = cache.lookup_in(&exact_new, &src, &ws, false).expect("repacked exact key hits");
+        assert_eq!(exact_hit.artifact, art_repacked);
+        assert_eq!(exact_hit.self_digests, Some(digests));
+        assert_eq!(exact_hit.messages, "warn\n");
+        assert_eq!(exact_hit.reads, vec![ws.join("Pkg/data.txt")]);
+        let iface_hit = cache.lookup_in(&iface_key, &src, &ws, false).expect("refreshed interface key hits");
+        assert_eq!(iface_hit.artifact, art_repacked);
+
+        // Mutating the observed read invalidates the repacked exact entry as well.
+        std::fs::write(&extra, b"changed").unwrap();
+        assert!(cache.lookup_in(&exact_new, &src, &ws, false).is_none());
 
         std::fs::remove_dir_all(&root).unwrap();
     }
