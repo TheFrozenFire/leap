@@ -744,8 +744,8 @@ private theorem filter_lowered_group
       have rest := ih distinct.2 (fun other ho => parent other (List.mem_cons_of_mem _ ho)) inTail
       simp only [List.flatMap_cons, List.filter_append, hfirst, List.nil_append, rest]
 
-private theorem lowered_ctors_denote {s after : parse.Input} {rows : U32 → Option env.Decl}
-    {np nm : U32} (phys : RepPhysFailed s rows) (grow : ArenasExtend s after) :
+private theorem lowered_ctors_denote {s after : parse.Input}
+    {np nm : U32} (phys : DenotationArenasOK s) (grow : ArenasExtend s after) :
     ∀ (raw : List declaration.Constructor) (ctors : List inductive.Ctor) (offset : Nat),
       List.Forall₂ (LoweredCtor s np nm) (raw.zipIdx offset) ctors →
       ∃ models,
@@ -766,16 +766,16 @@ private theorem lowered_ctors_denote {s after : parse.Input} {rows : U32 → Opt
     rw [List.zipIdx_cons] at lower
     cases lower with
     | @cons _ ctor _ rest step tail =>
-      obtain ⟨sig, rawDen, den, nodup, _, safe, part, _⟩ := into_decl_denotes phys step.1
+      obtain ⟨sig, rawDen, den, nodup, _, safe, part, _⟩ := into_decl_denotes_of_arenas phys step.1
       obtain ⟨models, rawModels, ctorModels⟩ := ih rest (offset + 1) tail
       refine ⟨⟨sig, src.fields.val, src.unsafe_⟩ :: models, .cons ⟨rawDen, rfl, rfl⟩ rawModels, ?_⟩
       rw [List.zipIdx_cons]
       exact .cons ⟨den.mono grow, nodup, part, step.2.1, step.2.2.1, step.2.2.2.1,
         step.2.2.2.2, safe⟩ ctorModels
 
-private theorem lowered_formers_denote {s after : parse.Input} {rows : U32 → Option env.Decl}
+private theorem lowered_formers_denote {s after : parse.Input}
     {np : U32} {names : List U32}
-    (phys : RepPhysFailed s rows) (grow : ArenasExtend s after)
+    (phys : DenotationArenasOK s) (grow : ArenasExtend s after)
     (ctors : List inductive.Ctor) :
     ∀ (source : List declaration.Inductive) (groups : List (inductive.Ind × List inductive.Ctor)),
       List.Forall₂ (LoweredFormer s np names) source groups →
@@ -797,7 +797,7 @@ private theorem lowered_formers_denote {s after : parse.Input} {rows : U32 → O
   | nil => intro _; exact ⟨[], .nil, .nil⟩
   | @cons raw g src gs h tail ih =>
     intro filtering
-    obtain ⟨sig, rawDen, den, nodup, _, safe, part, _⟩ := into_decl_denotes phys h.1
+    obtain ⟨sig, rawDen, den, nodup, _, safe, part, _⟩ := into_decl_denotes_of_arenas phys h.1
     have nameEq := (into_decl_ok h.1).1
     obtain ⟨ctorsModel, rawCtors, ctorDen⟩ := lowered_ctors_denote phys grow _ _ 0 h.2.2.2.2.2
     have ctorNames := lowered_group_ctor_names
@@ -811,6 +811,53 @@ private theorem lowered_formers_denote {s after : parse.Input} {rows : U32 → O
     · rw [same]; exact ctorNames
     · rw [same, nameEq]; exact ctorDen
 
+/-- Split the submission at the constructor count of each source former. -/
+private theorem lowered_submission_groups {s : parse.Input} {np : U32} {names : List U32}
+    {types : List declaration.Inductive} {inds : List inductive.Ind} {ctors : List inductive.Ctor}
+    (typesRun : List.Forall₂ (LoweredInd s np names) types inds)
+    (submitted : List.Forall₂ (LoweredSubmitted s np) (submittedOf types) ctors) :
+    ∃ groups, List.Forall₂ (LoweredFormer s np names) types groups ∧
+      groups.map Prod.fst = inds ∧ groups.flatMap Prod.snd = ctors := by
+  induction typesRun generalizing ctors with
+  | nil =>
+    cases submitted
+    exact ⟨[], .nil, rfl, rfl⟩
+  | @cons raw ind types inds step _ ih =>
+    unfold submittedOf at submitted
+    rw [List.flatMap_cons] at submitted
+    obtain ⟨cs, rest, rfl, first, tail⟩ := forall₂_append_left_inv submitted
+    rw [List.forall₂_map_left_iff] at first
+    obtain ⟨gs, other, rfl, rfl⟩ := ih tail
+    exact ⟨(ind, cs) :: gs, .cons ⟨step.1, step.2.1, step.2.2.1, step.2.2.2.2.2.2.2,
+      step.2.2.2.1, first⟩ other, rfl, rfl⟩
+
+/-- Distinct names make the submitted family order stable under sorting and recover each group by filtering. -/
+private theorem LoweredBlock.group_order {s₀ s : parse.Input} {block : declaration.InductiveBlock}
+    {inds : alloc.vec.Vec inductive.Ind} {ctors0 ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader}
+    (lowered : LoweredBlock s₀ block inds ctors0 ctors header s)
+    (hdistinct : (blockNames inds.val ctors.val List.nil).Nodup) :
+    ∃ groups, List.Forall₂ (LoweredFormer s₀ block.params header.names.val) block.types.val groups ∧
+      groups.map Prod.fst = inds.val ∧ groups.flatMap Prod.snd = ctors.val ∧
+      ∀ g ∈ groups, ctors.val.filter (fun c => c.induct == g.1.d.name) = g.2 := by
+  obtain ⟨gs, rel, hi, hc⟩ := lowered_submission_groups
+    (names := block.types.val.map (fun t : declaration.Inductive => t.signature.name))
+    (types := block.types.val) (inds := inds.val) (ctors := ctors0.val)
+    (np := block.params) (s := s₀) lowered.types lowered.submitted
+  have hn := (block_header_ok lowered.header).1
+  rw [vec_deref_val, ← hi, List.map_map] at hn
+  have names : header.names.val = block.types.val.map (·.signature.name) :=
+    hn.trans (lowered_group_names rel)
+  simp only [blockNames, List.map_nil, List.append_nil, List.nodup_append] at hdistinct
+  have orderEq : (alloc.vec.Vec.deref inds).val.flatMap (·.ctors.val) = ctors0.val.map (·.d.name) := by
+    rw [vec_deref_val, ← hi, ← hc, List.flatMap_map]
+    exact lowered_group_ctor_names rel
+  have distinct := ((ordered_ctors_ok lowered.ordered).1.map (·.d.name)).nodup_iff.mp hdistinct.2.1
+  have sorted := ordered_ctors_sorted_input orderEq distinct lowered.ordered
+  have formerDistinct := hdistinct.1
+  rw [← hi, List.map_map] at formerDistinct
+  rw [names, sorted, ← hc]
+  exact ⟨gs, rel, hi, rfl, filter_lowered_group gs formerDistinct (lowered_parent rel)⟩
+
 /-- m3-inductive §1.8: on acceptance, distinctness of the reserved block names together with the lowering records
 and `ordered_ctors` sort equation yields the model block, its denotation at `s₀` and `s`, and `CtorsFamilyMajor`. -/
 private theorem LoweredBlock.denotes {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {rows : List Model.Row}
@@ -821,7 +868,41 @@ private theorem LoweredBlock.denotes {s₀ s : parse.Input} {k : Model.K} {g : R
     (hdistinct : (blockNames inds.val ctors.val List.nil).Nodup) :
     ∃ b : Model.BlockDecl, DenotesInductiveBlock s₀ block b ∧ DenotesBlockInputs s inds.val ctors.val header b ∧
       CtorsFamilyMajor inds.val ctors.val := by
-  sorry
+  obtain ⟨gs, rel, hi, hc, filtering⟩ := lowered.group_order hdistinct
+  obtain ⟨names, i₀, first, np, ps, levels, -⟩ := block_header_ok lowered.header
+  rw [vec_deref_val] at names first
+  obtain ⟨raw, -, step⟩ := HostBridge.forall₂_mem_right lowered.types (List.mem_of_getElem? first)
+  obtain ⟨-, bounds, -, nodup, -⟩ := lowered_axiom_bounds hin₀.store.keys hin₀.store.terms step.1
+  have psBound : ∀ p ∈ (alloc.vec.Vec.deref header.ps).val, p.val < arenaLen s₀.env.names := by
+    rw [vec_deref_val, ps]
+    exact bounds.2.1
+  have grow := (hin₀.param_levels psBound levels).2.1
+  rw [← shape] at grow
+  have arenas : DenotationArenasOK s₀ := ⟨hin₀.store.keys, hin₀.store.terms, hin₀.store.termNames⟩
+  obtain ⟨models, den, inputs⟩ := lowered_formers_denote arenas grow ctors.val _ _ rel filtering
+  rw [hi] at inputs
+  refine ⟨⟨block.params.val, models⟩, ⟨rfl, den⟩,
+    ⟨?_, ?_, names, ?_, ?_, ?_, ?_, ?_, inputs⟩, ?_⟩
+  · intro empty
+    simp [empty] at first
+  · rw [np]; exact step.2.1
+  · rw [ps]; exact nodup
+  · intro i rest eq
+    rw [eq, List.getElem?_cons_zero] at first
+    rw [ps, Option.some.inj first]
+  · have cells := (terms_param_levels_cells levels hin₀.store.terms.levels).flip
+    rwa [vec_deref_val] at cells
+  · intro c mem
+    rw [← hc] at mem
+    obtain ⟨g, hg, hm⟩ := List.mem_flatMap.mp mem
+    rw [names, ← hi, List.map_map, lowered_parent rel g hg c hm]
+    exact List.mem_map_of_mem hg
+  · obtain ⟨perm, -, len⟩ := ordered_ctors_ok lowered.ordered
+    rw [vec_deref_val, List.length_flatMap] at len
+    exact perm.length_eq.trans len.symm
+  · unfold CtorsFamilyMajor
+    rw [← hi, List.flatMap_map]
+    exact hc.symm.trans (List.flatMap_congr fun g hg => (filtering g hg).symm)
 
 /-- m3-inductive §1.7, §2.1: an accepting generated `check_block_with_store` run (`.Generated`) splits into the
 actual sub-runs of its stages, on consecutive segments of the cursor, in the order of `inductive.rs:774-819`. The
@@ -1532,7 +1613,8 @@ private theorem check_block_accepted_split {s₀ s taken checked s' : parse.Inpu
   obtain ⟨b, hdenBlock, hdenInputs, hord⟩ := LoweredBlock.denotes hin₀ lowered shape hdistinct
   have hidC := LoweredBlock.ctors_identity lowered
   exact ⟨b, hdenBlock,
-    check_block_split_route hin hinv wf.1 wf.2 hdenInputs hidC hord hsplit hreply hcheck hgenRun hreturn⟩
+    check_block_split_route hin hinv wf.1 wf.2 hdenInputs
+      (by rw [← hdenBlock.1]; exact block.params.hBounds) hidC hord hsplit hreply hcheck hgenRun hreturn⟩
 
 /-- m3-inductive §1.6, §1.8: on every result, cancellation included, the generated `check_block` run (`.Generated`)
 from the neutral block input keeps the failed core without the views and the packed storage frame. -/
