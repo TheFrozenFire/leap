@@ -2469,26 +2469,34 @@ private theorem row_eq_of_name_eq_cv {rows : List Row} (hnd : (rows.map (·.name
       · exact absurd (List.mem_map.mpr ⟨r₁, h₁', hnm⟩) hnd.1
       · exact ih hnd.2 h₁' h₂'
 
-private theorem containerFn_mem_containers {b : BlockDecl} {syn : BlockSyn b}
+private theorem containerFn_mem_containers
+    {containers : List (Name × ContainerAt SessionHead Name)}
     {hd : SessionHead} {ci : ContainerAt SessionHead Name}
-    (h : syn.containerFn hd = some ci) :
-    ∃ n, hd = .name n ∧ (n, ci) ∈ syn.containers := by
+    (h : (fun hd => match hd with
+      | .name n => (containers.find? (·.1 == n)).map Prod.snd
+      | .priv _ => none) hd = some ci) :
+    ∃ n, hd = .name n ∧ (n, ci) ∈ containers := by
   cases hd with
-  | priv _ => simp [BlockSyn.containerFn] at h
-  | name n =>
-    simp only [BlockSyn.containerFn, Option.map_eq_some_iff] at h
+  | priv _ => cases h
+  | «name» n =>
+    simp only [Option.map_eq_some_iff] at h
     obtain ⟨⟨k, v⟩, hfind, rfl⟩ := h
     have hk : k = n := beq_iff_eq.mp (by simpa using List.find?_some hfind)
     subst hk
     exact ⟨k, rfl, List.mem_of_find?_eq_some hfind⟩
 
-/-- Distinct registry keys and sibling-allocation provenance for any `BlockLayoutPos` over a
-nodup predecessor `P`. -/
-theorem blockLayoutPos_regAllocInv {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
-    (hlay : BlockLayoutPos P.rows b syn rs) :
-    RegAllocInv syn.containerFn syn.registry := by
-  have hcat := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  have hrq := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+/-- A queue run from the empty registry over a catalogue with distinct row names allocates
+distinct keys and includes all siblings of each allocation. -/
+theorem replaceQueueAt_catalogue_regAllocInv {rows : List Row} {names containers seeds}
+    {primary priv lit np us outss reg}
+    (hnd : (rows.map (·.name)).Nodup)
+    (hcat : ContainerCatalogueT rows names containers seeds)
+    (hrq : ReplaceQueueAt (fun (hd : SessionHead) => match hd with
+      | .name n => (containers.find? (·.1 == n)).map Prod.snd
+      | .priv _ => none) primary priv lit np us List.nil seeds outss reg) :
+    RegAllocInv (fun (hd : SessionHead) => match hd with
+      | .name n => (containers.find? (·.1 == n)).map Prod.snd
+      | .priv _ => none) reg := by
   refine replaceQueueAt_regAllocInv ?_ ?_ hrq ⟨List.nodup_nil, fun _ h => by cases h⟩
   · intro hd ci h
     obtain ⟨n, rfl, hmem⟩ := containerFn_mem_containers h
@@ -2511,10 +2519,18 @@ theorem blockLayoutPos_regAllocInv {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     have hget1' : ci₁.siblingOccs[j]'hj1 = ci₂.siblingOccs[j]'hj2 := by
       rw [List.getElem?_eq_getElem hj1] at hget1
       exact Option.some.inj hget1
-    have hrEq : r₁ = r₂ := row_eq_of_name_eq_cv P.denotes.nodup hr₁ hr₂ (by rw [hrnm₁, hrnm₂, hget1'])
+    have hrEq : r₁ = r₂ := row_eq_of_name_eq_cv hnd hr₁ hr₂ (by rw [hrnm₁, hrnm₂, hget1'])
     rw [hrEq] at hk₁
     rw [hk₁] at hk₂
     injection hk₂ with _ _ _ _ _ _ hsibs _ _
+
+/-- Distinct registry keys and sibling-allocation provenance for any `BlockLayoutPos` over a
+nodup predecessor `P`. -/
+theorem blockLayoutPos_regAllocInv {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
+    (hlay : BlockLayoutPos P.rows b syn rs) :
+    RegAllocInv syn.containerFn syn.registry := by
+  exact replaceQueueAt_catalogue_regAllocInv P.denotes.nodup
+    hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.1 hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
 
 /-- Every registry entry of a `BlockLayoutPos` over `P` has a distinct key (`zero-graph.md` §2). -/
 theorem registry_keys_nodup {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}

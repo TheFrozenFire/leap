@@ -52,24 +52,6 @@ theorem substOf_paramLevels_get :
         have := ih bs (List.nodup_cons.mp hnd).2 (by simpa using hlen) φ k hk (by simpa using h₂)
         simpa [substOf, paramLevels, List.find?_cons, Ne.symm hne] using this
 
-/-- A level and its instantiation at the parameters `ps₂` read alike under the positional renaming. -/
-theorem univDenotes_rename {levels : Nat → Option level_ast.Univ} {ps₁ ps₂ : List U32} {hnd₁ : ps₁.Nodup}
-    {hnd₂ : ps₂.Nodup} (hlen : ps₂.length = ps₁.length) {l₁ l₂ : U32} {u₁ : Level ps₁.length}
-    {u₂ : Level ps₂.length} (h₁ : UnivDenotes levels ps₁ hnd₁ l₁ u₁) (h₂ : UnivDenotes levels ps₂ hnd₂ l₂ u₂)
-    (hR : LevelSubst levels ps₁ (paramLevels ps₂) l₁ l₂) :
-    u₁ = u₂{fun j => Level.param (Fin.cast hlen j)} := by
-  obtain ⟨lv, he₁, he₂⟩ := hR
-  have hd₁ := UnivDenotes_lvlDenotes h₁ (rawUnivEval_of_lvlEval he₁)
-  have hd₂ := UnivDenotes_lvlDenotes h₂ (rawUnivEval_of_lvlEval he₂)
-  ext ν
-  obtain ⟨φ₂, hφ₂⟩ := AssignMatches.exists_assign hnd₂ (fun j => ν (Fin.cast hlen j))
-  have hm : AssignMatches ps₁ (substOf ps₁ (paramLevels ps₂) φ₂) ν := fun i => by
-    rw [Fin.getElem_fin, substOf_paramLevels_get ps₁ ps₂ hnd₁ hlen.symm φ₂ i.val i.isLt (by omega)]
-    simpa using hφ₂ (Fin.cast hlen.symm i)
-  have h2 := hd₂ _ φ₂ hφ₂
-  dsimp only at h2
-  rw [← hd₁ ν _ hm, h2, Level.eval_inst]
-  rfl
 
 /-! ### Local telescopes -/
 

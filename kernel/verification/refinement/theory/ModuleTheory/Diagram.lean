@@ -42,11 +42,6 @@ noncomputable def TDiagramM.extend (D : TDiagramM) (h : ModuleCut Nat)
     · exact .inl (close hs.symm)
   world h' _ := if hd : D.inDom h' then D.world h' hd else W
 
-theorem TDiagramM.closes_push {D : TDiagramM} {h : ModuleCut Nat} {x : ModuleItem Nat}
-    (hh : D.inDom h) : D.Closes (h.push x) := by
-  intro p y eq
-  cases eq
-  exact hh
 
 theorem TDiagramM.extend_le (D : TDiagramM) (h : ModuleCut Nat) (W : TWorld) (close : D.Closes h) :
     D.Le (D.extend h W close) :=
@@ -55,10 +50,6 @@ theorem TDiagramM.extend_le (D : TDiagramM) (h : ModuleCut Nat) (W : TWorld) (cl
 theorem TDiagramM.extend_self (D : TDiagramM) (h : ModuleCut Nat) (W : TWorld) (close : D.Closes h) :
     (D.extend h W close).inDom h := .inr rfl
 
-theorem TDiagramM.extend_world {D : TDiagramM} {h : ModuleCut Nat} (W : TWorld)
-    (close : D.Closes h) (fresh : ¬ D.inDom h) :
-    (D.extend h W close).world h (D.extend_self h W close) = W := by
-  simp [TDiagramM.extend, fresh]
 
 /-- At each pushed item its extension comes from the step at its origin's home. -/
 def HomeAt (D : TDiagramM) (O : Origins Nat) (u : ModuleCut Nat) (x : ModuleItem Nat)
@@ -98,17 +89,5 @@ theorem decorations_reflect {s t : ModuleCut Nat} {Ws Wt : TWorld}
     rw [h] at mapped
     exact ⟨prior, hPrior, Option.some.inj mapped⟩
 
-/-- At fixed source and target cuts, the origin map determines the action on heads. -/
-theorem origin_morphism_unique {O : Origins Nat} {s t : ModuleCut Nat} {Ws Wt : TWorld}
-    {φ ψ : Placement → Placement} (m : WMor Ws Wt φ) (n : WMor Ws Wt ψ)
-    (hφ : OriginEmbedding id O s t φ) (hψ : OriginEmbedding id O s t ψ)
-    (source : CatOKM s Ws) (target : OrgInj id O t)
-    (formers : ∀ {ι} (_η : Head Ws.ζ (.inductive ι)), 0 < ι.nsorts) :
-    m.ρ = n.ρ := by
-  apply wmor_unique_on m n _ source.roles (fun η _ => formers η)
-  intro o rc hc
-  apply OriginEmbedding.unique id target hφ hψ o
-  obtain ⟨r, hr, ho⟩ := List.mem_map.mp ((source.dom o).mp ⟨rc, hc⟩)
-  exact List.mem_map.mpr ⟨r, (List.mem_filter.mp hr).1, ho⟩
 
 end Leap.ModuleTheory

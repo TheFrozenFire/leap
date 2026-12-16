@@ -207,46 +207,5 @@ def _root_.Leap.SessionTheory.SourcePresentation.mapHead (f : Hd → He) (pres :
   domains j c q := (pres.domains j c q).map (DExpr.mapHead f)
   indices j c q := (pres.indices j c q).map (DExpr.mapHead f)
 
-/-- The placed rule reads its own inspected IH lists against the transported
-source presentation and resolves the recursive call at the chosen rule site. -/
-theorem presentedRuleRhs_placed {ζs ζt : Sigs} {Es : Env ζs} {Et : Env ζt}
-    {ι : IndSig} {Is : Inductive ζs ι} {It : Inductive ζt ι}
-    {ds : IndBlockDecor (Es.snoc (.inductive Is)) .here}
-    {dt : IndBlockDecor (Et.snoc (.inductive It)) .here}
-    {a b : Cells Nat} {ρ : Reloc} {rhs : Nat} {ps : List Nat} {psNames : List Lean.Name}
-    {idx : ι.SortIdx} {ctor : Fin (ι.allNctors idx)} {pres : SourcePresentation Hd} {f : Hd → He}
-    {sourceHead : Nat → Hd → Prop} {targetHead : Nat → He → Prop} {recS recT : ι.SortIdx → Nat → Prop}
-    {sourceRank targetRank : Nat → Nat}
-    (perm : dt.ctorPerm = ds.ctorPerm) (placed : TreePlaced a b ρ rhs)
-    (occupied : ∀ {i}, Below a.node NodeView.children rhs i → (a.node i).isSome)
-    (sourceEarlier : ∀ {i fn x}, a.node i = some (.app fn x) → sourceRank fn < sourceRank i ∧ (a.node fn).isSome)
-    (targetEarlier : ∀ {i fn x}, b.node i = some (.app fn x) → targetRank fn < targetRank i)
-    (sourceBound : ∀ {i}, Below a.node NodeView.children rhs i → sourceRank i < a.nodeCount)
-    (targetBound : ∀ {i}, Below a.node NodeView.children rhs i → targetRank (ρ.node i) < b.nodeCount)
-    (sourceUnique : ∀ {i x y}, sourceHead i x → sourceHead i y → x = y)
-    (targetUnique : ∀ {i x y}, targetHead i x → targetHead i y → x = y)
-    (constHead : ∀ {i n us hd}, Below a.node NodeView.children rhs i → a.node i = some (.const n us) →
-      sourceHead n hd → targetHead (ρ.decl n) (f hd))
-    (projHead : ∀ {i n field x hd}, Below a.node NodeView.children rhs i → a.node i = some (.proj n field x) →
-      sourceHead n hd → targetHead (ρ.decl n) (f hd))
-    (paramTree : ∀ {i cell l j p n}, Below a.node NodeView.children rhs i → a.node i = some cell →
-      l ∈ NodeView.levels cell → Below a.level LevelView.children l j → a.level j = some (.param p) →
-      NameDenotes id a.key p n → NameDenotes id b.key (ρ.name p) n)
-    (paramList : ∀ {p n}, p ∈ ps → NameDenotes id a.key p n → NameDenotes id b.key (ρ.name p) n)
-    (recHead : ∀ target {i n us}, Below a.node NodeView.children rhs i → a.node i = some (.const n us) →
-      recS target n → recT target (ρ.decl n))
-    (source : PresentedRuleRhs id ds a sourceHead pres psNames recS ps idx ctor rhs) :
-    PresentedRuleRhs id dt b targetHead (pres.mapHead f) psNames recT (ps.map ρ.name) idx ctor (ρ.node rhs) := by
-  have trees {roots : List Nat} {expected : List (DExpr Hd)}
-      (below : ∀ i ∈ roots, Below a.node NodeView.children rhs i)
-      (reads : TreesAtLevelsEq psNames (decodeTrees id sourceHead a roots) expected) :
-      TreesAtLevelsEq psNames (decodeTrees id targetHead b (roots.map ρ.node)) (expected.map (DExpr.mapHead f)) :=
-    treesAtLevelsEq_placed (sourceHead := sourceHead) (targetHead := targetHead) sourceUnique targetUnique
-      (fun i hi {_} read => dExprDenotes_placed (sourceHead := sourceHead) (targetHead := targetHead)
-        (f := f) placed constHead projHead paramTree read (below i hi)) reads
-  exact orientedRuleRhsWith_placed perm placed occupied sourceEarlier targetEarlier sourceBound targetBound
-    (fun _ _ below reads => trees below reads) (fun _ _ below reads => trees below reads) recHead
-    (fun below cell mem param inList ⟨nm, hn, hn'⟩ =>
-      ⟨nm, paramTree below cell mem .root param hn, paramList inList hn'⟩) source
 
 end Leap.ModuleTheory
