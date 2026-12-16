@@ -211,7 +211,7 @@ The table groups the remaining work by proof argument. The numbers identify the 
 
 | Milestone | Owner | Work | Depends on |
 |---|---|---|---|
-| 5. Check elimination | Evaluator | Prove `block_stage_elimination`, including the elimination flags and allowed result universe. Reuse the expanded world. | `block_stage_ctors` |
+| 5. Check elimination | Evaluator | Prove `block_stage_elimination` for a safe flat block with one member and one constructor. When the field test permits large elimination, show at each host that every field is a return index or has universe zero. | S4’s constructor checks and `block_elim_run` in `block_stage_ctors_elimination` |
 | 7. Justify generated recursors | HostRef | Apply `block_stage_generate_phys` in `block_stage_generate`. Match generated types and rules to the package and supply the evidence at each host. | `former_evidence`, `block_stage_ctors` and 5 |
 | 9. Resolve references on both routes | Neutral worker | Prove `block_resolution_witness_accepted` for the names in the submitted block and the installed rows. Check literal support at entry. | `BlockRouteOk` and `block_stage_s7_extract` |
 | 10. Identify nested containers | Transfer lead | Prove `block_discovery_guarded` under `BlockSeedRefs`. Relate replacement to the catalogue, queue, group starts and constructor slots on the same registry. | Entry invariant, front checks and a fresh kernel extraction with structural equality in level copying |
