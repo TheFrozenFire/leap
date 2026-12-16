@@ -21994,57 +21994,13 @@ private theorem rowsAfter_append (r : U32 → Option env.Decl) (a b : List env.D
     rowsAfter r (a ++ b) = rowsAfter (rowsAfter r a) b := by
   simp only [rowsAfter, List.foldl_append]
 
-private theorem rowsAfter_of_not_mem {r : U32 → Option env.Decl} :
-    ∀ (xs : List env.Decl) {n : U32}, n ∉ xs.map (·.name) → rowsAfter r xs n = r n
-  | [], _, _ => rfl
-  | d :: xs, n, h => by
-    simp only [List.map_cons, List.mem_cons, not_or] at h
-    simpa only [rowsAfter, List.foldl_cons, Function.update_of_ne h.1] using
-      rowsAfter_of_not_mem (r := Function.update r d.name (some d)) xs h.2
-
-private theorem rowsAfter_mem_eq_independent {r₁ r₂ : U32 → Option env.Decl} :
-    ∀ (xs : List env.Decl) {n : U32}, n ∈ xs.map (·.name) → rowsAfter r₁ xs n = rowsAfter r₂ xs n
-  | [], _, h => by cases h
-  | d :: xs, n, h => by
-    simp only [List.map_cons, List.mem_cons] at h
-    by_cases htail : n ∈ xs.map (·.name)
-    · exact rowsAfter_mem_eq_independent xs htail
-    · have hne : n = d.name := h.resolve_right htail
-      subst hne
-      change rowsAfter (Function.update r₁ d.name (some d)) xs d.name =
-        rowsAfter (Function.update r₂ d.name (some d)) xs d.name
-      rw [rowsAfter_of_not_mem xs htail, rowsAfter_of_not_mem xs htail,
-        Function.update_self, Function.update_self]
-
-private theorem rowsAfter_clearRules_replace (r : U32 → Option env.Decl) (xs : List env.Decl) :
-    rowsAfter (rowsAfter r (xs.map Layered.Check.clearRules)) xs = rowsAfter r xs := by
-  funext n
-  by_cases h : n ∈ xs.map (·.name)
-  · exact rowsAfter_mem_eq_independent xs h
-  · have hclr : n ∉ (xs.map Layered.Check.clearRules).map (·.name) := by
-      rw [List.map_map]
-      intro hm
-      apply h
-      obtain ⟨d, hd, he⟩ := List.mem_map.mp hm
-      have hname : (Layered.Check.clearRules d).name = d.name := by
-        unfold Layered.Check.clearRules; split <;> rfl
-      exact List.mem_map.mpr ⟨d, hd, hname ▸ he⟩
-    rw [rowsAfter_of_not_mem xs h, rowsAfter_of_not_mem _ hclr, rowsAfter_of_not_mem xs h]
-
-private theorem rowsAfter_mem_some {r : U32 → Option env.Decl} :
-    ∀ (xs : List env.Decl) {n : U32}, n ∈ xs.map (·.name) →
-      ∃ d ∈ xs, rowsAfter r xs n = some d
-  | [], _, h => by cases h
-  | d :: xs, n, h => by
-    simp only [List.map_cons, List.mem_cons] at h
-    by_cases htail : n ∈ xs.map (·.name)
-    · obtain ⟨d', hd', hget⟩ := rowsAfter_mem_some (r := Function.update r d.name (some d)) xs htail
-      exact ⟨d', List.mem_cons_of_mem _ hd', hget⟩
-    · have hne : n = d.name := h.resolve_right htail
-      subst hne
-      refine ⟨d, List.mem_cons_self, ?_⟩
-      change rowsAfter (Function.update r d.name (some d)) xs d.name = some d
-      rw [rowsAfter_of_not_mem xs htail, Function.update_self]
+private theorem rowsAfter_mem_some {r : U32 → Option env.Decl} {xs : List env.Decl} {n : U32}
+    (h : n ∈ xs.map (·.name)) : ∃ d ∈ xs, rowsAfter r xs n = some d := by
+  obtain ⟨x, hx, rfl⟩ := List.mem_map.mp h
+  obtain ⟨d, hd⟩ := foldl_update_member (·.name) id xs r x hx
+  rcases foldl_update_mem_or (·.name) id xs r x.name d hd with ⟨y, hy, _, rfl⟩ | ⟨_, hne⟩
+  · exact ⟨y, hy, hd⟩
+  · exact (hne x hx rfl).elim
 
 private theorem mentionsName_shrink_of_raw {t₁ t₂ : term.Terms}
     (hx : TermArenasExtend t₁.scope t₂.scope) {e : U32} {raw : RawTerm}
@@ -22212,7 +22168,7 @@ private theorem n6_safe_refs {restoredChecked out : parse.Input} {g : RepGhost}
       | _ => rw [hk] at hrule; cases hrule
   obtain ⟨d0, hd0, hsafe0, hpart0⟩ := hSafeAtDecl
   by_cases hmem : m ∈ restored.val.map (·.name)
-  · obtain ⟨d', hd', hget'⟩ := rowsAfter_mem_some (r := rowsAfter g.rows ds) restored.val hmem
+  · obtain ⟨d', hd', hget'⟩ := rowsAfter_mem_some (r := rowsAfter g.rows ds) hmem
     refine ⟨d', by rw [rowsAfter_append]; exact hget', (hrestoredBounds d' hd').2.2.1,
       (hrestoredBounds d' hd').2.2.2.1⟩
   · have hnotW : m ∉ (alloc.vec.Vec.deref without).val.map (·.name) := by
@@ -22223,7 +22179,7 @@ private theorem n6_safe_refs {restoredChecked out : parse.Input} {g : RepGhost}
         unfold Layered.Check.clearRules; split <;> rfl
       exact List.mem_map.mpr ⟨orig, horig, hname' ▸ he'⟩
     have hbase : rowsAfter g.rows ds m = some d0 := by
-      simpa only [rowsAfter_of_not_mem _ hnotW] using hd0
+      simpa only [rowsAfter, foldl_update_not_mem _ _ hnotW] using hd0
     exact ⟨d0, hsubCurOut m d0 hbase, hsafe0, hpart0⟩
 
 /-- m3-inductive §2.2 N6. The restored checks can refuse. On success the installed rows denote
@@ -22306,7 +22262,7 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
   have subCurDecl : ∀ n d, rowsAfter g.rows ds n = some d → rowsDecl n = some d := by
     intro n d hnd
     have hnot : n ∉ (alloc.vec.Vec.deref without).val.map (·.name) := disjDecl n d hnd
-    exact (rowsAfter_of_not_mem (alloc.vec.Vec.deref without).val hnot).trans hnd
+    exact (foldl_update_not_mem (alloc.vec.Vec.deref without).val _ hnot).trans hnd
   have rowsKeptDecl : RowsKept cur.env declared.env := by
     intro n d hd
     have hnd := Result.ok_injective ((hmid.store.envRows.map n).symm.trans hd)
@@ -22435,7 +22391,7 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
     change rowsAfter rowsDecl restored.val = rowsAfter g.rows (ds ++ restored.val)
     rw [rowsAfter_append, show rowsDecl = rowsAfter (rowsAfter g.rows ds) (restored.val.map Layered.Check.clearRules)
       by simp only [rowsDecl, hwithoutVal]]
-    exact rowsAfter_clearRules_replace (rowsAfter g.rows ds) restored.val
+    exact foldl_update_clearRules restored.val (rowsAfter g.rows ds)
   have liveOut : EnvOK out.t out.env synthetic.Context.LIVE (rowsAfter g.rows (ds ++ restored.val)) :=
     termsOut.symm ▸ (hFinalRowsEq ▸ liveOutRaw)
   have rowsFinal'Eq : rowsFinal' = rowsAfter g.rows (ds ++ restored.val) := by
@@ -22488,8 +22444,8 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
       refine List.mem_map.mpr ⟨r, hr, ?_⟩
       change (Layered.Check.clearRules r).name = r.name
       unfold Layered.Check.clearRules; split <;> rfl
-    rw [rowsAfter_append, rowsAfter_of_not_mem restored.val hnot]
-    exact hnd
+    rw [rowsAfter_append]
+    exact (foldl_update_not_mem restored.val _ hnot).trans hnd
   have rowsKeptCurOut : RowsKept cur.env out.env := by
     intro n d hd
     have hnd := Result.ok_injective ((hmid.store.envRows.map n).symm.trans hd)
@@ -22533,19 +22489,20 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
         have hdom : ∀ n, (rowsAfter g.rows (ds ++ restored.val) n).isSome = (rowsDecl n).isSome := by
           intro n
           by_cases hm : n ∈ restored.val.map (·.name)
-          · obtain ⟨r, _, hr⟩ := rowsAfter_mem_some (r := rowsAfter g.rows ds) restored.val hm
+          · obtain ⟨r, _, hr⟩ := rowsAfter_mem_some (r := rowsAfter g.rows ds) hm
             have hmw : n ∈ (alloc.vec.Vec.deref without).val.map (·.name) := by
               rw [hwithoutVal, List.map_map]
               obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hm
               exact List.mem_map.mpr ⟨x, hx, by dsimp only [Function.comp_def]; unfold Layered.Check.clearRules; split <;> rfl⟩
-            obtain ⟨rw_, _, hrw⟩ := rowsAfter_mem_some (r := rowsAfter g.rows ds) (alloc.vec.Vec.deref without).val hmw
+            obtain ⟨rw_, _, hrw⟩ := rowsAfter_mem_some (r := rowsAfter g.rows ds) hmw
             simp [rowsAfter_append, rowsDecl, hr, hrw]
           · have hnotW : n ∉ (alloc.vec.Vec.deref without).val.map (·.name) := by
               rw [hwithoutVal, List.map_map]; intro h
               obtain ⟨x, hx, he⟩ := List.mem_map.mp h
               have hn : (Layered.Check.clearRules x).name = x.name := by unfold Layered.Check.clearRules; split <;> rfl
               exact hm (List.mem_map.mpr ⟨x, hx, hn ▸ he⟩)
-            simp [rowsAfter_append, rowsDecl, rowsAfter_of_not_mem _ hm, rowsAfter_of_not_mem _ hnotW]
+            simp [rowsAfter_append, rowsDecl, rowsAfter, foldl_update_not_mem _ _ hm,
+              foldl_update_not_mem _ _ hnotW]
         have hck : ∀ n,
             storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
               U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
