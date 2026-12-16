@@ -311,7 +311,8 @@ private theorem openAtDepth_openToDExpr_aux (xs : List Nat) :
   | .natLit _, _, _, _ => rfl
   | .strLit _, _, _, _ => rfl
 
-private theorem openAtDepth_openToDExpr {xs : List Nat} {t : OpenTerm}
+/-- Opening an expression closed over its local identifiers recovers the scoped term. -/
+theorem openAtDepth_openToDExpr {xs : List Nat} {t : OpenTerm}
     (hcl : t.ClosedAt 0) (hsc : ScopedT xs t) :
     openAtDepth 0 xs (dexprToOpen (openToDExpr xs 0 t)) = t :=
   openAtDepth_openToDExpr_aux xs t 0 hcl hsc
