@@ -1832,24 +1832,25 @@ pub fn instantiate<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, subst: &[E], rev: b
     if n == 0 || s >= expr_lbr(rt, e)? {
         return Ok(e.to_owned());
     }
-    let known_subst: Option<smallvec::SmallVec<[crate::expr::Expr; 8]>> = if s == 0 {
-        let mut values = smallvec::SmallVec::with_capacity(n);
-        let mut ok = true;
-        for &sv in subst {
-            match known_expr(&mut rt.host, sv)? {
-                Some(ex) => values.push(ex),
-                None => { ok = false; break; }
+    let known_subst: Option<smallvec::SmallVec<[crate::expr::Expr; 8]>> =
+        if s == 0 && rt.elab().m.st_ref().ex.local_len() < (1 << 20) {
+            let mut values = smallvec::SmallVec::with_capacity(n);
+            let mut ok = true;
+            for &sv in subst {
+                match known_expr(&mut rt.host, sv)? {
+                    Some(ex) => values.push(ex),
+                    None => { ok = false; break; }
+                }
             }
-        }
-        if ok {
-            if !rev { values.reverse(); }
-            Some(values)
+            if ok {
+                if !rev { values.reverse(); }
+                Some(values)
+            } else {
+                None
+            }
         } else {
             None
-        }
-    } else {
-        None
-    };
+        };
     let mut cache: FxHashMap<(usize, u32), Obj<lean::Expr>> = FxHashMap::default();
     instantiate_go(rt, e, s, 0, subst, rev, known_subst.as_deref(), &mut cache, true)
 }
