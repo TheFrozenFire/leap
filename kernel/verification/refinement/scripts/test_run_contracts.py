@@ -318,10 +318,10 @@ theorem ps_unrestricted_spec {own : Option InputId} {m : storage.Map U32 U32} {k
     {q rest : Cursor pureSignature} {o : Option U32}
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).eval
-      (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).entry q = ok (o, rest)) :
+      (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).entry q = .ok (o, rest)) :
     storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
       U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord m key = ok o :=
+      (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord m key = .ok o :=
   Leap.Host.Accessors.mapGet_U32_EqU32_Blanket_PairU32U32 hq h
 
 -- 2. Restricted-only (fixed `true` in both Twin and source)
@@ -330,8 +330,8 @@ theorem ps_restricted_const {s : scope_backend.Storage} {node : expr_ast.Node} {
     (_wf : TermStoreWF s)
     (_hq : AllReplies (LegalReply pureClosures o) q)
     (_run : (Twin.Body.Kernel.scope_backend.Storage.node s node leaf true).eval
-      (Twin.Body.Kernel.scope_backend.Storage.node s node leaf true).entry q = ok (out, rest)) :
-    s.node node leaf true = ok out := sorry
+      (Twin.Body.Kernel.scope_backend.Storage.node s node leaf true).entry q = .ok (out, rest)) :
+    s.node node leaf true = .ok out := sorry
 
 -- 3. Swapped source arguments (`leaf flag` vs `flag leaf` -> mismatch)
 theorem ps_swapped_args {s : scope_backend.Storage} {node : expr_ast.Node} {leaf flag : Bool}
@@ -339,8 +339,8 @@ theorem ps_swapped_args {s : scope_backend.Storage} {node : expr_ast.Node} {leaf
     (_wf : TermStoreWF s)
     (_hq : AllReplies (LegalReply pureClosures o) q)
     (_run : (Twin.Body.Kernel.scope_backend.Storage.node s node leaf flag).eval
-      (Twin.Body.Kernel.scope_backend.Storage.node s node leaf flag).entry q = ok (out, rest)) :
-    s.node node flag leaf = ok out := sorry
+      (Twin.Body.Kernel.scope_backend.Storage.node s node leaf flag).entry q = .ok (out, rest)) :
+    s.node node flag leaf = .ok out := sorry
 
 -- 4. Different fixed value between Twin and source (`true` vs `false` -> mismatch)
 theorem ps_mismatched_const {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
@@ -348,16 +348,16 @@ theorem ps_mismatched_const {s : scope_backend.Storage} {node : expr_ast.Node} {
     (_wf : TermStoreWF s)
     (_hq : AllReplies (LegalReply pureClosures o) q)
     (_run : (Twin.Body.Kernel.scope_backend.Storage.node s node leaf true).eval
-      (Twin.Body.Kernel.scope_backend.Storage.node s node leaf true).entry q = ok (out, rest)) :
-    s.node node leaf false = ok out := sorry
+      (Twin.Body.Kernel.scope_backend.Storage.node s node leaf true).entry q = .ok (out, rest)) :
+    s.node node leaf false = .ok out := sorry
 
 -- 5. .Ok-only returned value -> restricted
 theorem ps_ok_only_ret {s : parse.Input} {d : declaration.Declaration}
     {o : Option InputId} {q rest : Cursor pureSignature} {s' : parse.Input}
     (_hq : AllReplies (LegalReply pureClosures o) q)
     (_run : (Twin.Body.Kernel.declaration.Input.declare_inner s d).eval
-      (Twin.Body.Kernel.declaration.Input.declare_inner s d).entry q = ok ((.Ok (), s'), rest)) :
-    declaration.Input.declare_inner s d = ok (.Ok (), s') := sorry
+      (Twin.Body.Kernel.declaration.Input.declare_inner s d).entry q = .ok ((.Ok (), s'), rest)) :
+    declaration.Input.declare_inner s d = .ok (.Ok (), s') := sorry
 
 -- 6. Unchanged-state returned value -> restricted (common distinctness set)
 theorem ps_same_state_ret {s : scope_backend.Storage} {node : expr_ast.Node} {leaf flag : Bool}
@@ -365,8 +365,8 @@ theorem ps_same_state_ret {s : scope_backend.Storage} {node : expr_ast.Node} {le
     (_wf : TermStoreWF s)
     (_hq : AllReplies (LegalReply pureClosures o) q)
     (_run : (Twin.Body.Kernel.scope_backend.Storage.node s node leaf flag).eval
-      (Twin.Body.Kernel.scope_backend.Storage.node s node leaf flag).entry q = ok ((res, s), rest)) :
-    s.node node leaf flag = ok (res, s) := sorry
+      (Twin.Body.Kernel.scope_backend.Storage.node s node leaf flag).entry q = .ok ((res, s), rest)) :
+    s.node node leaf flag = .ok (res, s) := sorry
 
 -- 7. Hypothesis-pinned variable stays `conditional` (never `clean`)
 theorem ps_hyp_pinned {s : scope_backend.Storage} {node : expr_ast.Node} {leaf flag : Bool}
@@ -374,16 +374,16 @@ theorem ps_hyp_pinned {s : scope_backend.Storage} {node : expr_ast.Node} {leaf f
     (_wf : TermStoreWF s) (_hpin : flag = true)
     (_hq : AllReplies (LegalReply pureClosures o) q)
     (_run : (Twin.Body.Kernel.scope_backend.Storage.node s node leaf flag).eval
-      (Twin.Body.Kernel.scope_backend.Storage.node s node leaf flag).entry q = ok (out, rest)) :
-    s.node node leaf flag = ok out := sorry
+      (Twin.Body.Kernel.scope_backend.Storage.node s node leaf flag).entry q = .ok (out, rest)) :
+    s.node node leaf flag = .ok out := sorry
 
 -- 8. Fin.mk argument stays `restricted`
 theorem ps_fin_arg {i : Nat} {hi : i < 3} {o : Option InputId}
     {q rest : Cursor pureSignature} {out : Unit}
     (_hq : AllReplies (LegalReply pureClosures o) q)
     (_run : (Twin.Body.ScannerTests.takeFin ⟨i, hi⟩).eval
-      (Twin.Body.ScannerTests.takeFin ⟨i, hi⟩).entry q = ok (out, rest)) :
-    fake_src_fin ⟨i, hi⟩ = ok out := sorry
+      (Twin.Body.ScannerTests.takeFin ⟨i, hi⟩).entry q = .ok (out, rest)) :
+    fake_src_fin ⟨i, hi⟩ = .ok out := sorry
 
 end Leap.Host.Transfer.ScannerTests
 
