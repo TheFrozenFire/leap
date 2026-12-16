@@ -39,90 +39,6 @@ def roleCoordMapHead (r : HeadRen ζ₁ ζ₂) : RoleCoord (ζ := ζ₁) → Rol
     roleCoordMapHead r₂ (roleCoordMapHead r₁ rc) = roleCoordMapHead (r₂.comp r₁) rc := by
   cases rc <;> rfl
 
-theorem roleCoordMapHead_inj {r : HeadRen ζ₁ ζ₂}
-    (hinj : ∀ {sig : Sig} {η₁ η₂ : Head ζ₁ sig}, r.apply η₁ = r.apply η₂ → η₁ = η₂)
-    {rc₁ rc₂ : RoleCoord (ζ := ζ₁)}
-    (h : roleCoordMapHead r rc₁ = roleCoordMapHead r rc₂) : rc₁ = rc₂ := by
-  cases rc₁ <;> cases rc₂ <;> simp only [roleCoordMapHead] at h
-  · rcases RoleCoord.const.inj h with ⟨rfl, rfl, hη⟩
-    exact congrArg (RoleCoord.const _ _) (hinj (eq_of_heq hη))
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · rcases RoleCoord.ind.inj h with ⟨rfl, hη, hs⟩
-    have hη' := eq_of_heq hη
-    have hs' := eq_of_heq hs
-    subst hs'
-    exact congrArg (fun η => RoleCoord.ind η _) (hinj hη')
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · rcases RoleCoord.ctor.inj h with ⟨rfl, hη, hs, hc⟩
-    have hη' := eq_of_heq hη
-    have hs' := eq_of_heq hs
-    subst hs'
-    have hc' := eq_of_heq hc
-    subst hc'
-    exact congrArg (fun η => RoleCoord.ctor η _ _) (hinj hη')
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · rcases RoleCoord.recr.inj h with ⟨rfl, hη, hs⟩
-    have hη' := eq_of_heq hη
-    have hs' := eq_of_heq hs
-    subst hs'
-    exact congrArg (fun η => RoleCoord.recr η _) (hinj hη')
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · exact congrArg RoleCoord.quotTy (hinj (RoleCoord.quotTy.inj h))
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · exact congrArg RoleCoord.quotMk (hinj (RoleCoord.quotMk.inj h))
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · exact congrArg RoleCoord.quotLift (hinj (RoleCoord.quotLift.inj h))
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · cases h
-  · exact congrArg RoleCoord.quotInd (hinj (RoleCoord.quotInd.inj h))
 
 /-- Head-renaming action on `IndBlockDecor`. -/
 def indBlockDecorMapHead {E₁ : Env ζ₁} {E₂ : Env ζ₂} {η : Head ζ₁ (.inductive ι)}
@@ -548,19 +464,6 @@ theorem headSpec_type_mapHead (r : HeadRen ζ₁ ζ₂) (H₁ : HeadSpec ζ₁ �
   subst ha
   simp only [HeadSpec.type, ctx_pi_mapHead, ht, hr, Tele.castEnd, cast_eq]
 
-theorem ctorHeadSpec_type_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
-    (η : Head ζ₁ (.inductive ι)) (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
-    (ls : Fin ι.nlevels → Level ℓ)
-    (p : Perm ((ι.ctors s c).nfields + (ι.ctors s c).nrecFields))
-    (fields : Ctx ζ₁ ℓ ι.nparams (ι.nparams + ((ι.ctors s c).nfields + (ι.ctors s c).nrecFields))) :
-    (ctorHeadSpec E₁ η s c ls p fields).type.mapHead r =
-      (ctorHeadSpec E₂ (r.apply η) s c ls p (fields.mapHead r)).type := by
-  apply headSpec_type_mapHead r _ _ rfl
-  · simp only [ctorHeadSpec, Ctx.mapHead_append, Ctx.mapHead_instL, hE.get_block η,
-      inductiveMapHead, Tele.castEnd]
-  · simp only [ctorHeadSpec, Expr.mapHead, hE.get_block η, inductiveMapHead,
-      ctor_targetIndex_mapHead]
-    rfl
 
 private theorem allIhType_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
     (η : Head ζ₁ (.inductive ι)) {n : Nat}
@@ -791,16 +694,6 @@ theorem publicRecrTele_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ 
   congr 1
   congr 1; funext _; simp
 
-theorem recrHeadSpecWithPerm_type_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
-    (η : Head ζ₁ (.inductive ι)) (s : ι.SortIdx) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
-    (d : IndBlockDecor E₁ η) :
-    (recrHeadSpecWithPerm E₁ η s ls l d).type.mapHead r =
-      (recrHeadSpecWithPerm E₂ (r.apply η) s ls l (indBlockDecorMapHead r d)).type := by
-  apply headSpec_type_mapHead r _ _ rfl
-  · simpa only [recrHeadSpecWithPerm, Tele.castEnd] using publicRecrTele_mapHead hE η s ls l d
-  · simp only [recrHeadSpecWithPerm, IndSig.recrBody, inductive_motiveResult_mapHead,
-      Expr.mapHead]
-    rfl
 
 end HeadSpecMapHead
 

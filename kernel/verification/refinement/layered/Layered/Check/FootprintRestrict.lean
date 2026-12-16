@@ -102,13 +102,6 @@ theorem exprProjTeleOK_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ 
     rw [hcan]
     exact .proj hn hres₂ hco₂ hdec₂ hcun hlt hfi ihs hpt₂
 
-theorem perm_teleMatch_mapHead (r : HeadRen ζ₁ ζ₂) {ℓ a k : Nat}
-    {p : Perm k} {Δ₁ Δ₂ : Ctx ζ₁ ℓ a (a + k)}
-    (hm : p.TeleMatch Δ₁ Δ₂) : p.TeleMatch (Δ₁.mapHead r) (Δ₂.mapHead r) := by
-  intro j
-  have hj := hm j
-  rw [ctx_entry_mapHead, ctx_entry_mapHead, ← Expr.mapHead_rename, ← Expr.mapHead_rename,
-    ← Expr.mapHead_rename, hj]
 
 theorem publicRuleRedexCtx_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
     {ι : IndSig} (η : Head ζ₁ (.inductive ι))

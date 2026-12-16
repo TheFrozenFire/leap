@@ -245,47 +245,6 @@ private theorem propProjTelescopeOK_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvM
   rw [← seed]
   exact genericProjOK_mapHead hE hProj
 
-/-- The companion projection certificates follow the same cells and declaration placements. -/
-theorem projTeleOK_placed {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
-    {a b : Cells Nat} {ρ : Reloc} {root : Nat}
-    {B₁ : BindingTable Nat E₁ pre₁} {B₂ : BindingTable Nat E₂ pre₂}
-    (placed : TreePlaced a b ρ root) (bindings : TreeBindingsPlaced a ρ root B₁ B₂ r)
-    {n e : Nat} {t : Expr ζ₁ ℓ n}
-    (h : Leap.SessionTheory.ProjTeleOK id E₁ B₁ a.node e t)
-    (below : Below a.node NodeView.children root e) :
-    Leap.SessionTheory.ProjTeleOK id E₂ B₂ b.node (ρ.node e) (t.mapHead r) := by
-  induction h with
-  | bound hn => exact .bound (placed.node below hn)
-  | free hn => exact .free (placed.node below hn)
-  | sort hn => exact .sort (placed.node below hn)
-  | const hn => exact .const (placed.node below hn)
-  | natLit hn => exact .natLit (placed.node below hn)
-  | strLit hn => exact .strLit (placed.node below hn)
-  | app hn _ _ ihf iha =>
-    exact .app (placed.node below hn)
-      (ihf (.child below hn (by simp [NodeView.children])))
-      (iha (.child below hn (by simp [NodeView.children])))
-  | lam hn _ _ iht ihb =>
-    exact .lam (placed.node below hn)
-      (iht (.child below hn (by simp [NodeView.children])))
-      (ihb (.child below hn (by simp [NodeView.children])))
-  | pi hn _ _ iht ihb =>
-    exact .pi (placed.node below hn)
-      (iht (.child below hn (by simp [NodeView.children])))
-      (ihb (.child below hn (by simp [NodeView.children])))
-  | letE hn _ _ _ iht ihv ihb =>
-    exact .letE (placed.node below hn)
-      (iht (.child below hn (by simp [NodeView.children])))
-      (ihv (.child below hn (by simp [NodeView.children])))
-      (ihb (.child below hn (by simp [NodeView.children])))
-  | @proj ι η ℓ n e owner idx subj tSubj occ s c hi ls l psRaw fieldIdx d
-      hn hres hc hd hUnique hlt hfi _ hProj ih =>
-    obtain ⟨_, hres', hc'⟩ := bindings.decl below hn _ (by simp [NodeView.declarations]) _ _ hres hc
-    have hCert := propProjTelescopeOK_mapHead hE bindings.seed hProj
-    have hTerm := canonicalProjTerm_mapHead hE η (Head.here.map pre₁.sigs) hi ls l psRaw fieldIdx tSubj
-    rw [hTerm, bindings.seed]
-    exact .proj (placed.node below hn) hres' hc' (bindings.decor η d hd) hUnique hlt hfi
-      (ih (.child below hn (by simp [NodeView.children]))) hCert
 
 def arityExpr {ζ : Sigs} {u v n : Nat} (h : u = v) (e : Expr ζ u n) : Expr ζ v n :=
   h ▸ e
@@ -592,55 +551,6 @@ theorem certifiedReads_placed {r : HeadRen ζ₁ ζ₂} {ιB : IndSig}
     rw [baseSeed] at selector
     exact genericProjOK_arity hlen selector
 
-/-- The auxiliary registry's decoded parameter trees read at their placed
-heads. Their structural universe parameter names are unchanged. -/
-theorem dExprReadsIn_mapHead {r : HeadRen ζ₁ ζ₂} {K₁ : HeadRuleSet ζ₁} {K₂ : HeadRuleSet ζ₂}
-    (hE : EnvMap E₁ E₂ r) (hK : MapsToHeadRen K₁ r K₂)
-    {B₁ : BindingTable H E₁ pre₁} {B₂ : BindingTable H E₂ pre₂}
-    (seed : r.apply ((Head.here : Head punitSigs (.inductive PUnit.sig)).map pre₁.sigs) =
-      (Head.here : Head punitSigs (.inductive PUnit.sig)).map pre₂.sigs)
-    (decor : DecorPlaced B₁ B₂ r)
-    {Hd He : Type} {f : Hd → He} {head : Hd → Leap.SessionTheory.Placement → Prop}
-    {head' : He → Leap.SessionTheory.Placement → Prop}
-    (roles : ∀ h o rc, head h o → B₁.coord o = some rc →
-      ∃ o', head' (f h) o' ∧ B₂.coord o' = some (roleCoordMapHead r rc))
-    (natSupport : SupportPlaced B₁ B₂ r natLitNames)
-    (strSupport : SupportPlaced B₁ B₂ r strLitNames)
-    {ps : List Lean.Name} {n m : Nat} {Ξ : LocalTele ζ₁ ps.length n m}
-    {raw : DExpr Hd} {term : Expr ζ₁ ps.length n}
-    (read : DExprReadsIn E₁ K₁ B₁ head ps Ξ raw term) :
-    DExprReadsIn E₂ K₂ B₂ head' ps (localTeleMapHead r Ξ) (raw.mapHead f) (term.mapHead r) := by
-  induction read with
-  | bound within => exact .bound within
-  | sort level => exact .sort level
-  | const hAt coord levels reference =>
-    obtain ⟨_, targetHead, targetCoord⟩ := roles _ _ _ hAt coord
-    rw [expr_wkClosed_mapHead]
-    exact .const targetHead targetCoord levels (denoteCoord_mapHead hE decor reference)
-  | app _ _ ihf iha => exact .app ihf iha
-  | lam _ _ iht ihb => exact .lam iht ihb
-  | pi _ _ iht ihb => exact .pi iht ihb
-  | letE _ _ _ iht ihv ihb => exact .letE iht ihv ihb
-  | natLit literal =>
-    rw [expr_wkClosed_mapHead]
-    exact .natLit (litN_mapHead hE decor natSupport literal)
-  | strLit literal =>
-    rw [expr_wkClosed_mapHead]
-    exact .strLit (litS_mapHead hE decor strSupport literal)
-  | @proj ι η n m Ξ owner idx receiver occ sort ctor hi ls level psRaw field d subject
-      hAt coordinate dec unique within fieldAt _ typed stage cert ih =>
-    obtain ⟨_, targetHead, targetCoord⟩ := roles _ _ _ hAt coordinate
-    have mappedType := defeqR_mapHead hE hK typed
-    rw [← localTeleMapHead_toCtx r Ξ] at mappedType
-    simp only [Expr.mapHead_subst, Expr.mapHead, ← localTeleMapHead_letSubst r Ξ] at mappedType
-    have noIndices : (fun i => (hi.elim i : Expr ζ₁ ps.length m).mapHead r) = hi.elim :=
-      funext fun i => hi.elim i
-    rw [noIndices] at mappedType
-    have mappedCert := telescopeProjOK_mapHead hE cert
-    rw [seed] at mappedCert
-    rw [canonicalProjTerm_mapHead hE η (Head.here.map pre₁.sigs) hi ls level psRaw field subject, seed]
-    exact .proj targetHead targetCoord (decor η d dec) unique within fieldAt ih mappedType
-      (fun k => hK η k (stage k)) mappedCert
 
 private theorem reading_typing_arity {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {u v n m : Nat} (hlen : u = v) {Ξ : LocalTele ζ u n m} {t : Expr ζ u n} {T : Expr ζ u m}
@@ -657,46 +567,6 @@ private theorem reading_ctx_arity {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} 
   cases hlen
   exact hΓ
 
-/-- At a restricted rule set, the chosen staged reading, its typing, and its
-context transport along the same lifted head map. -/
-theorem certifiedReadTyping_placed {r : HeadRen ζ₁ ζ₂} {ιB : IndSig}
-    {I : Inductive ζ₁ ιB} {J : Inductive ζ₂ ιB}
-    (hBase : EnvMap E₁ E₂ r)
-    (baseSeed : r.apply ((Head.here : Head punitSigs (.inductive PUnit.sig)).map pre₁.sigs) =
-      (Head.here : Head punitSigs (.inductive PUnit.sig)).map pre₂.sigs)
-    {K₁ : HeadRuleSet (ζ₁.snoc (.inductive ιB))} {K₂ : HeadRuleSet (ζ₂.snoc (.inductive ιB))}
-    (hE : EnvMap (E₁.snoc (.inductive I)) (E₂.snoc (.inductive J)) (r.liftSelf (.inductive ιB)))
-    (hK : MapsToHeadRen K₁ (r.liftSelf (.inductive ιB)) K₂)
-    {next₁ : punitEnv.as ⟶ (E₁.snoc (.inductive I)).as}
-    {next₂ : punitEnv.as ⟶ (E₂.snoc (.inductive J)).as}
-    {a b : Cells Nat} {ρ : Reloc} {root : Nat}
-    {B₁ : BindingTable Nat (E₁.snoc (.inductive I)) next₁}
-    {B₂ : BindingTable Nat (E₂.snoc (.inductive J)) next₂}
-    (placed : TreePlaced a b ρ root)
-    (bindings : TreeBindingsPlaced a ρ root B₁ B₂ (r.liftSelf (.inductive ιB)))
-    {ps : List Nat} {hn : ps.Nodup} (hm : (ps.map ρ.name).Nodup)
-    {n m : Nat} {Ξ : LocalTele (ζ₁.snoc (.inductive ιB)) ps.length n m}
-    {free : Nat → Option (Var n)}
-    {t : Expr (ζ₁.snoc (.inductive ιB)) ps.length n}
-    {T : Expr (ζ₁.snoc (.inductive ιB)) ps.length m}
-    (ctx : CtxWFR (E₁.snoc (.inductive I)) K₁ Ξ.toCtx)
-    (read : Leap.SessionTheory.TypedReadC id E₁ pre₁ I K₁ B₁ a.node a.level ps hn Ξ free root t T) :
-    let hlen : ps.length = (ps.map ρ.name).length := (List.length_map _).symm
-    let extended := r.liftSelf (.inductive ιB)
-    let Ξ' := arityTele hlen (localTeleMapHead extended Ξ)
-    let t' := arityExpr hlen (t.mapHead extended)
-    ExprDenotesC id E₂ pre₂ J K₂ B₂ b.node b.level (ps.map ρ.name) hm Ξ' free (ρ.node root) t' ∧
-      DefeqR (E₂.snoc (.inductive J)) K₂ Ξ'.toCtx
-        (t'.subst Ξ'.letSubst) (t'.subst Ξ'.letSubst) (arityExpr hlen (T.mapHead extended)) ∧
-      CtxWFR (E₂.snoc (.inductive J)) K₂ Ξ'.toCtx := by
-  dsimp only
-  have mappedTyping := defeqR_mapHead hE hK read.2.2.1
-  simp only [← localTeleMapHead_toCtx, Expr.mapHead_subst, ← localTeleMapHead_letSubst] at mappedTyping
-  have mappedCtx := ctxWFR_mapHead hE hK ctx
-  rw [← localTeleMapHead_toCtx] at mappedCtx
-  exact ⟨certifiedReads_placed hBase baseSeed hE hK placed bindings hm read.1 .root,
-    reading_typing_arity (List.length_map _).symm mappedTyping,
-    reading_ctx_arity (List.length_map _).symm mappedCtx⟩
 
 /-- A typed reading in the full rule set follows the relocated cells and head map. -/
 theorem typedRead_placed {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r) (wf : EnvWF E₂)
