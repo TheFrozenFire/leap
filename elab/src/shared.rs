@@ -340,6 +340,8 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> LayeredMap<K, V> {
         Some(old)
     }
 
+    pub fn is_empty(&self) -> bool { self.len == 0 }
+
     fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.base.iter().filter(|(key, _)| !self.changes.contains_key(*key))
             .chain(self.changes.iter().filter_map(|(key, value)| value.as_deref().map(|value| (key, value))))
