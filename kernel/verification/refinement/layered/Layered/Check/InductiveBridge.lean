@@ -4332,42 +4332,6 @@ private theorem forall₂_append_singleton_inv {α β : Type _} {R : α → β �
         obtain ⟨h1, h2⟩ := ih hrest
         exact ⟨.cons hxy h1, h2⟩
 
-/-- Iterated `ExprDenotes.app` over `List.foldl .app head args`. -/
-theorem exprDenotes_foldl_app {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
-    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
-    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
-    {ps : List U32} {hnodup : ps.Nodup}
-    {k m : Nat} {Ξ : LocalTele ζ ps.length k m} {φ : U32 → Option (Var k)}
-    {args : List RawTerm} {argExprs : List (Expr ζ ps.length k)} :
-    ∀ {e hd : U32} {rhd : RawTerm} {hd' : Expr ζ ps.length k},
-      RawTermDenotes nodes hd rhd →
-      ExprDenotes E K B nodes levels ps hnodup Ξ φ hd hd' →
-      ExprProjTeleOK E B nodes hd hd' →
-      List.Forall₂ (fun r a' => ∃ a : U32, RawTermDenotes nodes a r ∧
-        ExprDenotes E K B nodes levels ps hnodup Ξ φ a a' ∧ ExprProjTeleOK E B nodes a a')
-        args argExprs →
-      RawTermDenotes nodes e (args.foldl .app rhd) →
-      ExprDenotes E K B nodes levels ps hnodup Ξ φ e (argExprs.foldl .app hd') ∧
-      ExprProjTeleOK E B nodes e (argExprs.foldl .app hd') := by
-  induction args using List.reverseRecOn generalizing argExprs with
-  | nil =>
-    intro e hd rhd hd' hRhd hDhd hPhd hArgs hE
-    cases hArgs
-    exact exprDenotes_rawTerm_eq hRhd hE hDhd hPhd
-  | append_singleton rs r ih =>
-    intro e hd rhd hd' hRhd hDhd hPhd hArgs hE
-    have hlen : argExprs.length = rs.length + 1 := by
-      have := hArgs.length_eq; simpa using this.symm
-    obtain ⟨as', a', rfl⟩ : ∃ as' a', argExprs = as' ++ [a'] := by
-      have hne : argExprs ≠ [] := by intro h; simp [h] at hlen
-      exact ⟨argExprs.dropLast, argExprs.getLast hne, (List.dropLast_append_getLast hne).symm⟩
-    obtain ⟨hTail, a, hRa, hDa, hPa⟩ := forall₂_append_singleton_inv hArgs
-    simp only [List.foldl_append, List.foldl_cons, List.foldl_nil] at hE ⊢
-    cases hE with
-    | app hc hf ha =>
-      obtain ⟨df, pf⟩ := ih hRhd hDhd hPhd hTail hf
-      obtain ⟨da, pa⟩ := exprDenotes_rawTerm_eq hRa ha hDa hPa
-      exact ⟨.app hc df da, .app hc pf pa⟩
 
 /-- Close a stack of free variables `clos` (head = innermost binder at de Bruijn depth `d`,
 tail = outer binders at depths `d + 1, d + 2, ...`). -/

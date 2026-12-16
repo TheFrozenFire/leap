@@ -400,22 +400,5 @@ private theorem replaceCtors_mapHead {seeds registry}
     obtain ⟨rest, final⟩ := ih (fun e mem => inTrees e (List.mem_cons_of_mem _ mem)) bound queued
     exact ⟨.cons head rest, final⟩
 
-/-- A placed discovery run processes the same FIFO work items and produces
-the relocated expanded bodies and final registry in their original orders. -/
-theorem replaceQueue_mapHead {seeds registry reg queue outss regF}
-    (tests : ReplacementTests φ f containers containers' primary primary' privAt privAt' lit lit' np seeds registry)
-    (source : ReplaceQueueAt containers primary privAt lit np lsB reg queue outss regF)
-    (bound : regF <+: registry)
-    (covered : ∀ xs ∈ queue, ∀ e ∈ xs, DiscoveryTree seeds registry e) :
-    ReplaceQueueAt containers' primary' privAt' lit' np lsB (reg.map (AuxEntryAt.mapHead φ f))
-      (queue.map (List.map (DExpr.mapHead f))) (outss.map (List.map (DExpr.mapHead f)))
-      (regF.map (AuxEntryAt.mapHead φ f)) := by
-  induction source with
-  | done => exact .done
-  | step h rest ih =>
-    obtain ⟨step, queued⟩ := replaceCtors_mapHead tests h
-      (covered _ (List.mem_cons_self ..)) ((queue_reg_prefix rest).trans bound)
-      (fun xs member => covered xs (List.mem_cons_of_mem _ member))
-    exact .step step (ih bound queued)
 
 end Leap.ModuleTheory

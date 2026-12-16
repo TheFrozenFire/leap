@@ -406,31 +406,6 @@ theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : 
   · obtain ⟨l, rfl⟩ := hr rfl
     exact ⟨hTE, ck6, l, hg6, hne6, hxk, hsk, hok6, hT6, hinf⟩
 
-/-- `check_quotient_type` (`quotient.rs:128-216`) from a checker whose grown engines satisfy `Inv`
-given their world (`checker_with_safety_grown_inv`): the declared type is the canonical
-signature, and, in the world of the engine that checked it, the type infers to a sort in a frame
-of the checker's scope with no locals. -/
-theorem check_quotient_type_sound (W : World)
-    {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {d : env.Decl} {kind : Str}
-    {quot mk eq u v : U32} {T : RawTerm} (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
-    (hty : RawTermDenotes (termCell ck.en.t.scope) d.ty T)
-    (hgrown : ∀ (t' : term.Terms) (lv : alloc.vec.Vec (U32 × Option U32))
-        (lb : alloc.vec.Vec (U32 × U32)),
-      WorldMatches W { ck.en with t := t', locals := lv, local_binders := lb } →
-      Inv W G Δ { ck.en with t := t', locals := lv, local_binders := lb })
-    (h : quotient.check_quotient_type ck d kind quot mk eq u v = Result.ok (.Ok (), ck')) :
-    T = quotSigRaw kind quot mk eq u v ∧
-      ∃ ck6, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧ (WorldMatches W ck6.en → ¬ HasFree W d.ty →
-        ∃ τ u', ∃ Δ0 : Ctx, (∀ i, Δ0.locals i = none) ∧ Δ0.depth = Δ.depth ∧
-          Δ0.params = Δ.params ∧ Δ0.scope = Δ.scope ∧ Δ0.unsafe_ = Δ.unsafe_ ∧
-          Δ0.partial_ = Δ.partial_ ∧
-          Derives W Δ0 (.infer .full CEnv.empty d.ty τ) ∧ Derives W Δ0 (.whnf τ (.sort u'))) := by
-  obtain ⟨hT, ck6, l, hg, hne, -, -, -, -, hinf⟩ := check_quotient_type_sig hok hty h
-  refine ⟨hT, ck6, hg, hne, fun hw hnf => ?_⟩
-  obtain ⟨t6, lv, lb, xs, rfl, _⟩ := hg
-  obtain ⟨_, _, _, _, _, _, τ, u', Δ0, hD⟩ :=
-    infer_sort_closed_sound W (hgrown t6 lv lb hw) hnf hinf
-  exact ⟨τ, u', Δ0, hD⟩
 
 
 end Layered.Check

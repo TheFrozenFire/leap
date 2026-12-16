@@ -1000,23 +1000,8 @@ theorem natBitwise_eq
       rw [e]
       exact hunf.trans (hdite.trans (c₃.trans (c₄.trans hBitsRes)))
 
-/-- **Op 12 (`Nat.land`):** `Nat.land = Nat.bitwise and`. -/
-theorem natLand_eq_of_bitwise {E : Env ζ} {ηNat : Head ζ (.inductive Nat.sig)}
-    {kop : ConstKind} {ηLand : Head ζ (.const kop 0)}
-    (h : NatOpEq E ηNat ηLand (Nat.bitwise and)) :
-    NatOpEq E ηNat ηLand Nat.land := h
 
-/-- **Op 13 (`Nat.lor`):** `Nat.lor = Nat.bitwise or`. -/
-theorem natLor_eq_of_bitwise {E : Env ζ} {ηNat : Head ζ (.inductive Nat.sig)}
-    {kop : ConstKind} {ηLor : Head ζ (.const kop 0)}
-    (h : NatOpEq E ηNat ηLor (Nat.bitwise or)) :
-    NatOpEq E ηNat ηLor Nat.lor := h
 
-/-- **Op 14 (`Nat.xor`):** `Nat.xor = Nat.bitwise bne`. -/
-theorem natXor_eq_of_bitwise {E : Env ζ} {ηNat : Head ζ (.inductive Nat.sig)}
-    {kop : ConstKind} {ηXor : Head ζ (.const kop 0)}
-    (h : NatOpEq E ηNat ηXor (Nat.bitwise bne)) :
-    NatOpEq E ηNat ηXor Nat.xor := h
 
 end NatOps
 
