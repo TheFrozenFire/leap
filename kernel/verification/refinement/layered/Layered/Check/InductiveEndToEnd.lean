@@ -2301,8 +2301,12 @@ theorem foldl_update_getElem_of_nodup :
     rw [List.foldl_cons]
     simp only [List.map_cons, List.nodup_cons, List.mem_map, not_exists, not_and] at hnd
     simp only [List.getElem_cons_zero]
-    rw [foldl_update_eq_of_forall_ne (fun d : env.Decl => d.name) (fun d => d) ds _ d.name
-      (fun x hx h => hnd.1 x hx h)]
+    have hfold : List.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) =>
+        Function.update r d.name (some d)) (Function.update r d.name (some d)) ds d.name =
+        (Function.update r d.name (some d)) d.name :=
+      foldl_update_eq_of_forall_ne (fun d : env.Decl => d.name) (fun d => d) ds _ d.name
+        (fun x hx h => hnd.1 x hx h)
+    rw [hfold]
     simp
   | d :: ds, r, k + 1, hk, hnd => by
     rw [List.foldl_cons]

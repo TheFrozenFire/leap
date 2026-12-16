@@ -53,8 +53,13 @@ theorem foldl_update_nodup_get {r : U32 → Option env.Decl} :
   | cons x xs ih =>
     simp only [List.map_cons, List.nodup_cons] at hnd
     rcases List.mem_cons.mp hd with rfl | hd
-    · rw [List.foldl_cons, foldl_update_eq_of_forall_ne (·.name) (fun x => x) xs _ d.name
-        (fun y hy he => hnd.1 (he ▸ List.mem_map_of_mem hy))]
+    · rw [List.foldl_cons]
+      have hfold : List.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) =>
+          Function.update r d.name (some d)) (Function.update r x.name (some x)) xs d.name =
+          Function.update r x.name (some x) d.name :=
+        foldl_update_eq_of_forall_ne (·.name) (fun x => x) xs _ d.name
+          (fun y hy he => hnd.1 (he ▸ List.mem_map_of_mem hy))
+      rw [hfold]
       simp
     · exact ih hnd.2 hd
 
@@ -156,7 +161,10 @@ theorem storeInv_of_meta_replace
         · exact hneDs _ hdMem hdName
   have hrFin : rowsFinal n = some d4 := by
     change dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows4 n = some d4
-    rw [foldl_update_eq_of_forall_ne (·.name) (fun x => x) dsMeta rows4 n hNotMeta, hr4]
+    have hfold : dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) =>
+        Function.update r d.name (some d)) rows4 n = rows4 n :=
+      foldl_update_eq_of_forall_ne (·.name) (fun x => x) dsMeta rows4 n hNotMeta
+    rw [hfold, hr4]
   refine ⟨.Opaque, hslot, ?_, ?_⟩
   · intro vw hvw empty
     obtain ⟨c', hc'⟩ := view_class_total hEOut (vw := vw) hvw n

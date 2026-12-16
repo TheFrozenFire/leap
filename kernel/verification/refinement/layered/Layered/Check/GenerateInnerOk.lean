@@ -1367,9 +1367,12 @@ resume_proof generate_inner_ok_parts := by
     (fun n h => by
       by_cases hn : n ∈ ds.map (·.name)
       · exact .inr hn
-      · rw [foldl_update_eq_of_forall_ne (·.name) id ds rows n (by
-          intro x hx hxn
-          exact hn (List.mem_map.mpr ⟨x, hx, hxn⟩))] at h; exact .inl h)
+      · have hfold : List.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) =>
+            Function.update r d.name (some d)) rows ds n = rows n :=
+          foldl_update_eq_of_forall_ne (·.name) id ds rows n (by
+            intro x hx hxn
+            exact hn (List.mem_map.mpr ⟨x, hx, hxn⟩))
+        rw [hfold] at h; exact .inl h)
     hk1s hk3s
   have hX13k : WorldExtends (engineWorld ck1.en) (engineWorld { ck3.en with known := ck1.en.known }) :=
     engineWorld_extends_known (added := ds.map (·.name)) hxN3 hxL3
