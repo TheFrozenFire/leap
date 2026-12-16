@@ -380,3 +380,80 @@ fn native_declaration_limits_follow_the_scope() {
     }
     assert_eq!(messages.matches("error:").count(), 3, "{messages}");
 }
+
+/// A module whose kernel refusal has its Lean diagnostic suppressed (`Lean.logAt` drops messages containing synthetic
+/// `sorryAx`) must still fail `leap build` (non-zero exit) with no artifact written, on both async and sync `addDecl` paths.
+#[test]
+fn suppressed_kernel_refusal_fails_build_without_artifact() {
+    use std::fs;
+    let base_src = include_str!("../fixtures/suppressed_kernel_refusal_fails_build.lean");
+    let sync_src = base_src.replacen(
+        "open Lean Elab Command in",
+        "set_option Elab.async false in\nopen Lean Elab Command in",
+        1,
+    );
+    let lakefile = "import Lake\nopen Lake DSL\n\npackage suppressed\n\n@[default_target]\nlean_lib Bad\n";
+    let toolchain = concat!(env!("LEAN_TOOLCHAIN"), "\n");
+    for (label, src) in [("async", base_src.to_owned()), ("sync", sync_src)] {
+        let fixture = Project::temporary("suppressed-kernel-refusal");
+        let root = &fixture.0;
+        let (leap, leap_home, elan) = leap_install(root);
+        let ws = root.join(format!("ws-{label}"));
+        fs::create_dir_all(&ws).unwrap();
+        fs::write(ws.join("lean-toolchain"), toolchain).unwrap();
+        fs::write(ws.join("lakefile.lean"), lakefile).unwrap();
+        fs::write(ws.join("Bad.lean"), &src).unwrap();
+
+        let mut command = Command::new(&leap);
+        command
+            .env("HOME", &leap_home)
+            .env("XDG_CACHE_HOME", leap_home.join(".cache"))
+            .env("ELAN_HOME", &elan)
+            .env("LEAP_BUILD_CACHE", run_cache())
+            .env("LAKE_NO_CACHE", "1")
+            .env("LEAP_BUILD_LANES", "1")
+            .env_remove("LEAN_PATH")
+            .env_remove("LEAP_LEAN_PATH")
+            .current_dir(&ws)
+            .args(["build"]);
+        let output = run_fixture_command(&mut command);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{label}: leap build must fail (non-zero exit)\nstdout:\n{stdout}\nstderr:\n{stderr}");
+        assert!(!ws.join(".lake/build/lib/lean/Bad.olean").exists(), "{label}: .olean must not be written");
+        assert!(stdout.contains("error: build failed"), "{label}: expected build failure summary:\nstdout:\n{stdout}\nstderr:\n{stderr}");
+
+        // Verify no user-cache entry for `Bad` and no build output artifact was published.
+        let user_index = leap_home.join(".cache/leap/index");
+        for entry in fs::read_dir(&user_index).into_iter().flatten().filter_map(Result::ok) {
+            let text = fs::read_to_string(entry.path()).unwrap_or_default();
+            assert!(!text.contains("\"Bad\""), "{label}: Bad must not be cached in user cache ({}): {text}", entry.path().display());
+        }
+
+        let leap_dir = ws.join(".lake/leap");
+        let mut status_row = None;
+        for entry in fs::read_dir(&leap_dir).unwrap().filter_map(Result::ok) {
+            let status_path = entry.path().join("status.jsonl");
+            if status_path.is_file() {
+                let messages = fs::read_to_string(entry.path().join("Bad.messages")).unwrap_or_default();
+                assert!(!messages.contains("error:"), "{label}: expected suppressed diagnostic in Bad.messages: {messages}");
+                let artifacts_dir = entry.path().join("artifacts");
+                let written_artifacts = fs::read_dir(&artifacts_dir)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Result::ok)
+                    .count();
+                assert_eq!(written_artifacts, 0, "{label}: no artifact file should be written in {}", artifacts_dir.display());
+                status_row = rows(&entry.path()).into_iter().find(|r| r["module"] == "Bad");
+            }
+        }
+        let row = status_row.unwrap_or_else(|| panic!("{label}: no status.jsonl row for Bad\nstdout:\n{stdout}\nstderr:\n{stderr}"));
+        assert_eq!(row["status"], "failed", "{label}: expected failed status, got {row}");
+        assert!(row.get("artifact").is_none() || row["artifact"].is_null(), "{label}: artifact must not be published: {row}");
+        let reason = row["reason"].as_str().unwrap_or("");
+        assert!(
+            reason.contains("badSuppressedKernelRefusal") || reason.contains("type mismatch") || reason.contains("value does not have the declared type"),
+            "{label}: unexpected failure reason: {row}"
+        );
+    }
+}
