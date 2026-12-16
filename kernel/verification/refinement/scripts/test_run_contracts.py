@@ -69,13 +69,13 @@ theorem t_save_decls_callback_bridge {s s' : parse.Input}
     {cap cap' : inductive.generate_nested.closure_1}
     {r : core.result.Result (Bool × Bool × U32 × alloc.vec.Vec U32 × alloc.vec.Vec env.Decl)
       (error_ast.Error error.Diagnostic)}
-    {own : Option InputId} {q rest : Cursor pureSignature}
+    {own : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
     (_run : (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
       s cap).eval
       (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
       s cap).entry q = .ok ((r, s', cap'), rest))
     (_haux : ∀ saved ev reply q₁ mid r₁ s₁ checks₁,
-      Layered.Stateful.ArcReplyOK s.env.decls reply →
+      Leap.Host.Transfer.ArcReplyOK s.env.decls reply →
       Layered.Stateful.saveDeclsReply s.env reply = .ok (saved, ev) →
       AllReplies (LegalReply pureClosures own) q₁ →
       (Twin.Body.Kernel.inductive.generate_auxiliary
@@ -93,11 +93,11 @@ theorem t_save_decls_callback_bridge {s s' : parse.Input}
       (∀ val, r₁ = .Ok val →
         ∀ restored, env.Environment.restore_decls s₁.env saved = .ok restored →
           (∀ m, env.Environment.impl.name_map restored = .ok m → ∀ fm, m.flat = some fm →
-            Leap.Host.Transfer.FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
+            Leap.Refinement.Terms.FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
           (∀ m, env.Environment.impl.decls restored = .ok m → ∀ fm, m.flat = some fm →
-            Leap.Host.Transfer.FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
+            Leap.Refinement.Terms.FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
           (∀ current, s₁.views.current = some current →
-            Leap.Host.Transfer.FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record s₁.views.closures))) :
+            Leap.Refinement.Terms.FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record s₁.views.closures))) :
     True := trivial
 
 -- 4. hgenRun: forall whose conclusion is `Exists q rest, legal ∧ run`

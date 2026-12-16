@@ -858,14 +858,13 @@ private theorem terms_node_twin_phys {own : Option InputId} {rows : U32 → Opti
     {en : nbe.Engine} {nd : expr_ast.Node} {out : U32} {t' : term.Terms}
     {q rest : Cursor pureSignature}
     (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en) (mode : HasRecMode false en)
-    (hints : HintBasesUnpacked en.t.scope.hints)
     (hnd : NodeNamesIn (arenaLen en.env.names) nd)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.term.Terms.node en.t nd).eval
       (Twin.Body.Kernel.term.Terms.node en.t nd).entry q = .ok ((out, t'), rest)) :
     CheckerTwinPhysPost rows en { en with t := t' } ∧ out.val < termLen t'.scope ∧
       AllReplies (LegalReply pureClosures own) rest := by
-  have hsrc := term.Terms.node_src wf.storeWF wf.termLevelsWF hints legal run
+  have hsrc := term.Terms.node_src wf.storeWF wf.termLevelsWF legal run
   obtain ⟨ht', hpre, hback, hflat, hutf8, hnames, hlt⟩ := terms_node_storage_frame hp.terms hsrc
   obtain ⟨_, cut⟩ := body_prefix _ _ run
   exact ⟨checker_withTerms_phys wf hp mode ht' hpre hback hflat hutf8 (fun hn => hnames hn hnd),
@@ -875,7 +874,6 @@ private theorem terms_subst_twin_phys {own : Option InputId} {rows : U32 → Opt
     {en : nbe.Engine} {body arg out : U32} {t' : term.Terms}
     {q rest : Cursor pureSignature}
     (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en) (mode : HasRecMode false en)
-    (hints : HintBasesUnpacked en.t.scope.hints)
     (hbody : body.val < termLen en.t.scope) (harg : arg.val < termLen en.t.scope)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.term.Terms.subst en.t body arg).eval
@@ -892,14 +890,13 @@ private theorem terms_subst_many_twin_phys {own : Option InputId} {rows : U32 �
     {en : nbe.Engine} {e out : U32} {values : Slice U32} {t' : term.Terms}
     {q rest : Cursor pureSignature}
     (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en) (mode : HasRecMode false en)
-    (hints : HintBasesUnpacked en.t.scope.hints)
     (he : e.val < termLen en.t.scope) (hvals : ∀ v ∈ values.val, v.val < termLen en.t.scope)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.term.Terms.subst_many en.t e values).eval
       (Twin.Body.Kernel.term.Terms.subst_many en.t e values).entry q = .ok ((out, t'), rest)) :
     CheckerTwinPhysPost rows en { en with t := t' } ∧ out.val < termLen t'.scope ∧
       AllReplies (LegalReply pureClosures own) rest := by
-  have hsrc := term.Terms.subst_many_src wf.storeWF hints legal run
+  have hsrc := term.Terms.subst_many_src wf.storeWF legal run
   have hback := checkerBackingFrame.substMany hsrc
   have hflat := checkerPackedBases.substMany hsrc
   have hutf8 := checkerUtf8Frame.substMany hsrc
@@ -939,14 +936,13 @@ private theorem terms_instantiate_levels_twin_phys {own : Option InputId} {rows 
     {en : nbe.Engine} {e out : U32} {ps us : Slice U32} {t' : term.Terms}
     {q rest : Cursor pureSignature}
     (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en) (mode : HasRecMode false en)
-    (hints : HintBasesUnpacked en.t.scope.hints)
     (he : e.val < termLen en.t.scope) (hus : ∀ l ∈ us.val, l.val < arenaLen en.t.u.levels)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.term.Terms.instantiate_levels en.t e ps us).eval
       (Twin.Body.Kernel.term.Terms.instantiate_levels en.t e ps us).entry q = .ok ((out, t'), rest)) :
     CheckerTwinPhysPost rows en { en with t := t' } ∧ out.val < termLen t'.scope ∧
       AllReplies (LegalReply pureClosures own) rest := by
-  have hsrc := term.Terms.instantiate_levels_src wf.storeWF hints wf.termLevelsWF wf.termLevelMapFlat legal run
+  have hsrc := term.Terms.instantiate_levels_src wf.storeWF wf.termLevelsWF wf.termLevelMapFlat legal run
   have hback := checkerBackingFrame.instantiate hsrc
   have hflat := checkerPackedBases.instantiate hsrc
   have hutf8 := checkerUtf8Frame.instantiate hsrc
@@ -985,7 +981,6 @@ private theorem terms_instantiate_levels_twin_phys {own : Option InputId} {rows 
 private theorem terms_max_twin_phys {own : Option InputId} {rows : U32 → Option env.Decl}
     {en : nbe.Engine} {a b out : U32} {t' : term.Terms} {q rest : Cursor pureSignature}
     (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en) (mode : HasRecMode false en)
-    (hints : HintBasesUnpacked en.t.scope.hints)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.term.Terms.max en.t a b).eval
       (Twin.Body.Kernel.term.Terms.max en.t a b).entry q = .ok ((out, t'), rest)) :
@@ -1056,19 +1051,18 @@ private theorem terms_max_twin_phys {own : Option InputId} {rows : U32 → Optio
 private theorem terms_app_twin_phys {own : Option InputId} {rows : U32 → Option env.Decl}
     {en : nbe.Engine} {f a out : U32} {t' : term.Terms} {q rest : Cursor pureSignature}
     (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en) (mode : HasRecMode false en)
-    (hints : HintBasesUnpacked en.t.scope.hints)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.term.Terms.app en.t f a).eval
       (Twin.Body.Kernel.term.Terms.app en.t f a).entry q = .ok ((out, t'), rest)) :
     CheckerTwinPhysPost rows en { en with t := t' } ∧ out.val < termLen t'.scope ∧
       AllReplies (LegalReply pureClosures own) rest := by
   rw [Twin.Body.Kernel.term.Terms.app.eq_body] at run
-  exact terms_node_twin_phys (nd := .App f a) wf hp mode hints trivial legal run
+  exact terms_node_twin_phys (nd := .App f a) wf hp mode trivial legal run
 
 private theorem terms_constant_twin_phys {own : Option InputId} {rows : U32 → Option env.Decl}
     {en : nbe.Engine} {nm out : U32} {us : Slice U32} {t' : term.Terms} {q rest : Cursor pureSignature}
     (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en) (mode : HasRecMode false en)
-    (hints : HintBasesUnpacked en.t.scope.hints) (hnm : nm.val < arenaLen en.env.names)
+    (hnm : nm.val < arenaLen en.env.names)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.term.Terms.constant en.t nm us).eval
       (Twin.Body.Kernel.term.Terms.constant en.t nm us).entry q = .ok ((out, t'), rest)) :
@@ -1076,12 +1070,12 @@ private theorem terms_constant_twin_phys {own : Option InputId} {rows : U32 → 
       AllReplies (LegalReply pureClosures own) rest := by
   rw [Twin.Body.Kernel.term.Terms.constant.eq_body] at run
   obtain ⟨ua, _, run⟩ := body_bind_lift_ok run
-  exact terms_node_twin_phys (nd := .Const nm ua) wf hp mode hints hnm legal run
+  exact terms_node_twin_phys (nd := .Const nm ua) wf hp mode hnm legal run
 
 private theorem terms_apps_twin_phys {own : Option InputId} {rows : U32 → Option env.Decl}
     {en : nbe.Engine} {f out : U32} {args : Slice U32} {t' : term.Terms} {q rest : Cursor pureSignature}
     (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en) (mode : HasRecMode false en)
-    (hints : HintBasesUnpacked en.t.scope.hints) (hf : f.val < termLen en.t.scope)
+    (hf : f.val < termLen en.t.scope)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.term.Terms.apps en.t f args).eval
       (Twin.Body.Kernel.term.Terms.apps en.t f args).entry q = .ok ((out, t'), rest)) :
@@ -1094,14 +1088,14 @@ private theorem terms_apps_twin_phys {own : Option InputId} {rows : U32 → Opti
       (start : Cursor pureSignature) (res : U32 × term.Terms) (finish : Cursor pureSignature) :=
     (∃ u, start = u ++ finish) ∧
       (∀ (e0 : nbe.Engine), e0.t = p.2.1 → EvalTransferWF e0 → EngineTermsPhysOK e0 → HasRecMode false e0 →
-        HintBasesUnpacked e0.t.scope.hints → p.2.2.val < termLen e0.t.scope →
+        p.2.2.val < termLen e0.t.scope →
         AllReplies (LegalReply pureClosures own) start →
         CheckerTwinPhysPost rows e0 { e0 with t := res.2 } ∧ res.1.val < termLen res.2.scope ∧
           AllReplies (LegalReply pureClosures own) finish)
   exact (Body.mutual_spec (spec := spec) _ (by
     intro _ ⟨it, t0, cur⟩ calls ih start value finish lrun
     refine ⟨member_prefix (fun j x q w r hr => (ih j x q w r hr).1) _ _ lrun,
-      fun e0 ht0 wf0 hp0 mode0 hints0 hcur leg0 => ?_⟩
+      fun e0 ht0 wf0 hp0 mode0 hcur leg0 => ?_⟩
     obtain ⟨⟨o, it1⟩, _, lrun⟩ := bind_lift_ok lrun
     cases o with
     | none =>
@@ -1114,17 +1108,16 @@ private theorem terms_apps_twin_phys {own : Option InputId} {rows : U32 → Opti
       have appRun' : (Twin.Body.Kernel.term.Terms.app e0.t cur arg).eval
           (Twin.Body.Kernel.term.Terms.app e0.t cur arg).entry start = .ok ((cur1, t1), mid) := by
         rw [ht0]; exact appRun
-      obtain ⟨p1, hcur1, leg1⟩ := terms_app_twin_phys (rows := rows) wf0 hp0 mode0 hints0 leg0 appRun'
+      obtain ⟨p1, hcur1, leg1⟩ := terms_app_twin_phys (rows := rows) wf0 hp0 mode0 leg0 appRun'
       obtain ⟨p2, hout, leg2⟩ := (ih () (it1, t1, cur1) mid value finish (MBody.evalWith_call_ok lrun)).2
-        { e0 with t := t1 } rfl p1.term.wf p1.phys.1 p1.term.mode (p1.hints hints0) hcur1 leg1
+        { e0 with t := t1 } rfl p1.term.wf p1.phys.1 p1.term.mode hcur1 leg1
       exact ⟨p1.trans p2, hout, leg2⟩)
-    () (iter, en.t, f) q (out, t') rest run).2 en rfl wf hp mode hints hf legal
+    () (iter, en.t, f) q (out, t') rest run).2 en rfl wf hp mode hf legal
 
 private theorem checker_local_twin_phys {own : Option InputId} {rows : U32 → Option env.Decl}
     {ck ck' : check.Checker} {ty out : U32} {val binder : Option U32}
     {q rest : Cursor pureSignature}
     (wf : EvalTransferWF ck.en) (hp : EngineTermsPhysOK ck.en) (mode : HasRecMode false ck.en)
-    (hints : HintBasesUnpacked ck.en.t.scope.hints)
     (hty : ty.val < termLen ck.en.t.scope) (hval : ∀ v, val = some v → v.val < termLen ck.en.t.scope)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.check.Checker.local ck ty val binder).eval
@@ -1155,7 +1148,7 @@ private theorem checker_local_twin_phys {own : Option InputId} {rows : U32 → O
     obtain ⟨⟨i1, t'⟩, _, nRun, run⟩ := body_bind_ok run
     obtain ⟨hret, rfl⟩ := body_lift_ok run
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hret)
-    have hsrc := term.Terms.node_src wf.storeWF wf.termLevelsWF hints legal nRun
+    have hsrc := term.Terms.node_src wf.storeWF wf.termLevelsWF legal nRun
     obtain ⟨ht', hpre, hback, hflat, hutf8, hnames, hlt⟩ := terms_node_storage_frame hp.terms hsrc
     let e1 : nbe.Engine := { ck.en with locals := ls }
     have hpe : EngineTermsPhysOK e1 := ⟨hp.terms, hp.storeTerms, hloc, hp.frozen, hp.failureExpr⟩
@@ -1174,7 +1167,7 @@ private theorem checker_local_twin_phys {own : Option InputId} {rows : U32 → O
     obtain ⟨⟨i1, t'⟩, _, nRun, run⟩ := body_bind_ok run
     obtain ⟨hret, rfl⟩ := body_lift_ok run
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hret)
-    have hsrc := term.Terms.node_src wf.storeWF wf.termLevelsWF hints legal nRun
+    have hsrc := term.Terms.node_src wf.storeWF wf.termLevelsWF legal nRun
     obtain ⟨ht', hpre, hback, hflat, hutf8, hnames, hlt⟩ := terms_node_storage_frame hp.terms hsrc
     let e2 : nbe.Engine := { ck.en with locals := ls, local_binders := vb }
     have hpe2 : EngineTermsPhysOK e2 := ⟨hp.terms, hp.storeTerms, hloc, hp.frozen, hp.failureExpr⟩
@@ -1216,8 +1209,7 @@ private theorem checker_checked_local_twin_phys {own : Option InputId} {rows : U
     have hty1 : ty.val < termLen en1.t.scope :=
       htyBound.trans_le (termLen_le_of_prefix hp.terms.store.terms.store p1.phys.1.terms.store.terms.store p1.phys.2.1)
     obtain ⟨⟨out, ck1⟩, _, locRun, run⟩ := body_bind_ok run
-    obtain ⟨p2, hlt, leg2⟩ := checker_local_twin_phys (rows := rows) p1.term.wf p1.phys.1 p1.term.mode
-      (p1.hints hints) hty1 (fun _ h => by cases h) leg1 locRun
+    obtain ⟨p2, hlt, leg2⟩ := checker_local_twin_phys (rows := rows) p1.term.wf p1.phys.1 p1.term.mode hty1 (fun _ h => by cases h) leg1 locRun
     obtain ⟨hret, rfl⟩ := body_lift_ok run
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hret)
     exact ⟨p1.trans p2, fun _ h => (by cases h; exact hlt), leg2⟩
@@ -1563,7 +1555,7 @@ private theorem type_former_telescope_loop_twin_phys {own : Option InputId} {row
             · refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c.en { c1.en with t := r.2 })
                 (TwinPhys.ofBody fun q r rest mxRun leg => by
                   obtain ⟨p2, leg2⟩ := terms_max_twin_phys (rows := rows)
-                    p1.term.wf p1.phys.1 p1.term.mode (p1.hints hintsC) leg mxRun
+                    p1.term.wf p1.phys.1 p1.term.mode leg mxRun
                   exact ⟨p1.trans p2, leg2⟩) fun ⟨_, _⟩ p12 => ?_
               refine TwinPhys.lift fun z hz => ?_
               cases Result.ok_injective hz; exact p12
@@ -1576,7 +1568,7 @@ private theorem type_former_telescope_loop_twin_phys {own : Option InputId} {row
             refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c.en r.2.en ∧ r.1.val < termLen r.2.en.t.scope)
               (TwinPhys.ofBody fun q r rest locRun leg => by
                 obtain ⟨p4, hlt, leg4⟩ := checker_local_twin_phys (rows := rows)
-                  p13.term.wf p13.phys.1 p13.term.mode (p13.hints hintsC) ha3 (fun _ h => by cases h) leg locRun
+                  p13.term.wf p13.phys.1 p13.term.mode ha3 (fun _ h => by cases h) leg locRun
                 exact ⟨⟨p13.trans p4, hlt⟩, leg4⟩) fun ⟨x4, c4⟩ ⟨p14, hx4⟩ => ?_
             refine TwinPhys.lift fun z hz => ?_
             cases Result.ok_injective hz
@@ -1597,7 +1589,7 @@ private theorem type_former_telescope_loop_twin_phys {own : Option InputId} {row
         · refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c1.en { c1.en with t := r.2 })
             (TwinPhys.ofBody fun q r rest subRun leg => by
               obtain ⟨p2, _, leg2⟩ := terms_subst_twin_phys (rows := rows)
-                hs1.1.term.wf hs1.1.phys.1 hs1.1.term.mode (hs1.1.hints hintsC) hs1.2.2.1 hs1.2.2.2 leg subRun
+                hs1.1.term.wf hs1.1.phys.1 hs1.1.term.mode hs1.2.2.1 hs1.2.2.2 leg subRun
               exact ⟨p2, leg2⟩) fun ⟨ty2, t1⟩ p2 => ?_
           dsimp only at p2
           refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c1.en r.2.en)
@@ -1896,7 +1888,7 @@ private theorem checker_telescope_param_domains_twin_phys {own : Option InputId}
     have ⟨_, ha, hb⟩ := view_node_pi_bounds hp0.terms hnv
     refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c0.en { c0.en with t := r.2 })
       (TwinPhys.ofBody fun q r rest sRun leg => by
-        obtain ⟨p1, _, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 hints0 ha
+        obtain ⟨p1, _, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 ha
           (by simpa [alloc.vec.Vec.deref] using hvals0) leg sRun
         exact ⟨p1, leg1⟩) fun ⟨dom, t1⟩ p1 => ?_
     dsimp only at p1
@@ -1931,7 +1923,7 @@ private theorem checker_telescope_param_domains_twin_phys {own : Option InputId}
         refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c0.en { c1.en with t := r.2 })
           (TwinPhys.ofBody fun q r rest s2Run leg => by
             obtain ⟨p3, _, leg3⟩ := terms_subst_many_twin_phys (rows := rows)
-              p12.term.wf p12.phys.1 p12.term.mode (p12.hints hints0) (hbody0.trans_le hle12)
+              p12.term.wf p12.phys.1 p12.term.mode (hbody0.trans_le hle12)
               (by simpa [alloc.vec.Vec.deref] using hvals2) leg s2Run
             exact ⟨p12.trans p3, leg3⟩) fun ⟨_, _⟩ p123 => ?_
         refine TwinPhys.lift fun z hz => ?_
@@ -1949,7 +1941,7 @@ private theorem checker_telescope_param_domains_twin_phys {own : Option InputId}
   | _ =>
     refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c0.en { c0.en with t := r.2 })
       (TwinPhys.ofBody fun q r rest sRun leg => by
-        obtain ⟨p1, _, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 hints0 hbody0
+        obtain ⟨p1, _, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 hbody0
           (by simpa [alloc.vec.Vec.deref] using hvals0) leg sRun
         exact ⟨p1, leg1⟩) fun ⟨_, _⟩ p1 => ?_
     refine TwinPhys.lift fun z hz => ?_
@@ -2336,7 +2328,7 @@ private theorem recursive_argument_twin_phys {own : Option InputId} {rows : U32 
               ∀ v ∈ xs1.val, v.val < termLen r.2.scope)
             (TwinPhys.ofBody fun q r rest subRun leg => by
               obtain ⟨p4, _, leg4⟩ := terms_subst_twin_phys (rows := rows)
-                p13.term.wf p13.phys.1 p13.term.mode (p13.hints hints0) hb3 (hv2 val1 rfl) leg subRun
+                p13.term.wf p13.phys.1 p13.term.mode hb3 (hv2 val1 rfl) leg subRun
               have hle14 := (p13.trans p4).termLen_le hp0
               have hle34 := p4.termLen_le p13.phys.1
               refine ⟨⟨p13.trans p4, fun v hv => ?_⟩, leg4⟩
@@ -2605,7 +2597,7 @@ private theorem positive_twin_phys {own : Option InputId} {rows : U32 → Option
                       r.1.val < termLen r.2.scope ∧ ∀ v ∈ xs1.val, v.val < termLen r.2.scope)
                     (TwinPhys.ofBody fun q r rest subRun leg => by
                       obtain ⟨p4, heNext, leg4⟩ := terms_subst_twin_phys (rows := rows)
-                        p13.term.wf p13.phys.1 p13.term.mode (p13.hints hints0) hb3 (hv1 val rfl) leg subRun
+                        p13.term.wf p13.phys.1 p13.term.mode hb3 (hv1 val rfl) leg subRun
                       have hle14 := (p13.trans p4).termLen_le hp0.terms
                       have hle34 := p4.termLen_le p13.phys.1
                       refine ⟨⟨p13.trans p4, heNext, fun v hv => ?_⟩, leg4⟩
@@ -3043,7 +3035,7 @@ private theorem check_ctor_cb_field_twin_phys {own : Option InputId} {rows : U32
         have p13 := p12.trans p3
         obtain ⟨⟨x, ck4⟩, _, locRun, fieldTail⟩ := body_bind_ok fieldTail
         obtain ⟨p4, hx4, leg8⟩ := checker_local_twin_phys (rows := rows)
-          p13.term.wf p13.phys.1 p13.term.mode (p13.hints hints) ha3 (fun _ h => by cases h) leg7 locRun
+          p13.term.wf p13.phys.1 p13.term.mode ha3 (fun _ h => by cases h) leg7 locRun
         have p14 := p13.trans p4
         have hle14 := p14.termLen_le hp.terms
         cases shape with
@@ -3197,7 +3189,7 @@ private theorem checker_telescope_check_ctor_twin_phys {own : Option InputId} {r
     refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c0.en { c0.en with t := r.2 } ∧
         r.1.val < termLen r.2.scope)
       (TwinPhys.ofBody fun q r rest sRun leg => by
-        obtain ⟨p1, hdom, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0.terms mode0 hints0 ha
+        obtain ⟨p1, hdom, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0.terms mode0 ha
           (by simpa [alloc.vec.Vec.deref] using hvals0) leg sRun
         exact ⟨⟨p1, hdom⟩, leg1⟩) fun ⟨dom, t1⟩ ⟨p1, hdom⟩ => ?_
     dsimp only at p1 hdom
@@ -3229,7 +3221,7 @@ private theorem checker_telescope_check_ctor_twin_phys {own : Option InputId} {r
         refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c0.en { c1.en with t := r.2 })
           (TwinPhys.ofBody fun q r rest s2Run leg => by
             obtain ⟨p3, _, leg3⟩ := terms_subst_many_twin_phys (rows := rows)
-              p12.term.wf p12.phys.1 p12.term.mode (p12.hints hints0) (hbody0.trans_le hle12)
+              p12.term.wf p12.phys.1 p12.term.mode (hbody0.trans_le hle12)
               (by simpa [alloc.vec.Vec.deref] using hvals2) leg s2Run
             exact ⟨p12.trans p3, leg3⟩) fun ⟨_, _⟩ p123 => ?_
         refine TwinPhys.lift fun z hz => ?_
@@ -3252,7 +3244,7 @@ private theorem checker_telescope_check_ctor_twin_phys {own : Option InputId} {r
   run_tac shareNonPiGoal
   refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c0.en { c0.en with t := r.2 })
     (TwinPhys.ofBody fun q r rest sRun leg => by
-      obtain ⟨p1, _, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0.terms mode0 hints0 hbody0
+      obtain ⟨p1, _, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0.terms mode0 hbody0
         (by simpa [alloc.vec.Vec.deref] using hvals0) leg sRun
       exact ⟨p1, leg1⟩) fun ⟨_, _⟩ p1 => ?_
   refine TwinPhys.lift fun z hz => ?_
@@ -3551,7 +3543,7 @@ private theorem checker_telescope_ctor_fields_params_twin_phys {own : Option Inp
     have ⟨_, ha, hb⟩ := view_node_pi_bounds hp0.terms hnv
     refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c0.en { c0.en with t := r.2 })
       (TwinPhys.ofBody fun q r rest sRun leg => by
-        obtain ⟨p1, _, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 hints0 ha
+        obtain ⟨p1, _, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 ha
           (by simpa [alloc.vec.Vec.deref] using hvals0) leg sRun
         exact ⟨p1, leg1⟩) fun ⟨_, t1⟩ p1 => ?_
     dsimp only at p1
@@ -3573,7 +3565,7 @@ private theorem checker_telescope_ctor_fields_params_twin_phys {own : Option Inp
       refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c0.en { c0.en with t := r.2 } ∧ r.1.val < termLen r.2.scope)
         (TwinPhys.ofBody fun q r rest s2Run leg => by
           obtain ⟨p2, hty, leg2⟩ := terms_subst_many_twin_phys (rows := rows)
-            p1.term.wf p1.phys.1 p1.term.mode (p1.hints hints0) (hbody0.trans_le hle1)
+            p1.term.wf p1.phys.1 p1.term.mode (hbody0.trans_le hle1)
             (by simpa [alloc.vec.Vec.deref] using hvals1) leg s2Run
           exact ⟨⟨p1.trans p2, hty⟩, leg2⟩) fun ⟨restE, t2⟩ ⟨p12, hty⟩ => ?_
       refine TwinPhys.lift fun z hz => ?_
@@ -3600,7 +3592,7 @@ private theorem checker_telescope_ctor_fields_params_twin_phys {own : Option Inp
   run_tac shareNonPiGoal
   refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c0.en { c0.en with t := r.2 } ∧ r.1.val < termLen r.2.scope)
     (TwinPhys.ofBody fun q r rest sRun leg => by
-      obtain ⟨p1, hty, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 hints0 hbody0
+      obtain ⟨p1, hty, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 hbody0
         (by simpa [alloc.vec.Vec.deref] using hvals0) leg sRun
       exact ⟨⟨p1, hty⟩, leg1⟩) fun ⟨_, _⟩ ⟨p1, hty⟩ => ?_
   refine TwinPhys.lift fun z hz => ?_
@@ -3656,7 +3648,7 @@ private theorem checker_telescope_ctor_fields_twin_phys {own : Option InputId} {
     have ⟨_, ha, hb⟩ := view_node_pi_bounds hp0.terms hnv
     refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c0.en { c0.en with t := r.2 } ∧ r.1.val < termLen r.2.scope)
       (TwinPhys.ofBody fun q r rest sRun leg => by
-        obtain ⟨p1, hdom, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 hints0 ha
+        obtain ⟨p1, hdom, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 ha
           (by simpa [alloc.vec.Vec.deref] using hvals0) leg sRun
         exact ⟨⟨p1, hdom⟩, leg1⟩) fun ⟨dom, t1⟩ ⟨p1, hdom⟩ => ?_
     dsimp only at p1 hdom
@@ -3695,7 +3687,7 @@ private theorem checker_telescope_ctor_fields_twin_phys {own : Option InputId} {
             r.1.val < termLen r.2.scope)
           (TwinPhys.ofBody fun q r rest s2Run leg => by
             obtain ⟨p3, hret, leg3⟩ := terms_subst_many_twin_phys (rows := rows)
-              p12.term.wf p12.phys.1 p12.term.mode (p12.hints hints0) (hbody0.trans_le hle12)
+              p12.term.wf p12.phys.1 p12.term.mode (hbody0.trans_le hle12)
               (by simpa [alloc.vec.Vec.deref] using hvals2) leg s2Run
             exact ⟨⟨p12.trans p3, hret⟩, leg3⟩) fun ⟨_, _⟩ ⟨p123, hret⟩ => ?_
         refine TwinPhys.lift fun z hz => ?_
@@ -3719,7 +3711,7 @@ private theorem checker_telescope_ctor_fields_twin_phys {own : Option InputId} {
   refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c0.en { c0.en with t := r.2 } ∧
       r.1.val < termLen r.2.scope)
     (TwinPhys.ofBody fun q r rest sRun leg => by
-      obtain ⟨p1, hret, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 hints0 hbody0
+      obtain ⟨p1, hret, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 hbody0
         (by simpa [alloc.vec.Vec.deref] using hvals0) leg sRun
       exact ⟨⟨p1, hret⟩, leg1⟩) fun ⟨_, _⟩ ⟨p1, hret⟩ => ?_
   refine TwinPhys.lift fun z hz => ?_
@@ -3883,7 +3875,6 @@ private theorem terms_param_levels_twin_phys {own : Option InputId} {rows : U32 
     {en : nbe.Engine} {ps : Slice U32} {ls : alloc.vec.Vec U32} {t' : term.Terms}
     {q rest : Cursor pureSignature}
     (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en) (mode : HasRecMode false en)
-    (hints : HintBasesUnpacked en.t.scope.hints)
     (hn : TermNamesIn en.t en.env.names)
     (hps : ∀ p ∈ ps.val, p.val < arenaLen en.env.names)
     (legal : AllReplies (LegalReply pureClosures own) q)
@@ -4010,7 +4001,7 @@ private theorem instantiate_pis_twin_phys {own : Option InputId} {rows : U32 →
           r2.1.val < termLen r2.2.scope)
         (TwinPhys.ofBody fun q r2 rest sRun leg => by
           obtain ⟨p2, hty2, leg2⟩ := terms_subst_twin_phys (rows := rows)
-            p1.term.wf p1.phys.1 p1.term.mode (p1.hints hints0) hb (hval.trans_le hle1) leg sRun
+            p1.term.wf p1.phys.1 p1.term.mode hb (hval.trans_le hle1) leg sRun
           exact ⟨⟨p1.trans p2, hty2⟩, leg2⟩) fun ⟨ty2, t2⟩ ⟨p12, hty2⟩ => ?_
       have hle2 := p12.termLen_le hp0
       refine TwinPhys.call fun q w mid hspec leg => ?_
@@ -4098,7 +4089,7 @@ private theorem binder_locals_twin_phys {own : Option InputId} {rows : U32 → O
         refine TwinPhys.bind (Q := fun r4 => CheckerTwinPhysPost rows c3.en { c3.en with t := r4.2 })
           (TwinPhys.ofBody fun q r4 rest sRun leg => by
             obtain ⟨p4, _, leg4⟩ := terms_subst_twin_phys (rows := rows)
-              p13.term.wf p13.phys.1 p13.term.mode (p13.hints hints0) hb3 hv leg sRun
+              p13.term.wf p13.phys.1 p13.term.mode hb3 hv leg sRun
             exact ⟨p4, leg4⟩) fun ⟨ty2, t2⟩ p4 => ?_
         have p14 := p13.trans p4
         have hle34 := p4.termLen_le p13.phys.1
@@ -4196,7 +4187,7 @@ private theorem index_locals_twin_phys {own : Option InputId} {rows : U32 → Op
           refine TwinPhys.bind (Q := fun r4 => CheckerTwinPhysPost rows c3.en { c3.en with t := r4.2 })
             (TwinPhys.ofBody fun q r4 rest sRun leg => by
               obtain ⟨p4, _, leg4⟩ := terms_subst_twin_phys (rows := rows)
-                p13.term.wf p13.phys.1 p13.term.mode (p13.hints hints0) hb3 hv leg sRun
+                p13.term.wf p13.phys.1 p13.term.mode hb3 hv leg sRun
               exact ⟨p4, leg4⟩) fun ⟨ty2, t2⟩ p4 => ?_
           have p14 := p13.trans p4
           have hle34 := p4.termLen_le p13.phys.1
@@ -4262,15 +4253,15 @@ private theorem motive_info_twin_phys {own : Option InputId} {rows : U32 → Opt
         have hnm2 : ind.d.name.val < arenaLen c2.en.env.names := by rw [p12.phys.2.2.1]; exact hind.2
         obtain ⟨⟨cf, t0⟩, _, cRun, run⟩ := body_bind_ok run
         obtain ⟨p3, hcf, leg3⟩ := terms_constant_twin_phys (rows := rows)
-          p12.term.wf p12.phys.1 p12.term.mode (p12.hints hints) hnm2 leg2 cRun
+          p12.term.wf p12.phys.1 p12.term.mode hnm2 leg2 cRun
         have p13 := p12.trans p3
         obtain ⟨⟨it0, t1⟩, _, a1Run, run⟩ := body_bind_ok run
         obtain ⟨p4, hit0, leg4⟩ := terms_apps_twin_phys (rows := rows)
-          p13.term.wf p13.phys.1 p13.term.mode (p13.hints hints) hcf leg3 a1Run
+          p13.term.wf p13.phys.1 p13.term.mode hcf leg3 a1Run
         have p14 := p13.trans p4
         obtain ⟨⟨it1, t2⟩, _, a2Run, run⟩ := body_bind_ok run
         obtain ⟨p5, _, leg5⟩ := terms_apps_twin_phys (rows := rows)
-          p14.term.wf p14.phys.1 p14.term.mode (p14.hints hints) hit0 leg4 a2Run
+          p14.term.wf p14.phys.1 p14.term.mode hit0 leg4 a2Run
         have p15 := p14.trans p5
         obtain ⟨⟨r3, c3⟩, _, cl1Run, run⟩ := body_bind_ok run
         obtain ⟨p6, hok3, leg6⟩ := checker_checked_local_twin_phys (rows := rows)
@@ -4284,7 +4275,7 @@ private theorem motive_info_twin_phys {own : Option InputId} {rows : U32 → Opt
           have hmaj := hok3 major rfl
           obtain ⟨⟨sort, t3⟩, _, ndRun, run⟩ := body_bind_ok run
           obtain ⟨p7, hsort, leg7⟩ := terms_node_twin_phys (rows := rows) (nd := .Sort elim)
-            p16.term.wf p16.phys.1 p16.term.mode (p16.hints hints) trivial leg6 ndRun
+            p16.term.wf p16.phys.1 p16.term.mode trivial leg6 ndRun
           have p17 := p16.trans p7
           obtain ⟨s1, hs1, run⟩ := body_bind_lift_ok run
           have hs1In : ∀ v ∈ s1.val, v.val < termLen t3.scope := by
@@ -4449,7 +4440,7 @@ private theorem checker_telescope_minor_premise_twin_phys {own : Option InputId}
     refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c0.en { c0.en with t := r.2 } ∧
         r.1.val < termLen r.2.scope)
       (TwinPhys.ofBody fun q r rest sRun leg => by
-        obtain ⟨p1, hdom, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 hints0 ha
+        obtain ⟨p1, hdom, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 ha
           (by simpa [alloc.vec.Vec.deref] using hvals0) leg sRun
         exact ⟨⟨p1, hdom⟩, leg1⟩) fun ⟨dom, t1⟩ ⟨p1, hdom⟩ => ?_
     dsimp only at p1 hdom
@@ -4498,7 +4489,7 @@ private theorem checker_telescope_minor_premise_twin_phys {own : Option InputId}
             r.1.val < termLen r.2.scope)
           (TwinPhys.ofBody fun q r rest s2Run leg => by
             obtain ⟨p3, hret, leg3⟩ := terms_subst_many_twin_phys (rows := rows)
-              p12.term.wf p12.phys.1 p12.term.mode (p12.hints hints0) (hbody0.trans_le hle12)
+              p12.term.wf p12.phys.1 p12.term.mode (hbody0.trans_le hle12)
               (by simpa [alloc.vec.Vec.deref] using hvals2) leg s2Run
             exact ⟨⟨p12.trans p3, hret⟩, leg3⟩) fun ⟨_, _⟩ ⟨p123, hret⟩ => ?_
         refine TwinPhys.lift fun z hz => ?_
@@ -4522,7 +4513,7 @@ private theorem checker_telescope_minor_premise_twin_phys {own : Option InputId}
   refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c0.en { c0.en with t := r.2 } ∧
       r.1.val < termLen r.2.scope)
     (TwinPhys.ofBody fun q r rest sRun leg => by
-      obtain ⟨p1, hret, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 hints0 hbody0
+      obtain ⟨p1, hret, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 hbody0
         (by simpa [alloc.vec.Vec.deref] using hvals0) leg sRun
       exact ⟨⟨p1, hret⟩, leg1⟩) fun ⟨_, _⟩ ⟨p1, hret⟩ => ?_
   refine TwinPhys.lift fun z hz => ?_
@@ -4694,21 +4685,21 @@ private theorem minor_premise_rec_field_step {ι : Type} {α β : ι → Type}
         refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows k1.en { k1.en with t := r.2 })
           (TwinPhys.ofBody fun q r rest aRun leg => by
             obtain ⟨p1, _, leg1⟩ := terms_apps_twin_phys (rows := rows)
-              pT.term.wf pT.phys.1 pT.term.mode (pT.hints hints0) hi5In leg aRun
+              pT.term.wf pT.phys.1 pT.term.mode hi5In leg aRun
             exact ⟨p1, leg1⟩) fun ⟨m0, t0⟩ p1 => ?_
         have pT1 := pT.trans p1
         have hf1 : f.val < termLen t0.scope := hf.trans_le (pT1.termLen_le hp0)
         refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows { k1.en with t := t0 } { k1.en with t := r.2 })
           (TwinPhys.ofBody fun q r rest aRun leg => by
             obtain ⟨p2, _, leg2⟩ := terms_apps_twin_phys (rows := rows)
-              pT1.term.wf pT1.phys.1 pT1.term.mode (pT1.hints hints0) hf1 leg aRun
+              pT1.term.wf pT1.phys.1 pT1.term.mode hf1 leg aRun
             exact ⟨p2, leg2⟩) fun ⟨fx0, t1⟩ p2 => ?_
         have pT2 := pT1.trans p2
         refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows { k1.en with t := t1 } { k1.en with t := r.2 } ∧
             r.1.val < termLen r.2.scope)
           (TwinPhys.ofBody fun q r rest appRun leg => by
             obtain ⟨p3, hit, leg3⟩ := terms_app_twin_phys (rows := rows)
-              pT2.term.wf pT2.phys.1 pT2.term.mode (pT2.hints hints0) leg appRun
+              pT2.term.wf pT2.phys.1 pT2.term.mode leg appRun
             exact ⟨⟨p3, hit⟩, leg3⟩) fun ⟨itA, t2⟩ ⟨p3, hitA⟩ => ?_
         have pT3 := pT2.trans p3
         have hle13 : termLen k1.en.t.scope ≤ termLen t2.scope :=
@@ -4978,26 +4969,26 @@ private theorem minor_premise_twin_phys {own : Option InputId} {rows : U32 → O
         have hnm1 : c.d.name.val < arenaLen c1.en.env.names := by rw [p1.phys.2.2.1]; exact hc.2
         obtain ⟨⟨cf, t0⟩, _, cRun, run⟩ := body_bind_ok run
         obtain ⟨pC, hcf, leg3⟩ := terms_constant_twin_phys (rows := rows)
-          p1.term.wf p1.phys.1 p1.term.mode (p1.hints hints) hnm1 leg2 cRun
+          p1.term.wf p1.phys.1 p1.term.mode hnm1 leg2 cRun
         have p1C := p1.trans pC
         obtain ⟨⟨cv, t1⟩, _, a1Run, run⟩ := body_bind_ok run
         obtain ⟨pA1, hcv, leg4⟩ := terms_apps_twin_phys (rows := rows)
-          p1C.term.wf p1C.phys.1 p1C.term.mode (p1C.hints hints) hcf leg3 a1Run
+          p1C.term.wf p1C.phys.1 p1C.term.mode hcf leg3 a1Run
         have p1A1 := p1C.trans pA1
         obtain ⟨⟨cv1, t2⟩, _, a2Run, run⟩ := body_bind_ok run
         obtain ⟨pA2, _, leg5⟩ := terms_apps_twin_phys (rows := rows)
-          p1A1.term.wf p1A1.phys.1 p1A1.term.mode (p1A1.hints hints) hcv leg4 a2Run
+          p1A1.term.wf p1A1.phys.1 p1A1.term.mode hcv leg4 a2Run
         have p1A2 := p1A1.trans pA2
         obtain ⟨i2, hi2, run⟩ := body_bind_lift_ok run
         have hi2In : i2.val < termLen t2.scope :=
           (hmot i2 (List.mem_of_getElem? (Layered.Terms.slice_index_usize_val hi2))).trans_le (p1A2.termLen_le hp)
         obtain ⟨⟨mt, t3⟩, _, a3Run, run⟩ := body_bind_ok run
         obtain ⟨pA3, hmt, leg6⟩ := terms_apps_twin_phys (rows := rows)
-          p1A2.term.wf p1A2.phys.1 p1A2.term.mode (p1A2.hints hints) hi2In leg5 a3Run
+          p1A2.term.wf p1A2.phys.1 p1A2.term.mode hi2In leg5 a3Run
         have p1A3 := p1A2.trans pA3
         obtain ⟨⟨mt1, t4⟩, _, appRun, run⟩ := body_bind_ok run
         obtain ⟨pA4, hmt1, leg7⟩ := terms_app_twin_phys (rows := rows)
-          p1A3.term.wf p1A3.phys.1 p1A3.term.mode (p1A3.hints hints) leg6 appRun
+          p1A3.term.wf p1A3.phys.1 p1A3.term.mode leg6 appRun
         have p14 := p1A3.trans pA4
         have hle04 := p14.termLen_le hp
         have hle14 : termLen c1.en.t.scope ≤ termLen t4.scope :=
@@ -5124,7 +5115,7 @@ private theorem recursor_declarations_err_twin_phys {own : Option InputId} {rows
       AllReplies (LegalReply pureClosures own) rest := by
   rw [Twin.Body.Kernel.inductive.recursor_declarations.eq_body] at run
   obtain ⟨⟨reclevels, t0⟩, _, plRun, run⟩ := body_bind_ok run
-  obtain ⟨p0, _, leg0⟩ := terms_param_levels_twin_phys (rows := rows) wf hp.terms mode hints hp.names.tNames hrecp legal plRun
+  obtain ⟨p0, _, leg0⟩ := terms_param_levels_twin_phys (rows := rows) wf hp.terms mode hp.names.tNames hrecp legal plRun
   have hle0 := p0.termLen_le hp.terms
   obtain ⟨_, _, run⟩ := body_bind_lift_ok run
   obtain ⟨_, _, run⟩ := body_bind_lift_ok run
@@ -5238,7 +5229,7 @@ private theorem checker_telescope_whnf_fields_twin_phys {own : Option InputId} {
     refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c0.en { c0.en with t := r.2 } ∧
         r.1.val < termLen r.2.scope)
       (TwinPhys.ofBody fun q r rest sRun leg => by
-        obtain ⟨p1, hdom, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 hints0 ha
+        obtain ⟨p1, hdom, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 ha
           (by simpa [alloc.vec.Vec.deref] using hvals0) leg sRun
         exact ⟨⟨p1, hdom⟩, leg1⟩) fun ⟨dom, t1⟩ ⟨p1, hdom⟩ => ?_
     dsimp only at p1 hdom
@@ -5253,7 +5244,7 @@ private theorem checker_telescope_whnf_fields_twin_phys {own : Option InputId} {
             (ck := { c0 with en := { c0.en with t := t1 } }) p1.term.wf p1.phys.1 p1.term.mode hdom leg uRun
           obtain ⟨⟨x, ck2⟩, _, locRun, cbRun⟩ := body_bind_ok cbRun
           obtain ⟨p3, hx, leg3⟩ := checker_local_twin_phys (rows := rows)
-            p2.term.wf p2.phys.1 p2.term.mode (p2.hints (p1.hints hints0)) ha2 (fun _ h => by cases h) leg2 locRun
+            p2.term.wf p2.phys.1 p2.term.mode ha2 (fun _ h => by cases h) leg2 locRun
           obtain ⟨hret, rfl⟩ := body_lift_ok cbRun
           cases Result.ok_injective hret
           exact ⟨⟨(p1.trans p2).trans p3, fun v hv => by cases hv; exact hx⟩, leg3⟩)
@@ -5270,7 +5261,7 @@ private theorem checker_telescope_whnf_fields_twin_phys {own : Option InputId} {
             r.1.val < termLen r.2.scope)
           (TwinPhys.ofBody fun q r rest s2Run leg => by
             obtain ⟨p3, hret, leg3⟩ := terms_subst_many_twin_phys (rows := rows)
-              p12.term.wf p12.phys.1 p12.term.mode (p12.hints hints0) (hbody0.trans_le hle12)
+              p12.term.wf p12.phys.1 p12.term.mode (hbody0.trans_le hle12)
               (by simpa [alloc.vec.Vec.deref] using hvals2) leg s2Run
             exact ⟨⟨p12.trans p3, hret⟩, leg3⟩) fun ⟨_, _⟩ ⟨p123, hret⟩ => ?_
         exact TwinPhys.lift fun z hz => by cases Result.ok_injective hz; exact ⟨p123, fun _ _ h => by cases h; exact hret⟩
@@ -5291,7 +5282,7 @@ private theorem checker_telescope_whnf_fields_twin_phys {own : Option InputId} {
   refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c0.en { c0.en with t := r.2 } ∧
       r.1.val < termLen r.2.scope)
     (TwinPhys.ofBody fun q r rest sRun leg => by
-      obtain ⟨p1, hret, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 hints0 hbody0
+      obtain ⟨p1, hret, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 hbody0
         (by simpa [alloc.vec.Vec.deref] using hvals0) leg sRun
       exact ⟨⟨p1, hret⟩, leg1⟩) fun ⟨_, _⟩ ⟨p1, hret⟩ => ?_
   exact TwinPhys.lift fun z hz => by cases Result.ok_injective hz; exact ⟨p1, fun _ _ h => by cases h; exact hret⟩
@@ -5426,7 +5417,7 @@ private theorem checker_telescope_check_rule_twin_phys {own : Option InputId} {r
     refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c0.en { c0.en with t := r.2 } ∧
         r.1.val < termLen r.2.scope)
       (TwinPhys.ofBody fun q r rest sRun leg => by
-        obtain ⟨p1, hdom, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 hints0 ha
+        obtain ⟨p1, hdom, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 ha
           (by simpa [alloc.vec.Vec.deref] using hvals0) leg sRun
         exact ⟨⟨p1, hdom⟩, leg1⟩) fun ⟨dom, t1⟩ ⟨p1, _⟩ => ?_
     dsimp only at p1
@@ -5451,7 +5442,7 @@ private theorem checker_telescope_check_rule_twin_phys {own : Option InputId} {r
           r.1.val < termLen r.2.scope)
         (TwinPhys.ofBody fun q r rest s2Run leg => by
           obtain ⟨p2, hty, leg2⟩ := terms_subst_many_twin_phys (rows := rows)
-            p1.term.wf p1.phys.1 p1.term.mode (p1.hints hints0) (hbody0.trans_le hle1)
+            p1.term.wf p1.phys.1 p1.term.mode (hbody0.trans_le hle1)
             (by simpa [alloc.vec.Vec.deref] using hvals1) leg s2Run
           exact ⟨⟨p1.trans p2, hty⟩, leg2⟩) fun ⟨_, _⟩ ⟨p12, hty⟩ => ?_
       exact TwinPhys.lift fun z hz => by cases Result.ok_injective hz; exact ⟨p12, fun _ _ h => by cases h; exact hty⟩
@@ -5486,7 +5477,7 @@ private theorem checker_telescope_check_rule_twin_phys {own : Option InputId} {r
   refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c0.en { c0.en with t := r.2 } ∧
       r.1.val < termLen r.2.scope)
     (TwinPhys.ofBody fun q r rest sRun leg => by
-      obtain ⟨p1, hty, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 hints0 hbody0
+      obtain ⟨p1, hty, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 hbody0
         (by simpa [alloc.vec.Vec.deref] using hvals0) leg sRun
       exact ⟨⟨p1, hty⟩, leg1⟩) fun ⟨_, _⟩ ⟨p1, hty⟩ => ?_
   exact TwinPhys.lift fun z hz => by cases Result.ok_injective hz; exact ⟨p1, fun _ _ h => by cases h; exact hty⟩
@@ -5536,7 +5527,7 @@ private theorem check_rule_twin_phys {own : Option InputId} {rows : U32 → Opti
         · replace run := (body_dite_neg h2).symm.trans run
           obtain ⟨⟨cty, t0⟩, _, instRun, run⟩ := body_bind_ok run
           obtain ⟨p0, hcty, leg1⟩ := terms_instantiate_levels_twin_phys (rows := rows)
-            wf hp.terms mode hints hdIn.1 hils leg0 instRun
+            wf hp.terms mode hdIn.1 hils leg0 instRun
           have hle0 := p0.termLen_le hp.terms
           obtain ⟨⟨r1, c1⟩, _, telRun, run⟩ := body_bind_ok run
           obtain ⟨p1, hok1, leg2⟩ := checker_telescope_check_rule_twin_phys (rows := rows)
@@ -5578,34 +5569,34 @@ private theorem check_rule_twin_phys {own : Option InputId} {rows : U32 → Opti
                   have hdNm2 : d.name.val < arenaLen c2.en.env.names := by rw [p02.phys.2.2.1]; exact hdNm
                   obtain ⟨⟨cf, t1⟩, _, c1Run, run⟩ := body_bind_ok run
                   obtain ⟨pC1, hcf, leg5⟩ := terms_constant_twin_phys (rows := rows)
-                    p02.term.wf p02.phys.1 p02.term.mode (p02.hints hints) hdNm2 leg4 c1Run
+                    p02.term.wf p02.phys.1 p02.term.mode hdNm2 leg4 c1Run
                   have p3 := p02.trans pC1
                   obtain ⟨_, _, run⟩ := body_bind_lift_ok run
                   obtain ⟨⟨cv, t2⟩, _, a1Run, run⟩ := body_bind_ok run
                   obtain ⟨pA1, hcv, leg6⟩ := terms_apps_twin_phys (rows := rows)
-                    p3.term.wf p3.phys.1 p3.term.mode (p3.hints hints) hcf leg5 a1Run
+                    p3.term.wf p3.phys.1 p3.term.mode hcf leg5 a1Run
                   have p4 := p3.trans pA1
                   obtain ⟨⟨cv1, t3⟩, _, a2Run, run⟩ := body_bind_ok run
                   obtain ⟨pA2, _, leg7⟩ := terms_apps_twin_phys (rows := rows)
-                    p4.term.wf p4.phys.1 p4.term.mode (p4.hints hints) hcv leg6 a2Run
+                    p4.term.wf p4.phys.1 p4.term.mode hcv leg6 a2Run
                   have p5 := p4.trans pA2
                   obtain ⟨⟨rf, t4⟩, _, c2Run, run⟩ := body_bind_ok run
                   obtain ⟨pC2, hrf, leg8⟩ := terms_constant_twin_phys (rows := rows)
-                    p5.term.wf p5.phys.1 p5.term.mode (p5.hints hints) (by rw [p5.phys.2.2.1]; exact hrec) leg7 c2Run
+                    p5.term.wf p5.phys.1 p5.term.mode (by rw [p5.phys.2.2.1]; exact hrec) leg7 c2Run
                   have p6 := p5.trans pC2
                   obtain ⟨⟨lhs0, t5⟩, _, a3Run, run⟩ := body_bind_ok run
                   obtain ⟨pA3, hlhs0, leg9⟩ := terms_apps_twin_phys (rows := rows)
-                    p6.term.wf p6.phys.1 p6.term.mode (p6.hints hints) hrf leg8 a3Run
+                    p6.term.wf p6.phys.1 p6.term.mode hrf leg8 a3Run
                   have p7 := p6.trans pA3
                   obtain ⟨_, _, run⟩ := body_bind_lift_ok run
                   obtain ⟨_, _, run⟩ := body_bind_lift_ok run
                   obtain ⟨⟨lhs1, t6⟩, _, a4Run, run⟩ := body_bind_ok run
                   obtain ⟨pA4, _, leg10⟩ := terms_apps_twin_phys (rows := rows)
-                    p7.term.wf p7.phys.1 p7.term.mode (p7.hints hints) hlhs0 leg9 a4Run
+                    p7.term.wf p7.phys.1 p7.term.mode hlhs0 leg9 a4Run
                   have p8 := p7.trans pA4
                   obtain ⟨⟨lhs2, t7⟩, _, appRun, run⟩ := body_bind_ok run
                   obtain ⟨pA5, _, leg11⟩ := terms_app_twin_phys (rows := rows)
-                    p8.term.wf p8.phys.1 p8.term.mode (p8.hints hints) leg10 appRun
+                    p8.term.wf p8.phys.1 p8.term.mode leg10 appRun
                   have p9 := p8.trans pA5
                   obtain ⟨⟨r3, c3⟩, _, i1Run, run⟩ := body_bind_ok run
                   obtain ⟨pI1, leg12⟩ := checker_infer_twin_phys (rows := rows)
@@ -5620,11 +5611,11 @@ private theorem check_rule_twin_phys {own : Option InputId} {rows : U32 → Opti
                     have hrhs10 : rule.rhs.val < termLen c3.en.t.scope := hrhs.trans_le (p10.termLen_le hp.terms)
                     obtain ⟨⟨rhs0, t8⟩, _, a5Run, run⟩ := body_bind_ok run
                     obtain ⟨pR1, hrhs0, leg13⟩ := terms_apps_twin_phys (rows := rows)
-                      p10.term.wf p10.phys.1 p10.term.mode (p10.hints hints) hrhs10 leg12 a5Run
+                      p10.term.wf p10.phys.1 p10.term.mode hrhs10 leg12 a5Run
                     have p11 := p10.trans pR1
                     obtain ⟨⟨rhs1, t9⟩, _, a6Run, run⟩ := body_bind_ok run
                     obtain ⟨pR2, _, leg14⟩ := terms_apps_twin_phys (rows := rows)
-                      p11.term.wf p11.phys.1 p11.term.mode (p11.hints hints) hrhs0 leg13 a6Run
+                      p11.term.wf p11.phys.1 p11.term.mode hrhs0 leg13 a6Run
                     have p12 := p11.trans pR2
                     obtain ⟨⟨r4, c4⟩, _, i2Run, run⟩ := body_bind_ok run
                     obtain ⟨pI2, leg15⟩ := checker_infer_twin_phys (rows := rows)
@@ -5711,7 +5702,7 @@ private theorem checker_telescope_recursor_rules_twin_phys {own : Option InputId
     refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c0.en { c0.en with t := r.2 } ∧
         r.1.val < termLen r.2.scope)
       (TwinPhys.ofBody fun q r rest sRun leg => by
-        obtain ⟨p1, hdom, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 hints0 ha
+        obtain ⟨p1, hdom, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 ha
           (by simpa [alloc.vec.Vec.deref] using hvals0) leg sRun
         exact ⟨⟨p1, hdom⟩, leg1⟩) fun ⟨dom, t1⟩ ⟨p1, hdom⟩ => ?_
     dsimp only at p1 hdom
@@ -5726,8 +5717,7 @@ private theorem checker_telescope_recursor_rules_twin_phys {own : Option InputId
           · replace cbRun := (body_dite_pos hlt).symm.trans cbRun
             obtain ⟨⟨x, ck1⟩, _, locRun, cbRun⟩ := body_bind_ok cbRun
             obtain ⟨p2, hx, leg2⟩ := checker_local_twin_phys (rows := rows)
-              (ck := { c0 with en := { c0.en with t := t1 } }) p1.term.wf p1.phys.1 p1.term.mode
-              (p1.hints hints0) hdom (fun _ h => by cases h) leg locRun
+              (ck := { c0 with en := { c0.en with t := t1 } }) p1.term.wf p1.phys.1 p1.term.mode hdom (fun _ h => by cases h) leg locRun
             obtain ⟨hret, rfl⟩ := body_lift_ok cbRun
             cases Result.ok_injective hret
             exact ⟨⟨p1.trans p2, fun v hv => by cases hv; exact hx⟩, leg2⟩
@@ -5748,7 +5738,7 @@ private theorem checker_telescope_recursor_rules_twin_phys {own : Option InputId
             r.1.val < termLen r.2.scope)
           (TwinPhys.ofBody fun q r rest s2Run leg => by
             obtain ⟨p3, hret, leg3⟩ := terms_subst_many_twin_phys (rows := rows)
-              p12.term.wf p12.phys.1 p12.term.mode (p12.hints hints0) (hbody0.trans_le hle12)
+              p12.term.wf p12.phys.1 p12.term.mode (hbody0.trans_le hle12)
               (by simpa [alloc.vec.Vec.deref] using hvals2) leg s2Run
             exact ⟨⟨p12.trans p3, hret⟩, leg3⟩) fun ⟨_, _⟩ ⟨p123, hret⟩ => ?_
         exact TwinPhys.lift fun z hz => by cases Result.ok_injective hz; exact ⟨p123, fun _ _ h => by cases h; exact hret⟩
@@ -5769,7 +5759,7 @@ private theorem checker_telescope_recursor_rules_twin_phys {own : Option InputId
   refine TwinPhys.bind (Q := fun r => CheckerTwinPhysPost rows c0.en { c0.en with t := r.2 } ∧
       r.1.val < termLen r.2.scope)
     (TwinPhys.ofBody fun q r rest sRun leg => by
-      obtain ⟨p1, hret, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 hints0 hbody0
+      obtain ⟨p1, hret, leg1⟩ := terms_subst_many_twin_phys (rows := rows) wf0 hp0 mode0 hbody0
         (by simpa [alloc.vec.Vec.deref] using hvals0) leg sRun
       exact ⟨⟨p1, hret⟩, leg1⟩) fun ⟨_, _⟩ ⟨p1, hret⟩ => ?_
   exact TwinPhys.lift fun z hz => by cases Result.ok_injective hz; exact ⟨p1, fun _ _ h => by cases h; exact hret⟩
@@ -5796,7 +5786,7 @@ private theorem recursor_rules_preserve_types_twin_phys {own : Option InputId} {
     have hps : ∀ p ∈ (alloc.vec.Vec.deref d.params).val, p.val < arenaLen ck.en.env.names :=
       fun p hp' => hd.2.2.1 p (by simpa [alloc.vec.Vec.deref] using hp')
     obtain ⟨⟨us, t0⟩, _, plRun, run⟩ := body_bind_ok run
-    obtain ⟨p0, _, leg0⟩ := terms_param_levels_twin_phys (rows := rows) wf hp.terms mode hints hp.names.tNames hps legal plRun
+    obtain ⟨p0, _, leg0⟩ := terms_param_levels_twin_phys (rows := rows) wf hp.terms mode hp.names.tNames hps legal plRun
     obtain ⟨⟨r1, c1⟩, _, isRun, run⟩ := body_bind_ok run
     obtain ⟨p1, leg1⟩ := checker_infer_sort_twin_phys (rows := rows)
       (ck := { ck with en := { ck.en with t := t0 } }) p0.term.wf p0.phys.1 p0.term.mode (p0.hints hints) leg0 isRun
