@@ -19,6 +19,7 @@ successor's metatheory, and both readings carry a typing at `K`.
 namespace Model
 
 open Metalean Metalean.Checker.Value CategoryTheory Leap.SessionTheory Leap.EndStatement
+open Leap.SessionTheory (subst_lift_inst)
 
 /-- An inductive head of `ζ.snoc (.inductive ι)` is either the new head or an older one. -/
 theorem head_snoc_inductive_cases {ζ : Sigs} {ι ι' : IndSig}
