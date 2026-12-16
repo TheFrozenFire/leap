@@ -154,7 +154,7 @@ theorem packPlan_unary {sc : scope_backend.Storage} {node : expr_ast.Node} {val 
       | (intro hk; rcases hk with hk | hk | hk | hk | hk <;> cases hk)
 
 /-- The planning step of `pack_and_push` leaves `b = 0` for an empty-argument constant. -/
-theorem packPlan_constEmpty {sc : scope_backend.Storage} {node : expr_ast.Node} {val index : U32}
+private theorem packPlan_constEmpty {sc : scope_backend.Storage} {node : expr_ast.Node} {val index : U32}
     {kind : scope_backend.PackedKind} {a b : U32} {pe : Option (Array U32 2#usize)}
     {pl : Option expr_ast.universe_args.UniverseArgs} {pn : Option (alloc.sync.Arc num_bigint.biguint.BigUint)}
     {ps : Option (alloc.sync.Arc String)} {raw : RawTerm}
