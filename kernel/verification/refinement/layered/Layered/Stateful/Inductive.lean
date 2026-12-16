@@ -22434,17 +22434,17 @@ private theorem denotesName_lt_names {s : parse.Input} {n : U32} {nm : Model.Nam
 private theorem denotesTerm_lt_scope {s : parse.Input} {e : U32} {tm : Model.Term}
     (ht : StoreOK s.t.u.levels s.t.scope) (h : DenotesTerm s e tm) : e.val < termLen s.t.scope := by
   cases h with
-  | bound hc => exact ht.terms.store.some_lt hc
-  | free hc => exact ht.terms.store.some_lt hc
-  | sort hc _ => exact ht.terms.store.some_lt hc
-  | const hc _ _ => exact ht.terms.store.some_lt hc
-  | app hc _ _ => exact ht.terms.store.some_lt hc
-  | lam hc _ _ => exact ht.terms.store.some_lt hc
-  | pi hc _ _ => exact ht.terms.store.some_lt hc
-  | letE hc _ _ _ => exact ht.terms.store.some_lt hc
-  | proj hc _ _ => exact ht.terms.store.some_lt hc
-  | natLit hc => exact ht.terms.store.some_lt hc
-  | strLit hc => exact ht.terms.store.some_lt hc
+  | bound hc => exact termCell_some_lt ht.terms.store.packed hc
+  | free hc => exact termCell_some_lt ht.terms.store.packed hc
+  | sort hc _ => exact termCell_some_lt ht.terms.store.packed hc
+  | const hc _ _ => exact termCell_some_lt ht.terms.store.packed hc
+  | app hc _ _ => exact termCell_some_lt ht.terms.store.packed hc
+  | lam hc _ _ => exact termCell_some_lt ht.terms.store.packed hc
+  | pi hc _ _ => exact termCell_some_lt ht.terms.store.packed hc
+  | letE hc _ _ _ => exact termCell_some_lt ht.terms.store.packed hc
+  | proj hc _ _ => exact termCell_some_lt ht.terms.store.packed hc
+  | natLit hc => exact termCell_some_lt ht.terms.store.packed hc
+  | strLit hc => exact termCell_some_lt ht.terms.store.packed hc
 
 private theorem denotesGeneratedMember_bounds {s : parse.Input} {resolve : GenHead → Model.Name}
     {d : env.Decl} {m : GeneratedMemberG}
@@ -22456,15 +22456,15 @@ private theorem denotesGeneratedMember_bounds {s : parse.Input} {resolve : GenHe
     rawRules, owner, np, ni, nm, nmin, hkind, howner, _, _, _, _, hrules⟩ := h
   refine ⟨⟨denotesName_lt_names hnt hname, ?_, ?_⟩, ⟨denotesTerm_lt_scope hst hty, ?_⟩, hsafe, hpart, ?_⟩
   · intro p hp
-    obtain ⟨_, _, hd⟩ := forall₂_exists_left hparams p hp
+    obtain ⟨_, hd⟩ := forall₂_exists_left hparams p hp
     exact denotesName_lt_names hnt hd
   · rw [hkind]
     refine ⟨denotesName_lt_names hnt howner, fun r hr => ?_⟩
-    obtain ⟨_, _, hd, _, _⟩ := forall₂_exists_left hrules r hr
+    obtain ⟨_, hd, _, _⟩ := forall₂_exists_left hrules r hr
     exact denotesName_lt_names hnt hd
   · rw [hkind]
     intro r hr
-    obtain ⟨_, _, _, _, _, _, hd⟩ := forall₂_exists_left hrules r hr
+    obtain ⟨_, _, _, _, _, hd⟩ := forall₂_exists_left hrules r hr
     exact denotesTerm_lt_scope hst hd
   · intro str hq
     rw [hkind] at hq
@@ -22501,8 +22501,9 @@ private theorem rowsAfter_mem_eq_independent {r₁ r₂ : U32 → Option env.Dec
     · exact rowsAfter_mem_eq_independent xs htail
     · have hne : n = d.name := h.resolve_right htail
       subst hne
-      rw [rowsAfter, List.foldl_cons, rowsAfter, List.foldl_cons,
-        rowsAfter_of_not_mem xs htail, rowsAfter_of_not_mem xs htail,
+      change rowsAfter (Function.update r₁ d.name (some d)) xs d.name =
+        rowsAfter (Function.update r₂ d.name (some d)) xs d.name
+      rw [rowsAfter_of_not_mem xs htail, rowsAfter_of_not_mem xs htail,
         Function.update_self, Function.update_self]
 
 private theorem rowsAfter_clearRules_replace (r : U32 → Option env.Decl) (xs : List env.Decl) :
@@ -22518,7 +22519,7 @@ private theorem rowsAfter_clearRules_replace (r : U32 → Option env.Decl) (xs :
       have hname : (Layered.Check.clearRules d).name = d.name := by
         unfold Layered.Check.clearRules; split <;> rfl
       exact List.mem_map.mpr ⟨d, hd, hname ▸ he⟩
-    rw [rowsAfter_of_not_mem xs h, rowsAfter_of_not_mem _ hclr]
+    rw [rowsAfter_of_not_mem xs h, rowsAfter_of_not_mem _ hclr, rowsAfter_of_not_mem xs h]
 
 private theorem rowsAfter_mem_some {r : U32 → Option env.Decl} :
     ∀ (xs : List env.Decl) {n : U32}, n ∈ xs.map (·.name) →
@@ -22532,10 +22533,11 @@ private theorem rowsAfter_mem_some {r : U32 → Option env.Decl} :
     · have hne : n = d.name := h.resolve_right htail
       subst hne
       refine ⟨d, List.mem_cons_self, ?_⟩
-      rw [rowsAfter, List.foldl_cons, rowsAfter_of_not_mem xs htail, Function.update_self]
+      change rowsAfter (Function.update r d.name (some d)) xs d.name = some d
+      rw [rowsAfter_of_not_mem xs htail, Function.update_self]
 
 private theorem mentionsName_to_cTermNames {t : term.Terms} {e n : U32}
-    (h : MentionsName t e n) : CTermNames (fun x => termCell t.scope x.val) e n := by
+    (h : MentionsName t e n) : Layered.Nbe.CTermNames (fun x => termCell t.scope x.val) e n := by
   induction h with
   | const h => exact .const h
   | appL h _ ih => exact .appL h ih
@@ -22681,14 +22683,13 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
         d'.unsafe_ = false ∧ d'.«partial» = false) ∧
     ∃ rs, List.Forall₂ (DenotesRow out) restored.val rs ∧
       InstalledPackageT (front ++ rs) b.types.length (totalCtorsT b) pkg := by
-  have _ := (hfront, hinputs, hcontext, hknown, hdeps)
   have hcurEnvOK : EnvOK cur.t cur.env cur.context (rowsAfter g.rows ds) :=
     EnvOK.of_live_cached hmid.stageLive hmid.context hmid.nameMapTotal hmid.spellingRoute
   have hrestoredBounds : ∀ d ∈ restored.val,
       DeclNamesIn (arenaLen cur.env.names) d ∧ DeclHandlesIn cur.t d ∧
         d.unsafe_ = false ∧ d.«partial» = false ∧ ∀ str, d.kind ≠ .Quot str := by
     intro d hd
-    obtain ⟨v, _, hdv⟩ := forall₂_exists_left hden d hd
+    obtain ⟨v, hdv⟩ := forall₂_exists_left hden d hd
     exact denotesGeneratedMember_bounds hmid.store.keys.tables hmid.store.terms.store hdv
   have hwithoutVal : (alloc.vec.Vec.deref without).val = restored.val.map Layered.Check.clearRules := by
     simpa only [vec_deref_val] using without_rules_val hwithout
