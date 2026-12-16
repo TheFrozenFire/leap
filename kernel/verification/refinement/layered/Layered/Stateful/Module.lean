@@ -6,6 +6,7 @@ import Layered.Check.StorePool
 import Layered.Check.BaseTransport
 import Layered.Stateful.Inductive
 import LeapRefinement.Terms.ArenaWF
+import LeapRefinement.Terms.MapBacking
 import Layered.Stateful.Flush
 import Layered.Stateful.NativeBackingP
 import Layered.Stateful.CheckedBlock
@@ -94,7 +95,7 @@ noncomputable section
 namespace Layered.Stateful
 
 open Aeneas Aeneas.Std Kernel Leap.EndStatement Layered.Sim Layered.Check Layered.Session
-open Leap.Refinement.Terms (FlatBaseOK termLen)
+open Leap.Refinement.Terms (FlatBaseOK termLen map_insert_flat map_remove_flat arc_exclusive_mut_eq)
 open Leap.Image (FileSink SinkFollows)
 open Leap.Host.Transfer (ArcReplyOK)
 open Leap.Host (Cursor AllReplies)

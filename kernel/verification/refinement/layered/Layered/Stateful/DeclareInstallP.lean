@@ -337,7 +337,7 @@ private theorem install_uninterpretedP {s s' : parse.Input} {k : Model.K} {g : R
   have views := hrep.2.2.2.2.1.views
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, names, _, decls⟩ := phys.unpacked
   have call := parse.Input.check_uninterpreted_expr_idle_src phys.terms.store.terms.store
-    phys.terms.levels.mem phys.keys.tables.1 views.current views.localMap.1 names decls legal run
+    phys.terms.levels.mem phys.keys.tables.1 views.current names decls legal run
   have step := check_uninterpreted_expr_repStep phys.keys.tables call
   refine ⟨⟨hrep.of_repStep step, step.fields.t, step.fields.env, step.fields.views⟩, ?_⟩
   intro accepted self onlySelf
@@ -884,7 +884,7 @@ private theorem install_scope_src {o : Option InputId} : UniverseScopeReplay o :
   have views := hrep.2.2.2.2.1.views
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, names, _, decls⟩ := phys.unpacked
   exact parse.Input.check_universe_scope_idle_of_params_src phys.terms.store.terms.store
-    phys.terms.levels.mem phys.keys.tables.1 views.current views.localMap.1 names decls
+    phys.terms.levels.mem phys.keys.tables.1 views.current names decls
     (parse.Input.params_within_fast_idle_src hrep.2.2.2.2.2.1.constant.1
       phys.terms.store.terms.store phys.terms.levels.mem) legal run
 

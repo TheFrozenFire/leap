@@ -14952,7 +14952,6 @@ private theorem replay_block_loop_run {owner : Option InputId}
             packed.terms.phys.store.terms.store packed.terms.phys.levels.mem
             (fun fm hf => (packed.nameMapFlat.flatOK fm hf).1)
             (fun fm hf => (packed.declsFlat.flatOK fm hf).1)
-            (fun _ _ _ _ hf => by rw [views.localFlat] at hf; cases hf)
             (fun _ _ => views.closures)
             (fun d mem => ⟨d.2, (members d mem).2⟩) legal recheck
           apply And.imp (fun h => Layered.Check.bind_ok_of defsAt h) id

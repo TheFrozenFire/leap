@@ -9522,7 +9522,7 @@ private theorem flagged_value_phase {s sUnTy : parse.Input} {row : env.Decl} {va
       Leap.Host.Transfer.parse.Input.check_uninterpreted_expr_src
         (by rw [hspTyEq]; exact hwf) (by rw [hspTyEq]; exact hlev)
         (by rw [hspTyEq]; exact hnm) (by rw [hspTyEq]; exact hnmM)
-        (by rw [hspTyEq]; exact hdcM) (by rw [hspTyEq]; exact hlc)
+        (by rw [hspTyEq]; exact hdcM)
         (by rw [hspTyEq]; exact hcl) hq6a hUnValRun
     have hspVal : SPOnly sUnVal s :=
       (check_uninterpreted_expr_sp hUnValSrc).trans ⟨spTy, hspTyEq⟩
@@ -9685,7 +9685,7 @@ private theorem install_flagged_packed_run {s s₁ : parse.Input}
             obtain ⟨sEmpty, hsEmpty, hphaseRun⟩ := body_bind_lift_ok hphaseRun
             obtain ⟨⟨rUnTy, sUnTy⟩, mid6a, hUnTyRun, hphaseRun⟩ := body_bind_ok hphaseRun
             have hUnTySrc := Leap.Host.Transfer.parse.Input.check_uninterpreted_expr_src
-              hwf hlev hnm hnmM hdcM hlc hcl hq5 hUnTyRun
+              hwf hlev hnm hnmM hdcM hcl hq5 hUnTyRun
             have hspTy : SPOnly sUnTy s := check_uninterpreted_expr_sp hUnTySrc
             obtain ⟨_, hpre6a⟩ := body_prefix _ _ hUnTyRun
             have hq6a := allReplies_suffix (hpre6a ▸ hq5)
@@ -11267,7 +11267,6 @@ private theorem unflagged_check_phase {s : parse.Input} {row : env.Decl} {val : 
       hrepA.packed.keys.keys.tables.1
       (fun fm hf => (hrepA.packed.nameMapFlat.flatOK fm hf).1)
       (fun fm hf => (hrepA.packed.declsFlat.flatOK fm hf).1)
-      (fun _ _ _ fm hf => by rw [hrepA.views.localFlatNone] at hf; cases hf)
       (fun _ _ => hrepA.views.viewsBases.2)
       (Leap.Host.Transfer.parse.Input.params_within_fast_idle_src hrepA.caches.constant.1
         hrepA.packed.terms.phys.store.terms.store hrepA.packed.terms.phys.levels.mem)
@@ -12081,7 +12080,6 @@ theorem declare_noninductive_repM_runP {blake3 : List UInt8 → Model.Digest}
           hp.keys.keys.tables.1 hp.keys.keys.tables.2.1 hp.terms.phys.store.terms.store hp.terms.phys.levels.mem
           (fun fm hf => (hp.nameMapFlat.flatOK fm hf).1)
           (fun fm hf => (hp.declsFlat.flatOK fm hf).1)
-          (fun _ _ _ fm hf => by rw [hrep.views.localFlatNone] at hf; cases hf)
           (fun _ _ => hrep.views.viewsBases.2)
           (allReplies_suffix (hpreId ▸ hq)) run
       obtain ⟨hrEq, hs'Eq⟩ := transaction_result_eq htx
