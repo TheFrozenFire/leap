@@ -396,7 +396,7 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
       (Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec)),
       QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
       self.names = recnames ∧ self.universes = recps ∧ self.k = k ∧ inds.val[0]? = some i0 ∧
-      List.Forall₂ (LvlEval (arenaCell ck'.en.t.u.levels)) self.levels.val (paramLevels recps.val) ∧
+      List.Forall₂ (fun l p => arenaCell ck'.en.t.u.levels l.val = some (.Param p)) self.levels.val recps.val ∧
       pqs.length = i0.params.val ∧ List.Forall₂ (VarOK ck'.en.t.scope ck'.en.locals) self.params.val pqs ∧
       (∃ e', PiPeel (engineWorld ck'.en) G'.locals Δ (termCell ck'.en.t.scope) ck'.gadgets i0.d.ty pqs e') ∧
       self.motives.val = infos.map (·.motive) ∧
@@ -558,7 +558,7 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
   have hq3' := hq3.trans hq4'
   have hq13' := hq2.trans hq3'
   have hqT' := (hq1.trans hq13')
-  have hlv := terms_param_levels_lvl hpl ho.levels
+  have hlv := terms_param_levels_cells hpl ho.levels
   -- the order of the opened locals
   have hP1 : ∀ q ∈ pqs, q.1.val < ck1.en.locals.val.length := fun q hq => by
     obtain ⟨v, hv⟩ := forall₂_mem_right hrunP.1 hq; exact hv.lt_len
@@ -582,7 +582,7 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
   refine ⟨G3, self, i0, pqs, infos.val, Is, qsM, ck2.en.locals.val.length, minors.val, ctor_args.val, opens, Mq, Rs,
     hq', hgI3.of_eq hg43 hq4'.xN hq4'.xL, fun g hg => hst24 g (hst2 g (hst1 g hg)),
     by rw [← hself], by rw [← hself], hk, hi0v,
-    by rw [← hself]; simpa [alloc.vec.Vec.deref] using hlv.imp fun _ _ he => LvlEval.mono hqT'.xL he,
+    by rw [← hself]; simpa [alloc.vec.Vec.deref] using hlv.imp fun _ _ he => hqT'.xL _ _ he,
     hlenP, by rw [← hself]; simpa [alloc.vec.Vec.deref] using (hrunP.grow hq13'.xN hq13'.locals).1, ?_,
     by rw [← hself]; simpa [alloc.vec.Vec.deref] using hmotv,
     hcertsM.imp fun _ _ hc => by

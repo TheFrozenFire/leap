@@ -835,7 +835,7 @@ private theorem computationRecursorPost {ck ck' : check.Checker} {d : env.Decl}
       | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
       | Ok pi =>
         obtain ⟨arrow, majorTy, _⟩ := pi
-        obtain ⟨G4, p4, _, cell, _, _, _⟩ := checker_pi_ok p3.inv p3.outer
+        obtain ⟨G4, p4, _, cell, _, _, _, _⟩ := checker_pi_ok p3.inv p3.outer
           (rawTermDenotes_lt p3.outer.store.terms.store hrest) piRun
         have post := ((p1.trans p2).trans p3).trans p4
         have hArrow := termCell_some_lt p4.outer.store.terms.store.packed cell
