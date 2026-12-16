@@ -66,6 +66,38 @@ theorem term_node_flat_src {t : term.Terms} {node : expr_ast.Node}
   obtain ⟨hu, hspec⟩ := Layered.Terms.terms_node_spec pre.storeWF source
   exact ⟨source, ⟨hspec.1, hu ▸ pre.levelsWF⟩, hu, termsPrefix_of_extend pre.storeWF hspec.1 hspec.2.1 hu⟩
 
+/-- Replay `term.Terms.app` under `TermsFlatWF`, keeping `TermsFlatWF`, the universes and `TermsPrefix`. -/
+theorem terms_app_flat_src {t : term.Terms} {f arg : U32}
+    {out : U32 × term.Terms} {owner : Option InputId} {q rest : Cursor pureSignature}
+    (pre : TermsFlatWF t) (legal : AllReplies (LegalReply pureClosures owner) q)
+    (run : (Twin.Body.Kernel.term.Terms.app t f arg).eval
+      (Twin.Body.Kernel.term.Terms.app t f arg).entry q = .ok (out, rest)) :
+    t.app f arg = .ok out ∧ TermsFlatWF out.2 ∧ out.2.u = t.u ∧ TermsPrefix t out.2 := by
+  have source := Leap.Host.Transfer.term.Terms.app_src pre.storeWF pre.levelsWF legal run
+  obtain ⟨hu, hspec⟩ := Layered.Terms.terms_node_spec pre.storeWF source
+  exact ⟨source, ⟨hspec.1, hu ▸ pre.levelsWF⟩, hu, termsPrefix_of_extend pre.storeWF hspec.1 hspec.2.1 hu⟩
+
+/-- Replay `term.Terms.apps` under `TermsFlatWF`, preserving `TermsFlatWF`, unchanged `.u`, and `TermsPrefix`. -/
+theorem terms_apps_flat_src
+    {t : term.Terms} {f : U32} {args : Slice U32} {r : U32 × term.Terms}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    (ht : TermsFlatWF t)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.term.Terms.apps t f args).eval
+      (Twin.Body.Kernel.term.Terms.apps t f args).entry q = Result.ok (r, rest)) :
+    t.apps f args = Result.ok r ∧
+      TermsFlatWF r.2 ∧ r.2.u = t.u ∧ TermsPrefix t r.2 := by
+  have source := Leap.Host.Transfer.term.Terms.apps_src ht.storeWF ht.levelsWF legal run
+  obtain ⟨ht', hu, hpre⟩ := Leap.Host.Transfer.term.Terms.apps_preserve
+    (Inv := TermsFlatWF) (Rel := fun a b => b.u = a.u ∧ TermsPrefix a b)
+    (fun t => ⟨rfl, TermsPrefix.refl t⟩)
+    (fun h1 h2 => ⟨h2.1.trans h1.1, h1.2.trans h2.2⟩)
+    (fun pre node => by
+      obtain ⟨hu, hspec⟩ := Layered.Terms.terms_node_spec pre.storeWF node
+      exact ⟨⟨hspec.1, hu ▸ pre.levelsWF⟩, hu, termsPrefix_of_extend pre.storeWF hspec.1 hspec.2.1 hu⟩)
+    ht source
+  exact ⟨source, ht', hu, hpre⟩
+
 /-- Replay `term.Terms.constant` under `TermsFlatWF`, preserving `TermsFlatWF`, `u`, and `TermsPrefix`. -/
 theorem term_constant_flat_src {t : term.Terms} {nm : U32} {us : Slice U32}
     {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -356,15 +388,19 @@ private theorem abstractRange_node_flat_src {t : term.Terms} {e lo hi depth : U3
     rangeRecFlat
     rangeNodeFlat
 
--- Mutual recursion over expression constructors.
-private theorem terms_abstract_range_go_flat_src {t : term.Terms} {e : U32}
-    {bounds : U32 × U32} {depth : U32} {cache : RangeMemoFlat} {out : U32 × term.Terms × RangeMemoFlat}
+/-- Replay `term.Terms.abstract_range.go` under direct term-store and level-arena invariants. -/
+theorem _root_.Leap.Host.Transfer.term.Terms.abstract_range.go_src {t : term.Terms} {e : U32}
+    {bounds : U32 × U32} {depth : U32}
+    {cache : std.collections.hash.map.HashMap (U32 × U32) U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {out : U32 × term.Terms × std.collections.hash.map.HashMap (U32 × U32) U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (pre : TermsFlatWF t) (legal : AllReplies (LegalReply pureClosures o) q)
+    (hstore : TermStoreWF t.scope) (hlevels : ArenaWF t.u.levels)
+    (legal : AllReplies (LegalReply pureClosures o) q)
     (run : (Twin.Body.Kernel.term.Terms.abstract_range.go t e bounds depth cache).eval
       (Twin.Body.Kernel.term.Terms.abstract_range.go t e bounds depth cache).entry q = Result.ok (out, rest)) :
     term.Terms.abstract_range.go t e bounds depth cache = Result.ok out ∧
       TermsFlatWF out.2.1 ∧ out.2.1.u = t.u ∧ TermsPrefix t out.2.1 := by
+  have pre : TermsFlatWF t := ⟨hstore, hlevels⟩
   rw [Twin.Body.Kernel.term.Terms.abstract_range.go.eq_body] at run
   refine (Body.mutual_spec (spec := abstractRangeSpec o) _ ?_ ()
     (t, e, bounds, depth, cache) q out rest run).2 pre legal
@@ -410,10 +446,11 @@ private theorem terms_abstract_range_go_flat_src {t : term.Terms} {e : U32}
     replace legal := allReplies_suffix (preView ▸ legal)
     exact abstractRange_node_flat_src pre legal ih run
 
-/-- Replay `term.Terms.abstract_range` under `TermsFlatWF`. -/
-theorem terms_abstract_range_flat_src {t : term.Terms} {e lo hi : U32}
+/-- Replay `term.Terms.abstract_range` under direct term-store and level-arena invariants. -/
+theorem _root_.Leap.Host.Transfer.term.Terms.abstract_range_src {t : term.Terms} {e lo hi : U32}
     {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
-    (pre : TermsFlatWF t) (legal : AllReplies (LegalReply pureClosures o) q)
+    (hstore : TermStoreWF t.scope) (hlevels : ArenaWF t.u.levels)
+    (legal : AllReplies (LegalReply pureClosures o) q)
     (run : (Twin.Body.Kernel.term.Terms.abstract_range t e lo hi).eval
       (Twin.Body.Kernel.term.Terms.abstract_range t e lo hi).entry q = Result.ok (out, rest)) :
     t.abstract_range e lo hi = Result.ok out ∧ TermsFlatWF out.2 ∧ out.2.u = t.u ∧ TermsPrefix t out.2 := by
@@ -422,7 +459,7 @@ theorem terms_abstract_range_flat_src {t : term.Terms} {e lo hi : U32}
   obtain ⟨_, defaultRun, run⟩ := body_bind_lift_ok run
   rw [defaultRun, bind_ok]
   obtain ⟨⟨_, _, _⟩, _, go, run⟩ := body_bind_ok run
-  have ⟨source, post, hu, hpre⟩ := terms_abstract_range_go_flat_src pre legal go
+  have ⟨source, post, hu, hpre⟩ := Leap.Host.Transfer.term.Terms.abstract_range.go_src hstore hlevels legal go
   simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
   have finish := (body_lift_ok run).1
   cases Result.ok_injective finish
@@ -646,7 +683,8 @@ start_proof checker_bind_loop0_flat_src
         obtain ⟨_, upper, openDomain⟩ := bind_lift_ok openDomain
         rw [upper, bind_ok]
         obtain ⟨⟨_, _⟩, _, abstract, openDomain⟩ := bind_body_ok openDomain
-        have ⟨source, post, hu, hpre⟩ := terms_abstract_range_flat_src pre legal abstract
+        have ⟨source, post, hu, hpre⟩ :=
+          Leap.Host.Transfer.term.Terms.abstract_range_src pre.storeWF pre.levelsWF legal abstract
         simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
         have finish := (MBody.evalWith_lift_ok openDomain).1
         cases Result.ok_injective finish
@@ -872,7 +910,8 @@ theorem checker_bind_transfer : CheckerBindTransferSpec := by
             obtain ⟨_, before⟩ := body_prefix _ _ read
             replace hleg := allReplies_suffix (before ▸ hleg)
             obtain ⟨⟨_, _⟩, _, abstractRange, build⟩ := body_bind_ok build
-            have ⟨source, opened, hu1, hpre1⟩ := terms_abstract_range_flat_src pre hleg abstractRange
+            have ⟨source, opened, hu1, hpre1⟩ :=
+              Leap.Host.Transfer.term.Terms.abstract_range_src pre.storeWF pre.levelsWF hleg abstractRange
             simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
             obtain ⟨_, before⟩ := body_prefix _ _ abstractRange
             replace hleg := allReplies_suffix (before ▸ hleg)
