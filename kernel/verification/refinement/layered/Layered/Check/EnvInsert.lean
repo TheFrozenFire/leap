@@ -2,6 +2,7 @@ import Layered.Check.MapSpec
 import Layered.Check.EnvName
 import Layered.Check.ArcLaw
 import Layered.Check.Unwind
+import LeapRefinement.Terms.MapBacking
 
 /-!
 # Installing a Declaration
@@ -13,7 +14,7 @@ earlier rows updated at that name, and the name tables are untouched.
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
+open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Terms
 
 namespace Layered.Check
 
@@ -254,38 +255,6 @@ theorem env_insert_rows {ev ev' : env.Environment} {rows : U32 → Option env.De
     cases Result.ok_injective hi
     exact keep rfl
 
-/-- A refused insertion returns the environment unchanged. -/
-private theorem map_insert_flat_decl {m m' : storage.Map U32 (alloc.sync.Arc env.Decl)}
-    {k : U32} {v : alloc.sync.Arc env.Decl}
-    (h : storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      core.clone.CloneU32 PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m k v = Result.ok m') :
-    m'.flat = m.flat := by
-  unfold storage.Map.insert at h
-  obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  cases s with
-  | inr mm =>
-    cases Result.ok_injective h
-    split at hs
-    · dsimp only at hs
-      split at hs
-      · obtain ⟨⟨_, hm⟩, -, hs⟩ := bind_eq_ok hs
-        cases Result.ok_injective hs; rfl
-      · simp at hs
-    · simp at hs
-  | inl u =>
-    obtain ⟨_, -, h⟩ := bind_eq_ok h
-    obtain ⟨_, -, h⟩ := bind_eq_ok h
-    obtain ⟨uk, -, h⟩ := bind_eq_ok h
-    obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
-    obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
-    cases uk with
-    | none => cases Result.ok_injective h; rfl
-    | some _ =>
-      obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
-      obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h; rfl
-
 private theorem map_insert_if_absent_flat_decl {m m' : storage.Map U32 (alloc.sync.Arc env.Decl)}
     {k : U32} {v : alloc.sync.Arc env.Decl} {inserted : Bool}
     (h : storage.Map.insert_if_absent U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
@@ -295,7 +264,7 @@ private theorem map_insert_if_absent_flat_decl {m m' : storage.Map U32 (alloc.sy
   unwind h
   all_goals
     cases Result.ok_injective h
-    first | rfl | exact map_insert_flat_decl (by assumption)
+    first | rfl | exact map_insert_flat (by assumption)
 
 theorem env_put_decls_flat_ok {ev0 ev' : env.Environment} {d : alloc.sync.Arc env.Decl}
     (h : env.Environment.put ev0 d = Result.ok ev') : ev'.decls.flat = ev0.decls.flat := by
@@ -306,7 +275,7 @@ theorem env_put_decls_flat_ok {ev0 ev' : env.Environment} {d : alloc.sync.Arc en
     obtain ⟨m2, hins, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     obtain ⟨hm1, hdecls, -⟩ := decls_mut_back hdm m2
-    rw [hdecls, map_insert_flat_decl hins, hm1]
+    rw [hdecls, map_insert_flat hins, hm1]
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨⟨m1, back⟩, hdm, h⟩ := bind_eq_ok h
@@ -314,7 +283,7 @@ theorem env_put_decls_flat_ok {ev0 ev' : env.Environment} {d : alloc.sync.Arc en
     obtain ⟨m2, hins, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     obtain ⟨hm1, hdecls, -⟩ := decls_mut_back hdm m2
-    rw [hdecls, map_insert_flat_decl hins, hm1]
+    rw [hdecls, map_insert_flat hins, hm1]
 
 theorem env_insert_decls_flat_ok {ev ev' : env.Environment} {d : env.Decl}
     (h : env.Environment.insert ev d = Result.ok (.Ok (), ev')) :

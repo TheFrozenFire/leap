@@ -1216,6 +1216,10 @@ pub struct Exts {
     build_entry_sources: crate::shared::LaneMap<ModuleId, BuildEntrySource>,
     /// Whether an installed build module may carry `Lean.regularInitAttr` entries in its entries or IR sections.
     build_has_regular_init: crate::shared::LaneMap<ModuleId, bool>,
+    /// Build modules whose `Lean.regularInitAttr` initializers already ran in this process.
+    ran_build_inits: FxHashSet<ModuleId>,
+    /// Cached names of persistent extensions registered in `persistentEnvExtensionsRef`, keyed by its length.
+    registered_ext_names_cache: (usize, FxHashSet<String>),
     /// Incremented whenever `module_entries` / `pending_module_entries` changes, to invalidate `project_ext_index`.
     entries_revision: usize,
     /// Per-view inverted index `ext_id -> [(ModuleId, non-empty array)]` for non-cold `module_entries`,
@@ -6079,6 +6083,30 @@ pub fn warm_restored_module_caches<C: Core>(rt: &mut Rt<H<C>>, module: &str) {
     }
 }
 
+/// Compile and cache the native `.so` for precompiled build module `module` inside the lane that produced it,
+/// so the single-threaded zygote and downstream importers hit the cached `.so` instead of stalling on `opt`/`llc`.
+pub fn warm_precompiled_module<C: Core>(rt: &mut Rt<H<C>>, module: &str) {
+    if !super::precompiled::is_precompiled(module) {
+        return;
+    }
+    let mut native = Name::ANON;
+    for part in module.split('.') {
+        let Some(next) = rt.elab().m.st_ref().names.find_str(native, part) else {
+            return;
+        };
+        native = next;
+    }
+    if let Some(decls) = module_ir_entries(rt, module, "Lean.IR.declMapExt")
+        && let Some(&content) = rt.host.exts.module_names.ids.get(module)
+            .and_then(|id| rt.host.exts.module_entries_content.get(id))
+        && let Ok(decls) = decls.downcast::<lean_rt::view::Array<Any>>()
+    {
+        let n = super::syntax::lean_name_owned(&mut rt.host, native);
+        let exports = super::precompiled::exports(module_private_entries(rt, module, "Lean.exportAttr"));
+        super::precompiled::load(rt, module, n.borrow(), decls, &exports, content);
+    }
+}
+
 /// External objects standing for an artifact image's `ModuleData` at a level ([`artifact_module_data`]).
 pub const K_MODULE_DATA: usize = 13;
 
@@ -10301,9 +10329,11 @@ pub fn stock_export(levels: [Ref<'_>; 3], ir: Option<Ref<'_>>) -> (O, Option<O>,
 
 /// Take a stand-in's entries, the region [`stand_in_export`] laid out, mapped from its artifact.
 pub fn add_stand_in_entries<C: Core>(
-    rt: &mut Rt<H<C>>, module: &str, root: Ref<'static>,
+    rt: &mut Rt<H<C>>, module: &str, root: Ref<'static>, content: [u8; 32],
     pending_cold: Option<PendingModuleColdEntries>, has_cold_split: bool, pending_ir: Option<PendingModuleIr>,
 ) {
+    let id = rt.host.exts.intern_module(module);
+    rt.host.exts.module_entries_content.insert(id, content);
     forget_record_entries(rt);
     index_module_entries(rt, module, root, pending_cold, has_cold_split, pending_ir);
 }
@@ -12261,7 +12291,7 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
     };
     let waiting = |rt: &Rt<H<C>>, src: &Src| match src {
         Src::Image(i) => rt.host.pending_inits.contains_key(&(*i as usize)),
-        Src::Build(_, id) => rt.host.exts.build_has_regular_init.get(id).copied().unwrap_or(true),
+        Src::Build(_, id) => !rt.host.exts.ran_build_inits.contains(id) && rt.host.exts.build_has_regular_init.get(id).copied().unwrap_or(true),
     };
     if !srcs.iter().any(|(src, _)| waiting(rt, src)) {
         return Ok(Ok(()));
@@ -12289,6 +12319,11 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
             if out.borrow().obj_tag() != 0 {
                 return Ok(Err(out.borrow().erase().field(0).to_owned().into_raw()));
             }
+            // Only record full completion when `mod.irPhases != .runtime`, so a later `meta` or `inServer`
+            // import of the same build module still runs any runtime-phase initializers skipped here.
+            if let Src::Build(_, id) = src && m.ir_phases() != 0 {
+                rt.host.exts.ran_build_inits.insert(*id);
+            }
         }
         Ok(Ok(()))
     })();
@@ -12315,6 +12350,29 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
     forget_states(rt);
     rt.host.exts.realizations.finish_initializers(module);
     r
+}
+
+/// First non-empty extension name in a stock `.olean`'s private `ModuleData.entries` that is not yet registered in
+/// `persistentEnvExtensionsRef`, or `None` when every non-empty extension in `data` is already registered.
+pub(super) fn first_unregistered_stock_ext<C: Core>(
+    rt: &mut Rt<H<C>>, data: Ref<'_, lean::ModuleData>,
+) -> R<Option<String>> {
+    let count = registered_extensions(rt)?;
+    if rt.host.exts.registered_ext_names_cache.0 != count {
+        let names = extension_names(rt)?.into_values().collect();
+        rt.host.exts.registered_ext_names_cache = (count, names);
+    }
+    let known = &rt.host.exts.registered_ext_names_cache.1;
+    for pair in data.entries().iter() {
+        if pair.snd().len() == 0 {
+            continue;
+        }
+        let name = lean_rt::name::to_string(pair.fst());
+        if !known.contains(&name) {
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
 }
 
 /// The names of the registered persistent extensions by extension index.

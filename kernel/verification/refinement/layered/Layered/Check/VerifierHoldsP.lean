@@ -466,7 +466,7 @@ theorem _root_.Layered.Stateful.workerTerms_app_src {o : Option InputId} {q rest
   rw [Twin.Body.Kernel.term.Terms.app.eq_body] at run
   unfold term.Terms.app
   exact Leap.Host.Transfer.term.Terms.node_src terms.store.terms.store terms.levels.mem
-    terms.store.hints.hintBasesUnpacked legal run
+    legal run
 
 private theorem workerDiagnosticTerm_frameP {o : Option InputId} {rows : U32 → Option env.Decl}
     (quoteFrame : WorkerQuoteFrame o rows) (diagnosticExpr : WorkerDiagnosticExpr o rows) :
@@ -522,7 +522,7 @@ private theorem workerDiagnosticTerm_frameP {o : Option InputId} {rows : U32 →
       obtain ⟨done, _⟩ := body_lift_ok run
       cases Result.ok_injective done
       have node := Leap.Host.Transfer.term.Terms.node_src frame.outer.store.terms.store frame.outer.levels.mem
-        frame.outer.store.hints.hintBasesUnpacked legal nodeRun
+        legal nodeRun
       obtain ⟨rv, rvRead⟩ := frame.outer.decodes (bound val rfl)
       obtain ⟨nodeFrame, nodeBound, _⟩ := readback_node_false frame.inv frame.outer
         (n := .Proj n i val) ⟨rv, rfl, rvRead⟩ node
@@ -874,7 +874,7 @@ private theorem workerQuote_var {o : Option InputId} {rows : U32 → Option env.
     obtain ⟨i1, _, hs⟩ := bind_lift_ok hs
     obtain ⟨⟨e, t⟩, _, nodeRun, hs⟩ := bind_body_ok hs
     have hn := Leap.Host.Transfer.term.Terms.node_src ho.store.terms.store ho.levels.mem
-      ho.store.hints.hintBasesUnpacked legal nodeRun
+      legal nodeRun
     obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
     cases Result.ok_injective finish
     obtain ⟨hp, hlt, hfd⟩ := readback_node_false hinv ho (n := .Bound i1) (r := .bound i1.val) rfl hn
@@ -897,7 +897,7 @@ private theorem workerQuote_local {o : Option InputId} {rows : U32 → Option en
   obtain ⟨li, hli, hs⟩ := bind_lift_ok hs
   obtain ⟨⟨e, t⟩, _, nodeRun, hs⟩ := bind_body_ok hs
   have hn := Leap.Host.Transfer.term.Terms.node_src ho.store.terms.store ho.levels.mem
-    ho.store.hints.hintBasesUnpacked legal nodeRun
+    legal nodeRun
   obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
   cases Result.ok_injective finish
   have hiv : i.val = id.val := by
@@ -957,7 +957,7 @@ private theorem workerQuote_proj {o : Option InputId} {rows : U32 → Option env
   | Ok val =>
     obtain ⟨⟨e, t⟩, _, nodeRun, hs⟩ := bind_body_ok hs
     have hn := Leap.Host.Transfer.term.Terms.node_src hp1.outer.store.terms.store hp1.outer.levels.mem
-      hp1.outer.store.hints.hintBasesUnpacked afterLegal nodeRun
+      afterLegal nodeRun
     obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
     cases Result.ok_injective finish
     obtain ⟨rs, hrs'⟩ := hp1.outer.decodes (hout1 val rfl)
@@ -997,7 +997,7 @@ private theorem workerQuote_const {o : Option InputId} {rows : U32 → Option en
     readback_of_write_false hinv ho ext1 (fun _ => hmF1)
   obtain ⟨⟨e1, t⟩, _, constRun, hs⟩ := bind_body_ok hs
   have hcst := Leap.Host.Transfer.term.Terms.constant_src hp1.outer.store.terms.store wf
-    hp1.outer.store.hints.hintBasesUnpacked afterLegal constRun
+    afterLegal constRun
   obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
   cases Result.ok_injective finish
   unfold term.Terms.constant at hcst
@@ -1284,7 +1284,7 @@ private theorem workerQuote_binder {o : Option InputId} {rows : U32 → Option e
         · replace h := (evalWith_dite_pos lam).symm.trans h
           obtain ⟨⟨i2, t⟩, _, nodeRun, h⟩ := bind_body_ok h
           have hn := Leap.Host.Transfer.term.Terms.node_src hseg.outer.store.terms.store hseg.outer.levels.mem
-            hseg.outer.store.hints.hintBasesUnpacked legal nodeRun
+            legal nodeRun
           obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           obtain ⟨hp5, hlt, hfd⟩ := readback_node_false hseg.inv hseg.outer (n := .Lam val1 body)
@@ -1299,7 +1299,7 @@ private theorem workerQuote_binder {o : Option InputId} {rows : U32 → Option e
         · replace h := (evalWith_dite_neg lam).symm.trans h
           obtain ⟨⟨i2, t⟩, _, nodeRun, h⟩ := bind_body_ok h
           have hn := Leap.Host.Transfer.term.Terms.node_src hseg.outer.store.terms.store hseg.outer.levels.mem
-            hseg.outer.store.hints.hintBasesUnpacked legal nodeRun
+            legal nodeRun
           obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           obtain ⟨hp5, hlt, hfd⟩ := readback_node_false hseg.inv hseg.outer (n := .Pi val1 body)
@@ -1362,7 +1362,7 @@ private theorem workerQuote_member1 {o : Option InputId} {rows : U32 → Option 
       readback_of_write_false hinv ho ext1 (fun _ => hmF1)
     obtain ⟨⟨i, t⟩, _, nodeRun, h⟩ := bind_body_ok h
     have hn := Leap.Host.Transfer.term.Terms.node_src hp1.outer.store.terms.store wf
-      hp1.outer.store.hints.hintBasesUnpacked afterLegal nodeRun
+      afterLegal nodeRun
     obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     obtain ⟨hp2, hlt, hfd⟩ := readback_node_false hp1.inv hp1.outer (n := .«Sort» l1) rfl hn
@@ -1374,7 +1374,7 @@ private theorem workerQuote_member1 {o : Option InputId} {rows : U32 → Option 
     obtain ⟨a1, _, h⟩ := bind_lift_ok h
     obtain ⟨⟨i2, t⟩, _, nodeRun, h⟩ := bind_body_ok h
     have hn := Leap.Host.Transfer.term.Terms.node_src ho.store.terms.store ho.levels.mem
-      ho.store.hints.hintBasesUnpacked legal nodeRun
+      legal nodeRun
     obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     obtain ⟨hp, hlt, hfd⟩ := readback_node_false hinv ho (n := .Nat a1) rfl hn
@@ -2880,7 +2880,7 @@ private theorem diagnosticStep_postP {I : Type} {Args Ret : I → Type}
   | inl iter =>
     obtain ⟨⟨value, out⟩, afterNode, nodeRun, process⟩ := bind_body_ok process
     have node := Leap.Host.Transfer.term.Terms.node_src outer.store.terms.store outer.levels.mem
-      outer.store.hints.hintBasesUnpacked legal nodeRun
+      legal nodeRun
     obtain ⟨_, cut⟩ := body_prefix _ _ nodeRun
     obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok process
     cases Result.ok_injective finish
@@ -3019,8 +3019,8 @@ private theorem workerDiagnosticLoop_frameP {o : Option InputId} {rows : U32 →
         exact ⟨G, first.trans second, ⟨raw, mapped.1⟩, allReplies_suffix (cut ▸ legalAfterLoop)⟩
     obtain ⟨G', frame, ⟨te, hte⟩, legal⟩ := lookupPost
     obtain ⟨⟨i, t⟩, _, substRun, run⟩ := bind_body_ok run
-    have substEq := Leap.Host.Transfer.term.Terms.subst_many_src frame.outer.store.terms.store
-      frame.outer.store.hints.hintBasesUnpacked legal substRun
+    have substEq := (Leap.Host.Transfer.term.Terms.subst_many_src frame.outer.store.terms.store
+      legal substRun).1
     obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
     cases Result.ok_injective finish
     obtain ⟨args, reads⟩ := decode_all frame.outer (alloc.vec.Vec.deref values).val
@@ -3117,63 +3117,7 @@ namespace Layered.Check
 
 open Leap.Host.Occurrence Leap.Host.Accessors Layered.Session Layered.Stateful.VerifierHoldsImpl
 
-/-! ### `Terms.abstract_free` and `Verifier.holds_loop` source replay without `LevelMapBaseOK` -/
-
-private theorem scope_free_at_src' {s : scope_backend.Storage}
-    {e out : U32} {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.free_at s e).eval
-      (Twin.Body.Kernel.scope_backend.Storage.free_at s e).entry q = Result.ok (out, rest)) :
-    s.free_at e = Result.ok out := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.free_at.eq_body] at run
-  rw [scope_backend.Storage.free_at.eq_def]
-  obtain ⟨_, cast, run⟩ := body_bind_lift_ok run
-  rw [cast, bind_ok]
-  obtain ⟨_, _, read, run⟩ := body_bind_ok run
-  erw [arena_index_transfer .PackedNode wf.packed.base legal read, bind_ok]
-  obtain ⟨_, pre⟩ := body_prefix _ _ read
-  exact Leap.Host.Transfer.FixedInputReplay.scope_backend.Storage.free_from_packed_src wf.free_bounds.base
-    (allReplies_suffix (pre ▸ legal)) run
-
-/-- `Terms.abstract_free` replays to its source equation under `StoreOK` + `LevelArenaWF` alone. -/
-theorem term_abstract_free_srcP {t : term.Terms} {e var depth : U32}
-    {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
-    (store : StoreOK t.u.levels t.scope) (levels : LevelArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.term.Terms.abstract_free t e var depth).eval
-      (Twin.Body.Kernel.term.Terms.abstract_free t e var depth).entry q = Result.ok (out, rest)) :
-    t.abstract_free e var depth = Result.ok out := by
-  rw [Twin.Body.Kernel.term.Terms.abstract_free.eq_body] at run
-  rw [term.Terms.abstract_free.eq_def]
-  obtain ⟨s, derefRun, run⟩ := body_bind_lift_ok run
-  have storeEq : s = t.scope := (Result.ok_injective derefRun).symm
-  subst s
-  rw [derefRun, bind_ok]
-  obtain ⟨bound, _, probe, run⟩ := body_bind_ok run
-  rw [scope_free_at_src' store.terms.store legal probe, bind_ok]
-  by_cases absent : bound ≤ var
-  · rw [ite_eq_left absent]
-    have finish := (body_lift_ok ((body_dite_pos absent).symm.trans run)).1
-    cases Result.ok_injective finish
-    rfl
-  · rw [ite_eq_right absent]
-    replace run := (body_dite_neg absent).symm.trans run
-    obtain ⟨_, before⟩ := body_prefix _ _ probe
-    replace legal := allReplies_suffix (before ▸ legal)
-    rw [Twin.Body.Kernel.term.scope_adapter.close.eq_body] at run
-    rw [term.scope_adapter.close.eq_def]
-    obtain ⟨⟨target, t1⟩, _, nodeRun, run⟩ := body_bind_ok run
-    have nodeEq := Leap.Host.Transfer.term.Terms.node_src store.terms.store levels.mem
-      store.hints.hintBasesUnpacked legal nodeRun
-    simp only [nodeEq, bind_ok, Aeneas.Std.uncurry_apply_pair]
-    obtain ⟨_, before⟩ := body_prefix _ _ nodeRun
-    replace legal := allReplies_suffix (before ▸ legal)
-    obtain ⟨store1, _, _, _⟩ := terms_node_store_ok store nodeEq
-    obtain ⟨⟨opt, s2⟩, _, closeRun, run⟩ := body_bind_ok run
-    have closeEq := (Leap.Host.Transfer.close_unpacked_src store1.terms.store
-      store1.hints.hintBasesUnpacked legal closeRun).1
-    simp only [closeEq, bind_ok, Aeneas.Std.uncurry_apply_pair]
-    exact (body_lift_ok run).1
+/-! ### `Verifier.pi`, `Verifier.lam`, and `Verifier.holds_loop` source replay without `LevelMapBaseOK` -/
 
 /-- `Verifier.pi` replays to its source equation and preserves `StoreOK` + `LevelArenaWF`. -/
 theorem verifier_pi_srcP {v : native.Verifier} {p dom body : U32} {out : U32 × native.Verifier}
@@ -3187,12 +3131,12 @@ theorem verifier_pi_srcP {v : native.Verifier} {p dom body : U32} {out : U32 × 
   rw [Twin.Body.Kernel.native.Verifier.pi.eq_body] at run
   unfold native.Verifier.pi
   obtain ⟨⟨b1, t1⟩, _, absRun, run⟩ := body_bind_ok run
-  have absEq := term_abstract_free_srcP store levels legal absRun
+  have absEq := Leap.Host.Transfer.term.Terms.abstract_free_src store.terms.store levels.mem legal absRun
   obtain ⟨_, cut⟩ := body_prefix _ _ absRun
   obtain ⟨store1, _, hu1, _⟩ := abstract_free_ok store absEq
   obtain ⟨⟨i, t2⟩, _, nodeRun, run⟩ := body_bind_ok run
   have nodeEq := Leap.Host.Transfer.term.Terms.node_src store1.terms.store (hu1.symm ▸ levels.mem)
-    store1.hints.hintBasesUnpacked (allReplies_suffix (cut ▸ legal)) nodeRun
+    (allReplies_suffix (cut ▸ legal)) nodeRun
   obtain ⟨store2, _, hu2, _⟩ := terms_node_store_ok store1 nodeEq
   rcases out with ⟨outI, outV⟩
   obtain ⟨fin, _⟩ := body_lift_ok run
@@ -3212,12 +3156,12 @@ theorem verifier_lam_srcP {v : native.Verifier} {p dom body : U32} {out : U32 ×
   rw [Twin.Body.Kernel.native.Verifier.lam.eq_body] at run
   unfold native.Verifier.lam
   obtain ⟨⟨b1, t1⟩, _, absRun, run⟩ := body_bind_ok run
-  have absEq := term_abstract_free_srcP store levels legal absRun
+  have absEq := Leap.Host.Transfer.term.Terms.abstract_free_src store.terms.store levels.mem legal absRun
   obtain ⟨_, cut⟩ := body_prefix _ _ absRun
   obtain ⟨store1, _, hu1, _⟩ := abstract_free_ok store absEq
   obtain ⟨⟨i, t2⟩, _, nodeRun, run⟩ := body_bind_ok run
   have nodeEq := Leap.Host.Transfer.term.Terms.node_src store1.terms.store (hu1.symm ▸ levels.mem)
-    store1.hints.hintBasesUnpacked (allReplies_suffix (cut ▸ legal)) nodeRun
+    (allReplies_suffix (cut ▸ legal)) nodeRun
   obtain ⟨store2, _, hu2, _⟩ := terms_node_store_ok store1 nodeEq
   rcases out with ⟨outI, outV⟩
   obtain ⟨fin, _⟩ := body_lift_ok run

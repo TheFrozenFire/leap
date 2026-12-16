@@ -55,7 +55,7 @@ pub fn set_precompiled(modules: impl IntoIterator<Item = String>) {
 }
 
 /// Whether Lake precompiles build module `module`.
-pub(super) fn is_precompiled(module: &str) -> bool {
+pub(crate) fn is_precompiled(module: &str) -> bool {
     PRECOMPILED.with(|p| p.borrow().contains(module))
 }
 

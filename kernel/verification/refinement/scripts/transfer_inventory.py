@@ -26,6 +26,7 @@ import tempfile
 
 from run_contracts import run_lean
 from transfer_borrows import check_borrow_mapping
+from transfer_restrictions import check_restriction_mapping
 
 
 HERE = Path(__file__).resolve().parent
@@ -50,6 +51,7 @@ class Equation:
     name: str
     kind: str
     status: str
+    arg_shape: str
     sources: tuple[str, ...]
     bodies: tuple[str, ...]
 
@@ -84,8 +86,8 @@ def read_inventory(output: str):
             alias, target = columns
             aliases[alias] = target
         elif tag == "PROOF":
-            name, kind, status, sources, bodies = columns
-            equations.append(Equation(name, kind, status, tuple(sources.split()), tuple(bodies.split())))
+            name, kind, status, arg_shape, sources, bodies = columns
+            equations.append(Equation(name, kind, status, arg_shape, tuple(sources.split()), tuple(bodies.split())))
     if not roots or roots - raw_bodies.keys():
         raise ValueError("the Lean inventory did not enumerate all program entry bodies")
     for body, returning in entries.items():
@@ -203,13 +205,13 @@ def transfer_candidates(bodies, sites, indexed):
     scoped = {name for name, effects in sites.items() if effects and effects <= TRANSFER_SITES}
     accessors = {
         name for name in scoped
-        if any(e.kind == "accessor" and e.status == "clean" for e in indexed[name])
+        if any(e.kind == "accessor" and e.status == "clean" and e.arg_shape == "unrestricted" for e in indexed[name])
     }
     auxiliaries = {name for name in scoped if bodies[name].auxiliary}
     transfers = scoped - accessors - auxiliaries
     proved = {
         name for name in transfers
-        if any(e.kind == "transfer" and e.status == "clean" for e in indexed[name])
+        if any(e.kind == "transfer" and e.status == "clean" and e.arg_shape == "unrestricted" for e in indexed[name])
     }
     return scoped, accessors, auxiliaries, transfers, proved
 
@@ -226,7 +228,7 @@ def reached_from(roots, bodies):
     return reached
 
 
-def report_exports(reached, indexed, in_scope, proved, recorded):
+def report_exports(reached, indexed, in_scope, proved, recorded, restricted_recorded):
     groups = {**reached, "shared": set.intersection(*reached.values())}
     for export, members in groups.items():
         required = in_scope & members
@@ -235,7 +237,7 @@ def report_exports(reached, indexed, in_scope, proved, recorded):
         equations = defaultdict(set)
         for name in covered:
             for equation in indexed[name]:
-                if equation.kind == "transfer" and equation.status == "clean":
+                if equation.kind == "transfer" and equation.status == "clean" and equation.arg_shape == "unrestricted":
                     equations[equation.name].add(name)
         shared_coverage = set().union(*(names for names in equations.values() if len(names) > 1))
         report = {
@@ -249,6 +251,7 @@ def report_exports(reached, indexed, in_scope, proved, recorded):
                 for name in missing
             ),
             "recorded_borrow_instantiations": len(recorded & members),
+            "recorded_restriction_instantiations": len(restricted_recorded & members),
             "covering_equations": len(equations),
             "covered_by_shared_equation": len(shared_coverage),
         }
@@ -256,13 +259,24 @@ def report_exports(reached, indexed, in_scope, proved, recorded):
             print("SUMMARY", f"export.{export}.{metric}", count, sep="\t")
 
 
+def format_lemma(e: Equation) -> str:
+    if e.arg_shape == "unrestricted":
+        return f"{e.name}({e.status})"
+    return f"{e.name}({e.status},{e.arg_shape})"
+
+
 def write_report(roots, bodies, indexed, unmatched, canonical, reached):
     sites = transitive_sites(bodies)
     scoped, accessors, auxiliaries, transfers, proved = transfer_candidates(bodies, sites, indexed)
     levels = call_levels({name: bodies[name].calls & scoped for name in scoped}, accessors)
-    records, invalid = check_borrow_mapping(roots, bodies, sites, transfers, proved, canonical)
+    records, invalid_borrows = check_borrow_mapping(roots, bodies, sites, transfers, proved, canonical)
     recorded = set(records)
-    in_scope = transfers - recorded
+    restriction_records, invalid_restrictions = check_restriction_mapping(
+        roots, bodies, transfers, indexed, proved, recorded
+    )
+    restricted_recorded = set(restriction_records)
+    invalid = invalid_borrows | invalid_restrictions
+    in_scope = transfers - recorded - restricted_recorded
     sources = defaultdict(set)
     for name in transfers:
         sources[source_name(name)].add(name)
@@ -270,18 +284,28 @@ def write_report(roots, bodies, indexed, unmatched, canonical, reached):
     for name in sorted(auxiliaries):
         print("AUXILIARY", levels[name], name, sep="\t")
     for name in sorted(accessors):
-        lemmas = sorted(e.name for e in indexed[name] if e.kind == "accessor" and e.status == "clean")
+        lemmas = sorted(
+            e.name for e in indexed[name]
+            if e.kind == "accessor" and e.status == "clean" and e.arg_shape == "unrestricted"
+        )
         print("ACCESSOR", source_name(name), name, *lemmas, sep="\t")
     for name in sorted(transfers, key=lambda n: (levels[n], n)):
-        status = "present" if name in proved else "recorded" if name in recorded else "missing"
+        if name in proved:
+            status = "present"
+        elif name in recorded:
+            status = "recorded"
+        elif name in restricted_recorded:
+            status = "restricted-recorded"
+        else:
+            status = "missing"
         shape = "recursive" if bodies[name].recursive else "nonrecursive"
-        lemmas = sorted(f"{e.name}({e.status})" for e in indexed[name] if e.kind == "transfer")
+        lemmas = sorted({format_lemma(e) for e in indexed[name] if e.kind == "transfer"})
         print("BODY", levels[name], status, shape, source_name(name), name, *lemmas, sep="\t")
     source_levels = {name: max(levels[body] for body in instances) for name, instances in sources.items()}
     for name in sorted(sources, key=lambda n: (source_levels[n], n)):
         instances = sources[name]
         exact = instances & proved
-        moved = instances & recorded
+        moved = instances & (recorded | restricted_recorded)
         if instances - (exact | moved):
             status = "missing"
         elif not moved:
@@ -313,7 +337,8 @@ def write_report(roots, bodies, indexed, unmatched, canonical, reached):
 
     missing = in_scope - proved
     missing_recursive = sum(bodies[name].recursive for name in missing)
-    required_sources = [instances - recorded for instances in sources.values() if instances - recorded]
+    all_recorded = recorded | restricted_recorded
+    required_sources = [instances - all_recorded for instances in sources.values() if instances - all_recorded]
     sources_proved = sum(instances <= proved for instances in required_sources)
     print("SUMMARY", "program_roots", len(roots), sep="\t")
     print("SUMMARY", "reached_instantiations", len(bodies), sep="\t")
@@ -323,6 +348,7 @@ def write_report(roots, bodies, indexed, unmatched, canonical, reached):
     print("SUMMARY", "transfer_candidates", len(transfers), len(sources), sep="\t")
     print("SUMMARY", "borrow_recorded_boundaries", sum("boundary" not in entry for entry in records.values()), sep="\t")
     print("SUMMARY", "borrow_recorded_callers", sum("boundary" in entry for entry in records.values()), sep="\t")
+    print("SUMMARY", "recorded_restriction_instantiations", len(restricted_recorded), sep="\t")
     print("SUMMARY", "transfer_instantiations", len(proved), len(in_scope), sep="\t")
     print("SUMMARY", "transfer_sources", sources_proved, len(required_sources), sep="\t")
     print("SUMMARY", "missing_recursive_instantiations", missing_recursive, sep="\t")
@@ -335,7 +361,7 @@ def write_report(roots, bodies, indexed, unmatched, canonical, reached):
     print("SUMMARY", "missing_mixed_sources", sum(len(v) == 2 for v in missing_source_shapes.values()), sep="\t")
     for site, instances in sorted(other_by_site.items()):
         print("SUMMARY", f"other_site.{site}", len(instances), sep="\t")
-    report_exports(reached, indexed, in_scope, proved, recorded)
+    report_exports(reached, indexed, in_scope, proved, recorded, restricted_recorded)
     return missing, unreached_proofs, invalid
 
 

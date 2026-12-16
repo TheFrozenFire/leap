@@ -1,6 +1,7 @@
 import Layered.Check.VerifierHoldsP
 import Layered.Check.VerifierFramePrim
 import LeapRefinement.Transfer.Twin.FixedInputReplay
+import LeapRefinement.Transfer.Twin.Native
 import LeapRefinement.Host.Twin.Bodies.L029_0
 
 /-!
@@ -21,55 +22,7 @@ open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Accessors Leap.S
 
 namespace Layered.Check
 
-/-! ### Source replay for `Terms.apps`, `Terms.spine`, `bitwise_function`, `fix_functional` -/
-
-private theorem term_apps_loop_srcP {t : term.Terms} {f : U32}
-    {iter : core.slice.iter.Iter U32} {out : U32 × term.Terms}
-    {o : Option InputId} {q rest : Cursor pureSignature}
-    (store : StoreOK t.u.levels t.scope) (levels : LevelArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.term.Terms.apps_loop iter t f).eval
-      (Twin.Body.Kernel.term.Terms.apps_loop iter t f).entry q = Result.ok (out, rest)) :
-    term.Terms.apps_loop iter t f = Result.ok out := by
-  rw [Twin.Body.Kernel.term.Terms.apps_loop.eq_body] at run
-  refine Body.mutual_spec
-    (spec := fun (_ : Unit) (p : core.slice.iter.Iter U32 × term.Terms × U32)
-      qc (out : U32 × term.Terms) _ =>
-      StoreOK p.2.1.u.levels p.2.1.scope → LevelArenaWF p.2.1.u.levels →
-      AllReplies (LegalReply pureSessionProgram.closures o) qc →
-      term.Terms.apps_loop p.1 p.2.1 p.2.2 = Result.ok out)
-    _ ?_ () (iter, t, f) q out rest run store levels legal
-  intro _ ⟨iter, t, f⟩ calls ih q out rest run store levels legal
-  dsimp only at run ⊢
-  rw [term.Terms.apps_loop.eq_def]
-  obtain ⟨⟨next, tail⟩, nextRun, run⟩ := bind_lift_ok run
-  rw [nextRun, bind_ok]
-  cases next with
-  | none => exact (MBody.evalWith_lift_ok run).1
-  | some arg =>
-    obtain ⟨⟨f', t'⟩, mid, appRun, run⟩ := bind_body_ok run
-    rw [Twin.Body.Kernel.term.Terms.app.eq_body] at appRun
-    have nodeEq := Leap.Host.Transfer.term.Terms.node_src store.terms.store levels.mem
-      store.hints.hintBasesUnpacked legal appRun
-    have appEq : t.app f arg = Result.ok (f', t') := nodeEq
-    obtain ⟨store', _, hu', _⟩ := terms_node_store_ok store nodeEq
-    obtain ⟨_, cut⟩ := body_prefix _ _ appRun
-    simp only [appEq, bind_ok, Aeneas.Std.uncurry_apply_pair]
-    exact ih () (tail, t', f') mid out rest (MBody.evalWith_call_ok run)
-      store' (hu'.symm ▸ levels) (allReplies_suffix (cut ▸ legal))
-
-theorem term_apps_srcP {t : term.Terms} {f : U32} {args : Slice U32}
-    {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
-    (store : StoreOK t.u.levels t.scope) (levels : LevelArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.term.Terms.apps t f args).eval
-      (Twin.Body.Kernel.term.Terms.apps t f args).entry q = Result.ok (out, rest)) :
-    t.apps f args = Result.ok out := by
-  rw [Twin.Body.Kernel.term.Terms.apps.eq_body] at run
-  rw [term.Terms.apps.eq_def]
-  obtain ⟨_, iter, run⟩ := body_bind_lift_ok run
-  rw [iter, bind_ok]
-  exact term_apps_loop_srcP store levels legal run
+/-! ### Source replay for `Terms.spine`, `bitwise_function`, `fix_functional` -/
 
 theorem term_spine_srcP {t : term.Terms} {e : U32}
     {out : U32 × small_args.Arguments} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -80,65 +33,6 @@ theorem term_spine_srcP {t : term.Terms} {e : U32}
   rw [Twin.Body.Kernel.term.Terms.spine.eq_body] at run
   unfold term.Terms.spine
   exact Leap.Host.Transfer.verified_structural.spine_src wf.packed.base wf.extra.base legal run
-
-theorem native_bitwise_function_srcP {rows : U32 → Option env.Decl}
-    {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {op b : U32}
-    {out : Option U32} {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF t.scope) (envOK : EnvOK t ev ctx rows)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.native.bitwise_function t ev op b).eval
-      (Twin.Body.Kernel.native.bitwise_function t ev op b).entry q = Result.ok (out, rest)) :
-    native.bitwise_function t ev op b = Result.ok out := by
-  rw [Twin.Body.Kernel.native.bitwise_function.eq_body] at run
-  unfold native.bitwise_function
-  obtain ⟨m, hm, run⟩ := body_bind_lift_ok run
-  rw [hm, bind_ok]
-  simp only [env.Environment.impl.decls] at hm
-  cases Result.ok_injective hm
-  obtain ⟨opt, mid, hget, run⟩ := body_bind_ok run
-  have hgetEq := mapGet_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl envOK.declsFlat legal hget
-  rw [hgetEq, bind_ok]
-  obtain ⟨_, cut⟩ := body_prefix _ _ hget
-  replace legal := allReplies_suffix (cut ▸ legal)
-  cases opt with
-  | none => exact (body_lift_ok run).1
-  | some val =>
-    dsimp only
-    obtain ⟨d, hd, run⟩ := body_bind_lift_ok run
-    rw [hd, bind_ok]
-    generalize d.kind = dk at run ⊢
-    cases dk with
-    | Definition value hints =>
-      dsimp only
-      obtain ⟨s, hs, run⟩ := body_bind_lift_ok run
-      change Result.ok t.scope = Result.ok s at hs
-      cases Result.ok_injective hs
-      rw [show term.Terms.Insts.CoreOpsDerefDerefStorage.deref t = Result.ok t.scope from rfl, bind_ok]
-      obtain ⟨nv, mid1, hnv, run⟩ := body_bind_ok run
-      have hnvEq := Leap.Host.Transfer.scope_backend.Storage.view_node_src wf.packed wf.extra legal hnv
-      rw [hnvEq, bind_ok]
-      obtain ⟨_, cut1⟩ := body_prefix _ _ hnv
-      replace legal := allReplies_suffix (cut1 ▸ legal)
-      cases nv with
-      | App head f =>
-        dsimp only
-        obtain ⟨s1, hs1, run⟩ := body_bind_lift_ok run
-        change Result.ok t.scope = Result.ok s1 at hs1
-        cases Result.ok_injective hs1
-        rw [bind_ok]
-        obtain ⟨nv1, mid2, hnv1, run⟩ := body_bind_ok run
-        have hnv1Eq := Leap.Host.Transfer.scope_backend.Storage.view_node_src wf.packed wf.extra legal hnv1
-        rw [hnv1Eq, bind_ok]
-        cases nv1 with
-        | Const c _ =>
-          dsimp only
-          exact (body_lift_ok run).1
-        | Bound _ | Free _ | «Sort» _ | App _ _ | Lam _ _ | Pi _ _ | Let _ _ _ | Proj _ _ _ | Nat | Str =>
-          exact (body_lift_ok run).1
-      | Bound _ | Free _ | «Sort» _ | Const _ _ | Lam _ _ | Pi _ _ | Let _ _ _ | Proj _ _ _ | Nat | Str =>
-        exact (body_lift_ok run).1
-    | Axiom | Opaque | Quot _ | Inductive _ _ _ _ _ _ _ _ _ | Constructor _ _ _ | Recursor _ _ _ _ _ _ _ =>
-      exact (body_lift_ok run).1
 
 theorem native_fix_functional_srcP {rows : U32 → Option env.Decl}
     {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {u : U32} {over : Bool}
@@ -222,7 +116,7 @@ theorem c {rows Δ} {v w : native.Verifier} {n r : U32}
     obtain ⟨s, hs, call⟩ := body_bind_lift_ok call
     obtain ⟨⟨i, t⟩, _, hc, call⟩ := body_bind_ok call
     have hcEq := Leap.Host.Transfer.term.Terms.constant_src hv.store.terms.store hv.levels.mem
-      hv.store.hints.hintBasesUnpacked legal hc
+      legal hc
     rw [hs, bind_ok, hcEq, bind_ok]
     exact (body_lift_ok call).1
   exact VF.c hv src
@@ -240,7 +134,7 @@ theorem lit {rows Δ} {v w : native.Verifier} {k r : U32}
     obtain ⟨a, ha, call⟩ := body_bind_lift_ok call
     obtain ⟨⟨i, t⟩, _, hn, call⟩ := body_bind_ok call
     have hnEq := Leap.Host.Transfer.term.Terms.node_src hv.store.terms.store hv.levels.mem
-      hv.store.hints.hintBasesUnpacked legal hn
+      legal hn
     rw [hbu, bind_ok, ha, bind_ok, hnEq, bind_ok]
     exact (body_lift_ok call).1
   exact VF.lit hv src
@@ -256,7 +150,7 @@ theorem prop {rows Δ} {v w : native.Verifier} {r : U32}
     unfold native.Verifier.prop
     obtain ⟨⟨i, t⟩, _, hn, call⟩ := body_bind_ok call
     have hnEq := Leap.Host.Transfer.term.Terms.node_src hv.store.terms.store hv.levels.mem
-      hv.store.hints.hintBasesUnpacked legal hn
+      legal hn
     rw [hnEq, bind_ok]
     exact (body_lift_ok call).1
   exact VF.prop hv src
@@ -273,7 +167,7 @@ theorem c1 {rows Δ} {v w : native.Verifier} {n r : U32} {k : Usize}
     obtain ⟨lv, hlv, call⟩ := body_bind_lift_ok call
     obtain ⟨⟨i, t⟩, _, hc, call⟩ := body_bind_ok call
     have hcEq := Leap.Host.Transfer.term.Terms.constant_src hv.store.terms.store hv.levels.mem
-      hv.store.hints.hintBasesUnpacked legal hc
+      legal hc
     rw [hlv, bind_ok]
     simp only [hcEq, bind_ok]
     exact (body_lift_ok call).1
@@ -291,7 +185,7 @@ theorem hole {rows Δ} {v w : native.Verifier} {r : U32 × U32}
     obtain ⟨i, hi, call⟩ := body_bind_lift_ok call
     obtain ⟨⟨i1, t⟩, _, hn, call⟩ := body_bind_ok call
     have hnEq := Leap.Host.Transfer.term.Terms.node_src hv.store.terms.store hv.levels.mem
-      hv.store.hints.hintBasesUnpacked legal hn
+      legal hn
     rw [hi, bind_ok, hnEq, bind_ok]
     exact (body_lift_ok call).1
   exact VF.hole hv src
@@ -307,7 +201,7 @@ theorem app {rows Δ} {v w : native.Verifier} {f r : U32} {args : Slice U32}
   have src : native.Verifier.app v f args = Result.ok (r, w) := by
     unfold native.Verifier.app
     obtain ⟨⟨i, t⟩, _, ha, call⟩ := body_bind_ok call
-    have haEq := term_apps_srcP hv.store hv.levels legal ha
+    have haEq := Leap.Host.Transfer.term.Terms.apps_src hv.store.terms.store hv.levels.mem legal ha
     rw [haEq, bind_ok]
     exact (body_lift_ok call).1
   exact VF.app hv src hf hargs
@@ -324,7 +218,7 @@ theorem arrow {rows Δ} {v w : native.Verifier} {dom body r : U32}
     unfold native.Verifier.arrow
     obtain ⟨⟨i, t⟩, _, hn, call⟩ := body_bind_ok call
     have hnEq := Leap.Host.Transfer.term.Terms.node_src hv.store.terms.store hv.levels.mem
-      hv.store.hints.hintBasesUnpacked legal hn
+      legal hn
     rw [hnEq, bind_ok]
     exact (body_lift_ok call).1
   exact VF.arrow hv src hd hb
@@ -341,7 +235,7 @@ theorem konst {rows Δ} {v w : native.Verifier} {dom body r : U32}
     unfold native.Verifier.konst
     obtain ⟨⟨i, t⟩, _, hn, call⟩ := body_bind_ok call
     have hnEq := Leap.Host.Transfer.term.Terms.node_src hv.store.terms.store hv.levels.mem
-      hv.store.hints.hintBasesUnpacked legal hn
+      legal hn
     rw [hnEq, bind_ok]
     exact (body_lift_ok call).1
   exact VF.konst hv src hd hb
@@ -414,7 +308,7 @@ theorem lam_node {rows Δ} {v : native.Verifier} {d b i : U32} {t : term.Terms}
     Step v { v with en := { v.en with t } } ∧ VS rows Δ { v with en := { v.en with t } } ∧
       Live { v with en := { v.en with t } } i :=
   VF.lam_node hv (Leap.Host.Transfer.term.Terms.node_src hv.store.terms.store hv.levels.mem
-    hv.store.hints.hintBasesUnpacked legal call) hd hb
+    legal call) hd hb
 
 theorem fix_functional_live {rows Δ ev} {v : native.Verifier} {u : U32} {over : Bool}
     {res : Option (Option U32 × U32)} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -434,7 +328,9 @@ theorem bitwise_function_live {rows Δ ev} {v : native.Verifier} {op b : U32}
       (Twin.Body.Kernel.native.bitwise_function v.en.t ev op b).entry q = Result.ok (res, rest)) :
     ∀ i, res = some i → Live v i := by
   obtain ⟨ctx, hE⟩ := he
-  exact VF.bitwise_function_live hv ⟨ctx, hE⟩ (native_bitwise_function_srcP hv.store.terms.store hE legal call)
+  exact VF.bitwise_function_live hv ⟨ctx, hE⟩
+    (Leap.Host.Transfer.native.bitwise_function_src hv.store.terms.store.packed hv.store.terms.store.extra
+      hE.declsFlat legal call)
 
 end VFP
 

@@ -1,6 +1,7 @@
 import Layered.Check.EnvOK
 import Layered.Check.ArcLaw
 import Layered.Check.Unwind
+import LeapRefinement.Terms.MapBacking
 
 /-!
 # Interning Names Keeps the Declarations
@@ -11,7 +12,7 @@ when it adds a name. The declaration map is untouched, so `EnvRows` carries over
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
+open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Terms
 
 namespace Layered.Check
 
@@ -103,7 +104,7 @@ private theorem str_name_in_loop_decls_kept (part : Str)
     | (cases Result.ok_injective call
        exact record_name_decls_kept (by assumption))
 
-private theorem str_name_kept {before after : env.Environment} {pre key : U32} {text : Str}
+theorem str_name_kept {before after : env.Environment} {pre key : U32} {text : Str}
     (call : env.Environment.str_name before pre text = Result.ok (key, after)) :
     DeclsKept before after := by
   unfold env.Environment.str_name at call
@@ -146,36 +147,6 @@ theorem name_kept {ev ev' : env.Environment} {s : Str} {n : U32}
     obtain ⟨bytes, _, h⟩ := bind_eq_ok h
     exact name_loop_kept s bytes ev 0#u32 0#usize 0#usize (n, ev') h
 
-private theorem map_insert_flat_env {K V : Type} {hash : core.hash.Hash K} {eq : core.cmp.Eq K}
-    {sh : storage.StableHash K} {cl : core.clone.Clone K} {rec : storage.PageRecord (K × V)}
-    {m m' : storage.Map K V} {k : K} {v : V}
-    (h : storage.Map.insert hash eq sh cl rec m k v = Result.ok m') : m'.flat = m.flat := by
-  unfold storage.Map.insert at h
-  obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  cases s with
-  | inr mm =>
-    cases Result.ok_injective h
-    split at hs
-    · dsimp only at hs
-      split at hs
-      · obtain ⟨⟨_, hm⟩, -, hs⟩ := bind_eq_ok hs
-        cases Result.ok_injective hs; rfl
-      · simp at hs
-    · simp at hs
-  | inl u =>
-    obtain ⟨_, -, h⟩ := bind_eq_ok h
-    obtain ⟨_, -, h⟩ := bind_eq_ok h
-    obtain ⟨uk, -, h⟩ := bind_eq_ok h
-    obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
-    obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
-    cases uk with
-    | none => cases Result.ok_injective h; rfl
-    | some _ =>
-      obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
-      obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h; rfl
-
 private theorem map_insert_if_absent_flat_env {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K}
     {S : storage.StableHash K} {C : core.clone.Clone K} {P : storage.PageRecord (K × V)}
     {m m' : storage.Map K V} {key : K} {v : V} {inserted : Bool}
@@ -185,7 +156,7 @@ private theorem map_insert_if_absent_flat_env {K V : Type} {H : core.hash.Hash K
   unwind h
   all_goals
     cases Result.ok_injective h
-    first | rfl | exact map_insert_flat_env (by assumption)
+    first | rfl | exact map_insert_flat (by assumption)
 
 private theorem name_map_mut_fields {ev : env.Environment} {m : storage.Map (alloc.sync.Arc Str) U32}
     {back : storage.Map (alloc.sync.Arc Str) U32 → env.Environment}
@@ -212,7 +183,7 @@ private theorem record_name_map_flat {ev ev' : env.Environment} {n n' : U32}
         PairArcStrU32.Insts.Leap_kernelStoragePageRecord m display n = Result.ok m') :
       (back m').name_map.flat = e.name_map.flat := by
     obtain ⟨rfl, hb⟩ := name_map_mut_fields hm m'
-    rw [hb]; exact map_insert_flat_env hs
+    rw [hb]; exact map_insert_flat hs
   unfold env.Environment.record_new_name at h
   simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
   obtain ⟨_, -, h⟩ := bind_eq_ok h

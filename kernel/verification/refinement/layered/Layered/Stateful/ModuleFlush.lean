@@ -19,7 +19,7 @@ theorem module_supplier {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : N
   exact ⟨⟨h.notFailed,
     ⟨p.terms.phys, p.termNames, p.envRows, p.keys.keys, p.envNames, p.envHandles, p.quotValid,
       p.unleased, p.compactNone, levelMap, p.hintsOK, p.depsTail,
-      (fun fm hit => (p.nameMapFlat.flatOK fm hit).1), (fun fm hit => (p.declsFlat.flatOK fm hit).1), h.views.localFlatNone, fun _ _ => h.views.viewsBases.2⟩,
+      (fun fm hit => (p.nameMapFlat.flatOK fm hit).1), (fun fm hit => (p.declsFlat.flatOK fm hit).1), fun _ _ => h.views.viewsBases.2⟩,
     h.partialShape, h.live, h.marks.journaled, h.caches, h.jobs⟩,
     SafeRowsFor.of_rows h.views.effectiveForward h.views.effectiveBackward (Model.KM.inv_effectiveRows_safe_eq inv)⟩
 
@@ -266,7 +266,7 @@ theorem FlushFrame.modulePoisoned {s out : parse.Input} {k : Model.KM} {g : RepG
   have view := h.moduleViews old hrootView
   refine ⟨⟨poison, rfl⟩, h.modulePhysical old.packed, view.effectiveForward, ?_,
     h.moduleMarks old.marks hrootView rfl mkModel ?_, h.failedCaches old.caches.constant,
-    view.localFlatNone, view.copyMapsUnpacked, view.viewsBases.2⟩
+    view.localFlatNone, view.viewsBases.2⟩
   · exact ⟨fun n a hn => (view.displayRouting.2.1 n a hn).1,
       fun d cs hit c mem => (view.displayRouting.2.2.2 d cs hit c mem).1,
       fun n d hcop => (view.displayRouting.1 n d hcop).2.1,

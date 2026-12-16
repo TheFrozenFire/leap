@@ -402,7 +402,7 @@ derive_transfer_source Leap.Host.Transfer.private_unpack_uncached_loop_src
   with "0.2.0"
 
 derive_transfer_source Leap.Host.Transfer.private_arena_get_uncached_packed_src
-  from Leap.Host.Twin.Body.Kernel.storage.producer.Arena.get_uncached.i547887043.LeapRefinement.Host.Twin.Bodies.L000_9
+  from Leap.Host.Twin.Body.Kernel.storage.producer.Arena.get_uncached.i547887043.LeapRefinement.Host.Twin.Bodies.L000_10
   with "0.0"
 
 derive_transfer_source Leap.Host.Transfer.private_arena_get_uncached_level_args_src
@@ -549,28 +549,6 @@ derive_transfer_source Leap.Host.Transfer.verified_interner.Interner.entries_u32
   from Leap.Host.Twin.Body.Kernel.verified_interner.Interner.entries.i163062859.LeapRefinement.Host.Twin.Bodies.L005_5
   with "0.0"
 
-private theorem baseIndex_PairU32U32_agree {own : Option InputId}
-    {b : storage.Base (U32 × U32)} {i : Usize} :
-    PureReplyAgreement own
-      ((Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_PairU32U32 b i).eval
-        (Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_PairU32U32 b i).entry) := by
-  prove_baseIndex_agree_panic i
-    Twin.Body.Kernel.storage.Base.get_packed.i1869615108.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body
-    Twin.Body.Kernel.storage.Base.get.i240141980.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body
-    Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_PairU32U32.eq_body
-
-private theorem mapGet_PairU32U32_agree {own : Option InputId}
-    {m : storage.Map U32 U32} {key : U32} :
-    PureReplyAgreement own
-      ((Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).eval
-        (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).entry) := by
-  prove_mapGet_agree_panic baseIndex_PairU32U32_agree
-    Twin.Body.Kernel.storage.Map.get_base_loop.U32_EqU32_Blanket_PairU32U32
-    Twin.Body.Kernel.storage.Map.get_base_loop.U32_EqU32_Blanket_PairU32U32.eq_body
-    Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32
-    Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32.eq_body
-    Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32.eq_body
-
 private theorem interner_get_U32_agree {own : Option InputId}
     {self : verified_interner.Interner U32 U32} {key : U32} :
     PureReplyAgreement own
@@ -618,8 +596,6 @@ theorem snapshot.encode.write_hints_fresh_loop0_src
     {iter : alloc.vec.into_iter.IntoIter (U32 × U32)} {i : parse.Input}
     {ids res : alloc.vec.Vec U32}
     {q rest : Cursor pureSignature}
-    (_hprev : ∀ fm, (alloc.sync.Arc.deref i.t.scope.hints.previous.base).flat = some fm →
-      FlatBaseOK PageRecordKind.PairU32U32.record fm.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (hrun : (Twin.Body.Kernel.snapshot.encode.write_hints_fresh_loop0 iter i ids).eval
       (Twin.Body.Kernel.snapshot.encode.write_hints_fresh_loop0 iter i ids).entry q = .ok (res, rest)) :
@@ -827,8 +803,6 @@ theorem snapshot.encode.write_hints_extending_loop0_src
     {node_count name_count : U32}
     {new_entries res : alloc.vec.Vec (U32 × U64 × U32)}
     {q rest : Cursor pureSignature}
-    (_hprev : ∀ fm, (alloc.sync.Arc.deref i.t.scope.hints.previous.base).flat = some fm →
-      FlatBaseOK PageRecordKind.PairU32U32.record fm.entries)
     (hp : FlatBaseOK PageRecordKind.PackedNode.record i.t.scope.packed.base)
     (he : FlatBaseOK PageRecordKind.ArrayU322.record i.t.scope.extra.base)
     (hla : FlatBaseOK PageRecordKind.U32.record i.t.scope.level_args.base)

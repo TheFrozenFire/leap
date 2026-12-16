@@ -38,10 +38,6 @@ private structure DepsReads (s : parse.Input) : Prop where
     FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
   declMap : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
     FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
-  localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-    U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-    ∀ fm, s.views.«local».flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
   closures : ∀ current, s.views.current = some current →
     FlatBaseOK GetKind.VecU64.kind.record s.views.closures
 
@@ -49,7 +45,7 @@ private theorem DepsReads.congr {s t : parse.Input} (wf : DepsReads s)
     (terms : t.t = s.t) (env : t.env = s.env) (views : t.views = s.views) :
     DepsReads t :=
   ⟨terms.symm ▸ wf.packed, terms.symm ▸ wf.extra, terms.symm ▸ wf.levelArgs, terms.symm ▸ wf.levels,
-    env.symm ▸ wf.names, env.symm ▸ wf.nameMap, env.symm ▸ wf.declMap, views.symm ▸ wf.localMap,
+    env.symm ▸ wf.names, env.symm ▸ wf.nameMap, env.symm ▸ wf.declMap,
     views.symm ▸ wf.closures⟩
 
 private theorem string_support_reads {s t : parse.Input} {r : DepsResult}
@@ -76,7 +72,7 @@ private theorem string_support_replay {s next : parse.Input} {out : DepsResult}
       (Twin.Body.Kernel.parse.Input.string_literal_support s).entry cursor = .ok ((out, next), tail)) :
     s.string_literal_support = .ok (out, next) ∧ DepsReads next := by
   have source := parse.Input.string_literal_support_src wf.packed wf.extra wf.levelArgs wf.levels
-    wf.names wf.nameMap wf.declMap wf.localMap wf.closures legal run
+    wf.names wf.nameMap wf.declMap wf.closures legal run
   exact ⟨source, string_support_reads wf source⟩
 
 private abbrev DepsOut := DepsResult × parse.Input × DepsTodo
@@ -204,7 +200,7 @@ private theorem ordinaryDepsNat :
   have peeledRun := bind_body_ok actionRun
   clear actionRun
   obtain ⟨res, mid, inspect, actionRun⟩ := peeledRun
-  have source := parse.Input.literal_dependencies_src wf.nameMap wf.declMap wf.localMap wf.closures wf.names legal inspect
+  have source := parse.Input.literal_dependencies_src wf.nameMap wf.declMap wf.closures wf.names legal inspect
   rw [source, bind_ok]
   replace legal := deps_body_suffix legal inspect
   cases res <;> deps_continue wf
@@ -321,7 +317,7 @@ private theorem monotonicDepsNat :
   have peeledRun := bind_body_ok actionRun
   clear actionRun
   obtain ⟨res, mid, inspect, actionRun⟩ := peeledRun
-  have source := parse.Input.literal_dependencies_src wf.nameMap wf.declMap wf.localMap wf.closures wf.names legal inspect
+  have source := parse.Input.literal_dependencies_src wf.nameMap wf.declMap wf.closures wf.names legal inspect
   rw [source, bind_ok]
   replace legal := deps_body_suffix legal inspect
   cases res <;> deps_continue wf
@@ -422,17 +418,13 @@ theorem parse.Input.check_dependencies_loop_loop_src {s : parse.Input} {todo : a
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (declMap : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.parse.Input.check_dependencies_loop_loop todo s).eval
       (Twin.Body.Kernel.parse.Input.check_dependencies_loop_loop todo s).entry q = .ok (out, rest)) :
     parse.Input.check_dependencies_loop_loop todo s = .ok out := by
-  have wf : DepsReads s := ⟨packed, extra, levelArgs, levels, names, nameMap, declMap, localMap, closures⟩
+  have wf : DepsReads s := ⟨packed, extra, levelArgs, levels, names, nameMap, declMap, closures⟩
   rw [Twin.Body.Kernel.parse.Input.check_dependencies_loop_loop.eq_body] at run
   let spec (_ : Unit) (p : DepsTodo × parse.Input)
       (q : Cursor pureSignature) (out : DepsResult × parse.Input × DepsTodo)
@@ -478,10 +470,6 @@ theorem parse.Input.check_dependencies_loop_src {s : parse.Input} {todo : alloc.
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (declMap : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -491,7 +479,7 @@ theorem parse.Input.check_dependencies_loop_src {s : parse.Input} {todo : alloc.
   rw [Twin.Body.Kernel.parse.Input.check_dependencies_loop.eq_body] at run
   rw [parse.Input.check_dependencies_loop.eq_def]
   exact parse.Input.check_dependencies_loop_loop_src packed extra levelArgs levels names
-    nameMap declMap localMap closures legal run
+    nameMap declMap closures legal run
 
 private theorem dependency_mark_reads {s t : parse.Input} {e : U32} {old : Bool}
     (wf : DepsReads s) (run : parse.Input.mark_dependency s e = .ok (old, t)) :
@@ -513,17 +501,13 @@ theorem parse.Input.check_dependencies_monotonic_loop_loop_src {s : parse.Input}
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (declMap : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.parse.Input.check_dependencies_monotonic_loop_loop todo s).eval
       (Twin.Body.Kernel.parse.Input.check_dependencies_monotonic_loop_loop todo s).entry q = .ok (out, rest)) :
     parse.Input.check_dependencies_monotonic_loop_loop todo s = .ok out := by
-  have wf : DepsReads s := ⟨packed, extra, levelArgs, levels, names, nameMap, declMap, localMap, closures⟩
+  have wf : DepsReads s := ⟨packed, extra, levelArgs, levels, names, nameMap, declMap, closures⟩
   rw [Twin.Body.Kernel.parse.Input.check_dependencies_monotonic_loop_loop.eq_body] at run
   let spec (_ : Unit) (p : DepsTodo × parse.Input)
       (q : Cursor pureSignature) (out : DepsResult × parse.Input × DepsTodo)
@@ -570,10 +554,6 @@ theorem parse.Input.check_dependencies_monotonic_loop_src {s : parse.Input} {tod
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (declMap : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -583,7 +563,7 @@ theorem parse.Input.check_dependencies_monotonic_loop_src {s : parse.Input} {tod
   rw [Twin.Body.Kernel.parse.Input.check_dependencies_monotonic_loop.eq_body] at run
   rw [parse.Input.check_dependencies_monotonic_loop.eq_def]
   exact parse.Input.check_dependencies_monotonic_loop_loop_src packed extra levelArgs levels names
-    nameMap declMap localMap closures legal run
+    nameMap declMap closures legal run
 
 theorem parse.Input.check_dependencies_monotonic_src {s out : parse.Input} {root : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -594,10 +574,6 @@ theorem parse.Input.check_dependencies_monotonic_src {s out : parse.Input} {root
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (declMap : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -618,7 +594,7 @@ theorem parse.Input.check_dependencies_monotonic_src {s out : parse.Input} {root
   obtain ⟨⟨_, _, _⟩, _, loop, run⟩ := body_bind_ok run
   have sourceLoop := parse.Input.check_dependencies_monotonic_loop_src
     (s := { s with stream_memo := memo, dep_todo := emptyTodo })
-    packed extra levelArgs levels names nameMap declMap localMap closures legal loop
+    packed extra levelArgs levels names nameMap declMap closures legal loop
   rw [sourceLoop, bind_ok]
   exact (body_lift_ok run).1
 
@@ -632,10 +608,6 @@ theorem parse.Input.check_dependencies_src {s out : parse.Input} {e : U32} {r : 
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (declMap : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
@@ -644,7 +616,7 @@ theorem parse.Input.check_dependencies_src {s out : parse.Input} {e : U32} {r : 
     s.check_dependencies e = .ok (r, out) := by
   rw [Twin.Body.Kernel.parse.Input.check_dependencies.eq_body] at run
   rw [parse.Input.check_dependencies.eq_def]
-  have wf : DepsReads s := ⟨packed, extra, levelArgs, levels, names, nameMap, declMap, localMap, closures⟩
+  have wf : DepsReads s := ⟨packed, extra, levelArgs, levels, names, nameMap, declMap, closures⟩
   by_cases recording : s.recording_deps = true
   · rw [ite_eq_left recording]
     replace run := (body_dite_pos recording).symm.trans run
@@ -655,7 +627,7 @@ theorem parse.Input.check_dependencies_src {s out : parse.Input} {e : U32} {r : 
       exact (body_lift_ok ((body_dite_pos cached).symm.trans run)).1
     · rw [ite_eq_right cached]
       exact parse.Input.check_dependencies_monotonic_src packed extra levelArgs levels names
-        nameMap declMap localMap closures legal ((body_dite_neg cached).symm.trans run)
+        nameMap declMap closures legal ((body_dite_neg cached).symm.trans run)
   rw [ite_eq_right recording]
   replace run := (body_dite_neg recording).symm.trans run
   iterate 2
@@ -681,7 +653,7 @@ theorem parse.Input.check_dependencies_src {s out : parse.Input} {e : U32} {r : 
   obtain ⟨⟨r, afterLoop, todo⟩, mid, loop, run⟩ := body_bind_ok run
   let reads : DepsReads { next with dep_todo := emptyTodo } := after.congr rfl rfl rfl
   rw [parse.Input.check_dependencies_loop_src reads.packed reads.extra reads.levelArgs reads.levels reads.names
-    reads.nameMap reads.declMap reads.localMap reads.closures legal loop, bind_ok]
+    reads.nameMap reads.declMap reads.closures legal loop, bind_ok]
   exact (body_lift_ok run).1
 
 end Leap.Host.Transfer

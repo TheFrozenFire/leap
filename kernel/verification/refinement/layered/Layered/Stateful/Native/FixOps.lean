@@ -8087,7 +8087,7 @@ theorem fix_functional_wrapped_readP {v : native.Verifier} {G : Ghost} {Δ : Lay
   obtain ⟨left, happ⟩ := spine_fourth_is_app_right hspine hsliced hfour hlast
   have hnodeSrc : term.Terms.node v.en.t (.Lam dom functional) = .ok (wrapped, t') :=
     Leap.Host.Transfer.term.Terms.node_src st.store.terms.store st.levels.mem
-      st.store.hints.hintBasesUnpacked legal2 hlam
+      legal2 hlam
   obtain ⟨raw, hraw, _⟩ := st.envOK.valueClosed unary d val hints hrow hkind
   obtain ⟨rawDom, rawBody, hrawDom, hrawBody⟩ :
       ∃ rawDom rawBody, Leap.Refinement.Terms.RawTermDenotes (termCell v.en.t.scope) dom rawDom ∧
@@ -8134,7 +8134,8 @@ theorem bitwise_function_closed_readP {v : native.Verifier} {G : Ghost} {Δ : La
       .ok (some fn, rest)) :
     ∃ fnE : Expr L.ζ 0 0, VRead L v S_drop g K₀ List.nil .nil fn fnE := by
   obtain ⟨rows, st⟩ := hst.vs
-  have hsrc := Layered.Check.native_bitwise_function_srcP st.store.terms.store st.envOK legal hcall
+  have hsrc := Leap.Host.Transfer.native.bitwise_function_src st.store.terms.store.packed
+    st.store.terms.store.extra st.envOK.declsFlat legal hcall
   obtain ⟨d, val, hints, head, empty, hrow, hkind, happ, _⟩ :=
     Layered.Check.bitwise_function_row st.envOK.table hsrc
   have hdeclPhys : (natFreeWorld v.en.t v.en.env v.en.known).decl op = some (Layered.Check.declInfo d) := by

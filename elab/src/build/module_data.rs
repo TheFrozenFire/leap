@@ -30,4 +30,7 @@ pub(crate) struct ModuleData {
     /// Extension names present in `Section::ColdEntries` (empty for modules with no cold entries).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) cold_entries_exts: Option<Vec<String>>,
+    /// Per-level interface digests (`pub`, `meta`, `all`) for interface-only incremental caching.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) self_digests: Option<super::interface::SelfDigests>,
 }

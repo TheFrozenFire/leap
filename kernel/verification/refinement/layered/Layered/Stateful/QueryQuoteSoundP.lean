@@ -581,7 +581,7 @@ private theorem workerQuoteSound_binder {o : Option InputId} {rows : U32 → Opt
         · replace h := (evalWith_dite_pos lam).symm.trans h
           obtain ⟨⟨i2, t⟩, _, nodeRun, h⟩ := bind_body_ok h
           have hn := Leap.Host.Transfer.term.Terms.node_src hseg.outer.store.terms.store hseg.outer.levels.mem
-            hseg.outer.store.hints.hintBasesUnpacked legal nodeRun
+            legal nodeRun
           obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           obtain ⟨hp5, hlt, hfd⟩ := ReadbackPostIn.node hseg.inv hseg.outer (n := .Lam val1 body)
@@ -593,7 +593,7 @@ private theorem workerQuoteSound_binder {o : Option InputId} {rows : U32 → Opt
         · replace h := (evalWith_dite_neg lam).symm.trans h
           obtain ⟨⟨i2, t⟩, _, nodeRun, h⟩ := bind_body_ok h
           have hn := Leap.Host.Transfer.term.Terms.node_src hseg.outer.store.terms.store hseg.outer.levels.mem
-            hseg.outer.store.hints.hintBasesUnpacked legal nodeRun
+            legal nodeRun
           obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           obtain ⟨hp5, hlt, hfd⟩ := ReadbackPostIn.node hseg.inv hseg.outer (n := .Pi val1 body)
@@ -657,7 +657,7 @@ private theorem workerQuoteSound_neutral {o : Option InputId} {rows : U32 → Op
         obtain ⟨i1, hi1, hs⟩ := bind_lift_ok hs
         obtain ⟨⟨e, t⟩, _, nodeRun, hs⟩ := bind_body_ok hs
         have hn := Leap.Host.Transfer.term.Terms.node_src ho.store.terms.store ho.levels.mem
-          ho.store.hints.hintBasesUnpacked legal nodeRun
+          legal nodeRun
         obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
         cases Result.ok_injective finish
         have hlv : level.val < en.d.val := by
@@ -682,7 +682,7 @@ private theorem workerQuoteSound_neutral {o : Option InputId} {rows : U32 → Op
       obtain ⟨li, hli, hs⟩ := bind_lift_ok hs
       obtain ⟨⟨e, t⟩, _, nodeRun, hs⟩ := bind_body_ok hs
       have hn := Leap.Host.Transfer.term.Terms.node_src ho.store.terms.store ho.levels.mem
-        ho.store.hints.hintBasesUnpacked legal nodeRun
+        legal nodeRun
       obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
       cases Result.ok_injective finish
       have hiv : i.val = id.val := by
@@ -725,7 +725,7 @@ private theorem workerQuoteSound_neutral {o : Option InputId} {rows : U32 → Op
       | Ok val =>
         obtain ⟨⟨e, t⟩, _, nodeRun, hs⟩ := bind_body_ok hs
         have hn := Leap.Host.Transfer.term.Terms.node_src hp1.outer.store.terms.store hp1.outer.levels.mem
-          hp1.outer.store.hints.hintBasesUnpacked afterLegal nodeRun
+          afterLegal nodeRun
         obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
         cases Result.ok_injective finish
         obtain ⟨rs, hrs'⟩ := hp1.outer.decodes (hout1 val rfl)
@@ -756,7 +756,7 @@ private theorem workerQuoteSound_neutral {o : Option InputId} {rows : U32 → Op
         ReadbackPostIn.of_levels hinv ho hls
       obtain ⟨⟨e1, t⟩, _, constRun, hs⟩ := bind_body_ok hs
       have hcst := Leap.Host.Transfer.term.Terms.constant_src hp1.outer.store.terms.store wf
-        hp1.outer.store.hints.hintBasesUnpacked afterLegal constRun
+        afterLegal constRun
       obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
       cases Result.ok_injective finish
       obtain ⟨us, rfl, hus⟩ : ∃ us, ch = .const n us c1 ∧ (EngineRd en).LvlsReads l us := by
@@ -886,7 +886,7 @@ private theorem workerQuoteSound_member1 {o : Option InputId} {rows : U32 → Op
       ReadbackPostIn.of_levels hinv ho hls
     obtain ⟨⟨i, t⟩, _, nodeRun, h⟩ := bind_body_ok h
     have hn := Leap.Host.Transfer.term.Terms.node_src hp1.outer.store.terms.store wf
-      hp1.outer.store.hints.hintBasesUnpacked afterLegal nodeRun
+      afterLegal nodeRun
     obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     obtain ⟨u, rfl, hlu⟩ : ∃ u, a = .sort u ∧ (EngineRd en).LvlReads l u := by
@@ -906,7 +906,7 @@ private theorem workerQuoteSound_member1 {o : Option InputId} {rows : U32 → Op
     obtain ⟨a1, ha1, h⟩ := bind_lift_ok h
     obtain ⟨⟨i2, t⟩, _, nodeRun, h⟩ := bind_body_ok h
     have hn := Leap.Host.Transfer.term.Terms.node_src ho.store.terms.store ho.levels.mem
-      ho.store.hints.hintBasesUnpacked legal nodeRun
+      legal nodeRun
     obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     obtain ⟨m, rfl, b, hb', hbv⟩ : ∃ m, a = .nat m ∧ ∃ b, en.s.nats.val[i.val]? = some b ∧ b.val = m := by
