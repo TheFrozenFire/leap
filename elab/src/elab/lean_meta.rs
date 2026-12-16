@@ -3695,7 +3695,14 @@ pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Option<Vec<lean_rt::prims::i
     if !observed.lstat.is_empty() || !observed.listed.is_empty() || observed.stat_untracked {
         return None;
     }
-    Some(observed.read_details.into_iter().collect())
+    Some(
+        observed
+            .read_details
+            .iter()
+            .filter(|r| !observed.is_created_temp(&r.abs))
+            .cloned()
+            .collect(),
+    )
 }
 
 /// Whether Lean code inspected the current module's source `fileName` string during elaboration, clearing the tracker.
@@ -7437,21 +7444,37 @@ impl<C: Core> Elab<C> {
         meta.lean_meta_term_go(name, stx, expected, &[f])
     }
 
+    /// Whether `stx` is a static relative `System.FilePath` expression (a non-empty relative string literal, or a
+    /// parenthesized / `/` join of such literals), which `Lean.Elab.Term.elabIncludeStr` evaluates purely without
+    /// observing `fileName`.
+    fn is_static_rel_file_path(&self, stx: &Stx) -> bool {
+        if stx.kind() == self.k.str {
+            return stx
+                .arg(0)
+                .atom_val()
+                .and_then(crate::elab::syntax_cmds::decode_str)
+                .is_some_and(|p| !p.is_empty() && !std::path::Path::new(&p).is_absolute());
+        }
+        let k = self.m.st_ref().names.display(stx.kind());
+        match k.as_str() {
+            "term_/_" if stx.args().len() == 3 => {
+                self.is_static_rel_file_path(&stx.args()[0]) && self.is_static_rel_file_path(&stx.args()[2])
+            }
+            "Lean.Parser.Term.paren" if stx.args().len() == 3 => self.is_static_rel_file_path(&stx.args()[1]),
+            _ => false,
+        }
+    }
+
     /// The term elaborator's fallback for a syntax kind it does not support: the kind's term elaborators that
     /// dependencies declare (`@[term_elab]`), the latest first, as Lean's `elabUsingElabFns` runs them; `None` when
     /// there are none.
     pub(super) fn lean_meta_term(&mut self, stx: &Stx, expected: Option<crate::expr::Expr>) -> Option<R<crate::expr::Expr>> {
         let kind = self.m.st_ref().names.display(stx.kind());
-        // `include_str "rel/path"` resolves a static relative path against `ctx.fileName`'s directory and returns only
-        // the file's contents; the read is tracked relative to `source.parent()` in `UserCache`, so preserve portability.
+        // `include_str <rel>` (a relative string literal or pure `/` join of relative literals) resolves against
+        // `ctx.fileName`'s directory and returns only the file's contents; track the read relative to `source.parent()`.
         let static_rel_include_str = kind == "Lean.includeStr"
             && stx.args().len() == 2
-            && stx.args()[1].kind() == self.k.str
-            && stx.args()[1]
-                .arg(0)
-                .atom_val()
-                .and_then(crate::elab::syntax_cmds::decode_str)
-                .is_some_and(|p| !std::path::Path::new(&p).is_absolute());
+            && self.is_static_rel_file_path(&stx.args()[1]);
         let mut meta = Meta::enter(self)?;
         let key = NameRef(syntax::lean_name_ref(&mut meta.rt.host, stx.kind()));
         let fs = meta.imported(Table::Terms, key);
