@@ -150,6 +150,7 @@ pub(crate) fn now() -> i64 {
 /// when it was taken (`taken`), which the comparison of two snapshots ([`Snapshot::same`]) leaves out.
 const CACHE_BIN_MAGIC: &[u8; 8] = b"LPCB0001";
 const CACHE_BIN_FILE: &str = "cache.bin";
+const CACHE_BIN_MIN_MODULES: usize = 32;
 
 #[derive(Serialize, Deserialize)]
 struct ObservedBin {
@@ -213,8 +214,8 @@ fn entry_json_stamps(entry: &Path) -> Option<(Stamp, Stamp, Stamp)> {
 }
 
 fn read_cache_bin(entry: &Path) -> Option<(Observed, Snapshot, Plan)> {
-    let (obs_s, snap_s, plan_s) = entry_json_stamps(entry)?;
     let bytes = std::fs::read(entry.join(CACHE_BIN_FILE)).ok()?;
+    let (obs_s, snap_s, plan_s) = entry_json_stamps(entry)?;
     let body = bytes.strip_prefix(CACHE_BIN_MAGIC)?;
     let bin: CacheBin = bincode::deserialize(body).ok()?;
     if bin.observed_stamp != obs_s || bin.snapshot_stamp != snap_s || bin.plan_stamp != plan_s {
@@ -225,6 +226,9 @@ fn read_cache_bin(entry: &Path) -> Option<(Observed, Snapshot, Plan)> {
 }
 
 fn write_cache_bin(entry: &Path, observed: &Observed, snapshot: &Snapshot, plan: &Plan) {
+    if plan.modules.len() < CACHE_BIN_MIN_MODULES {
+        return;
+    }
     let Some((observed_stamp, snapshot_stamp, plan_stamp)) = entry_json_stamps(entry) else {
         return;
     };
@@ -512,7 +516,7 @@ fn validate_and_touch_parsed(
             }
             let _ = File::open(entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
         }
-    } else if !from_bin {
+    } else if !from_bin && p.modules.len() >= CACHE_BIN_MIN_MODULES {
         if let Ok(_guard) = lock_dir(plans, true) {
             write_cache_bin(entry, &observed, &recorded, &p);
             let _ = File::open(entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
@@ -657,7 +661,9 @@ pub fn store_bytes_in_context(
         let _ = std::fs::remove_dir_all(&work);
         return false;
     }
-    if let Ok(parsed_plan) = serde_json::from_slice::<Plan>(plan_bytes) {
+    if plan_bytes.len() >= 64 * 1024
+        && let Ok(parsed_plan) = serde_json::from_slice::<Plan>(plan_bytes)
+    {
         write_cache_bin(&work, observed, &snapshot, &parsed_plan);
     }
     let Ok(_guard) = lock_dir(plans, true) else {

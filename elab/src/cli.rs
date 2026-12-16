@@ -3628,10 +3628,10 @@ impl Workspace {
         let cache = crate::build::user_cache::UserCache::open();
         let settings = plan.settings();
         let hits = cached_prefix(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir, cfg.no_olean, true, !is_deps);
-        let any_iface_hit = hits.iter().any(|(_, _, _, hm)| hm.is_iface);
+        let any_iface_hit = hits.iter().any(|(_, _, _, is_iface)| *is_iface);
         if hits.len() == unbuilt.len() && (!exact_set || !any_iface_hit) {
             let hits: Vec<(String, crate::build::user_cache::Entry, bool)> =
-                hits.into_iter().map(|(m, _, entry, hm)| (m, entry, hm.is_iface)).collect();
+                hits.into_iter().map(|(m, _, entry, is_iface)| (m, entry, is_iface)).collect();
             cached_build(&cache, out, &hits);
             if !is_deps && !unbuilt.is_empty() {
                 let n = unbuilt.len();
@@ -3712,23 +3712,7 @@ impl Workspace {
                     native_keys: base_native_keys,
                     precompiled,
                 };
-                let preverified_hits: Vec<crate::build::daemon::PreverifiedHit> = hits
-                    .iter()
-                    .filter_map(|(m, _, entry, hm)| {
-                        if hm.is_iface {
-                            return None;
-                        }
-                        let meta = hm.exact_meta?;
-                        Some(crate::build::daemon::PreverifiedHit {
-                            module: m.clone(),
-                            artifact: entry.artifact,
-                            self_digests: entry.self_digests,
-                            kernel_hash: meta.kernel_hash,
-                            is_stand_in: meta.is_stand_in,
-                            messages: entry.messages.clone(),
-                        })
-                    })
-                    .collect();
+                let preverified_hits = verify_daemon_preverified_hits(&cache, &base_set, &unbuilt, &hits);
                 let mut env = crate::build::daemon::capture_caller_env();
                 if exact_set {
                     env.retain(|(k, _)| k.as_slice() != b"LEAP_EXACT_SET");
@@ -4582,6 +4566,9 @@ impl Workspace {
             messages: Vec<(String, String)>,
         }
         let write_memo_bin = |json_path: &Path, memo: &Memo| {
+            if memo.files.len() < 64 {
+                return;
+            }
             let Some(json_stamp) = crate::build::plan_cache::stamp(json_path) else { return };
             let bin_path = json_path.with_extension("bin");
             let bin = MemoBin {
@@ -4603,20 +4590,21 @@ impl Workspace {
         };
         let load_memo = |path: &Path| -> Option<PackedDeps> {
             let bin_path = path.with_extension("bin");
-            let json_stamp = crate::build::plan_cache::stamp(path)?;
-            let (m, from_bin) = if let Some(m) = std::fs::read(&bin_path)
-                .ok()
-                .and_then(|bytes| bytes.strip_prefix(DEP_MEMO_BIN_MAGIC).and_then(|body| bincode::deserialize::<MemoBin>(body).ok()))
-                .filter(|b| b.json_stamp == json_stamp)
-                .map(|b| Memo {
-                    inputs: b.inputs,
-                    set: b.set,
-                    taken: b.taken,
-                    files: b.files,
-                    lstats: b.lstats,
-                    missing: b.missing,
-                    messages: b.messages,
-                })
+            let (m, from_bin) = if let Ok(bytes) = std::fs::read(&bin_path)
+                && let Some(json_stamp) = crate::build::plan_cache::stamp(path)
+                && let Some(m) = bytes
+                    .strip_prefix(DEP_MEMO_BIN_MAGIC)
+                    .and_then(|body| bincode::deserialize::<MemoBin>(body).ok())
+                    .filter(|b| b.json_stamp == json_stamp)
+                    .map(|b| Memo {
+                        inputs: b.inputs,
+                        set: b.set,
+                        taken: b.taken,
+                        files: b.files,
+                        lstats: b.lstats,
+                        missing: b.missing,
+                        messages: b.messages,
+                    })
             {
                 (m, true)
             } else {
@@ -5834,16 +5822,81 @@ fn portable_pack_indices(
     kept
 }
 
-#[derive(Clone, Copy)]
-struct CachedArtifactMeta {
-    kernel_hash: Option<crate::artifact::Hash>,
-    is_stand_in: bool,
-}
-
-#[derive(Clone, Copy)]
-struct CachedHitMeta {
-    is_iface: bool,
-    exact_meta: Option<CachedArtifactMeta>,
+/// Validate exact-hit cached artifacts' headers and manifests in parallel so a warm `build-daemon`
+/// can publish already-held prefix modules without re-reading `.oleap` files.
+fn verify_daemon_preverified_hits(
+    cache: &crate::build::user_cache::UserCache,
+    base: &crate::build::deps::DependencySet,
+    unbuilt: &[&crate::build::plan::Module],
+    hits: &[(String, crate::artifact::Hash, crate::build::user_cache::Entry, bool)],
+) -> Vec<crate::build::daemon::PreverifiedHit> {
+    if hits.is_empty() {
+        return Vec::new();
+    }
+    let base_key = base.toolchain_key();
+    let mod_by_name: rustc_hash::FxHashMap<&str, &crate::build::plan::Module> =
+        unbuilt.iter().copied().map(|m| (m.name.as_str(), m)).collect();
+    let mut expected: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
+        base.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
+    let mut candidates: Vec<(&crate::build::plan::Module, &crate::build::user_cache::Entry)> = Vec::new();
+    for (name, _, entry, is_iface) in hits {
+        if *is_iface {
+            continue;
+        }
+        let Some(&m) = mod_by_name.get(name.as_str()) else { continue };
+        if !m.imports.iter().all(|imp| expected.contains_key(imp.module.as_str())) {
+            continue;
+        }
+        expected.insert(m.name.as_str(), entry.artifact);
+        candidates.push((m, entry));
+    }
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    let store = cache.store();
+    let verified: Vec<Option<crate::build::daemon::PreverifiedHit>> =
+        crate::build::par::map(&candidates, |&(m, entry)| {
+            let art = crate::artifact::Artifact::map(&crate::artifact::path(store, &entry.artifact), &entry.artifact).ok()?;
+            if art.header.module != m.name || art.header.base != base_key {
+                return None;
+            }
+            if art.header.direct.len() != m.imports.len()
+                || !art.header.direct.iter().zip(&m.imports).all(|(got, exp)| {
+                    got.module == exp.module
+                        && got.public == exp.is_exported
+                        && got.all == exp.import_all
+                        && got.meta == exp.is_meta
+                })
+            {
+                return None;
+            }
+            let manifest = art.manifest().ok()?;
+            if !manifest.iter().all(|imp| expected.get(imp.module.as_str()) == Some(&imp.hash)) {
+                return None;
+            }
+            let kernel_hash = art.place(crate::artifact::Section::Kernel).ok().map(|(_, _, kh)| kh);
+            let is_stand_in = art.header.origin == crate::artifact::Origin::StandIn;
+            Some(crate::build::daemon::PreverifiedHit {
+                module: m.name.clone(),
+                artifact: entry.artifact,
+                self_digests: entry.self_digests,
+                kernel_hash,
+                is_stand_in,
+                messages: entry.messages.clone(),
+            })
+        });
+    let mut ok_set: rustc_hash::FxHashSet<&str> =
+        base.modules.iter().map(|m| m.header.module.as_str()).collect();
+    let mut out = Vec::with_capacity(candidates.len());
+    for ((m, _), hit) in candidates.into_iter().zip(verified) {
+        if let Some(hit) = hit
+            && m.imports.iter().all(|imp| ok_set.contains(imp.module.as_str()))
+        {
+            ok_set.insert(m.name.as_str());
+            out.push(hit);
+        }
+    }
+    out
 }
 
 /// [`cached_artifacts`], with each module's key in the user's cache.
@@ -5861,48 +5914,19 @@ fn cached_entries(cache: &crate::build::user_cache::UserCache, base: &crate::bui
 /// Hashes module sources in parallel, resolves candidate index entries in topological order, and validates all
 /// `stock_files`/`reads` in parallel (falling back sequentially only on any invalidated module and its dependents).
 /// When `allow_interface` is true, misses on exact direct-import hashes fall back to Lake-5.0-compatible interface
-/// keys so private edits to a `module` file do not invalidate downstream `module` files. Exact hits also validate
-/// their `.oleap` header and manifest so warm daemon builds can publish them without re-reading artifacts.
+/// keys so private edits to a `module` file do not invalidate downstream `module` files. Each returned tuple includes
+/// whether the entry was resolved through an interface key rather than an exact-import key.
 #[allow(clippy::too_many_arguments)]
 fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::build::deps::DependencySet,
     modules: &[&crate::build::plan::Module], settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
     native_keys: &std::collections::HashMap<String, String>,
     workspace: &Path, leap_only: bool, check_stock_oleans: bool, allow_interface: bool)
-    -> Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry, CachedHitMeta)>
+    -> Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry, bool)>
 {
     if modules.is_empty() {
         return Vec::new();
     }
     let key = base.toolchain_key();
-    fn verify_artifact(
-        store: &Path,
-        base_key: &crate::artifact::Hash,
-        m: &crate::build::plan::Module,
-        artifact: &crate::artifact::Hash,
-        expected: &rustc_hash::FxHashMap<&str, crate::artifact::Hash>,
-    ) -> Option<CachedArtifactMeta> {
-        let art = crate::artifact::Artifact::map(&crate::artifact::path(store, artifact), artifact).ok()?;
-        if art.header.module != m.name || art.header.base != *base_key {
-            return None;
-        }
-        if art.header.direct.len() != m.imports.len()
-            || !art.header.direct.iter().zip(&m.imports).all(|(got, exp)| {
-                got.module == exp.module
-                    && got.public == exp.is_exported
-                    && got.all == exp.import_all
-                    && got.meta == exp.is_meta
-            })
-        {
-            return None;
-        }
-        let manifest = art.manifest().ok()?;
-        if !manifest.iter().all(|imp| expected.get(imp.module.as_str()) == Some(&imp.hash)) {
-            return None;
-        }
-        let kernel_hash = art.place(crate::artifact::Section::Kernel).ok().map(|(_, _, kh)| kh);
-        let is_stand_in = art.header.origin == crate::artifact::Origin::StandIn;
-        Some(CachedArtifactMeta { kernel_hash, is_stand_in })
-    }
 
     let canon_ws = crate::build::user_cache::canonical_path(workspace);
     cache.preload_stamps(&canon_ws);
@@ -5989,8 +6013,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         candidates.push(Some((cache_key, cand, is_iface)));
     }
 
-    // Phase 3: validate all candidate entries' `stock_files`, `reads`, `missing_reads`, and (for exact hits)
-    // exact `.oleap` headers/manifests in parallel.
+    // Phase 3: validate all candidate entries' `stock_files`, `reads`, and `missing_reads` in parallel.
     let mut had_candidate = vec![false; modules.len()];
     let mut active_indices = Vec::new();
     let mut active_cands = Vec::new();
@@ -5998,25 +6021,20 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         if let Some((ck, cand, is_iface)) = slot {
             had_candidate[i] = true;
             active_indices.push((i, ck, is_iface));
-            active_cands.push((modules[i], cand, is_iface));
+            active_cands.push(cand);
         }
     }
-    let validated_active: Vec<Option<(crate::build::user_cache::Entry, CachedHitMeta)>> =
-        crate::build::par::map(&active_cands, |(m, cand, is_iface)| {
-            let exact_meta = if *is_iface {
-                None
-            } else {
-                Some(verify_artifact(cache.store(), &key, m, &cand.artifact, &hashes)?)
-            };
-            let entry = cache.validate_candidate_ref(cand, &canon_ws)?;
-            Some((entry, CachedHitMeta { is_iface: *is_iface, exact_meta }))
+    let validated_active: Vec<Option<crate::build::user_cache::Entry>> =
+        crate::build::par::map(&active_cands, |cand| {
+            // Validate using borrowed references without cloning `CandidateEntry`.
+            cache.validate_candidate_ref(cand, &canon_ws)
         });
-    let mut validated: Vec<Option<(crate::artifact::Hash, crate::build::user_cache::Entry, CachedHitMeta)>> =
+    let mut validated: Vec<Option<(crate::artifact::Hash, crate::build::user_cache::Entry, bool)>> =
         (0..modules.len()).map(|_| None).collect();
     let mut any_failed = false;
-    for ((i, ck, _), entry) in active_indices.into_iter().zip(validated_active) {
-        if let Some((e, meta)) = entry {
-            validated[i] = Some((ck, e, meta));
+    for ((i, ck, is_iface), entry) in active_indices.into_iter().zip(validated_active) {
+        if let Some(e) = entry {
+            validated[i] = Some((ck, e, is_iface));
         } else {
             any_failed = true;
         }
@@ -6027,12 +6045,12 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         return modules
             .iter()
             .zip(validated)
-            .filter_map(|(m, slot)| slot.map(|(ck, e, meta)| (m.name.clone(), ck, e, meta)))
+            .filter_map(|(m, slot)| slot.map(|(ck, e, is_iface)| (m.name.clone(), ck, e, is_iface)))
             .collect();
     }
 
-    // Rare Phase 4: at least one candidate failed `stock_files`/`reads` or exact manifest validation (e.g. a stock
-    // `.olean` or `include_str` file changed while `.lean` source stayed unchanged). Re-check failed modules and their
+    // Rare Phase 4: at least one candidate failed `stock_files`/`reads` validation (e.g. a stock `.olean` or
+    // `include_str` file changed while `.lean` source stayed unchanged). Re-check failed modules and their
     // transitive dependents sequentially with exact `lookup_in_precomputed` (handling source->stand-in fallback).
     let mut final_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
         base.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
@@ -6051,15 +6069,15 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         if !dep_tainted && !had_candidate[i] {
             continue;
         }
-        if !dep_tainted && let Some((ck, e, meta)) = slot {
+        if !dep_tainted && let Some((ck, e, is_iface)) = slot {
             final_hashes.insert(&m.name, e.artifact);
-            if meta.is_iface {
+            if is_iface {
                 final_iface.insert(&m.name);
             }
             if allow_interface && let Some(&md) = digests.get(m.name.as_str()) {
                 final_digests.insert(&m.name, md);
             }
-            entries.push((m.name.clone(), ck, e, meta));
+            entries.push((m.name.clone(), ck, e, is_iface));
             continue;
         }
         tainted.insert(&m.name);
@@ -6093,14 +6111,6 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         {
             continue;
         }
-        let exact_meta = if is_iface {
-            None
-        } else {
-            let Some(meta) = verify_artifact(cache.store(), &key, m, &entry.artifact, &final_hashes) else {
-                continue;
-            };
-            Some(meta)
-        };
         final_hashes.insert(&m.name, entry.artifact);
         if is_iface {
             final_iface.insert(&m.name);
@@ -6109,7 +6119,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
             let self_d = entry.self_digests.unwrap_or_else(|| crate::build::interface::SelfDigests::opaque(entry.artifact));
             final_digests.insert(&m.name, crate::build::interface::ModuleDigests { self_d, trans_d });
         }
-        entries.push((m.name.clone(), ck, entry, CachedHitMeta { is_iface, exact_meta }));
+        entries.push((m.name.clone(), ck, entry, is_iface));
     }
     entries
 }
