@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Transfer.Twin.VerifiedInterner
+public import LeapRefinement.Terms.MapBacking
 
 /-! Frame facts for the level store: what `verified_level_store.intern` preserves. Callers that carry `ArenaWF` of
 the level arena and the interner's base premise through a run use these. -/
@@ -13,23 +14,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Terms
 open Leap.Host Leap.Refinement.Fixpoint
 
 namespace Leap.Host.Transfer
-
-private theorem arc_exclusive_mut_snd {T : Type} {a : alloc.sync.Arc T}
-    {r : T × (T → alloc.sync.Arc T)}
-    (h : verified_exclusive.arc_exclusive_mut a = ok r) : ∀ x, r.2 x = x := by
-  unfold verified_exclusive.arc_exclusive_mut at h
-  rw [alloc.sync.Arc.get_mut.eq_source] at h
-  simp [alloc.sync.Arc.get_mut.source, core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at h
-  intro x
-  rw [← h]
-
-private theorem arc_exclusive_mut_fst2 {T : Type} {a : alloc.sync.Arc T}
-    {r : T × (T → alloc.sync.Arc T)}
-    (h : verified_exclusive.arc_exclusive_mut a = ok r) : r.1 = a := by
-  unfold verified_exclusive.arc_exclusive_mut at h
-  rw [alloc.sync.Arc.get_mut.eq_source] at h
-  simp [alloc.sync.Arc.get_mut.source, core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at h
-  rw [← h]
 
 /-- `verified_level_store.intern` keeps the level arena well formed and the interner's base map flat-backed: a
 refusal returns both unchanged, and the push path extends the arena below `Usize.MAX` and inserts into a map whose
@@ -94,8 +78,8 @@ theorem verified_level_store.intern_wf {source : verified_arena.Arena level_ast.
                     obtain ⟨m1, hmi, hins⟩ := bind_eq_ok hins
                     cases Result.ok_injective hins
                     rw [arc_exclusive_mut_snd hex m1]
-                    rw [arc_exclusive_mut_fst2 hex] at hmi
-                    exact storage.Map.insert_flat hmi
+                    rw [arc_exclusive_mut_fst hex] at hmi
+                    exact map_insert_flat hmi
                 · simp only [hb2, ↓reduceIte, Bool.false_eq_true] at hins
                   obtain ⟨u, hu, hins⟩ := bind_eq_ok hins
                   cases Result.ok_injective hins
@@ -180,8 +164,8 @@ theorem verified_level_store.intern_wf {source : verified_arena.Arena level_ast.
                     obtain ⟨m1, hmi, hins⟩ := bind_eq_ok hins
                     cases Result.ok_injective hins
                     rw [arc_exclusive_mut_snd hex m1]
-                    rw [arc_exclusive_mut_fst2 hex] at hmi
-                    exact storage.Map.insert_flat hmi
+                    rw [arc_exclusive_mut_fst hex] at hmi
+                    exact map_insert_flat hmi
                 · simp only [hb2, ↓reduceIte, Bool.false_eq_true] at hins
                   obtain ⟨u, hu, hins⟩ := bind_eq_ok hins
                   cases Result.ok_injective hins

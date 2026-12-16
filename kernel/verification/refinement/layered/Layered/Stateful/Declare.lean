@@ -1098,8 +1098,6 @@ theorem insert_decl_arc_idle_src {s out : parse.Input} {rows : U32 → Option en
     (rowsOK : EnvRows s.env rows) (names : ArenaWF s.env.names)
     (noFlat : s.env.decls.flat = none) (nameMapFlat : s.env.name_map.flat = none)
     (idle : s.views.current = none)
-    (empty : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok 0#usize)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.parse.Input.insert_decl_arc s d).eval
       (Twin.Body.Kernel.parse.Input.insert_decl_arc s d).entry q = .ok ((r, out), rest)) :
@@ -1141,7 +1139,7 @@ theorem insert_decl_arc_idle_src {s out : parse.Input} {rows : U32 → Option en
       have legalRefresh := allReplies_suffix (preCheck ▸ legalMid)
       obtain ⟨_, _, refreshRun, run⟩ := body_bind_ok run
       have sourceRefresh := Leap.Host.Transfer.parse.views.Input.refresh_context_idle_src
-        (s := { s with env := ev }) idle empty nextNameMapFlat declsFlat legalRefresh refreshRun
+        (s := { s with env := ev }) idle nextNameMapFlat declsFlat legalRefresh refreshRun
       rw [sourceRefresh, bind_ok]
       exact (body_lift_ok run).1
     · rw [ite_eq_right refresh]

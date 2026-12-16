@@ -292,7 +292,7 @@ private theorem install_dependenciesP {s s' : parse.Input} {k : Model.K} {g : Re
   have store := phys.terms.store.terms.store
   have call : s.check_dependencies e = Result.ok (r, s') := by
     refine parse.Input.check_dependencies_src store.packed store.extra store.level_args
-      phys.terms.levels.mem phys.keys.tables.1 ?_ ?_ ?_ ?_ legal run
+      phys.terms.levels.mem phys.keys.tables.1 ?_ ?_ ?_ legal run
     · intro fm flat
       change s.env.name_map.flat = some fm at flat
       rw [names] at flat
@@ -301,8 +301,6 @@ private theorem install_dependenciesP {s s' : parse.Input} {k : Model.K} {g : Re
       change s.env.decls.flat = some fm at flat
       rw [decls] at flat
       cases flat
-    · intro len lenEq nonzero
-      exact False.elim (nonzero (Result.ok_injective (lenEq.symm.trans views.localMap.1)))
     · intro current active
       rw [views.current] at active
       cases active
@@ -339,7 +337,7 @@ private theorem install_uninterpretedP {s s' : parse.Input} {k : Model.K} {g : R
   have views := hrep.2.2.2.2.1.views
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, names, _, decls⟩ := phys.unpacked
   have call := parse.Input.check_uninterpreted_expr_idle_src phys.terms.store.terms.store
-    phys.terms.levels.mem phys.keys.tables.1 views.current views.localMap.1 names decls legal run
+    phys.terms.levels.mem phys.keys.tables.1 views.current names decls legal run
   have step := check_uninterpreted_expr_repStep phys.keys.tables call
   refine ⟨⟨hrep.of_repStep step, step.fields.t, step.fields.env, step.fields.views⟩, ?_⟩
   intro accepted self onlySelf
@@ -379,7 +377,7 @@ private theorem install_arc_src {s out : parse.Input} {k : Model.K} {g : RepGhos
   have views := hrep.2.2.2.2.1.views
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, names, _, decls⟩ := phys.unpacked
   exact insert_decl_arc_idle_src phys.envRows phys.keys.tables.1
-    decls names views.current views.localMap.1 legal run
+    decls names views.current legal run
 
 private theorem install_row_src {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {d : env.Decl} {r : Verdict} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -886,7 +884,7 @@ private theorem install_scope_src {o : Option InputId} : UniverseScopeReplay o :
   have views := hrep.2.2.2.2.1.views
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, names, _, decls⟩ := phys.unpacked
   exact parse.Input.check_universe_scope_idle_of_params_src phys.terms.store.terms.store
-    phys.terms.levels.mem phys.keys.tables.1 views.current views.localMap.1 names decls
+    phys.terms.levels.mem phys.keys.tables.1 views.current names decls
     (parse.Input.params_within_fast_idle_src hrep.2.2.2.2.2.1.constant.1
       phys.terms.store.terms.store phys.terms.levels.mem) legal run
 
@@ -2397,8 +2395,6 @@ private theorem quotient_insert_src {s out : parse.Input} {rows : U32 → Option
     (rowsOK : EnvRows s.env rows) (names : ArenaWF s.env.names)
     (noFlat : s.env.decls.flat = none) (nameMapFlat : s.env.name_map.flat = none)
     (idle : s.views.current = none)
-    (empty : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok 0#usize)
     (legal : AllReplies (LegalReply pureClosures owner) q)
     (run : (Twin.Body.Kernel.parse.Input.insert_decl s d).eval
       (Twin.Body.Kernel.parse.Input.insert_decl s d).entry q = .ok ((r, out), rest)) :
@@ -2407,7 +2403,7 @@ private theorem quotient_insert_src {s out : parse.Input} {rows : U32 → Option
   rw [parse.Input.insert_decl.eq_def]
   obtain ⟨arc, lifted, run⟩ := body_bind_lift_ok run
   rw [lifted, bind_ok]
-  exact insert_decl_arc_idle_src rowsOK names noFlat nameMapFlat idle empty legal run
+  exact insert_decl_arc_idle_src rowsOK names noFlat nameMapFlat idle legal run
 
 private theorem quotientMemberAt_of {q rest : Cursor pureSignature} {s : parse.Input} {quot display : U32}
     {kind : Str} {r : QuotVerdict}
@@ -2749,7 +2745,7 @@ finish_proof quotientDeclareReplay := by
   have unpacked₅ := rep₅.2.2.1.core.unpacked
   exact quotient_insert_src rep₅.2.2.1.core.envRows rep₅.2.2.1.core.keys.tables.1
     unpacked₅.2.2.2.2.2.2.2.2.2.2.2.2.2 unpacked₅.2.2.2.2.2.2.2.2.2.2.2.1 rep₅.2.2.2.2.1.views.current
-    rep₅.2.2.2.2.1.views.localMap.1 legal₁₂ run
+    legal₁₂ run
 
 private theorem quotient_kind_tags {qk : declaration.QuotientKind} {spelling : Str} {tag : String}
     (spelled : declaration.QuotientKind.as_str qk = .ok spelling)
@@ -2867,8 +2863,6 @@ theorem parse.Input.insert_decl_arc_idle_of_frame_src
     {o : Option InputId} {q rest : Cursor pureSignature}
     (names : ArenaWF s.env.names) (unpackedNames : s.env.name_map.flat = none)
     (unpackedDecls : s.env.decls.flat = none) (idle : s.views.current = none)
-    (empty : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = Result.ok 0#usize)
     (keepDecls : ∀ ev, s.env.insert_arc row = Result.ok (.Ok (), ev) → ev.decls.flat = none)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.parse.Input.insert_decl_arc s row).eval
@@ -2900,7 +2894,7 @@ theorem parse.Input.insert_decl_arc_idle_of_frame_src
       replace run := (body_dite_pos refreshed).symm.trans run
       obtain ⟨_, pre⟩ := body_prefix _ _ spelling
       obtain ⟨_, _, refresh, run⟩ := body_bind_ok run
-      rw [parse.views.Input.refresh_context_idle_src (s := { s with env := ev }) idle empty (mapEq.symm ▸ unpackedNames)
+      rw [parse.views.Input.refresh_context_idle_src (s := { s with env := ev }) idle (mapEq.symm ▸ unpackedNames)
         (keepDecls ev source) (allReplies_suffix (pre ▸ legal)) refresh, bind_ok]
       exact (body_lift_ok run).1
     · rw [ite_eq_right refreshed]

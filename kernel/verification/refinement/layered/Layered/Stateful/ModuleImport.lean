@@ -206,282 +206,8 @@ open Leap.Statement (pureClosures)
 namespace ImportAccess
 open scoped Model.ProofParts
 
-private theorem decode_panic_PairU32ArcInstalled :
-    ∀ img i, (Leap.Host.Accessors.GetKind.PairU32ArcInstalled).kind.record.decode img i = .fail .panic :=
-  fun _ _ => rfl
-
-set_option hygiene false in
-local macro "prove_mapGet_panic_bucket" getKind:term " with " hpanic:ident : tactic =>
-  `(tactic| (
-    by_cases hh : i1 = hashValue
-    · rw [dite_eq_left hh] at hY; simp only [hh, ↓reduceIte]
-      obtain ⟨i2, hi2, hY⟩ := bind_lift_ok hY
-      obtain ⟨o, ho, hY⟩ := bind_lift_ok hY
-      obtain ⟨id, hid, hY⟩ := bind_lift_ok hY
-      obtain ⟨fm, hfm, hY⟩ := bind_lift_ok hY
-      obtain ⟨i3, hi3, hY⟩ := bind_lift_ok hY
-      obtain ⟨kv, mid3, hidx, hY⟩ := bind_body_ok hY
-      rw [hi2, bind_ok, ho, bind_ok, hid, bind_ok, hfm, bind_ok, hi3, bind_ok]
-      cases Result.ok_injective hfm
-      have hidx' := Leap.Host.Accessors.baseIndex_of_panic $getKind $hpanic hq hidx
-      rw [hidx', bind_ok]
-      obtain ⟨k, v⟩ := kv
-      exact (MBody.evalWith_lift_ok hY).1
-    · rw [dite_eq_right hh] at hY; simp only [hh, ↓reduceIte]; exact (MBody.evalWith_lift_ok hY).1
-  ))
-
-set_option hygiene false in
-local macro "prove_mapGet_panic_loop_step" getKind:term " with " hpanic:ident : tactic =>
-  `(tactic| (
-    rw [storage.Map.get_base_loop.eq_1]
-    dsimp only at run ⊢
-    by_cases hr : remaining > 0#usize
-    · replace run := (evalWith_dite_pos hr).symm.trans run
-      simp only [hr, ↓reduceIte]
-      obtain ⟨entry, hentry, run⟩ := bind_lift_ok run
-      rw [hentry, bind_ok]
-      obtain ⟨s1, mid1, hX, run2⟩ := MBody.evalWith_bind_ok run
-      refine Layered.Check.bind_ok_of (a := s1) ?_ ?_
-      · by_cases he : entry = 0#u64
-        · rw [dite_eq_left he] at hX; simp only [he, ↓reduceIte]; exact (MBody.evalWith_lift_ok hX).1
-        · rw [dite_eq_right he] at hX; simp only [he, ↓reduceIte]
-          obtain ⟨i, hi, hX⟩ := bind_lift_ok hX
-          obtain ⟨i1, hi1, hX⟩ := bind_lift_ok hX
-          rw [hi, bind_ok, hi1, bind_ok]
-          obtain ⟨s2, mid2, hY, hX⟩ := MBody.evalWith_bind_ok hX
-          refine Layered.Check.bind_ok_of (a := s2) ?_ ?_
-          · prove_mapGet_panic_bucket $getKind with $hpanic:ident
-          · cases s2 <;> exact (MBody.evalWith_lift_ok hX).1
-      · cases s1 with
-        | inl o => exact (MBody.evalWith_lift_ok run2).1
-        | inr t =>
-          obtain ⟨u2, hu2⟩ := member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ hX
-          exact (hcc () t _ _ _ (MBody.evalWith_call_ok run2)).2 (allReplies_suffix (hu2 ▸ hq))
-    · replace run := (evalWith_dite_neg hr).symm.trans run
-      simp only [hr, ↓reduceIte]
-      exact (MBody.evalWith_lift_ok run).1
-  ))
-
-set_option hygiene false in
-local macro "prove_mapGet_panic_dense" getKind:term " with " hpanic:ident : tactic =>
-  `(tactic| (
-    dsimp only at h ⊢
-    obtain ⟨sl, hsl, h⟩ := body_bind_lift_ok h
-    obtain ⟨d, hd, h⟩ := body_bind_lift_ok h
-    rw [hsl, bind_ok, hd, bind_ok]
-    cases d with
-    | none => exact (body_lift_ok h).1
-    | some v1 =>
-      dsimp only at h ⊢
-      obtain ⟨g, hg, h⟩ := body_bind_lift_ok h
-      rw [hg, bind_ok]
-      cases g with
-      | none => exact (body_lift_ok h).1
-      | some v2 =>
-        dsimp only at h ⊢
-        by_cases hz : v2 = 0#u32
-        · replace h := (body_dite_pos hz).symm.trans h; simp only [hz, ↓reduceIte]; exact (body_lift_ok h).1
-        · replace h := (body_dite_neg hz).symm.trans h; simp only [hz, ↓reduceIte]
-          obtain ⟨fm1, hfm1, h⟩ := body_bind_lift_ok h
-          obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
-          obtain ⟨i1, hi1, h⟩ := body_bind_lift_ok h
-          obtain ⟨kv, mid, hidx, h⟩ := body_bind_ok h
-          first | rw [hfm1, bind_ok] | rw [bind_ok]
-          rw [hi, bind_ok, hi1, bind_ok]
-          cases Result.ok_injective hfm1
-          rw [Leap.Host.Accessors.baseIndex_of_panic $getKind $hpanic hq hidx, bind_ok]
-          obtain ⟨k, v⟩ := kv
-          exact (body_lift_ok h).1
-  ))
-
-set_option hygiene false in
-local macro "prove_mapGet_panic_base_step" getKind:term " with " hpanic:ident : tactic =>
-  `(tactic| (
-    unfold storage.Map.get_base
-    obtain ⟨fo, hfo, h⟩ := body_bind_lift_ok h
-    rw [hfo, bind_ok]
-    cases fo with
-    | none => exact (body_lift_ok h).1
-    | some val =>
-      dsimp only at h ⊢
-      obtain ⟨fm, hfmv, h⟩ := body_bind_lift_ok h
-      rw [hfmv, bind_ok]
-      cases Result.ok_injective hfmv
-      generalize hl : (alloc.sync.Arc.deref val).lookup = lk at h ⊢
-      cases lk with
-      | MappedHash slots =>
-        dsimp only at h ⊢
-        obtain ⟨s1, hs1, h⟩ := body_bind_lift_ok h
-        obtain ⟨hh, hhh, h⟩ := body_bind_lift_ok h
-        obtain ⟨st, hst, h⟩ := body_bind_lift_ok h
-        obtain ⟨r, mid, hloop, h⟩ := body_bind_ok h
-        rw [hs1, bind_ok, hhh, bind_ok, hst, bind_ok, hloop_fn hq hloop, bind_ok]
-        cases r <;> exact (body_lift_ok h).1
-      | MappedDense index =>
-        prove_mapGet_panic_dense $getKind with $hpanic:ident
-  ))
-
-set_option hygiene false in
-local macro "prove_mapGet_panic_base" getKind:term " hash " hashKind:term " eq " eqKind:term " stable " stableKind:term
-    " keyHash " keyHashArg:term " keyEq " compareKey:term " keyStable " keyStableArg:term
-    " borrow " borrowKey:term " with " hpanic:ident " baseFn " baseFnArg:ident " baseEq " baseEqArg:ident : tactic =>
-  `(tactic| (
-    have hbase_fn : ∀ {m key q rest o},
-        AllReplies (LegalReply pureClosures own) q →
-        ($baseFnArg m key).eval ($baseFnArg m key).entry q = .ok (o, rest) →
-        storage.Map.get_base $hashKind $eqKind $stableKind
-          $keyHashArg $compareKey $keyStableArg
-          $borrowKey (Leap.Host.Accessors.GetKind.kind $getKind).record m key = .ok o := by
-      intro m key q rest o hq h
-      rw [$baseEqArg:ident] at h
-      prove_mapGet_panic_base_step $getKind with $hpanic:ident
-  ))
-
-set_option hygiene false in
-local macro "prove_mapGet_panic_get" getEqArg:ident : tactic =>
-  `(tactic| (
-    rw [$getEqArg:ident] at h
-    unfold storage.Map.get
-    obtain ⟨lo, hlo, h⟩ := body_bind_lift_ok h
-    rw [hlo, bind_ok]
-    cases lo with
-    | none =>
-      dsimp only at h ⊢
-      by_cases hn : core.option.Option.is_none m.flat = true
-      · replace h := (body_dite_pos hn).symm.trans h; simp only [hn, ↓reduceIte]; exact (body_lift_ok h).1
-      · replace h := (body_dite_neg hn).symm.trans h; simp only [hn, ↓reduceIte, Bool.false_eq_true]
-        obtain ⟨c, hc, h⟩ := body_bind_lift_ok h
-        rw [hc, bind_ok]
-        by_cases hcc : c = true
-        · replace h := (body_dite_pos hcc).symm.trans h; simp only [hcc, ↓reduceIte]; exact (body_lift_ok h).1
-        · replace h := (body_dite_neg hcc).symm.trans h; simp only [hcc, ↓reduceIte, Bool.false_eq_true]
-          exact hbase_fn hq h
-    | some v => dsimp only at h ⊢; exact (body_lift_ok h).1
-  ))
-
-set_option hygiene false in
-local macro "prove_mapGet_panic_loop" getKind:term " hash " hashKind:term " keyEq " keyEqArg:term
-    " borrow " borrowArg:term " with " hpanic:ident " loopFn " loopFnArg:ident " loopEq " loopEqArg:ident : tactic =>
-  `(tactic| (
-    have hloop_fn : ∀ {m key val slots hashValue s remaining b slots1 q rest w},
-        AllReplies (LegalReply pureClosures own) q →
-        ($loopFnArg m key val slots hashValue s remaining b slots1).eval
-          ($loopFnArg m key val slots hashValue s remaining b slots1).entry q = .ok (w, rest) →
-        storage.Map.get_base_loop $hashKind $keyEqArg
-          $borrowArg (Leap.Host.Accessors.GetKind.kind $getKind).record m key val slots hashValue s remaining b slots1 = .ok w := by
-      intro m key val slots hashValue s remaining b slots1 q rest w hq h
-      rw [$loopEqArg:ident] at h
-      refine (Body.mutual_spec (spec := fun _ (a : _ × _ × _ × _ × _ × _ × _ × _ × _) q w rest =>
-        (∃ used, q = used ++ rest) ∧
-        (AllReplies (LegalReply pureClosures own) q →
-          storage.Map.get_base_loop $hashKind $keyEqArg
-            $borrowArg (Leap.Host.Accessors.GetKind.kind $getKind).record a.1 a.2.1 a.2.2.1 a.2.2.2.1 a.2.2.2.2.1
-            a.2.2.2.2.2.1 a.2.2.2.2.2.2.1 a.2.2.2.2.2.2.2.1 a.2.2.2.2.2.2.2.2 = .ok w))
-        _ ?_ () (m, key, val, slots, hashValue, s, remaining, b, slots1) q w rest h).2 hq
-      rintro ⟨⟩ a calls hcc q w rest run
-      refine ⟨member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ run, ?_⟩
-      intro hq
-      obtain ⟨m, key, val, slots, hashValue, s, remaining, b, slots1⟩ := a
-      prove_mapGet_panic_loop_step $getKind with $hpanic:ident))
-
-set_option hygiene false in
-local macro "prove_mapGet_panic" getKind:term " hash " hashKind:term " eq " eqKind:term " stable " stableKind:term " keyHash " keyHashArg:term " keyEq " compareKey:term " keyStable " keyStableArg:term " borrow " borrowKey:term " with " hpanic:ident
-    " loopFn " loopBody:ident " loopEq " loopBodyEq:ident
-    " baseFn " baseFnArg:ident " baseEq " baseEqArg:ident
-    " getEq " getEqArg:ident : tactic =>
-  `(tactic| (
-    prove_mapGet_panic_loop $getKind hash $hashKind keyEq $compareKey borrow $borrowKey with $hpanic:ident
-      loopFn $loopBody:ident loopEq $loopBodyEq:ident
-    prove_mapGet_panic_base $getKind hash $hashKind eq $eqKind stable $stableKind
-      keyHash $keyHashArg keyEq $compareKey keyStable $keyStableArg borrow $borrowKey with $hpanic:ident
-      baseFn $baseFnArg:ident baseEq $baseEqArg:ident
-    prove_mapGet_panic_get $getEqArg:ident))
-
-private theorem mapGet_panic_PairU32ArcInstalled {own : Option InputId}
-    {m : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)} {key : U32}
-    {q rest : Cursor pureSignature} {o : Option (alloc.sync.Arc parse.artifact.Installed)}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled m key).eval
-      (Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled m key).entry q =
-      .ok (o, rest)) :
-    lookupArtifactMap m key = .ok o := by
-  unfold lookupArtifactMap
-  prove_mapGet_panic .PairU32ArcInstalled hash U32.Insts.CoreHashHash eq core.cmp.EqU32 stable U32.Insts.Leap_kernelStorageStableHash
-    keyHash U32.Insts.CoreHashHash keyEq core.cmp.EqU32 keyStable U32.Insts.Leap_kernelStorageStableHash
-    borrow (core.borrow.Borrow.Blanket U32) with decode_panic_PairU32ArcInstalled
-    loopFn Twin.Body.Kernel.storage.Map.get_base_loop.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled
-    loopEq Twin.Body.Kernel.storage.Map.get_base_loop.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
-    baseFn Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled
-    baseEq Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
-    getEq Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
-
-
 open Leap.Host.Accessors Leap.Host.Transfer in
 section
-private theorem decode_panic_PairU32VecU32 :
-    ∀ img i, GetKind.PairU32VecU32.kind.record.decode img i = .fail .panic :=
-  fun _ _ => rfl
-
-/-- Copy-bucket pages have no decoding path in a legal returning run. -/
-private theorem mapGet_panic_PairU32VecU32 {own : Option InputId}
-    {m : storage.Map U32 (alloc.vec.Vec U32)} {key : U32}
-    {q rest : Cursor pureSignature} {o : Option (alloc.vec.Vec U32)}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.get.U32_Vec_EqU32_Blanket_PairU32VecU32 m key).eval
-      (Twin.Body.Kernel.storage.Map.get.U32_Vec_EqU32_Blanket_PairU32VecU32 m key).entry q =
-      .ok (o, rest)) :
-    lookupCopiesMap m key = .ok o := by
-  unfold lookupCopiesMap
-  prove_mapGet_panic .PairU32VecU32 hash U32.Insts.CoreHashHash eq core.cmp.EqU32 stable U32.Insts.Leap_kernelStorageStableHash
-    keyHash U32.Insts.CoreHashHash keyEq core.cmp.EqU32 keyStable U32.Insts.Leap_kernelStorageStableHash
-    borrow (core.borrow.Borrow.Blanket U32) with decode_panic_PairU32VecU32
-    loopFn Twin.Body.Kernel.storage.Map.get_base_loop.U32_Vec_EqU32_Blanket_PairU32VecU32
-    loopEq Twin.Body.Kernel.storage.Map.get_base_loop.U32_Vec_EqU32_Blanket_PairU32VecU32.eq_body
-    baseFn Twin.Body.Kernel.storage.Map.get_base.U32_Vec_EqU32_Blanket_PairU32VecU32
-    baseEq Twin.Body.Kernel.storage.Map.get_base.U32_Vec_EqU32_Blanket_PairU32VecU32.eq_body
-    getEq Twin.Body.Kernel.storage.Map.get.U32_Vec_EqU32_Blanket_PairU32VecU32.eq_body
-
-
-private theorem copiesContains_src {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.vec.Vec Aeneas.Std.U32)} {key : Aeneas.Std.U32} {q rest : Cursor pureSignature} {b : Bool}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Leap.Host.Twin.Body.Kernel.storage.Map.contains_key.U32_Vec_EqU32_Blanket_PairU32VecU32 m key).eval (Leap.Host.Twin.Body.Kernel.storage.Map.contains_key.U32_Vec_EqU32_Blanket_PairU32VecU32 m key).entry q = .ok (b, rest)) :
-    Kernel.storage.Map.contains_key Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash (Kernel.core.borrow.Borrow.Blanket Aeneas.Std.U32) Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord m key = .ok b := by
-  rw [Leap.Host.Twin.Body.Kernel.storage.Map.contains_key.U32_Vec_EqU32_Blanket_PairU32VecU32.eq_body] at h
-  unfold storage.Map.contains_key
-  obtain ⟨o, mid, hg, h⟩ := body_bind_ok h
-  have bucket := mapGet_panic_PairU32VecU32 hq hg
-  unfold lookupCopiesMap at bucket
-  rw [bucket, bind_ok]
-  exact (body_lift_ok h).1
-
-private theorem copiesInsert_src {own : Option InputId} {m : Kernel.storage.Map Aeneas.Std.U32 (Aeneas.Std.alloc.vec.Vec Aeneas.Std.U32)} {key : Aeneas.Std.U32} {value : Aeneas.Std.alloc.vec.Vec Aeneas.Std.U32}
-    {q rest : Cursor pureSignature} {m'}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Leap.Host.Twin.Body.Kernel.storage.Map.insert.U32_Vec_EqU32_CloneU32_PairU32VecU32 m key value).eval (Leap.Host.Twin.Body.Kernel.storage.Map.insert.U32_Vec_EqU32_CloneU32_PairU32VecU32 m key value).entry q = .ok (m', rest)) :
-    Kernel.storage.Map.insert Kernel.U32.Insts.CoreHashHash Aeneas.Std.core.cmp.EqU32 Kernel.U32.Insts.Leap_kernelStorageStableHash Aeneas.Std.core.clone.CloneU32 Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord m key value = .ok m' := by
-  rw [Leap.Host.Twin.Body.Kernel.storage.Map.insert.U32_Vec_EqU32_CloneU32_PairU32VecU32.eq_body] at h
-  unfold storage.Map.insert
-  dsimp only
-  obtain ⟨s, hs, h⟩ := body_bind_lift_ok h
-  refine Layered.Check.bind_ok_of hs ?_
-  cases s with
-  | inl u =>
-    dsimp only at h ⊢
-    obtain ⟨i, mid, hi, h⟩ := body_bind_ok h
-    refine Layered.Check.bind_ok_of (a := i) ?_ (body_lift_ok h).1
-    by_cases hb : core.option.Option.is_some m.flat = true
-    · rw [dite_eq_left hb] at hi
-      simp only [hb, ↓reduceIte]
-      obtain ⟨c, mid2, hc, hi⟩ := body_bind_ok hi
-      first | rw [copiesContains_src hq hc, bind_ok]
-      exact (body_lift_ok hi).1
-    · rw [dite_eq_right hb] at hi
-      simp only [hb, ↓reduceIte, Bool.false_eq_true]
-      exact (body_lift_ok hi).1
-  | inr m2 =>
-    dsimp only at h ⊢
-    exact (body_lift_ok h).1
-
 private theorem registration_replies {owner : Option InputId} {α : Type}
     {body : Body pureSignature α} {q rest : Cursor pureSignature} {out : α}
     (legal : AllReplies (LegalReply pureClosures owner) q)
@@ -496,7 +222,6 @@ private theorem views_register_src {owner : Option InputId} {views : parse.views
     (identities : FlatBaseOK GetKind.OptionArcStr.kind.record views.identities)
     (decls : ∀ fm, ev.decls.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
-    (localFlat : views.«local».flat = none) (copyOfFlat : views.copy_of.flat = none)
     (legal : AllReplies (LegalReply pureClosures owner) q)
     (run : (Twin.Body.Kernel.parse.views.ModuleViews.register views key display ev).eval
       (Twin.Body.Kernel.parse.views.ModuleViews.register views key display ev).entry q = .ok (out, rest)) :
@@ -526,8 +251,7 @@ private theorem views_register_src {owner : Option InputId} {views : parse.views
       rw [ite_eq_left same]
       obtain ⟨bucket, _, read, run⟩ := body_bind_ok run
       have legalAfter := registration_replies legal read
-      have bucketAt := mapGet_panic_PairU32VecU32 legal read
-      unfold lookupCopiesMap at bucketAt
+      have bucketAt := mapGet_U32_Vec_EqU32_Blanket_PairU32VecU32 legal read
       rw [bucketAt, bind_ok]
       cases bucket with
       | none => exact (body_lift_ok run).1
@@ -542,14 +266,13 @@ private theorem views_register_src {owner : Option InputId} {views : parse.views
           rw [ite_eq_right present]
           obtain ⟨_, pushed, run⟩ := body_bind_lift_ok run
           obtain ⟨_, _, writes, run⟩ := body_bind_ok run
-          rw [pushed, bind_ok, copiesInsert_src legalAfter writes, bind_ok]
+          rw [pushed, bind_ok, mapInsert_U32_Vec_EqU32_CloneU32_PairU32VecU32 legalAfter writes, bind_ok]
           exact (body_lift_ok run).1
     · replace run := (body_dite_neg same).symm.trans run
       rw [ite_eq_right same]
       obtain ⟨bucket, _, read, run⟩ := body_bind_ok run
       have legalAfter := registration_replies legal read
-      have bucketAt := mapGet_panic_PairU32VecU32 legal read
-      unfold lookupCopiesMap at bucketAt
+      have bucketAt := mapGet_U32_Vec_EqU32_Blanket_PairU32VecU32 legal read
       rw [bucketAt, bind_ok]
       obtain ⟨⟨repeated, copies⟩, _, chosen, run⟩ := body_bind_ok run
       have legalChosen := registration_replies legalAfter chosen
@@ -574,24 +297,14 @@ private theorem views_register_src {owner : Option InputId} {views : parse.views
         obtain ⟨_, _, lookup, run⟩ := body_bind_ok run
         have legalLookup := registration_replies legalCopy lookup
         obtain ⟨b, bAt, run⟩ := body_bind_lift_ok run
-        have copyFlatOK : ∀ fm, views.copy_of.flat = some fm →
-            FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries := by
-          intro fm hf
-          rw [copyOfFlat] at hf
-          cases hf
-        have localFlatOK : ∀ fm, views.«local».flat = some fm →
-            FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries := by
-          intro fm hf
-          rw [localFlat] at hf
-          cases hf
-        refine Layered.Check.bind_ok_of pushAt (Layered.Check.bind_ok_of (copiesInsert_src legalChosen stored) (Layered.Check.bind_ok_of
-          (mapInsert_U32_EqU32_CloneU32_PairU32U32 copyFlatOK legalStored copying) (Layered.Check.bind_ok_of
-          (mapGet_U32_EqU32_Blanket_PairU32U32 localFlatOK legalCopy lookup) (Layered.Check.bind_ok_of bAt ?_))))
+        refine Layered.Check.bind_ok_of pushAt (Layered.Check.bind_ok_of (mapInsert_U32_Vec_EqU32_CloneU32_PairU32VecU32 legalChosen stored) (Layered.Check.bind_ok_of
+          (mapInsert_U32_EqU32_CloneU32_PairU32U32 legalStored copying) (Layered.Check.bind_ok_of
+          (mapGet_U32_EqU32_Blanket_PairU32U32 legalCopy lookup) (Layered.Check.bind_ok_of bAt ?_))))
         by_cases changed : b = true
         · replace run := (body_dite_pos changed).symm.trans run
           rw [ite_eq_left changed]
           obtain ⟨_, _, written, finish⟩ := body_bind_ok run
-          rw [mapInsert_U32_EqU32_CloneU32_PairU32U32 localFlatOK legalLookup written, bind_ok]
+          rw [mapInsert_U32_EqU32_CloneU32_PairU32U32 legalLookup written, bind_ok]
           exact (body_lift_ok finish).1
         · rw [ite_eq_right changed]
           exact (body_lift_ok ((body_dite_neg changed).symm.trans run)).1
@@ -627,7 +340,7 @@ private theorem register_artifact_src {owner : Option InputId} {s out : parse.In
   unfold parse.views.Input.register_artifact_declaration
   obtain ⟨⟨changed, ready⟩, _, registered, finish⟩ := body_bind_ok run
   have source := views_register_src backing.identities
-    (fun fm hf => (packed.declsFlat.flatOK fm hf).1) backing.localFlat backing.copyOfFlat legal registered
+    (fun fm hf => (packed.declsFlat.flatOK fm hf).1) legal registered
   have ⟨ids, cls, loc, copies⟩ := views_register_backing source
   have staged : ReplayViewBacking { s with views := ready } :=
     ⟨ids.symm ▸ backing.identities, cls.symm ▸ backing.closures, loc.trans backing.localFlat,
@@ -639,14 +352,10 @@ private theorem register_artifact_src {owner : Option InputId} {s out : parse.In
     · rw [ite_eq_left refresh]
       replace finish := (body_dite_pos refresh).symm.trans finish
       have transfer : parse.views.Input.refresh_context { s with views := ready } false = .ok out := by
-        refine parse.views.Input.refresh_context_src ?_ ?_ ?_ (fun _ _ => staged.closures) continued finish
+        refine parse.views.Input.refresh_context_src ?_ ?_ (fun _ _ => staged.closures) continued finish
         · intro m read fm hf
           cases Result.ok_injective read
           exact (packed.nameMapFlat.flatOK fm hf).1
-        · intro _ _ _ fm hf
-          change ready.«local».flat = some fm at hf
-          rw [loc, backing.localFlat] at hf
-          cases hf
         · intro m read fm hf
           cases Result.ok_injective read
           exact (packed.declsFlat.flatOK fm hf).1
@@ -751,7 +460,6 @@ private theorem replay_insert_rows_src {owner : Option InputId}
     have inserted := parse.Input.insert_decl_src packed.keys.keys.tables.1
       (fun fm hf => (packed.nameMapFlat.flatOK fm hf).1)
       (fun fm hf => (packed.declsFlat.flatOK fm hf).1)
-      (fun _ _ _ _ hf => by rw [views.localFlat] at hf; cases hf)
       (fun _ _ => views.closures) legal insert
     have continued := registration_replies legal insert
     apply And.imp (fun cont => Layered.Check.bind_ok_of inserted cont) id
@@ -859,8 +567,7 @@ private theorem replay_quotient_member_src {owner : Option InputId} {s : parse.I
   rw [Twin.Body.Kernel.parse.views.Input.quotient_member.eq_body] at run
   unfold parse.views.Input.quotient_member
   obtain ⟨copies, _, lookup, run⟩ := body_bind_ok run
-  have lookupAt := ImportAccess.mapGet_panic_PairU32VecU32 legal lookup
-  unfold lookupCopiesMap at lookupAt
+  have lookupAt := Leap.Host.Accessors.mapGet_U32_Vec_EqU32_Blanket_PairU32VecU32 legal lookup
   have legal := registration_replies legal lookup
   refine Layered.Check.bind_ok_of lookupAt ?_
   cases copies <;>
@@ -1135,7 +842,7 @@ private theorem replay_read_references {owner : Option InputId}
   · intro spelling q rest value legal run
     exact ImportAccess.import_native_index_src (fun fm impossible => by rw [views.nativeIndicesFlatNone] at impossible; cases impossible) legal run
   · exact fun legal run => Leap.Host.Transfer.parse.views.Input.artifact_imports_src legal run
-  · exact fun legal run => ImportAccess.mapGet_panic_PairU32ArcInstalled legal run
+  · exact fun legal run => Leap.Host.Accessors.mapGet_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled legal run
 
 
 end
@@ -1634,7 +1341,7 @@ private theorem tableNamePacked {s : parse.Input} {ev : env.Environment}
   have namesLe := arenaLen_le_of_extends prior.keys.keys.tables.1 keys.tables.1 grow.2.2.2.2.1
   obtain ⟨img, paired, base⟩ := prior.baseCoherence
   refine ⟨rfl, { prior with
-    envRows := prior.envRows.of_declsKept ⟨rfl, cache⟩
+    envRows := prior.envRows.kept ⟨rfl, cache⟩
     keys := packedNameKeys_of_keys keys
     bounded := { prior.bounded with names := keys.tables.1.bounded, nameKeys := keys.tables.2.1.bounded }
     termNames := termNamesIn_mono_names prior.keys.keys.tables.1 keys.tables.1 prior.termNames grow.2.1
@@ -8930,14 +8637,11 @@ private theorem quotientCheckerNewRun
   have store := store_default_universes defaulted
   have storeLevels := (Layered.Nbe.Physical.universes_default_wf store).mem
   have storeMap := Layered.Nbe.universes_default_uFlat store
-  have hints := rep.hintBasesUnpacked
   refine ⟨src, built, token, ready, ?_⟩
   refine {
     storeWF := terms.symm ▸ rep.terms.phys.store.terms.store
     termLevelsWF := terms.symm ▸ rep.terms.phys.levels.mem
     termLevelMapFlat := ?_
-    hintHeadsFlat := ?_
-    hintPrevFlat := ?_
     namesWF := environment.symm ▸ rep.keys.keys.tables.1
     declsFlat := ?_
     nameMapFlat := ?_
@@ -8945,14 +8649,6 @@ private theorem quotientCheckerNewRun
     storeLevelMapFlat := (sameU.trans sourceU).symm ▸ storeMap }
   · rw [terms]
     exact fun fm packed => (rep.levelMapFlat.flatOK fm packed).1
-  · rw [terms]
-    intro fm packed
-    rw [hints.1] at packed
-    cases packed
-  · rw [terms]
-    intro fm packed
-    rw [hints.2] at packed
-    cases packed
   · rw [environment]
     exact fun fm packed => (rep.declsFlat.flatOK fm packed).1
   · rw [environment]
@@ -15256,7 +14952,6 @@ private theorem replay_block_loop_run {owner : Option InputId}
             packed.terms.phys.store.terms.store packed.terms.phys.levels.mem
             (fun fm hf => (packed.nameMapFlat.flatOK fm hf).1)
             (fun fm hf => (packed.declsFlat.flatOK fm hf).1)
-            (fun _ _ _ _ hf => by rw [views.localFlat] at hf; cases hf)
             (fun _ _ => views.closures)
             (fun d mem => ⟨d.2, (members d mem).2⟩) legal recheck
           apply And.imp (fun h => Layered.Check.bind_ok_of defsAt h) id

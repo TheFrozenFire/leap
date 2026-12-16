@@ -88,7 +88,7 @@ theorem interner_freeze_loop_flat {K V : Type} {H : core.hash.Hash K} {E : core.
       obtain ⟨base1, hb1, hs⟩ := bind_eq_ok hs
       obtain ⟨r1, -, hs⟩ := bind_eq_ok hs
       cases Result.ok_injective hs
-      exact (ih _ _ _ _ _ _ _ h).trans (Leap.Image.map_insert_flat hb1)
+      exact (ih _ _ _ _ _ _ _ h).trans (map_insert_flat hb1)
   · cases Result.ok_injective hs
     cases Result.ok_injective h
     rfl
@@ -175,15 +175,6 @@ theorem InputUnpacked.of_backing {s s' : parse.Input} (h : InputUnpacked s)
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ := h
   exact ⟨keep t8 h1, keep t9 h2, keep t10 h3, keep t11 h4, keep t12 h5, keep t13 h6, keep t14 h7,
     keep t20 h8, keep t22 h9, keep e5 h10, keep e6 h11, keep e7 h12, keep e8 h13, keep e9 h14⟩
-
-theorem arc_exclusive_mut_eq {T : Type} {a : alloc.sync.Arc T} {t : T} {back : T → alloc.sync.Arc T}
-    (h : verified_exclusive.arc_exclusive_mut a = Result.ok (t, back)) : t = a ∧ ∀ y, back y = y := by
-  unfold verified_exclusive.arc_exclusive_mut at h
-  rw [alloc.sync.Arc.get_mut.eq_source] at h
-  simp only [alloc.sync.Arc.get_mut.source, bind_ok, core.option.Option.expect0Mut1T0,
-    core.option.Option.unwrapMut0T0, Aeneas.Std.uncurry_apply_pair] at h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  exact ⟨rfl, fun _ => rfl⟩
 
 theorem base_append_isNone {α : Type} {b b' : storage.Base α} {tail tail' : alloc.vec.Vec α}
     (h : storage.Base.append b tail = Result.ok (b', tail')) : b'.flat.isNone = b.flat.isNone := by
