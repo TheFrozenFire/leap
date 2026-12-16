@@ -484,21 +484,5 @@ theorem exprDenotes_coherent_at {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : puni
       exact canonicalProjTerm_congr_at hE₀ hI hK hΓ (fun p => ⟨_, hpsEq p⟩) ⟨_, hsEq⟩ hty
     | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
 
-/-- The universal conjunct of `TypedReadC` at a stage rule set: a certified reading typed at `K` in a
-context well formed at `K` is a typed reading with certificates. -/
-theorem typedReadC_of_exprDenotesC {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : punitEnv.as ⟶ E₀.as} {ι : IndSig}
-    {I : Inductive ζ₀ ι} {K : HeadRuleSet (ζ₀.snoc (.inductive ι))}
-    (hE₀ : EnvWF E₀) (hI : InductiveBlockWF E₀ I)
-    (hK : K = stageFRules ∨ K = stageCRules ∨ K = stageR0Rules)
-    {pre : punitEnv.as ⟶ (E₀.snoc (.inductive I)).as} {B : BindingTable H (E₀.snoc (.inductive I)) pre}
-    {nodes : Nat → Option (NodeView H)} {levels : Nat → Option (LevelView H)} {ps : List H} {hnodup : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele (ζ₀.snoc (.inductive ι)) ps.length n m} {φ : H → Option (Var n)} {e : H}
-    {r : Expr (ζ₀.snoc (.inductive ι)) ps.length n} {T : Expr (ζ₀.snoc (.inductive ι)) ps.length m}
-    (hΞ : CtxWFR (E₀.snoc (.inductive I)) K Ξ.toCtx)
-    (h : ExprDenotesC index E₀ pre₀ I K B nodes levels ps hnodup Ξ φ e r)
-    (hty : (E₀.snoc (.inductive I))[Ξ.toCtx] ⊢[K] r.subst Ξ.letSubst : T) :
-    TypedReadC index E₀ pre₀ I K B nodes levels ps hnodup Ξ φ e r T :=
-  ⟨h, h.forget index, hty, fun _ hr' => exprDenotes_coherent_at index hE₀ hI hK hΞ (CtxEquivAt.refl hΞ)
-    (CtxEquivAt.refl hΞ) (fun _ => .inl rfl) (fun _ => .inl rfl) (fun _ => .inl rfl) h hr' hty⟩
 
 end Leap.SessionTheory

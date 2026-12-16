@@ -2402,26 +2402,7 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
       (substFamAx E₀ I e₁) (substFamAx E₀ I e₂) (substFamAx E₀ I t) :=
   famAxTarget_to_noRec (famTargetPrimary hp hi) h
 
-/-- Backwards-compatible primary (`k = ι.nsorts`) `TypeEq → TypeEqNoRec` bridge. -/
-theorem famAx_to_typeEqNoRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
-    (hp : TeleWF E₀ (fun _ => True) .nil I.params)
-    (hi : ∀ s, TeleWF E₀ (fun _ => True) I.params (I.indices s))
-    {ℓ n : Nat} {Γ : Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ 0 n}
-    {t₁ t₂ : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n}
-    (h : (famAxEnv E₀ I.params I.indices I.level)[Γ] ⊢ t₁ ≡ t₂ typ) :
-    TypeEqNoRec E₀ I (substFamAxCtx E₀ I Γ) (substFamAx E₀ I t₁) (substFamAx E₀ I t₂) :=
-  famAxTarget_to_typeEqNoRec (famTargetPrimary hp hi) h
 
-/-- Backwards-compatible primary (`k = ι.nsorts`) `TeleWF → TeleWFNoRec` bridge. -/
-theorem famAx_to_teleWFNoRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
-    (hp : TeleWF E₀ (fun _ => True) .nil I.params)
-    (hi : ∀ s, TeleWF E₀ (fun _ => True) I.params (I.indices s))
-    {ℓ a b : Nat} {P : Level ℓ → Prop}
-    {Γ : Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ 0 a}
-    {Δ : Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ a b}
-    (h : TeleWF (famAxEnv E₀ I.params I.indices I.level) P Γ Δ) :
-    TeleWFNoRec E₀ I P (substFamAxCtx E₀ I Γ) (substFamAxCtx E₀ I Δ) :=
-  famAxTarget_to_teleWFNoRec (famTargetPrimary hp hi) h
 
 /-! ### 5. β-Saturation of `famIndTerm` and `CtxEquivNoRec` / `TeleEquivNoRec` Transport -/
 

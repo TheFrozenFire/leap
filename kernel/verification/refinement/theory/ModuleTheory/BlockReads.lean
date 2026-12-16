@@ -37,23 +37,6 @@ noncomputable def blockHeadAt (C : CaptureData Nat) (cut : ModuleCut Nat)
   | some ordinal => some (.privateFamily ordinal)
   | none => (resolveAt (blockCapture C cut block site) slot).map ResolvedHead.occurrence
 
-theorem blockHeadAt_placed {C : CaptureData Nat} {s t : ModuleCut Nat} {src dst : Placement}
-    {readSrc readDst : ModuleBlockSite} {sourceSlot targetSlot : Nat} {φ : Placement → Placement}
-    {head : ResolvedHead}
-    (privateRole : privateFamilyAt (C.blockSites dst) readDst targetSlot =
-      privateFamilyAt (C.blockSites src) readSrc sourceSlot)
-    (resolve : ∀ o, resolveAt (blockCapture C s src readSrc) sourceSlot = some o →
-      resolveAt (blockCapture C t dst readDst) targetSlot = some (φ o))
-    (read : blockHeadAt C s src readSrc sourceSlot = some head) :
-    blockHeadAt C t dst readDst targetSlot = some (head.map φ) := by
-  unfold blockHeadAt at read ⊢
-  rw [privateRole]
-  split at read
-  · cases Option.some.inj read
-    rfl
-  · obtain ⟨occ, atSource, rfl⟩ := Option.map_eq_some_iff.mp read
-    rw [resolve occ atSource]
-    rfl
 
 /-- The occurrence guard looks at the raw name-map slot when it tests a
 literal. Even a hidden or provisionally allocated slot can have a role. -/
@@ -149,31 +132,6 @@ private theorem placedParamReads {before after : Cells Nat} {xs ys : List Nat} {
     cases read with
     | cons fromSource tail => exact .cons (move _ fromSource) (ih tail)
 
-/-- A block's presentation follows its shared discovery run. The two
-presentations read their definitions and literal guards at their own sites,
-and retain the same ordered structural universe parameters. -/
-theorem modulePresentation_placed {C : CaptureData Nat} {s t : ModuleCut Nat} {src dst : Placement}
-    {before after : Cells Nat} {np : Nat} {typesS typesT : List (SubmittedFormer Nat)}
-    {ws wt : DiscoveryAt ResolvedHead Placement} {arity : Nat → Nat} {nf : Nat → Nat → Nat}
-    {pres : SourcePresentation ResolvedHead} {φ : Placement → Placement} {domain : Set ResolvedHead}
-    (params : ∀ f ∈ typesT, ∃ g ∈ typesS,
-      List.Forall₂ (fun x y => ∀ u, NameDenotes id before.key x u → NameDenotes id after.key y u)
-        g.sig.params f.sig.params)
-    (expanded : wt.outss = ws.outss.map (List.map (DExpr.mapHead (ResolvedHead.map φ))))
-    (tests : HeadTestsMatch (moduleHeadTests C s src ws) (moduleHeadTests C t dst wt)
-      (ResolvedHead.map φ) domain)
-    (defs : ∀ h ∈ domain, ∀ {ps body}, (moduleHeadTests C s src ws).defs h = some (ps, body) →
-      HeadsWithin domain body)
-    (scope : ∀ xs ∈ ws.outss, ∀ tree ∈ xs, HeadsWithin domain tree)
-    (source : ModulePresentation C s src before np typesS ws arity nf pres) :
-    ModulePresentation C t dst after np typesT wt arity nf (pres.mapHead (ResolvedHead.map φ)) := by
-  obtain ⟨names, read, fields⟩ := source
-  refine ⟨names, ?_, ?_⟩
-  · intro former member
-    obtain ⟨g, hg, pair⟩ := params former member
-    exact placedParamReads pair (read g hg)
-  · rw [expanded]
-    exact sourceFieldPresentations_mapHead tests defs scope fields
 
 def ModuleBlockSite.ofRecSite : RecSite → ModuleBlockSite
   | .owner m => .recursorOwner m

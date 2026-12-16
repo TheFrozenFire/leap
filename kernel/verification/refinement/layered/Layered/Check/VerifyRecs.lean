@@ -3,7 +3,6 @@ import Layered.Check.RecursorDeclarations
 import Layered.Check.MinorPremise
 import Layered.Check.GenerateInnerBasics
 import Layered.Check.NestedRestoreBasics
-import Layered.Check.ParamsWithin
 
 /-!
 # Supplied-Recursor Verification Helpers
