@@ -39,7 +39,6 @@ import Layered.Check.WriterBootstrap
 import Layered.Check.QuoteInv
 import Layered.Check.QuotientCalls
 import Layered.Check.ModuleOwnerJournal
-import Layered.Check.ModulePrefix
 import Layered.Check.ModuleScope
 import Layered.Check.EntryPhysNew
 import Layered.Check.ModuleEncoder

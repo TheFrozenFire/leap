@@ -1,6 +1,5 @@
 import Layered.Check.ModuleDeclarationReads
 import Layered.Check.ModuleDirectoryWrites
-import Layered.Check.ModulePacked
 import Layered.Check.ModuleWriterFields
 import Layered.Check.ModuleTableWrites
 

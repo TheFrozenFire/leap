@@ -1,4 +1,3 @@
-import Layered.Check.ModuleTermPlacement
 import Layered.Check.InternName
 import LeapRefinement.Levels.Store
 
