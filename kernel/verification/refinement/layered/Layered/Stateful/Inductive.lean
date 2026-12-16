@@ -10044,6 +10044,17 @@ private theorem rowsAfter_append (rows : U32 → Option env.Decl) (ds ds' : List
     rowsAfter rows (ds ++ ds') = rowsAfter (rowsAfter rows ds) ds' := by
   simp [rowsAfter, List.foldl_append]
 
+/-- An accepted row insertion keeps the cached context current. -/
+private theorem insert_decl_cached {s s' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
+    (cache : CachedContextOK s) (route : SpellingRouteTotal s) (total : NameMapTotal s.env)
+    (table : EnvRows s.env rows) (tables : NameTablesOK s.env)
+    (call : parse.Input.insert_decl s d = .ok (.Ok (), s')) : CachedContextOK s' := by
+  have arcCall : parse.Input.insert_decl_arc s (alloc.sync.Arc.new d) = .ok (.Ok (), s') := by
+    unfold parse.Input.insert_decl at call
+    simpa only [lift, bind_ok] using call
+  obtain ⟨_, tracked, _⟩ := (CacheTrack.start cache route total table tables).insert_decl_arc arcCall
+  exact tracked.cached
+
 /-- m3-inductive §2.2 at the physical stage: an accepted row insertion keeps the stage, with the row appended to the
 stage rows; its name was absent. -/
 private theorem BlockStageCore.insert_decl {s₀ s s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
@@ -10105,15 +10116,22 @@ private theorem BlockStageCore.insert_decl {s₀ s s' : parse.Input} {g : RepGho
       views := by rw [record]; exact ⟨h.views.closures⟩
       nameMapTotal := fun text => by rw [lookup]; exact h.nameMapTotal text
       spellingRoute := h.spellingRoute.of_frame (by rw [record]) (fun text _ => lookup text)
-      context := by
-        have track := CacheTrack.start h.context h.spellingRoute h.nameMapTotal h.store.envRows
-          h.store.keys.tables
-        have arcCall : parse.Input.insert_decl_arc s (alloc.sync.Arc.new d) = .ok (.Ok (), s') := by
-          unfold parse.Input.insert_decl at call
-          simpa only [lift, bind_ok] using call
-        obtain ⟨_, tracked, _⟩ := track.insert_decl_arc arcCall
-        exact tracked.cached
+      context := insert_decl_cached h.context h.spellingRoute h.nameMapTotal h.store.envRows
+        h.store.keys.tables call
       checksPhys := by rw [terms, names]; exact h.checksPhys }
+
+/-- Rows not among the inserted ones keep their old value. -/
+private theorem rowsAfter_of_fresh {rows : U32 → Option env.Decl} {n : U32} :
+    ∀ ds : List env.Decl, (∀ d ∈ ds, d.«name» ≠ n) → rowsAfter rows ds n = rows n := by
+  intro ds
+  induction ds generalizing rows with
+  | nil => intro _; rfl
+  | cons d ds ih =>
+    intro fresh
+    unfold rowsAfter at ih ⊢
+    rw [List.foldl_cons, ih (fun e he => fresh e (List.mem_cons_of_mem _ he)),
+      Function.update_of_ne (fresh d List.mem_cons_self).symm]
+
 
 /-- A name is unset after the insertions exactly when it was unset before and no inserted row has it. -/
 private theorem rowsAfter_none_iff (r : U32 → Option env.Decl) (ds : List env.Decl) (n : U32) :
@@ -18011,6 +18029,15 @@ private theorem BlockStageCoreDuringSave.insert_decl {s₀ s s₁ cur cur' : par
       rowsAfter g.rows ds d.name = none := by
   sorry
 
+/-- The physical stage reads the table, the name tables and the spelling lookups, in either storage representation. -/
+private theorem BlockStageCoreAt.reads {mode : BlockStageMode} {s₀ s : parse.Input} {g : RepGhost}
+    {rows : List Model.Row} {ds : List env.Decl} {checks : nbe.Store}
+    (h : BlockStageCoreAt mode s₀ g rows ds s checks) :
+    EnvRows s.env (rowsAfter g.rows ds) ∧ NameTablesOK s.env ∧ NameMapTotal s.env ∧ SpellingRouteTotal s := by
+  cases mode with
+  | outer => exact ⟨h.store.envRows, h.store.keys.tables, h.nameMapTotal, h.spellingRoute⟩
+  | saved => exact ⟨h.store.reads.envRows, h.store.reads.keys.tables, h.nameMapTotal, h.spellingRoute⟩
+
 /-- m3-inductive §2.2 at the physical stage, in either storage representation: an accepted row insertion keeps the
 stage, with the row appended to the stage rows; its name was absent. -/
 private theorem BlockStageCoreAt.insert_decl {mode : BlockStageMode} {s₀ s s' : parse.Input} {g : RepGhost}
@@ -18046,8 +18073,8 @@ private theorem blockStageCoreAtFormersLoop {mode : BlockStageMode} {s₀ : pars
       let new := ((sliceRest it.fst).zip (sliceRest it.snd)).map fun p =>
         blockFormerRow first p.1 names recursive res p.2
       BlockStageCoreAt mode s₀ g rows (ds ++ new) s' checks ∧ ArenasExtend s s' ∧ s'.t = s.t ∧
-        s'.env.names = s.env.names ∧ ContextProgress s' s ∧ (new.map (·.name)).Nodup ∧
-        ∀ d ∈ new, rowsAfter g.rows ds d.name = none := by
+        s'.env.names = s.env.names ∧ ContextProgress s' s ∧ (CachedContextOK s → CachedContextOK s') ∧
+        (new.map (·.name)).Nodup ∧ ∀ d ∈ new, rowsAfter g.rows ds d.name = none := by
   partial_induct inductive.declare_checked_inductives_loop
   intro loop ih it s s' call ds stage formers allNames resBound indices
   obtain ⟨⟨next, nextIt⟩, step, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
@@ -18058,7 +18085,7 @@ private theorem blockStageCoreAtFormersLoop {mode : BlockStageMode} {s₀ : pars
     intro new
     have newNil : new = [] := by simp [new, empty]
     rw [newNil, List.append_nil]
-    exact ⟨stage, ArenasExtend.refl _, rfl, rfl, ContextProgress.refl _, List.nodup_nil, fun _ h => by cases h⟩
+    exact ⟨stage, ArenasExtend.refl _, rfl, rfl, ContextProgress.refl _, id, List.nodup_nil, fun _ h => by cases h⟩
   · obtain ⟨_, _, call1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
     obtain ⟨b, _, call2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call1
     obtain ⟨branch, choose, rest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call2
@@ -18112,7 +18139,8 @@ private theorem blockStageCoreAtFormersLoop {mode : BlockStageMode} {s₀ : pars
           BlockStageCoreAt.insert_decl stage namesIn handlesIn (by intro q h; cases h) insertRow
         have tail : loop nextIt s₁ recursive res = .ok (.inl s') := rest
         have progress₁ := (insert_decl_frame insertRow).2
-        obtain ⟨stage', tailGrow, tailTerms, tailNames, tailProgress, tailNodup, tailFresh⟩ :=
+        obtain ⟨table, tables, total, route⟩ := stage.reads
+        obtain ⟨stage', tailGrow, tailTerms, tailNames, tailProgress, tailCached, tailNodup, tailFresh⟩ :=
           ih nextIt s₁ s' tail (ds ++ [row]) stage₁
           (fun i mem => by rw [termEq, nameEq]; exact formers i (List.mem_cons_of_mem _ mem))
           (fun n mem => by rw [nameEq]; exact allNames n mem)
@@ -18120,7 +18148,8 @@ private theorem blockStageCoreAtFormersLoop {mode : BlockStageMode} {s₀ : pars
           (fun l mem => termEq.symm ▸ indices l (List.mem_cons_of_mem _ mem))
         simp only [fstRest, sndRest, List.zip_cons_cons, List.map_cons] at stage' tailNodup tailFresh ⊢
         refine ⟨by simpa using stage', grow.trans tailGrow, tailTerms.trans termEq, tailNames.trans nameEq,
-          tailProgress.trans progress₁, ?_, ?_⟩
+          tailProgress.trans progress₁,
+          fun cache => tailCached (insert_decl_cached cache route total table tables insertRow), ?_, ?_⟩
         · refine List.nodup_cons.mpr ⟨?_, tailNodup⟩
           intro mem
           obtain ⟨d', hd', eq⟩ := List.mem_map.mp mem
@@ -18148,8 +18177,8 @@ private theorem BlockStageCoreAt.declare_checked_inductives {mode : BlockStageMo
       (alloc.vec.Vec.deref idx) = .ok (.Ok (), s')) :
     let new := blockFormerRows first inds names recursive res idx
     BlockStageCoreAt mode s₀ g rows (ds ++ new) s' checks ∧ ArenasExtend s s' ∧ s'.t = s.t ∧
-      s'.env.names = s.env.names ∧ ContextProgress s' s ∧ (new.map (·.name)).Nodup ∧
-      ∀ d ∈ new, rowsAfter g.rows ds d.name = none := by
+      s'.env.names = s.env.names ∧ ContextProgress s' s ∧ (CachedContextOK s → CachedContextOK s') ∧
+      (new.map (·.name)).Nodup ∧ ∀ d ∈ new, rowsAfter g.rows ds d.name = none := by
   unfold inductive.declare_checked_inductives at hcall
   obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
   obtain ⟨opt, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
@@ -18177,6 +18206,77 @@ private theorem BlockStageCoreAt.declare_checked_inductives {mode : BlockStageMo
       have loop := blockStageCoreAtFormersLoop inds ctors names recursive res hfirst _ s s' step ds stage
         (by simpa [sliceRest] using hwf.1) hnames hres (by simpa [sliceRest, alloc.vec.Vec.deref] using hidx)
       simpa [sliceRest, blockFormerRows, alloc.vec.Vec.deref] using loop
+
+/-- m3-inductive §2.4 on an accepted safe block, in either storage representation: an insertion of the rows `new`
+that keeps the physical stage keeps the stage, given the inserted rows' range, closedness and live invariant. The
+checker store keeps its world: when the insertion refreshed the context, its tagged generation is no longer current. -/
+private theorem BlockStageAt.insert_rows {mode : BlockStageMode} {s₀ s s' : parse.Input} {g : RepGhost}
+    {rows : List Model.Row} {ds new : List env.Decl} {checks : nbe.Store}
+    (stage : BlockStageAt mode s₀ g rows ds s checks)
+    (core : BlockStageCoreAt mode s₀ g rows (ds ++ new) s' checks)
+    (grow : ArenasExtend s s') (progress : ContextProgress s' s)
+    (tag : checks.generation = some s.context.generation)
+    (fresh : ∀ d ∈ new, rowsAfter g.rows ds d.name = none)
+    (stageRows : ∀ d ∈ ds ++ new, DeclNamesIn (arenaLen s'.env.names) d ∧ DeclHandlesIn s'.t d)
+    (stageFacts : ∀ d ∈ ds ++ new, Check.DeclFacts s'.t s'.env d)
+    (live : EnvOK s'.t s'.env synthetic.Context.LIVE (rowsAfter g.rows (ds ++ new)))
+    (kept : RowsKept s.env s'.env) (cached : CachedContextOK s') :
+    BlockStageAt mode s₀ g rows (ds ++ new) s' checks := by
+  obtain ⟨wf, -, live₀, hold, -, W, G, inv, ext⟩ := stage.checker
+  have sub : ∀ n d, rowsAfter g.rows ds n = some d → rowsAfter g.rows (ds ++ new) n = some d := by
+    intro n d hit
+    rw [rowsAfter_append, rowsAfter_of_fresh]
+    · exact hit
+    · intro e he eq
+      have none := fresh e he
+      rw [eq, hit] at none
+      cases none
+  have held : HolderOK s'.t s'.env checks.verdict_known checks.native :=
+    hold.grow grow.2.2.1 grow.2.2.2.1 (IndexExtends.of_extends grow.2.2.2.2.2)
+      (IndexExtends.of_extends grow.2.2.2.2.1) kept
+  obtain ⟨table, -, names, route⟩ := core.reads
+  have total : NameMapTotal s'.env ∧ SpellingRouteTotal s' := ⟨names, route⟩
+  have spelling : Layered.Check.SpellingAgrees s' s'.context := by
+    intro text fixed
+    obtain ⟨o, ho⟩ := spelling_returns table names route fixed
+    exact (cached.2.2.2 text fixed o ho).trans ho.symm
+  have storeInv : Layered.Nbe.Physical.StoreInv W G checks s'.env ∧
+      ((checks.generation = none ∨ checks.generation = some s'.context.generation) →
+        ∀ kn, nbe.Known.new s'.env s'.context = .ok kn →
+          Layered.Nbe.WorldExtends W (staticWorld s'.t s'.env s'.context kn)) := by
+    refine ⟨StoreInv.env_grow inv live₀ live sub, ?_⟩
+    intro current kn known
+    rcases progress.2 with same | later
+    · have before : EnvOK s.t s.env s.context (rowsAfter g.rows ds) := stage.envOK
+      have after : EnvOK s'.t s'.env s.context (rowsAfter g.rows (ds ++ new)) :=
+        same ▸ EnvOK.of_live_cached live cached total.1 total.2
+      rw [same] at current known ⊢
+      have known₀ : nbe.Known.new s.env s.context = .ok kn := by
+        rw [known_new_nonlive wf.2.1] at known ⊢
+        exact known
+      exact (ext current kn known₀).trans (staticWorld_extends_grow wf.2.1 before after grow.2.2.1
+        grow.2.2.2.1 grow.2.2.2.2.1 grow.2.2.2.2.2 sub)
+    · rcases current with none | some
+      · rw [tag] at none
+        cases none
+      · rw [tag] at some
+        have eq := Option.some.inj some
+        have bound := wf.2.2
+        have lt := later
+        rw [← eq] at lt
+        omega
+  cases mode with
+  | outer =>
+    change BlockStageNeutral .. at stage
+    refine BlockStageNeutral.mk core ?_ stageRows stageFacts live held ⟨W, G, storeInv⟩
+      (progress.trans stage.progress)
+    intro d member
+    rcases List.mem_append.mp member with old | added
+    · exact stage.fresh d old
+    · exact ((rowsAfter_none_iff _ _ _).mp (fresh d added)).1
+  | saved =>
+    change BlockStageNeutralDuringSave .. at stage
+    exact BlockStageNeutralDuringSave.mk core stageRows stageFacts live spelling held ⟨W, G, storeInv⟩
 
 /-- The former loop on the accepted path: each remaining former with an index level carries its family's constructor list. -/
 private theorem declareCheckedInductivesLoopCtorLists (inds : Slice inductive.Ind)
@@ -18322,17 +18422,70 @@ private theorem block_stage_declare_formers {mode : BlockStageMode}
             recursive refl nst
             (List.ofFn fun j => Model.SessionHead.close priv (heads j)) resL idxL) := by
   intro ds
-  obtain ⟨wf, hfirst, -, -⟩ := hinputs
+  obtain ⟨wf, hfirst, flags, -⟩ := hinputs
   have nameBound : ∀ n ∈ names.val, n.val < arenaLen cur.env.names := by
     rw [hnames]
     intro n mem
     obtain ⟨i, hi, rfl⟩ := List.mem_map.mp mem
     exact (wf.1 i hi).2.1.1
-  obtain ⟨stage, grow, _, _, progress, nodup, _⟩ :=
+  obtain ⟨stage, grow, terms, namesEq, progress, cache, nodup, fresh⟩ :=
     BlockStageCoreAt.declare_checked_inductives hcore wf hfirst nameBound hresBound hidxBounds hrun
   refine ⟨by simpa using stage, progress, grow, nodup, hlevels.imp (fun _ _ h => h.mono grow), ?_⟩
   intro hu
-  sorry
+  obtain ⟨stage₀, physInv, gadgets⟩ := hsafeIn hu
+  have members : ∀ d ∈ ds, ∃ i ∈ inds.val, ∃ l ∈ idx.val, d = blockFormerRow first i names recursive res l := by
+    intro d mem
+    obtain ⟨⟨i, l⟩, pair, rfl⟩ := List.mem_map.mp mem
+    exact ⟨i, (List.of_mem_zip pair).1, l, (List.of_mem_zip pair).2, rfl⟩
+  have rowsIn : ∀ d ∈ List.nil ++ ds, DeclNamesIn (arenaLen cur'.env.names) d ∧ DeclHandlesIn cur'.t d := by
+    intro d mem
+    obtain ⟨i, hi, l, hl, rfl⟩ := members d (by simpa using mem)
+    obtain ⟨handles, goodNames⟩ := wf.1 i hi
+    rw [namesEq, terms]
+    exact ⟨⟨goodNames.1.1, goodNames.1.2.1, goodNames.2.1, fun n mem => nameBound n mem⟩,
+      ⟨handles.1, hresBound, hidxBounds l hl⟩⟩
+  have indFacts : ∀ i ∈ inds.val, DeclFacts cur.t cur.env i.d := by
+    intro i hi
+    obtain ⟨unsafeFlag, partialFlag⟩ := flags i hi
+    exact ⟨hclosed i hi, fun _ _ _ => ⟨unsafeFlag.trans hu, partialFlag⟩, (wf.1 i hi).2.1.1⟩
+  have facts : ∀ d ∈ List.nil ++ ds, DeclFacts cur'.t cur'.env d := by
+    intro d mem
+    obtain ⟨i, hi, l, -, rfl⟩ := members d (by simpa using mem)
+    obtain ⟨closed, reserved, bound⟩ := indFacts i hi
+    rw [terms]
+    refine ⟨closed, ?_, ?_⟩
+    · rw [namesEq]; exact reserved
+    · rw [namesEq]; exact bound
+  obtain ⟨-, -, live₀, -, -, -⟩ := stage₀.checker
+  have liveRows := (declare_checked_inductives_ok hrun live₀ hcore.checker.1.terms.levels.mem hfirst
+    indFacts).2.2.2.2.2.2.2.2
+  obtain ⟨ds', -, -, live', -⟩ := liveRows
+  have stage₁ : BlockStageCoreAt mode s g rows ds cur' prev.en.s := by simpa using stage
+  obtain ⟨table', -, -, -⟩ := stage₁.reads
+  have rowsEq : ds'.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+      g.rows = rowsAfter g.rows ds :=
+    funext fun n => Result.ok_injective ((live'.table.map n).symm.trans (table'.map n))
+  have live : EnvOK cur'.t cur'.env synthetic.Context.LIVE (rowsAfter g.rows (List.nil ++ ds)) := by
+    rw [terms, List.nil_append, ← rowsEq]
+    exact live'
+  obtain ⟨table₀, -, -, -⟩ := hcore.reads
+  have kept : RowsKept cur.env cur'.env := by
+    intro n row read
+    have hit := Result.ok_injective ((table₀.map n).symm.trans read)
+    refine ⟨row, (table'.map n).trans (congrArg Result.ok ?_), .refl _⟩
+    rw [rowsAfter_of_fresh]
+    · exact hit
+    · intro e he eq
+      have absent : rowsAfter g.rows List.nil e.name = none := fresh e he
+      rw [eq, hit] at absent
+      cases absent
+  have cachedCur : CachedContextOK cur := by
+    cases mode with
+    | outer => exact BlockStageNeutral.toBlockStageCore stage₀ |>.context
+    | saved => exact BlockStageNeutralDuringSave.cached stage₀
+  have stage' := BlockStageAt.insert_rows stage₀ stage grow progress htag fresh rowsIn facts live kept
+    (cache cachedCur)
+  refine ⟨by simpa using stage', sorry, sorry, sorry⟩
 
 /-- m3-inductive §2.2 S4. Continue S2's checker, open the positive constructor telescopes and
 install the constructor rows. Use `stage_store_fields` and `store_for_context_inv` to select the
@@ -21282,18 +21435,6 @@ private def blockFlatGroups (rows : List Model.Row) : GroupPartition rows List.n
   occ := fun a => Fin.elim0 a
   whole := fun a => Fin.elim0 a
   complete := fun g => Fin.elim0 g
-
-/-- Rows not among the inserted ones keep their old value. -/
-private theorem rowsAfter_of_fresh {rows : U32 → Option env.Decl} {n : U32} :
-    ∀ ds : List env.Decl, (∀ d ∈ ds, d.«name» ≠ n) → rowsAfter rows ds n = rows n := by
-  intro ds
-  induction ds generalizing rows with
-  | nil => intro _; rfl
-  | cons d ds ih =>
-    intro fresh
-    unfold rowsAfter at ih ⊢
-    rw [List.foldl_cons, ih (fun e he => fresh e (List.mem_cons_of_mem _ he)),
-      Function.update_of_ne (fresh d List.mem_cons_self).symm]
 
 /-- S2–S6 preserve the entry-level invariants for the dependency memos and literal admissions. A marked constant stays
 declared because the stage invariants at entry and exit give the physical rows (`RepPhysFailed.envRows`) and arena
