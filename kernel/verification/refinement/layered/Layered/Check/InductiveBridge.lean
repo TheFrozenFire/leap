@@ -3897,6 +3897,8 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
             (xs[k]'(by omega)).2 (Metalean.Ctx.entry Δ_params (Nat.zero_le k) hk) ∧
           ExprProjTeleOK L.E L.B L.nodes (xs[k]'(by omega)).2
             (Metalean.Ctx.entry Δ_params (Nat.zero_le k) hk)) ∧
+      TelePrefixesMatch (W := W) (T := T) (Δ := Δ) S L (termCell en.t.scope) d .nil
+        (fun _ => none) xs ((Δ_params ++ Δ_idx).castEnd (by omega)) ∧
       LvlDenotes L.ps ul lv ∧
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) ty ty' ∧
       ExprProjTeleOK L.E L.B L.nodes ty ty' ∧
@@ -4170,7 +4172,9 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
     hSplitWF.1, hSplitWF.2, hPFinal, hβP, hPartP, hFreeP,
     fun k hk xi hci => by simpa using hMapP k hk xi hci,
     fun fv hnot => by simpa using hOutP fv (fun j hj => hnot j (by omega)), hCleanP,
-    hBfs, hBindersP, hLvDen, hTyD, hTyP, ?_⟩
+    hBfs, hBindersP, ?_, hLvDen, hTyD, hTyP, ?_⟩
+  · rw [hSplitEq]
+    simpa [Δ_cast] using hPrefOut
   rwa [← hCastPi, ← hSplitEq] at hTyPi
 
 /-- Specialization of `formerCert_to_teleWF_inv` with trivial `P_ctx := fun _ _ => True`. -/
@@ -4254,7 +4258,7 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) ty ty' ∧
       ExprProjTeleOK L.E L.B L.nodes ty ty' ∧
       (L.E[.nil] ⊢ ty' ≡ (Δ_params ++ Δ_idx).pi (.sort lv) typ) := by
-  obtain ⟨Δ_params, Δ_idx, φ_params, ρ_params, lv, ty', h1, h2, _, h3, h4, h5, h6, h6a, h6b, h7, h8, h9, h10,
+  obtain ⟨Δ_params, Δ_idx, φ_params, ρ_params, lv, ty', h1, h2, _, h3, h4, h5, h6, h6a, h6b, h7, h8, -, h9, h10,
     h11, h12⟩ :=
     formerCert_to_teleWF_inv S hSubW hKn hStr hkm huns L hL hRes hnd hLnd hLps hLu hLsrc
       (fun _ _ => True) trivial hLen hfc d hTyNoFree hKTy
