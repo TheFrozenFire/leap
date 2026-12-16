@@ -22645,6 +22645,94 @@ private theorem mentionsName_shrink_of_raw {t₁ t₂ : term.Terms}
       exact .projArg hc (iha h1)
     | _ => simp_all
 
+private theorem n6_installed_package {out : parse.Input} {b : BlockDecl} {front : List Model.Row}
+    {restored : alloc.vec.Vec env.Decl} {views : List GeneratedMemberG} {pkg : GeneratedPackageT}
+    (hdenOut : List.Forall₂ (DenotesGeneratedMember out (GenHead.close (fun _ => .anonymous)))
+      restored.val views)
+    (hpkg : List.Forall₂ (fun v m => toMemberT? v = some m) views pkg)
+    (hlevels : BlockPackageLevels b pkg)
+    (hfrontLength : front.length = b.types.length + totalCtorsT b) :
+    ∃ rs : List Model.Row,
+      List.Forall₂ (DenotesRow out) restored.val rs ∧
+      InstalledPackageT (front ++ rs) b.types.length (totalCtorsT b) pkg := by
+  let rs := pkg.map flatGeneratedRow
+  refine ⟨rs, denotes_flat_generated_rows hdenOut hpkg, ⟨by simp [rs, hfrontLength, Nat.add_assoc], fun j => ?_⟩⟩
+  let m := pkg[j.val]'j.isLt
+  have lev := hlevels m (List.getElem_mem j.isLt)
+  refine ⟨flatGeneratedRow m, ?_, rfl, rfl, rfl, rfl, openTermH_lvlMapEq_refl _, lev.1, m.rules, rfl, ?_⟩
+  · rw [List.getElem?_append_right (by omega : front.length ≤ b.types.length + totalCtorsT b + j.val),
+      hfrontLength, Nat.add_sub_cancel_left, List.getElem?_map, List.getElem?_eq_getElem j.isLt, Option.map_some]
+    rfl
+  · apply List.forall₂_iff_get.mpr
+    refine ⟨rfl, fun i h₁ _ => ?_⟩
+    have h := lev.2 (m.rules[i]'h₁) (List.getElem_mem h₁)
+    exact ⟨rfl, rfl, openTermH_lvlMapEq_refl _, h.1, h.2⟩
+
+private theorem n6_safe_refs {restoredChecked out : parse.Input} {g : RepGhost}
+    {ds : List env.Decl} {restored without : alloc.vec.Vec env.Decl}
+    (hwithoutVal : (alloc.vec.Vec.deref without).val = restored.val.map Layered.Check.clearRules)
+    (hrestoredBounds : ∀ d ∈ restored.val,
+      DeclNamesIn (arenaLen restoredChecked.env.names) d ∧ DeclHandlesIn restoredChecked.t d ∧
+        d.unsafe_ = false ∧ d.«partial» = false ∧ ∀ str, d.kind ≠ .Quot str)
+    (restoredRowsRestored : ∀ d ∈ restored.val, Check.RowOK restoredChecked.t restoredChecked.env d)
+    (hgrow : TermArenasExtend restoredChecked.t.scope out.t.scope)
+    (hsubCurOut : ∀ n d, rowsAfter g.rows ds n = some d → rowsAfter g.rows (ds ++ restored.val) n = some d)
+    (safeHeadsRules : ∀ d ∈ (alloc.vec.Vec.deref restored).val, d.unsafe_ = false →
+      (∀ m, Layered.Nbe.CTermNames restoredChecked.t.scope d.ty m →
+        ∃ d0, rowsAfter (rowsAfter g.rows ds) (alloc.vec.Vec.deref without).val m = some d0 ∧
+          d0.unsafe_ = false ∧ d0.«partial» = false) ∧
+      (∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
+        ∀ rule ∈ rules.val, ∀ m, Layered.Nbe.CTermNames restoredChecked.t.scope rule.rhs m →
+          ∃ d0, rowsAfter (rowsAfter g.rows ds) (alloc.vec.Vec.deref without).val m = some d0 ∧
+            d0.unsafe_ = false ∧ d0.«partial» = false)) :
+    ∀ d ∈ restored.val, ∀ e ∈ d.ty :: (match d.kind with
+        | .Recursor _ _ _ _ rules _ _ => rules.val.map (·.rhs)
+        | _ => List.nil), ∀ m, MentionsName out.t e m →
+      ∃ d', rowsAfter g.rows (ds ++ restored.val) m = some d' ∧
+        d'.unsafe_ = false ∧ d'.«partial» = false := by
+  intro d hd e he m hm
+  have hsafeD : d.unsafe_ = false := (hrestoredBounds d hd).2.2.1
+  have hheads := safeHeadsRules d (by simpa only [vec_deref_val] using hd) hsafeD
+  have hrowR := restoredRowsRestored d hd
+  have hrawE : ∃ raw, RawTermDenotes (termCell restoredChecked.t.scope) e raw := by
+    rcases List.mem_cons.mp he with rfl | hrule
+    · exact ⟨hrowR.1.choose, hrowR.1.choose_spec.1⟩
+    · cases hk : d.kind with
+      | Recursor np ni nm nmin rules k ind =>
+        rw [hk] at hrule
+        obtain ⟨rl, hrl, rfl⟩ := List.mem_map.mp hrule
+        have hc := hrowR.2.2.1 np ni nm nmin rules k ind rl hk hrl
+        exact ⟨hc.choose, hc.choose_spec.1⟩
+      | _ => rw [hk] at hrule; cases hrule
+  obtain ⟨raw, hraw⟩ := hrawE
+  have hmRestored : MentionsName restoredChecked.t e m :=
+    mentionsName_shrink_of_raw hgrow hraw hm
+  have hSafeAtDecl : ∃ d0, rowsAfter (rowsAfter g.rows ds) (alloc.vec.Vec.deref without).val m = some d0 ∧
+      d0.unsafe_ = false ∧ d0.«partial» = false := by
+    rcases List.mem_cons.mp he with rfl | hrule
+    · exact hheads.1 m (mentionsName_to_cTermNames hmRestored)
+    · cases hk : d.kind with
+      | Recursor np ni nm nmin rules k ind =>
+        rw [hk] at hrule
+        obtain ⟨rl, hrl, rfl⟩ := List.mem_map.mp hrule
+        exact hheads.2 np ni nm nmin rules k ind hk rl hrl m (mentionsName_to_cTermNames hmRestored)
+      | _ => rw [hk] at hrule; cases hrule
+  obtain ⟨d0, hd0, hsafe0, hpart0⟩ := hSafeAtDecl
+  by_cases hmem : m ∈ restored.val.map (·.name)
+  · obtain ⟨d', hd', hget'⟩ := rowsAfter_mem_some (r := rowsAfter g.rows ds) restored.val hmem
+    refine ⟨d', by rw [rowsAfter_append]; exact hget', (hrestoredBounds d' hd').2.2.1,
+      (hrestoredBounds d' hd').2.2.2.1⟩
+  · have hnotW : m ∉ (alloc.vec.Vec.deref without).val.map (·.name) := by
+      rw [hwithoutVal, List.map_map]
+      intro hm'; apply hmem
+      obtain ⟨orig, horig, he'⟩ := List.mem_map.mp hm'
+      have hname' : (Layered.Check.clearRules orig).name = orig.name := by
+        unfold Layered.Check.clearRules; split <;> rfl
+      exact List.mem_map.mpr ⟨orig, horig, hname' ▸ he'⟩
+    have hbase : rowsAfter g.rows ds m = some d0 := by
+      simpa only [rowsAfter_of_not_mem _ hnotW] using hd0
+    exact ⟨d0, hsubCurOut m d0 hbase, hsafe0, hpart0⟩
+
 /-- m3-inductive §2.2 N6. The restored checks can refuse. On success the installed rows denote
 the restored package, with the universe and parameter restrictions of InstalledPackageT. -/
 private theorem block_stage_install_restored {s cur declared restoredChecked rulesChecked out : parse.Input}
@@ -22765,7 +22853,7 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
         rw [termsDecl, hctxEq]
         exact staticWorld_extends_grow hmid.context.2.1 hcurEnvOK (hctxEq ▸ termsDecl ▸ envDecl')
           (.refl _) (.refl _) (namesDecl ▸ .refl _) (keysDecl ▸ .refl _) subCurDecl
-      let emptyNative : NativeVerdicts := { contents := { entries := [] } }
+      let emptyNative : NativeVerdicts := ⟨KernelModel.FiniteMap.empty, Nat.zero_le _⟩
       have hnatEmpty : Layered.Nbe.Physical.NativeOK
           (staticWorld declared.t declared.env declared.context declared.context.known)
           ⟨{ checks with native := emptyNative }, declared.env⟩ :=
@@ -22858,6 +22946,7 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
   have hFinalRowsEq :
       (alloc.vec.Vec.deref restored).val.foldl (fun (r : U32 → Option env.Decl) d => Function.update r d.name (some d)) rowsDecl =
         rowsAfter g.rows (ds ++ restored.val) := by
+    rw [vec_deref_val]
     change rowsAfter rowsDecl restored.val = rowsAfter g.rows (ds ++ restored.val)
     rw [rowsAfter_append, show rowsDecl = rowsAfter (rowsAfter g.rows ds) (restored.val.map Layered.Check.clearRules)
       by simp only [rowsDecl, hwithoutVal]]
@@ -22887,11 +22976,65 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
       out.dependency_undo = cur.dependency_undo ∧
       out.context = declared.context ∧
       out.generations = declared.generations := by
-    have h1 : restoredChecked = { declared with t := restoredChecked.t } := shapeRestored
-    have h2 : rulesChecked = { restoredChecked with t := rulesChecked.t } := shapeRules
-    have h3 : out = { rulesChecked with env := out.env } := shapeOut
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
-      simp only [h3, h2, h1, shapeDecl]
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · exact (congrArg parse.Input.transaction_failed shapeOut).trans
+        ((congrArg parse.Input.transaction_failed shapeRules).trans
+          ((congrArg parse.Input.transaction_failed shapeRestored).trans
+            (congrArg parse.Input.transaction_failed shapeDecl)))
+    · exact (congrArg parse.Input.recording_deps shapeOut).trans
+        ((congrArg parse.Input.recording_deps shapeRules).trans
+          ((congrArg parse.Input.recording_deps shapeRestored).trans
+            (congrArg parse.Input.recording_deps shapeDecl)))
+    · exact (congrArg parse.Input.base_verdicts shapeOut).trans
+        ((congrArg parse.Input.base_verdicts shapeRules).trans
+          ((congrArg parse.Input.base_verdicts shapeRestored).trans
+            (congrArg parse.Input.base_verdicts shapeDecl)))
+    · exact (congrArg parse.Input.threads shapeOut).trans
+        ((congrArg parse.Input.threads shapeRules).trans
+          ((congrArg parse.Input.threads shapeRestored).trans
+            (congrArg parse.Input.threads shapeDecl)))
+    · exact (congrArg parse.Input.views shapeOut).trans
+        ((congrArg parse.Input.views shapeRules).trans
+          ((congrArg parse.Input.views shapeRestored).trans
+            (congrArg parse.Input.views shapeDecl)))
+    · exact (congrArg parse.Input.root shapeOut).trans
+        ((congrArg parse.Input.root shapeRules).trans
+          ((congrArg parse.Input.root shapeRestored).trans
+            (congrArg parse.Input.root shapeDecl)))
+    · exact (congrArg parse.Input.root_view shapeOut).trans
+        ((congrArg parse.Input.root_view shapeRules).trans
+          ((congrArg parse.Input.root_view shapeRestored).trans
+            (congrArg parse.Input.root_view shapeDecl)))
+    · exact (congrArg parse.Input.transaction shapeOut).trans
+        ((congrArg parse.Input.transaction shapeRules).trans
+          ((congrArg parse.Input.transaction shapeRestored).trans
+            (congrArg parse.Input.transaction shapeDecl)))
+    · exact (congrArg parse.Input.fingerprints shapeOut).trans
+        ((congrArg parse.Input.fingerprints shapeRules).trans
+          ((congrArg parse.Input.fingerprints shapeRestored).trans
+            (congrArg parse.Input.fingerprints shapeDecl)))
+    · exact (congrArg parse.Input.names shapeOut).trans
+        ((congrArg parse.Input.names shapeRules).trans
+          ((congrArg parse.Input.names shapeRestored).trans
+            (congrArg parse.Input.names shapeDecl)))
+    · exact (congrArg parse.Input.levels shapeOut).trans
+        ((congrArg parse.Input.levels shapeRules).trans
+          ((congrArg parse.Input.levels shapeRestored).trans
+            (congrArg parse.Input.levels shapeDecl)))
+    · exact (congrArg parse.Input.exprs shapeOut).trans
+        ((congrArg parse.Input.exprs shapeRules).trans
+          ((congrArg parse.Input.exprs shapeRestored).trans
+            (congrArg parse.Input.exprs shapeDecl)))
+    · exact (congrArg parse.Input.dependency_undo shapeOut).trans
+        ((congrArg parse.Input.dependency_undo shapeRules).trans
+          ((congrArg parse.Input.dependency_undo shapeRestored).trans
+            (congrArg parse.Input.dependency_undo shapeDecl)))
+    · exact (congrArg parse.Input.context shapeOut).trans
+        ((congrArg parse.Input.context shapeRules).trans
+          (congrArg parse.Input.context shapeRestored))
+    · exact (congrArg parse.Input.generations shapeOut).trans
+        ((congrArg parse.Input.generations shapeRules).trans
+          (congrArg parse.Input.generations shapeRestored))
   have hnamesCurOut : out.env.names = cur.env.names :=
     namesOut.trans ((congrArg env.Environment.names envRules).trans
       ((congrArg env.Environment.names envRestored).trans namesDecl))
@@ -22921,11 +23064,12 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
     have hnd := Result.ok_injective ((hmid.store.envRows.map n).symm.trans hd)
     exact ⟨d, (storeOut.envRows.map n).trans (congrArg Result.ok (hsubCurOut n d hnd)), RowKept.refl d⟩
   have hprovAll : VerdictsFrom outStore checks cur.base_verdicts := by
-    have hb1 : declared.base_verdicts = cur.base_verdicts := by rw [shapeDecl]
-    have hb2 : restoredChecked.base_verdicts = cur.base_verdicts := by rw [shapeRestored, hb1]
+    have hb1 : declared.base_verdicts = cur.base_verdicts := congrArg parse.Input.base_verdicts shapeDecl
+    have hb2 : restoredChecked.base_verdicts = cur.base_verdicts :=
+      (congrArg parse.Input.base_verdicts shapeRestored).trans hb1
     rw [hb1] at provRestored
     rw [hb2] at provRules
-    exact (VerdictsFrom.of_eq _ nativeOut vkOut).trans (provRules.trans provRestored)
+    exact VerdictsFrom.trans (VerdictsFrom.of_eq _ nativeOut vkOut) (VerdictsFrom.trans provRules provRestored)
   have holderOut : HolderOK out.t out.env outStore.verdict_known outStore.native := by
     intro ctxt heads m mem
     rcases hprovAll m mem with ⟨hm, key⟩ | ⟨hm, key⟩
@@ -22939,9 +23083,10 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
       (hkeysCurOut ▸ .refl _) (hnamesCurOut ▸ .refl _) rowsKeptCurOut
   have nameMapTotalOut : NameMapTotal out.env := by
     simpa only [NameMapTotal, nameGet, hmapCurOut, envRules, envRestored, mapDecl] using trackDecl.total
-  have spellingRouteOut : SpellingRouteTotal out := by
-    have hviews : out.views = declared.views := by rw [hcurOutShape.2.2.2.2.1, shapeDecl]
-    exact trackDecl.route.of_frame hviews (fun text _ => by
+  have hviewsOutDecl : out.views = declared.views :=
+    hcurOutShape.2.2.2.2.1.trans (congrArg parse.Input.views shapeDecl).symm
+  have spellingRouteOut : SpellingRouteTotal out :=
+    trackDecl.route.of_frame hviewsOutDecl (fun text _ => by
       unfold nameGet; rw [mapOut, envRules, envRestored])
   have cachedOut : CachedContextOK out := by
     refine ⟨?_, ?_, ?_, ?_⟩
@@ -22954,7 +23099,7 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
       exact trackDecl.cached.2.2.1
     · intro text hsp o hcall
       have hres := trackDecl.cached.2.2.2 text hsp o (by
-        simpa only [parse.views.Input.spelling, hcurOutShape.2.2.2.2.1, shapeDecl] using hcall)
+        simpa only [parse.views.Input.spelling, hviewsOutDecl] using hcall)
       simpa only [synthetic.resolve, env.Environment.impl.name_map, hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
         mapOut, envRules, envRestored] using hres
   have storeInvStageOut :
@@ -22973,7 +23118,7 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
       exact Result.ok_injective (hkn.symm.trans this)
     subst hke
     exact ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, rfl,
-      fun _ _ h => by cases h, fun _ h => h⟩
+      (fun _ _ h => by cases h), fun _ h => h⟩
   -- Build BlockStageNeutral
   have hStageOut : BlockStageNeutral s g rows (ds ++ restored.val) out outStore := by
     refine
@@ -22998,8 +23143,8 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
             hcurOutShape.2.2.2.2.2.2.2.2.2.2.1 ▸ hmid.marks.readers.2.1,
             hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.1 ▸ hmid.marks.readers.2.2⟩,
           hcurOutShape.2.2.2.2.2.2.2.1.trans hmid.marks.transaction,
-          fun m hm => by unfold DepUndoAt; rw [hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.1]; exact hmid.marks.depUndo m hm,
-          fun hnil => hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.1.trans (hmid.marks.outermost hnil)⟩
+          fun m hm => by simpa only [DepUndoAt, hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.1] using hmid.marks.depUndo m hm,
+          fun hnil => (congrArg Subtype.val hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.1).trans (hmid.marks.outermost hnil)⟩
         views := ⟨fun current hc => by
           rw [hcurOutShape.2.2.2.2.1] at hc ⊢
           exact hmid.views.closures current hc⟩
@@ -23033,73 +23178,15 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
         storeInv := storeInvStageOut
         progress := (ContextProgress.of_eq hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.2.1
           hcurOutShape.2.2.2.2.2.2.2.2.2.2.2.2.2.2).trans (progDecl.trans hmid.progress) }
-  -- Recursor safe-head references
-  have hSafeRefs :
-      ∀ d ∈ restored.val, ∀ e ∈ d.ty :: (match d.kind with
-          | .Recursor _ _ _ _ rules _ _ => rules.val.map (·.rhs)
-          | _ => List.nil), ∀ m, MentionsName out.t e m →
-        ∃ d', rowsAfter g.rows (ds ++ restored.val) m = some d' ∧
-          d'.unsafe_ = false ∧ d'.«partial» = false := by
-    intro d hd e he m hm
-    have hsafeD : d.unsafe_ = false := (hrestoredBounds d hd).2.2.1
-    have hheads := safeHeadsRules d (by simpa only [vec_deref_val] using hd) hsafeD
-    have hrowR := restoredRowsRestored d hd
-    have hrawE : ∃ raw, RawTermDenotes (termCell restoredChecked.t.scope) e raw := by
-      rcases List.mem_cons.mp he with rfl | hrule
-      · exact ⟨hrowR.1.choose, hrowR.1.choose_spec.1⟩
-      · cases hk : d.kind with
-        | Recursor np ni nm nmin rules k ind =>
-          rw [hk] at hrule
-          obtain ⟨rl, hrl, rfl⟩ := List.mem_map.mp hrule
-          have hc := hrowR.2.2.1 np ni nm nmin rules k ind rl hk hrl
-          exact ⟨hc.choose, hc.choose_spec.1⟩
-        | _ => rw [hk] at hrule; cases hrule
-    obtain ⟨raw, hraw⟩ := hrawE
-    have hmRestored : MentionsName restoredChecked.t e m :=
-      mentionsName_shrink_of_raw (termsOut ▸ growRulesA.2.2.1) hraw hm
-    have hSafeAtDecl : ∃ d0, rowsDecl m = some d0 ∧ d0.unsafe_ = false ∧ d0.«partial» = false := by
-      rcases List.mem_cons.mp he with rfl | hrule
-      · exact hheads.1 m (mentionsName_to_cTermNames hmRestored)
-      · cases hk : d.kind with
-        | Recursor np ni nm nmin rules k ind =>
-          rw [hk] at hrule
-          obtain ⟨rl, hrl, rfl⟩ := List.mem_map.mp hrule
-          exact hheads.2 np ni nm nmin rules k ind hk rl hrl m (mentionsName_to_cTermNames hmRestored)
-        | _ => rw [hk] at hrule; cases hrule
-    obtain ⟨d0, hd0, hsafe0, hpart0⟩ := hSafeAtDecl
-    by_cases hmem : m ∈ restored.val.map (·.name)
-    · obtain ⟨d', hd', hget'⟩ := rowsAfter_mem_some (r := rowsAfter g.rows ds) restored.val hmem
-      refine ⟨d', by rw [rowsAfter_append]; exact hget', (hrestoredBounds d' hd').2.2.1,
-        (hrestoredBounds d' hd').2.2.2.1⟩
-    · have hnotW : m ∉ (alloc.vec.Vec.deref without).val.map (·.name) := by
-        rw [hwithoutVal, List.map_map]
-        intro hm'; apply hmem
-        obtain ⟨orig, horig, he'⟩ := List.mem_map.mp hm'
-        have hname' : (Layered.Check.clearRules orig).name = orig.name := by
-          unfold Layered.Check.clearRules; split <;> rfl
-        exact List.mem_map.mpr ⟨orig, horig, hname' ▸ he'⟩
-      have hbase : rowsAfter g.rows ds m = some d0 := by
-        simpa only [rowsDecl, rowsAfter_of_not_mem _ hnotW] using hd0
-      exact ⟨d0, hsubCurOut m d0 hbase, hsafe0, hpart0⟩
-  -- Semantic InstalledPackageT conclusion
-  let rs := pkg.map flatGeneratedRow
+  -- Recursor safe-head references & semantic InstalledPackageT conclusion
+  have hSafeRefs := n6_safe_refs hwithoutVal (fun d hd => by
+      obtain ⟨hh, hn⟩ := restoredBoundsRestored d (by simpa only [vec_deref_val] using hd)
+      exact ⟨hn, hh, (hrestoredBounds d hd).2.2⟩)
+    restoredRowsRestored (termsOut ▸ growRulesA.2.2.1) hsubCurOut safeHeadsRules
   have hdenOut : List.Forall₂ (DenotesGeneratedMember out (GenHead.close (fun _ => .anonymous)))
       restored.val views :=
     hden.imp fun _ _ h => denotesGeneratedMember_mono growCurOut h
-  have hrowsOut : List.Forall₂ (DenotesRow out) restored.val rs :=
-    denotes_flat_generated_rows hdenOut hpkg
-  have hInst : InstalledPackageT (front ++ rs) b.types.length (totalCtorsT b) pkg := by
-    refine ⟨by simp [rs, hfrontLength, Nat.add_assoc], fun j => ?_⟩
-    let m := pkg[j]
-    have lev := hlevels m (List.getElem_mem j.isLt)
-    refine ⟨flatGeneratedRow m, ?_, rfl, rfl, rfl, rfl, openTermH_lvlMapEq_refl _, lev.1, m.rules, rfl, ?_⟩
-    · rw [List.getElem?_append_right (by omega : front.length ≤ b.types.length + totalCtorsT b + j.val),
-        hfrontLength, Nat.add_sub_cancel_left, List.getElem?_map, List.getElem?_eq_getElem j.isLt, Option.map_some]
-      rfl
-    · apply List.forall₂_iff_get.mpr
-      refine ⟨rfl, fun i h₁ h₂ => ?_⟩
-      have h := lev.2 m.rules[i] (List.getElem_mem h₁)
-      exact ⟨rfl, rfl, openTermH_lvlMapEq_refl _, h.1, h.2⟩
+  obtain ⟨rs, hrowsOut, hInst⟩ := n6_installed_package hdenOut hpkg hlevels hfrontLength
   exact ⟨hStageOut, growCurOut, hSafeRefs, rs, hrowsOut, hInst⟩
 
 
