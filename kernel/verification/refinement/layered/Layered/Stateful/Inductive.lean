@@ -37755,6 +37755,70 @@ private theorem block_discovery_scoped {s cur mid out : parse.Input} {g : RepGho
     exact (distinct j hj (nameEq.trans (eqParent.symm.trans parent))).elim
   · exact block_nonfixed_name (out := out) keys shown
 
+/-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
+catalogue and queue layout on the same registry as the expanded roots and constructor slots.
+The level-copy equations require structural comparison of levels, including distinct handles
+that denote the same parameter. -/
+private theorem block_discovery_guarded {s cur mid out : parse.Input} {k : Model.K} {g : RepGhost}
+    {rows : List Model.Row} {checks checks' : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {hdr : inductive.BlockHeader} {nst nst' : inductive.Nested}
+    {b : BlockDecl} {ps : List Model.Name}
+    (hin : BlockInputNeutral s k g rows) (hinv : Model.Inv k) (hmid : BlockStageNeutral s g rows List.nil cur checks)
+    (hinputs : BlockInputsWF cur inds.val ctors.val)
+    (hden : DenotesBlockInputs cur inds.val ctors.val hdr b)
+    (horder : CtorsFamilyMajor inds.val ctors.val)
+    (hclosedInds : ∀ i ∈ inds.val, TermClosed cur.t i.d.ty)
+    (hclosedCtors : ∀ c ∈ ctors.val, TermClosed cur.t c.d.ty)
+    (hps : List.Forall₂ (DenotesName cur) hdr.ps.val ps)
+    (hfresh : BlockStageFresh g inds ctors List.nil)
+    (hreplace : inductive.Nested.replace_ctors nst mid = .ok (.Ok (), nst', out))
+    {P : List OpenBinderT} {qs : List (U32 × RawTerm)} {seeds : List (List (DExpr SessionHead))}
+    (stage : BlockStageNeutral s g rows List.nil mid checks') (wf : NestedWF nst mid)
+    (grow : ArenasExtend cur mid) (state : mid = {cur with t := mid.t})
+    (is : nst.inds.val = inds.val) (cs : nst.ctors.val = ctors.val)
+    (names : nst.ind_names.val = inds.val.map (·.d.name)) (mapping : nst.mapping.val = List.nil)
+    (ctorMap : nst.ctor_mapping.val = List.nil) (groups : nst.groups.val = List.nil)
+    (skip : nst.skip_containers.val = List.nil) (memo : nst.replaced.contents.entries = List.nil)
+    (safe : nst.unsafe_ = false) (psEq : nst.ps.val = hdr.ps.val) (np : nst.np.val = b.params)
+    (levels : BlockStageLevels mid nst.levels ps)
+    (localCount : nst.locals.val.length = b.params)
+    (len : P.length = b.params) (ids : P.map Prod.fst = List.range b.params)
+    (params : ∀ priv, BlockStageParams mid priv nst.params nst.locals P)
+    (raw : OpenedRun mid.t.scope nst.locals nst.params.val qs) (tele : TeleScoped (fun _ => False) qs)
+    (free : ValueFree nst.locals qs) (rawIds : qs.map (fun q => q.1.val) = List.range b.params)
+    (publicP : ∀ p ∈ P, ∀ priv, (OpenTerm.close priv p.2).toOpen = p.2)
+    (extend : ArenasExtend mid out) (post : BlockStageNeutral s g rows List.nil out checks')
+    (wf' : NestedWF nst' out) (restore : NestedRestoreAt out.t.scope nst' qs)
+    (primary : BlockPrimaryFormersDenote out nst'.inds.deref b)
+    (size : nst'.inds.val.length = b.types.length + nst'.mapping.val.length)
+    (mappingNodup : (nst'.mapping.val.map Prod.fst).Nodup)
+    (aux : ∀ a : Fin nst'.mapping.val.length, ∃ i nm,
+      nst'.inds.val[b.types.length + a.val]? = some i ∧ i.d.name = nst'.mapping.val[a].1 ∧
+      DenotesName out i.d.name nm ∧ nm ∉ b.types.map (·.sig.name) ∧ nm ∉ Leap.EndStatement.fixedSpellings)
+    (seedShape : BlockSeeds b seeds) (hQ : BlockSeedRefs (logical k.entries) b seeds) :
+    ∃ (containers : List (Model.Name × ContainerAt SessionHead Model.Name))
+      (reg : Registry) (roots : BlockExpandedRoots b reg) (priv : Nat → Model.Name)
+      (ctorNames : Fin reg.length → List Model.Name),
+      BlockRegistryDenotes roots out nst' priv ∧ BlockPrimaryRoots roots ∧
+      BlockExpandedRootScope roots out nst'.inds.deref priv ∧
+      (∀ a : Fin reg.length, ∃ body, roots.former (Fin.natAdd b.types.length a) =
+        OpenTermH.bindRaw false P body) ∧
+      (∀ j c, ∃ body, roots.root j c = OpenTermH.bindRaw false P body) ∧
+      nst'.groups.val.map (·.val) =
+        ((List.finRange reg.length).filterMap fun (a : Fin reg.length) =>
+          if (List.get reg a).key.containerSort = (0 : Nat) then some a.val else none) ∧
+      ContainerCatalogueT (logical k.entries) (b.types.map (·.sig.name)) containers seeds ∧
+      BlockDiscoveryLayout (logical k.entries) b ps containers seeds reg roots ∧
+      BlockAuxCtorMap (logical k.entries) roots out nst' ctorNames ∧
+      ∀ (a : Fin reg.length) (c : Fin (ctorsOfT roots.outss (b.types.length + a.val))),
+        ∃ i ctor rc, rc ∈ logical k.entries ∧
+          nst'.inds.val[b.types.length + a.val]? = some i ∧
+          (nst'.ctors.val.filter (·.induct == i.d.name))[c.val]? = some ctor ∧
+          (ctorNames a)[c.val]? = some rc.name ∧
+          (∃ ind np, rc.kind = .ctor ind np ctor.fields.val) ∧
+          CtorHandlesIn out.t ctor := by
+  sorry
+
 /-- m3-inductive §2.2 N1. Discovery produces the catalogue, the registry and the expanded trees.
 Container coordinates and arities are read from the host before N3 builds its constructor evidence.
 The catalogue's queried names are justified after the submitted constructors are checked. -/
@@ -37762,9 +37826,8 @@ private theorem block_stage_discover {s cur mid out : parse.Input} {k : Model.K}
     {rows : List Model.Row} {checks checks' : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {hdr : inductive.BlockHeader} {nst nst' : inductive.Nested}
     {b : BlockDecl} {ps unary binary sp : List Model.Name} {rs : List Model.Row}
-    (hsp : BlockStageSpells s sp)
     (hin : BlockInputNeutral s k g rows) (hinv : Model.Inv k) (hmid : BlockStageNeutral s g rows List.nil cur checks)
-    (hinputs : BlockInputsWF cur inds.val ctors.val) (hhdr : BlockHeaderWF cur hdr)
+    (hinputs : BlockInputsWF cur inds.val ctors.val)
     (hden : DenotesBlockInputs cur inds.val ctors.val hdr b)
     (hfieldsC : ∀ c ∈ ctors.val, c.fields.val ≤ 2 ^ 32)
     (horder : CtorsFamilyMajor inds.val ctors.val)
@@ -37776,8 +37839,6 @@ private theorem block_stage_discover {s cur mid out : parse.Input} {k : Model.K}
     (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
     (hids : ∀ c ∈ ctors.val, c.d.identity = none)
     (hfresh : BlockStageFresh g inds ctors List.nil)
-    (hnestedNames : ∀ n ∈ inds.val.map (·.d.name) ++ ctors.val.map (·.d.name),
-      env.Environment.has_root cur.env n (toStr "_nested") = .ok false)
     (hgadgets : BlockStageGadgets cur unary binary)
     (hnew : inductive.Nested.new cur checks inds ctors = .ok (.Ok nst, mid, checks'))
     (hreplace : inductive.Nested.replace_ctors nst mid = .ok (.Ok (), nst', out)) :
@@ -37822,7 +37883,80 @@ private theorem block_stage_discover {s cur mid out : parse.Input} {k : Model.K}
         ContainerCatalogueT (logical k.entries) (b.types.map (·.sig.name)) containers seeds) ∧
       (BlockSeedRefs (logical k.entries) b seeds →
         BlockAtHosts k b sp rs (fun P ν => BlockContainerDimensions P ν roots out nst')) := by
-  sorry
+  obtain ⟨stage, wf, grow, state, is, cs, names, mapping, ctorMap, groups, _, skip, memo, safe,
+    ⟨i₀, first, ps0⟩, psEq, np, levels, gadgets, localCount, P, len, ids, opened, params,
+    ⟨qs, raw, tele, free, rawIds⟩, publicP⟩ :=
+    nested_new_discover_params hmid hinputs hden hclosedInds hps hsafe hgadgets hnew
+  obtain ⟨extend, post, wf', gadgets'⟩ := block_discovery_stage stage wf gadgets hreplace
+  have growth := grow.trans extend
+  have paramEq := hparamEq i₀ first
+  rw [← ps0] at paramEq
+  have qlen : qs.length = b.params := by simpa using congrArg List.length rawIds
+  obtain ⟨restore, safe', fi, fc, spines, hit, ⟨seeds, seedShape⟩,
+    ⟨samePs, sameNp, sameLevels, sameParams, sameLocals⟩, ctorPrefix, order, indData, ctorData,
+    absent, take, size, aux⟩ :=
+    block_discovery_scoped stage wf grow is cs safe mapping memo raw tele qlen hden hsafe horder
+      paramEq.1 paramEq.2 hids hfresh post.store.keys growth hclosedInds hclosedCtors hfieldsC hreplace
+  obtain ⟨front, count⟩ := front_primary (inds := inds) hden
+  have primary : BlockPrimaryFormersDenote out nst'.inds.deref b := by
+    unfold BlockPrimaryFormersDenote
+    rw [vec_deref_val, take]
+    have moved := block_flat_primary_mono growth front
+    rwa [BlockPrimaryFormersDenote, ← count, List.take_length] at moved
+  have mappingNodup := nested_discovery_mapping_distinct hnew hreplace
+  have closedC := fun c hc => (fc c hc).1
+  refine ⟨post, wf', fun i hi => (fi i hi).1, closedC, safe', ?_, ?_, ?_, gadgets', count, take,
+    ctorPrefix, mappingNodup, absent, order, fun i hi => ⟨(fi i hi).2, indData i hi⟩, ?_, hit, ?_⟩
+  · rw [samePs, psEq]
+    exact hps.imp fun _ _ h => h.mono growth
+  · exact (congrArg UScalar.val sameNp).trans np
+  · rw [sameLevels]
+    exact levels.imp fun _ _ h => h.mono extend
+  · intro c hc
+    obtain ⟨part, ps', iden⟩ := ctorData c hc
+    exact ⟨(fc c hc).2.2, part, ps', iden, (fc c hc).2.1⟩
+  have auxNames (a : Fin nst'.mapping.val.length) : ∃ i nm,
+      nst'.inds.val[b.types.length + a.val]? = some i ∧ i.d.name = nst'.mapping.val[a].1 ∧
+      DenotesName out i.d.name nm ∧ nm ∉ b.types.map (·.sig.name) ∧ nm ∉ Leap.EndStatement.fixedSpellings := by
+    obtain ⟨i, nm, slot, eq, named, outside, notFixed, _⟩ := aux a
+    exact ⟨i, nm, slot, eq, named, outside, notFixed⟩
+  have spelling {reg : Registry} {roots : BlockExpandedRoots b reg} {priv : Nat → Model.Name}
+      (registry : BlockRegistryDenotes roots out nst' priv)
+      (a : Fin reg.length) (c : Fin (ctorsOfT roots.outss (b.types.length + a.val))) :
+      ∃ i ctor nm, nst'.inds.val[b.types.length + a.val]? = some i ∧
+        (nst'.ctors.val.filter (·.induct == i.d.name))[c.val]? = some ctor ∧
+        DenotesName out ctor.d.name nm ∧ nm ∉ Leap.EndStatement.fixedSpellings := by
+    obtain ⟨i, _, slot, _, _, _, _, ctors⟩ := aux (a.cast registry.1.symm)
+    obtain ⟨j, ctor, hj, hc, _⟩ := registry.2.2.2.2.2 (Fin.natAdd b.types.length a) c
+    rw [vec_deref_val] at hj hc
+    cases Option.some.inj (hj.symm.trans slot)
+    obtain ⟨mem, parent⟩ := List.mem_filter.mp (List.mem_of_getElem? hc)
+    obtain ⟨nm, named⟩ := ctors ctor mem (eq_of_beq parent)
+    exact ⟨_, ctor, nm, slot, hc, named⟩
+  have paramOpen {reg : Registry} {roots : BlockExpandedRoots b reg} (hr : BlockPrimaryRoots roots) :
+      ∃ h0 : 0 < memberCountT b reg, ParamOpenAt unary binary (roots.former ⟨0, h0⟩) 0 P := by
+    obtain ⟨h0, op⟩ := opened
+    exact ⟨Nat.lt_add_right _ h0, (hr ⟨0, h0⟩).symm ▸ op⟩
+  have paired (priv) : BlockStageParams out priv nst'.params nst'.locals P := by
+    rw [sameParams, sameLocals]
+    exact (params priv).grow extend ⟨[], by simp⟩
+  by_cases q : BlockSeedRefs (logical k.entries) b seeds
+  · obtain ⟨containers, reg, roots, priv, ctorNames, registry, hr, scope, hf, hc, starts, cat, disc, map, slots⟩ :=
+      block_discovery_guarded hin hinv hmid hinputs hden horder hclosedInds hclosedCtors hps hfresh
+        hreplace stage wf grow state is cs names mapping ctorMap groups skip memo safe psEq np levels
+        localCount len ids params raw tele free rawIds publicP extend post wf' restore primary size mappingNodup
+        auxNames seedShape q
+    exact ⟨containers, seeds, reg, roots, priv, ctorNames, P, registry, hr, seedShape, scope, spelling registry,
+      fun _ => block_expanded_root_cone_of_discovery hr cat disc len opened hf hc,
+      fun _ => ⟨block_discovery_groups hinv cat disc starts, map, disc⟩, len, ids, paramOpen hr,
+      paired priv, ⟨qs, restore.2.1.1, tele⟩, fun p hp => publicP p hp priv, primary,
+      fun _ => cat, fun _ => block_discovery_dims hinv cat disc map slots⟩
+  · have den : DenotationArenasOK out := ⟨post.store.keys, post.store.terms, post.store.termNames⟩
+    obtain ⟨reg, roots, priv, registry, hr, scope⟩ :=
+      block_discovery_read_registry den wf' restore closedC size primary auxNames spines
+    exact ⟨[], seeds, reg, roots, priv, fun _ => [], P, registry, hr, seedShape, scope, spelling registry,
+      fun h => (q h).elim, fun h => (q h).elim, len, ids, paramOpen hr, paired priv,
+      ⟨qs, restore.2.1.1, tele⟩, fun p hp => publicP p hp priv, primary, fun h => (q h).elim, fun h => (q h).elim⟩
 
 /-- The wrapper adds diagnostics to refused runs. On acceptance its call equations are those
 of `generate_inner_calls` (m3-inductive §2.2, S2–S6). -/
@@ -45962,7 +46096,7 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
   let cs := alloc.vec.Vec.deref ctors
   let ns := alloc.vec.Vec.deref recnames
   change generateNestedReply reply cur checks is cs ns .Generated = _ at hrun
-  obtain ⟨hden, hfresh, hps, hhdr⟩ := block_nested_front_facts hfront
+  obtain ⟨hden, hfresh, hps, _⟩ := block_nested_front_facts hfront
   obtain ⟨unary, binary, hGadgets, _⟩ := block_flat_front_gadgets hin hst
   obtain ⟨calls⟩ := nested_public_calls hfront.inputs.2.1 hmay hrun
   obtain ⟨input1, input2, input3, input4, input5, input6, input7, input8, input9, checks1, checks4,
@@ -45974,7 +46108,7 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
     ninds2, take2, cPrefix2, mappingNodup2, absent2, _, _, _, _, containers, seeds, reg, roots, priv, ctorNames, P,
     reg2, primaryRoots, seedShape, scope2, _, cone2, discovery2, pLen, pRange, _, params2, _, _,
     primary2, catalogue2, dims2⟩ :=
-    block_stage_discover (rs := rs) hsp hin hinv hst hfront.inputs.1 hhdr
+    block_stage_discover (rs := rs) (sp := sp) hin hinv hst hfront.inputs.1
       hden (by simpa only [cs, vec_deref_val] using hfieldsC)
       (by simpa only [is, cs, vec_deref_val] using hfront.order)
       (by
@@ -45986,7 +46120,7 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
       (by simpa only [is, vec_deref_val] using hfront.closed.1)
       (by simpa only [cs, vec_deref_val] using hfront.closed.2) hps hsafe
       (fun c hc => (hfront.inputs.2.2.2 c hc).2.2) hfresh
-      (by simpa only [is, cs, vec_deref_val] using hfront.nestedFree) hGadgets opening replaced
+      hGadgets opening replaced
   have nstNonempty : nst.mapping.val ≠ List.nil := by
     intro he
     apply hNonzero
