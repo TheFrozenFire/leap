@@ -70,7 +70,7 @@ theorem terms_instantiate_levels_frame_unpackedHints
       (Twin.Body.Kernel.term.Terms.instantiate_levels t e ps us).entry q = Result.ok (out, rest)) :
     keeps t out.2 :=
   laws.instantiate
-    (Leap.Host.Transfer.term.Terms.instantiate_levels_src terms levels levelMap legal run)
+    (Leap.Host.Transfer.term.Terms.instantiate_levels_src terms levels levelMap legal run).1
 
 /-- A returning generated run of `term.Terms.subst_many` keeps the frame, through `subst_many_src`. -/
 theorem terms_subst_many_frame_unpackedHints
@@ -82,7 +82,7 @@ theorem terms_subst_many_frame_unpackedHints
     (run : (Twin.Body.Kernel.term.Terms.subst_many t e values).eval
       (Twin.Body.Kernel.term.Terms.subst_many t e values).entry q = Result.ok (out, rest)) :
     keeps t out.2 :=
-  laws.substMany (Leap.Host.Transfer.term.Terms.subst_many_src terms legal run)
+  laws.substMany (Leap.Host.Transfer.term.Terms.subst_many_src terms legal run).1
 
 /-! ### 2. Steps that leave the terms untouched -/
 

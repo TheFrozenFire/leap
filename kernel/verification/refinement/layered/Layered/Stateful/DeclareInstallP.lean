@@ -1055,66 +1055,6 @@ theorem QuotientReplay.quotientSourceRest
 
 open QuotientReplay
 
-/-- Replay the application loop of `Terms::apps` under `TermsFlatWF`. -/
-theorem QuotientReplay.quotientAppsLoopFlatSrc {t : term.Terms} {f : U32}
-    {iter : core.slice.iter.Iter U32} {out : U32 × term.Terms}
-    {owner : Option InputId} {q rest : Cursor pureSignature}
-    (pre : TermsFlatWF t) (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.term.Terms.apps_loop iter t f).eval
-      (Twin.Body.Kernel.term.Terms.apps_loop iter t f).entry q = .ok (out, rest)) :
-    term.Terms.apps_loop iter t f = .ok out ∧ TermsFlatWF out.2 ∧ out.2.u = t.u ∧ TermsPrefix t out.2 := by
-  rw [Twin.Body.Kernel.term.Terms.apps_loop.eq_body] at run
-  let spec : (i : Unit) → (core.slice.iter.Iter U32 × term.Terms × U32) →
-      Cursor pureSignature → U32 × term.Terms → Cursor pureSignature → Prop :=
-    fun index p q out rest => TermsFlatWF p.2.1 → AllReplies (LegalReply pureClosures owner) q →
-      term.Terms.apps_loop p.1 p.2.1 p.2.2 = .ok out ∧
-        TermsFlatWF out.2 ∧ out.2.u = p.2.1.u ∧ TermsPrefix p.2.1 out.2
-  refine Body.mutual_spec (spec := spec) _ ?_ () (iter, t, f) q out rest run pre legal
-  intro index ⟨iter, t, f⟩ calls ih q out rest run pre legal
-  dsimp only at run pre ⊢
-  rw [term.Terms.apps_loop.eq_def]
-  obtain ⟨⟨next, tail⟩, nextRun, run⟩ := bind_lift_ok run
-  rw [nextRun, bind_ok]
-  cases next with
-  | none =>
-    have source := (MBody.evalWith_lift_ok run).1
-    cases Result.ok_injective source
-    exact ⟨rfl, pre, rfl, .refl _⟩
-  | some arg =>
-    obtain ⟨⟨f', t'⟩, mid, applyRun, run⟩ := bind_body_ok run
-    have appPrefix := body_prefix _ _ applyRun
-    rw [Twin.Body.Kernel.term.Terms.app.eq_body] at applyRun
-    obtain ⟨source, post, levels, initial⟩ := term_node_flat_src pre legal applyRun
-    change t.app f arg = .ok (f', t') at source
-    simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
-    obtain ⟨consumedPrefix, preApply⟩ := appPrefix
-    obtain ⟨finish, wf, same, final⟩ :=
-      ih () (tail, t', f') _ _ _ (MBody.evalWith_call_ok run) post (allReplies_suffix (preApply ▸ legal))
-    exact ⟨finish, wf, same.trans levels, initial.trans final⟩
-
-/-- Replay `Terms::apps` under `TermsFlatWF`, keeping `TermsFlatWF`, the universes and `TermsPrefix`. -/
-theorem QuotientReplay.quotientAppsFlatSrc {t : term.Terms} {f : U32} {args : Slice U32}
-    {out : U32 × term.Terms} {owner : Option InputId} {q rest : Cursor pureSignature}
-    (pre : TermsFlatWF t) (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.term.Terms.apps t f args).eval
-      (Twin.Body.Kernel.term.Terms.apps t f args).entry q = .ok (out, rest)) :
-    t.apps f args = .ok out ∧ TermsFlatWF out.2 ∧ out.2.u = t.u ∧ TermsPrefix t out.2 := by
-  rw [Twin.Body.Kernel.term.Terms.apps.eq_body] at run
-  rw [term.Terms.apps.eq_def]
-  obtain ⟨value, iter, run⟩ := body_bind_lift_ok run
-  rw [iter, bind_ok]
-  exact quotientAppsLoopFlatSrc pre legal run
-
-/-- Replay `Terms::app` under `TermsFlatWF`, keeping `TermsFlatWF`, the universes and `TermsPrefix`. -/
-theorem QuotientReplay.quotientAppFlatSrc {t : term.Terms} {f arg : U32}
-    {out : U32 × term.Terms} {owner : Option InputId} {q rest : Cursor pureSignature}
-    (pre : TermsFlatWF t) (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.term.Terms.app t f arg).eval
-      (Twin.Body.Kernel.term.Terms.app t f arg).entry q = .ok (out, rest)) :
-    t.app f arg = .ok out ∧ TermsFlatWF out.2 ∧ out.2.u = t.u ∧ TermsPrefix t out.2 := by
-  rw [Twin.Body.Kernel.term.Terms.app.eq_body] at run
-  exact term_node_flat_src pre legal run
-
 set_option hygiene false in
 local macro "quotient_term " transfer:term : tactic => `(tactic| (
   refine runPair run ?_
@@ -1196,7 +1136,7 @@ start_proof quotientCheckTypeAcceptedSrc
   refine runLift run ?_
   intro qArgs qArgsMade run
   rw [qArgsMade, bind_ok]
-  quotient_term quotientAppsFlatSrc
+  quotient_term terms_apps_flat_src
   refine runLift run ?_
   intro isType tested run
   rw [tested, bind_ok]
@@ -1278,14 +1218,14 @@ resume_proof quotientCheckTypeAcceptedSrc := by
   have rabArgsEq := Result.ok_injective (rabArgsAt.symm.trans argPairAt)
   subst rabArgs
   simp only [bind_ok]
-  quotient_term quotientAppsFlatSrc
+  quotient_term terms_apps_flat_src
   quotient_checker checker_local_flat_sim_gen
-  quotient_term quotientAppFlatSrc
-  quotient_term quotientAppFlatSrc
+  quotient_term terms_app_flat_src
+  quotient_term terms_app_flat_src
   quotient_lift
   quotient_term term_constant_flat_src
   quotient_lift
-  quotient_term quotientAppsFlatSrc
+  quotient_term terms_apps_flat_src
   quotient_lift
   quotient_checker checker_bind_flat_sim_gen
   quotient_checker checker_local_flat_sim_gen
@@ -1310,13 +1250,13 @@ finish_proof quotientCheckTypeAcceptedSrc := by
   simp only [bind_ok]
   quotient_term term_constant_flat_src
   quotient_lift
-  quotient_term quotientAppsFlatSrc
-  quotient_term quotientAppFlatSrc
+  quotient_term terms_apps_flat_src
+  quotient_term terms_app_flat_src
   quotient_lift
   quotient_checker checker_bind_flat_sim_gen
   quotient_checker checker_local_flat_sim_gen
   quotient_checker checker_local_flat_sim_gen
-  quotient_term quotientAppFlatSrc
+  quotient_term terms_app_flat_src
   quotient_lift
   have build := run
   quotient_finish_build
@@ -1353,7 +1293,7 @@ theorem QuotientReplay.quotientCheckEqSrc
     rw [levelsAt, bind_ok]
     quotient_term term_constant_flat_src
     quotient_lift
-    quotient_term quotientAppsFlatSrc
+    quotient_term terms_apps_flat_src
     quotient_lift
     quotient_checker checker_bind_flat_sim_gen
     obtain ⟨levels', levelsAt', run⟩ := body_bind_lift_ok run
@@ -1491,7 +1431,7 @@ start_proof quotientCheckTypeFrame {rows : U32 → Option env.Decl}
   frame_term term_constant_flat_src, TermReplayOK.constant_src, build.constant quotBound eq
   refine runLift run ?_
   intro qArgs qArgsMade run
-  frame_term quotientAppsFlatSrc, TermReplayOK.apps_src, build.apps (by qmem) eq
+  frame_term terms_apps_flat_src, TermReplayOK.apps_src, build.apps (by qmem) eq
   refine runLift run ?_
   intro isType _ run
   refine runPair run ?_
@@ -1561,10 +1501,10 @@ resume_proof quotientCheckTypeFrame := by
   intro rabArgs rabArgsAt run
   have rabArgsEq := Result.ok_injective (rabArgsAt.symm.trans argPairAt)
   subst rabArgs
-  frame_term quotientAppsFlatSrc, TermReplayOK.apps_src, build.apps (by qmem) eq
+  frame_term terms_apps_flat_src, TermReplayOK.apps_src, build.apps (by qmem) eq
   frame_local
-  frame_term quotientAppFlatSrc, TermReplayOK.app_src, build.app eq
-  frame_term quotientAppFlatSrc, TermReplayOK.app_src, build.app eq
+  frame_term terms_app_flat_src, TermReplayOK.app_src, build.app eq
+  frame_term terms_app_flat_src, TermReplayOK.app_src, build.app eq
   clear * - build ready replay wf legal run eqBound kindLift
 
 resume_proof quotientCheckTypeFrame := by
@@ -1572,7 +1512,7 @@ resume_proof quotientCheckTypeFrame := by
   frame_term term_constant_flat_src, TermReplayOK.constant_src, build.constant (eqBound kindLift) eq
   refine runLift run ?_
   intro value eqArgs run
-  frame_term quotientAppsFlatSrc, TermReplayOK.apps_src, build.apps (by qmem) eq
+  frame_term terms_apps_flat_src, TermReplayOK.apps_src, build.apps (by qmem) eq
   refine runLift run ?_
   intro value htArgs run
   frame_bind htArgs
@@ -1595,14 +1535,14 @@ finish_proof quotientCheckTypeFrame := by
   frame_term term_constant_flat_src, TermReplayOK.constant_src, build.constant mkBound eq
   refine runLift run ?_
   intro value ctorArgs run
-  frame_term quotientAppsFlatSrc, TermReplayOK.apps_src, build.apps (by qmem) eq
-  frame_term quotientAppFlatSrc, TermReplayOK.app_src, build.app eq
+  frame_term terms_apps_flat_src, TermReplayOK.apps_src, build.apps (by qmem) eq
+  frame_term terms_app_flat_src, TermReplayOK.app_src, build.app eq
   refine runLift run ?_
   intro value haArgs run
   frame_bind haArgs
   frame_local
   frame_local
-  frame_term quotientAppFlatSrc, TermReplayOK.app_src, build.app eq
+  frame_term terms_app_flat_src, TermReplayOK.app_src, build.app eq
   refine runLift run ?_
   intro value lastArgs run
   frame_finish lastArgs

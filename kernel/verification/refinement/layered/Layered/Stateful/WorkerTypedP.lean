@@ -3580,8 +3580,8 @@ private theorem workerDiagnosticLoop_none_finish {o : Option InputId} {rows : U3
       .ok ((i, t), rest)) :
     ∃ G'', ReadbackPost rows G Δ en { mid with t := t } G'' ∧ i.val < termLen t.scope := by
   obtain ⟨te, hte⟩ := hte
-  have substEq := Leap.Host.Transfer.term.Terms.subst_many_src frame.outer.store.terms.store
-    legal substRun
+  have substEq := (Leap.Host.Transfer.term.Terms.subst_many_src frame.outer.store.terms.store
+    legal substRun).1
   obtain ⟨args, reads⟩ := decode_all frame.outer (alloc.vec.Vec.deref values).val
     (fun x mem => frame.lt outer (valuesAt x (by simpa [alloc.vec.Vec.deref] using mem)))
   obtain ⟨same, store, ext, raw⟩ := Layered.Terms.terms_subst_many_ok frame.outer.store hte reads substEq
@@ -3690,9 +3690,9 @@ private theorem workerDiagnosticLoop_none_subst {o : Option InputId} {rows : U32
   obtain ⟨inv₅, outer₅, _, sameScope, _⟩ :=
     inv.level_stepIn (A := true) (fun _ => nativeAuthorizedFrame) outer steps
   have first := ReadbackPostIn.of_levels (A := true) inv outer steps
-  have instEq := Leap.Host.Transfer.term.Terms.instantiate_levels_src outer₅.store.terms.store
+  have instEq := (Leap.Host.Transfer.term.Terms.instantiate_levels_src outer₅.store.terms.store
     outer₅.levels.mem (flat.of_mapKeep (first.map arcGetMutLaw))
-    legal instantiate
+    legal instantiate).1
   obtain ⟨hxN, hxL, store, levels, inst, mapped⟩ := instantiate_levels_ok outer₅.store outer₅.levels (vals := us)
     (by
       have vals : ((⟨(back im).slice⟩ : alloc.vec.Vec U32) : List U32) = xs := contents
