@@ -9,6 +9,9 @@ A queued job's context is dead, so its resolutions do not read the environment (
 
 set_option autoImplicit false
 
+open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
+open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Session Layered.Nbe Layered.Nbe.Physical
+
 namespace Layered.Check
 
 theorem KnownResolutions.dead {ev ev' : env.Environment} {ctx : synthetic.Context} {k : nbe.Known}

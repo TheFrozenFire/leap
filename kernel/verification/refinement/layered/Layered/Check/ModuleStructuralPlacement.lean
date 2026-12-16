@@ -1,4 +1,9 @@
 import Layered.Check.InternName
+import Layered.Check.ModulePayloadReads
+import Layered.Check.ModuleTableWrites
+import Layered.Check.Instantiate
+import Layered.Check.ModuleRuleFuel
+import Layered.Session.Spelling
 import LeapRefinement.Levels.Store
 
 /-! # Relocation of structural name and universe records -/

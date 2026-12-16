@@ -2,6 +2,7 @@ import Layered.Check.ModuleDeclarationReads
 import Layered.Check.ModuleDirectoryWrites
 import Layered.Check.ModuleWriterFields
 import Layered.Check.ModuleTableWrites
+import Layered.Check.ModulePacked
 
 /-! # Payload names and declaration headers emitted by the artifact writer -/
 
