@@ -2905,11 +2905,12 @@ run_meta do
   logInfo m!"SCRONLY:{Lean.maxHeartbeats.get (← getOptions)}/we={Lean.warningAsError.get (← getOptions)}/ai={Lean.Elab.autoImplicit.get (← getOptions)}/pp={Lean.pp.all.get (← getOptions)}"
 def scrOnlyWarn (x : Nat) : Nat := 0
 LEAN
-  # Cold RawLean on declared dependency target: SDep.Base preserves Lake 50000, SDep.Mid runs raw 200000, no `.lake/leap/set` created
+  # Cold RawLean on declared dependency target: SDep.Base preserves Lake 50000 (cached, silent on stdout), SDep.Mid runs raw 200000, no `.lake/leap/set` created
   txt=$(run_in "$dashd_dir/ws-strict" "$LEAP" env lean .lake/packages/sdep/SDep/Mid.lean)
-  printf '%s\n' "$txt" | grep -qF "SBASE:50000"
   printf '%s\n' "$txt" | grep -qF "SMID:200000/we=false"
+  if printf '%s\n' "$txt" | grep -qF "SBASE:50000"; then echo "RawLean leaked dep logInfo SBASE:50000"; exit 1; fi
   [ ! -d "$dashd_dir/ws-strict/.lake/leap/set" ]
+  expect_ok_has "$dashd_dir/ws-strict" "SBASE:50000" "$LEAP" lean .lake/packages/sdep/SDep/Base.lean
 
   # Prebuild stock `.olean`s and warm default `leap build`
   (cd "$dashd_dir/ws-strict" && "$TC/lake" build App) >/dev/null 2>&1
@@ -5016,3 +5017,146 @@ LEAN
 sqs_rc=$?
 row staged-query-shim-replay $(( sqs_rc == 0 )) "$sqs_detail"
 rm -rf "$sqs_dir" "$sqs_home"
+
+# raw-lean-output-diff: byte-identical stdout, stderr (empty on normal runs), and exit code
+# between stock `lake env lean` and Leap's `leap env lean`, `lake env lean`, and raw `lean` shim
+# across infos (`#eval`, `logInfo` with tabs/whitespace/multiline), warnings, errors, named errors,
+# `-DprintMessageEndPos=true`, `-DwarningAsError=true`, path spellings, scratch files, malformed
+# import headers, cold/warm cache, and warning-producing dependencies.
+rlo_dir="$w/raw-lean-output-diff"
+rlo_home="$w/home-raw-lean-output-diff"
+rm -rf "$rlo_dir" "$rlo_home"
+mkdir -p "$rlo_dir/bin" "$rlo_dir/ws/App" "$rlo_home/.cache/leap/toolchains"
+ln -sfn "$set" "$rlo_home/.cache/leap/toolchains/$LEAN_ELAN"
+for shared_cache in native prepared image-hashes; do
+  [ -e "$HOME/.cache/leap/$shared_cache" ] && ln -sfn "$HOME/.cache/leap/$shared_cache" "$rlo_home/.cache/leap/$shared_cache"
+done
+ln -sfn "$BIN" "$rlo_dir/bin/leap"
+ln -sfn "$BIN" "$rlo_dir/bin/lake"
+ln -sfn "$BIN" "$rlo_dir/bin/lean"
+
+rlo_detail=$(
+  set -euo pipefail
+  LEAP="$rlo_dir/bin/leap"
+  LAKE="$rlo_dir/bin/lake"
+  LEAN="$rlo_dir/bin/lean"
+  ws="$rlo_dir/ws"
+  outd="$rlo_dir/cmp"
+  mkdir -p "$outd"
+
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$ws/lean-toolchain"
+  cat > "$ws/lakefile.toml" <<'TOML'
+name = "rlo"
+defaultTargets = ["App"]
+[[lean_lib]]
+name = "App"
+TOML
+
+  cat > "$ws/App/WarnDep.lean" <<'LEAN'
+def depWarnFn (unusedDep : Nat) : Nat := 7
+LEAN
+  cat > "$ws/App/Info.lean" <<'LEAN'
+import Lean
+import App.WarnDep
+open Lean
+#eval IO.println "EXPORT\tfoo\tbar"
+#eval IO.println "  leading_and_trailing  "
+#eval IO.println "line1\nline2"
+run_meta do
+  logInfo m!"INFO_ONLY:{depWarnFn 0}"
+#check @Nat.succ
+LEAN
+  cat > "$ws/App/Warn.lean" <<'LEAN'
+import App.WarnDep
+def warnOne (unusedA : Nat) : Nat := depWarnFn 0
+theorem warnTwo : True := by sorry
+#eval IO.println "AFTER_WARN"
+LEAN
+  cat > "$ws/App/Err.lean" <<'LEAN'
+import App.WarnDep
+#eval IO.println "BEFORE_ERR"
+def warnBeforeErr (unusedB : Nat) : Nat := depWarnFn 0
+def badIdent : Nat := noSuchRawLeanIdent
+def badType : Nat := "not_a_nat"
+LEAN
+  cat > "$ws/App/BadHeader.lean" <<'LEAN'
+import
+LEAN
+  cat > "$ws/Scratch.lean" <<'LEAN'
+import App.WarnDep
+#eval IO.println "SCRATCH\tROW"
+def scratchWarn (unusedS : Nat) : Nat := depWarnFn 0
+LEAN
+  cat > "$ws/App.lean" <<'LEAN'
+import App.WarnDep
+LEAN
+
+  # Build stock App.WarnDep so stock `lake env lean` resolves imports cleanly.
+  (cd "$ws" && PATH="$TC:$PATH" "$TC/lake" build App.WarnDep) >/dev/null 2>&1
+
+  # Compare stock `lake env lean <args...>` against a Leap raw entrypoint byte-for-byte.
+  cmp_raw() {
+    local label=$1 entry=$2; shift 2
+    local s_out="$outd/${label}.stock.out" s_err="$outd/${label}.stock.err"
+    local l_out="$outd/${label}.leap.out"  l_err="$outd/${label}.leap.err"
+    local s_rc=0 l_rc=0
+    (cd "$ws" && PATH="$TC:$PATH" "$TC/lake" env "$TC/lean" "$@") >"$s_out" 2>"$s_err" || s_rc=$?
+    case "$entry" in
+      leap_env) (cd "$ws" && HOME="$rlo_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" "$LEAP" env lean "$@") >"$l_out" 2>"$l_err" || l_rc=$? ;;
+      lake_env) (cd "$ws" && HOME="$rlo_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" "$LAKE" env lean "$@") >"$l_out" 2>"$l_err" || l_rc=$? ;;
+      raw_lean) (cd "$ws" && HOME="$rlo_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" "$LEAN" "$@") >"$l_out" 2>"$l_err" || l_rc=$? ;;
+      *) echo "unknown entry $entry"; exit 1 ;;
+    esac
+    if [ "$s_rc" -ne "$l_rc" ]; then
+      echo "$label: exit mismatch stock=$s_rc leap=$l_rc"
+      echo "--- stock stdout ---"; cat "$s_out"; echo "--- leap stdout ---"; cat "$l_out"
+      echo "--- stock stderr ---"; cat "$s_err"; echo "--- leap stderr ---"; cat "$l_err"
+      exit 1
+    fi
+    if ! cmp -s "$s_out" "$l_out"; then
+      echo "$label: stdout mismatch"
+      diff -u "$s_out" "$l_out" || true
+      exit 1
+    fi
+    if ! cmp -s "$s_err" "$l_err"; then
+      echo "$label: stderr mismatch"
+      diff -u "$s_err" "$l_err" || true
+      exit 1
+    fi
+    if [ -s "$l_err" ]; then
+      echo "$label: expected empty stderr, got: $(cat "$l_err")"
+      exit 1
+    fi
+  }
+
+  # Cold and warm info (`#eval` tabs/whitespace/multiline, `logInfo`, `#check`) with warning-producing dep.
+  cmp_raw info-cold-leap      leap_env App/Info.lean
+  cmp_raw info-warm-leap      leap_env App/Info.lean
+  cmp_raw info-warm-lake      lake_env App/Info.lean
+  cmp_raw info-warm-lean      raw_lean App/Info.lean
+
+  # Warnings (`unusedVariables`, `sorry`) + `#eval` in order, plus `-DwarningAsError=true` and `-DprintMessageEndPos=true`.
+  cmp_raw warn-cold-leap      leap_env App/Warn.lean
+  cmp_raw warn-warm-lake      lake_env App/Warn.lean
+  cmp_raw warn-warm-lean      raw_lean App/Warn.lean
+  cmp_raw warn-wae-leap       leap_env -DwarningAsError=true App/Warn.lean
+  cmp_raw warn-endpos-leap    leap_env -DprintMessageEndPos=true App/Warn.lean
+  cmp_raw warn-weakend-lake   lake_env -Dweak.printMessageEndPos=true App/Warn.lean
+
+  # Mixed info + warning + named error + unnamed error, across path spellings (`App/...`, `./App/...`, absolute).
+  cmp_raw err-rel-leap        leap_env App/Err.lean
+  cmp_raw err-dot-lake        lake_env ./App/Err.lean
+  cmp_raw err-abs-lean        raw_lean "$ws/App/Err.lean"
+  cmp_raw err-endpos-leap     leap_env -DprintMessageEndPos=true App/Err.lean
+
+  # Malformed import header and standalone scratch file outside declared libraries.
+  cmp_raw bad-header-leap     leap_env App/BadHeader.lean
+  cmp_raw bad-header-lake     lake_env App/BadHeader.lean
+  cmp_raw scratch-leap        leap_env Scratch.lean
+  cmp_raw scratch-lean        raw_lean ./Scratch.lean
+
+  echo "ok (18 byte-identical stdout/stderr/exit differential checks across leap env lean, lake env lean, raw lean shim)"
+) 2>&1
+rlo_rc=$?
+row raw-lean-output-diff $(( rlo_rc == 0 )) "$rlo_detail"
+rm -rf "$rlo_dir" "$rlo_home"
